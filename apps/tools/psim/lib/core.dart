@@ -151,6 +151,47 @@ class ParticleCore {
   /// Whether the core is in a WAIT, waiting for an MBOX.
   bool inWait = false;
 
+  /// Load overlap (the hardware's enableLoadOverlap). psim doesn't model
+  /// timing, so this only sets its bit in CPUINFO CAPS0.
+  bool loadOverlap = false;
+
+  /// The clock CPUINFO CLOCK_KHZ reports (psim has no clock of its own).
+  int clockKhz = 25000;
+
+  /// CPUINFO's VERSION: the ISA's major version and the implementation's
+  /// minor version, as in the hardware (hdl/particle/lib/constants.dart).
+  static const int cpuinfoVersion = 0x00010000;
+
+  /// What CPUINFO item [item] gives (Documentation/particle_spec.md, 4.10).
+  int cpuinfo(int item) {
+    switch (item) {
+      case 0:
+        return 0x54524150; // "PART", 'P' the low byte
+      case 1:
+        return cpuinfoVersion;
+      case 2:
+        return id;
+      case 3:
+        return memSize;
+      case 4:
+        return clockKhz & mask32;
+      case 5:
+        return (fifos.length & 0xFF) | (8 << 8); // 256-entry FIFOs
+      case 6:
+        return 0x0003 | // the multiplier and divider: psim always has them
+            (pointerModes ? 0x0004 : 0) |
+            (subword ? 0x0008 : 0) |
+            (shadowBank ? 0x0010 : 0) |
+            (longBranches ? 0x0020 : 0) |
+            (immBextr ? 0x0040 : 0) |
+            (waitHalt ? 0x0080 : 0) |
+            (mboxReceive ? 0x0100 : 0) |
+            (loadOverlap ? 0x0200 : 0);
+      default:
+        return 0; // CAPS1 and items 8-15
+    }
+  }
+
   /// The opcodes of [longBranches].
   static const longBranchOps = {
     0xBC, 0xBD, 0xBE, 0xBF, 0xCC, 0xCD, 0xCE, 0xCF, 0x09,
@@ -1013,6 +1054,9 @@ class ParticleCore {
         cycleCount++;
         return true;
       }
+    } else if (opcode == 0xEC) {
+      // CPUINFO Rr, Imm4
+      r[rr] = cpuinfo(rl);
     } else if (opcode == 0xEB) {
       // HALT: the core sleeps until it is reset; on its own it ends the run
       final pcHex = pc.toRadixString(16).toUpperCase().padLeft(8, "0");

@@ -12,6 +12,28 @@
 .define TRAP_ALIGN          14
 .define TRAP_ILLEGAL        15
 
+; CPUINFO Rd, item: what the core is (Documentation/particle_spec.md, 4.10).
+; Items 8-15 give 0.
+.define CPUINFO_ID          0   ; "PART" (0x54524150: 'P' is the low byte)
+.define CPUINFO_VERSION     1   ; ISA major in 31:16, implementation minor in 15:0
+.define CPUINFO_CORE_ID     2   ; the core's number (Parcore: 0-3, conductor 7)
+.define CPUINFO_TCM_BYTES   3   ; the core's local memory, in bytes
+.define CPUINFO_CLOCK_KHZ   4   ; its clock in kHz: also the cycles in 1 ms
+.define CPUINFO_COUNTS      5   ; FIFO channels in 7:0, log2 FIFO depth in 15:8
+.define CPUINFO_CAPS0       6   ; one bit per option (CPUINFO_HAS_*)
+.define CPUINFO_CAPS1       7   ; reserved for more options: 0 today
+; CAPS0's bits: 1 when the core has the option
+.define CPUINFO_HAS_MUL         0x0001  ; MULL, MULH, SMULH, MULHSU
+.define CPUINFO_HAS_DIV         0x0002  ; DIV, MOD, SDIV, SMOD
+.define CPUINFO_HAS_PTR_MODES   0x0004  ; the loads' and stores' pointer modes
+.define CPUINFO_HAS_SUBWORD     0x0008  ; LD8, ST8, LD16, ST16
+.define CPUINFO_HAS_SHADOW      0x0010  ; the shadow registers (XCHG ...)
+.define CPUINFO_HAS_LONG_BRANCH 0x0020  ; the 2-word branches and LEA
+.define CPUINFO_HAS_IMM_BEXTR   0x0040  ; BEXTR/SBEXTR Rd, Rs, pos, len
+.define CPUINFO_HAS_WAIT_HALT   0x0080  ; WAIT, HALT
+.define CPUINFO_HAS_MBOX_TRAP   0x0100  ; takes MBOX traps
+.define CPUINFO_HAS_LOAD_OVERLAP 0x0200 ; a load's next instruction can overlap
+
 ; The network interface's registers, at 0xFFFF_FF00 and up. Load an address
 ; with LDIS, which sign-extends these 16 bits: LDIS R5, NI_MBOX_VALUE
 ;   NI_FLUSH        store a channel number: send a FLUSH on that channel

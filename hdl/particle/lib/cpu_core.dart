@@ -821,6 +821,28 @@ class ParticleCpuCore extends Module {
     final imm16Extended = mux(op(ParticleOpcodes.ldis),
         eImm16.signExtend(32), eImm16.zeroExtend(32));
 
+    // CPUINFO Rr, Imm4: the item, from constants (unknown items give 0)
+    final cpuinfoItems = <int, int>{
+      ParticleCpuInfo.id: ParticleCpuInfo.idValue,
+      ParticleCpuInfo.version: ParticleCpuInfo.versionValue,
+      ParticleCpuInfo.coreId: config.coreId,
+      ParticleCpuInfo.tcmBytes: config.tcmSizeBytes,
+      ParticleCpuInfo.clockKhz: config.systemClockHz ~/ 1000,
+      ParticleCpuInfo.counts: config.cpuinfoCounts,
+      ParticleCpuInfo.caps0: config.cpuinfoCaps0,
+      ParticleCpuInfo.caps1: 0,
+    };
+    final cpuinfoValue = Logic(name: 'cpuinfoValue', width: 32);
+    Combinational([
+      Case(imm4, [
+        for (final e in cpuinfoItems.entries)
+          CaseItem(Const(e.key, width: 4),
+              [cpuinfoValue < Const(e.value, width: 32)]),
+      ], defaultItem: [
+        cpuinfoValue < Const(0, width: 32),
+      ]),
+    ]);
+
     // W's data, and whether it goes to port 2 (lPort2: the instruction in E
     // with it writes port 1)
     late final wbData = mux(
@@ -904,6 +926,8 @@ class ParticleCpuCore extends Module {
           ]),
           CaseItem(Const(ParticleOpcodes.fifoStat, width: 8),
               [rfWEn < Const(1), rfWData < fifoStatus]),
+          CaseItem(Const(ParticleOpcodes.cpuinfo, width: 8),
+              [rfWEn < Const(1), rfWData < cpuinfoValue]),
         ]),
       ]),
 
@@ -1094,6 +1118,7 @@ class ParticleCpuCore extends Module {
         ParticleOpcodes.jmp, ParticleOpcodes.rjump,
         ParticleOpcodes.fifoR, ParticleOpcodes.fifoTryR,
         ParticleOpcodes.fifoTryW, ParticleOpcodes.fifoStat,
+        ParticleOpcodes.cpuinfo,
         if (config.enableLongBranches) ...[
           ParticleOpcodes.rjumpDisp16, ParticleOpcodes.lea,
         ],

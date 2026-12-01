@@ -4,19 +4,17 @@
 ; _supervisor_idle (entered with R5 = RST_CTRL once the cores run) and _hang.
 ; Needs conductor_regs.inc, pmon.inc, FAULT_HANG and _reset_vector.
 ; WATCH_POLL, WATCH_LIMIT, WATCH_RESTART and WATCH_BLINK can be set with -D
-; (tests use small ones).
+; (tests use small ones). Without WATCH_POLL, a poll is 1 ms at whatever
+; clock the conductor runs: CPUINFO CLOCK_KHZ cycles.
 ; ==============================================================================
 
-; The watchdog (Road to GHz item 16, 446-447): every WATCH_POLL cycles the
+; The watchdog (Road to GHz item 16, 446-447): every 1 ms (WATCH_POLL) the
 ; supervisor reads ACTIVITY. Once cores 1-3 and the ring have done nothing for
 ; WATCH_LIMIT polls in a row, and core 0 isn't asleep in its WAIT at the end
 ; of the program, the pipeline has hung: the conductor says so on the console,
 ; takes the LEDs back and blinks FAULT_HANG, leaving the cores as they are
 ; for inspection with pmon (or, with WATCH_RESTART 1, reloads the image and
 ; restarts them). Cores held in reset (by pmon, say) aren't watched.
-.ifndef WATCH_POLL
-.define WATCH_POLL          25000   ; 1 ms at 25 MHz
-.endif
 .ifndef WATCH_LIMIT
 .define WATCH_LIMIT         500     ; 0.5 s
 .endif
@@ -45,13 +43,17 @@ _supervisor_idle:
 _watch_loop:
     RCALL   _pmon_poll
     RCALL   _fire1                  ; FIRE1 reloads and restarts
-    ; A poll every WATCH_POLL cycles
+    ; A poll every 1 ms: CPUINFO CLOCK_KHZ cycles (or WATCH_POLL)
     LD      R14, CYCLES_OFFSET
     ADD     R14, R5
     LD32    R1, (R14)
     LD      R2, R1
     SUB     R2, R11
+.ifdef WATCH_POLL
     LDI     R3, WATCH_POLL
+.else
+    CPUINFO R3, CPUINFO_CLOCK_KHZ
+.endif
     SLT     R2, R3                  ; 1 while too early
     JUMP.NZ R2, _watch_loop
     LD      R11, R1

@@ -313,6 +313,12 @@ void main(List<String> args) {
   var maxCycles = defaultMaxCycles;
   // Features left out of the core (a cluster file sets them per core)
   final leftOut = <String>{};
+  // What CPUINFO reports (a cluster file sets them per core too)
+  var memSize = 0x20000;
+  var clockKhz = 25000;
+  var coreId = 0;
+  var loadOverlap = false;
+  var coreOptions = false;
 
   for (var i = 0; i < args.length; i++) {
     final arg = args[i];
@@ -342,6 +348,29 @@ void main(List<String> args) {
       leftOut.add("imm_bextr");
     } else if (arg == "--no-wait-halt") {
       leftOut.add("wait_halt");
+    } else if (arg == "--mem-size" || arg == "--clock-khz" || arg == "--core-id") {
+      final value = (i + 1 < args.length) ? parseNum(args[++i]) : null;
+      if (value == null || value < 0) {
+        stderr.writeln("[ERROR] $arg needs a number");
+        exitCode = exitPsimError;
+        return;
+      }
+      if (arg == "--mem-size") {
+        if (value == 0 || (value & (value - 1)) != 0) {
+          stderr.writeln("[ERROR] --mem-size must be a power of two");
+          exitCode = exitPsimError;
+          return;
+        }
+        memSize = value;
+      } else if (arg == "--clock-khz") {
+        clockKhz = value;
+      } else {
+        coreId = value;
+      }
+      coreOptions = true;
+    } else if (arg == "--load-overlap") {
+      loadOverlap = true;
+      coreOptions = true;
     } else if (arg == "-C" || arg == "--cluster") {
       if (i + 1 >= args.length) {
         stderr.writeln("[ERROR] $arg needs a cluster file");
@@ -372,8 +401,8 @@ void main(List<String> args) {
       exitCode = exitPsimError;
       return;
     }
-    if (leftOut.isNotEmpty) {
-      stderr.writeln("[ERROR] With -C, set pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr and wait_halt per core in the cluster file");
+    if (leftOut.isNotEmpty || coreOptions) {
+      stderr.writeln("[ERROR] With -C, set pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, mem_size and clock_khz per core in the cluster file");
       exitCode = exitPsimError;
       return;
     }
@@ -381,8 +410,11 @@ void main(List<String> args) {
     return;
   }
 
-  final core = ParticleCore();
+  final core = ParticleCore(memSize: memSize);
   core.exitOnReset = exitOnReset;
+  core.clockKhz = clockKhz;
+  core.id = coreId;
+  core.loadOverlap = loadOverlap;
   core.pointerModes = !leftOut.contains("pointer_modes");
   core.subword = !leftOut.contains("subword");
   core.shadowBank = !leftOut.contains("shadow_bank");

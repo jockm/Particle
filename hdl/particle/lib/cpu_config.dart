@@ -84,7 +84,8 @@ class CpuConfig {
   /// FIFO channel mapped to the 3 Mbps FTDI UART (Convention: Channel 0)
   final int ulx3sUartFifoChannel;
 
-  /// Base clock frequency in Hz feeding the UART logic (e.g., 25_000_000 on ULX3S)
+  /// The core's clock in Hz: what CPUINFO CLOCK_KHZ reports (in kHz), and
+  /// what board designs work their UART baud divisors out from
   final int systemClockHz;
 
   /// Enable arbitrary-baud auxiliary UART routed to external GPIO / PMOD headers
@@ -121,4 +122,52 @@ class CpuConfig {
     this.auxUartFifoChannel = 1,
     this.auxUartDefaultBaud = 115200,
   });
+
+  /// This configuration with its clock [hz] (systemClockHz): what the core
+  /// reports in CPUINFO CLOCK_KHZ, so it should be the clock it runs at.
+  CpuConfig withClockHz(int hz) => CpuConfig(
+        trapTableBase: trapTableBase,
+        trapStrideBytes: trapStrideBytes,
+        fifoChannels: fifoChannels,
+        fifoDepth: fifoDepth,
+        coreId: coreId,
+        enableMultiplier: enableMultiplier,
+        enableDivider: enableDivider,
+        enablePointerModes: enablePointerModes,
+        enableSubword: enableSubword,
+        enableMboxReceive: enableMboxReceive,
+        enableShadowBank: enableShadowBank,
+        enableLongBranches: enableLongBranches,
+        enableImmBextr: enableImmBextr,
+        enableWaitHalt: enableWaitHalt,
+        enableLoadOverlap: enableLoadOverlap,
+        tcmSizeBytes: tcmSizeBytes,
+        mmioBaseAddr: mmioBaseAddr,
+        enableUlx3sFtdiUart: enableUlx3sFtdiUart,
+        ulx3sUartFifoChannel: ulx3sUartFifoChannel,
+        systemClockHz: hz,
+        enableAuxGpioUart: enableAuxGpioUart,
+        auxUartFifoChannel: auxUartFifoChannel,
+        auxUartDefaultBaud: auxUartDefaultBaud,
+      );
+
+  /// CPUINFO COUNTS: the FIFO channels in bits 7:0, log2 of the FIFO depth
+  /// in 15:8 (0 without FIFOs).
+  int get cpuinfoCounts {
+    final depthLog2 = fifoDepth <= 1 ? 0 : (fifoDepth - 1).bitLength;
+    return (fifoChannels & 0xFF) | (depthLog2 << 8);
+  }
+
+  /// CPUINFO CAPS0: one bit per option (CPUINFO_HAS_* in lib/common.inc).
+  int get cpuinfoCaps0 =>
+      (enableMultiplier ? 0x0001 : 0) |
+      (enableDivider ? 0x0002 : 0) |
+      (enablePointerModes ? 0x0004 : 0) |
+      (enableSubword ? 0x0008 : 0) |
+      (enableShadowBank ? 0x0010 : 0) |
+      (enableLongBranches ? 0x0020 : 0) |
+      (enableImmBextr ? 0x0040 : 0) |
+      (enableWaitHalt ? 0x0080 : 0) |
+      (enableMboxReceive ? 0x0100 : 0) |
+      (enableLoadOverlap ? 0x0200 : 0);
 }

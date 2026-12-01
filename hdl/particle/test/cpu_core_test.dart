@@ -3,7 +3,8 @@
 // Description: Core behaviour the differential ISA test can't check against
 //              psim: reset, cycle counts, MBOX interrupts (including during a
 //              FIFO stall and a divide), vector 15, misaligned loads, a
-//              core built without its divider, and load overlap.
+//              core built without its divider, load overlap, and what
+//              CPUINFO reports.
 //
 // Programs are assembled with build/tools/pasm (`make tools`).
 // =============================================================================
@@ -133,6 +134,52 @@ _h: BBRA    _h              ; 0x114
     expect(st.reg(6), equals(0x8001));
     expect(st.reg(2), equals(0x8000));
     expect(st.reg(14), equals(9));
+    await h.stop();
+  });
+
+  test('CPUINFO reports the core\'s configuration', () async {
+    final h = CoreHarness(
+        asm('''
+.include "lib/vectors.inc"
+    VECTOR_TABLE _start
+_start:
+    CPUINFO R1, CPUINFO_ID
+    CPUINFO R2, CPUINFO_VERSION
+    CPUINFO R3, CPUINFO_CORE_ID
+    CPUINFO R4, CPUINFO_TCM_BYTES
+    CPUINFO R5, CPUINFO_CLOCK_KHZ
+    CPUINFO R6, CPUINFO_COUNTS
+    CPUINFO R7, CPUINFO_CAPS0
+    CPUINFO R8, CPUINFO_CAPS1
+    CPUINFO R9, 12
+_h: BBRA    _h
+'''),
+        config: const CpuConfig(
+          coreId: 5,
+          tcmSizeBytes: 8192,
+          systemClockHz: 40000000,
+          fifoChannels: 2,
+          fifoDepth: 256,
+          enableMultiplier: false,
+          enableShadowBank: false,
+          enableWaitHalt: false,
+          enableLoadOverlap: true,
+        ));
+    await h.start();
+    await h.runToHalt();
+    final st = h.snapshot();
+    expect(st.reg(1), equals(0x54524150), reason: 'ID');
+    expect(st.reg(2), equals(0x00010000), reason: 'VERSION');
+    expect(st.reg(3), equals(5), reason: 'CORE_ID');
+    expect(st.reg(4), equals(8192), reason: 'TCM_BYTES');
+    expect(st.reg(5), equals(40000), reason: 'CLOCK_KHZ');
+    expect(st.reg(6), equals(0x0802), reason: 'COUNTS');
+    // all but the multiplier (bit 0), shadow bank (4) and WAIT/HALT (7);
+    // load overlap (9) on
+    expect(st.reg(7), equals(0x0002 | 0x0004 | 0x0008 | 0x0020 | 0x0040 |
+        0x0100 | 0x0200), reason: 'CAPS0');
+    expect(st.reg(8), equals(0), reason: 'CAPS1');
+    expect(st.reg(9), equals(0), reason: 'an unknown item');
     await h.stop();
   });
 

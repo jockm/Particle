@@ -100,6 +100,11 @@ class Cluster {
       core.longBranches = feature("long_branches");
       core.immBextr = feature("imm_bextr");
       core.waitHalt = feature("wait_halt");
+      // Reported by CPUINFO only: psim doesn't model load overlap's timing
+      final overlap = entry["load_overlap"] ?? false;
+      if (overlap is! bool) throw ClusterConfigError("load_overlap of core $id must be true or false");
+      core.loadOverlap = overlap;
+      core.clockKhz = _int(entry["clock_khz"] ?? 25000, "clock_khz of core $id");
       final name = (entry["name"] as String?) ?? "core$id";
       core.label = name;
       if (shared != null) {

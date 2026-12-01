@@ -209,6 +209,7 @@ const Map<String, String> mnemonicDocs = {
   "JUMP": "`JUMP <label>` (pseudo-instruction) — Jumps to `<label>` at any distance. The assembler picks the smallest form that reaches it: `FBRA`/`BBRA` (1 halfword, up to 255 halfwords away), `BRA` (2 halfwords, up to 32K), `LDI R14, label` + `JMP R14, R0` (3 halfwords, target below 64K), or `LDI` + 2 `PUSH8` + `JMP R14, R0` (5 halfwords). The longer forms overwrite `R14`.",
   "WAIT": "`WAIT` (`0xEA`) — Sleeps until an `MBOX` is pending. Unmasked, the `MBOX` trap is taken and `RETI` returns past the `WAIT`; masked (`DI`), execution goes on after the `WAIT` and the `MBOX` stays queued, so `DI` … `WAIT` … `EI` has no race.",
   "HALT": "`HALT` (`0xEB`) — Sleeps until the core is reset (the conductor restarts it through `RST_CTRL`). In psim it ends the core's run.",
+  "CPUINFO": "`CPUINFO Rd, item` (`0xEC`) — Rd ← what the core is: 0 `ID` (\"PART\", `0x54524150`), 1 `VERSION` (ISA major in 31:16, implementation minor in 15:0), 2 `CORE_ID`, 3 `TCM_BYTES`, 4 `CLOCK_KHZ` (also the cycles in 1 ms), 5 `COUNTS` (FIFO channels in 7:0, log2 FIFO depth in 15:8), 6 `CAPS0` (one bit per option), 7 `CAPS1`; 8–15 give 0. The `CPUINFO_*` names are in `lib/common.inc`.",
   "BRA": "`BRA <label>` (`0xCC`, 2 words) — Branches to `<label>`, up to 32K halfwords either way.",
   "BRA.Z": "`BRA.Z Rr, <label>` (`0xBC`, 2 words) — Branches if `Rr == 0`, up to 32K halfwords either way.",
   "BRA.NZ": "`BRA.NZ Rr, <label>` (`0xBD`, 2 words) — Branches if `Rr != 0`, up to 32K halfwords either way.",

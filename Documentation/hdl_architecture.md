@@ -38,6 +38,7 @@ Most instructions take one cycle:
 | `FIFO.R` on an empty channel | stalls until data arrives |
 | `WAIT` | stalls until an `MBOX` is pending (output `waiting` high meanwhile) |
 | `HALT` | stalls until reset (output `halted` high); no `MBOX` is taken |
+| `CPUINFO` | 1: a constant for each item, from `CpuConfig` (`coreId`, `tcmSizeBytes`, `systemClockHz`, the FIFOs and the `enable*` options: `cpuinfoCounts`, `cpuinfoCaps0`) and `ParticleCpuInfo` in `constants.dart` (the ID and the version). So `systemClockHz` should be the clock the core really runs at: Parcore's top gives every core its own (`CpuConfig.withClockHz`) |
 
 For the conductor, the core also outputs `pc` (the PC in E) and `blocked` (asleep in a `FIFO.R`, `WAIT` or `HALT`, or waiting to send).
 

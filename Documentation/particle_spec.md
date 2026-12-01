@@ -281,6 +281,21 @@ FIFO channels are 256 entries deep. A channel number is taken modulo the number 
 - `0xE9`: `DI` — Disable the asynchronous traps: an `MBOX` waits until `EI` or `RETI`
 - `0xEA`: `WAIT` — Sleep until an asynchronous trap is pending (today an `MBOX`), whether or not it is masked. Unmasked, it is taken, with `EPC` past the `WAIT` (`RETI` returns after it); masked, execution goes on after the `WAIT` and the `MBOX` stays queued, so `DI` … check … `WAIT` … `EI` has no race. On a core that doesn't take `MBOX` traps a `WAIT` never ends
 - `0xEB`: `HALT` — Sleep until the core is reset (the conductor restarts it through `RST_CTRL`). No `MBOX` is taken while halted
+- `0xEC`: `CPUINFO Rr, Imm4` — $Rr \leftarrow$ item `Imm4` of what the core is. Every core has it (it is how software finds out which optional features a core has), and it takes one cycle. The items (`CPUINFO_*` in `lib/common.inc`):
+
+  | Item | Name | Value |
+  |---|---|---|
+  | 0 | `ID` | `0x54524150`: "PART", with 'P' the low byte, so it reads "PART" once stored to memory |
+  | 1 | `VERSION` | The ISA's major version in bits 31:16 and the implementation's minor version in bits 15:0: today `0x00010000` (1.0) |
+  | 2 | `CORE_ID` | The core's number (in Parcore: 0–3 the stage cores, 7 the conductor) |
+  | 3 | `TCM_BYTES` | The core's local memory, in bytes |
+  | 4 | `CLOCK_KHZ` | The clock the core was built for, in kHz: also the number of cycles in 1 ms |
+  | 5 | `COUNTS` | Bits 7:0 the number of FIFO channels; bits 15:8 log2 of the FIFO depth (8 for 256 entries); the rest 0 |
+  | 6 | `CAPS0` | One bit per optional feature, 1 when the core has it: bit 0 the multiplier, 1 the divider, 2 the pointer modes, 3 byte and halfword loads and stores, 4 the shadow bank, 5 the 2-word PC-relative instructions, 6 the immediate `BEXTR`, 7 `WAIT`/`HALT`, 8 taking `MBOX` traps, 9 load overlap (a timing feature: the instruction after a load may run while the load's data is written). Bits 10–31 are 0, reserved |
+  | 7 | `CAPS1` | 0, reserved for more features |
+  | 8–15 | — | 0, reserved |
+
+  An item that isn't defined gives 0, so software can ask for one a core may not have.
 - `0xE6`: `FIFO.TRYR Rr, Rl` — Non-blocking read from channel `Rl`: if data, $Rr \leftarrow$ data and $R14 \leftarrow 1$; else $R14 \leftarrow 0$ ($Rr$ unchanged)
 - `0xE7`: `FIFO.TRYW Rr, Rl` — Non-blocking write of `Rr` to channel `Rl`: $R14 \leftarrow 1$ if accepted, $0$ if full
 
@@ -319,6 +334,9 @@ Added the 2-word PC-relative instructions (item 13 of Road to GHz, 420–433):
 - §4.1: `LEA` (`0x09`). §4.9: the long branches `0xBC`–`0xBF` and `0xCC`–`0xCF`. §2: they can be left out of a core.
 - §4.6: the immediate `BEXTR`/`SBEXTR` (`0x8D`), which can be left out too; `JTBL` takes its entry size from `Rl[1:0]`.
 - §4.10: `WAIT` (`0xEA`) and `HALT` (`0xEB`), which can be left out too.
+
+Added `CPUINFO` (item 21 of Road to GHz, 511–518):
+- §4.10: `CPUINFO Rr, Imm4` (`0xEC`), which every core has: the core's ID, version, number, local memory, clock and features.
 
 Removed `RBASE` (register windowing):
 - §2: 16 registers and 16 shadow registers; `XCHGALL` swaps `R1`–`R15`.

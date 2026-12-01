@@ -255,6 +255,7 @@ abstract class ParticleOpcodes {
   static const int di = 0xE9; // disable the asynchronous traps (MBOX)
   static const int waitOp = 0xEA; // sleep until an MBOX is pending
   static const int haltOp = 0xEB; // sleep until reset
+  static const int cpuinfo = 0xEC; // CPUINFO Rr, Imm4: what the core is
 
   /// The loads and stores that change their pointer register (pre/post
   /// increment and decrement): left out with `CpuConfig.enablePointerModes`.
@@ -462,5 +463,29 @@ abstract class ParticleOpcodes {
     di,
     waitOp,
     haltOp,
+    cpuinfo,
   ];
 }
+
+/// CPUINFO's items (Documentation/particle_spec.md, 4.10; `CPUINFO_*` in
+/// lib/common.inc), and the values that don't come from CpuConfig.
+class ParticleCpuInfo {
+  static const int id = 0;
+  static const int version = 1;
+  static const int coreId = 2;
+  static const int tcmBytes = 3;
+  static const int clockKhz = 4;
+  static const int counts = 5;
+  static const int caps0 = 6;
+  static const int caps1 = 7;
+
+  /// "PART", with 'P' the low byte (so it reads "PART" once stored)
+  static const int idValue = 0x54524150;
+
+  /// The ISA's major version (31:16) and this implementation's minor
+  /// version (15:0). psim reports the same (apps/tools/psim/lib/core.dart).
+  static const int isaMajor = 1;
+  static const int implMinor = 0;
+  static const int versionValue = (isaMajor << 16) | implMinor;
+}
+

@@ -646,7 +646,7 @@ class ParticleAssembler {
     'FBRA.Z': 2, 'FBRA.N': 2, 'FBRA.P': 2, 'FBRA.NZ': 2,
     'BBRA.Z': 2, 'BBRA.N': 2, 'BBRA.P': 2, 'BBRA.NZ': 2,
     'FIFO.R': 2, 'FIFO.W': 2, 'FIFO.STAT': 2, 'FIFO.TRYR': 2, 'FIFO.TRYW': 2,
-    'MBOX': 2,
+    'MBOX': 2, 'CPUINFO': 2,
   };
 
   /// Encodes an instruction into one or two 16-bit machine words (little-endian).
@@ -1253,6 +1253,13 @@ class ParticleAssembler {
     // Sleeping: until an MBOX is pending (WAIT), or until reset (HALT)
     if (mnem == 'WAIT') return 0xEA00;
     if (mnem == 'HALT') return 0xEB00;
+    // CPUINFO Rr, Imm4: what the core is (the item numbers are CPUINFO_* in
+    // lib/common.inc)
+    if (mnem == 'CPUINFO') {
+      final rr = getR(0);
+      final item = getImm(1, 0, 15, 'CPUINFO item');
+      return (0xEC << 8) | (rr << 4) | (item & 0x0F);
+    }
 
     throw AssemblerError(
         "Unimplemented instruction mnemonic '$mnem'", fname, lno);

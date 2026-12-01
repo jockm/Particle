@@ -7,6 +7,7 @@
 import 'dart:math';
 import 'package:rohd/rohd.dart';
 import 'package:particle_rohd/constants.dart';
+import 'package:particle_rohd/cpu_config.dart';
 import 'package:particle_rohd/cpu_core.dart';
 import 'package:particle_rohd/network_interface.dart';
 import 'package:particle_rohd/ring_interface.dart';
@@ -122,6 +123,10 @@ class ParcoreTop extends Module {
     List<int>? core2Binary,
     List<int>? core3Binary,
   }) {
+    // Each core's configuration with the real clock, which CPUINFO
+    // CLOCK_KHZ reports (the conductor's watchdog times itself by it)
+    CpuConfig clocked(CpuConfig c) => c.withClockHz(clkFreqMhz * 1000000);
+
     // -------------------------------------------------------------------------
     // Conductor Supervisor Core & Control Registers
     // -------------------------------------------------------------------------
@@ -138,7 +143,7 @@ class ParcoreTop extends Module {
       mboxStrobeIn: Const(0),
       mboxVectorIn: Const(0, width: 4),
       mboxSendWait: condMboxSendWait,
-      config: ParcoreConfig.conductorConfig,
+      config: clocked(ParcoreConfig.conductorConfig),
       name: 'parcore_conductor',
     );
 
@@ -719,7 +724,7 @@ class ParcoreTop extends Module {
       fifoPopData: c0FifoPopData,
       fifoStatus: c0FifoStatus,
       fifoPushWait: ni0.pushWait,
-      config: ParcoreConfig.core0If,
+      config: clocked(ParcoreConfig.core0If),
       name: 'core0_if',
     );
 
@@ -768,7 +773,7 @@ class ParcoreTop extends Module {
       fifoPopData: c1PopData,
       fifoStatus: c1FifoStatus,
       fifoPushWait: ni1.pushWait,
-      config: ParcoreConfig.core1Id,
+      config: clocked(ParcoreConfig.core1Id),
       name: 'core1_id',
     );
 
@@ -810,7 +815,7 @@ class ParcoreTop extends Module {
       fifoPopData: ni2.popData,
       fifoStatus: ni2.statusWord,
       fifoPushWait: ni2.pushWait,
-      config: ParcoreConfig.core2Ex,
+      config: clocked(ParcoreConfig.core2Ex),
       name: 'core2_ex',
     );
 
@@ -861,7 +866,7 @@ class ParcoreTop extends Module {
       fifoPopData: c3FifoPopData,
       fifoStatus: c3FifoStatus,
       fifoPushWait: ni3.pushWait,
-      config: ParcoreConfig.core3Mem,
+      config: clocked(ParcoreConfig.core3Mem),
       name: 'core3_mem',
     );
 

@@ -145,8 +145,14 @@ Future<List<String>> compareProgram(File source, Directory workDir,
   final binary = assemble(source, workDir,
       [if (leftOut.contains('no-long-branches')) '--no-long-branches']);
   final name = source.uri.pathSegments.last.replaceAll('.asm', '');
-  final ref = runPsim('${workDir.path}/$name.bin', maxCycles, areas,
-      [for (final o in leftOut) '--$o']);
+  // psim reports what the core is built with, for CPUINFO
+  final ref = runPsim('${workDir.path}/$name.bin', maxCycles, areas, [
+    for (final o in leftOut) '--$o',
+    '--mem-size', '${config.tcmSizeBytes}',
+    '--clock-khz', '${config.systemClockHz ~/ 1000}',
+    '--core-id', '${config.coreId}',
+    if (loadOverlap) '--load-overlap',
+  ]);
 
   final hw = CoreHarness(binary, config: config);
   await hw.start();
