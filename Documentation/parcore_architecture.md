@@ -287,6 +287,8 @@ On the board, `make ulx3s-term` opens the guest's console, and `make parcore-con
 * For each core, the share of cycles running, waiting in a `FIFO.R`, and in bubbles (E empty after a taken branch, jump or redirect), and the routines taking the most cycles, by the labels in the firmware's `.lst`. A core polling a FIFO's status counts as running.
 * Whether the guest's `a0` matches the reference model's.
 
+`make parcore-profile-branches` (`--branches`) adds counters for the bubbles after each instruction: E is empty after a taken branch or jump (1 cycle for one D decides, 2 for one E decides), and after a load whose result the next instruction uses. For each core it prints those bubbles split into after taken transfers and after other instructions, by opcode, and the instructions with the most bubbles after them, with how often each was taken. A conditional branch taken most of the time is worth turning round, with the rare case out of line (row 27 of road_to_ghz.md).
+
 The benchmark guest, `apps/riscv/bench.S`, has five phases: ALU work, memory copies, an insertion sort, recursive calls, and multiply and divide.
 
 ## Tests

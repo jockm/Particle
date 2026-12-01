@@ -77,7 +77,7 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
 .PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-parcore test-parcore-isa test-sim test-sim-cluster compiler-tests test-lint \
         lint lint-asm build generate generate-particle generate-parcore \
         generate-ulx3s ulx3s-bit ulx3s-size ulx3s-timing ulx3s-prog ulx3s-flash ulx3s-term firmware apps clean help \
-        parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile \
+        parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
         pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term
 
@@ -132,6 +132,7 @@ help:
 	@echo "  make parcore-prog     - Load build/parcore_ulx3s/parcore_ulx3s.bit into the ULX3S"
 	@echo "  make parcore-flash    - Write build/parcore_ulx3s/parcore_ulx3s.bit to the ULX3S flash"
 	@echo "  make parcore-profile  - Profile Parcore running PARCORE_PROFILE_GUEST (apps/riscv/bench.S) in Verilator"
+	@echo "  make parcore-profile-branches - The same, plus the bubbles after each branch, jump and other instruction"
 	@echo "  make parcore-console  - Open pmon, the conductor's console (PMON_PORT=/dev/...); Ctrl-] leaves"
 	@echo "  make parcore-status   - Show the cores' states and PCs through pmon (PMON_PORT=...)"
 	@echo "  make parcore-load     - Load PMON_FILE into core PMON_CORE's TCM at PMON_OFFSET (0x100) through pmon"
@@ -517,6 +518,14 @@ PARCORE_PROFILE_BIN   := $(BUILD_DIR)/riscv/$(basename $(notdir $(PARCORE_PROFIL
 parcore-profile: setup firmware
 	@bash apps/riscv/build_riscv_guest.sh "$(PARCORE_PROFILE_GUEST)" "$(PARCORE_PROFILE_BIN)"
 	@cd $(PARCORE_DIR) && $(DART) run bin/profile_parcore.dart --guest ../../$(PARCORE_PROFILE_BIN)
+	@$(DOT_CLEAN_CMD)
+
+# The same, with the bubbles after each branch, jump and other instruction
+# (--branches; its own Verilator model, in /tmp/parcore_profile_branches)
+parcore-profile-branches: setup firmware
+	@bash apps/riscv/build_riscv_guest.sh "$(PARCORE_PROFILE_GUEST)" "$(PARCORE_PROFILE_BIN)"
+	@cd $(PARCORE_DIR) && $(DART) run bin/profile_parcore.dart --guest ../../$(PARCORE_PROFILE_BIN) \
+		--branches --work /tmp/parcore_profile_branches
 	@$(DOT_CLEAN_CMD)
 
 parcore-flash:

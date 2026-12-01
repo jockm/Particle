@@ -52,6 +52,10 @@ _send_wb_tokens:
     FIFO.W  R4, R2              ; Rd * 8 (+ 0x800: a cancel)
     FIFO.W  R11, R2             ; the value
     BBRA    _mem_main_loop
+; A cancel, out of line (see _not_alu): Rd * 8 + 0x800
+._cancel:
+    BSET    R4, 11
+    BBRA    _send_wb_tokens
 
 ; ------------------------------------------------------------------------------
 ; A cancel from core 2 (bit 2): core 1 gets Rd * 8 + 0x800, which takes the
@@ -63,9 +67,9 @@ _send_wb_tokens:
 _not_alu:
     LD      R14, R10
     AND     R14, 4
-    FBRA.Z  R14, ._not_cancel
-    BSET    R4, 11              ; Rd * 8 + 0x800
-    JUMP    _send_wb_tokens
+    ; Cancels are rare, so they're out of line: a taken conditional branch
+    ; costs 2 cycles more than one not taken
+    BBRA.NZ R14, ._cancel
 ._not_cancel:
     LD      R3, R10
     SHIFTR  R3, 8

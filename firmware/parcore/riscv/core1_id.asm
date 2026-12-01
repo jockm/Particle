@@ -90,11 +90,15 @@ _reset_vector:
 ; ==============================================================================
 ; Main loop: retire a writeback if one is waiting, then take one packet
 ; ==============================================================================
-_id_main_loop:
-    FIFO.TRYR R11, R3           ; a writeback?
-    FBRA.Z  R14, ._no_wb
+; A writeback, out of line: most passes have none, and a taken conditional
+; branch costs 2 cycles more than one not taken (row 27 of road_to_ghz.md)
+._wb:
     FIFO.R  R12, R3
     RETIRE_WB
+    FBRA    ._no_wb
+_id_main_loop:
+    FIFO.TRYR R11, R3           ; a writeback?
+    BBRA.NZ R14, ._wb
 ._no_wb:
     ; Take a packet only when idToEx has room for what it sends (a FIFO.W to
     ; a full channel is dropped): fewer than 128 words in it (status bit 15)

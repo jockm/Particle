@@ -179,17 +179,19 @@ _apply_mirror:
     AND     R3, R4              ; R3 = address
     BEXTR   R5, R11, 16, 16     ; R5 = data
     BEXTR   R4, R11, 13, 2      ; R4 = kind
-    SUB     R4, 1
-    FBRA.NZ R4, ._apply_half
-    ST8     (R3), R5
-    FBRA    ._apply_done
-._apply_half:
-    SUB     R4, 1
-    FBRA.NZ R4, ._apply_done    ; the marker: nothing to write
+    ; Halfwords first: most stores are (a taken conditional branch costs 2
+    ; cycles more than one not taken)
+    SUB     R4, 2
+    FBRA.NZ R4, ._apply_other
     ST16    (R3), R5
 ._apply_done:
     LD      R11, 0
     JMP     R12, R0
+._apply_other:
+    ADD     R4, 1               ; 0: a byte
+    BBRA.NZ R4, ._apply_done    ; the marker: nothing to write
+    ST8     (R3), R5
+    BBRA    ._apply_done
 
 ; ==============================================================================
 ; Main loop, past the guest area
@@ -520,10 +522,9 @@ _t_op_imm_shift:
 _h_op:
     FIELD   R2, R5, 12, 3       ; funct3
     BEXTR   R14, R5, 25, 7      ; funct7
-    FBRA.Z  R14, _op_send       ; ADD, SLL, SLT, SLTU, XOR, SRL, OR, AND
-    SUB     R14, 1
-    FBRA.NZ R14, _t_op_funct7
-    ADD     R2, OP_MUL          ; M: MUL ... REMU
+    ; ADD, SLL, SLT, SLTU, XOR, SRL, OR, AND (funct7 0, most of them) fall
+    ; through; the rest are out of line
+    FBRA.NZ R14, ._op_funct7_nz
 _op_send:
     FIELD   R7, R5, 20, 5
     SHIFTL  R7, 3               ; B: rs2 * 8
@@ -531,6 +532,11 @@ _op_send:
     LD      R14, CLASS_RS1_RS2 * 16
     OR      R2, R14
     SEND_RD_TAIL
+._op_funct7_nz:
+    SUB     R14, 1
+    FBRA.NZ R14, _t_op_funct7
+    ADD     R2, OP_MUL          ; M: MUL ... REMU
+    BBRA    _op_send
 _t_op_funct7:
     JUMP    _op_funct7
 
