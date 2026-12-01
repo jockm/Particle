@@ -79,7 +79,8 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
         generate-ulx3s ulx3s-bit ulx3s-size ulx3s-timing ulx3s-prog ulx3s-flash ulx3s-term firmware apps clean help \
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
-        pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term
+        pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term \
+        asic-preflight asic-baseline asic-report asic-clean
 
 # ------------------------------------------------------------------------------
 # Top-Level Targets
@@ -153,6 +154,12 @@ help:
 	@echo "                          build/panog2/panog2_parcore.bit (the guest's UART on the console; no pmon yet)"
 	@echo "  make pano-prog        - Load the last bitstream built (or PANO_BIT=...) over JTAG; the flash is untouched"
 	@echo "  make pano-term        - Open the serial console (PANO_PORT=..., PANO_BAUD=1000000); Ctrl-] leaves"
+	@echo ""
+	@echo "ASIC (OpenROAD-flow-scripts in Docker; road_to_ghz.md step A):"
+	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3) and check it with Yosys"
+	@echo "  make asic-baseline    - The same, then place and route it with ORFS (ASIC_PLATFORM=nangate45, ASIC_CLOCK_PERIOD=...)"
+	@echo "  make asic-report      - Summarise a finished run: area, power, fmax, slack, the worst path"
+	@echo "  make asic-clean       - Remove a run's ORFS outputs (ASIC_CORE, ASIC_PLATFORM)"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
 	@echo "  make firmware         - Assemble all Parcore pipeline microkernels"
 	@echo "  make apps             - Build Action and ASM application binaries (and each apps/act/multi folder)"
@@ -431,6 +438,58 @@ pano-term:
 		echo "[FAIL] No USB serial port found: connect the adapter, or give PANO_PORT=/dev/..."; exit 1; \
 	fi
 	@$(PYTHON) $(ROHD_DIR)/boards/ulx3s/ulx3s_term.py $(PANO_PORT) $(PANO_BAUD)
+
+# ------------------------------------------------------------------------------
+# ASIC: one Particle core on its own through OpenROAD-flow-scripts (ORFS), in
+# Docker (road_to_ghz.md step A; adapted from MicroRISC4). ASIC_CORE chooses
+# its configuration (hdl/parcore/bin/generate_asic_core.dart): single (the
+# single-core design's, every option) or Parcore's conductor, core0 ... core3
+# (core1 the lean stage core). asic/particle_core holds the ORFS
+# configuration and constraints: the memory ports are timed as a FakeRAM45
+# SRAM answering in one cycle. Outputs: build/asic/orfs/{logs,reports,
+# results}/ASIC_PLATFORM/particle_core_ASIC_CORE/base.
+# ------------------------------------------------------------------------------
+ASIC_BLD          := $(BUILD_DIR)/asic
+ASIC_CORE         ?= single
+ASIC_PLATFORM     ?= nangate45
+# Empty: asic/particle_core/config.mk's default (3.0 ns on Nangate45)
+ASIC_CLOCK_PERIOD ?=
+ORFS_DOCKER_IMAGE ?= openroad/orfs:latest
+ORFS_TARGET       ?= finish
+ASIC_DESIGN       := particle_core_$(ASIC_CORE)
+ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) \
+                     $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),)
+
+asic-preflight: setup
+	@mkdir -p $(ASIC_BLD)/$(ASIC_DESIGN)
+	@cd $(PARCORE_DIR) && $(DART) run bin/generate_asic_core.dart --config $(ASIC_CORE) \
+		--out ../../$(ASIC_BLD)/$(ASIC_DESIGN)
+	@if grep -n -E '\$$readmemh|ram_style|EHXPLLL|PLL_BASE' $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; then \
+		echo "[FAIL] FPGA-only constructs in $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv"; exit 1; fi
+	@echo "==> Yosys structural check (log: $(ASIC_BLD)/$(ASIC_DESIGN)/preflight.log)"
+	@$(YOSYS) -q -l $(ASIC_BLD)/$(ASIC_DESIGN)/preflight.log -p \
+		"read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -check -top ParticleCpuCore; proc; opt; check -assert; stat" \
+		> /dev/null
+	@echo "==> Preflight passed: $(ASIC_DESIGN)"
+
+asic-baseline: asic-preflight
+	@command -v docker > /dev/null || { echo "[FAIL] docker not found: ORFS runs in Docker ($(ORFS_DOCKER_IMAGE))"; exit 1; }
+	@mkdir -p $(ASIC_BLD)/orfs/logs/$(ASIC_PLATFORM)/$(ASIC_DESIGN)/base
+	@HOST_ROOT="$(CURDIR)"; \
+	if command -v cygpath > /dev/null 2>&1; then HOST_ROOT="$$(cygpath -w "$(CURDIR)")"; fi; \
+	USER_FLAG=""; \
+	if [ "$$(uname -s)" = "Linux" ]; then USER_FLAG="-u $$(id -u):$$(id -g)"; fi; \
+	echo "==> ORFS: $(ASIC_DESIGN) on $(ASIC_PLATFORM), target $(ORFS_TARGET), in Docker ($(ORFS_DOCKER_IMAGE))"; \
+	MSYS_NO_PATHCONV=1 docker run --rm $$USER_FLAG -v "$$HOST_ROOT:/work/particle" "$(ORFS_DOCKER_IMAGE)" \
+		bash -c 'cd /OpenROAD-flow-scripts && [ -f ./env.sh ] && source ./env.sh; exec make -C /OpenROAD-flow-scripts/flow DESIGN_CONFIG=/work/particle/asic/particle_core/config.mk WORK_HOME=/work/particle/$(ASIC_BLD)/orfs $(ASIC_ORFS_ARGS) $(ORFS_TARGET)'
+	@$(MAKE) --no-print-directory asic-report
+
+asic-report:
+	@$(PYTHON) asic/asic_report.py $(ASIC_PLATFORM) $(ASIC_DESIGN) $(ASIC_BLD)/orfs
+
+asic-clean:
+	@echo "==> Removing the ORFS outputs of $(ASIC_PLATFORM)/$(ASIC_DESIGN)"
+	@rm -rf $(foreach d,logs objects reports results,$(ASIC_BLD)/orfs/$(d)/$(ASIC_PLATFORM)/$(ASIC_DESIGN))
 
 # ------------------------------------------------------------------------------
 # Parcore on the ULX3S: the conductor loads the stage firmware and a RISC-V

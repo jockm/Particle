@@ -39,10 +39,11 @@ repository root unless a step says otherwise.
   [Setting up the ISE VM](#setting-up-the-ise-vm-for-the-pano-logic-g2).
 - **Docker** (optional), for the OpenROAD ASIC RTL-to-GDS flow: it runs the
   official `openroad/orfs` container image identically across Windows, macOS
-  and Linux, with no native OpenROAD compile needed. Particle doesn't have its
-  OpenROAD flow yet (it is item 2 of [Road to GHz](Documentation/road_to_ghz.md));
+  and Linux, with no native OpenROAD compile needed. Particle's
+  `make asic-baseline` uses it (step A of [Road to GHz](Documentation/road_to_ghz.md));
   the sister project MicroRISC4 uses the same image for its `make asic-flow`,
-  so one installation serves both.
+  so one installation serves both. The runs are long and use a lot of memory:
+  they can live on a separate computer (the Windows one, say).
 
 ## Installing dependencies
 
@@ -295,9 +296,11 @@ The OpenROAD ASIC RTL-to-GDS flow runs inside the official
 `openroad/orfs` Docker image. That image already bundles OpenROAD, Yosys,
 OpenSTA, KLayout, and public reference PDKs (`nangate45`, `asap7`, `sky130hd`,
 `ihp-sg13g2`), so **all projects on your machine share one image** and you do
-not need to clone or compile OpenROAD natively. Particle doesn't use it yet
-(item 2 of [Road to GHz](Documentation/road_to_ghz.md)): skip this until its
-flow arrives, or install it now if you use MicroRISC4.
+not need to clone or compile OpenROAD natively. Particle's `make asic-baseline`
+runs it (see the ASIC section of
+[configuration_guide.md](Documentation/configuration_guide.md#asic-openroad)),
+and so does MicroRISC4's `make asic-flow`. The preflight before each run
+(`make asic-preflight`) needs Yosys (OSS CAD Suite) on the computer itself.
 
 ### Windows (Docker Desktop + WSL2)
 

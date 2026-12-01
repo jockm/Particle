@@ -154,6 +154,19 @@ Targets that build something name the goal first and the board second (`particle
 
 ---
 
+## ASIC (OpenROAD)
+
+One Particle core can be placed and routed on its own with OpenROAD-flow-scripts (ORFS), run in its Docker image (`openroad/orfs:latest`; see GettingStarted.md). This is step A of [Road to GHz](road_to_ghz.md): the baseline every change to the core is measured against. The core's memory ports are pins, timed in `asic/particle_core/constraint.sdc` as an SRAM answering in one cycle, which is what today's core expects: read data the macro's clock-to-output after the clock edge, and address, write data and enables the macro's setup time before the next. The defaults are Nangate45's `fakeram45_1024x32` (0.309 ns and 0.050 ns). The TCM, the network interface and the UART aren't part of it.
+
+| Target | What it does |
+|---|---|
+| `make asic-preflight` | Writes the core (`hdl/parcore/bin/generate_asic_core.dart`) to `build/asic/particle_core_ASIC_CORE/particle_core.sv`, rejects FPGA-only constructs, and checks it with Yosys (`hierarchy -check`, `check -assert`) |
+| `make asic-baseline` | The preflight, then ORFS in Docker (`ORFS_TARGET`, default `finish`), then `asic-report`. Outputs under `build/asic/orfs/{logs,reports,results}/ASIC_PLATFORM/particle_core_ASIC_CORE/base` |
+| `make asic-report` | Summarises a finished run (`asic/asic_report.py`): area, power, the clock's minimum period and fmax, worst and total negative slack, the router's violations, and the worst setup path with its slowest steps |
+| `make asic-clean` | Removes a run's ORFS outputs, so the next starts afresh |
+
+Variables: `ASIC_CORE` (the configuration: `single`, the single-core design's with every option; or Parcore's `conductor`, `core0`, `core1`, `core2`, `core3`, of which `core1` is the lean stage core that sets Parcore's pace; default `single`), `ASIC_PLATFORM` (`nangate45`; `asap7` too), `ASIC_CLOCK_PERIOD` (the target; empty for `asic/particle_core/config.mk`'s, 3.0 ns on Nangate45, near what today's core is expected to reach, so the repair steps don't churn; the report gives the real period either way), `ORFS_DOCKER_IMAGE`, `ORFS_TARGET`.
+
 ## VS Code Tasks
 
 `.vscode/tasks.json` provides tasks for the common steps (**Terminal → Run Task…**). They run the `make` targets and the tools in `build/tools`, from the repository root:
