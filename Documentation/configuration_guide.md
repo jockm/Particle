@@ -106,7 +106,7 @@ Building the guest, like `make test-parcore-isa`, needs a RISC-V toolchain: a RI
 | `make parcore-bit` | Generates the design with that image, then Yosys, nextpnr (`--router router2`) and `ecppack`, in `build/parcore_ulx3s`: `parcore_ulx3s.bit` |
 | `make parcore-size` | The size of each kind of core and of every module, as `make ulx3s-size` does: `build/parcore_ulx3s/size_report.txt`. `parcore-bit` prints the device totals |
 | `make parcore-timing` | The last build's Fmax and critical path |
-| `make parcore-profile` | Runs `PARCORE_PROFILE_GUEST` (default `apps/riscv/bench.S`) on Parcore in Verilator: cycles per RISC-V instruction and where each stage core's cycles go. Needs Verilator and a RISC-V toolchain |
+| `make parcore-profile` | Runs `PARCORE_PROFILE_GUEST` (default `apps/riscv/bench.S`) on Parcore in Verilator: cycles per RISC-V instruction, where each stage core's cycles go, and the writeback round trip (core 1 to cores 2 and 3 and back), part by part. Needs Verilator and a RISC-V toolchain |
 | `make parcore-profile-branches` | The same, plus for each core the bubbles after taken branches and jumps and after other instructions, by opcode and by instruction, with how often each branch was taken (`profile_parcore.dart --branches`) |
 | `make parcore-prog` | Loads the bitstream into the board (lost at power-off) |
 | `make parcore-flash` | Writes it to the board's configuration flash |

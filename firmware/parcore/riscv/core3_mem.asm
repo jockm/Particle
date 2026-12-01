@@ -82,75 +82,81 @@ _not_alu:
     SHIFTR  R14, 14
     SUB     R14, 1
     FBRA.Z  R14, _t_io
-    JTBL    R3
-    FBRA    _mem_drop           ; 0 (not reached)
-    FBRA    _do_lb              ; 1
-    FBRA    _do_lh              ; 2
-    FBRA    _do_lw              ; 3
-    FBRA    _do_lbu             ; 4
-    FBRA    _do_lhu             ; 5
-    FBRA    _mem_drop           ; 6
-    FBRA    _mem_drop           ; 7
-    FBRA    _do_sb              ; 8
-    FBRA    _do_sh              ; 9
-    FBRA    _do_sw              ; 10
-    FBRA    _do_fence_i         ; 11
-    FBRA    _mem_drop           ; 12
-    FBRA    _mem_drop           ; 13
-    FBRA    _mem_drop           ; 14
-    FBRA    _mem_drop           ; 15
-_t_io:
-    JUMP    _io_access
-_mem_drop:
-    JUMP    _mem_main_loop
-
-; Loads: R11 = the value, then the writeback
-_do_lw:
-    LD32    R11, (R12)
-    JUMP    _send_wb_tokens
-_do_lb:
+    ; Each operation inline in a 16-byte entry (no branch to a handler):
+    ; loads put the value in R11 and send the writeback; stores have none,
+    ; and go on to the mirror for core 0; FENCE.I has none (core 1 counts no
+    ; destination for it), and sends core 0 the marker after every store
+    ; before it
+    JTBL    R3, 16
+_mem_table:
+    JUMP    _mem_drop           ; 0 (not reached)
+.org _mem_table + 16
+_do_lb:                         ; 1
     LD8     R11, (R12)
     SHIFTL  R11, 12
     SHIFTL  R11, 12
     ASHIFTR R11, 12
     ASHIFTR R11, 12             ; sign-extend the byte
     JUMP    _send_wb_tokens
-_do_lh:
+.org _mem_table + 32
+_do_lh:                         ; 2
     LD16    R11, (R12)
     SHIFTL  R11, 8
     SHIFTL  R11, 8
     ASHIFTR R11, 8
     ASHIFTR R11, 8              ; sign-extend the halfword
     JUMP    _send_wb_tokens
-_do_lbu:
+.org _mem_table + 48
+_do_lw:                         ; 3
+    LD32    R11, (R12)
+    JUMP    _send_wb_tokens
+.org _mem_table + 64
+_do_lbu:                        ; 4
     LD8     R11, (R12)          ; LD8 and LD16 zero-extend
     JUMP    _send_wb_tokens
-_do_lhu:
+.org _mem_table + 80
+_do_lhu:                        ; 5
     LD16    R11, (R12)
     JUMP    _send_wb_tokens
-
-; Stores: no writeback; then the mirror to core 0
-_do_sb:
+.org _mem_table + 96
+    JUMP    _mem_drop           ; 6
+.org _mem_table + 112
+    JUMP    _mem_drop           ; 7
+.org _mem_table + 128
+_do_sb:                         ; 8
     ST8     (R12), R13
     LDI     R8, MIRROR_BYTE
     JUMP    _mirror_store
-_do_sh:
+.org _mem_table + 144
+_do_sh:                         ; 9
     ST16    (R12), R13
     LDI     R8, MIRROR_HALF
     JUMP    _mirror_store
-_do_sw:
+.org _mem_table + 160
+_do_sw:                         ; 10
     ; Mirrored as two halfwords: the low one here, the high one at address
     ; + 2 by _mirror_store
     ST32    (R12), R13
     LDI     R8, MIRROR_HALF
     OR      R8, 1               ; bit 0: a word store
     JUMP    _mirror_store
-
-; FENCE.I: no writeback (core 1 counts no destination for it); the marker
-; for core 0, after every store before it
-_do_fence_i:
+.org _mem_table + 176
+_do_fence_i:                    ; 11
     LDI     R9, MIRROR_MARKER
     JUMP    _mirror_push
+.org _mem_table + 192
+    JUMP    _mem_drop           ; 12
+.org _mem_table + 208
+    JUMP    _mem_drop           ; 13
+.org _mem_table + 224
+    JUMP    _mem_drop           ; 14
+.org _mem_table + 240
+    JUMP    _mem_drop           ; 15
+.org _mem_table + 256
+_t_io:
+    JUMP    _io_access
+_mem_drop:
+    JUMP    _mem_main_loop
 
 ; ==============================================================================
 ; Store mirror (FENCE.I coherence): R12 address, R13 data, R8 kind (bit 0 set

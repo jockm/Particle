@@ -91,63 +91,229 @@ _ex_main_loop:
     SUB     R14, R1
     FBRA.NZ R14, _stale         ; the old epoch
     BEXTR   R9, R10, 24, 8      ; the operation number
-    JTBL    R9
-    FBRA    _op_add             ; OP_ADD
-    FBRA    _op_sll             ; OP_SLL
-    FBRA    _op_slt             ; OP_SLT
-    FBRA    _op_sltu            ; OP_SLTU
-    FBRA    _op_xor             ; OP_XOR
-    FBRA    _op_srl             ; OP_SRL
-    FBRA    _op_or              ; OP_OR
-    FBRA    _op_and             ; OP_AND
-    FBRA    _op_sub             ; OP_SUB
-    FBRA    _op_sra             ; OP_SRA
-    FBRA    _op_mul             ; OP_MUL
-    FBRA    _op_mulh            ; OP_MULH
-    FBRA    _op_mulhsu          ; OP_MULHSU
-    FBRA    _op_mulhu           ; OP_MULHU
-    FBRA    _op_div             ; OP_DIV
-    FBRA    _op_divu            ; OP_DIVU
-    FBRA    _op_rem             ; OP_REM
-    FBRA    _op_remu            ; OP_REMU
-    FBRA    _op_andn            ; OP_ANDN
-    FBRA    _op_orn             ; OP_ORN
-    FBRA    _op_xnor            ; OP_XNOR
-    FBRA    _op_clz             ; OP_CLZ
-    FBRA    _t_ctz              ; OP_CTZ
-    FBRA    _t_cpop             ; OP_CPOP
-    FBRA    _op_max             ; OP_MAX
-    FBRA    _op_maxu            ; OP_MAXU
-    FBRA    _op_min             ; OP_MIN
-    FBRA    _op_minu            ; OP_MINU
-    FBRA    _op_sext_b          ; OP_SEXT_B
-    FBRA    _op_sext_h          ; OP_SEXT_H
-    FBRA    _op_zext_h          ; OP_ZEXT_H
-    FBRA    _op_rol             ; OP_ROL
-    FBRA    _op_ror             ; OP_ROR
-    FBRA    _t_orc_b            ; OP_ORC_B
-    FBRA    _t_rev8             ; OP_REV8
-    FBRA    _op_lui             ; OP_LUI
-    FBRA    _op_auipc           ; OP_AUIPC
-    FBRA    _t_fence_i          ; OP_FENCE_I
-    FBRA    _op_mem             ; OP_MEM
-    FBRA    _op_beq             ; OP_BEQ
-    FBRA    _op_bne             ; OP_BNE
-    FBRA    _op_none            ; (BEQ + 2: never sent)
-    FBRA    _op_none            ; (BEQ + 3: never sent)
-    FBRA    _op_blt             ; OP_BLT
-    FBRA    _op_bge             ; OP_BGE
-    FBRA    _op_bltu            ; OP_BLTU
-    FBRA    _op_bgeu            ; OP_BGEU
-    FBRA    _op_jal             ; OP_JAL
-    FBRA    _op_jalr            ; OP_JALR
-    FBRA    _op_ecall           ; OP_ECALL
-    FBRA    _op_ebreak          ; OP_EBREAK
-    FBRA    _op_mret            ; OP_MRET
-    FBRA    _op_csrrw           ; OP_CSRRW
-    FBRA    _op_csrrs           ; OP_CSRRS
-    FBRA    _op_csrrc           ; OP_CSRRC
-    FBRA    _op_illegal         ; OP_ILLEGAL
+    JTBL    R9, 8               ; 8-byte entries: the short operations inline
+_ex_table:
+_op_add:                        ; OP_ADD
+    LD      R15, R11
+    ADD     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 8
+_op_sll:                        ; OP_SLL
+    LD      R15, R11
+    SHIFTL  R15, R12            ; by R12 & 31
+    BBRA    _forward_to_mem
+.org _ex_table + 16
+_op_slt:                        ; OP_SLT
+    LD      R15, R11
+    SSLT    R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 24
+_op_sltu:                       ; OP_SLTU
+    LD      R15, R11
+    SLT     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 32
+_op_xor:                        ; OP_XOR
+    LD      R15, R11
+    XOR     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 40
+_op_srl:                        ; OP_SRL
+    LD      R15, R11
+    SHIFTR  R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 48
+_op_or:                         ; OP_OR
+    LD      R15, R11
+    OR      R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 56
+_op_and:                        ; OP_AND
+    LD      R15, R11
+    AND     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 64
+_op_sub:                        ; OP_SUB
+    LD      R15, R11
+    SUB     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 72
+_op_sra:                        ; OP_SRA
+    LD      R15, R11
+    ASHIFTR R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 80
+_op_mul:                        ; OP_MUL
+    LD      R15, R11
+    MULL    R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 88
+_op_mulh:                       ; OP_MULH
+    LD      R15, R11
+    SMULH   R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 96
+_op_mulhsu:                     ; OP_MULHSU
+    LD      R15, R11
+    MULHSU  R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 104
+_op_mulhu:                      ; OP_MULHU
+    LD      R15, R11
+    MULH    R15, R12            ; unsigned high word
+    BBRA    _forward_to_mem
+.org _ex_table + 112
+_op_div:                        ; OP_DIV
+    LD      R15, R11
+    SDIV    R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 120
+_op_divu:                       ; OP_DIVU
+    LD      R15, R11
+    DIV     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 128
+_op_rem:                        ; OP_REM
+    LD      R15, R11
+    SMOD    R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 136
+_op_remu:                       ; OP_REMU
+    LD      R15, R11
+    MOD     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 144
+_op_andn:                       ; OP_ANDN
+    LD      R15, R12
+    NOT     R15
+    AND     R15, R11
+    BBRA    _forward_to_mem
+.org _ex_table + 152
+_op_orn:                        ; OP_ORN
+    LD      R15, R12
+    NOT     R15
+    OR      R15, R11
+    BBRA    _forward_to_mem
+.org _ex_table + 160
+_op_xnor:                       ; OP_XNOR
+    LD      R15, R11
+    XOR     R15, R12
+    NOT     R15
+    BBRA    _forward_to_mem
+.org _ex_table + 168
+_op_clz:                        ; OP_CLZ
+    CLZ     R15, R11
+    BBRA    _forward_to_mem
+.org _ex_table + 176
+    JUMP    _t_ctz              ; OP_CTZ
+.org _ex_table + 184
+    JUMP    _t_cpop             ; OP_CPOP
+.org _ex_table + 192
+    JUMP    _op_max             ; OP_MAX
+.org _ex_table + 200
+    JUMP    _op_maxu            ; OP_MAXU
+.org _ex_table + 208
+    JUMP    _op_min             ; OP_MIN
+.org _ex_table + 216
+    JUMP    _op_minu            ; OP_MINU
+.org _ex_table + 224
+_op_sext_b:                     ; OP_SEXT_B
+    SBEXTR  R15, R11, 0, 8
+    BBRA    _forward_to_mem
+.org _ex_table + 232
+_op_sext_h:                     ; OP_SEXT_H
+    SBEXTR  R15, R11, 0, 16
+    BBRA    _forward_to_mem
+.org _ex_table + 240
+_op_zext_h:                     ; OP_ZEXT_H
+    BEXTR   R15, R11, 0, 16
+    BBRA    _forward_to_mem
+.org _ex_table + 248
+_op_rol:                        ; OP_ROL
+    LD      R15, R11
+    ROTL    R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 256
+_op_ror:                        ; OP_ROR
+    LD      R15, R11
+    ROTR    R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 264
+    JUMP    _t_orc_b            ; OP_ORC_B
+.org _ex_table + 272
+    JUMP    _t_rev8             ; OP_REV8
+.org _ex_table + 280
+_op_lui:                        ; OP_LUI
+    LD      R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 288
+_op_auipc:                      ; OP_AUIPC
+    LD      R15, R13
+    ADD     R15, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 296
+    JUMP    _t_fence_i          ; OP_FENCE_I
+.org _ex_table + 304
+_op_mem:                        ; OP_MEM
+    ; Loads and stores: the address; core 3 does the access
+    LD      R14, R11
+    ADD     R14, R12
+    BBRA    _forward_to_mem
+.org _ex_table + 312
+_op_beq:                        ; OP_BEQ
+    LD      R14, R11
+    SUB     R14, R12
+    NEZ     R14                 ; 1: not taken
+    FBRA    ._b_not_taken_in_r14
+.org _ex_table + 320
+_op_bne:                        ; OP_BNE
+    LD      R14, R11
+    SUB     R14, R12
+    NEZ     R14                 ; 1: taken
+    FBRA    ._b_taken_in_r14
+.org _ex_table + 328
+    JUMP    _op_none            ; (BEQ + 2: never sent)
+.org _ex_table + 336
+    JUMP    _op_none            ; (BEQ + 3: never sent)
+.org _ex_table + 344
+_op_blt:                        ; OP_BLT
+    LD      R14, R11
+    SSLT    R14, R12            ; 1: taken
+    FBRA    ._b_taken_in_r14
+.org _ex_table + 352
+_op_bge:                        ; OP_BGE
+    LD      R14, R11
+    SSLT    R14, R12            ; 1: not taken
+    FBRA    ._b_not_taken_in_r14
+.org _ex_table + 360
+_op_bltu:                       ; OP_BLTU
+    LD      R14, R11
+    SLT     R14, R12            ; 1: taken
+    FBRA    ._b_taken_in_r14
+.org _ex_table + 368
+_op_bgeu:                       ; OP_BGEU
+    LD      R14, R11
+    SLT     R14, R12            ; 1: not taken
+    FBRA    ._b_not_taken_in_r14
+.org _ex_table + 376
+    JUMP    _op_jal             ; OP_JAL
+.org _ex_table + 384
+    JUMP    _op_jalr            ; OP_JALR
+.org _ex_table + 392
+    JUMP    _op_ecall           ; OP_ECALL
+.org _ex_table + 400
+    JUMP    _op_ebreak          ; OP_EBREAK
+.org _ex_table + 408
+    JUMP    _op_mret            ; OP_MRET
+.org _ex_table + 416
+    JUMP    _op_csrrw           ; OP_CSRRW
+.org _ex_table + 424
+    JUMP    _op_csrrs           ; OP_CSRRS
+.org _ex_table + 432
+    JUMP    _op_csrrc           ; OP_CSRRC
+.org _ex_table + 440
+    JUMP    _op_illegal         ; OP_ILLEGAL
+.org _ex_table + 448
 
 ; ------------------------------------------------------------------------------
 ; A packet of the old epoch was decoded on the path a taken branch left: it
@@ -210,156 +376,37 @@ _op_illegal:
 ; ------------------------------------------------------------------------------
 ; ALU, M and Zbb: R15 = the result
 ; ------------------------------------------------------------------------------
-_op_add:
-    LD      R15, R11
-    ADD     R15, R12
-    BBRA    _forward_to_mem
-_op_sub:
-    LD      R15, R11
-    SUB     R15, R12
-    BBRA    _forward_to_mem
-_op_sll:
-    LD      R15, R11
-    SHIFTL  R15, R12            ; by R12 & 31
-    BBRA    _forward_to_mem
-_op_srl:
-    LD      R15, R11
-    SHIFTR  R15, R12
-    BBRA    _forward_to_mem
-_op_sra:
-    LD      R15, R11
-    ASHIFTR R15, R12
-    BBRA    _forward_to_mem
-_op_slt:
-    LD      R15, R11
-    SSLT    R15, R12
-    BBRA    _forward_to_mem
-_op_sltu:
-    LD      R15, R11
-    SLT     R15, R12
-    BBRA    _forward_to_mem
-_op_xor:
-    LD      R15, R11
-    XOR     R15, R12
-    BBRA    _forward_to_mem
-_op_or:
-    LD      R15, R11
-    OR      R15, R12
-    BBRA    _forward_to_mem
-_op_and:
-    LD      R15, R11
-    AND     R15, R12
-    BBRA    _forward_to_mem
-_op_lui:
-    LD      R15, R12
-    BBRA    _forward_to_mem
-_op_auipc:
-    LD      R15, R13
-    ADD     R15, R12
-    BBRA    _forward_to_mem
-_op_mem:
-    ; Loads and stores: the address; core 3 does the access
-    LD      R14, R11
-    ADD     R14, R12
-    BBRA    _forward_to_mem
 
-_op_mul:
-    LD      R15, R11
-    MULL    R15, R12
-    BBRA    _forward_to_mem
-_op_mulh:
-    LD      R15, R11
-    SMULH   R15, R12
-    BBRA    _forward_to_mem
-_op_mulhsu:
-    LD      R15, R11
-    MULHSU  R15, R12
-    BBRA    _forward_to_mem
-_op_mulhu:
-    LD      R15, R11
-    MULH    R15, R12            ; unsigned high word
-    BBRA    _forward_to_mem
 ; Particle's divides give RISC-V's results: / 0 is all ones, % 0 the
 ; dividend, INT_MIN / -1 is INT_MIN and INT_MIN % -1 is 0
-_op_div:
-    LD      R15, R11
-    SDIV    R15, R12
-    BBRA    _forward_to_mem
-_op_divu:
-    LD      R15, R11
-    DIV     R15, R12
-    BBRA    _forward_to_mem
-_op_rem:
-    LD      R15, R11
-    SMOD    R15, R12
-    BBRA    _forward_to_mem
-_op_remu:
-    LD      R15, R11
-    MOD     R15, R12
-    BBRA    _forward_to_mem
 
-_op_andn:
-    LD      R15, R12
-    NOT     R15
-    AND     R15, R11
-    BBRA    _forward_to_mem
-_op_orn:
-    LD      R15, R12
-    NOT     R15
-    OR      R15, R11
-    BBRA    _forward_to_mem
-_op_xnor:
-    LD      R15, R11
-    XOR     R15, R12
-    NOT     R15
-    BBRA    _forward_to_mem
-_op_clz:
-    CLZ     R15, R11
-    BBRA    _forward_to_mem
 _op_max:
     LD      R15, R11
     LD      R14, R11
     SSLT    R14, R12
-    BBRA.Z  R14, _forward_to_mem    ; A >= B: A
+    JUMP.Z  R14, _forward_to_mem    ; A >= B: A
     LD      R15, R12
-    BBRA    _forward_to_mem
+    JUMP    _forward_to_mem
 _op_maxu:
     LD      R15, R11
     LD      R14, R11
     SLT     R14, R12
-    BBRA.Z  R14, _forward_to_mem
+    JUMP.Z  R14, _forward_to_mem
     LD      R15, R12
-    BBRA    _forward_to_mem
+    JUMP    _forward_to_mem
 _op_min:
     LD      R15, R11
     LD      R14, R11
     SSLT    R14, R12
-    BBRA.NZ R14, _forward_to_mem    ; A < B: A
+    JUMP.NZ R14, _forward_to_mem    ; A < B: A
     LD      R15, R12
-    BBRA    _forward_to_mem
+    JUMP    _forward_to_mem
 _op_minu:
     LD      R15, R11
     LD      R14, R11
     SLT     R14, R12
-    BBRA.NZ R14, _forward_to_mem
+    JUMP.NZ R14, _forward_to_mem
     LD      R15, R12
-    BBRA    _forward_to_mem
-_op_sext_b:
-    SBEXTR  R15, R11, 0, 8
-    BBRA    _forward_to_mem
-_op_sext_h:
-    SBEXTR  R15, R11, 0, 16
-    BBRA    _forward_to_mem
-_op_zext_h:
-    BEXTR   R15, R11, 0, 16
-    BBRA    _forward_to_mem
-_op_rol:
-    LD      R15, R11
-    ROTL    R15, R12
-    JUMP    _forward_to_mem
-_op_ror:
-    LD      R15, R11
-    ROTR    R15, R12
     JUMP    _forward_to_mem
 
 ; ------------------------------------------------------------------------------
@@ -368,18 +415,6 @@ _op_ror:
 ; wrong. R14 = 1 if the branch is not taken (BEQ, BGE, BGEU) or taken (BNE,
 ; BLT, BLTU); XOR with the guess tells whether to redirect.
 ; ------------------------------------------------------------------------------
-_op_beq:
-    LD      R14, R11
-    SUB     R14, R12
-    NEZ     R14                 ; 1: not taken
-    FBRA    ._b_not_taken_in_r14
-_op_bge:
-    LD      R14, R11
-    SSLT    R14, R12            ; 1: not taken
-    FBRA    ._b_not_taken_in_r14
-_op_bgeu:
-    LD      R14, R11
-    SLT     R14, R12            ; 1: not taken
 ._b_not_taken_in_r14:
     ; wrong if not taken == guessed taken
     LD      R4, R10
@@ -387,18 +422,6 @@ _op_bgeu:
     XOR     R14, R4
     FBRA.Z  R14, _b_wrong
     JUMP    _ex_main_loop
-_op_bne:
-    LD      R14, R11
-    SUB     R14, R12
-    NEZ     R14                 ; 1: taken
-    FBRA    ._b_taken_in_r14
-_op_blt:
-    LD      R14, R11
-    SSLT    R14, R12            ; 1: taken
-    FBRA    ._b_taken_in_r14
-_op_bltu:
-    LD      R14, R11
-    SLT     R14, R12            ; 1: taken
 ._b_taken_in_r14:
     ; wrong if taken != guessed taken
     LD      R4, R10
