@@ -40,15 +40,21 @@ _reset_vector:
 _mem_main_loop:
     FIFO.R  R10, R0             ; control word
     FIFO.R  R11, R0             ; result
-    FIFO.R  R12, R0             ; address
-    FIFO.R  R13, R0             ; store data
     BEXTR   R4, R10, 8, 5
     SHIFTL  R4, 3               ; R4 = Rd * 8, its slot in core 1's register file
     LD      R14, R10
     AND     R14, R1
     FBRA.NZ R14, _not_alu       ; a memory operation or a cancel
+    ; An ALU result: the writeback first (core 1 may be waiting for it), then
+    ; the packet's address and store data words, which it doesn't use
+    FIFO.W  R4, R2              ; Rd * 8
+    FIFO.W  R11, R2             ; the value
+    FIFO.R  R12, R0
+    FIFO.R  R13, R0
+    BBRA    _mem_main_loop
 _send_wb_tokens:
-    ; A writeback for core 1 (one for x0 is ignored there)
+    ; A load's or a cancel's writeback for core 1, once all four words are
+    ; read (one for x0 is ignored there)
     FIFO.W  R4, R2              ; Rd * 8 (+ 0x800: a cancel)
     FIFO.W  R11, R2             ; the value
     BBRA    _mem_main_loop
@@ -65,6 +71,8 @@ _send_wb_tokens:
 ; stores SB, SH, SW; 11 FENCE.I.
 ; ------------------------------------------------------------------------------
 _not_alu:
+    FIFO.R  R12, R0             ; address
+    FIFO.R  R13, R0             ; store data
     LD      R14, R10
     AND     R14, 4
     ; Cancels are rare, so they're out of line: a taken conditional branch

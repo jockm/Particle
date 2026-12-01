@@ -70,18 +70,22 @@ _reset_vector:
 ; Send [R10, R15, R14, R13] to core 3, then the main loop
 ; ==============================================================================
 _forward_to_mem:
-    ; Wait while exToMem holds 128 words or more (a FIFO.W without room is
-    ; dropped): core 3 may be waiting for core 0 to take its mirrored stores,
-    ; which core 0 does only while its own queue is full (462)
-    FIFO.STAT R9, R2
-    SHIFTR  R9, 15
-    BBRA.NZ R9, _forward_to_mem
     FIFO.W  R10, R2             ; control word
     FIFO.W  R15, R2             ; result
     FIFO.W  R14, R2             ; address / target
     FIFO.W  R13, R2             ; word 3 (a store's data)
 
 _ex_main_loop:
+    ; Wait while exToMem holds 128 words or more (a FIFO.W without room is
+    ; dropped): core 3 may be waiting for core 0 to take its mirrored stores,
+    ; which core 0 does only while its own queue is full (462). Checked here,
+    ; before reading a packet, rather than before forwarding it: core 2 is
+    ; the only core writing exToMem and forwards at most one packet for each
+    ; it reads, so the room is still there then, and the check is off the
+    ; writeback's round trip (it mostly runs while core 2 waits for a packet)
+    FIFO.STAT R9, R2
+    SHIFTR  R9, 15
+    BBRA.NZ R9, _ex_main_loop
     FIFO.R  R10, R0             ; control word
     FIFO.R  R11, R0             ; operand A
     FIFO.R  R12, R0             ; operand B

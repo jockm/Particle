@@ -5,7 +5,7 @@
 //
 // dart run bin/profile_parcore.dart --guest <guest.bin>
 //     [--firmware <dir>] [--work <dir>] [--max-cycles <n>] [--top <n>]
-//     [--branches]
+//     [--branches] [--clock-mhz <n>]
 //
 // Runs ParcoreTop in Verilator with the stage firmware from --firmware
 // (default ../../build/parcore/riscv: core0_if.bin ... core3_mem.bin and
@@ -16,7 +16,10 @@
 // jump, or a redirect). It prints:
 //   * the run's cycles and RISC-V instructions (from the RV32 reference model
 //     running the same guest) and the cycles per RISC-V instruction, overall
-//     and for each phase: a phase starts when the guest stores a value from
+//     and for each phase, with the effective MHz: the clock (--clock-mhz,
+//     default 100, the Particle cores' clock) over the cycles per RISC-V
+//     instruction, the clock of a RISC-V core running one instruction a
+//     cycle as fast. A phase starts when the guest stores a value from
 //     1 to 15 to the LEDs (apps/riscv/bench.S does this);
 //   * for each core, the share of cycles running, waiting in a FIFO.R and in
 //     bubbles, and the routines (labels from the .lst) taking the most cycles.
@@ -54,7 +57,7 @@ Never usage(String message) {
   stderr.writeln('profile_parcore: $message');
   stderr.writeln('usage: dart run bin/profile_parcore.dart --guest <guest.bin> '
       '[--firmware <dir>] [--work <dir>] [--max-cycles <n>] [--top <n>] '
-      '[--branches]');
+      '[--branches] [--clock-mhz <n>]');
   exit(2);
 }
 
@@ -285,6 +288,7 @@ Future<void> main(List<String> args) async {
     'work': '/tmp/parcore_profile',
     'max-cycles': '50000000',
     'top': '8',
+    'clock-mhz': '100',
   };
   var branches = false;
   for (var i = 0; i < args.length; i++) {
@@ -294,7 +298,7 @@ Future<void> main(List<String> args) async {
       continue;
     }
     if (!opt.startsWith('--') ||
-        !['guest', 'firmware', 'work', 'max-cycles', 'top'].contains(opt.substring(2))) {
+        !['guest', 'firmware', 'work', 'max-cycles', 'top', 'clock-mhz'].contains(opt.substring(2))) {
       usage('unknown option: $opt');
     }
     if (i + 1 >= args.length) usage('$opt needs a value');
@@ -305,6 +309,8 @@ Future<void> main(List<String> args) async {
   final work = opts['work']!;
   final maxCycles = int.parse(opts['max-cycles']!);
   final topN = int.parse(opts['top']!);
+  final clockMhz = double.tryParse(opts['clock-mhz']!);
+  if (clockMhz == null || clockMhz <= 0) usage('--clock-mhz needs a positive number');
 
   List<int> read(String path) {
     final f = File(path);
@@ -414,11 +420,18 @@ Future<void> main(List<String> args) async {
       radix: 16);
 
   String each(int c, int n) => n == 0 ? '-' : (c / n).toStringAsFixed(1);
+  // The effective MHz: instructions per microsecond at clockMhz
+  String mhz(int c, int n) => c == 0 ? '-' : (clockMhz * n / c).toStringAsFixed(2);
+  final clockText = clockMhz == clockMhz.roundToDouble()
+      ? clockMhz.toStringAsFixed(0)
+      : '$clockMhz';
 
   stdout.writeln();
   stdout.writeln('Parcore profile of ${opts['guest']}');
   stdout.writeln('  ${_num(cycles)} cycles for ${_num(instructions)} RISC-V instructions: '
       '${each(cycles, instructions)} cycles each');
+  stdout.writeln('  Effective MHz with the cores at $clockText MHz: ${mhz(cycles, instructions)} '
+      '(RISC-V instructions per microsecond)');
   final a0Ok = a0 == ref.regs[10];
   stdout.writeln('  a0 = 0x${a0.toRadixString(16).padLeft(8, '0')} '
       '(${a0Ok ? 'matches the reference model' : 'DIFFERS from the reference model: 0x${ref.regs[10].toRadixString(16).padLeft(8, '0')}'})');
@@ -434,7 +447,7 @@ Future<void> main(List<String> args) async {
   ];
   if (phases.isNotEmpty) {
     stdout.writeln();
-    stdout.writeln('  Phase   RISC-V instructions      Cycles   Cycles each');
+    stdout.writeln('  Phase   RISC-V instructions      Cycles   Cycles each   Effective MHz');
     for (final i in phases) {
       final value = phaseSteps[i].$1;
       final steps = (i + 1 < phaseSteps.length ? phaseSteps[i + 1].$2 : instructions) -
@@ -444,7 +457,7 @@ Future<void> main(List<String> args) async {
       final stop = ledChanges.where((c) => c.$2 == next && (start == null || c.$1 > start)).firstOrNull?.$1;
       final c = (start != null && stop != null) ? stop - start : 0;
       stdout.writeln('  ${'$value'.padLeft(5)}   ${_num(steps).padLeft(19)}   ${_num(c).padLeft(10)}   '
-          '${each(c, steps).padLeft(11)}');
+          '${each(c, steps).padLeft(11)}   ${mhz(c, steps).padLeft(13)}');
     }
   }
 

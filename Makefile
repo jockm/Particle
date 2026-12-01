@@ -514,10 +514,14 @@ parcore-prog:
 # (overall and per phase) and where each stage core's cycles go
 PARCORE_PROFILE_GUEST ?= apps/riscv/bench.S
 PARCORE_PROFILE_BIN   := $(BUILD_DIR)/riscv/$(basename $(notdir $(PARCORE_PROFILE_GUEST))).bin
+# The Particle cores' clock for the effective MHz (RISC-V instructions per
+# microsecond)
+PARCORE_PROFILE_MHZ   ?= 100
 
 parcore-profile: setup firmware
 	@bash apps/riscv/build_riscv_guest.sh "$(PARCORE_PROFILE_GUEST)" "$(PARCORE_PROFILE_BIN)"
-	@cd $(PARCORE_DIR) && $(DART) run bin/profile_parcore.dart --guest ../../$(PARCORE_PROFILE_BIN)
+	@cd $(PARCORE_DIR) && $(DART) run bin/profile_parcore.dart --guest ../../$(PARCORE_PROFILE_BIN) \
+		--clock-mhz $(PARCORE_PROFILE_MHZ)
 	@$(DOT_CLEAN_CMD)
 
 # The same, with the bubbles after each branch, jump and other instruction
@@ -525,7 +529,7 @@ parcore-profile: setup firmware
 parcore-profile-branches: setup firmware
 	@bash apps/riscv/build_riscv_guest.sh "$(PARCORE_PROFILE_GUEST)" "$(PARCORE_PROFILE_BIN)"
 	@cd $(PARCORE_DIR) && $(DART) run bin/profile_parcore.dart --guest ../../$(PARCORE_PROFILE_BIN) \
-		--branches --work /tmp/parcore_profile_branches
+		--branches --work /tmp/parcore_profile_branches --clock-mhz $(PARCORE_PROFILE_MHZ)
 	@$(DOT_CLEAN_CMD)
 
 parcore-flash:
