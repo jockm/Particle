@@ -272,7 +272,7 @@ The demo guest, `apps/riscv/hello.S`, prints a banner, echoes what you type, sho
 | `make parcore-size` | The size of each kind of core and of every module (LUT4s, flip-flops, block RAMs and so on), without place and route: `build/parcore_ulx3s/size_report.txt` |
 | `make parcore-timing` | The last `parcore-bit`'s Fmax and critical path |
 | `make parcore-profile` | Runs `PARCORE_PROFILE_GUEST` (default `apps/riscv/bench.S`) on Parcore in Verilator and prints the cycles per RISC-V instruction, overall and per phase, and where each stage core's cycles go (see [Profiling](#profiling)) |
-| `make parcore-pano` | Generates the Pano G2 design with that image (`PANO_CLOCK_HZ`, 25 MHz), converts it with `sv2v`, and builds it with ISE in the VM: `build/panog2/panog2_parcore.bit` (`make pano-prog PANO_BIT=...` loads it, `make pano-term` opens the guest's console; see [configuration_guide.md](configuration_guide.md#the-pano-logic-g2)) |
+| `make parcore-pano` | Generates the Pano G2 design with that image (`PANO_CLOCK_HZ`, 25 MHz), converts it with `sv2v`, and builds it with ISE in the VM: `build/panog2/panog2_parcore.bit` (`make pano-prog` loads it, `make pano-term` opens the guest's console; see [configuration_guide.md](configuration_guide.md#the-pano-logic-g2)) |
 | `make parcore-prog`, `make parcore-flash` | Load the bitstream into the ULX3S, or write it to its flash |
 | `make parcore-console`, `make parcore-status`, `make parcore-load` | pmon, the conductor's console, through a USB serial adapter on `gp[0]`/`gp[1]` (`PMON_PORT`; see [pmon](pmon.md)) |
 | `make parcore-flash-image-jtag`, `make parcore-flash-image` | Write the boot image into the board's flash at 0x400000, for a `PARCORE_REAL_FLASH=1` bitstream: over JTAG, or through pmon |

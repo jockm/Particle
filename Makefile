@@ -150,7 +150,7 @@ help:
 	@echo "                          build/panog2/panog2_particle.bit"
 	@echo "  make parcore-pano     - Parcore running PARCORE_GUEST (apps/riscv/hello.S), booted from an on-chip ROM:"
 	@echo "                          build/panog2/panog2_parcore.bit (the guest's UART on the console; no pmon yet)"
-	@echo "  make pano-prog        - Load PANO_BIT (default build/panog2/panog2_blink.bit) over JTAG; the flash is untouched"
+	@echo "  make pano-prog        - Load the last bitstream built (or PANO_BIT=...) over JTAG; the flash is untouched"
 	@echo "  make pano-term        - Open the serial console (PANO_PORT=..., PANO_BAUD=1000000); Ctrl-] leaves"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
 	@echo "  make firmware         - Assemble all Parcore pipeline microkernels"
@@ -316,7 +316,11 @@ PANO_DIR      ?= Projects/particle-pano
 PANO_JTAG_POS ?= 1
 PANO_SRC      := $(ROHD_DIR)/boards/panog2
 PANO_BLD      := $(BUILD_DIR)/panog2
-PANO_BIT      ?= $(PANO_BLD)/panog2_blink.bit
+# The bitstream pano-prog loads: the last one a *-pano target built (each
+# notes it in PANO_LAST), unless PANO_BIT is given. Read when pano-prog runs,
+# so make particle-pano pano-prog loads what it just built.
+PANO_LAST     := $(PANO_BLD)/last_bit
+PANO_BIT      ?= $(shell cat $(PANO_LAST) 2> /dev/null)
 PANO_PROGRAM  ?= apps/asm/panog2_echo.asm
 PANO_CLOCK_HZ ?= 25000000
 PANO_BAUD     ?= 1000000
@@ -343,7 +347,8 @@ define pano_build
 	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1)"
 	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='$(2)' PANO_TOP_MODULE='$(5)' bash ise_build.sh $(1) $(PANO_PART) $(4) $(1).v"
 	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$(f)) $(PANO_BLD)/
-	@echo "==> Bitstream: $(PANO_BLD)/$(1).bit (reports beside it)"
+	@echo "$(PANO_BLD)/$(1).bit" > $(PANO_LAST)
+	@echo "==> Bitstream: $(PANO_BLD)/$(1).bit (reports beside it); make pano-prog loads it"
 endef
 
 blink-pano:
@@ -351,7 +356,7 @@ blink-pano:
 
 uart-pano:
 	$(call pano_build,panog2_uart,CLK_HZ=$(PANO_CLOCK_HZ) BAUD=$(PANO_BAUD),$(PANO_SRC),panog2_uart.ucf)
-	@echo "    $(PANO_BAUD) baud from a $(PANO_CLOCK_HZ) Hz clock: load it with make pano-prog PANO_BIT=$(PANO_BLD)/panog2_uart.bit"
+	@echo "    $(PANO_BAUD) baud from a $(PANO_CLOCK_HZ) Hz clock"
 
 # The same console test from Particle's own UART: ROHD's SystemVerilog,
 # converted to Verilog-2001 with sv2v, then built as above
@@ -363,7 +368,7 @@ uart-rohd-pano: setup
 	@echo "==> sv2v: $(PANO_BLD)/rohd/panog2_uart_rohd.v"
 	@$(SV2V) $(PANO_BLD)/rohd/panog2_uart_rohd.sv > $(PANO_BLD)/rohd/panog2_uart_rohd.v
 	$(call pano_build,panog2_uart_rohd,,$(PANO_BLD)/rohd,panog2_uart.ucf)
-	@echo "    $(PANO_BAUD) baud from a $(PANO_CLOCK_HZ) Hz clock: load it with make pano-prog PANO_BIT=$(PANO_BLD)/panog2_uart_rohd.bit"
+	@echo "    $(PANO_BAUD) baud from a $(PANO_CLOCK_HZ) Hz clock"
 
 # One Particle core (ParticleSingleCoreTop) running PANO_PROGRAM from its
 # 64 KiB of block RAM, inside panog2_board (lib/panog2_board.dart): the
@@ -382,7 +387,7 @@ particle-pano: setup $(PASM_BIN) $(PASM_LINT_BIN)
 	@$(SV2V) $(PANO_BLD)/particle/particle_core.sv > $(PANO_BLD)/particle/particle_core.v
 	@cat $(PANO_BLD)/particle/panog2_board.v $(PANO_BLD)/particle/particle_core.v > $(PANO_BLD)/particle/panog2_particle.v
 	$(call pano_build,panog2_particle,,$(PANO_BLD)/particle,panog2_uart.ucf,panog2_board,$(PANO_BLD)/particle/program_bank0.hex $(PANO_BLD)/particle/program_bank1.hex)
-	@echo "    $(PANO_PROGRAM) at $(PANO_CLOCK_HZ) Hz, console $(PANO_BAUD) baud: load it with make pano-prog PANO_BIT=$(PANO_BLD)/panog2_particle.bit"
+	@echo "    $(PANO_PROGRAM) at $(PANO_CLOCK_HZ) Hz, console $(PANO_BAUD) baud"
 
 # Parcore (bin/generate_parcore_panog2.dart) inside panog2_board, at
 # PANO_CLOCK_HZ: the conductor boots the stage cores from the image
@@ -403,11 +408,14 @@ parcore-pano: parcore-image
 	@$(SV2V) $(PANO_BLD)/parcore/parcore_core.sv > $(PANO_BLD)/parcore/parcore_core.v
 	@cat $(PANO_BLD)/parcore/panog2_board.v $(PANO_BLD)/parcore/parcore_core.v > $(PANO_BLD)/parcore/panog2_parcore.v
 	$(call pano_build,panog2_parcore,,$(PANO_BLD)/parcore,panog2_uart.ucf,panog2_board,$(PANO_PARCORE_FILES))
-	@echo "    $(PARCORE_GUEST) at $(PANO_CLOCK_HZ) Hz: load it with make pano-prog PANO_BIT=$(PANO_BLD)/panog2_parcore.bit"
+	@echo "    $(PARCORE_GUEST) at $(PANO_CLOCK_HZ) Hz"
 
 pano-prog:
+	@if [ -z "$(PANO_BIT)" ]; then \
+		echo "[FAIL] Nothing built yet: build a design first (make blink-pano, say), or give PANO_BIT=..."; exit 1; \
+	fi
 	@if [ ! -f "$(PANO_BIT)" ]; then \
-		echo "[FAIL] $(PANO_BIT) not found: build it first (make blink-pano, say), or give PANO_BIT=..."; exit 1; \
+		echo "[FAIL] $(PANO_BIT) not found: build it first, or give PANO_BIT=..."; exit 1; \
 	fi
 	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/prog"
 	@scp -q "$(PANO_BIT)" $(PANO_HOST):$(PANO_DIR)/prog/load.bit
