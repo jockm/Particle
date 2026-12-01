@@ -51,7 +51,8 @@ class ParticleSingleCoreTop extends Module {
     required Logic resetN,
     required Logic ftdiRxPin,
     required Logic gpioRxPin,
-    this.config = const CpuConfig(systemClockHz: 35000000),
+    this.config =
+        const CpuConfig(systemClockHz: 35000000, enableWideFetch: true),
     this.ftdiBaud = 1000000,
     List<int>? programBytes,
     int programBase = 0x100,
@@ -114,6 +115,9 @@ class ParticleSingleCoreTop extends Module {
     // Core
     // -------------------------------------------------------------------------
     final memARData = Logic(name: 'memARData', width: 16);
+    final wide = config.enableWideFetch;
+    final memARDataNext =
+        wide ? Logic(name: 'memARDataNext', width: 16) : null;
     final memBRData = Logic(name: 'memBRData', width: 32);
     final fifoPopData = Logic(name: 'fifoPopData', width: 32);
     final fifoStatus = Logic(name: 'fifoStatus', width: 32);
@@ -122,6 +126,7 @@ class ParticleSingleCoreTop extends Module {
       clk: clk,
       reset: coreReset,
       memPortARData: memARData,
+      memPortARDataNext: memARDataNext,
       memPortBRData: memBRData,
       mboxStrobeIn: Const(0),
       mboxVectorIn: Const(0, width: 4),
@@ -138,6 +143,7 @@ class ParticleSingleCoreTop extends Module {
     ram = ParticleBlockRamTdp(
       clk: clk,
       addrA: core.memPortAAddr.slice(addrBits - 1, 1),
+      addrA0: wide ? core.memPortABank0Addr.slice(addrBits - 1, 2) : null,
       addrB: core.memPortBAddr.slice(addrBits - 1, 2),
       wDataB: core.memPortBWData,
       bEnB: core.memPortBBEn,
@@ -148,9 +154,11 @@ class ParticleSingleCoreTop extends Module {
       loadOffset: programBase,
       initFileBank0: initFileBank0,
       initFileBank1: initFileBank1,
+      wideA: wide,
       name: 'ram',
     );
     memARData <= ram.rDataA;
+    if (wide) memARDataNext! <= ram.rDataANext;
     memBRData <= ram.rDataB;
 
     // -------------------------------------------------------------------------

@@ -95,7 +95,7 @@ Future<void> main(List<String> args) async {
   if (outDir == null) usage('--out is required');
   if (base.isOdd) usage('--base must be even: $base');
 
-  final cfg = CpuConfig(systemClockHz: clockHz);
+  final cfg = CpuConfig(systemClockHz: clockHz, enableWideFetch: true);
   final memBytes = cfg.tcmSizeBytes;
 
   final pll = () {

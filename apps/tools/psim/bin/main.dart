@@ -318,6 +318,7 @@ void main(List<String> args) {
   var clockKhz = 25000;
   var coreId = 0;
   var loadOverlap = false;
+  var wideFetch = false;
   var coreOptions = false;
 
   for (var i = 0; i < args.length; i++) {
@@ -371,6 +372,9 @@ void main(List<String> args) {
     } else if (arg == "--load-overlap") {
       loadOverlap = true;
       coreOptions = true;
+    } else if (arg == "--wide-fetch") {
+      wideFetch = true;
+      coreOptions = true;
     } else if (arg == "-C" || arg == "--cluster") {
       if (i + 1 >= args.length) {
         stderr.writeln("[ERROR] $arg needs a cluster file");
@@ -402,7 +406,7 @@ void main(List<String> args) {
       return;
     }
     if (leftOut.isNotEmpty || coreOptions) {
-      stderr.writeln("[ERROR] With -C, set pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, mem_size and clock_khz per core in the cluster file");
+      stderr.writeln("[ERROR] With -C, set pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, wide_fetch, mem_size and clock_khz per core in the cluster file");
       exitCode = exitPsimError;
       return;
     }
@@ -415,6 +419,7 @@ void main(List<String> args) {
   core.clockKhz = clockKhz;
   core.id = coreId;
   core.loadOverlap = loadOverlap;
+  core.wideFetch = wideFetch;
   core.pointerModes = !leftOut.contains("pointer_modes");
   core.subword = !leftOut.contains("subword");
   core.shadowBank = !leftOut.contains("shadow_bank");

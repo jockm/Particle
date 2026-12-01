@@ -39,6 +39,8 @@ class ParcoreConfig {
     enableImmBextr: false,
     // It wakes cores (an MBOX); it never sleeps itself
     enableWaitHalt: false,
+    // Two halfwords a fetch (row 26): no bubble after a 2-word instruction
+    enableWideFetch: true,
   );
 
   /// Core 0: Instruction Fetch Stage (IF)
@@ -57,6 +59,7 @@ class ParcoreConfig {
     enableSubword: true,
     enableMboxReceive: true,
     enableShadowBank: false,
+    enableWideFetch: true,
   );
 
   /// Core 1: Instruction Decode Stage (ID) & Register Scoreboard
@@ -77,6 +80,7 @@ class ParcoreConfig {
     // Its firmware uses none of the 2-word instructions: it is assembled
     // with -D __NO_LONG_BRANCHES (the Makefile)
     enableLongBranches: false,
+    enableWideFetch: true,
   );
 
   /// Core 2: Execute Stage (EX)
@@ -92,6 +96,7 @@ class ParcoreConfig {
     enableSubword: false,
     enableMboxReceive: false,
     enableShadowBank: false,
+    enableWideFetch: true,
   );
 
   /// Core 3: Memory Access Stage (MEM) + FTDI Console UART (guest I/O)
@@ -114,6 +119,7 @@ class ParcoreConfig {
     // Its firmware uses none of the 2-word instructions: it is assembled
     // with -D __NO_LONG_BRANCHES (the Makefile)
     enableLongBranches: false,
+    enableWideFetch: true,
   );
 
   /// Core 4: Writeback Stage (WB)

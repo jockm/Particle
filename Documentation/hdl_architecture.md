@@ -18,7 +18,7 @@ The core is a pipeline with these stages:
 
 | Stage | What happens |
 |---|---|
-| F | presents the address of the next halfword on port A |
+| F | presents the address of the next halfword on port A (with `enableWideFetch` the memory returns the halfword after it too) |
 | D | receives that halfword, decodes it, reads the register file, and decides the unconditional `FBRA`/`BBRA` imm8 branches |
 | E | executes, with operands forwarded from the previous two cycles' writes; decides every other branch, jumps, traps and `MBOX` entry |
 | W | writes the register for loads, `TAS` and the multiplier, the cycle after E; E is empty then, unless the core has `enableLoadOverlap` (below) |
@@ -31,8 +31,8 @@ Most instructions take one cycle:
 | Conditional branches not taken | 1 |
 | `FBRA`/`BBRA` imm8 (decided in D) | 2 |
 | Conditional branches taken, jumps, `TRAP`, and the serialising `XCHG`, `XCHGALL`, `XCHGMOST` (decided in E: the two halfwords behind are dropped) | 3 |
-| `LDI`, `LDIS`, `LEA`, `BEXTR`/`SBEXTR Rr, Rl, pos, len`, and the 2-word branches not taken (the second halfword arrives while the first is in D) | 2 |
-| The 2-word branches taken (`BRA`, `BRA.cc`, `BEQ`, `BNE`, `RJUMP disp16`; decided in E) | 3 (a far jump with `LDI R14` + `JMP` takes 5) |
+| `LDI`, `LDIS`, `LEA`, `BEXTR`/`SBEXTR Rr, Rl, pos, len`, and the 2-word branches not taken (the second halfword arrives while the first is in D) | 2; 1 with `enableWideFetch` (below) |
+| The 2-word branches taken (`BRA`, `BRA.cc`, `BEQ`, `BNE`, `RJUMP disp16`; decided in E) | 3 (a far jump with `LDI R14` + `JMP` takes 5; 4 with `enableWideFetch`) |
 | Loads, `TAS`, `MULL`, `MULH`, `SMULH`, `MULHSU` (the register is written in W) | 2; 1 with `enableLoadOverlap` when the next instruction leaves the register alone |
 | `DIV`, `MOD`, `SDIV`, `SMOD` and their immediate forms | 34 (fewer for a division by zero or `INT_MIN / -1`) |
 | `FIFO.R` on an empty channel | stalls until data arrives |
@@ -57,6 +57,8 @@ E computes every PC-relative target with one adder, on halfwords: `pc/2 + offset
 ### Registers
 
 The register file has two write ports. Port 1 takes an instruction's result and loaded data; port 2 takes pointer updates (the `(Rr++)`, `(++Rr)`, `(Rr--)` and `(--Rr)` modes), `FIFO.TRYR`'s status in R14, and R14 on trap entry. When an instruction writes the same register twice, the result matches psim: a load through its own pointer (`LD32 R5, (R5++)`) keeps the loaded value, `FIFO.TRYR R14, Rl` keeps the status, and a store through its own pointer (`ST32 (--R15), R15`) stores the updated pointer.
+
+**Wide fetch** (`enableWideFetch`, road_to_ghz.md row 26). Without it a 2-word instruction leaves a bubble: its second halfword arrives while it is in D, but the halfword after that hasn't been fetched yet. With it, port A of `ParticleBlockRamTdp` (option `wideA`) also returns the next halfword, `rDataANext`, which the core takes as `memPortARDataNext`. Consecutive halfwords are always in opposite banks, so it costs no block RAM: for a halfword at 4n both banks read word n; at 4n+2, bank 1 reads word n and bank 0 word n+1. Bank 0's word comes from the core (`memPortABank0Addr`, the memory's `addrA0`): a second address chosen by the same conditions as the fetch address, from adders on the fetch PC (`fPc + 4`, `+ 6`, `+ 2`), or the plain target on a redirect (the halfword after a target is never used, since the target is the start of an instruction). An incrementer in the memory instead put a carry chain after the fetch-address mux, which cost the single core 44.8 to 39.9 MHz (523). When a 2-word instruction goes to E, D takes the instruction after it from `memPortARDataNext` and fetch moves on by 4 instead of 2; in every other case fetch works as without it. A core without it is the same logic as before. `cpu_core_test.dart` checks the cycle counts, and the differential test runs every program on such a core too.
 
 The registers live in LUT RAM rather than flip-flops (about 380 LUT4s, 83 flip-flops and 32 `TRELLIS_DPR16X4` cells, against 2,605 LUT4s and 960 flip-flops before):
 

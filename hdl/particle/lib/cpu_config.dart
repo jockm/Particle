@@ -70,6 +70,14 @@ class CpuConfig {
   /// that cycle is a bubble. Default: false.
   final bool enableLoadOverlap;
 
+  /// Fetch reads two halfwords a cycle (row 26 of road_to_ghz.md): the
+  /// memory's port A also gives the next halfword (memPortARDataNext, from
+  /// ParticleBlockRamTdp's wideA), so a 2-word instruction (LDI, LDIS, LEA,
+  /// the long branches, immediate BEXTR) leaves no bubble behind it. The
+  /// core then needs memPortARDataNext, and gives bank 0's address
+  /// (memPortABank0Addr, the memory's addrA0). Default: false.
+  final bool enableWideFetch;
+
   /// On-chip tightly-coupled BRAM size in bytes (Default: 64 KB)
   final int tcmSizeBytes;
 
@@ -113,6 +121,7 @@ class CpuConfig {
     this.enableImmBextr = true,
     this.enableWaitHalt = true,
     this.enableLoadOverlap = false,
+    this.enableWideFetch = false,
     this.tcmSizeBytes = 65536,
     this.mmioBaseAddr = 0xF0000000,
     this.enableUlx3sFtdiUart = true,
@@ -141,6 +150,7 @@ class CpuConfig {
         enableImmBextr: enableImmBextr,
         enableWaitHalt: enableWaitHalt,
         enableLoadOverlap: enableLoadOverlap,
+        enableWideFetch: enableWideFetch,
         tcmSizeBytes: tcmSizeBytes,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
@@ -169,5 +179,6 @@ class CpuConfig {
       (enableImmBextr ? 0x0040 : 0) |
       (enableWaitHalt ? 0x0080 : 0) |
       (enableMboxReceive ? 0x0100 : 0) |
-      (enableLoadOverlap ? 0x0200 : 0);
+      (enableLoadOverlap ? 0x0200 : 0) |
+      (enableWideFetch ? 0x0400 : 0);
 }

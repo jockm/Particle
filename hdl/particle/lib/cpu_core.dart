@@ -17,7 +17,14 @@ class ParticleCpuCore extends Module {
 
   // Memory Port A: Instruction Fetch (16-bit)
   Logic get memPortARData => input('memPortARData');
+
+  /// The halfword after memPortARData's (only with enableWideFetch).
+  Logic get memPortARDataNext => input('memPortARDataNext');
   Logic get memPortAAddr => output('memPortAAddr');
+
+  /// With enableWideFetch: the byte address whose word memory bank 0 reads
+  /// on port A (ParticleBlockRamTdp's addrA0 is its word index).
+  Logic get memPortABank0Addr => output('memPortABank0Addr');
 
   // Memory Port B: Data Load/Store (32-bit)
   Logic get memPortBRData => input('memPortBRData');
@@ -98,6 +105,7 @@ class ParticleCpuCore extends Module {
     required Logic clk,
     required Logic reset,
     required Logic memPortARData,
+    Logic? memPortARDataNext,
     required Logic memPortBRData,
     required Logic mboxStrobeIn,
     required Logic mboxVectorIn,
@@ -115,6 +123,14 @@ class ParticleCpuCore extends Module {
     addInput('clk', clk);
     addInput('reset', reset);
     addInput('memPortARData', memPortARData, width: ParticleWidths.inst);
+    if (config.enableWideFetch) {
+      if (memPortARDataNext == null) {
+        throw ArgumentError(
+            'enableWideFetch needs memPortARDataNext (the next halfword)');
+      }
+      addInput('memPortARDataNext', memPortARDataNext,
+          width: ParticleWidths.inst);
+    }
     addInput('memPortBRData', memPortBRData, width: ParticleWidths.word);
     addInput('mboxStrobeIn', mboxStrobeIn);
     addInput('mboxVectorIn', mboxVectorIn, width: ParticleWidths.trapVector);
@@ -134,6 +150,9 @@ class ParticleCpuCore extends Module {
         width: ParticleWidths.word);
 
     addOutput('memPortAAddr', width: ParticleWidths.word);
+    if (config.enableWideFetch) {
+      addOutput('memPortABank0Addr', width: ParticleWidths.word);
+    }
     addOutput('memPortBAddr', width: ParticleWidths.word);
     addOutput('memPortBWData', width: ParticleWidths.word);
     addOutput('memPortBBEn', width: ParticleWidths.byteEnable);
@@ -171,6 +190,8 @@ class ParticleCpuCore extends Module {
     // its data in the next.
     //   F  presents the fetch address (memPortAAddr)
     //   I  the instruction arrives (memPortARData) and is latched into D
+    //      (with enableWideFetch the halfword after it arrives too, as
+    //      memPortARDataNext)
     //   D  decode and register read; PC-relative branches that can be decided
     //      here (no register still being written) redirect the fetch
     //   E  execute, with the operands forwarded from the last cycle's writes;
@@ -1192,9 +1213,18 @@ class ParticleCpuCore extends Module {
     // Fetch. The halfword arriving now is dropped on a redirect, and when it
     // is the immediate of the LDI going to E; it is fetched again when D can't
     // take it.
+    //
+    // With enableWideFetch, when it is that immediate D takes the halfword
+    // after it (memPortARDataNext) instead, and fetch moves on by 4: no
+    // bubble after a 2-word instruction. dAdvance already excludes an E
+    // redirect, and D's own redirects are never 2-word instructions. Built
+    // only for such a core, so a core without it is the same logic as before.
     // -------------------------------------------------------------------------
     final dropArriving = (eRedirect | dRedirect | (dAdvance & dIsLdi)).named('dropArriving');
     final dCapture = (fValid & ~dropArriving & (~dValid | dAdvance)).named('dCapture');
+    final dCaptureNext = config.enableWideFetch
+        ? (dAdvance & dIsLdi).named('dCaptureNext')
+        : null;
     final fetchAddr = Logic(name: 'fetchAddr', width: 32);
     Combinational([
       fetchAddr < fPc + Const(2, width: 32),
@@ -1204,11 +1234,46 @@ class ParticleCpuCore extends Module {
         If(dRedirect, then: [
           fetchAddr < dTarget,
         ], orElse: [
-          If(fValid & ~dropArriving & ~dCapture, then: [fetchAddr < fPc]),
+          if (dCaptureNext == null)
+            If(fValid & ~dropArriving & ~dCapture, then: [fetchAddr < fPc])
+          else
+            If(dCaptureNext, then: [
+              fetchAddr < fPc + Const(4, width: 32),
+            ], orElse: [
+              If(fValid & ~dropArriving & ~dCapture, then: [fetchAddr < fPc]),
+            ]),
         ]),
       ]),
     ]);
     memPortAAddr <= fetchAddr;
+
+    // Bank 0's address, chosen alongside fetchAddr from adders on fPc, so no
+    // adder comes after the mux: the word holding the halfword at fetchAddr
+    // + 2 when fetch runs on (the fetched halfword or the one after it is in
+    // bank 0). On a redirect it is just the target: the target's halfword is
+    // right when it is in bank 0, and the one after a target is never used
+    // (a target is the start of an instruction, which goes to D).
+    if (dCaptureNext != null) {
+      final bank0Addr = Logic(name: 'bank0Addr', width: 32);
+      Combinational([
+        bank0Addr < fPc + Const(4, width: 32),
+        If(eRedirect, then: [
+          bank0Addr < eTarget,
+        ], orElse: [
+          If(dRedirect, then: [
+            bank0Addr < dTarget,
+          ], orElse: [
+            If(dCaptureNext, then: [
+              bank0Addr < fPc + Const(6, width: 32),
+            ], orElse: [
+              If(fValid & ~dropArriving & ~dCapture,
+                  then: [bank0Addr < fPc + Const(2, width: 32)]),
+            ]),
+          ]),
+        ]),
+      ]);
+      memPortABank0Addr <= bank0Addr;
+    }
 
     // E's source registers next cycle, and whether this cycle's writes hit
     // them (R0 is never forwarded)
@@ -1288,7 +1353,16 @@ class ParticleCpuCore extends Module {
         dPc < fPc,
         dInst < memPortARData,
       ], orElse: [
-        If(dAdvance | eRedirect, then: [dValid < Const(0)]),
+        if (dCaptureNext == null)
+          If(dAdvance | eRedirect, then: [dValid < Const(0)])
+        else
+          If(dCaptureNext, then: [
+            dValid < Const(1),
+            dPc < fPc + Const(2, width: 32),
+            dInst < memPortARDataNext,
+          ], orElse: [
+            If(dAdvance | eRedirect, then: [dValid < Const(0)]),
+          ]),
       ]),
 
       If(dAdvance, then: [

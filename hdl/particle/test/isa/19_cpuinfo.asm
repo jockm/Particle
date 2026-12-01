@@ -1,6 +1,6 @@
 ; CPUINFO: every item, and unknown ones (0), into memory and registers;
 ; with the differential test's configurations the left-out features show in
-; CAPS0, and load overlap in its bit 9
+; CAPS0, load overlap in its bit 9 and wide fetch in bit 10
 ; check-memory: 0x8000 64
 .include "lib/vectors.inc"
     VECTOR_TABLE _start

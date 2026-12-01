@@ -22,6 +22,15 @@
 //     $readmemh (one 16-bit hex word per line; `@index` lines allowed) when
 //     given, otherwise [initialBytes] written out as initial values.
 // bin/generate_ulx3s.dart writes matching bank files for a program.
+//
+// With [wideA] (CpuConfig.enableWideFetch, row 26 of road_to_ghz.md) port A
+// also returns the halfword after the one asked for, as rDataANext.
+// Consecutive halfwords are always in opposite banks, so both come from the
+// one read of each bank. Bank 0 then reads the word index on addrA0, which
+// the core works out alongside the fetch address: the word of addrA for a
+// halfword in bank 0 (4n), the next word for one in bank 1 (4n+2). Bank 1
+// reads addrA's word as always. (An incrementer here instead put a carry
+// chain after the core's fetch-address mux: 44.8 to 39.9 MHz on the ULX3S.)
 
 import 'package:rohd/rohd.dart';
 
@@ -31,6 +40,12 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
   // Port A: halfword address, 16-bit read
   Logic get addrA => input('addrA');
   Logic get rDataA => output('rDataA');
+
+  /// The halfword after rDataA's (only with [wideA]).
+  Logic get rDataANext => output('rDataANext');
+
+  /// Bank 0's port A word index (only with [wideA]).
+  Logic get addrA0 => input('addrA0');
 
   // Port B: word address, 32-bit read/write with byte enables
   Logic get addrB => input('addrB');
@@ -51,12 +66,16 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
   final String? initFileBank0;
   final String? initFileBank1;
 
+  /// Whether port A also gives the next halfword (rDataANext).
+  final bool wideA;
+
   /// Simulation storage: one entry per halfword (bank = index & 1).
   late final List<int> _halfwords;
 
   ParticleBlockRamTdp({
     required Logic clk,
     required Logic addrA,
+    Logic? addrA0,
     required Logic addrB,
     required Logic wDataB,
     required Logic bEnB,
@@ -67,6 +86,7 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
     this.loadOffset = 0,
     this.initFileBank0,
     this.initFileBank1,
+    this.wideA = false,
     super.name = 'particle_block_ram_tdp',
   }) {
     final idxBits = (depthWords - 1).bitLength;
@@ -81,6 +101,14 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
     addInput('clk', clk);
     addInput('addrA', addrA, width: addrA.width);
     addOutput('rDataA', width: 16);
+    if (wideA) {
+      if (addrA0 == null || addrA0.width != idxBits) {
+        throw ArgumentError('wideA needs addrA0, bank 0\'s $idxBits-bit '
+            'word index');
+      }
+      addInput('addrA0', addrA0, width: idxBits);
+      addOutput('rDataANext', width: 16);
+    }
     addInput('addrB', addrB, width: addrB.width);
     addInput('wDataB', wDataB, width: 32);
     addInput('bEnB', bEnB, width: 4);
@@ -155,12 +183,15 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
     // listeners run afterwards, when the core's registers may already have
     // changed; so the memory acts on these captured copies.
     final capAddrA = Logic(name: 'capAddrA', width: addrA.width);
+    final capAddrA0 =
+        wideA ? Logic(name: 'capAddrA0', width: addrA0.width) : null;
     final capAddrB = Logic(name: 'capAddrB', width: addrB.width);
     final capWData = Logic(name: 'capWData', width: 32);
     final capBEn = Logic(name: 'capBEn', width: 4);
     final capWEn = Logic(name: 'capWEn');
     Sequential(clk, [
       capAddrA < addrA,
+      if (capAddrA0 != null) capAddrA0 < addrA0,
       capAddrB < addrB,
       capWData < wDataB,
       capBEn < bEnB,
@@ -168,12 +199,23 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
     ]);
 
     rDataA.put(0);
+    if (wideA) rDataANext.put(0);
     rDataB.put(0);
 
     clk.posedge.listen((_) {
       // Port A read
       final a = capAddrA.value;
-      final nextA = a.isValid ? _halfwords[a.toInt() % count] : 0;
+      var nextA = a.isValid ? _halfwords[a.toInt() % count] : 0;
+      var nextANext = 0;
+      if (capAddrA0 != null) {
+        // As the hardware: bank 1 at addrA's word, bank 0 at addrA0
+        final a0 = capAddrA0.value;
+        final h1 = a.isValid ? _halfwords[(a.toInt() | 1) % count] : 0;
+        final h0 = a0.isValid ? _halfwords[(a0.toInt() * 2) % count] : 0;
+        final inBank1 = a.isValid && a.toInt().isOdd;
+        nextA = inBank1 ? h1 : h0;
+        nextANext = inBank1 ? h0 : h1;
+      }
 
       // Port B read (old contents: read before write), then write
       final b = capAddrB.value;
@@ -201,6 +243,7 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
       }
 
       rDataA.put(nextA);
+      if (wideA) rDataANext.put(nextANext);
       rDataB.put(nextB);
     });
   }
@@ -241,6 +284,14 @@ class ParticleBlockRamTdp extends Module with SystemVerilog {
     final idxBits = (depthWords - 1).bitLength;
     final raS = ports['rDataA']!;
     final rbS = ports['rDataB']!;
+    // With wideA, bank 0 reads at addrA0
+    final a0Idx = wideA ? '${p}_aIdx0' : '${p}_aIdx';
+    final wideDecl = wideA
+        ? '\nwire [${idxBits - 1}:0] ${p}_aIdx0 = ${ports['addrA0']!};'
+        : '';
+    final wideAssign = wideA
+        ? '\nassign ${ports['rDataANext']!} = ${p}_aSel ? ${p}_a0 : ${p}_a1;'
+        : '';
 
     final String init;
     if (initFileBank0 != null && initFileBank1 != null) {
@@ -264,14 +315,14 @@ wire [${bW - 1}:0] ${p}_addrB = ${ports['addrB']};
 wire [31:0] ${p}_wData = ${ports['wDataB']};
 wire [3:0] ${p}_bEn = ${ports['bEnB']};
 wire ${p}_wEn = ${ports['wEnB']};
-wire [${idxBits - 1}:0] ${p}_aIdx = ${p}_addrA[${aW - 1}:1];
+wire [${idxBits - 1}:0] ${p}_aIdx = ${p}_addrA[${aW - 1}:1];$wideDecl
 logic [15:0] ${p}_a0;
 logic [15:0] ${p}_a1;
 logic ${p}_aSel;
 logic [15:0] ${p}_b0;
 logic [15:0] ${p}_b1;
 always_ff @(posedge ${p}_clk) begin
-  ${p}_a0 <= ${p}_bank0[${p}_aIdx];
+  ${p}_a0 <= ${p}_bank0[$a0Idx];
   ${p}_a1 <= ${p}_bank1[${p}_aIdx];
   ${p}_aSel <= ${p}_addrA[0];
 end
@@ -288,7 +339,7 @@ always_ff @(posedge ${p}_clk) begin
   if (${p}_wEn && ${p}_bEn[2]) ${p}_bank1[${p}_addrB][7:0] <= ${p}_wData[23:16];
   if (${p}_wEn && ${p}_bEn[3]) ${p}_bank1[${p}_addrB][15:8] <= ${p}_wData[31:24];
 end
-assign $raS = ${p}_aSel ? ${p}_a1 : ${p}_a0;
+assign $raS = ${p}_aSel ? ${p}_a1 : ${p}_a0;$wideAssign
 assign $rbS = {${p}_b1, ${p}_b0};
 // ---- end $p ----''';
   }

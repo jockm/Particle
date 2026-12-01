@@ -155,6 +155,10 @@ class ParticleCore {
   /// timing, so this only sets its bit in CPUINFO CAPS0.
   bool loadOverlap = false;
 
+  /// Wide fetch (the hardware's enableWideFetch): as for [loadOverlap],
+  /// only its bit in CPUINFO CAPS0.
+  bool wideFetch = false;
+
   /// The clock CPUINFO CLOCK_KHZ reports (psim has no clock of its own).
   int clockKhz = 25000;
 
@@ -186,7 +190,8 @@ class ParticleCore {
             (immBextr ? 0x0040 : 0) |
             (waitHalt ? 0x0080 : 0) |
             (mboxReceive ? 0x0100 : 0) |
-            (loadOverlap ? 0x0200 : 0);
+            (loadOverlap ? 0x0200 : 0) |
+            (wideFetch ? 0x0400 : 0);
       default:
         return 0; // CAPS1 and items 8-15
     }

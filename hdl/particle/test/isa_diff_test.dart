@@ -106,7 +106,7 @@ String h(int v) => '0x${v.toRadixString(16).padLeft(8, '0')}';
 
 /// Runs one program both ways and returns the differences (empty: equal).
 Future<List<String>> compareProgram(File source, Directory workDir,
-    {bool loadOverlap = false}) async {
+    {bool loadOverlap = false, bool wideFetch = false}) async {
   final text = source.readAsStringSync();
   final areas = [
     for (final m in RegExp(r';\s*check-memory:\s*(0x[0-9A-Fa-f]+|\d+)\s+(\d+)')
@@ -140,6 +140,7 @@ Future<List<String>> compareProgram(File source, Directory workDir,
     enableImmBextr: !leftOut.contains('no-imm-bextr'),
     enableWaitHalt: !leftOut.contains('no-wait-halt'),
     enableLoadOverlap: loadOverlap,
+    enableWideFetch: wideFetch,
   );
 
   final binary = assemble(source, workDir,
@@ -152,6 +153,7 @@ Future<List<String>> compareProgram(File source, Directory workDir,
     '--clock-khz', '${config.systemClockHz ~/ 1000}',
     '--core-id', '${config.coreId}',
     if (loadOverlap) '--load-overlap',
+    if (wideFetch) '--wide-fetch',
   ]);
 
   final hw = CoreHarness(binary, config: config);
@@ -203,13 +205,19 @@ void main() {
       .map(int.parse)
       .toList();
 
-  for (final overlap in [false, true]) {
-    final suffix = overlap ? ' with load overlap' : '';
+  // The plain core, load overlap, and wide fetch
+  for (final (overlap, wide) in [(false, false), (true, false), (false, true)]) {
+    final suffix = overlap
+        ? ' with load overlap'
+        : wide
+            ? ' with wide fetch'
+            : '';
     group('Differential ISA test (psim vs ROHD core)$suffix', () {
       for (final program in programs) {
         test(program.uri.pathSegments.last, () async {
           final diffs =
-              await compareProgram(program, workDir, loadOverlap: overlap);
+              await compareProgram(program, workDir,
+                  loadOverlap: overlap, wideFetch: wide);
           expect(diffs, isEmpty, reason: diffs.join('\n'));
         }, timeout: const Timeout(Duration(minutes: 5)));
       }
@@ -219,7 +227,8 @@ void main() {
           final source = File('${workDir.path}/random_$seed.asm')
             ..writeAsStringSync(randomProgram(seed));
           final diffs =
-              await compareProgram(source, workDir, loadOverlap: overlap);
+              await compareProgram(source, workDir,
+                  loadOverlap: overlap, wideFetch: wide);
           expect(diffs, isEmpty,
               reason: '${source.path}\n${diffs.join('\n')}');
         }, timeout: const Timeout(Duration(minutes: 5)));

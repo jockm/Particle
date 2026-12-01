@@ -132,6 +132,12 @@ class ParcoreTop extends Module {
     // -------------------------------------------------------------------------
     final condMemARData = Logic(name: 'cond_mem_a_rdata', width: ParticleWidths.halfWord);
     final condMemBRData = Logic(name: 'cond_mem_b_rdata', width: ParticleWidths.word);
+    // The next halfword, for a core with enableWideFetch (row 26)
+    Logic? nextHalf(String name, CpuConfig c) => c.enableWideFetch
+        ? Logic(name: name, width: ParticleWidths.halfWord)
+        : null;
+    final condMemARDataNext = nextHalf(
+        'cond_mem_a_rdata_next', ParcoreConfig.conductorConfig);
 
     // The conductor's MBOX goes through its network interface (built below)
     final condMboxSendWait = Logic(name: 'cond_mbox_send_wait');
@@ -139,6 +145,7 @@ class ParcoreTop extends Module {
       clk: clk,
       reset: reset,
       memPortARData: condMemARData,
+      memPortARDataNext: condMemARDataNext,
       memPortBRData: condMemBRData,
       mboxStrobeIn: Const(0),
       mboxVectorIn: Const(0, width: 4),
@@ -159,6 +166,9 @@ class ParcoreTop extends Module {
     final condTcm = ParcoreTcm(
       clk: clk,
       addrA: conductor.memPortAAddr.slice(condAddrBits - 1, 1),
+      addrA0: condMemARDataNext == null
+          ? null
+          : conductor.memPortABank0Addr.slice(condAddrBits - 1, 2),
       addrB: condMemAddr.slice(condAddrBits - 1, 2),
       wDataB: condMemWData,
       bEnB: condMemBEn,
@@ -168,9 +178,11 @@ class ParcoreTop extends Module {
       initialBytes: conductorBinary,
       initFileBank0: tcmInitDir == null ? null : '$tcmInitDir/conductor_tcm_bank0.hex',
       initFileBank1: tcmInitDir == null ? null : '$tcmInitDir/conductor_tcm_bank1.hex',
+      wideA: condMemARDataNext != null,
       name: 'conductor_tcm',
     );
     condMemARData <= condTcm.rDataA;
+    if (condMemARDataNext != null) condMemARDataNext <= condTcm.rDataANext;
 
     // RST_CTRL Register (0xF000_0000):
     //   Bits [5:0]: Per-core reset/hold lines (default 0x3F when conductorBinary != null, else 0x00)
@@ -399,6 +411,8 @@ class ParcoreTop extends Module {
       required int sizeBytes,
       required Logic portAAddr,
       required Logic portARData,
+      Logic? portARDataNext,
+      Logic? portABank0Addr,
       required Logic portBAddr,
       required Logic portBWData,
       required Logic portBBEn,
@@ -428,6 +442,7 @@ class ParcoreTop extends Module {
       final tcm = ParcoreTcm(
         clk: clk,
         addrA: portAAddr.slice(halfAddrBits, 1),
+        addrA0: portABank0Addr?.slice(halfAddrBits, 2),
         addrB: muxedAddrB,
         wDataB: muxedWDataB,
         bEnB: muxedBEnB,
@@ -437,10 +452,12 @@ class ParcoreTop extends Module {
         initialBytes: initialBytes,
         initFileBank0: tcmInitDir == null ? null : '$tcmInitDir/${name}_tcm_bank0.hex',
         initFileBank1: tcmInitDir == null ? null : '$tcmInitDir/${name}_tcm_bank1.hex',
+        wideA: portARDataNext != null,
         name: '${name}_tcm',
       );
 
       portARData <= tcm.rDataA;
+      if (portARDataNext != null) portARDataNext <= tcm.rDataANext;
       portBRData <= tcm.rDataB;
 
       final readSel = Logic(name: '${name}_cond_read_sel');
@@ -706,6 +723,8 @@ class ParcoreTop extends Module {
     // Core 0: IF & UART
     // -------------------------------------------------------------------------
     final c0MemARData = Logic(name: 'c0_mem_a_rdata', width: ParticleWidths.halfWord);
+    final c0MemARDataNext =
+        nextHalf('c0_mem_a_rdata_next', ParcoreConfig.core0If);
     final c0MemBRData = Logic(name: 'c0_mem_b_rdata', width: ParticleWidths.word);
 
     final c0FifoPopData = Logic(name: 'c0_fifo_pop_data', width: ParticleWidths.word);
@@ -715,6 +734,7 @@ class ParcoreTop extends Module {
       clk: clk,
       reset: reset | condCoreReset.slice(0, 0),
       memPortARData: c0MemARData,
+      memPortARDataNext: c0MemARDataNext,
       memPortBRData: c0MemBRData,
       mboxStrobeIn: ni0.mboxStrobe,
       mboxVectorIn: ni0.mboxVector,
@@ -734,6 +754,9 @@ class ParcoreTop extends Module {
       sizeBytes: ParcoreConfig.core0If.tcmSizeBytes,
       portAAddr: core0.memPortAAddr,
       portARData: c0MemARData,
+      portARDataNext: c0MemARDataNext,
+      portABank0Addr:
+          c0MemARDataNext == null ? null : core0.memPortABank0Addr,
       portBAddr: core0.memPortBAddr,
       portBWData: core0.memPortBWData,
       portBBEn: core0.memPortBBEn,
@@ -752,6 +775,8 @@ class ParcoreTop extends Module {
     // Core 1: ID & Register Scoreboard
     // -------------------------------------------------------------------------
     final c1MemARData = Logic(name: 'c1_mem_a_rdata', width: ParticleWidths.halfWord);
+    final c1MemARDataNext =
+        nextHalf('c1_mem_a_rdata_next', ParcoreConfig.core1Id);
     final c1MemBRData = Logic(name: 'c1_mem_b_rdata', width: ParticleWidths.word);
 
     final c1PopData = Logic(name: 'c1PopData', width: 32);
@@ -764,6 +789,7 @@ class ParcoreTop extends Module {
       clk: clk,
       reset: reset | condCoreReset.slice(1, 1),
       memPortARData: c1MemARData,
+      memPortARDataNext: c1MemARDataNext,
       memPortBRData: c1MemBRData,
       mboxStrobeIn: ni1.mboxStrobe,
       mboxVectorIn: ni1.mboxVector,
@@ -786,6 +812,9 @@ class ParcoreTop extends Module {
       sizeBytes: ParcoreConfig.core1Id.tcmSizeBytes,
       portAAddr: core1.memPortAAddr,
       portARData: c1MemARData,
+      portARDataNext: c1MemARDataNext,
+      portABank0Addr:
+          c1MemARDataNext == null ? null : core1.memPortABank0Addr,
       portBAddr: core1.memPortBAddr,
       portBWData: core1.memPortBWData,
       portBBEn: core1.memPortBBEn,
@@ -800,12 +829,15 @@ class ParcoreTop extends Module {
     // Core 2: EX & Branch Resolution
     // -------------------------------------------------------------------------
     final c2MemARData = Logic(name: 'c2_mem_a_rdata', width: ParticleWidths.halfWord);
+    final c2MemARDataNext =
+        nextHalf('c2_mem_a_rdata_next', ParcoreConfig.core2Ex);
     final c2MemBRData = Logic(name: 'c2_mem_b_rdata', width: ParticleWidths.word);
 
     final core2 = ParticleCpuCore(
       clk: clk,
       reset: reset | condCoreReset.slice(2, 2),
       memPortARData: c2MemARData,
+      memPortARDataNext: c2MemARDataNext,
       memPortBRData: c2MemBRData,
       mboxStrobeIn: ni2.mboxStrobe,
       mboxVectorIn: ni2.mboxVector,
@@ -828,6 +860,9 @@ class ParcoreTop extends Module {
       sizeBytes: ParcoreConfig.core2Ex.tcmSizeBytes,
       portAAddr: core2.memPortAAddr,
       portARData: c2MemARData,
+      portARDataNext: c2MemARDataNext,
+      portABank0Addr:
+          c2MemARDataNext == null ? null : core2.memPortABank0Addr,
       portBAddr: core2.memPortBAddr,
       portBWData: core2.memPortBWData,
       portBBEn: core2.memPortBBEn,
@@ -846,6 +881,8 @@ class ParcoreTop extends Module {
     // Core 3: MEM & Alignment
     // -------------------------------------------------------------------------
     final c3MemARData = Logic(name: 'c3_mem_a_rdata', width: ParticleWidths.halfWord);
+    final c3MemARDataNext =
+        nextHalf('c3_mem_a_rdata_next', ParcoreConfig.core3Mem);
     final c3MemBRData = Logic(name: 'c3_mem_b_rdata', width: ParticleWidths.word);
     final c3TcmBRData = Logic(name: 'c3_tcm_b_rdata', width: ParticleWidths.word);
 
@@ -857,6 +894,7 @@ class ParcoreTop extends Module {
       clk: clk,
       reset: reset | condCoreReset.slice(3, 3),
       memPortARData: c3MemARData,
+      memPortARDataNext: c3MemARDataNext,
       memPortBRData: c3MemBRData,
       mboxStrobeIn: ni3.mboxStrobe,
       mboxVectorIn: ni3.mboxVector,
@@ -879,6 +917,9 @@ class ParcoreTop extends Module {
       sizeBytes: ParcoreConfig.core3Mem.tcmSizeBytes,
       portAAddr: core3.memPortAAddr,
       portARData: c3MemARData,
+      portARDataNext: c3MemARDataNext,
+      portABank0Addr:
+          c3MemARDataNext == null ? null : core3.memPortABank0Addr,
       portBAddr: core3.memPortBAddr,
       portBWData: core3.memPortBWData,
       portBBEn: core3.memPortBBEn,

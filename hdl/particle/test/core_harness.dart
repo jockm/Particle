@@ -43,6 +43,9 @@ class _HarnessTop extends Module {
     addOutput('pcOut', width: 32);
 
     final memARData = Logic(name: 'memARData', width: 16);
+    final wide = config.enableWideFetch;
+    final memARDataNext =
+        wide ? Logic(name: 'memARDataNext', width: 16) : null;
     final memBRData = Logic(name: 'memBRData', width: 32);
     final fifoPopData = Logic(name: 'fifoPopData', width: 32);
     final fifoStatus = Logic(name: 'fifoStatus', width: 32);
@@ -50,6 +53,7 @@ class _HarnessTop extends Module {
       clk: clk,
       reset: reset,
       memPortARData: memARData,
+      memPortARDataNext: memARDataNext,
       memPortBRData: memBRData,
       mboxStrobeIn: mboxStrobe,
       mboxVectorIn: mboxVector,
@@ -62,6 +66,7 @@ class _HarnessTop extends Module {
     ram = ParticleBlockRamTdp(
       clk: clk,
       addrA: core.memPortAAddr.slice(15, 1),
+      addrA0: wide ? core.memPortABank0Addr.slice(15, 2) : null,
       addrB: core.memPortBAddr.slice(15, 2),
       wDataB: core.memPortBWData,
       bEnB: core.memPortBBEn,
@@ -69,8 +74,10 @@ class _HarnessTop extends Module {
       rEnB: core.memPortBREn,
       initialBytes: program,
       loadOffset: base,
+      wideA: wide,
     );
     memARData <= ram.rDataA;
+    if (wide) memARDataNext! <= ram.rDataANext;
     memBRData <= ram.rDataB;
     fifos = ParticleFifoSubsystem(
       clk: clk,

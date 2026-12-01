@@ -33,6 +33,14 @@
 .define CPUINFO_HAS_WAIT_HALT   0x0080  ; WAIT, HALT
 .define CPUINFO_HAS_MBOX_TRAP   0x0100  ; takes MBOX traps
 .define CPUINFO_HAS_LOAD_OVERLAP 0x0200 ; a load's next instruction can overlap
+.define CPUINFO_HAS_WIDE_FETCH  0x0400  ; 2-word instructions leave no bubble
+; The other items' values and fields
+.define CPUINFO_ID_PART         0x54524150  ; CPUINFO_ID on every Particle core
+.define CPUINFO_VERSION_MAJOR_SHIFT 16      ; VERSION: ISA major in 31:16
+.define CPUINFO_VERSION_MINOR_MASK  0xFFFF  ; VERSION: implementation minor
+.define CPUINFO_COUNTS_FIFOS_MASK   0x00FF  ; COUNTS: FIFO channels in 7:0
+.define CPUINFO_COUNTS_DEPTH_SHIFT  8       ; COUNTS: log2 FIFO depth in 15:8
+.define CPUINFO_COUNTS_DEPTH_MASK   0x00FF  ; (after the shift)
 
 ; The network interface's registers, at 0xFFFF_FF00 and up. Load an address
 ; with LDIS, which sign-extends these 16 bits: LDIS R5, NI_MBOX_VALUE

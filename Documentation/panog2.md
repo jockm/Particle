@@ -59,8 +59,10 @@ Loading over JTAG changes only the FPGA's configuration; the board's SPI flash, 
 |---|---|---|---|
 | One Particle core (`particle-pano`), 64 KiB block RAM | 3,447 of 63,288 (5%), 1,045 slices, 32 RAMB16BWER | 43.8 MHz (22.8 ns) | Runs at 25 MHz: `memprobe.asm` and `panog2_echo.asm` correct |
 | Parcore (`parcore-pano`): the conductor and four stage cores | 12,322 of 63,288 (19%), 3,852 slices | 49.2 MHz (20.3 ns) | Runs at 25 MHz: the conductor boots the stage cores from the on-chip ROM, and `hello.S` greets and echoes |
+| One Particle core at 40 MHz (`PANO_CLOCK_HZ=40000000`, the PLL) | — | 47.7 MHz | Runs: `panog2_echo.asm` correct |
+| Parcore at 40 MHz (the PLL) | 12,297 of 63,288 (19%) | 49.3 MHz | Runs: `hello.S` greets and echoes |
 
-The Fmax figures are ISE's estimates from builds constrained to 25 MHz; a build asked for more may reach more, or less.
+The Fmax figures are ISE's estimates: the first two rows from builds constrained to 25 MHz, the last two to 40 MHz. These are before wide fetch (road_to_ghz.md row 26), which every core now has.
 
 ## What ISE needs from the generated Verilog
 
@@ -72,5 +74,5 @@ The Fmax figures are ISE's estimates from builds constrained to 25 MHz; a build 
 * Parcore on the G2 (`make parcore-pano`, running; see *Results*), then:
   * pmon's console, on the micro HDMI connector's DDC pins (AB19 transmit, AA21 receive in LiteX's platform; 502);
   * booting from the board's flash (the SPI flash clock through `STARTUP_SPARTAN6`, as `USRMCLK` on the ECP5), once it's known where Pano's own firmware sits in it (505).
-* The PLL on the board: 40 MHz first (508), then higher if ISE's timing allows.
+* The PLL on the board: 40 MHz works (508); 45 MHz next (25 × 36 ÷ 20, VCO 900 MHz: `make parcore-pano PANO_CLOCK_HZ=45000000`).
 * The PHY's reset pin, for a known 125 MHz clock.

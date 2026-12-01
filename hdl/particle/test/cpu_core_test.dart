@@ -3,8 +3,8 @@
 // Description: Core behaviour the differential ISA test can't check against
 //              psim: reset, cycle counts, MBOX interrupts (including during a
 //              FIFO stall and a divide), vector 15, misaligned loads, a
-//              core built without its divider, load overlap, and what
-//              CPUINFO reports.
+//              core built without its divider, load overlap, wide fetch,
+//              and what CPUINFO reports.
 //
 // Programs are assembled with build/tools/pasm (`make tools`).
 // =============================================================================
@@ -137,6 +137,55 @@ _h: BBRA    _h              ; 0x114
     await h.stop();
   });
 
+  test('Cycle counts with enableWideFetch: a 2-word instruction 1, at '
+      'either alignment, back to back and at branch targets', () async {
+    final h = CoreHarness(
+        asm('''
+.org 0x100
+    LDI     R1, 0x1234      ; 0x100 (1: at 4n)
+    ADD     R2, 1           ; 0x104
+    LDI     R3, 0x5678      ; 0x106 (1: at 4n+2)
+    LDI     R4, 0x9ABC      ; 0x10A (1: back to back)
+    ADD     R2, 1           ; 0x10E
+    LDI     R5, 0x1111      ; 0x110 (1)
+    LDI     R6, 0x2222      ; 0x114 (1)
+    LDI     R7, 1           ; 0x118 (1)
+    FBRA    _t              ; 0x11C (taken, decided in D: 2)
+    ADD     R8, 1
+    ADD     R8, 1
+_t: LDI     R11, 0x4444     ; 0x122 (1: a D redirect's target at 4n+2)
+    FBRA.NZ R7, _u          ; 0x126 (taken, decided in E: 3)
+    ADD     R8, 1
+    ADD     R8, 1
+    ADD     R8, 1
+_u: LDI     R9, 0x3333      ; 0x12E (1: an E redirect's target at 4n+2)
+    ADD     R10, 1          ; 0x132
+_h: BBRA    _h              ; 0x134
+'''),
+        config: const CpuConfig(enableWideFetch: true));
+    await h.start();
+    final seen = <int, int>{};
+    for (var c = 0; c < 34; c++) {
+      if (h.inExec) seen.putIfAbsent(h.pc, () => c);
+      await h.step();
+    }
+    expect(seen[0x104]! - seen[0x100]!, equals(1), reason: 'LDI at 4n');
+    expect(seen[0x10A]! - seen[0x106]!, equals(1), reason: 'LDI at 4n+2');
+    expect(seen[0x10E]! - seen[0x10A]!, equals(1), reason: 'LDI after LDI');
+    expect(seen[0x114]! - seen[0x110]!, equals(1), reason: 'LDI');
+    expect(seen[0x118]! - seen[0x114]!, equals(1), reason: 'LDI');
+    expect(seen[0x11C]! - seen[0x118]!, equals(1), reason: 'LDI');
+    expect(seen[0x122]! - seen[0x11C]!, equals(2), reason: 'FBRA');
+    expect(seen[0x126]! - seen[0x122]!, equals(1), reason: 'LDI at a target');
+    expect(seen[0x12E]! - seen[0x126]!, equals(3), reason: 'FBRA.NZ');
+    expect(seen[0x132]! - seen[0x12E]!, equals(1), reason: 'LDI at a target');
+    final st = h.snapshot();
+    expect([for (var r = 1; r <= 11; r++) st.reg(r)],
+        equals([0x1234, 2, 0x5678, 0x9ABC, 0x1111, 0x2222, 1, 0, 0x3333, 1,
+            0x4444]));
+    await h.stop();
+  });
+
   test('CPUINFO reports the core\'s configuration', () async {
     final h = CoreHarness(
         asm('''
@@ -164,6 +213,7 @@ _h: BBRA    _h
           enableShadowBank: false,
           enableWaitHalt: false,
           enableLoadOverlap: true,
+          enableWideFetch: true,
         ));
     await h.start();
     await h.runToHalt();
@@ -175,9 +225,9 @@ _h: BBRA    _h
     expect(st.reg(5), equals(40000), reason: 'CLOCK_KHZ');
     expect(st.reg(6), equals(0x0802), reason: 'COUNTS');
     // all but the multiplier (bit 0), shadow bank (4) and WAIT/HALT (7);
-    // load overlap (9) on
+    // load overlap (9) and wide fetch (10) on
     expect(st.reg(7), equals(0x0002 | 0x0004 | 0x0008 | 0x0020 | 0x0040 |
-        0x0100 | 0x0200), reason: 'CAPS0');
+        0x0100 | 0x0200 | 0x0400), reason: 'CAPS0');
     expect(st.reg(8), equals(0), reason: 'CAPS1');
     expect(st.reg(9), equals(0), reason: 'an unknown item');
     await h.stop();

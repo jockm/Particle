@@ -291,7 +291,7 @@ FIFO channels are 256 entries deep. A channel number is taken modulo the number 
   | 3 | `TCM_BYTES` | The core's local memory, in bytes |
   | 4 | `CLOCK_KHZ` | The clock the core was built for, in kHz: also the number of cycles in 1 ms |
   | 5 | `COUNTS` | Bits 7:0 the number of FIFO channels; bits 15:8 log2 of the FIFO depth (8 for 256 entries); the rest 0 |
-  | 6 | `CAPS0` | One bit per optional feature, 1 when the core has it: bit 0 the multiplier, 1 the divider, 2 the pointer modes, 3 byte and halfword loads and stores, 4 the shadow bank, 5 the 2-word PC-relative instructions, 6 the immediate `BEXTR`, 7 `WAIT`/`HALT`, 8 taking `MBOX` traps, 9 load overlap (a timing feature: the instruction after a load may run while the load's data is written). Bits 10–31 are 0, reserved |
+  | 6 | `CAPS0` | One bit per optional feature, 1 when the core has it: bit 0 the multiplier, 1 the divider, 2 the pointer modes, 3 byte and halfword loads and stores, 4 the shadow bank, 5 the 2-word PC-relative instructions, 6 the immediate `BEXTR`, 7 `WAIT`/`HALT`, 8 taking `MBOX` traps, 9 load overlap (a timing feature: the instruction after a load may run while the load's data is written), 10 wide fetch (a timing feature: the 2-word instructions take one cycle). Bits 11–31 are 0, reserved |
   | 7 | `CAPS1` | 0, reserved for more features |
   | 8–15 | — | 0, reserved |
 
@@ -337,6 +337,7 @@ Added the 2-word PC-relative instructions (item 13 of Road to GHz, 420–433):
 
 Added `CPUINFO` (item 21 of Road to GHz, 511–518):
 - §4.10: `CPUINFO Rr, Imm4` (`0xEC`), which every core has: the core's ID, version, number, local memory, clock and features.
+- §4.10: `CAPS0` bit 10, wide fetch (row 26 of Road to GHz, 520–522).
 
 Removed `RBASE` (register windowing):
 - §2: 16 registers and 16 shadow registers; `XCHGALL` swaps `R1`–`R15`.

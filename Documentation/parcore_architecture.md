@@ -41,7 +41,7 @@ Each core leaves out what its firmware doesn't use (`CpuConfig`; a left-out inst
 | Core 2 | no | no | no | no | yes | yes | yes |
 | Core 3 | no | yes | no | no | no | yes | yes |
 
-No core has `enableLoadOverlap` yet (road_to_ghz.md row 25): on cores 0 and 1 it saved 5.7% of the cycles but cost as much in clock speed (472).
+No core has `enableLoadOverlap` yet (road_to_ghz.md row 25): on cores 0 and 1 it saved 5.7% of the cycles but cost as much in clock speed (472). Every core, the conductor included, has `enableWideFetch` (row 26): its 2-word instructions take one cycle.
 
 The stage cores' firmware doesn't use `WAIT` or `HALT` yet; they are built in so that `CORE_STATE` means something and ParticleMan-style firmware can be tried on Parcore. Cores 1–3 don't take `MBOX` traps, so on them a `WAIT` never ends. (Kept in, 435.)
 

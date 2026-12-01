@@ -140,7 +140,7 @@ Future<void> generateUart(Directory dir, int clockHz, int baud) async {
 
 Future<void> generateParticle(
     Directory dir, String hexPath, int clockHz, int baud, int base) async {
-  final cfg = CpuConfig(systemClockHz: clockHz);
+  final cfg = CpuConfig(systemClockHz: clockHz, enableWideFetch: true);
   final memBytes = cfg.tcmSizeBytes;
 
   // Split the program into the two 16-bit banks
