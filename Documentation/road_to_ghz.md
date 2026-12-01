@@ -1,10 +1,61 @@
 # Road to GHz
 
-The project's goal is a fast, flexible multi-core design that could run at several GHz if built on a 22/28 nm class process. This document records what stands between the current design and that goal, and what we might do about it, so we can come back to it.
+**The goal: a GHz-class Particle core at 45 nm** (535, December 2026). One Particle core with its local memory, measured with OpenROAD at Nangate45 with SRAM macros (FakeRAM45, reads taking 2 cycles), at **1 GHz or more**, with its area tracked alongside. That is the first milestone, not the last: after it come several GHz on a finer node (ASAP7) and many such cores on one die.
 
-**Priority:** none of this comes before getting the end-to-end Parcore design running on the ULX3S. This is a list to return to afterwards, not a plan in progress.
+**Priorities (535–539):**
+
+1. **Making Particle faster comes first**, judged by the Nangate45 numbers, not by FPGA MHz.
+2. **Parcore comes second.** Its firmware is still to be made as fast as it can be, but Parcore's speed follows from the core's: its effective MHz (`make parcore-profile`) is the core's clock over the cycles per RISC-V instruction.
+3. **The FPGAs** (the Pano Logic G2, the ULX3S) are where we check that things work, not targets to tune for.
 
 **Parcore isn't fixed.** The current Parcore design (each RISC-V pipeline stage as a Particle core running firmware) came from an earlier discussion and isn't a commitment. If a different design serves the goal better in the long term, we can change it.
+
+**How we work:** measure everything in ASIC terms, as MicroRISC4 (MR4) did; take big swings, and revert what doesn't work (MR4 added pipeline stages more than once); keep each change checkable by the differential ISA test against psim.
+
+## Where we are (December 2026)
+
+| | |
+|---|---|
+| Particle core | 4-stage pipeline (F, D, E, W) with forwarding, wide fetch, a 1-cycle local memory (TCM); see `hdl_architecture.md` |
+| FPGA clock | about 42 MHz on the ECP5-85F (nextpnr), 45.6 MHz on the Pano G2's Spartan-6 (ISE). It went from 17 to 40 MHz when the core was pipelined, and has barely moved since: the work since has cut cycles, not the clock period |
+| At 45 nm | not measured. A rough projection from MR4's ratio (132 MHz on the ECP5, 1.05 GHz at Nangate45 with the memory mocked, about 8 times) puts Particle near 300–350 MHz: about 3 times short |
+| Why | each stage does too much: D decodes, reads the registers and resolves branches into the fetch address; E forwards, runs the 32-bit ALU, decides branches and redirects fetch in one cycle; the multiplier writes back in one cycle; and every memory read is assumed to take one cycle, which an SRAM at 1 GHz can't do |
+| Parcore | `bench.S`: 57.5 cycles per RISC-V instruction (285 in November 2026), 1.74 effective MHz with the cores at 100 MHz |
+
+## What MicroRISC4 shows
+
+MR4 (github.com/jockm/MicroRISC4) is a 16-bit core with 4 registers, but its route to a GHz carries over:
+
+| MR4 | Nangate45 |
+|---|---|
+| 4-stage core, memory mocked | 1.05 GHz |
+| 4-stage core, 2 FakeRAM45 macros interleaved, 2-cycle reads (`memReadLatency = 2`) | 1.18 GHz |
+| 5 stages (branch handling split from EX) and a 16-entry branch target buffer in fetch | 1.34 GHz, and 30% fewer cycles per instruction |
+
+What to take from it (537: adapt MR4's work rather than start again):
+
+* **Measure in ASIC terms from the start**, every change judged by OpenROAD (ORFS): with the memory mocked (the core's own limit), with FakeRAM macros at 1 and 2 cycles (a realistic system), and by the critical path in the max-path reports. Its ASIC tops, memory wrappers (`memory_factory.dart`, FakeRAM models and black boxes), ORFS configurations, constraints, preflight checks (`check_orfs_config.py`) and make targets are there to adapt.
+* **Memory latency is part of the core's design:** a read-latency setting and a prefetch queue, with interleaved banks for fetch and data.
+* **A fifth stage and branch prediction** raised the clock and cut the cycles per instruction together: the branch target buffer pays in the core's own pipeline, not only in Parcore.
+* **Small structural tricks:** registered forwarding selects, pre-selected adder operands, one-hot hazard masks, replicated reset (with `keep_hierarchy`), hierarchical tiles for many cores. Its Engineering Playbook records the traps.
+* Particle's 32-bit datapath and 16 registers cost more per stage than MR4's, but in-order 32-bit cores with 5–8 stages reach about 1 GHz at 40–45 nm: the width is not the obstacle, the work per stage is.
+
+## The plan
+
+| Step | What | How it's judged |
+|---|---|---|
+| A | **ASIC baseline.** MR4's ASIC setup adapted to Particle: an ASIC top for one core with its local memory, FakeRAM45 wrappers, the ORFS configuration and constraints, preflight checks and make targets. ORFS runs on the Windows machine in Docker (536). Measured three ways: memory mocked, FakeRAM45 at 1 cycle, at 2 cycles; the critical paths recorded | Every later step is measured against it |
+| B | **The GHz core** (538b): a new core module with the same ISA and ports, beside today's core, which stays as it is for the FPGAs. Built in measured steps: a latency-tolerant memory interface and a fetch queue first; then stages split (two for fetch, decode, register read and forwarding, execute, memory, write-back), branches off the fetch-address path, a pipelined multiplier | Nangate45 Fmax and area at each step; the differential ISA test against psim at each step |
+| C | **Branch prediction in the core:** a branch target buffer in fetch, as MR4's (rows 25 and 27's ideas belong here now) | Fmax and cycles per instruction |
+| D | **The ISA's cost at a GHz, measured:** the pointer modes (`(++Rn)` writes two registers), R14 as the implicit destination, the shadow-bank exchanges, `MBOX` at any instruction boundary. Changed only where the numbers show it matters | Fmax with and without |
+| E | **Many cores:** hardened tiles and the network on chip at 45 nm, as MR4's `mr4_tile` and mesh | Tile Fmax, area and inter-tile timing |
+| F | **Beyond:** ASAP7 (7 nm) and several GHz | |
+
+Parcore runs on whichever core is built, so its firmware work (rows 12, 22–24) goes on alongside, second in priority.
+
+Background and the history of this road follow; the tracking table at the end holds every item.
+
+---
 
 ## The larger goal
 
@@ -15,7 +66,7 @@ The ULX3S limits how many Particles a design can have, but the aim is a system o
 * Inside a Parcore, techniques such as out-of-order and superscalar execution or an internal JIT; but the point is larger systems that are fast and flexible.
 * **Small, lean Particles**, so that many fit: a lot of them on an FPGA, dozens to hundreds on an ASIC or a tiled design, with room left for a JIT and the other things we want to try. Speed must not be bought with size that stops this. With the register file in LUT RAM (364), one Particle core is about 6,800 LUTs on the ECP5 (8% of the 85F), and Parcore's five cores about 29,500 (35%), so the 85F holds about twelve cores: still too few. Each core's size, and what it can leave out, needs tracking alongside the cycle counts (item 19).
 * **Each core's firmware stays in its own local memory**, for speed: the stage cores' hot loops must never wait on a shared memory. Large or shared data (a guest's memory) can live further away, behind caches (item 18).
-* **A Parcore RISC-V somewhere near native RISC-V performance.** This is the hard target. Today a RISC-V instruction costs about 75 Particle cycles (down from 285 in November 2026), so closing that gap (dispatch, decode, hardware assists, perhaps translation) matters more than the clock. It will take time, refinement and experiment.
+* **A Parcore RISC-V somewhere near native RISC-V performance.** This is the hard target. A RISC-V instruction costs about 57 Particle cycles (down from 285 in November 2026), so closing that gap (dispatch, decode, hardware assists, perhaps translation) will take time, refinement and experiment. (Until December 2026 this came before the clock; now the core's speed comes first, 535.)
 
 **ParticleMan.** Besides Parcore, Particle is to be the base of ParticleMan: both the name of a build of many Particle cores and of the OS it runs, like MicroRISC4's Mr4OS (clusters of 2–256 MR4 cores: core 0 runs the kernel and I/O, the others run applications, one of them with console input and output and others with output if wanted, each with a small resident program that loads programs and dispatches OS messages over the network), but more advanced. For the hardware that means small, lean cores (item 19), a network on chip with `MBOX` and broadcast for OS messages (item 15), and a small local memory per core for its resident program (item 18).
 
@@ -25,7 +76,7 @@ The conductor will have more jobs: a watchdog over the other cores, and a serial
 
 ---
 
-## Where we are (November 2026)
+## Where we were (November 2026)
 
 | | |
 |---|---|
@@ -83,7 +134,7 @@ Everything is tuned against an ECP5. Some structures would cost very differently
 
 ---
 
-## What we might do
+## What we might do (November 2026; replaced by [The plan](#the-plan))
 
 ### Step 1: measure for an ASIC
 
@@ -181,9 +232,9 @@ Avoid, for the core's speed: instructions that write two registers, read three, 
 
 | # | Item | Status |
 |---|---|---|
-| 1 | End-to-end Parcore running on the ULX3S | In progress: comes before everything below |
-| 2 | ASIC measurement with OpenROAD (Nangate45, SKY130 or ASAP7) | Not started |
-| 3 | Deeper Particle pipeline and branch prediction | Not started |
+| 1 | End-to-end Parcore running on the ULX3S | Done; and on the Pano Logic G2 (493–510), the primary FPGA board for now |
+| 2 | ASIC measurement with OpenROAD (Nangate45, SKY130 or ASAP7) | Now row 28 (step A of the plan) |
+| 3 | Deeper Particle pipeline and branch prediction | Now rows 29 and 30 (steps B and C) |
 | 4 | Remove `RBASE`: 16 registers plus 16 shadows, keeping `XCHG`/`XCHGALL`/`XCHGMOST`; `0xD3`/`0xD4` become illegal. Touches the spec, the core, psim, pasm and its linter, and the tests. Thumb-style high-register moves (`MOVHI`/`MOVLO`) only if a need is shown | Done: the single core went from 12,427 to 9,137 LUTs, Parcore from 53,758 to 37,678 LUTs and from 28.8 to 33.8 MHz. `0xD3`/`0xD4` are reserved for the coming ISA additions (346) |
 | 5 | Parcore per-instruction cost, or a different Parcore design | Not started |
 | 6 | Caches, interconnect and memory controller for many cores | Not started |
@@ -207,6 +258,12 @@ Avoid, for the core's speed: instructions that write two registers, read three, 
 | 24 | Give some of core 1's work to cores 2 and 3, which are idle 65–72% of the time | Later (463) |
 | 25 | Loads without a bubble: the instruction after a load may run while the load's data is written (`enableLoadOverlap`, a second register-file write port) | Built and tested (465, 466, 470), but off on every core for now (472). On cores 0 and 1, with core 1's loads reordered, `bench.S` went from 63.5 to 59.9 cycles per RISC-V instruction (core 1's bubbles from 211k to 176k cycles from the hardware alone), for about +580 LUT4s (nextpnr); but the critical path moved into core 1's E stage, and the clock averaged 37.7 MHz against 40.0 over three place-and-route seeds, so the time per instruction came out the same (1.59 µs). To try again after 26 and 27. Forwarding the data into that instruction too (466c) gave 60.0 cycles but 32.8 MHz |
 | 26 | Wide fetch: two halfwords a cycle from the two TCM banks, so the 2-word instructions take one cycle (they cost core 0 about 105k cycles on `bench.S`) | Done (467, 471, 520–523): `enableWideFetch`, on in Parcore's four stage cores and the conductor and in `ParticleSingleCoreTop`; `CPUINFO CAPS0` bit 10. `bench.S` went from 63.5 to 59.8 cycles per RISC-V instruction (940,389 to 886,005 cycles; core 0's bubbles from 28.7% to 20.9% of its cycles). Bank 0's address comes from the core, chosen alongside the fetch address from adders on the fetch PC: with an incrementer in the memory instead, the carry chain came after the fetch-address mux, and the single core fell from 44.8 to 39.9 MHz (nextpnr, 3 seeds) and Parcore from 39.35 to 38.0 (5 seeds). As built: Parcore 39.8 MHz over 5 seeds (+963 LUT4s), so the time per RISC-V instruction went from 1.61 to 1.50 µs (7% faster); the single core 42.4 MHz (+150 LUT4s) |
-| 27 | Cheaper taken branches and jumps (decided in E, 3 cycles; about 114k of core 1's cycles on `bench.S`) | In progress (525–528). Measured with `make parcore-profile-branches`: on `bench.S` core 1 had 193k bubbles, 97k after taken branches and jumps (`JTBL` 30k, conditional 47k, unconditional 35k) and 81k after loads. Step 1, firmware: the conditional branches taken most of the time turned round, the rare case out of line (core 1's write-back check, core 0's `_h_op` and `_apply_mirror`, core 3's cancel check): core 1's bubbles fell to 177k and core 3's from 49k to 42k, but `bench.S` only went from 59.8 to 59.5 cycles per RISC-V instruction. About half of core 1's packets wait for a register write in flight, so the round trip through cores 2 and 3 sets the pace rather than core 1's own cycles. `make parcore-profile` now measures that round trip (530): 61.8 cycles on average (median 49): waiting for core 2 3.2, core 2 21.9, waiting for core 3 11.3, core 3 12.2, waiting for core 1 13.2. Step 2, firmware (529): core 2's jump table holds the short operations inline (8-byte entries), core 3's every memory operation (16-byte entries), so neither branches on to a handler: core 2's part 21.9 to 19.9 cycles, `bench.S` 59.5 to 58.7 cycles per RISC-V instruction. Step 3, firmware (531, 532): core 2 checks exToMem's room at the top of its loop, while it waits for a packet, rather than before forwarding; core 3 sends an ALU result's writeback before reading the packet's last two words. Core 2's part 19.9 to 16.9 cycles, core 3's 12.0 to 10.0, the round trip 61.1 to 59.6; `bench.S` 58.7 to 57.5 cycles per RISC-V instruction, 1.74 effective MHz at 100 MHz |
+| 27 | Cheaper taken branches and jumps (decided in E, 3 cycles; about 114k of core 1's cycles on `bench.S`) | In progress (525–528). Measured with `make parcore-profile-branches`: on `bench.S` core 1 had 193k bubbles, 97k after taken branches and jumps (`JTBL` 30k, conditional 47k, unconditional 35k) and 81k after loads. Step 1, firmware: the conditional branches taken most of the time turned round, the rare case out of line (core 1's write-back check, core 0's `_h_op` and `_apply_mirror`, core 3's cancel check): core 1's bubbles fell to 177k and core 3's from 49k to 42k, but `bench.S` only went from 59.8 to 59.5 cycles per RISC-V instruction. About half of core 1's packets wait for a register write in flight, so the round trip through cores 2 and 3 sets the pace rather than core 1's own cycles. `make parcore-profile` now measures that round trip (530): 61.8 cycles on average (median 49): waiting for core 2 3.2, core 2 21.9, waiting for core 3 11.3, core 3 12.2, waiting for core 1 13.2. Step 2, firmware (529): core 2's jump table holds the short operations inline (8-byte entries), core 3's every memory operation (16-byte entries), so neither branches on to a handler: core 2's part 21.9 to 19.9 cycles, `bench.S` 59.5 to 58.7 cycles per RISC-V instruction. Step 3, firmware (531, 532): core 2 checks exToMem's room at the top of its loop, while it waits for a packet, rather than before forwarding; core 3 sends an ALU result's writeback before reading the packet's last two words. Core 2's part 19.9 to 16.9 cycles, core 3's 12.0 to 10.0, the round trip 61.1 to 59.6; `bench.S` 58.7 to 57.5 cycles per RISC-V instruction, 1.74 effective MHz at 100 MHz. Tried and dropped (533): core 1 retiring every waiting writeback at once, in its stall loop (58.1 cycles: draining costs more than the checks it saves) or at the top of its main loop (57.6: no change). A writeback waiting for core 1 is one nothing needs yet; one an instruction waits for is taken as soon as it arrives. Parked (539): the branch target buffer moves into the GHz core (row 30); Parcore firmware work goes on second in priority |
+| 28 | **Step A: the ASIC baseline.** MR4's ASIC setup adapted (537): an ASIC top for one Particle core and its local memory, FakeRAM45 wrappers, ORFS configuration and constraints, preflight checks, make targets; ORFS in Docker on the Windows machine (536). Measured with the memory mocked, and FakeRAM45 at 1 and 2 cycles | Next |
+| 29 | **Step B: the GHz core** (538b): a new core module, same ISA and ports, today's core kept for the FPGAs. A latency-tolerant memory interface and fetch queue, then the stages split, branches off the fetch-address path, a pipelined multiplier, each step measured on Nangate45 | After 28 |
+| 30 | **Step C: branch prediction in the core:** a branch target buffer in fetch, as MR4's | With or after 29 |
+| 31 | **Step D: the ISA's cost at a GHz**, measured: pointer modes, R14 as implicit destination, shadow-bank exchanges, `MBOX` at any boundary | After 29 |
+| 32 | **Step E: many cores at 45 nm:** hardened tiles and the network on chip | Later |
+| 33 | **Step F: beyond 45 nm:** ASAP7, several GHz | Later |
 
 Done so far on this road: the 4-stage Particle pipeline (17 to 40 MHz on the ECP5), the single-product multiplier, conditional branches moved to E, the FIFOs moved into block RAM, Parcore running end to end on the ULX3S, and `RBASE` removed.

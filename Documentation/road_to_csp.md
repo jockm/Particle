@@ -1,0 +1,51 @@
+# Road to CSP
+
+Particle cores are meant to work like transputers: each core runs from its own memory and talks to others only over channels, in the style of Hoare's Communicating Sequential Processes (CSP). The hardware is largely there (FIFO channels routed by each core's channel table over the network on chip, `MBOX` for interrupts between cores, `WAIT` to sleep until one arrives). What's missing is support for it in the language. Today an Action program uses channels through three built-ins that read and write words on a constant channel number.
+
+This document collects what Action needs to make channel programming natural. It is separate from [Road to GHz](road_to_ghz.md) and has a lower priority than that. It's a list of directions to agree on before any design, not a design.
+
+## Where Action is today
+
+* `readFifo(CH)`, `writeFifo(CH, value)` and `tryReadFifo(CH, x)` map one to one onto `FIFO.R`, `FIFO.W` and `FIFO.TRYR`, and carry one 32-bit word. `CH` must be a constant, though the instructions take the channel from a register.
+* Tasks (`task`, and `yield`/`waitUntil`/`pkExit` from the `protokernel` package) let several pieces of code share one core cooperatively. `waitUntil(t, readFifo(0) == 1)` blocks the whole core rather than just the task: there's no "wait for this channel" that lets other tasks run.
+* Trap handlers can handle an `MBOX`. Nothing in the language represents one core, the channels between cores, or starting code on another core.
+* For the LLVM target, FIFOs are errors: channel code can't be tested on a computer.
+
+## What MicroRISC4 did
+
+MR4 added first-class CSP to its language Act4 (its Phase 3, track F.3):
+
+* a `chan` type: a 16-bit handle for a core's data channel or its `mbox` doorbell, built with `chan(core)` and `mbox(core)`, usable as a constant, variable, parameter, array element or global;
+* `send(ch, v)` and `recv(ch)`, compiled straight to the network's registers, with no cost for programs that don't use them;
+* `select { case x = recv(ch): … case send(ch, v): … default: … }`, blocking or not, over data, `MBOX` and room to send;
+* `spawn`: `spawn("/bin/app.prg")` starts a program on a free core through the OS and returns a channel to it; `spawn(fn)` starts a fiber on the same core;
+* a small library (`csp.a4`) for the core's number, the number of cores, an `MBOX`'s sender and a channel's count, a demo, and an OS worker farm.
+
+## Directions for Action
+
+To be shaped to Action's design and its compiler, not copied from Act4:
+
+1. **A channel type.** For example `chan` or `chan<T>`, holding a local channel number (which the channel table routes), so channels can be passed to functions and kept in arrays, and the channel number needn't be a constant. Typed channels could carry more than one word: a type's fields in order, or an array with its length.
+2. **`send` and `recv`,** and their non-blocking forms, on any channel value; `FIFO.TRYW` gives a send that fails rather than drops.
+3. **`select` (or `alt`):** wait on several channels at once, with guards, an optional `default`, and (once the per-core timer in road_to_ghz.md exists) a timeout. On hardware this can poll `FIFO.STAT`, or sleep in `WAIT` until something arrives, if `WAIT` learns to wake on data as well as on `MBOX`.
+4. **Tasks that block on channels:** inside a task, `recv` on an empty channel yields to the other tasks instead of stalling the core, so `protokernel` becomes a small CSP scheduler on one core.
+5. **`par` and `spawn`:**
+   * on one core, tasks;
+   * across cores, code started on another core, by the conductor or ParticleMan's loader, with the channels between them set up by `CONFIG` (the channel tables) and handed to it as `chan` values.
+6. **`MBOX` in the language:** a doorbell `chan` (as Act4's `mbox(core)`), and a handler for `MBOX`es that reads the sender and value (the `NI_` registers, [mbox_design.md](mbox_design.md)).
+7. **Topology:** how a program says which cores connect to which. A build-time description (like psim's cluster JSON, which the conductor then sends as `CONFIG`) or calls at run time.
+8. **The LLVM target:** channels as thread-safe queues and cores as threads, so CSP programs run and can be tested on a computer.
+9. **psim** already runs clusters with routed channels; the CSP tests would run there first.
+
+## Open questions
+
+* `chan` with a type or untyped words? And how multi-word messages stay intact if two senders share a receiving channel.
+* `select` by polling or by sleeping: what the hardware needs for the second (a `WAIT` that wakes on data).
+* Who places code on cores: the compiler, a build description, the conductor at boot, or ParticleMan at run time.
+* How much of this lives in the language and how much in packages (`csp`, `protokernel`).
+
+## Tracking
+
+| # | Item | Status |
+|---|---|---|
+| 1 | Agree on the directions above, then design | Not started |
