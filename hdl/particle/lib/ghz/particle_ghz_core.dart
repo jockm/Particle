@@ -209,6 +209,13 @@ class ParticleGhzCore extends Module {
     const qCap = 8;
     final q = [for (var i = 0; i < qCap; i++) Logic(name: 'q$i', width: 16)];
     final qF = [for (var i = 0; i < qCap; i++) Logic(name: 'qFault$i')];
+    // Each halfword's predecode, made as it enters the queue (552c): the
+    // register read as A (Rr, or R14), whether A and B are read, whether
+    // it starts a 2-word instruction
+    final qSrcA = [for (var i = 0; i < qCap; i++) Logic(name: 'qSrcA$i', width: 4)];
+    final qUsesA = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesA$i')];
+    final qUsesB = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesB$i')];
+    final qTwo = [for (var i = 0; i < qCap; i++) Logic(name: 'qTwo$i')];
     final qCount = Logic(name: 'qCount', width: 4);
     final qPc = Logic(name: 'qPc', width: 32); // the PC of q0
 
@@ -268,6 +275,13 @@ class ParticleGhzCore extends Module {
     final exDi = Logic(name: 'exDi');
     final exWait = Logic(name: 'exWait');
     final exHalt = Logic(name: 'exHalt');
+
+    // Hazard masks (552b), one bit a register: which EX and MEM1 write, and
+    // which of those writes come late
+    final exWm = Logic(name: 'exWriteMask', width: 16);
+    final exLm = Logic(name: 'exLateMask', width: 16);
+    final m1Wm = Logic(name: 'm1WriteMask', width: 16);
+    final m1Lm = Logic(name: 'm1LateMask', width: 16);
 
     // MEM1
     final m1Valid = Logic(name: 'm1Valid');
@@ -395,7 +409,7 @@ class ParticleGhzCore extends Module {
       if (config.enableLongBranches) ...ParticleOpcodes.longBranchOps,
       if (config.enableImmBextr) ...ParticleOpcodes.immBextrOps,
     ];
-    final iTwoWord = iAny(twoWordOps).named('iTwoWord');
+    final iTwoWord = qTwo[0];
     final qHas1 = ~qCountNow.eq(0) & ~rValid;
     final qHas2 = qCountNow.gte(Const(2, width: 4)) & ~rValid;
     // An instruction is ready: its words are here (a fault needs one)
@@ -444,7 +458,7 @@ class ParticleGhzCore extends Module {
       ParticleOpcodes.bbraZImm8, ParticleOpcodes.bbraNImm8,
       ParticleOpcodes.bbraPImm8, ParticleOpcodes.bbraNZImm8,
     ];
-    final iSrcA = mux<Logic>(iAny(readsR14), c4(14), iRr).named('iSrcA');
+    final iSrcA = qSrcA[0];
     final iSrcB = iRl;
 
     // ALU operations: (opcode, ALU op, operand B: null Rl, else an immediate
@@ -759,10 +773,39 @@ class ParticleGhzCore extends Module {
     // Never forward or wait on R0
     final iD1vReal = iD1v & ~iD1.eq(0);
     final iD2vReal = iD2v & ~iD2.eq(0);
+    // This instruction's writes as masks (R0 never set)
+    Logic oneHot(Logic r, Logic en) =>
+        (Const(1, width: 16) << r.zeroExtend(16)) & en.replicate(16);
+    final d1m = oneHot(iD1, iD1vReal & ~iFault);
+    final d2m = oneHot(iD2, iD2vReal & ~iFault);
+    final iWm = (d1m | d2m).named('iWriteMask');
+    final iLm = ((d1m & iD1late.replicate(16)) | (d2m & iD2late.replicate(16)))
+        .named('iLateMask');
 
     // The sources each instruction reads (a source it doesn't read can't
     // stall it)
-    final iNoA = iAny([
+    // Predecode (552c): from a halfword alone, as it enters the queue
+    final aluRrCodes = [
+      ...aluTable.keys.where((k) => !aluR14Ops.contains(k)),
+      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+    ];
+    final aluImmCodes = [
+      ...aluTable.entries.where((e) => e.value.$2 != null).map((e) => e.key),
+      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+    ];
+    const unaryCodes = [
+      ParticleOpcodes.neg, ParticleOpcodes.notOp, ParticleOpcodes.nezOp,
+      ParticleOpcodes.sext8, ParticleOpcodes.sext16, ParticleOpcodes.rev32,
+    ];
+    final loadCodes = [
+      for (var g = 1; g <= 3; g++)
+        for (var m = 0; m <= 4; m++) (g << 4) | m,
+    ];
+    final storeCodes = [
+      for (var g = 1; g <= 3; g++)
+        for (var m = 5; m <= 9; m++) (g << 4) | m,
+    ];
+    final noACodes = [
       ParticleOpcodes.ld, ParticleOpcodes.ldImm4, ParticleOpcodes.ldImm8,
       ParticleOpcodes.ldNegImm4, ParticleOpcodes.ldNegImm8,
       ParticleOpcodes.ldi, ParticleOpcodes.ldis, ParticleOpcodes.clz,
@@ -776,39 +819,50 @@ class ParticleGhzCore extends Module {
         ParticleOpcodes.lea, ParticleOpcodes.braDisp16,
         ParticleOpcodes.rjumpDisp16,
       ],
-    ]) | iLoad;
-    final iUsesA = ~iNoA;
-    final iUsesB = (iAluRr & ~iAluUseImm & ~iAny([
-          ParticleOpcodes.neg, ParticleOpcodes.notOp, ParticleOpcodes.nezOp,
-          ParticleOpcodes.sext8, ParticleOpcodes.sext16, ParticleOpcodes.rev32,
-        ]) |
-        iAluAisB |
-        iLoad | iStore | iTas |
-        iAny([
-          ParticleOpcodes.ld, ParticleOpcodes.fbraZR, ParticleOpcodes.fbraNR,
-          ParticleOpcodes.fbraPR, ParticleOpcodes.bbraZR, ParticleOpcodes.bbraNR,
-          ParticleOpcodes.bbraPR, ParticleOpcodes.fifoR, ParticleOpcodes.fifoW,
-          ParticleOpcodes.fifoStat, ParticleOpcodes.fifoTryR,
-          ParticleOpcodes.fifoTryW, ParticleOpcodes.mboxR,
-          if (config.enableLongBranches) ...[
-            ParticleOpcodes.beqDisp16, ParticleOpcodes.bneDisp16,
-          ],
-        ])).named('iUsesB');
+      ...loadCodes,
+    ];
+    final usesBCodes = {
+      ...aluRrCodes.where(
+          (k) => !aluImmCodes.contains(k) && !unaryCodes.contains(k)),
+      ParticleOpcodes.clz,
+      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+      ...loadCodes, ...storeCodes, ParticleOpcodes.tas,
+      ParticleOpcodes.ld, ParticleOpcodes.fbraZR, ParticleOpcodes.fbraNR,
+      ParticleOpcodes.fbraPR, ParticleOpcodes.bbraZR, ParticleOpcodes.bbraNR,
+      ParticleOpcodes.bbraPR, ParticleOpcodes.fifoR, ParticleOpcodes.fifoW,
+      ParticleOpcodes.fifoStat, ParticleOpcodes.fifoTryR,
+      ParticleOpcodes.fifoTryW, ParticleOpcodes.mboxR,
+      if (config.enableLongBranches) ...[
+        ParticleOpcodes.beqDisp16, ParticleOpcodes.bneDisp16,
+      ],
+    };
+    ({Logic srcA, Logic usesA, Logic usesB, Logic two}) predecode(Logic half) {
+      final opc = half.slice(15, 8);
+      Logic anyOf(Iterable<int> codes) => codes
+          .map((c) => opc.eq(Const(c, width: 8)))
+          .fold<Logic>(Const(0), (a, b) => a | b);
+      return (
+        srcA: mux<Logic>(anyOf(readsR14), c4(14), half.slice(7, 4)),
+        usesA: ~anyOf(noACodes),
+        usesB: anyOf(usesBCodes),
+        two: anyOf(twoWordOps),
+      );
+    }
 
-    // Hazards and forwarding: the youngest writer of each source among EX,
-    // MEM1 and MEM2. A late value from EX or MEM1 isn't ready when this
-    // instruction gets to EX: stall. Otherwise EX takes it from where that
-    // writer will be then (MEM1, MEM2 or WB).
-    ({Logic stall, Logic sel}) source(Logic s, Logic uses) {
+    final iUsesA = qUsesA[0];
+    final iUsesB = qUsesB[0];
+
+    // Forwarding: the youngest writer of each source among EX, MEM1 and
+    // MEM2. EX takes its value from where that writer will be then (MEM1,
+    // MEM2 or WB). A late value from EX or MEM1 isn't ready by then: the
+    // masks below stall ID.
+    Logic source(Logic s, Logic uses) {
       final real = uses & ~s.eq(0);
       Logic hit(Logic v, Logic live, Logic d) => live & v & d.eq(s);
       final e2 = hit(exD2v, exLive, exD2), e1 = hit(exD1v, exLive, exD1);
       final a2 = hit(m1D2v, m1Live, m1D2), a1 = hit(m1D1v, m1Live, m1D1);
       final b2 = hit(m2D2v, m2Valid, m2D2), b1 = hit(m2D1v, m2Valid, m2D1);
       final inE = e2 | e1, inA = a2 | a1;
-      final lateE = mux<Logic>(e2, exD2late, exD1late);
-      final lateA = mux<Logic>(a2, m1D2late, m1D1late);
-      final stall = real & mux<Logic>(inE, lateE, inA & lateA);
       // MEM1's r2, r1; MEM2's r2, r1; WB's r2, r1 (bit 0 .. 5)
       final sel = [
         real & e2,
@@ -818,12 +872,27 @@ class ParticleGhzCore extends Module {
         real & ~inE & ~inA & b2,
         real & ~inE & ~inA & ~b2 & b1,
       ].rconcat();
-      return (stall: stall, sel: sel);
+      return sel;
     }
 
     final srcA = source(iSrcA, iUsesA);
     final srcB = source(iSrcB, iUsesB);
-    final iStall = (srcA.stall | srcB.stall).named('iStall');
+    // The stall (552b): the registers whose youngest writer in EX or MEM1
+    // is late, picked by the sources
+    final lateMask = (exLm | (m1Lm & ~exWm)).named('lateMask');
+    Logic lateAt(Logic s) {
+      final r = Logic(name: 'lateAt', width: 1);
+      Combinational([
+        r < Const(0),
+        Case(s, [
+          for (var i = 1; i < 16; i++) CaseItem(c4(i), [r < lateMask[i]]),
+        ]),
+      ]);
+      return r;
+    }
+
+    final iStall = ((iUsesA & lateAt(iSrcA)) | (iUsesB & lateAt(iSrcB)))
+        .named('iStall');
 
     // Register read, with WB's writes (this cycle's) bypassed
     Logic readReg(Logic s) {
@@ -842,9 +911,6 @@ class ParticleGhzCore extends Module {
 
     // ID advances into EX
     final idAdvance = (iReady & ~iStall & ~hold).named('idAdvance');
-    final idConsume = mux<Logic>(idAdvance,
-        mux<Logic>(iTwoWord & ~qF[0], Const(2, width: 2), Const(1, width: 2)),
-        Const(0, width: 2));
 
     // =========================================================================
     // EX
@@ -1078,24 +1144,58 @@ class ParticleGhzCore extends Module {
         ]),
       ]),
     ]);
-    final base = (qCountNow - idConsume.zeroExtend(4)).named('qBase');
-    final qNext = <Logic>[];
-    final qFNext = <Logic>[];
+    // The predecode of both halves of the word arriving
+    final preLo = predecode(imemRData.slice(15, 0));
+    final preHi = predecode(imemRData.slice(31, 16));
+    final app0Pre = (
+      srcA: mux<Logic>(f2SkipLow, preHi.srcA, preLo.srcA),
+      usesA: mux<Logic>(f2SkipLow, preHi.usesA, preLo.usesA) & ~appFault,
+      usesB: mux<Logic>(f2SkipLow, preHi.usesB, preLo.usesB) & ~appFault,
+      two: mux<Logic>(f2SkipLow, preHi.two, preLo.two),
+    );
+    final app1Pre = preHi;
+
+    // The queue's next state for each number of halfwords ID may take (0, 1,
+    // 2), made without waiting for ID's stall (552a), which then picks one
+    final fields = <List<Logic>>[q, qF, qSrcA, qUsesA, qUsesB, qTwo];
+    final appVals0 = <Logic>[
+      app0, appFault, app0Pre.srcA, app0Pre.usesA, app0Pre.usesB, app0Pre.two,
+    ];
+    final appVals1 = <Logic>[
+      app1, Const(0), app1Pre.srcA, app1Pre.usesA, app1Pre.usesB, app1Pre.two,
+    ];
+    final take2 = (idAdvance & iTwoWord & ~qF[0]).named('take2');
+    final take1 = (idAdvance & ~(iTwoWord & ~qF[0])).named('take1');
+    final nextFields = [for (final _ in fields) <Logic>[]];
     for (var i = 0; i < qCap; i++) {
-      Logic kept(int k) => i + k < qCap ? q[i + k] : Const(0, width: 16);
-      Logic keptF(int k) => i + k < qCap ? qF[i + k] : Const(0);
-      final keep = Const(i, width: 4).lt(base);
-      final shifted = mux<Logic>(idConsume.eq(Const(2, width: 2)), kept(2),
-          mux<Logic>(idConsume.eq(Const(1, width: 2)), kept(1), kept(0)));
-      final shiftedF = mux<Logic>(idConsume.eq(Const(2, width: 2)), keptF(2),
-          mux<Logic>(idConsume.eq(Const(1, width: 2)), keptF(1), keptF(0)));
-      final isApp0 = Const(i, width: 4).eq(base);
-      final isApp1 = Const(i, width: 4).eq(base + c4(1));
-      qNext.add(mux<Logic>(keep, shifted, mux<Logic>(isApp0, app0, mux<Logic>(isApp1, app1, q[i]))));
-      qFNext.add(mux<Logic>(keep, shiftedF,
-          mux<Logic>(isApp0, appFault, mux<Logic>(isApp1, Const(0), qF[i]))));
+      final perK = <List<Logic>>[];
+      for (var k = 0; k <= 2; k++) {
+        final baseK = (qCountNow - c4(k)).named('qBase$k');
+        final keep = Const(i, width: 4).lt(baseK);
+        final isApp0 = Const(i, width: 4).eq(baseK);
+        final isApp1 = Const(i, width: 4).eq(baseK + c4(1));
+        perK.add([
+          for (var f = 0; f < fields.length; f++)
+            mux<Logic>(
+                keep,
+                i + k < qCap
+                    ? fields[f][i + k]
+                    : Const(0, width: fields[f][i].width),
+                mux<Logic>(isApp0, appVals0[f],
+                    mux<Logic>(isApp1, appVals1[f], fields[f][i]))),
+        ]);
+      }
+      for (var f = 0; f < fields.length; f++) {
+        nextFields[f].add(mux<Logic>(take2, perK[2][f],
+            mux<Logic>(take1, perK[1][f], perK[0][f])));
+      }
     }
-    final qCountNext = base + appendCount.zeroExtend(4);
+    final countK = [
+      for (var k = 0; k <= 2; k++)
+        qCountNow - c4(k) + appendCount.zeroExtend(4),
+    ];
+    final qCountNext =
+        mux<Logic>(take2, countK[2], mux<Logic>(take1, countK[1], countK[0]));
 
     // =========================================================================
     // Registers
@@ -1118,6 +1218,10 @@ class ParticleGhzCore extends Module {
       qCount: Const(0, width: 4),
       qPc: c32(trapBase),
       exValid: Const(0),
+      exWm: Const(0, width: 16),
+      exLm: Const(0, width: 16),
+      m1Wm: Const(0, width: 16),
+      m1Lm: Const(0, width: 16),
       m1Valid: Const(0),
       m1TasSecond: Const(0),
       m2Valid: Const(0),
@@ -1153,19 +1257,22 @@ class ParticleGhzCore extends Module {
         If(rValid, then: [fPc < rTarget]),
       ]),
       fStopped < mux<Logic>(rValid, fetchFault, fStopped | fetchFault),
-      for (var i = 0; i < qCap; i++) ...[q[i] < qNext[i], qF[i] < qFNext[i]],
+      for (var f = 0; f < fields.length; f++)
+        for (var i = 0; i < qCap; i++) fields[f][i] < nextFields[f][i],
       qCount < qCountNext,
       qPc < mux<Logic>(rValid, rTarget,
-          qPc + (idConsume.zeroExtend(32) << 1)),
+          mux<Logic>(take2, qPc + c32(4), mux<Logic>(take1, qPc + c32(2), qPc))),
 
       // ---- ID -> EX ----
-      If(idAdvance, then: [
-        exValid < Const(1),
+      // EX's registers load whenever the pipeline isn't held (552d); exValid
+      // says whether they hold an instruction
+      exValid < idAdvance | (hold & exLive),
+      If(~hold, then: [
         exPc < qPc,
         exA < iValA,
         exB < iValB,
-        exFa < srcA.sel,
-        exFb < srcB.sel,
+        exFa < srcA,
+        exFb < srcB,
         exRr < iRr,
         exRl < iRl,
         exImm16 < mux<Logic>(iTwoWord, iImm16, iInst),
@@ -1208,18 +1315,19 @@ class ParticleGhzCore extends Module {
         exWait < iOp(ParticleOpcodes.waitOp) & ~iFault,
         exHalt < iOp(ParticleOpcodes.haltOp) & ~iFault,
       ], orElse: [
-        If(hold, then: [
-          // EX waits: keep its operands, forwarded now (the stages it took
-          // them from move on)
-          exA < valA,
-          exB < valB,
-          exFa < Const(0, width: 6),
-          exFb < Const(0, width: 6),
-          If(~exLive, then: [exValid < Const(0)]),
-        ], orElse: [
-          exValid < Const(0),
-        ]),
+        // EX waits: keep its operands, forwarded now (the stages it took
+        // them from move on)
+        exA < valA,
+        exB < valB,
+        exFa < Const(0, width: 6),
+        exFb < Const(0, width: 6),
       ]),
+
+      // ---- The hazard masks follow their instructions ----
+      exWm < mux<Logic>(idAdvance, iWm, mux<Logic>(hold & exLive, exWm, Const(0, width: 16))),
+      exLm < mux<Logic>(idAdvance, iLm, mux<Logic>(hold & exLive, exLm, Const(0, width: 16))),
+      m1Wm < mux<Logic>(exFire, exWm, mux<Logic>(hold & m1Live, m1Wm, Const(0, width: 16))),
+      m1Lm < mux<Logic>(exFire, exLm, mux<Logic>(hold & m1Live, m1Lm, Const(0, width: 16))),
 
       // ---- EX -> MEM1 ----
       If(exFire, then: [
