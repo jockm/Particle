@@ -90,6 +90,10 @@ ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
     endif
     export MACRO_PLACE_HALO    ?= 15 15
     export MACRO_PLACE_CHANNEL ?= 30 30
+    # The platform's 0.65 packs the core's logic too tightly for its four
+    # routing layers (Metal2-Metal5): global routing overflowed in spots at
+    # 18% overall use. The die has room, so spread it
+    export PLACE_DENSITY       ?= 0.45
     export DIE_AREA            ?= 0 0 1300 1300
     export CORE_AREA           ?= 25 25 1275 1275
     export CLOCK_PERIOD ?= 2.0
@@ -114,6 +118,8 @@ ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
     endif
     export MACRO_PLACE_HALO    ?= 15 15
     export MACRO_PLACE_CHANNEL ?= 30 30
+    # As ihp-sg13g2's (few signal routing layers)
+    export PLACE_DENSITY       ?= 0.45
     export DIE_AREA            ?= 0 0 1500 1500
     export CORE_AREA           ?= 20 20 1480 1480
     export PDN_TCL             ?= $(PARTICLE_ASIC_DIR)/pdn_sky130hd.tcl
