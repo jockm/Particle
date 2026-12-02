@@ -24,15 +24,33 @@ class ParticleAlu extends Module {
   Logic get isZero => output('isZero');
   Logic get isNegative => output('isNegative');
 
+  /// [shiftAmount] (optional): the rotator's amount, operand B's low 5
+  /// bits already inverted for a left shift or rotate (made early by a
+  /// pipelined core). [fieldTopIndex] and [fieldLenNonZero] (optional,
+  /// together): SBEXTR's top field bit, B's s + len - 1 (6 bits), and
+  /// whether len isn't 0. Without them the ALU makes them from B.
   ParticleAlu({
     required Logic operandA,
     required Logic operandB,
     required Logic aluOp,
+    Logic? shiftAmount,
+    Logic? fieldTopIndex,
+    Logic? fieldLenNonZero,
     super.name = 'particle_alu',
   }) {
     operandA = addInput('operandA', operandA, width: ParticleWidths.word);
     operandB = addInput('operandB', operandB, width: ParticleWidths.word);
     aluOp = addInput('aluOp', aluOp, width: 5);
+    if (shiftAmount != null) {
+      _shiftAmount = addInput('shiftAmount', shiftAmount, width: 5);
+    }
+    if ((fieldTopIndex == null) != (fieldLenNonZero == null)) {
+      throw ArgumentError('fieldTopIndex and fieldLenNonZero go together');
+    }
+    if (fieldTopIndex != null) {
+      _fieldTopIndex = addInput('fieldTopIndex', fieldTopIndex, width: 6);
+      _fieldLenNonZero = addInput('fieldLenNonZero', fieldLenNonZero!);
+    }
 
     addOutput('result', width: ParticleWidths.word);
     addOutput('isZero');
@@ -40,6 +58,10 @@ class ParticleAlu extends Module {
 
     _build();
   }
+
+  Logic? _shiftAmount;
+  Logic? _fieldTopIndex;
+  Logic? _fieldLenNonZero;
 
   void _build() {
     const w = ParticleWidths.word;
@@ -76,14 +98,14 @@ class ParticleAlu extends Module {
     // ---- Rotator: shifts, rotates, BEXTR, BGET ----
     final s = b.getRange(0, 5);
     final left = anyOp([AluOps.shiftl, AluOps.rotl]);
-    // A left rotate by s is a right rotate by 32 - s: by ~s (31 - s), then
-    // by 1 more, a fixed stage, so the amount needs no negation
-    final amount = s ^ left.replicate(5);
-    var rot = a;
+    // A left rotate by s is a right rotate by 32 - s: by 1, a fixed stage
+    // whose select (the operation) is early, so it goes first; then by ~s
+    // (31 - s), so the amount needs no negation
+    final amount = _shiftAmount ?? (s ^ left.replicate(5));
+    var rot = ParticleRotateStage(a, left, 1, name: 'rot_stage_left').y;
     for (var k = 0; k < 5; k++) {
       rot = ParticleRotateStage(rot, amount[k], 1 << k, name: 'rot_stage$k').y;
     }
-    rot = ParticleRotateStage(rot, left, 1, name: 'rot_stage_left').y;
     // leftMask bit i = (i >= s): the bits a left shift by s keeps.
     // rightMask is its mirror image: the bits a right shift by s keeps.
     final leftMaskBits = [
@@ -110,8 +132,11 @@ class ParticleAlu extends Module {
     // pos + len - 1 of A (0 past bit 31, and for a field of length 0). It is
     // taken from A, beside the rotator rather than after it, to keep it off
     // the path from the ALU to the register file.
-    final topIndex = s.zeroExtend(6) + len.zeroExtend(6) - Const(1, width: 6);
-    final fieldTop = a[topIndex.getRange(0, 5)] & ~topIndex[5] & len.neq(0);
+    final topIndex = _fieldTopIndex ??
+        (s.zeroExtend(6) + len.zeroExtend(6) - Const(1, width: 6));
+    final fieldTop = a[topIndex.getRange(0, 5)] &
+        ~topIndex[5] &
+        (_fieldLenNonZero ?? len.neq(0));
     final signFill = (~rightMask & ones(isOp(AluOps.ashiftr) & signA)) |
         (~lenMask & ones(isOp(AluOps.sbextr) & fieldTop));
     final shiftOut = (rot & shiftMask) | signFill;

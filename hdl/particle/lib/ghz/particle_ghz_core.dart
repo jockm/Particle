@@ -250,6 +250,13 @@ class ParticleGhzCore extends Module {
     final exRl = Logic(name: 'exRl', width: 4);
     final exImm16 = Logic(name: 'exImm16', width: 16);
     final exAluOp = Logic(name: 'exAluOp', width: 5);
+    // The rotator's amount, B's low bits inverted for a left shift or
+    // rotate, made in ID (556b); whether it's left; SBEXTR's top field bit
+    // and len != 0 (556c)
+    final exShAmt = Logic(name: 'exShAmt', width: 5);
+    final exLeft = Logic(name: 'exLeft');
+    final exTopIdx = Logic(name: 'exTopIdx', width: 6);
+    final exLenNz = Logic(name: 'exLenNz');
     final exConst = Logic(name: 'exConst', width: 32); // LD imm, LDI, CPUINFO
     final exLink = Logic(name: 'exLink', width: 32); // PC + 2 (or + 4)
     // The result's source (one-hot): ALU, constant, Rl (LD), PUSH4, PUSH8,
@@ -332,6 +339,10 @@ class ParticleGhzCore extends Module {
     final m1D2late = Logic(name: 'm1D2late');
     final m1R1 = Logic(name: 'm1R1', width: 32);
     final m1R2 = Logic(name: 'm1R2', width: 32);
+    // A trap or fault: m1R1 holds the result anyway, and MEM1 writes R14
+    // from m1R14 (556d)
+    final m1Exc = Logic(name: 'm1Exc');
+    final m1R14 = Logic(name: 'm1R14', width: 32);
 
     // MEM2
     final m2Valid = Logic(name: 'm2Valid');
@@ -951,6 +962,11 @@ class ParticleGhzCore extends Module {
 
     final srcA = source(iSrcA, iUsesA, readReg(iSrcA));
     final srcB = source(iSrcB, iUsesB, readReg(iSrcB));
+    // B as EX gets it: an ALU immediate, or the register forwarded
+    final iBVal = mux<Logic>(iAluUseImm, iAluImm, srcB.val).named('iBVal');
+    final iLeft = (iAluOp.eq(Const(AluOps.shiftl, width: 5)) |
+            iAluOp.eq(Const(AluOps.rotl, width: 5)))
+        .named('iLeft');
     // The stall (552b): the registers whose youngest writer in EX or MEM1
     // is late, picked by the sources
     final lateMask = (exLm | (m1Lm & ~exWm)).named('lateMask');
@@ -988,11 +1004,24 @@ class ParticleGhzCore extends Module {
     final valA = pick(exFa, exA).named('valA');
     final valB = pick(exFb, exB).named('valB');
 
+    // The rotator's amount, forwarded like B but from values inverted
+    // already for a left shift (556b)
+    final shAmtX = Logic(name: 'shAmtX', width: 5);
+    {
+      Logic term(Logic en, Logic v) => v & en.replicate(5);
+      final l5 = exLeft.replicate(5);
+      shAmtX <= term(exFb[0], m1R2.slice(4, 0) ^ l5) |
+          term(exFb[1], m1R1.slice(4, 0) ^ l5) |
+          term(exFb[2], exShAmt);
+    }
     final alu = ParticleAlu(
       // ID put an immediate in B, and Rl in A for CLZ and BEXTR imm (554b)
       operandA: valA,
       operandB: valB,
       aluOp: exAluOp,
+      shiftAmount: shAmtX,
+      fieldTopIndex: exTopIdx,
+      fieldLenNonZero: exLenNz,
     );
 
     // Memory
@@ -1153,6 +1182,7 @@ class ParticleGhzCore extends Module {
       If(m1TryW, then: [m1R1Out < mux<Logic>(fifoFull, c32(0), c32(1))]),
       // TAS: the read (last cycle) comes out of the memory in its write cycle
       If(m1Tas, then: [m1R1Out < mux<Logic>(m1InWin, imemRData, dmemRData)]),
+      If(m1Exc, then: [m1R1Out < m1R14]),
     ]);
 
     // =========================================================================
@@ -1339,7 +1369,13 @@ class ParticleGhzCore extends Module {
       If(~hold, then: [
         exPc < qPc,
         exA < srcA.val,
-        exB < mux<Logic>(iAluUseImm, iAluImm, srcB.val),
+        exB < iBVal,
+        exShAmt < iBVal.slice(4, 0) ^ iLeft.replicate(5),
+        exLeft < iLeft,
+        exTopIdx < (iBVal.slice(4, 0).zeroExtend(6) +
+            iBVal.slice(9, 5).zeroExtend(6) -
+            Const(1, width: 6)),
+        exLenNz < ~iBVal.slice(9, 5).eq(0),
         exFa < srcA.sel,
         exFb < srcB.sel,
         exRr < iRr,
@@ -1427,7 +1463,9 @@ class ParticleGhzCore extends Module {
         m1D1 < mux<Logic>(exception, c4(14), exD1),
         m1D1v < exception | exD1v,
         m1D1late < exD1late & ~exception,
-        m1R1 < mux<Logic>(exception, exR14, result1),
+        m1R1 < result1,
+        m1Exc < exception,
+        m1R14 < exR14,
         // A branch to an odd address: R14 is the target (after the link)
         m1D2 < mux<Logic>(oddTarget & ~exception, c4(14), exD2),
         m1D2v < ~exception & (exD2v | oddTarget),
