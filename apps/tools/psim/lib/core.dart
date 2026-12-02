@@ -125,6 +125,14 @@ class ParticleCore {
 
   // ---------------- Optional features (as the hardware's CpuConfig) ----------------
 
+  /// The multiplier: MULL, MULH, SMULH, MULHSU (0x78-0x7F). When false they
+  /// are illegal (vector 15).
+  bool multiplier = true;
+
+  /// The divider: DIV, MOD, SDIV, SMOD (0x42, 0x43, 0x46, 0x47, 0x52, 0x53,
+  /// 0x56, 0x57). When false they are illegal.
+  bool divider = true;
+
   /// Loads and stores that pre/post increment or decrement their pointer
   /// register. When false they are illegal (vector 15).
   bool pointerModes = true;
@@ -182,7 +190,8 @@ class ParticleCore {
       case 5:
         return (fifos.length & 0xFF) | (8 << 8); // 256-entry FIFOs
       case 6:
-        return 0x0003 | // the multiplier and divider: psim always has them
+        return (multiplier ? 0x0001 : 0) |
+            (divider ? 0x0002 : 0) |
             (pointerModes ? 0x0004 : 0) |
             (subword ? 0x0008 : 0) |
             (shadowBank ? 0x0010 : 0) |
@@ -213,6 +222,10 @@ class ParticleCore {
     final group = opcode >> 4;
     final mode = opcode & 0x0F;
     final isMem = group >= 1 && group <= 3 && mode <= 9;
+    if (!multiplier && opcode >= 0x78 && opcode <= 0x7F) return true;
+    if (!divider && const {0x42, 0x43, 0x46, 0x47, 0x52, 0x53, 0x56, 0x57}.contains(opcode)) {
+      return true;
+    }
     if (!pointerModes && isMem && mode != 0 && mode != 5) return true;
     if (!subword && isMem && group != 3) return true;
     if (!shadowBank && opcode >= 0xD0 && opcode <= 0xD2) return true;

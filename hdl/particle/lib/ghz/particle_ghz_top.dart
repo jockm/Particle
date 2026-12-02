@@ -1,0 +1,101 @@
+// =============================================================================
+// File: hdl/particle/lib/ghz/particle_ghz_top.dart
+// Architecture: Particle 32-bit RISC
+// Description: ParticleGhzCore with its two memories: what the GHz ASIC run
+//              places and routes (make asic-baseline ASIC_CORE=ghz).
+// =============================================================================
+//
+// The instruction memory (config.imemBytes) and the data memory
+// (config.tcmSizeBytes) are ParticleSram1p: with [macroName] (such as
+// fakeram45_1024x32, 1024 x 32) each is that SRAM macro, a black box the
+// ORFS run takes from the platform's LEF and Liberty files, and both sizes
+// must then be the macro's (4 KiB); without, behavioural memories. The
+// network interface's signals (FIFO and MBOX) are pins.
+
+import 'package:rohd/rohd.dart';
+
+import '../cpu_config.dart';
+import 'particle_ghz_core.dart';
+import 'sram_1p.dart';
+
+class ParticleGhzTop extends Module {
+  final CpuConfig config;
+  late final ParticleGhzCore core;
+  late final ParticleSram1p imem;
+  late final ParticleSram1p dmem;
+
+  ParticleGhzTop({
+    required Logic clk,
+    required Logic reset,
+    required Logic mboxSendWait,
+    required Logic fifoPopData,
+    required Logic fifoStatus,
+    required Logic fifoPushWait,
+    required this.config,
+    String? macroName,
+    int macroWords = 1024,
+    super.name = 'particle_ghz_top',
+  }) : super(definitionName: 'ParticleGhzTop') {
+    if (macroName != null &&
+        (config.imemBytes != macroWords * 4 ||
+            config.tcmSizeBytes != macroWords * 4)) {
+      throw ArgumentError('With $macroName both memories are '
+          '${macroWords * 4} bytes: imemBytes ${config.imemBytes}, '
+          'tcmSizeBytes ${config.tcmSizeBytes}');
+    }
+    clk = addInput('clk', clk);
+    reset = addInput('reset', reset);
+    mboxSendWait = addInput('mboxSendWait', mboxSendWait);
+    fifoPopData = addInput('fifoPopData', fifoPopData, width: 32);
+    fifoStatus = addInput('fifoStatus', fifoStatus, width: 32);
+    fifoPushWait = addInput('fifoPushWait', fifoPushWait);
+
+    final imemRData = Logic(name: 'imemRData', width: 32);
+    final dmemRData = Logic(name: 'dmemRData', width: 32);
+    core = ParticleGhzCore(
+      clk: clk,
+      reset: reset,
+      imemRData: imemRData,
+      dmemRData: dmemRData,
+      mboxSendWait: mboxSendWait,
+      fifoPopData: fifoPopData,
+      fifoStatus: fifoStatus,
+      fifoPushWait: fifoPushWait,
+      config: config,
+    );
+    imem = ParticleSram1p(
+      clk: clk,
+      ce: core.imemCe,
+      we: core.imemWe,
+      addr: core.imemAddr,
+      wData: core.imemWData,
+      wMask: core.imemWMask,
+      depthWords: config.imemBytes ~/ 4,
+      macroName: macroName,
+      name: 'imem',
+    );
+    dmem = ParticleSram1p(
+      clk: clk,
+      ce: core.dmemCe,
+      we: core.dmemWe,
+      addr: core.dmemAddr,
+      wData: core.dmemWData,
+      wMask: core.dmemWMask,
+      depthWords: config.tcmSizeBytes ~/ 4,
+      macroName: macroName,
+      name: 'dmem',
+    );
+    imemRData <= imem.rdOut;
+    dmemRData <= dmem.rdOut;
+
+    for (final (n, w) in [
+      ('mboxStrobeOut', 1), ('mboxVectorOut', 4), ('mboxDataOut', 32),
+      ('mboxTargetOut', 8), ('mboxTargetValid', 1), ('mboxReady', 1),
+      ('fifoChanSelect', 2), ('fifoPushData', 32), ('fifoPushEn', 1),
+      ('fifoPopEn', 1), ('waiting', 1), ('halted', 1), ('blocked', 1),
+      ('pc', 32),
+    ]) {
+      addOutput(n, width: w) <= core.output(n);
+    }
+  }
+}

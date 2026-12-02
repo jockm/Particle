@@ -13,12 +13,18 @@
 // cycle, which is what today's core expects; the TCM itself, the network
 // interface and the UART aren't part of it.
 //
+// --config ghz writes ParticleGhzTop instead (road_to_ghz.md step B): the
+// GHz core (ParticleGhzCore, step B1's lean options) with its instruction and
+// data memories, each a fakeram45_1024x32 macro (4 KiB, a black box ORFS
+// takes from the platform); only the network interface's signals are pins.
+//
 // --config chooses the core's CpuConfig:
 //   single     the single-core design's (ParticleSingleCoreTop: every option
 //              on, wide fetch): the full core
 //   conductor, core0, core1, core2, core3
 //              Parcore's (ParcoreConfig); core1 is the lean stage core that
 //              sets Parcore's pace
+//   ghz        ParticleGhzTop, with core1's options
 // --clock-mhz only sets CPUINFO's CLOCK_KHZ (default 1000).
 //
 // This is in the parcore package because it needs ParcoreConfig as well as
@@ -30,12 +36,13 @@ import 'package:parcore_rohd/parcore_config.dart';
 import 'package:particle_rohd/constants.dart';
 import 'package:particle_rohd/cpu_config.dart';
 import 'package:particle_rohd/cpu_core.dart';
+import 'package:particle_rohd/ghz/particle_ghz_top.dart';
 import 'package:rohd/rohd.dart';
 
 Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
-      'single|conductor|core0|core1|core2|core3 --out <dir> [--clock-mhz <n>]');
+      'single|conductor|core0|core1|core2|core3|ghz --out <dir> [--clock-mhz <n>]');
   exit(2);
 }
 
@@ -47,6 +54,16 @@ const configs = <String, CpuConfig>{
   'core1': ParcoreConfig.core1Id,
   'core2': ParcoreConfig.core2Ex,
   'core3': ParcoreConfig.core3Mem,
+  // ParticleGhzTop: core 1's options, both memories one 4 KiB macro
+  'ghz': CpuConfig(
+    enableMultiplier: false,
+    enableDivider: false,
+    enableShadowBank: false,
+    enableMboxReceive: false,
+    enableLongBranches: false,
+    imemBytes: 4096,
+    tcmSizeBytes: 4096,
+  ),
 };
 
 Future<void> main(List<String> args) async {
@@ -67,6 +84,24 @@ Future<void> main(List<String> args) async {
   final config = base.withClockHz(mhz * 1000000);
 
   Logic pin(String n, [int width = 1]) => Logic(name: n, width: width);
+  if (name == 'ghz') {
+    final top = ParticleGhzTop(
+      clk: pin('clk'),
+      reset: pin('reset'),
+      mboxSendWait: pin('mboxSendWait'),
+      fifoPopData: pin('fifoPopData', ParticleWidths.word),
+      fifoStatus: pin('fifoStatus', ParticleWidths.word),
+      fifoPushWait: pin('fifoPushWait'),
+      config: config,
+      macroName: 'fakeram45_1024x32',
+    );
+    await top.build();
+    Directory(out).createSync(recursive: true);
+    final file = File('$out/particle_core.sv');
+    file.writeAsStringSync(top.dumpSystemVerilog());
+    stdout.writeln('==> $name core (${top.definitionName}): ${file.path}');
+    return;
+  }
   final core = ParticleCpuCore(
     clk: pin('clk'),
     reset: pin('reset'),

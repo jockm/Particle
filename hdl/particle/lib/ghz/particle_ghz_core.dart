@@ -1,0 +1,1297 @@
+// =============================================================================
+// File: hdl/particle/lib/ghz/particle_ghz_core.dart
+// Architecture: Particle 32-bit RISC
+// Description: ParticleGhzCore, the Particle core built for a GHz at 45 nm
+//              (road_to_ghz.md step B, 543-551). Same ISA as ParticleCpuCore;
+//              separate instruction and data memories (single-port SRAMs,
+//              reads taking two cycles); seven stages with registered control.
+// =============================================================================
+//
+// Stages:
+//   IF1   the fetch address goes to the instruction memory, from a register
+//         (the fetch PC, the redirect target, or MEM1's data address)
+//   IF2   the word comes out of the memory and is appended to the fetch
+//         queue (8 halfwords)
+//   ID    decode the head of the queue into registered control bits; read
+//         the registers (the write-back stage's writes bypassed); find the
+//         forwarding sources and the hazards against the stages ahead;
+//         decide the unconditional FBRA/BBRA imm8
+//   EX    the ALU, with operands picked by the forwarding selects ID
+//         registered; branches and jumps; addresses; traps and faults
+//   MEM1  loads and stores (the address from a register), the FIFOs and
+//         MBOX; the only stage that can hold the pipeline
+//   MEM2  a load's data comes out of the memory, aligned
+//   WB    up to two register writes (a result, and a pointer update or an
+//         R14 status)
+//
+// What the old core did in E from the raw instruction (decode, hazards,
+// stall, the fetch address) is spread so that no stage decodes and
+// broadcasts in one cycle (road_to_ghz.md row 28's paths):
+//   * every redirect goes through one register (redirect*): the cycle after,
+//     it addresses the instruction memory, empties the queue and squashes
+//     the younger stages; nothing combinational reaches the fetch address
+//     from EX;
+//   * ID stalls only on a value that arrives late (a load's, TAS's, a FIFO
+//     read's or status) from EX or MEM1;
+//   * MEM1 holds the pipeline from registered state: a FIFO.R on an empty
+//     channel, a FIFO.W or MBOX that can't be sent yet, TAS's read cycle,
+//     WAIT and HALT.
+//
+// Memories: the instruction memory holds addresses 0 .. imemBytes - 1; the
+// instruction window, trapTableBase .. imemBytes - 1, is where code is
+// fetched from (a fetch outside it takes vector 14). Loads and stores in the
+// window use the instruction memory's port (fetch waits a cycle), and a
+// store there refetches what follows it. The data memory holds everything,
+// up to tcmSizeBytes (its copy of the window goes unused). Both are 32 bits
+// wide: a fetch brings two halfwords.
+//
+// Step B1 builds the lean subset (Parcore core 1's options): no multiplier,
+// divider, shadow bank or MBOX receive. Those come in B2.
+
+import 'package:rohd/rohd.dart';
+
+import '../alu.dart';
+import '../constants.dart';
+import '../cpu_config.dart';
+
+class ParticleGhzCore extends Module {
+  // Instruction memory (single port; ParticleSram1p / FakeRAM)
+  Logic get imemAddr => output('imemAddr');
+  Logic get imemCe => output('imemCe');
+  Logic get imemWe => output('imemWe');
+  Logic get imemWData => output('imemWData');
+  Logic get imemWMask => output('imemWMask');
+  Logic get imemRData => input('imemRData');
+
+  // Data memory
+  Logic get dmemAddr => output('dmemAddr');
+  Logic get dmemCe => output('dmemCe');
+  Logic get dmemWe => output('dmemWe');
+  Logic get dmemWData => output('dmemWData');
+  Logic get dmemWMask => output('dmemWMask');
+  Logic get dmemRData => input('dmemRData');
+
+  // The network interface, as ParticleCpuCore's
+  Logic get mboxSendWait => input('mboxSendWait');
+  Logic get mboxStrobeOut => output('mboxStrobeOut');
+  Logic get mboxVectorOut => output('mboxVectorOut');
+  Logic get mboxDataOut => output('mboxDataOut');
+  Logic get mboxTargetOut => output('mboxTargetOut');
+  Logic get mboxTargetValid => output('mboxTargetValid');
+  Logic get mboxReady => output('mboxReady');
+  Logic get fifoChanSelect => output('fifoChanSelect');
+  Logic get fifoPushData => output('fifoPushData');
+  Logic get fifoPushEn => output('fifoPushEn');
+  Logic get fifoPopEn => output('fifoPopEn');
+  Logic get fifoPopData => input('fifoPopData');
+  Logic get fifoStatus => input('fifoStatus');
+  Logic get fifoPushWait => input('fifoPushWait');
+
+  Logic get waiting => output('waiting');
+  Logic get halted => output('halted');
+  Logic get blocked => output('blocked');
+
+  /// The PC of the instruction in EX (for the conductor's CORE_PC).
+  Logic get pcOut => output('pc');
+
+  final CpuConfig config;
+
+  /// For tests: the registers R0..R15, and the instruction leaving EX this
+  /// cycle (retireValid, retirePc): each instruction once, in order.
+  late final List<Logic> regs;
+  late final Logic retireValid;
+  late final Logic retirePc;
+
+  /// Bits of the instruction memory's word address.
+  int get imemAddrBits => (config.imemBytes ~/ 4 - 1).bitLength;
+
+  /// Bits of the data memory's word address.
+  int get dmemAddrBits => (config.tcmSizeBytes ~/ 4 - 1).bitLength;
+
+  ParticleGhzCore({
+    required Logic clk,
+    required Logic reset,
+    required Logic imemRData,
+    required Logic dmemRData,
+    Logic? mboxSendWait,
+    Logic? fifoPopData,
+    Logic? fifoStatus,
+    Logic? fifoPushWait,
+    required this.config,
+    super.name = 'particle_ghz_core',
+  }) : super(definitionName: 'ParticleGhzCore') {
+    if (config.enableMultiplier ||
+        config.enableDivider ||
+        config.enableShadowBank ||
+        config.enableMboxReceive) {
+      throw ArgumentError('ParticleGhzCore (step B1) has no multiplier, '
+          'divider, shadow bank or MBOX receive yet: turn them off');
+    }
+    for (final (n, v) in [
+      ('imemBytes', config.imemBytes),
+      ('tcmSizeBytes', config.tcmSizeBytes),
+    ]) {
+      if (v < 8 || v & (v - 1) != 0) {
+        throw ArgumentError('$n must be a power of two: $v');
+      }
+    }
+    if (config.trapTableBase + 16 * config.trapStrideBytes > config.imemBytes) {
+      throw ArgumentError('the trap table must fit in the instruction memory');
+    }
+    addInput('clk', clk);
+    addInput('reset', reset);
+    addInput('imemRData', imemRData, width: 32);
+    addInput('dmemRData', dmemRData, width: 32);
+    addInput('mboxSendWait', mboxSendWait ?? Const(0));
+    addInput('fifoPopData', fifoPopData ?? Const(0, width: 32), width: 32);
+    addInput('fifoStatus', fifoStatus ?? Const(0, width: 32), width: 32);
+    addInput('fifoPushWait', fifoPushWait ?? Const(0));
+
+    addOutput('imemAddr', width: imemAddrBits);
+    addOutput('imemCe');
+    addOutput('imemWe');
+    addOutput('imemWData', width: 32);
+    addOutput('imemWMask', width: 32);
+    addOutput('dmemAddr', width: dmemAddrBits);
+    addOutput('dmemCe');
+    addOutput('dmemWe');
+    addOutput('dmemWData', width: 32);
+    addOutput('dmemWMask', width: 32);
+
+    addOutput('mboxStrobeOut');
+    addOutput('mboxVectorOut', width: 4);
+    addOutput('mboxDataOut', width: 32);
+    addOutput('mboxTargetOut', width: 8);
+    addOutput('mboxTargetValid');
+    addOutput('mboxReady');
+    addOutput('fifoChanSelect', width: 2);
+    addOutput('fifoPushData', width: 32);
+    addOutput('fifoPushEn');
+    addOutput('fifoPopEn');
+    addOutput('waiting');
+    addOutput('halted');
+    addOutput('blocked');
+    addOutput('pc', width: 32);
+
+    _build();
+  }
+
+  void _build() {
+    final clk = input('clk');
+    final reset = input('reset');
+    final trapBase = config.trapTableBase;
+    final strideShift = (config.trapStrideBytes - 1).bitLength;
+    if (config.trapStrideBytes != 1 << strideShift) {
+      throw ArgumentError('trapStrideBytes must be a power of two');
+    }
+    Logic c32(int v) => Const(v & 0xFFFFFFFF, width: 32);
+    Logic c4(int v) => Const(v, width: 4);
+    Logic c1(bool b) => Const(b ? 1 : 0);
+
+    // Whether byte address [a] is in the instruction window
+    Logic inWindow(Logic a) => (a.gte(c32(trapBase)) & a.lt(c32(config.imemBytes)));
+
+    // =========================================================================
+    // Registers of every stage (declared first: the stages read each other's)
+    // =========================================================================
+    // Redirect: the decision of the last cycle (one register for all)
+    final rValid = Logic(name: 'redirectValid');
+    final rTarget = Logic(name: 'redirectTarget', width: 32);
+    final rFromEx = Logic(name: 'redirectFromEx'); // squash EX now
+    final rFromMem1 = Logic(name: 'redirectFromMem1'); // squash EX and MEM1
+
+    // Fetch
+    final fPc = Logic(name: 'fPc', width: 32); // next word to fetch (aligned)
+    final fStopped = Logic(name: 'fStopped'); // after a fetch fault
+    final f2Valid = Logic(name: 'f2Valid'); // IF2: a word arrives this cycle
+    final f2SkipLow = Logic(name: 'f2SkipLow'); // first word at a +2 target
+    final f2Fault = Logic(name: 'f2Fault'); // outside the window
+    const qCap = 8;
+    final q = [for (var i = 0; i < qCap; i++) Logic(name: 'q$i', width: 16)];
+    final qF = [for (var i = 0; i < qCap; i++) Logic(name: 'qFault$i')];
+    final qCount = Logic(name: 'qCount', width: 4);
+    final qPc = Logic(name: 'qPc', width: 32); // the PC of q0
+
+    // EX (from ID)
+    final exValid = Logic(name: 'exValid');
+    final exPc = Logic(name: 'exPc', width: 32);
+    final exA = Logic(name: 'exA', width: 32); // registers as read in ID
+    final exB = Logic(name: 'exB', width: 32);
+    // Forwarding selects, one-hot: MEM1's two results, MEM2's, WB's
+    final exFa = Logic(name: 'exFa', width: 6);
+    final exFb = Logic(name: 'exFb', width: 6);
+    final exRr = Logic(name: 'exRr', width: 4);
+    final exRl = Logic(name: 'exRl', width: 4);
+    final exImm16 = Logic(name: 'exImm16', width: 16);
+    final exAluOp = Logic(name: 'exAluOp', width: 5);
+    final exAluAisB = Logic(name: 'exAluAisB');
+    final exAluUseImm = Logic(name: 'exAluUseImm');
+    final exAluImm = Logic(name: 'exAluImm', width: 32);
+    final exConst = Logic(name: 'exConst', width: 32); // LD imm, LDI, CPUINFO
+    final exLink = Logic(name: 'exLink', width: 32); // PC + 2 (or + 4)
+    // The result's source (one-hot): ALU, constant, Rl (LD), PUSH4, PUSH8,
+    // link, LEA, Rr (TRYR's when the channel is empty)
+    final exRes = Logic(name: 'exRes', width: 8);
+    final exD1 = Logic(name: 'exD1', width: 4);
+    final exD1v = Logic(name: 'exD1v');
+    final exD1late = Logic(name: 'exD1late');
+    final exD2 = Logic(name: 'exD2', width: 4);
+    final exD2v = Logic(name: 'exD2v');
+    final exD2late = Logic(name: 'exD2late');
+    // Memory: load, store, TAS; size (0: 8, 1: 16, 2: 32); pointer mode
+    final exLoad = Logic(name: 'exLoad');
+    final exStore = Logic(name: 'exStore');
+    final exTas = Logic(name: 'exTas');
+    final exSize = Logic(name: 'exSize', width: 2);
+    final exPtr = Logic(name: 'exPtr');
+    final exPre = Logic(name: 'exPre');
+    final exInc = Logic(name: 'exInc');
+    final exSelfPtr = Logic(name: 'exSelfPtr'); // a store through Rr == Rl
+    // FIFO and MBOX: R, W, STAT, TRYR, TRYW, MBOX Imm4, MBOX Rl
+    final exFifo = Logic(name: 'exFifo', width: 7);
+    // Control: branch offset source (one-hot: imm8, imm4, Rl, Rr, JTBL,
+    // disp16, LEA), backward, carry, condition (one-hot: always, Z, N, P,
+    // NZ, EQ, NE), absolute (JMP), RETI
+    final exBrOff = Logic(name: 'exBrOff', width: 7);
+    final exBrBack = Logic(name: 'exBrBack');
+    final exBrCarry = Logic(name: 'exBrCarry');
+    final exBrCond = Logic(name: 'exBrCond', width: 7);
+    final exBrAbs = Logic(name: 'exBrAbs');
+    final exReti = Logic(name: 'exReti');
+    final exBranch = Logic(name: 'exBranch'); // EX decides a control transfer
+    final exLinkWrites = Logic(name: 'exLinkWrites'); // JMP, RJUMP link
+    final exTrap = Logic(name: 'exTrap'); // TRAP Rr / TRAP Imm4
+    final exTrapImm = Logic(name: 'exTrapImm');
+    final exFault = Logic(name: 'exFault'); // illegal (15) or fetch (14)
+    final exFaultVec14 = Logic(name: 'exFaultVec14');
+    final exEi = Logic(name: 'exEi');
+    final exDi = Logic(name: 'exDi');
+    final exWait = Logic(name: 'exWait');
+    final exHalt = Logic(name: 'exHalt');
+
+    // MEM1
+    final m1Valid = Logic(name: 'm1Valid');
+    final m1Pc = Logic(name: 'm1Pc', width: 32);
+    final m1Addr = Logic(name: 'm1Addr', width: 32);
+    final m1WData = Logic(name: 'm1WData', width: 32);
+    final m1Size = Logic(name: 'm1Size', width: 2);
+    final m1Load = Logic(name: 'm1Load');
+    final m1Store = Logic(name: 'm1Store');
+    final m1Tas = Logic(name: 'm1Tas');
+    final m1TasSecond = Logic(name: 'm1TasSecond'); // TAS's write cycle
+    final m1InWin = Logic(name: 'm1InWin'); // the access is in the window
+    final m1Fifo = Logic(name: 'm1Fifo', width: 7);
+    final m1Chan = Logic(name: 'm1Chan', width: 2);
+    final m1PushData = Logic(name: 'm1PushData', width: 32);
+    final m1MboxVec = Logic(name: 'm1MboxVec', width: 4);
+    final m1MboxTarget = Logic(name: 'm1MboxTarget', width: 8);
+    final m1Wait = Logic(name: 'm1Wait');
+    final m1Halt = Logic(name: 'm1Halt');
+    final m1D1 = Logic(name: 'm1D1', width: 4);
+    final m1D1v = Logic(name: 'm1D1v');
+    final m1D1late = Logic(name: 'm1D1late');
+    final m1D2 = Logic(name: 'm1D2', width: 4);
+    final m1D2v = Logic(name: 'm1D2v');
+    final m1D2late = Logic(name: 'm1D2late');
+    final m1R1 = Logic(name: 'm1R1', width: 32);
+    final m1R2 = Logic(name: 'm1R2', width: 32);
+
+    // MEM2
+    final m2Valid = Logic(name: 'm2Valid');
+    final m2Load = Logic(name: 'm2Load');
+    final m2FromImem = Logic(name: 'm2FromImem');
+    final m2Size = Logic(name: 'm2Size', width: 2);
+    final m2Low = Logic(name: 'm2Low', width: 2);
+    final m2D1 = Logic(name: 'm2D1', width: 4);
+    final m2D1v = Logic(name: 'm2D1v');
+    final m2D1late = Logic(name: 'm2D1late');
+    final m2D2 = Logic(name: 'm2D2', width: 4);
+    final m2D2v = Logic(name: 'm2D2v');
+    final m2R1 = Logic(name: 'm2R1', width: 32);
+    final m2R2 = Logic(name: 'm2R2', width: 32);
+
+    // WB
+    final wbD1 = Logic(name: 'wbD1', width: 4);
+    final wbD1v = Logic(name: 'wbD1v');
+    final wbD2 = Logic(name: 'wbD2', width: 4);
+    final wbD2v = Logic(name: 'wbD2v');
+    final wbR1 = Logic(name: 'wbR1', width: 32);
+    final wbR2 = Logic(name: 'wbR2', width: 32);
+
+    // Asynchronous-trap state (no MBOX receive in B1: the mask and EPC only)
+    final epc = Logic(name: 'epc', width: 32);
+    final trapsMasked = Logic(name: 'trapsMasked');
+
+    // The register file: flip-flops, R0 always 0
+    regs = [
+      Const(0, width: 32),
+      for (var i = 1; i < 16; i++) Logic(name: 'r$i', width: 32),
+    ];
+
+    // =========================================================================
+    // Squashing and holding
+    // =========================================================================
+    final exLive = (exValid & ~(rValid & (rFromEx | rFromMem1))).named('exLive');
+    final m1Live = (m1Valid & ~(rValid & rFromMem1)).named('m1Live');
+
+    final fifoEmpty = fifoStatus[0];
+    final fifoFull = fifoStatus[1];
+    // MEM1's FIFO and MBOX operations: R, W, STAT, TRYR, TRYW, MBOX, MBOX Rl
+    final m1FifoR = m1Fifo[0], m1FifoW = m1Fifo[1], m1Stat = m1Fifo[2];
+    final m1TryR = m1Fifo[3], m1TryW = m1Fifo[4];
+    final m1Mbox = m1Fifo[5] | m1Fifo[6];
+    final mboxSendWait = input('mboxSendWait');
+    final fifoPushWait = input('fifoPushWait');
+    final hold = (m1Live &
+            ((m1FifoR & fifoEmpty) |
+                (m1FifoW & fifoPushWait) |
+                (m1Mbox & mboxSendWait) |
+                (m1Tas & ~m1TasSecond) |
+                m1Wait |
+                m1Halt))
+        .named('hold');
+    final m1Fire = (m1Live & ~hold).named('m1Fire');
+    final exFire = (exLive & ~hold).named('exFire');
+
+    // =========================================================================
+    // IF1 / IF2: fetch
+    // =========================================================================
+    // MEM1's load or store in the window takes the instruction memory's port
+    final m1UsesImem =
+        (m1Live & (m1Load | m1Store | m1Tas) & m1InWin).named('m1UsesImem');
+    // Where fetch reads: the redirect target, or the next word
+    final fetchPc = mux<Logic>(rValid, rTarget, fPc).named('fetchPc');
+    final fetchOk = inWindow([fetchPc.slice(31, 2), Const(0, width: 2)].concat())
+        .named('fetchOk');
+    // Room for the word in flight and this one (no credit for what ID takes)
+    final inFlight = (f2Valid & ~rValid).named('inFlight');
+    final qCountNow = mux<Logic>(rValid, Const(0, width: 4), qCount);
+    final room = (qCountNow.zeroExtend(5) +
+            mux<Logic>(inFlight, Const(2, width: 5), Const(0, width: 5)))
+        .lte(Const(qCap - 2, width: 5));
+    final fStoppedNow = fStopped & ~rValid;
+    final fetchIssue =
+        (~m1UsesImem & room & fetchOk & ~fStoppedNow).named('fetchIssue');
+    final fetchFault =
+        (~m1UsesImem & room & ~fetchOk & ~fStoppedNow).named('fetchFault');
+
+    // =========================================================================
+    // ID: decode the head of the queue
+    // =========================================================================
+    final iInst = q[0];
+    final iOpcode = iInst.slice(15, 8);
+    final iRr = iInst.slice(7, 4);
+    final iRl = iInst.slice(3, 0);
+    final iImm4 = iRl;
+    final iImm8 = iInst.slice(7, 0);
+    final iImm16 = q[1];
+    Logic iOp(int code) => iOpcode.eq(Const(code, width: 8));
+    Logic iAny(Iterable<int> codes) =>
+        codes.map(iOp).fold<Logic>(Const(0), (a, b) => a | b);
+
+    final twoWordOps = [
+      ParticleOpcodes.ldi,
+      ParticleOpcodes.ldis,
+      if (config.enableLongBranches) ...ParticleOpcodes.longBranchOps,
+      if (config.enableImmBextr) ...ParticleOpcodes.immBextrOps,
+    ];
+    final iTwoWord = iAny(twoWordOps).named('iTwoWord');
+    final qHas1 = ~qCountNow.eq(0) & ~rValid;
+    final qHas2 = qCountNow.gte(Const(2, width: 4)) & ~rValid;
+    // An instruction is ready: its words are here (a fault needs one)
+    final iReady =
+        (qHas1 & (qF[0] | ~iTwoWord | qHas2)).named('iReady');
+
+    const mulOps = [
+      ParticleOpcodes.mull, ParticleOpcodes.mulh, ParticleOpcodes.smulh,
+      ParticleOpcodes.mulhsu, ParticleOpcodes.mullImm4,
+      ParticleOpcodes.mulhImm4, ParticleOpcodes.smulhImm4,
+      ParticleOpcodes.mulhsuImm4,
+    ];
+    const divOps = [
+      ParticleOpcodes.div, ParticleOpcodes.mod, ParticleOpcodes.divImm4,
+      ParticleOpcodes.modImm4, ParticleOpcodes.sdiv, ParticleOpcodes.smod,
+      ParticleOpcodes.sdivImm4, ParticleOpcodes.smodImm4,
+    ];
+    final validOps = [
+      for (final code in ParticleOpcodes.all)
+        if ((config.enableMultiplier || !mulOps.contains(code)) &&
+            (config.enableDivider || !divOps.contains(code)) &&
+            (config.enablePointerModes ||
+                !ParticleOpcodes.pointerModeOps.contains(code)) &&
+            (config.enableSubword ||
+                !ParticleOpcodes.subwordOps.contains(code)) &&
+            (config.enableShadowBank ||
+                !ParticleOpcodes.shadowOps.contains(code)) &&
+            (config.enableLongBranches ||
+                !ParticleOpcodes.longBranchOps.contains(code)) &&
+            (config.enableImmBextr ||
+                !ParticleOpcodes.immBextrOps.contains(code)) &&
+            (config.enableWaitHalt ||
+                !ParticleOpcodes.waitHaltOps.contains(code)))
+          code,
+    ];
+    final iIllegal = (~iAny(validOps)).named('iIllegal');
+    final iFault = (qF[0] | iIllegal).named('iFault');
+
+    // Registers read: A is Rr (R14 for the imm8 forms that read it), B is Rl
+    const readsR14 = [
+      ParticleOpcodes.push8,
+      ParticleOpcodes.sltR14Imm8, ParticleOpcodes.sltR14NegImm8,
+      ParticleOpcodes.ssltR14Imm8, ParticleOpcodes.ssltR14NegImm8,
+      ParticleOpcodes.fbraZImm8, ParticleOpcodes.fbraNImm8,
+      ParticleOpcodes.fbraPImm8, ParticleOpcodes.fbraNZImm8,
+      ParticleOpcodes.bbraZImm8, ParticleOpcodes.bbraNImm8,
+      ParticleOpcodes.bbraPImm8, ParticleOpcodes.bbraNZImm8,
+    ];
+    final iSrcA = mux<Logic>(iAny(readsR14), c4(14), iRr).named('iSrcA');
+    final iSrcB = iRl;
+
+    // ALU operations: (opcode, ALU op, operand B: null Rl, else an immediate
+    // kind, and whether operand A is Rl)
+    final imm4Val = iImm4.zeroExtend(32);
+    final imm4SVal = iImm4.signExtend(32);
+    final negImm4Val = (c32(0) - imm4Val).named('negImm4Val');
+    final imm8Val = iImm8.zeroExtend(32);
+    final negImm8Val = (c32(0) - imm8Val).named('negImm8Val');
+    final aluTable = <int, (int, Logic?)>{
+      ParticleOpcodes.add: (AluOps.add, null),
+      ParticleOpcodes.sub: (AluOps.sub, null),
+      ParticleOpcodes.addImm4: (AluOps.add, imm4Val),
+      ParticleOpcodes.subImm4: (AluOps.sub, imm4Val),
+      ParticleOpcodes.neg: (AluOps.neg, null),
+      ParticleOpcodes.sadd: (AluOps.add, null),
+      ParticleOpcodes.ssub: (AluOps.sub, null),
+      ParticleOpcodes.saddImm4: (AluOps.add, imm4SVal),
+      ParticleOpcodes.ssubImm4: (AluOps.sub, imm4SVal),
+      ParticleOpcodes.notOp: (AluOps.not, null),
+      ParticleOpcodes.nezOp: (AluOps.nez, null),
+      ParticleOpcodes.andOp: (AluOps.and, null),
+      ParticleOpcodes.orOp: (AluOps.or, null),
+      ParticleOpcodes.xorOp: (AluOps.xor, null),
+      ParticleOpcodes.andImm4: (AluOps.and, imm4Val),
+      ParticleOpcodes.orImm4: (AluOps.or, imm4Val),
+      ParticleOpcodes.xorImm4: (AluOps.xor, imm4Val),
+      ParticleOpcodes.shiftL: (AluOps.shiftl, null),
+      ParticleOpcodes.shiftR: (AluOps.shiftr, null),
+      ParticleOpcodes.ashiftR: (AluOps.ashiftr, null),
+      ParticleOpcodes.rotL: (AluOps.rotl, null),
+      ParticleOpcodes.rotR: (AluOps.rotr, null),
+      ParticleOpcodes.shiftLImm4: (AluOps.shiftl, imm4Val),
+      ParticleOpcodes.shiftRImm4: (AluOps.shiftr, imm4Val),
+      ParticleOpcodes.ashiftRImm4: (AluOps.ashiftr, imm4Val),
+      ParticleOpcodes.rotLImm4: (AluOps.rotl, imm4Val),
+      ParticleOpcodes.rotRImm4: (AluOps.rotr, imm4Val),
+      ParticleOpcodes.sext8: (AluOps.sext8, null),
+      ParticleOpcodes.sext16: (AluOps.sext16, null),
+      ParticleOpcodes.bextr: (AluOps.bextr, null),
+      ParticleOpcodes.clz: (AluOps.clz, null),
+      ParticleOpcodes.bset: (AluOps.bset, null),
+      ParticleOpcodes.bsetImm4: (AluOps.bset, imm4Val),
+      ParticleOpcodes.bclr: (AluOps.bclr, null),
+      ParticleOpcodes.bclrImm4: (AluOps.bclr, imm4Val),
+      ParticleOpcodes.binv: (AluOps.binv, null),
+      ParticleOpcodes.binvImm4: (AluOps.binv, imm4Val),
+      ParticleOpcodes.bget: (AluOps.bget, null),
+      ParticleOpcodes.bgetImm4: (AluOps.bget, imm4Val),
+      ParticleOpcodes.rev32: (AluOps.rev32, null),
+      ParticleOpcodes.slt: (AluOps.slt, null),
+      ParticleOpcodes.sltImm4: (AluOps.slt, imm4Val),
+      ParticleOpcodes.sltNegImm4: (AluOps.slt, negImm4Val),
+      ParticleOpcodes.sltR14Imm8: (AluOps.slt, imm8Val),
+      ParticleOpcodes.sltR14NegImm8: (AluOps.slt, negImm8Val),
+      ParticleOpcodes.sslt: (AluOps.sslt, null),
+      ParticleOpcodes.ssltImm4: (AluOps.sslt, imm4SVal),
+      ParticleOpcodes.ssltNegImm4: (AluOps.sslt, negImm4Val),
+      ParticleOpcodes.ssltR14Imm8: (AluOps.sslt, iImm8.signExtend(32)),
+      ParticleOpcodes.ssltR14NegImm8: (AluOps.sslt, negImm8Val),
+      ParticleOpcodes.seq: (AluOps.seq, null),
+      ParticleOpcodes.sne: (AluOps.sne, null),
+      ParticleOpcodes.sle: (AluOps.sle, null),
+      ParticleOpcodes.ssle: (AluOps.ssle, null),
+    };
+    const aluR14Ops = [
+      ParticleOpcodes.sltR14Imm8, ParticleOpcodes.sltR14NegImm8,
+      ParticleOpcodes.ssltR14Imm8, ParticleOpcodes.ssltR14NegImm8,
+    ];
+    final iAluOp = Logic(name: 'iAluOp', width: 5);
+    final iAluUseImm = Logic(name: 'iAluUseImm');
+    final iAluImm = Logic(name: 'iAluImm', width: 32);
+    Combinational([
+      iAluOp < Const(AluOps.add, width: 5),
+      iAluUseImm < Const(0),
+      iAluImm < c32(0),
+      Case(iOpcode, [
+        for (final e in aluTable.entries)
+          CaseItem(Const(e.key, width: 8), [
+            iAluOp < Const(e.value.$1, width: 5),
+            if (e.value.$2 != null) ...[
+              iAluUseImm < Const(1),
+              iAluImm < e.value.$2!,
+            ],
+          ]),
+        if (config.enableImmBextr)
+          CaseItem(Const(ParticleOpcodes.bextrImm, width: 8), [
+            iAluOp <
+                mux<Logic>(iImm16[15], Const(AluOps.sbextr, width: 5),
+                    Const(AluOps.bextr, width: 5)),
+            iAluUseImm < Const(1),
+            iAluImm < iImm16.zeroExtend(32),
+          ]),
+      ]),
+    ]);
+    final iAluRr = iAny([
+      ...aluTable.keys.where((k) => !aluR14Ops.contains(k)),
+      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+    ]);
+    final iAluR14 = iAny(aluR14Ops);
+    final iAluAisB = iAny([
+      ParticleOpcodes.clz,
+      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+    ]);
+
+    // Constants (result known in ID)
+    final cpuinfoItems = <int, int>{
+      ParticleCpuInfo.id: ParticleCpuInfo.idValue,
+      ParticleCpuInfo.version: ParticleCpuInfo.versionValue,
+      ParticleCpuInfo.coreId: config.coreId,
+      ParticleCpuInfo.tcmBytes: config.tcmSizeBytes,
+      ParticleCpuInfo.clockKhz: config.systemClockHz ~/ 1000,
+      ParticleCpuInfo.counts: config.cpuinfoCounts,
+      ParticleCpuInfo.caps0: config.cpuinfoCaps0,
+      ParticleCpuInfo.caps1: 0,
+    };
+    final iConst = Logic(name: 'iConst', width: 32);
+    Combinational([
+      iConst < c32(0),
+      Case(iOpcode, [
+        CaseItem(Const(ParticleOpcodes.ldImm4, width: 8), [iConst < imm4Val]),
+        CaseItem(Const(ParticleOpcodes.ldNegImm4, width: 8), [iConst < negImm4Val]),
+        CaseItem(Const(ParticleOpcodes.ldImm8, width: 8), [iConst < imm8Val]),
+        CaseItem(Const(ParticleOpcodes.ldNegImm8, width: 8), [iConst < negImm8Val]),
+        CaseItem(Const(ParticleOpcodes.ldi, width: 8), [iConst < iImm16.zeroExtend(32)]),
+        CaseItem(Const(ParticleOpcodes.ldis, width: 8), [iConst < iImm16.signExtend(32)]),
+        CaseItem(Const(ParticleOpcodes.cpuinfo, width: 8), [
+          Case(iImm4, [
+            for (final e in cpuinfoItems.entries)
+              CaseItem(Const(e.key, width: 4), [iConst < c32(e.value)]),
+          ]),
+        ]),
+      ]),
+    ]);
+    final iConstOp = iAny([
+      ParticleOpcodes.ldImm4, ParticleOpcodes.ldNegImm4, ParticleOpcodes.ldi,
+      ParticleOpcodes.ldis, ParticleOpcodes.cpuinfo,
+    ]);
+    final iConstR14 = iAny([ParticleOpcodes.ldImm8, ParticleOpcodes.ldNegImm8]);
+
+    // Memory
+    final iGroup = iOpcode.slice(7, 4);
+    final iMode = iOpcode.slice(3, 0);
+    final iMemGroup = iGroup.eq(c4(1)) | iGroup.eq(c4(2)) | iGroup.eq(c4(3));
+    final iLoad = (iMemGroup & iMode.lte(c4(4))).named('iLoad');
+    final iStore = (iMemGroup & iMode.gte(c4(5)) & iMode.lte(c4(9))).named('iStore');
+    final iTas = iOp(ParticleOpcodes.tas);
+    final iModeOfs = mux<Logic>(iStore, iMode - c4(5), iMode);
+    final iPtr = config.enablePointerModes
+        ? ((iLoad | iStore) & ~iModeOfs.eq(c4(0))).named('iPtr')
+        : Const(0);
+    final iPre = iModeOfs.eq(c4(1)) | iModeOfs.eq(c4(3));
+    final iInc = iModeOfs.eq(c4(1)) | iModeOfs.eq(c4(2));
+    final iSize = mux<Logic>(iTas, Const(2, width: 2),
+        mux<Logic>(iGroup.eq(c4(1)), Const(0, width: 2),
+            mux<Logic>(iGroup.eq(c4(2)), Const(1, width: 2), Const(2, width: 2))));
+    final iPtrReg = mux<Logic>(iStore, iRr, iRl);
+
+    // FIFO and MBOX
+    final iFifo = [
+      iOp(ParticleOpcodes.fifoR),
+      iOp(ParticleOpcodes.fifoW),
+      iOp(ParticleOpcodes.fifoStat),
+      iOp(ParticleOpcodes.fifoTryR),
+      iOp(ParticleOpcodes.fifoTryW),
+      iOp(ParticleOpcodes.mbox),
+      iOp(ParticleOpcodes.mboxR),
+    ].rconcat();
+
+    // Control transfers EX decides, and their offset source
+    final iBrOff = Logic(name: 'iBrOff', width: 7);
+    final iBrBack = Logic(name: 'iBrBack');
+    final iBrCarry = Logic(name: 'iBrCarry');
+    final iBrCond = Logic(name: 'iBrCond', width: 7);
+    final iBrAbs = Logic(name: 'iBrAbs');
+    final iBranch = Logic(name: 'iBranch');
+    // Offsets: 0 imm8, 1 imm4, 2 Rl, 3 Rr, 4 JTBL (Rr << Rl[1:0]),
+    // 5 disp16, 6 LEA (disp16 >> 1). Conditions: 0 always, 1 Z, 2 N, 3 P,
+    // 4 NZ, 5 EQ, 6 NE.
+    CaseItem br(int code, int off,
+            {bool back = false, int cond = 0, bool carry = false}) =>
+        CaseItem(Const(code, width: 8), [
+          iBranch < Const(1),
+          iBrOff < Const(1 << off, width: 7),
+          iBrBack < c1(back),
+          iBrCarry < c1(back || carry),
+          iBrCond < Const(1 << cond, width: 7),
+        ]);
+    Combinational([
+      iBranch < Const(0),
+      iBrOff < Const(0, width: 7),
+      iBrBack < Const(0),
+      iBrCarry < Const(0),
+      iBrCond < Const(1, width: 7),
+      iBrAbs < Const(0),
+      Case(iOpcode, [
+        br(ParticleOpcodes.jtbl, 4, carry: true),
+        br(ParticleOpcodes.branch, 3),
+        br(ParticleOpcodes.rjump, 3),
+        CaseItem(Const(ParticleOpcodes.jmp, width: 8),
+            [iBranch < Const(1), iBrAbs < Const(1)]),
+        CaseItem(Const(ParticleOpcodes.reti, width: 8),
+            [iBranch < Const(1), iBrAbs < Const(1)]),
+        br(ParticleOpcodes.fbraZR, 2, cond: 1),
+        br(ParticleOpcodes.fbraNR, 2, cond: 2),
+        br(ParticleOpcodes.fbraPR, 2, cond: 3),
+        br(ParticleOpcodes.bbraZR, 2, back: true, cond: 1),
+        br(ParticleOpcodes.bbraNR, 2, back: true, cond: 2),
+        br(ParticleOpcodes.bbraPR, 2, back: true, cond: 3),
+        br(ParticleOpcodes.fbraZImm4, 1, cond: 1),
+        br(ParticleOpcodes.fbraNImm4, 1, cond: 2),
+        br(ParticleOpcodes.fbraPImm4, 1, cond: 3),
+        br(ParticleOpcodes.fbraNZImm4, 1, cond: 4),
+        br(ParticleOpcodes.fbraZImm8, 0, cond: 1),
+        br(ParticleOpcodes.fbraNImm8, 0, cond: 2),
+        br(ParticleOpcodes.fbraPImm8, 0, cond: 3),
+        br(ParticleOpcodes.fbraNZImm8, 0, cond: 4),
+        br(ParticleOpcodes.bbraZImm4, 1, back: true, cond: 1),
+        br(ParticleOpcodes.bbraNImm4, 1, back: true, cond: 2),
+        br(ParticleOpcodes.bbraPImm4, 1, back: true, cond: 3),
+        br(ParticleOpcodes.bbraNZImm4, 1, back: true, cond: 4),
+        br(ParticleOpcodes.bbraZImm8, 0, back: true, cond: 1),
+        br(ParticleOpcodes.bbraNImm8, 0, back: true, cond: 2),
+        br(ParticleOpcodes.bbraPImm8, 0, back: true, cond: 3),
+        br(ParticleOpcodes.bbraNZImm8, 0, back: true, cond: 4),
+        if (config.enableLongBranches) ...[
+          br(ParticleOpcodes.braDisp16, 5),
+          br(ParticleOpcodes.rjumpDisp16, 5),
+          br(ParticleOpcodes.braZDisp16, 5, cond: 1),
+          br(ParticleOpcodes.braNZDisp16, 5, cond: 4),
+          br(ParticleOpcodes.braNDisp16, 5, cond: 2),
+          br(ParticleOpcodes.braPDisp16, 5, cond: 3),
+          br(ParticleOpcodes.beqDisp16, 5, cond: 5),
+          br(ParticleOpcodes.bneDisp16, 5, cond: 6),
+          // LEA uses the adder, but doesn't branch
+          CaseItem(Const(ParticleOpcodes.lea, width: 8), [
+            iBrOff < Const(1 << 6, width: 7),
+          ]),
+        ],
+      ]),
+    ]);
+    // The unconditional imm8 branches: ID decides them
+    final iFbra = iOp(ParticleOpcodes.fbraImm8);
+    final iBbra = iOp(ParticleOpcodes.bbraImm8);
+    final iIdBranch = (iFbra | iBbra).named('iIdBranch');
+    // Their target, from registers: qPc +/- imm8 * 2
+    final iIdOff = (iImm8.zeroExtend(32) << 1).named('iIdOff');
+    final iIdTarget =
+        mux<Logic>(iBbra, qPc - iIdOff, qPc + iIdOff).named('iIdTarget');
+
+    final iLinkWrites = iAny([
+      ParticleOpcodes.jmp, ParticleOpcodes.rjump,
+      if (config.enableLongBranches) ParticleOpcodes.rjumpDisp16,
+    ]);
+    final iLink = mux<Logic>(
+        config.enableLongBranches
+            ? iOp(ParticleOpcodes.rjumpDisp16)
+            : Const(0),
+        qPc + c32(4),
+        qPc + c32(2));
+
+    // The result's source (one-hot): 0 ALU, 1 constant, 2 Rl (LD), 3 PUSH4,
+    // 4 PUSH8, 5 link, 6 LEA, 7 Rr (TRYR)
+    final iLea =
+        config.enableLongBranches ? iOp(ParticleOpcodes.lea) : Const(0);
+    final iRes = [
+      iAluRr | iAluR14,
+      iConstOp | iConstR14,
+      iOp(ParticleOpcodes.ld),
+      iOp(ParticleOpcodes.push4),
+      iOp(ParticleOpcodes.push8),
+      iLinkWrites,
+      iLea,
+      iOp(ParticleOpcodes.fifoTryR),
+    ].rconcat();
+
+    // Destinations. d1: the result; d2: a pointer update or TRYR's status
+    final iD1 = Logic(name: 'iD1', width: 4);
+    final iD1v = Logic(name: 'iD1v');
+    final iD1late = Logic(name: 'iD1late');
+    Combinational([
+      iD1 < iRr,
+      iD1v < Const(0),
+      iD1late < Const(0),
+      If(iAluRr | iConstOp | iOp(ParticleOpcodes.ld) | iOp(ParticleOpcodes.push4),
+          then: [iD1v < Const(1)]),
+      If(iAluR14 | iConstR14 | iOp(ParticleOpcodes.push8),
+          then: [iD1v < Const(1), iD1 < c4(14)]),
+      If(iOp(ParticleOpcodes.ldi) | iOp(ParticleOpcodes.ldis) | iLinkWrites | iLea,
+          then: [iD1v < Const(1), iD1 < iRl]),
+      If(iLoad | iOp(ParticleOpcodes.fifoR) | iOp(ParticleOpcodes.fifoTryR) |
+              iOp(ParticleOpcodes.fifoStat),
+          then: [iD1v < Const(1), iD1late < Const(1)]),
+      If(iTas, then: [iD1v < Const(1), iD1 < iRl, iD1late < Const(1)]),
+      If(iOp(ParticleOpcodes.fifoTryW),
+          then: [iD1v < Const(1), iD1 < c4(14), iD1late < Const(1)]),
+      If(iOp(ParticleOpcodes.trapR) | iOp(ParticleOpcodes.trapImm4),
+          then: [iD1v < Const(1), iD1 < c4(14)]),
+    ]);
+    final iD2 = Logic(name: 'iD2', width: 4);
+    final iD2v = Logic(name: 'iD2v');
+    final iD2late = Logic(name: 'iD2late');
+    Combinational([
+      iD2 < iPtrReg,
+      iD2v < Const(0),
+      iD2late < Const(0),
+      // A load through its own pointer keeps the loaded value
+      If(iPtr & ~(iLoad & iRr.eq(iRl)), then: [iD2v < Const(1)]),
+      If(iOp(ParticleOpcodes.fifoTryR),
+          then: [iD2v < Const(1), iD2 < c4(14), iD2late < Const(1)]),
+    ]);
+    // Never forward or wait on R0
+    final iD1vReal = iD1v & ~iD1.eq(0);
+    final iD2vReal = iD2v & ~iD2.eq(0);
+
+    // The sources each instruction reads (a source it doesn't read can't
+    // stall it)
+    final iNoA = iAny([
+      ParticleOpcodes.ld, ParticleOpcodes.ldImm4, ParticleOpcodes.ldImm8,
+      ParticleOpcodes.ldNegImm4, ParticleOpcodes.ldNegImm8,
+      ParticleOpcodes.ldi, ParticleOpcodes.ldis, ParticleOpcodes.clz,
+      ParticleOpcodes.trapImm4, ParticleOpcodes.fbraImm8,
+      ParticleOpcodes.bbraImm8, ParticleOpcodes.cpuinfo,
+      ParticleOpcodes.ei, ParticleOpcodes.di, ParticleOpcodes.reti,
+      ParticleOpcodes.waitOp, ParticleOpcodes.haltOp,
+      ParticleOpcodes.fifoR, ParticleOpcodes.fifoStat,
+      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+      if (config.enableLongBranches) ...[
+        ParticleOpcodes.lea, ParticleOpcodes.braDisp16,
+        ParticleOpcodes.rjumpDisp16,
+      ],
+    ]) | iLoad;
+    final iUsesA = ~iNoA;
+    final iUsesB = (iAluRr & ~iAluUseImm & ~iAny([
+          ParticleOpcodes.neg, ParticleOpcodes.notOp, ParticleOpcodes.nezOp,
+          ParticleOpcodes.sext8, ParticleOpcodes.sext16, ParticleOpcodes.rev32,
+        ]) |
+        iAluAisB |
+        iLoad | iStore | iTas |
+        iAny([
+          ParticleOpcodes.ld, ParticleOpcodes.fbraZR, ParticleOpcodes.fbraNR,
+          ParticleOpcodes.fbraPR, ParticleOpcodes.bbraZR, ParticleOpcodes.bbraNR,
+          ParticleOpcodes.bbraPR, ParticleOpcodes.fifoR, ParticleOpcodes.fifoW,
+          ParticleOpcodes.fifoStat, ParticleOpcodes.fifoTryR,
+          ParticleOpcodes.fifoTryW, ParticleOpcodes.mboxR,
+          if (config.enableLongBranches) ...[
+            ParticleOpcodes.beqDisp16, ParticleOpcodes.bneDisp16,
+          ],
+        ])).named('iUsesB');
+
+    // Hazards and forwarding: the youngest writer of each source among EX,
+    // MEM1 and MEM2. A late value from EX or MEM1 isn't ready when this
+    // instruction gets to EX: stall. Otherwise EX takes it from where that
+    // writer will be then (MEM1, MEM2 or WB).
+    ({Logic stall, Logic sel}) source(Logic s, Logic uses) {
+      final real = uses & ~s.eq(0);
+      Logic hit(Logic v, Logic live, Logic d) => live & v & d.eq(s);
+      final e2 = hit(exD2v, exLive, exD2), e1 = hit(exD1v, exLive, exD1);
+      final a2 = hit(m1D2v, m1Live, m1D2), a1 = hit(m1D1v, m1Live, m1D1);
+      final b2 = hit(m2D2v, m2Valid, m2D2), b1 = hit(m2D1v, m2Valid, m2D1);
+      final inE = e2 | e1, inA = a2 | a1;
+      final lateE = mux<Logic>(e2, exD2late, exD1late);
+      final lateA = mux<Logic>(a2, m1D2late, m1D1late);
+      final stall = real & mux<Logic>(inE, lateE, inA & lateA);
+      // MEM1's r2, r1; MEM2's r2, r1; WB's r2, r1 (bit 0 .. 5)
+      final sel = [
+        real & e2,
+        real & ~e2 & e1,
+        real & ~inE & a2,
+        real & ~inE & ~a2 & a1,
+        real & ~inE & ~inA & b2,
+        real & ~inE & ~inA & ~b2 & b1,
+      ].rconcat();
+      return (stall: stall, sel: sel);
+    }
+
+    final srcA = source(iSrcA, iUsesA);
+    final srcB = source(iSrcB, iUsesB);
+    final iStall = (srcA.stall | srcB.stall).named('iStall');
+
+    // Register read, with WB's writes (this cycle's) bypassed
+    Logic readReg(Logic s) {
+      final rf = Logic(name: 'rfRead', width: 32);
+      Combinational([
+        rf < c32(0),
+        Case(s, [
+          for (var i = 1; i < 16; i++) CaseItem(c4(i), [rf < regs[i]]),
+        ]),
+      ]);
+      return mux<Logic>(wbD2v & wbD2.eq(s), wbR2, mux<Logic>(wbD1v & wbD1.eq(s), wbR1, rf));
+    }
+
+    final iValA = readReg(iSrcA).named('iValA');
+    final iValB = readReg(iSrcB).named('iValB');
+
+    // ID advances into EX
+    final idAdvance = (iReady & ~iStall & ~hold).named('idAdvance');
+    final idConsume = mux<Logic>(idAdvance,
+        mux<Logic>(iTwoWord & ~qF[0], Const(2, width: 2), Const(1, width: 2)),
+        Const(0, width: 2));
+
+    // =========================================================================
+    // EX
+    // =========================================================================
+    // One-hot, so an AND-OR rather than a chain of muxes
+    Logic pick(Logic sel, Logic reg) {
+      final srcs = [m1R2, m1R1, m2R2, m2R1, wbR2, wbR1];
+      Logic term(Logic en, Logic v) => v & en.replicate(32);
+      return [
+        for (var i = 0; i < 6; i++) term(sel[i], srcs[i]),
+        term(sel.eq(0), reg),
+      ].reduce((a, b) => a | b);
+    }
+    final valA = pick(exFa, exA).named('valA');
+    final valB = pick(exFb, exB).named('valB');
+
+    final alu = ParticleAlu(
+      operandA: mux<Logic>(exAluAisB, valB, valA),
+      operandB: mux<Logic>(exAluUseImm, exAluImm, valB),
+      aluOp: exAluOp,
+    );
+
+    // Memory: the pointer is Rl for loads, Rr for stores
+    final size = mux<Logic>(exSize.eq(Const(0, width: 2)), c32(1),
+        mux<Logic>(exSize.eq(Const(1, width: 2)), c32(2), c32(4)));
+    final ptr = mux<Logic>(exStore, valA, valB);
+    final newPtr = (ptr + mux<Logic>(exInc, size, c32(0) - size)).named('newPtr');
+    final effAddr = mux<Logic>(exTas, valA, mux<Logic>(exPtr & exPre, newPtr, ptr)).named('effAddr');
+    final storeVal = mux<Logic>(exSelfPtr, newPtr, valB);
+    final memAccess = exLoad | exStore | exTas;
+    final misaligned = (memAccess &
+            ((exSize.eq(Const(1, width: 2)) & effAddr[0]) |
+                (exSize.eq(Const(2, width: 2)) & ~effAddr.slice(1, 0).eq(0))))
+        .named('misaligned');
+
+    // Branches: one adder on halfwords, pc/2 + offset (+1 for JTBL), or
+    // pc/2 - offset
+    final disp16 = exImm16.signExtend(32);
+    final offset = Logic(name: 'brOffsetVal', width: 31);
+    Combinational([
+      offset < Const(0, width: 31),
+      If(exBrOff[0], then: [offset < exImm16.slice(7, 0).zeroExtend(31)]),
+      If(exBrOff[1], then: [offset < exRl.zeroExtend(31)]),
+      If(exBrOff[2], then: [offset < valB.getRange(0, 31)]),
+      If(exBrOff[3], then: [offset < valA.getRange(0, 31)]),
+      If(exBrOff[4], then: [offset < (valA << exRl.getRange(0, 2)).getRange(0, 31)]),
+      If(exBrOff[5], then: [offset < disp16.getRange(0, 31)]),
+      If(exBrOff[6], then: [offset < disp16.getRange(1, 32)]),
+    ]);
+    final brSum = ([Const(0), exPc.getRange(1, 32), Const(1)].concat() +
+            [Const(0), offset ^ exBrBack.replicate(31), exBrCarry].concat())
+        .named('brSum');
+    final relTarget = [brSum.getRange(1, 32), exPc[0]].concat();
+    final leaAddr = [brSum.getRange(1, 32), exImm16[0]].concat();
+    final isZero = valA.eq(0);
+    final isNeg = valA[31];
+    final isEq = (valA ^ valB).eq(0);
+    final condMet = (exBrCond[0] |
+            (exBrCond[1] & isZero) |
+            (exBrCond[2] & isNeg) |
+            (exBrCond[3] & ~isNeg & ~isZero) |
+            (exBrCond[4] & ~isZero) |
+            (exBrCond[5] & isEq) |
+            (exBrCond[6] & ~isEq))
+        .named('condMet');
+    final brTaken = (exBranch & condMet).named('brTaken');
+    final brTarget =
+        mux<Logic>(exBrAbs, mux<Logic>(exReti, epc, valA), relTarget).named('brTarget');
+    final oddTarget = (brTaken & brTarget[0]).named('oddTarget');
+
+    // The result (early)
+    final result1 = Logic(name: 'exResult', width: 32);
+    Combinational([
+      result1 < alu.result,
+      If(exRes[1], then: [result1 < exConst]),
+      If(exRes[2], then: [result1 < valB]),
+      If(exRes[3], then: [result1 < ((valA << 4) | exRl.zeroExtend(32))]),
+      If(exRes[4], then: [result1 < ((valA << 8) | exImm16.slice(7, 0).zeroExtend(32))]),
+      If(exRes[5], then: [result1 < exLink]),
+      If(exRes[6], then: [result1 < leaAddr]),
+      If(exRes[7], then: [result1 < valA]),
+    ]);
+
+    // Traps and faults: the instruction does nothing but write R14 and
+    // redirect
+    Logic vectorAddr(Logic vec) =>
+        c32(trapBase) + (vec.zeroExtend(32) << strideShift);
+    final vec14 = c32(trapBase + 14 * config.trapStrideBytes);
+    final vec15 = c32(trapBase + 15 * config.trapStrideBytes);
+    final exFaultAny = (exFault | (misaligned & ~exFault)).named('exFaultAny');
+    final exception = (exFaultAny | exTrap).named('exception');
+    final exR14 = mux<Logic>(exTrap & ~exFaultAny, exLink, exPc); // TRAP: PC + 2
+    final exVector = mux<Logic>(exFault,
+        mux<Logic>(exFaultVec14, vec14, vec15),
+        mux<Logic>(misaligned, vec14,
+            vectorAddr(mux<Logic>(exTrapImm, exRl, valA.slice(3, 0)))));
+    final exRedirect = (exception | brTaken).named('exRedirect');
+    final exRedirectTo = mux<Logic>(exception, exVector,
+        mux<Logic>(oddTarget, vec14, brTarget)).named('exRedirectTo');
+
+    // =========================================================================
+    // MEM1
+    // =========================================================================
+    // The access: the instruction memory's port in the window, else the
+    // data memory's; byte and halfword stores write their lanes
+    final m1Mem = m1Load | m1Store | m1Tas;
+    final m1Write = m1Store | (m1Tas & m1TasSecond);
+    final lane = m1Addr.slice(1, 0);
+    final wMask = Logic(name: 'wMask', width: 32);
+    final wData = Logic(name: 'wData', width: 32);
+    Combinational([
+      If(m1Size.eq(Const(2, width: 2)), then: [
+        wMask < c32(0xFFFFFFFF),
+        wData < m1WData,
+      ], orElse: [
+        If(m1Size.eq(Const(1, width: 2)), then: [
+          wMask < mux<Logic>(lane[1], c32(0xFFFF0000), c32(0x0000FFFF)),
+          wData < [m1WData.slice(15, 0), m1WData.slice(15, 0)].concat(),
+        ], orElse: [
+          wMask < (c32(0xFF) << (lane.zeroExtend(32) << 3)),
+          wData < m1WData.slice(7, 0).replicate(4),
+        ]),
+      ]),
+    ]);
+    final m1Access = (m1Live & m1Mem).named('m1Access');
+    imemAddr <= mux<Logic>(m1UsesImem, m1Addr, fetchPc).getRange(2, 2 + imemAddrBits);
+    imemCe <= m1UsesImem | fetchIssue;
+    imemWe <= m1UsesImem & m1Write;
+    imemWData <= wData;
+    imemWMask <= wMask;
+    final m1UsesDmem = (m1Access & ~m1InWin).named('m1UsesDmem');
+    dmemAddr <= m1Addr.getRange(2, 2 + dmemAddrBits);
+    dmemCe <= m1UsesDmem;
+    dmemWe <= m1UsesDmem & m1Write;
+    dmemWData <= wData;
+    dmemWMask <= wMask;
+
+    // A store into the window refetches what follows it
+    final m1Refetch =
+        (m1Fire & (m1Store | m1Tas) & m1InWin).named('m1Refetch');
+
+    // FIFO and MBOX
+    fifoChanSelect <= m1Chan;
+    fifoPushData <= m1PushData;
+    fifoPushEn <= m1Live &
+        ((m1FifoW & ~fifoPushWait) | (m1TryW & ~fifoFull));
+    fifoPopEn <= m1Live & (m1FifoR | m1TryR) & ~fifoEmpty;
+    mboxStrobeOut <= m1Live & m1Mbox & ~mboxSendWait;
+    mboxVectorOut <= m1MboxVec;
+    mboxDataOut <= m1PushData;
+    mboxTargetOut <= m1MboxTarget;
+    mboxTargetValid <= m1Fifo[6];
+    mboxReady <= Const(1); // B1 takes no MBOX
+    waiting <= m1Live & m1Wait;
+    halted <= m1Live & m1Halt;
+    blocked <= (m1Live &
+            (m1Wait |
+                m1Halt |
+                (m1FifoR & fifoEmpty) |
+                (m1FifoW & fifoPushWait) |
+                (m1Mbox & mboxSendWait)))
+        .named('coreBlocked');
+    pcOut <= exPc;
+
+    // MEM1's results: a FIFO's value is taken now (late, but ready in MEM2)
+    final m1R1Out = Logic(name: 'm1R1Out', width: 32);
+    final m1R2Out = Logic(name: 'm1R2Out', width: 32);
+    Combinational([
+      m1R1Out < m1R1,
+      m1R2Out < m1R2,
+      If(m1FifoR, then: [m1R1Out < fifoPopData]),
+      If(m1TryR, then: [
+        If(~fifoEmpty, then: [m1R1Out < fifoPopData]),
+        m1R2Out < mux<Logic>(fifoEmpty, c32(0), c32(1)),
+      ]),
+      If(m1Stat, then: [m1R1Out < fifoStatus]),
+      If(m1TryW, then: [m1R1Out < mux<Logic>(fifoFull, c32(0), c32(1))]),
+      // TAS: the read (last cycle) comes out of the memory in its write cycle
+      If(m1Tas, then: [m1R1Out < mux<Logic>(m1InWin, imemRData, dmemRData)]),
+    ]);
+
+    // =========================================================================
+    // MEM2: a load's data, aligned (byte and halfword loads zero-extend)
+    // =========================================================================
+    final rd = mux<Logic>(m2FromImem, imemRData, dmemRData);
+    final ldData = Logic(name: 'ldData', width: 32);
+    Combinational([
+      If(m2Size.eq(Const(2, width: 2)), then: [
+        ldData < rd,
+      ], orElse: [
+        If(m2Size.eq(Const(1, width: 2)), then: [
+          ldData < mux<Logic>(m2Low[1], rd.slice(31, 16), rd.slice(15, 0)).zeroExtend(32),
+        ], orElse: [
+          Case(m2Low, [
+            for (var b = 0; b < 4; b++)
+              CaseItem(Const(b, width: 2),
+                  [ldData < rd.slice(b * 8 + 7, b * 8).zeroExtend(32)]),
+          ]),
+        ]),
+      ]),
+    ]);
+    final m2R1Out = mux<Logic>(m2Load, ldData, m2R1);
+
+    retireValid = exFire;
+    retirePc = exPc;
+
+    // =========================================================================
+    // The fetch queue: drop what ID takes, append what IF2 brings
+    // =========================================================================
+    final appendCount = Logic(name: 'appendCount', width: 2);
+    final app0 = Logic(name: 'app0', width: 16);
+    final app1 = Logic(name: 'app1', width: 16);
+    final appFault = Logic(name: 'appFault');
+    final f2Live = f2Valid & ~rValid;
+    Combinational([
+      appendCount < Const(0, width: 2),
+      app0 < imemRData.slice(15, 0),
+      app1 < imemRData.slice(31, 16),
+      appFault < Const(0),
+      If(f2Live, then: [
+        If(f2Fault, then: [
+          appendCount < Const(1, width: 2),
+          appFault < Const(1),
+        ], orElse: [
+          If(f2SkipLow, then: [
+            appendCount < Const(1, width: 2),
+            app0 < imemRData.slice(31, 16),
+          ], orElse: [
+            appendCount < Const(2, width: 2),
+          ]),
+        ]),
+      ]),
+    ]);
+    final base = (qCountNow - idConsume.zeroExtend(4)).named('qBase');
+    final qNext = <Logic>[];
+    final qFNext = <Logic>[];
+    for (var i = 0; i < qCap; i++) {
+      Logic kept(int k) => i + k < qCap ? q[i + k] : Const(0, width: 16);
+      Logic keptF(int k) => i + k < qCap ? qF[i + k] : Const(0);
+      final keep = Const(i, width: 4).lt(base);
+      final shifted = mux<Logic>(idConsume.eq(Const(2, width: 2)), kept(2),
+          mux<Logic>(idConsume.eq(Const(1, width: 2)), kept(1), kept(0)));
+      final shiftedF = mux<Logic>(idConsume.eq(Const(2, width: 2)), keptF(2),
+          mux<Logic>(idConsume.eq(Const(1, width: 2)), keptF(1), keptF(0)));
+      final isApp0 = Const(i, width: 4).eq(base);
+      final isApp1 = Const(i, width: 4).eq(base + c4(1));
+      qNext.add(mux<Logic>(keep, shifted, mux<Logic>(isApp0, app0, mux<Logic>(isApp1, app1, q[i]))));
+      qFNext.add(mux<Logic>(keep, shiftedF,
+          mux<Logic>(isApp0, appFault, mux<Logic>(isApp1, Const(0), qF[i]))));
+    }
+    final qCountNext = base + appendCount.zeroExtend(4);
+
+    // =========================================================================
+    // Registers
+    // =========================================================================
+    // The redirect this cycle decides, oldest first: MEM1's refetch, EX's
+    // traps and branches, ID's FBRA/BBRA
+    final idRedirect = (idAdvance & iIdBranch & ~iFault).named('idRedirect');
+    final exRedirectFire = (exFire & exRedirect).named('exRedirectFire');
+
+    Sequential(clk, reset: reset, resetValues: {
+      rValid: Const(1),
+      rTarget: c32(trapBase),
+      rFromEx: Const(0),
+      rFromMem1: Const(0),
+      fPc: c32(trapBase),
+      fStopped: Const(0),
+      f2Valid: Const(0),
+      f2SkipLow: Const(0),
+      f2Fault: Const(0),
+      qCount: Const(0, width: 4),
+      qPc: c32(trapBase),
+      exValid: Const(0),
+      m1Valid: Const(0),
+      m1TasSecond: Const(0),
+      m2Valid: Const(0),
+      wbD1v: Const(0),
+      wbD2v: Const(0),
+      epc: c32(0),
+      trapsMasked: Const(0),
+      for (var i = 1; i < 16; i++) regs[i]: c32(0),
+    }, [
+      // ---- Redirect ----
+      rValid < (m1Refetch | exRedirectFire | idRedirect),
+      rFromEx < Const(0),
+      rFromMem1 < Const(0),
+      If(m1Refetch, then: [
+        rTarget < m1Pc + c32(2),
+        rFromMem1 < Const(1),
+      ], orElse: [
+        If(exRedirectFire, then: [
+          rTarget < exRedirectTo,
+          rFromEx < Const(1),
+        ], orElse: [
+          rTarget < iIdTarget,
+        ]),
+      ]),
+
+      // ---- Fetch ----
+      f2Valid < (fetchIssue | fetchFault),
+      f2SkipLow < fetchPc[1],
+      f2Fault < fetchFault,
+      If(fetchIssue, then: [
+        fPc < [fetchPc.slice(31, 2), Const(0, width: 2)].concat() + c32(4),
+      ], orElse: [
+        If(rValid, then: [fPc < rTarget]),
+      ]),
+      fStopped < mux<Logic>(rValid, fetchFault, fStopped | fetchFault),
+      for (var i = 0; i < qCap; i++) ...[q[i] < qNext[i], qF[i] < qFNext[i]],
+      qCount < qCountNext,
+      qPc < mux<Logic>(rValid, rTarget,
+          qPc + (idConsume.zeroExtend(32) << 1)),
+
+      // ---- ID -> EX ----
+      If(idAdvance, then: [
+        exValid < Const(1),
+        exPc < qPc,
+        exA < iValA,
+        exB < iValB,
+        exFa < srcA.sel,
+        exFb < srcB.sel,
+        exRr < iRr,
+        exRl < iRl,
+        exImm16 < mux<Logic>(iTwoWord, iImm16, iInst),
+        exAluOp < iAluOp,
+        exAluAisB < iAluAisB,
+        exAluUseImm < iAluUseImm,
+        exAluImm < iAluImm,
+        exConst < iConst,
+        exLink < iLink,
+        exRes < iRes,
+        exD1 < iD1,
+        exD1v < iD1vReal & ~iFault,
+        exD1late < iD1late,
+        exD2 < iD2,
+        exD2v < iD2vReal & ~iFault,
+        exD2late < iD2late,
+        exLoad < iLoad & ~iFault,
+        exStore < iStore & ~iFault,
+        exTas < iTas & ~iFault,
+        exSize < iSize,
+        exPtr < iPtr,
+        exPre < iPre,
+        exInc < iInc,
+        exSelfPtr < iPtr & iStore & iRr.eq(iRl),
+        exFifo < mux<Logic>(iFault, Const(0, width: 7), iFifo),
+        exBrOff < iBrOff,
+        exBrBack < iBrBack,
+        exBrCarry < iBrCarry,
+        exBrCond < iBrCond,
+        exBrAbs < iBrAbs,
+        exReti < iOp(ParticleOpcodes.reti),
+        exBranch < iBranch & ~iFault,
+        exLinkWrites < iLinkWrites,
+        exTrap < (iOp(ParticleOpcodes.trapR) | iOp(ParticleOpcodes.trapImm4)) & ~iFault,
+        exTrapImm < iOp(ParticleOpcodes.trapImm4),
+        exFault < iFault,
+        exFaultVec14 < qF[0],
+        exEi < iOp(ParticleOpcodes.ei) & ~iFault,
+        exDi < iOp(ParticleOpcodes.di) & ~iFault,
+        exWait < iOp(ParticleOpcodes.waitOp) & ~iFault,
+        exHalt < iOp(ParticleOpcodes.haltOp) & ~iFault,
+      ], orElse: [
+        If(hold, then: [
+          // EX waits: keep its operands, forwarded now (the stages it took
+          // them from move on)
+          exA < valA,
+          exB < valB,
+          exFa < Const(0, width: 6),
+          exFb < Const(0, width: 6),
+          If(~exLive, then: [exValid < Const(0)]),
+        ], orElse: [
+          exValid < Const(0),
+        ]),
+      ]),
+
+      // ---- EX -> MEM1 ----
+      If(exFire, then: [
+        m1Valid < Const(1),
+        m1Pc < exPc,
+        m1Addr < effAddr,
+        m1WData < mux<Logic>(exTas, valB, storeVal),
+        m1Size < exSize,
+        m1Load < exLoad & ~exception,
+        m1Store < exStore & ~exception,
+        m1Tas < exTas & ~exception,
+        m1TasSecond < Const(0),
+        m1InWin < inWindow(effAddr),
+        m1Fifo < mux<Logic>(exception, Const(0, width: 7), exFifo),
+        m1Chan < valB.slice(1, 0),
+        m1PushData < valA,
+        m1MboxVec < mux<Logic>(exFifo[6], valB.slice(11, 8), exRl),
+        m1MboxTarget < valB.slice(7, 0),
+        m1Wait < exWait,
+        m1Halt < exHalt,
+        // A trap or fault writes only R14
+        m1D1 < mux<Logic>(exception, c4(14), exD1),
+        m1D1v < exception | exD1v,
+        m1D1late < exD1late & ~exception,
+        m1R1 < mux<Logic>(exception, exR14, result1),
+        // A branch to an odd address: R14 is the target (after the link)
+        m1D2 < mux<Logic>(oddTarget & ~exception, c4(14), exD2),
+        m1D2v < ~exception & (exD2v | oddTarget),
+        m1D2late < exD2late,
+        m1R2 < mux<Logic>(oddTarget, brTarget, newPtr),
+      ], orElse: [
+        If(hold, then: [
+          If(~m1Live, then: [m1Valid < Const(0)]),
+          // TAS: the read cycle, then the write cycle
+          If(m1Live & m1Tas, then: [m1TasSecond < Const(1)]),
+        ], orElse: [
+          m1Valid < Const(0),
+        ]),
+      ]),
+
+      // ---- MEM1 -> MEM2 ----
+      m2Valid < m1Fire,
+      m2Load < m1Load,
+      m2FromImem < m1InWin,
+      m2Size < m1Size,
+      m2Low < m1Addr.slice(1, 0),
+      m2D1 < m1D1,
+      m2D1v < m1Fire & m1D1v,
+      m2D1late < m1D1late,
+      m2D2 < m1D2,
+      m2D2v < m1Fire & m1D2v,
+      m2R1 < m1R1Out,
+      m2R2 < m1R2Out,
+
+      // ---- MEM2 -> WB ----
+      wbD1 < m2D1,
+      wbD1v < m2Valid & m2D1v,
+      wbD2 < m2D2,
+      wbD2v < m2Valid & m2D2v,
+      wbR1 < m2R1Out,
+      wbR2 < m2R2,
+
+      // ---- WB: the register writes (d2 wins) ----
+      for (var i = 1; i < 16; i++)
+        If(wbD2v & wbD2.eq(c4(i)), then: [regs[i] < wbR2], orElse: [
+          If(wbD1v & wbD1.eq(c4(i)), then: [regs[i] < wbR1]),
+        ]),
+
+      // ---- EI, DI, RETI ----
+      If(exFire & ~exception & (exEi | (exReti & brTaken)),
+          then: [trapsMasked < Const(0)]),
+      If(exFire & ~exception & exDi, then: [trapsMasked < Const(1)]),
+    ]);
+  }
+}

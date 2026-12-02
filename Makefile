@@ -77,7 +77,7 @@ MULTI_NAMES   := $(filter-out ._%,$(notdir $(patsubst %/,%,$(wildcard $(MULTI_RO
 MULTI_BINS    := $(patsubst %,$(BUILD_DIR)/%.bin,$(MULTI_NAMES))
 MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
 
-.PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-parcore test-parcore-isa test-sim test-sim-cluster compiler-tests test-lint \
+.PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-ghz test-parcore test-parcore-isa test-sim test-sim-cluster compiler-tests test-lint \
         lint lint-asm build generate generate-particle generate-parcore \
         generate-ulx3s ulx3s-bit ulx3s-size ulx3s-timing ulx3s-prog ulx3s-flash ulx3s-term firmware apps clean help \
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches \
@@ -104,6 +104,7 @@ help:
 	@echo "  make test             - Run all unit and integration tests (ROHD + Sim)"
 	@echo "  make test-particle    - Run Particle single-core ROHD tests (includes the differential ISA test)"
 	@echo "  make test-particle-isa - Compare the core with psim: test/isa programs and random programs (ISA_RANDOM_SEEDS=...)"
+	@echo "  make test-ghz          - The GHz core (ParticleGhzCore): its differential ISA test and its own tests"
 	@echo "  make test-parcore     - Run Parcore multi-core tests (Verilator; PARCORE_FAST_SIM=0 for the ROHD simulator)"
 	@echo "  make test-parcore-isa - Build and run official RISC-V ISA tests (rv32ui, rv32um, rv32uzbb)"
 	@echo "  make test-sim         - Run instruction simulator verification"
@@ -159,7 +160,7 @@ help:
 	@echo "  make pano-term        - Open the serial console (PANO_PORT=..., PANO_BAUD=1000000); Ctrl-] leaves"
 	@echo ""
 	@echo "ASIC (OpenROAD-flow-scripts in Docker; road_to_ghz.md step A):"
-	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3) and check it with Yosys"
+	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3|ghz) and check it with Yosys"
 	@echo "  make asic-baseline    - The same, then place and route it with ORFS (ASIC_PLATFORM=nangate45, ASIC_CLOCK_PERIOD=...)"
 	@echo "  make asic-report      - Summarise a finished run: area, power, fmax, slack, the worst path"
 	@echo "  make asic-paths       - The 30 worst endpoints and register-to-register paths of a finished run"
@@ -450,8 +451,9 @@ pano-term:
 # single-core design's, every option) or Parcore's conductor, core0 ... core3
 # (core1 the lean stage core). asic/particle_core holds the ORFS
 # configuration and constraints: the memory ports are timed as a FakeRAM45
-# SRAM answering in one cycle. Outputs: build/asic/orfs/{logs,reports,
-# results}/ASIC_PLATFORM/particle_core_ASIC_CORE/base.
+# SRAM answering in one cycle. ASIC_CORE=ghz is the GHz core with its two
+# fakeram45_1024x32 macros (step B), at 1.0 ns. Outputs: build/asic/orfs/
+# {logs,reports,results}/ASIC_PLATFORM/particle_core_ASIC_CORE/base.
 # ------------------------------------------------------------------------------
 ASIC_BLD          := $(BUILD_DIR)/asic
 ASIC_CORE         ?= single
@@ -464,6 +466,10 @@ ORFS_TARGET       ?= finish
 # target doesn't overwrite the baseline: ASIC_VARIANT=t2 ASIC_CLOCK_PERIOD=2.0
 ASIC_VARIANT      ?= base
 ASIC_DESIGN       := particle_core_$(ASIC_CORE)
+# ASIC_CORE=ghz is ParticleGhzTop, with its SRAM macros (a black box for
+# Yosys's check)
+ASIC_TOP           = $(if $(filter ghz,$(ASIC_CORE)),ParticleGhzTop,ParticleCpuCore)
+ASIC_YOSYS_BB      = $(if $(filter ghz,$(ASIC_CORE)),read_verilog -sv asic/particle_core/fakeram_bb.sv;,)
 ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) FLOW_VARIANT=$(ASIC_VARIANT) \
                      $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),)
 # docker run with the repository at /work/particle, then ORFS's make with
@@ -486,7 +492,7 @@ asic-preflight: setup
 		echo "[FAIL] FPGA-only constructs in $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv"; exit 1; fi
 	@echo "==> Yosys structural check (log: $(ASIC_BLD)/$(ASIC_DESIGN)/preflight.log)"
 	@$(YOSYS) -q -l $(ASIC_BLD)/$(ASIC_DESIGN)/preflight.log -p \
-		"read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -check -top ParticleCpuCore; proc; opt; check -assert; stat" \
+		"$(ASIC_YOSYS_BB) read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -check -top $(ASIC_TOP); proc; opt; check -assert; stat" \
 		> /dev/null
 	@echo "==> Preflight passed: $(ASIC_DESIGN)"
 
@@ -677,6 +683,13 @@ test-particle: $(PARTICLE_TEST_DEPS)
 test-particle-isa: $(PARTICLE_TEST_DEPS)
 	@echo "==> Running the differential ISA test (psim vs ROHD core)..."
 	@cd $(ROHD_DIR) && $(if $(filter undefined,$(origin ISA_RANDOM_SEEDS)),,ISA_RANDOM_SEEDS="$(ISA_RANDOM_SEEDS)") $(DART) test test/isa_diff_test.dart
+
+# ParticleGhzCore (road_to_ghz.md step B): the differential ISA test against
+# psim built with the same options, and the tests psim can't make (the
+# window's fetch faults, the cycle counts). In test-particle too.
+test-ghz: $(PARTICLE_TEST_DEPS)
+	@echo "==> Running the GHz core's tests (psim vs ParticleGhzCore, and its own)..."
+	@cd $(ROHD_DIR) && $(if $(filter undefined,$(origin ISA_RANDOM_SEEDS)),,ISA_RANDOM_SEEDS="$(ISA_RANDOM_SEEDS)") $(DART) test test/ghz_isa_diff_test.dart test/ghz_core_test.dart
 
 test-parcore: setup firmware guest-tests
 	@echo "==> Running Parcore unit tests..."

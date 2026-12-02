@@ -81,6 +81,15 @@ class CpuConfig {
   /// On-chip tightly-coupled BRAM size in bytes (Default: 64 KB)
   final int tcmSizeBytes;
 
+  /// ParticleGhzCore only (road_to_ghz.md step B): the size of its
+  /// instruction memory in bytes, a power of two. It holds addresses 0 to
+  /// imemBytes - 1, and the instruction window, where code can be fetched
+  /// from, is trapTableBase to imemBytes - 1: a fetch outside it takes
+  /// vector 14, and loads and stores inside it reach the instruction memory
+  /// (more slowly). The data memory holds the rest, up to tcmSizeBytes.
+  /// Default: 4096 (one fakeram45_1024x32).
+  final int imemBytes;
+
   /// Base address for shared MMIO / external memory bus window
   final int mmioBaseAddr;
 
@@ -123,6 +132,7 @@ class CpuConfig {
     this.enableLoadOverlap = false,
     this.enableWideFetch = false,
     this.tcmSizeBytes = 65536,
+    this.imemBytes = 4096,
     this.mmioBaseAddr = 0xF0000000,
     this.enableUlx3sFtdiUart = true,
     this.ulx3sUartFifoChannel = 0,
@@ -152,6 +162,7 @@ class CpuConfig {
         enableLoadOverlap: enableLoadOverlap,
         enableWideFetch: enableWideFetch,
         tcmSizeBytes: tcmSizeBytes,
+        imemBytes: imemBytes,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,

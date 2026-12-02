@@ -15,15 +15,24 @@
 # in constraint.sdc as a FakeRAM45 SRAM answering in one cycle, which is what
 # today's core expects. The TCM, the network interface and the UART aren't
 # part of it.
+#
+# ASIC_CORE=ghz is the GHz core instead (road_to_ghz.md step B):
+# ParticleGhzTop, ParticleGhzCore with its instruction and data memories,
+# each a fakeram45_1024x32 macro from the platform (MicroRISC4's
+# asic/mr4_fakeram settings), at a 1.0 ns target.
 
 PARTICLE_ASIC_DIR  := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PARTICLE_REPO_ROOT := $(abspath $(PARTICLE_ASIC_DIR)/../..)
 
-# Which configuration: single, conductor, core0, core1, core2, core3
+# Which configuration: single, conductor, core0, core1, core2, core3, ghz
 PARTICLE_ASIC_CORE ?= single
 
 export DESIGN_NICKNAME = particle_core_$(PARTICLE_ASIC_CORE)
-export DESIGN_NAME     = ParticleCpuCore
+ifeq ($(PARTICLE_ASIC_CORE),ghz)
+  export DESIGN_NAME = ParticleGhzTop
+else
+  export DESIGN_NAME = ParticleCpuCore
+endif
 export PLATFORM       ?= nangate45
 
 export VERILOG_FILES   = $(PARTICLE_REPO_ROOT)/build/asic/$(DESIGN_NICKNAME)/particle_core.sv
@@ -33,10 +42,30 @@ export SDC_FILE        = $(PARTICLE_ASIC_DIR)/constraint.sdc
 # limit, 4096 bits, covers them)
 export SYNTH_MEMORY_MAX_BITS ?= 4096
 
-export CORE_UTILIZATION       ?= 40
-export CORE_ASPECT_RATIO      ?= 1
-export CORE_MARGIN            ?= 2
 export PLACE_DENSITY_LB_ADDON ?= 0.15
+
+ifeq ($(PARTICLE_ASIC_CORE),ghz)
+  # Two fakeram45_1024x32 macros (152.19 x 107.80 um, 16,406 um^2 each)
+  # and the core's cells. The die is fixed, as macros need: 380 x 380 um
+  export GDS_ALLOW_EMPTY     ?= fakeram.*
+  export MACRO_PLACE_HALO    ?= 5 5
+  export MACRO_PLACE_CHANNEL ?= 15 15
+  export DIE_AREA            ?= 0 0 380 380
+  export CORE_AREA           ?= 10 10 370 370
+  ifneq ($(PLATFORM),asap7)
+    FAKERAM45_LEF := $(abspath $(firstword $(shell find platforms/nangate45 -name "fakeram45_1024x32.lef" 2>/dev/null | sort)))
+    FAKERAM45_LIB := $(abspath $(firstword $(shell find platforms/nangate45 -name "fakeram45_1024x32.lib" 2>/dev/null | sort)))
+    $(info [PARTICLE_GHZ] nangate45 LEF=$(FAKERAM45_LEF) LIB=$(FAKERAM45_LIB))
+    export ADDITIONAL_LEFS += $(FAKERAM45_LEF)
+    export ADDITIONAL_LIBS += $(FAKERAM45_LIB)
+    # The goal: a GHz
+    export CLOCK_PERIOD ?= 1.0
+  endif
+else
+  export CORE_UTILIZATION  ?= 40
+  export CORE_ASPECT_RATIO ?= 1
+  export CORE_MARGIN       ?= 2
+endif
 
 ifeq ($(PLATFORM),asap7)
   # Picoseconds in ORFS's ASAP7 platform

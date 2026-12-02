@@ -93,6 +93,8 @@ class Cluster {
         if (v is! bool) throw ClusterConfigError("$key of core $id must be true or false");
         return v;
       }
+      core.multiplier = feature("multiplier");
+      core.divider = feature("divider");
       core.pointerModes = feature("pointer_modes");
       core.subword = feature("subword");
       core.shadowBank = feature("shadow_bank");

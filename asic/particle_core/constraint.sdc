@@ -12,6 +12,9 @@
 # (0.309 ns and 0.050 ns); PARTICLE_SRAM_CLK_TO_Q and PARTICLE_SRAM_SETUP
 # override them. The other ports (the network interface's FIFO and MBOX
 # signals) get 20% of the period each way, as MicroRISC4's do.
+#
+# ParticleGhzTop (ASIC_CORE=ghz) has its memories inside, as macros the
+# Liberty files time: it has no memory ports, and only the 20% applies.
 
 set current_platform "nangate45"
 if {[info exists ::env(PLATFORM)]} {
@@ -58,9 +61,13 @@ set all_ins [lsearch -inline -all -not -exact [all_inputs] $clk_port]
 set_input_delay  -clock core_clk -max $io_delay_max $all_ins
 set_input_delay  -clock core_clk -min $io_delay_min $all_ins
 set_input_transition $io_slew $all_ins
-set_input_delay  -clock core_clk -max $sram_clk_to_q $mem_inputs
+if {[llength $mem_inputs] > 0} {
+    set_input_delay  -clock core_clk -max $sram_clk_to_q $mem_inputs
+}
 
 set_output_delay -clock core_clk -max $io_delay_max [all_outputs]
 set_output_delay -clock core_clk -min $io_delay_min [all_outputs]
 set_load $out_load [all_outputs]
-set_output_delay -clock core_clk -max $sram_setup $mem_outputs
+if {[llength $mem_outputs] > 0} {
+    set_output_delay -clock core_clk -max $sram_setup $mem_outputs
+}

@@ -335,6 +335,10 @@ void main(List<String> args) {
       baseAddr = value;
     } else if (arg == "--no-exit-on-reset") {
       exitOnReset = false;
+    } else if (arg == "--no-multiplier") {
+      leftOut.add("multiplier");
+    } else if (arg == "--no-divider") {
+      leftOut.add("divider");
     } else if (arg == "--no-pointer-modes") {
       leftOut.add("pointer_modes");
     } else if (arg == "--no-subword") {
@@ -406,7 +410,7 @@ void main(List<String> args) {
       return;
     }
     if (leftOut.isNotEmpty || coreOptions) {
-      stderr.writeln("[ERROR] With -C, set pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, wide_fetch, mem_size and clock_khz per core in the cluster file");
+      stderr.writeln("[ERROR] With -C, set multiplier, divider, pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, wide_fetch, mem_size and clock_khz per core in the cluster file");
       exitCode = exitPsimError;
       return;
     }
@@ -420,6 +424,8 @@ void main(List<String> args) {
   core.id = coreId;
   core.loadOverlap = loadOverlap;
   core.wideFetch = wideFetch;
+  core.multiplier = !leftOut.contains("multiplier");
+  core.divider = !leftOut.contains("divider");
   core.pointerModes = !leftOut.contains("pointer_modes");
   core.subword = !leftOut.contains("subword");
   core.shadowBank = !leftOut.contains("shadow_bank");
