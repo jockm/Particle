@@ -5,7 +5,7 @@
 //
 // dart run bin/profile_parcore.dart --guest <guest.bin>
 //     [--firmware <dir>] [--work <dir>] [--max-cycles <n>] [--top <n>]
-//     [--branches] [--clock-mhz <n>] [--ghz] [--ghz-mhz <n>]
+//     [--branches] [--clock-mhz <n>] [--ghz] [--ghz-mhz <n>] [--ghz-cores]
 //
 // Runs ParcoreTop in Verilator with the stage firmware from --firmware
 // (default ../../build/parcore/riscv: core0_if.bin ... core3_mem.bin and
@@ -48,6 +48,10 @@
 //     (default 1000): at best (the busiest core's own cycles, no waits),
 //     and scaled (today's cycles grown as the busiest core's own cycles
 //     grow, waits included).
+// With --ghz-cores (make parcore-profile-ghz-cores) cores 0 to 3 are
+// ParticleGhzCore (road_to_ghz.md step B2b, 567), and the counters follow
+// MEM1, the stage where the GHz core's instructions wait (for a FIFO, the
+// divider, an MBOX): the run measured, not estimated.
 // It also checks that the guest's a0 matches the reference model's.
 //
 // Needs Verilator (`verilator` on the PATH, or $VERILATOR).
@@ -59,6 +63,7 @@ import 'package:parcore_rohd/ghz_estimate.dart';
 import 'package:parcore_rohd/parcore_config.dart';
 import 'package:parcore_rohd/parcore_top.dart';
 import 'package:particle_rohd/block_ram_tdp.dart';
+import 'package:particle_rohd/ghz/sram_2p.dart';
 import 'package:rohd/rohd.dart';
 
 import '../test/rv32_reference.dart';
@@ -71,7 +76,7 @@ Never usage(String message) {
   stderr.writeln('profile_parcore: $message');
   stderr.writeln('usage: dart run bin/profile_parcore.dart --guest <guest.bin> '
       '[--firmware <dir>] [--work <dir>] [--max-cycles <n>] [--top <n>] '
-      '[--branches] [--clock-mhz <n>] [--ghz] [--ghz-mhz <n>]');
+      '[--branches] [--clock-mhz <n>] [--ghz] [--ghz-mhz <n>] [--ghz-cores]');
   exit(2);
 }
 
@@ -134,7 +139,7 @@ always_ff @(posedge clk) begin
 end
 ''';
 
-String _simMain({bool branches = false}) {
+String _simMain({bool branches = false, bool ghzCores = false}) {
   final dumps = StringBuffer();
   for (final c in _cores) {
     dumps.writeln('        dump("$c", r->ParcoreTop__DOT__${c}__DOT__prof_cyc, '
@@ -247,9 +252,10 @@ $dumps            }
         // Let the last writebacks land, then read the guest's a0 (x10)
         if (doneAt >= 0 && cyc == doneAt + 2000) break;
     }
-    auto& b0 = r->ParcoreTop__DOT__core1_tcm__DOT__ram_bank0;
+${ghzCores ? '''    // Core 1's register file is below 0x100: in its data memory
+    std::printf("A0 %08x\\n", uint32_t(r->ParcoreTop__DOT__core1_dmem_mem[${parcoreGuestRegAddr(10) ~/ 4}]));''' : '''    auto& b0 = r->ParcoreTop__DOT__core1_tcm__DOT__ram_bank0;
     auto& b1 = r->ParcoreTop__DOT__core1_tcm__DOT__ram_bank1;
-    std::printf("A0 %08x\\n", uint32_t(b0[${parcoreGuestRegAddr(10) ~/ 4}]) | (uint32_t(b1[${parcoreGuestRegAddr(10) ~/ 4}]) << 16));
+    std::printf("A0 %08x\\n", uint32_t(b0[${parcoreGuestRegAddr(10) ~/ 4}]) | (uint32_t(b1[${parcoreGuestRegAddr(10) ~/ 4}]) << 16));'''}
     trip.dump();
     std::printf("END %ld %ld\\n", cyc, doneAt);
     delete top;
@@ -307,10 +313,15 @@ Future<void> main(List<String> args) async {
   };
   var branches = false;
   var ghz = false;
+  var ghzCores = false;
   for (var i = 0; i < args.length; i++) {
     final opt = args[i];
     if (opt == '--branches') {
       branches = true;
+      continue;
+    }
+    if (opt == '--ghz-cores') {
+      ghzCores = true;
       continue;
     }
     if (opt == '--ghz') {
@@ -327,6 +338,7 @@ Future<void> main(List<String> args) async {
     opts[opt.substring(2)] = args[++i];
   }
   if (!opts.containsKey('guest')) usage('--guest is required');
+  if (ghz && ghzCores) usage('--ghz estimates today\'s cores on the GHz core; with --ghz-cores the run is on it');
   final fw = opts['firmware']!;
   final work = opts['work']!;
   final maxCycles = int.parse(opts['max-cycles']!);
@@ -374,6 +386,7 @@ Future<void> main(List<String> args) async {
     core2Binary: Uint8List(ParcoreConfig.core2Ex.tcmSizeBytes - 0x100),
     core3Binary: Uint8List(ParcoreConfig.core3Mem.tcmSizeBytes - 0x100),
     tcmInitDir: work,
+    ghzCores: ghzCores,
   );
   await top.build();
   // Without ROHD's generation time, so an unchanged design isn't rebuilt
@@ -383,7 +396,16 @@ Future<void> main(List<String> args) async {
   if (!ends.hasMatch(sv)) throw StateError('no ParticleCpuCore module in the design');
   sv = sv.replaceAllMapped(
       ends, (m) => '$_profileBlock${branches ? _branchBlock : ''}${m.group(0)}');
-  final main = _simMain(branches: branches);
+  if (ghzCores) {
+    // The GHz cores: the instruction in MEM1 stands for today's core's E
+    final ghzEnds = RegExp(r'^endmodule : ParticleGhzCore(_\d+)?$', multiLine: true);
+    if (!ghzEnds.hasMatch(sv)) throw StateError('no ParticleGhzCore module in the design');
+    sv = sv.replaceAllMapped(
+        ghzEnds,
+        (m) => 'wire eValid = m1Live;\nwire [31:0] ePc = m1Pc;\n'
+            '$_profileBlock${branches ? _branchBlock : ''}${m.group(0)}');
+  }
+  final main = _simMain(branches: branches, ghzCores: ghzCores);
   final svFile = File('$work/parcore_profile.sv');
   final mainFile = File('$work/sim_main.cpp');
   final exe = File('$work/obj_dir/VParcoreTop');
@@ -418,6 +440,12 @@ Future<void> main(List<String> args) async {
   };
   for (final e in images.entries) {
     final (bytes, size) = e.value;
+    if (ghzCores && e.key != 'conductor_tcm') {
+      final name = e.key.replaceAll('_tcm', '');
+      File('$work/${name}_ghz.hex').writeAsStringSync(
+          ParticleSram2p.hexFile(bytes, loadOffset: 0x100, depthWords: size ~/ 4));
+      continue;
+    }
     final (bank0, bank1) =
         ParticleBlockRamTdp.bankFiles(bytes, loadOffset: 0x100, depthWords: size ~/ 4);
     File('$work/${e.key}_bank0.hex').writeAsStringSync(bank0);

@@ -9,6 +9,8 @@ import 'package:rohd/rohd.dart';
 import 'package:particle_rohd/constants.dart';
 import 'package:particle_rohd/cpu_config.dart';
 import 'package:particle_rohd/cpu_core.dart';
+import 'package:particle_rohd/ghz/particle_ghz_core.dart';
+import 'package:particle_rohd/ghz/sram_2p.dart';
 import 'package:particle_rohd/network_interface.dart';
 import 'package:particle_rohd/ring_interface.dart';
 import 'package:particle_rohd/ring_router.dart';
@@ -32,6 +34,14 @@ class ParcoreTop extends Module {
 
   /// The SPI lines go to a flash that can be written (STATUS bit 9).
   final bool flashWritable;
+
+  /// Cores 0 to 3 are ParticleGhzCore (road_to_ghz.md step B2b, 567), each
+  /// with its instruction and data memories (ParticleSram2p, the image in
+  /// both; the conductor's port writes both and reads the one the core
+  /// uses), for Verilator; the conductor stays ParticleCpuCore. With
+  /// [tcmInitDir] they load `<tcmInitDir>/<name>_ghz.hex` (one word a line
+  /// from word 0).
+  final bool ghzCores;
 
   Logic get clk => input('clk');
   Logic get reset => input('reset');
@@ -72,6 +82,7 @@ class ParcoreTop extends Module {
     Logic? consoleRx,
     int consoleBaud = 115200,
     this.flashWritable = false,
+    this.ghzCores = false,
     List<int>? conductorBinary,
     List<int>? core0Binary,
     List<int>? core1Binary,
@@ -691,243 +702,265 @@ class ParcoreTop extends Module {
         devPopData: c3DevPopData, devStatus: c3DevStatus, mbox: c3Mbox,
         mboxReceive: ParcoreConfig.core3Mem.enableMboxReceive);
 
+    // A stage core: today's core or the GHz core (the same port names),
+    // and where its stores go (port B, or the GHz core's I/O port)
     void driveMbox((Logic, Logic, Logic, Logic, Logic, Logic) m,
-        ParticleCpuCore core) {
+        ({Module core, Logic stWe, Logic stAddr, Logic stWData}) c) {
+      final core = c.core;
       final n = [c0Mbox, c1Mbox, c2Mbox, c3Mbox].indexOf(m);
-      coreWaiting[n] <= core.waiting;
-      coreHalted[n] <= core.halted;
-      corePc[n] <= core.pcOut;
-      coreBlocked[n] <= core.blocked;
-      m.$1 <= core.mboxStrobeOut;
-      m.$2 <= core.mboxVectorOut;
-      m.$3 <= core.mboxDataOut;
-      m.$4 <= core.mboxTargetOut;
-      m.$5 <= core.mboxTargetValid;
-      m.$6 <= core.mboxReady;
+      coreWaiting[n] <= core.output('waiting');
+      coreHalted[n] <= core.output('halted');
+      corePc[n] <= core.output('pc');
+      coreBlocked[n] <= core.output('blocked');
+      m.$1 <= core.output('mboxStrobeOut');
+      m.$2 <= core.output('mboxVectorOut');
+      m.$3 <= core.output('mboxDataOut');
+      m.$4 <= core.output('mboxTargetOut');
+      m.$5 <= core.output('mboxTargetValid');
+      m.$6 <= core.output('mboxReady');
     }
 
     void drivePort((Logic, Logic, Logic, Logic, Logic, Logic) port,
-        ParticleCpuCore core) {
-      port.$1 <= core.fifoChanSelect;
-      port.$2 <= core.fifoPushData;
-      port.$3 <= core.fifoPushEn;
-      port.$4 <= core.fifoPopEn;
+        ({Module core, Logic stWe, Logic stAddr, Logic stWData}) c) {
+      final core = c.core;
+      port.$1 <= core.output('fifoChanSelect');
+      port.$2 <= core.output('fifoPushData');
+      port.$3 <= core.output('fifoPushEn');
+      port.$4 <= core.output('fifoPopEn');
       // The FLUSH register: a store of a channel number to 0xFFFF_FF00
-      port.$5 <=
-          core.memPortBWEn &
-              core.memPortBAddr.eq(Const(niFlushRegister, width: 32));
-      port.$6 <= core.memPortBWData.slice(1, 0);
+      port.$5 <= c.stWe & c.stAddr.eq(Const(niFlushRegister, width: 32));
+      port.$6 <= c.stWData.slice(1, 0);
+    }
+
+    // A GHz core's memories (567): the instruction and data memories, both
+    // loaded with the image; the conductor's port B (while the core is
+    // held) writes both and reads the instruction memory in the window
+    // (0x100 up), else the data memory
+    void buildGhzMem(int coreIndex, String name, int sizeBytes,
+        ParticleGhzCore core, Logic imemRData, Logic dmemRData,
+        List<int>? binary) {
+      final words = sizeBytes ~/ 4;
+      final aBits = (words - 1).bitLength;
+      final active = condCoreReset.slice(coreIndex, coreIndex) &
+          isCoreWindow &
+          condTargetCore.eq(Const(coreIndex, width: 3));
+      final cAddr = condMemAddr.getRange(2, 2 + aBits);
+      List<int>? initWords;
+      if (binary != null) {
+        initWords = List<int>.filled(words, 0);
+        for (var i = 0; i < binary.length; i++) {
+          final a = 0x100 + i;
+          if (a >> 2 >= words) break;
+          initWords[a >> 2] |= (binary[i] & 0xFF) << ((a & 3) * 8);
+        }
+      }
+      final file = tcmInitDir == null ? null : '$tcmInitDir/${name}_ghz.hex';
+      ParticleSram2p mem(String which, Logic ce, Logic we, Logic addr,
+              Logic wd, Logic mask) =>
+          ParticleSram2p(
+            clk: clk,
+            ce: ce,
+            we: we,
+            addr: addr,
+            wData: wd,
+            wMask: mask,
+            addrB: cAddr,
+            wDataB: condMemWData,
+            bEnB: condMemBEn,
+            wEnB: active & condMemWEn,
+            rEnB: active & condMemREn,
+            depthWords: words,
+            initialWords: initWords,
+            initFile: file,
+            name: '${name}_$which',
+          );
+      final imem = mem('imem', core.imemCe, core.imemWe, core.imemAddr,
+          core.imemWData, core.imemWMask);
+      final dmem = mem('dmem', core.dmemCe, core.dmemWe, core.dmemAddr,
+          core.dmemWData, core.dmemWMask);
+      imemRData <= imem.rdOut;
+      dmemRData <= dmem.rdOut;
+      final readSel = Logic(name: '${name}_cond_read_sel');
+      final readImem = Logic(name: '${name}_cond_read_imem');
+      Sequential(clk, [
+        readSel < active,
+        readImem < condMemAddr.getRange(0, aBits + 2).gte(0x100),
+      ]);
+      condCoreReadSel.add(readSel);
+      condCoreReadData.add(mux(readImem, imem.rdB, dmem.rdB));
+    }
+
+    // A stage core and its memory: today's core and its TCM, or with
+    // ghzCores the GHz core and its memories. [memBRData] and [tcmBRData]:
+    // today's core's port B data and where its TCM's goes, when they differ
+    // (core 3's I/O); [ioRData]: the GHz core's I/O read data
+    ({Module core, Logic stWe, Logic stAddr, Logic stWData}) stageCore({
+      required int index,
+      required String name,
+      required String coreName,
+      required CpuConfig cfg,
+      required ParticleRingInterface ni,
+      required Logic fifoPopData,
+      required Logic fifoStatus,
+      List<int>? binary,
+      Logic? memBRData,
+      Logic? tcmBRData,
+      Logic? ioRData,
+    }) {
+      final coreReset = reset | condCoreReset.slice(index, index);
+      if (ghzCores) {
+        final imemRData = Logic(name: '${name}_imem_rdata', width: 32);
+        final dmemRData = Logic(name: '${name}_dmem_rdata', width: 32);
+        final core = ParticleGhzCore(
+          clk: clk,
+          reset: coreReset,
+          imemRData: imemRData,
+          dmemRData: dmemRData,
+          ioRData: ioRData,
+          mboxStrobeIn: ni.mboxStrobe,
+          mboxVectorIn: ni.mboxVector,
+          mboxDataIn: ni.mboxData,
+          mboxSourceIn: ni.mboxSource,
+          mboxSendWait: ni.mboxSendWait,
+          fifoPopData: fifoPopData,
+          fifoStatus: fifoStatus,
+          fifoPushWait: ni.pushWait,
+          config: clocked(cfg).withImemBytes(cfg.tcmSizeBytes),
+          name: coreName,
+        );
+        buildGhzMem(index, name, cfg.tcmSizeBytes, core, imemRData,
+            dmemRData, binary);
+        return (
+          core: core,
+          stWe: core.ioWe,
+          stAddr: core.ioAddr,
+          stWData: core.ioWData,
+        );
+      }
+      final aRData = Logic(name: 'c${index}_mem_a_rdata', width: ParticleWidths.halfWord);
+      final aNext = nextHalf('c${index}_mem_a_rdata_next', cfg);
+      final bRData = memBRData ?? Logic(name: 'c${index}_mem_b_rdata', width: ParticleWidths.word);
+      final core = ParticleCpuCore(
+        clk: clk,
+        reset: coreReset,
+        memPortARData: aRData,
+        memPortARDataNext: aNext,
+        memPortBRData: bRData,
+        mboxStrobeIn: ni.mboxStrobe,
+        mboxVectorIn: ni.mboxVector,
+        mboxDataIn: ni.mboxData,
+        mboxSourceIn: ni.mboxSource,
+        mboxSendWait: ni.mboxSendWait,
+        fifoPopData: fifoPopData,
+        fifoStatus: fifoStatus,
+        fifoPushWait: ni.pushWait,
+        config: clocked(cfg),
+        name: coreName,
+      );
+      buildTcm(
+        coreIndex: index,
+        name: name,
+        sizeBytes: cfg.tcmSizeBytes,
+        portAAddr: core.memPortAAddr,
+        portARData: aRData,
+        portARDataNext: aNext,
+        portABank0Addr: aNext == null ? null : core.memPortABank0Addr,
+        portBAddr: core.memPortBAddr,
+        portBWData: core.memPortBWData,
+        portBBEn: core.memPortBBEn,
+        portBWEn: core.memPortBWEn,
+        portBREn: core.memPortBREn,
+        portBRData: tcmBRData ?? bRData,
+        initialBytes: binary,
+      );
+      return (
+        core: core,
+        stWe: core.memPortBWEn,
+        stAddr: core.memPortBAddr,
+        stWData: core.memPortBWData,
+      );
     }
 
     // -------------------------------------------------------------------------
     // Core 0: IF & UART
     // -------------------------------------------------------------------------
-    final c0MemARData = Logic(name: 'c0_mem_a_rdata', width: ParticleWidths.halfWord);
-    final c0MemARDataNext =
-        nextHalf('c0_mem_a_rdata_next', ParcoreConfig.core0If);
-    final c0MemBRData = Logic(name: 'c0_mem_b_rdata', width: ParticleWidths.word);
-
-    final c0FifoPopData = Logic(name: 'c0_fifo_pop_data', width: ParticleWidths.word);
-    final c0FifoStatus  = Logic(name: 'c0_fifo_status', width: ParticleWidths.word);
-
-    final core0 = ParticleCpuCore(
-      clk: clk,
-      reset: reset | condCoreReset.slice(0, 0),
-      memPortARData: c0MemARData,
-      memPortARDataNext: c0MemARDataNext,
-      memPortBRData: c0MemBRData,
-      mboxStrobeIn: ni0.mboxStrobe,
-      mboxVectorIn: ni0.mboxVector,
-      mboxDataIn: ni0.mboxData,
-      mboxSourceIn: ni0.mboxSource,
-      mboxSendWait: ni0.mboxSendWait,
-      fifoPopData: c0FifoPopData,
-      fifoStatus: c0FifoStatus,
-      fifoPushWait: ni0.pushWait,
-      config: clocked(ParcoreConfig.core0If),
-      name: 'core0_if',
-    );
-
-    buildTcm(
-      coreIndex: 0,
+    final core0 = stageCore(
+      index: 0,
       name: 'core0',
-      sizeBytes: ParcoreConfig.core0If.tcmSizeBytes,
-      portAAddr: core0.memPortAAddr,
-      portARData: c0MemARData,
-      portARDataNext: c0MemARDataNext,
-      portABank0Addr:
-          c0MemARDataNext == null ? null : core0.memPortABank0Addr,
-      portBAddr: core0.memPortBAddr,
-      portBWData: core0.memPortBWData,
-      portBBEn: core0.memPortBBEn,
-      portBWEn: core0.memPortBWEn,
-      portBREn: core0.memPortBREn,
-      portBRData: c0MemBRData,
-      initialBytes: core0Binary,
+      coreName: 'core0_if',
+      cfg: ParcoreConfig.core0If,
+      ni: ni0,
+      fifoPopData: ni0.popData,
+      fifoStatus: ni0.statusWord,
+      binary: core0Binary,
     );
-
     drivePort(c0Port, core0);
     driveMbox(c0Mbox, core0);
-    c0FifoStatus <= ni0.statusWord;
-    c0FifoPopData <= ni0.popData;
 
     // -------------------------------------------------------------------------
     // Core 1: ID & Register Scoreboard
     // -------------------------------------------------------------------------
-    final c1MemARData = Logic(name: 'c1_mem_a_rdata', width: ParticleWidths.halfWord);
-    final c1MemARDataNext =
-        nextHalf('c1_mem_a_rdata_next', ParcoreConfig.core1Id);
-    final c1MemBRData = Logic(name: 'c1_mem_b_rdata', width: ParticleWidths.word);
-
-    final c1PopData = Logic(name: 'c1PopData', width: 32);
-    final c1FifoStatus = Logic(name: 'c1FifoStatus', width: 32);
-
-    c1PopData <= ni1.popData;
-    c1FifoStatus <= ni1.statusWord;
-
-    final core1 = ParticleCpuCore(
-      clk: clk,
-      reset: reset | condCoreReset.slice(1, 1),
-      memPortARData: c1MemARData,
-      memPortARDataNext: c1MemARDataNext,
-      memPortBRData: c1MemBRData,
-      mboxStrobeIn: ni1.mboxStrobe,
-      mboxVectorIn: ni1.mboxVector,
-      mboxDataIn: ni1.mboxData,
-      mboxSourceIn: ni1.mboxSource,
-      mboxSendWait: ni1.mboxSendWait,
-      fifoPopData: c1PopData,
-      fifoStatus: c1FifoStatus,
-      fifoPushWait: ni1.pushWait,
-      config: clocked(ParcoreConfig.core1Id),
-      name: 'core1_id',
+    final core1 = stageCore(
+      index: 1,
+      name: 'core1',
+      coreName: 'core1_id',
+      cfg: ParcoreConfig.core1Id,
+      ni: ni1,
+      fifoPopData: ni1.popData,
+      fifoStatus: ni1.statusWord,
+      binary: core1Binary,
     );
-
     drivePort(c1Port, core1);
     driveMbox(c1Mbox, core1);
-
-    buildTcm(
-      coreIndex: 1,
-      name: 'core1',
-      sizeBytes: ParcoreConfig.core1Id.tcmSizeBytes,
-      portAAddr: core1.memPortAAddr,
-      portARData: c1MemARData,
-      portARDataNext: c1MemARDataNext,
-      portABank0Addr:
-          c1MemARDataNext == null ? null : core1.memPortABank0Addr,
-      portBAddr: core1.memPortBAddr,
-      portBWData: core1.memPortBWData,
-      portBBEn: core1.memPortBBEn,
-      portBWEn: core1.memPortBWEn,
-      portBREn: core1.memPortBREn,
-      portBRData: c1MemBRData,
-      initialBytes: core1Binary,
-    );
 
 
     // -------------------------------------------------------------------------
     // Core 2: EX & Branch Resolution
     // -------------------------------------------------------------------------
-    final c2MemARData = Logic(name: 'c2_mem_a_rdata', width: ParticleWidths.halfWord);
-    final c2MemARDataNext =
-        nextHalf('c2_mem_a_rdata_next', ParcoreConfig.core2Ex);
-    final c2MemBRData = Logic(name: 'c2_mem_b_rdata', width: ParticleWidths.word);
-
-    final core2 = ParticleCpuCore(
-      clk: clk,
-      reset: reset | condCoreReset.slice(2, 2),
-      memPortARData: c2MemARData,
-      memPortARDataNext: c2MemARDataNext,
-      memPortBRData: c2MemBRData,
-      mboxStrobeIn: ni2.mboxStrobe,
-      mboxVectorIn: ni2.mboxVector,
-      mboxDataIn: ni2.mboxData,
-      mboxSourceIn: ni2.mboxSource,
-      mboxSendWait: ni2.mboxSendWait,
+    final core2 = stageCore(
+      index: 2,
+      name: 'core2',
+      coreName: 'core2_ex',
+      cfg: ParcoreConfig.core2Ex,
+      ni: ni2,
       fifoPopData: ni2.popData,
       fifoStatus: ni2.statusWord,
-      fifoPushWait: ni2.pushWait,
-      config: clocked(ParcoreConfig.core2Ex),
-      name: 'core2_ex',
+      binary: core2Binary,
     );
-
     drivePort(c2Port, core2);
     driveMbox(c2Mbox, core2);
 
-    buildTcm(
-      coreIndex: 2,
-      name: 'core2',
-      sizeBytes: ParcoreConfig.core2Ex.tcmSizeBytes,
-      portAAddr: core2.memPortAAddr,
-      portARData: c2MemARData,
-      portARDataNext: c2MemARDataNext,
-      portABank0Addr:
-          c2MemARDataNext == null ? null : core2.memPortABank0Addr,
-      portBAddr: core2.memPortBAddr,
-      portBWData: core2.memPortBWData,
-      portBBEn: core2.memPortBBEn,
-      portBWEn: core2.memPortBWEn,
-      portBREn: core2.memPortBREn,
-      portBRData: c2MemBRData,
-      initialBytes: core2Binary,
-    );
 
 
-
-    branchRedirectStrobe <= core2.mboxStrobeOut;
-    branchRedirectVector <= core2.mboxVectorOut;
+    branchRedirectStrobe <= core2.core.output('mboxStrobeOut');
+    branchRedirectVector <= core2.core.output('mboxVectorOut');
 
     // -------------------------------------------------------------------------
     // Core 3: MEM & Alignment
     // -------------------------------------------------------------------------
-    final c3MemARData = Logic(name: 'c3_mem_a_rdata', width: ParticleWidths.halfWord);
-    final c3MemARDataNext =
-        nextHalf('c3_mem_a_rdata_next', ParcoreConfig.core3Mem);
     final c3MemBRData = Logic(name: 'c3_mem_b_rdata', width: ParticleWidths.word);
     final c3TcmBRData = Logic(name: 'c3_tcm_b_rdata', width: ParticleWidths.word);
+    final c3IoRData = Logic(name: 'c3_io_rdata', width: ParticleWidths.word);
 
     // FIFO.STAT: channel 2 memToIf (core 3 waits for room before mirroring
     // a store), channel 3 the FTDI UART, any other channel exToMem
     final c3FifoStatus = Logic(name: 'c3_fifo_status', width: ParticleWidths.word);
     final c3FifoPopData = Logic(name: 'c3_fifo_pop_data', width: ParticleWidths.word);
-    final core3 = ParticleCpuCore(
-      clk: clk,
-      reset: reset | condCoreReset.slice(3, 3),
-      memPortARData: c3MemARData,
-      memPortARDataNext: c3MemARDataNext,
-      memPortBRData: c3MemBRData,
-      mboxStrobeIn: ni3.mboxStrobe,
-      mboxVectorIn: ni3.mboxVector,
-      mboxDataIn: ni3.mboxData,
-      mboxSourceIn: ni3.mboxSource,
-      mboxSendWait: ni3.mboxSendWait,
+    final core3 = stageCore(
+      index: 3,
+      name: 'core3',
+      coreName: 'core3_mem',
+      cfg: ParcoreConfig.core3Mem,
+      ni: ni3,
       fifoPopData: c3FifoPopData,
       fifoStatus: c3FifoStatus,
-      fifoPushWait: ni3.pushWait,
-      config: clocked(ParcoreConfig.core3Mem),
-      name: 'core3_mem',
+      binary: core3Binary,
+      memBRData: c3MemBRData,
+      tcmBRData: c3TcmBRData,
+      ioRData: c3IoRData,
     );
-
     drivePort(c3Port, core3);
     driveMbox(c3Mbox, core3);
-
-    buildTcm(
-      coreIndex: 3,
-      name: 'core3',
-      sizeBytes: ParcoreConfig.core3Mem.tcmSizeBytes,
-      portAAddr: core3.memPortAAddr,
-      portARData: c3MemARData,
-      portARDataNext: c3MemARDataNext,
-      portABank0Addr:
-          c3MemARDataNext == null ? null : core3.memPortABank0Addr,
-      portBAddr: core3.memPortBAddr,
-      portBWData: core3.memPortBWData,
-      portBBEn: core3.memPortBBEn,
-      portBWEn: core3.memPortBWEn,
-      portBREn: core3.memPortBREn,
-      portBRData: c3TcmBRData,
-      initialBytes: core3Binary,
-    );
 
     var condRData = condOwnRData;
     for (var n = condCoreReadSel.length - 1; n >= 0; n--) {
@@ -940,14 +973,13 @@ class ParcoreTop extends Module {
     // 0xF000_0004 the buttons (read). Its firmware maps them to the guest
     // addresses 0x1000_0008 and 0x1000_000C. Reads answer like memory: the
     // selection and value are captured at the clock edge.
-    final c3IoSel = core3.memPortBAddr.slice(31, 28).eq(Const(0xF, width: 4));
+    final c3IoSel = core3.stAddr.slice(31, 28).eq(Const(0xF, width: 4));
     final guestLeds = Logic(name: 'guest_leds', width: 8);
     Sequential(clk, reset: reset, resetValues: {
       guestLeds: Const(0, width: 8),
     }, [
-      If(core3.memPortBWEn &
-          core3.memPortBAddr.eq(Const(0xF0000000, width: 32)), then: [
-        guestLeds < core3.memPortBWData.slice(7, 0),
+      If(core3.stWe & core3.stAddr.eq(Const(0xF0000000, width: 32)), then: [
+        guestLeds < core3.stWData.slice(7, 0),
       ]),
     ]);
     final c3ReadIo = Logic(name: 'c3_read_io');
@@ -955,10 +987,11 @@ class ParcoreTop extends Module {
     Sequential(clk, [
       c3ReadIo < c3IoSel,
       c3ReadIoVal <
-          mux(core3.memPortBAddr.slice(2, 2), buttonsSync.zeroExtend(32),
+          mux(core3.stAddr.slice(2, 2), buttonsSync.zeroExtend(32),
               guestLeds.zeroExtend(32)),
     ]);
     c3MemBRData <= mux(c3ReadIo, c3ReadIoVal, c3TcmBRData);
+    c3IoRData <= c3ReadIoVal;
 
     leds <= mux(regStatus[8], guestLeds, regStatus.slice(7, 0));
 

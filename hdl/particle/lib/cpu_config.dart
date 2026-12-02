@@ -172,6 +172,35 @@ class CpuConfig {
         auxUartDefaultBaud: auxUartDefaultBaud,
       );
 
+  /// The same with ParticleGhzCore's instruction memory [bytes] long.
+  CpuConfig withImemBytes(int bytes) => CpuConfig(
+        trapTableBase: trapTableBase,
+        trapStrideBytes: trapStrideBytes,
+        fifoChannels: fifoChannels,
+        fifoDepth: fifoDepth,
+        coreId: coreId,
+        enableMultiplier: enableMultiplier,
+        enableDivider: enableDivider,
+        enablePointerModes: enablePointerModes,
+        enableSubword: enableSubword,
+        enableMboxReceive: enableMboxReceive,
+        enableShadowBank: enableShadowBank,
+        enableLongBranches: enableLongBranches,
+        enableImmBextr: enableImmBextr,
+        enableWaitHalt: enableWaitHalt,
+        enableLoadOverlap: enableLoadOverlap,
+        enableWideFetch: enableWideFetch,
+        tcmSizeBytes: tcmSizeBytes,
+        imemBytes: bytes,
+        mmioBaseAddr: mmioBaseAddr,
+        enableUlx3sFtdiUart: enableUlx3sFtdiUart,
+        ulx3sUartFifoChannel: ulx3sUartFifoChannel,
+        systemClockHz: systemClockHz,
+        enableAuxGpioUart: enableAuxGpioUart,
+        auxUartFifoChannel: auxUartFifoChannel,
+        auxUartDefaultBaud: auxUartDefaultBaud,
+      );
+
   /// CPUINFO COUNTS: the FIFO channels in bits 7:0, log2 of the FIFO depth
   /// in 15:8 (0 without FIFOs).
   int get cpuinfoCounts {

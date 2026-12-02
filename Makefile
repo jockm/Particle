@@ -80,7 +80,7 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
 .PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-ghz test-parcore test-parcore-isa test-sim test-sim-cluster compiler-tests test-lint \
         lint lint-asm build generate generate-particle generate-parcore \
         generate-ulx3s ulx3s-bit ulx3s-size ulx3s-timing ulx3s-prog ulx3s-flash ulx3s-term firmware apps clean help \
-        parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz \
+        parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz parcore-profile-ghz-cores \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
         pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term \
         asic-preflight asic-baseline asic-report asic-paths asic-clean
@@ -139,6 +139,7 @@ help:
 	@echo "  make parcore-profile  - Profile Parcore running PARCORE_PROFILE_GUEST (apps/riscv/bench.S) in Verilator"
 	@echo "  make parcore-profile-branches - The same, plus the bubbles after each branch, jump and other instruction"
 	@echo "  make parcore-profile-ghz - The same, plus an estimate of the run on the GHz core (PARCORE_PROFILE_GHZ_MHZ=1000)"
+	@echo "  make parcore-profile-ghz-cores - Parcore with GHz cores (ParticleGhzCore), measured, with the bubble counters"
 	@echo "  make parcore-console  - Open pmon, the conductor's console (PMON_PORT=/dev/...); Ctrl-] leaves"
 	@echo "  make parcore-status   - Show the cores' states and PCs through pmon (PMON_PORT=...)"
 	@echo "  make parcore-load     - Load PMON_FILE into core PMON_CORE's TCM at PMON_OFFSET (0x100) through pmon"
@@ -621,6 +622,15 @@ parcore-profile-branches: setup firmware
 # The same, plus an estimate of the run on the GHz core (--ghz: road_to_ghz.md
 # step B's costs applied to each instruction's counts; the same Verilator
 # model as parcore-profile-branches)
+# Parcore with GHz cores (road_to_ghz.md step B2b): cores 0 to 3 are
+# ParticleGhzCore, measured (--ghz-cores, with --branches's counters), the
+# effective MHz at PARCORE_PROFILE_GHZ_MHZ
+parcore-profile-ghz-cores: setup firmware
+	@bash apps/riscv/build_riscv_guest.sh "$(PARCORE_PROFILE_GUEST)" "$(PARCORE_PROFILE_BIN)"
+	@cd $(PARCORE_DIR) && $(DART) run bin/profile_parcore.dart --guest ../../$(PARCORE_PROFILE_BIN) \
+		--ghz-cores --branches --work /tmp/parcore_profile_ghz_cores --clock-mhz $(PARCORE_PROFILE_GHZ_MHZ)
+	@$(DOT_CLEAN_CMD)
+
 parcore-profile-ghz: setup firmware
 	@bash apps/riscv/build_riscv_guest.sh "$(PARCORE_PROFILE_GUEST)" "$(PARCORE_PROFILE_BIN)"
 	@cd $(PARCORE_DIR) && $(DART) run bin/profile_parcore.dart --guest ../../$(PARCORE_PROFILE_BIN) \
