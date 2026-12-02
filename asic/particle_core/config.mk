@@ -92,6 +92,12 @@ ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
     endif
     export MACRO_PLACE_HALO    ?= 15 15
     export MACRO_PLACE_CHANNEL ?= 30 30
+    # The I/O pins at least 10 um apart (at most one per 7.2 um routing
+    # cell). Packed 2 tracks apart, the placer crowded them on one edge,
+    # where the power ring's via stacks down to every row's Metal1 rail
+    # (each 7.56 um) leave the cells between them no room: global routing
+    # overflowed there and nowhere else
+    export PLACE_PINS_ARGS     ?= -min_distance 10
     export DIE_AREA            ?= 0 0 1300 1300
     export CORE_AREA           ?= 25 25 1275 1275
     export CLOCK_PERIOD ?= 2.0
