@@ -2,13 +2,16 @@
 
 **The goal: a GHz-class Particle core at 45 nm** (535, December 2026). One Particle core with its local memory, measured with OpenROAD at Nangate45 with SRAM macros (FakeRAM45, reads taking 2 cycles), at **1 GHz or more**, with its area tracked alongside. That is the first milestone, not the last: after it come several GHz on a finer node (ASAP7) and many such cores on one die.
 
-**Priorities (535–539):**
+## Priorities
 
-1. **Making Particle faster comes first**, judged by the Nangate45 numbers, not by FPGA MHz.
-2. **Parcore comes second.** Its firmware is still to be made as fast as it can be, but Parcore's speed follows from the core's: its effective MHz (`make parcore-profile`) is the core's clock over the cycles per RISC-V instruction.
-3. **The FPGAs** (the Pano Logic G2, the ULX3S) are where we check that things work, not targets to tune for.
+**Particle, then Parcore, then firmware** (535–539, restated at 569):
 
-**Parcore isn't fixed.** The current Parcore design (each RISC-V pipeline stage as a Particle core running firmware) came from an earlier discussion and isn't a commitment. If a different design serves the goal better in the long term, we can change it.
+1. **Particle comes first: the core, and what many cores need.** Particle is much larger than Parcore. The same core is meant for a single Parcore of five or six cores and for a machine of millions of them (16 million Particles is not out of scope), for ParticleMan, I/O controllers and dedicated computation. So a change to the core is judged by what it does for Particle code in general: its clock and area at Nangate45, its cycles per instruction on core-level benchmarks (Particle programs, not Parcore's firmware), and, for many cores, its area, power and core-to-core communication.
+2. **Parcore comes second.** It is one program among many that Particle runs, and its speed follows from the core's: its effective MHz (`make parcore-profile`) is the core's clock over the cycles per RISC-V instruction. Parcore's design isn't fixed either: the current one (each RISC-V pipeline stage a Particle core running firmware) came from an earlier discussion, and other plans for RISC-V speed (a JIT, among others) depend on Particle being as fast as it can be.
+3. **Firmware comes last.** Tuning Parcore's firmware (scheduling for the core's latencies, and the like) waits until the core work at hand is done. It is never a reason to put off making the core faster.
+4. **The FPGAs** (the Pano Logic G2, the ULX3S) are where we check that things work, not targets to tune for.
+
+**Choosing the next step:** ask what makes Particle faster, smaller or better at scale for every program, not what helps one program (Parcore's profile included). Parcore's numbers can confirm a core change; they don't choose it.
 
 **How we work:** measure everything in ASIC terms, as MicroRISC4 (MR4) did; take big swings, and revert what doesn't work (MR4 added pipeline stages more than once); keep each change checkable by the differential ISA test against psim.
 
@@ -16,11 +19,10 @@
 
 | | |
 |---|---|
-| Particle core | 4-stage pipeline (F, D, E, W) with forwarding, wide fetch, a 1-cycle local memory (TCM); see `hdl_architecture.md` |
-| FPGA clock | about 42 MHz on the ECP5-85F (nextpnr), 45.6 MHz on the Pano G2's Spartan-6 (ISE). It went from 17 to 40 MHz when the core was pipelined, and has barely moved since: the work since has cut cycles, not the clock period |
-| At 45 nm | not measured. A rough projection from MR4's ratio (132 MHz on the ECP5, 1.05 GHz at Nangate45 with the memory mocked, about 8 times) puts Particle near 300–350 MHz: about 3 times short |
-| Why | each stage does too much: D decodes, reads the registers and resolves branches into the fetch address; E forwards, runs the 32-bit ALU, decides branches and redirects fetch in one cycle; the multiplier writes back in one cycle; and every memory read is assumed to take one cycle, which an SRAM at 1 GHz can't do |
-| Parcore | `bench.S`: 57.5 cycles per RISC-V instruction (285 in November 2026), 1.74 effective MHz with the cores at 100 MHz |
+| The GHz core (`ParticleGhzCore`, step B) | Seven stages (IF1, IF2, ID, EX, MEM1, MEM2, WB), separate single-port instruction and data memories (FakeRAM45, reads taking two cycles), the whole ISA. Lean options (Parcore core 1's): **998 MHz** at a 1.0 ns target, **1,032 MHz** at 0.95 ns; 57,289 µm² of which the two 4 KiB macros are 32,812; 39.4 mW. Every option: **946 MHz**, 75,943 µm², 51.3 mW. Costs in cycles: one instruction a cycle; a taken branch 3 bubbles (2 for `FBRA`/`BBRA` imm8); a load used at once 2; a multiply used at once 3 (row 29) |
+| Today's core (`ParticleCpuCore`) | Kept for the FPGAs: four stages, a 1-cycle TCM. At Nangate45: 509 MHz (Parcore core 1's options), 436 MHz (every option) (row 28) |
+| Parcore | `bench.S`: 57.5 cycles per RISC-V instruction on today's cores (1.74 effective MHz at 100 MHz); 70.2 on GHz cores, **14.2 effective MHz at 1 GHz** (`make parcore-profile-ghz-cores`) |
+| Next | Step C, with a yardstick first: core-level benchmarks (Particle programs: asm kernels and compiled Action) measuring the GHz core's cycles per instruction and where its bubbles go; then a branch target buffer in fetch (569) |
 
 ## What MicroRISC4 shows
 
@@ -51,7 +53,9 @@ What to take from it (537: adapt MR4's work rather than start again):
 | E | **Many cores:** hardened tiles and the network on chip at 45 nm, as MR4's `mr4_tile` and mesh | Tile Fmax, area and inter-tile timing |
 | F | **Beyond:** ASAP7 (7 nm) and several GHz | |
 
-Parcore runs on whichever core is built, so its firmware work (rows 12, 22–24) goes on alongside, second in priority.
+**Status:** A done (row 28). B done: B1 the lean core at a GHz, B2a the whole ISA, B2b Parcore on GHz cores (row 29). C next (569).
+
+Parcore runs on whichever core is built, so its firmware work (rows 12, 22–24) waits behind the core work (see Priorities).
 
 Background and the history of this road follow; the tracking table at the end holds every item.
 
@@ -59,7 +63,7 @@ Background and the history of this road follow; the tracking table at the end ho
 
 ## The larger goal
 
-The ULX3S limits how many Particles a design can have, but the aim is a system of dozens, perhaps hundreds, of Particles, configured at boot for one job or another:
+The ULX3S limits how many Particles a design can have, but the aim is systems of many Particles, from dozens and hundreds on one die to machines of millions (569), configured at boot for one job or another:
 
 * Several Parcores side by side: a multi-core RISC-V system, or a RISC-V Parcore next to one emulating another architecture (a Pentium, say).
 * "Spare" Particles as I/O controllers, or for dedicated computation.
@@ -75,6 +79,16 @@ This shapes the items below: the network on chip and the `MBOX` redesign are wha
 The conductor will have more jobs: a watchdog over the other cores, and a serial console on a second UART for loading new firmware and the like. Writing it in Action was tried (`conductor.act`) and wasn't practical yet: it needed more than 2 KiB and a multiplier. To revisit: Action with multi-line `asm` blocks, not just single `asm("...")` statements, and the conductor written in Action.
 
 ---
+
+## Where we were (early December 2026, before step B)
+
+| | |
+|---|---|
+| Particle core | 4-stage pipeline (F, D, E, W) with forwarding, wide fetch, a 1-cycle local memory (TCM); see `hdl_architecture.md` |
+| FPGA clock | about 42 MHz on the ECP5-85F (nextpnr), 45.6 MHz on the Pano G2's Spartan-6 (ISE). It went from 17 to 40 MHz when the core was pipelined, and has barely moved since: the work since has cut cycles, not the clock period |
+| At 45 nm | not measured. A rough projection from MR4's ratio (132 MHz on the ECP5, 1.05 GHz at Nangate45 with the memory mocked, about 8 times) puts Particle near 300–350 MHz: about 3 times short |
+| Why | each stage does too much: D decodes, reads the registers and resolves branches into the fetch address; E forwards, runs the 32-bit ALU, decides branches and redirects fetch in one cycle; the multiplier writes back in one cycle; and every memory read is assumed to take one cycle, which an SRAM at 1 GHz can't do |
+| Parcore | `bench.S`: 57.5 cycles per RISC-V instruction (285 in November 2026), 1.74 effective MHz with the cores at 100 MHz |
 
 ## Where we were (November 2026)
 
