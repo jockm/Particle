@@ -1,0 +1,44 @@
+# Working with Claude on Particle
+
+## Handing work back
+
+Every reply that hands over work ends with these sections, in this order,
+with these headings. A section with nothing in it says "None."
+
+1. **Install**: the commands to unpack the delivered zip into the repository.
+2. **Add and commit**: `git add`, the commit (a heredoc message), and
+   `git push`.
+3. **Run locally**: the commands to run on the Mac.
+4. **Send back from local runs**: exactly what to send back (which output,
+   which file), if anything.
+5. **Run on the remote system**: the commands for the Windows machine, run in
+   pdev.cmd, each line starting with `git pull`.
+6. **Send back from remote runs**: exactly what to send back, if anything.
+
+Rules for commands:
+
+* Every command is in its own fenced code block, so it can be copied with the
+  copy icon. Never put a command inside a sentence, a table or a bullet.
+* One block per thing to run; nothing in a block but the command.
+* No punctuation after a command, and nothing to edit before running it.
+* Explanations and results come before these sections, never mixed into them.
+
+Install, for a zip `X.zip`:
+
+```
+ditto -x -k --noextattr --norsrc ~/Downloads/X.zip /tmp/X
+```
+
+```
+ditto --noextattr --norsrc /tmp/X/particle-update .
+```
+
+## Standing rules
+
+* Questions are numbered, continuing from the last number used.
+* No code until we agree on everything; stop and ask on a real question,
+  otherwise keep going.
+* Leave `Notes/` alone.
+* Never run anything on the Windows machine: give the commands instead.
+* Priorities: Particle, then Parcore, then firmware
+  (Documentation/road_to_ghz.md, "Priorities").
