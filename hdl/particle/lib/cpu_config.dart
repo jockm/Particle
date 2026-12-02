@@ -90,6 +90,14 @@ class CpuConfig {
   /// Default: 4096 (one fakeram45_1024x32).
   final int imemBytes;
 
+  /// ParticleGhzCore only (road_to_ghz.md row 36): the cycles a memory read
+  /// takes, 2 or 3. With 2 the read data comes out of the SRAM and is used
+  /// in the same cycle (decoded into the fetch queue, aligned and forwarded
+  /// to EX); with 3 it is registered first, so the SRAM's clock-to-output
+  /// time has a cycle to itself, at a cycle more after a taken transfer and
+  /// for a load used at once. Default: 2.
+  final int memReadCycles;
+
   /// Base address for shared MMIO / external memory bus window
   final int mmioBaseAddr;
 
@@ -133,6 +141,7 @@ class CpuConfig {
     this.enableWideFetch = false,
     this.tcmSizeBytes = 65536,
     this.imemBytes = 4096,
+    this.memReadCycles = 2,
     this.mmioBaseAddr = 0xF0000000,
     this.enableUlx3sFtdiUart = true,
     this.ulx3sUartFifoChannel = 0,
@@ -152,7 +161,14 @@ class CpuConfig {
   /// The same with the local (data) memory [bytes] long.
   CpuConfig withTcmSizeBytes(int bytes) => _copy(tcmSizeBytes: bytes);
 
-  CpuConfig _copy({int? systemClockHz, int? imemBytes, int? tcmSizeBytes}) =>
+  /// The same with ParticleGhzCore's reads taking [cycles] (2 or 3).
+  CpuConfig withMemReadCycles(int cycles) => _copy(memReadCycles: cycles);
+
+  CpuConfig _copy(
+          {int? systemClockHz,
+          int? imemBytes,
+          int? tcmSizeBytes,
+          int? memReadCycles}) =>
       CpuConfig(
         trapTableBase: trapTableBase,
         trapStrideBytes: trapStrideBytes,
@@ -172,6 +188,7 @@ class CpuConfig {
         enableWideFetch: enableWideFetch,
         tcmSizeBytes: tcmSizeBytes ?? this.tcmSizeBytes,
         imemBytes: imemBytes ?? this.imemBytes,
+        memReadCycles: memReadCycles ?? this.memReadCycles,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,

@@ -3,9 +3,10 @@
 // Description: The core-level benchmarks (road_to_ghz.md, "The benchmark
 //              set"; make bench-ghz): each program in apps/bench run on
 //              today's core (ParticleCpuCore) and on the GHz core
-//              (ParticleGhzCore, every option), checked against psim, with
-//              cycles per instruction, the time at each core's Nangate45
-//              clock, and where the GHz core's bubbles go.
+//              (ParticleGhzCore, every option; and reading in three cycles,
+//              row 36), checked against psim, with cycles per instruction,
+//              the time at each core's Nangate45 clock, and where the GHz
+//              core's bubbles go.
 // =============================================================================
 //
 // dart run bin/bench_cores.dart [--bench <dir>] [--work <dir>] [--only <name>]
@@ -21,7 +22,10 @@
 //
 // The clocks default to each core's Nangate45 result with every option
 // (road_to_ghz.md): today's core 436 MHz, the GHz core 946 MHz. The GHz
-// core's cycles without an instruction leaving EX are put down to:
+// core reading in three cycles (CpuConfig.memReadCycles 3) is reported in
+// cycles: how many more it takes than the GHz core is the clock gain it
+// needs to break even. The GHz cores' cycles without an instruction leaving
+// EX are put down to:
 //   taken      a control transfer (the redirect's bubbles)
 //   late       an instruction waiting in ID for a late result (a load's, a
 //              FIFO's, a multiply's, a divide's)
@@ -64,6 +68,12 @@ const _ghzConfig = CpuConfig(
   imemBytes: 0x8000,
 );
 
+/// The GHz cores in the model: instance name, report tag, configuration
+final _ghzCores = [
+  ('ghz', 'GHZ', _ghzConfig),
+  ('ghz3', 'GHZ3', _ghzConfig.withMemReadCycles(3)),
+];
+
 Never _usage(String m) {
   stderr.writeln('bench_cores: $m');
   stderr.writeln('usage: dart run bin/bench_cores.dart [--bench <dir>] '
@@ -78,7 +88,6 @@ class _BenchTop extends Module {
     clk = addInput('clk', clk);
     reset = addInput('reset', reset);
     final todayHalted = addOutput('todayHalted');
-    final ghzHalted = addOutput('ghzHalted');
     final zero32 = Const(0, width: 32);
 
     // Today's core, as CoreHarness builds it
@@ -131,11 +140,20 @@ class _BenchTop extends Module {
     tStatus <= tFifos.statusWord;
     todayHalted <= today.halted;
 
-    // The GHz core, as GhzCoreHarness builds it (no I/O register)
-    final imemRData = Logic(name: 'imemRData', width: 32);
-    final dmemRData = Logic(name: 'dmemRData', width: 32);
-    final gPop = Logic(name: 'gFifoPopData', width: 32);
-    final gStatus = Logic(name: 'gFifoStatus', width: 32);
+    // The GHz cores, as GhzCoreHarness builds them (no I/O register)
+    for (final (name, _, config) in _ghzCores) {
+      addOutput('${name}Halted') <=
+          _ghzSystem(clk, reset, work, config, name, zero32);
+    }
+  }
+
+  /// One GHz core with its memories and FIFOs; its halted signal.
+  Logic _ghzSystem(Logic clk, Logic reset, String work, CpuConfig config,
+      String name, Logic zero32) {
+    final imemRData = Logic(name: '${name}ImemRData', width: 32);
+    final dmemRData = Logic(name: '${name}DmemRData', width: 32);
+    final gPop = Logic(name: '${name}FifoPopData', width: 32);
+    final gStatus = Logic(name: '${name}FifoStatus', width: 32);
     final ghz = ParticleGhzCore(
       clk: clk,
       reset: reset,
@@ -148,8 +166,8 @@ class _BenchTop extends Module {
       mboxSourceIn: Const(0, width: 8),
       fifoPopData: gPop,
       fifoStatus: gStatus,
-      config: _ghzConfig,
-      name: 'ghz',
+      config: config,
+      name: name,
     );
     final imem = ParticleSram1p(
       clk: clk,
@@ -158,9 +176,9 @@ class _BenchTop extends Module {
       addr: ghz.imemAddr,
       wData: ghz.imemWData,
       wMask: ghz.imemWMask,
-      depthWords: _ghzConfig.imemBytes ~/ 4,
+      depthWords: config.imemBytes ~/ 4,
       initFile: '$work/ghz_imem.hex',
-      name: 'imem',
+      name: '${name}Imem',
     );
     final dmem = ParticleSram1p(
       clk: clk,
@@ -169,9 +187,9 @@ class _BenchTop extends Module {
       addr: ghz.dmemAddr,
       wData: ghz.dmemWData,
       wMask: ghz.dmemWMask,
-      depthWords: _ghzConfig.tcmSizeBytes ~/ 4,
+      depthWords: config.tcmSizeBytes ~/ 4,
       initFile: '$work/ghz_dmem.hex',
-      name: 'dmem',
+      name: '${name}Dmem',
     );
     imemRData <= imem.rdOut;
     dmemRData <= dmem.rdOut;
@@ -185,7 +203,7 @@ class _BenchTop extends Module {
     );
     gPop <= gFifos.popData;
     gStatus <= gFifos.statusWord;
-    ghzHalted <= ghz.halted;
+    return ghz.halted;
   }
 }
 
@@ -203,7 +221,9 @@ end
 // The GHz core: its cycles to the HALT, the instructions leaving EX, and the
 // other cycles by kind (_kinds). bench_id is why ID sent EX nothing for this
 // cycle (7: it did), decided the cycle before.
-const _ghzBlock = '''
+// [takenCycles]: how long after a redirect an empty queue is the redirect's
+// (one more reading in three cycles)
+String _ghzBlock(int takenCycles) => '''
 // ---- Bench counters (bin/bench_cores.dart) ----
 int unsigned bench_cyc;
 int unsigned bench_ret;
@@ -219,7 +239,7 @@ wire bench_rb = (qRegBrA0 && qSrcA0 != 4'd0 && exWriteMask[qSrcA0]) ||
 wire [2:0] bench_next =
     idAdvance ? 3'd7 :
     redirectValid ? 3'd0 :
-    !iReady ? (bench_sinceN <= 8'd3 ? 3'd0 : 3'd3) :
+    !iReady ? (bench_sinceN <= 8'd$takenCycles ? 3'd0 : 3'd3) :
     iStall ? (bench_late ? 3'd1 : bench_rb ? 3'd2 : 3'd5) :
     mboxWant ? 3'd5 :
     hold ? 3'd4 : 3'd5;
@@ -262,21 +282,11 @@ int main(int argc, char** argv) {
         if (cyc == 3) top->reset = 0;
         top->clk = 1; top->eval();
         top->clk = 0; top->eval();
-        haltedFor = cyc > 3 && top->todayHalted && top->ghzHalted ? haltedFor + 1 : 0;
+        haltedFor = cyc > 3 && top->todayHalted && ${[for (final (name, _, _) in _ghzCores) 'top->${name}Halted'].join(' && ')}
+            ? haltedFor + 1 : 0;
     }
     std::printf("TODAY %d %u\\n", int(top->todayHalted), r->BenchTop__DOT__today__DOT__bench_cyc);
-    std::printf("GHZ %d %u %u", int(top->ghzHalted), r->BenchTop__DOT__ghz__DOT__bench_cyc,
-                r->BenchTop__DOT__ghz__DOT__bench_ret);
-    for (int i = 0; i < 6; i++) std::printf(" %u", r->BenchTop__DOT__ghz__DOT__bench_k[i]);
-    std::printf("\\n");
-    const uint32_t g[16] = {0,
-        r->BenchTop__DOT__ghz__DOT__r1, r->BenchTop__DOT__ghz__DOT__r2, r->BenchTop__DOT__ghz__DOT__r3,
-        r->BenchTop__DOT__ghz__DOT__r4, r->BenchTop__DOT__ghz__DOT__r5, r->BenchTop__DOT__ghz__DOT__r6,
-        r->BenchTop__DOT__ghz__DOT__r7, r->BenchTop__DOT__ghz__DOT__r8, r->BenchTop__DOT__ghz__DOT__r9,
-        r->BenchTop__DOT__ghz__DOT__r10, r->BenchTop__DOT__ghz__DOT__r11, r->BenchTop__DOT__ghz__DOT__r12,
-        r->BenchTop__DOT__ghz__DOT__r13, r->BenchTop__DOT__ghz__DOT__r14, r->BenchTop__DOT__ghz__DOT__r15};
-    for (int i = 1; i < 16; i++) std::printf("GR %d %08x\\n", i, g[i]);
-    // Today's register file: register i is in bank1 or bank0 as bank[i] says; R14 apart
+${[for (final (name, tag, _) in _ghzCores) _ghzReport(name, tag)].join()}    // Today's register file: register i is in bank1 or bank0 as bank[i] says; R14 apart
     const uint32_t bank = r->${rf}__DOT__bank;
     for (int i = 1; i < 16; i++) {
         const uint32_t v = i == 14 ? r->${rf}__DOT__r14
@@ -287,6 +297,21 @@ int main(int argc, char** argv) {
     return 0;
 }
 ''';
+
+/// sim_main.cpp's report of GHz core [name]: halted, cycles, instructions,
+/// the bubbles by kind, and the registers ([tag]R lines).
+String _ghzReport(String name, String tag) {
+  final p = 'r->BenchTop__DOT__${name}__DOT__';
+  return '''
+    std::printf("$tag %d %u %u", int(top->${name}Halted), ${p}bench_cyc, ${p}bench_ret);
+    for (int i = 0; i < 6; i++) std::printf(" %u", ${p}bench_k[i]);
+    std::printf("\\n");
+    {
+        const uint32_t g[16] = {0, ${[for (var i = 1; i < 16; i++) '${p}r$i'].join(', ')}};
+        for (int i = 1; i < 16; i++) std::printf("${tag}R %d %08x\\n", i, g[i]);
+    }
+''';
+}
 
 /// psim's run to the HALT: the instructions and the registers.
 (int, List<int>) _psim(String bin, int maxCycles) {
@@ -314,14 +339,28 @@ Future<File> _buildModel(Directory work) async {
   await top.build();
   var sv = top.dumpSystemVerilog().replaceAll(
       RegExp(r'^.*Generation time:.*\n', multiLine: true), '');
-  for (final (module, block) in [
-    ('ParticleCpuCore', _todayBlock),
-    ('ParticleGhzCore', _ghzBlock),
-  ]) {
-    final end = RegExp('^endmodule : $module\$', multiLine: true);
-    if (end.allMatches(sv).length != 1) throw StateError('expected one $module in the model');
-    sv = sv.replaceFirstMapped(end, (m) => '$block${m.group(0)}');
+  final todayEnd = RegExp(r'^endmodule : ParticleCpuCore$', multiLine: true);
+  if (todayEnd.allMatches(sv).length != 1) {
+    throw StateError('expected one ParticleCpuCore in the model');
   }
+  sv = sv.replaceFirstMapped(todayEnd, (m) => '$_todayBlock${m.group(0)}');
+  // Each GHz core's definition (one per configuration): reading in three
+  // cycles (it has IF3) a redirect's empty queue lasts a cycle longer
+  final ghzModule = RegExp(
+      r'^module ParticleGhzCore(_\d+)? \(.*?^endmodule : ParticleGhzCore(_\d+)?$',
+      multiLine: true,
+      dotAll: true);
+  final ghzCount = ghzModule.allMatches(sv).length;
+  if (ghzCount != _ghzCores.length) {
+    throw StateError('expected ${_ghzCores.length} ParticleGhzCore definitions, '
+        'found $ghzCount');
+  }
+  sv = sv.replaceAllMapped(ghzModule, (m) {
+    final text = m.group(0)!;
+    final end = text.lastIndexOf('endmodule');
+    final block = _ghzBlock(text.contains('f3Valid') ? 4 : 3);
+    return '${text.substring(0, end)}$block${text.substring(end)}';
+  });
   if (!sv.contains('.clearing(clearing)')) throw StateError('no clearing signal in today\'s core');
   // Today's register file instance, for sim_main.cpp
   final rf = RegExp(r'^\s*RegisterFile\w*\s+(\w+)\s*\(', multiLine: true).firstMatch(sv);
@@ -394,9 +433,11 @@ Future<void> main(List<String> args) async {
   String f2(double v) => v.toStringAsFixed(2);
   String pct(int n, int of) => of == 0 ? '-' : '${(100 * n / of).round()}%';
   final rows = <String>[];
-  final details = <String>[];
+  final r3Rows = <String>[];
+  final details = [for (final _ in _ghzCores) <String>[]];
   var allOk = true;
   var logSpeedup = 0.0;
+  var logR3 = 0.0;
   for (final src in sources) {
     final file = src.uri.pathSegments.last;
     final name = file.replaceAll(RegExp(r'\.(asm|act)$'), '');
@@ -430,7 +471,6 @@ Future<void> main(List<String> args) async {
     }
     final out = '${run.stdout}';
     final t = RegExp(r'^TODAY (\d) (\d+)$', multiLine: true).firstMatch(out)!;
-    final g = RegExp(r'^GHZ (\d) (\d+) (\d+)((?: \d+){6})$', multiLine: true).firstMatch(out)!;
     List<int> regs(String tag) {
       final r = List<int>.filled(16, 0);
       for (final m in RegExp('^$tag (\\d+) ([0-9a-f]{8})\$', multiLine: true).allMatches(out)) {
@@ -439,10 +479,6 @@ Future<void> main(List<String> args) async {
       return r;
     }
 
-    final tCycles = int.parse(t.group(2)!);
-    final gCycles = int.parse(g.group(2)!);
-    final gRetired = int.parse(g.group(3)!);
-    final kinds = g.group(4)!.trim().split(' ').map(int.parse).toList();
     final problems = <String>[];
     void check(String core, bool halted, List<int> got) {
       if (!halted) {
@@ -457,17 +493,38 @@ Future<void> main(List<String> args) async {
       }
     }
 
+    final tCycles = int.parse(t.group(2)!);
     check('today', t.group(1) == '1', regs('TR'));
-    check('GHz', g.group(1) == '1', regs('GR'));
+    // Each GHz core: cycles, instructions out of EX, bubbles by kind
+    final ghz = <(int, int, List<int>)>[];
+    for (final (_, tag, _) in _ghzCores) {
+      final g = RegExp('^$tag (\\d) (\\d+) (\\d+)((?: \\d+){6})\$', multiLine: true)
+          .firstMatch(out)!;
+      check(tag == 'GHZ' ? 'GHz' : 'GHz (3-cycle reads)', g.group(1) == '1',
+          regs('${tag}R'));
+      ghz.add((
+        int.parse(g.group(2)!),
+        int.parse(g.group(3)!),
+        g.group(4)!.trim().split(' ').map(int.parse).toList(),
+      ));
+    }
     allOk &= problems.isEmpty;
+    final gCycles = ghz[0].$1, g3Cycles = ghz[1].$1;
     final tUs = tCycles / todayMhz, gUs = gCycles / ghzMhz;
     logSpeedup += math.log(tUs / gUs);
+    logR3 += math.log(g3Cycles / gCycles);
     rows.add('  ${name.padRight(12)} ${'$instructions'.padLeft(8)}   '
         '${'$tCycles'.padLeft(8)} ${f2(tCycles / instructions).padLeft(5)} ${f2(tUs).padLeft(8)}   '
         '${'$gCycles'.padLeft(8)} ${f2(gCycles / instructions).padLeft(5)} ${f2(gUs).padLeft(8)}   '
         '${f2(tUs / gUs).padLeft(5)}x  ${problems.isEmpty ? 'ok' : problems.join('; ')}');
-    details.add('  ${name.padRight(12)} ${'${gCycles - gRetired}'.padLeft(8)}  '
-        '${[for (var k = 0; k < _kinds.length; k++) pct(kinds[k], gCycles).padLeft(_kinds[k].length)].join(' ')}');
+    r3Rows.add('  ${name.padRight(12)} ${'$gCycles'.padLeft(8)} ${f2(gCycles / instructions).padLeft(5)}   '
+        '${'$g3Cycles'.padLeft(8)} ${f2(g3Cycles / instructions).padLeft(5)}   '
+        '${'+${(100 * (g3Cycles / gCycles - 1)).toStringAsFixed(1)}%'.padLeft(7)}');
+    for (var c = 0; c < ghz.length; c++) {
+      final (cycles, retired, kinds) = ghz[c];
+      details[c].add('  ${name.padRight(12)} ${'${cycles - retired}'.padLeft(8)}  '
+          '${[for (var k = 0; k < _kinds.length; k++) pct(kinds[k], cycles).padLeft(_kinds[k].length)].join(' ')}');
+    }
   }
   stdout.writeln();
   stdout.writeln('Core-level benchmarks: today\'s core at ${todayMhz.toStringAsFixed(0)} MHz, '
@@ -477,8 +534,19 @@ Future<void> main(List<String> args) async {
   stdout.writeln('  Speedup (time), geometric mean: '
       '${f2(math.exp(logSpeedup / sources.length))}x');
   stdout.writeln();
-  stdout.writeln('  The GHz core\'s bubbles, as a share of its cycles');
-  stdout.writeln('  Program       Bubbles  ${_kinds.join(' ')}');
-  details.forEach(stdout.writeln);
+  stdout.writeln('  Reads in three cycles (row 36): the GHz core\'s cycles with them');
+  stdout.writeln('  Program        GHz: cycles  CPI   3-cycle reads: cycles  CPI   More cycles');
+  r3Rows.forEach(stdout.writeln);
+  final r3More = math.exp(logR3 / sources.length) - 1;
+  stdout.writeln('  More cycles, geometric mean: +${(100 * r3More).toStringAsFixed(1)}%: '
+      'its clock must be that much higher to break even');
+  for (var c = 0; c < _ghzCores.length; c++) {
+    stdout.writeln();
+    stdout.writeln(c == 0
+        ? '  The GHz core\'s bubbles, as a share of its cycles'
+        : '  The GHz core reading in three cycles: its bubbles, as a share of its cycles');
+    stdout.writeln('  Program       Bubbles  ${_kinds.join(' ')}');
+    details[c].forEach(stdout.writeln);
+  }
   if (!allOk) exit(1);
 }

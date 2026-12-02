@@ -3,7 +3,8 @@
 // Description: ParticleGhzCore tests psim can't make: a fetch outside the
 //              instruction window, the pipeline's cycle counts (one
 //              instruction a cycle in straight-line code, and the branch,
-//              load-use and multiply penalties), MBOX traps (taken in ID,
+//              load-use and multiply penalties, and with reads in three
+//              cycles), MBOX traps (taken in ID,
 //              abandoning a stalled FIFO.R, ending a WAIT), the MBOX
 //              registers and the I/O port.
 // =============================================================================
@@ -29,10 +30,14 @@ List<int> asm(String body) {
 }
 
 /// Runs [body] to the final jump to itself, recording every retirement
-/// ([full]: every option, step B2).
-Future<GhzCoreHarness> run(String body, {bool full = false}) async {
+/// ([full]: every option, step B2; [readCycles]: 3 for reads in three
+/// cycles, row 36).
+Future<GhzCoreHarness> run(String body,
+    {bool full = false, int readCycles = 2}) async {
   final hw = GhzCoreHarness(asm(body),
-      config: full ? ghzFullConfig() : ghzB1Config())
+      config: full
+          ? ghzFullConfig(readCycles: readCycles)
+          : ghzB1Config(readCycles: readCycles))
     ..trace = [];
   await hw.start();
   await hw.runToHalt(maxCycles: 5000);
@@ -41,12 +46,13 @@ Future<GhzCoreHarness> run(String body, {bool full = false}) async {
 
 /// The cycles from the first `LD R15, 1` retiring to the first `LD R15, 2`,
 /// less one: the cost of what [body] puts between them.
-Future<int> costOf(String body, {bool full = false}) async {
+Future<int> costOf(String body,
+    {bool full = false, int readCycles = 2}) async {
   final hw = await run('''
     LD      R15, 1
 $body
     LD      R15, 2
-''', full: full);
+''', full: full, readCycles: readCycles);
   final t = hw.trace!;
   // The marks are the first instruction after the reset jump and the last
   // before _halt
@@ -195,6 +201,107 @@ _over:
     ADD     R2, R2
     ADD     R3, R3
 '''), 4);
+  });
+
+  group('reads in three cycles (row 36)', () {
+    Future<int> cost(String body, {bool full = false}) =>
+        costOf(body, full: full, readCycles: 3);
+
+    test('straight-line code: one instruction a cycle', () async {
+      expect(await cost([
+        for (var i = 0; i < 12; i++) '    ADD     R${1 + i % 4}, R${2 + i % 4}',
+      ].join('\n')), 12);
+    });
+
+    test('two-word instructions: one a cycle', () async {
+      expect(await cost([
+        for (var i = 0; i < 6; i++) '    LDI     R${1 + i}, 0x${i}234',
+      ].join('\n')), 6);
+    });
+
+    test('load-use: three bubbles; one instruction between: two', () async {
+      expect(await cost('''
+    LDI     R10, 0x8000
+    LD32    R1, (R10)
+    ADD     R1, R1
+'''), 3 + 3);
+      expect(await cost('''
+    LDI     R10, 0x8000
+    LD32    R1, (R10)
+    ADD     R2, R2
+    ADD     R1, R1
+'''), 4 + 2);
+    });
+
+    test('a byte load, aligned in WB', () async {
+      final hw = await run('''
+    LDI     R10, 0x8000
+    LDI     R1, 0x4433
+    LDI     R2, 0x2211
+    ST16    (R10), R1
+    ADD     R10, 2
+    ST16    (R10), R2
+    SUB     R10, 2
+    LD8     R3, (R10)
+    ADD     R10, 3
+    LD8     R4, (R10)
+    SUB     R10, 1
+    LD16    R5, (R10)
+    SUB     R10, 2
+    LD32    R6, (R10)
+''', readCycles: 3);
+      final r = hw.snapshot().regs;
+      expect([r[3], r[4], r[5], r[6]], [0x33, 0x22, 0x2211, 0x22114433]);
+      await hw.stop();
+    });
+
+    test('FBRA/BBRA imm8 (decided in ID): three bubbles', () async {
+      expect(await cost('''
+    FBRA    _over
+    LD      R15, 15
+_over:
+'''), 1 + 3);
+    });
+
+    test('a taken branch decided in EX: four bubbles; not taken: none',
+        () async {
+      expect(await cost('''
+    LD      R1, 0
+    FBRA.Z  R1, _over
+    LD      R15, 15
+_over:
+'''), 2 + 4);
+      expect(await cost('''
+    LD      R1, 1
+    FBRA.Z  R1, _over
+    LD      R15, 15
+_over:
+'''), 3);
+    });
+
+    test('a multiply used at once: three bubbles, as before', () async {
+      expect(await cost('''
+    LD      R1, 3
+    MULL    R1, R1
+    ADD     R1, R1
+''', full: true), 3 + 3);
+    });
+
+    test('a store into the window refetches the next instruction', () async {
+      final hw = await run('''
+    LDI     R10, _src
+    LD16    R1, (R10)
+    LDI     R10, _dst
+    ST16    (R10), R1
+_dst:
+    LD      R9, 1           ; replaced by LD R9, 7
+    FBRA    _halt
+_src:
+    LD      R9, 7
+''', readCycles: 3);
+      expect(hw.snapshot().regs[9], 7);
+      await hw.stop();
+    });
   });
 
   group('MBOX traps', () {

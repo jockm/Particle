@@ -28,8 +28,10 @@ CpuConfig ghzB1Config({
   bool immBextr = true,
   bool waitHalt = true,
   int imemBytes = 0x8000,
+  int readCycles = 2,
 }) =>
     CpuConfig(
+      memReadCycles: readCycles,
       enableMultiplier: false,
       enableDivider: false,
       enableShadowBank: false,
@@ -55,8 +57,10 @@ CpuConfig ghzFullConfig({
   bool immBextr = true,
   bool waitHalt = true,
   int imemBytes = 0x8000,
+  int readCycles = 2,
 }) =>
     CpuConfig(
+      memReadCycles: readCycles,
       enableMultiplier: multiplier,
       enableDivider: divider,
       enableShadowBank: shadowBank,

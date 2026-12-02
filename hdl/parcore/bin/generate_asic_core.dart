@@ -5,7 +5,7 @@
 // =============================================================================
 //
 // dart run bin/generate_asic_core.dart --config <name> --out <dir>
-//     [--clock-mhz <n>] [--platform <ORFS platform>]
+//     [--clock-mhz <n>] [--platform <ORFS platform>] [--read-cycles 2|3]
 //
 // Writes <dir>/particle_core.sv: ParticleCpuCore as the top module, every
 // port a pin. Its memory ports are timed in the ORFS constraints
@@ -33,6 +33,8 @@
 //   ghzfull    ParticleGhzTop with every option (step B2: the multiplier,
 //              divider, shadow bank, MBOX receive)
 // --clock-mhz only sets CPUINFO's CLOCK_KHZ (default 1000).
+// --read-cycles 3 makes the GHz core's memory reads take three cycles
+// (CpuConfig.memReadCycles, road_to_ghz.md row 36); the default is 2.
 //
 // This is in the parcore package because it needs ParcoreConfig as well as
 // the core.
@@ -51,7 +53,7 @@ Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
       'single|conductor|core0|core1|core2|core3|ghz|ghzfull --out <dir> [--clock-mhz <n>] '
-      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7]');
+      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3]');
   exit(2);
 }
 
@@ -79,10 +81,15 @@ const configs = <String, CpuConfig>{
 };
 
 Future<void> main(List<String> args) async {
-  final opts = <String, String>{'clock-mhz': '1000', 'platform': 'nangate45'};
+  final opts = <String, String>{
+    'clock-mhz': '1000',
+    'platform': 'nangate45',
+    'read-cycles': '2',
+  };
   for (var i = 0; i < args.length; i++) {
     final opt = args[i];
-    if (!['--config', '--out', '--clock-mhz', '--platform'].contains(opt)) {
+    if (!['--config', '--out', '--clock-mhz', '--platform', '--read-cycles']
+        .contains(opt)) {
       usage('unknown option: $opt');
     }
     if (i + 1 >= args.length) usage('$opt needs a value');
@@ -94,6 +101,8 @@ Future<void> main(List<String> args) async {
   final mhz = int.tryParse(opts['clock-mhz']!);
   if (mhz == null || mhz <= 0) usage('--clock-mhz needs a positive whole number');
   final config = base.withClockHz(mhz * 1000000);
+  final readCycles = int.tryParse(opts['read-cycles']!) ?? 0;
+  if (readCycles != 2 && readCycles != 3) usage('--read-cycles is 2 or 3');
 
   Logic pin(String n, [int width = 1]) => Logic(name: n, width: width);
   if (name == 'ghz' || name == 'ghzfull') {
@@ -106,7 +115,8 @@ Future<void> main(List<String> args) async {
     final config = base
         .withClockHz(mhz * 1000000)
         .withImemBytes(bytes)
-        .withTcmSizeBytes(bytes);
+        .withTcmSizeBytes(bytes)
+        .withMemReadCycles(readCycles);
     final top = ParticleGhzTop(
       clk: pin('clk'),
       reset: pin('reset'),

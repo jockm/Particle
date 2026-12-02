@@ -11,7 +11,7 @@
 //   IF1   the fetch address goes to the instruction memory, from a register
 //         (the fetch PC, the redirect target, or MEM1's data address)
 //   IF2   the word comes out of the memory and is appended to the fetch
-//         queue (8 halfwords)
+//         queue (8 halfwords; 10 reading in three cycles)
 //   ID    decode the head of the queue into registered control bits; read
 //         the registers (the write-back stage's writes bypassed); find the
 //         forwarding sources and the hazards against the stages ahead;
@@ -47,6 +47,14 @@
 // halfwords. Addresses 0xF000_0000 and up are I/O: loads and stores there
 // go out on the I/O port (565), but for the network interface's MBOX value
 // and source (0xFFFF_FF04, 0xFFFF_FF08), which the core answers.
+//
+// Reads in three cycles (CpuConfig.memReadCycles 3, road_to_ghz.md row 36,
+// 577): nothing uses a memory's read data in the cycle it comes out of the
+// SRAM. Fetch gains IF3 (IF2 registers the word; IF3 predecodes it into the
+// queue), a load's word is registered in MEM2 and aligned in WB (ID takes
+// it from WB's bypass: a load in MEM2 is late), and TAS takes a third cycle
+// in MEM1 (its write cycle registers the read). A taken transfer and a load
+// used at once cost a cycle more.
 //
 // Step B2 (561-565): the multiplier is pipelined over EX, MEM1 and MEM2
 // (its result 3 cycles late); the divider works in MEM1, one bit a cycle,
@@ -213,6 +221,13 @@ class ParticleGhzCore extends Module {
     if (config.trapStrideBytes != 1 << strideShift) {
       throw ArgumentError('trapStrideBytes must be a power of two');
     }
+    if (config.memReadCycles != 2 && config.memReadCycles != 3) {
+      throw ArgumentError('memReadCycles must be 2 or 3 '
+          '(got ${config.memReadCycles})');
+    }
+    // Reads in three cycles (row 36): the registers and terms it adds exist
+    // only then, so with 2 the core is as before
+    final r3 = config.memReadCycles == 3;
     Logic c32(int v) => Const(v & 0xFFFFFFFF, width: 32);
     Logic c4(int v) => Const(v, width: 4);
     Logic c1(bool b) => Const(b ? 1 : 0);
@@ -248,7 +263,14 @@ class ParticleGhzCore extends Module {
     final f2Valid = Logic(name: 'f2Valid'); // IF2: a word arrives this cycle
     final f2SkipLow = Logic(name: 'f2SkipLow'); // first word at a +2 target
     final f2Fault = Logic(name: 'f2Fault'); // outside the window
-    const qCap = 8;
+    // IF3 (reads in three cycles): the word IF2 brought, registered
+    final f3Valid = Logic(name: 'f3Valid');
+    final f3SkipLow = Logic(name: 'f3SkipLow');
+    final f3Fault = Logic(name: 'f3Fault');
+    final f3Word = Logic(name: 'f3Word', width: 32);
+    // The queue's halfwords: two more reading in three cycles, so fetch
+    // keeps up with 2-word instructions with two words in flight
+    final qCap = r3 ? 10 : 8;
     final q = [for (var i = 0; i < qCap; i++) Logic(name: 'q$i', width: 16)];
     final qF = [for (var i = 0; i < qCap; i++) Logic(name: 'qFault$i')];
     // Each halfword's predecode, made as it enters the queue (552c): the
@@ -363,6 +385,10 @@ class ParticleGhzCore extends Module {
     final m1Store = Logic(name: 'm1Store');
     final m1Tas = Logic(name: 'm1Tas');
     final m1TasSecond = Logic(name: 'm1TasSecond'); // TAS's write cycle
+    // Reads in three cycles: TAS's third cycle, after its write cycle
+    // registered the read (tasRaw)
+    final m1TasThird = r3 ? Logic(name: 'm1TasThird') : Const(0);
+    final tasRaw = Logic(name: 'tasRaw', width: 32);
     final m1SelfPtr = Logic(name: 'm1SelfPtr'); // stores m1R2, the new pointer
     final m1Fifo = Logic(name: 'm1Fifo', width: 7);
     final m1Chan = Logic(name: 'm1Chan', width: 2);
@@ -420,6 +446,13 @@ class ParticleGhzCore extends Module {
     final wbD2v = Logic(name: 'wbD2v');
     final wbR1 = Logic(name: 'wbR1', width: 32);
     final wbR2 = Logic(name: 'wbR2', width: 32);
+    // Reads in three cycles: a load's word as it came out of the memory (or
+    // the I/O port), aligned here; wbVal1 is what WB writes as d1
+    final wbMem = Logic(name: 'wbMem');
+    final wbRaw = Logic(name: 'wbRaw', width: 32);
+    final wbSize = Logic(name: 'wbSize', width: 2);
+    final wbLow = Logic(name: 'wbLow', width: 2);
+    final wbVal1 = r3 ? Logic(name: 'wbVal1', width: 32) : wbR1;
 
     // Asynchronous-trap state (no MBOX receive in B1: the mask and EPC only)
     final epc = Logic(name: 'epc', width: 32);
@@ -470,8 +503,10 @@ class ParticleGhzCore extends Module {
                 (m1Div & ~divDone) |
                 (m1Wait & ~mboxOn)))
         .named('m1Stalled');
-    final hold =
-        (m1Stalled | (m1Live & ((m1Tas & ~m1TasSecond) | m1Halt))).named('hold');
+    // TAS holds MEM1 for its read cycle (and, reading in three cycles, its
+    // write cycle)
+    final tasHolds = r3 ? m1Tas & ~m1TasThird : m1Tas & ~m1TasSecond;
+    final hold = (m1Stalled | (m1Live & (tasHolds | m1Halt))).named('hold');
     // An MBOX trap to take (564): waiting, unmasked, and no HALT in MEM1
     final mboxWant = (mboxOn & ~trapsMasked & ~(m1Live & m1Halt)).named('mboxWant');
     // Taken in MEM1, abandoning what's stalled there (a WAIT: past it)
@@ -486,8 +521,12 @@ class ParticleGhzCore extends Module {
     // MEM1's load or store in the window takes the instruction memory's port
     // The window check, in MEM1 from the registered address (554e)
     final m1InWin = inWindow(m1Addr).named('m1InWin');
-    final m1UsesImem =
-        (m1Live & (m1Load | m1Store | m1Tas) & m1InWin).named('m1UsesImem');
+    // A memory access in MEM1 (TAS's third cycle has none), made afresh
+    // where it's used
+    Logic m1MemOp() => r3
+        ? m1Load | m1Store | (m1Tas & ~m1TasThird)
+        : m1Load | m1Store | m1Tas;
+    final m1UsesImem = (m1Live & m1MemOp() & m1InWin).named('m1UsesImem');
     // Where fetch reads: the redirect target, or the next word
     final fetchPc = mux<Logic>(rValid, rTarget, fPc).named('fetchPc');
     final fetchOk = inWindow([fetchPc.slice(31, 2), Const(0, width: 2)].concat())
@@ -495,9 +534,14 @@ class ParticleGhzCore extends Module {
     // Room for the word in flight and this one (no credit for what ID takes)
     final inFlight = (f2Valid & ~rValid).named('inFlight');
     final qCountNow = mux<Logic>(rValid, Const(0, width: 4), qCount);
-    final room = (qCountNow.zeroExtend(5) +
-            mux<Logic>(inFlight, Const(2, width: 5), Const(0, width: 5)))
-        .lte(Const(qCap - 2, width: 5));
+    var queued = qCountNow.zeroExtend(5) +
+        mux<Logic>(inFlight, Const(2, width: 5), Const(0, width: 5));
+    if (r3) {
+      // and the word in IF3
+      queued = queued +
+          mux<Logic>(f3Valid & ~rValid, Const(2, width: 5), Const(0, width: 5));
+    }
+    final room = queued.lte(Const(qCap - 2, width: 5));
     final fStoppedNow = fStopped & ~rValid;
     final fetchIssue =
         (~m1UsesImem & room & fetchOk & ~fStoppedNow).named('fetchIssue');
@@ -1068,7 +1112,7 @@ class ParticleGhzCore extends Module {
           for (var i = 1; i < 16; i++) CaseItem(c4(i), [rf < regs[i]]),
         ]),
       ]);
-      return mux<Logic>(wbD2v & wbD2.eq(s), wbR2, mux<Logic>(wbD1v & wbD1.eq(s), wbR1, rf));
+      return mux<Logic>(wbD2v & wbD2.eq(s), wbR2, mux<Logic>(wbD1v & wbD1.eq(s), wbVal1, rf));
     }
 
     // Forwarding: the youngest writer of each source among EX, MEM1 and
@@ -1257,8 +1301,10 @@ class ParticleGhzCore extends Module {
     // =========================================================================
     // The access: the instruction memory's port in the window, else the
     // data memory's; byte and halfword stores write their lanes
-    final m1Mem = m1Load | m1Store | m1Tas;
-    final m1Write = m1Store | (m1Tas & m1TasSecond);
+    final m1Mem = m1MemOp();
+    final m1Write = r3
+        ? m1Store | (m1Tas & m1TasSecond & ~m1TasThird)
+        : m1Store | (m1Tas & m1TasSecond);
     final lane = m1Addr.slice(1, 0);
     // A store through Rr == Rl stores the new pointer, m1R2 (554f)
     final storeData = mux<Logic>(m1SelfPtr, m1R2, m1WData).named('storeData');
@@ -1372,7 +1418,9 @@ class ParticleGhzCore extends Module {
       If(m1Stat, then: [m1R1Out < fifoStatus]),
       If(m1TryW, then: [m1R1Out < mux<Logic>(fifoFull, c32(0), c32(1))]),
       // TAS: the read (last cycle) comes out of the memory in its write cycle
-      If(m1Tas, then: [m1R1Out < mux<Logic>(m1InWin, imemRData, dmemRData)]),
+      If(m1Tas, then: [
+        m1R1Out < (r3 ? tasRaw : mux<Logic>(m1InWin, imemRData, dmemRData)),
+      ]),
       if (divider != null)
         If(m1Div, then: [
           m1R1Out < mux<Logic>(m1DivRem, divider.remainder, divider.quotient),
@@ -1384,22 +1432,30 @@ class ParticleGhzCore extends Module {
     // MEM2: a load's data, aligned (byte and halfword loads zero-extend)
     // =========================================================================
     final rd = mux<Logic>(m2Io, ioRData, mux<Logic>(m2FromImem, imemRData, dmemRData));
-    final ldData = Logic(name: 'ldData', width: 32);
-    Combinational([
-      If(m2Size.eq(Const(2, width: 2)), then: [
-        ldData < rd,
-      ], orElse: [
-        If(m2Size.eq(Const(1, width: 2)), then: [
-          ldData < mux<Logic>(m2Low[1], rd.slice(31, 16), rd.slice(15, 0)).zeroExtend(32),
+    Logic align(Logic raw, Logic size, Logic low) {
+      final ld = Logic(name: 'ldData', width: 32);
+      Combinational([
+        If(size.eq(Const(2, width: 2)), then: [
+          ld < raw,
         ], orElse: [
-          Case(m2Low, [
-            for (var b = 0; b < 4; b++)
-              CaseItem(Const(b, width: 2),
-                  [ldData < rd.slice(b * 8 + 7, b * 8).zeroExtend(32)]),
+          If(size.eq(Const(1, width: 2)), then: [
+            ld < mux<Logic>(low[1], raw.slice(31, 16), raw.slice(15, 0)).zeroExtend(32),
+          ], orElse: [
+            Case(low, [
+              for (var b = 0; b < 4; b++)
+                CaseItem(Const(b, width: 2),
+                    [ld < raw.slice(b * 8 + 7, b * 8).zeroExtend(32)]),
+            ]),
           ]),
         ]),
-      ]),
-    ]);
+      ]);
+      return ld;
+    }
+
+    // Reading in three cycles, MEM2 only registers the word (wbRaw) and WB
+    // aligns it; MEM2's value for a load is then never forwarded (late)
+    final ldData = r3 ? m2R1 : align(rd, m2Size, m2Low);
+    if (r3) wbVal1 <= mux<Logic>(wbMem, align(wbRaw, wbSize, wbLow), wbR1);
     m2R1Out <= mux<Logic>(m2Load,
         mux<Logic>(m2Ni[0], mboxValueReg,
             mux<Logic>(m2Ni[1], mboxSourceReg.zeroExtend(32), ldData)),
@@ -1424,20 +1480,25 @@ class ParticleGhzCore extends Module {
     final app0 = Logic(name: 'app0', width: 16);
     final app1 = Logic(name: 'app1', width: 16);
     final appFault = Logic(name: 'appFault');
-    final f2Live = f2Valid & ~rValid;
+    // The word arriving: from the memory (IF2), or reading in three cycles
+    // from IF3's register
+    final fWord = r3 ? f3Word : imemRData;
+    final fLive = r3 ? f3Valid & ~rValid : f2Valid & ~rValid;
+    final fSkipLow = r3 ? f3SkipLow : f2SkipLow;
+    final fFault = r3 ? f3Fault : f2Fault;
     Combinational([
       appendCount < Const(0, width: 2),
-      app0 < imemRData.slice(15, 0),
-      app1 < imemRData.slice(31, 16),
+      app0 < fWord.slice(15, 0),
+      app1 < fWord.slice(31, 16),
       appFault < Const(0),
-      If(f2Live, then: [
-        If(f2Fault, then: [
+      If(fLive, then: [
+        If(fFault, then: [
           appendCount < Const(1, width: 2),
           appFault < Const(1),
         ], orElse: [
-          If(f2SkipLow, then: [
+          If(fSkipLow, then: [
             appendCount < Const(1, width: 2),
-            app0 < imemRData.slice(31, 16),
+            app0 < fWord.slice(31, 16),
           ], orElse: [
             appendCount < Const(2, width: 2),
           ]),
@@ -1445,16 +1506,16 @@ class ParticleGhzCore extends Module {
       ]),
     ]);
     // The predecode of both halves of the word arriving
-    final preLo = predecode(imemRData.slice(15, 0));
-    final preHi = predecode(imemRData.slice(31, 16));
+    final preLo = predecode(fWord.slice(15, 0));
+    final preHi = predecode(fWord.slice(31, 16));
     final app0Pre = (
-      srcA: mux<Logic>(f2SkipLow, preHi.srcA, preLo.srcA),
-      usesA: mux<Logic>(f2SkipLow, preHi.usesA, preLo.usesA) & ~appFault,
-      usesB: mux<Logic>(f2SkipLow, preHi.usesB, preLo.usesB) & ~appFault,
-      two: mux<Logic>(f2SkipLow, preHi.two, preLo.two),
-      regBrA: mux<Logic>(f2SkipLow, preHi.regBrA, preLo.regBrA),
-      regBrB: mux<Logic>(f2SkipLow, preHi.regBrB, preLo.regBrB),
-      ser: mux<Logic>(f2SkipLow, preHi.ser, preLo.ser),
+      srcA: mux<Logic>(fSkipLow, preHi.srcA, preLo.srcA),
+      usesA: mux<Logic>(fSkipLow, preHi.usesA, preLo.usesA) & ~appFault,
+      usesB: mux<Logic>(fSkipLow, preHi.usesB, preLo.usesB) & ~appFault,
+      two: mux<Logic>(fSkipLow, preHi.two, preLo.two),
+      regBrA: mux<Logic>(fSkipLow, preHi.regBrA, preLo.regBrA),
+      regBrB: mux<Logic>(fSkipLow, preHi.regBrB, preLo.regBrB),
+      ser: mux<Logic>(fSkipLow, preHi.ser, preLo.ser),
     );
     final app1Pre = preHi;
 
@@ -1528,6 +1589,9 @@ class ParticleGhzCore extends Module {
       f2Valid: Const(0),
       f2SkipLow: Const(0),
       f2Fault: Const(0),
+      if (r3) f3Valid: Const(0),
+      if (r3) m1TasThird: Const(0),
+      if (r3) wbMem: Const(0),
       qCount: Const(0, width: 4),
       qPc: c32(trapBase),
       exValid: Const(0),
@@ -1581,6 +1645,12 @@ class ParticleGhzCore extends Module {
       f2Valid < (fetchIssue | fetchFault),
       f2SkipLow < fetchPc[1],
       f2Fault < fetchFault,
+      if (r3) ...[
+        f3Valid < f2Valid & ~rValid,
+        f3SkipLow < f2SkipLow,
+        f3Fault < f2Fault,
+        f3Word < imemRData,
+      ],
       If(fetchIssue, then: [
         fPc < [fetchPc.slice(31, 2), Const(0, width: 2)].concat() + c32(4),
       ], orElse: [
@@ -1692,6 +1762,7 @@ class ParticleGhzCore extends Module {
         m1Store < exStore & ~exception,
         m1Tas < exTas & ~exception,
         m1TasSecond < Const(0),
+        if (r3) m1TasThird < Const(0),
         m1Fifo < mux<Logic>(exception, Const(0, width: 7), exFifo),
         m1Chan < valB.slice(1, 0),
         m1PushData < valA,
@@ -1724,6 +1795,12 @@ class ParticleGhzCore extends Module {
           If(~m1Live, then: [m1Valid < Const(0)]),
           // TAS: the read cycle, then the write cycle
           If(m1Live & m1Tas, then: [m1TasSecond < Const(1)]),
+          // Reading in three cycles: the write cycle registers the read
+          if (r3)
+            If(m1Live & m1Tas & m1TasSecond, then: [
+              m1TasThird < Const(1),
+              tasRaw < mux<Logic>(m1InWin, imemRData, dmemRData),
+            ]),
           If(divStart, then: [m1DivStarted < Const(1)]),
         ], orElse: [
           m1Valid < Const(0),
@@ -1740,7 +1817,12 @@ class ParticleGhzCore extends Module {
       m2MulHigh < m1MulHigh,
       if (mulRows != null)
         for (var i = 0; i < 4; i++) m2Rows[i] < mulRows[i],
-      m2Lm < mux<Logic>(m1Fire & m1Mul, m1Lm, Const(0, width: 16)),
+      // A multiply's write is late in MEM2, and reading in three cycles a
+      // load's from the memory or the I/O port (not the MBOX registers)
+      m2Lm < mux<Logic>(
+          r3 ? m1Fire & (m1Mul | (m1Load & m1Ni.eq(0))) : m1Fire & m1Mul,
+          m1Lm,
+          Const(0, width: 16)),
       m2Size < m1Size,
       m2Low < m1Addr.slice(1, 0),
       m2D1 < m1D1,
@@ -1760,6 +1842,12 @@ class ParticleGhzCore extends Module {
           ? mux<Logic>(m2Mul, mulOut, m2R1Out)
           : m2R1Out),
       wbR2 < m2R2,
+      if (r3) ...[
+        wbMem < m2Valid & m2Load & m2Ni.eq(0),
+        wbRaw < rd,
+        wbSize < m2Size,
+        wbLow < m2Low,
+      ],
 
       // ---- WB: the register writes (d2 wins) ----
       for (var i = 1; i < 16; i++)
@@ -1772,7 +1860,7 @@ class ParticleGhzCore extends Module {
             ],
             orElse: [
               If(wbD2v & wbD2.eq(c4(i)), then: [regs[i] < wbR2], orElse: [
-                If(wbD1v & wbD1.eq(c4(i)), then: [regs[i] < wbR1]),
+                If(wbD1v & wbD1.eq(c4(i)), then: [regs[i] < wbVal1]),
               ]),
             ]),
 
