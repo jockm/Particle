@@ -188,8 +188,21 @@ class ParticleGhzCore extends Module {
     Logic c4(int v) => Const(v, width: 4);
     Logic c1(bool b) => Const(b ? 1 : 0);
 
-    // Whether byte address [a] is in the instruction window
-    Logic inWindow(Logic a) => (a.gte(c32(trapBase)) & a.lt(c32(config.imemBytes)));
+    // Whether byte address [a] is in the instruction window. With
+    // imemBytes a power of two (it must be), "below imemBytes" is its high
+    // bits zero; with trapTableBase a power of two too, "from trapTableBase"
+    // is then a bit between them set (553c). Else compare.
+    final imemShift = config.imemBytes.bitLength - 1;
+    final baseIsPow2 = trapBase > 0 && trapBase & (trapBase - 1) == 0;
+    Logic inWindow(Logic a) {
+      final below = a.getRange(imemShift, 32).eq(0);
+      if (trapBase == 0) return below;
+      if (baseIsPow2) {
+        final baseShift = trapBase.bitLength - 1;
+        return below & a.getRange(baseShift, imemShift).or();
+      }
+      return below & a.gte(c32(trapBase));
+    }
 
     // =========================================================================
     // Registers of every stage (declared first: the stages read each other's)
@@ -225,8 +238,9 @@ class ParticleGhzCore extends Module {
     final exA = Logic(name: 'exA', width: 32); // registers as read in ID
     final exB = Logic(name: 'exB', width: 32);
     // Forwarding selects, one-hot: MEM1's two results, MEM2's, WB's
-    final exFa = Logic(name: 'exFa', width: 6);
-    final exFb = Logic(name: 'exFb', width: 6);
+    // (bit 6: the register file's value, 553a)
+    final exFa = Logic(name: 'exFa', width: 7);
+    final exFb = Logic(name: 'exFb', width: 7);
     final exRr = Logic(name: 'exRr', width: 4);
     final exRl = Logic(name: 'exRl', width: 4);
     final exImm16 = Logic(name: 'exImm16', width: 16);
@@ -260,7 +274,11 @@ class ParticleGhzCore extends Module {
     // disp16, LEA), backward, carry, condition (one-hot: always, Z, N, P,
     // NZ, EQ, NE), absolute (JMP), RETI
     final exBrOff = Logic(name: 'exBrOff', width: 7);
-    final exBrBack = Logic(name: 'exBrBack');
+    // The branch offset's constant part, made in ID and already inverted for
+    // a backward branch (553b); and whether a register-sourced offset is
+    // inverted
+    final exBrConstOff = Logic(name: 'exBrConstOff', width: 31);
+    final exBrRegBack = Logic(name: 'exBrRegBack');
     final exBrCarry = Logic(name: 'exBrCarry');
     final exBrCond = Logic(name: 'exBrCond', width: 7);
     final exBrAbs = Logic(name: 'exBrAbs');
@@ -700,6 +718,19 @@ class ParticleGhzCore extends Module {
         ],
       ]),
     ]);
+    // The offset's constant part (553b): imm8, imm4, disp16, LEA's
+    // disp16 >> 1; inverted for a backward branch
+    Logic cTerm(int b, Logic v) => v & iBrOff[b].replicate(31);
+    final iDisp16 = iImm16.signExtend(32);
+    final iBrConstOff = ([
+              cTerm(0, iImm8.zeroExtend(31)),
+              cTerm(1, iRl.zeroExtend(31)),
+              cTerm(5, iDisp16.getRange(0, 31)),
+              cTerm(6, iDisp16.getRange(1, 32)),
+            ].reduce((a, b) => a | b) ^
+            (iBrBack & ~(iBrOff[2] | iBrOff[3] | iBrOff[4])).replicate(31))
+        .named('iBrConstOff');
+
     // The unconditional imm8 branches: ID decides them
     final iFbra = iOp(ParticleOpcodes.fbraImm8);
     final iBbra = iOp(ParticleOpcodes.bbraImm8);
@@ -863,7 +894,8 @@ class ParticleGhzCore extends Module {
       final a2 = hit(m1D2v, m1Live, m1D2), a1 = hit(m1D1v, m1Live, m1D1);
       final b2 = hit(m2D2v, m2Valid, m2D2), b1 = hit(m2D1v, m2Valid, m2D1);
       final inE = e2 | e1, inA = a2 | a1;
-      // MEM1's r2, r1; MEM2's r2, r1; WB's r2, r1 (bit 0 .. 5)
+      // MEM1's r2, r1; MEM2's r2, r1; WB's r2, r1 (bit 0 .. 5); the
+      // register (bit 6)
       final sel = [
         real & e2,
         real & ~e2 & e1,
@@ -871,6 +903,8 @@ class ParticleGhzCore extends Module {
         real & ~inE & ~a2 & a1,
         real & ~inE & ~inA & b2,
         real & ~inE & ~inA & ~b2 & b1,
+        // None: the register file's value (553a)
+        ~(real & (inE | inA | b2 | b1)),
       ].rconcat();
       return sel;
     }
@@ -921,7 +955,7 @@ class ParticleGhzCore extends Module {
       Logic term(Logic en, Logic v) => v & en.replicate(32);
       return [
         for (var i = 0; i < 6; i++) term(sel[i], srcs[i]),
-        term(sel.eq(0), reg),
+        term(sel[6], reg),
       ].reduce((a, b) => a | b);
     }
     final valA = pick(exFa, exA).named('valA');
@@ -948,20 +982,24 @@ class ParticleGhzCore extends Module {
 
     // Branches: one adder on halfwords, pc/2 + offset (+1 for JTBL), or
     // pc/2 - offset
-    final disp16 = exImm16.signExtend(32);
-    final offset = Logic(name: 'brOffsetVal', width: 31);
+    // The offset: the constant part from ID, or one from a register
+    // (one-hot, 553b): Rl, Rr, or JTBL's Rr << Rl[1:0]
+    final jtblOff = Logic(name: 'jtblOff', width: 32);
     Combinational([
-      offset < Const(0, width: 31),
-      If(exBrOff[0], then: [offset < exImm16.slice(7, 0).zeroExtend(31)]),
-      If(exBrOff[1], then: [offset < exRl.zeroExtend(31)]),
-      If(exBrOff[2], then: [offset < valB.getRange(0, 31)]),
-      If(exBrOff[3], then: [offset < valA.getRange(0, 31)]),
-      If(exBrOff[4], then: [offset < (valA << exRl.getRange(0, 2)).getRange(0, 31)]),
-      If(exBrOff[5], then: [offset < disp16.getRange(0, 31)]),
-      If(exBrOff[6], then: [offset < disp16.getRange(1, 32)]),
+      Case(exRl.getRange(0, 2), [
+        for (var k = 0; k < 4; k++)
+          CaseItem(Const(k, width: 2), [jtblOff < (valA << k)]),
+      ]),
     ]);
+    Logic offTerm(Logic en, Logic v) => v.getRange(0, 31) & en.replicate(31);
+    final regOff = (offTerm(exBrOff[2], valB) |
+            offTerm(exBrOff[3], valA) |
+            offTerm(exBrOff[4], jtblOff))
+        .named('regOff');
+    final offsetX =
+        (exBrConstOff | (regOff ^ exBrRegBack.replicate(31))).named('brOffsetX');
     final brSum = ([Const(0), exPc.getRange(1, 32), Const(1)].concat() +
-            [Const(0), offset ^ exBrBack.replicate(31), exBrCarry].concat())
+            [Const(0), offsetX, exBrCarry].concat())
         .named('brSum');
     final relTarget = [brSum.getRange(1, 32), exPc[0]].concat();
     final leaAddr = [brSum.getRange(1, 32), exImm16[0]].concat();
@@ -982,17 +1020,18 @@ class ParticleGhzCore extends Module {
     final oddTarget = (brTaken & brTarget[0]).named('oddTarget');
 
     // The result (early)
-    final result1 = Logic(name: 'exResult', width: 32);
-    Combinational([
-      result1 < alu.result,
-      If(exRes[1], then: [result1 < exConst]),
-      If(exRes[2], then: [result1 < valB]),
-      If(exRes[3], then: [result1 < ((valA << 4) | exRl.zeroExtend(32))]),
-      If(exRes[4], then: [result1 < ((valA << 8) | exImm16.slice(7, 0).zeroExtend(32))]),
-      If(exRes[5], then: [result1 < exLink]),
-      If(exRes[6], then: [result1 < leaAddr]),
-      If(exRes[7], then: [result1 < valA]),
-    ]);
+    // One-hot (553b)
+    Logic resTerm(int b, Logic v) => v & exRes[b].replicate(32);
+    final result1 = [
+      resTerm(0, alu.result),
+      resTerm(1, exConst),
+      resTerm(2, valB),
+      resTerm(3, (valA << 4) | exRl.zeroExtend(32)),
+      resTerm(4, (valA << 8) | exImm16.slice(7, 0).zeroExtend(32)),
+      resTerm(5, exLink),
+      resTerm(6, leaAddr),
+      resTerm(7, valA),
+    ].reduce((a, b) => a | b).named('exResult');
 
     // Traps and faults: the instruction does nothing but write R14 and
     // redirect
@@ -1299,7 +1338,8 @@ class ParticleGhzCore extends Module {
         exSelfPtr < iPtr & iStore & iRr.eq(iRl),
         exFifo < mux<Logic>(iFault, Const(0, width: 7), iFifo),
         exBrOff < iBrOff,
-        exBrBack < iBrBack,
+        exBrConstOff < iBrConstOff,
+        exBrRegBack < iBrBack & (iBrOff[2] | iBrOff[3] | iBrOff[4]),
         exBrCarry < iBrCarry,
         exBrCond < iBrCond,
         exBrAbs < iBrAbs,
@@ -1319,8 +1359,8 @@ class ParticleGhzCore extends Module {
         // them from move on)
         exA < valA,
         exB < valB,
-        exFa < Const(0, width: 6),
-        exFb < Const(0, width: 6),
+        exFa < Const(1 << 6, width: 7),
+        exFb < Const(1 << 6, width: 7),
       ]),
 
       // ---- The hazard masks follow their instructions ----
