@@ -144,36 +144,16 @@ class CpuConfig {
 
   /// This configuration with its clock [hz] (systemClockHz): what the core
   /// reports in CPUINFO CLOCK_KHZ, so it should be the clock it runs at.
-  CpuConfig withClockHz(int hz) => CpuConfig(
-        trapTableBase: trapTableBase,
-        trapStrideBytes: trapStrideBytes,
-        fifoChannels: fifoChannels,
-        fifoDepth: fifoDepth,
-        coreId: coreId,
-        enableMultiplier: enableMultiplier,
-        enableDivider: enableDivider,
-        enablePointerModes: enablePointerModes,
-        enableSubword: enableSubword,
-        enableMboxReceive: enableMboxReceive,
-        enableShadowBank: enableShadowBank,
-        enableLongBranches: enableLongBranches,
-        enableImmBextr: enableImmBextr,
-        enableWaitHalt: enableWaitHalt,
-        enableLoadOverlap: enableLoadOverlap,
-        enableWideFetch: enableWideFetch,
-        tcmSizeBytes: tcmSizeBytes,
-        imemBytes: imemBytes,
-        mmioBaseAddr: mmioBaseAddr,
-        enableUlx3sFtdiUart: enableUlx3sFtdiUart,
-        ulx3sUartFifoChannel: ulx3sUartFifoChannel,
-        systemClockHz: hz,
-        enableAuxGpioUart: enableAuxGpioUart,
-        auxUartFifoChannel: auxUartFifoChannel,
-        auxUartDefaultBaud: auxUartDefaultBaud,
-      );
+  CpuConfig withClockHz(int hz) => _copy(systemClockHz: hz);
 
   /// The same with ParticleGhzCore's instruction memory [bytes] long.
-  CpuConfig withImemBytes(int bytes) => CpuConfig(
+  CpuConfig withImemBytes(int bytes) => _copy(imemBytes: bytes);
+
+  /// The same with the local (data) memory [bytes] long.
+  CpuConfig withTcmSizeBytes(int bytes) => _copy(tcmSizeBytes: bytes);
+
+  CpuConfig _copy({int? systemClockHz, int? imemBytes, int? tcmSizeBytes}) =>
+      CpuConfig(
         trapTableBase: trapTableBase,
         trapStrideBytes: trapStrideBytes,
         fifoChannels: fifoChannels,
@@ -190,12 +170,12 @@ class CpuConfig {
         enableWaitHalt: enableWaitHalt,
         enableLoadOverlap: enableLoadOverlap,
         enableWideFetch: enableWideFetch,
-        tcmSizeBytes: tcmSizeBytes,
-        imemBytes: bytes,
+        tcmSizeBytes: tcmSizeBytes ?? this.tcmSizeBytes,
+        imemBytes: imemBytes ?? this.imemBytes,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,
-        systemClockHz: systemClockHz,
+        systemClockHz: systemClockHz ?? this.systemClockHz,
         enableAuxGpioUart: enableAuxGpioUart,
         auxUartFifoChannel: auxUartFifoChannel,
         auxUartDefaultBaud: auxUartDefaultBaud,

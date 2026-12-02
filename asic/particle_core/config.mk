@@ -17,10 +17,17 @@
 # part of it.
 #
 # ASIC_CORE=ghz is the GHz core instead (road_to_ghz.md step B; ghzfull
-# with every option, step B2):
-# ParticleGhzTop, ParticleGhzCore with its instruction and data memories,
-# each a fakeram45_1024x32 macro from the platform (MicroRISC4's
-# asic/mr4_fakeram settings), at a 1.0 ns target.
+# with every option, step B2): ParticleGhzTop, ParticleGhzCore with its
+# instruction and data memories, each one macro's worth of the platform's
+# SRAM (572, "Three nodes"; MicroRISC4's asic/mr4_fakeram and asic/mr4_sram
+# settings):
+#   nangate45   one fakeram45_1024x32 each (4 KiB), at a 1.0 ns target
+#   ihp-sg13g2  two RM_IHPSG13_1P_1024x16_c2_bm_bist each, side by side
+#               (4 KiB), at 2.0 ns
+#   sky130hd    one OpenRAM sky130_sram_2kbyte_1rw1r_32x512_8 each (2 KiB;
+#               make asic-sram-fetch downloads it), at 2.0 ns
+# The 130 nm macros read in about 4 ns (IHP 4.25 ns), which caps a core that
+# reads in one of its cycles near 200 MHz (574a: measured as is first).
 
 PARTICLE_ASIC_DIR  := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PARTICLE_REPO_ROOT := $(abspath $(PARTICLE_ASIC_DIR)/../..)
@@ -47,14 +54,14 @@ export SYNTH_MEMORY_MAX_BITS ?= 4096
 export PLACE_DENSITY_LB_ADDON ?= 0.15
 
 ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
-  # Two fakeram45_1024x32 macros (152.19 x 107.80 um, 16,406 um^2 each)
-  # and the core's cells. The die is fixed, as macros need: 380 x 380 um
-  export GDS_ALLOW_EMPTY     ?= fakeram.*
-  export MACRO_PLACE_HALO    ?= 5 5
-  export MACRO_PLACE_CHANNEL ?= 15 15
-  export DIE_AREA            ?= 0 0 380 380
-  export CORE_AREA           ?= 10 10 370 370
-  ifneq ($(PLATFORM),asap7)
+  ifeq ($(PLATFORM),nangate45)
+    # Two fakeram45_1024x32 macros (152.19 x 107.80 um, 16,406 um^2 each)
+    # and the core's cells. The die is fixed, as macros need: 380 x 380 um
+    export GDS_ALLOW_EMPTY     ?= fakeram.*
+    export MACRO_PLACE_HALO    ?= 5 5
+    export MACRO_PLACE_CHANNEL ?= 15 15
+    export DIE_AREA            ?= 0 0 380 380
+    export CORE_AREA           ?= 10 10 370 370
     FAKERAM45_LEF := $(abspath $(firstword $(shell find platforms/nangate45 -name "fakeram45_1024x32.lef" 2>/dev/null | sort)))
     FAKERAM45_LIB := $(abspath $(firstword $(shell find platforms/nangate45 -name "fakeram45_1024x32.lib" 2>/dev/null | sort)))
     $(info [PARTICLE_GHZ] nangate45 LEF=$(FAKERAM45_LEF) LIB=$(FAKERAM45_LIB))
@@ -62,6 +69,57 @@ ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
     export ADDITIONAL_LIBS += $(FAKERAM45_LIB)
     # The goal: a GHz
     export CLOCK_PERIOD ?= 1.0
+  else ifeq ($(PLATFORM),ihp-sg13g2)
+    # Four RM_IHPSG13_1P_1024x16_c2_bm_bist (236.8 x 336.46 um, 79,673 um^2
+    # each: 319k um^2) from the platform, and the core's cells; the halo and
+    # channel are MicroRISC4's
+    IHP_SRAM      := RM_IHPSG13_1P_1024x16_c2_bm_bist
+    IHP_SRAM_LEF  := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM).lef" 2>/dev/null | sort)))
+    IHP_SRAM_TYP  := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM)*typ*.lib" 2>/dev/null | sort)))
+    IHP_SRAM_FAST := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM)*fast*.lib" 2>/dev/null | sort) $(IHP_SRAM_TYP)))
+    IHP_SRAM_SLOW := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM)*slow*.lib" 2>/dev/null | sort) $(IHP_SRAM_TYP)))
+    IHP_SRAM_GDS  := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM).gds" 2>/dev/null | sort)))
+    $(info [PARTICLE_GHZ] ihp-sg13g2 LEF=$(IHP_SRAM_LEF) LIB=$(IHP_SRAM_TYP) GDS=$(IHP_SRAM_GDS))
+    export ADDITIONAL_LEFS      += $(IHP_SRAM_LEF)
+    export ADDITIONAL_LIBS      += $(IHP_SRAM_TYP)
+    export ADDITIONAL_TYP_LIBS  += $(IHP_SRAM_TYP)
+    export ADDITIONAL_FAST_LIBS += $(IHP_SRAM_FAST)
+    export ADDITIONAL_SLOW_LIBS += $(IHP_SRAM_SLOW)
+    ifneq ($(IHP_SRAM_GDS),)
+      export ADDITIONAL_GDS += $(IHP_SRAM_GDS)
+    endif
+    export MACRO_PLACE_HALO    ?= 15 15
+    export MACRO_PLACE_CHANNEL ?= 30 30
+    export DIE_AREA            ?= 0 0 1300 1300
+    export CORE_AREA           ?= 25 25 1275 1275
+    export CLOCK_PERIOD ?= 2.0
+  else ifeq ($(PLATFORM),sky130hd)
+    # Two OpenRAM sky130_sram_2kbyte_1rw1r_32x512_8 (683.1 x 416.54 um,
+    # 284.5k um^2 each), fetched into build/asic/macros/sky130 by make
+    # asic-sram-fetch, and the core's cells; MicroRISC4's power grid for
+    # the macros (pdn_sky130hd.tcl)
+    SKY130_SRAM     := sky130_sram_2kbyte_1rw1r_32x512_8
+    SKY130_SRAM_DIR := $(PARTICLE_REPO_ROOT)/build/asic/macros/sky130
+    SKY130_SRAM_LEF := $(firstword $(wildcard $(SKY130_SRAM_DIR)/$(SKY130_SRAM).lef))
+    SKY130_SRAM_LIB := $(firstword $(wildcard $(SKY130_SRAM_DIR)/$(SKY130_SRAM)_TT_1p8V_25C.lib))
+    SKY130_SRAM_GDS := $(firstword $(wildcard $(SKY130_SRAM_DIR)/$(SKY130_SRAM).gds))
+    ifeq ($(SKY130_SRAM_LEF),)
+      $(error $(SKY130_SRAM) not found in $(SKY130_SRAM_DIR): run make asic-sram-fetch)
+    endif
+    $(info [PARTICLE_GHZ] sky130hd LEF=$(SKY130_SRAM_LEF) LIB=$(SKY130_SRAM_LIB) GDS=$(SKY130_SRAM_GDS))
+    export ADDITIONAL_LEFS += $(SKY130_SRAM_LEF)
+    export ADDITIONAL_LIBS += $(SKY130_SRAM_LIB)
+    ifneq ($(SKY130_SRAM_GDS),)
+      export ADDITIONAL_GDS += $(SKY130_SRAM_GDS)
+    endif
+    export MACRO_PLACE_HALO    ?= 15 15
+    export MACRO_PLACE_CHANNEL ?= 30 30
+    export DIE_AREA            ?= 0 0 1500 1500
+    export CORE_AREA           ?= 20 20 1480 1480
+    export PDN_TCL             ?= $(PARTICLE_ASIC_DIR)/pdn_sky130hd.tcl
+    export CLOCK_PERIOD ?= 2.0
+  else
+    $(error ASIC_CORE=$(PARTICLE_ASIC_CORE) has SRAM macros for nangate45, ihp-sg13g2 and sky130hd only (PLATFORM=$(PLATFORM)))
   endif
 else
   export CORE_UTILIZATION  ?= 40
@@ -72,6 +130,9 @@ endif
 ifeq ($(PLATFORM),asap7)
   # Picoseconds in ORFS's ASAP7 platform
   export CLOCK_PERIOD ?= 1000
+else ifneq ($(filter ihp-sg13g2 sky130hd,$(PLATFORM)),)
+  # Nanoseconds; 130 nm: MicroRISC4 passes 480 MHz on ihp-sg13g2
+  export CLOCK_PERIOD ?= 2.0
 else
   # Nanoseconds. The baseline is expected near 300-350 MHz (road_to_ghz.md):
   # a 3.0 ns target keeps the repair steps from churning; the report gives

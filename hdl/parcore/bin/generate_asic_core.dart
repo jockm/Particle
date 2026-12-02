@@ -5,7 +5,7 @@
 // =============================================================================
 //
 // dart run bin/generate_asic_core.dart --config <name> --out <dir>
-//     [--clock-mhz <n>]
+//     [--clock-mhz <n>] [--platform <ORFS platform>]
 //
 // Writes <dir>/particle_core.sv: ParticleCpuCore as the top module, every
 // port a pin. Its memory ports are timed in the ORFS constraints
@@ -15,8 +15,12 @@
 //
 // --config ghz writes ParticleGhzTop instead (road_to_ghz.md step B): the
 // GHz core (ParticleGhzCore, step B1's lean options) with its instruction and
-// data memories, each a fakeram45_1024x32 macro (4 KiB, a black box ORFS
-// takes from the platform); only the network interface's signals are pins.
+// data memories, each one macro's worth of --platform's SRAM (572;
+// ParticleSramMacro): nangate45 one fakeram45_1024x32 (4 KiB), ihp-sg13g2 two
+// RM_IHPSG13_1P_1024x16 side by side (4 KiB), sky130hd one OpenRAM
+// sky130_sram_2kbyte_1rw1r_32x512_8 (2 KiB). The macros are black boxes ORFS
+// takes from the platform (sky130hd's: make asic-sram-fetch). Only the
+// network interface's signals are pins.
 //
 // --config chooses the core's CpuConfig:
 //   single     the single-core design's (ParticleSingleCoreTop: every option
@@ -39,12 +43,14 @@ import 'package:particle_rohd/constants.dart';
 import 'package:particle_rohd/cpu_config.dart';
 import 'package:particle_rohd/cpu_core.dart';
 import 'package:particle_rohd/ghz/particle_ghz_top.dart';
+import 'package:particle_rohd/ghz/sram_1p.dart';
 import 'package:rohd/rohd.dart';
 
 Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
-      'single|conductor|core0|core1|core2|core3|ghz|ghzfull --out <dir> [--clock-mhz <n>]');
+      'single|conductor|core0|core1|core2|core3|ghz|ghzfull --out <dir> [--clock-mhz <n>] '
+      '[--platform nangate45|ihp-sg13g2|sky130hd]');
   exit(2);
 }
 
@@ -56,7 +62,8 @@ const configs = <String, CpuConfig>{
   'core1': ParcoreConfig.core1Id,
   'core2': ParcoreConfig.core2Ex,
   'core3': ParcoreConfig.core3Mem,
-  // ParticleGhzTop: core 1's options, both memories one 4 KiB macro
+  // ParticleGhzTop: core 1's options (the memories' sizes come from
+  // --platform)
   'ghz': CpuConfig(
     enableMultiplier: false,
     enableDivider: false,
@@ -71,10 +78,10 @@ const configs = <String, CpuConfig>{
 };
 
 Future<void> main(List<String> args) async {
-  final opts = <String, String>{'clock-mhz': '1000'};
+  final opts = <String, String>{'clock-mhz': '1000', 'platform': 'nangate45'};
   for (var i = 0; i < args.length; i++) {
     final opt = args[i];
-    if (!['--config', '--out', '--clock-mhz'].contains(opt)) {
+    if (!['--config', '--out', '--clock-mhz', '--platform'].contains(opt)) {
       usage('unknown option: $opt');
     }
     if (i + 1 >= args.length) usage('$opt needs a value');
@@ -89,6 +96,16 @@ Future<void> main(List<String> args) async {
 
   Logic pin(String n, [int width = 1]) => Logic(name: n, width: width);
   if (name == 'ghz' || name == 'ghzfull') {
+    // The node's SRAM macros, each memory one macro's worth (572)
+    final platform = opts['platform']!;
+    final macro = ParticleSramMacro.forPlatform(platform) ??
+        usage('no SRAM macros for platform $platform '
+            '(${ParticleSramMacro.values.map((m) => m.platform).join(', ')})');
+    final bytes = macro.depthWords * 4;
+    final config = base
+        .withClockHz(mhz * 1000000)
+        .withImemBytes(bytes)
+        .withTcmSizeBytes(bytes);
     final top = ParticleGhzTop(
       clk: pin('clk'),
       reset: pin('reset'),
@@ -102,7 +119,7 @@ Future<void> main(List<String> args) async {
       mboxSourceIn: pin('mboxSourceIn', 8),
       ioRData: pin('ioRData', ParticleWidths.word),
       config: config,
-      macroName: 'fakeram45_1024x32',
+      macro: macro,
     );
     await top.build();
     Directory(out).createSync(recursive: true);

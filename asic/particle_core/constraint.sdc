@@ -30,6 +30,18 @@ if {$current_platform eq "asap7"} {
     set out_load              5.0
     set sram_clk_to_q         [expr {[info exists ::env(PARTICLE_SRAM_CLK_TO_Q)] ? $::env(PARTICLE_SRAM_CLK_TO_Q) : 100.0}]
     set sram_setup            [expr {[info exists ::env(PARTICLE_SRAM_SETUP)] ? $::env(PARTICLE_SRAM_SETUP) : 20.0}]
+} elseif {$current_platform eq "ihp-sg13g2" || $current_platform eq "sky130hd"} {
+    # 130 nm, nanoseconds, loads in pF: MicroRISC4's asic/mr4_sram values.
+    # Only ParticleGhzTop runs here; its memories are macros the Liberty
+    # files time, so the SRAM port delays below go unused
+    set clk_period            [expr {[info exists ::env(CLOCK_PERIOD)] ? $::env(CLOCK_PERIOD) : 2.0}]
+    set clk_uncertainty_setup [expr {min(0.25, $clk_period * 0.05)}]
+    set clk_uncertainty_hold  0.05
+    set clk_slew              [expr {min(0.20, $clk_period * 0.08)}]
+    set io_slew               [expr {min(0.25, $clk_period * 0.10)}]
+    set out_load              0.05
+    set sram_clk_to_q         [expr {[info exists ::env(PARTICLE_SRAM_CLK_TO_Q)] ? $::env(PARTICLE_SRAM_CLK_TO_Q) : 4.3}]
+    set sram_setup            [expr {[info exists ::env(PARTICLE_SRAM_SETUP)] ? $::env(PARTICLE_SRAM_SETUP) : 0.2}]
 } else {
     set clk_period            [expr {[info exists ::env(CLOCK_PERIOD)] ? $::env(CLOCK_PERIOD) : 3.0}]
     set clk_uncertainty_setup [expr {min(0.05, $clk_period * 0.04)}]

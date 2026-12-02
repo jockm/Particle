@@ -6,10 +6,11 @@
 // =============================================================================
 //
 // The instruction memory (config.imemBytes) and the data memory
-// (config.tcmSizeBytes) are ParticleSram1p: with [macroName] (such as
-// fakeram45_1024x32, 1024 x 32) each is that SRAM macro, a black box the
-// ORFS run takes from the platform's LEF and Liberty files, and both sizes
-// must then be the macro's (4 KiB); without, behavioural memories. The
+// (config.tcmSizeBytes) are ParticleSram1p: with [macro] (a node's SRAM
+// macros: fakeram45_1024x32 on Nangate45, and so on; ParticleSramMacro)
+// each is that node's macros, black boxes the ORFS run takes from the
+// platform's (or the fetched) LEF and Liberty files, and both sizes must
+// then be one macro's worth (572); without, behavioural memories. The
 // network interface's signals (FIFO and MBOX) and the I/O port are pins.
 
 import 'package:rohd/rohd.dart';
@@ -37,15 +38,14 @@ class ParticleGhzTop extends Module {
     Logic? mboxSourceIn,
     Logic? ioRData,
     required this.config,
-    String? macroName,
-    int macroWords = 1024,
+    ParticleSramMacro? macro,
     super.name = 'particle_ghz_top',
   }) : super(definitionName: 'ParticleGhzTop') {
-    if (macroName != null &&
-        (config.imemBytes != macroWords * 4 ||
-            config.tcmSizeBytes != macroWords * 4)) {
-      throw ArgumentError('With $macroName both memories are '
-          '${macroWords * 4} bytes: imemBytes ${config.imemBytes}, '
+    if (macro != null &&
+        (config.imemBytes != macro.depthWords * 4 ||
+            config.tcmSizeBytes != macro.depthWords * 4)) {
+      throw ArgumentError('On ${macro.platform} both memories are '
+          '${macro.depthWords * 4} bytes: imemBytes ${config.imemBytes}, '
           'tcmSizeBytes ${config.tcmSizeBytes}');
     }
     clk = addInput('clk', clk);
@@ -88,7 +88,7 @@ class ParticleGhzTop extends Module {
       wData: core.imemWData,
       wMask: core.imemWMask,
       depthWords: config.imemBytes ~/ 4,
-      macroName: macroName,
+      macro: macro,
       name: 'imem',
     );
     dmem = ParticleSram1p(
@@ -99,7 +99,7 @@ class ParticleGhzTop extends Module {
       wData: core.dmemWData,
       wMask: core.dmemWMask,
       depthWords: config.tcmSizeBytes ~/ 4,
-      macroName: macroName,
+      macro: macro,
       name: 'dmem',
     );
     imemRData <= imem.rdOut;

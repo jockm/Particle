@@ -83,7 +83,7 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz parcore-profile-ghz-cores \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
         pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term \
-        asic-preflight asic-baseline asic-report asic-paths asic-clean
+        asic-preflight asic-baseline asic-report asic-paths asic-clean asic-sram-fetch
 
 # ------------------------------------------------------------------------------
 # Top-Level Targets
@@ -170,6 +170,8 @@ help:
 	@echo "  make asic-report      - Summarise a finished run: area, power, fmax, slack, the worst path"
 	@echo "  make asic-paths       - The 30 worst endpoints and register-to-register paths of a finished run"
 	@echo "  make asic-clean       - Remove a run's ORFS outputs (ASIC_CORE, ASIC_PLATFORM)"
+	@echo "  make asic-sram-fetch  - Download the OpenRAM sky130 SRAM macro (ASIC_CORE=ghz on ASIC_PLATFORM=sky130hd;"
+	@echo "                          asic-baseline fetches it when needed)"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
 	@echo "  make firmware         - Assemble all Parcore pipeline microkernels"
 	@echo "  make apps             - Build Action and ASM application binaries (and each apps/act/multi folder)"
@@ -456,9 +458,13 @@ pano-term:
 # single-core design's, every option) or Parcore's conductor, core0 ... core3
 # (core1 the lean stage core). asic/particle_core holds the ORFS
 # configuration and constraints: the memory ports are timed as a FakeRAM45
-# SRAM answering in one cycle. ASIC_CORE=ghz is the GHz core with its two
-# fakeram45_1024x32 macros (step B), at 1.0 ns. Outputs: build/asic/orfs/
-# {logs,reports,results}/ASIC_PLATFORM/particle_core_ASIC_CORE/base.
+# SRAM answering in one cycle. ASIC_CORE=ghz (or ghzfull) is the GHz core
+# with its memories as the node's SRAM macros (step B; road_to_ghz.md, "Three
+# nodes"): ASIC_PLATFORM=nangate45 two fakeram45_1024x32 at 1.0 ns,
+# ihp-sg13g2 four RM_IHPSG13_1P_1024x16 at 2.0 ns, sky130hd two OpenRAM
+# sky130_sram_2kbyte_1rw1r_32x512_8 at 2.0 ns (fetched by asic-sram-fetch).
+# Outputs: build/asic/orfs/{logs,reports,results}/ASIC_PLATFORM/
+# particle_core_ASIC_CORE/ASIC_VARIANT.
 # ------------------------------------------------------------------------------
 ASIC_BLD          := $(BUILD_DIR)/asic
 ASIC_CORE         ?= single
@@ -474,7 +480,12 @@ ASIC_DESIGN       := particle_core_$(ASIC_CORE)
 # ASIC_CORE=ghz is ParticleGhzTop, with its SRAM macros (a black box for
 # Yosys's check)
 ASIC_TOP           = $(if $(filter ghz ghzfull,$(ASIC_CORE)),ParticleGhzTop,ParticleCpuCore)
-ASIC_YOSYS_BB      = $(if $(filter ghz ghzfull,$(ASIC_CORE)),read_verilog -sv asic/particle_core/fakeram_bb.sv;,)
+ASIC_YOSYS_BB      = $(if $(filter ghz ghzfull,$(ASIC_CORE)),read_verilog -sv $(ASIC_SRAM_BB);,)
+ASIC_SRAM_BB       = $(if $(filter nangate45,$(ASIC_PLATFORM)),asic/particle_core/fakeram_bb.sv,asic/particle_core/sram_bb_$(ASIC_PLATFORM).sv)
+# The OpenRAM sky130 macro's views (MicroRISC4's sky130-sram-fetch)
+SKY130_SRAM_NAME   := sky130_sram_2kbyte_1rw1r_32x512_8
+SKY130_SRAM_DIR    := $(ASIC_BLD)/macros/sky130
+SKY130_SRAM_URL    := https://raw.githubusercontent.com/VLSIDA/sky130_sram_macros/main/$(SKY130_SRAM_NAME)
 ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) FLOW_VARIANT=$(ASIC_VARIANT) \
                      $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),)
 # docker run with the repository at /work/particle, then ORFS's make with
@@ -492,7 +503,7 @@ endef
 asic-preflight: setup
 	@mkdir -p $(ASIC_BLD)/$(ASIC_DESIGN)
 	@cd $(PARCORE_DIR) && $(DART) run bin/generate_asic_core.dart --config $(ASIC_CORE) \
-		--out ../../$(ASIC_BLD)/$(ASIC_DESIGN)
+		--platform $(ASIC_PLATFORM) --out ../../$(ASIC_BLD)/$(ASIC_DESIGN)
 	@if grep -n -E '\$$readmemh|ram_style|EHXPLLL|PLL_BASE' $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; then \
 		echo "[FAIL] FPGA-only constructs in $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv"; exit 1; fi
 	@echo "==> Yosys structural check (log: $(ASIC_BLD)/$(ASIC_DESIGN)/preflight.log)"
@@ -502,6 +513,8 @@ asic-preflight: setup
 	@echo "==> Preflight passed: $(ASIC_DESIGN)"
 
 asic-baseline: asic-preflight
+	@if [ "$(ASIC_PLATFORM)" = "sky130hd" ] && [ -n "$(filter ghz ghzfull,$(ASIC_CORE))" ]; then \
+		"$(MAKE)" --no-print-directory asic-sram-fetch; fi
 	@mkdir -p $(ASIC_BLD)/orfs/logs/$(ASIC_PLATFORM)/$(ASIC_DESIGN)/$(ASIC_VARIANT)
 	@echo "==> ORFS: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM), target $(ORFS_TARGET), in Docker ($(ORFS_DOCKER_IMAGE))"
 	$(call asic_orfs,$(ORFS_TARGET))
@@ -515,6 +528,17 @@ asic-report:
 asic-paths:
 	@echo "==> Worst paths: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)"
 	$(call asic_orfs,RUN_SCRIPT=/work/particle/asic/report_paths.tcl RUN_LOG_NAME_STEM=paths run)
+
+asic-sram-fetch:
+	@mkdir -p "$(SKY130_SRAM_DIR)"
+	@for f in "$(SKY130_SRAM_NAME).lef" "$(SKY130_SRAM_NAME)_TT_1p8V_25C.lib" "$(SKY130_SRAM_NAME).gds" "$(SKY130_SRAM_NAME).v"; do \
+		if [ ! -s "$(SKY130_SRAM_DIR)/$$f" ]; then \
+			echo "==> Downloading $$f from VLSIDA/sky130_sram_macros..."; \
+			curl -fL "$(SKY130_SRAM_URL)/$$f" -o "$(SKY130_SRAM_DIR)/$$f" || exit 1; \
+		else \
+			echo "==> Cached: $(SKY130_SRAM_DIR)/$$f"; \
+		fi; \
+	done
 
 asic-clean:
 	@echo "==> Removing the ORFS outputs of $(ASIC_PLATFORM)/$(ASIC_DESIGN) ($(ASIC_VARIANT))"
