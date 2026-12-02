@@ -1372,10 +1372,12 @@ class ParticleGhzCore extends Module {
         exB < iBVal,
         exShAmt < iBVal.slice(4, 0) ^ iLeft.replicate(5),
         exLeft < iLeft,
-        exTopIdx < (iBVal.slice(4, 0).zeroExtend(6) +
-            iBVal.slice(9, 5).zeroExtend(6) -
+        // From the immediate itself (SBEXTR is BEXTR imm only), not B:
+        // B can be a load's value forwarded from the memory (556c)
+        exTopIdx < (iImm16.slice(4, 0).zeroExtend(6) +
+            iImm16.slice(9, 5).zeroExtend(6) -
             Const(1, width: 6)),
-        exLenNz < ~iBVal.slice(9, 5).eq(0),
+        exLenNz < ~iImm16.slice(9, 5).eq(0),
         exFa < srcA.sel,
         exFb < srcB.sel,
         exRr < iRr,
