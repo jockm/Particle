@@ -45,7 +45,11 @@ enum ParticleSramMacro {
   /// SkyWater 130 nm: one OpenRAM sky130_sram_2kbyte_1rw1r_32x512_8
   /// (2 KiB): writes on port 0 (1RW) with its byte mask, reads on port 1
   /// (1R), so the read data changes only on a read.
-  sky130('sky130hd', 512);
+  sky130('sky130hd', 512),
+
+  /// ASAP7: four fakeram7_2048x39 (8 KiB), one per byte lane, as FakeRAM7
+  /// has no write mask (575a).
+  fakeram7('asap7', 2048);
 
   final String platform;
   final int depthWords;
@@ -64,6 +68,7 @@ enum ParticleSramMacro {
         fakeram45 => ['fakeram45_1024x32'],
         ihpSg13g2 => ['RM_IHPSG13_1P_1024x16_c2_bm_bist'],
         sky130 => ['sky130_sram_2kbyte_1rw1r_32x512_8'],
+        fakeram7 => ['fakeram7_2048x39'],
       };
 }
 
@@ -261,6 +266,24 @@ sky130_sram_2kbyte_1rw1r_32x512_8 $p (
   .addr0(${q('addr_in')}), .din0(${q('wd_in')}), .dout0(${p}_dout0),
   .clk1(${q('clk')}), .csb1(~(${q('ce_in')} & ~${q('we_in')})),
   .addr1(${q('addr_in')}), .dout1(${q('rd_out')}));''';
+      case ParticleSramMacro.fakeram7:
+        // No write mask on FakeRAM7 (575a): byte lane i is its own macro, 8
+        // of its 39 bits used. A lane takes part in a read, or in a write
+        // that changes its byte, so a write leaves the other lanes' read
+        // data as it was
+        final ce = q('ce_in'), we = q('we_in'), mask = q('w_mask_in');
+        final lanes = StringBuffer();
+        for (var i = 0; i < 4; i++) {
+          final lo = i * 8, hi = lo + 7;
+          lanes.writeln('''logic [38:0] ${p}_rd$i;
+fakeram7_2048x39 ${p}_lane$i (
+  .clk(${q('clk')}), .ce_in($ce & (~$we | $mask[$lo])), .we_in($we),
+  .addr_in(${q('addr_in')}), .wd_in({31'd0, ${q('wd_in')}[$hi:$lo]}), .rd_out(${p}_rd$i));''');
+        }
+        return '''
+// ---- $p: four fakeram7_2048x39, one per byte lane ----
+${lanes.toString().trimRight()}
+assign ${q('rd_out')} = {${p}_rd3[7:0], ${p}_rd2[7:0], ${p}_rd1[7:0], ${p}_rd0[7:0]};''';
     }
   }
 }

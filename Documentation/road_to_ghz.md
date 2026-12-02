@@ -21,11 +21,11 @@ Particle is to get there too.
 | `nangate45` | one `fakeram45_1024x32`: 4 KiB |
 | `ihp-sg13g2` | two `RM_IHPSG13_1P_1024x16_c2_bm_bist` side by side (bits 15:0 and 31:16, each with its half of the bit mask): 4 KiB |
 | `sky130hd` | one OpenRAM `sky130_sram_2kbyte_1rw1r_32x512_8`, writes on its read-write port with the byte mask and reads on its read-only port: 2 KiB (`make asic-sram-fetch` downloads it) |
-| `asap7` | to decide (575): no FakeRAM7 macro has a write mask, and the core writes bytes and halfwords |
+| `asap7` | four `fakeram7_2048x39`, one per byte lane, 8 of each one's 39 bits used: 8 KiB. No FakeRAM7 macro has a write mask and the core writes bytes and halfwords (575a); a lane takes part only in a read or a write to its byte |
 
 **The 130 nm SRAMs are slow.** IHP's macro takes about 4.25 ns from clock to data, and the OpenRAM one is similar in practice. A core that gives the macro one of its cycles, as the GHz core does (reads take two cycles: the macro's, then a register), is held near 200 MHz there whatever its logic can do. MR4 hit the same wall (200 MHz) and got past it by clocking the SRAM at a fraction of the core's clock (`sramDiv=4`, four core cycles a read) behind a 16-word flop buffer, at 21% more cycles; at 7 nm it uses `sramDiv=2` to keep its FakeRAM off the critical path. For Particle the baselines come first, measured as they are (574a), with `make asic-paths` showing the core's own worst paths; making the read latency a core parameter is a separate, measured step after them (row 36).
 
-Run with `make asic-baseline ASIC_CORE=ghz ASIC_PLATFORM=ihp-sg13g2` (or `sky130hd`; `ASIC_CORE=ghzfull` for every option); the 130 nm target is 2.0 ns.
+Run with `make asic-baseline ASIC_CORE=ghz ASIC_PLATFORM=ihp-sg13g2` (or `sky130hd`, `asap7`; `ASIC_CORE=ghzfull` for every option); the 130 nm target is 2.0 ns, the 7 nm one 400 ps.
 
 ## Priorities
 
@@ -348,7 +348,7 @@ Avoid, for the core's speed: instructions that write two registers, read three, 
 | 32 | **Step E: many cores at 45 nm:** hardened tiles and the network on chip | Later |
 | 33 | **Step F: beyond 45 nm:** ASAP7, several GHz | Later; the first ASAP7 measurement is row 35 |
 | 34 | **Core-level benchmarks** (570): Particle programs (asm kernels and compiled Action) run on both cores, checked against psim, with cycles per instruction, time at each core's clock and the GHz core's bubbles by cause | Done: `make bench-ghz`, twelve programs in `apps/bench`, run in Verilator (`bin/bench_cores.dart`). The GHz core is 1.87 times as fast as today's core in time (geometric mean), at 1.30 to 2.60 cycles per instruction; taken transfers cost up to 41% of its cycles, late results up to 24% (see [The benchmark set](#the-benchmark-set)) |
-| 35 | **The other two nodes' baselines** (570, 571): the GHz core at 130 nm (`ihp-sg13g2` and `sky130hd`, 573c, adapting MR4's `asic/mr4_sram`) and at 7 nm (`asap7`, FakeRAM7, adapting `asic/mr4_fakeram`) | In progress (571a: before step C). 130 nm built: `make asic-baseline ASIC_CORE=ghz ASIC_PLATFORM=ihp-sg13g2` (or `sky130hd`), each memory one macro's worth (572a; see [Three nodes](#three-nodes)), at a 2.0 ns target. 7 nm waits on 575 (the FakeRAM7 macros have no write mask) |
+| 35 | **The other two nodes' baselines** (570, 571): the GHz core at 130 nm (`ihp-sg13g2` and `sky130hd`, 573c, adapting MR4's `asic/mr4_sram`) and at 7 nm (`asap7`, FakeRAM7, adapting `asic/mr4_fakeram`) | In progress (571a: before step C). 130 nm built: `make asic-baseline ASIC_CORE=ghz ASIC_PLATFORM=ihp-sg13g2` (or `sky130hd`), each memory one macro's worth (572a; see [Three nodes](#three-nodes)), at a 2.0 ns target; the first `ihp-sg13g2` run (`ghzfull`) failed global routing with congestion in spots (18% overall use), being looked into. 7 nm built: `ASIC_PLATFORM=asap7`, each memory four `fakeram7_2048x39` byte lanes (575a), at 400 ps |
 | 36 | **The SRAM read latency as a core parameter** (574a): reads taking more than two cycles, as MR4's `sramDiv`, so the slow 130 nm SRAMs (about 4.25 ns) stop setting the clock | After 35; judged by Fmax at each node and `make bench-ghz` |
 
 Done so far on this road: the 4-stage Particle pipeline (17 to 40 MHz on the ECP5), the single-product multiplier, conditional branches moved to E, the FIFOs moved into block RAM, Parcore running end to end on the ULX3S, and `RBASE` removed.

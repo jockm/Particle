@@ -18,7 +18,8 @@
 // data memories, each one macro's worth of --platform's SRAM (572;
 // ParticleSramMacro): nangate45 one fakeram45_1024x32 (4 KiB), ihp-sg13g2 two
 // RM_IHPSG13_1P_1024x16 side by side (4 KiB), sky130hd one OpenRAM
-// sky130_sram_2kbyte_1rw1r_32x512_8 (2 KiB). The macros are black boxes ORFS
+// sky130_sram_2kbyte_1rw1r_32x512_8 (2 KiB), asap7 four fakeram7_2048x39, one
+// per byte lane (8 KiB; 575a). The macros are black boxes ORFS
 // takes from the platform (sky130hd's: make asic-sram-fetch). Only the
 // network interface's signals are pins.
 //
@@ -50,7 +51,7 @@ Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
       'single|conductor|core0|core1|core2|core3|ghz|ghzfull --out <dir> [--clock-mhz <n>] '
-      '[--platform nangate45|ihp-sg13g2|sky130hd]');
+      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7]');
   exit(2);
 }
 

@@ -462,7 +462,8 @@ pano-term:
 # with its memories as the node's SRAM macros (step B; road_to_ghz.md, "Three
 # nodes"): ASIC_PLATFORM=nangate45 two fakeram45_1024x32 at 1.0 ns,
 # ihp-sg13g2 four RM_IHPSG13_1P_1024x16 at 2.0 ns, sky130hd two OpenRAM
-# sky130_sram_2kbyte_1rw1r_32x512_8 at 2.0 ns (fetched by asic-sram-fetch).
+# sky130_sram_2kbyte_1rw1r_32x512_8 at 2.0 ns (fetched by asic-sram-fetch),
+# asap7 eight fakeram7_2048x39 (a byte lane each) at 400 ps.
 # Outputs: build/asic/orfs/{logs,reports,results}/ASIC_PLATFORM/
 # particle_core_ASIC_CORE/ASIC_VARIANT.
 # ------------------------------------------------------------------------------

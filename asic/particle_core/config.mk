@@ -26,6 +26,8 @@
 #               (4 KiB), at 2.0 ns
 #   sky130hd    one OpenRAM sky130_sram_2kbyte_1rw1r_32x512_8 each (2 KiB;
 #               make asic-sram-fetch downloads it), at 2.0 ns
+#   asap7       four fakeram7_2048x39 each, one per byte lane (8 KiB; 575a:
+#               FakeRAM7 has no write mask), at 400 ps
 # The 130 nm macros read in about 4 ns (IHP 4.25 ns), which caps a core that
 # reads in one of its cycles near 200 MHz (574a: measured as is first).
 
@@ -90,10 +92,6 @@ ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
     endif
     export MACRO_PLACE_HALO    ?= 15 15
     export MACRO_PLACE_CHANNEL ?= 30 30
-    # The platform's 0.65 packs the core's logic too tightly for its four
-    # routing layers (Metal2-Metal5): global routing overflowed in spots at
-    # 18% overall use. The die has room, so spread it
-    export PLACE_DENSITY       ?= 0.45
     export DIE_AREA            ?= 0 0 1300 1300
     export CORE_AREA           ?= 25 25 1275 1275
     export CLOCK_PERIOD ?= 2.0
@@ -118,14 +116,28 @@ ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
     endif
     export MACRO_PLACE_HALO    ?= 15 15
     export MACRO_PLACE_CHANNEL ?= 30 30
-    # As ihp-sg13g2's (few signal routing layers)
-    export PLACE_DENSITY       ?= 0.45
     export DIE_AREA            ?= 0 0 1500 1500
     export CORE_AREA           ?= 20 20 1480 1480
     export PDN_TCL             ?= $(PARTICLE_ASIC_DIR)/pdn_sky130hd.tcl
     export CLOCK_PERIOD ?= 2.0
+  else ifeq ($(PLATFORM),asap7)
+    # Eight fakeram7_2048x39 (20.33 x 166.60 um, 3,387 um^2 each: 27k um^2),
+    # four per memory, one per byte lane (575a), and the core's cells; the
+    # halo and channel are MicroRISC4's. Picoseconds
+    export GDS_ALLOW_EMPTY     ?= fakeram.*
+    FAKERAM7_LEF := $(abspath $(firstword $(shell find platforms/asap7 -name "fakeram7_2048x39.lef" 2>/dev/null | sort)))
+    FAKERAM7_LIB := $(abspath $(firstword $(shell find platforms/asap7 -name "fakeram7_2048x39.lib" 2>/dev/null | sort)))
+    $(info [PARTICLE_GHZ] asap7 LEF=$(FAKERAM7_LEF) LIB=$(FAKERAM7_LIB))
+    export ADDITIONAL_LEFS += $(FAKERAM7_LEF)
+    export ADDITIONAL_LIBS += $(FAKERAM7_LIB)
+    export MACRO_PLACE_HALO    ?= 2 2
+    export MACRO_PLACE_CHANNEL ?= 6 6
+    export DIE_AREA            ?= 0 0 300 300
+    export CORE_AREA           ?= 5 5 295 295
+    # 2.5 GHz
+    export CLOCK_PERIOD ?= 400
   else
-    $(error ASIC_CORE=$(PARTICLE_ASIC_CORE) has SRAM macros for nangate45, ihp-sg13g2 and sky130hd only (PLATFORM=$(PLATFORM)))
+    $(error ASIC_CORE=$(PARTICLE_ASIC_CORE) has SRAM macros for nangate45, ihp-sg13g2, sky130hd and asap7 only (PLATFORM=$(PLATFORM)))
   endif
 else
   export CORE_UTILIZATION  ?= 40
