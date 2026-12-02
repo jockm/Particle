@@ -109,6 +109,7 @@ Building the guest, like `make test-parcore-isa`, needs a RISC-V toolchain: a RI
 | `make parcore-timing` | The last build's Fmax and critical path |
 | `make parcore-profile` | Runs `PARCORE_PROFILE_GUEST` (default `apps/riscv/bench.S`) on Parcore in Verilator: cycles per RISC-V instruction and the effective MHz (`PARCORE_PROFILE_MHZ`, default 100: the cores' clock over the cycles per RISC-V instruction), where each stage core's cycles go, and the writeback round trip (core 1 to cores 2 and 3 and back), part by part. Needs Verilator and a RISC-V toolchain |
 | `make parcore-profile-branches` | The same, plus for each core the bubbles after taken branches and jumps and after other instructions, by opcode and by instruction, with how often each branch was taken (`profile_parcore.dart --branches`) |
+| `make parcore-profile-ghz` | The same, plus an estimate of the run on the GHz core (`--ghz`): each core's own cycles today and with the GHz core's costs, the instructions costing the most bubbles there, and the cycles per RISC-V instruction and effective MHz at `PARCORE_PROFILE_GHZ_MHZ` (default 1000), at best and scaled |
 | `make parcore-prog` | Loads the bitstream into the board (lost at power-off) |
 | `make parcore-flash` | Writes it to the board's configuration flash |
 

@@ -5,7 +5,7 @@
 //
 // dart run bin/profile_parcore.dart --guest <guest.bin>
 //     [--firmware <dir>] [--work <dir>] [--max-cycles <n>] [--top <n>]
-//     [--branches] [--clock-mhz <n>]
+//     [--branches] [--clock-mhz <n>] [--ghz] [--ghz-mhz <n>]
 //
 // Runs ParcoreTop in Verilator with the stage firmware from --firmware
 // (default ../../build/parcore/riscv: core0_if.bin ... core3_mem.bin and
@@ -35,6 +35,17 @@
 //     register, the cycles from core 1 sending it to core 1 reading its
 //     writeback, split into the waits between cores and the time cores 2 and
 //     3 spend on it (followed by position on the FIFO channels).
+// With --ghz (make parcore-profile-ghz; it takes --branches's counters too)
+// it also estimates the run on the GHz core (road_to_ghz.md step B, 559):
+//   * for each core, its own cycles (no waits) on today's core and on the
+//     GHz core (one instruction a cycle; the bubbles after taken branches,
+//     after late results used at once, and before register-relative
+//     branches: lib/ghz_estimate.dart), and the instructions costing the
+//     most bubbles;
+//   * the cycles per RISC-V instruction and effective MHz at --ghz-mhz
+//     (default 1000): at best (the busiest core's own cycles, no waits),
+//     and scaled (today's cycles grown as the busiest core's own cycles
+//     grow, waits included).
 // It also checks that the guest's a0 matches the reference model's.
 //
 // Needs Verilator (`verilator` on the PATH, or $VERILATOR).
@@ -42,6 +53,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:parcore_rohd/ghz_estimate.dart';
 import 'package:parcore_rohd/parcore_config.dart';
 import 'package:parcore_rohd/parcore_top.dart';
 import 'package:particle_rohd/block_ram_tdp.dart';
@@ -57,7 +69,7 @@ Never usage(String message) {
   stderr.writeln('profile_parcore: $message');
   stderr.writeln('usage: dart run bin/profile_parcore.dart --guest <guest.bin> '
       '[--firmware <dir>] [--work <dir>] [--max-cycles <n>] [--top <n>] '
-      '[--branches] [--clock-mhz <n>]');
+      '[--branches] [--clock-mhz <n>] [--ghz] [--ghz-mhz <n>]');
   exit(2);
 }
 
@@ -289,16 +301,24 @@ Future<void> main(List<String> args) async {
     'max-cycles': '50000000',
     'top': '8',
     'clock-mhz': '100',
+    'ghz-mhz': '1000',
   };
   var branches = false;
+  var ghz = false;
   for (var i = 0; i < args.length; i++) {
     final opt = args[i];
     if (opt == '--branches') {
       branches = true;
       continue;
     }
+    if (opt == '--ghz') {
+      ghz = true;
+      branches = true;
+      continue;
+    }
     if (!opt.startsWith('--') ||
-        !['guest', 'firmware', 'work', 'max-cycles', 'top', 'clock-mhz'].contains(opt.substring(2))) {
+        !['guest', 'firmware', 'work', 'max-cycles', 'top', 'clock-mhz', 'ghz-mhz']
+            .contains(opt.substring(2))) {
       usage('unknown option: $opt');
     }
     if (i + 1 >= args.length) usage('$opt needs a value');
@@ -311,6 +331,8 @@ Future<void> main(List<String> args) async {
   final topN = int.parse(opts['top']!);
   final clockMhz = double.tryParse(opts['clock-mhz']!);
   if (clockMhz == null || clockMhz <= 0) usage('--clock-mhz needs a positive number');
+  final ghzMhz = double.tryParse(opts['ghz-mhz']!);
+  if (ghzMhz == null || ghzMhz <= 0) usage('--ghz-mhz needs a positive number');
 
   List<int> read(String path) {
     final f = File(path);
@@ -505,6 +527,13 @@ Future<void> main(List<String> args) async {
   stdout.write(details);
   _printRoundTrip(out);
   if (branches) _printBranches(out, perCore, fw, topN);
+  if (ghz) {
+    _printGhz(out, perCore, fw, topN,
+        images: {for (final c in _cores) c: images['${c.split('_').first}_tcm']!.$1},
+        cycles: cycles,
+        instructions: instructions,
+        ghzMhz: ghzMhz);
+  }
   if (!a0Ok) exit(1);
 }
 
@@ -598,4 +627,79 @@ void _printBranches(String out, Map<String, (int, int, Map<int, (int, int)>)> pe
           '${_num(after - tkb).padLeft(5)}   ${text[e.key] ?? '?'}');
     }
   }
+}
+
+/// The --ghz report: each core's own cycles on today's core and estimated
+/// on the GHz core, and the run's cycles per RISC-V instruction there.
+void _printGhz(String out, Map<String, (int, int, Map<int, (int, int)>)> perCore,
+    String fw, int topN,
+    {required Map<String, List<int>> images,
+    required int cycles,
+    required int instructions,
+    required double ghzMhz}) {
+  final taken = <String, Map<int, int>>{};
+  for (final m in RegExp(r'^BR (\w+) ([0-9a-f]+) (\d+) (\d+) (\d+)$', multiLine: true)
+      .allMatches(out)) {
+    taken.putIfAbsent(m.group(1)!, () => {})[int.parse(m.group(2)!, radix: 16)] =
+        int.parse(m.group(4)!);
+  }
+  String mhz(double c) => (ghzMhz * instructions / c).toStringAsFixed(1);
+  String each(double c) => (c / instructions).toStringAsFixed(1);
+
+  stdout.writeln();
+  stdout.writeln('  On the GHz core (estimated: step B1\'s costs, waits left out)');
+  stdout.writeln('  Core         Own cycles today   On the GHz core   Instructions   '
+      'Taken   Late results   Register branches');
+  final details = StringBuffer();
+  String? busiest;
+  var busiestGhz = 0, busiestToday = 0;
+  for (final c in _cores) {
+    final (run, bubbles, pcs) = perCore[c]!;
+    final (_, text) = _readListing(File('$fw/$c.lst'));
+    // Today's own cycles: in E, less FIFO.R waits, plus bubbles
+    var waiting = 0;
+    pcs.forEach((a, v) {
+      if ((text[a] ?? '').toUpperCase().startsWith('FIFO.R')) waiting += v.$1 - v.$2;
+    });
+    final today = run - waiting;
+    final image = images[c]!;
+    int half(int a) {
+      final i = a - 0x100;
+      if (i < 0 || i + 1 >= image.length) return 0;
+      return image[i] | (image[i + 1] << 8);
+    }
+
+    final est = estimateGhzCore(
+      halfword: half,
+      counts: {
+        for (final e in pcs.entries) e.key: (e.value.$2, taken[c]?[e.key] ?? 0),
+      },
+      starts: text.keys.toList(),
+    );
+    stdout.writeln('  ${c.padRight(10)} ${_num(today).padLeft(18)}   ${_num(est.cycles).padLeft(15)}   '
+        '${_num(est.instructions).padLeft(12)}   ${_num(est.takenBubbles).padLeft(5)}   '
+        '${_num(est.lateBubbles).padLeft(12)}   ${_num(est.regBranchBubbles).padLeft(17)}');
+    if (est.cycles > busiestGhz) {
+      busiest = c;
+      busiestGhz = est.cycles;
+      busiestToday = today;
+    }
+    details.writeln('  $c: the instructions with the most bubbles after them');
+    final rows = est.bubblesAt.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    for (final e in rows.take(topN)) {
+      details.writeln('    ${e.key.toRadixString(16).padLeft(7, '0')}  ${_num(e.value).padLeft(9)}   '
+          '${text[e.key] ?? '?'}');
+    }
+  }
+  if (busiest == null) return;
+  final best = busiestGhz.toDouble();
+  final scaled = cycles * busiestGhz / busiestToday;
+  stdout.writeln();
+  stdout.writeln('  At ${ghzMhz.toStringAsFixed(0)} MHz, $busiest the busiest:');
+  stdout.writeln('    at best (its own cycles, no waits): ${each(best)} cycles per RISC-V '
+      'instruction, ${mhz(best)} effective MHz');
+  stdout.writeln('    scaled (today\'s ${_num(cycles)} cycles x ${(busiestGhz / busiestToday).toStringAsFixed(2)}, '
+      'its growth): ${each(scaled)} cycles per RISC-V instruction, ${mhz(scaled)} effective MHz');
+  stdout.writeln();
+  stdout.write(details);
 }
