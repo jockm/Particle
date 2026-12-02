@@ -161,11 +161,12 @@ One Particle core can be placed and routed on its own with OpenROAD-flow-scripts
 | Target | What it does |
 |---|---|
 | `make asic-preflight` | Writes the core (`hdl/parcore/bin/generate_asic_core.dart`) to `build/asic/particle_core_ASIC_CORE/particle_core.sv`, rejects FPGA-only constructs, and checks it with Yosys (`hierarchy -check`, `check -assert`) |
-| `make asic-baseline` | The preflight, then ORFS in Docker (`ORFS_TARGET`, default `finish`), then `asic-report`. Outputs under `build/asic/orfs/{logs,reports,results}/ASIC_PLATFORM/particle_core_ASIC_CORE/base` |
+| `make asic-baseline` | The preflight, then ORFS in Docker (`ORFS_TARGET`, default `finish`), then `asic-report`. Outputs below (`ASIC_VARIANT`) |
 | `make asic-report` | Summarises a finished run (`asic/asic_report.py`): area, power, the clock's minimum period and fmax, worst and total negative slack, the router's violations, and the worst setup path with its slowest steps |
+| `make asic-paths` | The worst paths of a finished run (`asic/report_paths.tcl`, through ORFS's `run`): the 30 worst endpoints, the 30 worst register-to-register endpoints, and the 3 worst register-to-register paths in full; also in `paths.log` beside the run's logs |
 | `make asic-clean` | Removes a run's ORFS outputs, so the next starts afresh |
 
-Variables: `ASIC_CORE` (the configuration: `single`, the single-core design's with every option; or Parcore's `conductor`, `core0`, `core1`, `core2`, `core3`, of which `core1` is the lean stage core that sets Parcore's pace; default `single`), `ASIC_PLATFORM` (`nangate45`; `asap7` too), `ASIC_CLOCK_PERIOD` (the target; empty for `asic/particle_core/config.mk`'s, 3.0 ns on Nangate45, near what today's core is expected to reach, so the repair steps don't churn; the report gives the real period either way), `ORFS_DOCKER_IMAGE`, `ORFS_TARGET`.
+Variables: `ASIC_CORE` (the configuration: `single`, the single-core design's with every option; or Parcore's `conductor`, `core0`, `core1`, `core2`, `core3`, of which `core1` is the lean stage core that sets Parcore's pace; default `single`), `ASIC_PLATFORM` (`nangate45`; `asap7` too), `ASIC_CLOCK_PERIOD` (the target; empty for `asic/particle_core/config.mk`'s, 3.0 ns on Nangate45, near what today's core is expected to reach, so the repair steps don't churn; the report gives the real period either way), `ASIC_VARIANT` (the run's own folder, ORFS's `FLOW_VARIANT`, default `base`: a run with another `ASIC_CLOCK_PERIOD` under another name keeps the baseline), `ORFS_DOCKER_IMAGE`, `ORFS_TARGET`. Outputs are under `build/asic/orfs/{logs,reports,results}/ASIC_PLATFORM/particle_core_ASIC_CORE/ASIC_VARIANT`.
 
 ## VS Code Tasks
 

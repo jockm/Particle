@@ -83,7 +83,7 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
         pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term \
-        asic-preflight asic-baseline asic-report asic-clean
+        asic-preflight asic-baseline asic-report asic-paths asic-clean
 
 # ------------------------------------------------------------------------------
 # Top-Level Targets
@@ -162,6 +162,7 @@ help:
 	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3) and check it with Yosys"
 	@echo "  make asic-baseline    - The same, then place and route it with ORFS (ASIC_PLATFORM=nangate45, ASIC_CLOCK_PERIOD=...)"
 	@echo "  make asic-report      - Summarise a finished run: area, power, fmax, slack, the worst path"
+	@echo "  make asic-paths       - The 30 worst endpoints and register-to-register paths of a finished run"
 	@echo "  make asic-clean       - Remove a run's ORFS outputs (ASIC_CORE, ASIC_PLATFORM)"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
 	@echo "  make firmware         - Assemble all Parcore pipeline microkernels"
@@ -459,9 +460,23 @@ ASIC_PLATFORM     ?= nangate45
 ASIC_CLOCK_PERIOD ?=
 ORFS_DOCKER_IMAGE ?= openroad/orfs:latest
 ORFS_TARGET       ?= finish
+# A run's own folder (ORFS's FLOW_VARIANT), so a run with another clock
+# target doesn't overwrite the baseline: ASIC_VARIANT=t2 ASIC_CLOCK_PERIOD=2.0
+ASIC_VARIANT      ?= base
 ASIC_DESIGN       := particle_core_$(ASIC_CORE)
-ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) \
+ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) FLOW_VARIANT=$(ASIC_VARIANT) \
                      $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),)
+# docker run with the repository at /work/particle, then ORFS's make with
+# DESIGN_CONFIG and ASIC_ORFS_ARGS, then the arguments given
+define asic_orfs
+	@command -v docker > /dev/null || { echo "[FAIL] docker not found: ORFS runs in Docker ($(ORFS_DOCKER_IMAGE))"; exit 1; }
+	@HOST_ROOT="$(CURDIR)"; \
+	if command -v cygpath > /dev/null 2>&1; then HOST_ROOT="$$(cygpath -w "$(CURDIR)")"; fi; \
+	USER_FLAG=""; \
+	if [ "$$(uname -s)" = "Linux" ]; then USER_FLAG="-u $$(id -u):$$(id -g)"; fi; \
+	MSYS_NO_PATHCONV=1 docker run --rm $$USER_FLAG -v "$$HOST_ROOT:/work/particle" "$(ORFS_DOCKER_IMAGE)" \
+		bash -c 'cd /OpenROAD-flow-scripts && [ -f ./env.sh ] && source ./env.sh; exec make -C /OpenROAD-flow-scripts/flow DESIGN_CONFIG=/work/particle/asic/particle_core/config.mk WORK_HOME=/work/particle/$(ASIC_BLD)/orfs $(ASIC_ORFS_ARGS) $(1)'
+endef
 
 asic-preflight: setup
 	@mkdir -p $(ASIC_BLD)/$(ASIC_DESIGN)
@@ -476,23 +491,23 @@ asic-preflight: setup
 	@echo "==> Preflight passed: $(ASIC_DESIGN)"
 
 asic-baseline: asic-preflight
-	@command -v docker > /dev/null || { echo "[FAIL] docker not found: ORFS runs in Docker ($(ORFS_DOCKER_IMAGE))"; exit 1; }
-	@mkdir -p $(ASIC_BLD)/orfs/logs/$(ASIC_PLATFORM)/$(ASIC_DESIGN)/base
-	@HOST_ROOT="$(CURDIR)"; \
-	if command -v cygpath > /dev/null 2>&1; then HOST_ROOT="$$(cygpath -w "$(CURDIR)")"; fi; \
-	USER_FLAG=""; \
-	if [ "$$(uname -s)" = "Linux" ]; then USER_FLAG="-u $$(id -u):$$(id -g)"; fi; \
-	echo "==> ORFS: $(ASIC_DESIGN) on $(ASIC_PLATFORM), target $(ORFS_TARGET), in Docker ($(ORFS_DOCKER_IMAGE))"; \
-	MSYS_NO_PATHCONV=1 docker run --rm $$USER_FLAG -v "$$HOST_ROOT:/work/particle" "$(ORFS_DOCKER_IMAGE)" \
-		bash -c 'cd /OpenROAD-flow-scripts && [ -f ./env.sh ] && source ./env.sh; exec make -C /OpenROAD-flow-scripts/flow DESIGN_CONFIG=/work/particle/asic/particle_core/config.mk WORK_HOME=/work/particle/$(ASIC_BLD)/orfs $(ASIC_ORFS_ARGS) $(ORFS_TARGET)'
+	@mkdir -p $(ASIC_BLD)/orfs/logs/$(ASIC_PLATFORM)/$(ASIC_DESIGN)/$(ASIC_VARIANT)
+	@echo "==> ORFS: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM), target $(ORFS_TARGET), in Docker ($(ORFS_DOCKER_IMAGE))"
+	$(call asic_orfs,$(ORFS_TARGET))
 	@"$(MAKE)" --no-print-directory asic-report
 
 asic-report:
-	@"$(PYTHON)" asic/asic_report.py $(ASIC_PLATFORM) $(ASIC_DESIGN) $(ASIC_BLD)/orfs
+	@"$(PYTHON)" asic/asic_report.py $(ASIC_PLATFORM) $(ASIC_DESIGN) $(ASIC_BLD)/orfs $(ASIC_VARIANT)
+
+# The worst paths of a finished run (asic/report_paths.tcl), also in
+# build/asic/orfs/logs/ASIC_PLATFORM/particle_core_ASIC_CORE/ASIC_VARIANT/paths.log
+asic-paths:
+	@echo "==> Worst paths: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)"
+	$(call asic_orfs,RUN_SCRIPT=/work/particle/asic/report_paths.tcl RUN_LOG_NAME_STEM=paths run)
 
 asic-clean:
-	@echo "==> Removing the ORFS outputs of $(ASIC_PLATFORM)/$(ASIC_DESIGN)"
-	@rm -rf $(foreach d,logs objects reports results,$(ASIC_BLD)/orfs/$(d)/$(ASIC_PLATFORM)/$(ASIC_DESIGN))
+	@echo "==> Removing the ORFS outputs of $(ASIC_PLATFORM)/$(ASIC_DESIGN) ($(ASIC_VARIANT))"
+	@rm -rf $(foreach d,logs objects reports results,$(ASIC_BLD)/orfs/$(d)/$(ASIC_PLATFORM)/$(ASIC_DESIGN)/$(ASIC_VARIANT))
 
 # ------------------------------------------------------------------------------
 # Parcore on the ULX3S: the conductor loads the stage firmware and a RISC-V

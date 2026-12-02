@@ -5,9 +5,10 @@
 #              MicroRISC4's tools/check_orfs_config.py --report.
 # ==============================================================================
 #
-#   python3 asic/asic_report.py <platform> <design> [<orfs work dir>]
+#   python3 asic/asic_report.py <platform> <design> [<orfs work dir> [<variant>]]
 #
-# Prints, from <work>/{logs,reports}/<platform>/<design>/base: the design's
+# Prints, from <work>/{logs,reports}/<platform>/<design>/<variant> (variant
+# default base, ORFS's FLOW_VARIANT): the design's
 # area and power, the clock's minimum period and fmax, the worst slack and
 # total negative slack, the router's violations, and the worst setup path:
 # where it starts and ends, its arrival time, and its slowest steps.
@@ -78,13 +79,14 @@ def worst_setup_path(text):
 
 def main():
     if len(sys.argv) < 3:
-        print("usage: asic_report.py <platform> <design> [<orfs work dir>]")
+        print("usage: asic_report.py <platform> <design> [<orfs work dir> [<variant>]]")
         return 2
     platform, design = sys.argv[1], sys.argv[2]
     work = sys.argv[3] if len(sys.argv) > 3 else os.path.join("build", "asic", "orfs")
-    logs = os.path.join(work, "logs", platform, design, "base")
-    reps = os.path.join(work, "reports", platform, design, "base")
-    print(f"=== ASIC report: {platform}/{design} ===")
+    variant = sys.argv[4] if len(sys.argv) > 4 else "base"
+    logs = os.path.join(work, "logs", platform, design, variant)
+    reps = os.path.join(work, "reports", platform, design, variant)
+    print(f"=== ASIC report: {platform}/{design} ({variant}) ===")
     found = False
     for path in (os.path.join(logs, "6_report.log"), os.path.join(reps, "6_finish.rpt")):
         text = read(path)
