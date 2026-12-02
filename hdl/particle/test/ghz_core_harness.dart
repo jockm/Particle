@@ -3,8 +3,10 @@
 // Description: ParticleGhzCore with its two single-port memories (the
 //              instruction memory, and a 64 KiB data memory, the program in
 //              both) and the four-channel FIFO subsystem looped back to the
-//              core, as CoreHarness does for ParticleCpuCore. Used by the
-//              GHz core's differential ISA test and unit tests.
+//              core, as CoreHarness does for ParticleCpuCore; on the I/O port
+//              one register (any I/O address writes and reads it), and MBOX
+//              strobes the test injects. Used by the GHz core's differential
+//              ISA test and unit tests.
 // =============================================================================
 
 import 'dart:async';
@@ -40,17 +42,50 @@ CpuConfig ghzB1Config({
       imemBytes: imemBytes,
     );
 
+/// Every option (step B2): the multiplier, divider, shadow bank and MBOX
+/// receive too.
+CpuConfig ghzFullConfig({
+  bool multiplier = true,
+  bool divider = true,
+  bool shadowBank = true,
+  bool mboxReceive = true,
+  bool pointerModes = true,
+  bool subword = true,
+  bool longBranches = true,
+  bool immBextr = true,
+  bool waitHalt = true,
+  int imemBytes = 0x8000,
+}) =>
+    CpuConfig(
+      enableMultiplier: multiplier,
+      enableDivider: divider,
+      enableShadowBank: shadowBank,
+      enableMboxReceive: mboxReceive,
+      enablePointerModes: pointerModes,
+      enableSubword: subword,
+      enableLongBranches: longBranches,
+      enableImmBextr: immBextr,
+      enableWaitHalt: waitHalt,
+      imemBytes: imemBytes,
+    );
+
 class _GhzHarnessTop extends Module {
   late final ParticleGhzCore core;
   late final ParticleSram1p imem;
   late final ParticleSram1p dmem;
   late final ParticleFifoSubsystem fifos;
+  late final Logic ioReg;
 
   _GhzHarnessTop(Logic clk, Logic reset, List<int> program, int base,
-      CpuConfig config)
+      CpuConfig config, Logic mboxStrobe, Logic mboxVector, Logic mboxData,
+      Logic mboxSource)
       : super(name: 'ghz_core_harness') {
     clk = addInput('clk', clk);
     reset = addInput('reset', reset);
+    mboxStrobe = addInput('mboxStrobe', mboxStrobe);
+    mboxVector = addInput('mboxVector', mboxVector, width: 4);
+    mboxData = addInput('mboxData', mboxData, width: 32);
+    mboxSource = addInput('mboxSource', mboxSource, width: 8);
 
     // The program image, as words from address 0
     List<int> image(int bytes) {
@@ -67,11 +102,17 @@ class _GhzHarnessTop extends Module {
     final dmemRData = Logic(name: 'dmemRData', width: 32);
     final fifoPopData = Logic(name: 'fifoPopData', width: 32);
     final fifoStatus = Logic(name: 'fifoStatus', width: 32);
+    final ioRData = Logic(name: 'ioRData', width: 32);
     core = ParticleGhzCore(
       clk: clk,
       reset: reset,
       imemRData: imemRData,
       dmemRData: dmemRData,
+      ioRData: ioRData,
+      mboxStrobeIn: mboxStrobe,
+      mboxVectorIn: mboxVector,
+      mboxDataIn: mboxData,
+      mboxSourceIn: mboxSource,
       fifoPopData: fifoPopData,
       fifoStatus: fifoStatus,
       config: config,
@@ -110,12 +151,25 @@ class _GhzHarnessTop extends Module {
     );
     fifoPopData <= fifos.popData;
     fifoStatus <= fifos.statusWord;
+
+    // The I/O register: written by a store's lanes, read the cycle after
+    ioReg = Logic(name: 'ioReg', width: 32);
+    Sequential(clk, reset: reset, resetValues: {ioReg: Const(0, width: 32)}, [
+      If(core.ioWe, then: [
+        ioReg < ((ioReg & ~core.ioWMask) | (core.ioWData & core.ioWMask)),
+      ]),
+      If(core.ioRe, then: [ioRData < ioReg]),
+    ]);
   }
 }
 
 class GhzCoreHarness {
   final Logic clk = SimpleClockGenerator(10).clk;
   final Logic reset = Logic(name: 'reset');
+  final Logic mboxStrobe = Logic(name: 'mboxStrobe');
+  final Logic mboxVector = Logic(name: 'mboxVector', width: 4);
+  final Logic mboxData = Logic(name: 'mboxData', width: 32);
+  final Logic mboxSource = Logic(name: 'mboxSource', width: 8);
   late final _GhzHarnessTop _top;
   final CpuConfig config;
   ParticleGhzCore get core => _top.core;
@@ -135,12 +189,17 @@ class GhzCoreHarness {
 
   GhzCoreHarness(List<int> program, {int base = 0x100, CpuConfig? config})
       : config = config ?? ghzB1Config() {
-    _top = _GhzHarnessTop(clk, reset, program, base, this.config);
+    _top = _GhzHarnessTop(clk, reset, program, base, this.config, mboxStrobe,
+        mboxVector, mboxData, mboxSource);
   }
 
   Future<void> start() async {
     await _top.build();
     reset.inject(1);
+    mboxStrobe.inject(0);
+    mboxVector.inject(0);
+    mboxData.inject(0);
+    mboxSource.inject(0);
     Simulator.setMaxSimTime(1 << 40);
     _active = this;
     unawaited(Simulator.run());
@@ -170,6 +229,21 @@ class GhzCoreHarness {
   }
 
   int _sameRun = 0;
+
+  /// Sends an MBOX to the core (one cycle's strobe).
+  Future<void> sendMbox(int vector, int data, int source) async {
+    await clk.nextNegedge;
+    mboxVector.inject(vector);
+    mboxData.inject(data);
+    mboxSource.inject(source);
+    mboxStrobe.inject(1);
+    await clk.nextPosedge;
+    await clk.nextNegedge;
+    mboxStrobe.inject(0);
+  }
+
+  /// The I/O register's value.
+  int get ioValue => _top.ioReg.value.toInt();
 
   /// When not null, every retirement as (cycle, PC).
   List<(int, int)>? trace;

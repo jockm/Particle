@@ -161,7 +161,7 @@ help:
 	@echo "  make pano-term        - Open the serial console (PANO_PORT=..., PANO_BAUD=1000000); Ctrl-] leaves"
 	@echo ""
 	@echo "ASIC (OpenROAD-flow-scripts in Docker; road_to_ghz.md step A):"
-	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3|ghz) and check it with Yosys"
+	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3|ghz|ghzfull) and check it with Yosys"
 	@echo "  make asic-baseline    - The same, then place and route it with ORFS (ASIC_PLATFORM=nangate45, ASIC_CLOCK_PERIOD=...)"
 	@echo "  make asic-report      - Summarise a finished run: area, power, fmax, slack, the worst path"
 	@echo "  make asic-paths       - The 30 worst endpoints and register-to-register paths of a finished run"
@@ -469,8 +469,8 @@ ASIC_VARIANT      ?= base
 ASIC_DESIGN       := particle_core_$(ASIC_CORE)
 # ASIC_CORE=ghz is ParticleGhzTop, with its SRAM macros (a black box for
 # Yosys's check)
-ASIC_TOP           = $(if $(filter ghz,$(ASIC_CORE)),ParticleGhzTop,ParticleCpuCore)
-ASIC_YOSYS_BB      = $(if $(filter ghz,$(ASIC_CORE)),read_verilog -sv asic/particle_core/fakeram_bb.sv;,)
+ASIC_TOP           = $(if $(filter ghz ghzfull,$(ASIC_CORE)),ParticleGhzTop,ParticleCpuCore)
+ASIC_YOSYS_BB      = $(if $(filter ghz ghzfull,$(ASIC_CORE)),read_verilog -sv asic/particle_core/fakeram_bb.sv;,)
 ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) FLOW_VARIANT=$(ASIC_VARIANT) \
                      $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),)
 # docker run with the repository at /work/particle, then ORFS's make with

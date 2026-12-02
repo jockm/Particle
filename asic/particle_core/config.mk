@@ -16,7 +16,8 @@
 # today's core expects. The TCM, the network interface and the UART aren't
 # part of it.
 #
-# ASIC_CORE=ghz is the GHz core instead (road_to_ghz.md step B):
+# ASIC_CORE=ghz is the GHz core instead (road_to_ghz.md step B; ghzfull
+# with every option, step B2):
 # ParticleGhzTop, ParticleGhzCore with its instruction and data memories,
 # each a fakeram45_1024x32 macro from the platform (MicroRISC4's
 # asic/mr4_fakeram settings), at a 1.0 ns target.
@@ -24,11 +25,12 @@
 PARTICLE_ASIC_DIR  := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PARTICLE_REPO_ROOT := $(abspath $(PARTICLE_ASIC_DIR)/../..)
 
-# Which configuration: single, conductor, core0, core1, core2, core3, ghz
+# Which configuration: single, conductor, core0, core1, core2, core3, ghz,
+# ghzfull
 PARTICLE_ASIC_CORE ?= single
 
 export DESIGN_NICKNAME = particle_core_$(PARTICLE_ASIC_CORE)
-ifeq ($(PARTICLE_ASIC_CORE),ghz)
+ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
   export DESIGN_NAME = ParticleGhzTop
 else
   export DESIGN_NAME = ParticleCpuCore
@@ -44,7 +46,7 @@ export SYNTH_MEMORY_MAX_BITS ?= 4096
 
 export PLACE_DENSITY_LB_ADDON ?= 0.15
 
-ifeq ($(PARTICLE_ASIC_CORE),ghz)
+ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
   # Two fakeram45_1024x32 macros (152.19 x 107.80 um, 16,406 um^2 each)
   # and the core's cells. The die is fixed, as macros need: 380 x 380 um
   export GDS_ALLOW_EMPTY     ?= fakeram.*

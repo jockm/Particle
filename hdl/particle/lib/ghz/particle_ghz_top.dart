@@ -10,7 +10,7 @@
 // fakeram45_1024x32, 1024 x 32) each is that SRAM macro, a black box the
 // ORFS run takes from the platform's LEF and Liberty files, and both sizes
 // must then be the macro's (4 KiB); without, behavioural memories. The
-// network interface's signals (FIFO and MBOX) are pins.
+// network interface's signals (FIFO and MBOX) and the I/O port are pins.
 
 import 'package:rohd/rohd.dart';
 
@@ -31,6 +31,11 @@ class ParticleGhzTop extends Module {
     required Logic fifoPopData,
     required Logic fifoStatus,
     required Logic fifoPushWait,
+    Logic? mboxStrobeIn,
+    Logic? mboxVectorIn,
+    Logic? mboxDataIn,
+    Logic? mboxSourceIn,
+    Logic? ioRData,
     required this.config,
     String? macroName,
     int macroWords = 1024,
@@ -49,6 +54,13 @@ class ParticleGhzTop extends Module {
     fifoPopData = addInput('fifoPopData', fifoPopData, width: 32);
     fifoStatus = addInput('fifoStatus', fifoStatus, width: 32);
     fifoPushWait = addInput('fifoPushWait', fifoPushWait);
+    Logic? pin(String n, Logic? l, int w) =>
+        l == null ? null : addInput(n, l, width: w);
+    final mStrobe = pin('mboxStrobeIn', mboxStrobeIn, 1);
+    final mVector = pin('mboxVectorIn', mboxVectorIn, 4);
+    final mData = pin('mboxDataIn', mboxDataIn, 32);
+    final mSource = pin('mboxSourceIn', mboxSourceIn, 8);
+    final io = pin('ioRData', ioRData, 32);
 
     final imemRData = Logic(name: 'imemRData', width: 32);
     final dmemRData = Logic(name: 'dmemRData', width: 32);
@@ -61,6 +73,11 @@ class ParticleGhzTop extends Module {
       fifoPopData: fifoPopData,
       fifoStatus: fifoStatus,
       fifoPushWait: fifoPushWait,
+      mboxStrobeIn: mStrobe,
+      mboxVectorIn: mVector,
+      mboxDataIn: mData,
+      mboxSourceIn: mSource,
+      ioRData: io,
       config: config,
     );
     imem = ParticleSram1p(
@@ -94,6 +111,8 @@ class ParticleGhzTop extends Module {
       ('fifoChanSelect', 2), ('fifoPushData', 32), ('fifoPushEn', 1),
       ('fifoPopEn', 1), ('waiting', 1), ('halted', 1), ('blocked', 1),
       ('pc', 32),
+      ('ioAddr', 32), ('ioWData', 32), ('ioWMask', 32), ('ioWe', 1),
+      ('ioRe', 1),
     ]) {
       addOutput(n, width: w) <= core.output(n);
     }

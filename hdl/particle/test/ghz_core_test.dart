@@ -1,9 +1,11 @@
 // =============================================================================
 // File: hdl/particle/test/ghz_core_test.dart
 // Description: ParticleGhzCore tests psim can't make: a fetch outside the
-//              instruction window, and the pipeline's cycle counts (one
-//              instruction a cycle in straight-line code, and the branch and
-//              load-use penalties).
+//              instruction window, the pipeline's cycle counts (one
+//              instruction a cycle in straight-line code, and the branch,
+//              load-use and multiply penalties), MBOX traps (taken in ID,
+//              abandoning a stalled FIFO.R, ending a WAIT), the MBOX
+//              registers and the I/O port.
 // =============================================================================
 
 import 'dart:io';
@@ -26,9 +28,12 @@ List<int> asm(String body) {
   return assemble(f, _work);
 }
 
-/// Runs [body] to the final jump to itself, recording every retirement.
-Future<GhzCoreHarness> run(String body) async {
-  final hw = GhzCoreHarness(asm(body))..trace = [];
+/// Runs [body] to the final jump to itself, recording every retirement
+/// ([full]: every option, step B2).
+Future<GhzCoreHarness> run(String body, {bool full = false}) async {
+  final hw = GhzCoreHarness(asm(body),
+      config: full ? ghzFullConfig() : ghzB1Config())
+    ..trace = [];
   await hw.start();
   await hw.runToHalt(maxCycles: 5000);
   return hw;
@@ -36,12 +41,12 @@ Future<GhzCoreHarness> run(String body) async {
 
 /// The cycles from the first `LD R15, 1` retiring to the first `LD R15, 2`,
 /// less one: the cost of what [body] puts between them.
-Future<int> costOf(String body) async {
+Future<int> costOf(String body, {bool full = false}) async {
   final hw = await run('''
     LD      R15, 1
 $body
     LD      R15, 2
-''');
+''', full: full);
   final t = hw.trace!;
   // The marks are the first instruction after the reset jump and the last
   // before _halt
@@ -173,5 +178,137 @@ _over:
     LD      R15, 15
 _over:
 '''), 3);
+  });
+
+  test('a multiply used at once: three bubbles', () async {
+    expect(await costOf('''
+    LD      R1, 3
+    MULL    R1, R1
+    ADD     R1, R1
+''', full: true), 3 + 3);
+  });
+
+  test('a store into the window away from the code: no refetch', () async {
+    expect(await costOf('''
+    LDI     R10, 0x7000
+    ST32    (R10), R0
+    ADD     R2, R2
+    ADD     R3, R3
+'''), 4);
+  });
+
+  group('MBOX traps', () {
+    /// The vectors (vector 1 to _mbox) and [body] from _main, built with
+    /// every option.
+    GhzCoreHarness harness(String body) {
+      final f = File('${_work.path}/t${_n++}.asm')
+        ..writeAsStringSync('''
+.define NO_SHADOW_BANK 1
+.include "lib/vectors.inc"
+    RESET_SLOT _main
+    TRAP_SLOT_BRANCH 1, _mbox
+${[for (var v = 2; v < 16; v++) '    TRAP_SLOT_UNEXPECTED $v'].join('\n')}
+    UNEXPECTED_TRAP_ROUTINE
+$body
+''');
+      return GhzCoreHarness(assemble(f, _work), config: ghzFullConfig());
+    }
+
+    test('taken in a loop; the handler reads the value and the sender',
+        () async {
+      final hw = harness('''
+_main:
+    LD      R1, 0
+_loop:
+    ADD     R1, 1
+    BBRA    _loop
+_mbox:
+    LDIS    R3, 0xFF04
+    LD32    R2, (R3)
+    LDIS    R3, 0xFF08
+    LD32    R4, (R3)
+_halt:
+    BBRA    _halt
+''');
+      await hw.start();
+      await hw.step(40);
+      await hw.sendMbox(1, 0xCAFE, 7);
+      await hw.runToHalt(maxCycles: 2000);
+      final r = hw.snapshot().regs;
+      expect(r[2], 0xCAFE);
+      expect(r[4], 7);
+      expect(r[1], greaterThan(0));
+      await hw.stop();
+    });
+
+    test('abandons a FIFO.R on an empty channel; RETI runs it again',
+        () async {
+      final hw = harness('''
+_main:
+    LD      R7, 5
+    FIFO.R  R4, R0
+    LD      R9, 1
+_halt:
+    BBRA    _halt
+_mbox:
+    FIFO.W  R7, R0
+    RETI
+''');
+      await hw.start();
+      await hw.step(40);
+      await hw.sendMbox(1, 0, 0);
+      await hw.runToHalt(maxCycles: 2000);
+      final r = hw.snapshot().regs;
+      expect(r[4], 5);
+      expect(r[9], 1);
+      await hw.stop();
+    });
+
+    test('ends a WAIT: unmasked, the handler runs and returns past it; '
+        'masked, the WAIT ends and the trap waits for EI', () async {
+      final hw = harness('''
+_main:
+    WAIT
+    LD      R9, 7
+    DI
+    WAIT
+    LD      R10, 8
+    EI
+    LD      R11, 9
+_halt:
+    BBRA    _halt
+_mbox:
+    ADD     R8, 1
+    RETI
+''');
+      await hw.start();
+      await hw.step(40);
+      await hw.sendMbox(1, 0, 0);
+      await hw.step(40);
+      expect(hw.snapshot().regs[8], 1);
+      expect(hw.snapshot().regs[9], 7);
+      expect(hw.snapshot().regs[10], 0); // in the second WAIT
+      await hw.sendMbox(1, 0, 0);
+      await hw.runToHalt(maxCycles: 2000);
+      final r = hw.snapshot().regs;
+      expect(r[10], 8);
+      expect(r[11], 9);
+      expect(r[8], 2); // taken after EI
+      await hw.stop();
+    });
+  });
+
+  test('the I/O port: a store and a load at 0xF000_0000', () async {
+    final hw = await run('''
+    LDI     R1, 0x1234
+    LDI     R2, 0xF000
+    SHIFTL  R2, 8
+    SHIFTL  R2, 8
+    ST32    (R2), R1
+    LD32    R3, (R2)
+''', full: true);
+    expect(hw.snapshot().regs[3], 0x1234);
+    expect(hw.ioValue, 0x1234);
+    await hw.stop();
   });
 }

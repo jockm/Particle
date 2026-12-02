@@ -25,6 +25,8 @@
 //              Parcore's (ParcoreConfig); core1 is the lean stage core that
 //              sets Parcore's pace
 //   ghz        ParticleGhzTop, with core1's options
+//   ghzfull    ParticleGhzTop with every option (step B2: the multiplier,
+//              divider, shadow bank, MBOX receive)
 // --clock-mhz only sets CPUINFO's CLOCK_KHZ (default 1000).
 //
 // This is in the parcore package because it needs ParcoreConfig as well as
@@ -42,7 +44,7 @@ import 'package:rohd/rohd.dart';
 Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
-      'single|conductor|core0|core1|core2|core3|ghz --out <dir> [--clock-mhz <n>]');
+      'single|conductor|core0|core1|core2|core3|ghz|ghzfull --out <dir> [--clock-mhz <n>]');
   exit(2);
 }
 
@@ -64,6 +66,8 @@ const configs = <String, CpuConfig>{
     imemBytes: 4096,
     tcmSizeBytes: 4096,
   ),
+  // ParticleGhzTop with every option (step B2)
+  'ghzfull': CpuConfig(imemBytes: 4096, tcmSizeBytes: 4096),
 };
 
 Future<void> main(List<String> args) async {
@@ -84,7 +88,7 @@ Future<void> main(List<String> args) async {
   final config = base.withClockHz(mhz * 1000000);
 
   Logic pin(String n, [int width = 1]) => Logic(name: n, width: width);
-  if (name == 'ghz') {
+  if (name == 'ghz' || name == 'ghzfull') {
     final top = ParticleGhzTop(
       clk: pin('clk'),
       reset: pin('reset'),
@@ -92,6 +96,11 @@ Future<void> main(List<String> args) async {
       fifoPopData: pin('fifoPopData', ParticleWidths.word),
       fifoStatus: pin('fifoStatus', ParticleWidths.word),
       fifoPushWait: pin('fifoPushWait'),
+      mboxStrobeIn: pin('mboxStrobeIn'),
+      mboxVectorIn: pin('mboxVectorIn', 4),
+      mboxDataIn: pin('mboxDataIn', ParticleWidths.word),
+      mboxSourceIn: pin('mboxSourceIn', 8),
+      ioRData: pin('ioRData', ParticleWidths.word),
       config: config,
       macroName: 'fakeram45_1024x32',
     );

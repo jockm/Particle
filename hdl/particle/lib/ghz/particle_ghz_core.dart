@@ -40,19 +40,27 @@
 // Memories: the instruction memory holds addresses 0 .. imemBytes - 1; the
 // instruction window, trapTableBase .. imemBytes - 1, is where code is
 // fetched from (a fetch outside it takes vector 14). Loads and stores in the
-// window use the instruction memory's port (fetch waits a cycle), and a
-// store there refetches what follows it. The data memory holds everything,
-// up to tcmSizeBytes (its copy of the window goes unused). Both are 32 bits
-// wide: a fetch brings two halfwords.
+// window use the instruction memory's port (fetch waits a cycle); a store
+// there refetches what follows it only when it hits code already fetched
+// (566). The data memory holds everything, up to tcmSizeBytes (its copy of
+// the window goes unused). Both are 32 bits wide: a fetch brings two
+// halfwords. Addresses 0xF000_0000 and up are I/O: loads and stores there
+// go out on the I/O port (565), but for the network interface's MBOX value
+// and source (0xFFFF_FF04, 0xFFFF_FF08), which the core answers.
 //
-// Step B1 builds the lean subset (Parcore core 1's options): no multiplier,
-// divider, shadow bank or MBOX receive. Those come in B2.
+// Step B2 (561-565): the multiplier is pipelined over EX, MEM1 and MEM2
+// (its result 3 cycles late); the divider works in MEM1, one bit a cycle,
+// holding the pipeline; XCHG, XCHGALL and XCHGMOST wait in ID for the
+// pipeline to empty and swap there; an MBOX trap is taken in ID once EX is
+// empty, or abandons an instruction stalled in MEM1.
 
 import 'package:rohd/rohd.dart';
 
 import '../alu.dart';
 import '../constants.dart';
 import '../cpu_config.dart';
+import '../divider.dart';
+import 'multiplier_stages.dart';
 
 class ParticleGhzCore extends Module {
   // Instruction memory (single port; ParticleSram1p / FakeRAM)
@@ -71,7 +79,20 @@ class ParticleGhzCore extends Module {
   Logic get dmemWMask => output('dmemWMask');
   Logic get dmemRData => input('dmemRData');
 
+  // I/O (565): loads and stores at 0xF000_0000 and up (but the MBOX
+  // registers); read data the cycle after, as a memory's
+  Logic get ioAddr => output('ioAddr');
+  Logic get ioWData => output('ioWData');
+  Logic get ioWMask => output('ioWMask');
+  Logic get ioWe => output('ioWe');
+  Logic get ioRe => output('ioRe');
+  Logic get ioRData => input('ioRData');
+
   // The network interface, as ParticleCpuCore's
+  Logic get mboxStrobeIn => input('mboxStrobeIn');
+  Logic get mboxVectorIn => input('mboxVectorIn');
+  Logic get mboxDataIn => input('mboxDataIn');
+  Logic get mboxSourceIn => input('mboxSourceIn');
   Logic get mboxSendWait => input('mboxSendWait');
   Logic get mboxStrobeOut => output('mboxStrobeOut');
   Logic get mboxVectorOut => output('mboxVectorOut');
@@ -113,6 +134,11 @@ class ParticleGhzCore extends Module {
     required Logic reset,
     required Logic imemRData,
     required Logic dmemRData,
+    Logic? ioRData,
+    Logic? mboxStrobeIn,
+    Logic? mboxVectorIn,
+    Logic? mboxDataIn,
+    Logic? mboxSourceIn,
     Logic? mboxSendWait,
     Logic? fifoPopData,
     Logic? fifoStatus,
@@ -120,13 +146,6 @@ class ParticleGhzCore extends Module {
     required this.config,
     super.name = 'particle_ghz_core',
   }) : super(definitionName: 'ParticleGhzCore') {
-    if (config.enableMultiplier ||
-        config.enableDivider ||
-        config.enableShadowBank ||
-        config.enableMboxReceive) {
-      throw ArgumentError('ParticleGhzCore (step B1) has no multiplier, '
-          'divider, shadow bank or MBOX receive yet: turn them off');
-    }
     for (final (n, v) in [
       ('imemBytes', config.imemBytes),
       ('tcmSizeBytes', config.tcmSizeBytes),
@@ -142,6 +161,11 @@ class ParticleGhzCore extends Module {
     addInput('reset', reset);
     addInput('imemRData', imemRData, width: 32);
     addInput('dmemRData', dmemRData, width: 32);
+    addInput('ioRData', ioRData ?? Const(0, width: 32), width: 32);
+    addInput('mboxStrobeIn', mboxStrobeIn ?? Const(0));
+    addInput('mboxVectorIn', mboxVectorIn ?? Const(0, width: 4), width: 4);
+    addInput('mboxDataIn', mboxDataIn ?? Const(0, width: 32), width: 32);
+    addInput('mboxSourceIn', mboxSourceIn ?? Const(0, width: 8), width: 8);
     addInput('mboxSendWait', mboxSendWait ?? Const(0));
     addInput('fifoPopData', fifoPopData ?? Const(0, width: 32), width: 32);
     addInput('fifoStatus', fifoStatus ?? Const(0, width: 32), width: 32);
@@ -158,6 +182,11 @@ class ParticleGhzCore extends Module {
     addOutput('dmemWData', width: 32);
     addOutput('dmemWMask', width: 32);
 
+    addOutput('ioAddr', width: 32);
+    addOutput('ioWData', width: 32);
+    addOutput('ioWMask', width: 32);
+    addOutput('ioWe');
+    addOutput('ioRe');
     addOutput('mboxStrobeOut');
     addOutput('mboxVectorOut', width: 4);
     addOutput('mboxDataOut', width: 32);
@@ -229,6 +258,8 @@ class ParticleGhzCore extends Module {
     final qUsesA = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesA$i')];
     final qUsesB = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesB$i')];
     final qTwo = [for (var i = 0; i < qCap; i++) Logic(name: 'qTwo$i')];
+    // XCHG, XCHGALL, XCHGMOST: wait for the pipeline to empty (563)
+    final qSer = [for (var i = 0; i < qCap; i++) Logic(name: 'qSer$i')];
     // A register-relative branch, its offset in A (BRANCH, RJUMP, JTBL) or
     // B (FBRA/BBRA.cc Rl) (554d)
     final qRegBrA = [for (var i = 0; i < qCap; i++) Logic(name: 'qRegBrA$i')];
@@ -305,6 +336,15 @@ class ParticleGhzCore extends Module {
     final exDi = Logic(name: 'exDi');
     final exWait = Logic(name: 'exWait');
     final exHalt = Logic(name: 'exHalt');
+    // Multiply (561): A and B signed, the high word; divide (562): signed,
+    // the remainder
+    final exMul = Logic(name: 'exMul');
+    final exMulASigned = Logic(name: 'exMulASigned');
+    final exMulBSigned = Logic(name: 'exMulBSigned');
+    final exMulHigh = Logic(name: 'exMulHigh');
+    final exDiv = Logic(name: 'exDiv');
+    final exDivSigned = Logic(name: 'exDivSigned');
+    final exDivRem = Logic(name: 'exDivRem');
 
     // Hazard masks (552b), one bit a register: which EX and MEM1 write, and
     // which of those writes come late
@@ -342,11 +382,25 @@ class ParticleGhzCore extends Module {
     // A trap or fault: m1R1 holds the result anyway, and MEM1 writes R14
     // from m1R14 (556d)
     final m1Exc = Logic(name: 'm1Exc');
+    final m1Mul = Logic(name: 'm1Mul');
+    final m1MulA = Logic(name: 'm1MulA', width: 33);
+    final m1MulB = Logic(name: 'm1MulB', width: 33);
+    final m1MulHigh = Logic(name: 'm1MulHigh');
+    final m1Div = Logic(name: 'm1Div');
+    final m1DivSigned = Logic(name: 'm1DivSigned');
+    final m1DivRem = Logic(name: 'm1DivRem');
+    final m1DivStarted = Logic(name: 'm1DivStarted');
     final m1R14 = Logic(name: 'm1R14', width: 32);
 
     // MEM2
     final m2Valid = Logic(name: 'm2Valid');
     final m2R1Out = Logic(name: 'm2R1Out', width: 32); // a load's, aligned
+    final m2Mul = Logic(name: 'm2Mul');
+    final m2MulHigh = Logic(name: 'm2MulHigh');
+    final m2Rows = [for (var i = 0; i < 4; i++) Logic(name: 'm2MulRow$i', width: 66)];
+    final m2Lm = Logic(name: 'm2LateMask', width: 16); // a multiply's write
+    final m2Io = Logic(name: 'm2Io'); // a load from the I/O port
+    final m2Ni = Logic(name: 'm2Ni', width: 2); // the MBOX value (1), source (2)
     final m2Load = Logic(name: 'm2Load');
     final m2FromImem = Logic(name: 'm2FromImem');
     final m2Size = Logic(name: 'm2Size', width: 2);
@@ -370,6 +424,21 @@ class ParticleGhzCore extends Module {
     // Asynchronous-trap state (no MBOX receive in B1: the mask and EPC only)
     final epc = Logic(name: 'epc', width: 32);
     final trapsMasked = Logic(name: 'trapsMasked');
+    // MBOX receive (564): the one waiting, and the last one taken's value
+    // and sender (NI_MBOX_VALUE, NI_MBOX_SOURCE)
+    final mboxPending = Logic(name: 'mboxPending');
+    final mboxPendingVec = Logic(name: 'mboxPendingVec', width: 4);
+    final mboxPendingData = Logic(name: 'mboxPendingData', width: 32);
+    final mboxPendingSrc = Logic(name: 'mboxPendingSrc', width: 8);
+    final mboxValueReg = Logic(name: 'mboxValueReg', width: 32);
+    final mboxSourceReg = Logic(name: 'mboxSourceReg', width: 8);
+    final shadow = [
+      Const(0, width: 32),
+      for (var i = 1; i < 16; i++)
+        config.enableShadowBank
+            ? Logic(name: 's$i', width: 32)
+            : Const(0, width: 32),
+    ];
 
     // The register file: flip-flops, R0 always 0
     regs = [
@@ -391,16 +460,25 @@ class ParticleGhzCore extends Module {
     final m1Mbox = m1Fifo[5] | m1Fifo[6];
     final mboxSendWait = input('mboxSendWait');
     final fifoPushWait = input('fifoPushWait');
-    final hold = (m1Live &
+    final divDone = Logic(name: 'divDone');
+    final mboxOn = config.enableMboxReceive ? mboxPending : Const(0);
+    // What MEM1 waits on that an MBOX trap may abandon (564)
+    final m1Stalled = (m1Live &
             ((m1FifoR & fifoEmpty) |
                 (m1FifoW & fifoPushWait) |
                 (m1Mbox & mboxSendWait) |
-                (m1Tas & ~m1TasSecond) |
-                m1Wait |
-                m1Halt))
-        .named('hold');
-    final m1Fire = (m1Live & ~hold).named('m1Fire');
-    final exFire = (exLive & ~hold).named('exFire');
+                (m1Div & ~divDone) |
+                (m1Wait & ~mboxOn)))
+        .named('m1Stalled');
+    final hold =
+        (m1Stalled | (m1Live & ((m1Tas & ~m1TasSecond) | m1Halt))).named('hold');
+    // An MBOX trap to take (564): waiting, unmasked, and no HALT in MEM1
+    final mboxWant = (mboxOn & ~trapsMasked & ~(m1Live & m1Halt)).named('mboxWant');
+    // Taken in MEM1, abandoning what's stalled there (a WAIT: past it)
+    final mboxAbandon =
+        (mboxWant & (m1Stalled | (m1Live & m1Wait))).named('mboxAbandon');
+    final m1Fire = (m1Live & ~hold & ~mboxAbandon).named('m1Fire');
+    final exFire = (exLive & ~hold & ~mboxAbandon).named('exFire');
 
     // =========================================================================
     // IF1 / IF2: fetch
@@ -589,6 +667,25 @@ class ParticleGhzCore extends Module {
             iAluUseImm < Const(1),
             iAluImm < iImm16.zeroExtend(32),
           ]),
+        // The multiply's and divide's immediate forms: B the immediate
+        for (final (code, signed) in [
+          if (config.enableMultiplier) ...[
+            (ParticleOpcodes.mullImm4, false),
+            (ParticleOpcodes.mulhImm4, false),
+            (ParticleOpcodes.smulhImm4, true),
+            (ParticleOpcodes.mulhsuImm4, false),
+          ],
+          if (config.enableDivider) ...[
+            (ParticleOpcodes.divImm4, false),
+            (ParticleOpcodes.modImm4, false),
+            (ParticleOpcodes.sdivImm4, true),
+            (ParticleOpcodes.smodImm4, true),
+          ],
+        ])
+          CaseItem(Const(code, width: 8), [
+            iAluUseImm < Const(1),
+            iAluImm < (signed ? imm4SVal : imm4Val),
+          ]),
       ]),
     ]);
     final iAluRr = iAny([
@@ -596,6 +693,33 @@ class ParticleGhzCore extends Module {
       if (config.enableImmBextr) ParticleOpcodes.bextrImm,
     ]);
     final iAluR14 = iAny(aluR14Ops);
+
+    // Multiply and divide (561, 562)
+    final iMul = config.enableMultiplier ? iAny(mulOps) : Const(0);
+    final iMulASigned = iAny([
+      ParticleOpcodes.smulh, ParticleOpcodes.mulhsu,
+      ParticleOpcodes.smulhImm4, ParticleOpcodes.mulhsuImm4,
+    ]);
+    final iMulBSigned =
+        iAny([ParticleOpcodes.smulh, ParticleOpcodes.smulhImm4]);
+    final iMulHigh =
+        ~iAny([ParticleOpcodes.mull, ParticleOpcodes.mullImm4]);
+    final iDiv = config.enableDivider ? iAny(divOps) : Const(0);
+    final iDivSigned = iAny([
+      ParticleOpcodes.sdiv, ParticleOpcodes.smod,
+      ParticleOpcodes.sdivImm4, ParticleOpcodes.smodImm4,
+    ]);
+    final iDivRem = iAny([
+      ParticleOpcodes.mod, ParticleOpcodes.modImm4,
+      ParticleOpcodes.smod, ParticleOpcodes.smodImm4,
+    ]);
+    // The shadow bank (563)
+    final iXchg =
+        config.enableShadowBank ? iOp(ParticleOpcodes.xchg) : Const(0);
+    final iXchgAll =
+        config.enableShadowBank ? iOp(ParticleOpcodes.xchgAll) : Const(0);
+    final iXchgMost =
+        config.enableShadowBank ? iOp(ParticleOpcodes.xchgMost) : Const(0);
 
     // Constants (result known in ID)
     final cpuinfoItems = <int, int>{
@@ -801,6 +925,7 @@ class ParticleGhzCore extends Module {
               iOp(ParticleOpcodes.fifoStat),
           then: [iD1v < Const(1), iD1late < Const(1)]),
       If(iTas, then: [iD1v < Const(1), iD1 < iRl, iD1late < Const(1)]),
+      If(iMul | iDiv, then: [iD1v < Const(1), iD1late < Const(1)]),
       If(iOp(ParticleOpcodes.fifoTryW),
           then: [iD1v < Const(1), iD1 < c4(14), iD1late < Const(1)]),
       If(iOp(ParticleOpcodes.trapR) | iOp(ParticleOpcodes.trapImm4),
@@ -871,6 +996,14 @@ class ParticleGhzCore extends Module {
       ...aluRrCodes.where(
           (k) => !aluImmCodes.contains(k) && !unaryCodes.contains(k)),
       ...storeCodes, ParticleOpcodes.tas,
+      if (config.enableMultiplier) ...[
+        ParticleOpcodes.mull, ParticleOpcodes.mulh, ParticleOpcodes.smulh,
+        ParticleOpcodes.mulhsu,
+      ],
+      if (config.enableDivider) ...[
+        ParticleOpcodes.div, ParticleOpcodes.mod, ParticleOpcodes.sdiv,
+        ParticleOpcodes.smod,
+      ],
       ParticleOpcodes.ld, ParticleOpcodes.fbraZR, ParticleOpcodes.fbraNR,
       ParticleOpcodes.fbraPR, ParticleOpcodes.bbraZR, ParticleOpcodes.bbraNR,
       ParticleOpcodes.bbraPR, ParticleOpcodes.fifoR, ParticleOpcodes.fifoW,
@@ -900,6 +1033,7 @@ class ParticleGhzCore extends Module {
       Logic two,
       Logic regBrA,
       Logic regBrB,
+      Logic ser,
     }) predecode(Logic half) {
       final opc = half.slice(15, 8);
       Logic anyOf(Iterable<int> codes) => codes
@@ -913,6 +1047,12 @@ class ParticleGhzCore extends Module {
         two: anyOf(twoWordOps),
         regBrA: anyOf(regBrACodes),
         regBrB: anyOf(regBrBCodes),
+        ser: config.enableShadowBank
+            ? anyOf([
+                ParticleOpcodes.xchg, ParticleOpcodes.xchgAll,
+                ParticleOpcodes.xchgMost,
+              ])
+            : Const(0),
       );
     }
 
@@ -969,7 +1109,11 @@ class ParticleGhzCore extends Module {
         .named('iLeft');
     // The stall (552b): the registers whose youngest writer in EX or MEM1
     // is late, picked by the sources
-    final lateMask = (exLm | (m1Lm & ~exWm)).named('lateMask');
+    final lateMask =
+        (exLm | (m1Lm & ~exWm) | (m2Lm & ~exWm & ~m1Wm)).named('lateMask');
+    // Nothing in flight, for XCHG (563)
+    final pipeEmpty =
+        (~exValid & ~m1Valid & ~m2Valid & ~wbD1v & ~wbD2v).named('pipeEmpty');
     Logic bitAt(Logic mask, Logic s) {
       final r = Logic(name: 'maskAt', width: 1);
       Combinational([
@@ -986,12 +1130,19 @@ class ParticleGhzCore extends Module {
     final iStall = ((iUsesA & bitAt(lateMask, iSrcA)) |
             (iUsesB & bitAt(lateMask, iSrcB)) |
             (qRegBrA[0] & bitAt(exWm, iSrcA)) |
-            (qRegBrB[0] & bitAt(exWm, iSrcB)))
+            (qRegBrB[0] & bitAt(exWm, iSrcB)) |
+            (qSer[0] & ~pipeEmpty))
         .named('iStall');
 
 
     // ID advances into EX
-    final idAdvance = (iReady & ~iStall & ~hold).named('idAdvance');
+    final idAdvance =
+        (iReady & ~iStall & ~hold & ~mboxWant).named('idAdvance');
+    // An MBOX trap taken in ID: EX empty, nothing stalled in MEM1 (564)
+    final mboxAtId =
+        (mboxWant & ~mboxAbandon & ~rValid & ~exValid).named('mboxAtId');
+    // XCHG*: swapped as they leave ID (the pipeline is empty)
+    final swapNow = (idAdvance & ~iFault).named('swapNow');
 
     // =========================================================================
     // EX
@@ -1133,16 +1284,56 @@ class ParticleGhzCore extends Module {
     imemWe <= m1UsesImem & m1Write;
     imemWData <= wData;
     imemWMask <= wMask;
-    final m1UsesDmem = (m1Access & ~m1InWin).named('m1UsesDmem');
+    // I/O (565): 0xF000_0000 and up; the MBOX registers answered here
+    final m1Io = m1Addr.getRange(28, 32).eq(Const(0xF, width: 4)).named('m1Io');
+    final m1Ni = [
+      m1Addr.eq(c32(0xFFFFFF08)),
+      m1Addr.eq(c32(0xFFFFFF04)),
+    ].concat().named('m1Ni'); // 1 the value, 2 the source
+    final m1UsesDmem = (m1Access & ~m1InWin & ~m1Io).named('m1UsesDmem');
     dmemAddr <= m1Addr.getRange(2, 2 + dmemAddrBits);
     dmemCe <= m1UsesDmem;
     dmemWe <= m1UsesDmem & m1Write;
     dmemWData <= wData;
     dmemWMask <= wMask;
+    ioAddr <= m1Addr;
+    ioWData <= wData;
+    ioWMask <= wMask;
+    ioWe <= m1Fire & m1Write & m1Io;
+    ioRe <= m1Fire & (m1Load | m1Tas) & m1Io & m1Ni.eq(0);
 
-    // A store into the window refetches what follows it
-    final m1Refetch =
-        (m1Fire & (m1Store | m1Tas) & m1InWin).named('m1Refetch');
+    // A store into the window refetches what follows it when it hits code
+    // already fetched (566): the instruction in EX, or the stream from the
+    // queue's head to the fetch address
+    final storeWord = m1Addr.getRange(2, 32);
+    final exPc2 = (exPc + c32(2)).getRange(2, 32);
+    final hitsFetched = ((exLive &
+                (storeWord.eq(exPc.getRange(2, 32)) | storeWord.eq(exPc2))) |
+            (~rValid &
+                storeWord.gte(qPc.getRange(2, 32)) &
+                storeWord.lt(fPc.getRange(2, 32))))
+        .named('hitsFetched');
+    final m1Refetch = (m1Fire & (m1Store | m1Tas) & m1InWin & hitsFetched)
+        .named('m1Refetch');
+
+    // The divider (562): started as a divide reaches MEM1, which waits for it
+    final divStart =
+        (m1Live & m1Div & ~m1DivStarted & ~mboxAbandon).named('divStart');
+    final divider = config.enableDivider
+        ? ParticleDivider(
+            clk: clk,
+            reset: reset,
+            start: divStart,
+            abort: mboxAbandon & m1Div,
+            isSigned: m1DivSigned,
+            dividend: m1PushData,
+            divisor: m1WData,
+          )
+        : null;
+    divDone <= (divider?.done ?? Const(0));
+
+    // The multiplier's first part (561): rows to MEM2
+    final mulRows = config.enableMultiplier ? mulStage1(m1MulA, m1MulB) : null;
 
     // FIFO and MBOX
     fifoChanSelect <= m1Chan;
@@ -1155,7 +1346,7 @@ class ParticleGhzCore extends Module {
     mboxDataOut <= m1PushData;
     mboxTargetOut <= m1MboxTarget;
     mboxTargetValid <= m1Fifo[6];
-    mboxReady <= Const(1); // B1 takes no MBOX
+    mboxReady <= (config.enableMboxReceive ? ~mboxPending : Const(1));
     waiting <= m1Live & m1Wait;
     halted <= m1Live & m1Halt;
     blocked <= (m1Live &
@@ -1182,13 +1373,17 @@ class ParticleGhzCore extends Module {
       If(m1TryW, then: [m1R1Out < mux<Logic>(fifoFull, c32(0), c32(1))]),
       // TAS: the read (last cycle) comes out of the memory in its write cycle
       If(m1Tas, then: [m1R1Out < mux<Logic>(m1InWin, imemRData, dmemRData)]),
+      if (divider != null)
+        If(m1Div, then: [
+          m1R1Out < mux<Logic>(m1DivRem, divider.remainder, divider.quotient),
+        ]),
       If(m1Exc, then: [m1R1Out < m1R14]),
     ]);
 
     // =========================================================================
     // MEM2: a load's data, aligned (byte and halfword loads zero-extend)
     // =========================================================================
-    final rd = mux<Logic>(m2FromImem, imemRData, dmemRData);
+    final rd = mux<Logic>(m2Io, ioRData, mux<Logic>(m2FromImem, imemRData, dmemRData));
     final ldData = Logic(name: 'ldData', width: 32);
     Combinational([
       If(m2Size.eq(Const(2, width: 2)), then: [
@@ -1205,7 +1400,19 @@ class ParticleGhzCore extends Module {
         ]),
       ]),
     ]);
-    m2R1Out <= mux<Logic>(m2Load, ldData, m2R1);
+    m2R1Out <= mux<Logic>(m2Load,
+        mux<Logic>(m2Ni[0], mboxValueReg,
+            mux<Logic>(m2Ni[1], mboxSourceReg.zeroExtend(32), ldData)),
+        m2R1);
+    // The multiplier's second part (561): its result goes to WB, not to
+    // ID's forwarding (it's late in MEM2)
+    final mulOut = config.enableMultiplier
+        ? (() {
+            final product = mulStage2(m2Rows);
+            return mux<Logic>(m2MulHigh, product.getRange(32, 64),
+                product.getRange(0, 32));
+          })()
+        : c32(0);
 
     retireValid = exFire;
     retirePc = exPc;
@@ -1247,21 +1454,23 @@ class ParticleGhzCore extends Module {
       two: mux<Logic>(f2SkipLow, preHi.two, preLo.two),
       regBrA: mux<Logic>(f2SkipLow, preHi.regBrA, preLo.regBrA),
       regBrB: mux<Logic>(f2SkipLow, preHi.regBrB, preLo.regBrB),
+      ser: mux<Logic>(f2SkipLow, preHi.ser, preLo.ser),
     );
     final app1Pre = preHi;
 
     // The queue's next state for each number of halfwords ID may take (0, 1,
     // 2), made without waiting for ID's stall (552a), which then picks one
     final fields = <List<Logic>>[
-      q, qF, qSrcA, qUsesA, qUsesB, qTwo, qRegBrA, qRegBrB,
+      q, qF, qSrcA, qUsesA, qUsesB, qTwo, qRegBrA, qRegBrB, qSer,
     ];
     final appVals0 = <Logic>[
       app0, appFault, app0Pre.srcA, app0Pre.usesA, app0Pre.usesB, app0Pre.two,
       app0Pre.regBrA & ~appFault, app0Pre.regBrB & ~appFault,
+      app0Pre.ser & ~appFault,
     ];
     final appVals1 = <Logic>[
       app1, Const(0), app1Pre.srcA, app1Pre.usesA, app1Pre.usesB, app1Pre.two,
-      app1Pre.regBrA, app1Pre.regBrB,
+      app1Pre.regBrA, app1Pre.regBrB, app1Pre.ser,
     ];
     final take2 = (idAdvance & iTwoWord & ~qF[0]).named('take2');
     final take1 = (idAdvance & ~(iTwoWord & ~qF[0])).named('take1');
@@ -1303,6 +1512,11 @@ class ParticleGhzCore extends Module {
     // traps and branches, ID's FBRA/BBRA
     final idRedirect = (idAdvance & iIdBranch & ~iFault).named('idRedirect');
     final exRedirectFire = (exFire & exRedirect).named('exRedirectFire');
+    // An MBOX trap (564): in MEM1 (abandoning) or in ID (unless a store's
+    // refetch wins this cycle)
+    final mboxTakeId = (mboxAtId & ~m1Refetch).named('mboxTakeId');
+    final mboxTake = (mboxAbandon | mboxTakeId).named('mboxTake');
+    final mboxVector = vectorAddr(mboxPendingVec);
 
     Sequential(clk, reset: reset, resetValues: {
       rValid: Const(1),
@@ -1328,21 +1542,38 @@ class ParticleGhzCore extends Module {
       wbD2v: Const(0),
       epc: c32(0),
       trapsMasked: Const(0),
+      mboxPending: Const(0),
+      mboxValueReg: c32(0),
+      mboxSourceReg: Const(0, width: 8),
+      m2Mul: Const(0),
+      m2Lm: Const(0, width: 16),
+      m1DivStarted: Const(0),
+      if (config.enableShadowBank)
+        for (var i = 1; i < 16; i++) shadow[i]: c32(0),
       for (var i = 1; i < 16; i++) regs[i]: c32(0),
     }, [
       // ---- Redirect ----
-      rValid < (m1Refetch | exRedirectFire | idRedirect),
+      rValid < (m1Refetch | exRedirectFire | idRedirect | mboxTake),
       rFromEx < Const(0),
       rFromMem1 < Const(0),
-      If(m1Refetch, then: [
-        rTarget < m1Pc + c32(2),
+      If(mboxAbandon, then: [
+        rTarget < mboxVector,
         rFromMem1 < Const(1),
       ], orElse: [
-        If(exRedirectFire, then: [
-          rTarget < exRedirectTo,
-          rFromEx < Const(1),
+        If(m1Refetch, then: [
+          rTarget < m1Pc + c32(2),
+          rFromMem1 < Const(1),
         ], orElse: [
-          rTarget < iIdTarget,
+          If(exRedirectFire, then: [
+            rTarget < exRedirectTo,
+            rFromEx < Const(1),
+          ], orElse: [
+            If(mboxTakeId, then: [
+              rTarget < mboxVector,
+            ], orElse: [
+              rTarget < iIdTarget,
+            ]),
+          ]),
         ]),
       ]),
 
@@ -1427,6 +1658,13 @@ class ParticleGhzCore extends Module {
         exDi < iOp(ParticleOpcodes.di) & ~iFault,
         exWait < iOp(ParticleOpcodes.waitOp) & ~iFault,
         exHalt < iOp(ParticleOpcodes.haltOp) & ~iFault,
+        exMul < iMul & ~iFault,
+        exMulASigned < iMulASigned,
+        exMulBSigned < iMulBSigned,
+        exMulHigh < iMulHigh,
+        exDiv < iDiv & ~iFault,
+        exDivSigned < iDivSigned,
+        exDivRem < iDivRem,
       ], orElse: [
         // EX waits: keep its operands, forwarded now (the stages it took
         // them from move on)
@@ -1461,6 +1699,14 @@ class ParticleGhzCore extends Module {
         m1MboxTarget < valB.slice(7, 0),
         m1Wait < exWait,
         m1Halt < exHalt,
+        m1Mul < exMul & ~exception,
+        m1MulA < mux<Logic>(exMulASigned, valA.signExtend(33), valA.zeroExtend(33)),
+        m1MulB < mux<Logic>(exMulBSigned, valB.signExtend(33), valB.zeroExtend(33)),
+        m1MulHigh < exMulHigh,
+        m1Div < exDiv & ~exception,
+        m1DivSigned < exDivSigned,
+        m1DivRem < exDivRem,
+        m1DivStarted < Const(0),
         // A trap or fault writes only R14
         m1D1 < mux<Logic>(exception, c4(14), exD1),
         m1D1v < exception | exD1v,
@@ -1478,6 +1724,7 @@ class ParticleGhzCore extends Module {
           If(~m1Live, then: [m1Valid < Const(0)]),
           // TAS: the read cycle, then the write cycle
           If(m1Live & m1Tas, then: [m1TasSecond < Const(1)]),
+          If(divStart, then: [m1DivStarted < Const(1)]),
         ], orElse: [
           m1Valid < Const(0),
         ]),
@@ -1487,6 +1734,13 @@ class ParticleGhzCore extends Module {
       m2Valid < m1Fire,
       m2Load < m1Load,
       m2FromImem < m1InWin,
+      m2Io < m1Io & m1Ni.eq(0),
+      m2Ni < mux<Logic>(m1Load, m1Ni, Const(0, width: 2)),
+      m2Mul < m1Fire & m1Mul,
+      m2MulHigh < m1MulHigh,
+      if (mulRows != null)
+        for (var i = 0; i < 4; i++) m2Rows[i] < mulRows[i],
+      m2Lm < mux<Logic>(m1Fire & m1Mul, m1Lm, Const(0, width: 16)),
       m2Size < m1Size,
       m2Low < m1Addr.slice(1, 0),
       m2D1 < m1D1,
@@ -1502,19 +1756,47 @@ class ParticleGhzCore extends Module {
       wbD1v < m2Valid & m2D1v,
       wbD2 < m2D2,
       wbD2v < m2Valid & m2D2v,
-      wbR1 < m2R1Out,
+      wbR1 < (config.enableMultiplier
+          ? mux<Logic>(m2Mul, mulOut, m2R1Out)
+          : m2R1Out),
       wbR2 < m2R2,
 
       // ---- WB: the register writes (d2 wins) ----
       for (var i = 1; i < 16; i++)
-        If(wbD2v & wbD2.eq(c4(i)), then: [regs[i] < wbR2], orElse: [
-          If(wbD1v & wbD1.eq(c4(i)), then: [regs[i] < wbR1]),
-        ]),
+        If(swapNow &
+                (iXchgAll | (i < 15 ? iXchgMost : Const(0)) |
+                    (iXchg & iRr.eq(c4(i)))),
+            then: [
+              regs[i] < shadow[i],
+              if (config.enableShadowBank) shadow[i] < regs[i],
+            ],
+            orElse: [
+              If(wbD2v & wbD2.eq(c4(i)), then: [regs[i] < wbR2], orElse: [
+                If(wbD1v & wbD1.eq(c4(i)), then: [regs[i] < wbR1]),
+              ]),
+            ]),
 
       // ---- EI, DI, RETI ----
       If(exFire & ~exception & (exEi | (exReti & brTaken)),
           then: [trapsMasked < Const(0)]),
       If(exFire & ~exception & exDi, then: [trapsMasked < Const(1)]),
+
+      // ---- MBOX receive (564): a new strobe replaces a waiting one ----
+      If(mboxStrobeIn, then: [
+        mboxPending < Const(1),
+        mboxPendingVec < mboxVectorIn,
+        mboxPendingData < mboxDataIn,
+        mboxPendingSrc < mboxSourceIn,
+      ], orElse: [
+        If(mboxTake, then: [mboxPending < Const(0)]),
+      ]),
+      If(mboxTake, then: [
+        epc < mux<Logic>(mboxAbandon,
+            mux<Logic>(m1Wait, m1Pc + c32(2), m1Pc), qPc),
+        trapsMasked < Const(1),
+        mboxValueReg < mboxPendingData,
+        mboxSourceReg < mboxPendingSrc,
+      ]),
     ]);
   }
 }

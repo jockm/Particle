@@ -6,8 +6,9 @@
 //              (GhzCoreHarness), and must end with the same PC, registers and
 //              checked memory.
 //
-// Step B1 has no multiplier, divider, shadow bank or MBOX receive, so psim
-// runs without them too (their instructions take vector 15 in both).
+// Each program runs twice: with step B1's lean options (no multiplier,
+// divider, shadow bank or MBOX receive; psim runs without them too, so their
+// instructions take vector 15 in both), and with every option (step B2).
 // =============================================================================
 
 import 'dart:io';
@@ -23,7 +24,8 @@ const _b1LeftOut = [
 ];
 
 /// Runs one program both ways and returns the differences (empty: equal).
-Future<List<String>> compareGhz(File source, Directory workDir) async {
+Future<List<String>> compareGhz(File source, Directory workDir,
+    {bool full = false}) async {
   final text = source.readAsStringSync();
   final areas = [
     for (final m in RegExp(r';\s*check-memory:\s*(0x[0-9A-Fa-f]+|\d+)\s+(\d+)')
@@ -38,14 +40,27 @@ Future<List<String>> compareGhz(File source, Directory workDir) async {
   final leftOut = {
     if (configM != null) ...configM.group(1)!.trim().split(RegExp(r'\s+')),
   };
-  final config = ghzB1Config(
-    pointerModes: !leftOut.contains('no-pointer-modes'),
-    subword: !leftOut.contains('no-subword'),
-    longBranches: !leftOut.contains('no-long-branches'),
-    immBextr: !leftOut.contains('no-imm-bextr'),
-    waitHalt: !leftOut.contains('no-wait-halt'),
-  );
-  final psimOptions = {...leftOut, ..._b1LeftOut};
+  bool has(String option) => !leftOut.contains('no-$option');
+  final config = full
+      ? ghzFullConfig(
+          multiplier: has('multiplier'),
+          divider: has('divider'),
+          shadowBank: has('shadow-bank'),
+          mboxReceive: has('mbox-receive'),
+          pointerModes: has('pointer-modes'),
+          subword: has('subword'),
+          longBranches: has('long-branches'),
+          immBextr: has('imm-bextr'),
+          waitHalt: has('wait-halt'),
+        )
+      : ghzB1Config(
+          pointerModes: has('pointer-modes'),
+          subword: has('subword'),
+          longBranches: has('long-branches'),
+          immBextr: has('imm-bextr'),
+          waitHalt: has('wait-halt'),
+        );
+  final psimOptions = {...leftOut, if (!full) ..._b1LeftOut};
 
   final binary = assemble(source, workDir,
       [if (leftOut.contains('no-long-branches')) '--no-long-branches']);
@@ -108,21 +123,23 @@ void main() {
       .map(int.parse)
       .toList();
 
-  group('Differential ISA test (psim vs ParticleGhzCore, step B1)', () {
-    for (final program in programs) {
-      test(program.uri.pathSegments.last, () async {
-        final diffs = await compareGhz(program, workDir);
-        expect(diffs, isEmpty, reason: diffs.join('\n'));
-      }, timeout: const Timeout(Duration(minutes: 5)));
-    }
-    for (final seed in seeds) {
-      test('random program, seed $seed', () async {
-        final source = File('${workDir.path}/random_$seed.asm')
-          ..writeAsStringSync(randomProgram(seed));
-        final diffs = await compareGhz(source, workDir);
-        expect(diffs, isEmpty, reason: '${source.path}\n${diffs.join('\n')}');
-      }, timeout: const Timeout(Duration(minutes: 5)));
-    }
-  });
+  for (final full in [false, true]) {
+    final which = full ? 'every option (B2)' : 'step B1\'s options';
+    group('Differential ISA test (psim vs ParticleGhzCore, $which)', () {
+      for (final program in programs) {
+        test(program.uri.pathSegments.last, () async {
+          final diffs = await compareGhz(program, workDir, full: full);
+          expect(diffs, isEmpty, reason: diffs.join('\n'));
+        }, timeout: const Timeout(Duration(minutes: 5)));
+      }
+      for (final seed in seeds) {
+        test('random program, seed $seed', () async {
+          final source = File('${workDir.path}/random_$seed.asm')
+            ..writeAsStringSync(randomProgram(seed));
+          final diffs = await compareGhz(source, workDir, full: full);
+          expect(diffs, isEmpty, reason: '${source.path}\n${diffs.join('\n')}');
+        }, timeout: const Timeout(Duration(minutes: 5)));
+      }
+    });
+  }
 }
-
