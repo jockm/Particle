@@ -482,7 +482,7 @@ asic-baseline: asic-preflight
 	echo "==> ORFS: $(ASIC_DESIGN) on $(ASIC_PLATFORM), target $(ORFS_TARGET), in Docker ($(ORFS_DOCKER_IMAGE))"; \
 	MSYS_NO_PATHCONV=1 docker run --rm $$USER_FLAG -v "$$HOST_ROOT:/work/particle" "$(ORFS_DOCKER_IMAGE)" \
 		bash -c 'cd /OpenROAD-flow-scripts && [ -f ./env.sh ] && source ./env.sh; exec make -C /OpenROAD-flow-scripts/flow DESIGN_CONFIG=/work/particle/asic/particle_core/config.mk WORK_HOME=/work/particle/$(ASIC_BLD)/orfs $(ASIC_ORFS_ARGS) $(ORFS_TARGET)'
-	@$(MAKE) --no-print-directory asic-report
+	@"$(MAKE)" --no-print-directory asic-report
 
 asic-report:
 	@$(PYTHON) asic/asic_report.py $(ASIC_PLATFORM) $(ASIC_DESIGN) $(ASIC_BLD)/orfs
