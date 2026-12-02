@@ -16,7 +16,9 @@
 // jump, or a redirect). It prints:
 //   * the run's cycles and RISC-V instructions (from the RV32 reference model
 //     running the same guest) and the cycles per RISC-V instruction, overall
-//     and for each phase, with the effective MHz: the clock (--clock-mhz,
+//     and for each phase, with the effective MHz at 10 MHz, 100 MHz, 1 GHz
+//     and 10 GHz (each phase at --clock-mhz's power of ten), and at the
+//     clock itself when it isn't a power of ten: the clock (--clock-mhz,
 //     default 100, the Particle cores' clock) over the cycles per RISC-V
 //     instruction, the clock of a RISC-V core running one instruction a
 //     cycle as fast. A phase starts when the guest stores a value from
@@ -452,8 +454,11 @@ Future<void> main(List<String> args) async {
   stdout.writeln('Parcore profile of ${opts['guest']}');
   stdout.writeln('  ${_num(cycles)} cycles for ${_num(instructions)} RISC-V instructions: '
       '${each(cycles, instructions)} cycles each');
-  stdout.writeln('  Effective MHz with the cores at $clockText MHz: ${mhz(cycles, instructions)} '
-      '(RISC-V instructions per microsecond)');
+  stdout.writeln('  Effective MHz (RISC-V instructions per microsecond): '
+      '${_decades(cycles / instructions)}');
+  if (!_isDecade(clockMhz)) {
+    stdout.writeln('    (with the cores at $clockText MHz: ${mhz(cycles, instructions)})');
+  }
   final a0Ok = a0 == ref.regs[10];
   stdout.writeln('  a0 = 0x${a0.toRadixString(16).padLeft(8, '0')} '
       '(${a0Ok ? 'matches the reference model' : 'DIFFERS from the reference model: 0x${ref.regs[10].toRadixString(16).padLeft(8, '0')}'})');
@@ -469,7 +474,10 @@ Future<void> main(List<String> args) async {
   ];
   if (phases.isNotEmpty) {
     stdout.writeln();
-    stdout.writeln('  Phase   RISC-V instructions      Cycles   Cycles each   Effective MHz');
+    final decade = _decadeOf(clockMhz);
+    String atDecade(int c, int n) => c == 0 ? '-' : _sig(decade * n / c);
+    stdout.writeln('  Phase   RISC-V instructions      Cycles   Cycles each   '
+        'Effective MHz at ${_clockName(decade)}');
     for (final i in phases) {
       final value = phaseSteps[i].$1;
       final steps = (i + 1 < phaseSteps.length ? phaseSteps[i + 1].$2 : instructions) -
@@ -479,7 +487,7 @@ Future<void> main(List<String> args) async {
       final stop = ledChanges.where((c) => c.$2 == next && (start == null || c.$1 > start)).firstOrNull?.$1;
       final c = (start != null && stop != null) ? stop - start : 0;
       stdout.writeln('  ${'$value'.padLeft(5)}   ${_num(steps).padLeft(19)}   ${_num(c).padLeft(10)}   '
-          '${each(c, steps).padLeft(11)}   ${mhz(c, steps).padLeft(13)}');
+          '${each(c, steps).padLeft(11)}   ${atDecade(c, steps).padLeft(13)}');
     }
   }
 
@@ -695,11 +703,46 @@ void _printGhz(String out, Map<String, (int, int, Map<int, (int, int)>)> perCore
   final best = busiestGhz.toDouble();
   final scaled = cycles * busiestGhz / busiestToday;
   stdout.writeln();
-  stdout.writeln('  At ${ghzMhz.toStringAsFixed(0)} MHz, $busiest the busiest:');
+  final atClock = _isDecade(ghzMhz) ? '' : '; at ${ghzMhz.toStringAsFixed(0)} MHz: ';
+  stdout.writeln('  $busiest the busiest. Effective MHz (RISC-V instructions per microsecond):');
   stdout.writeln('    at best (its own cycles, no waits): ${each(best)} cycles per RISC-V '
-      'instruction, ${mhz(best)} effective MHz');
+      'instruction: ${_decades(best / instructions)}'
+      '${atClock.isEmpty ? '' : '$atClock${mhz(best)}'}');
   stdout.writeln('    scaled (today\'s ${_num(cycles)} cycles x ${(busiestGhz / busiestToday).toStringAsFixed(2)}, '
-      'its growth): ${each(scaled)} cycles per RISC-V instruction, ${mhz(scaled)} effective MHz');
+      'its growth): ${each(scaled)} cycles per RISC-V instruction: ${_decades(scaled / instructions)}'
+      '${atClock.isEmpty ? '' : '$atClock${mhz(scaled)}'}');
   stdout.writeln();
   stdout.write(details);
 }
+
+/// Whether [mhz] is a power of ten (10 MHz, 100 MHz, 1 GHz, ...).
+bool _isDecade(double mhz) => _decadeOf(mhz) == mhz;
+
+/// The power of ten at or below [mhz].
+double _decadeOf(double mhz) {
+  var d = 1.0;
+  while (d * 10 <= mhz) {
+    d *= 10;
+  }
+  return d;
+}
+
+/// A clock in MHz as people say it: 10 MHz, 100 MHz, 1 GHz, 10 GHz.
+String _clockName(double mhz) =>
+    mhz >= 1000 ? '${(mhz / 1000).toStringAsFixed(0)} GHz' : '${mhz.toStringAsFixed(0)} MHz';
+
+/// [v] to three significant digits.
+String _sig(double v) {
+  if (v >= 100) return v.toStringAsFixed(0);
+  if (v >= 10) return v.toStringAsFixed(1);
+  if (v >= 1) return v.toStringAsFixed(2);
+  return v.toStringAsFixed(3);
+}
+
+/// The effective MHz at a clock of 10 MHz, 100 MHz, 1 GHz and 10 GHz, for
+/// [cyclesEach] cycles per RISC-V instruction: each a tenfold step, so a
+/// figure is easy to scale in one's head.
+String _decades(double cyclesEach) => [
+      for (final c in [10.0, 100.0, 1000.0, 10000.0])
+        '${_sig(c / cyclesEach)} at ${_clockName(c)}',
+    ].join(', ');
