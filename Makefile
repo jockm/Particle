@@ -5,6 +5,9 @@
 SHELL        := /bin/bash
 DART         ?= dart
 PYTHON       ?= $(shell command -v python3 2>/dev/null || echo python)
+# Quote it in a recipe line with no other shell characters ("$(PYTHON)" ...):
+# GnuWin32 make runs such a line without the shell, and Windows can't find
+# the POSIX path command -v gives
 
 ifeq ($(OS),Windows_NT)
 EXEEXT       := .exe
@@ -306,7 +309,7 @@ ulx3s-term:
 	@if [ -z "$(ULX3S_PORT)" ]; then \
 		echo "[FAIL] No USB serial port found: connect the ULX3S, or give ULX3S_PORT=/dev/..."; exit 1; \
 	fi
-	@$(PYTHON) $(ROHD_DIR)/boards/ulx3s/ulx3s_term.py $(ULX3S_PORT) $(ULX3S_BAUD)
+	@"$(PYTHON)" $(ROHD_DIR)/boards/ulx3s/ulx3s_term.py $(ULX3S_PORT) $(ULX3S_BAUD)
 
 term: ulx3s-term
 
@@ -437,7 +440,7 @@ pano-term:
 	@if [ -z "$(PANO_PORT)" ]; then \
 		echo "[FAIL] No USB serial port found: connect the adapter, or give PANO_PORT=/dev/..."; exit 1; \
 	fi
-	@$(PYTHON) $(ROHD_DIR)/boards/ulx3s/ulx3s_term.py $(PANO_PORT) $(PANO_BAUD)
+	@"$(PYTHON)" $(ROHD_DIR)/boards/ulx3s/ulx3s_term.py $(PANO_PORT) $(PANO_BAUD)
 
 # ------------------------------------------------------------------------------
 # ASIC: one Particle core on its own through OpenROAD-flow-scripts (ORFS), in
@@ -485,7 +488,7 @@ asic-baseline: asic-preflight
 	@"$(MAKE)" --no-print-directory asic-report
 
 asic-report:
-	@$(PYTHON) asic/asic_report.py $(ASIC_PLATFORM) $(ASIC_DESIGN) $(ASIC_BLD)/orfs
+	@"$(PYTHON)" asic/asic_report.py $(ASIC_PLATFORM) $(ASIC_DESIGN) $(ASIC_BLD)/orfs
 
 asic-clean:
 	@echo "==> Removing the ORFS outputs of $(ASIC_PLATFORM)/$(ASIC_DESIGN)"
