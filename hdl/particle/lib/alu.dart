@@ -76,11 +76,14 @@ class ParticleAlu extends Module {
     // ---- Rotator: shifts, rotates, BEXTR, BGET ----
     final s = b.getRange(0, 5);
     final left = anyOp([AluOps.shiftl, AluOps.rotl]);
-    final amount = mux(left, Const(0, width: 5) - s, s);
+    // A left rotate by s is a right rotate by 32 - s: by ~s (31 - s), then
+    // by 1 more, a fixed stage, so the amount needs no negation
+    final amount = s ^ left.replicate(5);
     var rot = a;
     for (var k = 0; k < 5; k++) {
       rot = ParticleRotateStage(rot, amount[k], 1 << k, name: 'rot_stage$k').y;
     }
+    rot = ParticleRotateStage(rot, left, 1, name: 'rot_stage_left').y;
     // leftMask bit i = (i >= s): the bits a left shift by s keeps.
     // rightMask is its mirror image: the bits a right shift by s keeps.
     final leftMaskBits = [

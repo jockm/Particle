@@ -141,6 +141,24 @@ _over:
 '''), 1 + 2);
   });
 
+  test('a register-relative branch waits a cycle for the result just ahead',
+      () async {
+    // BRANCH R1 jumps R1 halfwords on: over the two LDs
+    expect(await costOf('''
+    LD      R1, 3
+    BRANCH  R1
+    LD      R15, 15
+    LD      R15, 15
+'''), 2 + 1 + 3);
+    expect(await costOf('''
+    LD      R1, 3
+    ADD     R2, R2
+    BRANCH  R1
+    LD      R15, 15
+    LD      R15, 15
+'''), 3 + 3);
+  });
+
   test('a taken branch decided in EX: three bubbles; not taken: none',
       () async {
     expect(await costOf('''

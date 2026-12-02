@@ -229,6 +229,10 @@ class ParticleGhzCore extends Module {
     final qUsesA = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesA$i')];
     final qUsesB = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesB$i')];
     final qTwo = [for (var i = 0; i < qCap; i++) Logic(name: 'qTwo$i')];
+    // A register-relative branch, its offset in A (BRANCH, RJUMP, JTBL) or
+    // B (FBRA/BBRA.cc Rl) (554d)
+    final qRegBrA = [for (var i = 0; i < qCap; i++) Logic(name: 'qRegBrA$i')];
+    final qRegBrB = [for (var i = 0; i < qCap; i++) Logic(name: 'qRegBrB$i')];
     final qCount = Logic(name: 'qCount', width: 4);
     final qPc = Logic(name: 'qPc', width: 32); // the PC of q0
 
@@ -238,16 +242,14 @@ class ParticleGhzCore extends Module {
     final exA = Logic(name: 'exA', width: 32); // registers as read in ID
     final exB = Logic(name: 'exB', width: 32);
     // Forwarding selects, one-hot: MEM1's two results, MEM2's, WB's
-    // (bit 6: the register file's value, 553a)
-    final exFa = Logic(name: 'exFa', width: 7);
-    final exFb = Logic(name: 'exFb', width: 7);
+    // EX forwards only from MEM1 (554a): MEM1's r2, r1, or the operand as
+    // ID made it (the other stages' values already forwarded there)
+    final exFa = Logic(name: 'exFa', width: 3);
+    final exFb = Logic(name: 'exFb', width: 3);
     final exRr = Logic(name: 'exRr', width: 4);
     final exRl = Logic(name: 'exRl', width: 4);
     final exImm16 = Logic(name: 'exImm16', width: 16);
     final exAluOp = Logic(name: 'exAluOp', width: 5);
-    final exAluAisB = Logic(name: 'exAluAisB');
-    final exAluUseImm = Logic(name: 'exAluUseImm');
-    final exAluImm = Logic(name: 'exAluImm', width: 32);
     final exConst = Logic(name: 'exConst', width: 32); // LD imm, LDI, CPUINFO
     final exLink = Logic(name: 'exLink', width: 32); // PC + 2 (or + 4)
     // The result's source (one-hot): ALU, constant, Rl (LD), PUSH4, PUSH8,
@@ -268,6 +270,7 @@ class ParticleGhzCore extends Module {
     final exPre = Logic(name: 'exPre');
     final exInc = Logic(name: 'exInc');
     final exSelfPtr = Logic(name: 'exSelfPtr'); // a store through Rr == Rl
+    final exPtrStep = Logic(name: 'exPtrStep', width: 32); // +/- the size
     // FIFO and MBOX: R, W, STAT, TRYR, TRYW, MBOX Imm4, MBOX Rl
     final exFifo = Logic(name: 'exFifo', width: 7);
     // Control: branch offset source (one-hot: imm8, imm4, Rl, Rr, JTBL,
@@ -311,7 +314,7 @@ class ParticleGhzCore extends Module {
     final m1Store = Logic(name: 'm1Store');
     final m1Tas = Logic(name: 'm1Tas');
     final m1TasSecond = Logic(name: 'm1TasSecond'); // TAS's write cycle
-    final m1InWin = Logic(name: 'm1InWin'); // the access is in the window
+    final m1SelfPtr = Logic(name: 'm1SelfPtr'); // stores m1R2, the new pointer
     final m1Fifo = Logic(name: 'm1Fifo', width: 7);
     final m1Chan = Logic(name: 'm1Chan', width: 2);
     final m1PushData = Logic(name: 'm1PushData', width: 32);
@@ -330,6 +333,7 @@ class ParticleGhzCore extends Module {
 
     // MEM2
     final m2Valid = Logic(name: 'm2Valid');
+    final m2R1Out = Logic(name: 'm2R1Out', width: 32); // a load's, aligned
     final m2Load = Logic(name: 'm2Load');
     final m2FromImem = Logic(name: 'm2FromImem');
     final m2Size = Logic(name: 'm2Size', width: 2);
@@ -389,6 +393,8 @@ class ParticleGhzCore extends Module {
     // IF1 / IF2: fetch
     // =========================================================================
     // MEM1's load or store in the window takes the instruction memory's port
+    // The window check, in MEM1 from the registered address (554e)
+    final m1InWin = inWindow(m1Addr).named('m1InWin');
     final m1UsesImem =
         (m1Live & (m1Load | m1Store | m1Tas) & m1InWin).named('m1UsesImem');
     // Where fetch reads: the redirect target, or the next word
@@ -577,10 +583,6 @@ class ParticleGhzCore extends Module {
       if (config.enableImmBextr) ParticleOpcodes.bextrImm,
     ]);
     final iAluR14 = iAny(aluR14Ops);
-    final iAluAisB = iAny([
-      ParticleOpcodes.clz,
-      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
-    ]);
 
     // Constants (result known in ID)
     final cpuinfoItems = <int, int>{
@@ -634,6 +636,8 @@ class ParticleGhzCore extends Module {
         mux<Logic>(iGroup.eq(c4(1)), Const(0, width: 2),
             mux<Logic>(iGroup.eq(c4(2)), Const(1, width: 2), Const(2, width: 2))));
     final iPtrReg = mux<Logic>(iStore, iRr, iRl);
+    final iStepSize = mux<Logic>(iSize.eq(Const(0, width: 2)), c32(1),
+        mux<Logic>(iSize.eq(Const(1, width: 2)), c32(2), c32(4)));
 
     // FIFO and MBOX
     final iFifo = [
@@ -839,25 +843,21 @@ class ParticleGhzCore extends Module {
     final noACodes = [
       ParticleOpcodes.ld, ParticleOpcodes.ldImm4, ParticleOpcodes.ldImm8,
       ParticleOpcodes.ldNegImm4, ParticleOpcodes.ldNegImm8,
-      ParticleOpcodes.ldi, ParticleOpcodes.ldis, ParticleOpcodes.clz,
+      ParticleOpcodes.ldi, ParticleOpcodes.ldis,
       ParticleOpcodes.trapImm4, ParticleOpcodes.fbraImm8,
       ParticleOpcodes.bbraImm8, ParticleOpcodes.cpuinfo,
       ParticleOpcodes.ei, ParticleOpcodes.di, ParticleOpcodes.reti,
       ParticleOpcodes.waitOp, ParticleOpcodes.haltOp,
       ParticleOpcodes.fifoR, ParticleOpcodes.fifoStat,
-      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
       if (config.enableLongBranches) ...[
         ParticleOpcodes.lea, ParticleOpcodes.braDisp16,
         ParticleOpcodes.rjumpDisp16,
       ],
-      ...loadCodes,
     ];
     final usesBCodes = {
       ...aluRrCodes.where(
           (k) => !aluImmCodes.contains(k) && !unaryCodes.contains(k)),
-      ParticleOpcodes.clz,
-      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
-      ...loadCodes, ...storeCodes, ParticleOpcodes.tas,
+      ...storeCodes, ParticleOpcodes.tas,
       ParticleOpcodes.ld, ParticleOpcodes.fbraZR, ParticleOpcodes.fbraNR,
       ParticleOpcodes.fbraPR, ParticleOpcodes.bbraZR, ParticleOpcodes.bbraNR,
       ParticleOpcodes.bbraPR, ParticleOpcodes.fifoR, ParticleOpcodes.fifoW,
@@ -867,66 +867,44 @@ class ParticleGhzCore extends Module {
         ParticleOpcodes.beqDisp16, ParticleOpcodes.bneDisp16,
       ],
     };
-    ({Logic srcA, Logic usesA, Logic usesB, Logic two}) predecode(Logic half) {
+    // Loads, CLZ and BEXTR imm read Rl as A (554b, g)
+    final aFromRlCodes = [
+      ...loadCodes,
+      ParticleOpcodes.clz,
+      if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+    ];
+    const regBrACodes = [
+      ParticleOpcodes.branch, ParticleOpcodes.rjump, ParticleOpcodes.jtbl,
+    ];
+    const regBrBCodes = [
+      ParticleOpcodes.fbraZR, ParticleOpcodes.fbraNR, ParticleOpcodes.fbraPR,
+      ParticleOpcodes.bbraZR, ParticleOpcodes.bbraNR, ParticleOpcodes.bbraPR,
+    ];
+    ({
+      Logic srcA,
+      Logic usesA,
+      Logic usesB,
+      Logic two,
+      Logic regBrA,
+      Logic regBrB,
+    }) predecode(Logic half) {
       final opc = half.slice(15, 8);
       Logic anyOf(Iterable<int> codes) => codes
           .map((c) => opc.eq(Const(c, width: 8)))
           .fold<Logic>(Const(0), (a, b) => a | b);
       return (
-        srcA: mux<Logic>(anyOf(readsR14), c4(14), half.slice(7, 4)),
+        srcA: mux<Logic>(anyOf(readsR14), c4(14),
+            mux<Logic>(anyOf(aFromRlCodes), half.slice(3, 0), half.slice(7, 4))),
         usesA: ~anyOf(noACodes),
         usesB: anyOf(usesBCodes),
         two: anyOf(twoWordOps),
+        regBrA: anyOf(regBrACodes),
+        regBrB: anyOf(regBrBCodes),
       );
     }
 
     final iUsesA = qUsesA[0];
     final iUsesB = qUsesB[0];
-
-    // Forwarding: the youngest writer of each source among EX, MEM1 and
-    // MEM2. EX takes its value from where that writer will be then (MEM1,
-    // MEM2 or WB). A late value from EX or MEM1 isn't ready by then: the
-    // masks below stall ID.
-    Logic source(Logic s, Logic uses) {
-      final real = uses & ~s.eq(0);
-      Logic hit(Logic v, Logic live, Logic d) => live & v & d.eq(s);
-      final e2 = hit(exD2v, exLive, exD2), e1 = hit(exD1v, exLive, exD1);
-      final a2 = hit(m1D2v, m1Live, m1D2), a1 = hit(m1D1v, m1Live, m1D1);
-      final b2 = hit(m2D2v, m2Valid, m2D2), b1 = hit(m2D1v, m2Valid, m2D1);
-      final inE = e2 | e1, inA = a2 | a1;
-      // MEM1's r2, r1; MEM2's r2, r1; WB's r2, r1 (bit 0 .. 5); the
-      // register (bit 6)
-      final sel = [
-        real & e2,
-        real & ~e2 & e1,
-        real & ~inE & a2,
-        real & ~inE & ~a2 & a1,
-        real & ~inE & ~inA & b2,
-        real & ~inE & ~inA & ~b2 & b1,
-        // None: the register file's value (553a)
-        ~(real & (inE | inA | b2 | b1)),
-      ].rconcat();
-      return sel;
-    }
-
-    final srcA = source(iSrcA, iUsesA);
-    final srcB = source(iSrcB, iUsesB);
-    // The stall (552b): the registers whose youngest writer in EX or MEM1
-    // is late, picked by the sources
-    final lateMask = (exLm | (m1Lm & ~exWm)).named('lateMask');
-    Logic lateAt(Logic s) {
-      final r = Logic(name: 'lateAt', width: 1);
-      Combinational([
-        r < Const(0),
-        Case(s, [
-          for (var i = 1; i < 16; i++) CaseItem(c4(i), [r < lateMask[i]]),
-        ]),
-      ]);
-      return r;
-    }
-
-    final iStall = ((iUsesA & lateAt(iSrcA)) | (iUsesB & lateAt(iSrcB)))
-        .named('iStall');
 
     // Register read, with WB's writes (this cycle's) bypassed
     Logic readReg(Logic s) {
@@ -940,8 +918,59 @@ class ParticleGhzCore extends Module {
       return mux<Logic>(wbD2v & wbD2.eq(s), wbR2, mux<Logic>(wbD1v & wbD1.eq(s), wbR1, rf));
     }
 
-    final iValA = readReg(iSrcA).named('iValA');
-    final iValB = readReg(iSrcB).named('iValB');
+    // Forwarding: the youngest writer of each source among EX, MEM1 and
+    // MEM2. A writer now in MEM1 or MEM2 has its value already: ID forwards
+    // it into the operand register (554a). A writer now in EX will be in
+    // MEM1: EX forwards from there. A late value from EX or MEM1 isn't ready
+    // by then: the masks below stall ID.
+    ({Logic sel, Logic val}) source(Logic s, Logic uses, Logic rf) {
+      final real = uses & ~s.eq(0);
+      Logic hit(Logic v, Logic live, Logic d) => live & v & d.eq(s);
+      final e2 = hit(exD2v, exLive, exD2), e1 = hit(exD1v, exLive, exD1);
+      final a2 = hit(m1D2v, m1Live, m1D2), a1 = hit(m1D1v, m1Live, m1D1);
+      final b2 = hit(m2D2v, m2Valid, m2D2), b1 = hit(m2D1v, m2Valid, m2D1);
+      final inE = e2 | e1, inA = a2 | a1;
+      // EX's selects: MEM1's r2, r1, or the operand
+      final sel = [
+        real & e2,
+        real & ~e2 & e1,
+        ~(real & inE),
+      ].rconcat();
+      Logic term(Logic en, Logic v) => v & en.replicate(32);
+      final val = [
+        term(a2, m1R2),
+        term(~a2 & a1, m1R1),
+        term(~inA & b2, m2R2),
+        term(~inA & ~b2 & b1, m2R1Out),
+        term(~inA & ~b2 & ~b1, rf),
+      ].reduce((x, y) => x | y);
+      return (sel: sel, val: val);
+    }
+
+    final srcA = source(iSrcA, iUsesA, readReg(iSrcA));
+    final srcB = source(iSrcB, iUsesB, readReg(iSrcB));
+    // The stall (552b): the registers whose youngest writer in EX or MEM1
+    // is late, picked by the sources
+    final lateMask = (exLm | (m1Lm & ~exWm)).named('lateMask');
+    Logic bitAt(Logic mask, Logic s) {
+      final r = Logic(name: 'maskAt', width: 1);
+      Combinational([
+        r < Const(0),
+        Case(s, [
+          for (var i = 1; i < 16; i++) CaseItem(c4(i), [r < mask[i]]),
+        ]),
+      ]);
+      return r;
+    }
+
+    // A register-relative branch takes its offset unforwarded (554d): it
+    // waits a cycle when EX writes the offset's register
+    final iStall = ((iUsesA & bitAt(lateMask, iSrcA)) |
+            (iUsesB & bitAt(lateMask, iSrcB)) |
+            (qRegBrA[0] & bitAt(exWm, iSrcA)) |
+            (qRegBrB[0] & bitAt(exWm, iSrcB)))
+        .named('iStall');
+
 
     // ID advances into EX
     final idAdvance = (iReady & ~iStall & ~hold).named('idAdvance');
@@ -951,29 +980,24 @@ class ParticleGhzCore extends Module {
     // =========================================================================
     // One-hot, so an AND-OR rather than a chain of muxes
     Logic pick(Logic sel, Logic reg) {
-      final srcs = [m1R2, m1R1, m2R2, m2R1, wbR2, wbR1];
       Logic term(Logic en, Logic v) => v & en.replicate(32);
-      return [
-        for (var i = 0; i < 6; i++) term(sel[i], srcs[i]),
-        term(sel[6], reg),
-      ].reduce((a, b) => a | b);
+      return term(sel[0], m1R2) | term(sel[1], m1R1) | term(sel[2], reg);
     }
     final valA = pick(exFa, exA).named('valA');
     final valB = pick(exFb, exB).named('valB');
 
     final alu = ParticleAlu(
-      operandA: mux<Logic>(exAluAisB, valB, valA),
-      operandB: mux<Logic>(exAluUseImm, exAluImm, valB),
+      // ID put an immediate in B, and Rl in A for CLZ and BEXTR imm (554b)
+      operandA: valA,
+      operandB: valB,
       aluOp: exAluOp,
     );
 
-    // Memory: the pointer is Rl for loads, Rr for stores
-    final size = mux<Logic>(exSize.eq(Const(0, width: 2)), c32(1),
-        mux<Logic>(exSize.eq(Const(1, width: 2)), c32(2), c32(4)));
-    final ptr = mux<Logic>(exStore, valA, valB);
-    final newPtr = (ptr + mux<Logic>(exInc, size, c32(0) - size)).named('newPtr');
-    final effAddr = mux<Logic>(exTas, valA, mux<Logic>(exPtr & exPre, newPtr, ptr)).named('effAddr');
-    final storeVal = mux<Logic>(exSelfPtr, newPtr, valB);
+    // Memory
+    // The pointer is A (554g: ID makes Rl A for loads); its step, +/- the
+    // size, came from ID
+    final newPtr = (valA + exPtrStep).named('newPtr');
+    final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
     final memAccess = exLoad | exStore | exTas;
     final misaligned = (memAccess &
             ((exSize.eq(Const(1, width: 2)) & effAddr[0]) |
@@ -988,12 +1012,13 @@ class ParticleGhzCore extends Module {
     Combinational([
       Case(exRl.getRange(0, 2), [
         for (var k = 0; k < 4; k++)
-          CaseItem(Const(k, width: 2), [jtblOff < (valA << k)]),
+          CaseItem(Const(k, width: 2), [jtblOff < (exA << k)]),
       ]),
     ]);
     Logic offTerm(Logic en, Logic v) => v.getRange(0, 31) & en.replicate(31);
-    final regOff = (offTerm(exBrOff[2], valB) |
-            offTerm(exBrOff[3], valA) |
+    // Unforwarded (554d): ID waited if the instruction ahead wrote it
+    final regOff = (offTerm(exBrOff[2], exB) |
+            offTerm(exBrOff[3], exA) |
             offTerm(exBrOff[4], jtblOff))
         .named('regOff');
     final offsetX =
@@ -1058,19 +1083,21 @@ class ParticleGhzCore extends Module {
     final m1Mem = m1Load | m1Store | m1Tas;
     final m1Write = m1Store | (m1Tas & m1TasSecond);
     final lane = m1Addr.slice(1, 0);
+    // A store through Rr == Rl stores the new pointer, m1R2 (554f)
+    final storeData = mux<Logic>(m1SelfPtr, m1R2, m1WData).named('storeData');
     final wMask = Logic(name: 'wMask', width: 32);
     final wData = Logic(name: 'wData', width: 32);
     Combinational([
       If(m1Size.eq(Const(2, width: 2)), then: [
         wMask < c32(0xFFFFFFFF),
-        wData < m1WData,
+        wData < storeData,
       ], orElse: [
         If(m1Size.eq(Const(1, width: 2)), then: [
           wMask < mux<Logic>(lane[1], c32(0xFFFF0000), c32(0x0000FFFF)),
-          wData < [m1WData.slice(15, 0), m1WData.slice(15, 0)].concat(),
+          wData < [storeData.slice(15, 0), storeData.slice(15, 0)].concat(),
         ], orElse: [
           wMask < (c32(0xFF) << (lane.zeroExtend(32) << 3)),
-          wData < m1WData.slice(7, 0).replicate(4),
+          wData < storeData.slice(7, 0).replicate(4),
         ]),
       ]),
     ]);
@@ -1151,7 +1178,7 @@ class ParticleGhzCore extends Module {
         ]),
       ]),
     ]);
-    final m2R1Out = mux<Logic>(m2Load, ldData, m2R1);
+    m2R1Out <= mux<Logic>(m2Load, ldData, m2R1);
 
     retireValid = exFire;
     retirePc = exPc;
@@ -1191,17 +1218,23 @@ class ParticleGhzCore extends Module {
       usesA: mux<Logic>(f2SkipLow, preHi.usesA, preLo.usesA) & ~appFault,
       usesB: mux<Logic>(f2SkipLow, preHi.usesB, preLo.usesB) & ~appFault,
       two: mux<Logic>(f2SkipLow, preHi.two, preLo.two),
+      regBrA: mux<Logic>(f2SkipLow, preHi.regBrA, preLo.regBrA),
+      regBrB: mux<Logic>(f2SkipLow, preHi.regBrB, preLo.regBrB),
     );
     final app1Pre = preHi;
 
     // The queue's next state for each number of halfwords ID may take (0, 1,
     // 2), made without waiting for ID's stall (552a), which then picks one
-    final fields = <List<Logic>>[q, qF, qSrcA, qUsesA, qUsesB, qTwo];
+    final fields = <List<Logic>>[
+      q, qF, qSrcA, qUsesA, qUsesB, qTwo, qRegBrA, qRegBrB,
+    ];
     final appVals0 = <Logic>[
       app0, appFault, app0Pre.srcA, app0Pre.usesA, app0Pre.usesB, app0Pre.two,
+      app0Pre.regBrA & ~appFault, app0Pre.regBrB & ~appFault,
     ];
     final appVals1 = <Logic>[
       app1, Const(0), app1Pre.srcA, app1Pre.usesA, app1Pre.usesB, app1Pre.two,
+      app1Pre.regBrA, app1Pre.regBrB,
     ];
     final take2 = (idAdvance & iTwoWord & ~qF[0]).named('take2');
     final take1 = (idAdvance & ~(iTwoWord & ~qF[0])).named('take1');
@@ -1308,17 +1341,14 @@ class ParticleGhzCore extends Module {
       exValid < idAdvance | (hold & exLive),
       If(~hold, then: [
         exPc < qPc,
-        exA < iValA,
-        exB < iValB,
-        exFa < srcA,
-        exFb < srcB,
+        exA < srcA.val,
+        exB < mux<Logic>(iAluUseImm, iAluImm, srcB.val),
+        exFa < srcA.sel,
+        exFb < srcB.sel,
         exRr < iRr,
         exRl < iRl,
         exImm16 < mux<Logic>(iTwoWord, iImm16, iInst),
         exAluOp < iAluOp,
-        exAluAisB < iAluAisB,
-        exAluUseImm < iAluUseImm,
-        exAluImm < iAluImm,
         exConst < iConst,
         exLink < iLink,
         exRes < iRes,
@@ -1336,6 +1366,7 @@ class ParticleGhzCore extends Module {
         exPre < iPre,
         exInc < iInc,
         exSelfPtr < iPtr & iStore & iRr.eq(iRl),
+        exPtrStep < mux<Logic>(iInc, iStepSize, c32(0) - iStepSize),
         exFifo < mux<Logic>(iFault, Const(0, width: 7), iFifo),
         exBrOff < iBrOff,
         exBrConstOff < iBrConstOff,
@@ -1359,8 +1390,8 @@ class ParticleGhzCore extends Module {
         // them from move on)
         exA < valA,
         exB < valB,
-        exFa < Const(1 << 6, width: 7),
-        exFb < Const(1 << 6, width: 7),
+        exFa < Const(1 << 2, width: 3),
+        exFb < Const(1 << 2, width: 3),
       ]),
 
       // ---- The hazard masks follow their instructions ----
@@ -1374,13 +1405,13 @@ class ParticleGhzCore extends Module {
         m1Valid < Const(1),
         m1Pc < exPc,
         m1Addr < effAddr,
-        m1WData < mux<Logic>(exTas, valB, storeVal),
+        m1WData < valB,
+        m1SelfPtr < exSelfPtr,
         m1Size < exSize,
         m1Load < exLoad & ~exception,
         m1Store < exStore & ~exception,
         m1Tas < exTas & ~exception,
         m1TasSecond < Const(0),
-        m1InWin < inWindow(effAddr),
         m1Fifo < mux<Logic>(exception, Const(0, width: 7), exFifo),
         m1Chan < valB.slice(1, 0),
         m1PushData < valA,
