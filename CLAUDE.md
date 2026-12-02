@@ -17,19 +17,20 @@ with these headings. A section with nothing in it says "None."
 
 Rules for commands:
 
-* Every command is in its own fenced code block, so it can be copied with the
+* Commands are always in fenced code blocks, so they can be copied with the
   copy icon. Never put a command inside a sentence, a table or a bullet.
-* One block per thing to run; nothing in a block but the command.
-* No punctuation after a command, and nothing to edit before running it.
+* Install is one block: both `ditto` commands.
+* Add and commit is one block: `git add`, the commit with its heredoc message,
+  and `git push`.
+* For runs, the commands meant to be run together go in one block.
+* Nothing in a block but commands: no punctuation after a command, and
+  nothing to edit before running it.
 * Explanations and results come before these sections, never mixed into them.
 
 Install, for a zip `X.zip`:
 
 ```
 ditto -x -k --noextattr --norsrc ~/Downloads/X.zip /tmp/X
-```
-
-```
 ditto --noextattr --norsrc /tmp/X/particle-update .
 ```
 
