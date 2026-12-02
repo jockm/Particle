@@ -281,7 +281,9 @@ class ParticleGhzCore extends Module {
     // a backward branch (553b); and whether a register-sourced offset is
     // inverted
     final exBrConstOff = Logic(name: 'exBrConstOff', width: 31);
-    final exBrRegBack = Logic(name: 'exBrRegBack');
+    // Which register offset (one-hot, 555a): Rr << 0, 1, 2, 3 (JTBL's
+    // shift decided in ID), Rl, Rl inverted (a backward branch)
+    final exOffSel = Logic(name: 'exOffSel', width: 6);
     final exBrCarry = Logic(name: 'exBrCarry');
     final exBrCond = Logic(name: 'exBrCond', width: 7);
     final exBrAbs = Logic(name: 'exBrAbs');
@@ -1006,23 +1008,16 @@ class ParticleGhzCore extends Module {
 
     // Branches: one adder on halfwords, pc/2 + offset (+1 for JTBL), or
     // pc/2 - offset
-    // The offset: the constant part from ID, or one from a register
-    // (one-hot, 553b): Rl, Rr, or JTBL's Rr << Rl[1:0]
-    final jtblOff = Logic(name: 'jtblOff', width: 32);
-    Combinational([
-      Case(exRl.getRange(0, 2), [
-        for (var k = 0; k < 4; k++)
-          CaseItem(Const(k, width: 2), [jtblOff < (exA << k)]),
-      ]),
-    ]);
-    Logic offTerm(Logic en, Logic v) => v.getRange(0, 31) & en.replicate(31);
-    // Unforwarded (554d): ID waited if the instruction ahead wrote it
-    final regOff = (offTerm(exBrOff[2], exB) |
-            offTerm(exBrOff[3], exA) |
-            offTerm(exBrOff[4], jtblOff))
-        .named('regOff');
-    final offsetX =
-        (exBrConstOff | (regOff ^ exBrRegBack.replicate(31))).named('brOffsetX');
+    // The offset: the constant part from ID (inverted there for a backward
+    // branch), or one from a register, unforwarded (554d), picked by ID's
+    // one-hot select (555a): Rr << 0..3 (JTBL's Rr << Rl[1:0]), Rl, ~Rl
+    Logic offTerm(int b, Logic v) => v.getRange(0, 31) & exOffSel[b].replicate(31);
+    final offsetX = [
+      for (var k = 0; k < 4; k++) offTerm(k, exA << k),
+      offTerm(4, exB),
+      offTerm(5, ~exB),
+      exBrConstOff,
+    ].reduce((a, b) => a | b).named('brOffsetX');
     final brSum = ([Const(0), exPc.getRange(1, 32), Const(1)].concat() +
             [Const(0), offsetX, exBrCarry].concat())
         .named('brSum');
@@ -1040,9 +1035,11 @@ class ParticleGhzCore extends Module {
             (exBrCond[6] & ~isEq))
         .named('condMet');
     final brTaken = (exBranch & condMet).named('brTaken');
-    final brTarget =
-        mux<Logic>(exBrAbs, mux<Logic>(exReti, epc, valA), relTarget).named('brTarget');
-    final oddTarget = (brTaken & brTarget[0]).named('oddTarget');
+    // Only an absolute target (JMP, RETI) can be odd: a relative one keeps
+    // the PC's bit 0, always 0 (555b)
+    final absTarget = mux<Logic>(exReti, epc, valA).named('absTarget');
+    final brTarget = mux<Logic>(exBrAbs, absTarget, relTarget).named('brTarget');
+    final oddTarget = (brTaken & exBrAbs & absTarget[0]).named('oddTarget');
 
     // The result (early)
     // One-hot (553b)
@@ -1370,7 +1367,14 @@ class ParticleGhzCore extends Module {
         exFifo < mux<Logic>(iFault, Const(0, width: 7), iFifo),
         exBrOff < iBrOff,
         exBrConstOff < iBrConstOff,
-        exBrRegBack < iBrBack & (iBrOff[2] | iBrOff[3] | iBrOff[4]),
+        exOffSel < [
+          iBrOff[3] | (iBrOff[4] & iRl.slice(1, 0).eq(Const(0, width: 2))),
+          iBrOff[4] & iRl.slice(1, 0).eq(Const(1, width: 2)),
+          iBrOff[4] & iRl.slice(1, 0).eq(Const(2, width: 2)),
+          iBrOff[4] & iRl.slice(1, 0).eq(Const(3, width: 2)),
+          iBrOff[2] & ~iBrBack,
+          iBrOff[2] & iBrBack,
+        ].rconcat(),
         exBrCarry < iBrCarry,
         exBrCond < iBrCond,
         exBrAbs < iBrAbs,
@@ -1428,7 +1432,7 @@ class ParticleGhzCore extends Module {
         m1D2 < mux<Logic>(oddTarget & ~exception, c4(14), exD2),
         m1D2v < ~exception & (exD2v | oddTarget),
         m1D2late < exD2late,
-        m1R2 < mux<Logic>(oddTarget, brTarget, newPtr),
+        m1R2 < mux<Logic>(oddTarget, absTarget, newPtr),
       ], orElse: [
         If(hold, then: [
           If(~m1Live, then: [m1Valid < Const(0)]),
