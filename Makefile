@@ -77,7 +77,7 @@ MULTI_NAMES   := $(filter-out ._%,$(notdir $(patsubst %/,%,$(wildcard $(MULTI_RO
 MULTI_BINS    := $(patsubst %,$(BUILD_DIR)/%.bin,$(MULTI_NAMES))
 MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
 
-.PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-ghz test-parcore test-parcore-isa test-sim test-sim-cluster compiler-tests test-lint \
+.PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-ghz bench-ghz test-parcore test-parcore-isa test-sim test-sim-cluster compiler-tests test-lint \
         lint lint-asm build generate generate-particle generate-parcore \
         generate-ulx3s ulx3s-bit ulx3s-size ulx3s-timing ulx3s-prog ulx3s-flash ulx3s-term firmware apps clean help \
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz parcore-profile-ghz-cores \
@@ -105,6 +105,9 @@ help:
 	@echo "  make test-particle    - Run Particle single-core ROHD tests (includes the differential ISA test)"
 	@echo "  make test-particle-isa - Compare the core with psim: test/isa programs and random programs (ISA_RANDOM_SEEDS=...)"
 	@echo "  make test-ghz          - The GHz core (ParticleGhzCore): its differential ISA test and its own tests"
+	@echo "  make bench-ghz         - The core-level benchmarks (apps/bench) on today's core and the GHz core:"
+	@echo "                           cycles, CPI, time at each core's clock, the GHz core's bubbles (Verilator;"
+	@echo "                           BENCH_ONLY=name for one program)"
 	@echo "  make test-parcore     - Run Parcore multi-core tests (Verilator; PARCORE_FAST_SIM=0 for the ROHD simulator)"
 	@echo "  make test-parcore-isa - Build and run official RISC-V ISA tests (rv32ui, rv32um, rv32uzbb)"
 	@echo "  make test-sim         - Run instruction simulator verification"
@@ -713,6 +716,11 @@ test-particle-isa: $(PARTICLE_TEST_DEPS)
 test-ghz: $(PARTICLE_TEST_DEPS)
 	@echo "==> Running the GHz core's tests (psim vs ParticleGhzCore, and its own)..."
 	@cd $(ROHD_DIR) && $(if $(filter undefined,$(origin ISA_RANDOM_SEEDS)),,ISA_RANDOM_SEEDS="$(ISA_RANDOM_SEEDS)") $(DART) test test/ghz_isa_diff_test.dart test/ghz_core_test.dart
+
+bench-ghz: $(PARTICLE_TEST_DEPS) $(ACTION_BIN)
+	@echo "==> The core-level benchmarks (apps/bench) on today's core and the GHz core..."
+	@cd $(ROHD_DIR) && $(DART) run bin/bench_cores.dart $(if $(BENCH_ONLY),--only $(BENCH_ONLY))
+	@$(DOT_CLEAN_CMD)
 
 test-parcore: setup firmware guest-tests
 	@echo "==> Running Parcore unit tests..."

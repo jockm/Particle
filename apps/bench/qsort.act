@@ -1,0 +1,43 @@
+// Benchmark (Action): recursive quicksort (core level; road_to_ghz.md 570).
+// Sorts 120 pseudo-random words: recursion, data-dependent branches,
+// array accesses through an open array. Leaves 1 in ok if sorted, and a
+// checksum.
+u32 ok;
+u32 sum;
+
+void quicksort(u32 a[], s32 lo, s32 hi) {
+    if (lo >= hi) return;
+    u32 pivot = a[u32((lo + hi) / 2)];
+    s32 i = lo;
+    s32 j = hi;
+    while (i <= j) {
+        while (a[u32(i)] < pivot) i += 1;
+        while (a[u32(j)] > pivot) j -= 1;
+        if (i <= j) {
+            u32 t = a[u32(i)];
+            a[u32(i)] = a[u32(j)];
+            a[u32(j)] = t;
+            i += 1;
+            j -= 1;
+        }
+    }
+    quicksort(a, lo, j);
+    quicksort(a, i, hi);
+}
+
+void main() {
+    u32 a[120];
+    u32 x = 1;
+    for (u32 i : 0..120) {
+        x = x * 1103515245 + 12345;
+        a[i] = x >> 8;
+    }
+    quicksort(a, 0, 119);
+    ok = 1;
+    sum = a[0];
+    for (u32 i : 1..120) {
+        if (a[i] < a[i - 1]) ok = 0;
+        sum += a[i];
+    }
+    asm("LDI R14, _ok\nLD32 R1, (R14)\nLDI R14, _sum\nLD32 R2, (R14)\nHALT");
+}

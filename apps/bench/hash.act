@@ -1,0 +1,32 @@
+// Benchmark (Action): string hashing (core level; road_to_ghz.md 570).
+// Builds 24 strings and takes their FNV-1a hashes: byte loads,
+// multiplies and calls. The combined hash stays in a global for the check.
+u32 result;
+
+u32 fnv1a(string s) {
+    u32 h = 2166136261;
+    u32 i = 0;
+    while (s[i] != 0) {
+        h ^= u32(s[i]);
+        h *= 16777619;
+        i += 1;
+    }
+    return h;
+}
+
+void main() {
+    string buf[48];
+    u32 acc = 0;
+    for (u32 round : 0..1) {
+        for (u32 k : 0..24) {
+            u32 len = 8 + (k % 32);
+            for (u32 i : 0..len) {
+                buf[i] = u8('a' + ((i * 7 + k + round) % 26));
+            }
+            buf[len] = 0;
+            acc = (acc ^ fnv1a(buf)) + k;
+        }
+    }
+    result = acc;
+    asm("LDI R14, _result\nLD32 R1, (R14)\nHALT");
+}

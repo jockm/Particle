@@ -1,0 +1,40 @@
+// Benchmark (Action): a small particle system (core level; road_to_ghz.md
+// 570). An array of user-defined types moved by a method for 12 steps,
+// bouncing off walls: field accesses, method calls, signed arithmetic and
+// branches. Leaves a checksum of the positions.
+type Particle {
+    s32 x;
+    s32 y;
+    s32 dx;
+    s32 dy;
+}
+
+u32 check;
+
+void Particle.step() {
+    this.x += this.dx;
+    this.y += this.dy;
+    if (this.x < 0 || this.x > 1000) this.dx = -this.dx;
+    if (this.y < 0 || this.y > 700) this.dy = -this.dy;
+}
+
+void main() {
+    Particle ps[48];
+    for (u32 i : 0..48) {
+        ps[i].x = s32(i * 19 % 1000);
+        ps[i].y = s32(i * 31 % 700);
+        ps[i].dx = s32(i % 7) - 3;
+        ps[i].dy = s32(i % 5) - 2;
+    }
+    for (u32 t : 0..12) {
+        for (u32 i : 0..48) {
+            ps[i].step();
+        }
+    }
+    u32 c = 0;
+    for (u32 i : 0..48) {
+        c = c * 31 + u32(ps[i].x) + u32(ps[i].y) * 7;
+    }
+    check = c;
+    asm("LDI R14, _check\nLD32 R1, (R14)\nHALT");
+}

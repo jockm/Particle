@@ -1,0 +1,31 @@
+// Benchmark (Action): the sieve of Eratosthenes (core level; road_to_ghz.md
+// 570). Counts the primes below 600. The count stays in a global
+// for the check.
+u32 count;
+
+u32 sieve(u8 flags[]) {
+    u32 n = flags.len;
+    for (u32 i : 0..n) {
+        flags[i] = 1;
+    }
+    flags[0] = 0;
+    flags[1] = 0;
+    u32 c = 0;
+    for (u32 i : 2..n) {
+        if (flags[i] != 0) {
+            c += 1;
+            u32 j = i + i;
+            while (j < n) {
+                flags[j] = 0;
+                j += i;
+            }
+        }
+    }
+    return c;
+}
+
+void main() {
+    u8 flags[600];
+    count = sieve(flags);
+    asm("LDI R14, _count\nLD32 R1, (R14)\nHALT");
+}

@@ -25,7 +25,8 @@
 // generated SystemVerilog it is either the FakeRAM macro, by name
 // ([macroName], a black box that ORFS places), or, without one, a
 // behavioural memory (for Verilator and FPGAs), with [initialWords] as
-// initial contents.
+// initial contents, or [initFile] ($readmemh, one 32-bit word a line from
+// word 0) to give it its contents without regenerating it.
 
 import 'package:rohd/rohd.dart';
 
@@ -49,6 +50,10 @@ class ParticleSram1p extends Module with SystemVerilog {
   /// behavioural memory).
   final List<int>? initialWords;
 
+  /// A $readmemh file for the behavioural memory's contents (in place of
+  /// [initialWords] in the generated SystemVerilog).
+  final String? initFile;
+
   late final List<int> _words;
 
   ParticleSram1p({
@@ -61,6 +66,7 @@ class ParticleSram1p extends Module with SystemVerilog {
     required this.depthWords,
     this.macroName,
     this.initialWords,
+    this.initFile,
     super.name = 'particle_sram_1p',
   }) : super(definitionName: macroName ?? 'ParticleSram1p_${depthWords}x32') {
     final addrBits = (depthWords - 1).bitLength;
@@ -150,7 +156,9 @@ class ParticleSram1p extends Module with SystemVerilog {
     final aW = addrIn.width;
     final init = StringBuffer();
     final words = initialWords;
-    if (words != null) {
+    if (initFile != null) {
+      init.write('initial \$readmemh("$initFile", ${p}_mem);');
+    } else if (words != null) {
       init.writeln('initial begin');
       for (var i = 0; i < words.length && i < depthWords; i++) {
         if (words[i] != 0) {
