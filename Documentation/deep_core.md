@@ -89,6 +89,19 @@ Where it starts (`make asic-depth` on IHP, D1's options: 2.92 ns of logic, about
 | 2.54 | ~170 | EX's forwarding and ALU into MEM1 | One bypass mux; the Kogge-Stone adder; rotates in EX2 |
 | 2.25–2.5 | ~120 | Traps, MBOX, `epc`; a load's word through WB's align into ID's forwarding | Trap decisions registered; the memory pipe (request registers, the word into a register) |
 
+Progress (`make asic-depth` on IHP, its worst logic path; the differential ISA test passing at each step):
+
+| Step | Worst | What it did |
+|---|---|---|
+| The copy | 2.92 ns | |
+| `XCHG`'s swap from a register | 2.97 | The register file and shadow bank group gone (960 endpoints): the registers to swap are registered as `XCHG` leaves ID and swapped the cycle after; the instruction behind it waits that cycle |
+| Fetch: F4, AL's ring, the skid buffer | 2.82 | The fetch queue group gone (about 560 endpoints). With two-cycle SRAM reads the word goes into a register (F4); a 16-halfword ring, each halfword predecoded as it is written (from that register); the head instruction to a 2-entry skid buffer when it has room as registered, so ID's stall doesn't reach the ring; the ring's PC, head and count made for each length and then picked |
+| D1 and D2 | 2.90 | ID's decode (54 signals) registered into D2: D1 decodes the skid buffer's head, D2 reads the registers, forwards and checks hazards from the registers. Still to cut: D1's decode itself (1.75 ns to the destination register: a chain of priority `If`s, each an OR of opcode compares), to become a table on the opcode |
+
+Cycles (`make bench-ghz`, the deep core as built so far, without a branch target buffer): **+46%** against the GHz core (taken transfers 27–52% of its cycles: a redirect now takes seven cycles to reach D2).
+
+Still above 1.3 ns, worst first: EX's branch target into the redirect (2.90), the divider (2.87), EX's ALU into MEM1 (2.82), D1's decode (2.74), the skid buffer from D2's advance (2.73), the multiplier (2.68), traps and MBOX (2.63).
+
 Then:
 * **The data buffer** in front of the data SRAM, answering in one or two cycles.
 * **The branch target buffer and return stacks,** the GHz core's, with the lookup split over F1 and F2.

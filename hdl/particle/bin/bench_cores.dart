@@ -81,6 +81,8 @@ final _ghzCores = [
   ('ghzs2b', 'GHZS2B',
       _ghzConfig.withMemReadCycles(3).withBtbEntries(16).withSramCycles(2),
       '3-cycle reads, BTB-16 and two-cycle SRAM banks (585)'),
+  ('deep', 'DEEP', _ghzConfig.withMemReadCycles(3).withSramCycles(2).withDeepCore(),
+      'the deep core, as built so far (step D)'),
 ];
 
 Never _usage(String m) {
@@ -234,19 +236,35 @@ end
 // cycle (7: it did), decided the cycle before.
 // [takenCycles]: how long after a redirect an empty queue is the redirect's
 // (one more reading in three cycles)
-String _ghzBlock(int takenCycles) => '''
+String _ghzBlock(int takenCycles) => _ghzBlockFor(takenCycles,
+    inst: 'q0', usesA: 'qUsesA0', srcA: 'qSrcA0', usesB: 'qUsesB0',
+    regBrA: 'qRegBrA0', regBrB: 'qRegBrB0');
+
+// The deep core: ID is D2, its instruction in registers
+String _deepBlock(int takenCycles) => _ghzBlockFor(takenCycles,
+    inst: 'd2Inst', usesA: 'd2UsesA', srcA: 'd2SrcA', usesB: 'd2UsesB',
+    regBrA: 'd2RegBrA', regBrB: 'd2RegBrB');
+
+String _ghzBlockFor(int takenCycles,
+        {required String inst,
+        required String usesA,
+        required String srcA,
+        required String usesB,
+        required String regBrA,
+        required String regBrB}) =>
+    '''
 // ---- Bench counters (bin/bench_cores.dart) ----
 int unsigned bench_cyc;
 int unsigned bench_ret;
 int unsigned bench_k [0:5];
 logic [2:0] bench_id;
 logic [7:0] bench_since;
-wire [3:0] bench_b = q0[3:0];
+wire [3:0] bench_b = $inst[3:0];
 wire [7:0] bench_sinceN = redirectValid ? 8'd0 : (bench_since == 8'hFF ? bench_since : bench_since + 8'd1);
-wire bench_late = (qUsesA0 && qSrcA0 != 4'd0 && lateMask[qSrcA0]) ||
-                  (qUsesB0 && bench_b != 4'd0 && lateMask[bench_b]);
-wire bench_rb = (qRegBrA0 && qSrcA0 != 4'd0 && exWriteMask[qSrcA0]) ||
-                (qRegBrB0 && bench_b != 4'd0 && exWriteMask[bench_b]);
+wire bench_late = ($usesA && $srcA != 4'd0 && lateMask[$srcA]) ||
+                  ($usesB && bench_b != 4'd0 && lateMask[bench_b]);
+wire bench_rb = ($regBrA && $srcA != 4'd0 && exWriteMask[$srcA]) ||
+                ($regBrB && bench_b != 4'd0 && exWriteMask[bench_b]);
 wire [2:0] bench_next =
     idAdvance ? 3'd7 :
     redirectValid ? 3'd0 :
@@ -369,7 +387,10 @@ Future<File> _buildModel(Directory work) async {
   sv = sv.replaceAllMapped(ghzModule, (m) {
     final text = m.group(0)!;
     final end = text.lastIndexOf('endmodule');
-    final block = _ghzBlock(text.contains('f3Valid') ? 4 : 3);
+    // (the deep core: F1 to D2 after a redirect, seven cycles)
+    final block = text.contains('d2Inst')
+        ? _deepBlock(7)
+        : _ghzBlock(text.contains('f3Valid') ? 4 : 3);
     return '${text.substring(0, end)}$block${text.substring(end)}';
   });
   if (!sv.contains('.clearing(clearing)')) throw StateError('no clearing signal in today\'s core');

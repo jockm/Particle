@@ -47,7 +47,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
     if (btbN < 0 || (btbN & (btbN - 1)) != 0) {
       throw ArgumentError('btbEntries must be 0 or a power of two (got $btbN)');
     }
-    final btb = btbN > 0;
+    // The deep core: no branch target buffer yet (Deep-3 brings one, its
+    // lookup split over F1 and F2); reads in three cycles
+    if (btbN != 0) {
+      throw ArgumentError('the deep core has no branch target buffer yet');
+    }
+    if (!r3) throw ArgumentError('the deep core needs memReadCycles 3');
+    const btb = false;
     Logic c32(int v) => Const(v & 0xFFFFFFFF, width: 32);
     Logic c4(int v) => Const(v, width: 4);
     Logic c1(bool b) => Const(b ? 1 : 0);
@@ -88,29 +94,63 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final f3SkipLow = Logic(name: 'f3SkipLow');
     final f3Fault = Logic(name: 'f3Fault');
     final f3Word = Logic(name: 'f3Word', width: 32);
-    // The queue's halfwords: two more reading in three cycles, so fetch
-    // keeps up with 2-word instructions with two words in flight
-    final qCap = r3 ? 10 : 8;
-    final q = [for (var i = 0; i < qCap; i++) Logic(name: 'q$i', width: 16)];
-    final qF = [for (var i = 0; i < qCap; i++) Logic(name: 'qFault$i')];
-    // Each halfword's predecode, made as it enters the queue (552c): the
-    // register read as A (Rr, or R14), whether A and B are read, whether
-    // it starts a 2-word instruction
-    final qSrcA = [for (var i = 0; i < qCap; i++) Logic(name: 'qSrcA$i', width: 4)];
-    final qUsesA = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesA$i')];
-    final qUsesB = [for (var i = 0; i < qCap; i++) Logic(name: 'qUsesB$i')];
-    final qTwo = [for (var i = 0; i < qCap; i++) Logic(name: 'qTwo$i')];
-    // XCHG, XCHGALL, XCHGMOST: wait for the pipeline to empty (563)
-    final qSer = [for (var i = 0; i < qCap; i++) Logic(name: 'qSer$i')];
-    // A register-relative branch, its offset in A (BRANCH, RJUMP, JTBL) or
-    // B (FBRA/BBRA.cc Rl) (554d)
-    final qRegBrA = [for (var i = 0; i < qCap; i++) Logic(name: 'qRegBrA$i')];
-    final qRegBrB = [for (var i = 0; i < qCap; i++) Logic(name: 'qRegBrB$i')];
-    final qCount = Logic(name: 'qCount', width: 4);
-    final qPc = Logic(name: 'qPc', width: 32); // the PC of q0
-    // Branch prediction (582): each queue halfword's mark (a prediction was
-    // made at it: fetch went on at the predicted target)
-    final qPred = [for (var i = 0; i < qCap; i++) Logic(name: 'qPred$i')];
+    // AL (deep core): the fetched halfwords in a ring (each with whether
+    // its fetch faulted), its head, how many it holds, and the PC of its
+    // head. A 2-entry skid buffer of whole instructions between it and ID:
+    // the ring gives one an instruction when the buffer, as registered, has
+    // room, so ID's stall never reaches the ring
+    const ringN = 16;
+    final ring = [for (var i = 0; i < ringN; i++) Logic(name: 'ring$i', width: 16)];
+    final ringF = [for (var i = 0; i < ringN; i++) Logic(name: 'ringFault$i')];
+    // Each halfword's predecode, made as it is written (from the fetched
+    // word's register), so taking the head instruction is only muxes: A's
+    // register, A and B read, 2-word, register-relative branch (A, B), XCHG*
+    final ringSrcA = [for (var i = 0; i < ringN; i++) Logic(name: 'ringSrcA$i', width: 4)];
+    final ringPreBits = [for (var i = 0; i < ringN; i++) Logic(name: 'ringPre$i', width: 6)];
+    final ringHead = Logic(name: 'ringHead', width: 4);
+    final ringCount = Logic(name: 'ringCount', width: 5);
+    final ringPc = Logic(name: 'ringPc', width: 32);
+    // F4 (two-cycle SRAM reads): the word from the memory, registered
+    final f4Valid = mc ? Logic(name: 'f4Valid') : Const(0);
+    final f4SkipLow = mc ? Logic(name: 'f4SkipLow') : Const(0);
+    final f4Fault = mc ? Logic(name: 'f4Fault') : Const(0);
+    final f4Word = mc ? Logic(name: 'f4Word', width: 32) : Const(0, width: 32);
+    // The skid buffer's entries: the halfword, the next (a 2-word
+    // instruction's second), the PC, a fetch fault, and the predecode
+    // (552c): the register read as A, whether A and B are read, 2-word,
+    // a register-relative branch (554d), XCHG* (563)
+    final skN = 2;
+    ({
+      Logic hw0, Logic hw1, Logic pc, Logic fault, Logic srcA, Logic usesA,
+      Logic usesB, Logic two, Logic regBrA, Logic regBrB, Logic ser,
+    }) skEntry(int k) => (
+          hw0: Logic(name: 'sk${k}Hw0', width: 16),
+          hw1: Logic(name: 'sk${k}Hw1', width: 16),
+          pc: Logic(name: 'sk${k}Pc', width: 32),
+          fault: Logic(name: 'sk${k}Fault'),
+          srcA: Logic(name: 'sk${k}SrcA', width: 4),
+          usesA: Logic(name: 'sk${k}UsesA'),
+          usesB: Logic(name: 'sk${k}UsesB'),
+          two: Logic(name: 'sk${k}Two'),
+          regBrA: Logic(name: 'sk${k}RegBrA'),
+          regBrB: Logic(name: 'sk${k}RegBrB'),
+          ser: Logic(name: 'sk${k}Ser'),
+        );
+    final sk = [for (var k = 0; k < skN; k++) skEntry(k)];
+    final skCount = Logic(name: 'skCount', width: 2);
+    // ID's instruction: the skid buffer's head
+    final idPc = sk[0].pc;
+    final idFault = sk[0].fault;
+    // The PC of the next instruction to leave the front end: the skid
+    // buffer's head, or the ring's, or D2's instruction's (MBOX's return
+    // address, the refetch check)
+    final d2Valid = Logic(name: 'd2Valid');
+    final d2Pc = Logic(name: 'd2Pc', width: 32);
+    final frontPc = mux<Logic>(d2Valid, d2Pc,
+            mux<Logic>(skCount.eq(0), ringPc, sk[0].pc))
+        .named('frontPc');
+    final qCap = 2; // (the GHz core's queue, for what still names it)
+    final qPred = [for (var i = 0; i < qCap; i++) Const(0)];
     // The buffer: entry i for fetch words whose address has i in bits
     // [2, 2 + idxBits); a tag (the rest of the window's bits), the halfword
     // the transfer ends in (slot), the target (a halfword address in the
@@ -425,17 +465,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final fetchPc = mux<Logic>(rValid, rTarget, fPc).named('fetchPc');
     final fetchOk = inWindow([fetchPc.slice(31, 2), Const(0, width: 2)].concat())
         .named('fetchOk');
-    // Room for the word in flight and this one (no credit for what ID takes)
-    final inFlight = (f2Valid & ~rValid).named('inFlight');
-    final qCountNow = mux<Logic>(rValid, Const(0, width: 4), qCount);
-    var queued = qCountNow.zeroExtend(5) +
-        mux<Logic>(inFlight, Const(2, width: 5), Const(0, width: 5));
-    if (r3) {
-      // and the word in IF3
-      queued = queued +
-          mux<Logic>(f3Valid & ~rValid, Const(2, width: 5), Const(0, width: 5));
-    }
-    final room = queued.lte(Const(qCap - 2, width: 5));
+    // Room in the ring for the words in flight and this one, from
+    // registers only (no credit for what AL takes this cycle)
+    final inFlightWords = [
+      f2Valid, f3Valid, if (mc) f4Valid,
+    ].map((v) => mux<Logic>(v, Const(2, width: 6), Const(0, width: 6)))
+        .reduce((a, b) => a + b);
+    final queued = (ringCount.zeroExtend(6) + inFlightWords).named('fQueued');
+    final room = (rValid | queued.lte(Const(ringN - 2, width: 6))).named('fRoom');
     final fStoppedNow = fStopped & ~rValid;
     // Two-cycle SRAM reads (585): not a bank the last edge accessed
     final fetchIssue = (mc
@@ -504,18 +541,18 @@ extension ParticleDeepBuild on ParticleGhzCore {
     }
 
     // =========================================================================
-    // ID: decode the head of the queue
+    // D1: decode the skid buffer's head (deep core: registered into D2)
     // =========================================================================
-    final iInst = q[0];
-    final iOpcode = iInst.slice(15, 8);
-    final iRr = iInst.slice(7, 4);
-    final iRl = iInst.slice(3, 0);
-    final iImm4 = iRl;
-    final iImm8 = iInst.slice(7, 0);
-    final iImm16 = q[1];
-    Logic iOp(int code) => iOpcode.eq(Const(code, width: 8));
-    Logic iAny(Iterable<int> codes) =>
-        codes.map(iOp).fold<Logic>(Const(0), (a, b) => a | b);
+    final xInst = sk[0].hw0;
+    final xOpcode = xInst.slice(15, 8);
+    final xRr = xInst.slice(7, 4);
+    final xRl = xInst.slice(3, 0);
+    final xImm4 = xRl;
+    final xImm8 = xInst.slice(7, 0);
+    final xImm16 = sk[0].hw1;
+    Logic xOp(int code) => xOpcode.eq(Const(code, width: 8));
+    Logic xAny(Iterable<int> codes) =>
+        codes.map(xOp).fold<Logic>(Const(0), (a, b) => a | b);
 
     final twoWordOps = [
       ParticleOpcodes.ldi,
@@ -523,12 +560,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
       if (config.enableLongBranches) ...ParticleOpcodes.longBranchOps,
       if (config.enableImmBextr) ...ParticleOpcodes.immBextrOps,
     ];
-    final iTwoWord = qTwo[0];
-    final qHas1 = ~qCountNow.eq(0) & ~rValid;
-    final qHas2 = qCountNow.gte(Const(2, width: 4)) & ~rValid;
-    // An instruction is ready: its words are here (a fault needs one)
-    final iReady =
-        (qHas1 & (qF[0] | ~iTwoWord | qHas2)).named('iReady');
+    final xTwoWord = sk[0].two;
+    // An instruction is ready: the skid buffer has one (with its words)
+    final xReady = (~skCount.eq(0) & ~rValid).named('xReady');
 
     const mulOps = [
       ParticleOpcodes.mull, ParticleOpcodes.mulh, ParticleOpcodes.smulh,
@@ -559,8 +593,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
                 !ParticleOpcodes.waitHaltOps.contains(code)))
           code,
     ];
-    final iIllegal = (~iAny(validOps)).named('iIllegal');
-    final iFault = (qF[0] | iIllegal).named('iFault');
+    final xIllegal = (~xAny(validOps)).named('xIllegal');
+    final xFault = (idFault | xIllegal).named('xFault');
 
     // Registers read: A is Rr (R14 for the imm8 forms that read it), B is Rl
     const readsR14 = [
@@ -572,15 +606,15 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ParticleOpcodes.bbraZImm8, ParticleOpcodes.bbraNImm8,
       ParticleOpcodes.bbraPImm8, ParticleOpcodes.bbraNZImm8,
     ];
-    final iSrcA = qSrcA[0];
-    final iSrcB = iRl;
+    final xSrcA = sk[0].srcA;
+    final xSrcB = xRl;
 
     // ALU operations: (opcode, ALU op, operand B: null Rl, else an immediate
     // kind, and whether operand A is Rl)
-    final imm4Val = iImm4.zeroExtend(32);
-    final imm4SVal = iImm4.signExtend(32);
+    final imm4Val = xImm4.zeroExtend(32);
+    final imm4SVal = xImm4.signExtend(32);
     final negImm4Val = (c32(0) - imm4Val).named('negImm4Val');
-    final imm8Val = iImm8.zeroExtend(32);
+    final imm8Val = xImm8.zeroExtend(32);
     final negImm8Val = (c32(0) - imm8Val).named('negImm8Val');
     final aluTable = <int, (int, Logic?)>{
       ParticleOpcodes.add: (AluOps.add, null),
@@ -631,7 +665,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ParticleOpcodes.sslt: (AluOps.sslt, null),
       ParticleOpcodes.ssltImm4: (AluOps.sslt, imm4SVal),
       ParticleOpcodes.ssltNegImm4: (AluOps.sslt, negImm4Val),
-      ParticleOpcodes.ssltR14Imm8: (AluOps.sslt, iImm8.signExtend(32)),
+      ParticleOpcodes.ssltR14Imm8: (AluOps.sslt, xImm8.signExtend(32)),
       ParticleOpcodes.ssltR14NegImm8: (AluOps.sslt, negImm8Val),
       ParticleOpcodes.seq: (AluOps.seq, null),
       ParticleOpcodes.sne: (AluOps.sne, null),
@@ -642,29 +676,29 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ParticleOpcodes.sltR14Imm8, ParticleOpcodes.sltR14NegImm8,
       ParticleOpcodes.ssltR14Imm8, ParticleOpcodes.ssltR14NegImm8,
     ];
-    final iAluOp = Logic(name: 'iAluOp', width: 5);
-    final iAluUseImm = Logic(name: 'iAluUseImm');
-    final iAluImm = Logic(name: 'iAluImm', width: 32);
+    final xAluOp = Logic(name: 'xAluOp', width: 5);
+    final xAluUseImm = Logic(name: 'xAluUseImm');
+    final xAluImm = Logic(name: 'xAluImm', width: 32);
     Combinational([
-      iAluOp < Const(AluOps.add, width: 5),
-      iAluUseImm < Const(0),
-      iAluImm < c32(0),
-      Case(iOpcode, [
+      xAluOp < Const(AluOps.add, width: 5),
+      xAluUseImm < Const(0),
+      xAluImm < c32(0),
+      Case(xOpcode, [
         for (final e in aluTable.entries)
           CaseItem(Const(e.key, width: 8), [
-            iAluOp < Const(e.value.$1, width: 5),
+            xAluOp < Const(e.value.$1, width: 5),
             if (e.value.$2 != null) ...[
-              iAluUseImm < Const(1),
-              iAluImm < e.value.$2!,
+              xAluUseImm < Const(1),
+              xAluImm < e.value.$2!,
             ],
           ]),
         if (config.enableImmBextr)
           CaseItem(Const(ParticleOpcodes.bextrImm, width: 8), [
-            iAluOp <
-                mux<Logic>(iImm16[15], Const(AluOps.sbextr, width: 5),
+            xAluOp <
+                mux<Logic>(xImm16[15], Const(AluOps.sbextr, width: 5),
                     Const(AluOps.bextr, width: 5)),
-            iAluUseImm < Const(1),
-            iAluImm < iImm16.zeroExtend(32),
+            xAluUseImm < Const(1),
+            xAluImm < xImm16.zeroExtend(32),
           ]),
         // The multiply's and divide's immediate forms: B the immediate
         for (final (code, signed) in [
@@ -682,43 +716,43 @@ extension ParticleDeepBuild on ParticleGhzCore {
           ],
         ])
           CaseItem(Const(code, width: 8), [
-            iAluUseImm < Const(1),
-            iAluImm < (signed ? imm4SVal : imm4Val),
+            xAluUseImm < Const(1),
+            xAluImm < (signed ? imm4SVal : imm4Val),
           ]),
       ]),
     ]);
-    final iAluRr = iAny([
+    final xAluRr = xAny([
       ...aluTable.keys.where((k) => !aluR14Ops.contains(k)),
       if (config.enableImmBextr) ParticleOpcodes.bextrImm,
     ]);
-    final iAluR14 = iAny(aluR14Ops);
+    final xAluR14 = xAny(aluR14Ops);
 
     // Multiply and divide (561, 562)
-    final iMul = config.enableMultiplier ? iAny(mulOps) : Const(0);
-    final iMulASigned = iAny([
+    final xMul = config.enableMultiplier ? xAny(mulOps) : Const(0);
+    final xMulASigned = xAny([
       ParticleOpcodes.smulh, ParticleOpcodes.mulhsu,
       ParticleOpcodes.smulhImm4, ParticleOpcodes.mulhsuImm4,
     ]);
-    final iMulBSigned =
-        iAny([ParticleOpcodes.smulh, ParticleOpcodes.smulhImm4]);
-    final iMulHigh =
-        ~iAny([ParticleOpcodes.mull, ParticleOpcodes.mullImm4]);
-    final iDiv = config.enableDivider ? iAny(divOps) : Const(0);
-    final iDivSigned = iAny([
+    final xMulBSigned =
+        xAny([ParticleOpcodes.smulh, ParticleOpcodes.smulhImm4]);
+    final xMulHigh =
+        ~xAny([ParticleOpcodes.mull, ParticleOpcodes.mullImm4]);
+    final xDiv = config.enableDivider ? xAny(divOps) : Const(0);
+    final xDivSigned = xAny([
       ParticleOpcodes.sdiv, ParticleOpcodes.smod,
       ParticleOpcodes.sdivImm4, ParticleOpcodes.smodImm4,
     ]);
-    final iDivRem = iAny([
+    final xDivRem = xAny([
       ParticleOpcodes.mod, ParticleOpcodes.modImm4,
       ParticleOpcodes.smod, ParticleOpcodes.smodImm4,
     ]);
     // The shadow bank (563)
-    final iXchg =
-        config.enableShadowBank ? iOp(ParticleOpcodes.xchg) : Const(0);
-    final iXchgAll =
-        config.enableShadowBank ? iOp(ParticleOpcodes.xchgAll) : Const(0);
-    final iXchgMost =
-        config.enableShadowBank ? iOp(ParticleOpcodes.xchgMost) : Const(0);
+    final xXchg =
+        config.enableShadowBank ? xOp(ParticleOpcodes.xchg) : Const(0);
+    final xXchgAll =
+        config.enableShadowBank ? xOp(ParticleOpcodes.xchgAll) : Const(0);
+    final xXchgMost =
+        config.enableShadowBank ? xOp(ParticleOpcodes.xchgMost) : Const(0);
 
     // Constants (result known in ID)
     final cpuinfoItems = <int, int>{
@@ -731,95 +765,95 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ParticleCpuInfo.caps0: config.cpuinfoCaps0,
       ParticleCpuInfo.caps1: 0,
     };
-    final iConst = Logic(name: 'iConst', width: 32);
+    final xConst = Logic(name: 'xConst', width: 32);
     Combinational([
-      iConst < c32(0),
-      Case(iOpcode, [
-        CaseItem(Const(ParticleOpcodes.ldImm4, width: 8), [iConst < imm4Val]),
-        CaseItem(Const(ParticleOpcodes.ldNegImm4, width: 8), [iConst < negImm4Val]),
-        CaseItem(Const(ParticleOpcodes.ldImm8, width: 8), [iConst < imm8Val]),
-        CaseItem(Const(ParticleOpcodes.ldNegImm8, width: 8), [iConst < negImm8Val]),
-        CaseItem(Const(ParticleOpcodes.ldi, width: 8), [iConst < iImm16.zeroExtend(32)]),
-        CaseItem(Const(ParticleOpcodes.ldis, width: 8), [iConst < iImm16.signExtend(32)]),
+      xConst < c32(0),
+      Case(xOpcode, [
+        CaseItem(Const(ParticleOpcodes.ldImm4, width: 8), [xConst < imm4Val]),
+        CaseItem(Const(ParticleOpcodes.ldNegImm4, width: 8), [xConst < negImm4Val]),
+        CaseItem(Const(ParticleOpcodes.ldImm8, width: 8), [xConst < imm8Val]),
+        CaseItem(Const(ParticleOpcodes.ldNegImm8, width: 8), [xConst < negImm8Val]),
+        CaseItem(Const(ParticleOpcodes.ldi, width: 8), [xConst < xImm16.zeroExtend(32)]),
+        CaseItem(Const(ParticleOpcodes.ldis, width: 8), [xConst < xImm16.signExtend(32)]),
         CaseItem(Const(ParticleOpcodes.cpuinfo, width: 8), [
-          Case(iImm4, [
+          Case(xImm4, [
             for (final e in cpuinfoItems.entries)
-              CaseItem(Const(e.key, width: 4), [iConst < c32(e.value)]),
+              CaseItem(Const(e.key, width: 4), [xConst < c32(e.value)]),
           ]),
         ]),
       ]),
     ]);
-    final iConstOp = iAny([
+    final xConstOp = xAny([
       ParticleOpcodes.ldImm4, ParticleOpcodes.ldNegImm4, ParticleOpcodes.ldi,
       ParticleOpcodes.ldis, ParticleOpcodes.cpuinfo,
     ]);
-    final iConstR14 = iAny([ParticleOpcodes.ldImm8, ParticleOpcodes.ldNegImm8]);
+    final xConstR14 = xAny([ParticleOpcodes.ldImm8, ParticleOpcodes.ldNegImm8]);
 
     // Memory
-    final iGroup = iOpcode.slice(7, 4);
-    final iMode = iOpcode.slice(3, 0);
-    final iMemGroup = iGroup.eq(c4(1)) | iGroup.eq(c4(2)) | iGroup.eq(c4(3));
-    final iLoad = (iMemGroup & iMode.lte(c4(4))).named('iLoad');
-    final iStore = (iMemGroup & iMode.gte(c4(5)) & iMode.lte(c4(9))).named('iStore');
-    final iTas = iOp(ParticleOpcodes.tas);
-    final iModeOfs = mux<Logic>(iStore, iMode - c4(5), iMode);
-    final iPtr = config.enablePointerModes
-        ? ((iLoad | iStore) & ~iModeOfs.eq(c4(0))).named('iPtr')
+    final xGroup = xOpcode.slice(7, 4);
+    final xMode = xOpcode.slice(3, 0);
+    final xMemGroup = xGroup.eq(c4(1)) | xGroup.eq(c4(2)) | xGroup.eq(c4(3));
+    final xLoad = (xMemGroup & xMode.lte(c4(4))).named('xLoad');
+    final xStore = (xMemGroup & xMode.gte(c4(5)) & xMode.lte(c4(9))).named('xStore');
+    final xTas = xOp(ParticleOpcodes.tas);
+    final xModeOfs = mux<Logic>(xStore, xMode - c4(5), xMode);
+    final xPtr = config.enablePointerModes
+        ? ((xLoad | xStore) & ~xModeOfs.eq(c4(0))).named('xPtr')
         : Const(0);
-    final iPre = iModeOfs.eq(c4(1)) | iModeOfs.eq(c4(3));
-    final iInc = iModeOfs.eq(c4(1)) | iModeOfs.eq(c4(2));
-    final iSize = mux<Logic>(iTas, Const(2, width: 2),
-        mux<Logic>(iGroup.eq(c4(1)), Const(0, width: 2),
-            mux<Logic>(iGroup.eq(c4(2)), Const(1, width: 2), Const(2, width: 2))));
-    final iPtrReg = mux<Logic>(iStore, iRr, iRl);
-    final iStepSize = mux<Logic>(iSize.eq(Const(0, width: 2)), c32(1),
-        mux<Logic>(iSize.eq(Const(1, width: 2)), c32(2), c32(4)));
+    final xPre = xModeOfs.eq(c4(1)) | xModeOfs.eq(c4(3));
+    final xInc = xModeOfs.eq(c4(1)) | xModeOfs.eq(c4(2));
+    final xSize = mux<Logic>(xTas, Const(2, width: 2),
+        mux<Logic>(xGroup.eq(c4(1)), Const(0, width: 2),
+            mux<Logic>(xGroup.eq(c4(2)), Const(1, width: 2), Const(2, width: 2))));
+    final xPtrReg = mux<Logic>(xStore, xRr, xRl);
+    final xStepSize = mux<Logic>(xSize.eq(Const(0, width: 2)), c32(1),
+        mux<Logic>(xSize.eq(Const(1, width: 2)), c32(2), c32(4)));
 
     // FIFO and MBOX
-    final iFifo = [
-      iOp(ParticleOpcodes.fifoR),
-      iOp(ParticleOpcodes.fifoW),
-      iOp(ParticleOpcodes.fifoStat),
-      iOp(ParticleOpcodes.fifoTryR),
-      iOp(ParticleOpcodes.fifoTryW),
-      iOp(ParticleOpcodes.mbox),
-      iOp(ParticleOpcodes.mboxR),
+    final xFifo = [
+      xOp(ParticleOpcodes.fifoR),
+      xOp(ParticleOpcodes.fifoW),
+      xOp(ParticleOpcodes.fifoStat),
+      xOp(ParticleOpcodes.fifoTryR),
+      xOp(ParticleOpcodes.fifoTryW),
+      xOp(ParticleOpcodes.mbox),
+      xOp(ParticleOpcodes.mboxR),
     ].rconcat();
 
     // Control transfers EX decides, and their offset source
-    final iBrOff = Logic(name: 'iBrOff', width: 7);
-    final iBrBack = Logic(name: 'iBrBack');
-    final iBrCarry = Logic(name: 'iBrCarry');
-    final iBrCond = Logic(name: 'iBrCond', width: 7);
-    final iBrAbs = Logic(name: 'iBrAbs');
-    final iBranch = Logic(name: 'iBranch');
+    final xBrOff = Logic(name: 'xBrOff', width: 7);
+    final xBrBack = Logic(name: 'xBrBack');
+    final xBrCarry = Logic(name: 'xBrCarry');
+    final xBrCond = Logic(name: 'xBrCond', width: 7);
+    final xBrAbs = Logic(name: 'xBrAbs');
+    final xBranch = Logic(name: 'xBranch');
     // Offsets: 0 imm8, 1 imm4, 2 Rl, 3 Rr, 4 JTBL (Rr << Rl[1:0]),
     // 5 disp16, 6 LEA (disp16 >> 1). Conditions: 0 always, 1 Z, 2 N, 3 P,
     // 4 NZ, 5 EQ, 6 NE.
     CaseItem br(int code, int off,
             {bool back = false, int cond = 0, bool carry = false}) =>
         CaseItem(Const(code, width: 8), [
-          iBranch < Const(1),
-          iBrOff < Const(1 << off, width: 7),
-          iBrBack < c1(back),
-          iBrCarry < c1(back || carry),
-          iBrCond < Const(1 << cond, width: 7),
+          xBranch < Const(1),
+          xBrOff < Const(1 << off, width: 7),
+          xBrBack < c1(back),
+          xBrCarry < c1(back || carry),
+          xBrCond < Const(1 << cond, width: 7),
         ]);
     Combinational([
-      iBranch < Const(0),
-      iBrOff < Const(0, width: 7),
-      iBrBack < Const(0),
-      iBrCarry < Const(0),
-      iBrCond < Const(1, width: 7),
-      iBrAbs < Const(0),
-      Case(iOpcode, [
+      xBranch < Const(0),
+      xBrOff < Const(0, width: 7),
+      xBrBack < Const(0),
+      xBrCarry < Const(0),
+      xBrCond < Const(1, width: 7),
+      xBrAbs < Const(0),
+      Case(xOpcode, [
         br(ParticleOpcodes.jtbl, 4, carry: true),
         br(ParticleOpcodes.branch, 3),
         br(ParticleOpcodes.rjump, 3),
         CaseItem(Const(ParticleOpcodes.jmp, width: 8),
-            [iBranch < Const(1), iBrAbs < Const(1)]),
+            [xBranch < Const(1), xBrAbs < Const(1)]),
         CaseItem(Const(ParticleOpcodes.reti, width: 8),
-            [iBranch < Const(1), iBrAbs < Const(1)]),
+            [xBranch < Const(1), xBrAbs < Const(1)]),
         br(ParticleOpcodes.fbraZR, 2, cond: 1),
         br(ParticleOpcodes.fbraNR, 2, cond: 2),
         br(ParticleOpcodes.fbraPR, 2, cond: 3),
@@ -853,106 +887,106 @@ extension ParticleDeepBuild on ParticleGhzCore {
           br(ParticleOpcodes.bneDisp16, 5, cond: 6),
           // LEA uses the adder, but doesn't branch
           CaseItem(Const(ParticleOpcodes.lea, width: 8), [
-            iBrOff < Const(1 << 6, width: 7),
+            xBrOff < Const(1 << 6, width: 7),
           ]),
         ],
       ]),
     ]);
     // The offset's constant part (553b): imm8, imm4, disp16, LEA's
     // disp16 >> 1; inverted for a backward branch
-    Logic cTerm(int b, Logic v) => v & iBrOff[b].replicate(31);
-    final iDisp16 = iImm16.signExtend(32);
-    final iBrConstOff = ([
-              cTerm(0, iImm8.zeroExtend(31)),
-              cTerm(1, iRl.zeroExtend(31)),
-              cTerm(5, iDisp16.getRange(0, 31)),
-              cTerm(6, iDisp16.getRange(1, 32)),
+    Logic cTerm(int b, Logic v) => v & xBrOff[b].replicate(31);
+    final xDisp16 = xImm16.signExtend(32);
+    final xBrConstOff = ([
+              cTerm(0, xImm8.zeroExtend(31)),
+              cTerm(1, xRl.zeroExtend(31)),
+              cTerm(5, xDisp16.getRange(0, 31)),
+              cTerm(6, xDisp16.getRange(1, 32)),
             ].reduce((a, b) => a | b) ^
-            (iBrBack & ~(iBrOff[2] | iBrOff[3] | iBrOff[4])).replicate(31))
-        .named('iBrConstOff');
+            (xBrBack & ~(xBrOff[2] | xBrOff[3] | xBrOff[4])).replicate(31))
+        .named('xBrConstOff');
 
     // The unconditional imm8 branches: ID decides them
-    final iFbra = iOp(ParticleOpcodes.fbraImm8);
-    final iBbra = iOp(ParticleOpcodes.bbraImm8);
-    final iIdBranch = (iFbra | iBbra).named('iIdBranch');
+    final xFbra = xOp(ParticleOpcodes.fbraImm8);
+    final xBbra = xOp(ParticleOpcodes.bbraImm8);
+    final xIdBranch = (xFbra | xBbra).named('xIdBranch');
     // Their target, from registers: qPc +/- imm8 * 2
-    final iIdOff = (iImm8.zeroExtend(32) << 1).named('iIdOff');
-    final iIdTarget =
-        mux<Logic>(iBbra, qPc - iIdOff, qPc + iIdOff).named('iIdTarget');
+    final xIdOff = (xImm8.zeroExtend(32) << 1).named('xIdOff');
+    final xIdTarget =
+        mux<Logic>(xBbra, idPc - xIdOff, idPc + xIdOff).named('xIdTarget');
 
-    final iLinkWrites = iAny([
+    final xLinkWrites = xAny([
       ParticleOpcodes.jmp, ParticleOpcodes.rjump,
       if (config.enableLongBranches) ParticleOpcodes.rjumpDisp16,
     ]);
-    final iLink = mux<Logic>(
+    final xLink = mux<Logic>(
         config.enableLongBranches
-            ? iOp(ParticleOpcodes.rjumpDisp16)
+            ? xOp(ParticleOpcodes.rjumpDisp16)
             : Const(0),
-        qPc + c32(4),
-        qPc + c32(2));
+        idPc + c32(4),
+        idPc + c32(2));
 
     // The result's source (one-hot): 0 ALU, 1 constant, 2 Rl (LD), 3 PUSH4,
     // 4 PUSH8, 5 link, 6 LEA, 7 Rr (TRYR)
-    final iLea =
-        config.enableLongBranches ? iOp(ParticleOpcodes.lea) : Const(0);
-    final iRes = [
-      iAluRr | iAluR14,
-      iConstOp | iConstR14,
-      iOp(ParticleOpcodes.ld),
-      iOp(ParticleOpcodes.push4),
-      iOp(ParticleOpcodes.push8),
-      iLinkWrites,
-      iLea,
-      iOp(ParticleOpcodes.fifoTryR),
+    final xLea =
+        config.enableLongBranches ? xOp(ParticleOpcodes.lea) : Const(0);
+    final xRes = [
+      xAluRr | xAluR14,
+      xConstOp | xConstR14,
+      xOp(ParticleOpcodes.ld),
+      xOp(ParticleOpcodes.push4),
+      xOp(ParticleOpcodes.push8),
+      xLinkWrites,
+      xLea,
+      xOp(ParticleOpcodes.fifoTryR),
     ].rconcat();
 
     // Destinations. d1: the result; d2: a pointer update or TRYR's status
-    final iD1 = Logic(name: 'iD1', width: 4);
-    final iD1v = Logic(name: 'iD1v');
-    final iD1late = Logic(name: 'iD1late');
+    final xD1 = Logic(name: 'xD1', width: 4);
+    final xD1v = Logic(name: 'xD1v');
+    final xD1late = Logic(name: 'xD1late');
     Combinational([
-      iD1 < iRr,
-      iD1v < Const(0),
-      iD1late < Const(0),
-      If(iAluRr | iConstOp | iOp(ParticleOpcodes.ld) | iOp(ParticleOpcodes.push4),
-          then: [iD1v < Const(1)]),
-      If(iAluR14 | iConstR14 | iOp(ParticleOpcodes.push8),
-          then: [iD1v < Const(1), iD1 < c4(14)]),
-      If(iOp(ParticleOpcodes.ldi) | iOp(ParticleOpcodes.ldis) | iLinkWrites | iLea,
-          then: [iD1v < Const(1), iD1 < iRl]),
-      If(iLoad | iOp(ParticleOpcodes.fifoR) | iOp(ParticleOpcodes.fifoTryR) |
-              iOp(ParticleOpcodes.fifoStat),
-          then: [iD1v < Const(1), iD1late < Const(1)]),
-      If(iTas, then: [iD1v < Const(1), iD1 < iRl, iD1late < Const(1)]),
-      If(iMul | iDiv, then: [iD1v < Const(1), iD1late < Const(1)]),
-      If(iOp(ParticleOpcodes.fifoTryW),
-          then: [iD1v < Const(1), iD1 < c4(14), iD1late < Const(1)]),
-      If(iOp(ParticleOpcodes.trapR) | iOp(ParticleOpcodes.trapImm4),
-          then: [iD1v < Const(1), iD1 < c4(14)]),
+      xD1 < xRr,
+      xD1v < Const(0),
+      xD1late < Const(0),
+      If(xAluRr | xConstOp | xOp(ParticleOpcodes.ld) | xOp(ParticleOpcodes.push4),
+          then: [xD1v < Const(1)]),
+      If(xAluR14 | xConstR14 | xOp(ParticleOpcodes.push8),
+          then: [xD1v < Const(1), xD1 < c4(14)]),
+      If(xOp(ParticleOpcodes.ldi) | xOp(ParticleOpcodes.ldis) | xLinkWrites | xLea,
+          then: [xD1v < Const(1), xD1 < xRl]),
+      If(xLoad | xOp(ParticleOpcodes.fifoR) | xOp(ParticleOpcodes.fifoTryR) |
+              xOp(ParticleOpcodes.fifoStat),
+          then: [xD1v < Const(1), xD1late < Const(1)]),
+      If(xTas, then: [xD1v < Const(1), xD1 < xRl, xD1late < Const(1)]),
+      If(xMul | xDiv, then: [xD1v < Const(1), xD1late < Const(1)]),
+      If(xOp(ParticleOpcodes.fifoTryW),
+          then: [xD1v < Const(1), xD1 < c4(14), xD1late < Const(1)]),
+      If(xOp(ParticleOpcodes.trapR) | xOp(ParticleOpcodes.trapImm4),
+          then: [xD1v < Const(1), xD1 < c4(14)]),
     ]);
-    final iD2 = Logic(name: 'iD2', width: 4);
-    final iD2v = Logic(name: 'iD2v');
-    final iD2late = Logic(name: 'iD2late');
+    final xD2 = Logic(name: 'xD2', width: 4);
+    final xD2v = Logic(name: 'xD2v');
+    final xD2late = Logic(name: 'xD2late');
     Combinational([
-      iD2 < iPtrReg,
-      iD2v < Const(0),
-      iD2late < Const(0),
+      xD2 < xPtrReg,
+      xD2v < Const(0),
+      xD2late < Const(0),
       // A load through its own pointer keeps the loaded value
-      If(iPtr & ~(iLoad & iRr.eq(iRl)), then: [iD2v < Const(1)]),
-      If(iOp(ParticleOpcodes.fifoTryR),
-          then: [iD2v < Const(1), iD2 < c4(14), iD2late < Const(1)]),
+      If(xPtr & ~(xLoad & xRr.eq(xRl)), then: [xD2v < Const(1)]),
+      If(xOp(ParticleOpcodes.fifoTryR),
+          then: [xD2v < Const(1), xD2 < c4(14), xD2late < Const(1)]),
     ]);
     // Never forward or wait on R0
-    final iD1vReal = iD1v & ~iD1.eq(0);
-    final iD2vReal = iD2v & ~iD2.eq(0);
+    final xD1vReal = xD1v & ~xD1.eq(0);
+    final xD2vReal = xD2v & ~xD2.eq(0);
     // This instruction's writes as masks (R0 never set)
     Logic oneHot(Logic r, Logic en) =>
         (Const(1, width: 16) << r.zeroExtend(16)) & en.replicate(16);
-    final d1m = oneHot(iD1, iD1vReal & ~iFault);
-    final d2m = oneHot(iD2, iD2vReal & ~iFault);
-    final iWm = (d1m | d2m).named('iWriteMask');
-    final iLm = ((d1m & iD1late.replicate(16)) | (d2m & iD2late.replicate(16)))
-        .named('iLateMask');
+    final d1m = oneHot(xD1, xD1vReal & ~xFault);
+    final d2m = oneHot(xD2, xD2vReal & ~xFault);
+    final xWm = (d1m | d2m).named('xWriteMask');
+    final xLm = ((d1m & xD1late.replicate(16)) | (d2m & xD2late.replicate(16)))
+        .named('xLateMask');
 
     // The sources each instruction reads (a source it doesn't read can't
     // stall it)
@@ -1055,8 +1089,83 @@ extension ParticleDeepBuild on ParticleGhzCore {
       );
     }
 
-    final iUsesA = qUsesA[0];
-    final iUsesB = qUsesB[0];
+    final xUsesA = sk[0].usesA;
+    final xUsesB = sk[0].usesB;
+
+    // =========================================================================
+    // D2 (deep core): ID's decode, registered; register read, forwarding and
+    // the hazard check from these registers
+    // =========================================================================
+    final d2Pairs = <(Logic, Logic)>[(d2Pc, idPc)];
+    Logic d2(Logic x, String n) {
+      final r = Logic(name: 'd2$n', width: x.width);
+      d2Pairs.add((r, x));
+      return r;
+    }
+    final iInst = d2(xInst, 'Inst');
+    final iRr = d2(xRr, 'Rr');
+    final iRl = d2(xRl, 'Rl');
+    final iImm16 = d2(xImm16, 'Imm16');
+    final iTwoWord = d2(xTwoWord, 'TwoWord');
+    final iFault = d2(xFault, 'Fault');
+    final iSrcA = d2(xSrcA, 'SrcA');
+    final iSrcB = d2(xSrcB, 'SrcB');
+    final iAluOp = d2(xAluOp, 'AluOp');
+    final iAluUseImm = d2(xAluUseImm, 'AluUseImm');
+    final iAluImm = d2(xAluImm, 'AluImm');
+    final iMul = d2(xMul, 'Mul');
+    final iMulASigned = d2(xMulASigned, 'MulASigned');
+    final iMulBSigned = d2(xMulBSigned, 'MulBSigned');
+    final iMulHigh = d2(xMulHigh, 'MulHigh');
+    final iDiv = d2(xDiv, 'Div');
+    final iDivSigned = d2(xDivSigned, 'DivSigned');
+    final iDivRem = d2(xDivRem, 'DivRem');
+    final iXchg = d2(xXchg, 'Xchg');
+    final iXchgAll = d2(xXchgAll, 'XchgAll');
+    final iXchgMost = d2(xXchgMost, 'XchgMost');
+    final iConst = d2(xConst, 'Const');
+    final iLoad = d2(xLoad, 'Load');
+    final iStore = d2(xStore, 'Store');
+    final iTas = d2(xTas, 'Tas');
+    final iPtr = d2(xPtr, 'Ptr');
+    final iPre = d2(xPre, 'Pre');
+    final iInc = d2(xInc, 'Inc');
+    final iSize = d2(xSize, 'Size');
+    final iStepSize = d2(xStepSize, 'StepSize');
+    final iFifo = d2(xFifo, 'Fifo');
+    final iBrOff = d2(xBrOff, 'BrOff');
+    final iBrBack = d2(xBrBack, 'BrBack');
+    final iBrCarry = d2(xBrCarry, 'BrCarry');
+    final iBrCond = d2(xBrCond, 'BrCond');
+    final iBrAbs = d2(xBrAbs, 'BrAbs');
+    final iBranch = d2(xBranch, 'Branch');
+    final iBrConstOff = d2(xBrConstOff, 'BrConstOff');
+    final iIdBranch = d2(xIdBranch, 'IdBranch');
+    final iIdTarget = d2(xIdTarget, 'IdTarget');
+    final iLinkWrites = d2(xLinkWrites, 'LinkWrites');
+    final iLink = d2(xLink, 'Link');
+    final iRes = d2(xRes, 'Res');
+    final iD1 = d2(xD1, 'D1');
+    final iD1late = d2(xD1late, 'D1late');
+    final iD2 = d2(xD2, 'D2');
+    final iD2late = d2(xD2late, 'D2late');
+    final iD1vReal = d2(xD1vReal, 'D1vReal');
+    final iD2vReal = d2(xD2vReal, 'D2vReal');
+    final iWm = d2(xWm, 'Wm');
+    final iLm = d2(xLm, 'Lm');
+    final iUsesA = d2(xUsesA, 'UsesA');
+    final iUsesB = d2(xUsesB, 'UsesB');
+    final iPc = d2Pc;
+    final iFetchFault = d2(idFault, 'FetchFault');
+    final iRegBrA = d2(sk[0].regBrA, 'RegBrA');
+    final iRegBrB = d2(sk[0].regBrB, 'RegBrB');
+    final iSer = d2(sk[0].ser, 'Ser');
+    // An instruction is ready in D2
+    final iReady = (d2Valid & ~rValid).named('iReady');
+    final iOpcode = iInst.slice(15, 8);
+    Logic iOp(int code) => iOpcode.eq(Const(code, width: 8));
+    // D1's instruction goes to D2 when D2 is empty or its instruction leaves
+    final d1Ready = (~skCount.eq(0) & ~rValid).named('d1Ready');
 
     // Register read, with WB's writes (this cycle's) bypassed
     Logic readReg(Logic s) {
@@ -1113,6 +1222,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // Nothing in flight, for XCHG (563)
     final pipeEmpty =
         (~exValid & ~m1Valid & ~m2Valid & ~wbD1v & ~wbD2v).named('pipeEmpty');
+    // XCHG's swap (deep core): which registers, registered as it leaves ID
+    // and swapped the cycle after, so the swap isn't on ID's decode path;
+    // the instruction behind it waits that cycle
+    final swapMask = Logic(name: 'swapMask', width: 16);
     Logic bitAt(Logic mask, Logic s) {
       final r = Logic(name: 'maskAt', width: 1);
       Combinational([
@@ -1128,9 +1241,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // waits a cycle when EX writes the offset's register
     final iStall = ((iUsesA & bitAt(lateMask, iSrcA)) |
             (iUsesB & bitAt(lateMask, iSrcB)) |
-            (qRegBrA[0] & bitAt(exWm, iSrcA)) |
-            (qRegBrB[0] & bitAt(exWm, iSrcB)) |
-            (qSer[0] & ~pipeEmpty))
+            (iRegBrA & bitAt(exWm, iSrcA)) |
+            (iRegBrB & bitAt(exWm, iSrcB)) |
+            (iSer & ~pipeEmpty) |
+            (config.enableShadowBank ? swapMask.or() : Const(0)))
         .named('iStall');
 
 
@@ -1139,10 +1253,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // a mark on the first halfword of a 2-word instruction means its second
     // isn't (fetch went on at a target): it is refetched, not taken
     final iPredMark = btb
-        ? mux<Logic>(iTwoWord & ~qF[0], qPred[1], qPred[0]).named('iPredMark')
+        ? mux<Logic>(iTwoWord & ~iFetchFault, qPred[1], qPred[0]).named('iPredMark')
         : Const(0);
     final iStale2 = btb
-        ? (iReady & qPred[0] & iTwoWord & ~qF[0] & ~mboxWant).named('iStale2')
+        ? (iReady & qPred[0] & iTwoWord & ~iFetchFault & ~mboxWant).named('iStale2')
         : Const(0);
     final idAdvance = (btb
             ? iReady & ~iStall & ~hold & ~mboxWant & ~iStale2
@@ -1341,7 +1455,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final hitsFetched0 = ((exLive &
                 (storeWord.eq(exPc.getRange(2, 32)) | storeWord.eq(exPc2))) |
             (~rValid &
-                storeWord.gte(qPc.getRange(2, 32)) &
+                storeWord.gte(frontPc.getRange(2, 32)) &
                 storeWord.lt(fPc.getRange(2, 32))));
     // With predictions outstanding what was fetched isn't one run from qPc
     // to fPc: refetch (582)
@@ -1473,25 +1587,18 @@ extension ParticleDeepBuild on ParticleGhzCore {
     retirePc = exPc;
 
     // =========================================================================
-    // The fetch queue: drop what ID takes, append what IF2 brings
+    // AL: the ring takes the word fetched; its head instruction goes to the
+    // skid buffer (deep core)
     // =========================================================================
     final appendCount = Logic(name: 'appendCount', width: 2);
     final app0 = Logic(name: 'app0', width: 16);
     final app1 = Logic(name: 'app1', width: 16);
     final appFault = Logic(name: 'appFault');
-    // The word arriving: from the memory (IF2), or reading in three cycles
-    // from IF3's register
-    // (Two-cycle SRAM reads, 585: IF3 takes it from the memory itself, its
-    // read begun two edges ago)
-    final fWord = r3 && !mc ? f3Word : imemRData;
-    final fLive = r3 ? f3Valid & ~rValid : f2Valid & ~rValid;
-    final fSkipLow = r3 ? f3SkipLow : f2SkipLow;
-    final fFault = r3 ? f3Fault : f2Fault;
-    // Its prediction (582): marks for the halfword it was made at
-    final fPredW = r3 ? f3Pred : f2Pred;
-    final fPredSlotW = r3 ? f3PredSlot : f2PredSlot;
-    final mark0 = btb ? fPredW & (fSkipLow | ~fPredSlotW) & ~fFault : Const(0);
-    final mark1 = btb ? fPredW & ~fSkipLow & fPredSlotW & ~fFault : Const(0);
+    // The word arriving: F4's register (two-cycle SRAM reads), or IF3's
+    final fWord = mc ? f4Word : f3Word;
+    final fLive = mc ? f4Valid & ~rValid : f3Valid & ~rValid;
+    final fSkipLow = mc ? f4SkipLow : f3SkipLow;
+    final fFault = mc ? f4Fault : f3Fault;
     Combinational([
       appendCount < Const(0, width: 2),
       app0 < fWord.slice(15, 0),
@@ -1506,83 +1613,84 @@ extension ParticleDeepBuild on ParticleGhzCore {
             appendCount < Const(1, width: 2),
             app0 < fWord.slice(31, 16),
           ], orElse: [
-            // A prediction at the low halfword: the high one isn't on the
-            // path (fetch went on at the target)
-            if (btb)
-              If(fPredW & ~fPredSlotW, then: [
-                appendCount < Const(1, width: 2),
-              ], orElse: [
-                appendCount < Const(2, width: 2),
-              ])
-            else
-              appendCount < Const(2, width: 2),
+            appendCount < Const(2, width: 2),
           ]),
         ]),
       ]),
     ]);
-    // The predecode of both halves of the word arriving
-    final preLo = predecode(fWord.slice(15, 0));
-    final preHi = predecode(fWord.slice(31, 16));
-    final app0Pre = (
-      srcA: mux<Logic>(fSkipLow, preHi.srcA, preLo.srcA),
-      usesA: mux<Logic>(fSkipLow, preHi.usesA, preLo.usesA) & ~appFault,
-      usesB: mux<Logic>(fSkipLow, preHi.usesB, preLo.usesB) & ~appFault,
-      two: mux<Logic>(fSkipLow, preHi.two, preLo.two),
-      regBrA: mux<Logic>(fSkipLow, preHi.regBrA, preLo.regBrA),
-      regBrB: mux<Logic>(fSkipLow, preHi.regBrB, preLo.regBrB),
-      ser: mux<Logic>(fSkipLow, preHi.ser, preLo.ser),
+    // The predecode of the halfwords written: [usesA, usesB, two, regBrA,
+    // regBrB, ser]
+    final pLo = predecode(fWord.slice(15, 0));
+    final pHi = predecode(fWord.slice(31, 16));
+    Logic preBits(dynamic p) => <Logic>[
+          p.usesA as Logic, p.usesB as Logic, p.two as Logic,
+          p.regBrA as Logic, p.regBrB as Logic, p.ser as Logic,
+        ].rconcat();
+    final app0SrcA = mux<Logic>(fSkipLow, pHi.srcA, pLo.srcA);
+    final app0Pre = mux<Logic>(fSkipLow, preBits(pHi), preBits(pLo));
+    final app1Pre = preBits(pHi);
+    // The ring's head instruction: its halfwords, the first one's predecode
+    final ringTail = (ringHead + ringCount.slice(3, 0)).named('ringTail');
+    final alHw0 = btbPick(ring, ringHead).named('alHw0');
+    final alHw1 = btbPick(ring, ringHead + Const(1, width: 4)).named('alHw1');
+    final alF0 = btbPick(ringF, ringHead).named('alFault0');
+    final alPreB = btbPick(ringPreBits, ringHead).named('alPre');
+    final alPre = (
+      srcA: btbPick(ringSrcA, ringHead).named('alSrcA'),
+      usesA: alPreB[0],
+      usesB: alPreB[1],
+      two: alPreB[2],
+      regBrA: alPreB[3],
+      regBrB: alPreB[4],
+      ser: alPreB[5],
     );
-    final app1Pre = preHi;
-
-    // The queue's next state for each number of halfwords ID may take (0, 1,
-    // 2), made without waiting for ID's stall (552a), which then picks one
-    final fields = <List<Logic>>[
-      q, qF, qSrcA, qUsesA, qUsesB, qTwo, qRegBrA, qRegBrB, qSer,
-      if (btb) qPred,
+    final alTwo = (alPre.two & ~alF0).named('alTwo');
+    final alHas = (~ringCount.eq(0) &
+            (~alTwo | ringCount.gte(Const(2, width: 5))))
+        .named('alHas');
+    // To the skid buffer when it has room as registered (not as ID leaves
+    // it this cycle)
+    final alPush = (alHas & ~skCount.eq(2) & ~rValid).named('alPush');
+    final alNew = (
+      hw0: alHw0,
+      hw1: alHw1,
+      pc: ringPc,
+      fault: alF0,
+      srcA: alPre.srcA,
+      usesA: alPre.usesA & ~alF0,
+      usesB: alPre.usesB & ~alF0,
+      two: alPre.two,
+      regBrA: alPre.regBrA & ~alF0,
+      regBrB: alPre.regBrB & ~alF0,
+      ser: alPre.ser & ~alF0,
+    );
+    final alTake =
+        mux<Logic>(alPush, mux<Logic>(alTwo, Const(2, width: 5), Const(1, width: 5)),
+                Const(0, width: 5))
+            .named('alTake');
+    // The skid buffer's next state: ID takes the head (idAdvance), AL adds
+    List<Logic> skFields(
+            ({
+              Logic hw0, Logic hw1, Logic pc, Logic fault, Logic srcA,
+              Logic usesA, Logic usesB, Logic two, Logic regBrA, Logic regBrB,
+              Logic ser,
+            }) e) =>
+        [e.hw0, e.hw1, e.pc, e.fault, e.srcA, e.usesA, e.usesB, e.two, e.regBrA,
+         e.regBrB, e.ser];
+    final f0 = skFields(sk[0]), f1 = skFields(sk[1]), fNew = skFields(alNew);
+    final d1ToD2 = (d1Ready & (~d2Valid | idAdvance)).named('d1ToD2');
+    final skPop = d1ToD2;
+    final skNext0 = [
+      for (var f = 0; f < f0.length; f++)
+        mux<Logic>(skPop, mux<Logic>(skCount.eq(2), f1[f], fNew[f]),
+            mux<Logic>(skCount.eq(0), fNew[f], f0[f])),
     ];
-    final appVals0 = <Logic>[
-      app0, appFault, app0Pre.srcA, app0Pre.usesA, app0Pre.usesB, app0Pre.two,
-      app0Pre.regBrA & ~appFault, app0Pre.regBrB & ~appFault,
-      app0Pre.ser & ~appFault,
-      if (btb) mark0,
+    final skNext1 = [
+      for (var f = 0; f < f0.length; f++)
+        mux<Logic>(skPop | skCount.eq(1), fNew[f], f1[f]),
     ];
-    final appVals1 = <Logic>[
-      app1, Const(0), app1Pre.srcA, app1Pre.usesA, app1Pre.usesB, app1Pre.two,
-      app1Pre.regBrA, app1Pre.regBrB, app1Pre.ser,
-      if (btb) mark1,
-    ];
-    final take2 = (idAdvance & iTwoWord & ~qF[0]).named('take2');
-    final take1 = (idAdvance & ~(iTwoWord & ~qF[0])).named('take1');
-    final nextFields = [for (final _ in fields) <Logic>[]];
-    for (var i = 0; i < qCap; i++) {
-      final perK = <List<Logic>>[];
-      for (var k = 0; k <= 2; k++) {
-        final baseK = (qCountNow - c4(k)).named('qBase$k');
-        final keep = Const(i, width: 4).lt(baseK);
-        final isApp0 = Const(i, width: 4).eq(baseK);
-        final isApp1 = Const(i, width: 4).eq(baseK + c4(1));
-        perK.add([
-          for (var f = 0; f < fields.length; f++)
-            mux<Logic>(
-                keep,
-                i + k < qCap
-                    ? fields[f][i + k]
-                    : Const(0, width: fields[f][i].width),
-                mux<Logic>(isApp0, appVals0[f],
-                    mux<Logic>(isApp1, appVals1[f], fields[f][i]))),
-        ]);
-      }
-      for (var f = 0; f < fields.length; f++) {
-        nextFields[f].add(mux<Logic>(take2, perK[2][f],
-            mux<Logic>(take1, perK[1][f], perK[0][f])));
-      }
-    }
-    final countK = [
-      for (var k = 0; k <= 2; k++)
-        qCountNow - c4(k) + appendCount.zeroExtend(4),
-    ];
-    final qCountNext =
-        mux<Logic>(take2, countK[2], mux<Logic>(take1, countK[1], countK[0]));
+    final skCountNext = mux<Logic>(rValid, Const(0, width: 2),
+        skCount - skPop.zeroExtend(2) + alPush.zeroExtend(2));
 
     // =========================================================================
     // Registers
@@ -1595,7 +1703,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // (refetch it)
     final pqHead = btb ? hwToPc(pq[0]).named('pqHead') : c32(0);
     final iNext = btb
-        ? mux<Logic>(iTwoWord & ~qF[0], qPc + c32(4), qPc + c32(2)).named('iNext')
+        ? mux<Logic>(iTwoWord & ~iFetchFault, iPc + c32(4), iPc + c32(2)).named('iNext')
         : c32(0);
     // A predicted FBRA/BBRA imm8 is right: a hit for its address can only
     // come from it, as any store into the window clears the buffer (MEM1
@@ -1609,7 +1717,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
             : idAdvance & iIdBranch & ~iFault)
         .named('idRedirect');
     final idRedirectTo = btb
-        ? mux<Logic>(iStale2, qPc, mux<Logic>(idStale1, iNext, iIdTarget))
+        ? mux<Logic>(iStale2, iPc, mux<Logic>(idStale1, iNext, iIdTarget))
         : iIdTarget;
     // A predicted instruction leaves ID: its target leaves the queue
     final pqPop = btb ? (idAdvance & iPredMark).named('pqPop') : Const(0);
@@ -1717,8 +1825,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
         cRasTop: Const(0, width: 3),
         for (var i = 0; i < btbN; i++) btbValid[i]: Const(0),
       },
-      qCount: Const(0, width: 4),
-      qPc: c32(trapBase),
+      ringHead: Const(0, width: 4),
+      ringCount: Const(0, width: 5),
+      ringPc: c32(trapBase),
+      skCount: Const(0, width: 2),
+      d2Valid: Const(0),
+      if (mc) f4Valid: Const(0),
       exValid: Const(0),
       exWm: Const(0, width: 16),
       exLm: Const(0, width: 16),
@@ -1810,21 +1922,62 @@ extension ParticleDeepBuild on ParticleGhzCore {
         If(rValid, then: [fPc < rTarget]),
       ]),
       fStopped < mux<Logic>(rValid, fetchFault, fStopped | fetchFault),
-      for (var f = 0; f < fields.length; f++)
-        for (var i = 0; i < qCap; i++) fields[f][i] < nextFields[f][i],
-      qCount < qCountNext,
-      qPc < mux<Logic>(rValid, rTarget,
-          btb
-              ? mux<Logic>(pqPop, pqHead,
-                  mux<Logic>(take2, qPc + c32(4), mux<Logic>(take1, qPc + c32(2), qPc)))
-              : mux<Logic>(take2, qPc + c32(4), mux<Logic>(take1, qPc + c32(2), qPc))),
+      // ---- F4 (two-cycle SRAM reads): the word into a register ----
+      if (mc) ...[
+        f4Valid < f3Valid & ~rValid,
+        f4SkipLow < f3SkipLow,
+        f4Fault < f3Fault,
+        f4Word < imemRData,
+      ],
+      // ---- AL: the ring and the skid buffer ----
+      If(rValid, then: [
+        ringHead < Const(0, width: 4),
+        ringCount < Const(0, width: 5),
+        ringPc < rTarget,
+      ], orElse: [
+        // Each made for 0, 1 and 2 halfwords taken, then picked (the
+        // length comes late, from the head's predecode)
+        ringHead < mux<Logic>(alPush,
+            mux<Logic>(alTwo, ringHead + Const(2, width: 4), ringHead + Const(1, width: 4)),
+            ringHead),
+        ringCount < mux<Logic>(alPush,
+            mux<Logic>(alTwo, ringCount - Const(2, width: 5), ringCount - Const(1, width: 5)),
+            ringCount) +
+            appendCount.zeroExtend(5),
+        ringPc < mux<Logic>(alPush,
+            mux<Logic>(alTwo, ringPc + c32(4), ringPc + c32(2)), ringPc),
+        for (var i = 0; i < ringN; i++)
+          If(~appendCount.eq(0) & ringTail.eq(Const(i, width: 4)), then: [
+            ring[i] < app0,
+            ringF[i] < appFault,
+            ringSrcA[i] < app0SrcA,
+            ringPreBits[i] < app0Pre,
+          ], orElse: [
+            If(appendCount.eq(2) &
+                    (ringTail + Const(1, width: 4)).eq(Const(i, width: 4)),
+                then: [
+                  ring[i] < app1,
+                  ringF[i] < Const(0),
+                  ringSrcA[i] < pHi.srcA,
+                  ringPreBits[i] < app1Pre,
+                ]),
+          ]),
+      ]),
+      skCount < skCountNext,
+      // ---- D1 -> D2 ----
+      d2Valid < ~rValid & (d1ToD2 | (d2Valid & ~idAdvance)),
+      If(d1ToD2, then: [for (final (r, x) in d2Pairs) r < x]),
+      for (var f = 0; f < f0.length; f++) ...[
+        f0[f] < skNext0[f],
+        f1[f] < skNext1[f],
+      ],
 
       // ---- ID -> EX ----
       // EX's registers load whenever the pipeline isn't held (552d); exValid
       // says whether they hold an instruction
       exValid < idAdvance | (hold & exLive),
       If(~hold, then: [
-        exPc < qPc,
+        exPc < iPc,
         exA < srcA.val,
         exB < iBVal,
         exShAmt < iBVal.slice(4, 0) ^ iLeft.replicate(5),
@@ -1880,7 +2033,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
           exPredTarget < pqHead,
           // the next PC; for an FBRA/BBRA imm8 its target
           exNext < mux<Logic>(iIdBranch, iIdTarget, iNext),
-          exLastHalf < mux<Logic>(iTwoWord & ~qF[0], qPc + c32(2), qPc),
+          exLastHalf < mux<Logic>(iTwoWord & ~iFetchFault, iPc + c32(2), iPc),
           exIdBr < iIdBranch & ~iFault,
           exIsCall < iLinkWrites & ~iRl.eq(0) & ~iFault,
           exIsRet < iOp(ParticleOpcodes.jmp) & iRl.eq(0) & iRr.eq(14) & ~iFault,
@@ -1889,7 +2042,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
         exTrap < (iOp(ParticleOpcodes.trapR) | iOp(ParticleOpcodes.trapImm4)) & ~iFault,
         exTrapImm < iOp(ParticleOpcodes.trapImm4),
         exFault < iFault,
-        exFaultVec14 < qF[0],
+        exFaultVec14 < iFetchFault,
         exEi < iOp(ParticleOpcodes.ei) & ~iFault,
         exDi < iOp(ParticleOpcodes.di) & ~iFault,
         exWait < iOp(ParticleOpcodes.waitOp) & ~iFault,
@@ -2041,10 +2194,15 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ],
 
       // ---- WB: the register writes (d2 wins) ----
+      swapMask < [
+        Const(0),
+        for (var i = 1; i < 16; i++)
+          swapNow &
+              (iXchgAll | (i < 15 ? iXchgMost : Const(0)) |
+                  (iXchg & iRr.eq(c4(i)))),
+      ].rconcat(),
       for (var i = 1; i < 16; i++)
-        If(swapNow &
-                (iXchgAll | (i < 15 ? iXchgMost : Const(0)) |
-                    (iXchg & iRr.eq(c4(i)))),
+        If(swapMask[i],
             then: [
               regs[i] < shadow[i],
               if (config.enableShadowBank) shadow[i] < regs[i],
@@ -2077,7 +2235,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ]),
       If(mboxTake, then: [
         epc < mux<Logic>(mboxAbandon,
-            mux<Logic>(m1Wait, m1Pc + c32(2), m1Pc), qPc),
+            mux<Logic>(m1Wait, m1Pc + c32(2), m1Pc), frontPc),
         trapsMasked < Const(1),
         mboxValueReg < mboxPendingData,
         mboxSourceReg < mboxPendingSrc,

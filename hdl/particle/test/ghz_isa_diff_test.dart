@@ -158,6 +158,9 @@ void main() {
             '${sram == 2 ? ', two-cycle SRAM' : ''}'
             '${btb > 0 ? ', branch prediction' : ''}'
         : 'step B1\'s options';
+    // GHZ_DIFF_ONLY=deep (say) runs only the variants whose name has it
+    final only = Platform.environment['GHZ_DIFF_ONLY'];
+    if (only != null && !which.contains(only)) continue;
     group('Differential ISA test (psim vs ParticleGhzCore, $which)', () {
       for (final program in programs) {
         test(program.uri.pathSegments.last, () async {
