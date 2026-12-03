@@ -448,8 +448,9 @@ class ParticleAnalyzer {
       final mInc = incRe.firstMatch(clean);
       if (mInc != null) {
         var incTarget = mInc.group(1)!.trim();
-        if ((incTarget.startsWith('"') && incTarget.endsWith('"')) ||
-            (incTarget.startsWith("'") && incTarget.endsWith("'"))) {
+        if (incTarget.length >= 2 &&
+            ((incTarget.startsWith('"') && incTarget.endsWith('"')) ||
+             (incTarget.startsWith("'") && incTarget.endsWith("'")))) {
           incTarget = incTarget.substring(1, incTarget.length - 1);
         }
         try {
@@ -895,21 +896,30 @@ class ParticleAnalyzer {
       result.add(k);
     }
 
-    final rootDir = Directory(workspaceRoot);
-    if (rootDir.existsSync()) {
+    // Walked by hand so build/, node_modules/ and hidden directories are
+    // never entered (listing them, then dropping their files, made every
+    // Find References and Rename list the whole build tree)
+    void walk(Directory dir) {
+      List<FileSystemEntity> entries;
       try {
-        for (final entity in rootDir.listSync(recursive: true, followLinks: false)) {
-          if (entity is! File) continue;
-          final p = entity.path;
-          if (p.contains("/build/") || p.contains("/.") || p.contains("/node_modules/")) {
-            continue;
-          }
-          if (p.endsWith(".asm") || p.endsWith(".pasm") || p.endsWith(".inc")) {
-            result.add(canonicalize(p));
-          }
+        entries = dir.listSync(followLinks: false);
+      } catch (_) {
+        return;
+      }
+      for (final entity in entries) {
+        final name = entity.uri.pathSegments.lastWhere((s) => s.isNotEmpty, orElse: () => "");
+        if (entity is Directory) {
+          if (name.startsWith(".") || name == "build" || name == "node_modules") continue;
+          walk(entity);
+        } else if (entity is File &&
+            (name.endsWith(".asm") || name.endsWith(".pasm") || name.endsWith(".inc"))) {
+          result.add(canonicalize(entity.path));
         }
-      } catch (_) {}
+      }
     }
+
+    final rootDir = Directory(workspaceRoot);
+    if (rootDir.existsSync()) walk(rootDir);
     return result.toList();
   }
 

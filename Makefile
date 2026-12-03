@@ -83,7 +83,7 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz parcore-profile-ghz-cores \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
         pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term \
-        asic-preflight asic-baseline asic-report asic-paths asic-clean asic-sram-fetch
+        asic-preflight asic-baseline asic-report asic-paths asic-clean asic-sram-fetch asic-sweep
 
 # ------------------------------------------------------------------------------
 # Top-Level Targets
@@ -170,6 +170,8 @@ help:
 	@echo "  make asic-report      - Summarise a finished run: area, power, fmax, slack, the worst path"
 	@echo "  make asic-paths       - The 30 worst endpoints and register-to-register paths of a finished run"
 	@echo "  make asic-clean       - Remove a run's ORFS outputs (ASIC_CORE, ASIC_PLATFORM)"
+	@echo "  make asic-sweep       - ASIC_CORE on every node (ASIC_SWEEP_PLATFORMS): clean, baseline and paths each, one"
+	@echo "                          after another, then one summary: build/asic/sweep-ASIC_CORE-ASIC_VARIANT.txt"
 	@echo "  make asic-sram-fetch  - Download the OpenRAM sky130 SRAM macro (ASIC_CORE=ghz on ASIC_PLATFORM=sky130hd;"
 	@echo "                          asic-baseline fetches it when needed)"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
@@ -532,6 +534,28 @@ asic-report:
 asic-paths:
 	@echo "==> Worst paths: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)"
 	$(call asic_orfs,RUN_SCRIPT=/work/particle/asic/report_paths.tcl RUN_LOG_NAME_STEM=paths run)
+
+# Every node in one go (581): for each platform, clean, baseline and paths
+# (its output in build/asic/sweep-ASIC_CORE-ASIC_VARIANT-PLATFORM.log), on to
+# the next even if one fails; then the summary (asic/asic_sweep.py): a table
+# of fmax, register-to-register fmax, area, power and violations, and each
+# run's report and worst register-to-register paths
+ASIC_SWEEP_PLATFORMS ?= nangate45 ihp-sg13g2 sky130hd asap7
+ASIC_SWEEP_OUT        = $(ASIC_BLD)/sweep-$(ASIC_CORE)-$(ASIC_VARIANT)
+
+asic-sweep:
+	@mkdir -p $(ASIC_BLD)
+	@for p in $(ASIC_SWEEP_PLATFORMS); do \
+		echo "==> Sweep: $(ASIC_CORE) ($(ASIC_VARIANT)) on $$p, started $$(date '+%H:%M') (log: $(ASIC_SWEEP_OUT)-$$p.log)"; \
+		{ "$(MAKE)" --no-print-directory asic-clean ASIC_PLATFORM=$$p && \
+		  "$(MAKE)" --no-print-directory asic-baseline ASIC_PLATFORM=$$p && \
+		  "$(MAKE)" --no-print-directory asic-paths ASIC_PLATFORM=$$p; } > "$(ASIC_SWEEP_OUT)-$$p.log" 2>&1 \
+		  || echo "    $$p failed: see $(ASIC_SWEEP_OUT)-$$p.log"; \
+	done
+	@"$(PYTHON)" asic/asic_sweep.py $(ASIC_DESIGN) $(ASIC_BLD)/orfs $(ASIC_VARIANT) $(ASIC_SWEEP_PLATFORMS) \
+		> "$(ASIC_SWEEP_OUT).txt"
+	@cat "$(ASIC_SWEEP_OUT).txt"
+	@echo "==> Summary: $(ASIC_SWEEP_OUT).txt"
 
 asic-sram-fetch:
 	@mkdir -p "$(SKY130_SRAM_DIR)"

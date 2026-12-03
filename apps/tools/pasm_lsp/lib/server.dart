@@ -8,24 +8,52 @@ import "dart:async";
 import "dart:convert";
 import "dart:io";
 import "dart:typed_data";
+import "activity_log.dart";
 import "analyzer.dart";
 
 /// Language Server handling Content-Length framed JSON-RPC 2.0 messages.
 class PasmLanguageServer {
   final ParticleAnalyzer analyzer = ParticleAnalyzer();
   final BytesBuilder _buffer = BytesBuilder(copy: false);
+
+  /// What the server does, for finding out why one uses a CPU core (580)
+  final ActivityLog log = ActivityLog();
+
+  /// VS Code's process (initialize's processId): the server exits when it
+  /// has gone, as the protocol asks, rather than living on alone
+  Timer? _parentWatch;
   int? _expectedLength;
   bool _shutdownRequested = false;
   bool _exitRequested = false;
 
   Future<void> start() async {
+    log.start("pasm_lsp");
     await for (final chunk in stdin) {
+      log.chunk(chunk.length);
       _buffer.add(chunk);
       _processBuffer();
       // Leaving the loop cancels the stdin subscription; the process then
       // ends with exitCode once stdout is flushed
       if (_exitRequested) break;
     }
+    log.write(_exitRequested ? "exit: asked to" : "exit: input closed");
+    log.stop();
+    _parentWatch?.cancel();
+  }
+
+  /// Checks every 30 seconds that VS Code's process [ppid] is still there
+  /// (not on Windows); exits when it isn't.
+  void _watchParent(int ppid) {
+    if (Platform.isWindows) return;
+    _parentWatch = Timer.periodic(const Duration(seconds: 30), (_) {
+      try {
+        final r = Process.runSync("kill", ["-0", "$ppid"]);
+        if (r.exitCode != 0) {
+          log.write("exit: VS Code's process $ppid has gone");
+          exit(0);
+        }
+      } catch (_) {}
+    });
   }
 
   void _processBuffer() {
@@ -61,7 +89,11 @@ class PasmLanguageServer {
       try {
         final jsonStr = utf8.decode(payloadBytes);
         final msg = jsonDecode(jsonStr) as JsonMap;
+        final watch = Stopwatch()..start();
         _handleMessage(msg);
+        final doc = (msg["params"] as JsonMap?)?["textDocument"] as JsonMap?;
+        log.handled("${msg["method"] ?? "response"}", doc?["uri"] as String?,
+            watch.elapsedMilliseconds);
       } catch (e) {
         stderr.writeln("[pasm_lsp] Failed to decode message: $e");
       }
@@ -140,6 +172,9 @@ class PasmLanguageServer {
           } else if (rootPath != null && rootPath.isNotEmpty) {
             analyzer.workspaceRoot = rootPath;
           }
+          final ppid = params["processId"];
+          log.write("initialize: workspace ${analyzer.workspaceRoot}, VS Code process $ppid");
+          if (ppid is int) _watchParent(ppid);
           _sendResponse(id, {
             "capabilities": {
               "textDocumentSync": {

@@ -415,8 +415,9 @@ void scanMacrosFromLines(
     final mInc = incRegex.firstMatch(line);
     if (mInc != null) {
       var target = mInc.group(1)!.trim();
-      if ((target.startsWith('"') && target.endsWith('"')) ||
-          (target.startsWith("'") && target.endsWith("'"))) {
+      if (target.length >= 2 &&
+          ((target.startsWith('"') && target.endsWith('"')) ||
+           (target.startsWith("'") && target.endsWith("'")))) {
         target = target.substring(1, target.length - 1);
       }
       for (final d in incDirs) {
@@ -449,8 +450,9 @@ void scanIncludedSymbolsFromLines(
     final mInc = incRegex.firstMatch(line);
     if (mInc != null) {
       var target = mInc.group(1)!.trim();
-      if ((target.startsWith('"') && target.endsWith('"')) ||
-          (target.startsWith("'") && target.endsWith("'"))) {
+      if (target.length >= 2 &&
+          ((target.startsWith('"') && target.endsWith('"')) ||
+           (target.startsWith("'") && target.endsWith("'")))) {
         target = target.substring(1, target.length - 1);
       }
       for (final d in incDirs) {
@@ -499,8 +501,9 @@ void scanMacrosFromFile(
     final mInc = incRegex.firstMatch(line);
     if (mInc != null) {
       var target = mInc.group(1)!.trim();
-      if ((target.startsWith('"') && target.endsWith('"')) ||
-          (target.startsWith("'") && target.endsWith("'"))) {
+      if (target.length >= 2 &&
+          ((target.startsWith('"') && target.endsWith('"')) ||
+           (target.startsWith("'") && target.endsWith("'")))) {
         target = target.substring(1, target.length - 1);
       }
       for (final d in incDirs) {
@@ -548,8 +551,9 @@ void scanIncludedSymbols(
     final mInc = incRegex.firstMatch(line);
     if (mInc != null) {
       var target = mInc.group(1)!.trim();
-      if ((target.startsWith('"') && target.endsWith('"')) ||
-          (target.startsWith("'") && target.endsWith("'"))) {
+      if (target.length >= 2 &&
+          ((target.startsWith('"') && target.endsWith('"')) ||
+           (target.startsWith("'") && target.endsWith("'")))) {
         target = target.substring(1, target.length - 1);
       }
       for (final d in incDirs) {

@@ -11,7 +11,10 @@
 # default base, ORFS's FLOW_VARIANT): the design's
 # area and power, the clock's minimum period and fmax, the worst slack and
 # total negative slack, the router's violations, and the worst setup path:
-# where it starts and ends, its arrival time, and its slowest steps.
+# where it starts and ends, its arrival time, and its slowest steps. Once
+# make asic-paths has run (paths.log), also the register-to-register fmax:
+# the I/O ports' paths are timed against an ideal outside clock, which can
+# make the overall fmax look worse than the core is.
 
 import os
 import re
@@ -77,6 +80,24 @@ def worst_setup_path(text):
     return out
 
 
+def reg_to_reg(text, platform):
+    """From paths.log (asic/report_paths.tcl): the worst register-to-register
+    slack, the clock period, and the fmax they give, in MHz."""
+    i = text.find("The 30 worst register-to-register endpoints")
+    if i < 0:
+        return None
+    m = re.search(r"^.*\s(-?[0-9.]+)\s*$", text[i:].split("\n", 3)[3], re.MULTILINE)
+    # The capture edge of the first full path: its period
+    j = text.find("The 3 worst register-to-register paths")
+    edges = re.findall(r"^\s*([0-9.]+)\s+([0-9.]+)\s+clock core_clk \(rise edge\)",
+                       text[j:] if j >= 0 else "", re.MULTILINE)
+    if not m or len(edges) < 2:
+        return None
+    slack, period = float(m.group(1)), float(edges[1][0])
+    scale = 1e6 if platform == "asap7" else 1e3  # picoseconds or nanoseconds
+    return slack, period, scale / (period - slack)
+
+
 def main():
     if len(sys.argv) < 3:
         print("usage: asic_report.py <platform> <design> [<orfs work dir> [<variant>]]")
@@ -84,6 +105,11 @@ def main():
     platform, design = sys.argv[1], sys.argv[2]
     work = sys.argv[3] if len(sys.argv) > 3 else os.path.join("build", "asic", "orfs")
     variant = sys.argv[4] if len(sys.argv) > 4 else "base"
+    return main_for(platform, design, work, variant)
+
+
+def main_for(platform, design, work, variant):
+    """The report of one run (also used by asic_sweep.py)."""
     logs = os.path.join(work, "logs", platform, design, variant)
     reps = os.path.join(work, "reports", platform, design, variant)
     print(f"=== ASIC report: {platform}/{design} ({variant}) ===")
@@ -108,6 +134,11 @@ def main():
             print("  Worst setup path:")
             for line in path:
                 print("    " + line)
+    paths = read(os.path.join(logs, "paths.log"))
+    r2r = reg_to_reg(paths, platform) if paths else None
+    if r2r:
+        slack, period, fmax = r2r
+        print(f"  Register-to-register: worst slack {slack:g}, fmax {fmax:.0f} MHz")
     if not found:
         print(f"  No logs or reports under {logs}: has the run finished?")
         return 1

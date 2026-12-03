@@ -20,4 +20,7 @@ Future<void> main(List<String> args) async {
 
   final server = PasmLanguageServer();
   await server.start();
+  // Nothing may keep the process alive once its input has closed
+  await stdout.flush();
+  exit(exitCode);
 }

@@ -356,10 +356,13 @@ class Preprocessor {
           continue;
         } else if (directive == ".include") {
           var incFile = arg.trim();
-          if ((incFile.startsWith('"') && incFile.endsWith('"')) ||
-              (incFile.startsWith("'") && incFile.endsWith("'"))) {
-            incFile = incFile.substring(1, incFile.length - 1);
+          final quoted = incFile.startsWith('"') || incFile.startsWith("'");
+          if (quoted && (incFile.length < 2 || !incFile.endsWith(incFile[0]))) {
+            // A name with its opening quote only (as while typing it)
+            throw AssemblerError(
+                ".include file name has no closing quote: $incFile", absPath, lno, "syntax");
           }
+          if (quoted) incFile = incFile.substring(1, incFile.length - 1);
           final fullInc = _located(absPath, lno, () => resolveInclude(absPath, incFile));
           expanded.addAll(process(fullInc, null, visited));
           continue;

@@ -36,6 +36,18 @@ this order:
 After rebuilding the server, run **Particle: Restart Assembly Language
 Server** from the command palette.
 
+## If the server uses a whole CPU core
+
+The server writes what it does to a log (580): on macOS
+`~/Library/Logs/Particle/pasm_lsp.log`, on Windows
+`%LOCALAPPDATA%\Particle\pasm_lsp.log`, elsewhere
+`~/.cache/particle/pasm_lsp.log`. Each line has the time and the server's
+process id (each VS Code window runs its own): when it started, requests that
+took over half a second (`slow`), each minute's input (`minute`), the event
+loop held up (`stalled`), and why it exited. Send the log's last lines from
+around the time it went busy. The server also exits on its own when the VS
+Code window that started it has gone.
+
 ## Installing
 
 ```sh
