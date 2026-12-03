@@ -475,13 +475,19 @@ ASIC_PLATFORM     ?= nangate45
 # Empty: asic/particle_core/config.mk's default (3.0 ns on Nangate45)
 ASIC_CLOCK_PERIOD ?=
 # ASIC_CORE=ghz/ghzfull: the memory reads' cycles, 2 or 3 (road_to_ghz.md
-# row 36); 3 runs in its own variant (r3) unless ASIC_VARIANT says otherwise
+# row 36), and the branch target buffer's entries, 0 (none) or 16 (step C,
+# 582). Each runs in its own variant unless ASIC_VARIANT says otherwise: r3,
+# btb16, or both (r3-btb16)
 ASIC_READ_CYCLES  ?= 2
+ASIC_BTB_ENTRIES  ?= 0
+asic_empty :=
+asic_space := $(asic_empty) $(asic_empty)
+ASIC_VARIANT_PARTS = $(strip $(if $(filter 3,$(ASIC_READ_CYCLES)),r3) $(if $(filter-out 0,$(ASIC_BTB_ENTRIES)),btb$(ASIC_BTB_ENTRIES)))
 ORFS_DOCKER_IMAGE ?= openroad/orfs:latest
 ORFS_TARGET       ?= finish
 # A run's own folder (ORFS's FLOW_VARIANT), so a run with another clock
 # target doesn't overwrite the baseline: ASIC_VARIANT=t2 ASIC_CLOCK_PERIOD=2.0
-ASIC_VARIANT      ?= $(if $(filter 3,$(ASIC_READ_CYCLES)),r3,base)
+ASIC_VARIANT      ?= $(if $(ASIC_VARIANT_PARTS),$(subst $(asic_space),-,$(ASIC_VARIANT_PARTS)),base)
 ASIC_DESIGN       := particle_core_$(ASIC_CORE)
 # ASIC_CORE=ghz is ParticleGhzTop, with its SRAM macros (a black box for
 # Yosys's check)
@@ -509,7 +515,8 @@ endef
 asic-preflight: setup
 	@mkdir -p $(ASIC_BLD)/$(ASIC_DESIGN)
 	@cd $(PARCORE_DIR) && $(DART) run bin/generate_asic_core.dart --config $(ASIC_CORE) \
-		--platform $(ASIC_PLATFORM) --read-cycles $(ASIC_READ_CYCLES) --out ../../$(ASIC_BLD)/$(ASIC_DESIGN)
+		--platform $(ASIC_PLATFORM) --read-cycles $(ASIC_READ_CYCLES) --btb $(ASIC_BTB_ENTRIES) \
+		--out ../../$(ASIC_BLD)/$(ASIC_DESIGN)
 	@if grep -n -E '\$$readmemh|ram_style|EHXPLLL|PLL_BASE' $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; then \
 		echo "[FAIL] FPGA-only constructs in $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv"; exit 1; fi
 	@echo "==> Yosys structural check (log: $(ASIC_BLD)/$(ASIC_DESIGN)/preflight.log)"

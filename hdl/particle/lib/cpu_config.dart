@@ -98,6 +98,12 @@ class CpuConfig {
   /// for a load used at once. Default: 2.
   final int memReadCycles;
 
+  /// ParticleGhzCore only (road_to_ghz.md step C, 582): the branch target
+  /// buffer's entries, 0 (none) or a power of two (16). With it fetch
+  /// follows predicted-taken branches and jumps without bubbles, and an
+  /// 8-entry return stack predicts returns (JMP R14, R0). Default: 0.
+  final int btbEntries;
+
   /// Base address for shared MMIO / external memory bus window
   final int mmioBaseAddr;
 
@@ -142,6 +148,7 @@ class CpuConfig {
     this.tcmSizeBytes = 65536,
     this.imemBytes = 4096,
     this.memReadCycles = 2,
+    this.btbEntries = 0,
     this.mmioBaseAddr = 0xF0000000,
     this.enableUlx3sFtdiUart = true,
     this.ulx3sUartFifoChannel = 0,
@@ -164,11 +171,15 @@ class CpuConfig {
   /// The same with ParticleGhzCore's reads taking [cycles] (2 or 3).
   CpuConfig withMemReadCycles(int cycles) => _copy(memReadCycles: cycles);
 
+  /// The same with ParticleGhzCore's branch target buffer [entries] long.
+  CpuConfig withBtbEntries(int entries) => _copy(btbEntries: entries);
+
   CpuConfig _copy(
           {int? systemClockHz,
           int? imemBytes,
           int? tcmSizeBytes,
-          int? memReadCycles}) =>
+          int? memReadCycles,
+          int? btbEntries}) =>
       CpuConfig(
         trapTableBase: trapTableBase,
         trapStrideBytes: trapStrideBytes,
@@ -189,6 +200,7 @@ class CpuConfig {
         tcmSizeBytes: tcmSizeBytes ?? this.tcmSizeBytes,
         imemBytes: imemBytes ?? this.imemBytes,
         memReadCycles: memReadCycles ?? this.memReadCycles,
+        btbEntries: btbEntries ?? this.btbEntries,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,

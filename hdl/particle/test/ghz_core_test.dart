@@ -31,13 +31,13 @@ List<int> asm(String body) {
 
 /// Runs [body] to the final jump to itself, recording every retirement
 /// ([full]: every option, step B2; [readCycles]: 3 for reads in three
-/// cycles, row 36).
+/// cycles, row 36; [btbEntries]: branch prediction, 582).
 Future<GhzCoreHarness> run(String body,
-    {bool full = false, int readCycles = 2}) async {
+    {bool full = false, int readCycles = 2, int btbEntries = 0}) async {
   final hw = GhzCoreHarness(asm(body),
       config: full
-          ? ghzFullConfig(readCycles: readCycles)
-          : ghzB1Config(readCycles: readCycles))
+          ? ghzFullConfig(readCycles: readCycles, btbEntries: btbEntries)
+          : ghzB1Config(readCycles: readCycles, btbEntries: btbEntries))
     ..trace = [];
   await hw.start();
   await hw.runToHalt(maxCycles: 5000);
@@ -47,12 +47,12 @@ Future<GhzCoreHarness> run(String body,
 /// The cycles from the first `LD R15, 1` retiring to the first `LD R15, 2`,
 /// less one: the cost of what [body] puts between them.
 Future<int> costOf(String body,
-    {bool full = false, int readCycles = 2}) async {
+    {bool full = false, int readCycles = 2, int btbEntries = 0}) async {
   final hw = await run('''
     LD      R15, 1
 $body
     LD      R15, 2
-''', full: full, readCycles: readCycles);
+''', full: full, readCycles: readCycles, btbEntries: btbEntries);
   final t = hw.trace!;
   // The marks are the first instruction after the reset jump and the last
   // before _halt
@@ -300,6 +300,95 @@ _src:
     LD      R9, 7
 ''', readCycles: 3);
       expect(hw.snapshot().regs[9], 7);
+      await hw.stop();
+    });
+  });
+
+  group('branch prediction (582)', () {
+    Future<int> cost(String body, {bool full = false}) =>
+        costOf(body, full: full, btbEntries: 16);
+
+    test('a loop: only the first trip and the exit cost (3 each)', () async {
+      const loop = '''
+    LD      R5, 10
+    LD      R1, 0
+_l:
+    ADD     R1, R5
+    SUB     R5, 1
+    BBRA.NZ R5, _l
+''';
+      // 32 instructions; without prediction 9 taken branches at 3 each
+      expect(await costOf(loop), 32 + 27);
+      expect(await cost(loop), 32 + 3 + 3);
+    });
+
+    test('calls and returns: predicted after the first', () async {
+      const calls = '''
+    LD      R5, 6
+_c:
+    RCALL   _f
+    SUB     R5, 1
+    BBRA.NZ R5, _c
+    FBRA    _done
+_f:
+    ADD     R1, R1
+    RRET
+_done:
+''';
+      // 32 instructions; the first trip's call, return and branch (3 each),
+      // the exit (3) and the FBRA (2)
+      expect(await cost(calls, full: true), 32 + 9 + 3 + 2);
+    });
+
+    test('a jump whose target changes: MEM1 corrects it', () async {
+      final hw = await run('''
+    LD      R5, 6
+    LD      R1, 0
+    LDI     R3, _a
+    LDI     R4, _b
+_top:
+    JMP     R3, R0
+_a:
+    ADD     R1, 1
+    FBRA    _next
+_b:
+    ADD     R1, 8
+_next:
+    ; swap the targets: the jump goes to _a, _b, _a, ...
+    LD      R6, R3
+    LD      R3, R4
+    LD      R4, R6
+    SUB     R5, 1
+    BBRA.NZ R5, _top
+''', btbEntries: 16);
+      expect(hw.snapshot().regs[1], 3 * 1 + 3 * 8);
+      await hw.stop();
+    });
+
+    test('a store into the code: the changed branch is not predicted', () async {
+      // The first trip takes the BBRA.NZ; the second replaces it with
+      // LD R9, 7 just before reaching it, so the loop falls through
+      final hw = await run('''
+    LD      R5, 3
+    LD      R1, 0
+    LDI     R10, _src
+    LD16    R2, (R10)
+    LDI     R10, _br
+_l:
+    ADD     R1, 1
+    SUB     R5, 1
+    LD      R6, 1
+    SUB     R6, R5          ; zero when R5 is 1
+    FBRA.NZ R6, _br
+    ST16    (R10), R2       ; replace the branch below
+_br:
+    BBRA.NZ R5, _l
+    FBRA    _halt
+_src:
+    LD      R9, 7
+''', btbEntries: 16);
+      final r = hw.snapshot().regs;
+      expect([r[1], r[9]], [2, 7]);
       await hw.stop();
     });
   });

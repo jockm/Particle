@@ -6,10 +6,11 @@
 //              (GhzCoreHarness), and must end with the same PC, registers and
 //              checked memory.
 //
-// Each program runs three times: with step B1's lean options (no
+// Each program runs four times: with step B1's lean options (no
 // multiplier, divider, shadow bank or MBOX receive; psim runs without them
 // too, so their instructions take vector 15 in both), with every option
-// (step B2), and with every option reading in three cycles (row 36).
+// (step B2), with every option reading in three cycles (row 36), and with
+// every option and branch prediction (582).
 // =============================================================================
 
 import 'dart:io';
@@ -26,7 +27,7 @@ const _b1LeftOut = [
 
 /// Runs one program both ways and returns the differences (empty: equal).
 Future<List<String>> compareGhz(File source, Directory workDir,
-    {bool full = false, int readCycles = 2}) async {
+    {bool full = false, int readCycles = 2, int btbEntries = 0}) async {
   final text = source.readAsStringSync();
   final areas = [
     for (final m in RegExp(r';\s*check-memory:\s*(0x[0-9A-Fa-f]+|\d+)\s+(\d+)')
@@ -54,6 +55,7 @@ Future<List<String>> compareGhz(File source, Directory workDir,
           immBextr: has('imm-bextr'),
           waitHalt: has('wait-halt'),
           readCycles: readCycles,
+          btbEntries: btbEntries,
         )
       : ghzB1Config(
           pointerModes: has('pointer-modes'),
@@ -126,16 +128,22 @@ void main() {
       .map(int.parse)
       .toList();
 
-  // Step B1's options, every option (B2), and every option reading in
-  // three cycles (row 36)
-  for (final (full, readCycles) in [(false, 2), (true, 2), (true, 3)]) {
+  // Step B1's options, every option (B2), every option reading in three
+  // cycles (row 36), and every option with branch prediction (582)
+  for (final (full, readCycles, btb) in [
+    (false, 2, 0),
+    (true, 2, 0),
+    (true, 3, 0),
+    (true, 2, 16),
+  ]) {
     final which = full
         ? 'every option (B2)${readCycles == 3 ? ', reads in three cycles' : ''}'
+            '${btb > 0 ? ', branch prediction' : ''}'
         : 'step B1\'s options';
     group('Differential ISA test (psim vs ParticleGhzCore, $which)', () {
       for (final program in programs) {
         test(program.uri.pathSegments.last, () async {
-          final diffs = await compareGhz(program, workDir, full: full, readCycles: readCycles);
+          final diffs = await compareGhz(program, workDir, full: full, readCycles: readCycles, btbEntries: btb);
           expect(diffs, isEmpty, reason: diffs.join('\n'));
         }, timeout: const Timeout(Duration(minutes: 5)));
       }
@@ -143,7 +151,7 @@ void main() {
         test('random program, seed $seed', () async {
           final source = File('${workDir.path}/random_$seed.asm')
             ..writeAsStringSync(randomProgram(seed));
-          final diffs = await compareGhz(source, workDir, full: full, readCycles: readCycles);
+          final diffs = await compareGhz(source, workDir, full: full, readCycles: readCycles, btbEntries: btb);
           expect(diffs, isEmpty, reason: '${source.path}\n${diffs.join('\n')}');
         }, timeout: const Timeout(Duration(minutes: 5)));
       }

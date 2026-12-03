@@ -22,9 +22,10 @@
 //
 // The clocks default to each core's Nangate45 result with every option
 // (road_to_ghz.md): today's core 436 MHz, the GHz core 946 MHz. The GHz
-// core reading in three cycles (CpuConfig.memReadCycles 3) is reported in
-// cycles: how many more it takes than the GHz core is the clock gain it
-// needs to break even. The GHz cores' cycles without an instruction leaving
+// core's variants, reading in three cycles (CpuConfig.memReadCycles 3,
+// row 36) and with branch prediction (CpuConfig.btbEntries 16, 582), are
+// reported in cycles against the GHz core's: more cycles is the clock gain
+// a variant needs to break even, fewer is its gain at the same clock. The GHz cores' cycles without an instruction leaving
 // EX are put down to:
 //   taken      a control transfer (the redirect's bubbles)
 //   late       an instruction waiting in ID for a late result (a load's, a
@@ -70,8 +71,9 @@ const _ghzConfig = CpuConfig(
 
 /// The GHz cores in the model: instance name, report tag, configuration
 final _ghzCores = [
-  ('ghz', 'GHZ', _ghzConfig),
-  ('ghz3', 'GHZ3', _ghzConfig.withMemReadCycles(3)),
+  ('ghz', 'GHZ', _ghzConfig, 'GHz core'),
+  ('ghz3', 'GHZ3', _ghzConfig.withMemReadCycles(3), '3-cycle reads (row 36)'),
+  ('ghzbtb', 'GHZB', _ghzConfig.withBtbEntries(16), 'branch prediction (BTB-16, 582)'),
 ];
 
 Never _usage(String m) {
@@ -141,7 +143,7 @@ class _BenchTop extends Module {
     todayHalted <= today.halted;
 
     // The GHz cores, as GhzCoreHarness builds them (no I/O register)
-    for (final (name, _, config) in _ghzCores) {
+    for (final (name, _, config, _) in _ghzCores) {
       addOutput('${name}Halted') <=
           _ghzSystem(clk, reset, work, config, name, zero32);
     }
@@ -282,11 +284,11 @@ int main(int argc, char** argv) {
         if (cyc == 3) top->reset = 0;
         top->clk = 1; top->eval();
         top->clk = 0; top->eval();
-        haltedFor = cyc > 3 && top->todayHalted && ${[for (final (name, _, _) in _ghzCores) 'top->${name}Halted'].join(' && ')}
+        haltedFor = cyc > 3 && top->todayHalted && ${[for (final (name, _, _, _) in _ghzCores) 'top->${name}Halted'].join(' && ')}
             ? haltedFor + 1 : 0;
     }
     std::printf("TODAY %d %u\\n", int(top->todayHalted), r->BenchTop__DOT__today__DOT__bench_cyc);
-${[for (final (name, tag, _) in _ghzCores) _ghzReport(name, tag)].join()}    // Today's register file: register i is in bank1 or bank0 as bank[i] says; R14 apart
+${[for (final (name, tag, _, _) in _ghzCores) _ghzReport(name, tag)].join()}    // Today's register file: register i is in bank1 or bank0 as bank[i] says; R14 apart
     const uint32_t bank = r->${rf}__DOT__bank;
     for (int i = 1; i < 16; i++) {
         const uint32_t v = i == 14 ? r->${rf}__DOT__r14
@@ -433,11 +435,11 @@ Future<void> main(List<String> args) async {
   String f2(double v) => v.toStringAsFixed(2);
   String pct(int n, int of) => of == 0 ? '-' : '${(100 * n / of).round()}%';
   final rows = <String>[];
-  final r3Rows = <String>[];
+  final variantRows = <String>[];
   final details = [for (final _ in _ghzCores) <String>[]];
   var allOk = true;
   var logSpeedup = 0.0;
-  var logR3 = 0.0;
+  final logVariant = [for (final _ in _ghzCores) 0.0];
   for (final src in sources) {
     final file = src.uri.pathSegments.last;
     final name = file.replaceAll(RegExp(r'\.(asm|act)$'), '');
@@ -497,11 +499,10 @@ Future<void> main(List<String> args) async {
     check('today', t.group(1) == '1', regs('TR'));
     // Each GHz core: cycles, instructions out of EX, bubbles by kind
     final ghz = <(int, int, List<int>)>[];
-    for (final (_, tag, _) in _ghzCores) {
+    for (final (_, tag, _, label) in _ghzCores) {
       final g = RegExp('^$tag (\\d) (\\d+) (\\d+)((?: \\d+){6})\$', multiLine: true)
           .firstMatch(out)!;
-      check(tag == 'GHZ' ? 'GHz' : 'GHz (3-cycle reads)', g.group(1) == '1',
-          regs('${tag}R'));
+      check(label, g.group(1) == '1', regs('${tag}R'));
       ghz.add((
         int.parse(g.group(2)!),
         int.parse(g.group(3)!),
@@ -509,17 +510,23 @@ Future<void> main(List<String> args) async {
       ));
     }
     allOk &= problems.isEmpty;
-    final gCycles = ghz[0].$1, g3Cycles = ghz[1].$1;
+    final gCycles = ghz[0].$1;
     final tUs = tCycles / todayMhz, gUs = gCycles / ghzMhz;
     logSpeedup += math.log(tUs / gUs);
-    logR3 += math.log(g3Cycles / gCycles);
+    for (var c = 1; c < ghz.length; c++) {
+      logVariant[c] += math.log(ghz[c].$1 / gCycles);
+    }
     rows.add('  ${name.padRight(12)} ${'$instructions'.padLeft(8)}   '
         '${'$tCycles'.padLeft(8)} ${f2(tCycles / instructions).padLeft(5)} ${f2(tUs).padLeft(8)}   '
         '${'$gCycles'.padLeft(8)} ${f2(gCycles / instructions).padLeft(5)} ${f2(gUs).padLeft(8)}   '
         '${f2(tUs / gUs).padLeft(5)}x  ${problems.isEmpty ? 'ok' : problems.join('; ')}');
-    r3Rows.add('  ${name.padRight(12)} ${'$gCycles'.padLeft(8)} ${f2(gCycles / instructions).padLeft(5)}   '
-        '${'$g3Cycles'.padLeft(8)} ${f2(g3Cycles / instructions).padLeft(5)}   '
-        '${'+${(100 * (g3Cycles / gCycles - 1)).toStringAsFixed(1)}%'.padLeft(7)}');
+    String change(int c) {
+      final pct = 100 * (ghz[c].$1 / gCycles - 1);
+      return '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}%';
+    }
+
+    variantRows.add('  ${name.padRight(12)} ${'$gCycles'.padLeft(8)} ${f2(gCycles / instructions).padLeft(5)}'
+        '${[for (var c = 1; c < ghz.length; c++) '   ${'${ghz[c].$1}'.padLeft(8)} ${f2(ghz[c].$1 / instructions).padLeft(5)} ${change(c).padLeft(7)}'].join()}');
     for (var c = 0; c < ghz.length; c++) {
       final (cycles, retired, kinds) = ghz[c];
       details[c].add('  ${name.padRight(12)} ${'${cycles - retired}'.padLeft(8)}  '
@@ -534,17 +541,26 @@ Future<void> main(List<String> args) async {
   stdout.writeln('  Speedup (time), geometric mean: '
       '${f2(math.exp(logSpeedup / sources.length))}x');
   stdout.writeln();
-  stdout.writeln('  Reads in three cycles (row 36): the GHz core\'s cycles with them');
-  stdout.writeln('  Program        GHz: cycles  CPI   3-cycle reads: cycles  CPI   More cycles');
-  r3Rows.forEach(stdout.writeln);
-  final r3More = math.exp(logR3 / sources.length) - 1;
-  stdout.writeln('  More cycles, geometric mean: +${(100 * r3More).toStringAsFixed(1)}%: '
-      'its clock must be that much higher to break even');
+  stdout.writeln('  The GHz core\'s variants: their cycles, and the change from the GHz core\'s');
+  for (var c = 1; c < _ghzCores.length; c++) {
+    stdout.writeln('    ${String.fromCharCode(0x60 + c)}) ${_ghzCores[c].$4}');
+  }
+  stdout.writeln('  Program        GHz: cycles  CPI'
+      '${[for (var c = 1; c < _ghzCores.length; c++) '   ${String.fromCharCode(0x60 + c)}): cycles  CPI  change'].join()}');
+  variantRows.forEach(stdout.writeln);
+  for (var c = 1; c < _ghzCores.length; c++) {
+    final pct = 100 * (math.exp(logVariant[c] / sources.length) - 1);
+    // Fewer cycles at the same clock: 1 / (1 + pct) times as fast
+    final faster = 100 * (1 / (1 + pct / 100) - 1);
+    stdout.writeln('  ${String.fromCharCode(0x60 + c)}) ${_ghzCores[c].$4}: '
+        '${pct >= 0 ? '+' : ''}${pct.toStringAsFixed(1)}% cycles (geometric mean): '
+        '${pct >= 0 ? 'its clock must be that much higher to break even' : '${faster.toStringAsFixed(1)}% faster at the same clock'}');
+  }
   for (var c = 0; c < _ghzCores.length; c++) {
     stdout.writeln();
     stdout.writeln(c == 0
         ? '  The GHz core\'s bubbles, as a share of its cycles'
-        : '  The GHz core reading in three cycles: its bubbles, as a share of its cycles');
+        : '  ${String.fromCharCode(0x60 + c)}) ${_ghzCores[c].$4}: its bubbles, as a share of its cycles');
     stdout.writeln('  Program       Bubbles  ${_kinds.join(' ')}');
     details[c].forEach(stdout.writeln);
   }
