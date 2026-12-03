@@ -105,8 +105,16 @@ ifneq ($(filter ghz ghzfull deep,$(PARTICLE_ASIC_CORE)),)
     # (each 7.56 um) leave the cells between them no room: global routing
     # overflowed there and nowhere else
     export PLACE_PINS_ARGS     ?= -min_distance 10
-    export DIE_AREA            ?= 0 0 1300 1300
-    export CORE_AREA           ?= 25 25 1275 1275
+    # The deep core (step D) has more logic: with the four 256x64 macros
+    # (784 um wide, not two side by side) 1.3 mm failed global routing
+    # with congestion
+    ifeq ($(PARTICLE_ASIC_CORE),deep)
+      export DIE_AREA          ?= 0 0 1700 1700
+      export CORE_AREA         ?= 25 25 1675 1675
+    else
+      export DIE_AREA          ?= 0 0 1300 1300
+      export CORE_AREA         ?= 25 25 1275 1275
+    endif
     export CLOCK_PERIOD ?= 2.0
   else ifeq ($(PLATFORM),sky130hd)
     # Two OpenRAM sky130_sram_2kbyte_1rw1r_32x512_8 (683.1 x 416.54 um,
