@@ -30,10 +30,12 @@ CpuConfig ghzB1Config({
   int imemBytes = 0x8000,
   int readCycles = 2,
   int btbEntries = 0,
+  int sramCycles = 1,
 }) =>
     CpuConfig(
       memReadCycles: readCycles,
       btbEntries: btbEntries,
+      sramCycles: sramCycles,
       enableMultiplier: false,
       enableDivider: false,
       enableShadowBank: false,
@@ -61,10 +63,12 @@ CpuConfig ghzFullConfig({
   int imemBytes = 0x8000,
   int readCycles = 2,
   int btbEntries = 0,
+  int sramCycles = 1,
 }) =>
     CpuConfig(
       memReadCycles: readCycles,
       btbEntries: btbEntries,
+      sramCycles: sramCycles,
       enableMultiplier: multiplier,
       enableDivider: divider,
       enableShadowBank: shadowBank,
@@ -133,6 +137,7 @@ class _GhzHarnessTop extends Module {
       wData: core.imemWData,
       wMask: core.imemWMask,
       depthWords: config.imemBytes ~/ 4,
+      banked: config.sramCycles == 2,
       initialWords: image(config.imemBytes),
       name: 'imem',
     );
@@ -144,6 +149,7 @@ class _GhzHarnessTop extends Module {
       wData: core.dmemWData,
       wMask: core.dmemWMask,
       depthWords: config.tcmSizeBytes ~/ 4,
+      banked: config.sramCycles == 2,
       initialWords: image(config.tcmSizeBytes),
       name: 'dmem',
     );
@@ -267,6 +273,10 @@ class GhzCoreHarness {
       if (haltedFor >= stableCycles) return;
     }
   }
+
+  /// Accesses to a memory bank in the cycle after one (two-cycle SRAM
+  /// reads, 585): 0 from a correct core.
+  int get bankConflicts => _top.imem.bankConflicts + _top.dmem.bankConflicts;
 
   /// The memory's byte at [a]: the instruction memory in the window, else
   /// the data memory.

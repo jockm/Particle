@@ -104,6 +104,17 @@ class CpuConfig {
   /// 8-entry return stack predicts returns (JMP R14, R0). Default: 0.
   final int btbEntries;
 
+  /// ParticleGhzCore only (road_to_ghz.md step D1, 585): the cycles the SRAM
+  /// itself has for a read, 1 or 2. With 2 (reads in three cycles only) each
+  /// memory is two banks, even and odd words, and a read's data is used
+  /// only in the second cycle after the clock edge that started it (a
+  /// multicycle path in constraint.sdc): a bank isn't accessed in the
+  /// cycle after an access, so the core waits a cycle when a fetch or a
+  /// load or store finds its bank just used. On IHP SG13G2 each memory is
+  /// then two RM_IHPSG13_1P_256x64 (a 3.3 ns read, against the 1024x16's
+  /// 4.5). Default: 1.
+  final int sramCycles;
+
   /// Base address for shared MMIO / external memory bus window
   final int mmioBaseAddr;
 
@@ -149,6 +160,7 @@ class CpuConfig {
     this.imemBytes = 4096,
     this.memReadCycles = 2,
     this.btbEntries = 0,
+    this.sramCycles = 1,
     this.mmioBaseAddr = 0xF0000000,
     this.enableUlx3sFtdiUart = true,
     this.ulx3sUartFifoChannel = 0,
@@ -174,12 +186,16 @@ class CpuConfig {
   /// The same with ParticleGhzCore's branch target buffer [entries] long.
   CpuConfig withBtbEntries(int entries) => _copy(btbEntries: entries);
 
+  /// The same with ParticleGhzCore's SRAM reads given [cycles] (1 or 2).
+  CpuConfig withSramCycles(int cycles) => _copy(sramCycles: cycles);
+
   CpuConfig _copy(
           {int? systemClockHz,
           int? imemBytes,
           int? tcmSizeBytes,
           int? memReadCycles,
-          int? btbEntries}) =>
+          int? btbEntries,
+          int? sramCycles}) =>
       CpuConfig(
         trapTableBase: trapTableBase,
         trapStrideBytes: trapStrideBytes,
@@ -201,6 +217,7 @@ class CpuConfig {
         imemBytes: imemBytes ?? this.imemBytes,
         memReadCycles: memReadCycles ?? this.memReadCycles,
         btbEntries: btbEntries ?? this.btbEntries,
+        sramCycles: sramCycles ?? this.sramCycles,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,

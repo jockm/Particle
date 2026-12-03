@@ -30,6 +30,10 @@
 #               FakeRAM7 has no write mask), at 400 ps
 # The 130 nm macros read in about 4 ns (IHP 4.25 ns), which caps a core that
 # reads in one of its cycles near 200 MHz (574a: measured as is first).
+# PARTICLE_SRAM_CYCLES=2 (the Makefile's ASIC_SRAM_CYCLES, step D1, 585):
+# the SRAM has two cycles for a read, each memory in two banks; on
+# ihp-sg13g2 two RM_IHPSG13_1P_256x64_c2_bm_bist a memory (a 3.3 ns read),
+# and constraint.sdc gives the macros' outputs two cycles.
 
 PARTICLE_ASIC_DIR  := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PARTICLE_REPO_ROOT := $(abspath $(PARTICLE_ASIC_DIR)/../..)
@@ -45,6 +49,7 @@ else
   export DESIGN_NAME = ParticleCpuCore
 endif
 export PLATFORM       ?= nangate45
+export PARTICLE_SRAM_CYCLES ?= 1
 
 export VERILOG_FILES   = $(PARTICLE_REPO_ROOT)/build/asic/$(DESIGN_NICKNAME)/particle_core.sv
 export SDC_FILE        = $(PARTICLE_ASIC_DIR)/constraint.sdc
@@ -75,7 +80,9 @@ ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
     # Four RM_IHPSG13_1P_1024x16_c2_bm_bist (236.8 x 336.46 um, 79,673 um^2
     # each: 319k um^2) from the platform, and the core's cells; the halo and
     # channel are MicroRISC4's
-    IHP_SRAM      := RM_IHPSG13_1P_1024x16_c2_bm_bist
+    # (two RM_IHPSG13_1P_256x64_c2_bm_bist each, 784.48 x 118.78 um, with
+    # PARTICLE_SRAM_CYCLES=2)
+    IHP_SRAM      := $(if $(filter 2,$(PARTICLE_SRAM_CYCLES)),RM_IHPSG13_1P_256x64_c2_bm_bist,RM_IHPSG13_1P_1024x16_c2_bm_bist)
     IHP_SRAM_LEF  := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM).lef" 2>/dev/null | sort)))
     IHP_SRAM_TYP  := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM)*typ*.lib" 2>/dev/null | sort)))
     IHP_SRAM_FAST := $(abspath $(firstword $(shell find platforms/ihp-sg13g2 -name "$(IHP_SRAM)*fast*.lib" 2>/dev/null | sort) $(IHP_SRAM_TYP)))

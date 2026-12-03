@@ -88,6 +88,7 @@ class ParticleGhzTop extends Module {
       wData: core.imemWData,
       wMask: core.imemWMask,
       depthWords: config.imemBytes ~/ 4,
+      banked: config.sramCycles == 2,
       macro: macro,
       name: 'imem',
     );
@@ -99,6 +100,7 @@ class ParticleGhzTop extends Module {
       wData: core.dmemWData,
       wMask: core.dmemWMask,
       depthWords: config.tcmSizeBytes ~/ 4,
+      banked: config.sramCycles == 2,
       macro: macro,
       name: 'dmem',
     );

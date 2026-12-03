@@ -6,7 +6,7 @@
 //
 // dart run bin/generate_asic_core.dart --config <name> --out <dir>
 //     [--clock-mhz <n>] [--platform <ORFS platform>] [--read-cycles 2|3]
-//     [--btb <entries>]
+//     [--btb <entries>] [--sram-cycles 1|2]
 //
 // Writes <dir>/particle_core.sv: ParticleCpuCore as the top module, every
 // port a pin. Its memory ports are timed in the ORFS constraints
@@ -38,6 +38,9 @@
 // (CpuConfig.memReadCycles, road_to_ghz.md row 36); the default is 2.
 // --btb 16 gives the GHz core a 16-entry branch target buffer and return
 // stacks (CpuConfig.btbEntries, step C, 582); the default is 0, none.
+// --sram-cycles 2 (with --read-cycles 3) gives the SRAM two cycles for a
+// read, each memory in two banks (CpuConfig.sramCycles, step D1, 585; on
+// ihp-sg13g2 two RM_IHPSG13_1P_256x64 a memory); the default is 1.
 //
 // This is in the parcore package because it needs ParcoreConfig as well as
 // the core.
@@ -56,7 +59,7 @@ Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
       'single|conductor|core0|core1|core2|core3|ghz|ghzfull --out <dir> [--clock-mhz <n>] '
-      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3] [--btb <entries>]');
+      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3] [--btb <entries>] [--sram-cycles 1|2]');
   exit(2);
 }
 
@@ -89,10 +92,12 @@ Future<void> main(List<String> args) async {
     'platform': 'nangate45',
     'read-cycles': '2',
     'btb': '0',
+    'sram-cycles': '1',
   };
   for (var i = 0; i < args.length; i++) {
     final opt = args[i];
-    if (!['--config', '--out', '--clock-mhz', '--platform', '--read-cycles', '--btb']
+    if (!['--config', '--out', '--clock-mhz', '--platform', '--read-cycles', '--btb',
+          '--sram-cycles']
         .contains(opt)) {
       usage('unknown option: $opt');
     }
@@ -111,6 +116,11 @@ Future<void> main(List<String> args) async {
   if (btbEntries < 0 || (btbEntries & (btbEntries - 1)) != 0) {
     usage('--btb is 0 or a power of two');
   }
+  final sramCycles = int.tryParse(opts['sram-cycles']!) ?? 0;
+  if (sramCycles != 1 && sramCycles != 2) usage('--sram-cycles is 1 or 2');
+  if (sramCycles == 2 && readCycles != 3) {
+    usage('--sram-cycles 2 needs --read-cycles 3');
+  }
 
   Logic pin(String n, [int width = 1]) => Logic(name: n, width: width);
   if (name == 'ghz' || name == 'ghzfull') {
@@ -125,7 +135,8 @@ Future<void> main(List<String> args) async {
         .withImemBytes(bytes)
         .withTcmSizeBytes(bytes)
         .withMemReadCycles(readCycles)
-        .withBtbEntries(btbEntries);
+        .withBtbEntries(btbEntries)
+        .withSramCycles(sramCycles);
     final top = ParticleGhzTop(
       clk: pin('clk'),
       reset: pin('reset'),

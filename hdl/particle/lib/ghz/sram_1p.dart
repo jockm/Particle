@@ -22,6 +22,14 @@
 // after the address. ParticleGhzCore registers it before using it, so a
 // read takes two cycles (memReadLatency = 2 in MicroRISC4's terms).
 //
+// Two banks ([banked], CpuConfig.sramCycles 2, 585): even words in bank 0,
+// odd in bank 1, each with its own read data. rd_out is then the data of
+// the read started two clock edges before (the bank that read is
+// registered twice), so the SRAM has two cycles to answer. A bank mustn't
+// be accessed in the cycle after an access (the core makes sure); if it is,
+// the earlier read's data is lost (simulation and the behavioural memory
+// put 0xDEADBEEF there, and count it in [bankConflicts]).
+//
 // In simulation the memory is a Dart list (peek and poke for tests). In the
 // generated SystemVerilog it is either a node's SRAM macros ([macro], black
 // boxes that ORFS places; ParticleSramMacro), or, without one, a
@@ -39,7 +47,11 @@ enum ParticleSramMacro {
   fakeram45('nangate45', 1024),
 
   /// IHP 130 nm: two RM_IHPSG13_1P_1024x16_c2_bm_bist side by side (4 KiB),
-  /// bits 15:0 and 31:16, each with its half of the bit mask (A_BM).
+  /// bits 15:0 and 31:16, each with its half of the bit mask (A_BM). In
+  /// two banks (CpuConfig.sramCycles 2), two RM_IHPSG13_1P_256x64_c2_bm_bist
+  /// instead (a 3.3 ns read, against 4.5): bank b holds the words with bit 0
+  /// b, row address bits 8:1, and bit 9 picking the macro's low or high 32
+  /// bits.
   ihpSg13g2('ihp-sg13g2', 1024),
 
   /// SkyWater 130 nm: one OpenRAM sky130_sram_2kbyte_1rw1r_32x512_8
@@ -62,6 +74,11 @@ enum ParticleSramMacro {
     }
     return null;
   }
+
+  /// The macro cell names, for black boxes and reports ([banked]: the
+  /// two-bank memory's).
+  List<String> cellsFor({bool banked = false}) =>
+      banked && this == ihpSg13g2 ? ['RM_IHPSG13_1P_256x64_c2_bm_bist'] : cells;
 
   /// The macro cell names, for black boxes and reports.
   List<String> get cells => switch (this) {
@@ -96,6 +113,13 @@ class ParticleSram1p extends Module with SystemVerilog {
   /// [initialWords] in the generated SystemVerilog).
   final String? initFile;
 
+  /// Two banks, a read's data two edges after it (CpuConfig.sramCycles 2).
+  final bool banked;
+
+  /// Accesses to a bank in the cycle after one (simulation): always 0 from
+  /// a correct core.
+  int bankConflicts = 0;
+
   late final List<int> _words;
 
   ParticleSram1p({
@@ -109,11 +133,17 @@ class ParticleSram1p extends Module with SystemVerilog {
     this.macro,
     this.initialWords,
     this.initFile,
+    this.banked = false,
     super.name = 'particle_sram_1p',
   }) : super(
-            definitionName: macro == null
-                ? 'ParticleSram1p_${depthWords}x32'
-                : 'ParticleSram1p_${macro.name}') {
+            definitionName: (macro == null
+                    ? 'ParticleSram1p_${depthWords}x32'
+                    : 'ParticleSram1p_${macro.name}') +
+                (banked ? '_banked' : '')) {
+    if (banked && macro != null && macro != ParticleSramMacro.ihpSg13g2) {
+      throw ArgumentError('Two banks (sramCycles 2) have macros on '
+          'ihp-sg13g2 only (got ${macro!.platform})');
+    }
     if (macro != null && depthWords != macro!.depthWords) {
       throw ArgumentError('${macro!.cells.first} memories are '
           '${macro!.depthWords} words (got $depthWords)');
@@ -169,11 +199,21 @@ class ParticleSram1p extends Module with SystemVerilog {
       capMask < wMaskIn,
     ]);
     rdOut.put(0);
+    // Two banks: each bank's read data, the bank the last edge accessed (-1:
+    // none), and the bank each of the last two edges' accesses went to
+    final bankRd = [0, 0];
+    var lastBank = -1;
+    var s1 = 0, s2 = 0;
     clk.posedge.listen((_) {
+      s2 = s1;
       final ce = capCe.value;
-      if (!ce.isValid || ce.toInt() != 1) return;
       final a = capAddr.value;
-      if (!a.isValid) return;
+      final on = ce.isValid && ce.toInt() == 1 && a.isValid;
+      if (!on) {
+        lastBank = -1;
+        if (banked) rdOut.put(bankRd[s2]);
+        return;
+      }
       final i = a.toInt() % depthWords;
       final we = capWe.value;
       if (we.isValid && we.toInt() == 1) {
@@ -183,8 +223,20 @@ class ParticleSram1p extends Module with SystemVerilog {
           final mask = m.toInt();
           _words[i] = (_words[i] & ~mask) | (d.toInt() & mask);
         }
+      } else if (banked) {
+        bankRd[i & 1] = _words[i];
       } else {
         rdOut.put(_words[i]);
+      }
+      if (banked) {
+        final b = i & 1;
+        if (lastBank == b) {
+          bankConflicts++;
+          bankRd[b] = 0xDEADBEEF;
+        }
+        lastBank = b;
+        s1 = b;
+        rdOut.put(bankRd[s2]);
       }
     });
   }
@@ -200,6 +252,7 @@ class ParticleSram1p extends Module with SystemVerilog {
     final m = macro;
     if (m != null) return _macroVerilog(m, p, ports, conns);
     final aW = addrIn.width;
+    if (banked && depthWords < 2) throw ArgumentError('Two banks need two words');
     final init = StringBuffer();
     final words = initialWords;
     if (initFile != null) {
@@ -212,6 +265,35 @@ class ParticleSram1p extends Module with SystemVerilog {
         }
       }
       init.write('end');
+    }
+    if (banked) {
+      return '''
+// ---- $p: ParticleSram1p, $depthWords x 32, two banks (even and odd words), read data two edges after ----
+logic [31:0] ${p}_mem [0:${depthWords - 1}];
+logic [31:0] ${p}_rd0, ${p}_rd1;
+logic ${p}_s1, ${p}_s2, ${p}_lastV, ${p}_lastB;
+$init
+wire [${aW - 1}:0] ${p}_addr = ${ports['addr_in']};
+always_ff @(posedge ${ports['clk']}) begin
+  ${p}_s1 <= ${p}_addr[0];
+  ${p}_s2 <= ${p}_s1;
+  ${p}_lastV <= ${ports['ce_in']};
+  ${p}_lastB <= ${p}_addr[0];
+  if (${ports['ce_in']}) begin
+    if (${ports['we_in']})
+      ${p}_mem[${p}_addr] <= (${p}_mem[${p}_addr] & ~${ports['w_mask_in']}) | (${ports['wd_in']} & ${ports['w_mask_in']});
+    else if (${p}_addr[0])
+      ${p}_rd1 <= ${p}_mem[${p}_addr];
+    else
+      ${p}_rd0 <= ${p}_mem[${p}_addr];
+    // A bank accessed in the cycle after an access loses that read
+    if (${p}_lastV && ${p}_lastB == ${p}_addr[0]) begin
+      if (${p}_addr[0]) ${p}_rd1 <= 32'hDEADBEEF;
+      else ${p}_rd0 <= 32'hDEADBEEF;
+    end
+  end
+end
+assign ${ports['rd_out']} = ${p}_s2 ? ${p}_rd1 : ${p}_rd0;''';
     }
     return '''
 // ---- $p: ParticleSram1p, $depthWords x 32, single port, read data the cycle after ----
@@ -238,6 +320,36 @@ assign ${ports['rd_out']} = ${p}_rd;''';
       case ParticleSramMacro.fakeram45:
         return '// ---- $p: fakeram45_1024x32 (FakeRAM black box) ----\n'
             'fakeram45_1024x32 $p ($conns);';
+      case ParticleSramMacro.ihpSg13g2 when banked:
+        // Bank b: the words with bit 0 b; row bits 8:1; bit 9 the macro's
+        // low or high 32 bits. Which bank and half the read two edges ago
+        // went to picks rd_out (constraint.sdc gives the macros' outputs two
+        // cycles: PARTICLE_SRAM_CYCLES 2)
+        final a = q('addr_in'), ce = q('ce_in'), we = q('we_in');
+        final mask = q('w_mask_in'), wd = q('wd_in');
+        String bank(int b) => '''
+RM_IHPSG13_1P_256x64_c2_bm_bist ${p}_bank$b (
+  .A_CLK(${q('clk')}), .A_MEN($ce & ${b == 1 ? '' : '~'}$a[0]),
+  .A_WEN($ce & ${b == 1 ? '' : '~'}$a[0] & $we), .A_REN($ce & ${b == 1 ? '' : '~'}$a[0] & ~$we),
+  .A_ADDR($a[8:1]), .A_DIN({$wd, $wd}), .A_DOUT(${p}_d$b),
+  .A_BM($a[9] ? {$mask, 32'd0} : {32'd0, $mask}),
+  .A_DLY(1'b1), .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0),
+  .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0), .A_BIST_ADDR(8'd0),
+  .A_BIST_DIN(64'd0), .A_BIST_BM(64'd0));''';
+        return '''
+// ---- $p: two RM_IHPSG13_1P_256x64_c2_bm_bist, even and odd words, read data two edges after ----
+logic [63:0] ${p}_d0, ${p}_d1;
+logic ${p}_s1b, ${p}_s2b, ${p}_s1h, ${p}_s2h;
+always_ff @(posedge ${q('clk')}) begin
+  ${p}_s1b <= $a[0];
+  ${p}_s2b <= ${p}_s1b;
+  ${p}_s1h <= $a[9];
+  ${p}_s2h <= ${p}_s1h;
+end
+${bank(0)}
+${bank(1)}
+wire [63:0] ${p}_d = ${p}_s2b ? ${p}_d1 : ${p}_d0;
+assign ${q('rd_out')} = ${p}_s2h ? ${p}_d[63:32] : ${p}_d[31:0];''';
       case ParticleSramMacro.ihpSg13g2:
         // A_DLY tied high and the BIST pins low, as the IHP datasheet asks
         // (MicroRISC4's memory_factory.dart)

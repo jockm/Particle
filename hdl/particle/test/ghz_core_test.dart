@@ -33,11 +33,16 @@ List<int> asm(String body) {
 /// ([full]: every option, step B2; [readCycles]: 3 for reads in three
 /// cycles, row 36; [btbEntries]: branch prediction, 582).
 Future<GhzCoreHarness> run(String body,
-    {bool full = false, int readCycles = 2, int btbEntries = 0}) async {
+    {bool full = false,
+    int readCycles = 2,
+    int btbEntries = 0,
+    int sramCycles = 1}) async {
   final hw = GhzCoreHarness(asm(body),
       config: full
-          ? ghzFullConfig(readCycles: readCycles, btbEntries: btbEntries)
-          : ghzB1Config(readCycles: readCycles, btbEntries: btbEntries))
+          ? ghzFullConfig(
+              readCycles: readCycles, btbEntries: btbEntries, sramCycles: sramCycles)
+          : ghzB1Config(
+              readCycles: readCycles, btbEntries: btbEntries, sramCycles: sramCycles))
     ..trace = [];
   await hw.start();
   await hw.runToHalt(maxCycles: 5000);
@@ -47,12 +52,16 @@ Future<GhzCoreHarness> run(String body,
 /// The cycles from the first `LD R15, 1` retiring to the first `LD R15, 2`,
 /// less one: the cost of what [body] puts between them.
 Future<int> costOf(String body,
-    {bool full = false, int readCycles = 2, int btbEntries = 0}) async {
+    {bool full = false,
+    int readCycles = 2,
+    int btbEntries = 0,
+    int sramCycles = 1}) async {
   final hw = await run('''
     LD      R15, 1
 $body
     LD      R15, 2
-''', full: full, readCycles: readCycles, btbEntries: btbEntries);
+''', full: full, readCycles: readCycles, btbEntries: btbEntries, sramCycles: sramCycles);
+  expect(hw.bankConflicts, 0, reason: 'a bank accessed in the cycle after one');
   final t = hw.trace!;
   // The marks are the first instruction after the reset jump and the last
   // before _halt
@@ -390,6 +399,99 @@ _src:
       final r = hw.snapshot().regs;
       expect([r[1], r[9]], [2, 7]);
       await hw.stop();
+    });
+  });
+
+  group('two-cycle SRAM reads (585)', () {
+    Future<int> cost(String body, {int btbEntries = 0}) => costOf(body,
+        full: true, readCycles: 3, btbEntries: btbEntries, sramCycles: 2);
+    Future<GhzCoreHarness> run2(String body, {int btbEntries = 0}) async {
+      final hw = await run(body,
+          full: true, readCycles: 3, btbEntries: btbEntries, sramCycles: 2);
+      expect(hw.bankConflicts, 0, reason: 'a bank accessed in the cycle after one');
+      return hw;
+    }
+
+    test('straight-line code: as reading in three cycles (fetch alternates banks)',
+        () async {
+      const body = '''
+    ADD     R1, R1
+    ADD     R2, R2
+    ADD     R3, R3
+    ADD     R4, R4
+    ADD     R5, R5
+    ADD     R6, R6
+''';
+      expect(await cost(body), await costOf(body, full: true, readCycles: 3));
+    });
+
+    test('two loads in a row: a cycle more when they share a bank', () async {
+      String loads(int second) => '''
+    LDI     R10, 0x8000
+    LDI     R11, $second
+    LD32    R1, (R10)
+    LD32    R2, (R11)
+    ADD     R3, R3
+    ADD     R4, R4
+    ADD     R5, R5
+''';
+      final other = await cost(loads(0x8004));
+      final same = await cost(loads(0x8008));
+      expect(same, other + 1);
+    });
+
+    test('stores, loads and TAS give the values reading in three cycles does',
+        () async {
+      const body = '''
+    LDI     R10, 0x8000
+    LDI     R1, 0x3344
+    LD      R2, 5
+    ST32    (R10), R1
+    LD32    R3, (R10)
+    ADD     R10, 4
+    ST32    (R10), R2
+    ST32    (R10), R1
+    LD32    R4, (R10)
+    LD8     R5, (R10)
+    LD      R7, 9
+    TAS     (R10), R7
+    LD32    R8, (R10)
+    LDI     R12, _w
+    LD32    R9, (R12)
+    TAS     (R12), R9
+    LD32    R11, (R12)
+    FBRA    _halt
+_w:
+    LD      R6, 1
+    LD      R6, 2
+''';
+      final hw = await run2(body);
+      final ref = await run(body, full: true, readCycles: 3);
+      expect(hw.snapshot().regs, ref.snapshot().regs);
+      expect(_word(hw, 0x8004), _word(ref, 0x8004));
+      await hw.stop();
+      await ref.stop();
+    });
+
+    test('branch prediction: a loop and calls cost as reading in three cycles',
+        () async {
+      const body = '''
+    LD      R5, 6
+_c:
+    RCALL   _f
+    SUB     R5, 1
+    BBRA.NZ R5, _c
+    FBRA    _done
+_f:
+    ADD     R1, R1
+    RRET
+_done:
+''';
+      final two = await cost(body, btbEntries: 16);
+      final three = await costOf(body, full: true, readCycles: 3, btbEntries: 16);
+      // A predicted target in the bank fetch just read waits a cycle
+      expect(two >= three && two <= three + 12, isTrue,
+          reason: 'two-cycle SRAM $two cycles, three-cycle reads $three');
     });
   });
 

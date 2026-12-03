@@ -27,7 +27,10 @@ const _b1LeftOut = [
 
 /// Runs one program both ways and returns the differences (empty: equal).
 Future<List<String>> compareGhz(File source, Directory workDir,
-    {bool full = false, int readCycles = 2, int btbEntries = 0}) async {
+    {bool full = false,
+    int readCycles = 2,
+    int btbEntries = 0,
+    int sramCycles = 1}) async {
   final text = source.readAsStringSync();
   final areas = [
     for (final m in RegExp(r';\s*check-memory:\s*(0x[0-9A-Fa-f]+|\d+)\s+(\d+)')
@@ -56,6 +59,7 @@ Future<List<String>> compareGhz(File source, Directory workDir,
           waitHalt: has('wait-halt'),
           readCycles: readCycles,
           btbEntries: btbEntries,
+          sramCycles: sramCycles,
         )
       : ghzB1Config(
           pointerModes: has('pointer-modes'),
@@ -87,6 +91,9 @@ Future<List<String>> compareGhz(File source, Directory workDir,
     if (st.regs[i] != ref.regs[i]) {
       diffs.add('R$i: hardware ${h(st.regs[i])}, psim ${h(ref.regs[i])}');
     }
+  }
+  if (hw.bankConflicts != 0) {
+    diffs.add('${hw.bankConflicts} accesses to a bank in the cycle after one');
   }
   for (final (addr, len) in areas) {
     for (var i = 0; i < len; i++) {
@@ -129,21 +136,26 @@ void main() {
       .toList();
 
   // Step B1's options, every option (B2), every option reading in three
-  // cycles (row 36), and every option with branch prediction (582)
-  for (final (full, readCycles, btb) in [
-    (false, 2, 0),
-    (true, 2, 0),
-    (true, 3, 0),
-    (true, 2, 16),
+  // cycles (row 36), every option with branch prediction (582), and
+  // reading in three cycles with two-cycle SRAM reads, without and with
+  // branch prediction (585)
+  for (final (full, readCycles, btb, sram) in [
+    (false, 2, 0, 1),
+    (true, 2, 0, 1),
+    (true, 3, 0, 1),
+    (true, 2, 16, 1),
+    (true, 3, 0, 2),
+    (true, 3, 16, 2),
   ]) {
     final which = full
         ? 'every option (B2)${readCycles == 3 ? ', reads in three cycles' : ''}'
+            '${sram == 2 ? ', two-cycle SRAM' : ''}'
             '${btb > 0 ? ', branch prediction' : ''}'
         : 'step B1\'s options';
     group('Differential ISA test (psim vs ParticleGhzCore, $which)', () {
       for (final program in programs) {
         test(program.uri.pathSegments.last, () async {
-          final diffs = await compareGhz(program, workDir, full: full, readCycles: readCycles, btbEntries: btb);
+          final diffs = await compareGhz(program, workDir, full: full, readCycles: readCycles, btbEntries: btb, sramCycles: sram);
           expect(diffs, isEmpty, reason: diffs.join('\n'));
         }, timeout: const Timeout(Duration(minutes: 5)));
       }
@@ -151,7 +163,7 @@ void main() {
         test('random program, seed $seed', () async {
           final source = File('${workDir.path}/random_$seed.asm')
             ..writeAsStringSync(randomProgram(seed));
-          final diffs = await compareGhz(source, workDir, full: full, readCycles: readCycles, btbEntries: btb);
+          final diffs = await compareGhz(source, workDir, full: full, readCycles: readCycles, btbEntries: btb, sramCycles: sram);
           expect(diffs, isEmpty, reason: '${source.path}\n${diffs.join('\n')}');
         }, timeout: const Timeout(Duration(minutes: 5)));
       }

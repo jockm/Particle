@@ -83,3 +83,15 @@ set_load $out_load [all_outputs]
 if {[llength $mem_outputs] > 0} {
     set_output_delay -clock core_clk -max $sram_setup $mem_outputs
 }
+
+# Two-cycle SRAM reads (PARTICLE_SRAM_CYCLES 2, step D1, 585): each memory is
+# two banks (ParticleSram1p's imem_bank0/1, dmem_bank0/1), and the core uses
+# a read's data only in the second cycle after the edge that started it (a
+# bank isn't accessed in between), so the macros' outputs have two cycles
+if {[info exists ::env(PARTICLE_SRAM_CYCLES)] && $::env(PARTICLE_SRAM_CYCLES) == 2} {
+    set sram_banks [get_cells -quiet {imem_bank0 imem_bank1 dmem_bank0 dmem_bank1}]
+    if {[llength $sram_banks] > 0} {
+        set_multicycle_path -setup 2 -from $sram_banks
+        set_multicycle_path -hold 1 -from $sram_banks
+    }
+}

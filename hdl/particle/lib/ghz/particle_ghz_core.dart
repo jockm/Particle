@@ -244,6 +244,15 @@ class ParticleGhzCore extends Module {
     // Reads in three cycles (row 36): the registers and terms it adds exist
     // only then, so with 2 the core is as before
     final r3 = config.memReadCycles == 3;
+    // Two-cycle SRAM reads (585): two banks a memory; a read's data used in
+    // the second cycle after its edge
+    if (config.sramCycles != 1 && config.sramCycles != 2) {
+      throw ArgumentError('sramCycles must be 1 or 2 (got ${config.sramCycles})');
+    }
+    final mc = config.sramCycles == 2;
+    if (mc && !r3) {
+      throw ArgumentError('sramCycles 2 needs memReadCycles 3');
+    }
     final btbN = config.btbEntries;
     if (btbN < 0 || (btbN & (btbN - 1)) != 0) {
       throw ArgumentError('btbEntries must be 0 or a power of two (got $btbN)');
@@ -533,6 +542,17 @@ class ParticleGhzCore extends Module {
     final wbRaw = Logic(name: 'wbRaw', width: 32);
     final wbSize = Logic(name: 'wbSize', width: 2);
     final wbLow = Logic(name: 'wbLow', width: 2);
+    // Two-cycle SRAM reads (585): WB takes the word from the memory itself
+    // (wbRaw holds only an I/O read)
+    final wbIo = mc ? Logic(name: 'wbIo') : Const(0);
+    final wbFromImem = mc ? Logic(name: 'wbFromImem') : Const(0);
+    // Which bank each memory's access at the last edge went to (585)
+    final iBusyV = mc ? Logic(name: 'imemBusyV') : Const(0);
+    final iBusyB = mc ? Logic(name: 'imemBusyBank') : Const(0);
+    final dBusyV = mc ? Logic(name: 'dmemBusyV') : Const(0);
+    final dBusyB = mc ? Logic(name: 'dmemBusyBank') : Const(0);
+    // MEM1's access finding its bank just used: MEM1 waits a cycle
+    final m1BankWait = mc ? Logic(name: 'm1BankWait') : Const(0);
     final wbVal1 = r3 ? Logic(name: 'wbVal1', width: 32) : wbR1;
 
     // Asynchronous-trap state (no MBOX receive in B1: the mask and EPC only)
@@ -587,7 +607,10 @@ class ParticleGhzCore extends Module {
     // TAS holds MEM1 for its read cycle (and, reading in three cycles, its
     // write cycle)
     final tasHolds = r3 ? m1Tas & ~m1TasThird : m1Tas & ~m1TasSecond;
-    final hold = (m1Stalled | (m1Live & (tasHolds | m1Halt))).named('hold');
+    final hold = (mc
+            ? m1Stalled | (m1Live & (tasHolds | m1Halt)) | m1BankWait
+            : m1Stalled | (m1Live & (tasHolds | m1Halt)))
+        .named('hold');
     // An MBOX trap to take (564): waiting, unmasked, and no HALT in MEM1
     final mboxWant = (mboxOn & ~trapsMasked & ~(m1Live & m1Halt)).named('mboxWant');
     // Taken in MEM1, abandoning what's stalled there (a WAIT: past it)
@@ -624,8 +647,14 @@ class ParticleGhzCore extends Module {
     }
     final room = queued.lte(Const(qCap - 2, width: 5));
     final fStoppedNow = fStopped & ~rValid;
-    final fetchIssue =
-        (~m1UsesImem & room & fetchOk & ~fStoppedNow).named('fetchIssue');
+    // Two-cycle SRAM reads (585): not a bank the last edge accessed
+    final fetchIssue = (mc
+            // (and not in reset, so the banks the core tracks are all the
+            // accesses there are)
+            ? ~m1UsesImem & room & fetchOk & ~fStoppedNow &
+                ~(iBusyV & iBusyB.eq(fetchPc[2])) & ~reset
+            : ~m1UsesImem & room & fetchOk & ~fStoppedNow)
+        .named('fetchIssue');
     final fetchFault =
         (~m1UsesImem & room & ~fetchOk & ~fStoppedNow).named('fetchFault');
 
@@ -1484,8 +1513,11 @@ class ParticleGhzCore extends Module {
     ]);
     final m1Access = (m1Live & m1Mem).named('m1Access');
     imemAddr <= mux<Logic>(m1UsesImem, m1Addr, fetchPc).getRange(2, 2 + imemAddrBits);
-    imemCe <= m1UsesImem | fetchIssue;
-    imemWe <= m1UsesImem & m1Write;
+    // Two-cycle SRAM reads (585): MEM1's access waits for its bank
+    final iM1Conf = mc ? iBusyV & iBusyB.eq(m1Addr[2]) : Const(0);
+    final m1ImemGo = mc ? m1UsesImem & ~iM1Conf : m1UsesImem;
+    imemCe <= m1ImemGo | fetchIssue;
+    imemWe <= m1ImemGo & m1Write;
     imemWData <= wData;
     imemWMask <= wMask;
     // I/O (565): 0xF000_0000 and up; the MBOX registers answered here
@@ -1496,8 +1528,13 @@ class ParticleGhzCore extends Module {
     ].concat().named('m1Ni'); // 1 the value, 2 the source
     final m1UsesDmem = (m1Access & ~m1InWin & ~m1Io).named('m1UsesDmem');
     dmemAddr <= m1Addr.getRange(2, 2 + dmemAddrBits);
-    dmemCe <= m1UsesDmem;
-    dmemWe <= m1UsesDmem & m1Write;
+    final dM1Conf = mc ? dBusyV & dBusyB.eq(m1Addr[2]) : Const(0);
+    if (mc) {
+      m1BankWait <= (m1UsesImem & iM1Conf) | (m1UsesDmem & dM1Conf);
+    }
+    final m1DmemGo = mc ? m1UsesDmem & ~dM1Conf : m1UsesDmem;
+    dmemCe <= m1DmemGo;
+    dmemWe <= m1DmemGo & m1Write;
     dmemWData <= wData;
     dmemWMask <= wMask;
     ioAddr <= m1Addr;
@@ -1622,7 +1659,12 @@ class ParticleGhzCore extends Module {
     // Reading in three cycles, MEM2 only registers the word (wbRaw) and WB
     // aligns it; MEM2's value for a load is then never forwarded (late)
     final ldData = r3 ? m2R1 : align(rd, m2Size, m2Low);
-    if (r3) wbVal1 <= mux<Logic>(wbMem, align(wbRaw, wbSize, wbLow), wbR1);
+    // Two-cycle SRAM reads (585): the word straight from the memory (its
+    // read began two edges ago), or the I/O port's from wbRaw
+    final wbWord = mc
+        ? mux<Logic>(wbIo, wbRaw, mux<Logic>(wbFromImem, imemRData, dmemRData))
+        : wbRaw;
+    if (r3) wbVal1 <= mux<Logic>(wbMem, align(wbWord, wbSize, wbLow), wbR1);
     m2R1Out <= mux<Logic>(m2Load,
         mux<Logic>(m2Ni[0], mboxValueReg,
             mux<Logic>(m2Ni[1], mboxSourceReg.zeroExtend(32), ldData)),
@@ -1649,7 +1691,9 @@ class ParticleGhzCore extends Module {
     final appFault = Logic(name: 'appFault');
     // The word arriving: from the memory (IF2), or reading in three cycles
     // from IF3's register
-    final fWord = r3 ? f3Word : imemRData;
+    // (Two-cycle SRAM reads, 585: IF3 takes it from the memory itself, its
+    // read begun two edges ago)
+    final fWord = r3 && !mc ? f3Word : imemRData;
     final fLive = r3 ? f3Valid & ~rValid : f2Valid & ~rValid;
     final fSkipLow = r3 ? f3SkipLow : f2SkipLow;
     final fFault = r3 ? f3Fault : f2Fault;
@@ -1940,7 +1984,7 @@ class ParticleGhzCore extends Module {
         f3Valid < f2Valid & ~rValid,
         f3SkipLow < f2SkipLow,
         f3Fault < f2Fault,
-        f3Word < imemRData,
+        if (!mc) f3Word < imemRData,
       ],
       if (btb) ...[
         f2Pred < fPredict,
@@ -2137,10 +2181,16 @@ class ParticleGhzCore extends Module {
         If(hold, then: [
           If(~m1Live, then: [m1Valid < Const(0)]),
           // TAS: the read cycle, then the write cycle
-          If(m1Live & m1Tas, then: [m1TasSecond < Const(1)]),
+          // (two-cycle SRAM reads: once the access went ahead)
+          If(mc ? m1Live & m1Tas & ~m1BankWait : m1Live & m1Tas,
+              then: [m1TasSecond < Const(1)]),
           // Reading in three cycles: the write cycle registers the read
           if (r3)
-            If(m1Live & m1Tas & m1TasSecond, then: [
+            If(
+                mc
+                    ? m1Live & m1Tas & m1TasSecond & ~m1BankWait
+                    : m1Live & m1Tas & m1TasSecond,
+                then: [
               m1TasThird < Const(1),
               tasRaw < mux<Logic>(m1InWin, imemRData, dmemRData),
             ]),
@@ -2187,7 +2237,15 @@ class ParticleGhzCore extends Module {
       wbR2 < m2R2,
       if (r3) ...[
         wbMem < m2Valid & m2Load & m2Ni.eq(0),
-        wbRaw < rd,
+        wbRaw < (mc ? ioRData : rd),
+        if (mc) ...[
+          wbIo < m2Io,
+          wbFromImem < m2FromImem,
+          iBusyV < imemCe,
+          iBusyB < imemAddr[0],
+          dBusyV < dmemCe,
+          dBusyB < dmemAddr[0],
+        ],
         wbSize < m2Size,
         wbLow < m2Low,
       ],

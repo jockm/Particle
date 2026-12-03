@@ -23,7 +23,9 @@
 // The clocks default to each core's Nangate45 result with every option
 // (road_to_ghz.md): today's core 436 MHz, the GHz core 946 MHz. The GHz
 // core's variants, reading in three cycles (CpuConfig.memReadCycles 3,
-// row 36) and with branch prediction (CpuConfig.btbEntries 16, 582), are
+// row 36) and with branch prediction (CpuConfig.btbEntries 16, 582), both,
+// and both with the SRAM given two cycles in two banks (CpuConfig.sramCycles
+// 2, 585), are
 // reported in cycles against the GHz core's: more cycles is the clock gain
 // a variant needs to break even, fewer is its gain at the same clock. The GHz cores' cycles without an instruction leaving
 // EX are put down to:
@@ -74,6 +76,11 @@ final _ghzCores = [
   ('ghz', 'GHZ', _ghzConfig, 'GHz core'),
   ('ghz3', 'GHZ3', _ghzConfig.withMemReadCycles(3), '3-cycle reads (row 36)'),
   ('ghzbtb', 'GHZB', _ghzConfig.withBtbEntries(16), 'branch prediction (BTB-16, 582)'),
+  ('ghz3b', 'GHZ3B', _ghzConfig.withMemReadCycles(3).withBtbEntries(16),
+      '3-cycle reads and BTB-16'),
+  ('ghzs2b', 'GHZS2B',
+      _ghzConfig.withMemReadCycles(3).withBtbEntries(16).withSramCycles(2),
+      '3-cycle reads, BTB-16 and two-cycle SRAM banks (585)'),
 ];
 
 Never _usage(String m) {
@@ -179,6 +186,7 @@ class _BenchTop extends Module {
       wData: ghz.imemWData,
       wMask: ghz.imemWMask,
       depthWords: config.imemBytes ~/ 4,
+      banked: config.sramCycles == 2,
       initFile: '$work/ghz_imem.hex',
       name: '${name}Imem',
     );
@@ -190,6 +198,7 @@ class _BenchTop extends Module {
       wData: ghz.dmemWData,
       wMask: ghz.dmemWMask,
       depthWords: config.tcmSizeBytes ~/ 4,
+      banked: config.sramCycles == 2,
       initFile: '$work/ghz_dmem.hex',
       name: '${name}Dmem',
     );
