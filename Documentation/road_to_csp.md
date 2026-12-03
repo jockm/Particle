@@ -2,7 +2,7 @@
 
 Particle cores are meant to work like transputers: each core runs from its own memory and talks to others only over channels, in the style of Hoare's Communicating Sequential Processes (CSP). The hardware is largely there (FIFO channels routed by each core's channel table over the network on chip, `MBOX` for interrupts between cores, `WAIT` to sleep until one arrives). What's missing is support for it in the language. Today an Action program uses channels through three built-ins that read and write words on a constant channel number.
 
-This document collects what Action needs to make channel programming natural. It is separate from [Road to GHz](road_to_ghz.md) and has a lower priority than that. It's a list of directions to agree on before any design, not a design.
+This document collects what Action needs to make channel programming natural. It is separate from [Road to GHz](road_to_ghz.md) and has a lower priority than that. It's a list of directions to agree on before any design, not a design. A concrete design built from these directions is proposed in [Channels and Processes in Action](action_csp_proposal.md).
 
 ## Where Action is today
 
@@ -49,3 +49,4 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | # | Item | Status |
 |---|---|---|
 | 1 | Agree on the directions above, then design | Not started |
+| 2 | A design proposal: [action_csp_proposal.md](action_csp_proposal.md) | Proposed, not agreed |
