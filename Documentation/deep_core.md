@@ -1,0 +1,85 @@
+# The deep core (`ParticleDeepCore`, step D, 587c–589)
+
+A new Particle core, built beside the GHz core (`ParticleGhzCore`), for the 130 nm clock: **500 MHz on IHP SG13G2** first (588a), with 700 MHz or more as the goal (see [road_to_ghz.md](road_to_ghz.md), Priorities). The GHz core stays as it is, as the comparison. Same ISA, same ports, same tops and harnesses: the differential ISA test against psim checks it at every step.
+
+## Why a new core
+
+The GHz core runs at 253 MHz on IHP with its SRAM given two cycles (row 37). Its limits are many paths of 3.5–3.9 ns at once: the instruction memory's enable from MEM1's address, EX's forwarding and adder into the memory address, the SRAM's 3.24 ns read followed by the fetch queue's predecode. Cutting them one by one moves the clock only to the next (586, 587). So the stages are laid out again, for about 1 ns of logic each.
+
+## What fits in a stage
+
+Logic delays on IHP's typical cells (Yosys and ABC, no wires; 588):
+
+| Block | Delay |
+|---|---|
+| 32-bit add, Kogge-Stone (Yosys's own adder: 1.20 ns) | 0.86 ns |
+| 16-bit add, Kogge-Stone | 0.62 ns |
+| A 4-way forwarding select, then a 32-bit add | 1.44 ns |
+| 32-bit rotate | 0.87 ns |
+| 32-bit equality | 0.42 ns |
+| 16-entry branch target buffer lookup and next PC | 1.55 ns |
+| 16-register read (a 16-way mux) | 0.47 ns |
+| 16 x 16 multiply | 2.48 ns |
+| The SRAM (`RM_IHPSG13_1P_256x64`), clock to output | 3.24 ns |
+
+`make asic-depth` measures a whole core the same way, with loads from the fanout (`asic/asic_depth.py`). Fitted to the GHz core's IHP run, the clock is about **1.1 x its worst logic path + 0.55 ns** (flip-flops, clock skew and uncertainty, and the wires). So 500 MHz (2.0 ns) allows about **1.3 ns of logic** a stage by that measure, and 700 MHz (1.43 ns) about 0.8.
+
+The rules that follow:
+* **The SRAM's pins only to and from registers.** Its address, enable and write data come straight from registers; its output goes straight into a register. Its 3.24 ns read gets two whole cycles (CpuConfig.sramCycles 2, the two banks of row 37), with nothing else in them.
+* **One 2-way bypass mux in front of the ALU,** its select registered a stage earlier. All other forwarding happens a stage before, into the operand registers.
+* **A Kogge-Stone adder,** written out, not left to synthesis.
+* **No stage both decides and acts:** a stall, a redirect or a hazard is decided into a register, and acted on the cycle after.
+
+## The stages
+
+| Stage | Work |
+|---|---|
+| F1 | The fetch address register, which drives the instruction SRAM's pins (and picks the bank). The next address: a redirect, the branch target buffer's target, or the next word. Reads the buffer's entry for this address |
+| F2 | The SRAM's first cycle. Compares the buffer entry's tag: a predicted taken transfer sends F1 to its target (the word fetched behind it is dropped: one bubble, which the queue hides) |
+| F3 | The SRAM's second cycle; the word into a register |
+| AL | The halfword queue (a ring, 8 halfwords): the word written at its tail; the instruction at its head (1 or 2 halfwords) and its length taken out |
+| D1 | Decode: the controls, the source and destination registers, the immediate. Checks the instruction's sources against the writers in flight, for the cycle it will be in D2: the stall is a register |
+| D2 | The register file read, and forwarding into the operand registers (from EX2's result, M1's results, WB's load result). The select for EX's bypass. A PC-relative branch's target (its own adder) |
+| EX | The bypass mux, then the ALU (adder, logic, compare, zero test) or the address adder. A branch's direction: a wrong prediction is a redirect, registered |
+| EX2 | Rotates and shifts finish (two cycles). A memory access's address decoded: the window, I/O, the bank, whether the bank is free; the request into registers |
+| M1 | The request registers drive the data SRAM's pins (or the I/O port). ALU and shift results written to the register file at its end |
+| M2, M3 | The SRAM's two cycles; the word into a register |
+| WB | A load's word aligned and sign-extended, written to the register file, and forwarded |
+
+With a one-cycle SRAM (FakeRAM45, FakeRAM7) F3 and M3 go: the memory stages are a parameter, as the GHz core's read cycles are.
+
+## What things cost, in cycles
+
+| | Deep core | GHz core (row 37) |
+|---|---|---|
+| A dependent ALU instruction | none | none |
+| A rotate or shift used at once | 1 | none |
+| A load used at once | 5 | 3 |
+| A transfer the buffer predicts taken | 0–1 | 0 |
+| A wrong direction, or a taken transfer it doesn't know | 6 | 4 |
+
+The estimate: about 30–45% more cycles than the GHz core with BTB-16, at about twice its IHP clock: **about 1.3–1.5 times as fast**. Loads are its largest cost (the SRAM is 1.6 cycles of 2.0 ns); a small flip-flop data buffer in front of the SRAM, which answers in one or two cycles, is the next swing after it.
+
+## Hazards and forwarding
+
+* **Register writes:** ALU and shift results at the end of M1, loads at the end of WB (two write ports). A younger instruction that writes a register an older load still has to write waits in D1 (so writes stay in order).
+* **Forwarding into D2's operands:** from EX2 (an ALU result made last cycle), M1 (any ALU or shift result, as it is written), WB (a load's word); the register file otherwise. An AND-OR with one-hot selects, as the GHz core's.
+* **EX's bypass:** only the result EX made the cycle before (the instruction just ahead), for back-to-back dependent instructions.
+* **Stalls:** D1 compares the next D2 instruction's sources with registered masks of what each later stage will have ready; the stall is a register, so it never runs through the decode.
+
+## Memory
+
+* **Both memories:** two banks of `RM_IHPSG13_1P_256x64` on IHP (row 37's banks), the core keeping each memory's last bank. Fetch reads a word a cycle; a data access in the instruction window takes the instruction SRAM's port for that cycle.
+* **Loads and stores in order,** one at a time down one memory pipe: no store-to-load forwarding needed. `TAS` is a read and then a write, two passes.
+* **The I/O port:** driven from the same request registers in M1; its read data registered at M1's end.
+
+## Building it (589a)
+
+As the GHz core was, in measured steps, each checked by the differential ISA test against psim:
+
+1. **Deep-1: the lean core.** The ISA without the multiplier, divider, shadow bank and MBOX receive (the GHz core's B1 options), no branch target buffer (every taken transfer redirects from EX). Measured with `make asic-depth` on IHP at each stage, then one ORFS run.
+2. **Deep-2: the whole ISA.** A pipelined multiplier (three stages), the divider, the shadow bank, MBOX.
+3. **Deep-3: the branch target buffer and return stacks** (the GHz core's, with the lookup split over F1 and F2).
+4. **Then the data buffer,** and, from the measurements, the 700 MHz work (the adder in two 16-bit halves, as the Pentium 4 did).
+
+`make bench-ghz` runs it beside the GHz core's variants; `make asic-depth ASIC_CORE=deep` and the usual ORFS targets measure it.

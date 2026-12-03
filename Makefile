@@ -83,7 +83,7 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz parcore-profile-ghz-cores \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
         pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term \
-        asic-preflight asic-baseline asic-report asic-paths asic-clean asic-sram-fetch asic-sweep
+        asic-preflight asic-baseline asic-report asic-paths asic-clean asic-sram-fetch asic-sweep asic-depth
 
 # ------------------------------------------------------------------------------
 # Top-Level Targets
@@ -174,6 +174,8 @@ help:
 	@echo "                          after another, then one summary: build/asic/sweep-ASIC_CORE-ASIC_VARIANT.txt"
 	@echo "  make asic-sram-fetch  - Download the OpenRAM sky130 SRAM macro (ASIC_CORE=ghz on ASIC_PLATFORM=sky130hd;"
 	@echo "                          asic-baseline fetches it when needed)"
+	@echo "  make asic-depth       - Quick timing without place and route: Yosys and ABC on ASIC_PLATFORM's cells,"
+	@echo "                          the worst logic paths in ns, an estimated clock (seconds; in Docker)"
 	@echo "  GHz core options (ASIC_CORE=ghz|ghzfull; each its own variant): ASIC_READ_CYCLES=3 (r3),"
 	@echo "                          ASIC_BTB_ENTRIES=16 (btb16), ASIC_SRAM_CYCLES=2 (r3-s2; ihp-sg13g2 only)"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
@@ -548,6 +550,33 @@ asic-report:
 asic-paths:
 	@echo "==> Worst paths: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)"
 	$(call asic_orfs,RUN_SCRIPT=/work/particle/asic/report_paths.tcl RUN_LOG_NAME_STEM=paths run)
+
+# A quick timing check without place and route (588): the core synthesized
+# and mapped onto ASIC_PLATFORM's standard cells by Yosys and ABC, then the
+# logic delay of its worst register-to-register paths (asic/asic_depth.py),
+# in the ORFS image. Seconds, not hours: for working on the logic between
+# ORFS runs. Its output also in build/asic/ASIC_DESIGN/depth-ASIC_PLATFORM.txt
+ASIC_DEPTH_LIB = $(strip \
+  $(if $(filter nangate45,$(ASIC_PLATFORM)),lib/NangateOpenCellLibrary_typical.lib) \
+  $(if $(filter ihp-sg13g2,$(ASIC_PLATFORM)),lib/sg13g2_stdcell_typ_1p20V_25C.lib) \
+  $(if $(filter sky130hd,$(ASIC_PLATFORM)),lib/sky130_fd_sc_hd__tt_025C_1v80.lib))
+ASIC_DEPTH_TOP ?= 30
+
+asic-depth: asic-preflight
+	@if [ -z "$(ASIC_DEPTH_LIB)" ]; then echo "[FAIL] asic-depth knows nangate45, ihp-sg13g2 and sky130hd"; exit 1; fi
+	@command -v docker > /dev/null || { echo "[FAIL] docker not found: asic-depth runs in Docker ($(ORFS_DOCKER_IMAGE))"; exit 1; }
+	@echo "==> Logic depth: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)"
+	@HOST_ROOT="$(CURDIR)"; \
+	if command -v cygpath > /dev/null 2>&1; then HOST_ROOT="$$(cygpath -w "$(CURDIR)")"; fi; \
+	USER_FLAG=""; \
+	if [ "$$(uname -s)" = "Linux" ]; then USER_FLAG="-u $$(id -u):$$(id -g)"; fi; \
+	MSYS_NO_PATHCONV=1 docker run --rm $$USER_FLAG -v "$$HOST_ROOT:/work/particle" "$(ORFS_DOCKER_IMAGE)" \
+		bash -c 'cd /OpenROAD-flow-scripts && [ -f ./env.sh ] && source ./env.sh; cd /work/particle && \
+		LIB=/OpenROAD-flow-scripts/flow/platforms/$(ASIC_PLATFORM)/$(ASIC_DEPTH_LIB) && \
+		yosys -q -l $(ASIC_BLD)/$(ASIC_DESIGN)/depth-yosys.log -p "$(ASIC_YOSYS_BB) read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -top $(ASIC_TOP); setattr -mod -unset keep_hierarchy; synth -top $(ASIC_TOP) -flatten -noabc; abc -liberty $$LIB -script asic/asic_depth.abc; opt_clean; write_json $(ASIC_BLD)/$(ASIC_DESIGN)/depth.json" > /dev/null && \
+		python3 asic/asic_depth.py $(ASIC_BLD)/$(ASIC_DESIGN)/depth.json $$LIB --top $(ASIC_DEPTH_TOP) \
+			--title "$(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)"' \
+		| tee $(ASIC_BLD)/$(ASIC_DESIGN)/depth-$(ASIC_PLATFORM).txt
 
 # Every node in one go (581): for each platform, clean, baseline and paths
 # (its output in build/asic/sweep-ASIC_CORE-ASIC_VARIANT-PLATFORM.log), on to

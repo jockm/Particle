@@ -1,0 +1,8 @@
+# ABC script for make asic-depth (asic/asic_depth.py): map for speed
+strash
+ifraig
+dch -f
+map -D 100
+buffer
+upsize -D 100
+dnsize -D 100
