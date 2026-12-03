@@ -127,3 +127,5 @@ Then:
 * From the measurements, the 700 MHz work (the adder in two 16-bit halves, as the Pentium 4 did).
 
 `make bench-ghz` runs it beside the GHz core's variants; `make asic-depth ASIC_CORE=deep` and the usual ORFS targets measure it.
+
+**The floorplan on IHP.** The deep core's IHP runs failed global routing at 1.3 mm and again at 1.7 mm, both times with the routing layers only about 17% used overall. All of the overflow was in the die's bottom 300 µm: the macro placer had stacked the four SRAM macros there in two rows of two, and each macro has its 346 signal pins along one long edge, so one row's pins faced the die's edge and the other's a 30 µm channel. `asic/particle_core/macros_ihp_deep.tcl` now places them: the instruction memory's two banks along the bottom, mirrored so their pins face up, and the data memory's along the top, pins facing down, with the logic between. The I/O pins go on the left and right edges.

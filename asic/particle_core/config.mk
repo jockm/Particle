@@ -99,22 +99,29 @@ ifneq ($(filter ghz ghzfull deep,$(PARTICLE_ASIC_CORE)),)
     endif
     export MACRO_PLACE_HALO    ?= 15 15
     export MACRO_PLACE_CHANNEL ?= 30 30
+    # The deep core (step D) has more logic: with the four 256x64 macros
+    # (784 um wide, not two side by side) 1.3 mm failed global routing
+    # with congestion. At 1.7 mm it failed again, all of it in the bottom
+    # 300 um: the macro placer had stacked the four macros there, two rows
+    # of two, and each macro has its 346 signal pins on one long edge.
+    # macros_ihp_deep.tcl puts two along the bottom and two along the top,
+    # pins facing the core, and the I/O pins (361 of them) go on the left
+    # and right edges, 8 um apart (412 places)
+    ifeq ($(PARTICLE_ASIC_CORE),deep)
+      export DIE_AREA          ?= 0 0 1700 1700
+      export CORE_AREA         ?= 25 25 1675 1675
+      export MACRO_PLACEMENT_TCL ?= $(PARTICLE_REPO_ROOT)/asic/particle_core/macros_ihp_deep.tcl
+      export PLACE_PINS_ARGS   ?= -min_distance 8 -exclude top:* -exclude bottom:*
+    else
+      export DIE_AREA          ?= 0 0 1300 1300
+      export CORE_AREA         ?= 25 25 1275 1275
+    endif
     # The I/O pins at least 10 um apart (at most one per 7.2 um routing
     # cell). Packed 2 tracks apart, the placer crowded them on one edge,
     # where the power ring's via stacks down to every row's Metal1 rail
     # (each 7.56 um) leave the cells between them no room: global routing
     # overflowed there and nowhere else
     export PLACE_PINS_ARGS     ?= -min_distance 10
-    # The deep core (step D) has more logic: with the four 256x64 macros
-    # (784 um wide, not two side by side) 1.3 mm failed global routing
-    # with congestion
-    ifeq ($(PARTICLE_ASIC_CORE),deep)
-      export DIE_AREA          ?= 0 0 1700 1700
-      export CORE_AREA         ?= 25 25 1675 1675
-    else
-      export DIE_AREA          ?= 0 0 1300 1300
-      export CORE_AREA         ?= 25 25 1275 1275
-    endif
     export CLOCK_PERIOD ?= 2.0
   else ifeq ($(PLATFORM),sky130hd)
     # Two OpenRAM sky130_sram_2kbyte_1rw1r_32x512_8 (683.1 x 416.54 um,
