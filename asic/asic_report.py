@@ -94,8 +94,16 @@ def reg_to_reg(text, platform):
     if not m or len(edges) < 2:
         return None
     slack, period = float(m.group(1)), float(edges[1][0])
+    need = period - slack
+    # Two-cycle SRAM reads (585): the banks' paths have two periods, so each
+    # nanosecond of their slack is half a nanosecond of period
+    k = text.find("The 10 worst paths from the SRAM banks")
+    if k >= 0:
+        b = re.search(r"^.*\s(-?[0-9.]+)\s*$", text[k:].split("\n", 3)[3], re.MULTILINE)
+        if b:
+            need = max(need, period - float(b.group(1)) / 2)
     scale = 1e6 if platform == "asap7" else 1e3  # picoseconds or nanoseconds
-    return slack, period, scale / (period - slack)
+    return slack, period, scale / need
 
 
 def main():

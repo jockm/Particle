@@ -29,6 +29,9 @@ def facts(work, platform, design, variant):
     rep = asic_report.read(os.path.join(logs, "6_report.log"))
     if rep is None:
         return None
+    # fmax and power are in the finish report, in current ORFS
+    rep += asic_report.read(os.path.join(work, "reports", platform, design, variant,
+                                         "6_finish.rpt")) or ""
     out = {}
     m = re.search(r"fmax\s*=\s*([0-9.]+)", rep)
     out["fmax"] = f"{float(m.group(1)):.0f}" if m else "?"
