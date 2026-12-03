@@ -5,6 +5,7 @@
 
 import 'package:rohd/rohd.dart';
 import 'constants.dart';
+import 'ks_adder.dart';
 
 class ParticleDivider extends Module {
   Logic get clk => input('clk');
@@ -20,6 +21,11 @@ class ParticleDivider extends Module {
   Logic get remainder => output('remainder');
   Logic get done => output('done');
 
+  /// The deep core's (step D): one Kogge-Stone subtract a step (its carry is
+  /// the compare), and the result's sign applied in a cycle of its own, so
+  /// no step chains adders. One cycle longer. Default: false.
+  final bool fast;
+
   ParticleDivider({
     required Logic clk,
     required Logic reset,
@@ -28,6 +34,7 @@ class ParticleDivider extends Module {
     required Logic dividend,
     required Logic divisor,
     Logic? abort,
+    this.fast = false,
     super.name = 'particle_divider',
   }) {
     addInput('clk', clk);
@@ -71,8 +78,12 @@ class ParticleDivider extends Module {
     final remPart = accShifted.slice(63, 32);
     final quotPart = accShifted.slice(31, 0);
 
-    final subDiff = remPart - regDivisor;
-    final subOk = remPart >= regDivisor;
+    // (fast: one adder, remPart + ~regDivisor + 1, its carry the compare)
+    final sub = fast ? ksAddCarry(remPart, ~regDivisor, Const(1)) : null;
+    final subDiff = fast ? sub!.sum : remPart - regDivisor;
+    final subOk = fast ? sub!.carry : remPart >= regDivisor;
+    // (fast: the last step's result, registered, then its sign applied)
+    final fin = Logic(name: 'finish');
 
     final nextAcc = mux(
       subOk,
@@ -80,15 +91,20 @@ class ParticleDivider extends Module {
       [remPart, quotPart.slice(31, 1), Const(0, width: 1)].concat(),
     );
 
+    final resAcc = fast ? acc : nextAcc;
     final finalQuot = mux(
       signResQuot,
-      Const(0, width: 32) - nextAcc.slice(31, 0),
-      nextAcc.slice(31, 0),
+      fast
+          ? ksAdd(~resAcc.slice(31, 0), Const(0, width: 32), Const(1))
+          : Const(0, width: 32) - resAcc.slice(31, 0),
+      resAcc.slice(31, 0),
     );
     final finalRem = mux(
       signResRem,
-      Const(0, width: 32) - nextAcc.slice(63, 32),
-      nextAcc.slice(63, 32),
+      fast
+          ? ksAdd(~resAcc.slice(63, 32), Const(0, width: 32), Const(1))
+          : Const(0, width: 32) - resAcc.slice(63, 32),
+      resAcc.slice(63, 32),
     );
 
     Sequential(clk, reset: reset, resetValues: {
@@ -99,10 +115,12 @@ class ParticleDivider extends Module {
       remainder: Const(0, width: 32),
       acc: Const(0, width: 64),
       regDivisor: Const(0, width: 32),
+      if (fast) fin: Const(0),
     }, [
       If(abort, then: [
         busy < Const(0),
         done < Const(0),
+        if (fast) fin < Const(0),
       ], orElse: [
       If(start & ~busy, then: [
         busy < Const(1),
@@ -129,14 +147,28 @@ class ParticleDivider extends Module {
               quotient < Const(0x80000000, width: 32),
               remainder < Const(0, width: 32),
             ], orElse: [
-              acc < nextAcc,
-              count < count - Const(1, width: 6),
-              If(count.eq(1), then: [
-                busy < Const(0),
-                done < Const(1),
-                quotient < finalQuot,
-                remainder < finalRem,
-              ]),
+              if (fast) ...[
+                If(fin, then: [
+                  fin < Const(0),
+                  busy < Const(0),
+                  done < Const(1),
+                  quotient < finalQuot,
+                  remainder < finalRem,
+                ], orElse: [
+                  acc < nextAcc,
+                  count < count - Const(1, width: 6),
+                  If(count.eq(1), then: [fin < Const(1)]),
+                ]),
+              ] else ...[
+                acc < nextAcc,
+                count < count - Const(1, width: 6),
+                If(count.eq(1), then: [
+                  busy < Const(0),
+                  done < Const(1),
+                  quotient < finalQuot,
+                  remainder < finalRem,
+                ]),
+              ],
             ]),
           ]),
         ], orElse: [

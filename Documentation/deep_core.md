@@ -96,11 +96,19 @@ Progress (`make asic-depth` on IHP, its worst logic path; the differential ISA t
 | The copy | 2.92 ns | |
 | `XCHG`'s swap from a register | 2.97 | The register file and shadow bank group gone (960 endpoints): the registers to swap are registered as `XCHG` leaves ID and swapped the cycle after; the instruction behind it waits that cycle |
 | Fetch: F4, AL's ring, the skid buffer | 2.82 | The fetch queue group gone (about 560 endpoints). With two-cycle SRAM reads the word goes into a register (F4); a 16-halfword ring, each halfword predecoded as it is written (from that register); the head instruction to a 2-entry skid buffer when it has room as registered, so ID's stall doesn't reach the ring; the ring's PC, head and count made for each length and then picked |
-| D1 and D2 | 2.90 | ID's decode (54 signals) registered into D2: D1 decodes the skid buffer's head, D2 reads the registers, forwards and checks hazards from the registers. Still to cut: D1's decode itself (1.75 ns to the destination register: a chain of priority `If`s, each an OR of opcode compares), to become a table on the opcode |
+| D1 and D2 | 2.90 | ID's decode (54 signals) registered into D2: D1 decodes the skid buffer's head, D2 reads the registers, forwards and checks hazards from the registers |
+| EX's redirect target | 2.87 | The target doesn't wait for the decision: EX's target whenever EX holds something that may redirect (from registers), ID's FBRA/BBRA imm8 waiting a cycle then. A constant offset's target made in D2; a register offset's (BRANCH, RJUMP, JTBL, FBRA/BBRA.cc Rl) with a Kogge-Stone adder in EX, redirecting from MEM1 (a cycle more for those). Misalignment from the address's low two bits. A store into fetched code registers its refetch, which redirects the cycle after (from MEM2), killing what is then in EX and MEM1 |
+| MEM1's hold from registers | 2.91 | Which memory an access goes to (the window, I/O) decided in EX from the address, registered: MEM1's hold went from 2.03 ns to 1.25 |
+| D1's decode as tables | 2.98 | The destinations and the illegal-opcode check as tables on the opcode, built at elaboration from the same rules (Yosys makes them ROMs); the FBRA/BBRA imm8 target with a Kogge-Stone adder; D2's hazard check on one-hot source masks made in D1 |
+| The divider | 2.74 | `ParticleDivider(fast: true)`: one Kogge-Stone subtract a step (its carry the compare), the sign applied in a cycle of its own (one cycle longer). The Kogge-Stone adder in `lib/ks_adder.dart` |
 
 Cycles (`make bench-ghz`, the deep core as built so far, without a branch target buffer): **+46%** against the GHz core (taken transfers 27–52% of its cycles: a redirect now takes seven cycles to reach D2).
 
-Still above 1.3 ns, worst first: EX's branch target into the redirect (2.90), the divider (2.87), EX's ALU into MEM1 (2.82), D1's decode (2.74), the skid buffer from D2's advance (2.73), the multiplier (2.68), traps and MBOX (2.63).
+Still above 1.3 ns, worst first (about 280 MHz estimated):
+* **The multiplier** (2.74 into WB's result, 2.47 into its rows): Booth and four carry-save levels in MEM1, two more and a 64-bit adder in MEM2. It needs a third stage, and the late-result masks to know a multiply's result comes a cycle later.
+* **The stall** (2.6): D2's advance, from its hazard check and MEM1's hold, fans out to D2's registers and the skid buffer. The design's answer: the stall decided a cycle ahead, into a register.
+* **EX's ALU and forwarding into MEM1** (2.55): one bypass mux, the Kogge-Stone adder, rotates and shifts in EX2.
+* **The ring's PC** (2.56), the FBRA/BBRA target in D1 (2.45), the window decision in EX (2.48).
 
 Then:
 * **The data buffer** in front of the data SRAM, answering in one or two cycles.

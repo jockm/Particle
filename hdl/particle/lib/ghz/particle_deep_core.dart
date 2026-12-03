@@ -16,6 +16,7 @@ import '../constants.dart';
 import '../divider.dart';
 import 'multiplier_stages.dart';
 import 'particle_ghz_core.dart';
+import '../ks_adder.dart';
 
 /// The deep core's pipeline (ParticleGhzCore with CpuConfig.deepCore).
 extension ParticleDeepBuild on ParticleGhzCore {
@@ -210,6 +211,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final exTopIdx = Logic(name: 'exTopIdx', width: 6);
     final exLenNz = Logic(name: 'exLenNz');
     final exConst = Logic(name: 'exConst', width: 32); // LD imm, LDI, CPUINFO
+    // (deep core) A constant-offset transfer's target, and LEA's, made in
+    // D2: pc/2 + the offset's constant part (+ carry)
+    final exConstSum = Logic(name: 'exConstSum', width: 31);
+    // (deep core) A register-offset transfer taken: its target, made in EX,
+    // redirects from MEM1; and MEM1's PC + 2
+    final m1LateBr = Logic(name: 'm1LateBr');
+    final m1LateTarget = Logic(name: 'm1LateTarget', width: 32);
+    final m1Pc2 = Logic(name: 'm1Pc2', width: 32);
     final exLink = Logic(name: 'exLink', width: 32); // PC + 2 (or + 4)
     // The result's source (one-hot): ALU, constant, Rl (LD), PUSH4, PUSH8,
     // link, LEA, Rr (TRYR's when the channel is empty)
@@ -413,8 +422,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // =========================================================================
     // Squashing and holding
     // =========================================================================
-    final exLive = (exValid & ~(rValid & (rFromEx | rFromMem1))).named('exLive');
-    final m1Live = (m1Valid & ~(rValid & rFromMem1)).named('m1Live');
+    // (deep core) A store into fetched code, fired last cycle: this cycle it
+    // redirects (from MEM2) to the instruction after it, and what is in EX
+    // and MEM1 now came after it
+    final refetchPend = Logic(name: 'refetchPend');
+    final refetchTarget = Logic(name: 'refetchTarget', width: 32);
+    final exLive =
+        (exValid & ~(rValid & (rFromEx | rFromMem1)) & ~refetchPend).named('exLive');
+    final m1Live = (m1Valid & ~(rValid & rFromMem1) & ~refetchPend).named('m1Live');
 
     final fifoEmpty = fifoStatus[0];
     final fifoFull = fifoStatus[1];
@@ -454,7 +469,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // =========================================================================
     // MEM1's load or store in the window takes the instruction memory's port
     // The window check, in MEM1 from the registered address (554e)
-    final m1InWin = inWindow(m1Addr).named('m1InWin');
+    // (deep core: decided in EX from the address and registered, so MEM1's
+    // hold comes from registers)
+    final m1InWin = Logic(name: 'm1InWin');
     // A memory access in MEM1 (TAS's third cycle has none), made afresh
     // where it's used
     Logic m1MemOp() => r3
@@ -593,7 +610,16 @@ extension ParticleDeepBuild on ParticleGhzCore {
                 !ParticleOpcodes.waitHaltOps.contains(code)))
           code,
     ];
-    final xIllegal = (~xAny(validOps)).named('xIllegal');
+    // (deep core: a table on the opcode)
+    final validSet = validOps.toSet();
+    final xIllegal = Logic(name: 'xIllegal');
+    Combinational([
+      xIllegal < Const(1),
+      Case(xOpcode, [
+        for (var c = 0; c < 256; c++)
+          if (validSet.contains(c)) CaseItem(Const(c, width: 8), [xIllegal < Const(0)]),
+      ]),
+    ]);
     final xFault = (idFault | xIllegal).named('xFault');
 
     // Registers read: A is Rr (R14 for the imm8 forms that read it), B is Rl
@@ -911,8 +937,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final xIdBranch = (xFbra | xBbra).named('xIdBranch');
     // Their target, from registers: qPc +/- imm8 * 2
     final xIdOff = (xImm8.zeroExtend(32) << 1).named('xIdOff');
-    final xIdTarget =
-        mux<Logic>(xBbra, idPc - xIdOff, idPc + xIdOff).named('xIdTarget');
+    // (deep core: one Kogge-Stone adder, the offset inverted for BBRA)
+    final xIdTarget = ksAdd(idPc, mux<Logic>(xBbra, ~xIdOff, xIdOff), xBbra)
+        .named('xIdTarget');
 
     final xLinkWrites = xAny([
       ParticleOpcodes.jmp, ParticleOpcodes.rjump,
@@ -940,42 +967,109 @@ extension ParticleDeepBuild on ParticleGhzCore {
       xOp(ParticleOpcodes.fifoTryR),
     ].rconcat();
 
-    // Destinations. d1: the result; d2: a pointer update or TRYR's status
-    final xD1 = Logic(name: 'xD1', width: 4);
-    final xD1v = Logic(name: 'xD1v');
+    // Destinations. d1: the result; d2: a pointer update or TRYR's status.
+    // (Deep core: a table on the opcode, made here from the same rules, so
+    // synthesis sees one function of the opcode's 8 bits rather than a chain
+    // of priority ifs.) d1: 0 none, 1 Rr, 2 R14, 3 Rl; and whether late
+    const opLd = ParticleOpcodes.ld;
+    final d1Rules = <(Iterable<int>, int, bool)>[
+      ([
+        ...aluTable.keys.where((k) => !aluR14Ops.contains(k)),
+        if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+        ParticleOpcodes.ldImm4, ParticleOpcodes.ldNegImm4, ParticleOpcodes.ldi,
+        ParticleOpcodes.ldis, ParticleOpcodes.cpuinfo, opLd,
+        ParticleOpcodes.push4,
+      ], 1, false),
+      ([
+        ...aluR14Ops, ParticleOpcodes.ldImm8, ParticleOpcodes.ldNegImm8,
+        ParticleOpcodes.push8,
+      ], 2, false),
+      ([
+        ParticleOpcodes.ldi, ParticleOpcodes.ldis, ParticleOpcodes.jmp,
+        ParticleOpcodes.rjump,
+        if (config.enableLongBranches) ...[
+          ParticleOpcodes.rjumpDisp16, ParticleOpcodes.lea,
+        ],
+      ], 3, false),
+      // (loads: keep the register chosen so far, late)
+      ([
+        for (var g = 1; g <= 3; g++)
+          for (var m = 0; m <= 4; m++) (g << 4) | m,
+        ParticleOpcodes.fifoR, ParticleOpcodes.fifoTryR,
+        ParticleOpcodes.fifoStat,
+      ], -1, true),
+      ([ParticleOpcodes.tas], 3, true),
+      ([
+        if (config.enableMultiplier) ...mulOps,
+        if (config.enableDivider) ...divOps,
+      ], -1, true),
+      ([ParticleOpcodes.fifoTryW], 2, true),
+      ([ParticleOpcodes.trapR, ParticleOpcodes.trapImm4], 2, false),
+    ];
+    final d1Kind = List.filled(256, 0), d1Late = List.filled(256, false);
+    for (final (codes, kind, late) in d1Rules) {
+      for (final c in codes) {
+        d1Kind[c] = kind < 0 ? (d1Kind[c] == 0 ? 1 : d1Kind[c]) : kind;
+        if (late) d1Late[c] = true;
+        if (kind < 0 && !late) d1Late[c] = false;
+      }
+    }
+    final xD1Kind = Logic(name: 'xD1Kind', width: 2);
     final xD1late = Logic(name: 'xD1late');
     Combinational([
-      xD1 < xRr,
-      xD1v < Const(0),
+      xD1Kind < Const(0, width: 2),
       xD1late < Const(0),
-      If(xAluRr | xConstOp | xOp(ParticleOpcodes.ld) | xOp(ParticleOpcodes.push4),
-          then: [xD1v < Const(1)]),
-      If(xAluR14 | xConstR14 | xOp(ParticleOpcodes.push8),
-          then: [xD1v < Const(1), xD1 < c4(14)]),
-      If(xOp(ParticleOpcodes.ldi) | xOp(ParticleOpcodes.ldis) | xLinkWrites | xLea,
-          then: [xD1v < Const(1), xD1 < xRl]),
-      If(xLoad | xOp(ParticleOpcodes.fifoR) | xOp(ParticleOpcodes.fifoTryR) |
-              xOp(ParticleOpcodes.fifoStat),
-          then: [xD1v < Const(1), xD1late < Const(1)]),
-      If(xTas, then: [xD1v < Const(1), xD1 < xRl, xD1late < Const(1)]),
-      If(xMul | xDiv, then: [xD1v < Const(1), xD1late < Const(1)]),
-      If(xOp(ParticleOpcodes.fifoTryW),
-          then: [xD1v < Const(1), xD1 < c4(14), xD1late < Const(1)]),
-      If(xOp(ParticleOpcodes.trapR) | xOp(ParticleOpcodes.trapImm4),
-          then: [xD1v < Const(1), xD1 < c4(14)]),
+      Case(xOpcode, [
+        for (var c = 0; c < 256; c++)
+          if (d1Kind[c] != 0 || d1Late[c])
+            CaseItem(Const(c, width: 8), [
+              xD1Kind < Const(d1Kind[c], width: 2),
+              xD1late < Const(d1Late[c] ? 1 : 0),
+            ]),
+      ]),
     ]);
-    final xD2 = Logic(name: 'xD2', width: 4);
-    final xD2v = Logic(name: 'xD2v');
-    final xD2late = Logic(name: 'xD2late');
+    final xD1 = mux<Logic>(xD1Kind[1],
+            mux<Logic>(xD1Kind[0], xRl, c4(14)), xRr)
+        .named('xD1');
+    final xD1v = (~xD1Kind.eq(0)).named('xD1v');
+    // d2: a pointer mode's register (Rr for a store, else Rl) unless a load
+    // through its own pointer (it keeps the loaded value); TRYR's status
+    // into R14, late
+    final ptrCodes = <int>{
+      if (config.enablePointerModes)
+        for (var g = 1; g <= 3; g++)
+          for (var m = 1; m <= 9; m++)
+            if (m != 5) (g << 4) | m,
+    };
+    final storeCodes2 = <int>{
+      for (var g = 1; g <= 3; g++)
+        for (var m = 5; m <= 9; m++) (g << 4) | m,
+    };
+    final loadCodes2 = <int>{
+      for (var g = 1; g <= 3; g++)
+        for (var m = 0; m <= 4; m++) (g << 4) | m,
+    };
+    final xD2Bits = Logic(name: 'xD2Bits', width: 4); // ptr, store, load, tryR
     Combinational([
-      xD2 < xPtrReg,
-      xD2v < Const(0),
-      xD2late < Const(0),
-      // A load through its own pointer keeps the loaded value
-      If(xPtr & ~(xLoad & xRr.eq(xRl)), then: [xD2v < Const(1)]),
-      If(xOp(ParticleOpcodes.fifoTryR),
-          then: [xD2v < Const(1), xD2 < c4(14), xD2late < Const(1)]),
+      xD2Bits < Const(0, width: 4),
+      Case(xOpcode, [
+        for (var c = 0; c < 256; c++)
+          if (ptrCodes.contains(c) || c == ParticleOpcodes.fifoTryR)
+            CaseItem(Const(c, width: 8), [
+              xD2Bits < Const(
+                  (ptrCodes.contains(c) ? 1 : 0) |
+                      (storeCodes2.contains(c) ? 2 : 0) |
+                      (loadCodes2.contains(c) ? 4 : 0) |
+                      (c == ParticleOpcodes.fifoTryR ? 8 : 0),
+                  width: 4),
+            ]),
+      ]),
     ]);
+    final xD2 = mux<Logic>(xD2Bits[3], c4(14), mux<Logic>(xD2Bits[1], xRr, xRl))
+        .named('xD2');
+    final xD2v = ((xD2Bits[0] & ~(xD2Bits[2] & xRr.eq(xRl))) | xD2Bits[3])
+        .named('xD2v');
+    final xD2late = xD2Bits[3];
     // Never forward or wait on R0
     final xD1vReal = xD1v & ~xD1.eq(0);
     final xD2vReal = xD2v & ~xD2.eq(0);
@@ -1156,6 +1250,17 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final iUsesA = d2(xUsesA, 'UsesA');
     final iUsesB = d2(xUsesB, 'UsesB');
     final iPc = d2Pc;
+    // The registers whose late writer would stall it (its sources), and
+    // whose writer in EX would (a register-relative branch's offset), one-hot
+    // without R0
+    Logic ohNo0(Logic r) => (Const(1, width: 16) << r.zeroExtend(16)) & Const(0xFFFE, width: 16);
+    final iLateSel = d2(
+        (ohNo0(xSrcA) & xUsesA.replicate(16)) | (ohNo0(xSrcB) & xUsesB.replicate(16)),
+        'LateSel');
+    final iBrSel = d2(
+        (ohNo0(xSrcA) & sk[0].regBrA.replicate(16)) |
+            (ohNo0(xSrcB) & sk[0].regBrB.replicate(16)),
+        'BrSel');
     final iFetchFault = d2(idFault, 'FetchFault');
     final iRegBrA = d2(sk[0].regBrA, 'RegBrA');
     final iRegBrB = d2(sk[0].regBrB, 'RegBrB');
@@ -1220,6 +1325,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final lateMask =
         (exLm | (m1Lm & ~exWm) | (m2Lm & ~exWm & ~m1Wm)).named('lateMask');
     // Nothing in flight, for XCHG (563)
+    final exMayRedirect = Logic(name: 'exMayRedirect');
     final pipeEmpty =
         (~exValid & ~m1Valid & ~m2Valid & ~wbD1v & ~wbD2v).named('pipeEmpty');
     // XCHG's swap (deep core): which registers, registered as it leaves ID
@@ -1239,11 +1345,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
 
     // A register-relative branch takes its offset unforwarded (554d): it
     // waits a cycle when EX writes the offset's register
-    final iStall = ((iUsesA & bitAt(lateMask, iSrcA)) |
-            (iUsesB & bitAt(lateMask, iSrcB)) |
-            (iRegBrA & bitAt(exWm, iSrcA)) |
-            (iRegBrB & bitAt(exWm, iSrcB)) |
+    // (deep core: the sources as one-hot masks, made in D1, so the check
+    // is an AND-OR)
+    final iStall = ((lateMask & iLateSel).or() |
+            (exWm & iBrSel).or() |
             (iSer & ~pipeEmpty) |
+            // (deep core: an FBRA/BBRA imm8 waits while EX may redirect)
+            (iIdBranch & exMayRedirect) |
             (config.enableShadowBank ? swapMask.or() : Const(0)))
         .named('iStall');
 
@@ -1305,9 +1413,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final newPtr = (valA + exPtrStep).named('newPtr');
     final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
     final memAccess = exLoad | exStore | exTas;
+    // (deep core: from the address's low two bits alone, not the adder)
+    final effLow = mux<Logic>(exPtr & exPre,
+        valA.slice(1, 0) + exPtrStep.slice(1, 0), valA.slice(1, 0));
     final misaligned = (memAccess &
-            ((exSize.eq(Const(1, width: 2)) & effAddr[0]) |
-                (exSize.eq(Const(2, width: 2)) & ~effAddr.slice(1, 0).eq(0))))
+            ((exSize.eq(Const(1, width: 2)) & effLow[0]) |
+                (exSize.eq(Const(2, width: 2)) & ~effLow.eq(0))))
         .named('misaligned');
 
     // Branches: one adder on halfwords, pc/2 + offset (+1 for JTBL), or
@@ -1322,11 +1433,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
       offTerm(5, ~exB),
       exBrConstOff,
     ].reduce((a, b) => a | b).named('brOffsetX');
-    final brSum = ([Const(0), exPc.getRange(1, 32), Const(1)].concat() +
-            [Const(0), offsetX, exBrCarry].concat())
-        .named('brSum');
-    final relTarget = [brSum.getRange(1, 32), exPc[0]].concat();
-    final leaAddr = [brSum.getRange(1, 32), exImm16[0]].concat();
+    // (deep core) A constant offset's target came from D2; a register
+    // offset's is made here and redirects from MEM1
+    final exRegBr = (exBranch & exOffSel.or()).named('exRegBr');
+    final regSum = ksAdd(exPc.getRange(1, 32), offsetX, exBrCarry).named('regBrSum');
+    final regTarget = [regSum, exPc[0]].concat().named('regBrTarget');
+    final relTarget = [exConstSum, exPc[0]].concat();
+    final leaAddr = [exConstSum, exImm16[0]].concat();
     final isZero = valA.eq(0);
     final isNeg = valA[31];
     final isEq = (valA ^ valB).eq(0);
@@ -1361,8 +1474,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
 
     // Traps and faults: the instruction does nothing but write R14 and
     // redirect
+    // (an OR when the table's base has no bits where the vector goes)
     Logic vectorAddr(Logic vec) =>
-        c32(trapBase) + (vec.zeroExtend(32) << strideShift);
+        (trapBase & (15 << strideShift)) == 0
+            ? c32(trapBase) | (vec.zeroExtend(32) << strideShift)
+            : c32(trapBase) + (vec.zeroExtend(32) << strideShift);
     final vec14 = c32(trapBase + 14 * config.trapStrideBytes);
     final vec15 = c32(trapBase + 15 * config.trapStrideBytes);
     final exFaultAny = (exFault | (misaligned & ~exFault)).named('exFaultAny');
@@ -1379,13 +1495,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
             ? exception |
                 (brTaken & (~exPred | oddTarget)) |
                 (exBranch & ~brTaken & exPred)
-            : exception | brTaken)
+            : exception | (brTaken & ~exRegBr))
         .named('exRedirect');
+    // (deep core: the target doesn't wait for the decision; with no
+    // redirect it isn't used)
     final exRedirectTo = (btb
             ? mux<Logic>(exception, exVector,
                 mux<Logic>(brTaken, mux<Logic>(oddTarget, vec14, brTarget), exNext))
-            : mux<Logic>(exception, exVector, mux<Logic>(oddTarget, vec14, brTarget)))
+            : mux<Logic>(exception, exVector,
+                mux<Logic>(exBrAbs & absTarget[0], vec14, brTarget)))
         .named('exRedirectTo');
+    // EX holds something that may redirect (from registers): the redirect
+    // target is then EX's, and ID's FBRA/BBRA imm8 waits a cycle
+    exMayRedirect <=
+        exValid & (exBranch | exTrap | exFault | exLoad | exStore | exTas);
 
     // =========================================================================
     // MEM1
@@ -1425,7 +1548,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     imemWData <= wData;
     imemWMask <= wMask;
     // I/O (565): 0xF000_0000 and up; the MBOX registers answered here
-    final m1Io = m1Addr.getRange(28, 32).eq(Const(0xF, width: 4)).named('m1Io');
+    final m1Io = Logic(name: 'm1Io');
     final m1Ni = [
       m1Addr.eq(c32(0xFFFFFF08)),
       m1Addr.eq(c32(0xFFFFFF04)),
@@ -1468,7 +1591,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final m1Mispredict = btb
         ? (m1Fire & m1CheckTarget & ~m1BrTarget.eq(m1PredTarget)).named('m1Mispredict')
         : Const(0);
-    final m1Redirect = btb ? (m1Refetch | m1Mispredict).named('m1Redirect') : m1Refetch;
+    // (deep core: and a register-offset transfer taken, from MEM1)
+    // (never held in MEM1, so not waiting for hold)
+    final m1LateRedirect = (m1Live & m1LateBr).named('m1LateRedirect');
+    final m1Redirect = btb
+        ? (m1Refetch | m1Mispredict).named('m1Redirect')
+        : (refetchPend | m1LateRedirect).named('m1Redirect');
 
     // The divider (562): started as a divide reaches MEM1, which waits for it
     final divStart =
@@ -1482,6 +1610,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
             isSigned: m1DivSigned,
             dividend: m1PushData,
             divisor: m1WData,
+            fast: true,
           )
         : null;
     divDone <= (divider?.done ?? Const(0));
@@ -1583,7 +1712,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
           })()
         : c32(0);
 
-    retireValid = exFire;
+    retireValid = exFire & ~m1LateRedirect;
     retirePc = exPc;
 
     // =========================================================================
@@ -1809,6 +1938,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       rTarget: c32(trapBase),
       rFromEx: Const(0),
       rFromMem1: Const(0),
+      refetchPend: Const(0),
       fPc: c32(trapBase),
       fStopped: Const(0),
       f2Valid: Const(0),
@@ -1857,17 +1987,24 @@ extension ParticleDeepBuild on ParticleGhzCore {
       rValid < (m1Redirect | exRedirectFire | idRedirect | mboxTake),
       rFromEx < Const(0),
       rFromMem1 < Const(0),
-      If(mboxAbandon, then: [
-        rTarget < mboxVector,
+      refetchPend < m1Refetch,
+      refetchTarget < m1Pc2,
+      // (deep core: MEM1's and MEM2's redirects first, from registers; MBOX
+      // can't abandon MEM1 then)
+      If(btb ? mboxAbandon : m1Redirect, then: [
+        if (btb) rTarget < mboxVector,
+        if (!btb) rTarget < mux<Logic>(refetchPend, refetchTarget, m1LateTarget),
         rFromMem1 < Const(1),
       ], orElse: [
-        If(m1Redirect, then: [
-          rTarget < (btb ? mux<Logic>(m1Refetch, m1Pc + c32(2), m1BrTarget) : m1Pc + c32(2)),
+        If(btb ? m1Redirect : mboxAbandon, then: [
+          rTarget < (btb
+              ? mux<Logic>(m1Refetch, m1Pc + c32(2), m1BrTarget)
+              : mboxVector),
           rFromMem1 < Const(1),
         ], orElse: [
-          If(exRedirectFire, then: [
+          If(exMayRedirect, then: [
             rTarget < exRedirectTo,
-            rFromEx < Const(1),
+            rFromEx < exRedirectFire,
           ], orElse: [
             If(mboxTakeId, then: [
               rTarget < mboxVector,
@@ -1996,6 +2133,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
         exAluOp < iAluOp,
         exConst < iConst,
         exLink < iLink,
+        exConstSum < ([iPc.getRange(1, 32)] .first +
+                iBrConstOff +
+                iBrCarry.zeroExtend(31)),
         exRes < iRes,
         exD1 < iD1,
         exD1v < iD1vReal & ~iFault,
@@ -2067,12 +2207,18 @@ extension ParticleDeepBuild on ParticleGhzCore {
       exWm < mux<Logic>(idAdvance, iWm, mux<Logic>(hold & exLive, exWm, Const(0, width: 16))),
       exLm < mux<Logic>(idAdvance, iLm, mux<Logic>(hold & exLive, exLm, Const(0, width: 16))),
       m1Wm < mux<Logic>(exFire, exWm, mux<Logic>(hold & m1Live, m1Wm, Const(0, width: 16))),
+      m1LateBr < mux<Logic>(exFire, brTaken & exRegBr & ~exception,
+          mux<Logic>(hold & m1Live, m1LateBr, Const(0))),
       m1Lm < mux<Logic>(exFire, exLm, mux<Logic>(hold & m1Live, m1Lm, Const(0, width: 16))),
 
       // ---- EX -> MEM1 ----
       If(exFire, then: [
         m1Valid < Const(1),
         m1Pc < exPc,
+        m1Pc2 < exPc + c32(2),
+        m1InWin < inWindow(effAddr),
+        m1Io < effAddr.getRange(28, 32).eq(Const(0xF, width: 4)),
+        m1LateTarget < regTarget,
         m1Addr < effAddr,
         m1WData < valB,
         m1SelfPtr < exSelfPtr,
@@ -2219,9 +2365,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
       // (Not for an instruction on a path MEM1 finds mispredicted, 582)
       If(btb
               ? exFire & ~exception & (exEi | (exReti & brTaken)) & ~m1Mispredict
-              : exFire & ~exception & (exEi | (exReti & brTaken)),
+              : exFire & ~exception & (exEi | (exReti & brTaken)) & ~m1LateRedirect,
           then: [trapsMasked < Const(0)]),
-      If(btb ? exFire & ~exception & exDi & ~m1Mispredict : exFire & ~exception & exDi,
+      If(btb
+              ? exFire & ~exception & exDi & ~m1Mispredict
+              : exFire & ~exception & exDi & ~m1LateRedirect,
           then: [trapsMasked < Const(1)]),
 
       // ---- MBOX receive (564): a new strobe replaces a waiting one ----
@@ -2235,7 +2383,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ]),
       If(mboxTake, then: [
         epc < mux<Logic>(mboxAbandon,
-            mux<Logic>(m1Wait, m1Pc + c32(2), m1Pc), frontPc),
+            mux<Logic>(m1Wait, m1Pc2, m1Pc), frontPc),
         trapsMasked < Const(1),
         mboxValueReg < mboxPendingData,
         mboxSourceReg < mboxPendingSrc,
