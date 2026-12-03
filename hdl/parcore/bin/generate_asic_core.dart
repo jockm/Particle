@@ -33,6 +33,8 @@
 //   ghz        ParticleGhzTop, with core1's options
 //   ghzfull    ParticleGhzTop with every option (step B2: the multiplier,
 //              divider, shadow bank, MBOX receive)
+//   deep       ParticleGhzTop with every option and the deep core's
+//              pipeline (CpuConfig.deepCore, step D, Documentation/deep_core.md)
 // --clock-mhz only sets CPUINFO's CLOCK_KHZ (default 1000).
 // --read-cycles 3 makes the GHz core's memory reads take three cycles
 // (CpuConfig.memReadCycles, road_to_ghz.md row 36); the default is 2.
@@ -58,7 +60,7 @@ import 'package:rohd/rohd.dart';
 Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
-      'single|conductor|core0|core1|core2|core3|ghz|ghzfull --out <dir> [--clock-mhz <n>] '
+      'single|conductor|core0|core1|core2|core3|ghz|ghzfull|deep --out <dir> [--clock-mhz <n>] '
       '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3] [--btb <entries>] [--sram-cycles 1|2]');
   exit(2);
 }
@@ -84,6 +86,8 @@ const configs = <String, CpuConfig>{
   ),
   // ParticleGhzTop with every option (step B2)
   'ghzfull': CpuConfig(imemBytes: 4096, tcmSizeBytes: 4096),
+  // The deep core (step D, 587c-589)
+  'deep': CpuConfig(imemBytes: 4096, tcmSizeBytes: 4096, deepCore: true),
 };
 
 Future<void> main(List<String> args) async {
@@ -123,7 +127,7 @@ Future<void> main(List<String> args) async {
   }
 
   Logic pin(String n, [int width = 1]) => Logic(name: n, width: width);
-  if (name == 'ghz' || name == 'ghzfull') {
+  if (name == 'ghz' || name == 'ghzfull' || name == 'deep') {
     // The node's SRAM macros, each memory one macro's worth (572)
     final platform = opts['platform']!;
     final macro = ParticleSramMacro.forPlatform(platform) ??

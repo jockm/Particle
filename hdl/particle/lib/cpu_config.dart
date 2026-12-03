@@ -115,6 +115,11 @@ class CpuConfig {
   /// 4.5). Default: 1.
   final int sramCycles;
 
+  /// ParticleGhzCore only: the deep core's pipeline instead (step D,
+  /// 587c-589; Documentation/deep_core.md), the same ports and ISA, the
+  /// stages laid out for about 1 ns of logic each at 130 nm. Default: false.
+  final bool deepCore;
+
   /// Base address for shared MMIO / external memory bus window
   final int mmioBaseAddr;
 
@@ -161,6 +166,7 @@ class CpuConfig {
     this.memReadCycles = 2,
     this.btbEntries = 0,
     this.sramCycles = 1,
+    this.deepCore = false,
     this.mmioBaseAddr = 0xF0000000,
     this.enableUlx3sFtdiUart = true,
     this.ulx3sUartFifoChannel = 0,
@@ -189,13 +195,17 @@ class CpuConfig {
   /// The same with ParticleGhzCore's SRAM reads given [cycles] (1 or 2).
   CpuConfig withSramCycles(int cycles) => _copy(sramCycles: cycles);
 
+  /// The same with ParticleGhzCore's deep pipeline (or not).
+  CpuConfig withDeepCore([bool deep = true]) => _copy(deepCore: deep);
+
   CpuConfig _copy(
           {int? systemClockHz,
           int? imemBytes,
           int? tcmSizeBytes,
           int? memReadCycles,
           int? btbEntries,
-          int? sramCycles}) =>
+          int? sramCycles,
+          bool? deepCore}) =>
       CpuConfig(
         trapTableBase: trapTableBase,
         trapStrideBytes: trapStrideBytes,
@@ -218,6 +228,7 @@ class CpuConfig {
         memReadCycles: memReadCycles ?? this.memReadCycles,
         btbEntries: btbEntries ?? this.btbEntries,
         sramCycles: sramCycles ?? this.sramCycles,
+        deepCore: deepCore ?? this.deepCore,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,

@@ -165,7 +165,7 @@ help:
 	@echo "  make pano-term        - Open the serial console (PANO_PORT=..., PANO_BAUD=1000000); Ctrl-] leaves"
 	@echo ""
 	@echo "ASIC (OpenROAD-flow-scripts in Docker; road_to_ghz.md step A):"
-	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3|ghz|ghzfull) and check it with Yosys"
+	@echo "  make asic-preflight   - Write one Particle core alone (ASIC_CORE=single|conductor|core0..core3|ghz|ghzfull|deep) and check it with Yosys"
 	@echo "  make asic-baseline    - The same, then place and route it with ORFS (ASIC_PLATFORM=nangate45, ASIC_CLOCK_PERIOD=...)"
 	@echo "  make asic-report      - Summarise a finished run: area, power, fmax, slack, the worst path"
 	@echo "  make asic-paths       - The 30 worst endpoints and register-to-register paths of a finished run"
@@ -176,7 +176,7 @@ help:
 	@echo "                          asic-baseline fetches it when needed)"
 	@echo "  make asic-depth       - Quick timing without place and route: Yosys and ABC on ASIC_PLATFORM's cells,"
 	@echo "                          the worst logic paths in ns, an estimated clock (seconds; in Docker)"
-	@echo "  GHz core options (ASIC_CORE=ghz|ghzfull; each its own variant): ASIC_READ_CYCLES=3 (r3),"
+	@echo "  GHz core options (ASIC_CORE=ghz|ghzfull|deep; each its own variant): ASIC_READ_CYCLES=3 (r3),"
 	@echo "                          ASIC_BTB_ENTRIES=16 (btb16), ASIC_SRAM_CYCLES=2 (r3-s2; ihp-sg13g2 only)"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
 	@echo "  make firmware         - Assemble all Parcore pipeline microkernels"
@@ -498,8 +498,8 @@ ASIC_VARIANT      ?= $(if $(ASIC_VARIANT_PARTS),$(subst $(asic_space),-,$(ASIC_V
 ASIC_DESIGN       := particle_core_$(ASIC_CORE)
 # ASIC_CORE=ghz is ParticleGhzTop, with its SRAM macros (a black box for
 # Yosys's check)
-ASIC_TOP           = $(if $(filter ghz ghzfull,$(ASIC_CORE)),ParticleGhzTop,ParticleCpuCore)
-ASIC_YOSYS_BB      = $(if $(filter ghz ghzfull,$(ASIC_CORE)),read_verilog -sv $(ASIC_SRAM_BB);,)
+ASIC_TOP           = $(if $(filter ghz ghzfull deep,$(ASIC_CORE)),ParticleGhzTop,ParticleCpuCore)
+ASIC_YOSYS_BB      = $(if $(filter ghz ghzfull deep,$(ASIC_CORE)),read_verilog -sv $(ASIC_SRAM_BB);,)
 ASIC_SRAM_BB       = $(if $(filter nangate45,$(ASIC_PLATFORM)),asic/particle_core/fakeram_bb.sv,asic/particle_core/sram_bb_$(ASIC_PLATFORM).sv)
 # The OpenRAM sky130 macro's views (MicroRISC4's sky130-sram-fetch)
 SKY130_SRAM_NAME   := sky130_sram_2kbyte_1rw1r_32x512_8
@@ -535,7 +535,7 @@ asic-preflight: setup
 	@echo "==> Preflight passed: $(ASIC_DESIGN)"
 
 asic-baseline: asic-preflight
-	@if [ "$(ASIC_PLATFORM)" = "sky130hd" ] && [ -n "$(filter ghz ghzfull,$(ASIC_CORE))" ]; then \
+	@if [ "$(ASIC_PLATFORM)" = "sky130hd" ] && [ -n "$(filter ghz ghzfull deep,$(ASIC_CORE))" ]; then \
 		"$(MAKE)" --no-print-directory asic-sram-fetch; fi
 	@mkdir -p $(ASIC_BLD)/orfs/logs/$(ASIC_PLATFORM)/$(ASIC_DESIGN)/$(ASIC_VARIANT)
 	@echo "==> ORFS: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM), target $(ORFS_TARGET), in Docker ($(ORFS_DOCKER_IMAGE))"

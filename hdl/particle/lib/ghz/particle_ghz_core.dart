@@ -85,6 +85,7 @@ import '../constants.dart';
 import '../cpu_config.dart';
 import '../divider.dart';
 import 'multiplier_stages.dart';
+import 'particle_deep_core.dart';
 
 class ParticleGhzCore extends Module {
   // Instruction memory (single port; ParticleSram1p / FakeRAM)
@@ -169,7 +170,9 @@ class ParticleGhzCore extends Module {
     Logic? fifoPushWait,
     required this.config,
     super.name = 'particle_ghz_core',
-  }) : super(definitionName: 'ParticleGhzCore') {
+  }) : super(
+            definitionName:
+                config.deepCore ? 'ParticleDeepCore' : 'ParticleGhzCore') {
     for (final (n, v) in [
       ('imemBytes', config.imemBytes),
       ('tcmSizeBytes', config.tcmSizeBytes),
@@ -226,7 +229,11 @@ class ParticleGhzCore extends Module {
     addOutput('blocked');
     addOutput('pc', width: 32);
 
-    _build();
+    if (config.deepCore) {
+      buildDeep();
+    } else {
+      _build();
+    }
   }
 
   void _build() {

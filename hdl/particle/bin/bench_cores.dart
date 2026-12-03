@@ -358,12 +358,12 @@ Future<File> _buildModel(Directory work) async {
   // Each GHz core's definition (one per configuration): reading in three
   // cycles (it has IF3) a redirect's empty queue lasts a cycle longer
   final ghzModule = RegExp(
-      r'^module ParticleGhzCore(_\d+)? \(.*?^endmodule : ParticleGhzCore(_\d+)?$',
+      r'^module Particle(?:Ghz|Deep)Core(_\d+)? \(.*?^endmodule : Particle(?:Ghz|Deep)Core(_\d+)?$',
       multiLine: true,
       dotAll: true);
   final ghzCount = ghzModule.allMatches(sv).length;
   if (ghzCount != _ghzCores.length) {
-    throw StateError('expected ${_ghzCores.length} ParticleGhzCore definitions, '
+    throw StateError('expected ${_ghzCores.length} ParticleGhzCore/ParticleDeepCore definitions, '
         'found $ghzCount');
   }
   sv = sv.replaceAllMapped(ghzModule, (m) {

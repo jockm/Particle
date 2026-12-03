@@ -31,11 +31,13 @@ CpuConfig ghzB1Config({
   int readCycles = 2,
   int btbEntries = 0,
   int sramCycles = 1,
+  bool deep = false,
 }) =>
     CpuConfig(
       memReadCycles: readCycles,
       btbEntries: btbEntries,
       sramCycles: sramCycles,
+      deepCore: deep,
       enableMultiplier: false,
       enableDivider: false,
       enableShadowBank: false,
@@ -64,11 +66,13 @@ CpuConfig ghzFullConfig({
   int readCycles = 2,
   int btbEntries = 0,
   int sramCycles = 1,
+  bool deep = false,
 }) =>
     CpuConfig(
       memReadCycles: readCycles,
       btbEntries: btbEntries,
       sramCycles: sramCycles,
+      deepCore: deep,
       enableMultiplier: multiplier,
       enableDivider: divider,
       enableShadowBank: shadowBank,

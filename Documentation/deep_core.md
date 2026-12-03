@@ -75,11 +75,23 @@ The estimate: about 30–45% more cycles than the GHz core with BTB-16, at about
 
 ## Building it (589a)
 
-As the GHz core was, in measured steps, each checked by the differential ISA test against psim:
+`CpuConfig.deepCore` (`ASIC_CORE=deep`, `generate_asic_core --config deep`) builds `ParticleGhzCore` with the deep pipeline (`lib/ghz/particle_deep_core.dart`), so every top, harness, test and tool that takes the GHz core takes the deep core too. It began as a copy of the GHz core's pipeline: the same SystemVerilog but for its name, the differential ISA test passing. It is restaged one step at a time toward the layout above, the differential ISA test and `make asic-depth` run at each step (rather than written anew: the GHz core's handling of every instruction, trap and MBOX case carries over, checked).
 
-1. **Deep-1: the lean core.** The ISA without the multiplier, divider, shadow bank and MBOX receive (the GHz core's B1 options), no branch target buffer (every taken transfer redirects from EX). Measured with `make asic-depth` on IHP at each stage, then one ORFS run.
-2. **Deep-2: the whole ISA.** A pipelined multiplier (three stages), the divider, the shadow bank, MBOX.
-3. **Deep-3: the branch target buffer and return stacks** (the GHz core's, with the lookup split over F1 and F2).
-4. **Then the data buffer,** and, from the measurements, the 700 MHz work (the adder in two 16-bit halves, as the Pentium 4 did).
+Where it starts (`make asic-depth` on IHP, D1's options: 2.92 ns of logic, about 266 MHz): over 3,000 endpoints above the 1.3 ns a stage has, in groups:
+
+| Logic | Endpoints | Where | The step that cuts it |
+|---|---|---|---|
+| 2.92 ns | 960 | The register file and the shadow bank, written by `XCHG` from ID's decode | Swaps from registered decode, a stage later |
+| 2.85 | ~560 | The fetch queue and its predecode, from the redirect | Fetch: the address register on the SRAM's pins, the word into a register, a ring without predecode (AL) |
+| 2.75 | 32 | EX's branch target into the redirect | The target made in D2 |
+| 2.74, 2.72 | ~340 | The multiplier's rows, the divider | More multiplier stages; the divider's step split |
+| 2.61 | ~60 | ID's decode into EX's registers | D1 and D2 |
+| 2.54 | ~170 | EX's forwarding and ALU into MEM1 | One bypass mux; the Kogge-Stone adder; rotates in EX2 |
+| 2.25–2.5 | ~120 | Traps, MBOX, `epc`; a load's word through WB's align into ID's forwarding | Trap decisions registered; the memory pipe (request registers, the word into a register) |
+
+Then:
+* **The data buffer** in front of the data SRAM, answering in one or two cycles.
+* **The branch target buffer and return stacks,** the GHz core's, with the lookup split over F1 and F2.
+* From the measurements, the 700 MHz work (the adder in two 16-bit halves, as the Pentium 4 did).
 
 `make bench-ghz` runs it beside the GHz core's variants; `make asic-depth ASIC_CORE=deep` and the usual ORFS targets measure it.
