@@ -39,11 +39,11 @@ PARTICLE_ASIC_DIR  := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST
 PARTICLE_REPO_ROOT := $(abspath $(PARTICLE_ASIC_DIR)/../..)
 
 # Which configuration: single, conductor, core0, core1, core2, core3, ghz,
-# ghzfull
+# ghzfull, deep (the deep core, step D)
 PARTICLE_ASIC_CORE ?= single
 
 export DESIGN_NICKNAME = particle_core_$(PARTICLE_ASIC_CORE)
-ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
+ifneq ($(filter ghz ghzfull deep,$(PARTICLE_ASIC_CORE)),)
   export DESIGN_NAME = ParticleGhzTop
 else
   export DESIGN_NAME = ParticleCpuCore
@@ -60,7 +60,7 @@ export SYNTH_MEMORY_MAX_BITS ?= 4096
 
 export PLACE_DENSITY_LB_ADDON ?= 0.15
 
-ifneq ($(filter ghz ghzfull,$(PARTICLE_ASIC_CORE)),)
+ifneq ($(filter ghz ghzfull deep,$(PARTICLE_ASIC_CORE)),)
   ifeq ($(PLATFORM),nangate45)
     # Two fakeram45_1024x32 macros (152.19 x 107.80 um, 16,406 um^2 each)
     # and the core's cells. The die is fixed, as macros need: 380 x 380 um
