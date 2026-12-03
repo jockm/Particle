@@ -341,6 +341,27 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final m1MulA = Logic(name: 'm1MulA', width: 33);
     final m1MulB = Logic(name: 'm1MulB', width: 33);
     final m1MulHigh = Logic(name: 'm1MulHigh');
+    // (deep core) The multiply runs while MEM1 holds: Booth rows and a
+    // carry-save level (18 to 12 rows), three more (to 4), two more (to 2),
+    // a 64-bit Kogge-Stone add, then MEM1 fires with the product as its
+    // result
+    final mulPh = Logic(name: 'mulPhase', width: 3);
+    final mulRowsA = [for (var i = 0; i < 12; i++) Logic(name: 'mulRowsA$i', width: 66)];
+    final mulRowsC = [for (var i = 0; i < 4; i++) Logic(name: 'mulRowsC$i', width: 66)];
+    final mulRowsB = [for (var i = 0; i < 2; i++) Logic(name: 'mulRowsB$i', width: 66)];
+    final mulProd = Logic(name: 'mulProd', width: 32);
+    // (deep core) The rotator's operations and CLZ, over EX and MEM1: EX
+    // rotates by 1 (left), 1, 2 and 4 and makes the masks, MEM1 rotates by
+    // 8 and 16 and applies them (CLZ from A, registered); their result is
+    // late until MEM2
+    final m1AluLate = Logic(name: 'm1AluLate');
+    final m1AluA = Logic(name: 'm1AluA', width: 32);
+    final m1Rot = Logic(name: 'm1Rot', width: 32);
+    final m1RotAmt = Logic(name: 'm1RotAmt', width: 2);
+    final m1ShMask = Logic(name: 'm1ShMask', width: 32);
+    final m1ShFill = Logic(name: 'm1ShFill', width: 32);
+    // shift group, BGET, CLZ
+    final m1LateKind = Logic(name: 'm1LateKind', width: 3);
     final m1Div = Logic(name: 'm1Div');
     final m1DivSigned = Logic(name: 'm1DivSigned');
     final m1DivRem = Logic(name: 'm1DivRem');
@@ -452,9 +473,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // TAS holds MEM1 for its read cycle (and, reading in three cycles, its
     // write cycle)
     final tasHolds = r3 ? m1Tas & ~m1TasThird : m1Tas & ~m1TasSecond;
+    // (deep core: and a multiply until its product is made)
+    final mulHolds = config.enableMultiplier
+        ? m1Mul & ~mulPh.eq(4)
+        : Const(0);
     final hold = (mc
-            ? m1Stalled | (m1Live & (tasHolds | m1Halt)) | m1BankWait
-            : m1Stalled | (m1Live & (tasHolds | m1Halt)))
+            ? m1Stalled | (m1Live & (tasHolds | m1Halt | mulHolds)) | m1BankWait
+            : m1Stalled | (m1Live & (tasHolds | m1Halt | mulHolds)))
         .named('hold');
     // An MBOX trap to take (564): waiting, unmasked, and no HALT in MEM1
     final mboxWant = (mboxOn & ~trapsMasked & ~(m1Live & m1Halt)).named('mboxWant');
@@ -1005,6 +1030,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ], -1, true),
       ([ParticleOpcodes.fifoTryW], 2, true),
       ([ParticleOpcodes.trapR, ParticleOpcodes.trapImm4], 2, false),
+      // (deep core: the rotator's operations and CLZ, finished in MEM1)
+      ([
+        for (final e in aluTable.entries)
+          if (AluPart.lateOps.contains(e.value.$1)) e.key,
+        if (config.enableImmBextr) ParticleOpcodes.bextrImm,
+      ], -1, true),
     ];
     final d1Kind = List.filled(256, 0), d1Late = List.filled(256, false);
     for (final (codes, kind, late) in d1Rules) {
@@ -1405,7 +1436,42 @@ extension ParticleDeepBuild on ParticleGhzCore {
       shiftAmount: shAmtX,
       fieldTopIndex: exTopIdx,
       fieldLenNonZero: exLenNz,
+      // (deep core: the one-cycle operations; the rotator's and CLZ in MEM1)
+      part: AluPart.early,
     );
+    final exAluLate = AluPart.lateOps
+        .map((o) => exAluOp.eq(Const(o, width: 5)))
+        .reduce((a, b) => a | b)
+        .named('exAluLate');
+    // The rotator's first stages (a left rotate goes right by 1, then by
+    // the inverted amount), and its masks, for MEM1
+    Logic exOp(int o) => exAluOp.eq(Const(o, width: 5));
+    var exRotV = ParticleRotateStage(valA, exLeft, 1, name: 'deep_rot_left').y;
+    for (var k = 0; k < 3; k++) {
+      exRotV = ParticleRotateStage(exRotV, shAmtX[k], 1 << k, name: 'deep_rot$k').y;
+    }
+    final exRot = exRotV.named('exRot');
+    final shS = valB.getRange(0, 5);
+    final shLen = valB.getRange(5, 10);
+    final leftMaskBits = [for (var i = 0; i < 32; i++) shS.lte(Const(i, width: 5))];
+    final leftMask = leftMaskBits.rconcat();
+    final rightMask = leftMaskBits.concat();
+    final lenMask = [for (var i = 0; i < 32; i++) Const(i, width: 5).lt(shLen)].rconcat();
+    final exIsBextr = exOp(AluOps.bextr) | exOp(AluOps.sbextr);
+    final exShMask = mux<Logic>(exOp(AluOps.shiftl), leftMask,
+            mux<Logic>(exOp(AluOps.rotl) | exOp(AluOps.rotr), c32(0xFFFFFFFF),
+                mux<Logic>(exIsBextr, rightMask & lenMask, rightMask)))
+        .named('exShMask');
+    final fieldTop = valA[exTopIdx.getRange(0, 5)] & ~exTopIdx[5] & exLenNz;
+    final exShFill = ((~rightMask & (exOp(AluOps.ashiftr) & valA[31]).replicate(32)) |
+            (~lenMask & (exOp(AluOps.sbextr) & fieldTop).replicate(32)))
+        .named('exShFill');
+    final exLateKind = [
+      exOp(AluOps.shiftl) | exOp(AluOps.shiftr) | exOp(AluOps.ashiftr) |
+          exOp(AluOps.rotl) | exOp(AluOps.rotr) | exIsBextr,
+      exOp(AluOps.bget),
+      exOp(AluOps.clz),
+    ].rconcat().named('exLateKind');
 
     // Memory
     // The pointer is A (554g: ID makes Rl A for loads); its step, +/- the
@@ -1616,7 +1682,16 @@ extension ParticleDeepBuild on ParticleGhzCore {
     divDone <= (divider?.done ?? Const(0));
 
     // The multiplier's first part (561): rows to MEM2
-    final mulRows = config.enableMultiplier ? mulStage1(m1MulA, m1MulB) : null;
+    // (deep core: in MEM1 over three cycles)
+    final List<Logic>? mulRows = null;
+    final mulA = config.enableMultiplier
+        ? mulReduce(mulBoothRows(m1MulA, m1MulB), 1)
+        : <Logic>[];
+    final mulC = config.enableMultiplier ? mulReduce(mulRowsA, 3) : <Logic>[];
+    final mulB = config.enableMultiplier ? mulReduce(mulRowsC, 2) : <Logic>[];
+    final mulSum = config.enableMultiplier
+        ? ksAdd(mulRowsB[0].getRange(0, 64), mulRowsB[1].getRange(0, 64)).named('mulSum')
+        : Const(0, width: 64);
 
     // FIFO and MBOX
     fifoChanSelect <= m1Chan;
@@ -1642,17 +1717,26 @@ extension ParticleDeepBuild on ParticleGhzCore {
     pcOut <= exPc;
 
     // MEM1's results: a FIFO's value is taken now (late, but ready in MEM2)
+    // The rotator's last two stages, the masks applied; BGET; CLZ
+    final m1Rot8 = ParticleRotateStage(m1Rot, m1RotAmt[0], 8, name: 'deep_rot3').y;
+    final m1Rot16 = ParticleRotateStage(m1Rot8, m1RotAmt[1], 16, name: 'deep_rot4').y;
+    final lateResult = ((((m1Rot16 & m1ShMask) | m1ShFill) & m1LateKind[0].replicate(32)) |
+            (m1Rot16[0] & m1LateKind[1]).zeroExtend(32) |
+            (ParticleAlu.countLeadingZeros(m1AluA) & m1LateKind[2].replicate(32)))
+        .named('lateResult');
     final m1R1Out = Logic(name: 'm1R1Out', width: 32);
     final m1R2Out = Logic(name: 'm1R2Out', width: 32);
     Combinational([
       m1R1Out < m1R1,
       m1R2Out < m1R2,
+      If(m1AluLate, then: [m1R1Out < lateResult]),
       If(m1FifoR, then: [m1R1Out < fifoPopData]),
       If(m1TryR, then: [
         If(~fifoEmpty, then: [m1R1Out < fifoPopData]),
         m1R2Out < mux<Logic>(fifoEmpty, c32(0), c32(1)),
       ]),
       If(m1Stat, then: [m1R1Out < fifoStatus]),
+      if (config.enableMultiplier) If(m1Mul, then: [m1R1Out < mulProd]),
       If(m1TryW, then: [m1R1Out < mux<Logic>(fifoFull, c32(0), c32(1))]),
       // TAS: the read (last cycle) comes out of the memory in its write cycle
       If(m1Tas, then: [
@@ -1704,13 +1788,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m2R1);
     // The multiplier's second part (561): its result goes to WB, not to
     // ID's forwarding (it's late in MEM2)
-    final mulOut = config.enableMultiplier
-        ? (() {
-            final product = mulStage2(m2Rows);
-            return mux<Logic>(m2MulHigh, product.getRange(32, 64),
-                product.getRange(0, 32));
-          })()
-        : c32(0);
+    // (deep core: made in MEM1)
+    final mulOut = c32(0);
 
     retireValid = exFire & ~m1LateRedirect;
     retirePc = exPc;
@@ -1977,6 +2056,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       mboxValueReg: c32(0),
       mboxSourceReg: Const(0, width: 8),
       m2Mul: Const(0),
+      if (config.enableMultiplier) mulPh: Const(0, width: 3),
       m2Lm: Const(0, width: 16),
       m1DivStarted: Const(0),
       if (config.enableShadowBank)
@@ -2216,6 +2296,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1Valid < Const(1),
         m1Pc < exPc,
         m1Pc2 < exPc + c32(2),
+        m1AluLate < exRes[0] & exAluLate & ~exception,
+        m1AluA < valA,
+        m1Rot < exRot,
+        m1RotAmt < shAmtX.getRange(3, 5),
+        m1ShMask < exShMask,
+        m1ShFill < exShFill,
+        m1LateKind < exLateKind,
         m1InWin < inWindow(effAddr),
         m1Io < effAddr.getRange(28, 32).eq(Const(0xF, width: 4)),
         m1LateTarget < regTarget,
@@ -2295,14 +2382,23 @@ extension ParticleDeepBuild on ParticleGhzCore {
       m2FromImem < m1InWin,
       m2Io < m1Io & m1Ni.eq(0),
       m2Ni < mux<Logic>(m1Load, m1Ni, Const(0, width: 2)),
-      m2Mul < m1Fire & m1Mul,
+      m2Mul < Const(0),
+      if (config.enableMultiplier) ...[
+        mulPh < mux<Logic>(m1Live & m1Mul & ~m1Fire,
+            mux<Logic>(mulPh.eq(4), mulPh, mulPh + Const(1, width: 3)),
+            Const(0, width: 3)),
+        for (var i = 0; i < 12; i++) mulRowsA[i] < mulA[i],
+        for (var i = 0; i < 4; i++) mulRowsC[i] < mulC[i],
+        for (var i = 0; i < 2; i++) mulRowsB[i] < mulB[i],
+        mulProd < mux<Logic>(m1MulHigh, mulSum.getRange(32, 64), mulSum.getRange(0, 32)),
+      ],
       m2MulHigh < m1MulHigh,
       if (mulRows != null)
         for (var i = 0; i < 4; i++) m2Rows[i] < mulRows[i],
       // A multiply's write is late in MEM2, and reading in three cycles a
       // load's from the memory or the I/O port (not the MBOX registers)
       m2Lm < mux<Logic>(
-          r3 ? m1Fire & (m1Mul | (m1Load & m1Ni.eq(0))) : m1Fire & m1Mul,
+          m1Fire & m1Load & m1Ni.eq(0),
           m1Lm,
           Const(0, width: 16)),
       m2Size < m1Size,

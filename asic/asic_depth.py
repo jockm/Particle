@@ -214,6 +214,46 @@ def _is_ff(t):
     return t.startswith("$_") and ("DFF" in t or "DLATCH" in t or "SR_" in t)
 
 
+# Yosys's own gates (--levels: a netlist mapped by abc -g): a level each, a
+# 2-to-1 mux and XOR/XNOR one and a half
+_GATE_LEVELS = {
+    "$_NOT_": 0.5, "$_BUF_": 0.0, "$_AND_": 1, "$_NAND_": 1, "$_OR_": 1,
+    "$_NOR_": 1, "$_ANDNOT_": 1, "$_ORNOT_": 1, "$_XOR_": 1.5, "$_XNOR_": 1.5,
+    "$_MUX_": 1.5, "$_NMUX_": 1.5, "$_AOI3_": 1.5, "$_OAI3_": 1.5,
+    "$_AOI4_": 1.5, "$_OAI4_": 1.5,
+}
+
+
+class _GateCell:
+    """A Yosys gate as a cell of fixed delay (its inputs to Y)."""
+
+    def __init__(self, delay):
+        self.inputs = {p: 0.0 for p in "ABCDS"}
+        self.outputs = {"Y": [(p, [_Const(delay)], []) for p in "ABCDS"]}
+
+
+class _Const:
+    def __init__(self, v):
+        self.v = v
+
+    def at(self, slew, load):
+        return self.v
+
+
+class _LutCell:
+    """An AIG node from abc -script +strash;...;balance (a 2-input $lut)."""
+
+    def __init__(self):
+        self.inputs = {"A": 0.0}
+        self.outputs = {"Y": [("A", [_Const(1.0)], [])]}
+
+
+def gate_cells():
+    c = {t: _GateCell(d) for t, d in _GATE_LEVELS.items()}
+    c["$lut"] = _LutCell()
+    return c
+
+
 def analyse(netlist, cells, tscale, wire_ff, unit_ff):
     mod = None
     for name, m in netlist["modules"].items():
@@ -358,17 +398,25 @@ def trace(b, prev, names):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("netlist")
-    ap.add_argument("liberty")
+    ap.add_argument("liberty", nargs="?", default="")
+    ap.add_argument("--levels", action="store_true",
+                    help="the netlist is in Yosys's gates (abc -g): gate levels, not ns")
     ap.add_argument("--top", type=int, default=30)
     ap.add_argument("--paths", type=int, default=3)
     ap.add_argument("--wire-ff", type=float, default=1.0)
     ap.add_argument("--scale", type=float, default=1.1)
     ap.add_argument("--overhead", type=float, default=0.55)
     ap.add_argument("--title", default="")
+    ap.add_argument("--groups", type=float, default=None,
+                    help="also the endpoints over this, grouped by register")
     a = ap.parse_args()
-    cells, tscale, cap, _ = load_cells(a.liberty)
-    unit = str(cap[1] if isinstance(cap, list) and len(cap) > 1 else "pf").lower()
-    unit_ff = 1000.0 if unit.startswith("pf") else 1.0
+    if a.levels:
+        cells, tscale, unit_ff = gate_cells(), 1.0, 1.0
+        a.wire_ff = 0.0
+    else:
+        cells, tscale, cap, _ = load_cells(a.liberty)
+        unit = str(cap[1] if isinstance(cap, list) and len(cap) > 1 else "pf").lower()
+        unit_ff = 1000.0 if unit.startswith("pf") else 1.0
     with open(a.netlist) as f:
         net = json.load(f)
     mod, names, arr, prev, ends, starts, loops = analyse(net, cells, tscale, a.wire_ff, unit_ff)
@@ -398,13 +446,33 @@ def main():
         print("  no paths found")
         return 1
     worst = uniq[0][0]
-    est = a.scale * worst + a.overhead
-    print(f"  Worst logic path: {worst:.3f} ns  ->  estimated period {est:.2f} ns, "
-          f"{1000.0 / est:.0f} MHz (period = {a.scale:g} x logic + {a.overhead:g} ns; rough)")
-    print(f"\n  The {a.top} worst endpoints (ns of logic; start -> end)")
+    if a.levels:
+        print(f"  Deepest logic: {worst:.1f} gate levels (a 2-input gate 1, XOR and a mux 1.5)")
+        print(f"\n  The {a.top} deepest endpoints (gate levels; start -> end)")
+    else:
+        est = a.scale * worst + a.overhead
+        print(f"  Worst logic path: {worst:.3f} ns  ->  estimated period {est:.2f} ns, "
+              f"{1000.0 / est:.0f} MHz (period = {a.scale:g} x logic + {a.overhead:g} ns; rough)")
+        print(f"\n  The {a.top} worst endpoints (ns of logic; start -> end)")
     for t, end, start, skind, ekind, _ in uniq[:a.top]:
         tag = "" if skind == "ff" and ekind == "ff" else f"  [{skind} -> {ekind}]"
         print(f"  {t:7.3f}  {start} -> {end}{tag}")
+    if a.groups is not None:
+        groups = {}
+        for t, end, start, skind, ekind, b in uniq:
+            if t <= a.groups:
+                break
+            def stem(n):
+                n = re.sub(r"\[\d+\]", "", n)
+                return re.sub(r"\d+$", "", n)
+            k = stem(end)
+            if k not in groups:
+                groups[k] = [t, 0, stem(start)]
+            groups[k][1] += 1
+        print(f"\n  Endpoints over {a.groups:g}, by register: "
+              f"{sum(g[1] for g in groups.values())}")
+        for k, (t, n, st) in groups.items():
+            print(f"  {t:7.2f} {n:5d}  {k}  (from {st})")
     for t, end, start, skind, ekind, b in uniq[:a.paths]:
         steps, _ = trace(b, prev, names)
         print(f"\n  Path to {end} ({t:.3f} ns)")

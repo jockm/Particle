@@ -38,7 +38,21 @@ List<Logic> _csaLevel(List<Logic> rows) {
 }
 
 /// MEM1's part: the Booth rows of [a33] times [b33], reduced to four.
-List<Logic> mulStage1(Logic a33, Logic b33) {
+List<Logic> mulStage1(Logic a33, Logic b33) => mulReduce(mulBoothRows(a33, b33), 4);
+
+/// [levels] levels of 3:2 carry-save adders on [rows] (the deep core runs
+/// them over several cycles).
+List<Logic> mulReduce(List<Logic> rows, int levels) {
+  var r = rows;
+  for (var level = 0; level < levels; level++) {
+    r = _csaLevel(r);
+  }
+  return r;
+}
+
+/// The 18 Booth rows (17 digits and the +1s of the negative ones) of [a33]
+/// times [b33], 66 bits wide.
+List<Logic> mulBoothRows(Logic a33, Logic b33) {
   assert(a33.width == 33 && b33.width == 33);
   final a = a33.signExtend(_w);
   final a2 = [a.getRange(0, _w - 1), Const(0)].concat();
@@ -63,12 +77,7 @@ List<Logic> mulStage1(Logic a33, Logic b33) {
     for (var k = _w - 1; k >= 0; k--)
       k.isEven && k ~/ 2 < 17 ? negBits[k ~/ 2] : Const(0),
   ].concat());
-  var r = rows; // 18
-  for (var level = 0; level < 4; level++) {
-    r = _csaLevel(r); // 12, 8, 6, 4
-  }
-  assert(r.length == 4);
-  return r;
+  return rows; // 18: four levels take them to 12, 8, 6, 4
 }
 
 /// MEM2's part: the low 64 bits of the product from MEM1's four rows.

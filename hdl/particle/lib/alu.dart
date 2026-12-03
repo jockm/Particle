@@ -18,8 +18,32 @@
 
 import 'package:rohd/rohd.dart';
 import 'constants.dart';
+import 'ks_adder.dart';
+
+/// Which of the ALU's operations an instance makes (the deep core splits
+/// them over two stages, step D).
+enum AluPart {
+  /// Every operation.
+  all,
+
+  /// The one-cycle ones (with a Kogge-Stone adder): add and subtract, the
+  /// compares, the logic and bit operations, NEG, REV32, SEXT, NEZ.
+  early,
+
+  /// The rotator's and CLZ: shifts, rotates, BEXTR, SBEXTR, BGET, CLZ.
+  late;
+
+  /// The ALU operations [late] makes.
+  static const lateOps = [
+    AluOps.shiftl, AluOps.shiftr, AluOps.ashiftr, AluOps.rotl, AluOps.rotr,
+    AluOps.bextr, AluOps.sbextr, AluOps.bget, AluOps.clz,
+  ];
+}
 
 class ParticleAlu extends Module {
+  /// Which operations it makes (default: all).
+  final AluPart part;
+
   Logic get result => output('result');
   Logic get isZero => output('isZero');
   Logic get isNegative => output('isNegative');
@@ -36,6 +60,7 @@ class ParticleAlu extends Module {
     Logic? shiftAmount,
     Logic? fieldTopIndex,
     Logic? fieldLenNonZero,
+    this.part = AluPart.all,
     super.name = 'particle_alu',
   }) {
     operandA = addInput('operandA', operandA, width: ParticleWidths.word);
@@ -86,7 +111,9 @@ class ParticleAlu extends Module {
     final addX = [Const(0), a, Const(1)].concat();
     final addY = [Const(0), b ^ ones(subtract), subtract].concat();
     final sum = Logic(name: 'alu_sum', width: w + 2);
-    sum <= addX + addY;
+    sum <= (part == AluPart.all
+        ? addX + addY
+        : ksAdd(addX, addY));
     final addOut = sum.getRange(1, w + 1);
     // For a subtraction the carry out is 1 when A >= B (unsigned)
     final ltu = ~sum[w + 1];
@@ -220,12 +247,24 @@ class ParticleAlu extends Module {
       (isOp(AluOps.sext8), a.getRange(0, 8).signExtend(w)),
       (isOp(AluOps.sext16), a.getRange(0, 16).signExtend(w)),
     ];
+    // (A part keeps its own groups: early, all but the rotator's and CLZ;
+    // late, only those)
+    final keep = switch (part) {
+      AluPart.all => groups,
+      AluPart.early => [groups[0], groups[1], groups[3], groups[4], groups[6], groups[7]],
+      AluPart.late => [groups[2], groups[5]],
+    };
+    final flagHere = part == AluPart.late
+        ? (rot[0] & isOp(AluOps.bget))
+        : part == AluPart.early
+            ? flag & ~isOp(AluOps.bget)
+            : flag;
     final aluRes = Logic(name: 'alu_res', width: w);
     aluRes <=
-        groups
+        keep
             .map((g) => g.$2 & ones(g.$1))
             .reduce((x, y) => x | y) |
-        flag.zeroExtend(w);
+        flagHere.zeroExtend(w);
 
     output('result') <= aluRes;
     output('isZero') <= aluRes.eq(0);
@@ -235,6 +274,9 @@ class ParticleAlu extends Module {
   /// The number of leading zeros of [x] (32 when x is 0), as a tree: each
   /// level joins two halves, keeping whether each is all zero and the count
   /// of leading zeros within it.
+  /// The number of leading zeros of [x] (32 when it is 0), as a tree.
+  static Logic countLeadingZeros(Logic x) => _countLeadingZeros(x);
+
   static Logic _countLeadingZeros(Logic x) {
     // Pairs of bits, most significant first: count is 1 when the high bit is 0
     var groups = <(Logic, Logic)>[

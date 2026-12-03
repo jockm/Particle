@@ -554,13 +554,19 @@ asic-paths:
 # A quick timing check without place and route (588): the core synthesized
 # and mapped onto ASIC_PLATFORM's standard cells by Yosys and ABC, then the
 # logic delay of its worst register-to-register paths (asic/asic_depth.py),
-# in the ORFS image. Seconds, not hours: for working on the logic between
+# in the ORFS image. Then each endpoint's gate levels in a depth-balanced
+# AIG (adders as Kogge-Stone, as ORFS maps them), grouped by register: the
+# mapped delays put every path near the worst (ABC recovers area up to it),
+# the levels don't. Seconds, not hours: for working on the logic between
 # ORFS runs. Its output also in build/asic/ASIC_DESIGN/depth-ASIC_PLATFORM.txt
 ASIC_DEPTH_LIB = $(strip \
   $(if $(filter nangate45,$(ASIC_PLATFORM)),lib/NangateOpenCellLibrary_typical.lib) \
   $(if $(filter ihp-sg13g2,$(ASIC_PLATFORM)),lib/sg13g2_stdcell_typ_1p20V_25C.lib) \
   $(if $(filter sky130hd,$(ASIC_PLATFORM)),lib/sky130_fd_sc_hd__tt_025C_1v80.lib))
 ASIC_DEPTH_TOP ?= 30
+# The levels over which asic-depth groups endpoints (a 32-bit Kogge-Stone
+# add is 13; about 20 is 1.3 ns of logic on IHP)
+ASIC_DEPTH_LEVELS ?= 20
 
 asic-depth: asic-preflight
 	@if [ -z "$(ASIC_DEPTH_LIB)" ]; then echo "[FAIL] asic-depth knows nangate45, ihp-sg13g2 and sky130hd"; exit 1; fi
@@ -575,7 +581,10 @@ asic-depth: asic-preflight
 		LIB=/OpenROAD-flow-scripts/flow/platforms/$(ASIC_PLATFORM)/$(ASIC_DEPTH_LIB) && \
 		yosys -q -l $(ASIC_BLD)/$(ASIC_DESIGN)/depth-yosys.log -p "$(ASIC_YOSYS_BB) read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -top $(ASIC_TOP); setattr -mod -unset keep_hierarchy; synth -top $(ASIC_TOP) -flatten -noabc; abc -liberty $$LIB -script asic/asic_depth.abc; opt_clean; write_json $(ASIC_BLD)/$(ASIC_DESIGN)/depth.json" > /dev/null && \
 		python3 asic/asic_depth.py $(ASIC_BLD)/$(ASIC_DESIGN)/depth.json $$LIB --top $(ASIC_DEPTH_TOP) \
-			--title "$(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)"' \
+			--title "$(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)" && \
+		yosys -q -l $(ASIC_BLD)/$(ASIC_DESIGN)/levels-yosys.log -p "$(ASIC_YOSYS_BB) read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -top $(ASIC_TOP); setattr -mod -unset keep_hierarchy; synth -top $(ASIC_TOP) -flatten -noabc -extra-map /OpenROAD-flow-scripts/flow/platforms/common/lcu_kogge_stone.v; abc -script +strash;balance; opt_clean; write_json $(ASIC_BLD)/$(ASIC_DESIGN)/levels.json" > /dev/null && \
+		python3 asic/asic_depth.py $(ASIC_BLD)/$(ASIC_DESIGN)/levels.json --levels --top $(ASIC_DEPTH_TOP) \
+			--groups $(ASIC_DEPTH_LEVELS) --paths 0 --title "$(ASIC_DESIGN) ($(ASIC_VARIANT)), gate levels"' \
 		| tee $(ASIC_BLD)/$(ASIC_DESIGN)/depth-$(ASIC_PLATFORM).txt
 
 # Every node in one go (581): for each platform, clean, baseline and paths

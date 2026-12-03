@@ -101,14 +101,25 @@ Progress (`make asic-depth` on IHP, its worst logic path; the differential ISA t
 | MEM1's hold from registers | 2.91 | Which memory an access goes to (the window, I/O) decided in EX from the address, registered: MEM1's hold went from 2.03 ns to 1.25 |
 | D1's decode as tables | 2.98 | The destinations and the illegal-opcode check as tables on the opcode, built at elaboration from the same rules (Yosys makes them ROMs); the FBRA/BBRA imm8 target with a Kogge-Stone adder; D2's hazard check on one-hot source masks made in D1 |
 | The divider | 2.74 | `ParticleDivider(fast: true)`: one Kogge-Stone subtract a step (its carry the compare), the sign applied in a cycle of its own (one cycle longer). The Kogge-Stone adder in `lib/ks_adder.dart` |
+| The multiplier | 2.63 | It runs while MEM1 holds, in four cycles: Booth rows and a carry-save level (18 rows to 12), three levels (to 4), two (to 2), a 64-bit Kogge-Stone add; MEM1 then fires with the product as an ordinary result (no late mark in MEM2). A dependent instruction waits about as long as before; one that isn't now waits too |
+| The ALU in two | (levels: 31) | EX: the one-cycle operations (`ParticleAlu(part: AluPart.early)`, with a Kogge-Stone adder), the rotator's left stage and its stages by 1, 2 and 4, and the shift, length and sign-fill masks. MEM1: the stages by 8 and 16, the masks applied, BGET, CLZ. Shifts, rotates, BEXTR, BGET and CLZ are late until MEM2 (a cycle more when used at once) |
+
+**Measuring by gate levels** (588). The delays of a netlist ABC maps for speed put most paths near the worst one: ABC meets the worst path's delay everywhere and then recovers area on every other path up to it (ORFS's flow does too, up to the clock period). So the groups above 1.3 ns in this table were partly paths slowed by ABC, not deep logic. `make asic-depth` now also counts each endpoint's gate levels in a depth-balanced AIG (Yosys's adders mapped as Kogge-Stone, as ORFS maps them), which no area recovery changes. A 32-bit Kogge-Stone add is 13 levels (0.86 ns on IHP), so 1.3 ns of logic is about 20.
 
 Cycles (`make bench-ghz`, the deep core as built so far, without a branch target buffer): **+46%** against the GHz core (taken transfers 27–52% of its cycles: a redirect now takes seven cycles to reach D2).
 
-Still above 1.3 ns, worst first (about 280 MHz estimated):
-* **The multiplier** (2.74 into WB's result, 2.47 into its rows): Booth and four carry-save levels in MEM1, two more and a 64-bit adder in MEM2. It needs a third stage, and the late-result masks to know a multiply's result comes a cycle later.
-* **The stall** (2.6): D2's advance, from its hazard check and MEM1's hold, fans out to D2's registers and the skid buffer. The design's answer: the stall decided a cycle ahead, into a register.
-* **EX's ALU and forwarding into MEM1** (2.55): one bypass mux, the Kogge-Stone adder, rotates and shifts in EX2.
-* **The ring's PC** (2.56), the FBRA/BBRA target in D1 (2.45), the window decision in EX (2.48).
+Still above 20 levels (237 endpoints; the worst 31, about 2.05 ns of logic, roughly 350 MHz by the fit, to be checked with ORFS):
+
+| Levels | Endpoints | Where |
+|---|---|---|
+| 31 | 32 | MEM1's result into MEM2: the late result (CLZ's tree), and the FIFO, TAS and multiply choices |
+| 30 | 3 | The stall: D2's registers from D2's advance |
+| 29 | 32 | EX's result: the early ALU and the result's sources |
+| 25–27 | 37 | A load's word (WB's align) into D2's forwarding |
+| 21 | 120 | The same into the register file |
+| 21–24 | 10 | EX's bypass into the redirect target and the window check; fetch's issue into the SRAM's enables |
+
+Cycles (`make bench-ghz`, no branch target buffer yet): **+50%** against the GHz core; taken transfers 25–57% of the deep core's cycles.
 
 Then:
 * **The data buffer** in front of the data SRAM, answering in one or two cycles.
