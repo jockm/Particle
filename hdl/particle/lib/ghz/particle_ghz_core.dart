@@ -651,6 +651,8 @@ class ParticleGhzCore extends Module {
     Logic fPredHw = Const(0, width: hwBits);
     Logic fPredCall = Const(0), fPredRet = Const(0);
     Logic fRetHw = Const(0, width: hwBits);
+    var rasBase = <Logic>[];
+    Logic rasBaseTop = Const(0, width: 3);
     if (btb) {
       final idx = fetchPc.getRange(2, 2 + idxBits);
       final tag = fetchPc.getRange(2 + idxBits, 2 + idxBits + tagBits);
@@ -665,7 +667,14 @@ class ParticleGhzCore extends Module {
       fRetHw = (fetchPc.getRange(1, winBits) | fPredSlot.zeroExtend(hwBits)) +
           Const(1, width: hwBits);
       final eTarget = btbPick(btbTarget, idx);
-      fPredHw = mux<Logic>(eRet, btbPick(ras, rasTop), eTarget).named('fPredHw');
+      // The speculative return stack as it is this cycle: the committed one
+      // in a redirect's cycle (reloaded a cycle after the redirect is
+      // decided, off its path)
+      rasBase = [
+        for (var i = 0; i < rasN; i++) mux<Logic>(rValid, cRas[i], ras[i]).named('rasBase$i'),
+      ];
+      rasBaseTop = mux<Logic>(rValid, cRasTop, rasTop).named('rasBaseTop');
+      fPredHw = mux<Logic>(eRet, btbPick(rasBase, rasBaseTop), eTarget).named('fPredHw');
       fPredict = (fetchIssue &
               eValid &
               eTag.eq(tag) &
@@ -1754,8 +1763,10 @@ class ParticleGhzCore extends Module {
     final iNext = btb
         ? mux<Logic>(iTwoWord & ~qF[0], qPc + c32(4), qPc + c32(2)).named('iNext')
         : c32(0);
-    final idBrMiss =
-        btb ? iIdBranch & ~iFault & ~(iPredMark & pqHead.eq(iIdTarget)) : Const(0);
+    // A predicted FBRA/BBRA imm8 is right: a hit for its address can only
+    // come from it, as any store into the window clears the buffer (MEM1
+    // still checks its target)
+    final idBrMiss = btb ? iIdBranch & ~iFault & ~iPredMark : Const(0);
     final idStale1 = btb
         ? (iPredMark & ~iIdBranch & ~iBranch & ~iFault).named('idStale1')
         : Const(0);
@@ -1817,13 +1828,12 @@ class ParticleGhzCore extends Module {
           mux<Logic>(cPush & cTopUp.eq(Const(i, width: 3)), exNext.getRange(1, winBits), cRas[i]),
       ];
       // The speculative one: fetch pushes a predicted call's return address
-      // and pops for a predicted return; every redirect reloads it from the
-      // committed one (as it will be after this cycle)
-      final anyRedirect =
-          (m1Redirect | exRedirectFire | idRedirect | mboxTake).named('anyRedirect');
+      // and pops for a predicted return, on the stack as it is this cycle
+      // (rasBase: the committed one when a redirect takes effect; nothing
+      // older than a redirecting instruction still commits by then)
       final sPush = (fPredict & fPredCall).named('rasPush');
       final sPop = (fPredict & fPredRet).named('rasPop');
-      final rasNext = (rasTop + Const(1, width: 3)).named('rasNext');
+      final rasNext = (rasBaseTop + Const(1, width: 3)).named('rasNext');
       btbSeq.addAll([
         for (var i = 0; i < btbN; i++)
           If(btbClear, then: [
@@ -1845,18 +1855,10 @@ class ParticleGhzCore extends Module {
           ]),
         cRasTop < cTopNext,
         for (var i = 0; i < rasN; i++) cRas[i] < cRasNext[i],
-        If(anyRedirect, then: [
-          rasTop < cTopNext,
-          for (var i = 0; i < rasN; i++) ras[i] < cRasNext[i],
-        ], orElse: [
-          If(sPush, then: [
-            rasTop < rasNext,
-            for (var i = 0; i < rasN; i++)
-              If(rasNext.eq(Const(i, width: 3)), then: [ras[i] < fRetHw]),
-          ], orElse: [
-            If(sPop, then: [rasTop < rasTop - Const(1, width: 3)]),
-          ]),
-        ]),
+        rasTop < mux<Logic>(sPush, rasNext,
+            mux<Logic>(sPop, rasBaseTop - Const(1, width: 3), rasBaseTop)),
+        for (var i = 0; i < rasN; i++)
+          ras[i] < mux<Logic>(sPush & rasNext.eq(Const(i, width: 3)), fRetHw, rasBase[i]),
       ]);
     }
 
@@ -2040,9 +2042,10 @@ class ParticleGhzCore extends Module {
         exReti < iOp(ParticleOpcodes.reti),
         exBranch < iBranch & ~iFault,
         if (btb) ...[
-          exPred < iPredMark & iBranch & ~iFault,
-          exPredTarget < mux<Logic>(iIdBranch, iIdTarget, pqHead),
-          exNext < iNext,
+          exPred < iPredMark & (iBranch | iIdBranch) & ~iFault,
+          exPredTarget < pqHead,
+          // the next PC; for an FBRA/BBRA imm8 its target
+          exNext < mux<Logic>(iIdBranch, iIdTarget, iNext),
           exLastHalf < mux<Logic>(iTwoWord & ~qF[0], qPc + c32(2), qPc),
           exIdBr < iIdBranch & ~iFault,
           exIsCall < iLinkWrites & ~iRl.eq(0) & ~iFault,
@@ -2122,8 +2125,9 @@ class ParticleGhzCore extends Module {
         if (btb) ...[
           m1BrValid < (exBranch | exIdBr) & ~exception & ~oddTarget,
           m1BrTaken < brTaken | exIdBr,
-          m1BrTarget < mux<Logic>(exIdBr, exPredTarget, brTarget),
-          m1CheckTarget < exBranch & exPred & brTaken & ~oddTarget & ~exception,
+          m1BrTarget < mux<Logic>(exIdBr, exNext, brTarget),
+          m1CheckTarget < (exBranch & exPred & brTaken & ~oddTarget & ~exception) |
+              (exIdBr & exPred),
           m1PredTarget < exPredTarget,
           m1LastHalf < exLastHalf,
           m1IsCall < exIsCall,
