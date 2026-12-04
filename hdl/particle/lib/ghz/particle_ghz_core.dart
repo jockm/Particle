@@ -309,9 +309,19 @@ class ParticleGhzCore extends Module {
     final f3SkipLow = Logic(name: 'f3SkipLow');
     final f3Fault = Logic(name: 'f3Fault');
     final f3Word = Logic(name: 'f3Word', width: 32);
+    // IF4 (two-cycle SRAM reads, 594a): the SRAM's word straight into a
+    // register, predecoded into the queue the cycle after, so the SRAM's
+    // 3.2 ns doesn't share its two cycles with the predecode and the queue
+    final f4 = mc;
+    final f4Valid = Logic(name: 'f4Valid');
+    final f4SkipLow = Logic(name: 'f4SkipLow');
+    final f4Fault = Logic(name: 'f4Fault');
+    final f4Word = Logic(name: 'f4Word', width: 32);
+    final f4Pred = Logic(name: 'f4Pred');
+    final f4PredSlot = Logic(name: 'f4PredSlot');
     // The queue's halfwords: two more reading in three cycles, so fetch
     // keeps up with 2-word instructions with two words in flight
-    final qCap = r3 ? 10 : 8;
+    final qCap = f4 ? 12 : (r3 ? 10 : 8);
     final q = [for (var i = 0; i < qCap; i++) Logic(name: 'q$i', width: 16)];
     final qF = [for (var i = 0; i < qCap; i++) Logic(name: 'qFault$i')];
     // Each halfword's predecode, made as it enters the queue (552c): the
@@ -359,7 +369,8 @@ class ParticleGhzCore extends Module {
     final cRasTop = Logic(name: 'cRasTop', width: 3);
     // The predicted targets waiting for ID, oldest first (pushed as fetch
     // predicts, taken as ID takes a marked instruction)
-    const pqN = 4;
+    // (594a: six with IF4, a word more in flight)
+    final pqN = mc ? 6 : 4;
     final pq = [for (var i = 0; i < (btb ? pqN : 0); i++) Logic(name: 'pq$i', width: hwBits)];
     final pqCount = Logic(name: 'pqCount', width: 3);
     // The word in IF2 / IF3 was predicted, and the halfword it ends in
@@ -658,6 +669,10 @@ class ParticleGhzCore extends Module {
       // and the word in IF3
       queued = queued +
           mux<Logic>(f3Valid & ~rValid, Const(2, width: 5), Const(0, width: 5));
+    }
+    if (f4) {
+      queued = queued +
+          mux<Logic>(f4Valid & ~rValid, Const(2, width: 5), Const(0, width: 5));
     }
     final room = queued.lte(Const(qCap - 2, width: 5));
     final fStoppedNow = fStopped & ~rValid;
@@ -1735,13 +1750,13 @@ class ParticleGhzCore extends Module {
     // from IF3's register
     // (Two-cycle SRAM reads, 585: IF3 takes it from the memory itself, its
     // read begun two edges ago)
-    final fWord = r3 && !mc ? f3Word : imemRData;
-    final fLive = r3 ? f3Valid & ~rValid : f2Valid & ~rValid;
-    final fSkipLow = r3 ? f3SkipLow : f2SkipLow;
-    final fFault = r3 ? f3Fault : f2Fault;
+    final fWord = f4 ? f4Word : (r3 ? f3Word : imemRData);
+    final fLive = f4 ? f4Valid & ~rValid : (r3 ? f3Valid & ~rValid : f2Valid & ~rValid);
+    final fSkipLow = f4 ? f4SkipLow : (r3 ? f3SkipLow : f2SkipLow);
+    final fFault = f4 ? f4Fault : (r3 ? f3Fault : f2Fault);
     // Its prediction (582): marks for the halfword it was made at
-    final fPredW = r3 ? f3Pred : f2Pred;
-    final fPredSlotW = r3 ? f3PredSlot : f2PredSlot;
+    final fPredW = f4 ? f4Pred : (r3 ? f3Pred : f2Pred);
+    final fPredSlotW = f4 ? f4PredSlot : (r3 ? f3PredSlot : f2PredSlot);
     final mark0 = btb ? fPredW & (fSkipLow | ~fPredSlotW) & ~fFault : Const(0);
     final mark1 = btb ? fPredW & ~fSkipLow & fPredSlotW & ~fFault : Const(0);
     Combinational([
@@ -1959,6 +1974,8 @@ class ParticleGhzCore extends Module {
       f2SkipLow: Const(0),
       f2Fault: Const(0),
       if (r3) f3Valid: Const(0),
+      if (f4) f4Valid: Const(0),
+      if (f4 && btb) f4Pred: Const(0),
       if (r3) m1TasThird: Const(0),
       if (r3) wbMem: Const(0),
       if (btb) ...{
@@ -2028,6 +2045,16 @@ class ParticleGhzCore extends Module {
         f3SkipLow < f2SkipLow,
         f3Fault < f2Fault,
         if (!mc) f3Word < imemRData,
+      ],
+      if (f4) ...[
+        f4Valid < f3Valid & ~rValid,
+        f4SkipLow < f3SkipLow,
+        f4Fault < f3Fault,
+        f4Word < imemRData,
+        if (btb) ...[
+          f4Pred < f3Pred & f3Valid & ~rValid,
+          f4PredSlot < f3PredSlot,
+        ],
       ],
       if (btb) ...[
         f2Pred < fPredict,

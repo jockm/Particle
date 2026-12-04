@@ -83,7 +83,7 @@ MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz parcore-profile-ghz-cores \
         parcore-console parcore-status parcore-load test-pmon parcore-flash-image parcore-flash-image-jtag \
         pano-vm-check blink-pano uart-pano uart-rohd-pano particle-pano parcore-pano pano-prog pano-term \
-        asic-preflight asic-baseline asic-report asic-paths asic-clean asic-sram-fetch asic-sweep asic-depth
+        asic-preflight asic-baseline asic-report asic-paths asic-clean asic-sram-fetch asic-sweep asic-flow-sweep asic-depth
 
 # ------------------------------------------------------------------------------
 # Top-Level Targets
@@ -178,6 +178,8 @@ help:
 	@echo "                          the worst logic paths in ns, an estimated clock (seconds; in Docker)"
 	@echo "  GHz core options (ASIC_CORE=ghz|ghzfull|deep; each its own variant): ASIC_READ_CYCLES=3 (r3),"
 	@echo "                          ASIC_BTB_ENTRIES=16 (btb16), ASIC_SRAM_CYCLES=2 (r3-s2; ihp-sg13g2 only), ASIC_KS_ADDERS=1 (ks)"
+	@echo "  make asic-flow-sweep  - ASIC_CORE through ORFS with flow settings changed (ASIC_FLOW_SWEEP), each"
+	@echo "                          its own variant, then a table of each run's clock"
 	@echo "  make test-pmon        - Run the pmon host tool's tests"
 	@echo "  make firmware         - Assemble all Parcore pipeline microkernels"
 	@echo "  make apps             - Build Action and ASM application binaries (and each apps/act/multi folder)"
@@ -510,7 +512,7 @@ SKY130_SRAM_DIR    := $(ASIC_BLD)/macros/sky130
 SKY130_SRAM_URL    := https://raw.githubusercontent.com/VLSIDA/sky130_sram_macros/main/$(SKY130_SRAM_NAME)
 ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) FLOW_VARIANT=$(ASIC_VARIANT) \
                      PARTICLE_SRAM_CYCLES=$(ASIC_SRAM_CYCLES) PARTICLE_KS_ADDERS=$(ASIC_KS_ADDERS) \
-                     $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),)
+                     $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),) $(ASIC_ORFS_EXTRA)
 # docker run with the repository at /work/particle, then ORFS's make with
 # DESIGN_CONFIG and ASIC_ORFS_ARGS, then the arguments given
 define asic_orfs
@@ -611,6 +613,32 @@ asic-sweep:
 		> "$(ASIC_SWEEP_OUT).txt"
 	@cat "$(ASIC_SWEEP_OUT).txt"
 	@echo "==> Summary: $(ASIC_SWEEP_OUT).txt"
+
+# The flow sweep (595c): the same design through ORFS with flow settings
+# changed, each in its own variant (ASIC_VARIANT-name), one after another,
+# then a table of each run's clock. Each entry is name:VAR=value+VAR=value
+# (ORFS variables). Hours: an IHP run of the GHz core takes about one
+ASIC_FLOW_SWEEP ?= dens85:PLACE_DENSITY=0.85+PLACE_DENSITY_LB_ADDON=0 \
+                   hier:SYNTH_HIERARCHICAL=1 \
+                   p30:CLOCK_PERIOD=3.0 \
+                   all:PLACE_DENSITY=0.85+PLACE_DENSITY_LB_ADDON=0+SYNTH_HIERARCHICAL=1+CLOCK_PERIOD=3.0
+ASIC_FLOW_SWEEP_OUT = $(ASIC_BLD)/flow-sweep-$(ASIC_CORE)-$(ASIC_VARIANT)
+
+asic-flow-sweep:
+	@mkdir -p $(ASIC_BLD)
+	@echo "Flow sweep: $(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)" > "$(ASIC_FLOW_SWEEP_OUT).txt"
+	@for e in $(ASIC_FLOW_SWEEP); do \
+		n=$${e%%:*}; vars=$$(echo "$${e#*:}" | tr '+' ' '); v="$(ASIC_VARIANT)-$$n"; \
+		echo "==> Flow sweep: $$v ($$vars), started $$(date '+%H:%M') (log: $(ASIC_FLOW_SWEEP_OUT)-$$n.log)"; \
+		{ "$(MAKE)" --no-print-directory asic-clean ASIC_VARIANT=$$v && \
+		  "$(MAKE)" --no-print-directory asic-baseline ASIC_VARIANT=$$v ASIC_ORFS_EXTRA="$$vars"; } \
+		  > "$(ASIC_FLOW_SWEEP_OUT)-$$n.log" 2>&1 || echo "    $$v failed: see $(ASIC_FLOW_SWEEP_OUT)-$$n.log"; \
+		printf '%-10s %-70s %s\n' "$$n" "$$vars" \
+		  "$$(grep -m1 'period_min' "$(ASIC_FLOW_SWEEP_OUT)-$$n.log" | sed 's/^ *//' || echo 'no result')" \
+		  >> "$(ASIC_FLOW_SWEEP_OUT).txt"; \
+	done
+	@cat "$(ASIC_FLOW_SWEEP_OUT).txt"
+	@echo "==> Summary: $(ASIC_FLOW_SWEEP_OUT).txt"
 
 asic-sram-fetch:
 	@mkdir -p "$(SKY130_SRAM_DIR)"
