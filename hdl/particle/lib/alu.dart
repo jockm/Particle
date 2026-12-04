@@ -197,11 +197,28 @@ class ParticleAlu extends Module {
     // 3 AND NOT (BCLR); one LUT per bit
     final fn1 = anyOp([AluOps.xor, AluOps.not, AluOps.binv, AluOps.bclr]);
     final fn0 = anyOp([AluOps.or, AluOps.bset, AluOps.bclr]);
-    final logicOut = mux(
-      fn1,
-      mux(fn0, a & ~logicB, a ^ logicB),
-      mux(fn0, a | logicB, a & logicB),
-    );
+    // (with the operation one-hot, the deep core's: one AND-OR on the
+    // operations, and the bit's one-hot decoded directly from s)
+    final flatLogic = opHot != null;
+    final Logic logicOut;
+    if (flatLogic) {
+      final bit = [for (var i = 0; i < w; i++) s.eq(Const(i, width: 5))].rconcat();
+      logicOut = [
+        (a & b) & ones(isOp(AluOps.and)),
+        (a | b) & ones(isOp(AluOps.or)),
+        (a ^ b) & ones(isOp(AluOps.xor)),
+        ~a & ones(isOp(AluOps.not)),
+        (a | bit) & ones(isOp(AluOps.bset)),
+        (a & ~bit) & ones(isOp(AluOps.bclr)),
+        (a ^ bit) & ones(isOp(AluOps.binv)),
+      ].reduce((x, y) => x | y);
+    } else {
+      logicOut = mux(
+        fn1,
+        mux(fn0, a & ~logicB, a ^ logicB),
+        mux(fn0, a | logicB, a & logicB),
+      );
+    }
 
     // ---- One-bit results ----
     final flag = Logic(name: 'alu_flag');
@@ -250,7 +267,8 @@ class ParticleAlu extends Module {
     final groups = <(Logic, Logic)>[
       (anyOp([AluOps.add, AluOps.sub]), addOut),
       (
-        anyOp([
+        // (flat: already zero for any other operation)
+        flatLogic ? Const(1) : anyOp([
           AluOps.and,
           AluOps.or,
           AluOps.xor,

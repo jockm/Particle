@@ -1399,9 +1399,19 @@ extension ParticleDeepBuild on ParticleGhzCore {
         ]),
       ]);
       // (590a) W2's load, older than WB's writes
-      final rfW = ldLate ? mux<Logic>(w2Valid & w2D1.eq(s), w2Val, rf) : rf;
-      return mux<Logic>(wbD2v & wbD2.eq(s), wbR2,
-          mux<Logic>(wbD1v & ~wbMemL & wbD1.eq(s), wbVal1, rfW));
+      // (deep core) As one AND-OR, its selects (from register numbers, all
+      // early) excluding each other, so a load's value from W2 passes one
+      // level rather than three multiplexers
+      Logic term(Logic en, Logic v) => v & en.replicate(32);
+      final hWb2 = wbD2v & wbD2.eq(s);
+      final hWb1 = ~hWb2 & wbD1v & ~wbMemL & wbD1.eq(s);
+      final hW2 = ldLate ? ~hWb2 & ~hWb1 & w2Valid & w2D1.eq(s) : Const(0);
+      return [
+        term(hWb2, wbR2),
+        term(hWb1, wbVal1),
+        if (ldLate) term(hW2, w2Val),
+        term(~hWb2 & ~hWb1 & ~hW2, rf),
+      ].reduce((a, b) => a | b);
     }
 
     // Forwarding: the youngest writer of each source among EX, MEM1 and
@@ -1605,10 +1615,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // size, came from ID
     // (deep core) Six constant adds, picked by the step: each is a short
     // carry chain, not a 32-bit adder
+    final ptrAdds = [
+      for (final step in [1, 2, 4, -1, -2, -4]) ksAdd(valA, c32(step & 0xFFFFFFFF)),
+    ];
     final newPtr = [
-      for (final (k, step) in [(0, 1), (1, 2), (2, 4), (3, -1), (4, -2), (5, -4)])
-        ksAdd(valA, c32(step & 0xFFFFFFFF)) & exStepOH[k].replicate(32),
+      for (var k = 0; k < 6; k++) ptrAdds[k] & exStepOH[k].replicate(32),
     ].reduce((a, b) => a | b).named('newPtr');
+    // The address's window and I/O checks, made on each candidate beside
+    // the adds and picked after, not after the pick
+    Logic isIo(Logic a) => a.getRange(28, 32).eq(Const(0xF, width: 4));
+    Logic checkEff(Logic Function(Logic) f) => mux<Logic>(
+        exPtr & exPre,
+        [for (var k = 0; k < 6; k++) f(ptrAdds[k]) & exStepOH[k]]
+            .reduce((a, b) => a | b),
+        f(valA));
     final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
     // A store's lanes and mask (586a). A store through Rr == Rl stores the
     // new pointer (554f)
@@ -1723,8 +1743,22 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final exRedirectTo = (btb
             ? mux<Logic>(exception, exVector,
                 mux<Logic>(brTaken, mux<Logic>(oddTarget, vec14, brTarget), exNext))
-            : mux<Logic>(exception, exVector,
-                mux<Logic>(exBrAbs & absTarget[0], vec14, brTarget)))
+            // (deep core) One AND-OR on selects that exclude each other:
+            // the late ones (a misaligned access, an odd target, both from
+            // the forwarded A) meet the targets once, not through three
+            // multiplexers
+            : () {
+                Logic term(Logic en, Logic v) => v & en.replicate(32);
+                final oddAbs = exBrAbs & absTarget[0];
+                final s14 = (~exFault & misaligned) | (~exception & oddAbs);
+                return [
+                  term(exFault, mux<Logic>(exFaultVec14, vec14, vec15)),
+                  term(s14, vec14),
+                  term(~exFault & ~misaligned & exTrap,
+                      vectorAddr(mux<Logic>(exTrapImm, exRl, valA.slice(3, 0)))),
+                  term(~exception & ~oddAbs, brTarget),
+                ].reduce((a, b) => a | b);
+              }())
         .named('exRedirectTo');
     // EX holds something that may redirect (from registers): the redirect
     // target is then EX's, and ID's FBRA/BBRA imm8 waits a cycle
@@ -1873,8 +1907,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
         .named('cmpFlag');
     final lateResult = ((((m1Rot16 & m1ShMask) | m1ShFill) & m1LateKind[0].replicate(32)) |
             (m1Rot16[0] & m1LateKind[1]).zeroExtend(32) |
-            (ParticleAlu.countLeadingZeros(m1AluA) & m1LateKind[2].replicate(32)) |
-            cmpFlag.zeroExtend(32))
+            (ParticleAlu.countLeadingZeros(m1AluA) & m1LateKind[2].replicate(32)))
         .named('lateResult');
     final m1R1Out = Logic(name: 'm1R1Out', width: 32);
     final m1R2Out = Logic(name: 'm1R2Out', width: 32);
@@ -1890,6 +1923,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
         .named('m1AnySel');
     m1R1Out <= [
       m1Term(m1AluLate, lateResult),
+      // (591b) a comparison's flag: zero but for the one it sets, so no
+      // select of its own
+      cmpFlag.zeroExtend(32),
       m1Term(m1Stag, [stagHi.sum, m1R1.slice(15, 0)].concat()),
       m1Term(m1FifoR | tryRHit, fifoPopData),
       m1Term(m1Stat, fifoStatus),
@@ -2242,27 +2278,28 @@ extension ParticleDeepBuild on ParticleGhzCore {
       refetchTarget < m1Pc2,
       // (deep core: MEM1's and MEM2's redirects first, from registers; MBOX
       // can't abandon MEM1 then)
-      If(btb ? mboxAbandon : m1Redirect, then: [
-        if (btb) rTarget < mboxVector,
-        if (!btb) rTarget < mux<Logic>(refetchPend, refetchTarget, m1LateTarget),
+      // (deep core) The target as one AND-OR on the priorities (all from
+      // registers but MBOX's), so EX's target, the latest, passes one level
+      // rather than three multiplexers
+      rTarget < () {
+        Logic term(Logic en, Logic v) => v & en.replicate(32);
+        final p1 = m1Redirect;
+        final p2 = ~p1 & mboxAbandon;
+        final p3 = ~p1 & ~mboxAbandon & exMayRedirect;
+        final p4 = ~p1 & ~mboxAbandon & ~exMayRedirect & mboxTakeId;
+        final p5 = ~p1 & ~mboxAbandon & ~exMayRedirect & ~mboxTakeId;
+        return [
+          term(p1, mux<Logic>(refetchPend, refetchTarget, m1LateTarget)),
+          term(p2 | p4, mboxVector),
+          term(p3, exRedirectTo),
+          term(p5, idRedirectTo),
+        ].reduce((a, b) => a | b);
+      }(),
+      If(m1Redirect | mboxAbandon, then: [
         rFromMem1 < Const(1),
       ], orElse: [
-        If(btb ? m1Redirect : mboxAbandon, then: [
-          rTarget < (btb
-              ? mux<Logic>(m1Refetch, m1Pc + c32(2), m1BrTarget)
-              : mboxVector),
-          rFromMem1 < Const(1),
-        ], orElse: [
-          If(exMayRedirect, then: [
-            rTarget < exRedirectTo,
-            rFromEx < exRedirectFire,
-          ], orElse: [
-            If(mboxTakeId, then: [
-              rTarget < mboxVector,
-            ], orElse: [
-              rTarget < idRedirectTo,
-            ]),
-          ]),
+        If(exMayRedirect, then: [
+          rFromEx < exRedirectFire,
         ]),
       ]),
 
@@ -2503,7 +2540,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1BFromM2 < exBPend & bInM1,
         m1Cmp < [
           for (final o in [AluOps.slt, AluOps.sslt, AluOps.sle, AluOps.ssle])
-            exAluOH[o],
+            exAluOH[o] & ~exception,
         ].rconcat(),
         m1AluA < valA,
         m1Rot < exRot,
@@ -2511,8 +2548,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1ShMask < exShMask,
         m1ShFill < exShFill,
         m1LateKind < exLateKind,
-        m1InWin < inWindow(effAddr),
-        m1Io < effAddr.getRange(28, 32).eq(Const(0xF, width: 4)),
+        m1InWin < checkEff(inWindow),
+        m1Io < checkEff(isIo),
         m1LateTarget < regTarget,
         m1Addr < effAddr,
         m1WData < valB,
