@@ -227,9 +227,10 @@ class ParticleAlu extends Module {
 
     // ---- One-bit results ----
     final flag = Logic(name: 'alu_flag');
-    // (early, the deep core's: an AND-OR on the decoded operation, not a
-    // multiplexer on aluOp after the adder's carry)
-    if (part == AluPart.early) {
+    // (with the operation one-hot, the deep core's and the GHz core's: an
+    // AND-OR on the decoded operation, not a multiplexer on aluOp after the
+    // adder's carry)
+    if (opHot != null) {
       flag <= [
         if (withAdder) ...[
           isOp(AluOps.slt) & ltu,
@@ -240,6 +241,8 @@ class ParticleAlu extends Module {
         isOp(AluOps.seq) & eq,
         isOp(AluOps.sne) & ~eq,
         isOp(AluOps.nez) & a.neq(0),
+        // (BGET: in the deep core it's late, made in MEM1)
+        if (part == AluPart.all) isOp(AluOps.bget) & rot[0],
       ].reduce((x, y) => x | y);
     } else {
     Combinational([

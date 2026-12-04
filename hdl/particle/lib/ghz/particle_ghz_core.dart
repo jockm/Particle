@@ -383,6 +383,9 @@ class ParticleGhzCore extends Module {
     final exRl = Logic(name: 'exRl', width: 4);
     final exImm16 = Logic(name: 'exImm16', width: 16);
     final exAluOp = Logic(name: 'exAluOp', width: 5);
+    // (593b) The operation one-hot, decoded in ID, so the ALU has no
+    // compare of the operation on its paths (the deep core's)
+    final exAluOH = Logic(name: 'exAluOneHot', width: 32);
     // The rotator's amount, B's low bits inverted for a left shift or
     // rotate, made in ID (556b); whether it's left; SBEXTR's top field bit
     // and len != 0 (556c)
@@ -1404,6 +1407,7 @@ class ParticleGhzCore extends Module {
       operandA: valA,
       operandB: valB,
       aluOp: exAluOp,
+      aluOneHot: exAluOH,
       shiftAmount: shAmtX,
       fieldTopIndex: exTopIdx,
       fieldLenNonZero: exLenNz,
@@ -1492,11 +1496,20 @@ class ParticleGhzCore extends Module {
                 (exBranch & ~brTaken & exPred)
             : exception | brTaken)
         .named('exRedirect');
-    final exRedirectTo = (btb
-            ? mux<Logic>(exception, exVector,
-                mux<Logic>(brTaken, mux<Logic>(oddTarget, vec14, brTarget), exNext))
-            : mux<Logic>(exception, exVector, mux<Logic>(oddTarget, vec14, brTarget)))
-        .named('exRedirectTo');
+    // (593b) One AND-OR on selects that exclude each other, not three
+    // multiplexers (the deep core's)
+    Logic rTerm(Logic en, Logic v) => v & en.replicate(32);
+    final exRedirectTo = [
+      rTerm(exception, exVector),
+      if (btb) ...[
+        rTerm(~exception & brTaken & oddTarget, vec14),
+        rTerm(~exception & brTaken & ~oddTarget, brTarget),
+        rTerm(~exception & ~brTaken, exNext),
+      ] else ...[
+        rTerm(~exception & oddTarget, vec14),
+        rTerm(~exception & ~oddTarget, brTarget),
+      ],
+    ].reduce((a, b) => a | b).named('exRedirectTo');
 
     // =========================================================================
     // MEM1
@@ -1593,6 +1606,9 @@ class ParticleGhzCore extends Module {
             isSigned: m1DivSigned,
             dividend: m1PushData,
             divisor: m1WData,
+            // (593b: one adder a step, the sign applied in a cycle of its
+            // own; the deep core's)
+            fast: true,
           )
         : null;
     divDone <= (divider?.done ?? Const(0));
@@ -1970,24 +1986,25 @@ class ParticleGhzCore extends Module {
       rValid < (m1Redirect | exRedirectFire | idRedirect | mboxTake),
       rFromEx < Const(0),
       rFromMem1 < Const(0),
-      If(mboxAbandon, then: [
-        rTarget < mboxVector,
+      // (593b) The target as one AND-OR on the priorities, not four
+      // multiplexers (the deep core's)
+      rTarget < () {
+        final p1 = mboxAbandon;
+        final p2 = ~p1 & m1Redirect;
+        final p3 = ~p1 & ~m1Redirect & exRedirectFire;
+        final rest = ~p1 & ~m1Redirect & ~exRedirectFire;
+        return [
+          rTerm(p1 | (rest & mboxTakeId), mboxVector),
+          rTerm(p2, btb ? mux<Logic>(m1Refetch, plus(m1Pc, 2), m1BrTarget) : plus(m1Pc, 2)),
+          rTerm(p3, exRedirectTo),
+          rTerm(rest & ~mboxTakeId, idRedirectTo),
+        ].reduce((a, b) => a | b);
+      }(),
+      If(mboxAbandon | m1Redirect, then: [
         rFromMem1 < Const(1),
       ], orElse: [
-        If(m1Redirect, then: [
-          rTarget < (btb ? mux<Logic>(m1Refetch, m1Pc + c32(2), m1BrTarget) : m1Pc + c32(2)),
-          rFromMem1 < Const(1),
-        ], orElse: [
-          If(exRedirectFire, then: [
-            rTarget < exRedirectTo,
-            rFromEx < Const(1),
-          ], orElse: [
-            If(mboxTakeId, then: [
-              rTarget < mboxVector,
-            ], orElse: [
-              rTarget < idRedirectTo,
-            ]),
-          ]),
+        If(exRedirectFire, then: [
+          rFromEx < Const(1),
         ]),
       ]),
 
@@ -2066,6 +2083,7 @@ class ParticleGhzCore extends Module {
         exRl < iRl,
         exImm16 < mux<Logic>(iTwoWord, iImm16, iInst),
         exAluOp < iAluOp,
+        exAluOH < [for (var o = 0; o < 32; o++) iAluOp.eq(Const(o, width: 5))].rconcat(),
         exConst < iConst,
         exLink < iLink,
         exRes < iRes,
