@@ -414,6 +414,25 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // MEM1's access finding its bank just used: MEM1 waits a cycle
     final m1BankWait = mc ? Logic(name: 'm1BankWait') : Const(0);
     final wbVal1 = r3 ? Logic(name: 'wbVal1', width: 32) : wbR1;
+    // (deep core, 590a) With two-cycle SRAM reads, the memories' words go
+    // into registers as a load leaves WB, with no logic after the SRAM but
+    // its bank select; W2 picks the memory, aligns the word and writes the
+    // register. A load's value is late in WB too (a cycle more before an
+    // instruction can use it); WB writes the others as before
+    final ldLate = mc;
+    final wbMemL = ldLate ? wbMem : Const(0);
+    final w2Valid = ldLate ? Logic(name: 'w2Valid') : Const(0);
+    final w2D1 = ldLate ? Logic(name: 'w2D1', width: 4) : Const(0, width: 4);
+    final w2Val = ldLate ? Logic(name: 'w2Val', width: 32) : c32(0);
+    final w2Imem = Logic(name: 'w2ImemWord', width: 32);
+    final w2Dmem = Logic(name: 'w2DmemWord', width: 32);
+    final w2IoWord = Logic(name: 'w2IoWord', width: 32);
+    final w2Io = Logic(name: 'w2Io');
+    final w2FromImem = Logic(name: 'w2FromImem');
+    final w2Size = Logic(name: 'w2Size', width: 2);
+    final w2Low = Logic(name: 'w2Low', width: 2);
+    final m2Wm = ldLate ? Logic(name: 'm2WriteMask', width: 16) : Const(0, width: 16);
+    final wbLm = ldLate ? Logic(name: 'wbLateMask', width: 16) : Const(0, width: 16);
 
     // Asynchronous-trap state (no MBOX receive in B1: the mask and EPC only)
     final epc = Logic(name: 'epc', width: 32);
@@ -1312,7 +1331,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
           for (var i = 1; i < 16; i++) CaseItem(c4(i), [rf < regs[i]]),
         ]),
       ]);
-      return mux<Logic>(wbD2v & wbD2.eq(s), wbR2, mux<Logic>(wbD1v & wbD1.eq(s), wbVal1, rf));
+      // (590a) W2's load, older than WB's writes
+      final rfW = ldLate ? mux<Logic>(w2Valid & w2D1.eq(s), w2Val, rf) : rf;
+      return mux<Logic>(wbD2v & wbD2.eq(s), wbR2,
+          mux<Logic>(wbD1v & ~wbMemL & wbD1.eq(s), wbVal1, rfW));
     }
 
     // Forwarding: the youngest writer of each source among EX, MEM1 and
@@ -1354,11 +1376,16 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // The stall (552b): the registers whose youngest writer in EX or MEM1
     // is late, picked by the sources
     final lateMask =
-        (exLm | (m1Lm & ~exWm) | (m2Lm & ~exWm & ~m1Wm)).named('lateMask');
+        (exLm |
+                (m1Lm & ~exWm) |
+                (m2Lm & ~exWm & ~m1Wm) |
+                (ldLate ? wbLm & ~exWm & ~m1Wm & ~m2Wm : Const(0, width: 16)))
+            .named('lateMask');
     // Nothing in flight, for XCHG (563)
     final exMayRedirect = Logic(name: 'exMayRedirect');
     final pipeEmpty =
-        (~exValid & ~m1Valid & ~m2Valid & ~wbD1v & ~wbD2v).named('pipeEmpty');
+        (~exValid & ~m1Valid & ~m2Valid & ~wbD1v & ~wbD2v & ~w2Valid)
+            .named('pipeEmpty');
     // XCHG's swap (deep core): which registers, registered as it leaves ID
     // and swapped the cycle after, so the swap isn't on ID's decode path;
     // the instruction behind it waits that cycle
@@ -1777,11 +1804,17 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // aligns it; MEM2's value for a load is then never forwarded (late)
     final ldData = r3 ? m2R1 : align(rd, m2Size, m2Low);
     // Two-cycle SRAM reads (585): the word straight from the memory (its
-    // read began two edges ago), or the I/O port's from wbRaw
-    final wbWord = mc
-        ? mux<Logic>(wbIo, wbRaw, mux<Logic>(wbFromImem, imemRData, dmemRData))
-        : wbRaw;
-    if (r3) wbVal1 <= mux<Logic>(wbMem, align(wbWord, wbSize, wbLow), wbR1);
+    // read began two edges ago) into W2's registers, or the I/O port's from
+    // wbRaw; W2 picks and aligns it (590a)
+    if (ldLate) {
+      wbVal1 <= wbR1;
+      w2Val <= align(
+          mux<Logic>(w2Io, w2IoWord, mux<Logic>(w2FromImem, w2Imem, w2Dmem)),
+          w2Size,
+          w2Low);
+    } else if (r3) {
+      wbVal1 <= mux<Logic>(wbMem, align(wbRaw, wbSize, wbLow), wbR1);
+    }
     m2R1Out <= mux<Logic>(m2Load,
         mux<Logic>(m2Ni[0], mboxValueReg,
             mux<Logic>(m2Ni[1], mboxSourceReg.zeroExtend(32), ldData)),
@@ -2058,6 +2091,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
       m2Mul: Const(0),
       if (config.enableMultiplier) mulPh: Const(0, width: 3),
       m2Lm: Const(0, width: 16),
+      if (ldLate) ...{
+        w2Valid: Const(0),
+        m2Wm: Const(0, width: 16),
+        wbLm: Const(0, width: 16),
+      },
       m1DivStarted: Const(0),
       if (config.enableShadowBank)
         for (var i = 1; i < 16; i++) shadow[i]: c32(0),
@@ -2401,6 +2439,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
           m1Fire & m1Load & m1Ni.eq(0),
           m1Lm,
           Const(0, width: 16)),
+      if (ldLate) m2Wm < mux<Logic>(m1Fire, m1Wm, Const(0, width: 16)),
       m2Size < m1Size,
       m2Low < m1Addr.slice(1, 0),
       m2D1 < m1D1,
@@ -2435,6 +2474,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
         wbLow < m2Low,
       ],
 
+      // ---- WB -> W2 (590a): a load's word, straight from the memory ----
+      if (ldLate) ...[
+        wbLm < m2Lm,
+        w2Valid < wbD1v & wbMem,
+        w2D1 < wbD1,
+        w2Imem < imemRData,
+        w2Dmem < dmemRData,
+        w2IoWord < wbRaw,
+        w2Io < wbIo,
+        w2FromImem < wbFromImem,
+        w2Size < wbSize,
+        w2Low < wbLow,
+      ],
+
       // ---- WB: the register writes (d2 wins) ----
       swapMask < [
         Const(0),
@@ -2451,7 +2504,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
             ],
             orElse: [
               If(wbD2v & wbD2.eq(c4(i)), then: [regs[i] < wbR2], orElse: [
-                If(wbD1v & wbD1.eq(c4(i)), then: [regs[i] < wbVal1]),
+                If(wbD1v & ~wbMemL & wbD1.eq(c4(i)), then: [regs[i] < wbVal1],
+                    orElse: [
+                      // (590a) W2's load, older than WB's writes
+                      if (ldLate)
+                        If(w2Valid & w2D1.eq(c4(i)), then: [regs[i] < w2Val]),
+                    ]),
               ]),
             ]),
 
