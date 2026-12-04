@@ -1,4 +1,5 @@
-# The deep core's four SRAM macros on IHP (PARTICLE_SRAM_CYCLES=2: two
+# The four SRAM macros on IHP with two-cycle reads, the deep core's and the
+# GHz core's (PARTICLE_SRAM_CYCLES=2: two
 # RM_IHPSG13_1P_256x64_c2_bm_bist banks for each memory, 784.48 x 118.78 um).
 #
 # Each macro has all 346 of its signal pins on one long edge (its bottom, in

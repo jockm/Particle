@@ -116,12 +116,18 @@ ifneq ($(filter ghz ghzfull deep,$(PARTICLE_ASIC_CORE)),)
     # of two, and each macro has its 346 signal pins on one long edge.
     # macros_ihp_deep.tcl puts two along the bottom and two along the top,
     # pins facing the core, and the I/O pins (361 of them) go on the left
-    # and right edges, 8 um apart (412 places)
-    ifeq ($(PARTICLE_ASIC_CORE),deep)
+    # and right edges, 8 um apart (412 places). The GHz core with two-cycle
+    # SRAM reads has the same four macros: with its Kogge-Stone adders kept
+    # apart (592c) it failed global routing at 1.3 mm too, so it gets the
+    # same floorplan
+    ifeq ($(PARTICLE_SRAM_CYCLES),2)
       export DIE_AREA          ?= 0 0 1700 1700
       export CORE_AREA         ?= 25 25 1675 1675
       export MACRO_PLACEMENT_TCL ?= $(PARTICLE_REPO_ROOT)/asic/particle_core/macros_ihp_deep.tcl
       export PLACE_PINS_ARGS   ?= -min_distance 8 -exclude top:* -exclude bottom:*
+    else ifeq ($(PARTICLE_ASIC_CORE),deep)
+      export DIE_AREA          ?= 0 0 1700 1700
+      export CORE_AREA         ?= 25 25 1675 1675
     else
       export DIE_AREA          ?= 0 0 1300 1300
       export CORE_AREA         ?= 25 25 1275 1275
