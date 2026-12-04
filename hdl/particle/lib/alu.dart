@@ -132,12 +132,22 @@ class ParticleAlu extends Module {
     final addX = [Const(0), a, Const(1)].concat();
     final addY = [Const(0), b ^ ones(subtract), subtract].concat();
     final sum = Logic(name: 'alu_sum', width: w + 2);
-    sum <= (part == AluPart.all && !ksAdders
+    // (the GHz core with the operation one-hot and Kogge-Stone adders, 593b:
+    // two adders, A + B and A - B, side by side, the operation picking after,
+    // so its select, fanned out to every bit, isn't in front of the adder)
+    final dual = part == AluPart.all && ksAdders && opHot != null;
+    final diff = dual
+        ? ksAdd(addX, [Const(0), ~b, Const(1)].concat()).named('alu_diff')
+        : null;
+    sum <= (dual
+        ? mux(subtract,
+            diff!, ksAdd(addX, [Const(0), b, Const(0)].concat()))
+        : part == AluPart.all && !ksAdders
         ? addX + addY
         : ksAdd(addX, addY));
     final addOut = sum.getRange(1, w + 1);
     // For a subtraction the carry out is 1 when A >= B (unsigned)
-    final ltu = ~sum[w + 1];
+    final ltu = ~(dual ? diff! : sum)[w + 1];
     final signA = a[w - 1];
     final signB = b[w - 1];
     final lts = mux(signA ^ signB, signA, ltu);

@@ -1704,6 +1704,17 @@ class ParticleGhzCore extends Module {
     // ID's forwarding (it's late in MEM2)
     final mulOut = config.enableMultiplier
         ? (() {
+            if (ks) {
+              // (593b) The last add in halves, carry-select: the low half
+              // and both high halves (carry 0 and 1) side by side, the low
+              // half's carry picking
+              final r = mulReduce(m2Rows, 2);
+              final lo = ksAddCarry(r[0].getRange(0, 32), r[1].getRange(0, 32));
+              final hiA = r[0].getRange(32, 64);
+              final hiB = r[1].getRange(32, 64);
+              final hi = mux<Logic>(lo.carry, ksAdd(hiA, hiB, Const(1)), ksAdd(hiA, hiB));
+              return mux<Logic>(m2MulHigh, hi, lo.sum);
+            }
             final product = mulStage2(m2Rows);
             return mux<Logic>(m2MulHigh, product.getRange(32, 64),
                 product.getRange(0, 32));
