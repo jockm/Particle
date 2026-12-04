@@ -222,6 +222,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // (deep core) A register-offset branch's target, staggered as the add
     // is: the low 16 bits of pc/2 + offset in EX, the high 15 in MEM1
     final m1LateTarget = Logic(name: 'm1LateTarget', width: 32);
+    final m1NiR = Logic(name: 'm1Ni', width: 2);
     final m1LateLo = Logic(name: 'm1LateLo', width: 16);
     final m1LateC = Logic(name: 'm1LateC');
     final m1LatePcHi = Logic(name: 'm1LatePcHi', width: 15);
@@ -1811,10 +1812,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
     imemWMask <= wMask;
     // I/O (565): 0xF000_0000 and up; the MBOX registers answered here
     final m1Io = Logic(name: 'm1Io');
-    final m1Ni = [
-      m1Addr.eq(c32(0xFFFFFF08)),
-      m1Addr.eq(c32(0xFFFFFF04)),
-    ].concat().named('m1Ni'); // 1 the value, 2 the source
+    // (deep core: from EX, so the I/O port's enables aren't a 32-bit
+    // compare after MEM1's address register)
+    final m1Ni = m1NiR; // 1 the value, 2 the source
     final m1UsesDmem = (m1Access & ~m1InWin & ~m1Io).named('m1UsesDmem');
     dmemAddr <= m1Addr.getRange(2, 2 + dmemAddrBits);
     final dM1Conf = mc ? dBusyV & dBusyB.eq(m1Addr[2]) : Const(0);
@@ -2582,6 +2582,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1LateKind < exLateKind,
         m1InWin < checkEff(inWindow),
         m1Io < checkEff(isIo),
+        m1NiR < [
+          checkEff((a) => a.eq(c32(0xFFFFFF08))),
+          checkEff((a) => a.eq(c32(0xFFFFFF04))),
+        ].concat(),
         m1LateLo < regLo.sum,
         m1LateC < regLo.carry,
         m1LatePcHi < exPc.getRange(17, 32),
