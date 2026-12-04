@@ -241,6 +241,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final exInc = Logic(name: 'exInc');
     final exSelfPtr = Logic(name: 'exSelfPtr'); // a store through Rr == Rl
     final exPtrStep = Logic(name: 'exPtrStep', width: 32); // +/- the size
+    // (deep core) The pointer's step one-hot: +1, +2, +4, -1, -2, -4
+    final exStepOH = Logic(name: 'exStepOH', width: 6);
+    // (deep core, 591b) The staggered add: ADD, SUB and NEG make their low
+    // half in EX and their high half in MEM1; SLT and the other less-than
+    // comparisons finish in MEM1 (late). exSub: subtract (SUB, NEG, the
+    // comparisons). An operand whose high half wasn't final when ID took
+    // it is pending, with its register, until MEM2 has it
+    final exStag = Logic(name: 'exStag');
+    final exSub = Logic(name: 'exSub');
+    final exAPend = Logic(name: 'exAPend');
+    final exBPend = Logic(name: 'exBPend');
+    final exASrc = Logic(name: 'exASrc', width: 4);
+    final exBSrc = Logic(name: 'exBSrc', width: 4);
+    final exSm = Logic(name: 'exStagMask', width: 16);
     // FIFO and MBOX: R, W, STAT, TRYR, TRYW, MBOX Imm4, MBOX Rl
     final exFifo = Logic(name: 'exFifo', width: 7);
     // Control: branch offset source (one-hot: imm8, imm4, Rl, Rr, JTBL,
@@ -360,6 +374,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // 8 and 16 and applies them (CLZ from A, registered); their result is
     // late until MEM2
     final m1AluLate = Logic(name: 'm1AluLate');
+    // (591b) The staggered add's second half: its operands' high halves
+    // (from MEM2 when the producer was just ahead), the low half's carry,
+    // whether the low halves were equal, and the comparison (one-hot: SLT,
+    // SSLT, SLE, SSLE)
+    final m1Stag = Logic(name: 'm1Stag');
+    final m1Sub = Logic(name: 'm1Sub');
+    final m1CLo = Logic(name: 'm1CLo');
+    final m1EqLo = Logic(name: 'm1EqLo');
+    final m1AHi = Logic(name: 'm1AHi', width: 16);
+    final m1BHi = Logic(name: 'm1BHi', width: 16);
+    final m1AFromM2 = Logic(name: 'm1AFromM2');
+    final m1BFromM2 = Logic(name: 'm1BFromM2');
+    final m1Cmp = Logic(name: 'm1Cmp', width: 4);
+    final m1Sm = Logic(name: 'm1StagMask', width: 16);
     final m1AluA = Logic(name: 'm1AluA', width: 32);
     final m1Rot = Logic(name: 'm1Rot', width: 32);
     final m1RotAmt = Logic(name: 'm1RotAmt', width: 2);
@@ -696,7 +724,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ParticleOpcodes.bbraPImm8, ParticleOpcodes.bbraNZImm8,
     ];
     final xSrcA = sk[0].srcA;
-    final xSrcB = xRl;
+    // (591b: NEG Rr is SUB R0, Rr: B reads Rr)
+    final xSrcB = mux<Logic>(xOpcode.eq(Const(ParticleOpcodes.neg, width: 8)), xRr, xRl);
 
     // ALU operations: (opcode, ALU op, operand B: null Rl, else an immediate
     // kind, and whether operand A is Rl)
@@ -705,12 +734,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final negImm4Val = (c32(0) - imm4Val).named('negImm4Val');
     final imm8Val = xImm8.zeroExtend(32);
     final negImm8Val = (c32(0) - imm8Val).named('negImm8Val');
+    // (deep core) The ALU operations finished in MEM1: the rotator's, CLZ,
+    // and (591b) the less-than comparisons, which need the staggered add's
+    // high half
+    final deepLateOps = [
+      ...AluPart.lateOps,
+      AluOps.slt, AluOps.sslt, AluOps.sle, AluOps.ssle,
+    ];
     final aluTable = <int, (int, Logic?)>{
       ParticleOpcodes.add: (AluOps.add, null),
       ParticleOpcodes.sub: (AluOps.sub, null),
       ParticleOpcodes.addImm4: (AluOps.add, imm4Val),
       ParticleOpcodes.subImm4: (AluOps.sub, imm4Val),
-      ParticleOpcodes.neg: (AluOps.neg, null),
+      // (591b: 0 - Rr, the staggered adder's subtract)
+      ParticleOpcodes.neg: (AluOps.sub, null),
       ParticleOpcodes.sadd: (AluOps.add, null),
       ParticleOpcodes.ssub: (AluOps.sub, null),
       ParticleOpcodes.saddImm4: (AluOps.add, imm4SVal),
@@ -1071,7 +1108,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       // (deep core: the rotator's operations and CLZ, finished in MEM1)
       ([
         for (final e in aluTable.entries)
-          if (AluPart.lateOps.contains(e.value.$1)) e.key,
+          if (deepLateOps.contains(e.value.$1)) e.key,
         if (config.enableImmBextr) ParticleOpcodes.bextrImm,
       ], -1, true),
     ];
@@ -1130,6 +1167,27 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final xWm = (d1m | d2m).named('xWriteMask');
     final xLm = ((d1m & xD1late.replicate(16)) | (d2m & xD2late.replicate(16)))
         .named('xLateMask');
+    // (591b) Staggered: ADD, SUB, NEG; half-capable (reading only its
+    // operands' low halves in EX): those and the less-than comparisons;
+    // subtracting: SUB, NEG and the comparisons
+    final stagCodes = {
+      for (final e in aluTable.entries)
+        if (e.value.$1 == AluOps.add || e.value.$1 == AluOps.sub) e.key,
+    };
+    const cmpOps = [AluOps.slt, AluOps.sslt, AluOps.sle, AluOps.ssle];
+    final cmpCodes = {
+      for (final e in aluTable.entries)
+        if (cmpOps.contains(e.value.$1)) e.key,
+    };
+    final subCodes = {
+      for (final e in aluTable.entries)
+        if (e.value.$1 == AluOps.sub || cmpOps.contains(e.value.$1)) e.key,
+    };
+    final xStag = opTable('xStag', 1, (c) => stagCodes.contains(c) ? 1 : 0);
+    final xHalf = opTable('xHalf', 1,
+        (c) => stagCodes.contains(c) || cmpCodes.contains(c) ? 1 : 0);
+    final xSub = opTable('xSub', 1, (c) => subCodes.contains(c) ? 1 : 0);
+    final xSm = (d1m & xStag.replicate(16)).named('xStagMask');
 
     // The sources each instruction reads (a source it doesn't read can't
     // stall it)
@@ -1169,6 +1227,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ],
     ];
     final usesBCodes = {
+      ParticleOpcodes.neg,
       ...aluRrCodes.where(
           (k) => !aluImmCodes.contains(k) && !unaryCodes.contains(k)),
       ...storeCodes, ParticleOpcodes.tas,
@@ -1217,7 +1276,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
           .fold<Logic>(Const(0), (a, b) => a | b);
       return (
         srcA: mux<Logic>(anyOf(readsR14), c4(14),
-            mux<Logic>(anyOf(aFromRlCodes), half.slice(3, 0), half.slice(7, 4))),
+            // (591b: NEG reads R0 as A)
+            mux<Logic>(anyOf([ParticleOpcodes.neg]), c4(0),
+            mux<Logic>(anyOf(aFromRlCodes), half.slice(3, 0), half.slice(7, 4)))),
         usesA: ~anyOf(noACodes),
         usesB: anyOf(usesBCodes),
         two: anyOf(twoWordOps),
@@ -1299,6 +1360,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final iD2vReal = d2(xD2vReal, 'D2vReal');
     final iWm = d2(xWm, 'Wm');
     final iLm = d2(xLm, 'Lm');
+    final iStag = d2(xStag, 'Stag');
+    final iHalf = d2(xHalf, 'Half');
+    final iSub = d2(xSub, 'Sub');
+    final iSm = d2(xSm, 'Sm');
     final iUsesA = d2(xUsesA, 'UsesA');
     final iUsesB = d2(xUsesB, 'UsesB');
     final iPc = d2Pc;
@@ -1344,7 +1409,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // it into the operand register (554a). A writer now in EX will be in
     // MEM1: EX forwards from there. A late value from EX or MEM1 isn't ready
     // by then: the masks below stall ID.
-    ({Logic sel, Logic val}) source(Logic s, Logic uses, Logic rf) {
+    ({Logic sel, Logic val, Logic pend}) source(Logic s, Logic uses, Logic rf) {
       final real = uses & ~s.eq(0);
       Logic hit(Logic v, Logic live, Logic d) => live & v & d.eq(s);
       final e2 = hit(exD2v, exLive, exD2), e1 = hit(exD1v, exLive, exD1);
@@ -1365,13 +1430,21 @@ extension ParticleDeepBuild on ParticleGhzCore {
         term(~inA & ~b2 & b1, m2R1Out),
         term(~inA & ~b2 & ~b1, rf),
       ].reduce((x, y) => x | y);
-      return (sel: sel, val: val);
+      // (591b) A staggered value whose high half isn't final: its writer
+      // is in EX, or in MEM1 (MEM2 has it from the cycle after)
+      final pend = (real & ~e2 & e1 & exStag) |
+          (real & ~inE & ~a2 & a1 & m1Stag);
+      return (sel: sel, val: val, pend: pend);
     }
 
     final srcA = source(iSrcA, iUsesA, readReg(iSrcA));
     final srcB = source(iSrcB, iUsesB, readReg(iSrcB));
     // B as EX gets it: an ALU immediate, or the register forwarded
     final iBVal = mux<Logic>(iAluUseImm, iAluImm, srcB.val).named('iBVal');
+    // (591b) Only a half-capable instruction takes a pending value; any
+    // other waits for it (below)
+    final iAPend = (iHalf & srcA.pend).named('iAPend');
+    final iBPend = (iHalf & ~iAluUseImm & srcB.pend).named('iBPend');
     final iLeft = (iAluOp.eq(Const(AluOps.shiftl, width: 5)) |
             iAluOp.eq(Const(AluOps.rotl, width: 5)))
         .named('iLeft');
@@ -1407,7 +1480,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // waits a cycle when EX writes the offset's register
     // (deep core: the sources as one-hot masks, made in D1, so the check
     // is an AND-OR)
+    // (591b) A staggered result in EX or MEM1 is late to all but a
+    // half-capable instruction
+    final stagMask = (exSm | (m1Sm & ~exWm)).named('stagMask');
     final iStall = ((lateMask & iLateSel).or() |
+            (~iHalf & (stagMask & iLateSel).or()) |
             (exWm & iBrSel).or() |
             (iSer & ~pipeEmpty) |
             // (deep core: an FBRA/BBRA imm8 waits while EX may redirect)
@@ -1447,6 +1524,25 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final valA = pick(exFa, exA).named('valA');
     final valB = pick(exFb, exB).named('valB');
 
+    // (591b) A pending operand's high half: MEM2 has it once its writer
+    // has left MEM1 (a writer of the register still in MEM1 is the one)
+    final aInM1 = (m1Valid & m1D1v & m1D1.eq(exASrc)).named('aPendInM1');
+    final bInM1 = (m1Valid & m1D1v & m1D1.eq(exBSrc)).named('bPendInM1');
+    final aInM2 =
+        (m2Valid & m2D1v & m2D1.eq(exASrc) & ~aInM1).named('aPendInM2');
+    final bInM2 =
+        (m2Valid & m2D1v & m2D1.eq(exBSrc) & ~bInM1).named('bPendInM2');
+    final aHiNow = mux<Logic>(exAPend & aInM2, m2R1.slice(31, 16),
+            valA.slice(31, 16))
+        .named('aHiNow');
+    final bHiNow = mux<Logic>(exBPend & bInM2, m2R1.slice(31, 16),
+            valB.slice(31, 16))
+        .named('bHiNow');
+    // The low half: ADD, SUB (and NEG, as 0 - Rr), and the comparisons'
+    final stagLo = ksAddCarry(valA.slice(15, 0),
+        valB.slice(15, 0) ^ exSub.replicate(16), exSub);
+    final eqLo = valA.slice(15, 0).eq(valB.slice(15, 0)).named('eqLo');
+
     // The rotator's amount, forwarded like B but from values inverted
     // already for a left shift (556b)
     final shAmtX = Logic(name: 'shAmtX', width: 5);
@@ -1463,13 +1559,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
       operandB: valB,
       aluOp: exAluOp,
       aluOneHot: exAluOH,
+      withAdder: false,
       shiftAmount: shAmtX,
       fieldTopIndex: exTopIdx,
       fieldLenNonZero: exLenNz,
       // (deep core: the one-cycle operations; the rotator's and CLZ in MEM1)
       part: AluPart.early,
     );
-    final exAluLate = AluPart.lateOps
+    final exAluLate = deepLateOps
         .map((o) => exAluOH[o])
         .reduce((a, b) => a | b)
         .named('exAluLate');
@@ -1506,7 +1603,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // Memory
     // The pointer is A (554g: ID makes Rl A for loads); its step, +/- the
     // size, came from ID
-    final newPtr = (valA + exPtrStep).named('newPtr');
+    // (deep core) Six constant adds, picked by the step: each is a short
+    // carry chain, not a 32-bit adder
+    final newPtr = [
+      for (final (k, step) in [(0, 1), (1, 2), (2, 4), (3, -1), (4, -2), (5, -4)])
+        ksAdd(valA, c32(step & 0xFFFFFFFF)) & exStepOH[k].replicate(32),
+    ].reduce((a, b) => a | b).named('newPtr');
     final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
     // A store's lanes and mask (586a). A store through Rr == Rl stores the
     // new pointer (554f)
@@ -1580,6 +1682,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     Logic resTerm(int b, Logic v) => v & exRes[b].replicate(32);
     final result1 = [
       resTerm(0, alu.result),
+      // (591b) the staggered add's low half; MEM1 adds the high
+      stagLo.sum.zeroExtend(32) & exStag.replicate(32),
       resTerm(1, exConst),
       resTerm(2, valB),
       resTerm(3, (valA << 4) | exRl.zeroExtend(32)),
@@ -1754,9 +1858,23 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // The rotator's last two stages, the masks applied; BGET; CLZ
     final m1Rot8 = ParticleRotateStage(m1Rot, m1RotAmt[0], 8, name: 'deep_rot3').y;
     final m1Rot16 = ParticleRotateStage(m1Rot8, m1RotAmt[1], 16, name: 'deep_rot4').y;
+    // (591b) The staggered add's high half, and the comparisons
+    final m1AHiV = mux<Logic>(m1AFromM2, m2R1.slice(31, 16), m1AHi).named('m1AHiV');
+    final m1BHiV = mux<Logic>(m1BFromM2, m2R1.slice(31, 16), m1BHi).named('m1BHiV');
+    final stagHi =
+        ksAddCarry(m1AHiV, m1BHiV ^ m1Sub.replicate(16), m1CLo);
+    final cmpLtu = ~stagHi.carry;
+    final cmpLts = mux<Logic>(m1AHiV[15] ^ m1BHiV[15], m1AHiV[15], cmpLtu);
+    final cmpEq = m1EqLo & m1AHiV.eq(m1BHiV);
+    final cmpFlag = ((m1Cmp[0] & cmpLtu) |
+            (m1Cmp[1] & cmpLts) |
+            (m1Cmp[2] & (cmpLtu | cmpEq)) |
+            (m1Cmp[3] & (cmpLts | cmpEq)))
+        .named('cmpFlag');
     final lateResult = ((((m1Rot16 & m1ShMask) | m1ShFill) & m1LateKind[0].replicate(32)) |
             (m1Rot16[0] & m1LateKind[1]).zeroExtend(32) |
-            (ParticleAlu.countLeadingZeros(m1AluA) & m1LateKind[2].replicate(32)))
+            (ParticleAlu.countLeadingZeros(m1AluA) & m1LateKind[2].replicate(32)) |
+            cmpFlag.zeroExtend(32))
         .named('lateResult');
     final m1R1Out = Logic(name: 'm1R1Out', width: 32);
     final m1R2Out = Logic(name: 'm1R2Out', width: 32);
@@ -1767,11 +1885,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final tryRHit = (m1TryR & ~fifoEmpty).named('tryRHit');
     final m1MulSel = config.enableMultiplier ? m1Mul : Const(0);
     final m1DivSel = divider != null ? m1Div : Const(0);
-    final m1AnySel = (m1AluLate | m1FifoR | tryRHit | m1Stat | m1MulSel |
+    final m1AnySel = (m1AluLate | m1Stag | m1FifoR | tryRHit | m1Stat | m1MulSel |
             m1TryW | m1Tas | m1DivSel | m1Exc)
         .named('m1AnySel');
     m1R1Out <= [
       m1Term(m1AluLate, lateResult),
+      m1Term(m1Stag, [stagHi.sum, m1R1.slice(15, 0)].concat()),
       m1Term(m1FifoR | tryRHit, fifoPopData),
       m1Term(m1Stat, fifoStatus),
       if (config.enableMultiplier) m1Term(m1Mul, mulProd),
@@ -2085,6 +2204,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
       exValid: Const(0),
       exWm: Const(0, width: 16),
       exLm: Const(0, width: 16),
+      exSm: Const(0, width: 16),
+      m1Sm: Const(0, width: 16),
+      exAPend: Const(0),
+      exBPend: Const(0),
+      m1Stag: Const(0),
       m1Wm: Const(0, width: 16),
       m1Lm: Const(0, width: 16),
       m1Valid: Const(0),
@@ -2280,6 +2404,16 @@ extension ParticleDeepBuild on ParticleGhzCore {
         exInc < iInc,
         exSelfPtr < iPtr & iStore & iRr.eq(iRl),
         exPtrStep < mux<Logic>(iInc, iStepSize, c32(0) - iStepSize),
+        exStepOH < [
+          iInc & iStepSize[0], iInc & iStepSize[1], iInc & iStepSize[2],
+          ~iInc & iStepSize[0], ~iInc & iStepSize[1], ~iInc & iStepSize[2],
+        ].rconcat(),
+        exStag < iStag & ~iFault,
+        exSub < iSub,
+        exAPend < iAPend,
+        exBPend < iBPend,
+        exASrc < iSrcA,
+        exBSrc < iSrcB,
         exFifo < mux<Logic>(iFault, Const(0, width: 7), iFifo),
         exBrOff < iBrOff,
         exBrConstOff < iBrConstOff,
@@ -2325,8 +2459,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ], orElse: [
         // EX waits: keep its operands, forwarded now (the stages it took
         // them from move on)
-        exA < valA,
-        exB < valB,
+        // (591b: a pending high half, from MEM2 when it has it)
+        exA < [aHiNow, valA.slice(15, 0)].concat(),
+        exB < [bHiNow, valB.slice(15, 0)].concat(),
+        exAPend < exAPend & ~aInM2,
+        exBPend < exBPend & ~bInM2,
         exFa < Const(1 << 2, width: 3),
         exFb < Const(1 << 2, width: 3),
       ]),
@@ -2334,10 +2471,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
       // ---- The hazard masks follow their instructions ----
       exWm < mux<Logic>(idAdvance, iWm, mux<Logic>(hold & exLive, exWm, Const(0, width: 16))),
       exLm < mux<Logic>(idAdvance, iLm, mux<Logic>(hold & exLive, exLm, Const(0, width: 16))),
+      exSm < mux<Logic>(idAdvance, iSm, mux<Logic>(hold & exLive, exSm, Const(0, width: 16))),
       m1Wm < mux<Logic>(exFire, exWm, mux<Logic>(hold & m1Live, m1Wm, Const(0, width: 16))),
       m1LateBr < mux<Logic>(exFire, brTaken & exRegBr & ~exception,
           mux<Logic>(hold & m1Live, m1LateBr, Const(0))),
       m1Lm < mux<Logic>(exFire, exLm, mux<Logic>(hold & m1Live, m1Lm, Const(0, width: 16))),
+      m1Sm < mux<Logic>(exFire, exSm & ~exception.replicate(16),
+          mux<Logic>(hold & m1Live, m1Sm, Const(0, width: 16))),
+      // (591b) MEM2 moves on while MEM1 waits: keep the high halves taken
+      If(~exFire & hold, then: [
+        m1AHi < m1AHiV,
+        m1BHi < m1BHiV,
+        m1AFromM2 < Const(0),
+        m1BFromM2 < Const(0),
+      ]),
 
       // ---- EX -> MEM1 ----
       If(exFire, then: [
@@ -2345,6 +2492,19 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1Pc < exPc,
         m1Pc2 < exPc + c32(2),
         m1AluLate < exRes[0] & exAluLate & ~exception,
+        // (591b) the staggered add's second half
+        m1Stag < exStag & ~exception,
+        m1Sub < exSub,
+        m1CLo < stagLo.carry,
+        m1EqLo < eqLo,
+        m1AHi < aHiNow,
+        m1BHi < bHiNow,
+        m1AFromM2 < exAPend & aInM1,
+        m1BFromM2 < exBPend & bInM1,
+        m1Cmp < [
+          for (final o in [AluOps.slt, AluOps.sslt, AluOps.sle, AluOps.ssle])
+            exAluOH[o],
+        ].rconcat(),
         m1AluA < valA,
         m1Rot < exRot,
         m1RotAmt < shAmtX.getRange(3, 5),

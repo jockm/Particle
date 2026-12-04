@@ -44,6 +44,9 @@ class ParticleAlu extends Module {
   /// Which operations it makes (default: all).
   final AluPart part;
 
+  /// Whether it makes the adder's operations (default: yes).
+  final bool withAdder;
+
   Logic get result => output('result');
   Logic get isZero => output('isZero');
   Logic get isNegative => output('isNegative');
@@ -55,7 +58,9 @@ class ParticleAlu extends Module {
   /// whether len isn't 0. Without them the ALU makes them from B.
   /// [aluOneHot] (optional): the operation one-hot (32 bits, bit `aluOp`),
   /// made early by a pipelined core, so no decode is on the ALU's paths
-  /// (the deep core's).
+  /// (the deep core's). [withAdder] false leaves out the adder's
+  /// operations (ADD, SUB, NEG and the less-than comparisons), which a
+  /// pipelined core makes itself (the deep core, in two halves).
   ParticleAlu({
     required Logic operandA,
     required Logic operandB,
@@ -65,6 +70,7 @@ class ParticleAlu extends Module {
     Logic? fieldTopIndex,
     Logic? fieldLenNonZero,
     this.part = AluPart.all,
+    this.withAdder = true,
     super.name = 'particle_alu',
   }) {
     operandA = addInput('operandA', operandA, width: ParticleWidths.word);
@@ -203,10 +209,12 @@ class ParticleAlu extends Module {
     // multiplexer on aluOp after the adder's carry)
     if (part == AluPart.early) {
       flag <= [
-        isOp(AluOps.slt) & ltu,
-        isOp(AluOps.sslt) & lts,
-        isOp(AluOps.sle) & (ltu | eq),
-        isOp(AluOps.ssle) & (lts | eq),
+        if (withAdder) ...[
+          isOp(AluOps.slt) & ltu,
+          isOp(AluOps.sslt) & lts,
+          isOp(AluOps.sle) & (ltu | eq),
+          isOp(AluOps.ssle) & (lts | eq),
+        ],
         isOp(AluOps.seq) & eq,
         isOp(AluOps.sne) & ~eq,
         isOp(AluOps.nez) & a.neq(0),
@@ -275,7 +283,14 @@ class ParticleAlu extends Module {
     // late, only those)
     final keep = switch (part) {
       AluPart.all => groups,
-      AluPart.early => [groups[0], groups[1], groups[3], groups[4], groups[6], groups[7]],
+      AluPart.early => [
+          if (withAdder) groups[0],
+          groups[1],
+          if (withAdder) groups[3],
+          groups[4],
+          groups[6],
+          groups[7],
+        ],
       AluPart.late => [groups[2], groups[5]],
     };
     final flagHere = part == AluPart.late
