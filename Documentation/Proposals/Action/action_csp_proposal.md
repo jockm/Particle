@@ -1,6 +1,6 @@
 # Proposal: Channels and Processes in Action
 
-Status: **a proposal for later.** Nothing here is agreed or built. It turns the directions in [Road to CSP](road_to_csp.md) into one concrete design, to argue with when the time comes. It comes after the silicon work in [Road to GHz](road_to_ghz.md) (700 MHz at 130 nm first).
+Status: **a proposal for later.** Nothing here is agreed or built. It turns the directions in [Road to CSP](../../road_to_csp.md) into one concrete design, to argue with when the time comes. It comes after the silicon work in [Road to GHz](../../road_to_ghz.md) (700 MHz at 130 nm first).
 
 ## Summary
 
@@ -157,7 +157,7 @@ So `protokernel` becomes a CSP scheduler on one core, with no other change to ta
 
 ## Layer 4: Processes and networks
 
-This layer needs no operating system, so it can run on Particle as soon as the language has it. The program says, at build time, what runs on each core and how the channels join them. The tools turn that into one image per core and the channel tables the conductor writes with `CONFIG` (see [noc_design.md](noc_design.md), [mbox_design.md](mbox_design.md)).
+This layer needs no operating system, so it can run on Particle as soon as the language has it. The program says, at build time, what runs on each core and how the channels join them. The tools turn that into one image per core and the channel tables the conductor writes with `CONFIG` (see [noc_design.md](../../noc_design.md), [mbox_design.md](../../mbox_design.md)).
 
 ```c
 process boss(out chan<u32> job1, out chan<u32> job2,

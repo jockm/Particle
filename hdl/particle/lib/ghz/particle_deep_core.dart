@@ -320,7 +320,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // registered the read (tasRaw)
     final m1TasThird = r3 ? Logic(name: 'm1TasThird') : Const(0);
     final tasRaw = Logic(name: 'tasRaw', width: 32);
-    final m1SelfPtr = Logic(name: 'm1SelfPtr'); // stores m1R2, the new pointer
+    // (deep core, 586a) A store's lanes and mask, made in EX, so the
+    // memories' data pins come from registers
+    final m1StData = Logic(name: 'm1StData', width: 32);
+    final m1StMask = Logic(name: 'm1StMask', width: 32);
     final m1Fifo = Logic(name: 'm1Fifo', width: 7);
     final m1Chan = Logic(name: 'm1Chan', width: 2);
     final m1PushData = Logic(name: 'm1PushData', width: 32);
@@ -1505,6 +1508,27 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // size, came from ID
     final newPtr = (valA + exPtrStep).named('newPtr');
     final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
+    // A store's lanes and mask (586a). A store through Rr == Rl stores the
+    // new pointer (554f)
+    final exLane = effAddr.slice(1, 0);
+    final exStoreData =
+        mux<Logic>(exSelfPtr, newPtr, valB).named('exStoreData');
+    final exStData = Logic(name: 'exStData', width: 32);
+    final exStMask = Logic(name: 'exStMask', width: 32);
+    Combinational([
+      If(exSize.eq(Const(2, width: 2)), then: [
+        exStMask < c32(0xFFFFFFFF),
+        exStData < exStoreData,
+      ], orElse: [
+        If(exSize.eq(Const(1, width: 2)), then: [
+          exStMask < mux<Logic>(exLane[1], c32(0xFFFF0000), c32(0x0000FFFF)),
+          exStData < [exStoreData.slice(15, 0), exStoreData.slice(15, 0)].concat(),
+        ], orElse: [
+          exStMask < (c32(0xFF) << (exLane.zeroExtend(32) << 3)),
+          exStData < exStoreData.slice(7, 0).replicate(4),
+        ]),
+      ]),
+    ]);
     final memAccess = exLoad | exStore | exTas;
     // (deep core: from the address's low two bits alone, not the adder)
     final effLow = mux<Logic>(exPtr & exPre,
@@ -1612,25 +1636,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final m1Write = r3
         ? m1Store | (m1Tas & m1TasSecond & ~m1TasThird)
         : m1Store | (m1Tas & m1TasSecond);
-    final lane = m1Addr.slice(1, 0);
-    // A store through Rr == Rl stores the new pointer, m1R2 (554f)
-    final storeData = mux<Logic>(m1SelfPtr, m1R2, m1WData).named('storeData');
-    final wMask = Logic(name: 'wMask', width: 32);
-    final wData = Logic(name: 'wData', width: 32);
-    Combinational([
-      If(m1Size.eq(Const(2, width: 2)), then: [
-        wMask < c32(0xFFFFFFFF),
-        wData < storeData,
-      ], orElse: [
-        If(m1Size.eq(Const(1, width: 2)), then: [
-          wMask < mux<Logic>(lane[1], c32(0xFFFF0000), c32(0x0000FFFF)),
-          wData < [storeData.slice(15, 0), storeData.slice(15, 0)].concat(),
-        ], orElse: [
-          wMask < (c32(0xFF) << (lane.zeroExtend(32) << 3)),
-          wData < storeData.slice(7, 0).replicate(4),
-        ]),
-      ]),
-    ]);
+    final wMask = m1StMask;
+    final wData = m1StData;
     final m1Access = (m1Live & m1Mem).named('m1Access');
     imemAddr <= mux<Logic>(m1UsesImem, m1Addr, fetchPc).getRange(2, 2 + imemAddrBits);
     // Two-cycle SRAM reads (585): MEM1's access waits for its bank
@@ -2349,7 +2356,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1LateTarget < regTarget,
         m1Addr < effAddr,
         m1WData < valB,
-        m1SelfPtr < exSelfPtr,
+        m1StData < exStData,
+        m1StMask < exStMask,
         m1Size < exSize,
         m1Load < exLoad & ~exception,
         m1Store < exStore & ~exception,
@@ -2382,7 +2390,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1D2 < mux<Logic>(oddTarget & ~exception, c4(14), exD2),
         m1D2v < ~exception & (exD2v | oddTarget),
         m1D2late < exD2late,
-        m1R2 < mux<Logic>(oddTarget, absTarget, newPtr),
+        // (by the decode, not oddTarget: an absolute branch's m1R2 is used
+        // only when its target is odd, to write R14)
+        m1R2 < mux<Logic>(exBrAbs, absTarget, newPtr),
         if (btb) ...[
           m1BrValid < (exBranch | exIdBr) & ~exception & ~oddTarget,
           m1BrTaken < brTaken | exIdBr,
