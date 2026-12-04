@@ -15,8 +15,8 @@ The bootloader (aka StubOS) contains the minimum it takes to boot.  It can be co
 
 - `help` or `?` which will print a brief help message and command list
 - `set` followed by a {key}={value} couplet
-- `get` followed by {key} which will show the value of the key, if no {key} is present then it will list all available keys
-- `list` which lists all devices names the StubOS knows of
+- `env` followed by {key} which will show the value of the key, if no {key} is present then it will list all available keys
+- `list` which lists all devices names the StubOS knows of (discoverable, if StubOS supports discovery; hardcoded otherwise)
 - `boot` followed by {device name}, which will attempt to boot off of that device.  If no {device name} is present then it will attempt to boot from the default device
 
 #### variables
@@ -38,16 +38,16 @@ TBD
 
 ### Filestructure
 
-*NOTE: The default filesystem is case insensive, filenames may use inconsistant case in these examples*
+*NOTE: SD Filesystems will be FAT32 for the moment and is case insensative, Thin Server supports longer filenames and is case sensative.  I have tried to be consistant with lowercase names, but may have missed some*
 
-- `Boot` — the filesystem we booted from
-    - `Work` - The user directory, and default files from the OS
-    - `Prog` — The default search location for user programs
-    - `OS` — OS related files, logs, config files, etc
+- `boot` — the filesystem we booted from
+    - `work` - The user directory, and default files from the OS
+    - `prog` — The default search location for user programs
+    - `os` — OS related files, logs, config files, etc
         - `boot.do` — If present at boot time, the shell executes this script when it loads
         - `boot.cfg` — If present this file describes what shell to use, what drivers to load, etc
-    - `Temp` — Temporary files, deleted at boot time
-- `Device` — Loaded decice drivers are listed here.  The following are a standard set to assume
+    - `temp` — Temporary files, deleted at boot time
+- `device` — Loaded decice drivers are listed here.  The following are a standard set to assume
     - `thinsrv` — Thin Server
         - `clock` — Time serives
         - `files` - File Server
@@ -63,11 +63,11 @@ Search rules:
 		
 Programs in /boot/Prog can be invoked without the extension, programs located anywhere else need to be fully qualified.  
 
-### Boot.DO
+### boot.do
 
 A shell script that (much like `AUTOEXEC.BAT` in MS-DOS) is run at boot time, just after the shell is loaded, the scripting language is dependant on the shell in question.  It is suggested that this file follow the least common denominator of features in all shells available, or care is made that is is always updated when the shell is changed.
 
-### Boot.CFG
+### boot.cfg
 
 The configuation file is a [TOML](https://toml.io/en/) file that describes the drivers to be loaded, what environment variable must be set, and what the default shell is.  If it is missing the assumed defaults mimic this example:
 
@@ -210,31 +210,36 @@ In the fullness of time it needs to support
 - Parallel pipelines (one per core)
 - Scripting constructs (expressions, if/else/endif, while/loop)
 
-The shell supports the following commands:
+The shell supports the following built in commands (see Mr OS for precident on how they work):
 
-	- {program name} {args} -- launches the program or script with the command line args supplied in the foreground
-	- &{program name} {args} -- launches the program or script with the command line args supplied in the background
-	- proc/ps -- lists running processes
-	- fg
-	- bg
-	- kill
-	- currdir/cwd
-	- list/ls
-	- del/rm
-	- newdir/mkdir
-	- deldir/rmdir
-	- show/stat
-	- echo
-	- copy/cp
-	- move/mv
-	- stats {filename}
-	- write {filename} {text}
-	- append {filename} {text}
-	- alias
-	- set
-	- get
-	- environment/env
-
+| Command | Description|
+| -----------------------  | --------------------------------------------------------------------------------------------- |
+| `{program name} [args]`  | launches the program or script with the command line args supplied in the foreground          |
+| `&{program name} [args]` | launches the program or script with the command line args supplied in the background          |
+| `help`                   | Print the built-in command summary                                                            |
+| `?`                      | Same as `help`                                                                                |
+| `ps`                     | List all core slots (`PID`, `STATE`, `NAME`, plus `[FG]` / `[OUT]` badges)                    |
+| `fg <pid>`               | Attach running worker `pid` to foreground (exclusive output + keyboard input)                 |
+| `fg --fgoutput <pid>`    | Enable console output for `pid` without taking shell keyboard input or muting other cores     |
+| `bg <pid>`               | Mute console output for `pid` (and release foreground input if attached)                      |
+| `kill <pid>`             | Terminate worker `pid` via Trap 14, close its FDs, and free its core                          |
+| `pwd`                    | Print Core 0's current working directory path                                                 |
+| `ls [dir]`               | List directory entries (`<DIR>` tag + filenames)                                              |
+| `pwd`                    | Print Core 0's current working directory path                                                 |
+| `cd [dir]`               | Change Core 0's CWD (absolute, relative, `.`, `..`; no arg returns to `/`)                    |
+| `mkdir <dir>`            | Create a new subdirectory (supports nested paths)                                             |
+| `rmdir <dir>`            | Remove an empty subdirectory (fails if non-empty or in use as any core's CWD)                 |
+| `cat <file>`             | Stream file contents to console (normalizing `\n` to `\r\n`)                                  |
+| `stat <path>`            | Show entry name, byte size, attributes, etc                                                   |
+| `write <file> <text>`    | Create or overwrite `<file>` with `<text>` followed by `\n`                                   |
+| `append <file> <text>`   | Append `<text>\n` to `<file>` (creating it if it does not exist)                              |
+| `cp <src> <dst>`         | Copy file `<src>` to `<dst>` across directories or cluster chains                             |
+| `mv <src> <dst>`         | Rename or move file/directory `<src>` to `<dst>` (updates `..` on dir move)                   |
+| `rm <file>`              | Delete a file                                                                                 |
+| `echo <text>`            | Print `<text>` to console                                                                     |
+| `set <name> <value>      | Set's environment variable {name} to {value}                                                  |
+| `env [name]              | Prints the value of environement variable {name} if present, all environment variables if not |
+| `clear`                  | Clear terminal screen and home cursor (`ESC[2J ESC[H`)                                        |
 
 
 
