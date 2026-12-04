@@ -84,6 +84,7 @@ import '../alu.dart';
 import '../constants.dart';
 import '../cpu_config.dart';
 import '../divider.dart';
+import '../ks_adder.dart';
 import 'multiplier_stages.dart';
 import 'particle_deep_core.dart';
 
@@ -257,6 +258,9 @@ class ParticleGhzCore extends Module {
       throw ArgumentError('sramCycles must be 1 or 2 (got ${config.sramCycles})');
     }
     final mc = config.sramCycles == 2;
+    // (592c) The adders as Kogge-Stone modules synthesis maps alone
+    final ks = config.ksAdders;
+    Logic plus(Logic a, int k) => ks ? ksAddConst(a, k) : a + Const(k, width: a.width);
     if (mc && !r3) {
       throw ArgumentError('sramCycles 2 needs memReadCycles 3');
     }
@@ -1095,7 +1099,10 @@ class ParticleGhzCore extends Module {
     // Their target, from registers: qPc +/- imm8 * 2
     final iIdOff = (iImm8.zeroExtend(32) << 1).named('iIdOff');
     final iIdTarget =
-        mux<Logic>(iBbra, qPc - iIdOff, qPc + iIdOff).named('iIdTarget');
+        (ks
+                ? ksAdd(qPc, mux<Logic>(iBbra, ~iIdOff, iIdOff), iBbra)
+                : mux<Logic>(iBbra, qPc - iIdOff, qPc + iIdOff))
+            .named('iIdTarget');
 
     final iLinkWrites = iAny([
       ParticleOpcodes.jmp, ParticleOpcodes.rjump,
@@ -1105,8 +1112,8 @@ class ParticleGhzCore extends Module {
         config.enableLongBranches
             ? iOp(ParticleOpcodes.rjumpDisp16)
             : Const(0),
-        qPc + c32(4),
-        qPc + c32(2));
+        plus(qPc, 4),
+        plus(qPc, 2));
 
     // The result's source (one-hot): 0 ALU, 1 constant, 2 Rl (LD), 3 PUSH4,
     // 4 PUSH8, 5 link, 6 LEA, 7 Rr (TRYR)
@@ -1400,12 +1407,13 @@ class ParticleGhzCore extends Module {
       shiftAmount: shAmtX,
       fieldTopIndex: exTopIdx,
       fieldLenNonZero: exLenNz,
+      ksAdders: ks,
     );
 
     // Memory
     // The pointer is A (554g: ID makes Rl A for loads); its step, +/- the
     // size, came from ID
-    final newPtr = (valA + exPtrStep).named('newPtr');
+    final newPtr = (ks ? ksAdd(valA, exPtrStep) : valA + exPtrStep).named('newPtr');
     final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
     final memAccess = exLoad | exStore | exTas;
     final misaligned = (memAccess &
@@ -1425,9 +1433,9 @@ class ParticleGhzCore extends Module {
       offTerm(5, ~exB),
       exBrConstOff,
     ].reduce((a, b) => a | b).named('brOffsetX');
-    final brSum = ([Const(0), exPc.getRange(1, 32), Const(1)].concat() +
-            [Const(0), offsetX, exBrCarry].concat())
-        .named('brSum');
+    final brX = [Const(0), exPc.getRange(1, 32), Const(1)].concat();
+    final brY = [Const(0), offsetX, exBrCarry].concat();
+    final brSum = (ks ? ksAdd(brX, brY) : brX + brY).named('brSum');
     final relTarget = [brSum.getRange(1, 32), exPc[0]].concat();
     final leaAddr = [brSum.getRange(1, 32), exImm16[0]].concat();
     final isZero = valA.eq(0);
@@ -1554,7 +1562,7 @@ class ParticleGhzCore extends Module {
     // already fetched (566): the instruction in EX, or the stream from the
     // queue's head to the fetch address
     final storeWord = m1Addr.getRange(2, 32);
-    final exPc2 = (exPc + c32(2)).getRange(2, 32);
+    final exPc2 = plus(exPc, 2).getRange(2, 32);
     final hitsFetched0 = ((exLive &
                 (storeWord.eq(exPc.getRange(2, 32)) | storeWord.eq(exPc2))) |
             (~rValid &
@@ -1812,7 +1820,7 @@ class ParticleGhzCore extends Module {
     // (refetch it)
     final pqHead = btb ? hwToPc(pq[0]).named('pqHead') : c32(0);
     final iNext = btb
-        ? mux<Logic>(iTwoWord & ~qF[0], qPc + c32(4), qPc + c32(2)).named('iNext')
+        ? mux<Logic>(iTwoWord & ~qF[0], plus(qPc, 4), plus(qPc, 2)).named('iNext')
         : c32(0);
     // A predicted FBRA/BBRA imm8 is right: a hit for its address can only
     // come from it, as any store into the window clears the buffer (MEM1
@@ -2021,8 +2029,8 @@ class ParticleGhzCore extends Module {
         // skips the low halfword)
         fPc < (btb
             ? mux<Logic>(fPredict, hwToPc(fPredHw),
-                [fetchPc.slice(31, 2), Const(0, width: 2)].concat() + c32(4))
-            : [fetchPc.slice(31, 2), Const(0, width: 2)].concat() + c32(4)),
+                plus([fetchPc.slice(31, 2), Const(0, width: 2)].concat(), 4))
+            : plus([fetchPc.slice(31, 2), Const(0, width: 2)].concat(), 4)),
       ], orElse: [
         If(rValid, then: [fPc < rTarget]),
       ]),
@@ -2033,8 +2041,8 @@ class ParticleGhzCore extends Module {
       qPc < mux<Logic>(rValid, rTarget,
           btb
               ? mux<Logic>(pqPop, pqHead,
-                  mux<Logic>(take2, qPc + c32(4), mux<Logic>(take1, qPc + c32(2), qPc)))
-              : mux<Logic>(take2, qPc + c32(4), mux<Logic>(take1, qPc + c32(2), qPc))),
+                  mux<Logic>(take2, plus(qPc, 4), mux<Logic>(take1, plus(qPc, 2), qPc)))
+              : mux<Logic>(take2, plus(qPc, 4), mux<Logic>(take1, plus(qPc, 2), qPc))),
 
       // ---- ID -> EX ----
       // EX's registers load whenever the pipeline isn't held (552d); exValid

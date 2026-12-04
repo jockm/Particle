@@ -62,7 +62,9 @@ export SYNTH_MEMORY_MAX_BITS ?= 4096
 # through ABC, each mapped alone. Mapped with the whole core, ABC lets every
 # path but the deepest grow toward it to save area, and made them ripple
 # carry chains (16 bits: about 3 ns on IHP)
-ifeq ($(PARTICLE_ASIC_CORE),deep)
+# (and the GHz core's with ASIC_KS_ADDERS=1, 592c)
+export PARTICLE_KS_ADDERS ?= 0
+ifneq ($(filter deep,$(PARTICLE_ASIC_CORE))$(filter 1,$(PARTICLE_KS_ADDERS)),)
   export SYNTH_KEEP_MODULES ?= ParticleKsAdd*
 endif
 

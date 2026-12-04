@@ -31,7 +31,8 @@ Future<List<String>> compareGhz(File source, Directory workDir,
     int readCycles = 2,
     int btbEntries = 0,
     int sramCycles = 1,
-    bool deep = false}) async {
+    bool deep = false,
+    bool ks = false}) async {
   final text = source.readAsStringSync();
   final areas = [
     for (final m in RegExp(r';\s*check-memory:\s*(0x[0-9A-Fa-f]+|\d+)\s+(\d+)')
@@ -62,6 +63,7 @@ Future<List<String>> compareGhz(File source, Directory workDir,
           btbEntries: btbEntries,
           sramCycles: sramCycles,
           deep: deep,
+          ks: ks,
         )
       : ghzB1Config(
           pointerModes: has('pointer-modes'),
@@ -141,15 +143,17 @@ void main() {
   // cycles (row 36), every option with branch prediction (582), and
   // reading in three cycles with two-cycle SRAM reads, without and with
   // branch prediction (585)
-  for (final (full, readCycles, btb, sram, deep) in [
-    (false, 2, 0, 1, false),
-    (true, 2, 0, 1, false),
-    (true, 3, 0, 1, false),
-    (true, 2, 16, 1, false),
-    (true, 3, 0, 2, false),
-    (true, 3, 16, 2, false),
+  for (final (full, readCycles, btb, sram, deep, ks) in [
+    (false, 2, 0, 1, false, false),
+    (true, 2, 0, 1, false, false),
+    (true, 3, 0, 1, false, false),
+    (true, 2, 16, 1, false, false),
+    (true, 3, 0, 2, false, false),
+    (true, 3, 16, 2, false, false),
+    // The GHz core's adders as Kogge-Stone modules (592c)
+    (true, 3, 16, 2, false, true),
     // The deep core (step D, 587c-589): its own options as they come
-    (true, 3, 0, 2, true),
+    (true, 3, 0, 2, true, false),
   ]) {
     final which = deep
         ? 'the deep core'
@@ -157,6 +161,7 @@ void main() {
         ? 'every option (B2)${readCycles == 3 ? ', reads in three cycles' : ''}'
             '${sram == 2 ? ', two-cycle SRAM' : ''}'
             '${btb > 0 ? ', branch prediction' : ''}'
+            '${ks ? ', Kogge-Stone adders' : ''}'
         : 'step B1\'s options';
     // GHZ_DIFF_ONLY=deep (say) runs only the variants whose name has it
     final only = Platform.environment['GHZ_DIFF_ONLY'];
@@ -164,7 +169,7 @@ void main() {
     group('Differential ISA test (psim vs ParticleGhzCore, $which)', () {
       for (final program in programs) {
         test(program.uri.pathSegments.last, () async {
-          final diffs = await compareGhz(program, workDir, full: full, readCycles: readCycles, btbEntries: btb, sramCycles: sram, deep: deep);
+          final diffs = await compareGhz(program, workDir, full: full, readCycles: readCycles, btbEntries: btb, sramCycles: sram, deep: deep, ks: ks);
           expect(diffs, isEmpty, reason: diffs.join('\n'));
         }, timeout: const Timeout(Duration(minutes: 5)));
       }
@@ -172,7 +177,7 @@ void main() {
         test('random program, seed $seed', () async {
           final source = File('${workDir.path}/random_$seed.asm')
             ..writeAsStringSync(randomProgram(seed));
-          final diffs = await compareGhz(source, workDir, full: full, readCycles: readCycles, btbEntries: btb, sramCycles: sram, deep: deep);
+          final diffs = await compareGhz(source, workDir, full: full, readCycles: readCycles, btbEntries: btb, sramCycles: sram, deep: deep, ks: ks);
           expect(diffs, isEmpty, reason: '${source.path}\n${diffs.join('\n')}');
         }, timeout: const Timeout(Duration(minutes: 5)));
       }

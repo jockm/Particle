@@ -47,6 +47,10 @@ class ParticleAlu extends Module {
   /// Whether it makes the adder's operations (default: yes).
   final bool withAdder;
 
+  /// Whether its adder is a Kogge-Stone module of its own (default: no;
+  /// see CpuConfig.ksAdders).
+  final bool ksAdders;
+
   Logic get result => output('result');
   Logic get isZero => output('isZero');
   Logic get isNegative => output('isNegative');
@@ -71,6 +75,7 @@ class ParticleAlu extends Module {
     Logic? fieldLenNonZero,
     this.part = AluPart.all,
     this.withAdder = true,
+    this.ksAdders = false,
     super.name = 'particle_alu',
   }) {
     operandA = addInput('operandA', operandA, width: ParticleWidths.word);
@@ -127,7 +132,7 @@ class ParticleAlu extends Module {
     final addX = [Const(0), a, Const(1)].concat();
     final addY = [Const(0), b ^ ones(subtract), subtract].concat();
     final sum = Logic(name: 'alu_sum', width: w + 2);
-    sum <= (part == AluPart.all
+    sum <= (part == AluPart.all && !ksAdders
         ? addX + addY
         : ksAdd(addX, addY));
     final addOut = sum.getRange(1, w + 1);
@@ -254,7 +259,7 @@ class ParticleAlu extends Module {
     }
 
     // ---- The rest ----
-    final negOut = Const(0, width: w) - a;
+    final negOut = ksAdders ? ksAddConst(~a, 1) : Const(0, width: w) - a;
     final rev32Out = [
       a.getRange(0, 8),
       a.getRange(8, 16),

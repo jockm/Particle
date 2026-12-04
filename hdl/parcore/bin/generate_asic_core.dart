@@ -6,7 +6,7 @@
 //
 // dart run bin/generate_asic_core.dart --config <name> --out <dir>
 //     [--clock-mhz <n>] [--platform <ORFS platform>] [--read-cycles 2|3]
-//     [--btb <entries>] [--sram-cycles 1|2]
+//     [--btb <entries>] [--sram-cycles 1|2] [--ks-adders 0|1]
 //
 // Writes <dir>/particle_core.sv: ParticleCpuCore as the top module, every
 // port a pin. Its memory ports are timed in the ORFS constraints
@@ -43,6 +43,9 @@
 // --sram-cycles 2 (with --read-cycles 3) gives the SRAM two cycles for a
 // read, each memory in two banks (CpuConfig.sramCycles, step D1, 585; on
 // ihp-sg13g2 two RM_IHPSG13_1P_256x64 a memory); the default is 1.
+// --ks-adders 1 makes the GHz core's adders Kogge-Stone modules synthesis
+// maps alone (CpuConfig.ksAdders, 592c; the deep core's always are); the
+// default is 0.
 //
 // This is in the parcore package because it needs ParcoreConfig as well as
 // the core.
@@ -61,7 +64,7 @@ Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
       'single|conductor|core0|core1|core2|core3|ghz|ghzfull|deep --out <dir> [--clock-mhz <n>] '
-      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3] [--btb <entries>] [--sram-cycles 1|2]');
+      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3] [--btb <entries>] [--sram-cycles 1|2] [--ks-adders 0|1]');
   exit(2);
 }
 
@@ -97,11 +100,12 @@ Future<void> main(List<String> args) async {
     'read-cycles': '2',
     'btb': '0',
     'sram-cycles': '1',
+    'ks-adders': '0',
   };
   for (var i = 0; i < args.length; i++) {
     final opt = args[i];
     if (!['--config', '--out', '--clock-mhz', '--platform', '--read-cycles', '--btb',
-          '--sram-cycles']
+          '--sram-cycles', '--ks-adders']
         .contains(opt)) {
       usage('unknown option: $opt');
     }
@@ -126,6 +130,9 @@ Future<void> main(List<String> args) async {
     usage('--sram-cycles 2 needs --read-cycles 3');
   }
 
+  final ksAdders = opts['ks-adders'];
+  if (ksAdders != '0' && ksAdders != '1') usage('--ks-adders is 0 or 1');
+
   Logic pin(String n, [int width = 1]) => Logic(name: n, width: width);
   if (name == 'ghz' || name == 'ghzfull' || name == 'deep') {
     // The node's SRAM macros, each memory one macro's worth (572)
@@ -140,7 +147,8 @@ Future<void> main(List<String> args) async {
         .withTcmSizeBytes(bytes)
         .withMemReadCycles(readCycles)
         .withBtbEntries(btbEntries)
-        .withSramCycles(sramCycles);
+        .withSramCycles(sramCycles)
+        .withKsAdders(ksAdders == '1');
     final top = ParticleGhzTop(
       clk: pin('clk'),
       reset: pin('reset'),

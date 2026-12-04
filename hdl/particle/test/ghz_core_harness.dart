@@ -67,12 +67,14 @@ CpuConfig ghzFullConfig({
   int btbEntries = 0,
   int sramCycles = 1,
   bool deep = false,
+  bool ks = false,
 }) =>
     CpuConfig(
       memReadCycles: readCycles,
       btbEntries: btbEntries,
       sramCycles: sramCycles,
       deepCore: deep,
+      ksAdders: ks,
       enableMultiplier: multiplier,
       enableDivider: divider,
       enableShadowBank: shadowBank,

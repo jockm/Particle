@@ -120,6 +120,12 @@ class CpuConfig {
   /// stages laid out for about 1 ns of logic each at 130 nm. Default: false.
   final bool deepCore;
 
+  /// ParticleGhzCore only: its adders as Kogge-Stone modules of their own
+  /// (ks_adder.dart), which synthesis can keep apart and map alone (592c;
+  /// the deep core's always are). Mapped with the whole core, ABC lets every
+  /// path but the deepest grow toward it to save area. Default: false.
+  final bool ksAdders;
+
   /// Base address for shared MMIO / external memory bus window
   final int mmioBaseAddr;
 
@@ -167,6 +173,7 @@ class CpuConfig {
     this.btbEntries = 0,
     this.sramCycles = 1,
     this.deepCore = false,
+    this.ksAdders = false,
     this.mmioBaseAddr = 0xF0000000,
     this.enableUlx3sFtdiUart = true,
     this.ulx3sUartFifoChannel = 0,
@@ -198,6 +205,9 @@ class CpuConfig {
   /// The same with ParticleGhzCore's deep pipeline (or not).
   CpuConfig withDeepCore([bool deep = true]) => _copy(deepCore: deep);
 
+  /// The same with ParticleGhzCore's adders as Kogge-Stone modules (or not).
+  CpuConfig withKsAdders([bool ks = true]) => _copy(ksAdders: ks);
+
   CpuConfig _copy(
           {int? systemClockHz,
           int? imemBytes,
@@ -205,7 +215,8 @@ class CpuConfig {
           int? memReadCycles,
           int? btbEntries,
           int? sramCycles,
-          bool? deepCore}) =>
+          bool? deepCore,
+          bool? ksAdders}) =>
       CpuConfig(
         trapTableBase: trapTableBase,
         trapStrideBytes: trapStrideBytes,
@@ -229,6 +240,7 @@ class CpuConfig {
         btbEntries: btbEntries ?? this.btbEntries,
         sramCycles: sramCycles ?? this.sramCycles,
         deepCore: deepCore ?? this.deepCore,
+        ksAdders: ksAdders ?? this.ksAdders,
         mmioBaseAddr: mmioBaseAddr,
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,
