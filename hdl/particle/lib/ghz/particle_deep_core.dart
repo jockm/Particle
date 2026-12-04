@@ -1053,8 +1053,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final idLo = ksAddCarry(idPc.getRange(0, 10),
         mux<Logic>(xBbra, ~xIdOff.getRange(0, 10), xIdOff.getRange(0, 10)), xBbra);
     final idPcHi = idPc.getRange(10, 32);
-    final idHiInc = ksAdd(idPcHi, Const(1, width: 22));
-    final idHiDec = ksAdd(idPcHi, Const(0x3FFFFF, width: 22));
+    final idHiInc = ksAddConst(idPcHi, 1);
+    final idHiDec = ksAddConst(idPcHi, -1);
     final xIdTarget = [
       mux<Logic>(xBbra, mux<Logic>(idLo.carry, idPcHi, idHiDec),
           mux<Logic>(idLo.carry, idHiInc, idPcHi)),
@@ -1069,8 +1069,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
         config.enableLongBranches
             ? xOp(ParticleOpcodes.rjumpDisp16)
             : Const(0),
-        ksAdd(idPc, c32(4)),
-        ksAdd(idPc, c32(2)));
+        ksAddConst(idPc, 4),
+        ksAddConst(idPc, 2));
 
     // The result's source (one-hot): 0 ALU, 1 constant, 2 Rl (LD), 3 PUSH4,
     // 4 PUSH8, 5 link, 6 LEA, 7 Rr (TRYR)
@@ -1636,7 +1636,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // (deep core) Six constant adds, picked by the step: each is a short
     // carry chain, not a 32-bit adder
     final ptrAdds = [
-      for (final step in [1, 2, 4, -1, -2, -4]) ksAdd(valA, c32(step & 0xFFFFFFFF)),
+      for (final step in [1, 2, 4, -1, -2, -4]) ksAddConst(valA, step),
     ];
     final newPtr = [
       for (var k = 0; k < 6; k++) ptrAdds[k] & exStepOH[k].replicate(32),
@@ -2369,8 +2369,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
             // (deep core: both next words made beside the pick, from the
             // registers, so the redirect's select comes last)
             : mux<Logic>(rValid,
-                [ksAdd(rTarget.slice(31, 2), Const(1, width: 30)), Const(0, width: 2)].concat(),
-                [ksAdd(fPc.slice(31, 2), Const(1, width: 30)), Const(0, width: 2)].concat())),
+                [ksAddConst(rTarget.slice(31, 2), 1), Const(0, width: 2)].concat(),
+                [ksAddConst(fPc.slice(31, 2), 1), Const(0, width: 2)].concat())),
       ], orElse: [
         If(rValid, then: [fPc < rTarget]),
       ]),
@@ -2402,7 +2402,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
         // read and the length in front of a 32-bit carry chain: the worst
         // path on IHP, 3.1 ns)
         ringPc < mux<Logic>(alPush,
-            mux<Logic>(alTwo, ksAdd(ringPc, c32(4)), ksAdd(ringPc, c32(2))), ringPc),
+            mux<Logic>(alTwo, ksAddConst(ringPc, 4), ksAddConst(ringPc, 2)), ringPc),
         for (var i = 0; i < ringN; i++)
           If(~appendCount.eq(0) & ringTail.eq(Const(i, width: 4)), then: [
             ring[i] < app0,

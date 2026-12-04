@@ -58,6 +58,14 @@ export SDC_FILE        = $(PARTICLE_ASIC_DIR)/constraint.sdc
 # limit, 4096 bits, covers them)
 export SYNTH_MEMORY_MAX_BITS ?= 4096
 
+# The deep core's Kogge-Stone adders (ks_adder.dart) keep their hierarchy
+# through ABC, each mapped alone. Mapped with the whole core, ABC lets every
+# path but the deepest grow toward it to save area, and made them ripple
+# carry chains (16 bits: about 3 ns on IHP)
+ifeq ($(PARTICLE_ASIC_CORE),deep)
+  export SYNTH_KEEP_MODULES ?= ParticleKsAdd*
+endif
+
 export PLACE_DENSITY_LB_ADDON ?= 0.15
 
 ifneq ($(filter ghz ghzfull deep,$(PARTICLE_ASIC_CORE)),)
