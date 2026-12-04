@@ -203,6 +203,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final exRl = Logic(name: 'exRl', width: 4);
     final exImm16 = Logic(name: 'exImm16', width: 16);
     final exAluOp = Logic(name: 'exAluOp', width: 5);
+    // (deep core) The operation one-hot, decoded in D1
+    final exAluOH = Logic(name: 'exAluOneHot', width: 32);
     // The rotator's amount, B's low bits inverted for a left shift or
     // rotate, made in ID (556b); whether it's left; SBEXTR's top field bit
     // and len != 0 (556c)
@@ -654,16 +656,30 @@ extension ParticleDeepBuild on ParticleGhzCore {
                 !ParticleOpcodes.waitHaltOps.contains(code)))
           code,
     ];
-    // (deep core: a table on the opcode)
+    // (deep core) Tables on the opcode as gates: each bit an OR, over the
+    // high nibble's 16 values, of that value decoded ANDed with an OR of
+    // the low nibble's decoded values. A constant case statement would
+    // become a ROM in Yosys, which then moves D2's register (and its
+    // enable, D2's late advance) in front of the ROM's address
+    final opHi = [for (var h = 0; h < 16; h++) xOpcode.slice(7, 4).eq(Const(h, width: 4))];
+    final opLo = [for (var l = 0; l < 16; l++) xOpcode.slice(3, 0).eq(Const(l, width: 4))];
+    Logic opBit(bool Function(int code) on) {
+      final terms = <Logic>[];
+      for (var h = 0; h < 16; h++) {
+        final los = [for (var l = 0; l < 16; l++) if (on((h << 4) | l)) opLo[l]];
+        if (los.isEmpty) continue;
+        terms.add(los.length == 16
+            ? opHi[h]
+            : opHi[h] & los.reduce((a, b) => a | b));
+      }
+      return terms.isEmpty ? Const(0) : terms.reduce((a, b) => a | b);
+    }
+    Logic opTable(String name, int width, int Function(int code) value) => [
+          for (var b = 0; b < width; b++) opBit((c) => (value(c) >> b) & 1 == 1),
+        ].rconcat().named(name);
+
     final validSet = validOps.toSet();
-    final xIllegal = Logic(name: 'xIllegal');
-    Combinational([
-      xIllegal < Const(1),
-      Case(xOpcode, [
-        for (var c = 0; c < 256; c++)
-          if (validSet.contains(c)) CaseItem(Const(c, width: 8), [xIllegal < Const(0)]),
-      ]),
-    ]);
+    final xIllegal = opTable('xIllegal', 1, (c) => validSet.contains(c) ? 0 : 1);
     final xFault = (idFault | xIllegal).named('xFault');
 
     // Registers read: A is Rr (R14 for the imm8 forms that read it), B is Rl
@@ -1064,20 +1080,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
         if (kind < 0 && !late) d1Late[c] = false;
       }
     }
-    final xD1Kind = Logic(name: 'xD1Kind', width: 2);
-    final xD1late = Logic(name: 'xD1late');
-    Combinational([
-      xD1Kind < Const(0, width: 2),
-      xD1late < Const(0),
-      Case(xOpcode, [
-        for (var c = 0; c < 256; c++)
-          if (d1Kind[c] != 0 || d1Late[c])
-            CaseItem(Const(c, width: 8), [
-              xD1Kind < Const(d1Kind[c], width: 2),
-              xD1late < Const(d1Late[c] ? 1 : 0),
-            ]),
-      ]),
-    ]);
+    final xD1Kind = opTable('xD1Kind', 2, (c) => d1Kind[c]);
+    final xD1late = opTable('xD1late', 1, (c) => d1Late[c] ? 1 : 0);
     final xD1 = mux<Logic>(xD1Kind[1],
             mux<Logic>(xD1Kind[0], xRl, c4(14)), xRr)
         .named('xD1');
@@ -1099,22 +1103,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
       for (var g = 1; g <= 3; g++)
         for (var m = 0; m <= 4; m++) (g << 4) | m,
     };
-    final xD2Bits = Logic(name: 'xD2Bits', width: 4); // ptr, store, load, tryR
-    Combinational([
-      xD2Bits < Const(0, width: 4),
-      Case(xOpcode, [
-        for (var c = 0; c < 256; c++)
-          if (ptrCodes.contains(c) || c == ParticleOpcodes.fifoTryR)
-            CaseItem(Const(c, width: 8), [
-              xD2Bits < Const(
-                  (ptrCodes.contains(c) ? 1 : 0) |
-                      (storeCodes2.contains(c) ? 2 : 0) |
-                      (loadCodes2.contains(c) ? 4 : 0) |
-                      (c == ParticleOpcodes.fifoTryR ? 8 : 0),
-                  width: 4),
-            ]),
-      ]),
-    ]);
+    // ptr, store, load, tryR
+    final xD2Bits = opTable('xD2Bits', 4, (c) =>
+        ptrCodes.contains(c) || c == ParticleOpcodes.fifoTryR
+            ? (ptrCodes.contains(c) ? 1 : 0) |
+                (storeCodes2.contains(c) ? 2 : 0) |
+                (loadCodes2.contains(c) ? 4 : 0) |
+                (c == ParticleOpcodes.fifoTryR ? 8 : 0)
+            : 0);
     final xD2 = mux<Logic>(xD2Bits[3], c4(14), mux<Logic>(xD2Bits[1], xRr, xRl))
         .named('xD2');
     final xD2v = ((xD2Bits[0] & ~(xD2Bits[2] & xRr.eq(xRl))) | xD2Bits[3])
@@ -1255,6 +1251,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final iSrcA = d2(xSrcA, 'SrcA');
     final iSrcB = d2(xSrcB, 'SrcB');
     final iAluOp = d2(xAluOp, 'AluOp');
+    final iAluOH = d2(
+        [for (var o = 0; o < 32; o++) xAluOp.eq(Const(o, width: 5))].rconcat(),
+        'AluOneHot');
     final iAluUseImm = d2(xAluUseImm, 'AluUseImm');
     final iAluImm = d2(xAluImm, 'AluImm');
     final iMul = d2(xMul, 'Mul');
@@ -1460,6 +1459,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       operandA: valA,
       operandB: valB,
       aluOp: exAluOp,
+      aluOneHot: exAluOH,
       shiftAmount: shAmtX,
       fieldTopIndex: exTopIdx,
       fieldLenNonZero: exLenNz,
@@ -1467,12 +1467,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
       part: AluPart.early,
     );
     final exAluLate = AluPart.lateOps
-        .map((o) => exAluOp.eq(Const(o, width: 5)))
+        .map((o) => exAluOH[o])
         .reduce((a, b) => a | b)
         .named('exAluLate');
     // The rotator's first stages (a left rotate goes right by 1, then by
     // the inverted amount), and its masks, for MEM1
-    Logic exOp(int o) => exAluOp.eq(Const(o, width: 5));
+    Logic exOp(int o) => exAluOH[o];
     var exRotV = ParticleRotateStage(valA, exLeft, 1, name: 'deep_rot_left').y;
     for (var k = 0; k < 3; k++) {
       exRotV = ParticleRotateStage(exRotV, shAmtX[k], 1 << k, name: 'deep_rot$k').y;
@@ -1753,28 +1753,30 @@ extension ParticleDeepBuild on ParticleGhzCore {
         .named('lateResult');
     final m1R1Out = Logic(name: 'm1R1Out', width: 32);
     final m1R2Out = Logic(name: 'm1R2Out', width: 32);
-    Combinational([
-      m1R1Out < m1R1,
-      m1R2Out < m1R2,
-      If(m1AluLate, then: [m1R1Out < lateResult]),
-      If(m1FifoR, then: [m1R1Out < fifoPopData]),
-      If(m1TryR, then: [
-        If(~fifoEmpty, then: [m1R1Out < fifoPopData]),
-        m1R2Out < mux<Logic>(fifoEmpty, c32(0), c32(1)),
-      ]),
-      If(m1Stat, then: [m1R1Out < fifoStatus]),
-      if (config.enableMultiplier) If(m1Mul, then: [m1R1Out < mulProd]),
-      If(m1TryW, then: [m1R1Out < mux<Logic>(fifoFull, c32(0), c32(1))]),
+    // (deep core) One AND-OR on the selects, all registers (they exclude
+    // each other: a trap or fault clears the others as it enters MEM1), not
+    // a chain of muxes, which put the late result (first) behind eight
+    Logic m1Term(Logic en, Logic v) => v & en.replicate(32);
+    final tryRHit = (m1TryR & ~fifoEmpty).named('tryRHit');
+    final m1MulSel = config.enableMultiplier ? m1Mul : Const(0);
+    final m1DivSel = divider != null ? m1Div : Const(0);
+    final m1AnySel = (m1AluLate | m1FifoR | tryRHit | m1Stat | m1MulSel |
+            m1TryW | m1Tas | m1DivSel | m1Exc)
+        .named('m1AnySel');
+    m1R1Out <= [
+      m1Term(m1AluLate, lateResult),
+      m1Term(m1FifoR | tryRHit, fifoPopData),
+      m1Term(m1Stat, fifoStatus),
+      if (config.enableMultiplier) m1Term(m1Mul, mulProd),
+      m1Term(m1TryW, (~fifoFull).zeroExtend(32)),
       // TAS: the read (last cycle) comes out of the memory in its write cycle
-      If(m1Tas, then: [
-        m1R1Out < (r3 ? tasRaw : mux<Logic>(m1InWin, imemRData, dmemRData)),
-      ]),
+      m1Term(m1Tas, r3 ? tasRaw : mux<Logic>(m1InWin, imemRData, dmemRData)),
       if (divider != null)
-        If(m1Div, then: [
-          m1R1Out < mux<Logic>(m1DivRem, divider.remainder, divider.quotient),
-        ]),
-      If(m1Exc, then: [m1R1Out < m1R14]),
-    ]);
+        m1Term(m1Div, mux<Logic>(m1DivRem, divider!.remainder, divider.quotient)),
+      m1Term(m1Exc, m1R14),
+      m1Term(~m1AnySel, m1R1),
+    ].reduce((a, b) => a | b);
+    m1R2Out <= mux<Logic>(m1TryR, (~fifoEmpty).zeroExtend(32), m1R2);
 
     // =========================================================================
     // MEM2: a load's data, aligned (byte and halfword loads zero-extend)
@@ -2249,6 +2251,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
         exRl < iRl,
         exImm16 < mux<Logic>(iTwoWord, iImm16, iInst),
         exAluOp < iAluOp,
+        exAluOH < iAluOH,
         exConst < iConst,
         exLink < iLink,
         exConstSum < ([iPc.getRange(1, 32)] .first +

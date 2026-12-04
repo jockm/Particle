@@ -53,11 +53,15 @@ class ParticleAlu extends Module {
   /// pipelined core). [fieldTopIndex] and [fieldLenNonZero] (optional,
   /// together): SBEXTR's top field bit, B's s + len - 1 (6 bits), and
   /// whether len isn't 0. Without them the ALU makes them from B.
+  /// [aluOneHot] (optional): the operation one-hot (32 bits, bit `aluOp`),
+  /// made early by a pipelined core, so no decode is on the ALU's paths
+  /// (the deep core's).
   ParticleAlu({
     required Logic operandA,
     required Logic operandB,
     required Logic aluOp,
     Logic? shiftAmount,
+    Logic? aluOneHot,
     Logic? fieldTopIndex,
     Logic? fieldLenNonZero,
     this.part = AluPart.all,
@@ -66,6 +70,9 @@ class ParticleAlu extends Module {
     operandA = addInput('operandA', operandA, width: ParticleWidths.word);
     operandB = addInput('operandB', operandB, width: ParticleWidths.word);
     aluOp = addInput('aluOp', aluOp, width: 5);
+    if (aluOneHot != null) {
+      _aluOneHot = addInput('aluOneHot', aluOneHot, width: 32);
+    }
     if (shiftAmount != null) {
       _shiftAmount = addInput('shiftAmount', shiftAmount, width: 5);
     }
@@ -85,6 +92,7 @@ class ParticleAlu extends Module {
   }
 
   Logic? _shiftAmount;
+  Logic? _aluOneHot;
   Logic? _fieldTopIndex;
   Logic? _fieldLenNonZero;
 
@@ -94,7 +102,9 @@ class ParticleAlu extends Module {
     final b = input('operandB');
     final aluOp = input('aluOp');
 
-    Logic isOp(int code) => aluOp.eq(Const(code, width: 5));
+    final opHot = _aluOneHot;
+    Logic isOp(int code) =>
+        opHot != null ? opHot[code] : aluOp.eq(Const(code, width: 5));
     Logic anyOp(List<int> codes) =>
         codes.map(isOp).reduce((x, y) => x | y);
     Logic ones(Logic bit) => bit.replicate(w);
@@ -189,6 +199,19 @@ class ParticleAlu extends Module {
 
     // ---- One-bit results ----
     final flag = Logic(name: 'alu_flag');
+    // (early, the deep core's: an AND-OR on the decoded operation, not a
+    // multiplexer on aluOp after the adder's carry)
+    if (part == AluPart.early) {
+      flag <= [
+        isOp(AluOps.slt) & ltu,
+        isOp(AluOps.sslt) & lts,
+        isOp(AluOps.sle) & (ltu | eq),
+        isOp(AluOps.ssle) & (lts | eq),
+        isOp(AluOps.seq) & eq,
+        isOp(AluOps.sne) & ~eq,
+        isOp(AluOps.nez) & a.neq(0),
+      ].reduce((x, y) => x | y);
+    } else {
     Combinational([
       Case(aluOp, [
         CaseItem(Const(AluOps.slt, width: 5), [flag < ltu]),
@@ -203,6 +226,7 @@ class ParticleAlu extends Module {
         flag < Const(0),
       ]),
     ]);
+    }
 
     // ---- The rest ----
     final negOut = Const(0, width: w) - a;
