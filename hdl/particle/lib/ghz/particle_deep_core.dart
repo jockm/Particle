@@ -219,7 +219,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // (deep core) A register-offset transfer taken: its target, made in EX,
     // redirects from MEM1; and MEM1's PC + 2
     final m1LateBr = Logic(name: 'm1LateBr');
+    // (deep core) A register-offset branch's target, staggered as the add
+    // is: the low 16 bits of pc/2 + offset in EX, the high 15 in MEM1
     final m1LateTarget = Logic(name: 'm1LateTarget', width: 32);
+    final m1LateLo = Logic(name: 'm1LateLo', width: 16);
+    final m1LateC = Logic(name: 'm1LateC');
+    final m1LatePcHi = Logic(name: 'm1LatePcHi', width: 15);
+    final m1LateOffHi = Logic(name: 'm1LateOffHi', width: 15);
+    final m1LatePc0 = Logic(name: 'm1LatePc0');
     final m1Pc2 = Logic(name: 'm1Pc2', width: 32);
     final exLink = Logic(name: 'exLink', width: 32); // PC + 2 (or + 4)
     // The result's source (one-hot): ALU, constant, Rl (LD), PUSH4, PUSH8,
@@ -334,6 +341,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // registered the read (tasRaw)
     final m1TasThird = r3 ? Logic(name: 'm1TasThird') : Const(0);
     final tasRaw = Logic(name: 'tasRaw', width: 32);
+    // (deep core) Both memories' words, the window picking after
+    final tasRawI = Logic(name: 'tasRawI', width: 32);
     // (deep core, 586a) A store's lanes and mask, made in EX, so the
     // memories' data pins come from registers
     final m1StData = Logic(name: 'm1StData', width: 32);
@@ -1038,8 +1047,19 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // Their target, from registers: qPc +/- imm8 * 2
     final xIdOff = (xImm8.zeroExtend(32) << 1).named('xIdOff');
     // (deep core: one Kogge-Stone adder, the offset inverted for BBRA)
-    final xIdTarget = ksAdd(idPc, mux<Logic>(xBbra, ~xIdOff, xIdOff), xBbra)
-        .named('xIdTarget');
+    // (deep core) Carry-select: the offset is under 1 KB, so the low 10
+    // bits add and the high 22 are the PC's, or one more or one less, made
+    // beside them from the skid register
+    final idLo = ksAddCarry(idPc.getRange(0, 10),
+        mux<Logic>(xBbra, ~xIdOff.getRange(0, 10), xIdOff.getRange(0, 10)), xBbra);
+    final idPcHi = idPc.getRange(10, 32);
+    final idHiInc = ksAdd(idPcHi, Const(1, width: 22));
+    final idHiDec = ksAdd(idPcHi, Const(0x3FFFFF, width: 22));
+    final xIdTarget = [
+      mux<Logic>(xBbra, mux<Logic>(idLo.carry, idPcHi, idHiDec),
+          mux<Logic>(idLo.carry, idHiInc, idPcHi)),
+      idLo.sum,
+    ].concat().named('xIdTarget');
 
     final xLinkWrites = xAny([
       ParticleOpcodes.jmp, ParticleOpcodes.rjump,
@@ -1049,8 +1069,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
         config.enableLongBranches
             ? xOp(ParticleOpcodes.rjumpDisp16)
             : Const(0),
-        idPc + c32(4),
-        idPc + c32(2));
+        ksAdd(idPc, c32(4)),
+        ksAdd(idPc, c32(2)));
 
     // The result's source (one-hot): 0 ALU, 1 constant, 2 Rl (LD), 3 PUSH4,
     // 4 PUSH8, 5 link, 6 LEA, 7 Rr (TRYR)
@@ -1675,8 +1695,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // (deep core) A constant offset's target came from D2; a register
     // offset's is made here and redirects from MEM1
     final exRegBr = (exBranch & exOffSel.or()).named('exRegBr');
-    final regSum = ksAdd(exPc.getRange(1, 32), offsetX, exBrCarry).named('regBrSum');
-    final regTarget = [regSum, exPc[0]].concat().named('regBrTarget');
+    final regLo = ksAddCarry(exPc.getRange(1, 17), offsetX.getRange(0, 16), exBrCarry);
+    m1LateTarget <= [
+      ksAdd(m1LatePcHi, m1LateOffHi, m1LateC),
+      m1LateLo,
+      m1LatePc0,
+    ].concat();
     final relTarget = [exConstSum, exPc[0]].concat();
     final leaAddr = [exConstSum, exImm16[0]].concat();
     final isZero = valA.eq(0);
@@ -1932,7 +1956,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       if (config.enableMultiplier) m1Term(m1Mul, mulProd),
       m1Term(m1TryW, (~fifoFull).zeroExtend(32)),
       // TAS: the read (last cycle) comes out of the memory in its write cycle
-      m1Term(m1Tas, r3 ? tasRaw : mux<Logic>(m1InWin, imemRData, dmemRData)),
+      m1Term(m1Tas, r3 ? mux<Logic>(m1InWin, tasRawI, tasRaw) : mux<Logic>(m1InWin, imemRData, dmemRData)),
       if (divider != null)
         m1Term(m1Div, mux<Logic>(m1DivRem, divider!.remainder, divider.quotient)),
       m1Term(m1Exc, m1R14),
@@ -2342,7 +2366,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
         fPc < (btb
             ? mux<Logic>(fPredict, hwToPc(fPredHw),
                 [fetchPc.slice(31, 2), Const(0, width: 2)].concat() + c32(4))
-            : [fetchPc.slice(31, 2), Const(0, width: 2)].concat() + c32(4)),
+            // (deep core: both next words made beside the pick, from the
+            // registers, so the redirect's select comes last)
+            : mux<Logic>(rValid,
+                [ksAdd(rTarget.slice(31, 2), Const(1, width: 30)), Const(0, width: 2)].concat(),
+                [ksAdd(fPc.slice(31, 2), Const(1, width: 30)), Const(0, width: 2)].concat())),
       ], orElse: [
         If(rValid, then: [fPc < rTarget]),
       ]),
@@ -2369,8 +2397,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
             mux<Logic>(alTwo, ringCount - Const(2, width: 5), ringCount - Const(1, width: 5)),
             ringCount) +
             appendCount.zeroExtend(5),
+        // (Kogge-Stone written out: as two $add cells Yosys's opt_share
+        // made one adder of a picked constant, which put the head's 16:1
+        // read and the length in front of a 32-bit carry chain: the worst
+        // path on IHP, 3.1 ns)
         ringPc < mux<Logic>(alPush,
-            mux<Logic>(alTwo, ringPc + c32(4), ringPc + c32(2)), ringPc),
+            mux<Logic>(alTwo, ksAdd(ringPc, c32(4)), ksAdd(ringPc, c32(2))), ringPc),
         for (var i = 0; i < ringN; i++)
           If(~appendCount.eq(0) & ringTail.eq(Const(i, width: 4)), then: [
             ring[i] < app0,
@@ -2550,7 +2582,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1LateKind < exLateKind,
         m1InWin < checkEff(inWindow),
         m1Io < checkEff(isIo),
-        m1LateTarget < regTarget,
+        m1LateLo < regLo.sum,
+        m1LateC < regLo.carry,
+        m1LatePcHi < exPc.getRange(17, 32),
+        m1LateOffHi < offsetX.getRange(16, 31),
+        m1LatePc0 < exPc[0],
         m1Addr < effAddr,
         m1WData < valB,
         m1StData < exStData,
@@ -2616,7 +2652,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
                     : m1Live & m1Tas & m1TasSecond,
                 then: [
               m1TasThird < Const(1),
-              tasRaw < mux<Logic>(m1InWin, imemRData, dmemRData),
+              tasRaw < dmemRData,
+              tasRawI < imemRData,
             ]),
           If(divStart, then: [m1DivStarted < Const(1)]),
         ], orElse: [
