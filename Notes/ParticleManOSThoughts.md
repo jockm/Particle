@@ -191,6 +191,17 @@ type DeviceSpecialArgs {
     u8           data[];
     u8           result[]
 }
+
+type DeviceMetadata {
+    u32 size; // Read only
+    bool canRead; // Read/Write
+    bool canWrite; // Read/Write
+}
+
+type DeviceContainerEntry {
+    string name;
+
+
 ```
 
 Drivers can be proxies for other drivers.  For example [ThinServer](https://github.com/jockm/ThinServer) handles UI, Filesystem, Clock, and Network proxy; which is a lot of jobs. The driver might choose to make the pseudo entries `fileserver`, `ui`, `clock`, and `net`, or the ThinService device could choose not to be public (and show up in the device tree), and have four proxy drivers instead.

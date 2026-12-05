@@ -12,7 +12,7 @@ MicroRISC4's Mr4OS (`Documentation/mr4os_guide.md` in that repository) is the pr
 
 **Priority.** By the working rules, compiler, firmware and OS work waits until Particle runs at 700 MHz or more at 130 nm. This document is the plan for when that work starts. Until then, only agreeing on this document goes ahead; the ThinServer team can take up its proposal whenever it suits them.
 
-Questions continue from the last number used (594): they start at **595**. 595–609 are answered (section 2); 602 and 610 are open (section 15).
+Questions continue from the last number used (594): they start at **595**. 595–610 are all answered (section 2).
 
 ---
 
@@ -75,7 +75,9 @@ Questions continue from the last number used (594): they start at **595**. 595�
 | 606 | StubOS's network variables as in section 4.2. | Answer |
 | 607 | The driver table changes of section 8.1. | Answer |
 | 608 | The ThinServer additions, in the proposal's order. | Answer |
-| 609 | The console is the serial port. A ThinServer console comes later and also belongs to the kernel, so the kernel needs a way to switch its primary console (question 610). | Answer |
+| 609 | The console is the serial port. A ThinServer console comes later and also belongs to the kernel, so the kernel needs a way to switch its primary console (610). | Answer |
+| 602 | The trap vectors of section 6.2. | Answer |
+| 610 | Switching the primary console as in section 6.5. | Answer |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -202,7 +204,7 @@ free -> loading -> running <-> waiting for OS -> stopping -> free
 
 ### 6.2 Traps and vectors
 
-Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an undefined opcode, so Mr4OS's "kill with trap 14" can't carry over. Recommended (question 602):
+Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an undefined opcode, so Mr4OS's "kill with trap 14" can't carry over. Agreed (602):
 
 | Vector | On a worker | On core 0 |
 |---|---|---|
@@ -252,7 +254,7 @@ As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header 
 
 **Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background; Ctrl-C kills it. A process's ThinServer window (section 10.3) is separate from the console and isn't muted.
 
-**A second console, later.** ThinServer is to get a serial console too (a terminal in a window), and it will also belong to the kernel. So the kernel has one **primary console** at a time, and a way to switch it. Proposed (question 610):
+**A second console, later.** ThinServer is to get a serial console too (a terminal in a window), and it will also belong to the kernel. So the kernel has one **primary console** at a time, and a way to switch it. Agreed (610):
 
 * The console is a role filled by a device: `/device/serial` (the board's serial port, always present) and later `/device/thinsrv/console`. The kernel reads and writes the primary console through the driver table, so nothing above the kernel knows which it is.
 * It starts as the serial port. `console = "thinsrv"` in `boot.cfg`'s environment, or the shell command `console <device>`, switches it. A switch moves keyboard input and all console output; the old console gets one line saying where the console went.
@@ -267,7 +269,7 @@ As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header 
 
 | Kind | Runs | Entry | Example |
 |---|---|---|---|
-| Mini program | Inside core 0, as a task | `miniMain(args)`; returning ends it | `shell.mod`; a cleaner of `/boot/temp` run periodically |
+| Mini program | Inside core 0, as a task | `ModuleMain(args)`; returning ends it | `shell.mod`; a cleaner of `/boot/temp` run periodically |
 | Monitor | Inside core 0, as a task, for the life of the system | As a mini program, but expected never to return | A time keeper; a log writer |
 | Driver | Inside core 0, called by the kernel | The driver table (section 8) | `thinsrv.mod`, `sd.mod` |
 | Library | In core 0, or in a worker beside its program | Its exported functions, through its dispatch stub | A string-formatting library |
@@ -309,14 +311,14 @@ A module is loaded wherever the kernel (or a stub) has room. It works from any a
 As the notes describe: a library begins with a hidden dispatch stub and a function table. A call to `MyFunc` becomes a call to the library's dispatcher with `MyFunc`'s index; the dispatcher checks the index and jumps through the table:
 
 ```assembly
-_dispatch:                  ; R12 = index; R14 = return address; R1–R4 and the stack as the function expects
-    LDI     R13, EXPORT_COUNT
+_Dispatch:                  ; R12 = index; R14 = return address; R1–R4 and the stack as the function expects
+    LDI     R13, ExportCount
     LD      R11, R12
     SLT     R11, R13            ; R11 = 1 when index < count (unsigned)
-    BRA.Z   R11, bad_index      ; out of range: return an error
+    BRA.Z   R11, BadIndex       ; out of range: return an error
     JTBL    R12, 4              ; a table of 2-word BRA, one per export
-    BRA     _myfunc
-    BRA     _otherfunc
+    BRA     _MyFunc
+    BRA     _OtherFunc
     ...
 ```
 
@@ -355,16 +357,17 @@ A driver is a library that exports this table, at these indices, in this order (
 | 4 | `write` | `DeviceHandle, u8 buffer[]` | `u32 written, DeviceErr` |
 | 5 | `position` | `DeviceHandle` | `u32 pos, DeviceErr` |
 | 6 | `relocate` | `DeviceHandle, u32 position` | `u32 pos, DeviceErr` |
-| 7 | `readentry` | `DeviceHandle, ContainerEntry entry` | `u32 read, DeviceErr` |
+| 7 | `readEntry` | `DeviceHandle, DeviceContainerEntry entry` | `u32 read, DeviceErr` |
 | 8 | `delete` | `string name` | `DeviceErr` |
 | 9 | `rename` | `string name, string newName` | `DeviceErr` |
 | 10 | `meta` | `string name` | `DeviceMetadata, DeviceErr` |
 | 11 | `meta` | `DeviceHandle` | `DeviceMetadata, DeviceErr` |
-| 12 | `setmeta` | `string name, DeviceMetadata` | `DeviceErr` |
+| 12 | `setMeta` | `string name, DeviceMetadata` | `DeviceErr` |
 | 13 | `special` | `DeviceSpecialArgs` | `u32 len, DeviceErr` |
 
 Changes from the notes (607, agreed):
 
+* `readentry` and `setmeta` are spelled `readEntry` and `setMeta`, so every name is camelCase (section 13.1).
 * `read` takes no separate length: an Action array (slice) carries its own, so the length is the slice's.
 * The two `meta` are an Action overload, so they need two indices (10 and 11).
 * `mkdir` is `open` with `create` and a container type; `rmdir` is `delete` on a container.
@@ -423,7 +426,33 @@ type DeviceSpecialArgs {
 };
 ```
 
-`DeviceMetadata` and `ContainerEntry` are still to be written: at least the type, size, attributes and (where the device has them) times.
+`DeviceMetadata` starts small and grows as better filesystems are supported:
+
+```c
+type DeviceMetadata {
+    u32  size;      // read only
+    bool canRead;   // read and write (setMeta)
+    bool canWrite;  // read and write (setMeta)
+};
+
+type DeviceContainerEntry {
+    string          name;
+    DeviceEntryType entryType;
+    DeviceMetadata  meta;
+};
+```
+
+Putting `DeviceMetadata` in each `DeviceContainerEntry` is practical: both devices planned already have it in their directory entries, so `ls` needs no extra call per entry.
+
+| Field | ThinServer (`FILE_LIST_RESP`, `FILE_STAT_RESP`) | FAT32 (a directory entry) |
+|---|---|---|
+| `name` | `name` (32 bytes until long names, 10.4) | The short name, or the long name if the driver reads them |
+| `entryType` | `entry_type`: `FILE` is `DeviceEntryRegular`, `DIR` is `DeviceEntryContainer` | The directory attribute |
+| `size` | `size_lo`, `size_hi`; 0 for a directory | The size field; 0 for a directory |
+| `canRead` | Always true (the server only lists what it can read) | Always true |
+| `canWrite` | `attr_flags` bit 0 (read-only) clear | The read-only attribute clear |
+
+`setMeta` changes `canWrite` through ThinServer's `FILE_SETMETA` (step 7 of 10.4) or the FAT32 read-only attribute; `canRead` can't be cleared on either device, so asking to clear it answers `DeviceErrUnsupported`. `size` is ignored by `setMeta`. Fields added later (times, first) go at the end, so a driver built against an older `DeviceMetadata` still fills in the fields it knows.
 
 ### 8.3 Proxy drivers
 
@@ -515,7 +544,7 @@ ThinServer belongs to another team, so what ParticleMan needs is written as a pr
 | 4 | `DIR_CREATE` (`0x4D`) | `open` with a container type; `mkdir` |
 | 5 | `TIME_GET` (`0x50`, reply `0x51`) | `/device/thinsrv/clock` |
 | 6 | Long names in `FILE_LIST` (a flag) | Names longer than 32 bytes |
-| 7 | `FILE_SETMETA` (`0x4E`), and times in `FILE_STAT_RESP` | The driver's `setmeta` and `meta` |
+| 7 | `FILE_SETMETA` (`0x4E`), and times in `FILE_STAT_RESP` | The driver's `setMeta` and `meta` |
 | 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server without `ip` (the notes' "one day") |
 | 9 | A network proxy (`0x70` group; requirements only) | `/device/thinsrv/net` |
 | 10 | A serial console (requirements only) | `/device/thinsrv/console` (section 6.5) |
@@ -570,7 +599,7 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 | `echo <text>` | Prints the text |
 | `set <name> <value>`, `env [name]` | Environment variables |
 | `clear` | Clears the terminal |
-| `console [device]` | Shows the primary console, or switches it (section 6.5; question 610) |
+| `console [device]` | Shows the primary console, or switches it (section 6.5) |
 
 (The notes list `pwd` twice; once is meant.) Unlike Mr4OS, naming a program runs it, since the search rules (9.1) say where programs are. Quoting rules for arguments and paths are still open, as in the Particle Computer proposal.
 
@@ -578,7 +607,11 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 
 ## 13. Changes to Action and the tools
 
-### 13.1 What to build
+### 13.1 Names
+
+Every new name in Particle's code is CamelCase, never snake_case: functions (`ModuleMain`, `readEntry`, `setMeta`), types (`DeviceHandle`), constants (`ExportCount`) and assembly labels (`_Dispatch`, `BadIndex`). Names that come from another project keep that project's spelling: ThinServer's fields and constants (`session_id`, `THINS_MSG_FILE_READ`) are written as ThinServer writes them, wherever Particle code uses them. StubOS's variables (`bootdev`, `ip`, `myip`) stay one lower-case word each, as the notes have `bootdev`.
+
+### 13.2 What to build
 
 | # | Change | Why |
 |---|---|---|
@@ -595,9 +628,9 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 | 11 | **Multi-line `asm` blocks** | The kernel's trap entry and the stub's loader are easier in Action with them (also wanted for the conductor, road_to_ghz.md) |
 | 12 | **`spawn`** on Particle: layer 5 of the [CSP proposal](Proposals/Action/action_csp_proposal.md), a request to the OS to load a process on a free core and route its channels | Today a compile error on Particle, waiting for ParticleMan |
 | 13 | **`pbuild`** passes `--emit` through, runs the packer, and builds a library's interface | One command, as today |
-| 14 | **psim** loads images (header, relocation), so a module can be tested at two load addresses | Tests of section 13.2 |
+| 14 | **psim** loads images (header, relocation), so a module can be tested at two load addresses | Tests of section 13.3 |
 
-### 13.2 How it's checked
+### 13.3 How it's checked
 
 * A library loaded at two different addresses gives the same results (psim, one core).
 * A program built against version 1.2 of a library runs with 1.5; with 2.0 it is refused at load.
@@ -626,13 +659,9 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 
 ## 15. Open questions
 
-595–601 and 603–609 are answered: see section 2.
+None: 595–610 are answered (section 2).
 
-**602. The vectors of section 6.2.** Recommended as laid out there, for the reasons given under the table: `TRAP 1` keeps vector 1 (it can't move), `MBOX` notifications go to vector 2, a cooperative stop to 3, the timer to 4, and 5–13 stay free. Agree?
-
-**610. Switching the primary console** (section 6.5). Proposed: the console is a role filled by a device (`/device/serial`, later `/device/thinsrv/console`); it starts as the serial port; `console <device>` or `console = "thinsrv"` in `boot.cfg`'s environment switches it, moving input and output together; a lost ThinServer session switches back to the serial port. No mirroring to both at first. Agree?
-
-Still to write, not to decide: what `DeviceMetadata` and `ContainerEntry` hold (phase 1); the Pano G2's MAC address source and whether StubOS keeps its variables in SPI flash (phase 10).
+Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **611**.
 
 ---
 
@@ -642,10 +671,10 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0 | **Agree.** Answer 602 and 610; update this document | No open question blocks phase 1 |
-| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures (with `DeviceMetadata` and `ContainerEntry`), the console role, the I/O core's channel messages; constants generated for Action and assembly from one source | Every later phase builds against these |
+| 0 | **Agree.** Done: 595–610 answered (December 2026) | No open question blocks phase 1 |
+| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures, the console role, the I/O core's channel messages; constants generated for Action and assembly from one source | Every later phase builds against these |
 | 2 | **Toolchain, programs.** `--emit program`, the packer, psim loading images. A program runs at `0x1000` on one psim core with a stand-in stub | A test program loads, runs and exits with its status |
-| 3 | **Toolchain, modules and libraries.** Position-independent mode, relocations, exports, imports, the dispatcher, interfaces, driver conformance (13.1, 3–9) | The checks of 13.2 pass in psim |
+| 3 | **Toolchain, modules and libraries.** Position-independent mode, relocations, exports, imports, the dispatcher, interfaces, driver conformance (13.2, 3–9) | The checks of 13.3 pass in psim |
 | 4 | **psim platform.** The ParticleMan cluster file (core 0, the I/O core, three workers), console input, the UDP device, worker reset | A test on core 0 echoes a datagram through the I/O core to a host socket |
 | 5 | **The I/O core and StubOS.** The datagram service; StubOS's prompt, variables, `list` and `boot`; reading `PARTICLE.OS` from `thinsrv` | psim boots a test OS image from a real `thinsrv` on the host |
 | 6 | **The kernel's core.** Process table, the worker stub, loading and running a program, `TRAP 0` and `TRAP 1`, the first OS calls, console ownership, `kill` and `kill --force`, fault reports | A program prints, reads a file through ThinServer, and exits; a faulting one is reported and its core freed |
