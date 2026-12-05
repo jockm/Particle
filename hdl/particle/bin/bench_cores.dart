@@ -83,6 +83,9 @@ final _ghzCores = [
       '3-cycle reads, BTB-16 and two-cycle SRAM banks (585)'),
   ('deep', 'DEEP', _ghzConfig.withMemReadCycles(3).withSramCycles(2).withDeepCore(),
       'the deep core, as built so far (step D)'),
+  ('deepb', 'DEEPB',
+      _ghzConfig.withMemReadCycles(3).withSramCycles(2).withDeepCore().withBtbEntries(16),
+      'the deep core with BTB-16 (596a)'),
 ];
 
 Never _usage(String m) {

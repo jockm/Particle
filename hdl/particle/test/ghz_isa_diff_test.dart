@@ -154,9 +154,11 @@ void main() {
     (true, 3, 16, 2, false, true),
     // The deep core (step D, 587c-589): its own options as they come
     (true, 3, 0, 2, true, false),
+    // (596a) with branch prediction
+    (true, 3, 16, 2, true, false),
   ]) {
     final which = deep
-        ? 'the deep core'
+        ? 'the deep core${btb > 0 ? ', branch prediction' : ''}'
         : full
         ? 'every option (B2)${readCycles == 3 ? ', reads in three cycles' : ''}'
             '${sram == 2 ? ', two-cycle SRAM' : ''}'

@@ -48,13 +48,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
     if (btbN < 0 || (btbN & (btbN - 1)) != 0) {
       throw ArgumentError('btbEntries must be 0 or a power of two (got $btbN)');
     }
-    // The deep core: no branch target buffer yet (Deep-3 brings one, its
-    // lookup split over F1 and F2); reads in three cycles
-    if (btbN != 0) {
-      throw ArgumentError('the deep core has no branch target buffer yet');
-    }
+    // The deep core: reads in three cycles. Branch prediction (596a, step
+    // 1): the GHz core's branch target buffer for transfers whose target is
+    // a constant (relative branches, FBRA/BBRA imm8), no return stack yet
     if (!r3) throw ArgumentError('the deep core needs memReadCycles 3');
-    const btb = false;
+    final btb = btbN != 0;
     Logic c32(int v) => Const(v & 0xFFFFFFFF, width: 32);
     Logic c4(int v) => Const(v, width: 4);
     Logic c1(bool b) => Const(b ? 1 : 0);
@@ -108,6 +106,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // register, A and B read, 2-word, register-relative branch (A, B), XCHG*
     final ringSrcA = [for (var i = 0; i < ringN; i++) Logic(name: 'ringSrcA$i', width: 4)];
     final ringPreBits = [for (var i = 0; i < ringN; i++) Logic(name: 'ringPre$i', width: 6)];
+    // (596a) A prediction made at the halfword: fetch went on at its target
+    final ringPred = [for (var i = 0; i < ringN; i++) Logic(name: 'ringPred$i')];
     final ringHead = Logic(name: 'ringHead', width: 4);
     final ringCount = Logic(name: 'ringCount', width: 5);
     final ringPc = Logic(name: 'ringPc', width: 32);
@@ -116,6 +116,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final f4SkipLow = mc ? Logic(name: 'f4SkipLow') : Const(0);
     final f4Fault = mc ? Logic(name: 'f4Fault') : Const(0);
     final f4Word = mc ? Logic(name: 'f4Word', width: 32) : Const(0, width: 32);
+    final f4Pred = Logic(name: 'f4Pred');
+    final f4PredSlot = Logic(name: 'f4PredSlot');
     // The skid buffer's entries: the halfword, the next (a 2-word
     // instruction's second), the PC, a fetch fault, and the predecode
     // (552c): the register read as A, whether A and B are read, 2-word,
@@ -123,7 +125,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final skN = 2;
     ({
       Logic hw0, Logic hw1, Logic pc, Logic fault, Logic srcA, Logic usesA,
-      Logic usesB, Logic two, Logic regBrA, Logic regBrB, Logic ser,
+      Logic usesB, Logic two, Logic regBrA, Logic regBrB, Logic ser, Logic pred,
     }) skEntry(int k) => (
           hw0: Logic(name: 'sk${k}Hw0', width: 16),
           hw1: Logic(name: 'sk${k}Hw1', width: 16),
@@ -136,6 +138,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
           regBrA: Logic(name: 'sk${k}RegBrA'),
           regBrB: Logic(name: 'sk${k}RegBrB'),
           ser: Logic(name: 'sk${k}Ser'),
+          pred: Logic(name: 'sk${k}Pred'),
         );
     final sk = [for (var k = 0; k < skN; k++) skEntry(k)];
     final skCount = Logic(name: 'skCount', width: 2);
@@ -173,13 +176,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // the committed one follows calls and returns as they leave EX, and is
     // copied into the speculative one on every redirect
     const rasN = 8;
-    final ras = [for (var i = 0; i < (btb ? rasN : 0); i++) Logic(name: 'ras$i', width: hwBits)];
+    final ras = [for (var i = 0; i < 0; i++) Logic(name: 'ras$i', width: hwBits)];
     final rasTop = Logic(name: 'rasTop', width: 3);
-    final cRas = [for (var i = 0; i < (btb ? rasN : 0); i++) Logic(name: 'cRas$i', width: hwBits)];
+    final cRas = [for (var i = 0; i < 0; i++) Logic(name: 'cRas$i', width: hwBits)];
     final cRasTop = Logic(name: 'cRasTop', width: 3);
     // The predicted targets waiting for ID, oldest first (pushed as fetch
     // predicts, taken as ID takes a marked instruction)
-    const pqN = 4;
+    // (596a: six, for the deep front end's words in flight and its ring)
+    const pqN = 6;
     final pq = [for (var i = 0; i < (btb ? pqN : 0); i++) Logic(name: 'pq$i', width: hwBits)];
     final pqCount = Logic(name: 'pqCount', width: 3);
     // The word in IF2 / IF3 was predicted, and the halfword it ends in
@@ -288,6 +292,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final exPred = Logic(name: 'exPred');
     final exPredTarget = Logic(name: 'exPredTarget', width: 32);
     final exNext = Logic(name: 'exNext', width: 32);
+    final exFall = Logic(name: 'exFall', width: 32);
     final exLastHalf = Logic(name: 'exLastHalf', width: 32);
     final exIdBr = Logic(name: 'exIdBr');
     final exIsCall = Logic(name: 'exIsCall');
@@ -620,21 +625,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
       final eTag = btbPick(btbTag, idx);
       fPredSlot = btbPick(btbSlot, idx).named('fPredSlot');
       final eCtr = btbPick(btbCtr, idx);
-      final eRet = btbPick(btbRet, idx);
-      fPredCall = btbPick(btbCall, idx).named('fPredCall');
-      fPredRet = eRet;
-      // A predicted call's return address: the halfword after its last
-      fRetHw = (fetchPc.getRange(1, winBits) | fPredSlot.zeroExtend(hwBits)) +
-          Const(1, width: hwBits);
-      final eTarget = btbPick(btbTarget, idx);
-      // The speculative return stack as it is this cycle: the committed one
-      // in a redirect's cycle (reloaded a cycle after the redirect is
-      // decided, off its path)
-      rasBase = [
-        for (var i = 0; i < rasN; i++) mux<Logic>(rValid, cRas[i], ras[i]).named('rasBase$i'),
-      ];
-      rasBaseTop = mux<Logic>(rValid, cRasTop, rasTop).named('rasBaseTop');
-      fPredHw = mux<Logic>(eRet, btbPick(rasBase, rasBaseTop), eTarget).named('fPredHw');
+      // (596a, step 1: no return stack; only constant targets are written)
+      fPredHw = btbPick(btbTarget, idx).named('fPredHw');
       fPredict = (fetchIssue &
               eValid &
               eTag.eq(tag) &
@@ -1388,6 +1380,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final iUsesA = d2(xUsesA, 'UsesA');
     final iUsesB = d2(xUsesB, 'UsesB');
     final iPc = d2Pc;
+    final iPredMark = btb ? d2(sk[0].pred, 'PredMark') : Const(0);
+    // (596a) The next instruction's PC (a predicted transfer not taken
+    // goes on there)
+    final iNextPc = btb
+        ? d2(mux<Logic>(sk[0].two & ~idFault, ksAddConst(idPc, 4), ksAddConst(idPc, 2)),
+            'NextPc')
+        : c32(0);
     // The registers whose late writer would stall it (its sources), and
     // whose writer in EX would (a register-relative branch's offset), one-hot
     // without R0
@@ -1528,16 +1527,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // Branch prediction (582): the mark on the instruction's last halfword;
     // a mark on the first halfword of a 2-word instruction means its second
     // isn't (fetch went on at a target): it is refetched, not taken
-    final iPredMark = btb
-        ? mux<Logic>(iTwoWord & ~iFetchFault, qPred[1], qPred[0]).named('iPredMark')
-        : Const(0);
-    final iStale2 = btb
-        ? (iReady & qPred[0] & iTwoWord & ~iFetchFault & ~mboxWant).named('iStale2')
-        : Const(0);
-    final idAdvance = (btb
-            ? iReady & ~iStall & ~hold & ~mboxWant & ~iStale2
-            : iReady & ~iStall & ~hold & ~mboxWant)
-        .named('idAdvance');
+    // (596a) The mark, carried from AL
+    final idAdvance =
+        (iReady & ~iStall & ~hold & ~mboxWant).named('idAdvance');
     // An MBOX trap taken in ID: EX empty, nothing stalled in MEM1 (564)
     final mboxAtId =
         (mboxWant & ~mboxAbandon & ~rValid & ~exValid).named('mboxAtId');
@@ -1757,17 +1749,20 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // With prediction (582): only a wrong direction redirects here (a taken
     // transfer not predicted, a predicted one not taken: on to the next PC),
     // or a taken one to an odd address; MEM1 checks a predicted target
+    // (596a) With prediction: a taken transfer not predicted (or to an odd
+    // address), or a predicted one not taken (on to the next PC). A
+    // predicted one is to the right target: only constant targets are in
+    // the buffer, written by the instruction itself
     final exRedirect = (btb
             ? exception |
-                (brTaken & (~exPred | oddTarget)) |
+                (brTaken & ~exRegBr & (~exPred | oddTarget | exBrAbs)) |
                 (exBranch & ~brTaken & exPred)
             : exception | (brTaken & ~exRegBr))
         .named('exRedirect');
     // (deep core: the target doesn't wait for the decision; with no
     // redirect it isn't used)
-    final exRedirectTo = (btb
-            ? mux<Logic>(exception, exVector,
-                mux<Logic>(brTaken, mux<Logic>(oddTarget, vec14, brTarget), exNext))
+    final exRedirectTo = (false
+            ? c32(0)
             // (deep core) One AND-OR on selects that exclude each other:
             // the late ones (a misaligned access, an odd target, both from
             // the forwarded A) meet the targets once, not through three
@@ -1781,7 +1776,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
                   term(s14, vec14),
                   term(~exFault & ~misaligned & exTrap,
                       vectorAddr(mux<Logic>(exTrapImm, exRl, valA.slice(3, 0)))),
-                  term(~exception & ~oddAbs, brTarget),
+                  term(~exception & ~oddAbs & (btb ? brTaken : Const(1)), brTarget),
+                  // (596a) a predicted transfer not taken: the next PC
+                  if (btb) term(~exception & ~brTaken, exFall),
                 ].reduce((a, b) => a | b);
               }())
         .named('exRedirectTo');
@@ -1850,15 +1847,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
         .named('m1Refetch');
     // Branch prediction (582): a predicted-taken transfer whose target was
     // wrong redirects from MEM1
-    final m1Mispredict = btb
-        ? (m1Fire & m1CheckTarget & ~m1BrTarget.eq(m1PredTarget)).named('m1Mispredict')
-        : Const(0);
+    // (596a, step 1: no target is wrong; MEM1 checks none)
+    final m1Mispredict = Const(0);
     // (deep core: and a register-offset transfer taken, from MEM1)
     // (never held in MEM1, so not waiting for hold)
     final m1LateRedirect = (m1Live & m1LateBr).named('m1LateRedirect');
-    final m1Redirect = btb
-        ? (m1Refetch | m1Mispredict).named('m1Redirect')
-        : (refetchPend | m1LateRedirect).named('m1Redirect');
+    final m1Redirect = (refetchPend | m1LateRedirect).named('m1Redirect');
 
     // The divider (562): started as a divide reaches MEM1, which waits for it
     final divStart =
@@ -2028,6 +2022,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final fLive = mc ? f4Valid & ~rValid : f3Valid & ~rValid;
     final fSkipLow = mc ? f4SkipLow : f3SkipLow;
     final fFault = mc ? f4Fault : f3Fault;
+    // (596a) Its prediction: the halfword it was made at is marked; made at
+    // the low halfword, the high one isn't on the path
+    final fPredW = btb ? (mc ? f4Pred : f3Pred) : Const(0);
+    final fPredSlotW = btb ? (mc ? f4PredSlot : f3PredSlot) : Const(0);
+    final mark0 = (fPredW & (fSkipLow | ~fPredSlotW) & ~fFault).named('fMark0');
+    final mark1 = (fPredW & ~fSkipLow & fPredSlotW & ~fFault).named('fMark1');
     Combinational([
       appendCount < Const(0, width: 2),
       app0 < fWord.slice(15, 0),
@@ -2042,7 +2042,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
             appendCount < Const(1, width: 2),
             app0 < fWord.slice(31, 16),
           ], orElse: [
-            appendCount < Const(2, width: 2),
+            If(fPredW & ~fPredSlotW, then: [
+              appendCount < Const(1, width: 2),
+            ], orElse: [
+              appendCount < Const(2, width: 2),
+            ]),
           ]),
         ]),
       ]),
@@ -2074,12 +2078,26 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ser: alPreB[5],
     );
     final alTwo = (alPre.two & ~alF0).named('alTwo');
+    // (596a) The mark on the head instruction's last halfword; a mark on
+    // the first halfword of a 2-word instruction means its second isn't on
+    // the path: refetch it (and clear the buffer)
+    final alPredMark = btb
+        ? mux<Logic>(alTwo, btbPick(ringPred, ringHead + Const(1, width: 4)),
+                btbPick(ringPred, ringHead))
+            .named('alPredMark')
+        : Const(0);
     final alHas = (~ringCount.eq(0) &
             (~alTwo | ringCount.gte(Const(2, width: 5))))
         .named('alHas');
     // To the skid buffer when it has room as registered (not as ID leaves
     // it this cycle)
-    final alPush = (alHas & ~skCount.eq(2) & ~rValid).named('alPush');
+    final alStale2 = btb
+        ? (alHas & alTwo & btbPick(ringPred, ringHead) & ~rValid).named('alStale2')
+        : Const(0);
+    final alPush = (alHas & ~skCount.eq(2) & ~rValid & ~alStale2).named('alPush');
+    // The predicted targets: the head's goes with it (the ring's PC jumps)
+    final pqHead = btb ? hwToPc(pq[0]).named('pqHead') : c32(0);
+    final pqPop = btb ? (alPush & alPredMark).named('pqPop') : Const(0);
     final alNew = (
       hw0: alHw0,
       hw1: alHw1,
@@ -2092,6 +2110,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       regBrA: alPre.regBrA & ~alF0,
       regBrB: alPre.regBrB & ~alF0,
       ser: alPre.ser & ~alF0,
+      pred: alPredMark & ~alF0,
     );
     final alTake =
         mux<Logic>(alPush, mux<Logic>(alTwo, Const(2, width: 5), Const(1, width: 5)),
@@ -2102,10 +2121,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
             ({
               Logic hw0, Logic hw1, Logic pc, Logic fault, Logic srcA,
               Logic usesA, Logic usesB, Logic two, Logic regBrA, Logic regBrB,
-              Logic ser,
+              Logic ser, Logic pred,
             }) e) =>
         [e.hw0, e.hw1, e.pc, e.fault, e.srcA, e.usesA, e.usesB, e.two, e.regBrA,
-         e.regBrB, e.ser];
+         e.regBrB, e.ser, e.pred];
     final f0 = skFields(sk[0]), f1 = skFields(sk[1]), fNew = skFields(alNew);
     final d1ToD2 = (d1Ready & (~d2Valid | idAdvance)).named('d1ToD2');
     final skPop = d1ToD2;
@@ -2130,10 +2149,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // with prediction (582) also a mark on an instruction that is no
     // transfer (on to the next PC) and one inside a 2-word instruction
     // (refetch it)
-    final pqHead = btb ? hwToPc(pq[0]).named('pqHead') : c32(0);
-    final iNext = btb
-        ? mux<Logic>(iTwoWord & ~iFetchFault, iPc + c32(4), iPc + c32(2)).named('iNext')
-        : c32(0);
+    final iNext = iNextPc;
     // A predicted FBRA/BBRA imm8 is right: a hit for its address can only
     // come from it, as any store into the window clears the buffer (MEM1
     // still checks its target)
@@ -2142,14 +2158,15 @@ extension ParticleDeepBuild on ParticleGhzCore {
         ? (iPredMark & ~iIdBranch & ~iBranch & ~iFault).named('idStale1')
         : Const(0);
     final idRedirect = (btb
-            ? (idAdvance & (idBrMiss | idStale1)) | iStale2
+            ? idAdvance & (idBrMiss | idStale1)
             : idAdvance & iIdBranch & ~iFault)
         .named('idRedirect');
+    // (596a) AL's refetch of a 2-word instruction a mark cut, when ID
+    // doesn't redirect (it is older)
+    final alRedirect = (alStale2 & ~idRedirect).named('alRedirect');
     final idRedirectTo = btb
-        ? mux<Logic>(iStale2, iPc, mux<Logic>(idStale1, iNext, iIdTarget))
+        ? mux<Logic>(idRedirect, mux<Logic>(idStale1, iNext, iIdTarget), ringPc)
         : iIdTarget;
-    // A predicted instruction leaves ID: its target leaves the queue
-    final pqPop = btb ? (idAdvance & iPredMark).named('pqPop') : Const(0);
 
     // The buffer's update (582), as a transfer leaves MEM1: its entry is the
     // one for the word its last halfword is in; taken, it is written (the
@@ -2174,7 +2191,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       final uCtr = btbPick(btbCtr, uIdx);
       final upd = (m1Fire & m1BrValid).named('btbUpd');
       final writeTaken =
-          (upd & m1BrTaken & (m1IsRet | inWindow(m1BrTarget))).named('btbWriteTaken');
+          (upd & m1BrTaken & inWindow(m1BrTarget)).named('btbWriteTaken');
       final writeNotTaken = (upd & ~m1BrTaken & uHit).named('btbWriteNotTaken');
       final ctrUp = mux<Logic>(uHit,
           mux<Logic>(uCtr.eq(Const(3, width: 2)), uCtr, uCtr + Const(1, width: 2)),
@@ -2183,28 +2200,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
           mux<Logic>(uCtr.eq(Const(0, width: 2)), uCtr, uCtr - Const(1, width: 2));
       final btbClear = ((m1Fire & (m1Store | m1Tas) & m1InWin) |
               (idAdvance & idStale1) |
-              iStale2)
+              alRedirect)
           .named('btbClear');
-      // The committed return stack: a call pushes its return address, a
-      // return pops, as they leave EX (not on a path MEM1 squashes now)
-      final cFire = (exFire & ~exception & ~m1Redirect).named('rasCommit');
-      final cPush = (cFire & exIsCall).named('cRasPush');
-      final cPop = (cFire & exIsRet & brTaken).named('cRasPop');
-      final cTopUp = cRasTop + Const(1, width: 3);
-      final cTopNext = mux<Logic>(cPush, cTopUp,
-              mux<Logic>(cPop, cRasTop - Const(1, width: 3), cRasTop))
-          .named('cRasTopNext');
-      final cRasNext = [
-        for (var i = 0; i < rasN; i++)
-          mux<Logic>(cPush & cTopUp.eq(Const(i, width: 3)), exNext.getRange(1, winBits), cRas[i]),
-      ];
-      // The speculative one: fetch pushes a predicted call's return address
-      // and pops for a predicted return, on the stack as it is this cycle
-      // (rasBase: the committed one when a redirect takes effect; nothing
-      // older than a redirecting instruction still commits by then)
-      final sPush = (fPredict & fPredCall).named('rasPush');
-      final sPop = (fPredict & fPredRet).named('rasPop');
-      final rasNext = (rasBaseTop + Const(1, width: 3)).named('rasNext');
       btbSeq.addAll([
         for (var i = 0; i < btbN; i++)
           If(btbClear, then: [
@@ -2216,20 +2213,12 @@ extension ParticleDeepBuild on ParticleGhzCore {
                 btbTag[i] < uTag,
                 btbSlot[i] < uSlot,
                 btbTarget[i] < m1BrTarget.getRange(1, winBits),
-                btbRet[i] < m1IsRet,
-                btbCall[i] < m1IsCall,
                 btbCtr[i] < ctrUp,
               ], orElse: [
                 If(writeNotTaken, then: [btbCtr[i] < ctrDown]),
               ]),
             ]),
           ]),
-        cRasTop < cTopNext,
-        for (var i = 0; i < rasN; i++) cRas[i] < cRasNext[i],
-        rasTop < mux<Logic>(sPush, rasNext,
-            mux<Logic>(sPop, rasBaseTop - Const(1, width: 3), rasBaseTop)),
-        for (var i = 0; i < rasN; i++)
-          ras[i] < mux<Logic>(sPush & rasNext.eq(Const(i, width: 3)), fRetHw, rasBase[i]),
       ]);
     }
 
@@ -2250,9 +2239,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
       if (btb) ...{
         f2Pred: Const(0),
         f3Pred: Const(0),
+        f4Pred: Const(0),
         pqCount: Const(0, width: 3),
-        rasTop: Const(0, width: 3),
-        cRasTop: Const(0, width: 3),
         for (var i = 0; i < btbN; i++) btbValid[i]: Const(0),
       },
       ringHead: Const(0, width: 4),
@@ -2295,7 +2283,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
       for (var i = 1; i < 16; i++) regs[i]: c32(0),
     }, [
       // ---- Redirect ----
-      rValid < (m1Redirect | exRedirectFire | idRedirect | mboxTake),
+      rValid < (m1Redirect | exRedirectFire | idRedirect | alRedirect | mboxTake),
       rFromEx < Const(0),
       rFromMem1 < Const(0),
       refetchPend < m1Refetch,
@@ -2363,12 +2351,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
       If(fetchIssue, then: [
         // Predicted (582): on at the target (a +2 one fetches its word and
         // skips the low halfword)
-        fPc < (btb
-            ? mux<Logic>(fPredict, hwToPc(fPredHw),
-                [fetchPc.slice(31, 2), Const(0, width: 2)].concat() + c32(4))
-            // (deep core: both next words made beside the pick, from the
-            // registers, so the redirect's select comes last)
-            : mux<Logic>(rValid,
+        // (deep core: both next words made beside the pick, from the
+        // registers, so the redirect's select comes last; 596a: or the
+        // predicted target)
+        fPc < mux<Logic>(fPredict, hwToPc(fPredHw),
+            mux<Logic>(rValid,
                 [ksAddConst(rTarget.slice(31, 2), 1), Const(0, width: 2)].concat(),
                 [ksAddConst(fPc.slice(31, 2), 1), Const(0, width: 2)].concat())),
       ], orElse: [
@@ -2381,6 +2368,10 @@ extension ParticleDeepBuild on ParticleGhzCore {
         f4SkipLow < f3SkipLow,
         f4Fault < f3Fault,
         f4Word < imemRData,
+        if (btb) ...[
+          f4Pred < f3Pred & f3Valid & ~rValid,
+          f4PredSlot < f3PredSlot,
+        ],
       ],
       // ---- AL: the ring and the skid buffer ----
       If(rValid, then: [
@@ -2402,13 +2393,16 @@ extension ParticleDeepBuild on ParticleGhzCore {
         // read and the length in front of a 32-bit carry chain: the worst
         // path on IHP, 3.1 ns)
         ringPc < mux<Logic>(alPush,
-            mux<Logic>(alTwo, ksAddConst(ringPc, 4), ksAddConst(ringPc, 2)), ringPc),
+            mux<Logic>(pqPop, pqHead,
+                mux<Logic>(alTwo, ksAddConst(ringPc, 4), ksAddConst(ringPc, 2))),
+            ringPc),
         for (var i = 0; i < ringN; i++)
           If(~appendCount.eq(0) & ringTail.eq(Const(i, width: 4)), then: [
             ring[i] < app0,
             ringF[i] < appFault,
             ringSrcA[i] < app0SrcA,
             ringPreBits[i] < app0Pre,
+            ringPred[i] < mark0,
           ], orElse: [
             If(appendCount.eq(2) &
                     (ringTail + Const(1, width: 4)).eq(Const(i, width: 4)),
@@ -2417,6 +2411,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
                   ringF[i] < Const(0),
                   ringSrcA[i] < pHi.srcA,
                   ringPreBits[i] < app1Pre,
+                  ringPred[i] < mark1,
                 ]),
           ]),
       ]),
@@ -2501,13 +2496,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
         exBranch < iBranch & ~iFault,
         if (btb) ...[
           exPred < iPredMark & (iBranch | iIdBranch) & ~iFault,
-          exPredTarget < pqHead,
-          // the next PC; for an FBRA/BBRA imm8 its target
-          exNext < mux<Logic>(iIdBranch, iIdTarget, iNext),
-          exLastHalf < mux<Logic>(iTwoWord & ~iFetchFault, iPc + c32(2), iPc),
+          // an FBRA/BBRA imm8's target
+          exNext < iIdTarget,
+          exFall < iNextPc,
+          exLastHalf < mux<Logic>(iTwoWord & ~iFetchFault, ksAddConst(iPc, 2), iPc),
           exIdBr < iIdBranch & ~iFault,
-          exIsCall < iLinkWrites & ~iRl.eq(0) & ~iFault,
-          exIsRet < iOp(ParticleOpcodes.jmp) & iRl.eq(0) & iRr.eq(14) & ~iFault,
         ],
         exLinkWrites < iLinkWrites,
         exTrap < (iOp(ParticleOpcodes.trapR) | iOp(ParticleOpcodes.trapImm4)) & ~iFault,
@@ -2631,15 +2624,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
         // only when its target is odd, to write R14)
         m1R2 < mux<Logic>(exBrAbs, absTarget, newPtr),
         if (btb) ...[
-          m1BrValid < (exBranch | exIdBr) & ~exception & ~oddTarget,
+          // (596a, step 1: transfers with a constant target)
+          m1BrValid < ((exBranch & ~exRegBr & ~exBrAbs) | exIdBr) & ~exception & ~oddTarget,
           m1BrTaken < brTaken | exIdBr,
           m1BrTarget < mux<Logic>(exIdBr, exNext, brTarget),
-          m1CheckTarget < (exBranch & exPred & brTaken & ~oddTarget & ~exception) |
-              (exIdBr & exPred),
-          m1PredTarget < exPredTarget,
           m1LastHalf < exLastHalf,
-          m1IsCall < exIsCall,
-          m1IsRet < exIsRet,
         ],
       ], orElse: [
         If(hold, then: [
@@ -2768,13 +2757,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
 
       // ---- EI, DI, RETI ----
       // (Not for an instruction on a path MEM1 finds mispredicted, 582)
-      If(btb
-              ? exFire & ~exception & (exEi | (exReti & brTaken)) & ~m1Mispredict
-              : exFire & ~exception & (exEi | (exReti & brTaken)) & ~m1LateRedirect,
+      If(exFire & ~exception & (exEi | (exReti & brTaken)) & ~m1LateRedirect,
           then: [trapsMasked < Const(0)]),
-      If(btb
-              ? exFire & ~exception & exDi & ~m1Mispredict
-              : exFire & ~exception & exDi & ~m1LateRedirect,
+      If(exFire & ~exception & exDi & ~m1LateRedirect,
           then: [trapsMasked < Const(1)]),
 
       // ---- MBOX receive (564): a new strobe replaces a waiting one ----
