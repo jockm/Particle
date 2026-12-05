@@ -1,0 +1,401 @@
+# ParticleMan: ABI Constants
+
+<!-- Generated from firmware/particleman/abi/particleman_abi.json by gen_abi.py: don't edit; edit the source and run `make particleman-abi`. -->
+
+Part of [Road to ParticleMan](../road_to_particleman.md). Every number ParticleMan's programs share, generated from [`firmware/particleman/abi/particleman_abi.json`](../../firmware/particleman/abi/particleman_abi.json). What they mean, and the formats built from them, are in [contracts.md](contracts.md). Action code imports them as the package `github.com/jockm/Particle/lib/particleman/abi` (`abi.PmVectorOsCall`); assembly includes `lib/particleman/abi/abi.inc`.
+
+ABI version: **1**.
+
+## Versions
+
+Versions of the formats below. A loader refuses an image whose versions it doesn't know.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmAbiVersion` | `1` | Version of the OS-call, message and module interfaces (contracts.md, all sections). |
+| `PmImageFormatVersion` | `1` | Version of the image header (contracts.md, Images). |
+
+## MemoryMap
+
+Fixed addresses in a worker's and in core 0's memory (kernel.md 5.1, 5.2).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmStubZeroPageBase` | `0x00000000` | Worker: the stub's zero-page words (PmStubZp layout). |
+| `PmStubZeroPageBytes` | `0x00000020` | Worker: bytes of zero page kept for the stub. |
+| `PmProgramZeroPageBase` | `0x00000020` | Worker: first zero-page address a program's `fast` globals may use. |
+| `PmTrapWordsBase` | `0x000000F4` | Trap words, as lib/vectors.inc (memory_map_and_conventions.md). |
+| `PmVectorTableBase` | `0x00000100` | The vector table: 16 vectors of 16 bytes. |
+| `PmVectorStride` | `16` | Bytes per vector. |
+| `PmWorkerStubBase` | `0x00000200` | Worker: the stub's code and data. |
+| `PmWorkerProgramBase` | `0x00001000` | Worker: where a program image is loaded (the stub ends below it). |
+| `PmStubOsBase` | `0x00000200` | Core 0: StubOS's code and data. |
+| `PmBootPoint` | `0x00002000` | Core 0: where StubOS loads PARTICLE.OS; it jumps to PmBootPoint + 4. |
+
+## StubZeroPage
+
+The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmStubZpStartupMarkerOffset` | `0` | PmStartupMarker while a program runs; a vector-0 entry with it set is the program's exit (decision B). (4 bytes) |
+| `PmStubZpRequestSeqOffset` | `4` | Sequence number of the last OS call sent (low 8 bits are used). (4 bytes) |
+| `PmStubZpStateOffset` | `8` | The stub's state (PmStubState values). (4 bytes) |
+| `PmStubZpExitStatusOffset` | `12` | The program's exit status, while it is reported to core 0. (4 bytes) |
+| `PmStubZpHandlerTableOffset` | `16` | Address of the program's trap-handler table (0: none registered). (4 bytes) |
+| `PmStubZpBytes` | `20` | Bytes in all. |
+
+## StubState
+
+Values of the worker stub's State word.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmStubStateIdle` | `0` | Waiting for a load command. |
+| `PmStubStateLoading` | `1` | Receiving an image. |
+| `PmStubStateRunning` | `2` | Running a program. |
+| `PmStubStateWaitingForOs` | `3` | In an OS call, waiting for core 0's reply. |
+| `PmStubStateStopping` | `4` | Reporting the program's exit. |
+
+## Markers
+
+Magic values. Four-character codes are little-endian, first character in the low byte, as CPUINFO's 'PART'.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmImageMagic` | `0x54524150` | 'PART': the first word of every image (decision F). |
+| `PmStartupMarker` | `0x4E524D50` | 'PMRN': the stub's StartupMarker while a program runs. |
+| `PmExitTrapBase` | `0x0000FF00` | Exit status of a program ended by an unhandled trap: PmExitTrapBase | vector. |
+
+## Vectors
+
+ParticleMan's use of the 16 vectors (decision 602; kernel.md 6.2).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmVectorReset` | `0` | Reset; on a worker, TRAP 0 with the startup marker set is the program's exit. |
+| `PmVectorOsCall` | `1` | TRAP 1: an OS call. |
+| `PmVectorNotify` | `2` | MBOX notification: a request, a grant, a reply or a load (PmNotify). |
+| `PmVectorStop` | `3` | MBOX from core 0 to a worker: stop the program cooperatively (kill). |
+| `PmVectorTimer` | `4` | The per-core timer, once it exists (item 410). |
+| `PmVectorFirstFree` | `5` | First vector free for programs (TRAP n), registered with the stub. |
+| `PmVectorLastFree` | `13` | Last vector free for programs. |
+| `PmVectorMisaligned` | `14` | Fault: misaligned access or odd PC (TRAP_ALIGN in lib/common.inc). |
+| `PmVectorUndefined` | `15` | Fault: undefined opcode (TRAP_ILLEGAL in lib/common.inc). |
+
+## Channels
+
+Which local channel carries what. Each core has channels 0-3 today (the NoC plans 0-15).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmChanConsole` | `0` | Core 0: the serial console (in psim, stdout and stdin). |
+| `PmChanCore0Io` | `1` | Core 0: to and from the I/O core. |
+| `PmChanCore0Workers` | `2` | Core 0: to and from the worker that holds the grant (contracts.md, Talking to core 0). |
+| `PmChanWorkerOs` | `1` | Worker: to and from core 0. |
+| `PmChanIoCore0` | `1` | I/O core: to and from core 0. |
+
+## NotifyWord
+
+The value sent with an MBOX on PmVectorNotify (read from NI_MBOX_VALUE). The sender's core is in NI_MBOX_SOURCE.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNotifyKindShift` | `0` | What happened (PmNotifyKind values). Bit 0 up. |
+| `PmNotifyKindMask` | `0xFF` | 8 bits, before shifting. |
+| `PmNotifySeqShift` | `8` | Sequence number of the request it belongs to. Bit 8 up. |
+| `PmNotifySeqMask` | `0xFF` | 8 bits, before shifting. |
+| `PmNotifyCallShift` | `16` | The OS call (PmCall values), for a request. Bit 16 up. |
+| `PmNotifyCallMask` | `0xFFFF` | 16 bits, before shifting. |
+
+## NotifyKind
+
+Values of a notify word's Kind.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNotifyKindRequest` | `1` | Worker to core 0: I have a request; grant me the channel. |
+| `PmNotifyKindGrant` | `2` | Core 0 to worker: the channel is yours; send the request now. |
+| `PmNotifyKindReply` | `3` | Core 0 to worker: the reply is on your channel. |
+| `PmNotifyKindLoad` | `4` | Core 0 to worker: an image follows on your channel. |
+| `PmNotifyKindExited` | `5` | Worker to core 0: the program ended; an exit report follows when granted. |
+| `PmNotifyKindDatagram` | `6` | I/O core to core 0: a datagram is waiting on PmChanCore0Io. |
+
+## MessageHeader
+
+First word of every message on a channel between a worker and core 0. The second word is a PmLen word: the payload's length and whether more messages follow.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmMsgCallShift` | `0` | The OS call (PmCall values); a reply echoes it. Bit 0 up. |
+| `PmMsgCallMask` | `0xFFFF` | 16 bits, before shifting. |
+| `PmMsgCoreShift` | `16` | The worker's core number; a reply echoes it. Bit 16 up. |
+| `PmMsgCoreMask` | `0xFF` | 8 bits, before shifting. |
+| `PmMsgSeqShift` | `24` | The request's sequence number; a reply echoes it. Bit 24 up. |
+| `PmMsgSeqMask` | `0xFF` | 8 bits, before shifting. |
+
+## MessageLength
+
+Second word of every message between a worker and core 0.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmLenWordsShift` | `0` | Payload words that follow (at most PmChunkWords). Bit 0 up. |
+| `PmLenWordsMask` | `0xFFFF` | 16 bits, before shifting. |
+| `PmLenMoreShift` | `31` | Set when another message of the same transfer follows (same Call, Core and Seq). Bit 31 up. |
+| `PmLenMoreMask` | `0x1` | 1 bits, before shifting. |
+
+## MessageSizes
+
+Sizes of messages and of the chunks a block transfer is cut into (kernel.md 6.6, rule 2).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmMsgHeaderWords` | `2` | Words before the payload: the header word and the payload length. |
+| `PmReplyFixedWords` | `2` | Payload words every reply starts with: result (R1) and error (R2). |
+| `PmChunkWords` | `256` | Largest payload of one message: 1 KiB, as one ThinServer read. |
+| `PmNetHeaderWords` | `3` | Words before an I/O-core message's payload: header, remote address, ports. |
+
+## OsCalls
+
+OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmCallExit` | `0x01` | Report the program's exit status (sent by the stub, not by programs). |
+| `PmCallGetArgs` | `0x02` | Copy the program's arguments into a buffer. |
+| `PmCallGetEnv` | `0x03` | Look up an environment variable. |
+| `PmCallSpawn` | `0x04` | Start a program on a free core (phase 9). |
+| `PmCallConsoleWrite` | `0x08` | Write bytes to the console. |
+| `PmCallConsoleRead` | `0x09` | Read bytes from the console. |
+| `PmCallOpen` | `0x10` | Open a file or directory (driver call open). |
+| `PmCallClose` | `0x11` | Close a handle. |
+| `PmCallRead` | `0x12` | Read from a handle into a buffer. |
+| `PmCallWrite` | `0x13` | Write a buffer to a handle. |
+| `PmCallPosition` | `0x14` | Get a handle's position. |
+| `PmCallRelocate` | `0x15` | Set a handle's position. |
+| `PmCallReadEntry` | `0x16` | Read the next entry of an open directory. |
+| `PmCallDelete` | `0x17` | Delete a file or empty directory. |
+| `PmCallRename` | `0x18` | Rename or move. |
+| `PmCallMeta` | `0x19` | Get a name's metadata. |
+| `PmCallSetMeta` | `0x1A` | Set a name's metadata. |
+| `PmCallChangeDir` | `0x1B` | Change the process's current directory. |
+| `PmCallGetDir` | `0x1C` | Get the process's current directory. |
+| `PmCallGetTime` | `0x20` | The time of day: seconds since 1970 (UTC) and milliseconds. |
+| `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
+
+## LoadHeader
+
+The payload of a PmCallLoad message, before the image's words. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmLoadAddressOffset` | `0` | Where the image goes (PmWorkerProgramBase for a program). (4 bytes) |
+| `PmLoadSizeOffset` | `4` | Bytes of image that follow (padded to whole words). (4 bytes) |
+| `PmLoadEntryOffset` | `8` | Address the stub calls to start it. (4 bytes) |
+| `PmLoadBssBytesOffset` | `12` | Bytes after the image the stub zeroes. (4 bytes) |
+| `PmLoadStackTopOffset` | `16` | R15 for the program. (4 bytes) |
+| `PmLoadFlagsOffset` | `20` | Reserved, 0. (4 bytes) |
+| `PmLoadHeaderBytes` | `24` | Bytes in all. |
+
+## OsErrors
+
+Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 are passed through).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmErrBadCall` | `32` | Unknown call number. |
+| `PmErrBadHandle` | `33` | The handle isn't open in this process. |
+| `PmErrBadArgument` | `34` | An argument is out of range (a length over the buffer, say). |
+| `PmErrNoFreeCore` | `35` | No worker is free to run a program. |
+| `PmErrNoMemory` | `36` | The image or its stack doesn't fit the core's memory. |
+| `PmErrBadImage` | `37` | The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits). |
+| `PmErrInterrupted` | `38` | The call was cut short by a stop request. |
+
+## ImageHeader
+
+The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmImageMagicOffset` | `0` | PmImageMagic. (4 bytes) |
+| `PmImageEntryBranchOffset` | `4` | A 2-word branch to the entry, so a jump to the image's start + 4 runs it. (4 bytes) |
+| `PmImageFormatVersionOffset` | `8` | PmImageFormatVersion. (2 bytes) |
+| `PmImageKindOffset` | `10` | PmKind value. (2 bytes) |
+| `PmImageCapsRequiredOffset` | `12` | CAPS0 bits the image needs; a core without them refuses it. (4 bytes) |
+| `PmImageAbiVersionOffset` | `16` | PmAbiVersion it was built for. (2 bytes) |
+| `PmImageFlagsOffset` | `18` | Reserved, 0. (2 bytes) |
+| `PmImageSizeOffset` | `20` | Bytes of the image file, header included. (4 bytes) |
+| `PmImageBssBytesOffset` | `24` | Bytes of zeroed data after the image. (4 bytes) |
+| `PmImageStackBytesOffset` | `28` | Stack the image needs. (4 bytes) |
+| `PmImageLoadAddressOffset` | `32` | Where it must load; 0 for a position-independent module. (4 bytes) |
+| `PmImageEntryOffset` | `36` | Offset of the entry from the image's start (EntryBranch goes there). (4 bytes) |
+| `PmImageNameOffset` | `40` | Offset of its name, a NUL-terminated UTF-8 string. (4 bytes) |
+| `PmImageExportsOffset` | `44` | Offset of the export table; 0 if none. (4 bytes) |
+| `PmImageImportsOffset` | `48` | Offset of the import table; 0 if none. (4 bytes) |
+| `PmImageRelocsOffset` | `52` | Offset of the relocation table; 0 if none. (4 bytes) |
+| `PmImageLibVersionMajorOffset` | `56` | A library's major version (0 for other kinds). (2 bytes) |
+| `PmImageLibVersionMinorOffset` | `58` | A library's minor version. (2 bytes) |
+| `PmImageHeaderChecksumOffset` | `60` | Sum32 of the header with both checksum fields 0. (4 bytes) |
+| `PmImageFileChecksumOffset` | `64` | Sum32 of the whole file with both checksum fields 0. (4 bytes) |
+| `PmImageHeaderBytes` | `68` | Bytes in all. |
+
+## ImageKind
+
+Values of the header's Kind.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmKindOs` | `1` | PARTICLE.OS. |
+| `PmKindProgram` | `2` | A program, run alone on a worker (.prg). |
+| `PmKindMiniProgram` | `3` | A mini program, run as a task in core 0 (.mod). |
+| `PmKindMonitor` | `4` | A monitor, a task in core 0 for the life of the system (.mod). |
+| `PmKindDriver` | `5` | A driver (.mod). |
+| `PmKindLibrary` | `6` | A dynamic library (.mod). |
+
+## ExportTable
+
+Start of the export table; NameOffset words follow, one per export, in index order.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmExportsCountOffset` | `0` | Number of exports. (4 bytes) |
+| `PmExportsDispatcherOffset` | `4` | Offset of the dispatcher from the image's start. (4 bytes) |
+| `PmExportsFixedBytes` | `8` | Bytes in all. |
+
+## ImportEntry
+
+One entry of the import table, which starts with a word giving the number of entries.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmImportSlotOffset` | `0` | Offset of the word the loader fills with the library's dispatcher address. (4 bytes) |
+| `PmImportNameOffset` | `4` | Offset of the library's name. (4 bytes) |
+| `PmImportVersionMajorOffset` | `8` | Major version wanted: must equal the library's. (2 bytes) |
+| `PmImportVersionMinorOffset` | `10` | Lowest minor version wanted. (2 bytes) |
+| `PmImportEntryBytes` | `12` | Bytes in all. |
+
+## DriverCalls
+
+Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDrvDescribe` | `0` | describe |
+| `PmDrvOpen` | `1` | open |
+| `PmDrvClose` | `2` | close |
+| `PmDrvRead` | `3` | read |
+| `PmDrvWrite` | `4` | write |
+| `PmDrvPosition` | `5` | position |
+| `PmDrvRelocate` | `6` | relocate |
+| `PmDrvReadEntry` | `7` | readEntry |
+| `PmDrvDelete` | `8` | delete |
+| `PmDrvRename` | `9` | rename |
+| `PmDrvMetaByName` | `10` | meta(string name) |
+| `PmDrvMetaByHandle` | `11` | meta(DeviceHandle) |
+| `PmDrvSetMeta` | `12` | setMeta |
+| `PmDrvSpecial` | `13` | special |
+| `PmDrvCount` | `14` | Number of driver calls: a driver exports exactly these. |
+
+## DeviceErr
+
+Errors a driver returns (devices_and_files.md 8.2). Values 0-31 are kept for device errors.
+
+An Action `enum DeviceErr`.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `DeviceErrNone` | `0` | Success. |
+| `DeviceErrExists` | `1` | The target already exists. |
+| `DeviceErrNotFound` | `2` | Nothing has that name. |
+| `DeviceErrContainer` | `3` | A container was given where a regular entry is needed. |
+| `DeviceErrReadOnly` | `4` | The entry or device can't be changed. |
+| `DeviceErrForbidden` | `5` | Not allowed (outside the sandbox, say). |
+| `DeviceErrUnsupported` | `6` | The device can't do this call. |
+| `DeviceErrFailed` | `7` | The call failed for another reason. |
+| `DeviceErrHWError` | `8` | A hardware error. |
+| `DeviceErrIntError` | `9` | An internal error in the driver. |
+| `DeviceErrOther` | `10` | Anything else. |
+| `DeviceErrInUse` | `11` | The entry is open (ThinServer's IN_USE). |
+| `DeviceErrNotEmpty` | `12` | A container to delete isn't empty. |
+
+## DeviceEntryType
+
+Types of entry (devices_and_files.md 8.2).
+
+An Action `enum DeviceEntryType`.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `DeviceEntryRegular` | `0` | A file. |
+| `DeviceEntryContainer` | `1` | A directory. |
+| `DeviceEntryOther1` | `2` | Device-defined. |
+| `DeviceEntryOther2` | `3` | Device-defined. |
+| `DeviceEntryOther3` | `4` | Device-defined. |
+| `DeviceEntryOther4` | `5` | Device-defined. |
+| `DeviceEntryOther5` | `6` | Device-defined. |
+| `DeviceEntryOther6` | `7` | Device-defined. |
+| `DeviceEntryOther7` | `8` | Device-defined. |
+| `DeviceEntryOther8` | `9` | Device-defined. |
+| `DeviceEntryOther9` | `10` | Device-defined. |
+| `DeviceEntryOther10` | `11` | Device-defined. |
+
+## NetHeader
+
+First word of every message between the I/O core and core 0 (network.md 11.1). Then the remote IPv4 address, a PmNetPort word, and the payload bytes packed little-endian into words. Bits 28-31 are reserved, 0.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNetBytesShift` | `0` | Payload bytes (a UDP payload is at most 1,472 on Ethernet). Bit 0 up. |
+| `PmNetBytesMask` | `0xFFF` | 12 bits, before shifting. |
+| `PmNetKindShift` | `12` | PmNetKind value. Bit 12 up. |
+| `PmNetKindMask` | `0xF` | 4 bits, before shifting. |
+| `PmNetDestCoreShift` | `16` | Core the payload is for: core 0 for now, a worker later (decision 599). Bit 16 up. |
+| `PmNetDestCoreMask` | `0xFF` | 8 bits, before shifting. |
+| `PmNetDestChannelShift` | `24` | That core's channel. Bit 24 up. |
+| `PmNetDestChannelMask` | `0xF` | 4 bits, before shifting. |
+
+## NetPorts
+
+Third word of an I/O-core message.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNetPortRemoteShift` | `0` | The remote UDP port. Bit 0 up. |
+| `PmNetPortRemoteMask` | `0xFFFF` | 16 bits, before shifting. |
+| `PmNetPortLocalShift` | `16` | The local UDP port (the endpoint). Bit 16 up. |
+| `PmNetPortLocalMask` | `0xFFFF` | 16 bits, before shifting. |
+
+## NetKind
+
+Values of an I/O-core message's Kind.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNetKindDatagram` | `1` | A UDP datagram, in either direction. |
+| `PmNetKindConfig` | `2` | Core 0 to I/O core: set the addresses (PmNetConfig layout). |
+| `PmNetKindStatus` | `3` | I/O core to core 0: link and address status. |
+
+## NetConfig
+
+The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in network order packed little-endian (192.168.1.2 is 0x0201A8C0).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNetConfigMyIpOffset` | `0` | The board's IPv4 address (StubOS's myip). (4 bytes) |
+| `PmNetConfigNetmaskOffset` | `4` | netmask (4 bytes) |
+| `PmNetConfigGatewayOffset` | `8` | gateway (4 bytes) |
+| `PmNetConfigMacLowOffset` | `12` | First four bytes of the MAC address. (4 bytes) |
+| `PmNetConfigMacHighOffset` | `16` | Last two bytes of the MAC address, in the low half. (4 bytes) |
+| `PmNetConfigBytes` | `20` | Bytes in all. |
+
+## NetStatus
+
+The payload of a PmNetKindStatus message. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNetStatusLinkUpOffset` | `0` | 1 when the Ethernet link is up. (4 bytes) |
+| `PmNetStatusMyIpOffset` | `4` | The address in use (0 before a PmNetKindConfig). (4 bytes) |
+| `PmNetStatusDroppedOffset` | `8` | Datagrams dropped since the last status (no room, or for an unknown port). (4 bytes) |
+| `PmNetStatusBytes` | `12` | Bytes in all. |

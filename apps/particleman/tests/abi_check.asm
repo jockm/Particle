@@ -1,0 +1,613 @@
+; Generated from firmware/particleman/abi/particleman_abi.json by gen_abi.py: don't edit; edit the source and run `make particleman-abi`.
+;
+; Checks that lib/particleman/abi/abi.inc has every value the source gives:
+; a wrong value assembles a TRAP 15, which psim reports as a failure.
+; (pasm has no comparisons, so `(a) ^ (b)` is non-zero, and true, when they differ.)
+
+.include "lib/particleman/abi/abi.inc"
+
+.org 0x00000100
+.if (PmAbiVersion) ^ (1)
+    TRAP    15
+.endif
+.if (PmImageFormatVersion) ^ (1)
+    TRAP    15
+.endif
+.if (PmStubZeroPageBase) ^ (0)
+    TRAP    15
+.endif
+.if (PmStubZeroPageBytes) ^ (32)
+    TRAP    15
+.endif
+.if (PmProgramZeroPageBase) ^ (32)
+    TRAP    15
+.endif
+.if (PmTrapWordsBase) ^ (244)
+    TRAP    15
+.endif
+.if (PmVectorTableBase) ^ (256)
+    TRAP    15
+.endif
+.if (PmVectorStride) ^ (16)
+    TRAP    15
+.endif
+.if (PmWorkerStubBase) ^ (512)
+    TRAP    15
+.endif
+.if (PmWorkerProgramBase) ^ (4096)
+    TRAP    15
+.endif
+.if (PmStubOsBase) ^ (512)
+    TRAP    15
+.endif
+.if (PmBootPoint) ^ (8192)
+    TRAP    15
+.endif
+.if (PmStubZpStartupMarkerOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmStubZpRequestSeqOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmStubZpStateOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmStubZpExitStatusOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmStubZpHandlerTableOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmStubZpBytes) ^ (20)
+    TRAP    15
+.endif
+.if (PmStubStateIdle) ^ (0)
+    TRAP    15
+.endif
+.if (PmStubStateLoading) ^ (1)
+    TRAP    15
+.endif
+.if (PmStubStateRunning) ^ (2)
+    TRAP    15
+.endif
+.if (PmStubStateWaitingForOs) ^ (3)
+    TRAP    15
+.endif
+.if (PmStubStateStopping) ^ (4)
+    TRAP    15
+.endif
+.if (PmImageMagic) ^ (1414676816)
+    TRAP    15
+.endif
+.if (PmStartupMarker) ^ (1314016592)
+    TRAP    15
+.endif
+.if (PmExitTrapBase) ^ (65280)
+    TRAP    15
+.endif
+.if (PmVectorReset) ^ (0)
+    TRAP    15
+.endif
+.if (PmVectorOsCall) ^ (1)
+    TRAP    15
+.endif
+.if (PmVectorNotify) ^ (2)
+    TRAP    15
+.endif
+.if (PmVectorStop) ^ (3)
+    TRAP    15
+.endif
+.if (PmVectorTimer) ^ (4)
+    TRAP    15
+.endif
+.if (PmVectorFirstFree) ^ (5)
+    TRAP    15
+.endif
+.if (PmVectorLastFree) ^ (13)
+    TRAP    15
+.endif
+.if (PmVectorMisaligned) ^ (14)
+    TRAP    15
+.endif
+.if (PmVectorUndefined) ^ (15)
+    TRAP    15
+.endif
+.if (PmChanConsole) ^ (0)
+    TRAP    15
+.endif
+.if (PmChanCore0Io) ^ (1)
+    TRAP    15
+.endif
+.if (PmChanCore0Workers) ^ (2)
+    TRAP    15
+.endif
+.if (PmChanWorkerOs) ^ (1)
+    TRAP    15
+.endif
+.if (PmChanIoCore0) ^ (1)
+    TRAP    15
+.endif
+.if (PmNotifyKindShift) ^ (0)
+    TRAP    15
+.endif
+.if (PmNotifyKindMask) ^ (255)
+    TRAP    15
+.endif
+.if (PmNotifySeqShift) ^ (8)
+    TRAP    15
+.endif
+.if (PmNotifySeqMask) ^ (255)
+    TRAP    15
+.endif
+.if (PmNotifyCallShift) ^ (16)
+    TRAP    15
+.endif
+.if (PmNotifyCallMask) ^ (65535)
+    TRAP    15
+.endif
+.if (PmNotifyKindRequest) ^ (1)
+    TRAP    15
+.endif
+.if (PmNotifyKindGrant) ^ (2)
+    TRAP    15
+.endif
+.if (PmNotifyKindReply) ^ (3)
+    TRAP    15
+.endif
+.if (PmNotifyKindLoad) ^ (4)
+    TRAP    15
+.endif
+.if (PmNotifyKindExited) ^ (5)
+    TRAP    15
+.endif
+.if (PmNotifyKindDatagram) ^ (6)
+    TRAP    15
+.endif
+.if (PmMsgCallShift) ^ (0)
+    TRAP    15
+.endif
+.if (PmMsgCallMask) ^ (65535)
+    TRAP    15
+.endif
+.if (PmMsgCoreShift) ^ (16)
+    TRAP    15
+.endif
+.if (PmMsgCoreMask) ^ (255)
+    TRAP    15
+.endif
+.if (PmMsgSeqShift) ^ (24)
+    TRAP    15
+.endif
+.if (PmMsgSeqMask) ^ (255)
+    TRAP    15
+.endif
+.if (PmLenWordsShift) ^ (0)
+    TRAP    15
+.endif
+.if (PmLenWordsMask) ^ (65535)
+    TRAP    15
+.endif
+.if (PmLenMoreShift) ^ (31)
+    TRAP    15
+.endif
+.if (PmLenMoreMask) ^ (1)
+    TRAP    15
+.endif
+.if (PmMsgHeaderWords) ^ (2)
+    TRAP    15
+.endif
+.if (PmReplyFixedWords) ^ (2)
+    TRAP    15
+.endif
+.if (PmChunkWords) ^ (256)
+    TRAP    15
+.endif
+.if (PmNetHeaderWords) ^ (3)
+    TRAP    15
+.endif
+.if (PmCallExit) ^ (1)
+    TRAP    15
+.endif
+.if (PmCallGetArgs) ^ (2)
+    TRAP    15
+.endif
+.if (PmCallGetEnv) ^ (3)
+    TRAP    15
+.endif
+.if (PmCallSpawn) ^ (4)
+    TRAP    15
+.endif
+.if (PmCallConsoleWrite) ^ (8)
+    TRAP    15
+.endif
+.if (PmCallConsoleRead) ^ (9)
+    TRAP    15
+.endif
+.if (PmCallOpen) ^ (16)
+    TRAP    15
+.endif
+.if (PmCallClose) ^ (17)
+    TRAP    15
+.endif
+.if (PmCallRead) ^ (18)
+    TRAP    15
+.endif
+.if (PmCallWrite) ^ (19)
+    TRAP    15
+.endif
+.if (PmCallPosition) ^ (20)
+    TRAP    15
+.endif
+.if (PmCallRelocate) ^ (21)
+    TRAP    15
+.endif
+.if (PmCallReadEntry) ^ (22)
+    TRAP    15
+.endif
+.if (PmCallDelete) ^ (23)
+    TRAP    15
+.endif
+.if (PmCallRename) ^ (24)
+    TRAP    15
+.endif
+.if (PmCallMeta) ^ (25)
+    TRAP    15
+.endif
+.if (PmCallSetMeta) ^ (26)
+    TRAP    15
+.endif
+.if (PmCallChangeDir) ^ (27)
+    TRAP    15
+.endif
+.if (PmCallGetDir) ^ (28)
+    TRAP    15
+.endif
+.if (PmCallGetTime) ^ (32)
+    TRAP    15
+.endif
+.if (PmCallLoad) ^ (240)
+    TRAP    15
+.endif
+.if (PmLoadAddressOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmLoadSizeOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmLoadEntryOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmLoadBssBytesOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmLoadStackTopOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmLoadFlagsOffset) ^ (20)
+    TRAP    15
+.endif
+.if (PmLoadHeaderBytes) ^ (24)
+    TRAP    15
+.endif
+.if (PmErrBadCall) ^ (32)
+    TRAP    15
+.endif
+.if (PmErrBadHandle) ^ (33)
+    TRAP    15
+.endif
+.if (PmErrBadArgument) ^ (34)
+    TRAP    15
+.endif
+.if (PmErrNoFreeCore) ^ (35)
+    TRAP    15
+.endif
+.if (PmErrNoMemory) ^ (36)
+    TRAP    15
+.endif
+.if (PmErrBadImage) ^ (37)
+    TRAP    15
+.endif
+.if (PmErrInterrupted) ^ (38)
+    TRAP    15
+.endif
+.if (PmImageMagicOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmImageEntryBranchOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmImageFormatVersionOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmImageKindOffset) ^ (10)
+    TRAP    15
+.endif
+.if (PmImageCapsRequiredOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmImageAbiVersionOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmImageFlagsOffset) ^ (18)
+    TRAP    15
+.endif
+.if (PmImageSizeOffset) ^ (20)
+    TRAP    15
+.endif
+.if (PmImageBssBytesOffset) ^ (24)
+    TRAP    15
+.endif
+.if (PmImageStackBytesOffset) ^ (28)
+    TRAP    15
+.endif
+.if (PmImageLoadAddressOffset) ^ (32)
+    TRAP    15
+.endif
+.if (PmImageEntryOffset) ^ (36)
+    TRAP    15
+.endif
+.if (PmImageNameOffset) ^ (40)
+    TRAP    15
+.endif
+.if (PmImageExportsOffset) ^ (44)
+    TRAP    15
+.endif
+.if (PmImageImportsOffset) ^ (48)
+    TRAP    15
+.endif
+.if (PmImageRelocsOffset) ^ (52)
+    TRAP    15
+.endif
+.if (PmImageLibVersionMajorOffset) ^ (56)
+    TRAP    15
+.endif
+.if (PmImageLibVersionMinorOffset) ^ (58)
+    TRAP    15
+.endif
+.if (PmImageHeaderChecksumOffset) ^ (60)
+    TRAP    15
+.endif
+.if (PmImageFileChecksumOffset) ^ (64)
+    TRAP    15
+.endif
+.if (PmImageHeaderBytes) ^ (68)
+    TRAP    15
+.endif
+.if (PmKindOs) ^ (1)
+    TRAP    15
+.endif
+.if (PmKindProgram) ^ (2)
+    TRAP    15
+.endif
+.if (PmKindMiniProgram) ^ (3)
+    TRAP    15
+.endif
+.if (PmKindMonitor) ^ (4)
+    TRAP    15
+.endif
+.if (PmKindDriver) ^ (5)
+    TRAP    15
+.endif
+.if (PmKindLibrary) ^ (6)
+    TRAP    15
+.endif
+.if (PmExportsCountOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmExportsDispatcherOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmExportsFixedBytes) ^ (8)
+    TRAP    15
+.endif
+.if (PmImportSlotOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmImportNameOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmImportVersionMajorOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmImportVersionMinorOffset) ^ (10)
+    TRAP    15
+.endif
+.if (PmImportEntryBytes) ^ (12)
+    TRAP    15
+.endif
+.if (PmDrvDescribe) ^ (0)
+    TRAP    15
+.endif
+.if (PmDrvOpen) ^ (1)
+    TRAP    15
+.endif
+.if (PmDrvClose) ^ (2)
+    TRAP    15
+.endif
+.if (PmDrvRead) ^ (3)
+    TRAP    15
+.endif
+.if (PmDrvWrite) ^ (4)
+    TRAP    15
+.endif
+.if (PmDrvPosition) ^ (5)
+    TRAP    15
+.endif
+.if (PmDrvRelocate) ^ (6)
+    TRAP    15
+.endif
+.if (PmDrvReadEntry) ^ (7)
+    TRAP    15
+.endif
+.if (PmDrvDelete) ^ (8)
+    TRAP    15
+.endif
+.if (PmDrvRename) ^ (9)
+    TRAP    15
+.endif
+.if (PmDrvMetaByName) ^ (10)
+    TRAP    15
+.endif
+.if (PmDrvMetaByHandle) ^ (11)
+    TRAP    15
+.endif
+.if (PmDrvSetMeta) ^ (12)
+    TRAP    15
+.endif
+.if (PmDrvSpecial) ^ (13)
+    TRAP    15
+.endif
+.if (PmDrvCount) ^ (14)
+    TRAP    15
+.endif
+.if (DeviceErrNone) ^ (0)
+    TRAP    15
+.endif
+.if (DeviceErrExists) ^ (1)
+    TRAP    15
+.endif
+.if (DeviceErrNotFound) ^ (2)
+    TRAP    15
+.endif
+.if (DeviceErrContainer) ^ (3)
+    TRAP    15
+.endif
+.if (DeviceErrReadOnly) ^ (4)
+    TRAP    15
+.endif
+.if (DeviceErrForbidden) ^ (5)
+    TRAP    15
+.endif
+.if (DeviceErrUnsupported) ^ (6)
+    TRAP    15
+.endif
+.if (DeviceErrFailed) ^ (7)
+    TRAP    15
+.endif
+.if (DeviceErrHWError) ^ (8)
+    TRAP    15
+.endif
+.if (DeviceErrIntError) ^ (9)
+    TRAP    15
+.endif
+.if (DeviceErrOther) ^ (10)
+    TRAP    15
+.endif
+.if (DeviceErrInUse) ^ (11)
+    TRAP    15
+.endif
+.if (DeviceErrNotEmpty) ^ (12)
+    TRAP    15
+.endif
+.if (DeviceEntryRegular) ^ (0)
+    TRAP    15
+.endif
+.if (DeviceEntryContainer) ^ (1)
+    TRAP    15
+.endif
+.if (DeviceEntryOther1) ^ (2)
+    TRAP    15
+.endif
+.if (DeviceEntryOther2) ^ (3)
+    TRAP    15
+.endif
+.if (DeviceEntryOther3) ^ (4)
+    TRAP    15
+.endif
+.if (DeviceEntryOther4) ^ (5)
+    TRAP    15
+.endif
+.if (DeviceEntryOther5) ^ (6)
+    TRAP    15
+.endif
+.if (DeviceEntryOther6) ^ (7)
+    TRAP    15
+.endif
+.if (DeviceEntryOther7) ^ (8)
+    TRAP    15
+.endif
+.if (DeviceEntryOther8) ^ (9)
+    TRAP    15
+.endif
+.if (DeviceEntryOther9) ^ (10)
+    TRAP    15
+.endif
+.if (DeviceEntryOther10) ^ (11)
+    TRAP    15
+.endif
+.if (PmNetBytesShift) ^ (0)
+    TRAP    15
+.endif
+.if (PmNetBytesMask) ^ (4095)
+    TRAP    15
+.endif
+.if (PmNetKindShift) ^ (12)
+    TRAP    15
+.endif
+.if (PmNetKindMask) ^ (15)
+    TRAP    15
+.endif
+.if (PmNetDestCoreShift) ^ (16)
+    TRAP    15
+.endif
+.if (PmNetDestCoreMask) ^ (255)
+    TRAP    15
+.endif
+.if (PmNetDestChannelShift) ^ (24)
+    TRAP    15
+.endif
+.if (PmNetDestChannelMask) ^ (15)
+    TRAP    15
+.endif
+.if (PmNetPortRemoteShift) ^ (0)
+    TRAP    15
+.endif
+.if (PmNetPortRemoteMask) ^ (65535)
+    TRAP    15
+.endif
+.if (PmNetPortLocalShift) ^ (16)
+    TRAP    15
+.endif
+.if (PmNetPortLocalMask) ^ (65535)
+    TRAP    15
+.endif
+.if (PmNetKindDatagram) ^ (1)
+    TRAP    15
+.endif
+.if (PmNetKindConfig) ^ (2)
+    TRAP    15
+.endif
+.if (PmNetKindStatus) ^ (3)
+    TRAP    15
+.endif
+.if (PmNetConfigMyIpOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmNetConfigNetmaskOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmNetConfigGatewayOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmNetConfigMacLowOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmNetConfigMacHighOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmNetConfigBytes) ^ (20)
+    TRAP    15
+.endif
+.if (PmNetStatusLinkUpOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmNetStatusMyIpOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmNetStatusDroppedOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmNetStatusBytes) ^ (12)
+    TRAP    15
+.endif
+    TRAP    0

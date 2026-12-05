@@ -17,7 +17,7 @@ Every new name in Particle's code is CamelCase, never snake_case: functions (`Mo
 | # | Change | Why |
 |---|---|---|
 | 1 | **Output kinds:** `--emit program`, `--emit module`, `--emit library`, `--emit driver`, `--emit os`. Today's output stays the default (`--emit bare`). | Each kind has its own startup code, header and rules |
-| 2 | **Programs for the stub:** linked at the worker's program base (`0x1000`), no vector table, trap handlers registered with the stub, `main`'s return becomes an exit | Section [5.1](boot_and_memory.md#51-worker-cores) |
+| 2 | **Programs for the stub:** linked at the worker's program base (`0x1000`), no vector table, `fast` globals from `PmProgramZeroPageBase` (not `0x0004`, which the stub's zero page overlaps), trap handlers registered with the stub, `main`'s return becomes an exit | Section [5.1](boot_and_memory.md#51-worker-cores) |
 | 3 | **Position-independent mode** for modules: data by `LEA`, calls by `RCALL` (`RJUMP`), no `LDI`-built addresses; `fast` globals and trap handlers are errors; the allocator is an import | Section [7.3](modules.md#73-position-independence) |
 | 4 | **Relocation table:** pasm records every data word that holds a label's address, and puts the list in the image | Section [7.3](modules.md#73-position-independence) |
 | 5 | **Exports:** a package built with `--emit library` exports its `pub` functions, in the order kept in `<library>.exports`; the compiler generates the dispatcher and table | Section [7.4](modules.md#74-dynamic-libraries-dispatch) |

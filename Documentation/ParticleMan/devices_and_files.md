@@ -39,7 +39,7 @@ Changes from the notes (607, agreed):
 
 ### 8.2 Data structures
 
-As in the notes, with the spellings made consistent (`DeviceEntryContainer`, `DeviceErrFailed`) and two additions (`DeviceErrUnsupported`, `DeviceErrNotFound`):
+As in the notes, with the spellings made consistent (`DeviceEntryContainer`, `DeviceErrFailed`) and four additions (`DeviceErrUnsupported`, `DeviceErrNotFound`, `DeviceErrInUse`, `DeviceErrNotEmpty`, the last two for what ThinServer reports). The enums' values are fixed in [contracts.md](contracts.md) (`abi.DeviceErr`, `abi.DeviceEntryType`):
 
 ```c
 enum DeviceEntryType {
@@ -60,6 +60,8 @@ enum DeviceErr {
     DeviceErrHWError,
     DeviceErrIntError,
     DeviceErrOther,
+    DeviceErrInUse,       // new: the entry is open (ThinServer's IN_USE)
+    DeviceErrNotEmpty,    // new: a container to delete isn't empty
 };
 
 type DeviceHandle { u32 handleId; };

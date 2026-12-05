@@ -55,7 +55,7 @@ Why this layout:
 
 ### 6.3 OS calls
 
-Calls are synchronous for the caller and never block core 0. A worker's program executes `TRAP 1`; the stub sends the request over the worker's channel to core 0 and raises `MBOX` vector 2 on it; the stub then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
+Calls are synchronous for the caller and never block core 0. A worker's program executes `TRAP 1`; the stub raises `MBOX` vector 2 on core 0 to ask for its channel, sends the request when core 0 grants it, then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
 
 Register convention (as the Particle Computer proposal, on the Action ABI):
 
@@ -66,7 +66,7 @@ Register convention (as the Particle Computer proposal, on the Action ABI):
 
 Larger arguments go as a pointer and a length; the stub copies the bytes into the request, since core 0 can't read a worker's memory.
 
-On the wire, every request starts with a two-word header, as Mr4OS's: the caller's core, the call number and a sequence number; then the payload's length in words, so core 0 can drain a call it doesn't know without losing framing. Mr4OS's three classes are a good start: scalar calls, buffer out (the worker sends data), buffer in (the worker receives data).
+The wire format is fixed in [contracts.md, Talking to core 0](contracts.md#talking-to-core-0), including how workers take turns on core 0's channel (PM-614). In outline, every request starts with a two-word header, as Mr4OS's: the caller's core, the call number and a sequence number; then the payload's length in words, so core 0 can drain a call it doesn't know without losing framing. Mr4OS's three classes are a good start: scalar calls, buffer out (the worker sends data), buffer in (the worker receives data).
 
 The first calls: console write and read, open, read, write, close, stat, list a directory, change directory, get arguments, get environment, exit, spawn (later), get time.
 
