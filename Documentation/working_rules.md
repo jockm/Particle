@@ -1,9 +1,16 @@
 # Working rules for Particle (read at the start of every session)
 
-## The priority
-Raw performance of the silicon comes first: Particle at **700 MHz or more at 130 nm** (IHP SG13G2). Compiler, firmware and OS work waits until then. Performance means work done per second: clock divided by cycles, not clock alone.
+## Two lines of work
+Particle has two lines of work, run side by side in separate sessions:
+- **The speed line** (hardware): the raw performance of the silicon. Its priority is below.
+- **The ParticleMan line** (software): the ParticleMan OS, Action's module and library support, and the tool and psim changes they need ([Road to ParticleMan](road_to_particleman.md)). Its priority is the software, not the hardware or its speed goal. It goes ahead while the speed line waits on long runs.
 
-## Biggest wins first, then refine
+A session belongs to the line its work is about. When it isn't clear, ask.
+
+## The priority (the speed line)
+Raw performance of the silicon comes first: Particle at **700 MHz or more at 130 nm** (IHP SG13G2). On the speed line, compiler, firmware and OS work waits until then; the ParticleMan line is the exception. Performance means work done per second: clock divided by cycles, not clock alone.
+
+## Biggest wins first, then refine (the speed line)
 - Do the biggest wins first. Refinement and polish come only after the big wins are taken.
 - **After every measurement, and after every improvement**, say plainly:
   1. what the measurement showed;
@@ -18,6 +25,20 @@ Raw performance of the silicon comes first: Particle at **700 MHz or more at 130
 - Each stage carries about 0.45 ns fixed (clock-to-Q, setup, uncertainty). A cell with its buffers is about 0.15 ns. 700 MHz leaves about 1.0 ns, 6 to 7 cells a stage; 500 MHz about 10.
 - The SRAM macro reads in 3.2 ns: two-cycle reads cap the clock near 570 MHz with no logic after them. 700 MHz needs three-cycle reads or a fast buffer in front (MR4: loop buffer, 481 MHz).
 - A forwarding pick, a 32-bit add and a result select need about 13 cells: a 5-stage core tops out near 350 to 400 MHz. 700 MHz needs about 10 to 12 stages, and a long pipeline only pays with branch prediction built first.
+
+## Rules for the ParticleMan line
+So the two lines don't undo each other's work:
+1. **psim** is the speed line's reference (the differential ISA test). ParticleMan's psim changes only add things, are off unless a cluster file or an option asks for them, and `make test-sim`, `make test-sim-cluster` and `make test-particle-isa` pass before every commit.
+2. **The Action compiler and pasm** build the speed line's benchmarks. New behaviour goes only behind `--emit` and new options; the default output stays byte-for-byte the same, checked by comparing the generated assembly of `apps/bench` before and after each change.
+3. **Shared files.** A zip carries only files its own line changed. Before changing a shared file (the `Makefile`, psim, the compiler, pasm, `lib/`), pull the current version first.
+4. **Branches.** ParticleMan code goes on the `particleman` branch and is merged into `main` when its tests pass. Documents go on `main`.
+5. **Make targets** for ParticleMan go in `make/particleman.mk`, included from the `Makefile` by one line.
+6. **No hardware changes** in `hdl/particle` or `hdl/parcore`. What ParticleMan needs there (the per-core timer, the worker reset, core 0's `CONFIG` sender) waits for its phase 10 and is planned with the speed line.
+7. **`Documentation/road_to_ghz.md`** belongs to the speed line: the ParticleMan line doesn't edit it.
+8. **When the two lines conflict, the speed line wins.**
+
+## Question numbers
+Each line numbers its own questions. The speed line uses plain numbers, continuing from the last one used. The ParticleMan line uses `PM-` and a number, continuing from PM-611 (its questions 595–610 were numbered before the split).
 
 ## Conversation rules
 - Numbered questions; stop and ask only for a real decision, otherwise keep going.

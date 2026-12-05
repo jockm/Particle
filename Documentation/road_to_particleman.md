@@ -10,9 +10,9 @@ It merges three sources:
 
 MicroRISC4's Mr4OS (`Documentation/mr4os_guide.md` in that repository) is the precedent for the worker stub, the streaming loader, console ownership and the shell commands.
 
-**Priority.** By the working rules, compiler, firmware and OS work waits until Particle runs at 700 MHz or more at 130 nm. This document is the plan for when that work starts. Until then, only agreeing on this document goes ahead; the ThinServer team can take up its proposal whenever it suits them.
+**Priority.** This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"): its priority is the software, not the hardware or its speed goal, and it goes ahead alongside the speed line under the rules there. The ThinServer team can take up its proposal whenever it suits them.
 
-Questions continue from the last number used (594): they start at **595**. 595–610 are all answered (section 2).
+Questions 595–610 were numbered before the two lines split, and are all answered (section 2). From PM-611 on, this line's questions are numbered `PM-` and a number.
 
 ---
 
@@ -262,6 +262,24 @@ As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header 
 * No mirroring to both at first: it complicates input (whose keys count?) and isn't needed to move between them.
 
 ---
+
+### 6.6 Throughput: not repeating Mr4OS's slow loads
+
+In Mr4OS, starting a program or reading a file is very slow. From reading its code (not measured), the causes are:
+
+* **The SD card is read a byte at a time:** one register write and a busy-wait per byte over SPI (about 12 MHz at most), through a function call each.
+* **Every word costs a subroutine call.** The worker stub's copy loop calls `_noc_rx_word` for each 16-bit word, and its jumps are built with `LOAD16`: about ten instructions to move two bytes. Core 0 pushes each word from ACT4 the same way.
+* **One request at a time, polled.** Core 0 serves OS calls from the same loop as the shell (`msg_pending`), with one shared sector buffer, and each read moves a small, fixed number of words and waits a full round trip before the next.
+* **Small receive FIFOs** (16 words) with flow control, so a sender often stalls.
+
+ParticleMan has the same shape, and one hop more on the Pano G2 (ThinServer, the I/O core, core 0, then the worker), so it would be as slow or slower if built the same way. Most of these causes are design choices, though, not limits of the hardware. The rules:
+
+1. **Tight copy loops, in assembly.** Each hop's inner loop is a `FIFO.R` and a post-increment store (`ST32 (Rr++), Rl`, the pointer modes), unrolled: about 2–3 cycles per 32-bit word, in the stub, in core 0's forwarding and in the I/O core. Particle's channels carry 32-bit words, twice Mr4OS's per operation.
+2. **Whole blocks, not small calls.** A program load streams the whole image as one transfer. An OS `read` moves the whole buffer the program asked for in one request, streamed in chunks, not a few words per call.
+3. **Driven by `MBOX`, not polling.** A request wakes core 0 on vector 2 (6.2). Core 0 serves data transfers before the shell, and keeps a buffer per worker, so one slow transfer doesn't hold up the others.
+4. **Several ThinServer reads in flight.** Over a network the round trip, not the wire, sets the speed: one 1 KiB read per round trip gives about 1 MiB/s at a 1 ms round trip. `thinsrv.mod` keeps a window of reads in flight (4–8 to start), which the protocol already allows: each read names its own offset, so the replies can arrive in any order and a retry is safe. This needs nothing new from ThinServer.
+5. **Later, bulk data skips core 0.** With workers' own endpoints (599), core 0 can ask the I/O core to deliver a file read's data straight to the worker's channel, while core 0 keeps the session and the handles. The I/O core's message to core 0 has a destination field from the start, so this needs no change of format.
+6. **Measured from the start.** Phase 6 adds a throughput test in psim: cycles per word for each hop, and the time to load a 32 KiB program and read a 256 KiB file from a `thinsrv` on the host. Its targets are set in phase 1, before the code, and it runs with the other tests, so a slow change shows at once.
 
 ## 7. Modules
 
@@ -565,7 +583,7 @@ Until a step is taken up, the driver answers the calls it can't make with `Devic
 
 * **Owns** the Ethernet MAC: on the Pano G2, the Marvell PHY on the board (its reset pin is still unknown, [panog2.md](panog2.md)); in psim, a datagram device (11.2).
 * **Runs** ARP (answering, and a small cache), IPv4 (no fragments: ThinServer keeps datagrams under the MTU), ICMP echo (for `ping`), and UDP. DHCP later.
-* **Talks** to core 0 over a pair of channels. A message is a UDP datagram with its addresses and ports: one header word for the length and endpoint, then the payload. It raises `MBOX` vector 2 on core 0 when a datagram arrives.
+* **Talks** to core 0 over a pair of channels. A message is a UDP datagram with its addresses and ports: a header with the length, the endpoint, and a destination (the channel the payload goes to: core 0's for now, a worker's later, 6.6), then the payload. It raises `MBOX` vector 2 on core 0 when a datagram arrives.
 * **Later**, other workers get their own endpoint (599): core 0 routes a channel pair from the worker to the I/O core with `CONFIG`, and the worker's UI traffic goes straight to ThinServer. File traffic stays with core 0, which keeps the handles and the policy.
 
 ### 11.2 In psim
@@ -649,7 +667,7 @@ Every new name in Particle's code is CamelCase, never snake_case: functions (`Mo
 | A sequence bit against duplicate `MBOX` | HDL, psim | Planned "when ParticleMan needs it" (412) |
 | A per-core timer | HDL, psim | Proposed (410). Needed for preemption and for ThinServer retries; until then a readable cycle counter is enough for retries |
 | Reset of a worker by core 0 | HDL, psim | Agreed (601): a register in core 0's I/O space with a bit per worker; in psim, a cluster device. Not designed in detail |
-| Console input in psim (the terminal's keys into channel 0) | psim | To check; needed for the prompt and the shell |
+| Console input in psim (the terminal's keys into channel 0) | psim | Exists: `FIFO.R` on an empty channel 0 polls stdin |
 | A UDP datagram device in psim, then raw frames | psim | Section 11.2 |
 | An Ethernet MAC for the Pano G2's PHY | HDL | Not started; the PHY's reset pin and interface to find |
 | An SD-card controller for the ULX3S | HDL | Not started (the old proposal's section 9) |
@@ -661,7 +679,7 @@ Every new name in Particle's code is CamelCase, never snake_case: functions (`Mo
 
 None: 595–610 are answered (section 2).
 
-Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **611**.
+Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-612**.
 
 ---
 
@@ -676,8 +694,8 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 | 2 | **Toolchain, programs.** `--emit program`, the packer, psim loading images. A program runs at `0x1000` on one psim core with a stand-in stub | A test program loads, runs and exits with its status |
 | 3 | **Toolchain, modules and libraries.** Position-independent mode, relocations, exports, imports, the dispatcher, interfaces, driver conformance (13.2, 3–9) | The checks of 13.3 pass in psim |
 | 4 | **psim platform.** The ParticleMan cluster file (core 0, the I/O core, three workers), console input, the UDP device, worker reset | A test on core 0 echoes a datagram through the I/O core to a host socket |
-| 5 | **The I/O core and StubOS.** The datagram service; StubOS's prompt, variables, `list` and `boot`; reading `PARTICLE.OS` from `thinsrv` | psim boots a test OS image from a real `thinsrv` on the host |
-| 6 | **The kernel's core.** Process table, the worker stub, loading and running a program, `TRAP 0` and `TRAP 1`, the first OS calls, console ownership, `kill` and `kill --force`, fault reports | A program prints, reads a file through ThinServer, and exits; a faulting one is reported and its core freed |
+| 5 | **The I/O core and StubOS.** The datagram service; StubOS's prompt, variables, `list` and `boot`; reading `PARTICLE.OS` from `thinsrv`, with several reads in flight (6.6) | psim boots a test OS image from a real `thinsrv` on the host |
+| 6 | **The kernel's core.** Process table, the worker stub, loading and running a program, `TRAP 0` and `TRAP 1`, the first OS calls, console ownership, `kill` and `kill --force`, fault reports; the throughput test (6.6) | A program prints, reads a file through ThinServer, and exits; a faulting one is reported and its core freed; loading and reading meet the targets of 6.6 |
 | 7 | **Modules in core 0.** The module loader, `boot.cfg`, cooperative tasks, `shell.mod` with the built-in commands, `boot.do`, the `particleman` package | psim boots to the shell from `boot.cfg`; the shell can be swapped without rebuilding the OS |
 | 8 | **Drivers and ThinServer.** The driver framework and `/device`; `/device/serial` as the console; `thinsrv.mod` (files, then UI, then clock), using each ThinServer addition (10.4) as the ThinServer team delivers it | `ls`, `cat` and `cp` work on ThinServer today's protocol, and `rm`, `mv` and `mkdir` once its steps 2–4 are in; each process has its own window |
 | 9 | **Libraries in workers; `spawn`.** The stub loads imported libraries; `spawn` (CSP layer 5) with channels routed by `CONFIG` | A program using a library runs on a worker; a `spawn`ed farm runs across cores |

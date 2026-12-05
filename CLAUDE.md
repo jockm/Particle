@@ -36,10 +36,14 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
 
 ## Standing rules
 
-* Questions are numbered, continuing from the last number used.
+* Questions are numbered, continuing from the last number used. The
+  ParticleMan line numbers its own with `PM-`
+  (Documentation/working_rules.md, "Question numbers").
 * No code until we agree on everything; stop and ask on a real question,
   otherwise keep going.
 * Leave `Notes/` alone.
 * Never run anything on the Windows machine: give the commands instead.
 * Priorities: Particle, then Parcore, then firmware
-  (Documentation/road_to_ghz.md, "Priorities").
+  (Documentation/road_to_ghz.md, "Priorities"). The ParticleMan line is
+  the exception: its priority is the software, under its own rules
+  (Documentation/working_rules.md, "Two lines of work").
