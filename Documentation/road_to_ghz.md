@@ -52,7 +52,7 @@ Where we are (IHP, two-cycle SRAM reads, BTB-16): the GHz core 297.24 MHz at −
 
 | Rank | Win | Estimated gain | Cost | State |
 |---|---|---|---|---|
-| 1 | **A long-pipeline core for 700 MHz, branch prediction first** (595c, 596): BTB and return stack, then three-cycle SRAM reads, then the split stages (the deep core's lessons) | up to about 2x | weeks | **Next** |
+| 1 | **A long-pipeline core for 700 MHz, branch prediction first** (595c, 596a): on the deep core. Step 1, the BTB: cycles +77.6% to **+33.0%** (built). Next: the BTB's clock on IHP; returns and register transfers (a return stack); the late results (loads, the staggered add: about a third of its cycles) | up to about 2x | weeks | **In progress** |
 | 2 | The GHz core's remaining paths (loads registered from the SRAM, EX's select, store data, I/O enable): all within 0.15 ns of each other | about 5 to 10%, some costing cycles | days | Parked: the 5-stage core's wall (297.24 MHz) |
 | — | The ORFS flow sweep | none: ORFS's defaults are best (252 to 283 MHz against 297) | — | Done |
 | — | The GHz core's fetch stage (594a) | +2.4% clock, +1.1% cycles | — | Done |
