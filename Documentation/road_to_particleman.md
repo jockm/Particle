@@ -497,7 +497,7 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 | `/device/serial` | The board's serial port: the console (section 6.5) |
 | `/device/thinsrv/console` | ThinServer's console, once ThinServer has one |
 
-Names: FAT32 is case-insensitive; ThinServer is case-sensitive. Everything ParticleMan ships is lower case. ThinServer's directory listing carries names of up to 32 bytes; longer names are cut until ThinServer takes up the long-name listing (section 10.4).
+Names: FAT32 is case-insensitive; ThinServer is case-sensitive. Everything ParticleMan ships is lower case. ThinServer lists names of up to 255 bytes when asked for long names (`THINS_LIST_FLAG_LONG_NAMES`, section 10.4); `thinsrv.mod` always asks.
 
 Search rules: a program in `/boot/prog` is run by its name without an extension; anywhere else it needs its path. `.prg` is a program, `.do` a shell script.
 
@@ -532,7 +532,10 @@ A script the shell runs once it has loaded, like `AUTOEXEC.BAT`. Its language is
 * IPv4 UDP, port 9000 by default; datagrams of at most 1,024 bytes of payload, with a 12-byte header (version, message type, flags, `session_id`, `seq`, payload length, status).
 * An IP allowlist; sessions with idle leases (`SESSION_PING` refreshes one).
 * Reliability: `ACK_REQ` makes the receiver send `ACK`; the sender retries; duplicates are suppressed per IP and session.
-* Files (`0x40`–`0x4A`): open, close, stat, read and write at an explicit offset (so retries are safe), and a paginated directory list. Paths are relative to a sandbox root.
+* Discovery (`0x01`, `0x02`): a broadcast `SERVER_HELLO`, answered only to allowed addresses, with the server's name, port and capabilities.
+* Files (`0x40`–`0x4E`): open, close, stat (with the modification time), read and write at an explicit offset (so retries are safe), a paginated directory list (with long names on request), delete, rename, make a directory, and set attributes and times. Paths are relative to a sandbox root. A file open in any session can't be deleted or renamed (`THINS_ERR_IN_USE`).
+* Time (`0x50`, `0x51`): seconds since 1970 (UTC), milliseconds, and the host's time zone; answered without a session.
+* Capability bits in `SESSION_OPEN_RESP` and `SERVER_HELLO_RESP` say which of these a server has.
 * UI (`0x10`–`0x3F`): one window per session, tabs, display lists of neutral elements (label, button, toggle, choice, gauge, slider, input, divider, group, log), and events back to the session.
 * Every field is unsigned, little-endian, and 16-bit aligned, which suits Particle as well as a 16-bit core.
 
@@ -550,24 +553,24 @@ The ThinServer protocol runs in core 0 (598), keeping the I/O core a plain datag
 
 A session is a window and a set of file handles. Session `1 + core number`: the kernel is session 1, for its own files and any windows its modules show; worker *n* is session *n* + 1, with its own window. The kernel's session is not the console: the console is the serial port (609, section 6.5). When a process ends, the kernel closes its session, which closes its window and files on the server too.
 
-### 10.4 What ParticleMan needs added to ThinServer
+### 10.4 What ParticleMan asked ThinServer for
 
-ThinServer belongs to another team, so what ParticleMan needs is written as a proposal for them: [ThinServer Additions for ParticleMan](Proposals/Other/ThinServerForParticleMan.md). Nothing is changed in ThinServer from here. In its order (608):
+ThinServer belongs to another team, so what ParticleMan needs was written as a proposal for them: [ThinServer Additions for ParticleMan](Proposals/Other/ThinServerForParticleMan.md). Nothing is changed in ThinServer from here. Status as of ThinServer `8fe939b` (4 December 2026):
 
-| Step | Addition | For |
-|---|---|---|
-| 1 | Capability bits in `SESSION_OPEN_RESP`, and new error codes | Knowing what a server supports; old servers send 0 |
-| 2 | `FILE_DELETE` (`0x4B`) | The driver's `delete`; `rm`, `rmdir`, cleaning `/boot/temp` |
-| 3 | `FILE_RENAME` (`0x4C`) | The driver's `rename`; `mv` |
-| 4 | `DIR_CREATE` (`0x4D`) | `open` with a container type; `mkdir` |
-| 5 | `TIME_GET` (`0x50`, reply `0x51`) | `/device/thinsrv/clock` |
-| 6 | Long names in `FILE_LIST` (a flag) | Names longer than 32 bytes |
-| 7 | `FILE_SETMETA` (`0x4E`), and times in `FILE_STAT_RESP` | The driver's `setMeta` and `meta` |
-| 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server without `ip` (the notes' "one day") |
-| 9 | A network proxy (`0x70` group; requirements only) | `/device/thinsrv/net` |
-| 10 | A serial console (requirements only) | `/device/thinsrv/console` (section 6.5) |
+| Step | Addition | For | Status |
+|---|---|---|---|
+| 1 | Capability bits in `SESSION_OPEN_RESP`, and new error codes | Knowing what a server supports; old servers send 0 | Done |
+| 2 | `FILE_DELETE` (`0x4B`) | The driver's `delete`; `rm`, `rmdir`, cleaning `/boot/temp` | Done |
+| 3 | `FILE_RENAME` (`0x4C`) | The driver's `rename`; `mv` | Done |
+| 4 | `DIR_CREATE` (`0x4D`) | `open` with a container type; `mkdir` | Done |
+| 5 | `TIME_GET` (`0x50`, reply `0x51`) | `/device/thinsrv/clock` | Done |
+| 6 | Long names in `FILE_LIST` (a flag) | Names longer than 32 bytes | Done |
+| 7 | `FILE_SETMETA` (`0x4E`); the modification time in `FILE_STAT_RESP` (always sent) | The driver's `setMeta` and `meta` | Done |
+| 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server when `ip` isn't set | Done |
+| 9 | A network proxy | `/device/thinsrv/net` | Numbers reserved (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`); not built or documented yet |
+| 10 | A serial console | `/device/thinsrv/console` (section 6.5) | Numbers reserved (`CONSOLE_ATTACH`, `DETACH`, `TX`, `RX`, `0x80`–`0x83`); not built or documented yet |
 
-Until a step is taken up, the driver answers the calls it can't make with `DeviceErrUnsupported`, and `describe` says so.
+`thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
 
 ### 10.5 Limits to remember
 
@@ -697,7 +700,7 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 | 5 | **The I/O core and StubOS.** The datagram service; StubOS's prompt, variables, `list` and `boot`; reading `PARTICLE.OS` from `thinsrv`, with several reads in flight (6.6) | psim boots a test OS image from a real `thinsrv` on the host |
 | 6 | **The kernel's core.** Process table, the worker stub, loading and running a program, `TRAP 0` and `TRAP 1`, the first OS calls, console ownership, `kill` and `kill --force`, fault reports; the throughput test (6.6) | A program prints, reads a file through ThinServer, and exits; a faulting one is reported and its core freed; loading and reading meet the targets of 6.6 |
 | 7 | **Modules in core 0.** The module loader, `boot.cfg`, cooperative tasks, `shell.mod` with the built-in commands, `boot.do`, the `particleman` package | psim boots to the shell from `boot.cfg`; the shell can be swapped without rebuilding the OS |
-| 8 | **Drivers and ThinServer.** The driver framework and `/device`; `/device/serial` as the console; `thinsrv.mod` (files, then UI, then clock), using each ThinServer addition (10.4) as the ThinServer team delivers it | `ls`, `cat` and `cp` work on ThinServer today's protocol, and `rm`, `mv` and `mkdir` once its steps 2–4 are in; each process has its own window |
+| 8 | **Drivers and ThinServer.** The driver framework and `/device`; `/device/serial` as the console; `thinsrv.mod` (files, then UI, then clock), using ThinServer's additions (10.4, steps 1–8 done) | `ls`, `cat`, `cp`, `rm`, `mv` and `mkdir` work on ThinServer; each process has its own window |
 | 9 | **Libraries in workers; `spawn`.** The stub loads imported libraries; `spawn` (CSP layer 5) with channels routed by `CONFIG` | A program using a library runs on a worker; a `spawn`ed farm runs across cores |
 | 10 | **The boards.** The Pano G2: the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's section 9) | Both boards boot to the shell |
 | 11 | **Later.** Preemption (with the timer), monitors, pipelines (sequential, then parallel), shell scripting, the ThinServer console and switching to it, discovery, DHCP, the network proxy, a proper executable format, a software MMU and linking loader | One at a time, by need |

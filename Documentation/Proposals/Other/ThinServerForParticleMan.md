@@ -1,6 +1,6 @@
 # Proposal: ThinServer Additions for ParticleMan
 
-**Status:** Proposal, for the ThinServer team to review and implement. Nothing here changes ThinServer from the Particle side.
+**Status:** Steps 1–8 implemented in ThinServer `8fe939b` (4 December 2026), with tests passing. Steps 9 and 10 have their message numbers reserved (`0x70`–`0x76`, `0x80`–`0x83`); their design is still to come. Nothing here changes ThinServer from the Particle side.
 **For:** [ThinServer](https://github.com/jockm/ThinServer), as described in its `docs/ARCHITECTURE_AND_PROTOCOL.md` (protocol version 1).
 **Needed by:** ParticleMan, the OS for groups of Particle cores ([Road to ParticleMan](../../road_to_particleman.md)).
 
@@ -230,6 +230,15 @@ In the style of `tests/wire_and_policy.rs`, for each step:
 * `TIME_GET` with no session open; `SERVER_HELLO` from an address not on the allowlist gets no answer.
 
 ## 12. Questions for the ThinServer team
+
+Answered by the implementation (`8fe939b`):
+
+1. Yes: the new requests are answered with `ACK` and `ERROR`.
+2. Yes: a file open in any session blocks delete and rename on every host.
+3. Settled another way: `FILE_STAT_RESP` now always carries the modification time, whatever the capability bits. The general rule (clients accept payloads longer than they know) isn't written into the protocol document yet.
+4. Yes: `TIME_GET` and `SERVER_HELLO` are answered with `session_id` 0.
+
+The questions as asked:
 
 1. Is answering the new requests with `ACK` and `ERROR`, as `FILE_CLOSE` is, rather than with new reply types, in keeping with the protocol's design?
 2. Should a file open in another session block delete and rename on every host, as proposed, or only where the host requires it?
