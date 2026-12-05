@@ -3,7 +3,7 @@
 ## Two lines of work
 Particle has two lines of work, run side by side in separate sessions:
 - **The speed line** (hardware): the raw performance of the silicon. Its priority is below.
-- **The ParticleMan line** (software): the ParticleMan OS, Action's module and library support, and the tool and psim changes they need ([Road to ParticleMan](road_to_particleman.md)). Its priority is the software, not the hardware or its speed goal. It goes ahead while the speed line waits on long runs.
+- **The ParticleMan line** (software): the ParticleMan OS, Action's module and library support, and the tool and psim changes they need ([Road to ParticleMan](road_to_particleman.md), with its design documents in `Documentation/ParticleMan/`). Its priority is the software, not the hardware or its speed goal. It goes ahead while the speed line waits on long runs.
 
 A session belongs to the line its work is about. When it isn't clear, ask.
 
@@ -43,3 +43,4 @@ Each line numbers its own questions. The speed line uses plain numbers, continui
 ## Conversation rules
 - Numbered questions; stop and ask only for a real decision, otherwise keep going.
 - Every hand-back ends with: Install, Add and commit, Run locally, Send back from local runs, Run on the remote system, Send back from remote runs. Commands in fenced blocks. "None." for an empty section. The user has dyslexia: be consistent.
+- The user keeps a terminal tab open for each project. Commands for each repository go in their own fenced blocks, labelled with the repository's name, without `cd`.

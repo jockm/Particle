@@ -1,0 +1,108 @@
+# ParticleMan: The Kernel
+
+Part of [Road to ParticleMan](../road_to_particleman.md). Processes, traps and vectors, OS calls, loading programs, the console, and moving data quickly.
+
+Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
+
+---
+
+## 6. The kernel
+
+The kernel, its modules and the `particleman` package are written in Action wherever that is practical, and in Particle assembly where it isn't (trap entry, say). StubOS is assembly, as are the worker stub and the I/O core's firmware, which are small and must fit their reserved space (595).
+
+### 6.1 Processes
+
+As in the proposal and Mr4OS: one process per worker core; PID = core number; core 0 is PID 0 (the kernel). Each worker has a record:
+
+| Field | Purpose |
+|---|---|
+| State | `free`, `loading`, `running`, `waiting for OS`, `stopping` |
+| Program name, arguments | As launched |
+| Current directory | Inherited from the parent; changed by the process only for itself |
+| Console bits | Foreground input owner; output allowed (`[FG]`, `[OUT]` in `ps`) |
+| Open handles | Closed when the process ends, however it ends |
+| Pending request | The OS call in progress, with its sequence number |
+| Exit status | `0xFF00 | vector` for an unhandled trap, as Mr4OS |
+
+```text
+free -> loading -> running <-> waiting for OS -> stopping -> free
+```
+
+### 6.2 Traps and vectors
+
+Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an undefined opcode, so Mr4OS's "kill with trap 14" can't carry over. Agreed (602):
+
+| Vector | On a worker | On core 0 |
+|---|---|---|
+| 0 | Reset, and `TRAP 0` = exit (decision B) | Reset |
+| 1 | `TRAP 1`: an OS call | `TRAP 1`: an OS call from a module running in core 0 (the same API) |
+| 2 | `MBOX` from core 0: a reply is ready, or a load command | `MBOX` from a worker or the I/O core: a request is ready |
+| 3 | `MBOX` from core 0: stop cooperatively (`kill`) | — |
+| 4 | — | The per-core timer, once it exists (410) |
+| 5–13 | Free for programs (`TRAP n`), registered with the stub | Free |
+| 14, 15 | Faults: reported to core 0 as an exit | Faults: the kernel prints and carries on, or halts |
+
+`kill --force` doesn't use a vector: core 0 asserts the worker's reset (601).
+
+Why this layout:
+
+* **`TRAP 1` must be vector 1:** `TRAP n` always raises vector `n`. So OS calls keep vector 1, as every earlier proposal has it.
+* **`MBOX` notifications can't share vector 1.** A handler couldn't tell an OS call from a notification without a trap-cause register. `MBOX Rr, Rl` can raise any vector, so notifications move to vector 2, as the old proposal proposed. This is ParticleMan's convention only: Parcore is a separate build, and its core 0 keeps taking its redirects on vector 1.
+* **One notification vector each way is enough.** What arrived (a reply, a load command, a request) is in the channel, which the handler reads anyway. A worker waiting in `WAIT` for a reply is woken by the same `MBOX`.
+* **Stopping gets its own vector (3)**, so `kill` reaches a worker that is busy and not reading its channel, and the stub can stop the program at once and report the exit.
+* **The timer on 4** keeps it apart from everything else, and only core 0 needs it at first (preemption of its tasks, 603).
+* **Vectors 5–13 stay free** for programs and for later OS uses.
+
+### 6.3 OS calls
+
+Calls are synchronous for the caller and never block core 0. A worker's program executes `TRAP 1`; the stub sends the request over the worker's channel to core 0 and raises `MBOX` vector 2 on it; the stub then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
+
+Register convention (as the Particle Computer proposal, on the Action ABI):
+
+| Register | Into `TRAP 1` | Out of it |
+|---|---|---|
+| `R1` | Call number | Result |
+| `R2`–`R4` | Arguments 1–3 | `R2`: error code (0 is success); `R3`, `R4`: further results if the call defines them |
+
+Larger arguments go as a pointer and a length; the stub copies the bytes into the request, since core 0 can't read a worker's memory.
+
+On the wire, every request starts with a two-word header, as Mr4OS's: the caller's core, the call number and a sequence number; then the payload's length in words, so core 0 can drain a call it doesn't know without losing framing. Mr4OS's three classes are a good start: scalar calls, buffer out (the worker sends data), buffer in (the worker receives data).
+
+The first calls: console write and read, open, read, write, close, stat, list a directory, change directory, get arguments, get environment, exit, spawn (later), get time.
+
+### 6.4 Loading a program
+
+As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header (load address, length, entry, BSS size, stack needed), then the image straight from the file, a block at a time, with no staging copy in core 0. The stub writes it to memory, loads the libraries it imports (section [7.5](modules.md#75-imports-and-loading)), sets the startup marker, and calls the entry. If `main` returns, the stub exits with its result.
+
+### 6.5 The console
+
+**The console is the serial port** (609), and it belongs to the kernel: StubOS, the kernel's messages, the shell and the foreground program all use it. In psim it is channel 0.
+
+**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background; Ctrl-C kills it. A process's ThinServer window (section [10.3](network.md#103-sessions)) is separate from the console and isn't muted.
+
+**A second console, later.** ThinServer is to get a serial console too (a terminal in a window), and it will also belong to the kernel. So the kernel has one **primary console** at a time, and a way to switch it. Agreed (610):
+
+* The console is a role filled by a device: `/device/serial` (the board's serial port, always present) and later `/device/thinsrv/console`. The kernel reads and writes the primary console through the driver table, so nothing above the kernel knows which it is.
+* It starts as the serial port. `console = "thinsrv"` in `boot.cfg`'s environment, or the shell command `console <device>`, switches it. A switch moves keyboard input and all console output; the old console gets one line saying where the console went.
+* If the ThinServer console's session is lost (the server stops, or its lease expires), the kernel switches back to the serial port and says so there.
+* No mirroring to both at first: it complicates input (whose keys count?) and isn't needed to move between them.
+
+---
+
+### 6.6 Throughput: not repeating Mr4OS's slow loads
+
+In Mr4OS, starting a program or reading a file is very slow. From reading its code (not measured), the causes are:
+
+* **The SD card is read a byte at a time:** one register write and a busy-wait per byte over SPI (about 12 MHz at most), through a function call each.
+* **Every word costs a subroutine call.** The worker stub's copy loop calls `_noc_rx_word` for each 16-bit word, and its jumps are built with `LOAD16`: about ten instructions to move two bytes. Core 0 pushes each word from ACT4 the same way.
+* **One request at a time, polled.** Core 0 serves OS calls from the same loop as the shell (`msg_pending`), with one shared sector buffer, and each read moves a small, fixed number of words and waits a full round trip before the next.
+* **Small receive FIFOs** (16 words) with flow control, so a sender often stalls.
+
+ParticleMan has the same shape, and one hop more on the Pano G2 (ThinServer, the I/O core, core 0, then the worker), so it would be as slow or slower if built the same way. Most of these causes are design choices, though, not limits of the hardware. The rules:
+
+1. **Tight copy loops, in assembly.** Each hop's inner loop is a `FIFO.R` and a post-increment store (`ST32 (Rr++), Rl`, the pointer modes), unrolled: about 2–3 cycles per 32-bit word, in the stub, in core 0's forwarding and in the I/O core. Particle's channels carry 32-bit words, twice Mr4OS's per operation.
+2. **Whole blocks, not small calls.** A program load streams the whole image as one transfer. An OS `read` moves the whole buffer the program asked for in one request, streamed in chunks, not a few words per call.
+3. **Driven by `MBOX`, not polling.** A request wakes core 0 on vector 2 ([6.2](#62-traps-and-vectors)). Core 0 serves data transfers before the shell, and keeps a buffer per worker, so one slow transfer doesn't hold up the others.
+4. **Several ThinServer reads in flight.** Over a network the round trip, not the wire, sets the speed: one 1 KiB read per round trip gives about 1 MiB/s at a 1 ms round trip. `thinsrv.mod` keeps a window of reads in flight (4–8 to start), which the protocol already allows: each read names its own offset, so the replies can arrive in any order and a retry is safe. This needs nothing new from ThinServer.
+5. **Later, bulk data skips core 0.** With workers' own endpoints (599), core 0 can ask the I/O core to deliver a file read's data straight to the worker's channel, while core 0 keeps the session and the handles. The I/O core's message to core 0 has a destination field from the start, so this needs no change of format.
+6. **Measured from the start.** Phase 6 adds a throughput test in psim: cycles per word for each hop, and the time to load a 32 KiB program and read a 256 KiB file from a `thinsrv` on the host. Its targets are set in phase 1, before the code, and it runs with the other tests, so a slow change shows at once.

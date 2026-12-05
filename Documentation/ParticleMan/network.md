@@ -1,0 +1,82 @@
+# ParticleMan: ThinServer and the I/O Core
+
+Part of [Road to ParticleMan](../road_to_particleman.md). What ThinServer provides, how ParticleMan uses it, and the I/O core that carries its datagrams.
+
+Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
+
+---
+
+## 10. ThinServer
+
+### 10.1 What it gives today
+
+* IPv4 UDP, port 9000 by default; datagrams of at most 1,024 bytes of payload, with a 12-byte header (version, message type, flags, `session_id`, `seq`, payload length, status).
+* An IP allowlist; sessions with idle leases (`SESSION_PING` refreshes one).
+* Reliability: `ACK_REQ` makes the receiver send `ACK`; the sender retries; duplicates are suppressed per IP and session.
+* Discovery (`0x01`, `0x02`): a broadcast `SERVER_HELLO`, answered only to allowed addresses, with the server's name, port and capabilities.
+* Files (`0x40`–`0x4E`): open, close, stat (with the modification time), read and write at an explicit offset (so retries are safe), a paginated directory list (with long names on request), delete, rename, make a directory, and set attributes and times. Paths are relative to a sandbox root. A file open in any session can't be deleted or renamed (`THINS_ERR_IN_USE`).
+* Time (`0x50`, `0x51`): seconds since 1970 (UTC), milliseconds, and the host's time zone; answered without a session.
+* Capability bits in `SESSION_OPEN_RESP` and `SERVER_HELLO_RESP` say which of these a server has.
+* UI (`0x10`–`0x3F`): one window per session, tabs, display lists of neutral elements (label, button, toggle, choice, gauge, slider, input, divider, group, log), and events back to the session.
+* Every field is unsigned, little-endian, and 16-bit aligned, which suits Particle as well as a 16-bit core.
+
+### 10.2 Who does what
+
+| Layer | Runs on | Does |
+|---|---|---|
+| Ethernet, ARP, IPv4, UDP | The I/O core | Frames in and out, checksums, ARP, one UDP endpoint per user (core 0, later workers) |
+| ThinServer protocol | Core 0, in `thinsrv.mod` | Sessions, sequence numbers, `ACK` and retries, handles, the mapping to the driver table |
+| UI elements | The process, through the OS | Display lists built by the program, sent through core 0 |
+
+The ThinServer protocol runs in core 0 (598), keeping the I/O core a plain datagram service that the SD card's build doesn't need at all.
+
+### 10.3 Sessions
+
+A session is a window and a set of file handles. Session `1 + core number`: the kernel is session 1, for its own files and any windows its modules show; worker *n* is session *n* + 1, with its own window. The kernel's session is not the console: the console is the serial port (609, section [6.5](kernel.md#65-the-console)). When a process ends, the kernel closes its session, which closes its window and files on the server too.
+
+### 10.4 What ParticleMan asked ThinServer for
+
+ThinServer belongs to another team, so what ParticleMan needed was written as a proposal for them: [ThinServer Additions for ParticleMan](../Proposals/Other/ThinServerForParticleMan.md). They built steps 1–8 (ThinServer `8fe939b`, 4 December 2026). At their request, the Particle side then made three further changes in ThinServer:
+
+* **Reliability fixes** (`d45e3e9`): a retried request gets its original reply again; `SESSION_OPEN` starts a new sequence space, so a board that resets isn't taken for a retransmit; reopening a session closes the files it had open.
+* **A network thread** (PM-612): datagrams are answered as they arrive, not once per window frame ([10.5](#105-limits-to-remember)).
+* **Tests** of the error paths, read-only mode, long-name paging, duplicates, and the network thread over loopback.
+
+| Step | Addition | For | Status |
+|---|---|---|---|
+| 1 | Capability bits in `SESSION_OPEN_RESP`, and new error codes | Knowing what a server supports; old servers send 0 | Done |
+| 2 | `FILE_DELETE` (`0x4B`) | The driver's `delete`; `rm`, `rmdir`, cleaning `/boot/temp` | Done |
+| 3 | `FILE_RENAME` (`0x4C`) | The driver's `rename`; `mv` | Done |
+| 4 | `DIR_CREATE` (`0x4D`) | `open` with a container type; `mkdir` | Done |
+| 5 | `TIME_GET` (`0x50`, reply `0x51`) | `/device/thinsrv/clock` | Done |
+| 6 | Long names in `FILE_LIST` (a flag) | Names longer than 32 bytes | Done |
+| 7 | `FILE_SETMETA` (`0x4E`); the modification time in `FILE_STAT_RESP` (always sent) | The driver's `setMeta` and `meta` | Done |
+| 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server when `ip` isn't set | Done |
+| 9 | A network proxy | `/device/thinsrv/net` | Numbers reserved (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`); not built yet |
+| 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Numbers reserved (`CONSOLE_ATTACH`, `DETACH`, `TX`, `RX`, `0x80`–`0x83`); not built yet |
+
+`thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
+
+### 10.5 Limits to remember
+
+* A read is at most about 1,000 bytes a round trip, so loading a 32 KiB program takes about 33 round trips; hence several reads in flight ([6.6](kernel.md#66-throughput-not-repeating-mr4oss-slow-loads)).
+* The server answers on a network thread of its own (PM-612), as each request arrives, not once per frame of its window. On loopback a round trip takes well under a millisecond, so on a LAN the network and the board, not the server, set the speed.
+* The board's IP address must be on the server's allowlist.
+* Sessions expire when idle: the kernel pings each open session.
+* Retries are safe: a retried request with the same `seq` gets the original reply again, and isn't acted on twice.
+* After a reset, the kernel and StubOS reopen their sessions before anything else. Reopening starts a new sequence space (so `seq` can start again from 1) and closes the files the session had open before the reset.
+
+---
+
+## 11. The I/O core
+
+### 11.1 What it does
+
+* **Owns** the Ethernet MAC: on the Pano G2, the Marvell PHY on the board (its reset pin is still unknown, [panog2.md](../panog2.md)); in psim, a datagram device ([11.2](#112-in-psim)).
+* **Runs** ARP (answering, and a small cache), IPv4 (no fragments: ThinServer keeps datagrams under the MTU), ICMP echo (for `ping`), and UDP. DHCP later.
+* **Talks** to core 0 over a pair of channels. A message is a UDP datagram with its addresses and ports: a header with the length, the endpoint, and a destination (the channel the payload goes to: core 0's for now, a worker's later, 6.6), then the payload. It raises `MBOX` vector 2 on core 0 when a datagram arrives.
+* **Later**, other workers get their own endpoint (599): core 0 routes a channel pair from the worker to the I/O core with `CONFIG`, and the worker's UI traffic goes straight to ThinServer. File traffic stays with core 0, which keeps the handles and the policy.
+
+### 11.2 In psim
+
+psim gets a device on one of the I/O core's channels that sends and receives UDP datagrams through a real socket on the host. The cluster runs against a real `thinsrv` on `127.0.0.1`. Raw Ethernet frames (so the I/O core's ARP and IP code can be tested before the board) come next: the same device, carrying frames to a TAP interface or a small in-psim network model.

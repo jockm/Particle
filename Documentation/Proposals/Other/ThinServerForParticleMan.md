@@ -1,6 +1,6 @@
 # Proposal: ThinServer Additions for ParticleMan
 
-**Status:** Steps 1–8 implemented in ThinServer `8fe939b` (4 December 2026), with tests passing. Then, from the Particle side at that team's request: three reliability fixes (retries answered with the cached reply, `SESSION_OPEN` starting a new sequence space, reopening a session closing its old files), 11 tests of the error paths, and the protocol document updated to match. Steps 9 and 10 have their message numbers reserved (`0x70`–`0x76`, `0x80`–`0x83`); their design is still to come. Nothing here changes ThinServer from the Particle side.
+**Status:** Steps 1–8 implemented in ThinServer `8fe939b` (4 December 2026), with tests passing. Then, from the Particle side at that team's request: three reliability fixes (retries answered with the cached reply, `SESSION_OPEN` starting a new sequence space, reopening a session closing its old files), 11 tests of the error paths, and the protocol document updated to match (`d45e3e9`); then a network thread of its own, so requests are answered as they arrive rather than once per window frame, with a loopback test. Steps 9 and 10 have their message numbers reserved (`0x70`–`0x76`, `0x80`–`0x83`); their design is still to come. Nothing here changes ThinServer from the Particle side.
 **For:** [ThinServer](https://github.com/jockm/ThinServer), as described in its `docs/ARCHITECTURE_AND_PROTOCOL.md` (protocol version 1).
 **Needed by:** ParticleMan, the OS for groups of Particle cores ([Road to ParticleMan](../../road_to_particleman.md)).
 

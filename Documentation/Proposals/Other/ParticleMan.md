@@ -1,6 +1,6 @@
 # ParticleMan: Multi-Core Particle OS Proposal
 
-**Status:** Proposal
+**Status:** Superseded. Its plan is replaced by [Road to ParticleMan](../../road_to_particleman.md) and the documents it lists; this proposal stays as the record of its decisions.
 **Target:** Particle CPUs on the Lattice ECP5 ULX3S
 **Initial hardware:** ULX3S 3M USB UART serial console and SD-card interface
 

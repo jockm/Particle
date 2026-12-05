@@ -1,0 +1,84 @@
+# ParticleMan: Modules and Dynamic Libraries
+
+Part of [Road to ParticleMan](../road_to_particleman.md). The kinds of module, the image format, position independence, and how library calls are dispatched and linked.
+
+Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
+
+---
+
+## 7. Modules
+
+### 7.1 Kinds
+
+| Kind | Runs | Entry | Example |
+|---|---|---|---|
+| Mini program | Inside core 0, as a task | `ModuleMain(args)`; returning ends it | `shell.mod`; a cleaner of `/boot/temp` run periodically |
+| Monitor | Inside core 0, as a task, for the life of the system | As a mini program, but expected never to return | A time keeper; a log writer |
+| Driver | Inside core 0, called by the kernel | The driver table (section [8](devices_and_files.md#8-drivers-and-the-device-tree)) | `thinsrv.mod`, `sd.mod` |
+| Library | In core 0, or in a worker beside its program | Its exported functions, through its dispatch stub | A string-formatting library |
+| Program (`.prg`, not a module) | Alone on a worker | `main` | User programs |
+
+Monitors are for the smallest essential jobs; anything bigger or needing isolation runs on a worker and can talk to a small monitor in core 0.
+
+### 7.2 One image format
+
+Programs, modules and `PARTICLE.OS` share one simple format: a header and a flat image, not a full executable format. A proper format (like ELF) and a linking loader come later (596). Every module is a `.mod` file, whatever its kind; the kind is in the header (604).
+
+| Offset | Field |
+|---|---|
+| 0 | FOURCC `PART` |
+| 4 | A 2-word branch to the entry (so StubOS's jump to `+4` works for any image) |
+| 8 | Format version; kind (OS, program, mini program, monitor, driver, library) |
+| | Required `CAPS0` bits (a module that needs the multiplier refuses to load on a core without one) |
+| | ABI version of the OS call and module interfaces |
+| | Code and data size; BSS size; stack needed |
+| | Load address (programs and the OS); 0 for a position-independent module |
+| | Offsets of: the name, the export table, the import table, the relocation table |
+| | Library version (major, minor) |
+| | Header checksum, then image checksum |
+
+The loader checks every field and every bound before copying anything (the Particle Computer proposal's rule).
+
+### 7.3 Position independence
+
+A module is loaded wherever the kernel (or a stub) has room. It works from any address because:
+
+* **Code** uses only PC-relative transfers: `RCALL` is already `RJUMP disp16, R14` when long branches are on; `JUMP` and `BRA` are PC-relative; `JTBL` is relative to itself.
+* **Data** is reached with `LEA disp16` (PC-relative, ±32 KiB), since a module's data follows its code in one image. A module is therefore limited to 64 KiB of code and data together, which is enough for the drivers and shell planned. There is no base register for larger modules for now (597).
+* **Words that hold an address** (a function value in a global or a table, a pointer in a constant initializer) can't be PC-relative. pasm lists them in a **relocation table**, and the loader adds the load address to each. This is the "relocatable data" part: small, and done once at load.
+* **No zero page and no vectors.** Those belong to the host (the kernel or the program). `fast` globals and trap handlers in a module are compile errors; a driver that needs an `MBOX` or the timer asks the kernel for it.
+* **No heap of its own.** A module's `create` and `destroy` call the host's allocator, through an import (section [7.5](#75-imports-and-loading)).
+
+### 7.4 Dynamic libraries: dispatch
+
+As the notes describe: a library begins with a hidden dispatch stub and a function table. A call to `MyFunc` becomes a call to the library's dispatcher with `MyFunc`'s index; the dispatcher checks the index and jumps through the table:
+
+```assembly
+_Dispatch:                  ; R12 = index; R14 = return address; R1–R4 and the stack as the function expects
+    LDI     R13, ExportCount
+    LD      R11, R12
+    SLT     R11, R13            ; R11 = 1 when index < count (unsigned)
+    BRA.Z   R11, BadIndex       ; out of range: return an error
+    JTBL    R12, 4              ; a table of 2-word BRA, one per export
+    BRA     _MyFunc
+    BRA     _OtherFunc
+    ...
+```
+
+One change from the notes (597, agreed): the index goes in **R12** (a scratch register the call clobbers anyway), not as the first argument. With the index as the first argument, every argument would move one register along, a fourth argument would go to the stack, and the library's functions would have to be compiled differently from the same functions linked statically. In R12, a library function is an ordinary Action function.
+
+**Indices are stable.** The compiler keeps each library's export list in a file beside its `action.json` (`<library>.exports`, checked in like `action.sum`): a new export is added at the end; removing or reordering one is an error unless the major version goes up. So a program built against version 1.2 works with 1.5.
+
+### 7.5 Imports and loading
+
+A program or module that imports a library gets an **import table**: one word per library, filled in by the loader with that library's dispatcher address, plus the library's name and the major version wanted. A call is then: load the index into R12, load the dispatcher's address from the import table (with `LEA` and a load), and call through it (`JMP Rn, R14`): about five instructions more than a direct call.
+
+* **In core 0**, the kernel loads each library once and shares it between modules that import it.
+* **In a worker**, the stub loads the libraries a program imports, after the program and before the heap, asking core 0 for the files. Each worker has its own copy, since memory isn't shared.
+* **The OS itself** is reached the same way by modules in core 0 (the kernel exports its API as a library), and by `TRAP 1` from workers. The `particleman` package (section [13](toolchain.md#13-changes-to-action-and-the-tools)) hides the difference.
+
+The allocator is an import too: every module imports `alloc` from its host, so the same module code works in core 0 and in a worker.
+
+### 7.6 Running mini programs and monitors
+
+Core 0 runs its mini programs and monitors as tasks. To start, cooperatively: the `protokernel` package already gives `task`, `yield` and `waitUntil`, and the shell spends most of its time waiting for input. Preemption needs the per-core timer (410) and is a later step (603). The kernel's own loop serves OS-call requests, the I/O core's datagrams, and the console between tasks; a task that never yields stalls all of them, so cooperative tasks must yield in their loops (the compiler can't check that).
