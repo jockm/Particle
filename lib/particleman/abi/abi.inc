@@ -1,0 +1,263 @@
+; Generated from firmware/particleman/abi/particleman_abi.json by gen_abi.py: don't edit; edit the source and run `make particleman-abi`.
+;
+; ParticleMan's binary contracts (Documentation/ParticleMan/contracts.md).
+
+.ifndef _PARTICLEMAN_ABI_INC_
+.define _PARTICLEMAN_ABI_INC_ 1
+
+; Versions: Versions of the formats below. A loader refuses an image whose versions it doesn't know.
+.define PmAbiVersion         1    ; Version of the OS-call, message and module interfaces (contracts.md, all sections).
+.define PmImageFormatVersion 1    ; Version of the image header (contracts.md, Images).
+
+; MemoryMap: Fixed addresses in a worker's and in core 0's memory (kernel.md 5.1, 5.2).
+.define PmStubZeroPageBase    0x00000000    ; Worker: the stub's zero-page words (PmStubZp layout).
+.define PmStubZeroPageBytes   0x00000020    ; Worker: bytes of zero page kept for the stub.
+.define PmProgramZeroPageBase 0x00000020    ; Worker: first zero-page address a program's `fast` globals may use.
+.define PmTrapWordsBase       0x000000F4    ; Trap words, as lib/vectors.inc (memory_map_and_conventions.md).
+.define PmVectorTableBase     0x00000100    ; The vector table: 16 vectors of 16 bytes.
+.define PmVectorStride        16    ; Bytes per vector.
+.define PmWorkerStubBase      0x00000200    ; Worker: the stub's code and data.
+.define PmWorkerProgramBase   0x00001000    ; Worker: where a program image is loaded (the stub ends below it).
+.define PmStubOsBase          0x00000200    ; Core 0: StubOS's code and data.
+.define PmBootPoint           0x00002000    ; Core 0: where StubOS loads PARTICLE.OS; it jumps to PmBootPoint + 4.
+
+; StubZeroPage: The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are bytes.
+.define PmStubZpStartupMarkerOffset 0    ; PmStartupMarker while a program runs; a vector-0 entry with it set is the program's exit (decision B). (4 bytes)
+.define PmStubZpRequestSeqOffset    4    ; Sequence number of the last OS call sent (low 8 bits are used). (4 bytes)
+.define PmStubZpStateOffset         8    ; The stub's state (PmStubState values). (4 bytes)
+.define PmStubZpExitStatusOffset    12    ; The program's exit status, while it is reported to core 0. (4 bytes)
+.define PmStubZpHandlerTableOffset  16    ; Address of the program's trap-handler table (0: none registered). (4 bytes)
+.define PmStubZpBytes               20    ; Bytes in all.
+
+; StubState: Values of the worker stub's State word.
+.define PmStubStateIdle         0    ; Waiting for a load command.
+.define PmStubStateLoading      1    ; Receiving an image.
+.define PmStubStateRunning      2    ; Running a program.
+.define PmStubStateWaitingForOs 3    ; In an OS call, waiting for core 0's reply.
+.define PmStubStateStopping     4    ; Reporting the program's exit.
+
+; Markers: Magic values. Four-character codes are little-endian, first character in the low byte, as CPUINFO's 'PART'.
+.define PmImageMagic    0x54524150    ; 'PART': the first word of every image (decision F).
+.define PmStartupMarker 0x4E524D50    ; 'PMRN': the stub's StartupMarker while a program runs.
+.define PmExitTrapBase  0x0000FF00    ; Exit status of a program ended by an unhandled trap: PmExitTrapBase | vector.
+
+; Vectors: ParticleMan's use of the 16 vectors (decision 602; kernel.md 6.2).
+.define PmVectorReset      0    ; Reset; on a worker, TRAP 0 with the startup marker set is the program's exit.
+.define PmVectorOsCall     1    ; TRAP 1: an OS call.
+.define PmVectorNotify     2    ; MBOX notification: a request, a grant, a reply or a load (PmNotify).
+.define PmVectorStop       3    ; MBOX from core 0 to a worker: stop the program cooperatively (kill).
+.define PmVectorTimer      4    ; The per-core timer, once it exists (item 410).
+.define PmVectorFirstFree  5    ; First vector free for programs (TRAP n), registered with the stub.
+.define PmVectorLastFree   13    ; Last vector free for programs.
+.define PmVectorMisaligned 14    ; Fault: misaligned access or odd PC (TRAP_ALIGN in lib/common.inc).
+.define PmVectorUndefined  15    ; Fault: undefined opcode (TRAP_ILLEGAL in lib/common.inc).
+
+; Channels: Which local channel carries what. Each core has channels 0-3 today (the NoC plans 0-15).
+.define PmChanConsole      0    ; Core 0: the serial console (in psim, stdout and stdin).
+.define PmChanCore0Io      1    ; Core 0: to and from the I/O core.
+.define PmChanCore0Workers 2    ; Core 0: to and from the worker that holds the grant (contracts.md, Talking to core 0).
+.define PmChanWorkerOs     1    ; Worker: to and from core 0.
+.define PmChanIoCore0      1    ; I/O core: to and from core 0.
+
+; NotifyWord: The value sent with an MBOX on PmVectorNotify (read from NI_MBOX_VALUE). The sender's core is in NI_MBOX_SOURCE.
+.define PmNotifyKindShift 0    ; What happened (PmNotifyKind values). Bit 0 up.
+.define PmNotifyKindMask  0xFF    ; 8 bits, before shifting.
+.define PmNotifySeqShift  8    ; Sequence number of the request it belongs to. Bit 8 up.
+.define PmNotifySeqMask   0xFF    ; 8 bits, before shifting.
+.define PmNotifyCallShift 16    ; The OS call (PmCall values), for a request. Bit 16 up.
+.define PmNotifyCallMask  0xFFFF    ; 16 bits, before shifting.
+
+; NotifyKind: Values of a notify word's Kind.
+.define PmNotifyKindRequest  1    ; Worker to core 0: I have a request; grant me the channel.
+.define PmNotifyKindGrant    2    ; Core 0 to worker: the channel is yours; send the request now.
+.define PmNotifyKindReply    3    ; Core 0 to worker: the reply is on your channel.
+.define PmNotifyKindLoad     4    ; Core 0 to worker: an image follows on your channel.
+.define PmNotifyKindExited   5    ; Worker to core 0: the program ended; an exit report follows when granted.
+.define PmNotifyKindDatagram 6    ; I/O core to core 0: a datagram is waiting on PmChanCore0Io.
+
+; MessageHeader: First word of every message on a channel between a worker and core 0. The second word is a PmLen word: the payload's length and whether more messages follow.
+.define PmMsgCallShift 0    ; The OS call (PmCall values); a reply echoes it. Bit 0 up.
+.define PmMsgCallMask  0xFFFF    ; 16 bits, before shifting.
+.define PmMsgCoreShift 16    ; The worker's core number; a reply echoes it. Bit 16 up.
+.define PmMsgCoreMask  0xFF    ; 8 bits, before shifting.
+.define PmMsgSeqShift  24    ; The request's sequence number; a reply echoes it. Bit 24 up.
+.define PmMsgSeqMask   0xFF    ; 8 bits, before shifting.
+
+; MessageLength: Second word of every message between a worker and core 0.
+.define PmLenWordsShift 0    ; Payload words that follow (at most PmChunkWords). Bit 0 up.
+.define PmLenWordsMask  0xFFFF    ; 16 bits, before shifting.
+.define PmLenMoreShift  31    ; Set when another message of the same transfer follows (same Call, Core and Seq). Bit 31 up.
+.define PmLenMoreMask   0x1    ; 1 bits, before shifting.
+
+; MessageSizes: Sizes of messages and of the chunks a block transfer is cut into (kernel.md 6.6, rule 2).
+.define PmMsgHeaderWords  2    ; Words before the payload: the header word and the payload length.
+.define PmReplyFixedWords 2    ; Payload words every reply starts with: result (R1) and error (R2).
+.define PmChunkWords      256    ; Largest payload of one message: 1 KiB, as one ThinServer read.
+.define PmNetHeaderWords  3    ; Words before an I/O-core message's payload: header, remote address, ports.
+
+; OsCalls: OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).
+.define PmCallExit         0x01    ; Report the program's exit status (sent by the stub, not by programs).
+.define PmCallGetArgs      0x02    ; Copy the program's arguments into a buffer.
+.define PmCallGetEnv       0x03    ; Look up an environment variable.
+.define PmCallSpawn        0x04    ; Start a program on a free core (phase 9).
+.define PmCallConsoleWrite 0x08    ; Write bytes to the console.
+.define PmCallConsoleRead  0x09    ; Read bytes from the console.
+.define PmCallOpen         0x10    ; Open a file or directory (driver call open).
+.define PmCallClose        0x11    ; Close a handle.
+.define PmCallRead         0x12    ; Read from a handle into a buffer.
+.define PmCallWrite        0x13    ; Write a buffer to a handle.
+.define PmCallPosition     0x14    ; Get a handle's position.
+.define PmCallRelocate     0x15    ; Set a handle's position.
+.define PmCallReadEntry    0x16    ; Read the next entry of an open directory.
+.define PmCallDelete       0x17    ; Delete a file or empty directory.
+.define PmCallRename       0x18    ; Rename or move.
+.define PmCallMeta         0x19    ; Get a name's metadata.
+.define PmCallSetMeta      0x1A    ; Set a name's metadata.
+.define PmCallChangeDir    0x1B    ; Change the process's current directory.
+.define PmCallGetDir       0x1C    ; Get the process's current directory.
+.define PmCallGetTime      0x20    ; The time of day: seconds since 1970 (UTC) and milliseconds.
+.define PmCallLoad         0xF0    ; Internal: core 0 loading an image into a worker (PmLoad layout).
+
+; LoadHeader: The payload of a PmCallLoad message, before the image's words. Offsets are bytes.
+.define PmLoadAddressOffset  0    ; Where the image goes (PmWorkerProgramBase for a program). (4 bytes)
+.define PmLoadSizeOffset     4    ; Bytes of image that follow (padded to whole words). (4 bytes)
+.define PmLoadEntryOffset    8    ; Address the stub calls to start it. (4 bytes)
+.define PmLoadBssBytesOffset 12    ; Bytes after the image the stub zeroes. (4 bytes)
+.define PmLoadStackTopOffset 16    ; R15 for the program. (4 bytes)
+.define PmLoadFlagsOffset    20    ; Reserved, 0. (4 bytes)
+.define PmLoadHeaderBytes    24    ; Bytes in all.
+
+; OsErrors: Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 are passed through).
+.define PmErrBadCall     32    ; Unknown call number.
+.define PmErrBadHandle   33    ; The handle isn't open in this process.
+.define PmErrBadArgument 34    ; An argument is out of range (a length over the buffer, say).
+.define PmErrNoFreeCore  35    ; No worker is free to run a program.
+.define PmErrNoMemory    36    ; The image or its stack doesn't fit the core's memory.
+.define PmErrBadImage    37    ; The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits).
+.define PmErrInterrupted 38    ; The call was cut short by a stop request.
+
+; ImageHeader: The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.
+.define PmImageMagicOffset           0    ; PmImageMagic. (4 bytes)
+.define PmImageEntryBranchOffset     4    ; A 2-word branch to the entry, so a jump to the image's start + 4 runs it. (4 bytes)
+.define PmImageFormatVersionOffset   8    ; PmImageFormatVersion. (2 bytes)
+.define PmImageKindOffset            10    ; PmKind value. (2 bytes)
+.define PmImageCapsRequiredOffset    12    ; CAPS0 bits the image needs; a core without them refuses it. (4 bytes)
+.define PmImageAbiVersionOffset      16    ; PmAbiVersion it was built for. (2 bytes)
+.define PmImageFlagsOffset           18    ; Reserved, 0. (2 bytes)
+.define PmImageSizeOffset            20    ; Bytes of the image file, header included. (4 bytes)
+.define PmImageBssBytesOffset        24    ; Bytes of zeroed data after the image. (4 bytes)
+.define PmImageStackBytesOffset      28    ; Stack the image needs. (4 bytes)
+.define PmImageLoadAddressOffset     32    ; Where it must load; 0 for a position-independent module. (4 bytes)
+.define PmImageEntryOffset           36    ; Offset of the entry from the image's start (EntryBranch goes there). (4 bytes)
+.define PmImageNameOffset            40    ; Offset of its name, a NUL-terminated UTF-8 string. (4 bytes)
+.define PmImageExportsOffset         44    ; Offset of the export table; 0 if none. (4 bytes)
+.define PmImageImportsOffset         48    ; Offset of the import table; 0 if none. (4 bytes)
+.define PmImageRelocsOffset          52    ; Offset of the relocation table; 0 if none. (4 bytes)
+.define PmImageLibVersionMajorOffset 56    ; A library's major version (0 for other kinds). (2 bytes)
+.define PmImageLibVersionMinorOffset 58    ; A library's minor version. (2 bytes)
+.define PmImageHeaderChecksumOffset  60    ; Sum32 of the header with both checksum fields 0. (4 bytes)
+.define PmImageFileChecksumOffset    64    ; Sum32 of the whole file with both checksum fields 0. (4 bytes)
+.define PmImageHeaderBytes           68    ; Bytes in all.
+
+; ImageKind: Values of the header's Kind.
+.define PmKindOs          1    ; PARTICLE.OS.
+.define PmKindProgram     2    ; A program, run alone on a worker (.prg).
+.define PmKindMiniProgram 3    ; A mini program, run as a task in core 0 (.mod).
+.define PmKindMonitor     4    ; A monitor, a task in core 0 for the life of the system (.mod).
+.define PmKindDriver      5    ; A driver (.mod).
+.define PmKindLibrary     6    ; A dynamic library (.mod).
+
+; ExportTable: Start of the export table; NameOffset words follow, one per export, in index order.
+.define PmExportsCountOffset      0    ; Number of exports. (4 bytes)
+.define PmExportsDispatcherOffset 4    ; Offset of the dispatcher from the image's start. (4 bytes)
+.define PmExportsFixedBytes       8    ; Bytes in all.
+
+; ImportEntry: One entry of the import table, which starts with a word giving the number of entries.
+.define PmImportSlotOffset         0    ; Offset of the word the loader fills with the library's dispatcher address. (4 bytes)
+.define PmImportNameOffset         4    ; Offset of the library's name. (4 bytes)
+.define PmImportVersionMajorOffset 8    ; Major version wanted: must equal the library's. (2 bytes)
+.define PmImportVersionMinorOffset 10    ; Lowest minor version wanted. (2 bytes)
+.define PmImportEntryBytes         12    ; Bytes in all.
+
+; DriverCalls: Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).
+.define PmDrvDescribe     0    ; describe
+.define PmDrvOpen         1    ; open
+.define PmDrvClose        2    ; close
+.define PmDrvRead         3    ; read
+.define PmDrvWrite        4    ; write
+.define PmDrvPosition     5    ; position
+.define PmDrvRelocate     6    ; relocate
+.define PmDrvReadEntry    7    ; readEntry
+.define PmDrvDelete       8    ; delete
+.define PmDrvRename       9    ; rename
+.define PmDrvMetaByName   10    ; meta(string name)
+.define PmDrvMetaByHandle 11    ; meta(DeviceHandle)
+.define PmDrvSetMeta      12    ; setMeta
+.define PmDrvSpecial      13    ; special
+.define PmDrvCount        14    ; Number of driver calls: a driver exports exactly these.
+
+; DeviceErr: Errors a driver returns (devices_and_files.md 8.2). Values 0-31 are kept for device errors.
+.define DeviceErrNone        0    ; Success.
+.define DeviceErrExists      1    ; The target already exists.
+.define DeviceErrNotFound    2    ; Nothing has that name.
+.define DeviceErrContainer   3    ; A container was given where a regular entry is needed.
+.define DeviceErrReadOnly    4    ; The entry or device can't be changed.
+.define DeviceErrForbidden   5    ; Not allowed (outside the sandbox, say).
+.define DeviceErrUnsupported 6    ; The device can't do this call.
+.define DeviceErrFailed      7    ; The call failed for another reason.
+.define DeviceErrHWError     8    ; A hardware error.
+.define DeviceErrIntError    9    ; An internal error in the driver.
+.define DeviceErrOther       10    ; Anything else.
+.define DeviceErrInUse       11    ; The entry is open (ThinServer's IN_USE).
+.define DeviceErrNotEmpty    12    ; A container to delete isn't empty.
+
+; DeviceEntryType: Types of entry (devices_and_files.md 8.2).
+.define DeviceEntryRegular   0    ; A file.
+.define DeviceEntryContainer 1    ; A directory.
+.define DeviceEntryOther1    2    ; Device-defined.
+.define DeviceEntryOther2    3    ; Device-defined.
+.define DeviceEntryOther3    4    ; Device-defined.
+.define DeviceEntryOther4    5    ; Device-defined.
+.define DeviceEntryOther5    6    ; Device-defined.
+.define DeviceEntryOther6    7    ; Device-defined.
+.define DeviceEntryOther7    8    ; Device-defined.
+.define DeviceEntryOther8    9    ; Device-defined.
+.define DeviceEntryOther9    10    ; Device-defined.
+.define DeviceEntryOther10   11    ; Device-defined.
+
+; NetHeader: First word of every message between the I/O core and core 0 (network.md 11.1). Then the remote IPv4 address, a PmNetPort word, and the payload bytes packed little-endian into words. Bits 28-31 are reserved, 0.
+.define PmNetBytesShift       0    ; Payload bytes (a UDP payload is at most 1,472 on Ethernet). Bit 0 up.
+.define PmNetBytesMask        0xFFF    ; 12 bits, before shifting.
+.define PmNetKindShift        12    ; PmNetKind value. Bit 12 up.
+.define PmNetKindMask         0xF    ; 4 bits, before shifting.
+.define PmNetDestCoreShift    16    ; Core the payload is for: core 0 for now, a worker later (decision 599). Bit 16 up.
+.define PmNetDestCoreMask     0xFF    ; 8 bits, before shifting.
+.define PmNetDestChannelShift 24    ; That core's channel. Bit 24 up.
+.define PmNetDestChannelMask  0xF    ; 4 bits, before shifting.
+
+; NetPorts: Third word of an I/O-core message.
+.define PmNetPortRemoteShift 0    ; The remote UDP port. Bit 0 up.
+.define PmNetPortRemoteMask  0xFFFF    ; 16 bits, before shifting.
+.define PmNetPortLocalShift  16    ; The local UDP port (the endpoint). Bit 16 up.
+.define PmNetPortLocalMask   0xFFFF    ; 16 bits, before shifting.
+
+; NetKind: Values of an I/O-core message's Kind.
+.define PmNetKindDatagram 1    ; A UDP datagram, in either direction.
+.define PmNetKindConfig   2    ; Core 0 to I/O core: set the addresses (PmNetConfig layout).
+.define PmNetKindStatus   3    ; I/O core to core 0: link and address status.
+
+; NetConfig: The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in network order packed little-endian (192.168.1.2 is 0x0201A8C0).
+.define PmNetConfigMyIpOffset    0    ; The board's IPv4 address (StubOS's myip). (4 bytes)
+.define PmNetConfigNetmaskOffset 4    ; netmask (4 bytes)
+.define PmNetConfigGatewayOffset 8    ; gateway (4 bytes)
+.define PmNetConfigMacLowOffset  12    ; First four bytes of the MAC address. (4 bytes)
+.define PmNetConfigMacHighOffset 16    ; Last two bytes of the MAC address, in the low half. (4 bytes)
+.define PmNetConfigBytes         20    ; Bytes in all.
+
+; NetStatus: The payload of a PmNetKindStatus message. Offsets are bytes.
+.define PmNetStatusLinkUpOffset  0    ; 1 when the Ethernet link is up. (4 bytes)
+.define PmNetStatusMyIpOffset    4    ; The address in use (0 before a PmNetKindConfig). (4 bytes)
+.define PmNetStatusDroppedOffset 8    ; Datagrams dropped since the last status (no room, or for an unknown port). (4 bytes)
+.define PmNetStatusBytes         12    ; Bytes in all.
+
+.endif

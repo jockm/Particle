@@ -1,0 +1,185 @@
+# ParticleMan: Contracts
+
+Part of [Road to ParticleMan](../road_to_particleman.md). The binary contracts every part of ParticleMan builds against: memory, vectors, how a worker talks to core 0, how a program is loaded, the image format, the I/O core's messages, and the throughput targets. This is phase 1 of the plan.
+
+Every number is a named constant, defined once in [`firmware/particleman/abi/particleman_abi.json`](../../firmware/particleman/abi/particleman_abi.json) and listed with its value in [ABI Constants](abi_constants.md). This document names the constants and doesn't repeat their values, so the two can't disagree. Action code imports them (`import "github.com/jockm/Particle/lib/particleman/abi";`, then `abi.PmVectorOsCall`); assembly includes `lib/particleman/abi/abi.inc`.
+
+A number in brackets such as (601) is a decision, listed in the overview.
+
+---
+
+## Changing a contract
+
+1. Edit the JSON source, never a generated file.
+2. Run `make particleman-abi`. It checks the source (CamelCase names, no name twice, values that fit, aligned layouts, bit fields that don't overlap) and rewrites the Action package, the `.inc`, the two self-checks and [ABI Constants](abi_constants.md).
+3. `make test-particleman-abi` checks the generated files are current and that the Action package and the `.inc` both carry every value.
+4. A change that an older stub, kernel or image can't follow (a field moved, a number reused) raises `PmAbiVersion`, or `PmImageFormatVersion` for the image header. Adding a constant, or a call number not used before, doesn't.
+
+Names follow the naming rule (toolchain.md, 13.1): CamelCase, with `Pm` in front of everything except the driver types (`DeviceErr...`, `DeviceEntry...`), which keep the names section 8.2 gives them.
+
+Three kinds of group generate their own names:
+
+| Kind | From a field `Name` of a group with prefix `PmX` | Example |
+|---|---|---|
+| Layout (bytes in memory) | `PmXNameOffset`, and the group's size | `PmImageKindOffset`, `PmImageHeaderBytes` |
+| Bit field (parts of a word) | `PmXNameShift` and `PmXNameMask` (the mask before shifting) | `PmMsgSeqShift`, `PmMsgSeqMask` |
+| Enum | An Action `enum` of the group's name; plain `.define`s in assembly | `abi.DeviceErr`, `abi.DeviceErrNotFound` |
+
+So a field is read with `(word >> PmMsgSeqShift) & PmMsgSeqMask`, in either language.
+
+---
+
+## Memory
+
+The maps are in [boot_and_memory.md, 5](boot_and_memory.md#5-memory-maps-proposed); these are the addresses that are fixed.
+
+**A worker:**
+
+* `PmStubZeroPageBase` up to `PmStubZeroPageBytes`: the stub's words, laid out by the `PmStubZp` group. `PmStubZpStartupMarkerOffset` holds `PmStartupMarker` while a program runs (decision B).
+* From `PmProgramZeroPageBase`: the program's `fast` globals. Today's compiler starts them at `0x0004`; `--emit program` starts them here (toolchain.md, 13.2).
+* `PmTrapWordsBase` and `PmVectorTableBase`: as every Particle program has them. The stub owns the vectors.
+* `PmWorkerStubBase` up to `PmWorkerProgramBase`: the stub.
+* `PmWorkerProgramBase`: the program's image (programs aren't position-independent, 596).
+
+**Core 0:** StubOS from `PmStubOsBase`; `PARTICLE.OS` at `PmBootPoint`, entered at `PmBootPoint + 4` (decision F). StubOS stays after boot (600), and vector 0 stays StubOS's.
+
+---
+
+## Vectors and exits
+
+The vectors are the `PmVector` group (602; [kernel.md, 6.2](kernel.md#62-traps-and-vectors)).
+
+A worker's program ends in one of three ways, and the stub reports each to core 0 with a `PmCallExit` request whose argument is the exit status:
+
+| How | Exit status |
+|---|---|
+| `main` returns | `main`'s result (R1) |
+| `TRAP 0` while the startup marker is set | R1 at the trap |
+| A trap the program has no handler for (vector `n`) | `PmExitTrapBase \| n` |
+
+The stub clears the marker after reporting, and core 0 clears it again after a forced reset (decision B, 601).
+
+---
+
+## Talking to core 0
+
+Each core has four channels today (0–3), so core 0 can't give every worker a channel of its own. And if several workers wrote to one channel at once, their words would interleave. So workers take turns: a worker asks for the channel with an `MBOX`, core 0 grants it to one worker at a time, and only that worker writes.
+
+**Proposed (PM-614).** The other way, a channel pair per worker, needs the NoC's planned 16 channels and still limits a molecule to about 14 workers.
+
+### The channels
+
+| Core | Channel | Carries |
+|---|---|---|
+| Core 0 | `PmChanConsole` | The serial console |
+| Core 0 | `PmChanCore0Io` | Messages to and from the I/O core |
+| Core 0 | `PmChanCore0Workers` | Messages to and from the worker that holds the grant |
+| A worker | `PmChanWorkerOs` | Messages to and from core 0 |
+| The I/O core | `PmChanIoCore0` | Messages to and from core 0 |
+
+A worker's `PmChanWorkerOs` routes to core 0's `PmChanCore0Workers` from boot, and never changes. Core 0 changes two entries of its own table with `CONFIG` ([mbox_design.md, part 6](../mbox_design.md)): the route of its `PmChanCore0Workers` output (which worker it sends to), and the sender its `PmChanCore0Workers` input accepts (which worker holds the grant).
+
+### Notifications
+
+An `MBOX` on `PmVectorNotify` carries a notify word (the `PmNotify` bit field): what happened (`PmNotifyKind...`), the request's sequence number, and its call number. The receiver reads the sender's core from `NI_MBOX_SOURCE`.
+
+### Messages
+
+Every message on these channels is:
+
+1. A header word (`PmMsg` bit field): the call (`PmCall...`), the worker's core, and the sequence number. A reply echoes all three, so a mixed-up reply is caught.
+2. A length word (`PmLen` bit field): the payload's words, at most `PmChunkWords`, and `PmLenMore` when another message of the same transfer follows.
+3. The payload.
+
+A transfer bigger than `PmChunkWords` is several messages with the same header, all but the last with `More` set. Every reply's first message starts with `PmReplyFixedWords` words: the result (R1) and the error (R2).
+
+### An OS call
+
+```text
+program            worker stub                         core 0
+TRAP 1 ----------> Seq + 1; MBOX core 0, Notify:
+                   Request (Seq, Call) -------------->  queue it (one per worker)
+                   WAIT                                 when the channel is free:
+                                                          CONFIG input sender = worker
+                                                          CONFIG output route = worker
+                   <---------------------------------- MBOX worker, Notify: Grant
+                   send the message(s): header,
+                   length, R2-R4, any buffer -------->  read it all; the next worker
+                   WAIT                                 may be granted now
+                                                        ... do the call (ThinServer, say) ...
+                                                          CONFIG output route = worker
+                   <---------------------------------- the reply message(s)
+                   <---------------------------------- MBOX worker, Notify: Reply
+                   read the reply; R1 = result,
+<----------------- R2 = error; return
+```
+
+Core 0 sends to a worker without a grant: it is the only sender to a worker's `PmChanWorkerOs`. It sends the reply's words before the `Reply` notification, so the worker never waits on an empty channel.
+
+Arguments: R1 is the call number, R2–R4 its arguments (kernel.md, 6.3). A buffer the program passes goes as payload words after them. A buffer the program receives into comes back as payload after the fixed words; the stub copies it to the program's buffer. Errors are `DeviceErr` values (0–31) passed through from a driver, or `PmErr...` values (32 up) from the kernel.
+
+### Loading a program
+
+```text
+core 0                                             worker stub (idle)
+CONFIG output route = worker
+message(s): Call = PmCallLoad, payload =
+  the PmLoad header, then the image's words -----> write the image at Address;
+MBOX worker, Notify: Load -----------------------> zero BssBytes after it;
+                                                   R15 = StackTop; set the marker;
+                                                   call Entry
+```
+
+The stub reads the image straight from the channel into place, a word at a time, with no copy in between (kernel.md, 6.6).
+
+---
+
+## Images
+
+Every image (a program, a module, `PARTICLE.OS`) starts with the header of the `PmImage` group ([modules.md, 7.2](modules.md#72-one-image-format)):
+
+* **The first word is `PmImageMagic`.** StubOS checks it and jumps to `+4` (decision F); the word at `PmImageEntryBranchOffset` is a 2-word branch to `EntryOffset`, so that jump runs any image.
+* **The loader checks before it copies:** the magic, `PmImageFormatVersion`, `PmAbiVersion`, the kind, `CapsRequired` against the core's `CAPS0`, that every offset and size lies inside `Size`, and both checksums. Anything wrong is `PmErrBadImage`.
+* **Sum32,** the checksum: the sum of the little-endian 32-bit words of the range, modulo 2^32, with both checksum fields counted as 0. `Size` is a whole number of words (an image is padded with zeros). Sum32 is cheap to check on a core, and finds a truncated or misplaced image; UDP and the NoC already check each packet.
+* **Strings** (names) are UTF-8 with a NUL at the end.
+* **The export table** (`PmExports`): the number of exports and the dispatcher's offset, then one name offset per export, in index order ([modules.md, 7.4](modules.md#74-dynamic-libraries-dispatch)).
+* **The import table:** a word giving the number of entries, then that many `PmImport` entries. For each, the loader finds the library (major version equal, minor version at least the one asked for) and writes its dispatcher's address into the word at `Slot`.
+* **The relocation table:** a word giving the number of entries, then one word per entry: the offset of a word in the image to which the loader adds the load address ([modules.md, 7.3](modules.md#73-position-independence)). Every offset is a multiple of 4.
+* **Driver modules** export exactly `PmDrvCount` calls, at the `PmDrv...` indices ([devices_and_files.md, 8.1](devices_and_files.md#81-the-driver-table)).
+
+---
+
+## The I/O core
+
+Messages between the I/O core and core 0 ([network.md, 11.1](network.md#111-what-it-does)) are:
+
+1. A header word (`PmNet` bit field): the payload's bytes, the kind (`PmNetKind...`), and the destination core and channel (core 0's `PmChanCore0Io` for now; a worker's later, 599).
+2. The remote IPv4 address.
+3. A ports word (`PmNetPort` bit field): the remote and the local UDP port.
+4. The payload bytes, packed little-endian into words, the last one padded with zeros.
+
+`PmNetHeaderWords` words come before the payload. The I/O core sends `PmNotifyKindDatagram` to core 0 when a message is waiting. Core 0 sets the board's addresses with a `PmNetKindConfig` message (the `PmNetConfig` layout, from StubOS's variables); the I/O core reports with `PmNetKindStatus` (the `PmNetStatus` layout). An IPv4 address is a word in network order, packed little-endian: `192.168.1.2` is the word whose low byte is 192.
+
+---
+
+## Throughput targets
+
+From [kernel.md, 6.6](kernel.md#66-throughput-not-repeating-mr4oss-slow-loads), rule 6: set before the code, and checked by the throughput test from phase 6 on. Cycles are psim's.
+
+| Hop | Target |
+|---|---|
+| The worker stub, channel to memory | At most 3 cycles a word |
+| Core 0, I/O-core channel to a worker's channel | At most 4 cycles a word |
+| The I/O core, between the MAC (psim's datagram device) and core 0 | At most 4 cycles a word |
+| Loading a 32 KiB program, counting only core 0's and the worker's cycles | At most 50,000 cycles in all |
+| Reading a 256 KiB file through ThinServer on the host | Limited by the host, not the cores: each core busy at most half the time |
+
+---
+
+## What psim needs for these contracts
+
+Found while writing them down. Each is an addition that's off unless a cluster file asks for it (working rules, rule 1):
+
+* **`TRAP 0` reaching vector 0.** psim ends the run on `TRAP 0`; in a ParticleMan cluster, the stub needs it as the exit (a cluster option, phase 2).
+* **More than one binary on a core.** A cluster entry gives one `binary` today; the stub at `PmVectorTableBase` and a program at `PmWorkerProgramBase` need two (a `binaries` list, phase 2).
+* **A datagram device** on the I/O core's channel (phase 4), and **a worker reset** from core 0 (601, phase 4).

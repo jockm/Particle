@@ -1,0 +1,1129 @@
+{
+  "doc": "ParticleMan's binary contracts: every number shared by the compiler, the assembler, StubOS, the worker stub, the kernel and the I/O core. Edit this file, then run `make particleman-abi`. Explained in Documentation/ParticleMan/contracts.md.",
+  "abi_version": 1,
+  "groups": [
+    {
+      "name": "Versions",
+      "doc": "Versions of the formats below. A loader refuses an image whose versions it doesn't know.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmAbiVersion",
+          "value": 1,
+          "doc": "Version of the OS-call, message and module interfaces (contracts.md, all sections)."
+        },
+        {
+          "name": "PmImageFormatVersion",
+          "value": 1,
+          "doc": "Version of the image header (contracts.md, Images)."
+        }
+      ]
+    },
+    {
+      "name": "MemoryMap",
+      "doc": "Fixed addresses in a worker's and in core 0's memory (kernel.md 5.1, 5.2).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmStubZeroPageBase",
+          "value": "0x00000000",
+          "doc": "Worker: the stub's zero-page words (PmStubZp layout)."
+        },
+        {
+          "name": "PmStubZeroPageBytes",
+          "value": "0x00000020",
+          "doc": "Worker: bytes of zero page kept for the stub."
+        },
+        {
+          "name": "PmProgramZeroPageBase",
+          "value": "0x00000020",
+          "doc": "Worker: first zero-page address a program's `fast` globals may use."
+        },
+        {
+          "name": "PmTrapWordsBase",
+          "value": "0x000000F4",
+          "doc": "Trap words, as lib/vectors.inc (memory_map_and_conventions.md)."
+        },
+        {
+          "name": "PmVectorTableBase",
+          "value": "0x00000100",
+          "doc": "The vector table: 16 vectors of 16 bytes."
+        },
+        {
+          "name": "PmVectorStride",
+          "value": 16,
+          "doc": "Bytes per vector."
+        },
+        {
+          "name": "PmWorkerStubBase",
+          "value": "0x00000200",
+          "doc": "Worker: the stub's code and data."
+        },
+        {
+          "name": "PmWorkerProgramBase",
+          "value": "0x00001000",
+          "doc": "Worker: where a program image is loaded (the stub ends below it)."
+        },
+        {
+          "name": "PmStubOsBase",
+          "value": "0x00000200",
+          "doc": "Core 0: StubOS's code and data."
+        },
+        {
+          "name": "PmBootPoint",
+          "value": "0x00002000",
+          "doc": "Core 0: where StubOS loads PARTICLE.OS; it jumps to PmBootPoint + 4."
+        }
+      ]
+    },
+    {
+      "name": "StubZeroPage",
+      "doc": "The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmStubZp",
+      "size_name": "PmStubZpBytes",
+      "max_bytes": 32,
+      "fields": [
+        {
+          "name": "StartupMarker",
+          "bytes": 4,
+          "doc": "PmStartupMarker while a program runs; a vector-0 entry with it set is the program's exit (decision B)."
+        },
+        {
+          "name": "RequestSeq",
+          "bytes": 4,
+          "doc": "Sequence number of the last OS call sent (low 8 bits are used)."
+        },
+        {
+          "name": "State",
+          "bytes": 4,
+          "doc": "The stub's state (PmStubState values)."
+        },
+        {
+          "name": "ExitStatus",
+          "bytes": 4,
+          "doc": "The program's exit status, while it is reported to core 0."
+        },
+        {
+          "name": "HandlerTable",
+          "bytes": 4,
+          "doc": "Address of the program's trap-handler table (0: none registered)."
+        }
+      ]
+    },
+    {
+      "name": "StubState",
+      "doc": "Values of the worker stub's State word.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmStubStateIdle",
+          "value": 0,
+          "doc": "Waiting for a load command."
+        },
+        {
+          "name": "PmStubStateLoading",
+          "value": 1,
+          "doc": "Receiving an image."
+        },
+        {
+          "name": "PmStubStateRunning",
+          "value": 2,
+          "doc": "Running a program."
+        },
+        {
+          "name": "PmStubStateWaitingForOs",
+          "value": 3,
+          "doc": "In an OS call, waiting for core 0's reply."
+        },
+        {
+          "name": "PmStubStateStopping",
+          "value": 4,
+          "doc": "Reporting the program's exit."
+        }
+      ]
+    },
+    {
+      "name": "Markers",
+      "doc": "Magic values. Four-character codes are little-endian, first character in the low byte, as CPUINFO's 'PART'.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmImageMagic",
+          "value": "0x54524150",
+          "doc": "'PART': the first word of every image (decision F)."
+        },
+        {
+          "name": "PmStartupMarker",
+          "value": "0x4E524D50",
+          "doc": "'PMRN': the stub's StartupMarker while a program runs."
+        },
+        {
+          "name": "PmExitTrapBase",
+          "value": "0x0000FF00",
+          "doc": "Exit status of a program ended by an unhandled trap: PmExitTrapBase | vector."
+        }
+      ]
+    },
+    {
+      "name": "Vectors",
+      "doc": "ParticleMan's use of the 16 vectors (decision 602; kernel.md 6.2).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmVectorReset",
+          "value": 0,
+          "doc": "Reset; on a worker, TRAP 0 with the startup marker set is the program's exit."
+        },
+        {
+          "name": "PmVectorOsCall",
+          "value": 1,
+          "doc": "TRAP 1: an OS call."
+        },
+        {
+          "name": "PmVectorNotify",
+          "value": 2,
+          "doc": "MBOX notification: a request, a grant, a reply or a load (PmNotify)."
+        },
+        {
+          "name": "PmVectorStop",
+          "value": 3,
+          "doc": "MBOX from core 0 to a worker: stop the program cooperatively (kill)."
+        },
+        {
+          "name": "PmVectorTimer",
+          "value": 4,
+          "doc": "The per-core timer, once it exists (item 410)."
+        },
+        {
+          "name": "PmVectorFirstFree",
+          "value": 5,
+          "doc": "First vector free for programs (TRAP n), registered with the stub."
+        },
+        {
+          "name": "PmVectorLastFree",
+          "value": 13,
+          "doc": "Last vector free for programs."
+        },
+        {
+          "name": "PmVectorMisaligned",
+          "value": 14,
+          "doc": "Fault: misaligned access or odd PC (TRAP_ALIGN in lib/common.inc)."
+        },
+        {
+          "name": "PmVectorUndefined",
+          "value": 15,
+          "doc": "Fault: undefined opcode (TRAP_ILLEGAL in lib/common.inc)."
+        }
+      ]
+    },
+    {
+      "name": "Channels",
+      "doc": "Which local channel carries what. Each core has channels 0-3 today (the NoC plans 0-15).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmChanConsole",
+          "value": 0,
+          "doc": "Core 0: the serial console (in psim, stdout and stdin)."
+        },
+        {
+          "name": "PmChanCore0Io",
+          "value": 1,
+          "doc": "Core 0: to and from the I/O core."
+        },
+        {
+          "name": "PmChanCore0Workers",
+          "value": 2,
+          "doc": "Core 0: to and from the worker that holds the grant (contracts.md, Talking to core 0)."
+        },
+        {
+          "name": "PmChanWorkerOs",
+          "value": 1,
+          "doc": "Worker: to and from core 0."
+        },
+        {
+          "name": "PmChanIoCore0",
+          "value": 1,
+          "doc": "I/O core: to and from core 0."
+        }
+      ]
+    },
+    {
+      "name": "NotifyWord",
+      "doc": "The value sent with an MBOX on PmVectorNotify (read from NI_MBOX_VALUE). The sender's core is in NI_MBOX_SOURCE.",
+      "kind": "bitfield",
+      "prefix": "PmNotify",
+      "fields": [
+        {
+          "name": "Kind",
+          "shift": 0,
+          "bits": 8,
+          "doc": "What happened (PmNotifyKind values)."
+        },
+        {
+          "name": "Seq",
+          "shift": 8,
+          "bits": 8,
+          "doc": "Sequence number of the request it belongs to."
+        },
+        {
+          "name": "Call",
+          "shift": 16,
+          "bits": 16,
+          "doc": "The OS call (PmCall values), for a request."
+        }
+      ]
+    },
+    {
+      "name": "NotifyKind",
+      "doc": "Values of a notify word's Kind.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmNotifyKindRequest",
+          "value": 1,
+          "doc": "Worker to core 0: I have a request; grant me the channel."
+        },
+        {
+          "name": "PmNotifyKindGrant",
+          "value": 2,
+          "doc": "Core 0 to worker: the channel is yours; send the request now."
+        },
+        {
+          "name": "PmNotifyKindReply",
+          "value": 3,
+          "doc": "Core 0 to worker: the reply is on your channel."
+        },
+        {
+          "name": "PmNotifyKindLoad",
+          "value": 4,
+          "doc": "Core 0 to worker: an image follows on your channel."
+        },
+        {
+          "name": "PmNotifyKindExited",
+          "value": 5,
+          "doc": "Worker to core 0: the program ended; an exit report follows when granted."
+        },
+        {
+          "name": "PmNotifyKindDatagram",
+          "value": 6,
+          "doc": "I/O core to core 0: a datagram is waiting on PmChanCore0Io."
+        }
+      ]
+    },
+    {
+      "name": "MessageHeader",
+      "doc": "First word of every message on a channel between a worker and core 0. The second word is a PmLen word: the payload's length and whether more messages follow.",
+      "kind": "bitfield",
+      "prefix": "PmMsg",
+      "fields": [
+        {
+          "name": "Call",
+          "shift": 0,
+          "bits": 16,
+          "doc": "The OS call (PmCall values); a reply echoes it."
+        },
+        {
+          "name": "Core",
+          "shift": 16,
+          "bits": 8,
+          "doc": "The worker's core number; a reply echoes it."
+        },
+        {
+          "name": "Seq",
+          "shift": 24,
+          "bits": 8,
+          "doc": "The request's sequence number; a reply echoes it."
+        }
+      ]
+    },
+    {
+      "name": "MessageLength",
+      "doc": "Second word of every message between a worker and core 0.",
+      "kind": "bitfield",
+      "prefix": "PmLen",
+      "fields": [
+        {
+          "name": "Words",
+          "shift": 0,
+          "bits": 16,
+          "doc": "Payload words that follow (at most PmChunkWords)."
+        },
+        {
+          "name": "More",
+          "shift": 31,
+          "bits": 1,
+          "doc": "Set when another message of the same transfer follows (same Call, Core and Seq)."
+        }
+      ]
+    },
+    {
+      "name": "MessageSizes",
+      "doc": "Sizes of messages and of the chunks a block transfer is cut into (kernel.md 6.6, rule 2).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmMsgHeaderWords",
+          "value": 2,
+          "doc": "Words before the payload: the header word and the payload length."
+        },
+        {
+          "name": "PmReplyFixedWords",
+          "value": 2,
+          "doc": "Payload words every reply starts with: result (R1) and error (R2)."
+        },
+        {
+          "name": "PmChunkWords",
+          "value": 256,
+          "doc": "Largest payload of one message: 1 KiB, as one ThinServer read."
+        },
+        {
+          "name": "PmNetHeaderWords",
+          "value": 3,
+          "doc": "Words before an I/O-core message's payload: header, remote address, ports."
+        }
+      ]
+    },
+    {
+      "name": "OsCalls",
+      "doc": "OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmCallExit",
+          "value": "0x01",
+          "doc": "Report the program's exit status (sent by the stub, not by programs)."
+        },
+        {
+          "name": "PmCallGetArgs",
+          "value": "0x02",
+          "doc": "Copy the program's arguments into a buffer."
+        },
+        {
+          "name": "PmCallGetEnv",
+          "value": "0x03",
+          "doc": "Look up an environment variable."
+        },
+        {
+          "name": "PmCallSpawn",
+          "value": "0x04",
+          "doc": "Start a program on a free core (phase 9)."
+        },
+        {
+          "name": "PmCallConsoleWrite",
+          "value": "0x08",
+          "doc": "Write bytes to the console."
+        },
+        {
+          "name": "PmCallConsoleRead",
+          "value": "0x09",
+          "doc": "Read bytes from the console."
+        },
+        {
+          "name": "PmCallOpen",
+          "value": "0x10",
+          "doc": "Open a file or directory (driver call open)."
+        },
+        {
+          "name": "PmCallClose",
+          "value": "0x11",
+          "doc": "Close a handle."
+        },
+        {
+          "name": "PmCallRead",
+          "value": "0x12",
+          "doc": "Read from a handle into a buffer."
+        },
+        {
+          "name": "PmCallWrite",
+          "value": "0x13",
+          "doc": "Write a buffer to a handle."
+        },
+        {
+          "name": "PmCallPosition",
+          "value": "0x14",
+          "doc": "Get a handle's position."
+        },
+        {
+          "name": "PmCallRelocate",
+          "value": "0x15",
+          "doc": "Set a handle's position."
+        },
+        {
+          "name": "PmCallReadEntry",
+          "value": "0x16",
+          "doc": "Read the next entry of an open directory."
+        },
+        {
+          "name": "PmCallDelete",
+          "value": "0x17",
+          "doc": "Delete a file or empty directory."
+        },
+        {
+          "name": "PmCallRename",
+          "value": "0x18",
+          "doc": "Rename or move."
+        },
+        {
+          "name": "PmCallMeta",
+          "value": "0x19",
+          "doc": "Get a name's metadata."
+        },
+        {
+          "name": "PmCallSetMeta",
+          "value": "0x1A",
+          "doc": "Set a name's metadata."
+        },
+        {
+          "name": "PmCallChangeDir",
+          "value": "0x1B",
+          "doc": "Change the process's current directory."
+        },
+        {
+          "name": "PmCallGetDir",
+          "value": "0x1C",
+          "doc": "Get the process's current directory."
+        },
+        {
+          "name": "PmCallGetTime",
+          "value": "0x20",
+          "doc": "The time of day: seconds since 1970 (UTC) and milliseconds."
+        },
+        {
+          "name": "PmCallLoad",
+          "value": "0xF0",
+          "doc": "Internal: core 0 loading an image into a worker (PmLoad layout)."
+        }
+      ]
+    },
+    {
+      "name": "LoadHeader",
+      "doc": "The payload of a PmCallLoad message, before the image's words. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmLoad",
+      "size_name": "PmLoadHeaderBytes",
+      "fields": [
+        {
+          "name": "Address",
+          "bytes": 4,
+          "doc": "Where the image goes (PmWorkerProgramBase for a program)."
+        },
+        {
+          "name": "Size",
+          "bytes": 4,
+          "doc": "Bytes of image that follow (padded to whole words)."
+        },
+        {
+          "name": "Entry",
+          "bytes": 4,
+          "doc": "Address the stub calls to start it."
+        },
+        {
+          "name": "BssBytes",
+          "bytes": 4,
+          "doc": "Bytes after the image the stub zeroes."
+        },
+        {
+          "name": "StackTop",
+          "bytes": 4,
+          "doc": "R15 for the program."
+        },
+        {
+          "name": "Flags",
+          "bytes": 4,
+          "doc": "Reserved, 0."
+        }
+      ]
+    },
+    {
+      "name": "OsErrors",
+      "doc": "Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 are passed through).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmErrBadCall",
+          "value": 32,
+          "doc": "Unknown call number."
+        },
+        {
+          "name": "PmErrBadHandle",
+          "value": 33,
+          "doc": "The handle isn't open in this process."
+        },
+        {
+          "name": "PmErrBadArgument",
+          "value": 34,
+          "doc": "An argument is out of range (a length over the buffer, say)."
+        },
+        {
+          "name": "PmErrNoFreeCore",
+          "value": 35,
+          "doc": "No worker is free to run a program."
+        },
+        {
+          "name": "PmErrNoMemory",
+          "value": 36,
+          "doc": "The image or its stack doesn't fit the core's memory."
+        },
+        {
+          "name": "PmErrBadImage",
+          "value": 37,
+          "doc": "The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits)."
+        },
+        {
+          "name": "PmErrInterrupted",
+          "value": 38,
+          "doc": "The call was cut short by a stop request."
+        }
+      ]
+    },
+    {
+      "name": "ImageHeader",
+      "doc": "The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.",
+      "kind": "layout",
+      "prefix": "PmImage",
+      "size_name": "PmImageHeaderBytes",
+      "fields": [
+        {
+          "name": "Magic",
+          "bytes": 4,
+          "doc": "PmImageMagic."
+        },
+        {
+          "name": "EntryBranch",
+          "bytes": 4,
+          "doc": "A 2-word branch to the entry, so a jump to the image's start + 4 runs it."
+        },
+        {
+          "name": "FormatVersion",
+          "bytes": 2,
+          "doc": "PmImageFormatVersion."
+        },
+        {
+          "name": "Kind",
+          "bytes": 2,
+          "doc": "PmKind value."
+        },
+        {
+          "name": "CapsRequired",
+          "bytes": 4,
+          "doc": "CAPS0 bits the image needs; a core without them refuses it."
+        },
+        {
+          "name": "AbiVersion",
+          "bytes": 2,
+          "doc": "PmAbiVersion it was built for."
+        },
+        {
+          "name": "Flags",
+          "bytes": 2,
+          "doc": "Reserved, 0."
+        },
+        {
+          "name": "Size",
+          "bytes": 4,
+          "doc": "Bytes of the image file, header included."
+        },
+        {
+          "name": "BssBytes",
+          "bytes": 4,
+          "doc": "Bytes of zeroed data after the image."
+        },
+        {
+          "name": "StackBytes",
+          "bytes": 4,
+          "doc": "Stack the image needs."
+        },
+        {
+          "name": "LoadAddress",
+          "bytes": 4,
+          "doc": "Where it must load; 0 for a position-independent module."
+        },
+        {
+          "name": "Entry",
+          "bytes": 4,
+          "doc": "Offset of the entry from the image's start (EntryBranch goes there)."
+        },
+        {
+          "name": "Name",
+          "bytes": 4,
+          "doc": "Offset of its name, a NUL-terminated UTF-8 string."
+        },
+        {
+          "name": "Exports",
+          "bytes": 4,
+          "doc": "Offset of the export table; 0 if none."
+        },
+        {
+          "name": "Imports",
+          "bytes": 4,
+          "doc": "Offset of the import table; 0 if none."
+        },
+        {
+          "name": "Relocs",
+          "bytes": 4,
+          "doc": "Offset of the relocation table; 0 if none."
+        },
+        {
+          "name": "LibVersionMajor",
+          "bytes": 2,
+          "doc": "A library's major version (0 for other kinds)."
+        },
+        {
+          "name": "LibVersionMinor",
+          "bytes": 2,
+          "doc": "A library's minor version."
+        },
+        {
+          "name": "HeaderChecksum",
+          "bytes": 4,
+          "doc": "Sum32 of the header with both checksum fields 0."
+        },
+        {
+          "name": "FileChecksum",
+          "bytes": 4,
+          "doc": "Sum32 of the whole file with both checksum fields 0."
+        }
+      ]
+    },
+    {
+      "name": "ImageKind",
+      "doc": "Values of the header's Kind.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmKindOs",
+          "value": 1,
+          "doc": "PARTICLE.OS."
+        },
+        {
+          "name": "PmKindProgram",
+          "value": 2,
+          "doc": "A program, run alone on a worker (.prg)."
+        },
+        {
+          "name": "PmKindMiniProgram",
+          "value": 3,
+          "doc": "A mini program, run as a task in core 0 (.mod)."
+        },
+        {
+          "name": "PmKindMonitor",
+          "value": 4,
+          "doc": "A monitor, a task in core 0 for the life of the system (.mod)."
+        },
+        {
+          "name": "PmKindDriver",
+          "value": 5,
+          "doc": "A driver (.mod)."
+        },
+        {
+          "name": "PmKindLibrary",
+          "value": 6,
+          "doc": "A dynamic library (.mod)."
+        }
+      ]
+    },
+    {
+      "name": "ExportTable",
+      "doc": "Start of the export table; NameOffset words follow, one per export, in index order.",
+      "kind": "layout",
+      "prefix": "PmExports",
+      "size_name": "PmExportsFixedBytes",
+      "fields": [
+        {
+          "name": "Count",
+          "bytes": 4,
+          "doc": "Number of exports."
+        },
+        {
+          "name": "Dispatcher",
+          "bytes": 4,
+          "doc": "Offset of the dispatcher from the image's start."
+        }
+      ]
+    },
+    {
+      "name": "ImportEntry",
+      "doc": "One entry of the import table, which starts with a word giving the number of entries.",
+      "kind": "layout",
+      "prefix": "PmImport",
+      "size_name": "PmImportEntryBytes",
+      "fields": [
+        {
+          "name": "Slot",
+          "bytes": 4,
+          "doc": "Offset of the word the loader fills with the library's dispatcher address."
+        },
+        {
+          "name": "Name",
+          "bytes": 4,
+          "doc": "Offset of the library's name."
+        },
+        {
+          "name": "VersionMajor",
+          "bytes": 2,
+          "doc": "Major version wanted: must equal the library's."
+        },
+        {
+          "name": "VersionMinor",
+          "bytes": 2,
+          "doc": "Lowest minor version wanted."
+        }
+      ]
+    },
+    {
+      "name": "DriverCalls",
+      "doc": "Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmDrvDescribe",
+          "value": 0,
+          "doc": "describe"
+        },
+        {
+          "name": "PmDrvOpen",
+          "value": 1,
+          "doc": "open"
+        },
+        {
+          "name": "PmDrvClose",
+          "value": 2,
+          "doc": "close"
+        },
+        {
+          "name": "PmDrvRead",
+          "value": 3,
+          "doc": "read"
+        },
+        {
+          "name": "PmDrvWrite",
+          "value": 4,
+          "doc": "write"
+        },
+        {
+          "name": "PmDrvPosition",
+          "value": 5,
+          "doc": "position"
+        },
+        {
+          "name": "PmDrvRelocate",
+          "value": 6,
+          "doc": "relocate"
+        },
+        {
+          "name": "PmDrvReadEntry",
+          "value": 7,
+          "doc": "readEntry"
+        },
+        {
+          "name": "PmDrvDelete",
+          "value": 8,
+          "doc": "delete"
+        },
+        {
+          "name": "PmDrvRename",
+          "value": 9,
+          "doc": "rename"
+        },
+        {
+          "name": "PmDrvMetaByName",
+          "value": 10,
+          "doc": "meta(string name)"
+        },
+        {
+          "name": "PmDrvMetaByHandle",
+          "value": 11,
+          "doc": "meta(DeviceHandle)"
+        },
+        {
+          "name": "PmDrvSetMeta",
+          "value": 12,
+          "doc": "setMeta"
+        },
+        {
+          "name": "PmDrvSpecial",
+          "value": 13,
+          "doc": "special"
+        },
+        {
+          "name": "PmDrvCount",
+          "value": 14,
+          "doc": "Number of driver calls: a driver exports exactly these."
+        }
+      ]
+    },
+    {
+      "name": "DeviceErr",
+      "doc": "Errors a driver returns (devices_and_files.md 8.2). Values 0-31 are kept for device errors.",
+      "kind": "enum",
+      "members": [
+        {
+          "name": "DeviceErrNone",
+          "value": 0,
+          "doc": "Success."
+        },
+        {
+          "name": "DeviceErrExists",
+          "value": 1,
+          "doc": "The target already exists."
+        },
+        {
+          "name": "DeviceErrNotFound",
+          "value": 2,
+          "doc": "Nothing has that name."
+        },
+        {
+          "name": "DeviceErrContainer",
+          "value": 3,
+          "doc": "A container was given where a regular entry is needed."
+        },
+        {
+          "name": "DeviceErrReadOnly",
+          "value": 4,
+          "doc": "The entry or device can't be changed."
+        },
+        {
+          "name": "DeviceErrForbidden",
+          "value": 5,
+          "doc": "Not allowed (outside the sandbox, say)."
+        },
+        {
+          "name": "DeviceErrUnsupported",
+          "value": 6,
+          "doc": "The device can't do this call."
+        },
+        {
+          "name": "DeviceErrFailed",
+          "value": 7,
+          "doc": "The call failed for another reason."
+        },
+        {
+          "name": "DeviceErrHWError",
+          "value": 8,
+          "doc": "A hardware error."
+        },
+        {
+          "name": "DeviceErrIntError",
+          "value": 9,
+          "doc": "An internal error in the driver."
+        },
+        {
+          "name": "DeviceErrOther",
+          "value": 10,
+          "doc": "Anything else."
+        },
+        {
+          "name": "DeviceErrInUse",
+          "value": 11,
+          "doc": "The entry is open (ThinServer's IN_USE)."
+        },
+        {
+          "name": "DeviceErrNotEmpty",
+          "value": 12,
+          "doc": "A container to delete isn't empty."
+        }
+      ]
+    },
+    {
+      "name": "DeviceEntryType",
+      "doc": "Types of entry (devices_and_files.md 8.2).",
+      "kind": "enum",
+      "members": [
+        {
+          "name": "DeviceEntryRegular",
+          "value": 0,
+          "doc": "A file."
+        },
+        {
+          "name": "DeviceEntryContainer",
+          "value": 1,
+          "doc": "A directory."
+        },
+        {
+          "name": "DeviceEntryOther1",
+          "value": 2,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther2",
+          "value": 3,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther3",
+          "value": 4,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther4",
+          "value": 5,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther5",
+          "value": 6,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther6",
+          "value": 7,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther7",
+          "value": 8,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther8",
+          "value": 9,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther9",
+          "value": 10,
+          "doc": "Device-defined."
+        },
+        {
+          "name": "DeviceEntryOther10",
+          "value": 11,
+          "doc": "Device-defined."
+        }
+      ]
+    },
+    {
+      "name": "NetHeader",
+      "doc": "First word of every message between the I/O core and core 0 (network.md 11.1). Then the remote IPv4 address, a PmNetPort word, and the payload bytes packed little-endian into words. Bits 28-31 are reserved, 0.",
+      "kind": "bitfield",
+      "prefix": "PmNet",
+      "fields": [
+        {
+          "name": "Bytes",
+          "shift": 0,
+          "bits": 12,
+          "doc": "Payload bytes (a UDP payload is at most 1,472 on Ethernet)."
+        },
+        {
+          "name": "Kind",
+          "shift": 12,
+          "bits": 4,
+          "doc": "PmNetKind value."
+        },
+        {
+          "name": "DestCore",
+          "shift": 16,
+          "bits": 8,
+          "doc": "Core the payload is for: core 0 for now, a worker later (decision 599)."
+        },
+        {
+          "name": "DestChannel",
+          "shift": 24,
+          "bits": 4,
+          "doc": "That core's channel."
+        }
+      ]
+    },
+    {
+      "name": "NetPorts",
+      "doc": "Third word of an I/O-core message.",
+      "kind": "bitfield",
+      "prefix": "PmNetPort",
+      "fields": [
+        {
+          "name": "Remote",
+          "shift": 0,
+          "bits": 16,
+          "doc": "The remote UDP port."
+        },
+        {
+          "name": "Local",
+          "shift": 16,
+          "bits": 16,
+          "doc": "The local UDP port (the endpoint)."
+        }
+      ]
+    },
+    {
+      "name": "NetKind",
+      "doc": "Values of an I/O-core message's Kind.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmNetKindDatagram",
+          "value": 1,
+          "doc": "A UDP datagram, in either direction."
+        },
+        {
+          "name": "PmNetKindConfig",
+          "value": 2,
+          "doc": "Core 0 to I/O core: set the addresses (PmNetConfig layout)."
+        },
+        {
+          "name": "PmNetKindStatus",
+          "value": 3,
+          "doc": "I/O core to core 0: link and address status."
+        }
+      ]
+    },
+    {
+      "name": "NetConfig",
+      "doc": "The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in network order packed little-endian (192.168.1.2 is 0x0201A8C0).",
+      "kind": "layout",
+      "prefix": "PmNetConfig",
+      "size_name": "PmNetConfigBytes",
+      "fields": [
+        {
+          "name": "MyIp",
+          "bytes": 4,
+          "doc": "The board's IPv4 address (StubOS's myip)."
+        },
+        {
+          "name": "Netmask",
+          "bytes": 4,
+          "doc": "netmask"
+        },
+        {
+          "name": "Gateway",
+          "bytes": 4,
+          "doc": "gateway"
+        },
+        {
+          "name": "MacLow",
+          "bytes": 4,
+          "doc": "First four bytes of the MAC address."
+        },
+        {
+          "name": "MacHigh",
+          "bytes": 4,
+          "doc": "Last two bytes of the MAC address, in the low half."
+        }
+      ]
+    },
+    {
+      "name": "NetStatus",
+      "doc": "The payload of a PmNetKindStatus message. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmNetStatus",
+      "size_name": "PmNetStatusBytes",
+      "fields": [
+        {
+          "name": "LinkUp",
+          "bytes": 4,
+          "doc": "1 when the Ethernet link is up."
+        },
+        {
+          "name": "MyIp",
+          "bytes": 4,
+          "doc": "The address in use (0 before a PmNetKindConfig)."
+        },
+        {
+          "name": "Dropped",
+          "bytes": 4,
+          "doc": "Datagrams dropped since the last status (no room, or for an unknown port)."
+        }
+      ]
+    }
+  ]
+}
