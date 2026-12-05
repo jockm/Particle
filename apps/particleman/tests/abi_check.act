@@ -1,7 +1,8 @@
 // Generated from firmware/particleman/abi/particleman_abi.json by gen_abi.py: don't edit; edit the source and run `make particleman-abi`.
 //
 // Checks that the Action package `abi` has every value the source gives.
-// It fails to compile if one is wrong; it runs and ends at once if all are right.
+// It fails to compile if one is wrong; if all are right it runs and ends at once
+// with trap(0), which psim reports as success.
 
 package main;
 
@@ -210,4 +211,5 @@ verify(abi.PmNetStatusDroppedOffset == 8, "abi.PmNetStatusDroppedOffset should b
 verify(abi.PmNetStatusBytes == 12, "abi.PmNetStatusBytes should be 12");
 
 void main() {
+    trap(0);
 }

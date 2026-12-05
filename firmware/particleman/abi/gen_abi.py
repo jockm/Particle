@@ -200,7 +200,8 @@ def gen_act_check(sections):
         "// " + HEADER_NOTE,
         "//",
         "// Checks that the Action package `abi` has every value the source gives.",
-        "// It fails to compile if one is wrong; it runs and ends at once if all are right.",
+        "// It fails to compile if one is wrong; if all are right it runs and ends at once",
+        "// with trap(0), which psim reports as success.",
         "",
         "package main;",
         "",
@@ -210,7 +211,9 @@ def gen_act_check(sections):
     for g, items in sections:
         for n, v, _, _ in items:
             lines.append(f'verify(abi.{n} == {v}, "abi.{n} should be {v}");')
-    lines += ["", "void main() {", "}"]
+    # A main that returns idles forever (today's startup code); trap(0) ends the
+    # psim run with success, as every Action test does.
+    lines += ["", "void main() {", "    trap(0);", "}"]
     return "\n".join(lines) + "\n"
 
 
