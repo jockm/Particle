@@ -1,6 +1,6 @@
 # Proposal: ThinServer Additions for ParticleMan
 
-**Status:** Steps 1–8 implemented in ThinServer `8fe939b` (4 December 2026), with tests passing. Steps 9 and 10 have their message numbers reserved (`0x70`–`0x76`, `0x80`–`0x83`); their design is still to come. Nothing here changes ThinServer from the Particle side.
+**Status:** Steps 1–8 implemented in ThinServer `8fe939b` (4 December 2026), with tests passing. Then, from the Particle side at that team's request: three reliability fixes (retries answered with the cached reply, `SESSION_OPEN` starting a new sequence space, reopening a session closing its old files), 11 tests of the error paths, and the protocol document updated to match. Steps 9 and 10 have their message numbers reserved (`0x70`–`0x76`, `0x80`–`0x83`); their design is still to come. Nothing here changes ThinServer from the Particle side.
 **For:** [ThinServer](https://github.com/jockm/ThinServer), as described in its `docs/ARCHITECTURE_AND_PROTOCOL.md` (protocol version 1).
 **Needed by:** ParticleMan, the OS for groups of Particle cores ([Road to ParticleMan](../../road_to_particleman.md)).
 
@@ -235,7 +235,7 @@ Answered by the implementation (`8fe939b`):
 
 1. Yes: the new requests are answered with `ACK` and `ERROR`.
 2. Yes: a file open in any session blocks delete and rename on every host.
-3. Settled another way: `FILE_STAT_RESP` now always carries the modification time, whatever the capability bits. The general rule (clients accept payloads longer than they know) isn't written into the protocol document yet.
+3. Yes: the rule is in the protocol document ("Forward-Compatible Trailing Bytes", section 1), and `FILE_STAT_RESP` now always carries the modification time.
 4. Yes: `TIME_GET` and `SERVER_HELLO` are answered with `session_id` 0.
 
 The questions as asked:

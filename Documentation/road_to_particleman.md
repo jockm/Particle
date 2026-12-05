@@ -574,9 +574,12 @@ ThinServer belongs to another team, so what ParticleMan needs was written as a p
 
 ### 10.5 Limits to remember
 
-* A read is at most about 1,000 bytes a round trip, so loading a 32 KiB program takes about 33 round trips: fine on a LAN, and worth a read-ahead window later.
+* A read is at most about 1,000 bytes a round trip, so loading a 32 KiB program takes about 33 round trips; hence several reads in flight (6.6).
+* The server handles datagrams once per frame of its window (every 16 ms), so a request waits up to 16 ms for an answer however fast the network is. One read at a time gives at most about 64 KiB/s; eight in flight, about 0.5 MiB/s. Handling datagrams on their own thread, apart from the window, would remove this limit (a change for the ThinServer team).
 * The board's IP address must be on the server's allowlist.
 * Sessions expire when idle: the kernel pings each open session.
+* Retries are safe: a retried request with the same `seq` gets the original reply again, and isn't acted on twice.
+* After a reset, the kernel and StubOS reopen their sessions before anything else. Reopening starts a new sequence space (so `seq` can start again from 1) and closes the files the session had open before the reset.
 
 ---
 
