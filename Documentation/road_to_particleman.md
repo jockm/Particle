@@ -6,13 +6,13 @@ It merges three sources:
 
 * `Notes/ParticleManOSThoughts.md`: the current thinking (boot, StubOS, modules, drivers, the device tree, the shell). Where the sources disagree, the notes win, unless this document says otherwise and why.
 * `Documentation/Proposals/Other/ParticleMan.md`: the earlier proposal (core 0 as the OS core, process states, `trap 0` and `trap 1`, `kill`, the HDL and build layout). Its agreed decisions are kept (section 2).
-* [ThinServer](https://github.com/jockm/ThinServer) (`docs/ARCHITECTURE_AND_PROTOCOL.md`): file and UI serving over UDP, to be extended with time and a network proxy.
+* [ThinServer](https://github.com/jockm/ThinServer) (`docs/ARCHITECTURE_AND_PROTOCOL.md`): file and UI serving over UDP, to be extended with time and a network proxy. ThinServer is another team's work: what ParticleMan needs from it is a proposal for that team, [ThinServer Additions for ParticleMan](Proposals/Other/ThinServerForParticleMan.md), not changes made from here.
 
 MicroRISC4's Mr4OS (`Documentation/mr4os_guide.md` in that repository) is the precedent for the worker stub, the streaming loader, console ownership and the shell commands.
 
-**Priority.** By the working rules, compiler, firmware and OS work waits until Particle runs at 700 MHz or more at 130 nm. This document is the plan for when that work starts. Until then, only agreeing on this document, and the ThinServer protocol work (another repository), go ahead.
+**Priority.** By the working rules, compiler, firmware and OS work waits until Particle runs at 700 MHz or more at 130 nm. This document is the plan for when that work starts. Until then, only agreeing on this document goes ahead; the ThinServer team can take up its proposal whenever it suits them.
 
-Questions continue from the last number used (594): they start at **595**.
+Questions continue from the last number used (594): they start at **595**. 595–609 are answered (section 2); 602 and 610 are open (section 15).
 
 ---
 
@@ -62,6 +62,20 @@ Questions continue from the last number used (594): they start at **595**.
 | I | psim first, then the Pano G2 and the ULX3S. | Answer, 4 December 2026 |
 | J | Dynamic libraries are not only for the OS: workers can load them too. The OS has them first. | Answer, 4 December 2026 |
 | K | A dedicated I/O core runs the Ethernet and UDP stack; core 0's ThinServer driver talks to it over channels. | Answer, 4 December 2026 |
+| 595 | Action wherever it is practical; Particle assembly where it isn't, and for StubOS. | Answer |
+| 596 | Programs are not position-independent: they load at a fixed base. A linking loader and a proper executable format (like ELF) come later. | Answer |
+| 597 | The dispatch index goes in R12. A module is at most 64 KiB, with no base register for now: enough for the drivers and shell planned. | Answer |
+| 598 | The ThinServer protocol runs in core 0 (`thinsrv.mod`); the I/O core is a plain datagram service. | Answer |
+| 599 | Workers get their own network endpoints later; first everything goes through core 0. | Answer |
+| 600 | StubOS stays in core 0's memory after boot, which makes resets cleaner. | Answer |
+| 601 | `kill --force` uses a reset line from core 0 to each worker; cooperative `kill` is an `MBOX`. | Answer |
+| 603 | Core 0's tasks are cooperative first; preemption after the per-core timer. | Answer |
+| 604 | Every module is `.mod`; its kind is in its header. | Answer |
+| 605 | OS modules in `/boot/os`; user modules and libraries in `/boot/prog/mod`; `PARTICLE.OS` at the root of the boot device. | Answer |
+| 606 | StubOS's network variables as in section 4.2. | Answer |
+| 607 | The driver table changes of section 8.1. | Answer |
+| 608 | The ThinServer additions, in the proposal's order. | Answer |
+| 609 | The console is the serial port. A ThinServer console comes later and also belongs to the kernel, so the kernel needs a way to switch its primary console (question 610). | Answer |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -106,7 +120,7 @@ StubOS holds the least it takes to boot. It is built with support for the boot d
 | `list` | Lists the boot devices StubOS knows (discovered, if it can discover; built in otherwise) |
 | `boot [device]` | Boots from the device, or from `bootdev` |
 
-Variables. The notes have `bootdev` and `ip`. ThinServer also needs the board's own address, so StubOS needs more (question 606):
+Variables. The notes have `bootdev` and `ip`. ThinServer also needs the board's own address, so StubOS has more (606):
 
 | Variable | Meaning |
 |---|---|
@@ -116,7 +130,7 @@ Variables. The notes have `bootdev` and `ip`. ThinServer also needs the board's 
 | `myip`, `netmask`, `gateway` | The board's own address, until there is DHCP |
 | `mac` | The board's MAC address, if not built in |
 
-Variables are passed on to the OS (they become the start of its environment). Whether they are kept across a power cycle (in SPI flash on the Pano G2) is part of question 606.
+Variables are passed on to the OS (they become the start of its environment). Where the Pano G2's MAC address comes from, and whether StubOS keeps its variables across a power cycle (in SPI flash), are settled when the Pano G2's Ethernet is brought up (phase 10); psim needs neither.
 
 ### 4.3 Loading the OS
 
@@ -124,7 +138,7 @@ StubOS reads `PARTICLE.OS` from the boot device into memory at `BOOTPOINT`. If t
 
 To let `PARTICLE.OS` use the same image format as everything else (section 7.2), the word at offset 4 of every image is a 2-word branch over the header. StubOS stays as simple as the notes have it, and loaders that understand the header can read it.
 
-On ThinServer, StubOS opens a session, reads the file with `FILE_OPEN` and `FILE_READ` (up to 1,024 bytes a datagram), and closes the session. ThinServer's sandbox rejects absolute paths, so the file is `PARTICLE.OS` at the sandbox root (question 605 places the rest).
+On ThinServer, StubOS opens a session, reads the file with `FILE_OPEN` and `FILE_READ` (up to 1,024 bytes a datagram), and closes the session. ThinServer's sandbox rejects absolute paths, so the file is `PARTICLE.OS` at the sandbox root (605; section 9.1 places the rest).
 
 ---
 
@@ -150,8 +164,8 @@ A program doesn't bring a vector table: the stub owns the vectors, and a program
 
 | Address | Contents |
 |---|---|
-| `0x0000`–`0x01FF` | Zero page and vectors: StubOS's, then the kernel's (the kernel rewrites them) |
-| `0x0200`–`0x1FFF` | StubOS (8 KiB). The kernel may reclaim it (question 600) |
+| `0x0000`–`0x01FF` | Zero page and vectors: StubOS's, then the kernel's. The kernel rewrites every vector except vector 0, which stays StubOS's, so a reset always comes back through StubOS (which can boot again at once, or stop at its prompt) |
+| `0x0200`–`0x1FFF` | StubOS (8 KiB). It stays after boot (600), so a reset or a fatal error returns to its prompt cleanly, and the kernel can reuse its network-boot code |
 | `0x2000` (`BOOTPOINT`) up | `PARTICLE.OS`: kernel code and data |
 | above the kernel | The kernel heap, from which modules are given memory |
 | top of memory, down | The kernel stack; each mini program and monitor gets its own stack from the heap |
@@ -165,6 +179,8 @@ Its firmware, a few receive and send buffers (1,536 bytes each), and the ARP tab
 ---
 
 ## 6. The kernel
+
+The kernel, its modules and the `particleman` package are written in Action wherever that is practical, and in Particle assembly where it isn't (trap entry, say). StubOS is assembly, as are the worker stub and the I/O core's firmware, which are small and must fit their reserved space (595).
 
 ### 6.1 Processes
 
@@ -186,7 +202,7 @@ free -> loading -> running <-> waiting for OS -> stopping -> free
 
 ### 6.2 Traps and vectors
 
-Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an undefined opcode, so Mr4OS's "kill with trap 14" can't carry over. Proposed (question 602):
+Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an undefined opcode, so Mr4OS's "kill with trap 14" can't carry over. Recommended (question 602):
 
 | Vector | On a worker | On core 0 |
 |---|---|---|
@@ -198,7 +214,16 @@ Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an u
 | 5–13 | Free for programs (`TRAP n`), registered with the stub | Free |
 | 14, 15 | Faults: reported to core 0 as an exit | Faults: the kernel prints and carries on, or halts |
 
-`kill --force` doesn't use a vector: core 0 asserts the worker's reset (question 601).
+`kill --force` doesn't use a vector: core 0 asserts the worker's reset (601).
+
+Why this layout:
+
+* **`TRAP 1` must be vector 1:** `TRAP n` always raises vector `n`. So OS calls keep vector 1, as every earlier proposal has it.
+* **`MBOX` notifications can't share vector 1.** A handler couldn't tell an OS call from a notification without a trap-cause register. `MBOX Rr, Rl` can raise any vector, so notifications move to vector 2, as the old proposal proposed. This is ParticleMan's convention only: Parcore is a separate build, and its core 0 keeps taking its redirects on vector 1.
+* **One notification vector each way is enough.** What arrived (a reply, a load command, a request) is in the channel, which the handler reads anyway. A worker waiting in `WAIT` for a reply is woken by the same `MBOX`.
+* **Stopping gets its own vector (3)**, so `kill` reaches a worker that is busy and not reading its channel, and the stub can stop the program at once and report the exit.
+* **The timer on 4** keeps it apart from everything else, and only core 0 needs it at first (preemption of its tasks, 603).
+* **Vectors 5–13 stay free** for programs and for later OS uses.
 
 ### 6.3 OS calls
 
@@ -221,9 +246,18 @@ The first calls: console write and read, open, read, write, close, stat, list a 
 
 As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header (load address, length, entry, BSS size, stack needed), then the image straight from the file, a block at a time, with no staging copy in core 0. The stub writes it to memory, loads the libraries it imports (section 7.5), sets the startup marker, and calls the entry. If `main` returns, the stub exits with its result.
 
-### 6.5 Console ownership
+### 6.5 The console
 
-As Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background; Ctrl-C kills it. In ThinServer's UI, each process gets its own window (section 10.3), so muting matters only on the serial console.
+**The console is the serial port** (609), and it belongs to the kernel: StubOS, the kernel's messages, the shell and the foreground program all use it. In psim it is channel 0.
+
+**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background; Ctrl-C kills it. A process's ThinServer window (section 10.3) is separate from the console and isn't muted.
+
+**A second console, later.** ThinServer is to get a serial console too (a terminal in a window), and it will also belong to the kernel. So the kernel has one **primary console** at a time, and a way to switch it. Proposed (question 610):
+
+* The console is a role filled by a device: `/device/serial` (the board's serial port, always present) and later `/device/thinsrv/console`. The kernel reads and writes the primary console through the driver table, so nothing above the kernel knows which it is.
+* It starts as the serial port. `console = "thinsrv"` in `boot.cfg`'s environment, or the shell command `console <device>`, switches it. A switch moves keyboard input and all console output; the old console gets one line saying where the console went.
+* If the ThinServer console's session is lost (the server stops, or its lease expires), the kernel switches back to the serial port and says so there.
+* No mirroring to both at first: it complicates input (whose keys count?) and isn't needed to move between them.
 
 ---
 
@@ -243,7 +277,7 @@ Monitors are for the smallest essential jobs; anything bigger or needing isolati
 
 ### 7.2 One image format
 
-Programs, modules and `PARTICLE.OS` share one format (question 604 is about extensions only):
+Programs, modules and `PARTICLE.OS` share one simple format: a header and a flat image, not a full executable format. A proper format (like ELF) and a linking loader come later (596). Every module is a `.mod` file, whatever its kind; the kind is in the header (604).
 
 | Offset | Field |
 |---|---|
@@ -265,7 +299,7 @@ The loader checks every field and every bound before copying anything (the Parti
 A module is loaded wherever the kernel (or a stub) has room. It works from any address because:
 
 * **Code** uses only PC-relative transfers: `RCALL` is already `RJUMP disp16, R14` when long branches are on; `JUMP` and `BRA` are PC-relative; `JTBL` is relative to itself.
-* **Data** is reached with `LEA disp16` (PC-relative, ±32 KiB), since a module's data follows its code in one image. A module is therefore limited to about 64 KiB of code and data together; larger needs a base register (question 597 notes it).
+* **Data** is reached with `LEA disp16` (PC-relative, ±32 KiB), since a module's data follows its code in one image. A module is therefore limited to 64 KiB of code and data together, which is enough for the drivers and shell planned. There is no base register for larger modules for now (597).
 * **Words that hold an address** (a function value in a global or a table, a pointer in a constant initializer) can't be PC-relative. pasm lists them in a **relocation table**, and the loader adds the load address to each. This is the "relocatable data" part: small, and done once at load.
 * **No zero page and no vectors.** Those belong to the host (the kernel or the program). `fast` globals and trap handlers in a module are compile errors; a driver that needs an `MBOX` or the timer asks the kernel for it.
 * **No heap of its own.** A module's `create` and `destroy` call the host's allocator, through an import (section 7.5).
@@ -286,7 +320,7 @@ _dispatch:                  ; R12 = index; R14 = return address; R1–R4 and the
     ...
 ```
 
-One change from the notes, for question 597: the index goes in **R12** (a scratch register the call clobbers anyway), not as the first argument. With the index as the first argument, every argument would move one register along, a fourth argument would go to the stack, and the library's functions would have to be compiled differently from the same functions linked statically. In R12, a library function is an ordinary Action function.
+One change from the notes (597, agreed): the index goes in **R12** (a scratch register the call clobbers anyway), not as the first argument. With the index as the first argument, every argument would move one register along, a fourth argument would go to the stack, and the library's functions would have to be compiled differently from the same functions linked statically. In R12, a library function is an ordinary Action function.
 
 **Indices are stable.** The compiler keeps each library's export list in a file beside its `action.json` (`<library>.exports`, checked in like `action.sum`): a new export is added at the end; removing or reordering one is an error unless the major version goes up. So a program built against version 1.2 works with 1.5.
 
@@ -302,7 +336,7 @@ The allocator is an import too: every module imports `alloc` from its host, so t
 
 ### 7.6 Running mini programs and monitors
 
-Core 0 runs its mini programs and monitors as tasks. To start, cooperatively: the `protokernel` package already gives `task`, `yield` and `waitUntil`, and the shell spends most of its time waiting for input. Preemption needs the per-core timer (410) and is a later step (question 603). The kernel's own loop serves OS-call requests, the I/O core's datagrams, and the console between tasks; a task that never yields stalls all of them, so cooperative tasks must yield in their loops (the compiler can't check that).
+Core 0 runs its mini programs and monitors as tasks. To start, cooperatively: the `protokernel` package already gives `task`, `yield` and `waitUntil`, and the shell spends most of its time waiting for input. Preemption needs the per-core timer (410) and is a later step (603). The kernel's own loop serves OS-call requests, the I/O core's datagrams, and the console between tasks; a task that never yields stalls all of them, so cooperative tasks must yield in their loops (the compiler can't check that).
 
 ---
 
@@ -329,7 +363,7 @@ A driver is a library that exports this table, at these indices, in this order (
 | 12 | `setmeta` | `string name, DeviceMetadata` | `DeviceErr` |
 | 13 | `special` | `DeviceSpecialArgs` | `u32 len, DeviceErr` |
 
-Changes from the notes, for question 607:
+Changes from the notes (607, agreed):
 
 * `read` takes no separate length: an Action array (slice) carries its own, so the length is the slice's.
 * The two `meta` are an Action overload, so they need two indices (10 and 11).
@@ -405,14 +439,18 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 |---|---|
 | `/boot` | The filesystem booted from (a mount of one of the devices below) |
 | `/boot/work` | The user's directory, and default files from the OS |
+| `/boot/PARTICLE.OS` | The OS image, at the root of the boot device |
 | `/boot/prog` | Where user programs are searched for |
-| `/boot/os` | OS files: logs, configuration, `boot.cfg`, `boot.do` |
+| `/boot/prog/mod` | User modules and libraries |
+| `/boot/os` | OS files: OS modules (the shell, drivers, monitors), logs, configuration, `boot.cfg`, `boot.do` |
 | `/boot/temp` | Temporary files, deleted at boot |
 | `/device` | Loaded public drivers |
 | `/device/thinsrv/files`, `/clock`, `/ui`, `/net` | ThinServer's four jobs |
 | `/device/sd` | The SD card, if present |
+| `/device/serial` | The board's serial port: the console (section 6.5) |
+| `/device/thinsrv/console` | ThinServer's console, once ThinServer has one |
 
-Names: FAT32 is case-insensitive; ThinServer is case-sensitive. Everything ParticleMan ships is lower case. ThinServer's directory listing carries names of up to 32 bytes; longer names are cut (a ThinServer change, section 10.4).
+Names: FAT32 is case-insensitive; ThinServer is case-sensitive. Everything ParticleMan ships is lower case. ThinServer's directory listing carries names of up to 32 bytes; longer names are cut until ThinServer takes up the long-name listing (section 10.4).
 
 Search rules: a program in `/boot/prog` is run by its name without an extension; anywhere else it needs its path. `.prg` is a program, `.do` a shell script.
 
@@ -432,7 +470,7 @@ drivers = [
 
 If the file is missing, those are the defaults. The kernel needs a TOML subset only: strings, integers, booleans, arrays of strings, and tables. There's no autodiscovery of drivers; the file lists them.
 
-Two things in the notes disagree and need settling (questions 604 and 605): the example names the driver `thinsrv.drv` though drivers are modules (`.mod`), and the text puts modules in `prog/mod` while the example puts them in `os/`.
+Paths are relative to `/boot`. Every module is `.mod` (604), so the notes' `thinsrv.drv` is `thinsrv.mod`; OS modules are in `os/` and user modules in `prog/mod/` (605).
 
 ### 9.3 `boot.do`
 
@@ -459,26 +497,30 @@ A script the shell runs once it has loaded, like `AUTOEXEC.BAT`. Its language is
 | ThinServer protocol | Core 0, in `thinsrv.mod` | Sessions, sequence numbers, `ACK` and retries, handles, the mapping to the driver table |
 | UI elements | The process, through the OS | Display lists built by the program, sent through core 0 |
 
-Where the ThinServer protocol runs is question 598: core 0 is proposed, keeping the I/O core a plain datagram service that the SD card's build doesn't need at all.
+The ThinServer protocol runs in core 0 (598), keeping the I/O core a plain datagram service that the SD card's build doesn't need at all.
 
 ### 10.3 Sessions
 
-A session is a window and a set of file handles. Proposed: session `1 + core number`, so the kernel is session 1 (its window is the system console) and worker *n* is session *n* + 1, with its own window. When a process ends, the kernel closes its session, which closes its window and files on the server too.
+A session is a window and a set of file handles. Session `1 + core number`: the kernel is session 1, for its own files and any windows its modules show; worker *n* is session *n* + 1, with its own window. The kernel's session is not the console: the console is the serial port (609, section 6.5). When a process ends, the kernel closes its session, which closes its window and files on the server too.
 
 ### 10.4 What ParticleMan needs added to ThinServer
 
-These are changes to the ThinServer repository (question 608). Free opcodes are used; `0x60` is left for the framebuffer layer ThinServer already plans.
+ThinServer belongs to another team, so what ParticleMan needs is written as a proposal for them: [ThinServer Additions for ParticleMan](Proposals/Other/ThinServerForParticleMan.md). Nothing is changed in ThinServer from here. In its order (608):
 
-| Need | Proposed message | Why |
+| Step | Addition | For |
 |---|---|---|
-| Delete a file or empty directory | `FILE_DELETE` (`0x4B`) | The driver's `delete`; `rm`, `rmdir`, cleaning `/boot/temp` |
-| Rename or move | `FILE_RENAME` (`0x4C`) | The driver's `rename`; `mv` |
-| Make a directory | `DIR_CREATE` (`0x4D`) | `open` with a container type; `mkdir` |
-| Set attributes | `FILE_SETMETA` (`0x4E`) | The driver's `setmeta` (optional) |
-| Names longer than 32 bytes in a listing | A listing flag for long names | Names are cut today |
-| Time of day | `TIME_GET` / `TIME_GET_RESP` (`0x50`, `0x51`): seconds since 1970 as `lo`/`hi`, and the host's time-zone offset | `/device/thinsrv/clock` |
-| Network proxy | A `0x70` group: open a TCP or UDP connection through the host, send, receive, close | `/device/thinsrv/net` (design later) |
-| Discovery | A broadcast `HELLO` the server answers | StubOS finding the server without `ip` (the notes' "one day") |
+| 1 | Capability bits in `SESSION_OPEN_RESP`, and new error codes | Knowing what a server supports; old servers send 0 |
+| 2 | `FILE_DELETE` (`0x4B`) | The driver's `delete`; `rm`, `rmdir`, cleaning `/boot/temp` |
+| 3 | `FILE_RENAME` (`0x4C`) | The driver's `rename`; `mv` |
+| 4 | `DIR_CREATE` (`0x4D`) | `open` with a container type; `mkdir` |
+| 5 | `TIME_GET` (`0x50`, reply `0x51`) | `/device/thinsrv/clock` |
+| 6 | Long names in `FILE_LIST` (a flag) | Names longer than 32 bytes |
+| 7 | `FILE_SETMETA` (`0x4E`), and times in `FILE_STAT_RESP` | The driver's `setmeta` and `meta` |
+| 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server without `ip` (the notes' "one day") |
+| 9 | A network proxy (`0x70` group; requirements only) | `/device/thinsrv/net` |
+| 10 | A serial console (requirements only) | `/device/thinsrv/console` (section 6.5) |
+
+Until a step is taken up, the driver answers the calls it can't make with `DeviceErrUnsupported`, and `describe` says so.
 
 ### 10.5 Limits to remember
 
@@ -495,7 +537,7 @@ These are changes to the ThinServer repository (question 608). Free opcodes are 
 * **Owns** the Ethernet MAC: on the Pano G2, the Marvell PHY on the board (its reset pin is still unknown, [panog2.md](panog2.md)); in psim, a datagram device (11.2).
 * **Runs** ARP (answering, and a small cache), IPv4 (no fragments: ThinServer keeps datagrams under the MTU), ICMP echo (for `ping`), and UDP. DHCP later.
 * **Talks** to core 0 over a pair of channels. A message is a UDP datagram with its addresses and ports: one header word for the length and endpoint, then the payload. It raises `MBOX` vector 2 on core 0 when a datagram arrives.
-* **Later**, other workers get their own endpoint (question 599): core 0 routes a channel pair from the worker to the I/O core with `CONFIG`, and the worker's UI traffic goes straight to ThinServer. File traffic stays with core 0, which keeps the handles and the policy.
+* **Later**, other workers get their own endpoint (599): core 0 routes a channel pair from the worker to the I/O core with `CONFIG`, and the worker's UI traffic goes straight to ThinServer. File traffic stays with core 0, which keeps the handles and the policy.
 
 ### 11.2 In psim
 
@@ -528,6 +570,7 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 | `echo <text>` | Prints the text |
 | `set <name> <value>`, `env [name]` | Environment variables |
 | `clear` | Clears the terminal |
+| `console [device]` | Shows the primary console, or switches it (section 6.5; question 610) |
 
 (The notes list `pwd` twice; once is meant.) Unlike Mr4OS, naming a program runs it, since the search rules (9.1) say where programs are. Quoting rules for arguments and paths are still open, as in the Particle Computer proposal.
 
@@ -572,7 +615,7 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 | Core 0 as `CONFIG` sender (`configSender`) | HDL, psim | The option exists (mbox_design.md, 411) |
 | A sequence bit against duplicate `MBOX` | HDL, psim | Planned "when ParticleMan needs it" (412) |
 | A per-core timer | HDL, psim | Proposed (410). Needed for preemption and for ThinServer retries; until then a readable cycle counter is enough for retries |
-| Reset of a worker by core 0 | HDL, psim | Not designed (question 601) |
+| Reset of a worker by core 0 | HDL, psim | Agreed (601): a register in core 0's I/O space with a bit per worker; in psim, a cluster device. Not designed in detail |
 | Console input in psim (the terminal's keys into channel 0) | psim | To check; needed for the prompt and the shell |
 | A UDP datagram device in psim, then raw frames | psim | Section 11.2 |
 | An Ethernet MAC for the Pano G2's PHY | HDL | Not started; the PHY's reset pin and interface to find |
@@ -583,35 +626,13 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 
 ## 15. Open questions
 
-595. **The kernel's language.** Proposed: the kernel and modules in Action; StubOS, the worker stub and the I/O core's firmware in assembly (they are small, and must fit their reserved space).
+595–601 and 603–609 are answered: see section 2.
 
-596. **Are programs position-independent too?** Proposed: no. Each worker's memory is its own, so a fixed base (`0x1000`) is simpler and keeps the zero page. Only modules and libraries are position-independent.
+**602. The vectors of section 6.2.** Recommended as laid out there, for the reasons given under the table: `TRAP 1` keeps vector 1 (it can't move), `MBOX` notifications go to vector 2, a cooperative stop to 3, the timer to 4, and 5–13 stay free. Agree?
 
-597. **The dispatch index in R12, not the first argument** (section 7.4)? And is 64 KiB enough for one module, or is a base register for larger ones wanted now?
+**610. Switching the primary console** (section 6.5). Proposed: the console is a role filled by a device (`/device/serial`, later `/device/thinsrv/console`); it starts as the serial port; `console <device>` or `console = "thinsrv"` in `boot.cfg`'s environment switches it, moving input and output together; a lost ThinServer session switches back to the serial port. No mirroring to both at first. Agree?
 
-598. **Where the ThinServer protocol runs.** Proposed: core 0 (`thinsrv.mod`), with the I/O core a plain datagram service.
-
-599. **Workers' own network endpoints.** Proposed: later. First everything goes through core 0; then UI traffic can go straight from a worker to the I/O core.
-
-600. **StubOS after boot.** Keep it in core 0's memory (so the kernel can reuse its network-boot code, or return to the prompt on a fatal error), or reclaim its 8 KiB?
-
-601. **Force-kill.** Proposed: a reset line from core 0 to each worker (a register in core 0's I/O space; in psim, a cluster device). Cooperative `kill` stays an `MBOX` to vector 3.
-
-602. **The vectors of section 6.2.** In particular, `TRAP 1` keeps vector 1 and `MBOX` notifications move to vector 2, as the old proposal proposed.
-
-603. **Scheduling in core 0.** Proposed: cooperative tasks (`protokernel`) first; preemption after the per-core timer.
-
-604. **File extensions.** One extension, `.mod`, for every module (the kind is in the header), as the notes' text says? Or `.drv` for drivers and `.lib` for libraries, as the `boot.cfg` example suggests?
-
-605. **Where modules live.** OS modules (the shell, drivers, monitors) in `/boot/os` and user modules and libraries in `/boot/prog/mod`? And `PARTICLE.OS` at the root of the boot device?
-
-606. **Network settings.** The variables of section 4.2; where the MAC address comes from on the Pano G2; and whether StubOS keeps its variables in SPI flash.
-
-607. **The driver table changes** of section 8.1, and what `DeviceMetadata` and `ContainerEntry` hold.
-
-608. **The ThinServer additions** of section 10.4, and in which order.
-
-609. **Sessions:** `1 + core number`, the kernel's window being the system console (section 10.3)?
+Still to write, not to decide: what `DeviceMetadata` and `ContainerEntry` hold (phase 1); the Pano G2's MAC address source and whether StubOS keeps its variables in SPI flash (phase 10).
 
 ---
 
@@ -621,20 +642,20 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0 | **Agree.** Answer 595–609; update this document | No open question blocks phase 1 |
-| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures, the I/O core's channel messages; constants generated for Action and assembly from one source | Every later phase builds against these |
+| 0 | **Agree.** Answer 602 and 610; update this document | No open question blocks phase 1 |
+| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures (with `DeviceMetadata` and `ContainerEntry`), the console role, the I/O core's channel messages; constants generated for Action and assembly from one source | Every later phase builds against these |
 | 2 | **Toolchain, programs.** `--emit program`, the packer, psim loading images. A program runs at `0x1000` on one psim core with a stand-in stub | A test program loads, runs and exits with its status |
 | 3 | **Toolchain, modules and libraries.** Position-independent mode, relocations, exports, imports, the dispatcher, interfaces, driver conformance (13.1, 3–9) | The checks of 13.2 pass in psim |
 | 4 | **psim platform.** The ParticleMan cluster file (core 0, the I/O core, three workers), console input, the UDP device, worker reset | A test on core 0 echoes a datagram through the I/O core to a host socket |
 | 5 | **The I/O core and StubOS.** The datagram service; StubOS's prompt, variables, `list` and `boot`; reading `PARTICLE.OS` from `thinsrv` | psim boots a test OS image from a real `thinsrv` on the host |
 | 6 | **The kernel's core.** Process table, the worker stub, loading and running a program, `TRAP 0` and `TRAP 1`, the first OS calls, console ownership, `kill` and `kill --force`, fault reports | A program prints, reads a file through ThinServer, and exits; a faulting one is reported and its core freed |
 | 7 | **Modules in core 0.** The module loader, `boot.cfg`, cooperative tasks, `shell.mod` with the built-in commands, `boot.do`, the `particleman` package | psim boots to the shell from `boot.cfg`; the shell can be swapped without rebuilding the OS |
-| 8 | **Drivers and ThinServer.** The driver framework and `/device`; `thinsrv.mod` (files, then UI, then clock); the ThinServer additions (10.4) in its repository | `ls`, `cp`, `mv`, `rm`, `mkdir` work on ThinServer; each process has its own window |
+| 8 | **Drivers and ThinServer.** The driver framework and `/device`; `/device/serial` as the console; `thinsrv.mod` (files, then UI, then clock), using each ThinServer addition (10.4) as the ThinServer team delivers it | `ls`, `cat` and `cp` work on ThinServer today's protocol, and `rm`, `mv` and `mkdir` once its steps 2–4 are in; each process has its own window |
 | 9 | **Libraries in workers; `spawn`.** The stub loads imported libraries; `spawn` (CSP layer 5) with channels routed by `CONFIG` | A program using a library runs on a worker; a `spawn`ed farm runs across cores |
 | 10 | **The boards.** The Pano G2: the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's section 9) | Both boards boot to the shell |
-| 11 | **Later.** Preemption (with the timer), monitors, pipelines (sequential, then parallel), shell scripting, discovery, DHCP, the network proxy, a software MMU and linking loader | One at a time, by need |
+| 11 | **Later.** Preemption (with the timer), monitors, pipelines (sequential, then parallel), shell scripting, the ThinServer console and switching to it, discovery, DHCP, the network proxy, a proper executable format, a software MMU and linking loader | One at a time, by need |
 
-Phases 2–4 can overlap: the toolchain and psim are independent. Phase 8's ThinServer additions can be done in the ThinServer repository at any time, since that work isn't held by Particle's speed goal.
+Phases 2–4 can overlap: the toolchain and psim are independent. The ThinServer team can take up the proposal at any time, since its work isn't held by Particle's speed goal; phase 8 uses each step as it arrives.
 
 ---
 
