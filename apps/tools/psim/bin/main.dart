@@ -320,6 +320,9 @@ void main(List<String> args) {
   var loadOverlap = false;
   var wideFetch = false;
   var coreOptions = false;
+  // --load FILE@ADDR: more binaries for a single core (a ParticleMan worker's
+  // stub and its program, say)
+  final extraLoads = <(String, int)>[];
 
   for (var i = 0; i < args.length; i++) {
     final arg = args[i];
@@ -335,6 +338,16 @@ void main(List<String> args) {
       baseAddr = value;
     } else if (arg == "--no-exit-on-reset") {
       exitOnReset = false;
+    } else if (arg == "--load") {
+      final value = (i + 1 < args.length) ? args[++i] : "";
+      final at = value.lastIndexOf("@");
+      final addr = at > 0 ? parseNum(value.substring(at + 1)) : null;
+      if (addr == null) {
+        stderr.writeln("[ERROR] --load needs FILE@ADDRESS, such as build/hello.prg@0x1000");
+        exitCode = exitPsimError;
+        return;
+      }
+      extraLoads.add((value.substring(0, at), addr));
     } else if (arg == "--no-multiplier") {
       leftOut.add("multiplier");
     } else if (arg == "--no-divider") {
@@ -409,6 +422,11 @@ void main(List<String> args) {
       exitCode = exitPsimError;
       return;
     }
+    if (extraLoads.isNotEmpty) {
+      stderr.writeln("[ERROR] --load is for a single core; a cluster file gives each core's binary");
+      exitCode = exitPsimError;
+      return;
+    }
     if (leftOut.isNotEmpty || coreOptions) {
       stderr.writeln("[ERROR] With -C, set multiplier, divider, pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, wide_fetch, mem_size and clock_khz per core in the cluster file");
       exitCode = exitPsimError;
@@ -446,6 +464,19 @@ void main(List<String> args) {
       core.write8(baseAddr + i, bytes[i]);
     }
     stdout.writeln("Loaded ${bytes.length} bytes at 0x${baseAddr.toRadixString(16).toUpperCase().padLeft(8, '0')}. Particle Debugger (p4db) ready.");
+  }
+  for (final (path, addr) in extraLoads) {
+    final file = File(path);
+    if (!file.existsSync()) {
+      stderr.writeln("[ERROR] Binary file not found: $path");
+      exitCode = exitPsimError;
+      return;
+    }
+    final bytes = file.readAsBytesSync();
+    for (var i = 0; i < bytes.length; i++) {
+      core.write8(addr + i, bytes[i]);
+    }
+    stdout.writeln("Loaded ${bytes.length} bytes at 0x${addr.toRadixString(16).toUpperCase().padLeft(8, '0')} from $path.");
   }
 
   if (debug || binary == null) {

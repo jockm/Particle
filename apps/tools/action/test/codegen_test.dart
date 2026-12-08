@@ -903,4 +903,71 @@ void main() {
       expect(d.message, equals('just so you know'));
     });
   });
+
+  group('--emit program (ParticleMan)', () {
+    test('writes the image header at the program base, and no vector table', () {
+      final asm = compileSource('u32 main() { return 7; }', emit: 'program');
+      expect(asm, contains('.include "lib/particleman/abi/abi.inc"'));
+      expect(asm, contains('.org    PmWorkerProgramBase'));
+      expect(asm, contains('_PmImageStart:'));
+      expect(asm, contains('.word   PmImageMagic'));
+      expect(asm, contains('BRA     _start'));
+      expect(asm, contains('.half   PmImageFormatVersion, PmKindProgram'));
+      expect(asm, contains('.word   __image_end - _PmImageStart'));
+      // The image is named after its first source file (main.act here)
+      expect(asm, contains('.asciz  "main"'));
+      expect(asm, isNot(contains('_vector_reset')));
+      expect(asm, isNot(contains('TRAP_STRIDE_BYTES')));
+      // The image ends on a whole word
+      final lastLine = asm.trimRight().split('\n').last;
+      expect(lastLine, contains('.align  4'));
+      expect(lastLine, contains('whole number of words'));
+    });
+
+    test('the startup code calls main and exits with its result', () {
+      final asm = compileSource('u32 main() { return 7; }', emit: 'program');
+      final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('TRAP    0'));
+      expect(start, contains('RCALL   _main'));
+      expect(start, isNot(contains('LD      R1, 0')));
+      expect(start, isNot(contains('R15')), reason: 'the worker stub sets the stack pointer');
+      final main = functionBody(asm, 'main');
+      expect(main, contains('PUSH32  R14'));
+      expect(main, contains('RRET'));
+      expect(main, isNot(contains('._halt_main')));
+    });
+
+    test('a main that returns nothing exits with status 0', () {
+      final asm = compileSource('void main() { }', emit: 'program');
+      final start = asm.substring(asm.indexOf('_start:'));
+      expect(start, contains('LD      R1, 0'));
+      expect(start.indexOf('LD      R1, 0'), lessThan(start.indexOf('TRAP    0')));
+    });
+
+    test('fast globals start above the worker stub\'s zero-page words', () {
+      final asm = compileSource('''
+        fast u32 first;
+        fast u32 second;
+        void main() { first = 1; second = 2; }
+      ''', emit: 'program');
+      final main = functionBody(asm, 'main');
+      expect(main, contains('LD      R14, 32'));
+      expect(main, contains('LD      R14, 36'));
+    });
+
+    test('a program needs main, and trap handlers are not supported yet', () {
+      expect(() => compileSource('u32 f() { return 1; }', emit: 'program'),
+          throwsA(isA<CompileError>()));
+      expect(
+          () => compileSource('trap(3) onTick() { } void main() { }', emit: 'program'),
+          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('trap handlers'))));
+    });
+
+    test('the default output is unchanged: a vector table and no image header', () {
+      final asm = compileSource('void main() { }');
+      expect(asm, contains('_vector_reset'));
+      expect(asm, isNot(contains('PmImageStart')));
+      expect(asm, isNot(contains('abi.inc')));
+      expect(functionBody(asm, 'main'), contains('._halt_main'));
+    });
+  });
 }

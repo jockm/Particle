@@ -54,6 +54,12 @@ class CompileOptions {
   /// package's folder: their `package` line names the package, not `main`.
   final bool asPackage;
 
+  /// What the Particle compiler makes (`--emit`), one of [emitKinds]:
+  /// `bare`, a program that owns the whole core (its vector table at
+  /// 0x100); or `program`, a ParticleMan program run by the worker stub
+  /// (Documentation/ParticleMan/contracts.md). The LLVM compiler ignores it.
+  final String emit;
+
   const CompileOptions(
       {this.includeDirs = const [],
       this.defines = const [],
@@ -63,7 +69,8 @@ class CompileOptions {
       this.target = 'particle',
       this.os,
       this.stackTop = defaultStackTop,
-      this.asPackage = false});
+      this.asPackage = false,
+      this.emit = 'bare'});
 
   /// The operating system this build is for.
   String? get buildOs => os ?? defaultOs(target);
@@ -78,11 +85,15 @@ class CompileOptions {
       target: target,
       os: os,
       stackTop: stackTop,
-      asPackage: asPackage);
+      asPackage: asPackage,
+      emit: emit);
 }
 
 /// The stack pointer set at startup when `--stack-top` is not given.
 const defaultStackTop = 0x00010000;
+
+/// The values of `--emit` (see [CompileOptions.emit]), the default first.
+const emitKinds = ['bare', 'program'];
 
 /// Loads [sources] (and everything they import) and returns the merged
 /// program. Each file is read once, however many times it is imported.
@@ -328,7 +339,9 @@ String compile(List<String> sources,
       referenceCheck: options.referenceCheck,
       backend: backend ?? ParticleAsmBackend(),
       predefinedConstants: predefined,
-      stackTop: options.stackTop);
+      stackTop: options.stackTop,
+      emit: options.emit,
+      imageName: sources.isEmpty ? 'program' : p.withoutExtension(p.basename(sources.first)));
   notes?.addAll(loadNotes(mergedAst));
   try {
     return cg.generate(mergedAst);

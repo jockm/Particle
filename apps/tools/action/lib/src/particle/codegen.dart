@@ -63,17 +63,31 @@ class CodeGen extends Checker {
   /// The stack pointer the startup code sets (`--stack-top`).
   final int stackTop;
 
+  /// What is made (`--emit`): `bare` or `program` (see
+  /// [CompileOptions.emit]).
+  final String emit;
+
+  /// The name a `program` image carries in its header.
+  final String imageName;
+
+  /// A ParticleMan program for the worker stub (`--emit program`): an image
+  /// header at PmWorkerProgramBase and no vector table
+  /// (Documentation/ParticleMan/contracts.md).
+  bool get _programMode => emit == 'program';
+
   CodeGen(
       {bool boundsCheck = true,
       bool referenceCheck = true,
       Backend? backend,
       Map<String, int> predefinedConstants = const {},
-      int stackTop = 0x00010000})
+      int stackTop = 0x00010000,
+      String emit = 'bare',
+      String imageName = 'program'})
       : this._(backend ?? ParticleAsmBackend(), boundsCheck, referenceCheck,
-            predefinedConstants, stackTop);
+            predefinedConstants, stackTop, emit, imageName);
 
   CodeGen._(this.backend, this.boundsCheck, this.referenceCheck,
-      Map<String, int> predefinedConstants, this.stackTop)
+      Map<String, int> predefinedConstants, this.stackTop, this.emit, this.imageName)
       : super(backend, predefinedConstants: predefinedConstants) {
     backend.referenceCheck = referenceCheck;
   }
@@ -201,6 +215,7 @@ class CodeGen extends Checker {
     asm.add(
         '; ==============================================================================\n');
     asm.add('.include "lib/common.inc"\n');
+    if (_programMode) asm.add('.include "lib/particleman/abi/abi.inc"\n');
 
     // Check the whole program first; then put the program-level state
     // back as it was before the functions were checked, since code
@@ -214,7 +229,9 @@ class CodeGen extends Checker {
     final hasMain = _funcDecls.any((f) => f.name == 'main');
     _placeFastGlobals(dataDecls, hasMain);
 
-    if (hasMain) {
+    if (_programMode) {
+      _emitProgramImage(hasMain);
+    } else if (hasMain) {
       asm.add(
           '; ------------------------------------------------------------------------------');
       asm.add('; Direct Stride Vector Table & Startup Code (Auto-generated)');
@@ -356,6 +373,9 @@ class CodeGen extends Checker {
     asm.add(
         '; ------------------------------------------------------------------------------');
     asm.add('.include "lib/alloc.asm"\n');
+    if (_programMode) {
+      emit('.align  4', 'The image is a whole number of words (contracts.md, Images)');
+    }
     return asm.join('\n');
   }
 
@@ -463,12 +483,16 @@ class CodeGen extends Checker {
   /// word is left unused, so a null reference never points at a variable.
   static const _fastFirst = 0x0004, _fastEnd = 0x0100;
 
+  /// The first zero-page address for `fast` globals: a program for the
+  /// worker stub leaves the stub's words below PmProgramZeroPageBase.
+  int get _fastStart => _programMode ? pm.PmProgramZeroPageBase : _fastFirst;
+
   /// Places each `fast` global in the next free word of the zero page, in
   /// declaration order. One that does not fit, or whose starting value
   /// could not be stored (a program without main has no startup code),
   /// stays in ordinary memory, with a warning.
   void _placeFastGlobals(List<VarDeclNode> dataDecls, bool hasStartup) {
-    var next = _fastFirst;
+    var next = _fastStart;
     for (final d in dataDecls) {
       if (!d.isFast || d.isConst) continue;
       final shown = sourceName(d.name);
@@ -484,7 +508,7 @@ class CodeGen extends Checker {
         note(
             NoteSeverity.warning,
             "fast global '$shown' is placed in ordinary memory: the zero page "
-            '(0x0004 to 0x00FF) is full',
+            '(0x${_fastStart.toRadixString(16).toUpperCase().padLeft(4, '0')} to 0x00FF) is full',
             d);
         continue;
       }
@@ -545,6 +569,56 @@ class CodeGen extends Checker {
     }
   }
 
+  /// `--emit program`: the image header (the PmImage layout), then the
+  /// startup code. The worker stub has set the stack pointer; the startup
+  /// code gives the `fast` globals their starting values, calls main, and
+  /// exits with `TRAP 0`, main's result (or 0) in R1 as the exit status.
+  /// The packer (firmware/particleman/image/pm_image.py) checks the header
+  /// and fills in its two checksums.
+  void _emitProgramImage(bool hasMain) {
+    if (!hasMain) {
+      throw CompileError("--emit program: the program has no 'main'");
+    }
+    if (_trapHandlers.isNotEmpty) {
+      throw CompileError('--emit program: trap handlers are not supported yet '
+          '(a program\'s traps go to the worker stub, which does not take handlers yet)');
+    }
+    final mainDecl = _funcDecls.firstWhere((f) => f.name == 'main');
+    final mainReturnsNothing = cleanType(mainDecl.retType) == 'void';
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add('; ParticleMan program image (--emit program): the header, then the startup code');
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add('.org    PmWorkerProgramBase');
+    emitLabel('_PmImageStart');
+    emit('.word   PmImageMagic', 'Magic');
+    emit('BRA     _start', 'EntryBranch: a jump to the image + 4 runs it');
+    emit('.half   PmImageFormatVersion, PmKindProgram', 'FormatVersion, Kind');
+    emit('.word   0', 'CapsRequired');
+    emit('.half   PmAbiVersion, 0', 'AbiVersion, Flags');
+    emit('.word   __image_end - _PmImageStart', 'Size');
+    emit('.word   0', 'BssBytes: the globals are in the image');
+    emit('.word   0', 'StackBytes: not known; the stub gives it the rest of memory');
+    emit('.word   PmWorkerProgramBase', 'LoadAddress');
+    emit('.word   _start - _PmImageStart', 'Entry');
+    emit('.word   _PmImageName - _PmImageStart', 'Name');
+    emit('.word   0, 0, 0', 'Exports, Imports, Relocs: none');
+    emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
+    emit('.word   0, 0', 'HeaderChecksum, FileChecksum: the packer fills them in');
+    emitLabel('_PmImageName');
+    emit('.asciz  "${_escapeAsmString(imageName)}"');
+    emit('.align  4');
+    asm.add('');
+    asm.add('; Startup code: the worker stub has set the stack pointer');
+    emitLabel('_start');
+    _emitFastStartingValues();
+    emit('RCALL   _main', 'Run the program');
+    if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: exit status 0');
+    emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
+    asm.add('');
+  }
+
   /// The startup code the reset vector jumps to: sets the stack pointer,
   /// gives the `fast` globals their starting values, and jumps to main
   /// (whose epilogue halts if it returns).
@@ -576,6 +650,11 @@ class CodeGen extends Checker {
     final isHandler = func.trapExpr != null;
     if (func.name == 'main') {
       // The startup code (_start) has set the stack pointer
+      if (_programMode) {
+        // Called by the startup code, which exits with main's result
+        emit('PUSH32  R14', 'Preserve return address link');
+        stackOffset = 4;
+      }
       if (func.params.isNotEmpty) {
         // There is no command line: 'args' is empty
         emit('LD      R1, 0', 'args: no strings');
@@ -676,7 +755,7 @@ class CodeGen extends Checker {
     }
 
     emitLabel('._epilogue_${func.name}');
-    if (func.name == 'main') {
+    if (func.name == 'main' && !_programMode) {
       if (stackOffset > 0) {
         emitImmediate(14, stackOffset);
         emit('ADD     R15, R14', 'Deallocate stack frame');

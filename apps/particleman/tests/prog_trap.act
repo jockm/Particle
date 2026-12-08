@@ -1,0 +1,7 @@
+// A ParticleMan program that ends with a trap it has no handler for: the worker
+// stub reports PmExitTrapBase | 7.
+// expect: exit 0x0000FF07
+
+void main() {
+    trap(7);
+}

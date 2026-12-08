@@ -7,6 +7,7 @@ This script checks it and writes:
 
   lib/particleman/abi/abi.act              the Action package `abi`
   lib/particleman/abi/abi.inc              the same constants for pasm
+  apps/tools/action/lib/src/particleman_abi.dart   the same constants for the compiler
   apps/particleman/tests/abi_check.act     an Action program that verifies every value
   apps/particleman/tests/abi_check.asm     a pasm program that traps on a wrong value
   Documentation/ParticleMan/abi_constants.md   the reference table
@@ -30,6 +31,7 @@ SOURCE_REL = "firmware/particleman/abi/particleman_abi.json"
 OUTPUTS = {
     "act": ROOT / "lib/particleman/abi/abi.act",
     "inc": ROOT / "lib/particleman/abi/abi.inc",
+    "dart": ROOT / "apps/tools/action/lib/src/particleman_abi.dart",
     "act_check": ROOT / "apps/particleman/tests/abi_check.act",
     "asm_check": ROOT / "apps/particleman/tests/abi_check.asm",
     "doc": ROOT / "Documentation/ParticleMan/abi_constants.md",
@@ -195,6 +197,26 @@ def gen_inc(sections):
     return "\n".join(lines) + "\n"
 
 
+def gen_dart(sections):
+    """The same constants for the Action compiler (it needs a few, such as where a
+    program's zero page starts). The names are the same as everywhere else."""
+    lines = [
+        "// " + HEADER_NOTE,
+        "//",
+        "// ParticleMan's binary contracts (Documentation/ParticleMan/contracts.md), for the",
+        "// Action compiler. The names are the same as in Action and pasm.",
+        "",
+        "// ignore_for_file: constant_identifier_names",
+        "",
+    ]
+    for g, items in sections:
+        lines.append(f"// {g['name']}: {g.get('doc', '')}")
+        for n, v, sp, doc in items:
+            lines.append(f"const int {n} = {sp}; // {doc}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def gen_act_check(sections):
     lines = [
         "// " + HEADER_NOTE,
@@ -278,6 +300,7 @@ def main(argv):
     texts = {
         "act": gen_act(sections),
         "inc": gen_inc(sections),
+        "dart": gen_dart(sections),
         "act_check": gen_act_check(sections),
         "asm_check": gen_asm_check(sections),
         "doc": gen_doc(data, sections),

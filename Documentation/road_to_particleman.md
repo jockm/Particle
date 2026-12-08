@@ -96,6 +96,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-611 | Two lines of work, speed and ParticleMan, with rules so they don't undo each other's work ([working_rules.md](working_rules.md)). | Answer |
 | PM-612 | ThinServer serves datagrams on a network thread of its own, not once per window frame. | Answer |
 | PM-613 | Start with phase 1: the contracts, with every number in one source generated for Action and pasm. | Answer |
+| PM-614 | Workers take turns on core 0's channel: a worker asks with an `MBOX` and writes only when core 0 grants it the channel ([contracts.md, Talking to core 0](ParticleMan/contracts.md#talking-to-core-0)). | Answer |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -110,8 +111,8 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 | A per-core timer | HDL, psim | Proposed (410). Needed for preemption and for ThinServer retries; until then a readable cycle counter is enough for retries |
 | Reset of a worker by core 0 | HDL, psim | Agreed (601): a register in core 0's I/O space with a bit per worker; in psim, a cluster device. Not designed in detail |
 | Console input in psim (the terminal's keys into channel 0) | psim | Exists: `FIFO.R` on an empty channel 0 polls stdin |
-| `TRAP 0` reaching vector 0, as a cluster option (the stub's exit) | psim | Phase 2 ([contracts.md](ParticleMan/contracts.md#what-psim-needs-for-these-contracts)) |
-| More than one binary on a core (the stub and a program) | psim | Phase 2 |
+| `TRAP 0` reaching vector 0 (the stub's exit) | psim | Exists: `--no-exit-on-reset` |
+| More than one binary on a core (the stub and a program) | psim | Phase 2: `--load FILE@ADDR` on a single core; a cluster entry's list of binaries comes when a cluster needs it (phase 4) |
 | A UDP datagram device in psim, then raw frames | psim | Section [11.2](ParticleMan/network.md#112-in-psim) |
 | An Ethernet MAC for the Pano G2's PHY | HDL | Not started; the PHY's reset pin and interface to find |
 | An SD-card controller for the ULX3S | HDL | Not started (the old proposal's [section 9](Proposals/Other/ParticleMan.md#9-source-layout-configuration-and-build-plan)) |
@@ -121,7 +122,7 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 ## 15. Open questions
 
-**PM-614. How workers share core 0's channel.** Each core has four channels, so core 0 can't give every worker its own. Proposed: workers take turns, asking with an `MBOX` and writing only when core 0 grants them the channel ([contracts.md, Talking to core 0](ParticleMan/contracts.md#talking-to-core-0)). The other way, a channel pair per worker, needs the NoC's planned 16 channels and limits a molecule to about 14 workers.
+None: everything to PM-614 is answered (section [2](#2-decisions-so-far)).
 
 Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-615**.
 
@@ -134,8 +135,8 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 | Phase | Work | Done when |
 |---|---|---|
 | 0 | **Agree.** Done: 595–610 answered (December 2026) | No open question blocks phase 1 |
-| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures, the console role, the I/O core's channel messages; constants generated for Action and assembly from one source ([contracts.md](ParticleMan/contracts.md)) | `make test-particleman-abi` passes, and PM-614 is settled |
-| 2 | **Toolchain, programs.** `--emit program`, the packer, psim loading images. A program runs at `0x1000` on one psim core with a stand-in stub | A test program loads, runs and exits with its status |
+| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures, the console role, the I/O core's channel messages; constants generated for Action and assembly from one source ([contracts.md](ParticleMan/contracts.md)) | **Done** (December 2026): `make test-particleman-abi` passes, and PM-614 is settled |
+| 2 | **Toolchain, programs.** `--emit program`, the packer (`pm_image.py`), psim's `--load`, and the worker stub, standalone for now. A program runs at `0x1000` on one psim core under the stub | `make test-particleman-stub` passes: programs that return a status, end with an unhandled trap, and use `fast` globals each exit with the right status |
 | 3 | **Toolchain, modules and libraries.** Position-independent mode, relocations, exports, imports, the dispatcher, interfaces, driver conformance ([13.2](ParticleMan/toolchain.md#132-what-to-build), 3–9) | The checks of [13.3](ParticleMan/toolchain.md#133-how-its-checked) pass in psim |
 | 4 | **psim platform.** The ParticleMan cluster file (core 0, the I/O core, three workers), console input, the UDP device, worker reset | A test on core 0 echoes a datagram through the I/O core to a host socket |
 | 5 | **The I/O core and StubOS.** The datagram service; StubOS's prompt, variables, `list` and `boot`; reading `PARTICLE.OS` from `thinsrv`, with several reads in flight ([6.6](ParticleMan/kernel.md#66-throughput-not-repeating-mr4oss-slow-loads)) | psim boots a test OS image from a real `thinsrv` on the host |

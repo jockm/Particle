@@ -34,6 +34,20 @@ void main() {
       expect(() => parseArgs(['a.act', '-o']), throwsA(isA<UsageError>()));
     });
 
+    test('--emit chooses what is made: bare (the default) or program', () {
+      expect(parseArgs(['a.act']).emit, isNull);
+      expect(emitKinds.first, 'bare');
+      expect(parseArgs(['--emit', 'program', 'a.act']).emit, 'program');
+      expect(parseArgs(['--emit=bare', 'a.act']).emit, 'bare');
+      expect(() => parseArgs(['--emit', 'library', 'a.act']), throwsA(isA<UsageError>()));
+      // The worker stub sets a program's stack pointer
+      expect(() => parseArgs(['--emit', 'program', '--stack-top', '0x2000', 'a.act']),
+          throwsA(isA<UsageError>()));
+      // action_llvm has no --emit
+      expect(() => parseArgs(['--emit', 'program', 'a.act'], llvm: true),
+          throwsA(isA<UsageError>()));
+    });
+
     test('the tool is called action', () {
       expect(toolName, 'action');
       expect(helpText, startsWith('usage: action'));
