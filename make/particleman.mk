@@ -39,7 +39,7 @@ particleman-help:
 	@echo "  make test-particleman-libraries - Phase 3: libraries built with --type library, called through their dispatcher at two addresses"
 	@echo "  make test-particleman-imports - Phase 3: programs that import the calc library dynamic, run by the worker stub"
 	@echo "  make test-particleman-drivers - Phase 3: drivers built with --type driver, checked against the driver interface"
-	@echo "  make test-particleman-psim  - Phase 4: psim's UDP device, console input and NI_RESET, on the ParticleMan layout"
+	@echo "  make test-particleman-psim  - Phases 4-5: psim's UDP device, console input and NI_RESET; the I/O core's service"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -213,22 +213,30 @@ test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 
 # Phase 4: psim's UDP device and console input. echo.json runs core 0 and the
 # I/O core; echo_test.py sends a datagram from the host to the device, and core 0
-# must send it back through the I/O core. console_echo.bin echoes a line piped
+# must send it back through the I/O core. Phase 5: io_service.json runs the I/O
+# core's firmware (PM_IO_SRC): core 0 configures it, checks its Status, and
+# echoes a datagram. console_echo.bin echoes a line piped
 # into psim --console-input; input that ends before the newline ends the run
 # with exit 19. reset.json is the ParticleMan layout (core 0, the I/O core, three
 # workers): core 0 resets worker 3 through NI_RESET (PM-624), which halts twice,
 # once each boot.
 PM_PSIM_DIR       := apps/particleman/psim
+PM_IO_SRC         := firmware/particleman/io/io_core.asm
 PM_PSIM_BUILD_DIR := $(PM_BUILD_DIR)/psim
 test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
 	@for f in $(PM_PSIM_DIR)/*.asm; do \
 		$(PASM_BIN) "$$f" -I . -o $(PM_PSIM_BUILD_DIR)/$$(basename "$${f%.asm}").bin > /dev/null || exit 1; \
 	done
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/echo.json (expect: the datagram back, unchanged)"
 	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port || \
 		{ echo "[FAIL] ParticleMan psim tests"; exit 1; }
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_PSIM_DIR)/io_service.json (expect: the Status core 0 asked for, then the datagram back)"
+	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/io_service.json $(PM_PSIM_BUILD_DIR)/io_service.port --until core0 || \
+		{ echo "[FAIL] ParticleMan psim tests: the I/O service"; exit 1; }
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: console input (expect: hello echoed, R1=0x00000006; then input that ends early, exit 19)"
 	@out=$$(printf 'hello\n' | $(PSIM) --console-input $(PM_PSIM_BUILD_DIR)/console_echo.bin); code=$$?; \

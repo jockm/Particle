@@ -95,6 +95,7 @@ Which local channel carries what. Each core has channels 0-3 today (the NoC plan
 | `PmChanCore0Workers` | `2` | Core 0: to and from the worker that holds the grant (contracts.md, Talking to core 0). |
 | `PmChanWorkerOs` | `1` | Worker: to and from core 0. |
 | `PmChanIoCore0` | `1` | I/O core: to and from core 0. |
+| `PmChanIoDevice` | `0` | I/O core: the MAC (boot_and_memory.md 5.3); in psim, the cluster file's udp_device on channel 0. |
 
 ## NotifyWord
 

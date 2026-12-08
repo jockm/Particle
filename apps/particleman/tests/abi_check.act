@@ -49,6 +49,7 @@ verify(abi.PmChanCore0Io == 1, "abi.PmChanCore0Io should be 1");
 verify(abi.PmChanCore0Workers == 2, "abi.PmChanCore0Workers should be 2");
 verify(abi.PmChanWorkerOs == 1, "abi.PmChanWorkerOs should be 1");
 verify(abi.PmChanIoCore0 == 1, "abi.PmChanIoCore0 should be 1");
+verify(abi.PmChanIoDevice == 0, "abi.PmChanIoDevice should be 0");
 verify(abi.PmNotifyKindShift == 0, "abi.PmNotifyKindShift should be 0");
 verify(abi.PmNotifyKindMask == 255, "abi.PmNotifyKindMask should be 255");
 verify(abi.PmNotifySeqShift == 8, "abi.PmNotifySeqShift should be 8");

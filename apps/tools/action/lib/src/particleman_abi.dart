@@ -59,6 +59,7 @@ const int PmChanCore0Io = 1; // Core 0: to and from the I/O core.
 const int PmChanCore0Workers = 2; // Core 0: to and from the worker that holds the grant (contracts.md, Talking to core 0).
 const int PmChanWorkerOs = 1; // Worker: to and from core 0.
 const int PmChanIoCore0 = 1; // I/O core: to and from core 0.
+const int PmChanIoDevice = 0; // I/O core: the MAC (boot_and_memory.md 5.3); in psim, the cluster file's udp_device on channel 0.
 
 // NotifyWord: The value sent with an MBOX on PmVectorNotify (read from NI_MBOX_VALUE). The sender's core is in NI_MBOX_SOURCE.
 const int PmNotifyKindShift = 0; // What happened (PmNotifyKind values). Bit 0 up.

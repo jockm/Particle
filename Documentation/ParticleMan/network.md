@@ -79,6 +79,15 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 * **Talks** to core 0 over a pair of channels. A message is a UDP datagram with its addresses and ports: a header with the length, the endpoint, and a destination (the channel the payload goes to: core 0's for now, a worker's later, 6.6), then the payload. It raises `MBOX` vector 2 on core 0 when a datagram arrives.
 * **Later**, other workers get their own endpoint (599): core 0 routes a channel pair from the worker to the I/O core with `CONFIG`, and the worker's UI traffic goes straight to ThinServer. File traffic stays with core 0, which keeps the handles and the policy.
 
+As built (phase 5, step 1): `firmware/particleman/io/io_core.asm` is the datagram service, before ARP and IP: in psim the device already speaks datagrams. It polls its two channels, the device's (`PmChanIoDevice`, channel 0: the MAC, [boot_and_memory.md, 5.3](boot_and_memory.md#53-the-io-core)) and core 0's (`PmChanIoCore0`), and handles one message at a time:
+
+* a datagram from the device goes to core 0, then an `MBOX` with `PmNotifyKindDatagram` on vector 2 (`MBOX Rr, Rl`, naming core 0, so the cluster's default target doesn't matter);
+* a datagram from core 0 goes to the device;
+* a Config from core 0 sets the board's addresses, and the I/O core answers with a Status (link up, the address in use, the messages dropped since the last Status), notified the same way;
+* anything else is dropped and counted, and so is a datagram from the device before the first Config: until then the board has no address.
+
+It is built for the lean I/O core of 5.3: assembled with `--no-long-branches`, and using no stack, shadow bank, multiplier, divider, `WAIT` or DRAM. `make test-particleman-psim` runs it on a psim core configured that way (8 KiB, those features off, the UDP device on channel 0), with a core 0 that sends a message of no kind and a Config, checks the Status, and echoes a datagram from the host (which sends it again until the echo comes, since the first may arrive before the Config).
+
 ### 11.2 In psim
 
 psim gets a device on one of the I/O core's channels that sends and receives UDP datagrams through a real socket on the host. The cluster runs against a real `thinsrv` on `127.0.0.1`.

@@ -130,6 +130,9 @@
 .if (PmChanIoCore0) ^ (1)
     TRAP    15
 .endif
+.if (PmChanIoDevice) ^ (0)
+    TRAP    15
+.endif
 .if (PmNotifyKindShift) ^ (0)
     TRAP    15
 .endif

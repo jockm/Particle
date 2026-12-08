@@ -177,8 +177,13 @@ class Cluster {
       if (spec is! Map<String, dynamic>) throw ClusterConfigError("udp_device of core ${ids[i]} must be a JSON object");
       if (ring != null) throw ClusterConfigError("core ${ids[i]}: a udp_device needs the point_to_point_fifo topology");
       final ch = _int(spec["channel"], "udp_device channel of core ${ids[i]}");
-      if (ch < 1 || ch >= cores[i].fifos.length) {
-        throw ClusterConfigError("core ${ids[i]}: udp_device channel $ch is out of range (1..${cores[i].fifos.length - 1})");
+      if (ch < 0 || ch >= cores[i].fifos.length) {
+        throw ClusterConfigError("core ${ids[i]}: udp_device channel $ch is out of range (0..${cores[i].fifos.length - 1})");
+      }
+      // Channel 0 is the console unless the device takes it (the I/O core's
+      // MAC, boot_and_memory.md 5.3): then it takes no console input
+      if (ch == 0 && (coreList[i] as Map<String, dynamic>)["console_input"] == true) {
+        throw ClusterConfigError("core ${ids[i]}: udp_device on channel 0 and console_input can't be on the same core");
       }
       final portFile = spec["port_file"] as String?;
       final device = UdpDevice(cores[i], ch,

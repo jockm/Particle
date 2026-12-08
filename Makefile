@@ -1291,7 +1291,7 @@ clean:
 psim: $(PSIM)
 	@$(DOT_CLEAN_CMD)
 
-$(PSIM): apps/tools/psim/bin/main.dart apps/tools/psim/lib/core.dart apps/tools/psim/lib/line_reader.dart | $(TOOL_BIN_DIR)
+$(PSIM): apps/tools/psim/bin/main.dart $(wildcard apps/tools/psim/lib/*.dart) | $(TOOL_BIN_DIR)
 	@echo "==> Compiling psim..."
 	@$(DART) compile exe apps/tools/psim/bin/main.dart -o $@
 

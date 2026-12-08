@@ -251,6 +251,11 @@
           "name": "PmChanIoCore0",
           "value": 1,
           "doc": "I/O core: to and from core 0."
+        },
+        {
+          "name": "PmChanIoDevice",
+          "value": 0,
+          "doc": "I/O core: the MAC (boot_and_memory.md 5.3); in psim, the cluster file's udp_device on channel 0."
         }
       ]
     },
