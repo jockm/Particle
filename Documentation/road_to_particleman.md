@@ -102,6 +102,9 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-615 | On the Pano G2, about 16 cores on rev C (14 workers, 8 MB of DRAM each), not 32; a synthesis run of one cached worker comes first, to pin the count down ([boot_and_memory.md, 5.4](ParticleMan/boot_and_memory.md#54-memory-on-the-pano-g2)). | Answer |
 | PM-616 | The I/O core: 8 KiB of block RAM and no DRAM, passing frames through, only the features its firmware uses, a 100 Mbit/s link ([boot_and_memory.md, 5.3](ParticleMan/boot_and_memory.md#53-the-io-core)). | Answer |
 | PM-617 | On the Pano G2, each core but the I/O core has a small block-RAM area and a private DRAM region through I and D caches, with no coherence. Core 0 can't reach other cores' memory: with no MMU that would be a security risk. Programs are loaded over channels, as in Mr4OS: ParticleMan is a system of cores that talk through channels (CSP). | Answer |
+<<<<<<< ours
+>>>>>>> theirs
+=======
 >>>>>>> theirs
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
@@ -121,10 +124,15 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 | More than one binary on a core (the stub and a program) | psim | Phase 2 |
 | A UDP datagram device in psim, then raw frames | psim | Section [11.2](ParticleMan/network.md#112-in-psim) |
 <<<<<<< ours
+<<<<<<< ours
 | An Ethernet MAC for the Pano G2's PHY, at 100 Mbit/s (616) | HDL | Not started; the PHY's reset pin and interface to find |
 | I and D caches, and a private DRAM region for each core on the Pano G2's two memory controllers (617) | HDL | Not started; to plan with the speed line (working rules, rule 6). First: a synthesis run of one cached worker, to pin down the core count (615). The board's memory type (DDR2 or DDR3: sources disagree) to confirm |
 =======
 | An Ethernet MAC for the Pano G2's PHY | HDL | Not started; the PHY's reset pin and interface to find |
+>>>>>>> theirs
+=======
+| An Ethernet MAC for the Pano G2's PHY, at 100 Mbit/s (616) | HDL | Not started; the PHY's reset pin and interface to find |
+| I and D caches, and a private DRAM region for each core on the Pano G2's two memory controllers (617) | HDL | Not started; to plan with the speed line (working rules, rule 6). First: a synthesis run of one cached worker, to pin down the core count (615). The board's memory type (DDR2 or DDR3: sources disagree) to confirm |
 >>>>>>> theirs
 | An SD-card controller for the ULX3S | HDL | Not started (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) |
 | A ParticleMan top: core 0, the I/O core, workers, lean cores | HDL | The old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan) layout (`hdl/particleman`, `firmware/particleman`, `apps/particleman`) still applies, with the I/O core added |
@@ -134,7 +142,11 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 ## 15. Open questions
 
 <<<<<<< ours
+<<<<<<< ours
 **PM-614. How workers share core 0's channel.** Each core has four channels, so core 0 can't give every worker its own. Proposed: workers take turns, asking with an `MBOX` and writing only when core 0 grants them the channel ([contracts.md, Talking to core 0](ParticleMan/contracts.md#talking-to-core-0)). The other way, a channel pair per worker, needs the NoC's planned 16 channels and limits a molecule to about 14 workers.
+=======
+**PM-618. Where each core's DRAM region appears, and what stays in block RAM.** Proposed: 8 KiB of block RAM at `0x0000`–`0x1FFF` (the zero page, the vectors, and the stub or StubOS); the private DRAM region at `0x10000000` in every core (8 MB, to `0x107FFFFF`), the hardware adding the core's fixed place in DRAM. Program images, the heap and the stack go in DRAM, so `PmWorkerProgramBase` moves to `0x10000000` and core 0's `PmBootPoint` into its region (`PmAbiVersion` 2); psim gets a DRAM window, off unless asked for. The same addresses in every core keep programs and the stub the same everywhere.
+>>>>>>> theirs
 =======
 **PM-618. Where each core's DRAM region appears, and what stays in block RAM.** Proposed: 8 KiB of block RAM at `0x0000`–`0x1FFF` (the zero page, the vectors, and the stub or StubOS); the private DRAM region at `0x10000000` in every core (8 MB, to `0x107FFFFF`), the hardware adding the core's fixed place in DRAM. Program images, the heap and the stack go in DRAM, so `PmWorkerProgramBase` moves to `0x10000000` and core 0's `PmBootPoint` into its region (`PmAbiVersion` 2); psim gets a DRAM window, off unless asked for. The same addresses in every core keep programs and the stub the same everywhere.
 >>>>>>> theirs
@@ -160,9 +172,13 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 | 8 | **Drivers and ThinServer.** The driver framework and `/device`; `/device/serial` as the console; `thinsrv.mod` (files, then UI, then clock), using ThinServer's additions ([10.4](ParticleMan/network.md#104-what-particleman-asked-thinserver-for), steps 1–8 done) | `ls`, `cat`, `cp`, `rm`, `mv` and `mkdir` work on ThinServer; each process has its own window |
 | 9 | **Libraries in workers; `spawn`.** The stub loads imported libraries; `spawn` (CSP layer 5) with channels routed by `CONFIG` | A program using a library runs on a worker; a `spawn`ed farm runs across cores |
 <<<<<<< ours
+<<<<<<< ours
 | 10 | **The boards.** The Pano G2: the caches and private DRAM regions (617), about 16 cores (615), the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
 =======
 | 10 | **The boards.** The Pano G2: the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
+>>>>>>> theirs
+=======
+| 10 | **The boards.** The Pano G2: the caches and private DRAM regions (617), about 16 cores (615), the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
 >>>>>>> theirs
 | 11 | **Later.** Preemption (with the timer), monitors, pipelines (sequential, then parallel), shell scripting, the ThinServer console and switching to it, discovery, DHCP, the network proxy, a proper executable format, a software MMU and linking loader | One at a time, by need |
 
