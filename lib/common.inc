@@ -48,10 +48,13 @@
 ;   NI_MBOX_VALUE   load: the value of the last MBOX trap taken
 ;   NI_MBOX_SOURCE  load: the core that sent it
 ;   NI_CONFIG       store: send a CONFIG packet (Documentation/mbox_design.md)
+;   NI_RESET        store, core 0 only: bit n resets core n, which starts again
+;                   from its boot image (ParticleMan, PM-624)
 .define NI_FLUSH            0xFF00
 .define NI_MBOX_VALUE       0xFF04
 .define NI_MBOX_SOURCE      0xFF08
 .define NI_CONFIG           0xFF0C
+.define NI_RESET            0xFF10
 
 .macro LOAD16 reg, value
     LDI     %reg, %value

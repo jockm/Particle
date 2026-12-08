@@ -185,4 +185,4 @@ Found while writing them down. Each is an addition that's off unless asked for (
 
 * **`TRAP 0` reaching vector 0.** psim ends the run on `TRAP 0`; the stub needs it as a program's exit. psim's `--no-exit-on-reset` already does it, for a single core and for a cluster.
 * **More than one binary on a core.** The stub at `PmVectorTableBase` and a program at `PmWorkerProgramBase`: psim's `--load FILE@ADDR` (phase 2) loads more binaries on a single core. A cluster entry's list of binaries comes when a cluster needs it (phase 4).
-* **A datagram device** on the I/O core's channel (phase 4), and **a worker reset** from core 0 (601, phase 4).
+* **A datagram device** on the I/O core's channel (phase 4, `udp_device`), and **a worker reset** from core 0 (601, 624: `NI_RESET`, `ni_reset` in the cluster file).

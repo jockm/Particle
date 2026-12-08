@@ -82,6 +82,12 @@ const int niMboxSourceAddr = 0xFFFFFF08;
 /// MBOX target, only the core).
 const int niConfigAddr = 0xFFFFFF0C;
 
+/// The RESET register (ParticleMan, PM-624): a store from core 0 resets each
+/// core whose bit is set, which starts again from its boot image. Only in a
+/// cluster that asks for it ("ni_reset"); elsewhere the address is memory,
+/// as before.
+const int niResetAddr = 0xFFFFFF10;
+
 /// MBOXes a core can hold before it takes them, and the core number that
 /// means every core.
 const int mboxQueueDepth = 4;
@@ -253,6 +259,10 @@ class ParticleCore {
   /// then what the core writes to an unrouted channel 0 is printed only, not
   /// also put into its own channel 0, where it would read it back.
   bool consoleInput = false;
+
+  /// A store to [niResetAddr]: set by a cluster with "ni_reset" (doing
+  /// nothing on every core but core 0), else null.
+  void Function(int mask)? onReset;
 
   /// The network this core's channels go through, or null.
   NetworkPort? network;
@@ -439,6 +449,11 @@ class ParticleCore {
     }
     if ((addr & mask32) == niConfigAddr) {
       network?.config(val & mask32);
+      return;
+    }
+    final reset = onReset;
+    if (reset != null && (addr & mask32) == niResetAddr) {
+      reset(val & mask32);
       return;
     }
     if (_sharedOffset(addr) >= 0) {

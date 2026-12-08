@@ -42,7 +42,7 @@ Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an u
 | 5–13 | Free for programs (`TRAP n`), registered with the stub | Free |
 | 14, 15 | Faults: reported to core 0 as an exit | Faults: the kernel prints and carries on, or halts |
 
-`kill --force` doesn't use a vector: core 0 asserts the worker's reset (601).
+`kill --force` doesn't use a vector: core 0 asserts the worker's reset (601), a store of the worker's bit to `NI_RESET` (624).
 
 Why this layout:
 

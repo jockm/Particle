@@ -44,10 +44,17 @@ class Cluster {
   /// The host's input into one core's channel 0 ("console_input"), or null.
   final ConsoleInput? console;
 
+  /// Each core's boot image (its binary and where it goes) and starting
+  /// registers, which a reset ([resetCore]) puts back.
+  final List<(List<int>, int, Map<int, int>)> _boots;
+
+  /// Cores reset through NI_RESET.
+  int resets = 0;
+
   /// Lock-step cycles run.
   int cycles = 0;
 
-  Cluster._(this.cores, this.ids, this.names, this.ring, this.devices, this.console);
+  Cluster._(this.cores, this.ids, this.names, this.ring, this.devices, this.console, this._boots);
 
   /// Reads the cluster described by the JSON file at [path]. Binary paths
   /// are relative to the file's folder. [exitOnReset] is psim's
@@ -82,6 +89,7 @@ class Cluster {
     final shared = sharedSize > 0 ? Uint8List(sharedSize) : null;
 
     final cores = <ParticleCore>[];
+    final boots = <(List<int>, int, Map<int, int>)>[];
     final ids = <int>[];
     final names = <String>[];
     final byId = <int, int>{};
@@ -126,6 +134,9 @@ class Cluster {
         core.sharedBase = sharedBase;
       }
       final binary = entry["binary"] as String?;
+      var bootBytes = const <int>[];
+      var bootBase = 0x100;
+      final bootRegs = <int, int>{};
       if (binary != null) {
         final path = File(binary).isAbsolute ? binary : "$baseDir/$binary";
         final f = File(path);
@@ -135,6 +146,8 @@ class Cluster {
         for (var i = 0; i < bytes.length; i++) {
           core.write8(base + i, bytes[i]);
         }
+        bootBytes = bytes;
+        bootBase = base;
       }
       final regs = entry["initial_registers"];
       if (regs is Map) {
@@ -142,8 +155,10 @@ class Cluster {
           final r = _register(k as String);
           if (r == null) throw ClusterConfigError("core $id: unknown register '$k'");
           core.r[r] = _int(v, "register $k of core $id");
+          bootRegs[r] = core.r[r];
         });
       }
+      boots.add((bootBytes, bootBase, bootRegs));
       byId[id] = cores.length;
       cores.add(core);
       ids.add(id);
@@ -263,7 +278,42 @@ class Cluster {
         return cores[t].acceptMbox(vector, value, ids[source]);
       };
     }
-    return Cluster._(cores, ids, names, ring, devices, console);
+    final cluster = Cluster._(cores, ids, names, ring, devices, console, boots);
+
+    // NI_RESET (PM-624): core 0 resets the cores whose bits it stores
+    final niReset = json["ni_reset"] ?? false;
+    if (niReset is! bool) throw ClusterConfigError("ni_reset must be true or false");
+    if (niReset) {
+      if (ring != null) throw ClusterConfigError("ni_reset needs the point_to_point_fifo topology");
+      if (!byId.containsKey(0)) throw ClusterConfigError("ni_reset needs a core 0, which resets the others");
+      for (var i = 0; i < cores.length; i++) {
+        cores[i].onReset = ids[i] == 0
+            ? (mask) {
+                for (var n = 1; n < 32; n++) {
+                  final at = byId[n];
+                  if ((mask >> n) & 1 == 1 && at != null) cluster.resetCore(at);
+                }
+              }
+            : (_) {};
+      }
+    }
+    return cluster;
+  }
+
+  /// Resets core [index] (NI_RESET): its memory cleared and its boot image
+  /// loaded again, its registers, channels and MBOX state cleared, and it
+  /// starts at the reset vector. What was on its way to it is lost.
+  void resetCore(int index) {
+    final core = cores[index];
+    final (bytes, base, regs) = _boots[index];
+    core.mem.fillRange(0, core.mem.length, 0);
+    for (var i = 0; i < bytes.length; i++) {
+      core.write8(base + i, bytes[i]);
+    }
+    core.reset();
+    core.inWait = false;
+    regs.forEach((r, v) => core.r[r] = v);
+    resets++;
   }
 
   /// Whether something on the host feeds the cluster: a UDP device, or

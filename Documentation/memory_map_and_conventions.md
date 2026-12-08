@@ -17,6 +17,7 @@ Particle has a single 32-bit, byte-addressed address space for code and data. On
 | `0x80000000` | In a psim cluster, the default shared memory window (`shared_memory_base`) |
 | `0xF0000000` up | Memory-mapped I/O and the external memory window on hardware (`mmioBaseAddr`) |
 | `0xFFFFFF00`–`0xFFFFFF0F` | The network interface's registers, answered by the core or its interface rather than memory: `NI_FLUSH`, `NI_MBOX_VALUE`, `NI_MBOX_SOURCE`, `NI_CONFIG` (`lib/common.inc`; see [MBOX design](mbox_design.md)) |
+| `0xFFFFFF10` | `NI_RESET` (ParticleMan, PM-624): a store from core 0 resets each core whose bit is set. In psim, only in a cluster file with `"ni_reset": true`; the hardware is to plan with the speed line |
 
 The image is loaded at `0x00000100`, the reset vector, so a program starts with its vector table. The heap and the stack share the memory between the end of the image and the stack top; nothing checks that they do not meet.
 
