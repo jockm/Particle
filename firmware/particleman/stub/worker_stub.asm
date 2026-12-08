@@ -152,7 +152,7 @@ PmStubHexDigit:
     LD      R14, 0x30                   ; '0'
     ADD     R12, R14
     BRA.NZ  R11, PmStubHexOut
-    LD      R14, 0x27                   ; 'a' - '0' - 10
+    LD      R14, 0x07                   ; 'A' - '0' - 10: upper case, as psim prints
     ADD     R12, R14
 PmStubHexOut:
     FIFO.W  R12, R0
