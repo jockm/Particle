@@ -891,7 +891,7 @@
         {
           "name": "PmDrvMetaByHandle",
           "value": 11,
-          "doc": "meta(DeviceHandle)"
+          "doc": "metaOf(DeviceHandle): its own name, not a second meta (PM-623)"
         },
         {
           "name": "PmDrvSetMeta",

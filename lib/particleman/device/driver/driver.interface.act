@@ -1,0 +1,52 @@
+// The driver interface (Documentation/ParticleMan/devices_and_files.md, 8.1;
+// PM-622, PM-623): the calls every driver exports, in index order, the abi
+// package's PmDrv... values. Written by hand: --type driver checks a driver
+// against it, each call's name, place and signature. Each call returns an
+// abi.DeviceErr value in a u32, last when it returns more; a call the device
+// can't do returns abi.DeviceErrUnsupported.
+package driver;
+
+import "github.com/jockm/Particle/lib/particleman/device";
+
+// 0: fills in d
+pub u32 describe(device.DeviceDescription d);
+
+// 1: a handle to the entry name; create makes it, of type entryType (an
+// abi.DeviceEntryType value)
+pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType);
+
+// 2
+pub u32 close(device.DeviceHandle h);
+
+// 3: bytes read into buffer, up to its length
+pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]);
+
+// 4: bytes written from buffer
+pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]);
+
+// 5: the position
+pub (u32, u32) position(device.DeviceHandle h);
+
+// 6: the position it moved to
+pub (u32, u32) relocate(device.DeviceHandle h, u32 to);
+
+// 7: fills in entry; 0 entries read at the end of the container
+pub (u32, u32) readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry);
+
+// 8
+pub u32 delete(string name);
+
+// 9
+pub u32 rename(string name, string newName);
+
+// 10: fills in m for the entry name
+pub u32 meta(string name, device.DeviceMetadata m);
+
+// 11: fills in m for an open entry (PM-623: its own name, not a second meta)
+pub u32 metaOf(device.DeviceHandle h, device.DeviceMetadata m);
+
+// 12
+pub u32 setMeta(string name, device.DeviceMetadata m);
+
+// 13: bytes of result written
+pub (u32, u32) special(device.DeviceSpecialArgs args);

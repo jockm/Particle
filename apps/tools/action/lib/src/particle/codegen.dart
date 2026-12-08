@@ -88,13 +88,21 @@ class CodeGen extends Checker {
   /// A ParticleMan dynamic library (`--type library`): position-independent
   /// as a module is, exporting the `pub` functions of its own source files
   /// through a dispatcher (modules.md, 7.4).
-  bool get _libraryMode => outputType == 'library';
+  bool get _libraryMode => outputType == 'library' || outputType == 'driver';
+
+  /// A ParticleMan driver (`--type driver`): a library that exports exactly
+  /// the calls of the driver interface (PM-622).
+  bool get _driverMode => outputType == 'driver';
+
+  /// `--type driver`: the prefix of the driver interface, loaded to check the
+  /// driver against. Set by the driver.
+  String? driverReference;
 
   /// Position-independent code: a module or a library (modules.md, 7.3).
   bool get _pic => _moduleMode || _libraryMode;
 
   /// What `--type` makes, as messages name it: `module` or `library`.
-  String get _picKind => _moduleMode ? 'module' : 'library';
+  String get _picKind => _moduleMode ? 'module' : outputType;
 
   /// `--type library`: the exports its `.exports` file lists, in index order
   /// (null when there is no file yet), and the version it gives. Set by the
@@ -804,12 +812,12 @@ class CodeGen extends Checker {
     ];
     for (final f in own) {
       if (f.isInline) {
-        throw CompileError("--type library: '${sourceName(f.name)}' is inline, and an export "
+        throw CompileError("--type $_picKind: '${sourceName(f.name)}' is inline, and an export "
                 'is called through the dispatcher')
             .at(f.loc);
       }
       if (f.body == null) {
-        throw CompileError("--type library: '${sourceName(f.name)}' has no body in the library's "
+        throw CompileError("--type $_picKind: '${sourceName(f.name)}' has no body in the library's "
                 'own source, so it cannot be exported')
             .at(f.loc);
       }
@@ -823,7 +831,8 @@ class CodeGen extends Checker {
     _exportLabels
       ..clear()
       ..addEntries([for (final f in own) MapEntry(exportName(f), f.name)]);
-    final before = previousExports ?? const <String>[];
+    // A driver's exports are the driver interface's calls, in its order
+    final before = _driverMode ? _checkDriver(own, exportName) : previousExports ?? const <String>[];
     for (var i = 0; i < before.length; i++) {
       if (!names.contains(before[i])) {
         throw CompileError("--type library: '${sourceName(before[i])}' is export $i in the "
@@ -838,6 +847,68 @@ class CodeGen extends Checker {
     if (exports.isEmpty) {
       throw CompileError('--type library: the library has no pub functions to export');
     }
+  }
+
+  /// `--type driver` (PM-622): the driver's pub functions are exactly the
+  /// calls of the driver interface, each with the same signature. Returns
+  /// the calls' names in index order (the interface's order).
+  List<String> _checkDriver(List<FuncDeclNode> own, String Function(FuncDeclNode) exportName) {
+    final mark = '$driverReference$packageMark';
+    final calls = [
+      for (final f in _funcDecls)
+        if (f.name.startsWith(mark) && f.body == null) f
+    ];
+    if (calls.length != pm.PmDrvCount) {
+      throw CompileError('the driver interface ($driverInterfaceShown) has ${calls.length} calls, '
+          'not PmDrvCount (${pm.PmDrvCount})');
+    }
+    final mine = {for (final f in own) exportName(f): f};
+    final names = <String>[];
+    for (final call in calls) {
+      final name = call.name.substring(mark.length);
+      names.add(name);
+      final f = mine[name];
+      if (f == null) {
+        throw CompileError("--type driver: the driver has no pub '$name': a driver exports every "
+            'call of the driver interface ($driverInterfaceShown)');
+      }
+      if (_signatureKey(f) != _signatureKey(call)) {
+        throw CompileError("--type driver: '$name' is ${_signatureShown(f)}, and the driver "
+                "interface's is ${_signatureShown(call)}")
+            .at(f.loc);
+      }
+    }
+    for (final f in own) {
+      if (!names.contains(exportName(f))) {
+        throw CompileError("--type driver: '${exportName(f)}' is pub, and a driver exports only the "
+                "calls of the driver interface ($driverInterfaceShown): make it not pub")
+            .at(f.loc);
+      }
+    }
+    return names;
+  }
+
+  /// Where the driver interface is, as messages show it.
+  static const driverInterfaceShown = 'lib/particleman/device/driver';
+
+  /// What a function takes and returns, for comparing two signatures.
+  String _signatureKey(FuncDeclNode f) => [
+        '${f.retType}${f.retPtr ? '[]' : ''}${f.retRefArray ? ' ref' : ''}',
+        for (final p in f.params)
+          '${p.type}${p.isPtr ? ' ref' : ''}${p.isOpenArr ? ' [${p.openRank}]' : ''}'
+              '${p.isRefArray ? ' refs' : ''}',
+      ].join(', ');
+
+  /// A function's signature, as messages show it.
+  String _signatureShown(FuncDeclNode f) {
+    final ret = f.retType;
+    final shownRet = ret is List
+        ? '(${[for (final e in ret) sourceName((e as TupleElemType).$1)].join(', ')})'
+        : '${sourceName(ret as String)}${f.retPtr ? '[]' : ''}';
+    final params = [
+      for (final p in f.params) '${sourceName(p.type)}${p.isOpenArr ? '[]' * p.openRank : ''}'
+    ].join(', ');
+    return '$shownRet ($params)';
   }
 
   /// Whether the declaration at [loc] (`file:line:col`) is in one of
@@ -908,7 +979,8 @@ class CodeGen extends Checker {
     emitLabel('_PmImageStart');
     emit('.word   PmImageMagic', 'Magic');
     emit('BRA     $entry', 'EntryBranch: a jump to the image + 4 runs it');
-    emit('.half   PmImageFormatVersion, ${library ? 'PmKindLibrary' : 'PmKindMiniProgram'}',
+    final kind = !library ? 'PmKindMiniProgram' : _driverMode ? 'PmKindDriver' : 'PmKindLibrary';
+    emit('.half   PmImageFormatVersion, $kind',
         'FormatVersion, Kind');
     emit('.word   0', 'CapsRequired');
     emit('.half   PmAbiVersion, 0', 'AbiVersion, Flags');
@@ -935,7 +1007,9 @@ class CodeGen extends Checker {
   }
 
   @override
-  bool _inDynamicLibrary(String name) => _libraryOf(name) != null;
+  bool _inDynamicLibrary(String name) =>
+      _libraryOf(name) != null ||
+      (driverReference != null && name.startsWith('$driverReference$packageMark'));
 
   /// The library imported `dynamic` that declares [name], if any.
   ImportedLibrary? _libraryOf(String name) {

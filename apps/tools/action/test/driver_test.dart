@@ -476,4 +476,76 @@ pub u32 Point.sum() {
     });
   });
 
+
+  group('drivers (ParticleMan)', () {
+    // A driver imports the device package by its path in this repository, so
+    // the drivers are built in a folder of it (build/ is not checked in)
+    final root = Directory('${Directory.current.path}/../../..').absolute.path;
+    late Directory dir;
+    final calls = <String, String>{
+      'describe': 'pub u32 describe(device.DeviceDescription d) { d.isPublic = true; return abi.DeviceErrNone; }',
+      'open': 'pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) { return (0, abi.DeviceErrUnsupported); }',
+      'close': 'pub u32 close(device.DeviceHandle h) { return abi.DeviceErrUnsupported; }',
+      'read': 'pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]) { return (0, abi.DeviceErrUnsupported); }',
+      'write': 'pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]) { return (0, abi.DeviceErrUnsupported); }',
+      'position': 'pub (u32, u32) position(device.DeviceHandle h) { return (0, abi.DeviceErrUnsupported); }',
+      'relocate': 'pub (u32, u32) relocate(device.DeviceHandle h, u32 to) { return (0, abi.DeviceErrUnsupported); }',
+      'readEntry': 'pub (u32, u32) readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry) { return (0, abi.DeviceErrUnsupported); }',
+      'delete': 'pub u32 delete(string name) { return abi.DeviceErrUnsupported; }',
+      'rename': 'pub u32 rename(string name, string newName) { return abi.DeviceErrUnsupported; }',
+      'meta': 'pub u32 meta(string name, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',
+      'metaOf': 'pub u32 metaOf(device.DeviceHandle h, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',
+      'setMeta': 'pub u32 setMeta(string name, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',
+      'special': 'pub (u32, u32) special(device.DeviceSpecialArgs args) { return (0, abi.DeviceErrUnsupported); }',
+    };
+
+    setUp(() {
+      dir = Directory('$root/build/drvtest${DateTime.now().microsecondsSinceEpoch}')
+        ..createSync(recursive: true);
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    String build(Map<String, String> functions) {
+      final src = File('${dir.path}/testdrv/testdrv.act')..createSync(recursive: true);
+      src.writeAsStringSync([
+        'package testdrv;',
+        'import "github.com/jockm/Particle/lib/particleman/abi";',
+        'import "github.com/jockm/Particle/lib/particleman/device";',
+        ...functions.values,
+      ].join('\n'));
+      return compile([src.path], options: CompileOptions(includeDirs: ['$root/lib'], type: 'driver'));
+    }
+
+    String? errorOf(Map<String, String> functions) {
+      try {
+        build(functions);
+        return null;
+      } on CompileError catch (e) {
+        return e.message;
+      }
+    }
+
+    test('a driver with every call builds as a Driver, its calls in the driver order', () {
+      // In another order in the source: the interface gives the order
+      final asm = build(Map.fromEntries(calls.entries.toList().reversed));
+      expect(asm, contains('.half   PmImageFormatVersion, PmKindDriver'));
+      expect(asm, contains('.word   14'));
+      final names = asm.substring(asm.indexOf('_PmExports:'));
+      expect(names.indexOf('"describe"'), lessThan(names.indexOf('"open"')));
+      expect(names.indexOf('"meta"'), lessThan(names.indexOf('"metaOf"')));
+      expect(names.indexOf('"setMeta"'), lessThan(names.indexOf('"special"')));
+    });
+
+    test('a driver is checked against the driver interface', () {
+      expect(errorOf({...calls}..remove('close')), contains("the driver has no pub 'close'"));
+      expect(errorOf({...calls, 'extra': 'pub u32 extra() { return 0; }'}),
+          contains("'extra' is pub, and a driver exports only the calls"));
+      expect(
+          errorOf({
+            ...calls,
+            'read': 'pub (u32, u32) read(device.DeviceHandle h, u32 count) { return (0, 0); }'
+          }),
+          allOf(contains("'read' is"), contains("and the driver interface's is"), contains('u8[]')));
+    });
+  });
 }

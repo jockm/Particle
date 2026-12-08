@@ -64,9 +64,10 @@ Options:
                          Action program (default 0x00010000)
       --type <kind>      What the Action compiler makes: bare (default),
                          program (a ParticleMan program for the worker stub),
-                         module (a ParticleMan mini program, position-independent)
-                         or library (a ParticleMan library, position-independent,
-                         its exports kept in <source>.exports)
+                         module (a ParticleMan mini program, position-independent),
+                         library (a ParticleMan library, position-independent,
+                         its exports kept in <source>.exports) or driver (a
+                         library checked against the driver interface)
       --sim              Run psim simulator after successful build
       --debug            Pass --debug to psim when running with --sim
       --base <addr>      Pass --base <addr> to psim when running with --sim
@@ -171,7 +172,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --type)
             if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
-                echo "Error: Option --type requires an argument (bare, program, module or library)." >&2
+                echo "Error: Option --type requires an argument (bare, program, module, library or driver)." >&2
                 exit 1
             fi
             ACT16_FLAGS+=("--type" "$2")

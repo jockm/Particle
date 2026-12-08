@@ -49,6 +49,18 @@ class PackageLoader {
   final Set<String> dynamicPackages = {};
   final Map<String, String> _staticImportLocs = {}, _dynamicImportLocs = {};
 
+  /// The prefixes of the interfaces loaded by [loadReference].
+  final Set<String> referencePackages = {};
+
+  /// Loads the interface of the package [importPath], not imported but
+  /// checked against (the driver interface, PM-622). Call it after
+  /// [loadPackage] or [loadProgram].
+  PackageInfo loadReference(String importPath, String loc) {
+    final info = _import(importPath, loc, isDynamic: true);
+    referencePackages.add(info.prefix);
+    return info;
+  }
+
   final Map<String, PackageInfo> _byFolder = {};
   final List<String> _loading = [];
   final Set<String> _plainFiles = {};
