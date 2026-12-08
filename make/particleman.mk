@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -39,6 +39,7 @@ particleman-help:
 	@echo "  make test-particleman-libraries - Phase 3: libraries built with --type library, called through their dispatcher at two addresses"
 	@echo "  make test-particleman-imports - Phase 3: programs that import the calc library dynamic, run by the worker stub"
 	@echo "  make test-particleman-drivers - Phase 3: drivers built with --type driver, checked against the driver interface"
+	@echo "  make test-particleman-psim  - Phase 4: a datagram from the host echoed by core 0 through the I/O core and psim's UDP device"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -210,7 +211,23 @@ test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	echo "[PASS] ParticleMan driver tests"
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers
+# Phase 4: psim's UDP device. echo.json runs core 0 and the I/O core; echo_test.py
+# sends a datagram from the host to the device, and core 0 must send it back
+# through the I/O core.
+PM_PSIM_DIR       := apps/particleman/psim
+PM_PSIM_BUILD_DIR := $(PM_BUILD_DIR)/psim
+test-particleman-psim: $(PSIM) $(PASM_BIN)
+	@mkdir -p $(PM_PSIM_BUILD_DIR)
+	@for f in $(PM_PSIM_DIR)/*.asm; do \
+		$(PASM_BIN) "$$f" -I . -o $(PM_PSIM_BUILD_DIR)/$$(basename "$${f%.asm}").bin > /dev/null || exit 1; \
+	done
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_PSIM_DIR)/echo.json (expect: the datagram back, unchanged)"
+	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port && \
+		echo "[PASS] ParticleMan psim tests" || { echo "[FAIL] ParticleMan psim tests"; exit 1; }
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

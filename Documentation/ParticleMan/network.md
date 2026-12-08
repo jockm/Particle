@@ -81,4 +81,6 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 
 ### 11.2 In psim
 
-psim gets a device on one of the I/O core's channels that sends and receives UDP datagrams through a real socket on the host. The cluster runs against a real `thinsrv` on `127.0.0.1`. Raw Ethernet frames (so the I/O core's ARP and IP code can be tested before the board) come next: the same device, carrying frames to a TAP interface or a small in-psim network model.
+psim gets a device on one of the I/O core's channels that sends and receives UDP datagrams through a real socket on the host. The cluster runs against a real `thinsrv` on `127.0.0.1`.
+
+As built (phase 4, step 1): a cluster file's `udp_device` entry puts it on a channel of a core (the simulator's documentation gives the fields). Messages on the channel are in the `PmNet` format of section 11.1, so the I/O core's firmware passes them between the device and core 0 as it will between the MAC's driver and core 0. `make test-particleman-psim` runs core 0 and an I/O core that passes one datagram each way: a datagram from the host comes back unchanged. Raw Ethernet frames (so the I/O core's ARP and IP code can be tested before the board) come next: the same device, carrying frames to a TAP interface or a small in-psim network model.

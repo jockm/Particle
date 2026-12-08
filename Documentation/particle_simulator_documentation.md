@@ -125,6 +125,9 @@ These are specific to the simulator (see also §5 of `particle_spec.md`):
 | `load_overlap` | `false` | As `--load-overlap`: only what `CPUINFO CAPS0` reports. |
 | `wide_fetch` | `false` | As `--wide-fetch`: only what `CPUINFO CAPS0` reports. |
 | `clock_khz` | `25000` | As `--clock-khz`. (`CPUINFO CORE_ID` reports the core's `id`.) |
+| `udp_device` | none | ParticleMan's UDP device on one of the core's channels (below). |
+
+**`udp_device`** (ParticleMan, `Documentation/ParticleMan/network.md`, 11.2) puts a UDP socket on the host behind one of the core's channels: `{ "channel": 2, "port": 0, "port_file": "...", "dest_core": 0, "dest_channel": 1 }`. `channel` (1–3) is the core's channel; `port` the port to bind on `127.0.0.1` (0, the default: any free one), and `port_file`, if given, a file psim writes the port into (relative to the cluster file's folder), so a test on the host can find it. What the core writes to the channel is read as messages in the `PmNet` format of `firmware/particleman/abi/particleman_abi.json`: a header word (the payload's bytes in bits 11:0, the kind in 15:12), the remote IPv4 address (its first byte in bits 7:0), a ports word (the remote port in bits 15:0), then the payload's bytes in words, little-endian, the last padded. Each datagram (kind 1) is sent to its remote address and port; other kinds are dropped with a warning. A datagram that arrives is put into the channel's queue in the same format, its header for `dest_core` and `dest_channel`, its ports word giving the sender's port and the device's; a long one goes in as the core reads it. A cluster with a UDP device isn't deadlocked while every core waits: psim waits for a datagram from the host instead (a millisecond, then a cycle, at a time), until `--max-cycles`. It needs the `point_to_point_fifo` topology, and isn't in the debugger yet.
 
 Numbers may be JSON numbers or strings (`"0x80000000"`). Other fields are ignored.
 

@@ -244,6 +244,11 @@ class ParticleCore {
   /// or null for this core's own channel (and the console on channel 0).
   final List<(ParticleCore, int)?> txRoutes = List.filled(4, null);
 
+  /// A device on each local channel, or null: a write to the channel goes
+  /// to the device instead of a queue (ParticleMan's UDP device in psim).
+  /// What the device receives it puts in the channel's queue itself.
+  final List<void Function(int word)?> txDevices = List.filled(4, null);
+
   /// The network this core's channels go through, or null.
   NetworkPort? network;
 
@@ -1028,6 +1033,8 @@ class ParticleCore {
           cycleCount++;
           return true;
         }
+      } else if (fid < txDevices.length && txDevices[fid] != null) {
+        txDevices[fid]!(r[rr]);
       } else {
         final route = fid < txRoutes.length ? txRoutes[fid] : null;
         if (fid == 0 && route == null) {
@@ -1107,7 +1114,10 @@ class ParticleCore {
     } else if (opcode == 0xE7) {
       final fid = r[rl] % fifos.length;
       final q = _txQueue(fid);
-      if (q.length < 256) {
+      if (fid < txDevices.length && txDevices[fid] != null) {
+        txDevices[fid]!(r[rr]);
+        r[14] = 1;
+      } else if (q.length < 256) {
         q.add(r[rr]);
         r[14] = 1;
       } else {
