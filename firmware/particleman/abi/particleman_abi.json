@@ -123,6 +123,16 @@
           "name": "HeapStart",
           "bytes": 4,
           "doc": "Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is."
+        },
+        {
+          "name": "FromCore0",
+          "bytes": 4,
+          "doc": "1 when core 0 loaded the program: its exit and its OS calls go to core 0. 0 for a program found in memory at reset (standalone, phase 2): its exit is printed."
+        },
+        {
+          "name": "Notify",
+          "bytes": 4,
+          "doc": "The last notify word from core 0 (PmNotify), put there by the stub's vector-2 handler; 0 once the stub has taken it."
         }
       ]
     },

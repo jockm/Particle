@@ -53,6 +53,8 @@ Why this layout:
 * **The timer on 4** keeps it apart from everything else, and only core 0 needs it at first (preemption of its tasks, 603).
 * **Vectors 5–13 stay free** for programs and for later OS uses.
 
+As built (phase 6, step 1): the kernel takes vectors 1–15 from StubOS at startup (PM-632). Vector 2 is an `MBOX` trap, which must return with `RETI` and keep every register; an Action `trap()` handler returns through R14, as a `TRAP` does, so the kernel's vector 2 is assembly (`firmware/particleman/kernel/kernel_hw.asm`, `_KNotify`): it records the notify word per core for the main loop, which serves them and sleeps in `WAIT` between. Handlers for `MBOX` vectors in Action are a compiler item for later (road_to_particleman.md, section 14).
+
 ### 6.3 OS calls
 
 Calls are synchronous for the caller and never block core 0. A worker's program executes `TRAP 1`; the stub raises `MBOX` vector 2 on core 0 to ask for its channel, sends the request when core 0 grants it, then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
@@ -73,6 +75,8 @@ The first calls: console write and read, open, read, write, close, stat, list a 
 ### 6.4 Loading a program
 
 As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header (load address, length, entry, BSS size, stack needed), then the image straight from the file, a block at a time, with no staging copy in core 0. The stub writes it to memory, loads the libraries it imports (section [7.5](modules.md#75-imports-and-loading)), sets the startup marker, and calls the entry. If `main` returns, the stub exits with its result.
+
+As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a program compiled into it (`BootProgram`, made by `pm_image.py embed`) onto worker 2, a block of up to `PmChunkWords` words per message; the worker stub writes it into place and starts it. Loading from ThinServer comes in step 3.
 
 ### 6.5 The console
 

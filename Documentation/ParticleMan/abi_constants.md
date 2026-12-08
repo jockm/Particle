@@ -46,7 +46,9 @@ The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are b
 | `PmStubZpExitStatusOffset` | `12` | The program's exit status, while it is reported to core 0. (4 bytes) |
 | `PmStubZpHandlerTableOffset` | `16` | Address of the program's trap-handler table (0: none registered). (4 bytes) |
 | `PmStubZpHeapStartOffset` | `20` | Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is. (4 bytes) |
-| `PmStubZpBytes` | `24` | Bytes in all. |
+| `PmStubZpFromCore0Offset` | `24` | 1 when core 0 loaded the program: its exit and its OS calls go to core 0. 0 for a program found in memory at reset (standalone, phase 2): its exit is printed. (4 bytes) |
+| `PmStubZpNotifyOffset` | `28` | The last notify word from core 0 (PmNotify), put there by the stub's vector-2 handler; 0 once the stub has taken it. (4 bytes) |
+| `PmStubZpBytes` | `32` | Bytes in all. |
 
 ## StubState
 

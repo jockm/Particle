@@ -1,0 +1,20 @@
+// apps/particleman/kernel/prog_oscall.act
+// The kernel's first test program (phase 6, step 1): an OS call the kernel
+// doesn't know yet must come back with PmErrBadCall, through the stub's
+// Request, Grant and Reply; then the program exits with 0x2A, which the
+// kernel reports.
+// expect: worker 2: exit 0x0000002A
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// TRAP 1 with R1-R4; the error (R2) comes back (oscall.asm)
+asm u32 OsCallError(u32 call, u32 a2, u32 a3, u32 a4);
+
+u32 main() {
+    if (OsCallError(0x77, 1, 2, 3) != abi.PmErrBadCall) {
+        return 0xBAD;
+    }
+    return 0x2A;
+}

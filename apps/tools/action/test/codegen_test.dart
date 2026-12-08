@@ -1021,12 +1021,27 @@ void main() {
       expect(functionBody(asm, 'main'), contains('LD      R14, 4'));
     });
 
-    test('an OS needs main, and trap handlers are not supported yet', () {
+    test('an OS needs main, and may not handle vector 0 (it stays StubOS\'s)', () {
       expect(() => compileSource('u32 f() { return 1; }', type: 'os'),
           throwsA(isA<CompileError>().having((e) => e.message, 'message', contains("the OS has no 'main'"))));
       expect(
-          () => compileSource('trap(3) onTick() { } void main() { }', type: 'os'),
-          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('phase 6'))));
+          () => compileSource('trap(0) onReset() { } void main() { }', type: 'os'),
+          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('trap 0'))));
+    });
+
+    test('the startup code installs vectors 1-15 from the image (PM-632)', () {
+      final asm = compileSource('trap(5) onFive() { } void main() { }', type: 'os');
+      final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('RCALL   _main'));
+      expect(start, contains('DI'));
+      expect(start, contains('LDI     R13, _PmOsVectors'));
+      expect(start, contains('LDI     R12, PmVectorTableBase + PmVectorStride'));
+      expect(start, contains('EI'));
+      final slots = asm.substring(asm.indexOf('_PmOsVectors:'), asm.indexOf('_PmOsUnexpected:'));
+      expect(slots, contains('LOAD_R14_32 _onFive'));
+      expect('FAST_ENTER_TRAP'.allMatches(slots).length, 15);
+      expect('LOAD_R14_32 _PmOsUnexpected'.allMatches(slots).length, 14);
+      expect(asm, contains('_PmOsUnexpected:'));
+      expect(asm, isNot(contains('_vector_reset')));
     });
   });
 

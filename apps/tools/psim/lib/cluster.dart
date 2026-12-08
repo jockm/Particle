@@ -283,6 +283,33 @@ class Cluster {
         return cores[t].acceptMbox(vector, value, ids[source]);
       };
     }
+    // NI_CONFIG on the point_to_point_fifo topology (PM-631): the ring's
+    // entries, applied at once. 0 sets a channel's route; 1 (the sender of a
+    // channel's input, where the ring returns credits) changes nothing, as
+    // there are no credits; 2 sets the default MBOX target.
+    if (ring == null) {
+      for (var i = 0; i < cores.length; i++) {
+        cores[i].onConfig = (word) {
+          final dest = (word >> 24) & 0xFF;
+          final kind = (word >> 20) & 0x0F;
+          final ch = (word >> 16) & 0x03;
+          final coreNum = (word >> 8) & 0xFF;
+          final valueCh = word & 0x03;
+          final targets = dest == mboxBroadcast
+              ? List.generate(cores.length, (j) => j)
+              : [if (byId[dest] != null) byId[dest]!];
+          final value = byId[coreNum];
+          for (final t in targets) {
+            switch (kind) {
+              case 0:
+                if (value != null) cores[t].txRoutes[ch] = (cores[value], valueCh);
+              case 2:
+                if (value != null) cores[t].mboxTarget = coreNum;
+            }
+          }
+        };
+      }
+    }
     final cluster = Cluster._(cores, ids, names, ring, devices, console, boots);
 
     // NI_RESET (PM-624): core 0 resets the cores whose bits it stores

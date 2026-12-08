@@ -264,6 +264,10 @@ class ParticleCore {
   /// nothing on every core but core 0), else null.
   void Function(int mask)? onReset;
 
+  /// A store to NI_CONFIG on the point_to_point_fifo topology (PM-631): the
+  /// cluster applies it at once, as the ring does when its packet arrives.
+  void Function(int word)? onConfig;
+
   /// The network this core's channels go through, or null.
   NetworkPort? network;
 
@@ -448,7 +452,12 @@ class ParticleCore {
       return;
     }
     if ((addr & mask32) == niConfigAddr) {
-      network?.config(val & mask32);
+      final net = network;
+      if (net != null) {
+        net.config(val & mask32);
+      } else {
+        onConfig?.call(val & mask32);
+      }
       return;
     }
     final reset = onReset;

@@ -132,6 +132,21 @@ class Packer(unittest.TestCase):
         struct.pack_into("<I", data, C["PmImageLoadAddressOffset"], C["PmWorkerProgramBase"])
         self.assertIn("PARTICLE.OS loads at 0x2000", self.problems(data))
 
+    def test_extract_pads_to_a_word(self):
+        raw = bytes(0x0F00) + bytes(program_image())[:-2]
+        data = pm_image.extract(raw, 0x1000)
+        self.assertEqual(len(data) % 4, 0)
+
+    def test_embed(self):
+        self.write(program_image())
+        sealed = pm_image.seal(self.path)
+        text = pm_image.embed(bytes(sealed), "Boot")
+        self.assertIn("package main;", text)
+        self.assertIn(f"const u32 Boot[{len(sealed) // 4}] = {{", text)
+        self.assertIn("0x54524150", text)    # 'PART'
+        with self.assertRaises(pm_image.ImageError):
+            pm_image.embed(bytes(program_image()), "Boot")    # not sealed
+
     def test_offsets_inside(self):
         data = program_image()
         struct.pack_into("<I", data, C["PmImageNameOffset"], 0x10000)

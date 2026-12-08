@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot particleman-thinsrv-root test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -45,6 +45,7 @@ particleman-help:
 	@echo "  make test-particleman-boot THINSRV=<path to thinsrv>"
 	@echo "                              - Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (skipped without THINSRV)"
 	@echo "  make particleman-thinsrv-root - The folder apps/particleman/thinsrv/thinsrv.toml serves, with the test PARTICLE.OS"
+	@echo "  make test-particleman-kernel - Phase 6: the kernel loads a program onto a worker, answers its OS call, reports its exit"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -71,8 +72,8 @@ test-particleman-abi: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 
 # Phase 2: each apps/particleman/tests/prog_*.act is built with --type program,
 # sealed and checked by the packer, and run by the worker stub in psim; its
-# "// expect:" line is what the stub must print. Then the stub alone must say
-# "no program" and fail.
+# "// expect:" line is what the stub must print. Then the stub alone, with no
+# program in memory, must wait for core 0 (phase 6) until the cycle limit.
 test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "==> ParticleMan: the image packer's tests..."
@@ -96,11 +97,11 @@ test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		elif ! echo "$$out" | grep -qF "$$want"; then echo "[FAIL] expected '$$want'"; failed=1; fi; \
 	done; \
 	echo "----------------------------------------------------------------"; \
-	echo "Testing: the stub with no program (expect: no program, exit 15)"; \
-	out=$$($(PSIM) --no-exit-on-reset $(PM_STUB_BIN)); code=$$?; \
+	echo "Testing: the stub with no program (expect: it waits for core 0, until the cycle limit, exit 17)"; \
+	out=$$($(PSIM) --no-exit-on-reset --max-cycles 100000 $(PM_STUB_BIN)); code=$$?; \
 	echo "$$out"; \
-	if [ $$code -ne 15 ] || ! echo "$$out" | grep -qF "no program"; then \
-		echo "[FAIL] expected 'no program' and exit 15, got exit $$code"; failed=1; fi; \
+	if [ $$code -ne 17 ] || echo "$$out" | grep -qF "Trap"; then \
+		echo "[FAIL] expected the stub to wait (exit 17, no trap), got exit $$code"; failed=1; fi; \
 	if [ $$failed -ne 0 ]; then echo "[FAIL] ParticleMan stub"; exit 1; fi; \
 	echo "[PASS] ParticleMan stub"
 	@$(DOT_CLEAN_CMD)
@@ -322,7 +323,38 @@ particleman-thinsrv-root: test-particleman-os
 	@cp $(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv_root/PARTICLE.OS
 	@echo "Wrote $(PM_BUILD_DIR)/thinsrv_root/PARTICLE.OS"
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot
+# Phase 6: the kernel (firmware/particleman/kernel). Step 1: it is built with a
+# test program compiled in (pm_image.py embed: BootProgram), StubOS (bootdev
+# mem) boots it on core 0 of kernel.json, and it loads the program onto
+# worker 2, answers its OS call (not known yet: PmErrBadCall) and reports its
+# exit. kernel_test.py checks the console's lines in order.
+PM_KERNEL_DIR       := firmware/particleman/kernel
+PM_KERNEL_TEST_DIR  := apps/particleman/kernel
+PM_KERNEL_BUILD_DIR := $(PM_BUILD_DIR)/kernel
+test-particleman-kernel: test-particleman-stub test-particleman-stubos
+	@mkdir -p $(PM_KERNEL_BUILD_DIR)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: the kernel runs $(PM_KERNEL_TEST_DIR)/prog_oscall.act on worker 2 (expect: its OS call answered, exit 0x0000002A)"
+	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_oscall.act $(PM_KERNEL_TEST_DIR)/oscall.asm \
+		-o $(PM_KERNEL_BUILD_DIR)/prog_oscall.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_KERNEL_BUILD_DIR)/prog_oscall.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_KERNEL_BUILD_DIR)/prog_oscall.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_KERNEL_BUILD_DIR)/prog_oscall.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) embed $(PM_KERNEL_BUILD_DIR)/prog_oscall.prg --name BootProgram \
+		-o $(PM_KERNEL_BUILD_DIR)/boot_program.act
+	@$(PBUILD) --type os $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
+		$(PM_KERNEL_BUILD_DIR)/boot_program.act -o $(PM_KERNEL_BUILD_DIR)/kernel.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_KERNEL_BUILD_DIR)/kernel.bin --base $(PM_BOOT_POINT) \
+		-o $(PM_KERNEL_BUILD_DIR)/KERNEL.OS > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_KERNEL_BUILD_DIR)/KERNEL.OS
+	@cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_KERNEL_BUILD_DIR)/KERNEL.OS > $(PM_KERNEL_BUILD_DIR)/core0.bin
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kernel_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel.json \
+		"ParticleMan kernel" "worker 2: started" "worker 2: OS call 0x00000077, not known" \
+		"worker 2: exit 0x0000002A" "every program has ended" || { echo "[FAIL] ParticleMan kernel tests"; exit 1; }
+	@echo "[PASS] ParticleMan kernel tests"
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

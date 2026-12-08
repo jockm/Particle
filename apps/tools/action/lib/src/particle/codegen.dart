@@ -732,11 +732,9 @@ class CodeGen extends Checker {
     if (!hasMain) {
       throw CompileError("--type $what: the ${_osMode ? 'OS' : 'program'} has no 'main'");
     }
-    if (_trapHandlers.isNotEmpty) {
-      throw CompileError(_osMode
-          ? '--type os: trap handlers are not supported yet (the kernel will write its vectors, phase 6)'
-          : '--type program: trap handlers are not supported yet '
-              '(a program\'s traps go to the worker stub, which does not take handlers yet)');
+    if (_programMode && _trapHandlers.isNotEmpty) {
+      throw CompileError('--type program: trap handlers are not supported yet '
+          '(a program\'s traps go to the worker stub, which does not take handlers yet)');
     }
     final mainDecl = _funcDecls.firstWhere((f) => f.name == 'main');
     final mainReturnsNothing = cleanType(mainDecl.retType) == 'void';
@@ -779,10 +777,12 @@ class CodeGen extends Checker {
       asm.add('; Startup code: StubOS jumped here with its own stack');
       emitLabel('_start');
       emit('CPUINFO R15, CPUINFO_TCM_BYTES', 'The stack: the top of memory');
+      _emitOsVectorInstall();
       _emitFastStartingValues();
       emit('RCALL   _main', 'Run the OS');
       if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: status 0');
       emit('TRAP    0', 'Back to StubOS, through vector 0 (in psim, the end of the run)');
+      _emitOsVectorSlots();
     } else {
       asm.add('; Startup code: the worker stub has set the stack pointer');
       emitLabel('_start');
@@ -792,6 +792,58 @@ class CodeGen extends Checker {
       if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: exit status 0');
       emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
     }
+    asm.add('');
+  }
+
+  /// `--type os` (PM-632): the OS takes vectors 1-15 from StubOS. Its
+  /// startup code copies the slots of [_emitOsVectorSlots] over them, with
+  /// MBOX traps masked meanwhile; vector 0 stays StubOS's.
+  void _emitOsVectorInstall() {
+    final loop = newLabel('os_vectors');
+    emit('DI', 'No MBOX trap while the vectors change');
+    emit('LDI     R13, _PmOsVectors');
+    emit('LDI     R12, PmVectorTableBase + PmVectorStride', 'Vector 1');
+    emit('LDI     R11, 15 * PmVectorStride / 4', 'Words of vectors 1-15');
+    emitLabel(loop);
+    emit('LD32    R1, (R13++)');
+    emit('ST32    (R12++), R1');
+    emit('SUB     R11, 1');
+    emit('BRA.NZ  R11, $loop');
+    emit('EI');
+  }
+
+  /// `--type os`: the slots for vectors 1-15, copied into place by the
+  /// startup code. As a bare program's: a vector with a handler swaps to the
+  /// shadow registers and jumps to it; one without goes to
+  /// `_PmOsUnexpected`, which records the trap where lib/vectors.inc's
+  /// routine does and halts core 0.
+  void _emitOsVectorSlots() {
+    asm.add('');
+    asm.add('; The OS\'s vectors 1-15 (PM-632), copied to PmVectorTableBase + 16 at startup');
+    emit('.align  TRAP_STRIDE_BYTES');
+    emitLabel('_PmOsVectors');
+    for (var v = 1; v < backend.vectorCount; v++) {
+      emit('FAST_ENTER_TRAP', 'Vector $v');
+      final handler = _trapHandlers[v];
+      if (handler != null) {
+        emit('LOAD_R14_32 _$handler', 'Trap $v handler');
+        emit('JMP     R14, R0', 'The handler returns from the trap');
+      } else {
+        emit('LD      R1, $v');
+        emit('LOAD_R14_32 _PmOsUnexpected');
+        emit('JMP     R14, R0');
+      }
+      emit('.align  TRAP_STRIDE_BYTES');
+    }
+    asm.add('');
+    asm.add('; A trap the OS has no handler for: its return PC to 0xF4 and its vector');
+    asm.add('; to 0xF8 (as lib/vectors.inc), then core 0 halts');
+    emitLabel('_PmOsUnexpected');
+    emit('LDI     R2, 0xF4');
+    emit('ST32    (R2), R14');
+    emit('ADD     R2, 4');
+    emit('ST32    (R2), R1');
+    emit('HALT');
     asm.add('');
   }
 

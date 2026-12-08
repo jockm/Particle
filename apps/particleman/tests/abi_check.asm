@@ -67,7 +67,13 @@
 .if (PmStubZpHeapStartOffset) ^ (20)
     TRAP    15
 .endif
-.if (PmStubZpBytes) ^ (24)
+.if (PmStubZpFromCore0Offset) ^ (24)
+    TRAP    15
+.endif
+.if (PmStubZpNotifyOffset) ^ (28)
+    TRAP    15
+.endif
+.if (PmStubZpBytes) ^ (32)
     TRAP    15
 .endif
 .if (PmStubStateIdle) ^ (0)

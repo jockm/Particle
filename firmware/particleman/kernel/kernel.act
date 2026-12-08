@@ -1,0 +1,282 @@
+// firmware/particleman/kernel/kernel.act
+// The ParticleMan kernel (Documentation/ParticleMan/kernel.md), PARTICLE.OS
+// for StubOS (--type os). Phase 6, step 1: the process table, the grant of
+// core 0's worker channel (contracts.md, "Talking to core 0"), loading a
+// program onto a worker, OS calls answered (none is known yet: PmErrBadCall),
+// and the exit report. The program it runs is compiled in (BootProgram, a
+// generated array); phase 6, step 3 loads programs from ThinServer instead.
+//
+// Notifications (MBOX on vector 2) are recorded by _KNotify; the main loop
+// serves them, sleeping in WAIT when there is nothing to do.
+//
+// The kernel prints what happens on the console ("worker 2: exit 0x..."),
+// and returns 0x600D to StubOS when every program it started has ended.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// The kernel's helpers in assembly (kernel_hw.asm)
+asm void HwMbox(u32 value, u32 target);
+asm void HwConfig(u32 word);
+asm void HwPut(u32 channel, u32 value);
+asm u32 HwEmpty(u32 channel);
+asm void HwSleep();
+asm void HwMask();
+asm void HwUnmask();
+asm void HwInstallNotify();
+
+// The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
+// the ParticleMan layout in psim; found at boot later.
+const u32 MaxCores = 16;
+const u32 FirstWorker = 2;
+const u32 LastWorker = 4;
+
+// Process states (kernel.md, 6.1)
+const u32 ProcFree = 0;
+const u32 ProcLoading = 1;
+const u32 ProcRunning = 2;
+const u32 ProcWaitingForOs = 3;
+const u32 ProcStopping = 4;
+
+// The process table: one record per core (kernel.md, 6.1)
+u32 procState[16];
+u32 procExit[16];
+
+// Notify words waiting to be served, one per core (0: none); a worker has at
+// most one request outstanding (contracts.md)
+u32 pending[16];
+u32 datagramWaiting = 0;
+
+// Programs started that haven't ended yet
+u32 running = 0;
+u32 loadSeq = 0;
+
+// ---------------------------------------------------------------------------
+// The console
+// ---------------------------------------------------------------------------
+
+void putc(u32 c) {
+    writeFifo(abi.PmChanConsole, c);
+}
+
+void puts(string s) {
+    u32 i = 0;
+    while (s[i] != 0) {
+        putc(s[i]);
+        i = i + 1;
+    }
+}
+
+void putHex(u32 v) {
+    puts("0x");
+    u32 shift = 32;
+    while (shift > 0) {
+        shift = shift - 4;
+        u32 d = (v >> shift) & 15;
+        if (d < 10) {
+            putc(48 + d);
+        } else {
+            putc(55 + d);
+        }
+    }
+}
+
+void putDec(u32 v) {
+    if (v >= 10) putDec(v / 10);
+    putc(48 + v % 10);
+}
+
+// ---------------------------------------------------------------------------
+// Notifications
+// ---------------------------------------------------------------------------
+
+// Vector 2 (a worker's Request or Exited, or the I/O core's Datagram) is
+// kernel_hw.asm's _KNotify: an MBOX trap returns with RETI. It fills
+// pending[] and datagramWaiting.
+
+// The next worker with a notify waiting, or 0; sleeps until there is one.
+u32 nextPending() {
+    while (true) {
+        HwMask();
+        for (u32 core : FirstWorker..LastWorker + 1) {
+            if (pending[core] != 0) {
+                HwUnmask();
+                return core;
+            }
+        }
+        HwSleep();
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Core 0's worker channel (contracts.md, "Talking to core 0")
+// ---------------------------------------------------------------------------
+
+// CONFIG for core 0's own table: entry `entry` of PmChanCore0Workers, the
+// value `core`'s PmChanWorkerOs
+void configWorkers(u32 entry, u32 core) {
+    HwConfig((entry << 20) | (abi.PmChanCore0Workers << 16) | (core << 8) | abi.PmChanWorkerOs);
+}
+
+// Gives the channel to `core`: its words come in, ours go out to it
+void grant(u32 core, u32 notify) {
+    configWorkers(0, core);    // the route of our output
+    configWorkers(1, core);    // the sender of our input
+    u32 seq = (notify >> abi.PmNotifySeqShift) & abi.PmNotifySeqMask;
+    HwMbox(abi.PmNotifyKindGrant | (seq << abi.PmNotifySeqShift),
+           core | (abi.PmVectorNotify << 8));
+}
+
+void put(u32 word) {
+    HwPut(abi.PmChanCore0Workers, word);
+}
+
+u32 get() {
+    return readFifo(abi.PmChanCore0Workers);
+}
+
+// A message header: call, the worker's core, the sequence number
+u32 header(u32 call, u32 core, u32 seq) {
+    return call | (core << abi.PmMsgCoreShift) | (seq << abi.PmMsgSeqShift);
+}
+
+// ---------------------------------------------------------------------------
+// Loading (contracts.md, "Loading a program"; kernel.md, 6.4)
+// ---------------------------------------------------------------------------
+
+// Loads the program image `image` (its words) onto `core` and starts it.
+// The Load notify goes first, so the stub reads while the image streams.
+void load(u32 core, u32 image[]) {
+    u32 size = image[abi.PmImageSizeOffset / 4];
+    u32 words = (size + 3) / 4;
+    u32 base = image[abi.PmImageLoadAddressOffset / 4];
+    procState[core] = ProcLoading;
+    configWorkers(0, core);
+    loadSeq = (loadSeq + 1) & 0xFF;
+    HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
+           core | (abi.PmVectorNotify << 8));
+
+    // The first message: the PmLoad header, then as much image as fits
+    u32 sent = 0;
+    u32 headerWords = abi.PmLoadHeaderBytes / 4;
+    bool first = true;
+    while (first || sent < words) {
+        u32 room = abi.PmChunkWords;
+        if (first) room = room - headerWords;
+        u32 n = words - sent;
+        if (n > room) n = room;
+        u32 more = 0;
+        if (sent + n < words) more = 1 << abi.PmLenMoreShift;
+        u32 len = n | more;
+        if (first) len = (n + headerWords) | more;
+        put(header(abi.PmCallLoad, core, loadSeq));
+        put(len);
+        if (first) {
+            put(base);                                          // Address
+            put(words * 4);                                     // Size
+            put(base + image[abi.PmImageEntryOffset / 4]);      // Entry
+            put(image[abi.PmImageBssBytesOffset / 4]);          // BssBytes
+            put(0);                                             // StackTop: the top
+            put(0);                                             // Flags
+        }
+        for (u32 i : 0..n) {
+            put(image[sent + i]);
+        }
+        sent = sent + n;
+        first = false;
+    }
+    procState[core] = ProcRunning;
+    running = running + 1;
+    puts("worker ");
+    putDec(core);
+    puts(": started, ");
+    putDec(words * 4);
+    puts(" bytes\n");
+}
+
+// ---------------------------------------------------------------------------
+// Serving a worker
+// ---------------------------------------------------------------------------
+
+// An OS call: the request is header, length, then R2-R4 (and later a buffer)
+void serveRequest(u32 core, u32 notify) {
+    procState[core] = ProcWaitingForOs;
+    grant(core, notify);
+    u32 head = get();
+    u32 len = get() & abi.PmLenWordsMask;
+    for (u32 i : 0..len) {
+        get();    // the arguments: no call is known yet
+    }
+    u32 call = (head >> abi.PmMsgCallShift) & abi.PmMsgCallMask;
+    puts("worker ");
+    putDec(core);
+    puts(": OS call ");
+    putHex(call);
+    puts(", not known\n");
+
+    // The reply: Reply first, then the message (the stub is reading)
+    u32 seq = (head >> abi.PmMsgSeqShift) & abi.PmMsgSeqMask;
+    HwMbox(abi.PmNotifyKindReply | (seq << abi.PmNotifySeqShift),
+           core | (abi.PmVectorNotify << 8));
+    put(head);
+    put(abi.PmReplyFixedWords);
+    put(0);                     // R1: no result
+    put(abi.PmErrBadCall);      // R2: the error
+    procState[core] = ProcRunning;
+}
+
+// The program ended: the report is header, length 1, the status
+void serveExit(u32 core, u32 notify) {
+    procState[core] = ProcStopping;
+    grant(core, notify);
+    get();
+    u32 len = get() & abi.PmLenWordsMask;
+    u32 status = 0;
+    if (len > 0) {
+        status = get();
+        len = len - 1;
+    }
+    while (len > 0) {
+        get();
+        len = len - 1;
+    }
+    procExit[core] = status;
+    procState[core] = ProcFree;
+    running = running - 1;
+    puts("worker ");
+    putDec(core);
+    puts(": exit ");
+    putHex(status);
+    puts("\n");
+}
+
+// ---------------------------------------------------------------------------
+// The kernel
+// ---------------------------------------------------------------------------
+
+u32 main() {
+    puts("ParticleMan kernel\n");
+    for (u32 core : 0..MaxCores) {
+        procState[core] = ProcFree;
+        pending[core] = 0;
+    }
+    HwInstallNotify();
+    load(FirstWorker, BootProgram);
+    while (running > 0) {
+        u32 core = nextPending();
+        HwMask();
+        u32 notify = pending[core];
+        pending[core] = 0;
+        HwUnmask();
+        u32 kind = notify & abi.PmNotifyKindMask;
+        if (kind == abi.PmNotifyKindRequest) {
+            serveRequest(core, notify);
+        } else if (kind == abi.PmNotifyKindExited) {
+            serveExit(core, notify);
+        }
+    }
+    puts("ParticleMan kernel: every program has ended\n");
+    return 0x600D;
+}
