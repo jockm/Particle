@@ -41,7 +41,7 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
   (Documentation/working_rules.md, "Question numbers").
 * No code until we agree on everything; stop and ask on a real question,
   otherwise keep going.
-* Leave `Notes/` alone.
+* Leave `Documentation/Notes/` alone.
 * Never run anything on the Windows machine: give the commands instead.
 * Priorities: Particle, then Parcore, then firmware
   (Documentation/road_to_ghz.md, "Priorities"). The ParticleMan line is

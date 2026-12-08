@@ -98,6 +98,8 @@ In Mr4OS, starting a program or reading a file is very slow. From reading its co
 * **One request at a time, polled.** Core 0 serves OS calls from the same loop as the shell (`msg_pending`), with one shared sector buffer, and each read moves a small, fixed number of words and waits a full round trip before the next.
 * **Small receive FIFOs** (16 words) with flow control, so a sender often stalls.
 
+This matters all the more because programs are always loaded over channels, even on the Pano G2 with its DRAM: no core can reach another's memory (617; [boot_and_memory.md, 5.4](boot_and_memory.md#54-memory-on-the-pano-g2)).
+
 ParticleMan has the same shape, and one hop more on the Pano G2 (ThinServer, the I/O core, core 0, then the worker), so it would be as slow or slower if built the same way. Most of these causes are design choices, though, not limits of the hardware. The rules:
 
 1. **Tight copy loops, in assembly.** Each hop's inner loop is a `FIFO.R` and a post-increment store (`ST32 (Rr++), Rl`, the pointer modes), unrolled: about 2–3 cycles per 32-bit word, in the stub, in core 0's forwarding and in the I/O core. Particle's channels carry 32-bit words, twice Mr4OS's per operation.

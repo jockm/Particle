@@ -31,7 +31,8 @@ particle/
 │   ├── parcore_architecture.md        # Parcore: RISC-V emulation on a Particle cluster
 │   ├── road_to_ghz.md                 # What stands between the design and multi-GHz, to return to
 │   ├── configuration_guide.md         # CpuConfig, SystemVerilog generation, synthesis, VS Code tasks
-│   └── memory_map_and_conventions.md  # Memory map, vector layout and calling convention
+│   ├── memory_map_and_conventions.md  # Memory map, vector layout and calling convention
+│   └── Notes/                         # Project notes
 ├── Makefile                           # Build, test and tool targets ('make help')
 ├── action.json                        # Project file for the Action language server
 ├── pbuild, pbuild.cmd                 # Build (and run) a Particle program in one step
@@ -60,9 +61,8 @@ particle/
 │       ├── psim/                      # Instruction-accurate simulator & p4db
 │       └── vscode/                    # VS Code extensions for Action and Particle assembly
 ├── TableGen/                          # LLVM backend description of the Particle ISA
-├── third_party/
-│   └── riscv-tests/                   # Official RISC-V ISA tests (git submodule)
-└── Notes/                             # Project notes and proposals
+└── third_party/
+    └── riscv-tests/                   # Official RISC-V ISA tests (git submodule)
 ```
 
 ---
