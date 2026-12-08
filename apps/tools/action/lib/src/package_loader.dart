@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'ast.dart';
 import 'errors.dart';
+import 'interface.dart';
 import 'lexer.dart';
 import 'modules.dart';
 import 'packages.dart';
@@ -95,7 +96,13 @@ class PackageLoader {
 
   /// Loads the files of one package's folder, [sources], on their own, as
   /// an editor checks them: as if a program imported the package.
-  void loadPackage(List<String> sources) {
+  void loadPackage(List<String> given) {
+    // A library's interface file is written from these, not one of them
+    final sources = [for (final s in given) if (!s.endsWith(interfaceSuffix)) s];
+    if (sources.isEmpty) {
+      throw CompileError('${given.first}: an interface file is written by building the library; '
+          "give the library's source files");
+    }
     final folder = p.dirname(p.realPath(sources.first));
     _startDir = folder;
     _loadPrelude(sources.first, required: false);
@@ -148,7 +155,9 @@ class PackageLoader {
   }
 
   /// The package imported as [importPath] from [loc] (loading it first).
-  PackageInfo _import(String importPath, String loc) {
+  /// A dynamic import reads the library's interface (PM-621) when its
+  /// folder has one; anything else reads the package's source files.
+  PackageInfo _import(String importPath, String loc, {bool isDynamic = false}) {
     _module ??= findModule(_startDir);
     final module = _module;
     if (module == null) {
@@ -195,13 +204,17 @@ class PackageLoader {
     if (!dir.existsSync()) {
       throw CompileError("$loc: package '$importPath' not found (no folder $folder)");
     }
-    final files = dir
+    final all = dir
         .listSync()
         .whereType<File>()
         .map((f) => p.realPath(f.path))
         .where((f) => f.endsWith('.act'))
         .toList()
       ..sort();
+    final interfaces = all.where((f) => f.endsWith(interfaceSuffix)).toList();
+    final files = isDynamic && interfaces.isNotEmpty
+        ? interfaces
+        : all.where((f) => !f.endsWith(interfaceSuffix)).toList();
     final built = files.where(isBuilt).toList();
     if (built.isEmpty) {
       throw CompileError("$loc: package '$importPath' has no .act files for this build");
@@ -258,7 +271,7 @@ class PackageLoader {
           }
           addFile(res, false);
         } else {
-          final info = _import(target, loc);
+          final info = _import(target, loc, isDynamic: isDynamic);
           final as = alias ?? info.name;
           if (unit.imports.containsKey(as)) {
             throw CompileError("$loc: '$as' already names another import of this file; "

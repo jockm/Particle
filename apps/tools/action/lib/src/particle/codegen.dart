@@ -63,59 +63,59 @@ class CodeGen extends Checker {
   /// The stack pointer the startup code sets (`--stack-top`).
   final int stackTop;
 
-  /// What is made (`--emit`): `bare` or `program` (see
-  /// [CompileOptions.emit]). Not called `emit`: that is the method that
-  /// writes a line of assembly.
-  final String emitKind;
+  /// What is made (`--type`): `bare`, `program`, `module` or `library`
+  /// (see [CompileOptions.type]). Not called `emit` or `type`: the first is
+  /// the method that writes a line of assembly.
+  final String outputType;
 
   /// The name a `program` image carries in its header.
   final String imageName;
 
-  /// A ParticleMan program for the worker stub (`--emit program`): an image
+  /// A ParticleMan program for the worker stub (`--type program`): an image
   /// header at PmWorkerProgramBase and no vector table
   /// (Documentation/ParticleMan/contracts.md).
-  bool get _programMode => emitKind == 'program';
+  bool get _programMode => outputType == 'program';
 
-  /// A ParticleMan mini program (`--emit module`): position-independent,
+  /// A ParticleMan mini program (`--type module`): position-independent,
   /// with an image header, its entry at [moduleEntryName], and no vector
   /// table, zero page or heap of its own
   /// (Documentation/ParticleMan/modules.md, 7.3).
-  bool get _moduleMode => emitKind == 'module';
+  bool get _moduleMode => outputType == 'module';
 
   /// The function a mini program starts at (modules.md, 7.1).
   static const moduleEntryName = 'ModuleMain';
 
-  /// A ParticleMan dynamic library (`--emit library`): position-independent
+  /// A ParticleMan dynamic library (`--type library`): position-independent
   /// as a module is, exporting the `pub` functions of its own source files
   /// through a dispatcher (modules.md, 7.4).
-  bool get _libraryMode => emitKind == 'library';
+  bool get _libraryMode => outputType == 'library';
 
   /// Position-independent code: a module or a library (modules.md, 7.3).
   bool get _pic => _moduleMode || _libraryMode;
 
-  /// What `--emit` makes, as messages name it: `module` or `library`.
+  /// What `--type` makes, as messages name it: `module` or `library`.
   String get _picKind => _moduleMode ? 'module' : 'library';
 
-  /// `--emit library`: the exports its `.exports` file lists, in index order
+  /// `--type library`: the exports its `.exports` file lists, in index order
   /// (null when there is no file yet), and the version it gives. Set by the
   /// driver, which reads and writes the file.
   List<String>? previousExports;
   (int, int) libraryVersion = (1, 0);
 
-  /// `--emit library`: the real paths of the source files given to the
+  /// `--type library`: the real paths of the source files given to the
   /// compiler. Only their `pub` functions are exported, not those of a file
   /// they import.
   Set<String> exportSources = const {};
 
-  /// `--emit library`: the exports in index order, after [generate].
+  /// `--type library`: the exports in index order, after [generate].
   final List<String> exports = [];
 
-  /// `--emit library` made of a package's files: the package's prefix,
+  /// `--type library` made of a package's files: the package's prefix,
   /// which the names of its exports leave out (`add`, not `calc..add`).
   /// Set by the driver.
   String? libraryPrefix;
 
-  /// `--emit library`: the function each export calls, by export name.
+  /// `--type library`: the function each export calls, by export name.
   final Map<String, String> _exportLabels = {};
 
   /// The libraries the program imports `dynamic`, by package prefix, in
@@ -154,13 +154,13 @@ class CodeGen extends Checker {
       Backend? backend,
       Map<String, int> predefinedConstants = const {},
       int stackTop = 0x00010000,
-      String emit = 'bare',
+      String type = 'bare',
       String imageName = 'program'})
       : this._(backend ?? ParticleAsmBackend(), boundsCheck, referenceCheck,
-            predefinedConstants, stackTop, emit, imageName);
+            predefinedConstants, stackTop, type, imageName);
 
   CodeGen._(this.backend, this.boundsCheck, this.referenceCheck,
-      Map<String, int> predefinedConstants, this.stackTop, this.emitKind, this.imageName)
+      Map<String, int> predefinedConstants, this.stackTop, this.outputType, this.imageName)
       : super(backend, predefinedConstants: predefinedConstants) {
     backend.referenceCheck = referenceCheck;
   }
@@ -303,7 +303,7 @@ class CodeGen extends Checker {
     final hasMain = _funcDecls.any((f) => f.name == 'main');
     if (dynamicLibraries.isNotEmpty && !_programMode && !_pic) {
       throw CompileError("a dynamic import needs a ParticleMan image, which the loader links: "
-          '--emit program, module or library');
+          '--type program, module or library');
     }
     if (_pic) _checkPic(dataDecls, hasMain);
     _placeFastGlobals(dataDecls, hasMain);
@@ -694,7 +694,7 @@ class CodeGen extends Checker {
     }
   }
 
-  /// `--emit program`: the image header (the PmImage layout), then the
+  /// `--type program`: the image header (the PmImage layout), then the
   /// startup code. The worker stub has set the stack pointer; the startup
   /// code gives the `fast` globals their starting values, calls main, and
   /// exits with `TRAP 0`, main's result (or 0) in R1 as the exit status.
@@ -702,17 +702,17 @@ class CodeGen extends Checker {
   /// and fills in its two checksums.
   void _emitProgramImage(bool hasMain) {
     if (!hasMain) {
-      throw CompileError("--emit program: the program has no 'main'");
+      throw CompileError("--type program: the program has no 'main'");
     }
     if (_trapHandlers.isNotEmpty) {
-      throw CompileError('--emit program: trap handlers are not supported yet '
+      throw CompileError('--type program: trap handlers are not supported yet '
           '(a program\'s traps go to the worker stub, which does not take handlers yet)');
     }
     final mainDecl = _funcDecls.firstWhere((f) => f.name == 'main');
     final mainReturnsNothing = cleanType(mainDecl.retType) == 'void';
     asm.add(
         '; ------------------------------------------------------------------------------');
-    asm.add('; ParticleMan program image (--emit program): the header, then the startup code');
+    asm.add('; ParticleMan program image (--type program): the header, then the startup code');
     asm.add(
         '; ------------------------------------------------------------------------------');
     asm.add('.org    PmWorkerProgramBase');
@@ -751,7 +751,7 @@ class CodeGen extends Checker {
     asm.add('');
   }
 
-  /// `--emit program`: the heap starts where the loader says, past any
+  /// `--type program`: the heap starts where the loader says, past any
   /// libraries it put after the program (PM-620): the stub's HeapStart
   /// word, given to the allocator before main. 0 leaves the allocator to
   /// start the heap at the end of the image.
@@ -766,7 +766,7 @@ class CodeGen extends Checker {
     emitLabel(done);
   }
 
-  /// `--emit module` and `--emit library`: what position-independent code
+  /// `--type module` and `--type library`: what position-independent code
   /// may not have. It runs inside its host, which owns the zero page, the
   /// vectors and the heap (modules.md, 7.3).
   void _checkPic(List<VarDeclNode> dataDecls, bool hasMain) {
@@ -774,24 +774,24 @@ class CodeGen extends Checker {
     if (hasMain) {
       final instead =
           _moduleMode ? "its entry is '$moduleEntryName'" : 'it exports its pub functions';
-      throw CompileError("--emit $what: a $what has no 'main'; $instead");
+      throw CompileError("--type $what: a $what has no 'main'; $instead");
     }
     if (_moduleMode && !_funcDecls.any((f) => f.name == moduleEntryName)) {
-      throw CompileError("--emit module: the module has no '$moduleEntryName'");
+      throw CompileError("--type module: the module has no '$moduleEntryName'");
     }
     if (_trapHandlers.isNotEmpty) {
-      throw CompileError('--emit $what: a $what has no trap handlers: the vectors belong to its host');
+      throw CompileError('--type $what: a $what has no trap handlers: the vectors belong to its host');
     }
     for (final d in dataDecls) {
       if (d.isFast && !d.isConst) {
-        throw CompileError("--emit $what: 'fast' global '${sourceName(d.name)}': "
+        throw CompileError("--type $what: 'fast' global '${sourceName(d.name)}': "
             'a $what has no zero page (it belongs to its host)');
       }
     }
     if (_libraryMode) _chooseExports();
   }
 
-  /// `--emit library`: the exports, in index order. Those the `.exports`
+  /// `--type library`: the exports, in index order. Those the `.exports`
   /// file lists keep their indices, so a program built against an older
   /// version still calls the right function; each `pub` function not yet
   /// listed is added at the end, in the order of the source. A listed
@@ -804,12 +804,12 @@ class CodeGen extends Checker {
     ];
     for (final f in own) {
       if (f.isInline) {
-        throw CompileError("--emit library: '${sourceName(f.name)}' is inline, and an export "
+        throw CompileError("--type library: '${sourceName(f.name)}' is inline, and an export "
                 'is called through the dispatcher')
             .at(f.loc);
       }
       if (f.body == null) {
-        throw CompileError("--emit library: '${sourceName(f.name)}' has no body in the library's "
+        throw CompileError("--type library: '${sourceName(f.name)}' has no body in the library's "
                 'own source, so it cannot be exported')
             .at(f.loc);
       }
@@ -826,7 +826,7 @@ class CodeGen extends Checker {
     final before = previousExports ?? const <String>[];
     for (var i = 0; i < before.length; i++) {
       if (!names.contains(before[i])) {
-        throw CompileError("--emit library: '${sourceName(before[i])}' is export $i in the "
+        throw CompileError("--type library: '${sourceName(before[i])}' is export $i in the "
             "library's .exports file, but is no longer one of its pub functions: make it pub "
             'again, or raise the major version in the .exports file and take it out of the list');
       }
@@ -836,7 +836,7 @@ class CodeGen extends Checker {
       ..addAll(before)
       ..addAll(names.where((n) => !before.contains(n)));
     if (exports.isEmpty) {
-      throw CompileError('--emit library: the library has no pub functions to export');
+      throw CompileError('--type library: the library has no pub functions to export');
     }
   }
 
@@ -850,7 +850,7 @@ class CodeGen extends Checker {
     return line > 0 && exportSources.contains(loc.substring(0, line));
   }
 
-  /// `--emit module` and `--emit library`: allocation uses the host's
+  /// `--type module` and `--type library`: allocation uses the host's
   /// allocator (PM-619). Each call of the runtime's allocator in the code of
   /// [funcName] (from asm line [from]) becomes a call of the host's, through
   /// the [hostImportName] import, as a library's function is called. Any
@@ -866,7 +866,7 @@ class CodeGen extends Checker {
         if (e.value == routine) export = e.key;
       }
       if (export == null) {
-        throw CompileError("--emit $_picKind: '${sourceName(funcName)}' calls the runtime's "
+        throw CompileError("--type $_picKind: '${sourceName(funcName)}' calls the runtime's "
             "'$routine', which a $_picKind has no way to reach");
       }
       _usesHost = true;
@@ -883,7 +883,7 @@ class CodeGen extends Checker {
     }
   }
 
-  /// `--emit module` and `--emit library`: the image header, for an image
+  /// `--type module` and `--type library`: the image header, for an image
   /// that loads anywhere (LoadAddress 0). A mini program starts at
   /// [moduleEntryName]; a library's entry is its dispatcher, and its header
   /// gives its export table and version. The code is assembled at
@@ -897,8 +897,8 @@ class CodeGen extends Checker {
     asm.add(
         '; ------------------------------------------------------------------------------');
     asm.add(library
-        ? '; ParticleMan dynamic library image (--emit library): position-independent'
-        : '; ParticleMan mini program image (--emit module): position-independent');
+        ? '; ParticleMan dynamic library image (--type library): position-independent'
+        : '; ParticleMan mini program image (--type module): position-independent');
     asm.add(
         '; ------------------------------------------------------------------------------');
     asm.add('.ifndef PmModuleBuildBase');
@@ -1017,7 +1017,7 @@ class CodeGen extends Checker {
     }
   }
 
-  /// `--emit library`: the dispatcher (modules.md, 7.4). A call puts the
+  /// `--type library`: the dispatcher (modules.md, 7.4). A call puts the
   /// export's index in R12 and calls it like a function, so R1-R4, the
   /// stack (with a fifth argument and up) and R14 are the function's own;
   /// the dispatcher uses only R11-R13, which a call may clobber. An index
@@ -1065,7 +1065,7 @@ class CodeGen extends Checker {
     asm.add('');
   }
 
-  /// `--emit library`: the export table (the PmExports layout): the count
+  /// `--type library`: the export table (the PmExports layout): the count
   /// and the dispatcher's offset, then the offset of each export's name.
   void _emitExportTable() {
     asm.add(

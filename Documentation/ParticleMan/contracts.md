@@ -36,7 +36,7 @@ The maps are in [boot_and_memory.md, 5](boot_and_memory.md#5-memory-maps-propose
 **A worker:**
 
 * `PmStubZeroPageBase` up to `PmStubZeroPageBytes`: the stub's words, laid out by the `PmStubZp` group. `PmStubZpStartupMarkerOffset` holds `PmStartupMarker` while a program runs (decision B).
-* From `PmProgramZeroPageBase`: the program's `fast` globals. Today's compiler starts them at `0x0004`; `--emit program` starts them here (toolchain.md, 13.2).
+* From `PmProgramZeroPageBase`: the program's `fast` globals. Today's compiler starts them at `0x0004`; `--type program` starts them here (toolchain.md, 13.2).
 * `PmTrapWordsBase` and `PmVectorTableBase`: as every Particle program has them. The stub owns the vectors.
 * `PmWorkerStubBase` up to `PmWorkerProgramBase`: the stub.
 * `PmWorkerProgramBase`: the program's image (programs aren't position-independent, 596).

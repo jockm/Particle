@@ -34,9 +34,9 @@ particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
 	@echo "  make particleman-abi        - Regenerate the ABI constants from $(PM_ABI_DIR)/particleman_abi.json"
 	@echo "  make test-particleman-abi   - Check the ABI constants: generator tests, files current, Action and pasm values"
-	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --emit program"
-	@echo "  make test-particleman-modules - Phase 3: mini programs built with --emit module, linked and run at two addresses"
-	@echo "  make test-particleman-libraries - Phase 3: libraries built with --emit library, called through their dispatcher at two addresses"
+	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --type program"
+	@echo "  make test-particleman-modules - Phase 3: mini programs built with --type module, linked and run at two addresses"
+	@echo "  make test-particleman-libraries - Phase 3: libraries built with --type library, called through their dispatcher at two addresses"
 	@echo "  make test-particleman-imports - Phase 3: programs that import the calc library dynamic, run by the worker stub"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
@@ -62,7 +62,7 @@ test-particleman-abi: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@echo "[PASS] ParticleMan ABI"
 	@$(DOT_CLEAN_CMD)
 
-# Phase 2: each apps/particleman/tests/prog_*.act is built with --emit program,
+# Phase 2: each apps/particleman/tests/prog_*.act is built with --type program,
 # sealed and checked by the packer, and run by the worker stub in psim; its
 # "// expect:" line is what the stub must print. Then the stub alone must say
 # "no program" and fail.
@@ -79,7 +79,7 @@ test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		want=$$(sed -n 's|^// expect: ||p' "$$src"); \
 		echo "----------------------------------------------------------------"; \
 		echo "Testing: $$src (expect: $$want)"; \
-		$(PBUILD) --emit program "$$src" -o "$(PM_BUILD_DIR)/$$base.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PBUILD) --type program "$$src" -o "$(PM_BUILD_DIR)/$$base.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) extract "$(PM_BUILD_DIR)/$$base.bin" --base $(PM_PROGRAM_BASE) -o "$$prg" || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) seal "$$prg" || { echo "[FAIL] $$prg is not a good image"; failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) check "$$prg" > /dev/null || { failed=1; continue; }; \
@@ -98,7 +98,7 @@ test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	echo "[PASS] ParticleMan stub"
 	@$(DOT_CLEAN_CMD)
 
-# Phase 3: position-independent images, tested in psim. $(1) is what --emit
+# Phase 3: position-independent images, tested in psim. $(1) is what --type
 # makes (module or library), $(2) the tests' prefix in apps/particleman/tests,
 # $(3) the host's source and $(4) the pasm define that gives the host the image's
 # address. Each test is built at PM_PROGRAM_BASE and again at PM_MODULE_BASE_B;
@@ -119,7 +119,7 @@ define pm_pic_test
 		want=$$(sed -n 's|^// expect: ||p' "$$src"); \
 		echo "----------------------------------------------------------------"; \
 		echo "Testing: $$src (expect: $$want)"; \
-		$(PBUILD) --emit $(1) "$$src" -o "$(PM_BUILD_DIR)/$$base.a.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PBUILD) --type $(1) "$$src" -o "$(PM_BUILD_DIR)/$$base.a.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
 		$(PBUILD) "build/$$base.asm" -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o "$(PM_BUILD_DIR)/$$base.b.bin" || { echo "[FAIL] second build failed for $$src"; failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) link "$(PM_BUILD_DIR)/$$base.a.bin" "$(PM_BUILD_DIR)/$$base.b.bin" \
 			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o "$$mod" || { echo "[FAIL] $$src did not link"; failed=1; continue; }; \
@@ -149,7 +149,7 @@ test-particleman-libraries: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	$(call pm_pic_test,library,lib_,$(PM_LIB_HOST_SRC),PmLibraryAt)
 
 # Phase 3: the calc library (a package) is built twice, linked, and placed at
-# PM_CALC_AT; each apps/particleman/tests/imp_*.act is built with --emit program,
+# PM_CALC_AT; each apps/particleman/tests/imp_*.act is built with --type program,
 # bound to it (pm_image.py bind, standing in for the loader: it checks the
 # version and fills the import slot), and run by the worker stub with the
 # library beside it. The program is calc's host too: calc's allocations go to
@@ -159,7 +159,7 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "==> ParticleMan: the calc library..."
 	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN)
-	@$(PBUILD) --emit library $(PM_CALC_SRC) -o $(PM_BUILD_DIR)/calc.a.bin
+	@$(PBUILD) --type library $(PM_CALC_SRC) -o $(PM_BUILD_DIR)/calc.a.bin
 	@$(PBUILD) build/calc.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/calc.b.bin
 	@$(PYTHON) $(PM_IMAGE) link $(PM_BUILD_DIR)/calc.a.bin $(PM_BUILD_DIR)/calc.b.bin \
 		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/calc.mod
@@ -173,7 +173,7 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		want=$$(sed -n 's|^// expect: ||p' "$$src"); \
 		echo "----------------------------------------------------------------"; \
 		echo "Testing: $$src (expect: $$want)"; \
-		$(PBUILD) --emit program "$$src" -o "$(PM_BUILD_DIR)/$$base.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PBUILD) --type program "$$src" -o "$(PM_BUILD_DIR)/$$base.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) extract "$(PM_BUILD_DIR)/$$base.bin" --base $(PM_PROGRAM_BASE) -o "$$prg" > /dev/null || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) seal "$$prg" > /dev/null || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) bind "$$prg" --library "$(PM_BUILD_DIR)/calc.mod@$(PM_CALC_AT)" -o "$$prg.bound" || { failed=1; continue; }; \
@@ -192,7 +192,7 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 
 test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports
 
-# The assembly the compiler writes for apps/bench, by default (no --emit): run it
+# The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.
 particleman-bench-asm: $(ACTION_BIN)
 	@mkdir -p $(PM_BENCH_OUT)

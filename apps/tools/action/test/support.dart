@@ -13,7 +13,7 @@ String compileSource(String source,
     bool boundsCheck = true,
     bool referenceCheck = true,
     int stackTop = defaultStackTop,
-    String emit = 'bare',
+    String type = 'bare',
     List<CompileNote>? notes}) {
   final dir = Directory.systemTemp.createTempSync('action_test_');
   try {
@@ -30,7 +30,7 @@ String compileSource(String source,
             boundsCheck: boundsCheck,
             referenceCheck: referenceCheck,
             stackTop: stackTop,
-            emit: emit),
+            type: type),
         notes: notes);
   } finally {
     dir.deleteSync(recursive: true);

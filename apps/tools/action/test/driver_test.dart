@@ -361,12 +361,12 @@ pub u32 Point.sum() {
     });
     tearDown(() => dir.deleteSync(recursive: true));
 
-    String build(String rel, String emit) => compile(['${dir.path}/$rel'],
-        options: CompileOptions(includeDirs: [libDir], emit: emit));
+    String build(String rel, String type) => compile(['${dir.path}/$rel'],
+        options: CompileOptions(includeDirs: [libDir], type: type));
 
-    String? errorOf(String rel, String emit) {
+    String? errorOf(String rel, String type) {
       try {
-        build(rel, emit);
+        build(rel, type);
         return null;
       } on CompileError catch (e) {
         return e.message.replaceAll('${dir.path}/', '');
@@ -430,6 +430,35 @@ pub u32 Point.sum() {
       final asm = build('main.act', 'module');
       expect(asm, contains('LEA     R14, _PmImportSlot0'));
       expect(asm, contains('.word   0, _PmImports - _PmImageStart, 0'));
+    });
+
+    test('building a library writes its interface: its pub declarations, prototypes for its functions', () {
+      build('geo/geo.act', 'library');
+      final text = File('${dir.path}/geo/geo.interface.act').readAsStringSync();
+      expect(text, contains('package geo;'));
+      expect(text, contains('pub type Point {'));
+      expect(text, contains('pub const u32 UNIT = 3;'));
+      expect(text, contains('pub void init(Point p, u32 x);'));
+      expect(text, contains('pub u32 Point.sum();'));
+      expect(text, isNot(contains('made')), reason: 'a global, and not pub');
+      expect(text, isNot(contains('return')), reason: 'no bodies');
+    });
+
+    test('a dynamic import builds against the interface, without the source', () {
+      build('geo/geo.act', 'library');
+      File('${dir.path}/geo/geo.act').deleteSync();
+      write('main.act', prog);
+      final asm = build('main.act', 'program');
+      expect(asm, contains('LD      R12, 0'));
+      expect(asm, contains('LD      R12, 1'));
+      expect(asm, contains('JMP     R13, R14'));
+    });
+
+    test('a normal import reads the source, not the interface', () {
+      build('geo/geo.act', 'library');
+      write('main.act', 'package main;\nimport "example.com/m/geo";\n'
+          'u32 main() { geo.Point p; geo.init(p, 2); return p.sum(); }\n');
+      expect(build('main.act', 'bare'), contains('_geo..init:'));
     });
 
     test('errors about dynamic imports', () {

@@ -10,6 +10,7 @@ import 'particle/backend.dart';
 import 'particle/particle.dart';
 import 'compiler.dart';
 import 'errors.dart';
+import 'interface.dart';
 import 'lexer.dart';
 import 'package_loader.dart';
 import 'packages.dart';
@@ -54,14 +55,14 @@ class CompileOptions {
   /// package's folder: their `package` line names the package, not `main`.
   final bool asPackage;
 
-  /// What the Particle compiler makes (`--emit`), one of [emitKinds]:
+  /// What the Particle compiler makes (`--type`), one of [outputTypes]:
   /// `bare`, a program that owns the whole core (its vector table at
   /// 0x100); `program`, a ParticleMan program run by the worker stub;
   /// `module`, a position-independent ParticleMan mini program whose entry
   /// is `ModuleMain`; or `library`, a position-independent ParticleMan
   /// dynamic library that exports its `pub` functions through a dispatcher
   /// (Documentation/ParticleMan/contracts.md). The LLVM compiler ignores it.
-  final String emit;
+  final String type;
 
   const CompileOptions(
       {this.includeDirs = const [],
@@ -73,7 +74,7 @@ class CompileOptions {
       this.os,
       this.stackTop = defaultStackTop,
       this.asPackage = false,
-      this.emit = 'bare'});
+      this.type = 'bare'});
 
   /// The operating system this build is for.
   String? get buildOs => os ?? defaultOs(target);
@@ -89,16 +90,16 @@ class CompileOptions {
       os: os,
       stackTop: stackTop,
       asPackage: asPackage,
-      emit: emit);
+      type: type);
 }
 
 /// The stack pointer set at startup when `--stack-top` is not given.
 const defaultStackTop = 0x00010000;
 
-/// The values of `--emit` (see [CompileOptions.emit]), the default first.
-const emitKinds = ['bare', 'program', 'module', 'library'];
+/// The values of `--type` (see [CompileOptions.type]), the default first.
+const outputTypes = ['bare', 'program', 'module', 'library'];
 
-/// `--emit library`: the file that keeps a library's exports in index order,
+/// `--type library`: the file that keeps a library's exports in index order,
 /// beside its first source file, named after it (modules.md, 7.4).
 String exportsPathOf(List<String> sources) => p.join(
     p.dirname(sources.first), '${p.withoutExtension(p.basename(sources.first))}.exports');
@@ -151,7 +152,7 @@ class ExportsFile {
   /// The file's text, for library [library].
   String format(String library) => [
         "# The exports of library '$library', in index order. Kept by the Action",
-        '# compiler (--emit library), which adds each new pub function at the end.',
+        '# compiler (--type library), which adds each new pub function at the end.',
         '# An index never changes within a major version: to take an export out,',
         '# raise the major version here and take it out of the list (modules.md, 7.4).',
         'version ${version.$1}.${version.$2}',
@@ -272,7 +273,7 @@ ProgramNode _loadOnce(
         aliases: aliases,
         predefined: parseDefines(options.defines).keys.toSet());
     // A library made of a package's files is loaded as the package itself
-    if (options.asPackage || options.emit == 'library') {
+    if (options.asPackage || options.type == 'library') {
       loader.loadPackage(builtSources);
     } else {
       loader.loadProgram(builtSources);
@@ -405,7 +406,7 @@ ImportedLibrary importedLibrary(PackageInfo info) {
   final path = p.join(info.folder, '${info.name}.exports');
   if (!File(path).existsSync()) {
     throw CompileError("library '${info.name}' (${info.path}) has no $path: build the library "
-        'first (--emit library), which writes it');
+        'first (--type library), which writes it');
   }
   final file = ExportsFile.parse(File(path).readAsStringSync(), path);
   return ImportedLibrary(info.prefix, info.name, file.version,
@@ -423,11 +424,11 @@ String compile(List<String> sources,
   final predefined = parseDefines(options.defines);
   final mergedAst = loadProgram(sources, options.forTarget('particle'));
   // A library made of a package's files is named after the package
-  final ownPackage = options.emit == 'library' && sources.isNotEmpty
+  final ownPackage = options.type == 'library' && sources.isNotEmpty
       ? _packageIn(mergedAst, p.dirname(p.realPath(sources.first)))
       : null;
   // A library keeps its exports' indices in its .exports file
-  final exportsPath = options.emit != 'library' || sources.isEmpty
+  final exportsPath = options.type != 'library' || sources.isEmpty
       ? null
       : ownPackage != null
           ? p.join(ownPackage.folder, '${ownPackage.name}.exports')
@@ -443,7 +444,7 @@ String compile(List<String> sources,
       backend: backend ?? ParticleAsmBackend(),
       predefinedConstants: predefined,
       stackTop: options.stackTop,
-      emit: options.emit,
+      type: options.type,
       imageName: imageName);
   if (exportsPath != null) {
     cg.previousExports = exportsFile?.names;
@@ -462,6 +463,16 @@ String compile(List<String> sources,
         (exportsFile == null || exportsFile.names.join('\n') != cg.exports.join('\n'))) {
       File(exportsPath)
           .writeAsStringSync(ExportsFile(cg.libraryVersion, cg.exports).format(imageName));
+    }
+    // A library made of a package writes its interface (PM-621)
+    if (ownPackage != null) {
+      final path = p.join(ownPackage.folder, '${ownPackage.name}$interfaceSuffix');
+      final text = libraryInterface(ownPackage.name, cg.libraryVersion, [
+        for (final s in sources)
+          if (!s.endsWith(interfaceSuffix)) p.realPath(s)
+      ]);
+      final file = File(path);
+      if (!file.existsSync() || file.readAsStringSync() != text) file.writeAsStringSync(text);
     }
     return out;
   } finally {
