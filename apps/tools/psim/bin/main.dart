@@ -6,6 +6,7 @@
 
 import "dart:io";
 import "../lib/cluster.dart";
+import "../lib/console_input.dart";
 import "../lib/core.dart";
 import "../lib/line_reader.dart";
 
@@ -319,6 +320,7 @@ Future<void> main(List<String> args) async {
   var coreId = 0;
   var loadOverlap = false;
   var wideFetch = false;
+  var consoleIn = false;
   var coreOptions = false;
   // --load FILE@ADDR: more binaries for a single core (a ParticleMan worker's
   // stub and its program, say)
@@ -392,6 +394,9 @@ Future<void> main(List<String> args) async {
     } else if (arg == "--wide-fetch") {
       wideFetch = true;
       coreOptions = true;
+    } else if (arg == "--console-input") {
+      consoleIn = true;
+      coreOptions = true;
     } else if (arg == "-C" || arg == "--cluster") {
       if (i + 1 >= args.length) {
         stderr.writeln("[ERROR] $arg needs a cluster file");
@@ -428,7 +433,7 @@ Future<void> main(List<String> args) async {
       return;
     }
     if (leftOut.isNotEmpty || coreOptions) {
-      stderr.writeln("[ERROR] With -C, set multiplier, divider, pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, wide_fetch, mem_size and clock_khz per core in the cluster file");
+      stderr.writeln("[ERROR] With -C, set multiplier, divider, pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, wide_fetch, mem_size, clock_khz and console_input per core in the cluster file");
       exitCode = exitPsimError;
       return;
     }
@@ -479,12 +484,43 @@ Future<void> main(List<String> args) async {
     stdout.writeln("Loaded ${bytes.length} bytes at 0x${addr.toRadixString(16).toUpperCase().padLeft(8, '0')} from $path.");
   }
 
+  if (consoleIn && (debug || binary == null)) {
+    stderr.writeln("[ERROR] --console-input can't be used in the debugger yet");
+    exitCode = exitPsimError;
+    return;
+  }
   if (debug || binary == null) {
     Debugger(core, maxCycles: maxCycles).cmdloop();
+  } else if (consoleIn) {
+    // The host's input into channel 0: run with Dart's event loop, and wait
+    // for input when the core waits for it
+    final console = ConsoleInput(core)..open();
+    var sinceYield = 0;
+    try {
+      while (!core.halted && core.cycleCount < maxCycles) {
+        console.deliver();
+        core.step();
+        if (console.coreWaits && !console.hasPending) {
+          if (console.ended) {
+            stdout.writeln("\n[SIM] The console input ended while the core waits for it");
+            exitCode = exitDeadlock;
+            return;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        } else if (++sinceYield >= 20000) {
+          sinceYield = 0;
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+    } finally {
+      console.close();
+    }
   } else {
     while (!core.halted && core.cycleCount < maxCycles) {
       core.step();
     }
+  }
+  if (!debug && binary != null) {
     stdout.writeln("Simulation completed in ${core.cycleCount} cycles. PC = 0x${core.pc.toRadixString(16).toUpperCase().padLeft(8, '0')}");
     if (core.halted) {
       if (core.haltCode == ParticleCore.exitPcOutOfMemory) {
@@ -511,15 +547,15 @@ Future<void> runCluster(String path,
   }
   stdout.writeln("Loaded cluster of ${cluster.cores.length} cores: ${cluster.names.join(", ")}.");
   if (debug) {
-    if (cluster.devices.isNotEmpty) {
-      stderr.writeln("[ERROR] A cluster with a udp_device can't be run in the debugger yet");
+    if (cluster.hasHostInput) {
+      stderr.writeln("[ERROR] A cluster with a udp_device or console_input can't be run in the debugger yet");
       exitCode = exitPsimError;
       return;
     }
     Debugger.cluster(cluster, maxCycles: maxCycles).cmdloop();
     return;
   }
-  if (cluster.devices.isNotEmpty) {
+  if (cluster.hasHostInput) {
     try {
       await cluster.openDevices();
     } on SocketException catch (e) {
@@ -541,9 +577,9 @@ Future<void> runCluster(String path,
         exitCode = exitDeadlock;
         return;
       }
-      // With a UDP device, datagrams arrive through Dart's event loop: let it
-      // run now and then, and wait for one when nothing else can happen
-      if (cluster.devices.isNotEmpty) {
+      // Datagrams and keys arrive through Dart's event loop: let it run now
+      // and then, and wait for one when nothing else can happen
+      if (cluster.hasHostInput) {
         if (cluster.waitingOnHost) {
           await Future<void>.delayed(const Duration(milliseconds: 1));
         } else if (++sinceYield >= 20000) {

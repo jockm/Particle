@@ -39,7 +39,7 @@ particleman-help:
 	@echo "  make test-particleman-libraries - Phase 3: libraries built with --type library, called through their dispatcher at two addresses"
 	@echo "  make test-particleman-imports - Phase 3: programs that import the calc library dynamic, run by the worker stub"
 	@echo "  make test-particleman-drivers - Phase 3: drivers built with --type driver, checked against the driver interface"
-	@echo "  make test-particleman-psim  - Phase 4: a datagram from the host echoed by core 0 through the I/O core and psim's UDP device"
+	@echo "  make test-particleman-psim  - Phase 4: psim's UDP device (a datagram echoed through the I/O core and core 0) and console input"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -211,9 +211,11 @@ test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	echo "[PASS] ParticleMan driver tests"
 	@$(DOT_CLEAN_CMD)
 
-# Phase 4: psim's UDP device. echo.json runs core 0 and the I/O core; echo_test.py
-# sends a datagram from the host to the device, and core 0 must send it back
-# through the I/O core.
+# Phase 4: psim's UDP device and console input. echo.json runs core 0 and the
+# I/O core; echo_test.py sends a datagram from the host to the device, and core 0
+# must send it back through the I/O core. console_echo.bin echoes a line piped
+# into psim --console-input; input that ends before the newline ends the run
+# with exit 19.
 PM_PSIM_DIR       := apps/particleman/psim
 PM_PSIM_BUILD_DIR := $(PM_BUILD_DIR)/psim
 test-particleman-psim: $(PSIM) $(PASM_BIN)
@@ -223,8 +225,18 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	done
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/echo.json (expect: the datagram back, unchanged)"
-	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port && \
-		echo "[PASS] ParticleMan psim tests" || { echo "[FAIL] ParticleMan psim tests"; exit 1; }
+	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port || \
+		{ echo "[FAIL] ParticleMan psim tests"; exit 1; }
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: console input (expect: hello echoed, R1=0x00000006; then input that ends early, exit 19)"
+	@out=$$(printf 'hello\n' | $(PSIM) --console-input $(PM_PSIM_BUILD_DIR)/console_echo.bin); code=$$?; \
+	echo "$$out" | grep -E "^hello|Trap 0"; \
+	if [ $$code -ne 0 ] || ! echo "$$out" | grep -q "^hello" || ! echo "$$out" | grep -qF "R1=0x00000006"; then \
+		echo "[FAIL] ParticleMan psim tests: console input"; exit 1; fi
+	@out=$$(printf 'hi' | $(PSIM) --console-input $(PM_PSIM_BUILD_DIR)/console_echo.bin); code=$$?; \
+	echo "$$out" | grep -F "console input ended"; \
+	if [ $$code -ne 19 ]; then echo "[FAIL] ParticleMan psim tests: ended input gave exit $$code, not 19"; exit 1; fi
+	@echo "[PASS] ParticleMan psim tests"
 	@$(DOT_CLEAN_CMD)
 
 test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim

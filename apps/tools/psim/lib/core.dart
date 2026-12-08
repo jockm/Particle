@@ -249,6 +249,11 @@ class ParticleCore {
   /// What the device receives it puts in the channel's queue itself.
   final List<void Function(int word)?> txDevices = List.filled(4, null);
 
+  /// Whether the host's input goes into channel 0 (psim's console input):
+  /// then what the core writes to an unrouted channel 0 is printed only, not
+  /// also put into its own channel 0, where it would read it back.
+  bool consoleInput = false;
+
   /// The network this core's channels go through, or null.
   NetworkPort? network;
 
@@ -1041,7 +1046,7 @@ class ParticleCore {
           stdout.writeCharCode(r[rr] & 0xFF);
         }
         final q = _txQueue(fid);
-        if (q.length < 256) {
+        if (q.length < 256 && !(fid == 0 && route == null && consoleInput)) {
           q.add(r[rr]);
         }
       }

@@ -10,6 +10,7 @@ import "dart:convert";
 import "dart:io";
 import "dart:typed_data";
 
+import "console_input.dart";
 import "core.dart";
 import "ring.dart";
 import "udp_device.dart";
@@ -40,10 +41,13 @@ class Cluster {
   /// ParticleMan's UDP devices ("udp_device"), at most one a core.
   final List<UdpDevice> devices;
 
+  /// The host's input into one core's channel 0 ("console_input"), or null.
+  final ConsoleInput? console;
+
   /// Lock-step cycles run.
   int cycles = 0;
 
-  Cluster._(this.cores, this.ids, this.names, this.ring, this.devices);
+  Cluster._(this.cores, this.ids, this.names, this.ring, this.devices, this.console);
 
   /// Reads the cluster described by the JSON file at [path]. Binary paths
   /// are relative to the file's folder. [exitOnReset] is psim's
@@ -171,6 +175,17 @@ class Cluster {
       cores[i].txDevices[ch] = device.write;
       devices.add(device);
     }
+
+    // The host's input into channel 0 of one core
+    ConsoleInput? console;
+    for (var i = 0; i < cores.length; i++) {
+      final on = (coreList[i] as Map<String, dynamic>)["console_input"];
+      if (on == null || on == false) continue;
+      if (on != true) throw ClusterConfigError("console_input of core ${ids[i]} must be true or false");
+      if (console != null) throw ClusterConfigError("console_input is on for more than one core");
+      if (cores[i].txRoutes[0] != null) throw ClusterConfigError("core ${ids[i]}: console_input needs channel 0 not routed");
+      console = ConsoleInput(cores[i]);
+    }
     for (var i = 0; i < cores.length; i++) {
       final entry = coreList[i] as Map<String, dynamic>;
       final routes = (entry["fifo_connections"] as Map?)?["tx"];
@@ -248,20 +263,26 @@ class Cluster {
         return cores[t].acceptMbox(vector, value, ids[source]);
       };
     }
-    return Cluster._(cores, ids, names, ring, devices);
+    return Cluster._(cores, ids, names, ring, devices, console);
   }
 
-  /// Opens the UDP devices' sockets.
+  /// Whether something on the host feeds the cluster: a UDP device, or
+  /// console input. Then psim runs it with Dart's event loop.
+  bool get hasHostInput => devices.isNotEmpty || console != null;
+
+  /// Opens the UDP devices' sockets and the console input.
   Future<void> openDevices() async {
     for (final d in devices) {
       await d.open();
     }
+    console?.open();
   }
 
   void closeDevices() {
     for (final d in devices) {
       d.close();
     }
+    console?.close();
   }
 
   /// Runs one lock-step cycle.
@@ -269,6 +290,7 @@ class Cluster {
     for (final d in devices) {
       d.deliver();
     }
+    console?.deliver();
     for (final c in cores) {
       if (!c.halted) c.step();
     }
@@ -288,14 +310,21 @@ class Cluster {
         (ring == null || ring!.idle);
   }
 
-  /// Whether no core can make progress. With a UDP device, a datagram from
-  /// the host may still come: that is [waitingOnHost] instead.
-  bool get deadlocked => devices.isEmpty && _allWaiting;
+  /// Whether the host may still give the cluster something: a UDP device
+  /// (a datagram can always come), or console input not ended.
+  bool get _hostLive => devices.isNotEmpty || (console?.live ?? false);
 
-  /// Whether every core waits, and only a datagram from the host can wake
-  /// one: psim waits for it.
+  /// Whether no core can make progress. While the host may still give it
+  /// something, that is [waitingOnHost] instead.
+  bool get deadlocked => !_hostLive && _allWaiting;
+
+  /// Whether every core waits, and only the host can wake one: psim waits
+  /// for a datagram or a key.
   bool get waitingOnHost =>
-      devices.isNotEmpty && _allWaiting && !devices.any((d) => d.hasPending);
+      _hostLive &&
+      _allWaiting &&
+      !devices.any((d) => d.hasPending) &&
+      !(console?.hasPending ?? false);
 
   /// One line per waiting core, for the deadlock message.
   List<String> get waiting => [
