@@ -906,9 +906,9 @@ void main() {
     });
   });
 
-  group('--emit program (ParticleMan)', () {
+  group('--type program (ParticleMan)', () {
     test('writes the image header at the program base, and no vector table', () {
-      final asm = compileSource('u32 main() { return 7; }', emit: 'program');
+      final asm = compileSource('u32 main() { return 7; }', type: 'program');
       expect(asm, contains('.include "lib/particleman/abi/abi.inc"'));
       expect(asm, contains('.org    PmWorkerProgramBase'));
       expect(asm, contains('_PmImageStart:'));
@@ -927,7 +927,7 @@ void main() {
     });
 
     test('the startup code calls main and exits with its result', () {
-      final asm = compileSource('u32 main() { return 7; }', emit: 'program');
+      final asm = compileSource('u32 main() { return 7; }', type: 'program');
       final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('TRAP    0'));
       expect(start, contains('RCALL   _main'));
       expect(start, isNot(contains('LD      R1, 0')));
@@ -939,7 +939,7 @@ void main() {
     });
 
     test('a main that returns nothing exits with status 0', () {
-      final asm = compileSource('void main() { }', emit: 'program');
+      final asm = compileSource('void main() { }', type: 'program');
       final start = asm.substring(asm.indexOf('_start:'));
       expect(start, contains('LD      R1, 0'));
       expect(start.indexOf('LD      R1, 0'), lessThan(start.indexOf('TRAP    0')));
@@ -950,22 +950,22 @@ void main() {
         fast u32 first;
         fast u32 second;
         void main() { first = 1; second = 2; }
-      ''', emit: 'program');
+      ''', type: 'program');
       final main = functionBody(asm, 'main');
       expect(main, contains('LD      R14, 32'));
       expect(main, contains('LD      R14, 36'));
     });
 
     test('a program needs main, and trap handlers are not supported yet', () {
-      expect(() => compileSource('u32 f() { return 1; }', emit: 'program'),
+      expect(() => compileSource('u32 f() { return 1; }', type: 'program'),
           throwsA(isA<CompileError>()));
       expect(
-          () => compileSource('trap(3) onTick() { } void main() { }', emit: 'program'),
+          () => compileSource('trap(3) onTick() { } void main() { }', type: 'program'),
           throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('trap handlers'))));
     });
 
     test('the startup code gives the allocator the heap start the loader wrote', () {
-      final asm = compileSource('u32 main() { return 7; }', emit: 'program');
+      final asm = compileSource('u32 main() { return 7; }', type: 'program');
       final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('RCALL   _main'));
       expect(start, contains('LD      R14, 20'), reason: "the stub's HeapStart word");
       expect(start, contains('LOAD32  R13, _heap_ptr'));
@@ -981,7 +981,7 @@ void main() {
     });
   });
 
-  group('--emit module (ParticleMan)', () {
+  group('--type module (ParticleMan)', () {
     const mini = '''
       type Op = fn(u32) -> u32;
       u32 inc(u32 v) { return v + 1; }
@@ -997,7 +997,7 @@ void main() {
     ''';
 
     test('writes a header that loads anywhere and starts at ModuleMain', () {
-      final asm = compileSource(mini, emit: 'module');
+      final asm = compileSource(mini, type: 'module');
       expect(asm, contains('.include "lib/particleman/abi/abi.inc"'));
       expect(asm, contains('.ifndef PmModuleBuildBase'));
       expect(asm, contains('.org    PmModuleBuildBase'));
@@ -1012,7 +1012,7 @@ void main() {
     });
 
     test('addresses are PC-relative (LEA), never LOAD32 of a label', () {
-      final asm = compileSource(mini, emit: 'module');
+      final asm = compileSource(mini, type: 'module');
       final body = functionBody(asm, 'ModuleMain');
       expect(body, contains('LEA     R14, _count'));
       expect(body, contains('LEA     R14, _inc'));
@@ -1023,7 +1023,7 @@ void main() {
       expect(asm, contains('.word   _inc'));
     });
 
-    test('the same source is unchanged without --emit module', () {
+    test('the same source is unchanged without --type module', () {
       final asm = compileSource(mini.replaceAll('ModuleMain', 'main'));
       expect(functionBody(asm, 'main'), contains('LOAD32  R14, _count'));
       expect(asm, isNot(contains('LEA     R14')));
@@ -1032,12 +1032,12 @@ void main() {
     test('a module has ModuleMain, and no main, fast globals or trap handlers', () {
       Matcher error(String text) =>
           throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
-      expect(() => compileSource('u32 f() { return 1; }', emit: 'module'), error("no 'ModuleMain'"));
-      expect(() => compileSource('void main() { } void ModuleMain() { }', emit: 'module'),
+      expect(() => compileSource('u32 f() { return 1; }', type: 'module'), error("no 'ModuleMain'"));
+      expect(() => compileSource('void main() { } void ModuleMain() { }', type: 'module'),
           error("has no 'main'"));
-      expect(() => compileSource('fast u32 t;\nvoid ModuleMain() { t = 1; }', emit: 'module'),
+      expect(() => compileSource('fast u32 t;\nvoid ModuleMain() { t = 1; }', type: 'module'),
           error('no zero page'));
-      expect(() => compileSource('trap(3) onTick() { } void ModuleMain() { }', emit: 'module'),
+      expect(() => compileSource('trap(3) onTick() { } void ModuleMain() { }', type: 'module'),
           error('trap handlers'));
     });
 
@@ -1045,7 +1045,7 @@ void main() {
       final asm = compileSource('''
         type P { u32 x; };
         u32 ModuleMain() { P a = P.create(); a.x = 1; a.destroy(); return 0; }
-      ''', emit: 'module');
+      ''', type: 'module');
       expect(asm, isNot(contains('RCALL   _rt_')));
       final body = functionBody(asm, 'ModuleMain');
       expect(body, contains('LEA     R14, _PmImportSlot0'));
@@ -1059,13 +1059,13 @@ void main() {
     });
 
     test('a module that does not allocate has no imports', () {
-      final asm = compileSource('u32 ModuleMain() { return 1; }', emit: 'module');
+      final asm = compileSource('u32 ModuleMain() { return 1; }', type: 'module');
       expect(asm, contains('.word   0, 0, 0'));
       expect(asm, isNot(contains('_PmImports')));
     });
   });
 
-  group('--emit library (ParticleMan)', () {
+  group('--type library (ParticleMan)', () {
     const calc = '''
       u32 calls = 0;
       u32 helper(u32 x) { return x + 1; }
@@ -1074,7 +1074,7 @@ void main() {
     ''';
 
     test('writes a library header: its entry is the dispatcher, with exports and a version', () {
-      final asm = compileSource(calc, emit: 'library');
+      final asm = compileSource(calc, type: 'library');
       expect(asm, contains('BRA     _PmDispatch'));
       expect(asm, contains('.half   PmImageFormatVersion, PmKindLibrary'));
       expect(asm, contains('.word   _PmDispatch - _PmImageStart'));
@@ -1085,7 +1085,7 @@ void main() {
     });
 
     test('the dispatcher checks the index, then branches to each pub function in order', () {
-      final asm = compileSource(calc, emit: 'library');
+      final asm = compileSource(calc, type: 'library');
       final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
       expect(d, contains('LD      R13, 2'), reason: 'two exports');
       expect(d, contains('SLT     R11, R13'));
@@ -1100,7 +1100,7 @@ void main() {
     });
 
     test('the export table gives the count, the dispatcher and each name', () {
-      final asm = compileSource(calc, emit: 'library');
+      final asm = compileSource(calc, type: 'library');
       final t = asm.substring(asm.indexOf('_PmExports:'));
       expect(t, contains('.word   2'));
       expect(t, contains('.word   _PmExportName0 - _PmImageStart'));
@@ -1110,7 +1110,7 @@ void main() {
 
     test('the .exports file keeps indices and gives the version', () {
       final asm = compileSource(calc,
-          emit: 'library', extraFiles: {'main.exports': 'version 2.3\ncount\n'});
+          type: 'library', extraFiles: {'main.exports': 'version 2.3\ncount\n'});
       final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
       expect(d.indexOf('BRA     _count'), lessThan(d.indexOf('BRA     _add')),
           reason: 'count keeps index 0; add, new, comes after it');
@@ -1121,7 +1121,7 @@ void main() {
       final dir = Directory.systemTemp.createTempSync('action_lib_');
       try {
         final src = File('${dir.path}/calc.act')..writeAsStringSync(calc);
-        final opts = CompileOptions(includeDirs: [dir.path], emit: 'library');
+        final opts = CompileOptions(includeDirs: [dir.path], type: 'library');
         compile([src.path], options: opts);
         final file = File('${dir.path}/calc.exports');
         expect(file.existsSync(), isTrue);
@@ -1139,19 +1139,19 @@ void main() {
     test('a library has pub functions, keeps its listed exports, and has no main', () {
       Matcher error(String text) =>
           throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
-      expect(() => compileSource('u32 f() { return 1; }', emit: 'library'),
+      expect(() => compileSource('u32 f() { return 1; }', type: 'library'),
           error('no pub functions'));
-      expect(() => compileSource('pub u32 f() { return 1; }\nvoid main() { }', emit: 'library'),
+      expect(() => compileSource('pub u32 f() { return 1; }\nvoid main() { }', type: 'library'),
           error("has no 'main'"));
-      expect(() => compileSource('pub inline u32 f(u32 a) { return a; }', emit: 'library'),
+      expect(() => compileSource('pub inline u32 f(u32 a) { return a; }', type: 'library'),
           error('is inline'));
       expect(
           () => compileSource('pub u32 f() { return 1; }',
-              emit: 'library', extraFiles: {'main.exports': 'version 1.0\ngone\nf\n'}),
+              type: 'library', extraFiles: {'main.exports': 'version 1.0\ngone\nf\n'}),
           error("'gone' is export 0"));
       expect(
           () => compileSource('pub u32 f() { return 1; }',
-              emit: 'library', extraFiles: {'main.exports': 'f\n'}),
+              type: 'library', extraFiles: {'main.exports': 'f\n'}),
           error('no version line'));
     });
   });

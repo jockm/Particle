@@ -62,7 +62,7 @@ Options:
                          Disable null reference checking
       --stack-top <addr> Initial stack pointer set by the startup code of an
                          Action program (default 0x00010000)
-      --emit <kind>      What the Action compiler makes: bare (default),
+      --type <kind>      What the Action compiler makes: bare (default),
                          program (a ParticleMan program for the worker stub),
                          module (a ParticleMan mini program, position-independent)
                          or library (a ParticleMan library, position-independent,
@@ -169,12 +169,12 @@ while [[ $# -gt 0 ]]; do
             ACT16_FLAGS+=("--stack-top" "$2")
             shift 2
             ;;
-        --emit)
+        --type)
             if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
-                echo "Error: Option --emit requires an argument (bare, program, module or library)." >&2
+                echo "Error: Option --type requires an argument (bare, program, module or library)." >&2
                 exit 1
             fi
-            ACT16_FLAGS+=("--emit" "$2")
+            ACT16_FLAGS+=("--type" "$2")
             shift 2
             ;;
         --sim)

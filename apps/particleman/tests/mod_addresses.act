@@ -1,4 +1,4 @@
-// A ParticleMan mini program (--emit module) that uses each kind of address a
+// A ParticleMan mini program (--type module) that uses each kind of address a
 // module has: a global, a table of function values (words the loader
 // relocates), a function value and a lambda taken in code, a string literal
 // copied into a local, and a global string. Loaded at two addresses, it must

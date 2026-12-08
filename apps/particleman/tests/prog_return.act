@@ -1,4 +1,4 @@
-// A ParticleMan program (--emit program) whose main returns its exit status.
+// A ParticleMan program (--type program) whose main returns its exit status.
 // expect: exit 0x0000002A
 
 u32 main() {

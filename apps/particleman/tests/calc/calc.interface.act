@@ -1,0 +1,17 @@
+// The interface of library 'calc' 1.0, written by the Action
+// compiler (--type library) from its source: a program that imports it dynamic is
+// built against this file when the library's source isn't there
+// (Documentation/ParticleMan/modules.md, 7.5). Don't edit it: build the library.
+package calc;
+
+pub const u32 BONUS = 18;
+
+pub u32 add(u32 a, u32 b);
+
+pub u32 sum5(u32 a, u32 b, u32 c, u32 d, u32 e);
+
+pub u32 count();
+
+pub u32 scaled(u32 a, u32 b);
+
+pub u32[] squares(u32 n);

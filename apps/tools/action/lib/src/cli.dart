@@ -8,10 +8,10 @@
 //   action [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR]
 //          [-fbounds-check] [-fno-bounds-check]
 //          [-freference-check] [-fno-reference-check] [--stack-top ADDR]
-//          [--emit KIND] sources [sources ...]
+//          [--type KIND] sources [sources ...]
 //   action --fetch | --vendor | --verify
 //
-// action_llvm takes the same options except --stack-top and --emit, and
+// action_llvm takes the same options except --stack-top and --type, and
 // -g / -g0 for debug information.
 
 import 'dart:io';
@@ -27,7 +27,7 @@ const String llvmToolName = 'action_llvm';
 const String usageLine =
     'usage: $toolName [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR] [-fbounds-check]\n'
     '              [-fno-bounds-check] [-freference-check] [-fno-reference-check]\n'
-    '              [--stack-top ADDR] [--emit KIND] sources [sources ...]\n'
+    '              [--stack-top ADDR] [--type KIND] sources [sources ...]\n'
     '       $toolName --fetch | --vendor | --verify';
 
 const String helpText = '''$usageLine
@@ -49,7 +49,7 @@ options:
   -fno-reference-check  Disable runtime null reference checking
   --stack-top ADDR      Initial stack pointer, set at startup (default 0x00010000);
                         a multiple of 4
-  --emit KIND           What to make: bare (default), a program that owns the
+  --type KIND           What to make: bare (default), a program that owns the
                         core, its vector table at 0x100; program, a
                         ParticleMan program for the worker stub, at 0x1000
                         with an image header and no vector table; module,
@@ -93,7 +93,7 @@ const _displayName = {
   'define': '-D/--define',
   'include': '-I/--include-dir',
   'stack': '--stack-top',
-  'emit': '--emit',
+  'type': '--type',
 };
 
 /// Parsed command-line arguments.
@@ -110,8 +110,8 @@ class CliArgs {
   /// --stack-top, when given
   int? stackTop;
 
-  /// --emit, when given (one of [emitKinds])
-  String? emit;
+  /// --type, when given (one of [outputTypes])
+  String? type;
 
   /// `--fetch`, `--vendor` or `--verify`, when given: work on the modules
   /// instead of compiling
@@ -142,7 +142,7 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
 
   final valueOpts = {
     if (!llvm) '--stack-top': 'stack',
-    if (!llvm) '--emit': 'emit',
+    if (!llvm) '--type': 'type',
     '-o': 'output',
     '--output': 'output',
     '-D': 'define',
@@ -168,12 +168,12 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
               'multiple of 4 (such as 0x00010000)');
         }
         a.stackTop = v;
-      case 'emit':
-        if (!emitKinds.contains(value)) {
-          throw UsageError("argument --emit: invalid choice: '$value' "
-              "(choose from ${emitKinds.map((k) => "'$k'").join(', ')})");
+      case 'type':
+        if (!outputTypes.contains(value)) {
+          throw UsageError("argument --type: invalid choice: '$value' "
+              "(choose from ${outputTypes.map((k) => "'$k'").join(', ')})");
         }
-        a.emit = value;
+        a.type = value;
     }
   }
 
@@ -238,9 +238,9 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
   if (a.sources.isEmpty) {
     throw UsageError('the following arguments are required: sources');
   }
-  if (a.emit != null && a.emit != 'bare' && a.stackTop != null) {
-    throw UsageError('argument --stack-top: not allowed with --emit ${a.emit} '
-        '(${a.emit == 'program' ? 'the worker stub' : 'its host'} sets the stack pointer)');
+  if (a.type != null && a.type != 'bare' && a.stackTop != null) {
+    throw UsageError('argument --stack-top: not allowed with --type ${a.type} '
+        '(${a.type == 'program' ? 'the worker stub' : 'its host'} sets the stack pointer)');
   }
   if (unknown.isNotEmpty) {
     throw UsageError('unrecognized arguments: ${unknown.join(' ')}');
@@ -285,7 +285,7 @@ int runCli(List<String> argv, {bool llvm = false}) {
       boundsCheck: args.boundsCheck,
       referenceCheck: args.referenceCheck,
       stackTop: args.stackTop ?? defaultStackTop,
-      emit: args.emit ?? emitKinds.first);
+      type: args.type ?? outputTypes.first);
   try {
     final code = llvm
         ? compileLlvm(args.sources, notes: notes, options: options, debugInfo: args.debugInfo)

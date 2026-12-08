@@ -14,7 +14,7 @@ C = pm_image.C
 
 
 def program_image(name=b"hello", code=b"\x00\x00" * 6, entry_pad=0, kind=None):
-    """An image laid out as the compiler's --emit program lays it out: the header,
+    """An image laid out as the compiler's --type program lays it out: the header,
     the name (NUL-terminated, then padded to a word), then the code."""
     name_off = C["PmImageHeaderBytes"]
     name_bytes = name + b"\0"
@@ -281,7 +281,7 @@ class Modules(unittest.TestCase):
 
 
 def library_image(names=(b"add", b"count"), kind=C["PmKindLibrary"]):
-    """A library laid out as the compiler's --emit library lays it out: the header,
+    """A library laid out as the compiler's --type library lays it out: the header,
     the name, the dispatcher (its entry), then the export table and the names. With
     kind None, a program that exports its allocator as a host (the names given)."""
     data = program_image(code=b"\x00\x00" * 4, kind=kind)

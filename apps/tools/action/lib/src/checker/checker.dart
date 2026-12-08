@@ -833,12 +833,19 @@ class Checker {
         continue;
       }
       if (_coroutineOps.containsKey(baseName(f.name))) continue;
+      // A function of a library imported dynamic is defined in the library
+      // (its interface gives only prototypes)
+      if (_inDynamicLibrary(f.name)) continue;
       if (!defined.contains(f.name) && !asmNames.contains(f.name)) {
         throw CompileError(
             "'${_displayName(f)}' is declared but never defined; if it is written in assembly, declare it 'asm'").at(f.loc);
       }
     }
   }
+
+  /// Whether function [name] belongs to a library the program imports
+  /// dynamic (the Particle code generator knows; see CodeGen).
+  bool _inDynamicLibrary(String name) => false;
 
   /// Declarations that only one kind of target has: `extern` C functions
   /// (LLVM), and assembly routines and trap handlers (Particle).

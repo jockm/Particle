@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ParticleMan's image packer: checks an image's header and fills in its checksums.
 
-The Action compiler (`--emit program`, `--emit module`) writes the header itself, in
+The Action compiler (`--type program`, `--type module`) writes the header itself, in
 assembly, with both checksums 0; the assembler resolves its offsets. pasm writes its
 binary from PASM_ORIGIN (0x0100), so a binary holds zeros before the image. This
 finishes the image:

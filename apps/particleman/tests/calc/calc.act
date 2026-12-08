@@ -1,4 +1,4 @@
-// The calc library (--emit library), made of a package: imp_calc.act imports
+// The calc library (--type library), made of a package: imp_calc.act imports
 // it dynamic. Its exports are its pub functions; calc.exports keeps their
 // indices and its version.
 package calc;

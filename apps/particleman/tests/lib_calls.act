@@ -1,4 +1,4 @@
-// A ParticleMan dynamic library (--emit library) for the library tests: the
+// A ParticleMan dynamic library (--type library) for the library tests: the
 // host (library_host.asm) calls each export through the dispatcher, with the
 // library loaded at two addresses, and checks every result. lib_calls.exports
 // keeps the exports' indices.

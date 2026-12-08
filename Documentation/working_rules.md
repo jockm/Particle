@@ -29,7 +29,7 @@ Raw performance of the silicon comes first: Particle at **700 MHz or more at 130
 ## Rules for the ParticleMan line
 So the two lines don't undo each other's work:
 1. **psim** is the speed line's reference (the differential ISA test). ParticleMan's psim changes only add things, are off unless a cluster file or an option asks for them, and `make test-sim`, `make test-sim-cluster` and `make test-particle-isa` pass before every commit.
-2. **The Action compiler and pasm** build the speed line's benchmarks. New behaviour goes only behind `--emit` and new options; the default output stays byte-for-byte the same, checked by comparing the generated assembly of `apps/bench` before and after each change.
+2. **The Action compiler and pasm** build the speed line's benchmarks. New behaviour goes only behind `--type` and new options; the default output stays byte-for-byte the same, checked by comparing the generated assembly of `apps/bench` before and after each change.
 3. **Shared files.** A zip carries only files its own line changed. Before changing a shared file (the `Makefile`, psim, the compiler, pasm, `lib/`), pull the current version first.
 4. **Branches.** ParticleMan code goes on the `particleman` branch and is merged into `main` when its tests pass. Documents go on `main`.
 5. **Make targets** for ParticleMan go in `make/particleman.mk`, included from the `Makefile` by one line.
