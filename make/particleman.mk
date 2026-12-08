@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -41,6 +41,7 @@ particleman-help:
 	@echo "  make test-particleman-drivers - Phase 3: drivers built with --type driver, checked against the driver interface"
 	@echo "  make test-particleman-psim  - Phases 4-5: psim's UDP device, console input and NI_RESET; the I/O core's service"
 	@echo "  make test-particleman-os    - Phase 5: the test PARTICLE.OS (--type os), packed and booted at PmBootPoint"
+	@echo "  make test-particleman-stubos - Phase 5: StubOS's prompt, variables, list and boot, with console input"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -279,7 +280,21 @@ test-particleman-os: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@echo "[PASS] ParticleMan OS test"
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os
+# Phase 5: StubOS (firmware/particleman/stubos). stubos_test.py drives a session
+# through psim's console input and boots the test PARTICLE.OS from mem
+# (PM-627); a second build, with bootdev=mem (-D StubOsBootdevMem), boots it
+# when no key stops the countdown.
+PM_STUBOS_SRC := firmware/particleman/stubos/stubos.asm
+test-particleman-stubos: test-particleman-os
+	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
+	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . -D StubOsBootdevMem -o $(PM_BUILD_DIR)/stubos_bootmem.bin > /dev/null
+	@echo "----------------------------------------------------------------"
+	@$(PYTHON) apps/particleman/stubos/stubos_test.py $(PSIM) $(PM_BUILD_DIR)/stubos.bin \
+		$(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_TEST_OS) || { echo "[FAIL] ParticleMan StubOS tests"; exit 1; }
+	@echo "[PASS] ParticleMan StubOS tests"
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

@@ -19,6 +19,8 @@ verify(abi.PmVectorStride == 16, "abi.PmVectorStride should be 16");
 verify(abi.PmWorkerStubBase == 512, "abi.PmWorkerStubBase should be 512");
 verify(abi.PmWorkerProgramBase == 4096, "abi.PmWorkerProgramBase should be 4096");
 verify(abi.PmStubOsBase == 512, "abi.PmStubOsBase should be 512");
+verify(abi.PmStubOsEnvBase == 7680, "abi.PmStubOsEnvBase should be 7680");
+verify(abi.PmStubOsEnvBytes == 512, "abi.PmStubOsEnvBytes should be 512");
 verify(abi.PmBootPoint == 8192, "abi.PmBootPoint should be 8192");
 verify(abi.PmStubZpStartupMarkerOffset == 0, "abi.PmStubZpStartupMarkerOffset should be 0");
 verify(abi.PmStubZpRequestSeqOffset == 4, "abi.PmStubZpRequestSeqOffset should be 4");

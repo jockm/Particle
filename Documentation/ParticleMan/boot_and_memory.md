@@ -57,6 +57,8 @@ Variables. The notes have `bootdev` and `ip`. ThinServer also needs the board's 
 
 Variables are passed on to the OS (they become the start of its environment). Where the Pano G2's MAC address comes from, and whether StubOS keeps its variables across a power cycle (in SPI flash), are settled when the Pano G2's Ethernet is brought up (phase 10); psim needs neither.
 
+As built (phase 5, step 3): `firmware/particleman/stubos/stubos.asm`, in assembly (595). At reset it prints its banner and counts down about 2 seconds (from `CPUINFO CLOCK_KHZ`); any key stops the countdown (Enter is dropped, any other key starts the command line), otherwise it boots `bootdev`, and if that fails it gives the prompt, `stubos> `. Lines are edited with Backspace or DEL. `set key=value` with an empty value removes the variable. The boot devices are `thinsrv` (phase 5, step 4) and `mem`, the image already at `PmBootPoint` (PM-627). The variables are at `PmStubOsEnvBase`, as the OS's environment (PM-628). StubOS's stack and its 128-byte command line are just below them. In psim, run it with `--console-input`, and a `--max-cycles` above 50,000,000 if the countdown should run out at the default 25 MHz (or a lower `--clock-khz`); `make test-particleman-stubos` is the example.
+
 ### 4.3 Loading the OS
 
 StubOS reads `PARTICLE.OS` from the boot device into memory at `BOOTPOINT`. If the file is missing, it prints an error and returns to the prompt. If the first four bytes are `PART`, it jumps to `BOOTPOINT + 4`; otherwise it prints an error. From here it could be any OS (ParticleMan, Minix, ...).

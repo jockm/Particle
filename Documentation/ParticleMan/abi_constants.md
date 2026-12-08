@@ -30,6 +30,8 @@ Fixed addresses in a worker's and in core 0's memory (kernel.md 5.1, 5.2).
 | `PmWorkerStubBase` | `0x00000200` | Worker: the stub's code and data. |
 | `PmWorkerProgramBase` | `0x00001000` | Worker: where a program image is loaded (the stub ends below it). |
 | `PmStubOsBase` | `0x00000200` | Core 0: StubOS's code and data. |
+| `PmStubOsEnvBase` | `0x00001E00` | Core 0: StubOS's variables, the start of the OS's environment: `key=value` strings, each ending in a NUL, then an empty one (PM-628). |
+| `PmStubOsEnvBytes` | `0x00000200` | Core 0: bytes kept for StubOS's variables, up to PmBootPoint. |
 | `PmBootPoint` | `0x00002000` | Core 0: where StubOS loads PARTICLE.OS; it jumps to PmBootPoint + 4. |
 
 ## StubZeroPage

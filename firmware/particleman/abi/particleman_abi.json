@@ -70,6 +70,16 @@
           "doc": "Core 0: StubOS's code and data."
         },
         {
+          "name": "PmStubOsEnvBase",
+          "value": "0x00001E00",
+          "doc": "Core 0: StubOS's variables, the start of the OS's environment: `key=value` strings, each ending in a NUL, then an empty one (PM-628)."
+        },
+        {
+          "name": "PmStubOsEnvBytes",
+          "value": "0x00000200",
+          "doc": "Core 0: bytes kept for StubOS's variables, up to PmBootPoint."
+        },
+        {
           "name": "PmBootPoint",
           "value": "0x00002000",
           "doc": "Core 0: where StubOS loads PARTICLE.OS; it jumps to PmBootPoint + 4."
