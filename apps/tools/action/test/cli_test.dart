@@ -34,16 +34,17 @@ void main() {
       expect(() => parseArgs(['a.act', '-o']), throwsA(isA<UsageError>()));
     });
 
-    test('--emit chooses what is made: bare (the default), program or module', () {
+    test('--emit chooses what is made: bare (the default), program, module or library', () {
       expect(parseArgs(['a.act']).emit, isNull);
       expect(emitKinds.first, 'bare');
       expect(parseArgs(['--emit', 'program', 'a.act']).emit, 'program');
       expect(parseArgs(['--emit', 'module', 'a.act']).emit, 'module');
+      expect(parseArgs(['--emit', 'library', 'a.act']).emit, 'library');
       // A module runs on its host's stack
       expect(() => parseArgs(['--emit', 'module', '--stack-top', '0x2000', 'a.act']),
           throwsA(isA<UsageError>()));
       expect(parseArgs(['--emit=bare', 'a.act']).emit, 'bare');
-      expect(() => parseArgs(['--emit', 'library', 'a.act']), throwsA(isA<UsageError>()));
+      expect(() => parseArgs(['--emit', 'driver', 'a.act']), throwsA(isA<UsageError>()));
       // The worker stub sets a program's stack pointer
       expect(() => parseArgs(['--emit', 'program', '--stack-top', '0x2000', 'a.act']),
           throwsA(isA<UsageError>()));

@@ -85,6 +85,31 @@ class CodeGen extends Checker {
   /// The function a mini program starts at (modules.md, 7.1).
   static const moduleEntryName = 'ModuleMain';
 
+  /// A ParticleMan dynamic library (`--emit library`): position-independent
+  /// as a module is, exporting the `pub` functions of its own source files
+  /// through a dispatcher (modules.md, 7.4).
+  bool get _libraryMode => emitKind == 'library';
+
+  /// Position-independent code: a module or a library (modules.md, 7.3).
+  bool get _pic => _moduleMode || _libraryMode;
+
+  /// What `--emit` makes, as messages name it: `module` or `library`.
+  String get _picKind => _moduleMode ? 'module' : 'library';
+
+  /// `--emit library`: the exports its `.exports` file lists, in index order
+  /// (null when there is no file yet), and the version it gives. Set by the
+  /// driver, which reads and writes the file.
+  List<String>? previousExports;
+  (int, int) libraryVersion = (1, 0);
+
+  /// `--emit library`: the real paths of the source files given to the
+  /// compiler. Only their `pub` functions are exported, not those of a file
+  /// they import.
+  Set<String> exportSources = const {};
+
+  /// `--emit library`: the exports in index order, after [generate].
+  final List<String> exports = [];
+
   CodeGen(
       {bool boundsCheck = true,
       bool referenceCheck = true,
@@ -225,7 +250,7 @@ class CodeGen extends Checker {
     asm.add(
         '; ==============================================================================\n');
     asm.add('.include "lib/common.inc"\n');
-    if (_programMode || _moduleMode) asm.add('.include "lib/particleman/abi/abi.inc"\n');
+    if (_programMode || _pic) asm.add('.include "lib/particleman/abi/abi.inc"\n');
 
     // Check the whole program first; then put the program-level state
     // back as it was before the functions were checked, since code
@@ -237,13 +262,13 @@ class CodeGen extends Checker {
     final funcDecls = _funcDecls;
     final dataDecls = _dataDecls;
     final hasMain = _funcDecls.any((f) => f.name == 'main');
-    if (_moduleMode) _checkModule(dataDecls, hasMain);
+    if (_pic) _checkPic(dataDecls, hasMain);
     _placeFastGlobals(dataDecls, hasMain);
 
     if (_programMode) {
       _emitProgramImage(hasMain);
-    } else if (_moduleMode) {
-      _emitModuleImage();
+    } else if (_pic) {
+      _emitPicImage();
     } else if (hasMain) {
       asm.add(
           '; ------------------------------------------------------------------------------');
@@ -283,9 +308,10 @@ class CodeGen extends Checker {
       if (!f.isInline && f.body != null) {
         final from = asm.length;
         genFunc(f);
-        if (_moduleMode) _checkNoAllocation(f.name, from);
+        if (_pic) _checkNoAllocation(f.name, from);
       }
     }
+    if (_libraryMode) _emitDispatcher();
 
     // Emit global variable data section AFTER all code
     final emitGlobals = dataDecls
@@ -384,7 +410,8 @@ class CodeGen extends Checker {
       asm.add('');
     }
 
-    if (!_moduleMode) {
+    if (_libraryMode) _emitExportTable();
+    if (!_pic) {
       asm.add(
           '; ------------------------------------------------------------------------------');
       asm.add('; Runtime Memory Allocator');
@@ -392,7 +419,7 @@ class CodeGen extends Checker {
           '; ------------------------------------------------------------------------------');
       asm.add('.include "lib/alloc.asm"\n');
     }
-    if (_programMode || _moduleMode) {
+    if (_programMode || _pic) {
       emit('.align  4', 'The image is a whole number of words (contracts.md, Images)');
     }
     return asm.join('\n');
@@ -583,7 +610,7 @@ class CodeGen extends Checker {
   /// which is relative to the PC (modules.md, 7.3); a word of data that
   /// holds an address is relocated by the loader instead.
   void _emitLabelAddr(int reg, String label, [String comment = '']) {
-    if (!_moduleMode) {
+    if (!_pic) {
       emit('LOAD32  R$reg, $label', comment);
       return;
     }
@@ -651,51 +678,112 @@ class CodeGen extends Checker {
     asm.add('');
   }
 
-  /// `--emit module`: what a mini program may not have. It runs inside its
-  /// host, which owns the zero page, the vectors and the heap
-  /// (modules.md, 7.3).
-  void _checkModule(List<VarDeclNode> dataDecls, bool hasMain) {
+  /// `--emit module` and `--emit library`: what position-independent code
+  /// may not have. It runs inside its host, which owns the zero page, the
+  /// vectors and the heap (modules.md, 7.3).
+  void _checkPic(List<VarDeclNode> dataDecls, bool hasMain) {
+    final what = _picKind;
     if (hasMain) {
-      throw CompileError("--emit module: a module has no 'main'; its entry is '$moduleEntryName'");
+      final instead =
+          _moduleMode ? "its entry is '$moduleEntryName'" : 'it exports its pub functions';
+      throw CompileError("--emit $what: a $what has no 'main'; $instead");
     }
-    if (!_funcDecls.any((f) => f.name == moduleEntryName)) {
+    if (_moduleMode && !_funcDecls.any((f) => f.name == moduleEntryName)) {
       throw CompileError("--emit module: the module has no '$moduleEntryName'");
     }
     if (_trapHandlers.isNotEmpty) {
-      throw CompileError('--emit module: a module has no trap handlers: the vectors belong to its host');
+      throw CompileError('--emit $what: a $what has no trap handlers: the vectors belong to its host');
     }
     for (final d in dataDecls) {
       if (d.isFast && !d.isConst) {
-        throw CompileError("--emit module: 'fast' global '${sourceName(d.name)}': "
-            'a module has no zero page (it belongs to its host)');
+        throw CompileError("--emit $what: 'fast' global '${sourceName(d.name)}': "
+            'a $what has no zero page (it belongs to its host)');
       }
+    }
+    if (_libraryMode) _chooseExports();
+  }
+
+  /// `--emit library`: the exports, in index order. Those the `.exports`
+  /// file lists keep their indices, so a program built against an older
+  /// version still calls the right function; each `pub` function not yet
+  /// listed is added at the end, in the order of the source. A listed
+  /// export that is no longer a `pub` function is an error: taking one out
+  /// is for a new major version (modules.md, 7.4).
+  void _chooseExports() {
+    final own = [
+      for (final f in _funcDecls)
+        if (f.isPub && !f.inPrelude && _isOwnSource(f.loc)) f
+    ];
+    for (final f in own) {
+      if (f.isInline) {
+        throw CompileError("--emit library: '${sourceName(f.name)}' is inline, and an export "
+                'is called through the dispatcher')
+            .at(f.loc);
+      }
+      if (f.body == null) {
+        throw CompileError("--emit library: '${sourceName(f.name)}' has no body in the library's "
+                'own source, so it cannot be exported')
+            .at(f.loc);
+      }
+    }
+    final names = [for (final f in own) f.name];
+    final before = previousExports ?? const <String>[];
+    for (var i = 0; i < before.length; i++) {
+      if (!names.contains(before[i])) {
+        throw CompileError("--emit library: '${sourceName(before[i])}' is export $i in the "
+            "library's .exports file, but is no longer one of its pub functions: make it pub "
+            'again, or raise the major version in the .exports file and take it out of the list');
+      }
+    }
+    exports
+      ..clear()
+      ..addAll(before)
+      ..addAll(names.where((n) => !before.contains(n)));
+    if (exports.isEmpty) {
+      throw CompileError('--emit library: the library has no pub functions to export');
     }
   }
 
-  /// `--emit module`: a module allocates with its host's allocator, an
-  /// import that comes with imports (phase 3); until then, a function
-  /// whose code (from asm line [from]) calls the runtime's is an error.
+  /// Whether the declaration at [loc] (`file:line:col`) is in one of
+  /// [exportSources].
+  bool _isOwnSource(String? loc) {
+    if (loc == null) return false;
+    final col = loc.lastIndexOf(':');
+    if (col <= 0) return false;
+    final line = loc.lastIndexOf(':', col - 1);
+    return line > 0 && exportSources.contains(loc.substring(0, line));
+  }
+
+  /// `--emit module` and `--emit library`: allocation needs the host's
+  /// allocator, an import that comes with imports (phase 3); until then, a
+  /// function whose code (from asm line [from]) calls the runtime's is an
+  /// error.
   void _checkNoAllocation(String funcName, int from) {
     for (var i = from; i < asm.length; i++) {
       if (asm[i].contains('RCALL   _rt_')) {
-        throw CompileError("--emit module: '${sourceName(funcName)}' allocates (new, an array "
-            "or a string on the heap), and a module can't yet: its allocator will be an "
+        throw CompileError("--emit $_picKind: '${sourceName(funcName)}' allocates (new, an array "
+            "or a string on the heap), and a $_picKind can't yet: its allocator will be an "
             'import from its host (modules.md, 7.3)');
       }
     }
   }
 
-  /// `--emit module`: the image header of a mini program, which loads
-  /// anywhere (LoadAddress 0) and starts at [moduleEntryName]. The code is
-  /// assembled at PmModuleBuildBase, a pasm define (PmWorkerProgramBase
-  /// unless given); the packer assembles it at a second base and lists
-  /// every word that differs, an address, in the relocation table
+  /// `--emit module` and `--emit library`: the image header, for an image
+  /// that loads anywhere (LoadAddress 0). A mini program starts at
+  /// [moduleEntryName]; a library's entry is its dispatcher, and its header
+  /// gives its export table and version. The code is assembled at
+  /// PmModuleBuildBase, a pasm define (PmWorkerProgramBase unless given);
+  /// the packer assembles it at a second base and lists every word that
+  /// differs, an address, in the relocation table
   /// (firmware/particleman/image/pm_image.py link).
-  void _emitModuleImage() {
-    final entry = '_$moduleEntryName';
+  void _emitPicImage() {
+    final library = _libraryMode;
+    final entry = library ? '_PmDispatch' : '_$moduleEntryName';
     asm.add(
         '; ------------------------------------------------------------------------------');
-    asm.add('; ParticleMan mini program image (--emit module): position-independent');
+    asm.add(library
+        ? '; ParticleMan dynamic library image (--emit library): position-independent'
+        : '; ParticleMan mini program image (--emit module): position-independent');
     asm.add(
         '; ------------------------------------------------------------------------------');
     asm.add('.ifndef PmModuleBuildBase');
@@ -705,21 +793,79 @@ class CodeGen extends Checker {
     emitLabel('_PmImageStart');
     emit('.word   PmImageMagic', 'Magic');
     emit('BRA     $entry', 'EntryBranch: a jump to the image + 4 runs it');
-    emit('.half   PmImageFormatVersion, PmKindMiniProgram', 'FormatVersion, Kind');
+    emit('.half   PmImageFormatVersion, ${library ? 'PmKindLibrary' : 'PmKindMiniProgram'}',
+        'FormatVersion, Kind');
     emit('.word   0', 'CapsRequired');
     emit('.half   PmAbiVersion, 0', 'AbiVersion, Flags');
     emit('.word   __image_end - _PmImageStart', 'Size (the packer adds the relocation table)');
     emit('.word   0', 'BssBytes: the globals are in the image');
     emit('.word   0', 'StackBytes: the host\'s stack');
     emit('.word   0', 'LoadAddress: 0, it loads anywhere');
-    emit('.word   $entry - _PmImageStart', 'Entry: $moduleEntryName');
+    emit('.word   $entry - _PmImageStart',
+        library ? 'Entry: the dispatcher' : 'Entry: $moduleEntryName');
     emit('.word   _PmImageName - _PmImageStart', 'Name');
-    emit('.word   0, 0, 0', 'Exports, Imports, Relocs: the packer adds the relocations');
-    emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
+    if (library) {
+      emit('.word   _PmExports - _PmImageStart, 0, 0',
+          'Exports; Imports: none; Relocs: the packer adds them');
+      emit('.half   ${libraryVersion.$1}, ${libraryVersion.$2}',
+          'LibVersionMajor, LibVersionMinor (the .exports file)');
+    } else {
+      emit('.word   0, 0, 0', 'Exports, Imports, Relocs: the packer adds the relocations');
+      emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
+    }
     emit('.word   0, 0', 'HeaderChecksum, FileChecksum: the packer fills them in');
     emitLabel('_PmImageName');
     emit('.asciz  "${_escapeAsmString(imageName)}"');
     emit('.align  4');
+    asm.add('');
+  }
+
+  /// `--emit library`: the dispatcher (modules.md, 7.4). A call puts the
+  /// export's index in R12 and calls it like a function, so R1-R4, the
+  /// stack (with a fifth argument and up) and R14 are the function's own;
+  /// the dispatcher uses only R11-R13, which a call may clobber. An index
+  /// past the last export returns 0 in R1 and PmErrBadCall in R2.
+  void _emitDispatcher() {
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add('; Dispatcher: R12 is the index of the export to call');
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    emitLabel('_PmDispatch');
+    emit('LD      R11, R12', 'The index');
+    emitImmediate(13, exports.length);
+    emit('SLT     R11, R13', 'Unsigned: 1 when the index is below the count');
+    emit('JUMP.Z  R11, _PmDispatchBad', 'Past the last export: an error');
+    emit('JTBL    R12, 4', 'A 2-word branch per export, in index order');
+    for (var i = 0; i < exports.length; i++) {
+      emit('BRA     _${exports[i]}', 'Export $i: ${exports[i]}');
+    }
+    emitLabel('_PmDispatchBad');
+    emit('LD      R1, 0');
+    emitImmediate(2, pm.PmErrBadCall);
+    emit('RRET', 'PmErrBadCall in R2');
+    asm.add('');
+  }
+
+  /// `--emit library`: the export table (the PmExports layout): the count
+  /// and the dispatcher's offset, then the offset of each export's name.
+  void _emitExportTable() {
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add('; Export Table');
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    emit('.align  4');
+    emitLabel('_PmExports');
+    emit('.word   ${exports.length}', 'Count');
+    emit('.word   _PmDispatch - _PmImageStart', 'Dispatcher');
+    for (var i = 0; i < exports.length; i++) {
+      emit('.word   _PmExportName$i - _PmImageStart', 'Export $i');
+    }
+    for (var i = 0; i < exports.length; i++) {
+      emitLabel('_PmExportName$i');
+      emit('.asciz  "${_escapeAsmString(exports[i])}"');
+    }
     asm.add('');
   }
 

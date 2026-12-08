@@ -65,9 +65,13 @@ _Dispatch:                  ; R12 = index; R14 = return address; R1–R4 and the
     ...
 ```
 
+As built (phase 3, step 2): the dispatcher is the library's entry (so a jump to the image's `+4` reaches it), uses only R11–R13, which a call may clobber, and jumps rather than calls, so R1–R4, R14 and the stack, a fifth argument and up included, reach the function as the caller left them. An index past the last export returns 0 in R1 and `PmErrBadCall` in R2.
+
 One change from the notes (597, agreed): the index goes in **R12** (a scratch register the call clobbers anyway), not as the first argument. With the index as the first argument, every argument would move one register along, a fourth argument would go to the stack, and the library's functions would have to be compiled differently from the same functions linked statically. In R12, a library function is an ordinary Action function.
 
-**Indices are stable.** The compiler keeps each library's export list in a file beside its `action.json` (`<library>.exports`, checked in like `action.sum`): a new export is added at the end; removing or reordering one is an error unless the major version goes up. So a program built against version 1.2 works with 1.5.
+**Indices are stable.** The compiler keeps each library's export list in a file, `<library>.exports`, checked in like `action.sum`: a new export is added at the end; removing or reordering one is an error unless the major version goes up. So a program built against version 1.2 works with 1.5.
+
+As built (phase 3, step 2), the file is beside the library's first source file and named after it. It holds a `version MAJOR.MINOR` line, which goes into the image's header, then the exports' names, one a line, in index order; `#` starts a comment. The compiler makes the file when there is none (version 1.0), and adds each new `pub` function at the end. An export the file lists that is no longer a `pub` function is an error; to take one out, raise the major version in the file and delete its line. A library is made of plain source files for now, and exports the `pub` functions declared in them, not those of files they import; libraries made of packages come with imports.
 
 ### 7.5 Imports and loading
 

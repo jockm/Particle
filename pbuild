@@ -63,8 +63,10 @@ Options:
       --stack-top <addr> Initial stack pointer set by the startup code of an
                          Action program (default 0x00010000)
       --emit <kind>      What the Action compiler makes: bare (default),
-                         program (a ParticleMan program for the worker stub) or
+                         program (a ParticleMan program for the worker stub),
                          module (a ParticleMan mini program, position-independent)
+                         or library (a ParticleMan library, position-independent,
+                         its exports kept in <source>.exports)
       --sim              Run psim simulator after successful build
       --debug            Pass --debug to psim when running with --sim
       --base <addr>      Pass --base <addr> to psim when running with --sim
@@ -169,7 +171,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --emit)
             if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
-                echo "Error: Option --emit requires an argument (bare, program or module)." >&2
+                echo "Error: Option --emit requires an argument (bare, program, module or library)." >&2
                 exit 1
             fi
             ACT16_FLAGS+=("--emit" "$2")

@@ -52,9 +52,11 @@ options:
   --emit KIND           What to make: bare (default), a program that owns the
                         core, its vector table at 0x100; program, a
                         ParticleMan program for the worker stub, at 0x1000
-                        with an image header and no vector table; or module,
+                        with an image header and no vector table; module,
                         a ParticleMan mini program that loads anywhere, its
-                        entry ModuleMain'''
+                        entry ModuleMain; or library, a ParticleMan library
+                        that loads anywhere, exporting its pub functions and
+                        keeping their order in <first source>.exports'''
     '\n\nmodules (in the folder of action.json or below it; see action.json "requires"):\n  --fetch               Fetch the required module versions with git into the\n                        cache (\$ACTION_CACHE, or ~/.cache/action) and record\n                        their checksums in action.sum\n  --vendor              Copy the module versions the build uses into vendor/\n  --verify              Check the cache and vendor/ against action.sum';
 
 const String llvmUsageLine =
@@ -236,7 +238,7 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
   if (a.sources.isEmpty) {
     throw UsageError('the following arguments are required: sources');
   }
-  if ((a.emit == 'program' || a.emit == 'module') && a.stackTop != null) {
+  if (a.emit != null && a.emit != 'bare' && a.stackTop != null) {
     throw UsageError('argument --stack-top: not allowed with --emit ${a.emit} '
         '(${a.emit == 'program' ? 'the worker stub' : 'its host'} sets the stack pointer)');
   }
