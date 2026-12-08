@@ -4,8 +4,8 @@ ParticleMan is two things: a build of many Particle cores (a "molecule", like Mi
 
 It merges three sources:
 
-* `Notes/ParticleManOSThoughts.md`: the current thinking (boot, StubOS, modules, drivers, the device tree, the shell). Where the sources disagree, the notes win, unless these documents say otherwise and why.
-* `Documentation/Proposals/Other/ParticleMan.md`: the earlier proposal (core 0 as the OS core, process states, `trap 0` and `trap 1`, `kill`, the HDL and build layout). Its agreed decisions are kept (section [2](#2-decisions-so-far)).
+* `Documentation/Notes/ParticleManOSThoughts.md`: the current thinking (boot, StubOS, modules, drivers, the device tree, the shell). Where the sources disagree, the notes win, unless these documents say otherwise and why.
+* `Documentation/Proposals/Completed/ParticleMan.md`: the earlier proposal (core 0 as the OS core, process states, `trap 0` and `trap 1`, `kill`, the HDL and build layout). Its agreed decisions are kept (section [2](#2-decisions-so-far)).
 * [ThinServer](https://github.com/jockm/ThinServer) (`docs/ARCHITECTURE_AND_PROTOCOL.md`): file and UI serving over UDP, to be extended with time and a network proxy. ThinServer is another team's work. What ParticleMan needed from it was written as a proposal for that team, [ThinServer Additions for ParticleMan](Proposals/Other/ThinServerForParticleMan.md); at their request, the Particle side has since made some ThinServer changes too (section [10.4](ParticleMan/network.md#104-what-particleman-asked-thinserver-for)).
 
 MicroRISC4's Mr4OS (`Documentation/mr4os_guide.md` in that repository) is the precedent for the worker stub, the streaming loader, console ownership and the shell commands.
@@ -114,8 +114,8 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 | More than one binary on a core (the stub and a program) | psim | Phase 2 |
 | A UDP datagram device in psim, then raw frames | psim | Section [11.2](ParticleMan/network.md#112-in-psim) |
 | An Ethernet MAC for the Pano G2's PHY | HDL | Not started; the PHY's reset pin and interface to find |
-| An SD-card controller for the ULX3S | HDL | Not started (the old proposal's [section 9](Proposals/Other/ParticleMan.md#9-source-layout-configuration-and-build-plan)) |
-| A ParticleMan top: core 0, the I/O core, workers, lean cores | HDL | The old proposal's [section 9](Proposals/Other/ParticleMan.md#9-source-layout-configuration-and-build-plan) layout (`hdl/particleman`, `firmware/particleman`, `apps/particleman`) still applies, with the I/O core added |
+| An SD-card controller for the ULX3S | HDL | Not started (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) |
+| A ParticleMan top: core 0, the I/O core, workers, lean cores | HDL | The old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan) layout (`hdl/particleman`, `firmware/particleman`, `apps/particleman`) still applies, with the I/O core added |
 
 ---
 
@@ -143,7 +143,7 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 | 7 | **Modules in core 0.** The module loader, `boot.cfg`, cooperative tasks, `shell.mod` with the built-in commands, `boot.do`, the `particleman` package | psim boots to the shell from `boot.cfg`; the shell can be swapped without rebuilding the OS |
 | 8 | **Drivers and ThinServer.** The driver framework and `/device`; `/device/serial` as the console; `thinsrv.mod` (files, then UI, then clock), using ThinServer's additions ([10.4](ParticleMan/network.md#104-what-particleman-asked-thinserver-for), steps 1–8 done) | `ls`, `cat`, `cp`, `rm`, `mv` and `mkdir` work on ThinServer; each process has its own window |
 | 9 | **Libraries in workers; `spawn`.** The stub loads imported libraries; `spawn` (CSP layer 5) with channels routed by `CONFIG` | A program using a library runs on a worker; a `spawn`ed farm runs across cores |
-| 10 | **The boards.** The Pano G2: the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Other/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
+| 10 | **The boards.** The Pano G2: the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
 | 11 | **Later.** Preemption (with the timer), monitors, pipelines (sequential, then parallel), shell scripting, the ThinServer console and switching to it, discovery, DHCP, the network proxy, a proper executable format, a software MMU and linking loader | One at a time, by need |
 
 Phases 2–4 can overlap: the toolchain and psim are independent. Nothing in phases 1–8 waits on ThinServer: what it still lacks (the network proxy and the console, 10.4) is needed only in phase 11.
@@ -152,4 +152,4 @@ Phases 2–4 can overlap: the toolchain and psim are independent. Nothing in pha
 
 ## 17. What this replaces
 
-`Documentation/Proposals/Other/ParticleMan.md` stays as the record of its decisions; these documents supersede its plan. `Notes/ParticleManOSThoughts.md` is unchanged.
+`Documentation/Proposals/Completed/ParticleMan.md` stays as the record of its decisions; these documents supersede its plan. `Documentation/Notes/ParticleManOSThoughts.md` is unchanged.
