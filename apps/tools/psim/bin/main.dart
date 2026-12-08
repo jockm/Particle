@@ -304,7 +304,7 @@ const int exitCycleLimit = 17; // cycle limit reached
 
 const int defaultMaxCycles = 10000000;
 
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   String? binary;
   String? clusterFile;
   var debug = false;
@@ -432,7 +432,7 @@ void main(List<String> args) {
       exitCode = exitPsimError;
       return;
     }
-    runCluster(clusterFile, debug: debug, exitOnReset: exitOnReset, maxCycles: maxCycles);
+    await runCluster(clusterFile, debug: debug, exitOnReset: exitOnReset, maxCycles: maxCycles);
     return;
   }
 
@@ -499,7 +499,8 @@ void main(List<String> args) {
 }
 
 /// Runs the cluster described by [path], or debugs it.
-void runCluster(String path, {required bool debug, required bool exitOnReset, required int maxCycles}) {
+Future<void> runCluster(String path,
+    {required bool debug, required bool exitOnReset, required int maxCycles}) async {
   final Cluster cluster;
   try {
     cluster = Cluster.fromFile(path, exitOnReset: exitOnReset);
@@ -510,19 +511,49 @@ void runCluster(String path, {required bool debug, required bool exitOnReset, re
   }
   stdout.writeln("Loaded cluster of ${cluster.cores.length} cores: ${cluster.names.join(", ")}.");
   if (debug) {
+    if (cluster.devices.isNotEmpty) {
+      stderr.writeln("[ERROR] A cluster with a udp_device can't be run in the debugger yet");
+      exitCode = exitPsimError;
+      return;
+    }
     Debugger.cluster(cluster, maxCycles: maxCycles).cmdloop();
     return;
   }
-  while (!cluster.allHalted && cluster.cycles < maxCycles) {
-    cluster.step();
-    if (cluster.deadlocked) {
-      stdout.writeln("\n[SIM] Deadlock after ${cluster.cycles} cycles: every running core is waiting on an empty FIFO:");
-      for (final w in cluster.waiting) {
-        stdout.writeln("[SIM]   $w");
-      }
-      exitCode = exitDeadlock;
+  if (cluster.devices.isNotEmpty) {
+    try {
+      await cluster.openDevices();
+    } on SocketException catch (e) {
+      stderr.writeln("[ERROR] udp_device: ${e.message}");
+      cluster.closeDevices();
+      exitCode = exitPsimError;
       return;
     }
+  }
+  try {
+    var sinceYield = 0;
+    while (!cluster.allHalted && cluster.cycles < maxCycles) {
+      cluster.step();
+      if (cluster.deadlocked) {
+        stdout.writeln("\n[SIM] Deadlock after ${cluster.cycles} cycles: every running core is waiting on an empty FIFO:");
+        for (final w in cluster.waiting) {
+          stdout.writeln("[SIM]   $w");
+        }
+        exitCode = exitDeadlock;
+        return;
+      }
+      // With a UDP device, datagrams arrive through Dart's event loop: let it
+      // run now and then, and wait for one when nothing else can happen
+      if (cluster.devices.isNotEmpty) {
+        if (cluster.waitingOnHost) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        } else if (++sinceYield >= 20000) {
+          sinceYield = 0;
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+    }
+  } finally {
+    cluster.closeDevices();
   }
   stdout.writeln("Simulation completed in ${cluster.cycles} cycles.");
   if (cluster.ring != null) stdout.writeln("  Ring: ${cluster.ring!.hops} packet hops");

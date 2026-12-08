@@ -12,6 +12,7 @@ import "dart:typed_data";
 
 import "core.dart";
 import "ring.dart";
+import "udp_device.dart";
 
 /// A cluster configuration that cannot be used.
 class ClusterConfigError implements Exception {
@@ -36,10 +37,13 @@ class Cluster {
   /// when each channel writes straight into another core's FIFO.
   final RingNetwork? ring;
 
+  /// ParticleMan's UDP devices ("udp_device"), at most one a core.
+  final List<UdpDevice> devices;
+
   /// Lock-step cycles run.
   int cycles = 0;
 
-  Cluster._(this.cores, this.ids, this.names, this.ring);
+  Cluster._(this.cores, this.ids, this.names, this.ring, this.devices);
 
   /// Reads the cluster described by the JSON file at [path]. Binary paths
   /// are relative to the file's folder. [exitOnReset] is psim's
@@ -145,6 +149,28 @@ class Cluster {
     // FIFO routes and MBOX targets need every core. On a ring the cores are
     // in the order listed.
     final ring = topology == "ring" ? RingNetwork(cores) : null;
+
+    // ParticleMan's UDP device on a channel of a core (network.md, 11.2)
+    final devices = <UdpDevice>[];
+    for (var i = 0; i < cores.length; i++) {
+      final spec = (coreList[i] as Map<String, dynamic>)["udp_device"];
+      if (spec == null) continue;
+      if (spec is! Map<String, dynamic>) throw ClusterConfigError("udp_device of core ${ids[i]} must be a JSON object");
+      if (ring != null) throw ClusterConfigError("core ${ids[i]}: a udp_device needs the point_to_point_fifo topology");
+      final ch = _int(spec["channel"], "udp_device channel of core ${ids[i]}");
+      if (ch < 1 || ch >= cores[i].fifos.length) {
+        throw ClusterConfigError("core ${ids[i]}: udp_device channel $ch is out of range (1..${cores[i].fifos.length - 1})");
+      }
+      final portFile = spec["port_file"] as String?;
+      final device = UdpDevice(cores[i], ch,
+          label: names[i],
+          requestedPort: _int(spec["port"] ?? 0, "udp_device port of core ${ids[i]}"),
+          portFile: portFile == null || File(portFile).isAbsolute ? portFile : "$baseDir/$portFile",
+          destCore: _int(spec["dest_core"] ?? 0, "udp_device dest_core of core ${ids[i]}"),
+          destChannel: _int(spec["dest_channel"] ?? 1, "udp_device dest_channel of core ${ids[i]}"));
+      cores[i].txDevices[ch] = device.write;
+      devices.add(device);
+    }
     for (var i = 0; i < cores.length; i++) {
       final entry = coreList[i] as Map<String, dynamic>;
       final routes = (entry["fifo_connections"] as Map?)?["tx"];
@@ -222,11 +248,27 @@ class Cluster {
         return cores[t].acceptMbox(vector, value, ids[source]);
       };
     }
-    return Cluster._(cores, ids, names, ring);
+    return Cluster._(cores, ids, names, ring, devices);
+  }
+
+  /// Opens the UDP devices' sockets.
+  Future<void> openDevices() async {
+    for (final d in devices) {
+      await d.open();
+    }
+  }
+
+  void closeDevices() {
+    for (final d in devices) {
+      d.close();
+    }
   }
 
   /// Runs one lock-step cycle.
   void step() {
+    for (final d in devices) {
+      d.deliver();
+    }
     for (final c in cores) {
       if (!c.halted) c.step();
     }
@@ -237,14 +279,23 @@ class Cluster {
 
   bool get allHalted => cores.every((c) => c.halted);
 
-  /// Whether no core can make progress: every running core is waiting on
-  /// an empty FIFO, and no MBOX trap is pending.
-  bool get deadlocked {
+  /// Whether every running core is waiting on an empty FIFO, and no MBOX
+  /// trap is pending.
+  bool get _allWaiting {
     final running = cores.where((c) => !c.halted).toList();
     return running.isNotEmpty &&
         running.every((c) => c.stalled && !c.mboxReady) &&
         (ring == null || ring!.idle);
   }
+
+  /// Whether no core can make progress. With a UDP device, a datagram from
+  /// the host may still come: that is [waitingOnHost] instead.
+  bool get deadlocked => devices.isEmpty && _allWaiting;
+
+  /// Whether every core waits, and only a datagram from the host can wake
+  /// one: psim waits for it.
+  bool get waitingOnHost =>
+      devices.isNotEmpty && _allWaiting && !devices.any((d) => d.hasPending);
 
   /// One line per waiting core, for the deadlock message.
   List<String> get waiting => [
