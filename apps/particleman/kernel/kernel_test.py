@@ -2,7 +2,10 @@
 """The kernel's tests (make test-particleman-kernel): runs a cluster in psim and
 checks that the console says the expected lines, in order.
 
-  kernel_test.py PSIM CLUSTER_JSON LINE [LINE ...]
+  kernel_test.py PSIM CLUSTER_JSON [--input-after TEXT INPUT] [--absent TEXT] LINE [LINE ...]
+
+--input-after: once TEXT has come, INPUT is typed at the console (psim's
+console input); a backslash and n in it is a newline. --absent: TEXT must not come (a muted line, say).
 
 StubOS boots the kernel from mem; when the kernel ends it returns to StubOS
 (TRAP 0, with --no-exit-on-reset), which would boot it again, and the workers
@@ -23,10 +26,24 @@ FAILURES = ("HALT at PC", "Out-of-Bounds", "Deadlock", "Cycle limit")
 
 
 def main(argv):
+    trigger = typed = None
+    absent = []
+    while len(argv) > 2 and argv[2].startswith("--"):
+        if argv[2] == "--input-after":
+            trigger, typed = argv[3], argv[4].replace("\\n", "\n")
+            argv = argv[:2] + argv[5:]
+        elif argv[2] == "--absent":
+            absent.append(argv[3])
+            argv = argv[:2] + argv[4:]
+        else:
+            print(f"kernel_test.py: unknown option {argv[2]}")
+            return 1
     psim, cluster, *expect = argv
     proc = subprocess.Popen([psim, "-C", cluster, "--no-exit-on-reset", "--max-cycles", "4000000000"],
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True)
+    if trigger is None:
+        proc.stdin.close()
     lines = []
     reader = threading.Thread(target=lambda: lines.extend(proc.stdout), daemon=True)
     reader.start()
@@ -34,6 +51,10 @@ def main(argv):
     ok = False
     while time.time() < deadline:
         text = "".join(lines)
+        if trigger is not None and trigger in text:
+            proc.stdin.write(typed)
+            proc.stdin.close()
+            trigger = None
         pos = 0
         for want in expect:
             at = text.find(want, pos)
@@ -51,6 +72,10 @@ def main(argv):
     proc.wait()
     reader.join(timeout=5)
     text = "".join(lines)
+    for gone in absent:
+        if gone in text:
+            print(f"[FAIL] not expected: {gone!r}")
+            ok = False
     if ok:
         start = text.find(expect[0])
         print(text[start:text.find(expect[-1]) + len(expect[-1])])

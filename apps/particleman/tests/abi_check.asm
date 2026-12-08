@@ -223,34 +223,40 @@
 .if (PmNetHeaderWords) ^ (3)
     TRAP    15
 .endif
+.if (PmCallOut) ^ (256)
+    TRAP    15
+.endif
+.if (PmCallIn) ^ (512)
+    TRAP    15
+.endif
 .if (PmCallExit) ^ (1)
     TRAP    15
 .endif
-.if (PmCallGetArgs) ^ (2)
+.if (PmCallGetArgs) ^ (514)
     TRAP    15
 .endif
-.if (PmCallGetEnv) ^ (3)
+.if (PmCallGetEnv) ^ (771)
     TRAP    15
 .endif
-.if (PmCallSpawn) ^ (4)
+.if (PmCallSpawn) ^ (260)
     TRAP    15
 .endif
-.if (PmCallConsoleWrite) ^ (8)
+.if (PmCallConsoleWrite) ^ (264)
     TRAP    15
 .endif
-.if (PmCallConsoleRead) ^ (9)
+.if (PmCallConsoleRead) ^ (521)
     TRAP    15
 .endif
-.if (PmCallOpen) ^ (16)
+.if (PmCallOpen) ^ (272)
     TRAP    15
 .endif
 .if (PmCallClose) ^ (17)
     TRAP    15
 .endif
-.if (PmCallRead) ^ (18)
+.if (PmCallRead) ^ (530)
     TRAP    15
 .endif
-.if (PmCallWrite) ^ (19)
+.if (PmCallWrite) ^ (275)
     TRAP    15
 .endif
 .if (PmCallPosition) ^ (20)
@@ -259,25 +265,25 @@
 .if (PmCallRelocate) ^ (21)
     TRAP    15
 .endif
-.if (PmCallReadEntry) ^ (22)
+.if (PmCallReadEntry) ^ (534)
     TRAP    15
 .endif
-.if (PmCallDelete) ^ (23)
+.if (PmCallDelete) ^ (279)
     TRAP    15
 .endif
-.if (PmCallRename) ^ (24)
+.if (PmCallRename) ^ (280)
     TRAP    15
 .endif
-.if (PmCallMeta) ^ (25)
+.if (PmCallMeta) ^ (793)
     TRAP    15
 .endif
-.if (PmCallSetMeta) ^ (26)
+.if (PmCallSetMeta) ^ (282)
     TRAP    15
 .endif
-.if (PmCallChangeDir) ^ (27)
+.if (PmCallChangeDir) ^ (283)
     TRAP    15
 .endif
-.if (PmCallGetDir) ^ (28)
+.if (PmCallGetDir) ^ (540)
     TRAP    15
 .endif
 .if (PmCallGetTime) ^ (32)

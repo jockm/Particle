@@ -284,8 +284,10 @@ PmStubLoadStack:
 
 ; ------------------------------------------------------------------------------
 ; TRAP 1: an OS call. R1 is the call, R2-R4 its arguments; the result goes in
-; R1 and the error in R2 (kernel.md, 6.3). R14 is the return address. R5-R10
-; and R15 are kept (the Action ABI); R3, R4 and R11-R13 are changed.
+; R1 and the error in R2 (kernel.md, 6.3). R14 is the return address. R3-R10
+; and R15 are kept; R11-R13 are changed. A call with PmCallOut sends the
+; buffer at R3 (R4 bytes, or R2 for in-out); one with PmCallIn copies the
+; reply's bytes into the buffer at R3 (R4 bytes of room) (PM-636).
 ; ------------------------------------------------------------------------------
 PmStubOsCallBody:
     LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
@@ -297,6 +299,12 @@ PmStubOsCallBody:
 
 PmStubOsCallCore0:
     PUSH32  R14
+    PUSH32  R5                          ; R5-R10 are the program's: kept
+    PUSH32  R6
+    PUSH32  R7
+    PUSH32  R8
+    PUSH32  R9
+    PUSH32  R10
     LDI     R13, _osCall                ; The call and its arguments, kept
     ST32    (R13++), R1
     ST32    (R13++), R2
@@ -322,15 +330,47 @@ PmStubOsCallCore0:
     RCALL   PmStubNotifyCore0
     LD      R13, PmNotifyKindGrant
     RCALL   PmStubWaitNotify
-    ; The request: header, length 3, R2-R4
+
+    ; The request (PM-636): header, length, R2-R4, then an out buffer's
+    ; bytes, packed into words; more messages if it is longer than a chunk
     LDI     R13, _osCall
     LD32    R1, (R13)
     LDI     R13, PmStubZeroPageBase + PmStubZpRequestSeqOffset
     LD32    R13, (R13)
     RCALL   PmStubHeader
+    LD      R9, R12                     ; The header, for every message
+    LDI     R13, _osArgs
+    LD32    R2, (R13++)
+    LD32    R5, (R13++)                 ; The buffer: R3
+    LD32    R4, (R13)
+    LD      R6, 0                       ; Bytes to send
+    LDI     R13, PmCallOut
+    LD      R12, R1
+    AND     R12, R13
+    BRA.Z   R12, .ocOutBytes
+    LD      R6, R4                      ; Out: R4 bytes...
+    LDI     R13, PmCallIn
+    LD      R12, R1
+    AND     R12, R13
+    BRA.Z   R12, .ocOutBytes
+    LD      R6, R2                      ; ...in-out: R2 bytes
+.ocOutBytes:
+    LD      R8, R6
+    ADD     R8, 3
+    SHIFTR  R8, 2                       ; Words to send
     LD      R11, PmChanWorkerOs
-    PmStubPut R12, .ocPutHeader
-    LD      R12, 3
+    ; The first message
+    LDI     R7, PmChunkWords - 3
+    LD      R13, R8
+    SLE     R13, R7
+    BRA.Z   R13, .ocFirstFull
+    LD      R7, R8                      ; It all fits
+.ocFirstFull:
+    SUB     R8, R7                      ; Words left after this message
+    LD      R12, R7
+    ADD     R12, 3
+    RCALL   PmStubMoreBit               ; R12 |= More when R8 isn't 0
+    PmStubPut R9, .ocPutHeader
     PmStubPut R12, .ocPutLength
     LDI     R13, _osArgs
     LD32    R12, (R13++)
@@ -339,28 +379,138 @@ PmStubOsCallCore0:
     PmStubPut R12, .ocPutA3
     LD32    R12, (R13)
     PmStubPut R12, .ocPutA4
-    ; The reply: header, length, result, error, then any more (dropped)
+.ocOutWords:
+    BRA.Z   R7, .ocOutMessageDone
+    RCALL   PmStubPackWord              ; R1 = the next bytes at R5 (R6 left)
+    PmStubPut R1, .ocPutData
+    SUB     R7, 1
+    BRA     .ocOutWords
+.ocOutMessageDone:
+    BRA.Z   R8, .ocSent
+    LDI     R7, PmChunkWords            ; The next message
+    LD      R13, R8
+    SLE     R13, R7
+    BRA.Z   R13, .ocNextFull
+    LD      R7, R8
+.ocNextFull:
+    SUB     R8, R7
+    LD      R12, R7
+    RCALL   PmStubMoreBit
+    PmStubPut R9, .ocPutHeader2
+    PmStubPut R12, .ocPutLength2
+    BRA     .ocOutWords
+.ocSent:
+
+    ; The reply: header, length, result, error, then an in buffer's bytes
+    ; (at most R4 of them, and R1 in all), in one or more messages
     LD      R13, PmNotifyKindReply
     RCALL   PmStubWaitNotify
+    LDI     R13, _osArgs + 4
+    LD32    R5, (R13++)                 ; Where the bytes go: R3
+    LD32    R6, (R13)                   ; Its room: R4
     LD      R11, PmChanWorkerOs
     FIFO.R  R12, R11                    ; Header
-    FIFO.R  R12, R11                    ; Length
-    LDI     R13, PmLenWordsMask
-    AND     R12, R13
+    FIFO.R  R10, R11                    ; Length and More
     FIFO.R  R1, R11                     ; Result
     FIFO.R  R2, R11                     ; Error
-    SUB     R12, PmReplyFixedWords
-    FBRA.Z  R12, .ocDone
-.ocDrop:
-    FIFO.R  R13, R11
-    SUB     R12, 1
-    BBRA.NZ R12, .ocDrop
+    LDI     R13, _osResult
+    ST32    (R13++), R1
+    ST32    (R13), R2
+    LD      R7, R1                      ; Bytes to place: the result...
+    LDI     R13, PmCallIn
+    LDI     R12, _osCall
+    LD32    R12, (R12)
+    AND     R12, R13
+    BRA.NZ  R12, .ocIn
+    LD      R7, 0                       ; ...none for a call without one
+    LD      R6, 0
+.ocIn:
+    LD      R8, R10
+    LDI     R13, PmLenWordsMask
+    AND     R8, R13
+    SUB     R8, PmReplyFixedWords       ; Words in this message
+.ocInWords:
+    BRA.Z   R8, .ocInMessageDone
+    FIFO.R  R1, R11
+    RCALL   PmStubUnpackWord            ; Up to 4 bytes to (R5++), R6 room, R7 left
+    SUB     R8, 1
+    BRA     .ocInWords
+.ocInMessageDone:
+    SHIFTR  R10, 15
+    SHIFTR  R10, 15
+    SHIFTR  R10, 1                      ; More?
+    BRA.Z   R10, .ocDone
+    FIFO.R  R12, R11                    ; The next message's header
+    FIFO.R  R10, R11
+    LD      R8, R10
+    LDI     R13, PmLenWordsMask
+    AND     R8, R13
+    BRA     .ocInWords
 .ocDone:
     LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
     LD      R12, PmStubStateRunning
     ST32    (R13), R12
+    LDI     R13, _osResult
+    LD32    R1, (R13++)
+    LD32    R2, (R13)
+    LDI     R13, _osArgs + 4            ; R3 and R4 as the program gave them
+    LD32    R3, (R13++)
+    LD32    R4, (R13)
+    POP32   R10
+    POP32   R9
+    POP32   R8
+    POP32   R7
+    POP32   R6
+    POP32   R5
     POP32   R14
     JMP     R14, R0                     ; Back after the TRAP
+
+; R12 |= PmLenMore when R8 (words still to send) isn't 0. Changes R13.
+PmStubMoreBit:
+    FBRA.Z  R8, PmStubMoreDone
+    LD      R13, 1
+    SHIFTL  R13, 15
+    SHIFTL  R13, 15
+    SHIFTL  R13, 1                      ; Bit 31
+    OR      R12, R13
+PmStubMoreDone:
+    RRET
+
+; R1 = up to 4 bytes from (R5++), the first in the low byte, while R6 (bytes
+; left) isn't 0; R6 counts them down. Changes R1-R3.
+PmStubPackWord:
+    LD      R1, 0
+    LD      R3, 0                       ; The byte's shift
+PmStubPackByte:
+    FBRA.Z  R6, PmStubPackDone
+    LD8     R2, (R5++)
+    SHIFTL  R2, R3
+    OR      R1, R2
+    SUB     R6, 1
+    ADD     R3, 8
+    LD      R2, R3
+    SUB     R2, 15
+    SUB     R2, 15
+    SUB     R2, 2                       ; 32: a whole word
+    BBRA.NZ R2, PmStubPackByte
+PmStubPackDone:
+    RRET
+
+; Stores the bytes of R1, low first, at (R5++), while R6 (room) and R7 (bytes
+; left) aren't 0; counts both down. Changes R1-R3.
+PmStubUnpackWord:
+    LD      R3, 4
+PmStubUnpackByte:
+    FBRA.Z  R6, PmStubUnpackDone
+    FBRA.Z  R7, PmStubUnpackDone
+    ST8     (R5++), R1
+    SHIFTR  R1, 8
+    SUB     R6, 1
+    SUB     R7, 1
+    SUB     R3, 1
+    BBRA.NZ R3, PmStubUnpackByte
+PmStubUnpackDone:
+    RRET
 
 ; ------------------------------------------------------------------------------
 ; The program has ended; R1 is its exit status.
@@ -446,3 +596,5 @@ _osCall:
     .word   0
 _osArgs:
     .word   0, 0, 0
+_osResult:
+    .word   0, 0

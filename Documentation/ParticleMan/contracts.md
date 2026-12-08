@@ -116,7 +116,16 @@ TRAP 1 ----------> Seq + 1; MBOX core 0, Notify:
 
 Core 0 sends to a worker without a grant: it is the only sender to a worker's `PmChanWorkerOs`. It sends the `Reply` notification first, then the reply's words, so the worker is reading while they come: a `FIFO.W` to a full channel is dropped (particle_spec.md), and a reply can be longer than a channel holds. Both sides write with `FIFO.TRYW` and wait while the channel is full. (Phase 6, step 1: until then this said the words came first.)
 
-Arguments: R1 is the call number, R2–R4 its arguments (kernel.md, 6.3). A buffer the program passes goes as payload words after them. A buffer the program receives into comes back as payload after the fixed words; the stub copies it to the program's buffer. Errors are `DeviceErr` values (0–31) passed through from a driver, or `PmErr...` values (32 up) from the kernel.
+Arguments: R1 is the call number, R2–R4 its arguments (kernel.md, 6.3). A call's buffer is in its number (PM-636): bits 7:0 are the call, and bit 8 (`PmCallOut`) and bit 9 (`PmCallIn`) say which way bytes go, so the stub needs no table of calls:
+
+| Class | Bits | R2 | R3 | R4 | Bytes |
+|---|---|---|---|---|---|
+| Scalar | neither | an argument | an argument | an argument | none |
+| Out (console write, write) | `PmCallOut` | an argument (a handle, say) | the buffer | its bytes | sent after R2–R4, packed into words, first byte lowest |
+| In (console read, read, get arguments) | `PmCallIn` | an argument | the buffer | its room | come after the result and the error; the stub copies at most R4 of them, and R1 in all |
+| In-out (get environment) | both | the bytes to send | the buffer | its room for the answer | sent, then the answer copied into the same buffer |
+
+A transfer longer than a message holds is several messages, each with the same header and `More` on all but the last. R1 is the bytes moved; R2 the error. Errors are `DeviceErr` values (0–31) passed through from a driver, or `PmErr...` values (32 up) from the kernel.
 
 ### Loading a program
 

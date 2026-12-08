@@ -1,0 +1,19 @@
+// apps/particleman/kernel/prog_bg.act
+// The kernel's step 2 background program, on worker 3: started before the
+// foreground one, so its console output is muted; and an OS call the kernel
+// doesn't know comes back with PmErrBadCall. It exits with 7.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+asm u32 PmPuts(string s, u32 n);
+asm u32 OsCallError(u32 call, u32 a2, u32 a3, u32 a4);
+
+u32 osError = 0;
+
+u32 main() {
+    if (PmPuts("this background line is muted\n", 30) != 30) return 0xBAD;
+    if (OsCallError(0x77, 1, 2, 3) != abi.PmErrBadCall) return 0xBAD;
+    return 7;
+}

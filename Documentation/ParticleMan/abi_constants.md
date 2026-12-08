@@ -164,29 +164,31 @@ Sizes of messages and of the chunks a block transfer is cut into (kernel.md 6.6,
 
 ## OsCalls
 
-OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).
+OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). Bits 7:0 are the call; bits 8 and 9 its buffer (PM-636): PmCallOut, PmCallIn, both, or neither (scalar).
 
 | Name | Value | Meaning |
 |---|---|---|
+| `PmCallOut` | `0x100` | Bit of a call number: the stub sends a buffer, R3 its address and R4 its bytes (for in-out, R2 bytes). |
+| `PmCallIn` | `0x200` | Bit of a call number: the reply's bytes go into a buffer, R3 its address and R4 its size. |
 | `PmCallExit` | `0x01` | Report the program's exit status (sent by the stub, not by programs). |
-| `PmCallGetArgs` | `0x02` | Copy the program's arguments into a buffer. |
-| `PmCallGetEnv` | `0x03` | Look up an environment variable. |
-| `PmCallSpawn` | `0x04` | Start a program on a free core (phase 9). |
-| `PmCallConsoleWrite` | `0x08` | Write bytes to the console. |
-| `PmCallConsoleRead` | `0x09` | Read bytes from the console. |
-| `PmCallOpen` | `0x10` | Open a file or directory (driver call open). |
+| `PmCallGetArgs` | `0x202` | Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes. |
+| `PmCallGetEnv` | `0x303` | Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes. |
+| `PmCallSpawn` | `0x104` | Start a program on a free core (out; phase 9). |
+| `PmCallConsoleWrite` | `0x108` | Write bytes to the console (out): R1 = bytes written (a muted process's too). |
+| `PmCallConsoleRead` | `0x209` | Read bytes from the console (in): waits for at least one; R1 = bytes read. |
+| `PmCallOpen` | `0x110` | Open a file or directory (out: the path; driver call open). |
 | `PmCallClose` | `0x11` | Close a handle. |
-| `PmCallRead` | `0x12` | Read from a handle into a buffer. |
-| `PmCallWrite` | `0x13` | Write a buffer to a handle. |
+| `PmCallRead` | `0x212` | Read from a handle (R2) into a buffer (in). |
+| `PmCallWrite` | `0x113` | Write a buffer to a handle (R2) (out). |
 | `PmCallPosition` | `0x14` | Get a handle's position. |
 | `PmCallRelocate` | `0x15` | Set a handle's position. |
-| `PmCallReadEntry` | `0x16` | Read the next entry of an open directory. |
-| `PmCallDelete` | `0x17` | Delete a file or empty directory. |
-| `PmCallRename` | `0x18` | Rename or move. |
-| `PmCallMeta` | `0x19` | Get a name's metadata. |
-| `PmCallSetMeta` | `0x1A` | Set a name's metadata. |
-| `PmCallChangeDir` | `0x1B` | Change the process's current directory. |
-| `PmCallGetDir` | `0x1C` | Get the process's current directory. |
+| `PmCallReadEntry` | `0x216` | Read the next entry of an open directory (R2) (in). |
+| `PmCallDelete` | `0x117` | Delete a file or empty directory (out: the path). |
+| `PmCallRename` | `0x118` | Rename or move (out: the two paths, each ending in a NUL). |
+| `PmCallMeta` | `0x319` | Get a name's metadata (in-out: the path, then the metadata). |
+| `PmCallSetMeta` | `0x11A` | Set a name's metadata (out: the metadata, then the path). |
+| `PmCallChangeDir` | `0x11B` | Change the process's current directory (out: the path). |
+| `PmCallGetDir` | `0x21C` | Get the process's current directory (in). |
 | `PmCallGetTime` | `0x20` | The time of day: seconds since 1970 (UTC) and milliseconds. |
 | `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
 

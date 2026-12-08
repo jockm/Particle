@@ -417,9 +417,19 @@
     },
     {
       "name": "OsCalls",
-      "doc": "OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).",
+      "doc": "OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). Bits 7:0 are the call; bits 8 and 9 its buffer (PM-636): PmCallOut, PmCallIn, both, or neither (scalar).",
       "kind": "constants",
       "constants": [
+        {
+          "name": "PmCallOut",
+          "value": "0x100",
+          "doc": "Bit of a call number: the stub sends a buffer, R3 its address and R4 its bytes (for in-out, R2 bytes)."
+        },
+        {
+          "name": "PmCallIn",
+          "value": "0x200",
+          "doc": "Bit of a call number: the reply's bytes go into a buffer, R3 its address and R4 its size."
+        },
         {
           "name": "PmCallExit",
           "value": "0x01",
@@ -427,33 +437,33 @@
         },
         {
           "name": "PmCallGetArgs",
-          "value": "0x02",
-          "doc": "Copy the program's arguments into a buffer."
+          "value": "0x202",
+          "doc": "Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes."
         },
         {
           "name": "PmCallGetEnv",
-          "value": "0x03",
-          "doc": "Look up an environment variable."
+          "value": "0x303",
+          "doc": "Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes."
         },
         {
           "name": "PmCallSpawn",
-          "value": "0x04",
-          "doc": "Start a program on a free core (phase 9)."
+          "value": "0x104",
+          "doc": "Start a program on a free core (out; phase 9)."
         },
         {
           "name": "PmCallConsoleWrite",
-          "value": "0x08",
-          "doc": "Write bytes to the console."
+          "value": "0x108",
+          "doc": "Write bytes to the console (out): R1 = bytes written (a muted process's too)."
         },
         {
           "name": "PmCallConsoleRead",
-          "value": "0x09",
-          "doc": "Read bytes from the console."
+          "value": "0x209",
+          "doc": "Read bytes from the console (in): waits for at least one; R1 = bytes read."
         },
         {
           "name": "PmCallOpen",
-          "value": "0x10",
-          "doc": "Open a file or directory (driver call open)."
+          "value": "0x110",
+          "doc": "Open a file or directory (out: the path; driver call open)."
         },
         {
           "name": "PmCallClose",
@@ -462,13 +472,13 @@
         },
         {
           "name": "PmCallRead",
-          "value": "0x12",
-          "doc": "Read from a handle into a buffer."
+          "value": "0x212",
+          "doc": "Read from a handle (R2) into a buffer (in)."
         },
         {
           "name": "PmCallWrite",
-          "value": "0x13",
-          "doc": "Write a buffer to a handle."
+          "value": "0x113",
+          "doc": "Write a buffer to a handle (R2) (out)."
         },
         {
           "name": "PmCallPosition",
@@ -482,38 +492,38 @@
         },
         {
           "name": "PmCallReadEntry",
-          "value": "0x16",
-          "doc": "Read the next entry of an open directory."
+          "value": "0x216",
+          "doc": "Read the next entry of an open directory (R2) (in)."
         },
         {
           "name": "PmCallDelete",
-          "value": "0x17",
-          "doc": "Delete a file or empty directory."
+          "value": "0x117",
+          "doc": "Delete a file or empty directory (out: the path)."
         },
         {
           "name": "PmCallRename",
-          "value": "0x18",
-          "doc": "Rename or move."
+          "value": "0x118",
+          "doc": "Rename or move (out: the two paths, each ending in a NUL)."
         },
         {
           "name": "PmCallMeta",
-          "value": "0x19",
-          "doc": "Get a name's metadata."
+          "value": "0x319",
+          "doc": "Get a name's metadata (in-out: the path, then the metadata)."
         },
         {
           "name": "PmCallSetMeta",
-          "value": "0x1A",
-          "doc": "Set a name's metadata."
+          "value": "0x11A",
+          "doc": "Set a name's metadata (out: the metadata, then the path)."
         },
         {
           "name": "PmCallChangeDir",
-          "value": "0x1B",
-          "doc": "Change the process's current directory."
+          "value": "0x11B",
+          "doc": "Change the process's current directory (out: the path)."
         },
         {
           "name": "PmCallGetDir",
-          "value": "0x1C",
-          "doc": "Get the process's current directory."
+          "value": "0x21C",
+          "doc": "Get the process's current directory (in)."
         },
         {
           "name": "PmCallGetTime",

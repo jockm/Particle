@@ -45,7 +45,7 @@ particleman-help:
 	@echo "  make test-particleman-boot THINSRV=<path to thinsrv>"
 	@echo "                              - Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (skipped without THINSRV)"
 	@echo "  make particleman-thinsrv-root - The folder apps/particleman/thinsrv/thinsrv.toml serves, with the test PARTICLE.OS"
-	@echo "  make test-particleman-kernel - Phase 6: the kernel loads a program onto a worker, answers its OS call, reports its exit"
+	@echo "  make test-particleman-kernel - Phase 6: the kernel runs two programs: loading, OS calls, the console, exits"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -323,34 +323,47 @@ particleman-thinsrv-root: test-particleman-os
 	@cp $(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv_root/PARTICLE.OS
 	@echo "Wrote $(PM_BUILD_DIR)/thinsrv_root/PARTICLE.OS"
 
-# Phase 6: the kernel (firmware/particleman/kernel). Step 1: it is built with a
-# test program compiled in (pm_image.py embed: BootProgram), StubOS (bootdev
-# mem) boots it on core 0 of kernel.json, and it loads the program onto
-# worker 2, answers its OS call (not known yet: PmErrBadCall) and reports its
-# exit. kernel_test.py checks the console's lines in order.
+# Phase 6: the kernel (firmware/particleman/kernel). It is built with its test
+# programs compiled in (pm_image.py embed: BootProgram, BootBackground). StubOS
+# (bootdev mem) boots it on core 0 of kernel.json; it starts prog_bg on worker
+# 3, then prog_hello on worker 2, which has the console. kernel_test.py checks
+# the console's lines in order, types a line when asked, and checks that the
+# background program's line is muted. Step 1: loading, OS calls, exits. Step
+# 2: console write and read, arguments, the environment.
 PM_KERNEL_DIR       := firmware/particleman/kernel
 PM_KERNEL_TEST_DIR  := apps/particleman/kernel
 PM_KERNEL_BUILD_DIR := $(PM_BUILD_DIR)/kernel
+PM_KERNEL_LINES     := "ParticleMan kernel" "worker 3: started" "worker 2: started" \
+	"hello from worker 2" "args: prog_hello one two" "worker 3: OS call 0x00000077, not known" \
+	"worker 3: exit 0x00000007" "bootdev=mem" "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz" \
+	"type a line" "read: typed by hand" "worker 2: exit 0x0000002A" "every program has ended"
 test-particleman-kernel: test-particleman-stub test-particleman-stubos
 	@mkdir -p $(PM_KERNEL_BUILD_DIR)
 	@echo "----------------------------------------------------------------"
-	@echo "Testing: the kernel runs $(PM_KERNEL_TEST_DIR)/prog_oscall.act on worker 2 (expect: its OS call answered, exit 0x0000002A)"
-	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_oscall.act $(PM_KERNEL_TEST_DIR)/oscall.asm \
-		-o $(PM_KERNEL_BUILD_DIR)/prog_oscall.bin > /dev/null
-	@$(PYTHON) $(PM_IMAGE) extract $(PM_KERNEL_BUILD_DIR)/prog_oscall.bin --base $(PM_PROGRAM_BASE) \
-		-o $(PM_KERNEL_BUILD_DIR)/prog_oscall.prg > /dev/null
-	@$(PYTHON) $(PM_IMAGE) seal $(PM_KERNEL_BUILD_DIR)/prog_oscall.prg > /dev/null
-	@$(PYTHON) $(PM_IMAGE) embed $(PM_KERNEL_BUILD_DIR)/prog_oscall.prg --name BootProgram \
+	@echo "Testing: the kernel runs prog_bg on worker 3 and prog_hello on worker 2 (expect: the console lines, in order)"
+	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_hello.act $(PM_KERNEL_TEST_DIR)/pmcalls.asm \
+		-o $(PM_KERNEL_BUILD_DIR)/prog_hello.bin > /dev/null
+	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_bg.act $(PM_KERNEL_TEST_DIR)/pmcalls.asm \
+		$(PM_KERNEL_TEST_DIR)/oscall.asm -o $(PM_KERNEL_BUILD_DIR)/prog_bg.bin > /dev/null
+	@for p in prog_hello prog_bg; do \
+		$(PYTHON) $(PM_IMAGE) extract $(PM_KERNEL_BUILD_DIR)/$$p.bin --base $(PM_PROGRAM_BASE) \
+			-o $(PM_KERNEL_BUILD_DIR)/$$p.prg > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) seal $(PM_KERNEL_BUILD_DIR)/$$p.prg > /dev/null || exit 1; \
+	done
+	@$(PYTHON) $(PM_IMAGE) embed $(PM_KERNEL_BUILD_DIR)/prog_hello.prg --name BootProgram \
 		-o $(PM_KERNEL_BUILD_DIR)/boot_program.act
+	@$(PYTHON) $(PM_IMAGE) embed $(PM_KERNEL_BUILD_DIR)/prog_bg.prg --name BootBackground \
+		-o $(PM_KERNEL_BUILD_DIR)/boot_background.act
 	@$(PBUILD) --type os $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
-		$(PM_KERNEL_BUILD_DIR)/boot_program.act -o $(PM_KERNEL_BUILD_DIR)/kernel.bin > /dev/null
+		$(PM_KERNEL_BUILD_DIR)/boot_program.act $(PM_KERNEL_BUILD_DIR)/boot_background.act \
+		-o $(PM_KERNEL_BUILD_DIR)/kernel.bin > /dev/null
 	@$(PYTHON) $(PM_IMAGE) extract $(PM_KERNEL_BUILD_DIR)/kernel.bin --base $(PM_BOOT_POINT) \
 		-o $(PM_KERNEL_BUILD_DIR)/KERNEL.OS > /dev/null
 	@$(PYTHON) $(PM_IMAGE) seal $(PM_KERNEL_BUILD_DIR)/KERNEL.OS
 	@cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_KERNEL_BUILD_DIR)/KERNEL.OS > $(PM_KERNEL_BUILD_DIR)/core0.bin
 	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kernel_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel.json \
-		"ParticleMan kernel" "worker 2: started" "worker 2: OS call 0x00000077, not known" \
-		"worker 2: exit 0x0000002A" "every program has ended" || { echo "[FAIL] ParticleMan kernel tests"; exit 1; }
+		--input-after "type a line" 'typed by hand\n' --absent "background line" \
+		$(PM_KERNEL_LINES) || { echo "[FAIL] ParticleMan kernel tests"; exit 1; }
 	@echo "[PASS] ParticleMan kernel tests"
 	@$(DOT_CLEAN_CMD)
 

@@ -76,6 +76,8 @@ The first calls: console write and read, open, read, write, close, stat, list a 
 
 As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header (load address, length, entry, BSS size, stack needed), then the image straight from the file, a block at a time, with no staging copy in core 0. The stub writes it to memory, loads the libraries it imports (section [7.5](modules.md#75-imports-and-loading)), sets the startup marker, and calls the entry. If `main` returns, the stub exits with its result.
 
+As built (phase 6, step 2): the first calls are console write and read, get arguments and get environment (PM-636 for their buffers). The environment is StubOS's variables, read where they are (PM-628). A program's arguments are NUL-ended strings the kernel keeps from when it started it. The foreground process, until the shell (phase 7) the program started last, owns the console: its writes are printed and its reads served; another's writes are dropped and reported as written, and its reads wait. A read waits for at least one byte; while one waits, the kernel polls the console rather than sleeping, as console input raises no `MBOX`. Only the serial console fills the role yet; ThinServer's comes in step 3 (PM-635).
+
 As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a program compiled into it (`BootProgram`, made by `pm_image.py embed`) onto worker 2, a block of up to `PmChunkWords` words per message; the worker stub writes it into place and starts it. Loading from ThinServer comes in step 3.
 
 ### 6.5 The console

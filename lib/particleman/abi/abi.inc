@@ -101,26 +101,28 @@
 .define PmChunkWords      256    ; Largest payload of one message: 1 KiB, as one ThinServer read.
 .define PmNetHeaderWords  3    ; Words before an I/O-core message's payload: header, remote address, ports.
 
-; OsCalls: OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).
+; OsCalls: OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). Bits 7:0 are the call; bits 8 and 9 its buffer (PM-636): PmCallOut, PmCallIn, both, or neither (scalar).
+.define PmCallOut          0x100    ; Bit of a call number: the stub sends a buffer, R3 its address and R4 its bytes (for in-out, R2 bytes).
+.define PmCallIn           0x200    ; Bit of a call number: the reply's bytes go into a buffer, R3 its address and R4 its size.
 .define PmCallExit         0x01    ; Report the program's exit status (sent by the stub, not by programs).
-.define PmCallGetArgs      0x02    ; Copy the program's arguments into a buffer.
-.define PmCallGetEnv       0x03    ; Look up an environment variable.
-.define PmCallSpawn        0x04    ; Start a program on a free core (phase 9).
-.define PmCallConsoleWrite 0x08    ; Write bytes to the console.
-.define PmCallConsoleRead  0x09    ; Read bytes from the console.
-.define PmCallOpen         0x10    ; Open a file or directory (driver call open).
+.define PmCallGetArgs      0x202    ; Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes.
+.define PmCallGetEnv       0x303    ; Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes.
+.define PmCallSpawn        0x104    ; Start a program on a free core (out; phase 9).
+.define PmCallConsoleWrite 0x108    ; Write bytes to the console (out): R1 = bytes written (a muted process's too).
+.define PmCallConsoleRead  0x209    ; Read bytes from the console (in): waits for at least one; R1 = bytes read.
+.define PmCallOpen         0x110    ; Open a file or directory (out: the path; driver call open).
 .define PmCallClose        0x11    ; Close a handle.
-.define PmCallRead         0x12    ; Read from a handle into a buffer.
-.define PmCallWrite        0x13    ; Write a buffer to a handle.
+.define PmCallRead         0x212    ; Read from a handle (R2) into a buffer (in).
+.define PmCallWrite        0x113    ; Write a buffer to a handle (R2) (out).
 .define PmCallPosition     0x14    ; Get a handle's position.
 .define PmCallRelocate     0x15    ; Set a handle's position.
-.define PmCallReadEntry    0x16    ; Read the next entry of an open directory.
-.define PmCallDelete       0x17    ; Delete a file or empty directory.
-.define PmCallRename       0x18    ; Rename or move.
-.define PmCallMeta         0x19    ; Get a name's metadata.
-.define PmCallSetMeta      0x1A    ; Set a name's metadata.
-.define PmCallChangeDir    0x1B    ; Change the process's current directory.
-.define PmCallGetDir       0x1C    ; Get the process's current directory.
+.define PmCallReadEntry    0x216    ; Read the next entry of an open directory (R2) (in).
+.define PmCallDelete       0x117    ; Delete a file or empty directory (out: the path).
+.define PmCallRename       0x118    ; Rename or move (out: the two paths, each ending in a NUL).
+.define PmCallMeta         0x319    ; Get a name's metadata (in-out: the path, then the metadata).
+.define PmCallSetMeta      0x11A    ; Set a name's metadata (out: the metadata, then the path).
+.define PmCallChangeDir    0x11B    ; Change the process's current directory (out: the path).
+.define PmCallGetDir       0x21C    ; Get the process's current directory (in).
 .define PmCallGetTime      0x20    ; The time of day: seconds since 1970 (UTC) and milliseconds.
 .define PmCallLoad         0xF0    ; Internal: core 0 loading an image into a worker (PmLoad layout).
 

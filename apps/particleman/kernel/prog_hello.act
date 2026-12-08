@@ -1,0 +1,80 @@
+// apps/particleman/kernel/prog_hello.act
+// The kernel's step 2 test program, in the foreground on worker 2: console
+// write (a short line, then one longer than a message holds), its arguments,
+// an environment variable from StubOS, and a line read from the console.
+// It exits with 0x2A.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// The OS calls (pmcalls.asm); the error of the last one is in osError
+asm u32 PmWrite(u8 buf[], u32 n);
+asm u32 PmPuts(string s, u32 n);
+asm u32 PmRead(u8 buf[], u32 room);
+asm u32 PmGetArgs(u8 buf[], u32 room);
+asm u32 PmGetEnv(u8 buf[], u32 nameBytes, u32 room);
+
+u32 osError = 0;
+u8 buf[1400];
+u8 part[64];
+
+u32 length(string s) {
+    u32 n = 0;
+    while (s[n] != 0) n = n + 1;
+    return n;
+}
+
+void say(string s) {
+    PmPuts(s, length(s));
+}
+
+u32 main() {
+    say("hello from worker 2\n");
+
+    // The arguments: NUL-separated, shown with spaces
+    u32 n = PmGetArgs(buf, 1400);
+    if (osError != 0) return 0xBAD1;
+    for (u32 i : 0..n) {
+        if (buf[i] == 0) buf[i] = 32;
+    }
+    say("args: ");
+    PmWrite(buf, n);
+    say("\n");
+
+    // An environment variable from StubOS
+    buf[0] = 98; buf[1] = 111; buf[2] = 111; buf[3] = 116;    // "bootdev"
+    buf[4] = 100; buf[5] = 101; buf[6] = 118;
+    n = PmGetEnv(buf, 7, 1400);
+    if (osError != 0) return 0xBAD2;
+    say("bootdev=");
+    PmWrite(buf, n);
+    say("\n");
+    buf[0] = 110; buf[1] = 111; buf[2] = 112; buf[3] = 101;   // "nope": not set
+    PmGetEnv(buf, 4, 1400);
+    if (osError != abi.DeviceErrNotFound) return 0xBAD3;
+
+    // A line longer than one message: 50 alphabets
+    for (u32 i : 0..1300) {
+        buf[i] = 97 + i % 26;
+    }
+    buf[1300] = 10;
+    if (PmWrite(buf, 1301) != 1301) return 0xBAD4;
+
+    // A line from the console, read as it comes
+    say("type a line\n");
+    u32 got = 0;
+    bool done = false;
+    while (!done && got < 1400) {
+        u32 k = PmRead(part, 64);
+        if (osError != 0) return 0xBAD5;
+        for (u32 i : 0..k) {
+            buf[got] = part[i];
+            got = got + 1;
+            if (part[i] == 10) done = true;
+        }
+    }
+    say("read: ");
+    PmWrite(buf, got);
+    return 0x2A;
+}

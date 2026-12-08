@@ -34,6 +34,8 @@ The ThinServer protocol runs in core 0 (598), keeping the I/O core a plain datag
 
 A session is a window and a set of file handles. Session `1 + core number`: the kernel is session 1, for its own files and any windows its modules show; worker *n* is session *n* + 1, with its own window. The kernel's session is not the console: the console is the serial port (609, section [6.5](kernel.md#65-the-console)). When a process ends, the kernel closes its session, which closes its window and files on the server too.
 
+**Keeping windows open (PM-637).** thinsrv closes a session that has been idle for `session_idle_timeout_ms` (60 seconds by default). Each window keeps itself alive: the kernel pings its own session (the console's) on the I/O core's tick (`PmNotifyKindTick`, until the per-core timer, 410); a program with a window of its own keeps that one alive itself.
+
 ### 10.4 What ParticleMan asked ThinServer for
 
 ThinServer belongs to another team, so what ParticleMan needed was written as a proposal for them: [ThinServer Additions for ParticleMan](../Proposals/Other/ThinServerForParticleMan.md). They built steps 1–8 (ThinServer `8fe939b`, 4 December 2026). At their request, the Particle side then made three further changes in ThinServer:
@@ -53,7 +55,7 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 | 7 | `FILE_SETMETA` (`0x4E`); the modification time in `FILE_STAT_RESP` (always sent) | The driver's `setMeta` and `meta` | Done |
 | 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server when `ip` isn't set | Done |
 | 9 | A network proxy | `/device/thinsrv/net` | Numbers reserved (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`); not built yet |
-| 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Numbers reserved (`CONSOLE_ATTACH`, `DETACH`, `TX`, `RX`, `0x80`–`0x83`); not built yet |
+| 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Done in thinsrv (`THINS_CAP_CONSOLE`; its protocol document still lists it as reserved): `CONSOLE_ATTACH` (a flags word, bit 0 a terminal reset), `DETACH`, `TX` (a length, a reserved word, the bytes); `RX` comes from the server with `ACK_REQ`, sent again every 150 ms until acknowledged. ParticleMan: phase 6, step 3 (PM-635) |
 
 `thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
 

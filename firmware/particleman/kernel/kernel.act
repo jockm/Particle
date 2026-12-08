@@ -1,10 +1,11 @@
 // firmware/particleman/kernel/kernel.act
 // The ParticleMan kernel (Documentation/ParticleMan/kernel.md), PARTICLE.OS
-// for StubOS (--type os). Phase 6, step 1: the process table, the grant of
-// core 0's worker channel (contracts.md, "Talking to core 0"), loading a
-// program onto a worker, OS calls answered (none is known yet: PmErrBadCall),
-// and the exit report. The program it runs is compiled in (BootProgram, a
-// generated array); phase 6, step 3 loads programs from ThinServer instead.
+// for StubOS (--type os). Phase 6: the process table, the grant of core 0's
+// worker channel (contracts.md, "Talking to core 0"), loading a program onto
+// a worker, the exit report (step 1), and the first OS calls (step 2):
+// console write and read with console ownership, arguments and the
+// environment. The programs it runs are compiled in (generated arrays, the
+// test's BootPrograms.act); step 3 loads them from ThinServer instead.
 //
 // Notifications (MBOX on vector 2) are recorded by _KNotify; the main loop
 // serves them, sleeping in WAIT when there is nothing to do.
@@ -52,6 +53,25 @@ u32 datagramWaiting = 0;
 u32 running = 0;
 u32 loadSeq = 0;
 
+// Each process's arguments: NUL-ended strings, ArgBytes for each core
+const u32 ArgBytes = 128;
+u8 procArgs[2048];
+u32 procArgsLen[16];
+
+// The console (kernel.md, 6.5): the foreground process owns its input and
+// its output; the others are muted. Until the shell (phase 7), the program
+// started last is the foreground one.
+u32 consoleOwner = 0;
+
+// A console read waiting for input: its room, 0 for none (one per core)
+u32 readRoom[16];
+u32 readHeader[16];
+
+// A request's out bytes, and a reply's in bytes
+const u32 DataBytes = 2048;
+u32 reqWords[512];
+u8 replyBytes[2048];
+
 // ---------------------------------------------------------------------------
 // The console
 // ---------------------------------------------------------------------------
@@ -95,7 +115,9 @@ void putDec(u32 v) {
 // kernel_hw.asm's _KNotify: an MBOX trap returns with RETI. It fills
 // pending[] and datagramWaiting.
 
-// The next worker with a notify waiting, or 0; sleeps until there is one.
+// The next worker with a notify waiting, or 0 when there is console input
+// for a read waiting on it. Sleeps until one of them; while a read waits,
+// it polls the console instead (it gives no MBOX).
 u32 nextPending() {
     while (true) {
         HwMask();
@@ -105,7 +127,12 @@ u32 nextPending() {
                 return core;
             }
         }
-        HwSleep();
+        if (readRoom[consoleOwner] != 0) {
+            HwUnmask();
+            if (HwEmpty(abi.PmChanConsole) == 0) return 0;
+        } else {
+            HwSleep();
+        }
     }
     return 0;
 }
@@ -148,7 +175,12 @@ u32 header(u32 call, u32 core, u32 seq) {
 
 // Loads the program image `image` (its words) onto `core` and starts it.
 // The Load notify goes first, so the stub reads while the image streams.
-void load(u32 core, u32 image[]) {
+void load(u32 core, u32 image[], string args, u32 argsLen) {
+    for (u32 i : 0..argsLen) {
+        procArgs[core * ArgBytes + i] = args[i];
+    }
+    procArgsLen[core] = argsLen;
+    readRoom[core] = 0;
     u32 size = image[abi.PmImageSizeOffset / 4];
     u32 words = (size + 3) / 4;
     u32 base = image[abi.PmImageLoadAddressOffset / 4];
@@ -189,6 +221,7 @@ void load(u32 core, u32 image[]) {
     }
     procState[core] = ProcRunning;
     running = running + 1;
+    consoleOwner = core;
     puts("worker ");
     putDec(core);
     puts(": started, ");
@@ -200,31 +233,158 @@ void load(u32 core, u32 image[]) {
 // Serving a worker
 // ---------------------------------------------------------------------------
 
-// An OS call: the request is header, length, then R2-R4 (and later a buffer)
+// The byte at `i` of the request's out bytes
+u32 reqByte(u32 i) {
+    return (reqWords[i / 4] >> ((i % 4) * 8)) & 0xFF;
+}
+
+// Sends the reply to the request with header `head`: Reply first, then the
+// message(s): the result, the error, then `n` bytes of replyBytes (an in
+// call's), at most PmChunkWords words a message (PM-636).
+void reply(u32 core, u32 head, u32 result, u32 error, u32 n) {
+    u32 seq = (head >> abi.PmMsgSeqShift) & abi.PmMsgSeqMask;
+    configWorkers(0, core);
+    HwMbox(abi.PmNotifyKindReply | (seq << abi.PmNotifySeqShift),
+           core | (abi.PmVectorNotify << 8));
+    u32 words = (n + 3) / 4;
+    u32 sent = 0;
+    bool first = true;
+    while (first || sent < words) {
+        u32 room = abi.PmChunkWords;
+        if (first) room = room - abi.PmReplyFixedWords;
+        u32 k = words - sent;
+        if (k > room) k = room;
+        u32 more = 0;
+        if (sent + k < words) more = 1 << abi.PmLenMoreShift;
+        put(head);
+        if (first) {
+            put((k + abi.PmReplyFixedWords) | more);
+            put(result);
+            put(error);
+        } else {
+            put(k | more);
+        }
+        for (u32 w : 0..k) {
+            u32 v = 0;
+            for (u32 j : 0..4) {
+                u32 at = (sent + w) * 4 + j;
+                if (at < n) v = v | (replyBytes[at] << (j * 8));
+            }
+            put(v);
+        }
+        sent = sent + k;
+        first = false;
+    }
+}
+
+// Copies up to `room` bytes of console input into replyBytes; the count
+u32 takeInput(u32 room) {
+    u32 n = 0;
+    while (n < room && HwEmpty(abi.PmChanConsole) == 0) {
+        replyBytes[n] = readFifo(abi.PmChanConsole);
+        n = n + 1;
+    }
+    return n;
+}
+
+// An OS call: the request is header, length, R2-R4, then an out call's
+// bytes, in one or more messages (PM-636)
 void serveRequest(u32 core, u32 notify) {
     procState[core] = ProcWaitingForOs;
     grant(core, notify);
     u32 head = get();
-    u32 len = get() & abi.PmLenWordsMask;
-    for (u32 i : 0..len) {
-        get();    // the arguments: no call is known yet
+    u32 len = get();
+    u32 a2 = get();
+    u32 a3 = get();
+    u32 a4 = get();
+    u32 kept = 0;
+    u32 n = (len & abi.PmLenWordsMask) - 3;
+    while (true) {
+        for (u32 i : 0..n) {
+            u32 w = get();
+            if (kept < 512) {
+                reqWords[kept] = w;
+                kept = kept + 1;
+            }
+        }
+        if ((len >> abi.PmLenMoreShift) == 0) break;
+        get();
+        len = get();
+        n = len & abi.PmLenWordsMask;
     }
-    u32 call = (head >> abi.PmMsgCallShift) & abi.PmMsgCallMask;
-    puts("worker ");
-    putDec(core);
-    puts(": OS call ");
-    putHex(call);
-    puts(", not known\n");
-
-    // The reply: Reply first, then the message (the stub is reading)
-    u32 seq = (head >> abi.PmMsgSeqShift) & abi.PmMsgSeqMask;
-    HwMbox(abi.PmNotifyKindReply | (seq << abi.PmNotifySeqShift),
-           core | (abi.PmVectorNotify << 8));
-    put(head);
-    put(abi.PmReplyFixedWords);
-    put(0);                     // R1: no result
-    put(abi.PmErrBadCall);      // R2: the error
     procState[core] = ProcRunning;
+    u32 call = (head >> abi.PmMsgCallShift) & abi.PmMsgCallMask;
+
+    if (call == abi.PmCallConsoleWrite) {
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        if (core == consoleOwner) {
+            for (u32 i : 0..bytes) {
+                putc(reqByte(i));
+            }
+        }
+        reply(core, head, a4, 0, 0);
+    } else if (call == abi.PmCallConsoleRead) {
+        // Waits for input (and for the console) in the main loop
+        procState[core] = ProcWaitingForOs;
+        readHeader[core] = head;
+        readRoom[core] = a4;
+        if (a4 > DataBytes) readRoom[core] = DataBytes;
+        if (a4 == 0) {
+            readRoom[core] = 0;
+            procState[core] = ProcRunning;
+            reply(core, head, 0, 0, 0);
+        }
+    } else if (call == abi.PmCallGetArgs) {
+        u32 count = procArgsLen[core];
+        if (count > a4) count = a4;
+        for (u32 i : 0..count) {
+            replyBytes[i] = procArgs[core * ArgBytes + i];
+        }
+        reply(core, head, count, 0, count);
+    } else if (call == abi.PmCallGetEnv) {
+        // StubOS's variables are the environment (PM-628): key=value strings
+        u32 at = abi.PmStubOsEnvBase;
+        u32 found = 0;
+        while (found == 0 && peek8(at) != 0) {
+            bool same = true;
+            for (u32 i : 0..a2) {
+                if (i < kept * 4 && peek8(at + i) != reqByte(i)) same = false;
+            }
+            if (same && peek8(at + a2) == 61) {
+                found = at + a2 + 1;
+            }
+            while (peek8(at) != 0) at = at + 1;
+            at = at + 1;
+        }
+        if (found == 0) {
+            reply(core, head, 0, abi.DeviceErrNotFound, 0);
+        } else {
+            u32 count = 0;
+            while (peek8(found + count) != 0 && count < a4 && count < DataBytes) {
+                replyBytes[count] = peek8(found + count);
+                count = count + 1;
+            }
+            reply(core, head, count, 0, count);
+        }
+    } else {
+        puts("worker ");
+        putDec(core);
+        puts(": OS call ");
+        putHex(call);
+        puts(", not known\n");
+        reply(core, head, 0, abi.PmErrBadCall, 0);
+    }
+}
+
+// The foreground's console read, once there is input
+void serveConsoleRead() {
+    u32 core = consoleOwner;
+    if (readRoom[core] == 0 || HwEmpty(abi.PmChanConsole) != 0) return;
+    u32 n = takeInput(readRoom[core]);
+    readRoom[core] = 0;
+    procState[core] = ProcRunning;
+    reply(core, readHeader[core], n, 0, n);
 }
 
 // The program ended: the report is header, length 1, the status
@@ -263,9 +423,15 @@ u32 main() {
         pending[core] = 0;
     }
     HwInstallNotify();
-    load(FirstWorker, BootProgram);
+    // The background program first: the program started last has the console
+    load(FirstWorker + 1, BootBackground, "prog_bg\0", 8);
+    load(FirstWorker, BootProgram, "prog_hello\0one\0two\0", 19);
     while (running > 0) {
         u32 core = nextPending();
+        if (core == 0) {
+            serveConsoleRead();
+            continue;
+        }
         HwMask();
         u32 notify = pending[core];
         pending[core] = 0;
