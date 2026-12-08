@@ -24,6 +24,7 @@ build/tools/psim -C <cluster.json> [options]
 | `-d`, `--debug` | — | Start the `p4db` debugger instead of running (§4). |
 | `--max-cycles` | `<n>` | Stop after `n` cycles (default 10,000,000). |
 | `--no-exit-on-reset` | — | `TRAP 0` jumps to the reset vector like any other trap, instead of ending the run. |
+| `--load` | `<file>@<addr>` | Also load `file` at `addr`, after the binary (repeatable; single core only). A ParticleMan worker test loads the worker stub as the binary and a program with `--load build/hello.prg@0x1000`. |
 | `--no-multiplier` | — | The core has no multiplier: `MULL`, `MULH`, `SMULH`, `MULHSU` (`0x78`–`0x7F`) raise vector 15, as in a core built with `enableMultiplier: false`. |
 | `--no-divider` | — | The core has no divider: `DIV`, `MOD`, `SDIV`, `SMOD` raise vector 15 (`enableDivider: false`). |
 | `--no-pointer-modes` | — | The core has no pointer modes: those loads and stores raise vector 15, as in a core built with `enablePointerModes: false`. |

@@ -8,11 +8,11 @@
 //   action [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR]
 //          [-fbounds-check] [-fno-bounds-check]
 //          [-freference-check] [-fno-reference-check] [--stack-top ADDR]
-//          sources [sources ...]
+//          [--emit KIND] sources [sources ...]
 //   action --fetch | --vendor | --verify
 //
-// action_llvm takes the same options except --stack-top, and -g / -g0 for
-// debug information.
+// action_llvm takes the same options except --stack-top and --emit, and
+// -g / -g0 for debug information.
 
 import 'dart:io';
 
@@ -27,7 +27,7 @@ const String llvmToolName = 'action_llvm';
 const String usageLine =
     'usage: $toolName [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR] [-fbounds-check]\n'
     '              [-fno-bounds-check] [-freference-check] [-fno-reference-check]\n'
-    '              [--stack-top ADDR] sources [sources ...]\n'
+    '              [--stack-top ADDR] [--emit KIND] sources [sources ...]\n'
     '       $toolName --fetch | --vendor | --verify';
 
 const String helpText = '''$usageLine
@@ -48,7 +48,11 @@ options:
   -freference-check     Enable runtime null reference checking (default)
   -fno-reference-check  Disable runtime null reference checking
   --stack-top ADDR      Initial stack pointer, set at startup (default 0x00010000);
-                        a multiple of 4'''
+                        a multiple of 4
+  --emit KIND           What to make: bare (default), a program that owns the
+                        core, its vector table at 0x100; or program, a
+                        ParticleMan program for the worker stub, at 0x1000
+                        with an image header and no vector table'''
     '\n\nmodules (in the folder of action.json or below it; see action.json "requires"):\n  --fetch               Fetch the required module versions with git into the\n                        cache (\$ACTION_CACHE, or ~/.cache/action) and record\n                        their checksums in action.sum\n  --vendor              Copy the module versions the build uses into vendor/\n  --verify              Check the cache and vendor/ against action.sum';
 
 const String llvmUsageLine =
@@ -85,6 +89,7 @@ const _displayName = {
   'define': '-D/--define',
   'include': '-I/--include-dir',
   'stack': '--stack-top',
+  'emit': '--emit',
 };
 
 /// Parsed command-line arguments.
@@ -100,6 +105,9 @@ class CliArgs {
 
   /// --stack-top, when given
   int? stackTop;
+
+  /// --emit, when given (one of [emitKinds])
+  String? emit;
 
   /// `--fetch`, `--vendor` or `--verify`, when given: work on the modules
   /// instead of compiling
@@ -130,6 +138,7 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
 
   final valueOpts = {
     if (!llvm) '--stack-top': 'stack',
+    if (!llvm) '--emit': 'emit',
     '-o': 'output',
     '--output': 'output',
     '-D': 'define',
@@ -155,6 +164,12 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
               'multiple of 4 (such as 0x00010000)');
         }
         a.stackTop = v;
+      case 'emit':
+        if (!emitKinds.contains(value)) {
+          throw UsageError("argument --emit: invalid choice: '$value' "
+              "(choose from ${emitKinds.map((k) => "'$k'").join(', ')})");
+        }
+        a.emit = value;
     }
   }
 
@@ -219,6 +234,10 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
   if (a.sources.isEmpty) {
     throw UsageError('the following arguments are required: sources');
   }
+  if (a.emit == 'program' && a.stackTop != null) {
+    throw UsageError('argument --stack-top: not allowed with --emit program '
+        '(the worker stub sets the stack pointer)');
+  }
   if (unknown.isNotEmpty) {
     throw UsageError('unrecognized arguments: ${unknown.join(' ')}');
   }
@@ -261,7 +280,8 @@ int runCli(List<String> argv, {bool llvm = false}) {
       defines: args.defines,
       boundsCheck: args.boundsCheck,
       referenceCheck: args.referenceCheck,
-      stackTop: args.stackTop ?? defaultStackTop);
+      stackTop: args.stackTop ?? defaultStackTop,
+      emit: args.emit ?? emitKinds.first);
   try {
     final code = llvm
         ? compileLlvm(args.sources, notes: notes, options: options, debugInfo: args.debugInfo)

@@ -65,7 +65,7 @@ The stub clears the marker after reporting, and core 0 clears it again after a f
 
 Each core has four channels today (0–3), so core 0 can't give every worker a channel of its own. And if several workers wrote to one channel at once, their words would interleave. So workers take turns: a worker asks for the channel with an `MBOX`, core 0 grants it to one worker at a time, and only that worker writes.
 
-**Proposed (PM-614).** The other way, a channel pair per worker, needs the NoC's planned 16 channels and still limits a molecule to about 14 workers.
+**Agreed (PM-614).** The other way, a channel pair per worker, needs the NoC's planned 16 channels and still limits a molecule to about 14 workers.
 
 ### The channels
 
@@ -178,8 +178,8 @@ From [kernel.md, 6.6](kernel.md#66-throughput-not-repeating-mr4oss-slow-loads), 
 
 ## What psim needs for these contracts
 
-Found while writing them down. Each is an addition that's off unless a cluster file asks for it (working rules, rule 1):
+Found while writing them down. Each is an addition that's off unless asked for (working rules, rule 1):
 
-* **`TRAP 0` reaching vector 0.** psim ends the run on `TRAP 0`; in a ParticleMan cluster, the stub needs it as the exit (a cluster option, phase 2).
-* **More than one binary on a core.** A cluster entry gives one `binary` today; the stub at `PmVectorTableBase` and a program at `PmWorkerProgramBase` need two (a `binaries` list, phase 2).
+* **`TRAP 0` reaching vector 0.** psim ends the run on `TRAP 0`; the stub needs it as a program's exit. psim's `--no-exit-on-reset` already does it, for a single core and for a cluster.
+* **More than one binary on a core.** The stub at `PmVectorTableBase` and a program at `PmWorkerProgramBase`: psim's `--load FILE@ADDR` (phase 2) loads more binaries on a single core. A cluster entry's list of binaries comes when a cluster needs it (phase 4).
 * **A datagram device** on the I/O core's channel (phase 4), and **a worker reset** from core 0 (601, phase 4).

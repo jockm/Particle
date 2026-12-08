@@ -96,15 +96,22 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-611 | Two lines of work, speed and ParticleMan, with rules so they don't undo each other's work ([working_rules.md](working_rules.md)). | Answer |
 | PM-612 | ThinServer serves datagrams on a network thread of its own, not once per window frame. | Answer |
 | PM-613 | Start with phase 1: the contracts, with every number in one source generated for Action and pasm. | Answer |
+<<<<<<< HEAD
+| PM-614 | Workers take turns on core 0's channel: a worker asks with an `MBOX` and writes only when core 0 grants it the channel ([contracts.md, Talking to core 0](ParticleMan/contracts.md#talking-to-core-0)). | Answer |
+<<<<<<< ours
+=======
 <<<<<<< ours
 =======
 | PM-614 | Workers take turns on core 0's channel: a worker asks with an `MBOX` and writes only when core 0 grants it the channel ([contracts.md, Talking to core 0](ParticleMan/contracts.md#talking-to-core-0)). | Answer |
 | PM-615 | On the Pano G2, about 16 cores on rev C (14 workers, 8 MB of DRAM each), not 32; a synthesis run of one cached worker comes first, to pin the count down ([boot_and_memory.md, 5.4](ParticleMan/boot_and_memory.md#54-memory-on-the-pano-g2)). | Answer |
 | PM-616 | The I/O core: 8 KiB of block RAM and no DRAM, passing frames through, only the features its firmware uses, a 100 Mbit/s link ([boot_and_memory.md, 5.3](ParticleMan/boot_and_memory.md#53-the-io-core)). | Answer |
 | PM-617 | On the Pano G2, each core but the I/O core has a small block-RAM area and a private DRAM region through I and D caches, with no coherence. Core 0 can't reach other cores' memory: with no MMU that would be a security risk. Programs are loaded over channels, as in Mr4OS: ParticleMan is a system of cores that talk through channels (CSP). | Answer |
-<<<<<<< ours
 >>>>>>> theirs
+>>>>>>> origin/main
 =======
+| PM-615 | On the Pano G2, about 16 cores on rev C (14 workers, 8 MB of DRAM each), not 32; a synthesis run of one cached worker comes first, to pin the count down ([boot_and_memory.md, 5.4](ParticleMan/boot_and_memory.md#54-memory-on-the-pano-g2)). | Answer |
+| PM-616 | The I/O core: 8 KiB of block RAM and no DRAM, passing frames through, only the features its firmware uses, a 100 Mbit/s link ([boot_and_memory.md, 5.3](ParticleMan/boot_and_memory.md#53-the-io-core)). | Answer |
+| PM-617 | On the Pano G2, each core but the I/O core has a small block-RAM area and a private DRAM region through I and D caches, with no coherence. Core 0 can't reach other cores' memory: with no MMU that would be a security risk. Programs are loaded over channels, as in Mr4OS: ParticleMan is a system of cores that talk through channels (CSP). | Answer |
 >>>>>>> theirs
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
@@ -120,20 +127,11 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 | A per-core timer | HDL, psim | Proposed (410). Needed for preemption and for ThinServer retries; until then a readable cycle counter is enough for retries |
 | Reset of a worker by core 0 | HDL, psim | Agreed (601): a register in core 0's I/O space with a bit per worker; in psim, a cluster device. Not designed in detail |
 | Console input in psim (the terminal's keys into channel 0) | psim | Exists: `FIFO.R` on an empty channel 0 polls stdin |
-| `TRAP 0` reaching vector 0, as a cluster option (the stub's exit) | psim | Phase 2 ([contracts.md](ParticleMan/contracts.md#what-psim-needs-for-these-contracts)) |
-| More than one binary on a core (the stub and a program) | psim | Phase 2 |
+| `TRAP 0` reaching vector 0 (the stub's exit) | psim | Exists: `--no-exit-on-reset` |
+| More than one binary on a core (the stub and a program) | psim | Phase 2: `--load FILE@ADDR` on a single core; a cluster entry's list of binaries comes when a cluster needs it (phase 4) |
 | A UDP datagram device in psim, then raw frames | psim | Section [11.2](ParticleMan/network.md#112-in-psim) |
-<<<<<<< ours
-<<<<<<< ours
 | An Ethernet MAC for the Pano G2's PHY, at 100 Mbit/s (616) | HDL | Not started; the PHY's reset pin and interface to find |
 | I and D caches, and a private DRAM region for each core on the Pano G2's two memory controllers (617) | HDL | Not started; to plan with the speed line (working rules, rule 6). First: a synthesis run of one cached worker, to pin down the core count (615). The board's memory type (DDR2 or DDR3: sources disagree) to confirm |
-=======
-| An Ethernet MAC for the Pano G2's PHY | HDL | Not started; the PHY's reset pin and interface to find |
->>>>>>> theirs
-=======
-| An Ethernet MAC for the Pano G2's PHY, at 100 Mbit/s (616) | HDL | Not started; the PHY's reset pin and interface to find |
-| I and D caches, and a private DRAM region for each core on the Pano G2's two memory controllers (617) | HDL | Not started; to plan with the speed line (working rules, rule 6). First: a synthesis run of one cached worker, to pin down the core count (615). The board's memory type (DDR2 or DDR3: sources disagree) to confirm |
->>>>>>> theirs
 | An SD-card controller for the ULX3S | HDL | Not started (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) |
 | A ParticleMan top: core 0, the I/O core, workers, lean cores | HDL | The old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan) layout (`hdl/particleman`, `firmware/particleman`, `apps/particleman`) still applies, with the I/O core added |
 
@@ -142,11 +140,15 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 ## 15. Open questions
 
 <<<<<<< ours
+<<<<<<< HEAD
+None: everything to PM-614 is answered (section [2](#2-decisions-so-far)).
+=======
 <<<<<<< ours
 **PM-614. How workers share core 0's channel.** Each core has four channels, so core 0 can't give every worker its own. Proposed: workers take turns, asking with an `MBOX` and writing only when core 0 grants them the channel ([contracts.md, Talking to core 0](ParticleMan/contracts.md#talking-to-core-0)). The other way, a channel pair per worker, needs the NoC's planned 16 channels and limits a molecule to about 14 workers.
 =======
 **PM-618. Where each core's DRAM region appears, and what stays in block RAM.** Proposed: 8 KiB of block RAM at `0x0000`–`0x1FFF` (the zero page, the vectors, and the stub or StubOS); the private DRAM region at `0x10000000` in every core (8 MB, to `0x107FFFFF`), the hardware adding the core's fixed place in DRAM. Program images, the heap and the stack go in DRAM, so `PmWorkerProgramBase` moves to `0x10000000` and core 0's `PmBootPoint` into its region (`PmAbiVersion` 2); psim gets a DRAM window, off unless asked for. The same addresses in every core keep programs and the stub the same everywhere.
 >>>>>>> theirs
+>>>>>>> origin/main
 =======
 **PM-618. Where each core's DRAM region appears, and what stays in block RAM.** Proposed: 8 KiB of block RAM at `0x0000`–`0x1FFF` (the zero page, the vectors, and the stub or StubOS); the private DRAM region at `0x10000000` in every core (8 MB, to `0x107FFFFF`), the hardware adding the core's fixed place in DRAM. Program images, the heap and the stack go in DRAM, so `PmWorkerProgramBase` moves to `0x10000000` and core 0's `PmBootPoint` into its region (`PmAbiVersion` 2); psim gets a DRAM window, off unless asked for. The same addresses in every core keep programs and the stub the same everywhere.
 >>>>>>> theirs
@@ -162,8 +164,8 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 | Phase | Work | Done when |
 |---|---|---|
 | 0 | **Agree.** Done: 595–610 answered (December 2026) | No open question blocks phase 1 |
-| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures, the console role, the I/O core's channel messages; constants generated for Action and assembly from one source ([contracts.md](ParticleMan/contracts.md)) | `make test-particleman-abi` passes, and PM-614 is settled |
-| 2 | **Toolchain, programs.** `--emit program`, the packer, psim loading images. A program runs at `0x1000` on one psim core with a stand-in stub | A test program loads, runs and exits with its status |
+| 1 | **Contracts on paper.** The image format, the OS-call wire format and call numbers, the memory maps, the vectors, the driver table and its structures, the console role, the I/O core's channel messages; constants generated for Action and assembly from one source ([contracts.md](ParticleMan/contracts.md)) | **Done** (December 2026): `make test-particleman-abi` passes, and PM-614 is settled |
+| 2 | **Toolchain, programs.** `--emit program`, the packer (`pm_image.py`), psim's `--load`, and the worker stub, standalone for now. A program runs at `0x1000` on one psim core under the stub | `make test-particleman-stub` passes: programs that return a status, end with an unhandled trap, and use `fast` globals each exit with the right status |
 | 3 | **Toolchain, modules and libraries.** Position-independent mode, relocations, exports, imports, the dispatcher, interfaces, driver conformance ([13.2](ParticleMan/toolchain.md#132-what-to-build), 3–9) | The checks of [13.3](ParticleMan/toolchain.md#133-how-its-checked) pass in psim |
 | 4 | **psim platform.** The ParticleMan cluster file (core 0, the I/O core, three workers), console input, the UDP device, worker reset | A test on core 0 echoes a datagram through the I/O core to a host socket |
 | 5 | **The I/O core and StubOS.** The datagram service; StubOS's prompt, variables, `list` and `boot`; reading `PARTICLE.OS` from `thinsrv`, with several reads in flight ([6.6](ParticleMan/kernel.md#66-throughput-not-repeating-mr4oss-slow-loads)) | psim boots a test OS image from a real `thinsrv` on the host |
@@ -171,15 +173,7 @@ Each phase ends with something that runs and is tested. Phases 1–8 are in psim
 | 7 | **Modules in core 0.** The module loader, `boot.cfg`, cooperative tasks, `shell.mod` with the built-in commands, `boot.do`, the `particleman` package | psim boots to the shell from `boot.cfg`; the shell can be swapped without rebuilding the OS |
 | 8 | **Drivers and ThinServer.** The driver framework and `/device`; `/device/serial` as the console; `thinsrv.mod` (files, then UI, then clock), using ThinServer's additions ([10.4](ParticleMan/network.md#104-what-particleman-asked-thinserver-for), steps 1–8 done) | `ls`, `cat`, `cp`, `rm`, `mv` and `mkdir` work on ThinServer; each process has its own window |
 | 9 | **Libraries in workers; `spawn`.** The stub loads imported libraries; `spawn` (CSP layer 5) with channels routed by `CONFIG` | A program using a library runs on a worker; a `spawn`ed farm runs across cores |
-<<<<<<< ours
-<<<<<<< ours
 | 10 | **The boards.** The Pano G2: the caches and private DRAM regions (617), about 16 cores (615), the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
-=======
-| 10 | **The boards.** The Pano G2: the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
->>>>>>> theirs
-=======
-| 10 | **The boards.** The Pano G2: the caches and private DRAM regions (617), about 16 cores (615), the Ethernet MAC, the I/O core, ThinServer boot. The ULX3S: the SD controller and `sd.mod` with FAT32. The `hdl/particleman` package, configuration and make targets (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) | Both boards boot to the shell |
->>>>>>> theirs
 | 11 | **Later.** Preemption (with the timer), monitors, pipelines (sequential, then parallel), shell scripting, the ThinServer console and switching to it, discovery, DHCP, the network proxy, a proper executable format, a software MMU and linking loader | One at a time, by need |
 
 Phases 2–4 can overlap: the toolchain and psim are independent. Nothing in phases 1–8 waits on ThinServer: what it still lacks (the network proxy and the console, 10.4) is needed only in phase 11.

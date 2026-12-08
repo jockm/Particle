@@ -1,0 +1,40 @@
+// A ParticleMan program's fast globals start at PmProgramZeroPageBase, above the
+// worker stub's words: eight of them, written, leave the stub's startup marker
+// and state as they were. main returns 0 when all is well, or the number of the
+// check that failed.
+// expect: exit 0x00000000
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+fast u32 g0 = 0xAAAA0000;
+fast u32 g1;
+fast u32 g2;
+fast u32 g3;
+fast u32 g4;
+fast u32 g5;
+fast u32 g6;
+fast u32 g7 = 0xAAAA0007;
+
+u32 main() {
+    g1 = 0xAAAA0001;
+    g2 = 0xAAAA0002;
+    g3 = 0xAAAA0003;
+    g4 = 0xAAAA0004;
+    g5 = 0xAAAA0005;
+    g6 = 0xAAAA0006;
+    if (g0 != 0xAAAA0000 || g7 != 0xAAAA0007) {
+        return 1;
+    }
+    if (peek32(abi.PmStubZeroPageBase + abi.PmStubZpStartupMarkerOffset) != abi.PmStartupMarker) {
+        return 2;
+    }
+    if (peek32(abi.PmStubZeroPageBase + abi.PmStubZpStateOffset) != abi.PmStubStateRunning) {
+        return 3;
+    }
+    if (peek32(abi.PmStubZeroPageBase + abi.PmStubZpHandlerTableOffset) != 0) {
+        return 4;
+    }
+    return 0;
+}
