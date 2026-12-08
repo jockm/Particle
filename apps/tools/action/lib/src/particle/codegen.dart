@@ -934,6 +934,9 @@ class CodeGen extends Checker {
     asm.add('');
   }
 
+  @override
+  bool _inDynamicLibrary(String name) => _libraryOf(name) != null;
+
   /// The library imported `dynamic` that declares [name], if any.
   ImportedLibrary? _libraryOf(String name) {
     for (final lib in dynamicLibraries.values) {
