@@ -69,7 +69,7 @@ On ThinServer, StubOS opens a session, reads the file with `FILE_OPEN` and `FILE
 
 ## 5. Memory maps (proposed)
 
-Particle is byte-addressed; the vector table is at `0x0100` and the zero page below it ([memory_map_and_conventions.md](../memory_map_and_conventions.md)). Sizes below assume the HDL default of 64 KiB for a worker and 128 KiB for core 0 (psim's default for every core).
+Particle is byte-addressed; the vector table is at `0x0100` and the zero page below it ([memory_map_and_conventions.md](../memory_map_and_conventions.md)). The maps in 5.1 and 5.2 are for block RAM alone, as psim and phases 2–9 use it (sizes assume the HDL default of 64 KiB for a worker and 128 KiB for core 0, psim's default for every core). On the Pano G2, every core but the I/O core also has a private region of the board's DRAM, through instruction and data caches ([5.4](#54-memory-on-the-pano-g2)); where that region appears in each core's addresses is PM-618.
 
 ### 5.1 Worker cores
 
@@ -99,4 +99,34 @@ Core 0 needs more memory than a worker: it holds the kernel, the shell, every dr
 
 ### 5.3 The I/O core
 
-Its firmware, a few receive and send buffers (1,536 bytes each), and the ARP table. 32 KiB should do.
+The I/O core is built as small as it can be (616), so that the chip's logic goes to general-purpose cores. It uses **8 KiB of block RAM and no DRAM**: its firmware (ARP, IPv4, UDP and ICMP echo, in assembly) and the ARP table. It stores no frames: it passes each one through, a word at a time, between the MAC and core 0 ([network.md, 11.1](network.md#111-what-it-does)). Its configuration, after Parcore's conductor, the leanest core so far:
+
+| Option | Setting | Why |
+|---|---|---|
+| `tcmSizeBytes` | 8 KiB (4 block RAMs) | Firmware and the ARP table only |
+| `fifoChannels` | 2 | Channel 0: the MAC. Channel 1: core 0 (`PmChanIoCore0`) |
+| `enablePointerModes`, `enableSubword` | On | The copy loop (post-increment) and header fields: they meet the 4-cycles-a-word target (contracts.md) |
+| `enableMultiplier`, `enableDivider` | Off | Never used: a DSP slice and the divider's logic saved |
+| `enableShadowBank`, `enableMboxReceive`, `enableWaitHalt` | Off | It takes no traps and polls its two channels. It still sends `MBOX` to core 0 |
+| `enableLongBranches`, `enableImmBextr`, `enableWideFetch` | Off | Its firmware is small, assembled with `--no-long-branches`, as the conductor's is |
+| Both UARTs, writable routing tables | Off | Core 0 owns the console and does the routing |
+
+The MAC beside it has its own small frame buffer (about 2 block RAMs), and the link runs at **100 Mbit/s** (616): a smaller MAC, clocked from the PHY's 25 MHz, and still far more than the cores can use.
+
+### 5.4 Memory on the Pano G2
+
+The Pano G2 has 128 MB of DRAM on two of the FPGA's memory controllers, and 536 KB of block RAM. Block RAM is too little for many cores with useful memory, so on the board (615, 617):
+
+* **Every core but the I/O core runs from DRAM**, through an instruction cache and a data cache in block RAM (about 4 KiB each), with a small block-RAM area for what must be at fixed low addresses: the zero page, the vectors and the stub (or StubOS).
+* **Each core's DRAM region is private.** The hardware fixes its place and size when the FPGA is built; software can't change it. No core can reach another's region, core 0 included: with no MMU, anything else would let one program corrupt another (617).
+* **So the caches need no coherence:** nothing is shared.
+* **Programs are still loaded over channels,** as in Mr4OS: core 0 sends the image, and the worker's stub writes it into its own region (kernel.md, 6.4). ParticleMan stays a system of cores that share nothing and talk only through channels (CSP); kernel.md, 6.6 is how that stays fast.
+
+**How many cores (615).** With caches, logic (LUTs) is the limit, not block RAM. The rev C board's XC6SLX100 has 63,288 LUTs; about 75% is usable in practice. A worker with its caches and network interface is about 3,000 LUTs (a lean Parcore core measured about 2,460). Estimates, to be replaced by a synthesis run of one cached worker:
+
+| Board | Workers | Cores in all | DRAM per core |
+|---|---|---|---|
+| Rev C (XC6SLX100) | about 14 | about 16 (with core 0 and the I/O core) | 8 MB |
+| Rev B (XC6SLX150) | about 21 | about 23 | about 5.5 MB |
+
+32 cores would need about 1,300 LUTs each, everything included: about half the leanest Particle core measured, so a different, much smaller core. Leaving the divider and the shadow registers out of workers might add two or three more cores.

@@ -72,7 +72,9 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 
 ### 11.1 What it does
 
-* **Owns** the Ethernet MAC: on the Pano G2, the Marvell PHY on the board (its reset pin is still unknown, [panog2.md](../panog2.md)); in psim, a datagram device ([11.2](#112-in-psim)).
+* **Owns** the Ethernet MAC: on the Pano G2, the Marvell PHY on the board, at 100 Mbit/s (its reset pin is still unknown, [panog2.md](../panog2.md)); in psim, a datagram device ([11.2](#112-in-psim)).
+* **Is as small as it can be** (616): 8 KiB of block RAM, no DRAM, and only the features its firmware uses ([boot_and_memory.md, 5.3](boot_and_memory.md#53-the-io-core)).
+* **Passes frames through.** It reads a frame's headers, checks them, and copies the payload a word at a time to core 0, as it arrives; the other way, it writes the headers and copies the payload to the MAC. It stores no whole frame: the IP header's checksum covers only the header, and the UDP checksum is optional in IPv4 (it sends 0).
 * **Runs** ARP (answering, and a small cache), IPv4 (no fragments: ThinServer keeps datagrams under the MTU), ICMP echo (for `ping`), and UDP. DHCP later.
 * **Talks** to core 0 over a pair of channels. A message is a UDP datagram with its addresses and ports: a header with the length, the endpoint, and a destination (the channel the payload goes to: core 0's for now, a worker's later, 6.6), then the payload. It raises `MBOX` vector 2 on core 0 when a datagram arrives.
 * **Later**, other workers get their own endpoint (599): core 0 routes a channel pair from the worker to the I/O core with `CONFIG`, and the worker's UI traffic goes straight to ThinServer. File traffic stays with core 0, which keeps the handles and the policy.
