@@ -2,6 +2,8 @@
 // tested end to end by the apps/act/*_test.act programs; these tests pin
 // the generated instructions and the compile-time errors.
 
+import 'dart:io';
+
 import 'package:action/action.dart';
 import 'package:test/test.dart';
 
@@ -1035,6 +1037,97 @@ void main() {
             void ModuleMain() { P a = P.create(); a.x = 1; a.destroy(); }
           ''', emit: 'module'),
           error('allocates'));
+    });
+  });
+
+  group('--emit library (ParticleMan)', () {
+    const calc = '''
+      u32 calls = 0;
+      u32 helper(u32 x) { return x + 1; }
+      pub u32 add(u32 a, u32 b) { return helper(a) + b - 1; }
+      pub u32 count() { calls = calls + 1; return calls; }
+    ''';
+
+    test('writes a library header: its entry is the dispatcher, with exports and a version', () {
+      final asm = compileSource(calc, emit: 'library');
+      expect(asm, contains('BRA     _PmDispatch'));
+      expect(asm, contains('.half   PmImageFormatVersion, PmKindLibrary'));
+      expect(asm, contains('.word   _PmDispatch - _PmImageStart'));
+      expect(asm, contains('.word   _PmExports - _PmImageStart, 0, 0'));
+      expect(asm, contains('.half   1, 0'), reason: 'a new library is version 1.0');
+      expect(asm, isNot(contains('lib/alloc.asm')));
+      expect(RegExp(r'LOAD32 +R\d+, [_.]').hasMatch(asm), isFalse, reason: 'position-independent');
+    });
+
+    test('the dispatcher checks the index, then branches to each pub function in order', () {
+      final asm = compileSource(calc, emit: 'library');
+      final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
+      expect(d, contains('LD      R13, 2'), reason: 'two exports');
+      expect(d, contains('SLT     R11, R13'));
+      expect(d, contains('JUMP.Z  R11, _PmDispatchBad'));
+      expect(d, contains('JTBL    R12, 4'));
+      expect(d.indexOf('BRA     _add'), lessThan(d.indexOf('BRA     _count')));
+      expect(d, isNot(contains('_helper')), reason: 'helper is not pub');
+      expect(d, isNot(contains('R14')), reason: 'R14 is the caller\'s return address');
+      final bad = asm.substring(asm.indexOf('_PmDispatchBad:'));
+      expect(bad, contains('LD      R1, 0'));
+      expect(bad, contains('RRET'));
+    });
+
+    test('the export table gives the count, the dispatcher and each name', () {
+      final asm = compileSource(calc, emit: 'library');
+      final t = asm.substring(asm.indexOf('_PmExports:'));
+      expect(t, contains('.word   2'));
+      expect(t, contains('.word   _PmExportName0 - _PmImageStart'));
+      expect(t, contains('.asciz  "add"'));
+      expect(t, contains('.asciz  "count"'));
+    });
+
+    test('the .exports file keeps indices and gives the version', () {
+      final asm = compileSource(calc,
+          emit: 'library', extraFiles: {'main.exports': 'version 2.3\ncount\n'});
+      final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
+      expect(d.indexOf('BRA     _count'), lessThan(d.indexOf('BRA     _add')),
+          reason: 'count keeps index 0; add, new, comes after it');
+      expect(asm, contains('.half   2, 3'));
+    });
+
+    test('the compiler writes the .exports file, adding new exports at the end', () {
+      final dir = Directory.systemTemp.createTempSync('action_lib_');
+      try {
+        final src = File('${dir.path}/calc.act')..writeAsStringSync(calc);
+        final opts = CompileOptions(includeDirs: [dir.path], emit: 'library');
+        compile([src.path], options: opts);
+        final file = File('${dir.path}/calc.exports');
+        expect(file.existsSync(), isTrue);
+        expect(ExportsFile.parse(file.readAsStringSync(), file.path).names, ['add', 'count']);
+        src.writeAsStringSync('pub u32 first() { return 1; }\n$calc');
+        compile([src.path], options: opts);
+        final again = ExportsFile.parse(file.readAsStringSync(), file.path);
+        expect(again.names, ['add', 'count', 'first']);
+        expect(again.version, (1, 0));
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('a library has pub functions, keeps its listed exports, and has no main', () {
+      Matcher error(String text) =>
+          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
+      expect(() => compileSource('u32 f() { return 1; }', emit: 'library'),
+          error('no pub functions'));
+      expect(() => compileSource('pub u32 f() { return 1; }\nvoid main() { }', emit: 'library'),
+          error("has no 'main'"));
+      expect(() => compileSource('pub inline u32 f(u32 a) { return a; }', emit: 'library'),
+          error('is inline'));
+      expect(
+          () => compileSource('pub u32 f() { return 1; }',
+              emit: 'library', extraFiles: {'main.exports': 'version 1.0\ngone\nf\n'}),
+          error("'gone' is export 0"));
+      expect(
+          () => compileSource('pub u32 f() { return 1; }',
+              emit: 'library', extraFiles: {'main.exports': 'f\n'}),
+          error('no version line'));
     });
   });
 }

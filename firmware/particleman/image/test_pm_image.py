@@ -280,5 +280,60 @@ class Modules(unittest.TestCase):
             self.assertEqual((d / "p.prg").read_bytes(), bytes(program_image()))
 
 
+def library_image(names=(b"add", b"count")):
+    """A library laid out as the compiler's --emit library lays it out: the header,
+    the name, the dispatcher (its entry), then the export table and the names."""
+    data = program_image(code=b"\x00\x00" * 4, kind=C["PmKindLibrary"])
+    dispatcher = pm_image.field(data, "Entry")
+    table = len(data)
+    fixed = C["PmExportsFixedBytes"]
+    strings = len(data) + fixed + 4 * len(names)
+    offsets, blob = [], b""
+    for n in names:
+        offsets.append(strings + len(blob))
+        blob += n + b"\0"
+    blob += b"\0" * (-len(blob) % 4)
+    data += struct.pack("<II", len(names), dispatcher) + b"".join(struct.pack("<I", o) for o in offsets)
+    data += blob
+    struct.pack_into("<I", data, C["PmImageExportsOffset"], table)
+    struct.pack_into("<I", data, C["PmImageSizeOffset"], len(data))
+    return data
+
+
+class Libraries(unittest.TestCase):
+    def test_a_good_library(self):
+        data = library_image()
+        self.assertEqual(pm_image.validate(data), [])
+        self.assertEqual(pm_image.export_names(data), ["add", "count"])
+        self.assertIn("exports: 0 add, 1 count", pm_image.dump(data))
+
+    def test_a_library_needs_exports(self):
+        data = library_image()
+        struct.pack_into("<I", data, C["PmImageExportsOffset"], 0)
+        self.assertIn("no export table", " / ".join(pm_image.validate(data)))
+
+    def test_the_entry_is_the_dispatcher(self):
+        data = library_image()
+        table = pm_image.field(data, "Exports")
+        struct.pack_into("<I", data, table + C["PmExportsDispatcherOffset"], pm_image.field(data, "Entry") + 2)
+        self.assertIn("entry is its dispatcher", " / ".join(pm_image.validate(data)))
+
+    def test_export_names_inside(self):
+        data = library_image()
+        table = pm_image.field(data, "Exports")
+        struct.pack_into("<I", data, table + C["PmExportsFixedBytes"] + 4, 0x9999)
+        self.assertIn("export 1's name", " / ".join(pm_image.validate(data)))
+        struct.pack_into("<I", data, table + C["PmExportsCountOffset"], 500)
+        self.assertIn("run past", " / ".join(pm_image.validate(data)))
+
+    def test_a_library_links(self):
+        base_a, base_b = 0x1000, 0x3A00
+        raw_a = bytes(base_a - pm_image.PASM_ORIGIN) + bytes(library_image())
+        raw_b = bytes(base_b - pm_image.PASM_ORIGIN) + bytes(library_image())
+        image = pm_image.link(raw_a, raw_b, base_a, base_b)
+        self.assertEqual(pm_image.export_names(image), ["add", "count"])
+        self.assertEqual(pm_image.field(image, "Relocs"), 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

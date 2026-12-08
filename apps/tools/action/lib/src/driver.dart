@@ -56,10 +56,11 @@ class CompileOptions {
 
   /// What the Particle compiler makes (`--emit`), one of [emitKinds]:
   /// `bare`, a program that owns the whole core (its vector table at
-  /// 0x100); `program`, a ParticleMan program run by the worker stub; or
+  /// 0x100); `program`, a ParticleMan program run by the worker stub;
   /// `module`, a position-independent ParticleMan mini program whose entry
-  /// is `ModuleMain` (Documentation/ParticleMan/contracts.md). The LLVM
-  /// compiler ignores it.
+  /// is `ModuleMain`; or `library`, a position-independent ParticleMan
+  /// dynamic library that exports its `pub` functions through a dispatcher
+  /// (Documentation/ParticleMan/contracts.md). The LLVM compiler ignores it.
   final String emit;
 
   const CompileOptions(
@@ -95,7 +96,69 @@ class CompileOptions {
 const defaultStackTop = 0x00010000;
 
 /// The values of `--emit` (see [CompileOptions.emit]), the default first.
-const emitKinds = ['bare', 'program', 'module'];
+const emitKinds = ['bare', 'program', 'module', 'library'];
+
+/// `--emit library`: the file that keeps a library's exports in index order,
+/// beside its first source file, named after it (modules.md, 7.4).
+String exportsPathOf(List<String> sources) => p.join(
+    p.dirname(sources.first), '${p.withoutExtension(p.basename(sources.first))}.exports');
+
+/// A library's `.exports` file: its version, then its exports in index
+/// order, one name a line; `#` starts a comment line.
+class ExportsFile {
+  final (int, int) version;
+  final List<String> names;
+  const ExportsFile(this.version, this.names);
+
+  static final _versionLine = RegExp(r'^version\s+(\d+)\.(\d+)$');
+  static final _name = RegExp(r'^[A-Za-z_][\w.]*$');
+
+  /// Reads [text], the file at [path].
+  static ExportsFile parse(String text, String path) {
+    (int, int)? version;
+    final names = <String>[];
+    final lines = text.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final where = '$path:${i + 1}';
+      final m = _versionLine.firstMatch(line);
+      if (m != null) {
+        if (version != null || names.isNotEmpty) {
+          throw CompileError('$where: the version line comes once, before the exports');
+        }
+        final major = int.parse(m.group(1)!), minor = int.parse(m.group(2)!);
+        if (major > 0xFFFF || minor > 0xFFFF) {
+          throw CompileError('$where: a version number is at most 65535');
+        }
+        version = (major, minor);
+        continue;
+      }
+      if (!_name.hasMatch(line)) {
+        throw CompileError("$where: '$line' is not the name of a function");
+      }
+      if (names.contains(line)) {
+        throw CompileError("$where: '$line' is listed twice");
+      }
+      names.add(line);
+    }
+    if (version == null) {
+      throw CompileError('$path: there is no version line (such as "version 1.0")');
+    }
+    return ExportsFile(version, names);
+  }
+
+  /// The file's text, for library [library].
+  String format(String library) => [
+        "# The exports of library '$library', in index order. Kept by the Action",
+        '# compiler (--emit library), which adds each new pub function at the end.',
+        '# An index never changes within a major version: to take an export out,',
+        '# raise the major version here and take it out of the list (modules.md, 7.4).',
+        'version ${version.$1}.${version.$2}',
+        ...names,
+        '',
+      ].join('\n');
+}
 
 /// Loads [sources] (and everything they import) and returns the merged
 /// program. Each file is read once, however many times it is imported.
@@ -336,6 +399,13 @@ String compile(List<String> sources,
     List<CompileNote>? notes}) {
   final predefined = parseDefines(options.defines);
   final mergedAst = loadProgram(sources, options.forTarget('particle'));
+  // A library keeps its exports' indices in its .exports file
+  final exportsPath =
+      options.emit == 'library' && sources.isNotEmpty ? exportsPathOf(sources) : null;
+  final exportsFile = exportsPath != null && File(exportsPath).existsSync()
+      ? ExportsFile.parse(File(exportsPath).readAsStringSync(), exportsPath)
+      : null;
+  final imageName = sources.isEmpty ? 'program' : p.withoutExtension(p.basename(sources.first));
   final cg = CodeGen(
       boundsCheck: options.boundsCheck,
       referenceCheck: options.referenceCheck,
@@ -343,10 +413,22 @@ String compile(List<String> sources,
       predefinedConstants: predefined,
       stackTop: options.stackTop,
       emit: options.emit,
-      imageName: sources.isEmpty ? 'program' : p.withoutExtension(p.basename(sources.first)));
+      imageName: imageName);
+  if (exportsPath != null) {
+    cg.previousExports = exportsFile?.names;
+    cg.libraryVersion = exportsFile?.version ?? (1, 0);
+    cg.exportSources = {for (final s in sources) p.realPath(s)};
+  }
   notes?.addAll(loadNotes(mergedAst));
   try {
-    return cg.generate(mergedAst);
+    final out = cg.generate(mergedAst);
+    // A new export is added to the file (or the file is made)
+    if (exportsPath != null &&
+        (exportsFile == null || exportsFile.names.join('\n') != cg.exports.join('\n'))) {
+      File(exportsPath)
+          .writeAsStringSync(ExportsFile(cg.libraryVersion, cg.exports).format(imageName));
+    }
+    return out;
   } finally {
     notes?.addAll(cg.notes);
   }

@@ -1,0 +1,34 @@
+// A ParticleMan dynamic library (--emit library) for the library tests: the
+// host (library_host.asm) calls each export through the dispatcher, with the
+// library loaded at two addresses, and checks every result. lib_calls.exports
+// keeps the exports' indices.
+// expect: R1=0x0000600D
+
+type BinOp = fn(u32, u32) -> u32;
+
+u32 calls = 0;
+u32 mulOp(u32 a, u32 b) { return a * b; }
+const BinOp ops[1] = {mulOp};
+
+// Not pub: called only from inside the library
+u32 twice(u32 x) { return x * 2; }
+
+// Export 0: two arguments
+pub u32 add(u32 a, u32 b) { return a + b; }
+
+// Export 1: five arguments, the fifth on the stack
+pub u32 sum5(u32 a, u32 b, u32 c, u32 d, u32 e) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e;
+}
+
+// Export 2: a global of the library's own
+pub u32 count() {
+    calls = calls + 1;
+    return calls;
+}
+
+// Export 3: a table of function values, which the loader relocates
+pub u32 scaled(u32 a, u32 b) {
+    u32 i = 0;
+    return twice(ops[i](a, b));
+}

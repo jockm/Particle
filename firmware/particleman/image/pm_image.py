@@ -137,6 +137,11 @@ def validate(data):
     relocs = field(data, "Relocs")
     if relocs and HEADER <= relocs < len(data) and relocs % 4 == 0:
         problems.extend(reloc_problems(data, relocs))
+    exports = field(data, "Exports")
+    if exports and HEADER <= exports < len(data) and exports % 4 == 0:
+        problems.extend(export_problems(data, exports, entry))
+    if kind == C["PmKindLibrary"] and not exports:
+        problems.append("a library has no export table")
     if kind in MODULE_KINDS and field(data, "LoadAddress") != 0:
         problems.append(f"a module loads anywhere: LoadAddress is 0x{field(data, 'LoadAddress'):X}, not 0")
     if kind == C["PmKindProgram"]:
@@ -162,6 +167,39 @@ def reloc_problems(data, relocs):
             problems.append(f"relocation {i} is at offset 0x{off:X}: not a word between "
                             f"the header and the table")
     return problems
+
+
+def export_problems(data, exports, entry):
+    """What is wrong with the export table at `exports`, if anything."""
+    count = u32(data, exports + C["PmExportsCountOffset"])
+    names_at = exports + C["PmExportsFixedBytes"]
+    if names_at + 4 * count > len(data):
+        return [f"the export table's {count} entries run past the image's end"]
+    problems = []
+    dispatcher = u32(data, exports + C["PmExportsDispatcherOffset"])
+    if dispatcher % 2 or not HEADER <= dispatcher < len(data):
+        problems.append(f"the dispatcher's offset 0x{dispatcher:X} is not code inside the image")
+    elif field(data, "Kind") == C["PmKindLibrary"] and dispatcher != entry:
+        problems.append(f"a library's entry is its dispatcher (0x{dispatcher:X}), not 0x{entry:X}")
+    for i in range(count):
+        off = u32(data, names_at + 4 * i)
+        if not HEADER <= off < len(data) or b"\0" not in data[off:]:
+            problems.append(f"export {i}'s name, at offset 0x{off:X}, is not a string inside the image")
+    return problems
+
+
+def export_names(data):
+    """The names in the image's export table, in index order."""
+    exports = field(data, "Exports")
+    if not exports:
+        return []
+    names_at = exports + C["PmExportsFixedBytes"]
+    count = u32(data, exports + C["PmExportsCountOffset"])
+    out = []
+    for i in range(count):
+        off = u32(data, names_at + 4 * i)
+        out.append(data[off:data.index(b"\0", off)].decode("utf-8", "replace"))
+    return out
 
 
 def relocations(data):
@@ -294,6 +332,10 @@ def dump(data):
         v = field(data, n)
         shown = KINDS.get(v, "?") if n == "Kind" else f"0x{v:X}"
         lines.append(f"{n}: {shown}")
+    if field(data, "Exports") and not validate(data):
+        lines.append("exports: " + ", ".join(f"{i} {n}" for i, n in enumerate(export_names(data))))
+    if field(data, "Relocs") and not validate(data):
+        lines.append(f"relocations: {len(relocations(data))}")
     return "\n".join(lines)
 
 

@@ -17,10 +17,11 @@ PM_PROGRAM_BASE = $(shell awk '$$1 == ".define" && $$2 == "PmWorkerProgramBase" 
 PM_MODULE_BASE_B := 0x3A00
 PM_MODULE_AT     := 0x2000 0x7A40
 PM_HOST_SRC      := $(PM_TEST_DIR)/module_host.asm
+PM_LIB_HOST_SRC  := $(PM_TEST_DIR)/library_host.asm
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -28,6 +29,7 @@ particleman-help:
 	@echo "  make test-particleman-abi   - Check the ABI constants: generator tests, files current, Action and pasm values"
 	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --emit program"
 	@echo "  make test-particleman-modules - Phase 3: mini programs built with --emit module, linked and run at two addresses"
+	@echo "  make test-particleman-libraries - Phase 3: libraries built with --emit library, called through their dispatcher at two addresses"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -88,25 +90,28 @@ test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	echo "[PASS] ParticleMan stub"
 	@$(DOT_CLEAN_CMD)
 
-# Phase 3: each apps/particleman/tests/mod_*.act is built with --emit module, at
-# PM_PROGRAM_BASE and again at PM_MODULE_BASE_B; the packer links the two builds
-# (a word that differs holds an address, any other difference is an error), and
-# the module runs at each address in PM_MODULE_AT, called by the module host. Its
-# "// expect:" line is what psim must print (ModuleMain's result in R1).
-test-particleman-modules: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+# Phase 3: position-independent images, tested in psim. $(1) is what --emit
+# makes (module or library), $(2) the tests' prefix in apps/particleman/tests,
+# $(3) the host's source and $(4) the pasm define that gives the host the image's
+# address. Each test is built at PM_PROGRAM_BASE and again at PM_MODULE_BASE_B;
+# the packer links the two builds (a word that differs holds an address, any
+# other difference is an error), and the image runs at each address in
+# PM_MODULE_AT, called by the host. The test's "// expect:" line is what psim
+# must print (R1 at the host's TRAP 0).
+define pm_pic_test
 	@mkdir -p $(PM_BUILD_DIR)
-	@echo "==> ParticleMan: the module host..."
+	@echo "==> ParticleMan: the $(1) host..."
 	@for at in $(PM_MODULE_AT); do \
-		$(PBUILD) $(PM_HOST_SRC) -D PmModuleAt=$$at -o "$(PM_BUILD_DIR)/module_host_$$at.bin" || exit 1; \
+		$(PBUILD) $(3) -D $(4)=$$at -o "$(PM_BUILD_DIR)/$(1)_host_$$at.bin" || exit 1; \
 	done
 	@failed=0; \
-	for src in $(PM_TEST_DIR)/mod_*.act; do \
+	for src in $(PM_TEST_DIR)/$(2)*.act; do \
 		base=$$(basename "$$src" .act); \
 		mod="$(PM_BUILD_DIR)/$$base.mod"; \
 		want=$$(sed -n 's|^// expect: ||p' "$$src"); \
 		echo "----------------------------------------------------------------"; \
 		echo "Testing: $$src (expect: $$want)"; \
-		$(PBUILD) --emit module "$$src" -o "$(PM_BUILD_DIR)/$$base.a.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PBUILD) --emit $(1) "$$src" -o "$(PM_BUILD_DIR)/$$base.a.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
 		$(PBUILD) "build/$$base.asm" -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o "$(PM_BUILD_DIR)/$$base.b.bin" || { echo "[FAIL] second build failed for $$src"; failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) link "$(PM_BUILD_DIR)/$$base.a.bin" "$(PM_BUILD_DIR)/$$base.b.bin" \
 			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o "$$mod" || { echo "[FAIL] $$src did not link"; failed=1; continue; }; \
@@ -114,17 +119,28 @@ test-particleman-modules: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		for at in $(PM_MODULE_AT); do \
 			placed="$(PM_BUILD_DIR)/$$base.at_$$at.bin"; \
 			$(PYTHON) $(PM_IMAGE) place "$$mod" --at $$at -o "$$placed" > /dev/null || { failed=1; continue; }; \
-			out=$$($(PSIM) --load "$$placed@$$at" "$(PM_BUILD_DIR)/module_host_$$at.bin"); code=$$?; \
-			echo "At $$at: $$(echo "$$out" | grep -F 'Trap 0' || echo "$$out" | tail -3)"; \
+			out=$$($(PSIM) --load "$$placed@$$at" "$(PM_BUILD_DIR)/$(1)_host_$$at.bin"); code=$$?; \
+			echo "At $$at: $$(echo "$$out" | grep -F 'Trap' || echo "$$out" | tail -3)"; \
 			if [ $$code -ne 0 ]; then echo "[FAIL] psim ended with exit $$code at $$at"; failed=1; \
 			elif ! echo "$$out" | grep -qF "$$want"; then echo "[FAIL] expected '$$want' at $$at"; failed=1; fi; \
 		done; \
 	done; \
-	if [ $$failed -ne 0 ]; then echo "[FAIL] ParticleMan modules"; exit 1; fi; \
-	echo "[PASS] ParticleMan modules"
+	if [ $$failed -ne 0 ]; then echo "[FAIL] ParticleMan $(1) tests"; exit 1; fi; \
+	echo "[PASS] ParticleMan $(1) tests"
 	@$(DOT_CLEAN_CMD)
+endef
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules
+# Mini programs (apps/particleman/tests/mod_*.act), called once by the module host
+test-particleman-modules: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	$(call pm_pic_test,module,mod_,$(PM_HOST_SRC),PmModuleAt)
+
+# Libraries (apps/particleman/tests/lib_*.act), each export called through the
+# dispatcher by the library host: on a failure, psim's TRAP 15 shows the check's
+# number in R1
+test-particleman-libraries: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	$(call pm_pic_test,library,lib_,$(PM_LIB_HOST_SRC),PmLibraryAt)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries
 
 # The assembly the compiler writes for apps/bench, by default (no --emit): run it
 # before and after a compiler change and compare the two folders with diff -r.
