@@ -97,7 +97,13 @@ class CompileOptions {
 const defaultStackTop = 0x00010000;
 
 /// The values of `--type` (see [CompileOptions.type]), the default first.
-const outputTypes = ['bare', 'program', 'module', 'library'];
+const outputTypes = ['bare', 'program', 'module', 'library', 'driver'];
+
+/// Whether `--type` [type] makes a library: a driver is one too.
+bool isLibraryType(String type) => type == 'library' || type == 'driver';
+
+/// The interface every driver is checked against (`--type driver`, PM-622).
+const driverInterfaceImport = 'github.com/jockm/Particle/lib/particleman/device/driver';
 
 /// `--type library`: the file that keeps a library's exports in index order,
 /// beside its first source file, named after it (modules.md, 7.4).
@@ -273,8 +279,11 @@ ProgramNode _loadOnce(
         aliases: aliases,
         predefined: parseDefines(options.defines).keys.toSet());
     // A library made of a package's files is loaded as the package itself
-    if (options.asPackage || options.type == 'library') {
+    if (options.asPackage || isLibraryType(options.type)) {
       loader.loadPackage(builtSources);
+      if (options.type == 'driver') {
+        loader.loadReference(driverInterfaceImport, '${builtSources.first}:1:0');
+      }
     } else {
       loader.loadProgram(builtSources);
     }
@@ -284,6 +293,7 @@ ProgramNode _loadOnce(
     program.fileImports.addAll(loader.fileImports);
     program.filePackages.addAll(loader.filePackages);
     program.dynamicPackages.addAll(loader.dynamicPackages);
+    program.referencePackages.addAll(loader.referencePackages);
     return program;
   }
 
@@ -424,11 +434,14 @@ String compile(List<String> sources,
   final predefined = parseDefines(options.defines);
   final mergedAst = loadProgram(sources, options.forTarget('particle'));
   // A library made of a package's files is named after the package
-  final ownPackage = options.type == 'library' && sources.isNotEmpty
+  final ownPackage = isLibraryType(options.type) && sources.isNotEmpty
       ? _packageIn(mergedAst, p.dirname(p.realPath(sources.first)))
       : null;
   // A library keeps its exports' indices in its .exports file
-  final exportsPath = options.type != 'library' || sources.isEmpty
+  if (options.type == 'driver' && ownPackage == null) {
+    throw CompileError('--type driver: a driver is a package: start its files with a package line');
+  }
+  final exportsPath = !isLibraryType(options.type) || sources.isEmpty
       ? null
       : ownPackage != null
           ? p.join(ownPackage.folder, '${ownPackage.name}.exports')
@@ -452,6 +465,7 @@ String compile(List<String> sources,
     cg.exportSources = {for (final s in sources) p.realPath(s)};
     cg.libraryPrefix = ownPackage?.prefix;
   }
+  if (options.type == 'driver') cg.driverReference = mergedAst.referencePackages.single;
   cg.dynamicLibraries = {
     for (final prefix in mergedAst.dynamicPackages) prefix: importedLibrary(mergedAst.packages[prefix]!)
   };
@@ -464,8 +478,9 @@ String compile(List<String> sources,
       File(exportsPath)
           .writeAsStringSync(ExportsFile(cg.libraryVersion, cg.exports).format(imageName));
     }
-    // A library made of a package writes its interface (PM-621)
-    if (ownPackage != null) {
+    // A library made of a package writes its interface (PM-621); a driver
+    // is reached only through the driver interface
+    if (ownPackage != null && options.type == 'library') {
       final path = p.join(ownPackage.folder, '${ownPackage.name}$interfaceSuffix');
       final text = libraryInterface(ownPackage.name, cg.libraryVersion, [
         for (final s in sources)

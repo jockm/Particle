@@ -10,30 +10,32 @@ Sections are numbered across all the ParticleMan documents, so a number such as 
 
 ### 8.1 The driver table
 
-A driver is a library that exports this table, at these indices, in this order (from the notes):
+A driver is a library that exports this table, at these indices, in this order. The calls are written in Action in the driver interface, `lib/particleman/device/driver/driver.interface.act`, and `--type driver` checks a driver against it: the same calls, in the same order, with the same signatures (622). The types are the `device` package's (`lib/particleman/device`, section 8.2). Each call returns an `abi.DeviceErr` value, last when it returns more than one value; an enum is not a type in Action, so it travels in a `u32` (623).
 
-| Index | Call | Arguments | Returns |
-|---|---|---|---|
-| 0 | `describe` | — | `DeviceDescription, DeviceErr` |
-| 1 | `open` | `string name, bool create, DeviceEntryType type` | `DeviceHandle, DeviceErr` |
-| 2 | `close` | `DeviceHandle` | `DeviceErr` |
-| 3 | `read` | `DeviceHandle, u8 buffer[]` | `u32 read, DeviceErr` |
-| 4 | `write` | `DeviceHandle, u8 buffer[]` | `u32 written, DeviceErr` |
-| 5 | `position` | `DeviceHandle` | `u32 pos, DeviceErr` |
-| 6 | `relocate` | `DeviceHandle, u32 position` | `u32 pos, DeviceErr` |
-| 7 | `readEntry` | `DeviceHandle, DeviceContainerEntry entry` | `u32 read, DeviceErr` |
-| 8 | `delete` | `string name` | `DeviceErr` |
-| 9 | `rename` | `string name, string newName` | `DeviceErr` |
-| 10 | `meta` | `string name` | `DeviceMetadata, DeviceErr` |
-| 11 | `meta` | `DeviceHandle` | `DeviceMetadata, DeviceErr` |
-| 12 | `setMeta` | `string name, DeviceMetadata` | `DeviceErr` |
-| 13 | `special` | `DeviceSpecialArgs` | `u32 len, DeviceErr` |
+| Index | Call | Returns |
+|---|---|---|
+| 0 | `describe(device.DeviceDescription d)`: fills in `d` | `u32` error |
+| 1 | `open(string name, bool create, u32 entryType)`: `entryType` is an `abi.DeviceEntryType` value | `(device.DeviceHandle, u32)` |
+| 2 | `close(device.DeviceHandle h)` | `u32` error |
+| 3 | `read(device.DeviceHandle h, u8 buffer[])` | `(u32 read, u32)` |
+| 4 | `write(device.DeviceHandle h, u8 buffer[])` | `(u32 written, u32)` |
+| 5 | `position(device.DeviceHandle h)` | `(u32 pos, u32)` |
+| 6 | `relocate(device.DeviceHandle h, u32 to)` | `(u32 pos, u32)` |
+| 7 | `readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry)`: fills in `entry` | `(u32 read, u32)` |
+| 8 | `delete(string name)` | `u32` error |
+| 9 | `rename(string name, string newName)` | `u32` error |
+| 10 | `meta(string name, device.DeviceMetadata m)`: fills in `m` | `u32` error |
+| 11 | `metaOf(device.DeviceHandle h, device.DeviceMetadata m)`: fills in `m` | `u32` error |
+| 12 | `setMeta(string name, device.DeviceMetadata m)` | `u32` error |
+| 13 | `special(device.DeviceSpecialArgs args)` | `(u32 len, u32)` |
 
-Changes from the notes (607, agreed):
+Changes from the notes (607, 623, agreed):
 
 * `readentry` and `setmeta` are spelled `readEntry` and `setMeta`, so every name is camelCase (section [13.1](toolchain.md#131-names)).
 * `read` takes no separate length: an Action array (slice) carries its own, so the length is the slice's.
-* The two `meta` are an Action overload, so they need two indices (10 and 11).
+* The second `meta`, on an open handle, is `metaOf`: as an overload its export would be named after its parameter types (623).
+* A record a call returns (`describe`, `readEntry`, `meta`, `metaOf`) is passed in by the caller and filled in: an Action tuple holds only plain values (623).
+* A handle is `device.DeviceHandle`, a type alias, `u32` for now, so its width can change in one place (623).
 * `mkdir` is `open` with `create` and a container type; `rmdir` is `delete` on a container.
 * A call the device can't do returns `DeviceErrUnsupported` (new), so the table is always full; `describe`'s `can...` flags say in advance.
 
@@ -64,11 +66,11 @@ enum DeviceErr {
     DeviceErrNotEmpty,    // new: a container to delete isn't empty
 };
 
-type DeviceHandle { u32 handleId; };
+type DeviceHandle = u32;   // an alias, so its width can change in one place (623)
 
 type DeviceDescription {
-    string name;
-    string description;
+    string name[64];          // strings in records are 64 bytes (623)
+    string description[64];
     bool isPublic;            // listed in /device
     bool isBlocking;
     bool isCaseSensitive;     // new: FAT32 isn't, ThinServer is
@@ -85,7 +87,7 @@ type DeviceDescription {
 type DeviceSpecialArgs {
     u32          action;
     DeviceHandle handle;
-    string       name;
+    string       name[64];
     u32          arg;
     u8           data[];
     u8           result[];
@@ -102,8 +104,8 @@ type DeviceMetadata {
 };
 
 type DeviceContainerEntry {
-    string          name;
-    DeviceEntryType entryType;
+    string          name[64];
+    u32             entryType;   // an abi.DeviceEntryType value
     DeviceMetadata  meta;
 };
 ```

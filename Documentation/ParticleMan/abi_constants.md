@@ -315,7 +315,7 @@ Indices of the driver table: the export index of each driver call (devices_and_f
 | `PmDrvDelete` | `8` | delete |
 | `PmDrvRename` | `9` | rename |
 | `PmDrvMetaByName` | `10` | meta(string name) |
-| `PmDrvMetaByHandle` | `11` | meta(DeviceHandle) |
+| `PmDrvMetaByHandle` | `11` | metaOf(DeviceHandle): its own name, not a second meta (PM-623) |
 | `PmDrvSetMeta` | `12` | setMeta |
 | `PmDrvSpecial` | `13` | special |
 | `PmDrvCount` | `14` | Number of driver calls: a driver exports exactly these. |

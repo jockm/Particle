@@ -1,0 +1,51 @@
+// The device types (Documentation/ParticleMan/devices_and_files.md, 8.2): what
+// drivers and the kernel pass each other. Error codes and entry types are the
+// abi package's DeviceErr and DeviceEntryType values, so their numbers come
+// from one source; an enum is not a type in Action, so they travel in u32s.
+package device;
+
+// A handle to something a driver has open. A type of its own (PM-623), so its
+// width can change in one place (a 64-bit Particle, say).
+pub type DeviceHandle = u32;
+
+// What a driver tells the kernel about its device (the describe call)
+pub type DeviceDescription {
+    pub string name[64];
+    pub string description[64];
+    pub bool isPublic;              // listed in /device
+    pub bool isBlocking;
+    pub bool isCaseSensitive;       // FAT32 isn't, ThinServer is
+    pub bool canCreate;
+    pub bool canCreateContainers;
+    pub bool canDelete;
+    pub bool canDeleteContainers;
+    pub bool canRename;
+    pub bool canRenameContainers;
+    pub bool canGetMeta;
+    pub bool canSetMeta;
+};
+
+// A name's metadata; it grows as better filesystems are supported, new fields
+// at the end
+pub type DeviceMetadata {
+    pub u32 size;                   // read only
+    pub bool canRead;               // read and write (setMeta)
+    pub bool canWrite;              // read and write (setMeta)
+};
+
+// One entry of a container (the readEntry call)
+pub type DeviceContainerEntry {
+    pub string name[64];
+    pub u32 entryType;              // an abi.DeviceEntryType value
+    pub DeviceMetadata meta;
+};
+
+// The arguments of the special call: what a device does beyond files
+pub type DeviceSpecialArgs {
+    pub u32 action;
+    pub DeviceHandle handle;
+    pub string name[64];
+    pub u32 arg;
+    pub u8 data[];
+    pub u8 result[];
+};

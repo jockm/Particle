@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -38,6 +38,7 @@ particleman-help:
 	@echo "  make test-particleman-modules - Phase 3: mini programs built with --type module, linked and run at two addresses"
 	@echo "  make test-particleman-libraries - Phase 3: libraries built with --type library, called through their dispatcher at two addresses"
 	@echo "  make test-particleman-imports - Phase 3: programs that import the calc library dynamic, run by the worker stub"
+	@echo "  make test-particleman-drivers - Phase 3: drivers built with --type driver, checked against the driver interface"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -190,7 +191,26 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	echo "[PASS] ParticleMan import tests"
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports
+# Phase 3: the nulldev driver is built with --type driver, which checks it against
+# the driver interface (lib/particleman/device/driver), then linked and checked:
+# a Driver image whose 14 exports are the driver calls in the PmDrv... order.
+test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	@mkdir -p $(PM_BUILD_DIR)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_TEST_DIR)/nulldev (expect: a Driver, its 14 calls in order)"
+	@$(PBUILD) --type driver $(PM_TEST_DIR)/nulldev/nulldev.act -o $(PM_BUILD_DIR)/nulldev.a.bin
+	@$(PBUILD) build/nulldev.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/nulldev.b.bin
+	@$(PYTHON) $(PM_IMAGE) link $(PM_BUILD_DIR)/nulldev.a.bin $(PM_BUILD_DIR)/nulldev.b.bin \
+		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/nulldev.mod
+	@$(PYTHON) $(PM_IMAGE) check $(PM_BUILD_DIR)/nulldev.mod
+	@out=$$($(PYTHON) $(PM_IMAGE) dump $(PM_BUILD_DIR)/nulldev.mod); echo "$$out" | grep -E "Kind|exports"; \
+	want="exports: 0 describe, 1 open, 2 close, 3 read, 4 write, 5 position, 6 relocate, 7 readEntry, 8 delete, 9 rename, 10 meta, 11 metaOf, 12 setMeta, 13 special"; \
+	if ! echo "$$out" | grep -qF "Kind: Driver" || ! echo "$$out" | grep -qF "$$want"; then \
+		echo "[FAIL] ParticleMan driver tests"; exit 1; fi; \
+	echo "[PASS] ParticleMan driver tests"
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

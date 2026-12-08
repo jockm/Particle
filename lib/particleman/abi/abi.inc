@@ -204,7 +204,7 @@
 .define PmDrvDelete       8    ; delete
 .define PmDrvRename       9    ; rename
 .define PmDrvMetaByName   10    ; meta(string name)
-.define PmDrvMetaByHandle 11    ; meta(DeviceHandle)
+.define PmDrvMetaByHandle 11    ; metaOf(DeviceHandle): its own name, not a second meta (PM-623)
 .define PmDrvSetMeta      12    ; setMeta
 .define PmDrvSpecial      13    ; special
 .define PmDrvCount        14    ; Number of driver calls: a driver exports exactly these.

@@ -1,0 +1,65 @@
+// A driver with no device behind it (--type driver), for the driver tests:
+// describe says what it can do (nothing), and every other call answers
+// abi.DeviceErrUnsupported, as a driver does for a call its device can't do.
+package nulldev;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/device";
+
+pub u32 describe(device.DeviceDescription d) {
+    d.isPublic = true;
+    d.isCaseSensitive = true;
+    return abi.DeviceErrNone;
+}
+
+pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
+    return (0, abi.DeviceErrUnsupported);
+}
+
+pub u32 close(device.DeviceHandle h) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]) {
+    return (0, abi.DeviceErrUnsupported);
+}
+
+pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]) {
+    return (0, abi.DeviceErrUnsupported);
+}
+
+pub (u32, u32) position(device.DeviceHandle h) {
+    return (0, abi.DeviceErrUnsupported);
+}
+
+pub (u32, u32) relocate(device.DeviceHandle h, u32 to) {
+    return (0, abi.DeviceErrUnsupported);
+}
+
+pub (u32, u32) readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry) {
+    return (0, abi.DeviceErrUnsupported);
+}
+
+pub u32 delete(string name) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub u32 rename(string name, string newName) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub u32 meta(string name, device.DeviceMetadata m) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub u32 metaOf(device.DeviceHandle h, device.DeviceMetadata m) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub u32 setMeta(string name, device.DeviceMetadata m) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub (u32, u32) special(device.DeviceSpecialArgs args) {
+    return (0, abi.DeviceErrUnsupported);
+}

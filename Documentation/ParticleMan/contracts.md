@@ -148,7 +148,7 @@ Every image (a program, a module, `PARTICLE.OS`) starts with the header of the `
 * **The host (619):** the import named `host` is the allocator of whoever loaded the image. A host exports exactly `PmHostExportCount` functions at the `PmHost...` indices and gives the host interface's version (`PmHostVersionMajor`, `PmHostVersionMinor`) as its `LibVersion`. A program that imports libraries is their host; its only exports are these.
 * **The relocation table** (`PmRelocs`): a word giving the number of entries, then one word per entry: the offset of a word in the image to which the loader adds the load address ([modules.md, 7.3](modules.md#73-position-independence)). Every offset is a multiple of 4, between the header and the table. In the image, each such word holds its target's offset from the image's start.
 * **Modules** (mini programs, monitors, drivers and libraries) are position-independent: `LoadAddress` is 0, and they load at any multiple of 4. A mini program's `Entry` is its `ModuleMain`, an ordinary function its host calls and that returns.
-* **Driver modules** export exactly `PmDrvCount` calls, at the `PmDrv...` indices ([devices_and_files.md, 8.1](devices_and_files.md#81-the-driver-table)).
+* **Driver modules** export exactly `PmDrvCount` calls, at the `PmDrv...` indices ([devices_and_files.md, 8.1](devices_and_files.md#81-the-driver-table)), as the driver interface (`lib/particleman/device/driver`) declares them; `--type driver` checks it, and the image's kind is `PmKindDriver`.
 
 ---
 

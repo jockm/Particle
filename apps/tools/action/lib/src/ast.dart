@@ -194,6 +194,10 @@ class ProgramNode extends AstNode {
   /// through their dispatchers (see [ImportNode.isDynamic]).
   final Set<String> dynamicPackages = {};
 
+  /// The prefixes of interfaces loaded only to check the program against
+  /// (the driver interface, for `--type driver`): not imported by it.
+  final Set<String> referencePackages = {};
+
   /// The version each call of an overloaded function calls, by the call's
   /// place (`file:line:col`), for editors.
   final Map<String, String> callChoices = {};
