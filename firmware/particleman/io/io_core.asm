@@ -1,0 +1,201 @@
+; =============================================================================
+; File: firmware/particleman/io/io_core.asm
+; Project: Particle RISC Architecture, ParticleMan
+; Description: The I/O core's datagram service (Documentation/ParticleMan/
+;              network.md, 11.1; contracts.md, The I/O core). It passes
+;              messages between the network device (PmChanIoDevice: the MAC;
+;              in psim the cluster file's udp_device) and core 0
+;              (PmChanIoCore0):
+;              * a datagram from the device goes to core 0, then an MBOX on
+;                PmVectorNotify with PmNotifyKindDatagram;
+;              * a datagram from core 0 goes to the device;
+;              * a Config from core 0 sets the board's addresses, and the I/O
+;                core answers with a Status, notified the same way.
+;              Anything else is dropped and counted, and so is a datagram
+;              from the device before the first Config (the board has no
+;              address yet). It runs for ever, polling both channels.
+;              It is built for the lean I/O core (boot_and_memory.md 5.3):
+;              assembled with --no-long-branches, no shadow bank, no
+;              multiplier or divider, no WAIT, no stack and no DRAM.
+; Registers: R8 the device's channel, R9 core 0's, R10 a message's words
+; after its header; R1-R7, R13 and R14 scratch. RCALL keeps the return
+; address in R14 (no stack is used). Writes to core 0 wait while its channel is
+; full (TO_CORE0); the device takes every write.
+; =============================================================================
+
+; The I/O core has no shadow bank (boot_and_memory.md 5.3)
+.define NO_SHADOW_BANK
+.include "lib/vectors.inc"
+.include "lib/particleman/abi/abi.inc"
+
+    VECTOR_TABLE _main
+
+_main:
+    LD      R8, PmChanIoDevice
+    LD      R9, PmChanIoCore0
+
+_poll:
+    FIFO.STAT R1, R8
+    AND     R1, 1                       ; Empty?
+    FBRA.Z  R1, _fromDevice
+    FIFO.STAT R1, R9
+    AND     R1, 1
+    FBRA.NZ R1, _pollAgain
+    JUMP    _fromCore0
+_pollAgain:
+    BBRA    _poll
+
+; R1 = a header just read; R10 = the words after it (address, ports, payload)
+.macro WORDS_AFTER
+    LDI     R2, PmNetBytesMask
+    LD      R10, R1
+    AND     R10, R2
+    ADD     R10, 3
+    SHIFTR  R10, 2
+    ADD     R10, PmNetHeaderWords - 1
+.endmacro
+
+; Writes a word to core 0, waiting while its channel is full: a FIFO.W to a
+; full channel is dropped (particle_spec.md, FIFO.W). Changes R14.
+.macro TO_CORE0 reg, again
+%again:
+    FIFO.TRYW %reg, R9
+    BBRA.Z  R14, %again
+.endmacro
+
+; R1 = the kind of the header in R1
+.macro KIND_OF
+    SHIFTR  R1, PmNetKindShift
+    AND     R1, PmNetKindMask
+.endmacro
+
+; ---------------- From the device ----------------
+_fromDevice:
+    FIFO.R  R1, R8
+    LD      R7, R1                      ; The header, kept
+    WORDS_AFTER
+    KIND_OF
+    LD      R2, PmNetKindDatagram
+    SEQ     R2, R1
+    FBRA.NZ R2, _isDatagram
+    JUMP    _dropFromDevice
+_isDatagram:
+    LDI     R13, _configured
+    LD32    R2, (R13)                   ; 0 until a Config
+    FBRA.Z  R2, _dropFromDevice
+    TO_CORE0 R7, _w1
+_toCore0:
+    FIFO.R  R1, R8
+    TO_CORE0 R1, _w2
+    SUB     R10, 1
+    BBRA.NZ R10, _toCore0
+    RCALL   _notify
+    JUMP    _poll
+_dropFromDevice:
+    FIFO.R  R1, R8
+    SUB     R10, 1
+    BBRA.NZ R10, _dropFromDevice
+    RCALL   _countDropped
+    JUMP    _poll
+
+; ---------------- From core 0 ----------------
+_fromCore0:
+    FIFO.R  R1, R9
+    LD      R7, R1
+    WORDS_AFTER
+    KIND_OF
+    LD      R2, PmNetKindDatagram
+    SEQ     R2, R1
+    FBRA.NZ R2, _datagramOut
+    LD      R2, PmNetKindConfig
+    SEQ     R2, R1
+    FBRA.Z  R2, _dropFromCore0
+    JUMP    _config
+_dropFromCore0:
+    FIFO.R  R1, R9
+    SUB     R10, 1
+    BBRA.NZ R10, _dropFromCore0
+    RCALL   _countDropped
+    JUMP    _poll
+
+_datagramOut:
+    FIFO.W  R7, R8
+_toDevice:
+    FIFO.R  R1, R9
+    FIFO.W  R1, R8
+    SUB     R10, 1
+    BBRA.NZ R10, _toDevice
+    JUMP    _poll
+
+; A Config: the address and ports words are skipped; the payload's first
+; PmNetConfigBytes go into _config, any more are skipped. Then a Status.
+_config:
+    FIFO.R  R1, R9                      ; The address: not used
+    FIFO.R  R1, R9                      ; The ports: not used
+    SUB     R10, 2
+    LDI     R13, _config_words
+    LD      R6, PmNetConfigBytes / 4
+_configWord:
+    FBRA.Z  R10, _status
+    FIFO.R  R1, R9
+    SUB     R10, 1
+    BBRA.Z  R6, _configWord             ; Past the layout: skipped
+    ST32    (R13), R1
+    ADD     R13, 4
+    SUB     R6, 1
+    BBRA    _configWord
+
+; A Status to core 0 (after the Config is marked as given): link up (psim's device is always up), the address in use,
+; and the datagrams dropped since the last Status
+_status:
+    LDI     R13, _configured
+    LD      R1, 1
+    ST32    (R13), R1
+    LDI     R1, PmNetStatusBytes | (PmNetKindStatus << PmNetKindShift)
+    TO_CORE0 R1, _w3
+    LD      R1, 0
+    ; No remote address
+    TO_CORE0 R1, _w4
+    ; No ports
+    TO_CORE0 R1, _w5
+    LD      R1, 1
+    ; Link up
+    TO_CORE0 R1, _w6
+    LDI     R13, _config_words
+    LD32    R1, (R13)
+    ; The address in use (myip)
+    TO_CORE0 R1, _w7
+    LDI     R13, _dropped
+    LD32    R1, (R13)
+    ; Dropped
+    TO_CORE0 R1, _w8
+    LD      R1, 0
+    ST32    (R13), R1
+    RCALL   _notify
+    JUMP    _poll
+
+; Core 0: a message is waiting on its channel. MBOX names core 0 and the vector
+; itself, so the cluster's default MBOX target doesn't matter.
+_notify:
+    LD      R1, PmNotifyKindDatagram
+    LDI     R2, PmVectorNotify << 8     ; Core 0 in bits 7:0
+    MBOX    R1, R2
+    RRET
+
+_countDropped:
+    LDI     R13, _dropped
+    LD32    R1, (R13)
+    ADD     R1, 1
+    ST32    (R13), R1
+    RRET
+
+    .align  4
+; The board's addresses, as the last Config gave them (the PmNetConfig layout)
+_config_words:
+    .word   0, 0, 0, 0, 0
+; Datagrams dropped since the last Status
+_dropped:
+    .word   0
+; 1 once core 0 has sent a Config (myip may be 0, as in psim)
+_configured:
+    .word   0

@@ -117,8 +117,12 @@ class UdpDevice {
           "${PmNet.kindDatagram}) are sent; it was dropped");
       return;
     }
-    final to = InternetAddress.fromRawAddress(
-        Uint8List.fromList([ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, (ip >> 24) & 0xFF]));
+    // The host is the simulation's whole network, so a broadcast goes to
+    // 127.0.0.1 (PM-629: StubOS finds ThinServer with a broadcast)
+    final to = ip == 0xFFFFFFFF
+        ? InternetAddress.loopbackIPv4
+        : InternetAddress.fromRawAddress(
+            Uint8List.fromList([ip & 0xFF, (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, (ip >> 24) & 0xFF]));
     _socket?.send(payload, to, ports & 0xFFFF);
     sent++;
   }

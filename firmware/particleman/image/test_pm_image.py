@@ -35,7 +35,8 @@ def program_image(name=b"hello", code=b"\x00\x00" * 6, entry_pad=0, kind=None):
     put("Kind", "<H", C["PmKindProgram"] if kind is None else kind)
     put("AbiVersion", "<H", C["PmAbiVersion"])
     put("Size", "<I", size)
-    put("LoadAddress", "<I", C["PmWorkerProgramBase"] if kind is None else 0)
+    load = {None: C["PmWorkerProgramBase"], C["PmKindOs"]: C["PmBootPoint"]}.get(kind, 0)
+    put("LoadAddress", "<I", load)
     put("Entry", "<I", entry)
     put("Name", "<I", name_off)
     return bytearray(h + body)
@@ -121,6 +122,15 @@ class Packer(unittest.TestCase):
         data = program_image()
         struct.pack_into("<I", data, C["PmImageLoadAddressOffset"], 0x2000)
         self.assertIn("a program loads at", self.problems(data))
+
+    def test_os_image(self):
+        data = program_image(kind=C["PmKindOs"])
+        self.assertEqual("", self.problems(data))
+
+    def test_os_load_address(self):
+        data = program_image(kind=C["PmKindOs"])
+        struct.pack_into("<I", data, C["PmImageLoadAddressOffset"], C["PmWorkerProgramBase"])
+        self.assertIn("PARTICLE.OS loads at 0x2000", self.problems(data))
 
     def test_offsets_inside(self):
         data = program_image()

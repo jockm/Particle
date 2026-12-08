@@ -58,7 +58,9 @@ options:
                         that loads anywhere, exporting its pub functions and
                         keeping their order in <first source>.exports; or
                         driver, a library checked against the driver
-                        interface (lib/particleman/device/driver)'''
+                        interface (lib/particleman/device/driver); or os,
+                        PARTICLE.OS for StubOS, at 0x2000 with an image
+                        header and no vector table'''
     '\n\nmodules (in the folder of action.json or below it; see action.json "requires"):\n  --fetch               Fetch the required module versions with git into the\n                        cache (\$ACTION_CACHE, or ~/.cache/action) and record\n                        their checksums in action.sum\n  --vendor              Copy the module versions the build uses into vendor/\n  --verify              Check the cache and vendor/ against action.sum';
 
 const String llvmUsageLine =
@@ -242,7 +244,11 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
   }
   if (a.type != null && a.type != 'bare' && a.stackTop != null) {
     throw UsageError('argument --stack-top: not allowed with --type ${a.type} '
-        '(${a.type == 'program' ? 'the worker stub' : 'its host'} sets the stack pointer)');
+        '(${switch (a.type) {
+          'program' => 'the worker stub sets the stack pointer',
+          'os' => 'it sets the stack pointer to the top of memory',
+          _ => 'its host sets the stack pointer'
+        }})');
   }
   if (unknown.isNotEmpty) {
     throw UsageError('unrecognized arguments: ${unknown.join(' ')}');

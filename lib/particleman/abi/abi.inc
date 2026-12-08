@@ -19,6 +19,8 @@
 .define PmWorkerStubBase      0x00000200    ; Worker: the stub's code and data.
 .define PmWorkerProgramBase   0x00001000    ; Worker: where a program image is loaded (the stub ends below it).
 .define PmStubOsBase          0x00000200    ; Core 0: StubOS's code and data.
+.define PmStubOsEnvBase       0x00001E00    ; Core 0: StubOS's variables, the start of the OS's environment: `key=value` strings, each ending in a NUL, then an empty one (PM-628).
+.define PmStubOsEnvBytes      0x00000200    ; Core 0: bytes kept for StubOS's variables, up to PmBootPoint.
 .define PmBootPoint           0x00002000    ; Core 0: where StubOS loads PARTICLE.OS; it jumps to PmBootPoint + 4.
 
 ; StubZeroPage: The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are bytes.
@@ -59,6 +61,7 @@
 .define PmChanCore0Workers 2    ; Core 0: to and from the worker that holds the grant (contracts.md, Talking to core 0).
 .define PmChanWorkerOs     1    ; Worker: to and from core 0.
 .define PmChanIoCore0      1    ; I/O core: to and from core 0.
+.define PmChanIoDevice     0    ; I/O core: the MAC (boot_and_memory.md 5.3); in psim, the cluster file's udp_device on channel 0.
 
 ; NotifyWord: The value sent with an MBOX on PmVectorNotify (read from NI_MBOX_VALUE). The sender's core is in NI_MBOX_SOURCE.
 .define PmNotifyKindShift 0    ; What happened (PmNotifyKind values). Bit 0 up.

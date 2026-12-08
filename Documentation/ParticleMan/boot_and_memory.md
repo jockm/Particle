@@ -57,6 +57,8 @@ Variables. The notes have `bootdev` and `ip`. ThinServer also needs the board's 
 
 Variables are passed on to the OS (they become the start of its environment). Where the Pano G2's MAC address comes from, and whether StubOS keeps its variables across a power cycle (in SPI flash), are settled when the Pano G2's Ethernet is brought up (phase 10); psim needs neither.
 
+As built (phase 5, step 3): `firmware/particleman/stubos/stubos.asm`, in assembly (595). At reset it prints its banner and counts down about 2 seconds (from `CPUINFO CLOCK_KHZ`); any key stops the countdown (Enter is dropped, any other key starts the command line), otherwise it boots `bootdev`, and if that fails it gives the prompt, `stubos> `. Lines are edited with Backspace or DEL. `set key=value` with an empty value removes the variable. The boot devices are `thinsrv` (phase 5, step 4) and `mem`, the image already at `PmBootPoint` (PM-627). The variables are at `PmStubOsEnvBase`, as the OS's environment (PM-628). StubOS's stack and its 128-byte command line are just below them. In psim, run it with `--console-input`, and a `--max-cycles` above 50,000,000 if the countdown should run out at the default 25 MHz (or a lower `--clock-khz`); `make test-particleman-stubos` is the example.
+
 ### 4.3 Loading the OS
 
 StubOS reads `PARTICLE.OS` from the boot device into memory at `BOOTPOINT`. If the file is missing, it prints an error and returns to the prompt. If the first four bytes are `PART`, it jumps to `BOOTPOINT + 4`; otherwise it prints an error. From here it could be any OS (ParticleMan, Minix, ...).
@@ -64,6 +66,8 @@ StubOS reads `PARTICLE.OS` from the boot device into memory at `BOOTPOINT`. If t
 To let `PARTICLE.OS` use the same image format as everything else (section [7.2](modules.md#72-one-image-format)), the word at offset 4 of every image is a 2-word branch over the header. StubOS stays as simple as the notes have it, and loaders that understand the header can read it.
 
 On ThinServer, StubOS opens a session, reads the file with `FILE_OPEN` and `FILE_READ` (up to 1,024 bytes a datagram), and closes the session. ThinServer's sandbox rejects absolute paths, so the file is `PARTICLE.OS` at the sandbox root (605; section [9.1](devices_and_files.md#91-the-namespace) places the rest).
+
+As built (phase 5, step 4): `boot thinsrv` (`firmware/particleman/stubos/thinsrv_client.inc`) goes through the I/O core. StubOS sends it a Config from `myip`, `netmask` and `gateway` (0 when not set), then finds the server (PM-629): at `ip` if it is set, otherwise by a broadcast to `port`, after which `ip` is set to the server that answered. It opens its session (`session_id` 1, titled `StubOS`), opens `PARTICLE.OS` for reading, checks that it fits below the top of memory with 4 KB to spare, and reads it with `FILE_READ`s of 1,008 bytes (ThinServer's largest), 4 in flight; answers may come in any order and are matched by offset. A request with no answer in 500 ms is sent again, with the same `seq` (ThinServer answers a repeat with its first answer), up to 6 times. Then `FILE_CLOSE`, `SESSION_CLOSE`, and the jump. StubOS polls its channel and drops the I/O core's notifications (vector 2). In psim: `make test-particleman-boot THINSRV=<path to thinsrv>`, or by hand with `apps/particleman/thinsrv/thinsrv.toml` (its comment says how).
 
 ---
 

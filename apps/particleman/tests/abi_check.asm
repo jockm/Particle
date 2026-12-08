@@ -40,6 +40,12 @@
 .if (PmStubOsBase) ^ (512)
     TRAP    15
 .endif
+.if (PmStubOsEnvBase) ^ (7680)
+    TRAP    15
+.endif
+.if (PmStubOsEnvBytes) ^ (512)
+    TRAP    15
+.endif
 .if (PmBootPoint) ^ (8192)
     TRAP    15
 .endif
@@ -128,6 +134,9 @@
     TRAP    15
 .endif
 .if (PmChanIoCore0) ^ (1)
+    TRAP    15
+.endif
+.if (PmChanIoDevice) ^ (0)
     TRAP    15
 .endif
 .if (PmNotifyKindShift) ^ (0)

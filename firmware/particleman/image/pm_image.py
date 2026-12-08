@@ -165,6 +165,12 @@ def validate(data):
                 u32(data, field(data, "Exports")) != C["PmHostExportCount"]:
             problems.append("a program's only exports are its allocator, as a host: "
                             f"{C['PmHostExportCount']} of them")
+    if kind == C["PmKindOs"]:
+        if field(data, "LoadAddress") != C["PmBootPoint"]:
+            problems.append(f"PARTICLE.OS loads at 0x{C['PmBootPoint']:X}, "
+                            f"not 0x{field(data, 'LoadAddress'):X}")
+        if field(data, "Exports") or field(data, "Imports") or field(data, "Relocs"):
+            problems.append("PARTICLE.OS has no exports, imports or relocs yet")
     return problems
 
 
