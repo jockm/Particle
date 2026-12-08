@@ -56,8 +56,10 @@ class CompileOptions {
 
   /// What the Particle compiler makes (`--emit`), one of [emitKinds]:
   /// `bare`, a program that owns the whole core (its vector table at
-  /// 0x100); or `program`, a ParticleMan program run by the worker stub
-  /// (Documentation/ParticleMan/contracts.md). The LLVM compiler ignores it.
+  /// 0x100); `program`, a ParticleMan program run by the worker stub; or
+  /// `module`, a position-independent ParticleMan mini program whose entry
+  /// is `ModuleMain` (Documentation/ParticleMan/contracts.md). The LLVM
+  /// compiler ignores it.
   final String emit;
 
   const CompileOptions(
@@ -93,7 +95,7 @@ class CompileOptions {
 const defaultStackTop = 0x00010000;
 
 /// The values of `--emit` (see [CompileOptions.emit]), the default first.
-const emitKinds = ['bare', 'program'];
+const emitKinds = ['bare', 'program', 'module'];
 
 /// Loads [sources] (and everything they import) and returns the merged
 /// program. Each file is read once, however many times it is imported.

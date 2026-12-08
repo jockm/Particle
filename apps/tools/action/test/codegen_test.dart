@@ -970,4 +970,71 @@ void main() {
       expect(functionBody(asm, 'main'), contains('._halt_main'));
     });
   });
+
+  group('--emit module (ParticleMan)', () {
+    const mini = '''
+      type Op = fn(u32) -> u32;
+      u32 inc(u32 v) { return v + 1; }
+      const Op ops[1] = {inc};
+      u32 count = 3;
+      u32 ModuleMain() {
+        Op f = inc;
+        string s[8] = "hi";
+        u32 i = 0;
+        count = ops[i](count) + f(s.len);
+        return count;
+      }
+    ''';
+
+    test('writes a header that loads anywhere and starts at ModuleMain', () {
+      final asm = compileSource(mini, emit: 'module');
+      expect(asm, contains('.include "lib/particleman/abi/abi.inc"'));
+      expect(asm, contains('.ifndef PmModuleBuildBase'));
+      expect(asm, contains('.org    PmModuleBuildBase'));
+      expect(asm, contains('BRA     _ModuleMain'));
+      expect(asm, contains('.half   PmImageFormatVersion, PmKindMiniProgram'));
+      expect(asm, contains('.word   _ModuleMain - _PmImageStart'));
+      expect(asm, isNot(contains('_vector_reset')));
+      expect(asm, isNot(contains('_start:')));
+      expect(asm, isNot(contains('lib/alloc.asm')), reason: 'the allocator is its host\'s');
+      final lastLine = asm.trimRight().split('\n').last;
+      expect(lastLine, contains('.align  4'));
+    });
+
+    test('addresses are PC-relative (LEA), never LOAD32 of a label', () {
+      final asm = compileSource(mini, emit: 'module');
+      final body = functionBody(asm, 'ModuleMain');
+      expect(body, contains('LEA     R14, _count'));
+      expect(body, contains('LEA     R14, _inc'));
+      expect(body, contains('LEA     R14, _ops'));
+      expect(RegExp(r'LEA     R14, \._str_').hasMatch(body), isTrue, reason: 'the string literal');
+      expect(RegExp(r'LOAD32 +R\d+, [_.]').hasMatch(asm), isFalse);
+      // A table of function values holds addresses: the packer relocates them
+      expect(asm, contains('.word   _inc'));
+    });
+
+    test('the same source is unchanged without --emit module', () {
+      final asm = compileSource(mini.replaceAll('ModuleMain', 'main'));
+      expect(functionBody(asm, 'main'), contains('LOAD32  R14, _count'));
+      expect(asm, isNot(contains('LEA     R14')));
+    });
+
+    test('a module has ModuleMain, and no main, fast globals, trap handlers or allocation', () {
+      Matcher error(String text) =>
+          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
+      expect(() => compileSource('u32 f() { return 1; }', emit: 'module'), error("no 'ModuleMain'"));
+      expect(() => compileSource('void main() { } void ModuleMain() { }', emit: 'module'),
+          error("has no 'main'"));
+      expect(() => compileSource('fast u32 t;\nvoid ModuleMain() { t = 1; }', emit: 'module'),
+          error('no zero page'));
+      expect(() => compileSource('trap(3) onTick() { } void ModuleMain() { }', emit: 'module'),
+          error('trap handlers'));
+      expect(
+          () => compileSource('''
+            type P { u32 x; };
+            void ModuleMain() { P a = P.create(); a.x = 1; a.destroy(); }
+          ''', emit: 'module'),
+          error('allocates'));
+    });
+  });
 }

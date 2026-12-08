@@ -144,6 +144,8 @@ verify(abi.PmImportNameOffset == 4, "abi.PmImportNameOffset should be 4");
 verify(abi.PmImportVersionMajorOffset == 8, "abi.PmImportVersionMajorOffset should be 8");
 verify(abi.PmImportVersionMinorOffset == 10, "abi.PmImportVersionMinorOffset should be 10");
 verify(abi.PmImportEntryBytes == 12, "abi.PmImportEntryBytes should be 12");
+verify(abi.PmRelocsCountOffset == 0, "abi.PmRelocsCountOffset should be 0");
+verify(abi.PmRelocsFixedBytes == 4, "abi.PmRelocsFixedBytes should be 4");
 verify(abi.PmDrvDescribe == 0, "abi.PmDrvDescribe should be 0");
 verify(abi.PmDrvOpen == 1, "abi.PmDrvOpen should be 1");
 verify(abi.PmDrvClose == 2, "abi.PmDrvClose should be 2");

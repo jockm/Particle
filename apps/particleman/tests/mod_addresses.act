@@ -1,0 +1,30 @@
+// A ParticleMan mini program (--emit module) that uses each kind of address a
+// module has: a global, a table of function values (words the loader
+// relocates), a function value and a lambda taken in code, a string literal
+// copied into a local, and a global string. Loaded at two addresses, it must
+// give the same result both times.
+// expect: R1=0x00000093
+
+type BinOp = fn(u32, u32) -> u32;
+
+u32 add(u32 a, u32 b) { return a + b; }
+u32 mul(u32 a, u32 b) { return a * b; }
+
+const BinOp table[2] = {add, mul};
+u32 counter = 5;
+string greeting[8] = "hey";
+
+u32 ModuleMain() {
+    string local[8] = "ab";
+    BinOp f = add;
+    BinOp twice = fn(u32 a, u32 b) -> u32 { return a * b; };
+    u32 first = 0;
+    u32 r = table[first](counter, 2);       // 7
+    r = table[first + 1](r, 3);             // 21
+    r = f(r, greeting.len);                 // 24
+    r = twice(r, 2);                        // 48
+    r = r + local.len;                      // 50
+    r = r + u32(local[0]);                  // 147: 'a' is 97
+    counter = r;
+    return counter;
+}

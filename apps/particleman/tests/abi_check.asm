@@ -415,6 +415,12 @@
 .if (PmImportEntryBytes) ^ (12)
     TRAP    15
 .endif
+.if (PmRelocsCountOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmRelocsFixedBytes) ^ (4)
+    TRAP    15
+.endif
 .if (PmDrvDescribe) ^ (0)
     TRAP    15
 .endif

@@ -576,7 +576,7 @@ extension _Expressions on CodeGen {
         return;
       }
       if (funcSignatures.containsKey(name)) {
-        emit('LOAD32  R$targetReg, _$name', "Function address '$name'");
+        _emitLabelAddr(targetReg, '_$name', "Function address '$name'");
         return;
       }
       final t = typeOf(name);
@@ -688,7 +688,7 @@ extension _Expressions on CodeGen {
     } else if (expr is StringLitNode) {
       final lbl = newLabel('str');
       strings.add((lbl, expr.val));
-      emit('LOAD32  R$targetReg, $lbl', 'Load string address');
+      _emitLabelAddr(targetReg, lbl, 'Load string address');
     } else if (expr is TrapNode) {
       emit('TRAP    ${expr.trapNum}', 'Trigger Trap #${expr.trapNum}');
       emit('LD      R$targetReg, 0');
@@ -934,7 +934,7 @@ extension _Expressions on CodeGen {
         !globals.contains(baseExpr.name) &&
         !boundAddrs.containsKey(baseExpr.name)) {
       final mangledFunc = methodFuncName(baseExpr.name, member);
-      emit('LOAD32  R$targetReg, _$mangledFunc', "Method function address '$mangledFunc'");
+      _emitLabelAddr(targetReg, '_$mangledFunc', "Method function address '$mangledFunc'");
       return;
     }
 

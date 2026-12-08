@@ -11,16 +11,23 @@ PM_STUB_SRC  := firmware/particleman/stub/worker_stub.asm
 PM_STUB_BIN  := $(PM_BUILD_DIR)/worker_stub.bin
 # Where a program loads, read from the generated include (one source for numbers)
 PM_PROGRAM_BASE = $(shell awk '$$1 == ".define" && $$2 == "PmWorkerProgramBase" { print $$3 }' lib/particleman/abi/abi.inc)
+# Module tests: each module is assembled at PM_PROGRAM_BASE and at this second base,
+# and the packer finds its relocations from the two; then it runs at each address
+# in PM_MODULE_AT, called by the module host
+PM_MODULE_BASE_B := 0x3A00
+PM_MODULE_AT     := 0x2000 0x7A40
+PM_HOST_SRC      := $(PM_TEST_DIR)/module_host.asm
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
 	@echo "  make particleman-abi        - Regenerate the ABI constants from $(PM_ABI_DIR)/particleman_abi.json"
 	@echo "  make test-particleman-abi   - Check the ABI constants: generator tests, files current, Action and pasm values"
 	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --emit program"
+	@echo "  make test-particleman-modules - Phase 3: mini programs built with --emit module, linked and run at two addresses"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -62,7 +69,8 @@ test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		want=$$(sed -n 's|^// expect: ||p' "$$src"); \
 		echo "----------------------------------------------------------------"; \
 		echo "Testing: $$src (expect: $$want)"; \
-		$(PBUILD) --emit program "$$src" -o "$$prg" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PBUILD) --emit program "$$src" -o "$(PM_BUILD_DIR)/$$base.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PYTHON) $(PM_IMAGE) extract "$(PM_BUILD_DIR)/$$base.bin" --base $(PM_PROGRAM_BASE) -o "$$prg" || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) seal "$$prg" || { echo "[FAIL] $$prg is not a good image"; failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) check "$$prg" > /dev/null || { failed=1; continue; }; \
 		out=$$($(PSIM) --no-exit-on-reset --load "$$prg@$(PM_PROGRAM_BASE)" $(PM_STUB_BIN)); code=$$?; \
@@ -80,7 +88,43 @@ test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	echo "[PASS] ParticleMan stub"
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub
+# Phase 3: each apps/particleman/tests/mod_*.act is built with --emit module, at
+# PM_PROGRAM_BASE and again at PM_MODULE_BASE_B; the packer links the two builds
+# (a word that differs holds an address, any other difference is an error), and
+# the module runs at each address in PM_MODULE_AT, called by the module host. Its
+# "// expect:" line is what psim must print (ModuleMain's result in R1).
+test-particleman-modules: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	@mkdir -p $(PM_BUILD_DIR)
+	@echo "==> ParticleMan: the module host..."
+	@for at in $(PM_MODULE_AT); do \
+		$(PBUILD) $(PM_HOST_SRC) -D PmModuleAt=$$at -o "$(PM_BUILD_DIR)/module_host_$$at.bin" || exit 1; \
+	done
+	@failed=0; \
+	for src in $(PM_TEST_DIR)/mod_*.act; do \
+		base=$$(basename "$$src" .act); \
+		mod="$(PM_BUILD_DIR)/$$base.mod"; \
+		want=$$(sed -n 's|^// expect: ||p' "$$src"); \
+		echo "----------------------------------------------------------------"; \
+		echo "Testing: $$src (expect: $$want)"; \
+		$(PBUILD) --emit module "$$src" -o "$(PM_BUILD_DIR)/$$base.a.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PBUILD) "build/$$base.asm" -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o "$(PM_BUILD_DIR)/$$base.b.bin" || { echo "[FAIL] second build failed for $$src"; failed=1; continue; }; \
+		$(PYTHON) $(PM_IMAGE) link "$(PM_BUILD_DIR)/$$base.a.bin" "$(PM_BUILD_DIR)/$$base.b.bin" \
+			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o "$$mod" || { echo "[FAIL] $$src did not link"; failed=1; continue; }; \
+		$(PYTHON) $(PM_IMAGE) check "$$mod" > /dev/null || { failed=1; continue; }; \
+		for at in $(PM_MODULE_AT); do \
+			placed="$(PM_BUILD_DIR)/$$base.at_$$at.bin"; \
+			$(PYTHON) $(PM_IMAGE) place "$$mod" --at $$at -o "$$placed" > /dev/null || { failed=1; continue; }; \
+			out=$$($(PSIM) --load "$$placed@$$at" "$(PM_BUILD_DIR)/module_host_$$at.bin"); code=$$?; \
+			echo "At $$at: $$(echo "$$out" | grep -F 'Trap 0' || echo "$$out" | tail -3)"; \
+			if [ $$code -ne 0 ]; then echo "[FAIL] psim ended with exit $$code at $$at"; failed=1; \
+			elif ! echo "$$out" | grep -qF "$$want"; then echo "[FAIL] expected '$$want' at $$at"; failed=1; fi; \
+		done; \
+	done; \
+	if [ $$failed -ne 0 ]; then echo "[FAIL] ParticleMan modules"; exit 1; fi; \
+	echo "[PASS] ParticleMan modules"
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules
 
 # The assembly the compiler writes for apps/bench, by default (no --emit): run it
 # before and after a compiler change and compare the two folders with diff -r.

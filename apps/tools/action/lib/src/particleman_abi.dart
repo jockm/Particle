@@ -179,6 +179,10 @@ const int PmImportVersionMajorOffset = 8; // Major version wanted: must equal th
 const int PmImportVersionMinorOffset = 10; // Lowest minor version wanted. (2 bytes)
 const int PmImportEntryBytes = 12; // Bytes in all.
 
+// RelocTable: Start of the relocation table; Count words follow, each the offset of a word in the image to which the loader adds the load address (a multiple of 4).
+const int PmRelocsCountOffset = 0; // Number of entries. (4 bytes)
+const int PmRelocsFixedBytes = 4; // Bytes in all.
+
 // DriverCalls: Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).
 const int PmDrvDescribe = 0; // describe
 const int PmDrvOpen = 1; // open
