@@ -25,7 +25,8 @@ verify(abi.PmStubZpRequestSeqOffset == 4, "abi.PmStubZpRequestSeqOffset should b
 verify(abi.PmStubZpStateOffset == 8, "abi.PmStubZpStateOffset should be 8");
 verify(abi.PmStubZpExitStatusOffset == 12, "abi.PmStubZpExitStatusOffset should be 12");
 verify(abi.PmStubZpHandlerTableOffset == 16, "abi.PmStubZpHandlerTableOffset should be 16");
-verify(abi.PmStubZpBytes == 20, "abi.PmStubZpBytes should be 20");
+verify(abi.PmStubZpHeapStartOffset == 20, "abi.PmStubZpHeapStartOffset should be 20");
+verify(abi.PmStubZpBytes == 24, "abi.PmStubZpBytes should be 24");
 verify(abi.PmStubStateIdle == 0, "abi.PmStubStateIdle should be 0");
 verify(abi.PmStubStateLoading == 1, "abi.PmStubStateLoading should be 1");
 verify(abi.PmStubStateRunning == 2, "abi.PmStubStateRunning should be 2");
@@ -146,6 +147,12 @@ verify(abi.PmImportVersionMinorOffset == 10, "abi.PmImportVersionMinorOffset sho
 verify(abi.PmImportEntryBytes == 12, "abi.PmImportEntryBytes should be 12");
 verify(abi.PmRelocsCountOffset == 0, "abi.PmRelocsCountOffset should be 0");
 verify(abi.PmRelocsFixedBytes == 4, "abi.PmRelocsFixedBytes should be 4");
+verify(abi.PmHostAllocZero == 0, "abi.PmHostAllocZero should be 0");
+verify(abi.PmHostFree == 1, "abi.PmHostFree should be 1");
+verify(abi.PmHostRealloc == 2, "abi.PmHostRealloc should be 2");
+verify(abi.PmHostExportCount == 3, "abi.PmHostExportCount should be 3");
+verify(abi.PmHostVersionMajor == 1, "abi.PmHostVersionMajor should be 1");
+verify(abi.PmHostVersionMinor == 0, "abi.PmHostVersionMinor should be 0");
 verify(abi.PmDrvDescribe == 0, "abi.PmDrvDescribe should be 0");
 verify(abi.PmDrvOpen == 1, "abi.PmDrvOpen should be 1");
 verify(abi.PmDrvClose == 2, "abi.PmDrvClose should be 2");

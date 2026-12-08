@@ -43,7 +43,8 @@ The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are b
 | `PmStubZpStateOffset` | `8` | The stub's state (PmStubState values). (4 bytes) |
 | `PmStubZpExitStatusOffset` | `12` | The program's exit status, while it is reported to core 0. (4 bytes) |
 | `PmStubZpHandlerTableOffset` | `16` | Address of the program's trap-handler table (0: none registered). (4 bytes) |
-| `PmStubZpBytes` | `20` | Bytes in all. |
+| `PmStubZpHeapStartOffset` | `20` | Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is. (4 bytes) |
+| `PmStubZpBytes` | `24` | Bytes in all. |
 
 ## StubState
 
@@ -283,6 +284,19 @@ Start of the relocation table; Count words follow, each the offset of a word in 
 |---|---|---|
 | `PmRelocsCountOffset` | `0` | Number of entries. (4 bytes) |
 | `PmRelocsFixedBytes` | `4` | Bytes in all. |
+
+## HostAlloc
+
+The host's allocator, which a module or library imports as the library named host (PM-619): the export indices, and the version of this interface, which a host gives as its LibVersion.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmHostAllocZero` | `0` | Allocate R1 bytes, zeroed; R1 is the payload, or 0 when there is no room. |
+| `PmHostFree` | `1` | Free the payload in R1. |
+| `PmHostRealloc` | `2` | Resize the payload in R1 to R2 bytes; R1 is the new payload, or 0. |
+| `PmHostExportCount` | `3` | Exports a host has: exactly these. |
+| `PmHostVersionMajor` | `1` | Major version of the host interface. |
+| `PmHostVersionMinor` | `0` | Minor version of the host interface. |
 
 ## DriverCalls
 

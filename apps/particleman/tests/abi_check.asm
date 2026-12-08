@@ -58,7 +58,10 @@
 .if (PmStubZpHandlerTableOffset) ^ (16)
     TRAP    15
 .endif
-.if (PmStubZpBytes) ^ (20)
+.if (PmStubZpHeapStartOffset) ^ (20)
+    TRAP    15
+.endif
+.if (PmStubZpBytes) ^ (24)
     TRAP    15
 .endif
 .if (PmStubStateIdle) ^ (0)
@@ -419,6 +422,24 @@
     TRAP    15
 .endif
 .if (PmRelocsFixedBytes) ^ (4)
+    TRAP    15
+.endif
+.if (PmHostAllocZero) ^ (0)
+    TRAP    15
+.endif
+.if (PmHostFree) ^ (1)
+    TRAP    15
+.endif
+.if (PmHostRealloc) ^ (2)
+    TRAP    15
+.endif
+.if (PmHostExportCount) ^ (3)
+    TRAP    15
+.endif
+.if (PmHostVersionMajor) ^ (1)
+    TRAP    15
+.endif
+.if (PmHostVersionMinor) ^ (0)
     TRAP    15
 .endif
 .if (PmDrvDescribe) ^ (0)
