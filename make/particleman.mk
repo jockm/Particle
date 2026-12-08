@@ -18,10 +18,13 @@ PM_MODULE_BASE_B := 0x3A00
 PM_MODULE_AT     := 0x2000 0x7A40
 PM_HOST_SRC      := $(PM_TEST_DIR)/module_host.asm
 PM_LIB_HOST_SRC  := $(PM_TEST_DIR)/library_host.asm
+# Import tests: the calc library (a package) and where it is loaded beside a program
+PM_CALC_SRC      := $(PM_TEST_DIR)/calc/calc.act
+PM_CALC_AT       := 0x6000
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -30,6 +33,7 @@ particleman-help:
 	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --emit program"
 	@echo "  make test-particleman-modules - Phase 3: mini programs built with --emit module, linked and run at two addresses"
 	@echo "  make test-particleman-libraries - Phase 3: libraries built with --emit library, called through their dispatcher at two addresses"
+	@echo "  make test-particleman-imports - Phase 3: programs that import the calc library dynamic, run by the worker stub"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -140,7 +144,42 @@ test-particleman-modules: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 test-particleman-libraries: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	$(call pm_pic_test,library,lib_,$(PM_LIB_HOST_SRC),PmLibraryAt)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries
+# Phase 3: the calc library (a package) is built twice, linked, and placed at
+# PM_CALC_AT; each apps/particleman/tests/imp_*.act is built with --emit program,
+# bound to it (pm_image.py bind, standing in for the loader: it checks the
+# version and fills the import slot), and run by the worker stub with the
+# library beside it. Its "// expect:" line is what the stub must print.
+test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	@mkdir -p $(PM_BUILD_DIR)
+	@echo "==> ParticleMan: the calc library..."
+	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN)
+	@$(PBUILD) --emit library $(PM_CALC_SRC) -o $(PM_BUILD_DIR)/calc.a.bin
+	@$(PBUILD) build/calc.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/calc.b.bin
+	@$(PYTHON) $(PM_IMAGE) link $(PM_BUILD_DIR)/calc.a.bin $(PM_BUILD_DIR)/calc.b.bin \
+		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/calc.mod
+	@$(PYTHON) $(PM_IMAGE) place $(PM_BUILD_DIR)/calc.mod --at $(PM_CALC_AT) -o $(PM_BUILD_DIR)/calc.placed.bin
+	@failed=0; \
+	for src in $(PM_TEST_DIR)/imp_*.act; do \
+		base=$$(basename "$$src" .act); \
+		prg="$(PM_BUILD_DIR)/$$base.prg"; \
+		want=$$(sed -n 's|^// expect: ||p' "$$src"); \
+		echo "----------------------------------------------------------------"; \
+		echo "Testing: $$src (expect: $$want)"; \
+		$(PBUILD) --emit program "$$src" -o "$(PM_BUILD_DIR)/$$base.bin" || { echo "[FAIL] build failed for $$src"; failed=1; continue; }; \
+		$(PYTHON) $(PM_IMAGE) extract "$(PM_BUILD_DIR)/$$base.bin" --base $(PM_PROGRAM_BASE) -o "$$prg" > /dev/null || { failed=1; continue; }; \
+		$(PYTHON) $(PM_IMAGE) seal "$$prg" > /dev/null || { failed=1; continue; }; \
+		$(PYTHON) $(PM_IMAGE) bind "$$prg" --library "$(PM_BUILD_DIR)/calc.mod@$(PM_CALC_AT)" -o "$$prg.bound" || { failed=1; continue; }; \
+		out=$$($(PSIM) --no-exit-on-reset --load "$$prg.bound@$(PM_PROGRAM_BASE)" \
+			--load "$(PM_BUILD_DIR)/calc.placed.bin@$(PM_CALC_AT)" $(PM_STUB_BIN)); code=$$?; \
+		echo "$$out" | grep -F 'exit 0x' || echo "$$out" | tail -3; \
+		if [ $$code -ne 0 ]; then echo "[FAIL] psim ended with exit $$code"; failed=1; \
+		elif ! echo "$$out" | grep -qF "$$want"; then echo "[FAIL] expected '$$want'"; failed=1; fi; \
+	done; \
+	if [ $$failed -ne 0 ]; then echo "[FAIL] ParticleMan import tests"; exit 1; fi; \
+	echo "[PASS] ParticleMan import tests"
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports
 
 # The assembly the compiler writes for apps/bench, by default (no --emit): run it
 # before and after a compiler change and compare the two folders with diff -r.

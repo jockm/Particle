@@ -271,7 +271,8 @@ ProgramNode _loadOnce(
         read: readSource,
         aliases: aliases,
         predefined: parseDefines(options.defines).keys.toSet());
-    if (options.asPackage) {
+    // A library made of a package's files is loaded as the package itself
+    if (options.asPackage || options.emit == 'library') {
       loader.loadPackage(builtSources);
     } else {
       loader.loadProgram(builtSources);
@@ -281,6 +282,7 @@ ProgramNode _loadOnce(
     program.packages.addAll(loader.packages);
     program.fileImports.addAll(loader.fileImports);
     program.filePackages.addAll(loader.filePackages);
+    program.dynamicPackages.addAll(loader.dynamicPackages);
     return program;
   }
 
@@ -389,6 +391,27 @@ Map<String, int> parseDefines(List<String> defines) {
   return defs;
 }
 
+/// The package of [program] whose folder is [folder], if any.
+PackageInfo? _packageIn(ProgramNode program, String folder) {
+  for (final info in program.packages.values) {
+    if (p.realPath(info.folder) == folder) return info;
+  }
+  return null;
+}
+
+/// A library imported `dynamic`: its name, version and export indices, from
+/// the `.exports` file in its folder, which building the library writes.
+ImportedLibrary importedLibrary(PackageInfo info) {
+  final path = p.join(info.folder, '${info.name}.exports');
+  if (!File(path).existsSync()) {
+    throw CompileError("library '${info.name}' (${info.path}) has no $path: build the library "
+        'first (--emit library), which writes it');
+  }
+  final file = ExportsFile.parse(File(path).readAsStringSync(), path);
+  return ImportedLibrary(info.prefix, info.name, file.version,
+      {for (var i = 0; i < file.names.length; i++) file.names[i]: i});
+}
+
 /// Compiles [sources] to assembly text for [backend] (Particle by default).
 ///
 /// Warnings and information are added to [notes] when it is given, also
@@ -399,13 +422,21 @@ String compile(List<String> sources,
     List<CompileNote>? notes}) {
   final predefined = parseDefines(options.defines);
   final mergedAst = loadProgram(sources, options.forTarget('particle'));
+  // A library made of a package's files is named after the package
+  final ownPackage = options.emit == 'library' && sources.isNotEmpty
+      ? _packageIn(mergedAst, p.dirname(p.realPath(sources.first)))
+      : null;
   // A library keeps its exports' indices in its .exports file
-  final exportsPath =
-      options.emit == 'library' && sources.isNotEmpty ? exportsPathOf(sources) : null;
+  final exportsPath = options.emit != 'library' || sources.isEmpty
+      ? null
+      : ownPackage != null
+          ? p.join(ownPackage.folder, '${ownPackage.name}.exports')
+          : exportsPathOf(sources);
   final exportsFile = exportsPath != null && File(exportsPath).existsSync()
       ? ExportsFile.parse(File(exportsPath).readAsStringSync(), exportsPath)
       : null;
-  final imageName = sources.isEmpty ? 'program' : p.withoutExtension(p.basename(sources.first));
+  final imageName = ownPackage?.name ??
+      (sources.isEmpty ? 'program' : p.withoutExtension(p.basename(sources.first)));
   final cg = CodeGen(
       boundsCheck: options.boundsCheck,
       referenceCheck: options.referenceCheck,
@@ -418,7 +449,11 @@ String compile(List<String> sources,
     cg.previousExports = exportsFile?.names;
     cg.libraryVersion = exportsFile?.version ?? (1, 0);
     cg.exportSources = {for (final s in sources) p.realPath(s)};
+    cg.libraryPrefix = ownPackage?.prefix;
   }
+  cg.dynamicLibraries = {
+    for (final prefix in mergedAst.dynamicPackages) prefix: importedLibrary(mergedAst.packages[prefix]!)
+  };
   notes?.addAll(loadNotes(mergedAst));
   try {
     final out = cg.generate(mergedAst);

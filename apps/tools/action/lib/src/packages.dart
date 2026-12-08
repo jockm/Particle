@@ -47,8 +47,8 @@ ModuleInfo? findModule(String startDir) {
 
 /// The import statements of a file, from its tokens (before parsing):
 /// path, alias (or null), and the location of the path.
-List<(String, String?, String)> scanImports(List<Token> tokens) {
-  final out = <(String, String?, String)>[];
+List<(String, String?, String, bool)> scanImports(List<Token> tokens) {
+  final out = <(String, String?, String, bool)>[];
   var depth = 0;
   for (var i = 0; i < tokens.length; i++) {
     final t = tokens[i];
@@ -63,7 +63,11 @@ List<(String, String?, String)> scanImports(List<Token> tokens) {
         tokens[i + 3].type == 'IDENT') {
       alias = tokens[i + 3].val;
     }
-    out.add((path, alias, pathTok.loc));
+    // `dynamic` after the path (and the alias): a library (ImportNode.isDynamic)
+    final d = alias == null ? i + 2 : i + 4;
+    final isDynamic =
+        d < tokens.length && tokens[d].type == 'IDENT' && tokens[d].val == 'dynamic';
+    out.add((path, alias, pathTok.loc, isDynamic));
   }
   return out;
 }

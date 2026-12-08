@@ -1,0 +1,9 @@
+# The exports of library 'calc', in index order. Kept by the Action
+# compiler (--emit library), which adds each new pub function at the end.
+# An index never changes within a major version: to take an export out,
+# raise the major version here and take it out of the list (modules.md, 7.4).
+version 1.0
+add
+sum5
+count
+scaled

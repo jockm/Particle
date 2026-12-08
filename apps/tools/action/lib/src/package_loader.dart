@@ -43,6 +43,11 @@ class PackageLoader {
   final Map<String, Map<String, PackageInfo>> fileImports = {};
   final Map<String, PackageInfo> filePackages = {};
 
+  /// The prefixes of the packages imported `dynamic` (libraries), and of
+  /// those imported without it: a package is imported one way only.
+  final Set<String> dynamicPackages = {};
+  final Map<String, String> _staticImportLocs = {}, _dynamicImportLocs = {};
+
   final Map<String, PackageInfo> _byFolder = {};
   final List<String> _loading = [];
   final Set<String> _plainFiles = {};
@@ -245,7 +250,7 @@ class PackageLoader {
       }
       final unit = _UnitFile(path, tokens);
       files.add(unit);
-      for (final (target, alias, loc) in scanImports(tokens)) {
+      for (final (target, alias, loc, isDynamic) in scanImports(tokens)) {
         if (target.endsWith('.act')) {
           final res = resolvePath(target, path);
           if (res == null) {
@@ -265,6 +270,14 @@ class PackageLoader {
           }
           unit.imports[as] = info;
           unit.importLocs[as] = loc;
+          (isDynamic ? _dynamicImportLocs : _staticImportLocs)[info.prefix] ??= loc;
+          if (isDynamic) dynamicPackages.add(info.prefix);
+          final other = isDynamic ? _staticImportLocs[info.prefix] : _dynamicImportLocs[info.prefix];
+          if (other != null) {
+            throw CompileError("$loc: '$target' is imported ${isDynamic ? '' : 'without '}'dynamic' "
+                "here, but ${isDynamic ? 'without it' : 'with it'} at $other: a package is a "
+                'library everywhere in a program, or nowhere');
+          }
         }
       }
     }

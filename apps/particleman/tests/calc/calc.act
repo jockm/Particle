@@ -1,0 +1,35 @@
+// The calc library (--emit library), made of a package: imp_calc.act imports
+// it dynamic. Its exports are its pub functions; calc.exports keeps their
+// indices and its version.
+package calc;
+
+pub const u32 BONUS = 18;
+
+type BinOp = fn(u32, u32) -> u32;
+
+u32 calls = 0;
+u32 mulOp(u32 a, u32 b) { return a * b; }
+const BinOp ops[1] = {mulOp};
+
+// Not pub: called only from inside the library
+u32 twice(u32 x) { return x * 2; }
+
+// Export 0: two arguments
+pub u32 add(u32 a, u32 b) { return a + b; }
+
+// Export 1: five arguments, the fifth on the stack
+pub u32 sum5(u32 a, u32 b, u32 c, u32 d, u32 e) {
+    return a + 2 * b + 3 * c + 4 * d + 5 * e;
+}
+
+// Export 2: a global of the library's own
+pub u32 count() {
+    calls = calls + 1;
+    return calls;
+}
+
+// Export 3: a table of function values, which the loader relocates
+pub u32 scaled(u32 a, u32 b) {
+    u32 i = 0;
+    return twice(ops[i](a, b));
+}
