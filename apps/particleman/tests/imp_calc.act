@@ -1,0 +1,17 @@
+// A ParticleMan program (--emit program) that imports the calc library
+// dynamic: each call to calc goes through the program's import slot, which
+// the loader (here, pm_image.py bind) fills with calc's dispatcher address.
+// calc's constants are compiled in, as with any package.
+// expect: exit 0x000000C9
+package main;
+
+import "github.com/jockm/Particle/apps/particleman/tests/calc" dynamic;
+
+u32 main() {
+    u32 a = calc.add(40, 2);            // 42
+    u32 b = calc.sum5(1, 2, 3, 4, 5);   // 55
+    u32 c = calc.count();               // 1
+    c = calc.count();                   // 2
+    u32 d = calc.scaled(6, 7);          // 84
+    return a + b + c + d + calc.BONUS;  // 201
+}

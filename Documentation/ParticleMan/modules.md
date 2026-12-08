@@ -83,6 +83,15 @@ A program or module that imports a library gets an **import table**: one word pe
 
 The allocator is an import too: every module imports `alloc` from its host, so the same module code works in core 0 and in a worker.
 
+**As built (phase 3, step 3).**
+
+* **Importing:** `import "path" dynamic;` imports a package as a library. The library's functions and globals are not compiled into the importer; its types and constants are, as for any package. A package is imported `dynamic` everywhere in a program or nowhere, and a dynamic import needs a ParticleMan image (`--emit program`, `module` or `library`).
+* **Building against it:** the importer is compiled with the library's source (an interface file, so that the source isn't needed, comes later, with item 7 of [13.2](toolchain.md#132-what-to-build)). Each export's index comes from the library's `.exports` file, so the library is built first.
+* **A library made of a package** is named after the package, its `.exports` file is `<package>.exports` in its folder, and its exports are named without the package (`add`, `Point.sum`).
+* **The import table** has one entry per library: its slot, its name and the version built against. A call loads the slot (with `LEA` in a module, `LOAD32` in a program), puts the index in R12 and calls: four instructions where a direct call has one.
+* **The loader** checks each import's name and version (the same major version, a minor version at least the one built against) and writes the library's dispatcher address into the slot. Until the stub and the kernel load libraries (phases 6 and 9), `pm_image.py bind` does this for the tests.
+* **The allocator** import comes next (step 4): a library or module can't allocate until then.
+
 ### 7.6 Running mini programs and monitors
 
 Core 0 runs its mini programs and monitors as tasks. To start, cooperatively: the `protokernel` package already gives `task`, `yield` and `waitUntil`, and the shell spends most of its time waiting for input. Preemption needs the per-core timer (410) and is a later step (603). The kernel's own loop serves OS-call requests, the I/O core's datagrams, and the console between tasks; a task that never yields stalls all of them, so cooperative tasks must yield in their loops (the compiler can't check that).

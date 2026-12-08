@@ -122,10 +122,19 @@ class Parser {
         throw CompileError("$aliasLoc: 'as' is for packages; a file import ('$rawPath') has no name");
       }
     }
+    var isDynamic = false;
+    if (peek().type == 'IDENT' && peek().val == 'dynamic') {
+      final dynamicTok = consume();
+      if (rawPath.endsWith('.act')) {
+        throw CompileError("${dynamicTok.loc}: 'dynamic' is for packages: a library is a package, "
+            "and '$rawPath' is a file");
+      }
+      isDynamic = true;
+    }
     if (peek().val == ';') {
       consume('PUNCT', ';');
     }
-    return ImportNode(rawPath, alias, aliasLoc);
+    return ImportNode(rawPath, alias, aliasLoc, isDynamic);
   }
 
   /// `package name;`

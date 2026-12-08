@@ -20,6 +20,12 @@ finishes the image:
   pm_image.py place IMAGE --at ADDR -o OUT
         a module as a loader puts it at ADDR: each relocated word gets ADDR added
         (for psim's --load; the checksums no longer match, as in memory)
+  pm_image.py bind IMAGE --library LIB@ADDR [--library ...] -o OUT
+        an image's imports linked as a loader links them: for each library it
+        imports, the library given with that name, its version checked (the same
+        major version, a minor version at least the one imported), and its
+        dispatcher's address (with the library at ADDR) written into the import's
+        slot. Place a module first, then bind it.
 
 The header's layout and every number come from
 firmware/particleman/abi/particleman_abi.json (the PmImage group), through gen_abi.py.
@@ -140,6 +146,9 @@ def validate(data):
     exports = field(data, "Exports")
     if exports and HEADER <= exports < len(data) and exports % 4 == 0:
         problems.extend(export_problems(data, exports, entry))
+    imports = field(data, "Imports")
+    if imports and HEADER <= imports < len(data) and imports % 4 == 0:
+        problems.extend(import_problems(data, imports))
     if kind == C["PmKindLibrary"] and not exports:
         problems.append("a library has no export table")
     if kind in MODULE_KINDS and field(data, "LoadAddress") != 0:
@@ -148,7 +157,7 @@ def validate(data):
         if field(data, "LoadAddress") != C["PmWorkerProgramBase"]:
             problems.append(f"a program loads at 0x{C['PmWorkerProgramBase']:X}, "
                             f"not 0x{field(data, 'LoadAddress'):X}")
-        for table in ("Exports", "Imports", "Relocs"):
+        for table in ("Exports", "Relocs"):
             if field(data, table):
                 problems.append(f"a program has no {table.lower()} yet")
     return problems
@@ -186,6 +195,74 @@ def export_problems(data, exports, entry):
         if not HEADER <= off < len(data) or b"\0" not in data[off:]:
             problems.append(f"export {i}'s name, at offset 0x{off:X}, is not a string inside the image")
     return problems
+
+
+def import_problems(data, imports):
+    """What is wrong with the import table at `imports`, if anything."""
+    count = u32(data, imports)
+    first = imports + 4
+    if first + C["PmImportEntryBytes"] * count > len(data):
+        return [f"the import table's {count} entries run past the image's end"]
+    problems = []
+    for i in range(count):
+        entry = first + C["PmImportEntryBytes"] * i
+        slot = u32(data, entry + C["PmImportSlotOffset"])
+        name = u32(data, entry + C["PmImportNameOffset"])
+        if slot % 4 or not HEADER <= slot <= len(data) - 4:
+            problems.append(f"import {i}'s slot, at offset 0x{slot:X}, is not a word inside the image")
+        if not HEADER <= name < len(data) or b"\0" not in data[name:]:
+            problems.append(f"import {i}'s name, at offset 0x{name:X}, is not a string inside the image")
+    return problems
+
+
+def imports_of(data):
+    """The image's imports: (name, major, minor, slot offset) for each, in order."""
+    imports = field(data, "Imports")
+    if not imports:
+        return []
+    out = []
+    for i in range(u32(data, imports)):
+        entry = imports + 4 + C["PmImportEntryBytes"] * i
+        name = u32(data, entry + C["PmImportNameOffset"])
+        out.append((data[name:data.index(b"\0", name)].decode("utf-8", "replace"),
+                    u16(data, entry + C["PmImportVersionMajorOffset"]),
+                    u16(data, entry + C["PmImportVersionMinorOffset"]),
+                    u32(data, entry + C["PmImportSlotOffset"])))
+    return out
+
+
+def bind(data, libraries):
+    """`data` (an image, or a module already placed) with each import's slot holding
+    the dispatcher's address of the library of that name. `libraries` is a list of
+    (library image, address it is loaded at); each library must be a good, sealed
+    library of a version the import accepts."""
+    problems = validate(data)
+    if problems:
+        raise ImageError(problems)
+    by_name = {}
+    for lib, at in libraries:
+        lib_problems = validate(lib)
+        if field(lib, "Kind") != C["PmKindLibrary"]:
+            lib_problems.append(f"{name_of(lib)} is a {KINDS.get(field(lib, 'Kind'), '?')}, not a library")
+        if lib_problems:
+            raise ImageError([f"library {name_of(lib)}: {q}" for q in lib_problems])
+        by_name[name_of(lib)] = (lib, at)
+    out = bytearray(data)
+    for name, major, minor, slot in imports_of(data):
+        if name not in by_name:
+            problems.append(f"it imports library '{name}', which was not given")
+            continue
+        lib, at = by_name[name]
+        have = (field(lib, "LibVersionMajor"), field(lib, "LibVersionMinor"))
+        if have[0] != major or have[1] < minor:
+            problems.append(f"it was built against library '{name}' {major}.{minor}, and this one is "
+                            f"{have[0]}.{have[1]}: the major version must be the same, the minor at least {minor}")
+            continue
+        dispatcher = u32(lib, field(lib, "Exports") + C["PmExportsDispatcherOffset"])
+        struct.pack_into("<I", out, slot, (at + dispatcher) & 0xFFFFFFFF)
+    if problems:
+        raise ImageError(problems)
+    return out
 
 
 def export_names(data):
@@ -334,6 +411,8 @@ def dump(data):
         lines.append(f"{n}: {shown}")
     if field(data, "Exports") and not validate(data):
         lines.append("exports: " + ", ".join(f"{i} {n}" for i, n in enumerate(export_names(data))))
+    if field(data, "Imports") and not validate(data):
+        lines.append("imports: " + ", ".join(f"{n} {a}.{b}" for n, a, b, _ in imports_of(data)))
     if field(data, "Relocs") and not validate(data):
         lines.append(f"relocations: {len(relocations(data))}")
     return "\n".join(lines)
@@ -361,6 +440,10 @@ def main(argv):
     p.add_argument("image")
     p.add_argument("--at", type=number, required=True)
     p.add_argument("-o", "--output", required=True)
+    p = sub.add_parser("bind")
+    p.add_argument("image")
+    p.add_argument("--library", action="append", required=True, metavar="LIB@ADDR")
+    p.add_argument("-o", "--output", required=True)
     args = ap.parse_args(argv)
     shown = getattr(args, "image", None) or getattr(args, "raw", None) or args.raw_a
     try:
@@ -381,10 +464,21 @@ def main(argv):
             Path(args.output).write_bytes(bytes(data))
             print(f"pm_image: linked {args.output} ({name_of(data)}, {len(data)} bytes, "
                   f"{len(relocations(data))} relocations)")
-        else:
+        elif args.action == "place":
             data = place(Path(args.image).read_bytes(), args.at)
             Path(args.output).write_bytes(bytes(data))
             print(f"pm_image: {args.output}: {name_of(data)} placed at 0x{args.at:X}")
+        else:
+            libraries = []
+            for spec in args.library:
+                path, sep, at = spec.rpartition("@")
+                if not sep or not path:
+                    raise ImageError([f"--library {spec}: give it as FILE@ADDRESS"])
+                libraries.append((Path(path).read_bytes(), number(at)))
+            data = bind(Path(args.image).read_bytes(), libraries)
+            Path(args.output).write_bytes(bytes(data))
+            names = ", ".join(f"{n} {a}.{b}" for n, a, b, _ in imports_of(data))
+            print(f"pm_image: {args.output}: {name_of(data)} bound to {names}")
     except ImageError as e:
         for p in e.args[0]:
             print(f"pm_image: {shown}: {p}", file=sys.stderr)

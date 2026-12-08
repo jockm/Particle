@@ -35,7 +35,12 @@ class ImportNode extends AstNode {
   /// Where the alias is written, when there is one.
   final String? aliasLoc;
 
-  ImportNode(this.path, [this.alias, this.aliasLoc]);
+  /// `import "path" dynamic;`: the package is a ParticleMan library, loaded
+  /// beside the program and called through its dispatcher, not compiled
+  /// into the program (Documentation/ParticleMan/modules.md, 7.5).
+  final bool isDynamic;
+
+  ImportNode(this.path, [this.alias, this.aliasLoc, this.isDynamic = false]);
 
   /// An import of a file (`import "lib/string.act";`), not of a package.
   bool get isFile => path.endsWith('.act');
@@ -184,6 +189,10 @@ class ProgramNode extends AstNode {
   /// The package each file of an imported package belongs to (the
   /// program's own files, and the prelude, are not here).
   final Map<String, PackageInfo> filePackages = {};
+
+  /// The prefixes of the packages imported `dynamic`: libraries, called
+  /// through their dispatchers (see [ImportNode.isDynamic]).
+  final Set<String> dynamicPackages = {};
 
   /// The version each call of an overloaded function calls, by the call's
   /// place (`file:line:col`), for editors.

@@ -335,5 +335,85 @@ class Libraries(unittest.TestCase):
         self.assertEqual(pm_image.field(image, "Relocs"), 0)
 
 
+def with_version(data, major, minor):
+    struct.pack_into("<HH", data, C["PmImageLibVersionMajorOffset"], major, minor)
+    return data
+
+
+def importer_image(library=b"calc", major=1, minor=2):
+    """A program laid out as the compiler lays out one with a dynamic import: then the
+    import table (the count, one entry), the library's name, and the slot."""
+    data = program_image()
+    table = len(data)
+    name_at = table + 4 + C["PmImportEntryBytes"]
+    name = library + b"\0"
+    name += b"\0" * (-len(name) % 4)
+    slot = name_at + len(name)
+    data += struct.pack("<IIIHH", 1, slot, name_at, major, minor)[:4 + C["PmImportEntryBytes"]]
+    data += name + struct.pack("<I", 0)
+    struct.pack_into("<I", data, C["PmImageImportsOffset"], table)
+    struct.pack_into("<I", data, C["PmImageSizeOffset"], len(data))
+    return data
+
+
+class Imports(unittest.TestCase):
+    def setUp(self):
+        self.lib = with_version(library_image(), 1, 3)
+        self.lib = bytearray(pm_image.link(bytes(0x1000 - pm_image.PASM_ORIGIN) + bytes(self.lib),
+                                           bytes(0x3A00 - pm_image.PASM_ORIGIN) + bytes(self.lib),
+                                           0x1000, 0x3A00))
+        # The library's name is its image name; the importer asks for "hello"
+        self.prog = importer_image(b"hello")
+
+    def test_a_program_may_have_imports(self):
+        self.assertEqual(pm_image.validate(self.prog), [])
+        self.assertEqual([i[:3] for i in pm_image.imports_of(self.prog)], [("hello", 1, 2)])
+        self.assertIn("imports: hello 1.2", pm_image.dump(self.prog))
+
+    def test_bind_writes_the_dispatcher_address_into_the_slot(self):
+        bound = pm_image.bind(self.prog, [(self.lib, 0x6000)])
+        slot = pm_image.imports_of(self.prog)[0][3]
+        dispatcher = pm_image.u32(self.lib, pm_image.field(self.lib, "Exports") + C["PmExportsDispatcherOffset"])
+        self.assertEqual(pm_image.u32(bound, slot), 0x6000 + dispatcher)
+        changed = [i for i in range(0, len(bound), 4) if pm_image.u32(bound, i) != pm_image.u32(self.prog, i)]
+        self.assertEqual(changed, [slot])
+
+    def test_bind_checks_the_version(self):
+        for major, minor in ((2, 0), (1, 2)):
+            lib = with_version(bytearray(self.lib), major, minor)
+            if (major, minor) == (1, 2):
+                pm_image.bind(self.prog, [(lib, 0x6000)])  # an equal minor version is enough
+                continue
+            with self.assertRaisesRegex(pm_image.ImageError, "major version must be the same"):
+                pm_image.bind(self.prog, [(lib, 0x6000)])
+        old = with_version(bytearray(self.lib), 1, 1)
+        with self.assertRaisesRegex(pm_image.ImageError, "the minor at least 2"):
+            pm_image.bind(self.prog, [(old, 0x6000)])
+
+    def test_bind_needs_every_library(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "which was not given"):
+            pm_image.bind(importer_image(b"other"), [(self.lib, 0x6000)])
+
+    def test_bind_needs_a_library(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "not a library"):
+            pm_image.bind(self.prog, [(program_image(), 0x6000)])
+
+    def test_import_table_inside(self):
+        data = importer_image()
+        table = pm_image.field(data, "Imports")
+        struct.pack_into("<I", data, table + 4 + C["PmImportSlotOffset"], 0x99999)
+        self.assertIn("import 0's slot", " / ".join(pm_image.validate(data)))
+
+    def test_command_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "calc.mod").write_bytes(bytes(self.lib))
+            (d / "prog.prg").write_bytes(bytes(self.prog))
+            argv = ["bind", str(d / "prog.prg"), "--library", f"{d / 'calc.mod'}@0x6000",
+                    "-o", str(d / "prog.bound")]
+            self.assertEqual(pm_image.main(argv), 0)
+            self.assertNotEqual((d / "prog.bound").read_bytes(), bytes(self.prog))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

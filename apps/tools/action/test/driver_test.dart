@@ -324,4 +324,113 @@ pub u32 Point.sum() {
           contains("importing the package 'example.com/m/geo' needs the module's name"));
     });
   });
+
+  group('dynamic libraries (ParticleMan)', () {
+    late Directory dir;
+    final libDir = '${Directory.current.path}/../../../lib';
+
+    void write(String rel, String text) => File('${dir.path}/$rel')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(text);
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('action_dyn_');
+      File('${dir.path}/action.json')
+          .writeAsStringSync('{ "action": { "module": { "name": "example.com/m" } } }');
+      write('geo/geo.act', """
+package geo;
+
+pub type Point {
+    u32 x;
+    u32 y;
+};
+
+pub const u32 UNIT = 3;
+
+u32 made;
+
+pub void init(Point p, u32 x) {
+    p.x = x * UNIT;
+    made = made + 1;
+}
+
+pub u32 Point.sum() {
+    return this.x + this.y;
+}
+""");
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    String build(String rel, String emit) => compile(['${dir.path}/$rel'],
+        options: CompileOptions(includeDirs: [libDir], emit: emit));
+
+    String? errorOf(String rel, String emit) {
+      try {
+        build(rel, emit);
+        return null;
+      } on CompileError catch (e) {
+        return e.message.replaceAll('${dir.path}/', '');
+      }
+    }
+
+    const head = 'package main;\nimport "example.com/m/geo" dynamic;\n';
+    const prog = '${head}u32 main() { geo.Point p; geo.init(p, 2); return p.sum() + geo.UNIT; }\n';
+
+    test('a library made of a package is named after it, its exports without the prefix', () {
+      final asm = build('geo/geo.act', 'library');
+      expect(asm, contains('.asciz  "geo"'));
+      expect(asm, contains('BRA     _geo..init'));
+      expect(asm, contains('BRA     _geo..Point.sum'));
+      expect(asm, contains('.asciz  "init"'));
+      expect(asm, contains('.asciz  "Point.sum"'));
+      final file = File('${dir.path}/geo/geo.exports');
+      expect(ExportsFile.parse(file.readAsStringSync(), file.path).names, ['init', 'Point.sum']);
+    });
+
+    test('a program calls a dynamic library through its import slot and dispatcher', () {
+      write('geo/geo.exports', 'version 1.2\ninit\nPoint.sum\n');
+      write('main.act', prog);
+      final asm = build('main.act', 'program');
+      final main = asm.substring(asm.indexOf('\n_main:'));
+      expect(main, isNot(contains('RCALL   _geo..')));
+      expect(main, contains('_PmImportSlot0'));
+      expect(main, contains('LD32    R13, (R13)'));
+      expect(main, contains('LD      R12, 0'), reason: 'init is export 0');
+      expect(main, contains('LD      R12, 1'), reason: 'Point.sum is export 1');
+      expect(main, contains('JMP     R13, R14'));
+      // The library's code and globals are not in the program
+      expect(asm, isNot(contains('_geo..init:')));
+      expect(asm, isNot(contains('_geo..made:')));
+      // The header gives the import table: the library's name and version, and its slot
+      expect(asm, contains('.word   0, _PmImports - _PmImageStart, 0'));
+      final table = asm.substring(asm.indexOf('_PmImports:'));
+      expect(table, contains('.word   1'));
+      expect(table, contains('.half   1, 2'));
+      expect(table, contains('.asciz  "geo"'));
+      expect(table, contains('_PmImportSlot0:'));
+    });
+
+    test('a module calls a dynamic library position-independently', () {
+      write('geo/geo.exports', 'version 1.0\ninit\nPoint.sum\n');
+      write('main.act', '${head}u32 ModuleMain() { geo.Point p; geo.init(p, 2); return p.sum(); }\n');
+      final asm = build('main.act', 'module');
+      expect(asm, contains('LEA     R14, _PmImportSlot0'));
+      expect(asm, contains('.word   0, _PmImports - _PmImageStart, 0'));
+    });
+
+    test('errors about dynamic imports', () {
+      write('main.act', prog);
+      expect(errorOf('main.act', 'program'), contains('geo/geo.exports: build the library first'));
+      write('geo/geo.exports', 'version 1.0\ninit\n');
+      expect(errorOf('main.act', 'program'), contains("is not an export of library 'geo' 1.0"));
+      write('geo/geo.exports', 'version 1.0\ninit\nPoint.sum\n');
+      expect(errorOf('main.act', 'bare'), contains('a dynamic import needs a ParticleMan image'));
+      write('other/other.act', 'package other;\nimport "example.com/m/geo";\npub u32 f() { return geo.UNIT; }\n');
+      write('main.act', '${head}import "example.com/m/other";\nu32 main() { return other.f(); }\n');
+      expect(errorOf('main.act', 'program'), contains('a library everywhere in a program, or nowhere'));
+      write('main.act', 'import "lib/x.act" dynamic;\nvoid main() { }\n');
+      expect(errorOf('main.act', 'bare'), contains("'dynamic' is for packages"));
+    });
+  });
+
 }

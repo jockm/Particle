@@ -1306,7 +1306,7 @@ extension _Expressions on CodeGen {
         }
       }
 
-      emit('RCALL   _$targetFunc');
+      _emitCall(targetFunc);
       _endStackArgs(stackArea);
       if (targetReg != 1) {
         emit('LD      R$targetReg, R1');
@@ -1429,7 +1429,7 @@ extension _Expressions on CodeGen {
       final paramSigs = funcSignatures[expr.name]!.params;
       final area = _beginStackArgs(expr.args, paramSigs, 1);
       _genCallArgList(expr.args, paramSigs, 1, area);
-      emit('RCALL   _${expr.name}');
+      _emitCall(expr.name);
       _endStackArgs(area);
       if (targetReg != 1) {
         emit('LD      R$targetReg, R1');

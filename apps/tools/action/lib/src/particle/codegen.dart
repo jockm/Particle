@@ -110,6 +110,19 @@ class CodeGen extends Checker {
   /// `--emit library`: the exports in index order, after [generate].
   final List<String> exports = [];
 
+  /// `--emit library` made of a package's files: the package's prefix,
+  /// which the names of its exports leave out (`add`, not `calc..add`).
+  /// Set by the driver.
+  String? libraryPrefix;
+
+  /// `--emit library`: the function each export calls, by export name.
+  final Map<String, String> _exportLabels = {};
+
+  /// The libraries the program imports `dynamic`, by package prefix, in
+  /// the order of their import slots: their functions are called through
+  /// their dispatchers (modules.md, 7.5). Set by the driver.
+  Map<String, ImportedLibrary> dynamicLibraries = const {};
+
   CodeGen(
       {bool boundsCheck = true,
       bool referenceCheck = true,
@@ -260,8 +273,13 @@ class CodeGen extends Checker {
     _checkProgramBody();
     scope.restore(this);
     final funcDecls = _funcDecls;
-    final dataDecls = _dataDecls;
+    // A dynamic library's globals are in the library, not here
+    final dataDecls = [for (final d in _dataDecls) if (_libraryOf(d.name) == null) d];
     final hasMain = _funcDecls.any((f) => f.name == 'main');
+    if (dynamicLibraries.isNotEmpty && !_programMode && !_pic) {
+      throw CompileError("a dynamic import needs a ParticleMan image, which the loader links: "
+          '--emit program, module or library');
+    }
     if (_pic) _checkPic(dataDecls, hasMain);
     _placeFastGlobals(dataDecls, hasMain);
 
@@ -305,7 +323,8 @@ class CodeGen extends Checker {
 
     for (final f in funcDecls) {
       if (f.inPrelude && unusedPrelude.contains(f.name)) continue;
-      if (!f.isInline && f.body != null) {
+      // A dynamic library's functions are in the library
+      if (!f.isInline && f.body != null && _libraryOf(f.name) == null) {
         final from = asm.length;
         genFunc(f);
         if (_pic) _checkNoAllocation(f.name, from);
@@ -411,6 +430,7 @@ class CodeGen extends Checker {
     }
 
     if (_libraryMode) _emitExportTable();
+    if (dynamicLibraries.isNotEmpty) _emitImportTable();
     if (!_pic) {
       asm.add(
           '; ------------------------------------------------------------------------------');
@@ -610,6 +630,11 @@ class CodeGen extends Checker {
   /// which is relative to the PC (modules.md, 7.3); a word of data that
   /// holds an address is relocated by the loader instead.
   void _emitLabelAddr(int reg, String label, [String comment = '']) {
+    final lib = label.startsWith('_') ? _libraryOf(label.substring(1)) : null;
+    if (lib != null) {
+      throw CompileError("'${sourceName(label.substring(1))}' belongs to library '${lib.name}', "
+          "imported dynamic: only its functions are reached from outside it, by calling them");
+    }
     if (!_pic) {
       emit('LOAD32  R$reg, $label', comment);
       return;
@@ -662,7 +687,11 @@ class CodeGen extends Checker {
     emit('.word   PmWorkerProgramBase', 'LoadAddress');
     emit('.word   _start - _PmImageStart', 'Entry');
     emit('.word   _PmImageName - _PmImageStart', 'Name');
-    emit('.word   0, 0, 0', 'Exports, Imports, Relocs: none');
+    if (dynamicLibraries.isEmpty) {
+      emit('.word   0, 0, 0', 'Exports, Imports, Relocs: none');
+    } else {
+      emit('.word   0, _PmImports - _PmImageStart, 0', 'Exports: none; Imports; Relocs: none');
+    }
     emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
     emit('.word   0, 0', 'HeaderChecksum, FileChecksum: the packer fills them in');
     emitLabel('_PmImageName');
@@ -726,7 +755,15 @@ class CodeGen extends Checker {
             .at(f.loc);
       }
     }
-    final names = [for (final f in own) f.name];
+    String exportName(FuncDeclNode f) {
+      final mine = libraryPrefix == null ? null : '$libraryPrefix$packageMark';
+      return mine != null && f.name.startsWith(mine) ? f.name.substring(mine.length) : f.name;
+    }
+
+    final names = [for (final f in own) exportName(f)];
+    _exportLabels
+      ..clear()
+      ..addEntries([for (final f in own) MapEntry(exportName(f), f.name)]);
     final before = previousExports ?? const <String>[];
     for (var i = 0; i < before.length; i++) {
       if (!names.contains(before[i])) {
@@ -804,19 +841,90 @@ class CodeGen extends Checker {
     emit('.word   $entry - _PmImageStart',
         library ? 'Entry: the dispatcher' : 'Entry: $moduleEntryName');
     emit('.word   _PmImageName - _PmImageStart', 'Name');
+    final imports = dynamicLibraries.isEmpty ? '0' : '_PmImports - _PmImageStart';
     if (library) {
-      emit('.word   _PmExports - _PmImageStart, 0, 0',
-          'Exports; Imports: none; Relocs: the packer adds them');
+      final importsShown = imports == '0' ? 'Imports: none' : 'Imports';
+      emit('.word   _PmExports - _PmImageStart, $imports, 0',
+          'Exports; $importsShown; Relocs: the packer adds them');
       emit('.half   ${libraryVersion.$1}, ${libraryVersion.$2}',
           'LibVersionMajor, LibVersionMinor (the .exports file)');
     } else {
-      emit('.word   0, 0, 0', 'Exports, Imports, Relocs: the packer adds the relocations');
+      if (dynamicLibraries.isEmpty) {
+        emit('.word   0, 0, 0', 'Exports, Imports, Relocs: the packer adds the relocations');
+      } else {
+        emit('.word   0, $imports, 0', 'Exports: none; Imports; Relocs: the packer adds them');
+      }
       emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
     }
     emit('.word   0, 0', 'HeaderChecksum, FileChecksum: the packer fills them in');
     emitLabel('_PmImageName');
     emit('.asciz  "${_escapeAsmString(imageName)}"');
     emit('.align  4');
+    asm.add('');
+  }
+
+  /// The library imported `dynamic` that declares [name], if any.
+  ImportedLibrary? _libraryOf(String name) {
+    for (final lib in dynamicLibraries.values) {
+      if (name.startsWith('${lib.prefix}$packageMark')) return lib;
+    }
+    return null;
+  }
+
+  /// A call of function [name]: `RCALL`, or for a function of a library
+  /// imported `dynamic`, a call of the library's dispatcher with the
+  /// export's index in R12. The dispatcher's address is in the library's
+  /// import slot, which the loader fills (modules.md, 7.5). The arguments
+  /// are already in R1-R4 and on the stack, and a call may clobber R12-R14.
+  void _emitCall(String name) {
+    final lib = _libraryOf(name);
+    if (lib == null) {
+      emit('RCALL   _$name');
+      return;
+    }
+    final export = name.substring(lib.prefix.length + packageMark.length);
+    final index = lib.indices[export];
+    if (index == null) {
+      throw CompileError("'${sourceName(name)}' is not an export of library '${lib.name}' "
+          '${lib.version.$1}.${lib.version.$2} (its .exports file): is it pub? Build the library '
+          'again, then this');
+    }
+    final slot = dynamicLibraries.keys.toList().indexOf(lib.prefix);
+    _emitLabelAddr(13, '_PmImportSlot$slot', "Library '${lib.name}'");
+    emit('LD32    R13, (R13)', 'Its dispatcher (the loader wrote it)');
+    emitImmediate(12, index);
+    emit('JMP     R13, R14', "Call '${sourceName(name)}': export $index of '${lib.name}'");
+  }
+
+  /// The import table (modules.md, 7.5): the count, then for each library
+  /// its slot, its name and the version this was built against; then the
+  /// names, and the slots, which the loader fills with each library's
+  /// dispatcher address.
+  void _emitImportTable() {
+    final libs = dynamicLibraries.values.toList();
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add('; Import Table');
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    emit('.align  4');
+    emitLabel('_PmImports');
+    emit('.word   ${libs.length}', 'Count');
+    for (var k = 0; k < libs.length; k++) {
+      emit('.word   _PmImportSlot$k - _PmImageStart, _PmImportName$k - _PmImageStart',
+          "Library '${libs[k].name}': Slot, Name");
+      emit('.half   ${libs[k].version.$1}, ${libs[k].version.$2}',
+          'VersionMajor, VersionMinor: the version built against');
+    }
+    for (var k = 0; k < libs.length; k++) {
+      emitLabel('_PmImportName$k');
+      emit('.asciz  "${_escapeAsmString(libs[k].name)}"');
+    }
+    emit('.align  4');
+    for (var k = 0; k < libs.length; k++) {
+      emitLabel('_PmImportSlot$k');
+      emit('.word   0', "Library '${libs[k].name}': its dispatcher's address, which the loader writes");
+    }
     asm.add('');
   }
 
@@ -838,7 +946,7 @@ class CodeGen extends Checker {
     emit('JUMP.Z  R11, _PmDispatchBad', 'Past the last export: an error');
     emit('JTBL    R12, 4', 'A 2-word branch per export, in index order');
     for (var i = 0; i < exports.length; i++) {
-      emit('BRA     _${exports[i]}', 'Export $i: ${exports[i]}');
+      emit('BRA     _${_exportLabels[exports[i]]}', 'Export $i: ${exports[i]}');
     }
     emitLabel('_PmDispatchBad');
     emit('LD      R1, 0');
@@ -1101,3 +1209,21 @@ String pyRepr(String s) {
 /// Python list repr of strings, used in diagnostics: `['u32', 'u32']`.
 String pyListRepr(List<String> items) =>
     '[${items.map((s) => "'$s'").join(', ')}]';
+
+/// A library a program imports `dynamic` (modules.md, 7.5), as its
+/// `.exports` file gives it.
+class ImportedLibrary {
+  /// Its package's prefix, which its functions' internal names start with.
+  final String prefix;
+
+  /// Its name: its package's, which the loader looks for.
+  final String name;
+
+  /// The version the program is built against.
+  final (int, int) version;
+
+  /// Each export's index, by name.
+  final Map<String, int> indices;
+
+  ImportedLibrary(this.prefix, this.name, this.version, this.indices);
+}
