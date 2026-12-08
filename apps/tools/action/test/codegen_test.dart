@@ -981,6 +981,55 @@ void main() {
     });
   });
 
+  group('--type os (ParticleMan)', () {
+    test('writes the image header at the boot point, kind OS, and no vector table', () {
+      final asm = compileSource('u32 main() { return 7; }', type: 'os');
+      expect(asm, contains('.include "lib/particleman/abi/abi.inc"'));
+      expect(asm, contains('.org    PmBootPoint'));
+      expect(asm, contains('.word   PmImageMagic'));
+      expect(asm, contains('BRA     _start'));
+      expect(asm, contains('.half   PmImageFormatVersion, PmKindOs'));
+      expect(asm, contains('.word   PmBootPoint'));
+      expect(asm, isNot(contains('PmWorkerProgramBase')));
+      expect(asm, isNot(contains('_vector_reset')));
+      final lastLine = asm.trimRight().split('\n').last;
+      expect(lastLine, contains('.align  4'));
+    });
+
+    test('the startup code sets the stack, calls main and returns to StubOS with TRAP 0', () {
+      final asm = compileSource('u32 main() { return 7; }', type: 'os');
+      final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('TRAP    0'));
+      expect(start, contains('CPUINFO R15, CPUINFO_TCM_BYTES'));
+      expect(start.indexOf('CPUINFO R15'), lessThan(start.indexOf('RCALL   _main')));
+      expect(start, isNot(contains('LD      R14, 20')), reason: 'no worker stub, so no HeapStart word');
+      final main = functionBody(asm, 'main');
+      expect(main, contains('RRET'));
+      expect(main, isNot(contains('._halt_main')));
+    });
+
+    test('a main that returns nothing gives status 0', () {
+      final asm = compileSource('void main() { }', type: 'os');
+      final start = asm.substring(asm.indexOf('_start:'));
+      expect(start.indexOf('LD      R1, 0'), lessThan(start.indexOf('TRAP    0')));
+    });
+
+    test('fast globals start at the bottom of the zero page: the OS owns it', () {
+      final asm = compileSource('''
+        fast u32 first;
+        void main() { first = 1; }
+      ''', type: 'os');
+      expect(functionBody(asm, 'main'), contains('LD      R14, 4'));
+    });
+
+    test('an OS needs main, and trap handlers are not supported yet', () {
+      expect(() => compileSource('u32 f() { return 1; }', type: 'os'),
+          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains("the OS has no 'main'"))));
+      expect(
+          () => compileSource('trap(3) onTick() { } void main() { }', type: 'os'),
+          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('phase 6'))));
+    });
+  });
+
   group('--type module (ParticleMan)', () {
     const mini = '''
       type Op = fn(u32) -> u32;

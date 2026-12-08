@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -40,6 +40,7 @@ particleman-help:
 	@echo "  make test-particleman-imports - Phase 3: programs that import the calc library dynamic, run by the worker stub"
 	@echo "  make test-particleman-drivers - Phase 3: drivers built with --type driver, checked against the driver interface"
 	@echo "  make test-particleman-psim  - Phases 4-5: psim's UDP device, console input and NI_RESET; the I/O core's service"
+	@echo "  make test-particleman-os    - Phase 5: the test PARTICLE.OS (--type os), packed and booted at PmBootPoint"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -255,7 +256,30 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@echo "[PASS] ParticleMan psim tests"
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim
+# Phase 5: PARTICLE.OS (--type os, PM-626). The test OS is packed by
+# pm_image.py and booted by boot_host.asm, a stand-in for StubOS's last step:
+# it checks 'PART' at PmBootPoint and jumps to PmBootPoint + 4. The OS sums
+# its own image against the packer's FileChecksum and returns 0x600D.
+PM_OS_DIR   := apps/particleman/os
+PM_BOOT_POINT := 0x2000
+PM_TEST_OS  := $(PM_BUILD_DIR)/PARTICLE.OS
+test-particleman-os: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	@mkdir -p $(PM_BUILD_DIR)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_OS_DIR)/test_os.act (expect: R1=0x0000600D)"
+	@$(PBUILD) --type os $(PM_OS_DIR)/test_os.act -o $(PM_BUILD_DIR)/test_os.bin
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_BUILD_DIR)/test_os.bin --base $(PM_BOOT_POINT) -o $(PM_TEST_OS)
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_TEST_OS)
+	@$(PYTHON) $(PM_IMAGE) check $(PM_TEST_OS) > /dev/null
+	@$(PASM_BIN) $(PM_OS_DIR)/boot_host.asm -I . -o $(PM_BUILD_DIR)/boot_host.bin > /dev/null
+	@out=$$($(PSIM) --load $(PM_TEST_OS)@$(PM_BOOT_POINT) $(PM_BUILD_DIR)/boot_host.bin); code=$$?; \
+	echo "$$out" | grep -E "test OS|Trap"; \
+	if [ $$code -ne 0 ] || ! echo "$$out" | grep -qF "R1=0x0000600D"; then \
+		echo "[FAIL] ParticleMan OS test"; exit 1; fi
+	@echo "[PASS] ParticleMan OS test"
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

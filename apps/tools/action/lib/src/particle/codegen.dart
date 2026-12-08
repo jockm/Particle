@@ -76,6 +76,16 @@ class CodeGen extends Checker {
   /// (Documentation/ParticleMan/contracts.md).
   bool get _programMode => outputType == 'program';
 
+  /// PARTICLE.OS for StubOS (`--type os`, PM-626): an image header at
+  /// PmBootPoint and no vector table. It owns core 0's zero page, sets its
+  /// own stack, and a return from main is `TRAP 0`, which goes to StubOS's
+  /// vector 0 (boot_and_memory.md, 4.3 and 5.2).
+  bool get _osMode => outputType == 'os';
+
+  /// A program or an OS: an image at a fixed address, with startup code
+  /// that calls main.
+  bool get _fixedImage => _programMode || _osMode;
+
   /// A ParticleMan mini program (`--type module`): position-independent,
   /// with an image header, its entry at [moduleEntryName], and no vector
   /// table, zero page or heap of its own
@@ -296,7 +306,7 @@ class CodeGen extends Checker {
     asm.add(
         '; ==============================================================================\n');
     asm.add('.include "lib/common.inc"\n');
-    if (_programMode || _pic) asm.add('.include "lib/particleman/abi/abi.inc"\n');
+    if (_fixedImage || _pic) asm.add('.include "lib/particleman/abi/abi.inc"\n');
 
     // Check the whole program first; then put the program-level state
     // back as it was before the functions were checked, since code
@@ -309,6 +319,9 @@ class CodeGen extends Checker {
     // A dynamic library's globals are in the library, not here
     final dataDecls = [for (final d in _dataDecls) if (_libraryOf(d.name) == null) d];
     final hasMain = _funcDecls.any((f) => f.name == 'main');
+    if (dynamicLibraries.isNotEmpty && _osMode) {
+      throw CompileError('--type os: an OS has no dynamic imports yet (nothing loads its libraries)');
+    }
     if (dynamicLibraries.isNotEmpty && !_programMode && !_pic) {
       throw CompileError("a dynamic import needs a ParticleMan image, which the loader links: "
           '--type program, module or library');
@@ -316,7 +329,7 @@ class CodeGen extends Checker {
     if (_pic) _checkPic(dataDecls, hasMain);
     _placeFastGlobals(dataDecls, hasMain);
 
-    if (_programMode) {
+    if (_fixedImage) {
       _emitProgramImage(hasMain);
     } else if (_pic) {
       _emitPicImage();
@@ -488,7 +501,7 @@ class CodeGen extends Checker {
           '; ------------------------------------------------------------------------------');
       asm.add('.include "lib/alloc.asm"\n');
     }
-    if (_programMode || _pic) {
+    if (_fixedImage || _pic) {
       emit('.align  4', 'The image is a whole number of words (contracts.md, Images)');
     }
     return asm.join('\n');
@@ -708,32 +721,45 @@ class CodeGen extends Checker {
   /// exits with `TRAP 0`, main's result (or 0) in R1 as the exit status.
   /// The packer (firmware/particleman/image/pm_image.py) checks the header
   /// and fills in its two checksums.
+  ///
+  /// `--type os` is laid out the same way, at PmBootPoint, kind PmKindOs:
+  /// its startup code sets the stack pointer to the top of memory first
+  /// (StubOS jumps to it with its own), and a return from main is `TRAP 0`
+  /// with main's result in R1, back to StubOS through vector 0.
   void _emitProgramImage(bool hasMain) {
+    final what = _osMode ? 'os' : 'program';
+    final base = _osMode ? 'PmBootPoint' : 'PmWorkerProgramBase';
     if (!hasMain) {
-      throw CompileError("--type program: the program has no 'main'");
+      throw CompileError("--type $what: the ${_osMode ? 'OS' : 'program'} has no 'main'");
     }
     if (_trapHandlers.isNotEmpty) {
-      throw CompileError('--type program: trap handlers are not supported yet '
-          '(a program\'s traps go to the worker stub, which does not take handlers yet)');
+      throw CompileError(_osMode
+          ? '--type os: trap handlers are not supported yet (the kernel will write its vectors, phase 6)'
+          : '--type program: trap handlers are not supported yet '
+              '(a program\'s traps go to the worker stub, which does not take handlers yet)');
     }
     final mainDecl = _funcDecls.firstWhere((f) => f.name == 'main');
     final mainReturnsNothing = cleanType(mainDecl.retType) == 'void';
     asm.add(
         '; ------------------------------------------------------------------------------');
-    asm.add('; ParticleMan program image (--type program): the header, then the startup code');
+    asm.add(_osMode
+        ? '; PARTICLE.OS (--type os): the header, then the startup code'
+        : '; ParticleMan program image (--type program): the header, then the startup code');
     asm.add(
         '; ------------------------------------------------------------------------------');
-    asm.add('.org    PmWorkerProgramBase');
+    asm.add('.org    $base');
     emitLabel('_PmImageStart');
     emit('.word   PmImageMagic', 'Magic');
     emit('BRA     _start', 'EntryBranch: a jump to the image + 4 runs it');
-    emit('.half   PmImageFormatVersion, PmKindProgram', 'FormatVersion, Kind');
+    emit('.half   PmImageFormatVersion, ${_osMode ? 'PmKindOs' : 'PmKindProgram'}', 'FormatVersion, Kind');
     emit('.word   0', 'CapsRequired');
     emit('.half   PmAbiVersion, 0', 'AbiVersion, Flags');
     emit('.word   __image_end - _PmImageStart', 'Size');
     emit('.word   0', 'BssBytes: the globals are in the image');
-    emit('.word   0', 'StackBytes: not known; the stub gives it the rest of memory');
-    emit('.word   PmWorkerProgramBase', 'LoadAddress');
+    emit('.word   0', _osMode
+        ? 'StackBytes: not known; it takes the top of memory'
+        : 'StackBytes: not known; the stub gives it the rest of memory');
+    emit('.word   $base', 'LoadAddress');
     emit('.word   _start - _PmImageStart', 'Entry');
     emit('.word   _PmImageName - _PmImageStart', 'Name');
     if (dynamicLibraries.isEmpty) {
@@ -749,13 +775,23 @@ class CodeGen extends Checker {
     emit('.asciz  "${_escapeAsmString(imageName)}"');
     emit('.align  4');
     asm.add('');
-    asm.add('; Startup code: the worker stub has set the stack pointer');
-    emitLabel('_start');
-    _emitFastStartingValues();
-    _emitHeapStart();
-    emit('RCALL   _main', 'Run the program');
-    if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: exit status 0');
-    emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
+    if (_osMode) {
+      asm.add('; Startup code: StubOS jumped here with its own stack');
+      emitLabel('_start');
+      emit('CPUINFO R15, CPUINFO_TCM_BYTES', 'The stack: the top of memory');
+      _emitFastStartingValues();
+      emit('RCALL   _main', 'Run the OS');
+      if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: status 0');
+      emit('TRAP    0', 'Back to StubOS, through vector 0 (in psim, the end of the run)');
+    } else {
+      asm.add('; Startup code: the worker stub has set the stack pointer');
+      emitLabel('_start');
+      _emitFastStartingValues();
+      _emitHeapStart();
+      emit('RCALL   _main', 'Run the program');
+      if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: exit status 0');
+      emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
+    }
     asm.add('');
   }
 
@@ -1195,7 +1231,7 @@ class CodeGen extends Checker {
     final isHandler = func.trapExpr != null;
     if (func.name == 'main') {
       // The startup code (_start) has set the stack pointer
-      if (_programMode) {
+      if (_fixedImage) {
         // Called by the startup code, which exits with main's result
         emit('PUSH32  R14', 'Preserve return address link');
         stackOffset = 4;
@@ -1300,7 +1336,7 @@ class CodeGen extends Checker {
     }
 
     emitLabel('._epilogue_${func.name}');
-    if (func.name == 'main' && !_programMode) {
+    if (func.name == 'main' && !_fixedImage) {
       if (stackOffset > 0) {
         emitImmediate(14, stackOffset);
         emit('ADD     R15, R14', 'Deallocate stack frame');

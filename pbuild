@@ -66,8 +66,9 @@ Options:
                          program (a ParticleMan program for the worker stub),
                          module (a ParticleMan mini program, position-independent),
                          library (a ParticleMan library, position-independent,
-                         its exports kept in <source>.exports) or driver (a
-                         library checked against the driver interface)
+                         its exports kept in <source>.exports), driver (a
+                         library checked against the driver interface) or os
+                         (PARTICLE.OS for StubOS, at 0x2000)
       --sim              Run psim simulator after successful build
       --debug            Pass --debug to psim when running with --sim
       --base <addr>      Pass --base <addr> to psim when running with --sim
@@ -172,7 +173,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --type)
             if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
-                echo "Error: Option --type requires an argument (bare, program, module, library or driver)." >&2
+                echo "Error: Option --type requires an argument (bare, program, module, library, driver or os)." >&2
                 exit 1
             fi
             ACT16_FLAGS+=("--type" "$2")

@@ -1,0 +1,46 @@
+// apps/particleman/os/test_os.act
+// The test PARTICLE.OS (--type os, PM-626): it checks that StubOS loaded all
+// of it, by summing its own image as the packer did (FileChecksum), prints a
+// line, and returns 0x600D (or 0xBAD when the sum is wrong) to StubOS. It is
+// over 1,024 bytes, so a load from ThinServer takes several reads (PM-625).
+// expect: R1=0x0000600D
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+void print_str(string s) {
+    u32 i = 0;
+    while (s[i] != 0) {
+        writeFifo(0, s[i]);
+        i = i + 1;
+    }
+}
+
+// Sum32 of the image with both checksum fields counted as 0 (pm_image.py)
+u32 image_sum(u32 base) {
+    u32 size = peek32(base + abi.PmImageSizeOffset);
+    u32 sum = 0;
+    u32 off = 0;
+    while (off < size) {
+        if (off != abi.PmImageHeaderChecksumOffset && off != abi.PmImageFileChecksumOffset) {
+            sum = sum + peek32(base + off);
+        }
+        off = off + 4;
+    }
+    return sum;
+}
+
+u32 main() {
+    u32 base = abi.PmBootPoint;
+    if (peek32(base + abi.PmImageSizeOffset) <= 1024) {
+        print_str("test OS: too small to need several reads\n");
+        return 0xBAD;
+    }
+    if (image_sum(base) != peek32(base + abi.PmImageFileChecksumOffset)) {
+        print_str("test OS: the image is not what was packed\n");
+        return 0xBAD;
+    }
+    print_str("ParticleMan test OS: loaded whole, booted\n");
+    return 0x600D;
+}
