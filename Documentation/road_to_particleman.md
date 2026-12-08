@@ -98,6 +98,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-613 | Start with phase 1: the contracts, with every number in one source generated for Action and pasm. | Answer |
 <<<<<<< HEAD
 | PM-614 | Workers take turns on core 0's channel: a worker asks with an `MBOX` and writes only when core 0 grants it the channel ([contracts.md, Talking to core 0](ParticleMan/contracts.md#talking-to-core-0)). | Answer |
+<<<<<<< ours
 =======
 <<<<<<< ours
 =======
@@ -107,6 +108,11 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-617 | On the Pano G2, each core but the I/O core has a small block-RAM area and a private DRAM region through I and D caches, with no coherence. Core 0 can't reach other cores' memory: with no MMU that would be a security risk. Programs are loaded over channels, as in Mr4OS: ParticleMan is a system of cores that talk through channels (CSP). | Answer |
 >>>>>>> theirs
 >>>>>>> origin/main
+=======
+| PM-615 | On the Pano G2, about 16 cores on rev C (14 workers, 8 MB of DRAM each), not 32; a synthesis run of one cached worker comes first, to pin the count down ([boot_and_memory.md, 5.4](ParticleMan/boot_and_memory.md#54-memory-on-the-pano-g2)). | Answer |
+| PM-616 | The I/O core: 8 KiB of block RAM and no DRAM, passing frames through, only the features its firmware uses, a 100 Mbit/s link ([boot_and_memory.md, 5.3](ParticleMan/boot_and_memory.md#53-the-io-core)). | Answer |
+| PM-617 | On the Pano G2, each core but the I/O core has a small block-RAM area and a private DRAM region through I and D caches, with no coherence. Core 0 can't reach other cores' memory: with no MMU that would be a security risk. Programs are loaded over channels, as in Mr4OS: ParticleMan is a system of cores that talk through channels (CSP). | Answer |
+>>>>>>> theirs
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -133,6 +139,7 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 ## 15. Open questions
 
+<<<<<<< ours
 <<<<<<< HEAD
 None: everything to PM-614 is answered (section [2](#2-decisions-so-far)).
 =======
@@ -142,6 +149,9 @@ None: everything to PM-614 is answered (section [2](#2-decisions-so-far)).
 **PM-618. Where each core's DRAM region appears, and what stays in block RAM.** Proposed: 8 KiB of block RAM at `0x0000`–`0x1FFF` (the zero page, the vectors, and the stub or StubOS); the private DRAM region at `0x10000000` in every core (8 MB, to `0x107FFFFF`), the hardware adding the core's fixed place in DRAM. Program images, the heap and the stack go in DRAM, so `PmWorkerProgramBase` moves to `0x10000000` and core 0's `PmBootPoint` into its region (`PmAbiVersion` 2); psim gets a DRAM window, off unless asked for. The same addresses in every core keep programs and the stub the same everywhere.
 >>>>>>> theirs
 >>>>>>> origin/main
+=======
+**PM-618. Where each core's DRAM region appears, and what stays in block RAM.** Proposed: 8 KiB of block RAM at `0x0000`–`0x1FFF` (the zero page, the vectors, and the stub or StubOS); the private DRAM region at `0x10000000` in every core (8 MB, to `0x107FFFFF`), the hardware adding the core's fixed place in DRAM. Program images, the heap and the stack go in DRAM, so `PmWorkerProgramBase` moves to `0x10000000` and core 0's `PmBootPoint` into its region (`PmAbiVersion` 2); psim gets a DRAM window, off unless asked for. The same addresses in every core keep programs and the stub the same everywhere.
+>>>>>>> theirs
 
 Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-619**.
 
