@@ -18,8 +18,9 @@
 ;              assembled with --no-long-branches, no shadow bank, no
 ;              multiplier or divider, no WAIT, no stack and no DRAM.
 ; Registers: R8 the device's channel, R9 core 0's, R10 a message's words
-; after its header; R1-R7 and R13 scratch. RCALL keeps the return address in
-; R14 (no stack is used).
+; after its header; R1-R7, R13 and R14 scratch. RCALL keeps the return
+; address in R14 (no stack is used). Writes to core 0 wait while its channel is
+; full (TO_CORE0); the device takes every write.
 ; =============================================================================
 
 ; The I/O core has no shadow bank (boot_and_memory.md 5.3)
@@ -54,6 +55,14 @@ _pollAgain:
     ADD     R10, PmNetHeaderWords - 1
 .endmacro
 
+; Writes a word to core 0, waiting while its channel is full: a FIFO.W to a
+; full channel is dropped (particle_spec.md, FIFO.W). Changes R14.
+.macro TO_CORE0 reg, again
+%again:
+    FIFO.TRYW %reg, R9
+    BBRA.Z  R14, %again
+.endmacro
+
 ; R1 = the kind of the header in R1
 .macro KIND_OF
     SHIFTR  R1, PmNetKindShift
@@ -68,14 +77,16 @@ _fromDevice:
     KIND_OF
     LD      R2, PmNetKindDatagram
     SEQ     R2, R1
+    FBRA.NZ R2, _isDatagram
+    JUMP    _dropFromDevice
+_isDatagram:
+    LDI     R13, _configured
+    LD32    R2, (R13)                   ; 0 until a Config
     FBRA.Z  R2, _dropFromDevice
-    LDI     R13, _config_words
-    LD32    R2, (R13)                   ; myip: 0 until a Config
-    FBRA.Z  R2, _dropFromDevice
-    FIFO.W  R7, R9
+    TO_CORE0 R7, _w1
 _toCore0:
     FIFO.R  R1, R8
-    FIFO.W  R1, R9
+    TO_CORE0 R1, _w2
     SUB     R10, 1
     BBRA.NZ R10, _toCore0
     RCALL   _notify
@@ -134,22 +145,30 @@ _configWord:
     SUB     R6, 1
     BBRA    _configWord
 
-; A Status to core 0: link up (psim's device is always up), the address in use,
+; A Status to core 0 (after the Config is marked as given): link up (psim's device is always up), the address in use,
 ; and the datagrams dropped since the last Status
 _status:
-    LDI     R1, PmNetStatusBytes | (PmNetKindStatus << PmNetKindShift)
-    FIFO.W  R1, R9
-    LD      R1, 0
-    FIFO.W  R1, R9                      ; No remote address
-    FIFO.W  R1, R9                      ; No ports
+    LDI     R13, _configured
     LD      R1, 1
-    FIFO.W  R1, R9                      ; Link up
+    ST32    (R13), R1
+    LDI     R1, PmNetStatusBytes | (PmNetKindStatus << PmNetKindShift)
+    TO_CORE0 R1, _w3
+    LD      R1, 0
+    ; No remote address
+    TO_CORE0 R1, _w4
+    ; No ports
+    TO_CORE0 R1, _w5
+    LD      R1, 1
+    ; Link up
+    TO_CORE0 R1, _w6
     LDI     R13, _config_words
     LD32    R1, (R13)
-    FIFO.W  R1, R9                      ; The address in use (myip)
+    ; The address in use (myip)
+    TO_CORE0 R1, _w7
     LDI     R13, _dropped
     LD32    R1, (R13)
-    FIFO.W  R1, R9                      ; Dropped
+    ; Dropped
+    TO_CORE0 R1, _w8
     LD      R1, 0
     ST32    (R13), R1
     RCALL   _notify
@@ -176,4 +195,7 @@ _config_words:
     .word   0, 0, 0, 0, 0
 ; Datagrams dropped since the last Status
 _dropped:
+    .word   0
+; 1 once core 0 has sent a Config (myip may be 0, as in psim)
+_configured:
     .word   0

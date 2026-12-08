@@ -1,0 +1,22 @@
+# ThinServer for running StubOS by hand in psim (PM-630). From the repository
+# root (thinsrv's root_dir paths are relative to the folder it starts in):
+#
+#   make particleman-thinsrv-root
+#   <path to thinsrv> --config apps/particleman/thinsrv/thinsrv.toml
+#   build/tools/psim -C apps/particleman/stubos/boot.json --max-cycles 4000000000
+#
+# then `boot thinsrv` at StubOS's prompt (or wait for the countdown): StubOS
+# finds this server by a broadcast on port 9000 (PM-629). The boot test
+# (make test-particleman-boot) writes its own configuration instead.
+
+bind_addr = "127.0.0.1:9000"
+enforce_allowlist = true
+default_root_dir = "./build/particleman/thinsrv_root"
+default_read_only = true
+server_name = "ParticleMan (psim)"
+
+# psim's UDP device sends from 127.0.0.1
+[[clients]]
+ip = "127.0.0.1"
+root_dir = "./build/particleman/thinsrv_root"
+read_only = true

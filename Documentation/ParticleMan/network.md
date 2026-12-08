@@ -86,6 +86,8 @@ As built (phase 5, step 1): `firmware/particleman/io/io_core.asm` is the datagra
 * a Config from core 0 sets the board's addresses, and the I/O core answers with a Status (link up, the address in use, the messages dropped since the last Status), notified the same way;
 * anything else is dropped and counted, and so is a datagram from the device before the first Config: until then the board has no address.
 
+A write to a full channel is dropped (`FIFO.W` in particle_spec.md), so the I/O core writes to core 0 with `FIFO.TRYW` and waits while the channel is full (phase 5, step 4: a 1,028-byte `FILE_READ_RESP` is longer than a channel holds).
+
 It is built for the lean I/O core of 5.3: assembled with `--no-long-branches`, and using no stack, shadow bank, multiplier, divider, `WAIT` or DRAM. `make test-particleman-psim` runs it on a psim core configured that way (8 KiB, those features off, the UDP device on channel 0), with a core 0 that sends a message of no kind and a Config, checks the Status, and echoes a datagram from the host (which sends it again until the echo comes, since the first may arrive before the Config).
 
 ### 11.2 In psim

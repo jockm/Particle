@@ -8,10 +8,11 @@
 ;              Commands: help (or ?), set key=value, env [key], list and
 ;              boot [device].
 ;
-;              Boot devices: `mem`, the image already in memory at
-;              PmBootPoint (psim's --load, or a debugger: PM-627), and
-;              `thinsrv`, which is not in this build yet. Booting checks for
-;              'PART' at PmBootPoint and jumps to PmBootPoint + 4.
+;              Boot devices: `thinsrv`, PARTICLE.OS read from ThinServer
+;              through the I/O core (thinsrv_client.inc), and `mem`, the
+;              image already in memory at PmBootPoint (psim's --load, or a
+;              debugger: PM-627). Booting checks for 'PART' at PmBootPoint
+;              and jumps to PmBootPoint + 4.
 ;
 ;              Its variables are the OS's environment (PM-628): `key=value`
 ;              strings at PmStubOsEnvBase, each ending in a NUL, then an empty
@@ -19,10 +20,10 @@
 ;              values across a reset in hardware (StubOS stays resident, 600),
 ;              and an OS reads them where they are.
 ;
-;              It lives in PmStubOsBase..PmBootPoint: code from 0x0200; the
-;              stack, then the command line (128 bytes), below
-;              PmStubOsEnvBase; the variables above it. The console is
-;              channel 0.
+;              It lives in PmStubOsBase..PmBootPoint: code from 0x0200, the
+;              stack below 0x1800, the receive buffer at 0x1800, the command
+;              line at 0x1D80, and the variables at PmStubOsEnvBase. The
+;              console is channel 0; the I/O core is PmChanCore0Io.
 ;
 ; Registers: R0 is zero; R15 the stack. Routines take arguments in R1-R6 and
 ; say what they change; a routine that calls another keeps R14 on the stack.
@@ -35,13 +36,35 @@
 .define CountdownMs 2000      ; The autoboot countdown
 .define KeyPollCycles 8       ; About the cycles of one turn of the poll loop
 
-    VECTOR_TABLE _main
+; The vectors: reset; the I/O core's notifications (PmVectorNotify) are
+; taken and dropped, as StubOS polls its channel; any other trap is
+; unexpected (lib/vectors.inc)
+    RESET_SLOT _main
+    TRAP_SLOT_UNEXPECTED 1
+    TRAP_SLOT_BRANCH PmVectorNotify, _Notify
+    TRAP_SLOT_UNEXPECTED 3
+    TRAP_SLOT_UNEXPECTED 4
+    TRAP_SLOT_UNEXPECTED 5
+    TRAP_SLOT_UNEXPECTED 6
+    TRAP_SLOT_UNEXPECTED 7
+    TRAP_SLOT_UNEXPECTED 8
+    TRAP_SLOT_UNEXPECTED 9
+    TRAP_SLOT_UNEXPECTED 10
+    TRAP_SLOT_UNEXPECTED 11
+    TRAP_SLOT_UNEXPECTED 12
+    TRAP_SLOT_UNEXPECTED 13
+    TRAP_SLOT_UNEXPECTED 14
+    TRAP_SLOT_UNEXPECTED 15
+    UNEXPECTED_TRAP_ROUTINE
+
+_Notify:
+    RETI
 
 ; ---------------------------------------------------------------------------
 ; Reset
 ; ---------------------------------------------------------------------------
 _main:
-    LDI     R15, _lineBuf                 ; The stack: below the line and the variables
+    LDI     R15, _rxBuf                   ; The stack: below the buffers
     LDI     R2, _sBanner
     RCALL   _PutStr
 
@@ -65,7 +88,7 @@ _countPoll:
     LD      R2, 0                         ; No device named
     RCALL   _Boot
     LD      R5, 0
-    JUMP    _prompt
+    JUMP    _promptClear
 
 _countKey:
     FIFO.R  R5, R0                        ; The key: Enter is dropped, any
@@ -82,10 +105,13 @@ _countEnter:
 _countDone:
     LD      R1, 10
     FIFO.W  R1, R0
+    BRA     _prompt                       ; With the key in R5
 
 ; ---------------------------------------------------------------------------
 ; The prompt. R5: a key already typed (0: none)
 ; ---------------------------------------------------------------------------
+_promptClear:
+    LD      R5, 0                         ; No key typed yet
 _prompt:
     LDI     R2, _sPrompt
     RCALL   _PutStr
@@ -94,7 +120,7 @@ _prompt:
     LDI     R2, _lineBuf
     RCALL   _SkipSpaces
     LD8     R1, (R2)
-    BRA.Z   R1, _prompt                   ; An empty line
+    BRA.Z   R1, _promptClear                   ; An empty line
 
     LDI     R3, _wHelp
     RCALL   _MatchWord
@@ -120,17 +146,17 @@ _prompt:
     RCALL   _PutStr
     LDI     R2, _sTryHelp
     RCALL   _PutStr
-    JUMP    _prompt
+    JUMP    _promptClear
 
 _cmdHelp:
     LDI     R2, _sHelp
     RCALL   _PutLines
-    JUMP    _prompt
+    JUMP    _promptClear
 
 _cmdList:
     LDI     R2, _sList
     RCALL   _PutLines
-    JUMP    _prompt
+    JUMP    _promptClear
 
 ; boot [device]
 _cmdBoot:
@@ -140,7 +166,7 @@ _cmdBoot:
     LD      R2, 0                         ; None: bootdev
 _cmdBootNamed:
     RCALL   _Boot                         ; Returns only if it can't boot
-    JUMP    _prompt
+    JUMP    _promptClear
 
 ; set key=value: an empty value removes the variable
 _cmdSet:
@@ -164,51 +190,20 @@ _setEq:
     SUB     R4, R3                        ; The key's length
     JUMP.Z  R4, _setUsage
     ADD     R2, 1                         ; The value
-    PUSH32  R2
-    PUSH32  R3
-    PUSH32  R4
+    LD      R5, R2
     LD      R2, R3
     LD      R3, R4
-    RCALL   _EnvRemove
-    POP32   R4
-    POP32   R3
-    POP32   R2
-    LD8     R1, (R2)
-    JUMP.Z  R1, _prompt                   ; No value: removed
-    ; Room for key=value and its NUL, and the closing NUL?
-    LD      R6, R2
-    RCALL   _StrLen                       ; R1 = the value's length
-    LD      R7, R1
-    ADD     R7, R4
-    ADD     R7, 2                         ; '=' and the NUL
-    RCALL   _EnvEnd                       ; R1 = the closing NUL
-    LD      R8, R1
-    ADD     R1, R7                        ; Where the closing NUL goes
-    LDI     R9, PmStubOsEnvBase + PmStubOsEnvBytes - 1
-    SLE     R1, R9
+    RCALL   _EnvSet
     JUMP.Z  R1, _setNoRoom
-    ; Copy the key, '=', the value and its NUL, then the closing NUL
-_setCopyKey:
-    LD8     R1, (R3++)
-    ST8     (R8++), R1
-    SUB     R4, 1
-    BBRA.NZ R4, _setCopyKey
-    LDI     R1, 61
-    ST8     (R8++), R1
-_setCopyValue:
-    LD8     R1, (R2++)
-    ST8     (R8++), R1
-    BBRA.NZ R1, _setCopyValue
-    ST8     (R8), R0
-    JUMP    _prompt
+    JUMP    _promptClear
 _setUsage:
     LDI     R2, _sSetUsage
     RCALL   _PutStr
-    JUMP    _prompt
+    JUMP    _promptClear
 _setNoRoom:
     LDI     R2, _sNoRoom
     RCALL   _PutStr
-    JUMP    _prompt
+    JUMP    _promptClear
 
 ; env [key]
 _cmdEnv:
@@ -238,19 +233,19 @@ _envKeyEnd:
     RCALL   _PutStr
     LD      R1, 10
     FIFO.W  R1, R0
-    JUMP    _prompt
+    JUMP    _promptClear
 _envNotSet:
     ST8     (R8), R0                      ; The key alone, then the message
     LD      R2, R3
     RCALL   _PutStr
     LDI     R2, _sNotSet
     RCALL   _PutStr
-    JUMP    _prompt
+    JUMP    _promptClear
 _envAll:
     LDI     R2, PmStubOsEnvBase
 _envEach:
     LD8     R1, (R2)
-    JUMP.Z  R1, _prompt
+    JUMP.Z  R1, _promptClear
     RCALL   _PutStr                       ; Leaves R2 past the NUL
     LD      R1, 10
     FIFO.W  R1, R0
@@ -290,9 +285,11 @@ _Boot:
     RCALL   _PutStr
     JUMP    .bootFailed
 .bootThinsrv:
-    LDI     R2, _sNoThinsrv
+    RCALL   _BootThinsrv
+    BRA.Z   R1, .bootFailed
+    LDI     R2, _sBootThinsrv
     RCALL   _PutStr
-    JUMP    .bootFailed
+    BRA     .bootImage
 
 .bootMem:
     LDI     R2, _sBootMem
@@ -540,6 +537,70 @@ _EnvRemove:
     POP32   R14
     RRET
 
+; _EnvSet: sets the variable whose key is the R3 bytes at R2 to the string
+; at R5, or removes it when that is empty. R1 = 1, or 0 when there is no room
+; (it is then not set). Changes R1-R9, R13.
+_EnvSet:
+    PUSH32  R14
+    PUSH32  R2
+    PUSH32  R3
+    PUSH32  R5
+    RCALL   _EnvRemove
+    POP32   R5
+    POP32   R3
+    POP32   R2
+    LD8     R1, (R5)
+    BRA.Z   R1, .esDone                   ; No value: removed
+    ; Room for key=value and its NUL, and the closing NUL?
+    LD      R6, R5
+    RCALL   _StrLen                       ; R1 = the value's length
+    LD      R7, R1
+    ADD     R7, R3
+    ADD     R7, 2                         ; '=' and the NUL
+    RCALL   _EnvEnd                       ; R1 = the closing NUL
+    LD      R8, R1
+    ADD     R1, R7                        ; Where the closing NUL goes
+    LDI     R9, PmStubOsEnvBase + PmStubOsEnvBytes - 1
+    SLE     R1, R9
+    BRA.Z   R1, .esNoRoom
+.esKey:
+    LD8     R1, (R2++)
+    ST8     (R8++), R1
+    SUB     R3, 1
+    BBRA.NZ R3, .esKey
+    LDI     R1, 61                        ; '='
+    ST8     (R8++), R1
+.esValue:
+    LD8     R1, (R5++)
+    ST8     (R8++), R1
+    BBRA.NZ R1, .esValue
+    ST8     (R8), R0
+.esDone:
+    LD      R1, 1
+    POP32   R14
+    RRET
+.esNoRoom:
+    LD      R1, 0
+    POP32   R14
+    RRET
+
+; _EnvGet: R1 = the value of the variable named by the string at R2, or 0
+; when it isn't set. Changes R1-R7, R13.
+_EnvGet:
+    PUSH32  R14
+    LD      R6, R2
+    RCALL   _StrLen
+    LD      R3, R1
+    RCALL   _EnvFind
+    FBRA.Z  R1, .egDone
+    ADD     R1, R3
+    ADD     R1, 1                         ; Past "key="
+.egDone:
+    POP32   R14
+    RRET
+
+.include "firmware/particleman/stubos/thinsrv_client.inc"
+
 ; ---------------------------------------------------------------------------
 ; Text
 ; ---------------------------------------------------------------------------
@@ -555,7 +616,7 @@ _sHelp:       .asciz "help, ?          this help\n"
               .asciz "list             the boot devices\n"
               .asciz "boot [device]    boot from the device, or from bootdev\n"
               .byte  0
-_sList:       .asciz "thinsrv  ThinServer at ip and port (not in this build yet)\n"
+_sList:       .asciz "thinsrv  ThinServer at ip (found by a broadcast if not set) and port\n"
               .asciz "mem      PARTICLE.OS already in memory at 0x2000\n"
               .byte  0
 _sSetUsage:   .asciz "usage: set key=value\n"
@@ -564,7 +625,7 @@ _sNotSet:     .asciz ": not set\n"
 _sBadDev:     .asciz "boot: no device "
 _sTryList:    .asciz " (try list)\n"
 _sNoBootdev:  .asciz "boot: bootdev is not set, so name a device\n"
-_sNoThinsrv:  .asciz "boot: thinsrv is not in this build yet\n"
+_sBootThinsrv: .asciz "Booting PARTICLE.OS from thinsrv\n"
 _sBootMem:    .asciz "Booting PARTICLE.OS from mem\n"
 _sNotOs:      .asciz "boot: no PARTICLE.OS at 0x2000 (it doesn't start with PART)\n"
 _wHelp:       .asciz "help"
@@ -577,7 +638,11 @@ _wBootdev:    .asciz "bootdev"
 _wMem:        .asciz "mem"
 _wThinsrv:    .asciz "thinsrv"
 
-; The command line, just below the variables; the stack is below it
+; The receive buffer (RxWords words); the stack is below it
+.org 0x1800
+_rxBuf:
+    .byte   0
+; The command line, just below the variables
 .org PmStubOsEnvBase - 128
 _lineBuf:
     .byte   0

@@ -67,6 +67,8 @@ To let `PARTICLE.OS` use the same image format as everything else (section [7.2]
 
 On ThinServer, StubOS opens a session, reads the file with `FILE_OPEN` and `FILE_READ` (up to 1,024 bytes a datagram), and closes the session. ThinServer's sandbox rejects absolute paths, so the file is `PARTICLE.OS` at the sandbox root (605; section [9.1](devices_and_files.md#91-the-namespace) places the rest).
 
+As built (phase 5, step 4): `boot thinsrv` (`firmware/particleman/stubos/thinsrv_client.inc`) goes through the I/O core. StubOS sends it a Config from `myip`, `netmask` and `gateway` (0 when not set), then finds the server (PM-629): at `ip` if it is set, otherwise by a broadcast to `port`, after which `ip` is set to the server that answered. It opens its session (`session_id` 1, titled `StubOS`), opens `PARTICLE.OS` for reading, checks that it fits below the top of memory with 4 KB to spare, and reads it with `FILE_READ`s of 1,008 bytes (ThinServer's largest), 4 in flight; answers may come in any order and are matched by offset. A request with no answer in 500 ms is sent again, with the same `seq` (ThinServer answers a repeat with its first answer), up to 6 times. Then `FILE_CLOSE`, `SESSION_CLOSE`, and the jump. StubOS polls its channel and drops the I/O core's notifications (vector 2). In psim: `make test-particleman-boot THINSRV=<path to thinsrv>`, or by hand with `apps/particleman/thinsrv/thinsrv.toml` (its comment says how).
+
 ---
 
 ## 5. Memory maps (proposed)

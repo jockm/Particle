@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman particleman-bench-asm
+.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot particleman-thinsrv-root test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -42,6 +42,9 @@ particleman-help:
 	@echo "  make test-particleman-psim  - Phases 4-5: psim's UDP device, console input and NI_RESET; the I/O core's service"
 	@echo "  make test-particleman-os    - Phase 5: the test PARTICLE.OS (--type os), packed and booted at PmBootPoint"
 	@echo "  make test-particleman-stubos - Phase 5: StubOS's prompt, variables, list and boot, with console input"
+	@echo "  make test-particleman-boot THINSRV=<path to thinsrv>"
+	@echo "                              - Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (skipped without THINSRV)"
+	@echo "  make particleman-thinsrv-root - The folder apps/particleman/thinsrv/thinsrv.toml serves, with the test PARTICLE.OS"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -268,7 +271,7 @@ test-particleman-os: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_OS_DIR)/test_os.act (expect: R1=0x0000600D)"
-	@$(PBUILD) --type os $(PM_OS_DIR)/test_os.act -o $(PM_BUILD_DIR)/test_os.bin
+	@$(PBUILD) --type os $(PM_OS_DIR)/test_os.act $(PM_OS_DIR)/ballast.act -o $(PM_BUILD_DIR)/test_os.bin
 	@$(PYTHON) $(PM_IMAGE) extract $(PM_BUILD_DIR)/test_os.bin --base $(PM_BOOT_POINT) -o $(PM_TEST_OS)
 	@$(PYTHON) $(PM_IMAGE) seal $(PM_TEST_OS)
 	@$(PYTHON) $(PM_IMAGE) check $(PM_TEST_OS) > /dev/null
@@ -294,7 +297,32 @@ test-particleman-stubos: test-particleman-os
 	@echo "[PASS] ParticleMan StubOS tests"
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos
+# Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (PM-625).
+# boot_test.py writes thinsrv's configuration (PM-630), starts it, and runs
+# boot.json (StubOS on core 0, the I/O core with the UDP device) twice: with ip
+# set, and with ip found by a broadcast (PM-629). Without THINSRV it is
+# skipped, and passes.
+THINSRV ?=
+test-particleman-boot: test-particleman-stubos
+	@mkdir -p $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@echo "----------------------------------------------------------------"
+	@if [ -z "$(THINSRV)" ]; then \
+		echo "[SKIP] ParticleMan boot from thinsrv: give THINSRV=<path to thinsrv> to run it"; \
+	else \
+		$(PYTHON) apps/particleman/stubos/boot_test.py $(PSIM) apps/particleman/stubos/boot.json \
+			$(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan boot from thinsrv"; exit 1; }; \
+		echo "[PASS] ParticleMan boot from thinsrv"; \
+	fi
+	@$(DOT_CLEAN_CMD)
+
+# For running StubOS by hand against thinsrv (apps/particleman/thinsrv/thinsrv.toml)
+particleman-thinsrv-root: test-particleman-os
+	@mkdir -p $(PM_BUILD_DIR)/thinsrv_root
+	@cp $(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv_root/PARTICLE.OS
+	@echo "Wrote $(PM_BUILD_DIR)/thinsrv_root/PARTICLE.OS"
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

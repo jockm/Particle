@@ -6,8 +6,9 @@ order.
   stubos_test.py PSIM STUBOS_BIN STUBOS_BOOTMEM_BIN PARTICLE_OS
 
 1. A session (SESSION): the countdown stopped by the first key, then help,
-   list, env and set, mistakes, boot from bootdev (thinsrv: not in this build
-   yet), and boot mem, which runs the test OS (R1=0x600D).
+   list, env and set, mistakes, then bootdev set to mem and boot, which runs
+   the test OS (R1=0x600D). (Booting from thinsrv needs the I/O core:
+   boot_test.py.)
 2. The autoboot: StubOS built with bootdev=mem, no key pressed. psim runs at
    100 kHz, so the 2 s countdown is short.
 
@@ -29,8 +30,8 @@ SESSION = (
     "env\n"
     "foo bar\n"
     "boot nosuch\n"
+    "set bootdev=mem\n"
     "boot\n"
-    "boot mem\n"
 )
 
 EXPECT_SESSION = [
@@ -39,7 +40,7 @@ EXPECT_SESSION = [
     "stubos> help",
     "boot [device]    boot from the device, or from bootdev",
     "stubos> list",
-    "thinsrv  ThinServer at ip and port",
+    "thinsrv  ThinServer at ip (found by a broadcast if not set) and port",
     "mem      PARTICLE.OS already in memory at 0x2000",
     "stubos> env",
     "bootdev=thinsrv",
@@ -59,9 +60,8 @@ EXPECT_SESSION = [
     "unknown command: foo bar (try help)",
     "stubos> boot nosuch",
     "boot: no device nosuch (try list)",
+    "stubos> set bootdev=mem",
     "stubos> boot",
-    "boot: thinsrv is not in this build yet",
-    "stubos> boot mem",
     "Booting PARTICLE.OS from mem",
     "ParticleMan test OS: loaded whole, booted",
     "R1=0x0000600D",

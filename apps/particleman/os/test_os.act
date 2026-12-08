@@ -1,13 +1,16 @@
 // apps/particleman/os/test_os.act
 // The test PARTICLE.OS (--type os, PM-626): it checks that StubOS loaded all
 // of it, by summing its own image as the packer did (FileChecksum), prints a
-// line, and returns 0x600D (or 0xBAD when the sum is wrong) to StubOS. It is
-// over 1,024 bytes, so a load from ThinServer takes several reads (PM-625).
+// line, and returns 0x600D (or 0xBAD when it is wrong) to StubOS. Its ballast
+// (ballast.act, 5 KB of words that each say where they belong) makes it long
+// enough that a load from ThinServer takes 7 reads, more than StubOS keeps in
+// flight (PM-625), and shows a read put in the wrong place.
 // expect: R1=0x0000600D
 
 package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
+
 
 void print_str(string s) {
     u32 i = 0;
@@ -33,9 +36,17 @@ u32 image_sum(u32 base) {
 
 u32 main() {
     u32 base = abi.PmBootPoint;
-    if (peek32(base + abi.PmImageSizeOffset) <= 1024) {
+    if (peek32(base + abi.PmImageSizeOffset) <= 4 * 1008) {
         print_str("test OS: too small to need several reads\n");
         return 0xBAD;
+    }
+    u32 want = 0;
+    for (u32 i : 0..BallastWords) {
+        want = want + BallastStep;
+        if (ballast[i] != want) {
+            print_str("test OS: a word of the ballast is out of place\n");
+            return 0xBAD;
+        }
     }
     if (image_sum(base) != peek32(base + abi.PmImageFileChecksumOffset)) {
         print_str("test OS: the image is not what was packed\n");
