@@ -64,8 +64,9 @@ class CodeGen extends Checker {
   final int stackTop;
 
   /// What is made (`--emit`): `bare` or `program` (see
-  /// [CompileOptions.emit]).
-  final String emit;
+  /// [CompileOptions.emit]). Not called `emit`: that is the method that
+  /// writes a line of assembly.
+  final String emitKind;
 
   /// The name a `program` image carries in its header.
   final String imageName;
@@ -73,7 +74,7 @@ class CodeGen extends Checker {
   /// A ParticleMan program for the worker stub (`--emit program`): an image
   /// header at PmWorkerProgramBase and no vector table
   /// (Documentation/ParticleMan/contracts.md).
-  bool get _programMode => emit == 'program';
+  bool get _programMode => emitKind == 'program';
 
   CodeGen(
       {bool boundsCheck = true,
@@ -87,7 +88,7 @@ class CodeGen extends Checker {
             predefinedConstants, stackTop, emit, imageName);
 
   CodeGen._(this.backend, this.boundsCheck, this.referenceCheck,
-      Map<String, int> predefinedConstants, this.stackTop, this.emit, this.imageName)
+      Map<String, int> predefinedConstants, this.stackTop, this.emitKind, this.imageName)
       : super(backend, predefinedConstants: predefinedConstants) {
     backend.referenceCheck = referenceCheck;
   }
