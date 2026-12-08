@@ -964,6 +964,14 @@ void main() {
           throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('trap handlers'))));
     });
 
+    test('the startup code gives the allocator the heap start the loader wrote', () {
+      final asm = compileSource('u32 main() { return 7; }', emit: 'program');
+      final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('RCALL   _main'));
+      expect(start, contains('LD      R14, 20'), reason: "the stub's HeapStart word");
+      expect(start, contains('LOAD32  R13, _heap_ptr'));
+      expect(start, contains('ST32    (R13), R1'));
+    });
+
     test('the default output is unchanged: a vector table and no image header', () {
       final asm = compileSource('void main() { }');
       expect(asm, contains('_vector_reset'));
@@ -1021,7 +1029,7 @@ void main() {
       expect(asm, isNot(contains('LEA     R14')));
     });
 
-    test('a module has ModuleMain, and no main, fast globals, trap handlers or allocation', () {
+    test('a module has ModuleMain, and no main, fast globals or trap handlers', () {
       Matcher error(String text) =>
           throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
       expect(() => compileSource('u32 f() { return 1; }', emit: 'module'), error("no 'ModuleMain'"));
@@ -1031,12 +1039,29 @@ void main() {
           error('no zero page'));
       expect(() => compileSource('trap(3) onTick() { } void ModuleMain() { }', emit: 'module'),
           error('trap handlers'));
-      expect(
-          () => compileSource('''
-            type P { u32 x; };
-            void ModuleMain() { P a = P.create(); a.x = 1; a.destroy(); }
-          ''', emit: 'module'),
-          error('allocates'));
+    });
+
+    test("a module allocates with its host's allocator, through the host import", () {
+      final asm = compileSource('''
+        type P { u32 x; };
+        u32 ModuleMain() { P a = P.create(); a.x = 1; a.destroy(); return 0; }
+      ''', emit: 'module');
+      expect(asm, isNot(contains('RCALL   _rt_')));
+      final body = functionBody(asm, 'ModuleMain');
+      expect(body, contains('LEA     R14, _PmImportSlot0'));
+      expect(body, contains('LD      R12, 0'), reason: 'allocZero');
+      expect(body, contains('LD      R12, 1'), reason: 'free');
+      expect(asm, contains('.word   0, _PmImports - _PmImageStart, 0'),
+          reason: 'the header, written again once the host was needed');
+      final table = asm.substring(asm.indexOf('_PmImports:'));
+      expect(table, contains('.asciz  "host"'));
+      expect(table, contains('.half   1, 0'), reason: 'the host interface 1.0');
+    });
+
+    test('a module that does not allocate has no imports', () {
+      final asm = compileSource('u32 ModuleMain() { return 1; }', emit: 'module');
+      expect(asm, contains('.word   0, 0, 0'));
+      expect(asm, isNot(contains('_PmImports')));
     });
   });
 

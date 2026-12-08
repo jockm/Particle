@@ -21,6 +21,10 @@ PM_LIB_HOST_SRC  := $(PM_TEST_DIR)/library_host.asm
 # Import tests: the calc library (a package) and where it is loaded beside a program
 PM_CALC_SRC      := $(PM_TEST_DIR)/calc/calc.act
 PM_CALC_AT       := 0x6000
+# Where the program's heap starts, past calc (PM-620): preloaded into the stub's
+# HeapStart word, as the loader will write it
+PM_HEAP_START    := 0x7000
+PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOffset" { printf "0x%X", $$3 }' lib/particleman/abi/abi.inc)
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
@@ -148,7 +152,9 @@ test-particleman-libraries: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # PM_CALC_AT; each apps/particleman/tests/imp_*.act is built with --emit program,
 # bound to it (pm_image.py bind, standing in for the loader: it checks the
 # version and fills the import slot), and run by the worker stub with the
-# library beside it. Its "// expect:" line is what the stub must print.
+# library beside it. The program is calc's host too: calc's allocations go to
+# the program's allocator (PM-619), whose heap starts at PM_HEAP_START, past
+# calc (PM-620). The test's "// expect:" line is what the stub must print.
 test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "==> ParticleMan: the calc library..."
@@ -158,6 +164,8 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@$(PYTHON) $(PM_IMAGE) link $(PM_BUILD_DIR)/calc.a.bin $(PM_BUILD_DIR)/calc.b.bin \
 		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/calc.mod
 	@$(PYTHON) $(PM_IMAGE) place $(PM_BUILD_DIR)/calc.mod --at $(PM_CALC_AT) -o $(PM_BUILD_DIR)/calc.placed.bin
+	@$(PYTHON) -c "import struct, sys; open(sys.argv[1], 'wb').write(struct.pack('<I', int(sys.argv[2], 0)))" \
+		$(PM_BUILD_DIR)/heap_start.bin $(PM_HEAP_START)
 	@failed=0; \
 	for src in $(PM_TEST_DIR)/imp_*.act; do \
 		base=$$(basename "$$src" .act); \
@@ -169,8 +177,11 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		$(PYTHON) $(PM_IMAGE) extract "$(PM_BUILD_DIR)/$$base.bin" --base $(PM_PROGRAM_BASE) -o "$$prg" > /dev/null || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) seal "$$prg" > /dev/null || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) bind "$$prg" --library "$(PM_BUILD_DIR)/calc.mod@$(PM_CALC_AT)" -o "$$prg.bound" || { failed=1; continue; }; \
+		$(PYTHON) $(PM_IMAGE) bind "$(PM_BUILD_DIR)/calc.placed.bin" --host "$$prg@$(PM_PROGRAM_BASE)" \
+			-o "$(PM_BUILD_DIR)/calc.$$base.bin" || { failed=1; continue; }; \
 		out=$$($(PSIM) --no-exit-on-reset --load "$$prg.bound@$(PM_PROGRAM_BASE)" \
-			--load "$(PM_BUILD_DIR)/calc.placed.bin@$(PM_CALC_AT)" $(PM_STUB_BIN)); code=$$?; \
+			--load "$(PM_BUILD_DIR)/calc.$$base.bin@$(PM_CALC_AT)" \
+			--load "$(PM_BUILD_DIR)/heap_start.bin@$(PM_HEAP_START_AT)" $(PM_STUB_BIN)); code=$$?; \
 		echo "$$out" | grep -F 'exit 0x' || echo "$$out" | tail -3; \
 		if [ $$code -ne 0 ]; then echo "[FAIL] psim ended with exit $$code"; failed=1; \
 		elif ! echo "$$out" | grep -qF "$$want"; then echo "[FAIL] expected '$$want'"; failed=1; fi; \

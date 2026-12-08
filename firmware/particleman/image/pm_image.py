@@ -20,12 +20,14 @@ finishes the image:
   pm_image.py place IMAGE --at ADDR -o OUT
         a module as a loader puts it at ADDR: each relocated word gets ADDR added
         (for psim's --load; the checksums no longer match, as in memory)
-  pm_image.py bind IMAGE --library LIB@ADDR [--library ...] -o OUT
+  pm_image.py bind IMAGE [--library LIB@ADDR ...] [--host HOST@ADDR] -o OUT
         an image's imports linked as a loader links them: for each library it
         imports, the library given with that name, its version checked (the same
         major version, a minor version at least the one imported), and its
         dispatcher's address (with the library at ADDR) written into the import's
-        slot. Place a module first, then bind it.
+        slot. The import named "host" is the allocator of whoever loaded it (a
+        program that imports libraries exports it), given with --host. Place a
+        module first, then bind it.
 
 The header's layout and every number come from
 firmware/particleman/abi/particleman_abi.json (the PmImage group), through gen_abi.py.
@@ -157,9 +159,12 @@ def validate(data):
         if field(data, "LoadAddress") != C["PmWorkerProgramBase"]:
             problems.append(f"a program loads at 0x{C['PmWorkerProgramBase']:X}, "
                             f"not 0x{field(data, 'LoadAddress'):X}")
-        for table in ("Exports", "Relocs"):
-            if field(data, table):
-                problems.append(f"a program has no {table.lower()} yet")
+        if field(data, "Relocs"):
+            problems.append("a program has no relocs yet")
+        if field(data, "Exports") and HEADER <= field(data, "Exports") < len(data) and \
+                u32(data, field(data, "Exports")) != C["PmHostExportCount"]:
+            problems.append("a program's only exports are its allocator, as a host: "
+                            f"{C['PmHostExportCount']} of them")
     return problems
 
 
@@ -231,11 +236,16 @@ def imports_of(data):
     return out
 
 
-def bind(data, libraries):
+HOST = "host"
+
+
+def bind(data, libraries, host=None):
     """`data` (an image, or a module already placed) with each import's slot holding
     the dispatcher's address of the library of that name. `libraries` is a list of
     (library image, address it is loaded at); each library must be a good, sealed
-    library of a version the import accepts."""
+    library of a version the import accepts. `host` is (image, address) of whoever
+    loads `data`, for its import named "host": an image that exports the
+    allocator (PmHostExportCount exports), its version in LibVersion."""
     problems = validate(data)
     if problems:
         raise ImageError(problems)
@@ -247,10 +257,20 @@ def bind(data, libraries):
         if lib_problems:
             raise ImageError([f"library {name_of(lib)}: {q}" for q in lib_problems])
         by_name[name_of(lib)] = (lib, at)
+    if host is not None:
+        image, at = host
+        host_problems = validate(image)
+        exports = field(image, "Exports")
+        if not exports or u32(image, exports) != C["PmHostExportCount"]:
+            host_problems.append("it doesn't export an allocator (a program does when it imports libraries)")
+        if host_problems:
+            raise ImageError([f"host {name_of(image)}: {q}" for q in host_problems])
+        by_name[HOST] = (image, at)
     out = bytearray(data)
     for name, major, minor, slot in imports_of(data):
         if name not in by_name:
-            problems.append(f"it imports library '{name}', which was not given")
+            problems.append("it allocates, so it needs a host (--host)" if name == HOST
+                            else f"it imports library '{name}', which was not given")
             continue
         lib, at = by_name[name]
         have = (field(lib, "LibVersionMajor"), field(lib, "LibVersionMinor"))
@@ -442,7 +462,8 @@ def main(argv):
     p.add_argument("-o", "--output", required=True)
     p = sub.add_parser("bind")
     p.add_argument("image")
-    p.add_argument("--library", action="append", required=True, metavar="LIB@ADDR")
+    p.add_argument("--library", action="append", default=[], metavar="LIB@ADDR")
+    p.add_argument("--host", metavar="HOST@ADDR")
     p.add_argument("-o", "--output", required=True)
     args = ap.parse_args(argv)
     shown = getattr(args, "image", None) or getattr(args, "raw", None) or args.raw_a
@@ -469,13 +490,15 @@ def main(argv):
             Path(args.output).write_bytes(bytes(data))
             print(f"pm_image: {args.output}: {name_of(data)} placed at 0x{args.at:X}")
         else:
-            libraries = []
-            for spec in args.library:
+            def image_at(option, spec):
                 path, sep, at = spec.rpartition("@")
                 if not sep or not path:
-                    raise ImageError([f"--library {spec}: give it as FILE@ADDRESS"])
-                libraries.append((Path(path).read_bytes(), number(at)))
-            data = bind(Path(args.image).read_bytes(), libraries)
+                    raise ImageError([f"{option} {spec}: give it as FILE@ADDRESS"])
+                return Path(path).read_bytes(), number(at)
+
+            libraries = [image_at("--library", spec) for spec in args.library]
+            host = image_at("--host", args.host) if args.host else None
+            data = bind(Path(args.image).read_bytes(), libraries, host)
             Path(args.output).write_bytes(bytes(data))
             names = ", ".join(f"{n} {a}.{b}" for n, a, b, _ in imports_of(data))
             print(f"pm_image: {args.output}: {name_of(data)} bound to {names}")

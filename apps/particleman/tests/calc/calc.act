@@ -33,3 +33,13 @@ pub u32 scaled(u32 a, u32 b) {
     u32 i = 0;
     return twice(ops[i](a, b));
 }
+
+// Export 4: a heap array. The library allocates it with its host's allocator
+// (PM-619), so it is on the program's heap, and the program owns and frees it
+pub u32[] squares(u32 n) {
+    u32 a[] = u32.createArray(n);
+    for (u32 i : 0..n) {
+        a[i] = i * i;
+    }
+    return a;
+}

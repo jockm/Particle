@@ -280,10 +280,11 @@ class Modules(unittest.TestCase):
             self.assertEqual((d / "p.prg").read_bytes(), bytes(program_image()))
 
 
-def library_image(names=(b"add", b"count")):
+def library_image(names=(b"add", b"count"), kind=C["PmKindLibrary"]):
     """A library laid out as the compiler's --emit library lays it out: the header,
-    the name, the dispatcher (its entry), then the export table and the names."""
-    data = program_image(code=b"\x00\x00" * 4, kind=C["PmKindLibrary"])
+    the name, the dispatcher (its entry), then the export table and the names. With
+    kind None, a program that exports its allocator as a host (the names given)."""
+    data = program_image(code=b"\x00\x00" * 4, kind=kind)
     dispatcher = pm_image.field(data, "Entry")
     table = len(data)
     fixed = C["PmExportsFixedBytes"]
@@ -413,6 +414,37 @@ class Imports(unittest.TestCase):
                     "-o", str(d / "prog.bound")]
             self.assertEqual(pm_image.main(argv), 0)
             self.assertNotEqual((d / "prog.bound").read_bytes(), bytes(self.prog))
+
+
+class Host(unittest.TestCase):
+    def setUp(self):
+        self.host = with_version(library_image((b"allocZero", b"free", b"realloc"), kind=None),
+                                 C["PmHostVersionMajor"], C["PmHostVersionMinor"])
+        self.module = importer_image(b"host", C["PmHostVersionMajor"], C["PmHostVersionMinor"])
+
+    def test_a_program_may_export_its_allocator(self):
+        self.assertEqual(pm_image.validate(self.host), [])
+        two = library_image((b"allocZero", b"free"), kind=None)
+        self.assertIn("only exports are its allocator", " / ".join(pm_image.validate(two)))
+
+    def test_bind_writes_the_hosts_dispatcher(self):
+        bound = pm_image.bind(self.module, [], (self.host, 0x1000))
+        slot = pm_image.imports_of(self.module)[0][3]
+        dispatcher = pm_image.u32(self.host, pm_image.field(self.host, "Exports") + C["PmExportsDispatcherOffset"])
+        self.assertEqual(pm_image.u32(bound, slot), 0x1000 + dispatcher)
+
+    def test_bind_needs_the_host(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "needs a host"):
+            pm_image.bind(self.module, [])
+
+    def test_the_host_exports_an_allocator(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "doesn't export an allocator"):
+            pm_image.bind(self.module, [], (program_image(), 0x1000))
+
+    def test_the_host_interface_version(self):
+        newer = with_version(bytearray(self.host), C["PmHostVersionMajor"] + 1, 0)
+        with self.assertRaisesRegex(pm_image.ImageError, "major version must be the same"):
+            pm_image.bind(self.module, [], (newer, 0x1000))
 
 
 if __name__ == "__main__":

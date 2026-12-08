@@ -123,6 +123,31 @@ class CodeGen extends Checker {
   /// their dispatchers (modules.md, 7.5). Set by the driver.
   Map<String, ImportedLibrary> dynamicLibraries = const {};
 
+  /// The library name a module or library imports its host's allocator as
+  /// (PM-619): a program, or core 0's kernel, exports it.
+  static const hostImportName = 'host';
+
+  /// The host's exports, in index order (PmHostAllocZero, PmHostFree,
+  /// PmHostRealloc), and the runtime routine each is.
+  static const hostExports = {
+    'allocZero': 'rt_alloc_zero',
+    'free': 'rt_free',
+    'realloc': 'rt_realloc',
+  };
+
+  /// A module or library whose code allocates: it imports [hostImportName],
+  /// whose slot comes after those of [dynamicLibraries].
+  bool _usesHost = false;
+
+  /// A program that imports libraries exports its allocator to them, as
+  /// their host (PM-619).
+  bool get _exportsHost => _programMode && dynamicLibraries.isNotEmpty;
+
+  /// The header line giving the Exports, Imports and Relocs offsets of a
+  /// module or library, by its index in [asm]: written again when the code
+  /// turns out to need [hostImportName].
+  int? _picTablesLine;
+
   CodeGen(
       {bool boundsCheck = true,
       bool referenceCheck = true,
@@ -327,10 +352,25 @@ class CodeGen extends Checker {
       if (!f.isInline && f.body != null && _libraryOf(f.name) == null) {
         final from = asm.length;
         genFunc(f);
-        if (_pic) _checkNoAllocation(f.name, from);
+        if (_pic) _routeAllocation(f.name, from);
       }
     }
-    if (_libraryMode) _emitDispatcher();
+    if (_exportsHost) {
+      exports
+        ..clear()
+        ..addAll(hostExports.keys);
+      _exportLabels
+        ..clear()
+        ..addAll(hostExports);
+    }
+    if (_libraryMode || _exportsHost) _emitDispatcher();
+    if (_pic && _usesHost && dynamicLibraries.isEmpty) {
+      // The header said there were no imports: now there is the host
+      final at = asm.length;
+      _emitPicTables();
+      asm[_picTablesLine!] = asm.removeLast();
+      assert(asm.length == at);
+    }
 
     // Emit global variable data section AFTER all code
     final emitGlobals = dataDecls
@@ -429,8 +469,8 @@ class CodeGen extends Checker {
       asm.add('');
     }
 
-    if (_libraryMode) _emitExportTable();
-    if (dynamicLibraries.isNotEmpty) _emitImportTable();
+    if (_libraryMode || _exportsHost) _emitExportTable();
+    if (dynamicLibraries.isNotEmpty || _usesHost) _emitImportTable();
     if (!_pic) {
       asm.add(
           '; ------------------------------------------------------------------------------');
@@ -689,10 +729,12 @@ class CodeGen extends Checker {
     emit('.word   _PmImageName - _PmImageStart', 'Name');
     if (dynamicLibraries.isEmpty) {
       emit('.word   0, 0, 0', 'Exports, Imports, Relocs: none');
+      emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
     } else {
-      emit('.word   0, _PmImports - _PmImageStart, 0', 'Exports: none; Imports; Relocs: none');
+      emit('.word   _PmExports - _PmImageStart, _PmImports - _PmImageStart, 0',
+          'Exports: its allocator, as its libraries\' host; Imports; Relocs: none');
+      emit('.half   PmHostVersionMajor, PmHostVersionMinor', 'The host interface\'s version');
     }
-    emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
     emit('.word   0, 0', 'HeaderChecksum, FileChecksum: the packer fills them in');
     emitLabel('_PmImageName');
     emit('.asciz  "${_escapeAsmString(imageName)}"');
@@ -701,10 +743,26 @@ class CodeGen extends Checker {
     asm.add('; Startup code: the worker stub has set the stack pointer');
     emitLabel('_start');
     _emitFastStartingValues();
+    _emitHeapStart();
     emit('RCALL   _main', 'Run the program');
     if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: exit status 0');
     emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
     asm.add('');
+  }
+
+  /// `--emit program`: the heap starts where the loader says, past any
+  /// libraries it put after the program (PM-620): the stub's HeapStart
+  /// word, given to the allocator before main. 0 leaves the allocator to
+  /// start the heap at the end of the image.
+  void _emitHeapStart() {
+    final done = newLabel('heap_start');
+    _emitFixedAddr(14, pm.PmStubZeroPageBase + pm.PmStubZpHeapStartOffset,
+        "The stub's HeapStart: where the loader says the heap starts");
+    emit('LD32    R1, (R14)');
+    emit('JUMP.Z  R1, $done', '0: after the image, as the allocator does by itself');
+    _emitLabelAddr(13, '_heap_ptr', "The allocator's heap break");
+    emit('ST32    (R13), R1');
+    emitLabel(done);
   }
 
   /// `--emit module` and `--emit library`: what position-independent code
@@ -791,17 +849,36 @@ class CodeGen extends Checker {
     return line > 0 && exportSources.contains(loc.substring(0, line));
   }
 
-  /// `--emit module` and `--emit library`: allocation needs the host's
-  /// allocator, an import that comes with imports (phase 3); until then, a
-  /// function whose code (from asm line [from]) calls the runtime's is an
-  /// error.
-  void _checkNoAllocation(String funcName, int from) {
+  /// `--emit module` and `--emit library`: allocation uses the host's
+  /// allocator (PM-619). Each call of the runtime's allocator in the code of
+  /// [funcName] (from asm line [from]) becomes a call of the host's, through
+  /// the [hostImportName] import, as a library's function is called. Any
+  /// other runtime routine is an error.
+  void _routeAllocation(String funcName, int from) {
+    final call = RegExp(r'RCALL\s+_(rt_\w+)');
     for (var i = from; i < asm.length; i++) {
-      if (asm[i].contains('RCALL   _rt_')) {
-        throw CompileError("--emit $_picKind: '${sourceName(funcName)}' allocates (new, an array "
-            "or a string on the heap), and a $_picKind can't yet: its allocator will be an "
-            'import from its host (modules.md, 7.3)');
+      final m = call.firstMatch(asm[i]);
+      if (m == null) continue;
+      final routine = m.group(1)!;
+      String? export;
+      for (final e in hostExports.entries) {
+        if (e.value == routine) export = e.key;
       }
+      if (export == null) {
+        throw CompileError("--emit $_picKind: '${sourceName(funcName)}' calls the runtime's "
+            "'$routine', which a $_picKind has no way to reach");
+      }
+      _usesHost = true;
+      final mark = asm.length;
+      final slot = dynamicLibraries.length;
+      _emitLabelAddr(13, '_PmImportSlot$slot', 'The host');
+      emit('LD32    R13, (R13)', "Its allocator's dispatcher (the loader wrote it)");
+      emitImmediate(12, hostExports.keys.toList().indexOf(export));
+      emit('JMP     R13, R14', "The host's $export");
+      final lines = asm.sublist(mark);
+      asm.removeRange(mark, asm.length);
+      asm.replaceRange(i, i + 1, lines);
+      i += lines.length - 1;
     }
   }
 
@@ -841,19 +918,12 @@ class CodeGen extends Checker {
     emit('.word   $entry - _PmImageStart',
         library ? 'Entry: the dispatcher' : 'Entry: $moduleEntryName');
     emit('.word   _PmImageName - _PmImageStart', 'Name');
-    final imports = dynamicLibraries.isEmpty ? '0' : '_PmImports - _PmImageStart';
+    _picTablesLine = asm.length;
+    _emitPicTables();
     if (library) {
-      final importsShown = imports == '0' ? 'Imports: none' : 'Imports';
-      emit('.word   _PmExports - _PmImageStart, $imports, 0',
-          'Exports; $importsShown; Relocs: the packer adds them');
       emit('.half   ${libraryVersion.$1}, ${libraryVersion.$2}',
           'LibVersionMajor, LibVersionMinor (the .exports file)');
     } else {
-      if (dynamicLibraries.isEmpty) {
-        emit('.word   0, 0, 0', 'Exports, Imports, Relocs: the packer adds the relocations');
-      } else {
-        emit('.word   0, $imports, 0', 'Exports: none; Imports; Relocs: the packer adds them');
-      }
       emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
     }
     emit('.word   0, 0', 'HeaderChecksum, FileChecksum: the packer fills them in');
@@ -901,7 +971,10 @@ class CodeGen extends Checker {
   /// names, and the slots, which the loader fills with each library's
   /// dispatcher address.
   void _emitImportTable() {
-    final libs = dynamicLibraries.values.toList();
+    final libs = [
+      for (final lib in dynamicLibraries.values) (lib.name, lib.version.$1, lib.version.$2),
+      if (_usesHost) (hostImportName, pm.PmHostVersionMajor, pm.PmHostVersionMinor),
+    ];
     asm.add(
         '; ------------------------------------------------------------------------------');
     asm.add('; Import Table');
@@ -912,20 +985,35 @@ class CodeGen extends Checker {
     emit('.word   ${libs.length}', 'Count');
     for (var k = 0; k < libs.length; k++) {
       emit('.word   _PmImportSlot$k - _PmImageStart, _PmImportName$k - _PmImageStart',
-          "Library '${libs[k].name}': Slot, Name");
-      emit('.half   ${libs[k].version.$1}, ${libs[k].version.$2}',
+          "Library '${libs[k].$1}': Slot, Name");
+      emit('.half   ${libs[k].$2}, ${libs[k].$3}',
           'VersionMajor, VersionMinor: the version built against');
     }
     for (var k = 0; k < libs.length; k++) {
       emitLabel('_PmImportName$k');
-      emit('.asciz  "${_escapeAsmString(libs[k].name)}"');
+      emit('.asciz  "${_escapeAsmString(libs[k].$1)}"');
     }
     emit('.align  4');
     for (var k = 0; k < libs.length; k++) {
       emitLabel('_PmImportSlot$k');
-      emit('.word   0', "Library '${libs[k].name}': its dispatcher's address, which the loader writes");
+      emit('.word   0', "Library '${libs[k].$1}': its dispatcher's address, which the loader writes");
     }
     asm.add('');
+  }
+
+  /// The header line of a module or library giving its Exports, Imports
+  /// and Relocs offsets.
+  void _emitPicTables() {
+    final hasImports = dynamicLibraries.isNotEmpty || _usesHost;
+    final imports = hasImports ? '_PmImports - _PmImageStart' : '0';
+    if (_libraryMode) {
+      emit('.word   _PmExports - _PmImageStart, $imports, 0',
+          'Exports; ${hasImports ? 'Imports' : 'Imports: none'}; Relocs: the packer adds them');
+    } else if (hasImports) {
+      emit('.word   0, $imports, 0', 'Exports: none; Imports; Relocs: the packer adds them');
+    } else {
+      emit('.word   0, 0, 0', 'Exports, Imports, Relocs: the packer adds the relocations');
+    }
   }
 
   /// `--emit library`: the dispatcher (modules.md, 7.4). A call puts the

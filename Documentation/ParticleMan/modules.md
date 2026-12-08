@@ -90,7 +90,8 @@ The allocator is an import too: every module imports `alloc` from its host, so t
 * **A library made of a package** is named after the package, its `.exports` file is `<package>.exports` in its folder, and its exports are named without the package (`add`, `Point.sum`).
 * **The import table** has one entry per library: its slot, its name and the version built against. A call loads the slot (with `LEA` in a module, `LOAD32` in a program), puts the index in R12 and calls: four instructions where a direct call has one.
 * **The loader** checks each import's name and version (the same major version, a minor version at least the one built against) and writes the library's dispatcher address into the slot. Until the stub and the kernel load libraries (phases 6 and 9), `pm_image.py bind` does this for the tests.
-* **The allocator** import comes next (step 4): a library or module can't allocate until then.
+* **The allocator (619, step 4):** a module or library whose code allocates imports the library named `host`. Its allocations (`new`, arrays, heap strings) call the host's allocator through that slot: `PmHostAllocZero`, `PmHostFree` and `PmHostRealloc`, the host interface's version in the ABI. A program that imports libraries exports its allocator to them through a dispatcher of its own, its version in its header's `LibVersion`; core 0's kernel will do the same. So everything in a worker shares one heap, and a program frees what a library gives it. `pm_image.py bind --host` links the `host` import for the tests.
+* **The heap's start (620, step 4):** the stub loads libraries after the program, so the heap can't start at the program's end: the loader writes the heap's start into the stub's `HeapStart` word, and the program's startup code gives it to the allocator before `main`. Standalone, a test preloads the word.
 
 ### 7.6 Running mini programs and monitors
 

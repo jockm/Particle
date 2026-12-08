@@ -88,10 +88,12 @@ PmStubReset:
     SEQ     R12, R11
     BRA.NZ  R12, PmStubProgramExited
 
-; A reset: clear the stub's zero page, then run the program in memory.
+; A reset: clear the stub's words before HeapStart, then run the program in
+; memory. HeapStart is the loader's (PM-620): standalone, whatever was loaded
+; there (a test preloads it), and 0 after a power-on.
 PmStubColdStart:
     LDI     R13, PmStubZeroPageBase
-    LD      R12, PmStubZeroPageBytes / 4
+    LD      R12, PmStubZpHeapStartOffset / 4
 PmStubClearZeroPage:
     ST32    (R13++), R0
     SUB     R12, 1

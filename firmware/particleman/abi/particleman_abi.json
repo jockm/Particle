@@ -108,6 +108,11 @@
           "name": "HandlerTable",
           "bytes": 4,
           "doc": "Address of the program's trap-handler table (0: none registered)."
+        },
+        {
+          "name": "HeapStart",
+          "bytes": 4,
+          "doc": "Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is."
         }
       ]
     },
@@ -783,6 +788,43 @@
           "name": "Count",
           "bytes": 4,
           "doc": "Number of entries."
+        }
+      ]
+    },
+    {
+      "name": "HostAlloc",
+      "doc": "The host's allocator, which a module or library imports as the library named host (PM-619): the export indices, and the version of this interface, which a host gives as its LibVersion.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmHostAllocZero",
+          "value": 0,
+          "doc": "Allocate R1 bytes, zeroed; R1 is the payload, or 0 when there is no room."
+        },
+        {
+          "name": "PmHostFree",
+          "value": 1,
+          "doc": "Free the payload in R1."
+        },
+        {
+          "name": "PmHostRealloc",
+          "value": 2,
+          "doc": "Resize the payload in R1 to R2 bytes; R1 is the new payload, or 0."
+        },
+        {
+          "name": "PmHostExportCount",
+          "value": 3,
+          "doc": "Exports a host has: exactly these."
+        },
+        {
+          "name": "PmHostVersionMajor",
+          "value": 1,
+          "doc": "Major version of the host interface."
+        },
+        {
+          "name": "PmHostVersionMinor",
+          "value": 0,
+          "doc": "Minor version of the host interface."
         }
       ]
     },

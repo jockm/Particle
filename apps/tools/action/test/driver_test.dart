@@ -410,6 +410,18 @@ pub u32 Point.sum() {
       expect(table, contains('_PmImportSlot0:'));
     });
 
+    test("a program with dynamic imports exports its allocator, as its libraries' host", () {
+      write('geo/geo.exports', 'version 1.0\ninit\nPoint.sum\n');
+      write('main.act', prog);
+      final asm = build('main.act', 'program');
+      expect(asm, contains('.word   _PmExports - _PmImageStart, _PmImports - _PmImageStart, 0'));
+      expect(asm, contains('.half   PmHostVersionMajor, PmHostVersionMinor'));
+      final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
+      expect(d.indexOf('BRA     _rt_alloc_zero'), lessThan(d.indexOf('BRA     _rt_free')));
+      expect(d.indexOf('BRA     _rt_free'), lessThan(d.indexOf('BRA     _rt_realloc')));
+      expect(asm, contains('.asciz  "allocZero"'));
+    });
+
     test('a module calls a dynamic library position-independently', () {
       write('geo/geo.exports', 'version 1.0\ninit\nPoint.sum\n');
       write('main.act', '${head}u32 ModuleMain() { geo.Point p; geo.init(p, 2); return p.sum(); }\n');
