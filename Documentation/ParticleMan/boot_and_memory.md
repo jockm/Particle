@@ -23,7 +23,7 @@ Still needed (section [14](../road_to_particleman.md#14-hardware-and-psim-work-t
 
 ### 4.1 What runs at reset
 
-Every core starts from its memory's initial contents (the bitstream's block RAM on an FPGA, the cluster file's `binary` in psim):
+Every core starts from its memory's initial contents: the bitstream's block RAM on an FPGA, or on the Pano G2 its boot image, which the hardware copies from a small ROM into the bottom of the core's DRAM region before the core starts (618); the cluster file's `binary` in psim:
 
 | Core | Starts in | Then |
 |---|---|---|
@@ -69,7 +69,7 @@ On ThinServer, StubOS opens a session, reads the file with `FILE_OPEN` and `FILE
 
 ## 5. Memory maps (proposed)
 
-Particle is byte-addressed; the vector table is at `0x0100` and the zero page below it ([memory_map_and_conventions.md](../memory_map_and_conventions.md)). The maps in 5.1 and 5.2 are for block RAM alone, as psim and phases 2–9 use it (sizes assume the HDL default of 64 KiB for a worker and 128 KiB for core 0, psim's default for every core). On the Pano G2, every core but the I/O core also has a private region of the board's DRAM, through instruction and data caches ([5.4](#54-memory-on-the-pano-g2)); where that region appears in each core's addresses is PM-618.
+Particle is byte-addressed; the vector table is at `0x0100` and the zero page below it ([memory_map_and_conventions.md](../memory_map_and_conventions.md)). The maps in 5.1 and 5.2 hold wherever a core's memory is: block RAM, as psim and phases 2–9 use it (sizes assume the HDL default of 64 KiB for a worker and 128 KiB for core 0, psim's default for every core), or on the Pano G2 the core's private DRAM region, which starts at `0x00000000` too ([5.4](#54-memory-on-the-pano-g2), 618). Only the top of memory moves: the stack starts at `CPUINFO TCM_BYTES`, the size of the core's memory.
 
 ### 5.1 Worker cores
 
@@ -117,7 +117,10 @@ The MAC beside it has its own small frame buffer (about 2 block RAMs), and the l
 
 The Pano G2 has 128 MB of DRAM on two of the FPGA's memory controllers, and 536 KB of block RAM. Block RAM is too little for many cores with useful memory, so on the board (615, 617):
 
-* **Every core but the I/O core runs from DRAM**, through an instruction cache and a data cache in block RAM (about 4 KiB each), with a small block-RAM area for what must be at fixed low addresses: the zero page, the vectors and the stub (or StubOS).
+* **Every core but the I/O core runs from DRAM**, through an instruction cache and a data cache in block RAM (about 4 KiB each). Block RAM holds only the caches and what is inside the core; none of it is in a core's addresses (618).
+* **The region starts at `0x00000000`** in every core (8 MB on rev C), so the memory map is the one of 5.1 and 5.2: the zero page and vectors at the bottom, the stub (or StubOS) at `0x0200`, programs at `PmWorkerProgramBase`. `CPUINFO TCM_BYTES` gives the region's size, and the stack starts there (618).
+* **At reset, the hardware copies the core's boot image** (the worker stub, or StubOS on core 0) from a small ROM into the bottom of its region, then lets the core start; a worker reset (601) copies it again. Nothing else could put it there, since no other core can reach the region (618).
+* **psim is already the same machine:** `--mem-size 8388608` gives a core 8 MB from `0x00000000`. The one difference is time: a trap's first fetch of its vector can miss in the cache, which matters to the speed line, not to ParticleMan.
 * **Each core's DRAM region is private.** The hardware fixes its place and size when the FPGA is built; software can't change it. No core can reach another's region, core 0 included: with no MMU, anything else would let one program corrupt another (617).
 * **So the caches need no coherence:** nothing is shared.
 * **Programs are still loaded over channels,** as in Mr4OS: core 0 sends the image, and the worker's stub writes it into its own region (kernel.md, 6.4). ParticleMan stays a system of cores that share nothing and talk only through channels (CSP); kernel.md, 6.6 is how that stays fast.

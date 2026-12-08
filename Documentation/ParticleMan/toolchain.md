@@ -16,26 +16,26 @@ Every new name in Particle's code is CamelCase, never snake_case: functions (`Mo
 
 | # | Change | Why |
 |---|---|---|
-| 1 | **Output kinds:** `--emit program`, `--emit module`, `--emit library`, `--emit driver`, `--emit os`. Today's output stays the default (`--emit bare`). *Phase 2: `bare` and `program` exist.* | Each kind has its own startup code, header and rules |
+| 1 | **Output kinds:** `--emit program`, `--emit module`, `--emit library`, `--emit driver`, `--emit os`. Today's output stays the default (`--emit bare`). *Phase 2: `bare` and `program` exist. Phase 3, step 1: `module`, a mini program.* | Each kind has its own startup code, header and rules |
 | 2 | *Done in phase 2.* **Programs for the stub:** linked at the worker's program base (`0x1000`), the image header written by the compiler in assembly, no vector table, `fast` globals from `PmProgramZeroPageBase` (not `0x0004`, which the stub's zero page overlaps), trap handlers registered with the stub, `main`'s return becomes an exit | Section [5.1](boot_and_memory.md#51-worker-cores) |
-| 3 | **Position-independent mode** for modules: data by `LEA`, calls by `RCALL` (`RJUMP`), no `LDI`-built addresses; `fast` globals and trap handlers are errors; the allocator is an import | Section [7.3](modules.md#73-position-independence) |
-| 4 | **Relocation table:** pasm records every data word that holds a label's address, and puts the list in the image | Section [7.3](modules.md#73-position-independence) |
+| 3 | **Position-independent mode** for modules: data by `LEA`, calls by `RCALL` (`RJUMP`), no `LDI`-built addresses; `fast` globals and trap handlers are errors; the allocator is an import. *Phase 3, step 1: `--emit module` loads every label's address with `LEA`; `fast` globals, trap handlers, `main` and allocation are errors (allocation until imports come)* | Section [7.3](modules.md#73-position-independence) |
+| 4 | **Relocation table** listing every data word that holds a label's address, in the image. *Phase 3, step 1: found by assembling the module twice, at two bases: a word that differs by the bases' difference holds an address; any other difference is position-dependent code, an error (`pm_image.py link`). pasm is unchanged* | Section [7.3](modules.md#73-position-independence) |
 | 5 | **Exports:** a package built with `--emit library` exports its `pub` functions, in the order kept in `<library>.exports`; the compiler generates the dispatcher and table | Section [7.4](modules.md#74-dynamic-libraries-dispatch) |
 | 6 | **Imports:** a package of another library imported as dynamic (for example `import "github.com/jockm/plib/console" dynamic;`) compiles calls to it as dispatch calls through the import table; the compiler checks the call against the library's exported signatures, read from its interface | Section [7.5](modules.md#75-imports-and-loading) |
 | 7 | **Library interfaces:** building a library also writes an interface file (its exports' signatures, types, constants and indices), so a program can be built against a library without its source | So programs and libraries are built and versioned apart |
 | 8 | **Driver conformance:** `--emit driver` checks that the package exports the driver table of section [8](devices_and_files.md#8-drivers-and-the-device-tree), with the right signatures, at the right indices | The kernel relies on the indices |
-| 9 | **An image packer** writing the header of section [7.2](modules.md#72-one-image-format), its checksums, and the export, import and relocation tables. *Phase 2: `firmware/particleman/image/pm_image.py` checks a program's header (which the compiler writes) and fills in its checksums; the tables come with modules (phase 3).* | One format for every loader |
+| 9 | **An image packer** writing the header of section [7.2](modules.md#72-one-image-format), its checksums, and the export, import and relocation tables. *Phase 2: `firmware/particleman/image/pm_image.py` checks a program's header (which the compiler writes) and fills in its checksums. Phase 3, step 1: `extract` cuts the image out of pasm's binary (which starts at `0x0100`), `link` makes a module's relocation table, `place` puts a module at an address as a loader would; the export and import tables come later in phase 3.* | One format for every loader |
 | 10 | **The `particleman` package:** the OS API (files, console, processes, environment, time, UI) as Action functions; `TRAP 1` in a worker, a library call in core 0 | Programs and modules use the same code |
 | 11 | **Multi-line `asm` blocks** | The kernel's trap entry and the stub's loader are easier in Action with them (also wanted for the conductor, road_to_ghz.md) |
 | 12 | **`spawn`** on Particle: layer 5 of the [CSP proposal](../Proposals/Action/action_csp_proposal.md), a request to the OS to load a process on a free core and route its channels | Today a compile error on Particle, waiting for ParticleMan |
 | 13 | **`pbuild`** passes `--emit` through, runs the packer, and builds a library's interface. *Phase 2: it passes `--emit` through; `make test-particleman-stub` runs the packer.* | One command, as today |
-| 14 | **psim** loads images (header, relocation), so a module can be tested at two load addresses. *Phase 2: `--load FILE@ADDR` loads a program beside the stub.* | Tests of section [13.3](#133-how-its-checked) |
+| 14 | **psim** loads images (header, relocation), so a module can be tested at two load addresses. *Phase 2: `--load FILE@ADDR` loads a program beside the stub. Phase 3, step 1: a module placed by `pm_image.py place` is loaded the same way.* | Tests of section [13.3](#133-how-its-checked) |
 
 ### 13.3 How it's checked
 
-* A library loaded at two different addresses gives the same results (psim, one core).
+* A library loaded at two different addresses gives the same results (psim, one core). *Phase 3, step 1: a mini program does (`make test-particleman-modules`).*
 * A program built against version 1.2 of a library runs with 1.5; with 2.0 it is refused at load.
 * Calls with four arguments and with a fifth on the stack, through the dispatcher, give the same results as direct calls.
 * An out-of-range index returns an error rather than jumping anywhere.
-* A module with a `fast` global or a trap handler doesn't compile.
+* A module with a `fast` global or a trap handler doesn't compile. *Phase 3, step 1: done (the compiler's tests).*
 * The LLVM target builds libraries as ordinary static packages, so the same code still runs on a computer.

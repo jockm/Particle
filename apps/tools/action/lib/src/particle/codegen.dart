@@ -76,6 +76,15 @@ class CodeGen extends Checker {
   /// (Documentation/ParticleMan/contracts.md).
   bool get _programMode => emitKind == 'program';
 
+  /// A ParticleMan mini program (`--emit module`): position-independent,
+  /// with an image header, its entry at [moduleEntryName], and no vector
+  /// table, zero page or heap of its own
+  /// (Documentation/ParticleMan/modules.md, 7.3).
+  bool get _moduleMode => emitKind == 'module';
+
+  /// The function a mini program starts at (modules.md, 7.1).
+  static const moduleEntryName = 'ModuleMain';
+
   CodeGen(
       {bool boundsCheck = true,
       bool referenceCheck = true,
@@ -114,7 +123,7 @@ class CodeGen extends Checker {
     final lbl = newLabel('str');
     strings.add((lbl, rawStr));
 
-    emit('LOAD32  R13, $lbl', 'Load address of string literal ${pyRepr(rawStr)}');
+    _emitLabelAddr(13, lbl, 'Load address of string literal ${pyRepr(rawStr)}');
     final offset = stackOffset - locals[name]!;
     if (offset > 0) {
       emitImmediate(14, offset);
@@ -216,7 +225,7 @@ class CodeGen extends Checker {
     asm.add(
         '; ==============================================================================\n');
     asm.add('.include "lib/common.inc"\n');
-    if (_programMode) asm.add('.include "lib/particleman/abi/abi.inc"\n');
+    if (_programMode || _moduleMode) asm.add('.include "lib/particleman/abi/abi.inc"\n');
 
     // Check the whole program first; then put the program-level state
     // back as it was before the functions were checked, since code
@@ -228,10 +237,13 @@ class CodeGen extends Checker {
     final funcDecls = _funcDecls;
     final dataDecls = _dataDecls;
     final hasMain = _funcDecls.any((f) => f.name == 'main');
+    if (_moduleMode) _checkModule(dataDecls, hasMain);
     _placeFastGlobals(dataDecls, hasMain);
 
     if (_programMode) {
       _emitProgramImage(hasMain);
+    } else if (_moduleMode) {
+      _emitModuleImage();
     } else if (hasMain) {
       asm.add(
           '; ------------------------------------------------------------------------------');
@@ -268,7 +280,11 @@ class CodeGen extends Checker {
 
     for (final f in funcDecls) {
       if (f.inPrelude && unusedPrelude.contains(f.name)) continue;
-      if (!f.isInline && f.body != null) genFunc(f);
+      if (!f.isInline && f.body != null) {
+        final from = asm.length;
+        genFunc(f);
+        if (_moduleMode) _checkNoAllocation(f.name, from);
+      }
     }
 
     // Emit global variable data section AFTER all code
@@ -368,13 +384,15 @@ class CodeGen extends Checker {
       asm.add('');
     }
 
-    asm.add(
-        '; ------------------------------------------------------------------------------');
-    asm.add('; Runtime Memory Allocator');
-    asm.add(
-        '; ------------------------------------------------------------------------------');
-    asm.add('.include "lib/alloc.asm"\n');
-    if (_programMode) {
+    if (!_moduleMode) {
+      asm.add(
+          '; ------------------------------------------------------------------------------');
+      asm.add('; Runtime Memory Allocator');
+      asm.add(
+          '; ------------------------------------------------------------------------------');
+      asm.add('.include "lib/alloc.asm"\n');
+    }
+    if (_programMode || _moduleMode) {
       emit('.align  4', 'The image is a whole number of words (contracts.md, Images)');
     }
     return asm.join('\n');
@@ -557,7 +575,20 @@ class CodeGen extends Checker {
       _emitFixedAddr(reg, at, "fast '${sourceName(name)}' (zero page)");
       return;
     }
-    emit('LOAD32  R$reg, _$name', comment);
+    _emitLabelAddr(reg, '_$name', comment);
+  }
+
+  /// Loads the address of [label] into R[reg], leaving it in R14 too, as
+  /// `LOAD32` does. A module is position-independent, so it uses `LEA`,
+  /// which is relative to the PC (modules.md, 7.3); a word of data that
+  /// holds an address is relocated by the loader instead.
+  void _emitLabelAddr(int reg, String label, [String comment = '']) {
+    if (!_moduleMode) {
+      emit('LOAD32  R$reg, $label', comment);
+      return;
+    }
+    emit('LEA     R14, $label', comment);
+    if (reg != 14) emit('LD      R$reg, R14');
   }
 
   /// Loads a known address into R[reg]. Below 0x100 (the zero page) it
@@ -617,6 +648,78 @@ class CodeGen extends Checker {
     emit('RCALL   _main', 'Run the program');
     if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: exit status 0');
     emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
+    asm.add('');
+  }
+
+  /// `--emit module`: what a mini program may not have. It runs inside its
+  /// host, which owns the zero page, the vectors and the heap
+  /// (modules.md, 7.3).
+  void _checkModule(List<VarDeclNode> dataDecls, bool hasMain) {
+    if (hasMain) {
+      throw CompileError("--emit module: a module has no 'main'; its entry is '$moduleEntryName'");
+    }
+    if (!_funcDecls.any((f) => f.name == moduleEntryName)) {
+      throw CompileError("--emit module: the module has no '$moduleEntryName'");
+    }
+    if (_trapHandlers.isNotEmpty) {
+      throw CompileError('--emit module: a module has no trap handlers: the vectors belong to its host');
+    }
+    for (final d in dataDecls) {
+      if (d.isFast && !d.isConst) {
+        throw CompileError("--emit module: 'fast' global '${sourceName(d.name)}': "
+            'a module has no zero page (it belongs to its host)');
+      }
+    }
+  }
+
+  /// `--emit module`: a module allocates with its host's allocator, an
+  /// import that comes with imports (phase 3); until then, a function
+  /// whose code (from asm line [from]) calls the runtime's is an error.
+  void _checkNoAllocation(String funcName, int from) {
+    for (var i = from; i < asm.length; i++) {
+      if (asm[i].contains('RCALL   _rt_')) {
+        throw CompileError("--emit module: '${sourceName(funcName)}' allocates (new, an array "
+            "or a string on the heap), and a module can't yet: its allocator will be an "
+            'import from its host (modules.md, 7.3)');
+      }
+    }
+  }
+
+  /// `--emit module`: the image header of a mini program, which loads
+  /// anywhere (LoadAddress 0) and starts at [moduleEntryName]. The code is
+  /// assembled at PmModuleBuildBase, a pasm define (PmWorkerProgramBase
+  /// unless given); the packer assembles it at a second base and lists
+  /// every word that differs, an address, in the relocation table
+  /// (firmware/particleman/image/pm_image.py link).
+  void _emitModuleImage() {
+    final entry = '_$moduleEntryName';
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add('; ParticleMan mini program image (--emit module): position-independent');
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add('.ifndef PmModuleBuildBase');
+    asm.add('.define PmModuleBuildBase PmWorkerProgramBase');
+    asm.add('.endif');
+    asm.add('.org    PmModuleBuildBase');
+    emitLabel('_PmImageStart');
+    emit('.word   PmImageMagic', 'Magic');
+    emit('BRA     $entry', 'EntryBranch: a jump to the image + 4 runs it');
+    emit('.half   PmImageFormatVersion, PmKindMiniProgram', 'FormatVersion, Kind');
+    emit('.word   0', 'CapsRequired');
+    emit('.half   PmAbiVersion, 0', 'AbiVersion, Flags');
+    emit('.word   __image_end - _PmImageStart', 'Size (the packer adds the relocation table)');
+    emit('.word   0', 'BssBytes: the globals are in the image');
+    emit('.word   0', 'StackBytes: the host\'s stack');
+    emit('.word   0', 'LoadAddress: 0, it loads anywhere');
+    emit('.word   $entry - _PmImageStart', 'Entry: $moduleEntryName');
+    emit('.word   _PmImageName - _PmImageStart', 'Name');
+    emit('.word   0, 0, 0', 'Exports, Imports, Relocs: the packer adds the relocations');
+    emit('.half   0, 0', 'LibVersionMajor, LibVersionMinor');
+    emit('.word   0, 0', 'HeaderChecksum, FileChecksum: the packer fills them in');
+    emitLabel('_PmImageName');
+    emit('.asciz  "${_escapeAsmString(imageName)}"');
+    emit('.align  4');
     asm.add('');
   }
 

@@ -144,7 +144,8 @@ Every image (a program, a module, `PARTICLE.OS`) starts with the header of the `
 * **Strings** (names) are UTF-8 with a NUL at the end.
 * **The export table** (`PmExports`): the number of exports and the dispatcher's offset, then one name offset per export, in index order ([modules.md, 7.4](modules.md#74-dynamic-libraries-dispatch)).
 * **The import table:** a word giving the number of entries, then that many `PmImport` entries. For each, the loader finds the library (major version equal, minor version at least the one asked for) and writes its dispatcher's address into the word at `Slot`.
-* **The relocation table:** a word giving the number of entries, then one word per entry: the offset of a word in the image to which the loader adds the load address ([modules.md, 7.3](modules.md#73-position-independence)). Every offset is a multiple of 4.
+* **The relocation table** (`PmRelocs`): a word giving the number of entries, then one word per entry: the offset of a word in the image to which the loader adds the load address ([modules.md, 7.3](modules.md#73-position-independence)). Every offset is a multiple of 4, between the header and the table. In the image, each such word holds its target's offset from the image's start.
+* **Modules** (mini programs, monitors, drivers and libraries) are position-independent: `LoadAddress` is 0, and they load at any multiple of 4. A mini program's `Entry` is its `ModuleMain`, an ordinary function its host calls and that returns.
 * **Driver modules** export exactly `PmDrvCount` calls, at the `PmDrv...` indices ([devices_and_files.md, 8.1](devices_and_files.md#81-the-driver-table)).
 
 ---

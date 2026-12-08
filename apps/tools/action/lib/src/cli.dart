@@ -50,9 +50,11 @@ options:
   --stack-top ADDR      Initial stack pointer, set at startup (default 0x00010000);
                         a multiple of 4
   --emit KIND           What to make: bare (default), a program that owns the
-                        core, its vector table at 0x100; or program, a
+                        core, its vector table at 0x100; program, a
                         ParticleMan program for the worker stub, at 0x1000
-                        with an image header and no vector table'''
+                        with an image header and no vector table; or module,
+                        a ParticleMan mini program that loads anywhere, its
+                        entry ModuleMain'''
     '\n\nmodules (in the folder of action.json or below it; see action.json "requires"):\n  --fetch               Fetch the required module versions with git into the\n                        cache (\$ACTION_CACHE, or ~/.cache/action) and record\n                        their checksums in action.sum\n  --vendor              Copy the module versions the build uses into vendor/\n  --verify              Check the cache and vendor/ against action.sum';
 
 const String llvmUsageLine =
@@ -234,9 +236,9 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
   if (a.sources.isEmpty) {
     throw UsageError('the following arguments are required: sources');
   }
-  if (a.emit == 'program' && a.stackTop != null) {
-    throw UsageError('argument --stack-top: not allowed with --emit program '
-        '(the worker stub sets the stack pointer)');
+  if ((a.emit == 'program' || a.emit == 'module') && a.stackTop != null) {
+    throw UsageError('argument --stack-top: not allowed with --emit ${a.emit} '
+        '(${a.emit == 'program' ? 'the worker stub' : 'its host'} sets the stack pointer)');
   }
   if (unknown.isNotEmpty) {
     throw UsageError('unrecognized arguments: ${unknown.join(' ')}');

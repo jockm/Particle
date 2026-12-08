@@ -1,12 +1,25 @@
 #!/usr/bin/env python3
 """ParticleMan's image packer: checks an image's header and fills in its checksums.
 
-The Action compiler (`--emit program`) writes the header itself, in assembly, with
-both checksums 0; the assembler resolves its offsets. This finishes the image:
+The Action compiler (`--emit program`, `--emit module`) writes the header itself, in
+assembly, with both checksums 0; the assembler resolves its offsets. pasm writes its
+binary from PASM_ORIGIN (0x0100), so a binary holds zeros before the image. This
+finishes the image:
 
+  pm_image.py extract RAW --base ADDR -o IMAGE
+        the image built at ADDR, cut out of pasm's binary RAW (a program: ADDR is
+        PmWorkerProgramBase)
+  pm_image.py link RAW_A RAW_B --bases A B -o IMAGE
+        a position-independent module from two builds of the same assembly, at
+        bases A and B: every word that differs by B - A holds an address, and goes
+        in the relocation table (as an offset from the image's start); any other
+        difference is position-dependent code, an error. Then sealed.
   pm_image.py seal  IMAGE   check the header, then fill in both checksums
   pm_image.py check IMAGE   check the header and both checksums
   pm_image.py dump  IMAGE   print the header
+  pm_image.py place IMAGE --at ADDR -o OUT
+        a module as a loader puts it at ADDR: each relocated word gets ADDR added
+        (for psim's --load; the checksums no longer match, as in memory)
 
 The header's layout and every number come from
 firmware/particleman/abi/particleman_abi.json (the PmImage group), through gen_abi.py.
@@ -35,6 +48,10 @@ def constants():
 C = constants()
 HEADER = C["PmImageHeaderBytes"]
 KINDS = {v: n[len("PmKind"):] for n, v in C.items() if n.startswith("PmKind")}
+# Position-independent kinds: loaded anywhere, LoadAddress 0 (modules.md, 7.3)
+MODULE_KINDS = {C[f"PmKind{k}"] for k in ("MiniProgram", "Monitor", "Driver", "Library")}
+# pasm writes its binary from the vector table's address, whatever the code's .org
+PASM_ORIGIN = C["PmVectorTableBase"]
 
 
 class ImageError(Exception):
@@ -117,6 +134,11 @@ def validate(data):
         problems.append("the name has no NUL at its end")
     for table in ("Exports", "Imports", "Relocs"):
         inside(table, field(data, table), 4)
+    relocs = field(data, "Relocs")
+    if relocs and HEADER <= relocs < len(data) and relocs % 4 == 0:
+        problems.extend(reloc_problems(data, relocs))
+    if kind in MODULE_KINDS and field(data, "LoadAddress") != 0:
+        problems.append(f"a module loads anywhere: LoadAddress is 0x{field(data, 'LoadAddress'):X}, not 0")
     if kind == C["PmKindProgram"]:
         if field(data, "LoadAddress") != C["PmWorkerProgramBase"]:
             problems.append(f"a program loads at 0x{C['PmWorkerProgramBase']:X}, "
@@ -125,6 +147,110 @@ def validate(data):
             if field(data, table):
                 problems.append(f"a program has no {table.lower()} yet")
     return problems
+
+
+def reloc_problems(data, relocs):
+    """What is wrong with the relocation table at `relocs`, if anything."""
+    count = u32(data, relocs)
+    end = relocs + C["PmRelocsFixedBytes"] + 4 * count
+    if end > len(data):
+        return [f"the relocation table's {count} entries run past the image's end"]
+    problems = []
+    for i in range(count):
+        off = u32(data, relocs + C["PmRelocsFixedBytes"] + 4 * i)
+        if off % 4 or not HEADER <= off <= relocs - 4:
+            problems.append(f"relocation {i} is at offset 0x{off:X}: not a word between "
+                            f"the header and the table")
+    return problems
+
+
+def relocations(data):
+    """The offsets in the image's relocation table."""
+    relocs = field(data, "Relocs")
+    if not relocs:
+        return []
+    first = relocs + C["PmRelocsFixedBytes"]
+    return [u32(data, first + 4 * i) for i in range(u32(data, relocs))]
+
+
+def extract(raw, base):
+    """The image built at `base`, cut out of pasm's binary `raw`, which starts at
+    PASM_ORIGIN; everything before `base` must be zero."""
+    if base < PASM_ORIGIN:
+        raise ImageError([f"the base 0x{base:X} is below pasm's origin 0x{PASM_ORIGIN:X}"])
+    cut = base - PASM_ORIGIN
+    if len(raw) <= cut:
+        raise ImageError([f"pasm's binary ends at 0x{PASM_ORIGIN + len(raw):X}, "
+                          f"before the base 0x{base:X}: was it built at another base?"])
+    stray = next((i for i in range(cut) if raw[i]), None)
+    if stray is not None:
+        raise ImageError([f"pasm's binary has a byte at 0x{PASM_ORIGIN + stray:X}, before the "
+                          f"base 0x{base:X}: was it built at another base?"])
+    return bytearray(raw[cut:])
+
+
+def link(raw_a, raw_b, base_a, base_b):
+    """A module, with its relocation table, from two builds at different bases; sealed."""
+    if base_a == base_b:
+        raise ImageError(["the two bases must differ"])
+    a, b = extract(raw_a, base_a), extract(raw_b, base_b)
+    if len(a) != len(b):
+        raise ImageError([f"the two builds differ in length ({len(a)} and {len(b)} bytes): "
+                          "not the same assembly?"])
+    problems = validate(a)
+    if problems:
+        raise ImageError(problems)
+    if field(a, "Kind") not in MODULE_KINDS:
+        raise ImageError([f"a {KINDS[field(a, 'Kind')]} is not position-independent; "
+                          "link is for modules"])
+    if field(a, "Relocs"):
+        raise ImageError(["the image already has a relocation table"])
+    delta = (base_b - base_a) & 0xFFFFFFFF
+    offsets, wrong = [], []
+    for off in range(0, len(a), 4):
+        wa, wb = u32(a, off), u32(b, off)
+        if wa == wb:
+            continue
+        target = (wa - base_a) & 0xFFFFFFFF
+        if (wb - wa) & 0xFFFFFFFF == delta and off >= HEADER and target <= len(a):
+            offsets.append(off)
+            struct.pack_into("<I", a, off, target)
+        else:
+            wrong.append(f"the word at offset 0x{off:X} is 0x{wa:08X} at base 0x{base_a:X} and "
+                         f"0x{wb:08X} at base 0x{base_b:X}: position-dependent code "
+                         "(an address loaded with LDI or LOAD32?)")
+    if wrong:
+        raise ImageError(wrong)
+    if offsets:
+        table = len(a)
+        a += struct.pack("<I", len(offsets)) + b"".join(struct.pack("<I", o) for o in offsets)
+        struct.pack_into("<I", a, C["PmImageRelocsOffset"], table)
+    struct.pack_into("<I", a, C["PmImageSizeOffset"], len(a))
+    problems = validate(a)
+    if problems:
+        raise ImageError(problems)
+    head, whole = checksums(a)
+    struct.pack_into("<I", a, C["PmImageHeaderChecksumOffset"], head)
+    struct.pack_into("<I", a, C["PmImageFileChecksumOffset"], whole)
+    return a
+
+
+def place(data, at):
+    """A checked module as a loader puts it at `at`: each relocated word gets `at` added."""
+    problems = validate(data)
+    head, whole = checksums(data)
+    if (field(data, "HeaderChecksum"), field(data, "FileChecksum")) != (head, whole):
+        problems.append("the checksums don't match: seal or link it first")
+    if field(data, "Kind") not in MODULE_KINDS:
+        problems.append(f"a {KINDS.get(field(data, 'Kind'), '?')} is not placed: it loads at its LoadAddress")
+    if at % 4:
+        problems.append(f"0x{at:X} is not a multiple of 4")
+    if problems:
+        raise ImageError(problems)
+    out = bytearray(data)
+    for off in relocations(data):
+        struct.pack_into("<I", out, off, (u32(out, off) + at) & 0xFFFFFFFF)
+    return out
 
 
 def name_of(data):
@@ -171,11 +297,30 @@ def dump(data):
     return "\n".join(lines)
 
 
+def number(text):
+    return int(text, 0)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("action", choices=["seal", "check", "dump"])
-    ap.add_argument("image")
+    sub = ap.add_subparsers(dest="action", required=True)
+    for name in ("seal", "check", "dump"):
+        sub.add_parser(name).add_argument("image")
+    p = sub.add_parser("extract")
+    p.add_argument("raw")
+    p.add_argument("--base", type=number, required=True)
+    p.add_argument("-o", "--output", required=True)
+    p = sub.add_parser("link")
+    p.add_argument("raw_a")
+    p.add_argument("raw_b")
+    p.add_argument("--bases", type=number, nargs=2, required=True, metavar=("A", "B"))
+    p.add_argument("-o", "--output", required=True)
+    p = sub.add_parser("place")
+    p.add_argument("image")
+    p.add_argument("--at", type=number, required=True)
+    p.add_argument("-o", "--output", required=True)
     args = ap.parse_args(argv)
+    shown = getattr(args, "image", None) or getattr(args, "raw", None) or args.raw_a
     try:
         if args.action == "seal":
             data = seal(args.image)
@@ -183,11 +328,24 @@ def main(argv):
         elif args.action == "check":
             data = check(args.image)
             print(f"pm_image: {args.image} is a good image ({name_of(data)}, {len(data)} bytes)")
-        else:
+        elif args.action == "dump":
             print(dump(Path(args.image).read_bytes()))
+        elif args.action == "extract":
+            data = extract(Path(args.raw).read_bytes(), args.base)
+            Path(args.output).write_bytes(bytes(data))
+            print(f"pm_image: {args.output}: {len(data)} bytes from 0x{args.base:X}")
+        elif args.action == "link":
+            data = link(Path(args.raw_a).read_bytes(), Path(args.raw_b).read_bytes(), *args.bases)
+            Path(args.output).write_bytes(bytes(data))
+            print(f"pm_image: linked {args.output} ({name_of(data)}, {len(data)} bytes, "
+                  f"{len(relocations(data))} relocations)")
+        else:
+            data = place(Path(args.image).read_bytes(), args.at)
+            Path(args.output).write_bytes(bytes(data))
+            print(f"pm_image: {args.output}: {name_of(data)} placed at 0x{args.at:X}")
     except ImageError as e:
         for p in e.args[0]:
-            print(f"pm_image: {args.image}: {p}", file=sys.stderr)
+            print(f"pm_image: {shown}: {p}", file=sys.stderr)
         return 1
     except OSError as e:
         print(f"pm_image: {e}", file=sys.stderr)

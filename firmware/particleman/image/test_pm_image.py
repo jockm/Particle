@@ -13,7 +13,7 @@ import pm_image  # noqa: E402
 C = pm_image.C
 
 
-def program_image(name=b"hello", code=b"\x00\x00" * 6, entry_pad=0):
+def program_image(name=b"hello", code=b"\x00\x00" * 6, entry_pad=0, kind=None):
     """An image laid out as the compiler's --emit program lays it out: the header,
     the name (NUL-terminated, then padded to a word), then the code."""
     name_off = C["PmImageHeaderBytes"]
@@ -32,10 +32,10 @@ def program_image(name=b"hello", code=b"\x00\x00" * 6, entry_pad=0):
     branch_at = C["PmImageEntryBranchOffset"]
     struct.pack_into("<Hh", h, branch_at, pm_image.BRA_OPCODE << 8, (entry - branch_at) // 2)
     put("FormatVersion", "<H", C["PmImageFormatVersion"])
-    put("Kind", "<H", C["PmKindProgram"])
+    put("Kind", "<H", C["PmKindProgram"] if kind is None else kind)
     put("AbiVersion", "<H", C["PmAbiVersion"])
     put("Size", "<I", size)
-    put("LoadAddress", "<I", C["PmWorkerProgramBase"])
+    put("LoadAddress", "<I", C["PmWorkerProgramBase"] if kind is None else 0)
     put("Entry", "<I", entry)
     put("Name", "<I", name_off)
     return bytearray(h + body)
@@ -147,6 +147,137 @@ class Packer(unittest.TestCase):
         offsets = [C[f"PmImage{n}Offset"] for n in order]
         self.assertEqual(offsets, sorted(offsets))
         self.assertEqual(C["PmImageHeaderBytes"], 68)
+
+
+
+def module_build(base, pointers=(0x50,), extra=b""):
+    """pasm's binary of a mini program built at `base`: zeros from PASM_ORIGIN, then a
+    module image whose data holds the address `base + p` for each p in `pointers`
+    (as a .word of a label does), then `extra`."""
+    data = b"".join(struct.pack("<I", base + q) for q in pointers) + b"\x11\x22\x33\x44" + extra
+    image = program_image(code=b"\x00\x00" * 2 + data, kind=C["PmKindMiniProgram"])
+    return bytes(base - pm_image.PASM_ORIGIN) + bytes(image)
+
+
+A, B = 0x1000, 0x3A00
+
+
+class Modules(unittest.TestCase):
+    def test_extract(self):
+        image = pm_image.extract(module_build(A), A)
+        self.assertEqual(pm_image.field(image, "Magic"), C["PmImageMagic"])
+        self.assertEqual(pm_image.validate(image), [])
+
+    def test_extract_refuses_a_byte_before_the_base(self):
+        raw = bytearray(module_build(A))
+        raw[0x10] = 1
+        with self.assertRaisesRegex(pm_image.ImageError, "another base"):
+            pm_image.extract(raw, A)
+
+    def test_extract_refuses_a_short_binary(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "before the base"):
+            pm_image.extract(bytes(0x10), A)
+
+    def test_extract_refuses_a_base_below_the_origin(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "below pasm"):
+            pm_image.extract(bytes(0x100), 0x80)
+
+    def test_link_finds_the_addresses(self):
+        image = pm_image.link(module_build(A, (0x50, 0x0)), module_build(B, (0x50, 0x0)), A, B)
+        offsets = pm_image.relocations(image)
+        self.assertEqual(len(offsets), 2)
+        # Each relocated word now holds its target's offset from the image's start
+        self.assertEqual([pm_image.u32(image, o) for o in offsets], [0x50, 0x0])
+        self.assertEqual(pm_image.field(image, "Size"), len(image))
+        self.assertEqual(pm_image.field(image, "Relocs"), len(image) - 12)
+        self.assertEqual(pm_image.validate(image), [])
+        head, whole = pm_image.checksums(image)
+        self.assertEqual((pm_image.field(image, "HeaderChecksum"), pm_image.field(image, "FileChecksum")),
+                         (head, whole))
+
+    def test_link_without_addresses_has_no_table(self):
+        image = pm_image.link(module_build(A, ()), module_build(B, ()), A, B)
+        self.assertEqual(pm_image.field(image, "Relocs"), 0)
+        self.assertEqual(pm_image.relocations(image), [])
+
+    def test_link_refuses_position_dependent_code(self):
+        raw_b = bytearray(module_build(B))
+        raw_b[-2] ^= 0x40  # a byte that differs, but not by B - A
+        with self.assertRaisesRegex(pm_image.ImageError, "position-dependent"):
+            pm_image.link(module_build(A), raw_b, A, B)
+
+    def test_link_refuses_an_address_outside_the_image(self):
+        far = 0x10000
+        with self.assertRaisesRegex(pm_image.ImageError, "position-dependent"):
+            pm_image.link(module_build(A, (far,)), module_build(B, (far,)), A, B)
+
+    def test_link_refuses_builds_of_different_lengths(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "differ in length"):
+            pm_image.link(module_build(A), module_build(B, extra=b"\0" * 4), A, B)
+
+    def test_link_refuses_a_program(self):
+        raw = bytes(A - pm_image.PASM_ORIGIN) + bytes(program_image())
+        raw_b = bytes(B - pm_image.PASM_ORIGIN) + bytes(program_image())
+        with self.assertRaisesRegex(pm_image.ImageError, "not position-independent"):
+            pm_image.link(raw, raw_b, A, B)
+
+    def test_link_refuses_equal_bases(self):
+        with self.assertRaisesRegex(pm_image.ImageError, "must differ"):
+            pm_image.link(module_build(A), module_build(A), A, A)
+
+    def test_place_adds_the_address(self):
+        image = pm_image.link(module_build(A, (0x50,)), module_build(B, (0x50,)), A, B)
+        off = pm_image.relocations(image)[0]
+        for at in (0x2000, 0x7A40):
+            placed = pm_image.place(image, at)
+            self.assertEqual(pm_image.u32(placed, off), at + 0x50)
+            # Nothing else changes
+            changed = [i for i in range(0, len(image), 4) if pm_image.u32(placed, i) != pm_image.u32(image, i)]
+            self.assertEqual(changed, [off])
+
+    def test_place_needs_a_sealed_module(self):
+        image = pm_image.link(module_build(A), module_build(B), A, B)
+        image[-1] ^= 1
+        with self.assertRaisesRegex(pm_image.ImageError, "checksums"):
+            pm_image.place(image, 0x2000)
+        program = program_image()
+        with self.assertRaisesRegex(pm_image.ImageError, "not placed"):
+            pm_image.place(program, 0x2000)
+
+    def test_place_needs_a_word_address(self):
+        image = pm_image.link(module_build(A), module_build(B), A, B)
+        with self.assertRaisesRegex(pm_image.ImageError, "multiple of 4"):
+            pm_image.place(image, 0x2002)
+
+    def test_module_load_address_is_zero(self):
+        data = program_image(kind=C["PmKindMiniProgram"])
+        struct.pack_into("<I", data, C["PmImageLoadAddressOffset"], 0x1000)
+        self.assertIn("loads anywhere", " / ".join(pm_image.validate(data)))
+
+    def test_relocation_must_be_inside_the_image(self):
+        image = pm_image.link(module_build(A), module_build(B), A, B)
+        table = pm_image.field(image, "Relocs")
+        struct.pack_into("<I", image, table + 4, 0x2)
+        self.assertIn("relocation 0", " / ".join(pm_image.validate(image)))
+        struct.pack_into("<I", image, table, 99)
+        self.assertIn("run past", " / ".join(pm_image.validate(image)))
+
+    def test_command_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "a.bin").write_bytes(module_build(A))
+            (d / "b.bin").write_bytes(module_build(B))
+            argv = ["link", str(d / "a.bin"), str(d / "b.bin"), "--bases", hex(A), hex(B),
+                    "-o", str(d / "m.mod")]
+            self.assertEqual(pm_image.main(argv), 0)
+            self.assertEqual(pm_image.main(["check", str(d / "m.mod")]), 0)
+            self.assertEqual(pm_image.main(["place", str(d / "m.mod"), "--at", "0x2000",
+                                            "-o", str(d / "m.bin")]), 0)
+            raw = bytes(A - pm_image.PASM_ORIGIN) + bytes(program_image())
+            (d / "p.bin").write_bytes(raw)
+            self.assertEqual(pm_image.main(["extract", str(d / "p.bin"), "--base", hex(A),
+                                            "-o", str(d / "p.prg")]), 0)
+            self.assertEqual((d / "p.prg").read_bytes(), bytes(program_image()))
 
 
 if __name__ == "__main__":

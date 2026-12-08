@@ -275,6 +275,15 @@ One entry of the import table, which starts with a word giving the number of ent
 | `PmImportVersionMinorOffset` | `10` | Lowest minor version wanted. (2 bytes) |
 | `PmImportEntryBytes` | `12` | Bytes in all. |
 
+## RelocTable
+
+Start of the relocation table; Count words follow, each the offset of a word in the image to which the loader adds the load address (a multiple of 4).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmRelocsCountOffset` | `0` | Number of entries. (4 bytes) |
+| `PmRelocsFixedBytes` | `4` | Bytes in all. |
+
 ## DriverCalls
 
 Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).
