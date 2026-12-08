@@ -361,9 +361,10 @@ class CodeGen extends Checker {
         ..addAll(hostExports.keys);
       _exportLabels
         ..clear()
-        ..addAll(hostExports);
+        ..addAll({for (final name in hostExports.keys) name: 'PmHost.$name'});
     }
     if (_libraryMode || _exportsHost) _emitDispatcher();
+    if (_exportsHost) _emitHostExports();
     if (_pic && _usesHost && dynamicLibraries.isEmpty) {
       // The header said there were no imports: now there is the host
       final at = asm.length;
@@ -1040,6 +1041,27 @@ class CodeGen extends Checker {
     emit('LD      R1, 0');
     emitImmediate(2, pm.PmErrBadCall);
     emit('RRET', 'PmErrBadCall in R2');
+    asm.add('');
+  }
+
+  /// A program that is its libraries' host (PM-619): a routine for each
+  /// host export, which calls the runtime's allocator routine and returns.
+  /// The dispatcher branches to these, not to the allocator itself, since
+  /// the allocator is in lib/alloc.asm, and a branch to a label outside the
+  /// file is an error to pasm_lint (a call is not).
+  void _emitHostExports() {
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    asm.add("; The host's exports: its allocator, for its libraries");
+    asm.add(
+        '; ------------------------------------------------------------------------------');
+    for (final e in hostExports.entries) {
+      emitLabel('_PmHost.${e.key}');
+      emit('PUSH32  R14', 'Preserve return address link');
+      emit('RCALL   _${e.value}');
+      emit('POP32   R14', 'Restore return address link');
+      emit('RRET');
+    }
     asm.add('');
   }
 

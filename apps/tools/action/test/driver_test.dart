@@ -401,8 +401,9 @@ pub u32 Point.sum() {
       // The library's code and globals are not in the program
       expect(asm, isNot(contains('_geo..init:')));
       expect(asm, isNot(contains('_geo..made:')));
-      // The header gives the import table: the library's name and version, and its slot
-      expect(asm, contains('.word   0, _PmImports - _PmImageStart, 0'));
+      // The header gives the import table: the library's name and version, and
+      // its slot; and its exports, the allocator, as the library's host (PM-619)
+      expect(asm, contains('.word   _PmExports - _PmImageStart, _PmImports - _PmImageStart, 0'));
       final table = asm.substring(asm.indexOf('_PmImports:'));
       expect(table, contains('.word   1'));
       expect(table, contains('.half   1, 2'));
@@ -417,8 +418,9 @@ pub u32 Point.sum() {
       expect(asm, contains('.word   _PmExports - _PmImageStart, _PmImports - _PmImageStart, 0'));
       expect(asm, contains('.half   PmHostVersionMajor, PmHostVersionMinor'));
       final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
-      expect(d.indexOf('BRA     _rt_alloc_zero'), lessThan(d.indexOf('BRA     _rt_free')));
-      expect(d.indexOf('BRA     _rt_free'), lessThan(d.indexOf('BRA     _rt_realloc')));
+      expect(d.indexOf('BRA     _PmHost.allocZero'), lessThan(d.indexOf('BRA     _PmHost.free')));
+      expect(d.indexOf('BRA     _PmHost.free'), lessThan(d.indexOf('BRA     _PmHost.realloc')));
+      expect(asm.substring(asm.indexOf('_PmHost.allocZero:')), contains('RCALL   _rt_alloc_zero'));
       expect(asm, contains('.asciz  "allocZero"'));
     });
 
