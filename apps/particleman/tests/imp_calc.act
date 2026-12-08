@@ -14,11 +14,18 @@ u32 main() {
     u32 c = calc.count();               // 1
     c = calc.count();                   // 2
     u32 d = calc.scaled(6, 7);          // 84
+    // Built against calc's interface, the compiler can't see that squares
+    // always allocates, so the program checks, as for any heap array
+    u32 e = 0;
     u32 sq[] = calc.squares(5);         // 0, 1, 4, 9, 16, on the program's heap
-    u32 e = sq[4] + sq.len;             // 21
-    sq.destroyArray();                  // freed by the program
+    if (sq.exists()) {
+        e = sq[4] + sq.len;             // 21
+        sq.destroyArray();              // freed by the program
+    }
     u32 again[] = calc.squares(3);      // 0, 1, 4
-    e = e + again[2];                   // 25
-    again.destroyArray();
+    if (again.exists()) {
+        e = e + again[2];               // 25
+        again.destroyArray();
+    }
     return a + b + c + d + e + calc.BONUS;  // 226
 }
