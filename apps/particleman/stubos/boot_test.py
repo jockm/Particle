@@ -22,6 +22,7 @@ Otherwise it (PM-630):
 Standard library only. Exit status 0 when both boots pass.
 """
 
+import shutil
 import socket
 import struct
 import subprocess
@@ -124,6 +125,12 @@ def main(argv):
     if not thinsrv:
         print("Skipped: StubOS's boot from thinsrv (give THINSRV=<path to thinsrv> to run it)")
         return 0
+    # thinsrv runs in WORK_DIR, so a path relative to here must be made whole
+    found = shutil.which(thinsrv) if "/" not in thinsrv else thinsrv
+    if not found or not Path(found).is_file():
+        print(f"[FAIL] no thinsrv at {thinsrv}")
+        return 1
+    thinsrv = str(Path(found).resolve())
     work = Path(work)
     (work / "root").mkdir(parents=True, exist_ok=True)
     (work / "root" / "PARTICLE.OS").write_bytes(Path(os_image).read_bytes())
