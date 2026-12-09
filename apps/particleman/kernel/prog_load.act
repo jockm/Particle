@@ -1,0 +1,69 @@
+// apps/particleman/kernel/prog_load.act
+// The kernel's step 3c test program (make test-particleman-load): loaded
+// from ThinServer, as StubOS's run variable names it. Built twice, with a
+// different pad (load_pad.py writes it: PadWords words of data in the
+// image), as prog/prog_big.prg (32 KiB of pad) and prog/prog_small.prg (a
+// word). It prints its arguments, then the pad's words and their sum, so
+// the test knows the whole image came, in order. It exits with 0x10AD.
+
+package main;
+
+asm u32 PmPuts(string s, u32 n);
+asm u32 PmWrite(u8 buf[], u32 n);
+asm u32 PmGetArgs(u8 buf[], u32 room);
+asm u32 PadWords();
+asm u32 PadAt(u32 i);
+
+u32 osError = 0;
+u8 line[16];
+u8 args[128];
+
+u32 length(string s) {
+    u32 n = 0;
+    while (s[n] != 0) n = n + 1;
+    return n;
+}
+
+void say(string s) {
+    PmPuts(s, length(s));
+}
+
+void sayDec(u32 v) {
+    if (v >= 10) sayDec(v / 10);
+    line[0] = 48 + v % 10;
+    PmWrite(line, 1);
+}
+
+void sayHex(u32 v) {
+    for (u32 i : 0..8) {
+        u32 d = (v >> ((7 - i) * 4)) & 15;
+        if (d < 10) {
+            line[i] = 48 + d;
+        } else {
+            line[i] = 55 + d;
+        }
+    }
+    PmWrite(line, 8);
+}
+
+u32 main() {
+    // The arguments, NUL-ended strings: shown with spaces
+    u32 n = PmGetArgs(args, 128);
+    for (u32 i : 0..n) {
+        if (args[i] == 0) args[i] = 32;
+    }
+    say("prog_load: args ");
+    PmWrite(args, n);
+    say("\n");
+    u32 words = PadWords();
+    u32 sum = 0;
+    for (u32 i : 0..words) {
+        sum = sum + PadAt(i);
+    }
+    say("prog_load: ");
+    sayDec(words);
+    say(" words, sum 0x");
+    sayHex(sum);
+    say("\n");
+    return 0x10AD;
+}

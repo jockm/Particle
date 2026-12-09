@@ -30,7 +30,9 @@
 .define PmStubZpExitStatusOffset    12    ; The program's exit status, while it is reported to core 0. (4 bytes)
 .define PmStubZpHandlerTableOffset  16    ; Address of the program's trap-handler table (0: none registered). (4 bytes)
 .define PmStubZpHeapStartOffset     20    ; Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is. (4 bytes)
-.define PmStubZpBytes               24    ; Bytes in all.
+.define PmStubZpFromCore0Offset     24    ; 1 when core 0 loaded the program: its exit and its OS calls go to core 0. 0 for a program found in memory at reset (standalone, phase 2): its exit is printed. (4 bytes)
+.define PmStubZpNotifyOffset        28    ; The last notify word from core 0 (PmNotify), put there by the stub's vector-2 handler; 0 once the stub has taken it. (4 bytes)
+.define PmStubZpBytes               32    ; Bytes in all.
 
 ; StubState: Values of the worker stub's State word.
 .define PmStubStateIdle         0    ; Waiting for a load command.
@@ -77,7 +79,8 @@
 .define PmNotifyKindReply    3    ; Core 0 to worker: the reply is on your channel.
 .define PmNotifyKindLoad     4    ; Core 0 to worker: an image follows on your channel.
 .define PmNotifyKindExited   5    ; Worker to core 0: the program ended; an exit report follows when granted.
-.define PmNotifyKindDatagram 6    ; I/O core to core 0: a datagram is waiting on PmChanCore0Io.
+.define PmNotifyKindDatagram 6    ; I/O core to core 0: a message is coming on PmChanCore0Io (the notify comes before its words).
+.define PmNotifyKindTick     7    ; I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637).
 
 ; MessageHeader: First word of every message on a channel between a worker and core 0. The second word is a PmLen word: the payload's length and whether more messages follow.
 .define PmMsgCallShift 0    ; The OS call (PmCall values); a reply echoes it. Bit 0 up.
@@ -99,28 +102,49 @@
 .define PmChunkWords      256    ; Largest payload of one message: 1 KiB, as one ThinServer read.
 .define PmNetHeaderWords  3    ; Words before an I/O-core message's payload: header, remote address, ports.
 
-; OsCalls: OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).
+; OsCalls: OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). Bits 7:0 are the call; bits 8 and 9 its buffer (PM-636): PmCallOut, PmCallIn, both, or neither (scalar).
+.define PmCallOut          0x100    ; Bit of a call number: the stub sends a buffer, R3 its address and R4 its bytes (for in-out, R2 bytes).
+.define PmCallIn           0x200    ; Bit of a call number: the reply's bytes go into a buffer, R3 its address and R4 its size.
 .define PmCallExit         0x01    ; Report the program's exit status (sent by the stub, not by programs).
-.define PmCallGetArgs      0x02    ; Copy the program's arguments into a buffer.
-.define PmCallGetEnv       0x03    ; Look up an environment variable.
-.define PmCallSpawn        0x04    ; Start a program on a free core (phase 9).
-.define PmCallConsoleWrite 0x08    ; Write bytes to the console.
-.define PmCallConsoleRead  0x09    ; Read bytes from the console.
-.define PmCallOpen         0x10    ; Open a file or directory (driver call open).
+.define PmCallGetArgs      0x202    ; Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes.
+.define PmCallGetEnv       0x303    ; Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes.
+.define PmCallSpawn        0x104    ; Start a program on a free core (out; phase 9).
+.define PmCallConsoleWrite 0x108    ; Write bytes to the console (out): R1 = bytes written (a muted process's too).
+.define PmCallConsoleRead  0x209    ; Read bytes from the console (in): waits for at least one; R1 = bytes read.
+.define PmCallOpen         0x110    ; Open a file or directory (out: the path; driver call open).
 .define PmCallClose        0x11    ; Close a handle.
-.define PmCallRead         0x12    ; Read from a handle into a buffer.
-.define PmCallWrite        0x13    ; Write a buffer to a handle.
+.define PmCallRead         0x212    ; Read from a handle (R2) into a buffer (in).
+.define PmCallWrite        0x113    ; Write a buffer to a handle (R2) (out).
 .define PmCallPosition     0x14    ; Get a handle's position.
 .define PmCallRelocate     0x15    ; Set a handle's position.
-.define PmCallReadEntry    0x16    ; Read the next entry of an open directory.
-.define PmCallDelete       0x17    ; Delete a file or empty directory.
-.define PmCallRename       0x18    ; Rename or move.
-.define PmCallMeta         0x19    ; Get a name's metadata.
-.define PmCallSetMeta      0x1A    ; Set a name's metadata.
-.define PmCallChangeDir    0x1B    ; Change the process's current directory.
-.define PmCallGetDir       0x1C    ; Get the process's current directory.
+.define PmCallReadEntry    0x216    ; Read the next entry of an open directory (R2) (in).
+.define PmCallDelete       0x117    ; Delete a file or empty directory (out: the path).
+.define PmCallRename       0x118    ; Rename or move (out: the two paths, each ending in a NUL).
+.define PmCallMeta         0x319    ; Get a name's metadata (in-out: the path, then the metadata).
+.define PmCallSetMeta      0x11A    ; Set a name's metadata (out: the metadata, then the path).
+.define PmCallChangeDir    0x11B    ; Change the process's current directory (out: the path).
+.define PmCallGetDir       0x21C    ; Get the process's current directory (in).
 .define PmCallGetTime      0x20    ; The time of day: seconds since 1970 (UTC) and milliseconds.
 .define PmCallLoad         0xF0    ; Internal: core 0 loading an image into a worker (PmLoad layout).
+
+; OpenFlags: PmCallOpen's R2.
+.define PmOpenCreate    1    ; Make the entry if it isn't there.
+.define PmOpenContainer 2    ; The entry is a container (a directory).
+
+; EntryInfo: PmCallReadEntry's answer: this, then the entry's name and a NUL. Offsets are bytes.
+.define PmEntryTypeOffset  0    ; A DeviceEntryType value. (4 bytes)
+.define PmEntrySizeOffset  4    ; Bytes, for a regular entry. (4 bytes)
+.define PmEntryFlagsOffset 8    ; PmMeta flags. (4 bytes)
+.define PmEntryBytes       12    ; Bytes in all.
+
+; MetaInfo: PmCallMeta's answer. Offsets are bytes.
+.define PmMetaInfoSizeOffset  0    ; Bytes. (4 bytes)
+.define PmMetaInfoFlagsOffset 4    ; PmMeta flags. (4 bytes)
+.define PmMetaInfoBytes       8    ; Bytes in all.
+
+; MetaFlags: The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).
+.define PmMetaCanRead  1    ; It can be read.
+.define PmMetaCanWrite 2    ; It can be written.
 
 ; LoadHeader: The payload of a PmCallLoad message, before the image's words. Offsets are bytes.
 .define PmLoadAddressOffset  0    ; Where the image goes (PmWorkerProgramBase for a program). (4 bytes)
@@ -268,7 +292,8 @@
 .define PmNetConfigGatewayOffset 8    ; gateway (4 bytes)
 .define PmNetConfigMacLowOffset  12    ; First four bytes of the MAC address. (4 bytes)
 .define PmNetConfigMacHighOffset 16    ; Last two bytes of the MAC address, in the low half. (4 bytes)
-.define PmNetConfigBytes         20    ; Bytes in all.
+.define PmNetConfigTickMsOffset  20    ; Milliseconds between the I/O core's PmNotifyKindTick notifies to core 0; 0 for none (PM-637). Counted by the I/O core's idle polls, so late while it is busy. (4 bytes)
+.define PmNetConfigBytes         24    ; Bytes in all.
 
 ; NetStatus: The payload of a PmNetKindStatus message. Offsets are bytes.
 .define PmNetStatusLinkUpOffset  0    ; 1 when the Ethernet link is up. (4 bytes)

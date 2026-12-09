@@ -575,7 +575,8 @@ extension _Expressions on CodeGen {
         emitImmediate(targetReg, constants[name]!);
         return;
       }
-      if (funcSignatures.containsKey(name)) {
+      // A parameter or local hides a function of the same name
+      if (funcSignatures.containsKey(name) && !locals.containsKey(name)) {
         _emitLabelAddr(targetReg, '_$name', "Function address '$name'");
         return;
       }

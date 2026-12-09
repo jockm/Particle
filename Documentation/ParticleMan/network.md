@@ -34,6 +34,10 @@ The ThinServer protocol runs in core 0 (598), keeping the I/O core a plain datag
 
 A session is a window and a set of file handles. Session `1 + core number`: the kernel is session 1, for its own files and any windows its modules show; worker *n* is session *n* + 1, with its own window. The kernel's session is not the console: the console is the serial port (609, section [6.5](kernel.md#65-the-console)). When a process ends, the kernel closes its session, which closes its window and files on the server too.
 
+**As decided (639):** every program's files go through the kernel's session, 1, and the kernel closes a program's files when it ends. A program gets a session of its own, and its window, only when it shows a window (phase 8), so a program that only reads files opens none.
+
+**Keeping windows open (PM-637).** thinsrv closes a session that has been idle for `session_idle_timeout_ms` (60 seconds by default). Each window keeps itself alive: the kernel pings its own session (the console's) on the I/O core's tick (`PmNotifyKindTick`, until the per-core timer, 410); a program with a window of its own keeps that one alive itself.
+
 ### 10.4 What ParticleMan asked ThinServer for
 
 ThinServer belongs to another team, so what ParticleMan needed was written as a proposal for them: [ThinServer Additions for ParticleMan](../Proposals/Other/ThinServerForParticleMan.md). They built steps 1–8 (ThinServer `8fe939b`, 4 December 2026). At their request, the Particle side then made three further changes in ThinServer:
@@ -53,7 +57,7 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 | 7 | `FILE_SETMETA` (`0x4E`); the modification time in `FILE_STAT_RESP` (always sent) | The driver's `setMeta` and `meta` | Done |
 | 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server when `ip` isn't set | Done |
 | 9 | A network proxy | `/device/thinsrv/net` | Numbers reserved (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`); not built yet |
-| 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Numbers reserved (`CONSOLE_ATTACH`, `DETACH`, `TX`, `RX`, `0x80`–`0x83`); not built yet |
+| 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Done in thinsrv (`THINS_CAP_CONSOLE`; its protocol document still lists it as reserved): `CONSOLE_ATTACH` (a flags word, bit 0 a terminal reset), `DETACH`, `TX` (a length, a reserved word, the bytes); `RX` comes from the server with `ACK_REQ`, sent again every 150 ms until acknowledged. ParticleMan: phase 6, step 3b, done: `console=thinsrv` (PM-635) |
 
 `thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
 
@@ -81,14 +85,15 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 
 As built (phase 5, step 1): `firmware/particleman/io/io_core.asm` is the datagram service, before ARP and IP: in psim the device already speaks datagrams. It polls its two channels, the device's (`PmChanIoDevice`, channel 0: the MAC, [boot_and_memory.md, 5.3](boot_and_memory.md#53-the-io-core)) and core 0's (`PmChanIoCore0`), and handles one message at a time:
 
-* a datagram from the device goes to core 0, then an `MBOX` with `PmNotifyKindDatagram` on vector 2 (`MBOX Rr, Rl`, naming core 0, so the cluster's default target doesn't matter);
+* a datagram from the device goes to core 0, after an `MBOX` with `PmNotifyKindDatagram` on vector 2 (`MBOX Rr, Rl`, naming core 0, so the cluster's default target doesn't matter). The notify comes first (phase 6, step 3), so core 0 is reading while the words come: a datagram is longer than a channel holds, and core 0 may be asleep in `WAIT`. The kernel counts the messages notified and not yet read, and polls only while that count is above 0 and the channel empty (step 3c);
 * a datagram from core 0 goes to the device;
 * a Config from core 0 sets the board's addresses, and the I/O core answers with a Status (link up, the address in use, the messages dropped since the last Status), notified the same way;
 * anything else is dropped and counted, and so is a datagram from the device before the first Config: until then the board has no address.
+* every `TickMs` milliseconds (a field of the Config; 0, StubOS's, for none) it sends core 0 `PmNotifyKindTick` (PM-637), until the per-core timer (410). With no timer of its own, it counts the cycles of its idle polls (`IdleCycles`, measured in psim), so a tick comes late by the time it spends passing messages. A field a Config doesn't reach is 0. (Phase 6, step 3.)
 
 A write to a full channel is dropped (`FIFO.W` in particle_spec.md), so the I/O core writes to core 0 with `FIFO.TRYW` and waits while the channel is full (phase 5, step 4: a 1,028-byte `FILE_READ_RESP` is longer than a channel holds).
 
-It is built for the lean I/O core of 5.3: assembled with `--no-long-branches`, and using no stack, shadow bank, multiplier, divider, `WAIT` or DRAM. `make test-particleman-psim` runs it on a psim core configured that way (8 KiB, those features off, the UDP device on channel 0), with a core 0 that sends a message of no kind and a Config, checks the Status, and echoes a datagram from the host (which sends it again until the echo comes, since the first may arrive before the Config).
+It is built for the lean I/O core of 5.3: assembled with `--no-long-branches`, and using no stack, shadow bank, multiplier, divider, `WAIT` or DRAM. `make test-particleman-psim` runs it on a psim core configured that way (8 KiB, those features off, the UDP device on channel 0), with a core 0 that sends a message of no kind and a Config, checks the Status, and echoes a datagram from the host (which sends it again until the echo comes, since the first may arrive before the Config); and with a core 0 that asks for a tick every 2 ms and counts three of them, which must take about 150,000 cycles at psim's 25 MHz.
 
 ### 11.2 In psim
 

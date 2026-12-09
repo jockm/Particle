@@ -1,0 +1,22 @@
+// test_param_hides_function: a parameter hides a function of the same name
+// (it read the function's address before). Passes with trap(0); fails with
+// trap(15).
+
+u32 begin(u32 a) {
+    return a + 100;
+}
+
+u32 since(u32 begin, u32 now) {
+    return now - begin;
+}
+
+void main() {
+    u32 ok = 1;
+    if (since(3, 10) != 7) ok = 0;
+    if (begin(1) != 101) ok = 0;
+    if (ok == 1) {
+        trap(0);
+    } else {
+        trap(15);
+    }
+}

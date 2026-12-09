@@ -281,7 +281,9 @@ class ParticleAssembler {
           final arg =
               parts.length > 1 ? line.substring(parts[0].length).trim() : '';
 
-          if (d == '.org') {
+          if (d == '.reserve') {
+            // Room after the image (pass 1 gave its labels their addresses)
+          } else if (d == '.org') {
             pc = prep.parseExpr(arg, symbols);
           } else if (d == '.align') {
             final boundary = prep.parseExpr(arg, symbols);
@@ -388,12 +390,16 @@ class ParticleAssembler {
     pc = 0x00000100;
     var imageEnd = pc;
     final definedAt = <String, (String, int)>{};
+    // .reserve: room after the image, wherever the line is (its labels,
+    // and its size)
+    final reserved = <(List<String>, int)>[];
     for (var index = 0; index < processedLines.length; index++) {
       final entry = processedLines[index];
       var line = entry.$3;
       _at = entry;
 
       // Extract all labels preceding the instruction or directive
+      final lineLabels = <String>[];
       while (true) {
         final (labelPart, rest) = splitLabel(line);
         if (labelPart == null) break;
@@ -417,12 +423,19 @@ class ParticleAssembler {
           }
           definedAt[labelPart] = (entry.$1, entry.$2);
           symbols[labelPart] = pc;
+          lineLabels.add(labelPart);
         }
         line = rest;
         if (line.isEmpty) break;
       }
 
       if (line.isEmpty) continue;
+
+      final reserve = _reserveBytes(line, entry);
+      if (reserve != null) {
+        reserved.add((lineLabels, reserve));
+        continue;
+      }
 
       if (line.startsWith('.')) {
         final parts = line.split(RegExp(r'\s+'));
@@ -468,7 +481,31 @@ class ParticleAssembler {
       // lower the end of the image
       if (pc > imageEnd) imageEnd = pc;
     }
+    // The reserved room, in order, after the image's last word
+    var at = (imageEnd + 3) & ~3;
+    for (final (labels, bytes) in reserved) {
+      for (final l in labels) {
+        symbols[l] = at;
+      }
+      at += (bytes + 3) & ~3;
+    }
     return imageEnd;
+  }
+
+  /// The size of a `.reserve` line, or null for any other line. `.reserve N`
+  /// gives the labels on its own line N bytes after the image (rounded up to
+  /// a word, in the order of the lines): addresses with no bytes in the
+  /// image, for data that starts as zeros (a BSS), which whoever loads the
+  /// image clears. Labels on a line of their own before it are not moved.
+  int? _reserveBytes(String line, SourceLine entry) {
+    final parts = line.split(RegExp(r'\s+'));
+    if (parts[0].toLowerCase() != '.reserve') return null;
+    final arg = line.substring(parts[0].length).trim();
+    final bytes = prep.parseExpr(arg, symbols);
+    if (bytes < 0) {
+      throw AssemblerError('.reserve needs a size of 0 or more, not $bytes', entry.$1, entry.$2, 'range');
+    }
+    return bytes;
   }
 
   /// A JUMP or JUMP.cc line's mnemonic, condition register (-1 for JUMP)

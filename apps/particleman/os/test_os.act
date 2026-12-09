@@ -4,7 +4,9 @@
 // line, and returns 0x600D (or 0xBAD when it is wrong) to StubOS. Its ballast
 // (ballast.act, 5 KB of words that each say where they belong) makes it long
 // enough that a load from ThinServer takes 7 reads, more than StubOS keeps in
-// flight (PM-625), and shows a read put in the wrong place.
+// flight (PM-625), and shows a read put in the wrong place. Its scratch words
+// are zeroed globals, which go in its BSS after the image: they start as
+// zeros, and writing them leaves the image's sum as it was.
 // expect: R1=0x0000600D
 
 package main;
@@ -34,8 +36,17 @@ u32 image_sum(u32 base) {
     return sum;
 }
 
+u32 scratch[64];
+
 u32 main() {
     u32 base = abi.PmBootPoint;
+    for (u32 i : 0..64) {
+        if (scratch[i] != 0) {
+            print_str("test OS: the BSS does not start as zeros\n");
+            return 0xBAD;
+        }
+        scratch[i] = 0xFFFFFFFF - i;
+    }
     if (peek32(base + abi.PmImageSizeOffset) <= 4 * 1008) {
         print_str("test OS: too small to need several reads\n");
         return 0xBAD;

@@ -2,18 +2,22 @@
 ; File: firmware/particleman/stub/worker_stub.asm
 ; The ParticleMan worker stub: the small resident program on every worker core
 ; that loads and runs programs (Documentation/ParticleMan/kernel.md, 6.4;
-; contracts.md, "Vectors and exits").
+; contracts.md, "Talking to core 0").
 ;
-; Phase 2: standalone. There is no core 0 yet, so at reset the stub runs the
-; program already in memory at PmWorkerProgramBase (psim's --load), and when it
-; ends prints its exit status on channel 0 and halts:
+; At reset:
+;   * a program already in memory at PmWorkerProgramBase (psim's --load) is run
+;     standalone, as in phase 2: its exit is printed on channel 0, then HALT.
+;       build/tools/psim --no-exit-on-reset \
+;           --load build/particleman/prog_return.prg@0x1000 \
+;           build/particleman/worker_stub.bin
+;   * otherwise the stub waits for core 0 (phase 6): a Load notify, then the
+;     image from PmChanWorkerOs. A program core 0 loaded reports its exit to
+;     core 0 (PmCallExit), and its OS calls (TRAP 1) go to core 0: Request,
+;     Grant, the request message, Reply, the reply message.
 ;
-;     build/tools/psim --no-exit-on-reset \
-;         --load build/particleman/prog_return.prg@0x1000 \
-;         build/particleman/worker_stub.bin
-;
-; Phase 6 replaces the printing with the PmCallExit report to core 0, and the
-; reset path with waiting for a load command (contracts.md, "Talking to core 0").
+; Core 0 notifies first and then sends, so the stub is reading while a long
+; message comes in: a FIFO.W to a full channel is dropped (particle_spec.md).
+; The stub writes to core 0 with FIFO.TRYW for the same reason (PmStubPut).
 ;
 ; A program ends in one of three ways, and the exit status is:
 ;   main returns, or TRAP 0 with the startup marker set   R1
@@ -36,6 +40,13 @@
     FBRA    PmStubTrapExit
 .endmacro
 
+; Writes `reg` to core 0's channel (R11), waiting while it is full. Changes R14.
+.macro PmStubPut reg, again
+%again:
+    FIFO.TRYW %reg, R11
+    BBRA.Z  R14, %again
+.endmacro
+
 ; ------------------------------------------------------------------------------
 ; The vector table. The stub owns every vector. A slot changes no register
 ; before it branches, so a TRAP's R1-R4 reach the stub unchanged and R14 holds
@@ -45,8 +56,9 @@
     FBRA    PmStubReset                 ; 0: reset, or a program's exit (TRAP 0)
 .org PmVectorTableBase + PmVectorOsCall * PmVectorStride
     FBRA    PmStubOsCall                ; 1: an OS call (TRAP 1)
-    PmStubTrapSlot 2                    ; PmVectorNotify: no core 0 yet
-    PmStubTrapSlot 3                    ; PmVectorStop: no core 0 yet
+.org PmVectorTableBase + PmVectorNotify * PmVectorStride
+    FBRA    PmStubNotify                ; 2: an MBOX from core 0
+    PmStubTrapSlot 3                    ; PmVectorStop: not yet (phase 6, step 4)
     PmStubTrapSlot 4
     PmStubTrapSlot 5
     PmStubTrapSlot 6
@@ -61,23 +73,31 @@
     PmStubTrapSlot 15                   ; undefined opcode (psim ends a TRAP 15 itself)
 
 ; ------------------------------------------------------------------------------
-; The stub's code. The two short-branch targets of the vector slots come first,
-; so FBRA reaches them.
+; The stub's code. The short-branch targets of the vector slots come first, so
+; FBRA reaches them.
 ; ------------------------------------------------------------------------------
 .org PmWorkerStubBase
 
-; TRAP 1: an OS call. R1 is the call, R2-R4 its arguments; the result goes in
-; R1 and the error in R2. Standalone, the stub knows no calls.
 PmStubOsCall:
-    LD      R1, 0
-    LDI     R2, PmErrBadCall
-    JMP     R14, R0                     ; back after the TRAP
+    BRA     PmStubOsCallBody
 
 ; A trap with no handler: R13 is its vector.
 PmStubTrapExit:
     LDI     R1, PmExitTrapBase
     OR      R1, R13
     BRA     PmStubProgramExited
+
+; Vector 2: an MBOX from core 0. Its notify word goes into the zero page, where
+; the stub waits for it (PmStubWaitNotify). The program's registers are kept in
+; the shadow bank meanwhile.
+PmStubNotify:
+    XCHGMOST
+    LDIS    R1, NI_MBOX_VALUE
+    LD32    R1, (R1)
+    LDI     R2, PmStubZeroPageBase + PmStubZpNotifyOffset
+    ST32    (R2), R1
+    XCHGMOST
+    RETI
 
 ; Vector 0. With the startup marker set it is the program's exit, its status in
 ; R1; otherwise it is a reset.
@@ -88,9 +108,10 @@ PmStubReset:
     SEQ     R12, R11
     BRA.NZ  R12, PmStubProgramExited
 
-; A reset: clear the stub's words before HeapStart, then run the program in
-; memory. HeapStart is the loader's (PM-620): standalone, whatever was loaded
-; there (a test preloads it), and 0 after a power-on.
+; A reset: clear the stub's words before HeapStart, and the two after it, then
+; run the program in memory, or wait for core 0. HeapStart is the loader's
+; (PM-620): standalone, whatever was loaded there (a test preloads it), and 0
+; after a power-on.
 PmStubColdStart:
     LDI     R13, PmStubZeroPageBase
     LD      R12, PmStubZpHeapStartOffset / 4
@@ -98,24 +119,22 @@ PmStubClearZeroPage:
     ST32    (R13++), R0
     SUB     R12, 1
     BRA.NZ  R12, PmStubClearZeroPage
+    LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
+    ST32    (R13++), R0
+    ST32    (R13), R0                   ; Notify
 
-    ; A program image at PmWorkerProgramBase?
+    ; A program image at PmWorkerProgramBase? Standalone, then
     LDI     R10, PmWorkerProgramBase
     LD32    R12, (R10)
     LOAD32  R11, PmImageMagic
     SEQ     R12, R11
-    BRA.Z   R12, PmStubNoProgram
-
-    ; Running: the state, then the startup marker (decision B)
-    LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
-    LD      R12, PmStubStateRunning
-    ST32    (R13), R12
-    LDI     R13, PmStubZeroPageBase + PmStubZpStartupMarkerOffset
-    LOAD32  R12, PmStartupMarker
-    ST32    (R13), R12
+    BRA.Z   R12, PmStubIdle
 
     ; The program's stack: the top of this core's memory
     CPUINFO R15, CPUINFO_TCM_BYTES
+
+    ; Running: the state, then the startup marker (decision B)
+    RCALL   PmStubMarkRunning
 
     ; Call its entry: the image's start + the header's Entry field. Its startup
     ; code ends with TRAP 0, which comes back through vector 0; if it returned
@@ -124,8 +143,452 @@ PmStubClearZeroPage:
     LD32    R12, (R13)
     ADD     R12, R10
     JMP     R12, R14
+    BRA     PmStubProgramExited
 
+; The state Running, then the startup marker. Needs a stack. Changes R12,
+; R13.
+PmStubMarkRunning:
+    PUSH32  R14                         ; LOAD32 changes it
+    LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
+    LD      R12, PmStubStateRunning
+    ST32    (R13), R12
+    LDI     R13, PmStubZeroPageBase + PmStubZpStartupMarkerOffset
+    LOAD32  R12, PmStartupMarker
+    ST32    (R13), R12
+    POP32   R14
+    RRET
+
+; ------------------------------------------------------------------------------
+; Waiting for core 0
+; ------------------------------------------------------------------------------
+
+; Idle: wait for a Load notify (others are dropped), then load.
+PmStubIdle:
+    LDI     R15, PmWorkerProgramBase    ; The stub's stack, below the program
+    LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
+    LD      R12, PmStubStateIdle
+    ST32    (R13), R12
+PmStubIdleWait:
+    LD      R13, PmNotifyKindLoad
+    RCALL   PmStubWaitNotify
+    BRA     PmStubLoad
+
+; Waits for a notify word of kind R13 from core 0 (others are dropped); R12 =
+; it. MBOX traps are masked while the word is checked, so one that comes just
+; then isn't lost: the WAIT ends at once, and EI takes it. Changes R11-R13.
+PmStubWaitNotify:
+    DI
+    LDI     R11, PmStubZeroPageBase + PmStubZpNotifyOffset
+    LD32    R12, (R11)
+    FBRA.NZ R12, PmStubWaitGot
+    WAIT
+    EI
+    BBRA    PmStubWaitNotify
+PmStubWaitGot:
+    ST32    (R11), R0                   ; Taken
+    EI
+    LD      R11, R12                    ; The kind: the low 8 bits
+    SHIFTL  R11, 12
+    SHIFTL  R11, 12
+    SHIFTR  R11, 12
+    SHIFTR  R11, 12
+    SEQ     R11, R13
+    BRA.Z   R11, PmStubWaitNotify       ; Another kind: dropped
+    RRET
+
+; MBOX core 0 on vector 2 with the notify word in R12. Changes R13.
+PmStubNotifyCore0:
+    LDI     R13, PmVectorNotify << 8    ; Core 0 in bits 7:0
+    MBOX    R12, R13
+    RRET
+
+; R12 = the header word of a message to core 0 for call R1 and sequence R13.
+; Changes R12, R13.
+PmStubHeader:
+    CPUINFO R12, CPUINFO_CORE_ID
+    SHIFTL  R12, 8
+    SHIFTL  R12, 8                      ; Core << 16
+    OR      R12, R1                     ; | Call
+    SHIFTL  R13, 12
+    SHIFTL  R13, 12                     ; Seq << 24
+    OR      R12, R13
+    RRET
+
+; ------------------------------------------------------------------------------
+; Loading (contracts.md, "Loading a program"): the message(s) of PmCallLoad,
+; the first starting with the PmLoad header, then the image's words straight
+; into place; then the BSS zeroed, and the entry called.
+; ------------------------------------------------------------------------------
+PmStubLoad:
+    LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
+    LD      R12, PmStubStateLoading
+    ST32    (R13), R12
+    LD      R11, PmChanWorkerOs
+    FIFO.R  R1, R11                     ; Header (PmCallLoad)
+    FIFO.R  R12, R11                    ; Length: words, and More
+    FIFO.R  R9, R11                     ; Address
+    FIFO.R  R8, R11                     ; Size
+    FIFO.R  R7, R11                     ; Entry
+    FIFO.R  R6, R11                     ; BssBytes
+    FIFO.R  R5, R11                     ; StackTop
+    FIFO.R  R1, R11                     ; Flags: reserved
+    LD      R4, R9                      ; Where the next word goes
+    LD      R3, PmLoadHeaderBytes / 4
+    BRA     PmStubLoadMessage
+PmStubLoadNext:
+    FIFO.R  R1, R11                     ; The next message's header
+    FIFO.R  R12, R11                    ; and length
+    LD      R3, 0
+PmStubLoadMessage:
+    LD      R10, R12
+    SHIFTR  R10, 15
+    SHIFTR  R10, 15
+    SHIFTR  R10, 1                      ; More (bit 31)
+    LDI     R2, PmLenWordsMask
+    AND     R12, R2
+    SUB     R12, R3                     ; Image words in this message
+    BRA.Z   R12, PmStubLoadDone
+    LD      R2, 0                       ; Unrolled by 32 (kernel.md 6.6, rule
+    SUB     R2, R12                     ; 1): the first pass enters part way,
+    LDI     R13, 31                     ; 32 - (words % 32) copies in (0 for
+    AND     R2, R13                     ; none), 4 bytes each
+    SHIFTL  R2, 2
+    LDI     R13, PmStubLoadCopy
+    ADD     R2, R13
+    ADD     R12, 15                     ; Passes
+    ADD     R12, 15
+    ADD     R12, 1
+    SHIFTR  R12, 5
+    JMP     R2, R0
+PmStubLoadCopy:
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    SUB     R12, 1
+    BRA.NZ  R12, PmStubLoadCopy
+PmStubLoadDone:
+    BRA.NZ  R10, PmStubLoadNext
+
+    ; The BSS: BssBytes of zeros after the image
+    ADD     R6, 3
+    SHIFTR  R6, 2
+    FBRA.Z  R6, PmStubLoadBssDone
+    LD      R4, R9
+    ADD     R4, R8
+PmStubLoadBss:
+    ST32    (R4++), R0
+    SUB     R6, 1
+    BBRA.NZ R6, PmStubLoadBss
+PmStubLoadBssDone:
+
+    ; From core 0; the heap after the image (no libraries yet); running
+    LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
+    LD      R12, 1
+    ST32    (R13), R12
+    LDI     R13, PmStubZeroPageBase + PmStubZpHeapStartOffset
+    ST32    (R13), R0
+    RCALL   PmStubMarkRunning
+    LD      R15, R5                     ; The stack: StackTop, or the top
+    BRA.NZ  R15, PmStubLoadStack        ; of memory when it is 0
+    CPUINFO R15, CPUINFO_TCM_BYTES
+PmStubLoadStack:
+    JMP     R7, R14                     ; The program; TRAP 0 comes back by vector 0
+    BRA     PmStubProgramExited         ; A return: R1 is the status
+
+; ------------------------------------------------------------------------------
+; TRAP 1: an OS call. R1 is the call, R2-R4 its arguments; the result goes in
+; R1 and the error in R2 (kernel.md, 6.3). R14 is the return address. R3-R10
+; and R15 are kept; R11-R13 are changed. A call with PmCallOut sends the
+; buffer at R3 (R4 bytes, or R2 for in-out); one with PmCallIn copies the
+; reply's bytes into the buffer at R3 (R4 bytes of room) (PM-636).
+; ------------------------------------------------------------------------------
+PmStubOsCallBody:
+    LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
+    LD32    R13, (R13)
+    BRA.NZ  R13, PmStubOsCallCore0
+    LD      R1, 0                       ; Standalone: no calls
+    LDI     R2, PmErrBadCall
+    JMP     R14, R0
+
+PmStubOsCallCore0:
+    PUSH32  R14
+    PUSH32  R5                          ; R5-R10 are the program's: kept
+    PUSH32  R6
+    PUSH32  R7
+    PUSH32  R8
+    PUSH32  R9
+    PUSH32  R10
+    LDI     R13, _osCall                ; The call and its arguments, kept
+    ST32    (R13++), R1
+    ST32    (R13++), R2
+    ST32    (R13++), R3
+    ST32    (R13), R4
+    LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
+    LD      R12, PmStubStateWaitingForOs
+    ST32    (R13), R12
+    ; The next sequence number
+    LDI     R13, PmStubZeroPageBase + PmStubZpRequestSeqOffset
+    LD32    R12, (R13)
+    ADD     R12, 1
+    LDI     R11, PmNotifyKindMask       ; 8 bits, as the kind's
+    AND     R12, R11
+    ST32    (R13), R12
+    ; Request: kind | seq << 8 | call << 16
+    LD      R11, R1
+    SHIFTL  R11, 8
+    SHIFTL  R11, 8
+    SHIFTL  R12, 8
+    OR      R12, R11
+    OR      R12, PmNotifyKindRequest
+    RCALL   PmStubNotifyCore0
+    LD      R13, PmNotifyKindGrant
+    RCALL   PmStubWaitNotify
+
+    ; The request (PM-636): header, length, R2-R4, then an out buffer's
+    ; bytes, packed into words; more messages if it is longer than a chunk
+    LDI     R13, _osCall
+    LD32    R1, (R13)
+    LDI     R13, PmStubZeroPageBase + PmStubZpRequestSeqOffset
+    LD32    R13, (R13)
+    RCALL   PmStubHeader
+    LD      R9, R12                     ; The header, for every message
+    LDI     R13, _osArgs
+    LD32    R2, (R13++)
+    LD32    R5, (R13++)                 ; The buffer: R3
+    LD32    R4, (R13)
+    LD      R6, 0                       ; Bytes to send
+    LDI     R13, PmCallOut
+    LD      R12, R1
+    AND     R12, R13
+    BRA.Z   R12, .ocOutBytes
+    LD      R6, R4                      ; Out: R4 bytes...
+    LDI     R13, PmCallIn
+    LD      R12, R1
+    AND     R12, R13
+    BRA.Z   R12, .ocOutBytes
+    LD      R6, R2                      ; ...in-out: R2 bytes
+.ocOutBytes:
+    LD      R8, R6
+    ADD     R8, 3
+    SHIFTR  R8, 2                       ; Words to send
+    LD      R11, PmChanWorkerOs
+    ; The first message
+    LDI     R7, PmChunkWords - 3
+    LD      R13, R8
+    SLE     R13, R7
+    BRA.Z   R13, .ocFirstFull
+    LD      R7, R8                      ; It all fits
+.ocFirstFull:
+    SUB     R8, R7                      ; Words left after this message
+    LD      R12, R7
+    ADD     R12, 3
+    RCALL   PmStubMoreBit               ; R12 |= More when R8 isn't 0
+    PmStubPut R9, .ocPutHeader
+    PmStubPut R12, .ocPutLength
+    LDI     R13, _osArgs
+    LD32    R12, (R13++)
+    PmStubPut R12, .ocPutA2
+    LD32    R12, (R13++)
+    PmStubPut R12, .ocPutA3
+    LD32    R12, (R13)
+    PmStubPut R12, .ocPutA4
+.ocOutWords:
+    BRA.Z   R7, .ocOutMessageDone
+    RCALL   PmStubPackWord              ; R1 = the next bytes at R5 (R6 left)
+    PmStubPut R1, .ocPutData
+    SUB     R7, 1
+    BRA     .ocOutWords
+.ocOutMessageDone:
+    BRA.Z   R8, .ocSent
+    LDI     R7, PmChunkWords            ; The next message
+    LD      R13, R8
+    SLE     R13, R7
+    BRA.Z   R13, .ocNextFull
+    LD      R7, R8
+.ocNextFull:
+    SUB     R8, R7
+    LD      R12, R7
+    RCALL   PmStubMoreBit
+    PmStubPut R9, .ocPutHeader2
+    PmStubPut R12, .ocPutLength2
+    BRA     .ocOutWords
+.ocSent:
+
+    ; The reply: header, length, result, error, then an in buffer's bytes
+    ; (at most R4 of them, and R1 in all), in one or more messages
+    LD      R13, PmNotifyKindReply
+    RCALL   PmStubWaitNotify
+    LDI     R13, _osArgs + 4
+    LD32    R5, (R13++)                 ; Where the bytes go: R3
+    LD32    R6, (R13)                   ; Its room: R4
+    LD      R11, PmChanWorkerOs
+    FIFO.R  R12, R11                    ; Header
+    FIFO.R  R10, R11                    ; Length and More
+    FIFO.R  R1, R11                     ; Result
+    FIFO.R  R2, R11                     ; Error
+    LDI     R13, _osResult
+    ST32    (R13++), R1
+    ST32    (R13), R2
+    LD      R7, R1                      ; Bytes to place: the result...
+    LDI     R13, PmCallIn
+    LDI     R12, _osCall
+    LD32    R12, (R12)
+    AND     R12, R13
+    BRA.NZ  R12, .ocIn
+    LD      R7, 0                       ; ...none for a call without one
+    LD      R6, 0
+.ocIn:
+    LD      R8, R10
+    LDI     R13, PmLenWordsMask
+    AND     R8, R13
+    SUB     R8, PmReplyFixedWords       ; Words in this message
+.ocInWords:
+    BRA.Z   R8, .ocInMessageDone
+    FIFO.R  R1, R11
+    RCALL   PmStubUnpackWord            ; Up to 4 bytes to (R5++), R6 room, R7 left
+    SUB     R8, 1
+    BRA     .ocInWords
+.ocInMessageDone:
+    SHIFTR  R10, 15
+    SHIFTR  R10, 15
+    SHIFTR  R10, 1                      ; More?
+    BRA.Z   R10, .ocDone
+    FIFO.R  R12, R11                    ; The next message's header
+    FIFO.R  R10, R11
+    LD      R8, R10
+    LDI     R13, PmLenWordsMask
+    AND     R8, R13
+    BRA     .ocInWords
+.ocDone:
+    LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
+    LD      R12, PmStubStateRunning
+    ST32    (R13), R12
+    LDI     R13, _osResult
+    LD32    R1, (R13++)
+    LD32    R2, (R13)
+    LDI     R13, _osArgs + 4            ; R3 and R4 as the program gave them
+    LD32    R3, (R13++)
+    LD32    R4, (R13)
+    POP32   R10
+    POP32   R9
+    POP32   R8
+    POP32   R7
+    POP32   R6
+    POP32   R5
+    POP32   R14
+    JMP     R14, R0                     ; Back after the TRAP
+
+; R12 |= PmLenMore when R8 (words still to send) isn't 0. Changes R13.
+PmStubMoreBit:
+    FBRA.Z  R8, PmStubMoreDone
+    LD      R13, 1
+    SHIFTL  R13, 15
+    SHIFTL  R13, 15
+    SHIFTL  R13, 1                      ; Bit 31
+    OR      R12, R13
+PmStubMoreDone:
+    RRET
+
+; R1 = up to 4 bytes from (R5++), the first in the low byte, while R6 (bytes
+; left) isn't 0; R6 counts them down. Changes R1-R3.
+PmStubPackWord:
+    LD      R1, 0
+    LD      R3, 0                       ; The byte's shift
+PmStubPackByte:
+    FBRA.Z  R6, PmStubPackDone
+    LD8     R2, (R5++)
+    SHIFTL  R2, R3
+    OR      R1, R2
+    SUB     R6, 1
+    ADD     R3, 8
+    LD      R2, R3
+    SUB     R2, 15
+    SUB     R2, 15
+    SUB     R2, 2                       ; 32: a whole word
+    BBRA.NZ R2, PmStubPackByte
+PmStubPackDone:
+    RRET
+
+; Stores the bytes of R1, low first, at (R5++), while R6 (room) and R7 (bytes
+; left) aren't 0; counts both down. Changes R1-R3.
+PmStubUnpackWord:
+    LD      R3, 4
+PmStubUnpackByte:
+    FBRA.Z  R6, PmStubUnpackDone
+    FBRA.Z  R7, PmStubUnpackDone
+    ST8     (R5++), R1
+    SHIFTR  R1, 8
+    SUB     R6, 1
+    SUB     R7, 1
+    SUB     R3, 1
+    BBRA.NZ R3, PmStubUnpackByte
+PmStubUnpackDone:
+    RRET
+
+; ------------------------------------------------------------------------------
 ; The program has ended; R1 is its exit status.
+; ------------------------------------------------------------------------------
 PmStubProgramExited:
     LDI     R13, PmStubZeroPageBase + PmStubZpStartupMarkerOffset
     ST32    (R13), R0                   ; clear the marker first
@@ -134,8 +597,44 @@ PmStubProgramExited:
     LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
     LD      R12, PmStubStateStopping
     ST32    (R13), R12
+    LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
+    LD32    R13, (R13)
+    BRA.Z   R13, PmStubPrintExit
+
+    ; Loaded by core 0: report the exit (Exited, then the PmCallExit message
+    ; when granted), then wait for the next load
+    LDI     R15, PmWorkerProgramBase    ; The stub's own stack again
+    LDI     R13, PmStubZeroPageBase + PmStubZpRequestSeqOffset
+    LD32    R12, (R13)
+    ADD     R12, 1
+    LDI     R11, PmNotifyKindMask
+    AND     R12, R11
+    ST32    (R13), R12
+    LD      R2, R12                     ; Seq, kept
+    SHIFTL  R12, 8
+    LDI     R11, PmCallExit << 8
+    SHIFTL  R11, 8
+    OR      R12, R11
+    OR      R12, PmNotifyKindExited
+    RCALL   PmStubNotifyCore0
+    LD      R13, PmNotifyKindGrant
+    RCALL   PmStubWaitNotify
+    LD      R1, PmCallExit
+    LD      R13, R2
+    RCALL   PmStubHeader
+    LD      R11, PmChanWorkerOs
+    PmStubPut R12, .exPutHeader
+    LD      R12, 1
+    PmStubPut R12, .exPutLength
+    LDI     R13, PmStubZeroPageBase + PmStubZpExitStatusOffset
+    LD32    R12, (R13)
+    PmStubPut R12, .exPutStatus
+    LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
+    ST32    (R13), R0
+    BRA     PmStubIdle
 
     ; Standalone: print "exit 0x" and the status in 8 hex digits, then halt.
+PmStubPrintExit:
     PmStubPutChar 0x65                  ; e
     PmStubPutChar 0x78                  ; x
     PmStubPutChar 0x69                  ; i
@@ -151,7 +650,7 @@ PmStubHexDigit:
     AND     R12, 15
     LD      R11, R12
     SLT     R11, 10                     ; R11 = 1 for 0-9
-    LD      R14, 0x30                   ; '0'
+    LDI     R14, 0x30                   ; '0'
     ADD     R12, R14
     BRA.NZ  R11, PmStubHexOut
     LD      R14, 0x07                   ; 'A' - '0' - 10: upper case, as psim prints
@@ -163,17 +662,13 @@ PmStubHexOut:
     PmStubPutChar 0x0A                  ; newline
     HALT
 
-; No image at PmWorkerProgramBase: print "no program" and fail.
-PmStubNoProgram:
-    PmStubPutChar 0x6E                  ; n
-    PmStubPutChar 0x6F                  ; o
-    PmStubPutChar 0x20                  ; (space)
-    PmStubPutChar 0x70                  ; p
-    PmStubPutChar 0x72                  ; r
-    PmStubPutChar 0x6F                  ; o
-    PmStubPutChar 0x67                  ; g
-    PmStubPutChar 0x72                  ; r
-    PmStubPutChar 0x61                  ; a
-    PmStubPutChar 0x6D                  ; m
-    PmStubPutChar 0x0A                  ; newline
-    TRAP    15
+; ------------------------------------------------------------------------------
+; The OS call in progress: the call, then its arguments
+; ------------------------------------------------------------------------------
+    .align  4
+_osCall:
+    .word   0
+_osArgs:
+    .word   0, 0, 0
+_osResult:
+    .word   0, 0

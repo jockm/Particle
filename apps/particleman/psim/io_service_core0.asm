@@ -90,6 +90,7 @@ _main:
     FIFO.W  R1, R2
     LOAD32  R1, 0x00000100              ; ...:00:01
     FIFO.W  R1, R2
+    FIFO.W  R0, R2                      ; TickMs: no ticks
 
     ; 2. The Status
     WAIT

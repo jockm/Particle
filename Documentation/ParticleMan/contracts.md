@@ -108,27 +108,57 @@ TRAP 1 ----------> Seq + 1; MBOX core 0, Notify:
                    WAIT                                 may be granted now
                                                         ... do the call (ThinServer, say) ...
                                                           CONFIG output route = worker
-                   <---------------------------------- the reply message(s)
                    <---------------------------------- MBOX worker, Notify: Reply
+                   <---------------------------------- the reply message(s)
                    read the reply; R1 = result,
 <----------------- R2 = error; return
 ```
 
-Core 0 sends to a worker without a grant: it is the only sender to a worker's `PmChanWorkerOs`. It sends the reply's words before the `Reply` notification, so the worker never waits on an empty channel.
+Core 0 sends to a worker without a grant: it is the only sender to a worker's `PmChanWorkerOs`. It sends the `Reply` notification first, then the reply's words, so the worker is reading while they come: a `FIFO.W` to a full channel is dropped (particle_spec.md), and a reply can be longer than a channel holds. Both sides write with `FIFO.TRYW` and wait while the channel is full. (Phase 6, step 1: until then this said the words came first.)
 
-Arguments: R1 is the call number, R2–R4 its arguments (kernel.md, 6.3). A buffer the program passes goes as payload words after them. A buffer the program receives into comes back as payload after the fixed words; the stub copies it to the program's buffer. Errors are `DeviceErr` values (0–31) passed through from a driver, or `PmErr...` values (32 up) from the kernel.
+Arguments: R1 is the call number, R2–R4 its arguments (kernel.md, 6.3). A call's buffer is in its number (PM-636): bits 7:0 are the call, and bit 8 (`PmCallOut`) and bit 9 (`PmCallIn`) say which way bytes go, so the stub needs no table of calls:
+
+| Class | Bits | R2 | R3 | R4 | Bytes |
+|---|---|---|---|---|---|
+| Scalar | neither | an argument | an argument | an argument | none |
+| Out (console write, write) | `PmCallOut` | an argument (a handle, say) | the buffer | its bytes | sent after R2–R4, packed into words, first byte lowest |
+| In (console read, read, get arguments) | `PmCallIn` | an argument | the buffer | its room | come after the result and the error; the stub copies at most R4 of them, and R1 in all |
+| In-out (get environment) | both | the bytes to send | the buffer | its room for the answer | sent, then the answer copied into the same buffer |
+
+A transfer longer than a message holds is several messages, each with the same header and `More` on all but the last. R1 is the bytes moved; R2 the error. Errors are `DeviceErr` values (0–31) passed through from a driver, or `PmErr...` values (32 up) from the kernel.
+
+### The file calls
+
+As built in phase 6, step 3 (the classes of the table above):
+
+| Call | Class | R2 | R3, R4 | R1 |
+|---|---|---|---|---|
+| `PmCallOpen` | Out | `PmOpen` flags: `PmOpenCreate`, `PmOpenContainer` | the path | the process's handle (1 to 8) |
+| `PmCallClose` | Scalar | the handle | | 0 |
+| `PmCallRead` | In | the handle | the buffer, its room | bytes read; fewer at the end of the file |
+| `PmCallWrite` | Out | the handle | the bytes | bytes written |
+| `PmCallPosition` | Scalar | the handle | | the position |
+| `PmCallRelocate` | Scalar | the handle | R3: the new position | the position |
+| `PmCallReadEntry` | In | the handle of a container | the buffer, its room | the `PmEntry` layout, the name and a NUL; 0 at the end |
+| `PmCallMeta` | In-out | the path's bytes | the path, then the `PmMetaInfo` layout comes back | its bytes |
+
+`/boot` and `/device/thinsrv/files` are ThinServer's root; a path with no leading `/` is in `/boot`.
 
 ### Loading a program
 
 ```text
-core 0                                             worker stub (idle)
+core 0                                             worker stub (idle, in WAIT)
 CONFIG output route = worker
+MBOX worker, Notify: Load -----------------------> read the message(s);
 message(s): Call = PmCallLoad, payload =
   the PmLoad header, then the image's words -----> write the image at Address;
-MBOX worker, Notify: Load -----------------------> zero BssBytes after it;
-                                                   R15 = StackTop; set the marker;
+                                                   zero BssBytes after it;
+                                                   R15 = StackTop (0: the top of
+                                                   memory); set the marker;
                                                    call Entry
 ```
+
+The `Load` notification comes first, as the `Reply` does, so the stub reads the image as it streams. A program core 0 loaded reports its end with `Exited` (the call `PmCallExit`), then, when granted, a message whose payload is the exit status; there is no reply, and the stub waits for the next load. (Phase 6, step 1; the stub keeps `FromCore0` and the last `Notify` word in its zero page.)
 
 The stub reads the image straight from the channel into place, a word at a time, with no copy in between (kernel.md, 6.6).
 
@@ -161,7 +191,7 @@ Messages between the I/O core and core 0 ([network.md, 11.1](network.md#111-what
 3. A ports word (`PmNetPort` bit field): the remote and the local UDP port.
 4. The payload bytes, packed little-endian into words, the last one padded with zeros.
 
-`PmNetHeaderWords` words come before the payload. The I/O core sends `PmNotifyKindDatagram` to core 0 when a message is waiting. Core 0 sets the board's addresses with a `PmNetKindConfig` message (the `PmNetConfig` layout, from StubOS's variables); the I/O core reports with `PmNetKindStatus` (the `PmNetStatus` layout). An IPv4 address is a word in network order, packed little-endian: `192.168.1.2` is the word whose low byte is 192.
+`PmNetHeaderWords` words come before the payload. The I/O core sends `PmNotifyKindDatagram` to core 0 before a message's words, so core 0 reads them as they come. Core 0 sets the board's addresses with a `PmNetKindConfig` message (the `PmNetConfig` layout, from StubOS's variables); the I/O core reports with `PmNetKindStatus` (the `PmNetStatus` layout). The Config's `TickMs` asks for `PmNotifyKindTick` every so many milliseconds (PM-637; 0 for none). An IPv4 address is a word in network order, packed little-endian: `192.168.1.2` is the word whose low byte is 192.
 
 ---
 
@@ -176,6 +206,18 @@ From [kernel.md, 6.6](kernel.md#66-throughput-not-repeating-mr4oss-slow-loads), 
 | The I/O core, between the MAC (psim's datagram device) and core 0 | At most 4 cycles a word |
 | Loading a 32 KiB program, counting only core 0's and the worker's cycles | At most 50,000 cycles in all |
 | Reading a 256 KiB file through ThinServer on the host | Limited by the host, not the cores: each core busy at most half the time |
+
+Measured (phase 6, step 3c; `make test-particleman-load THINSRV=...`): psim's `--core-stats` gives each core's busy cycles, the cycles it ran an instruction rather than stalled, and the test takes the difference between loading a program with 32 KiB of data and the same program with one word. A word's cycles here include everything the hop does for the load (the requests, the checks, the message headers), not only its copy loop.
+
+| Hop | Measured | Target |
+|---|---|---|
+| The worker stub | 2.16 cycles a word (its copy loop: 2.06) | At most 3 |
+| Core 0 | 3.86 cycles a word (its copy loop: 3.06) | At most 4 |
+| The I/O core | Its copy loop: 3.5 cycles a word (counted from the code: its busy cycles include its idle polling) | At most 4 |
+| Loading 32 KiB, core 0 and the worker | 49,324 cycles | At most 50,000 |
+| Reading 256 KiB | Not measured yet | |
+
+The margin on the load is small (1.4%): a word costs core 0 at least 3 cycles, as a write to a full channel is dropped and each word needs a `FIFO.TRYW` and its branch, and the stub at least 2.
 
 ---
 

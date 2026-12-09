@@ -1,0 +1,921 @@
+// The ThinServer driver (Documentation/ParticleMan/devices_and_files.md, 8.1;
+// network.md, 10): files on a thinsrv host, through the I/O core. Built into
+// the kernel (PM-633) until driver modules load (phase 7); the calls are the
+// driver table's, in its order, so it becomes a module unchanged.
+//
+// The protocol is ThinServer's (its docs/ARCHITECTURE_AND_PROTOCOL.md): a
+// 12-byte header, then a payload of at most 1,024 bytes, every field
+// little-endian. Everything goes through the kernel's session, 1 (PM-639).
+//
+// Calls are synchronous (PM-638): a call sends its request and sleeps in
+// WAIT until the answer comes. A request with no answer after TimeoutTicks
+// of the I/O core's ticks (PmNotifyKindTick, PM-637) is sent again, up to
+// Tries times; ThinServer answers a request sent again with its first answer,
+// so that is safe. A read asks for up to ReadsInFlight blocks at once
+// (kernel.md, 6.6).
+//
+// The console (PM-635, step 3b): ThinServer's serial console on the
+// kernel's session. Output goes as CONSOLE_TX; input comes as CONSOLE_RX,
+// which the server sends with ACK_REQ and sends again every 150 ms until it
+// is acknowledged, so each is acknowledged and one seen before is dropped.
+//
+// Not yet: delete, rename, setMeta, making a container, special (they
+// answer abi.DeviceErrUnsupported).
+package thinsrv;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/device";
+
+// The kernel's helpers (firmware/particleman/kernel/kernel_hw.asm)
+asm void HwPut(u32 channel, u32 value);
+asm u32 HwEmpty(u32 channel);
+asm void HwSleep();
+asm void HwMask();
+asm void HwUnmask();
+asm u32 HwTicks();
+asm u32 HwComing();
+asm void HwGotMessage();
+asm u32 HwStream(u32 st[], u32 r[]);
+asm void HwFifoToMem(u32 from, u32 buf[], u32 words);
+asm void HwMemToFifo(u32 buf[], u32 to, u32 words);
+asm void HwDrop(u32 from, u32 words);
+
+// ThinServer's messages, flags, and errors
+const u32 TsVersion = 1;
+const u32 TsSessionOpen = 0x10;
+const u32 TsSessionOpenResp = 0x11;
+const u32 TsSessionPing = 0x13;
+const u32 TsSessionPong = 0x14;
+const u32 TsAck = 0x15;
+const u32 TsError = 0x16;
+const u32 TsConsoleAttach = 0x80;
+const u32 TsConsoleDetach = 0x81;
+const u32 TsConsoleTx = 0x82;
+const u32 TsConsoleRx = 0x83;
+const u32 TsFlagIsReply = 2;
+const u32 TsCapConsole = 0x40;
+const u32 TsErrNoSession = 5;
+const u32 TsFileOpen = 0x40;
+const u32 TsFileOpenResp = 0x41;
+const u32 TsFileClose = 0x42;
+const u32 TsFileStat = 0x43;
+const u32 TsFileRead = 0x45;
+const u32 TsFileReadResp = 0x46;
+const u32 TsFileWrite = 0x47;
+const u32 TsFileList = 0x49;
+const u32 TsFlagEof = 8;
+const u32 TsOpenRead = 1;
+const u32 TsOpenWrite = 2;
+const u32 TsOpenCreate = 4;
+const u32 TsEntryDir = 2;
+const u32 TsAttrReadOnly = 1;
+const u32 TsListLongNames = 4;
+const u32 TsCapLongNames = 4;
+const u32 TsErrBadHandle = 9;
+const u32 TsErrAccessDenied = 10;
+const u32 TsErrNotFound = 11;
+const u32 TsErrExists = 13;
+const u32 TsErrNotEmpty = 14;
+const u32 TsErrInUse = 15;
+const u32 TsErrWrongType = 16;
+// No answer after every try: not one of ThinServer's codes
+const u32 TsNoAnswer = 0x100;
+
+// The kernel's session (PM-639)
+const u32 Session = 1;
+const u32 BlockBytes = 1008;        // The most a FILE_READ gives
+const u32 ReadsInFlight = 4;
+const u32 TimeoutTicks = 10;         // 500 ms, as StubOS waits
+const u32 Tries = 6;
+const u32 PingTicks = 200;          // 10 s at 50 ms a tick; leases are 60 s
+const u32 MaxHandles = 16;
+const u32 PathBytes = 256;
+const u32 RxWords = 272;            // PmNet's 3 words, the 3-word header, 1,024 bytes, room
+
+// The server, once start has opened the session
+u32 serverIp = 0;
+u32 serverPort = 0;
+bool up = false;
+u32 caps = 0;
+u32 seq = 0;
+u32 lastPing = 0;
+
+// A request's payload, and the last message from the I/O core (its PmNet
+// words, then the datagram)
+u8 tx[1024];
+u32 rx[272];
+
+// The open handles: a driver handle is an index + 1
+bool hUsed[16];
+bool hDir[16];
+u32 hServer[16];        // ThinServer's handle, for a file
+u32 hPos[16];           // A file's position, or a container's next entry
+u32 hSize[16];
+bool hWritable[16];
+u8 hPath[4096];         // PathBytes for each handle, NUL-ended
+
+// Console input come and not yet taken (a ring), and the sequence numbers
+// of the last CONSOLE_RXs, to drop one sent again
+const u32 ConInBytes = 512;
+u8 conIn[512];
+u32 conHead = 0;
+u32 conTail = 0;
+u32 rxSeen[8];
+u32 rxSeenNext = 0;
+bool consoleOn = false;
+
+// A read's blocks in flight
+u32 slotSeq[4];
+u32 slotOff[4];
+u32 slotGot[4];         // Bytes come, or NotYet
+const u32 NotYet = 0xFFFFFFFF;
+
+// readTo's blocks that came before the ones ahead of them, a slot each
+const u32 BlockWords = 252;         // BlockBytes / 4
+u32 held[1008];                     // ReadsInFlight * BlockWords
+
+// Words of the message in rx read so far, and still in the I/O core's
+// channel
+u32 rxRead = 0;
+u32 rxLeft = 0;
+
+// ---------------------------------------------------------------------------
+// The protocol
+// ---------------------------------------------------------------------------
+
+void put16(u32 at, u32 v) {
+    tx[at] = v & 0xFF;
+    tx[at + 1] = (v >> 8) & 0xFF;
+}
+
+void put32(u32 at, u32 v) {
+    put16(at, v & 0xFFFF);
+    put16(at + 2, v >> 16);
+}
+
+// Puts the path NUL-ended at `p` into tx at `at`: its bytes, padded to an
+// even count; the count (unpadded)
+u32 putPath(u32 at, u8 p[]) {
+    u32 n = 0;
+    while (n < p.len && p[n] != 0) {
+        tx[at + n] = p[n];
+        n = n + 1;
+    }
+    if (n % 2 == 1) tx[at + n] = 0;
+    return n;
+}
+
+// A byte, a u16 and a u32 of the last answer's payload
+u32 rxByte(u32 i) {
+    return (rx[6 + i / 4] >> ((i % 4) * 8)) & 0xFF;
+}
+
+u32 rx16(u32 i) {
+    return rxByte(i) | (rxByte(i + 1) << 8);
+}
+
+u32 rx32(u32 i) {
+    return rx16(i) | (rx16(i + 2) << 16);
+}
+
+u32 rxType() {
+    return (rx[3] >> 8) & 0xFF;
+}
+
+u32 rxFlags() {
+    return rx[3] >> 16;
+}
+
+u32 rxSeq() {
+    return rx[4] >> 16;
+}
+
+u32 rxStatus() {
+    return rx[5] >> 16;
+}
+
+u32 nextSeq() {
+    seq = seq + 1;
+    if (seq > 0xFFFF) seq = 1;
+    return seq;
+}
+
+// Sends message `msgType` with sequence number `s` and `bytes` of tx
+void send(u32 msgType, u32 s, u32 bytes) {
+    u32 io = abi.PmChanCore0Io;
+    HwPut(io, (12 + bytes) | (abi.PmNetKindDatagram << abi.PmNetKindShift));
+    HwPut(io, serverIp);
+    HwPut(io, serverPort);
+    HwPut(io, TsVersion | (msgType << 8));
+    HwPut(io, Session | (s << 16));
+    HwPut(io, bytes);
+    u32 words = (bytes + 3) / 4;
+    for (u32 w : 0..words) {
+        u32 v = 0;
+        for (u32 j : 0..4) {
+            u32 at = w * 4 + j;
+            if (at < bytes) v = v | (tx[at] << (j * 8));
+        }
+        HwPut(io, v);
+    }
+}
+
+// Reads the first `most` words of a message from the I/O core into rx (at
+// least 8: the PmNet words, ThinServer's header and 8 bytes of payload); the
+// rest stays in the channel, rxLeft words. True for a datagram from the
+// server for the kernel's session; for anything else, the rest is dropped.
+bool receiveSome(u32 most) {
+    u32 head = readFifo(abi.PmChanCore0Io);
+    HwGotMessage();
+    rx[0] = head;
+    u32 words = ((head & abi.PmNetBytesMask) + 3) / 4 + abi.PmNetHeaderWords - 1;
+    u32 take = words;
+    if (take > most - 1) take = most - 1;
+    HwFifoToMem(abi.PmChanCore0Io, rx[1..take + 1], take);
+    rxLeft = words - take;
+    rxRead = take + 1;
+    u32 kind = (head >> abi.PmNetKindShift) & abi.PmNetKindMask;
+    if (kind != abi.PmNetKindDatagram || words < 5 || (rx[4] & 0xFFFF) != Session) {
+        dropRest();
+        return false;
+    }
+    if (rxType() == TsConsoleRx && (rxFlags() & TsFlagIsReply) == 0) {
+        finishRx();
+        consoleInput();
+        return false;
+    }
+    return true;
+}
+
+// The rest of the message in rx: into rx, as much as fits
+void finishRx() {
+    u32 n = rxLeft;
+    u32 room = RxWords - rxRead;
+    if (n > room) n = room;
+    HwFifoToMem(abi.PmChanCore0Io, rx[rxRead..rxRead + n], n);
+    rxRead = rxRead + n;
+    rxLeft = rxLeft - n;
+    dropRest();
+}
+
+// Drops what is left of the message in rx
+void dropRest() {
+    HwDrop(abi.PmChanCore0Io, rxLeft);
+    rxLeft = 0;
+}
+
+// Reads one message from the I/O core into rx (what doesn't fit is
+// dropped); true for a datagram from the server for the kernel's session
+bool receive() {
+    if (!receiveSome(RxWords)) return false;
+    dropRest();
+    return true;
+}
+
+// A CONSOLE_RX in rx: acknowledged; its bytes kept unless it was seen before
+void consoleInput() {
+    u32 s = rxSeq();
+    u32 n = rx16(0);
+    send(TsAck, s, 0);
+    for (u32 i : 0..8) {
+        if (rxSeen[i] == s + 1) return;
+    }
+    rxSeen[rxSeenNext] = s + 1;
+    rxSeenNext = (rxSeenNext + 1) % 8;
+    for (u32 i : 0..n) {
+        u32 next = (conHead + 1) % ConInBytes;
+        if (next != conTail) {
+            conIn[conHead] = rxByte(4 + i);
+            conHead = next;
+        }
+    }
+}
+
+// Waits until a message from the I/O core is there to read, or until
+// `start` + `ticks` ticks; true when one is. The I/O core's notify comes
+// before a message's words (PmNotifyKindDatagram), so while one has come
+// whose head nobody has read (HwComing), this polls until it is there
+// rather than sleeping.
+bool waitMessage(u32 start, u32 ticks) {
+    while (true) {
+        if (HwEmpty(abi.PmChanCore0Io) == 0) return true;
+        u32 now = HwTicks();
+        if (now - start >= ticks) return false;
+        HwMask();
+        if (HwComing() == 0 && HwEmpty(abi.PmChanCore0Io) != 0 && HwTicks() == now) {
+            HwSleep();
+        } else {
+            HwUnmask();
+        }
+    }
+    return false;
+}
+
+// Waits for the next datagram for the session, or until `start` + `ticks`
+// ticks; true when one came (in rx)
+bool await(u32 start, u32 ticks) {
+    while (waitMessage(start, ticks)) {
+        if (receive()) return true;
+    }
+    return false;
+}
+
+// Sends request `msgType` with `bytes` of tx and waits for its answer: 0 when
+// it came with status OK (in rx), ThinServer's error, or TsNoAnswer
+u32 transact(u32 msgType, u32 bytes) {
+    u32 s = nextSeq();
+    for (u32 t : 0..Tries) {
+        send(msgType, s, bytes);
+        u32 start = HwTicks();
+        while (await(start, TimeoutTicks)) {
+            if (rxSeq() == s) {
+                if (rxType() == TsError && rxStatus() == 0) return TsNoAnswer;
+                return rxStatus();
+            }
+        }
+    }
+    return TsNoAnswer;
+}
+
+// A ThinServer error as a DeviceErr
+u32 deviceErr(u32 status) {
+    if (status == 0) return abi.DeviceErrNone;
+    if (status == TsErrNotFound) return abi.DeviceErrNotFound;
+    if (status == TsErrAccessDenied) return abi.DeviceErrReadOnly;
+    if (status == TsErrExists) return abi.DeviceErrExists;
+    if (status == TsErrNotEmpty) return abi.DeviceErrNotEmpty;
+    if (status == TsErrInUse) return abi.DeviceErrInUse;
+    if (status == TsErrWrongType) return abi.DeviceErrContainer;
+    if (status == TsErrBadHandle) return abi.DeviceErrIntError;
+    if (status == TsNoAnswer) return abi.DeviceErrHWError;
+    return abi.DeviceErrFailed;
+}
+
+// ---------------------------------------------------------------------------
+// The kernel's side: starting, and keeping the session alive
+// ---------------------------------------------------------------------------
+
+// Opens the kernel's session on the server at `ip` (network order, packed
+// little-endian) and `port`; true when it answered
+pub bool start(u32 ip, u32 port) {
+    serverIp = ip;
+    serverPort = port;
+    seq = 0;
+    for (u32 i : 0..MaxHandles) {
+        hUsed[i] = false;
+    }
+    // flags 0, no size hints, the title "ParticleMan"
+    put16(0, 0);
+    put16(2, 0);
+    put16(4, 0);
+    string title[16] = "ParticleMan";
+    put16(6, title.len);
+    for (u32 i : 0..title.len) {
+        tx[8 + i] = title[i];
+    }
+    tx[8 + title.len] = 0;
+    u32 status = transact(TsSessionOpen, 8 + ((title.len + 1) & 0xFFFE));
+    up = status == 0 && rxType() == TsSessionOpenResp;
+    if (up) caps = rx16(6);
+    lastPing = HwTicks();
+    return up;
+}
+
+pub bool isUp() {
+    return up;
+}
+
+// Called by the kernel on its ticks: pings the session every PingTicks, as
+// thinsrv closes a session idle for a minute (PM-637)
+pub void housekeeping() {
+    if (!up) return;
+    if (HwTicks() - lastPing < PingTicks) return;
+    lastPing = HwTicks();
+    u32 status = transact(TsSessionPing, 0);
+    if (status == TsNoAnswer || status == TsErrNoSession) {
+        up = false;
+        consoleOn = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The console (PM-635)
+// ---------------------------------------------------------------------------
+
+// Attaches the session's console, with a terminal reset; true when the
+// server has one and took it
+pub bool consoleAttach() {
+    if (!up || (caps & TsCapConsole) == 0) return false;
+    conHead = 0;
+    conTail = 0;
+    for (u32 i : 0..8) {
+        rxSeen[i] = 0;
+    }
+    put16(0, 1);
+    consoleOn = transact(TsConsoleAttach, 2) == 0;
+    return consoleOn;
+}
+
+pub void consoleDetach() {
+    if (consoleOn && up) transact(TsConsoleDetach, 0);
+    consoleOn = false;
+}
+
+// Whether the console is attached and the session alive
+pub bool consoleUp() {
+    return consoleOn && up;
+}
+
+// Writes `data` to the console: false when the server didn't take it (the
+// session is lost, and so is the console)
+pub bool consoleWrite(u8 data[]) {
+    if (!consoleOn) return false;
+    u32 done = 0;
+    while (done < data.len) {
+        u32 n = data.len - done;
+        if (n > BlockBytes) n = BlockBytes;
+        put16(0, n);
+        put16(2, 0);
+        for (u32 j : 0..n) {
+            tx[4 + j] = data[done + j];
+        }
+        if (n % 2 == 1) tx[4 + n] = 0;
+        u32 status = transact(TsConsoleTx, 4 + ((n + 1) & 0xFFFE));
+        if (status != 0) {
+            consoleOn = false;
+            if (status == TsNoAnswer || status == TsErrNoSession) up = false;
+            return false;
+        }
+        done = done + n;
+    }
+    return true;
+}
+
+// Console input waiting to be taken: its bytes
+pub u32 consoleAvail() {
+    return (conHead + ConInBytes - conTail) % ConInBytes;
+}
+
+// The next byte of console input (check consoleAvail first)
+pub u32 consoleGet() {
+    u32 c = conIn[conTail];
+    conTail = (conTail + 1) % ConInBytes;
+    return c;
+}
+
+// Drops datagrams nobody waits for (an answer to a request sent again)
+pub void drain() {
+    while (HwEmpty(abi.PmChanCore0Io) == 0) {
+        receive();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The driver table (devices_and_files.md, 8.1)
+// ---------------------------------------------------------------------------
+
+pub u32 describe(device.DeviceDescription d) {
+    d.name = "thinsrv";
+    d.description = "Files on a ThinServer host";
+    d.isPublic = true;
+    d.isBlocking = true;
+    d.isCaseSensitive = true;
+    d.canCreate = true;
+    d.canGetMeta = true;
+    return abi.DeviceErrNone;
+}
+
+// A path as ThinServer takes it: relative to its root, "." for the root
+void serverPath(string name, u32 h) {
+    u32 i = 0;
+    while (i < name.len && name[i] == 47) i = i + 1;     // '/'
+    u32 n = 0;
+    while (i < name.len && n + 1 < PathBytes) {
+        hPath[h * PathBytes + n] = name[i];
+        n = n + 1;
+        i = i + 1;
+    }
+    if (n == 0) {
+        hPath[h * PathBytes] = 46;                        // '.'
+        n = 1;
+    }
+    hPath[h * PathBytes + n] = 0;
+}
+
+// FILE_STAT of handle h's path: the error; its type, size and attributes in rx
+u32 statOf(u32 h) {
+    u32 n = putPath(2, hPath[h * PathBytes..(h + 1) * PathBytes]);
+    put16(0, n);
+    return transact(TsFileStat, 2 + ((n + 1) & 0xFFFE));
+}
+
+pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
+    if (!up) return (0, abi.DeviceErrHWError);
+    u32 h = MaxHandles;
+    for (u32 i : 0..MaxHandles) {
+        if (!hUsed[i] && h == MaxHandles) h = i;
+    }
+    if (h == MaxHandles) return (0, abi.DeviceErrFailed);
+    serverPath(name, h);
+    hPos[h] = 0;
+    hSize[h] = 0;
+    hDir[h] = false;
+    hWritable[h] = false;
+
+    if (entryType == abi.DeviceEntryContainer) {
+        if (create) return (0, abi.DeviceErrUnsupported);
+        u32 status = statOf(h);
+        if (status != 0) return (0, deviceErr(status));
+        if (rx16(0) != TsEntryDir) return (0, abi.DeviceErrFailed);
+        hDir[h] = true;
+        hUsed[h] = true;
+        return (h + 1, abi.DeviceErrNone);
+    }
+
+    if (!create) {
+        u32 status = statOf(h);
+        if (status != 0) return (0, deviceErr(status));
+        if (rx16(0) == TsEntryDir) return (0, abi.DeviceErrContainer);
+    }
+    // For reading and writing, or for reading only where writing is denied
+    u32 flags = TsOpenRead | TsOpenWrite;
+    if (create) flags = flags | TsOpenCreate;
+    u32 n = putPath(4, hPath[h * PathBytes..(h + 1) * PathBytes]);
+    put16(0, flags);
+    put16(2, n);
+    u32 status = transact(TsFileOpen, 4 + ((n + 1) & 0xFFFE));
+    hWritable[h] = true;
+    if (status == TsErrAccessDenied && !create) {
+        put16(0, TsOpenRead);
+        status = transact(TsFileOpen, 4 + ((n + 1) & 0xFFFE));
+        hWritable[h] = false;
+    }
+    if (status != 0) return (0, deviceErr(status));
+    hServer[h] = rx16(0);
+    hSize[h] = rx32(4);
+    hUsed[h] = true;
+    return (h + 1, abi.DeviceErrNone);
+}
+
+// The index of driver handle `dh`, or MaxHandles when it isn't open
+u32 slot(device.DeviceHandle dh) {
+    if (dh == 0 || dh > MaxHandles) return MaxHandles;
+    if (!hUsed[dh - 1]) return MaxHandles;
+    return dh - 1;
+}
+
+pub u32 close(device.DeviceHandle dh) {
+    u32 h = slot(dh);
+    if (h == MaxHandles) return abi.DeviceErrIntError;
+    hUsed[h] = false;
+    if (hDir[h]) return abi.DeviceErrNone;
+    put16(0, hServer[h]);
+    return deviceErr(transact(TsFileClose, 2));
+}
+
+// Sends the FILE_READ of slot k: BlockBytes at slotOff[k]
+void sendRead(u32 h, u32 k, u32 want) {
+    put16(0, hServer[h]);
+    put16(2, want);
+    put32(4, slotOff[k]);
+    send(TsFileRead, slotSeq[k], 8);
+}
+
+pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
+    u32 h = slot(dh);
+    if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);
+    u32 total = buffer.len;
+    u32 done = 0;
+    bool ended = false;
+    while (done < total && !ended) {
+        // Up to ReadsInFlight blocks at once
+        u32 blocks = 0;
+        while (blocks < ReadsInFlight && done + blocks * BlockBytes < total) {
+            slotSeq[blocks] = nextSeq();
+            slotOff[blocks] = hPos[h] + done + blocks * BlockBytes;
+            slotGot[blocks] = NotYet;
+            blocks = blocks + 1;
+        }
+        for (u32 k : 0..blocks) {
+            u32 want = total - done - k * BlockBytes;
+            if (want > BlockBytes) want = BlockBytes;
+            sendRead(h, k, want);
+        }
+        u32 tries = 1;
+        u32 start = HwTicks();
+        u32 waiting = blocks;
+        while (waiting > 0) {
+            if (!await(start, TimeoutTicks)) {
+                if (tries == Tries) return (done, abi.DeviceErrHWError);
+                tries = tries + 1;
+                for (u32 k : 0..blocks) {
+                    if (slotGot[k] == NotYet) {
+                        u32 want = total - done - k * BlockBytes;
+                        if (want > BlockBytes) want = BlockBytes;
+                        sendRead(h, k, want);
+                    }
+                }
+                start = HwTicks();
+                continue;
+            }
+            for (u32 k : 0..blocks) {
+                if (slotSeq[k] == rxSeq() && slotGot[k] == NotYet) {
+                    if (rxStatus() != 0) return (done, deviceErr(rxStatus()));
+                    u32 n = rx16(2);
+                    u32 at = done + k * BlockBytes;
+                    for (u32 j : 0..n) {
+                        if (at + j < total) buffer[at + j] = rxByte(8 + j);
+                    }
+                    slotGot[k] = n;
+                    waiting = waiting - 1;
+                }
+            }
+        }
+        // The blocks in order, to the first short one (the end of the file)
+        for (u32 k : 0..blocks) {
+            if (!ended) {
+                done = done + slotGot[k];
+                u32 want = total - (slotOff[k] - hPos[h]);
+                if (want > BlockBytes) want = BlockBytes;
+                if (slotGot[k] < want) ended = true;
+            }
+        }
+    }
+    hPos[h] = hPos[h] + done;
+    return (done, abi.DeviceErrNone);
+}
+
+// readTo's state, shared with HwStream (kernel_hw.asm; its St offsets)
+const u32 StSendNext = 0;
+const u32 StSendOn = 1;
+const u32 StBlocks = 2;
+const u32 StTotal = 3;
+const u32 StChan = 4;
+const u32 StHead = 5;
+const u32 StIp = 6;
+const u32 StPort = 7;
+const u32 StHandle = 8;
+const u32 StBase = 9;
+const u32 StSeq = 10;
+const u32 StStart = 11;
+const u32 StSendOff = 12;
+const u32 StLastBytes = 13;
+const u32 StLeft = 14;
+const u32 StRead = 15;
+const u32 StSlotSeq = 16;          // Each slot's answer's rx[4]: its sequence number << 16, Session
+const u32 StSlotGot = 20;
+u32 st[24];
+
+// Bytes of block `b`: BlockBytes, less for the last
+u32 blockWant(u32 b) {
+    u32 want = st[StTotal] - b * BlockBytes;
+    if (want > BlockBytes) want = BlockBytes;
+    return want;
+}
+
+// The FILE_READ of block `b` again
+void readAgain(u32 b) {
+    u32 k = b % ReadsInFlight;
+    put16(0, st[StHandle]);
+    put16(2, blockWant(b));
+    put32(4, st[StBase] + b * BlockBytes);
+    send(TsFileRead, st[StSlotSeq + k] >> 16, 8);
+}
+
+// Sends one of readTo's messages: `head`, its length (`words`, and More
+// unless it is the last)
+void toChannel(u32 words, bool last) {
+    u32 len = words;
+    if (!last) len = len | (1 << abi.PmLenMoreShift);
+    HwPut(st[StChan], st[StHead]);
+    HwPut(st[StChan], len);
+}
+
+// A message HwStream left in rx: a block that came early is held; an error
+// for a block ends the read (its DeviceErr); anything else is dealt with as
+// receive does. abi.DeviceErrNone to go on.
+u32 streamOther() {
+    rxRead = st[StRead];
+    rxLeft = st[StLeft];
+    u32 head = rx[0];
+    u32 kind = (head >> abi.PmNetKindShift) & abi.PmNetKindMask;
+    if (kind != abi.PmNetKindDatagram || rxRead < 6 || (rx[4] & 0xFFFF) != Session) {
+        dropRest();
+        return abi.DeviceErrNone;
+    }
+    if (rxType() == TsConsoleRx && (rxFlags() & TsFlagIsReply) == 0) {
+        finishRx();
+        consoleInput();
+        return abi.DeviceErrNone;
+    }
+    if (rxType() != TsFileReadResp) {
+        dropRest();
+        return abi.DeviceErrNone;
+    }
+    for (u32 b : st[StSendOn]..st[StSendNext]) {
+        u32 k = b % ReadsInFlight;
+        if (st[StSlotSeq + k] == rx[4] && st[StSlotGot + k] == NotYet) {
+            if (rxStatus() != 0) {
+                dropRest();
+                return deviceErr(rxStatus());
+            }
+            u32 n = rx16(2);
+            u32 words = (n + 3) / 4;
+            if (rxRead < 8 || n != blockWant(b) || rxLeft != words) {
+                dropRest();     // The file ended first
+                return abi.DeviceErrIntError;
+            }
+            HwFifoToMem(abi.PmChanCore0Io, held[k * BlockWords..(k + 1) * BlockWords], words);
+            rxLeft = 0;
+            st[StSlotGot + k] = n;
+            return abi.DeviceErrNone;
+        }
+    }
+    dropRest();             // An answer sent again, or a stray
+    return abi.DeviceErrNone;
+}
+
+// For the kernel, not the driver table (kernel.md, 6.6): reads `total`
+// bytes of file `dh` from its position and sends them to channel `chan` as
+// they come, a message a block: `head`, the length word (with More but on
+// the last), then the block's words, at most BlockWords. HwStream keeps
+// ReadsInFlight reads in flight and sends each block on from the I/O core's
+// channel straight to `chan`; a block that comes before the ones ahead of
+// it waits in held. The bytes sent, and the error; on an error, or when the
+// file ends first, what was sent is all that is sent.
+pub (u32, u32) readTo(device.DeviceHandle dh, u32 total, u32 chan, u32 head) {
+    u32 h = slot(dh);
+    if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);
+    st[StSendNext] = 0;
+    st[StSendOn] = 0;
+    st[StBlocks] = (total + BlockBytes - 1) / BlockBytes;
+    st[StTotal] = total;
+    st[StChan] = chan;
+    st[StHead] = head;
+    st[StIp] = serverIp;
+    st[StPort] = serverPort;
+    st[StHandle] = hServer[h];
+    st[StBase] = hPos[h];
+    st[StSendOff] = 0;
+    st[StLastBytes] = blockWant(st[StBlocks] - 1);
+    u32 tries = 1;
+    u32 lastOn = 0;
+    while (true) {
+        st[StSeq] = seq;
+        st[StStart] = HwTicks();
+        u32 r = HwStream(st, rx);
+        seq = st[StSeq];
+        u32 sentOn = st[StSendOn] * BlockBytes;
+        if (st[StSendOn] != lastOn) tries = 1;     // Progress
+        lastOn = st[StSendOn];
+        if (r == 0) break;
+        if (r == 1) {
+            // No answer: the reads still in flight are sent again
+            if (tries == Tries) return (sentOn, abi.DeviceErrHWError);
+            tries = tries + 1;
+            for (u32 b : st[StSendOn]..st[StSendNext]) {
+                if (st[StSlotGot + b % ReadsInFlight] == NotYet) readAgain(b);
+            }
+        } else if (r == 2) {
+            u32 err = streamOther();
+            if (err != abi.DeviceErrNone) return (sentOn, err);
+        }
+        // The held blocks that come next
+        u32 on = st[StSendOn];
+        while (on < st[StSendNext] && st[StSlotGot + on % ReadsInFlight] != NotYet) {
+            u32 j = on % ReadsInFlight;
+            u32 w = (st[StSlotGot + j] + 3) / 4;
+            toChannel(w, on + 1 == st[StBlocks]);
+            HwMemToFifo(held[j * BlockWords..(j + 1) * BlockWords], chan, w);
+            on = on + 1;
+        }
+        st[StSendOn] = on;
+    }
+    hPos[h] = hPos[h] + total;
+    return (total, abi.DeviceErrNone);
+}
+
+pub (u32, u32) write(device.DeviceHandle dh, u8 buffer[]) {
+    u32 h = slot(dh);
+    if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);
+    if (!hWritable[h]) return (0, abi.DeviceErrReadOnly);
+    u32 done = 0;
+    while (done < buffer.len) {
+        u32 n = buffer.len - done;
+        if (n > BlockBytes) n = BlockBytes;
+        put16(0, hServer[h]);
+        put16(2, n);
+        put32(4, hPos[h]);
+        for (u32 j : 0..n) {
+            tx[8 + j] = buffer[done + j];
+        }
+        if (n % 2 == 1) tx[8 + n] = 0;
+        u32 status = transact(TsFileWrite, 8 + ((n + 1) & 0xFFFE));
+        if (status != 0) return (done, deviceErr(status));
+        u32 written = rx16(2);
+        done = done + written;
+        hPos[h] = hPos[h] + written;
+        if (hPos[h] > hSize[h]) hSize[h] = hPos[h];
+        if (written < n) return (done, abi.DeviceErrFailed);
+    }
+    return (done, abi.DeviceErrNone);
+}
+
+pub (u32, u32) position(device.DeviceHandle dh) {
+    u32 h = slot(dh);
+    if (h == MaxHandles) return (0, abi.DeviceErrIntError);
+    return (hPos[h], abi.DeviceErrNone);
+}
+
+pub (u32, u32) relocate(device.DeviceHandle dh, u32 to) {
+    u32 h = slot(dh);
+    if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);
+    hPos[h] = to;
+    return (to, abi.DeviceErrNone);
+}
+
+// The next entry of a container: FILE_LIST of one entry from hPos, with long
+// names when the server has them
+pub (u32, u32) readEntry(device.DeviceHandle dh, device.DeviceContainerEntry entry) {
+    u32 h = slot(dh);
+    if (h == MaxHandles || !hDir[h]) return (0, abi.DeviceErrIntError);
+    bool longNames = (caps & TsCapLongNames) != 0;
+    u32 n = putPath(8, hPath[h * PathBytes..(h + 1) * PathBytes]);
+    put16(0, hPos[h]);
+    put16(2, 1);
+    if (longNames) {
+        put16(4, TsListLongNames);
+    } else {
+        put16(4, 0);
+    }
+    put16(6, n);
+    u32 status = transact(TsFileList, 8 + ((n + 1) & 0xFFFE));
+    if (status != 0) return (0, deviceErr(status));
+    if (rx16(2) == 0) return (0, abi.DeviceErrNone);
+    hPos[h] = rx16(0);
+    // The entry, at byte 6: type, attributes, size, then the name
+    u32 tsType = rx16(6);
+    u32 attr = rx16(8);
+    entry.meta.size = rx32(10);
+    entry.meta.canRead = true;
+    entry.meta.canWrite = (attr & TsAttrReadOnly) == 0;
+    entry.entryType = abi.DeviceEntryRegular;
+    if (tsType == TsEntryDir) entry.entryType = abi.DeviceEntryContainer;
+    u32 nameAt = 14;
+    u32 nameLen = 32;
+    if (longNames) {
+        nameLen = rx16(14);
+        nameAt = 16;
+    }
+    u32 k = 0;
+    while (k < nameLen && k + 1 < entry.name.capacity && rxByte(nameAt + k) != 0) {
+        entry.name[k] = rxByte(nameAt + k);
+        k = k + 1;
+    }
+    entry.name[k] = 0;
+    return (1, abi.DeviceErrNone);
+}
+
+pub u32 delete(string name) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub u32 rename(string name, string newName) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub u32 meta(string name, device.DeviceMetadata m) {
+    if (!up) return abi.DeviceErrHWError;
+    // A free handle's room for the path, for the moment
+    u32 h = MaxHandles;
+    for (u32 i : 0..MaxHandles) {
+        if (!hUsed[i] && h == MaxHandles) h = i;
+    }
+    if (h == MaxHandles) return abi.DeviceErrFailed;
+    serverPath(name, h);
+    u32 status = statOf(h);
+    if (status != 0) return deviceErr(status);
+    m.size = rx32(4);
+    m.canRead = true;
+    m.canWrite = (rx16(2) & TsAttrReadOnly) == 0;
+    return abi.DeviceErrNone;
+}
+
+pub u32 metaOf(device.DeviceHandle dh, device.DeviceMetadata m) {
+    u32 h = slot(dh);
+    if (h == MaxHandles) return abi.DeviceErrIntError;
+    u32 status = statOf(h);
+    if (status != 0) return deviceErr(status);
+    m.size = rx32(4);
+    m.canRead = true;
+    m.canWrite = hWritable[h];
+    return abi.DeviceErrNone;
+}
+
+pub u32 setMeta(string name, device.DeviceMetadata m) {
+    return abi.DeviceErrUnsupported;
+}
+
+pub (u32, u32) special(device.DeviceSpecialArgs args) {
+    return (0, abi.DeviceErrUnsupported);
+}

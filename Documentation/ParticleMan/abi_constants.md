@@ -46,7 +46,9 @@ The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are b
 | `PmStubZpExitStatusOffset` | `12` | The program's exit status, while it is reported to core 0. (4 bytes) |
 | `PmStubZpHandlerTableOffset` | `16` | Address of the program's trap-handler table (0: none registered). (4 bytes) |
 | `PmStubZpHeapStartOffset` | `20` | Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is. (4 bytes) |
-| `PmStubZpBytes` | `24` | Bytes in all. |
+| `PmStubZpFromCore0Offset` | `24` | 1 when core 0 loaded the program: its exit and its OS calls go to core 0. 0 for a program found in memory at reset (standalone, phase 2): its exit is printed. (4 bytes) |
+| `PmStubZpNotifyOffset` | `28` | The last notify word from core 0 (PmNotify), put there by the stub's vector-2 handler; 0 once the stub has taken it. (4 bytes) |
+| `PmStubZpBytes` | `32` | Bytes in all. |
 
 ## StubState
 
@@ -123,7 +125,8 @@ Values of a notify word's Kind.
 | `PmNotifyKindReply` | `3` | Core 0 to worker: the reply is on your channel. |
 | `PmNotifyKindLoad` | `4` | Core 0 to worker: an image follows on your channel. |
 | `PmNotifyKindExited` | `5` | Worker to core 0: the program ended; an exit report follows when granted. |
-| `PmNotifyKindDatagram` | `6` | I/O core to core 0: a datagram is waiting on PmChanCore0Io. |
+| `PmNotifyKindDatagram` | `6` | I/O core to core 0: a message is coming on PmChanCore0Io (the notify comes before its words). |
+| `PmNotifyKindTick` | `7` | I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637). |
 
 ## MessageHeader
 
@@ -162,31 +165,72 @@ Sizes of messages and of the chunks a block transfer is cut into (kernel.md 6.6,
 
 ## OsCalls
 
-OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3).
+OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). Bits 7:0 are the call; bits 8 and 9 its buffer (PM-636): PmCallOut, PmCallIn, both, or neither (scalar).
 
 | Name | Value | Meaning |
 |---|---|---|
+| `PmCallOut` | `0x100` | Bit of a call number: the stub sends a buffer, R3 its address and R4 its bytes (for in-out, R2 bytes). |
+| `PmCallIn` | `0x200` | Bit of a call number: the reply's bytes go into a buffer, R3 its address and R4 its size. |
 | `PmCallExit` | `0x01` | Report the program's exit status (sent by the stub, not by programs). |
-| `PmCallGetArgs` | `0x02` | Copy the program's arguments into a buffer. |
-| `PmCallGetEnv` | `0x03` | Look up an environment variable. |
-| `PmCallSpawn` | `0x04` | Start a program on a free core (phase 9). |
-| `PmCallConsoleWrite` | `0x08` | Write bytes to the console. |
-| `PmCallConsoleRead` | `0x09` | Read bytes from the console. |
-| `PmCallOpen` | `0x10` | Open a file or directory (driver call open). |
+| `PmCallGetArgs` | `0x202` | Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes. |
+| `PmCallGetEnv` | `0x303` | Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes. |
+| `PmCallSpawn` | `0x104` | Start a program on a free core (out; phase 9). |
+| `PmCallConsoleWrite` | `0x108` | Write bytes to the console (out): R1 = bytes written (a muted process's too). |
+| `PmCallConsoleRead` | `0x209` | Read bytes from the console (in): waits for at least one; R1 = bytes read. |
+| `PmCallOpen` | `0x110` | Open a file or directory (out: the path; driver call open). |
 | `PmCallClose` | `0x11` | Close a handle. |
-| `PmCallRead` | `0x12` | Read from a handle into a buffer. |
-| `PmCallWrite` | `0x13` | Write a buffer to a handle. |
+| `PmCallRead` | `0x212` | Read from a handle (R2) into a buffer (in). |
+| `PmCallWrite` | `0x113` | Write a buffer to a handle (R2) (out). |
 | `PmCallPosition` | `0x14` | Get a handle's position. |
 | `PmCallRelocate` | `0x15` | Set a handle's position. |
-| `PmCallReadEntry` | `0x16` | Read the next entry of an open directory. |
-| `PmCallDelete` | `0x17` | Delete a file or empty directory. |
-| `PmCallRename` | `0x18` | Rename or move. |
-| `PmCallMeta` | `0x19` | Get a name's metadata. |
-| `PmCallSetMeta` | `0x1A` | Set a name's metadata. |
-| `PmCallChangeDir` | `0x1B` | Change the process's current directory. |
-| `PmCallGetDir` | `0x1C` | Get the process's current directory. |
+| `PmCallReadEntry` | `0x216` | Read the next entry of an open directory (R2) (in). |
+| `PmCallDelete` | `0x117` | Delete a file or empty directory (out: the path). |
+| `PmCallRename` | `0x118` | Rename or move (out: the two paths, each ending in a NUL). |
+| `PmCallMeta` | `0x319` | Get a name's metadata (in-out: the path, then the metadata). |
+| `PmCallSetMeta` | `0x11A` | Set a name's metadata (out: the metadata, then the path). |
+| `PmCallChangeDir` | `0x11B` | Change the process's current directory (out: the path). |
+| `PmCallGetDir` | `0x21C` | Get the process's current directory (in). |
 | `PmCallGetTime` | `0x20` | The time of day: seconds since 1970 (UTC) and milliseconds. |
 | `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
+
+## OpenFlags
+
+PmCallOpen's R2.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmOpenCreate` | `1` | Make the entry if it isn't there. |
+| `PmOpenContainer` | `2` | The entry is a container (a directory). |
+
+## EntryInfo
+
+PmCallReadEntry's answer: this, then the entry's name and a NUL. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmEntryTypeOffset` | `0` | A DeviceEntryType value. (4 bytes) |
+| `PmEntrySizeOffset` | `4` | Bytes, for a regular entry. (4 bytes) |
+| `PmEntryFlagsOffset` | `8` | PmMeta flags. (4 bytes) |
+| `PmEntryBytes` | `12` | Bytes in all. |
+
+## MetaInfo
+
+PmCallMeta's answer. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmMetaInfoSizeOffset` | `0` | Bytes. (4 bytes) |
+| `PmMetaInfoFlagsOffset` | `4` | PmMeta flags. (4 bytes) |
+| `PmMetaInfoBytes` | `8` | Bytes in all. |
+
+## MetaFlags
+
+The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmMetaCanRead` | `1` | It can be read. |
+| `PmMetaCanWrite` | `2` | It can be written. |
 
 ## LoadHeader
 
@@ -413,7 +457,8 @@ The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in ne
 | `PmNetConfigGatewayOffset` | `8` | gateway (4 bytes) |
 | `PmNetConfigMacLowOffset` | `12` | First four bytes of the MAC address. (4 bytes) |
 | `PmNetConfigMacHighOffset` | `16` | Last two bytes of the MAC address, in the low half. (4 bytes) |
-| `PmNetConfigBytes` | `20` | Bytes in all. |
+| `PmNetConfigTickMsOffset` | `20` | Milliseconds between the I/O core's PmNotifyKindTick notifies to core 0; 0 for none (PM-637). Counted by the I/O core's idle polls, so late while it is busy. (4 bytes) |
+| `PmNetConfigBytes` | `24` | Bytes in all. |
 
 ## NetStatus
 

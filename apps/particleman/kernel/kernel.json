@@ -1,0 +1,14 @@
+{
+  "topology": "point_to_point_fifo",
+  "cores": [
+    { "id": 0, "name": "core0", "binary": "../../../build/particleman/kernel/core0.bin",
+      "console_input": true, "clock_khz": 1000,
+      "fifo_connections": { "tx": [ { "channel": 2, "target_core": 2, "target_channel": 1 } ] } },
+    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/worker_stub.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
+    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/worker_stub.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
+    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/worker_stub.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } }
+  ]
+}
