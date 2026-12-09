@@ -16,6 +16,7 @@ Standard library only. Exit status 0 when every case passed.
 """
 
 import re
+import os
 import shutil
 import subprocess
 import sys
@@ -68,12 +69,25 @@ def run_steps(psim, cluster, port, command, steps):
     proc = subprocess.Popen([psim, "-C", str(cluster), "--no-exit-on-reset",
                              "--max-cycles", "40000000000"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True)
+                            stderr=subprocess.STDOUT)
     lines = []
-    reader = threading.Thread(target=lambda: lines.extend(proc.stdout), daemon=True)
+
+    def read():
+        # As it comes, not a line at a time: a prompt has no newline yet
+        while True:
+            chunk = os.read(proc.stdout.fileno(), 4096)
+            if not chunk:
+                break
+            lines.append(chunk.decode("utf-8", "replace"))
+
+    reader = threading.Thread(target=read, daemon=True)
     reader.start()
-    proc.stdin.write(f"set ip=127.0.0.1\nset port={port}\nset run={command}\nboot thinsrv\n")
-    proc.stdin.flush()
+
+    def type_text(text):
+        proc.stdin.write(text.encode("utf-8"))
+        proc.stdin.flush()
+
+    type_text(f"set ip=127.0.0.1\nset port={port}\nset run={command}\nboot thinsrv\n")
     deadline = time.time() + TIMEOUT
     step = 0
     seen = 0
@@ -83,8 +97,7 @@ def run_steps(psim, cluster, port, command, steps):
             at = text.find(steps[step][0], seen)
             if at >= 0:
                 seen = at + len(steps[step][0])
-                proc.stdin.write(steps[step][1])
-                proc.stdin.flush()
+                type_text(steps[step][1])
                 step += 1
         if ENDED in text or any(f in text for f in FAILURES) or proc.poll() is not None:
             break

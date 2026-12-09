@@ -133,13 +133,19 @@
 .define PmCallRun          0x123    ; Run a program on a free worker, or a mini program (a .mod) as a task in core 0 (out: its command line, "name args"; R2: PmRun flags; phase 7). A name with no '/' is /boot/prog/<name>.prg; a module is named by its path. R1 = its process id (a worker's core, or PmProcTaskBase and up for a task); in the foreground unless PmRunBackground.
 .define PmCallWait         0x24    ; Wait for the program on core R2 to end (phase 7). R1 = its exit status; at once if it has ended.
 .define PmCallProcesses    0x225    ; List the processes (in, phase 7): a PmProcEntry layout and its name (PmProcNameBytes) for each worker with a program, then each task in core 0. R1 = the bytes.
-.define PmCallForeground   0x26    ; Give the console to the program on core R2 (fg, phase 7); the caller's own core takes it back (bg). R1 = the core that had it.
+.define PmCallForeground   0x26    ; Give the console to process R2 (fg, phase 7): its keyboard input, and output that mutes every other process; the caller's own id takes it back. R3: PmFg flags (step 3) to let R2 print without taking the keyboard (fg --fgoutput), or to mute it (bg). R1 = the process that had the console.
 .define PmCallStopClear    0x27    ; The caller carries on after a stop it took itself (stop.clear(), PM-643): the kernel forgets the stop. While a stop is pending, a console read or a wait ends at once with PmErrInterrupted. R1 = 0.
 .define PmCallYield        0x28    ; A task in core 0 gives way to the others and to the kernel (PM-645), then carries on; for a program on a worker it does nothing. Every OS call a task makes gives way once anyway. R1 = 0.
+.define PmCallSetEnv       0x129    ; Set an environment variable (out: the name, R2 bytes, then the value; phase 7, step 3; PM-648): StubOS's variables, one environment for the whole system. An empty value removes it. R1 = 0; PmErrNoMemory when the variables' space is full.
+.define PmCallEnvList      0x22A    ; Every environment variable (in; phase 7, step 3): `name=value` strings, each ending in a NUL. R1 = the bytes.
 .define PmCallLoad         0xF0    ; Internal: core 0 loading an image into a worker (PmLoad layout).
 
 ; KillFlags: PmCallKill's R3.
 .define PmKillForce 1    ; Reset the core (kill --force) rather than ask the program to stop.
+
+; ForegroundFlags: PmCallForeground's R3 (phase 7, step 3; PM-651).
+.define PmFgOutput 1    ; Let the process print while another has the console (fg --fgoutput), without taking the keyboard or muting the others.
+.define PmFgMute   2    ; Mute the process (bg); if it has the console, the caller takes it back.
 
 ; ConsoleModes: PmCallConsoleMode's R2 (PM-640).
 .define PmConsoleNormal 0    ; Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core.
@@ -158,6 +164,7 @@
 .define PmProcTaskBase       16    ; Process ids from here are tasks in core 0 (mini programs); below it, a process id is its worker's core.
 .define PmProcFlagForeground 1    ; PmProcEntry Flags: it has the console.
 .define PmProcFlagStopAsked  2    ; PmProcEntry Flags: a cooperative stop has been asked for.
+.define PmProcFlagOutput     4    ; PmProcEntry Flags: it may print without the console (fg --fgoutput; phase 7, step 3).
 
 ; ProcEntry: PmCallProcesses's answer: this, then the name (PmProcNameBytes), for each process. Offsets are bytes.
 .define PmProcEntryCoreOffset  0    ; Its core: the process id. (4 bytes)

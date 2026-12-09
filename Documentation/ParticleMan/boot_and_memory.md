@@ -73,7 +73,9 @@ As built (phase 5, step 4): `boot thinsrv` (`firmware/particleman/stubos/thinsrv
 
 ## 5. Memory maps (proposed)
 
-Particle is byte-addressed; the vector table is at `0x0100` and the zero page below it ([memory_map_and_conventions.md](../memory_map_and_conventions.md)). The maps in 5.1 and 5.2 hold wherever a core's memory is: block RAM, as psim and phases 2–9 use it (sizes assume the HDL default of 64 KiB for a worker and 128 KiB for core 0, psim's default for every core), or on the Pano G2 the core's private DRAM region, which starts at `0x00000000` too ([5.4](#54-memory-on-the-pano-g2), 618). Only the top of memory moves: the stack starts at `CPUINFO TCM_BYTES`, the size of the core's memory.
+Particle is byte-addressed; the vector table is at `0x0100` and the zero page below it ([memory_map_and_conventions.md](../memory_map_and_conventions.md)). The maps in 5.1 and 5.2 hold wherever a core's memory is: on the Pano G2 the core's private DRAM region, which starts at `0x00000000` ([5.4](#54-memory-on-the-pano-g2), 618), or block RAM on a board without DRAM. Only the top of memory moves: the stack starts at `CPUINFO TCM_BYTES`, the size of the core's memory.
+
+**How much memory each core has (PM-652):** an equal share of the board's memory, for core 0 and every worker alike: 128 MB and 16 cores give each 8 MB, 32 cores 4 MB, 128 cores 1 MB. The I/O core is the exception: 8 KiB of block RAM and no DRAM (616). Nothing in ParticleMan assumes a size: the kernel, StubOS and the stub take theirs from `CPUINFO TCM_BYTES`. The OS should stay as small as is reasonable, but isn't held to an artificial limit, so that it can grow (more peripherals, more drivers of its own). psim's ParticleMan cluster files give each core 8 MB, the Pano G2 rev C's share, and the I/O core 8 KiB. A board with only block RAM can't give core 0 megabytes; there core 0 needs a larger share than a worker: the kernel and the shell take about 120 KiB of it (phase 7). Until phase 7 these maps assumed the HDL's defaults, 64 KiB for a worker and 128 KiB for core 0, which is also psim's default for a core not given a size.
 
 ### 5.1 Worker cores
 
@@ -99,9 +101,9 @@ A program doesn't bring a vector table: the stub owns the vectors, and a program
 | above the kernel | The kernel heap, from which modules are given memory |
 | top of memory, down | The kernel stack; each mini program and monitor gets its own stack from the heap |
 
-Core 0 needs more memory than a worker: it holds the kernel, the shell, every driver and monitor, and file and packet buffers. 128 KiB is a reasonable start.
+Core 0 holds the kernel, the shell, every driver and monitor, and file and packet buffers. It has the same share as a worker (PM-652, above); a board with only block RAM must give it more.
 
-As built (phase 7, step 2): the kernel heap is the runtime's allocator (`lib/alloc.asm`), from the end of the kernel's BSS up to 8 KiB below the top of memory (`KStackBytes` in `kernel_hw.asm`), which is left to the kernel's stack. The kernel calls the allocator only when the first free chunk that fits, or its break moved up, stays below that limit, so the break never passes it. A task takes two blocks from it: its image with its BSS, and its stack (the image's `StackBytes`, or 4 KiB when that is 0), with a guard word at the bottom that the kernel checks each time the task gives way. A module's own allocations (its `host` import) come from the same heap. With psim's 128 KiB and the test kernel, which still has its compiled-in programs (its image is about 64 KiB and its BSS about 24 KiB), the heap has about 25 KiB.
+As built (phase 7, step 2): the kernel heap is the runtime's allocator (`lib/alloc.asm`), from the end of the kernel's BSS up to 8 KiB below the top of memory (`KStackBytes` in `kernel_hw.asm`), which is left to the kernel's stack. The kernel calls the allocator only when the first free chunk that fits, or its break moved up, stays below that limit, so the break never passes it. A task takes two blocks from it: its image with its BSS, and its stack (the image's `StackBytes`, or 4 KiB when that is 0), with a guard word at the bottom that the kernel checks each time the task gives way. A module's own allocations (its `host` import) come from the same heap. Phase 7, step 3's kernel is about 72 KiB of image and 24 KiB of BSS, and the shell about 14 KiB with its 4 KiB stack, so 128 KiB left room for the shell alone; this is what led to PM-652. With 8 MB the heap is about 8 MB.
 
 ### 5.3 The I/O core
 

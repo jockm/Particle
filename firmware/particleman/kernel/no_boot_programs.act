@@ -1,0 +1,10 @@
+// firmware/particleman/kernel/no_boot_programs.act
+// The kernel without compiled-in programs (phase 7, step 3): it boots to the
+// shell from boot.cfg. The test kernels have programs here instead
+// (pm_image.py embed); the kernel runs them when the first word is the
+// image magic.
+
+package main;
+
+const u32 BootProgram[1] = {0};
+const u32 BootBackground[1] = {0};

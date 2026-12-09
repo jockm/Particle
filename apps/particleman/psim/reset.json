@@ -2,15 +2,15 @@
   "topology": "point_to_point_fifo",
   "ni_reset": true,
   "cores": [
-    { "id": 0, "name": "core0", "binary": "../../../build/particleman/psim/reset_core0.bin",
+    { "id": 0, "name": "core0", "binary": "../../../build/particleman/psim/reset_core0.bin", "mem_size": 8388608,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 1, "target_channel": 1 } ] } },
-    { "id": 1, "name": "io", "binary": "../../../build/particleman/psim/io_idle.bin",
+    { "id": 1, "name": "io", "binary": "../../../build/particleman/psim/io_idle.bin", "mem_size": 8192,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 1 } ] } },
-    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/psim/worker_boot.bin",
+    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/psim/worker_boot.bin", "mem_size": 8388608,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
-    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/psim/worker_boot.bin",
+    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/psim/worker_boot.bin", "mem_size": 8388608,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
-    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/psim/worker_boot.bin",
+    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/psim/worker_boot.bin", "mem_size": 8388608,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } }
   ]
 }

@@ -36,3 +36,22 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 **The keys:** the shell runs its console in raw mode (PM-640; [kernel.md, 6.5](kernel.md#65-the-console)), so at its prompt Ctrl-C reaches it and clears the line being typed. A program it runs in the foreground starts in normal mode: Ctrl-C stops it, a second press resets its core, and Ctrl-\ does the same in either mode.
 
 (The notes list `pwd` twice; once is meant.) Unlike Mr4OS, naming a program runs it, since the search rules ([9.1](devices_and_files.md#91-the-namespace)) say where programs are. Quoting rules for arguments and paths are still open, as in the Particle Computer proposal.
+
+As built (phase 7, step 3): `firmware/particleman/shell/shell.act`, built as a module (`shell.mod`, about 14 KB). The kernel starts it from `boot.cfg` and starts it again if it ends (kernel.md, 6.3). It talks to the OS only through the `particleman` package. Its prompt is `> `. It keeps its console in raw mode and edits the line itself: Backspace, Ctrl-U (the whole line), Ctrl-C (a new line); keys typed ahead are kept for the next line. Arguments are split at spaces; quoting comes later. Its commands now:
+
+| Command | As built |
+|---|---|
+| `program [args]` | Runs it in the foreground and waits for it: a name with no `/` is `/boot/prog/<name>.prg`; a path can name a program or a mini program (`prog/mod/x.mod`). The console comes back when it ends |
+| `&program [args]` | Runs it in the background and says `[pid]` |
+| `help`, `?` | The commands |
+| `ps` | PID, state, name, and `[FG]`, `[OUT]`, `[STOPPING]`: workers first, then core 0's tasks |
+| `fg <pid>` | Gives `pid` the console, and waits for it to end, as for a foreground program |
+| `fg --fgoutput <pid>` | Lets `pid` print too |
+| `bg <pid>` | Mutes `pid`, and takes the console back if it had it |
+| `kill [--force] <pid>` | Stops it, or at once |
+| `echo <text>` | Prints the text as typed |
+| `set <name> [value]`, `set <name>=<value>` | Sets a variable for the whole system; without a value, removes it |
+| `env [name]` | Every variable, or one |
+| `clear` | `ESC [2J ESC [H` |
+
+The file commands, `pwd`, `cd` and `console` come in phase 8. `make test-particleman-shell THINSRV=...` boots a kernel without compiled-in programs, which reads a test `boot.cfg` (`apps/particleman/shell/boot.cfg`) and starts the shell, then types 24 commands at its prompt.

@@ -158,9 +158,13 @@ As built in phase 6, step 4 (kill, the console mode), phase 7, step 1 (the rest)
 | `PmCallRun` | Out | `PmRunBackground` | the command line, "name args" | its core (phase 7), or its task's id for a mini program (a `.mod`, step 2); `PmErrNoFreeCore` (no free worker, or no free task), `PmErrNoMemory` (no room in core 0), `DeviceErrNotFound`, `PmErrBadImage` |
 | `PmCallWait` | Scalar | the core | | its exit status, once it has ended; `PmErrInterrupted` if the caller is stopped |
 | `PmCallProcesses` | In | | the buffer, its room | bytes: for each process the `PmProcEntry` layout, then its name (`PmProcNameBytes`) |
-| `PmCallForeground` | Scalar | the core (the caller's own: take it back) | | the core that had the console |
+| `PmCallForeground` | Scalar | the core (the caller's own: take it back) | `PmFgOutput`: let it print too (`fg --fgoutput`); `PmFgMute`: mute it, and take the console back if it had it (`bg`); 0: give it the console, muting every other (step 3) | the core that had the console |
 | `PmCallStopClear` | Scalar | | | 0: the caller carries on after a stop it took itself (`stop.clear()`); until then its console reads and waits end at once with `PmErrInterrupted` |
 | `PmCallYield` | Scalar | | | 0: a task in core 0 has given way to the others and to the kernel (step 2); on a worker it does nothing |
+| `PmCallSetEnv` | Out | the name's bytes | the name, then the value | 0: set (an empty value removes it); `PmErrNoMemory` when StubOS's 512 bytes of variables are full (step 3, PM-648) |
+| `PmCallEnvList` | In | | the buffer, its room | bytes: every variable, `name=value` with a NUL, as many whole ones as fit |
+
+`ps`'s flags gain `PmProcFlagOutput` (it may print without the console).
 
 A task makes these calls, and every other, with `TRAP 1` on core 0 (PM-646): the same registers, with no channel between. The kernel reads the out bytes from the task's memory and writes the in bytes there.
 

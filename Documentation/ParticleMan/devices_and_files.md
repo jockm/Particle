@@ -171,6 +171,8 @@ If the file is missing, those are the defaults. The kernel needs a TOML subset o
 
 Paths are relative to `/boot`. Every module is `.mod` (604), so the notes' `thinsrv.drv` is `thinsrv.mod`; OS modules are in `os/` and user modules in `prog/mod/` (605).
 
+As built (phase 7, step 3; `firmware/particleman/boot/boot.cfg` is the default file, with comments): the kernel reads up to 2,048 bytes of it. Its keys: `shell` (a path in quotes), `drivers` (an array of paths), `shell_restarts` (a number: how many times in a row the shell may end within 5 s of starting before the kernel gives up; 3 by default, 0 for never; PM-649), and the table `[env]`, whose keys are set in the environment (PM-648), a string as its text, a number or a boolean as written. `drivers` lists only `os/thinsrv.mod` for now, which is built into the kernel; any other is reported (`boot.cfg: drivers: os/x.mod: drivers from files come later, skipped`). Basic strings take `\n`, `\t`, `\\` and `\"`; comments start with `#`. A line the kernel can't use is reported with its number and skipped (`boot.cfg: line 8: bogus: not a key the kernel knows, ignored`), and the rest is still read. `[env]` sets its variables at each boot, over any of the same name.
+
 ### 9.3 `boot.do`
 
 A script the shell runs once it has loaded, like `AUTOEXEC.BAT`. Its language is the shell's, so it should keep to what every shell understands.
