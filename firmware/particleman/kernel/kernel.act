@@ -31,6 +31,7 @@ asm void HwMask();
 asm void HwUnmask();
 asm void HwInstallNotify();
 asm u32 HwTicks();
+asm u32 HwComing();
 
 // The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
 // the ParticleMan layout in psim; found at boot later.
@@ -52,11 +53,6 @@ u32 procExit[16];
 // Notify words waiting to be served, one per core (0: none); a worker has at
 // most one request outstanding (contracts.md)
 u32 pending[16];
-
-// Messages the I/O core has said are coming (its notify comes first) whose
-// head nobody has read yet (kernel_hw.asm's _KNotify adds, HwGotMessage and
-// HwStream take off)
-u32 datagramWaiting = 0;
 
 // Programs started that haven't ended yet
 u32 running = 0;
@@ -215,7 +211,7 @@ u32 nextPending() {
             HwUnmask();
             return 1;
         }
-        if (datagramWaiting != 0) {
+        if (HwComing() != 0) {
             // Coming, not there yet: its words come soon after the notify
             HwUnmask();
             continue;
@@ -513,6 +509,47 @@ void serveMeta(u32 core, u32 head, u32 bytes, u32 room) {
     reply(core, head, n, abi.DeviceErrNone, n);
 }
 
+// Read (kernel.md 6.6, rule 2): the whole of what the program asked for, at
+// most what is left of the file, in one reply. Its first message is the
+// result and the error; then thinsrv.readTo sends the data as it comes, a
+// message a block, from the I/O core's channel straight to the worker's. If
+// the read fails part way, the worker has been told how many bytes come:
+// the rest come as zeros, and the serial console says so.
+void serveRead(u32 core, u32 head, u32 dh, u32 room) {
+    u32 n = thinsrv.left(dh);
+    if (n > room) n = room;
+    u32 seq = (head >> abi.PmMsgSeqShift) & abi.PmMsgSeqMask;
+    configWorkers(0, core);
+    HwMbox(abi.PmNotifyKindReply | (seq << abi.PmNotifySeqShift),
+           core | (abi.PmVectorNotify << 8));
+    u32 len = abi.PmReplyFixedWords;
+    if (n > 0) len = len | (1 << abi.PmLenMoreShift);
+    put(head);
+    put(len);
+    put(n);
+    put(abi.DeviceErrNone);
+    if (n == 0) return;
+    (u32 sent, u32 err) = thinsrv.readTo(dh, n, abi.PmChanCore0Workers, head);
+    if (err == abi.DeviceErrNone) return;
+    u32 words = (n + 3) / 4;
+    u32 done = sent / 4;
+    while (done < words) {
+        u32 k = words - done;
+        if (k > abi.PmChunkWords) k = abi.PmChunkWords;
+        u32 more = 0;
+        if (done + k < words) more = 1 << abi.PmLenMoreShift;
+        put(head);
+        put(k | more);
+        for (u32 i : 0..k) {
+            put(0);
+        }
+        done = done + k;
+    }
+    puts("worker ");
+    putDec(core);
+    puts(": a file read failed part way, zeros sent for the rest\n");
+}
+
 // A process ended: its files are closed (PM-639)
 void closeFiles(u32 core) {
     for (u32 i : 0..FilesEach) {
@@ -620,13 +657,10 @@ void serveRequest(u32 core, u32 notify) {
         }
     } else if (call == abi.PmCallRead) {
         u32 dh = fileOf(core, a2);
-        u32 room = a4;
-        if (room > DataBytes) room = DataBytes;
         if (dh == 0) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
         } else {
-            (u32 n, u32 err) = thinsrv.read(dh, replyBytes[..room]);
-            reply(core, head, n, err, n);
+            serveRead(core, head, dh, a4);
         }
     } else if (call == abi.PmCallWrite) {
         u32 dh = fileOf(core, a2);

@@ -73,6 +73,7 @@ Options:
       --debug            Pass --debug to psim when running with --sim
       --base <addr>      Pass --base <addr> to psim when running with --sim
       --no-exit-on-reset Pass --no-exit-on-reset to psim when running with --sim
+      --symbols <file>   Write the assembler's symbols to <file> (pasm --symbols)
   -v, --verbose          Verbose output
   -h, --help             Show this help message and exit
 
@@ -88,6 +89,7 @@ HELP_TEXT
 SOURCES=()
 OUTPUT=""
 FORMAT="bin"
+SYMBOLS=()
 VERBOSE=0
 RUN_SIM=0
 SIM_DEBUG=0
@@ -190,6 +192,14 @@ while [[ $# -gt 0 ]]; do
         --no-exit-on-reset)
             SIM_NO_EXIT_ON_RESET=1
             shift
+            ;;
+        --symbols)
+            if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
+                echo "Error: Option --symbols requires an argument." >&2
+                exit 1
+            fi
+            SYMBOLS=("--symbols" "$2")
+            shift 2
             ;;
         --base)
             if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
@@ -311,7 +321,7 @@ for src in "${ASM_SOURCES[@]}"; do
 done
 
 # 3. Assemble step (pass all ASM sources to pasm)
-run_step "Assembling: ${ASM_SOURCES[*]} -> $OUTPUT" "${CMD_PASM[@]}" "${ASM_SOURCES[@]}" ${INCLUDES[@]+"${INCLUDES[@]}"} -o "$OUTPUT" --format "$FORMAT" ${DEFINES[@]+"${DEFINES[@]}"}
+run_step "Assembling: ${ASM_SOURCES[*]} -> $OUTPUT" "${CMD_PASM[@]}" "${ASM_SOURCES[@]}" ${INCLUDES[@]+"${INCLUDES[@]}"} -o "$OUTPUT" --format "$FORMAT" ${DEFINES[@]+"${DEFINES[@]}"} ${SYMBOLS[@]+"${SYMBOLS[@]}"}
 
 
 if [ "$VERBOSE" -eq 1 ]; then

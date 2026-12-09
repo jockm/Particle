@@ -135,7 +135,7 @@ As built in phase 6, step 3 (the classes of the table above):
 |---|---|---|---|---|
 | `PmCallOpen` | Out | `PmOpen` flags: `PmOpenCreate`, `PmOpenContainer` | the path | the process's handle (1 to 8) |
 | `PmCallClose` | Scalar | the handle | | 0 |
-| `PmCallRead` | In | the handle | the buffer, its room | bytes read; fewer at the end of the file |
+| `PmCallRead` | In | the handle | the buffer, its room | bytes read: all the room asked for, fewer at the end of the file (no cap; phase 6, step 3d) |
 | `PmCallWrite` | Out | the handle | the bytes | bytes written |
 | `PmCallPosition` | Scalar | the handle | | the position |
 | `PmCallRelocate` | Scalar | the handle | R3: the new position | the position |
@@ -207,7 +207,7 @@ From [kernel.md, 6.6](kernel.md#66-throughput-not-repeating-mr4oss-slow-loads), 
 | Loading a 32 KiB program, counting only core 0's and the worker's cycles | At most 50,000 cycles in all |
 | Reading a 256 KiB file through ThinServer on the host | Limited by the host, not the cores: each core busy at most half the time |
 
-Measured (phase 6, step 3c; `make test-particleman-load THINSRV=...`): psim's `--core-stats` gives each core's busy cycles, the cycles it ran an instruction rather than stalled, and the test takes the difference between loading a program with 32 KiB of data and the same program with one word. A word's cycles here include everything the hop does for the load (the requests, the checks, the message headers), not only its copy loop.
+Measured (phase 6, steps 3c and 3d; `make test-particleman-load THINSRV=...`): psim's `--core-stats` gives each core's busy cycles, the cycles it ran an instruction rather than stalled, and the test takes the difference between loading a program with 32 KiB of data and the same program with one word. A word's cycles here include everything the hop does for the load (the requests, the checks, the message headers), not only its copy loop.
 
 | Hop | Measured | Target |
 |---|---|---|
@@ -215,7 +215,7 @@ Measured (phase 6, step 3c; `make test-particleman-load THINSRV=...`): psim's `-
 | Core 0 | 3.86 cycles a word (its copy loop: 3.06) | At most 4 |
 | The I/O core | Its copy loop: 3.5 cycles a word (counted from the code: its busy cycles include its idle polling) | At most 4 |
 | Loading 32 KiB, core 0 and the worker | 49,324 cycles | At most 50,000 |
-| Reading 256 KiB | Not measured yet | |
+| Reading 256 KiB, 16 KiB a call | 1,600,289 cycles in all; busy: core 0 19.1%, the I/O core 16.1% (its poll loop not counted), the worker 9.3% | Each core at most 50% |
 
 The margin on the load is small (1.4%): a word costs core 0 at least 3 cycles, as a write to a full channel is dropped and each word needs a `FIFO.TRYW` and its branch, and the stub at least 2.
 

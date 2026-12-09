@@ -505,6 +505,103 @@ PmStubOsCallCore0:
     SUB     R8, PmReplyFixedWords       ; Words in this message
 .ocInWords:
     BRA.Z   R8, .ocInMessageDone
+    ; When the buffer is word-aligned and the message's words all fit, as
+    ; room (R6) and as bytes still to come (R7), they go straight in, 32 at
+    ; a time (kernel.md 6.6, rule 1: a file read's blocks)
+    LD      R12, R5
+    AND     R12, 3
+    BRA.NZ  R12, .ocInSlow
+    LD      R12, R8
+    SHIFTL  R12, 2                      ; The message's bytes
+    LD      R13, R6
+    SLT     R13, R12
+    BRA.NZ  R13, .ocInSlow
+    LD      R13, R7
+    SLT     R13, R12
+    BRA.NZ  R13, .ocInSlow
+    SUB     R6, R12
+    SUB     R7, R12
+    LD      R2, 0                       ; The first pass enters part way:
+    SUB     R2, R8                      ; 32 - (words % 32) copies in (0 for
+    LDI     R13, 31                     ; none), 4 bytes each
+    AND     R2, R13
+    SHIFTL  R2, 2
+    LDI     R13, .ocInCopy
+    ADD     R2, R13
+    ADD     R8, 15                      ; Passes
+    ADD     R8, 15
+    ADD     R8, 1
+    SHIFTR  R8, 5
+    JMP     R2, R0
+.ocInCopy:
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    FIFO.R  R1, R11
+    ST32    (R5++), R1
+    SUB     R8, 1
+    BRA.NZ  R8, .ocInCopy
+    BRA     .ocInMessageDone
+.ocInSlow:
     FIFO.R  R1, R11
     RCALL   PmStubUnpackWord            ; Up to 4 bytes to (R5++), R6 room, R7 left
     SUB     R8, 1

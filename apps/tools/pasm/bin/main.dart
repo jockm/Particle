@@ -12,7 +12,7 @@ import "package:pasm/assembler.dart";
 
 /// Prints exact CLI usage matching tools/pasm.py
 void printUsage() {
-  stdout.writeln("usage: pasm [-h] [-I INCLUDE] [-o OUTPUT] [-D DEFINE] [--format {bin,hex}] [--no-long-branches] source [source ...]");
+  stdout.writeln("usage: pasm [-h] [-I INCLUDE] [-o OUTPUT] [-D DEFINE] [--format {bin,hex}] [--no-long-branches] [--symbols FILE] source [source ...]");
   stdout.writeln("");
   stdout.writeln("Particle Two-Pass Macro Assembler");
   stdout.writeln("");
@@ -29,6 +29,8 @@ void printUsage() {
   stdout.writeln("                        Define symbol (NAME or NAME=VAL)");
   stdout.writeln("  --format {bin,hex}    Output format (default: bin)");
   stdout.writeln("  --no-long-branches    For a core without the 2-word branches, RJUMP label and LEA");
+  stdout.writeln("  --symbols FILE        Also write each symbol and its value to FILE, a line each");
+  stdout.writeln("                        (0x0000ABCD name), in order of value");
 }
 
 void main(List<String> args) {
@@ -37,6 +39,7 @@ void main(List<String> args) {
   String format = "bin";
   final includes = <String>[];
   final defines = <String, int>{};
+  String? symbolsFile;
 
   // Parse command-line options
   for (int i = 0; i < args.length; i++) {
@@ -70,6 +73,8 @@ void main(List<String> args) {
       }
     } else if (arg == "--format") {
       if (i + 1 < args.length) format = args[++i];
+    } else if (arg == "--symbols") {
+      if (i + 1 < args.length) symbolsFile = args[++i];
     } else if (arg == "--no-long-branches") {
       // For a core without the 2-word PC-relative instructions
       defines[ParticleAssembler.noLongBranchesSymbol] = 1;
@@ -96,6 +101,17 @@ void main(List<String> args) {
     binData = result.$1;
     maxAddr = result.$2;
     listingLines = result.$3;
+    final symbolsPath = symbolsFile;
+    if (symbolsPath != null) {
+      // The symbol table, for tools that need an address (psim's --core-stats)
+      final entries = asm.symbols.entries.toList()
+        ..sort((a, b) => a.value != b.value ? a.value.compareTo(b.value) : a.key.compareTo(b.key));
+      final f = File(symbolsPath);
+      f.parent.createSync(recursive: true);
+      f.writeAsStringSync(entries
+          .map((e) => "0x${(e.value & 0xFFFFFFFF).toRadixString(16).toUpperCase().padLeft(8, "0")} ${e.key}\n")
+          .join());
+    }
   } on AssemblerError catch (e) {
     stderr.writeln("\n[ERROR] $e\n");
     exit(1);
