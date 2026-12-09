@@ -2074,8 +2074,8 @@ void bootDriver() {
 // The value of top-level key cfgKey, its first token `t`; the token after it
 u32 topValue(u32 t) {
     if (keyIs("shell")) {
-        if (t != TokString || tokLen == 0 || tokLen > shellPath.len) {
-            cfgWarn("shell must be a path in quotes");
+        if (t != TokString || tokLen == 0 || tokLen > 100) {
+            cfgWarn("shell must be a path in quotes, of at most 100 bytes");
             return skipLine(t);
         }
         for (u32 i : 0..tokLen) {
@@ -2234,13 +2234,24 @@ void readBootCfg() {
 }
 
 // Starts the shell, in the foreground; a start that fails counts as a quick
-// end
+// end. Every start after the first gives it the argument --restart, so that
+// it runs boot.do only once a boot (PM-653).
+bool shellBooted = false;
 void startShell() {
     for (u32 i : 0..shellPathLen) {
         cmdBuf[i] = shellPath[i];
     }
+    u32 n = shellPathLen;
+    if (shellBooted) {
+        const string again = " --restart";
+        for (u32 i : 0..again.len) {
+            cmdBuf[n + i] = again[i];
+        }
+        n = n + again.len;
+    }
+    shellBooted = true;
     shellStarted = HwTicks();
-    (u32 p, u32 err) = runCommand(shellPathLen, 0, false);
+    (u32 p, u32 err) = runCommand(n, 0, false);
     if (err != abi.DeviceErrNone) {
         puts("shell: ");
         putBytes(shellPath, shellPathLen);
