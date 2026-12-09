@@ -124,10 +124,10 @@ const int PmCallReadEntry = 0x216; // Read the next entry of an open directory (
 const int PmCallDelete = 0x117; // Delete a file or empty directory (out: the path).
 const int PmCallRename = 0x118; // Rename or move (out: the two paths, each ending in a NUL).
 const int PmCallMeta = 0x319; // Get a name's metadata (in-out: the path, then the metadata).
-const int PmCallSetMeta = 0x11A; // Set a name's metadata (out: the metadata, then the path).
-const int PmCallChangeDir = 0x11B; // Change the process's current directory (out: the path).
-const int PmCallGetDir = 0x21C; // Get the process's current directory (in).
-const int PmCallGetTime = 0x20; // The time of day: seconds since 1970 (UTC) and milliseconds.
+const int PmCallSetMeta = 0x11A; // Set a name's metadata (out: a PmMetaInfo layout, only its Flags used, then the path).
+const int PmCallChangeDir = 0x11B; // Change the process's current directory (out: the path; phase 8, step 1). A process starts in its parent's; the shell, in /boot.
+const int PmCallGetDir = 0x21C; // Get the process's current directory (in): its absolute path, ending in a NUL. R1 = the bytes.
+const int PmCallGetTime = 0x220; // The time of day (in; phase 8, step 1): a PmTime layout, from /device/thinsrv/clock. R1 = its bytes.
 const int PmCallKill = 0x21; // Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0.
 const int PmCallConsoleMode = 0x22; // Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had.
 const int PmCallRun = 0x123; // Run a program on a free worker, or a mini program (a .mod) as a task in core 0 (out: its command line, "name args"; R2: PmRun flags; phase 7). A name with no '/' is /boot/prog/<name>.prg; a module is named by its path. R1 = its process id (a worker's core, or PmProcTaskBase and up for a task); in the foreground unless PmRunBackground.
@@ -190,7 +190,14 @@ const int PmEntryBytes = 12; // Bytes in all.
 // MetaInfo: PmCallMeta's answer. Offsets are bytes.
 const int PmMetaInfoSizeOffset = 0; // Bytes. (4 bytes)
 const int PmMetaInfoFlagsOffset = 4; // PmMeta flags. (4 bytes)
-const int PmMetaInfoBytes = 8; // Bytes in all.
+const int PmMetaInfoTypeOffset = 8; // A DeviceEntryType value (phase 8, step 1). (4 bytes)
+const int PmMetaInfoBytes = 12; // Bytes in all.
+
+// Time: PmCallGetTime's answer (phase 8, step 1). Offsets are bytes.
+const int PmTimeSecondsOffset = 0; // Since 1 January 1970, UTC. (4 bytes)
+const int PmTimeMillisOffset = 4; // Milliseconds into the second. (4 bytes)
+const int PmTimeZoneMinutesOffset = 8; // The host's offset from UTC in minutes, east positive, as two's complement. (4 bytes)
+const int PmTimeBytes = 12; // Bytes in all.
 
 // MetaFlags: The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).
 const int PmMetaCanRead = 1; // It can be read.

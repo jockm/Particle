@@ -32,6 +32,8 @@ As built (phase 7, step 1): a program runs another with `PmCallRun` ("name args"
 
 As built (phase 7, step 2): a **task** in core 0 is a process too. Its PID is `PmProcTaskBase` (16) and up, one for each of the kernel's four task slots, so a PID below 16 is still a worker's core. `PmCallRun` runs a mini program (a `.mod` of kind `PmKindMiniProgram` or `PmKindMonitor`, named by its path, such as `prog/mod/mod_task.mod`; 9.1) as a task, and a program on a worker; the kernel tells them apart by the image's kind. Every call above works for a task as for a program: a task waits for, kills, lists and gives the console to programs and tasks alike, and `ps` lists the workers, then the tasks. The kernel reports a task as `task 16: ...`, as it does `worker 2: ...`. A process's name in `PmCallProcesses` is now the name it was run by without its path or its extension (`mod_task`, not `prog/mod/mod_task.mod`); its arguments keep the whole name. How tasks run is in [modules.md, 7.6](modules.md#76-running-mini-programs-and-monitors).
 
+As built (phase 8, step 1): each process has its **current directory**, as the table above has it: it starts as its parent's (the kernel's is `/boot`), and every path a process gives is resolved against it ([devices_and_files.md, 9.1](devices_and_files.md#91-the-namespace)).
+
 ### 6.2 Traps and vectors
 
 Particle's vectors are not Mr4OS's: vector 14 is a misaligned access and 15 an undefined opcode, so Mr4OS's "kill with trap 14" can't carry over. Agreed (602):

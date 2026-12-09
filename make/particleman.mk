@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
+.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -53,9 +53,10 @@ particleman-help:
 	@echo "  make test-particleman-run THINSRV=... - Phase 7: the particleman package and the process calls"
 	@echo "  make test-particleman-tasks THINSRV=... - Phase 7: mini programs (modules) loaded into core 0, run as tasks"
 	@echo "  make test-particleman-shell THINSRV=... - Phase 7: boot.cfg, and the shell's commands typed at its prompt"
+	@echo "  make test-particleman-tree THINSRV=... - Phase 8: the device tree, the current directory, and the file calls"
 	@echo "  make particleman-sim THINSRV=... - ParticleMan in psim from thinsrv, booting to the shell; your terminal is the console"
 	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/ (boot.cfg, boot.do, shell.mod), prog/"
-	@echo "                              (the seven tests above are skipped without THINSRV, given on the"
+	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
@@ -541,6 +542,26 @@ test-particleman-run: test-particleman-kernel
 	else echo "[SKIP] ParticleMan processes: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# Phase 8, step 1: the device tree and the file calls added in it.
+# tree_test.py boots the kernel of test-particleman-kernel from thinsrv with
+# run="prog_tree". Without THINSRV it is skipped, and passes.
+PM_TREE_TEST_DIR := $(PM_BUILD_DIR)/kernel_tree
+
+test-particleman-tree: test-particleman-kernel particleman-firmware
+	@mkdir -p $(PM_TREE_TEST_DIR)
+	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_tree.act -o $(PM_TREE_TEST_DIR)/prog_tree.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_TREE_TEST_DIR)/prog_tree.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_TREE_TEST_DIR)/prog_tree.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_TREE_TEST_DIR)/prog_tree.prg > /dev/null
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: the device tree and the file calls (expect: prog_tree's lines)"
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/tree_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_TREE_TEST_DIR)/prog_tree.prg $(PM_TREE_TEST_DIR)/thinsrv \
+		"$(THINSRV)" || { echo "[FAIL] ParticleMan device tree"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan device tree"; \
+	else echo "[SKIP] ParticleMan device tree: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
 # Phase 7, step 2: mini programs in core 0. mod_task and mod_child are built
 # as modules (twice, at two bases, and linked: relocations), and prog_child
 # as a program; tasks_test.py boots the kernel of test-particleman-kernel
@@ -640,7 +661,7 @@ particleman-sim: particleman-firmware particleman-boot-tree
 	@$(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-shell
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

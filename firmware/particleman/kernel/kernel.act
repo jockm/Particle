@@ -439,6 +439,7 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
         procArgs[core * ArgBytes + i] = args[i];
     }
     procArgsLen[core] = argsLen;
+    inheritCwd(core, 0);
     readRoom[core] = 0;
     u32 size = image[abi.PmImageSizeOffset / 4];
     u32 words = (size + 3) / 4;
@@ -579,52 +580,241 @@ u32 takeInput(u32 room) {
 }
 
 // ---------------------------------------------------------------------------
-// Files (devices_and_files.md, 9.1): /boot and /device/thinsrv/files are
-// ThinServer's root; a path with no leading '/' is in /boot (the current
-// directory, until the shell)
+// Files and the device tree (devices_and_files.md, 8 and 9.1; phase 8, step
+// 1). A path is resolved against the process's current directory into an
+// absolute one, with no ".", ".." or doubled '/'. The tree:
+//   /                          boot, device
+//   /boot/...                  the boot device: ThinServer's files
+//   /device                    the devices: serial, thinsrv
+//   /device/serial             the serial port (the console's device)
+//   /device/thinsrv            files, clock, and console when the server has one
+//   /device/thinsrv/files/...  ThinServer's files, as /boot
+//   /device/thinsrv/clock      the time, as text
+// One device shows its jobs as its top-level names (PM-657). The ThinServer
+// driver is built in (PM-633); the serial port is the kernel's console.
 // ---------------------------------------------------------------------------
 
-string pathBuf[260];
+string pathBuf[260];                    // A ThinServer path, for the driver
+string pathBuf2[260];                   // The first of rename's two
 
-// True when the request's bytes from `at` start with `prefix`
-bool startsWith(u32 at, u32 bytes, string prefix) {
-    if (bytes - at < prefix.len) return false;
-    for (u32 i : 0..prefix.len) {
-        if (reqByte(at + i) != prefix[i]) return false;
+// A path as given, and as resolved (absolute; the root is length 0)
+const u32 PathMax = 256;
+u8 inPath[260];
+u32 inLen = 0;
+u8 absPath[260];
+u32 absLen = 0;
+
+// Each process's current directory: absolute, NUL-ended, CwdBytes each (the
+// root is empty). A process starts in its parent's; the kernel's, process
+// 0's, is /boot.
+const u32 CwdBytes = 128;
+u8 procCwd[2560];                       // MaxProcs * CwdBytes
+
+// What a resolved path names
+const u32 NsNone = 0;
+const u32 NsFiles = 1;                  // On ThinServer: its path in pathBuf
+const u32 NsRoot = 2;
+const u32 NsDevices = 3;                // /device
+const u32 NsThinsrv = 4;                // /device/thinsrv
+const u32 NsClock = 5;                  // /device/thinsrv/clock
+const u32 NsSerial = 6;                 // /device/serial
+const u32 NsConsole = 7;                // /device/thinsrv/console
+
+// A process's handle: a ThinServer file or container (the driver's handle in
+// procFile), one of the tree's own containers (its Ns in procFile, the next
+// entry in procPos), or the clock (procPos: whether it has been read)
+const u32 HFile = 1;
+const u32 HDir = 2;
+const u32 HClock = 3;
+u32 procKind[160];
+u32 procPos[160];
+
+// The request's bytes from `at`, up to `bytes` or a NUL, into inPath
+void takeReq(u32 at, u32 bytes) {
+    inLen = 0;
+    while (inLen < bytes && inLen < PathMax && reqByte(at + inLen) != 0) {
+        inPath[inLen] = reqByte(at + inLen);
+        inLen = inLen + 1;
+    }
+}
+
+void inAdd(string s) {
+    for (u32 i : 0..s.len) {
+        if (inLen < PathMax) {
+            inPath[inLen] = s[i];
+            inLen = inLen + 1;
+        }
+    }
+}
+
+// inPath, against process p's current directory, into absPath: false when
+// it would be too long
+bool resolve(u32 p) {
+    absLen = 0;
+    if (inLen == 0 || inPath[0] != 47) {                  // Relative
+        u32 c = p * CwdBytes;
+        while (absLen < CwdBytes && procCwd[c + absLen] != 0) {
+            absPath[absLen] = procCwd[c + absLen];
+            absLen = absLen + 1;
+        }
+    }
+    u32 i = 0;
+    while (i < inLen) {
+        while (i < inLen && inPath[i] == 47) i = i + 1;
+        u32 start = i;
+        while (i < inLen && inPath[i] != 47) i = i + 1;
+        u32 n = i - start;
+        if (n == 0 || (n == 1 && inPath[start] == 46)) {
+            // Empty, or "."
+        } else if (n == 2 && inPath[start] == 46 && inPath[start + 1] == 46) {
+            while (absLen > 0 && absPath[absLen - 1] != 47) absLen = absLen - 1;
+            if (absLen > 0) absLen = absLen - 1;
+        } else {
+            if (absLen + 1 + n >= PathMax) return false;
+            absPath[absLen] = 47;
+            absLen = absLen + 1;
+            for (u32 k : 0..n) {
+                absPath[absLen + k] = inPath[start + k];
+            }
+            absLen = absLen + n;
+        }
+    }
+    absPath[absLen] = 0;
+    return true;
+}
+
+bool absIs(string s) {
+    if (absLen != s.len) return false;
+    for (u32 i : 0..s.len) {
+        if (absPath[i] != s[i]) return false;
     }
     return true;
 }
 
-// The request's `bytes` of path, as ThinServer's, into pathBuf; false for a
-// path in no device the kernel has
-bool mapPath(u32 bytes) {
-    u32 n = bytes;
-    while (n > 0 && reqByte(n - 1) == 0) n = n - 1;    // A NUL at the end
-    u32 from = 0;
-    if (n > 0 && reqByte(0) == 47) {                   // '/'
-        if (startsWith(0, n, "/device/thinsrv/files") &&
-            (n == 21 || reqByte(21) == 47)) {
-            from = 21;
-        } else if (startsWith(0, n, "/boot") && (n == 5 || reqByte(5) == 47)) {
-            from = 5;
+// Whether absPath is `s` or under it
+bool absUnder(string s) {
+    if (absLen < s.len) return false;
+    for (u32 i : 0..s.len) {
+        if (absPath[i] != s[i]) return false;
+    }
+    return absLen == s.len || absPath[s.len] == 47;
+}
+
+// absPath from byte `at` as ThinServer's path, in pathBuf: relative to its
+// root (empty for the root)
+void filesFrom(u32 at) {
+    u32 k = 0;
+    u32 i = at;
+    if (i < absLen && absPath[i] == 47) i = i + 1;
+    while (i < absLen && k + 1 < pathBuf.capacity) {
+        pathBuf[k] = absPath[i];
+        k = k + 1;
+        i = i + 1;
+    }
+    pathBuf[k] = 0;
+}
+
+// What absPath names (an Ns value)
+u32 classify() {
+    if (absLen == 0) return NsRoot;
+    if (absUnder("/boot")) {
+        filesFrom(5);
+        return NsFiles;
+    }
+    if (absIs("/device")) return NsDevices;
+    if (absIs("/device/serial")) return NsSerial;
+    if (absIs("/device/thinsrv")) return NsThinsrv;
+    if (absIs("/device/thinsrv/clock")) return NsClock;
+    if (absIs("/device/thinsrv/console") && thinsrv.hasConsole()) return NsConsole;
+    if (absUnder("/device/thinsrv/files")) {
+        filesFrom(21);
+        return NsFiles;
+    }
+    return NsNone;
+}
+
+// Resolves and classifies inPath for process p
+u32 lookup(u32 p) {
+    if (!resolve(p)) return NsNone;
+    return classify();
+}
+
+bool nsContainer(u32 ns) {
+    return ns == NsRoot || ns == NsDevices || ns == NsThinsrv;
+}
+
+// Entry `i` of one of the tree's own containers: its name in entryBuf, and
+// its type; false past the last
+bool treeEntry(u32 ns, u32 i) {
+    u32 kind = abi.DeviceEntryContainer;
+    if (ns == NsRoot) {
+        if (i == 0) {
+            entryBuf.name = "boot";
+        } else if (i == 1) {
+            entryBuf.name = "device";
         } else {
             return false;
         }
+    } else if (ns == NsDevices) {
+        if (i == 0) {
+            entryBuf.name = "serial";
+            kind = abi.DeviceEntryOther1;
+        } else if (i == 1) {
+            entryBuf.name = "thinsrv";
+        } else {
+            return false;
+        }
+    } else if (ns == NsThinsrv) {
+        if (i == 0) {
+            entryBuf.name = "files";
+        } else if (i == 1) {
+            entryBuf.name = "clock";
+            kind = abi.DeviceEntryRegular;
+        } else if (i == 2 && thinsrv.hasConsole()) {
+            entryBuf.name = "console";
+            kind = abi.DeviceEntryOther1;
+        } else {
+            return false;
+        }
+    } else {
+        return false;
     }
-    u32 k = 0;
-    while (from < n && k + 1 < pathBuf.capacity) {
-        pathBuf[k] = reqByte(from);
-        k = k + 1;
-        from = from + 1;
-    }
-    pathBuf[k] = 0;
+    entryBuf.entryType = kind;
+    entryBuf.meta.size = 0;
+    entryBuf.meta.canRead = true;
+    entryBuf.meta.canWrite = false;
+    entryBuf.meta.entryType = kind;
     return true;
 }
 
-// The driver handle of process `core`'s handle `h`, or 0
-u32 fileOf(u32 core, u32 h) {
+// The type of what Ns `ns` names, for one of the tree's own names
+u32 nsType(u32 ns) {
+    if (nsContainer(ns)) return abi.DeviceEntryContainer;
+    if (ns == NsClock) return abi.DeviceEntryRegular;
+    return abi.DeviceEntryOther1;
+}
+
+// Process p's current directory: from its parent's (the kernel's: /boot)
+void inheritCwd(u32 p, u32 parent) {
+    for (u32 i : 0..CwdBytes) {
+        procCwd[p * CwdBytes + i] = procCwd[parent * CwdBytes + i];
+    }
+}
+
+// The slot of process `core`'s handle `h` (index + 1), or 0
+u32 slotOf(u32 core, u32 h) {
     if (h == 0 || h > FilesEach) return 0;
-    return procFile[core * FilesEach + h - 1];
+    u32 s = core * FilesEach + h - 1;
+    if (procKind[s] == 0) return 0;
+    return s + 1;
+}
+
+// The driver handle of process `core`'s handle `h`, when it is a ThinServer
+// one; else 0
+u32 fileOf(u32 core, u32 h) {
+    u32 s = slotOf(core, h);
+    if (s == 0 || procKind[s - 1] != HFile) return 0;
+    return procFile[s - 1];
 }
 
 // Open: the path is the request's bytes, R2 the PmOpen flags; the process's
@@ -632,16 +822,52 @@ u32 fileOf(u32 core, u32 h) {
 (u32, u32) openFile(u32 core, u32 bytes, u32 flags) {
     u32 free = 0;
     for (u32 i : 0..FilesEach) {
-        if (free == 0 && procFile[core * FilesEach + i] == 0) free = i + 1;
+        if (free == 0 && procKind[core * FilesEach + i] == 0) free = i + 1;
     }
     if (free == 0) return (0, abi.DeviceErrFailed);
-    if (!mapPath(bytes)) return (0, abi.DeviceErrNotFound);
-    u32 entryType = abi.DeviceEntryRegular;
-    if ((flags & abi.PmOpenContainer) != 0) entryType = abi.DeviceEntryContainer;
-    (u32 dh, u32 err) = thinsrv.open(pathBuf, (flags & abi.PmOpenCreate) != 0, entryType);
-    if (err != abi.DeviceErrNone) return (0, err);
-    procFile[core * FilesEach + free - 1] = dh;
-    return (free, abi.DeviceErrNone);
+    u32 s = core * FilesEach + free - 1;
+    takeReq(0, bytes);
+    u32 ns = lookup(core);
+    bool create = (flags & abi.PmOpenCreate) != 0;
+    bool container = (flags & abi.PmOpenContainer) != 0;
+    if (ns == NsFiles) {
+        u32 entryType = abi.DeviceEntryRegular;
+        if (container) entryType = abi.DeviceEntryContainer;
+        (u32 dh, u32 err) = thinsrv.open(pathBuf, create, entryType);
+        if (err != abi.DeviceErrNone) return (0, err);
+        procFile[s] = dh;
+        procKind[s] = HFile;
+        return (free, abi.DeviceErrNone);
+    }
+    if (ns == NsNone) return (0, abi.DeviceErrNotFound);
+    if (create) return (0, abi.DeviceErrExists);
+    if (nsContainer(ns)) {
+        if (!container) return (0, abi.DeviceErrContainer);
+        procFile[s] = ns;
+        procPos[s] = 0;
+        procKind[s] = HDir;
+        return (free, abi.DeviceErrNone);
+    }
+    if (ns == NsClock && !container) {
+        procPos[s] = 0;
+        procKind[s] = HClock;
+        return (free, abi.DeviceErrNone);
+    }
+    // The serial port and ThinServer's console are the kernel's: through
+    // the console calls (the console command, phase 8, step 2)
+    return (0, abi.DeviceErrUnsupported);
+}
+
+// Closes process `core`'s slot s (index + 1): the error
+u32 closeSlot(u32 s) {
+    u32 kind = procKind[s - 1];
+    procKind[s - 1] = 0;
+    if (kind == HFile) {
+        u32 dh = procFile[s - 1];
+        procFile[s - 1] = 0;
+        return thinsrv.close(dh);
+    }
+    return abi.DeviceErrNone;
 }
 
 // Puts word `v` into replyBytes at `at`
@@ -660,14 +886,8 @@ u32 metaFlags(bool canRead, bool canWrite) {
 
 device.DeviceContainerEntry entryBuf;
 
-// ReadEntry: the PmEntry layout, then the name and a NUL; R1 = its bytes, 0
-// at the end of the container
-void serveReadEntry(u32 core, u32 head, u32 dh, u32 room) {
-    (u32 got, u32 err) = thinsrv.readEntry(dh, entryBuf);
-    if (err != abi.DeviceErrNone || got == 0) {
-        reply(core, head, 0, err, 0);
-        return;
-    }
+// entryBuf as ReadEntry's answer: the PmEntry layout, then the name and a NUL
+void replyEntry(u32 core, u32 head, u32 room) {
     replyWord(abi.PmEntryTypeOffset, entryBuf.entryType);
     replyWord(abi.PmEntrySizeOffset, entryBuf.meta.size);
     replyWord(abi.PmEntryFlagsOffset, metaFlags(entryBuf.meta.canRead, entryBuf.meta.canWrite));
@@ -682,23 +902,207 @@ void serveReadEntry(u32 core, u32 head, u32 dh, u32 room) {
     reply(core, head, n, abi.DeviceErrNone, n);
 }
 
+// ReadEntry: R1 = the entry's bytes, 0 at the end of the container
+void serveReadEntry(u32 core, u32 head, u32 h, u32 room) {
+    u32 s = slotOf(core, h);
+    if (s == 0) {
+        reply(core, head, 0, abi.PmErrBadHandle, 0);
+        return;
+    }
+    u32 kind = procKind[s - 1];
+    if (kind == HDir) {
+        if (!treeEntry(procFile[s - 1], procPos[s - 1])) {
+            reply(core, head, 0, abi.DeviceErrNone, 0);
+            return;
+        }
+        procPos[s - 1] = procPos[s - 1] + 1;
+        replyEntry(core, head, room);
+        return;
+    }
+    if (kind != HFile) {
+        reply(core, head, 0, abi.DeviceErrContainer, 0);
+        return;
+    }
+    (u32 got, u32 err) = thinsrv.readEntry(procFile[s - 1], entryBuf);
+    if (err != abi.DeviceErrNone || got == 0) {
+        reply(core, head, 0, err, 0);
+        return;
+    }
+    replyEntry(core, head, room);
+}
+
 device.DeviceMetadata metaBuf;
 
 // Meta: the path is the request's bytes; the answer the PmMetaInfo layout
 void serveMeta(u32 core, u32 head, u32 bytes, u32 room) {
-    if (!mapPath(bytes)) {
+    takeReq(0, bytes);
+    u32 ns = lookup(core);
+    if (ns == NsNone) {
         reply(core, head, 0, abi.DeviceErrNotFound, 0);
         return;
     }
-    u32 err = thinsrv.meta(pathBuf, metaBuf);
+    if (ns == NsFiles) {
+        u32 err = thinsrv.meta(pathBuf, metaBuf);
+        if (err != abi.DeviceErrNone) {
+            reply(core, head, 0, err, 0);
+            return;
+        }
+    } else {
+        metaBuf.size = 0;
+        metaBuf.canRead = true;
+        metaBuf.canWrite = false;
+        metaBuf.entryType = nsType(ns);
+    }
+    replyWord(abi.PmMetaInfoSizeOffset, metaBuf.size);
+    replyWord(abi.PmMetaInfoFlagsOffset, metaFlags(metaBuf.canRead, metaBuf.canWrite));
+    replyWord(abi.PmMetaInfoTypeOffset, metaBuf.entryType);
+    u32 n = abi.PmMetaInfoBytes;
+    if (n > room) n = room;
+    reply(core, head, n, abi.DeviceErrNone, n);
+}
+
+// Whether any process, the caller too, is in absPath (rmdir refuses it)
+bool someoneIn(u32 core) {
+    for (u32 p : 0..MaxProcs) {
+        if (p == 0 || (isProc(p) && procState[p] != ProcFree)) {
+            u32 c = p * CwdBytes;
+            u32 n = 0;
+            while (n < CwdBytes && procCwd[c + n] != 0) n = n + 1;
+            bool same = n == absLen;
+            for (u32 i : 0..n) {
+                if (same && procCwd[c + i] != absPath[i]) same = false;
+            }
+            if (same) return true;
+        }
+    }
+    return false;
+}
+
+// Delete: the path is the request's bytes
+u32 serveDelete(u32 core, u32 bytes) {
+    takeReq(0, bytes);
+    u32 ns = lookup(core);
+    if (ns == NsNone) return abi.DeviceErrNotFound;
+    if (ns != NsFiles) return abi.DeviceErrForbidden;
+    if (someoneIn(core)) return abi.DeviceErrInUse;
+    return thinsrv.delete(pathBuf);
+}
+
+// Rename: the two paths, each ending in a NUL; on the same device
+u32 serveRename(u32 core, u32 bytes) {
+    takeReq(0, bytes);
+    u32 next = inLen + 1;
+    u32 ns = lookup(core);
+    if (ns == NsNone) return abi.DeviceErrNotFound;
+    if (ns != NsFiles) return abi.DeviceErrForbidden;
+    for (u32 i : 0..pathBuf.capacity) {
+        pathBuf2[i] = pathBuf[i];
+        if (pathBuf[i] == 0) break;
+    }
+    if (next >= bytes) return abi.PmErrBadArgument;
+    takeReq(next, bytes - next);
+    u32 ns2 = lookup(core);
+    if (ns2 != NsFiles) return abi.DeviceErrUnsupported;    // Another device
+    return thinsrv.rename(pathBuf2, pathBuf);
+}
+
+// SetMeta: a PmMetaInfo layout (its flags), then the path
+u32 serveSetMeta(u32 core, u32 bytes) {
+    if (bytes <= abi.PmMetaInfoBytes) return abi.PmErrBadArgument;
+    u32 flags = reqByte(abi.PmMetaInfoFlagsOffset);
+    takeReq(abi.PmMetaInfoBytes, bytes - abi.PmMetaInfoBytes);
+    u32 ns = lookup(core);
+    if (ns == NsNone) return abi.DeviceErrNotFound;
+    if (ns != NsFiles) return abi.DeviceErrForbidden;
+    metaBuf.size = 0;
+    metaBuf.canRead = (flags & abi.PmMetaCanRead) != 0;
+    metaBuf.canWrite = (flags & abi.PmMetaCanWrite) != 0;
+    return thinsrv.setMeta(pathBuf, metaBuf);
+}
+
+// ChangeDir: the path is the request's bytes; it must be a container
+u32 serveChangeDir(u32 core, u32 bytes) {
+    takeReq(0, bytes);
+    u32 ns = lookup(core);
+    if (ns == NsNone) return abi.DeviceErrNotFound;
+    if (ns == NsFiles) {
+        u32 err = thinsrv.meta(pathBuf, metaBuf);
+        if (err != abi.DeviceErrNone) return err;
+        if (metaBuf.entryType != abi.DeviceEntryContainer) return abi.DeviceErrNotFound;
+    } else if (!nsContainer(ns)) {
+        return abi.DeviceErrNotFound;
+    }
+    if (absLen + 1 > CwdBytes) return abi.PmErrBadArgument;
+    for (u32 i : 0..absLen + 1) {
+        procCwd[core * CwdBytes + i] = absPath[i];
+    }
+    return abi.DeviceErrNone;
+}
+
+// GetDir: the current directory, "/" for the root, and a NUL
+void serveGetDir(u32 core, u32 head, u32 room) {
+    u32 c = core * CwdBytes;
+    u32 n = 0;
+    while (n < CwdBytes && procCwd[c + n] != 0) {
+        replyBytes[n] = procCwd[c + n];
+        n = n + 1;
+    }
+    if (n == 0) {
+        replyBytes[0] = 47;
+        n = 1;
+    }
+    replyBytes[n] = 0;
+    n = n + 1;
+    if (n > room) {
+        reply(core, head, 0, abi.PmErrBadArgument, 0);
+        return;
+    }
+    reply(core, head, n, abi.DeviceErrNone, n);
+}
+
+// GetTime: the PmTime layout, from ThinServer's clock
+void serveGetTime(u32 core, u32 head, u32 room) {
+    (u32 secs, u32 ms, u32 zone, u32 err) = thinsrv.time();
+    if (err != abi.DeviceErrNone || room < abi.PmTimeBytes) {
+        if (err == abi.DeviceErrNone) err = abi.PmErrBadArgument;
+        reply(core, head, 0, err, 0);
+        return;
+    }
+    replyWord(abi.PmTimeSecondsOffset, secs);
+    replyWord(abi.PmTimeMillisOffset, ms);
+    replyWord(abi.PmTimeZoneMinutesOffset, zone);
+    reply(core, head, abi.PmTimeBytes, abi.DeviceErrNone, abi.PmTimeBytes);
+}
+
+// The decimal digits of `v` into replyBytes at `at`: where they end
+u32 replyDec(u32 at, u32 v) {
+    u32 n = at;
+    if (v >= 10) n = replyDec(at, v / 10);
+    replyBytes[n] = 48 + v % 10;
+    return n + 1;
+}
+
+// Read of the clock: the time as text, "seconds.millis\n" (seconds since
+// 1970, UTC), once; then the end
+void serveClockRead(u32 core, u32 head, u32 s, u32 room) {
+    if (procPos[s - 1] != 0) {
+        reply(core, head, 0, abi.DeviceErrNone, 0);
+        return;
+    }
+    (u32 secs, u32 ms, u32 zone, u32 err) = thinsrv.time();
     if (err != abi.DeviceErrNone) {
         reply(core, head, 0, err, 0);
         return;
     }
-    replyWord(abi.PmMetaInfoSizeOffset, metaBuf.size);
-    replyWord(abi.PmMetaInfoFlagsOffset, metaFlags(metaBuf.canRead, metaBuf.canWrite));
-    u32 n = abi.PmMetaInfoBytes;
+    u32 n = replyDec(0, secs);
+    replyBytes[n] = 46;
+    replyBytes[n + 1] = 48 + ms / 100;
+    replyBytes[n + 2] = 48 + (ms / 10) % 10;
+    replyBytes[n + 3] = 48 + ms % 10;
+    replyBytes[n + 4] = 10;
+    n = n + 5;
     if (n > room) n = room;
+    procPos[s - 1] = 1;
     reply(core, head, n, abi.DeviceErrNone, n);
 }
 
@@ -801,11 +1205,8 @@ void serveProcesses(u32 core, u32 head, u32 room) {
 // A process ended: its files are closed (PM-639)
 void closeFiles(u32 core) {
     for (u32 i : 0..FilesEach) {
-        u32 dh = procFile[core * FilesEach + i];
-        if (dh != 0) {
-            thinsrv.close(dh);
-            procFile[core * FilesEach + i] = 0;
-        }
+        u32 s = core * FilesEach + i;
+        if (procKind[s] != 0) closeSlot(s + 1);
     }
 }
 
@@ -938,16 +1339,20 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         (u32 handle, u32 err) = openFile(core, bytes, a2);
         reply(core, head, handle, err, 0);
     } else if (call == abi.PmCallClose) {
-        u32 dh = fileOf(core, a2);
-        if (dh == 0) {
+        u32 s = slotOf(core, a2);
+        if (s == 0) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
         } else {
-            procFile[core * FilesEach + a2 - 1] = 0;
-            reply(core, head, 0, thinsrv.close(dh), 0);
+            reply(core, head, 0, closeSlot(s), 0);
         }
     } else if (call == abi.PmCallRead) {
         u32 dh = fileOf(core, a2);
-        if (dh == 0) {
+        u32 s = slotOf(core, a2);
+        if (s != 0 && procKind[s - 1] == HClock) {
+            serveClockRead(core, head, s, a4);
+        } else if (s != 0 && procKind[s - 1] == HDir) {
+            reply(core, head, 0, abi.DeviceErrContainer, 0);
+        } else if (dh == 0) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
         } else if (isTask(core)) {
             serveReadTask(core, dh, a4);
@@ -962,7 +1367,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             outBytes[i] = reqByte(i);
         }
         if (dh == 0) {
-            reply(core, head, 0, abi.PmErrBadHandle, 0);
+            u32 err = abi.PmErrBadHandle;
+            if (slotOf(core, a2) != 0) err = abi.DeviceErrReadOnly;
+            reply(core, head, 0, err, 0);
         } else {
             (u32 n, u32 err) = thinsrv.write(dh, outBytes[..bytes]);
             reply(core, head, n, err, 0);
@@ -970,7 +1377,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     } else if (call == abi.PmCallPosition) {
         u32 dh = fileOf(core, a2);
         if (dh == 0) {
-            reply(core, head, 0, abi.PmErrBadHandle, 0);
+            u32 err = abi.PmErrBadHandle;
+            if (slotOf(core, a2) != 0) err = abi.DeviceErrUnsupported;
+            reply(core, head, 0, err, 0);
         } else {
             (u32 at, u32 err) = thinsrv.position(dh);
             reply(core, head, at, err, 0);
@@ -978,18 +1387,35 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     } else if (call == abi.PmCallRelocate) {
         u32 dh = fileOf(core, a2);
         if (dh == 0) {
-            reply(core, head, 0, abi.PmErrBadHandle, 0);
+            u32 err = abi.PmErrBadHandle;
+            if (slotOf(core, a2) != 0) err = abi.DeviceErrUnsupported;
+            reply(core, head, 0, err, 0);
         } else {
             (u32 at, u32 err) = thinsrv.relocate(dh, a3);
             reply(core, head, at, err, 0);
         }
     } else if (call == abi.PmCallReadEntry) {
-        u32 dh = fileOf(core, a2);
-        if (dh == 0) {
-            reply(core, head, 0, abi.PmErrBadHandle, 0);
-        } else {
-            serveReadEntry(core, head, dh, a4);
-        }
+        serveReadEntry(core, head, a2, a4);
+    } else if (call == abi.PmCallDelete) {
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        reply(core, head, 0, serveDelete(core, bytes), 0);
+    } else if (call == abi.PmCallRename) {
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        reply(core, head, 0, serveRename(core, bytes), 0);
+    } else if (call == abi.PmCallSetMeta) {
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        reply(core, head, 0, serveSetMeta(core, bytes), 0);
+    } else if (call == abi.PmCallChangeDir) {
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        reply(core, head, 0, serveChangeDir(core, bytes), 0);
+    } else if (call == abi.PmCallGetDir) {
+        serveGetDir(core, head, a4);
+    } else if (call == abi.PmCallGetTime) {
+        serveGetTime(core, head, a4);
     } else if (call == abi.PmCallConsoleMode) {
         if (a2 != abi.PmConsoleNormal && a2 != abi.PmConsoleRaw) {
             reply(core, head, 0, abi.PmErrBadArgument, 0);
@@ -1370,16 +1796,6 @@ u32 headWord(u32 i) {
            (imageHead[i * 4 + 2] << 16) | (imageHead[i * 4 + 3] << 24);
 }
 
-// `s` into pathBuf at `k`; where it ends
-u32 addPath(u32 k, string s) {
-    u32 i = 0;
-    while (s[i] != 0) {
-        pathBuf[k + i] = s[i];
-        i = i + 1;
-    }
-    return k + i;
-}
-
 // Says why a program couldn't be run
 void loadFailed(string why) {
     puts("run: ");
@@ -1391,43 +1807,23 @@ void loadFailed(string why) {
 
 // The name in cmdBuf (its first `n` bytes) as ThinServer's path, in pathBuf
 // (devices_and_files.md 9.1): a name with no '/' is /boot/prog/<name>.prg;
-// otherwise /boot/ and /device/thinsrv/files/ are the server's root, and a
-// path with no leading '/' is in /boot. False for a path elsewhere.
-bool mapName(u32 n) {
+// a path is resolved against process `p`'s current directory. False for a
+// path that isn't a file on ThinServer.
+bool mapName(u32 n, u32 p) {
     bool slash = false;
     for (u32 i : 0..n) {
         if (cmdBuf[i] == 47) slash = true;
     }
-    u32 k = 0;
-    u32 from = 0;
-    if (!slash) {
-        k = addPath(0, "prog/");
-    } else if (cmdBuf[0] == 47) {
-        if (cmdPrefix(n, "/boot/")) {
-            from = 6;
-        } else if (cmdPrefix(n, "/device/thinsrv/files/")) {
-            from = 22;
-        } else {
-            return false;
+    inLen = 0;
+    if (!slash) inAdd("/boot/prog/");
+    for (u32 i : 0..n) {
+        if (inLen < PathMax) {
+            inPath[inLen] = cmdBuf[i];
+            inLen = inLen + 1;
         }
     }
-    while (from < n && k + 5 < pathBuf.capacity) {
-        pathBuf[k] = cmdBuf[from];
-        k = k + 1;
-        from = from + 1;
-    }
-    if (!slash) k = addPath(k, ".prg");
-    pathBuf[k] = 0;
-    return true;
-}
-
-// Whether cmdBuf's first `n` bytes start with `prefix`
-bool cmdPrefix(u32 n, string prefix) {
-    if (n < prefix.len) return false;
-    for (u32 i : 0..prefix.len) {
-        if (cmdBuf[i] != prefix[i]) return false;
-    }
-    return true;
+    if (!slash) inAdd(".prg");
+    return lookup(p) == NsFiles;
 }
 
 // The first free worker, or 0
@@ -1490,7 +1886,7 @@ u32 freeTask() {
     for (u32 i : 0..nameLen) {
         cmdBuf[i] = argBuf[i];
     }
-    if (!mapName(nameLen)) {
+    if (!mapName(nameLen, parent)) {
         pathBuf[0] = 0;
         return (0, abi.DeviceErrNotFound);
     }
@@ -1522,6 +1918,7 @@ u32 freeTask() {
         return (0, abi.PmErrNoFreeCore);
     }
     setArgs(core, n);
+    inheritCwd(core, parent);
     readRoom[core] = 0;
     procParent[core] = parent;
     procBackground[core] = background;
@@ -1748,6 +2145,7 @@ u32 linkModule(u32 mem, u32 size) {
     taskReplied[t] = false;
     taskState[t] = TaskReady;
     setArgs(p, n);
+    inheritCwd(p, parent);
     readRoom[p] = 0;
     waitHeader[p] = 0;
     stopAsked[p] = 0;
@@ -2158,7 +2556,7 @@ void readBootCfg() {
     for (u32 i : 0..name.len) {
         cmdBuf[i] = name[i];
     }
-    if (!mapName(name.len)) return;
+    if (!mapName(name.len, 0)) return;
     (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) {
         puts("boot.cfg: not found, the defaults\n");
@@ -2312,7 +2710,14 @@ u32 main() {
     }
     for (u32 i : 0..MaxProcs * FilesEach) {
         procFile[i] = 0;
+        procKind[i] = 0;
     }
+    // The kernel's current directory, /boot: every process's starts there
+    const string bootDir = "/boot";
+    for (u32 i : 0..bootDir.len) {
+        procCwd[i] = bootDir[i];
+    }
+    procCwd[bootDir.len] = 0;
     for (u32 t : 0..MaxTasks) {
         taskState[t] = TaskFree;
     }

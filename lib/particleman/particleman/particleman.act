@@ -139,6 +139,79 @@ pub (u32, u32) meta(string path, u8 buf[]) {
     return (r, e);
 }
 
+// Phase 8, step 1: the rest of the file calls, the current directory and the
+// time. A relative path is in the process's current directory.
+
+u8 scratch[528];                        // Two paths, or the metadata and a path
+
+// Copies `s` into scratch at `at`, then a NUL: where it ends
+u32 putScratch(u32 at, string s) {
+    for (u32 i : 0..s.len) {
+        scratch[at + i] = s[i];
+    }
+    scratch[at + s.len] = 0;
+    return at + s.len + 1;
+}
+
+// Deletes a file, or an empty directory
+pub u32 delete(string path) {
+    (_, u32 e) = osCall(abi.PmCallDelete, 0, path, path.len);
+    return e;
+}
+
+// Renames or moves `from` to `to` (on the same device; `to` mustn't exist)
+pub u32 rename(string from, string to) {
+    if (from.len + to.len + 2 > scratch.len) return abi.PmErrBadArgument;
+    u32 n = putScratch(putScratch(0, from), to);
+    (_, u32 e) = osCall(abi.PmCallRename, 0, scratch, n);
+    return e;
+}
+
+// Makes a directory
+pub u32 makeDir(string path) {
+    (u32 h, u32 e) = osCall(abi.PmCallOpen, abi.PmOpenCreate | abi.PmOpenContainer, path, path.len);
+    if (e != abi.DeviceErrNone) return e;
+    return close(h);
+}
+
+// Sets `path`'s metadata flags (abi.PmMetaCanRead, abi.PmMetaCanWrite):
+// without PmMetaCanWrite it is read-only
+pub u32 setMeta(string path, u32 flags) {
+    if (abi.PmMetaInfoBytes + path.len + 1 > scratch.len) return abi.PmErrBadArgument;
+    for (u32 i : 0..abi.PmMetaInfoBytes) {
+        scratch[i] = 0;
+    }
+    scratch[abi.PmMetaInfoFlagsOffset] = flags;
+    u32 n = putScratch(abi.PmMetaInfoBytes, path);
+    (_, u32 e) = osCall(abi.PmCallSetMeta, 0, scratch, n);
+    return e;
+}
+
+// Changes the process's current directory
+pub u32 changeDir(string path) {
+    (_, u32 e) = osCall(abi.PmCallChangeDir, 0, path, path.len);
+    return e;
+}
+
+// The process's current directory into `buf`, ending in a NUL: the bytes
+pub (u32, u32) getDir(u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallGetDir, 0, buf, buf.len);
+    return (r, e);
+}
+
+// The time of day: seconds since 1970 (UTC), milliseconds, and the host's
+// offset from UTC in minutes (east positive, as two's complement)
+pub (u32, u32, u32, u32) time() {
+    (_, u32 e) = osCall(abi.PmCallGetTime, 0, scratch, abi.PmTimeBytes);
+    if (e != abi.DeviceErrNone) return (0, 0, 0, e);
+    return (word(abi.PmTimeSecondsOffset), word(abi.PmTimeMillisOffset),
+            word(abi.PmTimeZoneMinutesOffset), e);
+}
+
+u32 word(u32 at) {
+    return scratch[at] | (scratch[at + 1] << 8) | (scratch[at + 2] << 16) | (scratch[at + 3] << 24);
+}
+
 // ---------------------------------------------------------------------------
 // Processes (phase 7, step 1). A process is known by its id: a worker's
 // core, or abi.PmProcTaskBase and up for a task in core 0 (step 2).

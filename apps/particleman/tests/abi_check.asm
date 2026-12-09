@@ -298,7 +298,7 @@
 .if (PmCallGetDir) ^ (540)
     TRAP    15
 .endif
-.if (PmCallGetTime) ^ (32)
+.if (PmCallGetTime) ^ (544)
     TRAP    15
 .endif
 .if (PmCallKill) ^ (33)
@@ -427,7 +427,22 @@
 .if (PmMetaInfoFlagsOffset) ^ (4)
     TRAP    15
 .endif
-.if (PmMetaInfoBytes) ^ (8)
+.if (PmMetaInfoTypeOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmMetaInfoBytes) ^ (12)
+    TRAP    15
+.endif
+.if (PmTimeSecondsOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmTimeMillisOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmTimeZoneMinutesOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmTimeBytes) ^ (12)
     TRAP    15
 .endif
 .if (PmMetaCanRead) ^ (1)

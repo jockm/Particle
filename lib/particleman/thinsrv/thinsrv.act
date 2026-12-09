@@ -19,8 +19,9 @@
 // which the server sends with ACK_REQ and sends again every 150 ms until it
 // is acknowledged, so each is acknowledged and one seen before is dropped.
 //
-// Not yet: delete, rename, setMeta, making a container, special (they
-// answer abi.DeviceErrUnsupported).
+// Phase 8, step 1: delete, rename, making a container (DIR_CREATE), setMeta
+// and the time, with ThinServer's additions (network.md, 10.4, steps 2-5
+// and 7). special answers abi.DeviceErrUnsupported.
 package thinsrv;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
@@ -63,6 +64,14 @@ const u32 TsFileRead = 0x45;
 const u32 TsFileReadResp = 0x46;
 const u32 TsFileWrite = 0x47;
 const u32 TsFileList = 0x49;
+const u32 TsFileDelete = 0x4B;
+const u32 TsFileRename = 0x4C;
+const u32 TsDirCreate = 0x4D;
+const u32 TsFileSetMeta = 0x4E;
+const u32 TsTimeGet = 0x50;
+const u32 TsDeleteDir = 1;
+const u32 TsMetaAttr = 1;
+const u32 TsCapTime = 2;
 const u32 TsFlagEof = 8;
 const u32 TsOpenRead = 1;
 const u32 TsOpenWrite = 2;
@@ -113,6 +122,8 @@ u32 hPos[16];           // A file's position, or a container's next entry
 u32 hSize[16];
 bool hWritable[16];
 u8 hPath[4096];         // PathBytes for each handle, NUL-ended
+u8 pathA[256];          // The paths of a call with no handle, as ThinServer takes them
+u8 pathB[256];
 
 // Console input come and not yet taken (a ring), and the sequence numbers
 // of the last CONSOLE_RXs, to drop one sent again
@@ -481,7 +492,13 @@ pub u32 describe(device.DeviceDescription d) {
     d.isBlocking = true;
     d.isCaseSensitive = true;
     d.canCreate = true;
+    d.canCreateContainers = true;
+    d.canDelete = true;
+    d.canDeleteContainers = true;
+    d.canRename = true;
+    d.canRenameContainers = true;
     d.canGetMeta = true;
+    d.canSetMeta = true;
     return abi.DeviceErrNone;
 }
 
@@ -502,11 +519,34 @@ void serverPath(string name, u32 h) {
     hPath[h * PathBytes + n] = 0;
 }
 
-// FILE_STAT of handle h's path: the error; its type, size and attributes in rx
-u32 statOf(u32 h) {
-    u32 n = putPath(2, hPath[h * PathBytes..(h + 1) * PathBytes]);
+// `name` as ThinServer takes it, into `p` (PathBytes): relative to its root,
+// "." for the root
+void pathInto(string name, u8 p[]) {
+    u32 i = 0;
+    while (i < name.len && name[i] == 47) i = i + 1;     // '/'
+    u32 n = 0;
+    while (i < name.len && n + 1 < PathBytes) {
+        p[n] = name[i];
+        n = n + 1;
+        i = i + 1;
+    }
+    if (n == 0) {
+        p[0] = 46;                                        // '.'
+        n = 1;
+    }
+    p[n] = 0;
+}
+
+// FILE_STAT of path `p`: the error; its type, attributes and size in rx
+u32 statPath(u8 p[]) {
+    u32 n = putPath(2, p);
     put16(0, n);
     return transact(TsFileStat, 2 + ((n + 1) & 0xFFFE));
+}
+
+// FILE_STAT of handle h's path
+u32 statOf(u32 h) {
+    return statPath(hPath[h * PathBytes..(h + 1) * PathBytes]);
 }
 
 pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
@@ -523,7 +563,14 @@ pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
     hWritable[h] = false;
 
     if (entryType == abi.DeviceEntryContainer) {
-        if (create) return (0, abi.DeviceErrUnsupported);
+        if (create) {
+            // DIR_CREATE (mkdir): flags 0, the path
+            u32 n = putPath(4, hPath[h * PathBytes..(h + 1) * PathBytes]);
+            put16(0, 0);
+            put16(2, n);
+            u32 made = transact(TsDirCreate, 4 + ((n + 1) & 0xFFFE));
+            if (made != 0) return (0, deviceErr(made));
+        }
         u32 status = statOf(h);
         if (status != 0) return (0, deviceErr(status));
         if (rx16(0) != TsEntryDir) return (0, abi.DeviceErrFailed);
@@ -869,6 +916,7 @@ pub (u32, u32) readEntry(device.DeviceHandle dh, device.DeviceContainerEntry ent
     entry.meta.canWrite = (attr & TsAttrReadOnly) == 0;
     entry.entryType = abi.DeviceEntryRegular;
     if (tsType == TsEntryDir) entry.entryType = abi.DeviceEntryContainer;
+    entry.meta.entryType = entry.entryType;
     u32 nameAt = 14;
     u32 nameLen = 32;
     if (longNames) {
@@ -884,28 +932,47 @@ pub (u32, u32) readEntry(device.DeviceHandle dh, device.DeviceContainerEntry ent
     return (1, abi.DeviceErrNone);
 }
 
+// FILE_DELETE: a file, or an empty container (THINS_DELETE_DIR, which a
+// FILE_STAT tells first)
 pub u32 delete(string name) {
-    return abi.DeviceErrUnsupported;
+    if (!up) return abi.DeviceErrHWError;
+    pathInto(name, pathA);
+    if (pathA[0] == 46 && pathA[1] == 0) return abi.DeviceErrForbidden;   // The root
+    u32 status = statPath(pathA);
+    if (status != 0) return deviceErr(status);
+    u32 flags = 0;
+    if (rx16(0) == TsEntryDir) flags = TsDeleteDir;
+    u32 n = putPath(4, pathA);
+    put16(0, flags);
+    put16(2, n);
+    return deviceErr(transact(TsFileDelete, 4 + ((n + 1) & 0xFFFE)));
 }
 
+// FILE_RENAME, without replacing: newName mustn't exist
 pub u32 rename(string name, string newName) {
-    return abi.DeviceErrUnsupported;
+    if (!up) return abi.DeviceErrHWError;
+    pathInto(name, pathA);
+    pathInto(newName, pathB);
+    u32 a = putPath(8, pathA);
+    u32 at = 8 + ((a + 1) & 0xFFFE);
+    u32 b = putPath(at, pathB);
+    put16(0, 0);
+    put16(2, a);
+    put16(4, b);
+    put16(6, 0);
+    return deviceErr(transact(TsFileRename, at + ((b + 1) & 0xFFFE)));
 }
 
 pub u32 meta(string name, device.DeviceMetadata m) {
     if (!up) return abi.DeviceErrHWError;
-    // A free handle's room for the path, for the moment
-    u32 h = MaxHandles;
-    for (u32 i : 0..MaxHandles) {
-        if (!hUsed[i] && h == MaxHandles) h = i;
-    }
-    if (h == MaxHandles) return abi.DeviceErrFailed;
-    serverPath(name, h);
-    u32 status = statOf(h);
+    pathInto(name, pathA);
+    u32 status = statPath(pathA);
     if (status != 0) return deviceErr(status);
     m.size = rx32(4);
     m.canRead = true;
     m.canWrite = (rx16(2) & TsAttrReadOnly) == 0;
+    m.entryType = abi.DeviceEntryRegular;
+    if (rx16(0) == TsEntryDir) m.entryType = abi.DeviceEntryContainer;
     return abi.DeviceErrNone;
 }
 
@@ -917,11 +984,43 @@ pub u32 metaOf(device.DeviceHandle dh, device.DeviceMetadata m) {
     m.size = rx32(4);
     m.canRead = true;
     m.canWrite = hWritable[h];
+    m.entryType = abi.DeviceEntryRegular;
+    if (rx16(0) == TsEntryDir) m.entryType = abi.DeviceEntryContainer;
     return abi.DeviceErrNone;
 }
 
+// FILE_SETMETA of the attributes: canWrite clear is read-only. canRead
+// can't be cleared, and size is ignored (devices_and_files.md, 8.2).
 pub u32 setMeta(string name, device.DeviceMetadata m) {
-    return abi.DeviceErrUnsupported;
+    if (!up) return abi.DeviceErrHWError;
+    if (!m.canRead) return abi.DeviceErrUnsupported;
+    pathInto(name, pathA);
+    u32 attr = 0;
+    if (!m.canWrite) attr = TsAttrReadOnly;
+    u32 n = putPath(10, pathA);
+    put16(0, TsMetaAttr);
+    put16(2, attr);
+    put32(4, 0);                                          // The time: not set
+    put16(8, n);
+    return deviceErr(transact(TsFileSetMeta, 10 + ((n + 1) & 0xFFFE)));
+}
+
+// The time of day from the server (TIME_GET, /device/thinsrv/clock):
+// seconds since 1970 (UTC), milliseconds, the host's offset from UTC in
+// minutes (east positive, as two's complement), and the error
+pub (u32, u32, u32, u32) time() {
+    if (!up) return (0, 0, 0, abi.DeviceErrHWError);
+    if ((caps & TsCapTime) == 0) return (0, 0, 0, abi.DeviceErrUnsupported);
+    u32 status = transact(TsTimeGet, 0);
+    if (status != 0) return (0, 0, 0, deviceErr(status));
+    u32 offset = rx16(8);
+    if (rx16(6) != 0) offset = 0 - offset;                // West of UTC
+    return (rx32(0), rx16(4), offset, abi.DeviceErrNone);
+}
+
+// Whether the server has a console (THINS_CAP_CONSOLE), for /device
+pub bool hasConsole() {
+    return up && (caps & TsCapConsole) != 0;
 }
 
 pub (u32, u32) special(device.DeviceSpecialArgs args) {

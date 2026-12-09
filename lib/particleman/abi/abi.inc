@@ -124,10 +124,10 @@
 .define PmCallDelete       0x117    ; Delete a file or empty directory (out: the path).
 .define PmCallRename       0x118    ; Rename or move (out: the two paths, each ending in a NUL).
 .define PmCallMeta         0x319    ; Get a name's metadata (in-out: the path, then the metadata).
-.define PmCallSetMeta      0x11A    ; Set a name's metadata (out: the metadata, then the path).
-.define PmCallChangeDir    0x11B    ; Change the process's current directory (out: the path).
-.define PmCallGetDir       0x21C    ; Get the process's current directory (in).
-.define PmCallGetTime      0x20    ; The time of day: seconds since 1970 (UTC) and milliseconds.
+.define PmCallSetMeta      0x11A    ; Set a name's metadata (out: a PmMetaInfo layout, only its Flags used, then the path).
+.define PmCallChangeDir    0x11B    ; Change the process's current directory (out: the path; phase 8, step 1). A process starts in its parent's; the shell, in /boot.
+.define PmCallGetDir       0x21C    ; Get the process's current directory (in): its absolute path, ending in a NUL. R1 = the bytes.
+.define PmCallGetTime      0x220    ; The time of day (in; phase 8, step 1): a PmTime layout, from /device/thinsrv/clock. R1 = its bytes.
 .define PmCallKill         0x21    ; Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0.
 .define PmCallConsoleMode  0x22    ; Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had.
 .define PmCallRun          0x123    ; Run a program on a free worker, or a mini program (a .mod) as a task in core 0 (out: its command line, "name args"; R2: PmRun flags; phase 7). A name with no '/' is /boot/prog/<name>.prg; a module is named by its path. R1 = its process id (a worker's core, or PmProcTaskBase and up for a task); in the foreground unless PmRunBackground.
@@ -190,7 +190,14 @@
 ; MetaInfo: PmCallMeta's answer. Offsets are bytes.
 .define PmMetaInfoSizeOffset  0    ; Bytes. (4 bytes)
 .define PmMetaInfoFlagsOffset 4    ; PmMeta flags. (4 bytes)
-.define PmMetaInfoBytes       8    ; Bytes in all.
+.define PmMetaInfoTypeOffset  8    ; A DeviceEntryType value (phase 8, step 1). (4 bytes)
+.define PmMetaInfoBytes       12    ; Bytes in all.
+
+; Time: PmCallGetTime's answer (phase 8, step 1). Offsets are bytes.
+.define PmTimeSecondsOffset     0    ; Since 1 January 1970, UTC. (4 bytes)
+.define PmTimeMillisOffset      4    ; Milliseconds into the second. (4 bytes)
+.define PmTimeZoneMinutesOffset 8    ; The host's offset from UTC in minutes, east positive, as two's complement. (4 bytes)
+.define PmTimeBytes             12    ; Bytes in all.
 
 ; MetaFlags: The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).
 .define PmMetaCanRead  1    ; It can be read.
