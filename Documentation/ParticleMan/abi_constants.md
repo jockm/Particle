@@ -196,6 +196,11 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallGetTime` | `0x20` | The time of day: seconds since 1970 (UTC) and milliseconds. |
 | `PmCallKill` | `0x21` | Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0. |
 | `PmCallConsoleMode` | `0x22` | Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had. |
+| `PmCallRun` | `0x123` | Run a program on a free worker (out: its command line, "name args"; R2: PmRun flags; phase 7). A name with no '/' is /boot/prog/<name>.prg. R1 = its core (its process id); in the foreground unless PmRunBackground. |
+| `PmCallWait` | `0x24` | Wait for the program on core R2 to end (phase 7). R1 = its exit status; at once if it has ended. |
+| `PmCallProcesses` | `0x225` | List the processes (in, phase 7): a PmProcEntry layout and its name (PmProcNameBytes) for each core with a program. R1 = the bytes. |
+| `PmCallForeground` | `0x26` | Give the console to the program on core R2 (fg, phase 7); the caller's own core takes it back (bg). R1 = the core that had it. |
+| `PmCallStopClear` | `0x27` | The caller carries on after a stop it took itself (stop.clear(), PM-643): the kernel forgets the stop. While a stop is pending, a console read or a wait ends at once with PmErrInterrupted. R1 = 0. |
 | `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
 
 ## KillFlags
@@ -214,6 +219,40 @@ PmCallConsoleMode's R2 (PM-640).
 |---|---|---|
 | `PmConsoleNormal` | `0` | Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core. |
 | `PmConsoleRaw` | `1` | Ctrl-C reaches the program as a byte (3). Ctrl-\ stops it in either mode. |
+
+## RunFlags
+
+PmCallRun's R2.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmRunBackground` | `1` | Leave the console where it is: the program runs muted (&program in the shell). |
+
+## ProcStates
+
+A process's state (kernel.md 6.1), in PmProcEntry.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmProcFree` | `0` | No program. |
+| `PmProcLoading` | `1` | Its image is being loaded. |
+| `PmProcRunning` | `2` | Running. |
+| `PmProcWaitingForOs` | `3` | In an OS call that waits: a console read, or waiting for another program. |
+| `PmProcStopping` | `4` | Its exit is being reported. |
+| `PmProcNameBytes` | `16` | Bytes of a process's name after its PmProcEntry: the program's name, NUL-padded (cut to 15 bytes). |
+| `PmProcFlagForeground` | `1` | PmProcEntry Flags: it has the console. |
+| `PmProcFlagStopAsked` | `2` | PmProcEntry Flags: a cooperative stop has been asked for. |
+
+## ProcEntry
+
+PmCallProcesses's answer: this, then the name (PmProcNameBytes), for each process. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmProcEntryCoreOffset` | `0` | Its core: the process id. (4 bytes) |
+| `PmProcEntryStateOffset` | `4` | A PmProc state. (4 bytes) |
+| `PmProcEntryFlagsOffset` | `8` | PmProcFlag bits. (4 bytes) |
+| `PmProcEntryBytes` | `12` | Bytes in all. |
 
 ## ExitReport
 

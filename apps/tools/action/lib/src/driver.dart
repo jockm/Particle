@@ -176,8 +176,25 @@ ProgramNode loadProgram(List<String> sources, CompileOptions options) {
   // program that declares any is loaded a second time with them resolved
   final first = _loadOnce(sources, options, const {});
   final aliasDecls = first.decls.whereType<TypeAliasNode>().toList();
-  if (aliasDecls.isEmpty) return first;
-  return _loadOnce(sources, options, _resolveAliases(aliasDecls, first.decls));
+  if (aliasDecls.isEmpty) return _addBuiltins(first, options);
+  return _addBuiltins(_loadOnce(sources, options, _resolveAliases(aliasDecls, first.decls)), options);
+}
+
+/// Adds the built-in `osCall` ([builtinOsCall]) for Particle, unless the
+/// program declares a function of that name itself.
+ProgramNode _addBuiltins(ProgramNode program, CompileOptions options) {
+  if (options.target != 'particle') return program;
+  if (program.decls.any((d) => d is FuncDeclNode && d.name == builtinOsCall)) return program;
+  // A prototype, marked asm: no Action body, and generated in place
+  final decl = Parser(tokenize('(u32, u32) $builtinOsCall(u32 call, u32 a2, u32 a3, u32 a4);',
+              fname: '<built-in>'))
+          .parseProgram()
+          .decls
+          .single as FuncDeclNode
+    ..isAsm = true
+    ..isBuiltin = true;
+  program.decls.add(decl);
+  return program;
 }
 
 /// Resolves each alias to a type that is not an alias, checking that every

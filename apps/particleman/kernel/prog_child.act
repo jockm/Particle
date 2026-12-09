@@ -1,0 +1,39 @@
+// apps/particleman/kernel/prog_child.act
+// prog_run's child (phase 7, step 1). "spin": loops until killed; "read":
+// reads a line from the console (once given it: started in the background,
+// what it prints until then is dropped) and ends with 5; anything
+// else: prints its arguments' count and ends with it.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+u8 buf[64];
+u8 digit[1];
+
+u32 main() {
+    (u32 n, _) = particleman.args(buf);
+    u32 count = 0;
+    u32 second = 0;
+    for (u32 i : 0..n) {
+        if (buf[i] == 0) {
+            count = count + 1;
+            if (count == 1) second = i + 1;
+        }
+    }
+    if (second + 4 < n && buf[second] == 115 && buf[second + 1] == 112) {      // "sp"in
+        while (true) {
+        }
+    }
+    if (second + 4 < n && buf[second] == 114 && buf[second + 1] == 101) {      // "re"ad
+        (u32 got, _) = particleman.read(buf);
+        particleman.print("prog_child: read ");
+        particleman.write(buf, got);
+        return 5;
+    }
+    particleman.print("prog_child: ");
+    digit[0] = 48 + count;
+    particleman.write(digit, 1);
+    particleman.print(" arguments\n");
+    return count;
+}

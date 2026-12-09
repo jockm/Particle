@@ -58,6 +58,13 @@ CASES = {
 
 def run_case(psim, cluster, port, case):
     steps, want = CASES[case]
+    return run_steps(psim, cluster, port, f"prog_kill {case}", steps), want
+
+
+def run_steps(psim, cluster, port, command, steps):
+    """Boots the kernel with run=COMMAND; each step waits for its line, then
+    types its text. The console's text, once the kernel has ended (or at a
+    failure, or the timeout)."""
     proc = subprocess.Popen([psim, "-C", str(cluster), "--no-exit-on-reset",
                              "--max-cycles", "40000000000"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -65,7 +72,7 @@ def run_case(psim, cluster, port, case):
     lines = []
     reader = threading.Thread(target=lambda: lines.extend(proc.stdout), daemon=True)
     reader.start()
-    proc.stdin.write(f"set ip=127.0.0.1\nset port={port}\nset run=prog_kill {case}\nboot thinsrv\n")
+    proc.stdin.write(f"set ip=127.0.0.1\nset port={port}\nset run={command}\nboot thinsrv\n")
     proc.stdin.flush()
     deadline = time.time() + TIMEOUT
     step = 0
@@ -86,7 +93,7 @@ def run_case(psim, cluster, port, case):
         proc.kill()
     proc.wait()
     reader.join(timeout=5)
-    return "".join(lines), want
+    return "".join(lines)
 
 
 def check(case, text, want):

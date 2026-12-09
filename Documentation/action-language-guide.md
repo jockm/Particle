@@ -2235,8 +2235,9 @@ A task is a function that can pause and resume. The `protokernel` package (`lib/
 | `poke32(addr, value)` | `ST32` | Writes the word `value` at `addr`. |
 | `callAddr(addr)` | `JMP R13, R14` | Calls the code at `addr`, which must return with `RRET`. Returns what it leaves in R1. |
 | `asm("text")` | verbatim | Each line of `text` becomes one assembly line. |
+| `osCall(call, a2, a3, a4)` | `TRAP 1` | ParticleMan's OS call: the call number in R1, the arguments in R2–R4; returns `(u32 result, u32 error)`. An array or a string passed to it goes as its address. Particle only; the `particleman` package uses it (ParticleMan's toolchain.md). |
 
-`CH` must be a constant. The address of the `peek` and `poke` functions and `callAddr` can be any value computed at run time (where an `@` address must be a constant); a word address should be a multiple of 4 and a halfword address a multiple of 2 (a misaligned access raises trap 14). They are for monitors, loaders and drivers; nothing checks what is at the address. A program that declares a function with one of these names calls its own function instead.
+`CH` must be a constant. The address of the `peek` and `poke` functions and `callAddr` can be any value computed at run time (where an `@` address must be a constant); a word address should be a multiple of 4 and a halfword address a multiple of 2 (a misaligned access raises trap 14). They are for monitors, loaders and drivers; nothing checks what is at the address. A program that declares a function with one of these names calls its own function instead (`osCall` too).
 
 ### Trap handlers
 

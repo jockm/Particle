@@ -307,6 +307,21 @@
 .if (PmCallConsoleMode) ^ (34)
     TRAP    15
 .endif
+.if (PmCallRun) ^ (291)
+    TRAP    15
+.endif
+.if (PmCallWait) ^ (36)
+    TRAP    15
+.endif
+.if (PmCallProcesses) ^ (549)
+    TRAP    15
+.endif
+.if (PmCallForeground) ^ (38)
+    TRAP    15
+.endif
+.if (PmCallStopClear) ^ (39)
+    TRAP    15
+.endif
 .if (PmCallLoad) ^ (240)
     TRAP    15
 .endif
@@ -317,6 +332,45 @@
     TRAP    15
 .endif
 .if (PmConsoleRaw) ^ (1)
+    TRAP    15
+.endif
+.if (PmRunBackground) ^ (1)
+    TRAP    15
+.endif
+.if (PmProcFree) ^ (0)
+    TRAP    15
+.endif
+.if (PmProcLoading) ^ (1)
+    TRAP    15
+.endif
+.if (PmProcRunning) ^ (2)
+    TRAP    15
+.endif
+.if (PmProcWaitingForOs) ^ (3)
+    TRAP    15
+.endif
+.if (PmProcStopping) ^ (4)
+    TRAP    15
+.endif
+.if (PmProcNameBytes) ^ (16)
+    TRAP    15
+.endif
+.if (PmProcFlagForeground) ^ (1)
+    TRAP    15
+.endif
+.if (PmProcFlagStopAsked) ^ (2)
+    TRAP    15
+.endif
+.if (PmProcEntryCoreOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmProcEntryStateOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmProcEntryFlagsOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmProcEntryBytes) ^ (12)
     TRAP    15
 .endif
 .if (PmExitReportStatusOffset) ^ (0)
