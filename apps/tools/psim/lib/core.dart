@@ -119,6 +119,12 @@ class ParticleCore {
   /// Called at a [statsAt] address (--core-stats, ParticleMan's throughput
   /// test).
   static void Function(ParticleCore core)? onStatsPoint;
+
+  /// Address ranges (start, end: end not in it) of a polling loop: the
+  /// instructions run there count in [idleCycles], not as busy
+  /// (--core-idle); null for none.
+  List<(int, int)>? idleRanges;
+  int idleCycles = 0;
   bool halted = false;
 
   /// Why the core halted, as the simulator's exit code: the trap number for
@@ -347,6 +353,7 @@ class ParticleCore {
     pc = trapBase;
     cycleCount = 0;
     stallCycles = 0;
+    idleCycles = 0;
     halted = false;
     haltCode = null;
     stalled = false;
@@ -534,6 +541,15 @@ class ParticleCore {
     }
 
     if (statsAt != null && !stalled && statsAt!.contains(pc)) onStatsPoint?.call(this);
+    final idle = idleRanges;
+    if (idle != null && !stalled) {
+      for (final (start, end) in idle) {
+        if (pc >= start && pc < end) {
+          idleCycles++;
+          break;
+        }
+      }
+    }
 
     if ((pc & 1) != 0) {
       triggerTrap(14, pc);

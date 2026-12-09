@@ -20,6 +20,7 @@ build/tools/pasm [options] <source.asm> [<source.asm> ...]
   * `bin`: Raw little-endian machine code binary.
   * `hex`: One 16-bit hexadecimal word per line (for FPGA Block RAM initialization).
 * `--no-long-branches`: Assemble for a core built without the 2-word PC-relative instructions (`CpuConfig.enableLongBranches` off). `BRA`, `BRA.Z`/`NZ`/`N`/`P`, `RJUMP label, Rl`, `BEQ`, `BNE` and `LEA` are errors (`long-branch`); `JUMP`, `JUMP.cc` and `RCALL` use the forms without them. It predefines `__NO_LONG_BRANCHES`, which `-D __NO_LONG_BRANCHES` does too, and which macros can test with `.ifdef`.
+* `--symbols FILE`: Also write the symbol table to `FILE`, one symbol a line (`0x00001044 _ReadStart`), in order of value: labels and `.define`s, as the assembler resolved them. `pbuild --symbols FILE` passes it on. ParticleMan's throughput test reads it for the addresses it gives psim's `--core-stats` (phase 6, step 3d).
 
 A listing, with each line's address, bytes and source line number, each label with its address, and a symbol table, is always written beside the output, with the same name and the extension `.lst`.
 

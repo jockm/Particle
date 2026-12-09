@@ -55,7 +55,7 @@ _kNotifyWorker:
     SLT     R4, R3
     FBRA.Z  R4, _kNotifyDone            ; Not a core the kernel knows
     SHIFTL  R2, 2
-    LDI     R3, _pending
+    LOAD32  R3, _pending                ; The kernel's BSS: past LDI's reach
     ADD     R2, R3
     ST32    (R2), R1
 _kNotifyDone:
@@ -602,6 +602,14 @@ _HwUnmask:
     RRET
 
     .align  4
-; The ticks counted by _KNotify
+; The ticks counted by _KNotify. It and _datagramWaiting are here, in the
+; image, not in the kernel's BSS: the image ends below 0x10000, where LDI
+; reaches, and the BSS may not
 _kTicks:
+    .word   0
+
+; The messages the I/O core has said are coming (its notify comes before
+; each message's words) whose head nobody has read yet: _KNotify adds one,
+; HwGotMessage and HwStream take one off
+_datagramWaiting:
     .word   0

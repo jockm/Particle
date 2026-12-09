@@ -795,6 +795,14 @@ pub (u32, u32) readTo(device.DeviceHandle dh, u32 total, u32 chan, u32 head) {
     return (total, abi.DeviceErrNone);
 }
 
+// For the kernel: the bytes of file `dh` after its position, as far as the
+// driver knows (its size from its open, and its writes since)
+pub u32 left(device.DeviceHandle dh) {
+    u32 h = slot(dh);
+    if (h == MaxHandles || hDir[h] || hPos[h] >= hSize[h]) return 0;
+    return hSize[h] - hPos[h];
+}
+
 pub (u32, u32) write(device.DeviceHandle dh, u8 buffer[]) {
     u32 h = slot(dh);
     if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);

@@ -312,6 +312,7 @@ Future<void> main(List<String> args) async {
   var baseAddr = 0x00000100;
   var exitOnReset = true;
   final coreStats = <(String, int)>[];
+  final coreIdle = <(String, int, int)>[];
   var maxCycles = defaultMaxCycles;
   // Features left out of the core (a cluster file sets them per core)
   final leftOut = <String>{};
@@ -351,6 +352,18 @@ Future<void> main(List<String> args) async {
         return;
       }
       coreStats.add((value.substring(0, at), addr));
+    } else if (arg == "--core-idle") {
+      final value = (i + 1 < args.length) ? args[++i] : "";
+      final at = value.lastIndexOf(":");
+      final dash = value.lastIndexOf("-");
+      final start = (at > 0 && dash > at) ? parseNum(value.substring(at + 1, dash)) : null;
+      final end = (at > 0 && dash > at) ? parseNum(value.substring(dash + 1)) : null;
+      if (start == null || end == null) {
+        stderr.writeln("[ERROR] --core-idle needs CORE:START-END");
+        exitCode = exitPsimError;
+        return;
+      }
+      coreIdle.add((value.substring(0, at), start, end));
     } else if (arg == "--load") {
       final value = (i + 1 < args.length) ? args[++i] : "";
       final at = value.lastIndexOf("@");
@@ -449,7 +462,11 @@ Future<void> main(List<String> args) async {
       return;
     }
     await runCluster(clusterFile,
-        debug: debug, exitOnReset: exitOnReset, maxCycles: maxCycles, coreStats: coreStats);
+        debug: debug,
+        exitOnReset: exitOnReset,
+        maxCycles: maxCycles,
+        coreStats: coreStats,
+        coreIdle: coreIdle);
     return;
   }
 
@@ -551,7 +568,8 @@ Future<void> runCluster(String path,
     {required bool debug,
     required bool exitOnReset,
     required int maxCycles,
-    List<(String, int)> coreStats = const []}) async {
+    List<(String, int)> coreStats = const [],
+    List<(String, int, int)> coreIdle = const []}) async {
   final Cluster cluster;
   try {
     cluster = Cluster.fromFile(path, exitOnReset: exitOnReset);
@@ -572,11 +590,20 @@ Future<void> runCluster(String path,
       }
       (cluster.cores[i].statsAt ??= <int>{}).add(addr);
     }
+    for (final (name, start, end) in coreIdle) {
+      final i = cluster.names.indexOf(name);
+      if (i < 0) {
+        stderr.writeln("[ERROR] --core-idle: no core named $name");
+        exitCode = exitPsimError;
+        return;
+      }
+      (cluster.cores[i].idleRanges ??= []).add((start, end));
+    }
     ParticleCore.onStatsPoint = (ParticleCore at) {
       final parts = <String>[];
       for (var i = 0; i < cluster.cores.length; i++) {
         final c = cluster.cores[i];
-        parts.add("${cluster.names[i]} cycles=${c.cycleCount} busy=${c.cycleCount - c.stallCycles}");
+        parts.add("${cluster.names[i]} cycles=${c.cycleCount} busy=${c.cycleCount - c.stallCycles - c.idleCycles}");
       }
       final pcHex = at.pc.toRadixString(16).toUpperCase().padLeft(8, "0");
       stdout.writeln("\n[SIM] stats at ${at.label ?? "a core"} 0x$pcHex: ${parts.join(", ")}");

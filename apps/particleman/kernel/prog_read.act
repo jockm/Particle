@@ -1,0 +1,88 @@
+// apps/particleman/kernel/prog_read.act
+// The throughput test's file read (make test-particleman-load; kernel.md
+// 6.6): loaded from ThinServer as StubOS's run variable names it, it reads
+// /boot/big.bin (256 KiB) through the OS read call, 16 KiB a call. The
+// first pass is the one measured, between ReadStart and ReadEnd (psim's
+// --core-stats stops at each); the second reads it again and hashes it, so
+// the test knows every byte came, in order. It exits with 0x2EAD.
+
+package main;
+
+asm u32 PmPuts(string s, u32 n);
+asm u32 PmWrite(u8 buf[], u32 n);
+asm u32 PmOpen(string path, u32 n, u32 flags);
+asm u32 PmClose(u32 h);
+asm u32 PmRelocate(u32 h, u32 to);
+asm u32 PmFileRead(u32 h, u8 buf[], u32 room);
+asm void ReadStart();
+asm void ReadEnd();
+
+const u32 Chunk = 16384;
+u32 osError = 0;
+u8 line[16];
+u8 buf[16384];
+
+u32 length(string s) {
+    u32 n = 0;
+    while (s[n] != 0) n = n + 1;
+    return n;
+}
+
+void say(string s) {
+    PmPuts(s, length(s));
+}
+
+void sayDec(u32 v) {
+    if (v >= 10) sayDec(v / 10);
+    line[0] = 48 + v % 10;
+    PmWrite(line, 1);
+}
+
+void sayHex(u32 v) {
+    for (u32 i : 0..8) {
+        u32 d = (v >> ((7 - i) * 4)) & 15;
+        if (d < 10) {
+            line[i] = 48 + d;
+        } else {
+            line[i] = 55 + d;
+        }
+    }
+    PmWrite(line, 8);
+}
+
+u32 main() {
+    const string path = "/boot/big.bin";
+    u32 h = PmOpen(path, length(path), 0);
+    if (h == 0) {
+        say("prog_read: big.bin not opened\n");
+        return 0xBAD1;
+    }
+    // Measured: the reads alone
+    u32 total = 0;
+    ReadStart();
+    u32 n = PmFileRead(h, buf, Chunk);
+    while (n != 0) {
+        total = total + n;
+        n = PmFileRead(h, buf, Chunk);
+    }
+    ReadEnd();
+    say("prog_read: ");
+    sayDec(total);
+    say(" bytes\n");
+
+    // Again, hashed: each byte into a rotate-and-xor
+    PmRelocate(h, 0);
+    u32 hash = 0;
+    n = PmFileRead(h, buf, Chunk);
+    while (n != 0) {
+        for (u32 i : 0..n) {
+            hash = ((hash << 1) | (hash >> 31)) ^ buf[i];
+        }
+        n = PmFileRead(h, buf, Chunk);
+    }
+    PmClose(h);
+    say("prog_read: hash 0x");
+    sayHex(hash);
+    say("\n");
+    return 0x2EAD;
+}

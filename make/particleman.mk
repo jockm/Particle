@@ -456,7 +456,14 @@ PM_LOAD_BUILD_DIR := $(PM_BUILD_DIR)/kernel_load
 
 test-particleman-load: test-particleman-kernel
 	@mkdir -p $(PM_LOAD_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
-	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin \
+		--symbols $(PM_LOAD_BUILD_DIR)/io_core.sym > /dev/null
+	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_read.act $(PM_KERNEL_TEST_DIR)/pmcalls.asm \
+		$(PM_KERNEL_TEST_DIR)/read_marks.asm -o $(PM_LOAD_BUILD_DIR)/prog_read.bin \
+		--symbols $(PM_LOAD_BUILD_DIR)/prog_read.sym > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_LOAD_BUILD_DIR)/prog_read.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_LOAD_BUILD_DIR)/prog_read.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_LOAD_BUILD_DIR)/prog_read.prg > /dev/null
 	@for p in big:8192 small:1; do \
 		name=$${p%%:*}; words=$${p##*:}; \
 		$(PYTHON) $(PM_KERNEL_TEST_DIR)/load_pad.py $$words $(PM_LOAD_BUILD_DIR)/pad_$$name.asm || exit 1; \
@@ -467,9 +474,10 @@ test-particleman-load: test-particleman-kernel
 		$(PYTHON) $(PM_IMAGE) seal $(PM_LOAD_BUILD_DIR)/prog_$$name.prg > /dev/null || exit 1; \
 	done
 	@echo "----------------------------------------------------------------"
-	@echo "Testing: the kernel loads programs from thinsrv (expect: each program's lines, then the throughput table)"
+	@echo "Testing: the kernel loads programs from thinsrv, and a program reads 256 KiB (expect: each program's lines, then the throughput tables)"
 	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/load_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_LOAD_BUILD_DIR)/prog_big.prg $(PM_LOAD_BUILD_DIR)/prog_small.prg \
+		$(PM_LOAD_BUILD_DIR)/prog_read.prg $(PM_LOAD_BUILD_DIR)/prog_read.sym $(PM_LOAD_BUILD_DIR)/io_core.sym \
 		$(PM_LOAD_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan loading from thinsrv"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan loading from thinsrv"; \
 	else echo "[SKIP] ParticleMan loading from thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
