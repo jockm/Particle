@@ -295,6 +295,39 @@
 .if (PmCallLoad) ^ (240)
     TRAP    15
 .endif
+.if (PmOpenCreate) ^ (1)
+    TRAP    15
+.endif
+.if (PmOpenContainer) ^ (2)
+    TRAP    15
+.endif
+.if (PmEntryTypeOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmEntrySizeOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmEntryFlagsOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmEntryBytes) ^ (12)
+    TRAP    15
+.endif
+.if (PmMetaInfoSizeOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmMetaInfoFlagsOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmMetaInfoBytes) ^ (8)
+    TRAP    15
+.endif
+.if (PmMetaCanRead) ^ (1)
+    TRAP    15
+.endif
+.if (PmMetaCanWrite) ^ (2)
+    TRAP    15
+.endif
 .if (PmLoadAddressOffset) ^ (0)
     TRAP    15
 .endif

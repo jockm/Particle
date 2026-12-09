@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
+.PHONY: particleman-files-kernel test-particleman-files particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -380,7 +380,57 @@ test-particleman-kernel: test-particleman-stub test-particleman-stubos
 	@echo "[PASS] ParticleMan kernel tests"
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel
+# Phase 6, step 3: the kernel with ThinServer. A kernel built with prog_files
+# as its foreground program (and prog_bg behind it) is PARTICLE.OS in a
+# thinsrv root, with hello.txt beside it; StubOS boots it from thinsrv on core
+# 0 of kernel_thinsrv.json (the I/O core and three workers with it), and the
+# program reads, writes and lists files through the kernel's ThinServer
+# driver. files_test.py writes thinsrv's configuration, starts it, and checks
+# the console's lines. Without THINSRV it is skipped, and passes.
+PM_FILES_BUILD_DIR := $(PM_BUILD_DIR)/kernel_files
+PM_FILES_LINES := "Booting PARTICLE.OS from thinsrv" "ParticleMan kernel" "thinsrv: session open" \
+	"worker 2: started" "hello from thinsrv" "read 5019 bytes, the pattern right" "at 6: from" \
+	"meta: 5019 bytes" "out.txt: written by prog_files" "entries: 3" "missing.txt: not found" \
+	"worker 2: exit 0x0000003A" "every program has ended"
+PM_FILES_ANYWHERE := --present "entry: hello.txt" --present "entry: out.txt" --present "entry: PARTICLE.OS" \
+	--present "worker 3: exit 0x00000007"
+
+# The kernel with prog_files, for the files test and particleman-sim
+particleman-files-kernel: test-particleman-kernel
+	@mkdir -p $(PM_FILES_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_files.act $(PM_KERNEL_TEST_DIR)/pmcalls.asm \
+		-o $(PM_FILES_BUILD_DIR)/prog_files.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_FILES_BUILD_DIR)/prog_files.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_FILES_BUILD_DIR)/prog_files.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_FILES_BUILD_DIR)/prog_files.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) embed $(PM_FILES_BUILD_DIR)/prog_files.prg --name BootProgram \
+		-o $(PM_FILES_BUILD_DIR)/boot_program.act
+	@$(PBUILD) --type os $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
+		$(PM_FILES_BUILD_DIR)/boot_program.act $(PM_KERNEL_BUILD_DIR)/boot_background.act \
+		-o $(PM_FILES_BUILD_DIR)/kernel.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_FILES_BUILD_DIR)/kernel.bin --base $(PM_BOOT_POINT) \
+		-o $(PM_FILES_BUILD_DIR)/PARTICLE.OS > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_FILES_BUILD_DIR)/PARTICLE.OS
+
+test-particleman-files: particleman-files-kernel
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: the kernel from thinsrv; prog_files reads, writes and lists files there (expect: the console lines)"
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/files_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_FILES_BUILD_DIR)/PARTICLE.OS $(PM_FILES_BUILD_DIR)/thinsrv "$(THINSRV)" \
+		$(PM_FILES_ANYWHERE) $(PM_FILES_LINES) || { echo "[FAIL] ParticleMan kernel with thinsrv"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan kernel with thinsrv"; \
+	else echo "[SKIP] ParticleMan kernel with thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+# The kernel in psim with a real thinsrv, by hand: the same cluster and root
+# as test-particleman-files, with the terminal as the console
+particleman-sim: particleman-files-kernel
+	@if [ -z "$(THINSRV)" ]; then echo "Give THINSRV=<path to thinsrv>"; exit 1; fi
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/files_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_FILES_BUILD_DIR)/PARTICLE.OS $(PM_FILES_BUILD_DIR)/thinsrv "$(THINSRV)" --interactive
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

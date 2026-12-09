@@ -127,6 +127,23 @@ Arguments: R1 is the call number, R2–R4 its arguments (kernel.md, 6.3). A call
 
 A transfer longer than a message holds is several messages, each with the same header and `More` on all but the last. R1 is the bytes moved; R2 the error. Errors are `DeviceErr` values (0–31) passed through from a driver, or `PmErr...` values (32 up) from the kernel.
 
+### The file calls
+
+As built in phase 6, step 3 (the classes of the table above):
+
+| Call | Class | R2 | R3, R4 | R1 |
+|---|---|---|---|---|
+| `PmCallOpen` | Out | `PmOpen` flags: `PmOpenCreate`, `PmOpenContainer` | the path | the process's handle (1 to 8) |
+| `PmCallClose` | Scalar | the handle | | 0 |
+| `PmCallRead` | In | the handle | the buffer, its room | bytes read; fewer at the end of the file |
+| `PmCallWrite` | Out | the handle | the bytes | bytes written |
+| `PmCallPosition` | Scalar | the handle | | the position |
+| `PmCallRelocate` | Scalar | the handle | R3: the new position | the position |
+| `PmCallReadEntry` | In | the handle of a container | the buffer, its room | the `PmEntry` layout, the name and a NUL; 0 at the end |
+| `PmCallMeta` | In-out | the path's bytes | the path, then the `PmMetaInfo` layout comes back | its bytes |
+
+`/boot` and `/device/thinsrv/files` are ThinServer's root; a path with no leading `/` is in `/boot`.
+
 ### Loading a program
 
 ```text
@@ -174,7 +191,7 @@ Messages between the I/O core and core 0 ([network.md, 11.1](network.md#111-what
 3. A ports word (`PmNetPort` bit field): the remote and the local UDP port.
 4. The payload bytes, packed little-endian into words, the last one padded with zeros.
 
-`PmNetHeaderWords` words come before the payload. The I/O core sends `PmNotifyKindDatagram` to core 0 when a message is waiting. Core 0 sets the board's addresses with a `PmNetKindConfig` message (the `PmNetConfig` layout, from StubOS's variables); the I/O core reports with `PmNetKindStatus` (the `PmNetStatus` layout). The Config's `TickMs` asks for `PmNotifyKindTick` every so many milliseconds (PM-637; 0 for none). An IPv4 address is a word in network order, packed little-endian: `192.168.1.2` is the word whose low byte is 192.
+`PmNetHeaderWords` words come before the payload. The I/O core sends `PmNotifyKindDatagram` to core 0 before a message's words, so core 0 reads them as they come. Core 0 sets the board's addresses with a `PmNetKindConfig` message (the `PmNetConfig` layout, from StubOS's variables); the I/O core reports with `PmNetKindStatus` (the `PmNetStatus` layout). The Config's `TickMs` asks for `PmNotifyKindTick` every so many milliseconds (PM-637; 0 for none). An IPv4 address is a word in network order, packed little-endian: `192.168.1.2` is the word whose low byte is 192.
 
 ---
 

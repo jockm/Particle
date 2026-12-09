@@ -79,7 +79,7 @@
 .define PmNotifyKindReply    3    ; Core 0 to worker: the reply is on your channel.
 .define PmNotifyKindLoad     4    ; Core 0 to worker: an image follows on your channel.
 .define PmNotifyKindExited   5    ; Worker to core 0: the program ended; an exit report follows when granted.
-.define PmNotifyKindDatagram 6    ; I/O core to core 0: a datagram is waiting on PmChanCore0Io.
+.define PmNotifyKindDatagram 6    ; I/O core to core 0: a message is coming on PmChanCore0Io (the notify comes before its words).
 .define PmNotifyKindTick     7    ; I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637).
 
 ; MessageHeader: First word of every message on a channel between a worker and core 0. The second word is a PmLen word: the payload's length and whether more messages follow.
@@ -126,6 +126,25 @@
 .define PmCallGetDir       0x21C    ; Get the process's current directory (in).
 .define PmCallGetTime      0x20    ; The time of day: seconds since 1970 (UTC) and milliseconds.
 .define PmCallLoad         0xF0    ; Internal: core 0 loading an image into a worker (PmLoad layout).
+
+; OpenFlags: PmCallOpen's R2.
+.define PmOpenCreate    1    ; Make the entry if it isn't there.
+.define PmOpenContainer 2    ; The entry is a container (a directory).
+
+; EntryInfo: PmCallReadEntry's answer: this, then the entry's name and a NUL. Offsets are bytes.
+.define PmEntryTypeOffset  0    ; A DeviceEntryType value. (4 bytes)
+.define PmEntrySizeOffset  4    ; Bytes, for a regular entry. (4 bytes)
+.define PmEntryFlagsOffset 8    ; PmMeta flags. (4 bytes)
+.define PmEntryBytes       12    ; Bytes in all.
+
+; MetaInfo: PmCallMeta's answer. Offsets are bytes.
+.define PmMetaInfoSizeOffset  0    ; Bytes. (4 bytes)
+.define PmMetaInfoFlagsOffset 4    ; PmMeta flags. (4 bytes)
+.define PmMetaInfoBytes       8    ; Bytes in all.
+
+; MetaFlags: The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).
+.define PmMetaCanRead  1    ; It can be read.
+.define PmMetaCanWrite 2    ; It can be written.
 
 ; LoadHeader: The payload of a PmCallLoad message, before the image's words. Offsets are bytes.
 .define PmLoadAddressOffset  0    ; Where the image goes (PmWorkerProgramBase for a program). (4 bytes)

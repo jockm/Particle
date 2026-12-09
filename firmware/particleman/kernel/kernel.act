@@ -4,8 +4,10 @@
 // worker channel (contracts.md, "Talking to core 0"), loading a program onto
 // a worker, the exit report (step 1), and the first OS calls (step 2):
 // console write and read with console ownership, arguments and the
-// environment. The programs it runs are compiled in (generated arrays, the
-// test's BootPrograms.act); step 3 loads them from ThinServer instead.
+// environment. Step 3: the ThinServer driver (lib/particleman/thinsrv,
+// built in, PM-633) and the file calls, when StubOS's ip variable names a
+// server. The programs it runs are compiled in (generated arrays, the
+// test's boot_program.act); loading them from ThinServer comes next.
 //
 // Notifications (MBOX on vector 2) are recorded by _KNotify; the main loop
 // serves them, sleeping in WAIT when there is nothing to do.
@@ -16,6 +18,8 @@
 package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/device";
+import "github.com/jockm/Particle/lib/particleman/thinsrv";
 
 // The kernel's helpers in assembly (kernel_hw.asm)
 asm void HwMbox(u32 value, u32 target);
@@ -26,6 +30,7 @@ asm void HwSleep();
 asm void HwMask();
 asm void HwUnmask();
 asm void HwInstallNotify();
+asm u32 HwTicks();
 
 // The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
 // the ParticleMan layout in psim; found at boot later.
@@ -71,6 +76,16 @@ u32 readHeader[16];
 const u32 DataBytes = 2048;
 u32 reqWords[512];
 u8 replyBytes[2048];
+u8 outBytes[2048];
+
+// Each process's open files: the ThinServer driver's handle, 0 when the
+// slot is free; the process's handle is the slot + 1
+const u32 FilesEach = 8;
+u32 procFile[128];
+
+// The I/O core's ticks (PM-637), when the kernel uses ThinServer
+const u32 TickMs = 50;
+u32 ticksSeen = 0;
 
 // ---------------------------------------------------------------------------
 // The console
@@ -115,9 +130,10 @@ void putDec(u32 v) {
 // kernel_hw.asm's _KNotify: an MBOX trap returns with RETI. It fills
 // pending[] and datagramWaiting.
 
-// The next worker with a notify waiting, or 0 when there is console input
-// for a read waiting on it. Sleeps until one of them; while a read waits,
-// it polls the console instead (it gives no MBOX).
+// The next worker with a notify waiting; 0 when there is console input for
+// a read waiting on it; 1 (the I/O core) on a tick or a datagram nobody
+// waits for. Sleeps until one of them; while a read waits, it polls the
+// console instead (it gives no MBOX).
 u32 nextPending() {
     while (true) {
         HwMask();
@@ -126,6 +142,12 @@ u32 nextPending() {
                 HwUnmask();
                 return core;
             }
+        }
+        if (HwTicks() != ticksSeen || datagramWaiting != 0) {
+            ticksSeen = HwTicks();
+            datagramWaiting = 0;
+            HwUnmask();
+            return 1;
         }
         if (readRoom[consoleOwner] != 0) {
             HwUnmask();
@@ -287,6 +309,141 @@ u32 takeInput(u32 room) {
     return n;
 }
 
+// ---------------------------------------------------------------------------
+// Files (devices_and_files.md, 9.1): /boot and /device/thinsrv/files are
+// ThinServer's root; a path with no leading '/' is in /boot (the current
+// directory, until the shell)
+// ---------------------------------------------------------------------------
+
+string pathBuf[260];
+
+// True when the request's bytes from `at` start with `prefix`
+bool startsWith(u32 at, u32 bytes, string prefix) {
+    if (bytes - at < prefix.len) return false;
+    for (u32 i : 0..prefix.len) {
+        if (reqByte(at + i) != prefix[i]) return false;
+    }
+    return true;
+}
+
+// The request's `bytes` of path, as ThinServer's, into pathBuf; false for a
+// path in no device the kernel has
+bool mapPath(u32 bytes) {
+    u32 n = bytes;
+    while (n > 0 && reqByte(n - 1) == 0) n = n - 1;    // A NUL at the end
+    u32 from = 0;
+    if (n > 0 && reqByte(0) == 47) {                   // '/'
+        if (startsWith(0, n, "/device/thinsrv/files") &&
+            (n == 21 || reqByte(21) == 47)) {
+            from = 21;
+        } else if (startsWith(0, n, "/boot") && (n == 5 || reqByte(5) == 47)) {
+            from = 5;
+        } else {
+            return false;
+        }
+    }
+    u32 k = 0;
+    while (from < n && k + 1 < pathBuf.capacity) {
+        pathBuf[k] = reqByte(from);
+        k = k + 1;
+        from = from + 1;
+    }
+    pathBuf[k] = 0;
+    return true;
+}
+
+// The driver handle of process `core`'s handle `h`, or 0
+u32 fileOf(u32 core, u32 h) {
+    if (h == 0 || h > FilesEach) return 0;
+    return procFile[core * FilesEach + h - 1];
+}
+
+// Open: the path is the request's bytes, R2 the PmOpen flags; the process's
+// handle and the error
+(u32, u32) openFile(u32 core, u32 bytes, u32 flags) {
+    u32 free = 0;
+    for (u32 i : 0..FilesEach) {
+        if (free == 0 && procFile[core * FilesEach + i] == 0) free = i + 1;
+    }
+    if (free == 0) return (0, abi.DeviceErrFailed);
+    if (!mapPath(bytes)) return (0, abi.DeviceErrNotFound);
+    u32 entryType = abi.DeviceEntryRegular;
+    if ((flags & abi.PmOpenContainer) != 0) entryType = abi.DeviceEntryContainer;
+    (u32 dh, u32 err) = thinsrv.open(pathBuf, (flags & abi.PmOpenCreate) != 0, entryType);
+    if (err != abi.DeviceErrNone) return (0, err);
+    procFile[core * FilesEach + free - 1] = dh;
+    return (free, abi.DeviceErrNone);
+}
+
+// Puts word `v` into replyBytes at `at`
+void replyWord(u32 at, u32 v) {
+    for (u32 j : 0..4) {
+        replyBytes[at + j] = (v >> (j * 8)) & 0xFF;
+    }
+}
+
+u32 metaFlags(bool canRead, bool canWrite) {
+    u32 f = 0;
+    if (canRead) f = f | abi.PmMetaCanRead;
+    if (canWrite) f = f | abi.PmMetaCanWrite;
+    return f;
+}
+
+device.DeviceContainerEntry entryBuf;
+
+// ReadEntry: the PmEntry layout, then the name and a NUL; R1 = its bytes, 0
+// at the end of the container
+void serveReadEntry(u32 core, u32 head, u32 dh, u32 room) {
+    (u32 got, u32 err) = thinsrv.readEntry(dh, entryBuf);
+    if (err != abi.DeviceErrNone || got == 0) {
+        reply(core, head, 0, err, 0);
+        return;
+    }
+    replyWord(abi.PmEntryTypeOffset, entryBuf.entryType);
+    replyWord(abi.PmEntrySizeOffset, entryBuf.meta.size);
+    replyWord(abi.PmEntryFlagsOffset, metaFlags(entryBuf.meta.canRead, entryBuf.meta.canWrite));
+    u32 n = abi.PmEntryBytes;
+    for (u32 i : 0..entryBuf.name.len) {
+        replyBytes[n] = entryBuf.name[i];
+        n = n + 1;
+    }
+    replyBytes[n] = 0;
+    n = n + 1;
+    if (n > room) n = room;
+    reply(core, head, n, abi.DeviceErrNone, n);
+}
+
+device.DeviceMetadata metaBuf;
+
+// Meta: the path is the request's bytes; the answer the PmMetaInfo layout
+void serveMeta(u32 core, u32 head, u32 bytes, u32 room) {
+    if (!mapPath(bytes)) {
+        reply(core, head, 0, abi.DeviceErrNotFound, 0);
+        return;
+    }
+    u32 err = thinsrv.meta(pathBuf, metaBuf);
+    if (err != abi.DeviceErrNone) {
+        reply(core, head, 0, err, 0);
+        return;
+    }
+    replyWord(abi.PmMetaInfoSizeOffset, metaBuf.size);
+    replyWord(abi.PmMetaInfoFlagsOffset, metaFlags(metaBuf.canRead, metaBuf.canWrite));
+    u32 n = abi.PmMetaInfoBytes;
+    if (n > room) n = room;
+    reply(core, head, n, abi.DeviceErrNone, n);
+}
+
+// A process ended: its files are closed (PM-639)
+void closeFiles(u32 core) {
+    for (u32 i : 0..FilesEach) {
+        u32 dh = procFile[core * FilesEach + i];
+        if (dh != 0) {
+            thinsrv.close(dh);
+            procFile[core * FilesEach + i] = 0;
+        }
+    }
+}
+
 // An OS call: the request is header, length, R2-R4, then an out call's
 // bytes, in one or more messages (PM-636)
 void serveRequest(u32 core, u32 notify) {
@@ -367,6 +524,69 @@ void serveRequest(u32 core, u32 notify) {
             }
             reply(core, head, count, 0, count);
         }
+    } else if (call == abi.PmCallOpen) {
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        (u32 handle, u32 err) = openFile(core, bytes, a2);
+        reply(core, head, handle, err, 0);
+    } else if (call == abi.PmCallClose) {
+        u32 dh = fileOf(core, a2);
+        if (dh == 0) {
+            reply(core, head, 0, abi.PmErrBadHandle, 0);
+        } else {
+            procFile[core * FilesEach + a2 - 1] = 0;
+            reply(core, head, 0, thinsrv.close(dh), 0);
+        }
+    } else if (call == abi.PmCallRead) {
+        u32 dh = fileOf(core, a2);
+        u32 room = a4;
+        if (room > DataBytes) room = DataBytes;
+        if (dh == 0) {
+            reply(core, head, 0, abi.PmErrBadHandle, 0);
+        } else {
+            (u32 n, u32 err) = thinsrv.read(dh, replyBytes[..room]);
+            reply(core, head, n, err, n);
+        }
+    } else if (call == abi.PmCallWrite) {
+        u32 dh = fileOf(core, a2);
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        for (u32 i : 0..bytes) {
+            outBytes[i] = reqByte(i);
+        }
+        if (dh == 0) {
+            reply(core, head, 0, abi.PmErrBadHandle, 0);
+        } else {
+            (u32 n, u32 err) = thinsrv.write(dh, outBytes[..bytes]);
+            reply(core, head, n, err, 0);
+        }
+    } else if (call == abi.PmCallPosition) {
+        u32 dh = fileOf(core, a2);
+        if (dh == 0) {
+            reply(core, head, 0, abi.PmErrBadHandle, 0);
+        } else {
+            (u32 at, u32 err) = thinsrv.position(dh);
+            reply(core, head, at, err, 0);
+        }
+    } else if (call == abi.PmCallRelocate) {
+        u32 dh = fileOf(core, a2);
+        if (dh == 0) {
+            reply(core, head, 0, abi.PmErrBadHandle, 0);
+        } else {
+            (u32 at, u32 err) = thinsrv.relocate(dh, a3);
+            reply(core, head, at, err, 0);
+        }
+    } else if (call == abi.PmCallReadEntry) {
+        u32 dh = fileOf(core, a2);
+        if (dh == 0) {
+            reply(core, head, 0, abi.PmErrBadHandle, 0);
+        } else {
+            serveReadEntry(core, head, dh, a4);
+        }
+    } else if (call == abi.PmCallMeta) {
+        u32 bytes = a2;
+        if (bytes > kept * 4) bytes = kept * 4;
+        serveMeta(core, head, bytes, a4);
     } else {
         puts("worker ");
         putDec(core);
@@ -403,6 +623,7 @@ void serveExit(u32 core, u32 notify) {
         len = len - 1;
     }
     procExit[core] = status;
+    closeFiles(core);
     procState[core] = ProcFree;
     running = running - 1;
     puts("worker ");
@@ -410,6 +631,88 @@ void serveExit(u32 core, u32 notify) {
     puts(": exit ");
     putHex(status);
     puts("\n");
+}
+
+// ---------------------------------------------------------------------------
+// ThinServer (network.md, 10): StubOS's ip, port, myip, netmask and gateway
+// ---------------------------------------------------------------------------
+
+// The address of the value of StubOS's variable `name`, or 0
+u32 envValue(string name) {
+    u32 at = abi.PmStubOsEnvBase;
+    while (peek8(at) != 0) {
+        bool same = true;
+        for (u32 i : 0..name.len) {
+            if (peek8(at + i) != name[i]) same = false;
+        }
+        if (same && peek8(at + name.len) == 61) return at + name.len + 1;
+        while (peek8(at) != 0) at = at + 1;
+        at = at + 1;
+    }
+    return 0;
+}
+
+// The number at `at`, and where it ended
+(u32, u32) parseDec(u32 at) {
+    u32 v = 0;
+    while (peek8(at) >= 48 && peek8(at) <= 57) {
+        v = v * 10 + peek8(at) - 48;
+        at = at + 1;
+    }
+    return (v, at);
+}
+
+// The IPv4 address "a.b.c.d" in variable `name`, in network order packed
+// little-endian (contracts.md, The I/O core); 0 when not set or not one
+u32 envIp(string name) {
+    u32 at = envValue(name);
+    if (at == 0) return 0;
+    u32 ip = 0;
+    for (u32 part : 0..4) {
+        (u32 v, u32 end) = parseDec(at);
+        if (end == at || v > 255) return 0;
+        ip = ip | (v << (part * 8));
+        at = end;
+        if (part < 3) {
+            if (peek8(at) != 46) return 0;               // '.'
+            at = at + 1;
+        }
+    }
+    if (peek8(at) != 0) return 0;
+    return ip;
+}
+
+// The I/O core's Config: StubOS's addresses, and the ticks (PM-637)
+void configIo() {
+    u32 io = abi.PmChanCore0Io;
+    HwPut(io, abi.PmNetConfigBytes | (abi.PmNetKindConfig << abi.PmNetKindShift));
+    HwPut(io, 0);
+    HwPut(io, 0);
+    HwPut(io, envIp("myip"));
+    HwPut(io, envIp("netmask"));
+    HwPut(io, envIp("gateway"));
+    HwPut(io, 0);
+    HwPut(io, 0);
+    HwPut(io, TickMs);
+}
+
+// Starts the ThinServer driver when ip names a server (StubOS sets it when
+// it boots from one, PM-629)
+void startThinsrv() {
+    u32 ip = envIp("ip");
+    if (ip == 0) return;
+    u32 port = 9000;
+    u32 at = envValue("port");
+    if (at != 0) {
+        (u32 v, _) = parseDec(at);
+        if (v != 0) port = v;
+    }
+    configIo();
+    if (thinsrv.start(ip, port)) {
+        puts("thinsrv: session open\n");
+    } else {
+        puts("thinsrv: no answer\n");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -422,7 +725,12 @@ u32 main() {
         procState[core] = ProcFree;
         pending[core] = 0;
     }
+    for (u32 i : 0..MaxCores * FilesEach) {
+        procFile[i] = 0;
+    }
     HwInstallNotify();
+    ticksSeen = HwTicks();
+    startThinsrv();
     // The background program first: the program started last has the console
     load(FirstWorker + 1, BootBackground, "prog_bg\0", 8);
     load(FirstWorker, BootProgram, "prog_hello\0one\0two\0", 19);
@@ -430,6 +738,11 @@ u32 main() {
         u32 core = nextPending();
         if (core == 0) {
             serveConsoleRead();
+            continue;
+        }
+        if (core == 1) {
+            thinsrv.drain();
+            thinsrv.housekeeping();
             continue;
         }
         HwMask();

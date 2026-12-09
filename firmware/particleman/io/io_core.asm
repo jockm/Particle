@@ -6,8 +6,11 @@
 ;              messages between the network device (PmChanIoDevice: the MAC;
 ;              in psim the cluster file's udp_device) and core 0
 ;              (PmChanIoCore0):
-;              * a datagram from the device goes to core 0, then an MBOX on
-;                PmVectorNotify with PmNotifyKindDatagram;
+;              * a datagram from the device goes to core 0, after an MBOX on
+;                PmVectorNotify with PmNotifyKindDatagram: the notify comes
+;                first, so core 0 is reading while the words come (a
+;                datagram is longer than a channel holds, and core 0 may be
+;                asleep in WAIT);
 ;              * a datagram from core 0 goes to the device;
 ;              * a Config from core 0 sets the board's addresses, and the I/O
 ;                core answers with a Status, notified the same way;
@@ -104,13 +107,13 @@ _isDatagram:
     LDI     R13, _configured
     LD32    R2, (R13)                   ; 0 until a Config
     FBRA.Z  R2, _dropFromDevice
+    RCALL   _notify                     ; First: core 0 reads as they come
     TO_CORE0 R7, _w1
 _toCore0:
     FIFO.R  R1, R8
     TO_CORE0 R1, _w2
     SUB     R10, 1
     BBRA.NZ R10, _toCore0
-    RCALL   _notify
     JUMP    _poll
 _dropFromDevice:
     FIFO.R  R1, R8
@@ -196,6 +199,7 @@ _status:
     LDI     R13, _configured
     LD      R1, 1
     ST32    (R13), R1
+    RCALL   _notify                     ; First, as for a datagram
     LDI     R1, PmNetStatusBytes | (PmNetKindStatus << PmNetKindShift)
     TO_CORE0 R1, _w3
     LD      R1, 0
@@ -216,10 +220,9 @@ _status:
     TO_CORE0 R1, _w8
     LD      R1, 0
     ST32    (R13), R1
-    RCALL   _notify
     JUMP    _poll
 
-; Core 0: a message is waiting on its channel (_notify), or the kind in R1
+; Core 0: a message is coming on its channel (_notify), or the kind in R1
 ; (_notifyKind). MBOX names core 0 and the vector itself, so the cluster's
 ; default MBOX target doesn't matter.
 _notify:

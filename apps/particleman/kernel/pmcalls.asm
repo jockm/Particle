@@ -43,6 +43,64 @@ _PmGetArgs:
     LDI     R1, PmCallGetArgs
     BRA     _pmTrap
 
+; ---------------------------------------------------------------------------
+; The file calls (phase 6, step 3)
+; ---------------------------------------------------------------------------
+
+; asm u32 PmOpen(string path, u32 n, u32 flags): the handle (PmOpen flags)
+_PmOpen:
+    LD      R4, R2                      ; The path's bytes
+    LD      R2, R3                      ; The flags
+    LD      R3, R1
+    LDI     R1, PmCallOpen
+    BRA     _pmTrap
+
+; asm u32 PmClose(u32 h)
+_PmClose:
+    LD      R2, R1
+    LDI     R1, PmCallClose
+    BRA     _pmTrap
+
+; asm u32 PmRelocate(u32 h, u32 to): the position it moved to
+_PmRelocate:
+    LD      R3, R2
+    LD      R2, R1
+    LDI     R1, PmCallRelocate
+    BRA     _pmTrap
+
+; asm u32 PmFileRead(u32 h, u8 buf[], u32 room): the bytes read
+_PmFileRead:
+    LD      R13, R1
+    LD      R3, R2
+    LD      R2, R13
+    LDI     R1, PmCallRead
+    BRA     _pmTrap
+
+; asm u32 PmFileWrite(u32 h, u8 buf[], u32 n): the bytes written
+_PmFileWrite:
+    LD      R13, R1
+    LD      R3, R2
+    LD      R2, R13
+    LDI     R1, PmCallWrite
+    BRA     _pmTrap
+
+; asm u32 PmReadEntry(u32 h, u8 buf[], u32 room): the entry's bytes (the
+; PmEntry layout, the name, a NUL); 0 at the end
+_PmReadEntry:
+    LD      R13, R1
+    LD      R3, R2
+    LD      R2, R13
+    LDI     R1, PmCallReadEntry
+    BRA     _pmTrap
+
+; asm u32 PmMeta(u8 buf[], u32 pathBytes, u32 room): the path in buf; the
+; PmMetaInfo layout comes back in it
+_PmMeta:
+    LD      R2, R3
+    LD      R3, R1
+    LDI     R1, PmCallMeta
+    BRA     _pmTrap
+
 ; asm u32 PmGetEnv(u8 buf[], u32 nameBytes, u32 room): the name in buf
 _PmGetEnv:
     LD      R2, R3                      ; Bytes to send: the name's

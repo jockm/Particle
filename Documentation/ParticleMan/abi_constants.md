@@ -125,7 +125,7 @@ Values of a notify word's Kind.
 | `PmNotifyKindReply` | `3` | Core 0 to worker: the reply is on your channel. |
 | `PmNotifyKindLoad` | `4` | Core 0 to worker: an image follows on your channel. |
 | `PmNotifyKindExited` | `5` | Worker to core 0: the program ended; an exit report follows when granted. |
-| `PmNotifyKindDatagram` | `6` | I/O core to core 0: a datagram is waiting on PmChanCore0Io. |
+| `PmNotifyKindDatagram` | `6` | I/O core to core 0: a message is coming on PmChanCore0Io (the notify comes before its words). |
 | `PmNotifyKindTick` | `7` | I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637). |
 
 ## MessageHeader
@@ -192,6 +192,45 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallGetDir` | `0x21C` | Get the process's current directory (in). |
 | `PmCallGetTime` | `0x20` | The time of day: seconds since 1970 (UTC) and milliseconds. |
 | `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
+
+## OpenFlags
+
+PmCallOpen's R2.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmOpenCreate` | `1` | Make the entry if it isn't there. |
+| `PmOpenContainer` | `2` | The entry is a container (a directory). |
+
+## EntryInfo
+
+PmCallReadEntry's answer: this, then the entry's name and a NUL. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmEntryTypeOffset` | `0` | A DeviceEntryType value. (4 bytes) |
+| `PmEntrySizeOffset` | `4` | Bytes, for a regular entry. (4 bytes) |
+| `PmEntryFlagsOffset` | `8` | PmMeta flags. (4 bytes) |
+| `PmEntryBytes` | `12` | Bytes in all. |
+
+## MetaInfo
+
+PmCallMeta's answer. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmMetaInfoSizeOffset` | `0` | Bytes. (4 bytes) |
+| `PmMetaInfoFlagsOffset` | `4` | PmMeta flags. (4 bytes) |
+| `PmMetaInfoBytes` | `8` | Bytes in all. |
+
+## MetaFlags
+
+The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmMetaCanRead` | `1` | It can be read. |
+| `PmMetaCanWrite` | `2` | It can be written. |
 
 ## LoadHeader
 

@@ -57,7 +57,7 @@ As built (phase 6, step 1): the kernel takes vectors 1–15 from StubOS at start
 
 ### 6.3 OS calls
 
-Calls are synchronous for the caller and never block core 0. A worker's program executes `TRAP 1`; the stub raises `MBOX` vector 2 on core 0 to ask for its channel, sends the request when core 0 grants it, then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
+Calls are synchronous for the caller. Core 0 waits for at most one driver call at a time (638): a call to a blocking driver, ThinServer's, sleeps in `WAIT` until its answers come, and other workers' requests are recorded meanwhile and served after it; asynchronous calls for blocking drivers come later. A worker's program executes `TRAP 1`; the stub raises `MBOX` vector 2 on core 0 to ask for its channel, sends the request when core 0 grants it, then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
 
 Register convention (as the Particle Computer proposal, on the Action ABI):
 
@@ -75,6 +75,8 @@ The first calls: console write and read, open, read, write, close, stat, list a 
 ### 6.4 Loading a program
 
 As Mr4OS's streaming loader: core 0 picks a free worker, sends it a load header (load address, length, entry, BSS size, stack needed), then the image straight from the file, a block at a time, with no staging copy in core 0. The stub writes it to memory, loads the libraries it imports (section [7.5](modules.md#75-imports-and-loading)), sets the startup marker, and calls the entry. If `main` returns, the stub exits with its result.
+
+As built (phase 6, step 3): the file calls through the ThinServer driver, built into the kernel (633): open (R2 the `PmOpen` flags: create, a container), close, read, write, position, relocate, read entry (the `PmEntry` layout, then the name and a NUL; 0 bytes at the end of the container), and meta (the `PmMetaInfo` layout). Each process has up to 8 files open; its handles are its own (1 to 8), and the kernel closes them when it ends (639). `/boot` and `/device/thinsrv/files` are the server's root, and a path with no leading `/` is in `/boot`. The kernel starts the driver when StubOS's `ip` names a server (StubOS sets it when it boots from one): it gives the I/O core its Config with ticks every 50 ms (637), opens its session, and pings it every 10 s. `make test-particleman-files THINSRV=...` boots the kernel from a real thinsrv and runs a program that reads, writes and lists files there; `make particleman-sim THINSRV=...` runs the same in psim with the terminal as the console.
 
 As built (phase 6, step 2): the first calls are console write and read, get arguments and get environment (PM-636 for their buffers). The environment is StubOS's variables, read where they are (PM-628). A program's arguments are NUL-ended strings the kernel keeps from when it started it. The foreground process, until the shell (phase 7) the program started last, owns the console: its writes are printed and its reads served; another's writes are dropped and reported as written, and its reads wait. A read waits for at least one byte; while one waits, the kernel polls the console rather than sleeping, as console input raises no `MBOX`. Only the serial console fills the role yet; ThinServer's comes in step 3 (PM-635).
 

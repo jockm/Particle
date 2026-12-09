@@ -1,0 +1,20 @@
+{
+  "topology": "point_to_point_fifo",
+  "cores": [
+    { "id": 0, "name": "core0", "binary": "../../../build/particleman/stubos.bin",
+      "console_input": true,
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 1, "target_channel": 1 },
+                                    { "channel": 2, "target_core": 2, "target_channel": 1 } ] } },
+    { "id": 1, "name": "io", "binary": "../../../build/particleman/psim/io_core.bin",
+      "multiplier": false, "divider": false, "shadow_bank": false, "mbox_receive": false,
+      "wait_halt": false, "long_branches": false, "imm_bextr": false, "mem_size": 8192,
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 1 } ] },
+      "udp_device": { "channel": 0, "port": 0 } },
+    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/worker_stub.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
+    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/worker_stub.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
+    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/worker_stub.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } }
+  ]
+}

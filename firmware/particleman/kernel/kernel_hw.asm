@@ -15,10 +15,11 @@
 
 ; ---------------------------------------------------------------------------
 ; Vector 2: an MBOX (a worker's Request or Exited, or the I/O core's
-; Datagram). An MBOX trap returns with RETI and must keep every register, so
+; Datagram or Tick). An MBOX trap returns with RETI and must keep every register, so
 ; this handler is assembly, not an Action trap() handler (those return through
 ; R14, as a TRAP does). It records the notify word in kernel.act's
-; pending[source], or sets datagramWaiting, in the shadow bank.
+; pending[source], sets datagramWaiting, or counts a tick in _kTicks, in
+; the shadow bank.
 ; ---------------------------------------------------------------------------
 _KNotify:
     LDIS    R1, NI_MBOX_VALUE
@@ -31,9 +32,17 @@ _KNotify:
     LDI     R4, 0xFF
     AND     R3, R4
     LD      R4, PmNotifyKindDatagram
-    BNE     R3, R4, _kNotifyWorker
+    BNE     R3, R4, _kNotifyTick
     LDI     R2, _datagramWaiting
     LD      R1, 1
+    ST32    (R2), R1
+    BRA     _kNotifyDone
+_kNotifyTick:
+    LD      R4, PmNotifyKindTick
+    BNE     R3, R4, _kNotifyWorker
+    LDI     R2, _kTicks
+    LD32    R1, (R2)
+    ADD     R1, 1
     ST32    (R2), R1
     BRA     _kNotifyDone
 _kNotifyWorker:
@@ -108,6 +117,20 @@ _HwSleep:
     EI
     RRET
 
+; asm u32 HwTakeDatagram(): 1 when the I/O core has said a message is coming
+; since the last call (datagramWaiting), which it clears.
+_HwTakeDatagram:
+    LDI     R2, _datagramWaiting
+    LD32    R1, (R2)
+    ST32    (R2), R0
+    RRET
+
+; asm u32 HwTicks(): the I/O core's ticks so far (PmNotifyKindTick).
+_HwTicks:
+    LDI     R1, _kTicks
+    LD32    R1, (R1)
+    RRET
+
 ; asm void HwMask() / HwUnmask(): MBOX traps off, on.
 _HwMask:
     DI
@@ -115,3 +138,8 @@ _HwMask:
 _HwUnmask:
     EI
     RRET
+
+    .align  4
+; The ticks counted by _KNotify
+_kTicks:
+    .word   0

@@ -39,7 +39,7 @@ Changes from the notes (607, 623, agreed):
 * `mkdir` is `open` with `create` and a container type; `rmdir` is `delete` on a container.
 * A call the device can't do returns `DeviceErrUnsupported` (new), so the table is always full; `describe`'s `can...` flags say in advance.
 
-**Built in, then replaced (633).** The kernel needs some devices before it can load any module, ThinServer first. Such a driver is written as an ordinary driver package and compiled into the kernel; when a driver module of the same name is loaded later (phase 7), it takes the built-in one's place in the device tree. The ThinServer driver (`lib/particleman/thinsrv`) is the first, from phase 6, step 3.
+**Built in, then replaced (633).** The kernel needs some devices before it can load any module, ThinServer first. Such a driver is written as an ordinary driver package and compiled into the kernel; when a driver module of the same name is loaded later (phase 7), it takes the built-in one's place in the device tree. The ThinServer driver (`lib/particleman/thinsrv`) is the first, from phase 6, step 3. As built: open, close, read (several blocks in flight), write, position, relocate, read entry, meta and metaOf; delete, rename, setMeta, making a container and special answer `DeviceErrUnsupported` for now. Its calls are synchronous (638), and it uses the kernel's session (639).
 
 ### 8.2 Data structures
 

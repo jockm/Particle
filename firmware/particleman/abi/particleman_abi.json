@@ -338,7 +338,7 @@
         {
           "name": "PmNotifyKindDatagram",
           "value": 6,
-          "doc": "I/O core to core 0: a datagram is waiting on PmChanCore0Io."
+          "doc": "I/O core to core 0: a message is coming on PmChanCore0Io (the notify comes before its words)."
         },
         {
           "name": "PmNotifyKindTick",
@@ -539,6 +539,83 @@
           "name": "PmCallLoad",
           "value": "0xF0",
           "doc": "Internal: core 0 loading an image into a worker (PmLoad layout)."
+        }
+      ]
+    },
+    {
+      "name": "OpenFlags",
+      "doc": "PmCallOpen's R2.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmOpenCreate",
+          "value": 1,
+          "doc": "Make the entry if it isn't there."
+        },
+        {
+          "name": "PmOpenContainer",
+          "value": 2,
+          "doc": "The entry is a container (a directory)."
+        }
+      ]
+    },
+    {
+      "name": "EntryInfo",
+      "doc": "PmCallReadEntry's answer: this, then the entry's name and a NUL. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmEntry",
+      "size_name": "PmEntryBytes",
+      "fields": [
+        {
+          "name": "Type",
+          "bytes": 4,
+          "doc": "A DeviceEntryType value."
+        },
+        {
+          "name": "Size",
+          "bytes": 4,
+          "doc": "Bytes, for a regular entry."
+        },
+        {
+          "name": "Flags",
+          "bytes": 4,
+          "doc": "PmMeta flags."
+        }
+      ]
+    },
+    {
+      "name": "MetaInfo",
+      "doc": "PmCallMeta's answer. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmMetaInfo",
+      "size_name": "PmMetaInfoBytes",
+      "fields": [
+        {
+          "name": "Size",
+          "bytes": 4,
+          "doc": "Bytes."
+        },
+        {
+          "name": "Flags",
+          "bytes": 4,
+          "doc": "PmMeta flags."
+        }
+      ]
+    },
+    {
+      "name": "MetaFlags",
+      "doc": "The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmMetaCanRead",
+          "value": 1,
+          "doc": "It can be read."
+        },
+        {
+          "name": "PmMetaCanWrite",
+          "value": 2,
+          "doc": "It can be written."
         }
       ]
     },

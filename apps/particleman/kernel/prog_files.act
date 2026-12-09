@@ -1,0 +1,153 @@
+// apps/particleman/kernel/prog_files.act
+// The kernel's step 3 test program: files through the ThinServer driver,
+// on worker 2. files_test.py puts hello.txt in thinsrv's root: a line, then
+// PatternBytes bytes of 'a' to 'z' over and over, so a read of it takes
+// several blocks in flight. It reads the file whole, checks it, reads part
+// of it again after a relocate, gets its metadata, makes out.txt and reads
+// it back, lists the root, and checks that a missing file is not found.
+// Each step prints a line; any wrong answer exits with 0xBAD and a number.
+// It exits with 0x3A.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+asm u32 PmPuts(string s, u32 n);
+asm u32 PmWrite(u8 buf[], u32 n);
+asm u32 PmOpen(string path, u32 n, u32 flags);
+asm u32 PmClose(u32 h);
+asm u32 PmRelocate(u32 h, u32 to);
+asm u32 PmFileRead(u32 h, u8 buf[], u32 room);
+asm u32 PmFileWrite(u32 h, u8 buf[], u32 n);
+asm u32 PmReadEntry(u32 h, u8 buf[], u32 room);
+asm u32 PmMeta(u8 buf[], u32 pathBytes, u32 room);
+
+const u32 PatternBytes = 5000;
+const u32 LineBytes = 19;            // "hello from thinsrv\n"
+
+u32 osError = 0;
+u8 buf[2048];
+u8 line[64];
+
+u32 length(string s) {
+    u32 n = 0;
+    while (s[n] != 0) n = n + 1;
+    return n;
+}
+
+void say(string s) {
+    PmPuts(s, length(s));
+}
+
+void sayDec(u32 v) {
+    if (v >= 10) sayDec(v / 10);
+    line[0] = 48 + v % 10;
+    PmWrite(line, 1);
+}
+
+// A wrong answer: says which step and the error, and gives the exit status
+u32 bad(u32 status) {
+    u32 e = osError;
+    say("prog_files: failed, status ");
+    sayDec(status);
+    say(", error ");
+    sayDec(e);
+    say("\n");
+    return status;
+}
+
+u32 open(string path, u32 flags) {
+    return PmOpen(path, length(path), flags);
+}
+
+u32 main() {
+    // 1. hello.txt, whole, a buffer at a time
+    u32 h = open("/boot/hello.txt", 0);
+    if (osError != 0) return bad(0xBAD1);
+    u32 total = 0;
+    bool more = true;
+    while (more) {
+        u32 n = PmFileRead(h, buf, 2048);
+        if (osError != 0) return bad(0xBAD2);
+        for (u32 i : 0..n) {
+            u32 at = total + i;
+            if (at < LineBytes) {
+                line[at] = buf[i];
+            } else if (buf[i] != 97 + (at - LineBytes) % 26) {
+                return bad(0xBAD3);
+            }
+        }
+        total = total + n;
+        if (n < 2048) more = false;
+    }
+    PmWrite(line, LineBytes);
+    say("read ");
+    sayDec(total);
+    say(" bytes, the pattern right\n");
+    if (total != LineBytes + PatternBytes) return bad(0xBAD4);
+
+    // 2. Part of it again: "from", after a relocate
+    if (PmRelocate(h, 6) != 6) return bad(0xBAD5);
+    if (PmFileRead(h, buf, 4) != 4) return bad(0xBAD6);
+    say("at 6: ");
+    PmWrite(buf, 4);
+    say("\n");
+    PmClose(h);
+    if (osError != 0) return bad(0xBAD7);
+
+    // 3. Its metadata
+    string path[32] = "hello.txt";
+    for (u32 i : 0..path.len) {
+        buf[i] = path[i];
+    }
+    if (PmMeta(buf, path.len, 2048) != abi.PmMetaInfoBytes) return bad(0xBAD8);
+    u32 size = buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24);
+    say("meta: ");
+    sayDec(size);
+    say(" bytes\n");
+
+    // 4. A new file, written, then read back
+    h = open("/boot/out.txt", abi.PmOpenCreate);
+    if (osError != 0) return bad(0xBAD9);
+    string text[40] = "written by prog_files\n";
+    for (u32 i : 0..text.len) {
+        buf[i] = text[i];
+    }
+    if (PmFileWrite(h, buf, text.len) != text.len) return bad(0xBADA);
+    PmClose(h);
+    h = open("out.txt", 0);
+    if (osError != 0) return bad(0xBADB);
+    u32 n = PmFileRead(h, buf, 2048);
+    say("out.txt: ");
+    PmWrite(buf, n);
+    PmClose(h);
+
+    // 5. The root's entries
+    h = open("/boot", abi.PmOpenContainer);
+    if (osError != 0) return bad(0xBADC);
+    u32 entries = 0;
+    while (true) {
+        u32 k = PmReadEntry(h, buf, 2048);
+        if (osError != 0) return bad(0xBADD);
+        if (k == 0) break;
+        say("entry: ");
+        u32 i = abi.PmEntryBytes;
+        while (buf[i] != 0) {
+            PmWrite(buf[i..], 1);
+            i = i + 1;
+        }
+        if (buf[abi.PmEntryTypeOffset] == abi.DeviceEntryContainer) say("/");
+        say("\n");
+        entries = entries + 1;
+    }
+    PmClose(h);
+    say("entries: ");
+    sayDec(entries);
+    say("\n");
+
+    // 6. A file that isn't there
+    open("/boot/missing.txt", 0);
+    if (osError != abi.DeviceErrNotFound) return bad(0xBADE);
+    say("missing.txt: not found\n");
+    return 0x3A;
+}

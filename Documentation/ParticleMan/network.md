@@ -34,6 +34,8 @@ The ThinServer protocol runs in core 0 (598), keeping the I/O core a plain datag
 
 A session is a window and a set of file handles. Session `1 + core number`: the kernel is session 1, for its own files and any windows its modules show; worker *n* is session *n* + 1, with its own window. The kernel's session is not the console: the console is the serial port (609, section [6.5](kernel.md#65-the-console)). When a process ends, the kernel closes its session, which closes its window and files on the server too.
 
+**As decided (639):** every program's files go through the kernel's session, 1, and the kernel closes a program's files when it ends. A program gets a session of its own, and its window, only when it shows a window (phase 8), so a program that only reads files opens none.
+
 **Keeping windows open (PM-637).** thinsrv closes a session that has been idle for `session_idle_timeout_ms` (60 seconds by default). Each window keeps itself alive: the kernel pings its own session (the console's) on the I/O core's tick (`PmNotifyKindTick`, until the per-core timer, 410); a program with a window of its own keeps that one alive itself.
 
 ### 10.4 What ParticleMan asked ThinServer for
@@ -83,7 +85,7 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 
 As built (phase 5, step 1): `firmware/particleman/io/io_core.asm` is the datagram service, before ARP and IP: in psim the device already speaks datagrams. It polls its two channels, the device's (`PmChanIoDevice`, channel 0: the MAC, [boot_and_memory.md, 5.3](boot_and_memory.md#53-the-io-core)) and core 0's (`PmChanIoCore0`), and handles one message at a time:
 
-* a datagram from the device goes to core 0, then an `MBOX` with `PmNotifyKindDatagram` on vector 2 (`MBOX Rr, Rl`, naming core 0, so the cluster's default target doesn't matter);
+* a datagram from the device goes to core 0, after an `MBOX` with `PmNotifyKindDatagram` on vector 2 (`MBOX Rr, Rl`, naming core 0, so the cluster's default target doesn't matter). The notify comes first (phase 6, step 3), so core 0 is reading while the words come: a datagram is longer than a channel holds, and core 0 may be asleep in `WAIT`;
 * a datagram from core 0 goes to the device;
 * a Config from core 0 sets the board's addresses, and the I/O core answers with a Status (link up, the address in use, the messages dropped since the last Status), notified the same way;
 * anything else is dropped and counted, and so is a datagram from the device before the first Config: until then the board has no address.
