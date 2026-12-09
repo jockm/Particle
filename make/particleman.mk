@@ -440,12 +440,16 @@ test-particleman-console: test-particleman-kernel
 	else echo "[SKIP] ParticleMan console on thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
-# The kernel in psim with a real thinsrv, by hand: the same cluster and root
-# as test-particleman-files, with the terminal as the console
-particleman-sim: particleman-files-kernel
+# The kernel in psim with a real thinsrv, by hand: the cluster of
+# test-particleman-files, with the terminal as the console. The kernel is
+# test-particleman-kernel's (prog_hello in front), so it waits for a line
+# typed at the console, in thinsrv's window with console=thinsrv.
+particleman-sim: test-particleman-kernel
 	@if [ -z "$(THINSRV)" ]; then echo "Give THINSRV=<path to thinsrv>"; exit 1; fi
+	@mkdir -p $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/files_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
-		$(PM_FILES_BUILD_DIR)/PARTICLE.OS $(PM_FILES_BUILD_DIR)/thinsrv "$(THINSRV)" --interactive
+		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" --interactive
 
 test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console
 
