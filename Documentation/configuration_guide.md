@@ -4,6 +4,16 @@ This guide covers configuring the Particle core through `CpuConfig`, generating 
 
 ---
 
+## Your own settings (`local.mk`)
+
+The Makefile reads `local.mk`, if there is one, before its own defaults (PM-655): settings for your checkout and machine, so you needn't give them on every command line. Make it from the template, which lists every setting, all commented out:
+
+```sh
+cp local.mk.example local.mk
+```
+
+Then uncomment and change what you need, as make assignments: `THINSRV = ../ThinServer/target/debug/thinsrv` (the ThinServer the ParticleMan tests and `make particleman-sim` run), the tools' paths (`DART`, `PYTHON`, `VERILATOR`, `YOSYS`, `OPENFPGALOADER`, ...), the Pano G2's (`PANO_HOST`, `PANO_ISE`, `PANO_DIR`, `PANO_PORT`) and Parcore's console port (`PMON_PORT`). A setting on the command line, `make NAME=value`, still replaces it. `local.mk` is in `.gitignore`; each worktree reads its own, so copy it (or link to one) in each.
+
 ## Core Configuration (`CpuConfig`)
 
 The configuration is declared in `hdl/particle/lib/cpu_config.dart` and passed to `ParticleCpuCore` (and to the board top level, `ParticleSingleCoreTop`):

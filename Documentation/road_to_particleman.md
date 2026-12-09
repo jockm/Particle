@@ -134,9 +134,10 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-649 | When the shell ends, the kernel starts it again; after a number of quick ends in a row (`shell_restarts` in `boot.cfg`, 3 by default, 0 for never) it gives up and goes back to StubOS. | Answer |
 | PM-650 | StubOS's `run` variable stays as a hook for testing and debugging: when it is set, the kernel runs only that program and no shell; when it is empty, the shell from `boot.cfg`. | Answer |
 | PM-651 | `fg --fgoutput` comes in phase 7: a process may print without the console, and `ps` shows `[OUT]`. | Answer |
+| PM-652 | Every core but the I/O core gets an equal share of the board's memory (8 MB each on the Pano G2 rev C); psim's ParticleMan cluster files give each 8 MB. The OS stays small, but isn't held to an artificial limit. A small-memory test comes when a block-RAM board is targeted. | Answer |
 | PM-653 | The shell runs `boot.do` once a boot, an OS-level initialization script: the kernel starts the shell again with `--restart`, and then it doesn't. A per-user script, like `.profile`, may come later. | Answer |
 | PM-654 | A line of `boot.do` that fails is reported with its line number, and the next line runs. | Answer |
-| PM-652 | Every core but the I/O core gets an equal share of the board's memory (8 MB each on the Pano G2 rev C); psim's ParticleMan cluster files give each 8 MB. The OS stays small, but isn't held to an artificial limit. A small-memory test comes when a block-RAM board is targeted. | Answer |
+| PM-655 | Settings for one's own checkout and machine (`THINSRV`, tool paths, ports) go in `local.mk`, which the Makefile reads before its defaults; `local.mk.example` is checked in, `local.mk` is in `.gitignore`. | Answer |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -167,7 +168,7 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 ## 15. Open questions
 
-None: everything to PM-654 is answered (section [2](#2-decisions-so-far)).
+None: everything to PM-655 is answered (section [2](#2-decisions-so-far)).
 
 Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-640**.
 

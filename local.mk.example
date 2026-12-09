@@ -1,0 +1,44 @@
+# local.mk.example: the settings for your own checkout and machine (PM-655).
+#
+# Copy it to local.mk and change what you need:
+#
+#     cp local.mk.example local.mk
+#
+# local.mk is in .gitignore, so it stays yours. The Makefile reads it before
+# its own defaults, so a setting here replaces the default, and a setting on
+# the command line (make NAME=value) replaces both. Each worktree reads its
+# own local.mk (a symlink to one file works too). Every line below is
+# commented out: as it is, it changes nothing.
+
+# --- ParticleMan --------------------------------------------------------------
+
+# thinsrv, the ThinServer the ParticleMan tests and make particleman-sim run.
+# Without it, the tests that need it are skipped.
+# THINSRV = ../ThinServer/target/debug/thinsrv
+
+# --- Tools --------------------------------------------------------------------
+
+# DART      = dart
+# PYTHON    = python3
+# VERILATOR = verilator
+# YOSYS     = yosys
+# ECPPACK   = ecppack
+# OPENFPGALOADER = openFPGALoader
+# SV2V      = sv2v
+
+# --- The Pano G2 (make *-pano, pano-prog) -------------------------------------
+
+# The VM with Xilinx ISE, reached by ssh, and where ISE is in it
+# PANO_HOST = ise-vm
+# PANO_ISE  = /opt/Xilinx/14.7/ISE_DS
+# The work directory in the VM, relative to its home
+# PANO_DIR  = Projects/particle-pano
+# The board's serial port (found by default: the first USB serial adapter)
+# PANO_PORT = /dev/cu.usbserial-XXXX
+# Its position in the JTAG chain
+# PANO_JTAG_POS = 1
+
+# --- Parcore's console (make parcore-console, parcore-status) -----------------
+
+# The USB serial adapter on the ULX3S's gp[0] and gp[1]: not guessed
+# PMON_PORT = /dev/cu.usbserial-XXXX

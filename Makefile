@@ -3,6 +3,13 @@
 # ==============================================================================
 
 SHELL        := /bin/bash
+
+# This checkout's own settings (PM-655): local.mk, made from local.mk.example
+# and not in git. It is read before every default below, so a setting there
+# replaces the default; one on the command line (make NAME=value) replaces
+# both. Without it, the defaults.
+-include $(dir $(lastword $(MAKEFILE_LIST)))local.mk
+
 DART         ?= dart
 PYTHON       ?= $(shell command -v python3 2>/dev/null || echo python)
 # Quote it in a recipe line with no other shell characters ("$(PYTHON)" ...):
