@@ -91,8 +91,70 @@ u32 ticksSeen = 0;
 // The console
 // ---------------------------------------------------------------------------
 
+// The primary console (kernel.md, 6.5; PM-635): the serial port, or
+// ThinServer's console when StubOS's console variable is "thinsrv" and the
+// server has one. ThinServer's gets whole lines (conOut), not a datagram a
+// byte; if its session is lost, the console goes back to the serial port.
+bool conThinsrv = false;
+u8 conOut[1024];
+u32 conLen = 0;
+
+void serialPuts(string s) {
+    u32 i = 0;
+    while (s[i] != 0) {
+        writeFifo(abi.PmChanConsole, s[i]);
+        i = i + 1;
+    }
+}
+
+// Back to the serial port, saying why there
+void consoleToSerial(string why) {
+    conThinsrv = false;
+    conLen = 0;
+    serialPuts("console: ");
+    serialPuts(why);
+    serialPuts(", back on the serial port\n");
+}
+
+void conFlush() {
+    if (!conThinsrv || conLen == 0) return;
+    u32 n = conLen;
+    conLen = 0;
+    if (!thinsrv.consoleWrite(conOut[..n])) consoleToSerial("thinsrv's console is lost");
+}
+
 void putc(u32 c) {
+    if (conThinsrv) {
+        // thinsrv's window is a terminal: a newline is CR LF there
+        if (c == 10) {
+            conOut[conLen] = 13;
+            conLen = conLen + 1;
+        }
+        conOut[conLen] = c;
+        conLen = conLen + 1;
+        if (c == 10 || conLen >= 1023) conFlush();
+        return;
+    }
     writeFifo(abi.PmChanConsole, c);
+}
+
+// Console input: whether a byte is waiting, and the next one
+bool conAvail() {
+    if (conThinsrv) {
+        thinsrv.drain();
+        return thinsrv.consoleAvail() != 0;
+    }
+    return HwEmpty(abi.PmChanConsole) == 0;
+}
+
+// thinsrv's window sends CR for Enter: it comes as a newline
+u32 conGet() {
+    if (conThinsrv) {
+        u32 c = thinsrv.consoleGet();
+        if (c == 13) c = 10;
+        return c;
+    }
+    return readFifo(abi.PmChanConsole);
 }
 
 void puts(string s) {
@@ -135,6 +197,7 @@ void putDec(u32 v) {
 // waits for. Sleeps until one of them; while a read waits, it polls the
 // console instead (it gives no MBOX).
 u32 nextPending() {
+    conFlush();
     while (true) {
         HwMask();
         for (u32 core : FirstWorker..LastWorker + 1) {
@@ -151,7 +214,7 @@ u32 nextPending() {
         }
         if (readRoom[consoleOwner] != 0) {
             HwUnmask();
-            if (HwEmpty(abi.PmChanConsole) == 0) return 0;
+            if (conAvail()) return 0;
         } else {
             HwSleep();
         }
@@ -299,13 +362,17 @@ void reply(u32 core, u32 head, u32 result, u32 error, u32 n) {
     }
 }
 
-// Copies up to `room` bytes of console input into replyBytes; the count
+// Copies up to `room` bytes of console input into replyBytes, showing them
+// (the terminal echoes nothing itself: psim's raw mode, thinsrv's window); the
+// count
 u32 takeInput(u32 room) {
     u32 n = 0;
-    while (n < room && HwEmpty(abi.PmChanConsole) == 0) {
-        replyBytes[n] = readFifo(abi.PmChanConsole);
+    while (n < room && conAvail()) {
+        replyBytes[n] = conGet();
+        putc(replyBytes[n]);                    // Echoed, as a terminal's line is
         n = n + 1;
     }
+    conFlush();
     return n;
 }
 
@@ -479,6 +546,7 @@ void serveRequest(u32 core, u32 notify) {
             for (u32 i : 0..bytes) {
                 putc(reqByte(i));
             }
+            conFlush();
         }
         reply(core, head, a4, 0, 0);
     } else if (call == abi.PmCallConsoleRead) {
@@ -600,7 +668,7 @@ void serveRequest(u32 core, u32 notify) {
 // The foreground's console read, once there is input
 void serveConsoleRead() {
     u32 core = consoleOwner;
-    if (readRoom[core] == 0 || HwEmpty(abi.PmChanConsole) != 0) return;
+    if (readRoom[core] == 0 || !conAvail()) return;
     u32 n = takeInput(readRoom[core]);
     readRoom[core] = 0;
     procState[core] = ProcRunning;
@@ -715,6 +783,27 @@ void startThinsrv() {
     }
 }
 
+// True when StubOS's variable `name` is `value`
+bool envIs(string name, string value) {
+    u32 at = envValue(name);
+    if (at == 0) return false;
+    for (u32 i : 0..value.len) {
+        if (peek8(at + i) != value[i]) return false;
+    }
+    return peek8(at + value.len) == 0;
+}
+
+// console=thinsrv moves the console to ThinServer's (PM-635), if it can
+void chooseConsole() {
+    if (!envIs("console", "thinsrv")) return;
+    if (!thinsrv.consoleAttach()) {
+        puts("console: thinsrv has none, staying on the serial port\n");
+        return;
+    }
+    puts("console: on thinsrv\n");
+    conThinsrv = true;
+}
+
 // ---------------------------------------------------------------------------
 // The kernel
 // ---------------------------------------------------------------------------
@@ -731,6 +820,7 @@ u32 main() {
     HwInstallNotify();
     ticksSeen = HwTicks();
     startThinsrv();
+    chooseConsole();
     // The background program first: the program started last has the console
     load(FirstWorker + 1, BootBackground, "prog_bg\0", 8);
     load(FirstWorker, BootProgram, "prog_hello\0one\0two\0", 19);
@@ -743,6 +833,7 @@ u32 main() {
         if (core == 1) {
             thinsrv.drain();
             thinsrv.housekeeping();
+            if (conThinsrv && !thinsrv.consoleUp()) consoleToSerial("thinsrv's session is lost");
             continue;
         }
         HwMask();
@@ -757,5 +848,10 @@ u32 main() {
         }
     }
     puts("ParticleMan kernel: every program has ended\n");
+    if (conThinsrv) {
+        conFlush();
+        thinsrv.consoleDetach();
+        consoleToSerial("the kernel has ended");
+    }
     return 0x600D;
 }

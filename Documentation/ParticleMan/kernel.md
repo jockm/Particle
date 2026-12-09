@@ -95,6 +95,8 @@ As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a pro
 * If the ThinServer console's session is lost (the server stops, or its lease expires), the kernel switches back to the serial port and says so there.
 * No mirroring to both at first: it complicates input (whose keys count?) and isn't needed to move between them.
 
+As built (phase 6, step 3b, 635): the console is a role. `console=thinsrv` in StubOS's variables moves it to ThinServer's console window, on the kernel's session, when the server has one (`THINS_CAP_CONSOLE`); the serial port says `console: on thinsrv`. Output goes as `CONSOLE_TX`, a line at a time, each newline as CR LF (the window is a terminal); input comes as `CONSOLE_RX`, each acknowledged and one sent again dropped, Enter's CR as a newline. The kernel echoes what a console read takes, as neither psim's terminal (raw mode now) nor the window echoes. If the session is lost the console goes back to the serial port, which says why; it goes back there too when the kernel ends. `make test-particleman-console THINSRV=...` checks it through a relay that types a line in. The device path `/device/thinsrv/console` and the shell's `console <device>` come with the device tree and the shell (phase 7).
+
 ---
 
 ### 6.6 Throughput: not repeating Mr4OS's slow loads

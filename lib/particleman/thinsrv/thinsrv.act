@@ -14,6 +14,11 @@
 // so that is safe. A read asks for up to ReadsInFlight blocks at once
 // (kernel.md, 6.6).
 //
+// The console (PM-635, step 3b): ThinServer's serial console on the
+// kernel's session. Output goes as CONSOLE_TX; input comes as CONSOLE_RX,
+// which the server sends with ACK_REQ and sends again every 150 ms until it
+// is acknowledged, so each is acknowledged and one seen before is dropped.
+//
 // Not yet: delete, rename, setMeta, making a container, special (they
 // answer abi.DeviceErrUnsupported).
 package thinsrv;
@@ -35,7 +40,16 @@ const u32 TsVersion = 1;
 const u32 TsSessionOpen = 0x10;
 const u32 TsSessionOpenResp = 0x11;
 const u32 TsSessionPing = 0x13;
+const u32 TsSessionPong = 0x14;
+const u32 TsAck = 0x15;
 const u32 TsError = 0x16;
+const u32 TsConsoleAttach = 0x80;
+const u32 TsConsoleDetach = 0x81;
+const u32 TsConsoleTx = 0x82;
+const u32 TsConsoleRx = 0x83;
+const u32 TsFlagIsReply = 2;
+const u32 TsCapConsole = 0x40;
+const u32 TsErrNoSession = 5;
 const u32 TsFileOpen = 0x40;
 const u32 TsFileOpenResp = 0x41;
 const u32 TsFileClose = 0x42;
@@ -94,6 +108,16 @@ u32 hPos[16];           // A file's position, or a container's next entry
 u32 hSize[16];
 bool hWritable[16];
 u8 hPath[4096];         // PathBytes for each handle, NUL-ended
+
+// Console input come and not yet taken (a ring), and the sequence numbers
+// of the last CONSOLE_RXs, to drop one sent again
+const u32 ConInBytes = 512;
+u8 conIn[512];
+u32 conHead = 0;
+u32 conTail = 0;
+u32 rxSeen[8];
+u32 rxSeenNext = 0;
+bool consoleOn = false;
 
 // A read's blocks in flight
 u32 slotSeq[4];
@@ -194,7 +218,31 @@ bool receive() {
     }
     u32 kind = (head >> abi.PmNetKindShift) & abi.PmNetKindMask;
     if (kind != abi.PmNetKindDatagram || words < 5) return false;
-    return (rx[4] & 0xFFFF) == Session;
+    if ((rx[4] & 0xFFFF) != Session) return false;
+    if (rxType() == TsConsoleRx && (rxFlags() & TsFlagIsReply) == 0) {
+        consoleInput();
+        return false;
+    }
+    return true;
+}
+
+// A CONSOLE_RX in rx: acknowledged; its bytes kept unless it was seen before
+void consoleInput() {
+    u32 s = rxSeq();
+    u32 n = rx16(0);
+    send(TsAck, s, 0);
+    for (u32 i : 0..8) {
+        if (rxSeen[i] == s + 1) return;
+    }
+    rxSeen[rxSeenNext] = s + 1;
+    rxSeenNext = (rxSeenNext + 1) % 8;
+    for (u32 i : 0..n) {
+        u32 next = (conHead + 1) % ConInBytes;
+        if (next != conTail) {
+            conIn[conHead] = rxByte(4 + i);
+            conHead = next;
+        }
+    }
 }
 
 // Waits for the next datagram for the session, or until `start` + `ticks`
@@ -293,7 +341,76 @@ pub void housekeeping() {
     if (!up) return;
     if (HwTicks() - lastPing < PingTicks) return;
     lastPing = HwTicks();
-    transact(TsSessionPing, 0);
+    u32 status = transact(TsSessionPing, 0);
+    if (status == TsNoAnswer || status == TsErrNoSession) {
+        up = false;
+        consoleOn = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The console (PM-635)
+// ---------------------------------------------------------------------------
+
+// Attaches the session's console, with a terminal reset; true when the
+// server has one and took it
+pub bool consoleAttach() {
+    if (!up || (caps & TsCapConsole) == 0) return false;
+    conHead = 0;
+    conTail = 0;
+    for (u32 i : 0..8) {
+        rxSeen[i] = 0;
+    }
+    put16(0, 1);
+    consoleOn = transact(TsConsoleAttach, 2) == 0;
+    return consoleOn;
+}
+
+pub void consoleDetach() {
+    if (consoleOn && up) transact(TsConsoleDetach, 0);
+    consoleOn = false;
+}
+
+// Whether the console is attached and the session alive
+pub bool consoleUp() {
+    return consoleOn && up;
+}
+
+// Writes `data` to the console: false when the server didn't take it (the
+// session is lost, and so is the console)
+pub bool consoleWrite(u8 data[]) {
+    if (!consoleOn) return false;
+    u32 done = 0;
+    while (done < data.len) {
+        u32 n = data.len - done;
+        if (n > BlockBytes) n = BlockBytes;
+        put16(0, n);
+        put16(2, 0);
+        for (u32 j : 0..n) {
+            tx[4 + j] = data[done + j];
+        }
+        if (n % 2 == 1) tx[4 + n] = 0;
+        u32 status = transact(TsConsoleTx, 4 + ((n + 1) & 0xFFFE));
+        if (status != 0) {
+            consoleOn = false;
+            if (status == TsNoAnswer || status == TsErrNoSession) up = false;
+            return false;
+        }
+        done = done + n;
+    }
+    return true;
+}
+
+// Console input waiting to be taken: its bytes
+pub u32 consoleAvail() {
+    return (conHead + ConInBytes - conTail) % ConInBytes;
+}
+
+// The next byte of console input (check consoleAvail first)
+pub u32 consoleGet() {
+    u32 c = conIn[conTail];
+    conTail = (conTail + 1) % ConInBytes;
+    return c;
 }
 
 // Drops datagrams nobody waits for (an answer to a request sent again)

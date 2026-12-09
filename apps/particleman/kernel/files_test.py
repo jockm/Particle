@@ -173,6 +173,7 @@ def main(argv):
         if interactive:
             print("At StubOS's prompt (press Enter in its countdown), type:")
             print(commands, end="")
+            print("(and set console=thinsrv first, for the console in thinsrv's window)")
             print("Ctrl-C stops psim, then thinsrv.")
             try:
                 subprocess.run([psim, "-C", str(cluster), "--no-exit-on-reset",
