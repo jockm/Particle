@@ -609,7 +609,7 @@ _Recv:
     RRET
 
 ; _ConfigIo: sends the I/O core a Config from myip, netmask and gateway (0
-; when not set) and no MAC. R1 = 1, or 0 when one of them isn't an address
+; when not set), no MAC and no ticks. R1 = 1, or 0 when one of them isn't an address
 ; (having said so). Changes R1-R13.
 _ConfigIo:
     PUSH32  R14
@@ -625,6 +625,7 @@ _ConfigIo:
     BRA.Z   R1, .ciBad
     ST32    (R8++), R0                    ; The MAC: built in
     ST32    (R8++), R0
+    ST32    (R8++), R0                    ; TickMs: no ticks (it polls)
     LDI     R13, PmChanCore0Io
     LDI     R1, PmNetConfigBytes | (PmNetKindConfig << PmNetKindShift)
     FIFO.W  R1, R13

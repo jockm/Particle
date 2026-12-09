@@ -66,6 +66,7 @@ verify(abi.PmNotifyKindReply == 3, "abi.PmNotifyKindReply should be 3");
 verify(abi.PmNotifyKindLoad == 4, "abi.PmNotifyKindLoad should be 4");
 verify(abi.PmNotifyKindExited == 5, "abi.PmNotifyKindExited should be 5");
 verify(abi.PmNotifyKindDatagram == 6, "abi.PmNotifyKindDatagram should be 6");
+verify(abi.PmNotifyKindTick == 7, "abi.PmNotifyKindTick should be 7");
 verify(abi.PmMsgCallShift == 0, "abi.PmMsgCallShift should be 0");
 verify(abi.PmMsgCallMask == 65535, "abi.PmMsgCallMask should be 65535");
 verify(abi.PmMsgCoreShift == 16, "abi.PmMsgCoreShift should be 16");
@@ -220,7 +221,8 @@ verify(abi.PmNetConfigNetmaskOffset == 4, "abi.PmNetConfigNetmaskOffset should b
 verify(abi.PmNetConfigGatewayOffset == 8, "abi.PmNetConfigGatewayOffset should be 8");
 verify(abi.PmNetConfigMacLowOffset == 12, "abi.PmNetConfigMacLowOffset should be 12");
 verify(abi.PmNetConfigMacHighOffset == 16, "abi.PmNetConfigMacHighOffset should be 16");
-verify(abi.PmNetConfigBytes == 20, "abi.PmNetConfigBytes should be 20");
+verify(abi.PmNetConfigTickMsOffset == 20, "abi.PmNetConfigTickMsOffset should be 20");
+verify(abi.PmNetConfigBytes == 24, "abi.PmNetConfigBytes should be 24");
 verify(abi.PmNetStatusLinkUpOffset == 0, "abi.PmNetStatusLinkUpOffset should be 0");
 verify(abi.PmNetStatusMyIpOffset == 4, "abi.PmNetStatusMyIpOffset should be 4");
 verify(abi.PmNetStatusDroppedOffset == 8, "abi.PmNetStatusDroppedOffset should be 8");

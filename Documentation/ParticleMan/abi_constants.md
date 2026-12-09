@@ -126,6 +126,7 @@ Values of a notify word's Kind.
 | `PmNotifyKindLoad` | `4` | Core 0 to worker: an image follows on your channel. |
 | `PmNotifyKindExited` | `5` | Worker to core 0: the program ended; an exit report follows when granted. |
 | `PmNotifyKindDatagram` | `6` | I/O core to core 0: a datagram is waiting on PmChanCore0Io. |
+| `PmNotifyKindTick` | `7` | I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637). |
 
 ## MessageHeader
 
@@ -417,7 +418,8 @@ The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in ne
 | `PmNetConfigGatewayOffset` | `8` | gateway (4 bytes) |
 | `PmNetConfigMacLowOffset` | `12` | First four bytes of the MAC address. (4 bytes) |
 | `PmNetConfigMacHighOffset` | `16` | Last two bytes of the MAC address, in the low half. (4 bytes) |
-| `PmNetConfigBytes` | `20` | Bytes in all. |
+| `PmNetConfigTickMsOffset` | `20` | Milliseconds between the I/O core's PmNotifyKindTick notifies to core 0; 0 for none (PM-637). Counted by the I/O core's idle polls, so late while it is busy. (4 bytes) |
+| `PmNetConfigBytes` | `24` | Bytes in all. |
 
 ## NetStatus
 

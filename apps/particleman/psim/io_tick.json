@@ -1,0 +1,12 @@
+{
+  "topology": "point_to_point_fifo",
+  "cores": [
+    { "id": 0, "name": "core0", "binary": "../../../build/particleman/psim/io_tick_core0.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 1, "target_channel": 1 } ] } },
+    { "id": 1, "name": "io", "binary": "../../../build/particleman/psim/io_core.bin",
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 1 } ] },
+      "multiplier": false, "divider": false, "shadow_bank": false, "mbox_receive": false,
+      "wait_halt": false, "long_branches": false, "imm_bextr": false, "mem_size": 8192,
+      "udp_device": { "channel": 0, "port": 0 } }
+  ]
+}

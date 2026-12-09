@@ -181,6 +181,9 @@
 .if (PmNotifyKindDatagram) ^ (6)
     TRAP    15
 .endif
+.if (PmNotifyKindTick) ^ (7)
+    TRAP    15
+.endif
 .if (PmMsgCallShift) ^ (0)
     TRAP    15
 .endif
@@ -643,7 +646,10 @@
 .if (PmNetConfigMacHighOffset) ^ (16)
     TRAP    15
 .endif
-.if (PmNetConfigBytes) ^ (20)
+.if (PmNetConfigTickMsOffset) ^ (20)
+    TRAP    15
+.endif
+.if (PmNetConfigBytes) ^ (24)
     TRAP    15
 .endif
 .if (PmNetStatusLinkUpOffset) ^ (0)

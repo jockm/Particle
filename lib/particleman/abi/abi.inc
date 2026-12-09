@@ -80,6 +80,7 @@
 .define PmNotifyKindLoad     4    ; Core 0 to worker: an image follows on your channel.
 .define PmNotifyKindExited   5    ; Worker to core 0: the program ended; an exit report follows when granted.
 .define PmNotifyKindDatagram 6    ; I/O core to core 0: a datagram is waiting on PmChanCore0Io.
+.define PmNotifyKindTick     7    ; I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637).
 
 ; MessageHeader: First word of every message on a channel between a worker and core 0. The second word is a PmLen word: the payload's length and whether more messages follow.
 .define PmMsgCallShift 0    ; The OS call (PmCall values); a reply echoes it. Bit 0 up.
@@ -272,7 +273,8 @@
 .define PmNetConfigGatewayOffset 8    ; gateway (4 bytes)
 .define PmNetConfigMacLowOffset  12    ; First four bytes of the MAC address. (4 bytes)
 .define PmNetConfigMacHighOffset 16    ; Last two bytes of the MAC address, in the low half. (4 bytes)
-.define PmNetConfigBytes         20    ; Bytes in all.
+.define PmNetConfigTickMsOffset  20    ; Milliseconds between the I/O core's PmNotifyKindTick notifies to core 0; 0 for none (PM-637). Counted by the I/O core's idle polls, so late while it is busy. (4 bytes)
+.define PmNetConfigBytes         24    ; Bytes in all.
 
 ; NetStatus: The payload of a PmNetKindStatus message. Offsets are bytes.
 .define PmNetStatusLinkUpOffset  0    ; 1 when the Ethernet link is up. (4 bytes)

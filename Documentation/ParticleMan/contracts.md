@@ -174,7 +174,7 @@ Messages between the I/O core and core 0 ([network.md, 11.1](network.md#111-what
 3. A ports word (`PmNetPort` bit field): the remote and the local UDP port.
 4. The payload bytes, packed little-endian into words, the last one padded with zeros.
 
-`PmNetHeaderWords` words come before the payload. The I/O core sends `PmNotifyKindDatagram` to core 0 when a message is waiting. Core 0 sets the board's addresses with a `PmNetKindConfig` message (the `PmNetConfig` layout, from StubOS's variables); the I/O core reports with `PmNetKindStatus` (the `PmNetStatus` layout). An IPv4 address is a word in network order, packed little-endian: `192.168.1.2` is the word whose low byte is 192.
+`PmNetHeaderWords` words come before the payload. The I/O core sends `PmNotifyKindDatagram` to core 0 when a message is waiting. Core 0 sets the board's addresses with a `PmNetKindConfig` message (the `PmNetConfig` layout, from StubOS's variables); the I/O core reports with `PmNetKindStatus` (the `PmNetStatus` layout). The Config's `TickMs` asks for `PmNotifyKindTick` every so many milliseconds (PM-637; 0 for none). An IPv4 address is a word in network order, packed little-endian: `192.168.1.2` is the word whose low byte is 192.
 
 ---
 

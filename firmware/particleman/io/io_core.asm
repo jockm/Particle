@@ -10,7 +10,12 @@
 ;                PmVectorNotify with PmNotifyKindDatagram;
 ;              * a datagram from core 0 goes to the device;
 ;              * a Config from core 0 sets the board's addresses, and the I/O
-;                core answers with a Status, notified the same way.
+;                core answers with a Status, notified the same way;
+;              * every TickMs (the Config's; 0 for none) it notifies core 0
+;                with PmNotifyKindTick (PM-637), until the per-core timer.
+;                The I/O core has no timer either: it counts the cycles of
+;                its idle polls (IdleCycles each), so a tick is late by the
+;                time it spends passing messages.
 ;              Anything else is dropped and counted, and so is a datagram
 ;              from the device before the first Config (the board has no
 ;              address yet). It runs for ever, polling both channels.
@@ -18,7 +23,8 @@
 ;              assembled with --no-long-branches, no shadow bank, no
 ;              multiplier or divider, no WAIT, no stack and no DRAM.
 ; Registers: R8 the device's channel, R9 core 0's, R10 a message's words
-; after its header; R1-R7, R13 and R14 scratch. RCALL keeps the return
+; after its header, R11 the cycles left to the next tick, R12 the cycles
+; between ticks (0: no ticks); R1-R7, R13 and R14 scratch. RCALL keeps the return
 ; address in R14 (no stack is used). Writes to core 0 wait while its channel is
 ; full (TO_CORE0); the device takes every write.
 ; =============================================================================
@@ -30,9 +36,15 @@
 
     VECTOR_TABLE _main
 
+; The cycles of one idle turn of the poll loop, both channels empty
+; (measured in psim: make test-particleman-psim's tick test)
+.define IdleCycles 10
+
 _main:
     LD      R8, PmChanIoDevice
     LD      R9, PmChanIoCore0
+    LD      R11, 0
+    LD      R12, 0
 
 _poll:
     FIFO.STAT R1, R8
@@ -43,7 +55,16 @@ _poll:
     FBRA.NZ R1, _pollAgain
     JUMP    _fromCore0
 _pollAgain:
+    FBRA.Z  R12, _pollIdle              ; No ticks
+    SUB     R11, IdleCycles
+    FBRA.N  R11, _tickDue
+_pollIdle:
     BBRA    _poll
+_tickDue:
+    ADD     R11, R12                    ; The next one, counted from this one
+    LD      R1, PmNotifyKindTick
+    RCALL   _notifyKind
+    JUMP    _poll
 
 ; R1 = a header just read; R10 = the words after it (address, ports, payload)
 .macro WORDS_AFTER
@@ -128,15 +149,23 @@ _toDevice:
     JUMP    _poll
 
 ; A Config: the address and ports words are skipped; the payload's first
-; PmNetConfigBytes go into _config, any more are skipped. Then a Status.
+; PmNetConfigBytes go into _config, any more are skipped, and a field it
+; doesn't reach is 0. Then the ticks, and a Status.
 _config:
     FIFO.R  R1, R9                      ; The address: not used
     FIFO.R  R1, R9                      ; The ports: not used
     SUB     R10, 2
     LDI     R13, _config_words
     LD      R6, PmNetConfigBytes / 4
+_configClear:
+    ST32    (R13), R0
+    ADD     R13, 4
+    SUB     R6, 1
+    BBRA.NZ R6, _configClear
+    LDI     R13, _config_words
+    LD      R6, PmNetConfigBytes / 4
 _configWord:
-    FBRA.Z  R10, _status
+    FBRA.Z  R10, _ticks
     FIFO.R  R1, R9
     SUB     R10, 1
     BBRA.Z  R6, _configWord             ; Past the layout: skipped
@@ -144,6 +173,22 @@ _configWord:
     ADD     R13, 4
     SUB     R6, 1
     BBRA    _configWord
+
+; The cycles between ticks: TickMs times the clock in kHz (the cycles in a
+; ms), by adding, as the I/O core has no multiplier. The first tick comes a
+; whole period after the Config.
+_ticks:
+    LDI     R13, _config_words + PmNetConfigTickMsOffset
+    LD32    R6, (R13)
+    CPUINFO R2, CPUINFO_CLOCK_KHZ
+    LD      R12, 0
+    FBRA.Z  R6, _ticksSet
+_ticksAdd:
+    ADD     R12, R2
+    SUB     R6, 1
+    BBRA.NZ R6, _ticksAdd
+_ticksSet:
+    LD      R11, R12
 
 ; A Status to core 0 (after the Config is marked as given): link up (psim's device is always up), the address in use,
 ; and the datagrams dropped since the last Status
@@ -174,10 +219,12 @@ _status:
     RCALL   _notify
     JUMP    _poll
 
-; Core 0: a message is waiting on its channel. MBOX names core 0 and the vector
-; itself, so the cluster's default MBOX target doesn't matter.
+; Core 0: a message is waiting on its channel (_notify), or the kind in R1
+; (_notifyKind). MBOX names core 0 and the vector itself, so the cluster's
+; default MBOX target doesn't matter.
 _notify:
     LD      R1, PmNotifyKindDatagram
+_notifyKind:
     LDI     R2, PmVectorNotify << 8     ; Core 0 in bits 7:0
     MBOX    R1, R2
     RRET
@@ -192,7 +239,7 @@ _countDropped:
     .align  4
 ; The board's addresses, as the last Config gave them (the PmNetConfig layout)
 _config_words:
-    .word   0, 0, 0, 0, 0
+    .word   0, 0, 0, 0, 0, 0
 ; Datagrams dropped since the last Status
 _dropped:
     .word   0

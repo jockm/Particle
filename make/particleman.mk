@@ -261,6 +261,14 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	echo "$$out" | grep -E "Trap|HALT|completed"; \
 	if [ $$code -ne 0 ] || [ $$(echo "$$out" | grep -c "worker3: HALT") -ne 2 ]; then \
 		echo "[FAIL] ParticleMan psim tests: reset (exit $$code)"; exit 1; fi
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_PSIM_DIR)/io_tick.json (expect: 3 ticks of 2 ms at 25 MHz, about 150,000 cycles, within 10%)"
+	@out=$$($(PSIM) -C $(PM_PSIM_DIR)/io_tick.json --max-cycles 1000000); \
+	line=$$(echo "$$out" | grep "core0: Reset Trap 0"); echo "$$line"; \
+	cycles=$$(echo "$$line" | sed -n 's/.*Cycles=\([0-9]*\).*/\1/p'); \
+	if ! echo "$$line" | grep -qF "R1=0x0000600D" || [ -z "$$cycles" ] || \
+		[ $$cycles -lt 135000 ] || [ $$cycles -gt 165000 ]; then \
+		echo "[FAIL] ParticleMan psim tests: the I/O core's ticks (cycles: $$cycles)"; exit 1; fi
 	@echo "[PASS] ParticleMan psim tests"
 	@$(DOT_CLEAN_CMD)
 

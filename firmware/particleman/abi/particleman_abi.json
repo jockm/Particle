@@ -339,6 +339,11 @@
           "name": "PmNotifyKindDatagram",
           "value": 6,
           "doc": "I/O core to core 0: a datagram is waiting on PmChanCore0Io."
+        },
+        {
+          "name": "PmNotifyKindTick",
+          "value": 7,
+          "doc": "I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637)."
         }
       ]
     },
@@ -1189,6 +1194,11 @@
           "name": "MacHigh",
           "bytes": 4,
           "doc": "Last two bytes of the MAC address, in the low half."
+        },
+        {
+          "name": "TickMs",
+          "bytes": 4,
+          "doc": "Milliseconds between the I/O core's PmNotifyKindTick notifies to core 0; 0 for none (PM-637). Counted by the I/O core's idle polls, so late while it is busy."
         }
       ]
     },

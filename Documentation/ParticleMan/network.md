@@ -87,10 +87,11 @@ As built (phase 5, step 1): `firmware/particleman/io/io_core.asm` is the datagra
 * a datagram from core 0 goes to the device;
 * a Config from core 0 sets the board's addresses, and the I/O core answers with a Status (link up, the address in use, the messages dropped since the last Status), notified the same way;
 * anything else is dropped and counted, and so is a datagram from the device before the first Config: until then the board has no address.
+* every `TickMs` milliseconds (a field of the Config; 0, StubOS's, for none) it sends core 0 `PmNotifyKindTick` (PM-637), until the per-core timer (410). With no timer of its own, it counts the cycles of its idle polls (`IdleCycles`, measured in psim), so a tick comes late by the time it spends passing messages. A field a Config doesn't reach is 0. (Phase 6, step 3.)
 
 A write to a full channel is dropped (`FIFO.W` in particle_spec.md), so the I/O core writes to core 0 with `FIFO.TRYW` and waits while the channel is full (phase 5, step 4: a 1,028-byte `FILE_READ_RESP` is longer than a channel holds).
 
-It is built for the lean I/O core of 5.3: assembled with `--no-long-branches`, and using no stack, shadow bank, multiplier, divider, `WAIT` or DRAM. `make test-particleman-psim` runs it on a psim core configured that way (8 KiB, those features off, the UDP device on channel 0), with a core 0 that sends a message of no kind and a Config, checks the Status, and echoes a datagram from the host (which sends it again until the echo comes, since the first may arrive before the Config).
+It is built for the lean I/O core of 5.3: assembled with `--no-long-branches`, and using no stack, shadow bank, multiplier, divider, `WAIT` or DRAM. `make test-particleman-psim` runs it on a psim core configured that way (8 KiB, those features off, the UDP device on channel 0), with a core 0 that sends a message of no kind and a Config, checks the Status, and echoes a datagram from the host (which sends it again until the echo comes, since the first may arrive before the Config); and with a core 0 that asks for a tick every 2 ms and counts three of them, which must take about 150,000 cycles at psim's 25 MHz.
 
 ### 11.2 In psim
 
