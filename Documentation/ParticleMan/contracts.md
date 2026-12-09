@@ -35,7 +35,7 @@ The maps are in [boot_and_memory.md, 5](boot_and_memory.md#5-memory-maps-propose
 
 **A worker:**
 
-* `PmStubZeroPageBase` up to `PmStubZeroPageBytes`: the stub's words, laid out by the `PmStubZp` group. `PmStubZpStartupMarkerOffset` holds `PmStartupMarker` while a program runs (decision B).
+* `PmStubZeroPageBase` up to `PmStubZeroPageBytes`: the stub's words, laid out by the `PmStubZp` group. `PmStubZpStartupMarkerOffset` holds `PmStartupMarker` while a program runs (decision B). `StopWanted` and `StopRequested` are a program's side of a stop (PM-643; phase 6, step 4, which grew the zero page by them and raised `PmAbiVersion` to 2).
 * From `PmProgramZeroPageBase`: the program's `fast` globals. Today's compiler starts them at `0x0004`; `--type program` starts them here (toolchain.md, 13.2).
 * `PmTrapWordsBase` and `PmVectorTableBase`: as every Particle program has them. The stub owns the vectors.
 * `PmWorkerStubBase` up to `PmWorkerProgramBase`: the stub.
@@ -56,8 +56,11 @@ A worker's program ends in one of three ways, and the stub reports each to core 
 | `main` returns | `main`'s result (R1) |
 | `TRAP 0` while the startup marker is set | R1 at the trap |
 | A trap the program has no handler for (vector `n`) | `PmExitTrapBase \| n` |
+| A stop (kill), for a program that doesn't take stops itself | `PmExitStopped`, which is `PmExitTrapBase \| PmVectorStop` |
 
-The stub clears the marker after reporting, and core 0 clears it again after a forced reset (decision B, 601).
+The report's payload is the `PmExitReport` layout: the status, then the PC (PM-641): for a fault, the faulting instruction; for an unhandled `TRAP n`, the instruction after it; otherwise 0. A stub before `PmAbiVersion` 2 sent the status alone, and the kernel still takes that. The stub clears the marker after reporting, and a forced reset clears the whole zero page (decision B, 601).
+
+Core 0 asks a program to stop with an `MBOX` on `PmVectorStop` (its value isn't used); the stub's side is in [kernel.md, 6.2](kernel.md#62-traps-and-vectors). `kill --force` is a reset (`NI_RESET`).
 
 ---
 
@@ -144,6 +147,15 @@ As built in phase 6, step 3 (the classes of the table above):
 
 `/boot` and `/device/thinsrv/files` are ThinServer's root; a path with no leading `/` is in `/boot`.
 
+### The process calls
+
+As built in phase 6, step 4:
+
+| Call | Class | R2 | R3 | R1 |
+|---|---|---|---|---|
+| `PmCallKill` | Scalar | the core | `PmKillForce` to reset it | 0; `PmErrBadArgument` for a core that isn't a worker, `PmErrNotRunning` for one with no program |
+| `PmCallConsoleMode` | Scalar | `PmConsoleNormal` or `PmConsoleRaw` | | the mode it had |
+
 ### Loading a program
 
 ```text
@@ -214,8 +226,8 @@ Measured (phase 6, steps 3c and 3d; `make test-particleman-load THINSRV=...`): p
 | The worker stub | 2.16 cycles a word (its copy loop: 2.06) | At most 3 |
 | Core 0 | 3.86 cycles a word (its copy loop: 3.06) | At most 4 |
 | The I/O core | Its copy loop: 3.5 cycles a word (counted from the code: its busy cycles include its idle polling) | At most 4 |
-| Loading 32 KiB, core 0 and the worker | 49,324 cycles | At most 50,000 |
-| Reading 256 KiB, 16 KiB a call | 1,600,289 cycles in all; busy: core 0 19.1%, the I/O core 16.1% (its poll loop not counted), the worker 9.3% | Each core at most 50% |
+| Loading 32 KiB, core 0 and the worker | 49,349 cycles | At most 50,000 |
+| Reading 256 KiB, 16 KiB a call | 1,600,322 cycles in all; busy: core 0 19.1%, the I/O core 16.1% (its poll loop not counted), the worker 9.3% | Each core at most 50% |
 
 The margin on the load is small (1.4%): a word costs core 0 at least 3 cycles, as a write to a full channel is dropped and each word needs a `FIFO.TRYW` and its branch, and the stub at least 2.
 

@@ -58,7 +58,8 @@
     FBRA    PmStubOsCall                ; 1: an OS call (TRAP 1)
 .org PmVectorTableBase + PmVectorNotify * PmVectorStride
     FBRA    PmStubNotify                ; 2: an MBOX from core 0
-    PmStubTrapSlot 3                    ; PmVectorStop: not yet (phase 6, step 4)
+.org PmVectorTableBase + PmVectorStop * PmVectorStride
+    FBRA    PmStubStop                  ; 3: an MBOX from core 0: stop (kill)
     PmStubTrapSlot 4
     PmStubTrapSlot 5
     PmStubTrapSlot 6
@@ -83,9 +84,38 @@ PmStubOsCall:
 
 ; A trap with no handler: R13 is its vector.
 PmStubTrapExit:
+    LDI     R12, _exitPc                ; The fault's PC (after a TRAP n: the
+    ST32    (R12), R14                  ; instruction after it), for the report
     LDI     R1, PmExitTrapBase
     OR      R1, R13
     BRA     PmStubProgramExited
+
+; Vector 3: an MBOX from core 0 asking the program to stop (kill, PM-643).
+; StopRequested is set. A program that checks for stops itself (StopWanted)
+; carries on where it was, and sees it at its next safe point; one that
+; doesn't is stopped now, if it is running its own code. In an OS call, or
+; with no program, the stop waits: the end of the call (PmStubStopIfAsked)
+; or the next load deals with it.
+PmStubStop:
+    XCHGMOST
+    LDI     R2, PmStubZeroPageBase + PmStubZpStopRequestedOffset
+    LD      R1, 1
+    ST32    (R2), R1
+    LDI     R2, PmStubZeroPageBase + PmStubZpStateOffset
+    LD32    R1, (R2)
+    LD      R3, PmStubStateRunning
+    SEQ     R1, R3
+    FBRA.Z  R1, PmStubStopLater
+    LDI     R2, PmStubZeroPageBase + PmStubZpStopWantedOffset
+    LD32    R1, (R2)
+    FBRA.NZ R1, PmStubStopLater
+    XCHGMOST
+    EI                                  ; The exit's report needs MBOX traps
+    LDI     R1, PmExitStopped
+    BRA     PmStubProgramExited
+PmStubStopLater:
+    XCHGMOST
+    RETI
 
 ; Vector 2: an MBOX from core 0. Its notify word goes into the zero page, where
 ; the stub waits for it (PmStubWaitNotify). The program's registers are kept in
@@ -121,7 +151,9 @@ PmStubClearZeroPage:
     BRA.NZ  R12, PmStubClearZeroPage
     LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
     ST32    (R13++), R0
-    ST32    (R13), R0                   ; Notify
+    ST32    (R13++), R0                 ; Notify
+    ST32    (R13++), R0                 ; StopWanted
+    ST32    (R13), R0                   ; StopRequested
 
     ; A program image at PmWorkerProgramBase? Standalone, then
     LDI     R10, PmWorkerProgramBase
@@ -223,6 +255,9 @@ PmStubLoad:
     LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
     LD      R12, PmStubStateLoading
     ST32    (R13), R12
+    LDI     R13, PmStubZeroPageBase + PmStubZpStopWantedOffset
+    ST32    (R13++), R0                 ; A new program: no stop yet
+    ST32    (R13), R0
     LD      R11, PmChanWorkerOs
     FIFO.R  R1, R11                     ; Header (PmCallLoad)
     FIFO.R  R12, R11                    ; Length: words, and More
@@ -621,6 +656,17 @@ PmStubOsCallCore0:
     LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
     LD      R12, PmStubStateRunning
     ST32    (R13), R12
+    ; A stop that came during the call, for a program that doesn't check for
+    ; stops itself: now, at a clean point (the reply all read)
+    LDI     R13, PmStubZeroPageBase + PmStubZpStopRequestedOffset
+    LD32    R12, (R13)
+    BRA.Z   R12, .ocNoStop
+    LDI     R13, PmStubZeroPageBase + PmStubZpStopWantedOffset
+    LD32    R12, (R13)
+    BRA.NZ  R12, .ocNoStop
+    LDI     R1, PmExitStopped
+    BRA     PmStubProgramExited
+.ocNoStop:
     LDI     R13, _osResult
     LD32    R1, (R13++)
     LD32    R2, (R13)
@@ -721,11 +767,15 @@ PmStubProgramExited:
     RCALL   PmStubHeader
     LD      R11, PmChanWorkerOs
     PmStubPut R12, .exPutHeader
-    LD      R12, 1
+    LD      R12, PmExitReportBytes / 4
     PmStubPut R12, .exPutLength
     LDI     R13, PmStubZeroPageBase + PmStubZpExitStatusOffset
     LD32    R12, (R13)
     PmStubPut R12, .exPutStatus
+    LDI     R13, _exitPc                ; The PC, 0 but for a trap (PM-641)
+    LD32    R12, (R13)
+    ST32    (R13), R0
+    PmStubPut R12, .exPutPc
     LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
     ST32    (R13), R0
     BRA     PmStubIdle
@@ -763,6 +813,8 @@ PmStubHexOut:
 ; The OS call in progress: the call, then its arguments
 ; ------------------------------------------------------------------------------
     .align  4
+_exitPc:
+    .word   0
 _osCall:
     .word   0
 _osArgs:
