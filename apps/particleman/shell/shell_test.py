@@ -124,6 +124,9 @@ STEPS = [
     (PROMPT, "cd /boot\n"),
     (PROMPT, "rmdir /device/ram/d\n"),
     (PROMPT, "ls /device/ram\n"),
+    # The standard programs (programs.md)
+    (PROMPT, "hello one two\n"),
+    (PROMPT, "prog/mod/greet.mod Ada\n"),
     (PROMPT, "kill 16\n"),
     ("shell: starting it again", ""),
     (PROMPT, "kill 16\n"),
@@ -199,7 +202,9 @@ WANT = [
     "rmdir: d: not empty",
     "> cat /boot/x.txt\nhello ram\nagain\n",
     "> cat back.txt\nhello ram\nagain\n",
-    "> ls /device/ram\n> kill 16",
+    "> ls /device/ram\n> hello",
+    "hello from a worker\none\ntwo\nworker 2: exit 0x00000002",
+    "greetings, Ada\ntask 17: exit 0x00000000",
     "task 16: stopped, exit 0x0000FF03",
     "shell: starting it again",
     "task 16: started",
@@ -215,7 +220,7 @@ ONCE = "boot.do ran"
 def main(argv):
     psim, cluster, os_image, shell_mod, boot_cfg, boot_do, prog_child, mod_child, work = argv[:9]
     thinsrv = argv[9] if len(argv) > 9 else ""
-    ram_mod, prog_cat = argv[10:12]
+    ram_mod, prog_cat, hello, greet = argv[10:14]
     if not thinsrv:
         print("Skipped: the shell (give THINSRV=<path to thinsrv> to run it)")
         return 0
@@ -238,6 +243,8 @@ def main(argv):
     (root / "prog" / "mod" / "mod_child.mod").write_bytes(Path(mod_child).read_bytes())
     (root / "os" / "ram.mod").write_bytes(Path(ram_mod).read_bytes())
     (root / "prog" / "prog_cat.prg").write_bytes(Path(prog_cat).read_bytes())
+    (root / "prog" / "hello.prg").write_bytes(Path(hello).read_bytes())
+    (root / "prog" / "mod" / "greet.mod").write_bytes(Path(greet).read_bytes())
     port = free_port()
     toml = write_config(work, root, port)
     print(f"thinsrv: {thinsrv} --config {toml} (127.0.0.1:{port}), files in {root}")
