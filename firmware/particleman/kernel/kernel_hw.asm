@@ -36,7 +36,7 @@ _KNotify:
     AND     R3, R4
     LD      R4, PmNotifyKindDatagram
     BNE     R3, R4, _kNotifyTick
-    LDI     R2, _datagramWaiting
+    LEA     R2, _datagramWaiting
     LD32    R1, (R2)
     ADD     R1, 1
     ST32    (R2), R1
@@ -44,7 +44,7 @@ _KNotify:
 _kNotifyTick:
     LD      R4, PmNotifyKindTick
     BNE     R3, R4, _kNotifyWorker
-    LDI     R2, _kTicks
+    LEA     R2, _kTicks
     LD32    R1, (R2)
     ADD     R1, 1
     ST32    (R2), R1
@@ -74,7 +74,7 @@ _kNotifySlot:
 ; masked meanwhile.
 _HwInstallNotify:
     DI
-    LDI     R2, _kNotifySlot
+    LEA     R2, _kNotifySlot
     LDI     R3, PmVectorTableBase + PmVectorNotify * PmVectorStride
     LD      R4, PmVectorStride / 4
 _hwInstallWord:
@@ -83,6 +83,275 @@ _hwInstallWord:
     SUB     R4, 1
     BBRA.NZ R4, _hwInstallWord
     EI
+    RRET
+
+; ---------------------------------------------------------------------------
+; Tasks in core 0 (phase 7, step 2; modules.md 7.6). A task is a mini program
+; (a module) with a stack of its own (PM-645). The kernel runs on its own
+; stack, and switches to a task (HwToTask) when the task can go on; the task
+; switches back (HwToKernel) when it ends, or in an OS call: one that waits,
+; and once after every call. A switch keeps what a call keeps, R5-R10 and the
+; return address, on the stack it leaves, and the stack pointer in
+; kernel.act's kernelSp or taskSp[t].
+; ---------------------------------------------------------------------------
+
+; Keeps the context on this stack: R14 first, then R5-R10
+.macro KSaveContext
+    PUSH32  R14
+    PUSH32  R5
+    PUSH32  R6
+    PUSH32  R7
+    PUSH32  R8
+    PUSH32  R9
+    PUSH32  R10
+.endmacro
+
+; The context KSaveContext kept, from this stack, and back into it
+.macro KResumeContext
+    POP32   R10
+    POP32   R9
+    POP32   R8
+    POP32   R7
+    POP32   R6
+    POP32   R5
+    POP32   R14
+    RRET
+.endmacro
+
+; asm void HwToTask(u32 t): runs task t until it switches back
+_HwToTask:
+    KSaveContext
+    LOAD32  R2, _kernelSp
+    ST32    (R2), R15
+    SHIFTL  R1, 2
+    LOAD32  R2, _taskSp
+    ADD     R2, R1
+    LD32    R15, (R2)
+    KResumeContext
+
+; asm void HwToKernel(u32 t): task t (the one running) gives way to the
+; kernel; it returns when the kernel runs the task again
+_HwToKernel:
+    KSaveContext
+    SHIFTL  R1, 2
+    LOAD32  R2, _taskSp
+    ADD     R2, R1
+    ST32    (R2), R15
+    LOAD32  R2, _kernelSp
+    LD32    R15, (R2)
+    KResumeContext
+
+; Where a new task starts: the kernel builds its stack as KSaveContext would
+; have left it, with R5 its entry and R14 this. ModuleMain's result is its
+; exit status; taskReturned (kernel.act) ends the task and never returns.
+_KTaskStart:
+    JMP     R5, R14                     ; ModuleMain
+    RCALL   _taskReturned               ; R1: the status
+_kTaskGone:
+    BRA     _kTaskGone
+
+; asm u32 HwTaskStart(): the address of _KTaskStart, for a new task's stack
+_HwTaskStart:
+    LEA     R1, _KTaskStart
+    RRET
+
+; Vector 1: TRAP 1 from a task, an OS call (PM-646): R1 the call, R2-R4 its
+; arguments, R14 the return address. The slot keeps the return address in
+; R13 (a TRAP may change R11-R13, as a call may) and jumps to _KOsCall, which
+; calls kernel.act's taskCall: the result in R1, the error in R2, R3 and R4
+; kept, as the worker stub does.
+    .align  TRAP_STRIDE_BYTES
+_kOsCallSlot:
+    LD      R13, R14
+    LOAD_R14_32 _KOsCall
+    JMP     R14, R0
+    .align  TRAP_STRIDE_BYTES
+
+_KOsCall:
+    PUSH32  R13
+    PUSH32  R3
+    PUSH32  R4
+    RCALL   _taskCall
+    POP32   R4
+    POP32   R3
+    POP32   R14
+    RRET
+
+; asm void HwInstallOsCall(): puts _kOsCallSlot in vector 1
+_HwInstallOsCall:
+    DI
+    LEA     R2, _kOsCallSlot
+    LDI     R3, PmVectorTableBase + PmVectorOsCall * PmVectorStride
+    LD      R4, PmVectorStride / 4
+_hwInstallOsWord:
+    LD32    R1, (R2++)
+    ST32    (R3++), R1
+    SUB     R4, 1
+    BBRA.NZ R4, _hwInstallOsWord
+    EI
+    RRET
+
+; ---------------------------------------------------------------------------
+; The kernel's heap: the runtime's allocator (lib/alloc.asm), kept below a
+; limit, KStackBytes under the top of memory, where the kernel's own stack
+; is. A task's image and stack come from it, and its modules' allocations (the
+; host import, PM-619). The allocator takes the first free chunk that fits,
+; or else moves its break up; it is called only when one of those stays below
+; the limit, so the break never passes it.
+; ---------------------------------------------------------------------------
+
+.define KStackBytes 0x2000
+
+; R1 = bytes wanted. R1 = 1 when the allocator can give them below the limit;
+; else 0. Changes R2-R4, R13.
+_kRoom:
+    PUSH32  R14                         ; LOAD32 changes R14
+    LD      R13, R1
+    SHIFTR  R13, 12
+    SHIFTR  R13, 12
+    BRA.NZ  R13, .kRoomNone             ; 16 MiB or more: no
+    ADD     R1, 3                       ; The chunk, as _rt_alloc makes it:
+    LOAD32  R2, 0xFFFFFFFC              ; the bytes rounded up to a word, and
+    AND     R1, R2                      ; its 8-byte header; at least 12
+    ADD     R1, 8
+    LD      R2, R1
+    LD      R3, 12
+    SLT     R2, R3
+    BRA.Z   R2, .kRoomFree
+    LD      R1, 12
+.kRoomFree:
+    LOAD32  R2, _free_list_head         ; A free chunk that holds it
+    LD32    R2, (R2)
+.kRoomNext:
+    BRA.Z   R2, .kRoomBreak
+    LD32    R3, (R2)                    ; Its size
+    LOAD32  R4, 0xFFFFFFFC
+    AND     R3, R4
+    SLT     R3, R1                      ; 1 when too small
+    BRA.Z   R3, .kRoomYes
+    ADD     R2, 8
+    LD32    R2, (R2)                    ; The next free chunk
+    BRA     .kRoomNext
+.kRoomBreak:
+    LOAD32  R2, _heap_ptr               ; Or the break, moved up by it
+    LD32    R2, (R2)                    ; (0 before the first allocation)
+    BRA.NZ  R2, .kRoomAt
+.ifdef __bss_bytes
+    LOAD32  R2, __image_end + __bss_bytes
+.else
+    LOAD32  R2, __image_end
+.endif
+.kRoomAt:
+    ADD     R2, R1                      ; The break after it
+    CPUINFO R3, CPUINFO_TCM_BYTES
+    LDI     R13, KStackBytes
+    SUB     R3, R13                     ; The limit
+    SLT     R3, R2                      ; 1 when past it
+    BRA.Z   R3, .kRoomYes
+.kRoomNone:
+    LD      R1, 0
+    POP32   R14
+    RRET
+.kRoomYes:
+    LD      R1, 1
+    POP32   R14
+    RRET
+
+; asm u32 HwAlloc(u32 bytes): zeroed bytes from the heap; 0 when they don't fit
+_HwAlloc:
+    PUSH32  R14
+    PUSH32  R1
+    RCALL   _kRoom
+    LD      R13, R1
+    POP32   R1
+    BRA.Z   R13, .hwAllocNone
+    RCALL   _rt_alloc_zero
+    POP32   R14
+    RRET
+.hwAllocNone:
+    LD      R1, 0
+    POP32   R14
+    RRET
+
+; asm void HwFree(u32 at): gives back what HwAlloc gave
+_HwFree:
+    PUSH32  R14
+    RCALL   _rt_free
+    POP32   R14
+    RRET
+
+; The kernel's exports to its modules: the host allocator (PM-619; modules.md
+; 7.5), a dispatcher as a library's, R12 the index (PmHostAllocZero,
+; PmHostFree, PmHostRealloc). A module's host import holds its address.
+_KHost:
+    LD      R11, R12
+    LD      R13, PmHostExportCount
+    SLT     R11, R13                    ; Unsigned: 1 when the index is below the count
+    BRA.Z   R11, _kHostBad
+    JTBL    R12, 4
+    BRA     _kHostAllocZero
+    BRA     _kHostFree
+    BRA     _kHostRealloc
+_kHostBad:
+    LD      R1, 0
+    LDI     R2, PmErrBadCall
+    RRET
+
+_kHostAllocZero:
+    BRA     _HwAlloc
+_kHostFree:
+    BRA     _HwFree
+
+; R1 the payload (0: none), R2 its new size: R1 the new payload, or 0 (the
+; old one is kept). Not _rt_realloc, which may move the break past the
+; limit: a new payload (HwAlloc), the old one's bytes copied, the old freed.
+_kHostRealloc:
+    PUSH32  R14
+    PUSH32  R5
+    PUSH32  R6
+    PUSH32  R7
+    LD      R5, R1                      ; The old payload
+    LD      R6, R2                      ; The new size
+    LD      R1, R2
+    RCALL   _HwAlloc
+    BRA.Z   R1, .kReallocDone
+    LD      R7, R1                      ; The new payload
+    BRA.Z   R5, .kReallocDone
+    LD      R2, R5                      ; The old payload's bytes: its chunk's
+    SUB     R2, 8                       ; size, less the header
+    LD32    R2, (R2)
+    LOAD32  R3, 0xFFFFFFFC
+    AND     R2, R3
+    SUB     R2, 8
+    ADD     R6, 3                       ; At most the new size, in words
+    AND     R6, R3
+    LD      R3, R6
+    SLT     R3, R2                      ; 1 when the new size is smaller
+    BRA.Z   R3, .kReallocCopy
+    LD      R2, R6
+.kReallocCopy:
+    LD      R3, R5
+    LD      R4, R7
+.kReallocWord:
+    BRA.Z   R2, .kReallocCopied
+    LD32    R13, (R3++)
+    ST32    (R4++), R13
+    SUB     R2, 4
+    BRA     .kReallocWord
+.kReallocCopied:
+    LD      R1, R5
+    RCALL   _rt_free
+    LD      R1, R7
+.kReallocDone:
+    POP32   R7
+    POP32   R6
+    POP32   R5
+    POP32   R14
+    RRET
+
+; asm u32 HwHost(): the address of _KHost, for a module's host import
+_HwHost:
+    LEA     R1, _KHost
     RRET
 
 ; asm void HwMbox(u32 value, u32 target): MBOX `value` to core target[7:0],
@@ -266,7 +535,7 @@ _sWait:
     FIFO.STAT R1, R7
     AND     R1, 1
     BRA.Z   R1, _sMsg                   ; Something to read
-    LDI     R12, _kTicks
+    LEA     R12, _kTicks
     LD32    R12, (R12)
     LD      R2, R12
     ST_GET  R3, StStart
@@ -275,13 +544,13 @@ _sWait:
     SLT     R2, R3
     BRA.Z   R2, _sTimeout
     DI
-    LDI     R2, _datagramWaiting
+    LEA     R2, _datagramWaiting
     LD32    R3, (R2)
     BRA.NZ  R3, _sPoll                  ; Coming: poll until it is there
     FIFO.STAT R1, R7
     AND     R1, 1
     BRA.Z   R1, _sPoll
-    LDI     R2, _kTicks                 ; A tick since: check the timeout again
+    LEA     R2, _kTicks                 ; A tick since: check the timeout again
     LD32    R2, (R2)
     SEQ     R2, R12
     BRA.Z   R2, _sPoll
@@ -293,7 +562,7 @@ _sPoll:
 ; A message: its head and up to 7 more words into rx
 _sMsg:
     DI                                  ; One fewer coming
-    LDI     R2, _datagramWaiting
+    LEA     R2, _datagramWaiting
     LD32    R3, (R2)
     FBRA.Z  R3, _sCounted
     SUB     R3, 1
@@ -398,7 +667,7 @@ _sWant2:
     SHIFTL  R4, 1
     SHIFTL  R12, 2
     ADD     R4, R12
-    LDI     R12, _sCopy
+    LEA     R12, _sCopy
     ADD     R4, R12
     ADD     R3, 15                      ; Passes
     ADD     R3, 15
@@ -442,7 +711,7 @@ _sCopy:
     SUB     R3, 1
     BRA.NZ  R3, _sCopy
 _sCopied:
-    LDI     R2, _kTicks                 ; Progress: the timeout starts again
+    LEA     R2, _kTicks                 ; Progress: the timeout starts again
     LD32    R2, (R2)
     ST_SET  StStart, R2
     ; The next block held already? (it came early)
@@ -580,14 +849,14 @@ _HwReset:
 ; asm u32 HwComing(): the messages the I/O core has said are coming that
 ; nobody has started to read (datagramWaiting)
 _HwComing:
-    LDI     R2, _datagramWaiting
+    LEA     R2, _datagramWaiting
     LD32    R1, (R2)
     RRET
 
 ; asm void HwGotMessage(): a message's head has been read: one fewer coming
 _HwGotMessage:
     DI
-    LDI     R2, _datagramWaiting
+    LEA     R2, _datagramWaiting
     LD32    R1, (R2)
     FBRA.Z  R1, _hwGotNone
     SUB     R1, 1
@@ -598,7 +867,7 @@ _hwGotNone:
 
 ; asm u32 HwTicks(): the I/O core's ticks so far (PmNotifyKindTick).
 _HwTicks:
-    LDI     R1, _kTicks
+    LEA     R1, _kTicks
     LD32    R1, (R1)
     RRET
 
@@ -612,8 +881,8 @@ _HwUnmask:
 
     .align  4
 ; The ticks counted by _KNotify. It and _datagramWaiting are here, in the
-; image, not in the kernel's BSS: the image ends below 0x10000, where LDI
-; reaches, and the BSS may not
+; image, not in the kernel's BSS, so this file reaches them with LEA (the
+; image may end past 0x10000, where LDI doesn't reach)
 _kTicks:
     .word   0
 

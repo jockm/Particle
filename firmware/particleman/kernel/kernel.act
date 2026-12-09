@@ -8,6 +8,9 @@
 // built in, PM-633) and the file calls, when StubOS's ip variable names a
 // server. The programs it runs are compiled in (generated arrays, the
 // test's boot_program.act); loading them from ThinServer comes next.
+// Phase 7, step 2: mini programs (modules) loaded from ThinServer into core
+// 0's memory, each run as a task with a stack of its own (PM-645); their OS
+// calls are TRAP 1, served here (PM-646).
 //
 // Notifications (MBOX on vector 2) are recorded by _KNotify; the main loop
 // serves them, sleeping in WAIT when there is nothing to do.
@@ -33,12 +36,26 @@ asm void HwInstallNotify();
 asm u32 HwTicks();
 asm u32 HwComing();
 asm void HwReset(u32 core);
+asm void HwToTask(u32 t);
+asm void HwToKernel(u32 t);
+asm u32 HwTaskStart();
+asm void HwInstallOsCall();
+asm u32 HwAlloc(u32 bytes);
+asm void HwFree(u32 at);
+asm u32 HwHost();
 
 // The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
 // the ParticleMan layout in psim; found at boot later.
 const u32 MaxCores = 16;
 const u32 FirstWorker = 2;
 const u32 LastWorker = 4;
+
+// Process ids (phase 7, step 2): a worker's is its core; core 0's tasks are
+// FirstTask and up (abi.PmProcTaskBase). The per-process tables have
+// MaxProcs entries; pending[] has one per core.
+const u32 FirstTask = 16;
+const u32 MaxTasks = 4;
+const u32 MaxProcs = 20;
 
 // Process states (kernel.md, 6.1)
 const u32 ProcFree = 0;
@@ -48,8 +65,8 @@ const u32 ProcWaitingForOs = 3;
 const u32 ProcStopping = 4;
 
 // The process table: one record per core (kernel.md, 6.1)
-u32 procState[16];
-u32 procExit[16];
+u32 procState[20];
+u32 procExit[20];
 
 // Notify words waiting to be served, one per core (0: none); a worker has at
 // most one request outstanding (contracts.md)
@@ -59,10 +76,10 @@ u32 pending[16];
 u32 running = 0;
 u32 loadSeq = 0;
 
-// Each process's arguments: NUL-ended strings, ArgBytes for each core
+// Each process's arguments: NUL-ended strings, ArgBytes for each process
 const u32 ArgBytes = 128;
-u8 procArgs[2048];
-u32 procArgsLen[16];
+u8 procArgs[2560];                      // MaxProcs * ArgBytes
+u32 procArgsLen[20];
 
 // The console (kernel.md, 6.5): the foreground process owns its input and
 // its output; the others are muted. Until the shell (phase 7), the program
@@ -70,17 +87,33 @@ u32 procArgsLen[16];
 u32 consoleOwner = 0;
 
 // A console read waiting for input: its room, 0 for none (one per core)
-u32 readRoom[16];
-u32 readHeader[16];
+u32 readRoom[20];
+u32 readHeader[20];
+
+// Running programs (phase 7, step 1): who ran each (it gets the console
+// back when a foreground program ends; 0 for the kernel), whether it runs
+// in the background, whether it has ever run (so a wait on it answers at
+// once with procExit), and a wait for it: the waiting core's request
+// header (0: none) and the core it waits for
+u32 procParent[20];
+bool procBackground[20];
+bool procRan[20];
+u32 waitHeader[20];
+u32 waitTarget[20];
+
+// A command line to run ("name args"): from StubOS's run variable or a
+// PmCallRun request
+const u32 CmdBytes = 128;
+u8 cmdBuf[128];
 
 // Each process's console mode (PmConsole values, PM-640): in raw mode
 // Ctrl-C reaches it as a byte
-u32 conMode[16];
+u32 conMode[20];
 
 // Stopping (kill; PM-642, PM-643): the tick a cooperative stop was asked,
 // plus 1 (0: none), and whether "still stopping" has been said
-u32 stopAsked[16];
-bool stopWarned[16];
+u32 stopAsked[20];
+bool stopWarned[20];
 const u32 StopWarnTicks = 40;           // 2 s of 50 ms ticks
 
 // Console input, read as it comes so that Ctrl-C and Ctrl-\ act at once,
@@ -99,7 +132,7 @@ u8 outBytes[2048];
 // Each process's open files: the ThinServer driver's handle, 0 when the
 // slot is free; the process's handle is the slot + 1
 const u32 FilesEach = 8;
-u32 procFile[128];
+u32 procFile[160];                      // MaxProcs * FilesEach
 
 // The I/O core's ticks (PM-637), when the kernel uses ThinServer. Without
 // them the kernel polls the console rather than sleeping, as console input
@@ -107,6 +140,47 @@ u32 procFile[128];
 const u32 TickMs = 50;
 u32 ticksSeen = 0;
 bool ticking = false;
+
+// Core 0's tasks (phase 7, step 2; modules.md 7.6): mini programs, each with
+// its image and BSS (taskMem) and its stack (taskStack) from the kernel's
+// heap. A task runs until it gives way in an OS call (taskCall): one that
+// waits (TaskBlocked until its answer comes), and once after every call
+// (TaskReady), so the kernel serves the workers between a task's calls. A
+// task that has ended (TaskDone) is freed by the kernel, on its own stack.
+const u32 TaskFree = 0;
+const u32 TaskReady = 1;
+const u32 TaskRunning = 2;
+const u32 TaskBlocked = 3;
+const u32 TaskDone = 4;
+const u32 NoTask = 0xFF;
+const u32 TaskStackBytes = 4096;        // When the image's StackBytes is 0
+const u32 StackGuard = 0x4B435453;      // 'STCK', at the bottom of a task's stack
+u32 taskState[4];
+u32 taskMem[4];
+u32 taskStack[4];
+u32 taskSp[4];                          // Its stack pointer while it waits
+u32 kernelSp = 0;                       // The kernel's, while a task runs
+u32 curTask = 0xFF;                     // The task running, or NoTask
+// The call a task is in: its in buffer (0 room when the call has none), and
+// the answer once it has come
+u32 taskIn[4];
+u32 taskRoom[4];
+u32 taskResult[4];
+u32 taskError[4];
+bool taskReplied[4];
+
+// Whether `p` is a worker's process id, a task's, or either
+bool isWorker(u32 p) {
+    return p >= FirstWorker && p <= LastWorker;
+}
+
+bool isTask(u32 p) {
+    return p >= FirstTask && p < FirstTask + MaxTasks;
+}
+
+bool isProc(u32 p) {
+    return isWorker(p) || isTask(p);
+}
 
 // ---------------------------------------------------------------------------
 // The console
@@ -205,6 +279,16 @@ void putDec(u32 v) {
     putc(48 + v % 10);
 }
 
+// "worker N" or "task N", for a report on the console
+void putProc(u32 p) {
+    if (isTask(p)) {
+        puts("task ");
+    } else {
+        puts("worker ");
+    }
+    putDec(p);
+}
+
 // Reads what console input has come (PM-640): Ctrl-\ always, and Ctrl-C
 // unless the foreground process is in raw mode, stop the foreground
 // process; the rest is kept for reads
@@ -256,10 +340,9 @@ void consoleStop(u32 c) {
 // kernel_hw.asm's _KNotify: an MBOX trap returns with RETI. It fills
 // pending[] and datagramWaiting.
 
-// The next worker with a notify waiting; 0 when there is console input for
-// a read waiting on it; 1 (the I/O core) on a tick or a message nobody
-// waits for (it polls between a message's notify and its words). Sleeps until one of them; while a read waits, or without
-// ticks, it polls the console instead (it gives no MBOX).
+// What nextPending gives when nothing waits but a task can go on
+const u32 NothingYet = 0xFF;
+
 // Whether a worker's notify waits (MBOX traps masked)
 bool anyPending() {
     for (u32 core : FirstWorker..LastWorker + 1) {
@@ -268,6 +351,12 @@ bool anyPending() {
     return false;
 }
 
+// The next worker with a notify waiting; 0 when there is console input for
+// a read waiting on it; 1 (the I/O core) on a tick or a message nobody
+// waits for (it polls between a message's notify and its words); NothingYet
+// when none of them, but a task can go on. Sleeps until one of them; while a
+// read waits, or without ticks, it polls the console instead (it gives no
+// MBOX).
 u32 nextPending() {
     conFlush();
     while (true) {
@@ -291,6 +380,7 @@ u32 nextPending() {
         HwUnmask();
         pollConsole();
         if (readRoom[consoleOwner] != 0 && inCount > 0) return 0;
+        if (tasksReady()) return NothingYet;
         // Sleep, unless a read waits for the console or there are no ticks:
         // then poll it. Anything that came meanwhile is seen next time round.
         HwMask();
@@ -393,9 +483,9 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
 void started(u32 core, u32 bytes) {
     procState[core] = ProcRunning;
     running = running + 1;
-    consoleOwner = core;
-    puts("worker ");
-    putDec(core);
+    procRan[core] = true;
+    if (!procBackground[core]) consoleOwner = core;
+    putProc(core);
     puts(": started, ");
     putDec(bytes);
     puts(" bytes\n");
@@ -414,6 +504,10 @@ u32 reqByte(u32 i) {
 // message(s): the result, the error, then `n` bytes of replyBytes (an in
 // call's), at most PmChunkWords words a message (PM-636).
 void reply(u32 core, u32 head, u32 result, u32 error, u32 n) {
+    if (isTask(core)) {
+        taskReply(core, result, error, n);
+        return;
+    }
     u32 seq = (head >> abi.PmMsgSeqShift) & abi.PmMsgSeqMask;
     configWorkers(0, core);
     HwMbox(abi.PmNotifyKindReply | (seq << abi.PmNotifySeqShift),
@@ -447,6 +541,23 @@ void reply(u32 core, u32 head, u32 result, u32 error, u32 n) {
         sent = sent + k;
         first = false;
     }
+}
+
+// A task's answer (phase 7, step 2): its in bytes (`n` of replyBytes, at
+// most its room) go straight into its buffer, since core 0's memory is the
+// task's too; then it can go on
+void taskReply(u32 p, u32 result, u32 error, u32 n) {
+    u32 t = p - FirstTask;
+    if (taskState[t] == TaskFree || taskState[t] == TaskDone) return;
+    u32 k = n;
+    if (k > taskRoom[t]) k = taskRoom[t];
+    for (u32 i : 0..k) {
+        poke8(taskIn[t] + i, replyBytes[i]);
+    }
+    taskResult[t] = result;
+    taskError[t] = error;
+    taskReplied[t] = true;
+    if (taskState[t] == TaskBlocked) taskState[t] = TaskReady;
 }
 
 // Copies up to `room` bytes of console input into replyBytes, showing them
@@ -623,9 +734,63 @@ void serveRead(u32 core, u32 head, u32 dh, u32 room) {
         }
         done = done + k;
     }
-    puts("worker ");
-    putDec(core);
+    putProc(core);
     puts(": a file read failed part way, zeros sent for the rest\n");
+}
+
+// Read for a task: straight into its buffer, a block at a time
+void serveReadTask(u32 core, u32 dh, u32 room) {
+    u32 t = core - FirstTask;
+    u32 done = 0;
+    u32 err = abi.DeviceErrNone;
+    while (done < room) {
+        u32 k = room - done;
+        if (k > DataBytes) k = DataBytes;
+        (u32 got, u32 e) = thinsrv.read(dh, outBytes[..k]);
+        for (u32 i : 0..got) {
+            poke8(taskIn[t] + done + i, outBytes[i]);
+        }
+        done = done + got;
+        err = e;
+        if (e != abi.DeviceErrNone || got < k) break;
+    }
+    reply(core, 0, done, err, 0);
+}
+
+// Processes: a PmProcEntry and the name for each worker with a program,
+// then each task. The name is the one it was run by, without its path and
+// its extension.
+void serveProcesses(u32 core, u32 head, u32 room) {
+    u32 n = 0;
+    u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
+    for (u32 c : FirstWorker..MaxProcs) {
+        if (isProc(c) && procState[c] != ProcFree && n + each <= room && n + each <= DataBytes) {
+            u32 flags = 0;
+            if (consoleOwner == c) flags = flags | abi.PmProcFlagForeground;
+            if (stopAsked[c] != 0) flags = flags | abi.PmProcFlagStopAsked;
+            replyWord(n + abi.PmProcEntryCoreOffset, c);
+            replyWord(n + abi.PmProcEntryStateOffset, procState[c]);
+            replyWord(n + abi.PmProcEntryFlagsOffset, flags);
+            // Its name: the first argument's last part, up to a '.'
+            u32 from = c * ArgBytes;
+            u32 at = from;
+            u32 end = from + ArgBytes;
+            while (at < end && procArgs[at] != 0) {
+                if (procArgs[at] == 47) from = at + 1;              // '/'
+                at = at + 1;
+            }
+            bool done = false;
+            for (u32 i : 0..abi.PmProcNameBytes) {
+                u32 b = 0;
+                if (!done && i + 1 < abi.PmProcNameBytes && from + i < end) b = procArgs[from + i];
+                if (b == 46) b = 0;                                 // '.'
+                if (b == 0) done = true;
+                replyBytes[n + abi.PmProcEntryBytes + i] = b;
+            }
+            n = n + each;
+        }
+    }
+    reply(core, head, n, 0, n);
 }
 
 // A process ended: its files are closed (PM-639)
@@ -666,7 +831,13 @@ void serveRequest(u32 core, u32 notify) {
     }
     procState[core] = ProcRunning;
     u32 call = (head >> abi.PmMsgCallShift) & abi.PmMsgCallMask;
+    serveCall(core, head, call, a2, a3, a4, kept);
+}
 
+// An OS call from process `core`: a worker's (serveRequest) or a task's
+// (taskCall). Its out bytes are in reqWords (`kept` words); the answer goes
+// back with reply(), now, or later for a call that waits.
+void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     if (call == abi.PmCallConsoleWrite) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
@@ -677,6 +848,11 @@ void serveRequest(u32 core, u32 notify) {
             conFlush();
         }
         reply(core, head, a4, 0, 0);
+    } else if (call == abi.PmCallConsoleRead && stopAsked[core] != 0) {
+        // A stop is pending (it may have come just after the read before it
+        // ended): the stub stops the program at the end of this call, or a
+        // program that takes stops sees it (PM-643)
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
     } else if (call == abi.PmCallConsoleRead) {
         // Waits for input (and for the console) in the main loop
         procState[core] = ProcWaitingForOs;
@@ -737,6 +913,8 @@ void serveRequest(u32 core, u32 notify) {
         u32 dh = fileOf(core, a2);
         if (dh == 0) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
+        } else if (isTask(core)) {
+            serveReadTask(core, dh, a4);
         } else {
             serveRead(core, head, dh, a4);
         }
@@ -785,7 +963,7 @@ void serveRequest(u32 core, u32 notify) {
             reply(core, head, was, 0, 0);
         }
     } else if (call == abi.PmCallKill) {
-        if (a2 < FirstWorker || a2 > LastWorker) {
+        if (!isProc(a2)) {
             reply(core, head, 0, abi.PmErrBadArgument, 0);
         } else if (procState[a2] == ProcFree) {
             reply(core, head, 0, abi.PmErrNotRunning, 0);
@@ -794,13 +972,58 @@ void serveRequest(u32 core, u32 notify) {
             reply(core, head, 0, 0, 0);
             kill(a2, (a3 & abi.PmKillForce) != 0);
         }
+    } else if (call == abi.PmCallRun) {
+        u32 n = a4;
+        if (n > kept * 4) n = kept * 4;
+        if (n > CmdBytes) n = CmdBytes;
+        for (u32 i : 0..n) {
+            cmdBuf[i] = reqByte(i);
+        }
+        (u32 target, u32 err) = runCommand(n, core, (a2 & abi.PmRunBackground) != 0);
+        reply(core, head, target, err, 0);
+    } else if (call == abi.PmCallWait) {
+        if (stopAsked[core] != 0) {
+            reply(core, head, 0, abi.PmErrInterrupted, 0);       // As a read
+        } else if (!isProc(a2) || a2 == core) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+        } else if (procState[a2] == ProcFree) {
+            if (procRan[a2]) {
+                reply(core, head, procExit[a2], 0, 0);
+            } else {
+                reply(core, head, 0, abi.PmErrNotRunning, 0);
+            }
+        } else {
+            // Answered when it ends (ended)
+            procState[core] = ProcWaitingForOs;
+            waitHeader[core] = head;
+            waitTarget[core] = a2;
+        }
+    } else if (call == abi.PmCallYield) {
+        // A task gives way in taskCall, after every call
+        reply(core, head, 0, 0, 0);
+    } else if (call == abi.PmCallStopClear) {
+        stopAsked[core] = 0;
+        stopWarned[core] = false;
+        reply(core, head, 0, 0, 0);
+    } else if (call == abi.PmCallProcesses) {
+        serveProcesses(core, head, a4);
+    } else if (call == abi.PmCallForeground) {
+        if (!isProc(a2)) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+        } else if (procState[a2] == ProcFree) {
+            reply(core, head, 0, abi.PmErrNotRunning, 0);
+        } else {
+            u32 was = consoleOwner;
+            consoleOwner = a2;
+            procBackground[a2] = a2 != core;
+            reply(core, head, was, 0, 0);
+        }
     } else if (call == abi.PmCallMeta) {
         u32 bytes = a2;
         if (bytes > kept * 4) bytes = kept * 4;
         serveMeta(core, head, bytes, a4);
     } else {
-        puts("worker ");
-        putDec(core);
+        putProc(core);
         puts(": OS call ");
         putHex(call);
         puts(", not known\n");
@@ -822,7 +1045,15 @@ void serveConsoleRead() {
 // Stops `core`'s program (kill, decision C): with `force`, resets the core
 // (kill --force, 601); otherwise asks it to stop (an MBOX on PmVectorStop,
 // PM-643), ending a console read it waits in first, with PmErrInterrupted.
+// A task (phase 7, step 2) ends at once with `force`; otherwise at the end of
+// the OS call it is in, or of its next one (taskCall).
 void kill(u32 core, bool force) {
+    if (isTask(core) && force) {
+        taskFinish(core, abi.PmExitStopped, false);
+        putProc(core);
+        puts(": ended (kill --force)\n");
+        return;
+    }
     // A core still loading (a load that failed part way) only a reset frees
     if (force || procState[core] == ProcLoading) {
         u32 state = procState[core];
@@ -831,13 +1062,14 @@ void kill(u32 core, bool force) {
         pending[core] = 0;
         HwUnmask();
         readRoom[core] = 0;
+        waitHeader[core] = 0;
         stopAsked[core] = 0;
         conMode[core] = abi.PmConsoleNormal;
         closeFiles(core);
         procState[core] = ProcFree;
         if (state != ProcLoading && state != ProcFree) running = running - 1;
-        puts("worker ");
-        putDec(core);
+        ended(core, abi.PmExitStopped);
+        putProc(core);
         puts(": reset (kill --force)\n");
         return;
     }
@@ -846,7 +1078,15 @@ void kill(u32 core, bool force) {
         procState[core] = ProcRunning;
         reply(core, readHeader[core], 0, abi.PmErrInterrupted, 0);
     }
-    HwMbox(0, core | (abi.PmVectorStop << 8));
+    if (waitHeader[core] != 0) {
+        u32 head = waitHeader[core];
+        waitHeader[core] = 0;
+        procState[core] = ProcRunning;
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+    }
+    // A task stops at the end of the OS call it is in, or its next one
+    // (taskCall); a worker's stub is told
+    if (isWorker(core)) HwMbox(0, core | (abi.PmVectorStop << 8));
     stopAsked[core] = HwTicks() + 1;
     stopWarned[core] = false;
 }
@@ -854,12 +1094,11 @@ void kill(u32 core, bool force) {
 // On a tick: "still stopping" for a stop asked StopWarnTicks ago and not yet
 // done (PM-642: no more than that; kill --force, or Ctrl-C again, resets it)
 void checkStops() {
-    for (u32 core : FirstWorker..LastWorker + 1) {
-        if (stopAsked[core] != 0 && !stopWarned[core] &&
+    for (u32 core : FirstWorker..MaxProcs) {
+        if (isProc(core) && stopAsked[core] != 0 && !stopWarned[core] &&
             HwTicks() - (stopAsked[core] - 1) >= StopWarnTicks) {
             stopWarned[core] = true;
-            puts("worker ");
-            putDec(core);
+            putProc(core);
             puts(": still stopping\n");
         }
     }
@@ -876,6 +1115,21 @@ void putTrap(u32 n) {
         putDec(n);
         puts(" (not handled)");
     }
+}
+
+// `core`'s program has ended with `status`: a wait for it is answered, and
+// the console goes back to whoever ran it, if it had it
+void ended(u32 core, u32 status) {
+    procExit[core] = status;
+    for (u32 c : FirstWorker..MaxProcs) {
+        if (isProc(c) && waitHeader[c] != 0 && waitTarget[c] == core) {
+            u32 head = waitHeader[c];
+            waitHeader[c] = 0;
+            procState[c] = ProcRunning;
+            reply(c, head, status, 0, 0);
+        }
+    }
+    if (consoleOwner == core) consoleOwner = procParent[core];
 }
 
 void serveExit(u32 core, u32 notify) {
@@ -897,14 +1151,13 @@ void serveExit(u32 core, u32 notify) {
         get();
         len = len - 1;
     }
-    procExit[core] = status;
     closeFiles(core);
     procState[core] = ProcFree;
     stopAsked[core] = 0;
+    ended(core, status);
     conMode[core] = abi.PmConsoleNormal;
     running = running - 1;
-    puts("worker ");
-    putDec(core);
+    putProc(core);
     puts(": ");
     if (status == abi.PmExitStopped) {
         puts("stopped, ");
@@ -1002,11 +1255,7 @@ void startThinsrv() {
     }
 }
 
-// A program from ThinServer (kernel.md, 6.6): StubOS's run variable,
-// "name args", names /boot/prog/<name>.prg. Its header is read and checked
-// first; then the Load notify and the first message (the PmLoad header and
-// the image's header), and the rest of the file goes from the I/O core's
-// channel straight to the worker's, a message a block (thinsrv.readTo).
+// A program from ThinServer: its image's header, read first
 u8 imageHead[68];
 
 // Word `i` of imageHead
@@ -1025,71 +1274,151 @@ u32 addPath(u32 k, string s) {
     return k + i;
 }
 
-// Says why the program `run` names wasn't loaded
+// Says why a program couldn't be run
 void loadFailed(string why) {
-    puts("load: ");
+    puts("run: ");
     puts(pathBuf);
     puts(": ");
     puts(why);
     puts("\n");
 }
 
-// Loads the program StubOS's run variable (at `at`) names onto `core`;
-// false when it couldn't
-bool loadFile(u32 core, u32 at) {
-    // The arguments: run's words, each NUL-ended (the first is the name)
+// The name in cmdBuf (its first `n` bytes) as ThinServer's path, in pathBuf
+// (devices_and_files.md 9.1): a name with no '/' is /boot/prog/<name>.prg;
+// otherwise /boot/ and /device/thinsrv/files/ are the server's root, and a
+// path with no leading '/' is in /boot. False for a path elsewhere.
+bool mapName(u32 n) {
+    bool slash = false;
+    for (u32 i : 0..n) {
+        if (cmdBuf[i] == 47) slash = true;
+    }
+    u32 k = 0;
+    u32 from = 0;
+    if (!slash) {
+        k = addPath(0, "prog/");
+    } else if (cmdBuf[0] == 47) {
+        if (cmdPrefix(n, "/boot/")) {
+            from = 6;
+        } else if (cmdPrefix(n, "/device/thinsrv/files/")) {
+            from = 22;
+        } else {
+            return false;
+        }
+    }
+    while (from < n && k + 5 < pathBuf.capacity) {
+        pathBuf[k] = cmdBuf[from];
+        k = k + 1;
+        from = from + 1;
+    }
+    if (!slash) k = addPath(k, ".prg");
+    pathBuf[k] = 0;
+    return true;
+}
+
+// Whether cmdBuf's first `n` bytes start with `prefix`
+bool cmdPrefix(u32 n, string prefix) {
+    if (n < prefix.len) return false;
+    for (u32 i : 0..prefix.len) {
+        if (cmdBuf[i] != prefix[i]) return false;
+    }
+    return true;
+}
+
+// The first free worker, or 0
+u32 freeWorker() {
+    for (u32 core : FirstWorker..LastWorker + 1) {
+        if (procState[core] == ProcFree) return core;
+    }
+    return 0;
+}
+
+// A command line's words, NUL-ended (argBuf), before it has a process
+u8 argBuf[128];
+
+// The first free task slot, or NoTask
+u32 freeTask() {
+    for (u32 t : 0..MaxTasks) {
+        if (taskState[t] == TaskFree) return t;
+    }
+    return NoTask;
+}
+
+// Runs the command line in cmdBuf (`len` bytes, "name args") (kernel.md
+// 6.6): its words are the arguments, each NUL-ended (the first is its name).
+// Its image's header is read and checked first. A program goes to a free
+// worker: the Load notify and the first message (the PmLoad header and the
+// image's header), and the rest of the file goes from the I/O core's channel
+// straight to the worker's, a message a block (thinsrv.readTo). A mini
+// program becomes a task in core 0 (startModule). Its process id and the
+// error (abi.DeviceErrNone when it runs).
+(u32, u32) runCommand(u32 len, u32 parent, bool background) {
+    if (!thinsrv.isUp()) return (0, abi.DeviceErrNotFound);
+    // The arguments
     u32 n = 0;
-    u32 i = 0;
+    u32 nameLen = 0;
     bool inWord = false;
-    while (peek8(at + i) != 0 && n + 2 < ArgBytes) {
-        u32 c = peek8(at + i);
+    bool first = true;
+    for (u32 i : 0..len) {
+        u32 c = cmdBuf[i];
+        if (c == 0) break;
         if (c == 32) {
             if (inWord) {
-                procArgs[core * ArgBytes + n] = 0;
+                argBuf[n] = 0;
                 n = n + 1;
+                first = false;
             }
             inWord = false;
-        } else {
-            procArgs[core * ArgBytes + n] = c;
+        } else if (n + 2 < ArgBytes) {
+            argBuf[n] = c;
             n = n + 1;
+            if (first) nameLen = n;
             inWord = true;
         }
-        i = i + 1;
     }
     if (inWord) {
-        procArgs[core * ArgBytes + n] = 0;
+        argBuf[n] = 0;
         n = n + 1;
     }
-    if (n == 0) return false;
-    procArgsLen[core] = n;
-    readRoom[core] = 0;
-
-    // The path, ThinServer's: prog/<name>.prg
-    u32 k = addPath(0, "prog/");
-    u32 j = 0;
-    while (procArgs[core * ArgBytes + j] != 0 && k + 5 < pathBuf.capacity) {
-        pathBuf[k] = procArgs[core * ArgBytes + j];
-        k = k + 1;
-        j = j + 1;
+    if (n == 0) return (0, abi.PmErrBadArgument);
+    // The name, as a path
+    for (u32 i : 0..nameLen) {
+        cmdBuf[i] = argBuf[i];
     }
-    k = addPath(k, ".prg");
-    pathBuf[k] = 0;
+    if (!mapName(nameLen)) {
+        pathBuf[0] = 0;
+        return (0, abi.DeviceErrNotFound);
+    }
 
     (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) {
         loadFailed("not found");
-        return false;
+        return (0, err);
     }
     (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
     u32 kind = headWord(abi.PmImageFormatVersionOffset / 4) >> 16;
     u32 size = headWord(abi.PmImageSizeOffset / 4);
+    bool module = kind == abi.PmKindMiniProgram || kind == abi.PmKindMonitor;
     if (rerr != abi.DeviceErrNone || got != abi.PmImageHeaderBytes ||
-        headWord(0) != abi.PmImageMagic || kind != abi.PmKindProgram ||
+        headWord(0) != abi.PmImageMagic || (kind != abi.PmKindProgram && !module) ||
         size < abi.PmImageHeaderBytes || size % 4 != 0) {
         thinsrv.close(dh);
-        loadFailed("not a program image");
-        return false;
+        loadFailed("not a program or a mini program");
+        return (0, abi.PmErrBadImage);
     }
+    if (module) {
+        (u32 p, u32 merr) = startModule(dh, size, n, parent, background);
+        thinsrv.close(dh);
+        return (p, merr);
+    }
+    u32 core = freeWorker();
+    if (core == 0) {
+        thinsrv.close(dh);
+        return (0, abi.PmErrNoFreeCore);
+    }
+    setArgs(core, n);
+    readRoom[core] = 0;
+    procParent[core] = parent;
+    procBackground[core] = background;
     u32 words = size / 4;
     u32 headWords = abi.PmImageHeaderBytes / 4;
     u32 base = headWord(abi.PmImageLoadAddressOffset / 4);
@@ -1100,10 +1429,10 @@ bool loadFile(u32 core, u32 at) {
     HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
            core | (abi.PmVectorNotify << 8));
     u32 head = header(abi.PmCallLoad, core, loadSeq);
-    u32 len = abi.PmLoadHeaderBytes / 4 + headWords;
-    if (words > headWords) len = len | (1 << abi.PmLenMoreShift);
+    u32 msgLen = abi.PmLoadHeaderBytes / 4 + headWords;
+    if (words > headWords) msgLen = msgLen | (1 << abi.PmLenMoreShift);
     put(head);
-    put(len);
+    put(msgLen);
     put(base);                                                  // Address
     put(size);                                                  // Size
     put(base + headWord(abi.PmImageEntryOffset / 4));           // Entry
@@ -1117,15 +1446,324 @@ bool loadFile(u32 core, u32 at) {
         (u32 sent, u32 serr) = thinsrv.readTo(dh, size - abi.PmImageHeaderBytes,
                                               abi.PmChanCore0Workers, head);
         if (serr != abi.DeviceErrNone) {
-            // The worker waits for the rest; step 4's kill frees it
+            // The worker waits for the rest: kill --force frees it
             thinsrv.close(dh);
             loadFailed("the read failed part way, the worker is left loading");
-            return false;
+            return (0, serr);
         }
     }
     thinsrv.close(dh);
     started(core, size);
-    return true;
+    return (core, abi.DeviceErrNone);
+}
+
+// Process `p`'s arguments: argBuf's first `n` bytes
+void setArgs(u32 p, u32 n) {
+    for (u32 i : 0..n) {
+        procArgs[p * ArgBytes + i] = argBuf[i];
+    }
+    procArgsLen[p] = n;
+}
+
+// ---------------------------------------------------------------------------
+// Mini programs: core 0's tasks (phase 7, step 2; modules.md 7.3, 7.5, 7.6)
+// ---------------------------------------------------------------------------
+
+// Sum32 of the `bytes` at `at` (contracts.md, Images): the words added,
+// with the two checksum words counted as 0
+u32 sum32(u32 at, u32 bytes) {
+    u32 sum = 0;
+    u32 i = 0;
+    while (i < bytes) {
+        if (i != abi.PmImageHeaderChecksumOffset && i != abi.PmImageFileChecksumOffset) {
+            sum = sum + peek32(at + i);
+        }
+        i = i + 4;
+    }
+    return sum;
+}
+
+// Whether the NUL-ended string at `at` is `s`
+bool nameIs(u32 at, string s) {
+    for (u32 i : 0..s.len) {
+        if (peek8(at + i) != s[i]) return false;
+    }
+    return peek8(at + s.len) == 0;
+}
+
+// Says why a module can't be loaded; the error
+u32 moduleFailed(string why) {
+    loadFailed(why);
+    return abi.PmErrBadImage;
+}
+
+// Checks the module at `mem` (`size` bytes; its header in imageHead too),
+// then relocates it there and links its host import to the kernel's
+// allocator (PM-619). Libraries in core 0 come later: any other import is
+// refused. The error.
+u32 linkModule(u32 mem, u32 size) {
+    if (headWord(abi.PmImageLoadAddressOffset / 4) != 0) {
+        return moduleFailed("a module's LoadAddress must be 0");
+    }
+    if (sum32(mem, abi.PmImageHeaderBytes) != headWord(abi.PmImageHeaderChecksumOffset / 4) ||
+        sum32(mem, size) != headWord(abi.PmImageFileChecksumOffset / 4)) {
+        return moduleFailed("its checksums don't match");
+    }
+    u32 entry = headWord(abi.PmImageEntryOffset / 4);
+    if (entry < abi.PmImageHeaderBytes || entry >= size || entry % 2 != 0) {
+        return moduleFailed("its entry is outside it");
+    }
+    // The relocation table: the count, then the offset of each word to relocate
+    u32 relocs = headWord(abi.PmImageRelocsOffset / 4);
+    if (relocs != 0) {
+        if (relocs < abi.PmImageHeaderBytes || relocs % 4 != 0 || relocs + 4 > size) {
+            return moduleFailed("its relocation table is outside it");
+        }
+        u32 count = peek32(mem + relocs);
+        if (count > (size - relocs - 4) / 4) {
+            return moduleFailed("its relocation table runs past its end");
+        }
+        for (u32 i : 0..count) {
+            u32 off = peek32(mem + relocs + abi.PmRelocsFixedBytes + i * 4);
+            if (off % 4 != 0 || off < abi.PmImageHeaderBytes || off + 4 > relocs) {
+                return moduleFailed("a relocation is outside it");
+            }
+        }
+        for (u32 i : 0..count) {
+            u32 off = peek32(mem + relocs + abi.PmRelocsFixedBytes + i * 4);
+            poke32(mem + off, peek32(mem + off) + mem);
+        }
+    }
+    // The import table: the count, then a PmImport entry for each
+    u32 imports = headWord(abi.PmImageImportsOffset / 4);
+    if (imports != 0) {
+        if (imports < abi.PmImageHeaderBytes || imports % 4 != 0 || imports + 4 > size) {
+            return moduleFailed("its import table is outside it");
+        }
+        u32 count = peek32(mem + imports);
+        if (count > (size - imports - 4) / abi.PmImportEntryBytes) {
+            return moduleFailed("its import table runs past its end");
+        }
+        for (u32 i : 0..count) {
+            u32 e = mem + imports + 4 + i * abi.PmImportEntryBytes;
+            u32 slot = peek32(e + abi.PmImportSlotOffset);
+            u32 name = peek32(e + abi.PmImportNameOffset);
+            if (slot % 4 != 0 || slot < abi.PmImageHeaderBytes || slot + 4 > size ||
+                name < abi.PmImageHeaderBytes || name >= size) {
+                return moduleFailed("an import is outside it");
+            }
+            if (!nameIs(mem + name, "host")) {
+                return moduleFailed("it imports a library: libraries in core 0 come later");
+            }
+            if (peek16(e + abi.PmImportVersionMajorOffset) != abi.PmHostVersionMajor ||
+                peek16(e + abi.PmImportVersionMinorOffset) > abi.PmHostVersionMinor) {
+                return moduleFailed("it was built for another version of the host interface");
+            }
+            poke32(mem + slot, HwHost());
+        }
+    }
+    return abi.DeviceErrNone;
+}
+
+// Loads the mini program whose file is open as `dh` (`size` bytes; its
+// header read already, into imageHead) into core 0's memory, with its BSS
+// zeroed and a stack of its own, and starts it as a task, argBuf's first `n`
+// bytes its arguments. Its process id and the error.
+(u32, u32) startModule(u32 dh, u32 size, u32 n, u32 parent, bool background) {
+    u32 t = freeTask();
+    if (t == NoTask) {
+        loadFailed("no free task in core 0");
+        return (0, abi.PmErrNoFreeCore);
+    }
+    u32 bss = headWord(abi.PmImageBssBytesOffset / 4);
+    u32 stackBytes = headWord(abi.PmImageStackBytesOffset / 4);
+    if (stackBytes == 0) stackBytes = TaskStackBytes;
+    if (size > 0x100000 || bss > 0x100000 || stackBytes > 0x100000) {
+        loadFailed("it needs more memory than core 0 has");
+        return (0, abi.PmErrNoMemory);
+    }
+    stackBytes = (stackBytes + 3) & 0xFFFFFFFC;
+    u32 mem = HwAlloc(size + bss);
+    if (mem == 0) {
+        loadFailed("no room in core 0 for it");
+        return (0, abi.PmErrNoMemory);
+    }
+    u32 stack = HwAlloc(stackBytes);
+    if (stack == 0) {
+        HwFree(mem);
+        loadFailed("no room in core 0 for its stack");
+        return (0, abi.PmErrNoMemory);
+    }
+    // The image: its header, read already, then the rest of the file
+    for (u32 i : 0..abi.PmImageHeaderBytes / 4) {
+        poke32(mem + i * 4, headWord(i));
+    }
+    u32 done = abi.PmImageHeaderBytes;
+    u32 err = abi.DeviceErrNone;
+    while (done < size && err == abi.DeviceErrNone) {
+        u32 k = size - done;
+        if (k > DataBytes) k = DataBytes;
+        (u32 got, u32 rerr) = thinsrv.read(dh, outBytes[..k]);
+        u32 i = 0;
+        while (i + 3 < got) {
+            poke32(mem + done + i, outBytes[i] | (outBytes[i + 1] << 8) |
+                   (outBytes[i + 2] << 16) | (outBytes[i + 3] << 24));
+            i = i + 4;
+        }
+        done = done + got;
+        err = rerr;
+        if (got != k && err == abi.DeviceErrNone) err = abi.PmErrBadImage;
+    }
+    if (err == abi.DeviceErrNone) {
+        err = linkModule(mem, size);
+    } else {
+        loadFailed("the read failed part way");
+    }
+    if (err != abi.DeviceErrNone) {
+        HwFree(stack);
+        HwFree(mem);
+        return (0, err);
+    }
+
+    // Its stack, as HwToKernel leaves one (kernel_hw.asm): R10 to R5, then
+    // R14. R5 is the entry, and R14 _KTaskStart, which calls it.
+    u32 p = FirstTask + t;
+    poke32(stack, StackGuard);
+    u32 sp = stack + stackBytes - 28;
+    for (u32 i : 0..5) {
+        poke32(sp + i * 4, 0);
+    }
+    poke32(sp + 20, mem + headWord(abi.PmImageEntryOffset / 4));
+    poke32(sp + 24, HwTaskStart());
+    taskSp[t] = sp;
+    taskMem[t] = mem;
+    taskStack[t] = stack;
+    taskReplied[t] = false;
+    taskState[t] = TaskReady;
+    setArgs(p, n);
+    readRoom[p] = 0;
+    waitHeader[p] = 0;
+    stopAsked[p] = 0;
+    stopWarned[p] = false;
+    conMode[p] = abi.PmConsoleNormal;
+    procParent[p] = parent;
+    procBackground[p] = background;
+    started(p, size);
+    return (p, abi.DeviceErrNone);
+}
+
+// Runs each task that can go on, until it gives way, and frees each that has
+// ended. A task that has overwritten its stack's guard word is ended.
+void runTasks() {
+    for (u32 t : 0..MaxTasks) {
+        if (taskState[t] == TaskReady) {
+            curTask = t;
+            taskState[t] = TaskRunning;
+            HwToTask(t);
+            curTask = NoTask;
+            if (taskState[t] != TaskDone && peek32(taskStack[t]) != StackGuard) {
+                putProc(FirstTask + t);
+                puts(": its stack overflowed\n");
+                taskFinish(FirstTask + t, abi.PmExitStopped, true);
+            }
+        }
+        if (taskState[t] == TaskDone) {
+            HwFree(taskStack[t]);
+            HwFree(taskMem[t]);
+            taskState[t] = TaskFree;
+        }
+    }
+}
+
+// Whether a task can go on
+bool tasksReady() {
+    for (u32 t : 0..MaxTasks) {
+        if (taskState[t] == TaskReady) return true;
+    }
+    return false;
+}
+
+// Task `p` has ended with `status` (it returned, it was stopped, or kill
+// --force): its files are closed, a wait for it is answered, and the kernel
+// frees it (runTasks). Called by the task itself, or by the kernel. With
+// `report`, the console says so.
+void taskFinish(u32 p, u32 status, bool report) {
+    u32 t = p - FirstTask;
+    if (taskState[t] == TaskFree || taskState[t] == TaskDone) return;
+    taskState[t] = TaskDone;
+    closeFiles(p);
+    readRoom[p] = 0;
+    waitHeader[p] = 0;
+    stopAsked[p] = 0;
+    conMode[p] = abi.PmConsoleNormal;
+    procState[p] = ProcFree;
+    running = running - 1;
+    ended(p, status);
+    if (!report) return;
+    putProc(p);
+    puts(": ");
+    if (status == abi.PmExitStopped) puts("stopped, ");
+    puts("exit ");
+    putHex(status);
+    puts("\n");
+}
+
+// The running task's ModuleMain has returned `status` (kernel_hw.asm's
+// _KTaskStart): the task ends, and never runs again
+void taskReturned(u32 status) {
+    u32 t = curTask;
+    taskFinish(FirstTask + t, status, true);
+    while (true) {
+        HwToKernel(t);
+    }
+}
+
+// TRAP 1 from the running task: an OS call (PM-646), served as a worker's
+// is (serveCall), its out bytes read from the task's memory and its in bytes
+// written there (taskReply). A call that waits gives way until its answer
+// comes; every call gives way once after, so the workers are served between
+// a task's calls. A stop asked for meanwhile ends the task here, as the stub
+// ends a program at the end of a call. The result and the error.
+(u32, u32) taskCall(u32 call, u32 a2, u32 a3, u32 a4) {
+    if (curTask == NoTask) return (0, abi.PmErrBadCall);
+    u32 t = curTask;
+    u32 p = FirstTask + t;
+    if (call == abi.PmCallExit) taskReturned(a2);
+    u32 kept = 0;
+    if ((call & abi.PmCallOut) != 0) {
+        u32 bytes = a4;
+        if ((call & abi.PmCallIn) != 0) bytes = a2;
+        if (bytes > DataBytes) bytes = DataBytes;
+        kept = (bytes + 3) / 4;
+        for (u32 w : 0..kept) {
+            u32 v = 0;
+            for (u32 j : 0..4) {
+                if (w * 4 + j < bytes) v = v | (peek8(a3 + w * 4 + j) << (j * 8));
+            }
+            reqWords[w] = v;
+        }
+    }
+    taskIn[t] = a3;
+    taskRoom[t] = 0;
+    if ((call & abi.PmCallIn) != 0) taskRoom[t] = a4;
+    taskReplied[t] = false;
+    // The header: only whether there is one matters for a task (0: none)
+    serveCall(p, abi.PmMsgCallMask | call, call, a2, a3, a4, kept);
+    while (!taskReplied[t] && taskState[t] != TaskDone) {
+        taskState[t] = TaskBlocked;
+        HwToKernel(t);
+    }
+    if (taskState[t] != TaskDone) {
+        taskState[t] = TaskReady;
+        HwToKernel(t);
+    }
+    if (taskState[t] != TaskDone && stopAsked[p] != 0) {
+        taskFinish(p, abi.PmExitStopped, true);
+    }
+    while (taskState[t] == TaskDone) {
+        HwToKernel(t);                  // Never runs again
+    }
+    return (taskResult[t], taskError[t]);
 }
 
 // True when StubOS's variable `name` is `value`
@@ -1156,22 +1794,33 @@ void chooseConsole() {
 u32 main() {
     puts("ParticleMan kernel\n");
     for (u32 core : 0..MaxCores) {
-        procState[core] = ProcFree;
         pending[core] = 0;
-        conMode[core] = abi.PmConsoleNormal;
-        stopAsked[core] = 0;
     }
-    for (u32 i : 0..MaxCores * FilesEach) {
+    for (u32 p : 0..MaxProcs) {
+        procState[p] = ProcFree;
+        conMode[p] = abi.PmConsoleNormal;
+        stopAsked[p] = 0;
+    }
+    for (u32 i : 0..MaxProcs * FilesEach) {
         procFile[i] = 0;
     }
+    for (u32 t : 0..MaxTasks) {
+        taskState[t] = TaskFree;
+    }
     HwInstallNotify();
+    HwInstallOsCall();
     ticksSeen = HwTicks();
     startThinsrv();
     chooseConsole();
     u32 run = envValue("run");
     if (run != 0 && thinsrv.isUp()) {
         // The program StubOS's run variable names, from ThinServer
-        loadFile(FirstWorker, run);
+        u32 n = 0;
+        while (peek8(run + n) != 0 && n < CmdBytes) {
+            cmdBuf[n] = peek8(run + n);
+            n = n + 1;
+        }
+        runCommand(n, 0, false);
     } else {
         // The compiled-in programs, the background one first: the program
         // started last has the console
@@ -1179,7 +1828,10 @@ u32 main() {
         load(FirstWorker, BootProgram, "prog_hello\0one\0two\0", 19);
     }
     while (running > 0) {
+        runTasks();
+        if (running == 0) break;
         u32 core = nextPending();
+        if (core == NothingYet) continue;
         if (core == 0) {
             serveConsoleRead();
             continue;

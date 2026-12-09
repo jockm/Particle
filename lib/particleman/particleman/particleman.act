@@ -1,0 +1,172 @@
+// lib/particleman/particleman/particleman.act
+// The particleman package (toolchain.md 13.2, item 10; phase 7, step 1): the
+// OS calls as Action functions. Each is the built-in osCall (PM-647), a TRAP
+// 1, which the worker stub sends to core 0, and which in core 0 the kernel
+// serves itself (PM-646): so programs and modules use the same code.
+//
+// A call that can fail gives its error after its result: abi.DeviceErr
+// values (0 is success, under 32) and the abi.PmErr ones. A buffer is an
+// array: its address and its length go to the call (kernel.md 6.3; PM-636).
+
+package particleman;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// ---------------------------------------------------------------------------
+// The console (kernel.md 6.5)
+// ---------------------------------------------------------------------------
+
+// Writes `s` to the console (up to its NUL): the bytes written. A
+// background process's writes are dropped and reported as written.
+pub u32 print(string s) {
+    (u32 n, _) = osCall(abi.PmCallConsoleWrite, 0, s, s.len);
+    return n;
+}
+
+// Writes the first `n` bytes of `buf` to the console
+pub (u32, u32) write(u8 buf[], u32 n) {
+    if (n > buf.len) n = buf.len;
+    (u32 r, u32 e) = osCall(abi.PmCallConsoleWrite, 0, buf, n);
+    return (r, e);
+}
+
+// Reads from the console into `buf`: waits for at least one byte
+pub (u32, u32) read(u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallConsoleRead, 0, buf, buf.len);
+    return (r, e);
+}
+
+// The console's mode for this process (abi.PmConsoleNormal or
+// abi.PmConsoleRaw, PM-640): the mode it had
+pub (u32, u32) consoleMode(u32 mode) {
+    (u32 r, u32 e) = osCall(abi.PmCallConsoleMode, mode, 0, 0);
+    return (r, e);
+}
+
+// ---------------------------------------------------------------------------
+// Arguments and the environment
+// ---------------------------------------------------------------------------
+
+// The program's arguments into `buf`, each ending in a NUL (the first is its
+// name): the bytes
+pub (u32, u32) args(u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallGetArgs, 0, buf, buf.len);
+    return (r, e);
+}
+
+// The value of environment variable `name` into `buf` (no NUL): its bytes.
+// `buf` holds the name on the way there, so it must be at least as long.
+pub (u32, u32) getEnv(string name, u8 buf[]) {
+    u32 n = name.len;
+    if (n > buf.len) return (0, abi.PmErrBadArgument);
+    for (u32 i : 0..n) {
+        buf[i] = name[i];
+    }
+    (u32 r, u32 e) = osCall(abi.PmCallGetEnv, n, buf, buf.len);
+    return (r, e);
+}
+
+// ---------------------------------------------------------------------------
+// Files (contracts.md, "The file calls")
+// ---------------------------------------------------------------------------
+
+// Opens `path` (abi.PmOpen flags): the process's handle
+pub (u32, u32) open(string path, u32 flags) {
+    (u32 r, u32 e) = osCall(abi.PmCallOpen, flags, path, path.len);
+    return (r, e);
+}
+
+pub u32 close(u32 h) {
+    (_, u32 err) = osCall(abi.PmCallClose, h, 0, 0);
+    return err;
+}
+
+// Reads from handle `h` into `buf`: the bytes read, fewer at the end
+pub (u32, u32) readFile(u32 h, u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallRead, h, buf, buf.len);
+    return (r, e);
+}
+
+// Writes the first `n` bytes of `buf` to handle `h`
+pub (u32, u32) writeFile(u32 h, u8 buf[], u32 n) {
+    if (n > buf.len) n = buf.len;
+    (u32 r, u32 e) = osCall(abi.PmCallWrite, h, buf, n);
+    return (r, e);
+}
+
+pub (u32, u32) position(u32 h) {
+    (u32 r, u32 e) = osCall(abi.PmCallPosition, h, 0, 0);
+    return (r, e);
+}
+
+pub (u32, u32) relocate(u32 h, u32 to) {
+    (u32 r, u32 e) = osCall(abi.PmCallRelocate, h, to, 0);
+    return (r, e);
+}
+
+// The next entry of the open container `h` into `buf`: the abi.PmEntry
+// layout, then its name and a NUL; 0 bytes at the end
+pub (u32, u32) readEntry(u32 h, u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallReadEntry, h, buf, buf.len);
+    return (r, e);
+}
+
+// The metadata of `path` into `buf` (the abi.PmMetaInfo layout). `buf`
+// holds the path on the way there, so it must be at least as long.
+pub (u32, u32) meta(string path, u8 buf[]) {
+    u32 n = path.len;
+    if (n > buf.len) return (0, abi.PmErrBadArgument);
+    for (u32 i : 0..n) {
+        buf[i] = path[i];
+    }
+    (u32 r, u32 e) = osCall(abi.PmCallMeta, n, buf, buf.len);
+    return (r, e);
+}
+
+// ---------------------------------------------------------------------------
+// Processes (phase 7, step 1). A process is known by its id: a worker's
+// core, or abi.PmProcTaskBase and up for a task in core 0 (step 2).
+// ---------------------------------------------------------------------------
+
+// Runs `command` ("name args"; a name with no '/' is /boot/prog/<name>.prg)
+// on a free worker, or a mini program (a .mod, named by its path) as a task
+// in core 0, in the foreground unless `flags` has abi.PmRunBackground: its
+// process id
+pub (u32, u32) run(string command, u32 flags) {
+    (u32 r, u32 e) = osCall(abi.PmCallRun, flags, command, command.len);
+    return (r, e);
+}
+
+// Waits for process `core` to end: its exit status
+pub (u32, u32) wait(u32 core) {
+    (u32 r, u32 e) = osCall(abi.PmCallWait, core, 0, 0);
+    return (r, e);
+}
+
+// The processes into `buf`: an abi.PmProcEntry layout and its name
+// (abi.PmProcNameBytes) for each; the bytes
+pub (u32, u32) processes(u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallProcesses, 0, buf, buf.len);
+    return (r, e);
+}
+
+// Gives the console to process `core` (fg); this process's own id takes it
+// back (bg): the process that had it
+pub (u32, u32) foreground(u32 core) {
+    (u32 r, u32 e) = osCall(abi.PmCallForeground, core, 0, 0);
+    return (r, e);
+}
+
+// Stops process `core` (kill; abi.PmKillForce resets a worker's core, or
+// ends a task at once)
+pub u32 kill(u32 core, u32 flags) {
+    (_, u32 err) = osCall(abi.PmCallKill, core, flags, 0);
+    return err;
+}
+
+// A task in core 0 gives way to the others and to the kernel, then carries
+// on (PM-645); a task that loops must call it in its loop. A program on a
+// worker needn't: there it does nothing.
+pub void yield() {
+    osCall(abi.PmCallYield, 0, 0, 0);
+}

@@ -6,8 +6,9 @@
 // zero page's StopRequested and the program carries on where it was. It
 // looks at requested() at its own safe points, its main loop say, and then
 // saves its work and ends, or calls clear() and carries on. A console read
-// it waits in ends at once with PmErrInterrupted, so it gets to look soon.
-// kill --force (a reset) can't be caught.
+// it waits in ends at once with PmErrInterrupted, so it gets to look soon,
+// and so does one it starts while the stop is pending. kill --force (a
+// reset) can't be caught.
 
 package stop;
 
@@ -24,7 +25,9 @@ pub bool requested() {
     return peek32(abi.PmStubZeroPageBase + abi.PmStubZpStopRequestedOffset) != 0;
 }
 
-// Forgets the stop asked for: the program carries on
+// Forgets the stop asked for, here and in the kernel (PmCallStopClear): the
+// program carries on, and its reads and waits wait again
 pub void clear() {
     poke32(abi.PmStubZeroPageBase + abi.PmStubZpStopRequestedOffset, 0);
+    osCall(abi.PmCallStopClear, 0, 0, 0);
 }

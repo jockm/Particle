@@ -1,0 +1,32 @@
+// apps/particleman/kernel/mod_child.act
+// mod_task's child (phase 7, step 2): a mini program run as a task in core 0.
+// "spin": gives way in a loop until it is stopped (a task that loops must
+// give way, modules.md 7.6); "read": reads a line from the console (Ctrl-C
+// stops it there) and ends with 5; anything else: gives way twice and ends
+// with 7.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+u8 buf[64];
+
+u32 ModuleMain() {
+    (u32 n, _) = particleman.args(buf);
+    u32 second = 0;
+    while (second < n && buf[second] != 0) second = second + 1;
+    second = second + 1;
+    if (second + 4 < n && buf[second] == 115 && buf[second + 1] == 112) {      // "sp"in
+        while (true) {
+            particleman.yield();
+        }
+    }
+    if (second + 4 < n && buf[second] == 114 && buf[second + 1] == 101) {      // "re"ad
+        particleman.print("mod_child: reading\n");
+        (u32 got, _) = particleman.read(buf);
+        return 5;
+    }
+    particleman.yield();
+    particleman.yield();
+    return 7;
+}

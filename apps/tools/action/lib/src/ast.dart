@@ -318,6 +318,13 @@ class Param {
   Param(this.type, this.isPtr, this.name, [this.isOpenArr = false]);
 }
 
+/// The built-in `osCall` (PM-647): ParticleMan's OS call, `TRAP 1` with the
+/// call in R1 and its arguments in R2-R4, giving R1 (the result) and R2 (the
+/// error). Particle only, and only when the program doesn't declare a
+/// function of that name itself. An array or a string passed to it goes as
+/// its address.
+const builtinOsCall = 'osCall';
+
 class FuncDeclNode extends AstNode {
   /// Return type name, or `List<TupleElemType>` for tuple returns.
   Object retType;
@@ -339,6 +346,10 @@ class FuncDeclNode extends AstNode {
   /// `asm ReturnType name(params);`: a prototype for a routine written in
   /// assembly, supplied by an .asm file.
   bool isAsm = false;
+
+  /// A prototype the compiler supplies itself ([builtinOsCall]): its calls
+  /// are generated in place.
+  bool isBuiltin = false;
 
   /// `task name(State t, ...) { ... }`: a coroutine. It returns its status
   /// (a u16) and may pause with yield, waitUntil and pkExit.

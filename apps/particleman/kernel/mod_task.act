@@ -1,0 +1,192 @@
+// apps/particleman/kernel/mod_task.act
+// Phase 7, step 2's test mini program (make test-particleman-tasks): a
+// module (--type module) the kernel loads from ThinServer into core 0 and
+// runs as a task. Run with run="prog/mod/mod_task.mod <args>". It uses the
+// particleman package as a program does (TRAP 1, PM-646): its arguments, a
+// table of function values (words the loader relocates), the heap (the host
+// import, the kernel's allocator), a mini program as a second task, a
+// program on a worker, the process list, kill, a console read (it waits,
+// giving way to the other tasks), Ctrl-C at a task in the foreground, and a
+// file. It exits with 0x600D.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+type BinOp = fn(u32, u32) -> u32;
+
+u32 add(u32 a, u32 b) { return a + b; }
+u32 mul(u32 a, u32 b) { return a * b; }
+
+const BinOp ops[2] = {add, mul};
+
+u8 buf[256];
+u8 out[128];
+u32 outLen = 0;
+
+// Each line goes to the console in one call, so the kernel's own reports
+// (a task gives way after every call) come between lines, not inside them
+void say(string s) {
+    for (u32 i : 0..s.len) {
+        sayChar(s[i]);
+    }
+}
+
+void sayChar(u32 c) {
+    if (outLen < out.len) {
+        out[outLen] = c;
+        outLen = outLen + 1;
+    }
+    if (c == 10) {
+        particleman.write(out, outLen);
+        outLen = 0;
+    }
+}
+
+void sayBytes(u8 b[], u32 n) {
+    for (u32 i : 0..n) {
+        sayChar(b[i]);
+    }
+}
+
+void sayDec(u32 v) {
+    if (v >= 10) sayDec(v / 10);
+    sayChar(48 + v % 10);
+}
+
+void sayHex(u32 v) {
+    say("0x");
+    for (u32 i : 0..8) {
+        u32 d = (v >> ((7 - i) * 4)) & 15;
+        if (d < 10) {
+            sayChar(48 + d);
+        } else {
+            sayChar(55 + d);
+        }
+    }
+}
+
+u32 word(u32 at) {
+    return buf[at] | (buf[at + 1] << 8) | (buf[at + 2] << 16) | (buf[at + 3] << 24);
+}
+
+// Prints the processes: "ps: id state flags name"
+void ps() {
+    (u32 n, _) = particleman.processes(buf);
+    u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
+    u32 at = 0;
+    while (at + each <= n) {
+        say("ps: ");
+        sayDec(word(at + abi.PmProcEntryCoreOffset));
+        say(" ");
+        sayDec(word(at + abi.PmProcEntryStateOffset));
+        say(" ");
+        sayDec(word(at + abi.PmProcEntryFlagsOffset));
+        say(" ");
+        u32 k = 0;
+        while (k < abi.PmProcNameBytes && buf[at + abi.PmProcEntryBytes + k] != 0) k = k + 1;
+        for (u32 i : 0..k) {
+            sayChar(buf[at + abi.PmProcEntryBytes + i]);
+        }
+        say("\n");
+        at = at + each;
+    }
+}
+
+u32 ModuleMain() {
+    // Its arguments
+    (u32 n, _) = particleman.args(buf);
+    for (u32 i : 0..n) {
+        if (buf[i] == 0) buf[i] = 32;
+    }
+    say("mod_task: args ");
+    sayBytes(buf, n);
+    say("\n");
+
+    // Relocated words, and the heap
+    u32 r = ops[1](ops[0](2, 5), 6);
+    u32 xs[] = u32.createArray(100);
+    for (u32 i : 0..100) {
+        xs[i] = i;
+    }
+    xs.resize(200);                     // The host's realloc: kept, then grown
+    for (u32 i : 100..200) {
+        xs[i] = i;
+    }
+    u32 sum = 0;
+    for (u32 i : 0..200) {
+        sum = sum + xs[i];
+    }
+    xs.destroyArray();
+    say("mod_task: ops ");
+    sayDec(r);
+    say(", heap sum ");
+    sayDec(sum);
+    say("\n");
+
+    // A second task, in the background, and a program on a worker, waited for
+    (u32 child, u32 err) = particleman.run("prog/mod/mod_child.mod quiet", abi.PmRunBackground);
+    say("mod_task: mod_child is ");
+    sayDec(child);
+    say("\n");
+    (u32 c, u32 perr) = particleman.run("prog_child one two", 0);
+    (u32 st, _) = particleman.wait(c);
+    say("mod_task: prog_child ended, ");
+    sayHex(st);
+    say("\n");
+    (u32 cst, _) = particleman.wait(child);
+    say("mod_task: mod_child ended, ");
+    sayHex(cst);
+    say("\n");
+
+    // A spinning task: the list, a cooperative stop, then a forced one
+    (u32 spin, _) = particleman.run("prog/mod/mod_child.mod spin", abi.PmRunBackground);
+    (u32 spin2, _) = particleman.run("prog/mod/mod_child.mod spin", abi.PmRunBackground);
+    ps();
+    particleman.kill(spin, 0);
+    (u32 kst, _) = particleman.wait(spin);
+    say("mod_task: stopped, ");
+    sayHex(kst);
+    say("\n");
+    particleman.kill(spin2, abi.PmKillForce);
+    (u32 fst, _) = particleman.wait(spin2);
+    say("mod_task: ended, ");
+    sayHex(fst);
+    say("\n");
+
+    // A console read: the task waits, the others go on
+    say("mod_task: type a line\n");
+    (u32 got, _) = particleman.read(buf);
+    say("mod_task: read ");
+    sayBytes(buf, got);
+
+    // Ctrl-C at the console stops a task in the foreground, in its read, and
+    // the console comes back here
+    (u32 reader, _) = particleman.run("prog/mod/mod_child.mod read", 0);
+    (u32 rst, _) = particleman.wait(reader);
+    say("mod_task: Ctrl-C, ");
+    sayHex(rst);
+    say("\n");
+
+    // A file, written and read back
+    (u32 h, u32 oerr) = particleman.open("mod_task.txt", abi.PmOpenCreate);
+    for (u32 i : 0..5) {
+        buf[i] = 97 + i;
+    }
+    particleman.writeFile(h, buf, 5);
+    particleman.close(h);
+    (u32 h2, _) = particleman.open("mod_task.txt", 0);
+    (u32 got2, u32 ferr) = particleman.readFile(h2, buf);
+    particleman.close(h2);
+    say("mod_task: file ");
+    sayBytes(buf, got2);
+    say("\n");
+
+    // A module that isn't there
+    (_, u32 nerr) = particleman.run("prog/mod/no_such.mod", 0);
+    say("mod_task: no_such.mod, error ");
+    sayDec(nerr);
+    say("\n");
+    return 0x600D;
+}

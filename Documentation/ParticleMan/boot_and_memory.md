@@ -101,6 +101,8 @@ A program doesn't bring a vector table: the stub owns the vectors, and a program
 
 Core 0 needs more memory than a worker: it holds the kernel, the shell, every driver and monitor, and file and packet buffers. 128 KiB is a reasonable start.
 
+As built (phase 7, step 2): the kernel heap is the runtime's allocator (`lib/alloc.asm`), from the end of the kernel's BSS up to 8 KiB below the top of memory (`KStackBytes` in `kernel_hw.asm`), which is left to the kernel's stack. The kernel calls the allocator only when the first free chunk that fits, or its break moved up, stays below that limit, so the break never passes it. A task takes two blocks from it: its image with its BSS, and its stack (the image's `StackBytes`, or 4 KiB when that is 0), with a guard word at the bottom that the kernel checks each time the task gives way. A module's own allocations (its `host` import) come from the same heap. With psim's 128 KiB and the test kernel, which still has its compiled-in programs (its image is about 64 KiB and its BSS about 24 KiB), the heap has about 25 KiB.
+
 ### 5.3 The I/O core
 
 The I/O core is built as small as it can be (616), so that the chip's logic goes to general-purpose cores. It uses **8 KiB of block RAM and no DRAM**: its firmware (ARP, IPv4, UDP and ICMP echo, in assembly) and the ARP table. It stores no frames: it passes each one through, a word at a time, between the MAC and core 0 ([network.md, 11.1](network.md#111-what-it-does)). Its configuration, after Parcore's conductor, the leanest core so far:

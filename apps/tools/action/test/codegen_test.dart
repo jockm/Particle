@@ -5,6 +5,7 @@
 import 'dart:io';
 
 import 'package:action/action.dart';
+import 'package:action/src/particleman_abi.dart' show PmProgramZeroPageBase;
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -952,8 +953,8 @@ void main() {
         void main() { first = 1; second = 2; }
       ''', type: 'program');
       final main = functionBody(asm, 'main');
-      expect(main, contains('LD      R14, 32'));
-      expect(main, contains('LD      R14, 36'));
+      expect(main, contains('LD      R14, $PmProgramZeroPageBase'));
+      expect(main, contains('LD      R14, ${PmProgramZeroPageBase + 4}'));
     });
 
     test('a program needs main, and trap handlers are not supported yet', () {

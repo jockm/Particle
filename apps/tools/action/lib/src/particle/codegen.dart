@@ -298,7 +298,15 @@ class CodeGen extends Checker {
 
   /// Checks [root] (throwing the first error) and generates the complete
   /// assembly program for it.
+  /// The program uses the built-in osCall (not a function of its own), and
+  /// whether its arguments are being generated (an open array goes as its
+  /// address).
+  bool _builtinOsCall = false;
+  bool _osCallArgs = false;
+
   String generate(ProgramNode root) {
+    _builtinOsCall =
+        root.decls.any((d) => d is FuncDeclNode && d.isBuiltin && d.name == builtinOsCall);
     asm.add(
         '; ==============================================================================');
     asm.add('; Compiled from Action source by action');
@@ -1186,6 +1194,12 @@ class CodeGen extends Checker {
   /// import slot, which the loader fills (modules.md, 7.5). The arguments
   /// are already in R1-R4 and on the stack, and a call may clobber R12-R14.
   void _emitCall(String name) {
+    if (name == builtinOsCall && _builtinOsCall) {
+      // The OS call (PM-646, 647): the stub or the kernel serves TRAP 1, which
+      // keeps R3-R10 and R15 and clobbers no more than a call may
+      emit('TRAP    1', 'osCall: R1 = the result, R2 = the error');
+      return;
+    }
     final lib = _libraryOf(name);
     if (lib == null) {
       emit('RCALL   _$name');

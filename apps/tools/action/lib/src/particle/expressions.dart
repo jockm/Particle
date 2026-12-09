@@ -1429,7 +1429,9 @@ extension _Expressions on CodeGen {
     } else {
       final paramSigs = funcSignatures[expr.name]!.params;
       final area = _beginStackArgs(expr.args, paramSigs, 1);
+      _osCallArgs = expr.name == builtinOsCall && _builtinOsCall;
       _genCallArgList(expr.args, paramSigs, 1, area);
+      _osCallArgs = false;
       _emitCall(expr.name);
       _endStackArgs(area);
       if (targetReg != 1) {
@@ -1588,6 +1590,14 @@ extension _Expressions on CodeGen {
   /// Emits one argument's value into [curReg] (and its length into
   /// curReg+1 for an open array parameter).
   void _emitArgValue(AstNode arg, ParamSig pSig, int curReg) {
+    if (_osCallArgs && arg is VarAccessNode && openArrays.contains(arg.name)) {
+      // osCall's buffer, an open array parameter: its address, not its slot's
+      final off = stackOffset - locals[arg.name]!;
+      emitImmediate(curReg, off);
+      emit('ADD     R$curReg, R15');
+      emit('LD32    R$curReg, (R$curReg)', "osCall: the address of open array '${arg.name}'");
+      return;
+    }
     if (pSig.isOpen && pSig.openRank > 1) {
       // An array of more dimensions: its address, then each length
       final name = arg.nodeName;

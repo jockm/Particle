@@ -149,12 +149,20 @@ As built in phase 6, step 3 (the classes of the table above):
 
 ### The process calls
 
-As built in phase 6, step 4:
+As built in phase 6, step 4 (kill, the console mode), phase 7, step 1 (the rest) and step 2 (tasks, `PmCallYield`). A process is known by its id: a worker's core, or `PmProcTaskBase` (16) and up for a task in core 0; "the core" below is either.
 
 | Call | Class | R2 | R3 | R1 |
 |---|---|---|---|---|
 | `PmCallKill` | Scalar | the core | `PmKillForce` to reset it | 0; `PmErrBadArgument` for a core that isn't a worker, `PmErrNotRunning` for one with no program |
 | `PmCallConsoleMode` | Scalar | `PmConsoleNormal` or `PmConsoleRaw` | | the mode it had |
+| `PmCallRun` | Out | `PmRunBackground` | the command line, "name args" | its core (phase 7), or its task's id for a mini program (a `.mod`, step 2); `PmErrNoFreeCore` (no free worker, or no free task), `PmErrNoMemory` (no room in core 0), `DeviceErrNotFound`, `PmErrBadImage` |
+| `PmCallWait` | Scalar | the core | | its exit status, once it has ended; `PmErrInterrupted` if the caller is stopped |
+| `PmCallProcesses` | In | | the buffer, its room | bytes: for each process the `PmProcEntry` layout, then its name (`PmProcNameBytes`) |
+| `PmCallForeground` | Scalar | the core (the caller's own: take it back) | | the core that had the console |
+| `PmCallStopClear` | Scalar | | | 0: the caller carries on after a stop it took itself (`stop.clear()`); until then its console reads and waits end at once with `PmErrInterrupted` |
+| `PmCallYield` | Scalar | | | 0: a task in core 0 has given way to the others and to the kernel (step 2); on a worker it does nothing |
+
+A task makes these calls, and every other, with `TRAP 1` on core 0 (PM-646): the same registers, with no channel between. The kernel reads the out bytes from the task's memory and writes the in bytes there.
 
 What the modes do to Ctrl-C and Ctrl-\, and how a program takes a stop itself, is in [kernel.md, 6.5](kernel.md#65-the-console).
 

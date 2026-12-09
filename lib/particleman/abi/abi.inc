@@ -130,6 +130,12 @@
 .define PmCallGetTime      0x20    ; The time of day: seconds since 1970 (UTC) and milliseconds.
 .define PmCallKill         0x21    ; Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0.
 .define PmCallConsoleMode  0x22    ; Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had.
+.define PmCallRun          0x123    ; Run a program on a free worker, or a mini program (a .mod) as a task in core 0 (out: its command line, "name args"; R2: PmRun flags; phase 7). A name with no '/' is /boot/prog/<name>.prg; a module is named by its path. R1 = its process id (a worker's core, or PmProcTaskBase and up for a task); in the foreground unless PmRunBackground.
+.define PmCallWait         0x24    ; Wait for the program on core R2 to end (phase 7). R1 = its exit status; at once if it has ended.
+.define PmCallProcesses    0x225    ; List the processes (in, phase 7): a PmProcEntry layout and its name (PmProcNameBytes) for each worker with a program, then each task in core 0. R1 = the bytes.
+.define PmCallForeground   0x26    ; Give the console to the program on core R2 (fg, phase 7); the caller's own core takes it back (bg). R1 = the core that had it.
+.define PmCallStopClear    0x27    ; The caller carries on after a stop it took itself (stop.clear(), PM-643): the kernel forgets the stop. While a stop is pending, a console read or a wait ends at once with PmErrInterrupted. R1 = 0.
+.define PmCallYield        0x28    ; A task in core 0 gives way to the others and to the kernel (PM-645), then carries on; for a program on a worker it does nothing. Every OS call a task makes gives way once anyway. R1 = 0.
 .define PmCallLoad         0xF0    ; Internal: core 0 loading an image into a worker (PmLoad layout).
 
 ; KillFlags: PmCallKill's R3.
@@ -138,6 +144,26 @@
 ; ConsoleModes: PmCallConsoleMode's R2 (PM-640).
 .define PmConsoleNormal 0    ; Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core.
 .define PmConsoleRaw    1    ; Ctrl-C reaches the program as a byte (3). Ctrl-\ stops it in either mode.
+
+; RunFlags: PmCallRun's R2.
+.define PmRunBackground 1    ; Leave the console where it is: the program runs muted (&program in the shell).
+
+; ProcStates: A process's state (kernel.md 6.1), in PmProcEntry.
+.define PmProcFree           0    ; No program.
+.define PmProcLoading        1    ; Its image is being loaded.
+.define PmProcRunning        2    ; Running.
+.define PmProcWaitingForOs   3    ; In an OS call that waits: a console read, or waiting for another program.
+.define PmProcStopping       4    ; Its exit is being reported.
+.define PmProcNameBytes      16    ; Bytes of a process's name after its PmProcEntry: the program's name, NUL-padded (cut to 15 bytes).
+.define PmProcTaskBase       16    ; Process ids from here are tasks in core 0 (mini programs); below it, a process id is its worker's core.
+.define PmProcFlagForeground 1    ; PmProcEntry Flags: it has the console.
+.define PmProcFlagStopAsked  2    ; PmProcEntry Flags: a cooperative stop has been asked for.
+
+; ProcEntry: PmCallProcesses's answer: this, then the name (PmProcNameBytes), for each process. Offsets are bytes.
+.define PmProcEntryCoreOffset  0    ; Its core: the process id. (4 bytes)
+.define PmProcEntryStateOffset 4    ; A PmProc state. (4 bytes)
+.define PmProcEntryFlagsOffset 8    ; PmProcFlag bits. (4 bytes)
+.define PmProcEntryBytes       12    ; Bytes in all.
 
 ; ExitReport: The payload of a PmCallExit message (PM-641). Offsets are bytes. A stub before ABI version 2 sent the status alone.
 .define PmExitReportStatusOffset 0    ; The exit status. (4 bytes)
@@ -176,7 +202,7 @@
 .define PmErrBadCall     32    ; Unknown call number.
 .define PmErrBadHandle   33    ; The handle isn't open in this process.
 .define PmErrBadArgument 34    ; An argument is out of range (a length over the buffer, say).
-.define PmErrNoFreeCore  35    ; No worker is free to run a program.
+.define PmErrNoFreeCore  35    ; No worker is free to run a program, or no task slot in core 0 for a mini program.
 .define PmErrNoMemory    36    ; The image or its stack doesn't fit the core's memory.
 .define PmErrBadImage    37    ; The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits).
 .define PmErrInterrupted 38    ; The call was cut short by a stop request.

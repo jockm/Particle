@@ -561,6 +561,36 @@
           "doc": "Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had."
         },
         {
+          "name": "PmCallRun",
+          "value": "0x123",
+          "doc": "Run a program on a free worker, or a mini program (a .mod) as a task in core 0 (out: its command line, \"name args\"; R2: PmRun flags; phase 7). A name with no '/' is /boot/prog/<name>.prg; a module is named by its path. R1 = its process id (a worker's core, or PmProcTaskBase and up for a task); in the foreground unless PmRunBackground."
+        },
+        {
+          "name": "PmCallWait",
+          "value": "0x24",
+          "doc": "Wait for the program on core R2 to end (phase 7). R1 = its exit status; at once if it has ended."
+        },
+        {
+          "name": "PmCallProcesses",
+          "value": "0x225",
+          "doc": "List the processes (in, phase 7): a PmProcEntry layout and its name (PmProcNameBytes) for each worker with a program, then each task in core 0. R1 = the bytes."
+        },
+        {
+          "name": "PmCallForeground",
+          "value": "0x26",
+          "doc": "Give the console to the program on core R2 (fg, phase 7); the caller's own core takes it back (bg). R1 = the core that had it."
+        },
+        {
+          "name": "PmCallStopClear",
+          "value": "0x27",
+          "doc": "The caller carries on after a stop it took itself (stop.clear(), PM-643): the kernel forgets the stop. While a stop is pending, a console read or a wait ends at once with PmErrInterrupted. R1 = 0."
+        },
+        {
+          "name": "PmCallYield",
+          "value": "0x28",
+          "doc": "A task in core 0 gives way to the others and to the kernel (PM-645), then carries on; for a program on a worker it does nothing. Every OS call a task makes gives way once anyway. R1 = 0."
+        },
+        {
           "name": "PmCallLoad",
           "value": "0xF0",
           "doc": "Internal: core 0 loading an image into a worker (PmLoad layout)."
@@ -593,6 +623,95 @@
           "name": "PmConsoleRaw",
           "value": 1,
           "doc": "Ctrl-C reaches the program as a byte (3). Ctrl-\\ stops it in either mode."
+        }
+      ]
+    },
+    {
+      "name": "RunFlags",
+      "doc": "PmCallRun's R2.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmRunBackground",
+          "value": 1,
+          "doc": "Leave the console where it is: the program runs muted (&program in the shell)."
+        }
+      ]
+    },
+    {
+      "name": "ProcStates",
+      "doc": "A process's state (kernel.md 6.1), in PmProcEntry.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmProcFree",
+          "value": 0,
+          "doc": "No program."
+        },
+        {
+          "name": "PmProcLoading",
+          "value": 1,
+          "doc": "Its image is being loaded."
+        },
+        {
+          "name": "PmProcRunning",
+          "value": 2,
+          "doc": "Running."
+        },
+        {
+          "name": "PmProcWaitingForOs",
+          "value": 3,
+          "doc": "In an OS call that waits: a console read, or waiting for another program."
+        },
+        {
+          "name": "PmProcStopping",
+          "value": 4,
+          "doc": "Its exit is being reported."
+        },
+        {
+          "name": "PmProcNameBytes",
+          "value": 16,
+          "doc": "Bytes of a process's name after its PmProcEntry: the program's name, NUL-padded (cut to 15 bytes)."
+        },
+        {
+          "name": "PmProcTaskBase",
+          "value": 16,
+          "doc": "Process ids from here are tasks in core 0 (mini programs); below it, a process id is its worker's core."
+        },
+        {
+          "name": "PmProcFlagForeground",
+          "value": 1,
+          "doc": "PmProcEntry Flags: it has the console."
+        },
+        {
+          "name": "PmProcFlagStopAsked",
+          "value": 2,
+          "doc": "PmProcEntry Flags: a cooperative stop has been asked for."
+        }
+      ]
+    },
+    {
+      "name": "ProcEntry",
+      "doc": "PmCallProcesses's answer: this, then the name (PmProcNameBytes), for each process. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmProcEntry",
+      "size_name": "PmProcEntryBytes",
+      "max_bytes": 12,
+      "fields": [
+        {
+          "name": "Core",
+          "bytes": 4,
+          "doc": "Its core: the process id."
+        },
+        {
+          "name": "State",
+          "bytes": 4,
+          "doc": "A PmProc state."
+        },
+        {
+          "name": "Flags",
+          "bytes": 4,
+          "doc": "PmProcFlag bits."
         }
       ]
     },
@@ -755,7 +874,7 @@
         {
           "name": "PmErrNoFreeCore",
           "value": 35,
-          "doc": "No worker is free to run a program."
+          "doc": "No worker is free to run a program, or no task slot in core 0 for a mini program."
         },
         {
           "name": "PmErrNoMemory",

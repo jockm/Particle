@@ -1,0 +1,17 @@
+// test_oscall_own: a program's own function named osCall is used, not the
+// built-in (PM-647: the built-in, a TRAP 1, is ParticleMan's OS call, and
+// make test-particleman-run tests it). Passes with trap(0); fails with
+// trap(15).
+
+(u32, u32) osCall(u32 call, u32 a2, u32 a3, u32 a4) {
+    return (call + a2, a3 + a4);
+}
+
+void main() {
+    (u32 r, u32 e) = osCall(1, 2, 3, 4);
+    if (r == 3 && e == 7) {
+        trap(0);
+    } else {
+        trap(15);
+    }
+}

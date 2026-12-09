@@ -851,6 +851,8 @@ class Checker {
   /// (LLVM), and assembly routines and trap handlers (Particle).
   void _checkTargetDecls(List<FuncDeclNode> funcs) {
     for (final f in funcs) {
+      // The compiler's own (osCall) is no one's declaration
+      if (f.isBuiltin) continue;
       CompileError? err;
       if (f.isVariadic && !f.isExtern) {
         err = CompileError("'${f.name}': only a C function declared 'extern' can take '...'");
