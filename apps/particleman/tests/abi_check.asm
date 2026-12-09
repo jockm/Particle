@@ -7,7 +7,7 @@
 .include "lib/particleman/abi/abi.inc"
 
 .org 0x00000100
-.if (PmAbiVersion) ^ (1)
+.if (PmAbiVersion) ^ (2)
     TRAP    15
 .endif
 .if (PmImageFormatVersion) ^ (1)
@@ -16,10 +16,10 @@
 .if (PmStubZeroPageBase) ^ (0)
     TRAP    15
 .endif
-.if (PmStubZeroPageBytes) ^ (32)
+.if (PmStubZeroPageBytes) ^ (40)
     TRAP    15
 .endif
-.if (PmProgramZeroPageBase) ^ (32)
+.if (PmProgramZeroPageBase) ^ (40)
     TRAP    15
 .endif
 .if (PmTrapWordsBase) ^ (244)
@@ -73,7 +73,13 @@
 .if (PmStubZpNotifyOffset) ^ (28)
     TRAP    15
 .endif
-.if (PmStubZpBytes) ^ (32)
+.if (PmStubZpStopWantedOffset) ^ (32)
+    TRAP    15
+.endif
+.if (PmStubZpStopRequestedOffset) ^ (36)
+    TRAP    15
+.endif
+.if (PmStubZpBytes) ^ (40)
     TRAP    15
 .endif
 .if (PmStubStateIdle) ^ (0)
@@ -98,6 +104,9 @@
     TRAP    15
 .endif
 .if (PmExitTrapBase) ^ (65280)
+    TRAP    15
+.endif
+.if (PmExitStopped) ^ (65283)
     TRAP    15
 .endif
 .if (PmVectorReset) ^ (0)
@@ -292,7 +301,31 @@
 .if (PmCallGetTime) ^ (32)
     TRAP    15
 .endif
+.if (PmCallKill) ^ (33)
+    TRAP    15
+.endif
+.if (PmCallConsoleMode) ^ (34)
+    TRAP    15
+.endif
 .if (PmCallLoad) ^ (240)
+    TRAP    15
+.endif
+.if (PmKillForce) ^ (1)
+    TRAP    15
+.endif
+.if (PmConsoleNormal) ^ (0)
+    TRAP    15
+.endif
+.if (PmConsoleRaw) ^ (1)
+    TRAP    15
+.endif
+.if (PmExitReportStatusOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmExitReportPcOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmExitReportBytes) ^ (8)
     TRAP    15
 .endif
 .if (PmOpenCreate) ^ (1)
@@ -368,6 +401,9 @@
     TRAP    15
 .endif
 .if (PmErrInterrupted) ^ (38)
+    TRAP    15
+.endif
+.if (PmErrNotRunning) ^ (39)
     TRAP    15
 .endif
 .if (PmImageMagicOffset) ^ (0)

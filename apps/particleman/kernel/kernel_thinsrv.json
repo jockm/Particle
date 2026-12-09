@@ -1,5 +1,6 @@
 {
   "topology": "point_to_point_fifo",
+  "ni_reset": true,
   "cores": [
     { "id": 0, "name": "core0", "binary": "../../../build/particleman/stubos.bin",
       "console_input": true,

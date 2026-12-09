@@ -115,3 +115,16 @@ _pmTrap:
     ST32    (R13), R2
     POP32   R14
     RRET
+
+; asm u32 PmConsoleMode(u32 mode): the mode it had (PmConsole values)
+_PmConsoleMode:
+    LD      R2, R1
+    LDI     R1, PmCallConsoleMode
+    BRA     _pmTrap
+
+; asm u32 PmKill(u32 core, u32 flags): 0, or 0 with osError set (PmKill flags)
+_PmKill:
+    LD      R3, R2
+    LD      R2, R1
+    LDI     R1, PmCallKill
+    BRA     _pmTrap

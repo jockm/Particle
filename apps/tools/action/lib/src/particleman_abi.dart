@@ -6,13 +6,13 @@
 // ignore_for_file: constant_identifier_names
 
 // Versions: Versions of the formats below. A loader refuses an image whose versions it doesn't know.
-const int PmAbiVersion = 1; // Version of the OS-call, message and module interfaces (contracts.md, all sections).
+const int PmAbiVersion = 2; // Version of the OS-call, message and module interfaces (contracts.md, all sections). 2: the stub's zero page grew by the stop words (phase 6, step 4).
 const int PmImageFormatVersion = 1; // Version of the image header (contracts.md, Images).
 
 // MemoryMap: Fixed addresses in a worker's and in core 0's memory (kernel.md 5.1, 5.2).
 const int PmStubZeroPageBase = 0x00000000; // Worker: the stub's zero-page words (PmStubZp layout).
-const int PmStubZeroPageBytes = 0x00000020; // Worker: bytes of zero page kept for the stub.
-const int PmProgramZeroPageBase = 0x00000020; // Worker: first zero-page address a program's `fast` globals may use.
+const int PmStubZeroPageBytes = 0x00000028; // Worker: bytes of zero page kept for the stub.
+const int PmProgramZeroPageBase = 0x00000028; // Worker: first zero-page address a program's `fast` globals may use.
 const int PmTrapWordsBase = 0x000000F4; // Trap words, as lib/vectors.inc (memory_map_and_conventions.md).
 const int PmVectorTableBase = 0x00000100; // The vector table: 16 vectors of 16 bytes.
 const int PmVectorStride = 16; // Bytes per vector.
@@ -32,7 +32,9 @@ const int PmStubZpHandlerTableOffset = 16; // Address of the program's trap-hand
 const int PmStubZpHeapStartOffset = 20; // Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is. (4 bytes)
 const int PmStubZpFromCore0Offset = 24; // 1 when core 0 loaded the program: its exit and its OS calls go to core 0. 0 for a program found in memory at reset (standalone, phase 2): its exit is printed. (4 bytes)
 const int PmStubZpNotifyOffset = 28; // The last notify word from core 0 (PmNotify), put there by the stub's vector-2 handler; 0 once the stub has taken it. (4 bytes)
-const int PmStubZpBytes = 32; // Bytes in all.
+const int PmStubZpStopWantedOffset = 32; // 1 when the program checks for stops itself (PM-643, set by the library's stopsChecked()): a cooperative kill then only sets StopRequested; 0: the stub stops the program at once. (4 bytes)
+const int PmStubZpStopRequestedOffset = 36; // 1 once core 0 has asked the program to stop (an MBOX on PmVectorStop); the program checks it at its safe points, and may clear it and carry on. (4 bytes)
+const int PmStubZpBytes = 40; // Bytes in all.
 
 // StubState: Values of the worker stub's State word.
 const int PmStubStateIdle = 0; // Waiting for a load command.
@@ -45,6 +47,7 @@ const int PmStubStateStopping = 4; // Reporting the program's exit.
 const int PmImageMagic = 0x54524150; // 'PART': the first word of every image (decision F).
 const int PmStartupMarker = 0x4E524D50; // 'PMRN': the stub's StartupMarker while a program runs.
 const int PmExitTrapBase = 0x0000FF00; // Exit status of a program ended by an unhandled trap: PmExitTrapBase | vector.
+const int PmExitStopped = 0x0000FF03; // Exit status of a program stopped by a cooperative kill: PmExitTrapBase | PmVectorStop.
 
 // Vectors: ParticleMan's use of the 16 vectors (decision 602; kernel.md 6.2).
 const int PmVectorReset = 0; // Reset; on a worker, TRAP 0 with the startup marker set is the program's exit.
@@ -125,7 +128,21 @@ const int PmCallSetMeta = 0x11A; // Set a name's metadata (out: the metadata, th
 const int PmCallChangeDir = 0x11B; // Change the process's current directory (out: the path).
 const int PmCallGetDir = 0x21C; // Get the process's current directory (in).
 const int PmCallGetTime = 0x20; // The time of day: seconds since 1970 (UTC) and milliseconds.
+const int PmCallKill = 0x21; // Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0.
+const int PmCallConsoleMode = 0x22; // Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had.
 const int PmCallLoad = 0xF0; // Internal: core 0 loading an image into a worker (PmLoad layout).
+
+// KillFlags: PmCallKill's R3.
+const int PmKillForce = 1; // Reset the core (kill --force) rather than ask the program to stop.
+
+// ConsoleModes: PmCallConsoleMode's R2 (PM-640).
+const int PmConsoleNormal = 0; // Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core.
+const int PmConsoleRaw = 1; // Ctrl-C reaches the program as a byte (3). Ctrl-\ stops it in either mode.
+
+// ExitReport: The payload of a PmCallExit message (PM-641). Offsets are bytes. A stub before ABI version 2 sent the status alone.
+const int PmExitReportStatusOffset = 0; // The exit status. (4 bytes)
+const int PmExitReportPcOffset = 4; // For a fault (vectors 14, 15), the faulting instruction; for an unhandled TRAP n, the instruction after it; otherwise 0. (4 bytes)
+const int PmExitReportBytes = 8; // Bytes in all.
 
 // OpenFlags: PmCallOpen's R2.
 const int PmOpenCreate = 1; // Make the entry if it isn't there.
@@ -163,6 +180,7 @@ const int PmErrNoFreeCore = 35; // No worker is free to run a program.
 const int PmErrNoMemory = 36; // The image or its stack doesn't fit the core's memory.
 const int PmErrBadImage = 37; // The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits).
 const int PmErrInterrupted = 38; // The call was cut short by a stop request.
+const int PmErrNotRunning = 39; // No program runs on that core (PmCallKill).
 
 // ImageHeader: The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.
 const int PmImageMagicOffset = 0; // PmImageMagic. (4 bytes)

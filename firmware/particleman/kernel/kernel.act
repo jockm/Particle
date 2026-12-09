@@ -32,6 +32,7 @@ asm void HwUnmask();
 asm void HwInstallNotify();
 asm u32 HwTicks();
 asm u32 HwComing();
+asm void HwReset(u32 core);
 
 // The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
 // the ParticleMan layout in psim; found at boot later.
@@ -72,6 +73,23 @@ u32 consoleOwner = 0;
 u32 readRoom[16];
 u32 readHeader[16];
 
+// Each process's console mode (PmConsole values, PM-640): in raw mode
+// Ctrl-C reaches it as a byte
+u32 conMode[16];
+
+// Stopping (kill; PM-642, PM-643): the tick a cooperative stop was asked,
+// plus 1 (0: none), and whether "still stopping" has been said
+u32 stopAsked[16];
+bool stopWarned[16];
+const u32 StopWarnTicks = 40;           // 2 s of 50 ms ticks
+
+// Console input, read as it comes so that Ctrl-C and Ctrl-\ act at once,
+// and kept here for the reads (a ring)
+const u32 InBytes = 256;
+u8 inBuf[256];
+u32 inHead = 0;
+u32 inCount = 0;
+
 // A request's out bytes, and a reply's in bytes
 const u32 DataBytes = 2048;
 u32 reqWords[512];
@@ -83,9 +101,12 @@ u8 outBytes[2048];
 const u32 FilesEach = 8;
 u32 procFile[128];
 
-// The I/O core's ticks (PM-637), when the kernel uses ThinServer
+// The I/O core's ticks (PM-637), when the kernel uses ThinServer. Without
+// them the kernel polls the console rather than sleeping, as console input
+// raises no MBOX.
 const u32 TickMs = 50;
 u32 ticksSeen = 0;
+bool ticking = false;
 
 // ---------------------------------------------------------------------------
 // The console
@@ -139,7 +160,7 @@ void putc(u32 c) {
 }
 
 // Console input: whether a byte is waiting, and the next one
-bool conAvail() {
+bool rawAvail() {
     if (conThinsrv) {
         thinsrv.drain();
         return thinsrv.consoleAvail() != 0;
@@ -148,7 +169,7 @@ bool conAvail() {
 }
 
 // thinsrv's window sends CR for Enter: it comes as a newline
-u32 conGet() {
+u32 rawGet() {
     if (conThinsrv) {
         u32 c = thinsrv.consoleGet();
         if (c == 13) c = 10;
@@ -184,6 +205,49 @@ void putDec(u32 v) {
     putc(48 + v % 10);
 }
 
+// Reads what console input has come (PM-640): Ctrl-\ always, and Ctrl-C
+// unless the foreground process is in raw mode, stop the foreground
+// process; the rest is kept for reads
+void pollConsole() {
+    while (inCount < InBytes && rawAvail()) {
+        u32 c = rawGet();
+        u32 owner = consoleOwner;
+        if (c == 28 || (c == 3 && (procState[owner] == ProcFree ||
+                                   conMode[owner] == abi.PmConsoleNormal))) {
+            consoleStop(c);
+        } else {
+            inBuf[(inHead + inCount) % InBytes] = c;
+            inCount = inCount + 1;
+        }
+    }
+}
+
+bool conAvail() {
+    pollConsole();
+    return inCount > 0;
+}
+
+u32 conGet() {
+    u32 c = inBuf[inHead];
+    inHead = (inHead + 1) % InBytes;
+    inCount = inCount - 1;
+    return c;
+}
+
+// Ctrl-C or Ctrl-\ at the console (PM-640): the first asks the foreground
+// process to stop, a second while it is stopping resets its core. With no
+// process running, it is only shown.
+void consoleStop(u32 c) {
+    if (c == 3) {
+        puts("^C\n");
+    } else {
+        puts("^\\\n");
+    }
+    u32 owner = consoleOwner;
+    if (procState[owner] == ProcFree) return;
+    kill(owner, stopAsked[owner] != 0);
+}
+
 // ---------------------------------------------------------------------------
 // Notifications
 // ---------------------------------------------------------------------------
@@ -194,8 +258,16 @@ void putDec(u32 v) {
 
 // The next worker with a notify waiting; 0 when there is console input for
 // a read waiting on it; 1 (the I/O core) on a tick or a message nobody
-// waits for (it polls between a message's notify and its words). Sleeps until one of them; while a read waits, it polls the
-// console instead (it gives no MBOX).
+// waits for (it polls between a message's notify and its words). Sleeps until one of them; while a read waits, or without
+// ticks, it polls the console instead (it gives no MBOX).
+// Whether a worker's notify waits (MBOX traps masked)
+bool anyPending() {
+    for (u32 core : FirstWorker..LastWorker + 1) {
+        if (pending[core] != 0) return true;
+    }
+    return false;
+}
+
 u32 nextPending() {
     conFlush();
     while (true) {
@@ -216,11 +288,17 @@ u32 nextPending() {
             HwUnmask();
             continue;
         }
-        if (readRoom[consoleOwner] != 0) {
-            HwUnmask();
-            if (conAvail()) return 0;
-        } else {
+        HwUnmask();
+        pollConsole();
+        if (readRoom[consoleOwner] != 0 && inCount > 0) return 0;
+        // Sleep, unless a read waits for the console or there are no ticks:
+        // then poll it. Anything that came meanwhile is seen next time round.
+        HwMask();
+        if (ticking && readRoom[consoleOwner] == 0 && !anyPending() &&
+            HwComing() == 0 && HwTicks() == ticksSeen) {
             HwSleep();
+        } else {
+            HwUnmask();
         }
     }
     return 0;
@@ -698,6 +776,24 @@ void serveRequest(u32 core, u32 notify) {
         } else {
             serveReadEntry(core, head, dh, a4);
         }
+    } else if (call == abi.PmCallConsoleMode) {
+        if (a2 != abi.PmConsoleNormal && a2 != abi.PmConsoleRaw) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+        } else {
+            u32 was = conMode[core];
+            conMode[core] = a2;
+            reply(core, head, was, 0, 0);
+        }
+    } else if (call == abi.PmCallKill) {
+        if (a2 < FirstWorker || a2 > LastWorker) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+        } else if (procState[a2] == ProcFree) {
+            reply(core, head, 0, abi.PmErrNotRunning, 0);
+        } else {
+            // The answer first: the caller may be the one stopped
+            reply(core, head, 0, 0, 0);
+            kill(a2, (a3 & abi.PmKillForce) != 0);
+        }
     } else if (call == abi.PmCallMeta) {
         u32 bytes = a2;
         if (bytes > kept * 4) bytes = kept * 4;
@@ -723,14 +819,78 @@ void serveConsoleRead() {
 }
 
 // The program ended: the report is header, length 1, the status
+// Stops `core`'s program (kill, decision C): with `force`, resets the core
+// (kill --force, 601); otherwise asks it to stop (an MBOX on PmVectorStop,
+// PM-643), ending a console read it waits in first, with PmErrInterrupted.
+void kill(u32 core, bool force) {
+    // A core still loading (a load that failed part way) only a reset frees
+    if (force || procState[core] == ProcLoading) {
+        u32 state = procState[core];
+        HwReset(core);
+        HwMask();
+        pending[core] = 0;
+        HwUnmask();
+        readRoom[core] = 0;
+        stopAsked[core] = 0;
+        conMode[core] = abi.PmConsoleNormal;
+        closeFiles(core);
+        procState[core] = ProcFree;
+        if (state != ProcLoading && state != ProcFree) running = running - 1;
+        puts("worker ");
+        putDec(core);
+        puts(": reset (kill --force)\n");
+        return;
+    }
+    if (readRoom[core] != 0) {
+        readRoom[core] = 0;
+        procState[core] = ProcRunning;
+        reply(core, readHeader[core], 0, abi.PmErrInterrupted, 0);
+    }
+    HwMbox(0, core | (abi.PmVectorStop << 8));
+    stopAsked[core] = HwTicks() + 1;
+    stopWarned[core] = false;
+}
+
+// On a tick: "still stopping" for a stop asked StopWarnTicks ago and not yet
+// done (PM-642: no more than that; kill --force, or Ctrl-C again, resets it)
+void checkStops() {
+    for (u32 core : FirstWorker..LastWorker + 1) {
+        if (stopAsked[core] != 0 && !stopWarned[core] &&
+            HwTicks() - (stopAsked[core] - 1) >= StopWarnTicks) {
+            stopWarned[core] = true;
+            puts("worker ");
+            putDec(core);
+            puts(": still stopping\n");
+        }
+    }
+}
+
+// A trap's name, for a fault report (PM-641)
+void putTrap(u32 n) {
+    if (n == abi.PmVectorMisaligned) {
+        puts("fault 14 (misaligned access)");
+    } else if (n == abi.PmVectorUndefined) {
+        puts("fault 15 (undefined opcode)");
+    } else {
+        puts("trap ");
+        putDec(n);
+        puts(" (not handled)");
+    }
+}
+
 void serveExit(u32 core, u32 notify) {
     procState[core] = ProcStopping;
     grant(core, notify);
     get();
     u32 len = get() & abi.PmLenWordsMask;
     u32 status = 0;
+    u32 pc = 0;
     if (len > 0) {
         status = get();
+        len = len - 1;
+    }
+    if (len > 0) {
+        pc = get();             // PM-641; a stub before ABI 2 sends none
         len = len - 1;
     }
     while (len > 0) {
@@ -740,10 +900,21 @@ void serveExit(u32 core, u32 notify) {
     procExit[core] = status;
     closeFiles(core);
     procState[core] = ProcFree;
+    stopAsked[core] = 0;
+    conMode[core] = abi.PmConsoleNormal;
     running = running - 1;
     puts("worker ");
     putDec(core);
-    puts(": exit ");
+    puts(": ");
+    if (status == abi.PmExitStopped) {
+        puts("stopped, ");
+    } else if (status > abi.PmExitTrapBase && status <= (abi.PmExitTrapBase | 15)) {
+        putTrap(status & 15);
+        puts(" at ");
+        putHex(pc);
+        puts(", ended, ");
+    }
+    puts("exit ");
     putHex(status);
     puts("\n");
 }
@@ -809,6 +980,7 @@ void configIo() {
     HwPut(io, 0);
     HwPut(io, 0);
     HwPut(io, TickMs);
+    ticking = true;
 }
 
 // Starts the ThinServer driver when ip names a server (StubOS sets it when
@@ -986,6 +1158,8 @@ u32 main() {
     for (u32 core : 0..MaxCores) {
         procState[core] = ProcFree;
         pending[core] = 0;
+        conMode[core] = abi.PmConsoleNormal;
+        stopAsked[core] = 0;
     }
     for (u32 i : 0..MaxCores * FilesEach) {
         procFile[i] = 0;
@@ -1014,6 +1188,7 @@ u32 main() {
             thinsrv.drain();
             thinsrv.housekeeping();
             if (conThinsrv && !thinsrv.consoleUp()) consoleToSerial("thinsrv's session is lost");
+            checkStops();
             continue;
         }
         HwMask();
@@ -1021,7 +1196,9 @@ u32 main() {
         pending[core] = 0;
         HwUnmask();
         u32 kind = notify & abi.PmNotifyKindMask;
-        if (kind == abi.PmNotifyKindRequest) {
+        if (procState[core] == ProcFree) {
+            // From a core reset since (kill --force): dropped
+        } else if (kind == abi.PmNotifyKindRequest) {
             serveRequest(core, notify);
         } else if (kind == abi.PmNotifyKindExited) {
             serveExit(core, notify);

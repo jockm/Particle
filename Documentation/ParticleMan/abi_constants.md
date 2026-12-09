@@ -4,7 +4,7 @@
 
 Part of [Road to ParticleMan](../road_to_particleman.md). Every number ParticleMan's programs share, generated from [`firmware/particleman/abi/particleman_abi.json`](../../firmware/particleman/abi/particleman_abi.json). What they mean, and the formats built from them, are in [contracts.md](contracts.md). Action code imports them as the package `github.com/jockm/Particle/lib/particleman/abi` (`abi.PmVectorOsCall`); assembly includes `lib/particleman/abi/abi.inc`.
 
-ABI version: **1**.
+ABI version: **2**.
 
 ## Versions
 
@@ -12,7 +12,7 @@ Versions of the formats below. A loader refuses an image whose versions it doesn
 
 | Name | Value | Meaning |
 |---|---|---|
-| `PmAbiVersion` | `1` | Version of the OS-call, message and module interfaces (contracts.md, all sections). |
+| `PmAbiVersion` | `2` | Version of the OS-call, message and module interfaces (contracts.md, all sections). 2: the stub's zero page grew by the stop words (phase 6, step 4). |
 | `PmImageFormatVersion` | `1` | Version of the image header (contracts.md, Images). |
 
 ## MemoryMap
@@ -22,8 +22,8 @@ Fixed addresses in a worker's and in core 0's memory (kernel.md 5.1, 5.2).
 | Name | Value | Meaning |
 |---|---|---|
 | `PmStubZeroPageBase` | `0x00000000` | Worker: the stub's zero-page words (PmStubZp layout). |
-| `PmStubZeroPageBytes` | `0x00000020` | Worker: bytes of zero page kept for the stub. |
-| `PmProgramZeroPageBase` | `0x00000020` | Worker: first zero-page address a program's `fast` globals may use. |
+| `PmStubZeroPageBytes` | `0x00000028` | Worker: bytes of zero page kept for the stub. |
+| `PmProgramZeroPageBase` | `0x00000028` | Worker: first zero-page address a program's `fast` globals may use. |
 | `PmTrapWordsBase` | `0x000000F4` | Trap words, as lib/vectors.inc (memory_map_and_conventions.md). |
 | `PmVectorTableBase` | `0x00000100` | The vector table: 16 vectors of 16 bytes. |
 | `PmVectorStride` | `16` | Bytes per vector. |
@@ -48,7 +48,9 @@ The worker stub's words in the zero page, from PmStubZeroPageBase. Offsets are b
 | `PmStubZpHeapStartOffset` | `20` | Where the program's heap starts, written by the loader past any libraries (PM-620); 0: just after the program's image. A cold start leaves it as it is. (4 bytes) |
 | `PmStubZpFromCore0Offset` | `24` | 1 when core 0 loaded the program: its exit and its OS calls go to core 0. 0 for a program found in memory at reset (standalone, phase 2): its exit is printed. (4 bytes) |
 | `PmStubZpNotifyOffset` | `28` | The last notify word from core 0 (PmNotify), put there by the stub's vector-2 handler; 0 once the stub has taken it. (4 bytes) |
-| `PmStubZpBytes` | `32` | Bytes in all. |
+| `PmStubZpStopWantedOffset` | `32` | 1 when the program checks for stops itself (PM-643, set by the library's stopsChecked()): a cooperative kill then only sets StopRequested; 0: the stub stops the program at once. (4 bytes) |
+| `PmStubZpStopRequestedOffset` | `36` | 1 once core 0 has asked the program to stop (an MBOX on PmVectorStop); the program checks it at its safe points, and may clear it and carry on. (4 bytes) |
+| `PmStubZpBytes` | `40` | Bytes in all. |
 
 ## StubState
 
@@ -71,6 +73,7 @@ Magic values. Four-character codes are little-endian, first character in the low
 | `PmImageMagic` | `0x54524150` | 'PART': the first word of every image (decision F). |
 | `PmStartupMarker` | `0x4E524D50` | 'PMRN': the stub's StartupMarker while a program runs. |
 | `PmExitTrapBase` | `0x0000FF00` | Exit status of a program ended by an unhandled trap: PmExitTrapBase | vector. |
+| `PmExitStopped` | `0x0000FF03` | Exit status of a program stopped by a cooperative kill: PmExitTrapBase | PmVectorStop. |
 
 ## Vectors
 
@@ -191,7 +194,36 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallChangeDir` | `0x11B` | Change the process's current directory (out: the path). |
 | `PmCallGetDir` | `0x21C` | Get the process's current directory (in). |
 | `PmCallGetTime` | `0x20` | The time of day: seconds since 1970 (UTC) and milliseconds. |
+| `PmCallKill` | `0x21` | Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0. |
+| `PmCallConsoleMode` | `0x22` | Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had. |
 | `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
+
+## KillFlags
+
+PmCallKill's R3.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmKillForce` | `1` | Reset the core (kill --force) rather than ask the program to stop. |
+
+## ConsoleModes
+
+PmCallConsoleMode's R2 (PM-640).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmConsoleNormal` | `0` | Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core. |
+| `PmConsoleRaw` | `1` | Ctrl-C reaches the program as a byte (3). Ctrl-\ stops it in either mode. |
+
+## ExitReport
+
+The payload of a PmCallExit message (PM-641). Offsets are bytes. A stub before ABI version 2 sent the status alone.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmExitReportStatusOffset` | `0` | The exit status. (4 bytes) |
+| `PmExitReportPcOffset` | `4` | For a fault (vectors 14, 15), the faulting instruction; for an unhandled TRAP n, the instruction after it; otherwise 0. (4 bytes) |
+| `PmExitReportBytes` | `8` | Bytes in all. |
 
 ## OpenFlags
 
@@ -259,6 +291,7 @@ Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 
 | `PmErrNoMemory` | `36` | The image or its stack doesn't fit the core's memory. |
 | `PmErrBadImage` | `37` | The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits). |
 | `PmErrInterrupted` | `38` | The call was cut short by a stop request. |
+| `PmErrNotRunning` | `39` | No program runs on that core (PmCallKill). |
 
 ## ImageHeader
 

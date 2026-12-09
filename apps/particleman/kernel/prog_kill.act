@@ -1,0 +1,126 @@
+// apps/particleman/kernel/prog_kill.act
+// Phase 6, step 4's test program (make test-particleman-kill): kill, kill
+// --force, the console keys and fault reports. Loaded from ThinServer with
+// run="prog_kill <case>"; each case prints a line the test waits for, then
+// does what it tests:
+//   spin     loops, no OS calls: Ctrl-C stops it at once
+//   read     waits in a console read: Ctrl-C stops it when the read ends
+//   careful  checks for stops itself (PM-643): Ctrl-C ends its read with
+//            PmErrInterrupted; it carries on, asks to be stopped again with
+//            the kill call, then saves and ends with 0x5AFE
+//   deaf     masks MBOX traps and loops: Ctrl-C can't stop it ("still
+//            stopping"); a second Ctrl-C resets its core
+//   fault    reads a word at an odd address: fault 14, with its PC
+//   raw      raw mode (PM-640): Ctrl-C comes as a byte; Ctrl-\ stops it
+//   calls    the kill call's errors, then kill --force on itself
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/stop";
+
+asm u32 PmPuts(string s, u32 n);
+asm u32 PmWrite(u8 buf[], u32 n);
+asm u32 PmRead(u8 buf[], u32 room);
+asm u32 PmGetArgs(u8 buf[], u32 room);
+asm u32 PmConsoleMode(u32 mode);
+asm u32 PmKill(u32 core, u32 flags);
+asm void MaskedLoop();
+asm u32 OddRead();
+
+u32 osError = 0;
+u8 line[16];
+u8 args[64];
+u8 buf[16];
+
+u32 length(string s) {
+    u32 n = 0;
+    while (s[n] != 0) n = n + 1;
+    return n;
+}
+
+void say(string s) {
+    PmPuts(s, length(s));
+}
+
+void sayDec(u32 v) {
+    if (v >= 10) sayDec(v / 10);
+    line[0] = 48 + v % 10;
+    PmWrite(line, 1);
+}
+
+// Whether the second argument (the case) is `name`
+bool isCase(u32 n, string name) {
+    u32 at = 0;
+    while (at < n && args[at] != 0) at = at + 1;
+    at = at + 1;
+    for (u32 i : 0..length(name)) {
+        if (at + i >= n || args[at + i] != name[i]) return false;
+    }
+    return at + length(name) < n && args[at + length(name)] == 0;
+}
+
+void spin() {
+    u32 i = 0;
+    while (true) i = i + 1;
+}
+
+u32 main() {
+    u32 n = PmGetArgs(args, 64);
+    if (isCase(n, "spin")) {
+        say("prog_kill: spinning\n");
+        spin();
+    } else if (isCase(n, "read")) {
+        say("prog_kill: reading\n");
+        PmRead(buf, 16);
+        say("prog_kill: the read ended, it should have stopped\n");
+        return 0xBAD1;
+    } else if (isCase(n, "careful")) {
+        stop.checked();
+        say("prog_kill: careful, reading\n");
+        PmRead(buf, 16);
+        if (osError == abi.PmErrInterrupted) say("prog_kill: read interrupted\n");
+        if (!stop.requested()) return 0xBAD2;
+        say("prog_kill: stop asked, carrying on\n");
+        stop.clear();
+        PmKill(2, 0);
+        u32 i = 0;
+        while (!stop.requested()) i = i + 1;
+        say("prog_kill: stop asked again, saving and ending\n");
+        return 0x5AFE;
+    } else if (isCase(n, "deaf")) {
+        say("prog_kill: deaf\n");
+        MaskedLoop();
+    } else if (isCase(n, "fault")) {
+        say("prog_kill: faulting\n");
+        OddRead();
+        return 0xBAD3;
+    } else if (isCase(n, "raw")) {
+        PmConsoleMode(abi.PmConsoleRaw);
+        say("prog_kill: raw\n");
+        while (true) {
+            u32 got = PmRead(buf, 1);
+            if (got == 1) {
+                say("prog_kill: byte ");
+                sayDec(buf[0]);
+                say("\n");
+            }
+        }
+    } else if (isCase(n, "calls")) {
+        PmKill(9, 0);
+        u32 err = osError;              // Before say, which sets it again
+        say("prog_kill: kill 9: error ");
+        sayDec(err);
+        say("\n");
+        PmKill(4, 0);
+        err = osError;
+        say("prog_kill: kill 4: error ");
+        sayDec(err);
+        say("\n");
+        say("prog_kill: kill --force 2\n");
+        PmKill(2, abi.PmKillForce);
+        spin();
+    }
+    say("prog_kill: no such case\n");
+    return 0xBAD0;
+}

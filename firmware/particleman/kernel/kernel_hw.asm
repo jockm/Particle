@@ -568,6 +568,15 @@ _HwSleep:
     EI
     RRET
 
+; asm void HwReset(u32 core): resets the core (kill --force, 601): its bit to
+; NI_RESET (624); it starts again from its boot image
+_HwReset:
+    LD      R2, 1
+    SHIFTL  R2, R1
+    LDIS    R3, NI_RESET
+    ST32    (R3), R2
+    RRET
+
 ; asm u32 HwComing(): the messages the I/O core has said are coming that
 ; nobody has started to read (datagramWaiting)
 _HwComing:

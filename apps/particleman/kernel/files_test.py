@@ -20,8 +20,12 @@ Without THINSRV (empty) the test says it was skipped and passes. Otherwise:
      returns to StubOS, which would wait at its prompt), or at a failure.
 
 --interactive: steps 1 and 2, then psim with the terminal as its console:
-StubOS's prompt is yours (the commands to type are printed first). Ctrl-C
-stops psim, then thinsrv.
+StubOS's prompt is yours (the commands to type are printed first). psim runs
+with --console-keys: Ctrl-C and Ctrl-\ go to the kernel (they stop the
+foreground program, PM-640), and Ctrl-] stops psim, then thinsrv.
+
+--file SRC=DEST (repeatable): also copies SRC into the served folder as DEST
+(make particleman-sim: the kill test's programs, as prog/<name>.prg).
 
 Standard library only. Exit status 0 when every line came.
 """
@@ -143,12 +147,16 @@ def main(argv):
     interactive = "--interactive" in rest
     present = []
     expect = []
+    files = []
     while rest:
         a = rest.pop(0)
         if a == "--interactive":
             continue
         if a == "--present":
             present.append(rest.pop(0))
+        elif a == "--file":
+            src, dest = rest.pop(0).split("=", 1)
+            files.append((src, dest))
         else:
             expect.append(a)
     if not thinsrv:
@@ -161,6 +169,9 @@ def main(argv):
     thinsrv = str(Path(found).resolve())
     work = Path(work)
     root = make_root(work, os_image)
+    for src, dest in files:
+        (root / dest).parent.mkdir(parents=True, exist_ok=True)
+        (root / dest).write_bytes(Path(src).read_bytes())
     port = free_port()
     toml = write_config(work, root, port)
     print(f"thinsrv: {thinsrv} --config {toml} (127.0.0.1:{port}), files in {root}")
@@ -174,9 +185,12 @@ def main(argv):
             print("At StubOS's prompt (press Enter in its countdown), type:")
             print(commands, end="")
             print("(and set console=thinsrv first, for the console in thinsrv's window)")
-            print("Ctrl-C stops psim, then thinsrv.")
+            print("(and set run=<name> to load prog/<name>.prg instead: " +
+                  ", ".join(sorted(p.stem for p in (root / "prog").glob("*.prg"))) + ")"
+                  if (root / "prog").is_dir() else "")
+            print("Ctrl-C and Ctrl-\\ stop the program; Ctrl-] stops psim, then thinsrv.")
             try:
-                subprocess.run([psim, "-C", str(cluster), "--no-exit-on-reset",
+                subprocess.run([psim, "-C", str(cluster), "--no-exit-on-reset", "--console-keys",
                                 "--max-cycles", "1000000000000"])
             except KeyboardInterrupt:
                 pass

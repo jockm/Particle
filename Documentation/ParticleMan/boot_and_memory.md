@@ -79,8 +79,8 @@ Particle is byte-addressed; the vector table is at `0x0100` and the zero page be
 
 | Address | Contents |
 |---|---|
-| `0x0000`–`0x001F` | The stub's zero page: its state, the startup marker (decision B), the request sequence number, and `HeapStart`, where the loader says the program's heap starts, past any libraries (620) |
-| `0x0020`–`0x00F3` | The program's zero page (`fast` globals) |
+| `0x0000`–`0x0027` | The stub's zero page: its state, the startup marker (decision B), the request sequence number, `HeapStart`, where the loader says the program's heap starts, past any libraries (620), and the stop words (643) |
+| `0x0028`–`0x00F3` | The program's zero page (`fast` globals) |
 | `0x00F4`–`0x00FF` | Trap words, as today |
 | `0x0100`–`0x01FF` | Vectors: owned by the stub |
 | `0x0200`–`0x0FFF` | The worker stub: loader, relocator, `trap 1` bridge, fault reporter, the program's trap-handler table |

@@ -1,6 +1,6 @@
 {
   "doc": "ParticleMan's binary contracts: every number shared by the compiler, the assembler, StubOS, the worker stub, the kernel and the I/O core. Edit this file, then run `make particleman-abi`. Explained in Documentation/ParticleMan/contracts.md.",
-  "abi_version": 1,
+  "abi_version": 2,
   "groups": [
     {
       "name": "Versions",
@@ -9,8 +9,8 @@
       "constants": [
         {
           "name": "PmAbiVersion",
-          "value": 1,
-          "doc": "Version of the OS-call, message and module interfaces (contracts.md, all sections)."
+          "value": 2,
+          "doc": "Version of the OS-call, message and module interfaces (contracts.md, all sections). 2: the stub's zero page grew by the stop words (phase 6, step 4)."
         },
         {
           "name": "PmImageFormatVersion",
@@ -31,12 +31,12 @@
         },
         {
           "name": "PmStubZeroPageBytes",
-          "value": "0x00000020",
+          "value": "0x00000028",
           "doc": "Worker: bytes of zero page kept for the stub."
         },
         {
           "name": "PmProgramZeroPageBase",
-          "value": "0x00000020",
+          "value": "0x00000028",
           "doc": "Worker: first zero-page address a program's `fast` globals may use."
         },
         {
@@ -92,7 +92,7 @@
       "kind": "layout",
       "prefix": "PmStubZp",
       "size_name": "PmStubZpBytes",
-      "max_bytes": 32,
+      "max_bytes": 40,
       "fields": [
         {
           "name": "StartupMarker",
@@ -133,6 +133,16 @@
           "name": "Notify",
           "bytes": 4,
           "doc": "The last notify word from core 0 (PmNotify), put there by the stub's vector-2 handler; 0 once the stub has taken it."
+        },
+        {
+          "name": "StopWanted",
+          "bytes": 4,
+          "doc": "1 when the program checks for stops itself (PM-643, set by the library's stopsChecked()): a cooperative kill then only sets StopRequested; 0: the stub stops the program at once."
+        },
+        {
+          "name": "StopRequested",
+          "bytes": 4,
+          "doc": "1 once core 0 has asked the program to stop (an MBOX on PmVectorStop); the program checks it at its safe points, and may clear it and carry on."
         }
       ]
     },
@@ -187,6 +197,11 @@
           "name": "PmExitTrapBase",
           "value": "0x0000FF00",
           "doc": "Exit status of a program ended by an unhandled trap: PmExitTrapBase | vector."
+        },
+        {
+          "name": "PmExitStopped",
+          "value": "0x0000FF03",
+          "doc": "Exit status of a program stopped by a cooperative kill: PmExitTrapBase | PmVectorStop."
         }
       ]
     },
@@ -536,9 +551,68 @@
           "doc": "The time of day: seconds since 1970 (UTC) and milliseconds."
         },
         {
+          "name": "PmCallKill",
+          "value": "0x21",
+          "doc": "Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0."
+        },
+        {
+          "name": "PmCallConsoleMode",
+          "value": "0x22",
+          "doc": "Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had."
+        },
+        {
           "name": "PmCallLoad",
           "value": "0xF0",
           "doc": "Internal: core 0 loading an image into a worker (PmLoad layout)."
+        }
+      ]
+    },
+    {
+      "name": "KillFlags",
+      "doc": "PmCallKill's R3.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmKillForce",
+          "value": 1,
+          "doc": "Reset the core (kill --force) rather than ask the program to stop."
+        }
+      ]
+    },
+    {
+      "name": "ConsoleModes",
+      "doc": "PmCallConsoleMode's R2 (PM-640).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmConsoleNormal",
+          "value": 0,
+          "doc": "Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core."
+        },
+        {
+          "name": "PmConsoleRaw",
+          "value": 1,
+          "doc": "Ctrl-C reaches the program as a byte (3). Ctrl-\\ stops it in either mode."
+        }
+      ]
+    },
+    {
+      "name": "ExitReport",
+      "doc": "The payload of a PmCallExit message (PM-641). Offsets are bytes. A stub before ABI version 2 sent the status alone.",
+      "kind": "layout",
+      "prefix": "PmExitReport",
+      "size_name": "PmExitReportBytes",
+      "max_bytes": 8,
+      "fields": [
+        {
+          "name": "Status",
+          "bytes": 4,
+          "doc": "The exit status."
+        },
+        {
+          "name": "Pc",
+          "bytes": 4,
+          "doc": "For a fault (vectors 14, 15), the faulting instruction; for an unhandled TRAP n, the instruction after it; otherwise 0."
         }
       ]
     },
@@ -697,6 +771,11 @@
           "name": "PmErrInterrupted",
           "value": 38,
           "doc": "The call was cut short by a stop request."
+        },
+        {
+          "name": "PmErrNotRunning",
+          "value": 39,
+          "doc": "No program runs on that core (PmCallKill)."
         }
       ]
     },

@@ -352,6 +352,8 @@ Future<void> main(List<String> args) async {
         return;
       }
       coreStats.add((value.substring(0, at), addr));
+    } else if (arg == "--console-keys") {
+      ConsoleInput.passControlKeys = true;
     } else if (arg == "--core-idle") {
       final value = (i + 1 < args.length) ? args[++i] : "";
       final at = value.lastIndexOf(":");

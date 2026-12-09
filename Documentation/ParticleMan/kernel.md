@@ -55,6 +55,8 @@ Why this layout:
 
 As built (phase 6, step 1): the kernel takes vectors 1–15 from StubOS at startup (PM-632). Vector 2 is an `MBOX` trap, which must return with `RETI` and keep every register; an Action `trap()` handler returns through R14, as a `TRAP` does, so the kernel's vector 2 is assembly (`firmware/particleman/kernel/kernel_hw.asm`, `_KNotify`): it records the notify word per core for the main loop, which serves them and sleeps in `WAIT` between. Handlers for `MBOX` vectors in Action are a compiler item for later (road_to_particleman.md, section 14).
 
+As built (phase 6, step 4): **`kill`** is an `MBOX` on vector 3 (decision C, 601). The stub sets the zero page's `StopRequested`. A program that hasn't said it checks for stops is stopped at once, if it is running its own code, or at the end of the OS call it is in (once the reply is all read, so nothing is left in its channel); it exits with `PmExitStopped` (`0xFF03`). A program that has said so (`stop.checked()`, in `lib/particleman/stop`; PM-643) carries on where it was, and looks at `stop.requested()` at its own safe points: it saves and ends, or calls `stop.clear()` and carries on. The stub can't run a handler and then resume the program, as no instruction reads `EPC`, so the program is told rather than called. A console read the program waits in ends first, with `PmErrInterrupted`. If the program hasn't ended 2 s later, the kernel says `worker N: still stopping` and does nothing more (PM-642). **`kill --force`** resets the core (`NI_RESET`, 624): the kernel frees it, closes its files and drops anything it had sent; a core left loading by a load that failed part way is only freed this way. `PmCallKill` (R2 the core, R3 `PmKillForce`) does either, for a program and later the shell; it answers first, so a program can stop itself. **Fault reports** (PM-641): the exit report carries the PC after the status (`PmExitReport`): for a fault, the faulting instruction; for an unhandled `TRAP n`, the one after it. The kernel prints `worker 2: fault 14 (misaligned access) at 0x00001EBE, ended, exit 0x0000FF0E`. `make test-particleman-kill THINSRV=...` runs seven cases of `prog_kill`.
+
 ### 6.3 OS calls
 
 Calls are synchronous for the caller. Core 0 waits for at most one driver call at a time (638): a call to a blocking driver, ThinServer's, sleeps in `WAIT` until its answers come, and other workers' requests are recorded meanwhile and served after it; asynchronous calls for blocking drivers come later. A worker's program executes `TRAP 1`; the stub raises `MBOX` vector 2 on core 0 to ask for its channel, sends the request when core 0 grants it, then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
@@ -86,7 +88,19 @@ As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a pro
 
 **The console is the serial port** (609), and it belongs to the kernel: StubOS, the kernel's messages, the shell and the foreground program all use it. In psim it is channel 0.
 
-**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background; Ctrl-C kills it. A process's ThinServer window (section [10.3](network.md#103-sessions)) is separate from the console and isn't muted.
+**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background (with the shell, phase 7); Ctrl-C stops it, unless it is in raw mode (below). A process's ThinServer window (section [10.3](network.md#103-sessions)) is separate from the console and isn't muted.
+
+**The console keys** (PM-640, PM-643). Each process's console is in one of two modes, normal unless it asks for raw:
+
+| Key | Normal mode (the default) | Raw mode |
+|---|---|---|
+| Ctrl-C | The kernel asks the foreground process to stop; a second press while it is stopping resets its core | Comes to the process as a byte (3), like any other key: a text editor's copy, say |
+| Ctrl-\ | As Ctrl-C | As Ctrl-C in normal mode: the key the kernel always keeps, so a raw process that hangs can still be stopped from the keyboard |
+
+* **Asking for raw mode:** `PmCallConsoleMode` with `PmConsoleRaw` (`PmConsoleNormal` to go back); it returns the mode the process had. The mode is the process's own: it goes back to normal when the process ends. A program that wants Ctrl-C for itself uses raw mode; the shell does, so at its prompt Ctrl-C clears the line being typed (phase 7).
+* **Taking a stop:** a stop asked for by Ctrl-C, `kill` or `PmCallKill` ends a program at once, unless it has said it checks for stops itself (`stop.checked()`, `lib/particleman/stop`). Then it carries on where it was, and looks at `stop.requested()` at its own safe points: it saves and ends, or calls `stop.clear()` and carries on. A console read it waits in ends at once with `PmErrInterrupted`. A program in normal mode that carries on after a stop should know that a later Ctrl-C resets it, as the kernel can't tell it carried on; it should use raw mode if Ctrl-C is to be its own.
+* **What can't be caught:** a reset: `kill --force`, or a second press of Ctrl-C or Ctrl-\ while the process is stopping.
+* **With no process running,** the key is only shown (`^C`).
 
 **A second console, later.** ThinServer is to get a serial console too (a terminal in a window), and it will also belong to the kernel. So the kernel has one **primary console** at a time, and a way to switch it. Agreed (610):
 
@@ -96,6 +110,8 @@ As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a pro
 * No mirroring to both at first: it complicates input (whose keys count?) and isn't needed to move between them.
 
 As built (phase 6, step 3b, 635): the console is a role. `console=thinsrv` in StubOS's variables moves it to ThinServer's console window, on the kernel's session, when the server has one (`THINS_CAP_CONSOLE`); the serial port says `console: on thinsrv`. Output goes as `CONSOLE_TX`, a line at a time, each newline as CR LF (the window is a terminal); input comes as `CONSOLE_RX`, each acknowledged and one sent again dropped, Enter's CR as a newline. The kernel echoes what a console read takes, as neither psim's terminal (raw mode now) nor the window echoes. If the session is lost the console goes back to the serial port, which says why; it goes back there too when the kernel ends. `make test-particleman-console THINSRV=...` checks it through a relay that types a line in. The device path `/device/thinsrv/console` and the shell's `console <device>` come with the device tree and the shell (phase 7).
+
+As built (phase 6, step 4; PM-640): the kernel reads console input as it comes, so a key acts at once, and keeps the rest for reads. Ctrl-C asks the foreground process to stop, and a second while it is stopping resets its core. A process in raw mode (`PmCallConsoleMode` with `PmConsoleRaw`; a text editor, say, or the shell) gets Ctrl-C as a byte (3) instead. Ctrl-\ acts as Ctrl-C does in either mode, so a raw program can always be stopped from the keyboard. With no process running, the key is only shown (`^C`). Without the I/O core's ticks (no ThinServer) the kernel polls the console rather than sleeping, and "still stopping" is never said. In psim, `--console-keys` passes the keys to the console from a terminal, Ctrl-] ending psim; `make particleman-sim` uses it, and serves `prog_kill` for trying them (`set run=prog_kill spin`).
 
 ---
 

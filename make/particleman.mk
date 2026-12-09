@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
+.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -49,8 +49,9 @@ particleman-help:
 	@echo "  make test-particleman-files THINSRV=... - Phase 6: the kernel from thinsrv, a program's file calls there"
 	@echo "  make test-particleman-console THINSRV=... - Phase 6: the console on thinsrv's window"
 	@echo "  make test-particleman-load THINSRV=... - Phase 6: programs loaded from thinsrv, and the throughput test"
+	@echo "  make test-particleman-kill THINSRV=... - Phase 6: kill, kill --force, the console keys, fault reports"
 	@echo "  make particleman-sim THINSRV=... - The kernel in psim from thinsrv, by hand, with the terminal as the console"
-	@echo "                              (the three tests above are skipped without THINSRV)"
+	@echo "                              (the four tests above are skipped without THINSRV)"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -483,18 +484,49 @@ test-particleman-load: test-particleman-kernel
 	else echo "[SKIP] ParticleMan loading from thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# Phase 6, step 4: kill, kill --force, the console keys and fault reports
+# (PM-640 to PM-643). kill_test.py boots the kernel of test-particleman-kernel
+# from thinsrv once for each case of prog_kill, types Ctrl-C or Ctrl-\ when
+# its line comes, and checks the lines that follow. Without THINSRV it is
+# skipped, and passes.
+PM_KILL_BUILD_DIR := $(PM_BUILD_DIR)/kernel_kill
+
+$(PM_KILL_BUILD_DIR)/prog_kill.prg: test-particleman-kernel
+	@mkdir -p $(PM_KILL_BUILD_DIR)
+	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_kill.act $(PM_KERNEL_TEST_DIR)/pmcalls.asm \
+		$(PM_KERNEL_TEST_DIR)/prog_kill.asm -o $(PM_KILL_BUILD_DIR)/prog_kill.bin \
+		--symbols $(PM_KILL_BUILD_DIR)/prog_kill.sym > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_KILL_BUILD_DIR)/prog_kill.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_KILL_BUILD_DIR)/prog_kill.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_KILL_BUILD_DIR)/prog_kill.prg > /dev/null
+
+test-particleman-kill: $(PM_KILL_BUILD_DIR)/prog_kill.prg
+	@mkdir -p $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: kill, kill --force, the console keys and fault reports (expect: each case's lines)"
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kill_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_KILL_BUILD_DIR)/prog_kill.sym \
+		$(PM_KILL_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan kill and faults"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan kill and faults"; \
+	else echo "[SKIP] ParticleMan kill and faults: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
 # The kernel in psim with a real thinsrv, by hand: the cluster of
 # test-particleman-files, with the terminal as the console. The kernel is
 # test-particleman-kernel's (prog_hello in front), so it waits for a line
-# typed at the console, in thinsrv's window with console=thinsrv.
-particleman-sim: test-particleman-kernel
+# typed at the console, in thinsrv's window with console=thinsrv. prog_kill
+# is served as prog/prog_kill.prg (set run="prog_kill spin", say), and psim
+# runs with --console-keys: Ctrl-C and Ctrl-\ stop the program, Ctrl-] psim.
+particleman-sim: $(PM_KILL_BUILD_DIR)/prog_kill.prg
 	@if [ -z "$(THINSRV)" ]; then echo "Give THINSRV=<path to thinsrv>"; exit 1; fi
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/files_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
-		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" --interactive
+		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" --interactive \
+		--file $(PM_KILL_BUILD_DIR)/prog_kill.prg=prog/prog_kill.prg
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

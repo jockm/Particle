@@ -1,0 +1,30 @@
+// lib/particleman/stop/stop.act
+// A program's side of a cooperative stop (kill; kernel.md 6.2, PM-643).
+//
+// A program that doesn't call checked() is stopped at once by a kill (its
+// exit status PmExitStopped). One that does is only told: the stub sets the
+// zero page's StopRequested and the program carries on where it was. It
+// looks at requested() at its own safe points, its main loop say, and then
+// saves its work and ends, or calls clear() and carries on. A console read
+// it waits in ends at once with PmErrInterrupted, so it gets to look soon.
+// kill --force (a reset) can't be caught.
+
+package stop;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// From now on the program checks for stops itself
+pub void checked() {
+    poke32(abi.PmStubZeroPageBase + abi.PmStubZpStopWantedOffset, 1);
+}
+
+// Whether a stop has been asked for since the program started, or since
+// clear()
+pub bool requested() {
+    return peek32(abi.PmStubZeroPageBase + abi.PmStubZpStopRequestedOffset) != 0;
+}
+
+// Forgets the stop asked for: the program carries on
+pub void clear() {
+    poke32(abi.PmStubZeroPageBase + abi.PmStubZpStopRequestedOffset, 0);
+}
