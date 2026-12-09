@@ -151,7 +151,9 @@ As built in phase 6, step 3 (the classes of the table above):
 | `PmCallGetDir` | In | | the buffer, its room | the current directory, absolute, and a NUL |
 | `PmCallGetTime` | In | | the buffer, its room | the `PmTime` layout: seconds since 1970 (UTC), milliseconds, the host's offset from UTC in minutes |
 
-The last six are phase 8, step 1's; a directory is made with `PmCallOpen` and `PmOpenCreate | PmOpenContainer`. A path is resolved against the process's current directory, which starts as its parent's (the shell's: `/boot`); `.` and `..` work. `/boot` and `/device/thinsrv/files` are ThinServer's root ([devices_and_files.md, 9.1](devices_and_files.md#91-the-namespace)).
+`PmCallConsole` (in-out; phase 8, step 2): the buffer holds a device's path (R2 its bytes; 0 only asks) and gets the primary console's path back, with a NUL: `/device/serial` or `/device/thinsrv/console`.
+
+The last six in the table are phase 8, step 1's; a directory is made with `PmCallOpen` and `PmOpenCreate | PmOpenContainer`. A path is resolved against the process's current directory, which starts as its parent's (the shell's: `/boot`); `.` and `..` work. `/boot` and `/device/thinsrv/files` are ThinServer's root ([devices_and_files.md, 9.1](devices_and_files.md#91-the-namespace)).
 
 ### The process calls
 

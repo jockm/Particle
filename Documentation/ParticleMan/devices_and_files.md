@@ -166,7 +166,7 @@ As built (phase 8, step 1): the kernel resolves every path against the process's
 | `/device/thinsrv/clock` | The time, read as text: seconds since 1970 (UTC), a dot, milliseconds, a newline | regular |
 | `/device/thinsrv/console` | ThinServer's console | a device |
 
-The tree's own containers can be listed (`ls /device`), not changed. The serial port and ThinServer's console can't be opened yet: they are the kernel's console, which the shell's `console` command switches (step 2). `/device/thinsrv/ui` and `/net` come later, as does `/boot/temp`'s cleaning. `rmdir` refuses a directory that is any process's current directory (`DeviceErrInUse`), and the root of a device (`DeviceErrForbidden`). `make test-particleman-tree THINSRV=...` runs `prog_tree`, which lists the tree, reads the clock, and makes, renames, protects and deletes things on ThinServer.
+The tree's own containers can be listed (`ls /device`), not changed. The serial port and ThinServer's console can't be opened yet: they are the kernel's console, which the shell's `console` command switches (step 2, `PmCallConsole`). `/device/thinsrv/ui` and `/net` come later, as does `/boot/temp`'s cleaning. `rmdir` refuses a directory that is any process's current directory (`DeviceErrInUse`), and the root of a device (`DeviceErrForbidden`). `make test-particleman-tree THINSRV=...` runs `prog_tree`, which lists the tree, reads the clock, and makes, renames, protects and deletes things on ThinServer.
 
 ### 9.2 `boot.cfg`
 

@@ -137,6 +137,7 @@ const int PmCallForeground = 0x26; // Give the console to process R2 (fg, phase 
 const int PmCallStopClear = 0x27; // The caller carries on after a stop it took itself (stop.clear(), PM-643): the kernel forgets the stop. While a stop is pending, a console read or a wait ends at once with PmErrInterrupted. R1 = 0.
 const int PmCallYield = 0x28; // A task in core 0 gives way to the others and to the kernel (PM-645), then carries on; for a program on a worker it does nothing. Every OS call a task makes gives way once anyway. R1 = 0.
 const int PmCallSetEnv = 0x129; // Set an environment variable (out: the name, R2 bytes, then the value; phase 7, step 3; PM-648): StubOS's variables, one environment for the whole system. An empty value removes it. R1 = 0; PmErrNoMemory when the variables' space is full.
+const int PmCallConsole = 0x32B; // Show or switch the primary console (in-out; phase 8, step 2): the buffer holds a device's path (R2 bytes; 0 to only show it), /device/serial or /device/thinsrv/console, and gets the console's path, ending in a NUL. R1 = its bytes.
 const int PmCallEnvList = 0x22A; // Every environment variable (in; phase 7, step 3): `name=value` strings, each ending in a NUL. R1 = the bytes.
 const int PmCallLoad = 0xF0; // Internal: core 0 loading an image into a worker (PmLoad layout).
 

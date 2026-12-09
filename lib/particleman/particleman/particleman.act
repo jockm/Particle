@@ -208,6 +208,20 @@ pub (u32, u32, u32, u32) time() {
             word(abi.PmTimeZoneMinutesOffset), e);
 }
 
+// Shows the primary console, or with a device's path (`path` not empty:
+// /device/serial or /device/thinsrv/console) moves it there (phase 8, step
+// 2): its path into `buf`, ending in a NUL; the bytes. `buf` holds the path
+// on the way there, so it must be at least as long.
+pub (u32, u32) console(string path, u8 buf[]) {
+    u32 n = path.len;
+    if (n >= buf.len) return (0, abi.PmErrBadArgument);
+    for (u32 i : 0..n) {
+        buf[i] = path[i];
+    }
+    (u32 r, u32 e) = osCall(abi.PmCallConsole, n, buf, buf.len);
+    return (r, e);
+}
+
 u32 word(u32 at) {
     return scratch[at] | (scratch[at + 1] << 8) | (scratch[at + 2] << 16) | (scratch[at + 3] << 24);
 }

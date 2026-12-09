@@ -115,6 +115,7 @@ verify(abi.PmCallForeground == 38, "abi.PmCallForeground should be 38");
 verify(abi.PmCallStopClear == 39, "abi.PmCallStopClear should be 39");
 verify(abi.PmCallYield == 40, "abi.PmCallYield should be 40");
 verify(abi.PmCallSetEnv == 297, "abi.PmCallSetEnv should be 297");
+verify(abi.PmCallConsole == 811, "abi.PmCallConsole should be 811");
 verify(abi.PmCallEnvList == 554, "abi.PmCallEnvList should be 554");
 verify(abi.PmCallLoad == 240, "abi.PmCallLoad should be 240");
 verify(abi.PmKillForce == 1, "abi.PmKillForce should be 1");
