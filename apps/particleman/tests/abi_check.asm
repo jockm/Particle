@@ -712,6 +712,9 @@
 .if (DeviceErrNotEmpty) ^ (12)
     TRAP    15
 .endif
+.if (DeviceErrFull) ^ (13)
+    TRAP    15
+.endif
 .if (DeviceEntryRegular) ^ (0)
     TRAP    15
 .endif

@@ -309,6 +309,7 @@ const int DeviceErrIntError = 9; // An internal error in the driver.
 const int DeviceErrOther = 10; // Anything else.
 const int DeviceErrInUse = 11; // The entry is open (ThinServer's IN_USE).
 const int DeviceErrNotEmpty = 12; // A container to delete isn't empty.
+const int DeviceErrFull = 13; // The device has no room left (phase 8, step 3).
 
 // DeviceEntryType: Types of entry (devices_and_files.md 8.2).
 const int DeviceEntryRegular = 0; // A file.

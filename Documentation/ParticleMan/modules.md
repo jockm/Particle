@@ -77,7 +77,7 @@ As built (phase 3, step 2), the file is beside the library's first source file a
 
 A program or module that imports a library gets an **import table**: one word per library, filled in by the loader with that library's dispatcher address, plus the library's name and the major version wanted. A call is then: load the index into R12, load the dispatcher's address from the import table (with `LEA` and a load), and call through it (`JMP Rn, R14`): about five instructions more than a direct call.
 
-* **In core 0**, the kernel loads each library once and shares it between modules that import it.
+* **In core 0**, the kernel loads each library once and shares it between modules that import it. As built (phase 8, step 3), drivers are the first: the kernel loads each one `boot.cfg` lists and calls it through its dispatcher (devices_and_files.md 8.1); libraries a module imports come later.
 * **In a worker**, the stub loads the libraries a program imports, after the program and before the heap, asking core 0 for the files. Each worker has its own copy, since memory isn't shared.
 * **The OS itself** is reached the same way by modules in core 0 (the kernel exports its API as a library), and by `TRAP 1` from workers. The `particleman` package (section [13](toolchain.md#13-changes-to-action-and-the-tools)) hides the difference.
 

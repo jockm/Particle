@@ -1,0 +1,72 @@
+// apps/particleman/shell/prog_cat.act
+// Phase 8, step 3's worker program (make test-particleman-shell): copies the
+// file its first argument names to the one its second names, on a worker,
+// through the OS's file calls, so that a loaded driver (the RAM disk) is read
+// and written from a worker too. It exits with the bytes it copied.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+u8 argBuf[256];
+string from[128];
+string to[128];
+u8 data[4096];
+
+// Argument `w` (0 is the name) into `p`: false when there is none
+bool arg(u32 n, u32 w, string p) {
+    u32 i = 0;
+    u32 k = 0;
+    while (i < n && k < w) {
+        if (argBuf[i] == 0) k = k + 1;
+        i = i + 1;
+    }
+    if (i >= n) return false;
+    u32 j = 0;
+    while (i < n && argBuf[i] != 0 && j + 1 < 128) {
+        p[j] = argBuf[i];
+        i = i + 1;
+        j = j + 1;
+    }
+    p[j] = 0;
+    return j > 0;
+}
+
+void fail(string why) {
+    particleman.print("prog_cat: ");
+    particleman.print(why);
+    particleman.print("\n");
+}
+
+u32 main() {
+    (u32 n, _) = particleman.args(argBuf);
+    if (!arg(n, 1, from) || !arg(n, 2, to)) {
+        fail("usage: prog_cat <from> <to>");
+        return 0;
+    }
+    (u32 in, u32 e) = particleman.open(from, 0);
+    if (e != abi.DeviceErrNone) {
+        fail("can't open the first");
+        return 0;
+    }
+    (u32 out, u32 oe) = particleman.open(to, abi.PmOpenCreate);
+    if (oe != abi.DeviceErrNone) {
+        fail("can't make the second");
+        particleman.close(in);
+        return 0;
+    }
+    u32 total = 0;
+    while (true) {
+        (u32 got, u32 re) = particleman.readFile(in, data);
+        if (got > 0) {
+            (u32 wrote, u32 we) = particleman.writeFile(out, data, got);
+            total = total + wrote;
+            if (we != abi.DeviceErrNone) break;
+        }
+        if (re != abi.DeviceErrNone || got < data.len) break;
+    }
+    particleman.close(out);
+    particleman.close(in);
+    return total;
+}

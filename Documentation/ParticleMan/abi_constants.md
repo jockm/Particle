@@ -487,6 +487,7 @@ An Action `enum DeviceErr`.
 | `DeviceErrOther` | `10` | Anything else. |
 | `DeviceErrInUse` | `11` | The entry is open (ThinServer's IN_USE). |
 | `DeviceErrNotEmpty` | `12` | A container to delete isn't empty. |
+| `DeviceErrFull` | `13` | The device has no room left (phase 8, step 3). |
 
 ## DeviceEntryType
 

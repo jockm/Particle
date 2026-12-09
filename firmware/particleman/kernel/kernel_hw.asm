@@ -354,6 +354,61 @@ _HwHost:
     LEA     R1, _KHost
     RRET
 
+; ---------------------------------------------------------------------------
+; Calls to a loaded driver (phase 8, step 3): HwDrvUse names its dispatcher,
+; then each HwDrv<call> puts the call's index in R12 and jumps to it, so
+; R1-R4, R14 and the stack reach the driver's function as Action left them,
+; and it returns straight to the kernel (modules.md 7.4).
+
+; asm void HwDrvUse(u32 dispatch)
+_HwDrvUse:
+    LEA     R2, _kDrvNow
+    ST32    (R2), R1
+    RRET
+
+_HwDrvDescribe:
+    LD      R12, 0
+    BRA     _kDrvGo
+_HwDrvOpen:
+    LD      R12, 1
+    BRA     _kDrvGo
+_HwDrvClose:
+    LD      R12, 2
+    BRA     _kDrvGo
+_HwDrvRead:
+    LD      R12, 3
+    BRA     _kDrvGo
+_HwDrvWrite:
+    LD      R12, 4
+    BRA     _kDrvGo
+_HwDrvPosition:
+    LD      R12, 5
+    BRA     _kDrvGo
+_HwDrvRelocate:
+    LD      R12, 6
+    BRA     _kDrvGo
+_HwDrvReadEntry:
+    LD      R12, 7
+    BRA     _kDrvGo
+_HwDrvDelete:
+    LD      R12, 8
+    BRA     _kDrvGo
+_HwDrvRename:
+    LD      R12, 9
+    BRA     _kDrvGo
+_HwDrvMeta:
+    LD      R12, 10
+    BRA     _kDrvGo
+_HwDrvMetaOf:
+    LD      R12, 11
+    BRA     _kDrvGo
+_HwDrvSetMeta:
+    LD      R12, 12
+_kDrvGo:
+    LEA     R13, _kDrvNow
+    LD32    R13, (R13)
+    JMP     R13, R0
+
 ; asm void HwMbox(u32 value, u32 target): MBOX `value` to core target[7:0],
 ; vector target[11:8]. Waits while it can't be sent.
 _HwMbox:
@@ -890,4 +945,8 @@ _kTicks:
 ; each message's words) whose head nobody has read yet: _KNotify adds one,
 ; HwGotMessage and HwStream take one off
 _datagramWaiting:
+    .word   0
+
+; The dispatcher of the loaded driver HwDrv<call> goes to (HwDrvUse)
+_kDrvNow:
     .word   0

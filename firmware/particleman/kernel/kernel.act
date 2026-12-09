@@ -44,6 +44,23 @@ asm u32 HwAlloc(u32 bytes);
 asm void HwFree(u32 at);
 asm u32 HwHost();
 
+// Calls to a loaded driver, through its dispatcher (phase 8, step 3): the
+// driver table of devices_and_files.md 8.1, in its order
+asm void HwDrvUse(u32 dispatch);
+asm u32 HwDrvDescribe(device.DeviceDescription d);
+asm (device.DeviceHandle, u32) HwDrvOpen(string name, bool create, u32 entryType);
+asm u32 HwDrvClose(device.DeviceHandle h);
+asm (u32, u32) HwDrvRead(device.DeviceHandle h, u8 buffer[]);
+asm (u32, u32) HwDrvWrite(device.DeviceHandle h, u8 buffer[]);
+asm (u32, u32) HwDrvPosition(device.DeviceHandle h);
+asm (u32, u32) HwDrvRelocate(device.DeviceHandle h, u32 to);
+asm (u32, u32) HwDrvReadEntry(device.DeviceHandle h, device.DeviceContainerEntry entry);
+asm u32 HwDrvDelete(string name);
+asm u32 HwDrvRename(string name, string newName);
+asm u32 HwDrvMeta(string name, device.DeviceMetadata m);
+asm u32 HwDrvMetaOf(device.DeviceHandle h, device.DeviceMetadata m);
+asm u32 HwDrvSetMeta(string name, device.DeviceMetadata m);
+
 // The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
 // the ParticleMan layout in psim; found at boot later.
 const u32 MaxCores = 16;
@@ -597,6 +614,154 @@ u32 takeInput(u32 room) {
 string pathBuf[260];                    // A ThinServer path, for the driver
 string pathBuf2[260];                   // The first of rename's two
 
+// ---------------------------------------------------------------------------
+// The devices with files (phase 8, step 3): device 0 is ThinServer's driver,
+// built in (PM-633); devices 1 to MaxDrivers are drivers loaded from
+// boot.cfg (PM-658, PM-660), in core 0's memory, each called through its
+// dispatcher. A loaded driver's handles are never 0.
+
+const u32 MaxDrivers = 4;
+const u32 DrvNameBytes = 32;
+u32 drivers = 0;                        // Loaded so far
+u32 drvDispatch[4];
+u32 drvMem[4];
+bool drvPublic[4];
+u8 drvName[128];                        // MaxDrivers * DrvNameBytes
+u32 drvNameLen[4];
+
+// Device d's name (d is 1 and up)
+void putDrv(u32 d) {
+    putBytes(drvName[(d - 1) * DrvNameBytes..d * DrvNameBytes], drvNameLen[d - 1]);
+}
+
+// A loaded driver's answer (PM-659): a failure that isn't the caller's is
+// said on the console, so it is seen even when a program ignores it; a value
+// that isn't an abi.DeviceErr becomes DeviceErrFailed
+u32 drvChecked(u32 d, string call, u32 err) {
+    if (err != abi.DeviceErrFailed && err != abi.DeviceErrHWError &&
+        err != abi.DeviceErrIntError && err <= abi.DeviceErrFull) return err;
+    puts("device ");
+    putDrv(d);
+    puts(": ");
+    puts(call);
+    puts(": ");
+    if (err == abi.DeviceErrFailed) {
+        puts("failed\n");
+    } else if (err == abi.DeviceErrHWError) {
+        puts("a hardware error\n");
+    } else if (err == abi.DeviceErrIntError) {
+        puts("an internal error\n");
+    } else {
+        puts("answered ");
+        putDec(err);
+        puts(", not a device error\n");
+        err = abi.DeviceErrFailed;
+    }
+    return err;
+}
+
+(u32, u32) devOpen(u32 d, string name, bool create, u32 entryType) {
+    if (d == 0) {
+        (u32 th, u32 terr) = thinsrv.open(name, create, entryType);
+        return (th, terr);
+    }
+    HwDrvUse(drvDispatch[d - 1]);
+    (u32 h, u32 err) = HwDrvOpen(name, create, entryType);
+    err = drvChecked(d, "open", err);
+    if (err == abi.DeviceErrNone && h == 0) err = drvChecked(d, "open", abi.DeviceErrIntError);
+    return (h, err);
+}
+
+u32 devClose(u32 d, u32 h) {
+    if (d == 0) return thinsrv.close(h);
+    HwDrvUse(drvDispatch[d - 1]);
+    return drvChecked(d, "close", HwDrvClose(h));
+}
+
+(u32, u32) devRead(u32 d, u32 h, u8 buffer[]) {
+    if (d == 0) {
+        (u32 tn, u32 terr) = thinsrv.read(h, buffer);
+        return (tn, terr);
+    }
+    HwDrvUse(drvDispatch[d - 1]);
+    (u32 n, u32 err) = HwDrvRead(h, buffer);
+    if (n > buffer.len) {
+        n = 0;
+        err = abi.DeviceErrIntError;
+    }
+    return (n, drvChecked(d, "read", err));
+}
+
+(u32, u32) devWrite(u32 d, u32 h, u8 buffer[]) {
+    if (d == 0) {
+        (u32 tn, u32 terr) = thinsrv.write(h, buffer);
+        return (tn, terr);
+    }
+    HwDrvUse(drvDispatch[d - 1]);
+    (u32 n, u32 err) = HwDrvWrite(h, buffer);
+    return (n, drvChecked(d, "write", err));
+}
+
+(u32, u32) devPosition(u32 d, u32 h) {
+    if (d == 0) {
+        (u32 tat, u32 terr) = thinsrv.position(h);
+        return (tat, terr);
+    }
+    HwDrvUse(drvDispatch[d - 1]);
+    (u32 at, u32 err) = HwDrvPosition(h);
+    return (at, drvChecked(d, "position", err));
+}
+
+(u32, u32) devRelocate(u32 d, u32 h, u32 to) {
+    if (d == 0) {
+        (u32 tat, u32 terr) = thinsrv.relocate(h, to);
+        return (tat, terr);
+    }
+    HwDrvUse(drvDispatch[d - 1]);
+    (u32 at, u32 err) = HwDrvRelocate(h, to);
+    return (at, drvChecked(d, "relocate", err));
+}
+
+(u32, u32) devReadEntry(u32 d, u32 h, device.DeviceContainerEntry entry) {
+    if (d == 0) {
+        (u32 tn, u32 terr) = thinsrv.readEntry(h, entry);
+        return (tn, terr);
+    }
+    HwDrvUse(drvDispatch[d - 1]);
+    (u32 n, u32 err) = HwDrvReadEntry(h, entry);
+    return (n, drvChecked(d, "readEntry", err));
+}
+
+u32 devDelete(u32 d, string name) {
+    if (d == 0) return thinsrv.delete(name);
+    HwDrvUse(drvDispatch[d - 1]);
+    return drvChecked(d, "delete", HwDrvDelete(name));
+}
+
+u32 devRename(u32 d, string name, string newName) {
+    if (d == 0) return thinsrv.rename(name, newName);
+    HwDrvUse(drvDispatch[d - 1]);
+    return drvChecked(d, "rename", HwDrvRename(name, newName));
+}
+
+u32 devMeta(u32 d, string name, device.DeviceMetadata m) {
+    if (d == 0) return thinsrv.meta(name, m);
+    HwDrvUse(drvDispatch[d - 1]);
+    return drvChecked(d, "meta", HwDrvMeta(name, m));
+}
+
+u32 devMetaOf(u32 d, u32 h, device.DeviceMetadata m) {
+    if (d == 0) return thinsrv.metaOf(h, m);
+    HwDrvUse(drvDispatch[d - 1]);
+    return drvChecked(d, "metaOf", HwDrvMetaOf(h, m));
+}
+
+u32 devSetMeta(u32 d, string name, device.DeviceMetadata m) {
+    if (d == 0) return thinsrv.setMeta(name, m);
+    HwDrvUse(drvDispatch[d - 1]);
+    return drvChecked(d, "setMeta", HwDrvSetMeta(name, m));
+}
+
 // A path as given, and as resolved (absolute; the root is length 0)
 const u32 PathMax = 256;
 u8 inPath[260];
@@ -612,7 +777,7 @@ u8 procCwd[2560];                       // MaxProcs * CwdBytes
 
 // What a resolved path names
 const u32 NsNone = 0;
-const u32 NsFiles = 1;                  // On ThinServer: its path in pathBuf
+const u32 NsFiles = 1;                  // On device nsDev: its path in pathBuf
 const u32 NsRoot = 2;
 const u32 NsDevices = 3;                // /device
 const u32 NsThinsrv = 4;                // /device/thinsrv
@@ -628,6 +793,10 @@ const u32 HDir = 2;
 const u32 HClock = 3;
 u32 procKind[160];
 u32 procPos[160];
+u32 procDev[160];                       // An HFile's device: 0 ThinServer, or a loaded driver
+
+// The device of the last path classify found NsFiles for
+u32 nsDev = 0;
 
 // The request's bytes from `at`, up to `bytes` or a NUL, into inPath
 void takeReq(u32 at, u32 bytes) {
@@ -714,12 +883,34 @@ void filesFrom(u32 at) {
     pathBuf[k] = 0;
 }
 
+// Whether absPath is loaded driver d's /device/<name>, or under it
+bool absUnderDrv(u32 d) {
+    const string dev = "/device/";
+    u32 n = drvNameLen[d - 1];
+    if (absLen < dev.len + n) return false;
+    for (u32 i : 0..dev.len) {
+        if (absPath[i] != dev[i]) return false;
+    }
+    for (u32 i : 0..n) {
+        if (absPath[dev.len + i] != drvName[(d - 1) * DrvNameBytes + i]) return false;
+    }
+    return absLen == dev.len + n || absPath[dev.len + n] == 47;
+}
+
 // What absPath names (an Ns value)
 u32 classify() {
+    nsDev = 0;
     if (absLen == 0) return NsRoot;
     if (absUnder("/boot")) {
         filesFrom(5);
         return NsFiles;
+    }
+    for (u32 d : 1..drivers + 1) {
+        if (absUnderDrv(d)) {
+            filesFrom(8 + drvNameLen[d - 1]);
+            nsDev = d;
+            return NsFiles;
+        }
     }
     if (absIs("/device")) return NsDevices;
     if (absIs("/device/serial")) return NsSerial;
@@ -762,7 +953,21 @@ bool treeEntry(u32 ns, u32 i) {
         } else if (i == 1) {
             entryBuf.name = "thinsrv";
         } else {
-            return false;
+            // The loaded drivers that are public
+            u32 d = 0;
+            u32 k = 1;
+            for (u32 j : 1..drivers + 1) {
+                if (drvPublic[j - 1] && d == 0) {
+                    k = k + 1;
+                    if (k == i) d = j;
+                }
+            }
+            if (d == 0) return false;
+            u32 n = drvNameLen[d - 1];
+            for (u32 j : 0..n) {
+                entryBuf.name[j] = drvName[(d - 1) * DrvNameBytes + j];
+            }
+            entryBuf.name[n] = 0;
         }
     } else if (ns == NsThinsrv) {
         if (i == 0) {
@@ -809,11 +1014,13 @@ u32 slotOf(u32 core, u32 h) {
     return s + 1;
 }
 
-// The driver handle of process `core`'s handle `h`, when it is a ThinServer
-// one; else 0
+// The driver handle of process `core`'s handle `h`, when it is a file on a
+// device (its device in fileDev); else 0
+u32 fileDev = 0;
 u32 fileOf(u32 core, u32 h) {
     u32 s = slotOf(core, h);
     if (s == 0 || procKind[s - 1] != HFile) return 0;
+    fileDev = procDev[s - 1];
     return procFile[s - 1];
 }
 
@@ -833,9 +1040,10 @@ u32 fileOf(u32 core, u32 h) {
     if (ns == NsFiles) {
         u32 entryType = abi.DeviceEntryRegular;
         if (container) entryType = abi.DeviceEntryContainer;
-        (u32 dh, u32 err) = thinsrv.open(pathBuf, create, entryType);
+        (u32 dh, u32 err) = devOpen(nsDev, pathBuf, create, entryType);
         if (err != abi.DeviceErrNone) return (0, err);
         procFile[s] = dh;
+        procDev[s] = nsDev;
         procKind[s] = HFile;
         return (free, abi.DeviceErrNone);
     }
@@ -865,7 +1073,7 @@ u32 closeSlot(u32 s) {
     if (kind == HFile) {
         u32 dh = procFile[s - 1];
         procFile[s - 1] = 0;
-        return thinsrv.close(dh);
+        return devClose(procDev[s - 1], dh);
     }
     return abi.DeviceErrNone;
 }
@@ -923,7 +1131,7 @@ void serveReadEntry(u32 core, u32 head, u32 h, u32 room) {
         reply(core, head, 0, abi.DeviceErrContainer, 0);
         return;
     }
-    (u32 got, u32 err) = thinsrv.readEntry(procFile[s - 1], entryBuf);
+    (u32 got, u32 err) = devReadEntry(procDev[s - 1], procFile[s - 1], entryBuf);
     if (err != abi.DeviceErrNone || got == 0) {
         reply(core, head, 0, err, 0);
         return;
@@ -942,7 +1150,7 @@ void serveMeta(u32 core, u32 head, u32 bytes, u32 room) {
         return;
     }
     if (ns == NsFiles) {
-        u32 err = thinsrv.meta(pathBuf, metaBuf);
+        u32 err = devMeta(nsDev, pathBuf, metaBuf);
         if (err != abi.DeviceErrNone) {
             reply(core, head, 0, err, 0);
             return;
@@ -985,7 +1193,7 @@ u32 serveDelete(u32 core, u32 bytes) {
     if (ns == NsNone) return abi.DeviceErrNotFound;
     if (ns != NsFiles) return abi.DeviceErrForbidden;
     if (someoneIn(core)) return abi.DeviceErrInUse;
-    return thinsrv.delete(pathBuf);
+    return devDelete(nsDev, pathBuf);
 }
 
 // Rename: the two paths, each ending in a NUL; on the same device
@@ -995,6 +1203,7 @@ u32 serveRename(u32 core, u32 bytes) {
     u32 ns = lookup(core);
     if (ns == NsNone) return abi.DeviceErrNotFound;
     if (ns != NsFiles) return abi.DeviceErrForbidden;
+    u32 d = nsDev;
     for (u32 i : 0..pathBuf.capacity) {
         pathBuf2[i] = pathBuf[i];
         if (pathBuf[i] == 0) break;
@@ -1002,8 +1211,8 @@ u32 serveRename(u32 core, u32 bytes) {
     if (next >= bytes) return abi.PmErrBadArgument;
     takeReq(next, bytes - next);
     u32 ns2 = lookup(core);
-    if (ns2 != NsFiles) return abi.DeviceErrUnsupported;    // Another device
-    return thinsrv.rename(pathBuf2, pathBuf);
+    if (ns2 != NsFiles || nsDev != d) return abi.DeviceErrUnsupported;    // Another device
+    return devRename(d, pathBuf2, pathBuf);
 }
 
 // SetMeta: a PmMetaInfo layout (its flags), then the path
@@ -1017,7 +1226,7 @@ u32 serveSetMeta(u32 core, u32 bytes) {
     metaBuf.size = 0;
     metaBuf.canRead = (flags & abi.PmMetaCanRead) != 0;
     metaBuf.canWrite = (flags & abi.PmMetaCanWrite) != 0;
-    return thinsrv.setMeta(pathBuf, metaBuf);
+    return devSetMeta(nsDev, pathBuf, metaBuf);
 }
 
 // ChangeDir: the path is the request's bytes; it must be a container
@@ -1026,7 +1235,7 @@ u32 serveChangeDir(u32 core, u32 bytes) {
     u32 ns = lookup(core);
     if (ns == NsNone) return abi.DeviceErrNotFound;
     if (ns == NsFiles) {
-        u32 err = thinsrv.meta(pathBuf, metaBuf);
+        u32 err = devMeta(nsDev, pathBuf, metaBuf);
         if (err != abi.DeviceErrNone) return err;
         if (metaBuf.entryType != abi.DeviceEntryContainer) return abi.DeviceErrNotFound;
     } else if (!nsContainer(ns)) {
@@ -1198,15 +1407,69 @@ void serveRead(u32 core, u32 head, u32 dh, u32 room) {
     puts(": a file read failed part way, zeros sent for the rest\n");
 }
 
+// Read from a loaded driver for a worker: as serveRead, the whole of what was
+// asked, at most what is left of the file, in one reply; the blocks come
+// from the driver's read, a message a block
+void serveReadDrv(u32 core, u32 head, u32 d, u32 dh, u32 room) {
+    u32 n = 0;
+    (u32 pos, u32 perr) = devPosition(d, dh);
+    u32 merr = devMetaOf(d, dh, metaBuf);
+    if (perr == abi.DeviceErrNone && merr == abi.DeviceErrNone && metaBuf.size > pos) {
+        n = metaBuf.size - pos;
+    }
+    if (n > room) n = room;
+    u32 seq = (head >> abi.PmMsgSeqShift) & abi.PmMsgSeqMask;
+    configWorkers(0, core);
+    HwMbox(abi.PmNotifyKindReply | (seq << abi.PmNotifySeqShift),
+           core | (abi.PmVectorNotify << 8));
+    u32 len = abi.PmReplyFixedWords;
+    if (n > 0) len = len | (1 << abi.PmLenMoreShift);
+    put(head);
+    put(len);
+    put(n);
+    put(abi.DeviceErrNone);
+    u32 words = (n + 3) / 4;
+    u32 done = 0;
+    bool short = false;
+    while (done < words) {
+        u32 k = words - done;
+        if (k > abi.PmChunkWords) k = abi.PmChunkWords;
+        u32 bytes = k * 4;
+        if (done * 4 + bytes > n) bytes = n - done * 4;
+        u32 got = 0;
+        if (!short) {
+            (u32 g, u32 err) = devRead(d, dh, outBytes[..bytes]);
+            got = g;
+            if (err != abi.DeviceErrNone || got < bytes) short = true;
+        }
+        for (u32 i : got..k * 4) {
+            outBytes[i] = 0;
+        }
+        u32 more = 0;
+        if (done + k < words) more = 1 << abi.PmLenMoreShift;
+        put(head);
+        put(k | more);
+        for (u32 i : 0..k) {
+            put(outBytes[i * 4] | (outBytes[i * 4 + 1] << 8) |
+                (outBytes[i * 4 + 2] << 16) | (outBytes[i * 4 + 3] << 24));
+        }
+        done = done + k;
+    }
+    if (short) {
+        putProc(core);
+        puts(": a file read failed part way, zeros sent for the rest\n");
+    }
+}
+
 // Read for a task: straight into its buffer, a block at a time
-void serveReadTask(u32 core, u32 dh, u32 room) {
+void serveReadTask(u32 core, u32 d, u32 dh, u32 room) {
     u32 t = core - FirstTask;
     u32 done = 0;
     u32 err = abi.DeviceErrNone;
     while (done < room) {
         u32 k = room - done;
         if (k > DataBytes) k = DataBytes;
-        (u32 got, u32 e) = thinsrv.read(dh, outBytes[..k]);
+        (u32 got, u32 e) = devRead(d, dh, outBytes[..k]);
         for (u32 i : 0..got) {
             poke8(taskIn[t] + done + i, outBytes[i]);
         }
@@ -1407,7 +1670,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         } else if (dh == 0) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
         } else if (isTask(core)) {
-            serveReadTask(core, dh, a4);
+            serveReadTask(core, fileDev, dh, a4);
+        } else if (fileDev != 0) {
+            serveReadDrv(core, head, fileDev, dh, a4);
         } else {
             serveRead(core, head, dh, a4);
         }
@@ -1423,7 +1688,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             if (slotOf(core, a2) != 0) err = abi.DeviceErrReadOnly;
             reply(core, head, 0, err, 0);
         } else {
-            (u32 n, u32 err) = thinsrv.write(dh, outBytes[..bytes]);
+            (u32 n, u32 err) = devWrite(fileDev, dh, outBytes[..bytes]);
             reply(core, head, n, err, 0);
         }
     } else if (call == abi.PmCallPosition) {
@@ -1433,7 +1698,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             if (slotOf(core, a2) != 0) err = abi.DeviceErrUnsupported;
             reply(core, head, 0, err, 0);
         } else {
-            (u32 at, u32 err) = thinsrv.position(dh);
+            (u32 at, u32 err) = devPosition(fileDev, dh);
             reply(core, head, at, err, 0);
         }
     } else if (call == abi.PmCallRelocate) {
@@ -1443,7 +1708,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             if (slotOf(core, a2) != 0) err = abi.DeviceErrUnsupported;
             reply(core, head, 0, err, 0);
         } else {
-            (u32 at, u32 err) = thinsrv.relocate(dh, a3);
+            (u32 at, u32 err) = devRelocate(fileDev, dh, a3);
             reply(core, head, at, err, 0);
         }
     } else if (call == abi.PmCallReadEntry) {
@@ -1852,9 +2117,14 @@ u32 headWord(u32 i) {
            (imageHead[i * 4 + 2] << 16) | (imageHead[i * 4 + 3] << 24);
 }
 
-// Says why a program couldn't be run
+// Says why a program couldn't be run, or a driver loaded
+bool loadingDriver = false;
 void loadFailed(string why) {
-    puts("run: ");
+    if (loadingDriver) {
+        puts("boot.cfg: drivers: ");
+    } else {
+        puts("run: ");
+    }
     puts(pathBuf);
     puts(": ");
     puts(why);
@@ -1879,7 +2149,7 @@ bool mapName(u32 n, u32 p) {
         }
     }
     if (!slash) inAdd(".prg");
-    return lookup(p) == NsFiles;
+    return lookup(p) == NsFiles && nsDev == 0;
 }
 
 // The first free worker, or 0
@@ -2516,13 +2786,202 @@ u32 skipLine(u32 t) {
     return t;
 }
 
-// A driver boot.cfg lists, in tok: thinsrv is built into the kernel;
-// drivers from files come later
+// The drivers boot.cfg lists, to load once it is read (loadDrivers): their
+// paths, DrvPathBytes each
+const u32 DrvPathBytes = 100;
+u8 drvPaths[400];                       // MaxDrivers * DrvPathBytes
+u32 drvPathLen[4];
+u32 drvPathCount = 0;
+
+// A driver boot.cfg lists, in tok: thinsrv is built into the kernel (633,
+// 658); any other is loaded once boot.cfg is read
 void bootDriver() {
     if (tokIs("os/thinsrv.mod")) return;
-    puts("boot.cfg: drivers: ");
-    putBytes(tok, tokLen);
-    puts(": drivers from files come later, skipped\n");
+    if (drvPathCount == MaxDrivers || tokLen == 0 || tokLen > DrvPathBytes) {
+        puts("boot.cfg: drivers: ");
+        putBytes(tok, tokLen);
+        if (tokLen == 0 || tokLen > DrvPathBytes) {
+            puts(": a path of 1 to 100 bytes is needed, skipped\n");
+        } else {
+            puts(": at most 4 drivers are loaded, skipped\n");
+        }
+        return;
+    }
+    for (u32 i : 0..tokLen) {
+        drvPaths[drvPathCount * DrvPathBytes + i] = tok[i];
+    }
+    drvPathLen[drvPathCount] = tokLen;
+    drvPathCount = drvPathCount + 1;
+}
+
+device.DeviceDescription drvDesc;
+
+// Whether a loaded driver's name is one the tree can take: 1 to 31 bytes, no
+// '/', not "." or "..", and not a device's already
+bool drvNameOk() {
+    u32 n = drvDesc.name.len;
+    if (n == 0 || n >= DrvNameBytes) return false;
+    for (u32 i : 0..n) {
+        if (drvDesc.name[i] == 47) return false;
+    }
+    if (drvDesc.name[0] == 46 && (n == 1 || (n == 2 && drvDesc.name[1] == 46))) return false;
+    return true;
+}
+
+bool drvNameTaken() {
+    const string serial = "serial";
+    const string ts = "thinsrv";
+    bool taken = true;
+    u32 n = drvDesc.name.len;
+    if (n == serial.len) {
+        for (u32 i : 0..n) {
+            if (drvDesc.name[i] != serial[i]) taken = false;
+        }
+        if (taken) return true;
+    }
+    taken = true;
+    if (n == ts.len) {
+        for (u32 i : 0..n) {
+            if (drvDesc.name[i] != ts[i]) taken = false;
+        }
+        if (taken) return true;
+    }
+    for (u32 d : 0..drivers) {
+        taken = drvNameLen[d] == n;
+        for (u32 i : 0..n) {
+            if (taken && drvName[d * DrvNameBytes + i] != drvDesc.name[i]) taken = false;
+        }
+        if (taken) return true;
+    }
+    return false;
+}
+
+// Loads the driver whose path is drvPaths' entry `k` (relative to /boot) into
+// core 0's memory, with its BSS zeroed, links its host import (PM-659: the
+// only import a driver may have for now), asks it to describe itself, and
+// adds it to the tree as /device/<its name>. Says what happened.
+void loadDriver(u32 k) {
+    for (u32 i : 0..drvPathLen[k]) {
+        cmdBuf[i] = drvPaths[k * DrvPathBytes + i];
+    }
+    cmdBuf[drvPathLen[k]] = 0;
+    if (!mapName(drvPathLen[k], 0)) {
+        puts("boot.cfg: drivers: ");
+        putBytes(drvPaths[k * DrvPathBytes..(k + 1) * DrvPathBytes], drvPathLen[k]);
+        puts(": not a file on ThinServer, skipped\n");
+        return;
+    }
+    if (drivers == MaxDrivers) {
+        loadFailed("at most 4 drivers are loaded, skipped");
+        return;
+    }
+    (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
+    if (err != abi.DeviceErrNone) {
+        loadFailed("not found, skipped");
+        return;
+    }
+    (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
+    u32 kind = headWord(abi.PmImageFormatVersionOffset / 4) >> 16;
+    u32 size = headWord(abi.PmImageSizeOffset / 4);
+    u32 bss = headWord(abi.PmImageBssBytesOffset / 4);
+    if (rerr != abi.DeviceErrNone || got != abi.PmImageHeaderBytes ||
+        headWord(0) != abi.PmImageMagic || kind != abi.PmKindDriver ||
+        size < abi.PmImageHeaderBytes || size % 4 != 0) {
+        thinsrv.close(dh);
+        loadFailed("not a driver, skipped");
+        return;
+    }
+    if (size > 0x100000 || bss > 0x400000) {
+        thinsrv.close(dh);
+        loadFailed("it needs more memory than core 0 has, skipped");
+        return;
+    }
+    u32 mem = HwAlloc(size + bss);
+    if (mem == 0) {
+        thinsrv.close(dh);
+        loadFailed("no room in core 0 for it, skipped");
+        return;
+    }
+    for (u32 i : 0..abi.PmImageHeaderBytes / 4) {
+        poke32(mem + i * 4, headWord(i));
+    }
+    u32 done = abi.PmImageHeaderBytes;
+    err = abi.DeviceErrNone;
+    while (done < size && err == abi.DeviceErrNone) {
+        u32 n = size - done;
+        if (n > DataBytes) n = DataBytes;
+        (u32 g, u32 e) = thinsrv.read(dh, outBytes[..n]);
+        u32 i = 0;
+        while (i + 3 < g) {
+            poke32(mem + done + i, outBytes[i] | (outBytes[i + 1] << 8) |
+                   (outBytes[i + 2] << 16) | (outBytes[i + 3] << 24));
+            i = i + 4;
+        }
+        done = done + g;
+        err = e;
+        if (g != n && err == abi.DeviceErrNone) err = abi.PmErrBadImage;
+    }
+    thinsrv.close(dh);
+    if (err != abi.DeviceErrNone) {
+        HwFree(mem);
+        loadFailed("the read failed part way, skipped");
+        return;
+    }
+    for (u32 i : 0..(bss + 3) / 4) {
+        poke32(mem + size + i * 4, 0);
+    }
+    if (linkModule(mem, size) != abi.DeviceErrNone) {
+        HwFree(mem);
+        return;
+    }
+    // Its description: its name is its place in /device
+    u32 d = drivers + 1;
+    drvDispatch[d - 1] = mem + headWord(abi.PmImageEntryOffset / 4);
+    drvMem[d - 1] = mem;
+    drvNameLen[d - 1] = 0;
+    drvDesc.name = "";
+    drvDesc.description = "";
+    drvDesc.isPublic = false;
+    HwDrvUse(drvDispatch[d - 1]);
+    u32 derr = HwDrvDescribe(drvDesc);
+    if (derr != abi.DeviceErrNone || !drvNameOk()) {
+        HwFree(mem);
+        loadFailed("its description has no name the tree can take, skipped");
+        return;
+    }
+    if (drvNameTaken()) {
+        HwFree(mem);
+        puts("boot.cfg: drivers: ");
+        puts(pathBuf);
+        puts(": /device/");
+        puts(drvDesc.name);
+        puts(" is taken, skipped\n");
+        return;
+    }
+    for (u32 i : 0..drvDesc.name.len) {
+        drvName[(d - 1) * DrvNameBytes + i] = drvDesc.name[i];
+    }
+    drvNameLen[d - 1] = drvDesc.name.len;
+    drvPublic[d - 1] = drvDesc.isPublic;
+    drivers = d;
+    puts("driver ");
+    puts(drvDesc.name);
+    puts(": /device/");
+    puts(drvDesc.name);
+    if (drvDesc.description.len > 0) {
+        puts(", ");
+        puts(drvDesc.description);
+    }
+    puts("\n");
+}
+
+// Loads the drivers boot.cfg listed, in its order
+void loadDrivers() {
+    loadingDriver = true;
+    for (u32 k : 0..drvPathCount) {
+        loadDriver(k);
+    }
+    loadingDriver = false;
 }
 
 // The value of top-level key cfgKey, its first token `t`; the token after it
@@ -2608,6 +3067,7 @@ u32 envValueCfg(u32 t) {
 void readBootCfg() {
     setShellPath("os/shell.mod");
     shellRestarts = 3;
+    drvPathCount = 0;
     const string name = "os/boot.cfg";
     for (u32 i : 0..name.len) {
         cmdBuf[i] = name[i];
@@ -2799,6 +3259,7 @@ u32 main() {
     } else if (thinsrv.isUp()) {
         // The shell, from boot.cfg (PM-650: only without run)
         readBootCfg();
+        loadDrivers();
         shellWanted = true;
     } else {
         puts("ParticleMan kernel: no ThinServer, so no shell\n");

@@ -629,6 +629,12 @@ void main() {
           contains("declared 'asm' but is also defined"));
     });
 
+    test('an asm routine may return a tuple', () {
+      final asm = compileSource('asm (u32, u32) f(u32 a);\n'
+          '${wrapMain('(u32 x, u32 y) = f(1);')}');
+      expect(asm, contains('RCALL   _f'));
+    });
+
     test('asm must be followed by a prototype', () {
       expect(compileErrorOf('asm u32 x;\nvoid main() { }'),
           contains("'asm' must be followed by a function prototype"));

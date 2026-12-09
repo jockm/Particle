@@ -243,6 +243,7 @@ verify(abi.DeviceErrIntError == 9, "abi.DeviceErrIntError should be 9");
 verify(abi.DeviceErrOther == 10, "abi.DeviceErrOther should be 10");
 verify(abi.DeviceErrInUse == 11, "abi.DeviceErrInUse should be 11");
 verify(abi.DeviceErrNotEmpty == 12, "abi.DeviceErrNotEmpty should be 12");
+verify(abi.DeviceErrFull == 13, "abi.DeviceErrFull should be 13");
 verify(abi.DeviceEntryRegular == 0, "abi.DeviceEntryRegular should be 0");
 verify(abi.DeviceEntryContainer == 1, "abi.DeviceEntryContainer should be 1");
 verify(abi.DeviceEntryOther1 == 2, "abi.DeviceEntryOther1 should be 2");

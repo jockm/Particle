@@ -96,13 +96,47 @@ STEPS = [
     (PROMPT, "console\n"),
     (PROMPT, "console serial\n"),
     (PROMPT, "console nosuch\n"),
+    # The RAM disk, a driver loaded from boot.cfg (phase 8, step 3)
+    (PROMPT, "cd /device/ram\n"),
+    (PROMPT, "pwd\n"),
+    (PROMPT, "ls\n"),
+    (PROMPT, "write a.txt hello ram\n"),
+    (PROMPT, "append a.txt again\n"),
+    (PROMPT, "cat a.txt\n"),
+    (PROMPT, "stat a.txt\n"),
+    (PROMPT, "mkdir d\n"),
+    (PROMPT, "mkdir d\n"),
+    (PROMPT, "cp a.txt d\n"),
+    (PROMPT, "prog_cat a.txt b.txt\n"),
+    (PROMPT, "cat b.txt\n"),
+    (PROMPT, "mv b.txt d/c.txt\n"),
+    (PROMPT, "ls\n"),
+    (PROMPT, "ls d\n"),
+    (PROMPT, "rmdir d\n"),
+    (PROMPT, "mv a.txt /boot/x.txt\n"),
+    (PROMPT, "cat /boot/x.txt\n"),
+    (PROMPT, "cp /boot/x.txt back.txt\n"),
+    (PROMPT, "rm /boot/x.txt\n"),
+    (PROMPT, "cat back.txt\n"),
+    (PROMPT, "rm d/a.txt\n"),
+    (PROMPT, "rm d/c.txt\n"),
+    (PROMPT, "rm back.txt\n"),
+    (PROMPT, "cd /boot\n"),
+    (PROMPT, "rmdir /device/ram/d\n"),
+    (PROMPT, "ls /device/ram\n"),
+    # The standard programs (programs.md)
+    (PROMPT, "hello one two\n"),
+    (PROMPT, "prog/mod/greet.mod Ada\n"),
     (PROMPT, "kill 16\n"),
     ("shell: starting it again", ""),
     (PROMPT, "kill 16\n"),
 ]
 WANT = [
-    "boot.cfg: drivers: os/other.mod: drivers from files come later, skipped",
-    "boot.cfg: line 8: bogus: not a key the kernel knows, ignored",
+    "boot.cfg: line 11: bogus: not a key the kernel knows, ignored",
+    "boot.cfg: drivers: os/other.mod: not found, skipped",
+    "driver ram: /device/ram, A RAM disk in core 0, 256 KiB, empty at boot",
+    "boot.cfg: drivers: os/shell.mod: not a driver, skipped",
+    "boot.cfg: drivers: os/ram.mod: /device/ram is taken, skipped",
     "task 16: started",
     "ParticleMan shell: type help for the commands",
     "boot.do ran",
@@ -151,13 +185,26 @@ WANT = [
     "prog_child: 3 arguments",
     "rmdir: work: not empty",
     "> cat work/../work/c.txt\nhello there\nmore\n",
-    "    <dev>  serial\n    <dir>  thinsrv/\n",
+    "    <dev>  serial\n    <dir>  thinsrv/\n    <dir>  ram/\n",
     "cd: prog/prog_child.prg: not a directory",
     "> pwd\n/device/thinsrv\n",
     "> pwd\n/boot\n",
     "> console\nconsole: /device/serial\n",
     "> console serial\nconsole: /device/serial\n",
     "console: /device/nosuch: not found",
+    "> pwd\n/device/ram\n> ls\n> write",
+    "> cat a.txt\nhello ram\nagain\n",
+    "a.txt: file, 16 bytes, read-write",
+    "mkdir: d: already there",
+    "worker 2: exit 0x00000010",
+    "> cat b.txt\nhello ram\nagain\n",
+    "> ls\n       16  a.txt\n    <dir>  d/\n> ls d\n       16  a.txt\n       16  c.txt\n",
+    "rmdir: d: not empty",
+    "> cat /boot/x.txt\nhello ram\nagain\n",
+    "> cat back.txt\nhello ram\nagain\n",
+    "> ls /device/ram\n> hello",
+    "hello from a worker\none\ntwo\nworker 2: exit 0x00000002",
+    "greetings, Ada\ntask 17: exit 0x00000000",
     "task 16: stopped, exit 0x0000FF03",
     "shell: starting it again",
     "task 16: started",
@@ -173,6 +220,7 @@ ONCE = "boot.do ran"
 def main(argv):
     psim, cluster, os_image, shell_mod, boot_cfg, boot_do, prog_child, mod_child, work = argv[:9]
     thinsrv = argv[9] if len(argv) > 9 else ""
+    ram_mod, prog_cat, hello, greet = argv[10:14]
     if not thinsrv:
         print("Skipped: the shell (give THINSRV=<path to thinsrv> to run it)")
         return 0
@@ -193,6 +241,10 @@ def main(argv):
     (root / "os" / "boot.do").write_bytes(Path(boot_do).read_bytes())
     (root / "prog" / "prog_child.prg").write_bytes(Path(prog_child).read_bytes())
     (root / "prog" / "mod" / "mod_child.mod").write_bytes(Path(mod_child).read_bytes())
+    (root / "os" / "ram.mod").write_bytes(Path(ram_mod).read_bytes())
+    (root / "prog" / "prog_cat.prg").write_bytes(Path(prog_cat).read_bytes())
+    (root / "prog" / "hello.prg").write_bytes(Path(hello).read_bytes())
+    (root / "prog" / "mod" / "greet.mod").write_bytes(Path(greet).read_bytes())
     port = free_port()
     toml = write_config(work, root, port)
     print(f"thinsrv: {thinsrv} --config {toml} (127.0.0.1:{port}), files in {root}")

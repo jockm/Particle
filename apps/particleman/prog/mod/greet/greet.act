@@ -1,0 +1,28 @@
+// apps/particleman/prog/mod/greet/greet.act
+// A standard mini program (programs.md): runs as a task in core 0, takes no
+// worker, and greets whoever its argument names (`prog/mod/greet.mod Ada`
+// at the shell), or the world. It ends with 0.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+u8 args[128];
+
+u32 ModuleMain() {
+    (u32 n, _) = particleman.args(args);
+    // Skip the name, the first argument
+    u32 i = 0;
+    while (i < n && args[i] != 0) i = i + 1;
+    i = i + 1;
+    u32 end = i;
+    while (end < n && args[end] != 0) end = end + 1;
+    particleman.print("greetings, ");
+    if (end > i) {
+        particleman.write(args[i..end], end - i);
+    } else {
+        particleman.print("world");
+    }
+    particleman.print("\n");
+    return 0;
+}

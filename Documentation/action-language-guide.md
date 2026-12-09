@@ -1915,6 +1915,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 ReturnType name(params) { body }
 ReturnType name(params);                       // prototype
 asm ReturnType name(params);                   // routine written in assembly
+asm (T1, T2, ...) name(params);                // one returning a tuple, as an Action function does
 extern ReturnType name(params);                // C function (LLVM only, see 2.10)
 extern ReturnType name(params, ...);           // variadic C function
 (T1, T2, ...) name(params) { body }            // tuple return, up to 4

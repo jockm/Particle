@@ -41,6 +41,23 @@ Changes from the notes (607, 623, agreed):
 
 **Built in, then replaced (633).** The kernel needs some devices before it can load any module, ThinServer first. Such a driver is written as an ordinary driver package and compiled into the kernel; when a driver module of the same name is loaded later (phase 7), it takes the built-in one's place in the device tree. The ThinServer driver (`lib/particleman/thinsrv`) is the first, from phase 6, step 3. As built: open, close, read (several blocks in flight), write, position, relocate, read entry, meta and metaOf; delete, rename, setMeta, making a container and special answer `DeviceErrUnsupported` for now. Its calls are synchronous (638), and it uses the kernel's session (639). Phase 8, step 1: delete (a container with `THINS_DELETE_DIR`), rename (not replacing), making a container (`DIR_CREATE`), setMeta (the read-only attribute) and the time (`TIME_GET`) too; only special answers `DeviceErrUnsupported`.
 
+**Changed (PM-658):** ThinServer's driver stays built in for now. The kernel uses 26 of its calls (the console, streaming a program to a worker, ticks, the session's ping, the time) where the table has 14, and the driver calls 12 of the kernel's routines, so `thinsrv.mod` can't replace it unchanged. It moves to a module when there is a reason (a second job such as `net`, or a driver that needs the same kernel routines), with a second interface for its other calls.
+
+**Loading a driver (phase 8, step 3, as built).** `boot.cfg`'s `drivers` names each driver's file (section 9.2); the kernel loads them in order once the file is read, only from there for now (PM-660). For each, it reads the image from ThinServer, checks it is a driver (`PmKindDriver`) and its checksums, relocations and imports (as a mini program's, modules.md 7.6), takes the image and its BSS from its heap and zeroes the BSS, links the `host` import (the only import a driver may have for now, PM-659), and asks it to `describe` itself. Its `name` is its place in the tree, `/device/<name>`: 1 to 31 bytes, no `/`, and not a device's already (`serial`, `thinsrv`, an earlier driver), or it is refused. `isPublic` lists it in `/device`. Up to 4 are loaded. Each line says what happened:
+
+```
+driver ram: /device/ram, A RAM disk in core 0, 256 KiB, empty at boot
+boot.cfg: drivers: os/other.mod: not found, skipped
+boot.cfg: drivers: os/shell.mod: not a driver, skipped
+boot.cfg: drivers: os/ram.mod: /device/ram is taken, skipped
+```
+
+The kernel calls a loaded driver through its dispatcher, as a module calls a library: `kernel_hw.asm`'s `HwDrv<call>` routines put the call's index in R12 and jump to it, so the arguments reach the driver's function as the kernel's Action code left them. A loaded driver's handles are never 0. Its calls are synchronous, as ThinServer's are (638).
+
+**Errors (PM-659).** A call's error goes back to the program that made it, and the shell says it in words. A driver that can't be loaded is reported, as above. When a loaded driver answers `DeviceErrFailed`, `DeviceErrHWError` or `DeviceErrIntError`, or a value that isn't a `DeviceErr`, the kernel also says so on the console (`device ram: write: an internal error`), so a failure inside a driver is seen even when the program ignores it; a value that isn't a `DeviceErr` reaches the program as `DeviceErrFailed`. A fault in a driver halts core 0, as one in a task does. `DeviceErrFull` (13, new) is for a device with no room left.
+
+**The RAM disk (`firmware/particleman/drivers/ram`, `ram.mod`).** The first loaded driver (PM-658): files and directories in core 0's memory, at `/device/ram`, empty at every boot. It has 64 entries (names of up to 31 bytes), 16 open handles, and 256 KiB of 512-byte blocks chained like a FAT, which it takes from the kernel's heap through `host` when the kernel first asks it to describe itself (a module's code and data are at most 64 KiB, modules.md 7.3). Every call but `special` works: making, reading, writing, listing, renaming (within the disk; `mv` to another device copies, then removes), deleting, and the read-only flag. Programs and modules are loaded only from ThinServer for now. `make test-particleman-shell THINSRV=...` uses it from the shell, and from a program on a worker (`prog_cat`).
+
 ### 8.2 Data structures
 
 As in the notes, with the spellings made consistent (`DeviceEntryContainer`, `DeviceErrFailed`) and four additions (`DeviceErrUnsupported`, `DeviceErrNotFound`, `DeviceErrInUse`, `DeviceErrNotEmpty`, the last two for what ThinServer reports). The enums' values are fixed in [contracts.md](contracts.md) (`abi.DeviceErr`, `abi.DeviceEntryType`):
@@ -143,6 +160,7 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 | `/boot/prog/mod` | User modules and libraries |
 | `/boot/os` | OS files: OS modules (the shell, drivers, monitors), logs, configuration, `boot.cfg`, `boot.do` |
 | `/boot/temp` | Temporary files, deleted at boot |
+| `/boot/test` | The test programs, in the sim's boot tree only (PM-662) |
 | `/device` | Loaded public drivers |
 | `/device/thinsrv/files`, `/clock`, `/ui`, `/net` | ThinServer's four jobs |
 | `/device/sd` | The SD card, if present |
@@ -159,12 +177,13 @@ As built (phase 8, step 1): the kernel resolves every path against the process's
 |---|---|---|
 | `/` | `boot`, `device` | container |
 | `/boot/...` | ThinServer's files (the boot device) | as on the server |
-| `/device` | `serial`, `thinsrv` | container |
+| `/device` | `serial`, `thinsrv`, then each public driver loaded from `boot.cfg` (step 3) | container |
 | `/device/serial` | The serial port: the console's device | a device (`DeviceEntryOther1`) |
 | `/device/thinsrv` | `files`, `clock`, and `console` when the server has one (PM-657) | container |
 | `/device/thinsrv/files/...` | ThinServer's files, as `/boot` | as on the server |
 | `/device/thinsrv/clock` | The time, read as text: seconds since 1970 (UTC), a dot, milliseconds, a newline | regular |
 | `/device/thinsrv/console` | ThinServer's console | a device |
+| `/device/<name>/...` | A loaded driver's files, `/device/ram` the RAM disk's (step 3) | as on the device |
 
 The tree's own containers can be listed (`ls /device`), not changed. The serial port and ThinServer's console can't be opened yet: they are the kernel's console, which the shell's `console` command switches (step 2, `PmCallConsole`). `/device/thinsrv/ui` and `/net` come later, as does `/boot/temp`'s cleaning. `rmdir` refuses a directory that is any process's current directory (`DeviceErrInUse`), and the root of a device (`DeviceErrForbidden`). `make test-particleman-tree THINSRV=...` runs `prog_tree`, which lists the tree, reads the clock, and makes, renames, protects and deletes things on ThinServer.
 
@@ -176,6 +195,7 @@ TOML, as the notes say. The notes' example isn't valid TOML (strings need quotes
 shell = "os/shell.mod"
 drivers = [
     "os/thinsrv.mod",
+    "os/ram.mod",
 ]
 
 [env]
@@ -186,7 +206,7 @@ If the file is missing, those are the defaults. The kernel needs a TOML subset o
 
 Paths are relative to `/boot`. Every module is `.mod` (604), so the notes' `thinsrv.drv` is `thinsrv.mod`; OS modules are in `os/` and user modules in `prog/mod/` (605).
 
-As built (phase 7, step 3; `firmware/particleman/boot/boot.cfg` is the default file, with comments): the kernel reads up to 2,048 bytes of it. Its keys: `shell` (a path in quotes), `drivers` (an array of paths), `shell_restarts` (a number: how many times in a row the shell may end within 5 s of starting before the kernel gives up; 3 by default, 0 for never; PM-649), and the table `[env]`, whose keys are set in the environment (PM-648), a string as its text, a number or a boolean as written. `drivers` lists only `os/thinsrv.mod` for now, which is built into the kernel; any other is reported (`boot.cfg: drivers: os/x.mod: drivers from files come later, skipped`). Basic strings take `\n`, `\t`, `\\` and `\"`; comments start with `#`. A line the kernel can't use is reported with its number and skipped (`boot.cfg: line 8: bogus: not a key the kernel knows, ignored`), and the rest is still read. `[env]` sets its variables at each boot, over any of the same name.
+As built (phase 7, step 3; `firmware/particleman/boot/boot.cfg` is the default file, with comments): the kernel reads up to 2,048 bytes of it. Its keys: `shell` (a path in quotes), `drivers` (an array of paths), `shell_restarts` (a number: how many times in a row the shell may end within 5 s of starting before the kernel gives up; 3 by default, 0 for never; PM-649), and the table `[env]`, whose keys are set in the environment (PM-648), a string as its text, a number or a boolean as written. `os/thinsrv.mod` in `drivers` is the driver built into the kernel; every other path is loaded once the file is read, in order (phase 8, step 3; section 8.1). The default file lists `os/ram.mod` too. Basic strings take `\n`, `\t`, `\\` and `\"`; comments start with `#`. A line the kernel can't use is reported with its number and skipped (`boot.cfg: line 11: bogus: not a key the kernel knows, ignored`), and the rest is still read. `[env]` sets its variables at each boot, over any of the same name.
 
 ### 9.3 `boot.do`
 

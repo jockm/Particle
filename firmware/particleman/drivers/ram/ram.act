@@ -1,0 +1,459 @@
+// The RAM disk (phase 8, step 3; PM-658): a driver module that keeps files
+// and directories in core 0's memory, at /device/ram when boot.cfg's drivers
+// lists os/ram.mod. It is empty at every boot, and holds 256 KiB.
+//
+// The tables are in its BSS, which the kernel zeroes when it loads it:
+// entries (a file or a directory, each in its parent), the chains of blocks
+// (like a FAT), and open handles. The blocks' bytes come from the kernel's
+// heap through the host import when the kernel asks it to describe itself,
+// which it does once, as it loads it: a module's code and data are at most
+// 64 KiB (modules.md 7.3). A path is relative to the
+// disk's top ("" or "." is the top itself), its parts separated by '/'.
+package ram;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/device";
+
+const u32 MaxEntries = 64;
+const u32 NameBytes = 32;               // A name's room, its NUL too
+const u32 BlockBytes = 512;
+const u32 MaxBlocks = 512;              // 256 KiB
+const u32 MaxHandles = 16;
+const u32 Top = 0;                      // The disk's top: entries are 1..MaxEntries
+const u32 NoEntry = 0xFFFFFFFF;
+
+// Entry e (1..MaxEntries) is at index e - 1
+bool eUsed[64];
+u32 eParent[64];                        // Top, or the parent's entry
+u32 eType[64];                          // abi.DeviceEntryRegular or Container
+u8 eName[2048];                         // MaxEntries * NameBytes, NUL-ended
+u32 eSize[64];
+u32 eFirst[64];                         // Its first block + 1; 0 for none
+bool eReadOnly[64];
+
+// Block b's next block + 1 (0: the last); whether it is in use; its bytes
+u32 bNext[512];
+bool bUsed[512];
+u8 bData[];                             // MaxBlocks * BlockBytes, from the heap
+u32 blocks = 0;                         // The blocks there is room for
+
+// Handle h (1..MaxHandles) is at index h - 1
+bool hUsed[16];
+u32 hEntry[16];                         // Top, or an entry
+u32 hPos[16];                           // A file's position; a directory's next entry
+
+// ---------------------------------------------------------------------------
+// Paths
+
+// The entry named `n` bytes from `at` in `name`, in directory `dir`; NoEntry
+// when there is none
+u32 child(u32 dir, string name, u32 at, u32 n) {
+    for (u32 i : 0..MaxEntries) {
+        if (eUsed[i] && eParent[i] == dir) {
+            bool same = true;
+            u32 k = 0;
+            while (same && k < n) {
+                if (eName[i * NameBytes + k] != name[at + k]) same = false;
+                k = k + 1;
+            }
+            if (same && eName[i * NameBytes + n] == 0) return i + 1;
+        }
+    }
+    return NoEntry;
+}
+
+bool isDir(u32 e) {
+    return e == Top || eType[e - 1] == abi.DeviceEntryContainer;
+}
+
+// Where the last part of `name` starts, and its length (0 for the top)
+u32 lastAt = 0;
+u32 lastLen = 0;
+
+// The directory that holds `name`'s last part, in lastAt and lastLen; the
+// error (NotFound when a directory on the way isn't there)
+(u32, u32) parentOf(string name) {
+    u32 dir = Top;
+    u32 i = 0;
+    lastAt = 0;
+    lastLen = 0;
+    while (i < name.len) {
+        while (i < name.len && name[i] == 47) i = i + 1;
+        u32 start = i;
+        while (i < name.len && name[i] != 47) i = i + 1;
+        u32 n = i - start;
+        if (n == 0 || (n == 1 && name[start] == 46)) {
+            // Empty, or "."
+        } else {
+            if (lastLen != 0) {
+                // The part before is a directory on the way
+                u32 e = child(dir, name, lastAt, lastLen);
+                if (e == NoEntry) return (0, abi.DeviceErrNotFound);
+                if (!isDir(e)) return (0, abi.DeviceErrNotFound);
+                dir = e;
+            }
+            lastAt = start;
+            lastLen = n;
+        }
+    }
+    return (dir, abi.DeviceErrNone);
+}
+
+// The entry `name` names (Top for the top); the error
+(u32, u32) find(string name) {
+    (u32 dir, u32 err) = parentOf(name);
+    if (err != abi.DeviceErrNone) return (0, err);
+    if (lastLen == 0) return (Top, abi.DeviceErrNone);
+    u32 e = child(dir, name, lastAt, lastLen);
+    if (e == NoEntry) return (0, abi.DeviceErrNotFound);
+    return (e, abi.DeviceErrNone);
+}
+
+// Whether entry `e` is open
+bool isOpen(u32 e) {
+    for (u32 h : 0..MaxHandles) {
+        if (hUsed[h] && hEntry[h] == e) return true;
+    }
+    return false;
+}
+
+// A new entry in `dir`, named by name's last part (lastAt, lastLen); the
+// entry and the error
+(u32, u32) make(u32 dir, string name, u32 entryType) {
+    if (!isDir(dir)) return (0, abi.DeviceErrNotFound);
+    if (dir != Top && eReadOnly[dir - 1]) return (0, abi.DeviceErrReadOnly);
+    if (lastLen + 1 > NameBytes) return (0, abi.DeviceErrForbidden);
+    for (u32 i : 0..MaxEntries) {
+        if (!eUsed[i]) {
+            eUsed[i] = true;
+            eParent[i] = dir;
+            eType[i] = entryType;
+            for (u32 k : 0..lastLen) {
+                eName[i * NameBytes + k] = name[lastAt + k];
+            }
+            eName[i * NameBytes + lastLen] = 0;
+            eSize[i] = 0;
+            eFirst[i] = 0;
+            eReadOnly[i] = false;
+            return (i + 1, abi.DeviceErrNone);
+        }
+    }
+    return (0, abi.DeviceErrFull);
+}
+
+// ---------------------------------------------------------------------------
+// Blocks
+
+// Block `n` (counted from 0) of entry `e`, + 1; 0 when the file is shorter
+u32 blockOf(u32 e, u32 n) {
+    u32 b = eFirst[e - 1];
+    u32 i = 0;
+    while (b != 0 && i < n) {
+        b = bNext[b - 1];
+        i = i + 1;
+    }
+    return b;
+}
+
+// A free block, + 1, taken; 0 when the disk is full
+u32 takeBlock() {
+    for (u32 b : 0..blocks) {
+        if (!bUsed[b]) {
+            bUsed[b] = true;
+            bNext[b] = 0;
+            return b + 1;
+        }
+    }
+    return 0;
+}
+
+// Makes entry `e` have room for `bytes` bytes: false when the disk is full
+bool grow(u32 e, u32 bytes) {
+    u32 want = (bytes + BlockBytes - 1) / BlockBytes;
+    u32 have = 0;
+    u32 last = 0;
+    u32 b = eFirst[e - 1];
+    while (b != 0) {
+        have = have + 1;
+        last = b;
+        b = bNext[b - 1];
+    }
+    while (have < want) {
+        u32 nb = takeBlock();
+        if (nb == 0) return false;
+        if (last == 0) {
+            eFirst[e - 1] = nb;
+        } else {
+            bNext[last - 1] = nb;
+        }
+        last = nb;
+        have = have + 1;
+    }
+    return true;
+}
+
+// Frees entry e's blocks
+void freeBlocks(u32 e) {
+    u32 b = eFirst[e - 1];
+    while (b != 0) {
+        u32 next = bNext[b - 1];
+        bUsed[b - 1] = false;
+        b = next;
+    }
+    eFirst[e - 1] = 0;
+    eSize[e - 1] = 0;
+}
+
+// Handle `h`'s index, or MaxHandles for a handle that isn't open
+u32 slot(device.DeviceHandle h) {
+    if (h == 0 || h > MaxHandles || !hUsed[h - 1]) return MaxHandles;
+    return h - 1;
+}
+
+void fillMeta(u32 e, device.DeviceMetadata m) {
+    m.canRead = true;
+    if (e == Top) {
+        m.size = 0;
+        m.canWrite = true;
+        m.entryType = abi.DeviceEntryContainer;
+        return;
+    }
+    m.size = eSize[e - 1];
+    m.canWrite = !eReadOnly[e - 1];
+    m.entryType = eType[e - 1];
+}
+
+// ---------------------------------------------------------------------------
+// The driver table (devices_and_files.md 8.1), in its order
+
+pub u32 describe(device.DeviceDescription d) {
+    if (blocks == 0) {
+        bData = u8.createArray(MaxBlocks * BlockBytes);
+        blocks = bData.len / BlockBytes;
+    }
+    d.name = "ram";
+    d.description = "A RAM disk in core 0, 256 KiB, empty at boot";
+    d.isPublic = true;
+    d.isBlocking = false;
+    d.isCaseSensitive = true;
+    d.canCreate = true;
+    d.canCreateContainers = true;
+    d.canDelete = true;
+    d.canDeleteContainers = true;
+    d.canRename = true;
+    d.canRenameContainers = true;
+    d.canGetMeta = true;
+    d.canSetMeta = true;
+    return abi.DeviceErrNone;
+}
+
+// Opens an entry; with `create`, makes it when it isn't there (a container:
+// it must not be there). A file opened is not truncated.
+pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
+    u32 h = MaxHandles;
+    for (u32 i : 0..MaxHandles) {
+        if (!hUsed[i] && h == MaxHandles) h = i;
+    }
+    if (h == MaxHandles) return (0, abi.DeviceErrFull);
+    bool container = entryType == abi.DeviceEntryContainer;
+    (u32 dir, u32 perr) = parentOf(name);
+    if (perr != abi.DeviceErrNone) return (0, perr);
+    u32 e = Top;
+    if (lastLen != 0) e = child(dir, name, lastAt, lastLen);
+    if (e == NoEntry) {
+        if (!create) return (0, abi.DeviceErrNotFound);
+        (u32 made, u32 merr) = make(dir, name, entryType);
+        if (merr != abi.DeviceErrNone) return (0, merr);
+        e = made;
+    } else if (create && container) {
+        return (0, abi.DeviceErrExists);
+    } else if (isDir(e) != container) {
+        return (0, abi.DeviceErrContainer);
+    }
+    hUsed[h] = true;
+    hEntry[h] = e;
+    hPos[h] = 0;
+    return (h + 1, abi.DeviceErrNone);
+}
+
+pub u32 close(device.DeviceHandle h) {
+    u32 s = slot(h);
+    if (s == MaxHandles) return abi.DeviceErrIntError;
+    hUsed[s] = false;
+    return abi.DeviceErrNone;
+}
+
+pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]) {
+    u32 s = slot(h);
+    if (s == MaxHandles) return (0, abi.DeviceErrIntError);
+    u32 e = hEntry[s];
+    if (isDir(e)) return (0, abi.DeviceErrContainer);
+    u32 pos = hPos[s];
+    u32 n = 0;
+    while (n < buffer.len && pos < eSize[e - 1]) {
+        u32 b = blockOf(e, pos / BlockBytes);
+        u32 at = pos % BlockBytes;
+        u32 k = BlockBytes - at;
+        if (k > buffer.len - n) k = buffer.len - n;
+        if (k > eSize[e - 1] - pos) k = eSize[e - 1] - pos;
+        for (u32 i : 0..k) {
+            buffer[n + i] = bData[(b - 1) * BlockBytes + at + i];
+        }
+        n = n + k;
+        pos = pos + k;
+    }
+    hPos[s] = pos;
+    return (n, abi.DeviceErrNone);
+}
+
+pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]) {
+    u32 s = slot(h);
+    if (s == MaxHandles) return (0, abi.DeviceErrIntError);
+    u32 e = hEntry[s];
+    if (isDir(e)) return (0, abi.DeviceErrContainer);
+    if (eReadOnly[e - 1]) return (0, abi.DeviceErrReadOnly);
+    u32 pos = hPos[s];
+    u32 want = buffer.len;
+    u32 err = abi.DeviceErrNone;
+    if (!grow(e, pos + want)) {
+        // As much as fits
+        u32 room = 0;
+        u32 b = eFirst[e - 1];
+        while (b != 0) {
+            room = room + BlockBytes;
+            b = bNext[b - 1];
+        }
+        want = 0;
+        if (room > pos) want = room - pos;
+        if (want > buffer.len) want = buffer.len;
+        err = abi.DeviceErrFull;
+    }
+    u32 n = 0;
+    while (n < want) {
+        u32 b = blockOf(e, pos / BlockBytes);
+        u32 at = pos % BlockBytes;
+        u32 k = BlockBytes - at;
+        if (k > want - n) k = want - n;
+        for (u32 i : 0..k) {
+            bData[(b - 1) * BlockBytes + at + i] = buffer[n + i];
+        }
+        n = n + k;
+        pos = pos + k;
+    }
+    hPos[s] = pos;
+    if (pos > eSize[e - 1]) eSize[e - 1] = pos;
+    return (n, err);
+}
+
+pub (u32, u32) position(device.DeviceHandle h) {
+    u32 s = slot(h);
+    if (s == MaxHandles) return (0, abi.DeviceErrIntError);
+    if (isDir(hEntry[s])) return (0, abi.DeviceErrContainer);
+    return (hPos[s], abi.DeviceErrNone);
+}
+
+// To a place in the file, at most its end
+pub (u32, u32) relocate(device.DeviceHandle h, u32 to) {
+    u32 s = slot(h);
+    if (s == MaxHandles) return (0, abi.DeviceErrIntError);
+    u32 e = hEntry[s];
+    if (isDir(e)) return (0, abi.DeviceErrContainer);
+    if (to > eSize[e - 1]) to = eSize[e - 1];
+    hPos[s] = to;
+    return (to, abi.DeviceErrNone);
+}
+
+// A directory's next entry: 1, or 0 at its end
+pub (u32, u32) readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry) {
+    u32 s = slot(h);
+    if (s == MaxHandles) return (0, abi.DeviceErrIntError);
+    u32 dir = hEntry[s];
+    if (!isDir(dir)) return (0, abi.DeviceErrContainer);
+    u32 i = hPos[s];
+    while (i < MaxEntries) {
+        if (eUsed[i] && eParent[i] == dir) {
+            u32 k = 0;
+            while (k + 1 < NameBytes && eName[i * NameBytes + k] != 0) {
+                entry.name[k] = eName[i * NameBytes + k];
+                k = k + 1;
+            }
+            entry.name[k] = 0;
+            entry.entryType = eType[i];
+            fillMeta(i + 1, entry.meta);
+            hPos[s] = i + 1;
+            return (1, abi.DeviceErrNone);
+        }
+        i = i + 1;
+    }
+    hPos[s] = MaxEntries;
+    return (0, abi.DeviceErrNone);
+}
+
+// A file, or an empty directory; not one that is open
+pub u32 delete(string name) {
+    (u32 e, u32 err) = find(name);
+    if (err != abi.DeviceErrNone) return err;
+    if (e == Top) return abi.DeviceErrForbidden;
+    if (isOpen(e)) return abi.DeviceErrInUse;
+    if (eReadOnly[e - 1]) return abi.DeviceErrReadOnly;
+    if (isDir(e)) {
+        for (u32 i : 0..MaxEntries) {
+            if (eUsed[i] && eParent[i] == e) return abi.DeviceErrNotEmpty;
+        }
+    }
+    freeBlocks(e);
+    eUsed[e - 1] = false;
+    return abi.DeviceErrNone;
+}
+
+// Moves or renames an entry; newName mustn't be there, and a directory can't
+// go into itself
+pub u32 rename(string name, string newName) {
+    (u32 e, u32 err) = find(name);
+    if (err != abi.DeviceErrNone) return err;
+    if (e == Top) return abi.DeviceErrForbidden;
+    (u32 dir, u32 perr) = parentOf(newName);
+    if (perr != abi.DeviceErrNone) return perr;
+    if (lastLen == 0) return abi.DeviceErrExists;
+    if (!isDir(dir)) return abi.DeviceErrNotFound;
+    if (child(dir, newName, lastAt, lastLen) != NoEntry) return abi.DeviceErrExists;
+    if (lastLen + 1 > NameBytes) return abi.DeviceErrForbidden;
+    u32 up = dir;
+    while (up != Top) {
+        if (up == e) return abi.DeviceErrForbidden;
+        up = eParent[up - 1];
+    }
+    eParent[e - 1] = dir;
+    for (u32 k : 0..lastLen) {
+        eName[(e - 1) * NameBytes + k] = newName[lastAt + k];
+    }
+    eName[(e - 1) * NameBytes + lastLen] = 0;
+    return abi.DeviceErrNone;
+}
+
+pub u32 meta(string name, device.DeviceMetadata m) {
+    (u32 e, u32 err) = find(name);
+    if (err != abi.DeviceErrNone) return err;
+    fillMeta(e, m);
+    return abi.DeviceErrNone;
+}
+
+pub u32 metaOf(device.DeviceHandle h, device.DeviceMetadata m) {
+    u32 s = slot(h);
+    if (s == MaxHandles) return abi.DeviceErrIntError;
+    fillMeta(hEntry[s], m);
+    return abi.DeviceErrNone;
+}
+
+// Only canWrite changes; canRead can't be cleared
+pub u32 setMeta(string name, device.DeviceMetadata m) {
+    (u32 e, u32 err) = find(name);
+    if (err != abi.DeviceErrNone) return err;
+    if (!m.canRead || e == Top) return abi.DeviceErrUnsupported;
+    eReadOnly[e - 1] = !m.canWrite;
+    return abi.DeviceErrNone;
+}
+
+pub (u32, u32) special(device.DeviceSpecialArgs args) {
+    return (0, abi.DeviceErrUnsupported);
+}

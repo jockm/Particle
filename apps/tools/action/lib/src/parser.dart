@@ -349,8 +349,10 @@ class Parser {
       decl.isStatic = true;
       return decl;
     }
-    // asm ReturnType name(params);  -- a routine written in assembly
-    if (peek().val == 'asm' && ahead(1).val != '(') {
+    // asm ReturnType name(params);  -- a routine written in assembly. The
+    // return type may be a tuple, "asm (u32, u32) name(...)"; "asm (" and a
+    // string is an asm statement instead.
+    if (peek().val == 'asm' && (ahead(1).val != '(' || ahead(2).type != 'STRING')) {
       final asmTok = consume();
       final decl = parseTopLevel();
       if (decl is! FuncDeclNode ||
