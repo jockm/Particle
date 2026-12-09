@@ -22,7 +22,7 @@ is what loading the 32 KiB of pad cost, which must meet contracts.md:
 
 Then a third run, run=prog_read: READ_PRG reads big.bin (256 KiB, in the
 root too) through the OS read call, 16 KiB a call, then reads it again and
-hashes it (the hash must be right). Its marks ReadStart and ReadEnd
+hashes it (the hash must be right, and isn't 0). Its marks ReadStart and ReadEnd
 (READ_SYMBOLS, from pbuild --symbols) are where --core-stats stops; between
 them, each core may be busy at most half the cycles (contracts.md: the read
 is limited by the host, not the cores). The I/O core's poll loop (_poll up
@@ -83,9 +83,10 @@ def big_file():
 
 
 def big_hash(data):
+    """prog_read's: hash * 31 + each byte + its position."""
     h = 0
-    for b in data:
-        h = (((h << 1) | (h >> 31)) & 0xFFFFFFFF) ^ b
+    for at, b in enumerate(data):
+        h = (h * 31 + b + at) & 0xFFFFFFFF
     return h
 
 
@@ -204,6 +205,9 @@ def main(argv):
             results[name] = (end["core0"] - start["core0"], end["worker2"])
 
         # The 256 KiB read
+        if big_hash(data) == 0 or big_hash(bytes(len(data))) == big_hash(data):
+            print("[FAIL] big.bin's hash can't tell it from zeros: the test would prove nothing")
+            return 1
         rs = symbols(read_syms)
         io = symbols(io_syms)
         if rs["_buf"] % 4 != 0:

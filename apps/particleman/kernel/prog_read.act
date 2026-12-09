@@ -70,13 +70,16 @@ u32 main() {
     sayDec(total);
     say(" bytes\n");
 
-    // Again, hashed: each byte into a rotate-and-xor
+    // Again, hashed: hash * 31 + each byte, and each byte's position into a
+    // second sum, so neither zeros nor a block out of order can pass
     PmRelocate(h, 0);
     u32 hash = 0;
+    u32 at = 0;
     n = PmFileRead(h, buf, Chunk);
     while (n != 0) {
         for (u32 i : 0..n) {
-            hash = ((hash << 1) | (hash >> 31)) ^ buf[i];
+            hash = hash * 31 + buf[i] + at;
+            at = at + 1;
         }
         n = PmFileRead(h, buf, Chunk);
     }
