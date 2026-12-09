@@ -35,3 +35,23 @@ The two examples:
 | `test/` | The test programs (`prog_kill`, `prog_child`, `prog_cat`, `mod_task`, `mod_child`), to run by path in the sim: `/boot/test/prog_child.prg a b` |
 
 Each automated test still makes a folder of its own, with the programs it needs.
+
+## Adding files to the boot tree
+
+The boot tree is made again from nothing by each `make particleman-boot-tree`, and `make particleman-sim` runs that first. So a file is added by putting it where the make rule copies from, not into `build/`. There are three places, copied in this order, a later one replacing a file of the same path:
+
+1. **The built parts**, as in the table above: the kernel, `os/`, the standard programs, `test/`.
+2. **Files that ship**, checked in: `firmware/particleman/boot/files/`. Its files and folders are copied as they are: `firmware/particleman/boot/files/work/readme.txt` becomes `/boot/work/readme.txt`. Use it for data, documents and folders that are part of ParticleMan.
+3. **Your own files**, not checked in: the folder `PM_BOOT_FILES` names. Set it in `local.mk` (see `local.mk.example`):
+
+   ```make
+   PM_BOOT_FILES = ../my_boot
+   ```
+
+   or on the command line, `make particleman-sim PM_BOOT_FILES=../my_boot`. Its files and folders are copied the same way: `../my_boot/notes/n.txt` becomes `/boot/notes/n.txt`, and `../my_boot/prog/x.prg` becomes `/boot/prog/x.prg` (run as `x`). A file there replaces the built one of the same path, so `../my_boot/os/boot.do` or `../my_boot/os/boot.cfg` is a way to try your own without changing the checked-in ones. Keep the folder outside the checkout (or in a folder git ignores).
+
+A program you are writing is better as a standard program (above): it is built for you, each time. A program built some other way (a `.prg` from `pbuild --type program` and `pm_image.py extract` and `seal`, as the rule does) can go in your own folder.
+
+**What doesn't last.** `make particleman-sim` copies the boot tree to `build/particleman/sim_thinsrv/root` and serves that, starting afresh each run: what the shell writes there (`write`, `cp`, `mkdir`) is gone at the next run, and so is everything on the RAM disk. To keep a file, put it in one of the folders above.
+
+To check what the tree holds without booting, `make particleman-boot-tree`, then look in `build/particleman/boot_tree`.

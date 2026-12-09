@@ -57,7 +57,7 @@ particleman-help:
 	@echo "  make particleman-sim THINSRV=... - ParticleMan in psim from thinsrv, booting to the shell; your terminal is the console"
 	@echo "  make particleman-programs   - The standard programs, apps/particleman/prog/<name>/ and prog/mod/<name>/ (programs.md)"
 	@echo "  make test-particleman-programs - Each standard program builds and its image checks out"
-	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/ (the standard programs), test/"
+	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
 	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
 	@echo "  make test-particleman       - Run every ParticleMan test"
@@ -700,7 +700,12 @@ test-particleman-programs: particleman-programs
 	@echo "[PASS] ParticleMan standard programs"
 
 # The boot tree: the OS in os/, the standard programs in prog/ and prog/mod/,
-# and the test programs in test/ (PM-662), to run by path in the sim
+# and the test programs in test/ (PM-662), to run by path in the sim. Then
+# firmware/particleman/boot/files (checked in: files that ship) and
+# PM_BOOT_FILES (a folder of your own, set in local.mk) are copied over it
+# as they are, folders and all; a file there replaces one of the same path
+# (programs.md, "Adding files to the boot tree").
+PM_BOOT_SHIPPED := firmware/particleman/boot/files
 particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
 	@rm -rf $(PM_TREE_DIR)
 	@mkdir -p $(PM_TREE_DIR)/os $(PM_TREE_DIR)/prog/mod $(PM_TREE_DIR)/test
@@ -711,6 +716,12 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@for f in $(PM_PROG_BUILD)/mod/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/mod/; done; true
 	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/
+	@cp -R $(PM_BOOT_SHIPPED)/. $(PM_TREE_DIR)/
+	@if [ -n "$(PM_BOOT_FILES)" ]; then \
+		if [ ! -d "$(PM_BOOT_FILES)" ]; then echo "PM_BOOT_FILES: $(PM_BOOT_FILES) isn't a folder"; exit 1; fi; \
+		cp -R "$(PM_BOOT_FILES)/." $(PM_TREE_DIR)/; \
+		echo "Your files: $(PM_BOOT_FILES), copied into the boot tree"; \
+	fi
 	@echo "The boot tree: $(PM_TREE_DIR)"
 
 # ParticleMan in psim, booting to the shell, by hand: thinsrv serves the
