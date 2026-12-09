@@ -568,6 +568,8 @@ void sayFileError(u32 e) {
         say("not empty");
     } else if (e == abi.DeviceErrHWError) {
         say("the device didn't answer");
+    } else if (e == abi.DeviceErrFailed) {
+        say("the device failed (error 7)");
     } else {
         say("error ");
         sayDec(e);
