@@ -533,22 +533,22 @@
         {
           "name": "PmCallSetMeta",
           "value": "0x11A",
-          "doc": "Set a name's metadata (out: the metadata, then the path)."
+          "doc": "Set a name's metadata (out: a PmMetaInfo layout, only its Flags used, then the path)."
         },
         {
           "name": "PmCallChangeDir",
           "value": "0x11B",
-          "doc": "Change the process's current directory (out: the path)."
+          "doc": "Change the process's current directory (out: the path; phase 8, step 1). A process starts in its parent's; the shell, in /boot."
         },
         {
           "name": "PmCallGetDir",
           "value": "0x21C",
-          "doc": "Get the process's current directory (in)."
+          "doc": "Get the process's current directory (in): its absolute path, ending in a NUL. R1 = the bytes."
         },
         {
           "name": "PmCallGetTime",
-          "value": "0x20",
-          "doc": "The time of day: seconds since 1970 (UTC) and milliseconds."
+          "value": "0x220",
+          "doc": "The time of day (in; phase 8, step 1): a PmTime layout, from /device/thinsrv/clock. R1 = its bytes."
         },
         {
           "name": "PmCallKill",
@@ -824,6 +824,35 @@
           "name": "Flags",
           "bytes": 4,
           "doc": "PmMeta flags."
+        },
+        {
+          "name": "Type",
+          "bytes": 4,
+          "doc": "A DeviceEntryType value (phase 8, step 1)."
+        }
+      ]
+    },
+    {
+      "name": "Time",
+      "doc": "PmCallGetTime's answer (phase 8, step 1). Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmTime",
+      "size_name": "PmTimeBytes",
+      "fields": [
+        {
+          "name": "Seconds",
+          "bytes": 4,
+          "doc": "Since 1 January 1970, UTC."
+        },
+        {
+          "name": "Millis",
+          "bytes": 4,
+          "doc": "Milliseconds into the second."
+        },
+        {
+          "name": "ZoneMinutes",
+          "bytes": 4,
+          "doc": "The host's offset from UTC in minutes, east positive, as two's complement."
         }
       ]
     },

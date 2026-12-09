@@ -143,9 +143,15 @@ As built in phase 6, step 3 (the classes of the table above):
 | `PmCallPosition` | Scalar | the handle | | the position |
 | `PmCallRelocate` | Scalar | the handle | R3: the new position | the position |
 | `PmCallReadEntry` | In | the handle of a container | the buffer, its room | the `PmEntry` layout, the name and a NUL; 0 at the end |
-| `PmCallMeta` | In-out | the path's bytes | the path, then the `PmMetaInfo` layout comes back | its bytes |
+| `PmCallMeta` | In-out | the path's bytes | the path, then the `PmMetaInfo` layout comes back (size, flags, and its `DeviceEntryType`, phase 8) | its bytes |
+| `PmCallDelete` | Out | | the path | 0; a container must be empty (`DeviceErrNotEmpty`) and no process's current directory (`DeviceErrInUse`) |
+| `PmCallRename` | Out | | the two paths, each ending in a NUL | 0; both on the same device (else `DeviceErrUnsupported`), the second not there (`DeviceErrExists`) |
+| `PmCallSetMeta` | Out | | the `PmMetaInfo` layout (only its flags used), then the path | 0; without `PmMetaCanWrite` the file is read-only; `PmMetaCanRead` can't be cleared |
+| `PmCallChangeDir` | Out | | the path | 0; it must be a container (else `DeviceErrNotFound`) |
+| `PmCallGetDir` | In | | the buffer, its room | the current directory, absolute, and a NUL |
+| `PmCallGetTime` | In | | the buffer, its room | the `PmTime` layout: seconds since 1970 (UTC), milliseconds, the host's offset from UTC in minutes |
 
-`/boot` and `/device/thinsrv/files` are ThinServer's root; a path with no leading `/` is in `/boot`.
+The last six are phase 8, step 1's; a directory is made with `PmCallOpen` and `PmOpenCreate | PmOpenContainer`. A path is resolved against the process's current directory, which starts as its parent's (the shell's: `/boot`); `.` and `..` work. `/boot` and `/device/thinsrv/files` are ThinServer's root ([devices_and_files.md, 9.1](devices_and_files.md#91-the-namespace)).
 
 ### The process calls
 

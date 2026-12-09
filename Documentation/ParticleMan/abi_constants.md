@@ -190,10 +190,10 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallDelete` | `0x117` | Delete a file or empty directory (out: the path). |
 | `PmCallRename` | `0x118` | Rename or move (out: the two paths, each ending in a NUL). |
 | `PmCallMeta` | `0x319` | Get a name's metadata (in-out: the path, then the metadata). |
-| `PmCallSetMeta` | `0x11A` | Set a name's metadata (out: the metadata, then the path). |
-| `PmCallChangeDir` | `0x11B` | Change the process's current directory (out: the path). |
-| `PmCallGetDir` | `0x21C` | Get the process's current directory (in). |
-| `PmCallGetTime` | `0x20` | The time of day: seconds since 1970 (UTC) and milliseconds. |
+| `PmCallSetMeta` | `0x11A` | Set a name's metadata (out: a PmMetaInfo layout, only its Flags used, then the path). |
+| `PmCallChangeDir` | `0x11B` | Change the process's current directory (out: the path; phase 8, step 1). A process starts in its parent's; the shell, in /boot. |
+| `PmCallGetDir` | `0x21C` | Get the process's current directory (in): its absolute path, ending in a NUL. R1 = the bytes. |
+| `PmCallGetTime` | `0x220` | The time of day (in; phase 8, step 1): a PmTime layout, from /device/thinsrv/clock. R1 = its bytes. |
 | `PmCallKill` | `0x21` | Stop the program on core R2 (phase 6, step 4): cooperatively, or with R3's PmKillForce set by resetting the core. R1 = 0. |
 | `PmCallConsoleMode` | `0x22` | Set the caller's console mode (R2: a PmConsole value; PM-640): in raw mode Ctrl-C reaches the program as a byte. R1 = the mode it had. |
 | `PmCallRun` | `0x123` | Run a program on a free worker, or a mini program (a .mod) as a task in core 0 (out: its command line, "name args"; R2: PmRun flags; phase 7). A name with no '/' is /boot/prog/<name>.prg; a module is named by its path. R1 = its process id (a worker's core, or PmProcTaskBase and up for a task); in the foreground unless PmRunBackground. |
@@ -306,7 +306,19 @@ PmCallMeta's answer. Offsets are bytes.
 |---|---|---|
 | `PmMetaInfoSizeOffset` | `0` | Bytes. (4 bytes) |
 | `PmMetaInfoFlagsOffset` | `4` | PmMeta flags. (4 bytes) |
-| `PmMetaInfoBytes` | `8` | Bytes in all. |
+| `PmMetaInfoTypeOffset` | `8` | A DeviceEntryType value (phase 8, step 1). (4 bytes) |
+| `PmMetaInfoBytes` | `12` | Bytes in all. |
+
+## Time
+
+PmCallGetTime's answer (phase 8, step 1). Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmTimeSecondsOffset` | `0` | Since 1 January 1970, UTC. (4 bytes) |
+| `PmTimeMillisOffset` | `4` | Milliseconds into the second. (4 bytes) |
+| `PmTimeZoneMinutesOffset` | `8` | The host's offset from UTC in minutes, east positive, as two's complement. (4 bytes) |
+| `PmTimeBytes` | `12` | Bytes in all. |
 
 ## MetaFlags
 

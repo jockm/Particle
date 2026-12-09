@@ -31,6 +31,7 @@ pub type DeviceMetadata {
     pub u32 size;                   // read only
     pub bool canRead;               // read and write (setMeta)
     pub bool canWrite;              // read and write (setMeta)
+    pub u32 entryType;              // read only: an abi.DeviceEntryType value (phase 8)
 };
 
 // One entry of a container (the readEntry call)

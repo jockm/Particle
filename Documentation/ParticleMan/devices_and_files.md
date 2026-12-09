@@ -39,7 +39,7 @@ Changes from the notes (607, 623, agreed):
 * `mkdir` is `open` with `create` and a container type; `rmdir` is `delete` on a container.
 * A call the device can't do returns `DeviceErrUnsupported` (new), so the table is always full; `describe`'s `can...` flags say in advance.
 
-**Built in, then replaced (633).** The kernel needs some devices before it can load any module, ThinServer first. Such a driver is written as an ordinary driver package and compiled into the kernel; when a driver module of the same name is loaded later (phase 7), it takes the built-in one's place in the device tree. The ThinServer driver (`lib/particleman/thinsrv`) is the first, from phase 6, step 3. As built: open, close, read (several blocks in flight), write, position, relocate, read entry, meta and metaOf; delete, rename, setMeta, making a container and special answer `DeviceErrUnsupported` for now. Its calls are synchronous (638), and it uses the kernel's session (639).
+**Built in, then replaced (633).** The kernel needs some devices before it can load any module, ThinServer first. Such a driver is written as an ordinary driver package and compiled into the kernel; when a driver module of the same name is loaded later (phase 7), it takes the built-in one's place in the device tree. The ThinServer driver (`lib/particleman/thinsrv`) is the first, from phase 6, step 3. As built: open, close, read (several blocks in flight), write, position, relocate, read entry, meta and metaOf; delete, rename, setMeta, making a container and special answer `DeviceErrUnsupported` for now. Its calls are synchronous (638), and it uses the kernel's session (639). Phase 8, step 1: delete (a container with `THINS_DELETE_DIR`), rename (not replacing), making a container (`DIR_CREATE`), setMeta (the read-only attribute) and the time (`TIME_GET`) too; only special answers `DeviceErrUnsupported`.
 
 ### 8.2 Data structures
 
@@ -96,7 +96,7 @@ type DeviceSpecialArgs {
 };
 ```
 
-`DeviceMetadata` starts small and grows as better filesystems are supported:
+`DeviceMetadata` starts small and grows as better filesystems are supported (phase 8, step 1 added `entryType` at its end, so `meta` says whether a name is a container):
 
 ```c
 type DeviceMetadata {
@@ -126,7 +126,7 @@ Putting `DeviceMetadata` in each `DeviceContainerEntry` is practical: both devic
 
 ### 8.3 Proxy drivers
 
-A driver can stand in front of another. ThinServer does four jobs; its driver can either show four entries itself, or be private (not in `/device`) behind four public proxy drivers. The notes leave both open; the first is less code, the second lets each job be replaced on its own (for example, time from NTP later).
+A driver can stand in front of another. ThinServer does four jobs; its driver can either show four entries itself, or be private (not in `/device`) behind four public proxy drivers. The notes leave both open; the first is less code, the second lets each job be replaced on its own (for example, time from NTP later). **Decided (PM-657):** the first: `thinsrv` shows its jobs as its top-level names (`files`, `clock`, `console`, later `net`); a proxy can still stand in front of one job when something needs to replace it.
 
 ---
 
@@ -152,6 +152,21 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 Names: FAT32 is case-insensitive; ThinServer is case-sensitive. Everything ParticleMan ships is lower case. ThinServer lists names of up to 255 bytes when asked for long names (`THINS_LIST_FLAG_LONG_NAMES`, section [10.4](network.md#104-what-particleman-asked-thinserver-for)); `thinsrv.mod` always asks.
 
 Search rules: a program in `/boot/prog` is run by its name without an extension; anywhere else it needs its path. `.prg` is a program, `.do` a shell script.
+
+As built (phase 8, step 1): the kernel resolves every path against the process's **current directory** into an absolute one, with no `.`, `..` or doubled `/`. A process starts in its parent's current directory; the kernel's, and so the shell's, is `/boot`. `PmCallChangeDir` and `PmCallGetDir` change and give it. The tree today:
+
+| Path | What it is | Type |
+|---|---|---|
+| `/` | `boot`, `device` | container |
+| `/boot/...` | ThinServer's files (the boot device) | as on the server |
+| `/device` | `serial`, `thinsrv` | container |
+| `/device/serial` | The serial port: the console's device | a device (`DeviceEntryOther1`) |
+| `/device/thinsrv` | `files`, `clock`, and `console` when the server has one (PM-657) | container |
+| `/device/thinsrv/files/...` | ThinServer's files, as `/boot` | as on the server |
+| `/device/thinsrv/clock` | The time, read as text: seconds since 1970 (UTC), a dot, milliseconds, a newline | regular |
+| `/device/thinsrv/console` | ThinServer's console | a device |
+
+The tree's own containers can be listed (`ls /device`), not changed. The serial port and ThinServer's console can't be opened yet: they are the kernel's console, which the shell's `console` command switches (step 2). `/device/thinsrv/ui` and `/net` come later, as does `/boot/temp`'s cleaning. `rmdir` refuses a directory that is any process's current directory (`DeviceErrInUse`), and the root of a device (`DeviceErrForbidden`). `make test-particleman-tree THINSRV=...` runs `prog_tree`, which lists the tree, reads the clock, and makes, renames, protects and deletes things on ThinServer.
 
 ### 9.2 `boot.cfg`
 
