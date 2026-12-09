@@ -231,6 +231,9 @@ A conditional branch to `<label>` at any distance, sized the same way:
 
 The far forms overwrite `R14` when the branch is taken.
 
+### Calls past 32K halfwords (`RJUMP <label>, R14`, `RCALL`)
+A call, `RJUMP <label>, R14` (what `RCALL` gives with long branches), is sized as a `JUMP` is: 2 halfwords while the target is within 32K halfwords, and otherwise a far call, `LDI R14, <label>` + `JMP R14, R14` (3 halfwords, a target below `0x10000`) or `LDI R14, <label> >> 16` + `PUSH8` + `PUSH8` + `JMP R14, R14` (5 halfwords). `R14` gets the return address either way, so the call means the same. A call in reach assembles exactly as before; only an image whose calls span more than 64 KiB has far ones (ParticleMan's kernel, phase 7). An `RJUMP` with another link register is not sized, and out of reach is still an error.
+
 ## Standard Macros (`lib/common.inc`)
 
 `lib/common.inc` defines the trap constants (`TRAP_TABLE_BASE` = `0x100`, `TRAP_STRIDE_BYTES` = 16, and the vector numbers `TRAP_RESET` 0, `TRAP_MBOX` 1, `TRAP_ALIGN` 14, `TRAP_ILLEGAL` 15) and these macros. Most of them use `R14` as scratch, so they overwrite it.

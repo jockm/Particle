@@ -325,10 +325,22 @@
 .if (PmCallYield) ^ (40)
     TRAP    15
 .endif
+.if (PmCallSetEnv) ^ (297)
+    TRAP    15
+.endif
+.if (PmCallEnvList) ^ (554)
+    TRAP    15
+.endif
 .if (PmCallLoad) ^ (240)
     TRAP    15
 .endif
 .if (PmKillForce) ^ (1)
+    TRAP    15
+.endif
+.if (PmFgOutput) ^ (1)
+    TRAP    15
+.endif
+.if (PmFgMute) ^ (2)
     TRAP    15
 .endif
 .if (PmConsoleNormal) ^ (0)
@@ -365,6 +377,9 @@
     TRAP    15
 .endif
 .if (PmProcFlagStopAsked) ^ (2)
+    TRAP    15
+.endif
+.if (PmProcFlagOutput) ^ (4)
     TRAP    15
 .endif
 .if (PmProcEntryCoreOffset) ^ (0)

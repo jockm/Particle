@@ -1,0 +1,521 @@
+// firmware/particleman/shell/shell.act
+// shell.mod: ParticleMan's shell (shell.md, 12; phase 7, step 3), a mini
+// program the kernel starts from boot.cfg and runs as a task in core 0.
+// Built as a module (--type module); it talks to the OS only through the
+// particleman package.
+//
+// It keeps its console in raw mode (PM-640), so it edits the line itself:
+// Backspace, Ctrl-U (the whole line) and Ctrl-C (a new line) at its prompt.
+// A program it runs in the foreground starts in normal mode, where Ctrl-C
+// stops it.
+//
+// Built-in commands: help (?), ps, fg [--fgoutput] <pid>, bg <pid>,
+// kill [--force] <pid>, echo <text>, set <name> [value], env [name], clear.
+// Anything else names a program or a mini program to run: `prog args` in the
+// foreground, `&prog args` in the background. Quoting comes later; arguments
+// are split at spaces.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+const u32 LineBytes = 128;
+const u32 MaxWords = 16;
+
+u8 line[128];
+u32 lineLen = 0;
+u8 keys[32];                            // What one read gave
+u8 echo[96];                            // What the keys show
+u8 out[160];                            // A line being printed
+u32 outLen = 0;
+u8 buf[512];                            // ps, env
+
+// The words of the line: where each starts, and its length
+u32 wordAt[16];
+u32 wordLen[16];
+u32 words = 0;
+
+// ---------------------------------------------------------------------------
+// Printing: each line goes in one call
+// ---------------------------------------------------------------------------
+
+void flush() {
+    if (outLen > 0) particleman.write(out, outLen);
+    outLen = 0;
+}
+
+void sayChar(u32 c) {
+    if (outLen == out.len) flush();
+    out[outLen] = c;
+    outLen = outLen + 1;
+    if (c == 10) flush();
+}
+
+void say(string s) {
+    for (u32 i : 0..s.len) {
+        sayChar(s[i]);
+    }
+}
+
+// `n` bytes of the line from `at`
+void sayLine(u32 at, u32 n) {
+    for (u32 i : 0..n) {
+        sayChar(line[at + i]);
+    }
+}
+
+void sayWord(u32 w) {
+    sayLine(wordAt[w], wordLen[w]);
+}
+
+void sayDec(u32 v) {
+    if (v >= 10) sayDec(v / 10);
+    sayChar(48 + v % 10);
+}
+
+void sayHex(u32 v) {
+    say("0x");
+    for (u32 i : 0..8) {
+        u32 d = (v >> ((7 - i) * 4)) & 15;
+        if (d < 10) {
+            sayChar(48 + d);
+        } else {
+            sayChar(55 + d);
+        }
+    }
+}
+
+// What an error means, for the user
+void sayError(u32 e) {
+    if (e == abi.DeviceErrNotFound) {
+        say("not found");
+    } else if (e == abi.PmErrNoFreeCore) {
+        say("no free core or task");
+    } else if (e == abi.PmErrNoMemory) {
+        say("no room for it");
+    } else if (e == abi.PmErrBadImage) {
+        say("not a program");
+    } else if (e == abi.PmErrBadArgument) {
+        say("not a process");
+    } else if (e == abi.PmErrNotRunning) {
+        say("not running");
+    } else {
+        say("error ");
+        sayDec(e);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The line
+// ---------------------------------------------------------------------------
+
+bool lastCr = false;
+bool stopped = false;                   // A read failed: the shell is being stopped
+
+u32 keysAt = 0;                         // Keys read and not yet taken
+u32 keysLen = 0;
+
+// Reads a line at the prompt, editing it; false when it was cancelled
+// (Ctrl-C), or when the read failed (`stopped`: the shell is being stopped).
+// Keys after the line's end are kept for the next line.
+bool readLine() {
+    lineLen = 0;
+    while (true) {
+        if (keysAt == keysLen) {
+            (u32 n, u32 err) = particleman.read(keys);
+            if (err != abi.DeviceErrNone) {
+                stopped = true;
+                return false;
+            }
+            keysAt = 0;
+            keysLen = n;
+        }
+        u32 e = 0;
+        while (keysAt < keysLen) {
+            u32 c = keys[keysAt];
+            keysAt = keysAt + 1;
+            bool cr = lastCr;
+            lastCr = c == 13;
+            if (c == 10 && cr) {
+                // The LF of a CR LF: the line has ended already
+            } else if (c == 13 || c == 10) {
+                echo[e] = 10;
+                particleman.write(echo, e + 1);
+                return true;
+            } else if (c == 3) {
+                echo[e] = 94;                           // ^C
+                echo[e + 1] = 67;
+                echo[e + 2] = 10;
+                particleman.write(echo, e + 3);
+                lineLen = 0;
+                return false;
+            } else if (c == 8 || c == 127) {
+                if (lineLen > 0) {
+                    lineLen = lineLen - 1;
+                    echo[e] = 8;
+                    echo[e + 1] = 32;
+                    echo[e + 2] = 8;
+                    e = e + 3;
+                }
+            } else if (c == 21) {                       // Ctrl-U
+                while (lineLen > 0) {
+                    if (e + 3 > echo.len) {
+                        particleman.write(echo, e);
+                        e = 0;
+                    }
+                    lineLen = lineLen - 1;
+                    echo[e] = 8;
+                    echo[e + 1] = 32;
+                    echo[e + 2] = 8;
+                    e = e + 3;
+                }
+            } else if (c >= 32 && c < 127 && lineLen < LineBytes) {
+                line[lineLen] = c;
+                lineLen = lineLen + 1;
+                echo[e] = c;
+                e = e + 1;
+            }
+            if (e + 3 > echo.len) {
+                particleman.write(echo, e);
+                e = 0;
+            }
+        }
+        if (e > 0) particleman.write(echo, e);
+    }
+    return false;
+}
+
+// Splits the line into words at spaces
+void split() {
+    words = 0;
+    u32 i = 0;
+    while (i < lineLen && words < MaxWords) {
+        while (i < lineLen && line[i] == 32) i = i + 1;
+        if (i == lineLen) break;
+        wordAt[words] = i;
+        while (i < lineLen && line[i] != 32) i = i + 1;
+        wordLen[words] = i - wordAt[words];
+        words = words + 1;
+    }
+}
+
+bool wordIs(u32 w, string s) {
+    if (w >= words || wordLen[w] != s.len) return false;
+    for (u32 i : 0..s.len) {
+        if (line[wordAt[w] + i] != s[i]) return false;
+    }
+    return true;
+}
+
+// Word `w` as a number: the number and whether it was one
+(u32, bool) number(u32 w) {
+    if (w >= words || wordLen[w] == 0 || wordLen[w] > 9) return (0, false);
+    u32 v = 0;
+    for (u32 i : 0..wordLen[w]) {
+        u32 c = line[wordAt[w] + i];
+        if (c < 48 || c > 57) return (0, false);
+        v = v * 10 + c - 48;
+    }
+    return (v, true);
+}
+
+// The rest of the line from word `w`, as typed: where it starts, its bytes
+(u32, u32) rest(u32 w) {
+    if (w >= words) return (lineLen, 0);
+    u32 end = lineLen;
+    while (end > wordAt[w] && line[end - 1] == 32) end = end - 1;
+    return (wordAt[w], end - wordAt[w]);
+}
+
+// ---------------------------------------------------------------------------
+// The commands
+// ---------------------------------------------------------------------------
+
+void help() {
+    say("Built-in commands:\n");
+    say("  help, ?                  these\n");
+    say("  ps                       the processes: PID, state, name, [FG] [OUT]\n");
+    say("  fg [--fgoutput] <pid>    gives pid the console; or lets it print too\n");
+    say("  bg <pid>                 mutes pid, and takes the console back\n");
+    say("  kill [--force] <pid>     stops pid; or resets it at once\n");
+    say("  echo <text>              prints the text\n");
+    say("  set <name> [value]       sets a variable; without a value, removes it\n");
+    say("  env [name]               the variables, or one\n");
+    say("  clear                    clears the screen\n");
+    say("  <program> [args]         runs a program (prog/<name>.prg, or a path)\n");
+    say("  &<program> [args]        runs it in the background\n");
+}
+
+u32 word32(u32 at) {
+    return buf[at] | (buf[at + 1] << 8) | (buf[at + 2] << 16) | (buf[at + 3] << 24);
+}
+
+void ps() {
+    (u32 n, u32 err) = particleman.processes(buf);
+    if (err != abi.DeviceErrNone) {
+        say("ps: ");
+        sayError(err);
+        say("\n");
+        return;
+    }
+    say("  PID  STATE     NAME\n");
+    u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
+    u32 at = 0;
+    while (at + each <= n) {
+        u32 pid = word32(at + abi.PmProcEntryCoreOffset);
+        u32 state = word32(at + abi.PmProcEntryStateOffset);
+        u32 flags = word32(at + abi.PmProcEntryFlagsOffset);
+        say("  ");
+        if (pid < 10) say(" ");
+        sayDec(pid);
+        say("  ");
+        if (state == abi.PmProcLoading) {
+            say("loading   ");
+        } else if (state == abi.PmProcRunning) {
+            say("running   ");
+        } else if (state == abi.PmProcWaitingForOs) {
+            say("waiting   ");
+        } else if (state == abi.PmProcStopping) {
+            say("stopping  ");
+        } else {
+            say("?         ");
+        }
+        u32 k = 0;
+        while (k < abi.PmProcNameBytes && buf[at + abi.PmProcEntryBytes + k] != 0) {
+            sayChar(buf[at + abi.PmProcEntryBytes + k]);
+            k = k + 1;
+        }
+        if ((flags & abi.PmProcFlagForeground) != 0) say(" [FG]");
+        if ((flags & abi.PmProcFlagOutput) != 0) say(" [OUT]");
+        if ((flags & abi.PmProcFlagStopAsked) != 0) say(" [STOPPING]");
+        say("\n");
+        at = at + each;
+    }
+}
+
+// The PID in word `w`, or false (said why)
+(u32, bool) pidArg(string cmd, u32 w) {
+    (u32 pid, bool ok) = number(w);
+    if (!ok || words != w + 1) {
+        say("usage: ");
+        say(cmd);
+        say("\n");
+        return (0, false);
+    }
+    return (pid, true);
+}
+
+void sayResult(string cmd, u32 pid, u32 err) {
+    if (err == abi.DeviceErrNone) return;
+    say(cmd);
+    say(": ");
+    sayDec(pid);
+    say(": ");
+    sayError(err);
+    say("\n");
+}
+
+void fg() {
+    bool output = wordIs(1, "--fgoutput");
+    u32 w = 1;
+    if (output) w = 2;
+    (u32 pid, bool ok) = pidArg("fg [--fgoutput] <pid>", w);
+    if (!ok) return;
+    if (output) {
+        sayResult("fg", pid, particleman.output(pid));
+        return;
+    }
+    (_, u32 err) = particleman.foreground(pid);
+    sayResult("fg", pid, err);
+    if (err != abi.DeviceErrNone) return;
+    // The console is pid's until it ends: wait for it, as for a program run
+    // in the foreground
+    particleman.wait(pid);
+}
+
+void bg() {
+    (u32 pid, bool ok) = pidArg("bg <pid>", 1);
+    if (ok) sayResult("bg", pid, particleman.mute(pid));
+}
+
+void kill() {
+    bool force = wordIs(1, "--force");
+    u32 w = 1;
+    if (force) w = 2;
+    (u32 pid, bool ok) = pidArg("kill [--force] <pid>", w);
+    if (!ok) return;
+    u32 flags = 0;
+    if (force) flags = abi.PmKillForce;
+    sayResult("kill", pid, particleman.kill(pid, flags));
+}
+
+void echoCmd() {
+    (u32 at, u32 n) = rest(1);
+    sayLine(at, n);
+    say("\n");
+}
+
+// set <name> [value], or set <name>=<value>
+void set() {
+    if (words < 2) {
+        say("usage: set <name> [value]\n");
+        return;
+    }
+    u32 nameAt = wordAt[1];
+    u32 nameLen = wordLen[1];
+    u32 valAt = 0;
+    u32 valLen = 0;
+    u32 eq = 0;
+    while (eq < nameLen && line[nameAt + eq] != 61) eq = eq + 1;
+    if (eq < nameLen) {
+        valAt = nameAt + eq + 1;
+        valLen = nameLen - eq - 1;
+        nameLen = eq;
+        if (words > 2) {
+            say("usage: set <name> [value]\n");
+            return;
+        }
+    } else {
+        (u32 a, u32 b) = rest(2);
+        valAt = a;
+        valLen = b;
+    }
+    if (nameLen == 0 || nameLen + valLen > buf.len) {
+        say("usage: set <name> [value]\n");
+        return;
+    }
+    for (u32 i : 0..nameLen) {
+        buf[i] = line[nameAt + i];
+    }
+    for (u32 i : 0..valLen) {
+        buf[nameLen + i] = line[valAt + i];
+    }
+    u32 err = particleman.setEnv(buf, nameLen, nameLen + valLen);
+    if (err == abi.PmErrNoMemory) {
+        say("set: no room for it\n");
+    } else if (err != abi.DeviceErrNone) {
+        say("set: ");
+        sayError(err);
+        say("\n");
+    }
+}
+
+void env() {
+    (u32 n, _) = particleman.envList(buf);
+    u32 at = 0;
+    bool found = false;
+    while (at < n) {
+        u32 end = at;
+        while (end < n && buf[end] != 0) end = end + 1;
+        bool show = words < 2;
+        if (!show) {
+            u32 k = wordLen[1];
+            show = end - at > k && buf[at + k] == 61;
+            for (u32 i : 0..k) {
+                if (show && buf[at + i] != line[wordAt[1] + i]) show = false;
+            }
+        }
+        if (show) {
+            found = true;
+            for (u32 i : at..end) {
+                sayChar(buf[i]);
+            }
+            say("\n");
+        }
+        at = end + 1;
+    }
+    if (words >= 2 && !found) {
+        say("env: ");
+        sayWord(1);
+        say(": not set\n");
+    }
+}
+
+// Runs the line from word `w` (its first byte `skip` bytes in): in the
+// foreground, waiting for it, or in the background
+void runCmd(u32 skip, bool background) {
+    (u32 at, u32 n) = rest(0);
+    at = at + skip;
+    n = n - skip;
+    while (n > 0 && line[at] == 32) {
+        at = at + 1;
+        n = n - 1;
+    }
+    if (n == 0) {
+        say("usage: &<program> [args]\n");
+        return;
+    }
+    for (u32 i : 0..n) {
+        buf[i] = line[at + i];
+    }
+    u32 flags = 0;
+    if (background) flags = abi.PmRunBackground;
+    (u32 pid, u32 err) = particleman.runLine(buf, n, flags);
+    if (err != abi.DeviceErrNone) {
+        u32 k = 0;
+        while (k < n && buf[k] != 32) {
+            sayChar(buf[k]);
+            k = k + 1;
+        }
+        say(": ");
+        sayError(err);
+        say("\n");
+        return;
+    }
+    if (background) {
+        say("[");
+        sayDec(pid);
+        say("]\n");
+        return;
+    }
+    particleman.wait(pid);
+}
+
+void command() {
+    split();
+    if (words == 0) return;
+    if (wordIs(0, "help") || wordIs(0, "?")) {
+        help();
+    } else if (wordIs(0, "ps")) {
+        ps();
+    } else if (wordIs(0, "fg")) {
+        fg();
+    } else if (wordIs(0, "bg")) {
+        bg();
+    } else if (wordIs(0, "kill")) {
+        kill();
+    } else if (wordIs(0, "echo")) {
+        echoCmd();
+    } else if (wordIs(0, "set")) {
+        set();
+    } else if (wordIs(0, "env")) {
+        env();
+    } else if (wordIs(0, "clear")) {
+        sayChar(27);                                    // ESC [2J ESC [H
+        say("[2J");
+        sayChar(27);
+        say("[H");
+        flush();
+    } else if (line[wordAt[0]] == 38) {                 // '&'
+        runCmd(1, true);
+    } else {
+        runCmd(0, false);
+    }
+}
+
+u32 ModuleMain() {
+    particleman.consoleMode(abi.PmConsoleRaw);
+    say("ParticleMan shell: type help for the commands\n");
+    while (true) {
+        say("> ");
+        flush();
+        if (readLine()) {
+            command();
+            flush();
+        } else if (stopped) {
+            return abi.PmExitStopped;
+        }
+    }
+    return 0;
+}

@@ -49,6 +49,22 @@ class ParticleAssembler {
   static bool isSizedJump(String mnem) =>
       mnem == 'JUMP' || const {'JUMP.Z', 'JUMP.NZ', 'JUMP.N', 'JUMP.P'}.contains(mnem);
 
+  /// A call, `RJUMP <label>, R14` (RCALL): its 4 bytes reach 32K halfwords
+  /// either way; past that it grows into a far call, as a JUMP does (R14
+  /// holds the target, and JMP R14, R14 links into it), so an image over
+  /// 64 KiB can call across it. Every call in reach stays as it was.
+  static bool isFarCall(String line) {
+    final tokens = line.split(RegExp(r'\s+'));
+    if (tokens[0].toUpperCase() != 'RJUMP') return false;
+    final ops = line.substring(tokens[0].length).split(',').map((o) => o.trim().toLowerCase()).toList();
+    return ops.length == 2 && !regMap.containsKey(ops[0]) && (ops[1] == 'r14');
+  }
+
+  /// A JUMP's or a call's size, for pass 1 (the shortest until it grows)
+  bool _isSized(String line) =>
+      isSizedJump(line.split(RegExp(r'\s+'))[0].toUpperCase()) || isFarCall(line);
+  int _sizedDefault(String line) => isFarCall(line) ? 4 : 2;
+
   /// The bytes of an instruction line (without its labels) that isn't a
   /// sized JUMP.
   int _instBytes(String line) {
@@ -204,7 +220,7 @@ class ParticleAssembler {
         final jump = _tryJump(processedLines[j.key].$3);
         if (jump == null) continue;
         final need = jumpSize(jump.$1, jump.$2, j.value, jump.$3);
-        if (need > (_jumpSizes[j.key] ?? 2)) {
+        if (need > (_jumpSizes[j.key] ?? _sizedDefault(processedLines[j.key].$3))) {
           _jumpSizes[j.key] = need;
           grew = true;
         }
@@ -327,9 +343,12 @@ class ParticleAssembler {
                 fname, lno, 'misaligned');
           }
           final isJump = isSizedJump(line.split(RegExp(r'\s+'))[0].toUpperCase());
+          final farCall = isFarCall(line) && (_jumpSizes[index] ?? 4) > 4;
           final words = isJump
               ? _encodeJump(line, pc, _jumpSizes[index] ?? 2, fname, lno)
-              : encodeInstructionWords(line, pc, fname, lno);
+              : farCall
+                  ? _encodeFarCall(line, fname, lno)
+                  : encodeInstructionWords(line, pc, fname, lno);
           for (final w in words) {
             emit(w & 0xFF);
             emit((w >> 8) & 0xFF);
@@ -376,7 +395,7 @@ class ParticleAssembler {
       return 0;
     }
     final mnem = line.split(RegExp(r'\s+'))[0].toUpperCase();
-    if (isSizedJump(mnem)) return _jumpSizes[index] ?? 2;
+    if (_isSized(line)) return _jumpSizes[index] ?? _sizedDefault(line);
     return _instBytes(line);
   }
 
@@ -469,10 +488,9 @@ class ParticleAssembler {
           throw AssemblerError("unknown directive '${parts[0]}'", entry.$1, entry.$2);
         }
       } else {
-        final mnem = line.split(RegExp(r'\s+'))[0].toUpperCase();
-        if (isSizedJump(mnem)) {
+        if (_isSized(line)) {
           jumpAddrs[index] = pc;
-          pc += _jumpSizes[index] ?? 2;
+          pc += _jumpSizes[index] ?? _sizedDefault(line);
         } else {
           pc += _instBytes(line);
         }
@@ -523,6 +541,7 @@ class ParticleAssembler {
     final ops = rest.substring(mnem.length).split(',').map((o) => o.trim()).toList();
     try {
       if (mnem == 'JUMP') return (mnem, -1, prep.parseExpr(ops[0], symbols));
+      if (mnem == 'RJUMP') return (mnem, 14, prep.parseExpr(ops[0], symbols));
       final reg = regMap[ops[0].toLowerCase()];
       if (reg == null || ops.length != 2) return null;
       return (mnem, reg, prep.parseExpr(ops[1], symbols));
@@ -543,12 +562,32 @@ class ParticleAssembler {
   /// condition; N and P have no inverse, so they branch over an FBRA).
   int jumpSize(String mnem, int reg, int from, int to) {
     final hw = (to - from) ~/ 2;
+    if (mnem == 'RJUMP') return (hw >= -32768 && hw <= 32767) ? 4 : _farBytes(to);
     final short = mnem == 'JUMP' ? 255 : (reg == 14 ? 255 : 15);
     if (hw.abs() <= short) return 2;
     if (longBranches && hw >= -32768 && hw <= 32767) return 4;
     if (mnem == 'JUMP') return _farBytes(to);
     final around = (mnem == 'JUMP.Z' || mnem == 'JUMP.NZ') ? 2 : 4;
     return around + _farBytes(to);
+  }
+
+  /// Encodes a call (`RJUMP <label>, R14`) out of RJUMP's reach as a far
+  /// call: LDI R14 (and two PUSH8 for a target past 64K), JMP R14, R14.
+  List<int> _encodeFarCall(String line, String fname, int lno) {
+    final tokens = line.split(RegExp(r'\s+'));
+    final target = line.substring(tokens[0].length).split(',')[0].trim();
+    final to = prep.parseExpr(target, symbols) & 0xFFFFFFFF;
+    if (to.isOdd) {
+      throw AssemblerError('RJUMP target 0x${to.toRadixString(16)} is not even', fname, lno, 'jump');
+    }
+    const jmpCall = (0xA0 << 8) | (14 << 4) | 14; // JMP R14, R14
+    if (to <= 0xFFFF) return [(0x07 << 8) | 14, to, jmpCall];
+    return [
+      (0x07 << 8) | 14, (to >> 16) & 0xFFFF, // LDI   R14, to >> 16
+      (0x06 << 8) | ((to >> 8) & 0xFF), // PUSH8 R14, (to >> 8) & 0xFF
+      (0x06 << 8) | (to & 0xFF), // PUSH8 R14, to & 0xFF
+      jmpCall,
+    ];
   }
 
   /// Encodes a JUMP or JUMP.cc line at [curPc] in [size] bytes (see

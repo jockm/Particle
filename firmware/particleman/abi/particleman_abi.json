@@ -578,7 +578,7 @@
         {
           "name": "PmCallForeground",
           "value": "0x26",
-          "doc": "Give the console to the program on core R2 (fg, phase 7); the caller's own core takes it back (bg). R1 = the core that had it."
+          "doc": "Give the console to process R2 (fg, phase 7): its keyboard input, and output that mutes every other process; the caller's own id takes it back. R3: PmFg flags (step 3) to let R2 print without taking the keyboard (fg --fgoutput), or to mute it (bg). R1 = the process that had the console."
         },
         {
           "name": "PmCallStopClear",
@@ -589,6 +589,16 @@
           "name": "PmCallYield",
           "value": "0x28",
           "doc": "A task in core 0 gives way to the others and to the kernel (PM-645), then carries on; for a program on a worker it does nothing. Every OS call a task makes gives way once anyway. R1 = 0."
+        },
+        {
+          "name": "PmCallSetEnv",
+          "value": "0x129",
+          "doc": "Set an environment variable (out: the name, R2 bytes, then the value; phase 7, step 3; PM-648): StubOS's variables, one environment for the whole system. An empty value removes it. R1 = 0; PmErrNoMemory when the variables' space is full."
+        },
+        {
+          "name": "PmCallEnvList",
+          "value": "0x22A",
+          "doc": "Every environment variable (in; phase 7, step 3): `name=value` strings, each ending in a NUL. R1 = the bytes."
         },
         {
           "name": "PmCallLoad",
@@ -606,6 +616,23 @@
           "name": "PmKillForce",
           "value": 1,
           "doc": "Reset the core (kill --force) rather than ask the program to stop."
+        }
+      ]
+    },
+    {
+      "name": "ForegroundFlags",
+      "doc": "PmCallForeground's R3 (phase 7, step 3; PM-651).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmFgOutput",
+          "value": 1,
+          "doc": "Let the process print while another has the console (fg --fgoutput), without taking the keyboard or muting the others."
+        },
+        {
+          "name": "PmFgMute",
+          "value": 2,
+          "doc": "Mute the process (bg); if it has the console, the caller takes it back."
         }
       ]
     },
@@ -687,6 +714,11 @@
           "name": "PmProcFlagStopAsked",
           "value": 2,
           "doc": "PmProcEntry Flags: a cooperative stop has been asked for."
+        },
+        {
+          "name": "PmProcFlagOutput",
+          "value": 4,
+          "doc": "PmProcEntry Flags: it may print without the console (fg --fgoutput; phase 7, step 3)."
         }
       ]
     },

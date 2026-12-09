@@ -66,6 +66,22 @@ pub (u32, u32) getEnv(string name, u8 buf[]) {
     return (r, e);
 }
 
+// Sets an environment variable, one for the whole system (phase 7, step 3;
+// PM-648): `buf` holds its name (`nameLen` bytes) then its value, `n` bytes
+// in all. An empty value removes it.
+pub u32 setEnv(u8 buf[], u32 nameLen, u32 n) {
+    if (n > buf.len || nameLen > n) return abi.PmErrBadArgument;
+    (_, u32 e) = osCall(abi.PmCallSetEnv, nameLen, buf, n);
+    return e;
+}
+
+// Every environment variable into `buf`, `name=value` strings each ending in
+// a NUL: the bytes
+pub (u32, u32) envList(u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallEnvList, 0, buf, buf.len);
+    return (r, e);
+}
+
 // ---------------------------------------------------------------------------
 // Files (contracts.md, "The file calls")
 // ---------------------------------------------------------------------------
@@ -128,6 +144,13 @@ pub (u32, u32) meta(string path, u8 buf[]) {
 // core, or abi.PmProcTaskBase and up for a task in core 0 (step 2).
 // ---------------------------------------------------------------------------
 
+// Runs the command line in `buf`'s first `n` bytes, as run does (the shell)
+pub (u32, u32) runLine(u8 buf[], u32 n, u32 flags) {
+    if (n > buf.len) return (0, abi.PmErrBadArgument);
+    (u32 r, u32 e) = osCall(abi.PmCallRun, flags, buf, n);
+    return (r, e);
+}
+
 // Runs `command` ("name args"; a name with no '/' is /boot/prog/<name>.prg)
 // on a free worker, or a mini program (a .mod, named by its path) as a task
 // in core 0, in the foreground unless `flags` has abi.PmRunBackground: its
@@ -150,11 +173,25 @@ pub (u32, u32) processes(u8 buf[]) {
     return (r, e);
 }
 
-// Gives the console to process `core` (fg); this process's own id takes it
-// back (bg): the process that had it
+// Gives the console to process `core` (fg): its keyboard, and the only
+// output; this process's own id takes it back: the process that had it
 pub (u32, u32) foreground(u32 core) {
     (u32 r, u32 e) = osCall(abi.PmCallForeground, core, 0, 0);
     return (r, e);
+}
+
+// Lets process `core` print while another has the console (fg --fgoutput;
+// phase 7, step 3), without taking the keyboard or muting the others
+pub u32 output(u32 core) {
+    (_, u32 e) = osCall(abi.PmCallForeground, core, abi.PmFgOutput, 0);
+    return e;
+}
+
+// Mutes process `core` (bg); if it has the console, this process takes it
+// back
+pub u32 mute(u32 core) {
+    (_, u32 e) = osCall(abi.PmCallForeground, core, abi.PmFgMute, 0);
+    return e;
 }
 
 // Stops process `core` (kill; abi.PmKillForce resets a worker's core, or
