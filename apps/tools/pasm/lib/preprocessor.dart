@@ -13,6 +13,7 @@
 
 import "dart:io";
 import "isa.dart";
+import "source_text.dart";
 
 /// Encapsulates a macro definition declared via .macro <name> <params...>.
 class Macro {
@@ -284,8 +285,8 @@ class Preprocessor {
 
     for (int lno = 1; lno <= rawLines.length; lno++) {
       final raw = rawLines[lno - 1];
-      // Strip comments (semicolon to end of line)
-      final line = raw.replaceAll(RegExp(r";.*"), "").trim();
+      // Strip comments (semicolon to end of line, not in a string)
+      final line = stripComment(raw).trim();
       if (line.isEmpty) continue;
 
       // Evaluate active condition status from conditional stack

@@ -1,0 +1,16 @@
+// test_string_semicolon: a ';' in a string literal reaches the program. A
+// literal passed to a function goes into the string table as an .asciz
+// line, and pasm took the ';' for the start of a comment, cutting the line
+// short. Passes with trap(0); fails with trap(15).
+
+bool check(string s) {
+    return s.len == 6 && s[1] == 59 && s[3] == 59 && s[5] == 99;
+}
+
+void main() {
+    if (check("a;b; c")) {
+        trap(0);
+    } else {
+        trap(15);
+    }
+}

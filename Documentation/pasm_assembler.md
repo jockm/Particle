@@ -28,7 +28,7 @@ A listing, with each line's address, bytes and source line number, each label wi
 
 ## Source Format
 
-Each line holds at most one label, instruction, directive or macro call; `;` starts a comment. A label is a name followed by `:` (`loop:`), and may share its line with an instruction. Mnemonics, directives and register names are not case-sensitive; labels and symbols are. Operands are separated by commas.
+Each line holds at most one label, instruction, directive or macro call; `;` starts a comment, except inside a double-quoted string (`.asciz "a;b"`), where `\"` is a quote and `\\` a backslash. pasm_lint and the language server find comments the same way (`lib/source_text.dart`). A label is a name followed by `:` (`loop:`), and may share its line with an instruction. Mnemonics, directives and register names are not case-sensitive; labels and symbols are. Operands are separated by commas.
 
 ### Registers
 

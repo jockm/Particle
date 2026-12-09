@@ -9,6 +9,7 @@ import "package:pasm/isa.dart";
 import "package:pasm/preprocessor.dart";
 import "package:pasm/assembler.dart";
 import "package:pasm_lint/linter.dart";
+import "package:pasm/source_text.dart";
 
 typedef JsonMap = Map<String, dynamic>;
 typedef StringList = List<String>;
@@ -442,7 +443,7 @@ class ParticleAnalyzer {
 
     for (var i = 0; i < fileLines.length; i++) {
       final raw = fileLines[i];
-      final clean = raw.replaceAll(RegExp(r";.*"), "");
+      final clean = stripComment(raw);
       if (clean.trim().isEmpty) continue;
 
       final mInc = incRe.firstMatch(clean);
@@ -566,7 +567,7 @@ class ParticleAnalyzer {
   (int, int)? _wordSpan(StringList lines, int lineIndex, String word) {
     if (lineIndex < 0 || lineIndex >= lines.length) return null;
     final text = lines[lineIndex];
-    final code = text.contains(";") ? text.substring(0, text.indexOf(";")) : text;
+    final code = stripComment(text);
     final m = RegExp("(?<![A-Za-z0-9_.])${RegExp.escape(word)}(?![A-Za-z0-9_.])").firstMatch(code);
     return m == null ? null : (m.start, m.end);
   }

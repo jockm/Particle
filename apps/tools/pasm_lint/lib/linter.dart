@@ -26,6 +26,7 @@
 // =============================================================================
 
 import "dart:io";
+import "package:pasm/source_text.dart";
 
 // -----------------------------------------------------------------------------
 // ISA Instruction Classification Sets
@@ -402,7 +403,7 @@ void scanMacrosFromLines(
   final incRegex = RegExp(r"^\s*\.include\s+(.+)$", caseSensitive: false);
 
   for (final rawLine in rawLines) {
-    final line = rawLine.replaceAll(RegExp(r";.*"), "").trim();
+    final line = stripComment(rawLine).trim();
     if (line.isEmpty) continue;
 
     final mMacro = macroRegex.firstMatch(line);
@@ -445,7 +446,7 @@ void scanIncludedSymbolsFromLines(
 
   final incRegex = RegExp(r"^\s*\.include\s+(.+)$", caseSensitive: false);
   for (final rawLine in rawLines) {
-    final line = rawLine.replaceAll(RegExp(r";.*"), "").trim();
+    final line = stripComment(rawLine).trim();
     if (line.isEmpty) continue;
     final mInc = incRegex.firstMatch(line);
     if (mInc != null) {
@@ -486,7 +487,7 @@ void scanMacrosFromFile(
 
   for (final rawLine in file.readAsLinesSync()) {
     // Strip trailing line comments
-    final line = rawLine.replaceAll(RegExp(r";.*"), "").trim();
+    final line = stripComment(rawLine).trim();
     if (line.isEmpty) continue;
 
     // Detect .macro definitions
@@ -538,7 +539,7 @@ void scanIncludedSymbols(
   final equRegex = RegExp(r"^\s*([A-Za-z0-9_\.]+)\s+\.equ", caseSensitive: false);
 
   for (final rawLine in file.readAsLinesSync()) {
-    final line = rawLine.replaceAll(RegExp(r";.*"), "").trim();
+    final line = stripComment(rawLine).trim();
     if (line.isEmpty) continue;
     if (!isRoot) {
       final mLabel = labelRegex.firstMatch(line);
@@ -616,7 +617,7 @@ LintResult lintLines(String filepath, List<String> lines, List<String> includeDi
 
   for (var i = 0; i < lines.length; i++) {
     final lno = i + 1;
-    final line = lines[i].replaceAll(RegExp(r";.*"), "").trim();
+    final line = stripComment(lines[i]).trim();
     if (line.isEmpty) continue;
 
     final mLabel = labelRegex.firstMatch(line);
@@ -642,7 +643,7 @@ LintResult lintLines(String filepath, List<String> lines, List<String> includeDi
   var inMacroBody = false;
   for (var i = 0; i < lines.length; i++) {
     final lno = i + 1;
-    var cleaned = lines[i].replaceAll(RegExp(r";.*"), "").trim();
+    var cleaned = stripComment(lines[i]).trim();
     if (cleaned.isEmpty) continue;
 
     // A macro body's operands are its parameters (%name): the assembler
