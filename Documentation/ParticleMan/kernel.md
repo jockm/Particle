@@ -88,7 +88,19 @@ As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a pro
 
 **The console is the serial port** (609), and it belongs to the kernel: StubOS, the kernel's messages, the shell and the foreground program all use it. In psim it is channel 0.
 
-**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background; Ctrl-C kills it. A process's ThinServer window (section [10.3](network.md#103-sessions)) is separate from the console and isn't muted.
+**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background (with the shell, phase 7); Ctrl-C stops it, unless it is in raw mode (below). A process's ThinServer window (section [10.3](network.md#103-sessions)) is separate from the console and isn't muted.
+
+**The console keys** (PM-640, PM-643). Each process's console is in one of two modes, normal unless it asks for raw:
+
+| Key | Normal mode (the default) | Raw mode |
+|---|---|---|
+| Ctrl-C | The kernel asks the foreground process to stop; a second press while it is stopping resets its core | Comes to the process as a byte (3), like any other key: a text editor's copy, say |
+| Ctrl-\ | As Ctrl-C | As Ctrl-C in normal mode: the key the kernel always keeps, so a raw process that hangs can still be stopped from the keyboard |
+
+* **Asking for raw mode:** `PmCallConsoleMode` with `PmConsoleRaw` (`PmConsoleNormal` to go back); it returns the mode the process had. The mode is the process's own: it goes back to normal when the process ends. A program that wants Ctrl-C for itself uses raw mode; the shell does, so at its prompt Ctrl-C clears the line being typed (phase 7).
+* **Taking a stop:** a stop asked for by Ctrl-C, `kill` or `PmCallKill` ends a program at once, unless it has said it checks for stops itself (`stop.checked()`, `lib/particleman/stop`). Then it carries on where it was, and looks at `stop.requested()` at its own safe points: it saves and ends, or calls `stop.clear()` and carries on. A console read it waits in ends at once with `PmErrInterrupted`. A program in normal mode that carries on after a stop should know that a later Ctrl-C resets it, as the kernel can't tell it carried on; it should use raw mode if Ctrl-C is to be its own.
+* **What can't be caught:** a reset: `kill --force`, or a second press of Ctrl-C or Ctrl-\ while the process is stopping.
+* **With no process running,** the key is only shown (`^C`).
 
 **A second console, later.** ThinServer is to get a serial console too (a terminal in a window), and it will also belong to the kernel. So the kernel has one **primary console** at a time, and a way to switch it. Agreed (610):
 

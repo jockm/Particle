@@ -33,4 +33,6 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 | `clear` | Clears the terminal |
 | `console [device]` | Shows the primary console, or switches it (section [6.5](kernel.md#65-the-console)) |
 
+**The keys:** the shell runs its console in raw mode (PM-640; [kernel.md, 6.5](kernel.md#65-the-console)), so at its prompt Ctrl-C reaches it and clears the line being typed. A program it runs in the foreground starts in normal mode: Ctrl-C stops it, a second press resets its core, and Ctrl-\ does the same in either mode.
+
 (The notes list `pwd` twice; once is meant.) Unlike Mr4OS, naming a program runs it, since the search rules ([9.1](devices_and_files.md#91-the-namespace)) say where programs are. Quoting rules for arguments and paths are still open, as in the Particle Computer proposal.

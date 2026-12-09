@@ -156,6 +156,8 @@ As built in phase 6, step 4:
 | `PmCallKill` | Scalar | the core | `PmKillForce` to reset it | 0; `PmErrBadArgument` for a core that isn't a worker, `PmErrNotRunning` for one with no program |
 | `PmCallConsoleMode` | Scalar | `PmConsoleNormal` or `PmConsoleRaw` | | the mode it had |
 
+What the modes do to Ctrl-C and Ctrl-\, and how a program takes a stop itself, is in [kernel.md, 6.5](kernel.md#65-the-console).
+
 ### Loading a program
 
 ```text
