@@ -176,3 +176,5 @@ As built (phase 7, step 3; `firmware/particleman/boot/boot.cfg` is the default f
 ### 9.3 `boot.do`
 
 A script the shell runs once it has loaded, like `AUTOEXEC.BAT`. Its language is the shell's, so it should keep to what every shell understands.
+
+As built (phase 7, step 4; `firmware/particleman/boot/boot.do` is the default): an OS-level initialization script, run once a boot: when the kernel starts the shell again it gives it `--restart`, and the shell skips it (PM-653). One command a line, as typed at the prompt; blank lines and lines starting with `#` are skipped, and tabs count as spaces. A program runs in the foreground and the script waits for it, unless the line starts with `&`. A line that fails (a program not found, a command's usage) is reported with its number, `boot.do: line 4: nosuch: not found`, and the next line runs (PM-654); a program's exit status isn't a failure. Up to 4,096 bytes are read. If the file is missing, the shell goes to its prompt. A per-user script, like `.profile`, may come later.

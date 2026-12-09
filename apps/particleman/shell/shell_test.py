@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """The shell (phase 7, step 3): make test-particleman-shell.
 
-  shell_test.py PSIM CLUSTER_JSON PARTICLE_OS SHELL_MOD BOOT_CFG PROG_CHILD MOD_CHILD WORK_DIR [THINSRV]
+  shell_test.py PSIM CLUSTER_JSON PARTICLE_OS SHELL_MOD BOOT_CFG BOOT_DO PROG_CHILD MOD_CHILD WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise
 thinsrv serves WORK_DIR/root: PARTICLE.OS (a kernel without compiled-in
 programs), os/boot.cfg and os/shell.mod, prog/prog_child.prg and
-prog/mod/mod_child.mod. psim boots the kernel with run empty, so it reads
-boot.cfg and starts the shell; the test types commands at its prompt: the
+prog/mod/mod_child.mod, and os/boot.do. psim boots the kernel with run
+empty, so it reads boot.cfg and starts the shell, which runs boot.do (a line
+of it fails, and the next ones run); the test types commands at its prompt:
+the
 built-ins, the line editing, programs in the foreground and the background,
 fg, and kill. Then the shell is stopped twice in a row, which boot.cfg's
 shell_restarts = 2 makes the kernel's limit: it starts the shell again once,
@@ -26,13 +28,14 @@ from files_test import free_port, wait_for_server, write_config  # noqa: E402
 from kill_test import CTRL_C, ENDED, check, run_steps  # noqa: E402
 
 PROMPT = "> "
-# The first prompt is the shell's, after its banner (StubOS's prompts end in
-# "> " too)
+# The first prompt is the shell's, after boot.do's last line (StubOS's
+# prompts end in "> " too)
 STEPS = [
-    ("commands\n" + PROMPT, "echo hi there\n"),
+    ("exit 0x00000004\n" + PROMPT, "echo hi there\n"),
     (PROMPT, "ecxx\x7f\x7fho edited\n"),
     (PROMPT, "abc" + CTRL_C),
     (PROMPT, "env greeting\n"),
+    (PROMPT, "env fromdo\n"),
     (PROMPT, "set color blue\n"),
     (PROMPT, "env color\n"),
     (PROMPT, "set color\n"),
@@ -60,10 +63,16 @@ WANT = [
     "boot.cfg: line 8: bogus: not a key the kernel knows, ignored",
     "task 16: started",
     "ParticleMan shell: type help for the commands",
+    "boot.do ran",
+    "run: prog/nosuch_in_do.prg: not found",
+    "boot.do: line 4: nosuch_in_do: not found",
+    "prog_child: 4 arguments",
+    "worker 2: exit 0x00000004",
     "> echo hi there\nhi there\n",
     "ho edited\nedited\n",
     "> abc^C\n",
     "greeting=hello from boot.cfg\n",
+    "fromdo=yes\n",
     "> env color\ncolor=blue\n",
     "> env color\nenv: color: not set\n",
     "worker 2: started",
@@ -93,11 +102,13 @@ WANT = [
     "shell: it has ended 2 times in a row, back to StubOS",
     ENDED,
 ]
+# boot.do runs once a boot, not when the shell is started again (PM-653)
+ONCE = "boot.do ran"
 
 
 def main(argv):
-    psim, cluster, os_image, shell_mod, boot_cfg, prog_child, mod_child, work = argv[:8]
-    thinsrv = argv[8] if len(argv) > 8 else ""
+    psim, cluster, os_image, shell_mod, boot_cfg, boot_do, prog_child, mod_child, work = argv[:9]
+    thinsrv = argv[9] if len(argv) > 9 else ""
     if not thinsrv:
         print("Skipped: the shell (give THINSRV=<path to thinsrv> to run it)")
         return 0
@@ -115,6 +126,7 @@ def main(argv):
     (root / "PARTICLE.OS").write_bytes(Path(os_image).read_bytes())
     (root / "os" / "shell.mod").write_bytes(Path(shell_mod).read_bytes())
     (root / "os" / "boot.cfg").write_bytes(Path(boot_cfg).read_bytes())
+    (root / "os" / "boot.do").write_bytes(Path(boot_do).read_bytes())
     (root / "prog" / "prog_child.prg").write_bytes(Path(prog_child).read_bytes())
     (root / "prog" / "mod" / "mod_child.mod").write_bytes(Path(mod_child).read_bytes())
     port = free_port()
@@ -127,6 +139,9 @@ def main(argv):
             return 1
         text = run_steps(psim, cluster, port, "", STEPS)
         if not check("shell", text, WANT):
+            return 1
+        if text.count(ONCE) != 1:
+            print(f"[FAIL] shell: {ONCE!r} came {text.count(ONCE)} times, not once")
             return 1
         return 0
     finally:

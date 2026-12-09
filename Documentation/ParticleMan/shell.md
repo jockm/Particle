@@ -54,4 +54,6 @@ As built (phase 7, step 3): `firmware/particleman/shell/shell.act`, built as a m
 | `env [name]` | Every variable, or one |
 | `clear` | `ESC [2J ESC [H` |
 
-The file commands, `pwd`, `cd` and `console` come in phase 8. `make test-particleman-shell THINSRV=...` boots a kernel without compiled-in programs, which reads a test `boot.cfg` (`apps/particleman/shell/boot.cfg`) and starts the shell, then types 24 commands at its prompt.
+At boot (not when the kernel starts it again, `--restart`) the shell first runs `/boot/os/boot.do` ([devices_and_files.md, 9.3](devices_and_files.md#93-bootdo); phase 7, step 4). `make particleman-sim THINSRV=...` boots psim to the shell from the boot tree (`make particleman-boot-tree`), your terminal as its console: keys go as they are pressed, Ctrl-C and Ctrl-\ to the kernel, and Ctrl-] stops psim; `STUBOS="set console=thinsrv"` types that at StubOS's prompt before the boot.
+
+The file commands, `pwd`, `cd` and `console` come in phase 8. `make test-particleman-shell THINSRV=...` boots a kernel without compiled-in programs, which reads a test `boot.cfg` (`apps/particleman/shell/boot.cfg`) and starts the shell, runs a test `boot.do` (a line of it fails), then types 25 commands at its prompt, and checks that `boot.do` ran once although the shell was started twice.

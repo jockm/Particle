@@ -13,7 +13,8 @@
 // kill [--force] <pid>, echo <text>, set <name> [value], env [name], clear.
 // Anything else names a program or a mini program to run: `prog args` in the
 // foreground, `&prog args` in the background. Quoting comes later; arguments
-// are split at spaces.
+// are split at spaces. At boot it first runs /boot/os/boot.do (phase 7,
+// step 4).
 
 package main;
 
@@ -109,6 +110,23 @@ void sayError(u32 e) {
 // ---------------------------------------------------------------------------
 // The line
 // ---------------------------------------------------------------------------
+
+// boot.do (devices_and_files.md, 9.3; phase 7, step 4): run once a boot,
+// not when the kernel starts the shell again (--restart, PM-653). A line
+// that fails is reported with its number, and the next one runs (PM-654).
+const u32 ScriptBytes = 4096;           // From the heap: a module's globals are in its image
+bool scripting = false;
+u32 scriptLine = 0;
+
+// A command has failed: its message follows, after where it was when
+// boot.do is running
+void fail() {
+    if (scripting) {
+        say("boot.do: line ");
+        sayDec(scriptLine);
+        say(": ");
+    }
+}
 
 bool lastCr = false;
 bool stopped = false;                   // A read failed: the shell is being stopped
@@ -254,6 +272,7 @@ u32 word32(u32 at) {
 void ps() {
     (u32 n, u32 err) = particleman.processes(buf);
     if (err != abi.DeviceErrNone) {
+        fail();
         say("ps: ");
         sayError(err);
         say("\n");
@@ -298,6 +317,7 @@ void ps() {
 (u32, bool) pidArg(string cmd, u32 w) {
     (u32 pid, bool ok) = number(w);
     if (!ok || words != w + 1) {
+        fail();
         say("usage: ");
         say(cmd);
         say("\n");
@@ -308,6 +328,7 @@ void ps() {
 
 void sayResult(string cmd, u32 pid, u32 err) {
     if (err == abi.DeviceErrNone) return;
+    fail();
     say(cmd);
     say(": ");
     sayDec(pid);
@@ -359,6 +380,7 @@ void echoCmd() {
 // set <name> [value], or set <name>=<value>
 void set() {
     if (words < 2) {
+        fail();
         say("usage: set <name> [value]\n");
         return;
     }
@@ -373,6 +395,7 @@ void set() {
         valLen = nameLen - eq - 1;
         nameLen = eq;
         if (words > 2) {
+            fail();
             say("usage: set <name> [value]\n");
             return;
         }
@@ -382,6 +405,7 @@ void set() {
         valLen = b;
     }
     if (nameLen == 0 || nameLen + valLen > buf.len) {
+        fail();
         say("usage: set <name> [value]\n");
         return;
     }
@@ -393,8 +417,10 @@ void set() {
     }
     u32 err = particleman.setEnv(buf, nameLen, nameLen + valLen);
     if (err == abi.PmErrNoMemory) {
+        fail();
         say("set: no room for it\n");
     } else if (err != abi.DeviceErrNone) {
+        fail();
         say("set: ");
         sayError(err);
         say("\n");
@@ -426,6 +452,7 @@ void env() {
         at = end + 1;
     }
     if (words >= 2 && !found) {
+        fail();
         say("env: ");
         sayWord(1);
         say(": not set\n");
@@ -443,6 +470,7 @@ void runCmd(u32 skip, bool background) {
         n = n - 1;
     }
     if (n == 0) {
+        fail();
         say("usage: &<program> [args]\n");
         return;
     }
@@ -453,6 +481,7 @@ void runCmd(u32 skip, bool background) {
     if (background) flags = abi.PmRunBackground;
     (u32 pid, u32 err) = particleman.runLine(buf, n, flags);
     if (err != abi.DeviceErrNone) {
+        fail();
         u32 k = 0;
         while (k < n && buf[k] != 32) {
             sayChar(buf[k]);
@@ -504,9 +533,70 @@ void command() {
     }
 }
 
+// Runs /boot/os/boot.do, each line as if typed; nothing when there is none
+void bootDo() {
+    (u32 h, u32 err) = particleman.open("os/boot.do", 0);
+    if (err != abi.DeviceErrNone) return;
+    u8 script[] = u8.createArray(ScriptBytes);
+    (u32 n, u32 rerr) = particleman.readFile(h, script);
+    particleman.close(h);
+    if (rerr != abi.DeviceErrNone) {
+        say("boot.do: it can't be read\n");
+        script.destroyArray();
+        return;
+    }
+    if (n == ScriptBytes) say("boot.do: longer than 4096 bytes, the rest ignored\n");
+    scripting = true;
+    scriptLine = 0;
+    u32 at = 0;
+    while (at < n) {
+        scriptLine = scriptLine + 1;
+        u32 end = at;
+        while (end < n && script[end] != 10) end = end + 1;
+        u32 last = end;
+        if (last > at && script[last - 1] == 13) last = last - 1;
+        u32 first = at;
+        while (first < last && (script[first] == 32 || script[first] == 9)) first = first + 1;
+        if (first < last && script[first] != 35) {             // '#': a comment
+            if (last - first > LineBytes) {
+                fail();
+                say("longer than 128 bytes, not run\n");
+            } else {
+                lineLen = 0;
+                for (u32 i : first..last) {
+                    u32 c = script[i];
+                    if (c == 9) c = 32;
+                    line[lineLen] = c;
+                    lineLen = lineLen + 1;
+                }
+                command();
+                flush();
+            }
+        }
+        at = end + 1;
+    }
+    scripting = false;
+    script.destroyArray();
+}
+
+// Whether the kernel started the shell again (its argument --restart)
+bool restarted() {
+    (u32 n, _) = particleman.args(buf);
+    u32 at = 0;
+    while (at < n && buf[at] != 0) at = at + 1;
+    at = at + 1;
+    const string flag = "--restart";
+    if (at + flag.len > n) return false;
+    for (u32 i : 0..flag.len) {
+        if (buf[at + i] != flag[i]) return false;
+    }
+    return true;
+}
+
 u32 ModuleMain() {
     particleman.consoleMode(abi.PmConsoleRaw);
     say("ParticleMan shell: type help for the commands\n");
+    if (!restarted()) bootDo();
     while (true) {
         say("> ");
         flush();
