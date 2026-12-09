@@ -12,8 +12,10 @@ import "dart:io";
 
 import "core.dart";
 
-/// The host's standard input, into channel 0 of [core]. The terminal stays
-/// in line mode: a line arrives when Enter is pressed.
+/// The host's standard input, into channel 0 of [core]. Piped input goes in
+/// as it comes. From a terminal, each key goes in as it is pressed (raw mode):
+/// the core echoes what it wants shown, so a line isn't shown twice. Enter
+/// (CR) arrives as a newline, and Ctrl-C stops psim, as it does in line mode.
 class ConsoleInput {
   final ParticleCore core;
   final Queue<int> _bytes = Queue();
@@ -26,11 +28,49 @@ class ConsoleInput {
     core.consoleInput = true;
   }
 
+  /// The terminal's modes before raw mode, to put back; null for a pipe.
+  bool? _echo;
+  bool? _line;
+  StreamSubscription<ProcessSignal>? _sigint;
+
+  void _stop() {
+    close();
+    stdout.writeln("\n[SIM] Stopped (Ctrl-C)");
+    exit(130);
+  }
+
   void open() {
+    if (stdin.hasTerminal) {
+      _echo = stdin.echoMode;
+      _line = stdin.lineMode;
+      stdin.echoMode = false;
+      stdin.lineMode = false;
+      // Ctrl-C, as a signal or as a byte: the terminal's modes go back first
+      _sigint = ProcessSignal.sigint.watch().listen((_) => _stop());
+      _sub = stdin.listen((data) {
+        for (final b in data) {
+          if (b == 3) _stop();
+          _bytes.add(b == 13 ? 10 : b);
+        }
+      }, onDone: () => ended = true);
+      return;
+    }
     _sub = stdin.listen(_bytes.addAll, onDone: () => ended = true);
   }
 
   void close() {
+    // The modes first: cancelling the subscription closes standard input
+    if (_echo != null) {
+      try {
+        stdin.lineMode = _line!;
+        stdin.echoMode = _echo!;
+      } on StdinException {
+        // The terminal has gone
+      }
+      _echo = null;
+    }
+    _sigint?.cancel();
+    _sigint = null;
     _sub?.cancel();
     _sub = null;
   }
