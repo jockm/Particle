@@ -972,12 +972,47 @@ void main() {
       expect(start, contains('ST32    (R13), R1'));
     });
 
+    test('zeroed globals go in the BSS after the image, the others stay in it', () {
+      final asm = compileSource('''
+        u32 count;
+        u8 buf[5];
+        u32 seven = 7;
+        u32 zero = 0;
+        void main() { count = seven; buf[0] = 1; zero = 2; }
+      ''', type: 'program');
+      expect(asm, contains('.define __bss_bytes 16'));
+      expect(asm, contains('.word   __bss_bytes      ; BssBytes'));
+      expect(asm, contains('_count: .reserve 4'));
+      expect(asm, contains('_buf: .reserve 8'), reason: 'rounded up to a word');
+      expect(asm, contains('_zero: .reserve 4'));
+      expect(asm, contains('_seven:'));
+      expect(asm, isNot(contains('_seven: .reserve')));
+      // The image still ends on a whole word, before the BSS
+      final lines = asm.trimRight().split('\n');
+      final align = lines.lastIndexWhere((l) => l.contains('whole number of words'));
+      expect(lines.sublist(align + 1).where((l) => l.trim().isNotEmpty && !l.startsWith(';')),
+          everyElement(contains('.reserve')));
+    });
+
+    test('a program with no zeroed globals has an empty BSS', () {
+      final asm = compileSource('u32 seven = 7; u32 main() { return seven; }', type: 'program');
+      expect(asm, contains('.define __bss_bytes 0'));
+      expect(asm, isNot(contains('.reserve')));
+    });
+
     test('the default output is unchanged: a vector table and no image header', () {
       final asm = compileSource('void main() { }');
       expect(asm, contains('_vector_reset'));
       expect(asm, isNot(contains('PmImageStart')));
       expect(asm, isNot(contains('abi.inc')));
       expect(functionBody(asm, 'main'), contains('._halt_main'));
+    });
+
+    test('the default output keeps zeroed globals in the image', () {
+      final asm = compileSource('u32 count; void main() { count = 1; }');
+      expect(asm, contains('_count:'));
+      expect(asm, isNot(contains('.reserve')));
+      expect(asm, isNot(contains('__bss_bytes')));
     });
   });
 
@@ -1005,6 +1040,16 @@ void main() {
       final main = functionBody(asm, 'main');
       expect(main, contains('RRET'));
       expect(main, isNot(contains('._halt_main')));
+    });
+
+    test('the startup code zeroes the BSS before main: StubOS loads only the image', () {
+      final asm = compileSource('u32 table[10]; void main() { table[1] = 1; }', type: 'os');
+      final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('RCALL   _main'));
+      expect(start, contains('LOAD32  R13, __image_end'));
+      expect(start, contains('LOAD32  R12, __bss_bytes / 4'));
+      expect(start, contains('ST32    (R13++), R0'));
+      expect(start, isNot(contains('_heap_ptr')), reason: 'the allocator starts after the BSS by itself');
+      expect(asm, contains('_table: .reserve 40'));
     });
 
     test('a main that returns nothing gives status 0', () {

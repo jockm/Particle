@@ -100,6 +100,7 @@ Register names cannot appear in expressions: `BBRA R1` and `LDI R2, R3 + 4` are 
 * `.half <v1>, <v2>, ...`: Emits one or more 16-bit halfwords (little-endian).
 * `.word <v1>, <v2>, ...`: Emits one or more 32-bit words (little-endian).
 * `.asciz "<string>"` (or `.string`): Emits a null-terminated UTF-8 ASCII string.
+* `<label>: .reserve <bytes>`: Gives the labels on its own line room after the image: no bytes are written, and the line takes no room where it is. The room of each `.reserve` follows `__image_end` (the image's end, rounded up to a word), in the order of the lines across every file, each rounded up to a word; a label on a line of its own before it is not moved. It is for data that starts as zeros (a BSS), which whoever loads the image clears: the Action compiler uses it for the zeroed globals of `--type program` and `--type os` (ParticleMan).
 
 ### File Inclusion
 * `.include "<filename>"`: Searches current directory and `-I` search paths to inline include source files (e.g. `.include "lib/common.inc"`).

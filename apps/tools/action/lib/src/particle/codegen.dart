@@ -307,6 +307,8 @@ class CodeGen extends Checker {
         '; ==============================================================================\n');
     asm.add('.include "lib/common.inc"\n');
     if (_fixedImage || _pic) asm.add('.include "lib/particleman/abi/abi.inc"\n');
+    // A program's or an OS's zeroed globals: defined here, once known
+    final bssDefinesAt = asm.length;
 
     // Check the whole program first; then put the program-level state
     // back as it was before the functions were checked, since code
@@ -394,7 +396,9 @@ class CodeGen extends Checker {
       assert(asm.length == at);
     }
 
-    // Emit global variable data section AFTER all code
+    // Emit global variable data section AFTER all code. A program's or an
+    // OS's zeroed globals go in its BSS instead, after the image
+    final bss = <(String, int)>[];
     final emitGlobals = dataDecls
         .where((d) => !d.isConst && d.boundAddr == null && !fastAddrs.containsKey(d.name))
         .toList();
@@ -409,6 +413,11 @@ class CodeGen extends Checker {
         var dims = d.arrayDims;
         if ((dims == null || dims.isEmpty) && d.arrayDim != null && d.arrayDim != 0) {
           dims = [d.arrayDim!];
+        }
+        final zero = _fixedImage ? _zeroWords(d, dims) : null;
+        if (zero != null) {
+          bss.add((d.name, zero));
+          continue;
         }
         if (d.isReadOnly) asm.add("; constant table '${d.name}' (read-only)");
         emitLabel('_${d.name}');
@@ -491,6 +500,18 @@ class CodeGen extends Checker {
       asm.add('');
     }
 
+    if (_fixedImage) {
+      final lines = <String>[
+        '; Zeroed globals: the BSS, after the image (BssBytes in the header)',
+      ];
+      var off = 0;
+      for (final (_, words) in bss) {
+        off += words * 4;
+      }
+      lines.add('.define __bss_bytes $off');
+      lines.add('');
+      asm.insertAll(bssDefinesAt, lines);
+    }
     if (_libraryMode || _exportsHost) _emitExportTable();
     if (dynamicLibraries.isNotEmpty || _usesHost) _emitImportTable();
     if (!_pic) {
@@ -503,6 +524,13 @@ class CodeGen extends Checker {
     }
     if (_fixedImage || _pic) {
       emit('.align  4', 'The image is a whole number of words (contracts.md, Images)');
+    }
+    if (_fixedImage && bss.isNotEmpty) {
+      asm.add('');
+      asm.add('; The BSS: zeroed globals, after the image (__image_end), not in it');
+      for (final (name, words) in bss) {
+        asm.add('_$name: .reserve ${words * 4}');
+      }
     }
     return asm.join('\n');
   }
@@ -753,7 +781,7 @@ class CodeGen extends Checker {
     emit('.word   0', 'CapsRequired');
     emit('.half   PmAbiVersion, 0', 'AbiVersion, Flags');
     emit('.word   __image_end - _PmImageStart', 'Size');
-    emit('.word   0', 'BssBytes: the globals are in the image');
+    emit('.word   __bss_bytes', 'BssBytes: the zeroed globals, after the image');
     emit('.word   0', _osMode
         ? 'StackBytes: not known; it takes the top of memory'
         : 'StackBytes: not known; the stub gives it the rest of memory');
@@ -777,6 +805,7 @@ class CodeGen extends Checker {
       asm.add('; Startup code: StubOS jumped here with its own stack');
       emitLabel('_start');
       emit('CPUINFO R15, CPUINFO_TCM_BYTES', 'The stack: the top of memory');
+      _emitOsBssClear();
       _emitOsVectorInstall();
       _emitFastStartingValues();
       emit('RCALL   _main', 'Run the OS');
@@ -793,6 +822,50 @@ class CodeGen extends Checker {
       emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
     }
     asm.add('');
+  }
+
+  /// The words of a global that starts as all zeros, which a program or an
+  /// OS keeps in its BSS rather than its image; null for one with an
+  /// initial value (or a read-only table).
+  int? _zeroWords(VarDeclNode d, List<int>? dims) {
+    if (d.isReadOnly || d.initList != null) return null;
+    final init = d.initExpr;
+    final cleanT = cleanName(d.typeName);
+    if (dims != null && dims.isNotEmpty) {
+      if (init != null) return null;
+      final elemSz = d.isRefArray
+          ? backend.pointerSize
+          : ['u8', 's8', 'bool', 'string'].contains(cleanT)
+          ? 1
+          : (['u16', 's16'].contains(cleanT)
+              ? 2
+              : (structs.containsKey(cleanT) && !d.isPtr ? structs[cleanT]!.size : 4));
+      var total = elemSz;
+      for (final dm in dims) {
+        total *= dm;
+      }
+      return (total + 3) ~/ 4;
+    }
+    if (structs.containsKey(cleanT) && !d.isPtr && !_globalRefs.contains(d.name)) {
+      return init == null ? (structs[cleanT]!.size + 3) ~/ 4 : null;
+    }
+    if (init == null || (init is IntLitNode && init.val == 0)) return 1;
+    return null;
+  }
+
+  /// `--type os`: StubOS loads only the image, so the OS zeroes its own BSS.
+  /// (The allocator starts the heap after it: lib/alloc.asm, __bss_bytes.)
+  void _emitOsBssClear() {
+    final loop = newLabel('os_bss');
+    final done = newLabel('os_bss_done');
+    emit('LOAD32  R13, __image_end', 'The BSS: zeroed');
+    emit('LOAD32  R12, __bss_bytes / 4');
+    emit('JUMP.Z  R12, $done');
+    emitLabel(loop);
+    emit('ST32    (R13++), R0');
+    emit('SUB     R12, 1');
+    emit('BRA.NZ  R12, $loop');
+    emitLabel(done);
   }
 
   /// `--type os` (PM-632): the OS takes vectors 1-15 from StubOS. Its
@@ -856,7 +929,7 @@ class CodeGen extends Checker {
     _emitFixedAddr(14, pm.PmStubZeroPageBase + pm.PmStubZpHeapStartOffset,
         "The stub's HeapStart: where the loader says the heap starts");
     emit('LD32    R1, (R14)');
-    emit('JUMP.Z  R1, $done', '0: after the image, as the allocator does by itself');
+    emit('JUMP.Z  R1, $done', '0: after the image and its BSS, as the allocator does by itself');
     _emitLabelAddr(13, '_heap_ptr', "The allocator's heap break");
     emit('ST32    (R13), R1');
     emitLabel(done);

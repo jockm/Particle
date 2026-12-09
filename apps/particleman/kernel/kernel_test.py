@@ -2,10 +2,14 @@
 """The kernel's tests (make test-particleman-kernel): runs a cluster in psim and
 checks that the console says the expected lines, in order.
 
-  kernel_test.py PSIM CLUSTER_JSON [--input-after TEXT INPUT] [--absent TEXT] LINE [LINE ...]
+  kernel_test.py PSIM CLUSTER_JSON [--input-after TEXT INPUT] [--absent TEXT]
+                 [--present TEXT] LINE [LINE ...]
 
 --input-after: once TEXT has come, INPUT is typed at the console (psim's
-console input); a backslash and n in it is a newline. --absent: TEXT must not come (a muted line, say).
+console input); a backslash and n in it is a newline. --absent: TEXT must not
+come (a muted line, say). --present: TEXT must come before the last LINE, in
+any order with the others (a line from a program running beside the one
+being checked, whose timing changes with the images' sizes).
 
 StubOS boots the kernel from mem; when the kernel ends it returns to StubOS
 (TRAP 0, with --no-exit-on-reset), which would boot it again, and the workers
@@ -28,12 +32,16 @@ FAILURES = ("HALT at PC", "Out-of-Bounds", "Deadlock", "Cycle limit")
 def main(argv):
     trigger = typed = None
     absent = []
+    present = []
     while len(argv) > 2 and argv[2].startswith("--"):
         if argv[2] == "--input-after":
             trigger, typed = argv[3], argv[4].replace("\\n", "\n")
             argv = argv[:2] + argv[5:]
         elif argv[2] == "--absent":
             absent.append(argv[3])
+            argv = argv[:2] + argv[4:]
+        elif argv[2] == "--present":
+            present.append(argv[3])
             argv = argv[:2] + argv[4:]
         else:
             print(f"kernel_test.py: unknown option {argv[2]}")
@@ -62,7 +70,7 @@ def main(argv):
                 break
             pos = at + len(want)
         else:
-            ok = True
+            ok = all(0 <= text.find(p) < pos for p in present)
             break
         if any(f in text for f in FAILURES) or proc.poll() is not None:
             break
@@ -88,6 +96,9 @@ def main(argv):
             print(f"[FAIL] expected, in order: {want!r}")
             break
         pos = at + len(want)
+    for p in present:
+        if not 0 <= text.find(p) < pos:
+            print(f"[FAIL] expected before the last line: {p!r}")
     return 1
 
 

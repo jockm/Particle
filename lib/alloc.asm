@@ -56,7 +56,11 @@ _rt_alloc:
     FBRA.Z  R2, ._alloc_do_init_break
     FBRA    ._alloc_have_break
 ._alloc_do_init_break:
+.ifdef __bss_bytes
+    LOAD32  R2, __image_end + __bss_bytes ; A ParticleMan image: after its BSS
+.else
     LOAD32  R2, __image_end     ; Heap starts at the end of the image (defined by pasm)
+.endif
     LOAD32  R13, _heap_ptr
     LD32    (R13), R2
     LOAD32  R13, _last_phys_size

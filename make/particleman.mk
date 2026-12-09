@@ -67,6 +67,9 @@ test-particleman-abi: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@echo "==> ParticleMan ABI: the Action package has every value..."
 	@$(PBUILD) $(PM_TEST_DIR)/abi_check.act -o $(PM_BUILD_DIR)/abi_check_act.bin
 	@$(PSIM) $(PM_BUILD_DIR)/abi_check_act.bin || { echo "[FAIL] abi_check_act.bin failed in psim"; exit 1; }
+	@echo "==> ParticleMan ABI: pasm's .reserve puts its labels after the image..."
+	@$(PBUILD) $(PM_TEST_DIR)/reserve_check.asm -o $(PM_BUILD_DIR)/reserve_check.bin
+	@$(PSIM) $(PM_BUILD_DIR)/reserve_check.bin > /dev/null || { echo "[FAIL] .reserve gave a wrong address (see the TRAP 15 in $(PM_BUILD_DIR)/reserve_check.lst)"; exit 1; }
 	@echo "[PASS] ParticleMan ABI"
 	@$(DOT_CLEAN_CMD)
 
@@ -333,10 +336,12 @@ particleman-thinsrv-root: test-particleman-os
 PM_KERNEL_DIR       := firmware/particleman/kernel
 PM_KERNEL_TEST_DIR  := apps/particleman/kernel
 PM_KERNEL_BUILD_DIR := $(PM_BUILD_DIR)/kernel
+# The background program's lines come in any order with prog_hello's
 PM_KERNEL_LINES     := "ParticleMan kernel" "worker 3: started" "worker 2: started" \
-	"hello from worker 2" "args: prog_hello one two" "worker 3: OS call 0x00000077, not known" \
-	"worker 3: exit 0x00000007" "bootdev=mem" "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz" \
+	"hello from worker 2" "args: prog_hello one two" "bootdev=mem" \
+	"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz" \
 	"type a line" "read: typed by hand" "worker 2: exit 0x0000002A" "every program has ended"
+PM_KERNEL_ANYWHERE  := --present "worker 3: OS call 0x00000077, not known" --present "worker 3: exit 0x00000007"
 test-particleman-kernel: test-particleman-stub test-particleman-stubos
 	@mkdir -p $(PM_KERNEL_BUILD_DIR)
 	@echo "----------------------------------------------------------------"
@@ -363,7 +368,7 @@ test-particleman-kernel: test-particleman-stub test-particleman-stubos
 	@cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_KERNEL_BUILD_DIR)/KERNEL.OS > $(PM_KERNEL_BUILD_DIR)/core0.bin
 	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kernel_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel.json \
 		--input-after "type a line" 'typed by hand\n' --absent "background line" \
-		$(PM_KERNEL_LINES) || { echo "[FAIL] ParticleMan kernel tests"; exit 1; }
+		$(PM_KERNEL_ANYWHERE) $(PM_KERNEL_LINES) || { echo "[FAIL] ParticleMan kernel tests"; exit 1; }
 	@echo "[PASS] ParticleMan kernel tests"
 	@$(DOT_CLEAN_CMD)
 
