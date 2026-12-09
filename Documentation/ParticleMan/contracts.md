@@ -207,6 +207,18 @@ From [kernel.md, 6.6](kernel.md#66-throughput-not-repeating-mr4oss-slow-loads), 
 | Loading a 32 KiB program, counting only core 0's and the worker's cycles | At most 50,000 cycles in all |
 | Reading a 256 KiB file through ThinServer on the host | Limited by the host, not the cores: each core busy at most half the time |
 
+Measured (phase 6, step 3c; `make test-particleman-load THINSRV=...`): psim's `--core-stats` gives each core's busy cycles, the cycles it ran an instruction rather than stalled, and the test takes the difference between loading a program with 32 KiB of data and the same program with one word. A word's cycles here include everything the hop does for the load (the requests, the checks, the message headers), not only its copy loop.
+
+| Hop | Measured | Target |
+|---|---|---|
+| The worker stub | 2.16 cycles a word (its copy loop: 2.06) | At most 3 |
+| Core 0 | 3.86 cycles a word (its copy loop: 3.06) | At most 4 |
+| The I/O core | Its copy loop: 3.5 cycles a word (counted from the code: its busy cycles include its idle polling) | At most 4 |
+| Loading 32 KiB, core 0 and the worker | 49,324 cycles | At most 50,000 |
+| Reading 256 KiB | Not measured yet | |
+
+The margin on the load is small (1.4%): a word costs core 0 at least 3 cycles, as a write to a full channel is dropped and each word needs a `FIFO.TRYW` and its branch, and the stub at least 2.
+
 ---
 
 ## What psim needs for these contracts

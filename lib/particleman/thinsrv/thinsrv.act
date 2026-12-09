@@ -33,7 +33,12 @@ asm void HwSleep();
 asm void HwMask();
 asm void HwUnmask();
 asm u32 HwTicks();
-asm u32 HwTakeDatagram();
+asm u32 HwComing();
+asm void HwGotMessage();
+asm u32 HwStream(u32 st[], u32 r[]);
+asm void HwFifoToMem(u32 from, u32 buf[], u32 words);
+asm void HwMemToFifo(u32 buf[], u32 to, u32 words);
+asm void HwDrop(u32 from, u32 words);
 
 // ThinServer's messages, flags, and errors
 const u32 TsVersion = 1;
@@ -125,6 +130,15 @@ u32 slotOff[4];
 u32 slotGot[4];         // Bytes come, or NotYet
 const u32 NotYet = 0xFFFFFFFF;
 
+// readTo's blocks that came before the ones ahead of them, a slot each
+const u32 BlockWords = 252;         // BlockBytes / 4
+u32 held[1008];                     // ReadsInFlight * BlockWords
+
+// Words of the message in rx read so far, and still in the I/O core's
+// channel
+u32 rxRead = 0;
+u32 rxLeft = 0;
+
 // ---------------------------------------------------------------------------
 // The protocol
 // ---------------------------------------------------------------------------
@@ -206,23 +220,55 @@ void send(u32 msgType, u32 s, u32 bytes) {
     }
 }
 
-// Reads one message from the I/O core into rx (what doesn't fit is
-// dropped); true for a datagram from the server for the kernel's session
-bool receive() {
+// Reads the first `most` words of a message from the I/O core into rx (at
+// least 8: the PmNet words, ThinServer's header and 8 bytes of payload); the
+// rest stays in the channel, rxLeft words. True for a datagram from the
+// server for the kernel's session; for anything else, the rest is dropped.
+bool receiveSome(u32 most) {
     u32 head = readFifo(abi.PmChanCore0Io);
+    HwGotMessage();
     rx[0] = head;
     u32 words = ((head & abi.PmNetBytesMask) + 3) / 4 + abi.PmNetHeaderWords - 1;
-    for (u32 i : 0..words) {
-        u32 w = readFifo(abi.PmChanCore0Io);
-        if (i + 1 < RxWords) rx[i + 1] = w;
-    }
+    u32 take = words;
+    if (take > most - 1) take = most - 1;
+    HwFifoToMem(abi.PmChanCore0Io, rx[1..take + 1], take);
+    rxLeft = words - take;
+    rxRead = take + 1;
     u32 kind = (head >> abi.PmNetKindShift) & abi.PmNetKindMask;
-    if (kind != abi.PmNetKindDatagram || words < 5) return false;
-    if ((rx[4] & 0xFFFF) != Session) return false;
+    if (kind != abi.PmNetKindDatagram || words < 5 || (rx[4] & 0xFFFF) != Session) {
+        dropRest();
+        return false;
+    }
     if (rxType() == TsConsoleRx && (rxFlags() & TsFlagIsReply) == 0) {
+        finishRx();
         consoleInput();
         return false;
     }
+    return true;
+}
+
+// The rest of the message in rx: into rx, as much as fits
+void finishRx() {
+    u32 n = rxLeft;
+    u32 room = RxWords - rxRead;
+    if (n > room) n = room;
+    HwFifoToMem(abi.PmChanCore0Io, rx[rxRead..rxRead + n], n);
+    rxRead = rxRead + n;
+    rxLeft = rxLeft - n;
+    dropRest();
+}
+
+// Drops what is left of the message in rx
+void dropRest() {
+    HwDrop(abi.PmChanCore0Io, rxLeft);
+    rxLeft = 0;
+}
+
+// Reads one message from the I/O core into rx (what doesn't fit is
+// dropped); true for a datagram from the server for the kernel's session
+bool receive() {
+    if (!receiveSome(RxWords)) return false;
+    dropRest();
     return true;
 }
 
@@ -245,27 +291,31 @@ void consoleInput() {
     }
 }
 
-// Waits for the next datagram for the session, or until `start` + `ticks`
-// ticks; true when one came (in rx). The I/O core's notify comes before a
-// message's words (PmNotifyKindDatagram), so once it has come this polls
-// until the message is there rather than sleeping.
-bool await(u32 start, u32 ticks) {
-    bool coming = false;
+// Waits until a message from the I/O core is there to read, or until
+// `start` + `ticks` ticks; true when one is. The I/O core's notify comes
+// before a message's words (PmNotifyKindDatagram), so while one has come
+// whose head nobody has read (HwComing), this polls until it is there
+// rather than sleeping.
+bool waitMessage(u32 start, u32 ticks) {
     while (true) {
-        if (HwEmpty(abi.PmChanCore0Io) == 0) {
-            coming = false;
-            if (receive()) return true;
-            continue;
-        }
+        if (HwEmpty(abi.PmChanCore0Io) == 0) return true;
         u32 now = HwTicks();
         if (now - start >= ticks) return false;
         HwMask();
-        if (HwTakeDatagram() != 0) coming = true;
-        if (!coming && HwEmpty(abi.PmChanCore0Io) != 0 && HwTicks() == now) {
+        if (HwComing() == 0 && HwEmpty(abi.PmChanCore0Io) != 0 && HwTicks() == now) {
             HwSleep();
         } else {
             HwUnmask();
         }
+    }
+    return false;
+}
+
+// Waits for the next datagram for the session, or until `start` + `ticks`
+// ticks; true when one came (in rx)
+bool await(u32 start, u32 ticks) {
+    while (waitMessage(start, ticks)) {
+        if (receive()) return true;
     }
     return false;
 }
@@ -593,6 +643,156 @@ pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
     }
     hPos[h] = hPos[h] + done;
     return (done, abi.DeviceErrNone);
+}
+
+// readTo's state, shared with HwStream (kernel_hw.asm; its St offsets)
+const u32 StSendNext = 0;
+const u32 StSendOn = 1;
+const u32 StBlocks = 2;
+const u32 StTotal = 3;
+const u32 StChan = 4;
+const u32 StHead = 5;
+const u32 StIp = 6;
+const u32 StPort = 7;
+const u32 StHandle = 8;
+const u32 StBase = 9;
+const u32 StSeq = 10;
+const u32 StStart = 11;
+const u32 StSendOff = 12;
+const u32 StLastBytes = 13;
+const u32 StLeft = 14;
+const u32 StRead = 15;
+const u32 StSlotSeq = 16;          // Each slot's answer's rx[4]: its sequence number << 16, Session
+const u32 StSlotGot = 20;
+u32 st[24];
+
+// Bytes of block `b`: BlockBytes, less for the last
+u32 blockWant(u32 b) {
+    u32 want = st[StTotal] - b * BlockBytes;
+    if (want > BlockBytes) want = BlockBytes;
+    return want;
+}
+
+// The FILE_READ of block `b` again
+void readAgain(u32 b) {
+    u32 k = b % ReadsInFlight;
+    put16(0, st[StHandle]);
+    put16(2, blockWant(b));
+    put32(4, st[StBase] + b * BlockBytes);
+    send(TsFileRead, st[StSlotSeq + k] >> 16, 8);
+}
+
+// Sends one of readTo's messages: `head`, its length (`words`, and More
+// unless it is the last)
+void toChannel(u32 words, bool last) {
+    u32 len = words;
+    if (!last) len = len | (1 << abi.PmLenMoreShift);
+    HwPut(st[StChan], st[StHead]);
+    HwPut(st[StChan], len);
+}
+
+// A message HwStream left in rx: a block that came early is held; an error
+// for a block ends the read (its DeviceErr); anything else is dealt with as
+// receive does. abi.DeviceErrNone to go on.
+u32 streamOther() {
+    rxRead = st[StRead];
+    rxLeft = st[StLeft];
+    u32 head = rx[0];
+    u32 kind = (head >> abi.PmNetKindShift) & abi.PmNetKindMask;
+    if (kind != abi.PmNetKindDatagram || rxRead < 6 || (rx[4] & 0xFFFF) != Session) {
+        dropRest();
+        return abi.DeviceErrNone;
+    }
+    if (rxType() == TsConsoleRx && (rxFlags() & TsFlagIsReply) == 0) {
+        finishRx();
+        consoleInput();
+        return abi.DeviceErrNone;
+    }
+    if (rxType() != TsFileReadResp) {
+        dropRest();
+        return abi.DeviceErrNone;
+    }
+    for (u32 b : st[StSendOn]..st[StSendNext]) {
+        u32 k = b % ReadsInFlight;
+        if (st[StSlotSeq + k] == rx[4] && st[StSlotGot + k] == NotYet) {
+            if (rxStatus() != 0) {
+                dropRest();
+                return deviceErr(rxStatus());
+            }
+            u32 n = rx16(2);
+            u32 words = (n + 3) / 4;
+            if (rxRead < 8 || n != blockWant(b) || rxLeft != words) {
+                dropRest();     // The file ended first
+                return abi.DeviceErrIntError;
+            }
+            HwFifoToMem(abi.PmChanCore0Io, held[k * BlockWords..(k + 1) * BlockWords], words);
+            rxLeft = 0;
+            st[StSlotGot + k] = n;
+            return abi.DeviceErrNone;
+        }
+    }
+    dropRest();             // An answer sent again, or a stray
+    return abi.DeviceErrNone;
+}
+
+// For the kernel, not the driver table (kernel.md, 6.6): reads `total`
+// bytes of file `dh` from its position and sends them to channel `chan` as
+// they come, a message a block: `head`, the length word (with More but on
+// the last), then the block's words, at most BlockWords. HwStream keeps
+// ReadsInFlight reads in flight and sends each block on from the I/O core's
+// channel straight to `chan`; a block that comes before the ones ahead of
+// it waits in held. The bytes sent, and the error; on an error, or when the
+// file ends first, what was sent is all that is sent.
+pub (u32, u32) readTo(device.DeviceHandle dh, u32 total, u32 chan, u32 head) {
+    u32 h = slot(dh);
+    if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);
+    st[StSendNext] = 0;
+    st[StSendOn] = 0;
+    st[StBlocks] = (total + BlockBytes - 1) / BlockBytes;
+    st[StTotal] = total;
+    st[StChan] = chan;
+    st[StHead] = head;
+    st[StIp] = serverIp;
+    st[StPort] = serverPort;
+    st[StHandle] = hServer[h];
+    st[StBase] = hPos[h];
+    st[StSendOff] = 0;
+    st[StLastBytes] = blockWant(st[StBlocks] - 1);
+    u32 tries = 1;
+    u32 lastOn = 0;
+    while (true) {
+        st[StSeq] = seq;
+        st[StStart] = HwTicks();
+        u32 r = HwStream(st, rx);
+        seq = st[StSeq];
+        u32 sentOn = st[StSendOn] * BlockBytes;
+        if (st[StSendOn] != lastOn) tries = 1;     // Progress
+        lastOn = st[StSendOn];
+        if (r == 0) break;
+        if (r == 1) {
+            // No answer: the reads still in flight are sent again
+            if (tries == Tries) return (sentOn, abi.DeviceErrHWError);
+            tries = tries + 1;
+            for (u32 b : st[StSendOn]..st[StSendNext]) {
+                if (st[StSlotGot + b % ReadsInFlight] == NotYet) readAgain(b);
+            }
+        } else if (r == 2) {
+            u32 err = streamOther();
+            if (err != abi.DeviceErrNone) return (sentOn, err);
+        }
+        // The held blocks that come next
+        u32 on = st[StSendOn];
+        while (on < st[StSendNext] && st[StSlotGot + on % ReadsInFlight] != NotYet) {
+            u32 j = on % ReadsInFlight;
+            u32 w = (st[StSlotGot + j] + 3) / 4;
+            toChannel(w, on + 1 == st[StBlocks]);
+            HwMemToFifo(held[j * BlockWords..(j + 1) * BlockWords], chan, w);
+            on = on + 1;
+        }
+        st[StSendOn] = on;
+    }
+    hPos[h] = hPos[h] + total;
+    return (total, abi.DeviceErrNone);
 }
 
 pub (u32, u32) write(device.DeviceHandle dh, u8 buffer[]) {

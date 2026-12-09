@@ -52,6 +52,10 @@ u32 procExit[16];
 // Notify words waiting to be served, one per core (0: none); a worker has at
 // most one request outstanding (contracts.md)
 u32 pending[16];
+
+// Messages the I/O core has said are coming (its notify comes first) whose
+// head nobody has read yet (kernel_hw.asm's _KNotify adds, HwGotMessage and
+// HwStream take off)
 u32 datagramWaiting = 0;
 
 // Programs started that haven't ended yet
@@ -193,8 +197,8 @@ void putDec(u32 v) {
 // pending[] and datagramWaiting.
 
 // The next worker with a notify waiting; 0 when there is console input for
-// a read waiting on it; 1 (the I/O core) on a tick or a datagram nobody
-// waits for. Sleeps until one of them; while a read waits, it polls the
+// a read waiting on it; 1 (the I/O core) on a tick or a message nobody
+// waits for (it polls between a message's notify and its words). Sleeps until one of them; while a read waits, it polls the
 // console instead (it gives no MBOX).
 u32 nextPending() {
     conFlush();
@@ -206,11 +210,15 @@ u32 nextPending() {
                 return core;
             }
         }
-        if (HwTicks() != ticksSeen || datagramWaiting != 0) {
+        if (HwTicks() != ticksSeen || HwEmpty(abi.PmChanCore0Io) == 0) {
             ticksSeen = HwTicks();
-            datagramWaiting = 0;
             HwUnmask();
             return 1;
+        }
+        if (datagramWaiting != 0) {
+            // Coming, not there yet: its words come soon after the notify
+            HwUnmask();
+            continue;
         }
         if (readRoom[consoleOwner] != 0) {
             HwUnmask();
@@ -304,13 +312,18 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
         sent = sent + n;
         first = false;
     }
+    started(core, words * 4);
+}
+
+// `core`'s program is loaded and running
+void started(u32 core, u32 bytes) {
     procState[core] = ProcRunning;
     running = running + 1;
     consoleOwner = core;
     puts("worker ");
     putDec(core);
     puts(": started, ");
-    putDec(words * 4);
+    putDec(bytes);
     puts(" bytes\n");
 }
 
@@ -783,6 +796,132 @@ void startThinsrv() {
     }
 }
 
+// A program from ThinServer (kernel.md, 6.6): StubOS's run variable,
+// "name args", names /boot/prog/<name>.prg. Its header is read and checked
+// first; then the Load notify and the first message (the PmLoad header and
+// the image's header), and the rest of the file goes from the I/O core's
+// channel straight to the worker's, a message a block (thinsrv.readTo).
+u8 imageHead[68];
+
+// Word `i` of imageHead
+u32 headWord(u32 i) {
+    return imageHead[i * 4] | (imageHead[i * 4 + 1] << 8) |
+           (imageHead[i * 4 + 2] << 16) | (imageHead[i * 4 + 3] << 24);
+}
+
+// `s` into pathBuf at `k`; where it ends
+u32 addPath(u32 k, string s) {
+    u32 i = 0;
+    while (s[i] != 0) {
+        pathBuf[k + i] = s[i];
+        i = i + 1;
+    }
+    return k + i;
+}
+
+// Says why the program `run` names wasn't loaded
+void loadFailed(string why) {
+    puts("load: ");
+    puts(pathBuf);
+    puts(": ");
+    puts(why);
+    puts("\n");
+}
+
+// Loads the program StubOS's run variable (at `at`) names onto `core`;
+// false when it couldn't
+bool loadFile(u32 core, u32 at) {
+    // The arguments: run's words, each NUL-ended (the first is the name)
+    u32 n = 0;
+    u32 i = 0;
+    bool inWord = false;
+    while (peek8(at + i) != 0 && n + 2 < ArgBytes) {
+        u32 c = peek8(at + i);
+        if (c == 32) {
+            if (inWord) {
+                procArgs[core * ArgBytes + n] = 0;
+                n = n + 1;
+            }
+            inWord = false;
+        } else {
+            procArgs[core * ArgBytes + n] = c;
+            n = n + 1;
+            inWord = true;
+        }
+        i = i + 1;
+    }
+    if (inWord) {
+        procArgs[core * ArgBytes + n] = 0;
+        n = n + 1;
+    }
+    if (n == 0) return false;
+    procArgsLen[core] = n;
+    readRoom[core] = 0;
+
+    // The path, ThinServer's: prog/<name>.prg
+    u32 k = addPath(0, "prog/");
+    u32 j = 0;
+    while (procArgs[core * ArgBytes + j] != 0 && k + 5 < pathBuf.capacity) {
+        pathBuf[k] = procArgs[core * ArgBytes + j];
+        k = k + 1;
+        j = j + 1;
+    }
+    k = addPath(k, ".prg");
+    pathBuf[k] = 0;
+
+    (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
+    if (err != abi.DeviceErrNone) {
+        loadFailed("not found");
+        return false;
+    }
+    (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
+    u32 kind = headWord(abi.PmImageFormatVersionOffset / 4) >> 16;
+    u32 size = headWord(abi.PmImageSizeOffset / 4);
+    if (rerr != abi.DeviceErrNone || got != abi.PmImageHeaderBytes ||
+        headWord(0) != abi.PmImageMagic || kind != abi.PmKindProgram ||
+        size < abi.PmImageHeaderBytes || size % 4 != 0) {
+        thinsrv.close(dh);
+        loadFailed("not a program image");
+        return false;
+    }
+    u32 words = size / 4;
+    u32 headWords = abi.PmImageHeaderBytes / 4;
+    u32 base = headWord(abi.PmImageLoadAddressOffset / 4);
+
+    procState[core] = ProcLoading;
+    configWorkers(0, core);
+    loadSeq = (loadSeq + 1) & 0xFF;
+    HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
+           core | (abi.PmVectorNotify << 8));
+    u32 head = header(abi.PmCallLoad, core, loadSeq);
+    u32 len = abi.PmLoadHeaderBytes / 4 + headWords;
+    if (words > headWords) len = len | (1 << abi.PmLenMoreShift);
+    put(head);
+    put(len);
+    put(base);                                                  // Address
+    put(size);                                                  // Size
+    put(base + headWord(abi.PmImageEntryOffset / 4));           // Entry
+    put(headWord(abi.PmImageBssBytesOffset / 4));               // BssBytes
+    put(0);                                                     // StackTop: the top
+    put(0);                                                     // Flags
+    for (u32 w : 0..headWords) {
+        put(headWord(w));
+    }
+    if (words > headWords) {
+        (u32 sent, u32 serr) = thinsrv.readTo(dh, size - abi.PmImageHeaderBytes,
+                                              abi.PmChanCore0Workers, head);
+        if (serr != abi.DeviceErrNone) {
+            // The worker waits for the rest; step 4's kill frees it
+            thinsrv.close(dh);
+            loadFailed("the read failed part way, the worker is left loading");
+            return false;
+        }
+    }
+    thinsrv.close(dh);
+    started(core, size);
+    return true;
+}
+
 // True when StubOS's variable `name` is `value`
 bool envIs(string name, string value) {
     u32 at = envValue(name);
@@ -821,9 +960,16 @@ u32 main() {
     ticksSeen = HwTicks();
     startThinsrv();
     chooseConsole();
-    // The background program first: the program started last has the console
-    load(FirstWorker + 1, BootBackground, "prog_bg\0", 8);
-    load(FirstWorker, BootProgram, "prog_hello\0one\0two\0", 19);
+    u32 run = envValue("run");
+    if (run != 0 && thinsrv.isUp()) {
+        // The program StubOS's run variable names, from ThinServer
+        loadFile(FirstWorker, run);
+    } else {
+        // The compiled-in programs, the background one first: the program
+        // started last has the console
+        load(FirstWorker + 1, BootBackground, "prog_bg\0", 8);
+        load(FirstWorker, BootProgram, "prog_hello\0one\0two\0", 19);
+    }
     while (running > 0) {
         u32 core = nextPending();
         if (core == 0) {

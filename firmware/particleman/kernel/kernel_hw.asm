@@ -18,8 +18,11 @@
 ; Datagram or Tick). An MBOX trap returns with RETI and must keep every register, so
 ; this handler is assembly, not an Action trap() handler (those return through
 ; R14, as a TRAP does). It records the notify word in kernel.act's
-; pending[source], sets datagramWaiting, or counts a tick in _kTicks, in
-; the shadow bank.
+; pending[source], counts a message coming in datagramWaiting, or counts a
+; tick in _kTicks, in the shadow bank. datagramWaiting is the messages the I/O
+; core has said are coming (its notify comes before each message's words)
+; that nobody has started to read yet: whoever reads a message's head takes
+; one off (HwGotMessage, or HwStream itself).
 ; ---------------------------------------------------------------------------
 _KNotify:
     LDIS    R1, NI_MBOX_VALUE
@@ -34,7 +37,8 @@ _KNotify:
     LD      R4, PmNotifyKindDatagram
     BNE     R3, R4, _kNotifyTick
     LDI     R2, _datagramWaiting
-    LD      R1, 1
+    LD32    R1, (R2)
+    ADD     R1, 1
     ST32    (R2), R1
     BRA     _kNotifyDone
 _kNotifyTick:
@@ -102,6 +106,453 @@ _hwPutAgain:
     BBRA.Z  R14, _hwPutAgain
     JMP     R13, R0
 
+; ---------------------------------------------------------------------------
+; The ThinServer driver's read stream (thinsrv.readTo; kernel.md 6.6): the
+; loop that runs a block at a time, here so that a block costs core 0 little
+; more than its copy.
+;
+; asm u32 HwStream(u32 st[], u32 rx[]): keeps ReadsInFlight FILE_READs in
+; flight, and sends each answer that is the next block on to st's channel
+; as it comes: st's header word, the length word (More but on the last),
+; then the block's words straight from the I/O core's channel. Returns
+;   0  every block was sent on;
+;   1  no answer came in TimeoutTicks of the I/O core's ticks;
+;   2  a message that isn't the next block's answer: its first StRead words
+;      are in rx, StLeft more are still in the channel (the driver deals
+;      with it: a block that came early, an error, console input, ...);
+;   3  the next block came early, and is held by the driver.
+; The state is st's (the St offsets, words); the driver sets it up.
+; ---------------------------------------------------------------------------
+.define StSendNext   0      ; The next block to ask for
+.define StSendOn     1      ; The next block to send on
+.define StBlocks     2      ; Blocks in all
+.define StTotal      3      ; Bytes in all
+.define StChan       4      ; Where they go
+.define StHead       5      ; The header word of each message there
+.define StIp         6      ; The server
+.define StPort       7
+.define StHandle     8      ; ThinServer's handle
+.define StBase       9      ; The file's offset of the first block
+.define StSeq        10     ; The last sequence number used
+.define StStart      11     ; The tick the timeout counts from
+.define StSendOff    12     ; Bytes before block StSendNext
+.define StLastBytes  13     ; The last block's bytes
+.define StLeft       14     ; Out (2): the words of rx's message still in the channel
+.define StRead       15     ; Out (2): the words of it in rx
+.define StSlotSeq    16     ; 4 words: each slot's read's answer's rx[4] (its sequence
+                            ; number << 16, session 1)
+.define StSlotGot    20     ; 4 words: its bytes when held, or NotYet (all ones)
+.define StBlockBytes 1008   ; The most a FILE_READ gives
+.define StTimeout    10     ; Ticks (TimeoutTicks)
+.define TsFileReadOp 0x45
+.define TsFileReadAnswer 0x46
+
+.macro ST_GET reg, idx
+    LDI     R13, (%idx) * 4
+    ADD     R13, R5
+    LD32    %reg, (R13)
+.endmacro
+
+.macro ST_SET idx, reg
+    LDI     R13, (%idx) * 4
+    ADD     R13, R5
+    ST32    (R13), %reg
+.endmacro
+
+; Writes reg to channel chan, waiting while it is full. Changes R14.
+.macro PUT_WAIT reg, chan, again
+%again:
+    FIFO.TRYW %reg, %chan
+    BBRA.Z  R14, %again
+.endmacro
+
+; One word from the I/O core's channel (R7) to the worker's (R8), in R2
+.macro COPY_WORD again
+    FIFO.R  R2, R7
+%again:
+    FIFO.TRYW R2, R8
+    BBRA.Z  R14, %again
+.endmacro
+
+_HwStream:
+    PUSH32  R14
+    PUSH32  R5
+    PUSH32  R6
+    PUSH32  R7
+    PUSH32  R8
+    PUSH32  R9
+    PUSH32  R10
+    LD      R5, R1                      ; st
+    LD      R6, R3                      ; rx
+    LD      R7, PmChanCore0Io
+    ST_GET  R8, StChan
+    ST_GET  R9, StSendOn                ; Kept in registers until the return
+    ST_GET  R10, StSendNext
+
+; Asks for blocks until ReadsInFlight are in flight, or every block has been
+_sFill:
+    ST_GET  R2, StBlocks
+    LD      R3, R10
+    SLT     R3, R2
+    BRA.Z   R3, _sFilled
+    LD      R2, R9
+    ADD     R2, 4                       ; ReadsInFlight
+    LD      R3, R10
+    SLT     R3, R2
+    BRA.Z   R3, _sFilled
+    ST_GET  R2, StSeq                   ; The next sequence number, 1 to 0xFFFF
+    ADD     R2, 1
+    LDI     R3, 0xFFFF
+    SLT     R3, R2
+    FBRA.Z  R3, _sSeqOk
+    LD      R2, 1
+_sSeqOk:
+    ST32    (R13), R2                   ; ST_GET left R13 at StSeq
+    SHIFTL  R2, 8                       ; Session 1, the sequence number: the
+    SHIFTL  R2, 8                       ; request's word, and its answer's rx[4]
+    ADD     R2, 1
+    LD      R3, R10                     ; Its slot: sendNext & 3
+    AND     R3, 3
+    SHIFTL  R3, 2
+    ADD     R3, R5
+    LDI     R13, StSlotSeq * 4
+    ADD     R13, R3
+    ST32    (R13), R2
+    ADD     R13, 8                      ; StSlotGot's
+    ADD     R13, 8
+    LDIS    R4, 0xFFFF                  ; NotYet
+    ST32    (R13), R4
+    ST_GET  R3, StSendOff               ; Its bytes: StBlockBytes, less for the last
+    ST_GET  R4, StTotal
+    SUB     R4, R3
+    LDI     R12, StBlockBytes
+    LD      R11, R12
+    SLT     R11, R4
+    FBRA.Z  R11, _sWant
+    LD      R4, R12
+_sWant:
+    LDI     R11, 20 | (PmNetKindDatagram << PmNetKindShift)
+    PUT_WAIT R11, R7, _sPut1
+    ST_GET  R11, StIp
+    PUT_WAIT R11, R7, _sPut2
+    ST_GET  R11, StPort
+    PUT_WAIT R11, R7, _sPut3
+    LDI     R11, 1 | (TsFileReadOp << 8) ; Version 1, FILE_READ
+    PUT_WAIT R11, R7, _sPut4
+    PUT_WAIT R2, R7, _sPut5
+    LD      R11, 8                      ; Payload bytes
+    PUT_WAIT R11, R7, _sPut6
+    ST_GET  R11, StHandle               ; Handle, length
+    SHIFTL  R4, 8
+    SHIFTL  R4, 8
+    OR      R11, R4
+    PUT_WAIT R11, R7, _sPut7
+    ST_GET  R11, StBase                 ; Offset
+    ADD     R11, R3
+    PUT_WAIT R11, R7, _sPut8
+    ADD     R3, R12
+    ST_SET  StSendOff, R3
+    ADD     R10, 1
+    BRA     _sFill
+
+_sFilled:
+    ST_GET  R2, StBlocks
+    LD      R1, R9
+    SEQ     R1, R2
+    BRA.NZ  R1, _sDone
+
+; Waits for a message: sleeps unless one is coming, or until the timeout
+_sWait:
+    FIFO.STAT R1, R7
+    AND     R1, 1
+    BRA.Z   R1, _sMsg                   ; Something to read
+    LDI     R12, _kTicks
+    LD32    R12, (R12)
+    LD      R2, R12
+    ST_GET  R3, StStart
+    SUB     R2, R3
+    LD      R3, StTimeout
+    SLT     R2, R3
+    BRA.Z   R2, _sTimeout
+    DI
+    LDI     R2, _datagramWaiting
+    LD32    R3, (R2)
+    BRA.NZ  R3, _sPoll                  ; Coming: poll until it is there
+    FIFO.STAT R1, R7
+    AND     R1, 1
+    BRA.Z   R1, _sPoll
+    LDI     R2, _kTicks                 ; A tick since: check the timeout again
+    LD32    R2, (R2)
+    SEQ     R2, R12
+    BRA.Z   R2, _sPoll
+    WAIT
+_sPoll:
+    EI
+    BRA     _sWait
+
+; A message: its head and up to 7 more words into rx
+_sMsg:
+    DI                                  ; One fewer coming
+    LDI     R2, _datagramWaiting
+    LD32    R3, (R2)
+    FBRA.Z  R3, _sCounted
+    SUB     R3, 1
+    ST32    (R2), R3
+_sCounted:
+    EI
+    FIFO.R  R1, R7
+    LD      R2, R6
+    ST32    (R2++), R1
+    LDI     R3, PmNetBytesMask          ; The words after the head
+    LD      R11, R1
+    AND     R11, R3
+    ADD     R11, 3
+    SHIFTR  R11, 2
+    ADD     R11, PmNetHeaderWords - 1
+    LD      R3, 6                       ; At least 7 (a FILE_READ answer's):
+    SLT     R3, R11                     ; the 7 first
+    BRA.Z   R3, _sShort
+    FIFO.R  R3, R7
+    ST32    (R2++), R3
+    FIFO.R  R3, R7
+    ST32    (R2++), R3
+    FIFO.R  R3, R7                      ; rx[3]: the type
+    ST32    (R2++), R3
+    LD      R12, R3
+    FIFO.R  R3, R7                      ; rx[4]: the session, the sequence number
+    ST32    (R2++), R3
+    LD      R14, R3
+    FIFO.R  R3, R7                      ; rx[5]: the status
+    ST32    (R2++), R3
+    LD      R4, R3
+    FIFO.R  R3, R7                      ; rx[6]: the handle, the bytes
+    ST32    (R2++), R3
+    LD      R13, R3
+    FIFO.R  R3, R7                      ; rx[7]: the offset
+    ST32    (R2++), R3
+    SUB     R11, 7                      ; The words still in the channel
+    ; The next block's answer: a datagram, FILE_READ's answer (version 1, no
+    ; flags but IS_REPLY), session 1 and the slot's sequence number, status
+    ; OK, the block's bytes, and all of them still in the channel
+    LD      R2, R1
+    SHIFTR  R2, PmNetKindShift
+    AND     R2, PmNetKindMask
+    LD      R1, PmNetKindDatagram
+    SEQ     R2, R1
+    BRA.Z   R2, _sOther
+    LDI     R2, 0xFFFF
+    AND     R12, R2
+    LDI     R2, 1 | (TsFileReadAnswer << 8)
+    SEQ     R12, R2
+    BRA.Z   R12, _sOther
+    SHIFTR  R4, 8                       ; Status OK
+    SHIFTR  R4, 8
+    BRA.NZ  R4, _sOther
+    LD      R2, R9                      ; rx[4]: the slot's
+    AND     R2, 3
+    SHIFTL  R2, 2
+    ADD     R2, R5
+    LDI     R4, StSlotSeq * 4
+    ADD     R4, R2
+    LD32    R4, (R4)
+    SEQ     R4, R14
+    BRA.Z   R4, _sOther
+    LD      R3, R13                     ; rx[6]: the bytes
+    SHIFTR  R3, 8
+    SHIFTR  R3, 8
+    LDI     R4, StBlockBytes            ; The block's: StBlockBytes, or StLastBytes
+    ST_GET  R2, StBlocks
+    SUB     R2, 1
+    SEQ     R2, R9
+    FBRA.Z  R2, _sWant2
+    ST_GET  R4, StLastBytes
+_sWant2:
+    SEQ     R4, R3
+    BRA.Z   R4, _sOther
+    ADD     R3, 3                       ; Its words
+    SHIFTR  R3, 2
+    LD      R4, R3
+    SEQ     R4, R11
+    BRA.Z   R4, _sOther
+
+    ; Sent on: the header word, the length word (More, unless the last),
+    ; then the words, 32 at a time: the first pass enters part way, so it
+    ; does the 1 to 31 over a multiple of 32
+    ST_GET  R11, StHead
+    PUT_WAIT R11, R8, _sOn1
+    ADD     R9, 1
+    ST_GET  R2, StBlocks
+    LD      R4, R9
+    SLT     R4, R2
+    SHIFTL  R4, 15
+    SHIFTL  R4, 15
+    SHIFTL  R4, 1
+    OR      R4, R3
+    PUT_WAIT R4, R8, _sOn2
+    LD      R12, R3                     ; Where to enter: 32 - (words % 32)
+    LD      R4, 0                       ; copies in (0 for none), 6 bytes each
+    SUB     R4, R12
+    LDI     R12, 31
+    AND     R4, R12
+    LD      R12, R4
+    SHIFTL  R4, 1
+    SHIFTL  R12, 2
+    ADD     R4, R12
+    LDI     R12, _sCopy
+    ADD     R4, R12
+    ADD     R3, 15                      ; Passes
+    ADD     R3, 15
+    ADD     R3, 1
+    SHIFTR  R3, 5
+    BRA.Z   R3, _sCopied
+    JMP     R4, R0
+_sCopy:
+    COPY_WORD _sE1
+    COPY_WORD _sE2
+    COPY_WORD _sE3
+    COPY_WORD _sE4
+    COPY_WORD _sE5
+    COPY_WORD _sE6
+    COPY_WORD _sE7
+    COPY_WORD _sE8
+    COPY_WORD _sE9
+    COPY_WORD _sE10
+    COPY_WORD _sE11
+    COPY_WORD _sE12
+    COPY_WORD _sE13
+    COPY_WORD _sE14
+    COPY_WORD _sE15
+    COPY_WORD _sE16
+    COPY_WORD _sE17
+    COPY_WORD _sE18
+    COPY_WORD _sE19
+    COPY_WORD _sE20
+    COPY_WORD _sE21
+    COPY_WORD _sE22
+    COPY_WORD _sE23
+    COPY_WORD _sE24
+    COPY_WORD _sE25
+    COPY_WORD _sE26
+    COPY_WORD _sE27
+    COPY_WORD _sE28
+    COPY_WORD _sE29
+    COPY_WORD _sE30
+    COPY_WORD _sE31
+    COPY_WORD _sE32
+    SUB     R3, 1
+    BRA.NZ  R3, _sCopy
+_sCopied:
+    LDI     R2, _kTicks                 ; Progress: the timeout starts again
+    LD32    R2, (R2)
+    ST_SET  StStart, R2
+    ; The next block held already? (it came early)
+    LD      R3, R9
+    SLT     R3, R10
+    BRA.Z   R3, _sFill
+    LD      R3, R9
+    AND     R3, 3
+    SHIFTL  R3, 2
+    ADD     R3, R5
+    LDI     R13, StSlotGot * 4
+    ADD     R13, R3
+    LD32    R3, (R13)
+    LDIS    R4, 0xFFFF
+    SEQ     R3, R4
+    BRA.NZ  R3, _sFill
+    LD      R1, 3
+    BRA     _sReturn
+
+; Fewer than 7 words after the head: not a FILE_READ answer
+_sShort:
+    LD      R12, R11
+    FBRA.Z  R12, _sShortRead
+_sShortWord:
+    FIFO.R  R3, R7
+    ST32    (R2++), R3
+    SUB     R12, 1
+    BBRA.NZ R12, _sShortWord
+_sShortRead:
+    ST_SET  StLeft, R0
+    ADD     R11, 1
+    ST_SET  StRead, R11
+    LD      R1, 2
+    BRA     _sReturn
+; Not the next block's answer: 8 words of it in rx, R11 more in the channel
+_sOther:
+    ST_SET  StLeft, R11
+    LD      R2, 8
+    ST_SET  StRead, R2
+    LD      R1, 2
+    BRA     _sReturn
+_sTimeout:
+    LD      R1, 1
+    BRA     _sReturn
+_sDone:
+    LD      R1, 0
+_sReturn:
+    ST_SET  StSendOn, R9
+    ST_SET  StSendNext, R10
+    POP32   R10
+    POP32   R9
+    POP32   R8
+    POP32   R7
+    POP32   R6
+    POP32   R5
+    POP32   R14
+    RRET
+
+; ---------------------------------------------------------------------------
+; Words in bulk, for the driver (kernel.md 6.6, rule 1): a FIFO.R or LD32 and
+; a post-increment store or a FIFO.TRYW a word. An open array arrives as its
+; address and its length (the length isn't used).
+; ---------------------------------------------------------------------------
+
+; asm void HwFifoToMem(u32 from, u32 buf[], u32 words): `words` words from
+; channel `from` into memory at buf
+_HwFifoToMem:
+    FBRA.Z  R4, _hwToMemDone
+    LD      R3, R4
+    AND     R3, 1
+    FBRA.Z  R3, _hwToMemPairs
+    FIFO.R  R3, R1
+    ST32    (R2++), R3
+    SUB     R4, 1
+    FBRA.Z  R4, _hwToMemDone
+_hwToMemPairs:
+    FIFO.R  R3, R1
+    ST32    (R2++), R3
+    FIFO.R  R3, R1
+    ST32    (R2++), R3
+    SUB     R4, 2
+    BBRA.NZ R4, _hwToMemPairs
+_hwToMemDone:
+    RRET
+
+; asm void HwMemToFifo(u32 buf[], u32 to, u32 words): `words` words from
+; memory at buf to channel `to`, waiting while it is full
+_HwMemToFifo:
+    LD      R13, R14
+    FBRA.Z  R4, _hwFromMemDone
+_hwFromMem:
+    LD32    R2, (R1++)
+_hwFromMemW:
+    FIFO.TRYW R2, R3
+    BBRA.Z  R14, _hwFromMemW
+    SUB     R4, 1
+    BBRA.NZ R4, _hwFromMem
+_hwFromMemDone:
+    JMP     R13, R0
+
+; asm void HwDrop(u32 from, u32 words): reads and drops `words` words
+_HwDrop:
+    FBRA.Z  R2, _hwDropDone
+_hwDropWord:
+    FIFO.R  R3, R1
+    SUB     R2, 1
+    BBRA.NZ R2, _hwDropWord
+_hwDropDone:
+    RRET
+
 ; asm u32 HwEmpty(u32 channel): 1 when `channel` has nothing to read.
 _HwEmpty:
     FIFO.STAT R1, R1
@@ -117,12 +568,23 @@ _HwSleep:
     EI
     RRET
 
-; asm u32 HwTakeDatagram(): 1 when the I/O core has said a message is coming
-; since the last call (datagramWaiting), which it clears.
-_HwTakeDatagram:
+; asm u32 HwComing(): the messages the I/O core has said are coming that
+; nobody has started to read (datagramWaiting)
+_HwComing:
     LDI     R2, _datagramWaiting
     LD32    R1, (R2)
-    ST32    (R2), R0
+    RRET
+
+; asm void HwGotMessage(): a message's head has been read: one fewer coming
+_HwGotMessage:
+    DI
+    LDI     R2, _datagramWaiting
+    LD32    R1, (R2)
+    FBRA.Z  R1, _hwGotNone
+    SUB     R1, 1
+    ST32    (R2), R1
+_hwGotNone:
+    EI
     RRET
 
 ; asm u32 HwTicks(): the I/O core's ticks so far (PmNotifyKindTick).

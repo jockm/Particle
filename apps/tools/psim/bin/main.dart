@@ -311,6 +311,7 @@ Future<void> main(List<String> args) async {
   var debug = false;
   var baseAddr = 0x00000100;
   var exitOnReset = true;
+  final coreStats = <(String, int)>[];
   var maxCycles = defaultMaxCycles;
   // Features left out of the core (a cluster file sets them per core)
   final leftOut = <String>{};
@@ -340,6 +341,16 @@ Future<void> main(List<String> args) async {
       baseAddr = value;
     } else if (arg == "--no-exit-on-reset") {
       exitOnReset = false;
+    } else if (arg == "--core-stats") {
+      final value = (i + 1 < args.length) ? args[++i] : "";
+      final at = value.lastIndexOf(":");
+      final addr = at > 0 ? parseNum(value.substring(at + 1)) : null;
+      if (addr == null) {
+        stderr.writeln("[ERROR] --core-stats needs CORE:ADDRESS");
+        exitCode = exitPsimError;
+        return;
+      }
+      coreStats.add((value.substring(0, at), addr));
     } else if (arg == "--load") {
       final value = (i + 1 < args.length) ? args[++i] : "";
       final at = value.lastIndexOf("@");
@@ -437,7 +448,8 @@ Future<void> main(List<String> args) async {
       exitCode = exitPsimError;
       return;
     }
-    await runCluster(clusterFile, debug: debug, exitOnReset: exitOnReset, maxCycles: maxCycles);
+    await runCluster(clusterFile,
+        debug: debug, exitOnReset: exitOnReset, maxCycles: maxCycles, coreStats: coreStats);
     return;
   }
 
@@ -536,7 +548,10 @@ Future<void> main(List<String> args) async {
 
 /// Runs the cluster described by [path], or debugs it.
 Future<void> runCluster(String path,
-    {required bool debug, required bool exitOnReset, required int maxCycles}) async {
+    {required bool debug,
+    required bool exitOnReset,
+    required int maxCycles,
+    List<(String, int)> coreStats = const []}) async {
   final Cluster cluster;
   try {
     cluster = Cluster.fromFile(path, exitOnReset: exitOnReset);
@@ -544,6 +559,28 @@ Future<void> runCluster(String path,
     stderr.writeln("[ERROR] $e");
     exitCode = exitPsimError;
     return;
+  }
+  if (coreStats.isNotEmpty) {
+    // ParticleMan's throughput test: each core's cycles so far, and how
+    // many it was busy (not stalled), when a core reaches a given address
+    for (final (name, addr) in coreStats) {
+      final i = cluster.names.indexOf(name);
+      if (i < 0) {
+        stderr.writeln("[ERROR] --core-stats: no core named $name");
+        exitCode = exitPsimError;
+        return;
+      }
+      (cluster.cores[i].statsAt ??= <int>{}).add(addr);
+    }
+    ParticleCore.onStatsPoint = (ParticleCore at) {
+      final parts = <String>[];
+      for (var i = 0; i < cluster.cores.length; i++) {
+        final c = cluster.cores[i];
+        parts.add("${cluster.names[i]} cycles=${c.cycleCount} busy=${c.cycleCount - c.stallCycles}");
+      }
+      final pcHex = at.pc.toRadixString(16).toUpperCase().padLeft(8, "0");
+      stdout.writeln("\n[SIM] stats at ${at.label ?? "a core"} 0x$pcHex: ${parts.join(", ")}");
+    };
   }
   stdout.writeln("Loaded cluster of ${cluster.cores.length} cores: ${cluster.names.join(", ")}.");
   if (debug) {

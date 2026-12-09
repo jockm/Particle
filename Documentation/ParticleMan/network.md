@@ -85,7 +85,7 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 
 As built (phase 5, step 1): `firmware/particleman/io/io_core.asm` is the datagram service, before ARP and IP: in psim the device already speaks datagrams. It polls its two channels, the device's (`PmChanIoDevice`, channel 0: the MAC, [boot_and_memory.md, 5.3](boot_and_memory.md#53-the-io-core)) and core 0's (`PmChanIoCore0`), and handles one message at a time:
 
-* a datagram from the device goes to core 0, after an `MBOX` with `PmNotifyKindDatagram` on vector 2 (`MBOX Rr, Rl`, naming core 0, so the cluster's default target doesn't matter). The notify comes first (phase 6, step 3), so core 0 is reading while the words come: a datagram is longer than a channel holds, and core 0 may be asleep in `WAIT`;
+* a datagram from the device goes to core 0, after an `MBOX` with `PmNotifyKindDatagram` on vector 2 (`MBOX Rr, Rl`, naming core 0, so the cluster's default target doesn't matter). The notify comes first (phase 6, step 3), so core 0 is reading while the words come: a datagram is longer than a channel holds, and core 0 may be asleep in `WAIT`. The kernel counts the messages notified and not yet read, and polls only while that count is above 0 and the channel empty (step 3c);
 * a datagram from core 0 goes to the device;
 * a Config from core 0 sets the board's addresses, and the I/O core answers with a Status (link up, the address in use, the messages dropped since the last Status), notified the same way;
 * anything else is dropped and counted, and so is a datagram from the device before the first Config: until then the board has no address.

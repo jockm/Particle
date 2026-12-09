@@ -247,12 +247,86 @@ PmStubLoadMessage:
     LDI     R2, PmLenWordsMask
     AND     R12, R2
     SUB     R12, R3                     ; Image words in this message
-    FBRA.Z  R12, PmStubLoadDone
-PmStubLoadWord:
+    BRA.Z   R12, PmStubLoadDone
+    LD      R2, 0                       ; Unrolled by 32 (kernel.md 6.6, rule
+    SUB     R2, R12                     ; 1): the first pass enters part way,
+    LDI     R13, 31                     ; 32 - (words % 32) copies in (0 for
+    AND     R2, R13                     ; none), 4 bytes each
+    SHIFTL  R2, 2
+    LDI     R13, PmStubLoadCopy
+    ADD     R2, R13
+    ADD     R12, 15                     ; Passes
+    ADD     R12, 15
+    ADD     R12, 1
+    SHIFTR  R12, 5
+    JMP     R2, R0
+PmStubLoadCopy:
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
+    FIFO.R  R1, R11
+    ST32    (R4++), R1
     FIFO.R  R1, R11
     ST32    (R4++), R1
     SUB     R12, 1
-    BBRA.NZ R12, PmStubLoadWord
+    BRA.NZ  R12, PmStubLoadCopy
 PmStubLoadDone:
     BRA.NZ  R10, PmStubLoadNext
 

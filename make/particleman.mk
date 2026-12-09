@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-files-kernel test-particleman-files test-particleman-console particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
+.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -46,6 +46,11 @@ particleman-help:
 	@echo "                              - Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (skipped without THINSRV)"
 	@echo "  make particleman-thinsrv-root - The folder apps/particleman/thinsrv/thinsrv.toml serves, with the test PARTICLE.OS"
 	@echo "  make test-particleman-kernel - Phase 6: the kernel runs two programs: loading, OS calls, the console, exits"
+	@echo "  make test-particleman-files THINSRV=... - Phase 6: the kernel from thinsrv, a program's file calls there"
+	@echo "  make test-particleman-console THINSRV=... - Phase 6: the console on thinsrv's window"
+	@echo "  make test-particleman-load THINSRV=... - Phase 6: programs loaded from thinsrv, and the throughput test"
+	@echo "  make particleman-sim THINSRV=... - The kernel in psim from thinsrv, by hand, with the terminal as the console"
+	@echo "                              (the three tests above are skipped without THINSRV)"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
 	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
@@ -440,6 +445,36 @@ test-particleman-console: test-particleman-kernel
 	else echo "[SKIP] ParticleMan console on thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# Phase 6, step 3c: programs from ThinServer, and the throughput test
+# (kernel.md 6.6; contracts.md, "Throughput targets"). prog_load is built
+# twice, with 32 KiB of pad (prog_big) and with one word (prog_small);
+# load_test.py boots the kernel of test-particleman-kernel from thinsrv with
+# run=prog_big big, then run=prog_small small, checks each program's lines
+# (its arguments, its pad's sum), and checks what loading the pad cost from
+# psim's --core-stats. Without THINSRV it is skipped, and passes.
+PM_LOAD_BUILD_DIR := $(PM_BUILD_DIR)/kernel_load
+
+test-particleman-load: test-particleman-kernel
+	@mkdir -p $(PM_LOAD_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@for p in big:8192 small:1; do \
+		name=$${p%%:*}; words=$${p##*:}; \
+		$(PYTHON) $(PM_KERNEL_TEST_DIR)/load_pad.py $$words $(PM_LOAD_BUILD_DIR)/pad_$$name.asm || exit 1; \
+		$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_load.act $(PM_KERNEL_TEST_DIR)/pmcalls.asm \
+			$(PM_LOAD_BUILD_DIR)/pad_$$name.asm -o $(PM_LOAD_BUILD_DIR)/prog_$$name.bin > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) extract $(PM_LOAD_BUILD_DIR)/prog_$$name.bin --base $(PM_PROGRAM_BASE) \
+			-o $(PM_LOAD_BUILD_DIR)/prog_$$name.prg > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) seal $(PM_LOAD_BUILD_DIR)/prog_$$name.prg > /dev/null || exit 1; \
+	done
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: the kernel loads programs from thinsrv (expect: each program's lines, then the throughput table)"
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/load_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_LOAD_BUILD_DIR)/prog_big.prg $(PM_LOAD_BUILD_DIR)/prog_small.prg \
+		$(PM_LOAD_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan loading from thinsrv"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan loading from thinsrv"; \
+	else echo "[SKIP] ParticleMan loading from thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
 # The kernel in psim with a real thinsrv, by hand: the cluster of
 # test-particleman-files, with the terminal as the console. The kernel is
 # test-particleman-kernel's (prog_hello in front), so it waits for a line
@@ -451,7 +486,7 @@ particleman-sim: test-particleman-kernel
 	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/files_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" --interactive
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

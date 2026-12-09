@@ -106,12 +106,34 @@ _fromDevice:
 _isDatagram:
     LDI     R13, _configured
     LD32    R2, (R13)                   ; 0 until a Config
-    FBRA.Z  R2, _dropFromDevice
+    FBRA.NZ R2, _isConfigured
+    JUMP    _dropFromDevice
+_isConfigured:
     RCALL   _notify                     ; First: core 0 reads as they come
     TO_CORE0 R7, _w1
+    ; The words, 4 at a time (kernel.md 6.6, rule 1): the first pass enters
+    ; part way, 4 - (words % 4) copies in (0 for none), 6 bytes each
+    LD      R2, 0
+    SUB     R2, R10
+    AND     R2, 3
+    LD      R13, R2
+    SHIFTL  R2, 1
+    SHIFTL  R13, 2
+    ADD     R2, R13
+    LDI     R13, _toCore0
+    ADD     R2, R13
+    ADD     R10, 3                      ; Passes (there is at least one word)
+    SHIFTR  R10, 2
+    JMP     R2, R0
 _toCore0:
     FIFO.R  R1, R8
     TO_CORE0 R1, _w2
+    FIFO.R  R1, R8
+    TO_CORE0 R1, _w2b
+    FIFO.R  R1, R8
+    TO_CORE0 R1, _w2c
+    FIFO.R  R1, R8
+    TO_CORE0 R1, _w2d
     SUB     R10, 1
     BBRA.NZ R10, _toCore0
     JUMP    _poll
@@ -144,7 +166,22 @@ _dropFromCore0:
 
 _datagramOut:
     FIFO.W  R7, R8
+    LD      R2, 0                       ; 4 at a time, as _toCore0: 4 bytes a copy
+    SUB     R2, R10
+    AND     R2, 3
+    SHIFTL  R2, 2
+    LDI     R13, _toDevice
+    ADD     R2, R13
+    ADD     R10, 3
+    SHIFTR  R10, 2
+    JMP     R2, R0
 _toDevice:
+    FIFO.R  R1, R9
+    FIFO.W  R1, R8
+    FIFO.R  R1, R9
+    FIFO.W  R1, R8
+    FIFO.R  R1, R9
+    FIFO.W  R1, R8
     FIFO.R  R1, R9
     FIFO.W  R1, R8
     SUB     R10, 1

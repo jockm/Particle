@@ -107,6 +107,18 @@ class ParticleCore {
   final int trapStride = 16;
 
   int cycleCount = 0;
+
+  /// The cycles this core spent stalled (on a channel, an MBOX it can't
+  /// send yet, or a WAIT): [cycleCount] less these is the cycles it was busy.
+  int stallCycles = 0;
+
+  /// Addresses at which [onStatsPoint] is called, each time this core is
+  /// about to run the instruction there (--core-stats); null for none.
+  Set<int>? statsAt;
+
+  /// Called at a [statsAt] address (--core-stats, ParticleMan's throughput
+  /// test).
+  static void Function(ParticleCore core)? onStatsPoint;
   bool halted = false;
 
   /// Why the core halted, as the simulator's exit code: the trap number for
@@ -334,6 +346,7 @@ class ParticleCore {
     }
     pc = trapBase;
     cycleCount = 0;
+    stallCycles = 0;
     halted = false;
     haltCode = null;
     stalled = false;
@@ -519,6 +532,8 @@ class ParticleCore {
       cycleCount++;
       return true;
     }
+
+    if (statsAt != null && !stalled && statsAt!.contains(pc)) onStatsPoint?.call(this);
 
     if ((pc & 1) != 0) {
       triggerTrap(14, pc);
@@ -1046,6 +1061,7 @@ class ParticleCore {
         // Stall on the empty channel: the PC stays here, and the cycle counts
         stalled = true;
         waitingChannel = fid;
+        stallCycles++;
         cycleCount++;
         return true;
       }
@@ -1059,6 +1075,7 @@ class ParticleCore {
           // The injection queue is full: wait, as FIFO.R waits for data
           stalled = true;
           waitingChannel = fid;
+          stallCycles++;
           cycleCount++;
           return true;
         }
@@ -1085,6 +1102,7 @@ class ParticleCore {
         if (!send(target, vector, r[rr])) {
           stalled = true;
           waitingChannel = null;
+          stallCycles++;
           cycleCount++;
           return true;
         }
@@ -1105,6 +1123,7 @@ class ParticleCore {
         stalled = true;
         inWait = true;
         waitingChannel = null;
+        stallCycles++;
         cycleCount++;
         return true;
       }
