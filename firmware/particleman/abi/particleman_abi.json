@@ -1360,6 +1360,11 @@
           "name": "DeviceErrNotEmpty",
           "value": 12,
           "doc": "A container to delete isn't empty."
+        },
+        {
+          "name": "DeviceErrFull",
+          "value": 13,
+          "doc": "The device has no room left (phase 8, step 3)."
         }
       ]
     },

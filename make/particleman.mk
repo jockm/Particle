@@ -55,7 +55,7 @@ particleman-help:
 	@echo "  make test-particleman-shell THINSRV=... - Phase 7: boot.cfg, and the shell's commands typed at its prompt"
 	@echo "  make test-particleman-tree THINSRV=... - Phase 8: the device tree, the current directory, and the file calls"
 	@echo "  make particleman-sim THINSRV=... - ParticleMan in psim from thinsrv, booting to the shell; your terminal is the console"
-	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/ (boot.cfg, boot.do, shell.mod), prog/"
+	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/ (boot.cfg, boot.do, shell.mod, ram.mod), prog/"
 	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
 	@echo "  make test-particleman       - Run every ParticleMan test"
@@ -600,6 +600,7 @@ test-particleman-tasks: test-particleman-kernel particleman-tasks-programs
 # (firmware/particleman/shell). shell_test.py types commands at its prompt.
 # Without THINSRV it is skipped.
 PM_SHELL_DIR       := firmware/particleman/shell
+PM_RAM_DIR         := firmware/particleman/drivers/ram
 PM_SHELL_TEST_DIR  := apps/particleman/shell
 PM_SHELL_BUILD_DIR := $(PM_BUILD_DIR)/shell
 
@@ -615,6 +616,15 @@ particleman-shell: $(ACTION_BIN) $(PASM_BIN)
 		-o $(PM_SHELL_BUILD_DIR)/shell.b.bin > /dev/null
 	@$(PYTHON) $(PM_IMAGE) link $(PM_SHELL_BUILD_DIR)/shell.a.bin $(PM_SHELL_BUILD_DIR)/shell.b.bin \
 		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_SHELL_BUILD_DIR)/shell.mod > /dev/null
+	@$(PBUILD) --type driver $(PM_RAM_DIR)/ram.act -o $(PM_SHELL_BUILD_DIR)/ram.a.bin > /dev/null
+	@$(PBUILD) build/ram.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) \
+		-o $(PM_SHELL_BUILD_DIR)/ram.b.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) link $(PM_SHELL_BUILD_DIR)/ram.a.bin $(PM_SHELL_BUILD_DIR)/ram.b.bin \
+		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_SHELL_BUILD_DIR)/ram.mod > /dev/null
+	@$(PBUILD) --type program $(PM_SHELL_TEST_DIR)/prog_cat.act -o $(PM_SHELL_BUILD_DIR)/prog_cat.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_SHELL_BUILD_DIR)/prog_cat.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_SHELL_BUILD_DIR)/prog_cat.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_SHELL_BUILD_DIR)/prog_cat.prg > /dev/null
 
 test-particleman-shell: particleman-firmware particleman-shell particleman-tasks-programs
 	@echo "----------------------------------------------------------------"
@@ -622,7 +632,7 @@ test-particleman-shell: particleman-firmware particleman-shell particleman-tasks
 	@$(PYTHON) $(PM_SHELL_TEST_DIR)/shell_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_SHELL_TEST_DIR)/boot.cfg $(PM_SHELL_TEST_DIR)/boot.do \
 		$(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_TASKS_BUILD_DIR)/mod_child.mod \
-		$(PM_SHELL_BUILD_DIR)/thinsrv "$(THINSRV)" \
+		$(PM_SHELL_BUILD_DIR)/thinsrv "$(THINSRV)" $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_SHELL_BUILD_DIR)/prog_cat.prg \
 		|| { echo "[FAIL] ParticleMan shell"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan shell"; \
 	else echo "[SKIP] ParticleMan shell: give THINSRV=<path to thinsrv> to run it"; fi
@@ -646,9 +656,9 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs $(PM_KILL_BU
 	@rm -rf $(PM_TREE_DIR)
 	@mkdir -p $(PM_TREE_DIR)/os $(PM_TREE_DIR)/prog/mod
 	@cp $(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_TREE_DIR)/PARTICLE.OS
-	@cp $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_TREE_DIR)/os/shell.mod
+	@cp $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_TREE_DIR)/os/
 	@cp firmware/particleman/boot/boot.cfg firmware/particleman/boot/boot.do $(PM_TREE_DIR)/os/
-	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_TREE_DIR)/prog/
+	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_TREE_DIR)/prog/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/prog/mod/
 	@echo "The boot tree: $(PM_TREE_DIR)"
 

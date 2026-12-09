@@ -309,6 +309,7 @@
 .define DeviceErrOther       10    ; Anything else.
 .define DeviceErrInUse       11    ; The entry is open (ThinServer's IN_USE).
 .define DeviceErrNotEmpty    12    ; A container to delete isn't empty.
+.define DeviceErrFull        13    ; The device has no room left (phase 8, step 3).
 
 ; DeviceEntryType: Types of entry (devices_and_files.md 8.2).
 .define DeviceEntryRegular   0    ; A file.
