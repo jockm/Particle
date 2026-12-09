@@ -322,6 +322,9 @@
 .if (PmCallStopClear) ^ (39)
     TRAP    15
 .endif
+.if (PmCallYield) ^ (40)
+    TRAP    15
+.endif
 .if (PmCallLoad) ^ (240)
     TRAP    15
 .endif
@@ -353,6 +356,9 @@
     TRAP    15
 .endif
 .if (PmProcNameBytes) ^ (16)
+    TRAP    15
+.endif
+.if (PmProcTaskBase) ^ (16)
     TRAP    15
 .endif
 .if (PmProcFlagForeground) ^ (1)
