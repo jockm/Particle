@@ -56,4 +56,18 @@ As built (phase 7, step 3): `firmware/particleman/shell/shell.act`, built as a m
 
 At boot (not when the kernel starts it again, `--restart`) the shell first runs `/boot/os/boot.do` ([devices_and_files.md, 9.3](devices_and_files.md#93-bootdo); phase 7, step 4). `make particleman-sim THINSRV=...` boots psim to the shell from the boot tree (`make particleman-boot-tree`), your terminal as its console: keys go as they are pressed, Ctrl-C and Ctrl-\ to the kernel, and Ctrl-] stops psim; `STUBOS="set console=thinsrv"` types that at StubOS's prompt before the boot.
 
-The file commands, `pwd`, `cd` and `console` come in phase 8. `make test-particleman-shell THINSRV=...` boots a kernel without compiled-in programs, which reads a test `boot.cfg` (`apps/particleman/shell/boot.cfg`) and starts the shell, runs a test `boot.do` (a line of it fails), then types 25 commands at its prompt, and checks that `boot.do` ran once although the shell was started twice.
+As built (phase 8, step 2), the file commands, on any path the kernel resolves ([devices_and_files.md, 9.1](devices_and_files.md#91-the-namespace)):
+
+| Command | As built |
+|---|---|
+| `pwd`, `cd [dir]` | The current directory; `cd` alone goes to `/boot`. A program the shell runs starts in it |
+| `ls [dir]` | Each entry: its size, `<dir>` or `<dev>`, then its name (a directory's ends in `/`); on a file, that file |
+| `stat <path>` | `file, N bytes`, `directory` or `device`, and `read-write` or `read-only` |
+| `mkdir <dir>`, `rmdir <dir>` | `rmdir` removes only an empty directory that is no process's current directory |
+| `rm <file>` | Not a directory: `rmdir` is for those |
+| `cat <file>` | Its bytes, as they are, 1 KiB at a time |
+| `write <file> <text>`, `append <file> <text>` | The text as typed and a newline; `write` replaces the file |
+| `cp <from> <to>`, `mv <from> <to>` | A file onto a file, or into a directory under its own name. `mv` renames; across devices it copies, then removes |
+| `console [device]` | The primary console's device, or moves it: `serial` or `thinsrv/console` (or `/device/serial`, `/device/thinsrv/console`); the old console gets a line saying where it went |
+
+The test types them in a directory it makes, and checks each one's lines and errors. The file commands are built in, as this section lists them; the shell is about 28 KB now. `make test-particleman-shell THINSRV=...` boots a kernel without compiled-in programs, which reads a test `boot.cfg` (`apps/particleman/shell/boot.cfg`) and starts the shell, runs a test `boot.do` (a line of it fails), then types 59 commands at its prompt, and checks that `boot.do` ran once although the shell was started twice.

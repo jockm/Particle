@@ -328,6 +328,9 @@
 .if (PmCallSetEnv) ^ (297)
     TRAP    15
 .endif
+.if (PmCallConsole) ^ (811)
+    TRAP    15
+.endif
 .if (PmCallEnvList) ^ (554)
     TRAP    15
 .endif

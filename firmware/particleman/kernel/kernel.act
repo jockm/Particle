@@ -1074,6 +1074,58 @@ void serveGetTime(u32 core, u32 head, u32 room) {
     reply(core, head, abi.PmTimeBytes, abi.DeviceErrNone, abi.PmTimeBytes);
 }
 
+// Console: the request's bytes, if any, are a device to move the primary
+// console to (kernel.md, 6.5; phase 8, step 2): /device/serial, or
+// /device/thinsrv/console. The old console gets a line saying where it
+// went. The answer is the console's path, and a NUL.
+void serveConsole(u32 core, u32 head, u32 bytes, u32 room) {
+    u32 err = abi.DeviceErrNone;
+    if (bytes > 0) {
+        takeReq(0, bytes);
+        u32 ns = lookup(core);
+        if (ns == NsSerial) {
+            if (conThinsrv) {
+                puts("console: moved to /device/serial\n");
+                conFlush();
+                thinsrv.consoleDetach();
+                conThinsrv = false;
+                serialPuts("console: on the serial port\n");
+            }
+        } else if (ns == NsConsole) {
+            if (!conThinsrv) {
+                if (thinsrv.consoleAttach()) {
+                    serialPuts("console: moved to /device/thinsrv/console\n");
+                    conThinsrv = true;
+                } else {
+                    err = abi.DeviceErrHWError;
+                }
+            }
+        } else if (ns == NsNone) {
+            err = abi.DeviceErrNotFound;
+        } else {
+            err = abi.DeviceErrUnsupported;
+        }
+    }
+    const string serial = "/device/serial";
+    const string window = "/device/thinsrv/console";
+    u32 n = 0;
+    if (conThinsrv) {
+        for (u32 i : 0..window.len) {
+            replyBytes[i] = window[i];
+        }
+        n = window.len;
+    } else {
+        for (u32 i : 0..serial.len) {
+            replyBytes[i] = serial[i];
+        }
+        n = serial.len;
+    }
+    replyBytes[n] = 0;
+    n = n + 1;
+    if (n > room) n = room;
+    reply(core, head, n, err, n);
+}
+
 // The decimal digits of `v` into replyBytes at `at`: where they end
 u32 replyDec(u32 at, u32 v) {
     u32 n = at;
@@ -1416,6 +1468,10 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         serveGetDir(core, head, a4);
     } else if (call == abi.PmCallGetTime) {
         serveGetTime(core, head, a4);
+    } else if (call == abi.PmCallConsole) {
+        u32 bytes = a2;
+        if (bytes > kept * 4) bytes = kept * 4;
+        serveConsole(core, head, bytes, a4);
     } else if (call == abi.PmCallConsoleMode) {
         if (a2 != abi.PmConsoleNormal && a2 != abi.PmConsoleRaw) {
             reply(core, head, 0, abi.PmErrBadArgument, 0);

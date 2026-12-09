@@ -10,7 +10,9 @@
 // stops it.
 //
 // Built-in commands: help (?), ps, fg [--fgoutput] <pid>, bg <pid>,
-// kill [--force] <pid>, echo <text>, set <name> [value], env [name], clear.
+// kill [--force] <pid>, echo <text>, set <name> [value], env [name], clear;
+// and from phase 8: pwd, cd, ls, stat, mkdir, rmdir, rm, cat, write, append,
+// cp, mv and console.
 // Anything else names a program or a mini program to run: `prog args` in the
 // foreground, `&prog args` in the background. Quoting comes later; arguments
 // are split at spaces. At boot it first runs /boot/os/boot.do (phase 7,
@@ -261,6 +263,14 @@ void help() {
     say("  set <name> [value]       sets a variable; without a value, removes it\n");
     say("  env [name]               the variables, or one\n");
     say("  clear                    clears the screen\n");
+    say("  pwd, cd [dir]            the current directory (cd alone: /boot)\n");
+    say("  ls [dir], stat <path>    a directory's entries; one's details\n");
+    say("  mkdir <dir>, rmdir <dir> makes or removes a directory\n");
+    say("  cat <file>               prints a file\n");
+    say("  write <file> <text>      writes a line to a file; append adds one\n");
+    say("  cp <from> <to>           copies a file\n");
+    say("  mv <from> <to>, rm <file>  moves or removes a file\n");
+    say("  console [device]         the console, or moves it: serial, thinsrv/console\n");
     say("  <program> [args]         runs a program (prog/<name>.prg, or a path)\n");
     say("  &<program> [args]        runs it in the background\n");
 }
@@ -501,6 +511,468 @@ void runCmd(u32 skip, bool background) {
     particleman.wait(pid);
 }
 
+// ---------------------------------------------------------------------------
+// The file commands (shell.md; phase 8, step 2). Paths are the kernel's: in
+// the current directory unless they start with '/', with . and .. too.
+// ---------------------------------------------------------------------------
+
+const u32 DataBytes = 1024;             // cat's and cp's blocks, from the heap
+const u32 PathBytes = 256;              // pathA's and pathB's room
+string pathA[256];
+string pathB[256];
+u8 info[64];                            // A meta's answer, or a path on its way
+
+// Word `w` of the line into `p`; false when there is none, or it is too long
+bool wordPath(u32 w, string p) {
+    if (w >= words || wordLen[w] + 1 > PathBytes) return false;
+    for (u32 i : 0..wordLen[w]) {
+        p[i] = line[wordAt[w] + i];
+    }
+    p[wordLen[w]] = 0;
+    return true;
+}
+
+void sayPath(string p) {
+    for (u32 i : 0..p.len) {
+        sayChar(p[i]);
+    }
+}
+
+// "<cmd>: <path>: <why>", a failure
+void fileFailed(string cmd, string p, u32 err) {
+    fail();
+    say(cmd);
+    say(": ");
+    sayPath(p);
+    say(": ");
+    sayFileError(err);
+    say("\n");
+}
+
+void sayFileError(u32 e) {
+    if (e == abi.DeviceErrExists) {
+        say("already there");
+    } else if (e == abi.DeviceErrNotFound) {
+        say("not found");
+    } else if (e == abi.DeviceErrContainer) {
+        say("a directory");
+    } else if (e == abi.DeviceErrReadOnly) {
+        say("read-only");
+    } else if (e == abi.DeviceErrForbidden) {
+        say("not allowed");
+    } else if (e == abi.DeviceErrUnsupported) {
+        say("not supported there");
+    } else if (e == abi.DeviceErrInUse) {
+        say("in use");
+    } else if (e == abi.DeviceErrNotEmpty) {
+        say("not empty");
+    } else if (e == abi.DeviceErrHWError) {
+        say("the device didn't answer");
+    } else {
+        say("error ");
+        sayDec(e);
+    }
+}
+
+void usage(string text) {
+    fail();
+    say("usage: ");
+    say(text);
+    say("\n");
+}
+
+u32 infoWord(u32 at) {
+    return info[at] | (info[at + 1] << 8) | (info[at + 2] << 16) | (info[at + 3] << 24);
+}
+
+// The metadata of `p` into info: its type (an abi.DeviceEntryType value),
+// and the error
+(u32, u32) typeOf(string p) {
+    (_, u32 e) = particleman.meta(p, info);
+    if (e != abi.DeviceErrNone) return (0, e);
+    return (infoWord(abi.PmMetaInfoTypeOffset), e);
+}
+
+// `dir`/`name`'s last part, into `dir` (cp and mv into a directory)
+bool into(string dir, string from) {
+    u32 start = 0;
+    for (u32 i : 0..from.len) {
+        if (from[i] == 47) start = i + 1;
+    }
+    u32 n = dir.len;
+    if (n + 1 + from.len - start + 1 > PathBytes) return false;
+    if (n == 0 || dir[n - 1] != 47) {
+        dir[n] = 47;
+        n = n + 1;
+    }
+    for (u32 i : start..from.len) {
+        dir[n] = from[i];
+        n = n + 1;
+    }
+    dir[n] = 0;
+    return true;
+}
+
+void pwd() {
+    (u32 n, u32 e) = particleman.getDir(buf);
+    for (u32 i : 0..n) {
+        if (buf[i] != 0) sayChar(buf[i]);
+    }
+    say("\n");
+}
+
+// cd [dir]: without one, /boot
+void cd() {
+    if (words > 2) {
+        usage("cd [dir]");
+        return;
+    }
+    if (words == 1) {
+        pathA = "/boot";
+    } else if (!wordPath(1, pathA)) {
+        usage("cd [dir]");
+        return;
+    }
+    (u32 kind, u32 e) = typeOf(pathA);
+    if (e == abi.DeviceErrNone && kind != abi.DeviceEntryContainer) e = abi.DeviceErrContainer;
+    if (e == abi.DeviceErrNone) e = particleman.changeDir(pathA);
+    if (e == abi.DeviceErrContainer) {
+        fail();
+        say("cd: ");
+        sayPath(pathA);
+        say(": not a directory\n");
+    } else if (e != abi.DeviceErrNone) {
+        fileFailed("cd", pathA, e);
+    }
+}
+
+// The decimal `v` right-aligned in `width` columns
+void sayDecIn(u32 v, u32 width) {
+    u32 digits = 1;
+    u32 t = v;
+    while (t >= 10) {
+        t = t / 10;
+        digits = digits + 1;
+    }
+    for (u32 i : digits..width) {
+        sayChar(32);
+    }
+    sayDec(v);
+}
+
+// ls [dir]: each entry, its size or <dir> or <dev>, then its name
+void ls() {
+    if (words > 2) {
+        usage("ls [dir]");
+        return;
+    }
+    if (words == 1) {
+        pathA = ".";
+    } else if (!wordPath(1, pathA)) {
+        usage("ls [dir]");
+        return;
+    }
+    (u32 h, u32 e) = particleman.open(pathA, abi.PmOpenContainer);
+    if (e != abi.DeviceErrNone) {
+        // A file: as stat shows it, on one line
+        (u32 kind, u32 me) = typeOf(pathA);
+        if (me == abi.DeviceErrNone && kind != abi.DeviceEntryContainer) {
+            sayDecIn(infoWord(abi.PmMetaInfoSizeOffset), 9);
+            say("  ");
+            sayPath(pathA);
+            say("\n");
+            return;
+        }
+        fileFailed("ls", pathA, e);
+        return;
+    }
+    while (true) {
+        (u32 n, u32 err) = particleman.readEntry(h, buf);
+        if (err != abi.DeviceErrNone) {
+            fileFailed("ls", pathA, err);
+            break;
+        }
+        if (n == 0) break;
+        u32 kind = word32(abi.PmEntryTypeOffset);
+        if (kind == abi.DeviceEntryContainer) {
+            say("    <dir>");
+        } else if (kind == abi.DeviceEntryRegular) {
+            sayDecIn(word32(abi.PmEntrySizeOffset), 9);
+        } else {
+            say("    <dev>");
+        }
+        say("  ");
+        u32 i = abi.PmEntryBytes;
+        while (i < n && buf[i] != 0) {
+            sayChar(buf[i]);
+            i = i + 1;
+        }
+        if (kind == abi.DeviceEntryContainer) sayChar(47);
+        say("\n");
+    }
+    particleman.close(h);
+}
+
+// stat <path>: what it is, its size, and whether it can be written
+void statCmd() {
+    if (words != 2 || !wordPath(1, pathA)) {
+        usage("stat <path>");
+        return;
+    }
+    (u32 kind, u32 e) = typeOf(pathA);
+    if (e != abi.DeviceErrNone) {
+        fileFailed("stat", pathA, e);
+        return;
+    }
+    sayPath(pathA);
+    if (kind == abi.DeviceEntryContainer) {
+        say(": directory");
+    } else if (kind == abi.DeviceEntryRegular) {
+        say(": file, ");
+        sayDec(infoWord(abi.PmMetaInfoSizeOffset));
+        say(" bytes");
+    } else {
+        say(": device");
+    }
+    if ((infoWord(abi.PmMetaInfoFlagsOffset) & abi.PmMetaCanWrite) != 0) {
+        say(", read-write\n");
+    } else {
+        say(", read-only\n");
+    }
+}
+
+void mkdir() {
+    if (words != 2 || !wordPath(1, pathA)) {
+        usage("mkdir <dir>");
+        return;
+    }
+    u32 e = particleman.makeDir(pathA);
+    if (e != abi.DeviceErrNone) fileFailed("mkdir", pathA, e);
+}
+
+// rmdir <dir>: an empty directory, which is nobody's current directory
+void rmdir() {
+    if (words != 2 || !wordPath(1, pathA)) {
+        usage("rmdir <dir>");
+        return;
+    }
+    (u32 kind, u32 e) = typeOf(pathA);
+    if (e == abi.DeviceErrNone && kind != abi.DeviceEntryContainer) {
+        fail();
+        say("rmdir: ");
+        sayPath(pathA);
+        say(": not a directory\n");
+        return;
+    }
+    if (e == abi.DeviceErrNone) e = particleman.delete(pathA);
+    if (e != abi.DeviceErrNone) fileFailed("rmdir", pathA, e);
+}
+
+// rm <file>: not a directory (rmdir is for those)
+void rm() {
+    if (words != 2 || !wordPath(1, pathA)) {
+        usage("rm <file>");
+        return;
+    }
+    (u32 kind, u32 e) = typeOf(pathA);
+    if (e == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) {
+        fail();
+        say("rm: ");
+        sayPath(pathA);
+        say(": a directory (rmdir removes one)\n");
+        return;
+    }
+    if (e == abi.DeviceErrNone) e = particleman.delete(pathA);
+    if (e != abi.DeviceErrNone) fileFailed("rm", pathA, e);
+}
+
+// cat <file>: its bytes, as they are
+void cat() {
+    if (words != 2 || !wordPath(1, pathA)) {
+        usage("cat <file>");
+        return;
+    }
+    (u32 h, u32 e) = particleman.open(pathA, 0);
+    if (e != abi.DeviceErrNone) {
+        fileFailed("cat", pathA, e);
+        return;
+    }
+    flush();
+    u8 data[] = u8.createArray(DataBytes);
+    while (true) {
+        (u32 n, u32 err) = particleman.readFile(h, data);
+        if (n > 0) particleman.write(data, n);
+        if (err != abi.DeviceErrNone) {
+            fileFailed("cat", pathA, err);
+            break;
+        }
+        if (n < DataBytes) break;
+    }
+    data.destroyArray();
+    particleman.close(h);
+}
+
+// write <file> <text> (it replaces the file), append <file> <text>: the
+// text as typed, and a newline
+void writeCmd(bool append) {
+    if (words < 3 || !wordPath(1, pathA)) {
+        if (append) {
+            usage("append <file> <text>");
+        } else {
+            usage("write <file> <text>");
+        }
+        return;
+    }
+    string cmd[8] = "write";
+    if (append) cmd = "append";
+    if (!append) {
+        (u32 kind, u32 te) = typeOf(pathA);
+        if (te == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) {
+            fileFailed(cmd, pathA, abi.DeviceErrContainer);
+            return;
+        }
+        if (te == abi.DeviceErrNone) {
+            u32 de = particleman.delete(pathA);
+            if (de != abi.DeviceErrNone) {
+                fileFailed(cmd, pathA, de);
+                return;
+            }
+        }
+    }
+    (u32 h, u32 e) = particleman.open(pathA, abi.PmOpenCreate);
+    if (e != abi.DeviceErrNone) {
+        fileFailed(cmd, pathA, e);
+        return;
+    }
+    if (append) {
+        (u32 kind, u32 me) = typeOf(pathA);
+        particleman.relocate(h, infoWord(abi.PmMetaInfoSizeOffset));
+    }
+    (u32 at, u32 n) = rest(2);
+    for (u32 i : 0..n) {
+        buf[i] = line[at + i];
+    }
+    buf[n] = 10;
+    (u32 wrote, u32 we) = particleman.writeFile(h, buf, n + 1);
+    particleman.close(h);
+    if (we != abi.DeviceErrNone) fileFailed(cmd, pathA, we);
+}
+
+// Copies pathA to pathB (a file to a file): the error
+u32 copyFile() {
+    (u32 from, u32 e) = particleman.open(pathA, 0);
+    if (e != abi.DeviceErrNone) return e;
+    (u32 kind, u32 te) = typeOf(pathB);
+    if (te == abi.DeviceErrNone) {
+        u32 de = particleman.delete(pathB);
+        if (de != abi.DeviceErrNone) {
+            particleman.close(from);
+            return de;
+        }
+    }
+    (u32 to, u32 oe) = particleman.open(pathB, abi.PmOpenCreate);
+    if (oe != abi.DeviceErrNone) {
+        particleman.close(from);
+        return oe;
+    }
+    u8 data[] = u8.createArray(DataBytes);
+    u32 err = abi.DeviceErrNone;
+    while (err == abi.DeviceErrNone) {
+        (u32 n, u32 re) = particleman.readFile(from, data);
+        err = re;
+        if (n > 0 && err == abi.DeviceErrNone) {
+            (u32 w, u32 we) = particleman.writeFile(to, data, n);
+            err = we;
+        }
+        if (n < DataBytes) break;
+    }
+    data.destroyArray();
+    particleman.close(to);
+    particleman.close(from);
+    return err;
+}
+
+// The two paths of cp and mv into pathA and pathB; a directory as the second
+// means the first's name in it. False (said why) when there aren't two.
+bool twoPaths(string cmd) {
+    if (words != 3 || !wordPath(1, pathA) || !wordPath(2, pathB)) {
+        fail();
+        say("usage: ");
+        say(cmd);
+        say(" <from> <to>\n");
+        return false;
+    }
+    (u32 kind, u32 e) = typeOf(pathB);
+    if (e == abi.DeviceErrNone && kind == abi.DeviceEntryContainer && !into(pathB, pathA)) {
+        fileFailed(cmd, pathB, abi.PmErrBadArgument);
+        return false;
+    }
+    return true;
+}
+
+// cp <from> <to>: a file, onto a file or into a directory
+void cp() {
+    if (!twoPaths("cp")) return;
+    (u32 kind, u32 e) = typeOf(pathA);
+    if (e == abi.DeviceErrNone && kind != abi.DeviceEntryRegular) e = abi.DeviceErrContainer;
+    if (e != abi.DeviceErrNone) {
+        fileFailed("cp", pathA, e);
+        return;
+    }
+    e = copyFile();
+    if (e != abi.DeviceErrNone) fileFailed("cp", pathB, e);
+}
+
+// mv <from> <to>: a rename; across devices, a file is copied, then removed
+void mv() {
+    if (!twoPaths("mv")) return;
+    u32 e = particleman.rename(pathA, pathB);
+    if (e == abi.DeviceErrUnsupported) {
+        (u32 kind, u32 te) = typeOf(pathA);
+        if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
+            e = copyFile();
+            if (e == abi.DeviceErrNone) e = particleman.delete(pathA);
+        }
+    }
+    if (e != abi.DeviceErrNone) fileFailed("mv", pathA, e);
+}
+
+// console [device]: the primary console, or move it to a device (serial,
+// thinsrv/console, or their paths)
+void consoleCmd() {
+    if (words > 2) {
+        usage("console [/device/serial | /device/thinsrv/console]");
+        return;
+    }
+    pathA = "";
+    if (words == 2) {
+        if (!wordPath(1, pathA)) {
+            usage("console [device]");
+            return;
+        }
+        if (pathA[0] != 47) {
+            // A device's name: in /device
+            pathB = "/device/";
+            u32 n = pathB.len;
+            for (u32 i : 0..pathA.len) {
+                pathB[n + i] = pathA[i];
+            }
+            pathB[n + pathA.len] = 0;
+            pathA = pathB;
+        }
+    }
+    (u32 n, u32 e) = particleman.console(pathA, buf);
+    if (e != abi.DeviceErrNone && words == 2) {
+        fileFailed("console", pathA, e);
+        return;
+    }
+    say("console: ");
+    for (u32 i : 0..n) {
+        if (buf[i] != 0) sayChar(buf[i]);
+    }
+    say("\n");
+}
+
 void command() {
     split();
     if (words == 0) return;
@@ -520,6 +992,32 @@ void command() {
         set();
     } else if (wordIs(0, "env")) {
         env();
+    } else if (wordIs(0, "pwd")) {
+        pwd();
+    } else if (wordIs(0, "cd")) {
+        cd();
+    } else if (wordIs(0, "ls")) {
+        ls();
+    } else if (wordIs(0, "stat")) {
+        statCmd();
+    } else if (wordIs(0, "mkdir")) {
+        mkdir();
+    } else if (wordIs(0, "rmdir")) {
+        rmdir();
+    } else if (wordIs(0, "rm")) {
+        rm();
+    } else if (wordIs(0, "cat")) {
+        cat();
+    } else if (wordIs(0, "write")) {
+        writeCmd(false);
+    } else if (wordIs(0, "append")) {
+        writeCmd(true);
+    } else if (wordIs(0, "cp")) {
+        cp();
+    } else if (wordIs(0, "mv")) {
+        mv();
+    } else if (wordIs(0, "console")) {
+        consoleCmd();
     } else if (wordIs(0, "clear")) {
         sayChar(27);                                    // ESC [2J ESC [H
         say("[2J");

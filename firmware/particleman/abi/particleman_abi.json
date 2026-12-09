@@ -596,6 +596,11 @@
           "doc": "Set an environment variable (out: the name, R2 bytes, then the value; phase 7, step 3; PM-648): StubOS's variables, one environment for the whole system. An empty value removes it. R1 = 0; PmErrNoMemory when the variables' space is full."
         },
         {
+          "name": "PmCallConsole",
+          "value": "0x32B",
+          "doc": "Show or switch the primary console (in-out; phase 8, step 2): the buffer holds a device's path (R2 bytes; 0 to only show it), /device/serial or /device/thinsrv/console, and gets the console's path, ending in a NUL. R1 = its bytes."
+        },
+        {
           "name": "PmCallEnvList",
           "value": "0x22A",
           "doc": "Every environment variable (in; phase 7, step 3): `name=value` strings, each ending in a NUL. R1 = the bytes."
