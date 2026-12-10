@@ -84,7 +84,7 @@ MULTI_NAMES   := $(filter-out ._%,$(notdir $(patsubst %/,%,$(wildcard $(MULTI_RO
 MULTI_BINS    := $(patsubst %,$(BUILD_DIR)/%.bin,$(MULTI_NAMES))
 MULTI_TESTS   := $(filter test_%,$(MULTI_NAMES))
 
-.PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-ghz bench-ghz test-parcore test-parcore-isa test-sim test-sim-cluster compiler-tests test-lint \
+.PHONY: all setup deps-upgrade deps-outdated test test-all test-particle test-particle-isa test-ghz bench-ghz test-parcore test-parcore-isa test-sim test-sim-cluster test-csp compiler-tests test-lint \
         lint lint-asm build generate generate-particle generate-parcore \
         generate-ulx3s ulx3s-bit ulx3s-size ulx3s-timing ulx3s-prog ulx3s-flash ulx3s-term firmware apps clean help \
         parcore-guest parcore-image generate-parcore-ulx3s parcore-bit parcore-size parcore-timing parcore-prog parcore-flash parcore-profile parcore-profile-branches parcore-profile-ghz parcore-profile-ghz-cores \
@@ -119,6 +119,7 @@ help:
 	@echo "  make test-parcore-isa - Build and run official RISC-V ISA tests (rv32ui, rv32um, rv32uzbb)"
 	@echo "  make test-sim         - Run instruction simulator verification"
 	@echo "  make test-sim-cluster - Run the simulator's multi-core (cluster) tests"
+	@echo "  make test-csp         - Channels in Action (CSP), run as psim clusters (apps/act/csp)"
 	@echo "  make compiler-tests   - Run Action compiler unit tests and all test suites in psim"
 	@echo "  make action           - Build the Action compiler ($(ACTION_BIN))"
 	@echo "  make action-lsp       - Build the Action language server ($(ACTION_LSP_BIN))"
@@ -833,7 +834,7 @@ parcore-flash-image: $(PMON_BIN) parcore-image
 # Verification & Test Suites
 # ------------------------------------------------------------------------------
 
-test: test-particle test-parcore test-sim test-sim-cluster test-pmon
+test: test-particle test-parcore test-sim test-sim-cluster test-csp test-pmon
 	@$(DOT_CLEAN_CMD)
 
 # The tests assemble programs with pasm, compare the core with psim, and run
@@ -914,6 +915,28 @@ test-sim-cluster: $(PSIM) $(PASM_BIN)
 	done; \
 	if [ $$failed -ne 0 ]; then exit 1; fi
 	@echo "==> [PASS] All multi-core simulator tests passed."
+
+# Channels and processes in Action (CSP; Documentation/road_to_csp.md): each
+# .act in apps/act/csp builds to build/csp, and each cluster file there runs
+# them, ending with exit 0 and a line "CSP ... OK".
+test-csp: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	@echo "==> Running the CSP tests (channels in Action)..."
+	@mkdir -p $(BUILD_DIR)/csp
+	@for f in apps/act/csp/*.act; do \
+		case "$$(basename "$$f")" in ._*) continue;; esac; \
+		$(PBUILD) "$$f" -o $(BUILD_DIR)/csp/$$(basename "$${f%.act}").bin > /dev/null || { echo "[FAIL] $$f doesn't build"; exit 1; }; \
+	done
+	@failed=0; \
+	for j in apps/act/csp/*.json; do \
+		name=$$(basename "$${j%.json}"); \
+		case "$$name" in ._*) continue;; esac; \
+		out=$$(cd apps/act/csp && ../../../$(PSIM) -C $$name.json --max-cycles 5000000); got=$$?; \
+		if [ $$got -eq 0 ] && echo "$$out" | grep -q "^CSP .* OK$$"; then \
+			echo "  [PASS] $$name: $$(echo "$$out" | grep '^CSP .* OK$$')"; \
+		else echo "  [FAIL] $$name: exit $$got"; echo "$$out" | tail -8; failed=1; fi; \
+	done; \
+	if [ $$failed -ne 0 ]; then exit 1; fi
+	@echo "==> [PASS] All CSP tests passed."
 
 # Tests that must end in a trap other than trap 0. For now each must stop
 # with trap 15 at one of the compiler's checks: by default a bounds check;

@@ -187,6 +187,8 @@ extension _TypeRules on Checker {
       }
       return ('u32', false);
     } else if (expr is CallNode) {
+      final chanOp = chanOps[expr];
+      if (chanOp != null) return chanResultType(chanOp);
       final cv = _callValue(expr);
       if (cv != null) {
         final fn = fnTypes[cv.$2];

@@ -1,6 +1,6 @@
 # Proposal: Channels and Processes in Action
 
-Status: **a proposal for later.** Nothing here is agreed or built. It turns the directions in [Road to CSP](../../road_to_csp.md) into one concrete design, to argue with when the time comes. It comes after the silicon work in [Road to GHz](../../road_to_ghz.md) (700 MHz at 130 nm first).
+Status: **being built for ParticleMan's phase 9** (PM-673 to 677): typed channels as written here (`in chan<T>`, `out chan<T>`), on Particle first, in the order layer 1, layer 2, layer 4, then layer 5 in ParticleMan; `spawn` starts a `process` of the same program. **Layer 1 is built** (Particle): the types, `send`, `trySend`, `recv`, `recv(x)`, `tryRecv`, `ready`, `count`, and two additions: `chan<T>.input(n)` and `chan<T>.output(n)`, the ends of a local channel number, until networks and `spawn` hand them out. Moving ends (one sender, one receiver) comes with `spawn`; the LLVM target and layer 3 come later. The guide's [3.16](../../action-language-guide.md#316-channels) describes what is built. The rest of this document was written before any of it, and turns the directions in [Road to CSP](../../road_to_csp.md) into one concrete design, to argue with when the time comes. It comes after the silicon work in [Road to GHz](../../road_to_ghz.md) (700 MHz at 130 nm first).
 
 ## Summary
 

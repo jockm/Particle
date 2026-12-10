@@ -1,0 +1,88 @@
+// apps/act/csp/l1_boss.act
+//act:build particle
+// CSP layer 1 (channels), core 0 of the l1 cluster (l1.json): it sends
+// numbers and records to the worker (core 1) and checks what comes back,
+// through typed channel ends. Prints "CSP L1 OK" when all of it is right,
+// then ends with TRAP 0; the worker ends when it is sent 0.
+
+type Job {
+    u32 id;
+    s32 x;
+    s32 y;
+}
+
+void print_char(u8 ch) {
+    writeFifo(0, ch);
+}
+
+void print_str(string s) {
+    u32 i = 0;
+    while (s[i] != 0) {
+        print_char(s[i]);
+        i = i + 1;
+    }
+}
+
+void print_dec(u32 v) {
+    if (v >= 10) print_dec(v / 10);
+    print_char(48 + v % 10);
+}
+
+// An end given to a function: borrowed, of the same type
+u32 squareOf(out chan<u32> to, in chan<u32> from, u32 n) {
+    to.send(n);
+    return from.recv();
+}
+
+u32 main() {
+    out chan<u32> toW = chan<u32>.output(1);
+    in chan<u32> fromW = chan<u32>.input(2);
+    out chan<Job> jobs = chan<Job>.output(3);
+    u32 ok = 1;
+
+    // Scalars: the worker squares each
+    u32 sum = 0;
+    for (u32 n : 1..6) {
+        sum = sum + squareOf(toW, fromW, n);
+    }
+    print_str("squares 1..5: ");
+    print_dec(sum);
+    print_str("\n");
+    if (sum != 55) ok = 0;
+
+    // Records: three words a message, never split; the worker answers x*y+id
+    Job j;
+    for (u32 i : 0..4) {
+        j.id = i;
+        j.x = 3 + i;
+        j.y = 0 - 2;
+        jobs.send(j);
+    }
+    // id + x * y: -6, -7, -8, -9, as u32s; their sum wraps to 0 - 30
+    u32 total = 0;
+    for (u32 i : 0..4) {
+        total = total + fromW.recv();
+    }
+    print_str("jobs: 4 answers\n");
+    if (total + 30 != 0) ok = 0;
+
+    // tryRecv on nothing, ready, count
+    u32 x = 99;
+    if (fromW.tryRecv(x) || x != 99) ok = 0;
+    if (!toW.ready()) ok = 0;
+    toW.send(100);              // the worker answers 100*100 and 7
+    while (fromW.count() < 2) {
+    }
+    u32 got = 0;
+    if (!fromW.tryRecv(got) || got != 10000) ok = 0;
+    if (fromW.recv() != 7) ok = 0;
+    if (!toW.trySend(0)) ok = 0;   // stop
+
+    if (ok == 1) {
+        print_str("CSP L1 OK\n");
+    } else {
+        print_str("CSP L1 FAILED\n");
+    }
+    trap(0);                    // Ends this core's run
+    return ok;
+}

@@ -1,0 +1,26 @@
+{
+  "topology": "point_to_point_fifo",
+  "cores": [
+    {
+      "id": 0,
+      "name": "boss",
+      "binary": "../../../build/csp/l1_boss.bin",
+      "fifo_connections": {
+        "tx": [
+          {"channel": 1, "target_core": 1, "target_channel": 1},
+          {"channel": 3, "target_core": 1, "target_channel": 3}
+        ]
+      }
+    },
+    {
+      "id": 1,
+      "name": "worker",
+      "binary": "../../../build/csp/l1_worker.bin",
+      "fifo_connections": {
+        "tx": [
+          {"channel": 2, "target_core": 0, "target_channel": 2}
+        ]
+      }
+    }
+  ]
+}

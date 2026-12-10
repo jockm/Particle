@@ -293,6 +293,9 @@ class VarDeclNode extends AstNode {
   /// Declared in a block inside the function's outermost one: its storage
   /// may have been used by an earlier block, so its declaration clears it.
   bool nested = false;
+  /// `in chan<T> name` or `out chan<T> name` (CSP layer 1): a channel end,
+  /// stored as a u32 (its channel number); null for any other variable.
+  ChanType? chanType;
   VarDeclNode(this.typeName, this.isPtr, this.name,
       [this.initExpr, this.isConst = false, this.isVolatile = false]);
   @override
@@ -315,8 +318,42 @@ class Param {
   /// The number of `[]` of an open array: `T m[][]` is 2. For a string the
   /// last is its capacity, as in `string names[3][8]`.
   int openRank = 1;
+  /// A channel end parameter (CSP layer 1), passed as its channel number.
+  ChanType? chanType;
   Param(this.type, this.isPtr, this.name, [this.isOpenArr = false]);
 }
+
+// ------------------------------------------------------------------------------
+// Channels (CSP layer 1; Documentation/Proposals/Action/action_csp_proposal.md)
+// ------------------------------------------------------------------------------
+
+/// A channel end's type: `in chan<T>` (receiving) or `out chan<T>` (sending),
+/// T the message type. The variable itself is a u32, its channel number; the
+/// channel pass (channels.dart) checks how it is used and turns its method
+/// calls into channel operations.
+class ChanType {
+  final bool isIn;
+  final String elem;
+  const ChanType(this.isIn, this.elem);
+  String get shown => '${isIn ? 'in' : 'out'} chan<$elem>';
+  bool sameAs(ChanType o) => isIn == o.isIn && elem == o.elem;
+}
+
+/// A channel operation the channel pass made: `make` (chan<T>.input(n) or
+/// .output(n)), `send`, `trySend`, `recv` (a value), `recvInto` (recv(x)),
+/// `tryRecv`, `ready`, `count`. The call's first argument is the channel end
+/// (but for make, the number).
+class ChanOp {
+  final String op;
+  final ChanType type;
+  const ChanOp(this.op, this.type);
+}
+
+/// The channel operation of a call the channel pass made, if it is one.
+final chanOps = Expando<ChanOp>('chanOp');
+
+/// The name of such a call: `__chan_send` and so on.
+String chanCallName(String op) => '__chan_$op';
 
 /// The built-in `osCall` (PM-647): ParticleMan's OS call, `TRAP 1` with the
 /// call in R1 and its arguments in R2-R4, giving R1 (the result) and R2 (the

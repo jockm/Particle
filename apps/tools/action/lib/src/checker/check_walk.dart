@@ -1105,6 +1105,11 @@ extension _CheckWalk on Checker {
       return;
     }
 
+    final chanOp = chanOps[expr];
+    if (chanOp != null) {
+      _checkChanOp(expr, chanOp);
+      return;
+    }
     if (target.isHosted && const ['readFifo', 'writeFifo', 'tryReadFifo'].contains(expr.name) &&
         !funcSignatures.containsKey(expr.name)) {
       throw CompileError(
@@ -1186,6 +1191,73 @@ extension _CheckWalk on Checker {
 
   /// An inline function's body, checked in place with its parameters and
   /// locals added to the caller's scope (see [CodeGen._genCall]).
+  // A channel operation (CSP layer 1; channels.dart)
+  void _checkChanOp(CallNode expr, ChanOp op) {
+    final elem = op.type.elem;
+    _checkChanElem(elem);
+    if (op.op == 'make') {
+      _checkExpr(expr.args[0]);
+      return;
+    }
+    _checkExpr(expr.args[0]);
+    final scalar = _chanScalars.contains(elem);
+    switch (op.op) {
+      case 'send':
+      case 'trySend':
+        _checkExpr(expr.args[1]);
+        _checkArgValue(expr.args[1], ParamSig(elem, false, false));
+      case 'recv':
+        if (!scalar) {
+          throw CompileError("recv() gives a scalar; a message of $elem is received into a "
+              'value: c.recv(x)');
+        }
+      case 'recvInto':
+      case 'tryRecv':
+        final x = expr.args[1];
+        _checkWritable(x);
+        _checkLvalue(x);
+        final (t, isPtr) = _getExprType(x);
+        if (isPtr || cleanName(t) != elem) {
+          throw CompileError("${op.op == 'tryRecv' ? 'tryRecv' : 'recv'}(x): x must be a $elem, "
+              'the channel\'s message type');
+        }
+    }
+  }
+
+  static const _chanScalars = {'u8', 's8', 'u16', 's16', 'u32', 's32', 'bool'};
+
+  /// A message type: a scalar, or a type whose fields are scalars, fixed
+  /// arrays of them, or such types, at most 64 words in all
+  void _checkChanElem(String elem) {
+    int words(String t, Set<String> seen) {
+      if (_chanScalars.contains(t)) return 1;
+      final td = _typeDefs[t];
+      if (td == null || seen.contains(t)) {
+        throw CompileError("chan<$elem>: a message is a scalar (u8 to u32, s8 to s32, bool) or a "
+            "type of them; '$t' is not");
+      }
+      var bytes = 0;
+      for (final f in td.fields) {
+        if (f.isPtr || f.isArrayRef || f.isRefArray || cleanName(f.type) == 'string') {
+          throw CompileError("chan<$elem>: a message carries values, never references, and "
+              "'$t.${f.name}' is one");
+        }
+        var n = 1;
+        final d = f.dim;
+        if (d is int) n = d;
+        if (d is List<int>) n = d.fold(1, (a, b) => a * b);
+        final ft = cleanName(f.type);
+        bytes += (_chanScalars.contains(ft) ? 4 : words(ft, {...seen, t}) * 4) * n;
+      }
+      return (bytes + 3) ~/ 4;
+    }
+
+    if (words(elem, {}) > 64) {
+      throw CompileError("chan<$elem>: a message is at most 64 words (a quarter of a channel's "
+          'buffer), so a sender never waits for room that cannot come');
+    }
+  }
+
   void _checkInlineCall(CallNode expr, FuncDeclNode func) {
     if (_inlineExpanding.contains(func.name)) {
       final through = _inlineExpanding.skipWhile((n) => n != func.name).skip(1).toList();
