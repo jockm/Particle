@@ -161,6 +161,7 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 | `/boot/os` | OS files: OS modules (the shell, drivers, monitors), logs, configuration, `boot.cfg`, `boot.do` |
 | `/boot/temp` | Temporary files, deleted at boot |
 | `/boot/test` | The test programs, in the sim's boot tree only (PM-662) |
+| `/boot/...`, anything else | Files from `firmware/particleman/boot/files` and your own `PM_BOOT_FILES` folder, in the sim's boot tree ([programs.md](programs.md#adding-files-to-the-boot-tree)) |
 | `/device` | Loaded public drivers |
 | `/device/thinsrv/files`, `/clock`, `/ui`, `/net` | ThinServer's four jobs |
 | `/device/sd` | The SD card, if present |

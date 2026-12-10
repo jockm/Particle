@@ -222,6 +222,15 @@ pub (u32, u32) console(string path, u8 buf[]) {
     return (r, e);
 }
 
+// Gives the caller a window of its own on ThinServer, titled `title` (phase
+// 8, step 4; PM-663, PM-664): a terminal, where print and read go from then
+// on, with its own Ctrl-C. It stays open after the program ends. The error:
+// abi.DeviceErrUnsupported when the server has no terminal.
+pub u32 window(string title) {
+    (_, u32 e) = osCall(abi.PmCallWindow, 0, title, title.len);
+    return e;
+}
+
 u32 word(u32 at) {
     return scratch[at] | (scratch[at + 1] << 8) | (scratch[at + 2] << 16) | (scratch[at + 3] << 24);
 }

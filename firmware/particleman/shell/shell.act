@@ -255,7 +255,7 @@ bool wordIs(u32 w, string s) {
 void help() {
     say("Built-in commands:\n");
     say("  help, ?                  these\n");
-    say("  ps                       the processes: PID, state, name, [FG] [OUT]\n");
+    say("  ps                       the processes: PID, state, name, [FG] [OUT] [WIN]\n");
     say("  fg [--fgoutput] <pid>    gives pid the console; or lets it print too\n");
     say("  bg <pid>                 mutes pid, and takes the console back\n");
     say("  kill [--force] <pid>     stops pid; or resets it at once\n");
@@ -271,6 +271,7 @@ void help() {
     say("  cp <from> <to>           copies a file\n");
     say("  mv <from> <to>, rm <file>  moves or removes a file\n");
     say("  console [device]         the console, or moves it: serial, thinsrv/console\n");
+    say("  run [--window] <program> runs it; with --window, in a window of its own\n");
     say("  <program> [args]         runs a program (prog/<name>.prg, or a path)\n");
     say("  &<program> [args]        runs it in the background\n");
 }
@@ -317,6 +318,7 @@ void ps() {
         }
         if ((flags & abi.PmProcFlagForeground) != 0) say(" [FG]");
         if ((flags & abi.PmProcFlagOutput) != 0) say(" [OUT]");
+        if ((flags & abi.PmProcFlagWindow) != 0) say(" [WIN]");
         if ((flags & abi.PmProcFlagStopAsked) != 0) say(" [STOPPING]");
         say("\n");
         at = at + each;
@@ -472,6 +474,28 @@ void env() {
 // Runs the line from word `w` (its first byte `skip` bytes in): in the
 // foreground, waiting for it, or in the background
 void runCmd(u32 skip, bool background) {
+    runWith(skip, background, false);
+}
+
+// run [--window] <program> [args] (phase 8, step 4; PM-664): with --window,
+// the program gets a window of its own and runs beside the shell, as & does
+void runBuiltin() {
+    if (words >= 2 && wordIs(1, "--window")) {
+        if (words < 3) {
+            usage("run [--window] <program> [args]");
+            return;
+        }
+        runWith(wordAt[2] - wordAt[0], true, true);
+        return;
+    }
+    if (words < 2) {
+        usage("run [--window] <program> [args]");
+        return;
+    }
+    runWith(wordAt[1] - wordAt[0], false, false);
+}
+
+void runWith(u32 skip, bool background, bool window) {
     (u32 at, u32 n) = rest(0);
     at = at + skip;
     n = n - skip;
@@ -489,6 +513,7 @@ void runCmd(u32 skip, bool background) {
     }
     u32 flags = 0;
     if (background) flags = abi.PmRunBackground;
+    if (window) flags = flags | abi.PmRunWindow;
     (u32 pid, u32 err) = particleman.runLine(buf, n, flags);
     if (err != abi.DeviceErrNone) {
         fail();
@@ -1022,6 +1047,8 @@ void command() {
         mv();
     } else if (wordIs(0, "console")) {
         consoleCmd();
+    } else if (wordIs(0, "run")) {
+        runBuiltin();
     } else if (wordIs(0, "clear")) {
         sayChar(27);                                    // ESC [2J ESC [H
         say("[2J");

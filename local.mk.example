@@ -16,6 +16,12 @@
 # Without it, the tests that need it are skipped.
 # THINSRV = ../ThinServer/target/debug/thinsrv
 
+# A folder of your own whose files and folders make particleman-boot-tree
+# (and so make particleman-sim) copies into the boot tree, as /boot/...:
+# my_boot/prog/x.prg becomes /boot/prog/x.prg. Outside the checkout, or in
+# a folder git ignores. (Documentation/ParticleMan/programs.md)
+# PM_BOOT_FILES = ../my_boot
+
 # --- Tools --------------------------------------------------------------------
 
 # DART      = dart

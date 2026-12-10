@@ -308,6 +308,158 @@ void putProc(u32 p) {
     putDec(p);
 }
 
+// ---------------------------------------------------------------------------
+// The processes' windows (phase 8, step 4; PM-663 to 666): a terminal on
+// ThinServer, on session 1 + the process's id. Its console writes and reads
+// go there and never to the console; it is never the console's foreground;
+// keys typed there are its own, Ctrl-C and Ctrl-\ too. It stays open after
+// the program ends, until the person closes it, or the next program with a
+// window on that process id replaces it.
+// ---------------------------------------------------------------------------
+
+bool procWin[20];                       // It has a window, and runs
+bool winKept[20];                       // Its window is kept after it ended
+const u32 WinBufBytes = 128;
+u8 winBuf[2560];                        // MaxProcs * WinBufBytes: keys typed, not yet read
+u32 winHead[20];
+u32 winCount[20];
+u8 winOut[2100];                        // A write, with each newline as CR LF
+bool winAtLineStart[20];                // Its window's last byte was a newline
+
+// Gives process p a window titled `title` (its first `n` bytes): the error
+u32 openWindow(u32 p, u8 title[], u32 n) {
+    if (!thinsrv.isUp()) return abi.DeviceErrHWError;
+    if (n > 64) n = 64;
+    for (u32 i : 0..n) {
+        pathBuf[i] = title[i];
+    }
+    pathBuf[n] = 0;
+    u32 err = thinsrv.windowOpen(p + 1, pathBuf);
+    if (err != abi.DeviceErrNone) return err;
+    procWin[p] = true;
+    winKept[p] = false;
+    winAtLineStart[p] = true;
+    winHead[p] = 0;
+    winCount[p] = 0;
+    // Never the console's foreground (PM-666)
+    if (consoleOwner == p) consoleOwner = procParent[p];
+    return abi.DeviceErrNone;
+}
+
+// Writes `n` bytes of `data` to process p's window, each newline as CR LF
+// (it is a terminal)
+void winWrite(u32 p, u8 data[], u32 n) {
+    u32 k = 0;
+    for (u32 i : 0..n) {
+        if (data[i] == 10) {
+            winOut[k] = 13;
+            k = k + 1;
+        }
+        winOut[k] = data[i];
+        k = k + 1;
+        if (k >= 2048) {
+            thinsrv.windowWrite(p + 1, winOut[..k]);
+            k = 0;
+        }
+    }
+    if (k > 0) thinsrv.windowWrite(p + 1, winOut[..k]);
+    if (n > 0) winAtLineStart[p] = data[n - 1] == 10;
+}
+
+void winSay(u32 p, string s) {
+    u32 n = 0;
+    while (s[n] != 0) {
+        replyBytes[n] = s[n];
+        n = n + 1;
+    }
+    winWrite(p, replyBytes, n);
+}
+
+// Process p ended: its window says so, and is kept (PM-665)
+void windowEnded(u32 p, u32 status) {
+    if (!procWin[p]) return;
+    procWin[p] = false;
+    winKept[p] = true;
+    const string hex = "0123456789ABCDEF";
+    const string head = "\n[ended: exit 0x";
+    u32 n = 0;
+    u32 skip = 0;
+    if (winAtLineStart[p]) skip = 1;    // No blank line
+    for (u32 i : skip..head.len) {
+        replyBytes[n] = head[i];
+        n = n + 1;
+    }
+    for (u32 i : 0..8) {
+        replyBytes[n] = hex[(status >> ((7 - i) * 4)) & 15];
+        n = n + 1;
+    }
+    replyBytes[n] = 93;                 // ']'
+    replyBytes[n + 1] = 10;
+    winWrite(p, replyBytes, n + 2);
+}
+
+// Keys typed in the windows: Ctrl-\ always, and Ctrl-C unless the process is
+// in raw mode, stop it (as at the console); the rest are kept for its reads.
+// A window the person closed is closed; if its program still runs, it is
+// asked to stop, as a terminal that goes away stops what runs in it.
+void pollWindows() {
+    for (u32 p : 0..MaxProcs) {
+        if ((procWin[p] || winKept[p]) && thinsrv.windowClosed(p + 1)) {
+            thinsrv.windowClose(p + 1);
+            winKept[p] = false;
+            if (procWin[p]) {
+                procWin[p] = false;
+                putProc(p);
+                puts(": its window was closed, so it is asked to stop\n");
+                if (procState[p] != ProcFree) kill(p, false);
+            }
+        }
+        while (thinsrv.windowAvail(p + 1) > 0) {
+            u32 c = thinsrv.windowGet(p + 1);
+            if (!procWin[p]) {
+                // A kept window: what is typed there goes nowhere
+            } else if (c == 28 || (c == 3 && conMode[p] == abi.PmConsoleNormal)) {
+                if (c == 3) {
+                    winSay(p, "^C\n");
+                } else {
+                    winSay(p, "^\\\n");
+                }
+                if (procState[p] != ProcFree) kill(p, stopAsked[p] != 0);
+            } else if (winCount[p] < WinBufBytes) {
+                winBuf[p * WinBufBytes + (winHead[p] + winCount[p]) % WinBufBytes] = c;
+                winCount[p] = winCount[p] + 1;
+            }
+        }
+        if (procWin[p]) serveWindowRead(p);
+    }
+}
+
+// Process p's read from its window, once there is input: shown in the
+// window unless p is in raw mode (as takeInput does at the console)
+void serveWindowRead(u32 p) {
+    if (readRoom[p] == 0 || winCount[p] == 0) return;
+    u32 n = 0;
+    while (n < readRoom[p] && winCount[p] > 0) {
+        u32 c = winBuf[p * WinBufBytes + winHead[p]];
+        if (c == 13) c = 10;            // Enter comes as CR
+        replyBytes[n] = c;
+        winHead[p] = (winHead[p] + 1) % WinBufBytes;
+        winCount[p] = winCount[p] - 1;
+        n = n + 1;
+    }
+    readRoom[p] = 0;
+    procState[p] = ProcRunning;
+    if (conMode[p] == abi.PmConsoleNormal) {
+        // Echo: replyBytes is the answer, so copy it first
+        for (u32 i : 0..n) {
+            echoBuf[i] = replyBytes[i];
+        }
+        winWrite(p, echoBuf, n);
+    }
+    reply(p, readHeader[p], n, 0, n);
+}
+u8 echoBuf[2048];
+
 // Reads what console input has come (PM-640): Ctrl-\ always, and Ctrl-C
 // unless the foreground process is in raw mode, stop the foreground
 // process; the rest is kept for reads
@@ -1492,6 +1644,7 @@ void serveProcesses(u32 core, u32 head, u32 room) {
             if (consoleOwner == c) flags = flags | abi.PmProcFlagForeground;
             if (stopAsked[c] != 0) flags = flags | abi.PmProcFlagStopAsked;
             if (procOutput[c]) flags = flags | abi.PmProcFlagOutput;
+            if (procWin[c]) flags = flags | abi.PmProcFlagWindow;
             replyWord(n + abi.PmProcEntryCoreOffset, c);
             replyWord(n + abi.PmProcEntryStateOffset, procState[c]);
             replyWord(n + abi.PmProcEntryFlagsOffset, flags);
@@ -1562,7 +1715,12 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     if (call == abi.PmCallConsoleWrite) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
-        if (core == consoleOwner || procOutput[core]) {
+        if (procWin[core]) {
+            for (u32 i : 0..bytes) {
+                echoBuf[i] = reqByte(i);
+            }
+            winWrite(core, echoBuf, bytes);
+        } else if (core == consoleOwner || procOutput[core]) {
             for (u32 i : 0..bytes) {
                 putc(reqByte(i));
             }
@@ -1584,6 +1742,8 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             readRoom[core] = 0;
             procState[core] = ProcRunning;
             reply(core, head, 0, 0, 0);
+        } else if (procWin[core]) {
+            serveWindowRead(core);          // Keys already typed in its window
         }
     } else if (call == abi.PmCallGetArgs) {
         u32 count = procArgsLen[core];
@@ -1762,8 +1922,43 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         for (u32 i : 0..n) {
             cmdBuf[i] = reqByte(i);
         }
-        (u32 target, u32 err) = runCommand(n, core, (a2 & abi.PmRunBackground) != 0);
+        bool win = (a2 & abi.PmRunWindow) != 0;
+        (u32 target, u32 err) = runCommand(n, core, (a2 & abi.PmRunBackground) != 0 || win);
+        if (err == abi.DeviceErrNone && win) {
+            // Titled by its name (PM-664): the first argument, without its path
+            u32 from = target * ArgBytes;
+            u32 at = from;
+            while (at < from + procArgsLen[target] && procArgs[at] != 0) {
+                if (procArgs[at] == 47) from = at + 1;
+                at = at + 1;
+            }
+            u32 k = 0;
+            for (u32 i : from..at) {
+                echoBuf[k] = procArgs[i];
+                k = k + 1;
+            }
+            u32 werr = openWindow(target, echoBuf, k);
+            if (werr != abi.DeviceErrNone) {
+                putProc(target);
+                puts(": no window (");
+                if (werr == abi.DeviceErrUnsupported) {
+                    puts("the server has no terminal");
+                } else {
+                    puts("no server");
+                }
+                puts("), so it uses the console\n");
+            }
+        }
         reply(core, head, target, err, 0);
+    } else if (call == abi.PmCallWindow) {
+        u32 n = a4;
+        if (n > kept * 4) n = kept * 4;
+        for (u32 i : 0..n) {
+            echoBuf[i] = reqByte(i);
+        }
+        u32 err = abi.DeviceErrNone;
+        if (!procWin[core]) err = openWindow(core, echoBuf, n);
+        reply(core, head, 0, err, 0);
     } else if (call == abi.PmCallWait) {
         if (stopAsked[core] != 0) {
             reply(core, head, 0, abi.PmErrInterrupted, 0);       // As a read
@@ -1927,6 +2122,7 @@ void ended(u32 core, u32 status) {
     }
     if (consoleOwner == core) consoleOwner = procParent[core];
     procOutput[core] = false;
+    windowEnded(core, status);
     if (shellWanted && core == shellPid) shellEnded();
 }
 
@@ -3277,6 +3473,7 @@ u32 main() {
         if (core == 1) {
             thinsrv.drain();
             thinsrv.housekeeping();
+            pollWindows();
             if (conThinsrv && !thinsrv.consoleUp()) consoleToSerial("thinsrv's session is lost");
             checkStops();
             continue;

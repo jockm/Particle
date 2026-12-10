@@ -36,6 +36,16 @@ A session is a window and a set of file handles. Session `1 + core number`: the 
 
 **As decided (639):** every program's files go through the kernel's session, 1, and the kernel closes a program's files when it ends. A program gets a session of its own, and its window, only when it shows a window (phase 8), so a program that only reads files opens none.
 
+**As built (phase 8, step 4; PM-663 to 666).** A process's window is a terminal (ThinServer's console, `THINS_CAP_CONSOLE`) on session 1 + its process id: worker 2's is session 3, task 17's session 18. The kernel opens it (`SESSION_OPEN`, titled by the program's name, then `CONSOLE_ATTACH` with a reset) when the program asks (`PmCallWindow`, `particleman.window(title)`) or the shell runs it with `run --window` (`PmRunWindow`, PM-664); workers have no network of their own, so the kernel talks to ThinServer for every window, through the same driver. Files still go through the kernel's session (639). The kernel pings each window it keeps, with its own. In ThinServer's own window, a session's terminal opens with its "80x25 Console" button.
+
+* **Its writes and reads** go to the window and never to the console, each newline as CR LF; its reads are echoed there unless it is in raw mode. It is never the console's foreground (PM-666), and nothing mutes it.
+* **Keys typed in it** are its own: Ctrl-C and Ctrl-\ there stop it, as at the console (PM-666). Each `CONSOLE_RX` is acknowledged, and one sent again dropped, per session.
+* **When it ends** (PM-665) the window says `[ended: exit 0x...]` and stays open, so its output can still be read: until the person closes it, or the next program with a window on the same process id reuses the session (`SESSION_OPEN` starts it afresh).
+* **Closing it** (ThinServer's `UI_EVT` `WINDOW_CLOSE`, acknowledged) closes the session. If its program still runs, the kernel asks it to stop, as a terminal that goes away stops what runs in it, and says so on the console (`worker 2: its window was closed, so it is asked to stop`). A window whose ping goes unanswered is taken as closed too.
+* Without a terminal on the server, `PmCallWindow` answers `DeviceErrUnsupported`, and `run --window` runs the program on the console, saying why.
+
+`make test-particleman-window THINSRV=...` checks all of it through a relay that plays the person at the windows (`apps/particleman/shell/window_test.py`); it is skipped with a thinsrv that has no terminal. Widgets in a window (ThinServer's display lists) come next (PM-663 C).
+
 **Keeping windows open (PM-637).** thinsrv closes a session that has been idle for `session_idle_timeout_ms` (60 seconds by default). Each window keeps itself alive: the kernel pings its own session (the console's) on the I/O core's tick (`PmNotifyKindTick`, until the per-core timer, 410); a program with a window of its own keeps that one alive itself.
 
 ### 10.4 What ParticleMan asked ThinServer for

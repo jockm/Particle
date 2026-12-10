@@ -606,6 +606,11 @@
           "doc": "Every environment variable (in; phase 7, step 3): `name=value` strings, each ending in a NUL. R1 = the bytes."
         },
         {
+          "name": "PmCallWindow",
+          "value": "0x12C",
+          "doc": "Give the caller a window of its own on ThinServer (out: its title; phase 8, step 4; PM-663, PM-664): a terminal on session 1 + its process id, where its console writes and reads go from then on, with its own Ctrl-C and Ctrl-\\ (PM-666). It stays open after the program ends (PM-665). R1 = 0; DeviceErrUnsupported when the server has no console, DeviceErrHWError without a server."
+        },
+        {
           "name": "PmCallLoad",
           "value": "0xF0",
           "doc": "Internal: core 0 loading an image into a worker (PmLoad layout)."
@@ -667,6 +672,11 @@
           "name": "PmRunBackground",
           "value": 1,
           "doc": "Leave the console where it is: the program runs muted (&program in the shell)."
+        },
+        {
+          "name": "PmRunWindow",
+          "value": 2,
+          "doc": "Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664)."
         }
       ]
     },
@@ -724,6 +734,11 @@
           "name": "PmProcFlagOutput",
           "value": 4,
           "doc": "PmProcEntry Flags: it may print without the console (fg --fgoutput; phase 7, step 3)."
+        },
+        {
+          "name": "PmProcFlagWindow",
+          "value": 8,
+          "doc": "PmProcEntry Flags: it has a window of its own (phase 8, step 4)."
         }
       ]
     },

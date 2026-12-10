@@ -100,7 +100,7 @@ As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a pro
 
 **The console is the serial port** (609), and it belongs to the kernel: StubOS, the kernel's messages, the shell and the foreground program all use it. In psim it is channel 0.
 
-**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background (with the shell, phase 7); Ctrl-C stops it, unless it is in raw mode (below). A process's ThinServer window (section [10.3](network.md#103-sessions)) is separate from the console and isn't muted.
+**Ownership,** as Mr4OS: the foreground process gets keyboard input and exclusive output; background processes are muted unless `fg --fgoutput` lets them through. Ctrl-Z sends the foreground to the background (with the shell, phase 7); Ctrl-C stops it, unless it is in raw mode (below). A process's ThinServer window (section [10.3](network.md#103-sessions)) is separate from the console and isn't muted. As built (phase 8, step 4): a process with a window of its own writes and reads there, never on the console, and is never the console's foreground; Ctrl-C and Ctrl-\ typed in its window stop it (PM-666).
 
 **The console keys** (PM-640, PM-643). Each process's console is in one of two modes, normal unless it asks for raw:
 
