@@ -127,6 +127,15 @@ STEPS = [
     # The standard programs (programs.md)
     (PROMPT, "hello one two\n"),
     (PROMPT, "prog/mod/greet.mod Ada\n"),
+    # Libraries in a worker (phase 9, step 1): from /boot/lib, from the
+    # program's own folder first, and not found
+    (PROMPT, "sum 1 2 3 40\n"),
+    (PROMPT, "mv /boot/lib/numbers.mod /boot/lib/away.mod\n"),
+    (PROMPT, "sum 5\n"),
+    (PROMPT, "cp /boot/lib/away.mod /boot/prog/numbers.mod\n"),
+    (PROMPT, "sum 7 8\n"),
+    (PROMPT, "rm /boot/prog/numbers.mod\n"),
+    (PROMPT, "mv /boot/lib/away.mod /boot/lib/numbers.mod\n"),
     (PROMPT, "kill 16\n"),
     ("shell: starting it again", ""),
     (PROMPT, "kill 16\n"),
@@ -171,7 +180,7 @@ WANT = [
     "usage: kill [--force] <pid>",
     "Built-in commands:",
     "> pwd\n/boot\n",
-    "  PARTICLE.OS\n    <dir>  os/\n",
+    "  PARTICLE.OS\n    <dir>  lib/\n    <dir>  os/\n",
     "> ls\n    <dir>  boot/\n    <dir>  device/\n",
     "/boot: directory",
     "> pwd\n/boot/work\n",
@@ -205,6 +214,9 @@ WANT = [
     "> ls /device/ram\n> hello",
     "hello from a worker\none\ntwo\nworker 2: exit 0x00000002",
     "greetings, Ada\ntask 17: exit 0x00000000",
+    "sum: 46 (6 calls to numbers)\nworker 2: exit 0x0000002E",
+    "run: library numbers: not found (in the program's folder, or /boot/lib)\nsum: ",
+    "sum: 15 (4 calls to numbers)\nworker 2: exit 0x0000000F",
     "task 16: stopped, exit 0x0000FF03",
     "shell: starting it again",
     "task 16: started",
@@ -220,7 +232,7 @@ ONCE = "boot.do ran"
 def main(argv):
     psim, cluster, os_image, shell_mod, boot_cfg, boot_do, prog_child, mod_child, work = argv[:9]
     thinsrv = argv[9] if len(argv) > 9 else ""
-    ram_mod, prog_cat, hello, greet = argv[10:14]
+    ram_mod, prog_cat, hello, greet, sum_prg, numbers = argv[10:16]
     if not thinsrv:
         print("Skipped: the shell (give THINSRV=<path to thinsrv> to run it)")
         return 0
@@ -245,6 +257,9 @@ def main(argv):
     (root / "prog" / "prog_cat.prg").write_bytes(Path(prog_cat).read_bytes())
     (root / "prog" / "hello.prg").write_bytes(Path(hello).read_bytes())
     (root / "prog" / "mod" / "greet.mod").write_bytes(Path(greet).read_bytes())
+    (root / "prog" / "sum.prg").write_bytes(Path(sum_prg).read_bytes())
+    (root / "lib").mkdir()
+    (root / "lib" / "numbers.mod").write_bytes(Path(numbers).read_bytes())
     port = free_port()
     toml = write_config(work, root, port)
     print(f"thinsrv: {thinsrv} --config {toml} (127.0.0.1:{port}), files in {root}")

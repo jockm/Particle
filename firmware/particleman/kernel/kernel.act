@@ -2443,6 +2443,365 @@ u32 freeTask() {
     return NoTask;
 }
 
+// ---------------------------------------------------------------------------
+// Libraries in a worker (phase 9, step 1; modules.md 7.5; PM-671, PM-672).
+// A program that imports libraries has each one loaded after it (and its
+// BSS), then its heap after the last: the kernel finds each library's file,
+// in the program's own folder first, then in /boot/lib (<name>.mod), checks
+// it (a library, the major version the import wants and a minor one at
+// least as new), relocates it to its place in the worker and fills its
+// imports (another library's dispatcher, or the program's allocator for
+// "host"), all in core 0's memory. Then the program streams as before, with
+// PmLoadMore, and each library follows as a PmLoad of its own, then a
+// one-word PmLoad for each of the program's import slots and one for the
+// stub's HeapStart; the last starts the program.
+// ---------------------------------------------------------------------------
+
+const u32 MaxLibs = 8;
+const u32 LibNameBytes = 32;
+u32 libs = 0;
+u32 libMem[8];                          // Its image, relocated, in core 0's heap
+u32 libSize[8];
+u32 libBss[8];
+u32 libAt[8];                           // Where it goes in the worker
+u8 libName[256];                        // MaxLibs * LibNameBytes
+u32 libNameLen[8];
+u32 libNext = 0;                        // Where the next goes
+u32 hostAt = 0;                         // The program's allocator's dispatcher, or 0
+u32 progSlots = 0;
+u32 progSlotAt[16];                     // A program import's slot, in the worker
+u32 progSlotIs[16];                     // ...and what goes in it
+u8 nameBuf[40];
+string libPath[260];
+u32 progDirLen = 0;                     // pathBuf's folder, with its '/', for the search
+u8 progDir[260];
+
+void freeLibs() {
+    for (u32 i : 0..libs) {
+        HwFree(libMem[i]);
+    }
+    libs = 0;
+}
+
+// The library named nameBuf's first `n` bytes, loaded if it isn't yet (and
+// the libraries it imports): its index, or MaxLibs when it can't be
+// (said why)
+u32 libFind(u32 n, u32 major, u32 minor, u32 depth) {
+    for (u32 i : 0..libs) {
+        bool same = libNameLen[i] == n;
+        for (u32 k : 0..n) {
+            if (same && libName[i * LibNameBytes + k] != nameBuf[k]) same = false;
+        }
+        if (same) return i;
+    }
+    if (libs == MaxLibs || depth > 4 || n == 0 || n >= LibNameBytes) {
+        loadFailed("too many libraries, or nested too deep");
+        return MaxLibs;
+    }
+    // Its file: the program's folder, then lib/
+    u32 dh = 0;
+    u32 err = abi.DeviceErrNotFound;
+    for (u32 pass : 0..2) {
+        if (err != abi.DeviceErrNone) {
+            u32 k = 0;
+            if (pass == 0) {
+                for (u32 i : 0..progDirLen) {
+                    libPath[k] = progDir[i];
+                    k = k + 1;
+                }
+            } else {
+                const string libDir = "lib/";
+                for (u32 i : 0..libDir.len) {
+                    libPath[k] = libDir[i];
+                    k = k + 1;
+                }
+            }
+            for (u32 i : 0..n) {
+                libPath[k] = nameBuf[i];
+                k = k + 1;
+            }
+            const string ext = ".mod";
+            for (u32 i : 0..ext.len) {
+                libPath[k] = ext[i];
+                k = k + 1;
+            }
+            libPath[k] = 0;
+            (u32 h, u32 e) = thinsrv.open(libPath, false, abi.DeviceEntryRegular);
+            dh = h;
+            err = e;
+        }
+    }
+    if (err != abi.DeviceErrNone) {
+        puts("run: library ");
+        putBytes(nameBuf, n);
+        puts(": not found (in the program's folder, or /boot/lib)\n");
+        return MaxLibs;
+    }
+    u32 i = libs;
+    for (u32 k : 0..n) {
+        libName[i * LibNameBytes + k] = nameBuf[k];
+    }
+    libNameLen[i] = n;
+    (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
+    u32 kind = headWord(abi.PmImageFormatVersionOffset / 4) >> 16;
+    u32 size = headWord(abi.PmImageSizeOffset / 4);
+    u32 bss = headWord(abi.PmImageBssBytesOffset / 4);
+    u32 version = headWord(abi.PmImageLibVersionMajorOffset / 4);
+    bool ok = rerr == abi.DeviceErrNone && got == abi.PmImageHeaderBytes &&
+              headWord(0) == abi.PmImageMagic && kind == abi.PmKindLibrary &&
+              size >= abi.PmImageHeaderBytes && size % 4 == 0 && size <= 0x100000 && bss <= 0x100000;
+    if (!ok) {
+        thinsrv.close(dh);
+        puts("run: ");
+        puts(libPath);
+        puts(": not a library\n");
+        return MaxLibs;
+    }
+    if ((version & 0xFFFF) != major || (version >> 16) < minor) {
+        thinsrv.close(dh);
+        puts("run: ");
+        puts(libPath);
+        puts(": version ");
+        putDec(version & 0xFFFF);
+        putc(46);
+        putDec(version >> 16);
+        puts(", and the import wants ");
+        putDec(major);
+        putc(46);
+        putDec(minor);
+        puts(" or newer within it\n");
+        return MaxLibs;
+    }
+    u32 mem = HwAlloc(size);
+    if (mem == 0) {
+        thinsrv.close(dh);
+        loadFailed("no room in core 0 for a library");
+        return MaxLibs;
+    }
+    for (u32 w : 0..abi.PmImageHeaderBytes / 4) {
+        poke32(mem + w * 4, headWord(w));
+    }
+    u32 done = abi.PmImageHeaderBytes;
+    while (done < size && err == abi.DeviceErrNone) {
+        u32 k = size - done;
+        if (k > DataBytes) k = DataBytes;
+        (u32 g, u32 e) = thinsrv.read(dh, outBytes[..k]);
+        u32 j = 0;
+        while (j + 3 < g) {
+            poke32(mem + done + j, outBytes[j] | (outBytes[j + 1] << 8) |
+                   (outBytes[j + 2] << 16) | (outBytes[j + 3] << 24));
+            j = j + 4;
+        }
+        done = done + g;
+        err = e;
+        if (g != k && err == abi.DeviceErrNone) err = abi.PmErrBadImage;
+    }
+    thinsrv.close(dh);
+    if (err != abi.DeviceErrNone || sum32(mem, size) != peek32(mem + abi.PmImageFileChecksumOffset)) {
+        HwFree(mem);
+        puts("run: ");
+        puts(libPath);
+        puts(": it can't be read whole, or its checksum doesn't match\n");
+        return MaxLibs;
+    }
+    libMem[i] = mem;
+    libSize[i] = size;
+    libBss[i] = bss;
+    libAt[i] = libNext;
+    libNext = (libNext + size + bss + 3) & 0xFFFFFFFC;
+    libs = libs + 1;
+
+    // Relocated to its place in the worker
+    u32 at = libAt[i];
+    u32 relocs = peek32(mem + abi.PmImageRelocsOffset);
+    if (relocs != 0) {
+        if (relocs < abi.PmImageHeaderBytes || relocs % 4 != 0 || relocs + 4 > size) {
+            loadFailed("a library's relocation table is outside it");
+            return MaxLibs;
+        }
+        u32 count = peek32(mem + relocs);
+        if (count > (size - relocs - 4) / 4) {
+            loadFailed("a library's relocation table runs past its end");
+            return MaxLibs;
+        }
+        for (u32 r : 0..count) {
+            u32 off = peek32(mem + relocs + abi.PmRelocsFixedBytes + r * 4);
+            if (off % 4 != 0 || off < abi.PmImageHeaderBytes || off + 4 > relocs) {
+                loadFailed("a library's relocation is outside it");
+                return MaxLibs;
+            }
+            poke32(mem + off, peek32(mem + off) + at);
+        }
+    }
+    // Its imports: the program's allocator, or other libraries
+    u32 imports = peek32(mem + abi.PmImageImportsOffset);
+    if (imports != 0) {
+        if (imports < abi.PmImageHeaderBytes || imports % 4 != 0 || imports + 4 > size) {
+            loadFailed("a library's import table is outside it");
+            return MaxLibs;
+        }
+        u32 count = peek32(mem + imports);
+        if (count > (size - imports - 4) / abi.PmImportEntryBytes) {
+            loadFailed("a library's import table runs past its end");
+            return MaxLibs;
+        }
+        for (u32 m : 0..count) {
+            u32 e = mem + imports + 4 + m * abi.PmImportEntryBytes;
+            u32 slot = peek32(e + abi.PmImportSlotOffset);
+            u32 name = peek32(e + abi.PmImportNameOffset);
+            if (slot % 4 != 0 || slot < abi.PmImageHeaderBytes || slot + 4 > size ||
+                name < abi.PmImageHeaderBytes || name >= size) {
+                loadFailed("a library's import is outside it");
+                return MaxLibs;
+            }
+            u32 k = 0;
+            while (k + 1 < LibNameBytes && name + k < size && peek8(mem + name + k) != 0) {
+                nameBuf[k] = peek8(mem + name + k);
+                k = k + 1;
+            }
+            u32 value = 0;
+            if (k == 4 && nameBuf[0] == 104 && nameBuf[1] == 111 && nameBuf[2] == 115 && nameBuf[3] == 116) {
+                if (hostAt == 0) {
+                    loadFailed("a library allocates, and the program exports no allocator");
+                    return MaxLibs;
+                }
+                value = hostAt;                     // "host"
+            } else {
+                u32 j = libFind(k, peek16(e + abi.PmImportVersionMajorOffset),
+                                peek16(e + abi.PmImportVersionMinorOffset), depth + 1);
+                if (j == MaxLibs) return MaxLibs;
+                value = libAt[j] + peek32(libMem[j] + abi.PmImageEntryOffset);
+            }
+            poke32(mem + slot, value);
+        }
+    }
+    return i;
+}
+
+// Reads the import table of the program open as `dh` (its header in
+// imageHead; it loads at `base`, its image and BSS end at `end`) and
+// prepares its libraries: false when one can't be (said why). The file is
+// left at the end of its header, for the rest to stream.
+bool prepareLibs(u32 dh, u32 base, u32 size, u32 end) {
+    libs = 0;
+    progSlots = 0;
+    hostAt = 0;
+    libNext = (end + 3) & 0xFFFFFFFC;
+    u32 imports = headWord(abi.PmImageImportsOffset / 4);
+    u32 exports = headWord(abi.PmImageExportsOffset / 4);
+    if (imports == 0) return true;
+    // The program's folder: pathBuf up to its last '/'
+    progDirLen = 0;
+    u32 k = 0;
+    while (pathBuf[k] != 0) {
+        if (pathBuf[k] == 47) progDirLen = k + 1;
+        k = k + 1;
+    }
+    for (u32 i : 0..progDirLen) {
+        progDir[i] = pathBuf[i];
+    }
+    // Its allocator, which it exports to its libraries (PM-619)
+    if (exports != 0) {
+        thinsrv.relocate(dh, exports + abi.PmExportsDispatcherOffset);
+        (u32 g, _) = thinsrv.read(dh, outBytes[..4]);
+        if (g == 4) hostAt = base + (outBytes[0] | (outBytes[1] << 8) | (outBytes[2] << 16) | (outBytes[3] << 24));
+    }
+    // Its import table: the count, then each entry
+    thinsrv.relocate(dh, imports);
+    (u32 got, _) = thinsrv.read(dh, outBytes[..4]);
+    u32 count = outBytes[0] | (outBytes[1] << 8);
+    if (got != 4 || count > 16 || imports + 4 + count * abi.PmImportEntryBytes > size) {
+        loadFailed("its import table is outside it, or has more than 16 imports");
+        return false;
+    }
+    u8 table[192];
+    (u32 tg, _) = thinsrv.read(dh, table[..count * abi.PmImportEntryBytes]);
+    if (tg != count * abi.PmImportEntryBytes) {
+        loadFailed("its import table can't be read");
+        return false;
+    }
+    for (u32 m : 0..count) {
+        u32 e = m * abi.PmImportEntryBytes;
+        u32 slot = table[e] | (table[e + 1] << 8) | (table[e + 2] << 16) | (table[e + 3] << 24);
+        u32 name = table[e + 4] | (table[e + 5] << 8) | (table[e + 6] << 16) | (table[e + 7] << 24);
+        u32 major = table[e + 8] | (table[e + 9] << 8);
+        u32 minor = table[e + 10] | (table[e + 11] << 8);
+        if (slot % 4 != 0 || slot < abi.PmImageHeaderBytes || slot + 4 > size || name >= size) {
+            loadFailed("an import is outside it");
+            return false;
+        }
+        thinsrv.relocate(dh, name);
+        (u32 ng, _) = thinsrv.read(dh, outBytes[..LibNameBytes]);
+        u32 n = 0;
+        while (n < ng && n + 1 < LibNameBytes && outBytes[n] != 0) {
+            nameBuf[n] = outBytes[n];
+            n = n + 1;
+        }
+        u32 value = 0;
+        if (n == 4 && nameBuf[0] == 104 && nameBuf[1] == 111 && nameBuf[2] == 115 && nameBuf[3] == 116) {
+            value = hostAt;                         // A program's own "host": none
+        } else {
+            u32 j = libFind(n, major, minor, 0);
+            if (j == MaxLibs) {
+                freeLibs();
+                return false;
+            }
+            value = libAt[j] + peek32(libMem[j] + abi.PmImageEntryOffset);
+        }
+        progSlotAt[progSlots] = base + slot;
+        progSlotIs[progSlots] = value;
+        progSlots = progSlots + 1;
+    }
+    thinsrv.relocate(dh, abi.PmImageHeaderBytes);
+    return true;
+}
+
+// A PmLoad of `size` bytes for `core` at `at` (phase 9): from core 0's
+// memory at `mem`, or, with mem 0, the one word `word`; Entry is the
+// program's, `more` sets PmLoadMore
+void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 entry,
+                 u32 word, bool more) {
+    u32 words = size / 4;
+    u32 first = words;
+    u32 room = abi.PmChunkWords - abi.PmLoadHeaderBytes / 4;
+    if (first > room) first = room;
+    u32 len = abi.PmLoadHeaderBytes / 4 + first;
+    if (first < words) len = len | (1 << abi.PmLenMoreShift);
+    put(head);
+    put(len);
+    put(at);
+    put(size);
+    put(entry);
+    put(bss);
+    put(0);
+    if (more) {
+        put(abi.PmLoadMore);
+    } else {
+        put(0);
+    }
+    u32 done = 0;
+    while (true) {
+        u32 k = first;
+        if (done > 0) {
+            k = words - done;
+            if (k > abi.PmChunkWords) k = abi.PmChunkWords;
+            u32 l = k;
+            if (done + k < words) l = l | (1 << abi.PmLenMoreShift);
+            put(head);
+            put(l);
+        }
+        for (u32 i : 0..k) {
+            if (mem == 0) {
+                put(word);
+            } else {
+                put(peek32(mem + (done + i) * 4));
+            }
+        }
+        done = done + k;
+        if (done >= words) break;
+    }
+}
+
 // Runs the command line in cmdBuf (`len` bytes, "name args") (kernel.md
 // 6.6): its words are the arguments, each NUL-ended (the first is its name).
 // Its image's header is read and checked first. A program goes to a free
@@ -2524,6 +2883,14 @@ u32 freeTask() {
     u32 words = size / 4;
     u32 headWords = abi.PmImageHeaderBytes / 4;
     u32 base = headWord(abi.PmImageLoadAddressOffset / 4);
+    u32 entry = base + headWord(abi.PmImageEntryOffset / 4);
+    u32 progBss = headWord(abi.PmImageBssBytesOffset / 4);
+    // Its libraries, ready in core 0 before anything goes to the worker
+    if (!prepareLibs(dh, base, size, base + size + progBss)) {
+        thinsrv.close(dh);
+        return (0, abi.PmErrBadImage);
+    }
+    bool more = libs > 0 || progSlots > 0;
 
     procState[core] = ProcLoading;
     configWorkers(0, core);
@@ -2537,10 +2904,14 @@ u32 freeTask() {
     put(msgLen);
     put(base);                                                  // Address
     put(size);                                                  // Size
-    put(base + headWord(abi.PmImageEntryOffset / 4));           // Entry
-    put(headWord(abi.PmImageBssBytesOffset / 4));               // BssBytes
+    put(entry);                                                 // Entry
+    put(progBss);                                               // BssBytes
     put(0);                                                     // StackTop: the top
-    put(0);                                                     // Flags
+    if (more) {                                                 // Flags
+        put(abi.PmLoadMore);
+    } else {
+        put(0);
+    }
     for (u32 w : 0..headWords) {
         put(headWord(w));
     }
@@ -2550,11 +2921,28 @@ u32 freeTask() {
         if (serr != abi.DeviceErrNone) {
             // The worker waits for the rest: kill --force frees it
             thinsrv.close(dh);
+            freeLibs();
             loadFailed("the read failed part way, the worker is left loading");
             return (0, serr);
         }
     }
     thinsrv.close(dh);
+    if (more) {
+        // The libraries, the program's import slots, then the heap's start
+        u32 total = size;
+        for (u32 i : 0..libs) {
+            sendSegment(core, head, libAt[i], libMem[i], libSize[i], libBss[i], entry, 0, true);
+            total = total + libSize[i];
+        }
+        for (u32 i : 0..progSlots) {
+            sendSegment(core, head, progSlotAt[i], 0, 4, 0, entry, progSlotIs[i], true);
+        }
+        sendSegment(core, head, abi.PmStubZeroPageBase + abi.PmStubZpHeapStartOffset, 0, 4, 0,
+                    entry, libNext, false);
+        freeLibs();
+        started(core, total);
+        return (core, abi.DeviceErrNone);
+    }
     started(core, size);
     return (core, abi.DeviceErrNone);
 }

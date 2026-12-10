@@ -249,7 +249,12 @@ PmStubHeader:
 ; ------------------------------------------------------------------------------
 ; Loading (contracts.md, "Loading a program"): the message(s) of PmCallLoad,
 ; the first starting with the PmLoad header, then the image's words straight
-; into place; then the BSS zeroed, and the entry called.
+; into place; then the BSS zeroed, and the entry called. With PmLoadMore in
+; its Flags (phase 9, step 1), another PmLoad follows on the channel, with no
+; notify between: a library, or a word to patch (an import's slot, the heap's
+; start); the last one starts the program, at its Entry and StackTop, which
+; each repeats. HeapStart stays 0 (just after the program) unless one of them
+; writes it.
 ; ------------------------------------------------------------------------------
 PmStubLoad:
     LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
@@ -258,6 +263,9 @@ PmStubLoad:
     LDI     R13, PmStubZeroPageBase + PmStubZpStopWantedOffset
     ST32    (R13++), R0                 ; A new program: no stop yet
     ST32    (R13), R0
+    LDI     R13, PmStubZeroPageBase + PmStubZpHeapStartOffset
+    ST32    (R13), R0                   ; The heap: after the program, unless set
+PmStubLoadAgain:
     LD      R11, PmChanWorkerOs
     FIFO.R  R1, R11                     ; Header (PmCallLoad)
     FIFO.R  R12, R11                    ; Length: words, and More
@@ -266,7 +274,9 @@ PmStubLoad:
     FIFO.R  R7, R11                     ; Entry
     FIFO.R  R6, R11                     ; BssBytes
     FIFO.R  R5, R11                     ; StackTop
-    FIFO.R  R1, R11                     ; Flags: reserved
+    FIFO.R  R1, R11                     ; Flags: PmLoadMore
+    LDI     R13, _loadFlags
+    ST32    (R13), R1
     LD      R4, R9                      ; Where the next word goes
     LD      R3, PmLoadHeaderBytes / 4
     BRA     PmStubLoadMessage
@@ -376,13 +386,14 @@ PmStubLoadBss:
     SUB     R6, 1
     BBRA.NZ R6, PmStubLoadBss
 PmStubLoadBssDone:
+    LDI     R13, _loadFlags             ; Another PmLoad to come?
+    LD32    R13, (R13)
+    BRA.NZ  R13, PmStubLoadAgain
 
-    ; From core 0; the heap after the image (no libraries yet); running
+    ; From core 0; running
     LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
     LD      R12, 1
     ST32    (R13), R12
-    LDI     R13, PmStubZeroPageBase + PmStubZpHeapStartOffset
-    ST32    (R13), R0
     RCALL   PmStubMarkRunning
     LD      R15, R5                     ; The stack: StackTop, or the top
     BRA.NZ  R15, PmStubLoadStack        ; of memory when it is 0
@@ -813,6 +824,8 @@ PmStubHexOut:
 ; The OS call in progress: the call, then its arguments
 ; ------------------------------------------------------------------------------
     .align  4
+_loadFlags:
+    .word   0
 _exitPc:
     .word   0
 _osCall:

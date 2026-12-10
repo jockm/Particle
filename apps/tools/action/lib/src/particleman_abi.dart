@@ -216,8 +216,11 @@ const int PmLoadSizeOffset = 4; // Bytes of image that follow (padded to whole w
 const int PmLoadEntryOffset = 8; // Address the stub calls to start it. (4 bytes)
 const int PmLoadBssBytesOffset = 12; // Bytes after the image the stub zeroes. (4 bytes)
 const int PmLoadStackTopOffset = 16; // R15 for the program. (4 bytes)
-const int PmLoadFlagsOffset = 20; // Reserved, 0. (4 bytes)
+const int PmLoadFlagsOffset = 20; // PmLoadFlags: PmLoadMore when another PmLoad follows (phase 9: a library, or a word to patch), the last one starting the program; each repeats the program's Entry and StackTop. (4 bytes)
 const int PmLoadHeaderBytes = 24; // Bytes in all.
+
+// LoadFlags: PmLoad's Flags (phase 9, step 1).
+const int PmLoadMore = 1; // Another PmLoad follows this one's image: the stub loads it too before it starts the program.
 
 // OsErrors: Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 are passed through).
 const int PmErrBadCall = 32; // Unknown call number.

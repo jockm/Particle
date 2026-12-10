@@ -157,7 +157,8 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 | `/boot/work` | The user's directory, and default files from the OS |
 | `/boot/PARTICLE.OS` | The OS image, at the root of the boot device |
 | `/boot/prog` | Where user programs are searched for |
-| `/boot/prog/mod` | User modules and libraries |
+| `/boot/prog/mod` | User modules (mini programs) |
+| `/boot/lib` | Libraries, found by the name a program imports (phase 9, PM-672); a program's own folder is searched first |
 | `/boot/os` | OS files: OS modules (the shell, drivers, monitors), logs, configuration, `boot.cfg`, `boot.do` |
 | `/boot/temp` | Temporary files, deleted at boot |
 | `/boot/test` | The test programs, in the sim's boot tree only (PM-662) |

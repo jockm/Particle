@@ -493,6 +493,9 @@
 .if (PmLoadHeaderBytes) ^ (24)
     TRAP    15
 .endif
+.if (PmLoadMore) ^ (1)
+    TRAP    15
+.endif
 .if (PmErrBadCall) ^ (32)
     TRAP    15
 .endif

@@ -170,6 +170,7 @@ verify(abi.PmLoadBssBytesOffset == 12, "abi.PmLoadBssBytesOffset should be 12");
 verify(abi.PmLoadStackTopOffset == 16, "abi.PmLoadStackTopOffset should be 16");
 verify(abi.PmLoadFlagsOffset == 20, "abi.PmLoadFlagsOffset should be 20");
 verify(abi.PmLoadHeaderBytes == 24, "abi.PmLoadHeaderBytes should be 24");
+verify(abi.PmLoadMore == 1, "abi.PmLoadMore should be 1");
 verify(abi.PmErrBadCall == 32, "abi.PmErrBadCall should be 32");
 verify(abi.PmErrBadHandle == 33, "abi.PmErrBadHandle should be 33");
 verify(abi.PmErrBadArgument == 34, "abi.PmErrBadArgument should be 34");

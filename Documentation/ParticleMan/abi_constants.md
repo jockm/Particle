@@ -347,8 +347,16 @@ The payload of a PmCallLoad message, before the image's words. Offsets are bytes
 | `PmLoadEntryOffset` | `8` | Address the stub calls to start it. (4 bytes) |
 | `PmLoadBssBytesOffset` | `12` | Bytes after the image the stub zeroes. (4 bytes) |
 | `PmLoadStackTopOffset` | `16` | R15 for the program. (4 bytes) |
-| `PmLoadFlagsOffset` | `20` | Reserved, 0. (4 bytes) |
+| `PmLoadFlagsOffset` | `20` | PmLoadFlags: PmLoadMore when another PmLoad follows (phase 9: a library, or a word to patch), the last one starting the program; each repeats the program's Entry and StackTop. (4 bytes) |
 | `PmLoadHeaderBytes` | `24` | Bytes in all. |
+
+## LoadFlags
+
+PmLoad's Flags (phase 9, step 1).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmLoadMore` | `1` | Another PmLoad follows this one's image: the stub loads it too before it starts the program. |
 
 ## OsErrors
 

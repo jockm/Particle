@@ -215,8 +215,11 @@ pub const u32 PmLoadSizeOffset     = 4;    // Bytes of image that follow (padded
 pub const u32 PmLoadEntryOffset    = 8;    // Address the stub calls to start it. (4 bytes)
 pub const u32 PmLoadBssBytesOffset = 12;    // Bytes after the image the stub zeroes. (4 bytes)
 pub const u32 PmLoadStackTopOffset = 16;    // R15 for the program. (4 bytes)
-pub const u32 PmLoadFlagsOffset    = 20;    // Reserved, 0. (4 bytes)
+pub const u32 PmLoadFlagsOffset    = 20;    // PmLoadFlags: PmLoadMore when another PmLoad follows (phase 9: a library, or a word to patch), the last one starting the program; each repeats the program's Entry and StackTop. (4 bytes)
 pub const u32 PmLoadHeaderBytes    = 24;    // Bytes in all.
+
+// LoadFlags: PmLoad's Flags (phase 9, step 1).
+pub const u32 PmLoadMore = 1;    // Another PmLoad follows this one's image: the stub loads it too before it starts the program.
 
 // OsErrors: Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 are passed through).
 pub const u32 PmErrBadCall     = 32;    // Unknown call number.

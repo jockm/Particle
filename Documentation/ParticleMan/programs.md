@@ -8,6 +8,7 @@ The programs that come with ParticleMan, and how to add one (PM-661, PM-662). Th
 |---|---|---|---|
 | `apps/particleman/prog/<name>/` | `--type program` | `/boot/prog/<name>.prg` | On a worker, by its name at the shell: `hello one two` |
 | `apps/particleman/prog/mod/<name>/` | `--type module` | `/boot/prog/mod/<name>.mod` | As a task in core 0, by its path: `prog/mod/greet.mod Ada` |
+| `apps/particleman/lib/<name>/` | `--type library` (a package), first | `/boot/lib/<name>.mod` | Loaded into a program's worker, after it, when the program imports it (phase 9, step 1) |
 
 A folder holds `<name>.act`, the file with `main` (a program) or `ModuleMain` (a mini program), and any other `.act` files it needs; they are all built together. Choose a program unless there is a reason for a mini program: a mini program takes no worker, but it shares core 0 with the kernel, and one that loops without an OS call stops the whole system until it makes one (modules.md, 7.6).
 
@@ -16,7 +17,19 @@ The two examples:
 * `hello` (a program): says hello from a worker and prints its arguments, one a line; it ends with how many there were. `hello --window ...` asks for a window of its own first (`particleman.window`), as a program that wants one does.
 * `greet` (a mini program): greets the name it is given, or the world.
 
+* `sum` (a program that uses a library): adds its arguments with the `numbers` library and prints the sum, and how many calls the library had.
+* `numbers` (a library): `parse`, `format`, `text` (a heap string, on the program's heap) and `used`.
 * `counter` (a program with widgets): a count, a gauge and a slider that follow it, buttons, a toggle, a name to type in and a log; Quit ends it with the count.
+
+## Libraries
+
+A library is a package in `apps/particleman/lib/<name>/<name>.act`; its `pub` functions are its exports. The make rule builds the libraries before the programs, keeping `<name>.exports` (each export's index, and the version) and `<name>.interface.act` beside it: check both in. A program imports it with `dynamic`:
+
+```
+import "github.com/jockm/Particle/apps/particleman/lib/numbers" dynamic;
+```
+
+and is built against its interface. When the program runs, the kernel loads the library into the program's worker after it ([modules.md, 7.5](modules.md#75-imports-and-loading)): from the program's own folder if it is there, else from `/boot/lib`. A library allocates on the program's heap, so the program frees what it is given. To change a library without breaking the programs built against it, add exports at the end (the minor version goes up); taking one out or changing one needs the major version raised in `<name>.exports`, and the programs rebuilt.
 
 ## Widgets
 

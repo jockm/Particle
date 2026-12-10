@@ -943,7 +943,19 @@
         {
           "name": "Flags",
           "bytes": 4,
-          "doc": "Reserved, 0."
+          "doc": "PmLoadFlags: PmLoadMore when another PmLoad follows (phase 9: a library, or a word to patch), the last one starting the program; each repeats the program's Entry and StackTop."
+        }
+      ]
+    },
+    {
+      "name": "LoadFlags",
+      "doc": "PmLoad's Flags (phase 9, step 1).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmLoadMore",
+          "value": 1,
+          "doc": "Another PmLoad follows this one's image: the stub loads it too before it starts the program."
         }
       ]
     },

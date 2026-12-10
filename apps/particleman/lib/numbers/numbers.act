@@ -1,0 +1,61 @@
+// apps/particleman/lib/numbers/numbers.act
+// A standard library (programs.md, "Libraries"; phase 9, step 1): numbers
+// read from text and written as text. Built with --type library, it goes to
+// /boot/lib/numbers.mod; a program imports it with
+//
+//     import "github.com/jockm/Particle/apps/particleman/lib/numbers" dynamic;
+//
+// and the kernel loads it into the program's worker, after the program. Its
+// exports are its pub functions, their indices kept in numbers.exports.
+package numbers;
+
+u32 calls = 0;
+
+// The decimal number in `buf`'s first `n` bytes (digits only; anything else
+// ends it): its value, and how many digits there were
+pub (u32, u32) parse(u8 buf[], u32 n) {
+    calls = calls + 1;
+    u32 v = 0;
+    u32 i = 0;
+    while (i < n && i < buf.len && buf[i] >= 48 && buf[i] <= 57) {
+        v = v * 10 + buf[i] - 48;
+        i = i + 1;
+    }
+    return (v, i);
+}
+
+// `v` in decimal into `out`: the bytes written
+pub u32 format(u32 v, u8 out[]) {
+    calls = calls + 1;
+    u32 digits = 1;
+    u32 t = v;
+    while (t >= 10) {
+        t = t / 10;
+        digits = digits + 1;
+    }
+    if (digits > out.len) return 0;
+    for (u32 i : 0..digits) {
+        out[digits - 1 - i] = 48 + v % 10;
+        v = v / 10;
+    }
+    return digits;
+}
+
+// `v` in decimal as a heap string, on the program's heap (the library
+// allocates with its host's allocator, PM-619), which the program frees
+pub string[] text(u32 v) {
+    calls = calls + 1;
+    string s[] = string.create(12);
+    u8 tmp[12];
+    u32 n = format(v, tmp);
+    for (u32 i : 0..n) {
+        s[i] = tmp[i];
+    }
+    s[n] = 0;
+    return s;
+}
+
+// How many calls the library has had: its globals are its own
+pub u32 used() {
+    return calls;
+}

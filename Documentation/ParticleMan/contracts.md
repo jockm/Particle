@@ -199,6 +199,8 @@ The `Load` notification comes first, as the `Reply` does, so the stub reads the 
 
 The stub reads the image straight from the channel into place, a word at a time, with no copy in between (kernel.md, 6.6).
 
+**More than one image (phase 9, step 1).** With `PmLoadMore` in its `Flags`, another `PmLoad` follows on the channel once this one's image and BSS are done, with no notify between; the last one (no `PmLoadMore`) starts the program. Each repeats the program's `Entry` and `StackTop`. The stub clears `HeapStart` when a load begins, so the heap is just after the program unless a later `PmLoad` writes it. For a program that imports libraries, core 0 sends: the program, each library (relocated already to its place), a one-word `PmLoad` for each of the program's import slots (the dispatcher's address), and last a one-word `PmLoad` writing `HeapStart` past the last library ([modules.md, 7.5](modules.md#75-imports-and-loading)).
+
 ---
 
 ## Images
