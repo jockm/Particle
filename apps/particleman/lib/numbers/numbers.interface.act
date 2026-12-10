@@ -1,0 +1,13 @@
+// The interface of library 'numbers' 1.0, written by the Action
+// compiler (--type library) from its source: a program that imports it dynamic is
+// built against this file when the library's source isn't there
+// (Documentation/ParticleMan/modules.md, 7.5). Don't edit it: build the library.
+package numbers;
+
+pub (u32, u32) parse(u8 buf[], u32 n);
+
+pub u32 format(u32 v, u8 out[]);
+
+pub string[] text(u32 v);
+
+pub u32 used();

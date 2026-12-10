@@ -637,6 +637,7 @@ test-particleman-shell: particleman-firmware particleman-shell particleman-tasks
 		$(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_TASKS_BUILD_DIR)/mod_child.mod \
 		$(PM_SHELL_BUILD_DIR)/thinsrv "$(THINSRV)" $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_SHELL_BUILD_DIR)/prog_cat.prg \
 		$(PM_PROG_BUILD)/hello.prg $(PM_PROG_BUILD)/mod/greet.mod \
+		$(PM_PROG_BUILD)/sum.prg $(PM_PROG_BUILD)/lib/numbers.mod \
 		|| { echo "[FAIL] ParticleMan shell"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan shell"; \
 	else echo "[SKIP] ParticleMan shell: give THINSRV=<path to thinsrv> to run it"; fi
@@ -661,12 +662,30 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # <name>.prg, and each folder in apps/particleman/prog/mod a mini program,
 # built with --type module into <name>.mod. A folder holds <name>.act and any
 # other .act files it needs; adding a folder is all it takes.
+#
+# The standard libraries (phase 9, step 1; PM-672): each folder in
+# apps/particleman/lib is a library made of a package, built first with
+# --type library into <name>.mod, for /boot/lib; building it keeps its
+# <name>.exports and <name>.interface.act beside it, which the programs that
+# import it are built against.
 PM_PROG_SRC   := apps/particleman/prog
+PM_LIB_SRC    := apps/particleman/lib
 PM_PROG_BUILD := $(PM_BUILD_DIR)/prog
 
 particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 	@rm -rf $(PM_PROG_BUILD)
-	@mkdir -p $(PM_PROG_BUILD)/mod
+	@mkdir -p $(PM_PROG_BUILD)/mod $(PM_PROG_BUILD)/lib
+	@for d in $(PM_LIB_SRC)/*/; do \
+		[ -d "$$d" ] || continue; n=$$(basename "$$d"); \
+		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a library's folder needs $$n.act"; exit 1; fi; \
+		$(PBUILD) --type library "$$d$$n.act" -o $(PM_PROG_BUILD)/lib/$$n.a.bin > /dev/null \
+			|| { echo "[FAIL] library $$n doesn't build"; exit 1; }; \
+		$(PBUILD) build/$$n.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) \
+			-o $(PM_PROG_BUILD)/lib/$$n.b.bin > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) link $(PM_PROG_BUILD)/lib/$$n.a.bin $(PM_PROG_BUILD)/lib/$$n.b.bin \
+			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_PROG_BUILD)/lib/$$n.mod > /dev/null || exit 1; \
+		rm -f $(PM_PROG_BUILD)/lib/$$n.a.bin $(PM_PROG_BUILD)/lib/$$n.b.bin; \
+	done
 	@for d in $(PM_PROG_SRC)/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); [ "$$n" = mod ] && continue; \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a program's folder needs $$n.act"; exit 1; fi; \
@@ -705,7 +724,7 @@ test-particleman-window: particleman-firmware particleman-boot-tree
 test-particleman-programs: particleman-programs
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the standard programs (expect: each one's image checks out)"
-	@for f in $(PM_PROG_BUILD)/*.prg $(PM_PROG_BUILD)/mod/*.mod; do \
+	@for f in $(PM_PROG_BUILD)/*.prg $(PM_PROG_BUILD)/mod/*.mod $(PM_PROG_BUILD)/lib/*.mod; do \
 		[ -f "$$f" ] || continue; \
 		$(PYTHON) $(PM_IMAGE) check "$$f" > /dev/null || { echo "[FAIL] $$f"; exit 1; }; \
 		echo "  $$f"; \
@@ -727,6 +746,8 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@cp firmware/particleman/boot/boot.cfg firmware/particleman/boot/boot.do $(PM_TREE_DIR)/os/
 	@for f in $(PM_PROG_BUILD)/*.prg; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/; done; true
 	@for f in $(PM_PROG_BUILD)/mod/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/mod/; done; true
+	@mkdir -p $(PM_TREE_DIR)/lib
+	@for f in $(PM_PROG_BUILD)/lib/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/lib/; done; true
 	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/
 	@cp -R $(PM_BOOT_SHIPPED)/. $(PM_TREE_DIR)/

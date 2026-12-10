@@ -72,6 +72,7 @@ const u32 TsConsoleRx = 0x83;
 const u32 TsFlagIsReply = 2;
 const u32 TsCapConsole = 0x40;
 const u32 TsErrNoSession = 5;
+const u32 TsErrQuotaExceeded = 7;
 const u32 TsErrBadPacket = 1;
 const u32 TsFileOpen = 0x40;
 const u32 TsFileOpenResp = 0x41;
@@ -113,10 +114,27 @@ const u32 BlockBytes = 1008;        // The most a FILE_READ gives
 const u32 ReadsInFlight = 4;
 const u32 TimeoutTicks = 10;         // 500 ms, as StubOS waits
 const u32 Tries = 6;
-const u32 PingTicks = 200;          // 10 s at 50 ms a tick; leases are 60 s
+const u32 PingTicks = 40;           // 2 s at 50 ms a tick; leases are 60 s. In
+                                    // psim a tick is simulated time, several
+                                    // times slower than the server's clock
 const u32 MaxHandles = 16;
 const u32 PathBytes = 256;
 const u32 RxWords = 272;            // PmNet's 3 words, the 3-word header, 1,024 bytes, room
+
+// A driver handle: its index + 1, and the session's generation above it, so a
+// handle from before the session was opened again is refused (sessionGen
+// goes up each time)
+u32 sessionGen = 1;
+device.DeviceHandle handleOf(u32 h) {
+    return (sessionGen << 8) | (h + 1);
+}
+
+// The last status from the server the driver has no DeviceErr for (taken as
+// DeviceErrFailed), for the kernel to name; 0 when none since it asked
+u32 oddStatus = 0;
+
+// Times the session was found gone and opened again, for the kernel to say
+u32 reopened = 0;
 
 // The server, once start has opened the session
 u32 serverIp = 0;
@@ -455,6 +473,16 @@ bool await(u32 start, u32 ticks) {
 // Sends request `msgType` with `bytes` of tx and waits for its answer: 0 when
 // it came with status OK (in rx), ThinServer's error, or TsNoAnswer
 u32 transact(u32 msgType, u32 bytes) {
+    u32 status = transactOnce(msgType, bytes);
+    if (status == TsErrNoSession && curSession == Session && msgType != TsSessionOpen && reopen()) {
+        // The server forgot the kernel's session (its lease ran out): opened
+        // again, and the request sent again, once. tx is still the request's.
+        status = transactOnce(msgType, bytes);
+    }
+    return status;
+}
+
+u32 transactOnce(u32 msgType, u32 bytes) {
     u32 s = nextSeq();
     for (u32 t : 0..Tries) {
         send(msgType, s, bytes);
@@ -469,6 +497,41 @@ u32 transact(u32 msgType, u32 bytes) {
     return TsNoAnswer;
 }
 
+// Opens the kernel's session again, after the server has forgotten it: the
+// files it had open are gone, so every handle from before is refused from
+// now on (sessionGen), and the console is attached again if it was. tx is
+// kept, for the request that found the session gone.
+u8 txKept[1024];
+bool reopen() {
+    for (u32 i : 0..1024) {
+        txKept[i] = tx[i];
+    }
+    sessionGen = (sessionGen + 1) & 0xFFFFFF;
+    for (u32 i : 0..MaxHandles) {
+        hUsed[i] = false;
+    }
+    put16(0, 0);
+    put16(2, 0);
+    put16(4, 0);
+    string title[16] = "ParticleMan";
+    put16(6, title.len);
+    for (u32 i : 0..title.len) {
+        tx[8 + i] = title[i];
+    }
+    tx[8 + title.len] = 0;
+    u32 status = transactOnce(TsSessionOpen, 8 + ((title.len + 1) & 0xFFFE));
+    bool ok = status == 0 && rxType() == TsSessionOpenResp;
+    if (ok && consoleOn) {
+        put16(0, 0);
+        consoleOn = transactOnce(TsConsoleAttach, 2) == 0;
+    }
+    for (u32 i : 0..1024) {
+        tx[i] = txKept[i];
+    }
+    if (ok) reopened = reopened + 1;
+    return ok;
+}
+
 // A ThinServer error as a DeviceErr
 u32 deviceErr(u32 status) {
     if (status == 0) return abi.DeviceErrNone;
@@ -480,7 +543,22 @@ u32 deviceErr(u32 status) {
     if (status == TsErrWrongType) return abi.DeviceErrContainer;
     if (status == TsErrBadHandle) return abi.DeviceErrIntError;
     if (status == TsNoAnswer) return abi.DeviceErrHWError;
+    if (status == TsErrNoSession) return abi.DeviceErrHWError;
+    if (status == TsErrQuotaExceeded) return abi.DeviceErrFull;
+    oddStatus = status;
     return abi.DeviceErrFailed;
+}
+
+// The last status the driver had no DeviceErr for, and clears it: 0 for none
+pub u32 takeOddStatus() {
+    u32 s = oddStatus;
+    oddStatus = 0;
+    return s;
+}
+
+// How many times the kernel's session was found gone and opened again
+pub u32 reopenCount() {
+    return reopened;
 }
 
 // ---------------------------------------------------------------------------
@@ -859,7 +937,7 @@ pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
         if (rx16(0) != TsEntryDir) return (0, abi.DeviceErrFailed);
         hDir[h] = true;
         hUsed[h] = true;
-        return (h + 1, abi.DeviceErrNone);
+        return (handleOf(h), abi.DeviceErrNone);
     }
 
     if (!create) {
@@ -884,14 +962,15 @@ pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
     hServer[h] = rx16(0);
     hSize[h] = rx32(4);
     hUsed[h] = true;
-    return (h + 1, abi.DeviceErrNone);
+    return (handleOf(h), abi.DeviceErrNone);
 }
 
 // The index of driver handle `dh`, or MaxHandles when it isn't open
 u32 slot(device.DeviceHandle dh) {
-    if (dh == 0 || dh > MaxHandles) return MaxHandles;
-    if (!hUsed[dh - 1]) return MaxHandles;
-    return dh - 1;
+    u32 i = dh & 0xFF;
+    if (i == 0 || i > MaxHandles || (dh >> 8) != sessionGen) return MaxHandles;
+    if (!hUsed[i - 1]) return MaxHandles;
+    return i - 1;
 }
 
 pub u32 close(device.DeviceHandle dh) {

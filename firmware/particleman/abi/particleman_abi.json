@@ -624,6 +624,11 @@
           "name": "PmCallLoad",
           "value": "0xF0",
           "doc": "Internal: core 0 loading an image into a worker (PmLoad layout)."
+        },
+        {
+          "name": "PmCallSystem",
+          "value": "0x22F",
+          "doc": "What the system has (in; phase 9): a PmSystem layout: its cores, the workers' first and last core, and core 0's task slots (ps prints it). R1 = its bytes."
         }
       ]
     },
@@ -892,6 +897,35 @@
       ]
     },
     {
+      "name": "System",
+      "doc": "PmCallSystem's answer (phase 9). The layout is fixed for psim's ParticleMan cluster until the boards find theirs at boot (phase 10). Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmSystem",
+      "size_name": "PmSystemBytes",
+      "fields": [
+        {
+          "name": "Cores",
+          "bytes": 4,
+          "doc": "Cores in all: core 0, the I/O core, and the workers."
+        },
+        {
+          "name": "FirstWorker",
+          "bytes": 4,
+          "doc": "The first worker's core."
+        },
+        {
+          "name": "LastWorker",
+          "bytes": 4,
+          "doc": "The last worker's core."
+        },
+        {
+          "name": "Tasks",
+          "bytes": 4,
+          "doc": "Task slots in core 0 (mini programs, the shell)."
+        }
+      ]
+    },
+    {
       "name": "MetaFlags",
       "doc": "The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).",
       "kind": "constants",
@@ -943,7 +977,19 @@
         {
           "name": "Flags",
           "bytes": 4,
-          "doc": "Reserved, 0."
+          "doc": "PmLoadFlags: PmLoadMore when another PmLoad follows (phase 9: a library, or a word to patch), the last one starting the program; each repeats the program's Entry and StackTop."
+        }
+      ]
+    },
+    {
+      "name": "LoadFlags",
+      "doc": "PmLoad's Flags (phase 9, step 1).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmLoadMore",
+          "value": 1,
+          "doc": "Another PmLoad follows this one's image: the stub loads it too before it starts the program."
         }
       ]
     },

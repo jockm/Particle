@@ -22,6 +22,10 @@ at the shell:
   counter                               widgets (phase 8, step 5): its display
                                         list, then clicks, a toggle, a slider
                                         and a name typed in, each answered
+  ps; ls /boot/prog                     the cores in ps's header; the server
+                                        forgets the kernel's session (as when
+                                        its lease runs out), and the kernel
+                                        opens it again
 
 Standard library only. Exit status 0 when every line came.
 """
@@ -128,6 +132,12 @@ class Relay:
                 out.append(p[18:18 + n].decode("latin-1"))
         return out
 
+    def forget(self, session):
+        """The server forgets a session, as when its lease runs out: the relay
+        closes it there itself (it is the address the server knows)"""
+        pkt = struct.pack("<BBHHHHH", 1, 0x12, 0, session, 0x7F00, 0, 0)
+        self.back.sendto(pkt, self.server)
+
     def close_window(self, session):
         """The person closes a window (UI_EVT WINDOW_CLOSE)"""
         payload = struct.pack("<HHHHHH", 0, 0, 5, 0, 0, 0)
@@ -191,7 +201,10 @@ def main(argv):
             ("worker 2: stopped", "run --window prog/mod/greet.mod Ada\n", None),
             ("task 17: exit 0x00000000", "counter\n", None),
             ("worker 2: started", "", lambda: use_counter()),
-            ("worker 2: exit 0x00000003", "", None),
+            ("worker 2: exit 0x00000003", "ps\n", None),
+            ("task slots in core 0\n", "ls /boot/prog\n", lambda: relay.forget(1)),
+            ("hello.prg", "", None),
+            ("the server had forgotten the kernel's session", "", None),
         ]
         def use_counter():
             # Plays the person at counter's window (apps/particleman/prog/counter)
@@ -263,7 +276,9 @@ def main(argv):
                 "worker 2: exit 0x00000001", "worker 2: exit 0x00000005",
                 "prog_child [WIN]",
                 "worker 2: its window was closed, so it is asked to stop", "worker 2: stopped",
-                "task 17: started"]),
+                "task 17: started",
+                "5 cores: 0 the kernel, 1 the I/O core, workers 2-4; 4 task slots in core 0",
+                "hello.prg"]),
         ]
         for name, text, lines in want:
             pos = 0
