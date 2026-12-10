@@ -1,0 +1,101 @@
+// apps/act/csp/l2_boss.act
+//act:build particle
+// CSP layer 2 (select), core 0 of the l2 cluster (l2.json). In one select it
+// hands out jobs to the squarer (core 1) while there are jobs left, takes
+// its answers, and takes the counter's numbers (core 2) until it says it is
+// done. Then a select with a default finds nothing ready. Prints
+// "CSP L2 OK" when all of it is right, then ends with TRAP 0.
+
+const u32 Jobs = 20;
+const u32 Done = 0xFFFFFFFF;
+
+void print_char(u8 ch) {
+    writeFifo(0, ch);
+}
+
+void print_str(string s) {
+    u32 i = 0;
+    while (s[i] != 0) {
+        print_char(s[i]);
+        i = i + 1;
+    }
+}
+
+void print_dec(u32 v) {
+    if (v >= 10) print_dec(v / 10);
+    print_char(48 + v % 10);
+}
+
+u32 main() {
+    in chan<u32> squares = chan<u32>.input(1);
+    in chan<u32> counts = chan<u32>.input(2);
+    out chan<u32> jobs = chan<u32>.output(3);
+    u32 ok = 1;
+
+    u32 sent = 0;           // jobs handed out
+    u32 answers = 0;        // squares taken
+    u32 sumSq = 0;
+    u32 sumCount = 0;
+    u32 numbers = 0;
+    bool counting = true;
+    u32 rounds = 0;
+    while (answers < Jobs || counting) {
+        rounds = rounds + 1;
+        select {
+        case jobs.send(sent + 1) if (sent < Jobs):
+            sent = sent + 1;
+        case squares.recv(u32 sq):
+            sumSq = sumSq + sq;
+            answers = answers + 1;
+        case counts.recv(u32 n) if (counting):
+            if (n == Done) {
+                counting = false;
+                break;          // leaves the select
+            }
+            sumCount = sumCount + n;
+            numbers = numbers + 1;
+        }
+    }
+    // 1..20 squared: 2870. The counter sends 1..30: 465
+    print_str("squares: ");
+    print_dec(sumSq);
+    print_str(", counts: ");
+    print_dec(sumCount);
+    print_str(" in ");
+    print_dec(numbers);
+    print_str("\n");
+    if (sumSq != 2870 || sumCount != 465 || numbers != 30 || sent != Jobs) ok = 0;
+
+    // Nothing is left to come: the default is taken
+    u32 x = 0;
+    u32 took = 0;
+    select {
+    case squares.recv(x):
+        took = 1;
+    case counts.recv(x):
+        took = 2;
+    default:
+        took = 3;
+    }
+    if (took != 3) ok = 0;
+
+    // A guard that is false leaves its case out, even when it is ready
+    jobs.send(0);           // the squarer answers 0, then stops
+    while (squares.count() == 0) {
+    }
+    select {
+    case squares.recv(x) if (false):
+        took = 4;
+    default:
+        took = 5;
+    }
+    if (took != 5 || squares.recv() != 0) ok = 0;
+
+    if (ok == 1) {
+        print_str("CSP L2 OK\n");
+    } else {
+        print_str("CSP L2 FAILED\n");
+    }
+    trap(0);                // Ends this core's run
+    return ok;
+}

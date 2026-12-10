@@ -1,0 +1,14 @@
+// apps/act/csp/l2_counter.act
+//act:build particle
+// CSP layer 2, core 2 of the l2 cluster: sends 1..30, then 0xFFFFFFFF to
+// say it is done, and stops.
+
+u32 main() {
+    out chan<u32> to = chan<u32>.output(2);
+    for (u32 n : 1..31) {
+        to.send(n);
+    }
+    to.send(0xFFFFFFFF);
+    trap(0);                    // Ends this core's run
+    return 0;
+}

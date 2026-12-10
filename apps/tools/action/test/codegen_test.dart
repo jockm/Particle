@@ -646,6 +646,38 @@ void main() {
     });
   });
 
+  group('select (CSP layer 2)', () {
+    const ends = 'in chan<u32> a = chan<u32>.input(1); in chan<u32> b = chan<u32>.input(2); '
+        'out chan<u32> o = chan<u32>.output(3); u32 n = 0; bool more = true; ';
+
+    test('a select polls its ends and runs the chosen case', () {
+      final asm = compileSource(wrapMain('${ends}select { case a.recv(u32 x): n = x; '
+          'case b.recv(n) if (more): more = false; break; case o.send(n + 1): n = 0; }'));
+      expect(asm, contains('FIFO.STAT'));
+      expect(asm, contains('FIFO.R'));
+      expect(asm, contains('FIFO.W'));
+    });
+
+    test('a default, and a select that is an ordinary name elsewhere', () {
+      compileSource(wrapMain('${ends}select { case a.recv(n): n = n + 1; default: n = 9; }'));
+      compileSource(wrapMain('u32 select = 3; select = select + 1;'));
+    });
+
+    test('a select is checked', () {
+      expect(compileErrorOf(wrapMain('${ends}select { }')), contains('a select needs at least one case'));
+      expect(compileErrorOf(wrapMain('${ends}select { case a.count(): n = 1; }')),
+          contains("a select case is a recv or a send, not 'count'"));
+      expect(compileErrorOf(wrapMain('${ends}select { case a.recv(): n = 1; }')),
+          contains("a select's recv puts the message somewhere"));
+      expect(compileErrorOf(wrapMain('${ends}select { case a.send(1): n = 1; }')),
+          contains('send sends: in chan<u32> receives'));
+      expect(compileErrorOf(wrapMain('${ends}select { default: n = 1; default: n = 2; }')),
+          contains('a select has one default'));
+      expect(compileErrorOf(wrapMain('${ends}while (more) { select { case a.recv(n): continue; } }')),
+          contains("continue directly in a select's case"));
+    });
+  });
+
   group('asm prototypes', () {
     test('a prototype with no definition must be marked asm', () {
       expect(compileErrorOf('u32 f(u32 a);\n${wrapMain('f(1);')}'),

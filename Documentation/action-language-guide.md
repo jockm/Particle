@@ -2351,4 +2351,26 @@ u32 main() {
 | `c.ready()` | both | `in`: a whole message is waiting. `out`: there's room for one |
 | `c.count()` | `in` | How many whole messages are waiting |
 
-`readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters. Not yet: `select`, `process` and `network`, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.
+**`select`** (layer 2) waits until one of several channel operations can go ahead, does that one, and runs its case:
+
+```c
+select {
+case jobs.send(next) if (next < last):   // a guard: the case is left out while it is false
+    next = next + 1;
+case squares.recv(u32 sq):               // declares sq, for this case only
+    sum = sum + sq;
+case counts.recv(n):                     // or puts the message in an existing variable
+    if (n == 0) break;                   // break leaves the select
+    total = total + n;
+default:                                 // no case is ready: don't wait
+    idle = idle + 1;
+}
+```
+
+- Each case is one `send` or `recv` on a channel end, then a colon and its statements, up to the next `case`, `default` or the closing brace. A case ends by itself, and `break` leaves the `select` early. `continue` directly in a case is an error (in a `switch` it would mean fall through); in a loop inside a case it is the loop's.
+- Guards are evaluated once, when the `select` starts.
+- Without `default`, the `select` waits (polling with `FIFO.STAT`) until a case is ready. With one, it runs `default` when none is.
+- When several cases are ready, the one after the case chosen last time, at this `select`, goes first (round robin), so a busy channel can't keep the others waiting. Every run chooses the same way.
+- `select` is a keyword only before `{`; elsewhere it is an ordinary name.
+
+`readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters (`l1`: the operations; `l2`: `select`, a boss and two workers on three cores). Not yet: a timeout case in `select`, `process` and `network`, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.

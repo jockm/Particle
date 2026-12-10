@@ -1,0 +1,35 @@
+{
+  "topology": "point_to_point_fifo",
+  "cores": [
+    {
+      "id": 0,
+      "name": "boss",
+      "binary": "../../../build/csp/l2_boss.bin",
+      "fifo_connections": {
+        "tx": [
+          {"channel": 3, "target_core": 1, "target_channel": 3}
+        ]
+      }
+    },
+    {
+      "id": 1,
+      "name": "squarer",
+      "binary": "../../../build/csp/l2_squarer.bin",
+      "fifo_connections": {
+        "tx": [
+          {"channel": 1, "target_core": 0, "target_channel": 1}
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "name": "counter",
+      "binary": "../../../build/csp/l2_counter.bin",
+      "fifo_connections": {
+        "tx": [
+          {"channel": 2, "target_core": 0, "target_channel": 2}
+        ]
+      }
+    }
+  ]
+}
