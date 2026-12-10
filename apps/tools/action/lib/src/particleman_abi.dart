@@ -140,6 +140,8 @@ const int PmCallSetEnv = 0x129; // Set an environment variable (out: the name, R
 const int PmCallConsole = 0x32B; // Show or switch the primary console (in-out; phase 8, step 2): the buffer holds a device's path (R2 bytes; 0 to only show it), /device/serial or /device/thinsrv/console, and gets the console's path, ending in a NUL. R1 = its bytes.
 const int PmCallEnvList = 0x22A; // Every environment variable (in; phase 7, step 3): `name=value` strings, each ending in a NUL. R1 = the bytes.
 const int PmCallWindow = 0x12C; // Give the caller a window of its own on ThinServer (out: its title; phase 8, step 4; PM-663, PM-664): a terminal on session 1 + its process id, where its console writes and reads go from then on, with its own Ctrl-C and Ctrl-\ (PM-666). It stays open after the program ends (PM-665). R1 = 0; DeviceErrUnsupported when the server has no console, DeviceErrHWError without a server.
+const int PmCallUi = 0x12D; // Send a widget message to the caller's window (out: ThinServer's payload; R2 its message type, a tab, display-list or element message, 0x18 to 0x24; phase 8, step 5; PM-667 to 670). The window is opened first if the caller has none (PM-669). R1 = 0; PmErrBadArgument for another message type or more than 1,024 bytes, DeviceErrUnsupported or DeviceErrHWError as PmCallWindow, DeviceErrFailed if the server didn't take it. lib/particleman/ui builds the messages.
+const int PmCallUiEvent = 0x22E; // The caller's window's oldest event (in; phase 8, step 5; PM-668): ThinServer's UI_EVT payload (tab, element, kind, value as two halves, text length, text). R2: PmUiWait to wait for one (Ctrl-C, or a stop, ends the wait with PmErrInterrupted). R1 = its bytes, 0 when none waits (without PmUiWait).
 const int PmCallLoad = 0xF0; // Internal: core 0 loading an image into a worker (PmLoad layout).
 
 // KillFlags: PmCallKill's R3.
@@ -156,6 +158,7 @@ const int PmConsoleRaw = 1; // Ctrl-C reaches the program as a byte (3). Ctrl-\ 
 // RunFlags: PmCallRun's R2.
 const int PmRunBackground = 1; // Leave the console where it is: the program runs muted (&program in the shell).
 const int PmRunWindow = 2; // Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664).
+const int PmUiWait = 4; // PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll).
 
 // ProcStates: A process's state (kernel.md 6.1), in PmProcEntry.
 const int PmProcFree = 0; // No program.

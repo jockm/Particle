@@ -611,6 +611,16 @@
           "doc": "Give the caller a window of its own on ThinServer (out: its title; phase 8, step 4; PM-663, PM-664): a terminal on session 1 + its process id, where its console writes and reads go from then on, with its own Ctrl-C and Ctrl-\\ (PM-666). It stays open after the program ends (PM-665). R1 = 0; DeviceErrUnsupported when the server has no console, DeviceErrHWError without a server."
         },
         {
+          "name": "PmCallUi",
+          "value": "0x12D",
+          "doc": "Send a widget message to the caller's window (out: ThinServer's payload; R2 its message type, a tab, display-list or element message, 0x18 to 0x24; phase 8, step 5; PM-667 to 670). The window is opened first if the caller has none (PM-669). R1 = 0; PmErrBadArgument for another message type or more than 1,024 bytes, DeviceErrUnsupported or DeviceErrHWError as PmCallWindow, DeviceErrFailed if the server didn't take it. lib/particleman/ui builds the messages."
+        },
+        {
+          "name": "PmCallUiEvent",
+          "value": "0x22E",
+          "doc": "The caller's window's oldest event (in; phase 8, step 5; PM-668): ThinServer's UI_EVT payload (tab, element, kind, value as two halves, text length, text). R2: PmUiWait to wait for one (Ctrl-C, or a stop, ends the wait with PmErrInterrupted). R1 = its bytes, 0 when none waits (without PmUiWait)."
+        },
+        {
           "name": "PmCallLoad",
           "value": "0xF0",
           "doc": "Internal: core 0 loading an image into a worker (PmLoad layout)."
@@ -677,6 +687,11 @@
           "name": "PmRunWindow",
           "value": 2,
           "doc": "Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664)."
+        },
+        {
+          "name": "PmUiWait",
+          "value": 4,
+          "doc": "PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll)."
         }
       ]
     },

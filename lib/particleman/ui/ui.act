@@ -1,0 +1,362 @@
+// lib/particleman/ui/ui.act
+// Widgets in a program's window (phase 8, step 5; PM-667 to 670): the ui
+// package builds ThinServer's tab, display-list and element messages (its
+// docs/ARCHITECTURE_AND_PROTOCOL.md, 3.4 and 3.5) and sends each through the
+// OS (PmCallUi), which passes it to the program's window; the window opens at
+// the first call if the program has none (PM-669), its terminal there too.
+//
+//     ui.tab(1, "Main");                  // a tab, and a list for it
+//     ui.label(10, "Count:");
+//     ui.gauge(11, 0, 100, 42);
+//     ui.button(12, "Again");
+//     ui.show();                          // the tab's whole list
+//     ui.setValue(11, 50);                // then one element at a time
+//     while (ui.next(e) == 0) { ... }     // the events, waiting for each
+//
+// Ids are the program's own: a tab's, and each element's (1 and up, unique
+// in its tab). The calls that change an element act on the current tab: the
+// last one tab() made, or use() names. A call's error is an abi.DeviceErr or
+// abi.PmErr value (0 is success); a list too big for one message (32
+// elements, 1,024 bytes) gives abi.PmErrBadArgument when it is shown.
+//
+// ThinServer acknowledges a message before it applies it, so the server's
+// own refusals aren't seen: this package checks what it would refuse (ids
+// of 0, text over 128 bytes, a list too long).
+
+package ui;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// ThinServer's message types
+const u32 TabSet = 0x18;
+const u32 TabSelect = 0x19;
+const u32 TabClose = 0x1A;
+const u32 DisplaySet = 0x20;
+const u32 ElemUpdate = 0x21;
+const u32 ElemDelete = 0x22;
+const u32 DisplayClear = 0x23;
+const u32 ElemUpsert = 0x24;
+
+// Element types
+const u32 TypeLabel = 1;
+const u32 TypeButton = 2;
+const u32 TypeToggle = 3;
+const u32 TypeChoice = 4;
+const u32 TypeGauge = 5;
+const u32 TypeSlider = 6;
+const u32 TypeInput = 7;
+const u32 TypeDivider = 8;
+const u32 TypeGroup = 9;
+const u32 TypeLog = 10;
+
+// Element flags (setFlags)
+pub const u32 Disabled = 1;
+pub const u32 Hidden = 2;
+pub const u32 ReadOnly = 4;
+pub const u32 Highlight = 8;
+
+// Layout hints (hint: for the next element added)
+pub const u32 Auto = 0;
+pub const u32 NewRow = 1;
+pub const u32 FullWidth = 2;
+pub const u32 Compact = 3;
+
+// A tab's layout (tabLayout)
+pub const u32 LayoutAuto = 0;
+pub const u32 LayoutColumns = 1;
+pub const u32 LayoutRows = 2;
+
+// Event kinds (Event.kind)
+pub const u32 Click = 1;
+pub const u32 Change = 2;
+pub const u32 Submit = 3;
+pub const u32 TabSelected = 4;
+
+const u32 MaxText = 128;
+const u32 MaxElems = 32;
+const u32 MsgBytes = 1024;
+
+// An event from the window: its kind, the tab and element, the value (a
+// toggle's 0 or 1, a slider's place, a choice's index) and the text (an
+// input's)
+pub type Event {
+    pub u32 kind;
+    pub u32 tab;
+    pub u32 elem;
+    pub u32 value;
+    pub string text[130];
+};
+
+// The list being built: the DISPLAY_SET message, its header then the records
+u8 list[1024];
+u32 listLen = 8;
+u32 listCount = 0;
+bool listTooBig = false;
+u32 nextHint = 0;
+u32 curTab = 0;
+u32 tabs = 0;
+u32 layout = 0;
+u32 layoutArg = 0;
+
+// One message being made
+u8 msg[1024];
+u8 evBytes[160];
+
+void put16(u8 b[], u32 at, u32 v) {
+    b[at] = v & 0xFF;
+    b[at + 1] = (v >> 8) & 0xFF;
+}
+
+// `s` at `at` in `b`, padded to 2 bytes: where it ends
+u32 putText(u8 b[], u32 at, string s, u32 n) {
+    for (u32 i : 0..n) {
+        b[at + i] = s[i];
+    }
+    if (n % 2 == 1) {
+        b[at + n] = 0;
+        n = n + 1;
+    }
+    return at + n;
+}
+
+u32 textLen(string s) {
+    u32 n = s.len;
+    if (n > MaxText) n = MaxText;
+    return n;
+}
+
+u32 send(u32 msgType, u8 b[], u32 n) {
+    (_, u32 e) = osCall(abi.PmCallUi, msgType, b, n);
+    return e;
+}
+
+// Adds an element record to the list
+void add(u32 id, u32 kind, u32 flags, u32 value, u32 aux0, u32 aux1, string text) {
+    u32 n = textLen(text);
+    if (id == 0 || id > 0xFFFF || listCount == MaxElems || listLen + 18 + n + 1 > MsgBytes) {
+        listTooBig = true;
+        return;
+    }
+    u32 at = listLen;
+    put16(list, at, id);
+    put16(list, at + 2, kind);
+    put16(list, at + 4, flags);
+    put16(list, at + 6, nextHint);
+    put16(list, at + 8, value & 0xFFFF);
+    put16(list, at + 10, value >> 16);
+    put16(list, at + 12, aux0);
+    put16(list, at + 14, aux1);
+    put16(list, at + 16, n);
+    listLen = putText(list, at + 18, text, n);
+    listCount = listCount + 1;
+    nextHint = Auto;
+}
+
+// ---------------------------------------------------------------------------
+// Tabs, and building a tab's list
+// ---------------------------------------------------------------------------
+
+// Makes (or renames) tab `id` and starts a new list for it, which show()
+// sends; the first tab a program makes is selected
+pub u32 tab(u32 id, string title) {
+    curTab = id;
+    listLen = 8;
+    listCount = 0;
+    listTooBig = false;
+    nextHint = Auto;
+    layout = LayoutAuto;
+    layoutArg = 0;
+    u32 n = textLen(title);
+    u32 flags = 0;
+    if (tabs == 0) flags = 1;           // THINS_TAB_FLAG_SELECT_NOW
+    tabs = tabs + 1;
+    put16(msg, 0, id);
+    put16(msg, 2, flags);
+    put16(msg, 4, LayoutAuto);
+    put16(msg, 6, 0);
+    put16(msg, 8, n);
+    u32 end = putText(msg, 10, title, n);
+    return send(TabSet, msg, end);
+}
+
+// The current tab's layout, for show(): LayoutAuto, LayoutColumns (`arg`
+// columns) or LayoutRows
+pub void tabLayout(u32 mode, u32 arg) {
+    layout = mode;
+    layoutArg = arg;
+}
+
+// The layout hint of the next element added: Auto, NewRow, FullWidth, Compact
+pub void hint(u32 h) {
+    nextHint = h;
+}
+
+pub void label(u32 id, string text) {
+    add(id, TypeLabel, 0, 0, 0, 0, text);
+}
+
+pub void button(u32 id, string text) {
+    add(id, TypeButton, 0, 0, 0, 0, text);
+}
+
+pub void toggle(u32 id, string text, bool on) {
+    u32 v = 0;
+    if (on) v = 1;
+    add(id, TypeToggle, 0, v, 0, 0, text);
+}
+
+// One option of a choice: the choice's selected index is `selected`, and
+// this option's is `index` (its options share the selected index)
+pub void choice(u32 id, string text, u32 index, u32 selected) {
+    add(id, TypeChoice, 0, selected, 0, index, text);
+}
+
+pub void gauge(u32 id, u32 min, u32 max, u32 value) {
+    add(id, TypeGauge, 0, value, min, max, "");
+}
+
+pub void slider(u32 id, u32 min, u32 max, u32 value) {
+    add(id, TypeSlider, 0, value, min, max, "");
+}
+
+// A line to type in: `text` at first, at most `maxLen` bytes (0: the server's)
+pub void input(u32 id, string text, u32 maxLen) {
+    add(id, TypeInput, 0, 0, 0, maxLen, text);
+}
+
+pub void divider(u32 id) {
+    add(id, TypeDivider, 0, 0, 0, 0, "");
+}
+
+// A group: groupBegin(id, title, columns) ... groupEnd(id2)
+pub void groupBegin(u32 id, string title, u32 columns) {
+    add(id, TypeGroup, 0, 1, columns, 0, title);
+}
+
+pub void groupEnd(u32 id) {
+    add(id, TypeGroup, 0, 0, 0, 0, "");
+}
+
+// A log: lines of text, at most `maxBytes` kept (0: the server's)
+pub void log(u32 id, string text, u32 maxBytes) {
+    add(id, TypeLog, 0, 0, 0, maxBytes, text);
+}
+
+// Sends the current tab's list, replacing what it showed
+pub u32 show() {
+    if (listTooBig) return abi.PmErrBadArgument;
+    put16(list, 0, curTab);
+    put16(list, 2, layout);
+    put16(list, 4, layoutArg);
+    put16(list, 6, listCount);
+    return send(DisplaySet, list, listLen);
+}
+
+// Makes tab `id` the current one, for the calls below, and shows it
+pub u32 use(u32 id) {
+    curTab = id;
+    put16(msg, 0, id);
+    return send(TabSelect, msg, 2);
+}
+
+pub u32 closeTab(u32 id) {
+    put16(msg, 0, id);
+    return send(TabClose, msg, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Changing one element of the current tab
+// ---------------------------------------------------------------------------
+
+// ELEM_UPDATE: tab, element, mask, value (two halves), aux0, aux1, flags,
+// text length, text
+u32 update(u32 id, u32 mask, u32 value, u32 aux0, u32 aux1, u32 flags, string text) {
+    u32 n = textLen(text);
+    put16(msg, 0, curTab);
+    put16(msg, 2, id);
+    put16(msg, 4, mask);
+    put16(msg, 6, value & 0xFFFF);
+    put16(msg, 8, value >> 16);
+    put16(msg, 10, aux0);
+    put16(msg, 12, aux1);
+    put16(msg, 14, flags);
+    put16(msg, 16, n);
+    u32 end = putText(msg, 18, text, n);
+    return send(ElemUpdate, msg, end);
+}
+
+pub u32 setText(u32 id, string text) {
+    return update(id, 1, 0, 0, 0, 0, text);
+}
+
+pub u32 setValue(u32 id, u32 value) {
+    return update(id, 2, value, 0, 0, 0, "");
+}
+
+pub u32 setFlags(u32 id, u32 flags) {
+    return update(id, 4, 0, 0, 0, flags, "");
+}
+
+// A slider's or gauge's range
+pub u32 setRange(u32 id, u32 min, u32 max) {
+    return update(id, 8, 0, min, max, 0, "");
+}
+
+// Adds a line to a log
+pub u32 logAppend(u32 id, string text) {
+    return update(id, 1 | 8, 0, 1, 0, 0, text);      // THINS_LOG_APPEND
+}
+
+pub u32 logClear(u32 id) {
+    return update(id, 8, 0, 2, 0, 0, "");             // THINS_LOG_CLEAR
+}
+
+pub u32 remove(u32 id) {
+    put16(msg, 0, curTab);
+    put16(msg, 2, 1);
+    put16(msg, 4, id);
+    return send(ElemDelete, msg, 6);
+}
+
+pub u32 clear() {
+    put16(msg, 0, curTab);
+    return send(DisplayClear, msg, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Events (PM-668)
+// ---------------------------------------------------------------------------
+
+u32 ev16(u32 at) {
+    return evBytes[at] | (evBytes[at + 1] << 8);
+}
+
+u32 event(Event e, u32 flags) {
+    (u32 n, u32 err) = osCall(abi.PmCallUiEvent, flags, evBytes, evBytes.len);
+    e.kind = 0;
+    e.text[0] = 0;
+    if (err != 0 || n < 12) return err;
+    e.tab = ev16(0);
+    e.elem = ev16(2);
+    e.kind = ev16(4);
+    e.value = ev16(6) | (ev16(8) << 16);
+    u32 len = ev16(10);
+    if (len > n - 12) len = n - 12;
+    if (len > 129) len = 129;
+    for (u32 i : 0..len) {
+        e.text[i] = evBytes[12 + i];
+    }
+    e.text[len] = 0;
+    return 0;
+}
+
+// Waits for the window's next event, into `e`: 0, or abi.PmErrInterrupted
+// when the program is asked to stop (Ctrl-C) while it waits
+pub u32 next(Event e) {
+    return event(e, abi.PmUiWait);
+}
+
+// The next event if one has come (e.kind 0 if none), without waiting
+pub u32 poll(Event e) {
+    return event(e, 0);
+}

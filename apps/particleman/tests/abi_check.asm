@@ -337,6 +337,12 @@
 .if (PmCallWindow) ^ (300)
     TRAP    15
 .endif
+.if (PmCallUi) ^ (301)
+    TRAP    15
+.endif
+.if (PmCallUiEvent) ^ (558)
+    TRAP    15
+.endif
 .if (PmCallLoad) ^ (240)
     TRAP    15
 .endif
@@ -359,6 +365,9 @@
     TRAP    15
 .endif
 .if (PmRunWindow) ^ (2)
+    TRAP    15
+.endif
+.if (PmUiWait) ^ (4)
     TRAP    15
 .endif
 .if (PmProcFree) ^ (0)

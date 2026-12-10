@@ -29,6 +29,12 @@
 // the kernel's console, and a WINDOW_CLOSE from the server (the person
 // closed it) is noted for the kernel to act on. Files still go through the
 // kernel's session.
+//
+// Widgets (phase 8, step 5; PM-667 to 670): a program's ui package encodes
+// ThinServer's tab, display-list and element messages, and the kernel sends
+// them on its window's session (windowUi), with ACK_REQ: the ACK is the
+// answer. The window's other events (UI_EVT) are kept for it, a few at a
+// time, as they came (windowEvent).
 package thinsrv;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
@@ -66,6 +72,7 @@ const u32 TsConsoleRx = 0x83;
 const u32 TsFlagIsReply = 2;
 const u32 TsCapConsole = 0x40;
 const u32 TsErrNoSession = 5;
+const u32 TsErrBadPacket = 1;
 const u32 TsFileOpen = 0x40;
 const u32 TsFileOpenResp = 0x41;
 const u32 TsFileClose = 0x42;
@@ -145,8 +152,20 @@ u8 winIn[2688];                         // MaxSessions * WinInBytes
 u32 winHead[21];
 u32 winTail[21];
 
-// The session the next request goes on: the kernel's, but for a window's
+// The session the next request goes on: the kernel's, but for a window's;
+// and its header's flags (ACK_REQ for a widget message)
 u32 curSession = 1;
+u32 txFlags = 0;
+const u32 TsFlagAckReq = 1;
+
+// Each window's events, as ThinServer sent them (UI_EVT's payload), a ring
+// of EventSlots; the oldest is dropped when a new one finds it full
+const u32 EventSlots = 4;
+const u32 EventBytes = 144;
+u8 evBuf[12096];                        // MaxSessions * EventSlots * EventBytes
+u32 evLen[84];                          // MaxSessions * EventSlots
+u32 evHead[21];
+u32 evCount[21];
 
 // Console input come and not yet taken (a ring), and the session and
 // sequence number of the last CONSOLE_RXs, to drop one sent again
@@ -254,7 +273,7 @@ void sendOn(u32 session, u32 msgType, u32 s, u32 bytes) {
     HwPut(io, (12 + bytes) | (abi.PmNetKindDatagram << abi.PmNetKindShift));
     HwPut(io, serverIp);
     HwPut(io, serverPort);
-    HwPut(io, TsVersion | (msgType << 8));
+    HwPut(io, TsVersion | (msgType << 8) | (txFlags << 16));
     HwPut(io, session | (s << 16));
     HwPut(io, bytes);
     u32 words = (bytes + 3) / 4;
@@ -309,8 +328,35 @@ bool incoming() {
     if (rxType() == TsUiEvt) {
         finishRx();
         u32 session = rxSession();
+        u32 was = txFlags;
+        txFlags = 0;
         sendOn(session, TsAck, rxSeq(), 0);
-        if (rx16(4) == TsEvtWindowClose && session != Session) winClosed[session] = true;
+        txFlags = was;
+        if (session == Session || session >= MaxSessions) return true;
+        if (rx16(4) == TsEvtWindowClose) {
+            winClosed[session] = true;
+            return true;
+        }
+        // Kept, unless it was seen before (sent again)
+        u32 key = (session << 16) | rxSeq();
+        for (u32 i : 0..8) {
+            if (rxSeen[i] == key + 1) return true;
+        }
+        rxSeen[rxSeenNext] = key + 1;
+        rxSeenNext = (rxSeenNext + 1) % 8;
+        u32 n = rx[5] & 0xFFFF;                 // payload_len
+        if (n > EventBytes) n = EventBytes;
+        if (evCount[session] == EventSlots) {
+            evHead[session] = (evHead[session] + 1) % EventSlots;
+            evCount[session] = evCount[session] - 1;
+        }
+        u32 slot = (evHead[session] + evCount[session]) % EventSlots;
+        u32 at = (session * EventSlots + slot) * EventBytes;
+        for (u32 i : 0..n) {
+            evBuf[at + i] = rxByte(i);
+        }
+        evLen[session * EventSlots + slot] = n;
+        evCount[session] = evCount[session] + 1;
         return true;
     }
     return false;
@@ -347,7 +393,10 @@ void consoleInput() {
     u32 s = rxSeq();
     u32 session = rxSession();
     u32 n = rx16(0);
+    u32 was = txFlags;
+    txFlags = 0;
     sendOn(session, TsAck, s, 0);
+    txFlags = was;
     u32 key = (session << 16) | s;
     for (u32 i : 0..8) {
         if (rxSeen[i] == key + 1) return;
@@ -513,6 +562,8 @@ pub u32 windowOpen(u32 w, string title) {
     winClosed[w] = false;
     winHead[w] = 0;
     winTail[w] = 0;
+    evHead[w] = 0;
+    evCount[w] = 0;
     curSession = w;
     u32 n = title.len;
     if (n > 64) n = 64;
@@ -583,6 +634,49 @@ pub bool windowWrite(u32 w, u8 data[]) {
         done = done + n;
     }
     return true;
+}
+
+// A widget message for window `w` (PM-670): ThinServer's message `msgType`
+// with `data` as its payload, sent with ACK_REQ; ThinServer's status (0 when
+// it was acknowledged), or TsNoAnswer. ThinServer acknowledges a message
+// before it applies it, so an error in applying it isn't seen here: the ui
+// package checks what ThinServer would refuse.
+pub u32 windowUi(u32 w, u32 msgType, u8 data[]) {
+    if (!windowOn(w)) return TsErrNoSession;
+    u32 n = data.len;
+    if (n > 1024) return TsErrBadPacket;
+    for (u32 i : 0..n) {
+        tx[i] = data[i];
+    }
+    if (n % 2 == 1) tx[n] = 0;
+    curSession = w;
+    txFlags = TsFlagAckReq;
+    u32 status = transact(msgType, (n + 1) & 0xFFFE);
+    txFlags = 0;
+    curSession = Session;
+    if (status == TsNoAnswer || status == TsErrNoSession) winClosed[w] = true;
+    return status;
+}
+
+// Window `w`'s oldest event into `buf` (UI_EVT's payload, as ThinServer sent
+// it): its bytes; 0 when none waits
+pub u32 windowEvent(u32 w, u8 buf[]) {
+    if (w >= MaxSessions || evCount[w] == 0) return 0;
+    u32 slot = evHead[w];
+    u32 n = evLen[w * EventSlots + slot];
+    if (n > buf.len) n = buf.len;
+    u32 at = (w * EventSlots + slot) * EventBytes;
+    for (u32 i : 0..n) {
+        buf[i] = evBuf[at + i];
+    }
+    evHead[w] = (slot + 1) % EventSlots;
+    evCount[w] = evCount[w] - 1;
+    return n;
+}
+
+pub u32 windowEvents(u32 w) {
+    if (w >= MaxSessions) return 0;
+    return evCount[w];
 }
 
 // Input typed in window `w` waiting to be taken: its bytes
