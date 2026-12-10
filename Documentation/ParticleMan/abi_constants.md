@@ -205,6 +205,7 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallSetEnv` | `0x129` | Set an environment variable (out: the name, R2 bytes, then the value; phase 7, step 3; PM-648): StubOS's variables, one environment for the whole system. An empty value removes it. R1 = 0; PmErrNoMemory when the variables' space is full. |
 | `PmCallConsole` | `0x32B` | Show or switch the primary console (in-out; phase 8, step 2): the buffer holds a device's path (R2 bytes; 0 to only show it), /device/serial or /device/thinsrv/console, and gets the console's path, ending in a NUL. R1 = its bytes. |
 | `PmCallEnvList` | `0x22A` | Every environment variable (in; phase 7, step 3): `name=value` strings, each ending in a NUL. R1 = the bytes. |
+| `PmCallWindow` | `0x12C` | Give the caller a window of its own on ThinServer (out: its title; phase 8, step 4; PM-663, PM-664): a terminal on session 1 + its process id, where its console writes and reads go from then on, with its own Ctrl-C and Ctrl-\ (PM-666). It stays open after the program ends (PM-665). R1 = 0; DeviceErrUnsupported when the server has no console, DeviceErrHWError without a server. |
 | `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
 
 ## KillFlags
@@ -240,6 +241,7 @@ PmCallRun's R2.
 | Name | Value | Meaning |
 |---|---|---|
 | `PmRunBackground` | `1` | Leave the console where it is: the program runs muted (&program in the shell). |
+| `PmRunWindow` | `2` | Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664). |
 
 ## ProcStates
 
@@ -257,6 +259,7 @@ A process's state (kernel.md 6.1), in PmProcEntry.
 | `PmProcFlagForeground` | `1` | PmProcEntry Flags: it has the console. |
 | `PmProcFlagStopAsked` | `2` | PmProcEntry Flags: a cooperative stop has been asked for. |
 | `PmProcFlagOutput` | `4` | PmProcEntry Flags: it may print without the console (fg --fgoutput; phase 7, step 3). |
+| `PmProcFlagWindow` | `8` | PmProcEntry Flags: it has a window of its own (phase 8, step 4). |
 
 ## ProcEntry
 

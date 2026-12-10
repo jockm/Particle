@@ -13,7 +13,7 @@ A folder holds `<name>.act`, the file with `main` (a program) or `ModuleMain` (a
 
 The two examples:
 
-* `hello` (a program): says hello from a worker and prints its arguments, one a line; it ends with how many there were.
+* `hello` (a program): says hello from a worker and prints its arguments, one a line; it ends with how many there were. `hello --window ...` asks for a window of its own first (`particleman.window`), as a program that wants one does.
 * `greet` (a mini program): greets the name it is given, or the world.
 
 ## Adding one

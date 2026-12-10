@@ -28,7 +28,7 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs
+.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -57,6 +57,7 @@ particleman-help:
 	@echo "  make particleman-sim THINSRV=... - ParticleMan in psim from thinsrv, booting to the shell; your terminal is the console"
 	@echo "  make particleman-programs   - The standard programs, apps/particleman/prog/<name>/ and prog/mod/<name>/ (programs.md)"
 	@echo "  make test-particleman-programs - Each standard program builds and its image checks out"
+	@echo "  make test-particleman-window THINSRV=... - Phase 8: each process's window (run --window), with a thinsrv that has a terminal"
 	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
 	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
@@ -688,6 +689,18 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 		rm -f $(PM_PROG_BUILD)/mod/$$n.a.bin $(PM_PROG_BUILD)/mod/$$n.b.bin; \
 	done
 
+# Phase 8, step 4: each process's window (PM-663 to 666). window_test.py
+# boots the boot tree to the shell through a relay that plays the person at
+# the windows. Skipped without THINSRV, or with a thinsrv that has no
+# terminal (THINS_CAP_CONSOLE).
+test-particleman-window: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: each process's window on thinsrv (expect: each window's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/window_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/window "$(THINSRV)" \
+		|| { echo "[FAIL] ParticleMan windows"; exit 1; }
+	@$(DOT_CLEAN_CMD)
+
 # Every standard program builds, and its image checks out
 test-particleman-programs: particleman-programs
 	@echo "----------------------------------------------------------------"
@@ -733,7 +746,7 @@ particleman-sim: particleman-firmware particleman-boot-tree
 	@$(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-window
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

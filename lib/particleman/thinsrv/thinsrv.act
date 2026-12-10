@@ -22,6 +22,13 @@
 // Phase 8, step 1: delete, rename, making a container (DIR_CREATE), setMeta
 // and the time, with ThinServer's additions (network.md, 10.4, steps 2-5
 // and 7). special answers abi.DeviceErrUnsupported.
+//
+// Phase 8, step 4: a process's window (PM-663 to 666), a terminal on a
+// session of its own, 1 + its process id: the kernel opens, writes, reads
+// and closes it here (window...). Its CONSOLE_RXs are kept for it apart from
+// the kernel's console, and a WINDOW_CLOSE from the server (the person
+// closed it) is noted for the kernel to act on. Files still go through the
+// kernel's session.
 package thinsrv;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
@@ -45,6 +52,9 @@ asm void HwDrop(u32 from, u32 words);
 const u32 TsVersion = 1;
 const u32 TsSessionOpen = 0x10;
 const u32 TsSessionOpenResp = 0x11;
+const u32 TsSessionClose = 0x12;
+const u32 TsUiEvt = 0x30;
+const u32 TsEvtWindowClose = 5;
 const u32 TsSessionPing = 0x13;
 const u32 TsSessionPong = 0x14;
 const u32 TsAck = 0x15;
@@ -125,8 +135,21 @@ u8 hPath[4096];         // PathBytes for each handle, NUL-ended
 u8 pathA[256];          // The paths of a call with no handle, as ThinServer takes them
 u8 pathB[256];
 
-// Console input come and not yet taken (a ring), and the sequence numbers
-// of the last CONSOLE_RXs, to drop one sent again
+// The processes' windows (phase 8, step 4): session s is process s - 1's.
+// Whether it is open, the person has closed it, and its input (a ring each)
+const u32 MaxSessions = 21;             // Process ids are below 20
+const u32 WinInBytes = 128;
+bool winOn[21];
+bool winClosed[21];
+u8 winIn[2688];                         // MaxSessions * WinInBytes
+u32 winHead[21];
+u32 winTail[21];
+
+// The session the next request goes on: the kernel's, but for a window's
+u32 curSession = 1;
+
+// Console input come and not yet taken (a ring), and the session and
+// sequence number of the last CONSOLE_RXs, to drop one sent again
 const u32 ConInBytes = 512;
 u8 conIn[512];
 u32 conHead = 0;
@@ -211,14 +234,28 @@ u32 nextSeq() {
     return seq;
 }
 
-// Sends message `msgType` with sequence number `s` and `bytes` of tx
+u32 rxSession() {
+    return rx[4] & 0xFFFF;
+}
+
+// Whether session `s` is one of ours: the kernel's, or an open window's
+bool ours(u32 s) {
+    return s == Session || (s < MaxSessions && winOn[s]);
+}
+
+// Sends message `msgType` with sequence number `s` and `bytes` of tx, on
+// the session of the request (curSession)
 void send(u32 msgType, u32 s, u32 bytes) {
+    sendOn(curSession, msgType, s, bytes);
+}
+
+void sendOn(u32 session, u32 msgType, u32 s, u32 bytes) {
     u32 io = abi.PmChanCore0Io;
     HwPut(io, (12 + bytes) | (abi.PmNetKindDatagram << abi.PmNetKindShift));
     HwPut(io, serverIp);
     HwPut(io, serverPort);
     HwPut(io, TsVersion | (msgType << 8));
-    HwPut(io, Session | (s << 16));
+    HwPut(io, session | (s << 16));
     HwPut(io, bytes);
     u32 words = (bytes + 3) / 4;
     for (u32 w : 0..words) {
@@ -234,7 +271,8 @@ void send(u32 msgType, u32 s, u32 bytes) {
 // Reads the first `most` words of a message from the I/O core into rx (at
 // least 8: the PmNet words, ThinServer's header and 8 bytes of payload); the
 // rest stays in the channel, rxLeft words. True for a datagram from the
-// server for the kernel's session; for anything else, the rest is dropped.
+// server on the session of the request (curSession); a window's input or
+// event is taken here (incoming), and anything else is dropped.
 bool receiveSome(u32 most) {
     u32 head = readFifo(abi.PmChanCore0Io);
     HwGotMessage();
@@ -246,16 +284,36 @@ bool receiveSome(u32 most) {
     rxLeft = words - take;
     rxRead = take + 1;
     u32 kind = (head >> abi.PmNetKindShift) & abi.PmNetKindMask;
-    if (kind != abi.PmNetKindDatagram || words < 5 || (rx[4] & 0xFFFF) != Session) {
+    if (kind != abi.PmNetKindDatagram || words < 5 || !ours(rxSession())) {
         dropRest();
         return false;
     }
-    if (rxType() == TsConsoleRx && (rxFlags() & TsFlagIsReply) == 0) {
-        finishRx();
-        consoleInput();
+    if (incoming()) return false;
+    if (rxSession() != curSession) {
+        dropRest();
         return false;
     }
     return true;
+}
+
+// What the server sends of its own accord, in rx: console input (CONSOLE_RX)
+// for the kernel's console or a window, and a window's events (UI_EVT), each
+// acknowledged. True when it was one of them (and taken).
+bool incoming() {
+    if ((rxFlags() & TsFlagIsReply) != 0) return false;
+    if (rxType() == TsConsoleRx) {
+        finishRx();
+        consoleInput();
+        return true;
+    }
+    if (rxType() == TsUiEvt) {
+        finishRx();
+        u32 session = rxSession();
+        sendOn(session, TsAck, rxSeq(), 0);
+        if (rx16(4) == TsEvtWindowClose && session != Session) winClosed[session] = true;
+        return true;
+    }
+    return false;
 }
 
 // The rest of the message in rx: into rx, as much as fits
@@ -283,16 +341,30 @@ bool receive() {
     return true;
 }
 
-// A CONSOLE_RX in rx: acknowledged; its bytes kept unless it was seen before
+// A CONSOLE_RX in rx: acknowledged; its bytes kept, for the kernel's
+// console or the window whose session it came on, unless it was seen before
 void consoleInput() {
     u32 s = rxSeq();
+    u32 session = rxSession();
     u32 n = rx16(0);
-    send(TsAck, s, 0);
+    sendOn(session, TsAck, s, 0);
+    u32 key = (session << 16) | s;
     for (u32 i : 0..8) {
-        if (rxSeen[i] == s + 1) return;
+        if (rxSeen[i] == key + 1) return;
     }
-    rxSeen[rxSeenNext] = s + 1;
+    rxSeen[rxSeenNext] = key + 1;
     rxSeenNext = (rxSeenNext + 1) % 8;
+    if (session != Session) {
+        u32 base = session * WinInBytes;
+        for (u32 i : 0..n) {
+            u32 next = (winHead[session] + 1) % WinInBytes;
+            if (next != winTail[session]) {
+                winIn[base + winHead[session]] = rxByte(4 + i);
+                winHead[session] = next;
+            }
+        }
+        return;
+    }
     for (u32 i : 0..n) {
         u32 next = (conHead + 1) % ConInBytes;
         if (next != conTail) {
@@ -372,6 +444,11 @@ pub bool start(u32 ip, u32 port) {
     serverIp = ip;
     serverPort = port;
     seq = 0;
+    curSession = Session;
+    for (u32 w : 0..MaxSessions) {
+        winOn[w] = false;
+        winClosed[w] = false;
+    }
     for (u32 i : 0..MaxHandles) {
         hUsed[i] = false;
     }
@@ -397,7 +474,8 @@ pub bool isUp() {
 }
 
 // Called by the kernel on its ticks: pings the session every PingTicks, as
-// thinsrv closes a session idle for a minute (PM-637)
+// thinsrv closes a session idle for a minute (PM-637), and each window's
+// (a window that doesn't answer is taken as closed)
 pub void housekeeping() {
     if (!up) return;
     if (HwTicks() - lastPing < PingTicks) return;
@@ -406,7 +484,118 @@ pub void housekeeping() {
     if (status == TsNoAnswer || status == TsErrNoSession) {
         up = false;
         consoleOn = false;
+        for (u32 w : 0..MaxSessions) {
+            if (winOn[w]) winClosed[w] = true;
+        }
+        return;
     }
+    for (u32 w : 0..MaxSessions) {
+        if (winOn[w]) {
+            curSession = w;
+            if (transact(TsSessionPing, 0) != 0) winClosed[w] = true;
+            curSession = Session;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The processes' windows (phase 8, step 4; PM-663 to 666)
+// ---------------------------------------------------------------------------
+
+// Opens session `w` (1 + a process id) as a window titled `title`, with its
+// terminal attached (and reset): it replaces the window the session had. The
+// error: DeviceErrUnsupported when the server has no terminal (console).
+pub u32 windowOpen(u32 w, string title) {
+    if (!up) return abi.DeviceErrHWError;
+    if ((caps & TsCapConsole) == 0) return abi.DeviceErrUnsupported;
+    if (w == Session || w >= MaxSessions) return abi.DeviceErrIntError;
+    winOn[w] = true;
+    winClosed[w] = false;
+    winHead[w] = 0;
+    winTail[w] = 0;
+    curSession = w;
+    u32 n = title.len;
+    if (n > 64) n = 64;
+    put16(0, 0);
+    put16(2, 0);
+    put16(4, 0);
+    put16(6, n);
+    for (u32 i : 0..n) {
+        tx[8 + i] = title[i];
+    }
+    tx[8 + n] = 0;
+    u32 status = transact(TsSessionOpen, 8 + ((n + 1) & 0xFFFE));
+    if (status == 0) {
+        put16(0, 1);
+        status = transact(TsConsoleAttach, 2);
+    }
+    curSession = Session;
+    if (status != 0) {
+        winOn[w] = false;
+        return deviceErr(status);
+    }
+    return abi.DeviceErrNone;
+}
+
+// Closes window `w`'s session, and its window on the server
+pub void windowClose(u32 w) {
+    if (w >= MaxSessions || !winOn[w]) return;
+    if (up) {
+        curSession = w;
+        transact(TsSessionClose, 0);
+        curSession = Session;
+    }
+    winOn[w] = false;
+    winClosed[w] = false;
+}
+
+// Whether window `w` is open
+pub bool windowOn(u32 w) {
+    return w < MaxSessions && winOn[w];
+}
+
+// Whether the person has closed window `w` (or it stopped answering)
+pub bool windowClosed(u32 w) {
+    return w < MaxSessions && winOn[w] && winClosed[w];
+}
+
+// Writes `data` to window `w`'s terminal: false when the server didn't take
+// it (the window is then taken as closed)
+pub bool windowWrite(u32 w, u8 data[]) {
+    if (!windowOn(w)) return false;
+    u32 done = 0;
+    while (done < data.len) {
+        u32 n = data.len - done;
+        if (n > BlockBytes) n = BlockBytes;
+        put16(0, n);
+        put16(2, 0);
+        for (u32 j : 0..n) {
+            tx[4 + j] = data[done + j];
+        }
+        if (n % 2 == 1) tx[4 + n] = 0;
+        curSession = w;
+        u32 status = transact(TsConsoleTx, 4 + ((n + 1) & 0xFFFE));
+        curSession = Session;
+        if (status != 0) {
+            winClosed[w] = true;
+            return false;
+        }
+        done = done + n;
+    }
+    return true;
+}
+
+// Input typed in window `w` waiting to be taken: its bytes
+pub u32 windowAvail(u32 w) {
+    if (w >= MaxSessions) return 0;
+    return (winHead[w] + WinInBytes - winTail[w]) % WinInBytes;
+}
+
+// The next byte typed in window `w` (check windowAvail first)
+pub u32 windowGet(u32 w) {
+    u32 c = winIn[w * WinInBytes + winTail[w]];
+    winTail[w] = (winTail[w] + 1) % WinInBytes;
+    return c;
 }
 
 // ---------------------------------------------------------------------------
@@ -746,13 +935,13 @@ u32 streamOther() {
     rxLeft = st[StLeft];
     u32 head = rx[0];
     u32 kind = (head >> abi.PmNetKindShift) & abi.PmNetKindMask;
-    if (kind != abi.PmNetKindDatagram || rxRead < 6 || (rx[4] & 0xFFFF) != Session) {
+    if (kind != abi.PmNetKindDatagram || rxRead < 6 || !ours(rxSession())) {
         dropRest();
         return abi.DeviceErrNone;
     }
-    if (rxType() == TsConsoleRx && (rxFlags() & TsFlagIsReply) == 0) {
-        finishRx();
-        consoleInput();
+    if (incoming()) return abi.DeviceErrNone;
+    if (rxSession() != Session) {
+        dropRest();
         return abi.DeviceErrNone;
     }
     if (rxType() != TsFileReadResp) {

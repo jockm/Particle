@@ -163,7 +163,7 @@ As built in phase 6, step 4 (kill, the console mode), phase 7, step 1 (the rest)
 |---|---|---|---|---|
 | `PmCallKill` | Scalar | the core | `PmKillForce` to reset it | 0; `PmErrBadArgument` for a core that isn't a worker, `PmErrNotRunning` for one with no program |
 | `PmCallConsoleMode` | Scalar | `PmConsoleNormal` or `PmConsoleRaw` | | the mode it had |
-| `PmCallRun` | Out | `PmRunBackground` | the command line, "name args" | its core (phase 7), or its task's id for a mini program (a `.mod`, step 2); `PmErrNoFreeCore` (no free worker, or no free task), `PmErrNoMemory` (no room in core 0), `DeviceErrNotFound`, `PmErrBadImage` |
+| `PmCallRun` | Out | `PmRunBackground`; `PmRunWindow`: a window of its own first (phase 8, step 4) | the command line, "name args" | its core (phase 7), or its task's id for a mini program (a `.mod`, step 2); `PmErrNoFreeCore` (no free worker, or no free task), `PmErrNoMemory` (no room in core 0), `DeviceErrNotFound`, `PmErrBadImage` |
 | `PmCallWait` | Scalar | the core | | its exit status, once it has ended; `PmErrInterrupted` if the caller is stopped |
 | `PmCallProcesses` | In | | the buffer, its room | bytes: for each process the `PmProcEntry` layout, then its name (`PmProcNameBytes`) |
 | `PmCallForeground` | Scalar | the core (the caller's own: take it back) | `PmFgOutput`: let it print too (`fg --fgoutput`); `PmFgMute`: mute it, and take the console back if it had it (`bg`); 0: give it the console, muting every other (step 3) | the core that had the console |
@@ -171,8 +171,9 @@ As built in phase 6, step 4 (kill, the console mode), phase 7, step 1 (the rest)
 | `PmCallYield` | Scalar | | | 0: a task in core 0 has given way to the others and to the kernel (step 2); on a worker it does nothing |
 | `PmCallSetEnv` | Out | the name's bytes | the name, then the value | 0: set (an empty value removes it); `PmErrNoMemory` when StubOS's 512 bytes of variables are full (step 3, PM-648) |
 | `PmCallEnvList` | In | | the buffer, its room | bytes: every variable, `name=value` with a NUL, as many whole ones as fit |
+| `PmCallWindow` | Out | | its title | 0: the caller has a window of its own, a terminal where its console writes and reads go from then on (phase 8, step 4; network.md 10.3); `DeviceErrUnsupported` when the server has no terminal, `DeviceErrHWError` without a server |
 
-`ps`'s flags gain `PmProcFlagOutput` (it may print without the console).
+`ps`'s flags gain `PmProcFlagOutput` (it may print without the console) and `PmProcFlagWindow` (it has a window of its own; phase 8, step 4).
 
 A task makes these calls, and every other, with `TRAP 1` on core 0 (PM-646): the same registers, with no channel between. The kernel reads the out bytes from the task's memory and writes the in bytes there.
 
