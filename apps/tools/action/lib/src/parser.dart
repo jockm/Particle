@@ -87,6 +87,7 @@ class Parser {
         throw CompileError("${tok.loc}: 'package' must come first in the file");
       }
       final d = parseTopLevel();
+      _noChanLeft();
       decls.add(d);
       // A type's constants are top-level constants named Type.NAME
       if (d is TypeDefNode) decls.addAll(d.consts);
@@ -94,8 +95,54 @@ class Parser {
     return ProgramNode(decls);
   }
 
+  /// The channel type of the last type parsed, until a declaration takes it
+  /// (CSP layer 1): `in chan<T>` and `out chan<T>` parse as u32 (the channel
+  /// number) with this set. A channel type left untaken is one in a place
+  /// that can't hold a channel end.
+  ChanType? _lastChan;
+  String? _lastChanLoc;
+
+  ChanType? _takeChan() {
+    final c = _lastChan;
+    _lastChan = null;
+    return c;
+  }
+
+  void _noChanLeft() {
+    if (_lastChan != null) {
+      final where = _lastChanLoc;
+      _lastChan = null;
+      throw CompileError("$where: a channel end can be a variable or a parameter, "
+          "not a field, an array, a return value or a loop variable (CSP layer 1)");
+    }
+  }
+
+  /// `chan<T>`, after `in` or `out`, or in `chan<T>.input(n)`: T
+  String _parseChanElem() {
+    final chanTok = consume('IDENT', 'chan');
+    if (peek().val != '<') {
+      throw CompileError("${chanTok.loc}: 'chan' takes its message type in < >: chan<u32>");
+    }
+    consume();
+    final elem = parseType();
+    _noChanLeft();
+    final close = consume();
+    if (close.val != '>') {
+      throw CompileError("${close.loc}: expected '>' after chan's message type, got '${close.val}'");
+    }
+    return elem;
+  }
+
   String parseType() {
+    _noChanLeft();
     final t = peek();
+    if ((t.val == 'in' || t.val == 'out') && ahead(1).val == 'chan' && ahead(2).val == '<') {
+      consume();
+      final elem = _parseChanElem();
+      _lastChan = ChanType(t.val == 'in', elem);
+      _lastChanLoc = t.loc;
+      return 'u32';
+    }
     if (t.val == 'type') {
       consume();
       final sName = consume('IDENT').val;
@@ -669,6 +716,7 @@ class Parser {
     Token? refTok;
     if (peek().val == 'ref') refTok = consume();
     final pType = parseType();
+    final pChan = _takeChan();
     var pPtr = false;
     _rejectPointerType(pType);
     final pTok = peek();
@@ -697,7 +745,11 @@ class Parser {
       throw CompileError(
           "${refTok.loc}: a parameter of a user-defined type is already passed by reference; 'ref' is for an array of references, such as 'ref $pType $pName[]'");
     }
+    if (pChan != null && (isOpenArr || refTok != null)) {
+      throw CompileError("${pTok.loc}: a channel end parameter is one end, not an array of them");
+    }
     return Param(pType, pPtr, pName, isOpenArr)
+      ..chanType = pChan
       ..loc = pTok.loc
       ..isRefArray = refTok != null
       ..openRank = openRank == 0 ? 1 : openRank;
@@ -708,6 +760,8 @@ class Parser {
   /// `@ address`, an optional initializer and the closing `;`.
   VarDeclNode _finishVarDecl(
       Object tName, bool isPtr, String name, bool isConst, bool isVolatile) {
+    final chan = _takeChan();
+    final declTok = peek();
     final dimExprs = <AstNode>[];
     AstNode? boundAddrExpr;
     while (peek().val == '[') {
@@ -752,7 +806,12 @@ class Parser {
     }
     // const T name[N] = {...}: a read-only table, not a compile-time value
     final isTable = isConst && dimExprs.isNotEmpty;
+    if (chan != null && (isConst || isPtr || dimExprs.isNotEmpty || boundAddrExpr != null || initList != null)) {
+      throw CompileError("${declTok.loc}: '$name' is one channel end: not a constant, an array or "
+          "at a fixed address");
+    }
     final node = VarDeclNode(tName, isPtr, name, initExpr, isConst && !isTable, isVolatile);
+    node.chanType = chan;
     node.dimExprs = dimExprs;
     node.boundAddrExpr = boundAddrExpr;
     node.initList = initList;
@@ -1434,6 +1493,23 @@ class Parser {
 
   AstNode _parsePrimary() {
     final tok = peek();
+    // chan<T>.input(n), chan<T>.output(n): an end of the channel numbered n
+    // (CSP layer 1), until networks and spawn hand them out
+    if (tok.val == 'chan' && tok.type == 'IDENT' && ahead(1).val == '<') {
+      final elem = _parseChanElem();
+      consume('PUNCT', '.');
+      final which = consume('IDENT');
+      if (which.val != 'input' && which.val != 'output') {
+        throw CompileError("${which.loc}: a channel end is made with chan<$elem>.input(n) or "
+            "chan<$elem>.output(n)");
+      }
+      consume('PUNCT', '(');
+      final n = parseExpr();
+      consume('PUNCT', ')');
+      final node = CallNode(chanCallName('make'), [n])..loc = tok.loc;
+      chanOps[node] = ChanOp('make', ChanType(which.val == 'input', elem));
+      return node;
+    }
     if (tok.val == 'sizeof') {
       consume('KEYWORD', 'sizeof');
       consume('PUNCT', '(');

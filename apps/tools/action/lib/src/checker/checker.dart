@@ -328,6 +328,8 @@ class Checker {
         else if (d is EnumDeclNode) ...d.members.map((m) => m.$1),
       ..._overloads.keys,
     });
+    // Channel ends: their method calls become channel operations (CSP layer 1)
+    lowerChannels(root, hosted: target.isHosted);
     // Constants: -D definitions first, then the program's enum members and
     // global consts, evaluated lazily in any order.
     constants.addAll(predefinedConstants);

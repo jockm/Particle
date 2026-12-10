@@ -1315,6 +1315,12 @@ extension _Expressions on CodeGen {
       return;
     }
 
+    final chanOp = chanOps[expr];
+    if (chanOp != null) {
+      _genChanOp(expr, chanOp, targetReg);
+      return;
+    }
+
     // FIFO.R and FIFO.W take the channel in a register, as TRYR does
     if (expr.name == 'readFifo') {
       final chan = _fifoChannel(expr);
@@ -1811,6 +1817,186 @@ extension _Expressions on CodeGen {
         emit('SHIFTL  R$rDst, R$rSrc');
       case '>>':
         emit(signed ? 'ASHIFTR R$rDst, R$rSrc' : 'SHIFTR  R$rDst, R$rSrc');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Channels (CSP layer 1; channels.dart). An end is its channel number. A
+  // message is its words in order (a scalar is one word); a send waits until
+  // the channel has room for all of them (FIFO.STAT: bit 1 full, bits 16:8
+  // the words held, 256 at most), then writes them at once, so a message is
+  // never split; a receive reads them in order.
+  // ---------------------------------------------------------------------------
+
+  static const _chanScalarTypes = {'u8', 's8', 'u16', 's16', 'u32', 's32', 'bool'};
+
+  int _chanWords(String elem) {
+    if (_chanScalarTypes.contains(elem)) return 1;
+    return (_evalConstExpr(SizeofNode(elem)) + 3) ~/ 4;
+  }
+
+  /// Branches to [busy] unless the out channel in R2 has room for [k] words
+  /// (its status in R3). Changes R3, R13.
+  void _chanRoom(int k, String busy) {
+    emit('FIFO.STAT R3, R2', 'The channel\'s status');
+    emit('LD      R13, 2');
+    emit('AND     R13, R3', 'Full: no room');
+    emit('FBRA.NZ R13, $busy');
+    if (k > 1) {
+      emit('SHIFTR  R3, 8', 'Words held');
+      emitImmediate(13, 256 - k);
+      emit('SLT     R13, R3', 'Held > 256 - words: no room for the message');
+      emit('FBRA.NZ R13, $busy');
+    }
+  }
+
+  /// The words waiting on the in channel in R2, into R3. Changes R3.
+  void _chanHeld() {
+    emit('FIFO.STAT R3, R2', 'The channel\'s status');
+    emit('SHIFTR  R3, 8', 'Words waiting');
+  }
+
+  /// Puts the message (the value of [v], or the value at its address) in R1,
+  /// or its address, then the channel number in R2
+  void _chanSendSetup(AstNode chan, AstNode v, bool scalar) {
+    if (scalar) {
+      genExpr(v, 1);
+    } else {
+      _emitLvalueAddr(v, 1);
+    }
+    emit('PUSH32  R1', 'The message, or its address');
+    stackOffset += 4;
+    genExpr(chan, 2);
+    emit('POP32   R1');
+    stackOffset -= 4;
+  }
+
+  /// Writes the message (R1: the value, or its address) to channel R2
+  void _chanWrite(int k, bool scalar) {
+    if (scalar) {
+      emit('FIFO.W  R1, R2', 'The message');
+      return;
+    }
+    for (var i = 0; i < k; i++) {
+      emit('LD32    R3, (R1++)');
+      emit('FIFO.W  R3, R2', 'Word ${i + 1} of $k');
+    }
+  }
+
+  /// Reads a message from channel R2 into [x] (its address in R4)
+  void _chanReadInto(int k, bool scalar, String elem) {
+    if (scalar) {
+      emit('FIFO.R  R1, R2', 'The message');
+      _emitStoreTyped(4, 1, elem, false);
+      return;
+    }
+    for (var i = 0; i < k; i++) {
+      emit('FIFO.R  R1, R2', 'Word ${i + 1} of $k');
+      emit('ST32    (R4++), R1');
+    }
+  }
+
+  /// x's address in R4, the channel number in R2
+  void _chanRecvSetup(AstNode chan, AstNode x) {
+    _emitLvalueAddr(x, 4);
+    emit('PUSH32  R4', 'Where the message goes');
+    stackOffset += 4;
+    genExpr(chan, 2);
+    emit('POP32   R4');
+    stackOffset -= 4;
+  }
+
+  void _genChanOp(CallNode expr, ChanOp op, int targetReg) {
+    final elem = op.type.elem;
+    if (op.op == 'make') {
+      genExpr(expr.args[0], targetReg);
+      return;
+    }
+    final scalar = _chanScalarTypes.contains(elem);
+    final k = _chanWords(elem);
+    final chan = expr.args[0];
+    switch (op.op) {
+      case 'send':
+        _chanSendSetup(chan, expr.args[1], scalar);
+        final wait = newLabel('chan_wait');
+        final busy = newLabel('chan_busy');
+        final go = newLabel('chan_go');
+        emitLabel(wait);
+        _chanRoom(k, busy);
+        emit('FBRA    $go');
+        emitLabel(busy);
+        emit('BBRA    $wait', 'Wait for room for the whole message');
+        emitLabel(go);
+        _chanWrite(k, scalar);
+      case 'trySend':
+        _chanSendSetup(chan, expr.args[1], scalar);
+        final busy = newLabel('chan_busy');
+        final done = newLabel('chan_done');
+        _chanRoom(k, busy);
+        _chanWrite(k, scalar);
+        emit('LD      R$targetReg, 1', 'Sent');
+        emit('FBRA    $done');
+        emitLabel(busy);
+        emit('LD      R$targetReg, 0', 'No room: nothing sent');
+        emitLabel(done);
+      case 'recv':
+        genExpr(chan, 2);
+        emit('FIFO.R  R$targetReg, R2', 'Wait for the message');
+      case 'recvInto':
+        _chanRecvSetup(chan, expr.args[1]);
+        _chanReadInto(k, scalar, elem);
+      case 'tryRecv':
+        _chanRecvSetup(chan, expr.args[1]);
+        final none = newLabel('chan_none');
+        final done = newLabel('chan_done');
+        _chanHeld();
+        emitImmediate(13, k);
+        emit('SLT     R3, R13', 'Fewer words than a message');
+        emit('FBRA.NZ R3, $none');
+        _chanReadInto(k, scalar, elem);
+        emit('LD      R$targetReg, 1', 'Received');
+        emit('FBRA    $done');
+        emitLabel(none);
+        emit('LD      R$targetReg, 0', 'Nothing yet: x is unchanged');
+        emitLabel(done);
+      case 'ready':
+        genExpr(chan, 2);
+        final no = newLabel('chan_no');
+        final done = newLabel('chan_done');
+        if (op.type.isIn) {
+          _chanHeld();
+          emitImmediate(13, k);
+          emit('SLT     R3, R13', 'Fewer words than a message');
+          emit('FBRA.NZ R3, $no');
+        } else {
+          _chanRoom(k, no);
+        }
+        emit('LD      R$targetReg, 1');
+        emit('FBRA    $done');
+        emitLabel(no);
+        emit('LD      R$targetReg, 0');
+        emitLabel(done);
+      case 'count':
+        genExpr(chan, 2);
+        _chanHeld();
+        if (k == 1) {
+          if (targetReg != 3) emit('LD      R$targetReg, R3', 'Messages waiting');
+        } else {
+          // Words / k, by subtracting (a core may have no divider)
+          final loop = newLabel('chan_count');
+          final done = newLabel('chan_counted');
+          emit('LD      R1, 0');
+          emitImmediate(13, k);
+          emitLabel(loop);
+          emit('LD      R2, R3');
+          emit('SLT     R2, R13', 'Fewer words than a message left');
+          emit('FBRA.NZ R2, $done');
+          emit('SUB     R3, R13');
+          emit('ADD     R1, 1');
+          emit('BBRA    $loop');
+          emitLabel(done);
+          if (targetReg != 1) emit('LD      R$targetReg, R1', 'Messages waiting');
+        }
     }
   }
 

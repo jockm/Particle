@@ -609,6 +609,43 @@ void main() {
     });
   });
 
+  group('channels (CSP layer 1)', () {
+    test('an end is its channel number; its methods are FIFO instructions', () {
+      final asm = compileSource('type Job { u32 id; s32 x; }\n'
+          '${wrapMain('out chan<u32> o = chan<u32>.output(1); in chan<Job> i = chan<Job>.input(2); '
+              'Job j; o.send(5); i.recv(j); bool b = i.tryRecv(j); u32 n = i.count();')}');
+      expect(asm, contains('FIFO.STAT'));
+      expect(asm, contains('FIFO.W  R1, R2'));
+      expect(asm, contains('FIFO.R  R1, R2'));
+    });
+
+    test('a program without channels has no channel code', () {
+      expect(compileSource(wrapMain('u32 x = 1;')), isNot(contains('FIFO.STAT')));
+    });
+
+    test('an end is used only as one', () {
+      expect(compileErrorOf('u32 main() { in chan<u32> c = chan<u32>.input(1); c.send(3); return 0; }'),
+          contains('send sends: in chan<u32> receives'));
+      expect(compileErrorOf('u32 main() { out chan<u32> c = chan<u32>.output(1); u32 x = c; return x; }'),
+          contains("a channel end can't be given to 'x'"));
+      expect(compileErrorOf('u32 main() { in chan<u32> c = chan<u8>.input(1); return 0; }'),
+          contains("'c' is in chan<u32>, and this is in chan<u8>"));
+      expect(compileErrorOf('void f(out chan<u32> o) { o.send(1); }\n'
+              'u32 main() { in chan<u32> c = chan<u32>.input(1); f(c); return 0; }'),
+          contains("argument 1 of 'f' is out chan<u32>, and this is in chan<u32>"));
+      expect(compileErrorOf('u32 main() { out chan<u32> c = chan<u32>.output(1); c = c + 1; return 0; }'),
+          contains("can't be an operand of '+'"));
+      expect(compileErrorOf('type P { in chan<u32> c; }\nu32 main() { return 0; }'),
+          contains('a channel end can be a variable or a parameter'));
+    });
+
+    test('a message carries values only', () {
+      expect(compileErrorOf('type R { u32 a; u32 b[]; }\n'
+              'u32 main() { in chan<R> c = chan<R>.input(1); return 0; }'),
+          contains("a message carries values, never references, and 'R.b' is one"));
+    });
+  });
+
   group('asm prototypes', () {
     test('a prototype with no definition must be marked asm', () {
       expect(compileErrorOf('u32 f(u32 a);\n${wrapMain('f(1);')}'),

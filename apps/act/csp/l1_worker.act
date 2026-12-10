@@ -1,0 +1,31 @@
+// apps/act/csp/l1_worker.act
+//act:build particle
+// CSP layer 1, core 1 of the l1 cluster: squares the numbers it is sent,
+// answers each Job with id + x * y, answers 100 with 10000 then 7, and stops
+// at 0.
+
+type Job {
+    u32 id;
+    s32 x;
+    s32 y;
+}
+
+u32 main() {
+    in chan<u32> nums = chan<u32>.input(1);
+    out chan<u32> back = chan<u32>.output(2);
+    in chan<Job> jobs = chan<Job>.input(3);
+    Job j;
+    u32 done = 0;
+    while (true) {
+        if (jobs.tryRecv(j)) {
+            back.send(j.id + j.x * j.y);
+            done = done + 1;
+        } else if (nums.ready()) {
+            u32 n = nums.recv();
+            if (n == 0) trap(0);    // Ends this core's run
+            back.send(n * n);
+            if (n == 100) back.send(7);
+        }
+    }
+    return done;
+}

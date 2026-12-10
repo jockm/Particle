@@ -57,6 +57,7 @@ This document has three parts:
   - [3.13 Compile-time evaluation](#313-compile-time-evaluation)
   - [3.14 Keywords](#314-keywords)
   - [3.15 Known limitations and pitfalls](#315-known-limitations-and-pitfalls)
+  - [3.16 Channels](#316-channels)
 
 ---
 
@@ -2308,3 +2309,46 @@ These come from the current compiler's behavior. Code around them until they cha
 | Issue | What happens | Workaround |
 |-------|-------------|------------|
 | Trap 0 cannot be bound | Compile error | Not decided yet. |
+
+## 3.16 Channels
+
+Typed, one-way channels between cores, layer 1 of [Channels and Processes in Action](Proposals/Action/action_csp_proposal.md) (PM-674 to 676). Particle only for now: the LLVM compiler reports a program that uses them.
+
+```c
+type Job {
+    u32 id;
+    s32 x;
+}
+
+u32 square(out chan<u32> to, in chan<u32> from, u32 n) {   // ends given as arguments
+    to.send(n);
+    return from.recv();
+}
+
+u32 main() {
+    out chan<u32> toW = chan<u32>.output(1);   // the end of local channel 1
+    in chan<u32> fromW = chan<u32>.input(2);
+    out chan<Job> jobs = chan<Job>.output(3);
+    Job j;
+    j.id = 1;
+    j.x = 7;
+    jobs.send(j);                              // two words, never split
+    return square(toW, fromW, 5);
+}
+```
+
+**Types.** `in chan<T>` receives, `out chan<T>` sends. `in` and `out` are keywords only before `chan`. `T` is a scalar (`u8` to `u32`, `s8` to `s32`, `bool`), or a type whose fields are scalars, fixed arrays of them, or such types, at most 64 words: a message carries values, never references. A channel end is a local variable, a global, or a parameter (passed as its channel number), not a field, an array element or a return value. It is used only as one: by its methods, given to a parameter of the same channel type, or assigned from an end of the same type; anything else (arithmetic, giving it to a `u32`) is an error.
+
+**Ends.** `chan<T>.input(n)` and `chan<T>.output(n)` are the ends of local channel `n`, which the cluster's routing joins to another core's. Networks (`process`, `network`) and `spawn` will hand ends out instead.
+
+| Call | On | Does |
+|---|---|---|
+| `c.send(v)` | `out` | Waits until the channel has room for the whole message, then sends it (`FIFO.STAT`, then a `FIFO.W` a word) |
+| `c.trySend(v)` | `out` | Sends and gives `true` if there's room; otherwise `false`, and sends nothing |
+| `c.recv()` | `in` | Waits for a scalar message and gives it |
+| `c.recv(x)` | `in` | Waits for a message and puts it in `x` (a variable, field or element of type `T`) |
+| `c.tryRecv(x)` | `in` | If a whole message is waiting, puts it in `x` and gives `true`; otherwise `false`, `x` unchanged |
+| `c.ready()` | both | `in`: a whole message is waiting. `out`: there's room for one |
+| `c.count()` | `in` | How many whole messages are waiting |
+
+`readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters. Not yet: `select`, `process` and `network`, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.

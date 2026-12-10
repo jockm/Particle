@@ -95,6 +95,9 @@ List<(String, String?, String, bool)> scanImports(List<Token> tokens) {
 const builtinNames = {
   'trap', 'readFifo', 'writeFifo', 'tryReadFifo', 'peek8', 'peek16', 'peek32', 'poke8',
   'poke16', 'poke32', 'callAddr', 'this',
+  // The channel operations (CSP layer 1; channels.dart)
+  '__chan_make', '__chan_send', '__chan_trySend', '__chan_recv', '__chan_recvInto',
+  '__chan_tryRecv', '__chan_ready', '__chan_count',
 };
 
 /// The token types that name a type, for telling a field's name from its
