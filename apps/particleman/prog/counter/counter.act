@@ -1,0 +1,127 @@
+// apps/particleman/prog/counter/counter.act
+// A standard program with widgets (programs.md; phase 8, step 5): a window
+// with a count, a gauge and a slider that follow it, buttons that change
+// it, a toggle, a line to type a name in, and a log of what happened. The
+// Quit button ends it, with the count as its exit status; so does Ctrl-C
+// in its terminal. Run it as `counter`: its window opens with its first
+// widget.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/ui";
+
+// The tab and its elements
+const u32 Main = 1;
+const u32 Count = 10;
+const u32 Gauge = 11;
+const u32 Slider = 12;
+const u32 Plus = 13;
+const u32 Minus = 14;
+const u32 Reset = 15;
+const u32 Quit = 16;
+const u32 Five = 17;
+const u32 Name = 18;
+const u32 Hello = 19;
+const u32 Log = 20;
+
+u32 count = 0;
+bool byFive = false;
+string line[64];
+ui.Event e;
+
+// "count: N" into line
+void countLine() {
+    line = "count: ";
+    u32 n = line.len;
+    u32 v = count;
+    u32 digits = 1;
+    while (v >= 10) {
+        v = v / 10;
+        digits = digits + 1;
+    }
+    v = count;
+    for (u32 i : 0..digits) {
+        line[n + digits - 1 - i] = 48 + v % 10;
+        v = v / 10;
+    }
+    line[n + digits] = 0;
+}
+
+void showCount() {
+    countLine();
+    ui.setText(Count, line);
+    ui.setValue(Gauge, count);
+    ui.setValue(Slider, count);
+    ui.logAppend(Log, line);
+}
+
+u32 main() {
+    ui.tab(Main, "Counter");
+    ui.label(Count, "count: 0");
+    ui.hint(ui.FullWidth);
+    ui.gauge(Gauge, 0, 20, 0);
+    ui.hint(ui.FullWidth);
+    ui.slider(Slider, 0, 20, 0);
+    ui.hint(ui.NewRow);
+    ui.button(Plus, "+1");
+    ui.button(Minus, "-1");
+    ui.button(Reset, "Reset");
+    ui.toggle(Five, "by 5", false);
+    ui.hint(ui.NewRow);
+    ui.input(Name, "", 32);
+    ui.label(Hello, "type a name, then Enter");
+    ui.hint(ui.FullWidth);
+    ui.log(Log, "", 2048);
+    ui.hint(ui.NewRow);
+    ui.button(Quit, "Quit");
+    if (ui.show() != 0) {
+        particleman.print("counter: no window here\n");
+        return 0;
+    }
+    particleman.print("counter: in its window\n");
+    while (ui.next(e) == 0) {
+        u32 step = 1;
+        if (byFive) step = 5;
+        if (e.kind == ui.Click && e.elem == Plus) {
+            count = count + step;
+            if (count > 20) count = 20;
+            showCount();
+        } else if (e.kind == ui.Click && e.elem == Minus) {
+            if (count >= step) {
+                count = count - step;
+            } else {
+                count = 0;
+            }
+            showCount();
+        } else if (e.kind == ui.Click && e.elem == Reset) {
+            count = 0;
+            showCount();
+        } else if (e.kind == ui.Change && e.elem == Slider) {
+            count = e.value;
+            showCount();
+        } else if (e.kind == ui.Change && e.elem == Five) {
+            byFive = e.value != 0;
+            if (byFive) {
+                ui.logAppend(Log, "steps of 5");
+            } else {
+                ui.logAppend(Log, "steps of 1");
+            }
+        } else if (e.kind == ui.Submit && e.elem == Name) {
+            line = "hello, ";
+            u32 n = line.len;
+            u32 k = 0;
+            while (e.text[k] != 0 && n + k + 1 < 64) {
+                line[n + k] = e.text[k];
+                k = k + 1;
+            }
+            line[n + k] = 0;
+            ui.setText(Hello, line);
+            ui.logAppend(Log, line);
+        } else if (e.kind == ui.Click && e.elem == Quit) {
+            particleman.print("counter: quit\n");
+            return count;
+        }
+    }
+    return count;
+}

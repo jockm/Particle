@@ -19,6 +19,9 @@ at the shell:
   run --window .../prog_child.prg spin  ps shows [WIN]; Ctrl-C in its window
   run --window .../prog_child.prg spin  its window closed: it is stopped
   run --window prog/mod/greet.mod Ada   a task's window, session 18
+  counter                               widgets (phase 8, step 5): its display
+                                        list, then clicks, a toggle, a slider
+                                        and a name typed in, each answered
 
 Standard library only. Exit status 0 when every line came.
 """
@@ -55,6 +58,7 @@ class Relay:
         self.text = {}          # session: bytes its window was sent
         self.titles = {}        # session: titles of its SESSION_OPENs
         self.closed = {}        # session: SESSION_CLOSEs
+        self.ui = []            # (session, message type, payload) of each widget message
         self.acks = set()       # (session, seq) of the ACKs of what we sent
         self.seq = 0x7000
         self.stop = False
@@ -82,6 +86,8 @@ class Relay:
                     self.titles.setdefault(sess, []).append(d[20:20 + n].decode("latin-1"))
                 elif typ == 0x12:                          # SESSION_CLOSE
                     self.closed[sess] = self.closed.get(sess, 0) + 1
+                elif 0x18 <= typ <= 0x24:                  # A widget message
+                    self.ui.append((sess, typ, d[12:12 + plen]))
             self.back.sendto(d, self.server)
 
     def _from_server(self):
@@ -106,6 +112,21 @@ class Relay:
         """Keys typed in a window (CONSOLE_RX)"""
         payload = struct.pack("<HH", len(data), 0) + data + (b"\0" if len(data) % 2 else b"")
         return self._send_twice(0x83, session, payload)
+
+    def event(self, session, tab, elem, kind, value=0, text=b""):
+        """The person uses a widget (UI_EVT)"""
+        payload = (struct.pack("<HHHHHH", tab, elem, kind, value & 0xFFFF, value >> 16, len(text))
+                   + text + (b"\0" if len(text) % 2 else b""))
+        return self._send_twice(0x30, session, payload)
+
+    def updates(self, session):
+        """The texts of the ELEM_UPDATEs sent to a window, in order"""
+        out = []
+        for sess, typ, p in self.ui:
+            if sess == session and typ == 0x21 and len(p) >= 18:
+                n = struct.unpack_from("<H", p, 16)[0]
+                out.append(p[18:18 + n].decode("latin-1"))
+        return out
 
     def close_window(self, session):
         """The person closes a window (UI_EVT WINDOW_CLOSE)"""
@@ -168,8 +189,20 @@ def main(argv):
             ("worker 2: stopped", f"run --window {child} spin\n", None),
             ("[2]", "", lambda: typed.append(relay.close_window(3))),
             ("worker 2: stopped", "run --window prog/mod/greet.mod Ada\n", None),
-            ("task 17: exit 0x00000000", "", None),
+            ("task 17: exit 0x00000000", "counter\n", None),
+            ("worker 2: started", "", lambda: use_counter()),
+            ("worker 2: exit 0x00000003", "", None),
         ]
+        def use_counter():
+            # Plays the person at counter's window (apps/particleman/prog/counter)
+            time.sleep(1.5)
+            for args in ((13, 1), (13, 1), (17, 2, 1), (13, 1), (12, 2, 3)):
+                typed.append(relay.event(3, 1, *args))
+                time.sleep(0.6)
+            typed.append(relay.event(3, 1, 18, 3, 0, b"Ada"))
+            time.sleep(0.6)
+            typed.append(relay.event(3, 1, 16, 1))
+
         proc = subprocess.Popen([psim, "-C", str(cluster), "--no-exit-on-reset",
                                  "--max-cycles", "80000000000"],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -221,6 +254,10 @@ def main(argv):
                 "typed\r\n", "prog_child: read typed", "[ended: exit 0x00000005]",
                 "^C\r\n", "[ended: exit 0x0000FF03]"]),
             ("task 17's window", win18, ["greetings, Ada\r\n", "[ended: exit 0x00000000]"]),
+            ("counter's terminal", win3, ["counter: in its window", "counter: quit",
+                                          "[ended: exit 0x00000003]"]),
+            ("counter's widgets", "\n".join(relay.updates(3)), [
+                "count: 1", "count: 2", "steps of 5", "count: 7", "count: 3", "hello, Ada"]),
             ("the console", serial, [
                 "run --window hello one two", "[2]", "worker 2: exit 0x00000002",
                 "worker 2: exit 0x00000001", "worker 2: exit 0x00000005",
@@ -244,6 +281,10 @@ def main(argv):
         if relay.titles.get(3, [])[:3] != ["hello", "hello", "prog_child.prg"] or relay.titles.get(18) != ["greet.mod"]:
             print(f"[FAIL] the windows' titles: {relay.titles}")
             ok = False
+        sets = [p for sess, typ, p in relay.ui if sess == 3 and typ == 0x20]
+        if not sets or struct.unpack_from("<H", sets[-1], 6)[0] != 11:
+            print(f"[FAIL] counter should show one list of 11 elements: {[len(x) for x in sets]}")
+            ok = False
         if relay.closed.get(3, 0) < 1:
             print("[FAIL] the window the person closed should be closed (SESSION_CLOSE)")
             ok = False
@@ -259,6 +300,8 @@ def main(argv):
         print(serial[start:].strip() if ok else serial[-4000:])
         print("--- worker 2's window (session 3)")
         print(win3.replace("\r", ""))
+        print("--- counter's widget updates (session 3)")
+        print("\n".join(t for t in relay.updates(3) if t))
         print("--- task 17's window (session 18)")
         print(win18.replace("\r", ""))
         if ok:

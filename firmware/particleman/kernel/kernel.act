@@ -318,6 +318,9 @@ void putProc(u32 p) {
 // ---------------------------------------------------------------------------
 
 bool procWin[20];                       // It has a window, and runs
+bool uiWaiting[20];                     // A PmCallUiEvent waits for an event
+u32 uiWaitHead[20];                     // ...its header
+u32 uiRoom[20];                         // ...and its room
 bool winKept[20];                       // Its window is kept after it ended
 const u32 WinBufBytes = 128;
 u8 winBuf[2560];                        // MaxProcs * WinBufBytes: keys typed, not yet read
@@ -430,8 +433,38 @@ void pollWindows() {
                 winCount[p] = winCount[p] + 1;
             }
         }
-        if (procWin[p]) serveWindowRead(p);
+        if (procWin[p]) {
+            serveWindowRead(p);
+            serveUiEvent(p);
+        }
     }
+}
+
+// Process p's wait for an event (PmCallUiEvent with PmUiWait), once one has
+// come
+void serveUiEvent(u32 p) {
+    if (!uiWaiting[p] || thinsrv.windowEvents(p + 1) == 0) return;
+    u32 head = uiWaitHead[p];
+    uiWaiting[p] = false;
+    u32 n = thinsrv.windowEvent(p + 1, replyBytes[..uiRoom[p]]);
+    procState[p] = ProcRunning;
+    reply(p, head, n, 0, n);
+}
+
+// The title of process p's window when a widget call opens it: its name
+void openWindowNamed(u32 p) {
+    u32 from = p * ArgBytes;
+    u32 at = from;
+    while (at < from + procArgsLen[p] && procArgs[at] != 0) {
+        if (procArgs[at] == 47) from = at + 1;
+        at = at + 1;
+    }
+    u32 k = 0;
+    for (u32 i : from..at) {
+        echoBuf[k] = procArgs[i];
+        k = k + 1;
+    }
+    openWindow(p, echoBuf, k);
 }
 
 // Process p's read from its window, once there is input: shown in the
@@ -1950,6 +1983,42 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             }
         }
         reply(core, head, target, err, 0);
+    } else if (call == abi.PmCallUi) {
+        // A widget message for the caller's window (PM-670): the ui package
+        // builds it; the kernel checks its type and that it fits
+        u32 n = a4;
+        u32 err = abi.DeviceErrNone;
+        if (a2 < 0x18 || a2 > 0x24 || n > 1024 || n > kept * 4) err = abi.PmErrBadArgument;
+        if (err == abi.DeviceErrNone && !procWin[core]) {
+            openWindowNamed(core);                      // PM-669
+            if (!procWin[core]) err = abi.DeviceErrUnsupported;
+            if (!thinsrv.isUp()) err = abi.DeviceErrHWError;
+        }
+        if (err == abi.DeviceErrNone) {
+            for (u32 i : 0..n) {
+                echoBuf[i] = reqByte(i);
+            }
+            u32 status = thinsrv.windowUi(core + 1, a2, echoBuf[..n]);
+            if (status != 0) err = abi.DeviceErrFailed;
+        }
+        reply(core, head, 0, err, 0);
+    } else if (call == abi.PmCallUiEvent && stopAsked[core] != 0) {
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+    } else if (call == abi.PmCallUiEvent) {
+        u32 room = a4;
+        if (room > DataBytes) room = DataBytes;
+        if (!procWin[core]) {
+            reply(core, head, 0, abi.DeviceErrNotFound, 0);
+        } else if (thinsrv.windowEvents(core + 1) > 0 || (a2 & abi.PmUiWait) == 0) {
+            u32 n = thinsrv.windowEvent(core + 1, replyBytes[..room]);
+            reply(core, head, n, 0, n);
+        } else {
+            // Waits in the main loop (pollWindows)
+            procState[core] = ProcWaitingForOs;
+            uiWaiting[core] = true;
+            uiWaitHead[core] = head;
+            uiRoom[core] = room;
+        }
     } else if (call == abi.PmCallWindow) {
         u32 n = a4;
         if (n > kept * 4) n = kept * 4;
@@ -2069,6 +2138,12 @@ void kill(u32 core, bool force) {
         procState[core] = ProcRunning;
         reply(core, readHeader[core], 0, abi.PmErrInterrupted, 0);
     }
+    if (uiWaiting[core]) {
+        u32 uhead = uiWaitHead[core];
+        uiWaiting[core] = false;
+        procState[core] = ProcRunning;
+        reply(core, uhead, 0, abi.PmErrInterrupted, 0);
+    }
     if (waitHeader[core] != 0) {
         u32 head = waitHeader[core];
         waitHeader[core] = 0;
@@ -2122,6 +2197,7 @@ void ended(u32 core, u32 status) {
     }
     if (consoleOwner == core) consoleOwner = procParent[core];
     procOutput[core] = false;
+    uiWaiting[core] = false;
     windowEnded(core, status);
     if (shellWanted && core == shellPid) shellEnded();
 }

@@ -44,7 +44,9 @@ A session is a window and a set of file handles. Session `1 + core number`: the 
 * **Closing it** (ThinServer's `UI_EVT` `WINDOW_CLOSE`, acknowledged) closes the session. If its program still runs, the kernel asks it to stop, as a terminal that goes away stops what runs in it, and says so on the console (`worker 2: its window was closed, so it is asked to stop`). A window whose ping goes unanswered is taken as closed too.
 * Without a terminal on the server, `PmCallWindow` answers `DeviceErrUnsupported`, and `run --window` runs the program on the console, saying why.
 
-`make test-particleman-window THINSRV=...` checks all of it through a relay that plays the person at the windows (`apps/particleman/shell/window_test.py`); it is skipped with a thinsrv that has no terminal. Widgets in a window (ThinServer's display lists) come next (PM-663 C).
+`make test-particleman-window THINSRV=...` checks all of it through a relay that plays the person at the windows (`apps/particleman/shell/window_test.py`); it is skipped with a thinsrv that has no terminal.
+
+**Widgets (phase 8, step 5; PM-667 to 670).** A program puts widgets in its window's tabs with the `ui` package (`lib/particleman/ui`; [programs.md](programs.md#widgets)), which builds ThinServer's tab, display-list and element messages itself (PM-670). Each goes through one OS call, `PmCallUi` (R2 the message type): the kernel checks it is one of those (`0x18` to `0x24`) and fits in 1,024 bytes, opens the caller's window if it has none (PM-669; its terminal too), and sends it on the caller's session with `ACK_REQ`. The window's events (`UI_EVT`: click, change, submit, tab select) are acknowledged and kept for it, four at most, the oldest dropped; `PmCallUiEvent` gives the oldest as ThinServer sent it, waiting for one with `PmUiWait` (PM-668; Ctrl-C ends the wait). `WINDOW_CLOSE` is the kernel's, as above. ThinServer acknowledges a message before applying it, so an error in applying it isn't seen: the package checks what the server would refuse (proposal 11, [10.4](#104-what-particleman-asked-thinserver-for)). The window test runs `counter` and plays the person at its widgets.
 
 **Keeping windows open (PM-637).** thinsrv closes a session that has been idle for `session_idle_timeout_ms` (60 seconds by default). Each window keeps itself alive: the kernel pings its own session (the console's) on the I/O core's tick (`PmNotifyKindTick`, until the per-core timer, 410); a program with a window of its own keeps that one alive itself.
 
@@ -68,6 +70,12 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 | 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server when `ip` isn't set | Done |
 | 9 | A network proxy | `/device/thinsrv/net` | Numbers reserved (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`); not built yet |
 | 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Done in thinsrv (`THINS_CAP_CONSOLE`; its protocol document still lists it as reserved): `CONSOLE_ATTACH` (a flags word, bit 0 a terminal reset), `DETACH`, `TX` (a length, a reserved word, the bytes); `RX` comes from the server with `ACK_REQ`, sent again every 150 ms until acknowledged. ParticleMan: phase 6, step 3b, done: `console=thinsrv` (PM-635) |
+
+Proposed (phase 8, step 5), not yet sent to the ThinServer team:
+
+| Step | Addition | For | Status |
+|---|---|---|---|
+| 11 | With `ACK_REQ`, send `ERROR` instead of `ACK` when a message fails (today the `ACK` goes first, then the `ERROR`), or apply it before acknowledging | A program learning that ThinServer refused a widget message (an unknown element id, a full tab) | Proposed |
 
 `thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
 
