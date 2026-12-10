@@ -289,6 +289,18 @@ void ps() {
         say("\n");
         return;
     }
+    // The system (PmCallSystem): its cores, then the processes
+    (u32 got, u32 serr) = particleman.system(info);
+    if (serr == abi.DeviceErrNone && got >= abi.PmSystemBytes) {
+        sayDec(infoWord(abi.PmSystemCoresOffset));
+        say(" cores: 0 the kernel, 1 the I/O core, workers ");
+        sayDec(infoWord(abi.PmSystemFirstWorkerOffset));
+        say("-");
+        sayDec(infoWord(abi.PmSystemLastWorkerOffset));
+        say("; ");
+        sayDec(infoWord(abi.PmSystemTasksOffset));
+        say(" task slots in core 0\n");
+    }
     say("  PID  STATE     NAME\n");
     u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
     u32 at = 0;

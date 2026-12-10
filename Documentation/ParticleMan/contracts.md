@@ -171,6 +171,7 @@ As built in phase 6, step 4 (kill, the console mode), phase 7, step 1 (the rest)
 | `PmCallYield` | Scalar | | | 0: a task in core 0 has given way to the others and to the kernel (step 2); on a worker it does nothing |
 | `PmCallSetEnv` | Out | the name's bytes | the name, then the value | 0: set (an empty value removes it); `PmErrNoMemory` when StubOS's 512 bytes of variables are full (step 3, PM-648) |
 | `PmCallEnvList` | In | | the buffer, its room | bytes: every variable, `name=value` with a NUL, as many whole ones as fit |
+| `PmCallSystem` | In | | the buffer, its room | bytes: the `PmSystem` layout: the cores, the workers' first and last core, core 0's task slots (phase 9; fixed for psim's cluster until the boards find theirs) |
 | `PmCallUi` | Out | ThinServer's message type, `0x18` to `0x24` | its payload, at most 1,024 bytes | 0: sent to the caller's window (opened first if it has none); `PmErrBadArgument`, `DeviceErrUnsupported`, `DeviceErrHWError`, `DeviceErrFailed` (phase 8, step 5) |
 | `PmCallUiEvent` | In | `PmUiWait` to wait | the buffer, its room | bytes: the window's oldest event, ThinServer's `UI_EVT` payload; 0 when none (without `PmUiWait`); `PmErrInterrupted` if stopped while waiting; `DeviceErrNotFound` without a window |
 | `PmCallWindow` | Out | | its title | 0: the caller has a window of its own, a terminal where its console writes and reads go from then on (phase 8, step 4; network.md 10.3); `DeviceErrUnsupported` when the server has no terminal, `DeviceErrHWError` without a server |

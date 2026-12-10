@@ -440,6 +440,23 @@ void pollWindows() {
     }
 }
 
+// What the ThinServer driver has to tell: its session opened again after the
+// server forgot it (its lease ran out), and a status it had no DeviceErr for
+u32 reopensSeen = 0;
+void thinsrvNews() {
+    u32 r = thinsrv.reopenCount();
+    if (r != reopensSeen) {
+        reopensSeen = r;
+        puts("thinsrv: the server had forgotten the kernel's session; it is open again (files open before are closed)\n");
+    }
+    u32 odd = thinsrv.takeOddStatus();
+    if (odd != 0) {
+        puts("thinsrv: the server answered status ");
+        putDec(odd);
+        puts(", which the driver doesn't know; taken as failed\n");
+    }
+}
+
 // Process p's wait for an event (PmCallUiEvent with PmUiWait), once one has
 // come
 void serveUiEvent(u32 p) {
@@ -1983,6 +2000,14 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             }
         }
         reply(core, head, target, err, 0);
+    } else if (call == abi.PmCallSystem) {
+        replyWord(abi.PmSystemCoresOffset, LastWorker + 1);
+        replyWord(abi.PmSystemFirstWorkerOffset, FirstWorker);
+        replyWord(abi.PmSystemLastWorkerOffset, LastWorker);
+        replyWord(abi.PmSystemTasksOffset, MaxTasks);
+        u32 n = abi.PmSystemBytes;
+        if (n > a4) n = a4;
+        reply(core, head, n, 0, n);
     } else if (call == abi.PmCallUi) {
         // A widget message for the caller's window (PM-670): the ui package
         // builds it; the kernel checks its type and that it fits
@@ -3937,6 +3962,7 @@ u32 main() {
         if (core == 1) {
             thinsrv.drain();
             thinsrv.housekeeping();
+            thinsrvNews();
             pollWindows();
             if (conThinsrv && !thinsrv.consoleUp()) consoleToSerial("thinsrv's session is lost");
             checkStops();

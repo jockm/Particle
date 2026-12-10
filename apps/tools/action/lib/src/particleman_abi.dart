@@ -143,6 +143,7 @@ const int PmCallWindow = 0x12C; // Give the caller a window of its own on ThinSe
 const int PmCallUi = 0x12D; // Send a widget message to the caller's window (out: ThinServer's payload; R2 its message type, a tab, display-list or element message, 0x18 to 0x24; phase 8, step 5; PM-667 to 670). The window is opened first if the caller has none (PM-669). R1 = 0; PmErrBadArgument for another message type or more than 1,024 bytes, DeviceErrUnsupported or DeviceErrHWError as PmCallWindow, DeviceErrFailed if the server didn't take it. lib/particleman/ui builds the messages.
 const int PmCallUiEvent = 0x22E; // The caller's window's oldest event (in; phase 8, step 5; PM-668): ThinServer's UI_EVT payload (tab, element, kind, value as two halves, text length, text). R2: PmUiWait to wait for one (Ctrl-C, or a stop, ends the wait with PmErrInterrupted). R1 = its bytes, 0 when none waits (without PmUiWait).
 const int PmCallLoad = 0xF0; // Internal: core 0 loading an image into a worker (PmLoad layout).
+const int PmCallSystem = 0x22F; // What the system has (in; phase 9): a PmSystem layout: its cores, the workers' first and last core, and core 0's task slots (ps prints it). R1 = its bytes.
 
 // KillFlags: PmCallKill's R3.
 const int PmKillForce = 1; // Reset the core (kill --force) rather than ask the program to stop.
@@ -205,6 +206,13 @@ const int PmTimeSecondsOffset = 0; // Since 1 January 1970, UTC. (4 bytes)
 const int PmTimeMillisOffset = 4; // Milliseconds into the second. (4 bytes)
 const int PmTimeZoneMinutesOffset = 8; // The host's offset from UTC in minutes, east positive, as two's complement. (4 bytes)
 const int PmTimeBytes = 12; // Bytes in all.
+
+// System: PmCallSystem's answer (phase 9). The layout is fixed for psim's ParticleMan cluster until the boards find theirs at boot (phase 10). Offsets are bytes.
+const int PmSystemCoresOffset = 0; // Cores in all: core 0, the I/O core, and the workers. (4 bytes)
+const int PmSystemFirstWorkerOffset = 4; // The first worker's core. (4 bytes)
+const int PmSystemLastWorkerOffset = 8; // The last worker's core. (4 bytes)
+const int PmSystemTasksOffset = 12; // Task slots in core 0 (mini programs, the shell). (4 bytes)
+const int PmSystemBytes = 16; // Bytes in all.
 
 // MetaFlags: The flags of PmEntry and PmMetaInfo (DeviceMetadata's canRead and canWrite).
 const int PmMetaCanRead = 1; // It can be read.

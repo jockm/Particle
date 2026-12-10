@@ -45,7 +45,7 @@ As built (phase 7, step 3): `firmware/particleman/shell/shell.act`, built as a m
 | `&program [args]` | Runs it in the background and says `[pid]` |
 | `run [--window] program [args]` | Runs it, as typing its name does; with `--window` (phase 8, step 4; PM-664), in a window of its own on ThinServer, beside the shell, as `&` does: `[pid]` and the prompt come back at once, and its lines and keys are in its window ([network.md, 10.3](network.md#103-sessions)) |
 | `help`, `?` | The commands |
-| `ps` | PID, state, name, and `[FG]`, `[OUT]`, `[WIN]`, `[STOPPING]`: workers first, then core 0's tasks |
+| `ps` | The cores first (`5 cores: 0 the kernel, 1 the I/O core, workers 2-4; 4 task slots in core 0`, from `PmCallSystem`), then PID, state, name, and `[FG]`, `[OUT]`, `[WIN]`, `[STOPPING]`: workers first, then core 0's tasks |
 | `fg <pid>` | Gives `pid` the console, and waits for it to end, as for a foreground program |
 | `fg --fgoutput <pid>` | Lets `pid` print too |
 | `bg <pid>` | Mutes `pid`, and takes the console back if it had it |

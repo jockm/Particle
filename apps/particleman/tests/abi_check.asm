@@ -346,6 +346,9 @@
 .if (PmCallLoad) ^ (240)
     TRAP    15
 .endif
+.if (PmCallSystem) ^ (559)
+    TRAP    15
+.endif
 .if (PmKillForce) ^ (1)
     TRAP    15
 .endif
@@ -464,6 +467,21 @@
     TRAP    15
 .endif
 .if (PmTimeBytes) ^ (12)
+    TRAP    15
+.endif
+.if (PmSystemCoresOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmSystemFirstWorkerOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmSystemLastWorkerOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmSystemTasksOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmSystemBytes) ^ (16)
     TRAP    15
 .endif
 .if (PmMetaCanRead) ^ (1)

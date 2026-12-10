@@ -256,6 +256,13 @@ pub (u32, u32) run(string command, u32 flags) {
     return (r, e);
 }
 
+// What the system has, into `buf` (at least abi.PmSystemBytes): the PmSystem
+// layout (its cores, the workers' first and last, core 0's task slots)
+pub (u32, u32) system(u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallSystem, 0, buf, buf.len);
+    return (r, e);
+}
+
 // Waits for process `core` to end: its exit status
 pub (u32, u32) wait(u32 core) {
     (u32 r, u32 e) = osCall(abi.PmCallWait, core, 0, 0);
