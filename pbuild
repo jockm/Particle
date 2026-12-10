@@ -81,6 +81,9 @@ Workflow:
   - If input is .act: Compiles to .asm, runs pasm_lint, then assembles to binary.
   - If input is .asm: Runs pasm_lint, then assembles to binary.
   - If --sim is specified: Runs build/tools/psim on the built binary.
+  - If the Action program declares a network (CSP layer 4): builds one image
+    for each core it uses, <output>.core<N>.<format>, and the psim cluster
+    file that joins them, <output>.json; --sim runs that cluster.
 
 Tools: build/tools/action, pasm, pasm_lint and psim (build with 'make tools').
 HELP_TEXT
@@ -295,6 +298,41 @@ run_step() {
         rm -f "$tmp"
     fi
 }
+
+# A network (CSP layer 4): an image for each core, and the cluster file
+if [ "${#ACT_INPUTS[@]}" -gt 0 ] && grep -qE '^[[:space:]]*network[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\{' "${ACT_INPUTS[@]}"; then
+    if [ "${#ASM_INPUTS[@]}" -gt 0 ]; then
+        echo "Error: a network is built from .act files only." >&2
+        exit 1
+    fi
+    TARGET_DEFINES=(-D COMPILER_TARGET_PARTICLE=1 -D COMPILER_TARGET_LLVM=0
+                    -D COMPILER_OS_NONE=1 -D COMPILER_OS_MACOS=0 -D COMPILER_OS_LINUX=0
+                    -D COMPILER_OS_WINDOWS=0)
+    NET_STEM="${OUTPUT%.*}"
+    CLUSTER="${NET_STEM}.json"
+    CORES_FILE=$(mktemp)
+    run_step "Checking the network: ${ACT_INPUTS[*]} -> $CLUSTER" "$ACTION" "${ACT_INPUTS[@]}" --cluster "$CLUSTER" ${INCLUDES[@]+"${INCLUDES[@]}"} ${DEFINES[@]+"${DEFINES[@]}"} "${TARGET_DEFINES[@]}"
+    "$ACTION" "${ACT_INPUTS[@]}" --cluster "$CLUSTER" ${INCLUDES[@]+"${INCLUDES[@]}"} ${DEFINES[@]+"${DEFINES[@]}"} "${TARGET_DEFINES[@]}" > "$CORES_FILE"
+    read -r -a NET_CORES < "$CORES_FILE"
+    rm -f "$CORES_FILE"
+    for core in "${NET_CORES[@]}"; do
+        CORE_ASM="build/${STEM}.core${core}.asm"
+        CORE_OUT="${NET_STEM}.core${core}.${FORMAT}"
+        run_step "Compiling Action: ${ACT_INPUTS[*]}, core $core -> $CORE_ASM" "$ACTION" "${ACT_INPUTS[@]}" --core "$core" -o "$CORE_ASM" ${INCLUDES[@]+"${INCLUDES[@]}"} ${ACT16_FLAGS[@]+"${ACT16_FLAGS[@]}"} ${DEFINES[@]+"${DEFINES[@]}"} "${TARGET_DEFINES[@]}"
+        run_step "Linting: $CORE_ASM" "${CMD_PASM_LINT[@]}" "$CORE_ASM" ${INCLUDES[@]+"${INCLUDES[@]}"}
+        run_step "Assembling: $CORE_ASM -> $CORE_OUT" "${CMD_PASM[@]}" "$CORE_ASM" ${INCLUDES[@]+"${INCLUDES[@]}"} -o "$CORE_OUT" --format "$FORMAT" ${DEFINES[@]+"${DEFINES[@]}"}
+    done
+    if [ "$VERBOSE" -eq 1 ]; then
+        echo "==> [pbuild] Built cores ${NET_CORES[*]} and $CLUSTER"
+    fi
+    if [ "$RUN_SIM" -eq 1 ]; then
+        sim_status=0
+        PSIM_ABS="$(cd "$(dirname "${PSIM_CMD[0]}")" && pwd)/$(basename "${PSIM_CMD[0]}")"
+        (cd "$(dirname "$CLUSTER")" && "$PSIM_ABS" -C "$(basename "$CLUSTER")") || sim_status=$?
+        exit "$sim_status"
+    fi
+    exit 0
+fi
 
 # 1. Action compilation step (if any .act files present)
 ASM_SOURCES=()

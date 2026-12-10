@@ -27,7 +27,8 @@ const String llvmToolName = 'action_llvm';
 const String usageLine =
     'usage: $toolName [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR] [-fbounds-check]\n'
     '              [-fno-bounds-check] [-freference-check] [-fno-reference-check]\n'
-    '              [--stack-top ADDR] [--type KIND] sources [sources ...]\n'
+    '              [--stack-top ADDR] [--type KIND] [--core N] [--cluster FILE]\n'
+    '              sources [sources ...]\n'
     '       $toolName --fetch | --vendor | --verify';
 
 const String helpText = '''$usageLine
@@ -60,7 +61,13 @@ options:
                         driver, a library checked against the driver
                         interface (lib/particleman/device/driver); or os,
                         PARTICLE.OS for StubOS, at 0x2000 with an image
-                        header and no vector table'''
+                        header and no vector table
+  --core N              For a program with a network: build core N's image,
+                        its process and its channel ends
+  --cluster FILE        For a program with a network: write the psim cluster
+                        file that joins its cores (their images named
+                        <FILE's name>.core<N>.bin beside it), print the
+                        cores it uses, and build nothing'''
     '\n\nmodules (in the folder of action.json or below it; see action.json "requires"):\n  --fetch               Fetch the required module versions with git into the\n                        cache (\$ACTION_CACHE, or ~/.cache/action) and record\n                        their checksums in action.sum\n  --vendor              Copy the module versions the build uses into vendor/\n  --verify              Check the cache and vendor/ against action.sum';
 
 const String llvmUsageLine =
@@ -98,6 +105,8 @@ const _displayName = {
   'include': '-I/--include-dir',
   'stack': '--stack-top',
   'type': '--type',
+  'core': '--core',
+  'cluster': '--cluster',
 };
 
 /// Parsed command-line arguments.
@@ -116,6 +125,10 @@ class CliArgs {
 
   /// --type, when given (one of [outputTypes])
   String? type;
+
+  /// --core and --cluster, when given (a network's core; its cluster file)
+  int? core;
+  String? cluster;
 
   /// `--fetch`, `--vendor` or `--verify`, when given: work on the modules
   /// instead of compiling
@@ -147,6 +160,8 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
   final valueOpts = {
     if (!llvm) '--stack-top': 'stack',
     if (!llvm) '--type': 'type',
+    if (!llvm) '--core': 'core',
+    if (!llvm) '--cluster': 'cluster',
     '-o': 'output',
     '--output': 'output',
     '-D': 'define',
@@ -172,6 +187,14 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
               'multiple of 4 (such as 0x00010000)');
         }
         a.stackTop = v;
+      case 'core':
+        final v = int.tryParse(value);
+        if (v == null || v < 0 || v > 255) {
+          throw UsageError("argument --core: '$value' is not a core number (0 to 255)");
+        }
+        a.core = v;
+      case 'cluster':
+        a.cluster = value;
       case 'type':
         if (!outputTypes.contains(value)) {
           throw UsageError("argument --type: invalid choice: '$value' "
@@ -250,6 +273,9 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
           _ => 'its host sets the stack pointer'
         }})');
   }
+  if (a.cluster != null && a.core != null) {
+    throw UsageError('argument --cluster: not allowed with argument --core');
+  }
   if (unknown.isNotEmpty) {
     throw UsageError('unrecognized arguments: ${unknown.join(' ')}');
   }
@@ -275,6 +301,20 @@ int runCli(List<String> argv, {bool llvm = false}) {
   moduleCommand = tool;
   if (args.moduleMode != null) return _runModuleMode(args.moduleMode!, tool);
 
+  if (args.cluster != null) {
+    try {
+      final dir = p.dirname(args.cluster!);
+      if (dir.isNotEmpty) Directory(dir).createSync(recursive: true);
+      final cores = writeNetworkCluster(args.sources, args.cluster!,
+          options: CompileOptions(includeDirs: args.includeDirs, defines: args.defines));
+      stdout.writeln(cores.join(' '));
+      return 0;
+    } on CompileError catch (e) {
+      stderr.writeln('$tool: error: ${e.message}');
+      return 1;
+    }
+  }
+
   var output = args.output;
   if (output == null || output.isEmpty) {
     final base = p.withoutExtension(p.basename(args.sources[0]));
@@ -293,7 +333,8 @@ int runCli(List<String> argv, {bool llvm = false}) {
       boundsCheck: args.boundsCheck,
       referenceCheck: args.referenceCheck,
       stackTop: args.stackTop ?? defaultStackTop,
-      type: args.type ?? outputTypes.first);
+      type: args.type ?? outputTypes.first,
+      core: args.core);
   try {
     final code = llvm
         ? compileLlvm(args.sources, notes: notes, options: options, debugInfo: args.debugInfo)

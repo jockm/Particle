@@ -219,6 +219,13 @@ class Checker {
   Checker(this.target, {Map<String, int> predefinedConstants = const {}})
       : predefinedConstants = Map.of(predefinedConstants);
 
+  /// The core whose image is built, for a program with a network (CSP
+  /// layer 4, `--core`); [networkNeedsCore] when code is made, so a network
+  /// without a core is an error; the cluster it must fit.
+  int? networkCore;
+  bool networkNeedsCore = false;
+  ClusterSize clusterSize = const ClusterSize();
+
   /// The program's global declarations and functions, in source order, and
   /// the handler bound to each trap number; set by [_prepare].
   List<VarDeclNode> _dataDecls = const [];
@@ -291,6 +298,8 @@ class Checker {
   /// The checks of the whole program: constants, types, signatures, trap
   /// handlers, globals, coroutine operations, prototypes and references.
   void _prepare(ProgramNode root) {
+    // A network: checked, then taken out; building a core gives it a main
+    lowerNetwork(root, clusterSize, core: networkCore, needCore: networkNeedsCore);
     // -D NAME also sets a constant NAME declared in a package (93)
     for (final d in root.decls) {
       final names = d is VarDeclNode && d.isConst

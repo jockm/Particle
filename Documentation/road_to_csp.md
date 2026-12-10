@@ -52,5 +52,5 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | 2 | A design proposal: [Proposals/Action/action_csp_proposal.md](Proposals/Action/action_csp_proposal.md) | Agreed for ParticleMan's phase 9 (PM-674 to 677): typed channels, `in chan<T>` / `out chan<T>`; Particle first: layers 1, 2, 4, then 5 |
 | 3 | Layer 1: channel types and their operations, on Particle | Done (December 2026): the guide's 3.16; `make test-csp` |
 | 4 | Layer 2: `select` | Done (December 2026): the guide's 3.16; `make test-csp` runs `l2`, a boss and two workers on three cores |
-| 5 | Layer 4: `process` and `network` | Next |
-| 6 | Layer 5: `spawn`, in ParticleMan | After layer 4 |
+| 5 | Layer 4: `process` and `network` | Done (December 2026, PM-678 to 680): the guide's 3.16; `pbuild` builds an image for each core and the psim cluster file; `make test-csp` runs `l4_farm` |
+| 6 | Layer 5: `spawn`, in ParticleMan | Next |

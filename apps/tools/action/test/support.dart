@@ -14,6 +14,7 @@ String compileSource(String source,
     bool referenceCheck = true,
     int stackTop = defaultStackTop,
     String type = 'bare',
+    int? core,
     List<CompileNote>? notes}) {
   final dir = Directory.systemTemp.createTempSync('action_test_');
   try {
@@ -30,7 +31,8 @@ String compileSource(String source,
             boundsCheck: boundsCheck,
             referenceCheck: referenceCheck,
             stackTop: stackTop,
-            type: type),
+            type: type,
+            core: core),
         notes: notes);
   } finally {
     dir.deleteSync(recursive: true);
@@ -39,9 +41,9 @@ String compileSource(String source,
 
 /// The message of the [CompileError] that compiling [source] throws, or
 /// null if it compiles.
-String? compileErrorOf(String source, {List<String> defines = const []}) {
+String? compileErrorOf(String source, {List<String> defines = const [], int? core}) {
   try {
-    compileSource(source, defines: defines);
+    compileSource(source, defines: defines, core: core);
     return null;
   } on CompileError catch (e) {
     return e.message;

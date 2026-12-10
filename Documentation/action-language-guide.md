@@ -853,6 +853,8 @@ build/tools/action [options] source.act [more.act ...]
 | `-freference-check` | Enable run-time reference checks (the default). |
 | `-fno-reference-check` | Disable run-time reference checks. |
 | `--stack-top ADDR` | The stack pointer the startup code sets (decimal or `0x` hex, a multiple of 4). Default: `0x00010000`. The stack grows down from it. |
+| `--core N` | For a program with a `network`: build core `N`'s image (see [3.16](#316-channels)). |
+| `--cluster FILE` | For a program with a `network`: write the psim cluster file that joins its cores, print the cores it uses, and build nothing. `pbuild` uses both. |
 | `-h`, `--help` | Show usage. |
 
 The compiler stops at the first error, printing `action: error: …` and exiting with status 1. A command-line mistake exits with status 2.
@@ -1212,6 +1214,7 @@ A file is checked the way the compiler would check it. By default, that means th
 | `defines` | Constants, like `-D NAME=VALUE`. |
 | `programFolders` | Folders whose subfolders are each one program: all the `.act` files in the subfolder, checked together. Adding a folder or a file needs no change to `action.json`. This repository's `action.json` names `apps/act/multi` (see [2.2](#22-multi-file-projects)). |
 | `programs` | Other groups of files compiled together, listed file by file. |
+| `cluster` | The cluster a `network` must fit, as `{ "cores": 8, "channels": 16 }`: how many cores, and how many channels each core has, channel 0 being the console. Default: psim's, 5 cores of 4 channels. The compiler reads it from the `action.json` nearest the program's first file. |
 | `target` | The compiler programs are checked for: `"particle"` (the default), `"llvm"` (see [2.10](#210-building-for-your-computer-llvm)), or both as a list. With both, an error found for only one of them is shown as a warning that names it, such as `for llvm: 'readFifo': FIFOs are Particle hardware…`. A file with a build directive, such as `//act:build llvm`, is checked for the targets it is built for (see [2.11](#211-code-for-both-targets)). The editor also warns when a file's name says it is for a target or operating system (`name_llvm.act`) that its directive does not keep it to, or that it has no directive. Types and values shown on hover are those of the first target. |
 
 A file in a program is checked with the rest of it; any other file is checked on its own. A file that starts with a `package` line other than `package main;` is checked with the other files of its folder, as that package. Hover, go to definition and completion follow `name.declaration` into imported packages, and completion after `name.` lists the package's `pub` names.
@@ -2373,4 +2376,31 @@ default:                                 // no case is ready: don't wait
 - When several cases are ready, the one after the case chosen last time, at this `select`, goes first (round robin), so a busy channel can't keep the others waiting. Every run chooses the same way.
 - `select` is a keyword only before `{`; elsewhere it is an ordinary name.
 
-`readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters (`l1`: the operations; `l2`: `select`, a boss and two workers on three cores). Not yet: a timeout case in `select`, `process` and `network`, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.
+**`process` and `network`** (layer 4) say, at build time, what runs on each core and how the channels join them:
+
+```c
+process worker(in chan<u32> jobs, out chan<u32> answers) {
+    while (true) {
+        u32 n = jobs.recv();
+        if (n == 0) return;          // the core stops
+        answers.send(n * n);
+    }
+}
+
+process boss(out chan<u32> jobs, in chan<u32> answers, u32 count) { ... }
+
+network farm {
+    chan<u32> jobs, answers;         // both ends of each
+
+    core 0: boss(jobs, answers, 10);
+    core 1: worker(jobs, answers);
+}
+```
+
+- A `process` is a function that returns nothing and that a network places on a core. Its parameters are channel ends and values; when it returns, its core stops (`TRAP 0`).
+- A `network` declares its channels, a `chan<T>` here being both ends, and places a process on each core with `core N:`. Each channel goes to exactly one `out` parameter and one `in` parameter of the same message type. A core runs one process, and the cores must exist on the cluster. A program has one network, and with it no `main`.
+- The compiler numbers each core's ends itself, 1 up in the order of the process's parameters (PM-679); a psim core has channels 1 to 3, 0 being the console. The cluster's size is psim's unless `action.json`'s `cluster` says otherwise (PM-680).
+- The program is built once for each core (PM-678). `pbuild farm.act -o build/farm.bin` makes `build/farm.core0.bin`, `build/farm.core1.bin` and so on, and `build/farm.json`, the psim cluster file that joins them; `pbuild --sim` runs it. By hand: `action farm.act --cluster build/farm.json`, then `action farm.act --core N` for each core it prints. Each image holds the whole program, with a `main` that makes its core's ends and calls its process.
+- `process`, `network` and `core` are keywords only in these places; elsewhere they are ordinary names.
+
+`readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters (`l1`: the operations; `l2`: `select`, a boss and two workers on three cores; `l4_farm`: a network of three cores, built by `pbuild`). Not yet: a timeout case in `select`, several processes on one core, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.

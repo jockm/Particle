@@ -927,10 +927,11 @@ test-csp: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		$(PBUILD) "$$f" -o $(BUILD_DIR)/csp/$$(basename "$${f%.act}").bin > /dev/null || { echo "[FAIL] $$f doesn't build"; exit 1; }; \
 	done
 	@failed=0; \
-	for j in apps/act/csp/*.json; do \
+	for j in apps/act/csp/*.json $$(for f in apps/act/csp/*.act; do n=$$(basename "$${f%.act}"); \
+			[ -f $(BUILD_DIR)/csp/$$n.json ] && echo $(BUILD_DIR)/csp/$$n.json; done); do \
 		name=$$(basename "$${j%.json}"); \
 		case "$$name" in ._*) continue;; esac; \
-		out=$$(cd apps/act/csp && ../../../$(PSIM) -C $$name.json --max-cycles 5000000); got=$$?; \
+		out=$$(cd "$$(dirname "$$j")" && "$(CURDIR)/$(PSIM)" -C $$name.json --max-cycles 5000000); got=$$?; \
 		if [ $$got -eq 0 ] && echo "$$out" | grep -q "^CSP .* OK$$"; then \
 			echo "  [PASS] $$name: $$(echo "$$out" | grep '^CSP .* OK$$')"; \
 		else echo "  [FAIL] $$name: exit $$got"; echo "$$out" | tail -8; failed=1; fi; \

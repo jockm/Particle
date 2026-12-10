@@ -471,6 +471,33 @@ class Parser {
       isInline = true;
     }
 
+    // process name(ends, constants) { ... } (CSP layer 4): a function
+    // returning nothing, placed on a core by a network
+    if (peek().val == 'process' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' &&
+        ahead(2).val == '(') {
+      final procTok = peek();
+      if (isInline || isVolatile) {
+        throw CompileError(
+            "${procTok.loc}: a process cannot be ${isInline ? 'inline' : 'volatile'}");
+      }
+      tokens[pos] = Token('KEYWORD', 'void', procTok.lineno, procTok.col, procTok.fname);
+      final decl = parseTopLevel();
+      if (decl is! FuncDeclNode || decl.body == null) {
+        throw CompileError("${procTok.loc}: process '${ahead(0).val}' needs a body");
+      }
+      decl.isProcess = true;
+      return decl;
+    }
+
+    // network name { chan<T> a, b; core N: proc(a, b); } (CSP layer 4)
+    if (peek().val == 'network' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' &&
+        ahead(2).val == '{') {
+      if (isInline || isVolatile) {
+        throw CompileError("${peek().loc}: a network cannot be ${isInline ? 'inline' : 'volatile'}");
+      }
+      return _parseNetwork();
+    }
+
     // task name(State t, ...) { ... }: a coroutine. It is parsed as a
     // function returning its u16 status.
     if (peek().val == 'task' && ahead(1).type == 'IDENT' && ahead(2).val == '(') {
@@ -1073,6 +1100,47 @@ class Parser {
     }
     stmts.add(SwitchNode(v('${p}pick'), BlockNode(sw))..loc = selTok.loc);
     return BlockNode(stmts)..loc = selTok.loc;
+  }
+
+  NetworkNode _parseNetwork() {
+    final netTok = consume('IDENT', 'network');
+    final name = consume('IDENT').val;
+    consume('PUNCT', '{');
+    final chans = <({String name, String elem, String loc})>[];
+    final places = <({AstNode core, String process, List<AstNode> args, String loc})>[];
+    while (peek().val != '}') {
+      final t = peek();
+      if (t.val == 'chan' && ahead(1).val == '<') {
+        final elem = _parseChanElem();
+        while (true) {
+          final n = consume('IDENT');
+          chans.add((name: n.val, elem: elem, loc: n.loc));
+          if (peek().val != ',') break;
+          consume('PUNCT', ',');
+        }
+        consume('PUNCT', ';');
+      } else if (t.val == 'core' && t.type == 'IDENT') {
+        consume();
+        final core = parseExpr();
+        consume('PUNCT', ':');
+        final proc = consume('IDENT');
+        consume('PUNCT', '(');
+        final args = <AstNode>[];
+        while (peek().val != ')') {
+          args.add(parseExpr());
+          if (peek().val != ',') break;
+          consume('PUNCT', ',');
+        }
+        consume('PUNCT', ')');
+        consume('PUNCT', ';');
+        places.add((core: core, process: proc.val, args: args, loc: t.loc));
+      } else {
+        throw CompileError("${t.loc}: a network holds its channels ('chan<u32> a, b;') and its "
+            "cores ('core 1: worker(a, b);')");
+      }
+    }
+    consume('PUNCT', '}');
+    return NetworkNode(name, chans, places)..loc = netTok.loc;
   }
 
   /// A select case's statements: up to the next case, default or the end

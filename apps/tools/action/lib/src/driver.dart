@@ -12,6 +12,7 @@ import 'compiler.dart';
 import 'errors.dart';
 import 'interface.dart';
 import 'lexer.dart';
+import 'networks.dart';
 import 'package_loader.dart';
 import 'packages.dart';
 import 'parser.dart';
@@ -76,7 +77,17 @@ class CompileOptions {
       this.os,
       this.stackTop = defaultStackTop,
       this.asPackage = false,
-      this.type = 'bare'});
+      this.type = 'bare',
+      this.core,
+      this.cluster});
+
+  /// `--core N`: for a program with a network (CSP layer 4), the core whose
+  /// image to build.
+  final int? core;
+
+  /// The cluster a network must fit; null for the one action.json gives
+  /// (or psim's).
+  final ClusterSize? cluster;
 
   /// The operating system this build is for.
   String? get buildOs => os ?? defaultOs(target);
@@ -92,7 +103,9 @@ class CompileOptions {
       os: os,
       stackTop: stackTop,
       asPackage: asPackage,
-      type: type);
+      type: type,
+      core: core,
+      cluster: cluster);
 }
 
 /// The stack pointer set at startup when `--stack-top` is not given.
@@ -485,6 +498,9 @@ String compile(List<String> sources,
     cg.libraryPrefix = ownPackage?.prefix;
   }
   if (options.type == 'driver') cg.driverReference = mergedAst.referencePackages.single;
+  cg.networkCore = options.core;
+  cg.networkNeedsCore = true;
+  cg.clusterSize = options.cluster ?? _clusterOf(sources);
   cg.dynamicLibraries = {
     for (final prefix in mergedAst.dynamicPackages) prefix: importedLibrary(mergedAst.packages[prefix]!)
   };
@@ -522,6 +538,11 @@ String compileLlvm(List<String> sources,
   final predefined = parseDefines(options.defines);
   final llvmOptions = options.forTarget('llvm', options.os);
   final mergedAst = loadProgram(sources, llvmOptions);
+  final net = mergedAst.decls.whereType<NetworkNode>().firstOrNull;
+  if (net != null) {
+    throw CompileError("${net.loc ?? ''}: network '${net.name}': networks are built for Particle "
+        'only for now');
+  }
   final gen = LlvmGen(
       os: llvmOptions.buildOs,
       boundsCheck: options.boundsCheck,
@@ -534,6 +555,24 @@ String compileLlvm(List<String> sources,
   } finally {
     notes?.addAll(gen.notes);
   }
+}
+
+/// The cluster a program's network must fit: the one in the action.json
+/// nearest its first file, or psim's.
+ClusterSize _clusterOf(List<String> sources) =>
+    sources.isEmpty ? const ClusterSize() : clusterSizeFor(p.dirname(p.realPath(sources.first)));
+
+/// `--cluster FILE`: checks the program's network and writes the psim
+/// cluster file that joins its cores, their images named
+/// `<FILE's name>.core<N>.bin` beside it. Gives the cores, in order.
+List<int> writeNetworkCluster(List<String> sources, String clusterPath,
+    {CompileOptions options = const CompileOptions()}) {
+  final program = loadProgram(sources, options.forTarget('particle'));
+  final plan = planNetwork(program, options.cluster ?? _clusterOf(sources));
+  if (plan == null) throw CompileError('--cluster: the program has no network');
+  final stem = p.withoutExtension(p.basename(clusterPath));
+  File(clusterPath).writeAsStringSync(plan.clusterJson(stem));
+  return [for (final c in plan.cores) c.core];
 }
 
 /// The warnings found while loading [program] (such as an unused import).

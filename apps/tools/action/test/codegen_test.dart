@@ -678,6 +678,51 @@ void main() {
     });
   });
 
+  group('networks (CSP layer 4)', () {
+    const procs = 'process w(in chan<u32> a, out chan<u32> b) { b.send(a.recv()); }\n'
+        'process q(out chan<u32> a, in chan<u32> b, u32 k) { a.send(k); u32 x = b.recv(); }\n'
+        'void f() { }\n';
+    const net = '${procs}network n { chan<u32> x, y; core 0: q(x, y, 3); core 1: w(x, y); }';
+
+    test("a core's image is its process, called with its ends", () {
+      final asm = compileSource(net, core: 1);
+      expect(asm, contains('main'));
+      expect(asm, contains('FIFO.R'));
+      compileSource(net, core: 0);
+    });
+
+    test('a network is built a core at a time', () {
+      expect(compileErrorOf(net), contains("network 'n' is built once for each core"));
+      expect(compileErrorOf(net, core: 3), contains("network 'n' places nothing on core 3 (it uses 0, 1)"));
+      expect(compileErrorOf('u32 main() { return 0; }', core: 0), contains('the program has no network'));
+      expect(compileErrorOf('$net\nu32 main() { return 0; }', core: 0),
+          contains("a program with a network has no 'main'"));
+    });
+
+    test('a network is checked', () {
+      String? err(String body) => compileErrorOf('${procs}network n { $body }', core: 0);
+      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 0: w(x, y);'), contains("core 0 already runs 'q'"));
+      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 9: w(x, y);'), contains('the cluster has cores 0 to 4, not 9'));
+      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 1: f();'), contains("'f' is a function; a network places processes"));
+      expect(err('chan<u32> x, y; core 0: q(x, y); core 1: w(x, y);'), contains("process 'q' takes 3 arguments, and is given 2"));
+      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 1: w(y, x);'), contains("channel 'y' already has its receiver"));
+      expect(err('chan<u32> x, y, z; core 0: q(x, y, 3); core 1: w(x, y);'), contains("channel 'z' has no sender"));
+      expect(err('chan<u8> x; chan<u32> y; core 0: q(x, y, 3); core 1: w(x, y);'),
+          contains("channel 'x' is chan<u8>, and parameter 'a' of 'q' is out chan<u32>"));
+      expect(err('chan<u32> x, y; core 0: q(x, y, x); core 1: w(x, y);'), contains("'x' is a channel, and parameter 'k'"));
+    });
+
+    test('a core has channels 1 to 3', () {
+      expect(
+          compileErrorOf('process r(in chan<u32> a, in chan<u32> b, in chan<u32> c, in chan<u32> d) { }\n'
+              'process s(out chan<u32> a, out chan<u32> b, out chan<u32> c) { }\n'
+              'process t(out chan<u32> a) { }\n'
+              'network n { chan<u32> a, b, c, d; core 0: r(a, b, c, d); core 1: s(a, b, c); core 2: t(d); }',
+              core: 0),
+          contains("'r' on core 0 needs more channel ends than the core has: channels 1 to 3"));
+    });
+  });
+
   group('asm prototypes', () {
     test('a prototype with no definition must be marked asm', () {
       expect(compileErrorOf('u32 f(u32 a);\n${wrapMain('f(1);')}'),
