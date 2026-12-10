@@ -89,6 +89,9 @@ class Parser {
       final d = parseTopLevel();
       _noChanLeft();
       decls.add(d);
+      // The globals a select keeps its round robin in
+      decls.addAll(_pendingGlobals);
+      _pendingGlobals.clear();
       // A type's constants are top-level constants named Type.NAME
       if (d is TypeDefNode) decls.addAll(d.consts);
     }
@@ -466,6 +469,33 @@ class Parser {
     if (peek().val == 'inline') {
       consume();
       isInline = true;
+    }
+
+    // process name(ends, constants) { ... } (CSP layer 4): a function
+    // returning nothing, placed on a core by a network
+    if (peek().val == 'process' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' &&
+        ahead(2).val == '(') {
+      final procTok = peek();
+      if (isInline || isVolatile) {
+        throw CompileError(
+            "${procTok.loc}: a process cannot be ${isInline ? 'inline' : 'volatile'}");
+      }
+      tokens[pos] = Token('KEYWORD', 'void', procTok.lineno, procTok.col, procTok.fname);
+      final decl = parseTopLevel();
+      if (decl is! FuncDeclNode || decl.body == null) {
+        throw CompileError("${procTok.loc}: process '${ahead(0).val}' needs a body");
+      }
+      decl.isProcess = true;
+      return decl;
+    }
+
+    // network name { chan<T> a, b; core N: proc(a, b); } (CSP layer 4)
+    if (peek().val == 'network' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' &&
+        ahead(2).val == '{') {
+      if (isInline || isVolatile) {
+        throw CompileError("${peek().loc}: a network cannot be ${isInline ? 'inline' : 'volatile'}");
+      }
+      return _parseNetwork();
     }
 
     // task name(State t, ...) { ... }: a coroutine. It is parsed as a
@@ -909,6 +939,236 @@ class Parser {
     return d..isRefArray = true;
   }
 
+  // ---------------------------------------------------------------------------
+  // select (CSP layer 2): wait until one of several channel operations can go
+  // ahead, do it, and run its body. It becomes ordinary statements here:
+  //
+  //   {
+  //     bool g0 = guard0;             // each guard, evaluated once
+  //     u32 pick = 0;
+  //     while (pick == 0) {           // polls; no user code inside
+  //       for each case k from `next` round the cases:
+  //         if (case k's guard && its end.ready()) pick = k + 1;
+  //       with default: if (pick == 0) pick = n + 1;
+  //     }
+  //     next = pick (round robin: the case after the chosen one goes first)
+  //     switch (pick) {               // break leaves, as in a switch
+  //       case k + 1: T v; end.recv(v); body   (or end.send(value); body)
+  //       case n + 1: the default's body
+  //     }
+  //   }
+  //
+  // `next` is a global of the select's own. continue directly in a select's
+  // body would fall into the next case, so it is refused.
+  // ---------------------------------------------------------------------------
+
+  int _selects = 0;
+  final List<VarDeclNode> _pendingGlobals = [];
+
+  AstNode _parseSelect() {
+    final selTok = consume('IDENT', 'select');
+    consume('PUNCT', '{');
+    // Unique across the files of a package: where the select is
+    final id = _selects++;
+    final where = selTok.loc.replaceAll(RegExp(r'[^A-Za-z0-9]'), '_');
+    final p = '__sel${id}_${where.hashCode.toUnsigned(32).toRadixString(16)}_';
+    final cases = <({String chan, String op, AstNode? arg, String? declType, String? declName,
+        AstNode? guard, AstNode body, String loc})>[];
+    AstNode? defaultBody;
+    while (peek().val != '}') {
+      final t = peek();
+      if (t.val == 'default') {
+        consume();
+        consume('PUNCT', ':');
+        if (defaultBody != null) throw CompileError("${t.loc}: a select has one default");
+        defaultBody = _selectBody();
+        _noSelectContinue(defaultBody);
+        continue;
+      }
+      if (t.val != 'case') {
+        throw CompileError("${t.loc}: a select holds cases ('case end.recv(x):', "
+            "'case end.send(v):') and a default");
+      }
+      consume();
+      final chanTok = consume('IDENT');
+      consume('PUNCT', '.');
+      final opTok = consume('IDENT');
+      if (opTok.val != 'recv' && opTok.val != 'send') {
+        throw CompileError("${opTok.loc}: a select case is a recv or a send, not '${opTok.val}'");
+      }
+      consume('PUNCT', '(');
+      AstNode? arg;
+      String? declType;
+      String? declName;
+      final at = peek();
+      if (opTok.val == 'recv' &&
+          ([..._primitiveTypes, 'string'].contains(at.val) || knownTypes.contains(at.val) ||
+              (at.type == 'IDENT' && ahead(1).type == 'IDENT'))) {
+        declType = parseType();
+        _noChanLeft();
+        declName = consume('IDENT').val;
+      } else if (peek().val != ')') {
+        arg = parseExpr();
+      }
+      consume('PUNCT', ')');
+      if (opTok.val == 'recv' && arg == null && declName == null) {
+        throw CompileError("${opTok.loc}: a select's recv puts the message somewhere: "
+            "'case ${chanTok.val}.recv(u32 v):' or 'case ${chanTok.val}.recv(x):'");
+      }
+      if (opTok.val == 'send' && arg == null) {
+        throw CompileError("${opTok.loc}: send takes the message");
+      }
+      AstNode? guard;
+      if (peek().val == 'if') {
+        consume();
+        consume('PUNCT', '(');
+        guard = parseExpr();
+        consume('PUNCT', ')');
+      }
+      consume('PUNCT', ':');
+      final body = _selectBody();
+      _noSelectContinue(body);
+      cases.add((chan: chanTok.val, op: opTok.val, arg: arg, declType: declType,
+          declName: declName, guard: guard, body: body, loc: chanTok.loc));
+    }
+    consume('PUNCT', '}');
+    if (cases.isEmpty) throw CompileError("${selTok.loc}: a select needs at least one case");
+
+    AstNode v(String name) => VarAccessNode(name)..loc = selTok.loc;
+    AstNode n(int x) => IntLitNode(x);
+    AstNode set(String name, AstNode e) => ExprStmtNode(BinaryOpNode('=', v(name), e));
+    final count = cases.length;
+    final next = '${p}next';
+    _pendingGlobals.add(VarDeclNode('u32', false, next, IntLitNode(0))..loc = selTok.loc);
+    final stmts = <AstNode>[];
+    for (var k = 0; k < count; k++) {
+      final g = cases[k].guard;
+      if (g != null) stmts.add(VarDeclNode('bool', false, '${p}g$k', g)..loc = selTok.loc);
+    }
+    stmts.add(VarDeclNode('u32', false, '${p}pick', IntLitNode(0))..loc = selTok.loc);
+    // The poll: each case from `next`, round the cases
+    final inner = <AstNode>[
+      VarDeclNode('u32', false, '${p}i', BinaryOpNode('+', v(next), v('${p}k')))..loc = selTok.loc,
+      IfNode(BinaryOpNode('>=', v('${p}i'), n(count)),
+          set('${p}i', BinaryOpNode('-', v('${p}i'), n(count)))),
+    ];
+    for (var k = 0; k < count; k++) {
+      final c = cases[k];
+      AstNode cond = BinaryOpNode('==', v('${p}i'), n(k));
+      if (c.guard != null) cond = BinaryOpNode('&&', cond, v('${p}g$k'));
+      final ready = CallNode(methodCallName('ready'), [v(c.chan)])..loc = c.loc;
+      inner.add(IfNode(cond, IfNode(ready, set('${p}pick', n(k + 1)))));
+    }
+    inner.add(set('${p}k', BinaryOpNode('+', v('${p}k'), n(1))));
+    final poll = <AstNode>[
+      VarDeclNode('u32', false, '${p}k', IntLitNode(0))..loc = selTok.loc,
+      WhileNode(
+          BinaryOpNode('&&', BinaryOpNode('<', v('${p}k'), n(count)),
+              BinaryOpNode('==', v('${p}pick'), n(0))),
+          BlockNode(inner)),
+      if (defaultBody != null)
+        IfNode(BinaryOpNode('==', v('${p}pick'), n(0)), set('${p}pick', n(count + 1))),
+    ];
+    stmts.add(WhileNode(BinaryOpNode('==', v('${p}pick'), n(0)), BlockNode(poll)));
+    // Round robin: the case after the one chosen goes first next time
+    stmts.add(IfNode(BinaryOpNode('<=', v('${p}pick'), n(count)), BlockNode([
+      set(next, v('${p}pick')),
+      IfNode(BinaryOpNode('>=', v(next), n(count)), set(next, n(0))),
+    ])));
+    // The chosen case: its operation, then its body
+    final sw = <AstNode>[];
+    for (var k = 0; k < count; k++) {
+      final c = cases[k];
+      sw.add(CaseLabelNode(IntLitNode(k + 1))..loc = c.loc);
+      if (c.op == 'send') {
+        sw.add(ExprStmtNode(CallNode(methodCallName('send'), [v(c.chan), c.arg!])..loc = c.loc));
+      } else {
+        AstNode target;
+        if (c.declName != null) {
+          sw.add(VarDeclNode(c.declType!, false, c.declName!)..loc = c.loc);
+          target = v(c.declName!);
+        } else {
+          target = c.arg!;
+        }
+        sw.add(ExprStmtNode(CallNode(methodCallName('recv'), [v(c.chan), target])..loc = c.loc));
+      }
+      sw.add(c.body);
+    }
+    if (defaultBody != null) {
+      sw.add(CaseLabelNode(IntLitNode(count + 1))..loc = selTok.loc);
+      sw.add(defaultBody);
+    }
+    stmts.add(SwitchNode(v('${p}pick'), BlockNode(sw))..loc = selTok.loc);
+    return BlockNode(stmts)..loc = selTok.loc;
+  }
+
+  NetworkNode _parseNetwork() {
+    final netTok = consume('IDENT', 'network');
+    final name = consume('IDENT').val;
+    consume('PUNCT', '{');
+    final chans = <({String name, String elem, String loc})>[];
+    final places = <({AstNode core, String process, List<AstNode> args, String loc})>[];
+    while (peek().val != '}') {
+      final t = peek();
+      if (t.val == 'chan' && ahead(1).val == '<') {
+        final elem = _parseChanElem();
+        while (true) {
+          final n = consume('IDENT');
+          chans.add((name: n.val, elem: elem, loc: n.loc));
+          if (peek().val != ',') break;
+          consume('PUNCT', ',');
+        }
+        consume('PUNCT', ';');
+      } else if (t.val == 'core' && t.type == 'IDENT') {
+        consume();
+        final core = parseExpr();
+        consume('PUNCT', ':');
+        final proc = consume('IDENT');
+        consume('PUNCT', '(');
+        final args = <AstNode>[];
+        while (peek().val != ')') {
+          args.add(parseExpr());
+          if (peek().val != ',') break;
+          consume('PUNCT', ',');
+        }
+        consume('PUNCT', ')');
+        consume('PUNCT', ';');
+        places.add((core: core, process: proc.val, args: args, loc: t.loc));
+      } else {
+        throw CompileError("${t.loc}: a network holds its channels ('chan<u32> a, b;') and its "
+            "cores ('core 1: worker(a, b);')");
+      }
+    }
+    consume('PUNCT', '}');
+    return NetworkNode(name, chans, places)..loc = netTok.loc;
+  }
+
+  /// A select case's statements: up to the next case, default or the end
+  BlockNode _selectBody() {
+    final at = peek();
+    final stmts = <AstNode>[];
+    while (peek().val != 'case' && peek().val != 'default' && peek().val != '}') {
+      stmts.add(parseStatement());
+    }
+    return BlockNode(stmts)..loc = at.loc;
+  }
+
+  /// continue directly in a select's body (not in a loop inside it)
+  void _noSelectContinue(AstNode n) {
+    if (n is ContinueNode) {
+      throw CompileError("${n.loc ?? ''}: continue directly in a select's case would fall into "
+          'the next case; a select case ends by itself (break leaves the select early)');
+    }
+    if (n is BlockNode) {
+      for (final s in n.stmts) {
+        _noSelectContinue(s);
+      }
+    } else if (n is IfNode) {
+      _noSelectContinue(n.thenBody);
+      if (n.elseBody != null) _noSelectContinue(n.elseBody!);
+    }
+  }
+
   BlockNode parseBlock() {
     consume('PUNCT', '{');
     final stmts = <AstNode>[];
@@ -979,6 +1239,10 @@ class Parser {
       consume('KEYWORD', 'default');
       consume('PUNCT', ':');
       return DefaultLabelNode();
+    }
+
+    if (tok.val == 'select' && tok.type == 'IDENT' && ahead(1).val == '{') {
+      return _parseSelect();
     }
 
     if (tok.val == 'switch') {

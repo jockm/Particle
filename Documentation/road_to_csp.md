@@ -51,6 +51,14 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | 1 | Agree on the directions above, then design | Not started |
 | 2 | A design proposal: [Proposals/Action/action_csp_proposal.md](Proposals/Action/action_csp_proposal.md) | Agreed for ParticleMan's phase 9 (PM-674 to 677): typed channels, `in chan<T>` / `out chan<T>`; Particle first: layers 1, 2, 4, then 5 |
 | 3 | Layer 1: channel types and their operations, on Particle | Done (December 2026): the guide's 3.16; `make test-csp` |
-| 4 | Layer 2: `select` | Next |
-| 5 | Layer 4: `process` and `network` | After layer 2 |
-| 6 | Layer 5: `spawn`, in ParticleMan | After layer 4 |
+| 4 | Layer 2: `select` | Done (December 2026): the guide's 3.16; `make test-csp` runs `l2`, a boss and two workers on three cores |
+| 5 | Layer 4: `process` and `network` | Done (December 2026, PM-678 to 680): the guide's 3.16; `pbuild` builds an image for each core and the psim cluster file; `make test-csp` runs `l4_farm` |
+| 6 | Layer 5: `spawn`, in ParticleMan | Next |
+| 7 | Layer 3: channels in tasks: a channel operation (or a `select` without `default`) inside a `task` pauses the task, not the core; the `protokernel` runner | Later (the proposal's layer 3) |
+| 8 | The LLVM target: channels as thread-safe queues, processes as threads, `select` on condition variables, a network as one program, so CSP programs run and are tested on a computer | Later; today `action_llvm` reports a program that uses channels or a network |
+| 9 | A timeout case in `select` (`case after(ticks):`) | Waits for the per-core timer (road_to_ghz.md, 410) |
+| 10 | Several processes on one core, as tasks | Later; needs item 7 |
+| 11 | A core's image holds only its own process and what it calls, not the whole program | Later; today each image holds every process |
+| 12 | More channels a core: the ISA and psim have 0 to 3 today (0 the console), so a process has at most three ends; the NoC's packets carry 4 bits, channels 0 to 15 (noc_design.md) | HDL and psim, with the speed line; a network can already ask for more in `action.json`'s `cluster` |
+| 13 | Layer 6: a `WAIT` that wakes on a channel (data waiting, or room to send), so a waiting `select` sleeps instead of polling | If measurements show polling costs too much |
+| 14 | `MBOX` in the language: a doorbell channel, and handlers for `MBOX` traps in Action | Later (also road_to_particleman.md section 14) |

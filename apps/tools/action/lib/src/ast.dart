@@ -339,6 +339,21 @@ class ChanType {
   bool sameAs(ChanType o) => isIn == o.isIn && elem == o.elem;
 }
 
+/// `network name { chan<T> a, b; core N: proc(a, b, 3); }` (CSP layer 4):
+/// the channels of a cluster and the process on each core. The network pass
+/// (networks.dart) checks it and takes it out of the program.
+class NetworkNode extends AstNode {
+  final String name;
+
+  /// Each channel: its name, its message type, where it is declared
+  final List<({String name, String elem, String loc})> chans;
+
+  /// Each core: its number (a constant expression), the process and its
+  /// arguments
+  final List<({AstNode core, String process, List<AstNode> args, String loc})> places;
+  NetworkNode(this.name, this.chans, this.places);
+}
+
 /// A channel operation the channel pass made: `make` (chan<T>.input(n) or
 /// .output(n)), `send`, `trySend`, `recv` (a value), `recvInto` (recv(x)),
 /// `tryRecv`, `ready`, `count`. The call's first argument is the channel end
@@ -391,6 +406,10 @@ class FuncDeclNode extends AstNode {
   /// `task name(State t, ...) { ... }`: a coroutine. It returns its status
   /// (a u16) and may pause with yield, waitUntil and pkExit.
   bool isTask = false;
+
+  /// `process name(ends and constants) { ... }` (CSP layer 4): a function a
+  /// `network` places on a core.
+  bool isProcess = false;
 
   /// `extern ReturnType name(params);`: a C function, for the LLVM
   /// compiler. [isVariadic] when its parameters end with `...`.

@@ -63,7 +63,7 @@
       "patterns": [
         {
           "name": "keyword.control.action",
-          "match": "\\b(if|else|while|for|return|break|continue|switch|case|default)\\b"
+          "match": "\\b(if|else|while|for|return|break|continue|switch|case|default)\\b|\\bselect(?=\\s*\\{)|\\bcore(?=\\s+\\d)"
         },
         {
           "name": "storage.modifier.action",
@@ -71,7 +71,7 @@
         },
         {
           "name": "storage.type.action",
-          "match": "\\b(type|enum|fn|task)\\b"
+          "match": "\\b(type|enum|fn|task)\\b|\\b(process|network)(?=\\s+[A-Za-z_])|\\b(in|out)(?=\\s+chan\\b)|\\bchan(?=\\s*<)"
         },
         {
           "name": "keyword.other.action",

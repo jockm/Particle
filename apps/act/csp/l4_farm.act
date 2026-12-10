@@ -1,0 +1,91 @@
+// apps/act/csp/l4_farm.act
+//act:build particle
+// CSP layer 4 (process and network): a farm on three cores, built by pbuild
+// into an image for each core and the cluster file that joins them. The boss
+// hands out the numbers 1 to 10; the dealer squares the odd ones itself and
+// passes the even ones to the worker; both answer the boss, which collects
+// with select. Prints "CSP L4 OK" when all of it is right. A psim core has
+// channels 1 to 3 (0 is the console), so no process here has more than
+// three ends.
+
+void print_char(u8 ch) {
+    writeFifo(0, ch);
+}
+
+void print_str(string s) {
+    u32 i = 0;
+    while (s[i] != 0) {
+        print_char(s[i]);
+        i = i + 1;
+    }
+}
+
+void print_dec(u32 v) {
+    if (v >= 10) print_dec(v / 10);
+    print_char(48 + v % 10);
+}
+
+process boss(out chan<u32> jobs, in chan<u32> fromDealer, in chan<u32> fromWorker, u32 count) {
+    for (u32 n : 1..count + 1) {
+        jobs.send(n);
+    }
+    u32 sum = 0;
+    u32 byDealer = 0;
+    u32 byWorker = 0;
+    while (byDealer + byWorker < count) {
+        select {
+        case fromDealer.recv(u32 sq):
+            sum = sum + sq;
+            byDealer = byDealer + 1;
+        case fromWorker.recv(u32 sq):
+            sum = sum + sq;
+            byWorker = byWorker + 1;
+        }
+    }
+    jobs.send(0);               // the dealer and the worker stop
+    print_str("squares 1..");
+    print_dec(count);
+    print_str(": ");
+    print_dec(sum);
+    print_str(", dealer ");
+    print_dec(byDealer);
+    print_str(", worker ");
+    print_dec(byWorker);
+    print_str("\n");
+    if (sum == 385 && byDealer == 5 && byWorker == 5) {
+        print_str("CSP L4 OK\n");
+    } else {
+        print_str("CSP L4 FAILED\n");
+    }
+}
+
+process dealer(in chan<u32> jobs, out chan<u32> answers, out chan<u32> pass) {
+    while (true) {
+        u32 n = jobs.recv();
+        if (n == 0) {
+            pass.send(0);
+            return;             // the core stops
+        }
+        if (n % 2 == 1) {
+            answers.send(n * n);
+        } else {
+            pass.send(n);
+        }
+    }
+}
+
+process worker(in chan<u32> jobs, out chan<u32> answers) {
+    while (true) {
+        u32 n = jobs.recv();
+        if (n == 0) return;
+        answers.send(n * n);
+    }
+}
+
+network farm {
+    chan<u32> jobs, odd, even, passed;
+
+    core 0: boss(jobs, odd, even, 10);
+    core 1: dealer(jobs, odd, passed);
+    core 2: worker(passed, even);
+}

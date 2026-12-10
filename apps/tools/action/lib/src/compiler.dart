@@ -50,6 +50,7 @@ import 'errors.dart';
 import 'particle/backend.dart';
 import 'particle/particle.dart';
 import 'channels.dart';
+import 'networks.dart';
 import 'particleman_abi.dart' as pm;
 import 'scope_resolve.dart';
 import 'target.dart';
