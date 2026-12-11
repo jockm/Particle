@@ -1,5 +1,56 @@
 # TODO
 
+- Verify road_to_ui.md is complete
+
+- Port Mr OS 
+    - Tools:
+        - xi
+        - cat
+        - diff
+        - find
+        - grep
+        - man
+        - more
+        - roff
+        - tail
+        - wc
+    - Games
+        - checkers
+        - g2048
+        - rogue
+
+- Self Resident Development:
+    - Port pasm to Actor
+    - Port Actor to Actor
+
+    - TableGen
+        - Update it
+        - Docs on using it to compile for Particle
+        - port proper tools over
+
+- Action:
+    - Missing ++/--
+    - We need an err type
+    - Rethink Channel Syntax:
+        - new channel syntax where @type is an output channel, and type@ is an input, foo @= is a send, and @foo is a recieve
+    - Better way to deal with:
+        - xxx.interface.act 
+        - *.exports
+    - we need a sys library for basic file io
+    - enums do not define a type
+    - New Generics syntax (road_to_generics.md)
+    - cannot initilize global strings at declaration
+    
+- Particleman
+    - we need a way to exit a program with a status code
+    - define types! none of this returning naked u32s!!!    
+    - we need a sys library that wrapes particleman calls for portability
+    - we need types library
+    - open needs more flags
+    - we need non-blocking console i/o
+    - we need getc
+
+- Particle 
 - Parcore
     - RISC-V Extensions to Add:
         - 32 Bit

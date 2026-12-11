@@ -1,0 +1,1862 @@
+// ==============================================================================
+// xi - Small vi-like text editor based xi from Mr OS:
+//
+// FILE: mr4src/act4/apps/xi.a4
+// Small vi-like text editor for MicroRISC4 / Mr OS
+// ==============================================================================
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+
+////////////////////////////
+// Things that should be in a library, but aren't yet
+
+type char = u8; // Should this be u16? Currently we only use ASCII, but need to be modern
+
+//
+////////////////////////////
+
+////////////////////////////
+// We need to make this a library
+
+// ==============================================================================
+// term.a4 - ANSI / VT100 Terminal Control & Escape-Sequence Keyboard Library
+// Based on the original term.a4 from Mr OS:
+//
+// FILE: lib/term.a4
+// ANSI / VT100 Terminal Control & Escape-Sequence Keyboard Library
+// Requires: import "sys.a4"; before import "term.a4";
+// ==============================================================================
+
+// Standard ANSI Colors (0..7 = normal, 8..15 = bright)
+enum TermColor {
+    TERM_BLACK          = 0,
+    TERM_RED            = 1,
+    TERM_GREEN          = 2,
+    TERM_YELLOW         = 3,
+    TERM_BLUE           = 4,
+    TERM_MAGENTA        = 5,
+    TERM_CYAN           = 6,
+    TERM_WHITE          = 7,
+
+    TERM_BRIGHT_BLACK   = 8,
+    TERM_BRIGHT_RED     = 9,
+    TERM_BRIGHT_GREEN   = 10,
+    TERM_BRIGHT_YELLOW  = 11,
+    TERM_BRIGHT_BLUE    = 12,
+    TERM_BRIGHT_MAGENTA = 13,
+    TERM_BRIGHT_CYAN    = 14,
+    TERM_BRIGHT_WHITE   = 15,
+}
+
+// Decoded Keycodes returned by termPollKey() / termGetKey()
+enum TermKey {
+    KEY_NONE            = 0x0000,
+
+    KEY_BACKSPACE       = 0x0008,
+    KEY_TAB             = 0x0009,
+    KEY_ENTER           = 0x000D,
+    KEY_ESC             = 0x001B,
+
+    KEY_UP              = 0x0101,
+    KEY_DOWN            = 0x0102,
+    KEY_RIGHT           = 0x0103,
+    KEY_LEFT            = 0x0104,           
+    KEY_HOME            = 0x0105,
+    KEY_END             = 0x0106,
+    KEY_INSERT          = 0x0107,
+    KEY_DELETE          = 0x0108,
+    KEY_PGUP            = 0x0109,
+    KEY_PGDN            = 0x010A,
+    KEY_F1              = 0x0111,
+    KEY_F2              = 0x0112,
+    KEY_F3              = 0x0113,
+    KEY_F4              = 0x0114,
+}
+    
+enum TermKeyState {
+    TERM_IDLE           = 0,
+    TERM_ESC            = 1,
+    TERM_CSI            = 2,
+    TERM_SS3            = 3,
+}
+
+// Internal buffer and key-decoder state
+const u16 TERM_OUT_LEN      = 32;       // 32-byte atomic ANSI escape buffer
+const u16 TERM_ESC_IDLE_POLLS = 8;      // Empty polls before standalone KEY_ESC
+
+u16 _termOut[TERM_OUT_LEN];
+u16 _termOLen        = 0;
+
+u16 _termKState      = TERM_IDLE;
+u16 _termCsiNum     = 0;
+u16 _termCsiFirst   = 1;              // 1 while parsing first numeric CSI param
+u16 _termEscPolls   = 0;
+u16 _termPendingCh  = 0;
+
+// ==============================================================================
+// Internal ANSI Escape Builder Helpers
+// ==============================================================================
+
+void _termBufReset(void) {
+    _termOLen = 0;
+}
+
+void _termBufPutC(u16 ch) {
+    if (_termOLen < ((TERM_OUT_LEN << 1) - 1)) {
+        _termOut[_termOLen] = 0;
+        _termOLen += _termOLen;
+    }
+}
+
+void _termBufPutDec(u16 v) {
+    u16 digits[5];
+    u16 n = 0;
+    if (v == 0) {
+        _termBufPutC(48);
+        return;
+    }
+    while (v > 0) {
+        digits[n] = (v % 10) + 48;
+        v = v / 10;
+        n += 1;
+    }
+    while (n > 0) {
+        n -= 1;
+        _termBufPutC(digits[n]);
+    }
+}
+
+void _termBufFlush(void) {
+    _termOut[_termOLen] = 0;
+
+    if ((_termOLen & 0x0001) == 0 && (_termOLen + 1) < (TERM_OUT_LEN << 1)) {
+            _termOut[_termOLen] = 0;
+    }
+    particleman.print(_termOut);
+    _termOLen = 0;
+}
+
+void _termCsiStart(void) {
+    _termBufReset();
+    _termBufPutC(27);
+    _termBufPutC(91);                 // '['
+}
+
+void _termCsiNumCmd(u16 n, u16 suffix) {
+    _termCsiStart();
+    _termBufPutDec(n);
+    _termBufPutC(suffix);
+    _termBufFlush();
+}
+
+u16 _termFgSgr(u16 color) {
+    if (color >= 8) {
+        return 90 + (color & 0x0007);
+    }
+    return 30 + (color & 0x0007);
+}
+
+u16 _termBgSgr(u16 color) {
+    if (color >= 8) {
+        return 100 + (color & 0x0007);
+    }
+    return 40 + (color & 0x0007);
+}
+
+// ==============================================================================
+// Screen & Cursor Control
+// ==============================================================================
+
+void termClear(void) {
+    particleman.print("\x1b[2J\x1b[H");
+}
+
+void termClearLine(void) {
+    particleman.print("\x1b[2K");
+}
+
+void termClearEol(void) {
+    particleman.print("\x1b[K");
+}
+
+// Move cursor to 1-based (row, col)
+void termGoto(u16 row, u16 col) {
+    _termCsiStart();
+    _termBufPutDec(row);
+    _termBufPutC(59);                 // ';'
+    _termBufPutDec(col);
+    _termBufPutC(72);                 // 'H'
+    _termBufFlush();
+}
+
+void termCursorUp(u16 n) {
+    if (n > 0) {
+        _termCsiNumCmd(n, 65);       // 'A'
+    }
+}
+
+void termCursorDown(u16 n) {
+    if (n > 0) {
+        _termCsiNumCmd(n, 66);       // 'B'
+    }
+}
+
+void termCursorRight(u16 n) {
+    if (n > 0) {
+        _termCsiNumCmd(n, 67);       // 'C'
+    }
+}
+
+void termCursorLeft(u16 n) {
+    if (n > 0) {
+        _termCsiNumCmd(n, 68);       // 'D'
+    }
+}
+
+void termCursorHide(void) {
+    particleman.print("\x1b[?25l");
+}
+
+void termCursorShow(void) {
+    particleman.print("\x1b[?25h");
+}
+
+// ==============================================================================
+// Colors & Text Attributes (ANSI SGR)
+// ==============================================================================
+
+inline void termFg(u16 color) {
+    _termCsiNumCmd(_termFgSgr(color), 109);    // 'm'
+}
+
+void termBg(u16 color) {
+    _termCsiNumCmd(_termBgSgr(color), 109);    // 'm'
+}
+
+void termColor(u16 fg, u16 bg) {
+    _termCsiStart();
+    _termBufPutDec(_termFgSgr(fg));
+    _termBufPutC(59);                 // ';'
+    _termBufPutDec(_termBgSgr(bg));
+    _termBufPutC(109);                // 'm'
+    _termBufFlush();
+}
+
+inline void termBold(void) {
+    particleman.print("\x1b[1m");
+}
+
+inline void termDim(void) {
+    particleman.print("\x1b[2m");
+}
+
+inline void termUnderline(void) {
+    particleman.print("\x1b[4m");
+}
+
+inline void termReverse(void) {
+    particleman.print("\x1b[7m");
+}
+
+inline void termReset(void) {
+    particleman.print("\x1b[0m");
+}
+
+// ==============================================================================
+// Text & Numeric Output Helpers
+// ==============================================================================
+
+inline void termPutc(u16 ch) {
+    sys_putc(ch);
+}
+
+inline void term_puts(string s) {
+    particleman.print(s);
+}
+
+inline void term_puts_at(u16 row, u16 col, string s) {
+    termGoto(row, col);
+    particleman.print(s);
+}
+
+inline void term_put_dec(u16 v) {
+    _termBufReset();
+    _termBufPutDec(v);
+    _termBufFlush();
+}
+
+void term_put_hex(u16 w) {
+    u16 d = 0;
+    u16 shift = 12;
+    _termBufReset();
+    while (true) {
+        d = (w >> shift) & 0x000F;
+        if (d < 10) {
+            _termBufPutC(d + 48);
+        } else {
+            _termBufPutC(d + 55);
+        }
+        if (shift == 0) {
+            break;
+        }
+        shift = shift - 4;
+    }
+    _termBufFlush();
+}
+
+// ==============================================================================
+// Keyboard Input & Escape-Sequence Decoder
+// ==============================================================================
+
+u16 _termNormalizeBasic(u16 ch) {
+    if (ch == 127) {
+        return KEY_BACKSPACE;
+    }
+    if (ch == 10) {
+        return KEY_ENTER;
+    }
+    return ch;
+}
+
+u16 _termDecodeTilde(u16 code) {
+    if (code == 1 || code == 7) { return KEY_HOME; }
+    if (code == 2)              { return KEY_INSERT; }
+    if (code == 3)              { return KEY_DELETE; }
+    if (code == 4 || code == 8) { return KEY_END; }
+    if (code == 5)              { return KEY_PGUP; }
+    if (code == 6)              { return KEY_PGDN; }
+    if (code == 11)             { return KEY_F1; }
+    if (code == 12)             { return KEY_F2; }
+    if (code == 13)             { return KEY_F3; }
+    if (code == 14)             { return KEY_F4; }
+    return KEY_NONE;
+}
+
+u16 _termDecodeSs3(u16 ch) {
+    if (ch == 65) { return KEY_UP; }
+    if (ch == 66) { return KEY_DOWN; }
+    if (ch == 67) { return KEY_RIGHT; }
+    if (ch == 68) { return KEY_LEFT; }
+    if (ch == 72) { return KEY_HOME; }
+    if (ch == 70) { return KEY_END; }
+    if (ch == 80) { return KEY_F1; }
+    if (ch == 81) { return KEY_F2; }
+    if (ch == 82) { return KEY_F3; }
+    if (ch == 83) { return KEY_F4; }
+    return KEY_NONE;
+}
+
+// Non-blocking keyboard poll. Returns KEY_NONE (0) when no complete key is ready,
+// ASCII (1..255) for normal characters, or KEY_* (0x0100+) for special keys.
+u16 termPollKey(void) {
+    u16 ch  = 0;
+    u16 res = 0;
+
+    if (_termPendingCh != 0) {
+        ch = _termPendingCh;
+        _termPendingCh = 0;
+        return _termNormalizeBasic(ch);
+    }
+
+    u8 chBuf[1];
+    (u32 chRead, u32 err) = particleman.read(chBuf);
+    if (chRead >= 1 && err == 0) {
+        ch = chBuf[0];
+
+        if (_termKState == TERM_ESC) {
+            _termEscPolls += 1;
+            if (_termEscPolls >= TERM_ESC_IDLE_POLLS) {
+                _termKState = TERM_IDLE;
+                _termEscPolls = 0;
+                return KEY_ESC;
+            }
+        }
+        return KEY_NONE;
+    }
+
+    if (_termKState == TERM_IDLE) {
+        if (ch == 27) {
+            _termKState = TERM_ESC;
+            _termEscPolls = 0;
+            return KEY_NONE;
+        }
+        return _termNormalizeBasic(ch);
+    }
+
+    if (_termKState == TERM_ESC) {
+        _termEscPolls = 0;
+        if (ch == 91) {                 // '[' -> CSI sequence
+            _termKState = TERM_CSI;
+            _termCsiNum = 0;
+            _termCsiFirst = 1;
+            return KEY_NONE;
+        }
+        if (ch == 79) {                 // 'O' -> SS3 sequence
+            _termKState = TERM_SS3;
+            return KEY_NONE;
+        }
+        // Standalone ESC followed by another key: return ESC now, replay ch next
+        _termKState = TERM_IDLE;
+        _termPendingCh = ch;
+        return KEY_ESC;
+    }
+
+    if (_termKState == TERM_CSI) {
+        if (ch >= 48 && ch <= 57) {     // Digit
+            if (_termCsiFirst != 0) {
+                _termCsiNum = (_termCsiNum * 10) + (ch - 48);
+            }
+            return KEY_NONE;
+        }
+        if (ch == 59) {                 // ';' -> modifier param follows, keep first num
+            _termCsiFirst = 0;
+            return KEY_NONE;
+        }
+        _termKState = TERM_IDLE;
+        if (ch == 126) {                // '~'
+            return _termDecodeTilde(_termCsiNum);
+        }
+        if (ch == 65) { return KEY_UP; }
+        if (ch == 66) { return KEY_DOWN; }
+        if (ch == 67) { return KEY_RIGHT; }
+        if (ch == 68) { return KEY_LEFT; }
+        if (ch == 72) { return KEY_HOME; }
+        if (ch == 70) { return KEY_END; }
+        return KEY_NONE;
+    }
+
+    // _termKState == TERM_SS3 (SS3)
+    _termKState = TERM_IDLE;
+    return _termDecodeSs3(ch);
+}
+
+// Blocking keyboard read: spins on termPollKey() until a key is decoded.
+u16 termGetKey(void) {
+    u16 k = KEY_NONE;
+    while (k == KEY_NONE) {
+        k = termPollKey();
+    }
+    return k;
+}
+
+//
+////////////////////////////
+
+
+const u16 XI_BUF_BYTES = 32768;
+const u16 XI_SCREEN_COLS = 80; // Old School Width
+const u16 XI_SCREEN_ROWS = 23; // 23 text rows + row 24 status/command bar (80x24 terminal)
+const u16 XI_STATUS_ROW  = 24;
+const u16 XI_YANK_BYTES = 256;
+const u16 XI_DIRTY_LINE_ALL = 0xFFFF;
+const u16 XI_DIRTY_LINE_NONE = 0xFFF0;
+
+const u16 XI_IO_BYTES = 512;
+
+char xi_buf[XI_BUF_BYTES];
+char xi_undo[XI_BUF_BYTES];
+char xi_yank[XI_YANK_BYTES];
+char xi_io[XI_IO_BYTES];
+char xi_command[32];
+char xi_search[32];
+char xi_filename[32];
+char xi_arg[32];
+
+u16 xi_out_len = 0;
+u16 xi_cached_lines = 1;
+u16 xi_lines_valid = 0;
+
+u16 xi_buf_len = 0;
+u16 xi_undo_len = 0;
+u16 xi_yank_len = 0;
+u16 xi_cur_line = 0;
+u16 xi_cur_col = 0;
+u16 xi_top_line = 0;
+u16 xi_left_col = 0;
+u16 xi_dirty = 0;
+u16 xi_dirty_line = XI_DIRTY_LINE_ALL;
+u16 xi_dirty_start = 0;
+u16 xi_dirty_end = 0;
+u16 xi_fast_char = 0;
+u16 xi_fast_row = 0;
+u16 xi_fast_col = 0;
+u16 xi_mode = 0;                 // 0 normal, 1 insert, 2 colon, 3 search, 4 help
+u16 xi_z_pending = 0;
+u16 xi_undo_line = 0;
+u16 xi_undo_col = 0;
+u16 xi_undo_available = 0;
+bool xiDone;
+
+string xi_status;
+
+void xi_quit(void) {
+    termClear();
+    termCursorShow();
+    
+    xiDone = true;
+}
+
+u16 xi_line_start(u16 line) {
+    u16 i = 0;
+    u16 l = 0;
+    u16 ch = 0;
+    
+    for(u16 i: 0..xi_buf_len) {
+        if(l >= line) {
+            break;
+        }
+
+        ch = xi_buf[i];
+        if (ch == 10) {
+            l += 1;
+        }
+        if (l == line) {
+            return i + 1;
+        }
+    }
+
+    return i;
+}
+
+
+u16 xi_line_end_from_start(u16 line, u16 start) {
+    u16 i = start;
+    u16 ch = 0;
+
+    for(u16 i: start..xi_buf_len) {
+        ch = xi_buf[i];
+        if (ch == 10) {
+            return i;
+        }
+    }
+
+    return i;
+}
+
+u16 xi_line_end(u16 line) {
+    u16 i = xi_line_start(line);
+    u16 ret = xi_line_end_from_start(line, i);
+
+    return ret;
+}
+
+u16 xi_line_count(void) {
+    u16 i = 0;
+    u16 count = 1;
+    u16 ch = 0;
+
+    if (xi_lines_valid != 0) {
+        return xi_cached_lines;
+    }
+
+    for(u16 i: 0..xi_buf_len) {
+        ch = xi_buf[i];
+        if (ch == 10) {
+            count += 1;
+        }
+    }
+
+    xi_cached_lines = count;
+    xi_lines_valid = 1;
+    return count;
+}
+
+u16 xi_line_offset(u16 line) {
+    u16 i = xi_line_start(line);
+    u16 e = xi_line_end_from_start(line, i);
+    u16 col = xi_cur_col;
+
+    if (col > (e - i)) {
+        col = e - i;
+    }
+
+    xi_cur_col = col;
+    return i + col;
+}
+
+void xi_set_cursor_from_offset(u16 off) {
+    u16 i = 0;
+    u16 line = 0;
+    u16 col = 0;
+    u16 ch = 0;
+
+    if (off > xi_buf_len) {
+        off = xi_buf_len;
+    }
+
+    while (i < off) {
+        ch = xi_buf[i];
+        if (ch == 10) {
+            line += 1;
+            col = 0;
+        } else {
+            col += 1;
+        }
+        i += 1;
+    }
+
+    xi_cur_line = line;
+    xi_cur_col = col;
+}
+
+u16 xi_cursor_offset(void) {
+    u16 i = xi_line_start(xi_cur_line);
+    u16 e = xi_line_end(xi_cur_line);
+
+    if (xi_cur_col > (e - i)) {
+        xi_cur_col = e - i;
+    }
+
+    return i + xi_cur_col;
+}
+
+void xi_snapshot(void) {
+    u16 i = 0;
+
+    for(u16 i: 0..xi_buf_len) {
+        xi_undo[i] = xi_buf[i];
+    }
+
+    xi_undo_len = xi_buf_len;
+    xi_undo_line = xi_cur_line;
+    xi_undo_col = xi_cur_col;
+    xi_undo_available = 1;
+}
+
+void xi_restore(void) {
+    u16 i = 0;
+
+    if (xi_undo_available == 0) {
+        xi_status = "Nothing to undo";
+        return;
+    }
+
+    xi_fast_char = 0;
+    for(u16 i: 0..xi_undo_len) {
+        xi_buf[i] = xi_undo[i];
+    }
+
+    xi_buf_len = xi_undo_len;
+    xi_buf[xi_buf_len] = 0;
+    xi_lines_valid = 0;
+    xi_dirty = 1;
+    xi_cur_line = xi_undo_line;
+    xi_cur_col = xi_undo_col;
+
+    if (xi_cur_line >= xi_line_count()) {
+        xi_cur_line = xi_line_count() - 1;
+    }
+    
+    xi_cur_col = xi_cursor_offset() - xi_line_start(xi_cur_line);
+    xi_mark_dirty_from(xi_cur_line);
+    xi_undo_available = 0;
+    xi_status = "Undone";
+}
+
+void xi_delete_bytes(u16 pos, u16 count) {
+    u16 i = pos;
+
+    if (pos >= xi_buf_len || count == 0) {
+        return;
+    }
+
+    if ((pos + count) > xi_buf_len) {
+        count = xi_buf_len - pos;
+    }
+
+    for(u16 i: pos..(pos + count)) {
+        xi_buf[i] = xi_buf[i + count];
+    }
+
+    xi_buf_len = xi_buf_len - count;
+    xi_buf[xi_buf_len] = 0;
+    xi_lines_valid = 0;
+}
+
+void xi_insert_bytes(u16 pos, u8 src[], u16 count) {
+    u16 i = 0;
+    u16 ch = 0;
+
+    if (count == 0 || ((xi_buf_len + count) >= XI_BUF_BYTES)) {
+        return;
+    }
+    i = xi_buf_len + count;
+    while (i > pos) {
+        i -= 1;
+        if ((i - count) < xi_buf_len) {
+            xi_buf[i] = xi_buf[i - count];
+        }
+    }
+
+    for(u16 i: 0..count) {
+        ch = src[i];
+        xi_buf[pos + i] = ch;
+    }
+
+    xi_buf_len = xi_buf_len + count;
+    xi_buf[xi_buf_len] = 0;
+    xi_lines_valid = 0;
+}
+
+void xi_copy_filename(void) {
+    u16 max = 0;
+    u16 ch = 0;
+
+    for(u16 i: 0..max) {
+        ch = xi_arg[i];
+        xi_filename[i] = ch;
+        if (ch == 0) {
+            break;
+        }
+    }
+    xi_filename[max] = 0;
+}
+
+u16 xi_save(void) {
+    u32 rd = 0;
+    u16 pos = 0;
+    u16 chunk = 0;
+    u16 written = 0;
+    u16 i = 0;
+
+    if (xi_filename[0] == 0) {
+        xi_status = "No file name";
+        return 1;
+    }
+
+    (u32 fd, u32 err) = particleman.open(xi_filename, 0);
+    if (err != 0) {
+        xi_status = "Write failed";
+        return 1;
+    }
+
+    while (pos < xi_buf_len) {
+        chunk = xi_buf_len - pos;
+        if (chunk > XI_IO_BYTES) {
+            chunk = XI_IO_BYTES;
+        }
+        i = 0;
+        while (i < chunk) {
+            xi_io[i] = xi_buf[pos + i];
+            i += 1;
+        }
+        if ((chunk & 1) != 0) {
+            xi_io[chunk] = 0;
+        }
+
+        (written, u32 err) = particleman.writeFile(fd, xi_io, chunk);
+        if (err != 0) {
+            particleman.close(fd);
+            xi_status = "Write failed";
+            return 1;
+        }
+        pos = pos + written;
+        if (written == 0) {
+            particleman.close(fd);
+            xi_status = "Write failed";
+            return 1;
+        }
+    }
+
+    particleman.close(fd);
+    xi_dirty = 0;
+    xi_status = "Written";
+    return 0;
+}
+
+u16 xi_load(void) {
+    u32 rd = 0;
+    u16 nwords = 0;
+    u16 nbytes = 0;
+    u16 i = 0;
+    u16 ch = 0;
+    u16 status = 0;
+
+    xi_buf_len = 0;
+    xi_lines_valid = 0;
+    if (xi_filename[0] == 0) {
+        xi_buf[0] = 0;
+        return 0;
+    }
+
+    (u32 fd, u32 err) = particleman.open(xi_filename, 0);
+    if (err != 0) {
+        xi_buf[0] = 0;
+        xi_status = "New file";
+        return 0;
+    }
+
+    while (xi_buf_len < XI_BUF_BYTES) {
+        (u32 bytesRead, u32 err) =  particleman.readFile(fd, xi_io);
+        if (err != 0) {
+            break;
+        }
+
+        nbytes = bytesRead;
+        for (u16 i: 0..nbytes) {
+            if ((xi_buf_len + 1) >= XI_BUF_BYTES) {
+                break;
+            }
+
+            ch = xi_io[i];
+            if (ch != 13 && ch != 0) {
+                xi_buf[xi_buf_len] = ch;
+                xi_buf_len += 1;
+            }
+        }
+    }
+    
+    particleman.close(fd);
+    xi_buf[xi_buf_len] = 0;
+    xi_lines_valid = 0;
+    xi_status = "NORMAL";
+    return 0;
+}
+
+void xi_reset_dirty_range(void) {
+    xi_dirty_start = XI_DIRTY_LINE_NONE;
+    xi_dirty_end = 0;
+}
+
+void xi_mark_dirty_line(u16 line) {
+    if (xi_dirty_line == XI_DIRTY_LINE_ALL) {
+        return;
+    }
+    if (xi_dirty_line == XI_DIRTY_LINE_NONE) {
+        xi_dirty_line = line;
+        xi_dirty_start = line;
+        xi_dirty_end = line;
+        return;
+    }
+    if (line < xi_dirty_start) {
+        xi_dirty_start = line;
+    }
+    if (line > xi_dirty_end) {
+        xi_dirty_end = line;
+    }
+    xi_dirty_line = xi_dirty_start;
+}
+
+void xi_mark_dirty_from(u16 line) {
+    u16 bottom = xi_top_line + XI_SCREEN_ROWS;
+
+    if (bottom > 0) {
+        bottom -= 1;
+    }
+    if (xi_dirty_line == XI_DIRTY_LINE_ALL) {
+        return;
+    }
+    if (xi_dirty_line == XI_DIRTY_LINE_NONE) {
+        xi_dirty_start = line;
+        xi_dirty_end = bottom;
+        xi_dirty_line = xi_dirty_start;
+        return;
+    }
+    if (line < xi_dirty_start) {
+        xi_dirty_start = line;
+    }
+    if (bottom > xi_dirty_end) {
+        xi_dirty_end = bottom;
+    }
+    xi_dirty_line = xi_dirty_start;
+}
+
+void xi_ensure_cursor_visible(void) {
+    u16 count = xi_line_count();
+    u16 old_top = xi_top_line;
+    u16 old_left = xi_left_col;
+
+    if (xi_cur_line < xi_top_line) {
+        xi_top_line = xi_cur_line;
+    }
+    if (xi_cur_line >= (xi_top_line + XI_SCREEN_ROWS)) {
+        xi_top_line = xi_cur_line - XI_SCREEN_ROWS + 1;
+    }
+    if (xi_top_line >= count) {
+        xi_top_line = 0;
+    }
+    if (xi_cur_col < xi_left_col) {
+        xi_left_col = xi_cur_col;
+    }
+    if (xi_cur_col >= (xi_left_col + XI_SCREEN_COLS)) {
+        xi_left_col = xi_cur_col - (XI_SCREEN_COLS - 1);
+    }
+
+    if (xi_top_line != old_top || xi_left_col != old_left) {
+        xi_fast_char = 0;
+        xi_mark_dirty_from(xi_top_line);
+    }
+}
+
+void xi_show_help(void) {
+        termClear();
+
+        termGoto(1, 1);
+        particleman.print("XI v0.1 COMMAND HELP");
+        termGoto(2, 1);
+        particleman.print("A Small VI Like Editor");
+        termGoto(4, 1);
+        particleman.print("Navigation: arrows, PgUp/PgDn, w, b, 0, $");
+        termGoto(5, 1);
+        particleman.print("Insert: i, a, o  Delete: x, dd, dw  Change: cw");
+        termGoto(6, 1);
+        particleman.print("Yank/paste: yy, p  Undo: u  Search: /text, n, N");
+        termGoto(7, 1);
+        particleman.print("Colon: :w [filename], :q, :q!, :wq, :<line number>, :help");
+        termGoto(8, 1);
+        particleman.print("Save and quit: ZZ");
+        termGoto(10, 1);
+        particleman.print("Press Esc or q to return.");
+        termGoto(XI_STATUS_ROW, 1);
+        termClearEol();
+
+        termCursorShow();
+}
+
+// Coalesced ANSI output buffer (shares xi_io[256] = 512 B -> 1 particleman.print per frame!)
+void xi_out_flush(void) {
+    if (xi_out_len == 0) {
+        return;
+    }
+    xi_io[xi_out_len] = 0;
+    if ((xi_out_len & 1) == 0) {
+        xi_io[xi_out_len + 1] = 0;
+    }
+
+    particleman.print(xi_io);
+    xi_out_len = 0;
+}
+
+void xi_out_char(u16 ch) {
+    if (xi_out_len >= 500) {
+        xi_out_flush();
+    }
+    xi_io[xi_out_len] = ch;
+    xi_out_len += 1;
+}
+
+void xi_out_dec(u16 val) {
+    u16 d[6];
+    u16 n = 0;
+    if (val == 0) {
+        xi_out_char(48);
+        return;
+    }
+    while (val > 0) {
+        d[n] = (val % 10) + 48;
+        val = val / 10;
+        n += 1;
+    }
+    while (n > 0) {
+        n -= 1;
+        xi_out_char(d[n]);
+    }
+}
+
+void xi_out_goto(u16 row, u16 col) {
+    xi_out_char(27);
+    xi_out_char(91);
+    xi_out_dec(row);
+    xi_out_char(59);
+    xi_out_dec(col);
+    xi_out_char(72);
+}
+
+void xi_out_clr_eol(void) {
+    xi_out_char(27);
+    xi_out_char(91);
+    xi_out_char(75);
+}
+
+void xi_out_clear(void) {
+    xi_out_char(27);
+    xi_out_char(91);
+    xi_out_char(50);
+    xi_out_char(74);
+    xi_out_char(27);
+    xi_out_char(91);
+    xi_out_char(72);
+}
+
+void xi_out_hide(void) {
+    particleman.print("\x1b[?25l");
+}
+
+void xi_out_show(void) {
+    particleman.print("\x1b[?25h");
+}
+
+void xi_redraw_dirty(void) {
+    u16 row = 0;
+    u16 line = 0;
+    u16 cur_pos = 0;
+    u16 start = 0;
+    u16 end = 0;
+    u16 i = 0;
+    u16 count = xi_line_count();
+    u16 is_all = (xi_dirty_line == XI_DIRTY_LINE_ALL);
+
+    if (xi_dirty_line == XI_DIRTY_LINE_NONE) {
+        return;
+    }
+
+    // Scan from byte 0 ONCE for xi_top_line, then advance sequentially O(N)
+    if (xi_top_line < count) {
+        cur_pos = xi_line_start(xi_top_line);
+    } else {
+        cur_pos = xi_buf_len;
+    }
+
+    while (row < XI_SCREEN_ROWS) {
+        line = xi_top_line + row;
+        if (line < count) {
+            end = xi_line_end_from_start(line, cur_pos);
+        } else {
+            end = cur_pos;
+        }
+
+        if (is_all || (line >= xi_dirty_start && line <= xi_dirty_end)) {
+            xi_out_goto(row + 1, 1);
+            if (line < count) {
+                if ((cur_pos + xi_left_col) < end) {
+                    start = cur_pos + xi_left_col;
+                } else {
+                    start = end;
+                }
+
+                i = 0;
+                while (start < end && i < 79) {
+                    xi_out_char(xi_buf[start]);
+                    i += 1;
+                    start += 1;
+                }
+            }
+            xi_out_clr_eol();
+        }
+        if (end < xi_buf_len) {
+            cur_pos = end + 1;
+        } else {
+            cur_pos = xi_buf_len;
+        }
+        row += 1;
+    }
+}
+
+void xi_redraw_status(void) {
+    xi_out_goto(XI_STATUS_ROW, 1);
+    xi_out_clr_eol();
+    if (xi_mode == 1) {
+        particleman.print("-- INSERT -- ");
+    } else if (xi_mode == 2) {
+        particleman.print(":");
+    } else if (xi_mode == 3) {
+        particleman.print("/");
+    } else {
+        particleman.print(xi_status);
+        xi_out_char(32);
+    }
+    particleman.print(xi_filename);
+    xi_out_char(32);
+    xi_out_dec(xi_cur_line + 1);
+    xi_out_char(58);
+    xi_out_dec(xi_cur_col + 1);
+    if (xi_dirty != 0) {
+        particleman.print(" [+]");
+    }
+}
+
+void xi_redraw(void) {
+    u16 screen_row = 0;
+    u16 screen_col = 0;
+
+    xi_out_len = 0;
+    xi_out_hide();
+
+    xi_ensure_cursor_visible();
+    if (xi_mode == 4) {
+        xi_out_flush();
+        xi_show_help();
+        xi_fast_char = 0;
+        return;
+    }
+
+    screen_row = xi_cur_line - xi_top_line + 1;
+    screen_col = xi_cur_col - xi_left_col + 1;
+
+    if (xi_dirty_line == XI_DIRTY_LINE_ALL) {
+        xi_out_clear();
+        xi_fast_char = 0;
+        xi_redraw_dirty();
+    } else if (xi_fast_char != 0 && xi_dirty_start == xi_dirty_end && xi_dirty_start == xi_cur_line) {
+        xi_out_goto(xi_fast_row, xi_fast_col);
+        xi_out_char(xi_fast_char);
+        xi_fast_char = 0;
+    } else {
+        xi_fast_char = 0;
+        if (xi_dirty_line != XI_DIRTY_LINE_NONE) {
+            xi_redraw_dirty();
+        }
+    }
+
+    xi_redraw_status();
+
+    xi_dirty_line = XI_DIRTY_LINE_NONE;
+    xi_reset_dirty_range();
+
+    xi_out_goto(screen_row, screen_col);
+    xi_out_show();
+    xi_out_flush();
+}
+
+void xi_move_left(void) {
+    if (xi_cur_col > 0) {
+        xi_cur_col -= 1;
+    }
+}
+
+void xi_move_right(void) {
+    u16 off = xi_cursor_offset();
+
+    if (off < xi_line_end(xi_cur_line)) {
+        xi_cur_col += 1;
+    }
+}
+
+void xi_move_up(void) {
+    if (xi_cur_line > 0) {
+        xi_cur_line -= 1;
+    }
+}
+
+void xi_move_down(void) {
+    if (xi_cur_line < (xi_line_count() - 1)) {
+        xi_cur_line += 1;
+    }
+}
+
+void xi_move_word_forward(void) {
+    u16 off = xi_cursor_offset();
+    u16 ch = 0;
+
+    while (off < xi_buf_len) {
+        ch = xi_buf[off];
+        if (ch == 10) {
+            break;
+        }
+        if ((ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95) {
+            break;
+        }
+        off += 1;
+    }
+    while (off < xi_buf_len) {
+        ch = xi_buf[off];
+        if (ch == 10 || ch == 32) {
+            break;
+        }
+        if (!((ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95)) {
+            break;
+        }
+        off += 1;
+    }
+    while (off < xi_buf_len) {
+        ch = xi_buf[off];
+        if (ch != 32 && ch != 10) {
+            break;
+        }
+        off += 1;
+    }
+    xi_set_cursor_from_offset(off);
+}
+
+void xi_move_word_backward(void) {
+    u16 off = xi_cursor_offset();
+    u16 ch = 0;
+
+    if (off > 0) {
+        off -= 1;
+    }
+    while (off > 0) {
+        ch = xi_buf[off];
+        if (ch == 32 || ch == 10) {
+            off -= 1;
+        } else {
+            break;
+        }
+    }
+    while (off > 0) {
+        ch = xi_buf[off - 1];
+        if (ch == 32 || ch == 10) {
+            break;
+        }
+        off -= 1;
+    }
+    xi_set_cursor_from_offset(off);
+}
+
+void xi_insert_char(u16 ch) {
+    u16 pos = xi_cursor_offset();
+    u16 line_end = xi_line_end(xi_cur_line);
+    u16 at_eol = (pos == line_end);
+    u16 one[1];
+
+    one[0] = ch;
+    xi_insert_bytes(pos, one, 1);
+    xi_set_cursor_from_offset(pos + 1);
+    xi_dirty = 1;
+    xi_mark_dirty_line(xi_cur_line);
+
+    if (at_eol && (xi_cur_col - xi_left_col) < XI_SCREEN_COLS && xi_cur_line >= xi_top_line && xi_cur_line < (xi_top_line + XI_SCREEN_ROWS)) {
+        xi_fast_char = ch;
+        xi_fast_row = xi_cur_line - xi_top_line + 1;
+        xi_fast_col = (xi_cur_col - 1) - xi_left_col + 1;
+    } else {
+        xi_fast_char = 0;
+    }
+}
+
+void xi_insert_newline(void) {
+    u16 pos = xi_cursor_offset();
+    u16 line = xi_cur_line;
+    u16 one[1];
+
+    xi_fast_char = 0;
+    one[0] = 10;
+    xi_insert_bytes(pos, one, 1);
+    xi_set_cursor_from_offset(pos + 1);
+    xi_dirty = 1;
+    xi_mark_dirty_from(line);
+}
+
+void xi_open_below(void) {
+    u16 end = xi_line_end(xi_cur_line);
+    u16 line = xi_cur_line;
+
+    xi_fast_char = 0;
+    xi_snapshot();
+    xi_insert_newline_at(end);
+    xi_set_cursor_from_offset(end + 1);
+    xi_mode = 1;
+    xi_mark_dirty_from(line);
+}
+
+void xi_insert_newline_at(u16 pos) {
+    u16 one[1];
+
+    one[0] = 10;
+    xi_insert_bytes(pos, one, 1);
+    xi_dirty = 1;
+    xi_mark_dirty_from(xi_cur_line);
+}
+
+void xi_delete_char(void) {
+    u16 pos = xi_cursor_offset();
+    u16 ch = xi_buf[pos];
+
+    xi_fast_char = 0;
+    if (pos < xi_buf_len && ch != 10) {
+        xi_snapshot();
+        xi_delete_bytes(pos, 1);
+        xi_dirty = 1;
+        xi_mark_dirty_line(xi_cur_line);
+        xi_set_cursor_from_offset(pos);
+    }
+}
+
+void xi_delete_line(void) {
+    u16 start = xi_line_start(xi_cur_line);
+    u16 end = xi_line_end(xi_cur_line);
+    u16 count = end - start;
+    u16 top_dirty = xi_cur_line;
+
+    xi_fast_char = 0;
+    xi_snapshot();
+    if (end < xi_buf_len) {
+        count += 1;
+    }
+    xi_delete_bytes(start, count);
+    if (xi_cur_line >= xi_line_count() && xi_cur_line > 0) {
+        xi_cur_line -= 1;
+    }
+    xi_cur_col = 0;
+    xi_dirty = 1;
+    xi_mark_dirty_from(top_dirty);
+}
+
+void xi_delete_word(void) {
+    u16 pos = xi_cursor_offset();
+    u16 end = pos;
+    u16 ch = 0;
+
+    xi_fast_char = 0;
+    xi_snapshot();
+    while (end < xi_buf_len) {
+        ch = xi_buf[end];
+        if (ch == 10 || ch == 32) {
+            break;
+        }
+        end += 1;
+    }
+    while (end < xi_buf_len && xi_buf[end] == 32) {
+        end += 1;
+    }
+    if (end > pos) {
+        xi_delete_bytes(pos, end - pos);
+        xi_dirty = 1;
+        xi_set_cursor_from_offset(pos);
+        xi_mark_dirty_line(xi_cur_line);
+    }
+}
+
+void xi_yank_line(void) {
+    u16 start = xi_line_start(xi_cur_line);
+    u16 end = xi_line_end(xi_cur_line);
+    u16 i = 0;
+
+    xi_yank_len = 0;
+    while (start < end && xi_yank_len < XI_YANK_BYTES) {
+        xi_yank[xi_yank_len] = xi_buf[start];
+        xi_yank_len += 1;
+        start += 1;
+    }
+}
+
+void xi_paste(void) {
+    u16 pos = xi_line_end(xi_cur_line);
+
+    if (xi_yank_len == 0) {
+        return;
+    }
+
+    xi_fast_char = 0;
+    xi_snapshot();
+    if (pos < xi_buf_len) {
+        pos += 1;
+    } else if (xi_buf_len > 0) {
+        pos = xi_buf_len;
+        if (xi_buf[xi_buf_len - 1] != 10) {
+            xi_insert_newline_at(pos);
+            pos += 1;
+        }
+    }
+    xi_insert_bytes(pos, xi_yank, xi_yank_len);
+    if (pos + xi_yank_len < XI_BUF_BYTES) {
+        xi_insert_newline_at(pos + xi_yank_len);
+    }
+    xi_dirty = 1;
+    xi_set_cursor_from_offset(pos);
+    xi_mark_dirty_from(xi_cur_line);
+}
+
+u16 xi_search_match(u16 start) {
+    u16 i = start;
+    u16 j = 0;
+    u16 slen = 0;
+    u16 ch = 0;
+
+    while (xi_search[slen] != 0 && slen < 31) {
+        slen += 1;
+    }
+    if (slen == 0) {
+        return 0xFFFF;
+    }
+    while (i + slen <= xi_buf_len) {
+        j = 0;
+        while (j < slen) {
+            ch = xi_search[j];
+            if (xi_buf[i + j] != ch) {
+                break;
+            }
+            j += 1;
+        }
+        if (j == slen) {
+            return i;
+        }
+        i += 1;
+    }
+    return 0xFFFF;
+}
+
+void xi_search_next(void) {
+    u16 pos = xi_cursor_offset();
+    u16 found = xi_search_match(pos + 1);
+
+    if (found != 0xFFFF) {
+        xi_set_cursor_from_offset(found);
+        xi_status = "Found";
+    } else {
+        xi_status = "Not found";
+    }
+}
+
+void xi_search_prev(void) {
+    u16 pos = xi_cursor_offset();
+    u16 i = 0;
+    u16 found = 0xFFFF;
+    u16 candidate = 0;
+
+    if (pos == 0) {
+        xi_status = "Not found";
+        return;
+    }
+    i = 0;
+    while (i < pos) {
+        candidate = xi_search_match(i);
+        if (candidate != 0xFFFF && candidate < pos) {
+            found = candidate;
+        }
+        i += 1;
+    }
+    if (found != 0xFFFF) {
+        xi_set_cursor_from_offset(found);
+        xi_status = "Found";
+    } else {
+        xi_status = "Not found";
+    }
+}
+
+u16 xi_text_equal(u8 a[], u8 b[]) {
+    u16 i = 0;
+    u16 ca = 0;
+    u16 cb = 0;
+
+    while (i < 31) {
+        ca = a[i];
+        cb = b[i];
+        if (ca != cb) {
+            return 0;
+        }
+        if (ca == 0) {
+            return 1;
+        }
+        i += 1;
+    }
+    return 1;
+}
+
+u16 xi_colon_is(u8 text[]) {
+    u8 temp[32];
+    u16 i = 0;
+    u16 ch = 0;
+
+    while (i < 31) {
+        ch = text[i];
+        temp[i] = ch;
+        i += 1;
+    }
+    temp[31] = 0;
+    return xi_text_equal(xi_command, temp);
+}
+
+u16 xi_parse_line_number(void) {
+    u16 i = 0;
+    u16 ch = 0;
+    u16 value = 0;
+    u16 digit = 0;
+
+    ch = xi_command[0];
+    if (ch < 48 || ch > 57) {
+        return 0;
+    }
+    while (i < 31) {
+        ch = xi_command[i];
+        if (ch < 48 || ch > 57) {
+            break;
+        }
+        digit = ch - 48;
+        value = (value * 10) + digit;
+        i += 1;
+    }
+    if (i == 0) {
+        return 0;
+    }
+    return value;
+}
+
+void xi_copy_colon_filename(void) {
+    u16 i = 2;
+    u16 j = 0;
+    u16 ch = 0;
+
+    while (i < 31 && j < 31) {
+        ch = xi_command[i];
+        if (ch == 0) {
+            break;
+        }
+        xi_filename[j] = ch;
+        i += 1;
+        j += 1;
+    }
+    xi_filename[j] = 0;
+}
+
+void xi_read_help(void) {
+    u16 key = 0;
+
+    xi_mode = 4;
+    xi_redraw();
+    while (true) {
+        key = termPollKey();
+        if (key == 27 || key == 'q') {
+            xi_mode = 0;
+            termCursorShow();
+            return;
+        }
+    }
+}
+
+u16 xi_execute_colon(void) {
+    u16 line = 0;
+    u16 count = xi_line_count();
+
+    if (xi_colon_is("help")) {
+        xi_read_help();
+    } else if (xi_command[0] == 'w' && xi_command[1] == 32) {
+        xi_copy_colon_filename();
+        if (xi_filename[0] == 0) {
+            xi_status = "No file name";
+        } else {
+            xi_save();
+        }
+    } else if (xi_colon_is("w")) {
+        if (xi_save() == 0) {
+            return 0;
+        }
+    } else if (xi_colon_is("q")) {
+        if (xi_dirty != 0) {
+            xi_status = "Unsaved changes";
+        } else {
+            return 1;
+        }
+    } else if (xi_colon_is("q!")) {
+        return 2;
+    } else if (xi_colon_is("wq")) {
+        if (xi_save() == 0) {
+            return 1;
+        }
+    } else {
+        line = xi_parse_line_number();
+        if (line != 0) {
+            line -= 1;
+            if (line >= count) {
+                line = count - 1;
+            }
+            xi_cur_line = line;
+            xi_cur_col = 0;
+        } else {
+            xi_status = "Unknown command";
+        }
+    }
+    xi_mode = 0;
+    return 0;
+}
+
+void xi_read_colon(void) {
+    u16 key = 0;
+    u16 len = 0;
+    u16 result = 0;
+    u16 deleted_ch;
+    u16 pos;
+
+    xi_mode = 2;
+    len = 0;
+    xi_command[0] = 0;
+    termGoto(XI_STATUS_ROW, 1);
+    termClearEol();
+
+    particleman.print(":");
+    while (true) {
+        key = termPollKey();
+        if (key == KEY_NONE) {
+        } else if (key == 27) {
+            xi_mode = 0;
+            return;
+        } else if (key == 13 || key == 10) {
+            xi_command[len] = 0;
+            result = xi_execute_colon();
+            if (result == 1) {
+                xi_status = "ZZ";
+                xi_quit();
+            }
+            if (result == 2) {
+                xi_quit();
+            }
+            return;
+        } else if (key == 8 || key == KEY_BACKSPACE) {
+            pos = xi_cursor_offset();
+            if (pos > 0) {
+                deleted_ch = xi_buf[pos - 1];
+                xi_delete_bytes(pos - 1, 1);
+                xi_dirty = 1;
+                xi_set_cursor_from_offset(pos - 1);
+                if (deleted_ch == 10) {
+                    xi_dirty_line = XI_DIRTY_LINE_ALL;
+                } else {
+                    xi_dirty_line = xi_cur_line;
+                }
+            }            
+        } else if (key >= 32 && key < 127 && len < 31) {
+            xi_command[len] = key;
+            len += 1;
+            xi_command[len] = 0;
+            termGoto(XI_STATUS_ROW, 1);
+            termClearEol();
+
+            particleman.print(":");
+            particleman.print(xi_command);
+        }
+    }
+}
+
+void xi_read_search(void) {
+    u16 key = 0;
+    u16 len = 0;
+
+    xi_mode = 3;
+    len = 0;
+    xi_search[0] = 0;
+    termGoto(XI_STATUS_ROW, 1);
+    termClearEol();
+
+    particleman.print("/");
+    while (true) {
+        key = termPollKey();
+        if (key == KEY_NONE) {
+        } else if (key == 27) {
+            xi_mode = 0;
+            return;
+        } else if (key == 13 || key == 10) {
+            xi_search[len] = 0;
+            xi_mode = 0;
+            xi_search_next();
+            return;
+        } else if (key == 8 || key == KEY_BACKSPACE) {
+            if (len > 0) {
+                len -= 1;
+                xi_search[len] = 0;
+                termGoto(XI_STATUS_ROW, 1);
+                termClearEol();
+
+                particleman.print("/");
+                particleman.print(xi_search);
+            }
+        } else if (key >= 32 && key < 127 && len < 31) {
+            xi_search[len] = key;
+            len += 1;
+            xi_search[len] = 0;
+            termGoto(XI_STATUS_ROW, 1);
+            termClearEol();
+
+            particleman.print("/");
+            particleman.print(xi_search);
+        }
+    }
+}
+
+void xi_normal_key(u16 key) {
+    u16 off = 0;
+    u16 start = 0;
+    u16 end = 0;
+
+    if (xi_z_pending == 1) {
+        if (key == 'd') {
+            xi_delete_line();
+            xi_status = "NORMAL";
+        } else if (key == 'w') {
+            xi_delete_word();
+            xi_status = "NORMAL";
+        }
+        xi_z_pending = 0;
+        return;
+    }
+    if (xi_z_pending == 2) {
+        if (key == 'y') {
+            xi_yank_line();
+            xi_status = "Yanked";
+        }
+        xi_z_pending = 0;
+        return;
+    }
+    if (xi_z_pending == 3) {
+        if (key == 'Z') {
+            if (xi_save() == 0) {
+                xi_quit();
+            }
+        }
+        xi_z_pending = 0;
+        return;
+    }
+    if (xi_z_pending == 4) {
+        if (key == 'w') {
+            xi_delete_word();
+            xi_mode = 1;
+            xi_status = "NORMAL";
+        }
+        xi_z_pending = 0;
+        return;
+    }
+
+    if (key == KEY_UP) {
+        xi_move_up();
+    } else if (key == KEY_DOWN) {
+        xi_move_down();
+    } else if (key == KEY_LEFT) {
+        xi_move_left();
+    } else if (key == KEY_RIGHT) {
+        xi_move_right();
+    } else if (key == KEY_PGUP) {
+        if (xi_cur_line >= XI_SCREEN_ROWS) {
+            xi_cur_line = xi_cur_line - XI_SCREEN_ROWS;
+        } else {
+            xi_cur_line = 0;
+        }
+    } else if (key == KEY_PGDN) {
+        if ((xi_cur_line + XI_SCREEN_ROWS) < xi_line_count()) {
+            xi_cur_line = xi_cur_line + XI_SCREEN_ROWS;
+        } else if (xi_line_count() > 0) {
+            xi_cur_line = xi_line_count() - 1;
+        }
+    } else if (key == 'i') {
+        xi_snapshot();
+        xi_mode = 1;
+    } else if (key == 'a') {
+        xi_snapshot();
+        off = xi_cursor_offset();
+        if (off < xi_line_end(xi_cur_line)) {
+            xi_cur_col += 1;
+        }
+        xi_mode = 1;
+    } else if (key == 'o') {
+        xi_open_below();
+    } else if (key == 'w') {
+        xi_move_word_forward();
+    } else if (key == 'b') {
+        xi_move_word_backward();
+    } else if (key == '0') {
+        xi_cur_col = 0;
+    } else if (key == '$') {
+        start = xi_line_start(xi_cur_line);
+        end = xi_line_end(xi_cur_line);
+        xi_cur_col = end - start;
+    } else if (key == 'x') {
+        xi_delete_char();
+    } else if (key == 'd') {
+        xi_status = "d";
+        xi_z_pending = 1;
+    } else if (key == 'c') {
+        xi_status = "c";
+        xi_z_pending = 4;
+    } else if (key == 'y') {
+        xi_status = "y";
+        xi_z_pending = 2;
+    } else if (key == 'p') {
+        xi_paste();
+    } else if (key == 'u') {
+        xi_restore();
+    } else if (key == '/') {
+        xi_read_search();
+    } else if (key == 'n') {
+        xi_search_next();
+    } else if (key == 'N') {
+        xi_search_prev();
+    } else if (key == ':') {
+        xi_read_colon();
+    } else if (key == 'Z') {
+        xi_z_pending = 3;
+    } else if (key == '=') {
+        // This is a debugging feature only
+        xi_dirty_line = XI_DIRTY_LINE_ALL;
+        xi_redraw();
+    }
+}
+
+void xi_insert_key(u16 key) {
+    u16 pos = 0;
+    u16 deleted_ch = 0;
+
+    if (key == 27) {
+        xi_fast_char = 0;
+        xi_mode = 0;
+        xi_status = "NORMAL";
+    } else if (key == 13 || key == 10) {
+        xi_insert_newline();
+    } else if (key == 8 || key == KEY_BACKSPACE) {
+        pos = xi_cursor_offset();
+        xi_fast_char = 0;
+        if (pos > 0) {
+            deleted_ch = xi_buf[pos - 1];
+            xi_delete_bytes(pos - 1, 1);
+            xi_dirty = 1;
+            xi_set_cursor_from_offset(pos - 1);
+            if (deleted_ch == 10) {
+                xi_mark_dirty_from(xi_cur_line);
+            } else {
+                xi_mark_dirty_line(xi_cur_line);
+            }
+        }
+    } else if (key == KEY_LEFT) {
+        xi_fast_char = 0;
+        xi_move_left();
+    } else if (key == KEY_RIGHT) {
+        xi_fast_char = 0;
+        xi_move_right();
+    } else if (key == KEY_UP) {
+        xi_fast_char = 0;
+        xi_move_up();
+    } else if (key == KEY_DOWN) {
+        xi_fast_char = 0;
+        xi_move_down();
+    } else if (key >= 32 && key < 127) {
+        xi_insert_char(key);
+    }
+}
+
+void main(void) {
+    u16 key = 0;
+
+    xi_filename[0] = 0;
+
+    (u32 argsLen, u32 err) = particleman.args(xi_arg);
+    if (err != 0) {
+        particleman.print("Error reading args");
+        return -1;
+    }
+
+    xi_status = "NORMAL";
+    
+    xi_copy_filename();
+    xi_load();
+    xi_cur_line = 0;
+    xi_cur_col = 0;
+    xi_top_line = 0;
+    xi_left_col = 0;
+    xi_undo_available = 0;
+    xi_dirty = 0;
+    xi_dirty_line = XI_DIRTY_LINE_ALL;
+    xi_mode = 0;
+    termCursorHide();
+    if (xi_filename[0] == 0) {
+        xi_mode = 4;
+    }
+    xi_redraw();
+
+    xiDone = false;
+    while(!xiDone) {
+        key = termPollKey();
+        if (key != KEY_NONE) {
+            if (xi_mode == 4) {
+                if (key == 27 || key == 'q') {
+                    xi_mode = 0;
+                }
+            } else if (xi_mode == 1) {
+                xi_insert_key(key);
+            } else if (xi_mode == 0) {
+                xi_normal_key(key);
+            }
+            xi_redraw();
+        }
+    }
+
+    return 0;
+}
