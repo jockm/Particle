@@ -109,6 +109,34 @@
     - failover
 - Implement python (or whatever) compiler/interpreter as a core triggered by the larger system
 
+## Lightweight OLlama shell
+
+### UI
+- File browser on top.
+- Prompt builder
+    - A tree view of prompt elements.
+    - Deliberately limited in width so you break things down
+    - Pallet of premade elements?
+- Tracking document
+- Command requested to run
+
+### Built in instructions
+- you may request files or parts of files with this syntax
+- you must track progress in this document
+    - instructionas about what that means
+- Responses should be short, etc
+
+### if it requests a file
+- Whole file: @whole_file: name
+- Partial file: @partial_file: name,start,end
+- Directory: @directory: name
+- Declarations: @declarations: name
+    -  line, declaration one per line
+- Headers: @headers: name
+    - for markdown files
+    - line, header
+
+
 
 ## Thoughts on JIT
 
