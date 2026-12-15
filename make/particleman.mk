@@ -814,12 +814,26 @@ PM_HDL_SIM_DIR  := $(PM_BUILD_DIR)/hdl_sim
 VERILATOR       ?= verilator
 
 # The Pano G2's bitstream, built in the ISE VM like parcore-pano (panog2.md);
-# make pano-prog loads it, make pano-term shows the console
+# make pano-prog loads it, make pano-term shows the console. PM_PANO_TRACE=1:
+# the kernel prints its bring-up traces (BoardTrace)
+PM_PANO_TRACE ?= 0
+PM_PANO_CORE0 := $(if $(filter 0,$(PM_PANO_TRACE)),$(PM_KERNEL_BUILD_DIR)/core0.bin,$(PM_PANO_BLD)/trace/core0.bin)
 particleman-pano: test-particleman-kernel particleman-firmware
 	@command -v $(SV2V) > /dev/null || { echo "[FAIL] $(SV2V) not found: install it (macOS: brew install sv2v), or give SV2V=..."; exit 1; }
 	@mkdir -p $(PM_PANO_BLD)
+	@if [ "$(PM_PANO_TRACE)" != 0 ]; then \
+		mkdir -p $(PM_PANO_BLD)/trace && \
+		$(PBUILD) --type os -D BoardTrace=1 $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
+			$(PM_KERNEL_BUILD_DIR)/boot_program.act $(PM_KERNEL_BUILD_DIR)/boot_background.act \
+			-o $(PM_PANO_BLD)/trace/kernel.bin > /dev/null && \
+		$(PYTHON) $(PM_IMAGE) extract $(PM_PANO_BLD)/trace/kernel.bin --base $(PM_BOOT_POINT) \
+			-o $(PM_PANO_BLD)/trace/KERNEL.OS > /dev/null && \
+		$(PYTHON) $(PM_IMAGE) seal $(PM_PANO_BLD)/trace/KERNEL.OS > /dev/null && \
+		cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_PANO_BLD)/trace/KERNEL.OS > $(PM_PANO_BLD)/trace/core0.bin && \
+		echo "==> The kernel with its bring-up traces (PM_PANO_TRACE=1)" || exit 1; \
+	fi
 	@cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart \
-		--core0 ../../$(PM_KERNEL_BUILD_DIR)/core0.bin --worker ../../$(PM_STUB_BIN) \
+		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BIN) \
 		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD)
 	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
 	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v

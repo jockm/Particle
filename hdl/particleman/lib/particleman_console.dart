@@ -11,6 +11,9 @@
 // has a 256-byte transmit FIFO, and FIFO.W waits while it is full
 // (pushWait). Received bytes wait in a 256-byte FIFO too.
 //
+// A newline goes out as CR LF, as a terminal wants it (a Unix terminal
+// driver's onlcr): psim's console writes LF alone, and the firmware does too.
+//
 // FIFO.STAT, as psim's channel 0: bit 0 when nothing has been received, bit
 // 1 when the transmit FIFO is full (FIFO.TRYW then answers 0), and the bytes
 // waiting in bits 15:8.
@@ -54,6 +57,9 @@ class ParticleManConsole extends Module {
 
     final chan = Const(0, width: 2);
     final txPop = Logic(name: 'txPop');
+    final txSend = Logic(name: 'txSend');
+    final txByte = Logic(name: 'txByte', width: 8);
+    final crSent = Logic(name: 'crSent');
     final rxTake = Logic(name: 'rxTake');
     final rxByte = Logic(name: 'rxByte', width: 8);
 
@@ -71,8 +77,8 @@ class ParticleManConsole extends Module {
       clk: clk,
       reset: reset,
       rxPin: rxPin,
-      txData: tx.popData.slice(7, 0),
-      txValid: txPop,
+      txData: txByte,
+      txValid: txSend,
       rxReady: rxTake,
       baudDivisor: Const(baudDivisor, width: 16),
       name: 'console_uart',
@@ -87,7 +93,16 @@ class ParticleManConsole extends Module {
       channels: 1,
       name: 'console_rx',
     );
-    txPop <= ~tx.empty & uart.output('txReady');
+    // A newline at the head of the FIFO: CR first, then the LF itself
+    final head = tx.popData.slice(7, 0);
+    final needCr = head.eq(Const(10, width: 8)) & ~crSent;
+    txSend <= ~tx.empty & uart.output('txReady');
+    txByte <= mux(needCr, Const(13, width: 8), head);
+    txPop <= txSend & ~needCr;
+    Sequential(clk, reset: reset, resetValues: {crSent: Const(0)}, [
+      If(txSend & needCr, then: [crSent < Const(1)]),
+      If(txPop, then: [crSent < Const(0)]),
+    ]);
     rxByte <= uart.output('rxData');
     rxTake <= uart.output('rxValid') & ~rx.full;
 
@@ -101,7 +116,7 @@ class ParticleManConsole extends Module {
       tx.full,
       rx.empty,
     ].concat();
-    sent <= tx.popData.slice(7, 0);
-    sentValid <= txPop;
+    sent <= txByte;
+    sentValid <= txSend;
   }
 }

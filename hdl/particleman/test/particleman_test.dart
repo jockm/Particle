@@ -65,7 +65,7 @@ void main() {
     expect(files.length, equals(6));
   });
 
-  test('the console sends what is pushed, and takes what it receives', () async {
+  test('the console sends what is pushed (a newline as CR LF), and takes what it receives', () async {
     const divisor = 4;
     final clk = SimpleClockGenerator(2).clk;
     final reset = Logic(name: 'reset');
@@ -103,13 +103,13 @@ void main() {
     final sent = <int>[];
     var line = <int>[];
     clk.posedge.listen((_) => line.add(console.txPin.value.toInt()));
-    for (final b in 'Hi!'.codeUnits) {
+    for (final b in 'Hi\n'.codeUnits) {
       pushEn.inject(1);
       pushData.inject(b);
       await cycles(1);
     }
     pushEn.inject(0);
-    await cycles(divisor * 10 * 3 + 20);
+    await cycles(divisor * 10 * 4 + 20);
     // Decode the line: a start bit, eight data bits, a stop bit
     var i = 0;
     while (i < line.length) {
@@ -124,7 +124,8 @@ void main() {
         i++;
       }
     }
-    expect(String.fromCharCodes(sent), equals('Hi!'));
+    // The newline goes out as CR LF
+    expect(String.fromCharCodes(sent), equals('Hi\r\n'));
 
     // A byte typed: FIFO.STAT's bit 0 clears, and it pops
     expect(console.statusWord.value.toInt() & 1, equals(1));

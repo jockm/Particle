@@ -64,6 +64,10 @@ asm u32 HwDrvSetMeta(string name, device.DeviceMetadata m);
 // The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
 // the ParticleMan layout in psim; found at boot later.
 const u32 MaxCores = 16;
+
+// Bring-up traces on the console (phase 10: make particleman-pano
+// PM_PANO_TRACE=1 builds the kernel with -D BoardTrace=1); 0 compiles them out
+const u32 BoardTrace = 0;
 const u32 FirstWorker = 2;
 const u32 LastWorker = 4;
 
@@ -819,10 +823,19 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
     u32 words = (size + 3) / 4;
     u32 base = image[abi.PmImageLoadAddressOffset / 4];
     procState[core] = ProcLoading;
+    if (BoardTrace != 0) {
+        puts("trace: load worker ");
+        putDec(core);
+        puts(", ");
+        putDec(words);
+        puts(" words\n");
+    }
     configWorkers(0, core);
+    if (BoardTrace != 0) puts("trace: route set (CONFIG)\n");
     loadSeq = (loadSeq + 1) & 0xFF;
     HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
            core | (abi.PmVectorNotify << 8));
+    if (BoardTrace != 0) puts("trace: Load notify sent (MBOX)\n");
 
     // The first message: the PmLoad header, then as much image as fits
     u32 sent = 0;
@@ -852,6 +865,11 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
         }
         sent = sent + n;
         first = false;
+        if (BoardTrace != 0) {
+            puts("trace: sent ");
+            putDec(sent);
+            puts(" words\n");
+        }
     }
     started(core, words * 4);
 }
@@ -4104,9 +4122,12 @@ u32 main() {
     }
     HwInstallNotify();
     HwInstallOsCall();
+    if (BoardTrace != 0) puts("trace: vectors installed\n");
     ticksSeen = HwTicks();
     startThinsrv();
+    if (BoardTrace != 0) puts("trace: thinsrv tried\n");
     chooseConsole();
+    if (BoardTrace != 0) puts("trace: console chosen\n");
     u32 run = envValue("run");
     if (run != 0 && peek8(run) != 0 && thinsrv.isUp()) {
         // The program StubOS's run variable names, from ThinServer
