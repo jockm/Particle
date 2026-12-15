@@ -52,6 +52,8 @@ Not in step 1: the I/O core (step 2); `kill --force`, which needs the worker res
 
 XST's log has nothing wrong: every memory's bank files were read, and what it trimmed is constant by design (the route tables' high bits, which only ever hold the ring's four core numbers). The same design passes the whole test in Verilator at 25 MHz, so it isn't the clock. `make particleman-pano PM_PANO_TRACE=1` builds the kernel with its bring-up traces (`BoardTrace`, compiled out otherwise): the vectors installed, ThinServer tried, the console chosen, then for each program loaded its worker and size, the route set (`CONFIG`), the Load notify sent (`MBOX`) with channel 2's `FIFO.STAT`, and the words sent; a word that won't go for about half a second is reported with the status then (`HwStat`, `HwTryPut`, in `kernel_hw.asm` for the traces). The last line printed shows where it stops.
 
+Each `make particleman-pano` moves the VM's last build folder aside first, as `stale_panog2_particleman_<time>` in the same place, because the VM's shared folder can keep its `xst` and `_ngo` busy ("Text file busy"). Those folders can be deleted on the VM when nothing holds them.
+
 The first traced run on the board stopped after the Load notify: the kernel's first word to worker 3 didn't go. StubOS's prompt takes commands on the board, so the console works both ways.
 
 ## 4. Requests to the speed line

@@ -838,6 +838,9 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
 	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v
 	@cat $(PM_PANO_BLD)/panog2_board.v $(PM_PANO_BLD)/particleman_core.v > $(PM_PANO_BLD)/panog2_particleman.v
+	@# The VM's shared folder can keep the last build's xst and _ngo busy
+	@# ("Text file busy"), so the last build's folder is moved aside first
+	@$(PANO_SSH) "cd $(PANO_DIR) 2> /dev/null && if [ -d panog2_particleman ]; then mv panog2_particleman stale_panog2_particleman_$$(date +%s); fi; true"
 	$(call pano_build,panog2_particleman,,$(PM_PANO_BLD),panog2_uart.ucf,panog2_board,$(PM_PANO_FILES))
 	@echo "    ParticleMan, the kernel test, at $(PANO_CLOCK_HZ) Hz; console at $(PANO_BAUD) baud"
 
