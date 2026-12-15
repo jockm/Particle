@@ -40,7 +40,13 @@
     - enums do not define a type
     - New Generics syntax (road_to_generics.md)
     - cannot initilize global strings at declaration
-    
+    - We need something like Go's `defer` keyword `onexit {}`, `cleanup {}`, `later {}`,
+    - action/ --fetch/--vendor/--verify/--test
+        - `--vendor`: Creates a self-contained, offline copy of the dependencies used by the build
+        - `--verify`: Audits local dependencies against action.sum completely offline
+        - `--fetch`: Finds the nearest action.json in the current directory or above it and resolves and populates the local module cache
+        - `--test`: Run tests 
+
 - Particleman
     - we need a way to exit a program with a status code
     - define types! none of this returning naked u32s!!!    
