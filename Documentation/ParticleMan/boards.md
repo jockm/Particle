@@ -50,7 +50,9 @@ Not in step 1: the I/O core (step 2); `kill --force`, which needs the worker res
 |---|---|---|---|---|
 | Step 1 (`make particleman-pano`): core 0 with 256 KiB, three workers with 64 KiB, 25 MHz | 18,183 of 63,288 (28%) | 5,726 of 15,822 (36%) | 34.8 MHz (28.75 ns) | StubOS, then `ParticleMan kernel`, and nothing more; the button resets it cleanly. Each line stepped right: LF alone, so the console now sends CR LF |
 
-XST's log has nothing wrong: every memory's bank files were read, and what it trimmed is constant by design (the route tables' high bits, which only ever hold the ring's four core numbers). The same design passes the whole test in Verilator at 25 MHz, so it isn't the clock. `make particleman-pano PM_PANO_TRACE=1` builds the kernel with its bring-up traces (`BoardTrace`, compiled out otherwise): the vectors installed, ThinServer tried, the console chosen, then for each program loaded its worker and size, the route set (`CONFIG`), the Load notify sent (`MBOX`), and the words sent; the last line printed shows where it stops.
+XST's log has nothing wrong: every memory's bank files were read, and what it trimmed is constant by design (the route tables' high bits, which only ever hold the ring's four core numbers). The same design passes the whole test in Verilator at 25 MHz, so it isn't the clock. `make particleman-pano PM_PANO_TRACE=1` builds the kernel with its bring-up traces (`BoardTrace`, compiled out otherwise): the vectors installed, ThinServer tried, the console chosen, then for each program loaded its worker and size, the route set (`CONFIG`), the Load notify sent (`MBOX`) with channel 2's `FIFO.STAT`, and the words sent; a word that won't go for about half a second is reported with the status then (`HwStat`, `HwTryPut`, in `kernel_hw.asm` for the traces). The last line printed shows where it stops.
+
+The first traced run on the board stopped after the Load notify: the kernel's first word to worker 3 didn't go. StubOS's prompt takes commands on the board, so the console works both ways.
 
 ## 4. Requests to the speed line
 

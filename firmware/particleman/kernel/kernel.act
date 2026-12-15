@@ -29,6 +29,8 @@ asm void HwMbox(u32 value, u32 target);
 asm void HwConfig(u32 word);
 asm void HwPut(u32 channel, u32 value);
 asm u32 HwEmpty(u32 channel);
+asm u32 HwStat(u32 channel);
+asm u32 HwTryPut(u32 channel, u32 value);
 asm void HwSleep();
 asm void HwMask();
 asm void HwUnmask();
@@ -794,7 +796,31 @@ void grant(u32 core, u32 notify) {
 }
 
 void put(u32 word) {
+    if (BoardTrace != 0) {
+        tracePut(word);
+        return;
+    }
     HwPut(abi.PmChanCore0Workers, word);
+}
+
+// BoardTrace's put: as HwPut, but when a word won't go for about half a
+// second at 25 MHz, says which word and the channel's FIFO.STAT, once
+u32 tracePuts = 0;
+bool traceStuck = false;
+void tracePut(u32 word) {
+    u32 tries = 0;
+    while (HwTryPut(abi.PmChanCore0Workers, word) == 0) {
+        tries = tries + 1;
+        if (tries == 2000000 && !traceStuck) {
+            traceStuck = true;
+            puts("trace: word ");
+            putDec(tracePuts);
+            puts(" won't go; channel 2's FIFO.STAT is ");
+            putHex(HwStat(abi.PmChanCore0Workers));
+            puts("\n");
+        }
+    }
+    tracePuts = tracePuts + 1;
 }
 
 u32 get() {
@@ -835,7 +861,11 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
     loadSeq = (loadSeq + 1) & 0xFF;
     HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
            core | (abi.PmVectorNotify << 8));
-    if (BoardTrace != 0) puts("trace: Load notify sent (MBOX)\n");
+    if (BoardTrace != 0) {
+        puts("trace: Load notify sent (MBOX); channel 2's FIFO.STAT is ");
+        putHex(HwStat(abi.PmChanCore0Workers));
+        puts("\n");
+    }
 
     // The first message: the PmLoad header, then as much image as fits
     u32 sent = 0;

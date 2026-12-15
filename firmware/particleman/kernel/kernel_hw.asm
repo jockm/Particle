@@ -883,6 +883,20 @@ _HwEmpty:
     AND     R1, 1
     RRET
 
+; asm u32 HwStat(u32 channel): `channel`'s whole FIFO.STAT (bit 0 empty, bit 1
+; full, the count in bits 15:8), for the boards' bring-up traces (BoardTrace).
+_HwStat:
+    FIFO.STAT R1, R1
+    RRET
+
+; asm u32 HwTryPut(u32 channel, u32 value): one FIFO.TRYW of `value` to
+; `channel`: 1 when the word went, 0 when the channel was full (BoardTrace).
+_HwTryPut:
+    LD      R13, R14                    ; FIFO.TRYW answers in R14
+    FIFO.TRYW R2, R1
+    LD      R1, R14
+    JMP     R13, R0
+
 ; asm void HwSleep(): waits for an MBOX trap unless one is pending. With MBOX
 ; traps masked, WAIT ends at once when one is pending; EI then takes it. The
 ; caller checks what the handler recorded, with traps masked (HwMask), before
