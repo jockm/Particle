@@ -111,7 +111,7 @@
 .define PmCallExit         0x01    ; Report the program's exit status (sent by the stub, not by programs).
 .define PmCallGetArgs      0x202    ; Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes.
 .define PmCallGetEnv       0x303    ; Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes.
-.define PmCallSpawn        0x104    ; Start a program on a free core (out; phase 9).
+.define PmCallSpawn        0x104    ; Start a process of the caller's program on a free worker (out: the process's name; R2: a PmSpawn word, its ends; phase 9, step 5; PM-677, PM-681 to 686): its image, <program>.<name>.prg beside the program's own, gets the ends on its worker's channels 2 and 3, in order, and the kernel routes each to the caller's channel it names. R1 = the child's core; PmErrNoFreeCore when no worker is free (the ends given are then closed). The child writes where the caller writes, and is stopped when the caller ends. Action's spawn makes this call.
 .define PmCallConsoleWrite 0x108    ; Write bytes to the console (out): R1 = bytes written (a muted process's too).
 .define PmCallConsoleRead  0x209    ; Read bytes from the console (in): waits for at least one; R1 = bytes read.
 .define PmCallOpen         0x110    ; Open a file or directory (out: the path; driver call open).
@@ -144,6 +144,14 @@
 .define PmCallUiEvent      0x22E    ; The caller's window's oldest event (in; phase 8, step 5; PM-668): ThinServer's UI_EVT payload (tab, element, kind, value as two halves, text length, text). R2: PmUiWait to wait for one (Ctrl-C, or a stop, ends the wait with PmErrInterrupted). R1 = its bytes, 0 when none waits (without PmUiWait).
 .define PmCallLoad         0xF0    ; Internal: core 0 loading an image into a worker (PmLoad layout).
 .define PmCallSystem       0x22F    ; What the system has (in; phase 9): a PmSystem layout: its cores, the workers' first and last core, and core 0's task slots (ps prints it). R1 = its bytes.
+.define PmCallChannel      0x30    ; A channel of the caller's own for a child (phase 9, step 5; PM-682): one of its worker's channels PmSpawnFirstChannel and up, not yet given out. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call.
+
+; Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
+.define PmSpawnEndBits      4    ; Bits of each end's channel: end i is bits 4i+3 to 4i.
+.define PmSpawnCountShift   8    ; Where the number of ends is (2 bits).
+.define PmSpawnInShift      12    ; Bit 12 + i: the child's end i is an in end (it receives); else it sends.
+.define PmSpawnFirstChannel 2    ; The child's first end is its worker's channel 2, the second channel 3 (PM-682).
+.define PmSpawnMaxEnds      2    ; Ends a spawned process can have.
 
 ; KillFlags: PmCallKill's R3.
 .define PmKillForce 1    ; Reset the core (kill --force) rather than ask the program to stop.
@@ -239,6 +247,7 @@
 .define PmErrBadImage    37    ; The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits).
 .define PmErrInterrupted 38    ; The call was cut short by a stop request.
 .define PmErrNotRunning  39    ; No program runs on that core (PmCallKill).
+.define PmErrNoChannel   40    ; The caller has no channel free to give a child (PmCallChannel).
 
 ; ImageHeader: The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.
 .define PmImageMagicOffset           0    ; PmImageMagic. (4 bytes)

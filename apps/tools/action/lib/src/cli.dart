@@ -28,6 +28,7 @@ const String usageLine =
     'usage: $toolName [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR] [-fbounds-check]\n'
     '              [-fno-bounds-check] [-freference-check] [-fno-reference-check]\n'
     '              [--stack-top ADDR] [--type KIND] [--core N] [--cluster FILE]\n'
+    '              [--process NAME]\n'
     '              sources [sources ...]\n'
     '       $toolName --fetch | --vendor | --verify';
 
@@ -67,7 +68,9 @@ options:
   --cluster FILE        For a program with a network: write the psim cluster
                         file that joins its cores (their images named
                         <FILE's name>.core<N>.bin beside it), print the
-                        cores it uses, and build nothing'''
+                        cores it uses, and build nothing
+  --process NAME        Build the image spawn starts for process NAME (with
+                        --type program: <program>.<NAME>.prg)'''
     '\n\nmodules (in the folder of action.json or below it; see action.json "requires"):\n  --fetch               Fetch the required module versions with git into the\n                        cache (\$ACTION_CACHE, or ~/.cache/action) and record\n                        their checksums in action.sum\n  --vendor              Copy the module versions the build uses into vendor/\n  --verify              Check the cache and vendor/ against action.sum';
 
 const String llvmUsageLine =
@@ -107,6 +110,7 @@ const _displayName = {
   'type': '--type',
   'core': '--core',
   'cluster': '--cluster',
+  'process': '--process',
 };
 
 /// Parsed command-line arguments.
@@ -129,6 +133,9 @@ class CliArgs {
   /// --core and --cluster, when given (a network's core; its cluster file)
   int? core;
   String? cluster;
+
+  /// --process, when given (the process whose image to build)
+  String? process;
 
   /// `--fetch`, `--vendor` or `--verify`, when given: work on the modules
   /// instead of compiling
@@ -162,6 +169,7 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
     if (!llvm) '--type': 'type',
     if (!llvm) '--core': 'core',
     if (!llvm) '--cluster': 'cluster',
+    if (!llvm) '--process': 'process',
     '-o': 'output',
     '--output': 'output',
     '-D': 'define',
@@ -195,6 +203,8 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
         a.core = v;
       case 'cluster':
         a.cluster = value;
+      case 'process':
+        a.process = value;
       case 'type':
         if (!outputTypes.contains(value)) {
           throw UsageError("argument --type: invalid choice: '$value' "
@@ -334,7 +344,8 @@ int runCli(List<String> argv, {bool llvm = false}) {
       referenceCheck: args.referenceCheck,
       stackTop: args.stackTop ?? defaultStackTop,
       type: args.type ?? outputTypes.first,
-      core: args.core);
+      core: args.core,
+      process: args.process);
   try {
     final code = llvm
         ? compileLlvm(args.sources, notes: notes, options: options, debugInfo: args.debugInfo)

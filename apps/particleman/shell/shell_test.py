@@ -136,6 +136,9 @@ STEPS = [
     (PROMPT, "sum 7 8\n"),
     (PROMPT, "rm /boot/prog/numbers.mod\n"),
     (PROMPT, "mv /boot/lib/away.mod /boot/lib/numbers.mod\n"),
+    # spawn (phase 9, step 5): farm starts its squarer on a worker of its own
+    (PROMPT, "farm\n"),
+    (PROMPT, "prog/prog_spawn.prg\n"),
     (PROMPT, "kill 16\n"),
     ("shell: starting it again", ""),
     (PROMPT, "kill 16\n"),
@@ -217,6 +220,17 @@ WANT = [
     "sum: 46 (6 calls to numbers)\nworker 2: exit 0x0000002E",
     "run: library numbers: not found (in the program's folder, or /boot/lib)\nsum: ",
     "sum: 15 (4 calls to numbers)\nworker 2: exit 0x0000000F",
+    "> farm\nworker 2: started",
+    "worker 3: started",
+    "  1\n  4\n  9\n  16\n  25\n  36\n  49\n  64\n  81\n  100\n",
+    "worker 3: exit 0x00000000",
+    "farm: 385\nworker 2: exit 0x00000000",
+    "> prog/prog_spawn.prg\nworker 2: started",
+    "worker 3: started",
+    "a talker: here\nworker 4: started",
+    "a talker: here\nprog_spawn: no worker free after 2 talkers\n",
+    "worker 3: its parent ended\nworker 3: reset (kill --force)\n"
+    "worker 4: its parent ended\nworker 4: reset (kill --force)\nworker 2: exit 0x00000002",
     "task 16: stopped, exit 0x0000FF03",
     "shell: starting it again",
     "task 16: started",
@@ -232,7 +246,7 @@ ONCE = "boot.do ran"
 def main(argv):
     psim, cluster, os_image, shell_mod, boot_cfg, boot_do, prog_child, mod_child, work = argv[:9]
     thinsrv = argv[9] if len(argv) > 9 else ""
-    ram_mod, prog_cat, hello, greet, sum_prg, numbers = argv[10:16]
+    ram_mod, prog_cat, hello, greet, sum_prg, numbers, farm, farm_squarer, spawn, talker = argv[10:20]
     if not thinsrv:
         print("Skipped: the shell (give THINSRV=<path to thinsrv> to run it)")
         return 0
@@ -258,6 +272,10 @@ def main(argv):
     (root / "prog" / "hello.prg").write_bytes(Path(hello).read_bytes())
     (root / "prog" / "mod" / "greet.mod").write_bytes(Path(greet).read_bytes())
     (root / "prog" / "sum.prg").write_bytes(Path(sum_prg).read_bytes())
+    (root / "prog" / "farm.prg").write_bytes(Path(farm).read_bytes())
+    (root / "prog" / "farm.squarer.prg").write_bytes(Path(farm_squarer).read_bytes())
+    (root / "prog" / "prog_spawn.prg").write_bytes(Path(spawn).read_bytes())
+    (root / "prog" / "prog_spawn.talker.prg").write_bytes(Path(talker).read_bytes())
     (root / "lib").mkdir()
     (root / "lib" / "numbers.mod").write_bytes(Path(numbers).read_bytes())
     port = free_port()

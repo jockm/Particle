@@ -24,6 +24,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'ast.dart';
+import 'channels.dart';
 import 'errors.dart';
 import 'lexer.dart';
 import 'parser.dart';
@@ -293,4 +294,29 @@ void lowerNetwork(ProgramNode program, ClusterSize size, {int? core, bool needCo
     return n;
   });
   program.decls.add(mainDecl);
+}
+
+/// `--process NAME` (CSP layer 5): the image `spawn` starts for process
+/// NAME. The program's own main goes; a main that makes the process's ends,
+/// on its worker's channels 2 and 3 in the order of its parameters (PM-682),
+/// and calls it, takes its place.
+void lowerProcessImage(ProgramNode program, String name) {
+  final f = program.decls.whereType<FuncDeclNode>().where((d) => d.name == name).firstOrNull;
+  if (f == null) throw CompileError("--process $name: the program has no process '$name'");
+  if (!f.isProcess) throw CompileError("--process $name: '$name' is a function, not a process");
+  final problem = spawnableProblem(f);
+  if (problem != null) throw CompileError("--process $name: $problem");
+  program.decls.removeWhere((d) => d is FuncDeclNode && d.name == 'main');
+  final text = StringBuffer('u32 main() {\n');
+  final args = <String>[];
+  for (var i = 0; i < f.params.length; i++) {
+    final t = f.params[i].chanType!;
+    text.writeln('    ${t.isIn ? 'in' : 'out'} chan<${t.elem}> __procEnd$i = '
+        'chan<${t.elem}>.${t.isIn ? 'input' : 'output'}(${2 + i});');
+    args.add('__procEnd$i');
+  }
+  text.writeln('    $name(${args.join(', ')});');
+  text.writeln('    return 0;');
+  text.writeln('}');
+  program.decls.add(Parser(tokenize(text.toString(), fname: '<process $name>')).parseProgram().decls.single);
 }

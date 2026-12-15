@@ -349,6 +349,24 @@
 .if (PmCallSystem) ^ (559)
     TRAP    15
 .endif
+.if (PmCallChannel) ^ (48)
+    TRAP    15
+.endif
+.if (PmSpawnEndBits) ^ (4)
+    TRAP    15
+.endif
+.if (PmSpawnCountShift) ^ (8)
+    TRAP    15
+.endif
+.if (PmSpawnInShift) ^ (12)
+    TRAP    15
+.endif
+.if (PmSpawnFirstChannel) ^ (2)
+    TRAP    15
+.endif
+.if (PmSpawnMaxEnds) ^ (2)
+    TRAP    15
+.endif
 .if (PmKillForce) ^ (1)
     TRAP    15
 .endif
@@ -536,6 +554,9 @@
     TRAP    15
 .endif
 .if (PmErrNotRunning) ^ (39)
+    TRAP    15
+.endif
+.if (PmErrNoChannel) ^ (40)
     TRAP    15
 .endif
 .if (PmImageMagicOffset) ^ (0)

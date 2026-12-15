@@ -65,6 +65,10 @@ while (ui.next(e) == 0) {       // waits for an event; Ctrl-C ends the wait
 
 A list holds at most 32 elements in 1,024 bytes, and a text 128 bytes; `show()` answers `abi.PmErrBadArgument` past that. ThinServer doesn't report an error in applying a message (it acknowledges it first), so a wrong id is silently ignored there. The window keeps 4 events for the program, dropping the oldest, so a program should take them as they come.
 
+## Processes
+
+A program can start its own `process`es on other workers with `spawn` (phase 9, step 5; the language guide's 3.16). Each process is its own image, `<name>.<process>.prg`, beside the program's: the make rule builds one for each `process` declared in the program's folder (`pbuild --type program --process <process>`), and the boot tree takes them with the program. `prog/farm` is the example.
+
 ## Adding one
 
 1. Make the folder, `apps/particleman/prog/<name>/` (or `prog/mod/<name>/`), with `<name>.act` in it. A program imports `lib/particleman/particleman` for the OS calls (its arguments, the console, files, running other programs).

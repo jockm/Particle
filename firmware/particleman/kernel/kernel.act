@@ -625,6 +625,158 @@ void configWorkers(u32 entry, u32 core) {
     HwConfig((entry << 20) | (abi.PmChanCore0Workers << 16) | (core << 8) | abi.PmChanWorkerOs);
 }
 
+// ---------------------------------------------------------------------------
+// spawn (phase 9, step 5; CSP layer 5; PM-677, PM-681 to 686)
+// ---------------------------------------------------------------------------
+
+// Started by spawn: it stops when its parent ends (PM-683), and writes
+// where its parent writes (PM-684)
+bool procChild[20];
+
+// A worker's channels given out by PmCallChannel (bit k: channel k), and
+// for each the child at its other end once spawn has given it (0: none yet)
+u32 chanUsed[20];
+u32 chanPeer[80];                       // core * 4 + channel
+
+// A worker's program image, as its absolute path, for its processes' images
+const u32 ImagePathBytes = 128;
+u8 procImage[640];                      // (LastWorker + 1) * ImagePathBytes
+
+// CONFIG: `from`'s channel `fromCh` sends to `to`'s channel `toCh`, and
+// that input's sender is `from` (mbox_design.md, part 6)
+void route(u32 from, u32 fromCh, u32 to, u32 toCh) {
+    HwConfig((from << 24) | (fromCh << 16) | (to << 8) | toCh);
+    HwConfig((to << 24) | (1 << 20) | (toCh << 16) | (from << 8) | fromCh);
+}
+
+// A worker's channel back to itself: nothing it sends there leaves it
+void unroute(u32 core, u32 ch) {
+    HwConfig((core << 24) | (ch << 16) | (core << 8) | ch);
+}
+
+// The process whose console or window `p`'s output goes to: its own, or a
+// spawned child's parent's (PM-684)
+u32 writerOf(u32 p) {
+    u32 w = p;
+    while (isWorker(w) && procChild[w] && procParent[w] != w) w = procParent[w];
+    return w;
+}
+
+// PmCallChannel: a channel of `core`'s for a child, or 0
+u32 newChannel(u32 core) {
+    if (!isWorker(core)) return 0;
+    for (u32 k : abi.PmSpawnFirstChannel..abi.PmSpawnFirstChannel + abi.PmSpawnMaxEnds) {
+        if ((chanUsed[core] & (1 << k)) == 0) {
+            chanUsed[core] = chanUsed[core] | (1 << k);
+            chanPeer[core * 4 + k] = 0;
+            return k;
+        }
+    }
+    return 0;
+}
+
+// `core`'s channel k goes back: free, and routed to itself
+void freeChannel(u32 core, u32 k) {
+    if ((chanUsed[core] & (1 << k)) == 0) return;
+    chanUsed[core] = chanUsed[core] & ~(1 << k);
+    chanPeer[core * 4 + k] = 0;
+    unroute(core, k);
+}
+
+// PmCallSpawn from `parent`: `how` (a PmSpawn word) and the process's name,
+// the request's first `n` bytes. The child's core, and an error.
+(u32, u32) spawnProcess(u32 parent, u32 how, u32 n) {
+    if (!isWorker(parent)) return (0, abi.PmErrBadArgument);
+    u32 count = (how >> abi.PmSpawnCountShift) & 3;
+    if (count > abi.PmSpawnMaxEnds || n == 0) return (0, abi.PmErrBadArgument);
+    u32 ends[2];
+    for (u32 i : 0..count) {
+        u32 k = (how >> (abi.PmSpawnEndBits * i)) & 15;
+        if (k < abi.PmSpawnFirstChannel || k >= abi.PmSpawnFirstChannel + abi.PmSpawnMaxEnds ||
+            (chanUsed[parent] & (1 << k)) == 0 || chanPeer[parent * 4 + k] != 0) {
+            return (0, abi.PmErrBadArgument);
+        }
+        ends[i] = k;
+    }
+    if (count == 2 && ends[0] == ends[1]) return (0, abi.PmErrBadArgument);
+    // The image: the program's, without ".prg", then ".<name>.prg"
+    u32 at = parent * ImagePathBytes;
+    u32 len = 0;
+    while (len < ImagePathBytes && procImage[at + len] != 0) len = len + 1;
+    if (len > 4 && procImage[at + len - 4] == 46 && procImage[at + len - 3] == 112 &&
+        procImage[at + len - 2] == 114 && procImage[at + len - 1] == 103) {
+        len = len - 4;
+    }
+    if (len == 0 || len + n + 6 >= CmdBytes) {
+        for (u32 i : 0..count) freeChannel(parent, ends[i]);
+        return (0, abi.PmErrBadArgument);
+    }
+    for (u32 i : 0..len) {
+        cmdBuf[i] = procImage[at + i];
+    }
+    cmdBuf[len] = 46;
+    for (u32 i : 0..n) {
+        cmdBuf[len + 1 + i] = reqByte(i);
+    }
+    u32 c = len + 1 + n;
+    cmdBuf[c] = 46;
+    cmdBuf[c + 1] = 112;
+    cmdBuf[c + 2] = 114;
+    cmdBuf[c + 3] = 103;
+    cmdBuf[c + 4] = 0;
+    // The child's worker, its routes set before it starts
+    u32 child = freeWorker();
+    if (child == 0) {
+        for (u32 i : 0..count) freeChannel(parent, ends[i]);
+        return (0, abi.PmErrNoFreeCore);
+    }
+    for (u32 i : 0..count) {
+        u32 ch = abi.PmSpawnFirstChannel + i;
+        if (((how >> (abi.PmSpawnInShift + i)) & 1) != 0) {
+            route(parent, ends[i], child, ch);
+        } else {
+            route(child, ch, parent, ends[i]);
+        }
+    }
+    (u32 target, u32 err) = runCommand(c + 4, parent, true);
+    if (err != abi.DeviceErrNone) {
+        for (u32 i : 0..count) {
+            freeChannel(parent, ends[i]);
+            unroute(child, abi.PmSpawnFirstChannel + i);
+        }
+        return (0, err);
+    }
+    procChild[target] = true;
+    for (u32 i : 0..count) {
+        chanPeer[parent * 4 + ends[i]] = target;
+    }
+    return (target, abi.DeviceErrNone);
+}
+
+// `core` has ended: its children stop (PM-683), its channels go back, and
+// if it was a child, the channels it had of its parent's
+void spawnEnded(u32 core) {
+    if (!isWorker(core)) return;
+    for (u32 c : FirstWorker..LastWorker + 1) {
+        if (c != core && procChild[c] && procParent[c] == core && procState[c] != ProcFree) {
+            putProc(c);
+            puts(": its parent ended\n");
+            kill(c, true);
+        }
+    }
+    if (procChild[core]) {
+        u32 p = procParent[core];
+        for (u32 k : abi.PmSpawnFirstChannel..abi.PmSpawnFirstChannel + abi.PmSpawnMaxEnds) {
+            if (isWorker(p) && chanPeer[p * 4 + k] == core) freeChannel(p, k);
+            unroute(core, k);
+        }
+        procChild[core] = false;
+    }
+    for (u32 k : abi.PmSpawnFirstChannel..abi.PmSpawnFirstChannel + abi.PmSpawnMaxEnds) {
+        freeChannel(core, k);
+    }
+}
+
 // Gives the channel to `core`: its words come in, ours go out to it
 void grant(u32 core, u32 notify) {
     configWorkers(0, core);    // the route of our output
@@ -1765,12 +1917,13 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     if (call == abi.PmCallConsoleWrite) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
-        if (procWin[core]) {
+        u32 w = writerOf(core);
+        if (procWin[w]) {
             for (u32 i : 0..bytes) {
                 echoBuf[i] = reqByte(i);
             }
-            winWrite(core, echoBuf, bytes);
-        } else if (core == consoleOwner || procOutput[core]) {
+            winWrite(w, echoBuf, bytes);
+        } else if (w == consoleOwner || procOutput[w]) {
             for (u32 i : 0..bytes) {
                 putc(reqByte(i));
             }
@@ -2000,6 +2153,18 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             }
         }
         reply(core, head, target, err, 0);
+    } else if (call == abi.PmCallChannel) {
+        u32 ch = newChannel(core);
+        if (ch == 0) {
+            reply(core, head, 0, abi.PmErrNoChannel, 0);
+        } else {
+            reply(core, head, ch, 0, 0);
+        }
+    } else if (call == abi.PmCallSpawn) {
+        u32 n = a4;
+        if (n > kept * 4) n = kept * 4;
+        (u32 child, u32 err) = spawnProcess(core, a2, n);
+        reply(core, head, child, err, 0);
     } else if (call == abi.PmCallSystem) {
         replyWord(abi.PmSystemCoresOffset, LastWorker + 1);
         replyWord(abi.PmSystemFirstWorkerOffset, FirstWorker);
@@ -2222,6 +2387,7 @@ void ended(u32 core, u32 status) {
     }
     if (consoleOwner == core) consoleOwner = procParent[core];
     procOutput[core] = false;
+    spawnEnded(core);
     uiWaiting[core] = false;
     windowEnded(core, status);
     if (shellWanted && core == shellPid) shellEnded();
@@ -2900,6 +3066,17 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
         return (0, abi.PmErrNoFreeCore);
     }
     setArgs(core, n);
+    // Its image's path, for the images of its processes (spawn)
+    u32 img = core * ImagePathBytes;
+    for (u32 i : 0..ImagePathBytes) {
+        procImage[img + i] = 0;
+    }
+    if (absLen < ImagePathBytes) {
+        for (u32 i : 0..absLen) {
+            procImage[img + i] = absPath[i];
+        }
+    }
+    procChild[core] = false;
     inheritCwd(core, parent);
     readRoom[core] = 0;
     procParent[core] = parent;

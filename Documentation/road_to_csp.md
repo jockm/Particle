@@ -53,7 +53,7 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | 3 | Layer 1: channel types and their operations, on Particle | Done (December 2026): the guide's 3.16; `make test-csp` |
 | 4 | Layer 2: `select` | Done (December 2026): the guide's 3.16; `make test-csp` runs `l2`, a boss and two workers on three cores |
 | 5 | Layer 4: `process` and `network` | Done (December 2026, PM-678 to 680): the guide's 3.16; `pbuild` builds an image for each core and the psim cluster file; `make test-csp` runs `l4_farm` |
-| 6 | Layer 5: `spawn`, in ParticleMan | Next |
+| 6 | Layer 5: `spawn`, in ParticleMan | Done (December 2026, PM-681 to 686): the guide's 3.16; `farm` and `test/prog_spawn.prg` in `make test-particleman-shell` |
 | 7 | Layer 3: channels in tasks: a channel operation (or a `select` without `default`) inside a `task` pauses the task, not the core; the `protokernel` runner | Later (the proposal's layer 3) |
 | 8 | The LLVM target: channels as thread-safe queues, processes as threads, `select` on condition variables, a network as one program, so CSP programs run and are tested on a computer | Later; today `action_llvm` reports a program that uses channels or a network |
 | 9 | A timeout case in `select` (`case after(ticks):`) | Waits for the per-core timer (road_to_ghz.md, 410) |
@@ -62,3 +62,6 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | 12 | More channels a core: the ISA and psim have 0 to 3 today (0 the console), so a process has at most three ends; the NoC's packets carry 4 bits, channels 0 to 15 (noc_design.md) | HDL and psim, with the speed line; a network can already ask for more in `action.json`'s `cluster` |
 | 13 | Layer 6: a `WAIT` that wakes on a channel (data waiting, or room to send), so a waiting `select` sleeps instead of polling | If measurements show polling costs too much |
 | 14 | `MBOX` in the language: a doorbell channel, and handlers for `MBOX` traps in Action | Later (also road_to_particleman.md section 14) |
+| 15 | `spawn` passing values as well as ends (`spawn worker(jobs, answers, 3)`), and more than two ends a child (with row 12) | Later (PM-686) |
+| 16 | Sending an end over a channel, and a child spawning children of its own with ends it was given | Later; today a child can spawn with channels it makes itself |
+| 17 | A spawned process's image holding only that process and what it calls | Later; with row 11 |

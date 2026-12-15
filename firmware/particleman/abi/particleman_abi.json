@@ -468,7 +468,7 @@
         {
           "name": "PmCallSpawn",
           "value": "0x104",
-          "doc": "Start a program on a free core (out; phase 9)."
+          "doc": "Start a process of the caller's program on a free worker (out: the process's name; R2: a PmSpawn word, its ends; phase 9, step 5; PM-677, PM-681 to 686): its image, <program>.<name>.prg beside the program's own, gets the ends on its worker's channels 2 and 3, in order, and the kernel routes each to the caller's channel it names. R1 = the child's core; PmErrNoFreeCore when no worker is free (the ends given are then closed). The child writes where the caller writes, and is stopped when the caller ends. Action's spawn makes this call."
         },
         {
           "name": "PmCallConsoleWrite",
@@ -629,6 +629,43 @@
           "name": "PmCallSystem",
           "value": "0x22F",
           "doc": "What the system has (in; phase 9): a PmSystem layout: its cores, the workers' first and last core, and core 0's task slots (ps prints it). R1 = its bytes."
+        },
+        {
+          "name": "PmCallChannel",
+          "value": "0x30",
+          "doc": "A channel of the caller's own for a child (phase 9, step 5; PM-682): one of its worker's channels PmSpawnFirstChannel and up, not yet given out. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call."
+        }
+      ]
+    },
+    {
+      "name": "Spawn",
+      "doc": "PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmSpawnEndBits",
+          "value": 4,
+          "doc": "Bits of each end's channel: end i is bits 4i+3 to 4i."
+        },
+        {
+          "name": "PmSpawnCountShift",
+          "value": 8,
+          "doc": "Where the number of ends is (2 bits)."
+        },
+        {
+          "name": "PmSpawnInShift",
+          "value": 12,
+          "doc": "Bit 12 + i: the child's end i is an in end (it receives); else it sends."
+        },
+        {
+          "name": "PmSpawnFirstChannel",
+          "value": 2,
+          "doc": "The child's first end is its worker's channel 2, the second channel 3 (PM-682)."
+        },
+        {
+          "name": "PmSpawnMaxEnds",
+          "value": 2,
+          "doc": "Ends a spawned process can have."
         }
       ]
     },
@@ -1037,6 +1074,11 @@
           "name": "PmErrNotRunning",
           "value": 39,
           "doc": "No program runs on that core (PmCallKill)."
+        },
+        {
+          "name": "PmErrNoChannel",
+          "value": 40,
+          "doc": "The caller has no channel free to give a child (PmCallChannel)."
         }
       ]
     },

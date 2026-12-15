@@ -1,0 +1,76 @@
+// apps/particleman/prog/farm/farm.act
+// A standard program that spawns (phase 9, step 5; CSP layer 5): it starts
+// a squarer on a worker of its own and hands it the numbers 1 to 10,
+// collecting the answers with select as it goes. The squarer is the process
+// below, built as its own image, /boot/prog/farm.squarer.prg, beside this
+// one; it would write to this program's console (PM-684), and it stops when
+// this program ends (PM-683). A worker has two channels to give (PM-682), so
+// one squarer is all the boss can feed until there are more (road_to_csp.md,
+// row 12). `farm` prints each square, then "farm: 385", and ends with 0.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+u8 out[32];
+
+// Prints `before`, `v` in decimal and a newline, in one write: the
+// squarer's own lines (and the kernel's about it) can't come in between
+void printLine(string before, u32 v) {
+    u32 n = 0;
+    for (u32 i : 0..before.len) {
+        out[n] = before[i];
+        n = n + 1;
+    }
+    u32 start = n;
+    if (v == 0) {
+        out[n] = 48;
+        n = n + 1;
+    }
+    while (v > 0) {
+        for (u32 i : start..n) {
+            out[n + start - i] = out[n + start - i - 1];
+        }
+        out[start] = 48 + v % 10;
+        v = v / 10;
+        n = n + 1;
+    }
+    out[n] = 10;
+    particleman.write(out, n + 1);
+}
+
+process squarer(in chan<u32> jobs, out chan<u32> answers) {
+    while (true) {
+        u32 n = jobs.recv();
+        answers.send(n * n);
+        if (n == 0) return;         // 0: no more work, answered so the boss knows
+
+    }
+}
+
+u32 main() {
+    (out chan<u32> toA, in chan<u32> aJobs) = chan<u32>.create();
+    (out chan<u32> aAnswers, in chan<u32> fromA) = chan<u32>.create();
+    if (!spawn squarer(aJobs, aAnswers)) {
+        particleman.print("farm: no worker free\n");
+        return 1;
+    }
+    u32 sum = 0;
+    u32 got = 0;
+    u32 next = 1;
+    while (got < 10) {
+        select {
+        case toA.send(next) if (next <= 10):
+            next = next + 1;
+        case fromA.recv(u32 sq):
+            printLine("  ", sq);
+            sum = sum + sq;
+            got = got + 1;
+        }
+    }
+    toA.send(0);
+    fromA.recv();                   // its last answer: it has stopped
+    printLine("farm: ", sum);
+    if (sum != 385) return 2;
+    return 0;
+}

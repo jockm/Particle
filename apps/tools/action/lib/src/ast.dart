@@ -367,6 +367,16 @@ class ChanOp {
 /// The channel operation of a call the channel pass made, if it is one.
 final chanOps = Expando<ChanOp>('chanOp');
 
+/// `spawn worker(a, b)` (CSP layer 5): the process a call starts. The parser
+/// makes it a call of [spawnCallName], the process's name first; the channel
+/// pass checks it.
+final spawnOf = Expando<String>('spawnOf');
+
+/// The functions `chan<T>.create()` and `spawn` call (driver.dart adds them
+/// to a program that uses them): an OS call each.
+const chanCreateName = '__chanCreate';
+const spawnCallName = '__spawn';
+
 /// The name of such a call: `__chan_send` and so on.
 String chanCallName(String op) => '__chan_$op';
 
@@ -514,8 +524,12 @@ class TupleTarget {
   String? typeName;
   bool isPtr;
   bool isWildcard;
+
+  /// `(out chan<T> a, in chan<T> b) = chan<T>.create();` (CSP layer 5): the
+  /// end this target declares
+  ChanType? chanType;
   TupleTarget(
-      {this.name, this.typeName, this.isPtr = false, this.isWildcard = false});
+      {this.name, this.typeName, this.isPtr = false, this.isWildcard = false, this.chanType});
 }
 
 class TupleReturnNode extends AstNode {

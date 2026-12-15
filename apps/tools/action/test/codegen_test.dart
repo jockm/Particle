@@ -723,6 +723,48 @@ void main() {
     });
   });
 
+  group('spawn (CSP layer 5)', () {
+    const worker = 'process worker(in chan<u32> jobs, out chan<u32> answers) {\n'
+        '    while (true) { u32 n = jobs.recv(); if (n == 0) return; answers.send(n * n); }\n'
+        '}\n';
+    String prog(String body) => '${worker}u32 main() {\n'
+        '    (out chan<u32> toW, in chan<u32> wJobs) = chan<u32>.create();\n'
+        '    (out chan<u32> wAnswers, in chan<u32> fromW) = chan<u32>.create();\n'
+        '    $body\n'
+        '    return 0;\n'
+        '}\n';
+
+    test('create and spawn are OS calls', () {
+      final asm = compileSource(prog('if (!spawn worker(wJobs, wAnswers)) return 1; toW.send(7); u32 x = fromW.recv();'));
+      expect(asm, contains('__chanCreate'));
+      expect(asm, contains('__spawn'));
+    });
+
+    test("a process's image: its ends on channels 2 and 3", () {
+      compileSource(prog('spawn worker(wJobs, wAnswers);'), process: 'worker');
+      expect(compileErrorOf(prog(''), process: 'nope'), contains("the program has no process 'nope'"));
+    });
+
+    test('spawn is checked', () {
+      expect(compileErrorOf(prog('spawn worker(wJobs, wAnswers); wJobs.count();')),
+          contains("'wJobs' went to the child with spawn"));
+      expect(compileErrorOf(prog('spawn worker(wAnswers, wJobs);')),
+          contains('argument 1 of spawn worker is in chan<u32>, and this is out chan<u32>'));
+      expect(compileErrorOf(prog('spawn main(wJobs, wAnswers);')),
+          contains("'main' is a function; spawn starts a process"));
+      expect(compileErrorOf(prog('spawn worker(wJobs);')), contains("process 'worker' takes 2 ends, and is given 1"));
+      expect(compileErrorOf('process p(u32 k) { }\nu32 main() { spawn p(3); return 0; }'),
+          contains('takes channel ends only'));
+    });
+
+    test('create gives a pair', () {
+      expect(compileErrorOf('u32 main() { (out chan<u32> a, out chan<u32> b) = chan<u32>.create(); return 0; }'),
+          contains('gives the two ends of one channel'));
+      expect(compileErrorOf('u32 main() { out chan<u32> a = chan<u32>.create(); return 0; }'),
+          contains("gives a channel's two ends"));
+    });
+  });
+
   group('asm prototypes', () {
     test('a prototype with no definition must be marked asm', () {
       expect(compileErrorOf('u32 f(u32 a);\n${wrapMain('f(1);')}'),

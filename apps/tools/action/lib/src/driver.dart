@@ -79,7 +79,13 @@ class CompileOptions {
       this.asPackage = false,
       this.type = 'bare',
       this.core,
-      this.cluster});
+      this.cluster,
+      this.process});
+
+  /// `--process NAME` (CSP layer 5): build the image `spawn` starts for
+  /// process NAME: its ends on channels 2 and 3, and no main of the
+  /// program's own.
+  final String? process;
 
   /// `--core N`: for a program with a network (CSP layer 4), the core whose
   /// image to build.
@@ -105,7 +111,8 @@ class CompileOptions {
       asPackage: asPackage,
       type: type,
       core: core,
-      cluster: cluster);
+      cluster: cluster,
+      process: process);
 }
 
 /// The stack pointer set at startup when `--stack-top` is not given.
@@ -207,8 +214,47 @@ ProgramNode _addBuiltins(ProgramNode program, CompileOptions options) {
     ..isAsm = true
     ..isBuiltin = true;
   program.decls.add(decl);
+  // chan<T>.create() and spawn (CSP layer 5): their OS calls, for a
+  // program that uses them
+  var creates = false;
+  var spawns = false;
+  for (final f in program.decls.whereType<FuncDeclNode>()) {
+    if (f.body == null) continue;
+    rewriteTree(f.body!, (x) {
+      if (x is CallNode && x.name == chanCreateName) creates = true;
+      if (x is CallNode && x.name == spawnCallName) spawns = true;
+      return x;
+    });
+  }
+  final names = program.decls.whereType<FuncDeclNode>().map((f) => f.name).toSet();
+  if (creates && !names.contains(chanCreateName)) {
+    program.decls.addAll(Parser(tokenize(_chanCreateSource, fname: '<built-in>')).parseProgram().decls);
+  }
+  if (spawns && !names.contains(spawnCallName)) {
+    program.decls.addAll(Parser(tokenize(_spawnSource, fname: '<built-in>')).parseProgram().decls);
+  }
   return program;
 }
+
+/// chan<T>.create(): a channel number of the caller's from ParticleMan
+/// (PmCallChannel, 0x30), both ends on it; 0 for both when it has none free.
+const _chanCreateSource = '''
+(u32, u32) $chanCreateName() {
+    (u32 k, u32 e) = $builtinOsCall(0x30, 0, 0, 0);
+    if (e != 0) return (0, 0);
+    return (k, k);
+}
+''';
+
+/// spawn: ParticleMan starts the process's image on a free worker and joins
+/// its ends (PmCallSpawn, 0x104: the process's name; R2 how, as the channel
+/// pass packs it). True when it started.
+const _spawnSource = '''
+bool $spawnCallName(string name, u32 how) {
+    (u32 r, u32 e) = $builtinOsCall(0x104, how, name, name.len);
+    return e == 0;
+}
+''';
 
 /// Resolves each alias to a type that is not an alias, checking that every
 /// target exists and that there are no cycles or clashing names.
@@ -499,6 +545,7 @@ String compile(List<String> sources,
   }
   if (options.type == 'driver') cg.driverReference = mergedAst.referencePackages.single;
   cg.networkCore = options.core;
+  cg.processImage = options.process;
   cg.networkNeedsCore = true;
   cg.clusterSize = options.cluster ?? _clusterOf(sources);
   cg.dynamicLibraries = {
