@@ -75,4 +75,4 @@ The Fmax figures are ISE's estimates: the first two rows from builds constrained
   * pmon's console, on the micro HDMI connector's DDC pins (AB19 transmit, AA21 receive in LiteX's platform; 502);
   * booting from the board's flash (the SPI flash clock through `STARTUP_SPARTAN6`, as `USRMCLK` on the ECP5), once it's known where Pano's own firmware sits in it (505).
 * The PLL on the board: 40 MHz works (508); 45 MHz next (25 × 36 ÷ 20, VCO 900 MHz: `make parcore-pano PANO_CLOCK_HZ=45000000`).
-* The PHY's reset pin, for a known 125 MHz clock.
+* The PHY's reset pin, for a known 125 MHz clock: R11 (`eth_rst_n`, active low), in LiteX's platform for the board, which also has the memory as DDR2 (two 16-bit controllers) and the Ethernet PHY's GMII pins ([ParticleMan/boards.md](ParticleMan/boards.md), 2).

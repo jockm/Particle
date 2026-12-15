@@ -1,0 +1,332 @@
+// =============================================================================
+// File: hdl/particleman/lib/particleman_top.dart
+// Architecture: ParticleMan on Particle cores
+// Description: A ParticleMan system: core 0 and the workers on the one-way
+//              ring, each with its block RAM, and the console.
+// =============================================================================
+//
+// Phase 10, step 1 (PM-690) of Documentation/road_to_particleman.md: what
+// psim's kernel test runs (apps/particleman/kernel/kernel.json), in
+// hardware. Built from hdl/particle's parts, which it doesn't change
+// (working rules, rule 6): ParticleCpuCore, ParticleBlockRamTdp, and the
+// ring of noc_design.md (ParticleRingRouter, ParticleRingInterface) with
+// MBOX and CONFIG as mbox_design.md has them.
+//
+// Each core's memory is loaded with its image at 0x100 (the vector table):
+// core 0's with StubOS, booting the kernel from memory (bootdev=mem; the
+// kernel at PmBootPoint), a worker's with the worker stub. A store to
+// 0xFxxx_xxxx doesn't write memory: 0xFFFF_FF00 is the network interface's
+// FLUSH register and 0xFFFF_FF0C core 0's CONFIG register.
+//
+// The ring's channels, as psim's cluster:
+//
+//   core 0   channel 0: the console (ParticleManConsole, beside the network)
+//            channel 2: the workers (PmChanCore0Workers), routed by the
+//                       kernel's CONFIGs to the worker it grants
+//   worker   channel 1: core 0 (PmChanWorkerOs)
+//            channels 2, 3: spawn's ends (PM-682), routed by the kernel
+//
+// Each two-way channel's FIFO.STAT reports its receive buffer, as psim's
+// direct wiring does. Workers' MBOX Rr, Imm4 goes to core 0; core 0 sends
+// to any core with MBOX Rr, Rl, and sends CONFIG (configSender).
+//
+// Not yet (each a request for the speed line when the work needs it): the
+// worker reset NI_RESET (624), so `kill --force` can't reset a worker here;
+// the per-core timer (410).
+//
+// The ports are panog2_board's (hdl/particle/lib/panog2_board.dart): clk,
+// reset_n, the console's pins as ftdi_*, the second UART's as gpio_* (idle),
+// and leds.
+
+import 'package:particle_rohd/block_ram_tdp.dart';
+import 'package:particle_rohd/constants.dart';
+import 'package:particle_rohd/cpu_core.dart';
+import 'package:particle_rohd/network_interface.dart';
+import 'package:particle_rohd/ring_interface.dart';
+import 'package:particle_rohd/ring_router.dart';
+import 'package:rohd/rohd.dart';
+
+import 'particleman_config.dart';
+import 'particleman_console.dart';
+
+class ParticleManTop extends Module {
+  final ParticleManConfig config;
+
+  /// The cores, by core id
+  final Map<int, ParticleCpuCore> cores = {};
+
+  /// Their memories, by core id
+  final Map<int, ParticleBlockRamTdp> memories = {};
+
+  late final ParticleManConsole console;
+
+  Logic get ftdiTxPin => output('ftdi_tx_pin');
+  Logic get gpioTxPin => output('gpio_tx_pin');
+  Logic get leds => output('leds');
+
+  /// [core0Image] and [workerImage]: the bytes each memory holds from 0x100.
+  /// With [memInitDir] the generated SystemVerilog loads them from bank
+  /// files there instead (memoryBankFiles writes them), so the images can
+  /// change without the design being generated again.
+  ParticleManTop({
+    required Logic clk,
+    required Logic resetN,
+    required Logic ftdiRxPin,
+    required Logic gpioRxPin,
+    required this.config,
+    required List<int> core0Image,
+    required List<int> workerImage,
+    String? memInitDir,
+    super.name = 'particleman_top',
+  }) : super(definitionName: 'particleman_top') {
+    config.validate();
+    clk = addInput('clk', clk);
+    resetN = addInput('reset_n', resetN);
+    ftdiRxPin = addInput('ftdi_rx_pin', ftdiRxPin);
+    addInput('gpio_rx_pin', gpioRxPin);
+    addOutput('ftdi_tx_pin');
+    addOutput('gpio_tx_pin');
+    addOutput('leds', width: 8);
+
+    final reset = (~resetN).named('reset');
+    gpioTxPin <= Const(1);
+
+    // The console's receive pin, synchronized
+    final rxS1 = Logic(name: 'rx_s1');
+    final rxS2 = Logic(name: 'rx_s2');
+    Sequential(clk, reset: reset, resetValues: {rxS1: Const(1), rxS2: Const(1)}, [
+      rxS1 < ftdiRxPin,
+      rxS2 < rxS1,
+    ]);
+
+    // -------------------------------------------------------------------------
+    // The ring (noc_design.md, step 2): core 0 -> worker 2 -> ... -> core 0
+    // -------------------------------------------------------------------------
+    final ringOrder = config.ringOrder;
+    final n = ringOrder.length;
+    const pw = NocPacket.width;
+    final ringOut = [for (final id in ringOrder) Logic(name: 'ring_out_$id', width: pw)];
+    final ringOutValid = [for (final id in ringOrder) Logic(name: 'ring_out_valid_$id')];
+    final ringInject = [for (final id in ringOrder) Logic(name: 'ring_inject_$id', width: pw)];
+    final ringInjectValid = [for (final id in ringOrder) Logic(name: 'ring_inject_valid_$id')];
+    final routers = [
+      for (var r = 0; r < n; r++)
+        ParticleRingRouter(
+          clk: clk,
+          reset: reset,
+          ringIn: ringOut[(r + n - 1) % n],
+          ringInValid: ringOutValid[(r + n - 1) % n],
+          inject: ringInject[r],
+          injectValid: ringInjectValid[r],
+          coreId: ringOrder[r],
+          name: 'ring_router_${ringOrder[r]}',
+        ),
+    ];
+    for (var r = 0; r < n; r++) {
+      ringOut[r] <= routers[r].ringOut;
+      ringOutValid[r] <= routers[r].ringOutValid;
+    }
+
+    // -------------------------------------------------------------------------
+    // Each core: its FIFO port and MBOX lines (driven once it exists), its
+    // network interface, the core, its memory
+    // -------------------------------------------------------------------------
+    for (final id in ringOrder) {
+      final r = ringOrder.indexOf(id);
+      final cfg = config.cpu(id);
+      final isCore0 = id == 0;
+      final w = (String s) => 'c${id}_$s';
+
+      final chan = Logic(name: w('fifo_chan'), width: 2);
+      final pushData = Logic(name: w('fifo_push_data'), width: 32);
+      final pushEn = Logic(name: w('fifo_push_en'));
+      final popEn = Logic(name: w('fifo_pop_en'));
+      final stWe = Logic(name: w('st_we'));
+      final stAddr = Logic(name: w('st_addr'), width: 32);
+      final stWData = Logic(name: w('st_wdata'), width: 32);
+      final mSend = Logic(name: w('mbox_send'));
+      final mVector = Logic(name: w('mbox_send_vector'), width: 4);
+      final mData = Logic(name: w('mbox_send_data'), width: 32);
+      final mTarget = Logic(name: w('mbox_send_target'), width: 8);
+      final mTargetValid = Logic(name: w('mbox_send_target_valid'));
+      final mReady = Logic(name: w('mbox_ready'));
+
+      // Core 0's channel 0 is the console, beside the network
+      final toConsole = isCore0 ? chan.eq(Const(0, width: 2)) : Const(0);
+      final netPushEn = pushEn & ~toConsole;
+      final netPopEn = popEn & ~toConsole;
+
+      // The channel table and its routes (see the top of the file)
+      final List<NiChannel> channels;
+      final List<NocAddress> txRoutes;
+      final List<NocAddress> rxSenders;
+      if (isCore0) {
+        channels = const [
+          NiChannel.unused, // the console
+          NiChannel.unused, // the I/O core: step 2
+          NiChannel(rx: 0, tx: 0, status: NiStatus.rx(0)),
+          NiChannel.unused,
+        ];
+        final first = ParticleManConfig.firstWorker;
+        txRoutes = [(core: first, channel: 1)];
+        rxSenders = [(core: first, channel: 1)];
+      } else {
+        channels = const [
+          NiChannel.unused,
+          NiChannel(rx: 0, tx: 0, status: NiStatus.rx(0)),
+          NiChannel(rx: 1, tx: 1, status: NiStatus.rx(1)),
+          NiChannel(rx: 2, tx: 2, status: NiStatus.rx(2)),
+        ];
+        // Channels 2 and 3 go nowhere until spawn routes them: to themselves
+        txRoutes = [(core: 0, channel: 2), (core: id, channel: 2), (core: id, channel: 3)];
+        rxSenders = [(core: 0, channel: 2), (core: id, channel: 2), (core: id, channel: 3)];
+      }
+
+      final ni = ParticleRingInterface(
+        clk: clk,
+        reset: reset,
+        chanSelect: chan,
+        pushData: pushData,
+        pushEn: netPushEn,
+        popEn: netPopEn,
+        channels: channels,
+        coreId: id,
+        txRoutes: txRoutes,
+        rxSenders: rxSenders,
+        eject: routers[r].eject,
+        ejectValid: routers[r].ejectValid,
+        injectTaken: routers[r].injectTaken,
+        flushStrobe: stWe & stAddr.eq(Const(niFlushRegister, width: 32)),
+        flushChannel: stWData.slice(1, 0),
+        mboxSendStrobe: mSend,
+        mboxSendVector: mVector,
+        mboxSendData: mData,
+        mboxSendTarget: mTarget,
+        mboxSendTargetValid: mTargetValid,
+        mboxCoreReady: mReady,
+        mboxDefaultTarget: isCore0 ? null : 0,
+        ringCores: ringOrder,
+        configSender: isCore0,
+        configStrobe: isCore0 ? stWe & stAddr.eq(Const(niConfigRegister, width: 32)) : null,
+        configWord: isCore0 ? stWData : null,
+        name: 'core${id}_ni',
+      );
+      ringInject[r] <= ni.inject;
+      ringInjectValid[r] <= ni.injectValid;
+
+      // The FIFO port's answers: the console's on core 0's channel 0
+      final popData = Logic(name: w('fifo_pop_data'), width: 32);
+      final status = Logic(name: w('fifo_status'), width: 32);
+      final pushWait = Logic(name: w('fifo_push_wait'));
+      if (isCore0) {
+        console = ParticleManConsole(
+          clk: clk,
+          reset: reset,
+          rxPin: rxS2,
+          pushEn: pushEn & toConsole,
+          pushData: pushData,
+          popEn: popEn & toConsole,
+          baudDivisor: config.consoleBaudDivisor,
+        );
+        popData <= mux(toConsole, console.popData, ni.popData);
+        status <= mux(toConsole, console.statusWord, ni.statusWord);
+        pushWait <= mux(toConsole, console.pushWait, ni.pushWait);
+        ftdiTxPin <= console.txPin;
+      } else {
+        popData <= ni.popData;
+        status <= ni.statusWord;
+        pushWait <= ni.pushWait;
+      }
+
+      final aRData = Logic(name: w('mem_a_rdata'), width: ParticleWidths.halfWord);
+      final aNext = Logic(name: w('mem_a_rdata_next'), width: ParticleWidths.halfWord);
+      final bRData = Logic(name: w('mem_b_rdata'), width: ParticleWidths.word);
+      final core = ParticleCpuCore(
+        clk: clk,
+        reset: reset,
+        memPortARData: aRData,
+        memPortARDataNext: aNext,
+        memPortBRData: bRData,
+        mboxStrobeIn: ni.mboxStrobe,
+        mboxVectorIn: ni.mboxVector,
+        mboxDataIn: ni.mboxData,
+        mboxSourceIn: ni.mboxSource,
+        mboxSendWait: ni.mboxSendWait,
+        fifoPopData: popData,
+        fifoStatus: status,
+        fifoPushWait: pushWait,
+        config: cfg,
+        name: 'core$id',
+      );
+      cores[id] = core;
+      chan <= core.output('fifoChanSelect');
+      pushData <= core.output('fifoPushData');
+      pushEn <= core.output('fifoPushEn');
+      popEn <= core.output('fifoPopEn');
+      stWe <= core.memPortBWEn;
+      stAddr <= core.memPortBAddr;
+      stWData <= core.memPortBWData;
+      mSend <= core.output('mboxStrobeOut');
+      mVector <= core.output('mboxVectorOut');
+      mData <= core.output('mboxDataOut');
+      mTarget <= core.output('mboxTargetOut');
+      mTargetValid <= core.output('mboxTargetValid');
+      mReady <= core.output('mboxReady');
+
+      // Its memory: the image at 0x100; stores to 0xFxxx_xxxx aren't memory
+      final bytes = cfg.tcmSizeBytes;
+      final addrBits = (bytes - 1).bitLength;
+      final image = isCore0 ? core0Image : workerImage;
+      final mem = ParticleBlockRamTdp(
+        clk: clk,
+        addrA: core.memPortAAddr.slice(addrBits - 1, 1),
+        addrA0: core.memPortABank0Addr.slice(addrBits - 1, 2),
+        addrB: core.memPortBAddr.slice(addrBits - 1, 2),
+        wDataB: core.memPortBWData,
+        bEnB: core.memPortBBEn,
+        wEnB: core.memPortBWEn & core.memPortBAddr.slice(31, 28).neq(Const(0xF, width: 4)),
+        rEnB: core.memPortBREn,
+        depthWords: bytes ~/ 4,
+        initialBytes: image,
+        loadOffset: imageBase,
+        initFileBank0: memInitDir == null ? null : '$memInitDir/${memoryFileStem(id)}_bank0.hex',
+        initFileBank1: memInitDir == null ? null : '$memInitDir/${memoryFileStem(id)}_bank1.hex',
+        wideA: true,
+        name: 'core${id}_mem',
+      );
+      memories[id] = mem;
+      aRData <= mem.rDataA;
+      aNext <= mem.rDataANext;
+      bRData <= mem.rDataB;
+    }
+
+    // The LEDs: core 0 running (not halted), each worker running, the console
+    // sending
+    final running = [for (final id in ringOrder) ~cores[id]!.output('halted')];
+    leds <= [
+      Const(0, width: 8 - (running.length > 7 ? 7 : running.length) - 1),
+      console.sentValid,
+      ...running.take(7).toList().reversed,
+    ].concat();
+  }
+
+  /// Where each image is loaded: the vector table
+  static const imageBase = 0x100;
+
+  /// The stem of core [id]'s memory bank files
+  static String memoryFileStem(int id) => 'core${id}_mem';
+
+  /// The bank files of every memory, by file name: what [memInitDir] holds
+  static Map<String, String> memoryBankFiles(
+      ParticleManConfig config, List<int> core0Image, List<int> workerImage) {
+    final files = <String, String>{};
+    for (final id in config.ringOrder) {
+      final bytes = id == 0 ? config.core0Bytes : config.workerBytes;
+      final (b0, b1) = ParticleBlockRamTdp.bankFiles(id == 0 ? core0Image : workerImage,
+          loadOffset: imageBase, depthWords: bytes ~/ 4);
+      files['${memoryFileStem(id)}_bank0.hex'] = b0;
+      files['${memoryFileStem(id)}_bank1.hex'] = b1;
+    }
+    return files;
+  }
+}
