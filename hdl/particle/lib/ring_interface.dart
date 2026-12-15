@@ -764,6 +764,12 @@ class ParticleRingInterface extends Module {
     Logic statusOf(NiChannel ch) {
       final st = ch.status;
       if (st.device) return dStatus;
+      if (st.input != null && st.output != null) {
+        // NiStatus.both (PM-692): the receive buffer's, but full when the
+        // output has no credits or the queue is full
+        final rx = buffers[st.input!].statusWord;
+        return [rx.getRange(2, w), _credits[st.output!].eq(0) | blocked, rx.slice(0, 0)].concat();
+      }
       if (st.input != null) return buffers[st.input!].statusWord;
       if (st.output != null) return txStatus(st.output!);
       return Const(0, width: w);

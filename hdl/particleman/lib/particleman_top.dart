@@ -26,8 +26,11 @@
 //   worker   channel 1: core 0 (PmChanWorkerOs)
 //            channels 2, 3: spawn's ends (PM-682), routed by the kernel
 //
-// Each two-way channel's FIFO.STAT reports its receive buffer, as psim's
-// direct wiring does. Workers' MBOX Rr, Imm4 goes to core 0; core 0 sends
+// A channel that goes nowhere reports empty in FIFO.STAT, as psim's
+// unconnected channels do. Each two-way channel's FIFO.STAT is NiStatus.both (PM-692): its receive
+// buffer's empty bit and count, so FIFO.R waits for a word, and full when
+// its output has no credits, so the worker stub's and the kernel's
+// FIFO.TRYW wait instead of dropping words. Workers' MBOX Rr, Imm4 goes to core 0; core 0 sends
 // to any core with MBOX Rr, Rl, and sends CONFIG (configSender).
 //
 // Not yet (each a request for the speed line when the work needs it): the
@@ -164,7 +167,7 @@ class ParticleManTop extends Module {
         channels = const [
           NiChannel.unused, // the console
           NiChannel.unused, // the I/O core: step 2
-          NiChannel(rx: 0, tx: 0, status: NiStatus.rx(0)),
+          NiChannel(rx: 0, tx: 0, status: NiStatus.both(0, 0)),
           NiChannel.unused,
         ];
         final first = ParticleManConfig.firstWorker;
@@ -173,9 +176,9 @@ class ParticleManTop extends Module {
       } else {
         channels = const [
           NiChannel.unused,
-          NiChannel(rx: 0, tx: 0, status: NiStatus.rx(0)),
-          NiChannel(rx: 1, tx: 1, status: NiStatus.rx(1)),
-          NiChannel(rx: 2, tx: 2, status: NiStatus.rx(2)),
+          NiChannel(rx: 0, tx: 0, status: NiStatus.both(0, 0)),
+          NiChannel(rx: 1, tx: 1, status: NiStatus.both(1, 1)),
+          NiChannel(rx: 2, tx: 2, status: NiStatus.both(2, 2)),
         ];
         // Channels 2 and 3 go nowhere until spawn routes them: to themselves
         txRoutes = [(core: 0, channel: 2), (core: id, channel: 2), (core: id, channel: 3)];
@@ -214,6 +217,18 @@ class ParticleManTop extends Module {
       ringInject[r] <= ni.inject;
       ringInjectValid[r] <= ni.injectValid;
 
+      // A channel the core doesn't use reports empty, as an unconnected
+      // channel does in psim: the kernel polls core 0's channel 1 (the I/O
+      // core) whether or not there is one, and a 0 would read as a word
+      final unused = [
+        for (var c = 0; c < 4; c++)
+          if (channels[c].rx == null && channels[c].tx == null && !(isCore0 && c == 0)) c
+      ];
+      final isUnused = unused.isEmpty
+          ? Const(0)
+          : unused.map((c) => chan.eq(Const(c, width: 2))).reduce((a, b) => a | b);
+      final netStatus = mux(isUnused, Const(1, width: 32), ni.statusWord);
+
       // The FIFO port's answers: the console's on core 0's channel 0
       final popData = Logic(name: w('fifo_pop_data'), width: 32);
       final status = Logic(name: w('fifo_status'), width: 32);
@@ -229,12 +244,12 @@ class ParticleManTop extends Module {
           baudDivisor: config.consoleBaudDivisor,
         );
         popData <= mux(toConsole, console.popData, ni.popData);
-        status <= mux(toConsole, console.statusWord, ni.statusWord);
+        status <= mux(toConsole, console.statusWord, netStatus);
         pushWait <= mux(toConsole, console.pushWait, ni.pushWait);
         ftdiTxPin <= console.txPin;
       } else {
         popData <= ni.popData;
-        status <= ni.statusWord;
+        status <= netStatus;
         pushWait <= ni.pushWait;
       }
 

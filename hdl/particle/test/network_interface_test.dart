@@ -150,4 +150,108 @@ void main() {
     expect(a.txValid(0).value.toInt(), equals(0));
     aPush.put(0);
   });
+
+  // NiStatus.both (PM-692): a two-way channel, as ParticleMan's, reports its
+  // receive buffer's empty bit and count with its output's full bit, so
+  // FIFO.R and FIFO.TRYW each see their own side
+  test('A two-way channel: NiStatus.both', () async {
+    final clk = SimpleClockGenerator(10).clk;
+    final reset = Logic(name: 'reset');
+    Logic l(String n, [int w = 1]) => Logic(name: n, width: w);
+    final aData = l('aData', 32), aPush = l('aPush');
+    final bData = l('bData', 32), bPush = l('bPush'), aPop = l('aPop');
+    final abValid = l('abValid'), abData = l('abData', 32), abCredit = l('abCredit');
+    final baValid = l('baValid'), baData = l('baData', 32), baCredit = l('baCredit');
+    const twoWay = [
+      NiChannel.unused,
+      NiChannel(rx: 0, tx: 0, status: NiStatus.both(0, 0)),
+      NiChannel.unused,
+      NiChannel.unused,
+    ];
+    final a = ParticleNetworkInterface(
+      clk: clk,
+      reset: reset,
+      chanSelect: Const(1, width: 2),
+      pushData: aData,
+      pushEn: aPush,
+      popEn: aPop,
+      channels: twoWay,
+      txCredit: [abCredit],
+      txReset: [Const(0)],
+      rxValid: [baValid],
+      rxData: [baData],
+      rxFlush: [Const(0)],
+      name: 'ni_a',
+    );
+    final b = ParticleNetworkInterface(
+      clk: clk,
+      reset: reset,
+      chanSelect: Const(1, width: 2),
+      pushData: bData,
+      pushEn: bPush,
+      popEn: Const(0),
+      channels: twoWay,
+      txCredit: [baCredit],
+      txReset: [Const(0)],
+      rxValid: [abValid],
+      rxData: [abData],
+      rxFlush: [Const(0)],
+      name: 'ni_b',
+    );
+    abValid <= a.txValid(0);
+    abData <= a.txData(0);
+    abCredit <= b.rxTaken(0);
+    baValid <= b.txValid(0);
+    baData <= b.txData(0);
+    baCredit <= a.rxTaken(0);
+    await a.build();
+    await b.build();
+
+    unawaited(Simulator.run());
+    for (final x in [aPush, bPush, aPop]) {
+      x.put(0);
+    }
+    aData.put(0);
+    bData.put(0);
+    reset.put(1);
+    await clk.nextPosedge;
+    await clk.nextPosedge;
+    reset.put(0);
+    await clk.nextPosedge;
+
+    int count(Logic status) => (status.value.toInt() >> 8) & 0xFF;
+    bool full(Logic status) => (status.value.toInt() & 2) != 0;
+    bool empty(Logic status) => (status.value.toInt() & 1) != 0;
+
+    // Nothing received, room to send
+    await clk.nextNegedge;
+    expect(empty(a.statusWord), isTrue);
+    expect(full(a.statusWord), equals(false));
+
+    // A sends 256 words and B reads none: A's side is full, its own receive
+    // buffer still empty
+    for (var i = 0; i < 256; i++) {
+      aData.put(i);
+      aPush.put(1);
+      await clk.nextPosedge;
+    }
+    aPush.put(0);
+    await clk.nextNegedge;
+    expect(full(a.statusWord), isTrue);
+    expect(empty(a.statusWord), isTrue);
+
+    // B sends A two words: A counts them and is no longer empty, and still
+    // full on its sending side
+    for (var i = 0; i < 2; i++) {
+      bData.put(0x200 + i);
+      bPush.put(1);
+      await clk.nextPosedge;
+    }
+    bPush.put(0);
+    await clk.nextNegedge;
+    expect(empty(a.statusWord), equals(false));
+    expect(count(a.statusWord), equals(2));
+    expect(full(a.statusWord), isTrue);
+    expect(a.popData.value.toInt(), equals(0x200));
+  });
 }

@@ -261,14 +261,17 @@ bool rawAvail() {
     return HwEmpty(abi.PmChanConsole) == 0;
 }
 
-// thinsrv's window sends CR for Enter: it comes as a newline
+// Enter comes as CR, from thinsrv's window and from a terminal on the
+// serial port (the boards, phase 10): it comes as a newline
 u32 rawGet() {
+    u32 c = 0;
     if (conThinsrv) {
-        u32 c = thinsrv.consoleGet();
-        if (c == 13) c = 10;
-        return c;
+        c = thinsrv.consoleGet();
+    } else {
+        c = readFifo(abi.PmChanConsole);
     }
-    return readFifo(abi.PmChanConsole);
+    if (c == 13) c = 10;
+    return c;
 }
 
 void puts(string s) {

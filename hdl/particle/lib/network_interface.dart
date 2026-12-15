@@ -43,6 +43,13 @@ class NiStatus {
       : input = null,
         device = false;
 
+  /// A two-way channel (ParticleMan's, PM-692): receive buffer [input]'s
+  /// count and empty bit, with output link [output]'s full bit (no credits;
+  /// on the ring, or the queue full), so FIFO.R waits for a word and
+  /// FIFO.TRYW for room on the same channel. A channel table without it
+  /// builds as before.
+  const NiStatus.both(int this.input, int this.output) : device = false;
+
   /// The local device's status.
   const NiStatus.device()
       : input = null,
@@ -270,6 +277,10 @@ class ParticleNetworkInterface extends Module {
     Logic statusOf(NiChannel ch) {
       final st = ch.status;
       if (st.device) return dStatus;
+      if (st.input != null && st.output != null) {
+        final rx = _buffers[st.input!].statusWord;
+        return [rx.getRange(2, w), _credits[st.output!].eq(0), rx.slice(0, 0)].concat();
+      }
       if (st.input != null) return _buffers[st.input!].statusWord;
       if (st.output != null) return txStatus(st.output!);
       return Const(0, width: w);
