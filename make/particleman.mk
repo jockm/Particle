@@ -628,6 +628,14 @@ particleman-shell: $(ACTION_BIN) $(PASM_BIN)
 	@$(PYTHON) $(PM_IMAGE) extract $(PM_SHELL_BUILD_DIR)/prog_cat.bin --base $(PM_PROGRAM_BASE) \
 		-o $(PM_SHELL_BUILD_DIR)/prog_cat.prg > /dev/null
 	@$(PYTHON) $(PM_IMAGE) seal $(PM_SHELL_BUILD_DIR)/prog_cat.prg > /dev/null
+	@for p in "" talker; do \
+		n=prog_spawn$${p:+.$$p}; \
+		$(PBUILD) --type program $${p:+--process $$p} $(PM_SHELL_TEST_DIR)/prog_spawn.act \
+			-o $(PM_SHELL_BUILD_DIR)/$$n.bin > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) extract $(PM_SHELL_BUILD_DIR)/$$n.bin --base $(PM_PROGRAM_BASE) \
+			-o $(PM_SHELL_BUILD_DIR)/$$n.prg > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) seal $(PM_SHELL_BUILD_DIR)/$$n.prg > /dev/null || exit 1; \
+	done
 
 test-particleman-shell: particleman-firmware particleman-shell particleman-tasks-programs particleman-programs
 	@echo "----------------------------------------------------------------"
@@ -638,6 +646,8 @@ test-particleman-shell: particleman-firmware particleman-shell particleman-tasks
 		$(PM_SHELL_BUILD_DIR)/thinsrv "$(THINSRV)" $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_SHELL_BUILD_DIR)/prog_cat.prg \
 		$(PM_PROG_BUILD)/hello.prg $(PM_PROG_BUILD)/mod/greet.mod \
 		$(PM_PROG_BUILD)/sum.prg $(PM_PROG_BUILD)/lib/numbers.mod \
+		$(PM_PROG_BUILD)/farm.prg $(PM_PROG_BUILD)/farm.squarer.prg \
+		$(PM_SHELL_BUILD_DIR)/prog_spawn.prg $(PM_SHELL_BUILD_DIR)/prog_spawn.talker.prg \
 		|| { echo "[FAIL] ParticleMan shell"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan shell"; \
 	else echo "[SKIP] ParticleMan shell: give THINSRV=<path to thinsrv> to run it"; fi
@@ -695,6 +705,14 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 			-o $(PM_PROG_BUILD)/$$n.prg > /dev/null || exit 1; \
 		$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.prg > /dev/null || exit 1; \
 		rm -f $(PM_PROG_BUILD)/$$n.bin; \
+		for p in $$(sed -nE 's/^[[:space:]]*process[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\(.*/\1/p' "$$d"*.act); do \
+			$(PBUILD) --type program --process $$p "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$") \
+				-o $(PM_PROG_BUILD)/$$n.$$p.bin > /dev/null || { echo "[FAIL] program $$n, process $$p, doesn't build"; exit 1; }; \
+			$(PYTHON) $(PM_IMAGE) extract $(PM_PROG_BUILD)/$$n.$$p.bin --base $(PM_PROGRAM_BASE) \
+				-o $(PM_PROG_BUILD)/$$n.$$p.prg > /dev/null || exit 1; \
+			$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.$$p.prg > /dev/null || exit 1; \
+			rm -f $(PM_PROG_BUILD)/$$n.$$p.bin; \
+		done; \
 	done
 	@for d in $(PM_PROG_SRC)/mod/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); \
@@ -749,6 +767,7 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@mkdir -p $(PM_TREE_DIR)/lib
 	@for f in $(PM_PROG_BUILD)/lib/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/lib/; done; true
 	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_TREE_DIR)/test/
+	@cp $(PM_SHELL_BUILD_DIR)/prog_spawn.prg $(PM_SHELL_BUILD_DIR)/prog_spawn.talker.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/
 	@cp -R $(PM_BOOT_SHIPPED)/. $(PM_TREE_DIR)/
 	@if [ -n "$(PM_BOOT_FILES)" ]; then \

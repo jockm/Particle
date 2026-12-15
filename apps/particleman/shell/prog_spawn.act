@@ -1,0 +1,35 @@
+// apps/particleman/shell/prog_spawn.act
+// A test program for spawn (phase 9, step 5), in /boot/test: it starts
+// talkers until no worker is free (PM-681: spawn is false at once), each
+// one saying so on this program's console (PM-684); then it ends, and the
+// kernel stops the talkers, which would otherwise run on (PM-683). It ends
+// with the number it started.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+process talker() {
+    particleman.print("a talker: here\n");
+    while (true) {
+    }
+}
+
+u32 main() {
+    u32 started = 0;
+    while (spawn talker()) {
+        started = started + 1;
+        // Its line first, so the output is the same each time
+        for (u32 i : 0..20000) {
+        }
+    }
+    particleman.print("prog_spawn: no worker free after ");
+    if (started == 1) {
+        particleman.print("1 talker\n");
+    } else if (started == 2) {
+        particleman.print("2 talkers\n");
+    } else {
+        particleman.print("more talkers\n");
+    }
+    return started;
+}

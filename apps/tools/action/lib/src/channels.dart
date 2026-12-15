@@ -35,6 +35,7 @@ const _recvOps = {'recv', 'tryRecv', 'count'};
 void lowerChannels(ProgramNode root, {required bool hosted}) {
   final globals = <String, ChanType>{};
   final funcParams = <String, List<ChanType?>>{};
+  final procs = <String, FuncDeclNode>{};
   var any = false;
   for (final d in root.decls) {
     if (d is VarDeclNode && d.chanType != null) {
@@ -42,6 +43,7 @@ void lowerChannels(ProgramNode root, {required bool hosted}) {
       any = true;
     } else if (d is FuncDeclNode) {
       funcParams[d.name] = [for (final p in d.params) p.chanType];
+      if (d.isProcess) procs[d.name] = d;
       if (d.params.any((p) => p.chanType != null)) any = true;
     }
   }
@@ -58,7 +60,9 @@ void lowerChannels(ProgramNode root, {required bool hosted}) {
       _collectLocals(s, ends);
     }
     if (ends.length > globals.length) any = true;
-    _Pass(ends, funcParams, hosted).run(d);
+    final pass = _Pass(ends, funcParams, hosted, procs);
+    pass.run(d);
+    pass.checkMoves(d);
   }
   if (any && hosted) {
     throw CompileError('channels (in chan<T>, out chan<T>) are Particle hardware for now: '
@@ -74,8 +78,28 @@ void lowerChannels(ProgramNode root, {required bool hosted}) {
 void _collectLocals(AstNode n, Map<String, ChanType> ends) {
   rewriteTree(n, (x) {
     if (x is VarDeclNode && x.chanType != null) ends[x.name] = x.chanType!;
+    if (x is TupleAssignNode) {
+      for (final t in x.targets) {
+        if (t.chanType != null && t.name != null) ends[t.name!] = t.chanType!;
+      }
+    }
     return x;
   });
+}
+
+/// A process `spawn` can start (CSP layer 5): its parameters are channel
+/// ends only (PM-686), two at most, its worker's channels 2 and 3 (PM-682).
+/// Null when it can, else why not.
+String? spawnableProblem(FuncDeclNode f) {
+  if (f.params.any((p) => p.chanType == null)) {
+    return "a process that spawn starts takes channel ends only; send it values over a "
+        'channel (PM-686)';
+  }
+  if (f.params.length > 2) {
+    return 'a process that spawn starts has two ends at most: its worker\'s channels 2 and 3 '
+        '(PM-682)';
+  }
+  return null;
 }
 
 /// An end's initializer: none, an end of the same type, or a made one
@@ -83,6 +107,12 @@ void _checkInit(VarDeclNode d, ChanType t, Map<String, ChanType> ends) {
   final init = d.initExpr;
   if (init == null) return;
   final got = _endType(init, ends);
+  final op = init is CallNode ? chanOps[init] : null;
+  if (op != null && op.op == 'create') {
+    throw CompileError("chan<${op.type.elem}>.create() gives a channel's two ends: "
+            '(out chan<${op.type.elem}> a, in chan<${op.type.elem}> b) = chan<${op.type.elem}>.create();')
+        .at(init.loc ?? d.loc ?? '');
+  }
   if (got == null) {
     throw CompileError("'${sourceName(d.name)}' is ${t.shown}: give it a channel end, such as "
             "chan<${t.elem}>.${t.isIn ? 'input' : 'output'}(1)")
@@ -125,7 +155,112 @@ class _Pass {
   final Map<String, ChanType> ends;
   final Map<String, List<ChanType?>> funcParams;
   final bool hosted;
-  _Pass(this.ends, this.funcParams, this.hosted);
+  final Map<String, FuncDeclNode> procs;
+  _Pass(this.ends, this.funcParams, this.hosted, this.procs);
+
+  /// Ends given to spawn: they went to the child (PM-685), and where
+  final Map<String, String> _moved = {};
+
+  /// The accesses spawn's own call keeps
+  final Set<AstNode> _spawnUses = Set.identity();
+
+  /// chan<T>.create() calls, each to be a tuple's right side
+  final List<CallNode> _creates = [];
+
+  /// An end given to spawn is used there only: no other access of it in the
+  /// function, before or after
+  void checkMoves(FuncDeclNode f) {
+    for (final c in _creates) {
+      if (chanOps[c]?.op == 'create') {
+        final elem = chanOps[c]!.type.elem;
+        throw CompileError('chan<$elem>.create() gives a channel\'s two ends: '
+                '(out chan<$elem> a, in chan<$elem> b) = chan<$elem>.create();')
+            .at(c.loc ?? '');
+      }
+    }
+    if (_moved.isEmpty || f.body == null) return;
+    rewriteTree(f.body!, (x) {
+      if (x is VarAccessNode && _moved.containsKey(x.name) && !_spawnUses.contains(x)) {
+        throw CompileError("'${sourceName(x.name)}' went to the child with spawn "
+                '(${_moved[x.name]}): this process can\'t use it (PM-685)')
+            .at(x.loc ?? '');
+      }
+      return x;
+    });
+  }
+
+  AstNode _spawn(CallNode n, String name) {
+    final f = procs[name];
+    if (f == null) {
+      throw CompileError(funcParams.containsKey(name)
+              ? "'$name' is a function; spawn starts a process ('process $name(...) { ... }')"
+              : "spawn: '$name' is not declared")
+          .at(n.loc ?? '');
+    }
+    final problem = spawnableProblem(f);
+    if (problem != null) throw CompileError("spawn $name: $problem").at(n.loc ?? '');
+    final args = n.args.sublist(1);
+    if (args.length != f.params.length) {
+      throw CompileError("process '$name' takes ${f.params.length} end"
+              "${f.params.length == 1 ? '' : 's'}, and is given ${args.length}")
+          .at(n.loc ?? '');
+    }
+    // How: the ends' channels (4 bits each), how many, and which are in
+    AstNode how = IntLitNode(args.length << 8);
+    for (var i = 0; i < args.length; i++) {
+      final a = args[i];
+      final want = f.params[i].chanType!;
+      final got = _endType(a, ends);
+      if (got == null || a is! VarAccessNode) {
+        throw CompileError("argument ${i + 1} of spawn $name is ${want.shown}: give it the end "
+                'the child is to have, a variable')
+            .at(a.loc ?? n.loc ?? '');
+      }
+      if (!got.sameAs(want)) {
+        throw CompileError("argument ${i + 1} of spawn $name is ${want.shown}, and this is "
+                '${got.shown}')
+            .at(a.loc ?? n.loc ?? '');
+      }
+      if (_moved.containsKey(a.name)) {
+        throw CompileError("'${sourceName(a.name)}' already went to a child (${_moved[a.name]})")
+            .at(a.loc ?? n.loc ?? '');
+      }
+      _moved[a.name] = n.loc ?? 'spawn $name';
+      _spawnUses.add(a);
+      AstNode part = a;
+      if (i > 0) part = BinaryOpNode('<<', a, IntLitNode(4 * i));
+      how = BinaryOpNode('|', how, part);
+      if (want.isIn) how = BinaryOpNode('|', how, IntLitNode(1 << (12 + i)));
+    }
+    final out = CallNode(spawnCallName, [n.args[0], how])..loc = n.loc;
+    return out;
+  }
+
+  /// `(out chan<T> a, in chan<T> b) = chan<T>.create();`
+  void _tupleEnds(TupleAssignNode n) {
+    final e = n.expr;
+    final op = e is CallNode ? chanOps[e] : null;
+    final declared = n.targets.where((t) => t.chanType != null).toList();
+    if (op == null || op.op != 'create') {
+      if (declared.isNotEmpty) {
+        throw CompileError('channel ends come in a pair from chan<T>.create(): '
+                '(out chan<T> a, in chan<T> b) = chan<T>.create();')
+            .at(n.loc ?? '');
+      }
+      return;
+    }
+    final elem = op.type.elem;
+    final ok = n.targets.length == 2 &&
+        declared.length == 2 &&
+        declared[0].chanType!.isIn != declared[1].chanType!.isIn &&
+        declared.every((t) => t.chanType!.elem == elem);
+    if (!ok) {
+      throw CompileError('chan<$elem>.create() gives the two ends of one channel: '
+              '(out chan<$elem> a, in chan<$elem> b) = chan<$elem>.create();')
+          .at(n.loc ?? e.loc ?? '');
+    }
+    chanOps[e as CallNode] = null;      // an ordinary call from here on
+  }
 
   bool _isEnd(AstNode e) => _endType(e, ends) != null;
 
@@ -147,6 +282,10 @@ class _Pass {
   }
 
   AstNode _visit(AstNode n) {
+    if (n is TupleAssignNode) {
+      _tupleEnds(n);
+      return n;
+    }
     if (n is VarDeclNode) {
       final t = n.chanType;
       if (t != null) {
@@ -195,6 +334,12 @@ class _Pass {
   }
 
   AstNode _call(CallNode n) {
+    final spawned = spawnOf[n];
+    if (spawned != null) return _spawn(n, spawned);
+    if (chanOps[n]?.op == 'create') {
+      _creates.add(n);
+      return n;
+    }
     if (chanOps[n] != null) return n;
     // c.method(args): a channel operation
     if (isMethodCall(n.name) && n.args.isNotEmpty) {

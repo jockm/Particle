@@ -224,6 +224,9 @@ class Checker {
   /// without a core is an error; the cluster it must fit.
   int? networkCore;
   bool networkNeedsCore = false;
+
+  /// `--process NAME`: build the image spawn starts for that process
+  String? processImage;
   ClusterSize clusterSize = const ClusterSize();
 
   /// The program's global declarations and functions, in source order, and
@@ -300,6 +303,7 @@ class Checker {
   void _prepare(ProgramNode root) {
     // A network: checked, then taken out; building a core gives it a main
     lowerNetwork(root, clusterSize, core: networkCore, needCore: networkNeedsCore);
+    if (processImage != null) lowerProcessImage(root, processImage!);
     // -D NAME also sets a constant NAME declared in a package (93)
     for (final d in root.decls) {
       final names = d is VarDeclNode && d.isConst

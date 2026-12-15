@@ -855,6 +855,7 @@ build/tools/action [options] source.act [more.act ...]
 | `--stack-top ADDR` | The stack pointer the startup code sets (decimal or `0x` hex, a multiple of 4). Default: `0x00010000`. The stack grows down from it. |
 | `--core N` | For a program with a `network`: build core `N`'s image (see [3.16](#316-channels)). |
 | `--cluster FILE` | For a program with a `network`: write the psim cluster file that joins its cores, print the cores it uses, and build nothing. `pbuild` uses both. |
+| `--process NAME` | Build the image `spawn` starts for process `NAME`: the program, with a `main` that makes the process's ends and calls it (see [3.16](#316-channels)). `pbuild --process` passes it on. |
 | `-h`, `--help` | Show usage. |
 
 The compiler stops at the first error, printing `action: error: …` and exiting with status 1. A command-line mistake exits with status 2.
@@ -2402,5 +2403,27 @@ network farm {
 - The compiler numbers each core's ends itself, 1 up in the order of the process's parameters (PM-679); a psim core has channels 1 to 3, 0 being the console. The cluster's size is psim's unless `action.json`'s `cluster` says otherwise (PM-680).
 - The program is built once for each core (PM-678). `pbuild farm.act -o build/farm.bin` makes `build/farm.core0.bin`, `build/farm.core1.bin` and so on, and `build/farm.json`, the psim cluster file that joins them; `pbuild --sim` runs it. By hand: `action farm.act --cluster build/farm.json`, then `action farm.act --core N` for each core it prints. Each image holds the whole program, with a `main` that makes its core's ends and calls its process.
 - `process`, `network` and `core` are keywords only in these places; elsewhere they are ordinary names.
+
+**`spawn`** (layer 5, ParticleMan) starts one of the program's processes while it runs, on a free worker:
+
+```c
+process squarer(in chan<u32> jobs, out chan<u32> answers) { ... }
+
+u32 main() {
+    (out chan<u32> toA, in chan<u32> aJobs) = chan<u32>.create();
+    (out chan<u32> aAnswers, in chan<u32> fromA) = chan<u32>.create();
+    if (!spawn squarer(aJobs, aAnswers)) {    // the ends go to the child
+        ...                                    // no worker free
+    }
+    toA.send(7);
+    u32 sq = fromA.recv();
+    ...
+}
+```
+
+- `chan<T>.create()` makes a channel and gives both its ends, as a pair: `(out chan<T> a, in chan<T> b) = chan<T>.create();`. The number comes from ParticleMan (`PmCallChannel`); a worker has two to give, channels 2 and 3 (PM-682), so a parent has at most two channels with its children at once. One goes back when its child ends.
+- `spawn p(ends)` is true when the process started. It is false at once when no worker is free, and the ends given are closed (PM-681). An end given to `spawn` goes to the child: the parent can't use it anywhere else in the function (PM-685). A spawned process takes channel ends only, two at most: send it values over a channel (PM-686). `spawn` on its own is a statement too.
+- The child is its own image, `<program>.<process>.prg` beside the program's (PM-677); `make particleman-programs` builds one for each `process` in a standard program, with `pbuild --process NAME`, which gives it a `main` that makes its ends (channels 2 and 3, in the order of its parameters) and calls it. It writes where its parent writes (PM-684), and ParticleMan stops it when its parent ends (PM-683).
+- `apps/particleman/prog/farm` is an example; `make test-particleman-shell` runs it, and `test/prog_spawn.prg`, which spawns until no worker is free.
 
 `readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters (`l1`: the operations; `l2`: `select`, a boss and two workers on three cores; `l4_farm`: a network of three cores, built by `pbuild`). Not yet: a timeout case in `select`, several processes on one core, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.

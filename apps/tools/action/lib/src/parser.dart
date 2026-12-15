@@ -1245,6 +1245,14 @@ class Parser {
       return _parseSelect();
     }
 
+    // spawn worker(a, b); on its own: a statement, not a declaration
+    if (tok.val == 'spawn' && tok.type == 'IDENT' && ahead(1).type == 'IDENT' &&
+        ahead(2).val == '(') {
+      final e = parseExpr();
+      consume('PUNCT', ';');
+      return ExprStmtNode(e)..loc = tok.loc;
+    }
+
     if (tok.val == 'switch') {
       consume();
       consume('PUNCT', '(');
@@ -1392,6 +1400,7 @@ class Parser {
             if (isDecl) {
               final tN = parseType();
               _rejectPointerType(tN);
+              final tChan = _takeChan();
               final vN = consume('IDENT').val;
               // T name[]: a heap array (or string) from the tuple
               var isArr = false;
@@ -1401,7 +1410,7 @@ class Parser {
                 isArr = true;
               }
               targets.add(TupleTarget(
-                  name: vN, typeName: tN, isPtr: isArr, isWildcard: false));
+                  name: vN, typeName: tN, isPtr: isArr, isWildcard: false, chanType: tChan));
             } else {
               final vN = consume('IDENT').val;
               targets.add(TupleTarget(name: vN, isWildcard: false));
@@ -1763,15 +1772,41 @@ class Parser {
       final elem = _parseChanElem();
       consume('PUNCT', '.');
       final which = consume('IDENT');
+      if (which.val == 'create') {
+        // CSP layer 5: a channel, both its ends; its number comes from the OS
+        consume('PUNCT', '(');
+        consume('PUNCT', ')');
+        final node = CallNode(chanCreateName, [])..loc = tok.loc;
+        chanOps[node] = ChanOp('create', ChanType(false, elem));
+        return node;
+      }
       if (which.val != 'input' && which.val != 'output') {
         throw CompileError("${which.loc}: a channel end is made with chan<$elem>.input(n) or "
-            "chan<$elem>.output(n)");
+            "chan<$elem>.output(n), and a channel with chan<$elem>.create()");
       }
       consume('PUNCT', '(');
       final n = parseExpr();
       consume('PUNCT', ')');
       final node = CallNode(chanCallName('make'), [n])..loc = tok.loc;
       chanOps[node] = ChanOp('make', ChanType(which.val == 'input', elem));
+      return node;
+    }
+    // spawn worker(a, b) (CSP layer 5): starts a process on a free worker
+    if (tok.val == 'spawn' && tok.type == 'IDENT' && ahead(1).type == 'IDENT' &&
+        ahead(2).val == '(') {
+      consume();
+      final name = consume('IDENT');
+      consume('PUNCT', '(');
+      final args = <AstNode>[];
+      while (peek().val != ')') {
+        args.add(parseExpr());
+        if (peek().val != ',') break;
+        consume('PUNCT', ',');
+      }
+      consume('PUNCT', ')');
+      final node = CallNode(spawnCallName, [StringLitNode(name.val)..loc = name.loc, ...args])
+        ..loc = tok.loc;
+      spawnOf[node] = name.val;
       return node;
     }
     if (tok.val == 'sizeof') {

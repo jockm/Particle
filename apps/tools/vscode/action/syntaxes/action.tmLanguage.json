@@ -63,7 +63,7 @@
       "patterns": [
         {
           "name": "keyword.control.action",
-          "match": "\\b(if|else|while|for|return|break|continue|switch|case|default)\\b|\\bselect(?=\\s*\\{)|\\bcore(?=\\s+\\d)"
+          "match": "\\b(if|else|while|for|return|break|continue|switch|case|default)\\b|\\bselect(?=\\s*\\{)|\\bspawn(?=\\s+[A-Za-z_][A-Za-z0-9_]*\\s*\\()|\\bcore(?=\\s+\\d)"
         },
         {
           "name": "storage.modifier.action",
