@@ -54,7 +54,11 @@ XST's log has nothing wrong: every memory's bank files were read, and what it tr
 
 Each `make particleman-pano` moves the VM's last build folder aside first, as `stale_panog2_particleman_<time>` in the same place, because the VM's shared folder can keep its `xst` and `_ngo` busy ("Text file busy"). Those folders can be deleted on the VM when nothing holds them.
 
-The first traced run on the board stopped after the Load notify: the kernel's first word to worker 3 didn't go. StubOS's prompt takes commands on the board, so the console works both ways.
+The first traced run on the board stopped after the Load notify: the kernel's first word to worker 3 didn't go. A later traced build ran the whole kernel test on the board four times, and then, in a later run, stopped at word 256 of worker 3's load with channel 2 full (`FIFO.STAT` 3). So the hang comes and goes. In a run where it happens, 256 words (a route's credits) leave core 0 and none come back. One of two things is lost:
+- the `CONFIG`: the words go to the old route (worker 2's channel 1, which nothing reads);
+- the Load notify (`MBOX`): worker 3 never reads them.
+
+When a word won't go, the trace kernel now sends the `MBOX` again, then the `CONFIG`, and says which one let the word go. Verilator at the board's timing (25 MHz, 1,000,000 baud) runs the test through without a hang. StubOS's prompt takes commands on the board, so the console works both ways.
 
 ## 4. Requests to the speed line
 

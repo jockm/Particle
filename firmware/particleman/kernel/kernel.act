@@ -804,22 +804,48 @@ void put(u32 word) {
 }
 
 // BoardTrace's put: as HwPut, but when a word won't go for about half a
-// second at 25 MHz, says which word and the channel's FIFO.STAT, once
+// second at 25 MHz, says which word and the channel's FIFO.STAT, then tries
+// to tell why: it sends the load's MBOX again (if that was lost, the worker
+// now reads, and the words go), then, half a second later, the CONFIG (if
+// that was lost, the words went to the old route; now they go to the
+// worker, though it gets the stream from the middle). It says what it sent
+// and whether the word then went.
 u32 tracePuts = 0;
-bool traceStuck = false;
+u32 traceCore = 0;                      // the load's worker and MBOX word
+u32 traceMbox = 0;
+void traceSays(string s) {
+    puts(s);
+    puts("; channel 2's FIFO.STAT is ");
+    putHex(HwStat(abi.PmChanCore0Workers));
+    puts("\n");
+}
 void tracePut(u32 word) {
     u32 tries = 0;
+    u32 step = 0;                       // 1: MBOX sent again; 2: CONFIG too
     while (HwTryPut(abi.PmChanCore0Workers, word) == 0) {
         tries = tries + 1;
-        if (tries == 2000000 && !traceStuck) {
-            traceStuck = true;
-            puts("trace: word ");
-            putDec(tracePuts);
-            puts(" won't go; channel 2's FIFO.STAT is ");
-            putHex(HwStat(abi.PmChanCore0Workers));
-            puts("\n");
+        if (tries == 2000000) {
+            tries = 0;
+            if (step == 0) {
+                puts("trace: word ");
+                putDec(tracePuts);
+                traceSays(" won't go");
+                HwMbox(traceMbox, traceCore | (abi.PmVectorNotify << 8));
+                traceSays("trace: the Load notify sent again (MBOX)");
+                step = 1;
+            } else if (step == 1) {
+                traceSays("trace: still stuck after the MBOX");
+                configWorkers(0, traceCore);
+                traceSays("trace: the route sent again (CONFIG)");
+                step = 2;
+            } else if (step == 2) {
+                traceSays("trace: still stuck after the CONFIG too");
+                step = 3;
+            }
         }
     }
+    if (step == 1) traceSays("trace: the word went after the MBOX was sent again");
+    if (step >= 2) traceSays("trace: the word went after the CONFIG was sent again");
     tracePuts = tracePuts + 1;
 }
 
@@ -859,6 +885,8 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
     configWorkers(0, core);
     if (BoardTrace != 0) puts("trace: route set (CONFIG)\n");
     loadSeq = (loadSeq + 1) & 0xFF;
+    traceCore = core;
+    traceMbox = abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift);
     HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
            core | (abi.PmVectorNotify << 8));
     if (BoardTrace != 0) {
@@ -3148,6 +3176,8 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
     procState[core] = ProcLoading;
     configWorkers(0, core);
     loadSeq = (loadSeq + 1) & 0xFF;
+    traceCore = core;
+    traceMbox = abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift);
     HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
            core | (abi.PmVectorNotify << 8));
     u32 head = header(abi.PmCallLoad, core, loadSeq);
