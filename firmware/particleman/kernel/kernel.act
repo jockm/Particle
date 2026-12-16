@@ -836,6 +836,18 @@ void traceCounters() {
     putDec(HwDebug(9)); puts("/"); putDec(HwDebug(10)); puts("/"); putDec(HwDebug(11));
     puts("; CONFIG packets in at 0 ");
     putDec(HwDebug(12));
+    puts("\ntrace: workers 2/3/4: packets out ");
+    putDec(HwDebug(13)); puts("/"); putDec(HwDebug(14)); puts("/"); putDec(HwDebug(15));
+    puts("; words popped ");
+    putDec(HwDebug(16)); puts("/"); putDec(HwDebug(17)); puts("/"); putDec(HwDebug(18));
+    puts("; a packet waiting now ");
+    putDec(HwDebug(19)); puts("/"); putDec(HwDebug(20)); puts("/"); putDec(HwDebug(21));
+    puts("\ntrace: MBOX packets in at 0 ");
+    putDec(HwDebug(22));
+    puts(", at 2/3/4 ");
+    putDec(HwDebug(24)); puts("/"); putDec(HwDebug(25)); puts("/"); putDec(HwDebug(26));
+    puts("; ACK packets in at 0 ");
+    putDec(HwDebug(23));
     puts("\n");
 }
 void tracePut(u32 word) {

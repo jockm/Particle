@@ -81,6 +81,13 @@ class ParticleManTop extends Module {
     'DATA packets core 0 sends',
     'DATA packets arriving at core 2', 'DATA packets arriving at core 3', 'DATA packets arriving at core 4',
     'CONFIG packets arriving at core 0',
+    'packets core 2 sends', 'packets core 3 sends', 'packets core 4 sends',
+    'words core 2 pops', 'words core 3 pops', 'words core 4 pops',
+    'core 2 has a packet to send now (0 or 1)', 'core 3 has a packet to send now (0 or 1)',
+    'core 4 has a packet to send now (0 or 1)',
+    'MBOX packets arriving at core 0', 'ACK packets arriving at core 0',
+    'MBOX packets arriving at core 2', 'MBOX packets arriving at core 3',
+    'MBOX packets arriving at core 4',
   ];
 
   Logic get ftdiTxPin => output('ftdi_tx_pin');
@@ -154,7 +161,9 @@ class ParticleManTop extends Module {
     // The bring-up counters (debugCounters): what each router's core sends
     // (taken onto the ring) and gets (ejected), by type
     Logic? debugWord;
-    final debugSelect = Logic(name: 'debug_select', width: 4);
+    final debugSelect = Logic(name: 'debug_select', width: 5);
+    // Each core's pops from its network channels (driven below)
+    final popTap = {for (final id in ringOrder) id: Logic(name: 'debug_pop_$id')};
     if (debugCounters) {
       Logic isType(Logic p, int t) => NocPacket.type(p).eq(Const(t, width: 3));
       Logic sent(int id, int t) {
@@ -174,9 +183,26 @@ class ParticleManTop extends Module {
         sent(0, NocPacket.data),
         got(2, NocPacket.data), got(3, NocPacket.data), got(4, NocPacket.data),
         got(0, NocPacket.config),
+        for (final id in [2, 3, 4])
+          ringOrder.contains(id)
+              ? routers[ringOrder.indexOf(id)].injectTaken & ringInjectValid[ringOrder.indexOf(id)]
+              : Const(0),
+        for (final id in [2, 3, 4]) popTap[id] ?? Const(0),
+      ];
+      // Not counted: what each worker's interface wants to send now
+      final now = [
+        for (final id in [2, 3, 4])
+          ringOrder.contains(id) ? ringInjectValid[ringOrder.indexOf(id)] : Const(0),
+      ];
+      final more = <Logic>[
+        got(0, NocPacket.mbox), got(0, NocPacket.ack),
+        got(2, NocPacket.mbox), got(3, NocPacket.mbox), got(4, NocPacket.mbox),
       ];
       final counts = [
         for (var k = 0; k < events.length; k++) Logic(name: 'debug_count_$k', width: 16),
+      ];
+      final moreCounts = [
+        for (var k = 0; k < more.length; k++) Logic(name: 'debug_more_$k', width: 16),
       ];
       Sequential(clk, reset: reset, [
         for (var k = 0; k < events.length; k++)
@@ -187,11 +213,18 @@ class ParticleManTop extends Module {
                         ? NocPacket.payload(routers[r0].eject).getRange(0, 16)
                         : Const(1, width: 16)),
           ]),
+        for (var k = 0; k < more.length; k++)
+          If(more[k], then: [moreCounts[k] < moreCounts[k] + Const(1, width: 16)]),
       ]);
+      final all = [
+        ...counts,
+        for (final v in now) v.zeroExtend(16),
+        ...moreCounts,
+      ];
       debugWord = Logic(name: 'debug_word', width: 32);
       Logic word = Const(0, width: 16);
-      for (var k = events.length - 1; k >= 0; k--) {
-        word = mux(debugSelect.eq(Const(k, width: 4)), counts[k], word);
+      for (var k = all.length - 1; k >= 0; k--) {
+        word = mux(debugSelect.eq(Const(k, width: 5)), all[k], word);
       }
       debugWord <= word.zeroExtend(32);
     }
@@ -224,6 +257,7 @@ class ParticleManTop extends Module {
       final toConsole = isCore0 ? chan.eq(Const(0, width: 2)) : Const(0);
       final netPushEn = pushEn & ~toConsole;
       final netPopEn = popEn & ~toConsole;
+      if (debugCounters) popTap[id]! <= netPopEn;
 
       // The channel table and its routes (see the top of the file)
       final List<NiChannel> channels;
@@ -297,7 +331,7 @@ class ParticleManTop extends Module {
       if (isCore0 && debugWord != null) {
         Sequential(clk, reset: reset, [
           If(stWe & stAddr.eq(Const(debugSelectRegister, width: 32)), then: [
-            debugSelect < stWData.slice(3, 0),
+            debugSelect < stWData.slice(4, 0),
           ]),
         ]);
         netStatus = mux(chan.eq(Const(3, width: 2)), debugWord, netStatus);
