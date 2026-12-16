@@ -88,6 +88,8 @@ PM-693 (C): ParticleMan has its own constraints, with the clock constrained 1.25
 
 The top level drives the PHY's reset (R11) high at once, so the PHY leaves reset and its clock goes from 25 to 125 MHz. A Spartan-6 PLL makes the system's 25 MHz from it (5, 28, 28: a 700 MHz VCO). The PLL is held in reset for 2^22 of the pin's cycles (34 ms at 125 MHz), until the PHY's clock has settled, and the system until the PLL locks. The constraints give the pin 6.4 ns (125 MHz with the same 1.25 margin), which ISE carries through the PLL to the system's clock (32 ns). The light: red while the system is in reset, so red that stays on means the PLL never locked; green a heartbeat; blue the console's traffic. `PM_PANO_PHY=reset` builds step 1's way instead: the PHY held in reset (R11 driven low), the system on the pin's 25 MHz, no PLL.
 
+On the board the first build ran the kernel test 9 times without a hang, the console right at 1,000,000 baud, so the system's clock is 25 MHz. ISE reported 1,239 timing errors, all on one false path: from the PLL's reset counter, through the PLL's reset and LOCKED, to every flip-flop the system's reset reaches, timed as if from the 125 MHz pin. The system's own paths met 31.8 ns, inside the 32. Now LOCKED is taken into the system's clock through two flip-flops, and the constraints mark it untimed (`NET "pll_locked" TIG`).
+
 ## 4. Requests to the speed line
 
 ### 4.1 `FIFO.STAT` on a two-way channel: done (PM-692)

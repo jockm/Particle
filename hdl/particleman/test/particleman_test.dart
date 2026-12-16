@@ -21,10 +21,12 @@ void main() {
       expect(v, contains('assign eth_rst_n = 1\'b1;'));
       expect(v, contains('PLL_BASE'));
       expect(v, contains('.CLKIN_PERIOD(8.0)'));
-      expect(v, contains('in_reset = !btn_known || btn_pressed || !pll_locked'));
+      expect(v, contains('in_reset = !btn_known || btn_pressed || !locked_s2'));
+      expect(v, contains('locked_s1 <= pll_locked;'));
       final u = b.ucf(phyOut: true);
       expect(u, contains('PERIOD "clk" 6.4 ns'));
       expect(u, contains('"eth_rst_n" LOC = "R11"'));
+      expect(u, contains('NET "pll_locked" TIG;'));
       expect(u, contains('"uart_rx"   LOC = "C17"'));
     });
 

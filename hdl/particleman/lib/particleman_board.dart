@@ -125,7 +125,13 @@ ${net('led_red', leds[0])}
 ${net('led_green', leds[1])}
 ${net('led_blue', leds[2])}
 ${phyResetPin == null ? '' : net('eth_rst_n', phyResetPin!)}
-''';
+${phyOut ? '''
+# The PLL's reset and its LOCKED aren't timed: the reset waits on a counter
+# of the pin's clock, and LOCKED is taken into the system's clock through two
+# flip-flops (ISE would otherwise time a path from the counter, through the
+# PLL's reset and LOCKED, to every flip-flop the system's reset reaches)
+NET "pll_locked" TIG;
+''' : ''}''';
   }
 
   /// The top level, `particleman_board`, around [coreModule]
@@ -148,14 +154,15 @@ ${phyResetPin == null ? '' : net('eth_rst_n', phyResetPin!)}
     final flash = systemHz ~/ 20; // 50 ms
     final settle = phyOut ? 22 : 4; // the pin's cycles to wait: 2^22, 34 ms at 125 MHz
     final pllText = pll == null
-        ? '  wire pll_locked = 1\'b1;\n'
+        ? '  wire locked_s2 = 1\'b1;\n'
         : '''
   // ---- The PLL: reset until the pin's clock has settled ----
   reg [${settle}:0] settle = ${settle + 1}'d0;
   always @(posedge clk)
     if (!settle[$settle])
       settle <= settle + ${settle + 1}'d1;
-  wire pll_fb, pll_clk0, pll_locked, clk_sys;
+  wire pll_fb, pll_clk0, clk_sys;
+  (* KEEP = "TRUE" *) wire pll_locked;  // kept by name, for the constraints' TIG
   PLL_BASE #(
     .BANDWIDTH("OPTIMIZED"),
     .CLK_FEEDBACK("CLKFBOUT"),
@@ -182,6 +189,13 @@ ${phyResetPin == null ? '' : net('eth_rst_n', phyResetPin!)}
     .LOCKED(pll_locked)
   );
   BUFG clk_bufg (.I(pll_clk0), .O(clk_sys));
+  // LOCKED comes from the PLL as it likes: taken into the system's clock
+  // through two flip-flops (the constraints make its path a false one)
+  reg locked_s1 = 1'b0, locked_s2 = 1'b0;
+  always @(posedge clk_sys) begin
+    locked_s1 <= pll_locked;
+    locked_s2 <= locked_s1;
+  end
 ''';
     return '''
 // The top level of ParticleMan on the $description ($name), written by
@@ -225,7 +239,7 @@ ${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}$pl
       btn_count <= 24'd0;
     end
   end
-  wire in_reset = !btn_known || btn_pressed || !pll_locked;
+  wire in_reset = !btn_known || btn_pressed || !locked_s2;
 
   // ---- The system ----
   $coreModule core_top (
