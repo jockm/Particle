@@ -64,7 +64,13 @@ In the next run every load stopped after exactly 256 words. Sending the `MBOX` a
 
 To see where the credits go, `PM_PANO_TRACE=1` now also builds the design with bring-up counters (`generate_particleman_panog2.dart --debug-counters`; off, the design is unchanged). They count the packets each core sends onto the ring and gets from it, by type. Core 0 reads them through its unused channel 3 (`HwDebug`: a store of the counter's number to 0xFFFFFF20, then `FIFO.STAT` 3). The trace kernel prints them after each load and when a word won't go. In Verilator, after worker 3's load, they read: 445 `CREDIT` packets in at core 0 (445 credits), 445 out of core 3, and 445 `DATA` packets out of core 0 and in at core 3.
 
-On the board they read 0 `CREDIT` packets out of any worker, while all 445 `DATA` packets reached core 3. So the workers never send their credits. The counters now also show, for each worker, the packets it sends of any type, the words its core pops, whether its interface has a packet waiting to go, and the `MBOX` and `ACK` packets arriving. Those tell whether the worker's core reads the words (it must, as the programs run), whether its interface wants to send (credits owed) and whether the ring takes what it sends. Verilator at the board's timing (25 MHz, 1,000,000 baud) runs the test through without a hang. StubOS's prompt takes commands on the board, so the console works both ways.
+On the board they read 0 `CREDIT` packets out of any worker, while all 445 `DATA` packets reached core 3. So the workers never send their credits. The counters now also show, for each worker, the packets it sends of any type, the words its core pops, whether its interface has a packet waiting to go, and the `MBOX` and `ACK` packets arriving. Those tell whether the worker's core reads the words (it must, as the programs run), whether its interface wants to send (credits owed) and whether the ring takes what it sends.
+
+The build with those counters (minimum period 30.6 ns) ran the whole kernel test on the board 12 times without a hang, and its counters matched Verilator's. So step 1 runs on the board, but some builds hang and others don't, and one build (35.9 ns) did both. ISE reports no timing errors for any of them. Two suspects remain:
+- the clock, which the Ethernet PHY gives only while held in reset by R11, a pin no ParticleMan design drives (only the FPGA's weak pull-down on unused pins holds it low);
+- the timing margin, which varies from build to build.
+
+PM-693 is about guarding against both. Verilator at the board's timing (25 MHz, 1,000,000 baud) runs the test through without a hang. StubOS's prompt takes commands on the board, so the console works both ways.
 
 ## 4. Requests to the speed line
 
