@@ -118,7 +118,7 @@ def check(case, text, want):
             print(text[-4000:])
             return False
         pos = at + len(w)
-    start = text.find("ParticleMan kernel")
+    start = text.find("ParticleMan Kernel")
     print(f"--- {case}")
     print(text[start:pos].strip())
     return True

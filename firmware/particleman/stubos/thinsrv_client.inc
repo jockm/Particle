@@ -608,9 +608,10 @@ _Recv:
     LDI     R1, 1
     RRET
 
-; _ConfigIo: sends the I/O core a Config from myip, netmask and gateway (0
-; when not set), no MAC and no ticks. R1 = 1, or 0 when one of them isn't an address
-; (having said so). Changes R1-R13.
+; _ConfigIo: sends the I/O core a Config from myip, netmask, gateway and mac
+; (0 when not set: for mac, the I/O core's built-in address), and no ticks.
+; R1 = 1, or 0 when one of them isn't an address (having said so). Changes
+; R1-R13.
 _ConfigIo:
     PUSH32  R14
     LDI     R8, _txPay
@@ -623,8 +624,9 @@ _ConfigIo:
     LDI     R9, _wGateway
     RCALL   .ciAddress
     BRA.Z   R1, .ciBad
-    ST32    (R8++), R0                    ; The MAC: built in
-    ST32    (R8++), R0
+    LDI     R9, _wMac
+    RCALL   .ciMac
+    BRA.Z   R1, .ciBad
     ST32    (R8++), R0                    ; TickMs: no ticks (it polls)
     LDI     R13, PmChanCore0Io
     LDI     R1, PmNetConfigBytes | (PmNetKindConfig << PmNetKindShift)
@@ -666,6 +668,82 @@ _ConfigIo:
     ST32    (R8++), R1
     LD      R1, R3
     POP32   R14
+    RRET
+
+; The MAC address in the variable named at R9 (xx:xx:xx:xx:xx:xx, in hex),
+; its bytes in order into (R8++), then two zeros: MacLow and MacHigh
+; (PmNetConfig); 8 zeros when not set. R1 = 0 when it isn't one. Changes
+; R1-R7, R13.
+.ciMac:
+    PUSH32  R14
+    LD      R2, R9
+    RCALL   _EnvGet
+    FBRA.NZ R1, .cmSet
+    ST32    (R8++), R0
+    ST32    (R8++), R0
+    LD      R1, 1
+    POP32   R14
+    RRET
+.cmSet:
+    LD      R2, R1
+    LD      R5, 6                         ; Bytes to go
+.cmByte:
+    RCALL   .cmDigit
+    BRA.Z   R3, .cmBad
+    LD      R6, R1
+    SHIFTL  R6, 4
+    RCALL   .cmDigit
+    BRA.Z   R3, .cmBad
+    OR      R6, R1
+    ST8     (R8++), R6
+    LD8     R4, (R2++)                    ; ':' between, a NUL after the last
+    SUB     R5, 1
+    FBRA.Z  R5, .cmLast
+    LDI     R13, 58
+    SEQ     R4, R13
+    BRA.Z   R4, .cmBad
+    BRA     .cmByte
+.cmLast:
+    BRA.NZ  R4, .cmBad
+    ST8     (R8++), R0
+    ST8     (R8++), R0
+    LD      R1, 1
+    POP32   R14
+    RRET
+.cmBad:
+    LD      R1, 0
+    POP32   R14
+    RRET
+
+; The hex digit at (R2++) in R1; R3 = 1, or 0 when it isn't one. Changes
+; R1, R3, R4, R13.
+.cmDigit:
+    LD8     R1, (R2++)
+    LD      R3, 1
+    LDI     R13, 48                       ; '0'..'9'
+    SUB     R1, R13
+    LD      R4, R1
+    SLT     R4, 10
+    BRA.NZ  R4, .cdDone
+    LDI     R13, 49                       ; 'a'..'f' ('a' - '0' = 49)
+    SUB     R1, R13
+    LD      R4, R1
+    SLT     R4, 6
+    FBRA.Z  R4, .cdUpper
+    ADD     R1, 10
+    RRET
+.cdUpper:
+    ADD     R1, 15                        ; 'A'..'F' ('a' - 'A' = 32)
+    ADD     R1, 15
+    ADD     R1, 2
+    LD      R4, R1
+    SLT     R4, 6
+    FBRA.Z  R4, .cdBad
+    ADD     R1, 10
+    RRET
+.cdBad:
+    LD      R3, 0
+.cdDone:
     RRET
 
 ; ---------------------------------------------------------------------------

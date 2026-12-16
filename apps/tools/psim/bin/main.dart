@@ -614,7 +614,7 @@ Future<void> runCluster(String path,
   stdout.writeln("Loaded cluster of ${cluster.cores.length} cores: ${cluster.names.join(", ")}.");
   if (debug) {
     if (cluster.hasHostInput) {
-      stderr.writeln("[ERROR] A cluster with a udp_device or console_input can't be run in the debugger yet");
+      stderr.writeln("[ERROR] A cluster with a udp_device, frame_device or console_input can't be run in the debugger yet");
       exitCode = exitPsimError;
       return;
     }
@@ -625,7 +625,7 @@ Future<void> runCluster(String path,
     try {
       await cluster.openDevices();
     } on SocketException catch (e) {
-      stderr.writeln("[ERROR] udp_device: ${e.message}");
+      stderr.writeln("[ERROR] udp_device or frame_device: ${e.message}");
       cluster.closeDevices();
       exitCode = exitPsimError;
       return;

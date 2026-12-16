@@ -2650,17 +2650,57 @@ u32 envIp(string name) {
     return ip;
 }
 
-// The I/O core's Config: StubOS's addresses, and the ticks (PM-637)
+// A hex digit's value; 16 when `c` isn't one
+u32 hexValue(u32 c) {
+    if (c >= 48 && c <= 57) return c - 48;               // '0'..'9'
+    if (c >= 97 && c <= 102) return c - 87;              // 'a'..'f'
+    if (c >= 65 && c <= 70) return c - 55;               // 'A'..'F'
+    return 16;
+}
+
+// The MAC address "xx:xx:xx:xx:xx:xx" in variable `mac` (StubOS sets it to
+// the factory address, PM-697), as PmNetConfig's MacLow and MacHigh: its
+// bytes in order, packed little-endian. (0, 0), the I/O core's built-in
+// address, when not set or not one
+(u32, u32) envMac() {
+    u32 at = envValue("mac");
+    if (at == 0) return (0, 0);
+    u32 low = 0;
+    u32 high = 0;
+    for (u32 i : 0..6) {
+        u32 hi = hexValue(peek8(at));
+        u32 lo = hexValue(peek8(at + 1));
+        if (hi > 15 || lo > 15) return (0, 0);
+        u32 b = (hi << 4) | lo;
+        if (i < 4) {
+            low = low | (b << (i * 8));
+        } else {
+            high = high | (b << ((i - 4) * 8));
+        }
+        at = at + 2;
+        u32 sep = peek8(at);
+        if (i < 5) {
+            if (sep != 58) return (0, 0);                // ':'
+            at = at + 1;
+        } else if (sep != 0) {
+            return (0, 0);
+        }
+    }
+    return (low, high);
+}
+
+// The I/O core's Config: StubOS's addresses and MAC, and the ticks (PM-637)
 void configIo() {
     u32 io = abi.PmChanCore0Io;
+    (u32 macLow, u32 macHigh) = envMac();
     HwPut(io, abi.PmNetConfigBytes | (abi.PmNetKindConfig << abi.PmNetKindShift));
     HwPut(io, 0);
     HwPut(io, 0);
     HwPut(io, envIp("myip"));
     HwPut(io, envIp("netmask"));
     HwPut(io, envIp("gateway"));
-    HwPut(io, 0);
-    HwPut(io, 0);
+    HwPut(io, macLow);
+    HwPut(io, macHigh);
     HwPut(io, TickMs);
     ticking = true;
 }
@@ -4192,7 +4232,17 @@ bool keepShell() {
 }
 
 u32 main() {
-    puts("ParticleMan kernel\n");
+    // Print Banner
+    puts("\n");
+    puts("   ___           _   _      _                         \n");
+    puts("  / _ \\__ _ _ __| |_(_) ___| | ___  /\\/\\   __ _ _ __  \n");
+    puts(" / /_)/ _` | '__| __| |/ __| |/ _ \\/    \\ / _` | '_ \\ \n");
+    puts("/ ___/ (_| | |  | |_| | (__| |  __/ /\\/\\ \\ (_| | | | |\n");
+    puts("\\/    \\__,_|_|   \\__|_|\\___|_|\\___\\/    \\/\\__,_|_| |_|\n\n");
+                   
+    // Announce Kernel Version                                                                                               
+    puts("ParticleMan Kernel v0.1\n");
+    
     for (u32 core : 0..MaxCores) {
         pending[core] = 0;
     }

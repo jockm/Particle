@@ -194,3 +194,8 @@ HINT {8-bit CPU Hint}
 what hints do is identify precompiled sections, areas of code the AOT has looked at and shouldn't be looked at by the CPU Hotspot system, static analysis of branch more likely to be taken, etc.  Anything that tunes the behavior of the running Parcore system.  
 
 ## Thoughts 
+
+
+
+
+hdiutil attach /Volumes/Sidcar/ClaudeData.sparsebundle

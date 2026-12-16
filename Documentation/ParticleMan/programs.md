@@ -69,6 +69,38 @@ A list holds at most 32 elements in 1,024 bytes, and a text 128 bytes; `show()` 
 
 A program can start its own `process`es on other workers with `spawn` (phase 9, step 5; the language guide's 3.16). Each process is its own image, `<name>.<process>.prg`, beside the program's: the make rule builds one for each `process` declared in the program's folder (`pbuild --type program --process <process>`), and the boot tree takes them with the program. `prog/farm` is the example.
 
+## Programs to come (phase 11)
+
+Phase 11 of [Road to ParticleMan](../road_to_particleman.md) gives ParticleMan the programs that make Mr OS, MicroRISC4's OS (`mr4src/act4/apps` in the MicroRISC4 repository), feel complete: programs with the same names that do the same jobs, written as idiomatic Action for ParticleMan, not ports line by line. Where the shell already does a job (`ls`, `cat`, `ps`, `cp`, `mv`, `rm`), there is no program. The list was settled by PM-701 to PM-705: the terminal code is a package, `lib/particleman/term` (702); `man`'s pages are `roff` sources in `/boot/doc` (703); `reboot` is an OS call that fails with a status if the system doesn't stop in time (704).
+
+| Program | What it does | Mr OS's | What it uses |
+|---|---|---|---|
+| **Text tools** | | | |
+| `wc` | Lines, words and bytes of files, or of the console's input | `wc.a4` | Files |
+| `grep` | The lines of files that hold a string, or match a pattern with `*` and `?`; `-i`, `-v`, `-n`, `-c` | `grep.a4` | Files |
+| `find` | Walks a directory tree, printing the paths whose names match | `find.a4` | Directories |
+| `more` | Shows a file a screen at a time | `more.a4` | Raw console keys, the terminal |
+| `tail` | The last lines of a file (`-n`) | `tail.a4` | Files, seeking |
+| `diff` | Compares two files line by line | `diff.a4` | Files |
+| `roff` | Formats text with a few `runoff` commands (fill, centre, indent, page) | `roff.a4`, `roff_inc.a4` | Files |
+| `man` | Shows a topic's page from `/boot/doc`, formatted as `roff` does, a screen at a time | `man.a4` | `roff`'s engine, `more`'s paging |
+| **The editor** | | | |
+| `xi` | A small vi-like editor: modes, motion, insert, delete, yank and put, search, `:w`, `:q` | `xi.a4` | Raw console keys, the terminal |
+| **Games** | | | |
+| `g2048` | 2048, in colour | `g2048.a4` | The terminal |
+| `checkers` | Checkers against the machine (mandatory jumps, alpha-beta) | `checkers.a4` | The terminal |
+| `rogue` | A small rogue-like: rooms, fog of war, loot, monsters | `rogue.a4` | The terminal |
+| **Windows on ThinServer** | | | |
+| `uimand` | A Mandelbrot set to zoom and pan, in fixed point | `ui_mand.a4` | `ui` |
+| `uimon` | The cores and processes, live | `ui_mon.a4` | `ui`, the process list |
+| **Several cores** | | | |
+| `mandel` | The Mandelbrot set in text, its rows computed by `spawn`ed processes | `mandel_f16.a4` | `spawn`, channels |
+| `heat` | Heat spreading along a bar, its parts on `spawn`ed processes passing their edges | `mesh_heat.a4` | `spawn`, channels |
+| **The system** | | | |
+| `reboot` | Stops every program and starts the whole system again, from StubOS | `reboot.a4` | A new OS call, with a timeout (PM-704) |
+
+Left out (PM-701): `fetch` (needs ThinServer's network proxy, not built: [network.md, 10.4](network.md#104-what-particleman-asked-thinserver-for)); `act4c`, `act4c_sh`, `asm`, `mbuild` (ParticleMan's toolchain is the Action compiler on the host; one on the board is a project of its own); `mul` (an interpreter: shell scripting is in phase 12); `gemm_fp4`, `mlp_fp4`, `dot_f16` (MicroRISC4's FP4 and FP16 hardware; ParticleMan's cores have none); `csp_farm`, `csp_sq` (`farm` already does that), `fibers`, `ui_demo` (`counter` already does that).
+
 ## Adding one
 
 1. Make the folder, `apps/particleman/prog/<name>/` (or `prog/mod/<name>/`), with `<name>.act` in it. A program imports `lib/particleman/particleman` for the OS calls (its arguments, the console, files, running other programs).

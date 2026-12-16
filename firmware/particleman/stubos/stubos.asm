@@ -82,6 +82,9 @@ _main:
     LDI     R2, _sBanner
     RCALL   _PutStr
 
+    ; The factory MAC address, from the flash (PM-697, PM-698)
+    RCALL   _FactoryMac
+
     ; The countdown: about CountdownMs ms of polling the console
     LDI     R2, _sCountdown
     RCALL   _PutStr
@@ -614,17 +617,19 @@ _EnvGet:
     RRET
 
 .include "firmware/particleman/stubos/thinsrv_client.inc"
+.include "firmware/particleman/stubos/factory_mac.inc"
 
 ; ---------------------------------------------------------------------------
 ; Text
 ; ---------------------------------------------------------------------------
 _sBanner0:     .asciz "\n\n"
 _sBanner1:     .asciz "   ______       __   ____  ____\n"
-_sBanner2:     .asciz "  / __/ /___ __/ /  / __ \/ __/\n"
-_sBanner3:     .asciz " _\ \/ __/ // / _ \/ /_/ /\ \  \n"
-_sBanner4:     .asciz "/___/\__/\_,_/_.__/\____/___/  \n"
+_sBanner2:     .asciz "  / __/ /___ __/ /  / __ \\/ __/\n"
+_sBanner3:     .asciz " _\\ \\/ __/ // / _ \\/ /_/ /\\ \\  \n"
+_sBanner4:     .asciz "/___/\\__/\\_,_/_.__/\\____/___/  \n"
                                
 _sBanner:     .asciz "\nStubOS for ParticleMan v0.1\n"
+
 _sCountdown:  .asciz "Press Enter for the prompt, or bootdev boots in 2 s\n"
 _sPrompt:     .asciz "stubos> "
 _sUnknown:    .asciz "unknown command: "

@@ -310,7 +310,7 @@ def main(argv):
         if win3.count("prog_child: read typed") != 1:
             print("[FAIL] the line typed in the window should be read once")
             ok = False
-        start = serial.find("ParticleMan kernel")
+        start = serial.find("ParticleMan Kernel")
         print("--- the console")
         print(serial[start:].strip() if ok else serial[-4000:])
         print("--- worker 2's window (session 3)")

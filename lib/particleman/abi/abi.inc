@@ -64,6 +64,7 @@
 .define PmChanConsole      0    ; Core 0: the serial console (in psim, stdout and stdin).
 .define PmChanCore0Io      1    ; Core 0: to and from the I/O core.
 .define PmChanCore0Workers 2    ; Core 0: to and from the worker that holds the grant (contracts.md, Talking to core 0).
+.define PmChanCore0Flash   3    ; Core 0: the SPI flash port, on a board with one (PM-698): FIFO.W a byte address (bits 23:0); FIFO.STAT bit 31 busy, bit 30 always 1, bits 15:0 the two bytes there, big-endian. Without one it reads as an unused channel (1), so check bit 30 before writing.
 .define PmChanWorkerOs     1    ; Worker: to and from core 0.
 .define PmChanIoCore0      1    ; I/O core: to and from core 0.
 .define PmChanIoDevice     0    ; I/O core: the MAC (boot_and_memory.md 5.3); in psim, the cluster file's udp_device on channel 0.

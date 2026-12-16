@@ -7,8 +7,10 @@
 //
 // The old proposal's section 9.2 (Documentation/Proposals/Completed/
 // ParticleMan.md), with phase 10's first step (PM-690): core 0 (the
-// kernel) and the workers, from core 2 up, on block RAM. The I/O core
-// (core 1) comes with the Ethernet MAC (step 2); DDR2 and caches with step 3.
+// kernel) and the workers, from core 2 up, on block RAM. With [ioCore] (step
+// 2), the I/O core, core 1: the Ethernet MAC on its channel 0, core 0 on its
+// channel 1 (and core 0's channel 1 on it), the MDIO port on its channel 2.
+// DDR2 and caches come with step 3.
 //
 // The cores and channels are psim's ParticleMan cluster
 // (apps/particleman/kernel/kernel.json): core 0's channel 0 is the console,
@@ -38,7 +40,15 @@ class ParticleManConfig {
     this.workerBytes = 64 * 1024,
     this.clockHz = 25000000,
     this.consoleBaud = 1000000,
+    this.ioCore = false,
   });
+
+  /// Whether the system has the I/O core and the Ethernet MAC (step 2)
+  final bool ioCore;
+
+  /// The I/O core and its memory (boot_and_memory.md 5.3)
+  static const ioCoreId = 1;
+  static const ioBytes = 8 * 1024;
 
   /// The Pano G2's first build (PM-690, step 1): core 0 and three workers on
   /// block RAM, as psim's kernel test (kernel.json), its memories cut to
@@ -53,7 +63,7 @@ class ParticleManConfig {
   List<int> get workerCores => [for (var i = 0; i < workers; i++) firstWorker + i];
 
   /// The cores on the ring, in its order
-  List<int> get ringOrder => [0, ...workerCores];
+  List<int> get ringOrder => [0, if (ioCore) ioCoreId, ...workerCores];
 
   /// Checks what the hardware can be built from (section 9.2's list)
   void validate() {
@@ -76,7 +86,26 @@ class ParticleManConfig {
   /// A core's configuration: the whole ISA (the kernel and programs are
   /// Action), wide fetch, no UARTs of its own (core 0's console is
   /// ParticleManConsole), the clock
-  CpuConfig cpu(int core) => CpuConfig(
+  /// The I/O core is the leanest (boot_and_memory.md 5.3): no multiplier,
+  /// divider, shadow bank, MBOX receive, WAIT, long branches or BEXTR with
+  /// numbers. (Its fetch stays wide: its memory is wired as the others'.)
+  CpuConfig cpu(int core) => ioCore && core == ioCoreId
+      ? CpuConfig(
+          coreId: core,
+          tcmSizeBytes: ioBytes,
+          enableUlx3sFtdiUart: false,
+          enableAuxGpioUart: false,
+          enableMultiplier: false,
+          enableDivider: false,
+          enableShadowBank: false,
+          enableMboxReceive: false,
+          enableWaitHalt: false,
+          enableLongBranches: false,
+          enableImmBextr: false,
+          enableWideFetch: true,
+          systemClockHz: clockHz,
+        )
+      : CpuConfig(
         coreId: core,
         tcmSizeBytes: core == 0 ? core0Bytes : workerBytes,
         enableUlx3sFtdiUart: false,

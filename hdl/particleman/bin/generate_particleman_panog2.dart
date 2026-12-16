@@ -1,34 +1,47 @@
 // =============================================================================
 // File: hdl/particleman/bin/generate_particleman_panog2.dart
-// Description: ParticleMan on the Pano G2 (phase 10, step 1): the system's
-//              SystemVerilog, its memories' bank files, and the board's
-//              top level (hdl/particle's panog2_board).
+// Description: ParticleMan on a board (phase 10): the system's
+//              SystemVerilog, its memories' bank files, and the board's top
+//              level and constraints (lib/particleman_board.dart, PM-699).
 // =============================================================================
 //
 // Usage (run from hdl/particleman; `make particleman-pano` does this):
 //   dart run bin/generate_particleman_panog2.dart --core0 <bin> --worker <bin>
-//       --out <dir> [--clock-hz 25000000] [--baud 1000000] [--workers 3]
-//       [--sim]
+//       --out <dir> [--io <bin>] [--board panog2c] [--phy-reset]
+//       [--clock-hz 25000000] [--baud 1000000] [--workers 3] [--sim]
+//       [--debug-counters]
+//
+// --io: the I/O core's image (build/particleman/io_net.bin): the system then
+// has the I/O core, the MAC and the MDIO port (step 2), and the board's top
+// level the PHY's MII and MDIO lines.
+//
+// A board with an SPI flash gets core 0's SPI flash port (PM-698), and its
+// top level the flash's lines; not with --sim, nor with --debug-counters,
+// which take the same channel (core 0's channel 3).
 //
 // --sim: for simulation (sim/tb_particleman.cpp), without the board's top
-// level, so any clock can be given.
+// level, so any clock can be given. --board: the board (PM-699; its file
+// gives the pins, the clock and the PHY). --phy-reset: keep the PHY in reset,
+// the system on the clock pin's 25 MHz (phase 10, step 1); without it the PHY
+// leaves reset and a PLL makes the system's clock from its 125 MHz (step 2).
 //
 // --core0: core 0's image from 0x100 (StubOS, then the kernel at
 // PmBootPoint: build/particleman/kernel/core0.bin); --worker: a worker's
 // (build/particleman/worker_stub.bin). Writes, in <dir>: particleman_core.sv
-// (ParticleManTop), panog2_board.v (the top level) and the memories' bank
-// files, which the Verilog loads by name ($readmemh), so they go beside it.
+// (ParticleManTop), particleman_board.v (the top level), particleman_board.ucf
+// (its constraints) and the memories' bank files, which the Verilog loads by
+// name ($readmemh), so they go beside it.
 
 import 'dart:io';
 
-import 'package:particle_rohd/panog2_board.dart';
 import 'package:particleman_rohd/particleman_rohd.dart';
 import 'package:rohd/rohd.dart';
 
 Never usage(String message) {
   stderr.writeln('generate_particleman_panog2: $message');
   stderr.writeln('usage: dart run bin/generate_particleman_panog2.dart --core0 <bin> '
-      '--worker <bin> --out <dir> [--clock-hz 25000000] [--baud 1000000] [--workers 3] [--sim] [--debug-counters]');
+      '--worker <bin> --out <dir> [--io <bin>] [--board panog2c] [--phy-reset] [--clock-hz 25000000] [--baud 1000000] '
+      '[--workers 3] [--sim] [--debug-counters]');
   exit(2);
 }
 
@@ -41,6 +54,9 @@ Future<void> main(List<String> args) async {
   var workers = 3;
   var sim = false;
   var debugCounters = false;
+  var boardName = ParticleManBoard.panoG2C.name;
+  var phyReset = false;
+  String? ioPath;
   for (var i = 0; i < args.length; i++) {
     String next() => i + 1 < args.length ? args[++i] : usage('${args[i]} needs a value');
     int number() => int.tryParse(next()) ?? usage('${args[i - 1]} needs a number');
@@ -61,6 +77,12 @@ Future<void> main(List<String> args) async {
         sim = true;
       case '--debug-counters':
         debugCounters = true;
+      case '--board':
+        boardName = next();
+      case '--phy-reset':
+        phyReset = true;
+      case '--io':
+        ioPath = next();
       default:
         usage('unknown option: ${args[i]}');
     }
@@ -68,7 +90,7 @@ Future<void> main(List<String> args) async {
   if (core0Path == null) usage('--core0 is required');
   if (workerPath == null) usage('--worker is required');
   if (outDir == null) usage('--out is required');
-  final config = ParticleManConfig(workers: workers, clockHz: clockHz, consoleBaud: baud);
+  final config = ParticleManConfig(workers: workers, clockHz: clockHz, consoleBaud: baud, ioCore: ioPath != null);
   try {
     config.validate();
   } on ArgumentError catch (e) {
@@ -76,12 +98,26 @@ Future<void> main(List<String> args) async {
   }
   final core0 = File(core0Path).readAsBytesSync();
   final worker = File(workerPath).readAsBytesSync();
+  final io = ioPath == null ? <int>[] : File(ioPath).readAsBytesSync();
+  if (io.length + ParticleManTop.imageBase > ParticleManConfig.ioBytes) {
+    usage('$ioPath (${io.length} bytes) doesn\'t fit the I/O core\'s ${ParticleManConfig.ioBytes}');
+  }
+  if (ioPath != null && phyReset) usage('--io needs the PHY out of reset (no --phy-reset)');
   if (core0.length + ParticleManTop.imageBase > config.core0Bytes) {
     usage('$core0Path (${core0.length} bytes) doesn\'t fit core 0\'s ${config.core0Bytes}');
   }
+  ParticleManBoard? board;
+  if (!sim) {
+    try {
+      board = ParticleManBoard.byName(boardName);
+    } on ArgumentError catch (e) {
+      usage('${e.message}');
+    }
+  }
+  final flash = board?.flash != null && !debugCounters;
   final dir = Directory(outDir)..createSync(recursive: true);
 
-  for (final e in ParticleManTop.memoryBankFiles(config, core0, worker).entries) {
+  for (final e in ParticleManTop.memoryBankFiles(config, core0, worker, io).entries) {
     File('${dir.path}/${e.key}').writeAsStringSync(e.value);
   }
   final top = ParticleManTop(
@@ -92,6 +128,14 @@ Future<void> main(List<String> args) async {
     config: config,
     core0Image: core0,
     workerImage: worker,
+    ioImage: io,
+    miiTxClk: config.ioCore ? Logic(name: 'mii_tx_clk') : null,
+    miiRxClk: config.ioCore ? Logic(name: 'mii_rx_clk') : null,
+    miiRxDv: config.ioCore ? Logic(name: 'mii_rx_dv') : null,
+    miiRxEr: config.ioCore ? Logic(name: 'mii_rx_er') : null,
+    miiRxd: config.ioCore ? Logic(name: 'mii_rxd', width: 4) : null,
+    mdioIn: config.ioCore ? Logic(name: 'mdio_in') : null,
+    flashMiso: flash ? Logic(name: 'flash_miso') : null,
     memInitDir: '.',
     debugCounters: debugCounters,
   );
@@ -102,15 +146,29 @@ Future<void> main(List<String> args) async {
         '${clockHz / 1e6} MHz, console at $baud baud (a bit every ${config.consoleBaudDivisor} cycles)');
     return;
   }
-  final String board;
+  final String verilog, ucf;
+  board!;
   try {
-    board = panoG2BoardVerilog(clockHz: clockHz, coreModule: top.definitionName);
+    verilog = board.topVerilog(
+        coreModule: top.definitionName, systemHz: clockHz, phyOut: !phyReset, ethernet: config.ioCore, flash: flash);
+    ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore, flash: flash);
   } on ArgumentError catch (e) {
     usage('${e.message}');
   }
-  File('${dir.path}/panog2_board.v').writeAsStringSync(board);
-  print('==> ParticleMan Pano G2 design written to ${dir.path}: panog2_board.v (top level) '
-      'and particleman_core.sv, ${clockHz / 1e6} MHz, console at $baud baud');
+  File('${dir.path}/particleman_board.v').writeAsStringSync(verilog);
+  File('${dir.path}/particleman_board.ucf').writeAsStringSync(ucf);
+  print('==> ParticleMan on the ${board.description} written to ${dir.path}: particleman_board.v '
+      '(top level), particleman_board.ucf and particleman_core.sv, ${clockHz / 1e6} MHz, '
+      'console at $baud baud');
+  print('    the PHY ${phyReset ? 'held in reset, the system on the clock pin' : 'out of reset, the system from a PLL on its ${board.clockHzPhyOut ~/ 1000000} MHz'}');
+  if (config.ioCore) {
+    print('    the I/O core (core 1): ${io.length} bytes in ${ParticleManConfig.ioBytes ~/ 1024} KiB, the MAC (MII) and MDIO');
+  }
+  if (flash) {
+    print('    core 0\'s SPI flash port (channel 3), for the factory MAC address');
+  } else if (board.flash != null) {
+    print('    no SPI flash port: the bring-up counters take its channel');
+  }
   print('    core 0: ${core0.length} bytes in ${config.core0Bytes ~/ 1024} KiB; '
       '${config.workers} workers (cores ${config.workerCores.join(', ')}), '
       '${config.workerBytes ~/ 1024} KiB each');
