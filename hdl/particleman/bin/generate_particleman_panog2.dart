@@ -15,6 +15,10 @@
 // has the I/O core, the MAC and the MDIO port (step 2), and the board's top
 // level the PHY's MII and MDIO lines.
 //
+// A board with an SPI flash gets core 0's SPI flash port (PM-698), and its
+// top level the flash's lines; not with --sim, nor with --debug-counters,
+// which take the same channel (core 0's channel 3).
+//
 // --sim: for simulation (sim/tb_particleman.cpp), without the board's top
 // level, so any clock can be given. --board: the board (PM-699; its file
 // gives the pins, the clock and the PHY). --phy-reset: keep the PHY in reset,
@@ -102,6 +106,15 @@ Future<void> main(List<String> args) async {
   if (core0.length + ParticleManTop.imageBase > config.core0Bytes) {
     usage('$core0Path (${core0.length} bytes) doesn\'t fit core 0\'s ${config.core0Bytes}');
   }
+  ParticleManBoard? board;
+  if (!sim) {
+    try {
+      board = ParticleManBoard.byName(boardName);
+    } on ArgumentError catch (e) {
+      usage('${e.message}');
+    }
+  }
+  final flash = board?.flash != null && !debugCounters;
   final dir = Directory(outDir)..createSync(recursive: true);
 
   for (final e in ParticleManTop.memoryBankFiles(config, core0, worker, io).entries) {
@@ -122,6 +135,7 @@ Future<void> main(List<String> args) async {
     miiRxEr: config.ioCore ? Logic(name: 'mii_rx_er') : null,
     miiRxd: config.ioCore ? Logic(name: 'mii_rxd', width: 4) : null,
     mdioIn: config.ioCore ? Logic(name: 'mdio_in') : null,
+    flashMiso: flash ? Logic(name: 'flash_miso') : null,
     memInitDir: '.',
     debugCounters: debugCounters,
   );
@@ -133,12 +147,11 @@ Future<void> main(List<String> args) async {
     return;
   }
   final String verilog, ucf;
-  final ParticleManBoard board;
+  board!;
   try {
-    board = ParticleManBoard.byName(boardName);
     verilog = board.topVerilog(
-        coreModule: top.definitionName, systemHz: clockHz, phyOut: !phyReset, ethernet: config.ioCore);
-    ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore);
+        coreModule: top.definitionName, systemHz: clockHz, phyOut: !phyReset, ethernet: config.ioCore, flash: flash);
+    ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore, flash: flash);
   } on ArgumentError catch (e) {
     usage('${e.message}');
   }
@@ -150,6 +163,11 @@ Future<void> main(List<String> args) async {
   print('    the PHY ${phyReset ? 'held in reset, the system on the clock pin' : 'out of reset, the system from a PLL on its ${board.clockHzPhyOut ~/ 1000000} MHz'}');
   if (config.ioCore) {
     print('    the I/O core (core 1): ${io.length} bytes in ${ParticleManConfig.ioBytes ~/ 1024} KiB, the MAC (MII) and MDIO');
+  }
+  if (flash) {
+    print('    core 0\'s SPI flash port (channel 3), for the factory MAC address');
+  } else if (board.flash != null) {
+    print('    no SPI flash port: the bring-up counters take its channel');
   }
   print('    core 0: ${core0.length} bytes in ${config.core0Bytes ~/ 1024} KiB; '
       '${config.workers} workers (cores ${config.workerCores.join(', ')}), '

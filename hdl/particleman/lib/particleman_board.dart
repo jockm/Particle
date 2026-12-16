@@ -137,10 +137,11 @@ class ParticleManBoard {
   /// The constraints: the pins, and the clock pin's period divided by
   /// [timingMargin] (with a PLL, ISE carries it to the system clock, so the
   /// system keeps the same margin)
-  String ucf({required bool phyOut, bool ethernet = false}) {
+  String ucf({required bool phyOut, bool ethernet = false, bool flash = false}) {
     if (ethernet && (mii == null || !phyOut)) {
       throw ArgumentError('$name: Ethernet needs the PHY\'s pins, and the PHY out of reset');
     }
+    if (flash && this.flash == null) throw ArgumentError('$name has no SPI flash');
     final ns = 1e9 / clockPinHz(phyOut: phyOut) / timingMargin;
     String net(String n, String pin) => '${'NET "$n"'.padRight(15)} LOC = "$pin" | IOSTANDARD = LVCMOS33;';
     return '''
@@ -162,7 +163,7 @@ ${net('led_red', leds[0])}
 ${net('led_green', leds[1])}
 ${net('led_blue', leds[2])}
 ${phyResetPin == null ? '' : net('eth_rst_n', phyResetPin!)}
-${ethernet ? _miiUcf(net) : ''}${phyOut ? '''
+${ethernet ? _miiUcf(net) : ''}${flash ? _flashUcf(net) : ''}${phyOut ? '''
 # The PLL's reset and its LOCKED aren't timed: the reset waits on a counter
 # of the pin's clock, and LOCKED is taken into the system's clock through two
 # flip-flops (ISE would otherwise time a path from the counter, through the
@@ -202,6 +203,19 @@ TIMESPEC "TS_mii_rx_to_sys" = FROM "mii_rx" TO "sys" TIG;
 ''';
   }
 
+  /// The SPI flash (PM-698): read only, by core 0's port; its pins are the
+  /// FPGA's configuration pins, free once it is configured
+  String _flashUcf(String Function(String, String) net) {
+    final f = flash!;
+    return '''
+# The SPI flash (read only: core 0's SPI flash port, PM-698)
+${net('flash_cs_n', f.cs)}
+${net('flash_sck', f.sck)}
+${net('flash_mosi', f.mosi)}
+${net('flash_miso', f.miso)}
+''';
+  }
+
   /// The top level, `particleman_board`, around [coreModule]
   /// (ParticleManTop's definition). With [phyOut] the PHY leaves reset at
   /// once, and a PLL makes [systemHz] from its clock; the PLL is reset
@@ -212,7 +226,12 @@ TIMESPEC "TS_mii_rx_to_sys" = FROM "mii_rx" TO "sys" TIG;
   /// in reset (so red that stays on means no lock), green a heartbeat, blue
   /// the console's traffic.
   String topVerilog(
-      {required String coreModule, required int systemHz, required bool phyOut, bool ethernet = false}) {
+      {required String coreModule,
+      required int systemHz,
+      required bool phyOut,
+      bool ethernet = false,
+      bool flash = false}) {
+    if (flash && this.flash == null) throw ArgumentError('$name has no SPI flash');
     if (phyOut && phyResetPin == null) {
       throw ArgumentError('$name has no PHY reset to drive');
     }
@@ -226,7 +245,7 @@ TIMESPEC "TS_mii_rx_to_sys" = FROM "mii_rx" TO "sys" TIG;
     final pll = pinHz == systemHz ? null : Spartan6PllSettings.find(pinHz, systemHz);
     final ck = pll == null ? 'clk' : 'clk_sys';
     final debounce = systemHz ~/ 100; // 10 ms
-    final flash = systemHz ~/ 20; // 50 ms
+    final blink = systemHz ~/ 20; // 50 ms
     final settle = phyOut ? 22 : 4; // the pin's cycles to wait: 2^22, 34 ms at 125 MHz
     final pllText = pll == null
         ? '  wire locked_s2 = 1\'b1;\n'
@@ -283,7 +302,7 @@ module particleman_board (
   input  wire button,
   output wire led_red,
   output wire led_green,
-  output wire led_blue${phyResetPin == null ? '' : ',\n  output wire eth_rst_n'}${ethernet ? _miiPorts : ''}
+  output wire led_blue${phyResetPin == null ? '' : ',\n  output wire eth_rst_n'}${ethernet ? _miiPorts : ''}${flash ? _flashPorts : ''}
 );
 ${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${ethernet ? _miiWires : ''}$pllText
   // ---- The button: its idle level, then debounced presses ----
@@ -324,7 +343,7 @@ ${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${e
     .gpio_rx_pin(1'b1),
     .ftdi_tx_pin(uart_tx),
     .gpio_tx_pin(),
-    .leds()${ethernet ? _miiConnections : ''}
+    .leds()${ethernet ? _miiConnections : ''}${flash ? _flashConnections : ''}
   );${ethernet ? _miiBuffers : ''}
 
   // ---- The light ----
@@ -337,7 +356,7 @@ ${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${e
     rx_s1 <= uart_rx;
     rx_s2 <= rx_s1;
     if (!rx_s2 || !uart_tx)
-      traffic <= 24'd$flash;
+      traffic <= 24'd$blink;
     else if (traffic != 24'd0)
       traffic <= traffic - 24'd1;
   end
@@ -349,6 +368,18 @@ endmodule
   }
 
   bool pinHzIsSystem({required bool phyOut, required int systemHz}) => clockPinHz(phyOut: phyOut) == systemHz;
+
+  static const _flashPorts = ''',
+  output wire flash_cs_n,
+  output wire flash_sck,
+  output wire flash_mosi,
+  input  wire flash_miso''';
+
+  static const _flashConnections = ''',
+    .flash_miso(flash_miso),
+    .flash_cs_n(flash_cs_n),
+    .flash_sck(flash_sck),
+    .flash_mosi(flash_mosi)''';
 
   static const _miiPorts = ''',
   input  wire mii_tx_clk,

@@ -145,6 +145,9 @@
 .if (PmChanCore0Workers) ^ (2)
     TRAP    15
 .endif
+.if (PmChanCore0Flash) ^ (3)
+    TRAP    15
+.endif
 .if (PmChanWorkerOs) ^ (1)
     TRAP    15
 .endif

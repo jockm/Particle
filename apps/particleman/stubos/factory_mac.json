@@ -1,0 +1,14 @@
+{
+  "topology": "point_to_point_fifo",
+  "cores": [
+    { "id": 0, "name": "core0", "binary": "../../../build/particleman/stubos.bin", "mem_size": 8388608,
+      "console_input": true,
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 1, "target_channel": 1 } ] },
+      "spi_flash": { "channel": 3, "image": "../../../build/particleman/factory_block.bin", "at": "0x6c0000" } },
+    { "id": 1, "name": "io", "binary": "../../../build/particleman/psim/io_net.bin",
+      "multiplier": false, "divider": false, "shadow_bank": false, "mbox_receive": false,
+      "wait_halt": false, "long_branches": false, "imm_bextr": false, "mem_size": 8192,
+      "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 1 } ] },
+      "frame_device": { "channel": 0, "mdio_channel": 2, "port": 0 } }
+  ]
+}

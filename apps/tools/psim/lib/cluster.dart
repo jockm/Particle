@@ -14,6 +14,7 @@ import "console_input.dart";
 import "core.dart";
 import "ring.dart";
 import "frame_device.dart";
+import "spi_flash_device.dart";
 import "udp_device.dart";
 
 /// A cluster configuration that cannot be used.
@@ -243,6 +244,34 @@ class Cluster {
         cores[i].statusDevices[m] = device.mdioStatus;
       }
       frameDevices.add(device);
+    }
+
+    // ParticleMan's SPI flash port on a channel of a core (PM-698)
+    for (var i = 0; i < cores.length; i++) {
+      final entry = coreList[i] as Map<String, dynamic>;
+      final spec = entry["spi_flash"];
+      if (spec == null) continue;
+      if (spec is! Map<String, dynamic>) throw ClusterConfigError("spi_flash of core ${ids[i]} must be a JSON object");
+      final ch = _int(spec["channel"], "spi_flash channel of core ${ids[i]}");
+      final routes = (entry["fifo_connections"] as Map?)?["tx"];
+      final routed = routes is List && routes.any((r) => r is Map && "${r["channel"]}" == "$ch");
+      if (ch < 1 || ch >= cores[i].fifos.length || cores[i].txDevices[ch] != null || routed) {
+        throw ClusterConfigError("core ${ids[i]}: spi_flash channel $ch is out of range or taken");
+      }
+      final flash = SpiFlashDevice(bytes: _int(spec["bytes"] ?? 8 * 1024 * 1024, "spi_flash bytes of core ${ids[i]}"));
+      final image = spec["image"];
+      if (image != null) {
+        if (image is! String) throw ClusterConfigError("spi_flash image of core ${ids[i]} must be a path");
+        final path = File(image).isAbsolute ? image : "$baseDir/$image";
+        if (!File(path).existsSync()) throw ClusterConfigError("core ${ids[i]}: spi_flash image $path not found");
+        try {
+          flash.placeFile(path, _int(spec["at"] ?? 0, "spi_flash at of core ${ids[i]}"));
+        } on RangeError catch (e) {
+          throw ClusterConfigError("core ${ids[i]}: spi_flash image $image: ${e.message}");
+        }
+      }
+      cores[i].txDevices[ch] = flash.command;
+      cores[i].statusDevices[ch] = flash.status;
     }
 
     // The host's input into channel 0 of one core

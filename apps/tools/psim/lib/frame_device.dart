@@ -278,6 +278,11 @@ class FrameDevice {
 
   void _learn(List<int> mac, List<int> ip) {
     final first = _boardIp == null;
+    // Which MAC address the board uses (its built-in one, the factory one
+    // StubOS read, or `mac`): said when it first shows or changes
+    if (_boardMac == null || !_same(_boardMac!, mac)) {
+      stdout.writeln("[SIM] $label: the board's MAC address is ${_mac(mac)}");
+    }
     _boardMac = List.of(mac);
     if (!_same(ip, [0, 0, 0, 0])) _boardIp = List.of(ip);
     if (first && _boardIp != null && pings > 0) _ping();

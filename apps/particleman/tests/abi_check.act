@@ -54,6 +54,7 @@ verify(abi.PmVectorUndefined == 15, "abi.PmVectorUndefined should be 15");
 verify(abi.PmChanConsole == 0, "abi.PmChanConsole should be 0");
 verify(abi.PmChanCore0Io == 1, "abi.PmChanCore0Io should be 1");
 verify(abi.PmChanCore0Workers == 2, "abi.PmChanCore0Workers should be 2");
+verify(abi.PmChanCore0Flash == 3, "abi.PmChanCore0Flash should be 3");
 verify(abi.PmChanWorkerOs == 1, "abi.PmChanWorkerOs should be 1");
 verify(abi.PmChanIoCore0 == 1, "abi.PmChanIoCore0 should be 1");
 verify(abi.PmChanIoDevice == 0, "abi.PmChanIoDevice should be 0");

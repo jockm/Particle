@@ -23,6 +23,8 @@
 //   core 0   channel 0: the console (ParticleManConsole, beside the network)
 //            channel 2: the workers (PmChanCore0Workers), routed by the
 //                       kernel's CONFIGs to the worker it grants
+//            channel 3: with flashMiso, the SPI flash port
+//                       (ParticleManSpiFlash, PmChanCore0Flash: PM-698)
 //   worker   channel 1: core 0 (PmChanWorkerOs)
 //            channels 2, 3: spawn's ends (PM-682), routed by the kernel
 //
@@ -52,6 +54,7 @@ import 'package:rohd/rohd.dart';
 import 'particleman_config.dart';
 import 'particleman_console.dart';
 import 'particleman_mdio.dart';
+import 'particleman_spi_flash.dart';
 import 'particleman_mii_mac.dart';
 
 class ParticleManTop extends Module {
@@ -107,6 +110,14 @@ class ParticleManTop extends Module {
   ParticleManMiiMac? mac;
   ParticleManMdio? mdio;
 
+  /// With the SPI flash port: its lines
+  Logic get flashCsN => output('flash_cs_n');
+  Logic get flashSck => output('flash_sck');
+  Logic get flashMosi => output('flash_mosi');
+
+  /// Core 0's SPI flash port (null without one)
+  ParticleManSpiFlash? flash;
+
   /// [core0Image] and [workerImage]: the bytes each memory holds from 0x100.
   /// With [memInitDir] the generated SystemVerilog loads them from bank
   /// files there instead (memoryBankFiles writes them), so the images can
@@ -126,6 +137,7 @@ class ParticleManTop extends Module {
     Logic? miiRxEr,
     Logic? miiRxd,
     Logic? mdioIn,
+    Logic? flashMiso,
     String? memInitDir,
     this.debugCounters = false,
     super.name = 'particleman_top',
@@ -153,6 +165,16 @@ class ParticleManTop extends Module {
       addOutput('mdc');
       addOutput('mdio_out');
       addOutput('mdio_oe');
+    }
+
+    // The SPI flash port is core 0's channel 3, which the bring-up counters
+    // also take: one or the other
+    if (flashMiso != null) {
+      if (debugCounters) throw ArgumentError('the SPI flash port and the bring-up counters both take core 0\'s channel 3');
+      flashMiso = addInput('flash_miso', flashMiso);
+      addOutput('flash_cs_n');
+      addOutput('flash_sck');
+      addOutput('flash_mosi');
     }
 
     final reset = (~resetN).named('reset');
@@ -293,9 +315,10 @@ class ParticleManTop extends Module {
       // Core 0's channel 0 is the console, beside the network; the I/O
       // core's channel 0 the MAC, its channel 2 the MDIO port
       final toConsole = isCore0 ? chan.eq(Const(0, width: 2)) : Const(0);
+      final toFlash = isCore0 && flashMiso != null ? chan.eq(Const(3, width: 2)) : Const(0);
       final toMac = isIo ? chan.eq(Const(0, width: 2)) : Const(0);
       final toMdio = isIo ? chan.eq(Const(2, width: 2)) : Const(0);
-      final local = toConsole | toMac | toMdio;
+      final local = toConsole | toFlash | toMac | toMdio;
       final netPushEn = pushEn & ~local;
       final netPopEn = popEn & ~local;
       if (debugCounters) popTap[id]! <= netPopEn;
@@ -383,7 +406,11 @@ class ParticleManTop extends Module {
       // core) whether or not there is one, and a 0 would read as a word
       final unused = [
         for (var c = 0; c < 4; c++)
-          if (channels[c].rx == null && channels[c].tx == null && !(isCore0 && c == 0) && !(isIo && (c == 0 || c == 2))) c
+          if (channels[c].rx == null &&
+              channels[c].tx == null &&
+              !(isCore0 && (c == 0 || (c == 3 && flashMiso != null))) &&
+              !(isIo && (c == 0 || c == 2)))
+            c
       ];
       final isUnused = unused.isEmpty
           ? Const(0)
@@ -413,7 +440,23 @@ class ParticleManTop extends Module {
           baudDivisor: config.consoleBaudDivisor,
         );
         popData <= mux(toConsole, console.popData, ni.popData);
-        status <= mux(toConsole, console.statusWord, netStatus);
+        if (flashMiso != null) {
+          final f = ParticleManSpiFlash(
+            clk: clk,
+            reset: reset,
+            cmdEn: pushEn & toFlash,
+            cmd: pushData,
+            miso: flashMiso,
+            name: 'core0_flash',
+          );
+          flash = f;
+          status <= mux(toConsole, console.statusWord, mux(toFlash, f.statusWord, netStatus));
+          flashCsN <= f.csN;
+          flashSck <= f.sck;
+          flashMosi <= f.mosi;
+        } else {
+          status <= mux(toConsole, console.statusWord, netStatus);
+        }
         pushWait <= mux(toConsole, console.pushWait, ni.pushWait);
         ftdiTxPin <= console.txPin;
       } else if (isIo) {

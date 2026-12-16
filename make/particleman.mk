@@ -27,8 +27,16 @@ PM_HEAP_START    := 0x7000
 PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOffset" { printf "0x%X", $$3 }' lib/particleman/abi/abi.inc)
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
+# The board (PM-699): its file, hdl/particleman/lib/particleman_board.dart,
+# gives the design's top level and constraints; StubOS takes the board's
+# constants as defines: where its factory data block may be in the SPI flash
+# (PM-697). The board file's factoryBlocks and these must agree (the HDL's
+# tests check it).
+PM_BOARD     ?= panog2c
+PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
+PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-unit
+.PHONY: test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-unit
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -45,6 +53,7 @@ particleman-help:
 	@echo "  make test-particleman-psim  - Phases 4-5: psim's UDP device, console input and NI_RESET; the I/O core's service"
 	@echo "  make test-particleman-os    - Phase 5: the test PARTICLE.OS (--type os), packed and booted at PmBootPoint"
 	@echo "  make test-particleman-stubos - Phase 5: StubOS's prompt, variables, list and boot, with console input"
+	@echo "  make test-particleman-factory-mac - Phase 10: StubOS reads the factory MAC address from the SPI flash"
 	@echo "  make test-particleman-boot THINSRV=<path to thinsrv>"
 	@echo "                              - Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (skipped without THINSRV)"
 	@echo "  make particleman-thinsrv-root - The folder apps/particleman/thinsrv/thinsrv.toml serves, with the test PARTICLE.OS"
@@ -341,12 +350,24 @@ test-particleman-os: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # when no key stops the countdown.
 PM_STUBOS_SRC := firmware/particleman/stubos/stubos.asm
 test-particleman-stubos: test-particleman-os
-	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
-	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . -D StubOsBootdevMem -o $(PM_BUILD_DIR)/stubos_bootmem.bin > /dev/null
+	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
+	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -D StubOsBootdevMem -o $(PM_BUILD_DIR)/stubos_bootmem.bin > /dev/null
 	@echo "----------------------------------------------------------------"
 	@$(PYTHON) apps/particleman/stubos/stubos_test.py $(PSIM) $(PM_BUILD_DIR)/stubos.bin \
 		$(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_TEST_OS) || { echo "[FAIL] ParticleMan StubOS tests"; exit 1; }
 	@echo "[PASS] ParticleMan StubOS tests"
+	@$(DOT_CLEAN_CMD)
+
+# Phase 10, step 2: StubOS reads the factory MAC address from the SPI flash
+# (PM-697, PM-698): factory_mac.json, StubOS with psim's spi_flash, and the
+# I/O core with its frame device, which shows the MAC address it uses
+test-particleman-factory-mac: test-particleman-stubos
+	@mkdir -p $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_net.bin > /dev/null
+	@echo "----------------------------------------------------------------"
+	@$(PYTHON) apps/particleman/stubos/factory_mac_test.py $(PSIM) apps/particleman/stubos/factory_mac.json \
+		$(PM_BUILD_DIR)/factory_block.bin || { echo "[FAIL] ParticleMan factory MAC address"; exit 1; }
+	@echo "[PASS] ParticleMan factory MAC address"
 	@$(DOT_CLEAN_CMD)
 
 # Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (PM-625).
@@ -695,7 +716,7 @@ PM_TREE_DIR := $(PM_BUILD_DIR)/boot_tree
 particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
 	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN) > /dev/null
-	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
+	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_IO_NET_BIN) > /dev/null
 
@@ -818,7 +839,7 @@ particleman-sim: particleman-firmware particleman-boot-tree
 	@$(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-window
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-window
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.
@@ -849,11 +870,9 @@ VERILATOR       ?= verilator
 # the kernel prints its bring-up traces (BoardTrace)
 PM_PANO_TRACE ?= 0
 PM_PANO_CORE0 := $(if $(filter 0,$(PM_PANO_TRACE)),$(PM_KERNEL_BUILD_DIR)/core0.bin,$(PM_PANO_BLD)/trace/core0.bin)
-# The board (PM-699): its file, hdl/particleman/lib/particleman_board.dart,
-# gives the design's top level and constraints. PM_PANO_PHY=reset keeps the
-# PHY in reset, the system on the clock pin's 25 MHz (step 1); otherwise the
-# PHY leaves reset and a PLL makes the system's clock from its 125 MHz.
-PM_BOARD     ?= panog2c
+# The board is PM_BOARD (above). PM_PANO_PHY=reset keeps the PHY in reset,
+# the system on the clock pin's 25 MHz (step 1); otherwise the PHY leaves
+# reset and a PLL makes the system's clock from its 125 MHz.
 PM_PANO_PHY  ?= out
 # PM_PANO_IO=0 builds without the I/O core and the MAC (step 2's first part)
 PM_PANO_IO   ?= 1
