@@ -2,7 +2,7 @@
 """StubOS boots PARTICLE.OS from a real thinsrv (make test-particleman-boot,
 PM-625): the end of phase 5.
 
-  boot_test.py PSIM CLUSTER_JSON PARTICLE_OS WORK_DIR [THINSRV]
+  boot_test.py PSIM CLUSTER_JSON PARTICLE_OS WORK_DIR [THINSRV] [--found ADDR]
 
 Without THINSRV (empty or left out) the test says it was skipped and passes.
 Otherwise it (PM-630):
@@ -120,6 +120,14 @@ def boot(name, psim, cluster, commands, expect):
 
 
 def main(argv):
+    # --found ADDR: where StubOS finds thinsrv by the broadcast (127.0.0.1
+    # through psim's udp_device; the frame device's host, 10.0.2.2, through
+    # its frame_device)
+    found_at = "127.0.0.1"
+    if "--found" in argv:
+        i = argv.index("--found")
+        found_at = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
     psim, cluster, os_image, work = argv[:4]
     thinsrv = argv[4] if len(argv) > 4 else ""
     if not thinsrv:
@@ -149,7 +157,7 @@ def main(argv):
                   f"set ip=127.0.0.1\nset port={port}\nboot thinsrv\n", tail)
         ok = boot("ip found by a broadcast", psim, cluster,
                   f"set port={port}\nboot thinsrv\n",
-                  [f"found thinsrv at 127.0.0.1:{port}"] + tail) and ok
+                  [f"found thinsrv at {found_at}:{port}"] + tail) and ok
         return 0 if ok else 1
     finally:
         server.terminate()

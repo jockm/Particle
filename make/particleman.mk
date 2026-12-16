@@ -249,6 +249,7 @@ test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # once each boot.
 PM_PSIM_DIR       := apps/particleman/psim
 PM_IO_SRC         := firmware/particleman/io/io_core.asm
+PM_IO_NET_SRC     := firmware/particleman/io/io_net.asm
 PM_PSIM_BUILD_DIR := $(PM_BUILD_DIR)/psim
 test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
@@ -256,6 +257,7 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 		$(PASM_BIN) "$$f" -I . -o $(PM_PSIM_BUILD_DIR)/$$(basename "$${f%.asm}").bin > /dev/null || exit 1; \
 	done
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_net.bin > /dev/null
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/echo.json (expect: the datagram back, unchanged)"
 	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port || \
@@ -264,6 +266,12 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@echo "Testing: $(PM_PSIM_DIR)/frame.json (expect: the frame device's ARP answer, then the datagram back in frames)"
 	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/frame.json $(PM_PSIM_BUILD_DIR)/frame.port || \
 		{ echo "[FAIL] ParticleMan psim tests: the frame device"; exit 1; }
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_PSIM_DIR)/io_net.json (expect: io_net.asm on frames: the Status, 3 pings answered, the datagram back)"
+	@out=$$($(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/io_net.json $(PM_PSIM_BUILD_DIR)/io_net.port --until core0); code=$$?; \
+	echo "$$out"; \
+	if [ $$code -ne 0 ] || ! echo "$$out" | grep -qF "ping reply from 192.168.1.2, seq 3"; then \
+		echo "[FAIL] ParticleMan psim tests: the I/O service on frames"; exit 1; fi
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/io_service.json (expect: the Status core 0 asked for, then the datagram back)"
 	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/io_service.json $(PM_PSIM_BUILD_DIR)/io_service.port --until core0 || \
@@ -291,6 +299,14 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	if ! echo "$$line" | grep -qF "R1=0x0000600D" || [ -z "$$cycles" ] || \
 		[ $$cycles -lt 135000 ] || [ $$cycles -gt 165000 ]; then \
 		echo "[FAIL] ParticleMan psim tests: the I/O core's ticks (cycles: $$cycles)"; exit 1; fi
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_PSIM_DIR)/io_net_tick.json (expect: the same ticks from io_net.asm on frames)"
+	@out=$$($(PSIM) -C $(PM_PSIM_DIR)/io_net_tick.json --max-cycles 1000000); \
+	line=$$(echo "$$out" | grep "core0: Reset Trap 0"); echo "$$line"; \
+	cycles=$$(echo "$$line" | sed -n 's/.*Cycles=\([0-9]*\).*/\1/p'); \
+	if ! echo "$$line" | grep -qF "R1=0x0000600D" || [ -z "$$cycles" ] || \
+		[ $$cycles -lt 135000 ] || [ $$cycles -gt 165000 ]; then \
+		echo "[FAIL] ParticleMan psim tests: io_net.asm's ticks (cycles: $$cycles)"; exit 1; fi
 	@echo "[PASS] ParticleMan psim tests"
 	@$(DOT_CLEAN_CMD)
 
@@ -340,6 +356,7 @@ THINSRV ?=
 test-particleman-boot: test-particleman-stubos
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_net.bin > /dev/null
 	@echo "----------------------------------------------------------------"
 	@if [ -z "$(THINSRV)" ]; then \
 		echo "[SKIP] ParticleMan boot from thinsrv: give THINSRV=<path to thinsrv> to run it"; \
@@ -347,6 +364,11 @@ test-particleman-boot: test-particleman-stubos
 		$(PYTHON) apps/particleman/stubos/boot_test.py $(PSIM) apps/particleman/stubos/boot.json \
 			$(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan boot from thinsrv"; exit 1; }; \
 		echo "[PASS] ParticleMan boot from thinsrv"; \
+		echo "----------------------------------------------------------------"; \
+		$(PYTHON) apps/particleman/stubos/boot_test.py $(PSIM) apps/particleman/stubos/boot_frames.json \
+			$(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv_frames "$(THINSRV)" --found 10.0.2.2 || \
+			{ echo "[FAIL] ParticleMan boot from thinsrv, in frames"; exit 1; }; \
+		echo "[PASS] ParticleMan boot from thinsrv, in frames (io_net.asm, psim's frame device)"; \
 	fi
 	@$(DOT_CLEAN_CMD)
 

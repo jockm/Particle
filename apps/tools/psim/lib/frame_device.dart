@@ -89,8 +89,11 @@ class FrameDevice {
   List<int>? _boardMac;
   List<int>? _boardIp;
 
-  /// The board's UDP port, per remote port of 127.0.0.1 it last wrote to
+  /// The board's UDP port, and the address it wrote to, per remote port it
+  /// last wrote to (an answer comes from that address: 127.0.0.1 when the
+  /// board wrote there, the host's when it wrote to the host or a broadcast)
   final Map<int, int> _boardPortFor = {};
+  final Map<int, List<int>> _remoteIpFor = {};
   int _lastBoardPort = 0;
 
   int framesIn = 0, framesOut = 0, pingsSent = 0, pingReplies = 0;
@@ -216,6 +219,7 @@ class FrameDevice {
       _lastBoardPort = sport;
       // The host and broadcasts are 127.0.0.1; any other address is itself
       final toHost = _same(dstIp, hostIp) || dstIp[3] == 255;
+      _remoteIpFor[dport] = toHost ? hostIp : List.of(dstIp);
       final to = toHost ? InternetAddress.loopbackIPv4 : InternetAddress.fromRawAddress(Uint8List.fromList(dstIp));
       _socket?.send(payload, to, dport);
     } else if (proto == 1 && body.length >= 8) {
@@ -275,7 +279,7 @@ class FrameDevice {
       ..[4] = (8 + n) >> 8
       ..[5] = (8 + n) & 0xFF
       ..setRange(8, 8 + n, d.data);
-    _send(_ether(mac, 0x0800, _ipHeader(17, hostIp, ip, udp)));
+    _send(_ether(mac, 0x0800, _ipHeader(17, _remoteIpFor[sport] ?? hostIp, ip, udp)));
   }
 
   // ---- Frames ----
