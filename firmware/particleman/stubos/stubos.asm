@@ -620,9 +620,9 @@ _EnvGet:
 ; ---------------------------------------------------------------------------
 _sBanner0:     .asciz "\n\n"
 _sBanner1:     .asciz "   ______       __   ____  ____\n"
-_sBanner2:     .asciz "  / __/ /___ __/ /  / __ \/ __/\n"
-_sBanner3:     .asciz " _\ \/ __/ // / _ \/ /_/ /\ \  \n"
-_sBanner4:     .asciz "/___/\__/\_,_/_.__/\____/___/  \n"
+_sBanner2:     .asciz "  / __/ /___ __/ /  / __ \\/ __/\n"
+_sBanner3:     .asciz " _\\ \\/ __/ // / _ \\/ /_/ /\\ \\  \n"
+_sBanner4:     .asciz "/___/\\__/\\_,_/_.__/\\____/___/  \n"
                                
 _sBanner:     .asciz "\nStubOS for ParticleMan v0.1\n"
 
