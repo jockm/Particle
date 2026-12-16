@@ -139,7 +139,7 @@ def busy_at(text, where):
 def check_run(text, name, args, size, words):
     total = sum(pad_word(i) for i in range(words)) & 0xFFFFFFFF
     return check_lines(text, name, [
-        "ParticleMan kernel", "thinsrv: session open",
+        "ParticleMan Kernel", "thinsrv: session open",
         f"worker 2: started, {size} bytes",
         f"prog_load: args {name} {args}",
         f"prog_load: {words} words, sum 0x{total:08X}",
@@ -217,7 +217,7 @@ def main(argv):
                             [("worker2", rs["_ReadStart"]), ("worker2", rs["_ReadEnd"])],
                             [("io", io["_poll"], io["_tickDue"])])
         if not check_lines(read_text, "prog_read", [
-                "ParticleMan kernel", "thinsrv: session open", "worker 2: started",
+                "ParticleMan Kernel", "thinsrv: session open", "worker 2: started",
                 f"prog_read: {READ_BYTES} bytes",
                 f"prog_read: hash 0x{big_hash(data):08X}",
                 "worker 2: exit 0x00002EAD", "every program has ended"]):

@@ -367,7 +367,7 @@ PM_KERNEL_DIR       := firmware/particleman/kernel
 PM_KERNEL_TEST_DIR  := apps/particleman/kernel
 PM_KERNEL_BUILD_DIR := $(PM_BUILD_DIR)/kernel
 # The background program's lines come in any order with prog_hello's
-PM_KERNEL_LINES     := "ParticleMan kernel" "worker 3: started" "worker 2: started" \
+PM_KERNEL_LINES     := "ParticleMan Kernel" "worker 3: started" "worker 2: started" \
 	"hello from worker 2" "args: prog_hello one two" "bootdev=mem" \
 	"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz" \
 	"type a line" "read: typed by hand" "worker 2: exit 0x0000002A" "every program has ended"
@@ -410,7 +410,7 @@ test-particleman-kernel: test-particleman-stub test-particleman-stubos
 # driver. files_test.py writes thinsrv's configuration, starts it, and checks
 # the console's lines. Without THINSRV it is skipped, and passes.
 PM_FILES_BUILD_DIR := $(PM_BUILD_DIR)/kernel_files
-PM_FILES_LINES := "Booting PARTICLE.OS from thinsrv" "ParticleMan kernel" "thinsrv: session open" \
+PM_FILES_LINES := "Booting PARTICLE.OS from thinsrv" "ParticleMan Kernel" "thinsrv: session open" \
 	"worker 2: started" "hello from thinsrv" "read 5019 bytes, the pattern right" "at 6: from" \
 	"meta: 5019 bytes" "out.txt: written by prog_files" "entries: 3" "missing.txt: not found" \
 	"worker 2: exit 0x0000003A" "every program has ended"
@@ -876,7 +876,7 @@ particleman-pano: test-particleman-kernel particleman-firmware
 # The kernel test on the hardware: the same design at 1 MHz (StubOS's
 # countdown short, as in psim's kernel.json), its console at 100,000 baud,
 # in Verilator with sim/tb_particleman.cpp. Skipped without Verilator.
-PM_HDL_LINES := "StubOS for ParticleMan" "Booting PARTICLE.OS from mem" "ParticleMan kernel" \
+PM_HDL_LINES := "StubOS for ParticleMan" "Booting PARTICLE.OS from mem" "ParticleMan Kernel" \
 	"hello from worker 2" "args: prog_hello one two" "worker 3: exit 0x00000007" \
 	"type a line" "read: typed by hand" "worker 2: exit 0x0000002A" "every program has ended"
 test-particleman-hdl: test-particleman-kernel particleman-firmware

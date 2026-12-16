@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import files_test  # noqa: E402
 
 TIMEOUT = 120.0
-SERIAL = ["Booting PARTICLE.OS from thinsrv", "ParticleMan kernel", "thinsrv: session open",
+SERIAL = ["Booting PARTICLE.OS from thinsrv", "ParticleMan Kernel", "thinsrv: session open",
           "console: on thinsrv", "console: the kernel has ended, back on the serial port"]
 NOT_ON_SERIAL = ["hello from worker 2", "type a line"]
 WINDOW = ["worker 2: started", "hello from worker 2", "args: prog_hello one two",
