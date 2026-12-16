@@ -818,6 +818,22 @@ VERILATOR       ?= verilator
 # the kernel prints its bring-up traces (BoardTrace)
 PM_PANO_TRACE ?= 0
 PM_PANO_CORE0 := $(if $(filter 0,$(PM_PANO_TRACE)),$(PM_KERNEL_BUILD_DIR)/core0.bin,$(PM_PANO_BLD)/trace/core0.bin)
+# The ISE build of a ParticleMan design: as the main Makefile's pano_build,
+# with ParticleMan's own constraints (PM_PANO_UCF: the same pins, the clock
+# constrained to 32 ns for margin at 25 MHz, PM-693). $(1) the design, $(2)
+# where its .v is, $(3) the top module, $(4) other files the build needs.
+PM_PANO_UCF := hdl/particleman/boards/panog2/particleman_panog2.ucf
+define pm_pano_build
+	@mkdir -p $(PANO_BLD)
+	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/$(1)"
+	@scp -q $(2)/$(1).v $(PM_PANO_UCF) $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(1)/
+	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1) ($(notdir $(PM_PANO_UCF)))"
+	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' bash ise_build.sh $(1) $(PANO_PART) $(notdir $(PM_PANO_UCF)) $(1).v"
+	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$(f)) $(PANO_BLD)/
+	@echo "$(PANO_BLD)/$(1).bit" > $(PANO_LAST)
+	@echo "==> Bitstream: $(PANO_BLD)/$(1).bit (reports beside it); make pano-prog loads it"
+endef
+
 particleman-pano: test-particleman-kernel particleman-firmware
 	@command -v $(SV2V) > /dev/null || { echo "[FAIL] $(SV2V) not found: install it (macOS: brew install sv2v), or give SV2V=..."; exit 1; }
 	@mkdir -p $(PM_PANO_BLD)
@@ -842,7 +858,7 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@# The VM's shared folder can keep the last build's xst and _ngo busy
 	@# ("Text file busy"), so the last build's folder is moved aside first
 	@$(PANO_SSH) "cd $(PANO_DIR) 2> /dev/null && if [ -d panog2_particleman ]; then mv panog2_particleman stale_panog2_particleman_$$(date +%s); fi; true"
-	$(call pano_build,panog2_particleman,,$(PM_PANO_BLD),panog2_uart.ucf,panog2_board,$(PM_PANO_FILES))
+	$(call pm_pano_build,panog2_particleman,$(PM_PANO_BLD),panog2_board,$(PM_PANO_FILES))
 	@echo "    ParticleMan, the kernel test, at $(PANO_CLOCK_HZ) Hz; console at $(PANO_BAUD) baud"
 
 # The kernel test on the hardware: the same design at 1 MHz (StubOS's

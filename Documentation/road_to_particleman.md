@@ -175,6 +175,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-690 | On the Pano G2, the smallest working system first, then a step at a time: block RAM, then Ethernet, then DDR2 and caches, then about 16 cores ([boards.md](ParticleMan/boards.md)). | Answer |
 | PM-691 | DDR2 through the Spartan-6's hard memory controllers, from ISE's MIG, a black box to ROHD. | Answer |
 | PM-692 | `NiStatus.both` (`FIFO.STAT` on a two-way channel) is made in `hdl/particle` by this line, additively: no design that doesn't use it changes. | Answer |
+| PM-693 | Builds that hang on the board: ParticleMan gets its own constraints, the clock at 32 ns for 8 ns of margin at 25 MHz; then step 2 (Ethernet), which drives the PHY's reset (R11) and settles the clock question. | Answer (C) |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -207,7 +208,7 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 ## 15. Open questions
 
-None: everything to PM-692 is answered (section [2](#2-decisions-so-far)).
+None: everything to PM-693 is answered (section [2](#2-decisions-so-far)).
 
 Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-640**.
 

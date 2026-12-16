@@ -70,7 +70,7 @@ The build with those counters (minimum period 30.6 ns) ran the whole kernel test
 - the clock, which the Ethernet PHY gives only while held in reset by R11, a pin no ParticleMan design drives (only the FPGA's weak pull-down on unused pins holds it low);
 - the timing margin, which varies from build to build.
 
-PM-693 is about guarding against both. Verilator at the board's timing (25 MHz, 1,000,000 baud) runs the test through without a hang. StubOS's prompt takes commands on the board, so the console works both ways.
+PM-693 (C): ParticleMan has its own constraints, `hdl/particleman/boards/panog2/particleman_panog2.ucf`. The pins are `panog2_uart.ucf`'s, and the clock is constrained to 32 ns instead of 40, so every build keeps at least 8 ns of margin at 25 MHz. `make particleman-pano` builds with it (`PM_PANO_UCF`). If ISE can't meet 32 ns, the next try is 34. Then step 2, which drives R11 and so settles the clock question. Verilator at the board's timing (25 MHz, 1,000,000 baud) runs the test through without a hang. StubOS's prompt takes commands on the board, so the console works both ways.
 
 ## 4. Requests to the speed line
 
