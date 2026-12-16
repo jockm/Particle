@@ -63,6 +63,26 @@ class ParticleManTop extends Module {
 
   late final ParticleManConsole console;
 
+  /// Bring-up counters (boards.md 3.1): packets counted where they join and
+  /// leave the ring, which core 0 reads as its unused channel 3's FIFO.STAT
+  /// after storing the counter's number to [debugSelectRegister]. Off, the
+  /// design is as without them.
+  final bool debugCounters;
+
+  /// The store that chooses the counter channel 3's FIFO.STAT gives
+  static const debugSelectRegister = 0xFFFFFF20;
+
+  /// The counters, by number: what each counts (16 bits, wrapping)
+  static const debugCounterNames = [
+    'CREDIT packets arriving at core 0',
+    'credits they carry',
+    'CREDIT packets core 2 sends', 'CREDIT packets core 3 sends', 'CREDIT packets core 4 sends',
+    'CREDIT packets arriving at core 2', 'CREDIT packets arriving at core 3', 'CREDIT packets arriving at core 4',
+    'DATA packets core 0 sends',
+    'DATA packets arriving at core 2', 'DATA packets arriving at core 3', 'DATA packets arriving at core 4',
+    'CONFIG packets arriving at core 0',
+  ];
+
   Logic get ftdiTxPin => output('ftdi_tx_pin');
   Logic get gpioTxPin => output('gpio_tx_pin');
   Logic get leds => output('leds');
@@ -80,6 +100,7 @@ class ParticleManTop extends Module {
     required List<int> core0Image,
     required List<int> workerImage,
     String? memInitDir,
+    this.debugCounters = false,
     super.name = 'particleman_top',
   }) : super(definitionName: 'particleman_top') {
     config.validate();
@@ -128,6 +149,51 @@ class ParticleManTop extends Module {
     for (var r = 0; r < n; r++) {
       ringOut[r] <= routers[r].ringOut;
       ringOutValid[r] <= routers[r].ringOutValid;
+    }
+
+    // The bring-up counters (debugCounters): what each router's core sends
+    // (taken onto the ring) and gets (ejected), by type
+    Logic? debugWord;
+    final debugSelect = Logic(name: 'debug_select', width: 4);
+    if (debugCounters) {
+      Logic isType(Logic p, int t) => NocPacket.type(p).eq(Const(t, width: 3));
+      Logic sent(int id, int t) {
+        final r = ringOrder.indexOf(id);
+        return r < 0 ? Const(0) : routers[r].injectTaken & ringInjectValid[r] & isType(ringInject[r], t);
+      }
+      Logic got(int id, int t) {
+        final r = ringOrder.indexOf(id);
+        return r < 0 ? Const(0) : routers[r].ejectValid & isType(routers[r].eject, t);
+      }
+      final r0 = ringOrder.indexOf(0);
+      final events = <Logic>[
+        got(0, NocPacket.credit),
+        got(0, NocPacket.credit), // counts the credits (below)
+        sent(2, NocPacket.credit), sent(3, NocPacket.credit), sent(4, NocPacket.credit),
+        got(2, NocPacket.credit), got(3, NocPacket.credit), got(4, NocPacket.credit),
+        sent(0, NocPacket.data),
+        got(2, NocPacket.data), got(3, NocPacket.data), got(4, NocPacket.data),
+        got(0, NocPacket.config),
+      ];
+      final counts = [
+        for (var k = 0; k < events.length; k++) Logic(name: 'debug_count_$k', width: 16),
+      ];
+      Sequential(clk, reset: reset, [
+        for (var k = 0; k < events.length; k++)
+          If(events[k], then: [
+            counts[k] <
+                counts[k] +
+                    (k == 1
+                        ? NocPacket.payload(routers[r0].eject).getRange(0, 16)
+                        : Const(1, width: 16)),
+          ]),
+      ]);
+      debugWord = Logic(name: 'debug_word', width: 32);
+      Logic word = Const(0, width: 16);
+      for (var k = events.length - 1; k >= 0; k--) {
+        word = mux(debugSelect.eq(Const(k, width: 4)), counts[k], word);
+      }
+      debugWord <= word.zeroExtend(32);
     }
 
     // -------------------------------------------------------------------------
@@ -227,7 +293,15 @@ class ParticleManTop extends Module {
       final isUnused = unused.isEmpty
           ? Const(0)
           : unused.map((c) => chan.eq(Const(c, width: 2))).reduce((a, b) => a | b);
-      final netStatus = mux(isUnused, Const(1, width: 32), ni.statusWord);
+      Logic netStatus = mux(isUnused, Const(1, width: 32), ni.statusWord);
+      if (isCore0 && debugWord != null) {
+        Sequential(clk, reset: reset, [
+          If(stWe & stAddr.eq(Const(debugSelectRegister, width: 32)), then: [
+            debugSelect < stWData.slice(3, 0),
+          ]),
+        ]);
+        netStatus = mux(chan.eq(Const(3, width: 2)), debugWord, netStatus);
+      }
 
       // The FIFO port's answers: the console's on core 0's channel 0
       final popData = Logic(name: w('fifo_pop_data'), width: 32);

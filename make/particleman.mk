@@ -834,7 +834,8 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	fi
 	@cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart \
 		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BIN) \
-		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD)
+		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD) \
+		$(if $(filter 0,$(PM_PANO_TRACE)),,--debug-counters)
 	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
 	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v
 	@cat $(PM_PANO_BLD)/panog2_board.v $(PM_PANO_BLD)/particleman_core.v > $(PM_PANO_BLD)/panog2_particleman.v

@@ -28,7 +28,7 @@ import 'package:rohd/rohd.dart';
 Never usage(String message) {
   stderr.writeln('generate_particleman_panog2: $message');
   stderr.writeln('usage: dart run bin/generate_particleman_panog2.dart --core0 <bin> '
-      '--worker <bin> --out <dir> [--clock-hz 25000000] [--baud 1000000] [--workers 3] [--sim]');
+      '--worker <bin> --out <dir> [--clock-hz 25000000] [--baud 1000000] [--workers 3] [--sim] [--debug-counters]');
   exit(2);
 }
 
@@ -40,6 +40,7 @@ Future<void> main(List<String> args) async {
   var baud = 1000000;
   var workers = 3;
   var sim = false;
+  var debugCounters = false;
   for (var i = 0; i < args.length; i++) {
     String next() => i + 1 < args.length ? args[++i] : usage('${args[i]} needs a value');
     int number() => int.tryParse(next()) ?? usage('${args[i - 1]} needs a number');
@@ -58,6 +59,8 @@ Future<void> main(List<String> args) async {
         workers = number();
       case '--sim':
         sim = true;
+      case '--debug-counters':
+        debugCounters = true;
       default:
         usage('unknown option: ${args[i]}');
     }
@@ -90,6 +93,7 @@ Future<void> main(List<String> args) async {
     core0Image: core0,
     workerImage: worker,
     memInitDir: '.',
+    debugCounters: debugCounters,
   );
   await top.build();
   File('${dir.path}/particleman_core.sv').writeAsStringSync(top.dumpSystemVerilog());

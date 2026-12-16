@@ -58,7 +58,11 @@ The first traced run on the board stopped after the Load notify: the kernel's fi
 - the `CONFIG`: the words go to the old route (worker 2's channel 1, which nothing reads);
 - the Load notify (`MBOX`): worker 3 never reads them.
 
-When a word won't go, the trace kernel now sends the `MBOX` again, then the `CONFIG`, and says which one let the word go. Verilator at the board's timing (25 MHz, 1,000,000 baud) runs the test through without a hang. StubOS's prompt takes commands on the board, so the console works both ways.
+When a word won't go, the trace kernel now sends the `MBOX` again, then the `CONFIG`, and says which one let the word go.
+
+In the next run every load stopped after exactly 256 words. Sending the `MBOX` again didn't help; sending the `CONFIG` again did, each time, because a new route starts with 256 credits. So both loads arrived whole, but no credits came back to core 0. The design is right in simulation: Verilator runs the same SystemVerilog, and the same sv2v Verilog that ISE builds, without a hang. So the board does something the simulation doesn't.
+
+To see where the credits go, `PM_PANO_TRACE=1` now also builds the design with bring-up counters (`generate_particleman_panog2.dart --debug-counters`; off, the design is unchanged). They count the packets each core sends onto the ring and gets from it, by type. Core 0 reads them through its unused channel 3 (`HwDebug`: a store of the counter's number to 0xFFFFFF20, then `FIFO.STAT` 3). The trace kernel prints them after each load and when a word won't go. In Verilator, after worker 3's load, they read: 445 `CREDIT` packets in at core 0 (445 credits), 445 out of core 3, and 445 `DATA` packets out of core 0 and in at core 3. Verilator at the board's timing (25 MHz, 1,000,000 baud) runs the test through without a hang. StubOS's prompt takes commands on the board, so the console works both ways.
 
 ## 4. Requests to the speed line
 

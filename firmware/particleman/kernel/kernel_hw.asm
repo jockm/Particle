@@ -889,6 +889,21 @@ _HwStat:
     FIFO.STAT R1, R1
     RRET
 
+; asm u32 HwDebug(u32 n): bring-up counter n of a ParticleMan board design
+; built with its counters (generate_particleman_panog2.dart --debug-counters;
+; PM_PANO_TRACE=1): a store of n to 0xFFFFFF20 chooses it, and channel 3's
+; FIFO.STAT gives it. Without them it gives 1 (the unused channel's status).
+_HwDebug:
+    LDIS    R2, 0xFF20                  ; 0xFFFFFF20 (LOAD32 would overwrite R14)
+    ST32    (R2), R1
+    LD      R3, R3                      ; time for the store to choose it
+    LD      R3, R3
+    LD      R3, R3
+    LD      R3, R3
+    LDI     R1, 3
+    FIFO.STAT R1, R1
+    RRET
+
 ; asm u32 HwTryPut(u32 channel, u32 value): one FIFO.TRYW of `value` to
 ; `channel`: 1 when the word went, 0 when the channel was full (BoardTrace).
 _HwTryPut:

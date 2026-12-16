@@ -30,6 +30,7 @@ asm void HwConfig(u32 word);
 asm void HwPut(u32 channel, u32 value);
 asm u32 HwEmpty(u32 channel);
 asm u32 HwStat(u32 channel);
+asm u32 HwDebug(u32 n);
 asm u32 HwTryPut(u32 channel, u32 value);
 asm void HwSleep();
 asm void HwMask();
@@ -819,6 +820,24 @@ void traceSays(string s) {
     putHex(HwStat(abi.PmChanCore0Workers));
     puts("\n");
 }
+// The board design's bring-up counters (HwDebug), on two lines
+void traceCounters() {
+    puts("trace: credit packets: in at 0 ");
+    putDec(HwDebug(0));
+    puts(" (credits ");
+    putDec(HwDebug(1));
+    puts("); out of 2/3/4 ");
+    putDec(HwDebug(2)); puts("/"); putDec(HwDebug(3)); puts("/"); putDec(HwDebug(4));
+    puts("; in at 2/3/4 ");
+    putDec(HwDebug(5)); puts("/"); putDec(HwDebug(6)); puts("/"); putDec(HwDebug(7));
+    puts("\ntrace: data packets: out of 0 ");
+    putDec(HwDebug(8));
+    puts("; in at 2/3/4 ");
+    putDec(HwDebug(9)); puts("/"); putDec(HwDebug(10)); puts("/"); putDec(HwDebug(11));
+    puts("; CONFIG packets in at 0 ");
+    putDec(HwDebug(12));
+    puts("\n");
+}
 void tracePut(u32 word) {
     u32 tries = 0;
     u32 step = 0;                       // 1: MBOX sent again; 2: CONFIG too
@@ -830,6 +849,7 @@ void tracePut(u32 word) {
                 puts("trace: word ");
                 putDec(tracePuts);
                 traceSays(" won't go");
+                traceCounters();
                 HwMbox(traceMbox, traceCore | (abi.PmVectorNotify << 8));
                 traceSays("trace: the Load notify sent again (MBOX)");
                 step = 1;
@@ -846,6 +866,7 @@ void tracePut(u32 word) {
     }
     if (step == 1) traceSays("trace: the word went after the MBOX was sent again");
     if (step >= 2) traceSays("trace: the word went after the CONFIG was sent again");
+    if (step >= 1) traceCounters();
     tracePuts = tracePuts + 1;
 }
 
@@ -929,6 +950,7 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
             puts(" words\n");
         }
     }
+    if (BoardTrace != 0) traceCounters();
     started(core, words * 4);
 }
 
