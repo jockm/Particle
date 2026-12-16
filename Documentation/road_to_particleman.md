@@ -176,6 +176,10 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-691 | DDR2 through the Spartan-6's hard memory controllers, from ISE's MIG, a black box to ROHD. | Answer |
 | PM-692 | `NiStatus.both` (`FIFO.STAT` on a two-way channel) is made in `hdl/particle` by this line, additively: no design that doesn't use it changes. | Answer |
 | PM-693 | Builds that hang on the board: ParticleMan gets its own constraints, the clock at 32 ns for 8 ns of margin at 25 MHz; then step 2 (Ethernet), which drives the PHY's reset (R11) and settles the clock question. | Answer (C) |
+| PM-694 | Step 2's order: the clock on the board first (the PHY out of reset, a PLL, the kernel test again), then the MAC in Verilator with a loopback, then frames, ARP and IP in psim, then a ping on the board, then StubOS's ThinServer boot. | Answer |
+| PM-695 | The MAC is ParticleMan's own small MII MAC in ROHD, with only what the firmware uses (616). | Answer |
+| PM-696 | The I/O core's firmware sets the PHY up for 100 Mbit/s, through a small MDIO port. | Answer |
+| PM-697 | The board's MAC address: the factory address from the SPI flash where the board has one (on the Pano G2, the factory data block, as pano_ldr reads it), otherwise a fixed locally administered default; StubOS's `mac` variable overrides it. What a board has is chosen at build time, in the HDL and the software, so another board (a Colorlight) is a set of options ([boards.md](ParticleMan/boards.md), 2). | Answer |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -208,9 +212,14 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 ## 15. Open questions
 
-None: everything to PM-693 is answered (section [2](#2-decisions-so-far)).
+Phase 10, step 2 (Ethernet, [boards.md](ParticleMan/boards.md), 1):
 
-Still to find out, not to decide: where the Pano G2's MAC address comes from, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-640**.
+| # | Question | Options (recommended first) |
+|---|---|---|
+| PM-698 | Which core reads the SPI flash | A: core 0 (StubOS reads the factory address and, later, keeps its variables there), through a small read-only SPI port. B: the I/O core |
+| PM-699 | How a build says which board it is for | A: one name, `PM_BOARD` (`panog2c` first), choosing a board file in `hdl/particleman` (pins, PHY, flash) and the same board's constants for the firmware (StubOS, the I/O core). B: separate options for each feature |
+
+Still to find out, not to decide: which of `0x6b0000` and `0x6c0000` holds a rev C Pano G2's factory data block, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-640**.
 
 ---
 
