@@ -1,5 +1,7 @@
-// hdl/particleman's tests: the configuration's checks, the system builds,
-// and the console sends what core 0 writes and takes what it receives.
+// hdl/particleman's tests: the board file, the configuration's checks, the
+// system builds, the console sends what core 0 writes and takes what it
+// receives, the MAC's transmitter looped into its receiver, and the MDIO
+// port's frames.
 // The whole system runs the kernel test in Verilator (make
 // test-particleman-hdl): ROHD's simulator is too slow for it.
 
@@ -173,5 +175,217 @@ void main() {
     expect(console.statusWord.value.toInt() & 1, equals(0));
     expect(console.popData.value.toInt() & 0xFF, equals(0x41));
     await Simulator.endSimulation();
+  });
+
+  group('the MAC (PM-695), its transmitter looped into its receiver', () {
+    // The words a frame is sent as: the length, then the bytes after two of
+    // padding, four to a word, network order
+    List<int> pack(List<int> bytes) {
+      final padded = [0, 0, ...bytes];
+      while (padded.length % 4 != 0) {
+        padded.add(0);
+      }
+      return [
+        for (var i = 0; i < padded.length; i += 4)
+          (padded[i] << 24) | (padded[i + 1] << 16) | (padded[i + 2] << 8) | padded[i + 3],
+      ];
+    }
+
+    List<int> unpack(List<int> words) => [
+          for (final w in words) ...[(w >> 24) & 0xFF, (w >> 16) & 0xFF, (w >> 8) & 0xFF, w & 0xFF],
+        ];
+
+    // Sends [frames] and returns the frames received (bytes, FCS last), with
+    // [corrupt] flipping one bit of the line at that PHY clock cycle of the first
+    Future<List<List<int>>> loop(List<List<int>> frames, {int? corrupt}) async {
+      final clk = SimpleClockGenerator(10).clk; // the system's
+      final phy = SimpleClockGenerator(14).clk; // the PHY's, TX_CLK and RX_CLK
+      final reset = Logic(name: 'reset');
+      final pushEn = Logic(name: 'push_en');
+      final pushData = Logic(name: 'push_data', width: 32);
+      final popEn = Logic(name: 'pop_en');
+      final txEn = Logic(name: 'tx_en_line');
+      final txd = Logic(name: 'txd_line', width: 4);
+      final flip = Logic(name: 'flip');
+      final mac = ParticleManMiiMac(
+        clk: clk,
+        reset: reset,
+        pushEn: pushEn,
+        pushData: pushData,
+        popEn: popEn,
+        txClk: phy,
+        rxClk: phy,
+        rxDv: txEn,
+        rxEr: Const(0),
+        rxd: txd ^ [Const(0, width: 3), flip].swizzle(),
+      );
+      txEn <= mac.txEn;
+      txd <= mac.txd;
+      await mac.build();
+      reset.inject(1);
+      pushEn.inject(0);
+      pushData.inject(0);
+      popEn.inject(0);
+      flip.inject(0);
+      Simulator.setMaxSimTime(400000);
+      unawaited(Simulator.run());
+      Future<void> cycles(int n) async {
+        for (var i = 0; i < n; i++) {
+          await clk.nextPosedge;
+        }
+      }
+
+      await cycles(4);
+      reset.inject(0);
+      await cycles(8);
+      if (corrupt != null) {
+        var n = 0;
+        phy.posedge.listen((_) {
+          n++;
+          flip.inject(n == corrupt ? 1 : 0);
+        });
+      }
+      for (final f in frames) {
+        for (final w in [f.length, ...pack(f)]) {
+          pushEn.inject(1);
+          pushData.inject(w);
+          await cycles(1);
+          while (mac.pushWait.value.toInt() == 1) {
+            await cycles(1);
+          }
+        }
+        pushEn.inject(0);
+      }
+      // Each frame takes about (16 + 2 * max(60, n) + 8 + 24) TX_CLK cycles
+      var phyCycles = 0;
+      for (final f in frames) {
+        phyCycles += 48 + 2 * (f.length < 60 ? 60 : f.length) + 20;
+      }
+      await cycles(phyCycles * 14 ~/ 10 + 200);
+      final got = <List<int>>[];
+      Future<int> pop() async {
+        final w = mac.popData.value.toInt();
+        popEn.inject(1);
+        await cycles(1);
+        popEn.inject(0);
+        await cycles(1);
+        return w;
+      }
+
+      while (mac.statusWord.value.toInt() & 1 == 0) {
+        final header = await pop();
+        final len = header & 0xFFFF;
+        final words = header >> 16;
+        final body = <int>[for (var i = 0; i < words; i++) await pop()];
+        final bytes = unpack(body).sublist(2, 2 + len + 4);
+        got.add(bytes);
+      }
+      await Simulator.endSimulation();
+      return got;
+    }
+
+    List<int> frame(int n, int seed) => [for (var i = 0; i < n; i++) (i * 7 + seed) & 0xFF];
+
+    List<int> withFcs(List<int> bytes) {
+      final crc = particleManCrc32(bytes);
+      return [...bytes, crc & 0xFF, (crc >> 8) & 0xFF, (crc >> 16) & 0xFF, crc >> 24];
+    }
+
+    test('a 61-byte frame comes back whole, with its FCS', () async {
+      final f = frame(61, 3);
+      final got = await loop([f]);
+      expect(got.length, equals(1));
+      expect(got[0], equals(withFcs(f)));
+    });
+
+    test('a short frame is padded with zeros to 60 bytes', () async {
+      final f = frame(20, 9);
+      final got = await loop([f]);
+      expect(got.length, equals(1));
+      expect(got[0], equals(withFcs([...f, for (var i = 20; i < 60; i++) 0])));
+    });
+
+    test('two frames back to back', () async {
+      final a = frame(64, 1), b = frame(100, 2);
+      final got = await loop([a, b]);
+      expect(got.length, equals(2));
+      expect(got[0], equals(withFcs(a)));
+      expect(got[1], equals(withFcs(b)));
+    });
+
+    test('a frame with a bit flipped on the line is dropped, the next one kept', () async {
+      final b = frame(70, 6);
+      final got = await loop([frame(60, 5), b], corrupt: 60);
+      expect(got.length, equals(1));
+      expect(got[0], equals(withFcs(b)));
+    });
+  });
+
+  group('the MDIO port (PM-696)', () {
+    // Runs one command; returns the bits on the line as MDC rose (while the
+    // MAC drove it) and the status word after. A read's PHY answers [answer]
+    Future<(List<int>, int)> run(int cmd, {int answer = 0}) async {
+      final clk = SimpleClockGenerator(2).clk;
+      final reset = Logic(name: 'reset');
+      final cmdEn = Logic(name: 'cmd_en');
+      final cmdW = Logic(name: 'cmd', width: 32);
+      final mdioIn = Logic(name: 'mdio_in');
+      final m = ParticleManMdio(clk: clk, reset: reset, cmdEn: cmdEn, cmd: cmdW, mdioIn: mdioIn);
+      await m.build();
+      reset.inject(1);
+      cmdEn.inject(0);
+      cmdW.inject(0);
+      mdioIn.inject(1);
+      Simulator.setMaxSimTime(20000);
+      unawaited(Simulator.run());
+      Future<void> cycles(int n) async {
+        for (var i = 0; i < n; i++) {
+          await clk.nextPosedge;
+        }
+      }
+
+      await cycles(3);
+      reset.inject(0);
+      final seen = <int>[];
+      var rises = 0;
+      m.mdc.posedge.listen((_) {
+        if (m.mdioOe.value.toInt() == 1) seen.add(m.mdioOut.value.toInt());
+        rises++;
+      });
+      // The PHY drives a read's data after MDC rises: bit k of the frame
+      // (48..63) is there for the k-th rise
+      m.mdc.negedge.listen((_) {
+        final k = rises; // the next rise's bit
+        if (k >= 48 && k < 64) mdioIn.inject((answer >> (63 - k)) & 1);
+      });
+      cmdEn.inject(1);
+      cmdW.inject(cmd);
+      await cycles(1);
+      cmdEn.inject(0);
+      await cycles(64 * 2 * ParticleManMdio.halfPeriod + 20);
+      final status = m.statusWord.value.toInt();
+      await Simulator.endSimulation();
+      return (seen, status);
+    }
+
+    List<int> bits(int v, int n) => [for (var i = n - 1; i >= 0; i--) (v >> i) & 1];
+
+    test('a write: preamble, 01, 01, the PHY, the register, 10, the data', () async {
+      final (seen, status) = await run((1 << 30) | (3 << 25) | (9 << 20) | 0x1E00);
+      expect(seen, equals([
+        ...List.filled(32, 1), ...bits(1, 2), ...bits(1, 2), ...bits(3, 5), ...bits(9, 5),
+        ...bits(2, 2), ...bits(0x1E00, 16),
+      ]));
+      expect(status >> 31, equals(0));
+    });
+
+    test('a read: the MAC lets go at the turnaround and takes the PHY\'s 16 bits', () async {
+      final (seen, status) = await run((2 << 30) | (1 << 25) | (2 << 20), answer: 0x0141);
+      expect(seen, equals([
+        ...List.filled(32, 1), ...bits(1, 2), ...bits(2, 2), ...bits(1, 5), ...bits(2, 5),
+      ]));
+      expect(status & 0xFFFF, equals(0x0141));
+      expect(status >> 31, equals(0));
+    });
   });
 }
