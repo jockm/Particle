@@ -11,9 +11,9 @@
 //
 //   diff file1 file2
 //
-// Each file is kept as a hash and an offset a line, not its text, so the
-// lines can be many on a worker's small memory; the changed lines are read
-// again to be printed. The longest common subsequence comes from
+// Each file is kept as a hash and an offset a line, not its text, and the
+// changed lines are read again to be printed: the files can be as long as
+// the worker's memory has room for 9 bytes a line. The longest common subsequence comes from
 // Hirschberg's method, which needs two rows of scores at a time. It ends
 // with 0 when the files are the same, 1 when they differ, 2 at an error.
 
@@ -23,8 +23,6 @@ import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/lib/particleman/term";
 import "github.com/jockm/Particle/lib/particleman/text";
 
-const u32 MaxLines = 4000;
-
 type File {
     u32 hash[];             // Each line's hash
     u32 start[];            // Where each line starts
@@ -32,15 +30,15 @@ type File {
     u32 lines;
 }
 
-string args[4][128];
+string args[4][256];
 File a;
 File b;
 
-// FNV-1a, a line at a time
-(u32, u32) load(string path, File f) {
+// Loads `path` into `f`, a hash (FNV-1a) and an offset a line: the error
+u32 load(string path, File f) {
     text.Reader r;
     u32 e = r.open(path);
-    if (e != 0) return (0, e);
+    if (e != 0) return e;
     f.hash = u32.createArray(64);
     f.start = u32.createArray(64);
     f.lines = 0;
@@ -52,10 +50,6 @@ File b;
         u32 c = r.byte();
         if (c == 256 || c == 10) {
             if (c == 256 && !inLine) break;
-            if (f.lines == MaxLines) {
-                r.close();
-                return (1, 0);
-            }
             if (f.lines == f.hash.len) {
                 f.hash.resize(f.lines * 2);
                 f.start.resize(f.lines * 2);
@@ -75,7 +69,7 @@ File b;
     }
     r.close();
     f.kept = u8.createArray(f.lines + 1);
-    return (0, 0);
+    return 0;
 }
 
 bool same(u32 i, u32 j) {
@@ -234,16 +228,9 @@ bool report(u32 ha, u32 hb) {
 
 // Loads `path` into `f`, or says why it can't
 bool loaded(string path, File f) {
-    (u32 big, u32 e) = load(path, f);
+    u32 e = load(path, f);
     if (e != 0) {
         term.fail("diff", path, e);
-        return false;
-    }
-    if (big != 0) {
-        term.puts("diff: ");
-        term.puts(path);
-        term.puts(": more than 4000 lines\n");
-        term.flush();
         return false;
     }
     return true;

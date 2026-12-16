@@ -1,0 +1,30 @@
+.\" ParticleMan's manual: grep
+.bo 1
+.ce 1
+GREP - print the lines that match
+.sh USAGE
+.in 4
+.nf
+grep [-i] [-v] [-n] [-c] [-l] pattern [file ...]
+.fi
+.sh DESCRIPTION
+.in 4
+Prints each line that holds the pattern. A pattern with * or ? in it must
+match the whole line instead: * stands for any run of characters, ? for
+any one. With more than one file, each line starts with its file's name.
+With no file, grep reads what is typed, up to Ctrl-D.
+
+The shell splits arguments at spaces, so a pattern can't hold one: use ?
+in its place.
+.sh OPTIONS
+.in 4
+.nf
+-i   ignore case
+-v   the lines that don't match
+-n   each line's number before it
+-c   only how many lines matched
+-l   only the names of the files with a match
+.fi
+.sh EXIT STATUS
+.in 4
+0 when a line matched, 1 when none did, 2 at an error.

@@ -1,0 +1,152 @@
+// apps/particleman/prog/man/man.act
+// man (phase 11; PM-703): the manual. Each page is a runoff source,
+// /boot/doc/<topic>.rof, formatted with the roff package and shown a
+// screen at a time with the pager package (as more shows a file); a page
+// that fits on the screen is printed as it is. With no topic, it lists the
+// pages there are.
+//
+//   man [topic ...]
+//
+// The pages are formatted to the screen's width (at most 72 columns). It
+// ends with 0, or 1 when a page isn't there.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/pager";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/roff";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+const string Dir = "/boot/doc";
+
+string args[64][256];
+string path[512];
+string source[4096];
+roff.Formatter f;
+ref string lines[];             // The formatted page
+u32 count;
+
+void keepLine(string s) {
+    if (count == lines.len) lines.resize(count * 2 + 16);
+    lines[count] = s;
+    count += 1;
+}
+
+void drawLine(u32 row) {
+    term.puts(lines[row]);
+}
+
+void freeLines() {
+    for (u32 i : 0..count) {
+        lines[i].destroy();
+    }
+    count = 0;
+}
+
+// The pages in /boot/doc, their names without ".rof", a few to a line
+u32 list() {
+    (u32 h, u32 e) = particleman.open(Dir, abi.PmOpenContainer);
+    if (e != abi.DeviceErrNone) {
+        term.fail("man", Dir, e);
+        return 1;
+    }
+    u8 entry[300];
+    (_, u32 cols) = term.size();
+    u32 perLine = Integer.max(cols / 16, 1);
+    u32 onLine = 0;
+    term.puts("The manual's pages (man <page>):\n");
+    while (true) {
+        (u32 got, u32 re) = particleman.readEntry(h, entry);
+        if (re != abi.DeviceErrNone || got <= abi.PmEntryBytes) break;
+        u32 end = abi.PmEntryBytes;
+        while (end < got && entry[end] != 0) {
+            end += 1;
+        }
+        u32 nameEnd = end;
+        if (end - abi.PmEntryBytes > 4 && entry[end - 4] == '.' && entry[end - 3] == 'r' &&
+            entry[end - 2] == 'o' && entry[end - 1] == 'f') {
+            nameEnd = end - 4;
+        } else {
+            continue;
+        }
+        u32 w = nameEnd - abi.PmEntryBytes;
+        term.puts("  ");
+        term.putBytes(entry[abi.PmEntryBytes..nameEnd]);
+        onLine += 1;
+        if (onLine == perLine) {
+            term.newline();
+            onLine = 0;
+        } else {
+            for (u32 i : w..14) {
+                term.put(' ');
+            }
+        }
+    }
+    if (onLine > 0) term.newline();
+    particleman.close(h);
+    term.flush();
+    return 0;
+}
+
+// Formats the page for `topic` into lines: the error
+u32 format(string topic, u32 width) {
+    path = Dir;
+    path.concat("/");
+    path.concat(topic);
+    path.concat(".rof");
+    text.Reader r;
+    u32 e = r.open(path);
+    if (e != 0) return e;
+    f.start(width, true, keepLine);
+    while (r.line(source)) {
+        f.feed(source);
+    }
+    f.finish();
+    r.close();
+    return 0;
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n < 2) return list();
+    (u32 rows, u32 cols) = term.size();
+    u32 width = Integer.min(72, cols - 1);
+    lines = string.createArray(64);
+    count = 0;
+    u32 status = 0;
+    for (u32 i : 1..n) {
+        u32 e = format(args[i], width);
+        if (e != 0) {
+            pager.close();
+            if (e == abi.DeviceErrNotFound) {
+                term.puts("man: no page for ");
+                term.puts(args[i]);
+                term.puts(" (man alone lists them)\n");
+            } else {
+                term.fail("man", path, e);
+            }
+            term.flush();
+            status = 1;
+            continue;
+        }
+        u32 what = pager.Next;
+        if (count < rows && n == 2) {
+            for (u32 k : 0..count) {
+                term.puts(lines[k]);
+                term.newline();
+            }
+            term.flush();
+        } else {
+            pager.open();
+            what = pager.run(count, drawLine, args[i], i, n - 1);
+        }
+        freeLines();
+        if (what == pager.Quit) break;
+    }
+    pager.close();
+    lines.destroyArray();
+    term.flush();
+    return status;
+}

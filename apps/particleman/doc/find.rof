@@ -1,0 +1,28 @@
+.\" ParticleMan's manual: find
+.bo 1
+.ce 1
+FIND - walk a directory tree
+.sh USAGE
+.in 4
+.nf
+find [dir] [-name pattern] [-type f|d]
+.fi
+.sh DESCRIPTION
+.in 4
+Prints the path of each entry under dir (the current directory when it
+isn't given) that matches, each directory's entries after it. -name keeps
+the entries whose name matches the pattern, with * and ? as grep has
+them; -type keeps files (f) or directories (d). With neither, every entry
+is printed, the start too.
+
+A process has 8 handles, so find reads each directory and closes it
+before it walks its subdirectories.
+.sh EXAMPLES
+.in 4
+.nf
+find /boot/doc -name *.rof
+find . -type d
+.fi
+.sh EXIT STATUS
+.in 4
+0, or 1 when a directory couldn't be read.

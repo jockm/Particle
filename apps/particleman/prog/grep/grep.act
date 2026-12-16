@@ -17,8 +17,8 @@ package main;
 import "github.com/jockm/Particle/lib/particleman/term";
 import "github.com/jockm/Particle/lib/particleman/text";
 
-string args[16][128];
-string line[512];
+string args[64][256];
+string line[4096];
 bool caseless = false;
 bool invert = false;
 bool numbers = false;

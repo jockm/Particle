@@ -1,0 +1,73 @@
+// apps/particleman/prog/roff/roff.act
+// roff (phase 11): formats runoff source (the roff package's directives)
+// and prints it: each file in turn, or what is typed up to Ctrl-D.
+//
+//   roff [-w width] [-n] [file ...]
+//
+// -w sets the right margin (72, or less on a narrow screen); a page's own
+// .rm changes it. -n leaves out the bold and underline sequences. It ends
+// with 0, or 1 when a file couldn't be read.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/roff";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+string args[64][256];
+string line[4096];
+roff.Formatter f;
+
+void putLine(string s) {
+    term.puts(s);
+    term.newline();
+}
+
+void format(text.Reader r) {
+    while (r.line(line)) {
+        f.feed(line);
+    }
+    f.finish();
+    term.flush();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    (_, u32 cols) = term.size();
+    u32 width = Integer.min(72, cols - 1);
+    bool ansi = true;
+    u32 first = 1;
+    while (first < n && text.isOption(args[first])) {
+        if (args[first].equals("-n")) {
+            ansi = false;
+            first += 1;
+        } else if (args[first].equals("-w") && first + 1 < n && text.number(args[first + 1], 0) >= 20) {
+            width = text.number(args[first + 1], 0);
+            first += 2;
+        } else {
+            term.puts("usage: roff [-w width] [-n] [file ...]\n");
+            term.flush();
+            return 2;
+        }
+    }
+    text.Reader r;
+    if (first == n) {
+        f.start(width, ansi, putLine);
+        r.console();
+        format(r);
+        return 0;
+    }
+    u32 status = 0;
+    for (u32 i : first..n) {
+        u32 e = r.open(args[i]);
+        if (e != 0) {
+            term.fail("roff", args[i], e);
+            status = 1;
+            continue;
+        }
+        f.start(width, ansi, putLine);
+        format(r);
+        r.close();
+    }
+    return status;
+}

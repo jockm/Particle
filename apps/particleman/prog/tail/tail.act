@@ -12,7 +12,7 @@ package main;
 import "github.com/jockm/Particle/lib/particleman/term";
 import "github.com/jockm/Particle/lib/particleman/text";
 
-string args[16][128];
+string args[64][256];
 
 // The lines of `path` (a last line without a newline counts too); the
 // error

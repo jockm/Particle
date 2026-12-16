@@ -72,6 +72,8 @@ Two packages that programs build into themselves, as they do `ui` (PM-702):
 * **`term`** (`lib/particleman/term`): what a program that treats the console as a terminal needs. Output is buffered: `put`, `puts`, `putBytes`, `putNum(v)` and `putNum(v, width)`, `putSigned`, `putHex`, `newline`, then `flush()`, which sends it in one OS call (reading a key flushes first). `putError(e)` says what a file call's error means, as the shell does, and `fail(program, what, e)` prints `program: what: why`. The screen, with ANSI (VT100) sequences: `clear`, `moveTo(row, col)` (from 0), `clearToEnd`, `showCursor`, `altScreen` (a full-screen program draws there, and the shell's lines come back when it ends), `color(fg, bg)` with `Color`, `Bright` and `Default`, `bold`, `reverse`, `plain`, `bell`. `size()` is the screen's rows and columns: `LINES` and `COLUMNS` from the environment, 24 and 80 when they aren't set, since the console can't report its size. Keys: `raw()` and `cooked()` switch the console's mode (PM-640), and `key()` gives the next key: a character as itself, a Ctrl key as its control character (`ctrl('c')` is 3), `KeyEnter`, `KeyBackspace`, `KeyEscape`, and the arrows, Home, End, Page Up and Down, Insert and Delete decoded from their sequences (`KeyUp` and so on). An Escape is a key of its own when nothing came with it in the same read: a key's sequence arrives all at once.
 * **`text`** (`lib/particleman/text`): what the text tools share. `args(out)` puts the program's arguments into an array of strings (`string args[16][128]`), the program's name first; `isOption` and `number` help read them. A `Reader` gives a file (`open(path)`) or what is typed at the console up to Ctrl-D (`console()`) a byte at a time (`byte()`, 256 at the end) or a line at a time (`line(s)`). `matches(pattern, s, caseless)` matches the whole of `s` with `*` and `?`, and `find(s, needle, from, caseless)` finds a string in another.
 
+The programs aren't held to Mr OS's sizes: they keep what they need on the heap and grow it, so they take what the worker has, 64 KiB of block RAM today and megabytes once the cores have DDR2 (phase 10, step 3). Their fixed buffers are generous (a line of 4 KiB, 64 arguments).
+
 There are no pipes yet (phase 12), so a tool given no file reads what is typed. The kernel splits a command line at spaces and has no quotes, so an argument can't hold a space.
 
 ## The text tools (phase 11)
@@ -82,8 +84,15 @@ There are no pipes yet (phase 12), so a tool given no file reads what is typed. 
 | `grep` | `grep [-i] [-v] [-n] [-c] [-l] pattern [file ...]` | The lines that hold `pattern`; with `*` or `?` in it, the lines it matches whole. Ends with 0 when a line matched, 1 when none did |
 | `tail` | `tail [-n count] file ...` | The last lines (10); reads the file twice, so it keeps nothing |
 | `find` | `find [dir] [-name pattern] [-type f\|d]` | Walks the tree; reads each directory and closes it before going into its subdirectories, as a process has 8 handles |
-| `diff` | `diff file1 file2` | The classic format (`2c2`, `3a4`, `12d13`). Keeps a hash and an offset a line (up to 4,000), finds the longest common subsequence with Hirschberg's method in two rows of scores, and reads the changed lines again to print them |
+| `diff` | `diff file1 file2` | The classic format (`2c2`, `3a4`, `12d13`). Keeps a hash and an offset a line (as many as memory holds), finds the longest common subsequence with Hirschberg's method in two rows of scores, and reads the changed lines again to print them |
 | `more` | `more file ...` | A file that fits is printed; a longer one is shown on the alternate screen: Space, `b`, Enter, `k`, the arrows, Page Up and Down, `g`, `G`, Home, End, `n` (the next file), `q` |
+
+| `roff` | `roff [-w width] [-n] [file ...]` | Formats runoff source with the `roff` package: Mr OS's directives (`.fi`, `.nf`, `.br`, `.sp`, `.bp`, `.in`, `.ti`, `.ce`, `.rm`, `.bo`, `.ul`, `.sh`, `.\"`); bold and underline are ANSI sequences, which `-n` leaves out |
+| `man` | `man [topic ...]` | Formats `/boot/doc/<topic>.rof` with the `roff` package and shows it with the `pager` package; `man` alone lists the pages |
+
+`more` and `man` share the **`pager`** package (`lib/particleman/pager`): `open()` takes the screen (raw keys, the alternate screen), `run(count, draw, title, part, parts)` pages through `count` rows, each put on the screen by the program's `draw(row)`, and gives `Next` or `Quit`; `close()` gives the screen back. The **`roff`** package (`lib/particleman/roff`) is the formatting engine: a `Formatter`, started with a width, whether to use ANSI, and a function that takes each finished line; `feed` takes the source a line at a time, `finish` ends it.
+
+**The manual** (PM-703) is `apps/particleman/doc/<topic>.rof`, copied into the boot tree's `doc/`, which is `/boot/doc`: a page for the shell, one for each program, and `intro`. A new program gets a page there too.
 
 `make test-particleman-prog-run THINSRV=...` boots the boot tree in psim, runs each at the shell on files it makes, and checks what they print and how they end.
 

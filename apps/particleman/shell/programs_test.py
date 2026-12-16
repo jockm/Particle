@@ -45,7 +45,17 @@ FILES = {
     "work/long.txt": LONG,
     "work/sub/deep/x.txt": "x\n",
     "work/sub/y.dat": "y\n",
+    "work/fmt.rof": (".ce\nTitle\n.sp\n"
+                     "one two three four five six seven eight nine ten eleven\n"
+                     ".in 4\nalpha beta\n.nf\n  keep   this\n.fi\n.sh NEXT\nend\n"),
 }
+FORMATTED = ("            Title\n\n"
+             "one two three four five six\n"
+             "seven eight nine ten eleven\n"
+             "    alpha beta\n"
+             "      keep   this\n\n"
+             "NEXT\n"
+             "    end\n")
 
 
 def counts(s):
@@ -90,12 +100,20 @@ STEPS = [
     (PROMPT, "diff poem.txt poem.txt\n"),
     # more: a file that fits is printed; a longer one is paged
     (PROMPT, "more poem.txt\n"),
+    # roff and man
+    (PROMPT, "roff -n -w 30 fmt.rof\n"),
+    (PROMPT, "man\n"),
+    (PROMPT, "man wc\n"),
+    (PROMPT, "man nosuch\n"),
     (PROMPT, "set LINES 6\n"),
     (PROMPT, "more long.txt\n"),
     (" long.txt 16% ", " "),
     (" long.txt 33% ", ESC + "[A"),
     (" long.txt 30% ", "G"),
     (" long.txt (END) ", "q"),
+    (PROMPT, "man grep\n"),
+    (" grep ", " "),
+    (" grep ", "q"),
     (PROMPT, "echo done\n"),
 ]
 
@@ -125,11 +143,17 @@ WANT = [
     exit_line(1),
     "> diff poem.txt poem.txt\n", exit_line(0),
     "> more poem.txt\n", POEM, exit_line(0),
+    "> roff -n -w 30 fmt.rof\n", FORMATTED, exit_line(0),
+    "> man\n", "The manual's pages (man <page>):\n", "  diff", "  wc", exit_line(0),
+    "> man wc\n", "WC - count lines, words and bytes", "USAGE", "wc [-l] [-w] [-c] [file ...]",
+    "With none of them, all three.", exit_line(0),
+    "> man nosuch\n", "man: no page for nosuch (man alone lists them)", exit_line(1),
     "> more long.txt\n",
     "line 1", "line 5", " long.txt 16% ",
     "line 10", " long.txt 33% ",
     " long.txt 30% ",
     "line 30", " long.txt (END) ", exit_line(0),
+    "> man grep\n", "GREP - print the lines that match", " grep ", "% ", exit_line(0),
     "> echo done\ndone\n",
 ]
 

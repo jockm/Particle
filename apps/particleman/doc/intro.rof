@@ -1,0 +1,29 @@
+.\" ParticleMan's manual: intro
+.bo 1
+.ce 1
+INTRO - ParticleMan, and its manual
+.sh DESCRIPTION
+.in 4
+ParticleMan is an operating system for a cluster of Particle cores. Core 0
+runs the kernel and the shell; the I/O core talks to the network; each
+program runs on a worker core of its own, and can spawn processes on
+others. Files come from ThinServer, under /boot, and from drivers under
+/device.
+
+Each page of this manual is a runoff source in /boot/doc, which man
+formats and shows a screen at a time. man alone lists the pages.
+.sh PROGRAMS
+.in 4
+.nf
+wc       count lines, words and bytes
+grep     print the lines that hold a string or match a pattern
+tail     print the last lines of a file
+find     walk a directory tree
+diff     compare two files a line at a time
+more     show files a screen at a time
+roff     format runoff source
+man      show a page of this manual
+.fi
+.sh SEE ALSO
+.in 4
+man shell, man man, man roff

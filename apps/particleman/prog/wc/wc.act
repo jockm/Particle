@@ -19,7 +19,7 @@ type Counts {
     u32 bytes;
 }
 
-string args[16][128];
+string args[64][256];
 bool showLines = false;
 bool showWords = false;
 bool showBytes = false;

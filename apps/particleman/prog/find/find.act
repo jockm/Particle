@@ -20,12 +20,12 @@ import "github.com/jockm/Particle/lib/particleman/text";
 
 const u32 AnyType = 2;
 
-string args[16][128];
-string path[256];
-string pattern[128];
+string args[64][256];
+string path[1024];
+string pattern[256];
 bool byName = false;
 u32 wantType = AnyType;     // 0 files, 1 directories, AnyType either
-u8 entry[160];
+u8 entry[300];
 u32 status = 0;
 
 bool keep(string name, bool isDir) {
@@ -62,7 +62,7 @@ void walk(u32 depth) {
         if (re != abi.DeviceErrNone || got <= abi.PmEntryBytes) break;
         names.resize(count + 1);
         dirs.resize(count + 1);
-        string name[128];
+        string name[256];
         u32 i = abi.PmEntryBytes;
         u32 k = 0;
         while (i < got && entry[i] != 0 && k + 1 < name.capacity) {
@@ -84,7 +84,7 @@ void walk(u32 depth) {
             term.puts(path);
             term.newline();
         }
-        if (isDir && depth < 16) walk(depth + 1);
+        if (isDir && depth < 64) walk(depth + 1);
         leave(was);
         names[i].destroy();
     }

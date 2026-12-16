@@ -1,0 +1,27 @@
+.\" ParticleMan's manual: diff
+.bo 1
+.ce 1
+DIFF - compare two files a line at a time
+.sh USAGE
+.in 4
+.nf
+diff file1 file2
+.fi
+.sh DESCRIPTION
+.in 4
+Prints what changes the first file into the second, as the classic diff
+does: a line saying where, then the first file's lines after <, and the
+second's after >.
+.nf
+
+  3c3        line 3 of the first changes into line 3 of the second
+  7a8,9      after line 7 of the first, lines 8 and 9 of the second
+  12d13      line 12 of the first goes
+.fi
+
+diff keeps a hash and an offset for each line, not its text, and finds
+the longest run of lines the files have in common with Hirschberg's
+method. The changed lines are read again to be printed.
+.sh EXIT STATUS
+.in 4
+0 when the files are the same, 1 when they differ, 2 at an error.

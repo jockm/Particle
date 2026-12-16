@@ -823,6 +823,8 @@ test-particleman-prog-run: particleman-firmware particleman-boot-tree
 # as they are, folders and all; a file there replaces one of the same path
 # (programs.md, "Adding files to the boot tree").
 PM_BOOT_SHIPPED := firmware/particleman/boot/files
+# The manual's pages (PM-703): runoff sources, copied to /boot/doc for man
+PM_DOC_SRC := apps/particleman/doc
 particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
 	@rm -rf $(PM_TREE_DIR)
 	@mkdir -p $(PM_TREE_DIR)/os $(PM_TREE_DIR)/prog/mod $(PM_TREE_DIR)/test
@@ -833,6 +835,8 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@for f in $(PM_PROG_BUILD)/mod/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/mod/; done; true
 	@mkdir -p $(PM_TREE_DIR)/lib
 	@for f in $(PM_PROG_BUILD)/lib/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/lib/; done; true
+	@mkdir -p $(PM_TREE_DIR)/doc
+	@for f in $(PM_DOC_SRC)/*.rof; do case "$$f" in */._*) ;; *) [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/doc/;; esac; done; true
 	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_SHELL_BUILD_DIR)/prog_spawn.prg $(PM_SHELL_BUILD_DIR)/prog_spawn.talker.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/

@@ -19,7 +19,7 @@ import "github.com/jockm/Particle/lib/particleman/particleman";
 // first: how many there are (those past out.len are left out, and one
 // longer than its string is cut short)
 pub u32 args(string out[][]) {
-    u8 buf[512];
+    u8 buf[2048];
     (u32 n, _) = particleman.args(buf);
     u32 count = 0;
     u32 at = 0;
@@ -65,7 +65,7 @@ pub type Reader {
     bool ended;
     u32 at;
     u32 n;
-    u8 buf[512];
+    u8 buf[1024];
     pub u32 bytes;          // Read so far
 }
 

@@ -1,0 +1,126 @@
+// lib/particleman/pager/pager.act
+// The pager package (phase 11): a screen at a time of something made of
+// rows, on the alternate screen, with a prompt on the last line. more pages
+// files with it, and man formatted pages. The rows come from a function the
+// program gives, which writes row `row` to the screen (the cursor is at the
+// start of its line, and what it puts is flushed with the screen); the
+// pager knows only how many there are.
+//
+//   space, f, Page Down    the next screen (at the end: the next one)
+//   Enter, j, Down         the next row
+//   b, Page Up             the screen before
+//   k, Up                  the row before
+//   g, Home / G, End       the start / the end
+//   n                      the next one (file or page)
+//   q, Escape, Ctrl-C      quit
+
+package pager;
+
+import "github.com/jockm/Particle/lib/particleman/term";
+
+// Puts row `row` on the screen
+pub type DrawRow = fn(u32);
+
+// What run gives: the reader asked for the next one, or to quit
+pub const u32 Next = 1;
+pub const u32 Quit = 0;
+
+bool shown = false;
+
+// Takes the screen: raw keys, the alternate screen, no cursor
+pub void open() {
+    if (!shown) {
+        term.raw();
+        term.altScreen(true);
+        term.showCursor(false);
+        shown = true;
+    }
+}
+
+// Gives the screen back
+pub void close() {
+    if (shown) {
+        term.altScreen(false);
+        term.showCursor(true);
+        term.cooked();
+        term.flush();
+        shown = false;
+    }
+}
+
+void prompt(u32 top, u32 rows, u32 count, string title, u32 part, u32 parts) {
+    term.moveTo(rows - 1, 0);
+    term.reverse();
+    term.put(' ');
+    term.puts(title);
+    if (parts > 1) {
+        term.puts(" (");
+        term.putNum(part);
+        term.puts(" of ");
+        term.putNum(parts);
+        term.put(')');
+    }
+    u32 last = top + rows - 1;
+    if (last >= count) {
+        term.puts(" (END) ");
+    } else {
+        term.put(' ');
+        term.putNum(last * 100 / count);
+        term.puts("% ");
+    }
+    term.plain();
+    term.clearToEnd();
+}
+
+// Pages through `count` rows, drawn by `draw`, titled `title` (part `part`
+// of `parts`, when there are more than one): Next or Quit. open() first.
+pub u32 run(u32 count, DrawRow draw, string title, u32 part, u32 parts) {
+    (u32 rows, _) = term.size();
+    u32 page = rows - 1;
+    u32 bottom = 0;                 // The top row when the end is shown
+    if (count > page) bottom = count - page;
+    u32 top = 0;
+    while (true) {
+        term.clear();
+        for (u32 r : 0..page) {
+            if (top + r >= count) break;
+            term.moveTo(r, 0);
+            draw(top + r);
+        }
+        prompt(top, rows, count, title, part, parts);
+        term.flush();
+        switch (term.key()) {
+            case ' ': continue;
+            case 'f': continue;
+            case term.KeyPageDown:
+                if (top == bottom) return Next;
+                top = Integer.min(top + page, bottom);
+            case term.KeyEnter: continue;
+            case 'j': continue;
+            case term.KeyDown:
+                if (top < bottom) top += 1;
+            case 'b': continue;
+            case term.KeyPageUp:
+                if (top > page) {
+                    top -= page;
+                } else {
+                    top = 0;
+                }
+            case 'k': continue;
+            case term.KeyUp:
+                if (top > 0) top -= 1;
+            case 'g': continue;
+            case term.KeyHome:
+                top = 0;
+            case 'G': continue;
+            case term.KeyEnd:
+                top = bottom;
+            case 'n':
+                return Next;
+            case 'q': continue;
+            case term.KeyEscape: continue;
+            case 3:
+                return Quit;
+        }
+    }
+}
