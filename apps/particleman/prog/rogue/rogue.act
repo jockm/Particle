@@ -1,0 +1,578 @@
+// apps/particleman/prog/rogue/rogue.act
+// rogue (phase 11): a small rogue-like. Each level is rooms joined by
+// corridors, seen only where you have been: a lit room all at once, a
+// corridor a step at a time. Monsters grow stronger as you go down; they
+// come for you once they see you. Find the stairs (>) down, and the
+// Amulet (&) on depth 8 to win.
+//
+//   rogue [seed]
+//
+// Keys: hjkl or the arrows move, yubn diagonally; moving into a monster
+// fights it; . or s rests a turn; > goes down the stairs; q (or Ctrl-C)
+// quits. You pick up what you walk onto: $ gold, ! a potion (heals), /
+// a weapon (you hit harder). You heal slowly as you go.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/random";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+const u32 W = 70;
+const u32 H = 20;
+const u32 MapTop = 1;               // The map's first screen row
+
+// What a square is
+const u8 Rock = 0;
+const u8 Floor = 1;
+const u8 HWall = 2;
+const u8 VWall = 3;
+const u8 Door = 4;
+const u8 Corridor = 5;
+const u8 Stairs = 6;
+
+// What lies on a square
+const u8 Nothing = 0;
+const u8 Gold = 1;
+const u8 Potion = 2;
+const u8 Weapon = 3;
+const u8 Amulet = 4;
+
+const u32 AmuletDepth = 8;
+
+u8 map[H][W];
+u8 item[H][W];
+u32 amount[H][W];                   // Gold's
+bool seen[H][W];
+
+type Room {
+    u32 x;                          // Its floor: [x, x + w) by [y, y + h)
+    u32 y;
+    u32 w;
+    u32 h;
+}
+
+const u32 MaxRooms = 9;
+Room rooms[MaxRooms];
+u32 roomCount;
+
+type Monster {
+    u8 shape;
+    u32 x;
+    u32 y;
+    s32 hp;
+    u32 hit;                        // Its blows do 1 to this
+    bool awake;
+}
+
+const u32 MaxMonsters = 16;
+Monster monsters[MaxMonsters];
+u32 monsterCount;
+
+// The kinds: shape, name, hit points, blow, the first depth it comes on
+const u8 Shapes[8] = {'B', 'k', 'S', 'o', 'Z', 'T', 'W', 'D'};
+string names[8][12] = {"bat", "kobold", "snake", "orc", "zombie", "troll", "wraith", "dragon"};
+const u32 KindHp[8] = {3, 5, 8, 12, 16, 24, 30, 45};
+const u32 KindHit[8] = {2, 3, 4, 6, 7, 10, 12, 16};
+
+u32 px;
+u32 py;
+s32 hp;
+s32 maxHp;
+u32 strength;
+u32 gold;
+u32 depth;
+u32 turns;
+bool hasAmulet;
+bool dead;
+string message[160];
+random.Random rng;
+u32 seed;
+string args[4][64];
+
+void say(string s) {
+    if (message.len > 0) message.concat(" ");
+    message.concat(s);
+}
+
+// ---------------------------------------------------------------------------
+// A level
+// ---------------------------------------------------------------------------
+
+u32 range(u32 lo, u32 hi) {
+    return lo + rng.below(hi - lo + 1);
+}
+
+// The room whose floor holds (x, y), or MaxRooms
+u32 roomAt(u32 x, u32 y) {
+    for (u32 i : 0..roomCount) {
+        if (x >= rooms[i].x && x < rooms[i].x + rooms[i].w && y >= rooms[i].y && y < rooms[i].y + rooms[i].h) {
+            return i;
+        }
+    }
+    return MaxRooms;
+}
+
+// A corridor from (x1, y1) to (x2, y2): along, then up or down. Rock
+// becomes corridor, and a wall it passes a door.
+void dig(u32 x1, u32 y1, u32 x2, u32 y2) {
+    u32 x = x1;
+    u32 y = y1;
+    bool across = rng.chance(2);
+    while (x != x2 || y != y2) {
+        if ((across && x != x2) || y == y2) {
+            if (x < x2) {
+                x += 1;
+            } else {
+                x -= 1;
+            }
+        } else {
+            if (y < y2) {
+                y += 1;
+            } else {
+                y -= 1;
+            }
+        }
+        switch (map[y][x]) {
+            case Rock:  map[y][x] = Corridor;
+            case HWall: map[y][x] = Door;
+            case VWall: map[y][x] = Door;
+        }
+    }
+}
+
+// A random floor square no one is on, with nothing on it
+(u32, u32) emptyFloor() {
+    while (true) {
+        u32 k = rng.below(roomCount);
+        u32 x = rooms[k].x + rng.below(rooms[k].w);
+        u32 y = rooms[k].y + rng.below(rooms[k].h);
+        if (map[y][x] == Floor && item[y][x] == Nothing && monsterAt(x, y) == MaxMonsters &&
+            (x != px || y != py)) {
+            return (x, y);
+        }
+    }
+}
+
+u32 monsterAt(u32 x, u32 y) {
+    for (u32 i : 0..monsterCount) {
+        if (monsters[i].hp > 0 && monsters[i].x == x && monsters[i].y == y) return i;
+    }
+    return MaxMonsters;
+}
+
+// A corridor between two rooms' middles
+void join(u32 a, u32 b) {
+    dig(rooms[a].x + rooms[a].w / 2, rooms[a].y + rooms[a].h / 2,
+        rooms[b].x + rooms[b].w / 2, rooms[b].y + rooms[b].h / 2);
+}
+
+void newLevel() {
+    for (u32 y : 0..H) {
+        for (u32 x : 0..W) {
+            map[y][x] = Rock;
+            item[y][x] = Nothing;
+            amount[y][x] = 0;
+            seen[y][x] = false;
+        }
+    }
+    // A room in each cell of a 3 by 3 grid
+    roomCount = 0;
+    u32 cellW = W / 3;
+    u32 cellH = H / 3;
+    for (u32 gy : 0..3) {
+        for (u32 gx : 0..3) {
+            u32 w = range(4, cellW - 4);
+            u32 h = range(2, cellH - 3);
+            u32 x = gx * cellW + range(1, cellW - w - 2);
+            u32 y = gy * cellH + range(1, cellH - h - 2);
+            rooms[roomCount].x = x;
+            rooms[roomCount].y = y;
+            rooms[roomCount].w = w;
+            rooms[roomCount].h = h;
+            roomCount += 1;
+            for (u32 yy : y - 1..y + h + 1) {
+                for (u32 xx : x - 1..x + w + 1) {
+                    if (yy == y - 1 || yy == y + h) {
+                        map[yy][xx] = HWall;
+                    } else if (xx == x - 1 || xx == x + w) {
+                        map[yy][xx] = VWall;
+                    } else {
+                        map[yy][xx] = Floor;
+                    }
+                }
+            }
+        }
+    }
+    // Each room joined to the next across and down, and a few more
+    for (u32 i : 0..roomCount) {
+        if (i % 3 < 2) join(i, i + 1);
+        if (i < 6 && (i % 3 == 1 || rng.chance(2))) join(i, i + 3);
+    }
+    // Doors leave the rooms' floors as they were
+    for (u32 i : 0..roomCount) {
+        for (u32 y : rooms[i].y..rooms[i].y + rooms[i].h) {
+            for (u32 x : rooms[i].x..rooms[i].x + rooms[i].w) {
+                map[y][x] = Floor;
+            }
+        }
+    }
+    // You, the stairs (or the Amulet), things and monsters
+    u32 start = rng.below(roomCount);
+    px = rooms[start].x + rng.below(rooms[start].w);
+    py = rooms[start].y + rng.below(rooms[start].h);
+    monsterCount = 0;
+    (u32 sx, u32 sy) = emptyFloor();
+    if (depth == AmuletDepth && !hasAmulet) {
+        item[sy][sx] = Amulet;
+    } else {
+        map[sy][sx] = Stairs;
+    }
+    for (u32 i : 0..range(3, 7)) {
+        (u32 x, u32 y) = emptyFloor();
+        u32 what = rng.below(10);
+        if (what < 6) {
+            item[y][x] = Gold;
+            amount[y][x] = range(5, 20 + depth * 10);
+        } else if (what < 9) {
+            item[y][x] = Potion;
+        } else {
+            item[y][x] = Weapon;
+        }
+    }
+    u32 many = Integer.min(range(3, 5) + depth, MaxMonsters);
+    for (u32 i : 0..many) {
+        (u32 x, u32 y) = emptyFloor();
+        // The kinds for this depth: up to one more every depth
+        u32 top = Integer.min(depth + 1, 8);
+        u32 kind = rng.below(top);
+        if (kind + 3 < top) kind = rng.below(top);       // Deeper kinds more often
+        monsters[monsterCount].shape = Shapes[kind];
+        monsters[monsterCount].x = x;
+        monsters[monsterCount].y = y;
+        monsters[monsterCount].hp = s32(KindHp[kind]);
+        monsters[monsterCount].hit = KindHit[kind];
+        monsters[monsterCount].awake = false;
+        monsterCount += 1;
+    }
+    look();
+}
+
+u32 kindOf(u8 shape) {
+    for (u32 k : 0..8) {
+        if (Shapes[k] == shape) return k;
+    }
+    return 0;
+}
+
+// What you see now: a lit room whole, otherwise the squares around you
+bool visible(u32 x, u32 y) {
+    u32 r = roomAt(px, py);
+    if (r != MaxRooms) {
+        if (x + 1 >= rooms[r].x && x <= rooms[r].x + rooms[r].w &&
+            y + 1 >= rooms[r].y && y <= rooms[r].y + rooms[r].h) {
+            return true;
+        }
+    }
+    return x + 1 >= px && x <= px + 1 && y + 1 >= py && y <= py + 1;
+}
+
+void look() {
+    for (u32 y : 0..H) {
+        for (u32 x : 0..W) {
+            if (visible(x, y)) seen[y][x] = true;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Turns
+// ---------------------------------------------------------------------------
+
+void takeItem() {
+    switch (item[py][px]) {
+        case Gold:
+            gold += amount[py][px];
+            string what[40];
+            what = "You find gold.";
+            say(what);
+        case Potion:
+            hp = Integer.min(s32(hp + 10 + s32(depth) * 2), maxHp);
+            maxHp += 1;
+            say("You drink a potion: you feel better.");
+        case Weapon:
+            strength += 1;
+            say("You find a better weapon.");
+        case Amulet:
+            hasAmulet = true;
+            say("You have the Amulet!");
+    }
+    item[py][px] = Nothing;
+}
+
+void fight(u32 m) {
+    u32 kind = kindOf(monsters[m].shape);
+    if (rng.below(10) < 8) {
+        u32 blow = range(1, strength + 2);
+        monsters[m].hp -= s32(blow);
+        if (monsters[m].hp <= 0) {
+            say("You kill the");
+            say(names[kind]);
+            message.concat(".");
+            gold += kind * 3;
+        } else {
+            say("You hit the");
+            say(names[kind]);
+            message.concat(".");
+        }
+    } else {
+        say("You miss the");
+        say(names[kind]);
+        message.concat(".");
+    }
+    monsters[m].awake = true;
+}
+
+// The monsters' turn: those awake come for you, and hit you when next to
+// you; those asleep wake when they see you
+void monstersMove() {
+    for (u32 i : 0..monsterCount) {
+        if (monsters[i].hp <= 0) continue;
+        u32 x = monsters[i].x;
+        u32 y = monsters[i].y;
+        if (!monsters[i].awake) {
+            if (visible(x, y) && rng.chance(3)) monsters[i].awake = true;
+            continue;
+        }
+        u32 dx = x;
+        u32 dy = y;
+        if (px > x) dx += 1;
+        if (px < x) dx -= 1;
+        if (py > y) dy += 1;
+        if (py < y) dy -= 1;
+        if (dx == px && dy == py) {
+            u32 kind = kindOf(monsters[i].shape);
+            if (rng.below(10) < 6) {
+                u32 blow = range(1, monsters[i].hit);
+                hp -= s32(blow);
+                say("The");
+                say(names[kind]);
+                say("hits you.");
+                if (hp <= 0) dead = true;
+            } else {
+                say("The");
+                say(names[kind]);
+                say("misses.");
+            }
+            continue;
+        }
+        // A step towards you, straight or along one axis
+        if (walkable(dx, dy) && monsterAt(dx, dy) == MaxMonsters) {
+            monsters[i].x = dx;
+            monsters[i].y = dy;
+        } else if (walkable(dx, y) && monsterAt(dx, y) == MaxMonsters && (dx != px || y != py)) {
+            monsters[i].x = dx;
+        } else if (walkable(x, dy) && monsterAt(x, dy) == MaxMonsters && (x != px || dy != py)) {
+            monsters[i].y = dy;
+        }
+    }
+}
+
+bool walkable(u32 x, u32 y) {
+    if (x >= W || y >= H) return false;
+    u8 t = map[y][x];
+    return t == Floor || t == Door || t == Corridor || t == Stairs;
+}
+
+void step(s32 ddx, s32 ddy) {
+    u32 nx = u32(s32(px) + ddx);
+    u32 ny = u32(s32(py) + ddy);
+    u32 m = monsterAt(nx, ny);
+    if (m != MaxMonsters) {
+        fight(m);
+    } else if (walkable(nx, ny)) {
+        px = nx;
+        py = ny;
+        takeItem();
+    } else {
+        return;                     // A wall: no turn passes
+    }
+    endTurn();
+}
+
+void endTurn() {
+    turns += 1;
+    if (turns % 8 == 0 && hp < maxHp) hp += 1;
+    monstersMove();
+    look();
+}
+
+// ---------------------------------------------------------------------------
+// The screen
+// ---------------------------------------------------------------------------
+
+u8 glyph(u32 x, u32 y) {
+    switch (item[y][x]) {
+        case Gold:   return '$';
+        case Potion: return '!';
+        case Weapon: return '/';
+        case Amulet: return '&';
+    }
+    switch (map[y][x]) {
+        case Floor:    return '.';
+        case HWall:    return '-';
+        case VWall:    return '|';
+        case Door:     return '+';
+        case Corridor: return '#';
+        case Stairs:   return '>';
+    }
+    return ' ';
+}
+
+void draw() {
+    term.moveTo(0, 0);
+    term.puts(message);
+    term.clearToEnd();
+    for (u32 y : 0..H) {
+        term.moveTo(MapTop + y, 0);
+        u32 colour = 99;
+        for (u32 x : 0..W) {
+            u8 g = ' ';
+            u32 c = term.Default;
+            if (x == px && y == py) {
+                g = '@';
+                c = term.Yellow | term.Bright;
+            } else if (seen[y][x]) {
+                g = glyph(x, y);
+                bool now = visible(x, y);
+                u32 m = monsterAt(x, y);
+                if (now && m != MaxMonsters) {
+                    g = monsters[m].shape;
+                    c = term.Red | term.Bright;
+                } else if (g == '$' || g == '&') {
+                    c = term.Yellow;
+                } else if (g == '!' || g == '/') {
+                    c = term.Magenta | term.Bright;
+                } else if (g == '>') {
+                    c = term.Green | term.Bright;
+                } else if (!now) {
+                    c = term.Blue;           // Remembered, not seen now
+                }
+            }
+            if (c != colour) {
+                term.color(c, term.Default);
+                colour = c;
+            }
+            term.put(g);
+        }
+        term.plain();
+        term.clearToEnd();
+    }
+    term.moveTo(MapTop + H + 1, 0);
+    term.puts("Depth ");
+    term.putNum(depth);
+    term.puts("  HP ");
+    term.putSigned(hp);
+    term.put('/');
+    term.putSigned(maxHp);
+    term.puts("  Str ");
+    term.putNum(strength);
+    term.puts("  Gold ");
+    term.putNum(gold);
+    term.puts("  Turn ");
+    term.putNum(turns);
+    if (hasAmulet) term.puts("  [Amulet]");
+    term.clearToEnd();
+    term.moveTo(MapTop + H + 2, 0);
+    term.puts("hjkl yubn move  . rest  > down  q quit   seed ");
+    term.putNum(seed);
+    term.clearToEnd();
+    term.flush();
+}
+
+// Waits for a key, then the game ends
+void ending(string what) {
+    message = what;
+    draw();
+    term.key();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n > 1) {
+        seed = text.number(args[1], 1);
+        rng.seed(seed);
+    } else {
+        seed = rng.fromClock();
+    }
+    hp = 16;
+    maxHp = 16;
+    strength = 3;
+    gold = 0;
+    depth = 1;
+    turns = 0;
+    hasAmulet = false;
+    dead = false;
+    newLevel();
+    message = "Welcome to the dungeon. Find the Amulet on depth 8.";
+    term.raw();
+    term.altScreen(true);
+    term.showCursor(false);
+    term.clear();
+    bool playing = true;
+    while (playing) {
+        draw();
+        message[0] = 0;
+        u32 k = term.key();
+        switch (k) {
+            case 'h': continue;
+            case term.KeyLeft: step(-1, 0);
+            case 'l': continue;
+            case term.KeyRight: step(1, 0);
+            case 'k': continue;
+            case term.KeyUp: step(0, -1);
+            case 'j': continue;
+            case term.KeyDown: step(0, 1);
+            case 'y': step(-1, -1);
+            case 'u': step(1, -1);
+            case 'b': step(-1, 1);
+            case 'n': step(1, 1);
+            case '.': continue;
+            case 's': endTurn();
+            case '>':
+                if (map[py][px] == Stairs) {
+                    depth += 1;
+                    newLevel();
+                    message = "You go down the stairs.";
+                } else {
+                    message = "There are no stairs here.";
+                }
+            case 'q': continue;
+            case 3:
+                playing = false;
+        }
+        if (dead) {
+            ending("You die... Press a key.");
+            playing = false;
+        } else if (hasAmulet) {
+            ending("You have the Amulet: you win! Press a key.");
+            playing = false;
+        }
+    }
+    term.altScreen(false);
+    term.showCursor(true);
+    term.cooked();
+    if (dead) {
+        term.puts("You died on depth ");
+    } else if (hasAmulet) {
+        term.puts("You won with the Amulet, on depth ");
+    } else {
+        term.puts("You left on depth ");
+    }
+    term.putNum(depth);
+    term.puts(", with ");
+    term.putNum(gold);
+    term.puts(" gold.\n");
+    term.flush();
+    return gold;
+}

@@ -1,0 +1,265 @@
+// apps/particleman/prog/g2048/g2048.act
+// g2048 (phase 11): 2048, the sliding-tile puzzle, in colour. Slide the
+// tiles; two of the same number that meet become one of twice it. A new
+// tile, a 2 or now and then a 4, comes after each move. Reach 2048 to win
+// (and play on); the game is over when no move is left.
+//
+//   g2048 [seed]
+//
+// Keys: the arrows, WASD or hjkl slide; r starts again; q (or Ctrl-C)
+// quits. The seed (from the clock when it isn't given) is shown, so a game
+// can be played again.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/random";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+const u32 Size = 4;
+
+u32 board[Size][Size];
+u32 score = 0;
+u32 best = 0;
+bool won = false;
+bool over = false;
+u32 seed;
+random.Random rng;
+string args[4][64];
+
+// A 2 (nine times in ten) or a 4 in an empty cell
+void spawn() {
+    u32 empty = 0;
+    for (u32 r : 0..Size) {
+        for (u32 c : 0..Size) {
+            if (board[r][c] == 0) empty += 1;
+        }
+    }
+    if (empty == 0) return;
+    u32 pick = rng.below(empty);
+    u32 v = 2;
+    if (rng.chance(10)) v = 4;
+    for (u32 r : 0..Size) {
+        for (u32 c : 0..Size) {
+            if (board[r][c] == 0) {
+                if (pick == 0) {
+                    board[r][c] = v;
+                    return;
+                }
+                pick -= 1;
+            }
+        }
+    }
+}
+
+void restart() {
+    for (u32 r : 0..Size) {
+        for (u32 c : 0..Size) {
+            board[r][c] = 0;
+        }
+    }
+    score = 0;
+    won = false;
+    over = false;
+    spawn();
+    spawn();
+}
+
+// The cell at step `i` of line `k` for a slide in direction `dir`: the
+// cells a slide moves towards come first (0 left, 1 right, 2 up, 3 down)
+(u32, u32) cell(u32 dir, u32 k, u32 i) {
+    switch (dir) {
+        case 0: return (k, i);
+        case 1: return (k, Size - 1 - i);
+        case 2: return (i, k);
+    }
+    return (Size - 1 - i, k);
+}
+
+// Slides every line towards `dir`: whether anything moved
+bool slide(u32 dir) {
+    bool moved = false;
+    for (u32 k : 0..Size) {
+        u32 line[Size];
+        u32 n = 0;
+        for (u32 i : 0..Size) {
+            (u32 r, u32 c) = cell(dir, k, i);
+            if (board[r][c] != 0) {
+                line[n] = board[r][c];
+                n += 1;
+            }
+        }
+        // Each pair of equal neighbours, from the front, becomes one
+        u32 merged[Size];
+        u32 m = 0;
+        u32 i = 0;
+        while (i < n) {
+            if (i + 1 < n && line[i] == line[i + 1]) {
+                merged[m] = line[i] * 2;
+                score += merged[m];
+                if (merged[m] == 2048) won = true;
+                i += 2;
+            } else {
+                merged[m] = line[i];
+                i += 1;
+            }
+            m += 1;
+        }
+        for (u32 j : 0..Size) {
+            (u32 r, u32 c) = cell(dir, k, j);
+            u32 v = 0;
+            if (j < m) v = merged[j];
+            if (board[r][c] != v) moved = true;
+            board[r][c] = v;
+        }
+    }
+    return moved;
+}
+
+// Whether any move is left
+bool canMove() {
+    for (u32 r : 0..Size) {
+        for (u32 c : 0..Size) {
+            if (board[r][c] == 0) return true;
+            if (c + 1 < Size && board[r][c] == board[r][c + 1]) return true;
+            if (r + 1 < Size && board[r][c] == board[r + 1][c]) return true;
+        }
+    }
+    return false;
+}
+
+// A tile's colours, by its number
+void tileColor(u32 v) {
+    switch (v) {
+        case 0:    term.color(term.White, term.Black);
+        case 2:    term.color(term.Black, term.White);
+        case 4:    term.color(term.Black, term.Yellow);
+        case 8:    term.color(term.White, term.Red);
+        case 16:   term.color(term.White, term.Magenta);
+        case 32:   term.color(term.White, term.Blue);
+        case 64:   term.color(term.White, term.Cyan);
+        case 128:  term.color(term.Black, term.Green);
+        case 256:  term.color(term.Black, term.Yellow | term.Bright);
+        case 512:  term.color(term.White, term.Red | term.Bright);
+        case 1024: term.color(term.White, term.Magenta | term.Bright);
+        default:   term.color(term.Black, term.Cyan | term.Bright);
+    }
+}
+
+const u32 TileW = 8;
+
+void draw() {
+    term.moveTo(0, 0);
+    term.bold();
+    term.puts("2048");
+    term.plain();
+    term.puts("   score ");
+    term.putNum(score, 7);
+    term.puts("   best ");
+    term.putNum(best, 7);
+    term.clearToEnd();
+    for (u32 r : 0..Size) {
+        for (u32 line : 0..3) {
+            term.moveTo(2 + r * 3 + line, 2);
+            for (u32 c : 0..Size) {
+                u32 v = board[r][c];
+                tileColor(v);
+                if (line == 1 && v != 0) {
+                    // The number, centred
+                    u32 digits = 1;
+                    u32 t = v;
+                    while (t >= 10) {
+                        t /= 10;
+                        digits += 1;
+                    }
+                    u32 before = (TileW - digits) / 2;
+                    for (u32 i : 0..before) {
+                        term.put(' ');
+                    }
+                    term.putNum(v);
+                    for (u32 i : before + digits..TileW) {
+                        term.put(' ');
+                    }
+                } else if (line == 1) {
+                    term.puts("   .    ");
+                } else {
+                    term.puts("        ");
+                }
+            }
+            term.plain();
+        }
+    }
+    term.moveTo(15, 0);
+    if (over) {
+        term.bold();
+        term.puts("No moves left: game over. r plays again, q quits.");
+        term.plain();
+    } else if (won) {
+        term.puts("2048! You've won. Play on, or r to start again.");
+    } else {
+        term.puts("Arrows, WASD or hjkl slide; r starts again; q quits.");
+    }
+    term.clearToEnd();
+    term.moveTo(16, 0);
+    term.puts("seed ");
+    term.putNum(seed);
+    term.clearToEnd();
+    term.flush();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n > 1) {
+        seed = text.number(args[1], 0);
+        rng.seed(seed);
+    } else {
+        seed = rng.fromClock();
+    }
+    restart();
+    term.raw();
+    term.altScreen(true);
+    term.showCursor(false);
+    term.clear();
+    bool playing = true;
+    while (playing) {
+        if (score > best) best = score;
+        draw();
+        u32 k = term.key();
+        u32 dir = 4;
+        switch (k) {
+            case term.KeyLeft: continue;
+            case 'a': continue;
+            case 'h':
+                dir = 0;
+            case term.KeyRight: continue;
+            case 'd': continue;
+            case 'l':
+                dir = 1;
+            case term.KeyUp: continue;
+            case 'w': continue;
+            case 'k':
+                dir = 2;
+            case term.KeyDown: continue;
+            case 's': continue;
+            case 'j':
+                dir = 3;
+            case 'r':
+                restart();
+            case 'q': continue;
+            case 3:
+                playing = false;
+        }
+        if (dir < 4 && !over && slide(dir)) {
+            spawn();
+            if (!canMove()) over = true;
+        }
+    }
+    term.altScreen(false);
+    term.showCursor(true);
+    term.cooked();
+    term.puts("g2048: score ");
+    term.putNum(score);
+    term.newline();
+    term.flush();
+    return score;
+}

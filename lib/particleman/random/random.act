@@ -1,0 +1,50 @@
+// lib/particleman/random/random.act
+// The random package (phase 11): a small pseudo-random generator for games,
+// xorshift32. Seed it from the clock, or from a number the player gives, so
+// that a game can be played again the same way.
+
+package random;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+pub type Random {
+    u32 state;
+}
+
+// Starts from `seed` (any number; 0 is taken as 1)
+pub void Random.seed(u32 seed) {
+    if (seed == 0) seed = 1;
+    this.state = seed;
+    // A few turns, so near seeds part ways
+    for (u32 i : 0..4) {
+        this.next();
+    }
+}
+
+// Starts from the time of day: its seconds and milliseconds. The seed it
+// used.
+pub u32 Random.fromClock() {
+    (u32 s, u32 ms, _, _) = particleman.time();
+    u32 seed = s * 1000 + ms;
+    this.seed(seed);
+    return seed;
+}
+
+pub u32 Random.next() {
+    u32 x = this.state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    this.state = x;
+    return x;
+}
+
+// A number in [0, n); n must not be 0
+pub u32 Random.below(u32 n) {
+    return this.next() % n;
+}
+
+// True one time in `n`
+pub bool Random.chance(u32 n) {
+    return this.below(n) == 0;
+}

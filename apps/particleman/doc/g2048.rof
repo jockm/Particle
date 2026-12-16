@@ -1,0 +1,26 @@
+.\" ParticleMan's manual: g2048
+.bo 1
+.ce 1
+G2048 - the sliding-tile puzzle
+.sh USAGE
+.in 4
+.nf
+g2048 [seed]
+.fi
+.sh DESCRIPTION
+.in 4
+Slide the tiles on a 4 by 4 board. Two tiles of the same number that meet
+become one tile of twice it, and their sum is added to the score. After
+each move a new tile comes: a 2, or one time in ten a 4. Reach 2048 to
+win, and play on if you like; the game is over when no move is left.
+
+The tiles are in colour. The seed comes from the clock unless you give
+one; it is shown, so a game can be played again the same way. g2048 ends
+with the score as its exit status.
+.sh KEYS
+.in 4
+.nf
+arrows, WASD, hjkl    slide
+r                     start again
+q, Ctrl-C             quit
+.fi

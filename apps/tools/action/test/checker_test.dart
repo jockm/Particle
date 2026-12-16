@@ -571,6 +571,14 @@ void main() {
       expect(checkErrorOf('void main() { u32 a[2]; u32 v = a[0](1); }'),
           contains('is not a function value, so it cannot be called'));
     });
+
+    test('a field can\'t be named len or capacity', () {
+      expect(checkErrorOf('type M { u8 path[4]; u32 len; };\nvoid main() { }'),
+          contains("type 'M': a field can't be named 'len'"));
+      expect(checkErrorOf('type M { u32 capacity; };\nvoid main() { }'),
+          contains("a field can't be named 'capacity'"));
+      expect(checkErrorOf('type M { u32 length; };\nvoid main() { }'), isNull);
+    });
   });
 
   group('array results and open dimensions', () {

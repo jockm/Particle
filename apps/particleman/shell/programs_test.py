@@ -125,6 +125,14 @@ STEPS = [
     (" 1,1 ", "5ddGyyPJ:wq\n"),
     (PROMPT, "wc -l long.txt\n"),
     (PROMPT, "tail -n 2 long.txt\n"),
+    # The games, with seeds
+    (PROMPT, "g2048 42\n"),
+    ("seed 42", ESC + "[A" + "hjkl" + "q"),
+    (PROMPT, "checkers 3\n"),
+    ("Your move", "\n" + ESC + "[A" + ESC + "[C" + "\n"),
+    ("Black: ", "q"),
+    (PROMPT, "rogue 7\n"),
+    ("seed 7", "lljj.hq"),
     (PROMPT, "echo done\n"),
 ]
 
@@ -172,6 +180,11 @@ WANT = [
     "> xi long.txt\n", exit_line(0),
     "> wc -l long.txt\n", f"{25:8d} long.txt",
     "> tail -n 2 long.txt\n", "line 29\nline 30 line 30\n",
+    "> g2048 42\n", "2048", "   score ", "seed 42", "g2048: score ",
+    "> checkers 3\n", "Checkers", "Your move", "The computer is thinking...", "Your move",
+    "Black: d6-c5", exit_line(0),
+    "> rogue 7\n", "Welcome to the dungeon", "Depth 1", "seed 7",
+    "You left on depth 1, with ", exit_line(0),
     "> echo done\ndone\n",
 ]
 

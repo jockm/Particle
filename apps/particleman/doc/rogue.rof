@@ -1,0 +1,37 @@
+.\" ParticleMan's manual: rogue
+.bo 1
+.ce 1
+ROGUE - a small dungeon crawl
+.sh USAGE
+.in 4
+.nf
+rogue [seed]
+.fi
+.sh DESCRIPTION
+.in 4
+Each level is rooms joined by corridors, and you see only where you have
+been: a lit room all at once, a corridor a step at a time. What you
+remember but can't see now is drawn in blue. Monsters grow stronger the
+deeper you go, and come for you once they see you. Take the stairs (>)
+down, and find the Amulet (&) on depth 8 to win. You heal slowly as you
+go.
+
+You pick up what you walk onto: $ gold, ! a potion (it heals you, and a
+little more each time), / a weapon (you hit harder). The seed comes from
+the clock unless you give one, and is shown. rogue ends with your gold
+as its exit status.
+.sh KEYS
+.in 4
+.nf
+hjkl, arrows          move; into a monster to fight it
+y u b n               move diagonally
+. s                   rest a turn
+>                     go down the stairs
+q, Ctrl-C             quit
+.fi
+.sh MONSTERS
+.in 4
+.nf
+B bat   k kobold   S snake   o orc
+Z zombie   T troll   W wraith   D dragon
+.fi
