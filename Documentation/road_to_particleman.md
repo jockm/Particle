@@ -222,7 +222,7 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 None: everything to PM-705 is answered (section [2](#2-decisions-so-far)).
 
-Still to find out, not to decide: which of `0x6b0000` and `0x6c0000` holds a rev C Pano G2's factory data block (StubOS's message on the board will say: [boards.md, 3.5](ParticleMan/boards.md#35-the-factory-mac-address-step-2-fifth-part-pm-697-pm-698)), and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-706**.
+Still to find out, not to decide: whether StubOS keeps its variables in SPI flash (phase 10). Found (16 December 2026): a rev C Pano G2's factory data block is at `0x6c0000` ([boards.md, 3.5](ParticleMan/boards.md#35-the-factory-mac-address-step-2-fifth-part-pm-697-pm-698)). New questions start at **PM-706**.
 
 ---
 
