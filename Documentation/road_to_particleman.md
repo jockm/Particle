@@ -182,6 +182,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-697 | The board's MAC address: the factory address from the SPI flash where the board has one (on the Pano G2, the factory data block, as pano_ldr reads it), otherwise a fixed locally administered default; StubOS's `mac` variable overrides it. What a board has is chosen at build time, in the HDL and the software, so another board (a Colorlight) is a set of options ([boards.md](ParticleMan/boards.md), 2). | Answer |
 | PM-698 | Core 0 reads the SPI flash, through a small read-only SPI port: StubOS reads the factory MAC address there and passes it to the I/O core with its other network settings. | Answer |
 | PM-699 | A build names its board once, `PM_BOARD` (`panog2c` first): a board file in `hdl/particleman` (pins, clock, PHY, flash) and the same board's constants for the firmware. | Answer |
+| PM-700 | psim carries Ethernet frames by playing the network itself: a frame device that is one host, answering ARP and ping and carrying UDP to real sockets on 127.0.0.1, so `thinsrv` stays on 127.0.0.1 ([network.md, 11.2](ParticleMan/network.md#112-in-psim)). | Answer |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -214,9 +215,9 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 ## 15. Open questions
 
-None: everything to PM-699 is answered (section [2](#2-decisions-so-far)).
+None: everything to PM-700 is answered (section [2](#2-decisions-so-far)).
 
-Still to find out, not to decide: which of `0x6b0000` and `0x6c0000` holds a rev C Pano G2's factory data block, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-700**.
+Still to find out, not to decide: which of `0x6b0000` and `0x6c0000` holds a rev C Pano G2's factory data block, and whether StubOS keeps its variables in SPI flash (phase 10). New questions start at **PM-701**.
 
 ---
 

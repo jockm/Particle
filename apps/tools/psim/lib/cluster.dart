@@ -13,6 +13,7 @@ import "dart:typed_data";
 import "console_input.dart";
 import "core.dart";
 import "ring.dart";
+import "frame_device.dart";
 import "udp_device.dart";
 
 /// A cluster configuration that cannot be used.
@@ -41,6 +42,10 @@ class Cluster {
   /// ParticleMan's UDP devices ("udp_device"), at most one a core.
   final List<UdpDevice> devices;
 
+  /// ParticleMan's Ethernet frame devices ("frame_device", PM-700), at most
+  /// one a core.
+  final List<FrameDevice> frameDevices;
+
   /// The host's input into one core's channel 0 ("console_input"), or null.
   final ConsoleInput? console;
 
@@ -54,7 +59,7 @@ class Cluster {
   /// Lock-step cycles run.
   int cycles = 0;
 
-  Cluster._(this.cores, this.ids, this.names, this.ring, this.devices, this.console, this._boots);
+  Cluster._(this.cores, this.ids, this.names, this.ring, this.devices, this.frameDevices, this.console, this._boots);
 
   /// Reads the cluster described by the JSON file at [path]. Binary paths
   /// are relative to the file's folder. [exitOnReset] is psim's
@@ -196,6 +201,40 @@ class Cluster {
       devices.add(device);
     }
 
+    // ParticleMan's frame device on a channel of a core (PM-700)
+    final frameDevices = <FrameDevice>[];
+    for (var i = 0; i < cores.length; i++) {
+      final spec = (coreList[i] as Map<String, dynamic>)["frame_device"];
+      if (spec == null) continue;
+      if (spec is! Map<String, dynamic>) throw ClusterConfigError("frame_device of core ${ids[i]} must be a JSON object");
+      if (ring != null) throw ClusterConfigError("core ${ids[i]}: a frame_device needs the point_to_point_fifo topology");
+      final ch = _int(spec["channel"], "frame_device channel of core ${ids[i]}");
+      if (ch < 0 || ch >= cores[i].fifos.length) {
+        throw ClusterConfigError("core ${ids[i]}: frame_device channel $ch is out of range (0..${cores[i].fifos.length - 1})");
+      }
+      if (cores[i].txDevices[ch] != null) {
+        throw ClusterConfigError("core ${ids[i]}: channel $ch already has a device");
+      }
+      if (ch == 0 && (coreList[i] as Map<String, dynamic>)["console_input"] == true) {
+        throw ClusterConfigError("core ${ids[i]}: frame_device on channel 0 and console_input can't be on the same core");
+      }
+      final portFile = spec["port_file"] as String?;
+      final FrameDevice device;
+      try {
+        device = FrameDevice(cores[i], ch,
+            label: names[i],
+            requestedPort: _int(spec["port"] ?? 0, "frame_device port of core ${ids[i]}"),
+            portFile: portFile == null || File(portFile).isAbsolute ? portFile : "$baseDir/$portFile",
+            hostIp: FrameDevice.parseIp((spec["host_ip"] ?? "10.0.2.2") as String),
+            hostMac: FrameDevice.parseMac((spec["host_mac"] ?? "02:00:00:00:00:02") as String),
+            pings: _int(spec["pings"] ?? 0, "frame_device pings of core ${ids[i]}"));
+      } on FormatException catch (e) {
+        throw ClusterConfigError("frame_device of core ${ids[i]}: ${e.message}");
+      }
+      cores[i].txDevices[ch] = device.write;
+      frameDevices.add(device);
+    }
+
     // The host's input into channel 0 of one core
     ConsoleInput? console;
     for (var i = 0; i < cores.length; i++) {
@@ -310,7 +349,7 @@ class Cluster {
         };
       }
     }
-    final cluster = Cluster._(cores, ids, names, ring, devices, console, boots);
+    final cluster = Cluster._(cores, ids, names, ring, devices, frameDevices, console, boots);
 
     // NI_RESET (PM-624): core 0 resets the cores whose bits it stores
     final niReset = json["ni_reset"] ?? false;
@@ -350,11 +389,14 @@ class Cluster {
 
   /// Whether something on the host feeds the cluster: a UDP device, or
   /// console input. Then psim runs it with Dart's event loop.
-  bool get hasHostInput => devices.isNotEmpty || console != null;
+  bool get hasHostInput => devices.isNotEmpty || frameDevices.isNotEmpty || console != null;
 
   /// Opens the UDP devices' sockets and the console input.
   Future<void> openDevices() async {
     for (final d in devices) {
+      await d.open();
+    }
+    for (final d in frameDevices) {
       await d.open();
     }
     console?.open();
@@ -364,12 +406,18 @@ class Cluster {
     for (final d in devices) {
       d.close();
     }
+    for (final d in frameDevices) {
+      d.close();
+    }
     console?.close();
   }
 
   /// Runs one lock-step cycle.
   void step() {
     for (final d in devices) {
+      d.deliver();
+    }
+    for (final d in frameDevices) {
       d.deliver();
     }
     console?.deliver();
@@ -394,7 +442,7 @@ class Cluster {
 
   /// Whether the host may still give the cluster something: a UDP device
   /// (a datagram can always come), or console input not ended.
-  bool get _hostLive => devices.isNotEmpty || (console?.live ?? false);
+  bool get _hostLive => devices.isNotEmpty || frameDevices.isNotEmpty || (console?.live ?? false);
 
   /// Whether no core can make progress. While the host may still give it
   /// something, that is [waitingOnHost] instead.
@@ -406,6 +454,7 @@ class Cluster {
       _hostLive &&
       _allWaiting &&
       !devices.any((d) => d.hasPending) &&
+      !frameDevices.any((d) => d.hasPending) &&
       !(console?.hasPending ?? false);
 
   /// One line per waiting core, for the deadlock message.

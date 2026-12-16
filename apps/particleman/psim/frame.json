@@ -1,0 +1,7 @@
+{
+  "topology": "point_to_point_fifo",
+  "cores": [
+    { "id": 0, "name": "io", "binary": "../../../build/particleman/psim/frame_probe.bin", "mem_size": 8192,
+      "frame_device": { "channel": 0, "port": 0, "port_file": "../../../build/particleman/psim/frame.port" } }
+  ]
+}

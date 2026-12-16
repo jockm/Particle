@@ -65,6 +65,20 @@ _Notify:
 ; ---------------------------------------------------------------------------
 _main:
     LDI     R15, _rxBuf                   ; The stack: below the buffers
+
+    ; Print the Banner
+    LDI     R2, _sBanner0
+    RCALL   _PutStr
+    LDI     R2, _sBanner1
+    RCALL   _PutStr
+    LDI     R2, _sBanner2
+    RCALL   _PutStr
+    LDI     R2, _sBanner3
+    RCALL   _PutStr
+    LDI     R2, _sBanner4
+    RCALL   _PutStr
+
+    ; Announce the OS
     LDI     R2, _sBanner
     RCALL   _PutStr
 
@@ -604,7 +618,14 @@ _EnvGet:
 ; ---------------------------------------------------------------------------
 ; Text
 ; ---------------------------------------------------------------------------
-_sBanner:     .asciz "\nStubOS for ParticleMan\n"
+_sBanner0:     .asciz "\n\n"
+_sBanner1:     .asciz "   ______       __   ____  ____\n"
+_sBanner2:     .asciz "  / __/ /___ __/ /  / __ \/ __/\n"
+_sBanner3:     .asciz " _\ \/ __/ // / _ \/ /_/ /\ \  \n"
+_sBanner4:     .asciz "/___/\__/\_,_/_.__/\____/___/  \n"
+                               
+_sBanner:     .asciz "\nStubOS for ParticleMan v0.1\n"
+
 _sCountdown:  .asciz "Press Enter for the prompt, or bootdev boots in 2 s\n"
 _sPrompt:     .asciz "stubos> "
 _sUnknown:    .asciz "unknown command: "

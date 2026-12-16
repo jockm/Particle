@@ -4192,7 +4192,17 @@ bool keepShell() {
 }
 
 u32 main() {
-    puts("ParticleMan kernel\n");
+    // Print Banner
+    puts("\n");
+    puts("   ___           _   _      _                         \n");
+    puts("  / _ \\__ _ _ __| |_(_) ___| | ___  /\\/\\   __ _ _ __  \n");
+    puts(" / /_)/ _` | '__| __| |/ __| |/ _ \\/    \\ / _` | '_ \\ \n");
+    puts("/ ___/ (_| | |  | |_| | (__| |  __/ /\\/\\ \\ (_| | | | |\n");
+    puts("\\/    \\__,_|_|   \\__|_|\\___|_|\\___\\/    \\/\\__,_|_| |_|\n\n");
+                   
+    // Announce Kernel Version                                                                                               
+    puts("ParticleMan Kernel v0.1\n");
+    
     for (u32 core : 0..MaxCores) {
         pending[core] = 0;
     }

@@ -261,6 +261,10 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port || \
 		{ echo "[FAIL] ParticleMan psim tests"; exit 1; }
 	@echo "----------------------------------------------------------------"
+	@echo "Testing: $(PM_PSIM_DIR)/frame.json (expect: the frame device's ARP answer, then the datagram back in frames)"
+	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/frame.json $(PM_PSIM_BUILD_DIR)/frame.port || \
+		{ echo "[FAIL] ParticleMan psim tests: the frame device"; exit 1; }
+	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/io_service.json (expect: the Status core 0 asked for, then the datagram back)"
 	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/io_service.json $(PM_PSIM_BUILD_DIR)/io_service.port --until core0 || \
 		{ echo "[FAIL] ParticleMan psim tests: the I/O service"; exit 1; }
