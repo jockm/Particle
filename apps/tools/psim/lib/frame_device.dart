@@ -97,6 +97,41 @@ class FrameDevice {
   int _lastBoardPort = 0;
 
   int framesIn = 0, framesOut = 0, pingsSent = 0, pingReplies = 0;
+
+  /// The PHY's registers, as the MDIO port reads and writes them (the
+  /// board's MDIO port, particleman_mdio.dart): a PHY at [phyAddress] with a
+  /// Marvell identifier and the link up
+  static const phyAddress = 1;
+  final Map<int, int> phyRegs = {
+    0: 0x1140, // control: autonegotiation on, full duplex
+    1: 0x796D, // status: link up, autonegotiation done
+    2: 0x0141, // identifier (Marvell)
+    3: 0x0CC2,
+    9: 0x0300, // 1000BASE-T advertised, as a PHY starts
+  };
+  int _mdioData = 0;
+  final List<int> phyWrites = [];
+
+  /// A command word to the MDIO port: bits 31:30 the operation (01 write,
+  /// 10 read), 29:25 the PHY, 24:20 the register, 15:0 the data. A PHY that
+  /// isn't there reads 0xFFFF.
+  void mdioCommand(int cmd) {
+    final op = (cmd >> 30) & 3;
+    final phy = (cmd >> 25) & 0x1F;
+    final reg = (cmd >> 20) & 0x1F;
+    if (op == 2) {
+      _mdioData = phy == phyAddress ? (phyRegs[reg] ?? 0) : 0xFFFF;
+    } else if (op == 1 && phy == phyAddress) {
+      // A reset (bit 15 of register 0) clears itself
+      phyRegs[reg] = reg == 0 ? (cmd & 0x7FFF) : (cmd & 0xFFFF);
+      phyWrites.add((reg << 16) | (cmd & 0xFFFF));
+      stdout.writeln("[SIM] $label: MDIO write: PHY $phy, register $reg = 0x"
+          "${(cmd & 0xFFFF).toRadixString(16).padLeft(4, "0")}");
+    }
+  }
+
+  /// The MDIO port's status word: never busy, the data last read
+  int mdioStatus() => _mdioData;
   final Set<String> _warned = {};
 
   FrameDevice(this.core, this.channel,

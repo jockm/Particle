@@ -51,6 +51,8 @@ import 'package:rohd/rohd.dart';
 
 import 'particleman_config.dart';
 import 'particleman_console.dart';
+import 'particleman_mdio.dart';
+import 'particleman_mii_mac.dart';
 
 class ParticleManTop extends Module {
   final ParticleManConfig config;
@@ -94,6 +96,17 @@ class ParticleManTop extends Module {
   Logic get gpioTxPin => output('gpio_tx_pin');
   Logic get leds => output('leds');
 
+  /// With the I/O core: the PHY's MII and MDIO lines
+  Logic get miiTxEn => output('mii_tx_en');
+  Logic get miiTxd => output('mii_txd');
+  Logic get mdc => output('mdc');
+  Logic get mdioOut => output('mdio_out');
+  Logic get mdioOe => output('mdio_oe');
+
+  /// The I/O core's MAC and MDIO port (null without the I/O core)
+  ParticleManMiiMac? mac;
+  ParticleManMdio? mdio;
+
   /// [core0Image] and [workerImage]: the bytes each memory holds from 0x100.
   /// With [memInitDir] the generated SystemVerilog loads them from bank
   /// files there instead (memoryBankFiles writes them), so the images can
@@ -106,6 +119,13 @@ class ParticleManTop extends Module {
     required this.config,
     required List<int> core0Image,
     required List<int> workerImage,
+    List<int> ioImage = const [],
+    Logic? miiTxClk,
+    Logic? miiRxClk,
+    Logic? miiRxDv,
+    Logic? miiRxEr,
+    Logic? miiRxd,
+    Logic? mdioIn,
     String? memInitDir,
     this.debugCounters = false,
     super.name = 'particleman_top',
@@ -118,6 +138,22 @@ class ParticleManTop extends Module {
     addOutput('ftdi_tx_pin');
     addOutput('gpio_tx_pin');
     addOutput('leds', width: 8);
+    if (config.ioCore) {
+      if (miiTxClk == null || miiRxClk == null || miiRxDv == null || miiRxEr == null || miiRxd == null || mdioIn == null) {
+        throw ArgumentError('the I/O core needs the PHY\'s MII and MDIO lines');
+      }
+      miiTxClk = addInput('mii_tx_clk', miiTxClk);
+      miiRxClk = addInput('mii_rx_clk', miiRxClk);
+      miiRxDv = addInput('mii_rx_dv', miiRxDv);
+      miiRxEr = addInput('mii_rx_er', miiRxEr);
+      miiRxd = addInput('mii_rxd', miiRxd, width: 4);
+      mdioIn = addInput('mdio_in', mdioIn);
+      addOutput('mii_tx_en');
+      addOutput('mii_txd', width: 4);
+      addOutput('mdc');
+      addOutput('mdio_out');
+      addOutput('mdio_oe');
+    }
 
     final reset = (~resetN).named('reset');
     gpioTxPin <= Const(1);
@@ -237,6 +273,7 @@ class ParticleManTop extends Module {
       final r = ringOrder.indexOf(id);
       final cfg = config.cpu(id);
       final isCore0 = id == 0;
+      final isIo = config.ioCore && id == ParticleManConfig.ioCoreId;
       final w = (String s) => 'c${id}_$s';
 
       final chan = Logic(name: w('fifo_chan'), width: 2);
@@ -253,10 +290,14 @@ class ParticleManTop extends Module {
       final mTargetValid = Logic(name: w('mbox_send_target_valid'));
       final mReady = Logic(name: w('mbox_ready'));
 
-      // Core 0's channel 0 is the console, beside the network
+      // Core 0's channel 0 is the console, beside the network; the I/O
+      // core's channel 0 the MAC, its channel 2 the MDIO port
       final toConsole = isCore0 ? chan.eq(Const(0, width: 2)) : Const(0);
-      final netPushEn = pushEn & ~toConsole;
-      final netPopEn = popEn & ~toConsole;
+      final toMac = isIo ? chan.eq(Const(0, width: 2)) : Const(0);
+      final toMdio = isIo ? chan.eq(Const(2, width: 2)) : Const(0);
+      final local = toConsole | toMac | toMdio;
+      final netPushEn = pushEn & ~local;
+      final netPopEn = popEn & ~local;
       if (debugCounters) popTap[id]! <= netPopEn;
 
       // The channel table and its routes (see the top of the file)
@@ -264,15 +305,35 @@ class ParticleManTop extends Module {
       final List<NocAddress> txRoutes;
       final List<NocAddress> rxSenders;
       if (isCore0) {
+        final first = ParticleManConfig.firstWorker;
+        if (config.ioCore) {
+          channels = const [
+            NiChannel.unused, // the console
+            NiChannel(rx: 1, tx: 1, status: NiStatus.both(1, 1)), // the I/O core
+            NiChannel(rx: 0, tx: 0, status: NiStatus.both(0, 0)),
+            NiChannel.unused,
+          ];
+          txRoutes = [(core: first, channel: 1), (core: ParticleManConfig.ioCoreId, channel: 1)];
+          rxSenders = [(core: first, channel: 1), (core: ParticleManConfig.ioCoreId, channel: 1)];
+        } else {
+          channels = const [
+            NiChannel.unused, // the console
+            NiChannel.unused, // the I/O core: none
+            NiChannel(rx: 0, tx: 0, status: NiStatus.both(0, 0)),
+            NiChannel.unused,
+          ];
+          txRoutes = [(core: first, channel: 1)];
+          rxSenders = [(core: first, channel: 1)];
+        }
+      } else if (isIo) {
         channels = const [
-          NiChannel.unused, // the console
-          NiChannel.unused, // the I/O core: step 2
-          NiChannel(rx: 0, tx: 0, status: NiStatus.both(0, 0)),
+          NiChannel.unused, // the MAC
+          NiChannel(rx: 0, tx: 0, status: NiStatus.both(0, 0)), // core 0
+          NiChannel.unused, // the MDIO port
           NiChannel.unused,
         ];
-        final first = ParticleManConfig.firstWorker;
-        txRoutes = [(core: first, channel: 1)];
-        rxSenders = [(core: first, channel: 1)];
+        txRoutes = [(core: 0, channel: 1)];
+        rxSenders = [(core: 0, channel: 1)];
       } else {
         channels = const [
           NiChannel.unused,
@@ -322,7 +383,7 @@ class ParticleManTop extends Module {
       // core) whether or not there is one, and a 0 would read as a word
       final unused = [
         for (var c = 0; c < 4; c++)
-          if (channels[c].rx == null && channels[c].tx == null && !(isCore0 && c == 0)) c
+          if (channels[c].rx == null && channels[c].tx == null && !(isCore0 && c == 0) && !(isIo && (c == 0 || c == 2))) c
       ];
       final isUnused = unused.isEmpty
           ? Const(0)
@@ -355,6 +416,38 @@ class ParticleManTop extends Module {
         status <= mux(toConsole, console.statusWord, netStatus);
         pushWait <= mux(toConsole, console.pushWait, ni.pushWait);
         ftdiTxPin <= console.txPin;
+      } else if (isIo) {
+        final m = ParticleManMiiMac(
+          clk: clk,
+          reset: reset,
+          pushEn: pushEn & toMac,
+          pushData: pushData,
+          popEn: popEn & toMac,
+          txClk: miiTxClk!,
+          rxClk: miiRxClk!,
+          rxDv: miiRxDv!,
+          rxEr: miiRxEr!,
+          rxd: miiRxd!,
+          name: 'io_mac',
+        );
+        final d = ParticleManMdio(
+          clk: clk,
+          reset: reset,
+          cmdEn: pushEn & toMdio,
+          cmd: pushData,
+          mdioIn: mdioIn!,
+          name: 'io_mdio',
+        );
+        mac = m;
+        mdio = d;
+        popData <= mux(toMac, m.popData, ni.popData);
+        status <= mux(toMac, m.statusWord, mux(toMdio, d.statusWord, netStatus));
+        pushWait <= mux(toMac, m.pushWait, ni.pushWait);
+        miiTxEn <= m.txEn;
+        miiTxd <= m.txd;
+        mdc <= d.mdc;
+        mdioOut <= d.mdioOut;
+        mdioOe <= d.mdioOe;
       } else {
         popData <= ni.popData;
         status <= netStatus;
@@ -399,7 +492,7 @@ class ParticleManTop extends Module {
       // Its memory: the image at 0x100; stores to 0xFxxx_xxxx aren't memory
       final bytes = cfg.tcmSizeBytes;
       final addrBits = (bytes - 1).bitLength;
-      final image = isCore0 ? core0Image : workerImage;
+      final image = isCore0 ? core0Image : (isIo ? ioImage : workerImage);
       final mem = ParticleBlockRamTdp(
         clk: clk,
         addrA: core.memPortAAddr.slice(addrBits - 1, 1),
@@ -441,11 +534,14 @@ class ParticleManTop extends Module {
 
   /// The bank files of every memory, by file name: what [memInitDir] holds
   static Map<String, String> memoryBankFiles(
-      ParticleManConfig config, List<int> core0Image, List<int> workerImage) {
+      ParticleManConfig config, List<int> core0Image, List<int> workerImage,
+      [List<int> ioImage = const []]) {
     final files = <String, String>{};
     for (final id in config.ringOrder) {
-      final bytes = id == 0 ? config.core0Bytes : config.workerBytes;
-      final (b0, b1) = ParticleBlockRamTdp.bankFiles(id == 0 ? core0Image : workerImage,
+      final isIo = config.ioCore && id == ParticleManConfig.ioCoreId;
+      final bytes = id == 0 ? config.core0Bytes : (isIo ? ParticleManConfig.ioBytes : config.workerBytes);
+      final image = id == 0 ? core0Image : (isIo ? ioImage : workerImage);
+      final (b0, b1) = ParticleBlockRamTdp.bankFiles(image,
           loadOffset: imageBase, depthWords: bytes ~/ 4);
       files['${memoryFileStem(id)}_bank0.hex'] = b0;
       files['${memoryFileStem(id)}_bank1.hex'] = b1;

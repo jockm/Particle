@@ -232,6 +232,16 @@ class Cluster {
         throw ClusterConfigError("frame_device of core ${ids[i]}: ${e.message}");
       }
       cores[i].txDevices[ch] = device.write;
+      // The PHY's MDIO port on another channel of the core, if asked for
+      final mdio = spec["mdio_channel"];
+      if (mdio != null) {
+        final m = _int(mdio, "frame_device mdio_channel of core ${ids[i]}");
+        if (m < 0 || m >= cores[i].fifos.length || m == ch || cores[i].txDevices[m] != null) {
+          throw ClusterConfigError("core ${ids[i]}: frame_device mdio_channel $m is out of range or taken");
+        }
+        cores[i].txDevices[m] = device.mdioCommand;
+        cores[i].statusDevices[m] = device.mdioStatus;
+      }
       frameDevices.add(device);
     }
 

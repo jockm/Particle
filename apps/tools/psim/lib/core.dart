@@ -273,6 +273,10 @@ class ParticleCore {
   /// What the device receives it puts in the channel's queue itself.
   final List<void Function(int word)?> txDevices = List.filled(4, null);
 
+  /// What FIFO.STAT gives on each local channel when a device answers it
+  /// (ParticleMan's MDIO port in psim, on the frame device), or null.
+  final List<int Function()?> statusDevices = List.filled(4, null);
+
   /// Whether the host's input goes into channel 0 (psim's console input):
   /// then what the core writes to an unrouted channel 0 is printed only, not
   /// also put into its own channel 0, where it would read it back.
@@ -1156,7 +1160,9 @@ class ParticleCore {
       return false;
     } else if (opcode == 0xE4) {
       final fid = r[rl] % fifos.length;
-      if (network != null && network!.sends(fid)) {
+      if (fid < statusDevices.length && statusDevices[fid] != null) {
+        r[rr] = statusDevices[fid]!() & 0xFFFFFFFF;
+      } else if (network != null && network!.sends(fid)) {
         r[rr] = network!.txStatus(fid);
       } else {
         final emptyB = fifos[fid].isEmpty ? 1 : 0;

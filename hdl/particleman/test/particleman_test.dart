@@ -102,6 +102,39 @@ void main() {
     expect(files.length, equals(6));
   });
 
+  test('with the I/O core (step 2): core 1, its 8 KiB, the MAC, MDIO and the PHY\'s lines', () async {
+    const config = ParticleManConfig(workers: 2, core0Bytes: 16 * 1024, workerBytes: 16 * 1024, ioCore: true);
+    expect(config.ringOrder, equals([0, 1, 2, 3]));
+    expect(config.cpu(1).tcmSizeBytes, equals(8 * 1024));
+    expect(config.cpu(1).enableMultiplier, equals(false));
+    final top = ParticleManTop(
+      clk: Logic(name: 'clk'),
+      resetN: Logic(name: 'reset_n'),
+      ftdiRxPin: Logic(name: 'ftdi_rx_pin'),
+      gpioRxPin: Logic(name: 'gpio_rx_pin'),
+      config: config,
+      core0Image: const [0, 0, 0, 0],
+      workerImage: const [0, 0, 0, 0],
+      ioImage: const [0, 0, 0, 0],
+      miiTxClk: Logic(name: 'mii_tx_clk'),
+      miiRxClk: Logic(name: 'mii_rx_clk'),
+      miiRxDv: Logic(name: 'mii_rx_dv'),
+      miiRxEr: Logic(name: 'mii_rx_er'),
+      miiRxd: Logic(name: 'mii_rxd', width: 4),
+      mdioIn: Logic(name: 'mdio_in'),
+    );
+    await top.build();
+    expect(top.cores.containsKey(1), isTrue);
+    expect(top.mac != null, isTrue);
+    expect(top.mdio != null, isTrue);
+    final sv = top.dumpSystemVerilog();
+    for (final port in ['mii_tx_clk', 'mii_rxd', 'mii_txd', 'mdc', 'mdio_oe']) {
+      expect(sv, contains(port));
+    }
+    final files = ParticleManTop.memoryBankFiles(config, const [1, 2, 3, 4], const [5, 6, 7, 8], const [9]);
+    expect(files.length, equals(8));
+  });
+
   test('the console sends what is pushed (a newline as CR LF), and takes what it receives', () async {
     const divisor = 4;
     final clk = SimpleClockGenerator(2).clk;

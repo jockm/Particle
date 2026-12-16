@@ -21,6 +21,12 @@
 ;                replaced), as is the sender of a datagram from the board's
 ;                network;
 ;              * an echo request (ping) to the board's address is answered;
+;              * at the start it finds the PHY on the MDIO port (channel 2:
+;                a word written is a command, FIFO.STAT the status) by its
+;                identifier, has it offer 10 and 100 Mbit/s only (no
+;                1000BASE-T: the MAC is MII, PM-695, 616) and negotiate
+;                again; a Status then gives the PHY's link (without a PHY,
+;                up);
 ;              * a Config from core 0 sets the addresses and the MAC (0: the
 ;                built-in one, 02:50:4D:00:00:01), the ticks, and is answered
 ;                with a Status, as io_core.asm; a board with an address then
@@ -65,6 +71,11 @@
 .define BuiltInMacB 0x0001
 ; A datagram's local port when core 0 gives none
 .define DefaultLocalPort 0xC000
+; The MDIO port's channel (particleman_mdio.dart; in psim, the frame
+; device's mdio_channel)
+.define IoMdioChannel 2
+; No PHY found
+.define NoPhy 0xFF
 
 _main:
     LD      R8, PmChanIoDevice
@@ -72,6 +83,37 @@ _main:
     LD      R11, 0
     LD      R12, 0
     RCALL   _builtInMac
+
+; The PHY: the first address whose identifier (register 2) reads as neither
+; 0 nor 0xFFFF; then no 1000BASE-T (register 9 = 0) and a reset with
+; autonegotiation on and started again (register 0 = 0x9200)
+    LD      R5, 0
+_phyScan:
+    LD      R4, 2
+    RCALL   _mdioRead
+    LDI     R2, 0xFFFF
+    LD      R3, R1
+    SEQ     R3, R2
+    JUMP.NZ R3, _phyNext
+    JUMP.NZ R1, _phyFound
+_phyNext:
+    ADD     R5, 1
+    LD      R3, R5
+    LDI     R2, 32
+    SEQ     R3, R2
+    JUMP.Z  R3, _phyScan
+    LDI     R5, NoPhy
+    JUMP    _phySet
+_phyFound:
+    LD      R4, 9
+    LD      R6, 0
+    RCALL   _mdioWrite
+    LD      R4, 0
+    LDI     R6, 0x9200
+    RCALL   _mdioWrite
+_phySet:
+    LDI     R13, _phy
+    ST32    (R13), R5
 
 _poll:
     FIFO.STAT R1, R8
@@ -635,7 +677,20 @@ _status:
     LD      R1, 0                       ; No remote address
     TO_CORE0 R1, _st2
     TO_CORE0 R1, _st3                   ; No ports
-    LD      R1, 1                       ; Link up
+    ; The link: the PHY's status (register 1) bit 2, read twice (it holds a
+    ; drop until read); up without a PHY
+    LD      R1, 1
+    GET     R5, _phy
+    LDI     R2, NoPhy
+    SEQ     R2, R5
+    JUMP.NZ R2, _stLink
+    LD      R4, 1
+    RCALL   _mdioRead
+    LD      R4, 1
+    RCALL   _mdioRead
+    SHIFTR  R1, 2
+    AND     R1, 1
+_stLink:
     TO_CORE0 R1, _st4
     GET     R1, _config_words + PmNetConfigMyIpOffset
     TO_CORE0 R1, _st5                   ; The address in use (myip)
@@ -661,6 +716,40 @@ _notify:
 _notifyKind:
     LDI     R2, PmVectorNotify << 8     ; Core 0 in bits 7:0
     MBOX    R1, R2
+    RRET
+
+; An MDIO read (_mdioRead) of register R4 of PHY R5, or a write (_mdioWrite)
+; of R6 to it: R1 = the data read (bits 15:0). Waits while the port is busy.
+; Changes R1, R2, R3.
+_mdioRead:
+    LD      R1, 2
+    FBRA    _mdioGo
+_mdioWrite:
+    LD      R1, 1
+_mdioGo:
+    SHIFTL  R1, 5                       ; The operation, the PHY, the
+    OR      R1, R5                      ; register, in bits 31:20
+    SHIFTL  R1, 5
+    OR      R1, R4
+    SHIFTL  R1, 10
+    SHIFTL  R1, 10
+    LDI     R2, 0xFFFF
+    LD      R3, R6
+    AND     R3, R2
+    OR      R1, R3                      ; The data (a read ignores it)
+    LD      R2, IoMdioChannel
+    FIFO.W  R1, R2
+    LD      R0, R0                      ; (the port takes it, then is busy)
+    LD      R0, R0
+_mdioWait:
+    FIFO.STAT R1, R2
+    LD      R3, R1
+    SHIFTR  R3, 15                      ; Bit 31: busy
+    SHIFTR  R3, 15
+    SHIFTR  R3, 1
+    BBRA.NZ R3, _mdioWait
+    LDI     R3, 0xFFFF
+    AND     R1, R3
     RRET
 
 ; Changes R1, R13
@@ -803,6 +892,9 @@ _dropped:
     .word   0
 ; 1 once core 0 has sent a Config
 _configured:
+    .word   0
+; The PHY's MDIO address (NoPhy: none)
+_phy:
     .word   0
 ; The ARP cache: ArpEntries of an address, the MAC's bytes 0-3, 4-5; and the
 ; entry to replace next

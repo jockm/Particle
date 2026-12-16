@@ -250,6 +250,7 @@ test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 PM_PSIM_DIR       := apps/particleman/psim
 PM_IO_SRC         := firmware/particleman/io/io_core.asm
 PM_IO_NET_SRC     := firmware/particleman/io/io_net.asm
+PM_IO_NET_BIN     := $(BUILD_DIR)/particleman/io_net.bin
 PM_PSIM_BUILD_DIR := $(PM_BUILD_DIR)/psim
 test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
@@ -267,10 +268,11 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/frame.json $(PM_PSIM_BUILD_DIR)/frame.port || \
 		{ echo "[FAIL] ParticleMan psim tests: the frame device"; exit 1; }
 	@echo "----------------------------------------------------------------"
-	@echo "Testing: $(PM_PSIM_DIR)/io_net.json (expect: io_net.asm on frames: the Status, 3 pings answered, the datagram back)"
+	@echo "Testing: $(PM_PSIM_DIR)/io_net.json (expect: io_net.asm on frames: the PHY set up, the Status, 3 pings answered, the datagram back)"
 	@out=$$($(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/io_net.json $(PM_PSIM_BUILD_DIR)/io_net.port --until core0); code=$$?; \
 	echo "$$out"; \
-	if [ $$code -ne 0 ] || ! echo "$$out" | grep -qF "ping reply from 192.168.1.2, seq 3"; then \
+	if [ $$code -ne 0 ] || ! echo "$$out" | grep -qF "ping reply from 192.168.1.2, seq 3" || \
+		! echo "$$out" | grep -qF "PHY 1, register 9 = 0x0000"; then \
 		echo "[FAIL] ParticleMan psim tests: the I/O service on frames"; exit 1; fi
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/io_service.json (expect: the Status core 0 asked for, then the datagram back)"
@@ -695,6 +697,7 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN) > /dev/null
 	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_IO_NET_BIN) > /dev/null
 
 # The standard programs (programs.md; PM-661): each folder in
 # apps/particleman/prog is a program, built with --type program into
@@ -836,6 +839,8 @@ particleman-bench-asm: $(ACTION_BIN)
 PM_HDL_DIR      := hdl/particleman
 PM_PANO_BLD     := $(PANO_BLD)/particleman
 PM_PANO_FILES    = $(foreach c,0 2 3 4,$(foreach b,0 1,$(PM_PANO_BLD)/core$(c)_mem_bank$(b).hex))
+# The I/O core's, when the design has it (PM_PANO_IO, the PHY out of reset)
+PM_PANO_IO_FILES = $(if $(filter reset,$(PM_PANO_PHY))$(filter 0,$(PM_PANO_IO)),,$(foreach b,0 1,$(PM_PANO_BLD)/core1_mem_bank$(b).hex))
 PM_HDL_SIM_DIR  := $(PM_BUILD_DIR)/hdl_sim
 VERILATOR       ?= verilator
 
@@ -850,6 +855,8 @@ PM_PANO_CORE0 := $(if $(filter 0,$(PM_PANO_TRACE)),$(PM_KERNEL_BUILD_DIR)/core0.
 # PHY leaves reset and a PLL makes the system's clock from its 125 MHz.
 PM_BOARD     ?= panog2c
 PM_PANO_PHY  ?= out
+# PM_PANO_IO=0 builds without the I/O core and the MAC (step 2's first part)
+PM_PANO_IO   ?= 1
 PM_PANO_NAME := particleman_$(PM_BOARD)
 # The ISE build of a ParticleMan design: as the main Makefile's pano_build,
 # with the board's constraints (particleman_board.ucf, written beside the
@@ -884,7 +891,7 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart \
 		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BIN) \
 		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD) \
-		--board $(PM_BOARD) $(if $(filter reset,$(PM_PANO_PHY)),--phy-reset) \
+		--board $(PM_BOARD) $(if $(filter reset,$(PM_PANO_PHY)),--phy-reset,$(if $(filter 0,$(PM_PANO_IO)),,--io ../../$(PM_IO_NET_BIN))) \
 		$(if $(filter 0,$(PM_PANO_TRACE)),,--debug-counters)
 	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
 	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v
@@ -892,7 +899,7 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@# The VM's shared folder can keep the last build's xst and _ngo busy
 	@# ("Text file busy"), so the last build's folder is moved aside first
 	@$(PANO_SSH) "cd $(PANO_DIR) 2> /dev/null && if [ -d $(PM_PANO_NAME) ]; then mv $(PM_PANO_NAME) stale_$(PM_PANO_NAME)_$$(date +%s); fi; true"
-	$(call pm_pano_build,$(PM_PANO_NAME),$(PM_PANO_BLD),particleman_board,$(PM_PANO_FILES))
+	$(call pm_pano_build,$(PM_PANO_NAME),$(PM_PANO_BLD),particleman_board,$(PM_PANO_FILES) $(PM_PANO_IO_FILES))
 	@echo "    ParticleMan, the kernel test, at $(PANO_CLOCK_HZ) Hz; console at $(PANO_BAUD) baud"
 
 # The kernel test on the hardware: the same design at 1 MHz (StubOS's
@@ -908,7 +915,7 @@ test-particleman-hdl: test-particleman-kernel particleman-firmware
 		echo "[SKIP] ParticleMan hardware: no $(VERILATOR) (it is in OSS CAD Suite; or give VERILATOR=...)"; exit 0; fi; \
 	mkdir -p $(PM_HDL_SIM_DIR) && \
 	(cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart --sim \
-		--core0 ../../$(PM_KERNEL_BUILD_DIR)/core0.bin --worker ../../$(PM_STUB_BIN) \
+		--core0 ../../$(PM_KERNEL_BUILD_DIR)/core0.bin --worker ../../$(PM_STUB_BIN) --io ../../$(PM_IO_NET_BIN) \
 		--out ../../$(PM_HDL_SIM_DIR) --clock-hz 1000000 --baud 100000) && \
 	(cd $(PM_HDL_SIM_DIR) && $(VERILATOR) --cc --exe --build -j 4 -O3 -Wno-fatal --top-module particleman_top \
 		particleman_core.sv $(CURDIR)/$(PM_HDL_DIR)/sim/tb_particleman.cpp -o tb > verilator.log 2>&1) \

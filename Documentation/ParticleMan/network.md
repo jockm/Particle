@@ -129,5 +129,6 @@ The I/O core's firmware on frames is `firmware/particleman/io/io_net.asm` (phase
 * **UDP**: a datagram's payload goes to core 0 as it comes, each word turned with `REV32` from the frame's order to the message's; out, the same the other way, with no UDP checksum (it is optional in IPv4). A datagram from core 0 with no local port goes from 0xC000.
 * **ICMP**: an echo request to the board's address is answered with the same frame, its addresses swapped and its type and checksum mended.
 * **The MAC**: the Config's (0, as StubOS sends, for the built-in one, 02:50:4D:00:00:01, until the board's own comes from its flash: PM-697).
+* **The PHY**, over MDIO (channel 2, PM-696): found by its identifier at the start, 1000BASE-T turned off and autonegotiation started again; a Status gives its link ([boards.md, 3.4](boards.md#34-the-io-core-in-the-design-step-2-fourth-part)).
 
 It is 2,248 bytes of the I/O core's 8 KiB. `make test-particleman-psim` runs it with psim's frame device (`io_net.json`): the Status after a Config, three pings from the host answered, a datagram echoed through core 0; and its ticks (`io_net_tick.json`, as `io_tick.json`). `make test-particleman-boot` boots StubOS from a real thinsrv through it as well (`boot_frames.json`), both ways, with `ip` set and found by a broadcast (the frame device's host, 10.0.2.2, answers).

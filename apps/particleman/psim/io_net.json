@@ -7,6 +7,6 @@
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 1 } ] },
       "multiplier": false, "divider": false, "shadow_bank": false, "mbox_receive": false,
       "wait_halt": false, "long_branches": false, "imm_bextr": false, "mem_size": 8192,
-      "frame_device": { "channel": 0, "port": 0, "port_file": "../../../build/particleman/psim/io_net.port", "pings": 3 } }
+      "frame_device": { "channel": 0, "mdio_channel": 2, "port": 0, "port_file": "../../../build/particleman/psim/io_net.port", "pings": 3 } }
   ]
 }
