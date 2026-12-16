@@ -318,9 +318,10 @@ pub bool pending() {
     return keysAt < keysN;
 }
 
-// The next key, waiting for one. Escape alone is KeyEscape when nothing
-// came with it: a key's sequence comes all at once, so an Escape that has
-// more after it in the same read starts a sequence.
+// The next key, waiting for one. A key's sequence comes all at once, so
+// an Escape starts one only when '[' comes with it (or 'O' and a final
+// letter, as a few terminals send the arrows); otherwise it is KeyEscape,
+// and what came after it is the next key (vi's Escape then a command).
 pub u32 key() {
     u8 c = next();
     switch (c) {
@@ -333,7 +334,10 @@ pub u32 key() {
             return KeyBackspace;
         case Esc:
             if (!pending()) return KeyEscape;
-            return sequence();
+            u8 n = keys[keysAt];
+            if (n == '[') return sequence();
+            if (n == 'O' && keysAt + 1 < keysN && isFinal(keys[keysAt + 1])) return sequence();
+            return KeyEscape;
         default:
             return c;
     }
@@ -355,6 +359,10 @@ u32 sequence() {
             return finalKey(c, param);
         }
     }
+}
+
+bool isFinal(u8 c) {
+    return c == 'A' || c == 'B' || c == 'C' || c == 'D' || c == 'H' || c == 'F';
 }
 
 u32 finalKey(u8 c, u32 param) {

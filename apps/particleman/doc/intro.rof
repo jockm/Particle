@@ -23,6 +23,7 @@ diff     compare two files a line at a time
 more     show files a screen at a time
 roff     format runoff source
 man      show a page of this manual
+xi       edit a file, as vi does
 .fi
 .sh SEE ALSO
 .in 4

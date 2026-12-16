@@ -1,0 +1,1223 @@
+// apps/particleman/prog/xi/xi.act
+// xi (phase 11): a small vi-like editor, as Mr OS's xi is, for ParticleMan.
+//
+//   xi [file]
+//
+// The text is one gap buffer on the heap, so a file can be as big as the
+// worker's memory. The screen is redrawn a row at a time, and only the
+// rows that changed are sent; lines don't wrap, the screen scrolls
+// sideways instead. Keys come in raw mode through the term package, so
+// Ctrl-C is a key here (Ctrl-\ still stops xi). The screen's size is LINES
+// and COLUMNS.
+//
+// Normal mode (a count before a command repeats it: 3dd, 5j):
+//   h j k l, arrows          move            w b e    words
+//   0 ^ $, Home End          the line        gg G     the first / last line (nG: line n)
+//   Ctrl-F Ctrl-B, PgDn PgUp a screen        Ctrl-D Ctrl-U  half a screen
+//   i a I A o O              insert          r c      replace a character
+//   x X                      delete a char   J        join the next line
+//   dd dw d$ D               delete          cc cw c$ C  change
+//   yy yw y$                 yank            p P      put after / before
+//   u                        undo (again: redo)
+//   /text n N                search          Ctrl-L   draw the screen again
+//   ZZ                       save and quit   ZQ       quit without saving
+// The command line:
+//   :w [file]  :q  :q!  :wq  :x  :<line>  :help
+// Insert mode: typing goes in; Enter, Backspace, Delete, Tab, the arrows;
+// Escape goes back to normal mode.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+// ---------------------------------------------------------------------------
+// The text: a gap buffer. Positions count bytes of the text, the gap left
+// out.
+// ---------------------------------------------------------------------------
+
+u8 buf[];
+u32 gapStart;
+u32 gapEnd;
+
+u32 size() {
+    return buf.len - (gapEnd - gapStart);
+}
+
+u8 at(u32 i) {
+    if (i < gapStart) return buf[i];
+    return buf[i + gapEnd - gapStart];
+}
+
+void moveGap(u32 pos) {
+    while (gapStart > pos) {
+        gapStart -= 1;
+        gapEnd -= 1;
+        buf[gapEnd] = buf[gapStart];
+    }
+    while (gapStart < pos) {
+        buf[gapStart] = buf[gapEnd];
+        gapStart += 1;
+        gapEnd += 1;
+    }
+}
+
+// Room for `n` more bytes in the gap
+void reserve(u32 n) {
+    if (gapEnd - gapStart >= n) return;
+    u32 old = buf.len;
+    u32 after = old - gapEnd;
+    u32 grown = old * 2 + n + 256;
+    buf.resize(grown);
+    // The text after the gap goes to the end
+    u32 k = after;
+    while (k > 0) {
+        k -= 1;
+        buf[grown - after + k] = buf[gapEnd + k];
+    }
+    gapEnd = grown - after;
+}
+
+// Line-number cache: the line of position cachePos
+u32 cachePos = 0;
+u32 cacheLine = 0;
+
+void changedAt(u32 pos) {
+    if (pos < cachePos) {
+        cachePos = 0;
+        cacheLine = 0;
+    }
+}
+
+void insertByte(u32 pos, u8 c) {
+    changedAt(pos);
+    reserve(1);
+    moveGap(pos);
+    buf[gapStart] = c;
+    gapStart += 1;
+    dirty = true;
+}
+
+void insertBytes(u32 pos, u8 b[]) {
+    changedAt(pos);
+    reserve(b.len);
+    moveGap(pos);
+    for (u32 i : 0..b.len) {
+        buf[gapStart] = b[i];
+        gapStart += 1;
+    }
+    dirty = true;
+}
+
+void deleteRange(u32 from, u32 to) {
+    if (to <= from) return;
+    changedAt(from);
+    moveGap(from);
+    gapEnd += to - from;
+    dirty = true;
+}
+
+// ---------------------------------------------------------------------------
+// Lines
+// ---------------------------------------------------------------------------
+
+u32 lineStart(u32 pos) {
+    while (pos > 0 && at(pos - 1) != 10) {
+        pos -= 1;
+    }
+    return pos;
+}
+
+// Where the line's newline is (or the end of the text)
+u32 lineEnd(u32 pos) {
+    u32 n = size();
+    while (pos < n && at(pos) != 10) {
+        pos += 1;
+    }
+    return pos;
+}
+
+// The start of the next line; `pos`'s own line start when it is the last.
+// A newline at the end of the text ends the last line: nothing comes after
+// it.
+u32 nextLine(u32 pos) {
+    u32 e = lineEnd(pos);
+    if (e + 1 < size()) return e + 1;
+    return lineStart(pos);
+}
+
+// The start of the last line
+u32 lastLine() {
+    u32 n = size();
+    if (n > 0 && at(n - 1) == 10) return lineStart(n - 1);
+    return lineStart(n);
+}
+
+u32 prevLine(u32 pos) {
+    u32 s = lineStart(pos);
+    if (s == 0) return 0;
+    return lineStart(s - 1);
+}
+
+// The line `pos` is on, from 0
+u32 lineOf(u32 pos) {
+    while (cachePos < pos) {
+        if (at(cachePos) == 10) cacheLine += 1;
+        cachePos += 1;
+    }
+    while (cachePos > pos) {
+        cachePos -= 1;
+        if (at(cachePos) == 10) cacheLine -= 1;
+    }
+    return cacheLine;
+}
+
+u32 lineCount() {
+    u32 n = size();
+    if (n == 0) return 1;
+    u32 lines = lineOf(n);
+    if (at(n - 1) != 10) lines += 1;
+    return lines;
+}
+
+// The start of line `k` (from 0), or of the last line
+u32 lineAt(u32 k) {
+    u32 pos = 0;
+    while (k > 0) {
+        u32 e = lineEnd(pos);
+        if (e + 1 >= size()) break;
+        pos = e + 1;
+        k -= 1;
+    }
+    return pos;
+}
+
+u32 tabStop(u32 col) {
+    return (col / 8 + 1) * 8;
+}
+
+// The screen column of `pos` on its line
+u32 visualCol(u32 pos) {
+    u32 col = 0;
+    for (u32 i : lineStart(pos)..pos) {
+        if (at(i) == 9) {
+            col = tabStop(col);
+        } else {
+            col += 1;
+        }
+    }
+    return col;
+}
+
+// The position on the line starting at `start` whose column is `col`, or
+// its last one before
+u32 atColumn(u32 start, u32 col) {
+    u32 e = lineEnd(start);
+    u32 pos = start;
+    u32 c = 0;
+    while (pos < e) {
+        u32 next = c + 1;
+        if (at(pos) == 9) next = tabStop(c);
+        if (next > col) break;
+        c = next;
+        pos += 1;
+    }
+    return pos;
+}
+
+// ---------------------------------------------------------------------------
+// The editor's state
+// ---------------------------------------------------------------------------
+
+string fileName[512];
+bool dirty = false;
+u32 cur = 0;                    // The cursor
+u32 want = 0;                   // The column up and down keep to
+u32 top = 0;                    // The first line on the screen
+u32 left = 0;                   // The first column on the screen
+u32 rows;                       // The text's rows (the screen's but the last)
+u32 cols;
+bool inserting = false;
+string message[256];
+string search[256];
+string command[512];
+u8 yank[];
+bool yankLines = false;
+u8 undo[];
+u32 undoLen = 0;
+u32 undoCur = 0;
+bool canUndo = false;
+bool quit = false;
+
+// The shown rows, to send only those that change
+ref string shown[];
+string row[1024];
+
+void say(string s) {
+    message = s;
+}
+
+// In normal mode the cursor sits on a character, not past the last one;
+// never after the text's final newline
+void settle() {
+    u32 n = size();
+    if (cur >= n && n > 0 && at(n - 1) == 10) cur = lineStart(n - 1);
+    u32 s = lineStart(cur);
+    u32 e = lineEnd(cur);
+    if (cur > e) cur = e;
+    if (!inserting && cur == e && e > s) cur = e - 1;
+}
+
+// Keeps the cursor's column for moves up and down
+void keepColumn() {
+    want = visualCol(cur);
+}
+
+// ---------------------------------------------------------------------------
+// Undo: the whole text before the last change, swapped in and out
+// ---------------------------------------------------------------------------
+
+void snapshot() {
+    u32 n = size();
+    if (undo.len < n) undo.resize(n + 256);
+    for (u32 i : 0..n) {
+        undo[i] = at(i);
+    }
+    undoLen = n;
+    undoCur = cur;
+    canUndo = true;
+}
+
+void undoLast() {
+    if (!canUndo) {
+        say("Nothing to undo");
+        return;
+    }
+    u32 n = size();
+    moveGap(n);                         // The text is buf[0, n)
+    u8 old[] = buf;
+    buf = undo;
+    undo = old;
+    gapStart = undoLen;
+    gapEnd = buf.len;
+    undoLen = n;
+    u32 was = cur;
+    cur = undoCur;
+    undoCur = was;
+    cachePos = 0;
+    cacheLine = 0;
+    dirty = true;
+    settle();
+    keepColumn();
+    say("Undone (u again: redone)");
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+void load() {
+    buf = u8.createArray(4096);
+    gapStart = 0;
+    gapEnd = buf.len;
+    if (fileName.len == 0) {
+        say("xi: no file yet (:w name saves it)");
+        return;
+    }
+    text.Reader r;
+    u32 e = r.open(fileName);
+    if (e == abi.DeviceErrNotFound) {
+        say("A new file");
+        return;
+    }
+    if (e != abi.DeviceErrNone) {
+        say("Can't read the file");
+        return;
+    }
+    while (true) {
+        u32 c = r.byte();
+        if (c == 256) break;
+        reserve(1);
+        buf[gapStart] = c;
+        gapStart += 1;
+    }
+    r.close();
+    message = "";
+}
+
+// Writes the text to `path`: through `path~`, so a failed save leaves the
+// file as it was. The error.
+u32 save(string path) {
+    string temp[520];
+    temp = path;
+    temp.concat("~");
+    particleman.delete(temp);
+    (u32 h, u32 e) = particleman.open(temp, abi.PmOpenCreate);
+    if (e != abi.DeviceErrNone) return e;
+    u32 n = size();
+    moveGap(n);
+    if (n > 0 && buf[n - 1] != 10) {
+        insertByte(n, 10);              // A last line ends with a newline
+        n += 1;
+    }
+    u32 done = 0;
+    while (done < n) {
+        u32 chunk = Integer.min(n - done, 512);
+        (u32 wrote, u32 we) = particleman.writeFile(h, buf[done..done + chunk], chunk);
+        if (we != abi.DeviceErrNone || wrote == 0) {
+            particleman.close(h);
+            return we;
+        }
+        done += wrote;
+    }
+    particleman.close(h);
+    u32 de = particleman.delete(path);
+    if (de != abi.DeviceErrNone && de != abi.DeviceErrNotFound) return de;
+    return particleman.rename(temp, path);
+}
+
+bool write(string path) {
+    if (path.len == 0) {
+        say("No file name (:w name)");
+        return false;
+    }
+    u32 e = save(path);
+    if (e != abi.DeviceErrNone) {
+        message = "Can't save: error ";
+        u32 v = e;
+        string digits[12];
+        u32 k = 0;
+        while (true) {
+            digits[k] = '0' + v % 10;
+            k += 1;
+            v = v / 10;
+            if (v == 0) break;
+        }
+        while (k > 0) {
+            k -= 1;
+            string one[2];
+            one[0] = digits[k];
+            message.concat(one);
+        }
+        return false;
+    }
+    if (fileName.len == 0) fileName = path;
+    dirty = false;
+    message = "Written: ";
+    message.concat(path);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The screen
+// ---------------------------------------------------------------------------
+
+// Keeps the cursor on the screen
+void scroll() {
+    u32 line = lineStart(cur);
+    if (line < top) top = line;
+    u32 k = lineOf(line) - lineOf(top);
+    if (k >= rows) {
+        // The cursor's line at the bottom
+        u32 t = line;
+        for (u32 i : 0..rows - 1) {
+            t = prevLine(t);
+        }
+        top = t;
+    }
+    u32 vc = visualCol(cur);
+    if (vc < left) left = vc;
+    if (vc >= left + cols) left = vc - cols + 1;
+}
+
+// Row r of the screen into `row`: the line starting at `pos`, from column
+// `left`; past the text, "~"
+void makeRow(u32 pos, bool exists) {
+    row[0] = 0;
+    if (!exists) {
+        row = "~";
+        return;
+    }
+    u32 e = lineEnd(pos);
+    u32 col = 0;
+    u32 k = 0;
+    while (pos < e && col < left + cols) {
+        u8 c = at(pos);
+        u32 next = col + 1;
+        if (c == 9) next = tabStop(col);
+        while (col < next) {
+            if (col >= left && col < left + cols && k + 1 < row.capacity) {
+                u8 shownChar = c;
+                if (c == 9) {
+                    shownChar = ' ';
+                } else if (c < 32 || c == 127) {
+                    shownChar = '?';
+                }
+                row[k] = shownChar;
+                k += 1;
+            }
+            col += 1;
+        }
+        pos += 1;
+    }
+    row[k] = 0;
+}
+
+// The status line: the message or the mode, then where the cursor is
+void status() {
+    term.moveTo(rows, 0);
+    term.reverse();
+    u32 used = 0;
+    if (message.len > 0) {
+        term.puts(message);
+        used = message.len;
+    } else if (inserting) {
+        term.puts("-- INSERT --");
+        used = 12;
+    } else {
+        if (fileName.len > 0) {
+            term.puts(fileName);
+            used = fileName.len;
+        } else {
+            term.puts("[no name]");
+            used = 9;
+        }
+        if (dirty) {
+            term.puts(" [+]");
+            used += 4;
+        }
+    }
+    // Right: line, column
+    string where[40];
+    where = " ";
+    u32 line = lineOf(lineStart(cur)) + 1;
+    u32 col = visualCol(cur) + 1;
+    appendNum(where, line);
+    where.concat(",");
+    appendNum(where, col);
+    where.concat(" ");
+    u32 w = where.len;
+    while (used + w < cols) {
+        term.put(' ');
+        used += 1;
+    }
+    if (used + w <= cols) term.puts(where);
+    term.plain();
+    term.clearToEnd();
+}
+
+void appendNum(string s[], u32 v) {
+    string digits[12];
+    u32 k = 0;
+    while (true) {
+        digits[k] = '0' + v % 10;
+        k += 1;
+        v = v / 10;
+        if (v == 0) break;
+    }
+    string one[2];
+    while (k > 0) {
+        k -= 1;
+        one[0] = digits[k];
+        s.concat(one);
+    }
+}
+
+// Forgets what is shown, so every row is drawn again
+void invalidate() {
+    for (u32 r : 0..rows) {
+        shown[r] = "\x01";
+    }
+}
+
+void draw() {
+    scroll();
+    u32 pos = top;
+    bool exists = true;
+    for (u32 r : 0..rows) {
+        makeRow(pos, exists);
+        if (!shown[r].equals(row)) {
+            term.moveTo(r, 0);
+            term.puts(row);
+            term.clearToEnd();
+            shown[r].destroy();
+            shown[r] = row;
+        }
+        if (exists) {
+            u32 e = lineEnd(pos);
+            if (e + 1 >= size()) {
+                exists = false;
+            } else {
+                pos = e + 1;
+            }
+        }
+    }
+    status();
+    u32 line = lineOf(lineStart(cur)) - lineOf(top);
+    term.moveTo(line, visualCol(cur) - left);
+    term.flush();
+}
+
+// Reads a line on the status row after `lead` (':' or '/') into `out`:
+// false when Escape left it
+bool readLine(u8 lead, string out[]) {
+    out[0] = 0;
+    u32 n = 0;
+    while (true) {
+        term.moveTo(rows, 0);
+        term.put(lead);
+        term.puts(out);
+        term.clearToEnd();
+        term.flush();
+        u32 k = term.key();
+        if (k == term.KeyEnter) return true;
+        if (k == term.KeyEscape || k == 3) return false;
+        if (k == term.KeyBackspace) {
+            if (n == 0) return false;
+            n -= 1;
+            out[n] = 0;
+        } else if (k >= 32 && k < 127 && n + 1 < out.capacity) {
+            out[n] = k;
+            n += 1;
+            out[n] = 0;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Motions
+// ---------------------------------------------------------------------------
+
+// The kind of character, for words: 0 space, 1 a word's, 2 punctuation
+u32 kind(u8 c) {
+    if (c == ' ' || c == 9 || c == 10) return 0;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') return 1;
+    return 2;
+}
+
+u32 wordForward(u32 pos) {
+    u32 n = size();
+    if (pos >= n) return pos;
+    u32 k = kind(at(pos));
+    while (pos < n && k != 0 && kind(at(pos)) == k) {
+        pos += 1;
+    }
+    while (pos < n && kind(at(pos)) == 0) {
+        pos += 1;
+    }
+    return pos;
+}
+
+u32 wordBack(u32 pos) {
+    while (pos > 0 && kind(at(pos - 1)) == 0) {
+        pos -= 1;
+    }
+    if (pos == 0) return 0;
+    u32 k = kind(at(pos - 1));
+    while (pos > 0 && kind(at(pos - 1)) == k) {
+        pos -= 1;
+    }
+    return pos;
+}
+
+u32 wordEnd(u32 pos) {
+    u32 n = size();
+    if (pos + 1 >= n) return pos;
+    pos += 1;
+    while (pos < n && kind(at(pos)) == 0) {
+        pos += 1;
+    }
+    if (pos >= n) return n - 1;
+    u32 k = kind(at(pos));
+    while (pos + 1 < n && kind(at(pos + 1)) == k) {
+        pos += 1;
+    }
+    return pos;
+}
+
+void moveLines(s32 by) {
+    u32 s = lineStart(cur);
+    while (by > 0) {
+        u32 nx = nextLine(s);
+        if (nx == s) break;
+        s = nx;
+        by -= 1;
+    }
+    while (by < 0) {
+        if (s == 0) break;
+        s = prevLine(s);
+        by += 1;
+    }
+    cur = atColumn(s, want);
+    settle();
+}
+
+u32 firstNonBlank(u32 s) {
+    u32 e = lineEnd(s);
+    while (s < e && (at(s) == ' ' || at(s) == 9)) {
+        s += 1;
+    }
+    return s;
+}
+
+// ---------------------------------------------------------------------------
+// Changes
+// ---------------------------------------------------------------------------
+
+// Keeps [from, to) for p and P
+void keep(u32 from, u32 to, bool lines) {
+    u32 n = to - from;
+    if (yank.len < n) yank.resize(n + 64);
+    for (u32 i : 0..n) {
+        yank[i] = at(from + i);
+    }
+    yankLen = n;
+    yankLines = lines;
+}
+u32 yankLen = 0;
+
+// The span of `count` whole lines from the cursor's, the newline after
+// the last included (or before the first, for the text's last line)
+(u32, u32) linesSpan(u32 count) {
+    u32 from = lineStart(cur);
+    u32 to = from;
+    for (u32 i : 0..count) {
+        u32 e = lineEnd(to);
+        if (e >= size()) {
+            to = e;
+            break;
+        }
+        to = e + 1;
+    }
+    return (from, to);
+}
+
+void deleteLines(u32 count) {
+    (u32 from, u32 to) = linesSpan(count);
+    keep(from, to, true);
+    // The last line has no newline after it: take the one before it
+    if (to == size() && (to == from || at(to - 1) != 10) && from > 0) {
+        deleteRange(from - 1, to);
+        cur = lineStart(from - 1);
+    } else {
+        deleteRange(from, to);
+        cur = from;
+    }
+    cur = firstNonBlank(lineStart(Integer.min(cur, size())));
+    settle();
+}
+
+void yankLinesCmd(u32 count) {
+    (u32 from, u32 to) = linesSpan(count);
+    keep(from, to, true);
+    if (to == size() && (to == from || at(to - 1) != 10)) {
+        // The last line: keep it with a newline, as the others are kept
+        if (yank.len < yankLen + 1) yank.resize(yankLen + 64);
+        yank[yankLen] = 10;
+        yankLen += 1;
+    }
+    say("Yanked");
+}
+
+void put(bool after) {
+    if (yankLen == 0) {
+        say("Nothing to put");
+        return;
+    }
+    snapshot();
+    if (yankLines) {
+        u32 at0 = lineStart(cur);
+        if (after) {
+            u32 e = lineEnd(cur);
+            if (e >= size()) {
+                insertByte(e, 10);
+                at0 = e + 1;
+            } else {
+                at0 = e + 1;
+            }
+        }
+        insertBytes(at0, yank[0..yankLen]);
+        cur = firstNonBlank(at0);
+    } else {
+        u32 at0 = cur;
+        if (after && cur < lineEnd(cur)) at0 = cur + 1;
+        insertBytes(at0, yank[0..yankLen]);
+        cur = at0 + yankLen - 1;
+    }
+    settle();
+    keepColumn();
+}
+
+void joinLines() {
+    u32 e = lineEnd(cur);
+    if (e >= size()) return;
+    snapshot();
+    // The newline and the next line's leading blanks become one space
+    u32 to = e + 1;
+    while (to < size() && (at(to) == ' ' || at(to) == 9)) {
+        to += 1;
+    }
+    deleteRange(e, to);
+    insertByte(e, ' ');
+    cur = e;
+    keepColumn();
+}
+
+// The end of a motion from the cursor, for d, c and y: 0 for none
+(u32, bool) motionEnd(u32 k, u32 count) {
+    u32 pos = cur;
+    switch (k) {
+        case 'w':
+            for (u32 i : 0..count) {
+                pos = wordForward(pos);
+            }
+            return (pos, true);
+        case 'e':
+            for (u32 i : 0..count) {
+                pos = wordEnd(pos);
+            }
+            return (pos + 1, true);
+        case '$':
+            return (lineEnd(cur), true);
+        case 'l':
+            return (Integer.min(cur + count, lineEnd(cur)), true);
+    }
+    return (0, false);
+}
+
+// d, c or y followed by `k`: dd, dw, d$ and so on
+void operator(u32 op, u32 count) {
+    u32 k = term.key();
+    if (k == op) {
+        if (op == 'y') {
+            yankLinesCmd(count);
+            return;
+        }
+        snapshot();
+        if (op == 'c') {
+            // cc: the lines' text goes, the line stays, insert
+            (u32 from, u32 to) = linesSpan(count);
+            if (to > from && at(to - 1) == 10) to -= 1;
+            keep(from, to, false);
+            deleteRange(from, to);
+            cur = from;
+            inserting = true;
+            return;
+        }
+        deleteLines(count);
+        return;
+    }
+    (u32 end, bool ok) = motionEnd(k, count);
+    if (!ok) {
+        say("Not a motion");
+        return;
+    }
+    // cw changes to the end of the word, not over the space after it
+    if (op == 'c' && k == 'w') (end, _) = motionEnd('e', count);
+    if (end > lineEnd(cur) && k != 'w') end = lineEnd(cur);
+    keep(cur, end, false);
+    if (op == 'y') {
+        say("Yanked");
+        return;
+    }
+    snapshot();
+    deleteRange(cur, end);
+    if (op == 'c') {
+        inserting = true;
+    } else {
+        settle();
+    }
+    keepColumn();
+}
+
+// ---------------------------------------------------------------------------
+// The command line
+// ---------------------------------------------------------------------------
+
+bool commandIs(string s) {
+    return command.equals(s);
+}
+
+void colon() {
+    if (!readLine(':', command)) return;
+    if (commandIs("w")) {
+        write(fileName);
+    } else if (command.len > 2 && command[0] == 'w' && command[1] == ' ') {
+        string name[512];
+        u32 i = 2;
+        while (i < command.len && command[i] == ' ') {
+            i += 1;
+        }
+        u32 k = 0;
+        while (i < command.len && k + 1 < name.capacity) {
+            name[k] = command[i];
+            i += 1;
+            k += 1;
+        }
+        name[k] = 0;
+        write(name);
+    } else if (commandIs("q")) {
+        if (dirty) {
+            say("Not saved (:q! quits anyway, :wq saves)");
+        } else {
+            quit = true;
+        }
+    } else if (commandIs("q!")) {
+        quit = true;
+    } else if (commandIs("wq") || commandIs("x")) {
+        if (!dirty && commandIs("x")) {
+            quit = true;
+        } else if (write(fileName)) {
+            quit = true;
+        }
+    } else if (commandIs("help")) {
+        help();
+    } else if (text.number(command, 0) > 0) {
+        cur = firstNonBlank(lineAt(text.number(command, 0) - 1));
+        keepColumn();
+    } else {
+        message = "Not a command: ";
+        message.concat(command);
+    }
+}
+
+void findNext(bool forward) {
+    if (search.len == 0) {
+        say("No search yet (/text)");
+        return;
+    }
+    u32 n = size();
+    u32 m = search.len;
+    u32 pos = cur;
+    for (u32 step : 0..n + 1) {
+        if (forward) {
+            pos += 1;
+            if (pos >= n) pos = 0;
+        } else {
+            if (pos == 0) {
+                pos = n;
+            }
+            pos -= 1;
+        }
+        if (pos + m > n) continue;
+        u32 k = 0;
+        while (k < m && at(pos + k) == search[k]) {
+            k += 1;
+        }
+        if (k == m) {
+            cur = pos;
+            keepColumn();
+            return;
+        }
+    }
+    message = "Not found: ";
+    message.concat(search);
+}
+
+void help() {
+    term.clear();
+    term.puts("xi: a small vi-like editor (man xi has it all)\n\n");
+    term.puts("  move       h j k l, arrows, w b e, 0 ^ $, gg G, nG, Ctrl-F Ctrl-B Ctrl-D Ctrl-U\n");
+    term.puts("  insert     i a I A o O, then Escape\n");
+    term.puts("  delete     x X, dd dw d$ D, J joins\n");
+    term.puts("  change     r, cc cw c$ C\n");
+    term.puts("  yank, put  yy yw y$, p P\n");
+    term.puts("  undo       u (again: redo)\n");
+    term.puts("  search     /text, n N\n");
+    term.puts("  files      :w [file], :q, :q!, :wq, :x, ZZ, ZQ\n");
+    term.puts("  go to      :<line>\n");
+    term.puts("  a count before a command repeats it: 3dd, 5j\n\n");
+    term.puts("Press a key to go back.");
+    term.flush();
+    term.key();
+    term.clear();
+    invalidate();
+}
+
+// ---------------------------------------------------------------------------
+// Keys
+// ---------------------------------------------------------------------------
+
+void insertKey(u32 k) {
+    switch (k) {
+        case term.KeyEscape:
+            inserting = false;
+            if (cur > lineStart(cur)) cur -= 1;
+            settle();
+        case 3:
+            inserting = false;
+            settle();
+        case term.KeyEnter:
+            insertByte(cur, 10);
+            cur += 1;
+        case term.KeyBackspace:
+            if (cur > 0) {
+                deleteRange(cur - 1, cur);
+                cur -= 1;
+            }
+        case term.KeyDelete:
+            if (cur < size()) deleteRange(cur, cur + 1);
+        case term.KeyLeft:
+            if (cur > lineStart(cur)) cur -= 1;
+        case term.KeyRight:
+            if (cur < lineEnd(cur)) cur += 1;
+        case term.KeyUp:
+            moveLines(-1);
+            return;
+        case term.KeyDown:
+            moveLines(1);
+            return;
+        case term.KeyHome:
+            cur = lineStart(cur);
+        case term.KeyEnd:
+            cur = lineEnd(cur);
+        default:
+            if ((k >= 32 && k < 127) || k == 9 || (k >= 128 && k < 256)) {
+                insertByte(cur, k);
+                cur += 1;
+            }
+    }
+    keepColumn();
+}
+
+void startInsert() {
+    snapshot();
+    inserting = true;
+}
+
+void normalKey(u32 k) {
+    // A count first
+    u32 count = 0;
+    while ((k >= '1' && k <= '9') || (count > 0 && k == '0')) {
+        count = count * 10 + k - '0';
+        k = term.key();
+    }
+    bool counted = count > 0;
+    if (count == 0) count = 1;
+    u32 page = rows - 1;
+    if (page == 0) page = 1;
+    switch (k) {
+        case 'h': continue;
+        case term.KeyLeft: continue;
+        case term.KeyBackspace:
+            for (u32 i : 0..count) {
+                if (cur > lineStart(cur)) cur -= 1;
+            }
+            keepColumn();
+        case 'l': continue;
+        case ' ': continue;
+        case term.KeyRight:
+            for (u32 i : 0..count) {
+                if (cur + 1 < lineEnd(cur)) cur += 1;
+            }
+            keepColumn();
+        case 'j': continue;
+        case term.KeyDown:
+            moveLines(s32(count));
+        case 'k': continue;
+        case term.KeyUp:
+            moveLines(-s32(count));
+        case term.KeyEnter: continue;
+        case '+':
+            moveLines(s32(count));
+            cur = firstNonBlank(lineStart(cur));
+            keepColumn();
+        case '-':
+            moveLines(-s32(count));
+            cur = firstNonBlank(lineStart(cur));
+            keepColumn();
+        case 'w':
+            for (u32 i : 0..count) {
+                cur = wordForward(cur);
+            }
+            settle();
+            keepColumn();
+        case 'b':
+            for (u32 i : 0..count) {
+                cur = wordBack(cur);
+            }
+            keepColumn();
+        case 'e':
+            for (u32 i : 0..count) {
+                cur = wordEnd(cur);
+            }
+            settle();
+            keepColumn();
+        case '0': continue;
+        case term.KeyHome:
+            cur = lineStart(cur);
+            keepColumn();
+        case '^':
+            cur = firstNonBlank(lineStart(cur));
+            keepColumn();
+        case '$': continue;
+        case term.KeyEnd:
+            cur = lineEnd(cur);
+            settle();
+            want = 0xFFFFFFFF;
+        case 'g':
+            if (term.key() == 'g') {
+                cur = firstNonBlank(lineAt(count - 1));
+                keepColumn();
+            }
+        case 'G':
+            if (counted) {
+                cur = firstNonBlank(lineAt(count - 1));
+            } else {
+                cur = firstNonBlank(lastLine());
+            }
+            settle();
+            keepColumn();
+        case 6: continue;                           // Ctrl-F
+        case term.KeyPageDown:
+            moveLines(s32(page * count));
+        case 2: continue;                           // Ctrl-B
+        case term.KeyPageUp:
+            moveLines(-s32(page * count));
+        case 4:                                     // Ctrl-D
+            moveLines(s32(rows / 2));
+        case 21:                                    // Ctrl-U
+            moveLines(-s32(rows / 2));
+        case 12:                                    // Ctrl-L
+            term.clear();
+            invalidate();
+        case 'i':
+            startInsert();
+        case 'a':
+            startInsert();
+            if (cur < lineEnd(cur)) cur += 1;
+        case 'I':
+            startInsert();
+            cur = firstNonBlank(lineStart(cur));
+        case 'A':
+            startInsert();
+            cur = lineEnd(cur);
+        case 'o':
+            startInsert();
+            cur = lineEnd(cur);
+            insertByte(cur, 10);
+            cur += 1;
+        case 'O':
+            startInsert();
+            cur = lineStart(cur);
+            insertByte(cur, 10);
+        case 'x':
+            if (cur < lineEnd(cur)) {
+                snapshot();
+                u32 end = Integer.min(cur + count, lineEnd(cur));
+                keep(cur, end, false);
+                deleteRange(cur, end);
+                settle();
+            }
+        case 'X':
+            if (cur > lineStart(cur)) {
+                snapshot();
+                u32 from = cur - Integer.min(count, cur - lineStart(cur));
+                keep(from, cur, false);
+                deleteRange(from, cur);
+                cur = from;
+            }
+        case 'r':
+            u32 c = term.key();
+            if (c >= 32 && c < 256 && cur < lineEnd(cur)) {
+                snapshot();
+                deleteRange(cur, cur + 1);
+                insertByte(cur, c);
+            }
+        case 'J':
+            joinLines();
+        case 'd':
+            operator('d', count);
+        case 'c':
+            operator('c', count);
+        case 'y':
+            operator('y', count);
+        case 'D':
+            snapshot();
+            keep(cur, lineEnd(cur), false);
+            deleteRange(cur, lineEnd(cur));
+            settle();
+        case 'C':
+            snapshot();
+            keep(cur, lineEnd(cur), false);
+            deleteRange(cur, lineEnd(cur));
+            inserting = true;
+        case 'p':
+            put(true);
+        case 'P':
+            put(false);
+        case 'u':
+            undoLast();
+        case '/':
+            string was[256];
+            was = search;
+            if (readLine('/', search) && search.len > 0) {
+                findNext(true);
+            } else {
+                search = was;
+            }
+        case 'n':
+            findNext(true);
+        case 'N':
+            findNext(false);
+        case ':':
+            colon();
+        case 'Z':
+            u32 z = term.key();
+            if (z == 'Z') {
+                if (!dirty || write(fileName)) quit = true;
+            } else if (z == 'Q') {
+                quit = true;
+            }
+        case 3:
+            say("Type :q to quit, :q! without saving");
+        case term.KeyEscape:
+            ;
+        default:
+            term.bell();
+    }
+}
+
+string args[4][512];
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n > 2) {
+        term.puts("usage: xi [file]\n");
+        term.flush();
+        return 2;
+    }
+    if (n == 2) fileName = args[1];
+    (u32 screenRows, u32 screenCols) = term.size();
+    rows = screenRows - 1;
+    cols = Integer.min(screenCols, row.capacity - 1);
+    load();
+    yank = u8.createArray(64);
+    undo = u8.createArray(64);
+    shown = string.createArray(rows);
+    for (u32 r : 0..rows) {
+        shown[r] = string.create(cols + 1);
+    }
+    invalidate();
+
+    term.raw();
+    term.altScreen(true);
+    term.clear();
+    while (!quit) {
+        settle();
+        draw();
+        u32 k = term.key();
+        message[0] = 0;
+        if (inserting) {
+            insertKey(k);
+        } else {
+            normalKey(k);
+        }
+    }
+    term.altScreen(false);
+    term.cooked();
+    term.flush();
+    return 0;
+}

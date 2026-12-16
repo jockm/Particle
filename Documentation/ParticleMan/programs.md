@@ -90,6 +90,8 @@ There are no pipes yet (phase 12), so a tool given no file reads what is typed. 
 | `roff` | `roff [-w width] [-n] [file ...]` | Formats runoff source with the `roff` package: Mr OS's directives (`.fi`, `.nf`, `.br`, `.sp`, `.bp`, `.in`, `.ti`, `.ce`, `.rm`, `.bo`, `.ul`, `.sh`, `.\"`); bold and underline are ANSI sequences, which `-n` leaves out |
 | `man` | `man [topic ...]` | Formats `/boot/doc/<topic>.rof` with the `roff` package and shows it with the `pager` package; `man` alone lists the pages |
 
+| `xi` | `xi [file]` | A small vi: normal and insert modes, counts, `h j k l w b e 0 ^ $ gg G`, `i a I A o O`, `x X r J`, `dd dw d$ D`, `cc cw C`, `yy p P`, `u` (again: redo), `/ n N`, `:w :q :q! :wq :x :n`, `ZZ ZQ`. The text is one gap buffer on the heap; only the screen rows that changed are sent; a save goes through `name~` |
+
 `more` and `man` share the **`pager`** package (`lib/particleman/pager`): `open()` takes the screen (raw keys, the alternate screen), `run(count, draw, title, part, parts)` pages through `count` rows, each put on the screen by the program's `draw(row)`, and gives `Next` or `Quit`; `close()` gives the screen back. The **`roff`** package (`lib/particleman/roff`) is the formatting engine: a `Formatter`, started with a width, whether to use ANSI, and a function that takes each finished line; `feed` takes the source a line at a time, `finish` ends it.
 
 **The manual** (PM-703) is `apps/particleman/doc/<topic>.rof`, copied into the boot tree's `doc/`, which is `/boot/doc`: a page for the shell, one for each program, and `intro`. A new program gets a page there too.

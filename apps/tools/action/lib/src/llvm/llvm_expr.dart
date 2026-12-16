@@ -463,6 +463,17 @@ extension _LlvmExpressions on LlvmGen {
     if (baseName.isNotEmpty && openArrays.contains(baseName)) {
       return _load(_slots[lenName(baseName)]!, 'u32', false);
     }
+    if ((baseExpr is VarAccessNode &&
+            baseName.isNotEmpty &&
+            typeOf(baseName).isPtr &&
+            !arrayDims.containsKey(baseName) &&
+            !arrayLens.containsKey(baseName) &&
+            (locals.containsKey(baseName) || globals.contains(baseName))) ||
+        _refField(baseExpr)?.isArrayRef == true) {
+      // A heap array: its length is in its header
+      final p = _conv(_expr(baseExpr), 'ptr').v;
+      return _headerLen(p);
+    }
     if (baseExpr is MemberAccessNode) {
       final (parentT, _) = _getExprType(baseExpr.expr);
       final fDim = fieldOf(cleanName(parentT), baseExpr.member).dim;
@@ -1031,9 +1042,25 @@ extension _LlvmExpressions on LlvmGen {
       final baseName = baseExpr.nodeName;
       final (elemT, _) = _getExprType(baseExpr);
       final es = _getElemSize(elemT, false);
-      var ptr = baseName != null && openArrays.contains(baseName)
-          ? _val('load ptr, ptr ${_slots[baseName]}')
-          : _lvalue(baseExpr).$1;
+      String ptr;
+      if (baseName != null && openArrays.contains(baseName)) {
+        ptr = _val('load ptr, ptr ${_slots[baseName]}');
+      } else if (baseName != null &&
+          baseExpr is VarAccessNode &&
+          typeOf(baseName).isPtr &&
+          !arrayDims.containsKey(baseName) &&
+          !arrayLens.containsKey(baseName) &&
+          (locals.containsKey(baseName) || globals.contains(baseName))) {
+        // A heap array reference: the slice starts in what it refers to
+        ptr = _conv(_expr(baseExpr), 'ptr').v;
+        _globalRefCheck(baseExpr, ptr);
+      } else if (_refField(baseExpr)?.isArrayRef == true) {
+        // A heap array held in a field
+        ptr = _val('load ptr, ptr ${_lvalue(baseExpr).$1}');
+        _nullCheck(ptr, "field '${(baseExpr as MemberAccessNode).member}'");
+      } else {
+        ptr = _lvalue(baseExpr).$1;
+      }
       final s = arg.startExpr;
       final e = arg.endExpr;
       _V? start;

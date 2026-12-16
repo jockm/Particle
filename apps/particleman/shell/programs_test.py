@@ -114,6 +114,17 @@ STEPS = [
     (PROMPT, "man grep\n"),
     (" grep ", " "),
     (" grep ", "q"),
+    # xi: a new file, then changes to poem.txt
+    (PROMPT, "xi new.txt\n"),
+    ("A new file", "ihello world" + ESC + ":wq\n"),
+    (PROMPT, "cat new.txt\n"),
+    (PROMPT, "xi poem.txt\n"),
+    (" 1,1 ", "ddpGoadded line" + ESC + "ggx3GcwTHE" + ESC + "uu/lazy\nD:wq\n"),
+    (PROMPT, "cat poem.txt\n"),
+    (PROMPT, "xi long.txt\n"),
+    (" 1,1 ", "5ddGyyPJ:wq\n"),
+    (PROMPT, "wc -l long.txt\n"),
+    (PROMPT, "tail -n 2 long.txt\n"),
     (PROMPT, "echo done\n"),
 ]
 
@@ -154,6 +165,13 @@ WANT = [
     " long.txt 30% ",
     "line 30", " long.txt (END) ", exit_line(0),
     "> man grep\n", "GREP - print the lines that match", " grep ", "% ", exit_line(0),
+    "> xi new.txt\n", exit_line(0),
+    "> cat new.txt\nhello world\n",
+    "> xi poem.txt\n", exit_line(0),
+    "> cat poem.txt\numps over the \nthe quick brown fox\nTHE End\nfox and dog\nadded line\n",
+    "> xi long.txt\n", exit_line(0),
+    "> wc -l long.txt\n", f"{25:8d} long.txt",
+    "> tail -n 2 long.txt\n", "line 29\nline 30 line 30\n",
     "> echo done\ndone\n",
 ]
 

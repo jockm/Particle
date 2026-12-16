@@ -1,0 +1,63 @@
+.\" ParticleMan's manual: xi
+.bo 1
+.ce 1
+XI - a small vi-like editor
+.sh USAGE
+.in 4
+.nf
+xi [file]
+.fi
+.sh DESCRIPTION
+.in 4
+xi edits a file the way vi does: in normal mode keys are commands, and in
+insert mode they are text. The whole file is kept in memory, so it can be
+as big as the worker's memory. Lines don't wrap; the screen moves sideways
+to follow the cursor. The last line shows the file's name (with [+] once
+it has changed), the mode or a message, and the cursor's line and column.
+
+A file is saved through name~, which then takes the file's place, so a
+save that fails leaves the file as it was. A last line without a newline
+gets one.
+
+The screen's size is LINES and COLUMNS. Ctrl-C is a key in xi; Ctrl-\
+stops it.
+.sh MOVING
+.in 4
+.nf
+h j k l, arrows       a character, a line
+w b e                 words
+0 ^ $, Home End       the line's start, first non-blank, end
+gg G, nG              the first line, the last, line n
+Ctrl-F Ctrl-B         a screen down, up (Page Down, Page Up)
+Ctrl-D Ctrl-U         half a screen
++ -                   the next, previous line's first non-blank
+/text n N             search forward; again; backward
+.fi
+A count before a command repeats it: 5j, 3dd, 2w.
+.sh CHANGING
+.in 4
+.nf
+i a I A               insert before, after, at the start, at the end
+o O                   open a line below, above
+x X                   delete the character under, before the cursor
+r c                   replace the character with c
+J                     join the next line to this one
+dd dw de d$ D         delete lines, a word, to the end
+cc cw c$ C            change (delete, then insert)
+yy yw y$              yank
+p P                   put after, before
+u                     undo; u again redoes
+.fi
+In insert mode: Enter, Backspace, Delete, Tab, the arrows, Home, End;
+Escape goes back to normal mode.
+.sh COMMANDS
+.in 4
+.nf
+:w [file]             save (to file)
+:q :q!                quit; quit without saving
+:wq :x ZZ             save and quit
+ZQ                    quit without saving
+:n                    go to line n
+:help                 the keys
+Ctrl-L                draw the screen again
+.fi

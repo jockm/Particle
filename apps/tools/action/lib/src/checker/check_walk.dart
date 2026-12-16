@@ -42,6 +42,10 @@ extension _CheckWalk on Checker {
       final cleanPt = cleanName(p.type);
       final isRef = (structs.containsKey(cleanPt) && !p.isPtr) || p.isOpenArr;
       types[p.name] = TypeInfo(p.type, p.isPtr, isRef, p.isRefArray);
+      // The parameter hides a global array (or a bound one) of its name
+      arrayLens.remove(p.name);
+      arrayDims.remove(p.name);
+      boundAddrs.remove(p.name);
       borrowedParams.add(p.name);
       locals[p.name] = 0;
       if (p.isOpenArr) {
