@@ -1,34 +1,38 @@
 // =============================================================================
 // File: hdl/particleman/bin/generate_particleman_panog2.dart
-// Description: ParticleMan on the Pano G2 (phase 10, step 1): the system's
-//              SystemVerilog, its memories' bank files, and the board's
-//              top level (hdl/particle's panog2_board).
+// Description: ParticleMan on a board (phase 10): the system's
+//              SystemVerilog, its memories' bank files, and the board's top
+//              level and constraints (lib/particleman_board.dart, PM-699).
 // =============================================================================
 //
 // Usage (run from hdl/particleman; `make particleman-pano` does this):
 //   dart run bin/generate_particleman_panog2.dart --core0 <bin> --worker <bin>
-//       --out <dir> [--clock-hz 25000000] [--baud 1000000] [--workers 3]
-//       [--sim]
+//       --out <dir> [--board panog2c] [--phy-reset] [--clock-hz 25000000]
+//       [--baud 1000000] [--workers 3] [--sim] [--debug-counters]
 //
 // --sim: for simulation (sim/tb_particleman.cpp), without the board's top
-// level, so any clock can be given.
+// level, so any clock can be given. --board: the board (PM-699; its file
+// gives the pins, the clock and the PHY). --phy-reset: keep the PHY in reset,
+// the system on the clock pin's 25 MHz (phase 10, step 1); without it the PHY
+// leaves reset and a PLL makes the system's clock from its 125 MHz (step 2).
 //
 // --core0: core 0's image from 0x100 (StubOS, then the kernel at
 // PmBootPoint: build/particleman/kernel/core0.bin); --worker: a worker's
 // (build/particleman/worker_stub.bin). Writes, in <dir>: particleman_core.sv
-// (ParticleManTop), panog2_board.v (the top level) and the memories' bank
-// files, which the Verilog loads by name ($readmemh), so they go beside it.
+// (ParticleManTop), particleman_board.v (the top level), particleman_board.ucf
+// (its constraints) and the memories' bank files, which the Verilog loads by
+// name ($readmemh), so they go beside it.
 
 import 'dart:io';
 
-import 'package:particle_rohd/panog2_board.dart';
 import 'package:particleman_rohd/particleman_rohd.dart';
 import 'package:rohd/rohd.dart';
 
 Never usage(String message) {
   stderr.writeln('generate_particleman_panog2: $message');
   stderr.writeln('usage: dart run bin/generate_particleman_panog2.dart --core0 <bin> '
-      '--worker <bin> --out <dir> [--clock-hz 25000000] [--baud 1000000] [--workers 3] [--sim] [--debug-counters]');
+      '--worker <bin> --out <dir> [--board panog2c] [--phy-reset] [--clock-hz 25000000] [--baud 1000000] '
+      '[--workers 3] [--sim] [--debug-counters]');
   exit(2);
 }
 
@@ -41,6 +45,8 @@ Future<void> main(List<String> args) async {
   var workers = 3;
   var sim = false;
   var debugCounters = false;
+  var boardName = ParticleManBoard.panoG2C.name;
+  var phyReset = false;
   for (var i = 0; i < args.length; i++) {
     String next() => i + 1 < args.length ? args[++i] : usage('${args[i]} needs a value');
     int number() => int.tryParse(next()) ?? usage('${args[i - 1]} needs a number');
@@ -61,6 +67,10 @@ Future<void> main(List<String> args) async {
         sim = true;
       case '--debug-counters':
         debugCounters = true;
+      case '--board':
+        boardName = next();
+      case '--phy-reset':
+        phyReset = true;
       default:
         usage('unknown option: ${args[i]}');
     }
@@ -102,15 +112,21 @@ Future<void> main(List<String> args) async {
         '${clockHz / 1e6} MHz, console at $baud baud (a bit every ${config.consoleBaudDivisor} cycles)');
     return;
   }
-  final String board;
+  final String verilog, ucf;
+  final ParticleManBoard board;
   try {
-    board = panoG2BoardVerilog(clockHz: clockHz, coreModule: top.definitionName);
+    board = ParticleManBoard.byName(boardName);
+    verilog = board.topVerilog(coreModule: top.definitionName, systemHz: clockHz, phyOut: !phyReset);
+    ucf = board.ucf(phyOut: !phyReset);
   } on ArgumentError catch (e) {
     usage('${e.message}');
   }
-  File('${dir.path}/panog2_board.v').writeAsStringSync(board);
-  print('==> ParticleMan Pano G2 design written to ${dir.path}: panog2_board.v (top level) '
-      'and particleman_core.sv, ${clockHz / 1e6} MHz, console at $baud baud');
+  File('${dir.path}/particleman_board.v').writeAsStringSync(verilog);
+  File('${dir.path}/particleman_board.ucf').writeAsStringSync(ucf);
+  print('==> ParticleMan on the ${board.description} written to ${dir.path}: particleman_board.v '
+      '(top level), particleman_board.ucf and particleman_core.sv, ${clockHz / 1e6} MHz, '
+      'console at $baud baud');
+  print('    the PHY ${phyReset ? 'held in reset, the system on the clock pin' : 'out of reset, the system from a PLL on its ${board.clockHzPhyOut ~/ 1000000} MHz'}');
   print('    core 0: ${core0.length} bytes in ${config.core0Bytes ~/ 1024} KiB; '
       '${config.workers} workers (cores ${config.workerCores.join(', ')}), '
       '${config.workerBytes ~/ 1024} KiB each');

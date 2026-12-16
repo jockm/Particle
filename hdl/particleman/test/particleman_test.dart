@@ -14,6 +14,39 @@ void main() {
     await Simulator.reset();
   });
 
+  group('the board file (PM-699)', () {
+    test('the Pano G2 rev C: the PHY out of reset, a PLL to 25 MHz', () {
+      final b = ParticleManBoard.byName('panog2c');
+      final v = b.topVerilog(coreModule: 'core', systemHz: 25000000, phyOut: true);
+      expect(v, contains('assign eth_rst_n = 1\'b1;'));
+      expect(v, contains('PLL_BASE'));
+      expect(v, contains('.CLKIN_PERIOD(8.0)'));
+      expect(v, contains('in_reset = !btn_known || btn_pressed || !pll_locked'));
+      final u = b.ucf(phyOut: true);
+      expect(u, contains('PERIOD "clk" 6.4 ns'));
+      expect(u, contains('"eth_rst_n" LOC = "R11"'));
+      expect(u, contains('"uart_rx"   LOC = "C17"'));
+    });
+
+    test('with the PHY held in reset: step 1, no PLL, 32 ns', () {
+      final b = ParticleManBoard.panoG2C;
+      final v = b.topVerilog(coreModule: 'core', systemHz: 25000000, phyOut: false);
+      expect(v, contains('assign eth_rst_n = 1\'b0;'));
+      expect(v.contains('PLL_BASE'), equals(false));
+      expect(b.ucf(phyOut: false), contains('PERIOD "clk" 32.0 ns'));
+    });
+
+    test('an unknown board is refused', () {
+      var refused = false;
+      try {
+        ParticleManBoard.byName('colorlight');
+      } on ArgumentError {
+        refused = true;
+      }
+      expect(refused, isTrue);
+    });
+  });
+
   group('the configuration', () {
     test('the Pano G2 step 1 build is core 0 and workers 2 to 4', () {
       const c = ParticleManConfig.panoG2Step1;
