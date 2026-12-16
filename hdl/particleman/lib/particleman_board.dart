@@ -285,7 +285,7 @@ module particleman_board (
   output wire led_green,
   output wire led_blue${phyResetPin == null ? '' : ',\n  output wire eth_rst_n'}${ethernet ? _miiPorts : ''}
 );
-${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}$pllText
+${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${ethernet ? _miiWires : ''}$pllText
   // ---- The button: its idle level, then debounced presses ----
   reg        btn_s1 = 1'b0, btn_s2 = 1'b0;
   reg        btn_known = 1'b0;
@@ -362,6 +362,12 @@ endmodule
   output wire mdc,
   inout  wire mdio''';
 
+  // Declared before the system's instance uses them (XST refuses a net
+  // declared after an implicit use)
+  static const _miiWires = '''  wire mii_tx_clk_g, mii_rx_clk_g;
+  wire mdio_out, mdio_oe;
+''';
+
   static const _miiConnections = ''',
     .mii_tx_clk(mii_tx_clk_g),
     .mii_rx_clk(mii_rx_clk_g),
@@ -378,10 +384,8 @@ endmodule
   static const _miiBuffers = '''
 
   // ---- The Ethernet PHY: its clocks on global buffers, MDIO both ways ----
-  wire mii_tx_clk_g, mii_rx_clk_g;
   BUFG mii_tx_bufg (.I(mii_tx_clk), .O(mii_tx_clk_g));
   BUFG mii_rx_bufg (.I(mii_rx_clk), .O(mii_rx_clk_g));
-  wire mdio_out, mdio_oe;
   assign mdio = mdio_oe ? mdio_out : 1'bz;
   assign mii_tx_er = 1'b0;''';
 }
