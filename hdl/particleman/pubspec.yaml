@@ -1,0 +1,18 @@
+name: particleman_rohd
+description: >-
+  ParticleMan's system on chip: core 0, the I/O core and workers on the ring,
+  their memories and the console, for the Pano G2 and the ULX3S (phase 10 of
+  Documentation/road_to_particleman.md).
+version: 0.1.0
+publish_to: 'none'
+
+environment:
+  sdk: ^3.6.0
+
+dependencies:
+  particle_rohd:
+    path: ../particle
+  rohd: ^0.7.5
+
+dev_dependencies:
+  test: ^1.24.0

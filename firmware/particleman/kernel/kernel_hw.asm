@@ -883,6 +883,35 @@ _HwEmpty:
     AND     R1, 1
     RRET
 
+; asm u32 HwStat(u32 channel): `channel`'s whole FIFO.STAT (bit 0 empty, bit 1
+; full, the count in bits 15:8), for the boards' bring-up traces (BoardTrace).
+_HwStat:
+    FIFO.STAT R1, R1
+    RRET
+
+; asm u32 HwDebug(u32 n): bring-up counter n of a ParticleMan board design
+; built with its counters (generate_particleman_panog2.dart --debug-counters;
+; PM_PANO_TRACE=1): a store of n to 0xFFFFFF20 chooses it, and channel 3's
+; FIFO.STAT gives it. Without them it gives 1 (the unused channel's status).
+_HwDebug:
+    LDIS    R2, 0xFF20                  ; 0xFFFFFF20 (LOAD32 would overwrite R14)
+    ST32    (R2), R1
+    LD      R3, R3                      ; time for the store to choose it
+    LD      R3, R3
+    LD      R3, R3
+    LD      R3, R3
+    LDI     R1, 3
+    FIFO.STAT R1, R1
+    RRET
+
+; asm u32 HwTryPut(u32 channel, u32 value): one FIFO.TRYW of `value` to
+; `channel`: 1 when the word went, 0 when the channel was full (BoardTrace).
+_HwTryPut:
+    LD      R13, R14                    ; FIFO.TRYW answers in R14
+    FIFO.TRYW R2, R1
+    LD      R1, R14
+    JMP     R13, R0
+
 ; asm void HwSleep(): waits for an MBOX trap unless one is pending. With MBOX
 ; traps masked, WAIT ends at once when one is pending; EI then takes it. The
 ; caller checks what the handler recorded, with traps masked (HwMask), before

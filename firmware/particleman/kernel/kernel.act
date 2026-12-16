@@ -29,6 +29,9 @@ asm void HwMbox(u32 value, u32 target);
 asm void HwConfig(u32 word);
 asm void HwPut(u32 channel, u32 value);
 asm u32 HwEmpty(u32 channel);
+asm u32 HwStat(u32 channel);
+asm u32 HwDebug(u32 n);
+asm u32 HwTryPut(u32 channel, u32 value);
 asm void HwSleep();
 asm void HwMask();
 asm void HwUnmask();
@@ -64,6 +67,10 @@ asm u32 HwDrvSetMeta(string name, device.DeviceMetadata m);
 // The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
 // the ParticleMan layout in psim; found at boot later.
 const u32 MaxCores = 16;
+
+// Bring-up traces on the console (phase 10: make particleman-pano
+// PM_PANO_TRACE=1 builds the kernel with -D BoardTrace=1); 0 compiles them out
+const u32 BoardTrace = 0;
 const u32 FirstWorker = 2;
 const u32 LastWorker = 4;
 
@@ -261,14 +268,17 @@ bool rawAvail() {
     return HwEmpty(abi.PmChanConsole) == 0;
 }
 
-// thinsrv's window sends CR for Enter: it comes as a newline
+// Enter comes as CR, from thinsrv's window and from a terminal on the
+// serial port (the boards, phase 10): it comes as a newline
 u32 rawGet() {
+    u32 c = 0;
     if (conThinsrv) {
-        u32 c = thinsrv.consoleGet();
-        if (c == 13) c = 10;
-        return c;
+        c = thinsrv.consoleGet();
+    } else {
+        c = readFifo(abi.PmChanConsole);
     }
-    return readFifo(abi.PmChanConsole);
+    if (c == 13) c = 10;
+    return c;
 }
 
 void puts(string s) {
@@ -787,7 +797,89 @@ void grant(u32 core, u32 notify) {
 }
 
 void put(u32 word) {
+    if (BoardTrace != 0) {
+        tracePut(word);
+        return;
+    }
     HwPut(abi.PmChanCore0Workers, word);
+}
+
+// BoardTrace's put: as HwPut, but when a word won't go for about half a
+// second at 25 MHz, says which word and the channel's FIFO.STAT, then tries
+// to tell why: it sends the load's MBOX again (if that was lost, the worker
+// now reads, and the words go), then, half a second later, the CONFIG (if
+// that was lost, the words went to the old route; now they go to the
+// worker, though it gets the stream from the middle). It says what it sent
+// and whether the word then went.
+u32 tracePuts = 0;
+u32 traceCore = 0;                      // the load's worker and MBOX word
+u32 traceMbox = 0;
+void traceSays(string s) {
+    puts(s);
+    puts("; channel 2's FIFO.STAT is ");
+    putHex(HwStat(abi.PmChanCore0Workers));
+    puts("\n");
+}
+// The board design's bring-up counters (HwDebug), on two lines
+void traceCounters() {
+    puts("trace: credit packets: in at 0 ");
+    putDec(HwDebug(0));
+    puts(" (credits ");
+    putDec(HwDebug(1));
+    puts("); out of 2/3/4 ");
+    putDec(HwDebug(2)); puts("/"); putDec(HwDebug(3)); puts("/"); putDec(HwDebug(4));
+    puts("; in at 2/3/4 ");
+    putDec(HwDebug(5)); puts("/"); putDec(HwDebug(6)); puts("/"); putDec(HwDebug(7));
+    puts("\ntrace: data packets: out of 0 ");
+    putDec(HwDebug(8));
+    puts("; in at 2/3/4 ");
+    putDec(HwDebug(9)); puts("/"); putDec(HwDebug(10)); puts("/"); putDec(HwDebug(11));
+    puts("; CONFIG packets in at 0 ");
+    putDec(HwDebug(12));
+    puts("\ntrace: workers 2/3/4: packets out ");
+    putDec(HwDebug(13)); puts("/"); putDec(HwDebug(14)); puts("/"); putDec(HwDebug(15));
+    puts("; words popped ");
+    putDec(HwDebug(16)); puts("/"); putDec(HwDebug(17)); puts("/"); putDec(HwDebug(18));
+    puts("; a packet waiting now ");
+    putDec(HwDebug(19)); puts("/"); putDec(HwDebug(20)); puts("/"); putDec(HwDebug(21));
+    puts("\ntrace: MBOX packets in at 0 ");
+    putDec(HwDebug(22));
+    puts(", at 2/3/4 ");
+    putDec(HwDebug(24)); puts("/"); putDec(HwDebug(25)); puts("/"); putDec(HwDebug(26));
+    puts("; ACK packets in at 0 ");
+    putDec(HwDebug(23));
+    puts("\n");
+}
+void tracePut(u32 word) {
+    u32 tries = 0;
+    u32 step = 0;                       // 1: MBOX sent again; 2: CONFIG too
+    while (HwTryPut(abi.PmChanCore0Workers, word) == 0) {
+        tries = tries + 1;
+        if (tries == 2000000) {
+            tries = 0;
+            if (step == 0) {
+                puts("trace: word ");
+                putDec(tracePuts);
+                traceSays(" won't go");
+                traceCounters();
+                HwMbox(traceMbox, traceCore | (abi.PmVectorNotify << 8));
+                traceSays("trace: the Load notify sent again (MBOX)");
+                step = 1;
+            } else if (step == 1) {
+                traceSays("trace: still stuck after the MBOX");
+                configWorkers(0, traceCore);
+                traceSays("trace: the route sent again (CONFIG)");
+                step = 2;
+            } else if (step == 2) {
+                traceSays("trace: still stuck after the CONFIG too");
+                step = 3;
+            }
+        }
+    }
+    if (step == 1) traceSays("trace: the word went after the MBOX was sent again");
+    if (step >= 2) traceSays("trace: the word went after the CONFIG was sent again");
+    if (step >= 1) traceCounters();
+    tracePuts = tracePuts + 1;
 }
 
 u32 get() {
@@ -816,10 +908,25 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
     u32 words = (size + 3) / 4;
     u32 base = image[abi.PmImageLoadAddressOffset / 4];
     procState[core] = ProcLoading;
+    if (BoardTrace != 0) {
+        puts("trace: load worker ");
+        putDec(core);
+        puts(", ");
+        putDec(words);
+        puts(" words\n");
+    }
     configWorkers(0, core);
+    if (BoardTrace != 0) puts("trace: route set (CONFIG)\n");
     loadSeq = (loadSeq + 1) & 0xFF;
+    traceCore = core;
+    traceMbox = abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift);
     HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
            core | (abi.PmVectorNotify << 8));
+    if (BoardTrace != 0) {
+        puts("trace: Load notify sent (MBOX); channel 2's FIFO.STAT is ");
+        putHex(HwStat(abi.PmChanCore0Workers));
+        puts("\n");
+    }
 
     // The first message: the PmLoad header, then as much image as fits
     u32 sent = 0;
@@ -849,7 +956,13 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
         }
         sent = sent + n;
         first = false;
+        if (BoardTrace != 0) {
+            puts("trace: sent ");
+            putDec(sent);
+            puts(" words\n");
+        }
     }
+    if (BoardTrace != 0) traceCounters();
     started(core, words * 4);
 }
 
@@ -3097,6 +3210,8 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
     procState[core] = ProcLoading;
     configWorkers(0, core);
     loadSeq = (loadSeq + 1) & 0xFF;
+    traceCore = core;
+    traceMbox = abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift);
     HwMbox(abi.PmNotifyKindLoad | (loadSeq << abi.PmNotifySeqShift),
            core | (abi.PmVectorNotify << 8));
     u32 head = header(abi.PmCallLoad, core, loadSeq);
@@ -4101,9 +4216,12 @@ u32 main() {
     }
     HwInstallNotify();
     HwInstallOsCall();
+    if (BoardTrace != 0) puts("trace: vectors installed\n");
     ticksSeen = HwTicks();
     startThinsrv();
+    if (BoardTrace != 0) puts("trace: thinsrv tried\n");
     chooseConsole();
+    if (BoardTrace != 0) puts("trace: console chosen\n");
     u32 run = envValue("run");
     if (run != 0 && peek8(run) != 0 && thinsrv.isUp()) {
         // The program StubOS's run variable names, from ThinServer

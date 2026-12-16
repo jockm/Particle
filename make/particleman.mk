@@ -28,10 +28,13 @@ PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOff
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 
-.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window
+.PHONY: particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-unit
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
+	@echo "  make particleman-pano       - ParticleMan on the Pano G2 (phase 10, step 1): core 0 and three workers, the kernel test, through the ISE VM"
+	@echo "  make test-particleman-hdl   - The kernel test on ParticleMan's hardware (hdl/particleman), in Verilator (skipped without it)"
+	@echo "  make test-particleman-hdl-unit - hdl/particleman's dart tests"
 	@echo "  make particleman-abi        - Regenerate the ABI constants from $(PM_ABI_DIR)/particleman_abi.json"
 	@echo "  make test-particleman-abi   - Check the ABI constants: generator tests, files current, Action and pasm values"
 	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --type program"
@@ -796,3 +799,93 @@ particleman-bench-asm: $(ACTION_BIN)
 		$(ACTION_BIN) "$$f" -o "$(PM_BENCH_OUT)/$$(basename "$$f" .act).asm" || exit 1; \
 	done
 	@echo "Wrote the assembly of $$(ls apps/bench/*.act | wc -l | tr -d ' ') benchmarks to $(PM_BENCH_OUT)"
+
+# ---------------------------------------------------------------------------
+# Phase 10: ParticleMan's system on chip (hdl/particleman; boards.md). Step 1
+# (PM-690): core 0 and three workers on the ring, on block RAM, running the
+# kernel test (test-particleman-kernel's core0.bin: StubOS booting the kernel
+# with prog_hello and prog_bg built in). No change to hdl/particle (working
+# rules, rule 6).
+# ---------------------------------------------------------------------------
+PM_HDL_DIR      := hdl/particleman
+PM_PANO_BLD     := $(PANO_BLD)/particleman
+PM_PANO_FILES    = $(foreach c,0 2 3 4,$(foreach b,0 1,$(PM_PANO_BLD)/core$(c)_mem_bank$(b).hex))
+PM_HDL_SIM_DIR  := $(PM_BUILD_DIR)/hdl_sim
+VERILATOR       ?= verilator
+
+# The Pano G2's bitstream, built in the ISE VM like parcore-pano (panog2.md);
+# make pano-prog loads it, make pano-term shows the console. PM_PANO_TRACE=1:
+# the kernel prints its bring-up traces (BoardTrace)
+PM_PANO_TRACE ?= 0
+PM_PANO_CORE0 := $(if $(filter 0,$(PM_PANO_TRACE)),$(PM_KERNEL_BUILD_DIR)/core0.bin,$(PM_PANO_BLD)/trace/core0.bin)
+# The ISE build of a ParticleMan design: as the main Makefile's pano_build,
+# with ParticleMan's own constraints (PM_PANO_UCF: the same pins, the clock
+# constrained to 32 ns for margin at 25 MHz, PM-693). $(1) the design, $(2)
+# where its .v is, $(3) the top module, $(4) other files the build needs.
+PM_PANO_UCF := hdl/particleman/boards/panog2/particleman_panog2.ucf
+define pm_pano_build
+	@mkdir -p $(PANO_BLD)
+	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/$(1)"
+	@scp -q $(2)/$(1).v $(PM_PANO_UCF) $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(1)/
+	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1) ($(notdir $(PM_PANO_UCF)))"
+	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' bash ise_build.sh $(1) $(PANO_PART) $(notdir $(PM_PANO_UCF)) $(1).v"
+	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$(f)) $(PANO_BLD)/
+	@echo "$(PANO_BLD)/$(1).bit" > $(PANO_LAST)
+	@echo "==> Bitstream: $(PANO_BLD)/$(1).bit (reports beside it); make pano-prog loads it"
+endef
+
+particleman-pano: test-particleman-kernel particleman-firmware
+	@command -v $(SV2V) > /dev/null || { echo "[FAIL] $(SV2V) not found: install it (macOS: brew install sv2v), or give SV2V=..."; exit 1; }
+	@mkdir -p $(PM_PANO_BLD)
+	@if [ "$(PM_PANO_TRACE)" != 0 ]; then \
+		mkdir -p $(PM_PANO_BLD)/trace && \
+		$(PBUILD) --type os -D BoardTrace=1 $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
+			$(PM_KERNEL_BUILD_DIR)/boot_program.act $(PM_KERNEL_BUILD_DIR)/boot_background.act \
+			-o $(PM_PANO_BLD)/trace/kernel.bin > /dev/null && \
+		$(PYTHON) $(PM_IMAGE) extract $(PM_PANO_BLD)/trace/kernel.bin --base $(PM_BOOT_POINT) \
+			-o $(PM_PANO_BLD)/trace/KERNEL.OS > /dev/null && \
+		$(PYTHON) $(PM_IMAGE) seal $(PM_PANO_BLD)/trace/KERNEL.OS > /dev/null && \
+		cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_PANO_BLD)/trace/KERNEL.OS > $(PM_PANO_BLD)/trace/core0.bin && \
+		echo "==> The kernel with its bring-up traces (PM_PANO_TRACE=1)" || exit 1; \
+	fi
+	@cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart \
+		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BIN) \
+		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD) \
+		$(if $(filter 0,$(PM_PANO_TRACE)),,--debug-counters)
+	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
+	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v
+	@cat $(PM_PANO_BLD)/panog2_board.v $(PM_PANO_BLD)/particleman_core.v > $(PM_PANO_BLD)/panog2_particleman.v
+	@# The VM's shared folder can keep the last build's xst and _ngo busy
+	@# ("Text file busy"), so the last build's folder is moved aside first
+	@$(PANO_SSH) "cd $(PANO_DIR) 2> /dev/null && if [ -d panog2_particleman ]; then mv panog2_particleman stale_panog2_particleman_$$(date +%s); fi; true"
+	$(call pm_pano_build,panog2_particleman,$(PM_PANO_BLD),panog2_board,$(PM_PANO_FILES))
+	@echo "    ParticleMan, the kernel test, at $(PANO_CLOCK_HZ) Hz; console at $(PANO_BAUD) baud"
+
+# The kernel test on the hardware: the same design at 1 MHz (StubOS's
+# countdown short, as in psim's kernel.json), its console at 100,000 baud,
+# in Verilator with sim/tb_particleman.cpp. Skipped without Verilator.
+PM_HDL_LINES := "StubOS for ParticleMan" "Booting PARTICLE.OS from mem" "ParticleMan kernel" \
+	"hello from worker 2" "args: prog_hello one two" "worker 3: exit 0x00000007" \
+	"type a line" "read: typed by hand" "worker 2: exit 0x0000002A" "every program has ended"
+test-particleman-hdl: test-particleman-kernel particleman-firmware
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: the kernel test on ParticleMan's hardware, in Verilator (expect: the console lines)"
+	@if ! command -v $(VERILATOR) > /dev/null; then \
+		echo "[SKIP] ParticleMan hardware: no $(VERILATOR) (it is in OSS CAD Suite; or give VERILATOR=...)"; exit 0; fi; \
+	mkdir -p $(PM_HDL_SIM_DIR) && \
+	(cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart --sim \
+		--core0 ../../$(PM_KERNEL_BUILD_DIR)/core0.bin --worker ../../$(PM_STUB_BIN) \
+		--out ../../$(PM_HDL_SIM_DIR) --clock-hz 1000000 --baud 100000) && \
+	(cd $(PM_HDL_SIM_DIR) && $(VERILATOR) --cc --exe --build -j 4 -O3 -Wno-fatal --top-module particleman_top \
+		particleman_core.sv $(CURDIR)/$(PM_HDL_DIR)/sim/tb_particleman.cpp -o tb > verilator.log 2>&1) \
+		|| { echo "[FAIL] Verilator didn't build it: $(PM_HDL_SIM_DIR)/verilator.log"; exit 1; }; \
+	(cd $(PM_HDL_SIM_DIR) && ./obj_dir/tb --divisor 10 --cycles 40000000 --until "every program has ended" \
+		--input-after "type a line" --input 'typed by hand\n') | tee $(PM_HDL_SIM_DIR)/console.txt; \
+	for l in $(PM_HDL_LINES); do \
+		grep -qF "$$l" $(PM_HDL_SIM_DIR)/console.txt || { echo "[FAIL] ParticleMan hardware: no \"$$l\""; exit 1; }; \
+	done; \
+	echo "[PASS] ParticleMan hardware"
+
+# hdl/particleman's own tests (dart test)
+test-particleman-hdl-unit:
+	@cd $(PM_HDL_DIR) && $(DART) test
