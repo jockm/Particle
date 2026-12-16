@@ -8,10 +8,13 @@
 ;              place of psim's datagram device. It runs ARP (answering, a
 ;              small cache, asking), IPv4 (no options, no fragments), UDP and
 ;              ICMP echo:
-;              * a UDP datagram for the board (its address, or a broadcast)
-;                goes to core 0 as a PmNet message, after an MBOX on
-;                PmVectorNotify with PmNotifyKindDatagram (the notify first,
-;                so core 0 is reading while the words come);
+;              * a UDP datagram for the board (its address; a broadcast only
+;                while it has none) goes to core 0 as a PmNet message: the
+;                header, then an MBOX on PmVectorNotify with
+;                PmNotifyKindDatagram, then the rest as core 0 reads. When
+;                core 0's channel has no room for the header (core 0 isn't
+;                reading), the datagram is dropped and counted: waiting would
+;                stop the I/O core, its pings and ARP with it;
 ;              * a datagram from core 0 goes out as a frame, to the address's
 ;                MAC (or the gateway's, off the network); while that MAC is
 ;                not known, the datagram is dropped and counted, and an ARP
@@ -314,7 +317,14 @@ _ipForUs:
     JUMP    _echoReply
 
 ; A datagram: to core 0
+; Only to the board itself: a broadcast datagram is taken only while the
+; board has no address (nothing in ParticleMan listens to broadcasts yet; a
+; LAN carries many, which core 0 would have to read)
 _udpIn:
+    JUMP.NZ R6, _udpForUs
+    GET     R1, _myIp
+    JUMP.NZ R1, _discard
+_udpForUs:
     GET     R1, _rx + 40                ; The UDP length
     SHR16   R1
     LD      R2, R1
@@ -335,12 +345,17 @@ _udpIn:
     LD32    R5, (R13)
     SHR16   R5                          ; Its MAC 4-5 (w3)
     RCALL   _arpStore
+; The header first, if core 0's channel has room for it: when it hasn't,
+; core 0 isn't reading, and the datagram is dropped and counted (waiting
+; would stop the I/O core, its pings and ARP too, until core 0 reads). Once
+; the header is in, core 0 is told, and the rest waits for room as it reads.
 _udpNotify:
-    RCALL   _notify
     LD      R1, R6                      ; The PmNet header
     LOAD32  R2, (PmNetKindDatagram << PmNetKindShift) | (PmChanCore0Io << PmNetDestChannelShift)
     OR      R1, R2
-    TO_CORE0 R1, _udp1
+    FIFO.TRYW R1, R9
+    JUMP.Z  R14, _udpNoRoom
+    RCALL   _notify
     GET     R1, _rx + 28                ; The remote address, little-endian
     REV32   R1
     TO_CORE0 R1, _udp2
@@ -362,6 +377,9 @@ _udpWord:
     SUB     R3, 1
     BBRA.NZ R3, _udpWord
 _udpDone:
+    JUMP    _discard
+_udpNoRoom:
+    RCALL   _countDropped
     JUMP    _discard
 
 ; A ping: the same frame back, the addresses swapped (so the IP header's
