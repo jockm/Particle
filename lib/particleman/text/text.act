@@ -1,0 +1,223 @@
+// lib/particleman/text/text.act
+// The text package (phase 11): what the text tools share. A program's
+// arguments as strings; a Reader that gives a file, or what is typed at the
+// console, a line at a time; and matching with `*` and `?`.
+//
+// There are no pipes yet (phase 12), so a tool given no file reads the
+// console, a line at a time as it is typed, up to Ctrl-D.
+
+package text;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+// ---------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------
+
+// The program's arguments into `out`, one a string, the program's name
+// first: how many there are (those past out.len are left out, and one
+// longer than its string is cut short)
+pub u32 args(string out[][]) {
+    u8 buf[512];
+    (u32 n, _) = particleman.args(buf);
+    u32 count = 0;
+    u32 at = 0;
+    for (u32 i : 0..n) {
+        if (buf[i] == 0) {
+            if (count < out.len) out[count][at] = 0;
+            count += 1;
+            at = 0;
+        } else if (count < out.len && at + 1 < out[count].capacity) {
+            out[count][at] = buf[i];
+            at += 1;
+        }
+    }
+    if (count > out.len) return out.len;
+    return count;
+}
+
+// Whether `s` is an option: it starts with '-' and has more after it
+pub bool isOption(string s) {
+    return s.len > 1 && s[0] == '-';
+}
+
+// The number `s` is (decimal); `otherwise` when it isn't one
+pub u32 number(string s, u32 otherwise) {
+    if (s.len == 0) return otherwise;
+    u32 v = 0;
+    for (u32 i : 0..s.len) {
+        if (s[i] < '0' || s[i] > '9') return otherwise;
+        v = v * 10 + s[i] - '0';
+    }
+    return v;
+}
+
+// ---------------------------------------------------------------------------
+// Reading a line at a time
+// ---------------------------------------------------------------------------
+
+pub const u8 CtrlD = 4;
+
+pub type Reader {
+    u32 handle;
+    bool fromConsole;
+    bool ended;
+    u32 at;
+    u32 n;
+    u8 buf[512];
+    pub u32 bytes;          // Read so far
+}
+
+// Reads the file at `path`: the error (abi.DeviceErrNone when it opened)
+pub u32 Reader.open(string path) {
+    (u32 h, u32 e) = particleman.open(path, 0);
+    this.handle = h;
+    this.fromConsole = false;
+    this.ended = e != abi.DeviceErrNone;
+    this.at = 0;
+    this.n = 0;
+    this.bytes = 0;
+    return e;
+}
+
+// Reads what is typed at the console
+pub void Reader.console() {
+    this.fromConsole = true;
+    this.ended = false;
+    this.at = 0;
+    this.n = 0;
+    this.bytes = 0;
+}
+
+pub void Reader.close() {
+    if (!this.fromConsole && this.handle != 0) {
+        particleman.close(this.handle);
+        this.handle = 0;
+    }
+    this.ended = true;
+}
+
+// The next byte, or 256 at the end
+pub u32 Reader.byte() {
+    if (this.at == this.n) {
+        if (this.ended) return 256;
+        this.at = 0;
+        u32 got = 0;
+        if (this.fromConsole) {
+            (got, _) = particleman.read(this.buf);
+            // Ctrl-D ends the input: what came before it in the read counts
+            for (u32 i : 0..got) {
+                if (this.buf[i] == CtrlD) {
+                    got = i;
+                    this.ended = true;
+                    break;
+                }
+            }
+        } else {
+            (got, _) = particleman.readFile(this.handle, this.buf);
+        }
+        this.n = got;
+        if (this.n == 0) {
+            this.ended = true;
+            return 256;
+        }
+    }
+    u8 c = this.buf[this.at];
+    this.at += 1;
+    this.bytes += 1;
+    return c;
+}
+
+// The next line into `line`, without its newline (a CR before it is
+// dropped too): whether there was one. A line longer than `line` comes in
+// pieces, each but the last filling it.
+pub bool Reader.line(string line[]) {
+    u32 n = 0;
+    u32 room = line.capacity - 1;
+    while (n < room) {
+        u32 c = this.byte();
+        if (c == 256) {
+            line[n] = 0;
+            return n > 0;
+        }
+        if (c == 10) {
+            if (n > 0 && line[n - 1] == 13) n -= 1;
+            line[n] = 0;
+            return true;
+        }
+        line[n] = c;
+        n += 1;
+    }
+    line[n] = 0;
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Matching
+// ---------------------------------------------------------------------------
+
+u8 fold(u8 c, bool caseless) {
+    if (caseless && c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+// Whether `pattern` matches the whole of `s`: `*` any run of characters,
+// `?` any one, anything else itself (in either case with `caseless`)
+pub bool matches(string pattern, string s, bool caseless) {
+    return matchFrom(pattern, 0, s, 0, caseless);
+}
+
+bool matchFrom(string p, u32 pi, string s, u32 si, bool caseless) {
+    // The last `*` seen, and where in `s` it was tried last: on a mismatch,
+    // it takes one more character
+    u32 star = 0xFFFFFFFF;
+    u32 starAt = 0;
+    u32 pn = p.len;
+    u32 sn = s.len;
+    while (si < sn) {
+        if (pi < pn && p[pi] == '*') {
+            star = pi;
+            pi += 1;
+            starAt = si;
+        } else if (pi < pn && (p[pi] == '?' || fold(p[pi], caseless) == fold(s[si], caseless))) {
+            pi += 1;
+            si += 1;
+        } else if (star != 0xFFFFFFFF) {
+            pi = star + 1;
+            starAt += 1;
+            si = starAt;
+        } else {
+            return false;
+        }
+    }
+    while (pi < pn && p[pi] == '*') {
+        pi += 1;
+    }
+    return pi == pn;
+}
+
+// Whether `pattern` has `*` or `?` in it
+pub bool isPattern(string pattern) {
+    for (u32 i : 0..pattern.len) {
+        if (pattern[i] == '*' || pattern[i] == '?') return true;
+    }
+    return false;
+}
+
+// Where `needle` first is in `s`, from `from`; s.len when it isn't
+pub u32 find(string s, string needle, u32 from, bool caseless) {
+    u32 sn = s.len;
+    u32 nn = needle.len;
+    if (nn == 0) return from;
+    u32 i = from;
+    while (i + nn <= sn) {
+        u32 k = 0;
+        while (k < nn && fold(s[i + k], caseless) == fold(needle[k], caseless)) {
+            k += 1;
+        }
+        if (k == nn) return i;
+        i += 1;
+    }
+    return sn;
+}

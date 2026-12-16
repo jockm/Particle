@@ -1,0 +1,268 @@
+// apps/particleman/prog/diff/diff.act
+// diff (phase 11): compares two files a line at a time and prints what
+// changes the first into the second, as the classic diff does:
+//
+//   3c3        line 3 of the first changes into line 3 of the second
+//   < old
+//   ---
+//   > new
+//   7a8,9      after line 7 of the first, lines 8 and 9 of the second
+//   12d13      line 12 of the first goes (the second goes on at 13)
+//
+//   diff file1 file2
+//
+// Each file is kept as a hash and an offset a line, not its text, so the
+// lines can be many on a worker's small memory; the changed lines are read
+// again to be printed. The longest common subsequence comes from
+// Hirschberg's method, which needs two rows of scores at a time. It ends
+// with 0 when the files are the same, 1 when they differ, 2 at an error.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+const u32 MaxLines = 4000;
+
+type File {
+    u32 hash[];             // Each line's hash
+    u32 start[];            // Where each line starts
+    u8 kept[];              // 1 when the line is in the common subsequence
+    u32 lines;
+}
+
+string args[4][128];
+File a;
+File b;
+
+// FNV-1a, a line at a time
+(u32, u32) load(string path, File f) {
+    text.Reader r;
+    u32 e = r.open(path);
+    if (e != 0) return (0, e);
+    f.hash = u32.createArray(64);
+    f.start = u32.createArray(64);
+    f.lines = 0;
+    u32 h = 2166136261;
+    u32 at = 0;
+    u32 lineStart = 0;
+    bool inLine = false;
+    while (true) {
+        u32 c = r.byte();
+        if (c == 256 || c == 10) {
+            if (c == 256 && !inLine) break;
+            if (f.lines == MaxLines) {
+                r.close();
+                return (1, 0);
+            }
+            if (f.lines == f.hash.len) {
+                f.hash.resize(f.lines * 2);
+                f.start.resize(f.lines * 2);
+            }
+            f.hash[f.lines] = h;
+            f.start[f.lines] = lineStart;
+            f.lines += 1;
+            h = 2166136261;
+            lineStart = at + 1;
+            inLine = false;
+            if (c == 256) break;
+        } else {
+            h = (h ^ c) * 16777619;
+            inLine = true;
+        }
+        at += 1;
+    }
+    r.close();
+    f.kept = u8.createArray(f.lines + 1);
+    return (0, 0);
+}
+
+bool same(u32 i, u32 j) {
+    return a.hash[i] == b.hash[j];
+}
+
+// Marks a longest common subsequence of a's lines [a0, a1) and b's [b0, b1)
+void common(u32 a0, u32 a1, u32 b0, u32 b1) {
+    // The same lines at the start and the end are in it
+    while (a0 < a1 && b0 < b1 && same(a0, b0)) {
+        a.kept[a0] = 1;
+        b.kept[b0] = 1;
+        a0 += 1;
+        b0 += 1;
+    }
+    while (a0 < a1 && b0 < b1 && same(a1 - 1, b1 - 1)) {
+        a1 -= 1;
+        b1 -= 1;
+        a.kept[a1] = 1;
+        b.kept[b1] = 1;
+    }
+    if (a0 == a1 || b0 == b1) return;
+    if (a1 - a0 == 1) {
+        for (u32 j : b0..b1) {
+            if (same(a0, j)) {
+                a.kept[a0] = 1;
+                b.kept[j] = 1;
+                return;
+            }
+        }
+        return;
+    }
+    // Split a in half; find where b splits so that the two halves' scores
+    // add up to the most
+    u32 mid = (a0 + a1) / 2;
+    u32 m = b1 - b0;
+    u32 fwd[] = u32.createArray(m + 1);
+    u32 bwd[] = u32.createArray(m + 1);
+    scores(a0, mid, b0, b1, fwd, false);
+    scores(mid, a1, b0, b1, bwd, true);
+    u32 best = 0;
+    u32 split = 0;
+    for (u32 k : 0..m + 1) {
+        u32 s = fwd[k] + bwd[m - k];
+        if (s > best || k == 0) {
+            best = s;
+            split = k;
+        }
+    }
+    fwd.destroyArray();
+    bwd.destroyArray();
+    common(a0, mid, b0, b0 + split);
+    common(mid, a1, b0 + split, b1);
+}
+
+// The last row of the common-subsequence scores of a [a0, a1) against each
+// start of b [b0, b1): row[k] for b's first k lines (from the end, with
+// `backward`, row[k] for its last k)
+void scores(u32 a0, u32 a1, u32 b0, u32 b1, u32 row[], bool backward) {
+    u32 m = b1 - b0;
+    for (u32 k : 0..m + 1) {
+        row[k] = 0;
+    }
+    for (u32 t : 0..a1 - a0) {
+        u32 i = a0 + t;
+        if (backward) i = a1 - 1 - t;
+        u32 diag = 0;           // row[k - 1] from the row before
+        for (u32 k : 1..m + 1) {
+            u32 j = b0 + k - 1;
+            if (backward) j = b1 - k;
+            u32 up = row[k];
+            if (same(i, j)) {
+                row[k] = diag + 1;
+            } else if (row[k - 1] > row[k]) {
+                row[k] = row[k - 1];
+            }
+            diag = up;
+        }
+    }
+}
+
+// Prints lines [from, to) of `f` (opened as `h`), each after `mark`
+void printLines(u32 h, File f, u32 from, u32 to, string mark) {
+    u8 buf[128];
+    for (u32 i : from..to) {
+        particleman.relocate(h, f.start[i]);
+        term.puts(mark);
+        bool done = false;
+        while (!done) {
+            (u32 got, _) = particleman.readFile(h, buf);
+            if (got == 0) break;
+            for (u32 k : 0..got) {
+                if (buf[k] == 10) {
+                    done = true;
+                    break;
+                }
+                if (buf[k] != 13) term.put(buf[k]);
+            }
+        }
+        term.newline();
+    }
+}
+
+// "n" or "n,m": lines [from, to) counted from 1; just the line before
+// when the range is empty
+void putRange(u32 from, u32 to) {
+    if (to <= from) {
+        term.putNum(from);
+        return;
+    }
+    term.putNum(from + 1);
+    if (to - from > 1) {
+        term.put(',');
+        term.putNum(to);
+    }
+}
+
+// Walks both files and prints each run of lines not in the common
+// subsequence: whether there was one
+bool report(u32 ha, u32 hb) {
+    u32 i = 0;
+    u32 j = 0;
+    bool differ = false;
+    while (i < a.lines || j < b.lines) {
+        if (i < a.lines && j < b.lines && a.kept[i] != 0 && b.kept[j] != 0) {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        u32 i0 = i;
+        u32 j0 = j;
+        while (i < a.lines && a.kept[i] == 0) {
+            i += 1;
+        }
+        while (j < b.lines && b.kept[j] == 0) {
+            j += 1;
+        }
+        differ = true;
+        putRange(i0, i);
+        if (i0 == i) {
+            term.put('a');
+        } else if (j0 == j) {
+            term.put('d');
+        } else {
+            term.put('c');
+        }
+        putRange(j0, j);
+        term.newline();
+        printLines(ha, a, i0, i, "< ");
+        if (i0 < i && j0 < j) term.puts("---\n");
+        printLines(hb, b, j0, j, "> ");
+        term.flush();
+    }
+    return differ;
+}
+
+// Loads `path` into `f`, or says why it can't
+bool loaded(string path, File f) {
+    (u32 big, u32 e) = load(path, f);
+    if (e != 0) {
+        term.fail("diff", path, e);
+        return false;
+    }
+    if (big != 0) {
+        term.puts("diff: ");
+        term.puts(path);
+        term.puts(": more than 4000 lines\n");
+        term.flush();
+        return false;
+    }
+    return true;
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n != 3) {
+        term.puts("usage: diff file1 file2\n");
+        term.flush();
+        return 2;
+    }
+    if (!loaded(args[1], a) || !loaded(args[2], b)) return 2;
+    common(0, a.lines, 0, b.lines);
+    (u32 ha, _) = particleman.open(args[1], 0);
+    (u32 hb, _) = particleman.open(args[2], 0);
+    bool differ = report(ha, hb);
+    particleman.close(ha);
+    particleman.close(hb);
+    if (differ) return 1;
+    return 0;
+}

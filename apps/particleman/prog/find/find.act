@@ -1,0 +1,126 @@
+// apps/particleman/prog/find/find.act
+// find (phase 11): walks a directory tree and prints the path of each entry
+// that matches, a directory's entries after it.
+//
+//   find [dir] [-name pattern] [-type f|d]
+//
+// dir is where to start (the current directory when not given). -name keeps
+// the entries whose name the pattern matches (`*` and `?`, as grep's);
+// -type keeps files (f) or directories (d). With neither, every entry is
+// printed, the start too. A process has 8 handles, so each directory is
+// read and closed before its subdirectories are walked. It ends with 0, or
+// 1 when a directory couldn't be read.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+const u32 AnyType = 2;
+
+string args[16][128];
+string path[256];
+string pattern[128];
+bool byName = false;
+u32 wantType = AnyType;     // 0 files, 1 directories, AnyType either
+u8 entry[160];
+u32 status = 0;
+
+bool keep(string name, bool isDir) {
+    if (wantType != AnyType && u32(isDir) != wantType) return false;
+    return !byName || text.matches(pattern, name, false);
+}
+
+// Appends "/name" to path: where it ended before
+u32 enter(string name) {
+    u32 was = path.len;
+    if (was > 0 && path[was - 1] != '/') path.concat("/");
+    path.concat(name);
+    return was;
+}
+
+void leave(u32 was) {
+    path[was] = 0;
+}
+
+// The entries of the directory at path, then each subdirectory's
+void walk(u32 depth) {
+    (u32 h, u32 e) = particleman.open(path, abi.PmOpenContainer);
+    if (e != abi.DeviceErrNone) {
+        term.fail("find", path, e);
+        status = 1;
+        return;
+    }
+    // Its names first, and which are directories, then the handle is closed
+    ref string names[] = string.createArray(0);
+    u8 dirs[] = u8.createArray(0);
+    u32 count = 0;
+    while (true) {
+        (u32 got, u32 re) = particleman.readEntry(h, entry);
+        if (re != abi.DeviceErrNone || got <= abi.PmEntryBytes) break;
+        names.resize(count + 1);
+        dirs.resize(count + 1);
+        string name[128];
+        u32 i = abi.PmEntryBytes;
+        u32 k = 0;
+        while (i < got && entry[i] != 0 && k + 1 < name.capacity) {
+            name[k] = entry[i];
+            i += 1;
+            k += 1;
+        }
+        name[k] = 0;
+        names[count] = name;
+        dirs[count] = entry[abi.PmEntryTypeOffset] == abi.DeviceEntryContainer;
+        count += 1;
+    }
+    particleman.close(h);
+
+    for (u32 i : 0..count) {
+        u32 was = enter(names[i]);
+        bool isDir = dirs[i] != 0;
+        if (keep(names[i], isDir)) {
+            term.puts(path);
+            term.newline();
+        }
+        if (isDir && depth < 16) walk(depth + 1);
+        leave(was);
+        names[i].destroy();
+    }
+    term.flush();
+    names.destroyArray();
+    dirs.destroyArray();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    u32 i = 1;
+    path = ".";
+    if (i < n && !text.isOption(args[i])) {
+        path = args[i];
+        i += 1;
+    }
+    while (i < n) {
+        if (i + 1 < n && args[i].equals("-name")) {
+            pattern = args[i + 1];
+            byName = true;
+        } else if (i + 1 < n && args[i].equals("-type") && args[i + 1].equals("f")) {
+            wantType = 0;
+        } else if (i + 1 < n && args[i].equals("-type") && args[i + 1].equals("d")) {
+            wantType = 1;
+        } else {
+            term.puts("usage: find [dir] [-name pattern] [-type f|d]\n");
+            term.flush();
+            return 2;
+        }
+        i += 2;
+    }
+    if (!byName && wantType == AnyType) {
+        term.puts(path);
+        term.newline();
+    }
+    walk(0);
+    term.flush();
+    return status;
+}

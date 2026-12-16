@@ -1,0 +1,126 @@
+// apps/particleman/prog/grep/grep.act
+// grep (phase 11): prints the lines of files, or of what is typed at the
+// console up to Ctrl-D, that hold a string. A pattern with `*` or `?` must
+// match the whole line instead (`*` any run of characters, `?` any one).
+//
+//   grep [-i] [-v] [-n] [-c] [-l] pattern [file ...]
+//
+// -i ignores case; -v prints the lines that don't match; -n puts each
+// line's number before it; -c prints only how many lines matched; -l only
+// the names of the files with a match. With more than one file, each line
+// starts with its file's name. The shell splits arguments at spaces, so a
+// pattern can't hold one: `?` stands for it. It ends with 0 when a line
+// matched, 1 when none did, 2 at an error.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+string args[16][128];
+string line[512];
+bool caseless = false;
+bool invert = false;
+bool numbers = false;
+bool countOnly = false;
+bool namesOnly = false;
+bool glob = false;
+
+bool lineMatches(string pattern) {
+    bool hit;
+    if (glob) {
+        hit = text.matches(pattern, line, caseless);
+    } else {
+        hit = text.find(line, pattern, 0, caseless) < line.len;
+    }
+    return hit != invert;
+}
+
+// The lines of `r` that match: how many. `name` is printed before each
+// when it isn't empty.
+u32 search(text.Reader r, string pattern, string name) {
+    u32 found = 0;
+    u32 number = 0;
+    while (r.line(line)) {
+        number += 1;
+        if (!lineMatches(pattern)) continue;
+        found += 1;
+        if (countOnly) continue;
+        if (namesOnly) break;
+        if (name.len > 0) {
+            term.puts(name);
+            term.put(':');
+        }
+        if (numbers) {
+            term.putNum(number);
+            term.put(':');
+        }
+        term.puts(line);
+        term.newline();
+    }
+    if (countOnly) {
+        if (name.len > 0) {
+            term.puts(name);
+            term.put(':');
+        }
+        term.putNum(found);
+        term.newline();
+    } else if (namesOnly && found > 0) {
+        term.puts(name);
+        term.newline();
+    }
+    term.flush();
+    return found;
+}
+
+u32 usage() {
+    term.puts("usage: grep [-i] [-v] [-n] [-c] [-l] pattern [file ...]\n");
+    term.flush();
+    return 2;
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    u32 first = 1;
+    while (first < n && text.isOption(args[first])) {
+        for (u32 i : 1..args[first].len) {
+            switch (args[first][i]) {
+                case 'i': caseless = true;
+                case 'v': invert = true;
+                case 'n': numbers = true;
+                case 'c': countOnly = true;
+                case 'l': namesOnly = true;
+                default: return usage();
+            }
+        }
+        first += 1;
+    }
+    if (first == n) return usage();
+    u32 p = first;
+    glob = text.isPattern(args[p]);
+    first += 1;
+
+    text.Reader r;
+    u32 found = 0;
+    if (first == n) {
+        r.console();
+        found = search(r, args[p], "");
+    } else {
+        bool named = n - first > 1 || namesOnly;
+        for (u32 i : first..n) {
+            u32 e = r.open(args[i]);
+            if (e != 0) {
+                term.fail("grep", args[i], e);
+                return 2;
+            }
+            if (named) {
+                found += search(r, args[p], args[i]);
+            } else {
+                found += search(r, args[p], "");
+            }
+            r.close();
+        }
+    }
+    if (found > 0) return 0;
+    return 1;
+}

@@ -1,0 +1,259 @@
+// apps/particleman/prog/more/more.act
+// more (phase 11): shows files a screen at a time. A file that fits on the
+// screen is printed as it is; a longer one is shown on the alternate
+// screen, with a prompt on its last line, and the keys move through it:
+//
+//   space, f, Page Down    the next screen
+//   Enter, j, Down         the next line
+//   b, Page Up             the screen before
+//   k, Up                  the line before
+//   g, Home / G, End       the start / the end
+//   n                      the next file
+//   q, Escape, Ctrl-C      quit
+//
+//   more file ...
+//
+// The screen's size is the term package's (LINES and COLUMNS). Long lines
+// wrap, and a tab goes to the next multiple of 8. Where each screen row
+// starts is found first, so the prompt can say how far through it is. It
+// ends with 0, or 1 when a file couldn't be read.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+string args[16][128];
+u32 rows;                   // The screen's rows, its last the prompt's
+u32 cols;
+u32 rowStart[];             // Where each screen row of the file starts
+u32 rowCount;
+u32 fileBytes;
+
+// Reading from where a row starts
+u32 handle;
+u8 buf[256];
+u32 bufAt;
+u32 bufN;
+
+void seek(u32 to) {
+    particleman.relocate(handle, to);
+    bufAt = 0;
+    bufN = 0;
+}
+
+// The next byte, or 256 at the end
+u32 nextByte() {
+    if (bufAt == bufN) {
+        (bufN, _) = particleman.readFile(handle, buf);
+        bufAt = 0;
+        if (bufN == 0) return 256;
+    }
+    u8 c = buf[bufAt];
+    bufAt += 1;
+    return c;
+}
+
+// Where the next tab stop is after column `col`
+u32 tabStop(u32 col) {
+    return (col / 8 + 1) * 8;
+}
+
+// Finds where each screen row starts: a row ends at a newline or when it
+// is full
+void index() {
+    rowStart = u32.createArray(256);
+    rowCount = 0;
+    seek(0);
+    u32 at = 0;
+    u32 col = 0;
+    bool rowOpen = false;
+    while (true) {
+        u32 c = nextByte();
+        if (c == 256) break;
+        if (!rowOpen) {
+            if (rowCount == rowStart.len) rowStart.resize(rowCount * 2);
+            rowStart[rowCount] = at;
+            rowCount += 1;
+            rowOpen = true;
+            col = 0;
+        }
+        at += 1;
+        if (c == 10) {
+            rowOpen = false;
+        } else if (c != 13) {
+            u32 next = col + 1;
+            if (c == 9) next = tabStop(col);
+            if (next >= cols) {
+                rowOpen = false;        // Full: the next byte starts a row
+            } else {
+                col = next;
+            }
+        }
+    }
+    fileBytes = at;
+}
+
+// Draws rows [top, top + rows - 1) of the file, then the prompt
+void draw(u32 top, string name, u32 fileNo, u32 files) {
+    term.clear();
+    u32 shown = rows - 1;
+    if (top < rowCount) seek(rowStart[top]);
+    for (u32 r : 0..shown) {
+        u32 row = top + r;
+        if (row >= rowCount) break;
+        term.moveTo(r, 0);
+        u32 end = fileBytes;
+        if (row + 1 < rowCount) end = rowStart[row + 1];
+        u32 col = 0;
+        for (u32 at : rowStart[row]..end) {
+            u32 c = nextByte();
+            if (c == 256 || c == 10 || c == 13) continue;
+            if (c == 9) {
+                u32 to = tabStop(col);
+                while (col < to && col < cols) {
+                    term.put(' ');
+                    col += 1;
+                }
+            } else {
+                if (c < 32 || c == 127) c = '?';
+                term.put(u8(c));
+                col += 1;
+            }
+        }
+    }
+    term.moveTo(rows - 1, 0);
+    term.reverse();
+    term.puts(" ");
+    term.puts(name);
+    if (files > 1) {
+        term.puts(" (");
+        term.putNum(fileNo);
+        term.puts(" of ");
+        term.putNum(files);
+        term.puts(")");
+    }
+    u32 last = top + shown;
+    if (last >= rowCount) {
+        term.puts(" (END) ");
+    } else {
+        term.puts(" ");
+        term.putNum(last * 100 / rowCount);
+        term.puts("% ");
+    }
+    term.plain();
+    term.clearToEnd();
+    term.flush();
+}
+
+const u32 Quit = 0;
+const u32 NextFile = 1;
+
+// Pages through the file at handle: Quit or NextFile
+u32 page(string name, u32 fileNo, u32 files) {
+    u32 shown = rows - 1;
+    u32 bottom = 0;                 // The top row when the end is shown
+    if (rowCount > shown) bottom = rowCount - shown;
+    u32 top = 0;
+    while (true) {
+        draw(top, name, fileNo, files);
+        u32 k = term.key();
+        switch (k) {
+            case ' ': continue;
+            case 'f': continue;
+            case term.KeyPageDown:
+                if (top == bottom) return NextFile;
+                top = Integer.min(top + shown, bottom);
+            case term.KeyEnter: continue;
+            case 'j': continue;
+            case term.KeyDown:
+                if (top < bottom) top += 1;
+            case 'b': continue;
+            case term.KeyPageUp:
+                if (top > shown) {
+                    top -= shown;
+                } else {
+                    top = 0;
+                }
+            case 'k': continue;
+            case term.KeyUp:
+                if (top > 0) top -= 1;
+            case 'g': continue;
+            case term.KeyHome:
+                top = 0;
+            case 'G': continue;
+            case term.KeyEnd:
+                top = bottom;
+            case 'n':
+                return NextFile;
+            case 'q': continue;
+            case term.KeyEscape: continue;
+            case 3:
+                return Quit;
+        }
+    }
+}
+
+// Prints the file at handle as it is (it fits on the screen)
+void print() {
+    seek(0);
+    while (true) {
+        u32 c = nextByte();
+        if (c == 256) break;
+        term.put(u8(c));
+    }
+    term.flush();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n < 2) {
+        term.puts("usage: more file ...\n");
+        term.flush();
+        return 2;
+    }
+    (rows, cols) = term.size();
+    u32 status = 0;
+    bool full = false;          // On the alternate screen
+    for (u32 i : 1..n) {
+        (u32 h, u32 e) = particleman.open(args[i], 0);
+        if (e != 0) {
+            if (full) {
+                term.altScreen(false);
+                term.showCursor(true);
+                term.cooked();
+                full = false;
+            }
+            term.fail("more", args[i], e);
+            status = 1;
+            continue;
+        }
+        handle = h;
+        index();
+        if (rowCount < rows && !full && n == 2) {
+            print();
+        } else {
+            if (!full) {
+                term.raw();
+                term.altScreen(true);
+                term.showCursor(false);
+                full = true;
+            }
+            u32 what = page(args[i], i, n - 1);
+            rowStart.destroyArray();
+            particleman.close(handle);
+            if (what == Quit) break;
+            continue;
+        }
+        rowStart.destroyArray();
+        particleman.close(handle);
+    }
+    if (full) {
+        term.altScreen(false);
+        term.showCursor(true);
+        term.cooked();
+    }
+    term.flush();
+    return status;
+}

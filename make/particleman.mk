@@ -36,7 +36,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-unit
+.PHONY: test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-unit
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -53,6 +53,7 @@ particleman-help:
 	@echo "  make test-particleman-psim  - Phases 4-5: psim's UDP device, console input and NI_RESET; the I/O core's service"
 	@echo "  make test-particleman-os    - Phase 5: the test PARTICLE.OS (--type os), packed and booted at PmBootPoint"
 	@echo "  make test-particleman-stubos - Phase 5: StubOS's prompt, variables, list and boot, with console input"
+	@echo "  make test-particleman-prog-run THINSRV=... - Phase 11: the standard programs at the shell"
 	@echo "  make test-particleman-factory-mac - Phase 10: StubOS reads the factory MAC address from the SPI flash"
 	@echo "  make test-particleman-boot THINSRV=<path to thinsrv>"
 	@echo "                              - Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (skipped without THINSRV)"
@@ -752,14 +753,14 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 	@for d in $(PM_PROG_SRC)/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); [ "$$n" = mod ] && continue; \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a program's folder needs $$n.act"; exit 1; fi; \
-		$(PBUILD) --type program "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$") \
+		$(PBUILD) --type program "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
 			-o $(PM_PROG_BUILD)/$$n.bin > /dev/null || { echo "[FAIL] program $$n doesn't build"; exit 1; }; \
 		$(PYTHON) $(PM_IMAGE) extract $(PM_PROG_BUILD)/$$n.bin --base $(PM_PROGRAM_BASE) \
 			-o $(PM_PROG_BUILD)/$$n.prg > /dev/null || exit 1; \
 		$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.prg > /dev/null || exit 1; \
 		rm -f $(PM_PROG_BUILD)/$$n.bin; \
-		for p in $$(sed -nE 's/^[[:space:]]*process[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\(.*/\1/p' "$$d"*.act); do \
-			$(PBUILD) --type program --process $$p "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$") \
+		for p in $$(sed -nE 's/^[[:space:]]*process[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\(.*/\1/p' $$(ls "$$d"*.act | grep -v "/\._")); do \
+			$(PBUILD) --type program --process $$p "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
 				-o $(PM_PROG_BUILD)/$$n.$$p.bin > /dev/null || { echo "[FAIL] program $$n, process $$p, doesn't build"; exit 1; }; \
 			$(PYTHON) $(PM_IMAGE) extract $(PM_PROG_BUILD)/$$n.$$p.bin --base $(PM_PROGRAM_BASE) \
 				-o $(PM_PROG_BUILD)/$$n.$$p.prg > /dev/null || exit 1; \
@@ -770,7 +771,7 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 	@for d in $(PM_PROG_SRC)/mod/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a mini program's folder needs $$n.act"; exit 1; fi; \
-		$(PBUILD) --type module "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$") \
+		$(PBUILD) --type module "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
 			-o $(PM_PROG_BUILD)/mod/$$n.a.bin > /dev/null || { echo "[FAIL] mini program $$n doesn't build"; exit 1; }; \
 		$(PBUILD) build/$$n.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) \
 			-o $(PM_PROG_BUILD)/mod/$$n.b.bin > /dev/null || exit 1; \
@@ -801,6 +802,19 @@ test-particleman-programs: particleman-programs
 		echo "  $$f"; \
 	done
 	@echo "[PASS] ParticleMan standard programs"
+
+# Phase 11: the standard programs at the shell, the boot tree served by a
+# real thinsrv with text files for them (apps/particleman/shell/programs_test.py):
+# each command, what it prints, and how it ends. Without THINSRV it is
+# skipped, and passes.
+test-particleman-prog-run: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: the standard programs at the shell (expect: each command's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/programs_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/prog_run "$(THINSRV)" || { echo "[FAIL] ParticleMan standard programs at the shell"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan standard programs at the shell"; \
+	else echo "[SKIP] ParticleMan standard programs at the shell: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
 
 # The boot tree: the OS in os/, the standard programs in prog/ and prog/mod/,
 # and the test programs in test/ (PM-662), to run by path in the sim. Then
@@ -839,7 +853,7 @@ particleman-sim: particleman-firmware particleman-boot-tree
 	@$(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-window
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r.

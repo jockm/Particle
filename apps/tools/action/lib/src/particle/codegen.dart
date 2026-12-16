@@ -1402,6 +1402,11 @@ class CodeGen extends Checker {
       final cleanPt = cleanName(pType);
       final isRef = (structs.containsKey(cleanPt) && !pPtr) || isOpenArr;
       types[pName] = TypeInfo(pType, pPtr, isRef, p.isRefArray);
+      // The parameter hides a global array (or a bound one) of its name:
+      // its lengths and its address are the global's, not the parameter's
+      arrayLens.remove(pName);
+      arrayDims.remove(pName);
+      boundAddrs.remove(pName);
       borrowedParams.add(pName);
       if (isOpenArr) {
         openArrays.add(pName);
