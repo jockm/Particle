@@ -954,9 +954,13 @@ particleman-ddr-test: $(PM_MIG_BLD)/example/rtl/example_top.v
 	@cat $(PM_DDR_SRC)/particleman_ddr_test.ucf $(PM_MIG_BLD)/example/pano_ddr2.ucf > $(PM_DDR_BLD)/particleman_ddr_test.ucf
 	@$(PANO_SSH) "mkdir -p $(PANO_DIR) && cd $(PANO_DIR) && if [ -d particleman_ddr_test ]; then mv particleman_ddr_test stale_particleman_ddr_test_$$(date +%s); fi; mkdir -p particleman_ddr_test"
 	@scp -q $(PM_DDR_SRC)/particleman_ddr_test.v $(PM_DDR_BLD)/particleman_ddr_test.ucf $(PANO_SRC)/ise_build.sh $(PANO_HOST):$(PANO_DIR)/particleman_ddr_test/
-	@scp -q -r $(PM_MIG_BLD)/example/rtl $(PANO_HOST):$(PANO_DIR)/particleman_ddr_test/rtl
+	@# A directory goes over as a tar stream: scp's SFTP mode can't upload a
+	@# directory to the VM's older ssh server; COPYFILE_DISABLE keeps macOS's
+	@# ._ files out
+	@COPYFILE_DISABLE=1 tar -C $(PM_MIG_BLD)/example --exclude '._*' -cf - rtl | \
+		$(PANO_SSH) "tar -C $(PANO_DIR)/particleman_ddr_test -xf -"
 	@echo "==> Building particleman_ddr_test for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/particleman_ddr_test"
-	@$(PANO_SSH) "cd $(PANO_DIR)/particleman_ddr_test && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='' bash ise_build.sh particleman_ddr_test $(PANO_PART) particleman_ddr_test.ucf particleman_ddr_test.v \$$(find rtl -name '*.v' | sort)"
+	@$(PANO_SSH) "cd $(PANO_DIR)/particleman_ddr_test && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='' bash ise_build.sh particleman_ddr_test $(PANO_PART) particleman_ddr_test.ucf particleman_ddr_test.v \$$(find rtl -name '*.v' ! -name '._*' | sort)"
 	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/particleman_ddr_test/particleman_ddr_test$(f)) $(PM_DDR_BLD)/
 	@echo "$(PM_DDR_BLD)/particleman_ddr_test.bit" > $(PANO_LAST)
 	@echo "==> Bitstream: $(PM_DDR_BLD)/particleman_ddr_test.bit (reports beside it); make pano-prog loads it"
