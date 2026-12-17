@@ -99,8 +99,16 @@ void main() {
         while (i < 3) { i += 1; continue; }
         for (u32 j : 0..3) { continue; }
       '''));
-      expect(asm, contains('JUMP    ._while_start'));
+      // A while loop's test is below its body (Road to fast Action, step 3):
+      // continue goes to it; a for loop's continue goes to its step
+      expect(asm, matches(r'JUMP    \._while_test_\d+ +; Continue: next loop iteration'));
       expect(asm, matches(r'JUMP    \._for_step_\d+ +; Continue: next loop iteration'));
+      // Without the optimisations, as before
+      final plain = compileSource(wrapMain('''
+        u32 i = 0;
+        while (i < 3) { i += 1; continue; }
+      '''), optimize: false);
+      expect(plain, contains('JUMP    ._while_start'));
     });
 
     test('continue outside a loop or switch is an error', () {
@@ -741,7 +749,7 @@ u32 main() { return sum(10); }
       expect(body, contains('POP32   R5'));
       expect(body, contains('ADD     R5, 1'), reason: 'the loop variable steps in its register');
       // The loop never touches the frame ('n', used once, stays there)
-      final from = body.indexOf('._for_start');
+      final from = body.indexOf('._for_body');
       final loop = body.substring(from, body.indexOf('._for_end', from));
       expect(loop, isNot(contains('R15')));
     });
@@ -777,6 +785,36 @@ u32 main() { return f(); }
 '''), 'f');
       expect(body, contains('PUSH32  R5'));
       expect(body, contains('ADD     R14, R15'), reason: "the array's address is in the frame");
+    });
+  });
+
+  group('branches (Road to fast Action, step 3)', () {
+    test('a loop tests below its body, with one branch a pass and no hop', () {
+      final body = functionBody(compileSource('''
+u32 count(u32 n) {
+    u32 c = 0;
+    u32 i = 0;
+    while (i < n) { c += 2; i += 1; }
+    return c;
+}
+u32 main() { return count(4); }
+'''), 'count');
+      expect(body, contains('JUMP.NZ R1, ._while_body'));
+      expect(body, isNot(contains('hop')));
+    });
+
+    test('an if on a comparison branches once, the right way round', () {
+      final body = functionBody(compileSource('''
+u32 f(u32 a, u32 b) {
+    u32 r = 0;
+    if (a >= b) { r = 1; }
+    if (a < 9) { r += 2; }
+    return r;
+}
+u32 main() { return f(3, 4); }
+'''), 'f');
+      expect(body, isNot(contains('hop')));
+      expect(body, contains('SLT     R1, 9'));
     });
   });
 
