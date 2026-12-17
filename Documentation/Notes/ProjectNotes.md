@@ -57,23 +57,25 @@
     - Update tablegen support
     - Scripts for compiling
 - Action
+  - For Road To Action Tools
     - Missing ++/--
     - We need an err type
-    - Rethink Channel Syntax:
-        - new channel syntax where @type is an output channel, and type@ is an input, foo @= is a send, and @foo is a recieve
-    - Better way to deal with:
-        - xxx.interface.act 
-        - *.exports
     - we need a sys library for basic file io
     - enums do not define a type
     - New Generics syntax (road_to_generics.md)
-    - cannot initilize global strings at declaration
     - We need something like Go's `defer` keyword `onexit {}`, `cleanup {}`, `later {}`,
+    - cannot initilize global strings at declaration
     - action/ --fetch/--vendor/--verify/--test
         - `--vendor`: Creates a self-contained, offline copy of the dependencies used by the build
         - `--verify`: Audits local dependencies against action.sum completely offline
         - `--fetch`: Finds the nearest action.json in the current directory or above it and resolves and populates the local module cache
         - `--test`: Run tests 
+  - General
+    - Rethink Channel Syntax:
+        - new channel syntax where @type is an output channel, and type@ is an input, foo @= is a send, and @foo is a recieve
+    - Better way to deal with:
+        - xxx.interface.act 
+        - *.exports
 <<<<<<< HEAD
 
 - Particleman

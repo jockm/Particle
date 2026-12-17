@@ -1216,8 +1216,13 @@ void main() {
       expect(asm, contains('.word   PmBootPoint'));
       expect(asm, isNot(contains('PmWorkerProgramBase')));
       expect(asm, isNot(contains('_vector_reset')));
-      final lastLine = asm.trimRight().split('\n').last;
-      expect(lastLine, contains('.align  4'));
+      // The image ends on a whole word; the BSS (.reserve, after the image)
+      // follows it: StubOS's vectors, kept (PM-704)
+      final lines = asm.trimRight().split('\n');
+      final image = lines.lastWhere((l) => l.trim().isNotEmpty &&
+          !l.contains('.reserve') && !l.trimLeft().startsWith(';'));
+      expect(image, contains('.align  4'));
+      expect(lines.last, contains('_PmLoaderVectors: .reserve 240'));
     });
 
     test('the startup code sets the stack, calls main and returns to StubOS with TRAP 0', () {
