@@ -117,6 +117,7 @@ class ParticleCpuCore extends Module {
     Logic? fifoPushWait,
     Logic? sarfRs1Data,
     Logic? sarfRs2Data,
+    Logic? memWait,
     this.config = const CpuConfig(trapTableBase: 0x0100, trapStrideBytes: 16),
     super.name = 'particle_cpu_core',
   }) {
@@ -132,6 +133,12 @@ class ParticleCpuCore extends Module {
           width: ParticleWidths.inst);
     }
     addInput('memPortBRData', memPortBRData, width: ParticleWidths.word);
+    if (config.enableMemWait) {
+      if (memWait == null) {
+        throw ArgumentError('enableMemWait needs memWait');
+      }
+      addInput('memWait', memWait);
+    }
     addInput('mboxStrobeIn', mboxStrobeIn);
     addInput('mboxVectorIn', mboxVectorIn, width: ParticleWidths.trapVector);
     addInput('mboxSourceIn', mboxSourceIn ?? Const(0, width: 8), width: 8);
@@ -200,6 +207,15 @@ class ParticleCpuCore extends Module {
     //      empty then, unless the core has enableLoadOverlap and the next
     //      instruction doesn't touch the load's register
     // -------------------------------------------------------------------------
+    // memWait (CpuConfig.enableMemWait): while it is high every register
+    // keeps its value and the outputs that act are held off. Without it
+    // nothing here changes.
+    final Logic? hold = config.enableMemWait ? input('memWait') : null;
+    List<Conditional> held(List<Conditional> body,
+            [List<Conditional> whileHeld = const []]) =>
+        hold == null ? body : [If(~hold, then: body, orElse: whileHeld)];
+    Logic run(Logic x) => hold == null ? x : x & ~hold;
+
     final trapBase = config.trapTableBase;
     final strideShift = (config.trapStrideBytes - 1).bitLength;
     if (config.trapStrideBytes != 1 << strideShift) {
@@ -311,13 +327,13 @@ class ParticleCpuCore extends Module {
       rAddrB: dRl,
       wAddr: rfWAddr,
       wData: rfWData,
-      wEn: rfWEn,
+      wEn: run(rfWEn),
       wAddr2: rfWAddr2,
       wData2: rfWData2,
-      wEn2: rfWEn2,
-      xchgEn: rfXchgEn,
-      xchgAllEn: rfXchgAllEn,
-      xchgMostEn: rfXchgMostEn,
+      wEn2: run(rfWEn2),
+      xchgEn: run(rfXchgEn),
+      xchgAllEn: run(rfXchgAllEn),
+      xchgMostEn: run(rfXchgMostEn),
       xchgRegIdx: rr,
       shadowBank: config.enableShadowBank,
       dualWrite: config.enableLoadOverlap,
@@ -502,13 +518,13 @@ class ParticleCpuCore extends Module {
         mulA: Const(0, width: 32),
         mulB: Const(0, width: 32),
         mulModeReg: Const(0, width: 2),
-      }, [
+      }, held([
         If(isMulOp, then: [
           mulA < valA,
           mulB < mulOperandB,
           mulModeReg < mulMode,
         ]),
-      ]);
+      ]));
       mulResult = ParticleMultiplier(
         operandA: mulA,
         operandB: mulB,
@@ -549,6 +565,7 @@ class ParticleCpuCore extends Module {
         reset: coreReset,
         start: divStart,
         abort: divAbort,
+        hold: hold,
         isSigned: isSignedDiv,
         dividend: valA,
         divisor: divisor,
@@ -1004,23 +1021,23 @@ class ParticleCpuCore extends Module {
     memPortBAddr <= effAddr;
     memPortBWData <= storeWData;
     memPortBBEn <= storeBEn;
-    memPortBWEn <= doExec & (isStoreOp | isTas);
-    memPortBREn <= doExec & (isLoadOp | isTas);
+    memPortBWEn <= run(doExec & (isStoreOp | isTas));
+    memPortBREn <= run(doExec & (isLoadOp | isTas));
 
     fifoChanSelect <= valB.slice(1, 0);
     fifoPushData <= valA;
-    fifoPushEn <= doExec &
+    fifoPushEn <= run(doExec &
         (op(ParticleOpcodes.fifoW) |
-            (op(ParticleOpcodes.fifoTryW) & ~fifoFull));
-    fifoPopEn <= doExec &
+            (op(ParticleOpcodes.fifoTryW) & ~fifoFull)));
+    fifoPopEn <= run(doExec &
         (op(ParticleOpcodes.fifoR) | op(ParticleOpcodes.fifoTryR)) &
-        ~fifoEmpty;
+        ~fifoEmpty);
 
     // MBOX Rr, Imm4 (vector Imm4, the default target) or MBOX Rr, Rl (target
     // Rl[7:0], vector Rl[11:8]); it waits while mboxSendWait is high
     final isMboxR = op(ParticleOpcodes.mboxR);
     mboxStrobeOut <=
-        doExec & (op(ParticleOpcodes.mbox) | isMboxR) & ~mboxSendWait;
+        run(doExec & (op(ParticleOpcodes.mbox) | isMboxR) & ~mboxSendWait);
     mboxVectorOut <= mux(isMboxR, valB.slice(11, 8), rl);
     mboxDataOut <= valA;
     mboxTargetOut <= valB.slice(7, 0);
@@ -1319,7 +1336,7 @@ class ParticleCpuCore extends Module {
       mboxMasked: Const(0),
       mboxValueReg: Const(0, width: 32),
       mboxSourceReg: Const(0, width: 8),
-    }, [
+    }, held([
       // MBOX: a new strobe is remembered (a newer one replaces an older
       // one); a taken one is cleared
       If(config.enableMboxReceive ? mboxStrobeIn : Const(0), then: [
@@ -1408,6 +1425,14 @@ class ParticleCpuCore extends Module {
       eFa2 < fwdHit(rfWEn2, rfWAddr2, nextSrcA),
       eFb1 < fwdHit(rfWEn, rfWAddr, nextSrcB),
       eFb2 < fwdHit(rfWEn2, rfWAddr2, nextSrcB),
-    ]);
+    ], [
+      // Held (memWait): an MBOX that arrives is still remembered
+      If(config.enableMboxReceive ? mboxStrobeIn : Const(0), then: [
+        mboxPending < Const(1),
+        mboxPendingVec < mboxVectorIn,
+        mboxPendingData < mboxDataIn,
+        mboxPendingSrc < mboxSourceIn,
+      ]),
+    ]));
   }
 }

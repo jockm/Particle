@@ -32,7 +32,7 @@ class _HarnessTop extends Module {
 
   _HarnessTop(Logic clk, Logic reset, Logic mboxStrobe, Logic mboxVector,
       Logic mboxData, Logic mboxSource, List<int> program, int base,
-      CpuConfig config)
+      CpuConfig config, int memWaitSeed)
       : super(name: 'core_harness') {
     clk = addInput('clk', clk);
     reset = addInput('reset', reset);
@@ -49,6 +49,19 @@ class _HarnessTop extends Module {
     final memBRData = Logic(name: 'memBRData', width: 32);
     final fifoPopData = Logic(name: 'fifoPopData', width: 32);
     final fifoStatus = Logic(name: 'fifoStatus', width: 32);
+    // memWaitSeed: a memory that makes the core wait at random (as a cache
+    // missing would), 7 cycles in 16, from a 16-bit LFSR
+    final waits = memWaitSeed != 0;
+    final memWait = waits ? Logic(name: 'memWait') : null;
+    if (waits) {
+      final lfsr = Logic(name: 'waitLfsr', width: 16);
+      Sequential(clk, reset: reset, resetValues: {
+        lfsr: Const(memWaitSeed & 0xFFFF, width: 16)
+      }, [
+        lfsr < [lfsr.slice(14, 0), lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10]].swizzle(),
+      ]);
+      memWait! <= lfsr.slice(1, 0).eq(0) | lfsr.slice(3, 2).eq(0);
+    }
     core = ParticleCpuCore(
       clk: clk,
       reset: reset,
@@ -61,7 +74,8 @@ class _HarnessTop extends Module {
       mboxSourceIn: mboxSource,
       fifoPopData: fifoPopData,
       fifoStatus: fifoStatus,
-      config: config,
+      memWait: memWait,
+      config: waits ? config.withMemWait() : config,
     );
     ram = ParticleBlockRamTdp(
       clk: clk,
@@ -76,9 +90,26 @@ class _HarnessTop extends Module {
       loadOffset: base,
       wideA: wide,
     );
-    memARData <= ram.rDataA;
-    if (wide) memARDataNext! <= ram.rDataANext;
-    memBRData <= ram.rDataB;
+    // While the core waits, the memory answers the access made at the last
+    // clock edge where it didn't, as a cache would: the block RAM reads
+    // every cycle (and may see a store made since), so its data is kept
+    // from the first held clock edge until the core goes on
+    final heldBefore = waits ? Logic(name: 'heldBefore') : null;
+    if (waits) {
+      Sequential(clk, reset: reset, resetValues: {heldBefore!: Const(0)},
+          [heldBefore! < memWait!]);
+    }
+    Logic answer(Logic data, String name) {
+      if (!waits) return data;
+      final kept = Logic(name: name, width: data.width);
+      Sequential(clk, reset: reset, resetValues: {kept: Const(0, width: data.width)},
+          [If(~heldBefore!, then: [kept < data])]);
+      return mux(heldBefore!, kept, data);
+    }
+
+    memARData <= answer(ram.rDataA, 'keptA');
+    if (wide) memARDataNext! <= answer(ram.rDataANext, 'keptANext');
+    memBRData <= answer(ram.rDataB, 'keptB');
     fifos = ParticleFifoSubsystem(
       clk: clk,
       reset: reset,
@@ -116,11 +147,20 @@ class CoreHarness {
     await Simulator.reset();
   }
 
+  /// [memWaitSeed], when not 0: the core has memWait, and the memory makes
+  /// it wait at random cycles (the seed picks which).
   CoreHarness(List<int> program,
-      {int base = 0x100, CpuConfig config = const CpuConfig()}) {
+      {int base = 0x100, CpuConfig config = const CpuConfig(), int memWaitSeed = 0}) {
     _top = _HarnessTop(
         clk, reset, mboxStrobe, mboxVector, mboxData, mboxSource, program,
-        base, config);
+        base, config, memWaitSeed);
+  }
+
+  /// Whether the core is held by memWait this cycle.
+  bool get _held {
+    if (!core.config.enableMemWait) return false;
+    final v = core.input('memWait').value;
+    return v.isValid && v.toInt() == 1;
   }
 
   Future<void> start() async {
@@ -169,6 +209,8 @@ class CoreHarness {
     var wasExec = false;
     while (cycles < maxCycles) {
       await step();
+      // A held cycle (memWait) is neither a bubble nor a new entry
+      if (_held) continue;
       if (!inExec) {
         wasExec = false;
         continue;

@@ -78,6 +78,16 @@ class CpuConfig {
   /// (memPortABank0Addr, the memory's addrA0). Default: false.
   final bool enableWideFetch;
 
+  /// The core has a memWait input (ParticleMan, PM-709): while it is high
+  /// the core holds every register (its pipeline, the register file's
+  /// writes, the multiplier's and the divider's state) and holds off what
+  /// its outputs do (loads and stores, FIFO pushes and pops, MBOX sends),
+  /// so a memory that can't answer yet (a cache missing) makes it wait. The
+  /// memory answers the access the core made at the last clock edge where
+  /// memWait was low. An MBOX that arrives meanwhile is still remembered.
+  /// Default: false (no such input; the core is as it always was).
+  final bool enableMemWait;
+
   /// On-chip tightly-coupled BRAM size in bytes (Default: 64 KB)
   final int tcmSizeBytes;
 
@@ -167,6 +177,7 @@ class CpuConfig {
     this.enableWaitHalt = true,
     this.enableLoadOverlap = false,
     this.enableWideFetch = false,
+    this.enableMemWait = false,
     this.tcmSizeBytes = 65536,
     this.imemBytes = 4096,
     this.memReadCycles = 2,
@@ -208,6 +219,9 @@ class CpuConfig {
   /// The same with ParticleGhzCore's adders as Kogge-Stone modules (or not).
   CpuConfig withKsAdders([bool ks = true]) => _copy(ksAdders: ks);
 
+  /// The same with a memWait input (or not): see [enableMemWait].
+  CpuConfig withMemWait([bool wait = true]) => _copy(enableMemWait: wait);
+
   CpuConfig _copy(
           {int? systemClockHz,
           int? imemBytes,
@@ -216,7 +230,8 @@ class CpuConfig {
           int? btbEntries,
           int? sramCycles,
           bool? deepCore,
-          bool? ksAdders}) =>
+          bool? ksAdders,
+          bool? enableMemWait}) =>
       CpuConfig(
         trapTableBase: trapTableBase,
         trapStrideBytes: trapStrideBytes,
@@ -234,6 +249,7 @@ class CpuConfig {
         enableWaitHalt: enableWaitHalt,
         enableLoadOverlap: enableLoadOverlap,
         enableWideFetch: enableWideFetch,
+        enableMemWait: enableMemWait ?? this.enableMemWait,
         tcmSizeBytes: tcmSizeBytes ?? this.tcmSizeBytes,
         imemBytes: imemBytes ?? this.imemBytes,
         memReadCycles: memReadCycles ?? this.memReadCycles,

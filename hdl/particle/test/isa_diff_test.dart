@@ -106,7 +106,7 @@ String h(int v) => '0x${v.toRadixString(16).padLeft(8, '0')}';
 
 /// Runs one program both ways and returns the differences (empty: equal).
 Future<List<String>> compareProgram(File source, Directory workDir,
-    {bool loadOverlap = false, bool wideFetch = false}) async {
+    {bool loadOverlap = false, bool wideFetch = false, int memWaitSeed = 0}) async {
   final text = source.readAsStringSync();
   final areas = [
     for (final m in RegExp(r';\s*check-memory:\s*(0x[0-9A-Fa-f]+|\d+)\s+(\d+)')
@@ -156,9 +156,11 @@ Future<List<String>> compareProgram(File source, Directory workDir,
     if (wideFetch) '--wide-fetch',
   ]);
 
-  final hw = CoreHarness(binary, config: config);
+  // memWaitSeed: the memory makes the core wait at random (memWait,
+  // PM-709); the results must be psim's all the same
+  final hw = CoreHarness(binary, config: config, memWaitSeed: memWaitSeed);
   await hw.start();
-  await hw.runToHalt(maxCycles: maxCycles);
+  await hw.runToHalt(maxCycles: memWaitSeed == 0 ? maxCycles : maxCycles * 3);
   final st = hw.snapshot();
   final diffs = <String>[];
   if (st.pc != ref.pc) diffs.add('PC: hardware ${h(st.pc)}, psim ${h(ref.pc)}');
@@ -205,19 +207,29 @@ void main() {
       .map(int.parse)
       .toList();
 
-  // The plain core, load overlap, and wide fetch
-  for (final (overlap, wide) in [(false, false), (true, false), (false, true)]) {
-    final suffix = overlap
-        ? ' with load overlap'
-        : wide
-            ? ' with wide fetch'
-            : '';
+  // The plain core, load overlap, and wide fetch; then each again with
+  // memWait, the memory making the core wait at random cycles (PM-709)
+  for (final (overlap, wide, waits) in [
+    (false, false, false),
+    (true, false, false),
+    (false, true, false),
+    (false, false, true),
+    (true, false, true),
+    (false, true, true),
+  ]) {
+    final suffix = (overlap
+            ? ' with load overlap'
+            : wide
+                ? ' with wide fetch'
+                : '') +
+        (waits ? ' and memWait' : '');
     group('Differential ISA test (psim vs ROHD core)$suffix', () {
       for (final program in programs) {
         test(program.uri.pathSegments.last, () async {
           final diffs =
               await compareProgram(program, workDir,
-                  loadOverlap: overlap, wideFetch: wide);
+                  loadOverlap: overlap, wideFetch: wide,
+                  memWaitSeed: waits ? 0xACE1 + program.path.length : 0);
           expect(diffs, isEmpty, reason: diffs.join('\n'));
         }, timeout: const Timeout(Duration(minutes: 5)));
       }
@@ -228,7 +240,8 @@ void main() {
             ..writeAsStringSync(randomProgram(seed));
           final diffs =
               await compareProgram(source, workDir,
-                  loadOverlap: overlap, wideFetch: wide);
+                  loadOverlap: overlap, wideFetch: wide,
+                  memWaitSeed: waits ? 0x1D2B + seed : 0);
           expect(diffs, isEmpty,
               reason: '${source.path}\n${diffs.join('\n')}');
         }, timeout: const Timeout(Duration(minutes: 5)));
