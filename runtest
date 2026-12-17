@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# runtest: runs make targets one after another, quietly.
+#
+#   ./runtest compiler-tests llvm-tests bench-action test-particleman
+#   ./runtest test-particleman THINSRV=/path/to/thinsrv
+#
+# For each target, in order: when it passes, one line, its last [PASS]
+# line (or its last line, if it has none). When it fails, all of its
+# output, then which target failed; the targets after it are not run, and
+# runtest exits with make's status. Arguments with an '=' (VAR=value) are
+# given to every make.
+
+set -u
+
+targets=()
+vars=()
+for a in "$@"; do
+    case "$a" in
+        -h|--help)
+            sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *=*) vars+=("$a") ;;
+        *) targets+=("$a") ;;
+    esac
+done
+
+if [ ${#targets[@]} -eq 0 ]; then
+    echo "usage: runtest TARGET... [VAR=value...]   (runtest --help)" >&2
+    exit 2
+fi
+
+# On a terminal, the "running..." line is overwritten by the result
+if [ -t 1 ]; then clear=$'\r\033[K'; else clear=$'\n'; fi
+
+log=$(mktemp "${TMPDIR:-/tmp}/runtest.XXXXXX")
+trap 'rm -f "$log"' EXIT
+trap 'echo; echo "runtest: stopped"; exit 130' INT
+
+for t in "${targets[@]}"; do
+    printf '%s: running...' "$t"
+    start=$(date +%s)
+    if [ ${#vars[@]} -gt 0 ]; then
+        make "$t" "${vars[@]}" > "$log" 2>&1
+    else
+        make "$t" > "$log" 2>&1
+    fi
+    status=$?
+    took=$(( $(date +%s) - start ))
+    if [ $status -eq 0 ]; then
+        line=$(grep '\[PASS\]' "$log" | tail -n 1)
+        [ -z "$line" ] && line=$(grep -v '^[[:space:]]*$' "$log" | tail -n 1)
+        printf '%s%s: %s (%ss)\n' "$clear" "$t" "$line" "$took"
+    else
+        printf '%s%s: FAILED (exit %s, %ss). Its output:\n\n' "$clear" "$t" "$status" "$took"
+        cat "$log"
+        echo
+        echo "runtest: $t failed (exit $status); the targets after it were not run"
+        exit $status
+    fi
+done
+echo "runtest: all ${#targets[@]} passed"
