@@ -52,6 +52,8 @@ Each step: built, the whole test suite passing (the `.act` suite, `make test-csp
 
 1 to 3 are the core of the road; 4 to 7 are measured first and taken in the order they pay.
 
+After step 3, `sieve`'s inner loop is 16 instructions a pass against 7 by hand. Ranked by what each would save there: open-array parameters in registers (step 1b: 4 to 6 instructions, and for any function walking an array it is given), bounds checks that can't fail (step 5: 5, with more analysis), copies left over (step 7: about 3).
+
 ### 2.1 Profiling a ParticleMan program
 
 `make particleman-sim` passes `PM_PSIM_ARGS` to psim. To see where `checkers` spends its cycles, profile the worker it runs on (the first free one, worker 2, when nothing else runs):
@@ -94,7 +96,8 @@ The question as it was asked:
 | 1. Locals in registers | Done: `hash` 27.8% fewer cycles, `qsort` 21.0%, `sieve` 27.5%, `particles` 2.2% (its time is in a method on fields). Up to six `u32`/`s32` locals and parameters a function, those nothing needs the address of, in R5 to R10, the most used first (uses in loops counting more); the function keeps the caller's. Not yet in a task, a trap handler, an inline function, a function with more than four parameter slots, or one whose inline assembly names R5 to R10. `-O0` gives the old output exactly. On the way: `_rt_free` and `_rt_realloc` (`lib/alloc.asm`) didn't keep R10, as the ABI says they must; they do now. `apps/act/test_reg_locals.act` |
 | 2. Expressions in registers | Done: against step 1, `hash` 28.1% fewer cycles, `qsort` 17.9%, `sieve` 21.4%, `particles` 10.0%; against the start, `hash` 48.1% fewer (1.93 times as fast), `qsort` 35.1%, `sieve` 43.0%, `particles` 12.0%. An operand that is only a load (a literal, a constant, a scalar's value) needs no push, in an expression or a condition; a literal from 0 to 15 uses the ISA's Imm4 form; an operation on a register local works on its register (`j += i` is one `ADD`); an element given a literal, a constant or a register local is stored with no push, and from R0 for 0; an element's index is kept across its base only when the base is more than a load (a field, an expression). `apps/act/test_expr_operands.act` |
 | 3. Branches | Done: against step 2, `hash` 6.5% fewer cycles, `qsort` 7.7%, `sieve` 11.0%, `particles` 10.6%; against the start, `hash` 51.5% fewer (2.06 times as fast), `qsort` 40.1%, `sieve` 49.3% (1.97 times), `particles` 21.3%. A comparison leaves its result in R1 (`SLT`/`SSLT` for `<` and `>=`, with their Imm4 forms for a small literal; a register local on the right compared in place) and branches once on it with pasm's `JUMP.Z`/`JUMP.NZ`, which reach any distance as `JUMP` does: no hop. `!c` branches on `c` the other way. `while` and `for` loops test below their bodies, one branch a pass. Nothing in pasm changed: `JUMP.Z`/`JUMP.NZ` were there, and hand-written code that doesn't use them keeps its exact instructions. `apps/act/test_branches.act` |
-| 4. The frame | Not started |
+| 4. The frame | Measured, not kept: clearing only the words that may be read before they are written saved nothing (`hash` 7 cycles, `qsort` one cycle worse). Since step 1 most of what was in a frame is in registers, so there is little left to clear |
+| 1b. Open-array parameters in registers | Next: an open-array parameter's address and length, kept in the frame, are loaded on every pass of a loop over it (6 of the 16 instructions of `sieve`'s inner loop, against 7 by hand) |
 | 5. Bounds checks | Not started |
 | 6. Small functions inline | Not started |
 | 7. Peephole | Not started |
