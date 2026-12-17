@@ -116,6 +116,10 @@ class ParticleCore {
   /// about to run the instruction there (--core-stats); null for none.
   Set<int>? statsAt;
 
+  /// psim's --profile (Road to fast Action, step 0): the cycles spent at
+  /// each instruction, by halfword address (pc >> 1); null when not asked
+  Uint32List? profile;
+
   /// Called at a [statsAt] address (--core-stats, ParticleMan's throughput
   /// test).
   static void Function(ParticleCore core)? onStatsPoint;
@@ -518,6 +522,8 @@ class ParticleCore {
       halted = true;
       return false;
     }
+    final prof = profile;
+    if (prof != null) prof[pc >> 1]++;
 
     // An MBOX trap from another core: a stalled instruction is abandoned,
     // and runs again when RETI returns to it. The return PC goes to EPC (R14

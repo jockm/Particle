@@ -29,7 +29,7 @@ Raw performance of the silicon comes first: Particle at **700 MHz or more at 130
 ## Rules for the ParticleMan line
 So the two lines don't undo each other's work:
 1. **psim** is the speed line's reference (the differential ISA test). ParticleMan's psim changes only add things, are off unless a cluster file or an option asks for them, and `make test-sim`, `make test-sim-cluster` and `make test-particle-isa` pass before every commit.
-2. **The Action compiler and pasm** build the speed line's benchmarks. New behaviour goes only behind `--type` and new options; the default output stays byte-for-byte the same, checked by comparing the generated assembly of `apps/bench` before and after each change.
+2. **The Action compiler and pasm** build the speed line's benchmarks. The compiler's output may change to make code faster ([Road to fast Action](road_to_fast_action.md), OPT-1), but never its results: `make bench-action` passes before every compiler commit (the Action benchmarks give the results recorded in `apps/bench/action_bench.json`, in no more cycles), with the `.act` suite and the compiler's tests. Comparing `apps/bench`'s assembly before and after (`make particleman-bench-asm`, `diff -r`) shows what changed. pasm's output for a given source stays the same: new pasm behaviour goes behind new options or directives, so the hand-written benchmarks don't move.
 3. **Shared files.** A zip carries only files its own line changed. Before changing a shared file (the `Makefile`, psim, the compiler, pasm, `lib/`), pull the current version first.
 4. **Branches.** ParticleMan code goes on the `particleman` branch and is merged into `main` when its tests pass. Documents go on `main`.
 5. **Make targets** for ParticleMan go in `make/particleman.mk`, included from the `Makefile` by one line.
@@ -38,7 +38,7 @@ So the two lines don't undo each other's work:
 8. **When the two lines conflict, the speed line wins.**
 
 ## Question numbers
-Each line numbers its own questions. The speed line uses plain numbers, continuing from the last one used. The ParticleMan line uses `PM-` and a number, continuing from PM-611 (its questions 595–610 were numbered before the split).
+Each line numbers its own questions. The speed line uses plain numbers, continuing from the last one used. The ParticleMan line uses `PM-` and a number, continuing from PM-611 (its questions 595–610 were numbered before the split). The Road to fast Action uses `OPT-` and a number, from OPT-1.
 
 ## Conversation rules
 - Numbered questions; stop and ask only for a real decision, otherwise keep going. A number is only ever given to a question the user must answer, written as a question, with its options and a recommendation. A plan, a choice already made, or news is never numbered: it goes in the hand-back's prose.

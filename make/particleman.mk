@@ -76,7 +76,9 @@ particleman-help:
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
 	@echo "  make test-particleman       - Run every ParticleMan test"
 	@echo "  make particleman-bench-asm  - Write apps/bench's assembly to PM_BENCH_OUT (default $(PM_BENCH_OUT)),"
-	@echo "                                to check the compiler's default output is unchanged (working rules, rule 2)"
+	@echo "                                to see what a compiler change did to it"
+	@echo "  make bench-action           - The Action benchmarks: the same results, and no more cycles, than recorded"
+	@echo "                                (working rules, rule 2; BENCH_UPDATE=1 records fewer)"
 
 # Rewrites lib/particleman/abi/abi.act and abi.inc, the two self-checks in
 # apps/particleman/tests, and Documentation/ParticleMan/abi_constants.md.
@@ -860,13 +862,21 @@ particleman-sim: particleman-firmware particleman-boot-tree
 test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
-# before and after a compiler change and compare the two folders with diff -r.
+# before and after a compiler change and compare the two folders with diff -r,
+# to see what changed (since OPT-1 a report, not a gate: bench-action is).
 particleman-bench-asm: $(ACTION_BIN)
 	@mkdir -p $(PM_BENCH_OUT)
 	@for f in apps/bench/*.act; do \
 		$(ACTION_BIN) "$$f" -o "$(PM_BENCH_OUT)/$$(basename "$$f" .act).asm" || exit 1; \
 	done
 	@echo "Wrote the assembly of $$(ls apps/bench/*.act | wc -l | tr -d ' ') benchmarks to $(PM_BENCH_OUT)"
+
+# Road to fast Action (step 0; OPT-1): the Action benchmarks in psim, their
+# results (R1) as recorded in apps/bench/action_bench.json and their cycles no
+# more than recorded; the hand-written ceilings (apps/bench/hand) beside them.
+# BENCH_UPDATE=1 records this run's cycles, after a step that made them fewer.
+bench-action: $(ACTION_BIN) $(PASM_BIN) $(PSIM)
+	@$(PYTHON) apps/bench/bench_action.py $(PBUILD) $(PASM_BIN) $(PSIM) $(if $(filter 1,$(BENCH_UPDATE)),--update)
 
 # ---------------------------------------------------------------------------
 # Phase 10: ParticleMan's system on chip (hdl/particleman; boards.md). Step 1
