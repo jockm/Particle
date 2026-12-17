@@ -12,6 +12,13 @@ part of '../compiler.dart';
 // loops counting more. A register local has no frame slot (it isn't in
 // `locals`); a path that would take its address stops with an internal error
 // (_emitLvalueAddr, _emitGlobalAddr) rather than compile it wrongly.
+//
+// An open-array parameter of one dimension (step 1b) is two words, its
+// address and its length; both go into registers, as a pair, when the
+// array is only indexed (`a[i]`) and asked its `.len` or `.capacity`. Its
+// elements must be numbers: not strings, records or references. The pair
+// is named as the frame names it: the array's name for the address,
+// lenName for the length.
 
 /// The registers locals may live in, in the order they are given out.
 const List<int> _localRegs = [5, 6, 7, 8, 9, 10];
@@ -46,6 +53,20 @@ extension _RegLocals on CodeGen {
 
     final weight = <String, int>{};
     final params = <String>{};
+    // Open arrays of one dimension whose address and length may be a pair
+    final open = <String>{};
+    for (final p in func.params) {
+      if (p.isOpenArr &&
+          p.openRank == 1 &&
+          !p.isRefArray &&
+          p.chanType == null &&
+          cleanName(p.type) != 'string' &&
+          !structs.containsKey(cleanName(p.type))) {
+        open.add(p.name);
+        weight[p.name] = 0;
+        weight[lenName(p.name)] = 0;
+      }
+    }
     for (final p in func.params) {
       if (!p.isOpenArr && !p.isRefArray && scalar32(p.type, p.isPtr, p.chanType)) {
         weight[p.name] = 0;
@@ -103,7 +124,13 @@ extension _RegLocals on CodeGen {
           // A function of its own: its name here is its address
           break;
         case VarAccessNode():
-          use(n.name, depth);
+          // An open array named on its own (an argument, even to osCall,
+          // which takes its address) is in the frame
+          if (open.contains(n.name)) {
+            bad.add(n.name);
+          } else {
+            use(n.name, depth);
+          }
         case IntLitNode() || FloatLitNode() || StringLitNode() || BreakNode() || ContinueNode():
           break;
         case DefaultLabelNode():
@@ -167,8 +194,19 @@ extension _RegLocals on CodeGen {
         case ConvertNode():
           visit(n.expr, depth);
         case ArrayAccessNode():
-          allBad(n.base);
+          final b = n.base;
+          if (b is VarAccessNode && open.contains(b.name)) {
+            // Indexing an open array reads its address and (to check the
+            // index) its length
+            use(b.name, depth);
+            if (boundsCheck) use(lenName(b.name), depth);
+          } else {
+            allBad(n.base);
+          }
           visit(n.index, depth);
+        case MemberAccessNode(expr: VarAccessNode(name: final a), member: 'len' || 'capacity')
+            when open.contains(a):
+          use(lenName(a), depth);
         case SliceNode():
           allBad(n.base);
           visit(n.startExpr, depth);
@@ -191,12 +229,19 @@ extension _RegLocals on CodeGen {
 
     visit(func.body, 0);
     if (hasAsm) return {};
+    // Any other use of an open array keeps both its words in the frame
+    for (final a in open) {
+      if (bad.contains(a)) bad.add(lenName(a));
+    }
 
-    // Not one of the names the code generator also looks up elsewhere
+    // Not one of the names the code generator also looks up elsewhere. An
+    // open array's pair is one choice, weighed as both its words
+    final lens = {for (final a in open) lenName(a)};
     final picked = <String>[];
     for (final e in weight.entries) {
       final n = e.key;
-      if (bad.contains(n)) continue;
+      if (bad.contains(n) || lens.contains(n)) continue;
+      if (open.contains(n)) weight[n] = e.value + weight[lenName(n)]!;
       if (globals.contains(n) ||
           constants.containsKey(n) ||
           funcSignatures.containsKey(n) ||
@@ -215,8 +260,15 @@ extension _RegLocals on CodeGen {
       return c != 0 ? c : a.compareTo(b);
     });
     final out = <String, int>{};
-    for (var i = 0; i < picked.length && i < _localRegs.length; i++) {
-      out[picked[i]] = _localRegs[i];
+    var next = 0;
+    for (final n in picked) {
+      if (open.contains(n)) {
+        if (next + 2 > _localRegs.length) continue;
+        out[n] = _localRegs[next++];
+        out[lenName(n)] = _localRegs[next++];
+      } else if (next < _localRegs.length) {
+        out[n] = _localRegs[next++];
+      }
     }
     return out;
   }
@@ -278,6 +330,15 @@ extension _RegLocals on CodeGen {
     emitImmediate(14, off);
     emit('ADD     R14, R15');
     emit('ST32    (R14), R$reg', comment);
+  }
+
+  /// Loads the length of open array [name] into [reg] when it is in a
+  /// register (step 1b); false when it is in the frame, and nothing emitted.
+  bool _openLenInReg(String name, int reg, String comment) {
+    final r = regLocals[lenName(name)];
+    if (r == null) return false;
+    if (r != reg) emit('LD      R$reg, R$r', comment);
+    return true;
   }
 
   /// Stops with an internal error: a register local reached a path that

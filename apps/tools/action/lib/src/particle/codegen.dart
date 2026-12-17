@@ -1469,7 +1469,15 @@ class CodeGen extends Checker {
       arrayDims.remove(pName);
       boundAddrs.remove(pName);
       borrowedParams.add(pName);
-      if (isOpenArr) {
+      if (isOpenArr && regLocals.containsKey(pName)) {
+        // Its address and length in registers (step 1b)
+        openArrays.add(pName);
+        emit('LD      R${regLocals[pName]}, R$rIdx', "Open array '$pName' in R${regLocals[pName]}");
+        rIdx++;
+        emit('LD      R${regLocals[lenName(pName)]}, R$rIdx',
+            "Its length in R${regLocals[lenName(pName)]}");
+        rIdx++;
+      } else if (isOpenArr) {
         openArrays.add(pName);
         _bindParamSlot(rIdx, pName, "Spill open array ptr '$pName'");
         rIdx++;
@@ -1495,7 +1503,9 @@ class CodeGen extends Checker {
     // Allocate the function's local stack frame
     _allocateLocalFrame(func.name, func.scopes);
     // The locals in registers start as 0, as the frame's words do
-    final paramNames = {for (final p in func.params) p.name};
+    final paramNames = {
+      for (final p in func.params) ...[p.name, if (p.isOpenArr) lenName(p.name)]
+    };
     for (final e in regLocals.entries) {
       if (!paramNames.contains(e.key)) emit('LD      R${e.value}, 0', "'${sourceName(e.key)}' in R${e.value}");
     }

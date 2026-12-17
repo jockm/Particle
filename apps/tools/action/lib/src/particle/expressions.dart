@@ -92,12 +92,15 @@ extension _Expressions on CodeGen {
       if (boundsCheck) {
         final lblInBounds = newLabel('in_bounds');
         if (isOpen && dimIdx == 0) {
-          final lenOff = stackOffset - locals[lenName(baseName)]!;
-          emitImmediate(14, lenOff);
-          emit('ADD     R14, R15');
-          emit('LD32    R14, (R14)', "Load dynamic length for '$baseName'");
+          final lenReg = regLocals[lenName(baseName)];
+          if (lenReg == null) {
+            final lenOff = stackOffset - locals[lenName(baseName)]!;
+            emitImmediate(14, lenOff);
+            emit('ADD     R14, R15');
+            emit('LD32    R14, (R14)', "Load dynamic length for '$baseName'");
+          }
           emit('LD      R13, R3', 'Preserve index for bounds check');
-          emit('SLT     R13, R14', 'Check $baseName[i] < dynamic length');
+          emit('SLT     R13, R${lenReg ?? 14}', 'Check $baseName[i] < dynamic length');
           emit('FBRA.NZ R13, $lblInBounds', 'Branch if within array bounds');
           emit('TRAP    15', 'Open array out-of-bounds trap ($baseName)');
           emitLabel(lblInBounds);
@@ -219,7 +222,9 @@ extension _Expressions on CodeGen {
     }
 
     // 3. Compute Base Address into addr_reg
-    if (isOpen) {
+    if (isOpen && regLocals.containsKey(baseName)) {
+      emit('LD      R$addrReg, R${regLocals[baseName]}', "Open array '$baseName' (in R${regLocals[baseName]})");
+    } else if (isOpen) {
       final offset = stackOffset - locals[baseName]!;
       emitImmediate(addrReg, offset);
       emit('ADD     R$addrReg, R15');
@@ -846,6 +851,7 @@ extension _Expressions on CodeGen {
                     !typeOf(baseExpr.name).refElems))) &&
         baseExpr is VarAccessNode &&
         openArrays.contains(baseExpr.name)) {
+      if (_openLenInReg(baseExpr.name, targetReg, "Dynamic .$member for open array '${baseExpr.name}'")) return;
       final lenOff = stackOffset - locals[lenName(baseExpr.name)]!;
       emitImmediate(14, lenOff);
       emit('ADD     R14, R15');
@@ -892,6 +898,7 @@ extension _Expressions on CodeGen {
       final arrName = baseExpr.nodeName ?? '';
       int arrCap;
       if (openArrays.contains(arrName)) {
+        if (_openLenInReg(arrName, targetReg, "Dynamic .capacity for open array '$arrName'")) return;
         final lenOff = stackOffset - locals[lenName(arrName)]!;
         emitImmediate(14, lenOff);
         emit('ADD     R14, R15');
@@ -933,7 +940,9 @@ extension _Expressions on CodeGen {
       }
       if (baseExpr is VarAccessNode) {
         final arrName2 = baseExpr.name;
-        if (openArrays.contains(arrName2)) {
+        if (openArrays.contains(arrName2) &&
+            _openLenInReg(arrName2, targetReg, "Dynamic .len for open array '$arrName2'")) {
+        } else if (openArrays.contains(arrName2)) {
           final lenOff = stackOffset - locals[lenName(arrName2)]!;
           emitImmediate(14, lenOff);
           emit('ADD     R14, R15');
@@ -1525,7 +1534,9 @@ extension _Expressions on CodeGen {
 
   void _emitArrayLen(AstNode baseExpr, [int targetReg = 14]) {
     final baseName = baseExpr.nodeName ?? '';
-    if (baseName.isNotEmpty && openArrays.contains(baseName)) {
+    if (baseName.isNotEmpty && openArrays.contains(baseName) &&
+        _openLenInReg(baseName, targetReg, "Dynamic len for open array '$baseName'")) {
+    } else if (baseName.isNotEmpty && openArrays.contains(baseName)) {
       final lenOff = stackOffset - locals[lenName(baseName)]!;
       emitImmediate(targetReg, lenOff);
       emit('ADD     R$targetReg, R15');

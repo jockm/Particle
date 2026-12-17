@@ -1,0 +1,26 @@
+// test_open_regs_bounds_fail: an open array whose address and length are in
+// registers (Road to fast Action, step 1b) still checks its index: one past
+// the end must stop with TRAP 15. Listed in ACT_TRAP_TESTS in the Makefile,
+// which requires exit 15 from that check.
+
+u32 clear(u32 xs[], u32 last) {
+    u32 n = 0;
+    for (u32 i : 0..last + 1) {
+        xs[i] = 0;
+        n += 1;
+    }
+    return n;
+}
+
+void main() {
+    u32 arr[5];
+
+    // In bounds: valid
+    clear(arr, 4);
+
+    // xs[5]: index 5 >= length 5 -> MUST trigger TRAP 15
+    clear(arr, 5);
+
+    // If the bounds check failed to fire, this TRAP 0 runs (test failure)
+    trap(0);
+}

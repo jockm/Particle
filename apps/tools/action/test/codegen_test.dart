@@ -788,6 +788,54 @@ u32 main() { return f(); }
     });
   });
 
+  group('open arrays in registers (Road to fast Action, step 1b)', () {
+    test('an array only indexed keeps its address and length in registers', () {
+      final body = functionBody(compileSource('''
+u32 sum(u8 a[]) {
+    u32 s = 0;
+    for (u32 i : 0..a.len) { s += a[i]; }
+    return s;
+}
+u32 main() { u8 b[3]; return sum(b); }
+'''), 'sum');
+      expect(body, contains("Open array 'a' in R"));
+      expect(body, contains('Its length in R'));
+      expect(body, isNot(contains('Spill open array')));
+      // The loop reads neither word from the frame, and still checks the index
+      final from = body.indexOf('._for_body');
+      final loop = body.substring(from, body.indexOf('._for_end', from));
+      expect(loop, isNot(contains('R15')));
+      expect(loop, contains('TRAP    15'));
+    });
+
+    test('an array passed on keeps both its words in the frame', () {
+      final body = functionBody(compileSource('''
+u32 first(u8 a[]) { return a[0]; }
+u32 f(u8 a[]) {
+    u32 s = 0;
+    for (u32 i : 0..a.len) { s += a[i]; }
+    return s + first(a);
+}
+u32 main() { u8 b[3]; return f(b); }
+'''), 'f');
+      expect(body, contains("Spill open array ptr 'a'"));
+      expect(body, contains("Spill open array len 'a'"));
+      expect(body, isNot(contains('Its length in R')));
+    });
+
+    test('-O0 keeps an open array in the frame', () {
+      final body = functionBody(compileSource('''
+u32 sum(u8 a[]) {
+    u32 s = 0;
+    for (u32 i : 0..a.len) { s += a[i]; }
+    return s;
+}
+u32 main() { u8 b[3]; return sum(b); }
+''', optimize: false), 'sum');
+      expect(body, contains("Spill open array ptr 'a'"));
+    });
+  });
+
   group('branches (Road to fast Action, step 3)', () {
     test('a loop tests below its body, with one branch a pass and no hop', () {
       final body = functionBody(compileSource('''

@@ -946,6 +946,7 @@ test-csp: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 ACT_TRAP_TESTS := apps/act/test_dyn_bounds_fail.act \
                   apps/act/test_fixed_bounds_fail.act \
                   apps/act/test_open_bounds_fail.act \
+                  apps/act/test_open_regs_bounds_fail.act \
                   apps/act/test_null_global_fail.act \
                   apps/act/test_global_heap_bounds_fail.act \
                   apps/act/test_field_bounds_fail.act \
