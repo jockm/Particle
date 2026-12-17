@@ -133,6 +133,8 @@ The Pano G2 has 128 MB of DRAM on two of the FPGA's memory controllers, and 536 
 * **So the caches need no coherence:** nothing is shared.
 * **Programs are still loaded over channels,** as in Mr4OS: core 0 sends the image, and the worker's stub writes it into its own region (kernel.md, 6.4). ParticleMan stays a system of cores that share nothing and talk only through channels (CSP); kernel.md, 6.6 is how that stays fast.
 
+**Later: an MMU.** Each core may have an MMU as an option, giving it a 4 GB address space of its own, a guaranteed slice of DRAM, and virtual memory. Until then every core gets a slice of the same size, none overlapping. The design keeps room for it: between a core and its caches one step turns the core's address into a DRAM address (today, the slice's base added), which an MMU replaces; the caches use DRAM addresses ([boards.md, 3.6](boards.md#36-ddr2-and-the-caches-step-3)).
+
 **How many cores (615).** With caches, logic (LUTs) is the limit, not block RAM. The rev C board's XC6SLX100 has 63,288 LUTs; about 75% is usable in practice. A worker with its caches and network interface is about 3,000 LUTs (a lean Parcore core measured about 2,460). Estimates, to be replaced by a synthesis run of one cached worker:
 
 | Board | Workers | Cores in all | DRAM per core |

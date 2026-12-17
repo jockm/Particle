@@ -301,6 +301,39 @@ _loop:
     await h.stop();
   });
 
+  test('memWait: an MBOX that arrives while the core is held is taken once',
+      () async {
+    // The memory makes the core wait at random (PM-709); each MBOX is
+    // strobed in a cycle where it is held, and each must be taken
+    final h = CoreHarness(asm('''
+.org 0x100
+    LDI     R14, _main
+    JMP     R14, R0
+$mboxHandler
+.org 0x500
+_main:
+    LDI     R14, 0x5A       ; must survive the traps
+_loop:
+    ADD     R1, 1
+    BBRA    _loop
+'''), memWaitSeed: 0x5EED);
+    await h.start();
+    final memWait = h.core.input('memWait');
+    bool held() => memWait.value.isValid && memWait.value.toInt() == 1;
+    await h.step(60);
+    for (var i = 0; i < 5; i++) {
+      while (!held()) {
+        await h.step();
+      }
+      await strobeMbox(h, 1);
+      await h.step(80);
+    }
+    final st = h.snapshot();
+    expect(st.reg(2), equals(5), reason: 'the handler ran once for each MBOX');
+    expect(st.reg(14), equals(0x5A), reason: 'R14 survived');
+    await h.stop();
+  });
+
   test('MBOX interrupts a FIFO.R stall, which runs again after RETI',
       () async {
     final h = CoreHarness(asm('''

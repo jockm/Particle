@@ -34,6 +34,7 @@ class ParticleDivider extends Module {
     required Logic dividend,
     required Logic divisor,
     Logic? abort,
+    Logic? hold,
     this.fast = false,
     super.name = 'particle_divider',
   }) {
@@ -41,6 +42,7 @@ class ParticleDivider extends Module {
     addInput('reset', reset);
     addInput('start', start);
     addInput('abort', abort ?? Const(0));
+    if (hold != null) addInput('hold', hold);
     addInput('isSigned', isSigned);
     addInput('dividend', dividend, width: ParticleWidths.word);
     addInput('divisor', divisor, width: ParticleWidths.word);
@@ -107,6 +109,11 @@ class ParticleDivider extends Module {
       resAcc.slice(63, 32),
     );
 
+    // With a hold input (the core's memWait) the divider keeps its state
+    // while it is high: done is a single cycle's pulse, which a held core
+    // would miss
+    List<Conditional> _held(List<Conditional> body) =>
+        inputs.containsKey('hold') ? [If(~input('hold'), then: body)] : body;
     Sequential(clk, reset: reset, resetValues: {
       busy: Const(0),
       count: Const(0, width: 6),
@@ -116,7 +123,7 @@ class ParticleDivider extends Module {
       acc: Const(0, width: 64),
       regDivisor: Const(0, width: 32),
       if (fast) fin: Const(0),
-    }, [
+    }, _held([
       If(abort, then: [
         busy < Const(0),
         done < Const(0),
@@ -176,6 +183,6 @@ class ParticleDivider extends Module {
         ]),
       ]),
       ]),
-    ]);
+    ]));
   }
 }
