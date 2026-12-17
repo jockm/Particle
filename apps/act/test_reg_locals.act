@@ -1,0 +1,130 @@
+// test_reg_locals: locals and parameters kept in R5-R10 (Road to fast
+// Action, step 1) give the same results as in the frame: more candidates
+// than registers, recursion and calls between functions that both use
+// them, signed arithmetic and compound operators, tuples, for loops and
+// nested blocks, an inline function whose parameter is named like the
+// caller's local, and a local that must stay in the frame (its address is
+// taken) beside ones that needn't.
+// Passes with trap(0); fails with trap(15).
+
+u32 counter;
+
+inline u32 twice(u32 a) {
+    u32 b = a + a;
+    return b;
+}
+
+// Eight candidates for six registers, all used in a loop
+u32 many(u32 n) {
+    u32 a = 1;
+    u32 b = 2;
+    u32 c = 3;
+    u32 d = 4;
+    u32 e = 5;
+    u32 f = 6;
+    u32 g = 7;
+    for (u32 i : 0..n) {
+        a += i;
+        b += a;
+        c ^= b;
+        d += c & 15;
+        e = e * 3 + d;
+        f -= 1;
+        g += f;
+    }
+    return a + b + c + d + e + f + g;
+}
+
+// Recursion: each call keeps its caller's registers
+u32 fib(u32 n) {
+    if (n < 2) return n;
+    u32 x = fib(n - 1);
+    u32 y = fib(n - 2);
+    return x + y;
+}
+
+// Signed arithmetic, division and comparison in registers
+s32 signedWork(s32 a, s32 b) {
+    s32 t = 0;
+    for (u32 i : 0..10) {
+        t += a;
+        t -= b * 3;
+        if (t < -100) t /= 2;
+    }
+    return t;
+}
+
+(u32, u32) divmod(u32 a, u32 b) {
+    return (a / b, a % b);
+}
+
+// An array stays in the frame beside scalars that go in registers
+u32 mixed() {
+    u32 arr[4];
+    u32 sum = 0;
+    for (u32 i : 0..4) {
+        arr[i] = i * 10;
+    }
+    for (u32 j : 0..4) {
+        sum += arr[j];
+    }
+    return sum;
+}
+
+// The inline function's 'a' is not the caller's 'a'
+u32 shadow() {
+    u32 a = 100;
+    u32 s = 0;
+    for (u32 k : 0..3) {
+        s += twice(k);
+        a += 1;
+    }
+    return a + s;
+}
+
+// Nested blocks: a block's local starts at 0 each time round
+u32 blocks() {
+    u32 total = 0;
+    for (u32 i : 0..3) {
+        u32 fresh;
+        fresh += i;
+        total += fresh;
+        {
+            u32 inner = 5;
+            total += inner;
+        }
+    }
+    return total;
+}
+
+void bump() {
+    counter += 1;
+}
+
+// A call in a loop must leave the loop's registers alone
+u32 callsInLoop() {
+    u32 acc = 0;
+    for (u32 i : 0..5) {
+        bump();
+        acc += fib(i);
+    }
+    return acc;
+}
+
+void main() {
+    u32 ok = 1;
+    if (many(20) != 618402733) ok = 0;
+    if (fib(15) != 610) ok = 0;
+    if (signedWork(7, 5) != -80) ok = 0;
+    (u32 q, u32 r) = divmod(47, 5);
+    if (q != 9 || r != 2) ok = 0;
+    if (mixed() != 60) ok = 0;
+    if (shadow() != 109) ok = 0;
+    if (blocks() != 18) ok = 0;
+    if (callsInLoop() != 7 || counter != 5) ok = 0;
+
+    if (ok == 1) {
+        trap(0);
+    }
+    trap(15);
+}

@@ -53,6 +53,14 @@ class CodeGen extends Checker {
   final Backend backend;
   int stackOffset = 0;
 
+  /// Road to fast Action: the optimisations, on unless `-O0` (OPT-1).
+  bool optimize = true;
+
+  /// The current function's locals in registers (reg_locals.dart): name to
+  /// register; and the registers its entry saved, in the order saved.
+  Map<String, int> regLocals = {};
+  List<int> savedRegs = [];
+
   /// The bytes of the frame each local has (see [_allocateLocalFrame]).
   final Map<String, int> _localBytes = {};
   final List<(String, String)> strings = [];
@@ -575,6 +583,7 @@ class CodeGen extends Checker {
       var end = start;
       for (final d in scope.decls) {
         final words = (_declareLocal(funcRefs, d) + 3) ~/ 4;
+        if (regLocals.containsKey(d.name)) continue; // In a register: no slot
         end += words * 4;
         locals[d.name] = base + end;
         _localBytes[d.name] = words * 4;
@@ -623,6 +632,11 @@ class CodeGen extends Checker {
 
   /// Clears the words of local [name] (a declaration in an inner block).
   void _clearLocal(String name) {
+    final r = regLocals[name];
+    if (r != null) {
+      emit('LD      R$r, 0', "Clear '${sourceName(name)}' (in R$r)");
+      return;
+    }
     final words = (_localBytes[name] ?? 4) ~/ 4;
     final offset = stackOffset - locals[name]!;
     emitImmediate(14, offset);
@@ -718,6 +732,7 @@ class CodeGen extends Checker {
   /// Loads the address of global [name] into R[reg]: one instruction for
   /// a `fast` global in the zero page, otherwise its label.
   void _emitGlobalAddr(int reg, String name, [String comment = '']) {
+    _noRegLocal(name);
     final at = fastAddrs[name];
     if (at != null) {
       _emitFixedAddr(reg, at, "fast '${sourceName(name)}' (zero page)");
@@ -1399,6 +1414,8 @@ class CodeGen extends Checker {
 
     locals = {};
     stackOffset = 0;
+    regLocals = {};
+    savedRegs = [];
 
     final isHandler = func.trapExpr != null;
     if (func.name == 'main') {
@@ -1419,6 +1436,17 @@ class CodeGen extends Checker {
     } else {
       emit('PUSH32  R14', 'Preserve return address link');
       stackOffset = 4;
+    }
+
+    // Locals in registers (reg_locals.dart): R5-R10 are the caller's, so
+    // those used are kept first (a bare main never returns: none kept)
+    regLocals = _pickRegLocals(func);
+    if (regLocals.isNotEmpty && !(func.name == 'main' && !_fixedImage)) {
+      savedRegs = regLocals.values.toList()..sort();
+      for (final r in savedRegs) {
+        emit('PUSH32  R$r', 'Keep the caller\'s R$r (a local lives in it)');
+        stackOffset += 4;
+      }
     }
 
     openArrays.clear();
@@ -1452,6 +1480,9 @@ class CodeGen extends Checker {
           _bindParamSlot(rIdx, lenName(pName, k), "Spill open array len $k of '$pName'");
           rIdx++;
         }
+      } else if (regLocals.containsKey(pName)) {
+        emit('LD      R${regLocals[pName]}, R$rIdx', "Param '$pName' in R${regLocals[pName]}");
+        rIdx++;
       } else {
         _bindParamSlot(rIdx, pName, "Spill param '$pName'");
         rIdx++;
@@ -1463,6 +1494,11 @@ class CodeGen extends Checker {
 
     // Allocate the function's local stack frame
     _allocateLocalFrame(func.name, func.scopes);
+    // The locals in registers start as 0, as the frame's words do
+    final paramNames = {for (final p in func.params) p.name};
+    for (final e in regLocals.entries) {
+      if (!paramNames.contains(e.key)) emit('LD      R${e.value}, 0', "'${sourceName(e.key)}' in R${e.value}");
+    }
 
     final coroSteps = <(int, AstNode)>[];
     if (func.body != null) {
@@ -1528,10 +1564,13 @@ class CodeGen extends Checker {
       }
       emit('FAST_EXIT_TRAP', 'Return from the trap');
     } else {
-      final frameLocals = stackOffset - 4;
+      final frameLocals = stackOffset - 4 - savedRegs.length * 4;
       if (frameLocals > 0) {
         emitImmediate(14, frameLocals);
         emit('ADD     R15, R14', 'Deallocate locals and spilled params');
+      }
+      for (final r in savedRegs.reversed) {
+        emit('POP32   R$r', 'The caller\'s R$r');
       }
       emit('POP32   R14', 'Restore return address link');
       emit('RRET', 'Return to caller');

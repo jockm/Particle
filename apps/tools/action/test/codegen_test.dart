@@ -723,6 +723,63 @@ void main() {
     });
   });
 
+  group('locals in registers (Road to fast Action, step 1)', () {
+    const src = '''
+u32 sum(u32 n) {
+    u32 t = 0;
+    for (u32 i : 0..n) {
+        t += i;
+    }
+    return t;
+}
+u32 main() { return sum(10); }
+''';
+
+    test('a loop\'s locals live in R5-R10, kept for the caller', () {
+      final body = functionBody(compileSource(src), 'sum');
+      expect(body, contains('PUSH32  R5'));
+      expect(body, contains('POP32   R5'));
+      expect(body, contains('ADD     R5, 1'), reason: 'the loop variable steps in its register');
+      // The loop never touches the frame ('n', used once, stays there)
+      final from = body.indexOf('._for_start');
+      final loop = body.substring(from, body.indexOf('._for_end', from));
+      expect(loop, isNot(contains('R15')));
+    });
+
+    test('-O0 keeps every local in the frame', () {
+      final body = functionBody(compileSource(src, optimize: false), 'sum');
+      expect(body, isNot(contains('R5')));
+      expect(body, contains('ADD     R14, R15'));
+    });
+
+    test('inline assembly that names R5-R10 keeps the function\'s locals in its frame', () {
+      final asm = compileSource('''
+u32 f(u32 n) {
+    u32 t = 0;
+    for (u32 i : 0..n) { t += i; }
+    asm("LD R7, 0");
+    return t;
+}
+u32 main() { return f(3); }
+''');
+      expect(functionBody(asm, 'f'), isNot(contains('PUSH32  R5')));
+    });
+
+    test('an array stays in the frame; a scalar beside it needn\'t', () {
+      final body = functionBody(compileSource('''
+u32 f() {
+    u32 a[4];
+    u32 s = 0;
+    for (u32 i : 0..4) { a[i] = i; s += a[i]; }
+    return s;
+}
+u32 main() { return f(); }
+'''), 'f');
+      expect(body, contains('PUSH32  R5'));
+      expect(body, contains('ADD     R14, R15'), reason: "the array's address is in the frame");
+    });
+  });
+
   group('--type os', () {
     test("keeps StubOS's vectors and puts them back before returning (PM-704)", () {
       final asm = compileSource('u32 main() { return 0x600D; }', type: 'os');

@@ -4,6 +4,7 @@ extension _Expressions on CodeGen {
   void _emitLvalueAddr(AstNode node, [int targetReg = 14]) {
     if (node is VarAccessNode) {
       final name = node.name;
+      _noRegLocal(name);
       final isRef = typeOf(name).isRef;
       if (boundAddrs.containsKey(name)) {
         _emitFixedAddr(targetReg, boundAddrs[name]!);
@@ -575,6 +576,10 @@ extension _Expressions on CodeGen {
         emitImmediate(targetReg, constants[name]!);
         return;
       }
+      if (regLocals.containsKey(name)) {
+        _loadLocal(name, targetReg);
+        return;
+      }
       // A parameter or local hides a function of the same name
       if (funcSignatures.containsKey(name) && !locals.containsKey(name)) {
         _emitLabelAddr(targetReg, '_$name', "Function address '$name'");
@@ -626,6 +631,17 @@ extension _Expressions on CodeGen {
     } else if (expr is CompoundAssignNode) {
       // Compound assignment: lhs op= rhs
       final opChar = expr.op.substring(0, expr.op.length - 1); // Strip trailing '='
+      final lhsReg = expr.lhs is VarAccessNode ? regLocals[(expr.lhs as VarAccessNode).name] : null;
+      if (lhsReg != null) {
+        // A local in a register: the right side, then the operation on it
+        final t = typeOf((expr.lhs as VarAccessNode).name);
+        genExpr(expr.rhs, 2);
+        emit('LD      R1, R$lhsReg');
+        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(t.name, expr.rhs));
+        emit('LD      R$lhsReg, R1');
+        if (targetReg != 1) emit('LD      R$targetReg, R1');
+        return;
+      }
       genExpr(expr.rhs, 2);
       emit('PUSH32  R2', 'Save compound RHS');
       stackOffset += 4;
@@ -1141,7 +1157,9 @@ extension _Expressions on CodeGen {
           affineState[name] = 'VALID';
         }
         final t = typeOf(name);
-        if (boundAddrs.containsKey(name)) {
+        if (regLocals.containsKey(name)) {
+          _storeLocal(name, 1);
+        } else if (boundAddrs.containsKey(name)) {
           _emitFixedAddr(14, boundAddrs[name]!);
           _emitStoreTyped(14, 1, t.name, t.isPtr);
         } else if (locals.containsKey(name)) {
@@ -1381,7 +1399,11 @@ extension _Expressions on CodeGen {
       }
 
       // The body has a scope of its own (see scopes.dart): its parameters,
-      // and its own locals in a frame below them
+      // and its own locals in a frame below them. It can't see the caller's
+      // locals, so none of them is in a register for it (its names may be
+      // the same as theirs)
+      final callerRegs = regLocals;
+      regLocals = {};
       final caller = _enterInlineBody(func);
       for (var i = 0; i < func.params.length; i++) {
         types[func.params[i].name] = paramTypes[i];
@@ -1394,6 +1416,7 @@ extension _Expressions on CodeGen {
       emitLabel(lblInlineEnd);
       inlineReturnStack.removeLast();
       _leaveInlineBody(caller);
+      regLocals = callerRegs;
 
       // Deallocate pushed inline params and locals
       final paramBytes = func.params.length * 4 + frameBytes;

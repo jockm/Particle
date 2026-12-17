@@ -115,6 +115,10 @@ extension _Statements on CodeGen {
           dynamicArrays.add(name);
         }
         final t = typeOf(name);
+        if (regLocals.containsKey(name)) {
+          _storeLocal(name, 1);
+          return;
+        }
         final offset = stackOffset - locals[name]!;
         emitImmediate(14, offset);
         emit('ADD     R14, R15');
@@ -123,6 +127,21 @@ extension _Statements on CodeGen {
     } else if (stmt is CompoundAssignNode) {
       // Compound assignment: lhs op= rhs
       final opChar = stmt.op.substring(0, stmt.op.length - 1); // Remove trailing '='
+      final lhsReg = stmt.lhs is VarAccessNode ? regLocals[(stmt.lhs as VarAccessNode).name] : null;
+      if (lhsReg != null) {
+        // A local in a register: the right side, then the operation on it
+        final t = typeOf((stmt.lhs as VarAccessNode).name);
+        final rhs = stmt.rhs;
+        if ((opChar == '+' || opChar == '-') && rhs is IntLitNode && rhs.val >= 0 && rhs.val <= 15) {
+          emit('${opChar == '+' ? 'ADD' : 'SUB'}     R$lhsReg, ${rhs.val}');
+          return;
+        }
+        genExpr(rhs, 2);
+        emit('LD      R1, R$lhsReg');
+        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(t.name, rhs));
+        emit('LD      R$lhsReg, R1');
+        return;
+      }
       genExpr(stmt.rhs, 2);
       emit('PUSH32  R2', 'Save compound RHS');
       stackOffset += 4;
@@ -248,7 +267,9 @@ extension _Statements on CodeGen {
           types[name] = TypeInfo(target.typeName!, target.isPtr, false);
         }
         final t = typeOf(name);
-        if (locals.containsKey(name)) {
+        if (regLocals.containsKey(name)) {
+          _storeLocal(name, regSrc);
+        } else if (locals.containsKey(name)) {
           final offset = stackOffset - locals[name]!;
           if (offset > 0) {
             emitImmediate(14, offset);
@@ -341,29 +362,16 @@ extension _Statements on CodeGen {
 
       // 1. Initialize induction variable
       genExpr(stmt.startExpr, 1);
-      var varOff = stackOffset - locals[stmt.varName]!;
-      emitImmediate(14, varOff);
-      emit('ADD     R14, R15');
-      emit('ST32    (R14), R1', "Init for-loop var '${stmt.varName}'");
+      _storeLocal(stmt.varName, 1, "Init for-loop var '${stmt.varName}'");
 
       // 2. Evaluate upper bound once and store into pre-allocated slot
       genExpr(stmt.endExpr, 1);
-      var endOff = stackOffset - locals[endVarName]!;
-      emitImmediate(14, endOff);
-      emit('ADD     R14, R15');
-      emit('ST32    (R14), R1', "Cache upper bound for loop '${stmt.varName}'");
+      _storeLocal(endVarName, 1, "Cache upper bound for loop '${stmt.varName}'");
 
       // 3. Trampoline condition check
       emitLabel(lblLoop);
-      varOff = stackOffset - locals[stmt.varName]!;
-      emitImmediate(14, varOff);
-      emit('ADD     R14, R15');
-      emit('LD32    R1, (R14)', "Load induction var '${stmt.varName}'");
-
-      endOff = stackOffset - locals[endVarName]!;
-      emitImmediate(14, endOff);
-      emit('ADD     R14, R15');
-      emit('LD32    R2, (R14)', "Load cached upper bound for '${stmt.varName}'");
+      _loadLocal(stmt.varName, 1, "Load induction var '${stmt.varName}'");
+      _loadLocal(endVarName, 2, "Load cached upper bound for '${stmt.varName}'");
 
       if (_isSignedName(cleanName(stmt.varType))) {
         emit('SSLT    R1, R2', 'Loop condition i < end (signed)');
@@ -384,12 +392,17 @@ extension _Statements on CodeGen {
       if (loopCtx.continueLabel != null) {
         emitLabel(loopCtx.continueLabel!);
       }
-      varOff = stackOffset - locals[stmt.varName]!;
-      emitImmediate(14, varOff);
-      emit('ADD     R14, R15');
-      emit('LD32    R1, (R14)');
-      emit('ADD     R1, 1', "Step '${stmt.varName}' +1");
-      emit('ST32    (R14), R1');
+      final stepReg = regLocals[stmt.varName];
+      if (stepReg != null) {
+        emit('ADD     R$stepReg, 1', "Step '${stmt.varName}' +1");
+      } else {
+        final varOff = stackOffset - locals[stmt.varName]!;
+        emitImmediate(14, varOff);
+        emit('ADD     R14, R15');
+        emit('LD32    R1, (R14)');
+        emit('ADD     R1, 1', "Step '${stmt.varName}' +1");
+        emit('ST32    (R14), R1');
+      }
 
       // 6. Branch back
       emit('JUMP    $lblLoop', 'Loop back');

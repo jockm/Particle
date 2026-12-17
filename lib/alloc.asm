@@ -245,6 +245,7 @@ _rt_free:
     PUSH32  R4
     PUSH32  R5
     PUSH32  R6
+    PUSH32  R10                 ; R5-R10 are the caller's (the ABI): R10 is used below
 
     FBRA.NZ R1, ._free_start
     FBRA    ._free_exit
@@ -367,6 +368,7 @@ _rt_free:
     LD32    (R13), R2
 
 ._free_exit:
+    POP32   R10
     POP32   R6
     POP32   R5
     POP32   R4
@@ -436,6 +438,7 @@ __rt_realloc:
     PUSH32  R6
     PUSH32  R7
     PUSH32  R8
+    PUSH32  R10                 ; R5-R10 are the caller's (the ABI): R10 is used below
 
     ; Check if old_ptr == 0 -> call alloc(new_size)
     FBRA.NZ R1, ._realloc_chk_size_zero
@@ -716,6 +719,7 @@ __rt_realloc:
     LD      R1, R8
 
 ._realloc_exit:
+    POP32   R10
     POP32   R8
     POP32   R7
     POP32   R6

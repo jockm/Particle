@@ -91,7 +91,7 @@ The question as it was asked:
 | Step | Status |
 |---|---|
 | 0. Measuring | Done: `make bench-action` (the baseline in `apps/bench/action_bench.json`; `apps/bench/hand/sieve.asm` the first ceiling, 4.46 times fewer cycles than the compiler's), psim's `--profile` and `--registers`, and `apps/tools/psim/tool/psim_profile.py` |
-| 1. Locals in registers | Not started |
+| 1. Locals in registers | Done: `hash` 27.8% fewer cycles, `qsort` 21.0%, `sieve` 27.5%, `particles` 2.2% (its time is in a method on fields). Up to six `u32`/`s32` locals and parameters a function, those nothing needs the address of, in R5 to R10, the most used first (uses in loops counting more); the function keeps the caller's. Not yet in a task, a trap handler, an inline function, a function with more than four parameter slots, or one whose inline assembly names R5 to R10. `-O0` gives the old output exactly. On the way: `_rt_free` and `_rt_realloc` (`lib/alloc.asm`) didn't keep R10, as the ABI says they must; they do now. `apps/act/test_reg_locals.act` |
 | 2. Expressions in registers | Not started |
 | 3. Branches | Not started |
 | 4. The frame | Not started |

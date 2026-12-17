@@ -850,6 +850,7 @@ build/tools/action [options] source.act [more.act ...]
 | `-I DIR`, `--include-dir DIR` | Add a directory to search for `import` (repeatable). |
 | `-fbounds-check` | Enable run-time array bounds checks (the default). |
 | `-fno-bounds-check` | Disable run-time bounds checks. |
+| `-O0` | No optimisations: every local in the stack frame, as before the [Road to fast Action](road_to_fast_action.md). They are on by default (OPT-1); `-O0` is for comparing, or for finding a fault. |
 | `-freference-check` | Enable run-time reference checks (the default). |
 | `-fno-reference-check` | Disable run-time reference checks. |
 | `--stack-top ADDR` | The stack pointer the startup code sets (decimal or `0x` hex, a multiple of 4). Default: `0x00010000`. The stack grows down from it. |
@@ -882,7 +883,7 @@ Examples:
 ./pbuild main.act drivers.act asmlib.asm -o build/fw.bin 
 ```
 
-It accepts `.act` and `.asm` sources together, and passes `-D`, `-I`, `--stack-top`, the bounds-check flags and the reference-check flags through to the tools. `--sim` runs the binary in psim, `--debug` runs it under psim's debugger, and `--no-exit-on-reset` is passed to psim. If a tool it needs has not been built, pbuild says which `make` target builds it. If a tool fails, pbuild exits with that tool's status; after `--sim` it exits with psim's status (see [2.7](#27-running-in-the-simulator)).
+It accepts `.act` and `.asm` sources together, and passes `-D`, `-I`, `--stack-top`, the bounds-check flags, the reference-check flags and `-O0` through to the tools. `--sim` runs the binary in psim, `--debug` runs it under psim's debugger, and `--no-exit-on-reset` is passed to psim. If a tool it needs has not been built, pbuild says which `make` target builds it. If a tool fails, pbuild exits with that tool's status; after `--sim` it exits with psim's status (see [2.7](#27-running-in-the-simulator)).
 
 ## 2.2 Multi-file projects
 
@@ -892,7 +893,7 @@ There is no linker (though the use of packages largely eliminates that need), so
 - All declarations are merged. Types, constants and functions from any file can be used in any other.
 - A function may have **only one definition** across all files. Defining it twice is an error that names both files.
 - **Prototypes** (`u32 f(u32 x);`) can appear anywhere. Every prototype must have a definition in some Action file, or the compiler reports it.
-- **Routines written in assembly** are declared with `asm` in front of the prototype: `asm u32 checksum(u32 data[]);`. Calls to them become `RCALL _checksum`, and the `.asm` file given to `pbuild` must provide the label.
+- **Routines written in assembly** are declared with `asm` in front of the prototype: `asm u32 checksum(u32 data[]);`. Calls to them become `RCALL _checksum`, and the `.asm` file given to `pbuild` must provide the label. Such a routine follows the calling convention ([memory_map_and_conventions.md](memory_map_and_conventions.md), "Register Roles"): in particular it keeps R5 to R10, where compiled code keeps some of its locals (Road to fast Action, step 1).
 - **Every function called must be declared** somewhere in the program: defined in an Action file, or promised by a prototype. Calling a name that nothing declares is an error. A file of `asm` prototypes, imported where needed, is a convenient way to list the routines an assembly library provides.
 - **Assembly libraries** (`.asm` files given to `pbuild`) are assembled after the compiled program. The heap starts after everything assembled, so they are safe from it.
 
