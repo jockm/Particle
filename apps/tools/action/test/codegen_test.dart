@@ -790,10 +790,11 @@ u32 main() { return f(); }
 
   group('open arrays in registers (Road to fast Action, step 1b)', () {
     test('an array only indexed keeps its address and length in registers', () {
+      // a[i / 2]: an index no test proves, so it keeps its check (step 5)
       final body = functionBody(compileSource('''
 u32 sum(u8 a[]) {
     u32 s = 0;
-    for (u32 i : 0..a.len) { s += a[i]; }
+    for (u32 i : 0..a.len) { s += a[i / 2]; }
     return s;
 }
 u32 main() { u8 b[3]; return sum(b); }
@@ -833,6 +834,48 @@ u32 sum(u8 a[]) {
 u32 main() { u8 b[3]; return sum(b); }
 ''', optimize: false), 'sum');
       expect(body, contains("Spill open array ptr 'a'"));
+    });
+  });
+
+  group('bounds checks that can\'t fail (Road to fast Action, step 5)', () {
+    const src = '''
+u32 clear(u8 a[]) {
+    u32 n = a.len;
+    u32 c = 0;
+    u32 j = 0;
+    while (j < n) {
+        a[j] = 0;
+        j += 1;
+        c += a[j];
+    }
+    return c;
+}
+u32 main() { u8 b[3]; return clear(b); }
+''';
+
+    test('an index tested against the length needs no check until it changes', () {
+      final body = functionBody(compileSource(src), 'clear');
+      expect(body, contains('; a[j] is in range: no check'));
+      // a[j] after 'j += 1' keeps its check: one check left
+      expect(RegExp('TRAP    15').allMatches(body).length, 1);
+    });
+
+    test('-O0 keeps every check', () {
+      final body = functionBody(compileSource(src, optimize: false), 'clear');
+      expect(body, isNot(contains('no check')));
+      expect(RegExp('TRAP    15').allMatches(body).length, 2);
+    });
+
+    test('a for loop over a fixed array, and a constant index, need no check', () {
+      final body = functionBody(compileSource('''
+u32 f() {
+    u32 t[5];
+    for (u32 i : 0..t.len) { t[i] = i; }
+    return t[4];
+}
+u32 main() { return f(); }
+'''), 'f');
+      expect(body, isNot(contains('TRAP    15')));
     });
   });
 

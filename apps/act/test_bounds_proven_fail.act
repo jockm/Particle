@@ -1,0 +1,28 @@
+// test_bounds_proven_fail: a while test shows its index in range only until
+// the body changes the index (Road to fast Action, step 5). Here the index
+// moves past the end after the test, so the next element's bounds check
+// must stay and stop with TRAP 15. Listed in ACT_TRAP_TESTS in the
+// Makefile, which requires exit 15 from that check.
+
+u32 clear(u32 xs[]) {
+    u32 n = xs.len;
+    u32 j = 0;
+    u32 c = 0;
+    while (j < n) {
+        xs[j] = 0;
+        j += 1;
+        xs[j] = 0;
+        c += 1;
+    }
+    return c;
+}
+
+void main() {
+    u32 arr[4];
+
+    // xs[4] after j becomes 4 -> MUST trigger TRAP 15
+    clear(arr);
+
+    // If the bounds check failed to fire, this TRAP 0 runs (test failure)
+    trap(0);
+}

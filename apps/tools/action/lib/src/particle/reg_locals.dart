@@ -207,6 +207,19 @@ extension _RegLocals on CodeGen {
         case MemberAccessNode(expr: VarAccessNode(name: final a), member: 'len' || 'capacity')
             when open.contains(a):
           use(lenName(a), depth);
+        case MemberAccessNode():
+          // A field of an element (`ps[i].x`, `ps[i].p.x`): the record's
+          // address is needed, but the index is only read (step 5)
+          AstNode e = n.expr;
+          while (e is MemberAccessNode) {
+            e = e.expr;
+          }
+          if (e is ArrayAccessNode && e.base is! ArrayAccessNode) {
+            allBad(e.base);
+            visit(e.index, depth);
+          } else {
+            allBad(n);
+          }
         case SliceNode():
           allBad(n.base);
           visit(n.startExpr, depth);

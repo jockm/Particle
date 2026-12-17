@@ -76,6 +76,7 @@ part 'particle/expressions.dart';
 part 'particle/const_emit.dart';
 part 'particle/ref_traps.dart';
 part 'particle/reg_locals.dart';
+part 'particle/bounds_facts.dart';
 part 'llvm/llvm_gen.dart';
 part 'llvm/llvm_func.dart';
 part 'llvm/llvm_stmt.dart';

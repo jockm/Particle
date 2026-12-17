@@ -942,6 +942,8 @@ With bounds checking on (the default), every array index is checked:
 | Heap array or string | the length or capacity stored in the heap header |
 | String write | capacity − 1, so the null terminator always fits |
 
+The compiler leaves out a check that can't fail ([Road to fast Action](road_to_fast_action.md), step 5): an index a test has just shown in range, as in `for (u32 i : 0..a.len) a[i] = 0;` or `while (j < n) { a[j] = 0; j += i; }` with `n = a.len`, or a constant index below a fixed array's length. The listing marks each one (`; a[j] is in range: no check`). `-O0` keeps every check.
+
 An out-of-range index executes `TRAP 15`. On hardware, trap 15 goes to its vector, so a `trap(15)` handler can report the fault. In psim, a `TRAP 15` instruction ends the run with exit status 15.
 
 `-fno-bounds-check`  removes the checks, which makes the code smaller and faster.

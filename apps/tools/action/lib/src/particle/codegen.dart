@@ -61,6 +61,11 @@ class CodeGen extends Checker {
   Map<String, int> regLocals = {};
   List<int> savedRegs = [];
 
+  /// What is known of indexes here, and the locals that stand for an
+  /// array's length (bounds_facts.dart).
+  List<_IdxFact> idxFacts = [];
+  Map<String, String> lengthAliases = {};
+
   /// The bytes of the frame each local has (see [_allocateLocalFrame]).
   final Map<String, int> _localBytes = {};
   final List<(String, String)> strings = [];
@@ -1441,6 +1446,8 @@ class CodeGen extends Checker {
     // Locals in registers (reg_locals.dart): R5-R10 are the caller's, so
     // those used are kept first (a bare main never returns: none kept)
     regLocals = _pickRegLocals(func);
+    idxFacts = [];
+    lengthAliases = _lengthAliases(func);
     if (regLocals.isNotEmpty && !(func.name == 'main' && !_fixedImage)) {
       savedRegs = regLocals.values.toList()..sort();
       for (final r in savedRegs) {
@@ -1591,6 +1598,7 @@ class CodeGen extends Checker {
   void genBlock(BlockNode block) {
     _enterBlock();
     for (final stmt in block.stmts) {
+      _factsBefore(stmt);
       genStmt(stmt);
     }
     _leaveBlock();

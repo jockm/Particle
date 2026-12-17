@@ -322,7 +322,7 @@ extension _Statements on CodeGen {
 
       _genCondJump(stmt.cond, target);
 
-      genStmt(stmt.thenBody);
+      _withFact(optimize ? _factOfCond(stmt.cond) : null, stmt.thenBody);
       if (stmt.elseBody != null) {
         emit('JUMP    $lblEnd');
         emitLabel(lblElse);
@@ -554,7 +554,7 @@ extension _Statements on CodeGen {
     if (_foldedCondition(stmt.cond) != true) emit('JUMP    $lblTest', 'The test is below the body');
     emitLabel(lblBody);
     flowStack.add(_FlowContext.loop(lblTest));
-    genStmt(stmt.body);
+    _withFact(_factOfCond(stmt.cond), stmt.body);
     flowStack.removeLast();
     emitLabel(lblTest);
     _genCondJumpTrue(stmt.cond, lblBody);
@@ -571,7 +571,9 @@ extension _Statements on CodeGen {
     emitLabel(lblBody);
     final loopCtx = _FlowContext.lazyLoop(() => newLabel('for_step'));
     flowStack.add(loopCtx);
-    genStmt(stmt.body);
+    // The variable is below its end in the body (step 5)
+    final bound = cleanName(stmt.varType) == 'u32' && _isRegU32(stmt.varName) ? _boundOf(stmt.endExpr) : null;
+    _withFact(bound == null ? null : _IdxFact(stmt.varName, bound.$1, bound.$2), stmt.body, whole: true);
     flowStack.removeLast();
     if (loopCtx.continueLabel != null) emitLabel(loopCtx.continueLabel!);
     final v = regLocals[stmt.varName];

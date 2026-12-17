@@ -1,0 +1,117 @@
+// test_bounds_proven: an index a test has just shown in range needs no
+// bounds check (Road to fast Action, step 5), and the results are as they
+// were. A for loop over an array's length; while and if tests on the index
+// against a.len, a local standing for it, or a literal; an index changed
+// in the body after its use; fields of elements; a nested loop; an index
+// that isn't proven, which keeps its check. The checks that must stay are
+// tested by test_bounds_proven_fail.act.
+// Passes with trap(0); fails with trap(15).
+
+const u32 Size = 10;
+u32 table[Size];
+
+type Pair {
+    u32 a;
+    u32 b;
+}
+
+// for over a.len, while and if on a local standing for it
+u32 walk(u8 xs[]) {
+    u32 n = xs.len;
+    for (u32 i : 0..xs.len) {
+        xs[i] = i + 1;
+    }
+    u32 s = 0;
+    u32 j = 0;
+    while (j < n) {
+        s += xs[j];
+        j += 2;
+    }
+    u32 k = 3;
+    if (k < n) {
+        s += xs[k] * 100;
+    }
+    if (n > k) {
+        xs[k] = 0;
+    }
+    return s;
+}
+
+// A literal bound and a constant one cover a fixed array that long
+u32 fixed() {
+    u32 local[6];
+    u32 i = 0;
+    while (i < 6) {
+        local[i] = i * i;
+        i += 1;
+    }
+    for (u32 m : 0..Size) {
+        table[m] = m;
+    }
+    u32 t = 0;
+    for (u32 m : 0..table.len) {
+        t += table[m];
+    }
+    return t + local[5];
+}
+
+// Fields of elements: the index is in a register, and proven
+u32 pairs() {
+    Pair ps[8];
+    for (u32 i : 0..8) {
+        ps[i].a = i;
+        ps[i].b = i * 2;
+    }
+    u32 s = 0;
+    for (u32 i : 0..ps.len) {
+        s += ps[i].a + ps[i].b;
+    }
+    return s;
+}
+
+// Nested loops: each index has its own fact
+u32 grid(u32 xs[], u32 ys[]) {
+    u32 s = 0;
+    for (u32 i : 0..xs.len) {
+        for (u32 j : 0..ys.len) {
+            s += xs[i] * ys[j];
+        }
+    }
+    return s;
+}
+
+// The fact holds only up to the statement that changes the index
+u32 shifted(u32 xs[]) {
+    u32 n = xs.len;
+    u32 j = 0;
+    u32 s = 0;
+    while (j < n) {
+        s += xs[j];
+        j += 1;
+        if (j < n) {
+            s += xs[j] * 1000;
+        }
+    }
+    return s;
+}
+
+void main() {
+    u32 ok = 1;
+    u8 bytes[7];
+    if (walk(bytes) != (1 + 3 + 5 + 7) + 4 * 100) ok = 0;
+    if (bytes[3] != 0 || bytes[6] != 7) ok = 0;
+    if (fixed() != 45 + 25) ok = 0;
+    if (pairs() != 28 * 3) ok = 0;
+    u32 xs[3];
+    u32 ys[2];
+    for (u32 i : 0..3) xs[i] = i + 1;
+    ys[0] = 10;
+    ys[1] = 100;
+    if (grid(xs, ys) != 6 * 110) ok = 0;
+    if (shifted(xs) != 6 + (2 + 3) * 1000) ok = 0;
+
+    if (ok == 1) {
+        trap(0);
+    }
+    trap(15);
+}

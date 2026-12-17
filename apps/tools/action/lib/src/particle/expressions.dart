@@ -88,8 +88,13 @@ extension _Expressions on CodeGen {
       // Evaluate current index into R3
       genExpr(idxExpr, 3);
 
-      // Runtime Bounds Check with TRAP 15 (use R13 to avoid clobbering)
-      if (boundsCheck) {
+      // Runtime Bounds Check with TRAP 15 (use R13 to avoid clobbering);
+      // none where a test has just shown the index in range (step 5)
+      final proven = boundsCheck && idxList.length == 1 && _indexProven(baseNode, idxExpr, isOpen, dims);
+      if (proven) {
+        emit('; ${baseName ?? ''}[${idxExpr is VarAccessNode ? idxExpr.name : idxExpr is IntLitNode ? idxExpr.val : ''}] is in range: no check');
+      }
+      if (boundsCheck && !proven) {
         final lblInBounds = newLabel('in_bounds');
         if (isOpen && dimIdx == 0) {
           final lenReg = regLocals[lenName(baseName)];

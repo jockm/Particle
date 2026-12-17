@@ -4,15 +4,15 @@
     "r1": "0xF8F9C1E4"
   },
   "particles": {
-    "cycles": 60423,
+    "cycles": 57921,
     "r1": "0xEB14151E"
   },
   "qsort": {
-    "cycles": 55535,
+    "cycles": 54099,
     "r1": "0x00000001"
   },
   "sieve": {
-    "cycles": 38330,
+    "cycles": 31388,
     "r1": "0x0000006D"
   }
 }
