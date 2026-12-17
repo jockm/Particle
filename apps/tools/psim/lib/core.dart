@@ -509,6 +509,9 @@ class ParticleCore {
     return route == null ? fifos[fid] : route.$1.fifos[route.$2];
   }
 
+  /// The stall is a FIFO.R's, on waitingChannel
+  bool _readStall = false;
+
   bool step() {
     if (halted || pc >= memSize) {
       if (!halted) haltCode = exitPcOutOfMemory;
@@ -544,6 +547,20 @@ class ParticleCore {
       return true;
     }
 
+    // Still waiting to read an empty channel: the FIFO.R would stall again,
+    // so it isn't decoded again (a waiting core costs psim the least)
+    if (stalled && _readStall && fifos[waitingChannel!].isEmpty) {
+      stallCycles++;
+      cycleCount++;
+      return true;
+    }
+    // At a WAIT with no MBOX pending: the same
+    if (stalled && inWait && !(mboxReceive && (mboxQueue.isNotEmpty || mboxBroadcastSlot != null))) {
+      stallCycles++;
+      cycleCount++;
+      return true;
+    }
+
     if (statsAt != null && !stalled && statsAt!.contains(pc)) onStatsPoint?.call(this);
     final idle = idleRanges;
     if (idle != null && !stalled) {
@@ -564,6 +581,7 @@ class ParticleCore {
 
     _trapTaken = false;
     stalled = false;
+    _readStall = false;
     waitingChannel = null;
     inWait = false;
 
@@ -1080,6 +1098,7 @@ class ParticleCore {
       if (fifos[fid].isEmpty) {
         // Stall on the empty channel: the PC stays here, and the cycle counts
         stalled = true;
+        _readStall = true;
         waitingChannel = fid;
         stallCycles++;
         cycleCount++;

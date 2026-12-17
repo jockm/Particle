@@ -468,15 +468,24 @@ class Cluster {
     cycles++;
   }
 
-  bool get allHalted => cores.every((c) => c.halted);
+  bool get allHalted {
+    for (final c in cores) {
+      if (!c.halted) return false;
+    }
+    return true;
+  }
 
   /// Whether every running core is waiting on an empty FIFO, and no MBOX
-  /// trap is pending.
+  /// trap is pending. Asked every cycle, so it allocates nothing and stops
+  /// at the first core that runs.
   bool get _allWaiting {
-    final running = cores.where((c) => !c.halted).toList();
-    return running.isNotEmpty &&
-        running.every((c) => c.stalled && !c.mboxReady) &&
-        (ring == null || ring!.idle);
+    var anyRunning = false;
+    for (final c in cores) {
+      if (c.halted) continue;
+      if (!c.stalled || c.mboxReady) return false;
+      anyRunning = true;
+    }
+    return anyRunning && (ring == null || ring!.idle);
   }
 
   /// Whether the host may still give the cluster something: a UDP device

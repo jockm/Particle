@@ -11,8 +11,9 @@
 // Keys: the arrows (or hjkl) move the cursor; Enter or Space picks a piece,
 // then each square it lands on (a jump's squares one at a time); Escape
 // drops the piece; n starts again; q (or Ctrl-C) quits. The computer looks
-// `depth` moves ahead (6 when it isn't given, 1 to 10) with alpha-beta
-// search.
+// `depth` moves ahead (4 when it isn't given, 1 to 10) with alpha-beta
+// search: about 17 million cycles a move at 4 (0.7 s on the board at 25
+// MHz), 40 million at 5, 145 million at 6.
 
 package main;
 
@@ -45,7 +46,7 @@ type Moves {
 }
 
 u8 board[64];
-u32 depth = 6;
+u32 depth = 4;
 u32 quiet = 0;                      // Moves since the last capture
 string args[4][64];
 
@@ -217,11 +218,14 @@ s32 worth(u8 b[]) {
 
 const s32 Infinity = 1000000;
 
+// Each depth of the search keeps its moves here, not on the stack: a local
+// list would be cleared at every node
+Moves plies[12];
+
 // The best score `side` can reach, looking `left` moves ahead
 s32 search(u8 b[], u32 side, u32 left, s32 alpha, s32 beta) {
-    Moves ms;
-    legal(b, side, ms);
-    if (ms.n == 0) {
+    legal(b, side, plies[left]);
+    if (plies[left].n == 0) {
         // No move: that side loses (sooner is worse)
         if (side == Black) return -Infinity + s32(depth - left);
         return Infinity - s32(depth - left);
@@ -230,11 +234,11 @@ s32 search(u8 b[], u32 side, u32 left, s32 alpha, s32 beta) {
     u8 next[64];
     if (side == Black) {
         s32 best = -Infinity;
-        for (u32 i : 0..ms.n) {
+        for (u32 i : 0..plies[left].n) {
             for (u32 k : 0..64) {
                 next[k] = b[k];
             }
-            play(next, ms.list[i]);
+            play(next, plies[left].list[i]);
             s32 v = search(next, Red, left - 1, alpha, beta);
             if (v > best) best = v;
             if (best > alpha) alpha = best;
@@ -243,11 +247,11 @@ s32 search(u8 b[], u32 side, u32 left, s32 alpha, s32 beta) {
         return best;
     }
     s32 best = Infinity;
-    for (u32 i : 0..ms.n) {
+    for (u32 i : 0..plies[left].n) {
         for (u32 k : 0..64) {
             next[k] = b[k];
         }
-        play(next, ms.list[i]);
+        play(next, plies[left].list[i]);
         s32 v = search(next, Black, left - 1, alpha, beta);
         if (v < best) best = v;
         if (best < beta) beta = best;

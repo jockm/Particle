@@ -93,7 +93,7 @@ There are no pipes yet (phase 12), so a tool given no file reads what is typed. 
 | `xi` | `xi [file]` | A small vi: normal and insert modes, counts, `h j k l w b e 0 ^ $ gg G`, `i a I A o O`, `x X r J`, `dd dw d$ D`, `cc cw C`, `yy p P`, `u` (again: redo), `/ n N`, `:w :q :q! :wq :x :n`, `ZZ ZQ`. The text is one gap buffer on the heap; only the screen rows that changed are sent; a save goes through `name~` |
 
 | `g2048` | `g2048 [seed]` | 2048 in colour: the arrows, WASD or hjkl slide; `r` starts again |
-| `checkers` | `checkers [depth]` | Against the computer (alpha-beta, 6 moves ahead): mandatory captures, multiple jumps, kings; pick with the cursor |
+| `checkers` | `checkers [depth]` | Against the computer (alpha-beta, 4 moves ahead, or as many as given): mandatory captures, multiple jumps, kings; pick with the cursor |
 | `rogue` | `rogue [seed]` | Rooms and corridors with fog of war, monsters by depth, gold, potions and weapons; the Amulet on depth 8 |
 
 The games seed the **`random`** package (`lib/particleman/random`, xorshift32) from the clock, or from the seed they are given, which they show.

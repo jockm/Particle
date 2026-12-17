@@ -46,9 +46,11 @@ u32 size() {
     return buf.len - (gapEnd - gapStart);
 }
 
-u8 at(u32 i) {
-    if (i < gapStart) return buf[i];
-    return buf[i + gapEnd - gapStart];
+// The byte at position i: inline, as every scan of the text reads it
+inline u8 at(u32 i) {
+    u32 k = i;
+    if (i >= gapStart) k = i + gapEnd - gapStart;
+    return buf[k];
 }
 
 void moveGap(u32 pos) {
@@ -84,7 +86,12 @@ void reserve(u32 n) {
 u32 cachePos = 0;
 u32 cacheLine = 0;
 
+// Bumped by every change to the text, so draw knows when the rows may
+// differ
+u32 version = 1;
+
 void changedAt(u32 pos) {
+    version += 1;
     if (pos < cachePos) {
         cachePos = 0;
         cacheLine = 0;
@@ -282,8 +289,13 @@ void keepColumn() {
 void snapshot() {
     u32 n = size();
     if (undo.len < n) undo.resize(n + 256);
-    for (u32 i : 0..n) {
-        undo[i] = at(i);
+    // The text before the gap, then after it
+    for (u32 i : 0..gapStart) {
+        undo[i] = buf[i];
+    }
+    u32 after = buf.len - gapEnd;
+    for (u32 i : 0..after) {
+        undo[gapStart + i] = buf[gapEnd + i];
     }
     undoLen = n;
     undoCur = cur;
@@ -308,6 +320,7 @@ void undoLast() {
     undoCur = was;
     cachePos = 0;
     cacheLine = 0;
+    version += 1;
     dirty = true;
     settle();
     keepColumn();
@@ -414,11 +427,21 @@ bool write(string path) {
 // The screen
 // ---------------------------------------------------------------------------
 
-// Keeps the cursor on the screen
+// The cursor's row on the screen, and its column (scroll works them out)
+u32 curRow = 0;
+u32 curCol = 0;
+
+// Keeps the cursor on the screen: counts the lines from the top line to
+// the cursor's once, stopping at a screenful
 void scroll() {
     u32 line = lineStart(cur);
     if (line < top) top = line;
-    u32 k = lineOf(line) - lineOf(top);
+    u32 k = 0;
+    u32 p = top;
+    while (p < line && k < rows) {
+        p = lineEnd(p) + 1;
+        k += 1;
+    }
     if (k >= rows) {
         // The cursor's line at the bottom
         u32 t = line;
@@ -426,10 +449,12 @@ void scroll() {
             t = prevLine(t);
         }
         top = t;
+        k = rows - 1;
     }
-    u32 vc = visualCol(cur);
-    if (vc < left) left = vc;
-    if (vc >= left + cols) left = vc - cols + 1;
+    curRow = k;
+    curCol = visualCol(cur);
+    if (curCol < left) left = curCol;
+    if (curCol >= left + cols) left = curCol - cols + 1;
 }
 
 // Row r of the screen into `row`: the line starting at `pos`, from column
@@ -493,7 +518,7 @@ void status() {
     string where[40];
     where = " ";
     u32 line = lineOf(lineStart(cur)) + 1;
-    u32 col = visualCol(cur) + 1;
+    u32 col = curCol + 1;
     appendNum(where, line);
     where.concat(",");
     appendNum(where, col);
@@ -525,8 +550,15 @@ void appendNum(string s[], u32 v) {
     }
 }
 
+// What the rows were drawn from: when none of it has changed, only the
+// status line and the cursor are drawn
+u32 drawnVersion = 0;
+u32 drawnTop = 0xFFFFFFFF;
+u32 drawnLeft = 0;
+
 // Forgets what is shown, so every row is drawn again
 void invalidate() {
+    drawnVersion = 0;
     for (u32 r : 0..rows) {
         shown[r] = "\x01";
     }
@@ -534,6 +566,19 @@ void invalidate() {
 
 void draw() {
     scroll();
+    if (version != drawnVersion || top != drawnTop || left != drawnLeft) {
+        drawRows();
+        drawnVersion = version;
+        drawnTop = top;
+        drawnLeft = left;
+    }
+    status();
+    term.moveTo(curRow, curCol - left);
+    term.flush();
+}
+
+// The text's rows, each sent only when it differs from what is shown
+void drawRows() {
     u32 pos = top;
     bool exists = true;
     for (u32 r : 0..rows) {
@@ -554,10 +599,6 @@ void draw() {
             }
         }
     }
-    status();
-    u32 line = lineOf(lineStart(cur)) - lineOf(top);
-    term.moveTo(line, visualCol(cur) - left);
-    term.flush();
 }
 
 // Reads a line on the status row after `lead` (':' or '/') into `out`:

@@ -220,9 +220,17 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 
 ## 15. Open questions
 
-None: everything to PM-705 is answered (section [2](#2-decisions-so-far)).
+Speed (phase 11): the programs run slowly in psim, and some on the board too. Measured (December 2026):
 
-Still to find out, not to decide: whether StubOS keeps its variables in SPI flash (phase 10). Found (16 December 2026): a rev C Pano G2's factory data block is at `0x6c0000` ([boards.md, 3.5](ParticleMan/boards.md#35-the-factory-mac-address-step-2-fifth-part-pm-697-pm-698)). New questions start at **PM-706**.
+* **psim's cluster.** One core runs about 18 million cycles a second, three quarters of the board's 25 MHz. In a cluster every core is stepped every cycle, so a worker beside the kernel and the I/O core ran at about 1.1 million a second, 23 times slower than the board. psim now skips a core that waits on an empty FIFO or at a WAIT (it used to decode the instruction again every cycle) and no longer allocates a list every cycle to see whether every core waits: a worker now runs at about 3.4 million a second (7 times slower than the board; the I/O core polls, so it is always stepped).
+* **The compiler's code.** Action compiles each expression with every variable loaded from and stored to the stack, a push and a pop round each operation, and each global reached through its 32-bit address: `xi` spends about 400 cycles a character drawing a row. Programs can work round it where it matters (`xi` now draws only the rows that changed, and nothing but the status line when the text and the scroll haven't); the compiler could remove most of it.
+* **Checkers' search** is about 17 million cycles a move at depth 4 (its default now: 0.7 s on the board) and 145 million at 6.
+
+| # | Question | Options (recommended first) |
+|---|---|---|
+| PM-706 | An optimising pass in the Action compiler (locals in registers, no push and pop for simple operands, a peephole pass), which would make every program several times faster | A: a road of its own after phase 11 (the working rules keep `--type bare`'s output byte-for-byte, so it can't be done in this line as it stands). B: in this line, for ParticleMan's builds only (`--type program`, `module`, `library`, `os`), leaving `--type bare` as it is. C: not now |
+
+Still to find out, not to decide: whether StubOS keeps its variables in SPI flash (phase 10). Found (16 December 2026): a rev C Pano G2's factory data block is at `0x6c0000` ([boards.md, 3.5](ParticleMan/boards.md#35-the-factory-mac-address-step-2-fifth-part-pm-697-pm-698)). New questions start at **PM-707**.
 
 ---
 
