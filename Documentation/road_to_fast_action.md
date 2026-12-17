@@ -41,16 +41,27 @@ In ParticleMan (phase 11, in psim): `checkers` takes about 17 million cycles a m
 
 Each step: built, the whole test suite passing (the `.act` suite, `make test-csp`, `make test-particleman`, the compiler's unit tests), and measured on the table in 1.2 plus ParticleMan's programs. A step that doesn't pay for itself is taken out again.
 
-0. **Measuring.** `make bench-action`: the four benchmarks, their cycles and results (R1 at `HALT`, checked against those recorded in `apps/bench/action_bench.json`), and the hand-written ceilings beside them (`apps/bench/hand/`, `sieve.asm` first; not in `apps/bench` itself, so `make bench-ghz`'s set stays). psim gains `--profile FILE` (additive: cycles by function, from the pasm listing's labels), so a ParticleMan program can be profiled too (`apps/tools/psim/tool/psim_profile.py` names the functions). The table in 1.2 becomes the baseline. pasm's branch relaxation (step 3) goes behind a directive, so hand-written code keeps its exact instructions (working rules, rule 2).
+0. **Measuring.** `make bench-action`: the four benchmarks, their cycles and results (R1 at `HALT`, checked against those recorded in `apps/bench/action_bench.json`), and the hand-written ceilings beside them (`apps/bench/hand/`, `sieve.asm` first; not in `apps/bench` itself, so `make bench-ghz`'s set stays). psim gains `--profile FILE` (additive: cycles by function, from the pasm listing's labels), so a ParticleMan program can be profiled too (`apps/tools/psim/tool/psim_profile.py` names the functions). The table in 1.2 becomes the baseline. 
 1. **Locals in registers.** Up to six scalar locals and parameters of a function, those whose address is never taken, live in R5 to R10 for the whole function; the prologue saves the ones it uses and the epilogue restores them. The most used go first (uses in loops counted more). Expected to be the largest single gain: most of the frame traffic goes.
 2. **Expressions in registers.** Temporaries go in free registers (R1 to R4, R11, R12) rather than on the stack; a push only when an expression is deeper than the registers, or a value must live across a call.
-3. **Branches.** A compare goes straight into `FBRA`/`BBRA` on the condition, the right way round, with no hop. pasm picks a branch's short or long form itself (relaxation), when the compiler's output asks for it (a directive: hand-written code keeps its exact instructions), so the compiler no longer emits hops for range.
+3. **Branches.** A compare goes straight into a branch on the condition, the right way round, with no hop: pasm's `JUMP.Z`/`JUMP.NZ` already take the short or the long form a target needs, as `JUMP` does, so pasm needn't change. Loops test below their bodies.
 4. **The frame.** Zeroed only where the language needs it (arrays and records, and scalars read before they are written), not word by word for the whole frame; a function with nothing in its frame makes none.
 5. **Bounds checks.** One that can't fail is dropped: an index from a `for` over `0..x.len`, or one already compared with the length (as in `while (j < n)` with `n = flags.len`). The check stays everywhere else; arrays stay safe.
 6. **Small functions inline.** A leaf function of a few statements (`fractal.mul`, `term.put`) is compiled into its callers when it is called in a loop.
 7. **Peephole.** A last pass over the instructions: a store followed by a load of the same place, a jump to the next instruction, a jump to a jump.
 
 1 to 3 are the core of the road; 4 to 7 are measured first and taken in the order they pay.
+
+### 2.1 Profiling a ParticleMan program
+
+`make particleman-sim` passes `PM_PSIM_ARGS` to psim. To see where `checkers` spends its cycles, profile the worker it runs on (the first free one, worker 2, when nothing else runs):
+
+```
+make particleman-sim THINSRV=... PM_PSIM_ARGS="--profile worker2:/tmp/checkers.prof"
+python3 apps/tools/psim/tool/psim_profile.py /tmp/checkers.prof build/particleman/prog/checkers.lst
+```
+
+The profile counts everything that ran on that worker in the session, so run only the program being measured there. (The profile is written every 20 million cycles and when psim stops.)
 
 ## 3. What stays the same
 
@@ -80,9 +91,9 @@ The question as it was asked:
 | Step | Status |
 |---|---|
 | 0. Measuring | Done: `make bench-action` (the baseline in `apps/bench/action_bench.json`; `apps/bench/hand/sieve.asm` the first ceiling, 4.46 times fewer cycles than the compiler's), psim's `--profile` and `--registers`, and `apps/tools/psim/tool/psim_profile.py` |
-| 1. Locals in registers | Not started |
-| 2. Expressions in registers | Not started |
-| 3. Branches | Not started |
+| 1. Locals in registers | Done: `hash` 27.8% fewer cycles, `qsort` 21.0%, `sieve` 27.5%, `particles` 2.2% (its time is in a method on fields). Up to six `u32`/`s32` locals and parameters a function, those nothing needs the address of, in R5 to R10, the most used first (uses in loops counting more); the function keeps the caller's. Not yet in a task, a trap handler, an inline function, a function with more than four parameter slots, or one whose inline assembly names R5 to R10. `-O0` gives the old output exactly. On the way: `_rt_free` and `_rt_realloc` (`lib/alloc.asm`) didn't keep R10, as the ABI says they must; they do now. `apps/act/test_reg_locals.act` |
+| 2. Expressions in registers | Done: against step 1, `hash` 28.1% fewer cycles, `qsort` 17.9%, `sieve` 21.4%, `particles` 10.0%; against the start, `hash` 48.1% fewer (1.93 times as fast), `qsort` 35.1%, `sieve` 43.0%, `particles` 12.0%. An operand that is only a load (a literal, a constant, a scalar's value) needs no push, in an expression or a condition; a literal from 0 to 15 uses the ISA's Imm4 form; an operation on a register local works on its register (`j += i` is one `ADD`); an element given a literal, a constant or a register local is stored with no push, and from R0 for 0; an element's index is kept across its base only when the base is more than a load (a field, an expression). `apps/act/test_expr_operands.act` |
+| 3. Branches | Done: against step 2, `hash` 6.5% fewer cycles, `qsort` 7.7%, `sieve` 11.0%, `particles` 10.6%; against the start, `hash` 51.5% fewer (2.06 times as fast), `qsort` 40.1%, `sieve` 49.3% (1.97 times), `particles` 21.3%. A comparison leaves its result in R1 (`SLT`/`SSLT` for `<` and `>=`, with their Imm4 forms for a small literal; a register local on the right compared in place) and branches once on it with pasm's `JUMP.Z`/`JUMP.NZ`, which reach any distance as `JUMP` does: no hop. `!c` branches on `c` the other way. `while` and `for` loops test below their bodies, one branch a pass. Nothing in pasm changed: `JUMP.Z`/`JUMP.NZ` were there, and hand-written code that doesn't use them keeps its exact instructions. `apps/act/test_branches.act` |
 | 4. The frame | Not started |
 | 5. Bounds checks | Not started |
 | 6. Small functions inline | Not started |

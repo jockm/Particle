@@ -16,6 +16,7 @@ String compileSource(String source,
     String type = 'bare',
     int? core,
     String? process,
+    bool optimize = true,
     List<CompileNote>? notes}) {
   final dir = Directory.systemTemp.createTempSync('action_test_');
   try {
@@ -34,7 +35,8 @@ String compileSource(String source,
             stackTop: stackTop,
             type: type,
             core: core,
-            process: process),
+            process: process,
+            optimize: optimize),
         notes: notes);
   } finally {
     dir.deleteSync(recursive: true);

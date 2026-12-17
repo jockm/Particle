@@ -56,6 +56,8 @@ Options:
                          Enable array bounds checking (default)
       --no-bounds-check, -fno-bounds-check
                          Disable array bounds checking
+      -O0                No optimisations (Road to fast Action: they are on
+                         by default)
       --reference-check, -freference-check
                          Enable null reference checking (default)
       --no-reference-check, -fno-reference-check
@@ -154,6 +156,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --bounds-check|-fbounds-check)
             ACT16_FLAGS+=("-fbounds-check")
+            shift
+            ;;
+        -O0)
+            ACT16_FLAGS+=("-O0")
             shift
             ;;
         --no-bounds-check|-fno-bounds-check)

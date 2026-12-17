@@ -1,0 +1,120 @@
+// test_expr_operands: expressions whose operands need no push (Road to
+// fast Action, step 2) give the same results: an operation on a literal
+// from 0 to 15 (the ISA's Imm4 forms), signed and unsigned; every compound
+// operator on a local in a register; array elements given a literal, a
+// constant or a register local (u32, u8 and bool elements); an array
+// reached through a field (its index still kept across the base); and
+// comparisons with a constant on the left.
+// Passes with trap(0); fails with trap(15).
+
+const u32 Seven = 7;
+const u32 Big = 100000;
+
+type Box {
+    u32 items[4];
+}
+
+Box box;
+
+s32 signedImm(s32 x) {
+    s32 a = x >> 2;
+    s32 b = x / 3;
+    s32 c = x % 5;
+    return a * 100 + b * 10 + c;
+}
+
+u32 unsignedImm(u32 x) {
+    return (x + 9) + (x - 3) + (x & 6) + (x | 8) + (x ^ 15) + (x << 4) + (x >> 1) + x / 7 + x % 6;
+}
+
+u32 compounds(u32 x) {
+    u32 v = x;
+    v += 3;
+    v -= 1;
+    v *= 5;
+    v /= 2;
+    v %= 1000;
+    v &= 255;
+    v |= 256;
+    v ^= 15;
+    v <<= 2;
+    v >>= 1;
+    u32 w = 6;
+    v += w;
+    v *= w;
+    return v;
+}
+
+s32 signedCompounds(s32 x) {
+    s32 v = x;
+    v -= 20;
+    v >>= 2;
+    v /= 3;
+    v %= 7;
+    return v;
+}
+
+u32 stores() {
+    u32 a[5];
+    u8 b[5];
+    bool f[3];
+    u32 k = 300;
+    for (u32 i : 0..5) {
+        a[i] = Seven;
+        b[i] = 0;
+    }
+    a[2] = 0;
+    a[3] = Big;
+    a[4] = k;
+    b[1] = 7;
+    b[2] = k;
+    f[0] = 1;
+    f[1] = 0;
+    f[2] = 1;
+    u32 s = 0;
+    for (u32 j : 0..5) {
+        s += a[j] + b[j];
+    }
+    for (u32 m : 0..3) {
+        if (f[m]) s += 1000;
+    }
+    return s;
+}
+
+u32 throughField() {
+    for (u32 i : 0..4) {
+        box.items[i] = i * 3 + 1;
+    }
+    u32 t = 0;
+    for (u32 j : 0..4) {
+        t += box.items[j];
+    }
+    return t;
+}
+
+u32 constLeft(u32 x) {
+    u32 n = 0;
+    if (10 < x) n += 1;
+    if (Seven == x) n += 10;
+    if (3 >= x) n += 100;
+    return n;
+}
+
+void main() {
+    u32 ok = 1;
+    if (signedImm(-23) != -6 * 100 + -7 * 10 + -3) ok = 0;
+    if (signedImm(23) != 5 * 100 + 7 * 10 + 3) ok = 0;
+    if (unsignedImm(10) != 19 + 7 + 2 + 10 + 5 + 160 + 5 + 1 + 4) ok = 0;
+    if (compounds(37) != 4428) ok = 0;
+    if (signedCompounds(-30) != -4) ok = 0;
+    if (stores() != 7 + 7 + 0 + 100000 + 300 + 0 + 7 + 44 + 0 + 0 + 2000) ok = 0;
+    if (throughField() != 1 + 4 + 7 + 10) ok = 0;
+    if (constLeft(7) != 10) ok = 0;
+    if (constLeft(2) != 100) ok = 0;
+    if (constLeft(11) != 1) ok = 0;
+
+    if (ok == 1) {
+        trap(0);
+    }
+    trap(15);
+}

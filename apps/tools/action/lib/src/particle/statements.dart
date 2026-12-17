@@ -115,6 +115,10 @@ extension _Statements on CodeGen {
           dynamicArrays.add(name);
         }
         final t = typeOf(name);
+        if (regLocals.containsKey(name)) {
+          _storeLocal(name, 1);
+          return;
+        }
         final offset = stackOffset - locals[name]!;
         emitImmediate(14, offset);
         emit('ADD     R14, R15');
@@ -123,6 +127,12 @@ extension _Statements on CodeGen {
     } else if (stmt is CompoundAssignNode) {
       // Compound assignment: lhs op= rhs
       final opChar = stmt.op.substring(0, stmt.op.length - 1); // Remove trailing '='
+      final lhsReg = stmt.lhs is VarAccessNode ? regLocals[(stmt.lhs as VarAccessNode).name] : null;
+      if (lhsReg != null) {
+        // A local in a register: the right side, then the operation on it
+        _genCompoundInReg(stmt.lhs as VarAccessNode, opChar, stmt.rhs, lhsReg);
+        return;
+      }
       genExpr(stmt.rhs, 2);
       emit('PUSH32  R2', 'Save compound RHS');
       stackOffset += 4;
@@ -248,7 +258,9 @@ extension _Statements on CodeGen {
           types[name] = TypeInfo(target.typeName!, target.isPtr, false);
         }
         final t = typeOf(name);
-        if (locals.containsKey(name)) {
+        if (regLocals.containsKey(name)) {
+          _storeLocal(name, regSrc);
+        } else if (locals.containsKey(name)) {
           final offset = stackOffset - locals[name]!;
           if (offset > 0) {
             emitImmediate(14, offset);
@@ -317,6 +329,8 @@ extension _Statements on CodeGen {
         genStmt(stmt.elseBody!);
       }
       emitLabel(lblEnd);
+    } else if (stmt is WhileNode && optimize) {
+      _genWhileTestBelow(stmt);
     } else if (stmt is WhileNode) {
       final lblLoop = newLabel('while_start');
       final lblEnd = newLabel('while_end');
@@ -341,29 +355,22 @@ extension _Statements on CodeGen {
 
       // 1. Initialize induction variable
       genExpr(stmt.startExpr, 1);
-      var varOff = stackOffset - locals[stmt.varName]!;
-      emitImmediate(14, varOff);
-      emit('ADD     R14, R15');
-      emit('ST32    (R14), R1', "Init for-loop var '${stmt.varName}'");
+      _storeLocal(stmt.varName, 1, "Init for-loop var '${stmt.varName}'");
 
       // 2. Evaluate upper bound once and store into pre-allocated slot
       genExpr(stmt.endExpr, 1);
-      var endOff = stackOffset - locals[endVarName]!;
-      emitImmediate(14, endOff);
-      emit('ADD     R14, R15');
-      emit('ST32    (R14), R1', "Cache upper bound for loop '${stmt.varName}'");
+      _storeLocal(endVarName, 1, "Cache upper bound for loop '${stmt.varName}'");
+
+      if (optimize) {
+        _genForTestBelow(stmt, endVarName, lblEnd);
+        breakStack.removeLast();
+        return;
+      }
 
       // 3. Trampoline condition check
       emitLabel(lblLoop);
-      varOff = stackOffset - locals[stmt.varName]!;
-      emitImmediate(14, varOff);
-      emit('ADD     R14, R15');
-      emit('LD32    R1, (R14)', "Load induction var '${stmt.varName}'");
-
-      endOff = stackOffset - locals[endVarName]!;
-      emitImmediate(14, endOff);
-      emit('ADD     R14, R15');
-      emit('LD32    R2, (R14)', "Load cached upper bound for '${stmt.varName}'");
+      _loadLocal(stmt.varName, 1, "Load induction var '${stmt.varName}'");
+      _loadLocal(endVarName, 2, "Load cached upper bound for '${stmt.varName}'");
 
       if (_isSignedName(cleanName(stmt.varType))) {
         emit('SSLT    R1, R2', 'Loop condition i < end (signed)');
@@ -384,12 +391,17 @@ extension _Statements on CodeGen {
       if (loopCtx.continueLabel != null) {
         emitLabel(loopCtx.continueLabel!);
       }
-      varOff = stackOffset - locals[stmt.varName]!;
-      emitImmediate(14, varOff);
-      emit('ADD     R14, R15');
-      emit('LD32    R1, (R14)');
-      emit('ADD     R1, 1', "Step '${stmt.varName}' +1");
-      emit('ST32    (R14), R1');
+      final stepReg = regLocals[stmt.varName];
+      if (stepReg != null) {
+        emit('ADD     R$stepReg, 1', "Step '${stmt.varName}' +1");
+      } else {
+        final varOff = stackOffset - locals[stmt.varName]!;
+        emitImmediate(14, varOff);
+        emit('ADD     R14, R15');
+        emit('LD32    R1, (R14)');
+        emit('ADD     R1, 1', "Step '${stmt.varName}' +1");
+        emit('ST32    (R14), R1');
+      }
 
       // 6. Branch back
       emit('JUMP    $lblLoop', 'Loop back');
@@ -427,6 +439,7 @@ extension _Statements on CodeGen {
       if (!folded) emit('JUMP    $falseTarget', 'Constant condition is false');
       return;
     }
+    if (optimize && _genBranchOn(condExpr, falseTarget, false)) return;
     // Optimized control-flow branch fusion for relational comparisons and short-circuiting
     if (condExpr is BinaryOpNode && condExpr.op == '&&') {
       _genCondJump(condExpr.left, falseTarget);
@@ -445,12 +458,21 @@ extension _Statements on CodeGen {
 
     if (condExpr is BinaryOpNode &&
         ['==', '!=', '<=', '>=', '<', '>'].contains(condExpr.op)) {
-      genExpr(condExpr.left, 1);
-      emit('PUSH32  R1', 'Save LHS for comparison branch');
-      stackOffset += 4;
-      genExpr(condExpr.right, 2);
-      emit('POP32   R1', 'Restore LHS for comparison branch');
-      stackOffset -= 4;
+      if (optimize && _isLoadOnly(condExpr.right)) {
+        // No push: the right side is only a load (step 2)
+        genExpr(condExpr.left, 1);
+        genExpr(condExpr.right, 2);
+      } else if (optimize && _isConstOperand(condExpr.left)) {
+        genExpr(condExpr.right, 2);
+        genExpr(condExpr.left, 1);
+      } else {
+        genExpr(condExpr.left, 1);
+        emit('PUSH32  R1', 'Save LHS for comparison branch');
+        stackOffset += 4;
+        genExpr(condExpr.right, 2);
+        emit('POP32   R1', 'Restore LHS for comparison branch');
+        stackOffset -= 4;
+      }
 
       final op = condExpr.op;
       final isSigned = _isSignedBinary(condExpr);
@@ -496,6 +518,7 @@ extension _Statements on CodeGen {
       if (folded) emit('JUMP    $trueTarget', 'Constant condition is true');
       return;
     }
+    if (optimize && _genBranchOn(condExpr, trueTarget, true)) return;
     // Jump to true_target if cond_expr evaluates to TRUE (!= 0)
     if (condExpr is BinaryOpNode && condExpr.op == '||') {
       _genCondJumpTrue(condExpr.left, trueTarget);
@@ -515,6 +538,135 @@ extension _Statements on CodeGen {
       emit('JUMP    $trueTarget', 'Wide branch to true target');
       emitLabel(lblCont);
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Branches (Road to fast Action, step 3)
+  // ---------------------------------------------------------------------------
+
+  /// `while`: the test below the body, so a pass takes one branch. A
+  /// `continue` goes to the test.
+  void _genWhileTestBelow(WhileNode stmt) {
+    final lblBody = newLabel('while_body');
+    final lblTest = newLabel('while_test');
+    final lblEnd = newLabel('while_end');
+    breakStack.add(lblEnd);
+    if (_foldedCondition(stmt.cond) != true) emit('JUMP    $lblTest', 'The test is below the body');
+    emitLabel(lblBody);
+    flowStack.add(_FlowContext.loop(lblTest));
+    genStmt(stmt.body);
+    flowStack.removeLast();
+    emitLabel(lblTest);
+    _genCondJumpTrue(stmt.cond, lblBody);
+    emitLabel(lblEnd);
+    breakStack.removeLast();
+  }
+
+  /// A `for` loop's test below its body and step (the variable and the end
+  /// already set); a `continue` goes to the step.
+  void _genForTestBelow(ForRangeNode stmt, String endVarName, String lblEnd) {
+    final lblBody = newLabel('for_body');
+    final lblTest = newLabel('for_test');
+    emit('JUMP    $lblTest', 'The test is below the body');
+    emitLabel(lblBody);
+    final loopCtx = _FlowContext.lazyLoop(() => newLabel('for_step'));
+    flowStack.add(loopCtx);
+    genStmt(stmt.body);
+    flowStack.removeLast();
+    if (loopCtx.continueLabel != null) emitLabel(loopCtx.continueLabel!);
+    final v = regLocals[stmt.varName];
+    if (v != null) {
+      emit('ADD     R$v, 1', "Step '${stmt.varName}' +1");
+    } else {
+      final varOff = stackOffset - locals[stmt.varName]!;
+      emitImmediate(14, varOff);
+      emit('ADD     R14, R15');
+      emit('LD32    R1, (R14)');
+      emit('ADD     R1, 1', "Step '${stmt.varName}' +1");
+      emit('ST32    (R14), R1');
+    }
+    emitLabel(lblTest);
+    _loadLocal(stmt.varName, 1, "'${stmt.varName}'");
+    final e = regLocals[endVarName];
+    var end = 'R2';
+    if (e != null) {
+      end = 'R$e';
+    } else {
+      _loadLocal(endVarName, 2, "The end of '${stmt.varName}'");
+    }
+    final slt = _isSignedName(cleanName(stmt.varType)) ? 'SSLT' : 'SLT';
+    emit('${slt.padRight(7)} R1, $end', "'${stmt.varName}' < its end");
+    emit('JUMP.NZ R1, $lblBody', 'Round again');
+    emitLabel(lblEnd);
+  }
+
+  /// A branch to [target] when [cond] is [whenTrue]: a comparison leaves
+  /// its result in R1 and branches on it, with no hop (JUMP.Z/NZ reach any
+  /// distance, as JUMP does); `!c` branches on c the other way; any other
+  /// value is tested where it is. False when [cond] is && or || (the
+  /// callers split those).
+  bool _genBranchOn(AstNode cond, String target, bool whenTrue) {
+    if (cond is BinaryOpNode && (cond.op == '&&' || cond.op == '||')) return false;
+    if (cond is UnaryOpNode && cond.op == '!') {
+      if (whenTrue) {
+        _genCondJump(cond.operand, target);
+      } else {
+        _genCondJumpTrue(cond.operand, target);
+      }
+      return true;
+    }
+    if (cond is BinaryOpNode && _isRelationalOp(cond.op)) {
+      _genCompareBranch(cond, target, whenTrue);
+      return true;
+    }
+    var r = 1;
+    final inReg = cond is VarAccessNode ? regLocals[cond.name] : null;
+    if (inReg != null) {
+      r = inReg;
+    } else {
+      genExpr(cond, 1);
+    }
+    emit('${whenTrue ? 'JUMP.NZ' : 'JUMP.Z '} R$r, $target');
+    return true;
+  }
+
+  void _genCompareBranch(BinaryOpNode c, String target, bool whenTrue) {
+    final op = c.op;
+    final signed = _isSignedBinary(c);
+    final r = c.right;
+    final rIn = r is VarAccessNode ? regLocals[r.name] : null;
+    final ltGe = op == '<' || op == '>=';
+    var rhs = 'R2';
+    if (rIn != null) {
+      genExpr(c.left, 1);
+      rhs = 'R$rIn';
+    } else if (ltGe && r is IntLitNode && r.val >= 0 && r.val <= (signed ? 7 : 15)) {
+      genExpr(c.left, 1);
+      rhs = '${r.val}';
+    } else if (_isLoadOnly(r)) {
+      genExpr(c.left, 1);
+      genExpr(r, 2);
+    } else if (_isConstOperand(c.left)) {
+      genExpr(r, 2);
+      genExpr(c.left, 1);
+    } else {
+      genExpr(c.left, 1);
+      emit('PUSH32  R1', 'Save LHS for comparison branch');
+      stackOffset += 4;
+      genExpr(r, 2);
+      emit('POP32   R1', 'Restore LHS for comparison branch');
+      stackOffset -= 4;
+    }
+    final (ins, trueIsOne) = switch (op) {
+      '==' => ('SEQ', true),
+      '!=' => ('SNE', true),
+      '<' => (signed ? 'SSLT' : 'SLT', true),
+      '>=' => (signed ? 'SSLT' : 'SLT', false),
+      '<=' => (signed ? 'SSLE' : 'SLE', true),
+      _ => (signed ? 'SSLE' : 'SLE', false), // '>'
+    };
+    emit('${ins.padRight(7)} R1, $rhs', 'L $op R');
+    emit('${whenTrue == trueIsOne ? 'JUMP.NZ' : 'JUMP.Z '} R1, $target');
   }
 }
 

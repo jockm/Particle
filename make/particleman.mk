@@ -856,7 +856,7 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 # psim). STUBOS="set console=thinsrv" adds commands typed before the boot.
 particleman-sim: particleman-firmware particleman-boot-tree
 	@if [ -z "$(THINSRV)" ]; then echo "Give THINSRV=<path to thinsrv>, or set it in local.mk"; exit 1; fi
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@PM_PSIM_ARGS="$(PM_PSIM_ARGS)" $(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
 test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window

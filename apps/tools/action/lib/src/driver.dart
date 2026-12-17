@@ -30,6 +30,10 @@ class CompileOptions {
   /// Emit runtime array bounds checks.
   final bool boundsCheck;
 
+  /// The Particle back end's optimisations (Road to fast Action; on by
+  /// default, OPT-1). `-O0` turns them off.
+  final bool optimize;
+
   /// Emit runtime reference checks: a null reference the compiler cannot
   /// follow (one held in a global) traps when it is used, and so does a
   /// failed allocation.
@@ -71,6 +75,7 @@ class CompileOptions {
       {this.includeDirs = const [],
       this.defines = const [],
       this.boundsCheck = true,
+      this.optimize = true,
       this.referenceCheck = true,
       this.overlays = const {},
       this.target = 'particle',
@@ -103,6 +108,7 @@ class CompileOptions {
       includeDirs: includeDirs,
       defines: defines,
       boundsCheck: boundsCheck,
+      optimize: optimize,
       referenceCheck: referenceCheck,
       overlays: overlays,
       target: target,
@@ -538,7 +544,8 @@ String compile(List<String> sources,
       predefinedConstants: predefined,
       stackTop: options.stackTop,
       type: options.type,
-      imageName: imageName);
+      imageName: imageName)
+    ..optimize = options.optimize;
   if (exportsPath != null) {
     cg.previousExports = exportsFile?.names;
     cg.libraryVersion = exportsFile?.version ?? (1, 0);

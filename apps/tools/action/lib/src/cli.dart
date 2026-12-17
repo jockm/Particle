@@ -47,6 +47,7 @@ options:
                         Add include search directory
   -fbounds-check        Enable runtime array bounds checking (default)
   -fno-bounds-check     Disable runtime array bounds checking
+  -O0                   No optimisations (Road to fast Action; they are on by default)
   -freference-check     Enable runtime null reference checking (default)
   -fno-reference-check  Disable runtime null reference checking
   --stack-top ADDR      Initial stack pointer, set at startup (default 0x00010000);
@@ -97,6 +98,7 @@ options:
   -g0                   Emit no debug information
   -fbounds-check        Enable runtime array bounds checking (default)
   -fno-bounds-check     Disable runtime array bounds checking
+  -O0                   No optimisations (Road to fast Action; they are on by default)
   -freference-check     Enable runtime null reference checking (default)
   -fno-reference-check  Disable runtime null reference checking'''
     '\n\nmodules (in the folder of action.json or below it; see action.json "requires"):\n  --fetch               Fetch the required module versions with git into the\n                        cache (\$ACTION_CACHE, or ~/.cache/action) and record\n                        their checksums in action.sum\n  --vendor              Copy the module versions the build uses into vendor/\n  --verify              Check the cache and vendor/ against action.sum';
@@ -120,6 +122,10 @@ class CliArgs {
   final List<String> defines = [];
   final List<String> includeDirs = [];
   bool boundsCheck = true;
+
+  /// Road to fast Action: `-O0` turns the optimisations off (OPT-1: they
+  /// are on by default), to compare or to find a fault.
+  bool optimize = true;
   bool referenceCheck = true;
   bool debugInfo = true;
   bool help = false;
@@ -232,6 +238,10 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
       a.boundsCheck = true;
     } else if (arg == '-fno-bounds-check') {
       a.boundsCheck = false;
+    } else if (arg == '-O0') {
+      a.optimize = false;
+    } else if (arg == '-O' || arg == '-O1') {
+      a.optimize = true;
     } else if (arg == '-freference-check') {
       a.referenceCheck = true;
     } else if (arg == '-fno-reference-check') {
@@ -341,6 +351,7 @@ int runCli(List<String> argv, {bool llvm = false}) {
       includeDirs: args.includeDirs,
       defines: args.defines,
       boundsCheck: args.boundsCheck,
+      optimize: args.optimize,
       referenceCheck: args.referenceCheck,
       stackTop: args.stackTop ?? defaultStackTop,
       type: args.type ?? outputTypes.first,

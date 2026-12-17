@@ -99,8 +99,16 @@ void main() {
         while (i < 3) { i += 1; continue; }
         for (u32 j : 0..3) { continue; }
       '''));
-      expect(asm, contains('JUMP    ._while_start'));
+      // A while loop's test is below its body (Road to fast Action, step 3):
+      // continue goes to it; a for loop's continue goes to its step
+      expect(asm, matches(r'JUMP    \._while_test_\d+ +; Continue: next loop iteration'));
       expect(asm, matches(r'JUMP    \._for_step_\d+ +; Continue: next loop iteration'));
+      // Without the optimisations, as before
+      final plain = compileSource(wrapMain('''
+        u32 i = 0;
+        while (i < 3) { i += 1; continue; }
+      '''), optimize: false);
+      expect(plain, contains('JUMP    ._while_start'));
     });
 
     test('continue outside a loop or switch is an error', () {
@@ -720,6 +728,117 @@ void main() {
               'network n { chan<u32> a, b, c, d; core 0: r(a, b, c, d); core 1: s(a, b, c); core 2: t(d); }',
               core: 0),
           contains("'r' on core 0 needs more channel ends than the core has: channels 1 to 3"));
+    });
+  });
+
+  group('locals in registers (Road to fast Action, step 1)', () {
+    const src = '''
+u32 sum(u32 n) {
+    u32 t = 0;
+    for (u32 i : 0..n) {
+        t += i;
+    }
+    return t;
+}
+u32 main() { return sum(10); }
+''';
+
+    test('a loop\'s locals live in R5-R10, kept for the caller', () {
+      final body = functionBody(compileSource(src), 'sum');
+      expect(body, contains('PUSH32  R5'));
+      expect(body, contains('POP32   R5'));
+      expect(body, contains('ADD     R5, 1'), reason: 'the loop variable steps in its register');
+      // The loop never touches the frame ('n', used once, stays there)
+      final from = body.indexOf('._for_body');
+      final loop = body.substring(from, body.indexOf('._for_end', from));
+      expect(loop, isNot(contains('R15')));
+    });
+
+    test('-O0 keeps every local in the frame', () {
+      final body = functionBody(compileSource(src, optimize: false), 'sum');
+      expect(body, isNot(contains('R5')));
+      expect(body, contains('ADD     R14, R15'));
+    });
+
+    test('inline assembly that names R5-R10 keeps the function\'s locals in its frame', () {
+      final asm = compileSource('''
+u32 f(u32 n) {
+    u32 t = 0;
+    for (u32 i : 0..n) { t += i; }
+    asm("LD R7, 0");
+    return t;
+}
+u32 main() { return f(3); }
+''');
+      expect(functionBody(asm, 'f'), isNot(contains('PUSH32  R5')));
+    });
+
+    test('an array stays in the frame; a scalar beside it needn\'t', () {
+      final body = functionBody(compileSource('''
+u32 f() {
+    u32 a[4];
+    u32 s = 0;
+    for (u32 i : 0..4) { a[i] = i; s += a[i]; }
+    return s;
+}
+u32 main() { return f(); }
+'''), 'f');
+      expect(body, contains('PUSH32  R5'));
+      expect(body, contains('ADD     R14, R15'), reason: "the array's address is in the frame");
+    });
+  });
+
+  group('branches (Road to fast Action, step 3)', () {
+    test('a loop tests below its body, with one branch a pass and no hop', () {
+      final body = functionBody(compileSource('''
+u32 count(u32 n) {
+    u32 c = 0;
+    u32 i = 0;
+    while (i < n) { c += 2; i += 1; }
+    return c;
+}
+u32 main() { return count(4); }
+'''), 'count');
+      expect(body, contains('JUMP.NZ R1, ._while_body'));
+      expect(body, isNot(contains('hop')));
+    });
+
+    test('an if on a comparison branches once, the right way round', () {
+      final body = functionBody(compileSource('''
+u32 f(u32 a, u32 b) {
+    u32 r = 0;
+    if (a >= b) { r = 1; }
+    if (a < 9) { r += 2; }
+    return r;
+}
+u32 main() { return f(3, 4); }
+'''), 'f');
+      expect(body, isNot(contains('hop')));
+      expect(body, contains('SLT     R1, 9'));
+    });
+  });
+
+  group('operands without a push (Road to fast Action, step 2)', () {
+    test('a literal 0-15 uses the Imm4 form; a variable is loaded with no push', () {
+      final body = functionBody(compileSource('''
+u32 g;
+u32 f(u32 x) { return (x + 3) * g; }
+u32 main() { return f(2); }
+'''), 'f');
+      expect(body, contains('ADD     R1, 3'));
+      expect(body, isNot(contains('Save LHS')));
+    });
+
+    test('an element given 0 is stored from R0, the address first, with no push', () {
+      final body = functionBody(compileSource('''
+void clear(u32 a[]) {
+    for (u32 i : 0..a.len) { a[i] = 0; }
+}
+u32 main() { u32 b[3]; clear(b); return 0; }
+'''), 'clear');
+      expect(body, contains('(R14), R0'));
+      expect(body, isNot(contains('Preserve RHS')));
+      expect(body, isNot(contains('Save flat index')));
     });
   });
 
