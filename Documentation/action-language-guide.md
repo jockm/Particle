@@ -2015,6 +2015,7 @@ type Name {
 - **Layout:** fields are placed in declaration order, each at the next offset that is a multiple of its **alignment**: 1 for `u8`/`s8`/`bool`/`string`, 2 for `u16`/`s16`, 4 for `u32`/`s32`/`f32`, references and function values (8 with LLVM, as for `u64`/`s64`/`f64`), and for a nested or embedded type, that type's alignment. A type aligns to its most-aligned field, and its size is padded to a multiple of that, so arrays of it stay aligned. Use `verify(sizeof(Name) == N, "...")` to pin a layout.
 - Types may be declared in any order. Types that contain each other by value are an error.
 - Embedding a scalar type (`u32;`) is not allowed.
+- A field can't be named `len` or `capacity`: those are an array's and a string's (`.len`, `.capacity`), and would hide the field.
 
 **Reference fields:** `ref OtherType field;` and `Type field[];` each hold one pointer-sized reference. `OtherType` may be the type being declared, which is how linked structures are built. `ref` needs a user-defined type; for an array write `Type field[]`.
 

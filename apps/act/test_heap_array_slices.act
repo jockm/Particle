@@ -1,0 +1,52 @@
+// test_heap_array_slices: a slice of a heap array (a local's, a global's or
+// a field's) is a slice of what the array refers to. (A slice of a heap
+// array used to start at the variable that holds the reference.)
+// Passes with trap(0); fails with trap(15).
+
+type Holder {
+    u8 bytes[];
+}
+
+u8 g[];
+
+u32 sum(u8 a[]) {
+    u32 t = 0;
+    for (u32 i : 0..a.len) {
+        t += a[i];
+    }
+    return t;
+}
+
+void main() {
+    u32 ok = 1;
+    u8 h[] = u8.createArray(4);
+    h[0] = 1;
+    h[1] = 2;
+    h[2] = 3;
+    h[3] = 4;
+    if (sum(h[1..3]) != 5) ok = 0;
+    if (sum(h[..2]) != 3) ok = 0;
+    if (sum(h[2..]) != 7) ok = 0;
+
+    g = u8.createArray(4);
+    g[0] = 10;
+    g[1] = 20;
+    g[2] = 30;
+    g[3] = 40;
+    u32 from = 1;
+    u32 to = 3;
+    if (sum(g[from..to]) != 50) ok = 0;
+    if (sum(g[2..]) != 70) ok = 0;
+
+    Holder k = Holder.create();
+    k.bytes = u8.createArray(3);
+    k.bytes[0] = 5;
+    k.bytes[1] = 6;
+    k.bytes[2] = 7;
+    if (sum(k.bytes[1..3]) != 13) ok = 0;
+
+    if (ok == 1) {
+        trap(0);
+    }
+    trap(15);
+}

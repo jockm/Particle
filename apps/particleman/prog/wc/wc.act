@@ -1,0 +1,103 @@
+// apps/particleman/prog/wc/wc.act
+// wc (phase 11): counts the lines, words and bytes of each file, or of what
+// is typed at the console up to Ctrl-D, and prints them with its name; with
+// more than one file, their total too.
+//
+//   wc [-l] [-w] [-c] [file ...]
+//
+// -l, -w and -c choose what is printed (all three when none is given). It
+// ends with 0, or 1 when a file couldn't be read.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+type Counts {
+    u32 lines;
+    u32 words;
+    u32 bytes;
+}
+
+string args[64][256];
+bool showLines = false;
+bool showWords = false;
+bool showBytes = false;
+
+// Counts what `r` gives into `c`
+void count(text.Reader r, Counts c) {
+    bool inWord = false;
+    while (true) {
+        u32 b = r.byte();
+        if (b == 256) break;
+        c.bytes += 1;
+        if (b == 10) c.lines += 1;
+        bool space = b == ' ' || b == 9 || b == 10 || b == 13;
+        if (!space && !inWord) c.words += 1;
+        inWord = !space;
+    }
+}
+
+void show(Counts c, string name) {
+    if (showLines) term.putNum(c.lines, 8);
+    if (showWords) term.putNum(c.words, 8);
+    if (showBytes) term.putNum(c.bytes, 8);
+    if (name.len > 0) {
+        term.put(' ');
+        term.puts(name);
+    }
+    term.newline();
+    term.flush();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    u32 first = 1;
+    while (first < n && text.isOption(args[first])) {
+        for (u32 i : 1..args[first].len) {
+            switch (args[first][i]) {
+                case 'l': showLines = true;
+                case 'w': showWords = true;
+                case 'c': showBytes = true;
+                default:
+                    term.puts("usage: wc [-l] [-w] [-c] [file ...]\n");
+                    term.flush();
+                    return 2;
+            }
+        }
+        first += 1;
+    }
+    if (!showLines && !showWords && !showBytes) {
+        showLines = true;
+        showWords = true;
+        showBytes = true;
+    }
+
+    text.Reader r;
+    if (first == n) {
+        Counts c;
+        r.console();
+        count(r, c);
+        show(c, "");
+        return 0;
+    }
+    Counts total;
+    u32 status = 0;
+    for (u32 i : first..n) {
+        u32 e = r.open(args[i]);
+        if (e != 0) {
+            term.fail("wc", args[i], e);
+            status = 1;
+            continue;
+        }
+        Counts c;
+        count(r, c);
+        r.close();
+        show(c, args[i]);
+        total.lines += c.lines;
+        total.words += c.words;
+        total.bytes += c.bytes;
+    }
+    if (n - first > 1) show(total, "total");
+    return status;
+}

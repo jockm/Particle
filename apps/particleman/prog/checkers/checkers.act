@@ -1,0 +1,560 @@
+// apps/particleman/prog/checkers/checkers.act
+// checkers (phase 11): checkers (English draughts) against the computer.
+// You are red, at the bottom, and move first; the computer is black (shown
+// white). Men move diagonally forward, kings both ways. A capture must be
+// taken when there is one, and a capture goes on jumping while it can; a
+// man that reaches the far row is crowned, and its move ends there. A side
+// with no move loses; 80 moves without a capture is a draw.
+//
+//   checkers [depth]
+//
+// Keys: the arrows (or hjkl) move the cursor; Enter or Space picks a piece,
+// then each square it lands on (a jump's squares one at a time); Escape
+// drops the piece; n starts again; q (or Ctrl-C) quits. The computer looks
+// `depth` moves ahead (4 when it isn't given, 1 to 10) with alpha-beta
+// search: about 17 million cycles a move at 4 (0.7 s on the board at 25
+// MHz), 40 million at 5, 145 million at 6.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+// A square holds one of these; a board is 64 of them, row 0 at the top
+const u8 Empty = 0;
+const u8 RedMan = 1;
+const u8 RedKing = 2;
+const u8 BlackMan = 3;
+const u8 BlackKing = 4;
+
+const u32 Red = 0;                  // You
+const u32 Black = 1;                // The computer
+
+const u32 MaxPath = 12;
+const u32 MaxMoves = 48;
+
+type Move {
+    u8 path[MaxPath];               // The squares: from, then each landing
+    u32 steps;                      // Squares in the path
+    u8 taken[MaxPath];              // The squares jumped over
+    u32 ntaken;
+}
+
+type Moves {
+    Move list[MaxMoves];
+    u32 n;
+}
+
+u8 board[64];
+u32 depth = 4;
+u32 quiet = 0;                      // Moves since the last capture
+string args[4][64];
+
+bool isRed(u8 p) {
+    return p == RedMan || p == RedKing;
+}
+
+bool isBlack(u8 p) {
+    return p == BlackMan || p == BlackKing;
+}
+
+bool isKing(u8 p) {
+    return p == RedKing || p == BlackKing;
+}
+
+bool owns(u32 side, u8 p) {
+    if (side == Red) return isRed(p);
+    return isBlack(p);
+}
+
+bool onBoard(s32 r, s32 c) {
+    return r >= 0 && r < 8 && c >= 0 && c < 8;
+}
+
+void setUp() {
+    for (u32 sq : 0..64) {
+        u32 r = sq / 8;
+        u32 c = sq % 8;
+        board[sq] = Empty;
+        if ((r + c) % 2 == 1) {
+            if (r < 3) board[sq] = BlackMan;
+            if (r > 4) board[sq] = RedMan;
+        }
+    }
+    quiet = 0;
+}
+
+// The four directions: up-left, up-right, down-left, down-right
+const s32 DR[4] = {-1, -1, 1, 1};
+const s32 DC[4] = {-1, 1, -1, 1};
+
+// Whether piece `p` may go in direction `d`
+bool mayGo(u8 p, u32 d) {
+    if (isKing(p)) return true;
+    if (p == RedMan) return d < 2;          // Up
+    return d >= 2;                          // Down
+}
+
+bool crowns(u8 p, u32 sq) {
+    return (p == RedMan && sq < 8) || (p == BlackMan && sq >= 56);
+}
+
+// Adds to `ms` the jumps that go on from `m` (a path so far, ending where
+// the piece `p` now stands on board `b`), each as long as it can be
+void jumps(u8 b[], u8 p, Move m, Moves ms) {
+    u32 at = m.path[m.steps - 1];
+    bool any = false;
+    if (m.steps < MaxPath) {
+        for (u32 d : 0..4) {
+            if (!mayGo(p, d)) continue;
+            s32 r = s32(at / 8) + DR[d];
+            s32 c = s32(at % 8) + DC[d];
+            s32 r2 = r + DR[d];
+            s32 c2 = c + DC[d];
+            if (!onBoard(r2, c2)) continue;
+            u32 over = u32(r * 8 + c);
+            u32 to = u32(r2 * 8 + c2);
+            if (b[to] != Empty || b[over] == Empty) continue;
+            if (isRed(b[over]) == isRed(p)) continue;
+            // Not a piece already taken on this path
+            bool again = false;
+            for (u32 i : 0..m.ntaken) {
+                if (m.taken[i] == over) again = true;
+            }
+            if (again) continue;
+            any = true;
+            Move next;
+            next.copyFrom(m);
+            next.path[next.steps] = to;
+            next.steps += 1;
+            next.taken[next.ntaken] = over;
+            next.ntaken += 1;
+            if (crowns(p, to)) {
+                add(ms, next);              // Crowned: the move ends
+            } else {
+                // The piece moves on: the square it left is empty
+                u8 was = b[at];
+                b[at] = Empty;
+                b[to] = p;
+                jumps(b, p, next, ms);
+                b[to] = Empty;
+                b[at] = was;
+            }
+        }
+    }
+    if (!any && m.ntaken > 0) add(ms, m);
+}
+
+void add(Moves ms, Move m) {
+    if (ms.n < MaxMoves) {
+        ms.list[ms.n].copyFrom(m);
+        ms.n += 1;
+    }
+}
+
+// Every legal move of `side` on `b`: the captures when there are any
+void legal(u8 b[], u32 side, Moves ms) {
+    ms.n = 0;
+    for (u32 sq : 0..64) {
+        if (!owns(side, b[sq])) continue;
+        Move m;
+        m.path[0] = sq;
+        m.steps = 1;
+        m.ntaken = 0;
+        jumps(b, b[sq], m, ms);
+    }
+    if (ms.n > 0) return;
+    for (u32 sq : 0..64) {
+        u8 p = b[sq];
+        if (!owns(side, p)) continue;
+        for (u32 d : 0..4) {
+            if (!mayGo(p, d)) continue;
+            s32 r = s32(sq / 8) + DR[d];
+            s32 c = s32(sq % 8) + DC[d];
+            if (!onBoard(r, c)) continue;
+            u32 to = u32(r * 8 + c);
+            if (b[to] != Empty) continue;
+            Move m;
+            m.path[0] = sq;
+            m.path[1] = to;
+            m.steps = 2;
+            m.ntaken = 0;
+            add(ms, m);
+        }
+    }
+}
+
+void play(u8 b[], Move m) {
+    u32 from = m.path[0];
+    u32 to = m.path[m.steps - 1];
+    u8 p = b[from];
+    b[from] = Empty;
+    for (u32 i : 0..m.ntaken) {
+        b[m.taken[i]] = Empty;
+    }
+    if (p == RedMan && to < 8) p = RedKing;
+    if (p == BlackMan && to >= 56) p = BlackKing;
+    b[to] = p;
+}
+
+// ---------------------------------------------------------------------------
+// The computer: alpha-beta search
+// ---------------------------------------------------------------------------
+
+// The board's worth to black: material, and men nearer crowning
+s32 worth(u8 b[]) {
+    s32 v = 0;
+    for (u32 sq : 0..64) {
+        s32 row = s32(sq / 8);
+        switch (b[sq]) {
+            case BlackMan:  v += 100 + row * 2;
+            case BlackKing: v += 160;
+            case RedMan:    v -= 100 + (7 - row) * 2;
+            case RedKing:   v -= 160;
+        }
+    }
+    return v;
+}
+
+const s32 Infinity = 1000000;
+
+// Each depth of the search keeps its moves here, not on the stack: a local
+// list would be cleared at every node
+Moves plies[12];
+
+// The best score `side` can reach, looking `left` moves ahead
+s32 search(u8 b[], u32 side, u32 left, s32 alpha, s32 beta) {
+    legal(b, side, plies[left]);
+    if (plies[left].n == 0) {
+        // No move: that side loses (sooner is worse)
+        if (side == Black) return -Infinity + s32(depth - left);
+        return Infinity - s32(depth - left);
+    }
+    if (left == 0) return worth(b);
+    u8 next[64];
+    if (side == Black) {
+        s32 best = -Infinity;
+        for (u32 i : 0..plies[left].n) {
+            for (u32 k : 0..64) {
+                next[k] = b[k];
+            }
+            play(next, plies[left].list[i]);
+            s32 v = search(next, Red, left - 1, alpha, beta);
+            if (v > best) best = v;
+            if (best > alpha) alpha = best;
+            if (alpha >= beta) break;
+        }
+        return best;
+    }
+    s32 best = Infinity;
+    for (u32 i : 0..plies[left].n) {
+        for (u32 k : 0..64) {
+            next[k] = b[k];
+        }
+        play(next, plies[left].list[i]);
+        s32 v = search(next, Black, left - 1, alpha, beta);
+        if (v < best) best = v;
+        if (best < beta) beta = best;
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+
+// The computer's move into `out`: false when it has none
+bool think(Move out) {
+    Moves ms;
+    legal(board, Black, ms);
+    if (ms.n == 0) return false;
+    u8 next[64];
+    s32 bestV = -Infinity - 1;
+    u32 best = 0;
+    for (u32 i : 0..ms.n) {
+        for (u32 k : 0..64) {
+            next[k] = board[k];
+        }
+        play(next, ms.list[i]);
+        s32 v = search(next, Red, depth - 1, -Infinity - 1, Infinity + 1);
+        if (v > bestV) {
+            bestV = v;
+            best = i;
+        }
+    }
+    out.copyFrom(ms.list[best]);
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// The screen
+// ---------------------------------------------------------------------------
+
+u32 cursor = 40;                    // a3
+Move picked;                        // The path picked so far (len 0: none)
+string message[128];
+string lastMove[64];
+
+void putSquare(u32 sq) {
+    term.put('a' + sq % 8);
+    term.put('1' + 7 - sq / 8);
+}
+
+// "c3-d4", or "c3xe5xc7" for jumps
+void describe(Move m, string out[]) {
+    out[0] = 0;
+    u32 n = 0;
+    for (u32 i : 0..m.steps) {
+        if (i > 0) {
+            if (m.ntaken > 0) {
+                out[n] = 'x';
+            } else {
+                out[n] = '-';
+            }
+            n += 1;
+        }
+        out[n] = 'a' + m.path[i] % 8;
+        out[n + 1] = '1' + 7 - m.path[i] / 8;
+        n += 2;
+    }
+    out[n] = 0;
+}
+
+bool inPicked(u32 sq) {
+    for (u32 i : 0..picked.steps) {
+        if (picked.path[i] == sq) return true;
+    }
+    return false;
+}
+
+void draw(string turn) {
+    term.moveTo(0, 0);
+    term.bold();
+    term.puts("Checkers");
+    term.plain();
+    term.puts("  (you are red, at the bottom)");
+    term.clearToEnd();
+    for (u32 r : 0..8) {
+        term.moveTo(2 + r, 0);
+        term.put('1' + 7 - r);
+        term.put(' ');
+        for (u32 c : 0..8) {
+            u32 sq = r * 8 + c;
+            u32 bg = term.White;
+            if ((r + c) % 2 == 1) bg = term.Blue;
+            if (inPicked(sq)) bg = term.Cyan;
+            u8 p = board[sq];
+            u32 fg = term.Black;
+            u8 shown = ' ';
+            if (isRed(p)) {
+                fg = term.Red | term.Bright;
+            } else if (isBlack(p)) {
+                fg = term.White | term.Bright;
+            }
+            switch (p) {
+                case RedMan:    shown = 'o';
+                case BlackMan:  shown = 'o';
+                case RedKing:   shown = 'K';
+                case BlackKing: shown = 'K';
+            }
+            term.color(fg, bg);
+            if (isKing(p) || p != Empty) term.bold();
+            if (sq == cursor) {
+                term.reverse();
+                term.put('[');
+                term.put(shown);
+                term.put(']');
+            } else {
+                term.put(' ');
+                term.put(shown);
+                term.put(' ');
+            }
+            term.plain();
+        }
+    }
+    term.moveTo(10, 0);
+    term.puts("   a  b  c  d  e  f  g  h");
+    term.clearToEnd();
+    term.moveTo(12, 0);
+    term.puts(turn);
+    term.clearToEnd();
+    term.moveTo(13, 0);
+    if (lastMove.len > 0) {
+        term.puts("Black: ");
+        term.puts(lastMove);
+    }
+    term.clearToEnd();
+    term.moveTo(14, 0);
+    term.puts(message);
+    term.clearToEnd();
+    term.moveTo(16, 0);
+    term.puts("Arrows move; Enter picks a piece, then where it goes; Esc drops it; n new; q quits");
+    term.clearToEnd();
+    term.flush();
+}
+
+// Whether the path picked so far starts a legal move; the move, when it is
+// a whole one that goes no further
+(bool, bool, u32) matchPicked(Moves ms) {
+    bool prefix = false;
+    bool whole = false;
+    u32 which = 0;
+    bool longer = false;
+    for (u32 i : 0..ms.n) {
+        if (ms.list[i].steps < picked.steps) continue;
+        bool same = true;
+        for (u32 k : 0..picked.steps) {
+            if (ms.list[i].path[k] != picked.path[k]) same = false;
+        }
+        if (!same) continue;
+        prefix = true;
+        if (ms.list[i].steps == picked.steps) {
+            whole = true;
+            which = i;
+        } else {
+            longer = true;
+        }
+    }
+    return (prefix, whole && !longer, which);
+}
+
+const u32 Playing = 0;
+const u32 Quit = 1;
+const u32 Again = 2;
+
+// Your move, picked with the cursor: Playing (it was played), Quit or
+// Again
+u32 yourMove(Moves ms) {
+    picked.steps = 0;
+    while (true) {
+        draw("Your move");
+        message[0] = 0;
+        u32 k = term.key();
+        switch (k) {
+            case term.KeyUp: continue;
+            case 'k':
+                if (cursor >= 8) cursor -= 8;
+            case term.KeyDown: continue;
+            case 'j':
+                if (cursor < 56) cursor += 8;
+            case term.KeyLeft: continue;
+            case 'h':
+                if (cursor % 8 > 0) cursor -= 1;
+            case term.KeyRight: continue;
+            case 'l':
+                if (cursor % 8 < 7) cursor += 1;
+            case term.KeyEscape:
+                picked.steps = 0;
+            case 'n':
+                return Again;
+            case 'q': continue;
+            case 3:
+                return Quit;
+            case ' ': continue;
+            case term.KeyEnter:
+                if (picked.steps == 0 || owns(Red, board[cursor])) {
+                    picked.steps = 1;
+                    picked.path[0] = cursor;
+                } else {
+                    picked.path[picked.steps] = cursor;
+                    picked.steps += 1;
+                }
+                (bool prefix, bool whole, u32 which) = matchPicked(ms);
+                if (!prefix) {
+                    if (ms.list[0].ntaken > 0) {
+                        message = "You must capture.";
+                    } else {
+                        message = "That isn't a move.";
+                    }
+                    term.bell();
+                    picked.steps = 0;
+                } else if (whole) {
+                    play(board, ms.list[which]);
+                    if (ms.list[which].ntaken > 0) {
+                        quiet = 0;
+                    } else {
+                        quiet += 1;
+                    }
+                    picked.steps = 0;
+                    return Playing;
+                }
+        }
+    }
+}
+
+u32 count(u32 side) {
+    u32 n = 0;
+    for (u32 sq : 0..64) {
+        if (owns(side, board[sq])) n += 1;
+    }
+    return n;
+}
+
+// Waits for n (again) or q: true for again
+bool after(string what) {
+    while (true) {
+        draw(what);
+        u32 k = term.key();
+        if (k == 'n') return true;
+        if (k == 'q' || k == 3) return false;
+    }
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n > 1) {
+        u32 d = text.number(args[1], 0);
+        if (d < 1 || d > 10) {
+            term.puts("usage: checkers [depth 1 to 10]\n");
+            term.flush();
+            return 2;
+        }
+        depth = d;
+    }
+    term.raw();
+    term.altScreen(true);
+    term.showCursor(false);
+    term.clear();
+    setUp();
+    bool running = true;
+    while (running) {
+        Moves ms;
+        legal(board, Red, ms);
+        if (ms.n == 0) {
+            running = after("You have no move: the computer wins. n plays again, q quits.");
+            setUp();
+            lastMove[0] = 0;
+            continue;
+        }
+        if (quiet >= 80) {
+            running = after("80 moves without a capture: a draw. n plays again, q quits.");
+            setUp();
+            lastMove[0] = 0;
+            continue;
+        }
+        u32 what = yourMove(ms);
+        if (what == Quit) break;
+        if (what == Again) {
+            setUp();
+            lastMove[0] = 0;
+            continue;
+        }
+        draw("The computer is thinking...");
+        Move m;
+        if (!think(m)) {
+            running = after("The computer has no move: you win! n plays again, q quits.");
+            setUp();
+            lastMove[0] = 0;
+            continue;
+        }
+        play(board, m);
+        if (m.ntaken > 0) {
+            quiet = 0;
+        } else {
+            quiet += 1;
+        }
+        describe(m, lastMove);
+    }
+    term.altScreen(false);
+    term.showCursor(true);
+    term.cooked();
+    term.flush();
+    return 0;
+}

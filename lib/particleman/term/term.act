@@ -1,0 +1,389 @@
+// lib/particleman/term/term.act
+// The term package (phase 11; PM-702): what programs that use the console
+// as a terminal share. Output is buffered and goes out with flush(), so a
+// screen is drawn in a few OS calls, not one a character. The screen is
+// driven with ANSI (VT100) sequences: the cursor, clearing, colour, the
+// alternate screen. Keys are read in raw mode (PM-640) and the sequences
+// the arrows and the editing keys send are decoded into Key values.
+//
+// The screen's size is LINES and COLUMNS from the environment, 24 and 80
+// when they aren't set: the console has no way to report it.
+
+package term;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+// ---------------------------------------------------------------------------
+// Output
+// ---------------------------------------------------------------------------
+
+u8 out[256];
+u32 outN = 0;
+
+// Sends what has been put so far
+pub void flush() {
+    if (outN > 0) {
+        particleman.write(out, outN);
+        outN = 0;
+    }
+}
+
+pub void put(u8 c) {
+    if (outN == out.len) flush();
+    out[outN] = c;
+    outN += 1;
+}
+
+pub void puts(string s) {
+    for (u32 i : 0..s.len) {
+        put(s[i]);
+    }
+}
+
+pub void putBytes(u8 b[]) {
+    for (u32 i : 0..b.len) {
+        put(b[i]);
+    }
+}
+
+pub void newline() {
+    put(10);
+}
+
+// `v` in decimal
+pub void putNum(u32 v) {
+    putPadded(v, 0, 32);
+}
+
+// `v` in decimal, right-aligned in `width` columns
+pub void putNum(u32 v, u32 width) {
+    putPadded(v, width, 32);
+}
+
+pub void putSigned(s32 v) {
+    if (v < 0) {
+        put('-');
+        putNum(u32(-v));
+    } else {
+        putNum(u32(v));
+    }
+}
+
+// `v` in decimal, at least `width` digits wide, `fill` before it
+void putPadded(u32 v, u32 width, u8 fill) {
+    u8 digits[10];
+    u32 n = 0;
+    while (true) {
+        digits[n] = '0' + v % 10;
+        n += 1;
+        v = v / 10;
+        if (v == 0) break;
+    }
+    while (width > n) {
+        put(fill);
+        width -= 1;
+    }
+    while (n > 0) {
+        n -= 1;
+        put(digits[n]);
+    }
+}
+
+// `v` in hex, `digits` digits
+pub void putHex(u32 v, u32 digits) {
+    while (digits > 0) {
+        digits -= 1;
+        u32 d = (v >> (digits * 4)) & 15;
+        if (d < 10) {
+            put('0' + d);
+        } else {
+            put('a' + d - 10);
+        }
+    }
+}
+
+// What a file call's error means, as the shell says it
+pub void putError(u32 e) {
+    switch (e) {
+        case abi.DeviceErrExists:      puts("already there");
+        case abi.DeviceErrNotFound:    puts("not found");
+        case abi.DeviceErrContainer:   puts("a directory");
+        case abi.DeviceErrReadOnly:    puts("read-only");
+        case abi.DeviceErrForbidden:   puts("not allowed");
+        case abi.DeviceErrUnsupported: puts("not supported there");
+        case abi.DeviceErrInUse:       puts("in use");
+        case abi.DeviceErrNotEmpty:    puts("not empty");
+        case abi.DeviceErrHWError:     puts("the device didn't answer");
+        case abi.DeviceErrFull:        puts("the device is full");
+        default:
+            puts("error ");
+            putNum(e);
+    }
+}
+
+// "<program>: <what>: <why>" and a newline, flushed
+pub void fail(string program, string what, u32 e) {
+    puts(program);
+    puts(": ");
+    puts(what);
+    puts(": ");
+    putError(e);
+    newline();
+    flush();
+}
+
+// ---------------------------------------------------------------------------
+// The screen (ANSI sequences). Rows and columns count from 0.
+// ---------------------------------------------------------------------------
+
+pub const u8 Esc = 27;
+
+void csi() {
+    put(Esc);
+    put('[');
+}
+
+pub void moveTo(u32 row, u32 col) {
+    csi();
+    putNum(row + 1);
+    put(';');
+    putNum(col + 1);
+    put('H');
+}
+
+// Clears the screen, the cursor at the top left
+pub void clear() {
+    csi();
+    puts("2J");
+    moveTo(0, 0);
+}
+
+// Clears from the cursor to the end of its line
+pub void clearToEnd() {
+    csi();
+    put('K');
+}
+
+pub void showCursor(bool on) {
+    csi();
+    if (on) {
+        puts("?25h");
+    } else {
+        puts("?25l");
+    }
+}
+
+// The alternate screen: a full-screen program draws there, and the shell's
+// lines come back when it ends
+pub void altScreen(bool on) {
+    csi();
+    if (on) {
+        puts("?1049h");
+    } else {
+        puts("?1049l");
+    }
+}
+
+// The colours, as ANSI numbers them; Bright with one of them
+pub enum Color { Black, Red, Green, Yellow, Blue, Magenta, Cyan, White }
+pub const u32 Bright = 8;
+pub const u32 Default = 16;
+
+// The colour of what is put from now on: a Color, with Bright or not, or
+// Default
+pub void color(u32 fg, u32 bg) {
+    csi();
+    colorCode(fg, 30, 90);
+    put(';');
+    colorCode(bg, 40, 100);
+    put('m');
+}
+
+void colorCode(u32 c, u32 normal, u32 bright) {
+    if (c == Default) {
+        putNum(normal + 9);
+    } else if (c & Bright) {
+        putNum(bright + (c & 7));
+    } else {
+        putNum(normal + c);
+    }
+}
+
+pub void bold() {
+    csi();
+    puts("1m");
+}
+
+pub void reverse() {
+    csi();
+    puts("7m");
+}
+
+// Back to plain text: no colour, bold or reverse
+pub void plain() {
+    csi();
+    puts("0m");
+}
+
+pub void bell() {
+    put(7);
+}
+
+// The screen's size: rows, columns
+pub (u32, u32) size() {
+    return (envNumber("LINES", 24), envNumber("COLUMNS", 80));
+}
+
+u32 envNumber(string name, u32 otherwise) {
+    u8 buf[16];
+    (u32 n, u32 e) = particleman.getEnv(name, buf);
+    if (e != abi.DeviceErrNone || n == 0) return otherwise;
+    u32 v = 0;
+    for (u32 i : 0..n) {
+        if (buf[i] < '0' || buf[i] > '9') return otherwise;
+        v = v * 10 + buf[i] - '0';
+    }
+    if (v < 4) return otherwise;
+    return v;
+}
+
+// ---------------------------------------------------------------------------
+// Keys (raw mode)
+// ---------------------------------------------------------------------------
+
+u32 savedMode = 0;
+bool isRaw = false;
+
+// Raw mode: keys come as they are typed, unechoed, Ctrl-C among them
+// (Ctrl-\ still stops the program)
+pub void raw() {
+    if (!isRaw) {
+        (savedMode, _) = particleman.consoleMode(abi.PmConsoleRaw);
+        isRaw = true;
+    }
+}
+
+// The mode the console had before raw()
+pub void cooked() {
+    if (isRaw) {
+        flush();
+        particleman.consoleMode(savedMode);
+        isRaw = false;
+    }
+}
+
+// What key() gives: a typed character as itself (1 to 255), a Ctrl key as
+// its control character (ctrl('c') is 3), and these
+pub const u32 KeyBackspace = 8;
+pub const u32 KeyEnter     = 10;
+pub const u32 KeyEscape    = 27;
+pub const u32 KeyUp        = 0x100;
+pub const u32 KeyDown      = 0x101;
+pub const u32 KeyRight     = 0x102;
+pub const u32 KeyLeft      = 0x103;
+pub const u32 KeyHome      = 0x104;
+pub const u32 KeyEnd       = 0x105;
+pub const u32 KeyPageUp    = 0x106;
+pub const u32 KeyPageDown  = 0x107;
+pub const u32 KeyInsert    = 0x108;
+pub const u32 KeyDelete    = 0x109;
+pub const u32 KeyUnknown   = 0x1FF;    // A sequence it doesn't know
+
+pub u32 ctrl(u8 c) {
+    return c & 31;
+}
+
+u8 keys[64];
+u32 keysAt = 0;
+u32 keysN = 0;
+
+// The next byte typed, waiting for one
+u8 next() {
+    if (keysAt == keysN) {
+        flush();
+        keysAt = 0;
+        keysN = 0;
+        while (keysN == 0) {
+            (keysN, _) = particleman.read(keys);
+        }
+    }
+    u8 c = keys[keysAt];
+    keysAt += 1;
+    return c;
+}
+
+// Whether a byte is already waiting (typed with the last ones)
+pub bool pending() {
+    return keysAt < keysN;
+}
+
+// The next key, waiting for one. A key's sequence comes all at once, so
+// an Escape starts one only when '[' comes with it (or 'O' and a final
+// letter, as a few terminals send the arrows); otherwise it is KeyEscape,
+// and what came after it is the next key (vi's Escape then a command).
+pub u32 key() {
+    u8 c = next();
+    switch (c) {
+        case 13:
+            if (pending() && keys[keysAt] == 10) keysAt += 1;   // CR LF: one Enter
+            return KeyEnter;
+        case 10:
+            return KeyEnter;
+        case 127:
+            return KeyBackspace;
+        case Esc:
+            if (!pending()) return KeyEscape;
+            u8 n = keys[keysAt];
+            if (n == '[') return sequence();
+            if (n == 'O' && keysAt + 1 < keysN && isFinal(keys[keysAt + 1])) return sequence();
+            return KeyEscape;
+        default:
+            return c;
+    }
+}
+
+// After an Escape: ESC [ params final, or ESC O final
+u32 sequence() {
+    u8 c = next();
+    if (c == 'O') {
+        return finalKey(next(), 0);
+    }
+    if (c != '[') return KeyUnknown;
+    u32 param = 0;
+    while (true) {
+        c = next();
+        if (c >= '0' && c <= '9') {
+            param = param * 10 + c - '0';
+        } else if (c != ';') {
+            return finalKey(c, param);
+        }
+    }
+}
+
+bool isFinal(u8 c) {
+    return c == 'A' || c == 'B' || c == 'C' || c == 'D' || c == 'H' || c == 'F';
+}
+
+u32 finalKey(u8 c, u32 param) {
+    switch (c) {
+        case 'A': return KeyUp;
+        case 'B': return KeyDown;
+        case 'C': return KeyRight;
+        case 'D': return KeyLeft;
+        case 'H': return KeyHome;
+        case 'F': return KeyEnd;
+        case '~':
+            switch (param) {
+                case 1: return KeyHome;
+                case 7: return KeyHome;
+                case 4: return KeyEnd;
+                case 8: return KeyEnd;
+                case 2: return KeyInsert;
+                case 3: return KeyDelete;
+                case 5: return KeyPageUp;
+                case 6: return KeyPageDown;
+            }
+    }
+    return KeyUnknown;
+}

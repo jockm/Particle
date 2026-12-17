@@ -1,0 +1,21 @@
+.\" ParticleMan's manual: man
+.bo 1
+.ce 1
+MAN - show a page of the manual
+.sh USAGE
+.in 4
+.nf
+man [topic ...]
+.fi
+.sh DESCRIPTION
+.in 4
+Formats /boot/doc/<topic>.rof with roff's engine, to the screen's width
+(at most 72 columns), and shows it as more shows a file, with the same
+keys. A page that fits on the screen is printed as it is. man alone
+lists the pages there are.
+
+To add a page, write it as a roff source and put it in /boot/doc: in the
+sources, apps/particleman/doc/<topic>.rof.
+.sh SEE ALSO
+.in 4
+man roff, man more

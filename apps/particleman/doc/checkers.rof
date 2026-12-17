@@ -1,0 +1,29 @@
+.\" ParticleMan's manual: checkers
+.bo 1
+.ce 1
+CHECKERS - checkers against the computer
+.sh USAGE
+.in 4
+.nf
+checkers [depth]
+.fi
+.sh DESCRIPTION
+.in 4
+English draughts on an 8 by 8 board. You are red, at the bottom, and move
+first; the computer is black, shown white. Men move diagonally forward,
+kings both ways. A capture must be taken when there is one, and goes on
+jumping while it can. A man that reaches the far row is crowned, and its
+move ends there. A side with no move loses; 80 moves without a capture is
+a draw.
+
+The computer looks depth moves ahead (4, or 1 to 10), with alpha-beta
+search: under a second a move on the board at 4, about 6 seconds at 6; its last move is shown as d6-c5, or c3xe5xc7 for jumps.
+.sh KEYS
+.in 4
+.nf
+arrows, hjkl          move the cursor
+Enter, Space          pick a piece; then each square it lands on
+Escape                drop the piece
+n                     a new game
+q, Ctrl-C             quit
+.fi

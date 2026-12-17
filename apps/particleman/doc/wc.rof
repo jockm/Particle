@@ -1,0 +1,26 @@
+.\" ParticleMan's manual: wc
+.bo 1
+.ce 1
+WC - count lines, words and bytes
+.sh USAGE
+.in 4
+.nf
+wc [-l] [-w] [-c] [file ...]
+.fi
+.sh DESCRIPTION
+.in 4
+Prints the lines, words and bytes of each file, then its name; with more
+than one file, their total too. A word is a run of characters between
+spaces, tabs and newlines. With no file, wc counts what is typed, up to
+Ctrl-D.
+.sh OPTIONS
+.in 4
+.nf
+-l   the lines
+-w   the words
+-c   the bytes
+.fi
+With none of them, all three.
+.sh EXIT STATUS
+.in 4
+0, or 1 when a file couldn't be read.

@@ -1,0 +1,37 @@
+.\" ParticleMan's manual: roff
+.bo 1
+.ce 1
+ROFF - format runoff source
+.sh USAGE
+.in 4
+.nf
+roff [-w width] [-n] [file ...]
+.fi
+.sh DESCRIPTION
+.in 4
+Formats each file, or what is typed up to Ctrl-D, and prints it. Words
+are filled to the right margin, 72 or the screen's width, or -w's; -n
+leaves out bold and underline. The manual's pages are roff sources.
+
+A line that starts with a dot is a directive:
+.nf
+
+  .fi / .nf       fill (words wrapped) / no fill (lines as they are)
+  .br             end the output line
+  .sp [N]         end it, then N blank lines (1)
+  .bp             a new page: a rule across the width
+  .in [N|+N|-N]   the left indent, or a change to it
+  .ti [N]         the next output line's indent only
+  .ce [N]         centre the next N lines (1)
+  .rm N           the right margin
+  .bo [N]         bold the next N lines (1)
+  .ul [N]         underline the next N lines (1)
+  .sh heading     a section heading
+  .\"             a comment
+.fi
+
+In fill mode a blank line ends a paragraph with a blank line, and a line
+that starts with a space starts a new output line.
+.sh SEE ALSO
+.in 4
+man man

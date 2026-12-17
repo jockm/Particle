@@ -1,0 +1,42 @@
+.\" ParticleMan's manual: shell
+.bo 1
+.ce 1
+SHELL - ParticleMan's command line
+.sh DESCRIPTION
+.in 4
+The shell runs in core 0 and reads a line at a time. A word that isn't
+one of its commands names a program: prog/<name>.prg under /boot, or a
+path. Arguments are split at spaces; there are no quotes yet, and no
+pipes. Ctrl-C stops the program in the foreground, and Ctrl-\ stops one
+that has taken Ctrl-C for itself.
+.sh COMMANDS
+.in 4
+.nf
+help, ?                  the commands
+ps                       the processes
+fg [--fgoutput] <pid>    give pid the console, or let it print too
+bg <pid>                 mute pid and take the console back
+kill [--force] <pid>     stop pid, or reset its core at once
+echo <text>              print the text
+set <name> [value]       set a variable; without a value, remove it
+env [name]               the variables, or one
+clear                    clear the screen
+pwd, cd [dir]            the current directory (cd alone: /boot)
+ls [dir], stat <path>    a directory's entries; one's details
+mkdir <dir>, rmdir <dir> make or remove a directory
+cat <file>               print a file
+write <file> <text>      write a line to a file; append adds one
+cp <from> <to>           copy a file
+mv <from> <to>, rm <file>  move or remove a file
+console [device]         the console, or move it
+run [--window] <program> run it; with --window, in a window of its own
+<program> [args]         run a program
+&<program> [args]        run it in the background
+.fi
+.sh VARIABLES
+.in 4
+LINES and COLUMNS give the screen's size to programs that use the whole
+screen (24 and 80 when they aren't set): set LINES 40.
+.sh SEE ALSO
+.in 4
+man intro

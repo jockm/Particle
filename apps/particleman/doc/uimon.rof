@@ -1,0 +1,19 @@
+.\" ParticleMan's manual: uimon
+.bo 1
+.ce 1
+UIMON - the system, live, in a window
+.sh USAGE
+.in 4
+.nf
+uimon
+.fi
+.sh DESCRIPTION
+.in 4
+Opens a window of its own on ThinServer that shows the system: a row for
+each worker core and each task in core 0, with its state (running,
+waiting, loading, stopping or free), its program, and [FG] when it has
+the console, [WIN] when it has a window of its own; a gauge of the
+workers in use; and the time.
+
+Refresh reads it all again. With Auto on, uimon reads it once a second.
+Quit (or Ctrl-C) ends it. ps at the shell shows the same, once.

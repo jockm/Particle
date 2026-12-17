@@ -1453,6 +1453,17 @@ extension _Expressions on CodeGen {
       emitImmediate(targetReg, lenOff);
       emit('ADD     R$targetReg, R15');
       emit('LD32    R$targetReg, (R$targetReg)', "Dynamic len for open array '$baseName'");
+    } else if ((baseExpr is VarAccessNode &&
+            baseName.isNotEmpty &&
+            typeOf(baseName).isPtr &&
+            !arrayDims.containsKey(baseName) &&
+            !arrayLens.containsKey(baseName) &&
+            (locals.containsKey(baseName) || globals.contains(baseName))) ||
+        _refField(baseExpr)?.isArrayRef == true) {
+      // A heap array: its length is in the header just below it
+      genExpr(baseExpr, targetReg);
+      emit('SUB     R$targetReg, 4', 'Point to prefix header');
+      emit('LD32    R$targetReg, (R$targetReg)', "Heap array length for '$baseName'");
     } else if (baseExpr is MemberAccessNode) {
       final (parentT, _) = _getExprType(baseExpr.expr);
       final sName = cleanName(parentT);
@@ -1638,6 +1649,19 @@ extension _Expressions on CodeGen {
           emitImmediate(curReg, off);
           emit('ADD     R$curReg, R15');
           emit('LD32    R$curReg, (R$curReg)', "Base of open array slice '$baseName'");
+        } else if (baseName != null &&
+            baseExpr is VarAccessNode &&
+            typeOf(baseName).isPtr &&
+            !arrayDims.containsKey(baseName) &&
+            !arrayLens.containsKey(baseName) &&
+            (locals.containsKey(baseName) || globals.contains(baseName))) {
+          // A heap array reference: the slice starts in what it refers to
+          genExpr(baseExpr, curReg);
+          _checkGlobalRef(baseExpr, curReg);
+        } else if (_refField(baseExpr)?.isArrayRef == true) {
+          // A heap array held in a field
+          genExpr(baseExpr, curReg);
+          _checkFieldRef((baseExpr as MemberAccessNode).member, curReg);
         } else {
           _emitLvalueAddr(baseExpr, curReg);
         }

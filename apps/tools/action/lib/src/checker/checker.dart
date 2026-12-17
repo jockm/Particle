@@ -444,9 +444,16 @@ class Checker {
         }
       }
     }
-    // A field and a method of one name would make t.f(x) ambiguous
+    // A field and a method of one name would make t.f(x) ambiguous. And
+    // .len and .capacity are an array's and a string's: a field of either
+    // name would be hidden by them (t.len read as 0)
     for (final td in typeDefs) {
       for (final f in td.fields) {
+        if (f.name == 'len' || f.name == 'capacity') {
+          throw CompileError("type '${td.name}': a field can't be named '${f.name}', which is an "
+                  "array's and a string's (.${f.name}); give it another name")
+              .at(f.loc ?? td.loc);
+        }
         if (funcSignatures.containsKey(methodFuncName(td.name, f.name))) {
           throw CompileError("type '${td.name}' has both a field and a method named '${f.name}'")
               .at(f.loc ?? td.loc);

@@ -1,0 +1,30 @@
+.\" ParticleMan's manual: more
+.bo 1
+.ce 1
+MORE - show files a screen at a time
+.sh USAGE
+.in 4
+.nf
+more file ...
+.fi
+.sh DESCRIPTION
+.in 4
+A file that fits on the screen is printed as it is. A longer one is
+shown on the screen of its own, with a prompt on the last line that says
+how far through it you are. Long lines wrap, and a tab goes to the next
+multiple of 8. The screen's size is LINES and COLUMNS.
+.sh KEYS
+.in 4
+.nf
+Space, f, Page Down    the next screen (at the end: the next file)
+Enter, j, Down         the next line
+b, Page Up             the screen before
+k, Up                  the line before
+g, Home                the start
+G, End                 the end
+n                      the next file
+q, Escape, Ctrl-C      quit
+.fi
+.sh SEE ALSO
+.in 4
+man man (the same keys)
