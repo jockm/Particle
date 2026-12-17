@@ -10,7 +10,9 @@
 # compiler change may make a benchmark faster, never wrong or slower.
 # --update records the cycles of this run (the results must still match).
 # The hand-written ceilings in apps/bench/hand/ run beside them: what the
-# compiler could reach.
+# compiler could reach. Those in apps/bench/long/ (too long for bench-ghz,
+# which runs each program in apps/bench itself on the cores in HDL
+# simulation) are run too.
 import json
 import os
 import re
@@ -20,10 +22,13 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 RECORD = os.path.join(HERE, "action_bench.json")
 OUT = "build/bench_action"
+# psim's limit (its own is 10 million): more than the longest needs at -O0
+MAX_CYCLES = 200000000
 
 
 def run(psim, binary):
-    p = subprocess.run([psim, binary, "--registers"], capture_output=True, text=True, timeout=600)
+    p = subprocess.run([psim, binary, "--registers", "--max-cycles", str(MAX_CYCLES)],
+                       capture_output=True, text=True, timeout=600)
     r1 = re.search(r"\[SIM\] R1 = (0x[0-9A-F]+)", p.stdout)
     cycles = re.search(r"Simulation completed in (\d+) cycles", p.stdout)
     if p.returncode != 0 or not r1 or not cycles:
@@ -55,10 +60,13 @@ def main(argv):
     ok = True
     rows = []
     new = {}
-    for f in sorted(os.listdir(HERE)):
-        if not f.endswith(".act") or f.startswith("._"):
+    sources = [f for f in sorted(os.listdir(HERE))]
+    sources += [os.path.join("long", f) for f in sorted(os.listdir(os.path.join(HERE, "long")))]
+    for f in sources:
+        base = os.path.basename(f)
+        if not base.endswith(".act") or base.startswith("._"):
             continue
-        name = f[:-4]
+        name = base[:-4]
         binary = os.path.join(OUT, f"{name}.bin")
         b = subprocess.run([pbuild, os.path.join(HERE, f), "-o", binary], capture_output=True, text=True)
         if b.returncode != 0:

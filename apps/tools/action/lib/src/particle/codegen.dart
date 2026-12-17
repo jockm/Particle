@@ -61,6 +61,22 @@ class CodeGen extends Checker {
   Map<String, int> regLocals = {};
   List<int> savedRegs = [];
 
+  /// What is known of indexes here, and the locals that stand for an
+  /// array's length (bounds_facts.dart).
+  List<_IdxFact> idxFacts = [];
+
+  /// The assignment being generated is a statement of its own, so nothing
+  /// reads its value (set by genStmt, read and cleared by the `=` case).
+  bool _assignValueUnused = false;
+
+  /// Small functions inline (inline_small.dart): each one worked out (null
+  /// when not small), those being inlined now, and the current function's
+  /// volatile variables (with the program's), which an argument mayn't read.
+  final Map<String, _SmallFn?> smallFns = {};
+  final Set<String> inlining = {};
+  Set<String> volatileNames = {};
+  Map<String, String> lengthAliases = {};
+
   /// The bytes of the frame each local has (see [_allocateLocalFrame]).
   final Map<String, int> _localBytes = {};
   final List<(String, String)> strings = [];
@@ -1407,6 +1423,7 @@ class CodeGen extends Checker {
     currentFuncRet = (cleanType(func.retType), func.retPtr);
     asm.add(
         '; ------------------------------------------------------------------------------');
+    final funcStart = asm.length;
     asm.add('; Function: ${func.name}');
     asm.add(
         '; ------------------------------------------------------------------------------');
@@ -1441,6 +1458,15 @@ class CodeGen extends Checker {
     // Locals in registers (reg_locals.dart): R5-R10 are the caller's, so
     // those used are kept first (a bare main never returns: none kept)
     regLocals = _pickRegLocals(func);
+    idxFacts = [];
+    lengthAliases = _lengthAliases(func);
+    volatileNames = {for (final d in _dataDecls) if (d.isVolatile) d.name};
+    if (func.body != null) {
+      rewriteTree(func.body!, (x) {
+        if (x is VarDeclNode && x.isVolatile) volatileNames.add(x.name);
+        return x;
+      }, intoLambdas: true);
+    }
     if (regLocals.isNotEmpty && !(func.name == 'main' && !_fixedImage)) {
       savedRegs = regLocals.values.toList()..sort();
       for (final r in savedRegs) {
@@ -1469,7 +1495,15 @@ class CodeGen extends Checker {
       arrayDims.remove(pName);
       boundAddrs.remove(pName);
       borrowedParams.add(pName);
-      if (isOpenArr) {
+      if (isOpenArr && regLocals.containsKey(pName)) {
+        // Its address and length in registers (step 1b)
+        openArrays.add(pName);
+        emit('LD      R${regLocals[pName]}, R$rIdx', "Open array '$pName' in R${regLocals[pName]}");
+        rIdx++;
+        emit('LD      R${regLocals[lenName(pName)]}, R$rIdx',
+            "Its length in R${regLocals[lenName(pName)]}");
+        rIdx++;
+      } else if (isOpenArr) {
         openArrays.add(pName);
         _bindParamSlot(rIdx, pName, "Spill open array ptr '$pName'");
         rIdx++;
@@ -1495,7 +1529,9 @@ class CodeGen extends Checker {
     // Allocate the function's local stack frame
     _allocateLocalFrame(func.name, func.scopes);
     // The locals in registers start as 0, as the frame's words do
-    final paramNames = {for (final p in func.params) p.name};
+    final paramNames = {
+      for (final p in func.params) ...[p.name, if (p.isOpenArr) lenName(p.name)]
+    };
     for (final e in regLocals.entries) {
       if (!paramNames.contains(e.key)) emit('LD      R${e.value}, 0', "'${sourceName(e.key)}' in R${e.value}");
     }
@@ -1575,12 +1611,20 @@ class CodeGen extends Checker {
       emit('POP32   R14', 'Restore return address link');
       emit('RRET', 'Return to caller');
     }
+    // The peephole pass (step 7), but never over inline assembly
+    var hasAsm = false;
+    rewriteTree(func.body!, (x) {
+      if (x is AsmNode) hasAsm = true;
+      return x;
+    }, intoLambdas: true);
+    if (optimize && !hasAsm) _peephole(funcStart);
     asm.add('');
   }
 
   void genBlock(BlockNode block) {
     _enterBlock();
     for (final stmt in block.stmts) {
+      _factsBefore(stmt);
       genStmt(stmt);
     }
     _leaveBlock();

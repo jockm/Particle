@@ -1,0 +1,260 @@
+// Benchmark (Action; Road to fast Action, step 6): the search of
+// apps/particleman/prog/checkers, without its screen: from the opening, the
+// best score red can reach looking LookAhead moves ahead, with alpha-beta.
+// Many calls of small functions (isRed, onBoard, mayGo, add, ...), so it
+// measures what a call costs. Its code below the line is checkers' own,
+// copied as it was when this was made; the result is the score and the
+// number of positions looked at. In apps/bench/long, not apps/bench, as it
+// is too long for bench-ghz's runs on the cores in HDL simulation.
+
+// ---------------------------------------------------------------------------
+
+// A square holds one of these; a board is 64 of them, row 0 at the top
+const u8 Empty = 0;
+const u8 RedMan = 1;
+const u8 RedKing = 2;
+const u8 BlackMan = 3;
+const u8 BlackKing = 4;
+
+const u32 Red = 0;                  // You
+const u32 Black = 1;                // The computer
+
+const u32 MaxPath = 12;
+const u32 MaxMoves = 48;
+
+type Move {
+    u8 path[MaxPath];               // The squares: from, then each landing
+    u32 steps;                      // Squares in the path
+    u8 taken[MaxPath];              // The squares jumped over
+    u32 ntaken;
+}
+
+type Moves {
+    Move list[MaxMoves];
+    u32 n;
+}
+
+u8 board[64];
+u32 depth = 4;
+u32 quiet = 0;
+
+bool isRed(u8 p) {
+    return p == RedMan || p == RedKing;
+}
+
+bool isBlack(u8 p) {
+    return p == BlackMan || p == BlackKing;
+}
+
+bool isKing(u8 p) {
+    return p == RedKing || p == BlackKing;
+}
+
+bool owns(u32 side, u8 p) {
+    if (side == Red) return isRed(p);
+    return isBlack(p);
+}
+
+bool onBoard(s32 r, s32 c) {
+    return r >= 0 && r < 8 && c >= 0 && c < 8;
+}
+
+void setUp() {
+    for (u32 sq : 0..64) {
+        u32 r = sq / 8;
+        u32 c = sq % 8;
+        board[sq] = Empty;
+        if ((r + c) % 2 == 1) {
+            if (r < 3) board[sq] = BlackMan;
+            if (r > 4) board[sq] = RedMan;
+        }
+    }
+    quiet = 0;
+}
+
+// The four directions: up-left, up-right, down-left, down-right
+const s32 DR[4] = {-1, -1, 1, 1};
+const s32 DC[4] = {-1, 1, -1, 1};
+
+// Whether piece `p` may go in direction `d`
+bool mayGo(u8 p, u32 d) {
+    if (isKing(p)) return true;
+    if (p == RedMan) return d < 2;          // Up
+    return d >= 2;                          // Down
+}
+
+bool crowns(u8 p, u32 sq) {
+    return (p == RedMan && sq < 8) || (p == BlackMan && sq >= 56);
+}
+
+// Adds to `ms` the jumps that go on from `m` (a path so far, ending where
+// the piece `p` now stands on board `b`), each as long as it can be
+void jumps(u8 b[], u8 p, Move m, Moves ms) {
+    u32 at = m.path[m.steps - 1];
+    bool any = false;
+    if (m.steps < MaxPath) {
+        for (u32 d : 0..4) {
+            if (!mayGo(p, d)) continue;
+            s32 r = s32(at / 8) + DR[d];
+            s32 c = s32(at % 8) + DC[d];
+            s32 r2 = r + DR[d];
+            s32 c2 = c + DC[d];
+            if (!onBoard(r2, c2)) continue;
+            u32 over = u32(r * 8 + c);
+            u32 to = u32(r2 * 8 + c2);
+            if (b[to] != Empty || b[over] == Empty) continue;
+            if (isRed(b[over]) == isRed(p)) continue;
+            // Not a piece already taken on this path
+            bool again = false;
+            for (u32 i : 0..m.ntaken) {
+                if (m.taken[i] == over) again = true;
+            }
+            if (again) continue;
+            any = true;
+            Move next;
+            next.copyFrom(m);
+            next.path[next.steps] = to;
+            next.steps += 1;
+            next.taken[next.ntaken] = over;
+            next.ntaken += 1;
+            if (crowns(p, to)) {
+                add(ms, next);              // Crowned: the move ends
+            } else {
+                // The piece moves on: the square it left is empty
+                u8 was = b[at];
+                b[at] = Empty;
+                b[to] = p;
+                jumps(b, p, next, ms);
+                b[to] = Empty;
+                b[at] = was;
+            }
+        }
+    }
+    if (!any && m.ntaken > 0) add(ms, m);
+}
+
+void add(Moves ms, Move m) {
+    if (ms.n < MaxMoves) {
+        ms.list[ms.n].copyFrom(m);
+        ms.n += 1;
+    }
+}
+
+// Every legal move of `side` on `b`: the captures when there are any
+void legal(u8 b[], u32 side, Moves ms) {
+    ms.n = 0;
+    for (u32 sq : 0..64) {
+        if (!owns(side, b[sq])) continue;
+        Move m;
+        m.path[0] = sq;
+        m.steps = 1;
+        m.ntaken = 0;
+        jumps(b, b[sq], m, ms);
+    }
+    if (ms.n > 0) return;
+    for (u32 sq : 0..64) {
+        u8 p = b[sq];
+        if (!owns(side, p)) continue;
+        for (u32 d : 0..4) {
+            if (!mayGo(p, d)) continue;
+            s32 r = s32(sq / 8) + DR[d];
+            s32 c = s32(sq % 8) + DC[d];
+            if (!onBoard(r, c)) continue;
+            u32 to = u32(r * 8 + c);
+            if (b[to] != Empty) continue;
+            Move m;
+            m.path[0] = sq;
+            m.path[1] = to;
+            m.steps = 2;
+            m.ntaken = 0;
+            add(ms, m);
+        }
+    }
+}
+
+void play(u8 b[], Move m) {
+    u32 from = m.path[0];
+    u32 to = m.path[m.steps - 1];
+    u8 p = b[from];
+    b[from] = Empty;
+    for (u32 i : 0..m.ntaken) {
+        b[m.taken[i]] = Empty;
+    }
+    if (p == RedMan && to < 8) p = RedKing;
+    if (p == BlackMan && to >= 56) p = BlackKing;
+    b[to] = p;
+}
+
+// ---------------------------------------------------------------------------
+// The computer: alpha-beta search
+// ---------------------------------------------------------------------------
+
+// The board's worth to black: material, and men nearer crowning
+s32 worth(u8 b[]) {
+    s32 v = 0;
+    for (u32 sq : 0..64) {
+        s32 row = s32(sq / 8);
+        switch (b[sq]) {
+            case BlackMan:  v += 100 + row * 2;
+            case BlackKing: v += 160;
+            case RedMan:    v -= 100 + (7 - row) * 2;
+            case RedKing:   v -= 160;
+        }
+    }
+    return v;
+}
+
+const s32 Infinity = 1000000;
+
+// Each depth of the search keeps its moves here, not on the stack: a local
+// list would be cleared at every node
+Moves plies[12];
+
+// The best score `side` can reach, looking `left` moves ahead
+s32 search(u8 b[], u32 side, u32 left, s32 alpha, s32 beta) {
+    legal(b, side, plies[left]);
+    if (plies[left].n == 0) {
+        // No move: that side loses (sooner is worse)
+        if (side == Black) return -Infinity + s32(depth - left);
+        return Infinity - s32(depth - left);
+    }
+    if (left == 0) return worth(b);
+    u8 next[64];
+    if (side == Black) {
+        s32 best = -Infinity;
+        for (u32 i : 0..plies[left].n) {
+            for (u32 k : 0..64) {
+                next[k] = b[k];
+            }
+            play(next, plies[left].list[i]);
+            s32 v = search(next, Red, left - 1, alpha, beta);
+            if (v > best) best = v;
+            if (best > alpha) alpha = best;
+            if (alpha >= beta) break;
+        }
+        return best;
+    }
+    s32 best = Infinity;
+    for (u32 i : 0..plies[left].n) {
+        for (u32 k : 0..64) {
+            next[k] = b[k];
+        }
+        play(next, plies[left].list[i]);
+        s32 v = search(next, Black, left - 1, alpha, beta);
+        if (v < best) best = v;
+        if (best < beta) beta = best;
+        if (alpha >= beta) break;
+    }
+    return best;
+}
+
+u32 result;
+const u32 LookAhead = 4;
+
+void main() {
+    setUp();
+    depth = LookAhead;
+    s32 v = search(board, Red, LookAhead, -Infinity, Infinity);
+    result = u32(v) * 65536 + plies[LookAhead].n;
+    asm("LDI R14, _result\nLD32 R1, (R14)\nHALT");
+}

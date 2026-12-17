@@ -850,7 +850,7 @@ build/tools/action [options] source.act [more.act ...]
 | `-I DIR`, `--include-dir DIR` | Add a directory to search for `import` (repeatable). |
 | `-fbounds-check` | Enable run-time array bounds checks (the default). |
 | `-fno-bounds-check` | Disable run-time bounds checks. |
-| `-O0` | No optimisations: every local in the stack frame, as before the [Road to fast Action](road_to_fast_action.md). They are on by default (OPT-1); `-O0` is for comparing, or for finding a fault. |
+| `-O0` | No optimisations: every local in the stack frame, every call a call (no small function inlined) and every bounds check kept, as before the [Road to fast Action](road_to_fast_action.md). They are on by default (OPT-1); `-O0` is for comparing, or for finding a fault. |
 | `-freference-check` | Enable run-time reference checks (the default). |
 | `-fno-reference-check` | Disable run-time reference checks. |
 | `--stack-top ADDR` | The stack pointer the startup code sets (decimal or `0x` hex, a multiple of 4). Default: `0x00010000`. The stack grows down from it. |
@@ -942,6 +942,8 @@ With bounds checking on (the default), every array index is checked:
 | Heap array or string | the length or capacity stored in the heap header |
 | String write | capacity − 1, so the null terminator always fits |
 
+The compiler leaves out a check that can't fail ([Road to fast Action](road_to_fast_action.md), step 5): an index a test has just shown in range, as in `for (u32 i : 0..a.len) a[i] = 0;` or `while (j < n) { a[j] = 0; j += i; }` with `n = a.len`, or a constant index below a fixed array's length. The listing marks each one (`; a[j] is in range: no check`). `-O0` keeps every check.
+
 An out-of-range index executes `TRAP 15`. On hardware, trap 15 goes to its vector, so a `trap(15)` handler can report the fault. In psim, a `TRAP 15` instruction ends the run with exit status 15.
 
 `-fno-bounds-check`  removes the checks, which makes the code smaller and faster.
@@ -1007,7 +1009,7 @@ You need this when you write `asm(...)` blocks or link to hand-written assembly.
 |----------|------|
 | R0 | always zero |
 | R1–R4 | argument slots 1–4, in order. R1 holds the return value. R1–R4 hold tuple return values. |
-| R5–R10 | preserved: compiled code never uses them (callee-saved, as in the Particle specification) |
+| R5–R10 | preserved (callee-saved, as in the Particle specification): compiled code keeps some locals here, and an open-array parameter's address and length, saving those it uses on entry and restoring them on return ([Road to fast Action](road_to_fast_action.md), steps 1 and 1b) |
 | R13 | compiler scratch |
 | R14 | link register (return address) and compiler scratch. The `LOAD16`/`LOAD24`/`LOAD32` and `RCALL` macros and long `JUMP`s overwrite it. |
 | R15 | stack pointer, by software convention (grows downward; set by the startup code, see `--stack-top`) |
@@ -1016,7 +1018,7 @@ You need this when you write `asm(...)` blocks or link to hand-written assembly.
 - Indirect calls through function values use `JMP Rn, R14`.
 - Scalars are passed by value. Instances of user-defined types are passed by **address**. An open array takes **two** slots: data address, then length. A method's receiver (`this`) takes the first slot.
 - **Slots 1–4** go in R1–R4. **Slots 5 and up** go on the stack: before evaluating the arguments, the caller reserves 4 bytes per extra slot below its stack pointer, with slot 5 at the lowest address, and releases the area after the call. The callee finds slot 5 just above its saved return address.
-- **R5–R10 are preserved across calls**, because compiled code never uses them. Inline assembly and assembly routines must preserve them too. Assume R1–R4 and R11–R14 are clobbered.
+- **R5–R10 are preserved across calls**: a function that keeps a local in one saves it first and restores it before returning. Assembly routines must preserve them too. A function whose inline assembly names one of R5–R10 (or uses `XCHG`) keeps all its locals in its frame, so its `asm(...)` blocks may use them freely. Assume R1–R4 and R11–R14 are clobbered.
 - Labels: functions and globals are `_name`. Methods and static functions are `_Type.method` and lambdas `_outer.name`. A name in Action cannot contain `.`, so these never collide with a function's own name: a function may be called `Point_move` alongside the method `Point.move`. The versions of an overloaded function add `..` and their parameter types (`_twice..u8`).
 - **Trap handlers** are jumped to from their vector after `FAST_ENTER_TRAP` swaps R1–R14 with the shadow registers, so the interrupted code's registers are untouched. A handler keeps no return address of its own: it ends with `FAST_EXIT_TRAP`, which swaps the registers back and returns to the interrupted code.
 

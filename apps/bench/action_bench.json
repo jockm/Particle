@@ -1,18 +1,22 @@
 {
+  "checkers": {
+    "cycles": 8124585,
+    "r1": "0x00040007"
+  },
   "hash": {
-    "cycles": 27682,
+    "cycles": 26131,
     "r1": "0xF8F9C1E4"
   },
   "particles": {
-    "cycles": 60423,
+    "cycles": 57616,
     "r1": "0xEB14151E"
   },
   "qsort": {
-    "cycles": 55535,
+    "cycles": 52282,
     "r1": "0x00000001"
   },
   "sieve": {
-    "cycles": 47454,
+    "cycles": 24523,
     "r1": "0x0000006D"
   }
 }

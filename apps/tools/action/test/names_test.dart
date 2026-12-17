@@ -15,7 +15,10 @@ void main() {
   final integer = File('$libDir/integer.act').readAsStringSync();
   final strings = File('$libDir/string.act').readAsStringSync();
 
-  String build(String src) => compileSource(src, extraFiles: {'integer.act': integer, 'string.act': strings});
+  // -O0: these tests look at the labels calls go to, and a small function
+  // would be inlined, with no call (Road to fast Action, step 6)
+  String build(String src) =>
+      compileSource(src, extraFiles: {'integer.act': integer, 'string.act': strings}, optimize: false);
 
   String? errorOf(String src) {
     try {

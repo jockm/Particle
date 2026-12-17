@@ -282,7 +282,8 @@ void main() {
     });
 
     test('a function of the same name is used instead', () {
-      final asm = compileSource('u32 peek32(u32 a) { return a; }\nvoid main() { u32 v = peek32(3); }');
+      // -O0: peek32 is small, and would be inlined (step 6)
+      final asm = compileSource('u32 peek32(u32 a) { return a; }\nvoid main() { u32 v = peek32(3); }', optimize: false);
       expect(asm, contains('RCALL   _peek32'));
     });
   });

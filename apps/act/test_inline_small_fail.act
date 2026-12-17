@@ -1,0 +1,22 @@
+// test_inline_small_fail: an argument that may trap goes in place of its
+// parameter only when the body reads the parameter on every path (Road to
+// fast Action, step 6). Here `x` is read only when `k > 3`, so the call is
+// kept, and the argument, one past the end of the array, is evaluated and
+// must stop with TRAP 15. Listed in ACT_TRAP_TESTS in the Makefile, which
+// requires exit 15 from that check.
+
+bool over(u32 x, u32 k) {
+    if (k > 3) return x > 100;
+    return false;
+}
+
+u32 xs[4];
+
+void main() {
+    u32 i = 4;
+    // xs[4]: index 4 >= length 4 -> MUST trigger TRAP 15
+    bool b = over(xs[i], 0);
+
+    // If the bounds check failed to fire, this TRAP 0 runs (test failure)
+    trap(0);
+}

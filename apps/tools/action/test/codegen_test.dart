@@ -96,11 +96,13 @@ void main() {
     test('continue in loops goes to the next iteration', () {
       final asm = compileSource(wrapMain('''
         u32 i = 0;
-        while (i < 3) { i += 1; continue; }
-        for (u32 j : 0..3) { continue; }
+        while (i < 3) { i += 1; if (i == 1) { continue; } i += 2; }
+        for (u32 j : 0..3) { if (j == 1) { continue; } i += j; }
       '''));
       // A while loop's test is below its body (Road to fast Action, step 3):
-      // continue goes to it; a for loop's continue goes to its step
+      // continue goes to it; a for loop's continue goes to its step. (A
+      // continue that ends the body is a jump to the next line: the
+      // peephole pass of step 7 takes it out.)
       expect(asm, matches(r'JUMP    \._while_test_\d+ +; Continue: next loop iteration'));
       expect(asm, matches(r'JUMP    \._for_step_\d+ +; Continue: next loop iteration'));
       // Without the optimisations, as before
@@ -119,7 +121,7 @@ void main() {
   group('calls', () {
     test('arguments past the fourth go on the stack', () {
       final asm = compileSource('''
-        u32 six(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { return e + f; }
+        u32 six(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { u32 s = e + f; return s; }
         void main() { u32 r = six(1, 2, 3, 4, 5, 6); }
       ''');
       expect(asm, contains('Reserve 8 bytes for stack arguments'));
@@ -265,7 +267,7 @@ void main() {
       final asm = compileSource('''
         u16 yield(u32 a, u32 b) { return a; }
         void main() { yield(1, 2); }
-      ''');
+      ''', optimize: false); // Small, so inlined at -O1 (step 6)
       expect(asm, contains('RCALL   _yield'));
     });
   });
@@ -785,6 +787,188 @@ u32 main() { return f(); }
 '''), 'f');
       expect(body, contains('PUSH32  R5'));
       expect(body, contains('ADD     R14, R15'), reason: "the array's address is in the frame");
+    });
+  });
+
+  group('open arrays in registers (Road to fast Action, step 1b)', () {
+    test('an array only indexed keeps its address and length in registers', () {
+      // a[i / 2]: an index no test proves, so it keeps its check (step 5)
+      final body = functionBody(compileSource('''
+u32 sum(u8 a[]) {
+    u32 s = 0;
+    for (u32 i : 0..a.len) { s += a[i / 2]; }
+    return s;
+}
+u32 main() { u8 b[3]; return sum(b); }
+'''), 'sum');
+      expect(body, contains("Open array 'a' in R"));
+      expect(body, contains('Its length in R'));
+      expect(body, isNot(contains('Spill open array')));
+      // The loop reads neither word from the frame, and still checks the index
+      final from = body.indexOf('._for_body');
+      final loop = body.substring(from, body.indexOf('._for_end', from));
+      expect(loop, isNot(contains('R15')));
+      expect(loop, contains('TRAP    15'));
+    });
+
+    test('an array passed on keeps both its words in the frame', () {
+      final body = functionBody(compileSource('''
+u32 first(u8 a[]) { return a[0]; }
+u32 f(u8 a[]) {
+    u32 s = 0;
+    for (u32 i : 0..a.len) { s += a[i]; }
+    return s + first(a);
+}
+u32 main() { u8 b[3]; return f(b); }
+'''), 'f');
+      expect(body, contains("Spill open array ptr 'a'"));
+      expect(body, contains("Spill open array len 'a'"));
+      expect(body, isNot(contains('Its length in R')));
+    });
+
+    test('-O0 keeps an open array in the frame', () {
+      final body = functionBody(compileSource('''
+u32 sum(u8 a[]) {
+    u32 s = 0;
+    for (u32 i : 0..a.len) { s += a[i]; }
+    return s;
+}
+u32 main() { u8 b[3]; return sum(b); }
+''', optimize: false), 'sum');
+      expect(body, contains("Spill open array ptr 'a'"));
+    });
+  });
+
+  group('small functions inline (Road to fast Action, step 6)', () {
+    const src = '''
+const u8 RedMan = 1;
+const u8 RedKing = 2;
+bool isRed(u8 p) { return p == RedMan || p == RedKing; }
+bool late(u32 x, u32 k) { if (k > 3) return x > 100; return false; }
+u32 next() { return 4; }
+u32 f(u8 b[], u32 i) {
+    u32 n = 0;
+    if (isRed(b[i])) n += 1;
+    if (late(b[i], i)) n += 2;
+    if (isRed(u8(next()))) n += 4;
+    return n;
+}
+u32 main() { u8 b[8]; return f(b, 2); }
+''';
+
+    test('a small function\'s body goes in place of its call', () {
+      final body = functionBody(compileSource(src), 'f');
+      expect(body, contains('; isRed(...) inline'));
+      // isRed(b[i]) inline (b[i] may trap, but isRed reads p on every
+      // path); only isRed(u8(next())) is a call
+      expect(RegExp('RCALL   _isRed').allMatches(body).length, 1);
+    });
+
+    test('an argument that may trap where the parameter may not be read keeps the call', () {
+      final body = functionBody(compileSource(src), 'f');
+      expect(body, contains('RCALL   _late'));
+    });
+
+    test('an argument that is a call keeps the call', () {
+      final body = functionBody(compileSource(src), 'f');
+      // next() runs once, before isRed; its own body is a constant, inlined
+      expect(body, contains('RCALL   _isRed'));
+    });
+
+    test('-O0 keeps every call', () {
+      final body = functionBody(compileSource(src, optimize: false), 'f');
+      expect(body, isNot(contains('inline')));
+      expect(RegExp('RCALL   _isRed').allMatches(body).length, 2);
+    });
+  });
+
+  group('waste left out (Road to fast Action, step 7)', () {
+    test('sieve\'s inner loop: no copies, the index used in its register', () {
+      final body = functionBody(compileSource('''
+u32 clear(u8 a[], u32 i) {
+    u32 n = a.len;
+    u32 j = i + i;
+    while (j < n) {
+        a[j] = 0;
+        j += i;
+    }
+    return j;
+}
+u32 main() { u8 b[9]; return clear(b, 2); }
+'''), 'clear');
+      final from = body.indexOf('._while_body');
+      final loop = body.substring(from, body.indexOf('._while_end', from));
+      final code = loop.split('\n').where((l) => l.startsWith('    ') && !l.trim().startsWith(';')).toList();
+      // LD, ADD, ST8, ADD in the body; LD, SLT, JUMP.NZ in the test
+      expect(code.length, 7, reason: loop);
+      expect(loop, isNot(contains('The value of the assignment')));
+    });
+
+    test('a return at the end needs no jump to the epilogue', () {
+      final body = functionBody(compileSource('''
+u32 f(u32 x) { return x + 1; }
+u32 main() { return f(2); }
+'''), 'f');
+      expect(body, isNot(contains('JUMP    ._epilogue_f')));
+      final plain = functionBody(compileSource('''
+u32 f(u32 x) { return x + 1; }
+u32 main() { return f(2); }
+''', optimize: false), 'f');
+      expect(plain, contains('JUMP    ._epilogue_f'));
+    });
+
+    test('inline assembly is left exactly as written', () {
+      final body = functionBody(compileSource('''
+u32 f(u32 x) {
+    asm("LD R1, R1");
+    asm("LD R1, R1");
+    return x;
+}
+u32 main() { return f(2); }
+'''), 'f');
+      expect(RegExp(r'LD R1, R1').allMatches(body).length, 2);
+    });
+  });
+
+  group('bounds checks that can\'t fail (Road to fast Action, step 5)', () {
+    const src = '''
+u32 clear(u8 a[]) {
+    u32 n = a.len;
+    u32 c = 0;
+    u32 j = 0;
+    while (j < n) {
+        a[j] = 0;
+        j += 1;
+        c += a[j];
+    }
+    return c;
+}
+u32 main() { u8 b[3]; return clear(b); }
+''';
+
+    test('an index tested against the length needs no check until it changes', () {
+      final body = functionBody(compileSource(src), 'clear');
+      expect(body, contains('; a[j] is in range: no check'));
+      // a[j] after 'j += 1' keeps its check: one check left
+      expect(RegExp('TRAP    15').allMatches(body).length, 1);
+    });
+
+    test('-O0 keeps every check', () {
+      final body = functionBody(compileSource(src, optimize: false), 'clear');
+      expect(body, isNot(contains('no check')));
+      expect(RegExp('TRAP    15').allMatches(body).length, 2);
+    });
+
+    test('a for loop over a fixed array, and a constant index, need no check', () {
+      final body = functionBody(compileSource('''
+u32 f() {
+    u32 t[5];
+    for (u32 i : 0..t.len) { t[i] = i; }
+    return t[4];
+}
+u32 main() { return f(); }
+'''), 'f');
+      expect(body, isNot(contains('TRAP    15')));
     });
   });
 
