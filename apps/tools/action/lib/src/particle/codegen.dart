@@ -64,6 +64,10 @@ class CodeGen extends Checker {
   /// What is known of indexes here, and the locals that stand for an
   /// array's length (bounds_facts.dart).
   List<_IdxFact> idxFacts = [];
+
+  /// The assignment being generated is a statement of its own, so nothing
+  /// reads its value (set by genStmt, read and cleared by the `=` case).
+  bool _assignValueUnused = false;
   Map<String, String> lengthAliases = {};
 
   /// The bytes of the frame each local has (see [_allocateLocalFrame]).
@@ -1412,6 +1416,7 @@ class CodeGen extends Checker {
     currentFuncRet = (cleanType(func.retType), func.retPtr);
     asm.add(
         '; ------------------------------------------------------------------------------');
+    final funcStart = asm.length;
     asm.add('; Function: ${func.name}');
     asm.add(
         '; ------------------------------------------------------------------------------');
@@ -1592,6 +1597,13 @@ class CodeGen extends Checker {
       emit('POP32   R14', 'Restore return address link');
       emit('RRET', 'Return to caller');
     }
+    // The peephole pass (step 7), but never over inline assembly
+    var hasAsm = false;
+    rewriteTree(func.body!, (x) {
+      if (x is AsmNode) hasAsm = true;
+      return x;
+    }, intoLambdas: true);
+    if (optimize && !hasAsm) _peephole(funcStart);
     asm.add('');
   }
 

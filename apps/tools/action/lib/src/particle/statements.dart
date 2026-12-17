@@ -103,6 +103,7 @@ extension _Statements on CodeGen {
           _genStringCopy(VarAccessNode(stmt.name), init, cap);
           return;
         }
+        if (_genIntoRegLocal(stmt.name, init)) return;
         genExpr(init, 1);
         if (!stmt.isPtr && stmt.dimExprs.isEmpty) _normalizeBool(stmt.typeName, init, 1);
         final name = stmt.name;
@@ -186,7 +187,17 @@ extension _Statements on CodeGen {
       }
       return;
     } else if (stmt is ExprStmtNode) {
-      genExpr(stmt.expr, 1);
+      final e = stmt.expr;
+      final lhsReg = e is CompoundAssignNode && e.lhs is VarAccessNode ? regLocals[(e.lhs as VarAccessNode).name] : null;
+      if (optimize && lhsReg != null) {
+        // Nothing reads its value: the operation on the register only (step 7)
+        e as CompoundAssignNode;
+        _genCompoundInReg(e.lhs as VarAccessNode, e.op.substring(0, e.op.length - 1), e.rhs, lhsReg);
+        return;
+      }
+      _assignValueUnused = optimize && e is BinaryOpNode && e.op == '=';
+      genExpr(e, 1);
+      _assignValueUnused = false;
     } else if (stmt is YieldNode) {
       // yield(task, step): task.lc = step; return PK_YIELDED; case step:
       // Step value first: loading it may need R14 (LOAD macro)
@@ -354,12 +365,16 @@ extension _Statements on CodeGen {
       final endVarName = loopEndName(stmt.varName);
 
       // 1. Initialize induction variable
-      genExpr(stmt.startExpr, 1);
-      _storeLocal(stmt.varName, 1, "Init for-loop var '${stmt.varName}'");
+      if (!_genIntoRegLocal(stmt.varName, stmt.startExpr)) {
+        genExpr(stmt.startExpr, 1);
+        _storeLocal(stmt.varName, 1, "Init for-loop var '${stmt.varName}'");
+      }
 
       // 2. Evaluate upper bound once and store into pre-allocated slot
-      genExpr(stmt.endExpr, 1);
-      _storeLocal(endVarName, 1, "Cache upper bound for loop '${stmt.varName}'");
+      if (!_genIntoRegLocal(endVarName, stmt.endExpr)) {
+        genExpr(stmt.endExpr, 1);
+        _storeLocal(endVarName, 1, "Cache upper bound for loop '${stmt.varName}'");
+      }
 
       if (optimize) {
         _genForTestBelow(stmt, endVarName, lblEnd);

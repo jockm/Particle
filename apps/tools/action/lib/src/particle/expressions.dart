@@ -77,7 +77,9 @@ extension _Expressions on CodeGen {
     }
 
     // 2. Evaluate flat offset across indices
-    // We accumulate into R{idx_scratch}
+    // We accumulate into R{idx_scratch}. A single index in a register local
+    // that needs no check is used where it is (step 7)
+    int? direct;
     for (var dimIdx = 0; dimIdx < idxList.length; dimIdx++) {
       final idxExpr = idxList[dimIdx];
       if (dimIdx > 0) {
@@ -85,15 +87,23 @@ extension _Expressions on CodeGen {
         stackOffset += 4;
       }
 
-      // Evaluate current index into R3
-      genExpr(idxExpr, 3);
-
       // Runtime Bounds Check with TRAP 15 (use R13 to avoid clobbering);
       // none where a test has just shown the index in range (step 5)
       final proven = boundsCheck && idxList.length == 1 && _indexProven(baseNode, idxExpr, isOpen, dims);
       if (proven) {
         emit('; ${baseName ?? ''}[${idxExpr is VarAccessNode ? idxExpr.name : idxExpr is IntLitNode ? idxExpr.val : ''}] is in range: no check');
       }
+      if (optimize &&
+          idxList.length == 1 &&
+          (proven || !boundsCheck) &&
+          idxExpr is VarAccessNode &&
+          regLocals.containsKey(idxExpr.name)) {
+        direct = regLocals[idxExpr.name];
+        continue;
+      }
+
+      // Evaluate current index into R3
+      genExpr(idxExpr, 3);
       if (boundsCheck && !proven) {
         final lblInBounds = newLabel('in_bounds');
         if (isOpen && dimIdx == 0) {
@@ -198,6 +208,10 @@ extension _Expressions on CodeGen {
       remainingStride *= d;
     }
     final stride = leafElemSz * remainingStride;
+    if (direct != null && stride != 1) {
+      emit('LD      R$idxScratch, R$direct', 'Initialize flat index');
+      direct = null;
+    }
 
     if (stride == 2) {
       emit('SHIFTL  R$idxScratch, 1', 'Scale index by 2');
@@ -221,7 +235,7 @@ extension _Expressions on CodeGen {
                 (boundAddrs.containsKey(baseName) ||
                     locals.containsKey(baseName) ||
                     globals.contains(baseName))));
-    if (!baseIsLoad) {
+    if (!baseIsLoad && direct == null) {
       emit('PUSH32  R$idxScratch', 'Save flat index across base address computation');
       stackOffset += 4;
     }
@@ -274,13 +288,13 @@ extension _Expressions on CodeGen {
     }
 
     // Restore accumulated index
-    if (!baseIsLoad) {
+    if (!baseIsLoad && direct == null) {
       emit('POP32   R$idxScratch', 'Restore flat index');
       stackOffset -= 4;
     }
 
     // 5. Add offset to base address
-    emit('ADD     R$addrReg, R$idxScratch', 'Indexed element address');
+    emit('ADD     R$addrReg, R${direct ?? idxScratch}', 'Indexed element address');
     // An element of an array of references is one address
     if (refElems) return (baseType, leafElemSz);
     // A string's elements are bytes
@@ -1112,6 +1126,9 @@ extension _Expressions on CodeGen {
       return;
     }
     if (expr.op == '=') {
+      // A statement of its own: nothing reads its value (step 7)
+      final unused = _assignValueUnused;
+      _assignValueUnused = false;
       final left = expr.left;
       final right = expr.right;
       final cap = _fixedStringCap(left);
@@ -1119,6 +1136,7 @@ extension _Expressions on CodeGen {
         _genStringCopy(left, right, cap);
         return;
       }
+      if (unused && left is VarAccessNode && _genIntoRegLocal(left.name, right)) return;
       Object? targetType;
       if (left is VarAccessNode || left is MemberAccessNode || left is ArrayAccessNode) {
         final (lt, lp) = _getExprType(left);
@@ -1166,7 +1184,7 @@ extension _Expressions on CodeGen {
             emitImmediateKeepR14(1, right is IntLitNode ? right.val : constants[(right as VarAccessNode).name]!);
           }
           _emitStoreTyped(14, src, tName, false);
-          if (src != 1) emit('LD      R1, R$src', 'The value of the assignment');
+          if (src != 1 && !unused) emit('LD      R1, R$src', 'The value of the assignment');
           return;
         }
         emit('PUSH32  R1', 'Preserve RHS');
@@ -2145,6 +2163,16 @@ extension _Expressions on CodeGen {
     } else {
       emit('ST32     (R$addrReg), R$src');
     }
+  }
+
+  /// Puts [value] straight into register local [name], when it is only a
+  /// load (a literal, a constant, a variable): no copy through R1 (step 7).
+  /// False, with nothing emitted, otherwise.
+  bool _genIntoRegLocal(String name, AstNode value) {
+    final r = regLocals[name];
+    if (!optimize || r == null || !_isLoadOnly(value)) return false;
+    genExpr(value, r);
+    return true;
   }
 
   /// `x op= rhs` with x in register [r]: the operation on it directly, with

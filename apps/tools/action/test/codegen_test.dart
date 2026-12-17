@@ -96,11 +96,13 @@ void main() {
     test('continue in loops goes to the next iteration', () {
       final asm = compileSource(wrapMain('''
         u32 i = 0;
-        while (i < 3) { i += 1; continue; }
-        for (u32 j : 0..3) { continue; }
+        while (i < 3) { i += 1; if (i == 1) { continue; } i += 2; }
+        for (u32 j : 0..3) { if (j == 1) { continue; } i += j; }
       '''));
       // A while loop's test is below its body (Road to fast Action, step 3):
-      // continue goes to it; a for loop's continue goes to its step
+      // continue goes to it; a for loop's continue goes to its step. (A
+      // continue that ends the body is a jump to the next line: the
+      // peephole pass of step 7 takes it out.)
       expect(asm, matches(r'JUMP    \._while_test_\d+ +; Continue: next loop iteration'));
       expect(asm, matches(r'JUMP    \._for_step_\d+ +; Continue: next loop iteration'));
       // Without the optimisations, as before
@@ -834,6 +836,54 @@ u32 sum(u8 a[]) {
 u32 main() { u8 b[3]; return sum(b); }
 ''', optimize: false), 'sum');
       expect(body, contains("Spill open array ptr 'a'"));
+    });
+  });
+
+  group('waste left out (Road to fast Action, step 7)', () {
+    test('sieve\'s inner loop: no copies, the index used in its register', () {
+      final body = functionBody(compileSource('''
+u32 clear(u8 a[], u32 i) {
+    u32 n = a.len;
+    u32 j = i + i;
+    while (j < n) {
+        a[j] = 0;
+        j += i;
+    }
+    return j;
+}
+u32 main() { u8 b[9]; return clear(b, 2); }
+'''), 'clear');
+      final from = body.indexOf('._while_body');
+      final loop = body.substring(from, body.indexOf('._while_end', from));
+      final code = loop.split('\n').where((l) => l.startsWith('    ') && !l.trim().startsWith(';')).toList();
+      // LD, ADD, ST8, ADD in the body; LD, SLT, JUMP.NZ in the test
+      expect(code.length, 7, reason: loop);
+      expect(loop, isNot(contains('The value of the assignment')));
+    });
+
+    test('a return at the end needs no jump to the epilogue', () {
+      final body = functionBody(compileSource('''
+u32 f(u32 x) { return x + 1; }
+u32 main() { return f(2); }
+'''), 'f');
+      expect(body, isNot(contains('JUMP    ._epilogue_f')));
+      final plain = functionBody(compileSource('''
+u32 f(u32 x) { return x + 1; }
+u32 main() { return f(2); }
+''', optimize: false), 'f');
+      expect(plain, contains('JUMP    ._epilogue_f'));
+    });
+
+    test('inline assembly is left exactly as written', () {
+      final body = functionBody(compileSource('''
+u32 f(u32 x) {
+    asm("LD R1, R1");
+    asm("LD R1, R1");
+    return x;
+}
+u32 main() { return f(2); }
+'''), 'f');
+      expect(RegExp(r'LD R1, R1').allMatches(body).length, 2);
     });
   });
 

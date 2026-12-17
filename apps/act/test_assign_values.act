@@ -1,0 +1,79 @@
+// test_assign_values: an assignment is a value only where something reads
+// it (Road to fast Action, step 7). A statement's own assignment needn't
+// copy its value; one inside an expression must. Also: a value put
+// straight into a register local (a declaration, `=`, a for loop's start
+// and end); an index used in its register, for elements of 1, 2 and 4
+// bytes; a return that ends a function; a continue that ends a loop.
+// Passes with trap(0); fails with trap(15).
+
+u32 g;
+
+u32 chained() {
+    u32 a = 0;
+    u32 b = 0;
+    u32 c = 0;
+    a = b = 7;
+    c = (a = a + 1) * 2;
+    u32 d = (b += 3) + 1;
+    g = c;
+    return a * 1000000 + b * 10000 + c * 100 + d;
+}
+
+u32 counted() {
+    u32 x = 0;
+    u32 n = 0;
+    while ((x += 2) < 9) {
+        n += 1;
+    }
+    return x * 10 + n;
+}
+
+u32 sizes(u8 bs[], u16 hs[], u32 ws[]) {
+    u32 s = 0;
+    for (u32 i : 0..bs.len) {
+        bs[i] = i;
+        s += bs[i];
+    }
+    for (u32 i : 0..hs.len) {
+        hs[i] = i * 300;
+        s += hs[i];
+    }
+    for (u32 i : 0..ws.len) {
+        ws[i] = i * 70000;
+        s += ws[i];
+    }
+    return s;
+}
+
+u32 starts(u32 lo, u32 hi) {
+    u32 s = 0;
+    for (u32 i : lo..hi) {
+        if (i == 5) {
+            continue;
+        }
+        s += i;
+    }
+    for (u32 k : lo..hi) {
+        s += k;
+        continue;
+    }
+    return s;
+}
+
+void main() {
+    u32 ok = 1;
+    if (chained() != 8 * 1000000 + 10 * 10000 + 16 * 100 + 11) ok = 0;
+    if (g != 16) ok = 0;
+    if (counted() != 100 + 4) ok = 0;
+    u8 bs[5];
+    u16 hs[4];
+    u32 ws[3];
+    if (sizes(bs, hs, ws) != 10 + 1800 + 210000) ok = 0;
+    if (hs[3] != 900 || ws[2] != 140000 || bs[4] != 4) ok = 0;
+    if (starts(3, 8) != (3 + 4 + 6 + 7) + (3 + 4 + 5 + 6 + 7)) ok = 0;
+
+    if (ok == 1) {
+        trap(0);
+    }
+    trap(15);
+}
