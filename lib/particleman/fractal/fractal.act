@@ -1,0 +1,48 @@
+// lib/particleman/fractal/fractal.act
+// The fractal package (phase 11): the Mandelbrot set's arithmetic, shared by
+// uimand and mandel. The cores have no floating point, so numbers are fixed
+// point, 8.24 (a number times 2^24): enough for a zoom of about a million.
+
+package fractal;
+
+pub const s32 One = 0x1000000;      // 1.0 in 8.24
+
+// a * b in 8.24, from 16-bit halves (the cores multiply 32 by 32 to 32)
+pub s32 mul(s32 a, s32 b) {
+    bool negative = (a < 0) != (b < 0);
+    u32 ua = u32(a);
+    if (a < 0) ua = u32(-a);
+    u32 ub = u32(b);
+    if (b < 0) ub = u32(-b);
+    u32 ah = ua >> 16;
+    u32 al = ua & 0xFFFF;
+    u32 bh = ub >> 16;
+    u32 bl = ub & 0xFFFF;
+    u32 r = ((ah * bh) << 8) + ((ah * bl + al * bh) >> 8) + ((al * bl) >> 24);
+    if (negative) return -s32(r);
+    return s32(r);
+}
+
+// How many iterations the point (cx, cy) takes to escape; maxIter if it
+// doesn't
+pub u32 escape(s32 cx, s32 cy, u32 maxIter) {
+    s32 x = 0;
+    s32 y = 0;
+    for (u32 i : 0..maxIter) {
+        s32 x2 = mul(x, x);
+        s32 y2 = mul(y, y);
+        if (x2 + y2 > 4 * One) return i;
+        y = 2 * mul(x, y) + cy;
+        x = x2 - y2 + cx;
+    }
+    return maxIter;
+}
+
+const string Shades = " .:-=+*%@";
+
+// The character for a point that took `it` iterations of `maxIter`: from
+// ' ' (escaped at once) to '@', and '#' for a point that stays
+pub u8 shade(u32 it, u32 maxIter) {
+    if (it >= maxIter) return '#';
+    return Shades[(it * 9) / maxIter];
+}

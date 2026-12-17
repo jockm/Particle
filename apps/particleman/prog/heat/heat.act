@@ -1,0 +1,298 @@
+// apps/particleman/prog/heat/heat.act
+// heat (phase 11): heat spreading along a bar of 60 cells, its left end
+// held at 100 degrees and its right end at 0, the bar cut into parts on
+// processes of their own that pass their edges to each other each step.
+//
+//   heat [-w workers] [steps]
+//
+// The program is the first part; it spawns the second, which spawns the
+// third (PM-708: each talks to its neighbours both ways), so the parts make
+// a chain. The chain says how long it grew, a part on each worker it could
+// get, and the program shares the cells out. Each step every part sends its
+// end cells to its neighbours and takes theirs, then works out its cells'
+// new temperatures: a cell moves a quarter of the way towards the mean of
+// its neighbours. Every tenth of the steps the parts send their cells up
+// the chain and the program prints the bar, shaded, and the temperature
+// at its middle; at the end it tells the chain to stop, and waits for the
+// answer, so the parts' last lines come before its own. The arithmetic is in hundredths of a degree, in whole
+// numbers, so the bar is the same however many parts it is cut into: -w 1
+// works it alone. Steps: 10 to 100000, 1200 when not given.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+const u32 Cells = 60;
+const u32 MaxPart = 30;             // Cells / 2: the most a part has when there are two or more
+const s32 Hot = 10000;              // 100.00 degrees
+const s32 Cold = 0;
+
+// What goes along the chain
+const u32 Setup = 1;                // index: the part's; n: how many parts are wanted
+const u32 Count = 2;                // n: parts from the sender to the end of the chain
+const u32 Start = 3;                // n: the parts; v[0] the steps, v[1] how often to report
+const u32 Edge = 4;                 // v[0]: the sender's end cell
+const u32 Data = 5;                 // index: whose; n: its cells, in v
+const u32 Done = 6;                 // The end: passed down the chain, and answered back up
+
+type Msg {
+    u32 kind;
+    u32 index;
+    u32 n;
+    s32 v[30];
+}
+
+string args[8][32];
+Msg msg;
+s32 cur[60];                        // This part's cells (each process has its own)
+s32 nxt[60];
+u32 count;                          // How many
+s32 bar[60];                        // The program's: the whole bar, to print
+
+// The first cell and the number of cells of part `index` of `parts`
+(u32, u32) slice(u32 index, u32 parts) {
+    u32 each = Cells / parts;
+    u32 extra = Cells % parts;
+    u32 first = index * each;
+    if (index < extra) {
+        first += index;
+        each += 1;
+    } else {
+        first += extra;
+    }
+    return (first, each);
+}
+
+// One step of this part's cells, between `left` and `right`
+void relax(s32 left, s32 right) {
+    for (u32 j : 0..count) {
+        s32 l = left;
+        if (j > 0) l = cur[j - 1];
+        s32 r = right;
+        if (j + 1 < count) r = cur[j + 1];
+        nxt[j] = cur[j] + (l - 2 * cur[j] + r) / 4;
+    }
+    for (u32 j : 0..count) {
+        cur[j] = nxt[j];
+    }
+}
+
+void edgeMsg(s32 v) {
+    msg.kind = Edge;
+    msg.v[0] = v;
+}
+
+// A part on another worker. Its left neighbour gives it its place; it
+// spawns the next part if more are wanted and a worker is free, says how
+// long the chain is from it on, then steps with its neighbours.
+process part(in chan<Msg> fromLeft, out chan<Msg> toLeft) {
+    fromLeft.recv(msg);
+    u32 index = msg.index;
+    u32 want = msg.n;
+    (out chan<Msg> toRight, in chan<Msg> rightIn) = chan<Msg>.create();
+    (out chan<Msg> rightOut, in chan<Msg> fromRight) = chan<Msg>.create();
+    bool right = index + 1 < want && spawn part(rightIn, rightOut);
+    u32 here = 1;
+    if (right) {
+        msg.kind = Setup;
+        msg.index = index + 1;
+        msg.n = want;
+        toRight.send(msg);
+        fromRight.recv(msg);
+        here += msg.n;
+    }
+    msg.kind = Count;
+    msg.n = here;
+    toLeft.send(msg);
+
+    fromLeft.recv(msg);                         // Start
+    u32 parts = msg.n;
+    u32 steps = u32(msg.v[0]);
+    u32 every = u32(msg.v[1]);
+    if (right) toRight.send(msg);
+    (_, count) = slice(index, parts);
+    for (u32 j : 0..count) {
+        cur[j] = Cold;
+    }
+    for (u32 s : 0..steps) {
+        edgeMsg(cur[0]);
+        toLeft.send(msg);
+        if (right) {
+            edgeMsg(cur[count - 1]);
+            toRight.send(msg);
+        }
+        fromLeft.recv(msg);
+        s32 left = msg.v[0];
+        s32 rightEdge = Cold;
+        if (right) {
+            fromRight.recv(msg);
+            rightEdge = msg.v[0];
+        }
+        relax(left, rightEdge);
+        if ((s + 1) % every == 0) {
+            // Its cells, then those of the parts after it, up the chain
+            msg.kind = Data;
+            msg.index = index;
+            msg.n = count;
+            for (u32 j : 0..count) {
+                msg.v[j] = cur[j];
+            }
+            toLeft.send(msg);
+            if (right) {
+                for (u32 k : index + 1..parts) {
+                    fromRight.recv(msg);
+                    toLeft.send(msg);
+                }
+            }
+        }
+    }
+    // Done: once the parts after it have stopped, it answers and stops
+    fromLeft.recv(msg);
+    if (right) {
+        toRight.send(msg);
+        fromRight.recv(msg);
+    }
+    toLeft.send(msg);
+}
+
+const string Shades = " .:-=+*%#@";
+
+// Hundredths as 12.34
+void putTemp(s32 t) {
+    term.putNum(u32(t) / 100, 3);
+    term.put('.');
+    term.put('0' + (u32(t) % 100) / 10);
+    term.put('0' + u32(t) % 10);
+}
+
+void printBar(u32 step) {
+    term.putNum(step, 6);
+    term.puts("  ");
+    for (u32 j : 0..Cells) {
+        term.put(Shades[u32(bar[j]) * 10 / u32(Hot + 1)]);
+    }
+    term.puts("  ");
+    putTemp(bar[Cells / 2]);
+    term.newline();
+    term.flush();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    u32 want = 3;
+    u32 steps = 1200;
+    u32 i = 1;
+    while (i < n) {
+        if (args[i].equals("-w") && i + 1 < n) {
+            want = text.number(args[i + 1], 0);
+            i += 2;
+        } else if (text.isOption(args[i]) || text.number(args[i], 0) == 0) {
+            particleman.print("usage: heat [-w workers] [steps]\n");
+            return 1;
+        } else {
+            steps = text.number(args[i], 1200);
+            i += 1;
+        }
+    }
+    if (want < 1 || want > 3) {
+        particleman.print("heat: -w takes 1, 2 or 3\n");
+        return 1;
+    }
+    if (steps < 10) steps = 10;
+    if (steps > 100000) steps = 100000;
+    u32 every = steps / 10;
+
+    // The chain: the program is part 0, its right neighbour part 1
+    (out chan<Msg> toRight, in chan<Msg> rightIn) = chan<Msg>.create();
+    (out chan<Msg> rightOut, in chan<Msg> fromRight) = chan<Msg>.create();
+    bool right = want > 1 && spawn part(rightIn, rightOut);
+    u32 parts = 1;
+    if (right) {
+        msg.kind = Setup;
+        msg.index = 1;
+        msg.n = want;
+        toRight.send(msg);
+        fromRight.recv(msg);
+        parts += msg.n;
+    }
+
+    term.puts("heat: a bar of 60 cells, 100.00 at its left end, 0.00 at its right; ");
+    term.putNum(parts);
+    if (parts == 1) {
+        term.puts(" worker");
+    } else {
+        term.puts(" workers");
+    }
+    term.newline();
+    term.puts("  step  ");
+    for (u32 k : 0..parts) {
+        (u32 first, u32 each) = slice(k, parts);
+        for (u32 j : 0..each) {
+            u8 c = '-';
+            if (j == 0) c = '|';
+            if (j == 0 && k == 0) c = '<';
+            term.put(c);
+        }
+    }
+    term.puts("  middle");
+    term.newline();
+    term.flush();
+
+    (u32 s0, u32 ms0, _, _) = particleman.time();
+    if (right) {
+        msg.kind = Start;
+        msg.n = parts;
+        msg.v[0] = s32(steps);
+        msg.v[1] = s32(every);
+        toRight.send(msg);
+    }
+    (_, count) = slice(0, parts);
+    for (u32 j : 0..count) {
+        cur[j] = Cold;
+    }
+    for (u32 s : 0..steps) {
+        s32 rightEdge = Cold;
+        if (right) {
+            edgeMsg(cur[count - 1]);
+            toRight.send(msg);
+            fromRight.recv(msg);
+            rightEdge = msg.v[0];
+        }
+        relax(Hot, rightEdge);
+        if ((s + 1) % every == 0) {
+            for (u32 j : 0..count) {
+                bar[j] = cur[j];
+            }
+            if (right) {
+                for (u32 k : 1..parts) {
+                    fromRight.recv(msg);
+                    (u32 first, _) = slice(msg.index, parts);
+                    for (u32 j : 0..msg.n) {
+                        bar[first + j] = msg.v[j];
+                    }
+                }
+            }
+            printBar(s + 1);
+        }
+    }
+    (u32 s1, u32 ms1, _, _) = particleman.time();
+    if (right) {
+        msg.kind = Done;
+        toRight.send(msg);
+        fromRight.recv(msg);
+    }
+    u32 took = (s1 - s0) * 1000 + ms1 - ms0;
+    term.puts("heat: ");
+    term.putNum(steps);
+    term.puts(" steps, ");
+    term.putNum(took / 1000);
+    term.put('.');
+    term.putNum((took % 1000) / 100);
+    term.putNum((took % 100) / 10);
+    term.puts(" s");
+    term.newline();
+    term.flush();
+    return 0;
+}

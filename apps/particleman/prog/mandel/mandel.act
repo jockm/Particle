@@ -1,0 +1,240 @@
+// apps/particleman/prog/mandel/mandel.act
+// mandel (phase 11): the Mandelbrot set in text, 72 by 22, its rows shared
+// out among processes on other workers (spawn) and the program itself.
+//
+//   mandel [-w workers] [iterations]
+//
+// The program starts a `rows` process on each of two other workers if it
+// can (PM-708: it talks to each both ways), hands each a row at a time,
+// and computes a row itself whenever both are busy, so a faster worker
+// takes more. Rows are printed in order as soon as they are done; then a
+// line says how many each worker did and how long it took. -w 1 works
+// alone, -w 2 with one other worker; the picture is the same, only the
+// time differs. Iterations: 8 to 256, 32 when not given.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+import "github.com/jockm/Particle/lib/particleman/fractal";
+
+const u32 W = 72;
+const u32 H = 22;
+const u32 Stop = 0xFFFFFFFF;        // A job's row: no more work
+
+// A row to compute: its number, where it starts, the step between points
+type Job {
+    u32 row;
+    s32 x0;
+    s32 step;
+    s32 cy;
+    u32 maxIter;
+}
+
+// A row computed: its number and its characters, four to a word (a
+// message's u8 takes a word of its own)
+type Row {
+    u32 row;
+    u32 cells[18];
+}
+
+string args[8][32];
+Job job;
+Row done;
+u8 picture[1584];                   // H * W
+bool have[22];
+u32 by[22];                         // Who computed each row: 0 the program, 1 or 2 a process
+u32 maxIter = 32;
+s32 x0;
+s32 step;
+s32 y0;
+
+// Computes the row `j` asks for into `r` (each process has its own globals)
+void compute(Job j, Row r) {
+    r.row = j.row;
+    for (u32 w : 0..W / 4) {
+        u32 packed = 0;
+        for (u32 k : 0..4) {
+            s32 cx = j.x0 + s32(w * 4 + k) * j.step;
+            packed = packed | (u32(fractal.shade(fractal.escape(cx, j.cy, j.maxIter), j.maxIter)) << (k * 8));
+        }
+        r.cells[w] = packed;
+    }
+}
+
+// On another worker: computes each row it is given and sends it back,
+// until it is told to stop, which it answers with a row Stop
+process rows(in chan<Job> jobs, out chan<Row> results) {
+    Job j;
+    Row r;
+    while (true) {
+        jobs.recv(j);
+        if (j.row == Stop) {
+            r.row = Stop;
+            results.send(r);
+            return;
+        }
+        compute(j, r);
+        results.send(r);
+    }
+}
+
+// The job for row `row`, in `job`
+void makeJob(u32 row) {
+    job.row = row;
+    job.x0 = x0;
+    job.step = step;
+    job.cy = y0 + s32(row) * step * 2;
+    job.maxIter = maxIter;
+}
+
+// Keeps row `done.row`, computed by `who`
+void keep(u32 who) {
+    u32 r = done.row;
+    for (u32 c : 0..W) {
+        picture[r * W + c] = (done.cells[c / 4] >> ((c % 4) * 8)) & 0xFF;
+    }
+    have[r] = true;
+    by[r] = who;
+}
+
+u32 printed = 0;
+u32 counts[3];                      // Rows each computed
+
+// Prints the rows that are done, in order, from the first not yet printed
+void printReady() {
+    while (printed < H && have[printed]) {
+        for (u32 c : 0..W) {
+            term.put(picture[printed * W + c]);
+        }
+        term.newline();
+        printed += 1;
+    }
+    term.flush();
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    u32 want = 3;
+    u32 i = 1;
+    while (i < n) {
+        if (args[i].equals("-w") && i + 1 < n) {
+            want = text.number(args[i + 1], 0);
+            i += 2;
+        } else if (text.isOption(args[i]) || text.number(args[i], 0) == 0) {
+            particleman.print("usage: mandel [-w workers] [iterations]\n");
+            return 1;
+        } else {
+            maxIter = text.number(args[i], 32);
+            i += 1;
+        }
+    }
+    if (want < 1 || want > 3) {
+        particleman.print("mandel: -w takes 1, 2 or 3\n");
+        return 1;
+    }
+    if (maxIter < 8) maxIter = 8;
+    if (maxIter > 256) maxIter = 256;
+
+    // From -2 to 1 across; a character is about twice as tall as wide
+    s32 half = fractal.One + fractal.One / 2;
+    step = (2 * half) / s32(W);
+    x0 = -fractal.One / 2 - half;
+    y0 = -step * s32(H);
+
+    // A channel each way to each process: the program keeps the out end of
+    // one and the in end of the other, a half of channel 2 each for the
+    // first, of 3 for the second (PM-708)
+    (out chan<Job> toA, in chan<Job> aJobs) = chan<Job>.create();
+    (out chan<Row> aResults, in chan<Row> fromA) = chan<Row>.create();
+    (out chan<Job> toB, in chan<Job> bJobs) = chan<Job>.create();
+    (out chan<Row> bResults, in chan<Row> fromB) = chan<Row>.create();
+    bool haveA = want >= 2 && spawn rows(aJobs, aResults);
+    bool haveB = want >= 3 && spawn rows(bJobs, bResults);
+    u32 workers = 1;
+    if (haveA) workers += 1;
+    if (haveB) workers += 1;
+
+    (u32 s0, u32 ms0, _, _) = particleman.time();
+    bool aBusy = false;
+    bool bBusy = false;
+    u32 next = 0;
+    u32 got = 0;
+    while (got < H) {
+        makeJob(next);
+        select {
+        case toA.send(job) if (haveA && !aBusy && next < H):
+            aBusy = true;
+            next += 1;
+        case toB.send(job) if (haveB && !bBusy && next < H):
+            bBusy = true;
+            next += 1;
+        case fromA.recv(done):
+            keep(1);
+            aBusy = false;
+            got += 1;
+            printReady();
+        case fromB.recv(done):
+            keep(2);
+            bBusy = false;
+            got += 1;
+            printReady();
+        default:
+            // Both busy (or alone): a row here
+            if (next < H) {
+                compute(job, done);
+                keep(0);
+                next += 1;
+                got += 1;
+                printReady();
+            }
+        }
+    }
+    (u32 s1, u32 ms1, _, _) = particleman.time();
+
+    // The processes stop, each answering, so their lines come before ours
+    job.row = Stop;
+    if (haveA) {
+        toA.send(job);
+        fromA.recv(done);
+    }
+    if (haveB) {
+        toB.send(job);
+        fromB.recv(done);
+    }
+
+    for (u32 r : 0..H) {
+        counts[by[r]] += 1;
+    }
+    u32 took = (s1 - s0) * 1000 + ms1 - ms0;
+    term.puts("mandel: ");
+    term.putNum(maxIter);
+    term.puts(" iterations, ");
+    term.putNum(workers);
+    if (workers == 1) {
+        term.puts(" worker");
+    } else {
+        term.puts(" workers");
+    }
+    term.puts(" (rows: ");
+    term.putNum(counts[0]);
+    term.puts(" here");
+    if (haveA) {
+        term.puts(", ");
+        term.putNum(counts[1]);
+    }
+    if (haveB) {
+        term.puts(", ");
+        term.putNum(counts[2]);
+    }
+    term.puts("), ");
+    term.putNum(took / 1000);
+    term.put('.');
+    term.putNum((took % 1000) / 100);
+    term.putNum((took % 100) / 10);
+    term.puts(" s");
+    term.newline();
+    term.flush();
+    return 0;
+}

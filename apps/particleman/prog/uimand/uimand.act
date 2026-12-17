@@ -8,12 +8,14 @@
 //   uimand
 //
 // The cores have no floating point, so the arithmetic is fixed point, 8.24
-// (a number times 2^24): enough for a zoom of about a million.
+// (a number times 2^24; the fractal package, shared with mandel): enough
+// for a zoom of about a million.
 
 package main;
 
 import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/lib/particleman/ui";
+import "github.com/jockm/Particle/lib/particleman/fractal";
 
 const u32 Tab = 1;
 const u32 Title = 2;
@@ -33,7 +35,7 @@ const u32 FirstRow = 20;
 const u32 W = 56;
 const u32 H = 16;
 
-const s32 One = 0x1000000;          // 1.0 in 8.24
+const s32 One = fractal.One;
 
 s32 centreX;
 s32 centreY;
@@ -42,39 +44,6 @@ u32 zoom;
 u32 maxIter = 32;
 string row[64];
 string line[128];
-
-// a * b in 8.24, from 16-bit halves (the cores multiply 32 by 32 to 32)
-s32 mul(s32 a, s32 b) {
-    bool negative = (a < 0) != (b < 0);
-    u32 ua = u32(a);
-    if (a < 0) ua = u32(-a);
-    u32 ub = u32(b);
-    if (b < 0) ub = u32(-b);
-    u32 ah = ua >> 16;
-    u32 al = ua & 0xFFFF;
-    u32 bh = ub >> 16;
-    u32 bl = ub & 0xFFFF;
-    u32 r = ((ah * bh) << 8) + ((ah * bl + al * bh) >> 8) + ((al * bl) >> 24);
-    if (negative) return -s32(r);
-    return s32(r);
-}
-
-// How many iterations the point (cx, cy) takes to escape; maxIter if it
-// doesn't
-u32 escape(s32 cx, s32 cy) {
-    s32 x = 0;
-    s32 y = 0;
-    for (u32 i : 0..maxIter) {
-        s32 x2 = mul(x, x);
-        s32 y2 = mul(y, y);
-        if (x2 + y2 > 4 * One) return i;
-        y = 2 * mul(x, y) + cy;
-        x = x2 - y2 + cx;
-    }
-    return maxIter;
-}
-
-const string Shades = " .:-=+*%@";
 
 void appendNum(string s[], u32 v) {
     string digits[12];
@@ -120,10 +89,7 @@ void render() {
     for (u32 r : 0..H) {
         s32 cy = y0 + s32(r) * step * 2;
         for (u32 c : 0..W) {
-            u32 it = escape(x0 + s32(c) * step, cy);
-            u8 shade = '#';
-            if (it < maxIter) shade = Shades[(it * 9) / maxIter];
-            row[c] = shade;
+            row[c] = fractal.shade(fractal.escape(x0 + s32(c) * step, cy, maxIter), maxIter);
         }
         row[W] = 0;
         ui.setText(FirstRow + r, row);

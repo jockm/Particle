@@ -167,6 +167,24 @@ class _Pass {
   /// chan<T>.create() calls, each to be a tuple's right side
   final List<CallNode> _creates = [];
 
+  /// Each create's call and the names of its out and in ends
+  final List<(CallNode, String, String)> _pairs = [];
+
+  /// Each create says which end the caller keeps (PM-708): the one left when
+  /// the other goes to a spawn in this function. ParticleMan then gives it
+  /// only that half of a channel (PmCallChannel's R2: 1 the out end, 2 the
+  /// in end, 0 not known, the whole channel)
+  void _keepHints() {
+    for (final (call, outName, inName) in _pairs) {
+      final outMoved = _moved.containsKey(outName);
+      final inMoved = _moved.containsKey(inName);
+      var keep = 0;
+      if (inMoved && !outMoved) keep = 1;
+      if (outMoved && !inMoved) keep = 2;
+      call.args.add(IntLitNode(keep)..loc = call.loc);
+    }
+  }
+
   /// An end given to spawn is used there only: no other access of it in the
   /// function, before or after
   void checkMoves(FuncDeclNode f) {
@@ -178,6 +196,7 @@ class _Pass {
             .at(c.loc ?? '');
       }
     }
+    _keepHints();
     if (_moved.isEmpty || f.body == null) return;
     rewriteTree(f.body!, (x) {
       if (x is VarAccessNode && _moved.containsKey(x.name) && !_spawnUses.contains(x)) {
@@ -260,6 +279,9 @@ class _Pass {
           .at(n.loc ?? e.loc ?? '');
     }
     chanOps[e as CallNode] = null;      // an ordinary call from here on
+    final outT = declared.firstWhere((t) => !t.chanType!.isIn);
+    final inT = declared.firstWhere((t) => t.chanType!.isIn);
+    _pairs.add((e, outT.name!, inT.name!));
   }
 
   bool _isEnd(AstNode e) => _endType(e, ends) != null;

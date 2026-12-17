@@ -130,6 +130,8 @@ verify(abi.PmSpawnCountShift == 8, "abi.PmSpawnCountShift should be 8");
 verify(abi.PmSpawnInShift == 12, "abi.PmSpawnInShift should be 12");
 verify(abi.PmSpawnFirstChannel == 2, "abi.PmSpawnFirstChannel should be 2");
 verify(abi.PmSpawnMaxEnds == 2, "abi.PmSpawnMaxEnds should be 2");
+verify(abi.PmChannelKeepOut == 1, "abi.PmChannelKeepOut should be 1");
+verify(abi.PmChannelKeepIn == 2, "abi.PmChannelKeepIn should be 2");
 verify(abi.PmKillForce == 1, "abi.PmKillForce should be 1");
 verify(abi.PmFgOutput == 1, "abi.PmFgOutput should be 1");
 verify(abi.PmFgMute == 2, "abi.PmFgMute should be 2");

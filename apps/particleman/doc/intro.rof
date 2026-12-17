@@ -31,6 +31,9 @@ rogue    a small dungeon crawl
 .sp
 uimand   the Mandelbrot set, in a window on ThinServer
 uimon    the system, live, in a window on ThinServer
+.sp
+mandel   the Mandelbrot set, computed on several cores
+heat     heat spreading along a bar, on several cores
 .fi
 .sh SEE ALSO
 .in 4

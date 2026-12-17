@@ -373,6 +373,12 @@
 .if (PmSpawnMaxEnds) ^ (2)
     TRAP    15
 .endif
+.if (PmChannelKeepOut) ^ (1)
+    TRAP    15
+.endif
+.if (PmChannelKeepIn) ^ (2)
+    TRAP    15
+.endif
 .if (PmKillForce) ^ (1)
     TRAP    15
 .endif

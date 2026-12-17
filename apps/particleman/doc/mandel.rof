@@ -1,0 +1,29 @@
+.\" ParticleMan's manual: mandel
+.bo 1
+.ce 1
+MANDEL - the Mandelbrot set, computed on several cores
+.sh USAGE
+.in 4
+.nf
+mandel [-w workers] [iterations]
+.fi
+.sh DESCRIPTION
+.in 4
+Prints the Mandelbrot set as 22 rows of 72 characters, shaded by how
+quickly each point escapes (# for the points that don't). The rows are
+shared out: mandel spawns a process on each of two other workers if it
+can, hands each a row at a time, and computes a row itself whenever both
+are busy, so a faster worker takes more. Rows are printed in order as
+soon as they are done.
+
+The last line gives the iterations, how many workers took part, the rows
+each computed (the program's first), and how long it took. -w 1 works
+alone and -w 2 with one other worker; the picture is the same each time.
+Iterations are 8 to 256, 32 when not given.
+
+The time is ThinServer's clock. In psim, which runs every busy core in
+turn, more workers each run slower, so the gain looks smaller than it is
+on the board.
+.sh SEE ALSO
+.in 4
+man heat, man uimand

@@ -238,9 +238,11 @@ ProgramNode _addBuiltins(ProgramNode program, CompileOptions options) {
 
 /// chan<T>.create(): a channel number of the caller's from ParticleMan
 /// (PmCallChannel, 0x30), both ends on it; 0 for both when it has none free.
+/// `keep` is the end the caller keeps (1 out, 2 in, 0 not known; PM-708),
+/// which the channel pass works out.
 const _chanCreateSource = '''
-(u32, u32) $chanCreateName() {
-    (u32 k, u32 e) = $builtinOsCall(0x30, 0, 0, 0);
+(u32, u32) $chanCreateName(u32 keep) {
+    (u32 k, u32 e) = $builtinOsCall(0x30, keep, 0, 0);
     if (e != 0) return (0, 0);
     return (k, k);
 }

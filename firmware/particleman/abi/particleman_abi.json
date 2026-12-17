@@ -638,7 +638,7 @@
         {
           "name": "PmCallChannel",
           "value": "0x30",
-          "doc": "A channel of the caller's own for a child (phase 9, step 5; PM-682): one of its worker's channels PmSpawnFirstChannel and up, not yet given out. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call."
+          "doc": "A channel of the caller's own for a child (phase 9, step 5; PM-682, PM-708): one of its worker's channels PmSpawnFirstChannel and up. R2 is the end the caller keeps: PmChannelKeepOut takes the channel's output half, PmChannelKeepIn its input half, so one number carries a link each way, to different children; 0 takes the whole channel. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call, saying which end the caller keeps when the other goes to a spawn in the same function."
         },
         {
           "name": "PmCallWindowClose",
@@ -676,6 +676,16 @@
           "name": "PmSpawnMaxEnds",
           "value": 2,
           "doc": "Ends a spawned process can have."
+        },
+        {
+          "name": "PmChannelKeepOut",
+          "value": 1,
+          "doc": "PmCallChannel's R2: the caller keeps the out end, and takes the channel's output half (PM-708)."
+        },
+        {
+          "name": "PmChannelKeepIn",
+          "value": 2,
+          "doc": "PmCallChannel's R2: the caller keeps the in end, and takes the channel's input half (PM-708)."
         }
       ]
     },

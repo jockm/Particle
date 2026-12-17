@@ -740,6 +740,18 @@ void main() {
       expect(asm, contains('__spawn'));
     });
 
+    test('create says which end the caller keeps (PM-708)', () {
+      // The out end when the in end goes to spawn (1), the in end when the
+      // out end does (2), and 0 for a channel kept whole
+      final asm = compileSource(prog('(out chan<u32> a, in chan<u32> b) = chan<u32>.create();\n'
+          '    if (!spawn worker(wJobs, wAnswers)) return 1;'));
+      final keeps = RegExp(r'LD\s+R1, (\d)\s+; Imm4 load \(\d\)\n\s+RCALL\s+___chanCreate')
+          .allMatches(asm)
+          .map((m) => m.group(1))
+          .toList();
+      expect(keeps, ['1', '2', '0']);
+    });
+
     test("a process's image: its ends on channels 2 and 3", () {
       compileSource(prog('spawn worker(wJobs, wAnswers);'), process: 'worker');
       expect(compileErrorOf(prog(''), process: 'nope'), contains("the program has no process 'nope'"));

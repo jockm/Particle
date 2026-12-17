@@ -100,6 +100,13 @@ There are no pipes yet (phase 12), so a tool given no file reads what is typed. 
 | `uimand` | `uimand` | The Mandelbrot set in a window of its own: 16 rows of shaded text in labels, buttons to zoom and pan, a slider for the iterations; 8.24 fixed point |
 | `uimon` | `uimon` | The system in a window of its own: a row for each worker and task (state, program, [FG], [WIN]), a gauge of the workers in use, the time; Refresh, or Auto once a second |
 
+| `mandel` | `mandel [-w workers] [iterations]` | The Mandelbrot set, 72 by 22, its rows shared out: a `rows` process on each of two other workers, each talked to both ways, gets a row at a time, and the program computes a row whenever both are busy (`select` with a `default`). Rows are printed in order as they are done; the last line gives the rows each did and the time. `-w 1` and `-w 2` use fewer workers; the picture is the same |
+| `heat` | `heat [-w workers] [steps]` | Heat spreading along a bar of 60 cells, cut into a chain of parts: the program spawns the second part, which spawns the third, and each step every part passes its end cells to its neighbours both ways. Ten bars along the way, shaded, with the middle's temperature. Whole numbers (hundredths of a degree), so the bar is the same on one worker or three |
+
+`uimand` and `mandel` share the **`fractal`** package (`lib/particleman/fractal`): `mul` in 8.24 fixed point, `escape(cx, cy, maxIter)` and `shade(it, maxIter)`.
+
+The time `mandel` and `heat` give is ThinServer's clock: in psim, which steps every busy core in turn, more workers each run slower, so the gain looks smaller than on the board.
+
 The games seed the **`random`** package (`lib/particleman/random`, xorshift32) from the clock, or from the seed they are given, which they show.
 
 `more` and `man` share the **`pager`** package (`lib/particleman/pager`): `open()` takes the screen (raw keys, the alternate screen), `run(count, draw, title, part, parts)` pages through `count` rows, each put on the screen by the program's `draw(row)`, and gives `Next` or `Quit`; `close()` gives the screen back. The **`roff`** package (`lib/particleman/roff`) is the formatting engine: a `Formatter`, started with a width, whether to use ANSI, and a function that takes each finished line; `feed` takes the source a line at a time, `finish` ends it.
@@ -110,7 +117,9 @@ The games seed the **`random`** package (`lib/particleman/random`, xorshift32) f
 
 ## Processes
 
-A program can start its own `process`es on other workers with `spawn` (phase 9, step 5; the language guide's 3.16). Each process is its own image, `<name>.<process>.prg`, beside the program's: the make rule builds one for each `process` declared in the program's folder (`pbuild --type program --process <process>`), and the boot tree takes them with the program. `prog/farm` is the example.
+A program can start its own `process`es on other workers with `spawn` (phase 9, step 5; the language guide's 3.16). Each process is its own image, `<name>.<process>.prg`, beside the program's: the make rule builds one for each `process` declared in the program's folder (`pbuild --type program --process <process>`), and the boot tree takes them with the program. `prog/farm` is the example; `prog/mandel` talks both ways with two processes at once, and `prog/heat` makes a chain, each process spawning the next with the program's own processes.
+
+A worker has two channels for spawned processes, 2 and 3, and each carries a link each way, to different processes (PM-708): a channel's output and its input are routed apart. `chan<T>.create()` tells ParticleMan which end the program keeps when the other goes to a `spawn` in the same function, so it takes only that half. A spawned process's own ends are halves of its channels 2 and 3, so the other halves are its to give: a process with an end each way can still talk both ways with one child of its own.
 
 ## Programs to come (phase 11)
 

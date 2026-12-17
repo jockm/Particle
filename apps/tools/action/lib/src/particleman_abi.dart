@@ -145,7 +145,7 @@ const int PmCallUi = 0x12D; // Send a widget message to the caller's window (out
 const int PmCallUiEvent = 0x22E; // The caller's window's oldest event (in; phase 8, step 5; PM-668): ThinServer's UI_EVT payload (tab, element, kind, value as two halves, text length, text). R2: PmUiWait to wait for one (Ctrl-C, or a stop, ends the wait with PmErrInterrupted). R1 = its bytes, 0 when none waits (without PmUiWait).
 const int PmCallLoad = 0xF0; // Internal: core 0 loading an image into a worker (PmLoad layout).
 const int PmCallSystem = 0x22F; // What the system has (in; phase 9): a PmSystem layout: its cores, the workers' first and last core, and core 0's task slots (ps prints it). R1 = its bytes.
-const int PmCallChannel = 0x30; // A channel of the caller's own for a child (phase 9, step 5; PM-682): one of its worker's channels PmSpawnFirstChannel and up, not yet given out. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call.
+const int PmCallChannel = 0x30; // A channel of the caller's own for a child (phase 9, step 5; PM-682, PM-708): one of its worker's channels PmSpawnFirstChannel and up. R2 is the end the caller keeps: PmChannelKeepOut takes the channel's output half, PmChannelKeepIn its input half, so one number carries a link each way, to different children; 0 takes the whole channel. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call, saying which end the caller keeps when the other goes to a spawn in the same function.
 const int PmCallWindowClose = 0x31; // Close the caller's window now (phase 11, step 6; PM-707): its session on ThinServer ends, and its writes and reads go to the console again. A program with its own Quit makes this call, so its window doesn't stay after it ends (PM-665 keeps the window of a program that doesn't). R1 = 0, with or without a window. lib/particleman/ui's close() makes this call.
 
 // Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
@@ -154,6 +154,8 @@ const int PmSpawnCountShift = 8; // Where the number of ends is (2 bits).
 const int PmSpawnInShift = 12; // Bit 12 + i: the child's end i is an in end (it receives); else it sends.
 const int PmSpawnFirstChannel = 2; // The child's first end is its worker's channel 2, the second channel 3 (PM-682).
 const int PmSpawnMaxEnds = 2; // Ends a spawned process can have.
+const int PmChannelKeepOut = 1; // PmCallChannel's R2: the caller keeps the out end, and takes the channel's output half (PM-708).
+const int PmChannelKeepIn = 2; // PmCallChannel's R2: the caller keeps the in end, and takes the channel's input half (PM-708).
 
 // KillFlags: PmCallKill's R3.
 const int PmKillForce = 1; // Reset the core (kill --force) rather than ask the program to stop.

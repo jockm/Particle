@@ -58,6 +58,37 @@ FORMATTED = ("            Title\n\n"
              "    end\n")
 
 
+# mandel's picture (apps/particleman/prog/mandel), 32 iterations: the same
+# however many workers compute it
+MANDEL = "".join(row + "\n" for row in [
+    '                             ..............:-=-:.........               ',
+    '                           ..............-=####+#:.........             ',
+    '                         ...............::*######:..........            ',
+    '                      ...........--%-::#-#=+###+==-=::..:+...           ',
+    '                    .............:-##################-###%:...          ',
+    '                ...............::-=#####################+:.....         ',
+    '           ......::...........::=########################::....         ',
+    '      ...........:+--::*-::::::############################-....        ',
+    '   ...............:-#######*---###########################-.....        ',
+    '  ............::::###########*+###########################:......       ',
+    ' ............::@++@######################################-.......       ',
+    '#######################################################-:........       ',
+    ' ............::@++@######################################-.......       ',
+    '  ............::::###########*+###########################:......       ',
+    '   ...............:-#######*---###########################-.....        ',
+    '      ...........:+--::*-::::::############################-....        ',
+    '           ......::...........::=########################::....         ',
+    '                ...............::-=#####################+:.....         ',
+    '                    .............:-##################-###%:...          ',
+    '                      ...........--%-::#-#=+###+==-=::..:+...           ',
+    '                         ...............::*######:..........            ',
+    '                           ..............-=####+#:.........             ',
+])
+# heat 300's last bar, the same however many parts it is cut into
+HEAT_LAST = ("   300  @##%**++==--:::....                                       "
+             "      0.67\n")
+
+
 def counts(s):
     return (s.count("\n"), len(s.split()), len(s.encode()))
 
@@ -133,6 +164,11 @@ STEPS = [
     ("Black: ", "q"),
     (PROMPT, "rogue 7\n"),
     ("seed 7", "lljj.hq"),
+    # Several cores: alone, then with two more workers (PM-708)
+    (PROMPT, "mandel -w 1\n"),
+    (PROMPT, "mandel\n"),
+    (PROMPT, "heat -w 1 300\n"),
+    (PROMPT, "heat 300\n"),
     (PROMPT, "echo done\n"),
 ]
 
@@ -185,6 +221,15 @@ WANT = [
     "Black: d6-c5", exit_line(0),
     "> rogue 7\n", "Welcome to the dungeon", "Depth 1", "seed 7",
     "You left on depth 1, with ", exit_line(0),
+    "> mandel -w 1\n", "worker 2: started", MANDEL,
+    "mandel: 32 iterations, 1 worker (rows: 22 here), ", exit_line(0),
+    "> mandel\n", "worker 3: started", "worker 4: started", MANDEL,
+    "worker 3: exit 0x00000000", "worker 4: exit 0x00000000",
+    "mandel: 32 iterations, 3 workers (rows: ", exit_line(0),
+    "> heat -w 1 300\n", "; 1 worker\n", HEAT_LAST, "heat: 300 steps, ", exit_line(0),
+    "> heat 300\n", "worker 3: started", "worker 4: started", "; 3 workers\n",
+    "  step  <-------------------|-------------------|-------------------  middle\n",
+    HEAT_LAST, "heat: 300 steps, ", exit_line(0),
     "> echo done\ndone\n",
 ]
 
@@ -239,6 +284,12 @@ def run_steps(psim, cluster, port, steps, last):
 def check(text, want):
     # The CR LF the console may send, and the screen's sequences, aside
     plain = text.replace("\r\n", "\n")
+    if "its parent ended" in plain:
+        # A spawned process stopped by its parent's end: mandel and heat
+        # wait for theirs to stop first
+        print("[FAIL] the standard programs: a spawned process was stopped by its parent's end")
+        print(plain[plain.find("its parent ended") - 3000:][:4000])
+        return False
     pos = 0
     for w in want:
         at = plain.find(w, pos)

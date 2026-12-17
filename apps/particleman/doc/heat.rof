@@ -1,0 +1,25 @@
+.\" ParticleMan's manual: heat
+.bo 1
+.ce 1
+HEAT - heat spreading along a bar, on several cores
+.sh USAGE
+.in 4
+.nf
+heat [-w workers] [steps]
+.fi
+.sh DESCRIPTION
+.in 4
+A bar of 60 cells, its left end held at 100 degrees and its right end at
+0, starts cold. Each step, every cell moves a quarter of the way towards
+the mean of its neighbours. Ten times along the way heat prints the bar,
+shaded from blank (cold) to @ (hot), and the temperature at its middle.
+
+The bar is cut into parts, one on each worker heat can get, up to three:
+the program spawns the second part, which spawns the third, and each step
+every part passes its end cells to its neighbours. The header shows where
+the bar is cut. The arithmetic is in hundredths of a degree, in whole
+numbers, so the bar is the same however it is cut: -w 1 works it alone.
+Steps are 10 to 100000, 1200 when not given.
+.sh SEE ALSO
+.in 4
+man mandel
