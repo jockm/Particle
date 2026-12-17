@@ -94,8 +94,10 @@ def main(argv):
             return 1
         print("psim boots to the shell. Ctrl-C and Ctrl-\\ stop the foreground program;")
         print("Ctrl-] stops psim, then thinsrv.")
+        # PM_PSIM_ARGS: more of psim's options (--profile worker2:FILE, say)
         psim_proc = subprocess.Popen([psim, "-C", str(cluster), "--no-exit-on-reset",
-                                      "--max-cycles", "1000000000000"],
+                                      "--max-cycles", "1000000000000"]
+                                     + os.environ.get("PM_PSIM_ARGS", "").split(),
                                      stdin=subprocess.PIPE)
         commands = [f"set ip=127.0.0.1", f"set port={port}", "set run="] + stubos + ["boot thinsrv"]
         psim_proc.stdin.write(("\n".join(commands) + "\n").encode())

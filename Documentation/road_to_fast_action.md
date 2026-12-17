@@ -52,6 +52,17 @@ Each step: built, the whole test suite passing (the `.act` suite, `make test-csp
 
 1 to 3 are the core of the road; 4 to 7 are measured first and taken in the order they pay.
 
+### 2.1 Profiling a ParticleMan program
+
+`make particleman-sim` passes `PM_PSIM_ARGS` to psim. To see where `checkers` spends its cycles, profile the worker it runs on (the first free one, worker 2, when nothing else runs):
+
+```
+make particleman-sim THINSRV=... PM_PSIM_ARGS="--profile worker2:/tmp/checkers.prof"
+python3 apps/tools/psim/tool/psim_profile.py /tmp/checkers.prof build/particleman/prog/checkers.lst
+```
+
+The profile counts everything that ran on that worker in the session, so run only the program being measured there. (The profile is written every 20 million cycles and when psim stops.)
+
 ## 3. What stays the same
 
 * The language, its checks (bounds, null) and its errors. A program that traps today traps the same way.
