@@ -948,6 +948,7 @@ ACT_TRAP_TESTS := apps/act/test_dyn_bounds_fail.act \
                   apps/act/test_open_bounds_fail.act \
                   apps/act/test_open_regs_bounds_fail.act \
                   apps/act/test_bounds_proven_fail.act \
+                  apps/act/test_inline_small_fail.act \
                   apps/act/test_null_global_fail.act \
                   apps/act/test_global_heap_bounds_fail.act \
                   apps/act/test_field_bounds_fail.act \

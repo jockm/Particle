@@ -121,7 +121,7 @@ void main() {
   group('calls', () {
     test('arguments past the fourth go on the stack', () {
       final asm = compileSource('''
-        u32 six(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { return e + f; }
+        u32 six(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) { u32 s = e + f; return s; }
         void main() { u32 r = six(1, 2, 3, 4, 5, 6); }
       ''');
       expect(asm, contains('Reserve 8 bytes for stack arguments'));
@@ -267,7 +267,7 @@ void main() {
       final asm = compileSource('''
         u16 yield(u32 a, u32 b) { return a; }
         void main() { yield(1, 2); }
-      ''');
+      ''', optimize: false); // Small, so inlined at -O1 (step 6)
       expect(asm, contains('RCALL   _yield'));
     });
   });
@@ -836,6 +836,49 @@ u32 sum(u8 a[]) {
 u32 main() { u8 b[3]; return sum(b); }
 ''', optimize: false), 'sum');
       expect(body, contains("Spill open array ptr 'a'"));
+    });
+  });
+
+  group('small functions inline (Road to fast Action, step 6)', () {
+    const src = '''
+const u8 RedMan = 1;
+const u8 RedKing = 2;
+bool isRed(u8 p) { return p == RedMan || p == RedKing; }
+bool late(u32 x, u32 k) { if (k > 3) return x > 100; return false; }
+u32 next() { return 4; }
+u32 f(u8 b[], u32 i) {
+    u32 n = 0;
+    if (isRed(b[i])) n += 1;
+    if (late(b[i], i)) n += 2;
+    if (isRed(u8(next()))) n += 4;
+    return n;
+}
+u32 main() { u8 b[8]; return f(b, 2); }
+''';
+
+    test('a small function\'s body goes in place of its call', () {
+      final body = functionBody(compileSource(src), 'f');
+      expect(body, contains('; isRed(...) inline'));
+      // isRed(b[i]) inline (b[i] may trap, but isRed reads p on every
+      // path); only isRed(u8(next())) is a call
+      expect(RegExp('RCALL   _isRed').allMatches(body).length, 1);
+    });
+
+    test('an argument that may trap where the parameter may not be read keeps the call', () {
+      final body = functionBody(compileSource(src), 'f');
+      expect(body, contains('RCALL   _late'));
+    });
+
+    test('an argument that is a call keeps the call', () {
+      final body = functionBody(compileSource(src), 'f');
+      // next() runs once, before isRed; its own body is a constant, inlined
+      expect(body, contains('RCALL   _isRed'));
+    });
+
+    test('-O0 keeps every call', () {
+      final body = functionBody(compileSource(src, optimize: false), 'f');
+      expect(body, isNot(contains('inline')));
+      expect(RegExp('RCALL   _isRed').allMatches(body).length, 2);
     });
   });
 

@@ -850,7 +850,7 @@ build/tools/action [options] source.act [more.act ...]
 | `-I DIR`, `--include-dir DIR` | Add a directory to search for `import` (repeatable). |
 | `-fbounds-check` | Enable run-time array bounds checks (the default). |
 | `-fno-bounds-check` | Disable run-time bounds checks. |
-| `-O0` | No optimisations: every local in the stack frame, as before the [Road to fast Action](road_to_fast_action.md). They are on by default (OPT-1); `-O0` is for comparing, or for finding a fault. |
+| `-O0` | No optimisations: every local in the stack frame, every call a call (no small function inlined) and every bounds check kept, as before the [Road to fast Action](road_to_fast_action.md). They are on by default (OPT-1); `-O0` is for comparing, or for finding a fault. |
 | `-freference-check` | Enable run-time reference checks (the default). |
 | `-fno-reference-check` | Disable run-time reference checks. |
 | `--stack-top ADDR` | The stack pointer the startup code sets (decimal or `0x` hex, a multiple of 4). Default: `0x00010000`. The stack grows down from it. |

@@ -1518,6 +1518,9 @@ extension _Expressions on CodeGen {
       return;
     }
 
+    // A small function's body in place of the call (step 6)
+    if (_genSmallInline(expr, targetReg)) return;
+
     final isFnVar = locals.containsKey(expr.name) ||
         globals.contains(expr.name) ||
         boundAddrs.containsKey(expr.name);

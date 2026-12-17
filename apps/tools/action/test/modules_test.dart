@@ -67,7 +67,9 @@ pub u32 twice(u32 x) {
 
   ModuleFile mainModule() => readModuleFile(app)!;
 
-  String build() => compile(['$app/main.act'], options: CompileOptions(includeDirs: [libDir]));
+  // -O0: the tests see which version of a module was used by the constant
+  // its function returns, which inlining would fold away (step 6)
+  String build() => compile(['$app/main.act'], options: CompileOptions(includeDirs: [libDir], optimize: false));
 
   String? errorOf(void Function() f) {
     try {

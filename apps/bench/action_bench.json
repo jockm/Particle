@@ -1,4 +1,8 @@
 {
+  "checkers": {
+    "cycles": 8124585,
+    "r1": "0x00040007"
+  },
   "hash": {
     "cycles": 26131,
     "r1": "0xF8F9C1E4"

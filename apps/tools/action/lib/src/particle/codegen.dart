@@ -68,6 +68,13 @@ class CodeGen extends Checker {
   /// The assignment being generated is a statement of its own, so nothing
   /// reads its value (set by genStmt, read and cleared by the `=` case).
   bool _assignValueUnused = false;
+
+  /// Small functions inline (inline_small.dart): each one worked out (null
+  /// when not small), those being inlined now, and the current function's
+  /// volatile variables (with the program's), which an argument mayn't read.
+  final Map<String, _SmallFn?> smallFns = {};
+  final Set<String> inlining = {};
+  Set<String> volatileNames = {};
   Map<String, String> lengthAliases = {};
 
   /// The bytes of the frame each local has (see [_allocateLocalFrame]).
@@ -1453,6 +1460,13 @@ class CodeGen extends Checker {
     regLocals = _pickRegLocals(func);
     idxFacts = [];
     lengthAliases = _lengthAliases(func);
+    volatileNames = {for (final d in _dataDecls) if (d.isVolatile) d.name};
+    if (func.body != null) {
+      rewriteTree(func.body!, (x) {
+        if (x is VarDeclNode && x.isVolatile) volatileNames.add(x.name);
+        return x;
+      }, intoLambdas: true);
+    }
     if (regLocals.isNotEmpty && !(func.name == 'main' && !_fixedImage)) {
       savedRegs = regLocals.values.toList()..sort();
       for (final r in savedRegs) {
