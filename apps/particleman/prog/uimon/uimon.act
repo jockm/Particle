@@ -223,7 +223,10 @@ u32 main() {
             if (ui.next(e) != 0) return 0;
             got = true;
         }
-        if (e.kind == ui.Click && e.elem == Quit) return 0;
+        if (e.kind == ui.Click && e.elem == Quit) {
+            ui.close();                 // Its window goes too (PM-707)
+            return 0;
+        }
         if (e.kind == ui.Click && e.elem == Refresh) refresh();
         if (e.kind == ui.Change && e.elem == Auto) {
             auto = e.value != 0;

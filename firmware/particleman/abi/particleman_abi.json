@@ -639,6 +639,11 @@
           "name": "PmCallChannel",
           "value": "0x30",
           "doc": "A channel of the caller's own for a child (phase 9, step 5; PM-682): one of its worker's channels PmSpawnFirstChannel and up, not yet given out. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call."
+        },
+        {
+          "name": "PmCallWindowClose",
+          "value": "0x31",
+          "doc": "Close the caller's window now (phase 11, step 6; PM-707): its session on ThinServer ends, and its writes and reads go to the console again. A program with its own Quit makes this call, so its window doesn't stay after it ends (PM-665 keeps the window of a program that doesn't). R1 = 0, with or without a window. lib/particleman/ui's close() makes this call."
         }
       ]
     },

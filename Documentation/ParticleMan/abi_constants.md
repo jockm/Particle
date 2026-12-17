@@ -212,6 +212,7 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallLoad` | `0xF0` | Internal: core 0 loading an image into a worker (PmLoad layout). |
 | `PmCallSystem` | `0x22F` | What the system has (in; phase 9): a PmSystem layout: its cores, the workers' first and last core, and core 0's task slots (ps prints it). R1 = its bytes. |
 | `PmCallChannel` | `0x30` | A channel of the caller's own for a child (phase 9, step 5; PM-682): one of its worker's channels PmSpawnFirstChannel and up, not yet given out. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call. |
+| `PmCallWindowClose` | `0x31` | Close the caller's window now (phase 11, step 6; PM-707): its session on ThinServer ends, and its writes and reads go to the console again. A program with its own Quit makes this call, so its window doesn't stay after it ends (PM-665 keeps the window of a program that doesn't). R1 = 0, with or without a window. lib/particleman/ui's close() makes this call. |
 
 ## Spawn
 

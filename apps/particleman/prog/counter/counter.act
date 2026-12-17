@@ -120,6 +120,7 @@ u32 main() {
             ui.logAppend(Log, line);
         } else if (e.kind == ui.Click && e.elem == Quit) {
             particleman.print("counter: quit\n");
+            ui.close();                 // Its window goes too (PM-707)
             return count;
         }
     }

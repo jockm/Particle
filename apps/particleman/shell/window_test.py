@@ -219,7 +219,7 @@ def main(argv):
                 time.sleep(0.6)
             typed.append(relay.event(3, 1, 18, 3, 0, b"Ada"))
             time.sleep(0.6)
-            typed.append(relay.event(3, 1, 16, 1))
+            quit_closes("counter", lambda: relay.event(3, 1, 16, 1))
 
         def use_uimand():
             # apps/particleman/prog/uimand: its first picture, then Zoom in,
@@ -230,7 +230,7 @@ def main(argv):
             wait_update(3, "2x", 60)
             typed.append(relay.event(3, 1, 12, 2, 64))
             wait_update(3, "64 iterations", 60)
-            typed.append(relay.event(3, 1, 11, 1))
+            quit_closes("uimand", lambda: relay.event(3, 1, 11, 1))
 
         def use_uimon():
             # apps/particleman/prog/uimon: Refresh, Auto on and off, Quit
@@ -241,7 +241,20 @@ def main(argv):
             time.sleep(3.0)
             typed.append(relay.event(3, 1, 6, 2, 0))
             time.sleep(1.0)
-            typed.append(relay.event(3, 1, 7, 1))
+            quit_closes("uimon", lambda: relay.event(3, 1, 7, 1))
+
+        def quit_closes(name, send_quit):
+            # Clicks the program's Quit: its window should close (ui.close,
+            # PM-707), not stay as PM-665 keeps others
+            before = relay.closed.get(3, 0)
+            typed.append(send_quit())
+            deadline = time.time() + 30
+            while relay.closed.get(3, 0) == before:
+                if time.time() > deadline:
+                    not_closed.append(name)
+                    return
+                time.sleep(0.1)
+        not_closed = []
 
         def wait_update(session, text, seconds):
             # Until a window update holds `text` (one the test hasn't seen)
@@ -305,8 +318,7 @@ def main(argv):
                 "typed\r\n", "prog_child: read typed", "[ended: exit 0x00000005]",
                 "^C\r\n", "[ended: exit 0x0000FF03]"]),
             ("task 17's window", win18, ["greetings, Ada\r\n", "[ended: exit 0x00000000]"]),
-            ("counter's terminal", win3, ["counter: in its window", "counter: quit",
-                                          "[ended: exit 0x00000003]"]),
+            ("counter's terminal", win3, ["counter: in its window", "counter: quit"]),
             ("counter's widgets", "\n".join(relay.updates(3)), [
                 "count: 1", "count: 2", "steps of 5", "count: 7", "count: 3", "hello, Ada"]),
             ("uimand's picture", "\n".join(relay.updates(3)), [
@@ -346,6 +358,12 @@ def main(argv):
             ok = False
         if relay.closed.get(3, 0) < 1:
             print("[FAIL] the window the person closed should be closed (SESSION_CLOSE)")
+            ok = False
+        if not_closed:
+            print(f"[FAIL] Quit should close the window (ui.close, PM-707): {not_closed}")
+            ok = False
+        if "[ended: exit 0x00000003]" in win3:
+            print("[FAIL] counter's window should close at its Quit, not say it ended")
             ok = False
         missing = [t for t in typed if t not in relay.acks]
         if missing:

@@ -40,7 +40,7 @@ A session is a window and a set of file handles. Session `1 + core number`: the 
 
 * **Its writes and reads** go to the window and never to the console, each newline as CR LF; its reads are echoed there unless it is in raw mode. It is never the console's foreground (PM-666), and nothing mutes it.
 * **Keys typed in it** are its own: Ctrl-C and Ctrl-\ there stop it, as at the console (PM-666). Each `CONSOLE_RX` is acknowledged, and one sent again dropped, per session.
-* **When it ends** (PM-665) the window says `[ended: exit 0x...]` and stays open, so its output can still be read: until the person closes it, or the next program with a window on the same process id reuses the session (`SESSION_OPEN` starts it afresh).
+* **When it ends** (PM-665) the window says `[ended: exit 0x...]` and stays open, so its output can still be read: until the person closes it, or the next program with a window on the same process id reuses the session (`SESSION_OPEN` starts it afresh). A program may close its window itself first (`PmCallWindowClose`, `ui.close()`; PM-707): `uimand`, `uimon` and `counter` do at their Quit, so a window of widgets doesn't outlast its program.
 * **Closing it** (ThinServer's `UI_EVT` `WINDOW_CLOSE`, acknowledged) closes the session. If its program still runs, the kernel asks it to stop, as a terminal that goes away stops what runs in it, and says so on the console (`worker 2: its window was closed, so it is asked to stop`). A window whose ping goes unanswered is taken as closed too.
 * Without a terminal on the server, `PmCallWindow` answers `DeviceErrUnsupported`, and `run --window` runs the program on the console, saying why.
 

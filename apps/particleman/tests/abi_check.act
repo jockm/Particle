@@ -124,6 +124,7 @@ verify(abi.PmCallUiEvent == 558, "abi.PmCallUiEvent should be 558");
 verify(abi.PmCallLoad == 240, "abi.PmCallLoad should be 240");
 verify(abi.PmCallSystem == 559, "abi.PmCallSystem should be 559");
 verify(abi.PmCallChannel == 48, "abi.PmCallChannel should be 48");
+verify(abi.PmCallWindowClose == 49, "abi.PmCallWindowClose should be 49");
 verify(abi.PmSpawnEndBits == 4, "abi.PmSpawnEndBits should be 4");
 verify(abi.PmSpawnCountShift == 8, "abi.PmSpawnCountShift should be 8");
 verify(abi.PmSpawnInShift == 12, "abi.PmSpawnInShift should be 12");

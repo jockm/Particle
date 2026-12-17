@@ -360,3 +360,11 @@ pub u32 next(Event e) {
 pub u32 poll(Event e) {
     return event(e, 0);
 }
+
+// Closes the program's window now (PM-707): a program with its own Quit
+// calls it as it ends, so the window doesn't stay as PM-665 keeps the
+// window of a program that ends without it. Its writes go to the console
+// from then on; the next ui call opens a new window.
+pub void close() {
+    osCall(abi.PmCallWindowClose, 0, 0, 0);
+}

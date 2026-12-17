@@ -61,6 +61,7 @@ while (ui.next(e) == 0) {       // waits for an event; Ctrl-C ends the wait
 | `hint(h)` | The layout hint of the next element |
 | `use(tab)`, `closeTab(tab)` | Make a tab current (and select it), or close it |
 | `setText`, `setValue`, `setFlags` (`Disabled`, `Hidden`, `ReadOnly`, `Highlight`), `setRange`, `logAppend`, `logClear`, `remove`, `clear` | Change the current tab's elements |
+| `close()` | Close the window now (PM-707): a program with its own Quit calls it as it ends, so its window doesn't stay as PM-665 keeps others. Its writes go to the console from then on |
 | `next(e)`, `poll(e)` | The next event, waiting or not: `e.kind` (`Click`, `Change`, `Submit`, `TabSelected`; 0 for none), `e.tab`, `e.elem`, `e.value` (a toggle's 0 or 1, a slider's place, a choice's index), `e.text` (an input's) |
 
 A list holds at most 32 elements in 1,024 bytes, and a text 128 bytes; `show()` answers `abi.PmErrBadArgument` past that. ThinServer doesn't report an error in applying a message (it acknowledges it first), so a wrong id is silently ignored there. The window keeps 4 events for the program, dropping the oldest, so a program should take them as they come.

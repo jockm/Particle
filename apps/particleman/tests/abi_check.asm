@@ -355,6 +355,9 @@
 .if (PmCallChannel) ^ (48)
     TRAP    15
 .endif
+.if (PmCallWindowClose) ^ (49)
+    TRAP    15
+.endif
 .if (PmSpawnEndBits) ^ (4)
     TRAP    15
 .endif

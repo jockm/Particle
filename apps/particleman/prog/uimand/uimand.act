@@ -204,6 +204,7 @@ u32 main() {
             case Down:  centreY += half / 2;
             case Reset: home();
             case Quit:
+                ui.close();             // Its window goes too (PM-707)
                 return 0;
         }
         render();
