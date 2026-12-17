@@ -1,0 +1,89 @@
+# Road to fast Action
+
+Action's Particle back end is a plain one: every local lives in the stack frame, every operation pushes and pops its operands, and every array access is checked. That made it easy to get right, and ParticleMan's programs run on it; but they pay several times the cycles the same work needs. This road makes the back end generate good code, step by step, each step measured and each keeping every test passing.
+
+It comes after ParticleMan's phase 11 (PM-706). The LLVM back end, the language and the HDL don't change. Questions on this road are numbered **OPT-1** and up (ParticleMan's stay PM-).
+
+## 1. Where the cycles go today
+
+### 1.1 What the code looks like
+
+The particle back end (`apps/tools/action/lib/src/particle/`) walks the tree and emits a fixed pattern for each node. `fractal.escape`, the Mandelbrot inner loop `uimand` and `mandel` share, shows it. Reading the local `x`:
+
+```
+    LDI     R14, 0x0014          ; its offset in the frame
+    ADD     R14, R15             ; its address
+    LD32    R1, (R14)            ; its value
+```
+
+Particle has no base-plus-offset addressing (it was taken out of the ISA; `particle_spec.md` §4.2), so each access to a local costs three instructions. `x2 + y2 > 4 * One` pushes the left side, loads the right, pops the left, then compares. On entry the whole frame is zeroed a word at a time. A loop's test is an inverted compare, a hop over a jump, and a jump.
+
+Meanwhile R5 to R10, six callee-saved registers, are never used by compiled code (`memory_map_and_conventions.md`, "Register Roles").
+
+### 1.2 Measured
+
+The four Action benchmarks (`apps/bench/*.act`), in psim:
+
+| Benchmark | Cycles | Frame addressing | Pushes and pops |
+|---|---|---|---|
+| `hash` | 57,071 | 27% of its instructions | 13% |
+| `particles` | 76,755 | 20% | 13% |
+| `qsort` | 92,767 | 26% | 13% |
+| `sieve` | 93,520 | 26% | 11% |
+
+(The two right-hand columns count the instructions in the code, not those run; most of the rest load and store the values they address.)
+
+`sieve` written by hand (`apps/bench/hand/sieve.asm`), with its locals in R5 to R10 and the same bounds check on every store, takes **20,990 cycles: 4.5 times fewer**, and finds the same 109 primes. Its inner loop (`flags[j] = 0; j += i`) is 7 instructions; the compiled one is about 45.
+
+In ParticleMan (phase 11, in psim): `checkers` takes about 17 million cycles a move at depth 4 (145 million at depth 6, so it plays at depth 4); `mandel` takes about 3.4 s of psim's time on one worker; `xi`'s page down took 3.2 s before its redraw was rewritten to do less.
+
+## 2. The steps
+
+Each step: built, the whole test suite passing (the `.act` suite, `make test-csp`, `make test-particleman`, the compiler's unit tests), and measured on the table in 1.2 plus ParticleMan's programs. A step that doesn't pay for itself is taken out again.
+
+0. **Measuring.** `make bench-action`: the four benchmarks, their cycles and results (R1 at `HALT`, checked against those recorded in `apps/bench/action_bench.json`), and the hand-written ceilings beside them (`apps/bench/hand/`, `sieve.asm` first; not in `apps/bench` itself, so `make bench-ghz`'s set stays). psim gains `--profile FILE` (additive: cycles by function, from the pasm listing's labels), so a ParticleMan program can be profiled too (`apps/tools/psim/tool/psim_profile.py` names the functions). The table in 1.2 becomes the baseline. pasm's branch relaxation (step 3) goes behind a directive, so hand-written code keeps its exact instructions (working rules, rule 2).
+1. **Locals in registers.** Up to six scalar locals and parameters of a function, those whose address is never taken, live in R5 to R10 for the whole function; the prologue saves the ones it uses and the epilogue restores them. The most used go first (uses in loops counted more). Expected to be the largest single gain: most of the frame traffic goes.
+2. **Expressions in registers.** Temporaries go in free registers (R1 to R4, R11, R12) rather than on the stack; a push only when an expression is deeper than the registers, or a value must live across a call.
+3. **Branches.** A compare goes straight into `FBRA`/`BBRA` on the condition, the right way round, with no hop. pasm picks a branch's short or long form itself (relaxation), when the compiler's output asks for it (a directive: hand-written code keeps its exact instructions), so the compiler no longer emits hops for range.
+4. **The frame.** Zeroed only where the language needs it (arrays and records, and scalars read before they are written), not word by word for the whole frame; a function with nothing in its frame makes none.
+5. **Bounds checks.** One that can't fail is dropped: an index from a `for` over `0..x.len`, or one already compared with the length (as in `while (j < n)` with `n = flags.len`). The check stays everywhere else; arrays stay safe.
+6. **Small functions inline.** A leaf function of a few statements (`fractal.mul`, `term.put`) is compiled into its callers when it is called in a loop.
+7. **Peephole.** A last pass over the instructions: a store followed by a load of the same place, a jump to the next instruction, a jump to a jump.
+
+1 to 3 are the core of the road; 4 to 7 are measured first and taken in the order they pay.
+
+## 3. What stays the same
+
+* The language, its checks (bounds, null) and its errors. A program that traps today traps the same way.
+* The ABI (R1 to R4, R14, R15, R5 to R10 preserved): assembly that calls compiled code, or is called by it, keeps working.
+* The LLVM back end.
+* `hdl/particle` and `hdl/parcore`.
+
+## 4. Decisions
+
+| # | Decision | |
+|---|---|---|
+| OPT-1 | The optimisations are on by default from step 1. The rule that `--type bare` output stays byte-identical is replaced by `make bench-action`: the Action benchmarks give the results recorded, in no more cycles (working rules, rule 2). The asm diff stays as a report. pasm's output for a given source doesn't change: new pasm behaviour goes behind options or directives. | A |
+
+No questions are open. New ones start at **OPT-2**.
+
+The question as it was asked:
+
+**OPT-1. What becomes of the rule that `--type bare` output stays byte-identical?** (working rules; checked by `make particleman-bench-asm` and `diff -r`.) This road changes the compiler's output on purpose, so the rule can't stand as it is.
+
+* **A (recommended):** the optimisations are on by default from step 1. The byte-identical check is replaced by `make bench-action` (step 0): the benchmarks give the same results as before, and no more cycles. The asm diff stays, as a report of what changed rather than a gate. Every test then runs the code the programs will run.
+* **B:** the optimisations sit behind `-O` until the road is done; without it the output stays byte-identical, so the rule holds meanwhile. The suites run twice, with and without `-O`, and the default changes at the end.
+* **C:** `-O` on by default for ParticleMan's images (`--type program`, `os`, `module`) only; `--type bare` stays byte-identical, and Parcore's firmware and the core-level benchmarks don't move.
+
+## 5. Tracking
+
+| Step | Status |
+|---|---|
+| 0. Measuring | Done: `make bench-action` (the baseline in `apps/bench/action_bench.json`; `apps/bench/hand/sieve.asm` the first ceiling, 4.46 times fewer cycles than the compiler's), psim's `--profile` and `--registers`, and `apps/tools/psim/tool/psim_profile.py` |
+| 1. Locals in registers | Not started |
+| 2. Expressions in registers | Not started |
+| 3. Branches | Not started |
+| 4. The frame | Not started |
+| 5. Bounds checks | Not started |
+| 6. Small functions inline | Not started |
+| 7. Peephole | Not started |

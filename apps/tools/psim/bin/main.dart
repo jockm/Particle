@@ -5,6 +5,7 @@
 // =============================================================================
 
 import "dart:io";
+import "dart:typed_data";
 import "../lib/cluster.dart";
 import "../lib/console_input.dart";
 import "../lib/core.dart";
@@ -314,6 +315,8 @@ Future<void> main(List<String> args) async {
   final coreStats = <(String, int)>[];
   final coreIdle = <(String, int, int)>[];
   var maxCycles = defaultMaxCycles;
+  String? profileSpec;
+  var showRegisters = false;
   // Features left out of the core (a cluster file sets them per core)
   final leftOut = <String>{};
   // What CPUINFO reports (a cluster file sets them per core too)
@@ -352,6 +355,18 @@ Future<void> main(List<String> args) async {
         return;
       }
       coreStats.add((value.substring(0, at), addr));
+    } else if (arg == "--profile") {
+      // [CORE:]FILE: the cycles spent at each instruction, written to FILE
+      // (Road to fast Action, step 0; psim_profile.py names the functions)
+      final value = (i + 1 < args.length) ? args[++i] : "";
+      if (value.isEmpty) {
+        stderr.writeln("[ERROR] --profile needs [CORE:]FILE");
+        exitCode = exitPsimError;
+        return;
+      }
+      profileSpec = value;
+    } else if (arg == "--registers") {
+      showRegisters = true;
     } else if (arg == "--console-keys") {
       ConsoleInput.passControlKeys = true;
     } else if (arg == "--core-idle") {
@@ -468,11 +483,13 @@ Future<void> main(List<String> args) async {
         exitOnReset: exitOnReset,
         maxCycles: maxCycles,
         coreStats: coreStats,
-        coreIdle: coreIdle);
+        coreIdle: coreIdle,
+        profileSpec: profileSpec);
     return;
   }
 
   final core = ParticleCore(memSize: memSize);
+  if (profileSpec != null) core.profile = Uint32List(memSize >> 1);
   core.exitOnReset = exitOnReset;
   core.clockKhz = clockKhz;
   core.id = coreId;
@@ -552,6 +569,13 @@ Future<void> main(List<String> args) async {
     }
   }
   if (!debug && binary != null) {
+    if (profileSpec != null) writeProfile(core, profileSpec);
+    if (showRegisters) {
+      // --registers: R1 to R4 at the end (make bench-action reads R1)
+      for (var r = 1; r <= 4; r++) {
+        stdout.writeln("[SIM] R$r = 0x${core.r[r].toRadixString(16).toUpperCase().padLeft(8, '0')}");
+      }
+    }
     stdout.writeln("Simulation completed in ${core.cycleCount} cycles. PC = 0x${core.pc.toRadixString(16).toUpperCase().padLeft(8, '0')}");
     if (core.halted) {
       if (core.haltCode == ParticleCore.exitPcOutOfMemory) {
@@ -571,7 +595,8 @@ Future<void> runCluster(String path,
     required bool exitOnReset,
     required int maxCycles,
     List<(String, int)> coreStats = const [],
-    List<(String, int, int)> coreIdle = const []}) async {
+    List<(String, int, int)> coreIdle = const [],
+    String? profileSpec}) async {
   final Cluster cluster;
   try {
     cluster = Cluster.fromFile(path, exitOnReset: exitOnReset);
@@ -611,6 +636,20 @@ Future<void> runCluster(String path,
       stdout.writeln("\n[SIM] stats at ${at.label ?? "a core"} 0x$pcHex: ${parts.join(", ")}");
     };
   }
+  ParticleCore? profiled;
+  var profileFile = "";
+  if (profileSpec != null) {
+    final at = profileSpec.indexOf(":");
+    final name = at > 0 ? profileSpec.substring(0, at) : cluster.names.first;
+    profileFile = at > 0 ? profileSpec.substring(at + 1) : profileSpec;
+    final i = cluster.names.indexOf(name);
+    if (i < 0) {
+      stderr.writeln("[ERROR] --profile: no core named $name");
+      exitCode = exitPsimError;
+      return;
+    }
+    profiled = cluster.cores[i]..profile = Uint32List(cluster.cores[i].memSize >> 1);
+  }
   stdout.writeln("Loaded cluster of ${cluster.cores.length} cores: ${cluster.names.join(", ")}.");
   if (debug) {
     if (cluster.hasHostInput) {
@@ -635,6 +674,9 @@ Future<void> runCluster(String path,
     var sinceYield = 0;
     while (!cluster.allHalted && cluster.cycles < maxCycles) {
       cluster.step();
+      // A ParticleMan run ends when it is stopped: the profile is written
+      // as it goes, every 20 million cycles
+      if (profiled != null && cluster.cycles % 20000000 == 0) writeProfile(profiled, profileFile);
       if (cluster.deadlocked) {
         stdout.writeln("\n[SIM] Deadlock after ${cluster.cycles} cycles: every running core is waiting on an empty FIFO:");
         for (final w in cluster.waiting) {
@@ -656,6 +698,7 @@ Future<void> runCluster(String path,
     }
   } finally {
     cluster.closeDevices();
+    if (profiled != null) writeProfile(profiled, profileFile);
   }
   stdout.writeln("Simulation completed in ${cluster.cycles} cycles.");
   if (cluster.ring != null) stdout.writeln("  Ring: ${cluster.ring!.hops} packet hops");
@@ -670,4 +713,17 @@ Future<void> runCluster(String path,
     stdout.writeln("[SIM] Cycle limit ($maxCycles) reached");
     exitCode = exitCycleLimit;
   }
+}
+
+/// --profile: each instruction address with cycles spent there, one a line
+/// ("0x00000100 1234"), in address order
+void writeProfile(ParticleCore core, String path) {
+  final prof = core.profile!;
+  final out = StringBuffer();
+  for (var i = 0; i < prof.length; i++) {
+    if (prof[i] != 0) {
+      out.writeln("0x${(i << 1).toRadixString(16).toUpperCase().padLeft(8, '0')} ${prof[i]}");
+    }
+  }
+  File(path).writeAsStringSync(out.toString());
 }
