@@ -41,6 +41,6 @@ So the two lines don't undo each other's work:
 Each line numbers its own questions. The speed line uses plain numbers, continuing from the last one used. The ParticleMan line uses `PM-` and a number, continuing from PM-611 (its questions 595–610 were numbered before the split).
 
 ## Conversation rules
-- Numbered questions; stop and ask only for a real decision, otherwise keep going.
+- Numbered questions; stop and ask only for a real decision, otherwise keep going. A number is only ever given to a question the user must answer, written as a question, with its options and a recommendation. A plan, a choice already made, or news is never numbered: it goes in the hand-back's prose.
 - Every hand-back ends with: Install, Add and commit, Run locally, Send back from local runs, Run on the remote system, Send back from remote runs. Commands in fenced blocks. "None." for an empty section. The user has dyslexia: be consistent.
 - The user keeps a terminal tab open for each project. Commands for each repository go in their own fenced blocks, labelled with the repository's name, without `cd`.

@@ -1,5 +1,36 @@
 # TODO
 
+<<<<<<< HEAD
+- Verify road_to_ui.md is complete
+
+- Port Mr OS 
+    - Tools:
+        - xi
+        - cat
+        - diff
+        - find
+        - grep
+        - man
+        - more
+        - roff
+        - tail
+        - wc
+    - Games
+        - checkers
+        - g2048
+        - rogue
+
+- Self Resident Development:
+    - Port pasm to Actor
+    - Port Actor to Actor
+
+    - TableGen
+        - Update it
+        - Docs on using it to compile for Particle
+        - port proper tools over
+
+- Action:
+=======
 ## Short Term Priorities
 - console speed issue
 - scripting
@@ -57,6 +88,7 @@ Right now, the Makefile contains multi-line shell loops, awk/sed parsing, SSH/Do
     - Update tablegen support
     - Scripts for compiling
 - Action
+>>>>>>> particleman
     - Missing ++/--
     - We need an err type
     - Rethink Channel Syntax:
@@ -74,6 +106,19 @@ Right now, the Makefile contains multi-line shell loops, awk/sed parsing, SSH/Do
         - `--verify`: Audits local dependencies against action.sum completely offline
         - `--fetch`: Finds the nearest action.json in the current directory or above it and resolves and populates the local module cache
         - `--test`: Run tests 
+<<<<<<< HEAD
+
+- Particleman
+    - we need a way to exit a program with a status code
+    - define types! none of this returning naked u32s!!!    
+    - we need a sys library that wrapes particleman calls for portability
+    - we need types library
+    - open needs more flags
+    - we need non-blocking console i/o
+    - we need getc
+
+- Particle 
+=======
     - Generics (see [Road To Generics](road_to_generics.md))
     - LLVM
         - CSP and missing fatures (see [Road To CSP](road_to_csp.md))
@@ -84,6 +129,7 @@ Right now, the Makefile contains multi-line shell loops, awk/sed parsing, SSH/Do
             - Posix
             - Particleman
 
+>>>>>>> particleman
 - Parcore
     - RISC-V Extensions to Add:
         - 32 Bit
@@ -225,4 +271,8 @@ what hints do is identify precompiled sections, areas of code the AOT has looked
 
 
 
+<<<<<<< HEAD
 hdiutil attach /Volumes/Sidcar/ClaudeData.sparsebundle
+=======
+hdiutil attach /Volumes/Sidcar/ClaudeData.sparsebundle
+>>>>>>> particleman
