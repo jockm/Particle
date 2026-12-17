@@ -1,0 +1,233 @@
+// apps/particleman/prog/uimon/uimon.act
+// uimon (phase 11): the system, live, in a window of its own on ThinServer.
+// A row for each worker core and each task in core 0: its state, its
+// program, and whether it has the console or a window of its own; a gauge
+// of the workers in use; and the time. Refresh reads it all again; with
+// Auto on, it does so once a second.
+//
+//   uimon
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/ui";
+
+const u32 Tab = 1;
+const u32 Title = 2;
+const u32 Busy = 3;
+const u32 Clock = 4;
+const u32 Refresh = 5;
+const u32 Auto = 6;
+const u32 Quit = 7;
+const u32 Rule = 8;
+const u32 FirstRow = 20;
+const u32 MaxRows = 16;
+
+u8 sys[64];
+u8 procs[1024];
+u32 cores;
+u32 firstWorker;
+u32 lastWorker;
+u32 taskSlots;
+u32 rowsShown;
+string line[128];
+bool auto = false;
+
+u32 word(u8 b[], u32 at) {
+    return b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24);
+}
+
+void appendNum(string s[], u32 v, u32 width) {
+    string digits[12];
+    u32 k = 0;
+    while (true) {
+        digits[k] = '0' + v % 10;
+        k += 1;
+        v = v / 10;
+        if (v == 0) break;
+    }
+    string one[2];
+    one[0] = '0';
+    while (k < width) {
+        s.concat(one);
+        width -= 1;
+    }
+    while (k > 0) {
+        k -= 1;
+        one[0] = digits[k];
+        s.concat(one);
+    }
+}
+
+void appendState(string s[], u32 state) {
+    switch (state) {
+        case abi.PmProcLoading:      s.concat("loading ");
+        case abi.PmProcRunning:      s.concat("running ");
+        case abi.PmProcWaitingForOs: s.concat("waiting ");
+        case abi.PmProcStopping:     s.concat("stopping");
+        default:                     s.concat("free    ");
+    }
+}
+
+// The process list's entry for `core`: its offset, or the list's end
+(u32, u32) entryOf(u32 core, u32 n) {
+    u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
+    u32 at = 0;
+    while (at + each <= n) {
+        if (word(procs, at + abi.PmProcEntryCoreOffset) == core) return (at, n);
+        at += each;
+    }
+    return (n, n);
+}
+
+// The row for process `core`: "core 2   running   counter  [FG]"
+void describe(u32 core, u32 n, bool task) {
+    line = "";
+    if (task) {
+        line.concat("task ");
+    } else {
+        line.concat("core ");
+    }
+    appendNum(line, core, 2);
+    line.concat("   ");
+    (u32 at, _) = entryOf(core, n);
+    if (at >= n) {
+        appendState(line, abi.PmProcFree);
+        return;
+    }
+    appendState(line, word(procs, at + abi.PmProcEntryStateOffset));
+    line.concat("   ");
+    string name[20];
+    u32 k = 0;
+    while (k < abi.PmProcNameBytes && procs[at + abi.PmProcEntryBytes + k] != 0) {
+        name[k] = procs[at + abi.PmProcEntryBytes + k];
+        k += 1;
+    }
+    name[k] = 0;
+    line.concat(name);
+    u32 flags = word(procs, at + abi.PmProcEntryFlagsOffset);
+    if (flags & abi.PmProcFlagForeground) line.concat("  [FG]");
+    if (flags & abi.PmProcFlagWindow) line.concat("  [WIN]");
+    if (flags & abi.PmProcFlagStopAsked) line.concat("  [stopping]");
+}
+
+void refresh() {
+    (u32 n, u32 e) = particleman.processes(procs);
+    if (e != abi.DeviceErrNone) n = 0;
+    u32 row = 0;
+    u32 busy = 0;
+    for (u32 core : firstWorker..lastWorker + 1) {
+        if (row == MaxRows) break;
+        describe(core, n, false);
+        (u32 at, _) = entryOf(core, n);
+        if (at < n) busy += 1;
+        ui.setText(FirstRow + row, line);
+        row += 1;
+    }
+    // The tasks in core 0 that are there
+    u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
+    u32 at = 0;
+    while (at + each <= n && row < MaxRows) {
+        u32 id = word(procs, at + abi.PmProcEntryCoreOffset);
+        if (id >= abi.PmProcTaskBase) {
+            describe(id, n, true);
+            ui.setText(FirstRow + row, line);
+            row += 1;
+        }
+        at += each;
+    }
+    // Rows no longer used
+    for (u32 r : row..rowsShown) {
+        ui.setText(FirstRow + r, "");
+    }
+    rowsShown = row;
+    ui.setValue(Busy, busy);
+
+    (u32 secs, _, u32 zone, _) = particleman.time();
+    u32 local = secs + u32(s32(zone) * 60);
+    u32 day = local % 86400;
+    line = "time ";
+    appendNum(line, day / 3600, 2);
+    line.concat(":");
+    appendNum(line, day / 60 % 60, 2);
+    line.concat(":");
+    appendNum(line, day % 60, 2);
+    line.concat("   ");
+    appendNum(line, busy, 1);
+    line.concat(" of ");
+    appendNum(line, lastWorker - firstWorker + 1, 1);
+    line.concat(" workers in use, ");
+    appendNum(line, cores, 1);
+    line.concat(" cores");
+    ui.setText(Clock, line);
+}
+
+// Waits about `ms` milliseconds for an event, without asking the kernel
+// all the time (an OS call every few thousand cycles): the event, if one
+// came
+bool waitFor(ui.Event e, u32 ms) {
+    (u32 s0, u32 ms0, _, _) = particleman.time();
+    while (true) {
+        ui.poll(e);
+        if (e.kind != 0) return true;
+        (u32 s1, u32 ms1, _, _) = particleman.time();
+        if ((s1 - s0) * 1000 + ms1 - ms0 >= ms) return false;
+        u32 spin = 0;
+        for (u32 i : 0..20000) {
+            spin += i;
+        }
+    }
+}
+
+u32 main() {
+    (_, u32 se) = particleman.system(sys);
+    if (se != abi.DeviceErrNone) return 1;
+    cores = word(sys, abi.PmSystemCoresOffset);
+    firstWorker = word(sys, abi.PmSystemFirstWorkerOffset);
+    lastWorker = word(sys, abi.PmSystemLastWorkerOffset);
+    taskSlots = word(sys, abi.PmSystemTasksOffset);
+
+    ui.tab(Tab, "Monitor");
+    ui.hint(ui.FullWidth);
+    ui.label(Title, "ParticleMan: the cores and the processes");
+    ui.hint(ui.FullWidth);
+    ui.gauge(Busy, 0, lastWorker - firstWorker + 1, 0);
+    ui.hint(ui.FullWidth);
+    ui.label(Clock, "");
+    ui.divider(Rule);
+    for (u32 r : 0..MaxRows) {
+        ui.hint(ui.FullWidth);
+        ui.label(FirstRow + r, "");
+    }
+    ui.hint(ui.NewRow);
+    ui.button(Refresh, "Refresh");
+    ui.toggle(Auto, "Auto", false);
+    ui.button(Quit, "Quit");
+    if (ui.show() != 0) {
+        particleman.print("uimon: no window (it needs ThinServer)\n");
+        return 1;
+    }
+    rowsShown = MaxRows;
+    refresh();
+    ui.Event e;
+    while (true) {
+        bool got = false;
+        if (auto) {
+            got = waitFor(e, 1000);
+            if (!got) {
+                refresh();
+                continue;
+            }
+        } else {
+            if (ui.next(e) != 0) return 0;
+            got = true;
+        }
+        if (e.kind == ui.Click && e.elem == Quit) return 0;
+        if (e.kind == ui.Click && e.elem == Refresh) refresh();
+        if (e.kind == ui.Change && e.elem == Auto) {
+            auto = e.value != 0;
+            refresh();
+        }
+    }
+}

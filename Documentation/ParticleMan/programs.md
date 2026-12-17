@@ -96,6 +96,9 @@ There are no pipes yet (phase 12), so a tool given no file reads what is typed. 
 | `checkers` | `checkers [depth]` | Against the computer (alpha-beta, 4 moves ahead, or as many as given): mandatory captures, multiple jumps, kings; pick with the cursor |
 | `rogue` | `rogue [seed]` | Rooms and corridors with fog of war, monsters by depth, gold, potions and weapons; the Amulet on depth 8 |
 
+| `uimand` | `uimand` | The Mandelbrot set in a window of its own: 16 rows of shaded text in labels, buttons to zoom and pan, a slider for the iterations; 8.24 fixed point |
+| `uimon` | `uimon` | The system in a window of its own: a row for each worker and task (state, program, [FG], [WIN]), a gauge of the workers in use, the time; Refresh, or Auto once a second |
+
 The games seed the **`random`** package (`lib/particleman/random`, xorshift32) from the clock, or from the seed they are given, which they show.
 
 `more` and `man` share the **`pager`** package (`lib/particleman/pager`): `open()` takes the screen (raw keys, the alternate screen), `run(count, draw, title, part, parts)` pages through `count` rows, each put on the screen by the program's `draw(row)`, and gives `Next` or `Quit`; `close()` gives the screen back. The **`roff`** package (`lib/particleman/roff`) is the formatting engine: a `Formatter`, started with a width, whether to use ANSI, and a function that takes each finished line; `feed` takes the source a line at a time, `finish` ends it.

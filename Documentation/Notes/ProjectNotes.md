@@ -1,5 +1,89 @@
 # TODO
 
+## Short Term Priorities
+- console speed issue
+- scripting
+- pipelines
+- Network Proxy
+
+## Makefile Reform:
+
+The Makefile is large and unweildy.  Consider these options:
+
+### Move Complex Loops and Sweeps into Scripts (Keep Makefile Thin)
+Right now, the Makefile contains multi-line shell loops, awk/sed parsing, SSH/Docker orchestration, and test runners (such as asic-sweep, asic-flow-sweep, test-csp, compiler-tests, llvm-tests, and particleman-programs).   
+
+- What to do: Turn Makefile recipes into thin entry points that delegate real logic to Python or Dart scripts under scripts/ or apps/tools/ (similar to how asic_report.py, asic_sweep.py, and build_riscv_guest.sh already work).   
+- Why it helps: You keep a single make <target> interface and dependency graph without debugging nested Make/shell quoting and loop logic inside recipes.
+
+### Domain-Specific Driver Scripts (Like pbuild)
+`pbuild` already acts as a clean single-command driver that hides multi-step flags, paths, and fallbacks. You can apply the same pattern to other heavy subsystems:   
+
+- An ASIC runner script handling Docker/ORFS arguments, variants, asic-depth, and sweeps.   
+- A board/FPGA runner script handling ULX3S or Pano Logic G2 SSH/JTAG/UART workflows.   
+- Why it helps: Users and CI get discoverable flags (--help, subcommands, validation) instead of memorizing dozens of UPPER_CASE environment variables.
+
+## TODO
+- Verify road_to_ui.md is complete
+- Project Cleanup
+  - Move Finished Documents
+- ParticleMan
+    - we need a way to exit a program with a status code
+    - define types! none of this returning naked u32s!!!    
+    - we need a sys library that wrapes particleman calls for portability
+    - we need types library
+    - open needs more flags
+  - Multiuser
+    - Login
+  - Thinserver
+      - Console Switching
+  - Resident tools
+      - Full screen editor
+      - GUI Editor/IDE
+      - Build tool (pbuild)
+      - Resident Assembler
+      - Resident Compiler
+      - my_basic port
+  - Shell
+      - scripting
+      - pipelines
+  - Network
+      - DHCP
+      - TCP/IP
+      - Zeroconf
+      - DNS
+      - Network Proxy
+- Cross Compilation
+    - Update tablegen support
+    - Scripts for compiling
+- Action
+    - Missing ++/--
+    - We need an err type
+    - Rethink Channel Syntax:
+        - new channel syntax where @type is an output channel, and type@ is an input, foo @= is a send, and @foo is a recieve
+    - Better way to deal with:
+        - xxx.interface.act 
+        - *.exports
+    - we need a sys library for basic file io
+    - enums do not define a type
+    - New Generics syntax (road_to_generics.md)
+    - cannot initilize global strings at declaration
+    - We need something like Go's `defer` keyword `onexit {}`, `cleanup {}`, `later {}`,
+    - action/ --fetch/--vendor/--verify/--test
+        - `--vendor`: Creates a self-contained, offline copy of the dependencies used by the build
+        - `--verify`: Audits local dependencies against action.sum completely offline
+        - `--fetch`: Finds the nearest action.json in the current directory or above it and resolves and populates the local module cache
+        - `--test`: Run tests 
+    - Generics (see [Road To Generics](road_to_generics.md))
+    - LLVM
+        - CSP and missing fatures (see [Road To CSP](road_to_csp.md))
+    - Standard Library
+        - Strings
+        - Formatting
+        - Sys
+            - Posix
+            - Particleman
+
 - Parcore
     - RISC-V Extensions to Add:
         - 32 Bit
@@ -58,6 +142,34 @@
     - failover
 - Implement python (or whatever) compiler/interpreter as a core triggered by the larger system
 
+## Lightweight OLlama shell
+
+### UI
+- File browser on top.
+- Prompt builder
+    - A tree view of prompt elements.
+    - Deliberately limited in width so you break things down
+    - Pallet of premade elements?
+- Tracking document
+- Command requested to run
+
+### Built in instructions
+- you may request files or parts of files with this syntax
+- you must track progress in this document
+    - instructionas about what that means
+- Responses should be short, etc
+
+### if it requests a file
+- Whole file: @whole_file: name
+- Partial file: @partial_file: name,start,end
+- Directory: @directory: name
+- Declarations: @declarations: name
+    -  line, declaration one per line
+- Headers: @headers: name
+    - for markdown files
+    - line, header
+
+
 
 ## Thoughts on JIT
 
@@ -109,3 +221,8 @@ HINT {8-bit CPU Hint}
 what hints do is identify precompiled sections, areas of code the AOT has looked at and shouldn't be looked at by the CPU Hotspot system, static analysis of branch more likely to be taken, etc.  Anything that tunes the behavior of the running Parcore system.  
 
 ## Thoughts 
+
+
+
+
+hdiutil attach /Volumes/Sidcar/ClaudeData.sparsebundle

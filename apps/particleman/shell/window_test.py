@@ -43,7 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
 from files_test import FAILURES, free_port, wait_for_server, write_config  # noqa: E402
 
-TIMEOUT = 180.0
+TIMEOUT = 300.0
 PROMPT = "> "
 TS_CAP_CONSOLE = 0x40
 
@@ -201,9 +201,14 @@ def main(argv):
             ("worker 2: stopped", "run --window prog/mod/greet.mod Ada\n", None),
             ("task 17: exit 0x00000000", "counter\n", None),
             ("worker 2: started", "", lambda: use_counter()),
-            ("worker 2: exit 0x00000003", "ps\n", None),
+            ("worker 2: exit 0x00000003", "uimand\n", None),
+            ("worker 2: started", "", lambda: use_uimand()),
+            ("worker 2: exit 0x00000000", "uimon\n", None),
+            ("worker 2: started", "", lambda: use_uimon()),
+            ("worker 2: exit 0x00000000", "ps\n", None),
             ("task slots in core 0\n", "ls /boot/prog\n", lambda: relay.forget(1)),
-            ("hello.prg", "", None),
+            # The listing and the message come in either order: the message
+            # comes when the request that finds the session gone is answered
             ("the server had forgotten the kernel's session", "", None),
         ]
         def use_counter():
@@ -215,6 +220,39 @@ def main(argv):
             typed.append(relay.event(3, 1, 18, 3, 0, b"Ada"))
             time.sleep(0.6)
             typed.append(relay.event(3, 1, 16, 1))
+
+        def use_uimand():
+            # apps/particleman/prog/uimand: its first picture, then Zoom in,
+            # 64 iterations on the slider, and Quit; each waits for the
+            # picture before it
+            wait_update(3, "1x", 60)
+            typed.append(relay.event(3, 1, 4, 1))
+            wait_update(3, "2x", 60)
+            typed.append(relay.event(3, 1, 12, 2, 64))
+            wait_update(3, "64 iterations", 60)
+            typed.append(relay.event(3, 1, 11, 1))
+
+        def use_uimon():
+            # apps/particleman/prog/uimon: Refresh, Auto on and off, Quit
+            wait_update(3, "workers in use", 60)
+            typed.append(relay.event(3, 1, 5, 1))
+            time.sleep(1.0)
+            typed.append(relay.event(3, 1, 6, 2, 1))
+            time.sleep(3.0)
+            typed.append(relay.event(3, 1, 6, 2, 0))
+            time.sleep(1.0)
+            typed.append(relay.event(3, 1, 7, 1))
+
+        def wait_update(session, text, seconds):
+            # Until a window update holds `text` (one the test hasn't seen)
+            deadline = time.time() + seconds
+            while time.time() < deadline:
+                ups = relay.updates(session)
+                if any(text in u for u in ups[seen_updates[0]:]):
+                    seen_updates[0] = len(ups)
+                    return
+                time.sleep(0.1)
+        seen_updates = [0]
 
         proc = subprocess.Popen([psim, "-C", str(cluster), "--no-exit-on-reset",
                                  "--max-cycles", "80000000000"],
@@ -271,6 +309,12 @@ def main(argv):
                                           "[ended: exit 0x00000003]"]),
             ("counter's widgets", "\n".join(relay.updates(3)), [
                 "count: 1", "count: 2", "steps of 5", "count: 7", "count: 3", "hello, Ada"]),
+            ("uimand's picture", "\n".join(relay.updates(3)), [
+                "@", "centre -0.500000, 0.000000   zoom 1x   32 iterations",
+                "zoom 2x", "zoom 2x   64 iterations"]),
+            ("uimon's rows", "\n".join(relay.updates(3)), [
+                "core 02   running    uimon", "task 16", "shell",
+                "1 of 3 workers in use, 5 cores"]),
             ("the console", serial, [
                 "run --window hello one two", "[2]", "worker 2: exit 0x00000002",
                 "worker 2: exit 0x00000001", "worker 2: exit 0x00000005",
@@ -297,7 +341,7 @@ def main(argv):
             print(f"[FAIL] the windows' titles: {relay.titles}")
             ok = False
         sets = [p for sess, typ, p in relay.ui if sess == 3 and typ == 0x20]
-        if not sets or struct.unpack_from("<H", sets[-1], 6)[0] != 11:
+        if not any(struct.unpack_from("<H", x, 6)[0] == 11 for x in sets):
             print(f"[FAIL] counter should show one list of 11 elements: {[len(x) for x in sets]}")
             ok = False
         if relay.closed.get(3, 0) < 1:
@@ -316,7 +360,7 @@ def main(argv):
         print("--- worker 2's window (session 3)")
         print(win3.replace("\r", ""))
         print("--- counter's widget updates (session 3)")
-        print("\n".join(t for t in relay.updates(3) if t))
+        print("\n".join(t for t in relay.updates(3) if t and not t.startswith(("  ", " .", "..", "::"))))
         print("--- task 17's window (session 18)")
         print(win18.replace("\r", ""))
         if ok:

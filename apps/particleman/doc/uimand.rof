@@ -1,0 +1,21 @@
+.\" ParticleMan's manual: uimand
+.bo 1
+.ce 1
+UIMAND - the Mandelbrot set, in a window
+.sh USAGE
+.in 4
+.nf
+uimand
+.fi
+.sh DESCRIPTION
+.in 4
+Opens a window of its own on ThinServer with the Mandelbrot set in it,
+drawn as 16 rows of text shaded by how quickly each point escapes (# for
+the points that don't). Buttons zoom in and out, pan left, right, up and
+down, and go back to the whole set; a slider sets how many iterations a
+point gets (8 to 256: more shows more detail, and takes longer). The line
+under the picture gives its centre, the zoom, and how long it took.
+
+The cores have no floating point, so the arithmetic is fixed point, 8.24:
+a zoom of about a million is as far as it goes. uimand needs ThinServer;
+Quit (or Ctrl-C) ends it.

@@ -28,6 +28,9 @@ xi       edit a file, as vi does
 g2048    the sliding-tile puzzle
 checkers checkers against the computer
 rogue    a small dungeon crawl
+.sp
+uimand   the Mandelbrot set, in a window on ThinServer
+uimon    the system, live, in a window on ThinServer
 .fi
 .sh SEE ALSO
 .in 4
