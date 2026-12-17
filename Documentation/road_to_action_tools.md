@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions continue from **PM-709**.
 
-**Status.** Proposed. PM-709, PM-710, PM-712 and PM-714 to PM-723 are answered (section [11](#11-decisions-and-open-questions)); PM-711 and PM-713 are open.
+**Status.** Proposed. PM-709 to PM-723 are answered (section [11](#11-decisions-and-open-questions)), with PM-716's form of the switch open again.
 
 ---
 
@@ -100,7 +100,7 @@ As statements, they cannot appear inside an expression, so `a[i++] = i;` and its
 
 **Today:** errors are numbers. The `particleman` package returns `(value, error)` as `(u32, u32)`, with error codes from the ABI (`PmErrNoMemory`, `DeviceErrNotFound`, ...). Nothing says that the second number is an error, nothing names it, and nothing ties a POSIX `errno` to a ParticleMan code.
 
-**Proposed** (PM-711): a built-in type `Err`, returned as the last value of a function, as Go does:
+**Decided** (PM-711): a built-in type `Err`, returned as the last value of a function, as Go does:
 
 ```c
 (u32, Err) parseNumber(string s) {
@@ -122,7 +122,7 @@ void main() {
 }
 ```
 
-**Kinds, built by composition.** An error has a **kind**, declared with `error`: a record, like a `type`, that builds on other kinds by **embedding** them, as a type embeds another today (PM-711):
+**Kinds, built by composition.** An error has a **kind**, declared with `error`: a record, like a `type`, that builds on other kinds by **embedding** them, as a type embeds another today:
 
 ```c
 error IoErr {
@@ -141,7 +141,7 @@ error Timeout;                  // a kind with no fields
 ```
 
 * `e.failed()` is true for any error, `e.ok()` for none. `Err.none` is no error, and an `Err` that is never given a value is none.
-* `e.is(K)` is true when `e`'s kind is `K` or embeds `K`, at any depth: the rule that promotes an embedded type's fields. A kind may embed more than one kind (`error BadPath { NotFound; ParseErr; }`), and is then each of them. `e.kind()` names the exact kind, for a `switch`.
+* `e.is(K)` is true when `e`'s kind is `K` or embeds `K`, at any depth: the rule that promotes an embedded type's fields. A kind may embed more than one kind (`error BadPath { NotFound; ParseErr; }`), and is then each of them. `e.kind` is its exact kind, the same pseudomember an interface value has (4.7): `switch (e.kind) { case ParseErr p: ... }` and `e.kind == Timeout`. A `case` on `.kind` matches the exact kind only; a family is tested with `e.is(...)`.
 * `ParseErr.make(line: 12, col: 4, file: f)` gives an error of that kind, its fields named as `create` names them; fields not given are zero. `e.as(SyntaxErr)` gives a copy of its fields as that kind (and traps when `e.is(SyntaxErr)` is false).
 * `e.message(out)` writes the kind's `TEXT`, or the kind's own `message` method when it has one:
 
@@ -151,9 +151,9 @@ error Timeout;                  // a kind with no fields
 
 * A kind can be `pub`, and kinds from other packages are named as usual: `os.NotFound`.
 
-**Representation (recommended, PM-711).** Four words: the address of the kind's descriptor (its name, its `TEXT`, its message method, the kinds it embeds), and three words of the kind's **fields**, embedded kinds' fields included. The descriptors are made by the compiler, one per kind used. A kind's fields must fit in 12 bytes; that is the one thing `error` checks that `type` doesn't.
+**Representation.** Four words: the address of the kind's descriptor (its name, its `TEXT`, its message method, the kinds it embeds), and three words of the kind's **fields**, embedded kinds' fields included. The descriptors are made by the compiler, one per kind used. A kind's fields must fit in 12 bytes; that is the one thing `error` checks that `type` doesn't.
 
-A plain `type` that embeds `Err` to mark it (`type ParseErr { Err; SyntaxErr; u16 col; }`) was the other way to write this, with no new keyword. It reads as if an `Err` were stored inside the record, when the record is stored inside an `Err`, so `error` is recommended.
+A plain `type` that embeds `Err` to mark it (`type ParseErr { Err; SyntaxErr; u16 col; }`) was the other way to write this, with no new keyword. It reads as if an `Err` were stored inside the record, when the record is stored inside an `Err`, so `error` was chosen.
 
 So:
 
@@ -236,24 +236,24 @@ Code that runs when a block is left, however it is left. Tools open files and al
 }
 ```
 
-**The name** (PM-713). The candidates were `defer`, `onexit`, `cleanup` and `later`. The recommendation is **`defer`**: Go, Zig, Swift and Odin all use it, so it is the word people will look for. `onexit` suggests the program's exit; `cleanup` names one use, not what it does; `later` doesn't say when.
+**The name.** Decided (PM-713). The candidates were `defer`, `onexit`, `cleanup` and `later`; it is **`defer`**: Go, Zig, Swift and Odin all use it, so it is the word people will look for. `onexit` suggests the program's exit; `cleanup` names one use, not what it does; `later` doesn't say when.
 
-**The rules (recommended):**
+**The rules:**
 
-* **Block scope**, as in Zig and Swift: deferred code runs when the `{ }` block that holds it is left, not only when the function returns (Go's rule). In a loop, it runs at the end of every pass. Go's function scope would need a list on the heap for a `defer` in a loop; block scope needs nothing at run time, and it matches Action's block-scoped locals.
+* **Block scope** (decided, PM-713), as in Zig and Swift: deferred code runs when the `{ }` block that holds it is left, not only when the function returns (Go's rule). In a loop, it runs at the end of every pass. Go's function scope would need a list on the heap for a `defer` in a loop; block scope needs nothing at run time, and it matches Action's block-scoped locals.
 * `defer statement;` or `defer { statements }`.
 * Deferred code runs in reverse order, on every way out of the block: its end, `return`, `break`, `continue`. A `return` works out its values first, then the deferred code runs.
 * It does not run on `trap(N)`, on a fault, or when a process is killed, as Go's deferred calls don't run on `os.Exit`.
 * Deferred code can't `return`, `break` or `continue` out of its block, and can't contain another `defer`.
 * In a task, a `defer` can't be pending across a pause (`yield`, `waitUntil`), since locals don't survive it.
 * **Ownership.** `defer x.destroy();` counts as destroying `x` at every way out. Moving `x` somewhere else while that is pending is an error (`'x' is destroyed by the defer at line 12; it can't be moved`).
-* **`errdefer`** (optional, as Zig has it; PM-713): runs only when the function returns a failed `Err`. A function that opens files for its caller needs it: a plain `defer` would close them on success too.
+* **`onerror`** (PM-713; Zig calls it `errdefer`): deferred code that runs only when the function returns a failed `Err`. A function that opens files for its caller needs it: a plain `defer` would close them on success too.
 
   ```c
   (os.File, os.File, Err) openPair(string a, string b) {
       (os.File fa, Err e) = os.open(a, os.Read);
       if (e.failed()) return (fa, fa, e);
-      errdefer fa.close();                    // only if we fail after this point
+      onerror fa.close();                    // only if we fail after this point
 
       (os.File fb, Err e2) = os.open(b, os.Read);
       if (e2.failed()) return (fa, fb, e2);   // fa is closed here
@@ -261,12 +261,12 @@ Code that runs when a block is left, however it is left. Tools open files and al
   }
   ```
 
-  For the ownership checker, `errdefer fa.close()` closes `fa` on the failing paths, and `fa` moves to the caller on the others. How it knows (PM-713): at compile time, from the function's own `return`; it never looks for an `Err` anywhere else.
+  For the ownership checker, `onerror fa.close()` closes `fa` on the failing paths, and `fa` moves to the caller on the others. How it knows (PM-713): at compile time, from the function's own `return`; it never looks for an `Err` anywhere else.
 
-  * `errdefer` is allowed only in a function whose **last result is an `Err`**.
-  * A `return` works out its values first, so the compiler holds the `Err` being returned, in its register or slot. Before the pending `errdefer` code, it emits one test of the kind word (zero is none), the test `e.failed()` makes, and runs the code only when it is not zero.
-  * When the answer is known, there is no test: `return (n, Err.none)` never runs `errdefer` code, and returning a value just made with `Kind.make(...)` always does.
-  * Only a `return` out of the block runs it. A block that ends, or is left by `break` or `continue`, returned no error, so its `errdefer` code doesn't run. Nor does a `trap`.
+  * `onerror` is allowed only in a function whose **last result is an `Err`**.
+  * A `return` works out its values first, so the compiler holds the `Err` being returned, in its register or slot. Before the pending `onerror` code, it emits one test of the kind word (zero is none), the test `e.failed()` makes, and runs the code only when it is not zero.
+  * When the answer is known, there is no test: `return (n, Err.none)` never runs `onerror` code, and returning a value just made with `Kind.make(...)` always does.
+  * Only a `return` out of the block runs it. A block that ends, or is left by `break` or `continue`, returned no error, so its `onerror` code doesn't run. Nor does a `trap`.
   * An `Err` held in a variable, or returned by a call and not passed on, doesn't count: only the value this function returns.
 
 **Compiling it.** Both back ends copy the deferred code to each way out of the block. When the copies would be large, a block's deferred code is compiled once, with each way out jumping to it and then on to where it was going.
@@ -296,7 +296,7 @@ If the case you ran into is a different one, tell me and it goes on this list.
 
 These were found by reading the Dart tools. They aren't on the original list, but the compiler can't be ported without them.
 
-**Variants, for the syntax tree** (PM-716, decided). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. Action builds on interfaces (4.4) with a **type switch**:
+**Variants, for the syntax tree** (PM-716). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. Action builds on interfaces (4.4) with a **type switch**:
 
 ```c
 type Loc { u32 file; u32 line; u32 col; };
@@ -314,9 +314,9 @@ Expr e = Binary.create(op: '+', left: Literal.create(value: 1),
 
 // walking
 u32 depth(Expr e) {
-    switch (e) {
-        case Literal l: return 1;
-        case Name n:    return 1;
+    switch (e.kind) {
+        case Literal:   return 1;           // no name needed when it isn't used
+        case Name:      return 1;
         case Binary b:  return 1 + Integer.max(depth(b.left), depth(b.right));
         case Call c:
             u32 d = depth(c.callee);
@@ -326,15 +326,16 @@ u32 depth(Expr e) {
     }
 }
 
-if (e.is(Binary)) { ... }               // one kind, outside a switch
+if (e.kind == Binary) { ... }          // one kind, outside a switch
 ```
 
-* An `Expr` is two words: the node's address and its witness table, which says which type it is. Each `case` compares the witness, one word, and its name (`b`) borrows the node as its real type, so `b.left` is a plain field read.
+* `.kind` is a pseudomember of every interface value and every `Err` (4.2): its exact type or kind. `switch (x.kind)` and `x.kind == T` are where it can be used.
+* An `Expr` is two words: the node's address and its witness table, which says which type it is. Each `case` compares the witness, one word. A name after the type (`case Binary b:`) borrows the node as that type, so `b.left` is a plain field read; for an `Err`, it is a copy of the fields. The name sits in the `case`, so the type is written once and can't disagree with a cast.
 * Fields every node shares (`loc`) are read through the interface without a switch.
 * `e.destroy()` goes through the witness to the right type. A tree is freed by a function that walks it.
 * An interface is open (any type that fits it can join), so a switch on one can't be checked for missing cases: `default` is required.
 
-This is how Dart writes it (`switch (node) { case IfStmt s: ... }`), so the checker ports almost line by line. The other choices are a record with a kind and every field of every kind (simple, wasteful, and nothing checks which fields belong to which kind), or a new `variant` type (a tagged union), which is more language than this needs.
+Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` makes it plain that the switch is on the kind, not the value, and gives interfaces and `Err` one form. The checker ports almost line by line. The other choices are a record with a kind and every field of every kind (simple, wasteful, and nothing checks which fields belong to which kind), or a new `variant` type (a tagged union), which is more language than this needs.
 
 **64-bit integers on Particle** (PM-717, decided). Constant folding is exact, and psim needs 32 × 32 into 64 bits. `u64` and `s64` go in the Particle back end, with the operations done in a few runtime routines (`lib/int64.asm`): the LLVM compiler has them already, so the language stays the same on both. Exact folding past 64 bits then needs a small library (`wide`: 128-bit add, multiply and shift), used only by the compiler. Floating point on Particle is not needed until the LLVM back end is ported (phase 11 of this road), and then only to fold and print `f64` constants, which a software library can do.
 
@@ -592,8 +593,8 @@ Each phase ends with something that runs and is tested.
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0 | **Agree.** Answer PM-711 and PM-713. | No open question blocks phase 1 |
-| 1 | **Small language changes.** `++` and `--`; enums that name a type; global strings; package `init`; `defer` (and `errdefer`). In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
+| 0 | **Agree.** Settle the form of PM-716's switch. | No open question blocks phase 1 |
+| 1 | **Small language changes.** `++` and `--`; enums that name a type; global strings; package `init`; `defer` and `onerror`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** Tuples of any size (4.8); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
@@ -626,10 +627,12 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 |---|---|
 | PM-709 | Two packages, `os` (the platform's calls) and `io` (built on it) |
 | PM-710 | `++` and `--` are statements, postfix only |
+| PM-711 | Error kinds are declared with `error` and build on each other by embedding; an `Err` is four words, its kind and 12 bytes of fields, with no heap (4.2) |
 | PM-712 | No shorthand for passing an error on |
+| PM-713 | `defer`, block scope; `onerror` runs only when the function returns a failed `Err` (4.5) |
 | PM-714 | An enum's name is a type alias of its integer type; `enum Mode : u8`, `Mode.IDLE`, `Mode.name(v)`, and a warning for a `switch` that misses members |
 | PM-715 | Generic types, instantiated by name, as well as template functions |
-| PM-716 | A syntax tree is written with interfaces and a type switch, `default` required (4.7) |
+| PM-716 | A syntax tree is written with interfaces and a type switch, `default` required (4.7); the switch's form is open again, below |
 | PM-717 | `u64` and `s64` in the Particle back end, with runtime routines |
 | PM-718 | A small C file for `stat` and directory entries on POSIX |
 | PM-719 | Subcommands, keeping today's options and tools |
@@ -640,15 +643,8 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 
 ### Open
 
-**PM-711. How are error kinds declared?** In every choice an `Err` is a value of four words (its kind and 12 bytes of fields), with no heap.
-- (a) With `error`, a record whose kinds build on each other by embedding (4.2): `error ParseErr { SyntaxErr; u16 col; }`.
-- (b) As a plain `type` that embeds `Err` to mark it: `type ParseErr { Err; SyntaxErr; u16 col; }`.
+**PM-716 (reopened). How does a type switch read?**
+- (a) `switch (e.kind)` with `case Binary b:`, `.kind` a pseudomember of interface values and of `Err`, and `e.kind == Binary` in an `if` (4.7).
+- (b) `switch (e)` with `case Binary b:`, and `e.is(Binary)` in an `if`.
 
-I recommend (a).
-
-**PM-713. `defer`: its name, its scope, and `errdefer`?**
-- Name: (a) `defer`, (b) `onexit`, (c) `cleanup`, (d) `later`.
-- Scope: (e) the block, as Zig and Swift; (f) the function, as Go.
-- (g) Add `errdefer`, which runs only when a failed `Err` is returned (4.5); (h) not now.
-
-I recommend (a), (e) and (g).
+I recommend (a): it says what is switched on, and gives interfaces and errors one form.
