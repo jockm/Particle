@@ -304,6 +304,17 @@ pub u32 kill(u32 core, u32 flags) {
     return err;
 }
 
+// Starts the whole system again, from StubOS (PM-704): every other program
+// is asked to stop; once they have ended, the kernel resets the workers and
+// goes back to StubOS, which boots as at power on. It waits `ms` for them;
+// with abi.PmRebootForce, those still running then are reset. It returns
+// only when it doesn't reboot: abi.PmErrTimedOut (programs still run, and
+// go on), abi.PmErrInterrupted (the caller was stopped), or another error.
+pub u32 reboot(u32 flags, u32 ms) {
+    (_, u32 err) = osCall(abi.PmCallReboot, flags, ms, 0);
+    return err;
+}
+
 // A task in core 0 gives way to the others and to the kernel, then carries
 // on (PM-645); a task that loops must call it in its loop. A program on a
 // worker needn't: there it does nothing.

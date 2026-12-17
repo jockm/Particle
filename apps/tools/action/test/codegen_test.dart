@@ -723,6 +723,20 @@ void main() {
     });
   });
 
+  group('--type os', () {
+    test("keeps StubOS's vectors and puts them back before returning (PM-704)", () {
+      final asm = compileSource('u32 main() { return 0x600D; }', type: 'os');
+      expect(asm, contains('_PmLoaderVectors: .reserve 240'));
+      final keep = asm.indexOf('_PmLoaderVectors');
+      final install = asm.indexOf('_PmOsVectors');
+      expect(keep, lessThan(install));
+      final back = asm.lastIndexOf('LOAD32  R13, _PmLoaderVectors');
+      final trap = asm.indexOf('TRAP    0');
+      expect(back, greaterThan(asm.indexOf('_main')));
+      expect(back, lessThan(trap));
+    });
+  });
+
   group('spawn (CSP layer 5)', () {
     const worker = 'process worker(in chan<u32> jobs, out chan<u32> answers) {\n'
         '    while (true) { u32 n = jobs.recv(); if (n == 0) return; answers.send(n * n); }\n'

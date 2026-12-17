@@ -644,6 +644,11 @@
           "name": "PmCallWindowClose",
           "value": "0x31",
           "doc": "Close the caller's window now (phase 11, step 6; PM-707): its session on ThinServer ends, and its writes and reads go to the console again. A program with its own Quit makes this call, so its window doesn't stay after it ends (PM-665 keeps the window of a program that doesn't). R1 = 0, with or without a window. lib/particleman/ui's close() makes this call."
+        },
+        {
+          "name": "PmCallReboot",
+          "value": "0x32",
+          "doc": "Start the whole system again, from StubOS (phase 11, step 8; PM-704): every other program is asked to stop, as by Ctrl-C; when they have all ended, every task ends, every worker is reset, the windows and ThinServer's session close, and the kernel goes back to StubOS, which boots as at power on. R2: PmRebootForce resets the programs still running when the time is up; R3: how long to wait, in ms. No answer when it reboots; PmErrTimedOut when programs were still running when the time was up (they go on), PmErrInterrupted if the caller is stopped meanwhile, PmErrBadArgument while another reboot waits."
         }
       ]
     },
@@ -686,6 +691,18 @@
           "name": "PmChannelKeepIn",
           "value": 2,
           "doc": "PmCallChannel's R2: the caller keeps the in end, and takes the channel's input half (PM-708)."
+        }
+      ]
+    },
+    {
+      "name": "RebootFlags",
+      "doc": "PmCallReboot's R2 (PM-704).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmRebootForce",
+          "value": 1,
+          "doc": "Reset the programs still running when the time is up, rather than give up (reboot -f)."
         }
       ]
     },
@@ -1099,6 +1116,11 @@
           "name": "PmErrNoChannel",
           "value": 40,
           "doc": "The caller has no channel free to give a child (PmCallChannel)."
+        },
+        {
+          "name": "PmErrTimedOut",
+          "value": 41,
+          "doc": "What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot)."
         }
       ]
     },

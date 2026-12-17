@@ -508,6 +508,9 @@ class CodeGen extends Checker {
       asm.add('');
     }
 
+    // --type os: StubOS's vectors 1-15, kept by the startup code for main's
+    // return to put back (PM-704), with the zeroed globals
+    if (_osMode) bss.add(('PmLoaderVectors', 15 * 16 ~/ 4));
     if (_fixedImage) {
       final lines = <String>[
         '; Zeroed globals: the BSS, after the image (BssBytes in the header)',
@@ -818,6 +821,7 @@ class CodeGen extends Checker {
       _emitFastStartingValues();
       emit('RCALL   _main', 'Run the OS');
       if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: status 0');
+      _emitOsVectorRestore();
       emit('TRAP    0', 'Back to StubOS, through vector 0 (in psim, the end of the run)');
       _emitOsVectorSlots();
     } else {
@@ -878,16 +882,45 @@ class CodeGen extends Checker {
 
   /// `--type os` (PM-632): the OS takes vectors 1-15 from StubOS. Its
   /// startup code copies the slots of [_emitOsVectorSlots] over them, with
-  /// MBOX traps masked meanwhile; vector 0 stays StubOS's.
+  /// MBOX traps masked meanwhile; vector 0 stays StubOS's. StubOS's own are
+  /// kept first, in `_PmLoaderVectors` (BSS), for main's return to put back
+  /// (PM-704).
   void _emitOsVectorInstall() {
+    final keep = newLabel('os_vectors_keep');
     final loop = newLabel('os_vectors');
     emit('DI', 'No MBOX trap while the vectors change');
+    emit('LDI     R13, PmVectorTableBase + PmVectorStride', "StubOS's vector 1");
+    _emitLabelAddr(12, '_PmLoaderVectors', 'Where they are kept (BSS, past the image)');
+    emit('LDI     R11, 15 * PmVectorStride / 4', 'Words of vectors 1-15');
+    emitLabel(keep);
+    emit('LD32    R1, (R13++)');
+    emit('ST32    (R12++), R1');
+    emit('SUB     R11, 1');
+    emit('BRA.NZ  R11, $keep');
     emit('LDI     R13, _PmOsVectors');
     emit('LDI     R12, PmVectorTableBase + PmVectorStride', 'Vector 1');
     emit('LDI     R11, 15 * PmVectorStride / 4', 'Words of vectors 1-15');
     emitLabel(loop);
     emit('LD32    R1, (R13++)');
     emit('ST32    (R12++), R1');
+    emit('SUB     R11, 1');
+    emit('BRA.NZ  R11, $loop');
+    emit('EI');
+  }
+
+  /// `--type os` (PM-704): StubOS's vectors 1-15 again, as the startup code
+  /// kept them, before main's return goes back to StubOS: a trap there (the
+  /// I/O core's notify) then goes to StubOS's handler, not into the OS,
+  /// which the next OS loaded overwrites. R1, the status, is kept.
+  void _emitOsVectorRestore() {
+    final loop = newLabel('os_vectors_back');
+    emit('DI', 'No MBOX trap while the vectors change');
+    _emitLabelAddr(13, '_PmLoaderVectors', "StubOS's vectors, as kept");
+    emit('LDI     R12, PmVectorTableBase + PmVectorStride', 'Vector 1');
+    emit('LDI     R11, 15 * PmVectorStride / 4', 'Words of vectors 1-15');
+    emitLabel(loop);
+    emit('LD32    R10, (R13++)');
+    emit('ST32    (R12++), R10');
     emit('SUB     R11, 1');
     emit('BRA.NZ  R11, $loop');
     emit('EI');

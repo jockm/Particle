@@ -147,6 +147,7 @@ const int PmCallLoad = 0xF0; // Internal: core 0 loading an image into a worker 
 const int PmCallSystem = 0x22F; // What the system has (in; phase 9): a PmSystem layout: its cores, the workers' first and last core, and core 0's task slots (ps prints it). R1 = its bytes.
 const int PmCallChannel = 0x30; // A channel of the caller's own for a child (phase 9, step 5; PM-682, PM-708): one of its worker's channels PmSpawnFirstChannel and up. R2 is the end the caller keeps: PmChannelKeepOut takes the channel's output half, PmChannelKeepIn its input half, so one number carries a link each way, to different children; 0 takes the whole channel. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call, saying which end the caller keeps when the other goes to a spawn in the same function.
 const int PmCallWindowClose = 0x31; // Close the caller's window now (phase 11, step 6; PM-707): its session on ThinServer ends, and its writes and reads go to the console again. A program with its own Quit makes this call, so its window doesn't stay after it ends (PM-665 keeps the window of a program that doesn't). R1 = 0, with or without a window. lib/particleman/ui's close() makes this call.
+const int PmCallReboot = 0x32; // Start the whole system again, from StubOS (phase 11, step 8; PM-704): every other program is asked to stop, as by Ctrl-C; when they have all ended, every task ends, every worker is reset, the windows and ThinServer's session close, and the kernel goes back to StubOS, which boots as at power on. R2: PmRebootForce resets the programs still running when the time is up; R3: how long to wait, in ms. No answer when it reboots; PmErrTimedOut when programs were still running when the time was up (they go on), PmErrInterrupted if the caller is stopped meanwhile, PmErrBadArgument while another reboot waits.
 
 // Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
 const int PmSpawnEndBits = 4; // Bits of each end's channel: end i is bits 4i+3 to 4i.
@@ -156,6 +157,9 @@ const int PmSpawnFirstChannel = 2; // The child's first end is its worker's chan
 const int PmSpawnMaxEnds = 2; // Ends a spawned process can have.
 const int PmChannelKeepOut = 1; // PmCallChannel's R2: the caller keeps the out end, and takes the channel's output half (PM-708).
 const int PmChannelKeepIn = 2; // PmCallChannel's R2: the caller keeps the in end, and takes the channel's input half (PM-708).
+
+// RebootFlags: PmCallReboot's R2 (PM-704).
+const int PmRebootForce = 1; // Reset the programs still running when the time is up, rather than give up (reboot -f).
 
 // KillFlags: PmCallKill's R3.
 const int PmKillForce = 1; // Reset the core (kill --force) rather than ask the program to stop.
@@ -252,6 +256,7 @@ const int PmErrBadImage = 37; // The image's header is wrong (magic, version, ch
 const int PmErrInterrupted = 38; // The call was cut short by a stop request.
 const int PmErrNotRunning = 39; // No program runs on that core (PmCallKill).
 const int PmErrNoChannel = 40; // The caller has no channel free to give a child (PmCallChannel).
+const int PmErrTimedOut = 41; // What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot).
 
 // ImageHeader: The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.
 const int PmImageMagicOffset = 0; // PmImageMagic. (4 bytes)

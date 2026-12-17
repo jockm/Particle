@@ -95,7 +95,7 @@ A program doesn't bring a vector table: the stub owns the vectors, and a program
 
 | Address | Contents |
 |---|---|
-| `0x0000`–`0x01FF` | Zero page and vectors: StubOS's, then the kernel's. The kernel rewrites every vector except vector 0, which stays StubOS's, so a reset always comes back through StubOS (which can boot again at once, or stop at its prompt) |
+| `0x0000`–`0x01FF` | Zero page and vectors: StubOS's, then the kernel's. The kernel rewrites every vector except vector 0, which stays StubOS's, so a reset always comes back through StubOS (which can boot again at once, or stop at its prompt). The kernel's startup keeps StubOS's vectors 1 to 15 first, and a return from its `main` puts them back before the `TRAP 0` (PM-704: `reboot`), so StubOS's own handlers are the ones in place while it loads the next OS |
 | `0x0200`–`0x1FFF` | StubOS (8 KiB). It stays after boot (600), so a reset or a fatal error returns to its prompt cleanly, and the kernel can reuse its network-boot code |
 | `0x2000` (`BOOTPOINT`) up | `PARTICLE.OS`: kernel code and data |
 | above the kernel | The kernel heap, from which modules are given memory |

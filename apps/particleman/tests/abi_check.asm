@@ -358,6 +358,9 @@
 .if (PmCallWindowClose) ^ (49)
     TRAP    15
 .endif
+.if (PmCallReboot) ^ (50)
+    TRAP    15
+.endif
 .if (PmSpawnEndBits) ^ (4)
     TRAP    15
 .endif
@@ -377,6 +380,9 @@
     TRAP    15
 .endif
 .if (PmChannelKeepIn) ^ (2)
+    TRAP    15
+.endif
+.if (PmRebootForce) ^ (1)
     TRAP    15
 .endif
 .if (PmKillForce) ^ (1)
@@ -569,6 +575,9 @@
     TRAP    15
 .endif
 .if (PmErrNoChannel) ^ (40)
+    TRAP    15
+.endif
+.if (PmErrTimedOut) ^ (41)
     TRAP    15
 .endif
 .if (PmImageMagicOffset) ^ (0)

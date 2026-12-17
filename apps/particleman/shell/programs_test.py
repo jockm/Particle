@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
 from files_test import free_port, wait_for_server, write_config  # noqa: E402
 from kill_test import FAILURES  # noqa: E402
 
-TIMEOUT = 300.0
+TIMEOUT = 480.0
 PROMPT = "> "
 ESC = "\x1b"
 CTRL_D = "\x04"
@@ -169,6 +169,17 @@ STEPS = [
     (PROMPT, "mandel\n"),
     (PROMPT, "heat -w 1 300\n"),
     (PROMPT, "heat 300\n"),
+    # reboot (PM-704): a program that can't be stopped makes it give up,
+    # then -f resets it; StubOS boots the kernel again by itself (bootdev
+    # is thinsrv since the test's boot), and a plain reboot with nothing
+    # running goes ahead at once
+    (PROMPT, "&/boot/test/prog_kill.prg deaf\n"),
+    (PROMPT, "reboot -t 1\n"),
+    ("nothing was restarted", ""),
+    (PROMPT, "reboot -f -t 1\n"),
+    ("ParticleMan is up", ""),
+    (PROMPT, "reboot\n"),
+    ("ParticleMan is up", ""),
     (PROMPT, "echo done\n"),
 ]
 
@@ -230,6 +241,18 @@ WANT = [
     "> heat 300\n", "worker 3: started", "worker 4: started", "; 3 workers\n",
     "  step  <-------------------|-------------------|-------------------  middle\n",
     HEAT_LAST, "heat: 300 steps, ", exit_line(0),
+    "> &/boot/test/prog_kill.prg deaf\n",
+    "> reboot -t 1\n", "reboot: asking every program to stop\n",
+    "reboot: these programs were still running after 1 s, so nothing was restarted "
+    "(reboot -f resets them):\n  worker 2  prog_kill\n", "worker 3: exit 0x00000001",
+    "> reboot -f -t 1\n", "reboot: asking every program to stop\n",
+    "worker 2: reset (kill --force)\n",
+    "ParticleMan kernel: rebooting\nParticleMan kernel: back to StubOS\n",
+    "StubOS for ParticleMan v0.1", "Booting PARTICLE.OS from thinsrv",
+    "ParticleMan Kernel v0.1", "ParticleMan is up\n",
+    "> reboot\n", "reboot: asking every program to stop\n",
+    "ParticleMan kernel: rebooting\nParticleMan kernel: back to StubOS\n",
+    "StubOS for ParticleMan v0.1", "ParticleMan is up\n",
     "> echo done\ndone\n",
 ]
 

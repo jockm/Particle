@@ -600,6 +600,20 @@ pub bool isUp() {
     return up;
 }
 
+// Closes every window's session and the kernel's own (a reboot, PM-704):
+// the server forgets them, and StubOS opens its own afresh. The driver is
+// down after it.
+pub void stop() {
+    if (!up) return;
+    for (u32 w : 0..MaxSessions) {
+        if (winOn[w]) windowClose(w);
+    }
+    curSession = Session;
+    transactOnce(TsSessionClose, 0);
+    up = false;
+    consoleOn = false;
+}
+
 // Called by the kernel on its ticks: pings the session every PingTicks, as
 // thinsrv closes a session idle for a minute (PM-637), and each window's
 // (a window that doesn't answer is taken as closed)

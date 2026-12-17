@@ -1,0 +1,24 @@
+.\" ParticleMan's manual: reboot
+.bo 1
+.ce 1
+REBOOT - start the whole system again
+.sh USAGE
+.in 4
+.nf
+reboot [-f] [-t seconds]
+.fi
+.sh DESCRIPTION
+.in 4
+Asks every other program to stop, as Ctrl-C asks. Once they have all
+ended, the kernel ends the tasks in core 0 (the shell among them), resets
+the workers, closes the windows and its session on ThinServer, and goes
+back to StubOS, which counts down and boots as at power on: from bootdev,
+or to its prompt when bootdev isn't set.
+
+reboot waits 5 seconds for the programs to stop, or as long as -t says (1
+to 60). If some are still running when the time is up, nothing is
+restarted: reboot lists them and ends with 1, and they go on. With -f
+they are reset instead, as kill --force does, and the reboot goes ahead.
+.sh SEE ALSO
+.in 4
+man shell

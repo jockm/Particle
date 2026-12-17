@@ -102,6 +102,7 @@ There are no pipes yet (phase 12), so a tool given no file reads what is typed. 
 
 | `mandel` | `mandel [-w workers] [iterations]` | The Mandelbrot set, 72 by 22, its rows shared out: a `rows` process on each of two other workers, each talked to both ways, gets a row at a time, and the program computes a row whenever both are busy (`select` with a `default`). Rows are printed in order as they are done; the last line gives the rows each did and the time. `-w 1` and `-w 2` use fewer workers; the picture is the same |
 | `heat` | `heat [-w workers] [steps]` | Heat spreading along a bar of 60 cells, cut into a chain of parts: the program spawns the second part, which spawns the third, and each step every part passes its end cells to its neighbours both ways. Ten bars along the way, shaded, with the middle's temperature. Whole numbers (hundredths of a degree), so the bar is the same on one worker or three |
+| `reboot` | `reboot [-f] [-t seconds]` | Starts the whole system again (PM-704, `PmCallReboot`): every other program is asked to stop; once they have ended the kernel ends its tasks, resets the workers, closes the windows and its ThinServer session, and goes back to StubOS, which boots as at power on. It waits 5 s (`-t`); programs still running then are listed, and nothing restarts, unless `-f`, which resets them |
 
 `uimand` and `mandel` share the **`fractal`** package (`lib/particleman/fractal`): `mul` in 8.24 fixed point, `escape(cx, cy, maxIter)` and `shade(it, maxIter)`.
 
