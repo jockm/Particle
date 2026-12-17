@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions continue from **PM-709**.
 
-**Status.** Proposed. PM-709 to PM-723 are answered (section [11](#11-decisions-and-open-questions)), with PM-716's form of the switch open again.
+**Status.** Agreed: PM-709 to PM-723 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 can start.
 
 ---
 
@@ -593,7 +593,7 @@ Each phase ends with something that runs and is tested.
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0 | **Agree.** Settle the form of PM-716's switch. | No open question blocks phase 1 |
+| 0 | **Agree.** **Done** (17 December 2026): PM-709 to PM-723 answered | No open question blocks phase 1 |
 | 1 | **Small language changes.** `++` and `--`; enums that name a type; global strings; package `init`; `defer` and `onerror`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** Tuples of any size (4.8); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
@@ -632,7 +632,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | PM-713 | `defer`, block scope; `onerror` runs only when the function returns a failed `Err` (4.5) |
 | PM-714 | An enum's name is a type alias of its integer type; `enum Mode : u8`, `Mode.IDLE`, `Mode.name(v)`, and a warning for a `switch` that misses members |
 | PM-715 | Generic types, instantiated by name, as well as template functions |
-| PM-716 | A syntax tree is written with interfaces and a type switch, `default` required (4.7); the switch's form is open again, below |
+| PM-716 | A syntax tree is written with interfaces and a type switch, `default` required: `switch (x.kind)` with `case T name:`, the same for interfaces and `Err`, and `x.kind == T` in an `if` (4.7) |
 | PM-717 | `u64` and `s64` in the Particle back end, with runtime routines |
 | PM-718 | A small C file for `stat` and directory entries on POSIX |
 | PM-719 | Subcommands, keeping today's options and tools |
@@ -641,10 +641,4 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | PM-722 | `pasm_lint`, `pasm`, `psim`, then `pbuild` and `action build` together, the compiler, then the language servers; `pbuild` stays a tool of its own (7.4) |
 | PM-723 | Tuples of any size: values past the fourth come back on the caller's stack (4.8) |
 
-### Open
-
-**PM-716 (reopened). How does a type switch read?**
-- (a) `switch (e.kind)` with `case Binary b:`, `.kind` a pseudomember of interface values and of `Err`, and `e.kind == Binary` in an `if` (4.7).
-- (b) `switch (e)` with `case Binary b:`, and `e.is(Binary)` in an `if`.
-
-I recommend (a): it says what is switched on, and gives interfaces and errors one form.
+No questions are open.
