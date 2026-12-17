@@ -124,6 +124,22 @@ Tested in ROHD's simulator (`make test-particleman-hdl-unit`), the MAC's transmi
 - **`mac`** goes to the I/O core in StubOS's Config and in the kernel's (`envMac`), as `MacLow` and `MacHigh`; not set, or not an address, they are 0 and the I/O core keeps its built-in `02:50:4d:00:00:01`. `set mac=...` overrides the factory address, as PM-697 has it; StubOS's variables keep it across a reset.
 - **Checked:** the port's reads against a model flash in ROHD's simulator (`make test-particleman-hdl-unit`); in psim (`make test-particleman-factory-mac`), StubOS finds the block at `0x6c0000` (`0x6b0000` erased), the frame device sees the I/O core use it, and `set mac=02:11:22:aa:bb:cc` replaces it. On the board (16 December 2026; 21,523 LUTs, 6,730 slices, the system's paths 27.5 ns): pings 4 of 4 in about 0.4 ms, and the Mac's ARP table has the Pano at `00:1c:02:64:ba:91`, read from the flash. The first load over JTAG failed and a second worked. With `mac` cleared and the board reset, StubOS said `mac=00:1c:02:64:ba:91, the factory address (flash 0x6c0000)`: this rev C's block is at `0x6c0000`, and `0x6b0000` holds no block. StubOS reads the flash only while `mac` isn't set, and its variables last across a reset, so the line shows at the first reset after loading, and again after `set mac=` and a reset.
 
+### 3.6 DDR2 and the caches (step 3)
+
+**The memory.** Two Micron MT47H32M16 DDR2 chips (speed grade -25E): 512 Mbit each, 16 bits wide, 4 banks, 64 MB each and 128 MB in all, one on each of the Spartan-6's memory controller blocks: controller 1 (`ddram_a` in section 2) and controller 3 (`ddram_b`). Each controller's third bank address pin is unused (the chips have 4 banks). Sources: Tom Verbeure's [panologic-g2](https://github.com/tomverbeure/panologic-g2) and twj42's notes, which agree on the chips.
+
+**The controllers (PM-691)** come from MIG 3.92 in the ISE VM, in batch mode, so no window is needed: `make particleman-mig` copies `hdl/particleman/boards/panog2/ddr/pano_ddr2.prj` and `mig_gen.sh` to the VM, runs MIG there, and brings its output back to `build/particleman/mig`. The project is avpanasyuk's [pano-mandelbrot](https://github.com/avpanasyuk/pano-mandelbrot)'s (MIT licence), which brought up this board's DDR2 in 2026, made for the -3 part our designs use:
+
+* both controllers, each with two 64-bit bi-directional ports, round robin between them;
+* the memory at 312.5 MHz (625 Mb/s a pin, 1.25 GB/s a chip at most), CAS latency 5, burst length 4, from a 25 MHz clock through each controller's PLL (×25: 625 MHz, twice the memory's clock);
+* **uncalibrated input termination**, and the calibration of the termination bypassed: with MIG's calibrated termination one chip read back all zeros, which fits a missing RZQ resistor on the board. The RZQ and ZIO pins MIG asks for are C19 and M19 (controller 1) and Y2 and W3 (controller 3).
+
+**First, the DDR2 test** (`make particleman-ddr-test`, then `make pano-prog`): MIG's example design, both controllers, each with its traffic generator writing and checking the whole of its chip, from the clock pin's 25 MHz with the PHY held in reset. The LED shows each chip in turn: chip A steady, dark, chip B blinking, dark; green = calibrated and no error, red = an error, yellow = not calibrated. It tests the MIG settings on this board before anything of ours depends on them.
+
+**Then, in `hdl/particleman`:** the controllers as a black box to ROHD (MIG's `user_design`), a model of their user ports for Verilator, and I and D caches, about 4 KiB each, in front of each core (617). Between a core and its caches, one step turns the core's address into a DRAM address: today it adds the base of the core's slice; later an MMU takes its place (boot_and_memory.md, 5.4). The caches use DRAM addresses, so they stay right when it does.
+
+**A core must wait for its caches** on a miss: its ports expect memory to answer on the next clock, as block RAM does. PM-709: an additive option in `hdl/particle`'s core, made by agreement (as 4.1 was): `memWait` (4.3).
+
 ## 4. Requests to the speed line
 
 ### 4.1 `FIFO.STAT` on a two-way channel: done (PM-692)
@@ -148,3 +164,8 @@ so bit 0 and the count are the receive buffer's and bit 1 is "no credits, or the
 ### 4.2 The worker reset, `NI_RESET` (624)
 
 Core 0's store to `NI_RESET` resets the cores whose bits it sets (psim: `"ni_reset": true`). The kernel needs it for `kill --force` and for a spawned child when its parent ends (PM-683). Until then, those wait on the program to stop.
+
+### 4.3 A core that waits for memory, `memWait` (PM-709)
+
+To be made in `hdl/particle` by agreement (PM-709 A), additive: a `CpuConfig` setting, off by default, gives `ParticleCpuCore` a `memWait` input. While it is high, every register of the core keeps its value (the pipeline, the register file, the divider), and the outputs that act are held off: `memPortBWEn`, `fifoPushEn`, `fifoPopEn`, `mboxStrobeOut`, and `mboxReady` (so an MBOX arriving then waits, rather than being taken by a core that can't latch it). The memory ports' addresses stay as they were, so the cache answers the access the core made once it lets the core go on. With the setting off nothing changes: Parcore's generated SystemVerilog is checked to be the same byte for byte, as for 4.1. `hdl/particleman`'s caches drive it on a miss.
+

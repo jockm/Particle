@@ -1,0 +1,25 @@
+# =============================================================================
+# File: hdl/particleman/boards/panog2/ddr/particleman_ddr_test.ucf
+# The DDR2 test's pins besides the DDR2's: make particleman-ddr-test adds
+# MIG's constraints (the DDR2 pins, their standards and VCCAUX) after these.
+# Adapted from avpanasyuk/pano-mandelbrot's rtl/ddr/ddr_test.ucf (MIT).
+# =============================================================================
+NET "SYSCLK" LOC = Y13 | IOSTANDARD = LVCMOS33;
+NET "SYSCLK" TNM_NET = SYSCLK;
+TIMESPEC TS_SYSCLK = PERIOD "SYSCLK" 25 MHz HIGH 50%;
+
+NET "LED_RED"   LOC = E12 | IOSTANDARD = LVCMOS33;
+NET "LED_GREEN" LOC = F13 | IOSTANDARD = LVCMOS33;
+NET "LED_BLUE"  LOC = H13 | IOSTANDARD = LVCMOS33;
+
+# The Ethernet PHY's reset: held low, so its clock pin (SYSCLK) gives 25 MHz
+NET "GMII_RST_" LOC = R11 | IOSTANDARD = LVCMOS33;
+
+# Crossings between SYSCLK and the controllers' clocks, each through a
+# synchronizer: the power-on reset into MIG's reset synchronizers, calib_done
+# and error into the top's two flip-flops
+INST "por_*"    TNM = "DDRT_POR";
+INST "err_s0_*" TNM = "DDRT_SYNC_IN";
+INST "cal_s0_*" TNM = "DDRT_SYNC_IN";
+TIMESPEC TS_DDRT_POR  = FROM "DDRT_POR" TIG;
+TIMESPEC TS_DDRT_SYNC = TO "DDRT_SYNC_IN" TIG;

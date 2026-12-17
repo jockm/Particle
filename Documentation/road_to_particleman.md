@@ -191,6 +191,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-706 | An optimising pass in the Action compiler (locals in registers, no push and pop round simple operations, a peephole pass) is a road of its own, after phase 11: the working rules keep `--type bare`'s output byte for byte. ([Road to fast Action](road_to_fast_action.md); done, OPT-2: `sieve` 3.81 times as fast, `checkers`' search 1.52.) | Answer |
 | PM-707 | A program may close its own window (`ui.close()`, `PmCallWindowClose`); `uimand`, `uimon` and `counter` do at their Quit. A program that ends without it keeps its window, as PM-665 says. | Answer |
 | PM-708 | Each of a worker's channels for spawned processes carries one link each way: its output half and its input half are routed apart (the hardware's tables set them apart), so a worker has two outputs and two inputs to give. `chan<T>.create()` says which end the caller keeps (`PmCallChannel`'s R2, worked out by the compiler from the spawn the other end goes to), and ParticleMan gives that half. A parent can talk both ways with two children, and a child can spawn children of its own. | Answer |
+| PM-709 | A core waits for its caches through an additive option in `hdl/particle`'s core, made by agreement (as PM-692 B): a `CpuConfig` setting, off by default, gives the core a `memWait` input that holds every register of the core while it is high, and holds off what its outputs do (stores, FIFO pushes and pops, MBOX sends, `mboxReady`). With the setting off the core is unchanged: Parcore's generated SystemVerilog stays the same byte for byte ([boards.md, 3.6](ParticleMan/boards.md#36-ddr2-and-the-caches-step-3)). | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -229,9 +230,9 @@ Speed (phase 11): the programs run slowly in psim, and some on the board too. Me
 * **The compiler's code.** Action compiles each expression with every variable loaded from and stored to the stack, a push and a pop round each operation, and each global reached through its 32-bit address: `xi` spends about 400 cycles a character drawing a row. Programs can work round it where it matters (`xi` now draws only the rows that changed, and nothing but the status line when the text and the scroll haven't); the compiler could remove most of it.
 * **Checkers' search** is about 17 million cycles a move at depth 4 (its default now: 0.7 s on the board) and 145 million at 6.
 
-None: everything to PM-708 is answered (section [2](#2-decisions-so-far)); the compiler's optimising pass is a road of its own, after phase 11 (PM-706); a program may close its own window at its Quit (PM-707); a worker's channels carry a link each way (PM-708).
+None: everything to PM-709 is answered (section [2](#2-decisions-so-far)); the compiler's optimising pass is a road of its own, after phase 11 (PM-706); a program may close its own window at its Quit (PM-707); a worker's channels carry a link each way (PM-708); a core waits for its caches through an additive option in its HDL (PM-709).
 
-Still to find out, not to decide: whether StubOS keeps its variables in SPI flash (phase 10). Found (16 December 2026): a rev C Pano G2's factory data block is at `0x6c0000` ([boards.md, 3.5](ParticleMan/boards.md#35-the-factory-mac-address-step-2-fifth-part-pm-697-pm-698)). New questions start at **PM-709**.
+Still to find out, not to decide: whether StubOS keeps its variables in SPI flash (phase 10). Found (16 December 2026): a rev C Pano G2's factory data block is at `0x6c0000` ([boards.md, 3.5](ParticleMan/boards.md#35-the-factory-mac-address-step-2-fifth-part-pm-697-pm-698)). New questions start at **PM-710**.
 
 ---
 
