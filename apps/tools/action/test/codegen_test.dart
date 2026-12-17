@@ -780,6 +780,30 @@ u32 main() { return f(); }
     });
   });
 
+  group('operands without a push (Road to fast Action, step 2)', () {
+    test('a literal 0-15 uses the Imm4 form; a variable is loaded with no push', () {
+      final body = functionBody(compileSource('''
+u32 g;
+u32 f(u32 x) { return (x + 3) * g; }
+u32 main() { return f(2); }
+'''), 'f');
+      expect(body, contains('ADD     R1, 3'));
+      expect(body, isNot(contains('Save LHS')));
+    });
+
+    test('an element given 0 is stored from R0, the address first, with no push', () {
+      final body = functionBody(compileSource('''
+void clear(u32 a[]) {
+    for (u32 i : 0..a.len) { a[i] = 0; }
+}
+u32 main() { u32 b[3]; clear(b); return 0; }
+'''), 'clear');
+      expect(body, contains('(R14), R0'));
+      expect(body, isNot(contains('Preserve RHS')));
+      expect(body, isNot(contains('Save flat index')));
+    });
+  });
+
   group('--type os', () {
     test("keeps StubOS's vectors and puts them back before returning (PM-704)", () {
       final asm = compileSource('u32 main() { return 0x600D; }', type: 'os');

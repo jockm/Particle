@@ -241,8 +241,27 @@ what hints do is identify precompiled sections, areas of code the AOT has looked
 
 
 
-<<<<<<< HEAD
 hdiutil attach /Volumes/Sidcar/ClaudeData.sparsebundle
-=======
-hdiutil attach /Volumes/Sidcar/ClaudeData.sparsebundle
->>>>>>> particleman
+
+# Notes for using Ollma 
+For a full-stack systems project spanning hardware description (Intel ROHD in Dart), a custom language/compiler, and an OS, I would use kimi-k3.1-pro:cloud as your primary architect/coder and glm-5.3:cloud (or deepseek-v4.1-flash:cloud) for iterative CLI execution and test loops.
+Your workflow has two distinct bottlenecks that require frontier-level reasoning rather than standard boilerplate generation:
+1. Low-Data / Custom Syntax: Intel ROHD (a Dart-based HDL framework) and your own custom language have very little representation in public training sets. Smaller models will hallucinate standard Verilog or plain Dart patterns instead of following your custom grammar and ROHD's module/port semantics.
+2. Long-Horizon Spec Adherence: Keeping an ISA spec, compiler IR, and OS kernel interfaces consistent across multi-step test cycles requires a massive context window (1M tokens) and strong multi-step planning.
+
+Recommended Ollama Cloud Setup
+
+
+Role in Your Workflow	Model Tag	Context	Why It Fits Your Stack
+Primary Spec, ISA & Custom Language Architect	kimi-k3.1-pro:cloud	1M	Flagship 3T-class reasoning model on Ollama Cloud. Best for holding your entire language grammar, CPU ISA spec, and ROHD structural constraints in context without drifting across turns.
+CLI Loop, Test Runner & Systems Coder	glm-5.3:cloud	1M	Specifically post-trained for long-horizon CLI/terminal workflows (Terminal-Bench leader) and low-level systems/security logic. Great at generating exact test commands, parsing compiler/simulator logs, and patching Rust/Python/Dart code.
+Fast Iteration / Low-Latency Turnaround	deepseek-v4.1-flash:cloud	1M	Top-ranked fast cloud model on Ollama. Use this when you are rapidly feeding back unit test failures or tweaking Python/Dart build scripts and don't want to wait on heavy thinking latency.
+Specialized Agentic Alternative	ergo:cloud	1M	Amazon's software engineering and agentic cloud model on Ollama, worth testing if you want strong repository-level planning and structured diff generation.
+
+
+Workflow Tips for Your Stack
+
+• Pin Your Specs in Context: Because all four models above support a 1M-token context window, keep a concise SPEC.md (covering your custom language EBNF/grammar, CPU register/instruction map, and ROHD component conventions) loaded in your agent's context so the model relies on explicit rules rather than pretraining priors.
+• Separate Planning from Execution: Run your spec design and architectural trade-offs with kimi-k3.1-pro:cloud, then switch to glm-5.3:cloud or deepseek-v4.1-flash:cloud when stepping through your task checklist and feeding back terminal test outputs.
+• Check Live Cloud Availability: You can verify exact tags and tool-calling flags directly in the Ollama Cloud Models Directory. [1] (https://ollama.com/search?c=cloud), [2] (https://benchlm.ai/best/ollama-models)
+If you share which CLI or IDE agent you are driving this workflow with (such as Aider, OpenCode, Claude Code, or VS Code) and whether you are hitting rate/usage limits on Ollama Cloud, I can give you the exact configuration to switch between these models cleanly per task.

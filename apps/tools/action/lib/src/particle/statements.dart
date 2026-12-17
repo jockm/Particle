@@ -130,16 +130,7 @@ extension _Statements on CodeGen {
       final lhsReg = stmt.lhs is VarAccessNode ? regLocals[(stmt.lhs as VarAccessNode).name] : null;
       if (lhsReg != null) {
         // A local in a register: the right side, then the operation on it
-        final t = typeOf((stmt.lhs as VarAccessNode).name);
-        final rhs = stmt.rhs;
-        if ((opChar == '+' || opChar == '-') && rhs is IntLitNode && rhs.val >= 0 && rhs.val <= 15) {
-          emit('${opChar == '+' ? 'ADD' : 'SUB'}     R$lhsReg, ${rhs.val}');
-          return;
-        }
-        genExpr(rhs, 2);
-        emit('LD      R1, R$lhsReg');
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(t.name, rhs));
-        emit('LD      R$lhsReg, R1');
+        _genCompoundInReg(stmt.lhs as VarAccessNode, opChar, stmt.rhs, lhsReg);
         return;
       }
       genExpr(stmt.rhs, 2);
@@ -458,12 +449,21 @@ extension _Statements on CodeGen {
 
     if (condExpr is BinaryOpNode &&
         ['==', '!=', '<=', '>=', '<', '>'].contains(condExpr.op)) {
-      genExpr(condExpr.left, 1);
-      emit('PUSH32  R1', 'Save LHS for comparison branch');
-      stackOffset += 4;
-      genExpr(condExpr.right, 2);
-      emit('POP32   R1', 'Restore LHS for comparison branch');
-      stackOffset -= 4;
+      if (optimize && _isLoadOnly(condExpr.right)) {
+        // No push: the right side is only a load (step 2)
+        genExpr(condExpr.left, 1);
+        genExpr(condExpr.right, 2);
+      } else if (optimize && _isConstOperand(condExpr.left)) {
+        genExpr(condExpr.right, 2);
+        genExpr(condExpr.left, 1);
+      } else {
+        genExpr(condExpr.left, 1);
+        emit('PUSH32  R1', 'Save LHS for comparison branch');
+        stackOffset += 4;
+        genExpr(condExpr.right, 2);
+        emit('POP32   R1', 'Restore LHS for comparison branch');
+        stackOffset -= 4;
+      }
 
       final op = condExpr.op;
       final isSigned = _isSignedBinary(condExpr);

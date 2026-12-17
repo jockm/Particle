@@ -203,9 +203,20 @@ extension _Expressions on CodeGen {
       emit('MULL    R$idxScratch, R$strideReg', 'Scale index by stride $stride');
     }
 
-    // Save accumulated index before computing base address (which may clobber scratch registers like R2)
-    emit('PUSH32  R$idxScratch', 'Save flat index across base address computation');
-    stackOffset += 4;
+    // Save accumulated index before computing base address (which may
+    // clobber scratch registers like R2). An open array's, a local's, a
+    // bound one's or a global's base is only a load into the address
+    // register (and R14): then no push (step 2)
+    final baseIsLoad = optimize &&
+        (isOpen ||
+            (baseName != null &&
+                (boundAddrs.containsKey(baseName) ||
+                    locals.containsKey(baseName) ||
+                    globals.contains(baseName))));
+    if (!baseIsLoad) {
+      emit('PUSH32  R$idxScratch', 'Save flat index across base address computation');
+      stackOffset += 4;
+    }
 
     // 3. Compute Base Address into addr_reg
     if (isOpen) {
@@ -253,8 +264,10 @@ extension _Expressions on CodeGen {
     }
 
     // Restore accumulated index
-    emit('POP32   R$idxScratch', 'Restore flat index');
-    stackOffset -= 4;
+    if (!baseIsLoad) {
+      emit('POP32   R$idxScratch', 'Restore flat index');
+      stackOffset -= 4;
+    }
 
     // 5. Add offset to base address
     emit('ADD     R$addrReg, R$idxScratch', 'Indexed element address');
@@ -634,12 +647,8 @@ extension _Expressions on CodeGen {
       final lhsReg = expr.lhs is VarAccessNode ? regLocals[(expr.lhs as VarAccessNode).name] : null;
       if (lhsReg != null) {
         // A local in a register: the right side, then the operation on it
-        final t = typeOf((expr.lhs as VarAccessNode).name);
-        genExpr(expr.rhs, 2);
-        emit('LD      R1, R$lhsReg');
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(t.name, expr.rhs));
-        emit('LD      R$lhsReg, R1');
-        if (targetReg != 1) emit('LD      R$targetReg, R1');
+        _genCompoundInReg(expr.lhs as VarAccessNode, opChar, expr.rhs, lhsReg);
+        if (targetReg != lhsReg) emit('LD      R$targetReg, R$lhsReg');
         return;
       }
       genExpr(expr.rhs, 2);
@@ -1102,8 +1111,14 @@ extension _Expressions on CodeGen {
         if (!lp) targetType = lt;
       }
       // A field's address is computed first and the RHS evaluated once
-      // after it; every other target evaluates the RHS first.
-      if (left is! MemberAccessNode) {
+      // after it; every other target evaluates the RHS first, but for an
+      // element given a literal, a constant or a register local (step 2)
+      final elementFast = optimize &&
+          left is ArrayAccessNode &&
+          targetType != 'bool' &&
+          !_copiesIntoHeapString(left, right) &&
+          (_isConstOperand(right) || (right is VarAccessNode && regLocals.containsKey(right.name)));
+      if (left is! MemberAccessNode && !elementFast) {
         genExpr(right, 1);
         _normalizeBool(targetType, right, 1);
       }
@@ -1123,6 +1138,22 @@ extension _Expressions on CodeGen {
         if (_copiesIntoHeapString(left, right)) {
           _checkStoredRef(right, 1);
           _emitHeapStringCopy();
+        }
+        if (elementFast) {
+          // The value needs nothing the address does (step 2): the address
+          // first, then the value, with no push
+          final (tName, _) = _emitArrayElemAddr(left, 14, 2, true);
+          var src = 1;
+          if (right is IntLitNode && right.val == 0) {
+            src = 0;
+          } else if (right is VarAccessNode && regLocals.containsKey(right.name)) {
+            src = regLocals[right.name]!;
+          } else {
+            emitImmediateKeepR14(1, right is IntLitNode ? right.val : constants[(right as VarAccessNode).name]!);
+          }
+          _emitStoreTyped(14, src, tName, false);
+          if (src != 1) emit('LD      R1, R$src', 'The value of the assignment');
+          return;
         }
         emit('PUSH32  R1', 'Preserve RHS');
         stackOffset += 4;
@@ -1175,36 +1206,59 @@ extension _Expressions on CodeGen {
       return;
     }
 
-    genExpr(expr.left, 1);
-    emit('PUSH32  R1', 'Save LHS');
-    stackOffset += 4;
-    genExpr(expr.right, 2);
-    emit('POP32   R1', 'Restore LHS');
-    stackOffset -= 4;
+    // Road to fast Action, step 2: an operand that is only a load (a
+    // literal, a constant, a variable's value) needs no push. The right one
+    // is loaded after the left, as before; a left literal or constant may be
+    // loaded after the right, which can't change it.
+    var rhs = 2;
+    if (optimize && _isLoadOnly(expr.right)) {
+      genExpr(expr.left, 1);
+      if (_genImmediateOp(expr)) {
+        if (targetReg != 1) emit('LD      R$targetReg, R1');
+        return;
+      }
+      final r = expr.right;
+      final inReg = r is VarAccessNode ? regLocals[r.name] : null;
+      if (inReg != null && !_isRelationalOp(expr.op)) {
+        rhs = inReg;
+      } else {
+        genExpr(r, 2);
+      }
+    } else if (optimize && _isConstOperand(expr.left)) {
+      genExpr(expr.right, 2);
+      genExpr(expr.left, 1);
+    } else {
+      genExpr(expr.left, 1);
+      emit('PUSH32  R1', 'Save LHS');
+      stackOffset += 4;
+      genExpr(expr.right, 2);
+      emit('POP32   R1', 'Restore LHS');
+      stackOffset -= 4;
+    }
 
     switch (expr.op) {
       case '+':
-        emit('ADD     R1, R2');
+        emit('ADD     R1, R$rhs');
       case '-':
-        emit('SUB     R1, R2');
+        emit('SUB     R1, R$rhs');
       case '*':
-        emit('MULL    R1, R2');
+        emit('MULL    R1, R$rhs');
       case '/':
-        emit(_isSignedBinary(expr) ? 'SDIV    R1, R2' : 'DIV     R1, R2');
+        emit(_isSignedBinary(expr) ? 'SDIV    R1, R$rhs' : 'DIV     R1, R$rhs');
       case '%':
-        emit(_isSignedBinary(expr) ? 'SMOD    R1, R2' : 'MOD     R1, R2');
+        emit(_isSignedBinary(expr) ? 'SMOD    R1, R$rhs' : 'MOD     R1, R$rhs');
       case '&':
-        emit('AND     R1, R2');
+        emit('AND     R1, R$rhs');
       case '|':
-        emit('OR      R1, R2');
+        emit('OR      R1, R$rhs');
       case '^':
-        emit('XOR     R1, R2');
+        emit('XOR     R1, R$rhs');
       case '<<':
-        emit('SHIFTL  R1, R2');
+        emit('SHIFTL  R1, R$rhs');
       case '>>':
         emit(_isSignedBinary(expr)
-            ? 'ASHIFTR R1, R2'
-            : 'SHIFTR  R1, R2');
+            ? 'ASHIFTR R1, R$rhs'
+            : 'SHIFTR  R1, R$rhs');
       case '==' || '!=' || '<' || '<=' || '>' || '>=':
         _genRelational(expr.op, targetReg, _isSignedBinary(expr));
         return;
@@ -2075,6 +2129,96 @@ extension _Expressions on CodeGen {
     } else {
       emit('ST32     (R$addrReg), R$src');
     }
+  }
+
+  /// `x op= rhs` with x in register [r]: the operation on it directly, with
+  /// an Imm4 form for a literal 0 to 15 where the ISA has one (step 2).
+  void _genCompoundInReg(VarAccessNode lhs, String op, AstNode rhs, int r) {
+    final signed = _isSignedCompound(typeOf(lhs.name).name, rhs);
+    if (rhs is IntLitNode && rhs.val >= 0 && rhs.val <= 15) {
+      final n = rhs.val;
+      final imm = switch (op) {
+        '+' => 'ADD',
+        '-' => 'SUB',
+        '&' => 'AND',
+        '|' => 'OR',
+        '^' => 'XOR',
+        '<<' => 'SHIFTL',
+        '>>' => signed ? 'ASHIFTR' : 'SHIFTR',
+        '/' when !signed && n != 0 => 'DIV',
+        '%' when !signed && n != 0 => 'MOD',
+        _ => null,
+      };
+      if (imm != null) {
+        emit('${imm.padRight(7)} R$r, $n');
+        return;
+      }
+    }
+    final inReg = rhs is VarAccessNode ? regLocals[rhs.name] : null;
+    if (inReg != null) {
+      _emitBinaryCalc(op, r, inReg, signed: signed);
+      return;
+    }
+    genExpr(rhs, 2);
+    _emitBinaryCalc(op, r, 2, signed: signed);
+  }
+
+  bool _isRelationalOp(String op) =>
+      op == '==' || op == '!=' || op == '<' || op == '<=' || op == '>' || op == '>=';
+
+  /// A literal or a named constant: its value can be loaded at any time.
+  bool _isConstOperand(AstNode e) =>
+      e is IntLitNode || (e is VarAccessNode && e is! LambdaNode && constants.containsKey(e.name));
+
+  /// An operand whose code is only a load into its register (and R14 for
+  /// the address): a literal, a constant, or a scalar variable's value.
+  bool _isLoadOnly(AstNode e) {
+    if (_isConstOperand(e)) return true;
+    if (e is! VarAccessNode || e is LambdaNode) return false;
+    final n = e.name;
+    if (regLocals.containsKey(n)) return true;
+    if (funcSignatures.containsKey(n) && !locals.containsKey(n)) return false;
+    if (arrayLens.containsKey(n) || arrayDims.containsKey(n) || openArrays.contains(n)) return false;
+    if (!(locals.containsKey(n) || globals.contains(n) || boundAddrs.containsKey(n))) return false;
+    final t = typeOf(n);
+    if (t.isRef || t.name is! String) return false;
+    final c = cleanName(t.name);
+    if (structs.containsKey(c) || c == 'string' || c == 'f32' || c == 'f64') return false;
+    return true;
+  }
+
+  /// `x op n` with n a literal from 0 to 15, for the operations the ISA has
+  /// an Imm4 form of: emits it on R1 (the left side) and returns true.
+  bool _genImmediateOp(BinaryOpNode expr) {
+    final r = expr.right;
+    if (r is! IntLitNode || r.val < 0 || r.val > 15) return false;
+    final n = r.val;
+    final signed = _isSignedBinary(expr);
+    final String ins;
+    switch (expr.op) {
+      case '+':
+        ins = 'ADD';
+      case '-':
+        ins = 'SUB';
+      case '&':
+        ins = 'AND';
+      case '|':
+        ins = 'OR';
+      case '^':
+        ins = 'XOR';
+      case '<<':
+        ins = 'SHIFTL';
+      case '>>':
+        ins = signed ? 'ASHIFTR' : 'SHIFTR';
+      case '/' when !signed && n != 0:
+        ins = 'DIV';
+      case '%' when !signed && n != 0:
+        ins = 'MOD';
+      default:
+        return false;
+    }
+    emit('${ins.padRight(7)} R1, $n');
+    return true;
   }
 
   void _genRelational(String op, int targetReg, [bool isSigned = false]) {

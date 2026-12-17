@@ -1,18 +1,18 @@
 {
   "hash": {
-    "cycles": 41195,
+    "cycles": 29603,
     "r1": "0xF8F9C1E4"
   },
   "particles": {
-    "cycles": 75045,
+    "cycles": 67563,
     "r1": "0xEB14151E"
   },
   "qsort": {
-    "cycles": 73310,
+    "cycles": 60164,
     "r1": "0x00000001"
   },
   "sieve": {
-    "cycles": 67797,
+    "cycles": 53306,
     "r1": "0x0000006D"
   }
 }
