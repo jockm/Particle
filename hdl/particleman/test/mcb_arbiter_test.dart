@@ -13,7 +13,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:particle_rohd/cpu_config.dart';
 import 'package:particle_rohd/cpu_core.dart';
@@ -24,6 +23,7 @@ import 'package:rohd/rohd.dart';
 import 'package:test/test.dart';
 
 import '../../particle/test/isa_diff_test.dart' show assemble, runPsim, h;
+import 'mcb_port_model.dart';
 
 const sliceBytes = 0x10000;
 const imageBase = 0x100;
@@ -100,89 +100,6 @@ class _Top extends Module {
   }
 }
 
-/// MIG's native port, modelled
-class _Port {
-  final Map<int, int> bytes = {};
-  final Random rng;
-  final cmdFull = Logic(name: 'cmdFull');
-  final wrFull = Logic(name: 'wrFull');
-  final rdEmpty = Logic(name: 'rdEmpty');
-  final rdData = Logic(name: 'rdData', width: 64);
-  final _cmds = <(int, int, int)>[]; // instr, bl, addr
-  final _wr = <(BigInt, int)>[];
-  final _rd = <BigInt>[];
-  int _delay = 0;
-  (int, int, int, int)? _taken; // cmd_en, wr_en, rd_en as seen, applied next
-  BigInt? _wrWord;
-  int _wrMask = 0;
-  (int, int, int)? _cmd;
-  int reads = 0, writes = 0;
-  _Port(int seed) : rng = Random(seed);
-
-  BigInt word64(int a) {
-    var v = BigInt.zero;
-    for (var i = 7; i >= 0; i--) {
-      v = (v << 8) | BigInt.from(bytes[a + i] ?? 0);
-    }
-    return v;
-  }
-
-  void attach(Logic clk, _Top top) {
-    cmdFull.inject(0);
-    wrFull.inject(0);
-    rdEmpty.inject(1);
-    rdData.inject(0);
-    clk.negedge.listen((_) {
-      // What the last rising edge took
-      final t = _taken;
-      if (t != null) {
-        if (t.$1 == 1) _cmds.add(_cmd!);
-        if (t.$2 == 1) _wr.add((_wrWord!, _wrMask));
-        if (t.$3 == 1) _rd.removeAt(0);
-      }
-      // The controller: the next command, after a delay
-      if (_delay > 0) {
-        _delay--;
-      } else if (_cmds.isNotEmpty) {
-        final (instr, bl, a) = _cmds.first;
-        if (instr == 0) {
-          if (_wr.length >= bl + 1) {
-            _cmds.removeAt(0);
-            for (var k = 0; k <= bl; k++) {
-              final (w, m) = _wr.removeAt(0);
-              for (var b = 0; b < 8; b++) {
-                if ((m >> b) & 1 == 0) bytes[a + 8 * k + b] = ((w >> (8 * b)) & BigInt.from(0xFF)).toInt();
-              }
-            }
-            writes++;
-            _delay = rng.nextInt(4);
-          }
-        } else if (_rd.length + bl + 1 <= 32) {
-          _cmds.removeAt(0);
-          for (var k = 0; k <= bl; k++) {
-            _rd.add(word64(a + 8 * k));
-          }
-          reads++;
-          _delay = rng.nextInt(12);
-        }
-      }
-      // The flags and the read queue's head, for the next edge: put, so the
-      // arbiter's outputs follow at once (inject would apply them later in
-      // this step, after they are read below)
-      cmdFull.put(_cmds.length >= 4 || rng.nextInt(8) == 0 ? 1 : 0);
-      wrFull.put(_wr.length >= 64 || rng.nextInt(8) == 0 ? 1 : 0);
-      rdEmpty.put(_rd.isEmpty || rng.nextInt(6) == 0 ? 1 : 0);
-      rdData.put(_rd.isEmpty ? BigInt.zero : _rd.first);
-      // What the next edge takes (the arbiter's outputs, now settled)
-      int v(String n) => top.output(n).value.toInt();
-      _taken = (v('cmd_en'), v('wr_en'), v('rd_en'), 0);
-      _cmd = (v('cmd_instr'), v('cmd_bl'), v('cmd_byte_addr'));
-      _wrWord = top.output('wr_data').value.toBigInt();
-      _wrMask = v('wr_mask');
-    });
-  }
-}
-
 void main() {
   final work = Directory.systemTemp.createTempSync('particleman_mcb_');
   tearDown(() async {
@@ -199,7 +116,7 @@ void main() {
     const config = CpuConfig(enableWideFetch: true, enableMemWait: true, tcmSizeBytes: sliceBytes);
     final clk = SimpleClockGenerator(10).clk;
     final reset = Logic(name: 'reset');
-    final port = _Port(7);
+    final port = McbPortModel(7);
     final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, names.length, config);
     final areas = <List<(int, int)>>[];
     final refs = [];

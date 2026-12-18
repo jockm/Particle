@@ -154,6 +154,12 @@ So the caches cost about 900 LUTs a core. A first run gave `cached_core` 12,471 
 
 **A core must wait for its caches** on a miss: its ports expect memory to answer on the next clock, as block RAM does. PM-709: an additive option in `hdl/particle`'s core, made by agreement (as 4.1 was): `memWait` (4.3).
 
+**The workers on DDR2** (`make particleman-pano PM_PANO_DDR=1`; built 18 December 2026). The step-2 system (core 0 on block RAM, the I/O core, Ethernet, the flash), with its three workers' memories moved to DDR2. Each worker has `memWait`, its caches and an 8 MB slice (`ParticleManConfig.dram`). The workers alternate between the controllers (cores 2 and 4 on controller 1, at `0x0` and `0x800000`; core 3 on controller 3), and each controller's workers share its port 0 through the arbiter.
+- **The boot copy (PM-618)** (`lib/particleman_boot_copy.dart`, `ParticleManBootCopy`): one per port, another client of its arbiter. At reset it writes the worker stub, a word at a time, at `0x100` in each of its slices, from a ROM in the design, and holds those workers and their caches in reset until it has.
+- **The board's top level:** MIG's controllers (`pano_ddr2`, instance `u_ddr`, from `make particleman-mig`'s user design, now adapted as the example design is) run on the system's 25 MHz from our PLL, which each controller's own PLL multiplies by 25, as in the DDR2 test. They are reset until our PLL locks, and the system is held in reset until both have calibrated. Port 1 of each controller is idle. MIG's constraints (`pano_ddr2_board.ucf`, its paths under `u_ddr/`) follow the board's.
+- **In Verilator** (`make test-particleman-hdl-ddr`): the same design, with a model of each port in place of MIG's (`lib/particleman_mcb_model.dart`, SystemVerilog only: queues of 4 commands and 64 words, a command every 6 clocks).
+- *Tested:* `test/boot_copy_test.dart` (two cores on one port, the copy done before any read, then each runs `04_mem_modes` from DRAM, as psim). The kernel test passes in Verilator on the DDR2 design, in 2,351,193 cycles (2,344,145 on block RAM). Without `--dram` the generated design is unchanged byte for byte.
+
 ## 4. Requests to the speed line
 
 ### 4.1 `FIFO.STAT` on a two-way channel: done (PM-692)

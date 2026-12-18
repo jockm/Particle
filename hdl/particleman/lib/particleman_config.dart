@@ -10,7 +10,10 @@
 // kernel) and the workers, from core 2 up, on block RAM. With [ioCore] (step
 // 2), the I/O core, core 1: the Ethernet MAC on its channel 0, core 0 on its
 // channel 1 (and core 0's channel 1 on it), the MDIO port on its channel 2.
-// DDR2 and caches come with step 3.
+// With [dram] (step 3, PM-617, PM-618), the workers' memories are DDR2
+// slices of [workerBytes], each behind its caches: worker k on controller
+// [dramControllers][k mod 2], its slice the (k div 2)th of that
+// controller's memory.
 //
 // The cores and channels are psim's ParticleMan cluster
 // (apps/particleman/kernel/kernel.json): core 0's channel 0 is the console,
@@ -41,7 +44,28 @@ class ParticleManConfig {
     this.clockHz = 25000000,
     this.consoleBaud = 1000000,
     this.ioCore = false,
+    this.dram = false,
   });
+
+  /// Whether the workers' memories are DDR2 slices (step 3), not block RAM
+  final bool dram;
+
+  /// The Pano G2's memory controllers (MIG's numbers) and each one's memory
+  static const dramControllers = [1, 3];
+  static const dramBytesPerController = 64 * 1024 * 1024;
+
+  /// With [dram], the workers' slices are this size (PM-710: 8 MB each)
+  static const dramWorkerBytes = 8 * 1024 * 1024;
+
+  /// With [dram]: worker [core]'s controller and its slice's base there
+  int dramController(int core) => dramControllers[(core - firstWorker) % dramControllers.length];
+  int dramSliceBase(int core) => ((core - firstWorker) ~/ dramControllers.length) * workerBytes;
+
+  /// With [dram]: the controllers with workers, and each one's workers
+  Map<int, List<int>> get dramWorkersByController => {
+        for (final c in dramControllers)
+          if (workerCores.any((w) => dramController(w) == c)) c: [for (final w in workerCores) if (dramController(w) == c) w],
+      };
 
   /// Whether the system has the I/O core and the Ethernet MAC (step 2)
   final bool ioCore;
@@ -72,6 +96,13 @@ class ParticleManConfig {
     for (final (name, bytes) in [('core0Bytes', core0Bytes), ('workerBytes', workerBytes)]) {
       if (bytes < 16 * 1024 || bytes & (bytes - 1) != 0) {
         throw ArgumentError('$name must be a power of two of 16 KiB or more: $bytes');
+      }
+    }
+    if (dram) {
+      for (final e in dramWorkersByController.entries) {
+        if (e.value.length * workerBytes > dramBytesPerController) {
+          throw ArgumentError('controller ${e.key}: ${e.value.length} slices of $workerBytes bytes are more than its memory');
+        }
       }
     }
     final actual = clockHz / consoleBaudDivisor;
@@ -105,12 +136,15 @@ class ParticleManConfig {
           enableWideFetch: true,
           systemClockHz: clockHz,
         )
-      : CpuConfig(
+      : _withDram(core, CpuConfig(
         coreId: core,
         tcmSizeBytes: core == 0 ? core0Bytes : workerBytes,
         enableUlx3sFtdiUart: false,
         enableAuxGpioUart: false,
         enableWideFetch: true,
         systemClockHz: clockHz,
-      );
+      ));
+
+  /// A worker on DDR2 waits for its caches (memWait, PM-709)
+  CpuConfig _withDram(int core, CpuConfig c) => dram && core != 0 ? c.withMemWait() : c;
 }

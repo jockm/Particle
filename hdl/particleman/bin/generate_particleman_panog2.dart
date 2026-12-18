@@ -9,7 +9,7 @@
 //   dart run bin/generate_particleman_panog2.dart --core0 <bin> --worker <bin>
 //       --out <dir> [--io <bin>] [--board panog2c] [--phy-reset]
 //       [--clock-hz 25000000] [--baud 1000000] [--workers 3] [--sim]
-//       [--debug-counters]
+//       [--debug-counters] [--dram]
 //
 // --io: the I/O core's image (build/particleman/io_net.bin): the system then
 // has the I/O core, the MAC and the MDIO port (step 2), and the board's top
@@ -18,6 +18,13 @@
 // A board with an SPI flash gets core 0's SPI flash port (PM-698), and its
 // top level the flash's lines; not with --sim, nor with --debug-counters,
 // which take the same channel (core 0's channel 3).
+//
+// --dram: the workers' memories are DDR2 slices of 8 MB, behind their caches
+// (phase 10, step 3; PM-617, PM-618, PM-710), the worker image copied into
+// each at reset; the board's top level has MIG's controllers (make
+// particleman-mig's user design, which the build adds), and its constraints
+// are followed by MIG's (make adds them too). With --sim, a model of each
+// controller's port is in the design instead.
 //
 // --sim: for simulation (sim/tb_particleman.cpp), without the board's top
 // level, so any clock can be given. --board: the board (PM-699; its file
@@ -41,7 +48,7 @@ Never usage(String message) {
   stderr.writeln('generate_particleman_panog2: $message');
   stderr.writeln('usage: dart run bin/generate_particleman_panog2.dart --core0 <bin> '
       '--worker <bin> --out <dir> [--io <bin>] [--board panog2c] [--phy-reset] [--clock-hz 25000000] [--baud 1000000] '
-      '[--workers 3] [--sim] [--debug-counters]');
+      '[--workers 3] [--sim] [--debug-counters] [--dram]');
   exit(2);
 }
 
@@ -56,6 +63,7 @@ Future<void> main(List<String> args) async {
   var debugCounters = false;
   var boardName = ParticleManBoard.panoG2C.name;
   var phyReset = false;
+  var dram = false;
   String? ioPath;
   for (var i = 0; i < args.length; i++) {
     String next() => i + 1 < args.length ? args[++i] : usage('${args[i]} needs a value');
@@ -83,6 +91,8 @@ Future<void> main(List<String> args) async {
         phyReset = true;
       case '--io':
         ioPath = next();
+      case '--dram':
+        dram = true;
       default:
         usage('unknown option: ${args[i]}');
     }
@@ -90,7 +100,14 @@ Future<void> main(List<String> args) async {
   if (core0Path == null) usage('--core0 is required');
   if (workerPath == null) usage('--worker is required');
   if (outDir == null) usage('--out is required');
-  final config = ParticleManConfig(workers: workers, clockHz: clockHz, consoleBaud: baud, ioCore: ioPath != null);
+  final config = ParticleManConfig(
+      workers: workers,
+      clockHz: clockHz,
+      consoleBaud: baud,
+      ioCore: ioPath != null,
+      dram: dram,
+      workerBytes: dram ? ParticleManConfig.dramWorkerBytes : const ParticleManConfig().workerBytes);
+  if (dram && phyReset) usage('--dram needs the PHY out of reset (no --phy-reset)');
   try {
     config.validate();
   } on ArgumentError catch (e) {
@@ -138,6 +155,7 @@ Future<void> main(List<String> args) async {
     flashMiso: flash ? Logic(name: 'flash_miso') : null,
     memInitDir: '.',
     debugCounters: debugCounters,
+    mcbModel: sim,
   );
   await top.build();
   File('${dir.path}/particleman_core.sv').writeAsStringSync(top.dumpSystemVerilog());
@@ -150,8 +168,13 @@ Future<void> main(List<String> args) async {
   board!;
   try {
     verilog = board.topVerilog(
-        coreModule: top.definitionName, systemHz: clockHz, phyOut: !phyReset, ethernet: config.ioCore, flash: flash);
-    ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore, flash: flash);
+        coreModule: top.definitionName,
+        systemHz: clockHz,
+        phyOut: !phyReset,
+        ethernet: config.ioCore,
+        flash: flash,
+        dramControllers: dram ? config.dramWorkersByController.keys.toList() : const []);
+    ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore, flash: flash, dram: dram);
   } on ArgumentError catch (e) {
     usage('${e.message}');
   }
@@ -171,5 +194,12 @@ Future<void> main(List<String> args) async {
   }
   print('    core 0: ${core0.length} bytes in ${config.core0Bytes ~/ 1024} KiB; '
       '${config.workers} workers (cores ${config.workerCores.join(', ')}), '
-      '${config.workerBytes ~/ 1024} KiB each');
+      '${config.workerBytes ~/ 1024} KiB each${dram ? ' of DDR2, behind their caches' : ''}');
+  if (dram) {
+    for (final e in config.dramWorkersByController.entries) {
+      print('    DDR2 controller ${e.key}, port 0: cores ${e.value.join(', ')} '
+          '(slices at ${e.value.map((w) => '0x${config.dramSliceBase(w).toRadixString(16)}').join(', ')}), '
+          'the worker image (${worker.length} bytes) copied into each at reset');
+    }
+  }
 }
