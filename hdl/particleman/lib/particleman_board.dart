@@ -137,26 +137,36 @@ class ParticleManBoard {
   /// The constraints: the pins, and the clock pin's period divided by
   /// [timingMargin] (with a PLL, ISE carries it to the system clock, so the
   /// system keeps the same margin)
-  String ucf({required bool phyOut, bool ethernet = false, bool flash = false, bool dram = false}) {
+  String ucf({required bool phyOut, bool ethernet = false, bool flash = false, bool dram = false, int? systemHz}) {
+    if (dram && systemHz == null) throw ArgumentError('$name: DDR2\'s constraints need the system\'s clock');
     if (dram && !phyOut) throw ArgumentError('$name: DDR2 needs the system\'s clock from the PLL');
     if (ethernet && (mii == null || !phyOut)) {
       throw ArgumentError('$name: Ethernet needs the PHY\'s pins, and the PHY out of reset');
     }
     if (flash && this.flash == null) throw ArgumentError('$name has no SPI flash');
     final ns = 1e9 / clockPinHz(phyOut: phyOut) / timingMargin;
+    // With DDR2 the margin is the system clock's alone: MIG's clocks come
+    // from the pin's real period (with it, their 625 MHz would be timed at
+    // 781, beyond what the chip's clock buffers can do)
+    final pinNs = dram ? 1e9 / clockPinHz(phyOut: phyOut) : ns;
+    final sysNs = 1e9 / (systemHz ?? clockPinHz(phyOut: phyOut)) / timingMargin;
     String net(String n, String pin) => '${'NET "$n"'.padRight(15)} LOC = "$pin" | IOSTANDARD = LVCMOS33;';
     return '''
 # =============================================================================
 # The constraints of ParticleMan on the $description ($name), written by
 # hdl/particleman's generate_particleman_panog2.dart from its board file
 # (lib/particleman_board.dart). The clock pin gives ${clockPinHz(phyOut: phyOut) ~/ 1000000} MHz (the PHY
-# ${phyOut ? 'out of reset' : 'held in reset'}); it is constrained ${timingMargin}x faster, ${ns.toStringAsFixed(1)} ns, for margin (PM-693).
+# ${phyOut ? 'out of reset' : 'held in reset'}); ${dram ? 'the system\'s clock is constrained ${timingMargin}x faster than it runs, ${sysNs.toStringAsFixed(1)} ns, for margin (PM-693); the pin, and so MIG\'s clocks, at their real periods' : 'it is constrained ${timingMargin}x faster, ${ns.toStringAsFixed(1)} ns, for margin (PM-693)'}.
 # =============================================================================
 
 ${net('clk', clockPin)}
 NET "clk"       TNM_NET = "clk";
-TIMESPEC "TS_clk" = PERIOD "clk" ${ns.toStringAsFixed(1)} ns HIGH 50%;
-
+TIMESPEC "TS_clk" = PERIOD "clk" ${pinNs.toStringAsFixed(1)} ns HIGH 50%;
+${dram ? '''# The system's clock (the PLL's CLKOUT0): its own period, with the margin;
+# ISE derives none for a PLL output that has one
+NET "pll_clk0"  TNM_NET = "sys";
+TIMESPEC "TS_sys" = PERIOD "sys" ${sysNs.toStringAsFixed(1)} ns HIGH 50%;
+''' : ''}
 ${net('uart_rx', uartRx)}
 ${net('uart_tx', uartTx)}
 ${net('button', button)}
@@ -270,8 +280,13 @@ ${net('flash_miso', f.miso)}
   always @(posedge clk)
     if (!settle[$settle])
       settle <= settle + ${settle + 1}'d1;
-  wire pll_fb, pll_clk0;
-  (* KEEP = "TRUE" *) wire clk_sys;     // kept by name, for the constraints' TNM
+  wire pll_fb, ${dram ? 'pll_clk1;\n  (* KEEP = "TRUE" *) wire pll_clk0;    // kept by name, for the constraints\' TNM' : 'pll_clk0;'}
+  (* KEEP = "TRUE" *) wire clk_sys;     // kept by name, for the constraints' TNM${dram ? '''
+
+  // The same clock again, for MIG's controllers' PLLs: its own net, so that
+  // ISE times their clocks from the pin's real period, not with the system's
+  // margin
+  (* KEEP = "TRUE" *) wire clk_ddr;''' : ''}
   (* KEEP = "TRUE" *) wire pll_locked;  // kept by name, for the constraints' TIG
   PLL_BASE #(
     .BANDWIDTH("OPTIMIZED"),
@@ -282,7 +297,11 @@ ${net('flash_miso', f.miso)}
     .CLKFBOUT_PHASE(0.0),
     .CLKOUT0_DIVIDE(${pll.clkout0Divide}),
     .CLKOUT0_PHASE(0.0),
-    .CLKOUT0_DUTY_CYCLE(0.5),
+    .CLKOUT0_DUTY_CYCLE(0.5),${dram ? '''
+
+    .CLKOUT1_DIVIDE(${pll.clkout0Divide}),
+    .CLKOUT1_PHASE(0.0),
+    .CLKOUT1_DUTY_CYCLE(0.5),''' : ''}
     .CLKIN_PERIOD(${(1e9 / pll.inputHz).toStringAsFixed(1)}),
     .REF_JITTER(0.010)
   ) pll (
@@ -291,7 +310,7 @@ ${net('flash_miso', f.miso)}
     .RST(!settle[$settle]),
     .CLKFBOUT(pll_fb),
     .CLKOUT0(pll_clk0),
-    .CLKOUT1(),
+    .CLKOUT1(${dram ? 'pll_clk1' : ''}),
     .CLKOUT2(),
     .CLKOUT3(),
     .CLKOUT4(),
@@ -299,7 +318,7 @@ ${net('flash_miso', f.miso)}
     .LOCKED(pll_locked)
   );
   BUFG clk_bufg (.I(pll_clk0), .O(clk_sys));
-  // LOCKED comes from the PLL as it likes: taken into the system's clock
+${dram ? '  BUFG ddr_bufg (.I(pll_clk1), .O(clk_ddr));\n' : ''}  // LOCKED comes from the PLL as it likes: taken into the system's clock
   // through two flip-flops (the constraints make its path a false one)
   reg locked_s1 = 1'b0, locked_s2 = 1'b0;
   always @(posedge clk_sys) begin
@@ -408,7 +427,8 @@ endmodule
       ].map((t) => ',\n$t').join();
 
   /// MIG's controllers (pano_ddr2, the user design of make particleman-mig),
-  /// both on the system's clock (each one's PLL multiplies it by 25), reset
+  /// both on clk_ddr, the PLL's second output, the system's 25 MHz on a net
+  /// of its own (each controller's PLL multiplies it by 25), reset
   /// until our PLL locks; the system is held in reset until both have
   /// calibrated. Port 0 of each controller in [used] is the design's
   /// (ParticleManTop.mcbPort); the other ports are idle. All the ports run on
@@ -469,8 +489,8 @@ endmodule
   (* KEEP = "TRUE" *) wire ddr_calib_c1, ddr_calib_c3;
 ${wires.map((w) => '  $w').join('\n')}
   pano_ddr2 u_ddr (
-    .c1_sys_clk(clk_sys), .c1_sys_rst_i(ddr_rst), .c1_calib_done(ddr_calib_c1), .c1_clk0(), .c1_rst0(),
-    .c3_sys_clk(clk_sys), .c3_sys_rst_i(ddr_rst), .c3_calib_done(ddr_calib_c3), .c3_clk0(), .c3_rst0(),
+    .c1_sys_clk(clk_ddr), .c1_sys_rst_i(ddr_rst), .c1_calib_done(ddr_calib_c1), .c1_clk0(), .c1_rst0(),
+    .c3_sys_clk(clk_ddr), .c3_sys_rst_i(ddr_rst), .c3_calib_done(ddr_calib_c3), .c3_clk0(), .c3_rst0(),
 $ports    ${pins.join(', ')}
   );
   // Both calibrated: taken into the system's clock through two flip-flops

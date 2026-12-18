@@ -174,7 +174,7 @@ Future<void> main(List<String> args) async {
         ethernet: config.ioCore,
         flash: flash,
         dramControllers: dram ? config.dramWorkersByController.keys.toList() : const []);
-    ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore, flash: flash, dram: dram);
+    ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore, flash: flash, dram: dram, systemHz: clockHz);
   } on ArgumentError catch (e) {
     usage('${e.message}');
   }

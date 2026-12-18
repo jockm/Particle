@@ -928,7 +928,11 @@ define pm_pano_build
 	@scp -q $(2)/$(1).v $(2)/particleman_board.ucf $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(1)/
 	$(if $(5),@COPYFILE_DISABLE=1 tar -C $(5) --exclude '._*' -cf - rtl | $(PANO_SSH) "tar -C $(PANO_DIR)/$(1) -xf -")
 	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1) (particleman_board.ucf)"
-	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))"
+	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))" \
+	|| { echo "==> The build failed; its reports go to $(PANO_BLD) (with a timing report, if place and route got that far)"; \
+		$(PANO_SSH) "cd $(PANO_DIR)/$(1) && if [ -f $(1).ncd ] && [ ! -f $(1).twr ]; then . $(PANO_ISE)/settings64.sh > /dev/null; trce -intstyle silent -v 12 -o $(1).twr $(1).ncd $(1).pcf; fi; true"; \
+		for f in .syr .bld _map.mrp .par .unroutes .twr; do scp -q $(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$$f $(PANO_BLD)/ 2> /dev/null; done; \
+		exit 1; }
 	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$(f)) $(PANO_BLD)/
 	@echo "$(PANO_BLD)/$(1).bit" > $(PANO_LAST)
 	@echo "==> Bitstream: $(PANO_BLD)/$(1).bit (reports beside it); make pano-prog loads it"
