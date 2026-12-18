@@ -125,6 +125,11 @@ class ParticleManTop extends Module {
     'MBOX packets arriving at core 0', 'ACK packets arriving at core 0',
     'MBOX packets arriving at core 2', 'MBOX packets arriving at core 3',
     'MBOX packets arriving at core 4',
+    // With DDR2 (else 0)
+    'commands DDR2 controller 1 takes', 'words controller 1 reads out',
+    'commands DDR2 controller 3 takes', 'words controller 3 reads out',
+    'flags: bit 0 controller 1\'s boot copy done, bit 1 controller 3\'s, bits 2-4 cores 2-4 waiting for their caches (memWait)',
+    'core 2\'s PC (its low 16 bits)', 'core 3\'s PC (its low 16 bits)', 'core 4\'s PC (its low 16 bits)',
   ];
 
   Logic get ftdiTxPin => output('ftdi_tx_pin');
@@ -288,7 +293,12 @@ class ParticleManTop extends Module {
     // The bring-up counters (debugCounters): what each router's core sends
     // (taken onto the ring) and gets (ejected), by type
     Logic? debugWord;
-    final debugSelect = Logic(name: 'debug_select', width: 5);
+    final debugSelect = Logic(name: 'debug_select', width: 6);
+    // With DDR2, what the counters see of it (driven below)
+    final ddrTap = {
+      for (final n in ['c1_cmd', 'c1_rd', 'c3_cmd', 'c3_rd', 'flags']) n: Logic(name: 'debug_ddr_$n', width: n == 'flags' ? 5 : 1)
+    };
+    final pcTap = {for (final id in [2, 3, 4]) id: Logic(name: 'debug_pc_$id', width: 16)};
     // Each core's pops from its network channels (driven below)
     final popTap = {for (final id in ringOrder) id: Logic(name: 'debug_pop_$id')};
     if (debugCounters) {
@@ -324,6 +334,7 @@ class ParticleManTop extends Module {
       final more = <Logic>[
         got(0, NocPacket.mbox), got(0, NocPacket.ack),
         got(2, NocPacket.mbox), got(3, NocPacket.mbox), got(4, NocPacket.mbox),
+        ddrTap['c1_cmd']!, ddrTap['c1_rd']!, ddrTap['c3_cmd']!, ddrTap['c3_rd']!,
       ];
       final counts = [
         for (var k = 0; k < events.length; k++) Logic(name: 'debug_count_$k', width: 16),
@@ -347,11 +358,13 @@ class ParticleManTop extends Module {
         ...counts,
         for (final v in now) v.zeroExtend(16),
         ...moreCounts,
+        ddrTap['flags']!.zeroExtend(16),
+        for (final id in [2, 3, 4]) pcTap[id]!,
       ];
       debugWord = Logic(name: 'debug_word', width: 32);
       Logic word = Const(0, width: 16);
       for (var k = all.length - 1; k >= 0; k--) {
-        word = mux(debugSelect.eq(Const(k, width: 5)), all[k], word);
+        word = mux(debugSelect.eq(Const(k, width: 6)), all[k], word);
       }
       debugWord <= word.zeroExtend(32);
     }
@@ -488,7 +501,7 @@ class ParticleManTop extends Module {
       if (isCore0 && debugWord != null) {
         Sequential(clk, reset: reset, [
           If(stWe & stAddr.eq(Const(debugSelectRegister, width: 32)), then: [
-            debugSelect < stWData.slice(4, 0),
+            debugSelect < stWData.slice(5, 0),
           ]),
         ]);
         netStatus = mux(chan.eq(Const(3, width: 2)), debugWord, netStatus);
@@ -604,6 +617,8 @@ class ParticleManTop extends Module {
       mTargetValid <= core.output('mboxTargetValid');
       mReady <= core.output('mboxReady');
 
+      if (debugCounters && pcTap.containsKey(id)) pcTap[id]! <= core.pcOut.getRange(0, 16);
+
       // With DDR2, a worker's memory is its slice, behind its caches (the
       // boot copy puts its image there)
       if (onDram) {
@@ -708,6 +723,24 @@ class ParticleManTop extends Module {
         for (final (n, wd) in mcbOutputs) {
           addOutput(mcbPort(c, n), width: wd) <= arb.output(n);
         }
+      }
+    }
+
+    // The bring-up counters' view of DDR2 (0 without it), and the PCs of the
+    // workers there aren't
+    if (debugCounters) {
+      Logic tap(int c, Logic Function(ParticleManMcbArbiter) f) => arbiters.containsKey(c) ? f(arbiters[c]!) : Const(0);
+      ddrTap['c1_cmd']! <= tap(1, (a) => a.cmdEn);
+      ddrTap['c1_rd']! <= tap(1, (a) => a.rdEn);
+      ddrTap['c3_cmd']! <= tap(3, (a) => a.cmdEn);
+      ddrTap['c3_rd']! <= tap(3, (a) => a.rdEn);
+      ddrTap['flags']! <= [
+        for (final id in [4, 3, 2]) caches.containsKey(id) ? caches[id]!.memWait : Const(0),
+        bootCopies.containsKey(3) ? bootCopies[3]!.done : Const(0),
+        bootCopies.containsKey(1) ? bootCopies[1]!.done : Const(0),
+      ].swizzle();
+      for (final id in [2, 3, 4]) {
+        if (!ringOrder.contains(id)) pcTap[id]! <= Const(0, width: 16);
       }
     }
 

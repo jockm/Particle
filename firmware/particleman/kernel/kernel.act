@@ -960,6 +960,14 @@ void traceCounters() {
     putDec(HwDebug(24)); puts("/"); putDec(HwDebug(25)); puts("/"); putDec(HwDebug(26));
     puts("; ACK packets in at 0 ");
     putDec(HwDebug(23));
+    puts("\ntrace: DDR2 commands c1/c3 ");
+    putDec(HwDebug(27)); puts("/"); putDec(HwDebug(29));
+    puts("; words read c1/c3 ");
+    putDec(HwDebug(28)); puts("/"); putDec(HwDebug(30));
+    puts("; flags ");
+    putHex(HwDebug(31));
+    puts("; PCs 2/3/4 ");
+    putHex(HwDebug(32)); puts("/"); putHex(HwDebug(33)); puts("/"); putHex(HwDebug(34));
     puts("\n");
 }
 void tracePut(u32 word) {
@@ -1026,6 +1034,7 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
         puts(", ");
         putDec(words);
         puts(" words\n");
+        traceCounters();
     }
     configWorkers(0, core);
     if (BoardTrace != 0) puts("trace: route set (CONFIG)\n");
