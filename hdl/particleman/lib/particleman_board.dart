@@ -270,7 +270,8 @@ ${net('flash_miso', f.miso)}
   always @(posedge clk)
     if (!settle[$settle])
       settle <= settle + ${settle + 1}'d1;
-  wire pll_fb, pll_clk0, clk_sys;
+  wire pll_fb, pll_clk0;
+  (* KEEP = "TRUE" *) wire clk_sys;     // kept by name, for the constraints' TNM
   (* KEEP = "TRUE" *) wire pll_locked;  // kept by name, for the constraints' TIG
   PLL_BASE #(
     .BANDWIDTH("OPTIMIZED"),
