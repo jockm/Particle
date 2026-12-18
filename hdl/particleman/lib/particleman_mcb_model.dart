@@ -99,6 +99,11 @@ always_ff @(posedge ${ports['clk']}) begin
     ${p}_rqH <= 6'd0; ${p}_rqT <= 6'd0; ${p}_rqN <= 7'd0;
     ${p}_delay <= 8'd0;
   end else begin
+    // What MIG's port would lose: said at once (the arbiter's or the stage's
+    // fault)
+    if (${ports['cmd_en']} && ${p}_cqN >= 3'd4) \$display("[$p] ERROR: a command into a full command queue");
+    if (${ports['wr_en']} && ${p}_wqN >= 7'd64) \$display("[$p] ERROR: a word into a full write queue");
+    if (${ports['rd_en']} && ${p}_rqN == 7'd0) \$display("[$p] ERROR: a read from an empty read queue");
     if (${ports['cmd_en']}) begin
       ${p}_cqInstr[${p}_cqT] <= ${ports['cmd_instr']};
       ${p}_cqBl[${p}_cqT] <= ${ports['cmd_bl']};

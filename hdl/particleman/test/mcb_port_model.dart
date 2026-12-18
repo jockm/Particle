@@ -34,7 +34,14 @@ class McbPortModel {
   int _wrMask = 0;
   (int, int, int)? _cmd;
   int reads = 0, writes = 0;
-  McbPortModel(int seed) : rng = Random(seed);
+
+  /// What the port was given that MIG's would lose: a command or a write
+  /// word into a full queue, a read from an empty one (tests expect none)
+  final errors = <String>[];
+
+  /// Slow: it does its commands later (so its queues fill)
+  final bool slow;
+  McbPortModel(int seed, {this.slow = false}) : rng = Random(seed);
 
   BigInt word64(int a) {
     var v = BigInt.zero;
@@ -53,9 +60,21 @@ class McbPortModel {
       // What the last rising edge took
       final t = _taken;
       if (t != null) {
-        if (t.$1 == 1) _cmds.add(_cmd!);
-        if (t.$2 == 1) _wr.add((_wrWord!, _wrMask));
-        if (t.$3 == 1) _rd.removeAt(0);
+        if (t.$1 == 1) {
+          if (_cmds.length >= 4) errors.add('a command into a full command queue');
+          _cmds.add(_cmd!);
+        }
+        if (t.$2 == 1) {
+          if (_wr.length >= 64) errors.add('a word into a full write queue');
+          _wr.add((_wrWord!, _wrMask));
+        }
+        if (t.$3 == 1) {
+          if (_rd.isEmpty) {
+            errors.add('a read from an empty read queue');
+          } else {
+            _rd.removeAt(0);
+          }
+        }
       }
       // The controller: the next command, after a delay
       if (_delay > 0) {
@@ -72,7 +91,7 @@ class McbPortModel {
               }
             }
             writes++;
-            _delay = rng.nextInt(4);
+            _delay = slow ? 8 + rng.nextInt(24) : rng.nextInt(4);
           }
         } else if (_rd.length + bl + 1 <= 32) {
           _cmds.removeAt(0);
@@ -80,7 +99,7 @@ class McbPortModel {
             _rd.add(word64(a + 8 * k));
           }
           reads++;
-          _delay = rng.nextInt(12);
+          _delay = slow ? 10 + rng.nextInt(30) : rng.nextInt(12);
         }
       }
       // The flags and the read queue's head, for the next edge: put, so the

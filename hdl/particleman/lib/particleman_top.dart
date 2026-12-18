@@ -40,7 +40,9 @@
 // memWait (PM-709). A controller's workers share its port 0
 // (ParticleManMcbArbiter), with that port's boot copy (ParticleManBootCopy),
 // which writes the worker image into each of their slices at reset and holds
-// them in reset until it has. The ports are the design's: c<N>_p0_<signal>,
+// them in reset until it has. A register stage (ParticleManMcbStage) stands
+// between each arbiter and its port, so the caches and arbiter needn't be
+// placed by the controller. The ports are the design's: c<N>_p0_<signal>,
 // MIG's names (the board's top level wires them to MIG's controllers); with
 // mcbModel, for Verilator, a model of each port is inside instead
 // (ParticleManMcbModel).
@@ -66,6 +68,7 @@ import 'particleman_caches.dart';
 import 'particleman_config.dart';
 import 'particleman_mcb_arbiter.dart';
 import 'particleman_mcb_model.dart';
+import 'particleman_mcb_stage.dart';
 import 'particleman_console.dart';
 import 'particleman_mdio.dart';
 import 'particleman_spi_flash.dart';
@@ -86,6 +89,7 @@ class ParticleManTop extends Module {
   final Map<int, ParticleManCaches> caches = {};
   final Map<int, ParticleManBootCopy> bootCopies = {};
   final Map<int, ParticleManMcbArbiter> arbiters = {};
+  final Map<int, ParticleManMcbStage> stages = {};
 
   /// The port signals an arbiter drives, and those it reads, with their
   /// widths (MIG's names without the cN_pM_ prefix)
@@ -678,6 +682,11 @@ class ParticleManTop extends Module {
       final c = e.key;
       final ws = e.value;
       final copy = bootCopies[c]!;
+      // The arbiter's side of the stage (driven by it, below)
+      final aCmdFull = Logic(name: 'c${c}_a_cmd_full');
+      final aWrFull = Logic(name: 'c${c}_a_wr_full');
+      final aRdEmpty = Logic(name: 'c${c}_a_rd_empty');
+      final aRdData = Logic(name: 'c${c}_a_rd_data', width: 64);
       final arb = ParticleManMcbArbiter(
         clk: clk,
         reset: reset,
@@ -687,13 +696,35 @@ class ParticleManTop extends Module {
                 caches[w]!.memCmdData, caches[w]!.memCmdMask),
           McbClient(copy.cmdValid, copy.cmdWrite, copy.cmdAddr, copy.cmdData, copy.cmdMask),
         ],
+        cmdFull: aCmdFull,
+        wrFull: aWrFull,
+        rdEmpty: aRdEmpty,
+        rdData: aRdData,
+        name: 'c${c}_arbiter',
+      );
+      arbiters[c] = arb;
+      final st = ParticleManMcbStage(
+        clk: clk,
+        reset: reset,
+        aCmdEn: arb.cmdEn,
+        aCmdInstr: arb.cmdInstr,
+        aCmdBl: arb.cmdBl,
+        aCmdByteAddr: arb.cmdByteAddr,
+        aWrEn: arb.wrEn,
+        aWrMask: arb.wrMask,
+        aWrData: arb.wrData,
+        aRdEn: arb.rdEn,
         cmdFull: portIn[c]!['cmd_full']!,
         wrFull: portIn[c]!['wr_full']!,
         rdEmpty: portIn[c]!['rd_empty']!,
         rdData: portIn[c]!['rd_data']!,
-        name: 'c${c}_arbiter',
+        name: 'c${c}_stage',
       );
-      arbiters[c] = arb;
+      stages[c] = st;
+      aCmdFull <= st.aCmdFull;
+      aWrFull <= st.aWrFull;
+      aRdEmpty <= st.aRdEmpty;
+      aRdData <= st.aRdData;
       for (var k = 0; k < ws.length; k++) {
         memReady[ws[k]]! <= arb.cmdReady(k);
         memRValid[ws[k]]! <= arb.rValid(k);
@@ -704,14 +735,14 @@ class ParticleManTop extends Module {
         final m = ParticleManMcbModel(
           clk: clk,
           reset: reset,
-          cmdEn: arb.cmdEn,
-          cmdInstr: arb.cmdInstr,
-          cmdBl: arb.cmdBl,
-          cmdByteAddr: arb.cmdByteAddr,
-          wrEn: arb.wrEn,
-          wrMask: arb.wrMask,
-          wrData: arb.wrData,
-          rdEn: arb.rdEn,
+          cmdEn: st.cmdEn,
+          cmdInstr: st.cmdInstr,
+          cmdBl: st.cmdBl,
+          cmdByteAddr: st.cmdByteAddr,
+          wrEn: st.wrEn,
+          wrMask: st.wrMask,
+          wrData: st.wrData,
+          rdEn: st.rdEn,
           bytes: _pow2AtLeast(ws.length * config.workerBytes),
           name: 'c${c}_mcb_model',
         );
@@ -721,7 +752,7 @@ class ParticleManTop extends Module {
         portIn[c]!['rd_data']! <= m.rdData;
       } else {
         for (final (n, wd) in mcbOutputs) {
-          addOutput(mcbPort(c, n), width: wd) <= arb.output(n);
+          addOutput(mcbPort(c, n), width: wd) <= st.output(n);
         }
       }
     }

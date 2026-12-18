@@ -16,6 +16,7 @@ import 'package:particle_rohd/fifo_subsystem.dart';
 import 'package:particleman_rohd/particleman_boot_copy.dart';
 import 'package:particleman_rohd/particleman_caches.dart';
 import 'package:particleman_rohd/particleman_mcb_arbiter.dart';
+import 'package:particleman_rohd/particleman_mcb_stage.dart';
 import 'package:rohd/rohd.dart';
 import 'package:test/test.dart';
 
@@ -31,7 +32,7 @@ class _Top extends Module {
   late final ParticleManBootCopy copy;
 
   _Top(Logic clk, Logic reset, Logic cmdFull, Logic wrFull, Logic rdEmpty, Logic rdData, List<int> image,
-      CpuConfig config)
+      CpuConfig config, {bool stage = false})
       : super(name: 'boot_top') {
     clk = addInput('clk', clk);
     reset = addInput('reset', reset);
@@ -86,10 +87,27 @@ class _Top extends Module {
       clients.add(McbClient(cc.memCmdValid, cc.memCmdWrite, cc.memCmdAddr, cc.memCmdData, cc.memCmdMask));
     }
     clients.add(McbClient(copy.cmdValid, copy.cmdWrite, copy.cmdAddr, copy.cmdData, copy.cmdMask));
+    final aCmdFull = Logic(name: 'aCmdFull'), aWrFull = Logic(name: 'aWrFull');
+    final aRdEmpty = Logic(name: 'aRdEmpty'), aRdData = Logic(name: 'aRdData', width: 64);
     final arb = ParticleManMcbArbiter(
       clk: clk, reset: reset, from: clients,
-      cmdFull: cmdFull, wrFull: wrFull, rdEmpty: rdEmpty, rdData: rdData,
+      cmdFull: stage ? aCmdFull : cmdFull, wrFull: stage ? aWrFull : wrFull,
+      rdEmpty: stage ? aRdEmpty : rdEmpty, rdData: stage ? aRdData : rdData,
     );
+    Module portSide = arb;
+    if (stage) {
+      final st = ParticleManMcbStage(
+        clk: clk, reset: reset,
+        aCmdEn: arb.cmdEn, aCmdInstr: arb.cmdInstr, aCmdBl: arb.cmdBl, aCmdByteAddr: arb.cmdByteAddr,
+        aWrEn: arb.wrEn, aWrMask: arb.wrMask, aWrData: arb.wrData, aRdEn: arb.rdEn,
+        cmdFull: cmdFull, wrFull: wrFull, rdEmpty: rdEmpty, rdData: rdData,
+      );
+      aCmdFull <= st.aCmdFull;
+      aWrFull <= st.aWrFull;
+      aRdEmpty <= st.aRdEmpty;
+      aRdData <= st.aRdData;
+      portSide = st;
+    }
     for (var i = 0; i <= cores; i++) {
       readies[i] <= arb.cmdReady(i);
     }
@@ -98,7 +116,7 @@ class _Top extends Module {
     }
     rData <= arb.rData;
     for (final n in ['cmd_en', 'cmd_instr', 'cmd_bl', 'cmd_byte_addr', 'wr_en', 'wr_mask', 'wr_data', 'rd_en']) {
-      addOutput(n, width: arb.output(n).width) <= arb.output(n);
+      addOutput(n, width: portSide.output(n).width) <= portSide.output(n);
     }
     addOutput('done') <= copy.done;
   }
@@ -110,7 +128,7 @@ void main() {
     await Simulator.reset();
   });
 
-  test('the copy fills both slices, then each core runs the program from DRAM', () async {
+  Future<void> copyAndRun({required bool stage}) async {
     const name = '../particle/test/isa/04_mem_modes.asm';
     const config = CpuConfig(enableWideFetch: true, enableMemWait: true, tcmSizeBytes: sliceBytes);
     final src = File(name);
@@ -127,8 +145,8 @@ void main() {
 
     final clk = SimpleClockGenerator(10).clk;
     final reset = Logic(name: 'reset');
-    final port = McbPortModel(11);
-    final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, bin, config);
+    final port = McbPortModel(11, slow: stage);
+    final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, bin, config, stage: stage);
     await top.build();
     reset.inject(1);
     port.attach(clk, top);
@@ -147,9 +165,11 @@ void main() {
       if (!copied) expect(port.reads, 0, reason: 'a line read before the copy was done');
     }
     expect(copied, isTrue, reason: 'the copy never finished');
-    // done rises as the arbiter takes the last write; the port does it a few
-    // cycles later, before any read the cores make (the port keeps order)
-    for (var i = 0; i < 40; i++) {
+    // done rises as the arbiter takes the last write; the port does it
+    // later, before any command a core gives (the port keeps order): so
+    // until the port has done as many writes as the copy gave
+    final copyWrites = cores * ((bin.length + 3) ~/ 4);
+    for (var i = 0; i < 50000 && port.writes < copyWrites; i++) {
       await clk.nextPosedge;
     }
     for (var i = 0; i < cores; i++) {
@@ -192,7 +212,13 @@ void main() {
       }
     }
     expect(port.reads, greaterThan(0));
+    expect(port.errors, isEmpty, reason: port.errors.take(5).join('\n'));
     expect(diffs, isEmpty, reason: diffs.join('\n'));
     await Simulator.endSimulation();
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }
+
+  test('the copy fills both slices, then each core runs the program from DRAM',
+      () => copyAndRun(stage: false), timeout: const Timeout(Duration(minutes: 10)));
+  test('the same through the register stage (ParticleManMcbStage)',
+      () => copyAndRun(stage: true), timeout: const Timeout(Duration(minutes: 10)));
 }

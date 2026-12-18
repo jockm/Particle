@@ -19,6 +19,7 @@ import 'package:particle_rohd/cpu_core.dart';
 import 'package:particle_rohd/fifo_subsystem.dart';
 import 'package:particleman_rohd/particleman_caches.dart';
 import 'package:particleman_rohd/particleman_mcb_arbiter.dart';
+import 'package:particleman_rohd/particleman_mcb_stage.dart';
 import 'package:rohd/rohd.dart';
 import 'package:test/test.dart';
 
@@ -34,7 +35,7 @@ class _Top extends Module {
   late final ParticleManMcbArbiter arb;
 
   _Top(Logic clk, Logic reset, Logic cmdFull, Logic wrFull, Logic rdEmpty,
-      Logic rdData, int n, CpuConfig config)
+      Logic rdData, int n, CpuConfig config, {bool stage = false})
       : super(name: 'mcb_top') {
     clk = addInput('clk', clk);
     reset = addInput('reset', reset);
@@ -81,21 +82,39 @@ class _Top extends Module {
       cores.add(core);
       caches.add(cc);
     }
+    // With the stage, the arbiter sees the stage's flags and buffer
+    final aCmdFull = Logic(name: 'aCmdFull'), aWrFull = Logic(name: 'aWrFull');
+    final aRdEmpty = Logic(name: 'aRdEmpty'), aRdData = Logic(name: 'aRdData', width: 64);
     arb = ParticleManMcbArbiter(
       clk: clk, reset: reset,
       from: [
         for (final cc in caches)
           McbClient(cc.memCmdValid, cc.memCmdWrite, cc.memCmdAddr, cc.memCmdData, cc.memCmdMask)
       ],
-      cmdFull: cmdFull, wrFull: wrFull, rdEmpty: rdEmpty, rdData: rdData,
+      cmdFull: stage ? aCmdFull : cmdFull, wrFull: stage ? aWrFull : wrFull,
+      rdEmpty: stage ? aRdEmpty : rdEmpty, rdData: stage ? aRdData : rdData,
     );
+    Module portSide = arb;
+    if (stage) {
+      final st = ParticleManMcbStage(
+        clk: clk, reset: reset,
+        aCmdEn: arb.cmdEn, aCmdInstr: arb.cmdInstr, aCmdBl: arb.cmdBl, aCmdByteAddr: arb.cmdByteAddr,
+        aWrEn: arb.wrEn, aWrMask: arb.wrMask, aWrData: arb.wrData, aRdEn: arb.rdEn,
+        cmdFull: cmdFull, wrFull: wrFull, rdEmpty: rdEmpty, rdData: rdData,
+      );
+      aCmdFull <= st.aCmdFull;
+      aWrFull <= st.aWrFull;
+      aRdEmpty <= st.aRdEmpty;
+      aRdData <= st.aRdData;
+      portSide = st;
+    }
     for (var i = 0; i < n; i++) {
       readies[i] <= arb.cmdReady(i);
       rValids[i] <= arb.rValid(i);
     }
     rData <= arb.rData;
     for (final n in ['cmd_en', 'cmd_instr', 'cmd_bl', 'cmd_byte_addr', 'wr_en', 'wr_mask', 'wr_data', 'rd_en']) {
-      addOutput(n, width: arb.output(n).width) <= arb.output(n);
+      addOutput(n, width: portSide.output(n).width) <= portSide.output(n);
     }
   }
 }
@@ -106,7 +125,7 @@ void main() {
     await Simulator.reset();
   });
 
-  test('four cores share a port, each running its own program', () async {
+  Future<void> fourCores({required bool stage}) async {
     final names = [
       '../particle/test/isa/01_alu.asm',
       '../particle/test/isa/04_mem_modes.asm',
@@ -116,8 +135,8 @@ void main() {
     const config = CpuConfig(enableWideFetch: true, enableMemWait: true, tcmSizeBytes: sliceBytes);
     final clk = SimpleClockGenerator(10).clk;
     final reset = Logic(name: 'reset');
-    final port = McbPortModel(7);
-    final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, names.length, config);
+    final port = McbPortModel(7, slow: stage);
+    final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, names.length, config, stage: stage);
     final areas = <List<(int, int)>>[];
     final refs = [];
     for (var i = 0; i < names.length; i++) {
@@ -180,7 +199,13 @@ void main() {
       }
     }
     expect(port.reads, greaterThan(0));
+    expect(port.errors, isEmpty, reason: port.errors.take(5).join('\n'));
     expect(diffs, isEmpty, reason: diffs.join('\n'));
     await Simulator.endSimulation();
-  }, timeout: const Timeout(Duration(minutes: 10)));
+  }
+
+  test('four cores share a port, each running its own program',
+      () => fourCores(stage: false), timeout: const Timeout(Duration(minutes: 10)));
+  test('the same through the register stage (ParticleManMcbStage)',
+      () => fourCores(stage: true), timeout: const Timeout(Duration(minutes: 10)));
 }
