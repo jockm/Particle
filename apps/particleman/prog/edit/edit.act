@@ -1,0 +1,1464 @@
+// apps/particleman/prog/edit/edit.act
+// Modeless, nano-like full-screen ANSI text editor for ParticleMan.
+//
+//   edit [file]
+//
+// Uses a heap gap buffer and row-diffed rendering (as in xi.act) so files
+// are bounded only by worker memory and the layout adapts to LINES/COLUMNS.
+//
+// Shortcuts:
+//   Arrows, PgUp/PgDn        move / page       Home/^A, End/^E   line start/end
+//   Enter / Tab              auto-indent / 4-col spaces
+//   Backspace, Del/^D        delete left / right
+//   ^S / F2 Save   ^W Save As   ^O / F3 Open   ^Q / F4 Quit   ^T / F1 Help
+//   ^F Find   ^G Find Next   ^P Find Prev   ^X Find & Replace   ^] Case
+//   ^L Goto Line   ^B Match Bracket   ^N Line Numbers
+//   ^K Cut   ^U Paste   ^Z / ^_ Undo   ^R Redraw
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+// Control key codes (ASCII 1..31)
+const u32 CTRL_A          = 1;
+const u32 CTRL_B          = 2;
+const u32 CTRL_D          = 4;
+const u32 CTRL_E          = 5;
+const u32 CTRL_F          = 6;
+const u32 CTRL_G          = 7;
+const u32 CTRL_K          = 11;
+const u32 CTRL_L          = 12;
+const u32 CTRL_N          = 14;
+const u32 CTRL_O          = 15;
+const u32 CTRL_P          = 16;
+const u32 CTRL_Q          = 17;
+const u32 CTRL_R          = 18;
+const u32 CTRL_S          = 19;
+const u32 CTRL_T          = 20;
+const u32 CTRL_U          = 21;
+const u32 CTRL_W          = 23;
+const u32 CTRL_X          = 24;
+const u32 CTRL_Z          = 26;
+const u32 CTRL_RBRACKET   = 29;
+const u32 CTRL_UNDERSCORE = 31;
+
+const u32 GUTTER_WIDTH    = 6;  // 5-digit line number + 1 space
+
+// ---------------------------------------------------------------------------
+// The text: a gap buffer on the heap
+// ---------------------------------------------------------------------------
+
+u8 buf[];
+u32 gapStart = 0;
+u32 gapEnd = 0;
+
+u32 size() {
+    return buf.len - (gapEnd - gapStart);
+}
+
+inline u8 at(u32 i) {
+    u32 k = i;
+    if (i >= gapStart) k = i + gapEnd - gapStart;
+    return buf[k];
+}
+
+void moveGap(u32 pos) {
+    while (gapStart > pos) {
+        gapStart -= 1;
+        gapEnd -= 1;
+        buf[gapEnd] = buf[gapStart];
+    }
+    while (gapStart < pos) {
+        buf[gapStart] = buf[gapEnd];
+        gapStart += 1;
+        gapEnd += 1;
+    }
+}
+
+void reserve(u32 n) {
+    if (gapEnd - gapStart >= n) return;
+    u32 old = buf.len;
+    u32 after = old - gapEnd;
+    u32 grown = old * 2 + n + 256;
+    buf.resize(grown);
+    u32 k = after;
+    while (k > 0) {
+        k -= 1;
+        buf[grown - after + k] = buf[gapEnd + k];
+    }
+    gapEnd = grown - after;
+}
+
+// Line-number cache & change counter
+u32 cachePos = 0;
+u32 cacheLine = 0;
+u32 version = 1;
+
+void changedAt(u32 pos) {
+    version += 1;
+    if (pos < cachePos) {
+        cachePos = 0;
+        cacheLine = 0;
+    }
+}
+
+void insertByte(u32 pos, u8 c) {
+    changedAt(pos);
+    reserve(1);
+    moveGap(pos);
+    buf[gapStart] = c;
+    gapStart += 1;
+    dirty = true;
+}
+
+void insertBytes(u32 pos, u8 b[]) {
+    if (b.len == 0) return;
+    changedAt(pos);
+    reserve(b.len);
+    moveGap(pos);
+    for (u32 i : 0..b.len) {
+        buf[gapStart] = b[i];
+        gapStart += 1;
+    }
+    dirty = true;
+}
+
+void deleteRange(u32 from, u32 to) {
+    if (to <= from) return;
+    changedAt(from);
+    moveGap(from);
+    gapEnd += to - from;
+    dirty = true;
+}
+
+// ---------------------------------------------------------------------------
+// Line geometry (a trailing '\n' starts a new empty line at offset size())
+// ---------------------------------------------------------------------------
+
+u32 lineStart(u32 pos) {
+    while (pos > 0 && at(pos - 1) != 10) {
+        pos -= 1;
+    }
+    return pos;
+}
+
+u32 lineEnd(u32 pos) {
+    u32 n = size();
+    while (pos < n && at(pos) != 10) {
+        pos += 1;
+    }
+    return pos;
+}
+
+u32 nextLine(u32 pos) {
+    u32 e = lineEnd(pos);
+    if (e < size()) return e + 1;
+    return lineStart(pos);
+}
+
+u32 prevLine(u32 pos) {
+    u32 s = lineStart(pos);
+    if (s == 0) return 0;
+    return lineStart(s - 1);
+}
+
+u32 lineOf(u32 pos) {
+    while (cachePos < pos) {
+        if (at(cachePos) == 10) cacheLine += 1;
+        cachePos += 1;
+    }
+    while (cachePos > pos) {
+        cachePos -= 1;
+        if (at(cachePos) == 10) cacheLine -= 1;
+    }
+    return cacheLine;
+}
+
+u32 lineCount() {
+    return lineOf(size()) + 1;
+}
+
+u32 lineAt(u32 k) {
+    u32 pos = 0;
+    while (k > 0) {
+        u32 e = lineEnd(pos);
+        if (e >= size()) break;
+        pos = e + 1;
+        k -= 1;
+    }
+    return pos;
+}
+
+u32 tabStop(u32 col) {
+    return (col / 4 + 1) * 4;
+}
+
+u32 visualCol(u32 pos) {
+    u32 col = 0;
+    for (u32 i : lineStart(pos)..pos) {
+        if (at(i) == 9) {
+            col = tabStop(col);
+        } else {
+            col += 1;
+        }
+    }
+    return col;
+}
+
+u32 atColumn(u32 start, u32 col) {
+    u32 e = lineEnd(start);
+    u32 pos = start;
+    u32 c = 0;
+    while (pos < e) {
+        u32 next = c + 1;
+        if (at(pos) == 9) next = tabStop(c);
+        if (next > col) break;
+        c = next;
+        pos += 1;
+    }
+    return pos;
+}
+
+// ---------------------------------------------------------------------------
+// Editor state
+// ---------------------------------------------------------------------------
+
+string fileName[512];
+string search[256];
+string replaceStr[256];
+string promptBuf[512];
+string message[256];
+
+bool dirty = false;
+bool showLineNos = false;
+bool searchIcase = false;
+bool cutChain = false;
+bool quit = false;
+
+u32 cur = 0;
+u32 want = 0;
+u32 top = 0;
+u32 left = 0;
+
+// Screen geometry
+u32 screenRows = 24;
+u32 viewRows = 20;
+u32 cols = 80;
+u32 statusRow = 21;
+u32 helpRow1 = 22;
+u32 helpRow2 = 23;
+
+// Yank & undo heap buffers
+u8 yank[];
+u32 yankLen = 0;
+
+u8 undo[];
+u32 undoLen = 0;
+u32 undoCur = 0;
+bool canUndo = false;
+bool undoGroup = false;
+
+// Row-diffing state
+ref string shown[];
+string rowBuf[1024];
+u32 curRow = 0;
+u32 curCol = 0;
+u32 drawnVersion = 0;
+u32 drawnTop = 0xFFFFFFFF;
+u32 drawnLeft = 0;
+bool footerDirty = true;
+
+void say(string s) {
+    message = s;
+}
+
+void appendNum(string s[], u32 v) {
+    string digits[12];
+    u32 k = 0;
+    while (true) {
+        digits[k] = '0' + v % 10;
+        k += 1;
+        v = v / 10;
+        if (v == 0) break;
+    }
+    string one[2];
+    while (k > 0) {
+        k -= 1;
+        one[0] = digits[k];
+        s.concat(one);
+    }
+}
+
+void sayCount(string prefix, u32 val) {
+    message = prefix;
+    appendNum(message, val);
+}
+
+u32 gutterCols() {
+    if (showLineNos) return GUTTER_WIDTH;
+    return 0;
+}
+
+u32 textCols() {
+    u32 g = gutterCols();
+    if (cols > g) return cols - g;
+    return 1;
+}
+
+void keepColumn() {
+    want = visualCol(cur);
+}
+
+// ---------------------------------------------------------------------------
+// Undo (grouped typing bursts + full-buffer swap)
+// ---------------------------------------------------------------------------
+
+void snapshot() {
+    u32 n = size();
+    if (undo.len < n) undo.resize(n + 256);
+    for (u32 i : 0..gapStart) {
+        undo[i] = buf[i];
+    }
+    u32 after = buf.len - gapEnd;
+    for (u32 i : 0..after) {
+        undo[gapStart + i] = buf[gapEnd + i];
+    }
+    undoLen = n;
+    undoCur = cur;
+    canUndo = true;
+}
+
+void snapshotTyping() {
+    if (!undoGroup) {
+        snapshot();
+        undoGroup = true;
+    }
+}
+
+void undoLast() {
+    if (!canUndo) {
+        say("Nothing to undo");
+        return;
+    }
+    undoGroup = false;
+    u32 n = size();
+    moveGap(n);
+    u8 old[] = buf;
+    buf = undo;
+    undo = old;
+    gapStart = undoLen;
+    gapEnd = buf.len;
+    undoLen = n;
+    u32 was = cur;
+    cur = Integer.min(undoCur, size());
+    undoCur = was;
+    cachePos = 0;
+    cacheLine = 0;
+    version += 1;
+    dirty = true;
+    keepColumn();
+    say("Undone (^Z/^_ again: redo)");
+}
+
+// ---------------------------------------------------------------------------
+// File I/O
+// ---------------------------------------------------------------------------
+
+bool fileExists(string path) {
+    text.Reader r;
+    u32 e = r.open(path);
+    if (e == abi.DeviceErrNone) {
+        r.close();
+        return true;
+    }
+    return false;
+}
+
+void load() {
+    if (buf.exists()) buf.destroyArray();
+    buf = u8.createArray(4096);
+    gapStart = 0;
+    gapEnd = buf.len;
+    cachePos = 0;
+    cacheLine = 0;
+    version += 1;
+    cur = 0;
+    want = 0;
+    top = 0;
+    left = 0;
+    dirty = false;
+    canUndo = false;
+    undoLen = 0;
+    undoGroup = false;
+    cutChain = false;
+
+    if (fileName.len == 0) {
+        say("New buffer  (^T or F1 for Help)");
+        return;
+    }
+    text.Reader r;
+    u32 e = r.open(fileName);
+    if (e == abi.DeviceErrNotFound) {
+        say("New file");
+        return;
+    }
+    if (e != abi.DeviceErrNone) {
+        say("Error: cannot read file");
+        return;
+    }
+    while (true) {
+        u32 c = r.byte();
+        if (c == 256) break;
+        if (c != 13 && c != 0) {
+            reserve(1);
+            buf[gapStart] = c;
+            gapStart += 1;
+        }
+    }
+    r.close();
+    say("Loaded");
+}
+
+// Atomic save through path~ -> rename
+u32 saveFile(string path) {
+    string temp[520];
+    temp = path;
+    temp.concat("~");
+    particleman.delete(temp);
+    (u32 h, u32 e) = particleman.open(temp, abi.PmOpenCreate);
+    if (e != abi.DeviceErrNone) return e;
+
+    u32 n = size();
+    moveGap(n);
+    u32 done = 0;
+    while (done < n) {
+        u32 chunk = Integer.min(n - done, 512);
+        (u32 wrote, u32 we) = particleman.writeFile(h, buf[done..done + chunk], chunk);
+        if (we != abi.DeviceErrNone || wrote == 0) {
+            particleman.close(h);
+            return we;
+        }
+        done += wrote;
+    }
+    particleman.close(h);
+    u32 de = particleman.delete(path);
+    if (de != abi.DeviceErrNone && de != abi.DeviceErrNotFound) return de;
+    return particleman.rename(temp, path);
+}
+
+bool writeCurrent() {
+    if (fileName.len == 0) {
+        say("No file name");
+        return false;
+    }
+    u32 e = saveFile(fileName);
+    if (e != abi.DeviceErrNone) {
+        sayCount("Error: save failed ", e);
+        return false;
+    }
+    dirty = false;
+    undoGroup = false;
+    say("Saved");
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Screen rendering
+// ---------------------------------------------------------------------------
+
+void invalidate() {
+    drawnVersion = 0;
+    footerDirty = true;
+    for (u32 r : 0..viewRows) {
+        shown[r] = "\x01";
+    }
+}
+
+void scroll() {
+    u32 line = lineStart(cur);
+    if (line < top) top = line;
+    u32 k = 0;
+    u32 p = top;
+    while (p < line && k < viewRows) {
+        u32 e = lineEnd(p);
+        if (e >= size()) break;
+        p = e + 1;
+        k += 1;
+    }
+    if (k >= viewRows) {
+        u32 t = line;
+        if (viewRows > 1) {
+            for (u32 i : 0..viewRows - 1) {
+                t = prevLine(t);
+            }
+        }
+        top = t;
+        k = viewRows - 1;
+    }
+    curRow = k;
+    curCol = visualCol(cur);
+    u32 tcols = textCols();
+    if (curCol < left) left = curCol;
+    if (curCol >= left + tcols) left = curCol - tcols + 1;
+}
+
+void appendLineNo(string dst[], u32 lineNum) {
+    string digits[12];
+    u32 n = 0;
+    u32 v = lineNum;
+    while (true) {
+        digits[n] = '0' + v % 10;
+        n += 1;
+        v = v / 10;
+        if (v == 0) break;
+    }
+    u32 k = dst.len;
+    if (n < 5) {
+        for (u32 i : 0..5 - n) {
+            dst[k] = ' ';
+            k += 1;
+        }
+    }
+    while (n > 0) {
+        n -= 1;
+        dst[k] = digits[n];
+        k += 1;
+    }
+    dst[k] = ' ';
+    dst[k + 1] = 0;
+}
+
+void makeRow(u32 pos, u32 lineNum, bool exists) {
+    rowBuf[0] = 0;
+    u32 k = 0;
+    if (showLineNos) {
+        if (exists) {
+            appendLineNo(rowBuf, lineNum);
+        } else {
+            rowBuf = "    ~ ";
+        }
+        k = rowBuf.len;
+    }
+    if (!exists) {
+        rowBuf[k] = 0;
+        return;
+    }
+    u32 tcols = textCols();
+    u32 e = lineEnd(pos);
+    u32 col = 0;
+    while (pos < e && col < left + tcols) {
+        u8 c = at(pos);
+        u32 next = col + 1;
+        if (c == 9) next = tabStop(col);
+        while (col < next) {
+            if (col >= left && col < left + tcols && k + 1 < rowBuf.capacity) {
+                u8 ch = c;
+                if (c == 9) {
+                    ch = ' ';
+                } else if (c < 32 || c == 127) {
+                    ch = '?';
+                }
+                rowBuf[k] = ch;
+                k += 1;
+            }
+            col += 1;
+        }
+        pos += 1;
+    }
+    rowBuf[k] = 0;
+}
+
+void drawRows() {
+    u32 pos = top;
+    u32 lineNum = lineOf(top) + 1;
+    bool exists = true;
+    for (u32 r : 0..viewRows) {
+        makeRow(pos, lineNum, exists);
+        if (!shown[r].equals(rowBuf)) {
+            term.moveTo(1 + r, 0);
+            if (showLineNos && rowBuf.len >= GUTTER_WIDTH) {
+                term.puts("\x1b[2m");
+                for (u32 i : 0..GUTTER_WIDTH) {
+                    term.put(rowBuf[i]);
+                }
+                term.plain();
+                for (u32 i : GUTTER_WIDTH..rowBuf.len) {
+                    term.put(rowBuf[i]);
+                }
+            } else {
+                term.puts(rowBuf);
+            }
+            term.clearToEnd();
+            shown[r].destroy();
+            shown[r] = rowBuf;
+        }
+        if (exists) {
+            u32 e = lineEnd(pos);
+            if (e >= size()) {
+                exists = false;
+            } else {
+                pos = e + 1;
+                lineNum += 1;
+            }
+        }
+    }
+}
+
+void drawHeader() {
+    string hdr[256];
+    hdr = " EDIT | ";
+    if (fileName.len == 0) {
+        hdr.concat("[New]");
+    } else {
+        hdr.concat(fileName);
+    }
+    if (dirty) hdr.concat(" [+]");
+    hdr.concat(" | L");
+    appendNum(hdr, lineOf(lineStart(cur)) + 1);
+    hdr.concat("/");
+    appendNum(hdr, lineCount());
+    hdr.concat(" C");
+    appendNum(hdr, curCol + 1);
+    hdr.concat(" | ");
+    appendNum(hdr, size());
+    hdr.concat("B");
+    if (searchIcase) hdr.concat(" [i]");
+    hdr.concat(" ");
+
+    term.moveTo(0, 0);
+    term.reverse();
+    u32 limit = Integer.min(hdr.len, cols);
+    for (u32 i : 0..limit) {
+        term.put(hdr[i]);
+    }
+    for (u32 i : limit..cols) {
+        term.put(' ');
+    }
+    term.plain();
+}
+
+void drawStatus() {
+    term.moveTo(statusRow, 0);
+    u32 limit = Integer.min(message.len, cols);
+    for (u32 i : 0..limit) {
+        term.put(message[i]);
+    }
+    term.clearToEnd();
+}
+
+void putKeycap(string key, string desc, u32 used) {
+    if (used >= cols) return;
+    term.reverse();
+    u32 klen = Integer.min(key.len, cols - used);
+    for (u32 i : 0..klen) {
+        term.put(key[i]);
+    }
+    term.plain();
+    used += klen;
+    if (used >= cols) return;
+    u32 dlen = Integer.min(desc.len, cols - used);
+    for (u32 i : 0..dlen) {
+        term.put(desc[i]);
+    }
+}
+
+void drawFooter() {
+    term.moveTo(helpRow1, 0);
+    putKeycap("^S", " Save ", 0);
+    putKeycap("^O", " Open ", 8);
+    putKeycap("^Q", " Quit ", 16);
+    putKeycap("^F", " Find ", 24);
+    putKeycap("^G", " Next ", 32);
+    putKeycap("^P", " Prev ", 40);
+    putKeycap("^X", " Repl ", 48);
+    putKeycap("^L", " Goto",  56);
+    term.clearToEnd();
+
+    term.moveTo(helpRow2, 0);
+    putKeycap("^W", " SvAs ", 0);
+    putKeycap("^K", " Cut  ", 8);
+    putKeycap("^U", " Past ", 16);
+    putKeycap("^_", " Undo ", 24);
+    putKeycap("^N", " Num  ", 32);
+    putKeycap("^B", " Brk  ", 40);
+    putKeycap("^]", " Case ", 48);
+    putKeycap("^T", " Help",  56);
+    term.clearToEnd();
+    footerDirty = false;
+}
+
+void draw() {
+    scroll();
+    if (version != drawnVersion || top != drawnTop || left != drawnLeft) {
+        drawRows();
+        drawnVersion = version;
+        drawnTop = top;
+        drawnLeft = left;
+    }
+    drawHeader();
+    drawStatus();
+    if (footerDirty) drawFooter();
+    term.moveTo(1 + curRow, gutterCols() + curCol - left);
+    term.flush();
+}
+
+void showHelp() {
+    term.clear();
+    term.moveTo(0, 0);
+    term.reverse();
+    term.puts(" EDIT - Built-in Help");
+    for (u32 i : 21..cols) {
+        term.put(' ');
+    }
+    term.plain();
+
+    term.moveTo(2, 1);  term.puts("NAVIGATION & VIEW");
+    term.moveTo(3, 3);  term.puts("Arrows, PgUp/PgDn        Move cursor or scroll by page");
+    term.moveTo(4, 3);  term.puts("Home / ^A  |  End / ^E   Beginning / end of line");
+    term.moveTo(5, 3);  term.puts("^L | ^B | ^N | ^R        Goto ($=last) | Match bracket | Line# | Redraw");
+
+    term.moveTo(7, 1);  term.puts("FILES & SEARCH");
+    term.moveTo(8, 3);  term.puts("^O / F3                  Open file (prompts if unsaved)");
+    term.moveTo(9, 3);  term.puts("^S / F2  |  ^W           Save | Save As (overwrite warning)");
+    term.moveTo(10, 3); term.puts("^Q / F4                  Quit (prompts if unsaved)");
+    term.moveTo(11, 3); term.puts("^F / ^G / ^P             Find / Find Next / Find Previous");
+    term.moveTo(12, 3); term.puts("^X  |  ^]                Interactive Find & Replace | Toggle ignore-case");
+
+    term.moveTo(14, 1); term.puts("EDITING");
+    term.moveTo(15, 3); term.puts("Enter / Tab              Auto-indent newline / 4-col spaces");
+    term.moveTo(16, 3); term.puts("Backspace / Del / ^D     Delete character left or right");
+    term.moveTo(17, 3); term.puts("^K / ^U                  Cut line (consecutive ^K appends) / Paste");
+    term.moveTo(18, 3); term.puts("^Z / ^_                  Undo / redo last edit, cut block, or burst");
+
+    term.moveTo(20, 1);
+    term.reverse();
+    term.puts(" Press any key to return to editor ");
+    term.plain();
+    term.flush();
+
+    term.key();
+    term.clear();
+    invalidate();
+    say("");
+}
+
+// ---------------------------------------------------------------------------
+// Interactive status-row prompts
+// ---------------------------------------------------------------------------
+
+bool promptInput(string label, string dst[], bool prefill, bool allowIcase) {
+    u32 n = 0;
+    if (prefill) {
+        n = dst.len;
+    } else {
+        dst[0] = 0;
+    }
+    while (true) {
+        term.moveTo(statusRow, 0);
+        term.reverse();
+        term.puts(label);
+        if (allowIcase) {
+            if (searchIcase) {
+                term.puts(" [icase]");
+            } else {
+                term.puts(" [exact]");
+            }
+        }
+        term.plain();
+        term.put(' ');
+        term.puts(dst);
+        term.clearToEnd();
+        term.flush();
+
+        u32 k = term.key();
+        if (k == term.KeyEscape || k == 3) {
+            say("Cancelled");
+            return false;
+        } else if (k == term.KeyEnter || k == 10) {
+            dst[n] = 0;
+            return true;
+        } else if (allowIcase && k == CTRL_RBRACKET) {
+            searchIcase = !searchIcase;
+        } else if (k == term.KeyBackspace || k == 8) {
+            if (n > 0) {
+                n -= 1;
+                dst[n] = 0;
+            }
+        } else if (k >= 32 && k < 127 && n + 1 < dst.capacity) {
+            dst[n] = k;
+            n += 1;
+            dst[n] = 0;
+        }
+    }
+}
+
+bool confirmYesNo(string prompt) {
+    term.moveTo(statusRow, 0);
+    term.reverse();
+    term.puts(prompt);
+    term.plain();
+    term.clearToEnd();
+    term.flush();
+
+    while (true) {
+        u32 k = term.key();
+        if (k == 'y' || k == 'Y') return true;
+        if (k == 'n' || k == 'N' || k == term.KeyEscape || k == 3) {
+            say("Cancelled");
+            return false;
+        }
+    }
+}
+
+bool doSave(bool forcePrompt) {
+    if (!forcePrompt && fileName.len == 0) forcePrompt = true;
+    if (forcePrompt) {
+        promptBuf = fileName;
+        if (!promptInput("Save as:", promptBuf, true, false)) return false;
+        if (promptBuf.len == 0) {
+            say("Save cancelled (empty name)");
+            return false;
+        }
+        if (fileExists(promptBuf)) {
+            if (!confirmYesNo(" File exists! Overwrite? (Y)es / (N)o: ")) return false;
+        }
+        fileName = promptBuf;
+    }
+    return writeCurrent();
+}
+
+bool confirmDiscard() {
+    if (!dirty) return true;
+    term.moveTo(statusRow, 0);
+    term.reverse();
+    term.puts(" Unsaved changes! Save? (Y)es / (N)o / (Esc)Cancel: ");
+    term.plain();
+    term.clearToEnd();
+    term.flush();
+
+    while (true) {
+        u32 k = term.key();
+        if (k == 'y' || k == 'Y') return doSave(false);
+        if (k == 'n' || k == 'N') return true;
+        if (k == term.KeyEscape || k == 'c' || k == 'C' || k == 3) {
+            say("Cancelled");
+            return false;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Navigation, goto line, bracket matching, search & replace
+// ---------------------------------------------------------------------------
+
+void moveLines(s32 by) {
+    undoGroup = false;
+    u32 s = lineStart(cur);
+    while (by > 0) {
+        u32 nx = nextLine(s);
+        if (nx == s) break;
+        s = nx;
+        by -= 1;
+    }
+    while (by < 0) {
+        if (s == 0) break;
+        s = prevLine(s);
+        by += 1;
+    }
+    cur = atColumn(s, want);
+}
+
+void moveLeft() {
+    undoGroup = false;
+    if (cur > 0) cur -= 1;
+    keepColumn();
+}
+
+void moveRight() {
+    undoGroup = false;
+    if (cur < size()) cur += 1;
+    keepColumn();
+}
+
+void cmdGotoLine() {
+    undoGroup = false;
+    if (!promptInput("Goto line ($=last):", promptBuf, false, false)) return;
+    if (promptBuf.len == 0) {
+        say("Cancelled");
+        return;
+    }
+    u32 total = lineCount();
+    if (promptBuf[0] == '$') {
+        cur = lineAt(total - 1);
+        keepColumn();
+        say("Jumped to last line");
+        return;
+    }
+    u32 val = 0;
+    for (u32 i : 0..promptBuf.len) {
+        u8 c = promptBuf[i];
+        if (c < '0' || c > '9') {
+            say("Invalid line number");
+            return;
+        }
+        val = val * 10 + (c - '0');
+    }
+    if (val == 0) val = 1;
+    if (val > total) val = total;
+    cur = lineAt(val - 1);
+    keepColumn();
+    say("Jumped");
+}
+
+void cmdMatchBracket() {
+    undoGroup = false;
+    u32 n = size();
+    if (cur >= n) {
+        say("Not on a bracket");
+        return;
+    }
+    u8 ch = at(cur);
+    u8 openCh = 0;
+    u8 closeCh = 0;
+    bool forward = false;
+
+    switch (ch) {
+        case '(': openCh = '('; closeCh = ')'; forward = true;
+        case ')': openCh = '('; closeCh = ')'; forward = false;
+        case '[': openCh = '['; closeCh = ']'; forward = true;
+        case ']': openCh = '['; closeCh = ']'; forward = false;
+        case '{': openCh = '{'; closeCh = '}'; forward = true;
+        case '}': openCh = '{'; closeCh = '}'; forward = false;
+        default:
+            say("Not on a bracket");
+            return;
+    }
+
+    u32 depth = 1;
+    if (forward) {
+        u32 i = cur + 1;
+        while (i < n) {
+            u8 c = at(i);
+            if (c == openCh) {
+                depth += 1;
+            } else if (c == closeCh) {
+                depth -= 1;
+                if (depth == 0) {
+                    cur = i;
+                    keepColumn();
+                    say("Matched bracket");
+                    return;
+                }
+            }
+            i += 1;
+        }
+    } else if (cur > 0) {
+        u32 i = cur - 1;
+        while (true) {
+            u8 c = at(i);
+            if (c == closeCh) {
+                depth += 1;
+            } else if (c == openCh) {
+                depth -= 1;
+                if (depth == 0) {
+                    cur = i;
+                    keepColumn();
+                    say("Matched bracket");
+                    return;
+                }
+            }
+            if (i == 0) break;
+            i -= 1;
+        }
+    }
+    say("Unmatched bracket");
+}
+
+u8 toLower(u8 c) {
+    if (c >= 'A' && c <= 'Z') return u8(c + 32);
+    return c;
+}
+
+bool matchAt(u32 pos, u32 slen) {
+    if (pos + slen > size()) return false;
+    for (u32 j : 0..slen) {
+        u8 a = at(pos + j);
+        u8 b = search[j];
+        if (searchIcase) {
+            if (toLower(a) != toLower(b)) return false;
+        } else {
+            if (a != b) return false;
+        }
+    }
+    return true;
+}
+
+void searchNext() {
+    undoGroup = false;
+    u32 slen = search.len;
+    u32 n = size();
+    if (slen == 0) {
+        say("No search pattern");
+        return;
+    }
+    if (n < slen) {
+        say("Not found");
+        return;
+    }
+    u32 i = cur + 1;
+    while (i + slen <= n) {
+        if (matchAt(i, slen)) {
+            cur = i;
+            keepColumn();
+            say("Found");
+            return;
+        }
+        i += 1;
+    }
+    i = 0;
+    while (i <= cur && i + slen <= n) {
+        if (matchAt(i, slen)) {
+            cur = i;
+            keepColumn();
+            say("Found (wrapped to top)");
+            return;
+        }
+        i += 1;
+    }
+    say("Not found");
+}
+
+void searchPrev() {
+    undoGroup = false;
+    u32 slen = search.len;
+    u32 n = size();
+    if (slen == 0) {
+        say("No search pattern");
+        return;
+    }
+    if (n < slen) {
+        say("Not found");
+        return;
+    }
+    if (cur > 0) {
+        u32 i = cur - 1;
+        while (true) {
+            if (matchAt(i, slen)) {
+                cur = i;
+                keepColumn();
+                say("Found");
+                return;
+            }
+            if (i == 0) break;
+            i -= 1;
+        }
+    }
+    u32 i = n - slen;
+    while (true) {
+        if (matchAt(i, slen)) {
+            cur = i;
+            keepColumn();
+            say("Found (wrapped to bottom)");
+            return;
+        }
+        if (i <= cur) break;
+        i -= 1;
+    }
+    say("Not found");
+}
+
+void cmdFind() {
+    undoGroup = false;
+    if (!promptInput("Find (^] case):", search, true, true)) return;
+    searchNext();
+}
+
+void cmdReplace() {
+    undoGroup = false;
+    if (!promptInput("Replace find (^] case):", search, true, true)) return;
+    u32 slen = search.len;
+    if (slen == 0) {
+        say("Empty search pattern");
+        return;
+    }
+    if (!promptInput("Replace with:", replaceStr, true, false)) return;
+    u32 rlen = replaceStr.len;
+
+    u32 pos = cur;
+    u32 replaced = 0;
+    bool repAll = false;
+    bool snapTaken = false;
+
+    while (pos + slen <= size()) {
+        bool found = false;
+        u32 i = pos;
+        while (i + slen <= size()) {
+            if (matchAt(i, slen)) {
+                found = true;
+                break;
+            }
+            i += 1;
+        }
+        if (!found) break;
+
+        cur = i;
+        keepColumn();
+        bool doRep = false;
+
+        if (repAll) {
+            doRep = true;
+        } else {
+            say("");
+            draw();
+            term.moveTo(statusRow, 0);
+            term.reverse();
+            term.puts(" Replace? (Y)es / (N)o / (A)ll / (Esc)Stop ");
+            term.plain();
+            term.clearToEnd();
+            term.moveTo(1 + curRow, gutterCols() + curCol - left);
+            term.flush();
+
+            while (true) {
+                u32 k = term.key();
+                if (k == 'y' || k == 'Y') {
+                    doRep = true;
+                    break;
+                } else if (k == 'n' || k == 'N') {
+                    doRep = false;
+                    break;
+                } else if (k == 'a' || k == 'A') {
+                    repAll = true;
+                    doRep = true;
+                    break;
+                } else if (k == term.KeyEscape || k == 'q' || k == 'Q' || k == 3) {
+                    if (replaced == 0) {
+                        say("Replace stopped");
+                    } else {
+                        sayCount("Replaced: ", replaced);
+                    }
+                    return;
+                }
+            }
+        }
+
+        if (doRep) {
+            if (!snapTaken) {
+                snapshot();
+                snapTaken = true;
+            }
+            deleteRange(i, i + slen);
+            if (rlen > 0) insertBytes(i, replaceStr[0..rlen]);
+            replaced += 1;
+            pos = i + rlen;
+            cur = pos;
+            keepColumn();
+        } else {
+            pos = i + 1;
+        }
+    }
+
+    if (replaced == 0) {
+        say("No matches replaced");
+    } else {
+        sayCount("Replaced: ", replaced);
+    }
+}
+
+void cmdToggleIcase() {
+    undoGroup = false;
+    searchIcase = !searchIcase;
+    if (searchIcase) {
+        say("Search: case-insensitive [i]");
+    } else {
+        say("Search: case-sensitive");
+    }
+}
+
+void cmdToggleLineNos() {
+    undoGroup = false;
+    showLineNos = !showLineNos;
+    if (showLineNos) {
+        say("Line numbers ON");
+    } else {
+        say("Line numbers OFF");
+    }
+    invalidate();
+}
+
+// ---------------------------------------------------------------------------
+// Editing operations
+// ---------------------------------------------------------------------------
+
+void insertChar(u8 ch) {
+    snapshotTyping();
+    insertByte(cur, ch);
+    cur += 1;
+    keepColumn();
+    say("");
+}
+
+void insertTab() {
+    u32 col = visualCol(cur);
+    u32 spaces = 4 - (col & 3);
+    u8 sp[4] = {' ', ' ', ' ', ' '};
+    snapshotTyping();
+    insertBytes(cur, sp[0..spaces]);
+    cur += spaces;
+    keepColumn();
+    say("");
+}
+
+// Auto-indent on Enter: copies leading spaces of current line up to cursor
+void insertNewline() {
+    u32 s = lineStart(cur);
+    u32 indent = 0;
+    while (s + indent < cur && indent < 64 && at(s + indent) == ' ') {
+        indent += 1;
+    }
+    snapshot();
+    undoGroup = false;
+    u8 ind[65];
+    ind[0] = 10;
+    for (u32 i : 0..indent) {
+        ind[i + 1] = ' ';
+    }
+    insertBytes(cur, ind[0..indent + 1]);
+    cur += indent + 1;
+    keepColumn();
+    say("");
+}
+
+void doBackspace() {
+    if (cur == 0) return;
+    u8 delCh = at(cur - 1);
+    if (delCh == 10) {
+        snapshot();
+        undoGroup = false;
+    } else {
+        snapshotTyping();
+    }
+    deleteRange(cur - 1, cur);
+    cur -= 1;
+    keepColumn();
+    say("");
+}
+
+void doDeleteForward() {
+    if (cur >= size()) return;
+    u8 delCh = at(cur);
+    if (delCh == 10) {
+        snapshot();
+        undoGroup = false;
+    } else {
+        snapshotTyping();
+    }
+    deleteRange(cur, cur + 1);
+    keepColumn();
+    say("");
+}
+
+// Nano-style consecutive ^K: appends cut lines to the heap yank buffer
+void cutLine() {
+    u32 s = lineStart(cur);
+    u32 e = lineEnd(s);
+    u32 count = e - s;
+    if (count == 0 && e >= size()) return;
+
+    undoGroup = false;
+    if (!cutChain) {
+        snapshot();
+        yankLen = 0;
+        cutChain = true;
+    }
+    u32 need = yankLen + count + 1;
+    if (yank.len < need) yank.resize(need + 256);
+    for (u32 i : 0..count) {
+        yank[yankLen] = at(s + i);
+        yankLen += 1;
+    }
+    yank[yankLen] = 10;
+    yankLen += 1;
+
+    u32 delEnd = e;
+    if (delEnd < size()) delEnd += 1;
+    deleteRange(s, delEnd);
+    cur = lineStart(Integer.min(s, size()));
+    keepColumn();
+    say("Line cut (^K again to append, ^U to paste)");
+}
+
+void pasteLine() {
+    if (yankLen == 0) {
+        say("Paste buffer empty");
+        return;
+    }
+    snapshot();
+    undoGroup = false;
+    u32 s = lineStart(cur);
+    insertBytes(s, yank[0..yankLen]);
+    cur = s;
+    keepColumn();
+    say("Pasted");
+}
+
+void cmdOpen() {
+    undoGroup = false;
+    if (!confirmDiscard()) return;
+    if (!promptInput("Open file:", promptBuf, false, false)) return;
+    if (promptBuf.len == 0) {
+        say("Open cancelled");
+        return;
+    }
+    fileName = promptBuf;
+    load();
+    invalidate();
+}
+
+void cmdQuit() {
+    if (!confirmDiscard()) return;
+    quit = true;
+}
+
+// ---------------------------------------------------------------------------
+// Key dispatcher & entry point
+// ---------------------------------------------------------------------------
+
+void handleKey(u32 k) {
+    if (k != CTRL_K) cutChain = false;
+
+    switch (k) {
+        case term.KeyUp:
+            moveLines(-1);
+        case term.KeyDown:
+            moveLines(1);
+        case term.KeyLeft:
+            moveLeft();
+        case term.KeyRight:
+            moveRight();
+        case term.KeyPageUp:
+            moveLines(-s32(viewRows));
+        case term.KeyPageDown:
+            moveLines(s32(viewRows));
+        case term.KeyHome: continue;
+        case CTRL_A:
+            undoGroup = false;
+            cur = lineStart(cur);
+            keepColumn();
+        case term.KeyEnd: continue;
+        case CTRL_E:
+            undoGroup = false;
+            cur = lineEnd(cur);
+            keepColumn();
+        case term.KeyBackspace: continue;
+        case 8:
+            doBackspace();
+        case term.KeyDelete: continue;
+        case CTRL_D:
+            doDeleteForward();
+        case term.KeyEnter: continue;
+        case 10:
+            insertNewline();
+        case 9:
+            insertTab();
+        case CTRL_S: continue;
+        case term.KeyF2:
+            doSave(false);
+        case CTRL_W:
+            doSave(true);
+        case CTRL_O: continue;
+        case term.KeyF3:
+            cmdOpen();
+        case CTRL_Q: continue;
+        case term.KeyF4:
+            cmdQuit();
+        case CTRL_L:
+            cmdGotoLine();
+        case CTRL_F:
+            cmdFind();
+        case CTRL_G:
+            searchNext();
+        case CTRL_P:
+            searchPrev();
+        case CTRL_X:
+            cmdReplace();
+        case CTRL_K:
+            cutLine();
+        case CTRL_U:
+            pasteLine();
+        case CTRL_Z: continue;
+        case CTRL_UNDERSCORE:
+            undoLast();
+        case CTRL_N:
+            cmdToggleLineNos();
+        case CTRL_B:
+            cmdMatchBracket();
+        case CTRL_RBRACKET:
+            cmdToggleIcase();
+        case CTRL_R:
+            term.clear();
+            invalidate();
+            say("Redrawn");
+        case CTRL_T: continue;
+        case term.KeyF1:
+            showHelp();
+        default:
+            if ((k >= 32 && k < 127) || (k >= 128 && k < 256)) {
+                insertChar(u8(k));
+            }
+    }
+}
+
+string args[4][512];
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n > 2) {
+        term.puts("usage: edit [file]\n");
+        term.flush();
+        return 2;
+    }
+    if (n == 2 && (args[1].equals("-h") || args[1].equals("--help"))) {
+        term.puts("Usage: edit [file]\n");
+        term.puts("  Modeless full-screen ANSI text editor (nano-style).\n");
+        term.puts("  ^S/F2 Save  ^O/F3 Open  ^Q/F4 Quit  ^W SaveAs  ^L Goto  ^T/F1 Help\n");
+        term.puts("  ^F/^G/^P Find  ^X Replace  ^] Case  ^K/^U Cut/Paste  ^Z/^_ Undo  ^N Num  ^B Brk\n");
+        term.flush();
+        return 0;
+    }
+    if (n == 2) fileName = args[1];
+
+    (u32 sRows, u32 sCols) = term.size();
+    if (sRows < 6) sRows = 6;
+    screenRows = sRows;
+    viewRows = screenRows - 4;
+    statusRow = screenRows - 3;
+    helpRow1 = screenRows - 2;
+    helpRow2 = screenRows - 1;
+    cols = Integer.min(sCols, rowBuf.capacity - 1);
+
+    yank = u8.createArray(256);
+    undo = u8.createArray(256);
+    shown = string.createArray(viewRows);
+    for (u32 r : 0..viewRows) {
+        shown[r] = string.create(cols + 1);
+    }
+
+    load();
+    invalidate();
+
+    term.raw();
+    term.altScreen(true);
+    term.clear();
+    while (!quit) {
+        draw();
+        u32 k = term.key();
+        handleKey(k);
+    }
+    term.altScreen(false);
+    term.cooked();
+    term.flush();
+    return 0;
+}

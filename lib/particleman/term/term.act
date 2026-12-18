@@ -288,6 +288,18 @@ pub const u32 KeyPageUp    = 0x106;
 pub const u32 KeyPageDown  = 0x107;
 pub const u32 KeyInsert    = 0x108;
 pub const u32 KeyDelete    = 0x109;
+pub const u32 KeyF1        = 0x10A;
+pub const u32 KeyF2        = 0x10B;
+pub const u32 KeyF3        = 0x10C;
+pub const u32 KeyF4        = 0x10D;
+pub const u32 KeyF5        = 0x10E;
+pub const u32 KeyF6        = 0x10F;
+pub const u32 KeyF7        = 0x110;
+pub const u32 KeyF8        = 0x111;
+pub const u32 KeyF9        = 0x112;
+pub const u32 KeyF10       = 0x113;
+pub const u32 KeyF11       = 0x114;
+pub const u32 KeyF12       = 0x115;
 pub const u32 KeyUnknown   = 0x1FF;    // A sequence it doesn't know
 
 pub u32 ctrl(u8 c) {
@@ -320,8 +332,9 @@ pub bool pending() {
 
 // The next key, waiting for one. A key's sequence comes all at once, so
 // an Escape starts one only when '[' comes with it (or 'O' and a final
-// letter, as a few terminals send the arrows); otherwise it is KeyEscape,
-// and what came after it is the next key (vi's Escape then a command).
+// letter, as a few terminals send the arrows and F1-F4); otherwise it is
+// KeyEscape, and what came after it is the next key (vi's Escape then a
+// command).
 pub u32 key() {
     u8 c = next();
     switch (c) {
@@ -347,7 +360,14 @@ pub u32 key() {
 u32 sequence() {
     u8 c = next();
     if (c == 'O') {
-        return finalKey(next(), 0);
+        u8 f = next();
+        switch (f) {
+            case 'P': return KeyF1;
+            case 'Q': return KeyF2;
+            case 'R': return KeyF3;
+            case 'S': return KeyF4;
+        }
+        return finalKey(f, 0);
     }
     if (c != '[') return KeyUnknown;
     u32 param = 0;
@@ -362,7 +382,8 @@ u32 sequence() {
 }
 
 bool isFinal(u8 c) {
-    return c == 'A' || c == 'B' || c == 'C' || c == 'D' || c == 'H' || c == 'F';
+    return c == 'A' || c == 'B' || c == 'C' || c == 'D' || c == 'H' || c == 'F'
+        || c == 'P' || c == 'Q' || c == 'R' || c == 'S';
 }
 
 u32 finalKey(u8 c, u32 param) {
@@ -375,14 +396,26 @@ u32 finalKey(u8 c, u32 param) {
         case 'F': return KeyEnd;
         case '~':
             switch (param) {
-                case 1: return KeyHome;
-                case 7: return KeyHome;
-                case 4: return KeyEnd;
-                case 8: return KeyEnd;
-                case 2: return KeyInsert;
-                case 3: return KeyDelete;
-                case 5: return KeyPageUp;
-                case 6: return KeyPageDown;
+                case 1:  return KeyHome;
+                case 7:  return KeyHome;
+                case 4:  return KeyEnd;
+                case 8:  return KeyEnd;
+                case 2:  return KeyInsert;
+                case 3:  return KeyDelete;
+                case 5:  return KeyPageUp;
+                case 6:  return KeyPageDown;
+                case 11: return KeyF1;
+                case 12: return KeyF2;
+                case 13: return KeyF3;
+                case 14: return KeyF4;
+                case 15: return KeyF5;
+                case 17: return KeyF6;
+                case 18: return KeyF7;
+                case 19: return KeyF8;
+                case 20: return KeyF9;
+                case 21: return KeyF10;
+                case 23: return KeyF11;
+                case 24: return KeyF12;
             }
     }
     return KeyUnknown;

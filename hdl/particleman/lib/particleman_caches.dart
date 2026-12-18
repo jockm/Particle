@@ -190,14 +190,18 @@ class ParticleManCaches extends Module {
         clk: clk, wAddr: iTagWAddr, wData: iTagWData, wEn: iTagWEn,
         rAddrA: idxOfLine(aLine), rAddrB: idxOfLine(aLineNext),
         depth: lines, width: tagW, name: 'iTags');
-    // A copy for the stores, which drop lines from the instruction cache
+    // A copy for the stores, which drop lines from the instruction cache.
+    // iSnoop and dTags use one read port; the other reads the same address,
+    // as XST keeps a memory read at a constant address in registers, not
+    // in LUT RAM (phase 10, step 3: make particleman-cache-synth)
+    final bIdx = idxOfLine(lineOf(bA)).named('bIdx');
     final iSnoop = ParticleLutRam(
         clk: clk, wAddr: iTagWAddr, wData: iTagWData, wEn: iTagWEn,
-        rAddrA: idxOfLine(lineOf(bA)), rAddrB: c(0, idxBits),
+        rAddrA: bIdx, rAddrB: bIdx,
         depth: lines, width: tagW, name: 'iSnoop');
     final dTags = ParticleLutRam(
         clk: clk, wAddr: dTagWAddr, wData: dTagWData, wEn: dTagWEn,
-        rAddrA: idxOfLine(lineOf(bA)), rAddrB: c(0, idxBits),
+        rAddrA: bIdx, rAddrB: bIdx,
         depth: lines, width: tagW, name: 'dTags');
 
     final lastHalf = aA.slice(3, 1).eq(c(7, 3));
