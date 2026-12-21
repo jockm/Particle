@@ -112,7 +112,10 @@ class _Dram {
   final Logic rData = Logic(name: 'rData', width: 32);
   final List<int?> _beats = []; // the words to answer, null for a gap
   int lines = 0, writes = 0;
-  _Dram(int seed) : rng = Random(seed);
+  /// Slow: it takes a command one clock in eight, and answers lines later
+  /// (the store queue fills, so the caches wait without a miss too)
+  final bool slow;
+  _Dram(int seed, {this.slow = false}) : rng = Random(seed);
 
   int word(int a) => [for (var i = 0; i < 4; i++) (bytes[a + i] ?? 0) << (8 * i)].fold(0, (x, y) => x | y);
 
@@ -124,7 +127,7 @@ class _Dram {
       int v(String n) => top.output(n).value.toInt();
       // Whether a command is taken at the next rising edge: the ready the
       // caches see then, decided now
-      final ready = rng.nextInt(3) != 0;
+      final ready = slow ? rng.nextInt(8) == 0 : rng.nextInt(3) != 0;
       cmdReady.inject(ready ? 1 : 0);
       if (ready && v('cmdValid') == 1) {
         final a = v('cmdAddr');
@@ -136,7 +139,7 @@ class _Dram {
           writes++;
         } else {
           lines++;
-          for (var i = 0; i < 3 + rng.nextInt(10); i++) {
+          for (var i = 0; i < (slow ? 12 + rng.nextInt(20) : 3 + rng.nextInt(10)); i++) {
             _beats.add(null);
           }
           for (var w = 0; w < 4; w++) {
@@ -160,8 +163,8 @@ class _Run {
   late final _Dram dram;
   int cycles = 0;
 
-  _Run(List<int> program, CpuConfig config, int seed) {
-    dram = _Dram(seed);
+  _Run(List<int> program, CpuConfig config, int seed, {bool slow = false}) {
+    dram = _Dram(seed, slow: slow);
     top = _Top(clk, reset, dram.cmdReady, dram.rValid, dram.rData, config);
     for (var i = 0; i < program.length; i++) {
       dram.bytes[sliceBase + imageBase + i] = program[i];
@@ -218,7 +221,7 @@ class _Run {
   }
 }
 
-Future<List<String>> compare(File source, Directory work, int seed) async {
+Future<List<String>> compare(File source, Directory work, int seed, {bool slow = false}) async {
   final text = source.readAsStringSync();
   final areas = [
     for (final m in RegExp(r';\s*check-memory:\s*(0x[0-9A-Fa-f]+|\d+)\s+(\d+)').allMatches(text))
@@ -250,7 +253,7 @@ Future<List<String>> compare(File source, Directory work, int seed) async {
     '--wide-fetch',
   ]);
 
-  final run = _Run(binary, config, seed);
+  final run = _Run(binary, config, seed, slow: slow);
   await run.start();
   await run.runToHalt(maxCycles * 20);
   final rf = run.core.registerFile;
@@ -302,6 +305,24 @@ void main() {
       test('random program, seed $seed', () async {
         final src = File('${work.path}/random_$seed.asm')..writeAsStringSync(randomProgram(seed));
         final diffs = await compare(src, work, seed);
+        expect(diffs, isEmpty, reason: diffs.join('\n'));
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
+  });
+
+  // A slow DRAM: the store queue fills, so the caches wait for it, and a
+  // miss can follow such a wait at once (the first DDR2 board runs)
+  group('The same with a slow DRAM', () {
+    for (final p in programs) {
+      test(p.uri.pathSegments.last, () async {
+        final diffs = await compare(p, work, p.path.length, slow: true);
+        expect(diffs, isEmpty, reason: diffs.join('\n'));
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
+    for (final seed in [1, 2, 3, 4]) {
+      test('random program, seed $seed', () async {
+        final src = File('${work.path}/random_slow_$seed.asm')..writeAsStringSync(randomProgram(seed));
+        final diffs = await compare(src, work, seed, slow: true);
         expect(diffs, isEmpty, reason: diffs.join('\n'));
       }, timeout: const Timeout(Duration(minutes: 5)));
     }

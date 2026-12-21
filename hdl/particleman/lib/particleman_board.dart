@@ -137,25 +137,36 @@ class ParticleManBoard {
   /// The constraints: the pins, and the clock pin's period divided by
   /// [timingMargin] (with a PLL, ISE carries it to the system clock, so the
   /// system keeps the same margin)
-  String ucf({required bool phyOut, bool ethernet = false, bool flash = false}) {
+  String ucf({required bool phyOut, bool ethernet = false, bool flash = false, bool dram = false, int? systemHz}) {
+    if (dram && systemHz == null) throw ArgumentError('$name: DDR2\'s constraints need the system\'s clock');
+    if (dram && !phyOut) throw ArgumentError('$name: DDR2 needs the system\'s clock from the PLL');
     if (ethernet && (mii == null || !phyOut)) {
       throw ArgumentError('$name: Ethernet needs the PHY\'s pins, and the PHY out of reset');
     }
     if (flash && this.flash == null) throw ArgumentError('$name has no SPI flash');
     final ns = 1e9 / clockPinHz(phyOut: phyOut) / timingMargin;
+    // With DDR2 the margin is the system clock's alone: MIG's clocks come
+    // from the pin's real period (with it, their 625 MHz would be timed at
+    // 781, beyond what the chip's clock buffers can do)
+    final pinNs = dram ? 1e9 / clockPinHz(phyOut: phyOut) : ns;
+    final sysNs = 1e9 / (systemHz ?? clockPinHz(phyOut: phyOut)) / timingMargin;
     String net(String n, String pin) => '${'NET "$n"'.padRight(15)} LOC = "$pin" | IOSTANDARD = LVCMOS33;';
     return '''
 # =============================================================================
 # The constraints of ParticleMan on the $description ($name), written by
 # hdl/particleman's generate_particleman_panog2.dart from its board file
 # (lib/particleman_board.dart). The clock pin gives ${clockPinHz(phyOut: phyOut) ~/ 1000000} MHz (the PHY
-# ${phyOut ? 'out of reset' : 'held in reset'}); it is constrained ${timingMargin}x faster, ${ns.toStringAsFixed(1)} ns, for margin (PM-693).
+# ${phyOut ? 'out of reset' : 'held in reset'}); ${dram ? 'the system\'s clock is constrained ${timingMargin}x faster than it runs, ${sysNs.toStringAsFixed(1)} ns, for margin (PM-693); the pin, and so MIG\'s clocks, at their real periods' : 'it is constrained ${timingMargin}x faster, ${ns.toStringAsFixed(1)} ns, for margin (PM-693)'}.
 # =============================================================================
 
 ${net('clk', clockPin)}
 NET "clk"       TNM_NET = "clk";
-TIMESPEC "TS_clk" = PERIOD "clk" ${ns.toStringAsFixed(1)} ns HIGH 50%;
-
+TIMESPEC "TS_clk" = PERIOD "clk" ${pinNs.toStringAsFixed(1)} ns HIGH 50%;
+${dram ? '''# The system's clock (the PLL's CLKOUT0): its own period, with the margin;
+# ISE derives none for a PLL output that has one
+NET "pll_clk0"  TNM_NET = "sys";
+TIMESPEC "TS_sys" = PERIOD "sys" ${sysNs.toStringAsFixed(1)} ns HIGH 50%;
+''' : ''}
 ${net('uart_rx', uartRx)}
 ${net('uart_tx', uartTx)}
 ${net('button', button)}
@@ -163,7 +174,7 @@ ${net('led_red', leds[0])}
 ${net('led_green', leds[1])}
 ${net('led_blue', leds[2])}
 ${phyResetPin == null ? '' : net('eth_rst_n', phyResetPin!)}
-${ethernet ? _miiUcf(net) : ''}${flash ? _flashUcf(net) : ''}${phyOut ? '''
+${ethernet ? _miiUcf(net) : ''}${flash ? _flashUcf(net) : ''}${dram ? _dramUcf : ''}${phyOut ? '''
 # The PLL's reset and its LOCKED aren't timed: the reset waits on a counter
 # of the pin's clock, and LOCKED is taken into the system's clock through two
 # flip-flops (ISE would otherwise time a path from the counter, through the
@@ -203,6 +214,17 @@ TIMESPEC "TS_mii_rx_to_sys" = FROM "mii_rx" TO "sys" TIG;
 ''';
   }
 
+  /// DDR2 (phase 10, step 3): the controllers' pins and their own
+  /// constraints are MIG's (make adds them after these). Their reset, and
+  /// their calibrated flags, cross between the system's clock and theirs
+  /// through two flip-flops, so they aren't timed
+  static const _dramUcf = '''
+# DDR2 (MIG's controllers, u_ddr: their pins and constraints follow these)
+NET "ddr_rst" TIG;
+NET "ddr_calib_c1" TIG;
+NET "ddr_calib_c3" TIG;
+''';
+
   /// The SPI flash (PM-698): read only, by core 0's port; its pins are the
   /// FPGA's configuration pins, free once it is configured
   String _flashUcf(String Function(String, String) net) {
@@ -230,8 +252,11 @@ ${net('flash_miso', f.miso)}
       required int systemHz,
       required bool phyOut,
       bool ethernet = false,
-      bool flash = false}) {
+      bool flash = false,
+      List<int> dramControllers = const []}) {
     if (flash && this.flash == null) throw ArgumentError('$name has no SPI flash');
+    final dram = dramControllers.isNotEmpty;
+    if (dram && !phyOut) throw ArgumentError('$name: DDR2 needs the system\'s clock from the PLL');
     if (phyOut && phyResetPin == null) {
       throw ArgumentError('$name has no PHY reset to drive');
     }
@@ -255,7 +280,13 @@ ${net('flash_miso', f.miso)}
   always @(posedge clk)
     if (!settle[$settle])
       settle <= settle + ${settle + 1}'d1;
-  wire pll_fb, pll_clk0, clk_sys;
+  wire pll_fb, ${dram ? 'pll_clk1;\n  (* KEEP = "TRUE" *) wire pll_clk0;    // kept by name, for the constraints\' TNM' : 'pll_clk0;'}
+  (* KEEP = "TRUE" *) wire clk_sys;     // kept by name, for the constraints' TNM${dram ? '''
+
+  // The same clock again, for MIG's controllers' PLLs: its own net, so that
+  // ISE times their clocks from the pin's real period, not with the system's
+  // margin
+  (* KEEP = "TRUE" *) wire clk_ddr;''' : ''}
   (* KEEP = "TRUE" *) wire pll_locked;  // kept by name, for the constraints' TIG
   PLL_BASE #(
     .BANDWIDTH("OPTIMIZED"),
@@ -266,7 +297,11 @@ ${net('flash_miso', f.miso)}
     .CLKFBOUT_PHASE(0.0),
     .CLKOUT0_DIVIDE(${pll.clkout0Divide}),
     .CLKOUT0_PHASE(0.0),
-    .CLKOUT0_DUTY_CYCLE(0.5),
+    .CLKOUT0_DUTY_CYCLE(0.5),${dram ? '''
+
+    .CLKOUT1_DIVIDE(${pll.clkout0Divide}),
+    .CLKOUT1_PHASE(0.0),
+    .CLKOUT1_DUTY_CYCLE(0.5),''' : ''}
     .CLKIN_PERIOD(${(1e9 / pll.inputHz).toStringAsFixed(1)}),
     .REF_JITTER(0.010)
   ) pll (
@@ -275,7 +310,7 @@ ${net('flash_miso', f.miso)}
     .RST(!settle[$settle]),
     .CLKFBOUT(pll_fb),
     .CLKOUT0(pll_clk0),
-    .CLKOUT1(),
+    .CLKOUT1(${dram ? 'pll_clk1' : ''}),
     .CLKOUT2(),
     .CLKOUT3(),
     .CLKOUT4(),
@@ -283,7 +318,7 @@ ${net('flash_miso', f.miso)}
     .LOCKED(pll_locked)
   );
   BUFG clk_bufg (.I(pll_clk0), .O(clk_sys));
-  // LOCKED comes from the PLL as it likes: taken into the system's clock
+${dram ? '  BUFG ddr_bufg (.I(pll_clk1), .O(clk_ddr));\n' : ''}  // LOCKED comes from the PLL as it likes: taken into the system's clock
   // through two flip-flops (the constraints make its path a false one)
   reg locked_s1 = 1'b0, locked_s2 = 1'b0;
   always @(posedge clk_sys) begin
@@ -302,9 +337,9 @@ module particleman_board (
   input  wire button,
   output wire led_red,
   output wire led_green,
-  output wire led_blue${phyResetPin == null ? '' : ',\n  output wire eth_rst_n'}${ethernet ? _miiPorts : ''}${flash ? _flashPorts : ''}
+  output wire led_blue${phyResetPin == null ? '' : ',\n  output wire eth_rst_n'}${ethernet ? _miiPorts : ''}${flash ? _flashPorts : ''}${dram ? _dramPorts : ''}
 );
-${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${ethernet ? _miiWires : ''}$pllText
+${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${ethernet ? _miiWires : ''}$pllText${dram ? _dramText(dramControllers) : ''}
   // ---- The button: its idle level, then debounced presses ----
   reg        btn_s1 = 1'b0, btn_s2 = 1'b0;
   reg        btn_known = 1'b0;
@@ -333,7 +368,7 @@ ${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${e
       btn_count <= 24'd0;
     end
   end
-  wire in_reset = !btn_known || btn_pressed || !locked_s2;
+  wire in_reset = !btn_known || btn_pressed || !locked_s2${dram ? ' || !ddr_ready' : ''};
 
   // ---- The system ----
   $coreModule core_top (
@@ -343,7 +378,7 @@ ${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${e
     .gpio_rx_pin(1'b1),
     .ftdi_tx_pin(uart_tx),
     .gpio_tx_pin(),
-    .leds()${ethernet ? _miiConnections : ''}${flash ? _flashConnections : ''}
+    .leds()${ethernet ? _miiConnections : ''}${flash ? _flashConnections : ''}${dram ? _dramConnections(dramControllers) : ''}
   );${ethernet ? _miiBuffers : ''}
 
   // ---- The light ----
@@ -366,6 +401,117 @@ ${phyResetPin == null ? '' : '  assign eth_rst_n = 1\'b${phyOut ? 1 : 0};\n'}${e
 endmodule
 ''';
   }
+
+  /// The DDR2 chips' pins: controllers 1 and 3, MIG's names (its
+  /// constraints place them)
+  static String get _dramPorts => [
+        for (final c in [1, 3])
+          '''
+  inout  wire [15:0] mcb${c}_dram_dq,
+  output wire [12:0] mcb${c}_dram_a,
+  output wire [1:0]  mcb${c}_dram_ba,
+  output wire        mcb${c}_dram_ras_n,
+  output wire        mcb${c}_dram_cas_n,
+  output wire        mcb${c}_dram_we_n,
+  output wire        mcb${c}_dram_odt,
+  output wire        mcb${c}_dram_cke,
+  output wire        mcb${c}_dram_dm,
+  output wire        mcb${c}_dram_udm,
+  inout  wire        mcb${c}_dram_dqs,
+  inout  wire        mcb${c}_dram_dqs_n,
+  inout  wire        mcb${c}_dram_udqs,
+  inout  wire        mcb${c}_dram_udqs_n,
+  output wire        mcb${c}_dram_ck,
+  output wire        mcb${c}_dram_ck_n,
+  inout  wire        mcb${c}_rzq'''
+      ].map((t) => ',\n$t').join();
+
+  /// MIG's controllers (pano_ddr2, the user design of make particleman-mig),
+  /// both on clk_ddr, the PLL's second output, the system's 25 MHz on a net
+  /// of its own (each controller's PLL multiplies it by 25), reset
+  /// until our PLL locks; the system is held in reset until both have
+  /// calibrated. Port 0 of each controller in [used] is the design's
+  /// (ParticleManTop.mcbPort); the other ports are idle. All the ports run on
+  /// the system's clock.
+  static String _dramText(List<int> used) {
+    final ports = StringBuffer();
+    for (final c in [1, 3]) {
+      for (final p in [0, 1]) {
+        final ours = p == 0 && used.contains(c);
+        final pre = 'c${c}_p$p';
+        ports.write('''
+    .${pre}_cmd_clk(clk_sys), .${pre}_wr_clk(clk_sys), .${pre}_rd_clk(clk_sys),
+''');
+        if (ours) {
+          ports.write('''
+    .${pre}_cmd_en(${pre}_cmd_en), .${pre}_cmd_instr(${pre}_cmd_instr), .${pre}_cmd_bl(${pre}_cmd_bl),
+    .${pre}_cmd_byte_addr(${pre}_cmd_byte_addr), .${pre}_cmd_empty(), .${pre}_cmd_full(${pre}_cmd_full),
+    .${pre}_wr_en(${pre}_wr_en), .${pre}_wr_mask(${pre}_wr_mask), .${pre}_wr_data(${pre}_wr_data),
+    .${pre}_wr_full(${pre}_wr_full), .${pre}_wr_empty(), .${pre}_wr_count(), .${pre}_wr_underrun(), .${pre}_wr_error(),
+    .${pre}_rd_en(${pre}_rd_en), .${pre}_rd_data(${pre}_rd_data), .${pre}_rd_full(), .${pre}_rd_empty(${pre}_rd_empty),
+    .${pre}_rd_count(), .${pre}_rd_overflow(), .${pre}_rd_error(),
+''');
+        } else {
+          ports.write('''
+    .${pre}_cmd_en(1'b0), .${pre}_cmd_instr(3'd0), .${pre}_cmd_bl(6'd0), .${pre}_cmd_byte_addr(30'd0),
+    .${pre}_cmd_empty(), .${pre}_cmd_full(),
+    .${pre}_wr_en(1'b0), .${pre}_wr_mask(8'd0), .${pre}_wr_data(64'd0), .${pre}_wr_full(), .${pre}_wr_empty(),
+    .${pre}_wr_count(), .${pre}_wr_underrun(), .${pre}_wr_error(),
+    .${pre}_rd_en(1'b0), .${pre}_rd_data(), .${pre}_rd_full(), .${pre}_rd_empty(), .${pre}_rd_count(),
+    .${pre}_rd_overflow(), .${pre}_rd_error(),
+''');
+        }
+      }
+    }
+    final pins = [
+      for (final c in [1, 3])
+        for (final n in [
+          'dram_dq', 'dram_a', 'dram_ba', 'dram_ras_n', 'dram_cas_n', 'dram_we_n', 'dram_odt', 'dram_cke',
+          'dram_dm', 'dram_udm', 'dram_dqs', 'dram_dqs_n', 'dram_udqs', 'dram_udqs_n', 'dram_ck', 'dram_ck_n', 'rzq'
+        ])
+          '.mcb${c}_$n(mcb${c}_$n)'
+    ];
+    final wires = [
+      for (final c in used) ...[
+        'wire c${c}_p0_cmd_en, c${c}_p0_wr_en, c${c}_p0_rd_en, c${c}_p0_cmd_full, c${c}_p0_wr_full, c${c}_p0_rd_empty;',
+        'wire [2:0] c${c}_p0_cmd_instr;',
+        'wire [5:0] c${c}_p0_cmd_bl;',
+        'wire [29:0] c${c}_p0_cmd_byte_addr;',
+        'wire [7:0] c${c}_p0_wr_mask;',
+        'wire [63:0] c${c}_p0_wr_data, c${c}_p0_rd_data;',
+      ]
+    ];
+    return '''
+
+  // ---- DDR2: MIG's two controllers (pano_ddr2, instance u_ddr) ----
+  // Reset until our PLL locks (the name kept for the constraints' TIG)
+  (* KEEP = "TRUE" *) wire ddr_rst = !locked_s2;
+  (* KEEP = "TRUE" *) wire ddr_calib_c1, ddr_calib_c3;
+${wires.map((w) => '  $w').join('\n')}
+  pano_ddr2 u_ddr (
+    .c1_sys_clk(clk_ddr), .c1_sys_rst_i(ddr_rst), .c1_calib_done(ddr_calib_c1), .c1_clk0(), .c1_rst0(),
+    .c3_sys_clk(clk_ddr), .c3_sys_rst_i(ddr_rst), .c3_calib_done(ddr_calib_c3), .c3_clk0(), .c3_rst0(),
+$ports    ${pins.join(', ')}
+  );
+  // Both calibrated: taken into the system's clock through two flip-flops
+  reg [1:0] ddr_cal_s1 = 2'b00, ddr_cal_s2 = 2'b00;
+  always @(posedge clk_sys) begin
+    ddr_cal_s1 <= {ddr_calib_c3, ddr_calib_c1};
+    ddr_cal_s2 <= ddr_cal_s1;
+  end
+  wire ddr_ready = &ddr_cal_s2;
+''';
+  }
+
+  /// The design's ports for each controller in [used]: its port 0
+  static String _dramConnections(List<int> used) => [
+        for (final c in used)
+          for (final n in [
+            'cmd_en', 'cmd_instr', 'cmd_bl', 'cmd_byte_addr', 'wr_en', 'wr_mask', 'wr_data', 'rd_en',
+            'cmd_full', 'wr_full', 'rd_empty', 'rd_data'
+          ])
+            ',\n    .c${c}_p0_$n(c${c}_p0_$n)'
+      ].join();
 
   bool pinHzIsSystem({required bool phyOut, required int systemHz}) => clockPinHz(phyOut: phyOut) == systemHz;
 

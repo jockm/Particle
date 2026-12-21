@@ -75,7 +75,7 @@ As built (phase 5, step 4): `boot thinsrv` (`firmware/particleman/stubos/thinsrv
 
 Particle is byte-addressed; the vector table is at `0x0100` and the zero page below it ([memory_map_and_conventions.md](../memory_map_and_conventions.md)). The maps in 5.1 and 5.2 hold wherever a core's memory is: on the Pano G2 the core's private DRAM region, which starts at `0x00000000` ([5.4](#54-memory-on-the-pano-g2), 618), or block RAM on a board without DRAM. Only the top of memory moves: the stack starts at `CPUINFO TCM_BYTES`, the size of the core's memory.
 
-**How much memory each core has (PM-652):** an equal share of the board's memory, for core 0 and every worker alike: 128 MB and 16 cores give each 8 MB, 32 cores 4 MB, 128 cores 1 MB. The I/O core is the exception: 8 KiB of block RAM and no DRAM (616). Nothing in ParticleMan assumes a size: the kernel, StubOS and the stub take theirs from `CPUINFO TCM_BYTES`. The OS should stay as small as is reasonable, but isn't held to an artificial limit, so that it can grow (more peripherals, more drivers of its own). psim's ParticleMan cluster files give each core 8 MB, the Pano G2 rev C's share, and the I/O core 8 KiB. A board with only block RAM can't give core 0 megabytes; there core 0 needs a larger share than a worker: the kernel and the shell take about 120 KiB of it (phase 7). Until phase 7 these maps assumed the HDL's defaults, 64 KiB for a worker and 128 KiB for core 0, which is also psim's default for a core not given a size.
+**How much memory each core has (PM-652):** an equal share of the board's memory, for core 0 and every worker alike: 128 MB and 16 cores give each 8 MB, 32 cores 4 MB, 128 cores 1 MB. On the Pano G2, with 9 cores on DRAM (PM-710), each keeps 8 MB. The I/O core is the exception: 8 KiB of block RAM and no DRAM (616). Nothing in ParticleMan assumes a size: the kernel, StubOS and the stub take theirs from `CPUINFO TCM_BYTES`. The OS should stay as small as is reasonable, but isn't held to an artificial limit, so that it can grow (more peripherals, more drivers of its own). psim's ParticleMan cluster files give each core 8 MB, the Pano G2 rev C's share, and the I/O core 8 KiB. A board with only block RAM can't give core 0 megabytes; there core 0 needs a larger share than a worker: the kernel and the shell take about 120 KiB of it (phase 7). Until phase 7 these maps assumed the HDL's defaults, 64 KiB for a worker and 128 KiB for core 0, which is also psim's default for a core not given a size.
 
 ### 5.1 Worker cores
 
@@ -135,11 +135,10 @@ The Pano G2 has 128 MB of DRAM on two of the FPGA's memory controllers, and 536 
 
 **Later: an MMU.** Each core may have an MMU as an option, giving it a 4 GB address space of its own, a guaranteed slice of DRAM, and virtual memory. Until then every core gets a slice of the same size, none overlapping. The design keeps room for it: between a core and its caches one step turns the core's address into a DRAM address (today, the slice's base added), which an MMU replaces; the caches use DRAM addresses ([boards.md, 3.6](boards.md#36-ddr2-and-the-caches-step-3)).
 
-**How many cores (615).** With caches, logic (LUTs) is the limit, not block RAM. The rev C board's XC6SLX100 has 63,288 LUTs; about 75% is usable in practice. A worker with its caches and network interface is about 3,000 LUTs (a lean Parcore core measured about 2,460). Estimates, to be replaced by a synthesis run of one cached worker:
+**How many cores (PM-710, replacing 615's estimate).** With caches, logic (LUTs) is the limit, not block RAM. The rev C board's XC6SLX100 has 63,288 LUTs. Synthesized (18 December 2026; [boards.md, 3.6](boards.md#36-ddr2-and-the-caches-step-3)): a worker's core is 3,543 LUTs, 4,439 with its caches, and about 5,200 with its ring stop, not the 3,000 estimated before. So:
 
 | Board | Workers | Cores in all | DRAM per core |
 |---|---|---|---|
-| Rev C (XC6SLX100) | about 14 | about 16 (with core 0 and the I/O core) | 8 MB |
-| Rev B (XC6SLX150) | about 21 | about 23 | about 5.5 MB |
+| Rev C (XC6SLX100) | 8 (7 if 8 won't build) | 10 (with core 0 and the I/O core) | 8 MB |
 
-32 cores would need about 1,300 LUTs each, everything included: about half the leanest Particle core measured, so a different, much smaller core. Leaving the divider and the shadow registers out of workers might add two or three more cores.
+Each worker has the whole ISA. More cores would need fewer LUTs per core, which can come later.

@@ -35,6 +35,18 @@
 // FIFO.TRYW wait instead of dropping words. Workers' MBOX Rr, Imm4 goes to core 0; core 0 sends
 // to any core with MBOX Rr, Rl, and sends CONFIG (configSender).
 //
+// With config.dram (phase 10, step 3; PM-617, PM-618) each worker's memory
+// is its DDR2 slice, behind its caches (ParticleManCaches), its core with
+// memWait (PM-709). A controller's workers share its port 0
+// (ParticleManMcbArbiter), with that port's boot copy (ParticleManBootCopy),
+// which writes the worker image into each of their slices at reset and holds
+// them in reset until it has. A register stage (ParticleManMcbStage) stands
+// between each arbiter and its port, so the caches and arbiter needn't be
+// placed by the controller. The ports are the design's: c<N>_p0_<signal>,
+// MIG's names (the board's top level wires them to MIG's controllers); with
+// mcbModel, for Verilator, a model of each port is inside instead
+// (ParticleManMcbModel).
+//
 // Not yet (each a request for the speed line when the work needs it): the
 // worker reset NI_RESET (624), so `kill --force` can't reset a worker here;
 // the per-core timer (410).
@@ -51,7 +63,12 @@ import 'package:particle_rohd/ring_interface.dart';
 import 'package:particle_rohd/ring_router.dart';
 import 'package:rohd/rohd.dart';
 
+import 'particleman_boot_copy.dart';
+import 'particleman_caches.dart';
 import 'particleman_config.dart';
+import 'particleman_mcb_arbiter.dart';
+import 'particleman_mcb_model.dart';
+import 'particleman_mcb_stage.dart';
 import 'particleman_console.dart';
 import 'particleman_mdio.dart';
 import 'particleman_spi_flash.dart';
@@ -63,8 +80,27 @@ class ParticleManTop extends Module {
   /// The cores, by core id
   final Map<int, ParticleCpuCore> cores = {};
 
-  /// Their memories, by core id
+  /// Their memories, by core id (with config.dram, core 0's and the I/O
+  /// core's)
   final Map<int, ParticleBlockRamTdp> memories = {};
+
+  /// With config.dram: each worker's caches, by core id, and each
+  /// controller's boot copy and arbiter, by controller
+  final Map<int, ParticleManCaches> caches = {};
+  final Map<int, ParticleManBootCopy> bootCopies = {};
+  final Map<int, ParticleManMcbArbiter> arbiters = {};
+  final Map<int, ParticleManMcbStage> stages = {};
+
+  /// The port signals an arbiter drives, and those it reads, with their
+  /// widths (MIG's names without the cN_pM_ prefix)
+  static const mcbOutputs = [
+    ('cmd_en', 1), ('cmd_instr', 3), ('cmd_bl', 6), ('cmd_byte_addr', 30),
+    ('wr_en', 1), ('wr_mask', 8), ('wr_data', 64), ('rd_en', 1),
+  ];
+  static const mcbInputs = [('cmd_full', 1), ('wr_full', 1), ('rd_empty', 1), ('rd_data', 64)];
+
+  /// A port signal's name in the design: controller [c]'s port 0
+  static String mcbPort(int c, String signal) => 'c${c}_p0_$signal';
 
   late final ParticleManConsole console;
 
@@ -93,6 +129,11 @@ class ParticleManTop extends Module {
     'MBOX packets arriving at core 0', 'ACK packets arriving at core 0',
     'MBOX packets arriving at core 2', 'MBOX packets arriving at core 3',
     'MBOX packets arriving at core 4',
+    // With DDR2 (else 0)
+    'commands DDR2 controller 1 takes', 'words controller 1 reads out',
+    'commands DDR2 controller 3 takes', 'words controller 3 reads out',
+    'flags: bit 0 controller 1\'s boot copy done, bit 1 controller 3\'s, bits 2-4 cores 2-4 waiting for their caches (memWait)',
+    'core 2\'s PC (its low 16 bits)', 'core 3\'s PC (its low 16 bits)', 'core 4\'s PC (its low 16 bits)',
   ];
 
   Logic get ftdiTxPin => output('ftdi_tx_pin');
@@ -140,6 +181,7 @@ class ParticleManTop extends Module {
     Logic? flashMiso,
     String? memInitDir,
     this.debugCounters = false,
+    bool mcbModel = false,
     super.name = 'particleman_top',
   }) : super(definitionName: 'particleman_top') {
     config.validate();
@@ -180,6 +222,42 @@ class ParticleManTop extends Module {
     final reset = (~resetN).named('reset');
     gpioTxPin <= Const(1);
 
+    // -------------------------------------------------------------------------
+    // With DDR2: each controller's port (the design's ports, or a model), its
+    // boot copy, and its clients' answers (driven by its arbiter, below)
+    // -------------------------------------------------------------------------
+    final byController = config.dram ? config.dramWorkersByController : <int, List<int>>{};
+    final portIn = <int, Map<String, Logic>>{};
+    final copyReady = <int, Logic>{};
+    final workerReset = <int, Logic>{};
+    final memReady = <int, Logic>{};
+    final memRValid = <int, Logic>{};
+    final memRData = <int, Logic>{};
+    for (final e in byController.entries) {
+      final c = e.key;
+      portIn[c] = {
+        for (final (n, wd) in mcbInputs)
+          n: mcbModel ? Logic(name: mcbPort(c, n), width: wd) : addInput(mcbPort(c, n), Logic(width: wd), width: wd),
+      };
+      copyReady[c] = Logic(name: 'c${c}_copy_ready');
+      final copy = ParticleManBootCopy(
+        clk: clk,
+        reset: reset,
+        cmdReady: copyReady[c]!,
+        image: workerImage,
+        sliceBases: [for (final w in e.value) config.dramSliceBase(w)],
+        imageBase: imageBase,
+        name: 'c${c}_boot_copy',
+      );
+      bootCopies[c] = copy;
+      memRData[c] = Logic(name: 'c${c}_mem_rdata', width: 32);
+      for (final w in e.value) {
+        workerReset[w] = (reset | ~copy.done).named('core${w}_reset');
+        memReady[w] = Logic(name: 'core${w}_mem_ready');
+        memRValid[w] = Logic(name: 'core${w}_mem_rvalid');
+      }
+    }
+
     // The console's receive pin, synchronized
     final rxS1 = Logic(name: 'rx_s1');
     final rxS2 = Logic(name: 'rx_s2');
@@ -219,7 +297,12 @@ class ParticleManTop extends Module {
     // The bring-up counters (debugCounters): what each router's core sends
     // (taken onto the ring) and gets (ejected), by type
     Logic? debugWord;
-    final debugSelect = Logic(name: 'debug_select', width: 5);
+    final debugSelect = Logic(name: 'debug_select', width: 6);
+    // With DDR2, what the counters see of it (driven below)
+    final ddrTap = {
+      for (final n in ['c1_cmd', 'c1_rd', 'c3_cmd', 'c3_rd', 'flags']) n: Logic(name: 'debug_ddr_$n', width: n == 'flags' ? 5 : 1)
+    };
+    final pcTap = {for (final id in [2, 3, 4]) id: Logic(name: 'debug_pc_$id', width: 16)};
     // Each core's pops from its network channels (driven below)
     final popTap = {for (final id in ringOrder) id: Logic(name: 'debug_pop_$id')};
     if (debugCounters) {
@@ -255,6 +338,7 @@ class ParticleManTop extends Module {
       final more = <Logic>[
         got(0, NocPacket.mbox), got(0, NocPacket.ack),
         got(2, NocPacket.mbox), got(3, NocPacket.mbox), got(4, NocPacket.mbox),
+        ddrTap['c1_cmd']!, ddrTap['c1_rd']!, ddrTap['c3_cmd']!, ddrTap['c3_rd']!,
       ];
       final counts = [
         for (var k = 0; k < events.length; k++) Logic(name: 'debug_count_$k', width: 16),
@@ -278,11 +362,13 @@ class ParticleManTop extends Module {
         ...counts,
         for (final v in now) v.zeroExtend(16),
         ...moreCounts,
+        ddrTap['flags']!.zeroExtend(16),
+        for (final id in [2, 3, 4]) pcTap[id]!,
       ];
       debugWord = Logic(name: 'debug_word', width: 32);
       Logic word = Const(0, width: 16);
       for (var k = all.length - 1; k >= 0; k--) {
-        word = mux(debugSelect.eq(Const(k, width: 5)), all[k], word);
+        word = mux(debugSelect.eq(Const(k, width: 6)), all[k], word);
       }
       debugWord <= word.zeroExtend(32);
     }
@@ -419,7 +505,7 @@ class ParticleManTop extends Module {
       if (isCore0 && debugWord != null) {
         Sequential(clk, reset: reset, [
           If(stWe & stAddr.eq(Const(debugSelectRegister, width: 32)), then: [
-            debugSelect < stWData.slice(4, 0),
+            debugSelect < stWData.slice(5, 0),
           ]),
         ]);
         netStatus = mux(chan.eq(Const(3, width: 2)), debugWord, netStatus);
@@ -500,9 +586,12 @@ class ParticleManTop extends Module {
       final aRData = Logic(name: w('mem_a_rdata'), width: ParticleWidths.halfWord);
       final aNext = Logic(name: w('mem_a_rdata_next'), width: ParticleWidths.halfWord);
       final bRData = Logic(name: w('mem_b_rdata'), width: ParticleWidths.word);
+      final onDram = workerReset.containsKey(id);
+      final memWait = onDram ? Logic(name: w('mem_wait')) : null;
       final core = ParticleCpuCore(
         clk: clk,
-        reset: reset,
+        reset: onDram ? workerReset[id]! : reset,
+        memWait: memWait,
         memPortARData: aRData,
         memPortARDataNext: aNext,
         memPortBRData: bRData,
@@ -532,6 +621,35 @@ class ParticleManTop extends Module {
       mTargetValid <= core.output('mboxTargetValid');
       mReady <= core.output('mboxReady');
 
+      if (debugCounters && pcTap.containsKey(id)) pcTap[id]! <= core.pcOut.getRange(0, 16);
+
+      // With DDR2, a worker's memory is its slice, behind its caches (the
+      // boot copy puts its image there)
+      if (onDram) {
+        final cc = ParticleManCaches(
+          clk: clk,
+          reset: workerReset[id]!,
+          aAddr: core.memPortAAddr,
+          bAddr: core.memPortBAddr,
+          bWData: core.memPortBWData,
+          bBEn: core.memPortBBEn,
+          bWEn: core.memPortBWEn,
+          bREn: core.memPortBREn,
+          memCmdReady: memReady[id]!,
+          memRValid: memRValid[id]!,
+          memRData: memRData[config.dramController(id)]!,
+          sliceBase: config.dramSliceBase(id),
+          sliceBytes: cfg.tcmSizeBytes,
+          name: 'core${id}_caches',
+        );
+        caches[id] = cc;
+        aRData <= cc.aData;
+        aNext <= cc.aDataNext;
+        bRData <= cc.bData;
+        memWait! <= cc.memWait;
+        continue;
+      }
+
       // Its memory: the image at 0x100; stores to 0xFxxx_xxxx aren't memory
       final bytes = cfg.tcmSizeBytes;
       final addrBits = (bytes - 1).bitLength;
@@ -559,6 +677,104 @@ class ParticleManTop extends Module {
       bRData <= mem.rDataB;
     }
 
+    // Each controller's arbiter: its workers' caches, then its boot copy
+    for (final e in byController.entries) {
+      final c = e.key;
+      final ws = e.value;
+      final copy = bootCopies[c]!;
+      // The arbiter's side of the stage (driven by it, below)
+      final aCmdFull = Logic(name: 'c${c}_a_cmd_full');
+      final aWrFull = Logic(name: 'c${c}_a_wr_full');
+      final aRdEmpty = Logic(name: 'c${c}_a_rd_empty');
+      final aRdData = Logic(name: 'c${c}_a_rd_data', width: 64);
+      final arb = ParticleManMcbArbiter(
+        clk: clk,
+        reset: reset,
+        from: [
+          for (final w in ws)
+            McbClient(caches[w]!.memCmdValid, caches[w]!.memCmdWrite, caches[w]!.memCmdAddr,
+                caches[w]!.memCmdData, caches[w]!.memCmdMask),
+          McbClient(copy.cmdValid, copy.cmdWrite, copy.cmdAddr, copy.cmdData, copy.cmdMask),
+        ],
+        cmdFull: aCmdFull,
+        wrFull: aWrFull,
+        rdEmpty: aRdEmpty,
+        rdData: aRdData,
+        name: 'c${c}_arbiter',
+      );
+      arbiters[c] = arb;
+      final st = ParticleManMcbStage(
+        clk: clk,
+        reset: reset,
+        aCmdEn: arb.cmdEn,
+        aCmdInstr: arb.cmdInstr,
+        aCmdBl: arb.cmdBl,
+        aCmdByteAddr: arb.cmdByteAddr,
+        aWrEn: arb.wrEn,
+        aWrMask: arb.wrMask,
+        aWrData: arb.wrData,
+        aRdEn: arb.rdEn,
+        cmdFull: portIn[c]!['cmd_full']!,
+        wrFull: portIn[c]!['wr_full']!,
+        rdEmpty: portIn[c]!['rd_empty']!,
+        rdData: portIn[c]!['rd_data']!,
+        name: 'c${c}_stage',
+      );
+      stages[c] = st;
+      aCmdFull <= st.aCmdFull;
+      aWrFull <= st.aWrFull;
+      aRdEmpty <= st.aRdEmpty;
+      aRdData <= st.aRdData;
+      for (var k = 0; k < ws.length; k++) {
+        memReady[ws[k]]! <= arb.cmdReady(k);
+        memRValid[ws[k]]! <= arb.rValid(k);
+      }
+      copyReady[c]! <= arb.cmdReady(ws.length);
+      memRData[c]! <= arb.rData;
+      if (mcbModel) {
+        final m = ParticleManMcbModel(
+          clk: clk,
+          reset: reset,
+          cmdEn: st.cmdEn,
+          cmdInstr: st.cmdInstr,
+          cmdBl: st.cmdBl,
+          cmdByteAddr: st.cmdByteAddr,
+          wrEn: st.wrEn,
+          wrMask: st.wrMask,
+          wrData: st.wrData,
+          rdEn: st.rdEn,
+          bytes: _pow2AtLeast(ws.length * config.workerBytes),
+          name: 'c${c}_mcb_model',
+        );
+        portIn[c]!['cmd_full']! <= m.cmdFull;
+        portIn[c]!['wr_full']! <= m.wrFull;
+        portIn[c]!['rd_empty']! <= m.rdEmpty;
+        portIn[c]!['rd_data']! <= m.rdData;
+      } else {
+        for (final (n, wd) in mcbOutputs) {
+          addOutput(mcbPort(c, n), width: wd) <= st.output(n);
+        }
+      }
+    }
+
+    // The bring-up counters' view of DDR2 (0 without it), and the PCs of the
+    // workers there aren't
+    if (debugCounters) {
+      Logic tap(int c, Logic Function(ParticleManMcbArbiter) f) => arbiters.containsKey(c) ? f(arbiters[c]!) : Const(0);
+      ddrTap['c1_cmd']! <= tap(1, (a) => a.cmdEn);
+      ddrTap['c1_rd']! <= tap(1, (a) => a.rdEn);
+      ddrTap['c3_cmd']! <= tap(3, (a) => a.cmdEn);
+      ddrTap['c3_rd']! <= tap(3, (a) => a.rdEn);
+      ddrTap['flags']! <= [
+        for (final id in [4, 3, 2]) caches.containsKey(id) ? caches[id]!.memWait : Const(0),
+        bootCopies.containsKey(3) ? bootCopies[3]!.done : Const(0),
+        bootCopies.containsKey(1) ? bootCopies[1]!.done : Const(0),
+      ].swizzle();
+      for (final id in [2, 3, 4]) {
+        if (!ringOrder.contains(id)) pcTap[id]! <= Const(0, width: 16);
+      }
+    }
+
     // The LEDs: core 0 running (not halted), each worker running, the console
     // sending
     final running = [for (final id in ringOrder) ~cores[id]!.output('halted')];
@@ -572,6 +788,14 @@ class ParticleManTop extends Module {
   /// Where each image is loaded: the vector table
   static const imageBase = 0x100;
 
+  static int _pow2AtLeast(int n) {
+    var p = 8;
+    while (p < n) {
+      p <<= 1;
+    }
+    return p;
+  }
+
   /// The stem of core [id]'s memory bank files
   static String memoryFileStem(int id) => 'core${id}_mem';
 
@@ -582,6 +806,8 @@ class ParticleManTop extends Module {
     final files = <String, String>{};
     for (final id in config.ringOrder) {
       final isIo = config.ioCore && id == ParticleManConfig.ioCoreId;
+      // With DDR2 a worker has no block RAM: the boot copy has its image
+      if (config.dram && id != 0 && !isIo) continue;
       final bytes = id == 0 ? config.core0Bytes : (isIo ? ParticleManConfig.ioBytes : config.workerBytes);
       final image = id == 0 ? core0Image : (isIo ? ioImage : workerImage);
       final (b0, b1) = ParticleBlockRamTdp.bankFiles(image,

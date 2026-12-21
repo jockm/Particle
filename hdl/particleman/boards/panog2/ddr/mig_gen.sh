@@ -12,8 +12,11 @@
 #                                with its traffic generator), for the DDR2 test
 #     OUT/example/pano_ddr2.ucf  its constraints, its instance paths under u_ex
 #     OUT/user/rtl/...           the controllers alone (pano_ddr2.v), for
-#                                ParticleMan's design later
+#                                ParticleMan's design, adapted as the example
+#                                (below; no traffic generator there)
 #     OUT/user/pano_ddr2.ucf     their constraints, as MIG wrote them
+#     OUT/user/pano_ddr2_board.ucf  the same for ParticleMan's top level:
+#                                the controllers' instance is u_ddr
 #     OUT/mig.log                MIG's log
 #   PANO_ISE is ISE's directory (default /opt/Xilinx/14.7/ISE_DS).
 #
@@ -110,5 +113,20 @@ grep -vE 'c[13]_sys_(clk|rst_i)"|sys_clk_ibufg|TS_SYS_CLK[13]|NET +"(calib_done|
     sed -E 's#NET "memc\?_#NET "u_ex/memc?_#; s#INST "memc\?_#INST "u_ex/memc?_#; s#NET "c\?_pll_lock"#NET "u_ex/c?_pll_lock"#' \
     > "$out/example/pano_ddr2.ucf"
 
+# The controllers alone, for ParticleMan's design (make particleman-pano
+# with PM_PANO_DDR=1): the same clock (our 25 MHz, buffered by the top, so
+# MIG's IBUFG becomes a wire; each controller's PLL multiplies by 25), and
+# the constraints with their paths under u_ddr/
+u=$out/user/rtl
+grep -q 'IBUFG  u_ibufg_sys_clk' "$u/infrastructure.v"
+perl -0pe 's/IBUFG\s+u_ibufg_sys_clk\s*\(\s*\.I\s*\(sys_clk\),\s*\.O\s*\(sys_clk_ibufg\)\s*\);/assign sys_clk_ibufg = sys_clk;/' \
+    "$u/infrastructure.v" | put "$u/infrastructure.v"
+grep -q 'assign sys_clk_ibufg = sys_clk;' "$u/infrastructure.v"
+sed -E 's/(localparam C[13]_CLKFBOUT_MULT +=) 2;/\1 25;/' "$u/pano_ddr2.v" | put "$u/pano_ddr2.v"
+[ "$(grep -cE 'localparam C[13]_CLKFBOUT_MULT += 25;' "$u/pano_ddr2.v")" = 2 ]
+grep -vE 'c[13]_sys_(clk|rst_i)"|sys_clk_ibufg|TS_SYS_CLK[13]' "$us/par/pano_ddr2.ucf" |
+    sed -E 's#NET "memc\?_#NET "u_ddr/memc?_#; s#INST "memc\?_#INST "u_ddr/memc?_#; s#NET "c\?_pll_lock"#NET "u_ddr/c?_pll_lock"#' \
+    > "$out/user/pano_ddr2_board.ucf"
+grep -q 'NET "u_ddr/c?_pll_lock" TIG' "$out/user/pano_ddr2_board.ucf"
 echo "==> MIG output in $out: example/ (the DDR2 test's), user/ (the controllers alone)"
 find "$out" -name '*.v' | wc -l | xargs echo "    Verilog files:"

@@ -1,0 +1,32 @@
+# ParticleMan Archive (Completed Phases 0-9, 10.1-10.2, 11)
+
+Append-only log of completed phases and settled decisions. Do not read during normal coding turns unless explicitly requested.
+
+## Completed Phases (December 2026)
+
+- **Phase 0 - Agree:** Settled initial architecture decisions 595-610 (Core 0 OS, dedicated I/O core, `.mod` format, trap vectors, console ownership, ThinServer protocol).
+- **Phase 1 - Contracts:** Locked binary contracts and single-source ABI (`firmware/particleman/abi/particleman_abi.json`); `make test-particleman-abi` PASS; PM-614 settled.
+- **Phase 2 - Toolchain (Programs):** Added `--type program`, `pm_image.py`, psim `--load`, and standalone worker stub; `make test-particleman-stub` PASS.
+- **Phase 3 - Toolchain (Modules & Libraries):** Added `--type module` (PIC + relocs), `--type library` (dispatcher + `.exports`), `import "path" dynamic;`, `host` allocator import (PM-619/620), `<pkg>.interface.act` (PM-621), `device` package + `--type driver` (PM-622/623); all toolchain checks PASS.
+- **Phase 4 - psim Platform:** Added ParticleMan cluster config, UDP device, `--console-input`, and `NI_RESET` (PM-624); `make test-particleman-psim` PASS.
+- **Phase 5 - I/O Core & StubOS:** Built `firmware/particleman/io/io_core.asm`, `--type os` (PM-626), StubOS prompt/env at `0x1E00` (PM-628), `mem` boot (PM-627), and `boot thinsrv` with 4 reads in flight (PM-629/630); `make test-particleman-boot` PASS.
+- **Phase 6 - Kernel Core:** Implemented `NI_CONFIG` on `point_to_point_fifo`, OS trap handlers, worker stub contract, console ownership, ThinServer built-in driver + file calls, ThinServer console switching, streaming loader (32 KiB in 49,349 cycles; 256 KiB read at 19%/16%/9% core busy), `kill`/`kill --force`, fault PC reports, `lib/particleman/stop` (PM-643); ABI bumped to v2; all Phase 6 targets PASS.
+- **Phase 7 - Modules in Core 0:** Added `lib/particleman/particleman` (`osCall` / `TRAP 1`), stackful cooperative tasks, `boot.cfg`, `shell.mod` (built-ins, raw-mode line editing, `fg --fgoutput`), `boot.do`, and boot tree (`make particleman-boot-tree`); `make test-particleman-shell` PASS.
+- **Phase 8 - Drivers, Programs & Windows:** Added `/device` tree (`serial`, `thinsrv`, `ram.mod` driver module), shell file commands, `apps/particleman/prog` build rules, per-process ThinServer terminal windows (`run --window`, `PmCallWindow`), and `ui` widget package (`counter`); `make test-particleman-tree`, `test-particleman-programs`, `test-particleman-window` PASS.
+- **Phase 9 - Worker Libraries & CSP `spawn`:** Added worker dynamic library loading (`/boot/lib`, `numbers`, `sum`), Action CSP layers 1/2/4 (`in/out chan<T>`, `select`, `process`, `network`), and CSP layer 5 `spawn` (`PmCallChannel`, `PmCallSpawn`, `farm`); `make test-csp` and `make test-particleman-shell` PASS.
+- **Phase 10, Step 1-2 - Pano G2 Bring-Up & Ethernet:** Built `hdl/particleman` with `NiStatus.both` (PM-692), verified kernel test on block RAM in Verilator and on Pano G2 rev C, brought up 100 Mbit/s MII MAC + MDIO + ARP/IP/UDP + StubOS ThinServer LAN boot, and added SPI flash factory MAC read (`00:1c:02:64:ba:91` at `0x6c0000`, PM-697/698); `make test-particleman-hdl` and `make test-particleman-factory-mac` PASS.
+- **Phase 11 - Standard Programs:** Built `term`, `text`, `roff`, `pager`, `random`, `fractal` packages; text tools (`wc`, `grep`, `tail`, `find`, `diff`, `more`, `roff`, `man` + `/boot/doc`); `xi` editor; games (`g2048`, `checkers`, `rogue`); ThinServer UI apps (`uimand`, `uimon`, `ui.close()` PM-707); multi-core `mandel` and `heat` (bidirectional worker channels PM-708); and `reboot` (`PmCallReboot` PM-704); `make test-particleman-prog-run` PASS.
+- **Compiler Optimization Track (PM-706):** Completed in `road_to_fast_action.md` (OPT-2: `sieve` 3.81x faster, `checkers` search 1.52x faster).
+
+## Key Settled Decisions Index (A-K, 595-610, PM-611..PM-710)
+- **Core layout:** Core 0 = OS (`StubOS` stays resident); dedicated I/O core = 8 KiB BRAM, Ethernet MAC/ARP/IPv4/UDP; workers = 1 process/core, PID = core #, no VM/preemption, `NI_RESET` at `0xFFFFFF10`.
+- **Memory on Pano G2 rev C (PM-617, PM-618, PM-709, PM-710):** Private DRAM per core starting at `0x00000000` via I/D caches + additive `memWait` in `CpuConfig`; ROM boot copy at reset; 10 cores total (Core 0 + I/O + 8 workers).
+- **Modules & Drivers:** `.mod` format, max 64 KiB, R12 dispatch index, `host` allocator import, 14-call `device` interface; ThinServer stays built-in until needed.
+- **Build & Config:** `PM_BOARD` selects board (`panog2c`); local overrides in gitignored `local.mk` (from `local.mk.example`).
+
+## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
+- ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
+- Per-core timer (410), preemption, monitors, pipelines, shell scripting, ThinServer console switching, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
+- NoC folded mesh topology and ParticleMan cluster on psim's NoC model (PM-631).
+- Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).
+```[cite: 3]
