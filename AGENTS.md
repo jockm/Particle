@@ -56,3 +56,14 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
 - Never read `Documentation/ROADMAP.md` or `Documentation/Archived/*` unless explicitly instructed.
 - Keep `Documentation/ACTIVE.md` under ~80 lines and scoped to one active step.
 - On step completion, append a 2-3 line summary to `Documentation/Archived/Road_to_ParticleMan_Log.md`; never paste raw terminal logs.
+
+## Architecture & Specs
+
+Read the relevant section of `Documentation/SPEC.md` before modifying code:
+- Invariants & Naming: `Documentation/SPEC.md` §1
+- ISA, Registers, Vectors & MMIO: `Documentation/SPEC.md` §2
+- Action Language & CSP: `Documentation/SPEC.md` §3
+- pasm & psim: `Documentation/SPEC.md` §4
+- ParticleMan OS, Memory Maps & ABI v2: `Documentation/SPEC.md` §5
+- Hardware & Board Targets: `Documentation/SPEC.md` §6
+- Build & Test Workflows (`pbuild`, `llbuild`, `runtest`): `Documentation/SPEC.md` §7
