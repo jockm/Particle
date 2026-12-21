@@ -2,10 +2,10 @@
 
 ## Handing work back
 
-If access to the local filesystem is not available, deliver updates to the user 
-in the form of a zip file. Every reply that hands over work ends with these 
-sections, in this order, with these headings. A section with nothing in it says 
-"None."
+Edit repository files directly when local filesystem access is available. If 
+access to the local filesystem is not available, deliver updates as a zip file 
+and end every reply that hands over work with these sections, in this order, 
+with these headings. A section with nothing in it says "None."
 
 1. **Install**: the commands to unpack the delivered zip into the repository.
 2. **Add and commit**: `git add`, the commit (a heredoc message), and
