@@ -11,7 +11,7 @@ console, programs run on the workers, and `reboot` works.
 - Pure ASCII; CamelCase.
 - The tested kernel stays `LastWorker = 4` (psim); anything for the board is built with `-D LastWorker=9`.
 - psim changes additive only; compiler changes pass `make bench-action`.
-- Never run anything on the user's machines: give commands. Questions continue at PM-717 (PM-713 open).
+- Never run anything on the user's machines: give commands. Questions continue at PM-721 (PM-713 open).
 
 ## Scope
 - `make/particleman.mk` (`particleman-boot-tree`: a `PARTICLE.OS` for the board's workers)
@@ -43,4 +43,5 @@ make pano-term
 - `mandel` and `heat` take at most 3 workers each (four channels a worker): run several at once to use all 8.
 - `mandel` and `heat` got no other workers on the board: StubOS had booted a kernel with a block missing (`boot: thinsrv error 0`; boards.md 3.6). Fixed in StubOS and the kernel's ThinServer driver; StubOS is in the bitstream, so it needs a new build.
 - Without `NI_RESET`, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board is reset.
+- With the next board build that is needed anyway (PM-718): StubOS ignores the messages thinsrv sends by itself (window events, typed keys: no `IS_REPLY` flag), in `_Recv`.
 - Blockers: none.

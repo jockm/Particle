@@ -12,9 +12,12 @@ its caches, with Ethernet and the ThinServer LAN boot working.
 ## Open with the speed line
 - [ ] `ghz_core_test` "two-cycle SRAM reads (585) branch prediction" fails on the Mac (boards.md 4.4).
 
-## Phase 12 backlog
-- [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, once hardware is there (PM-689).
-- [ ] Per-core timer (410), then preemption.
+## Order after phase 10 (PM-719)
+The software and OS tasks are finished before the hardware ones. The speed
+line's tasks (Particle, Parcore, 700 MHz at 130 nm) are in
+Documentation/road_to_ghz.md, and are not copied here.
+
+## Phase 12 backlog: software and OS, first
 - [ ] Monitors (daemons: the `Monitor` module kind).
 - [ ] Pipelines in the shell: sequential, then parallel.
 - [ ] Shell scripting.
@@ -24,6 +27,13 @@ its caches, with Ethernet and the ThinServer LAN boot working.
 - [ ] The network proxy.
 - [ ] A proper executable format, like ELF (596).
 - [ ] A linking loader (596).
-- [ ] A software MMU; later a per-core MMU option (boot_and_memory.md).
-- [ ] NoC folded mesh; the ParticleMan cluster on psim's NoC model (PM-631).
-- [ ] Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action MBOX trap handlers, a duplicate-MBOX sequence bit (412).
+- [ ] A software MMU (boot_and_memory.md).
+- [ ] Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action MBOX trap handlers.
+- [ ] The ParticleMan cluster on psim's NoC model (PM-631).
+
+## Phase 12 backlog: hardware, after the software
+- [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715).
+- [ ] Per-core timer (410), then preemption, which needs it.
+- [ ] A per-core MMU option (boot_and_memory.md).
+- [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, once hardware is there (PM-689).
+- [ ] NoC folded mesh; a duplicate-MBOX sequence bit (412).
