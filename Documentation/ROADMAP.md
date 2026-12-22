@@ -14,8 +14,16 @@ its caches, with Ethernet and the ThinServer LAN boot working.
 
 ## Phase 12 backlog
 - [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, once hardware is there (PM-689).
-- [ ] Per-core timer (410), preemption, monitors, pipelines, shell scripting.
-- [ ] Network: discovery, DHCP, a network proxy; ThinServer console switching.
-- [ ] Loader: ELF and linking; a software MMU; later a per-core MMU option (boot_and_memory.md).
+- [ ] Per-core timer (410), then preemption.
+- [ ] Monitors (daemons: the `Monitor` module kind).
+- [ ] Pipelines in the shell: sequential, then parallel.
+- [ ] Shell scripting.
+- [ ] The ThinServer console and switching to it (610): already in psim (PM-635; the shell's `console`); to try on the board.
+- [ ] Discovery.
+- [ ] DHCP.
+- [ ] The network proxy.
+- [ ] A proper executable format, like ELF (596).
+- [ ] A linking loader (596).
+- [ ] A software MMU; later a per-core MMU option (boot_and_memory.md).
 - [ ] NoC folded mesh; the ParticleMan cluster on psim's NoC model (PM-631).
 - [ ] Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action MBOX trap handlers, a duplicate-MBOX sequence bit (412).
