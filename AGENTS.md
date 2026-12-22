@@ -60,10 +60,11 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
 ## Architecture & Specs
 
 Read the relevant section of `Documentation/SPEC.md` before modifying code:
-- Invariants & Naming: `Documentation/SPEC.md` §1
+- Read-first guardrails (invariants, naming, additive rules, whose documents): `Documentation/SPEC.md` §1
 - ISA, Registers, Vectors & MMIO: `Documentation/SPEC.md` §2
-- Action Language & CSP: `Documentation/SPEC.md` §3
+- Action Language & CSP, and its grammar (§3.1): `Documentation/SPEC.md` §3
 - pasm & psim: `Documentation/SPEC.md` §4
 - ParticleMan OS, Memory Maps & ABI v2: `Documentation/SPEC.md` §5
 - Hardware & Board Targets: `Documentation/SPEC.md` §6
 - Build & Test Workflows (`pbuild`, `llbuild`, `runtest`): `Documentation/SPEC.md` §7
+- Intel ROHD conventions (hardware in Dart, tests, Verilator): `Documentation/SPEC.md` §8
