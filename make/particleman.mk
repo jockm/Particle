@@ -36,7 +36,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -77,6 +77,8 @@ particleman-help:
 	@echo "  make test-particleman-programs - Each standard program builds and its image checks out"
 	@echo "  make test-particleman-window THINSRV=... - Phase 8: each process's window (run --window), with a thinsrv that has a terminal"
 	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
+	@echo "  make particleman-pano-tree PM_PANO_WORKERS=8 - The boot tree for the Pano G2, its kernel built for the board's workers"
+	@echo "                              (thinsrv serves it on the LAN with apps/particleman/thinsrv/thinsrv_lan.toml)"
 	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
 	@echo "  make test-particleman       - Run every ParticleMan test"
@@ -921,6 +923,25 @@ pm_kernel_build = mkdir -p $(1) && \
 	$(PYTHON) $(PM_IMAGE) extract $(1)/kernel.bin --base $(PM_BOOT_POINT) -o $(1)/KERNEL.OS > /dev/null && \
 	$(PYTHON) $(PM_IMAGE) seal $(1)/KERNEL.OS > /dev/null && \
 	cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(1)/KERNEL.OS > $(1)/core0.bin
+
+# The board's boot tree (phase 10, step 4): a copy of particleman-boot-tree's
+# with PARTICLE.OS built for the board's workers (PM_PANO_KDEFS: give the
+# PM_PANO_WORKERS the bitstream was built with). The tree the tests use keeps
+# its own kernel. thinsrv_lan.toml serves this folder, and the board may write
+# in it, so it is copied over, not emptied first: files made on the board stay.
+PM_PANO_TREE := $(PANO_BLD)/boot_tree
+PM_PANO_OS   := $(PM_PANO_BLD)/shell
+particleman-pano-tree: particleman-boot-tree
+	@mkdir -p $(PM_PANO_OS) $(PM_PANO_TREE)
+	@$(PBUILD) --type os $(PM_PANO_KDEFS) $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
+		$(PM_KERNEL_DIR)/no_boot_programs.act -o $(PM_PANO_OS)/kernel.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_PANO_OS)/kernel.bin --base $(PM_BOOT_POINT) \
+		-o $(PM_PANO_OS)/PARTICLE.OS > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_PANO_OS)/PARTICLE.OS > /dev/null
+	@cp -R $(PM_TREE_DIR)/. $(PM_PANO_TREE)/
+	@cp $(PM_PANO_OS)/PARTICLE.OS $(PM_PANO_TREE)/PARTICLE.OS
+	@echo "The board's boot tree: $(PM_PANO_TREE), its kernel for $(PM_PANO_WORKERS) workers"
+
 # The board is PM_BOARD (above). PM_PANO_PHY=reset keeps the PHY in reset,
 # the system on the clock pin's 25 MHz (step 1); otherwise the PHY leaves
 # reset and a PLL makes the system's clock from its 125 MHz.

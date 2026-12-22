@@ -20,7 +20,7 @@ console, programs run on the workers, and `reboot` works.
 - `Documentation/ParticleMan/boards.md` section 1 step 4 and section 3.6
 
 ## Tasks
-- [ ] Find how the boot tree's `PARTICLE.OS` is built; add a board option (`-D LastWorker=9`), the tested tree unchanged
+- [x] The board's boot tree: `make particleman-pano-tree PM_PANO_WORKERS=8` writes `build/panog2/boot_tree` (`-D LastWorker=9`), the tested tree unchanged; written, not yet run on the Mac
 - [ ] Board bitstream: the 10.3c build (`build/panog2/particleman_panog2c_ddr_w8.bit`), or a build without traces (`PM_PANO_TRACE=0`, keeps the SPI flash port for the factory MAC)
 - [ ] thinsrv on the Mac with `thinsrv_lan.toml` serving the board's boot tree; StubOS: `Booting PARTICLE.OS from thinsrv`
 - [ ] Shell on the board: built-ins, file commands, a program on a worker, a multi-core program (`mandel`, `heat`) on the 8 workers
@@ -37,4 +37,6 @@ make pano-term
 
 ## Current State / Blockers
 - 10.3c done (22 Dec 2026): 10 cores pass the kernel test on the board; 76% LUTs, 93% slices, 32 ns margin met.
-- Blockers: none.
+- The bitstream's StubOS has `bootdev=mem`: stop the countdown, then set `myip`, `netmask` and `bootdev=thinsrv`. The board's button sets them back.
+- `mandel` and `heat` take at most 3 workers each (four channels a worker): run several at once to use all 8.
+- Blockers: PM-715, for `reboot`. The board has no `NI_RESET` (boards.md 4.2), so the worker that ran `reboot` isn't reset and takes no program after it. `kill --force` has the same limit.
