@@ -64,7 +64,8 @@ class CompileOptions {
   /// `bare`, a program that owns the whole core (its vector table at
   /// 0x100); `program`, a ParticleMan program run by the worker stub;
   /// `module`, a position-independent ParticleMan mini program whose entry
-  /// is `ModuleMain`; or `library`, a position-independent ParticleMan
+  /// is `ModuleMain`; `monitor`, a module the kernel starts from boot.cfg
+  /// and keeps running; or `library`, a position-independent ParticleMan
   /// dynamic library that exports its `pub` functions through a dispatcher;
   /// `driver`, a library checked against the driver interface; or `os`,
   /// PARTICLE.OS, which StubOS loads at PmBootPoint
@@ -125,7 +126,7 @@ class CompileOptions {
 const defaultStackTop = 0x00010000;
 
 /// The values of `--type` (see [CompileOptions.type]), the default first.
-const outputTypes = ['bare', 'program', 'module', 'library', 'driver', 'os'];
+const outputTypes = ['bare', 'program', 'module', 'monitor', 'library', 'driver', 'os'];
 
 /// Whether `--type` [type] makes a library: a driver is one too.
 bool isLibraryType(String type) => type == 'library' || type == 'driver';

@@ -1,0 +1,9 @@
+// apps/particleman/shell/mon_ends.act
+// A monitor that ends at once (monitor_test.py): the kernel starts it again,
+// then leaves it ended.
+
+package main;
+
+u32 ModuleMain() {
+    return 7;
+}

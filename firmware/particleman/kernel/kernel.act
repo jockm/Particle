@@ -244,7 +244,34 @@ void conFlush() {
     if (!thinsrv.consoleWrite(conOut[..n])) consoleToSerial("thinsrv's console is lost");
 }
 
+// What the kernel itself prints (puts, putDec, ...) is kept for the log
+// monitor too (PmCallLogRead; phase 12, step 1; PM-721): the last LogBytes,
+// a ring, and how many older bytes were lost. What programs print isn't.
+const u32 LogBytes = 2048;
+const u32 LogRoomLeast = 64;            // A read's room, at least: the line for lost bytes
+u8 logBuf[2048];
+u32 logHead = 0;
+u32 logCount = 0;
+u32 logLost = 0;
+bool logOn = false;                     // From the banner on
+
+void logPutc(u32 c) {
+    if (!logOn) return;
+    if (logCount == LogBytes) {
+        logHead = (logHead + 1) % LogBytes;
+        logCount = logCount - 1;
+        logLost = logLost + 1;
+    }
+    logBuf[(logHead + logCount) % LogBytes] = c;
+    logCount = logCount + 1;
+}
+
 void putc(u32 c) {
+    logPutc(c);
+    conPutc(c);
+}
+
+void conPutc(u32 c) {
     if (conThinsrv) {
         // thinsrv's window is a terminal: a newline is CR LF there
         if (c == 10) {
@@ -1177,11 +1204,125 @@ u32 takeInput(u32 room) {
     bool echo = conMode[consoleOwner] == abi.PmConsoleNormal;
     while (n < room && conAvail()) {
         replyBytes[n] = conGet();
-        if (echo) putc(replyBytes[n]);          // Echoed, as a terminal's line is
+        if (echo) conPutc(replyBytes[n]);          // Echoed, as a terminal's line is
         n = n + 1;
     }
     conFlush();
     return n;
+}
+
+// ---------------------------------------------------------------------------
+// Sleeping and the log (phase 12, step 1; PM-721, PM-724)
+// ---------------------------------------------------------------------------
+
+// A PmCallSleep waiting: the tick it came, the ticks it waits (0: none)
+u32 sleepHead[20];
+u32 sleepStart[20];
+u32 sleepTicks[20];
+
+// The PmCallLogRead waiting: whose (0: none), its header and its room
+u32 logReader = 0;
+u32 logReadHead = 0;
+u32 logRoom = 0;
+
+void serveSleep(u32 core, u32 head, u32 ms) {
+    if (stopAsked[core] != 0) {
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+        return;
+    }
+    if (ms == 0) {
+        reply(core, head, 0, 0, 0);
+        return;
+    }
+    if (!ticking) {
+        reply(core, head, 0, abi.DeviceErrHWError, 0);
+        return;
+    }
+    // One more than it takes: the first tick may come at once
+    u32 n = ms / TickMs + 1;
+    if (ms % TickMs != 0) n = n + 1;
+    procState[core] = ProcWaitingForOs;
+    sleepHead[core] = head;
+    sleepStart[core] = HwTicks();
+    sleepTicks[core] = n;
+}
+
+// On a tick: the sleeps that are over
+void checkSleeps() {
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (sleepTicks[p] != 0 && HwTicks() - sleepStart[p] >= sleepTicks[p]) {
+            sleepTicks[p] = 0;
+            procState[p] = ProcRunning;
+            reply(p, sleepHead[p], 0, 0, 0);
+        }
+    }
+}
+
+// The log's oldest bytes, at most `room`, as `core`'s answer
+void giveLog(u32 core, u32 head, u32 room) {
+    u32 n = 0;
+    if (logLost != 0) {
+        replyBytes[0] = 40;                             // "(N bytes lost)"
+        n = replyDec(1, logLost);
+        const string lost = " bytes lost)\n";
+        for (u32 i : 0..lost.len) {
+            replyBytes[n + i] = lost[i];
+        }
+        n = n + lost.len;
+        logLost = 0;
+    }
+    while (n < room && logCount > 0) {
+        replyBytes[n] = logBuf[logHead];
+        logHead = (logHead + 1) % LogBytes;
+        logCount = logCount - 1;
+        n = n + 1;
+    }
+    reply(core, head, n, 0, n);
+}
+
+void serveLogRead(u32 core, u32 head, u32 flags, u32 room) {
+    u32 k = room;
+    if (k > DataBytes) k = DataBytes;
+    if (k < LogRoomLeast) {
+        reply(core, head, 0, abi.PmErrBadArgument, 0);
+    } else if (stopAsked[core] != 0) {
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+    } else if (logCount > 0) {
+        giveLog(core, head, k);
+    } else if ((flags & abi.PmLogWait) == 0) {
+        reply(core, head, 0, 0, 0);
+    } else if (logReader != 0) {
+        reply(core, head, 0, abi.PmErrBadArgument, 0);
+    } else {
+        procState[core] = ProcWaitingForOs;
+        logReader = core;
+        logReadHead = head;
+        logRoom = k;
+    }
+}
+
+// Each turn of the main loop: a waiting read, once there is something
+void checkLog() {
+    if (logReader == 0 || logCount == 0) return;
+    u32 p = logReader;
+    logReader = 0;
+    procState[p] = ProcRunning;
+    giveLog(p, logReadHead, logRoom);
+}
+
+// A stop for process `core`: a sleep or a log read it waits in ends, with
+// PmErrInterrupted
+void wakeForStop(u32 core) {
+    if (sleepTicks[core] != 0) {
+        sleepTicks[core] = 0;
+        procState[core] = ProcRunning;
+        reply(core, sleepHead[core], 0, abi.PmErrInterrupted, 0);
+    }
+    if (logReader == core) {
+        logReader = 0;
+        procState[core] = ProcRunning;
+        reply(core, logReadHead, 0, abi.PmErrInterrupted, 0);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2159,7 +2300,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             winWrite(w, echoBuf, bytes);
         } else if (w == consoleOwner || procOutput[w]) {
             for (u32 i : 0..bytes) {
-                putc(reqByte(i));
+                conPutc(reqByte(i));
             }
             conFlush();
         }
@@ -2482,6 +2623,10 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             waitHeader[core] = head;
             waitTarget[core] = a2;
         }
+    } else if (call == abi.PmCallSleep) {
+        serveSleep(core, head, a2);
+    } else if (call == abi.PmCallLogRead) {
+        serveLogRead(core, head, a2, a4);
     } else if (call == abi.PmCallYield) {
         // A task gives way in taskCall, after every call
         reply(core, head, 0, 0, 0);
@@ -2545,6 +2690,7 @@ void serveConsoleRead() {
 // A task (phase 7, step 2) ends at once with `force`; otherwise at the end of
 // the OS call it is in, or of its next one (taskCall).
 void kill(u32 core, bool force) {
+    monitorKilled(core);
     if (rebootCaller == core) {
         // Its reboot is called off: stopped while it waited (PM-704)
         rebootCaller = 0;
@@ -2583,6 +2729,7 @@ void kill(u32 core, bool force) {
         procState[core] = ProcRunning;
         reply(core, readHeader[core], 0, abi.PmErrInterrupted, 0);
     }
+    wakeForStop(core);
     if (uiWaiting[core]) {
         u32 uhead = uiWaitHead[core];
         uiWaiting[core] = false;
@@ -2761,8 +2908,11 @@ void ended(u32 core, u32 status) {
     procOutput[core] = false;
     spawnEnded(core);
     uiWaiting[core] = false;
+    sleepTicks[core] = 0;
+    if (logReader == core) logReader = 0;
     windowEnded(core, status);
     if (shellWanted && core == shellPid) shellEnded();
+    monitorEnded(core);
 }
 
 void serveExit(u32 core, u32 notify) {
@@ -3038,8 +3188,15 @@ u32 freeWorker() {
 // A command line's words, NUL-ended (argBuf), before it has a process
 u8 argBuf[128];
 
-// The first free task slot, or NoTask
+// The first free task slot, or NoTask; for a monitor the last one, so the
+// shell's process id doesn't depend on how many monitors there are
 u32 freeTask() {
+    if (startingMonitor) {
+        for (u32 i : 0..MaxTasks) {
+            if (taskState[MaxTasks - 1 - i] == TaskFree) return MaxTasks - 1 - i;
+        }
+        return NoTask;
+    }
     for (u32 t : 0..MaxTasks) {
         if (taskState[t] == TaskFree) return t;
     }
@@ -3465,6 +3622,11 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
         size < abi.PmImageHeaderBytes || size % 4 != 0) {
         thinsrv.close(dh);
         loadFailed("not a program or a mini program");
+        return (0, abi.PmErrBadImage);
+    }
+    if (startingMonitor && kind != abi.PmKindMonitor) {
+        thinsrv.close(dh);
+        loadFailed("not a monitor");
         return (0, abi.PmErrBadImage);
     }
     if (module) {
@@ -3905,6 +4067,7 @@ void chooseConsole() {
 // integers, booleans, arrays of strings, tables, comments. Its keys:
 //   shell = "os/shell.mod"        the shell, a mini program (or a program)
 //   drivers = ["os/thinsrv.mod"]  the drivers: only thinsrv, built in, yet
+//   monitors = ["os/log.mod"]     the monitors, tasks in core 0 (PM-722)
 //   shell_restarts = 3            how many quick ends in a row before the
 //                                 kernel gives up (0: never; PM-649)
 //   [env]                         variables set in the environment (PM-648)
@@ -3944,6 +4107,113 @@ u32 shellStarted = 0;                   // Its start, in ticks
 u32 shellWait = 0;                      // Ticks to wait before starting it again
 const u32 ShellQuickTicks = 100;        // 5 s of 50 ms ticks
 const u32 ShellRetryTicks = 20;         // 1 s
+
+// The monitors (phase 12, step 1; PM-721 to 723): the modules boot.cfg lists
+// in `monitors`, each a task in core 0 for the life of the system. They start
+// before the shell. One that ends by itself is started again, as the shell
+// is, until it has ended quickly MonitorEndsMost times in a row; one that is
+// killed stays ended.
+const u32 MaxMonitors = 3;              // The shell needs a task slot too
+const u32 MonitorEndsMost = 3;
+u8 monPaths[300];                       // MaxMonitors * DrvPathBytes
+u32 monPathLen[3];
+u32 monCount = 0;
+bool monWanted[3];
+u32 monPid[3];                          // 0 while it doesn't run
+u32 monEnds[3];                         // Quick ends in a row
+u32 monStarted[3];                      // Its start, or its end, in ticks
+u32 monWait[3];                         // Ticks to wait before starting it again
+bool startingMonitor = false;           // runCommand is loading one
+
+void monSay(u32 m, string s) {
+    puts("monitor ");
+    putBytes(monPaths[m * DrvPathBytes..(m + 1) * DrvPathBytes], monPathLen[m]);
+    puts(": ");
+    puts(s);
+}
+
+// A monitor boot.cfg lists, in tok
+void bootMonitor() {
+    if (monCount == MaxMonitors || tokLen == 0 || tokLen > DrvPathBytes) {
+        puts("boot.cfg: monitors: ");
+        putBytes(tok, tokLen);
+        if (tokLen == 0 || tokLen > DrvPathBytes) {
+            puts(": a path of 1 to 100 bytes is needed, skipped\n");
+        } else {
+            puts(": at most 3 monitors are started, skipped\n");
+        }
+        return;
+    }
+    for (u32 i : 0..tokLen) {
+        monPaths[monCount * DrvPathBytes + i] = tok[i];
+    }
+    monPathLen[monCount] = tokLen;
+    monWanted[monCount] = true;
+    monPid[monCount] = 0;
+    monEnds[monCount] = 0;
+    monWait[monCount] = 0;
+    monCount = monCount + 1;
+}
+
+// Starts monitor `m`, in the background; it may print. A start that fails
+// counts as a quick end.
+void startMonitor(u32 m) {
+    u32 n = monPathLen[m];
+    for (u32 i : 0..n) {
+        cmdBuf[i] = monPaths[m * DrvPathBytes + i];
+    }
+    monStarted[m] = HwTicks();
+    startingMonitor = true;
+    (u32 p, u32 err) = runCommand(n, 0, true);
+    startingMonitor = false;
+    if (err != abi.DeviceErrNone) {
+        monSay(m, "it didn't start\n");
+        monEnds[m] = monEnds[m] + 1;
+        monWait[m] = ShellRetryTicks;
+        return;
+    }
+    monPid[m] = p;
+    procOutput[p] = true;
+}
+
+// Process `p` has ended (ended()): if it is a monitor, a quick end counts
+// towards the limit, one after a longer run starts the count again
+void monitorEnded(u32 p) {
+    for (u32 m : 0..monCount) {
+        if (monPid[m] != p) continue;
+        monPid[m] = 0;
+        if (HwTicks() - monStarted[m] < ShellQuickTicks) {
+            monEnds[m] = monEnds[m] + 1;
+        } else {
+            monEnds[m] = 1;
+        }
+        monStarted[m] = HwTicks();
+        monWait[m] = ShellRetryTicks;
+    }
+}
+
+// Process `p` is being killed: a monitor then stays ended
+void monitorKilled(u32 p) {
+    for (u32 m : 0..monCount) {
+        if (monPid[m] == p) monWanted[m] = false;
+    }
+}
+
+// Each turn of the main loop: starts the monitors that aren't running and
+// should be, once their wait is over
+void keepMonitors() {
+    for (u32 m : 0..monCount) {
+        if (!monWanted[m] || monPid[m] != 0) continue;
+        if (monEnds[m] >= MonitorEndsMost) {
+            monSay(m, "it has ended 3 times in a row, left ended\n");
+            monWanted[m] = false;
+            continue;
+        }
+        if (HwTicks() - monStarted[m] < monWait[m]) continue;
+        if (monEnds[m] > 0) monSay(m, "starting it again\n");
+        startMonitor(m);
+    }
+}
 
 void setShellPath(string s) {
     shellPathLen = 0;
@@ -4043,6 +4313,14 @@ void cfgSay() {
     puts("boot.cfg: line ");
     putDec(cfgLine);
     puts(": ");
+}
+
+// The same about the key being read: "<line>: <key><what>"
+void cfgKeyWarn(string what) {
+    cfgSay();
+    putBytes(cfgKey, cfgKeyLen);
+    puts(what);
+    puts("\n");
 }
 
 void cfgWarn(string what) {
@@ -4287,9 +4565,10 @@ u32 topValue(u32 t) {
         shellRestarts = v;
         return nextToken();
     }
-    if (keyIs("drivers")) {
+    if (keyIs("drivers") || keyIs("monitors")) {
+        bool monitors = keyIs("monitors");
         if (t != TokOpen) {
-            cfgWarn("drivers must be an array of paths");
+            cfgKeyWarn(" must be an array of paths");
             return skipLine(t);
         }
         t = nextToken();
@@ -4297,16 +4576,20 @@ u32 topValue(u32 t) {
             while (t == TokNewline) t = nextToken();
             if (t == TokClose) return nextToken();
             if (t != TokString) {
-                cfgWarn("drivers must be an array of paths in quotes");
+                cfgKeyWarn(" must be an array of paths in quotes");
                 return skipLine(t);
             }
-            bootDriver();
+            if (monitors) {
+                bootMonitor();
+            } else {
+                bootDriver();
+            }
             t = nextToken();
             while (t == TokNewline) t = nextToken();
             if (t == TokComma) {
                 t = nextToken();
             } else if (t != TokClose) {
-                cfgWarn("a ',' or a ']' must come next in drivers");
+                cfgKeyWarn(": a ',' or a ']' must come next");
                 return skipLine(t);
             }
         }
@@ -4344,6 +4627,7 @@ void readBootCfg() {
     setShellPath("os/shell.mod");
     shellRestarts = 3;
     drvPathCount = 0;
+    monCount = 0;
     const string name = "os/boot.cfg";
     for (u32 i : 0..name.len) {
         cmdBuf[i] = name[i];
@@ -4500,6 +4784,7 @@ u32 main() {
     puts("\\/    \\__,_|_|   \\__|_|\\___|_|\\___\\/    \\/\\__,_|_| |_|\n\n");
                    
     // Announce Kernel Version                                                                                               
+    logOn = true;
     puts("ParticleMan Kernel v0.1\n");
     
     for (u32 core : 0..MaxCores) {
@@ -4556,7 +4841,9 @@ u32 main() {
     while (running > 0 || shellWanted || rebootEnding != 0) {
         checkReboot();
         if (rebooting) break;
+        keepMonitors();
         if (!keepShell()) break;
+        checkLog();
         runTasks();
         if (running == 0 && !shellWanted) break;
         u32 core = nextPending();
@@ -4572,6 +4859,7 @@ u32 main() {
             pollWindows();
             if (conThinsrv && !thinsrv.consoleUp()) consoleToSerial("thinsrv's session is lost");
             checkStops();
+            checkSleeps();
             continue;
         }
         HwMask();

@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -80,6 +80,7 @@ particleman-help:
 	@echo "  make particleman-programs   - The standard programs, apps/particleman/prog/<name>/ and prog/mod/<name>/ (programs.md)"
 	@echo "  make test-particleman-programs - Each standard program builds and its image checks out"
 	@echo "  make test-particleman-window THINSRV=... - Phase 8: each process's window (run --window), with a thinsrv that has a terminal"
+	@echo "  make test-particleman-monitor THINSRV=... - Phase 12: monitors started from boot.cfg, the log, and sleep"
 	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
 	@echo "  make particleman-pano-tree PM_PANO_WORKERS=8 - The boot tree for the Pano G2, its kernel built for the board's workers"
 	@echo "                              (thinsrv serves it on the LAN with apps/particleman/thinsrv/thinsrv_lan.toml)"
@@ -670,6 +671,7 @@ test-particleman-tasks: test-particleman-kernel particleman-tasks-programs
 # Without THINSRV it is skipped.
 PM_SHELL_DIR       := firmware/particleman/shell
 PM_RAM_DIR         := firmware/particleman/drivers/ram
+PM_MONITORS_DIR    := firmware/particleman/monitors
 PM_SHELL_TEST_DIR  := apps/particleman/shell
 PM_SHELL_BUILD_DIR := $(PM_BUILD_DIR)/shell
 
@@ -690,6 +692,14 @@ particleman-shell: $(ACTION_BIN) $(PASM_BIN)
 		-o $(PM_SHELL_BUILD_DIR)/ram.b.bin > /dev/null
 	@$(PYTHON) $(PM_IMAGE) link $(PM_SHELL_BUILD_DIR)/ram.a.bin $(PM_SHELL_BUILD_DIR)/ram.b.bin \
 		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_SHELL_BUILD_DIR)/ram.mod > /dev/null
+	@for m in $(PM_MONITORS_DIR)/log/log $(PM_SHELL_TEST_DIR)/mon_ends; do \
+		n=$$(basename $$m); \
+		$(PBUILD) --type monitor $$m.act -o $(PM_SHELL_BUILD_DIR)/$$n.a.bin > /dev/null || exit 1; \
+		$(PBUILD) build/$$n.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) \
+			-o $(PM_SHELL_BUILD_DIR)/$$n.b.bin > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) link $(PM_SHELL_BUILD_DIR)/$$n.a.bin $(PM_SHELL_BUILD_DIR)/$$n.b.bin \
+			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_SHELL_BUILD_DIR)/$$n.mod > /dev/null || exit 1; \
+	done
 	@$(PBUILD) --type program $(PM_SHELL_TEST_DIR)/prog_cat.act -o $(PM_SHELL_BUILD_DIR)/prog_cat.bin > /dev/null
 	@$(PYTHON) $(PM_IMAGE) extract $(PM_SHELL_BUILD_DIR)/prog_cat.bin --base $(PM_PROGRAM_BASE) \
 		-o $(PM_SHELL_BUILD_DIR)/prog_cat.prg > /dev/null
@@ -843,7 +853,7 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@rm -rf $(PM_TREE_DIR)
 	@mkdir -p $(PM_TREE_DIR)/os $(PM_TREE_DIR)/prog/mod $(PM_TREE_DIR)/test
 	@cp $(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_TREE_DIR)/PARTICLE.OS
-	@cp $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_TREE_DIR)/os/
+	@cp $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_SHELL_BUILD_DIR)/log.mod $(PM_TREE_DIR)/os/
 	@cp firmware/particleman/boot/boot.cfg firmware/particleman/boot/boot.do $(PM_TREE_DIR)/os/
 	@for f in $(PM_PROG_BUILD)/*.prg; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/; done; true
 	@for f in $(PM_PROG_BUILD)/mod/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/mod/; done; true
@@ -862,6 +872,20 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	fi
 	@echo "The boot tree: $(PM_TREE_DIR)"
 
+# Phase 12, step 1: monitors and sleep (PM-721 to 724). monitor_test.py boots
+# a copy of the boot tree whose boot.cfg lists the log monitor, one that ends
+# at once and two entries that can't start, and reads the log afterwards.
+# Without THINSRV it is skipped.
+test-particleman-monitor: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: monitors, the log and sleep (expect: each command's lines, and the log's)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/monitor_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_SHELL_BUILD_DIR)/mon_ends.mod $(PM_BUILD_DIR)/monitor "$(THINSRV)" \
+		|| { echo "[FAIL] ParticleMan monitors"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan monitors"; \
+	else echo "[SKIP] ParticleMan monitors: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
 # ParticleMan in psim, booting to the shell, by hand: thinsrv serves the
 # boot tree; sim.py types StubOS's commands, then passes your keys to the
 # console as they are pressed (Ctrl-C and Ctrl-\ to the kernel, Ctrl-] stops
@@ -871,7 +895,7 @@ particleman-sim: particleman-firmware particleman-boot-tree
 	@PM_PSIM_ARGS="$(PM_PSIM_ARGS)" $(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,

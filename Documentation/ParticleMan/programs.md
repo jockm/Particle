@@ -19,6 +19,7 @@ The two examples:
 
 * `sum` (a program that uses a library): adds its arguments with the `numbers` library and prints the sum, and how many calls the library had.
 * `numbers` (a library): `parse`, `format`, `text` (a heap string, on the program's heap) and `used`.
+* `sleep` (a program): waits a number of milliseconds (phase 12, step 1): `sleep 500`.
 * `counter` (a program with widgets): a count, a gauge and a slider that follow it, buttons, a toggle, a name to type in and a log; Quit ends it with the count.
 
 ## Libraries
@@ -168,7 +169,7 @@ Left out (PM-701): `fetch` (needs ThinServer's network proxy, not built: [networ
 | Path | What |
 |---|---|
 | `PARTICLE.OS` | The kernel |
-| `os/` | `boot.cfg`, `boot.do`, `shell.mod`, `ram.mod` |
+| `os/` | `boot.cfg`, `boot.do`, `shell.mod`, `ram.mod`, `log.mod` (the log monitor; it writes `kernel.log` here) |
 | `prog/`, `prog/mod/` | The standard programs, only (PM-662) |
 | `test/` | The test programs (`prog_kill`, `prog_child`, `prog_cat`, `mod_task`, `mod_child`), to run by path in the sim: `/boot/test/prog_child.prg a b` |
 

@@ -1,0 +1,16 @@
+.\" ParticleMan's manual: sleep
+.bo 1
+.ce 1
+SLEEP - wait a number of milliseconds
+.sh USAGE
+.in 4
+.nf
+sleep milliseconds
+.fi
+.sh DESCRIPTION
+.in 4
+Waits at least that long, and up to a tenth of a second more: the kernel
+looks at its clock 20 times a second. Ctrl-C or kill ends the wait.
+.sh EXIT STATUS
+.in 4
+0, or 1 when the time isn't a number above 0 or the system has no clock.

@@ -321,3 +321,19 @@ pub u32 reboot(u32 flags, u32 ms) {
 pub void yield() {
     osCall(abi.PmCallYield, 0, 0, 0);
 }
+
+// Waits `ms` milliseconds (phase 12, step 1; PM-724), in a program on a
+// worker or a task in core 0: at least that long, up to 100 ms more. The
+// error: abi.PmErrInterrupted when a stop cut it short, or
+// abi.DeviceErrHWError when the kernel has no clock (no ThinServer).
+pub u32 sleep(u32 ms) {
+    (_, u32 e) = osCall(abi.PmCallSleep, ms, 0, 0);
+    return e;
+}
+
+// The kernel's own reports since the last read, as text, into `buf` (at
+// least 64 bytes); with abi.PmLogWait in `flags`, waits for some: the bytes
+pub (u32, u32) readLog(u8 buf[], u32 flags) {
+    (u32 r, u32 e) = osCall(abi.PmCallLogRead, flags, buf, buf.len);
+    return (r, e);
+}

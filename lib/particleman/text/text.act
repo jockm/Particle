@@ -25,7 +25,9 @@ pub u32 args(string out[][]) {
     u32 at = 0;
     for (u32 i : 0..n) {
         if (buf[i] == 0) {
-            if (count < out.len) out[count][at] = 0;
+            // One that fills its string ends at the string's own last byte,
+            // which is always 0 and can't be written
+            if (count < out.len && at + 1 < out[count].capacity) out[count][at] = 0;
             count += 1;
             at = 0;
         } else if (count < out.len && at + 1 < out[count].capacity) {

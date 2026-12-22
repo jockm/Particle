@@ -361,6 +361,12 @@
 .if (PmCallReboot) ^ (50)
     TRAP    15
 .endif
+.if (PmCallSleep) ^ (51)
+    TRAP    15
+.endif
+.if (PmCallLogRead) ^ (564)
+    TRAP    15
+.endif
 .if (PmSpawnEndBits) ^ (4)
     TRAP    15
 .endif
@@ -380,6 +386,9 @@
     TRAP    15
 .endif
 .if (PmChannelKeepIn) ^ (2)
+    TRAP    15
+.endif
+.if (PmLogWait) ^ (1)
     TRAP    15
 .endif
 .if (PmRebootForce) ^ (1)

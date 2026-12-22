@@ -35,6 +35,7 @@ uimon    the system, live, in a window on ThinServer
 mandel   the Mandelbrot set, computed on several cores
 heat     heat spreading along a bar, on several cores
 .sp
+sleep    wait a number of milliseconds
 reboot   start the whole system again, from StubOS
 .fi
 .sh SEE ALSO

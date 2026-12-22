@@ -45,10 +45,10 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
   otherwise keep going.
 * Leave `Documentation/Notes/` alone.
 * Never run anything on the Windows machine: give the commands instead.
-* Priorities: Particle, then Parcore, then firmware
-  (Documentation/road_to_ghz.md, "Priorities"). The ParticleMan line is
-  the exception: its priority is the software, under its own rules
-  (Documentation/working_rules.md, "Two lines of work").
+* Priorities: the software and OS tasks first, for the whole project
+  (PM-720; Documentation/ROADMAP.md, "Order after phase 10"). Then Particle,
+  then Parcore, then firmware (Documentation/road_to_ghz.md, "Priorities").
+  Each line's rules are in Documentation/working_rules.md.
 
 ## Task tracking
 
