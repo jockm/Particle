@@ -18,8 +18,8 @@ line's tasks (Particle, Parcore, 700 MHz at 130 nm) are in
 Documentation/road_to_ghz.md, and are not copied here.
 
 ## Phase 12 backlog: software and OS, first
-- [ ] 12.1 Monitors (daemons: the `Monitor` module kind) (ACTIVE.md).
-- [ ] Pipelines in the shell: sequential, then parallel.
+- [x] 12.1 Monitors: started from `boot.cfg`; the log monitor; the sleep call; tested on the board (22 Dec 2026).
+- [ ] 12.2 Pipelines in the shell: sequential, then parallel (ACTIVE.md).
 - [ ] Shell scripting.
 - [ ] The ThinServer console and switching to it (610): already in psim (PM-635; the shell's `console`); to try on the board.
 - [ ] Discovery.

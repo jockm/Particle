@@ -21,6 +21,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 10, step 4 - The shell on the board (22 Dec 2026):** 10 cores boot to the shell over the LAN on the Pano G2; `mandel` and `heat` on 3 workers each, all 8 workers busy at once, `reboot` (PM-715: the kernel stops its caller first; no `NI_RESET` on the boards yet).
   Found on the way: the worker stub ran an old program left in DDR2 at reset (`PmStubNoStandalone`), and StubOS booted a kernel it hadn't read whole. `make particleman-pano-tree`; `make test-particleman-hdl-shell` (PM-716) runs the shell over the simulated Ethernet with answers lost.
 - **Phase 11 - Standard Programs:** Built `term`, `text`, `roff`, `pager`, `random`, `fractal` packages; text tools (`wc`, `grep`, `tail`, `find`, `diff`, `more`, `roff`, `man` + `/boot/doc`); `xi` editor; games (`g2048`, `checkers`, `rogue`); ThinServer UI apps (`uimand`, `uimon`, `ui.close()` PM-707); multi-core `mandel` and `heat` (bidirectional worker channels PM-708); and `reboot` (`PmCallReboot` PM-704); `make test-particleman-prog-run` PASS.
+- **Phase 12, step 1 - Monitors (22 Dec 2026):** `boot.cfg`'s `monitors` start before the shell and are started again when they end (PM-722, PM-723); `os/log.mod` writes the kernel's reports to `/boot/os/kernel.log` (PM-721); `PmCallSleep` and `PmCallLogRead` (PM-724); `pbuild --type monitor`. `make test-particleman-monitor` PASS, and tested on the Pano G2.
+  Found on the way: `text.args` trapped on an argument that filled its string; thinsrv always sends a time zone of 0, so the log is in UTC (network.md 10.4, step 12).
 - **Compiler Optimization Track (PM-706):** Completed in `road_to_fast_action.md` (OPT-2: `sieve` 3.81x faster, `checkers` search 1.52x faster).
 
 ## Key Settled Decisions Index (A-K, 595-610, PM-611..PM-710)
@@ -31,6 +33,6 @@ Append-only log of completed phases and settled decisions. Do not read during no
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
-- Per-core timer (410), preemption, monitors, pipelines, shell scripting, ThinServer console switching, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
+- Per-core timer (410), preemption, pipelines, shell scripting, ThinServer console switching, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
 - NoC folded mesh topology and ParticleMan cluster on psim's NoC model (PM-631).
 - Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).
