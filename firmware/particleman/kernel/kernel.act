@@ -2612,12 +2612,14 @@ u32 rebootStart;                        // ...the tick it asked
 u32 rebootTicks;                        // ...how long it waits
 bool rebootForce;                       // ...PmRebootForce
 bool rebooting = false;                 // Leave the main loop, back to StubOS
+u32 rebootEnding = 0;                   // The caller, stopped just before the reboot; 0: none
+const u32 RebootEndTicks = 40;          // 2 s of 50 ms ticks for it to end
 
 // PmCallReboot from `core`: every other program is asked to stop, as by
 // Ctrl-C, and the call waits (checkReboot) until they have ended or the
 // time is up
 void askReboot(u32 core, u32 head, u32 flags, u32 ms) {
-    if (rebootCaller != 0) {
+    if (rebootCaller != 0 || rebootEnding != 0) {
         reply(core, head, 0, abi.PmErrBadArgument, 0);
         return;
     }
@@ -2646,9 +2648,15 @@ bool othersRunning() {
 // ended; when the time is up it resets those left (PmRebootForce), or is
 // answered PmErrTimedOut and they go on
 void checkReboot() {
+    if (rebootEnding != 0) {
+        if (procState[rebootEnding] == ProcFree || HwTicks() - rebootStart >= RebootEndTicks) {
+            rebootNow();
+        }
+        return;
+    }
     if (rebootCaller == 0) return;
     if (!othersRunning()) {
-        rebootNow();
+        endCaller();
         return;
     }
     if (HwTicks() - rebootStart < rebootTicks) return;
@@ -2656,7 +2664,7 @@ void checkReboot() {
         for (u32 p : FirstWorker..LastWorker + 1) {
             if (p != rebootCaller && procState[p] != ProcFree) kill(p, true);
         }
-        rebootNow();
+        endCaller();
         return;
     }
     u32 c = rebootCaller;
@@ -2665,12 +2673,32 @@ void checkReboot() {
     reply(c, rebootHead, 0, abi.PmErrTimedOut, 0);
 }
 
+// The reboot goes ahead: its caller is stopped first, as by a kill, so its
+// worker is back in the stub's wait for a load. The boards have no NI_RESET
+// yet (PM-715): a worker left in the call would never take a program again.
+// The stop goes before the answer, so the stub ends the program at the end
+// of the call and none of its own code runs. checkReboot sees it end.
+void endCaller() {
+    u32 c = rebootCaller;
+    if (!isWorker(c)) {
+        rebootNow();
+        return;
+    }
+    rebootCaller = 0;
+    rebootEnding = c;
+    rebootStart = HwTicks();
+    HwMbox(0, c | (abi.PmVectorStop << 8));
+    procState[c] = ProcRunning;
+    reply(c, rebootHead, 0, abi.PmErrInterrupted, 0);
+}
+
 // The reboot: every task ends, every worker is reset (the caller's too),
 // the windows and ThinServer's session close, and the main loop ends; main
 // then goes back to StubOS
 void rebootNow() {
     puts("ParticleMan kernel: rebooting\n");
     rebootCaller = 0;
+    rebootEnding = 0;
     shellWanted = false;
     for (u32 p : FirstTask..MaxProcs) {
         if (isProc(p) && procState[p] != ProcFree) taskFinish(p, abi.PmExitStopped, false);
@@ -4525,7 +4553,7 @@ u32 main() {
     } else {
         puts("ParticleMan kernel: no ThinServer, so no shell\n");
     }
-    while (running > 0 || shellWanted) {
+    while (running > 0 || shellWanted || rebootEnding != 0) {
         checkReboot();
         if (rebooting) break;
         if (!keepShell()) break;

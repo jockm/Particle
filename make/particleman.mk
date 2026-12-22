@@ -9,6 +9,9 @@ PM_BUILD_DIR := $(BUILD_DIR)/particleman
 PM_IMAGE     := firmware/particleman/image/pm_image.py
 PM_STUB_SRC  := firmware/particleman/stub/worker_stub.asm
 PM_STUB_BIN  := $(PM_BUILD_DIR)/worker_stub.bin
+# The hardware's worker stub: it never runs a program it finds in memory at
+# reset, as a board's memory keeps the last one (psim's stub does: --load)
+PM_STUB_BOARD_BIN := $(PM_BUILD_DIR)/worker_stub_board.bin
 # Where a program loads, read from the generated include (one source for numbers)
 PM_PROGRAM_BASE = $(shell awk '$$1 == ".define" && $$2 == "PmWorkerProgramBase" { print $$3 }' lib/particleman/abi/abi.inc)
 # Module tests: each module is assembled at PM_PROGRAM_BASE and at this second base,
@@ -726,6 +729,7 @@ PM_TREE_DIR := $(PM_BUILD_DIR)/boot_tree
 particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
 	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN) > /dev/null
+	@$(PBUILD) $(PM_STUB_SRC) -D PmStubNoStandalone -o $(PM_STUB_BOARD_BIN) > /dev/null
 	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_IO_NET_BIN) > /dev/null
@@ -1047,7 +1051,7 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	$(if $(PM_PANO_KDEFS),@$(call pm_kernel_build,$(PM_PANO_BLD)/kernel,$(PM_PANO_KDEFS)) && \
 		echo "==> The kernel for the board ($(PM_PANO_KDEFS))")
 	@cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart \
-		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BIN) \
+		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BOARD_BIN) \
 		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD) \
 		--board $(PM_BOARD) $(if $(filter reset,$(PM_PANO_PHY)),--phy-reset,$(if $(filter 0,$(PM_PANO_IO)),,--io ../../$(PM_IO_NET_BIN))) \
 		$(if $(filter 0,$(PM_PANO_TRACE)),,--debug-counters) $(if $(filter 1,$(PM_PANO_DDR)),--dram) \
@@ -1078,7 +1082,7 @@ define pm_hdl_test
 	mkdir -p $(1) && \
 	$(if $(4),$(call pm_kernel_build,$(1)/kernel,$(4)) &&) \
 	(cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart --sim \
-		--core0 ../../$(if $(4),$(1)/kernel,$(PM_KERNEL_BUILD_DIR))/core0.bin --worker ../../$(PM_STUB_BIN) --io ../../$(PM_IO_NET_BIN) \
+		--core0 ../../$(if $(4),$(1)/kernel,$(PM_KERNEL_BUILD_DIR))/core0.bin --worker ../../$(PM_STUB_BOARD_BIN) --io ../../$(PM_IO_NET_BIN) \
 		--out ../../$(1) --clock-hz 1000000 --baud 100000 $(2)) && \
 	(cd $(1) && $(VERILATOR) --cc --exe --build -j 4 -O3 -Wno-fatal --top-module particleman_top \
 		particleman_core.sv $(CURDIR)/$(PM_HDL_DIR)/sim/tb_particleman.cpp -o tb > verilator.log 2>&1) \

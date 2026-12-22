@@ -12,7 +12,9 @@
 // matter: DDR2 keeps what a run before left in it (also across loading a new
 // bitstream), and a core's zero page must start clear, as block RAM's did (a
 // worker stub that finds its startup marker set takes the reset for its
-// program's exit, and halts). The cores whose slices these are, and their
+// program's exit). The rest of a slice keeps its old contents, an old
+// program's image too, so the boards' worker stub never runs an image it
+// finds there (PmStubNoStandalone). The cores whose slices these are, and their
 // caches, are held in reset until then, so a core's first fetch finds its
 // image in DRAM. The image is in a ROM read a clock after its address: a
 // case statement (synthesis puts a small one in LUTs), or, with
