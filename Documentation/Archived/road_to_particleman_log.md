@@ -1,4 +1,4 @@
-# ParticleMan Archive (Completed Phases 0-9, 10.1-10.2, 11)
+# ParticleMan Archive (Completed Phases 0-9, 10.1-10.3, 11)
 
 Append-only log of completed phases and settled decisions. Do not read during normal coding turns unless explicitly requested.
 
@@ -15,6 +15,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 8 - Drivers, Programs & Windows:** Added `/device` tree (`serial`, `thinsrv`, `ram.mod` driver module), shell file commands, `apps/particleman/prog` build rules, per-process ThinServer terminal windows (`run --window`, `PmCallWindow`), and `ui` widget package (`counter`); `make test-particleman-tree`, `test-particleman-programs`, `test-particleman-window` PASS.
 - **Phase 9 - Worker Libraries & CSP `spawn`:** Added worker dynamic library loading (`/boot/lib`, `numbers`, `sum`), Action CSP layers 1/2/4 (`in/out chan<T>`, `select`, `process`, `network`), and CSP layer 5 `spawn` (`PmCallChannel`, `PmCallSpawn`, `farm`); `make test-csp` and `make test-particleman-shell` PASS.
 - **Phase 10, Step 1-2 - Pano G2 Bring-Up & Ethernet:** Built `hdl/particleman` with `NiStatus.both` (PM-692), verified kernel test on block RAM in Verilator and on Pano G2 rev C, brought up 100 Mbit/s MII MAC + MDIO + ARP/IP/UDP + StubOS ThinServer LAN boot, and added SPI flash factory MAC read (`00:1c:02:64:ba:91` at `0x6c0000`, PM-697/698); `make test-particleman-hdl` and `make test-particleman-factory-mac` PASS.
+- **Phase 10, Step 3a - DDR2 and caches, built and tested (December 2026):** MIG 3.92 in batch (`make particleman-mig`); DDR2 board test PASS (both chips); `memWait` in `CpuConfig` (PM-709, Parcore SV byte-identical); `ParticleManCaches` (4 KiB I/D), `ParticleManMcbArbiter`, `ParticleManBootCopy` (PM-618); `make test-particleman-hdl-unit` PASS.
+- **Phase 10, Step 3b - Core count and workers on DDR2 (18 Dec 2026):** `make particleman-cache-synth`: core 3,543 LUTs, with caches 4,439, arbiter (8) 275 -> 10 cores (PM-710). 3 workers on DDR2 slices with `ParticleManMcbStage` at each port: kernel test PASS on the board (24,284 LUTs, 38%; timing met at 40 ns, the 32 ns margin open).
+- **Phase 10, Step 3c - Full system on DDR2 (22 Dec 2026):** 10 cores (core 0, I/O core, 8 workers), every core but the I/O core in its 8 MB DDR2 slice; 48,278 LUTs (76%), 14,744 slices (93%); the 32 ns margin met (31.8 ns, `TS_sys_margin` FROM:TO). Boot copy clears from address 0 (stale DRAM had halted cores 2 and 3). Kernel test PASS on the board, twice in a row (`PM_PANO_DDR=1 PM_PANO_WORKERS=8`).
 - **Phase 11 - Standard Programs:** Built `term`, `text`, `roff`, `pager`, `random`, `fractal` packages; text tools (`wc`, `grep`, `tail`, `find`, `diff`, `more`, `roff`, `man` + `/boot/doc`); `xi` editor; games (`g2048`, `checkers`, `rogue`); ThinServer UI apps (`uimand`, `uimon`, `ui.close()` PM-707); multi-core `mandel` and `heat` (bidirectional worker channels PM-708); and `reboot` (`PmCallReboot` PM-704); `make test-particleman-prog-run` PASS.
 - **Compiler Optimization Track (PM-706):** Completed in `road_to_fast_action.md` (OPT-2: `sieve` 3.81x faster, `checkers` search 1.52x faster).
 
@@ -29,4 +32,3 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - Per-core timer (410), preemption, monitors, pipelines, shell scripting, ThinServer console switching, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
 - NoC folded mesh topology and ParticleMan cluster on psim's NoC model (PM-631).
 - Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).
-```[cite: 3]

@@ -903,7 +903,24 @@ VERILATOR       ?= verilator
 # make pano-prog loads it, make pano-term shows the console. PM_PANO_TRACE=1:
 # the kernel prints its bring-up traces (BoardTrace)
 PM_PANO_TRACE ?= 0
-PM_PANO_CORE0 := $(if $(filter 0,$(PM_PANO_TRACE)),$(PM_KERNEL_BUILD_DIR)/core0.bin,$(PM_PANO_BLD)/trace/core0.bin)
+# PM_PANO_WORKERS: how many workers (PM-710: 8 for the full system, with
+# PM_PANO_DDR=1). The kernel is then built for them (-D LastWorker)
+PM_PANO_WORKERS ?= 3
+# The kernel's -D settings for the board, and the core 0 image it goes in:
+# the tested one when there are none
+PM_PANO_KDEFS := $(strip $(if $(filter 0,$(PM_PANO_TRACE)),,-D BoardTrace=1) \
+	$(if $(filter 3,$(PM_PANO_WORKERS)),,-D LastWorker=$(shell expr 1 + $(PM_PANO_WORKERS))))
+PM_PANO_CORE0 := $(if $(PM_PANO_KDEFS),$(PM_PANO_BLD)/kernel/core0.bin,$(PM_KERNEL_BUILD_DIR)/core0.bin)
+
+# The kernel with -D settings, as core 0's image (StubOS, then KERNEL.OS):
+# shell commands; $(1) the folder (its core0.bin), $(2) the settings
+pm_kernel_build = mkdir -p $(1) && \
+	$(PBUILD) --type os $(2) $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
+		$(PM_KERNEL_BUILD_DIR)/boot_program.act $(PM_KERNEL_BUILD_DIR)/boot_background.act \
+		-o $(1)/kernel.bin > /dev/null && \
+	$(PYTHON) $(PM_IMAGE) extract $(1)/kernel.bin --base $(PM_BOOT_POINT) -o $(1)/KERNEL.OS > /dev/null && \
+	$(PYTHON) $(PM_IMAGE) seal $(1)/KERNEL.OS > /dev/null && \
+	cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(1)/KERNEL.OS > $(1)/core0.bin
 # The board is PM_BOARD (above). PM_PANO_PHY=reset keeps the PHY in reset,
 # the system on the clock pin's 25 MHz (step 1); otherwise the PHY leaves
 # reset and a PLL makes the system's clock from its 125 MHz.
@@ -914,7 +931,7 @@ PM_PANO_IO   ?= 1
 # caches, the worker image copied in at reset (phase 10, step 3; PM-617,
 # PM-618, PM-710). Needs make particleman-mig's output (MIG's controllers)
 PM_PANO_DDR  ?= 0
-PM_PANO_NAME := particleman_$(PM_BOARD)$(if $(filter 1,$(PM_PANO_DDR)),_ddr)
+PM_PANO_NAME := particleman_$(PM_BOARD)$(if $(filter 1,$(PM_PANO_DDR)),_ddr)$(if $(filter 3,$(PM_PANO_WORKERS)),,_w$(PM_PANO_WORKERS))
 # The ISE build of a ParticleMan design: as the main Makefile's pano_build,
 # with the board's constraints (particleman_board.ucf, written beside the
 # design: its pins, and its clock constrained 1.25 times faster for margin,
@@ -1006,22 +1023,14 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@if [ "$(PM_PANO_DDR)" = 1 ] && [ ! -s $(PM_MIG_BLD)/user/pano_ddr2_board.ucf ]; then \
 		echo "[FAIL] PM_PANO_DDR=1 needs MIG's controllers: make particleman-mig first"; exit 1; fi
 	@mkdir -p $(PM_PANO_BLD)
-	@if [ "$(PM_PANO_TRACE)" != 0 ]; then \
-		mkdir -p $(PM_PANO_BLD)/trace && \
-		$(PBUILD) --type os -D BoardTrace=1 $(PM_KERNEL_DIR)/kernel.act $(PM_KERNEL_DIR)/kernel_hw.asm \
-			$(PM_KERNEL_BUILD_DIR)/boot_program.act $(PM_KERNEL_BUILD_DIR)/boot_background.act \
-			-o $(PM_PANO_BLD)/trace/kernel.bin > /dev/null && \
-		$(PYTHON) $(PM_IMAGE) extract $(PM_PANO_BLD)/trace/kernel.bin --base $(PM_BOOT_POINT) \
-			-o $(PM_PANO_BLD)/trace/KERNEL.OS > /dev/null && \
-		$(PYTHON) $(PM_IMAGE) seal $(PM_PANO_BLD)/trace/KERNEL.OS > /dev/null && \
-		cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_PANO_BLD)/trace/KERNEL.OS > $(PM_PANO_BLD)/trace/core0.bin && \
-		echo "==> The kernel with its bring-up traces (PM_PANO_TRACE=1)" || exit 1; \
-	fi
+	$(if $(PM_PANO_KDEFS),@$(call pm_kernel_build,$(PM_PANO_BLD)/kernel,$(PM_PANO_KDEFS)) && \
+		echo "==> The kernel for the board ($(PM_PANO_KDEFS))")
 	@cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart \
 		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BIN) \
 		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD) \
 		--board $(PM_BOARD) $(if $(filter reset,$(PM_PANO_PHY)),--phy-reset,$(if $(filter 0,$(PM_PANO_IO)),,--io ../../$(PM_IO_NET_BIN))) \
-		$(if $(filter 0,$(PM_PANO_TRACE)),,--debug-counters) $(if $(filter 1,$(PM_PANO_DDR)),--dram)
+		$(if $(filter 0,$(PM_PANO_TRACE)),,--debug-counters) $(if $(filter 1,$(PM_PANO_DDR)),--dram) \
+		--workers $(PM_PANO_WORKERS)
 	$(if $(filter 1,$(PM_PANO_DDR)),@cat $(PM_MIG_BLD)/user/pano_ddr2_board.ucf >> $(PM_PANO_BLD)/particleman_board.ucf)
 	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
 	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v
@@ -1038,15 +1047,17 @@ particleman-pano: test-particleman-kernel particleman-firmware
 PM_HDL_LINES := "StubOS for ParticleMan" "Booting PARTICLE.OS from mem" "ParticleMan Kernel" \
 	"hello from worker 2" "args: prog_hello one two" "worker 3: exit 0x00000007" \
 	"type a line" "read: typed by hand" "worker 2: exit 0x0000002A" "every program has ended"
-# $(1) the build folder, $(2) more options for the generator, $(3) what it is
+# $(1) the build folder, $(2) more options for the generator, $(3) what it is,
+# $(4) the kernel's -D settings (none: the tested core 0 image)
 define pm_hdl_test
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the kernel test on ParticleMan's hardware$(3), in Verilator (expect: the console lines)"
 	@if ! command -v $(VERILATOR) > /dev/null; then \
 		echo "[SKIP] ParticleMan hardware: no $(VERILATOR) (it is in OSS CAD Suite; or give VERILATOR=...)"; exit 0; fi; \
 	mkdir -p $(1) && \
+	$(if $(4),$(call pm_kernel_build,$(1)/kernel,$(4)) &&) \
 	(cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart --sim \
-		--core0 ../../$(PM_KERNEL_BUILD_DIR)/core0.bin --worker ../../$(PM_STUB_BIN) --io ../../$(PM_IO_NET_BIN) \
+		--core0 ../../$(if $(4),$(1)/kernel,$(PM_KERNEL_BUILD_DIR))/core0.bin --worker ../../$(PM_STUB_BIN) --io ../../$(PM_IO_NET_BIN) \
 		--out ../../$(1) --clock-hz 1000000 --baud 100000 $(2)) && \
 	(cd $(1) && $(VERILATOR) --cc --exe --build -j 4 -O3 -Wno-fatal --top-module particleman_top \
 		particleman_core.sv $(CURDIR)/$(PM_HDL_DIR)/sim/tb_particleman.cpp -o tb > verilator.log 2>&1) \
@@ -1061,11 +1072,12 @@ endef
 test-particleman-hdl: test-particleman-kernel particleman-firmware
 	$(call pm_hdl_test,$(PM_HDL_SIM_DIR),,)
 
-# The same with the workers on DDR2 (PM_PANO_DDR=1's design): each in its
-# slice behind its caches, the worker image copied in at reset, a model of
-# each controller's port in place of MIG's (phase 10, step 3)
+# The full system on DDR2 (PM_PANO_DDR=1 PM_PANO_WORKERS=8's design): core 0
+# and 8 workers each in its slice behind its caches, each one's image copied
+# in at reset, a model of each controller's port in place of MIG's (phase 10,
+# step 3); the kernel built for 8 workers
 test-particleman-hdl-ddr: test-particleman-kernel particleman-firmware
-	$(call pm_hdl_test,$(PM_HDL_SIM_DIR)_ddr,--dram, with DDR2)
+	$(call pm_hdl_test,$(PM_HDL_SIM_DIR)_ddr,--dram --workers 8, with DDR2 and 8 workers,-D LastWorker=9)
 
 # hdl/particleman's own tests (dart test)
 test-particleman-hdl-unit:

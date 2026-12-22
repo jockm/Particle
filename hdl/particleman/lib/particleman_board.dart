@@ -162,10 +162,9 @@ class ParticleManBoard {
 ${net('clk', clockPin)}
 NET "clk"       TNM_NET = "clk";
 TIMESPEC "TS_clk" = PERIOD "clk" ${pinNs.toStringAsFixed(1)} ns HIGH 50%;
-${dram ? '''# The system's clock (the PLL's CLKOUT0): its own period, with the margin;
-# ISE derives none for a PLL output that has one
-NET "pll_clk0"  TNM_NET = "sys";
-TIMESPEC "TS_sys" = PERIOD "sys" ${sysNs.toStringAsFixed(1)} ns HIGH 50%;
+${dram ? '''${ethernet ? '' : 'NET "clk_sys" TNM_NET = "sys";\n'}# The system's paths, with the margin: ISE times them from the pin's real
+# period, so a FROM:TO (which outranks any PERIOD) asks for ${sysNs.toStringAsFixed(1)} ns
+TIMESPEC "TS_sys_margin" = FROM "sys" TO "sys" ${sysNs.toStringAsFixed(1)} ns;
 ''' : ''}
 ${net('uart_rx', uartRx)}
 ${net('uart_tx', uartTx)}
@@ -280,7 +279,7 @@ ${net('flash_miso', f.miso)}
   always @(posedge clk)
     if (!settle[$settle])
       settle <= settle + ${settle + 1}'d1;
-  wire pll_fb, ${dram ? 'pll_clk1;\n  (* KEEP = "TRUE" *) wire pll_clk0;    // kept by name, for the constraints\' TNM' : 'pll_clk0;'}
+  wire pll_fb, pll_clk0${dram ? ', pll_clk1' : ''};
   (* KEEP = "TRUE" *) wire clk_sys;     // kept by name, for the constraints' TNM${dram ? '''
 
   // The same clock again, for MIG's controllers' PLLs: its own net, so that

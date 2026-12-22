@@ -12,7 +12,9 @@
 // after the last. A write takes its words from the write queue (wr_mask: 1 =
 // a byte not written); a read puts its words in the read queue. A command is
 // of one or two words (cmd_bl 0 or 1), as the arbiter makes them. The memory
-// is [bytes] (a power of two): a byte address is taken modulo it.
+// is [bytes] (a power of two): a byte address is taken modulo it. It starts
+// filled with 0xA5, not zeros: real DDR2 holds what a run before left (the
+// boot copy must clear what a core needs clear).
 //
 // It is SystemVerilog only (instantiationVerilog): ROHD's own simulation
 // doesn't run it; hdl/particleman's tests use test/mcb_port_model.dart.
@@ -70,6 +72,7 @@ class ParticleManMcbModel extends Module with SystemVerilog {
     return '''
 // ---- $p: ParticleManMcbModel, ${bytes ~/ 1024 ~/ 1024} MB, a command every $latency clocks ----
 logic [63:0] ${p}_mem [0:${bytes ~/ 8 - 1}];
+initial for (int i = 0; i < ${bytes ~/ 8}; i++) ${p}_mem[i] = 64'hA5A5_A5A5_A5A5_A5A5;
 logic [2:0]  ${p}_cqInstr [0:3];
 logic [5:0]  ${p}_cqBl [0:3];
 logic [29:0] ${p}_cqAddr [0:3];
