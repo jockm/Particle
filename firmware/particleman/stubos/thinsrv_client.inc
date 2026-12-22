@@ -195,7 +195,7 @@ _BootThinsrv:
     BRA.Z   R1, .tsTooBig
 
     RCALL   _ReadFile
-    LD      R11, R1                       ; 1: read whole
+    PUSH32  R1                            ; 1: read whole (_Transact changes R11)
 
     ; FILE_CLOSE, then SESSION_CLOSE: their answers don't matter
     LDI     R13, _txPay
@@ -210,7 +210,7 @@ _BootThinsrv:
     LDI     R2, TsSession
     LDI     R3, 0
     RCALL   _Transact
-    LD      R1, R11
+    POP32   R1
     POP32   R14
     RRET
 
@@ -246,7 +246,9 @@ _BootThinsrv:
 ; ---------------------------------------------------------------------------
 ; _ReadFile: reads _fSize bytes of the open file _fHandle into PmBootPoint,
 ; ReadsInFlight FILE_READs at a time; answers may come in any order and are
-; matched by offset. R1 = 1 when all came, 0 when not (having said why).
+; matched by sequence number: anything else that comes (an answer sent twice,
+; a late one) is dropped. A read with no answer is asked for again as a new
+; request: a server may answer a repeated one with less than its first answer. R1 = 1 when all came, 0 when not (having said why).
 ; Changes R1-R13.
 ; ---------------------------------------------------------------------------
 _ReadFile:
@@ -317,8 +319,7 @@ _ReadFile:
     LDI     R1, TimeoutMs
     RCALL   _Recv
     BRA.NZ  R1, .rfAnswer
-    ; No answer: the reads in flight again (ThinServer answers a repeat with
-    ; its first answer)
+    ; No answer: the reads in flight again, each with a new sequence number
     LDI     R13, _tries
     LD32    R1, (R13)
     ADD     R1, 1
@@ -331,6 +332,13 @@ _ReadFile:
 .rfResend:
     LD32    R1, (R8)
     FBRA.Z  R1, .rfResendNext
+    LDI     R13, _seq
+    LD32    R1, (R13)
+    LD      R12, R8
+    ADD     R12, 12
+    ST32    (R12), R1                     ; seq
+    ADD     R1, 1
+    ST32    (R13), R1
     RCALL   _SendRead
 .rfResendNext:
     ADD     R8, 8
@@ -340,21 +348,18 @@ _ReadFile:
     BRA     .rfLoop
 
 .rfAnswer:
-    LDI     R1, TsFileReadResp
-    RCALL   _ReplyIs
-    BRA.Z   R1, .rfFail                   ; An error: already said
-    LDI     R13, _rxBuf + 24
-    LD32    R4, (R13++)                   ; handle | bytes << 16
-    SHIFTR  R4, 8
-    SHIFTR  R4, 8
-    LD32    R5, (R13)                     ; offset
-    ; The slot reading that offset (none: a repeat, dropped)
+    ; The slot of the read it answers (none: dropped)
+    LDI     R13, _rxBuf + 16
+    LD32    R5, (R13)                     ; session | seq << 16
+    SHIFTR  R5, 8
+    SHIFTR  R5, 8
     LDI     R8, _slots
     LDI     R9, ReadsInFlight
 .rfFind:
     LD      R12, R8
-    LD32    R1, (R12++)
+    LD32    R1, (R12)
     FBRA.Z  R1, .rfFindNext
+    ADD     R12, 12
     LD32    R1, (R12)
     SEQ     R1, R5
     BRA.NZ  R1, .rfMatch
@@ -365,9 +370,17 @@ _ReadFile:
     BRA.NZ  R9, .rfFind
     BRA     .rfLoop
 .rfMatch:
+    LDI     R1, TsFileReadResp
+    RCALL   _ReplyIs
+    BRA.Z   R1, .rfFail                   ; An error: already said
+    LDI     R13, _rxBuf + 24
+    LD32    R4, (R13)                     ; handle | bytes << 16
+    SHIFTR  R4, 8
+    SHIFTR  R4, 8
     LD      R12, R8
-    ADD     R12, 8
-    LD32    R1, (R12)
+    ADD     R12, 4
+    LD32    R5, (R12++)                   ; offset
+    LD32    R1, (R12)                     ; bytes
     BNE     R1, R4, .rfShort
     ; Copy the data, a word at a time (the last word's padding too)
     LDI     R6, _rxBuf + 32
