@@ -149,6 +149,13 @@ void main() {
     final port = McbPortModel(11, slow: stage);
     final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, bin, config, stage: stage, romFileStem: romFileStem);
     await top.build();
+    // What a run before left in DRAM: the zero page not clear (a worker
+    // stub would take a set startup marker for its program's exit)
+    for (var i = 0; i < cores; i++) {
+      for (var k = 0; k < imageBase; k++) {
+        port.bytes[i * sliceBytes + k] = 0xA5;
+      }
+    }
     reset.inject(1);
     port.attach(clk, top);
     Simulator.setMaxSimTime(1 << 40);
@@ -169,11 +176,14 @@ void main() {
     // done rises as the arbiter takes the last write; the port does it
     // later, before any command a core gives (the port keeps order): so
     // until the port has done as many writes as the copy gave
-    final copyWrites = cores * ((bin.length + 3) ~/ 4);
+    final copyWrites = cores * ((imageBase + bin.length + 3) ~/ 4);
     for (var i = 0; i < 50000 && port.writes < copyWrites; i++) {
       await clk.nextPosedge;
     }
     for (var i = 0; i < cores; i++) {
+      for (var k = 0; k < imageBase; k++) {
+        expect(port.bytes[i * sliceBytes + k] ?? 0, 0, reason: 'slice $i, byte ${h(k)}: the zero page not cleared');
+      }
       for (var k = 0; k < bin.length; k++) {
         expect(port.bytes[i * sliceBytes + imageBase + k] ?? 0, bin[k],
             reason: 'slice $i, byte ${h(imageBase + k)}');

@@ -26,9 +26,11 @@ core but the I/O core on its own DDR2 slice) passes the kernel test on the board
 ## Tasks
 - [x] Core 0 on DDR2, its boot copy from a block-RAM ROM; `LastWorker` overridable
 - [x] Make: `PM_PANO_WORKERS`, the board kernel with `-D LastWorker`, `test-particleman-hdl-ddr` on the full system (passes in Verilator: 2,665,161 cycles)
-- [x] Margin: `TIMESPEC "TS_sys_margin" = FROM "sys" TO "sys" 32 ns`; still to check in the `.par`
-- [ ] Tests pass on the Mac (below)
-- [ ] Board build with 8 workers; if it won't place and route or meet timing, 7
+- [x] Margin: `TIMESPEC "TS_sys_margin" = FROM "sys" TO "sys" 32 ns`: met (31.8 ns)
+- [x] Tests pass on the Mac
+- [x] Board build with 8 workers: 76% LUTs, 93% slices, timing met
+- [x] Boot copy clears from address 0 (stale DRAM halted cores 2 and 3)
+- [ ] Board build again with that fix
 - [ ] Board: the kernel test passes; record LUTs, slices and timing in `boards.md` 3.6
 
 ## Verification
@@ -40,5 +42,5 @@ make pano-term
 ```
 
 ## Current State / Blockers
-- On the board (18 Dec 2026): 3 workers on DDR2, kernel test passes; timing met at 40 ns, not the 32 ns margin.
+- On the board (22 Dec 2026): the 10-core build boots; cores 2 and 3 halted on stale DRAM (fixed in the boot copy, to be built).
 - Blockers: none.

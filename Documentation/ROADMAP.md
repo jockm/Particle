@@ -6,7 +6,7 @@ its caches, with Ethernet and the ThinServer LAN boot working.
 
 ## Phase 10
 - [ ] 10.3c Full system on DDR2: 10 cores pass the kernel test on the board (ACTIVE.md).
-- [ ] 10.3d Margin: the system's paths meet 32 ns (PM-693), or a decision to relax it.
+- [x] 10.3d Margin: the system's paths meet 32 ns (PM-693): 31.8 ns in the 10-core build.
 - [ ] 10.4 Shell on the board: 10 cores boot to the shell; `reboot` (PmCallReboot) tested on the board.
 
 ## Open with the speed line
