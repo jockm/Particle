@@ -1,14 +1,17 @@
 # Working rules for Particle (read at the start of every session)
 
 ## Two lines of work
-Particle has two lines of work, run side by side in separate sessions:
+Particle has two lines of work, each in its own sessions. The ParticleMan line comes first (below):
 - **The speed line** (hardware): the raw performance of the silicon. Its priority is below.
-- **The ParticleMan line** (software): the ParticleMan OS, Action's module and library support, and the tool and psim changes they need ([Road to ParticleMan](road_to_particleman.md), with its design documents in `Documentation/ParticleMan/`). Its priority is the software, not the hardware or its speed goal. It goes ahead while the speed line waits on long runs.
+- **The ParticleMan line** (software): the ParticleMan OS, Action's module and library support, and the tool and psim changes they need ([Road to ParticleMan](road_to_particleman.md), with its design documents in `Documentation/ParticleMan/`). Its priority is the software, not the hardware or its speed goal.
 
 A session belongs to the line its work is about. When it isn't clear, ask.
 
+## Which line comes first
+The software and OS tasks come first for the whole project (PM-720, 22 December 2026): those under "Order after phase 10" in `Documentation/ROADMAP.md`. The speed line waits until they are done. Then the speed line comes first.
+
 ## The priority (the speed line)
-Raw performance of the silicon comes first: Particle at **700 MHz or more at 130 nm** (IHP SG13G2). On the speed line, compiler, firmware and OS work waits until then; the ParticleMan line is the exception. Performance means work done per second: clock divided by cycles, not clock alone.
+On the speed line, raw performance of the silicon comes first: Particle at **700 MHz or more at 130 nm** (IHP SG13G2). Performance means work done per second: clock divided by cycles, not clock alone.
 
 ## Biggest wins first, then refine (the speed line)
 - Do the biggest wins first. Refinement and polish come only after the big wins are taken.
@@ -35,7 +38,7 @@ So the two lines don't undo each other's work:
 5. **Make targets** for ParticleMan go in `make/particleman.mk`, included from the `Makefile` by one line.
 6. **No hardware changes** in `hdl/particle` or `hdl/parcore`. What ParticleMan needs there (the per-core timer, the worker reset, core 0's `CONFIG` sender) waits for its phase 10 and is planned with the speed line.
 7. **`Documentation/road_to_ghz.md`** belongs to the speed line: the ParticleMan line doesn't edit it.
-8. **When the two lines conflict, the speed line wins.**
+8. **When the two lines conflict, the ParticleMan line wins** until the software and OS tasks are done; after that, the speed line does (PM-720). Rules 1 to 7 hold either way.
 
 ## Question numbers
 Each line numbers its own questions. The speed line uses plain numbers, continuing from the last one used. The ParticleMan line uses `PM-` and a number, continuing from PM-611 (its questions 595–610 were numbered before the split). The Road to fast Action uses `OPT-` and a number, from OPT-1.

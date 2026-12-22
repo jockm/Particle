@@ -1,0 +1,25 @@
+// apps/particleman/prog/sleep/sleep.act
+// sleep (phase 12, step 1; PM-724): waits a number of milliseconds.
+//   sleep ms
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+string args[4][64];
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n != 2 || text.number(args[1], 0) == 0) {
+        particleman.print("usage: sleep milliseconds\n");
+        return 1;
+    }
+    u32 e = particleman.sleep(text.number(args[1], 0));
+    if (e != abi.DeviceErrNone) {
+        particleman.print("sleep: the system has no clock\n");
+        return 1;
+    }
+    return 0;
+}

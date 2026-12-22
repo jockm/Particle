@@ -148,6 +148,8 @@
 .define PmCallChannel      0x30    ; A channel of the caller's own for a child (phase 9, step 5; PM-682, PM-708): one of its worker's channels PmSpawnFirstChannel and up. R2 is the end the caller keeps: PmChannelKeepOut takes the channel's output half, PmChannelKeepIn its input half, so one number carries a link each way, to different children; 0 takes the whole channel. R1 = its number; PmErrNoChannel when none is free. It goes back when the child it went to ends, or a spawn with it fails. Action's chan<T>.create() makes this call, saying which end the caller keeps when the other goes to a spawn in the same function.
 .define PmCallWindowClose  0x31    ; Close the caller's window now (phase 11, step 6; PM-707): its session on ThinServer ends, and its writes and reads go to the console again. A program with its own Quit makes this call, so its window doesn't stay after it ends (PM-665 keeps the window of a program that doesn't). R1 = 0, with or without a window. lib/particleman/ui's close() makes this call.
 .define PmCallReboot       0x32    ; Start the whole system again, from StubOS (phase 11, step 8; PM-704): every other program is asked to stop, as by Ctrl-C; when they have all ended, every task ends, every worker is reset, the windows and ThinServer's session close, and the kernel goes back to StubOS, which boots as at power on. R2: PmRebootForce resets the programs still running when the time is up; R3: how long to wait, in ms. No answer when it reboots; PmErrTimedOut when programs were still running when the time was up (they go on), PmErrInterrupted if the caller is stopped meanwhile, PmErrBadArgument while another reboot waits.
+.define PmCallSleep        0x33    ; Wait R2 milliseconds (phase 12, step 1; PM-724), for a program on a worker or a task in core 0: at least that long, and up to two of the kernel's 50 ms ticks longer. R1 = 0; PmErrInterrupted when a stop ends it early, DeviceErrHWError when the kernel has no ticks (no ThinServer).
+.define PmCallLogRead      0x234    ; Read the kernel's reports (in; phase 12, step 1; PM-721): what the kernel itself has printed on the console since the last read, as text, oldest first. Each byte is given once, to whoever reads it: the log monitor. R2: PmLogWait to wait for some. The kernel keeps the last 2,048 bytes; when older ones were lost, a line says how many. R1 = the bytes, 0 when there are none (without PmLogWait); PmErrBadArgument without room for 64 bytes, or while another process waits here; PmErrInterrupted when a stop ends the wait.
 
 ; Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
 .define PmSpawnEndBits      4    ; Bits of each end's channel: end i is bits 4i+3 to 4i.
@@ -157,6 +159,9 @@
 .define PmSpawnMaxEnds      2    ; Ends a spawned process can have.
 .define PmChannelKeepOut    1    ; PmCallChannel's R2: the caller keeps the out end, and takes the channel's output half (PM-708).
 .define PmChannelKeepIn     2    ; PmCallChannel's R2: the caller keeps the in end, and takes the channel's input half (PM-708).
+
+; LogFlags: PmCallLogRead's R2 (PM-721).
+.define PmLogWait 1    ; Wait until there is something to read.
 
 ; RebootFlags: PmCallReboot's R2 (PM-704).
 .define PmRebootForce 1    ; Reset the programs still running when the time is up, rather than give up (reboot -f).

@@ -114,7 +114,11 @@ class CodeGen extends Checker {
   /// with an image header, its entry at [moduleEntryName], and no vector
   /// table, zero page or heap of its own
   /// (Documentation/ParticleMan/modules.md, 7.3).
-  bool get _moduleMode => outputType == 'module';
+  bool get _moduleMode => outputType == 'module' || _monitorMode;
+
+  /// A ParticleMan monitor (`--type monitor`, phase 12, step 1): a mini
+  /// program of its own kind, which the kernel starts from boot.cfg.
+  bool get _monitorMode => outputType == 'monitor';
 
   /// The function a mini program starts at (modules.md, 7.1).
   static const moduleEntryName = 'ModuleMain';
@@ -136,7 +140,7 @@ class CodeGen extends Checker {
   bool get _pic => _moduleMode || _libraryMode;
 
   /// What `--type` makes, as messages name it: `module` or `library`.
-  String get _picKind => _moduleMode ? 'module' : outputType;
+  String get _picKind => outputType;
 
   /// `--type library`: the exports its `.exports` file lists, in index order
   /// (null when there is no file yet), and the version it gives. Set by the
@@ -1212,7 +1216,13 @@ class CodeGen extends Checker {
     emitLabel('_PmImageStart');
     emit('.word   PmImageMagic', 'Magic');
     emit('BRA     $entry', 'EntryBranch: a jump to the image + 4 runs it');
-    final kind = !library ? 'PmKindMiniProgram' : _driverMode ? 'PmKindDriver' : 'PmKindLibrary';
+    final kind = _monitorMode
+        ? 'PmKindMonitor'
+        : !library
+            ? 'PmKindMiniProgram'
+            : _driverMode
+                ? 'PmKindDriver'
+                : 'PmKindLibrary';
     emit('.half   PmImageFormatVersion, $kind',
         'FormatVersion, Kind');
     emit('.word   0', 'CapsRequired');

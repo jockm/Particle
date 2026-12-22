@@ -34,11 +34,12 @@ void main() {
       expect(() => parseArgs(['a.act', '-o']), throwsA(isA<UsageError>()));
     });
 
-    test('--type chooses what is made: bare (the default), program, module, library, driver or os', () {
+    test('--type chooses what is made: bare (the default), program, module, monitor, library, driver or os', () {
       expect(parseArgs(['a.act']).type, isNull);
       expect(outputTypes.first, 'bare');
       expect(parseArgs(['--type', 'program', 'a.act']).type, 'program');
       expect(parseArgs(['--type', 'module', 'a.act']).type, 'module');
+      expect(parseArgs(['--type', 'monitor', 'a.act']).type, 'monitor');
       expect(parseArgs(['--type', 'library', 'a.act']).type, 'library');
       expect(parseArgs(['--type', 'driver', 'a.act']).type, 'driver');
       expect(parseArgs(['--type', 'os', 'a.act']).type, 'os');

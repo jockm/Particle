@@ -250,7 +250,8 @@ WANT = [
     "ParticleMan kernel: rebooting\nParticleMan kernel: back to StubOS\n",
     "StubOS for ParticleMan v0.1", "Booting PARTICLE.OS from thinsrv",
     "ParticleMan Kernel v0.1", "ParticleMan is up\n",
-    "> reboot\n", "reboot: asking every program to stop\n",
+    # its own worker is stopped, not left in the call (PM-715)
+    "> reboot\n", "reboot: asking every program to stop\n", "worker 2: stopped, exit ",
     "ParticleMan kernel: rebooting\nParticleMan kernel: back to StubOS\n",
     "StubOS for ParticleMan v0.1", "ParticleMan is up\n",
     "> echo done\ndone\n",

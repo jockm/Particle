@@ -12,7 +12,9 @@
 // of the I/O core's ticks (PmNotifyKindTick, PM-637) is sent again, up to
 // Tries times; ThinServer answers a request sent again with its first answer,
 // so that is safe. A read asks for up to ReadsInFlight blocks at once
-// (kernel.md, 6.6).
+// (kernel.md, 6.6). A block with no answer is asked for again as a new
+// request, and only a FILE_READ's answer is taken as its data: what
+// answers a repeated FILE_READ may be something else.
 //
 // The console (PM-635, step 3b): ThinServer's serial console on the
 // kernel's session. Output goes as CONSOLE_TX; input comes as CONSOLE_RX,
@@ -1033,6 +1035,7 @@ pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
                 tries = tries + 1;
                 for (u32 k : 0..blocks) {
                     if (slotGot[k] == NotYet) {
+                        slotSeq[k] = nextSeq();
                         u32 want = total - done - k * BlockBytes;
                         if (want > BlockBytes) want = BlockBytes;
                         sendRead(h, k, want);
@@ -1044,6 +1047,7 @@ pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
             for (u32 k : 0..blocks) {
                 if (slotSeq[k] == rxSeq() && slotGot[k] == NotYet) {
                     if (rxStatus() != 0) return (done, deviceErr(rxStatus()));
+                    if (rxType() != TsFileReadResp) continue;
                     u32 n = rx16(2);
                     u32 at = done + k * BlockBytes;
                     for (u32 j : 0..n) {
@@ -1096,13 +1100,15 @@ u32 blockWant(u32 b) {
     return want;
 }
 
-// The FILE_READ of block `b` again
+// The FILE_READ of block `b` again, as a new request
 void readAgain(u32 b) {
     u32 k = b % ReadsInFlight;
     put16(0, st[StHandle]);
     put16(2, blockWant(b));
     put32(4, st[StBase] + b * BlockBytes);
-    send(TsFileRead, st[StSlotSeq + k] >> 16, 8);
+    u32 s = nextSeq();
+    st[StSlotSeq + k] = (s << 16) | Session;
+    send(TsFileRead, s, 8);
 }
 
 // Sends one of readTo's messages: `head`, its length (`words`, and More

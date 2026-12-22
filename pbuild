@@ -67,6 +67,7 @@ Options:
       --type <kind>      What the Action compiler makes: bare (default),
                          program (a ParticleMan program for the worker stub),
                          module (a ParticleMan mini program, position-independent),
+                         monitor (a module the kernel starts from boot.cfg),
                          library (a ParticleMan library, position-independent,
                          its exports kept in <source>.exports), driver (a
                          library checked against the driver interface) or os
@@ -184,7 +185,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --type)
             if [[ -z "${2:-}" || "${2:-}" == -* ]]; then
-                echo "Error: Option --type requires an argument (bare, program, module, library, driver or os)." >&2
+                echo "Error: Option --type requires an argument (bare, program, module, monitor, library, driver or os)." >&2
                 exit 1
             fi
             ACT16_FLAGS+=("--type" "$2")

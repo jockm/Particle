@@ -10,6 +10,8 @@
 ;       build/tools/psim --no-exit-on-reset \
 ;           --load build/particleman/prog_return.prg@0x1000 \
 ;           build/particleman/worker_stub.bin
+;     Built with -D PmStubNoStandalone, for the boards, it never looks:
+;     DDR2 (and block RAM, across the button) keeps the last program there.
 ;   * otherwise the stub waits for core 0 (phase 6): a Load notify, then the
 ;     image from PmChanWorkerOs. A program core 0 loaded reports its exit to
 ;     core 0 (PmCallExit), and its OS calls (TRAP 1) go to core 0: Request,
@@ -155,6 +157,9 @@ PmStubClearZeroPage:
     ST32    (R13++), R0                 ; StopWanted
     ST32    (R13), R0                   ; StopRequested
 
+.ifdef PmStubNoStandalone
+    BRA     PmStubIdle                  ; An image there is an old one
+.else
     ; A program image at PmWorkerProgramBase? Standalone, then
     LDI     R10, PmWorkerProgramBase
     LD32    R12, (R10)
@@ -176,6 +181,7 @@ PmStubClearZeroPage:
     ADD     R12, R10
     JMP     R12, R14
     BRA     PmStubProgramExited
+.endif
 
 ; The state Running, then the startup marker. Needs a stack. Changes R12,
 ; R13.

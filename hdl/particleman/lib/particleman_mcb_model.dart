@@ -72,7 +72,10 @@ class ParticleManMcbModel extends Module with SystemVerilog {
     return '''
 // ---- $p: ParticleManMcbModel, ${bytes ~/ 1024 ~/ 1024} MB, a command every $latency clocks ----
 logic [63:0] ${p}_mem [0:${bytes ~/ 8 - 1}];
-initial for (int i = 0; i < ${bytes ~/ 8}; i++) ${p}_mem[i] = 64'hA5A5_A5A5_A5A5_A5A5;
+// As DDR2 after a run before: garbage, and in each 8 MB slice an old program's
+// first word ('PART') at 0x1000, which a worker must not run
+initial for (int i = 0; i < ${bytes ~/ 8}; i++)
+  ${p}_mem[i] = (i & 32'h000F_FFFF) == 32'h0000_0200 ? 64'hA5A5_A5A5_5452_4150 : 64'hA5A5_A5A5_A5A5_A5A5;
 logic [2:0]  ${p}_cqInstr [0:3];
 logic [5:0]  ${p}_cqBl [0:3];
 logic [29:0] ${p}_cqAddr [0:3];

@@ -73,11 +73,12 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 | 9 | A network proxy | `/device/thinsrv/net` | Numbers reserved (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`); not built yet |
 | 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Done in thinsrv (`THINS_CAP_CONSOLE`; its protocol document still lists it as reserved): `CONSOLE_ATTACH` (a flags word, bit 0 a terminal reset), `DETACH`, `TX` (a length, a reserved word, the bytes); `RX` comes from the server with `ACK_REQ`, sent again every 150 ms until acknowledged. ParticleMan: phase 6, step 3b, done: `console=thinsrv` (PM-635) |
 
-Proposed (phase 8, step 5), not yet sent to the ThinServer team:
+Proposed (phase 8, step 5, and phase 12, step 1), not yet sent to the ThinServer team:
 
 | Step | Addition | For | Status |
 |---|---|---|---|
 | 11 | With `ACK_REQ`, send `ERROR` instead of `ACK` when a message fails (today the `ACK` goes first, then the `ERROR`), or apply it before acknowledging | A program learning that ThinServer refused a widget message (an unknown element id, a full tab) | Proposed |
+| 12 | Send the host's real time zone in `TIME_GET`'s reply (today `tz_west` and `tz_minutes` are always 0) | Local times in `/boot/os/kernel.log`, which are UTC until then | Proposed |
 
 `thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
 

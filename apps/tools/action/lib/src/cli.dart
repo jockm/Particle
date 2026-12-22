@@ -57,7 +57,8 @@ options:
                         ParticleMan program for the worker stub, at 0x1000
                         with an image header and no vector table; module,
                         a ParticleMan mini program that loads anywhere, its
-                        entry ModuleMain; library, a ParticleMan library
+                        entry ModuleMain; monitor, a module that the kernel
+                        starts from boot.cfg; library, a ParticleMan library
                         that loads anywhere, exporting its pub functions and
                         keeping their order in <first source>.exports; or
                         driver, a library checked against the driver
