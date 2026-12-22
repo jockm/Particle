@@ -5,9 +5,9 @@ on the Pano G2 rev C, each core but the I/O core in its own DDR2 slice behind
 its caches, with Ethernet and the ThinServer LAN boot working.
 
 ## Phase 10
-- [ ] 10.3c Full system on DDR2: 10 cores pass the kernel test on the board (ACTIVE.md).
+- [x] 10.3c Full system on DDR2: 10 cores pass the kernel test on the board (22 Dec 2026).
 - [x] 10.3d Margin: the system's paths meet 32 ns (PM-693): 31.8 ns in the 10-core build.
-- [ ] 10.4 Shell on the board: 10 cores boot to the shell; `reboot` (PmCallReboot) tested on the board.
+- [ ] 10.4 Shell on the board: 10 cores boot to the shell; `reboot` (PmCallReboot) tested on the board (ACTIVE.md).
 
 ## Open with the speed line
 - [ ] `ghz_core_test` "two-cycle SRAM reads (585) branch prediction" fails on the Mac (boards.md 4.4).
