@@ -19,9 +19,10 @@
 // top level the flash's lines; not with --sim, nor with --debug-counters,
 // which take the same channel (core 0's channel 3).
 //
-// --dram: the workers' memories are DDR2 slices of 8 MB, behind their caches
-// (phase 10, step 3; PM-617, PM-618, PM-710), the worker image copied into
-// each at reset; the board's top level has MIG's controllers (make
+// --dram: the memories of core 0 and the workers are DDR2 slices of 8 MB,
+// behind their caches (phase 10, step 3; PM-617, PM-618, PM-710), each
+// one's image copied into it at reset (core 0's from a block RAM loaded from
+// its bank files); the board's top level has MIG's controllers (make
 // particleman-mig's user design, which the build adds), and its constraints
 // are followed by MIG's (make adds them too). With --sim, a model of each
 // controller's port is in the design instead.
@@ -106,6 +107,7 @@ Future<void> main(List<String> args) async {
       consoleBaud: baud,
       ioCore: ioPath != null,
       dram: dram,
+      core0Bytes: dram ? ParticleManConfig.dramWorkerBytes : const ParticleManConfig().core0Bytes,
       workerBytes: dram ? ParticleManConfig.dramWorkerBytes : const ParticleManConfig().workerBytes);
   if (dram && phyReset) usage('--dram needs the PHY out of reset (no --phy-reset)');
   try {
@@ -173,7 +175,7 @@ Future<void> main(List<String> args) async {
         phyOut: !phyReset,
         ethernet: config.ioCore,
         flash: flash,
-        dramControllers: dram ? config.dramWorkersByController.keys.toList() : const []);
+        dramControllers: dram ? config.dramCoresByController.keys.toList() : const []);
     ucf = board.ucf(phyOut: !phyReset, ethernet: config.ioCore, flash: flash, dram: dram, systemHz: clockHz);
   } on ArgumentError catch (e) {
     usage('${e.message}');
@@ -196,10 +198,10 @@ Future<void> main(List<String> args) async {
       '${config.workers} workers (cores ${config.workerCores.join(', ')}), '
       '${config.workerBytes ~/ 1024} KiB each${dram ? ' of DDR2, behind their caches' : ''}');
   if (dram) {
-    for (final e in config.dramWorkersByController.entries) {
+    for (final e in config.dramCoresByController.entries) {
       print('    DDR2 controller ${e.key}, port 0: cores ${e.value.join(', ')} '
           '(slices at ${e.value.map((w) => '0x${config.dramSliceBase(w).toRadixString(16)}').join(', ')}), '
-          'the worker image (${worker.length} bytes) copied into each at reset');
+          'each one\'s image copied in at reset');
     }
   }
 }

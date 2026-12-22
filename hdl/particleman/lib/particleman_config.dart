@@ -10,10 +10,11 @@
 // kernel) and the workers, from core 2 up, on block RAM. With [ioCore] (step
 // 2), the I/O core, core 1: the Ethernet MAC on its channel 0, core 0 on its
 // channel 1 (and core 0's channel 1 on it), the MDIO port on its channel 2.
-// With [dram] (step 3, PM-617, PM-618), the workers' memories are DDR2
-// slices of [workerBytes], each behind its caches: worker k on controller
-// [dramControllers][k mod 2], its slice the (k div 2)th of that
-// controller's memory.
+// With [dram] (step 3, PM-617, PM-618), the memories of core 0 and the
+// workers are DDR2 slices, each behind its caches ([dramCores]): the kth of
+// them on controller [dramControllers][k mod 2], its slice after those of
+// the cores before it there. Core 0's slice is [core0Bytes], a worker's
+// [workerBytes] (both [dramWorkerBytes] on the Pano G2: PM-710).
 //
 // The cores and channels are psim's ParticleMan cluster
 // (apps/particleman/kernel/kernel.json): core 0's channel 0 is the console,
@@ -57,14 +58,25 @@ class ParticleManConfig {
   /// With [dram], the workers' slices are this size (PM-710: 8 MB each)
   static const dramWorkerBytes = 8 * 1024 * 1024;
 
-  /// With [dram]: worker [core]'s controller and its slice's base there
-  int dramController(int core) => dramControllers[(core - firstWorker) % dramControllers.length];
-  int dramSliceBase(int core) => ((core - firstWorker) ~/ dramControllers.length) * workerBytes;
+  /// With [dram]: the cores whose memories are DDR2 slices (all but the
+  /// I/O core), in the order they are dealt to the controllers
+  List<int> get dramCores => dram ? [0, ...workerCores] : const [];
 
-  /// With [dram]: the controllers with workers, and each one's workers
-  Map<int, List<int>> get dramWorkersByController => {
+  /// With [dram]: [core]'s controller, and its slice's base there
+  int dramController(int core) => dramControllers[dramCores.indexOf(core) % dramControllers.length];
+  int dramSliceBase(int core) {
+    final c = dramController(core);
+    var base = 0;
+    for (final o in dramCores.takeWhile((o) => o != core)) {
+      if (dramController(o) == c) base += cpu(o).tcmSizeBytes;
+    }
+    return base;
+  }
+
+  /// With [dram]: the controllers with cores on them, and each one's cores
+  Map<int, List<int>> get dramCoresByController => {
         for (final c in dramControllers)
-          if (workerCores.any((w) => dramController(w) == c)) c: [for (final w in workerCores) if (dramController(w) == c) w],
+          if (dramCores.any((o) => dramController(o) == c)) c: [for (final o in dramCores) if (dramController(o) == c) o],
       };
 
   /// Whether the system has the I/O core and the Ethernet MAC (step 2)
@@ -99,9 +111,10 @@ class ParticleManConfig {
       }
     }
     if (dram) {
-      for (final e in dramWorkersByController.entries) {
-        if (e.value.length * workerBytes > dramBytesPerController) {
-          throw ArgumentError('controller ${e.key}: ${e.value.length} slices of $workerBytes bytes are more than its memory');
+      for (final e in dramCoresByController.entries) {
+        final bytes = e.value.fold(0, (n, o) => n + cpu(o).tcmSizeBytes);
+        if (bytes > dramBytesPerController) {
+          throw ArgumentError('controller ${e.key}: slices of $bytes bytes in all are more than its memory');
         }
       }
     }
@@ -145,6 +158,6 @@ class ParticleManConfig {
         systemClockHz: clockHz,
       ));
 
-  /// A worker on DDR2 waits for its caches (memWait, PM-709)
-  CpuConfig _withDram(int core, CpuConfig c) => dram && core != 0 ? c.withMemWait() : c;
+  /// A core on DDR2 waits for its caches (memWait, PM-709)
+  CpuConfig _withDram(int core, CpuConfig c) => dram ? c.withMemWait() : c;
 }

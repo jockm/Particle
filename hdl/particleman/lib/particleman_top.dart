@@ -87,7 +87,7 @@ class ParticleManTop extends Module {
   /// With config.dram: each worker's caches, by core id, and each
   /// controller's boot copy and arbiter, by controller
   final Map<int, ParticleManCaches> caches = {};
-  final Map<int, ParticleManBootCopy> bootCopies = {};
+  final Map<int, List<ParticleManBootCopy>> bootCopies = {};
   final Map<int, ParticleManMcbArbiter> arbiters = {};
   final Map<int, ParticleManMcbStage> stages = {};
 
@@ -226,9 +226,9 @@ class ParticleManTop extends Module {
     // With DDR2: each controller's port (the design's ports, or a model), its
     // boot copy, and its clients' answers (driven by its arbiter, below)
     // -------------------------------------------------------------------------
-    final byController = config.dram ? config.dramWorkersByController : <int, List<int>>{};
+    final byController = config.dram ? config.dramCoresByController : <int, List<int>>{};
     final portIn = <int, Map<String, Logic>>{};
-    final copyReady = <int, Logic>{};
+    final copyReady = <int, List<Logic>>{};
     final workerReset = <int, Logic>{};
     final memReady = <int, Logic>{};
     final memRValid = <int, Logic>{};
@@ -239,22 +239,36 @@ class ParticleManTop extends Module {
         for (final (n, wd) in mcbInputs)
           n: mcbModel ? Logic(name: mcbPort(c, n), width: wd) : addInput(mcbPort(c, n), Logic(width: wd), width: wd),
       };
-      copyReady[c] = Logic(name: 'c${c}_copy_ready');
-      final copy = ParticleManBootCopy(
-        clk: clk,
-        reset: reset,
-        cmdReady: copyReady[c]!,
-        image: workerImage,
-        sliceBases: [for (final w in e.value) config.dramSliceBase(w)],
-        imageBase: imageBase,
-        name: 'c${c}_boot_copy',
-      );
-      bootCopies[c] = copy;
+      // A copy for each image: core 0's (its ROM a block RAM, loaded from
+      // its bank files), the workers'
+      copyReady[c] = [];
+      bootCopies[c] = [];
+      for (final (tag, cores, image, stem) in [
+        ('core0', [for (final o in e.value) if (o == 0) o], core0Image, memInitDir == null ? null : '$memInitDir/${memoryFileStem(0)}'),
+        ('workers', [for (final o in e.value) if (o != 0) o], workerImage, null),
+      ]) {
+        if (cores.isEmpty) continue;
+        final ready = Logic(name: 'c${c}_${tag}_copy_ready');
+        final copy = ParticleManBootCopy(
+          clk: clk,
+          reset: reset,
+          cmdReady: ready,
+          image: image,
+          sliceBases: [for (final o in cores) config.dramSliceBase(o)],
+          imageBase: imageBase,
+          romFileStem: stem,
+          name: 'c${c}_${tag}_boot_copy',
+        );
+        copyReady[c]!.add(ready);
+        bootCopies[c]!.add(copy);
+        for (final o in cores) {
+          workerReset[o] = (reset | ~copy.done).named('core${o}_reset');
+        }
+      }
       memRData[c] = Logic(name: 'c${c}_mem_rdata', width: 32);
-      for (final w in e.value) {
-        workerReset[w] = (reset | ~copy.done).named('core${w}_reset');
-        memReady[w] = Logic(name: 'core${w}_mem_ready');
-        memRValid[w] = Logic(name: 'core${w}_mem_rvalid');
+      for (final o in e.value) {
+        memReady[o] = Logic(name: 'core${o}_mem_ready');
+        memRValid[o] = Logic(name: 'core${o}_mem_rvalid');
       }
     }
 
@@ -681,7 +695,7 @@ class ParticleManTop extends Module {
     for (final e in byController.entries) {
       final c = e.key;
       final ws = e.value;
-      final copy = bootCopies[c]!;
+      final copies = bootCopies[c]!;
       // The arbiter's side of the stage (driven by it, below)
       final aCmdFull = Logic(name: 'c${c}_a_cmd_full');
       final aWrFull = Logic(name: 'c${c}_a_wr_full');
@@ -694,7 +708,7 @@ class ParticleManTop extends Module {
           for (final w in ws)
             McbClient(caches[w]!.memCmdValid, caches[w]!.memCmdWrite, caches[w]!.memCmdAddr,
                 caches[w]!.memCmdData, caches[w]!.memCmdMask),
-          McbClient(copy.cmdValid, copy.cmdWrite, copy.cmdAddr, copy.cmdData, copy.cmdMask),
+          for (final copy in copies) McbClient(copy.cmdValid, copy.cmdWrite, copy.cmdAddr, copy.cmdData, copy.cmdMask),
         ],
         cmdFull: aCmdFull,
         wrFull: aWrFull,
@@ -729,7 +743,9 @@ class ParticleManTop extends Module {
         memReady[ws[k]]! <= arb.cmdReady(k);
         memRValid[ws[k]]! <= arb.rValid(k);
       }
-      copyReady[c]! <= arb.cmdReady(ws.length);
+      for (var k = 0; k < copies.length; k++) {
+        copyReady[c]![k] <= arb.cmdReady(ws.length + k);
+      }
       memRData[c]! <= arb.rData;
       if (mcbModel) {
         final m = ParticleManMcbModel(
@@ -743,7 +759,7 @@ class ParticleManTop extends Module {
           wrMask: st.wrMask,
           wrData: st.wrData,
           rdEn: st.rdEn,
-          bytes: _pow2AtLeast(ws.length * config.workerBytes),
+          bytes: _pow2AtLeast(ws.fold(0, (n, o) => n + config.cpu(o).tcmSizeBytes)),
           name: 'c${c}_mcb_model',
         );
         portIn[c]!['cmd_full']! <= m.cmdFull;
@@ -767,8 +783,8 @@ class ParticleManTop extends Module {
       ddrTap['c3_rd']! <= tap(3, (a) => a.rdEn);
       ddrTap['flags']! <= [
         for (final id in [4, 3, 2]) caches.containsKey(id) ? caches[id]!.memWait : Const(0),
-        bootCopies.containsKey(3) ? bootCopies[3]!.done : Const(0),
-        bootCopies.containsKey(1) ? bootCopies[1]!.done : Const(0),
+        for (final c in [3, 1])
+          bootCopies.containsKey(c) ? bootCopies[c]!.map((x) => x.done).reduce((a, b) => a & b) : Const(0),
       ].swizzle();
       for (final id in [2, 3, 4]) {
         if (!ringOrder.contains(id)) pcTap[id]! <= Const(0, width: 16);

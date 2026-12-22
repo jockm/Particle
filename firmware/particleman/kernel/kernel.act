@@ -678,7 +678,7 @@ u32 chanPeerIn[80];
 
 // A worker's program image, as its absolute path, for its processes' images
 const u32 ImagePathBytes = 128;
-u8 procImage[640];                      // (LastWorker + 1) * ImagePathBytes
+u8 procImage[(LastWorker + 1) * 128];   // (LastWorker + 1) * ImagePathBytes
 
 // CONFIG: `from`'s channel `fromCh` sends to `to`'s channel `toCh`, and
 // that input's sender is `from` (mbox_design.md, part 6)

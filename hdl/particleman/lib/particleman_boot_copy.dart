@@ -10,8 +10,11 @@
 // it writes the image, a word at a time, at [imageBase] in each slice in
 // turn, then raises [done]. The cores whose slices these are, and their
 // caches, are held in reset until then, so a core's first fetch finds its
-// image in DRAM. The image is in a ROM read a clock after its address (so
-// synthesis can put it in block RAM).
+// image in DRAM. The image is in a ROM read a clock after its address: a
+// case statement (synthesis puts a small one in LUTs), or, with
+// [romFileStem] (core 0's image, about 120 KB), a block RAM loaded from
+// the bank files <romFileStem>_bank0.hex and _bank1.hex, as
+// ParticleBlockRamTdp.bankFiles writes them for the image at [imageBase].
 //
 // The memory side is the caches' (particleman_caches.dart): cmdValid until
 // cmdReady at a clock edge; a write of one word (cmdMask: the bytes written,
@@ -19,6 +22,7 @@
 // does that write a few clocks later, but before any read a core makes after
 // it, as a port does its commands in order.
 
+import 'package:particle_rohd/block_ram_tdp.dart';
 import 'package:rohd/rohd.dart';
 
 class ParticleManBootCopy extends Module {
@@ -39,6 +43,9 @@ class ParticleManBootCopy extends Module {
 
   final int imageBase;
 
+  /// With it, the ROM is a block RAM loaded from these bank files
+  final String? romFileStem;
+
   ParticleManBootCopy({
     required Logic clk,
     required Logic reset,
@@ -46,6 +53,7 @@ class ParticleManBootCopy extends Module {
     required List<int> image,
     required this.sliceBases,
     this.imageBase = 0x100,
+    this.romFileStem,
     super.name = 'particleman_boot_copy',
   })  : words = [
           for (var i = 0; i < image.length; i += 4)
@@ -77,10 +85,34 @@ class ParticleManBootCopy extends Module {
     final finished = Logic(name: 'finished');
 
     // The ROM, read a clock after its address
-    Sequential(clk, [
-      Case(idx, [for (var i = 0; i < n; i++) CaseItem(c(i, iw), [romOut < c(words[i], 32)])],
-          defaultItem: [romOut < c(0, 32)]),
-    ]);
+    if (romFileStem == null) {
+      Sequential(clk, [
+        Case(idx, [for (var i = 0; i < n; i++) CaseItem(c(i, iw), [romOut < c(words[i], 32)])],
+            defaultItem: [romOut < c(0, 32)]),
+      ]);
+    } else {
+      var depth = 1;
+      while (depth < imageBase ~/ 4 + n) {
+        depth <<= 1;
+      }
+      final aw = (depth - 1).bitLength;
+      final rom = ParticleBlockRamTdp(
+        clk: clk,
+        addrA: Const(0, width: aw + 1),
+        addrB: (c(imageBase ~/ 4, aw) + idx.zeroExtend(aw)).named('romAddr'),
+        wDataB: c(0, 32),
+        bEnB: c(0, 4),
+        wEnB: Const(0),
+        rEnB: Const(1),
+        depthWords: depth,
+        initialBytes: image,
+        loadOffset: imageBase,
+        initFileBank0: '${romFileStem}_bank0.hex',
+        initFileBank1: '${romFileStem}_bank1.hex',
+        name: 'rom',
+      );
+      romOut <= rom.rDataB;
+    }
 
     Logic base = c(sliceBases.last, 32);
     for (var s = sliceBases.length - 2; s >= 0; s--) {

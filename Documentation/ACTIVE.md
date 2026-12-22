@@ -24,17 +24,17 @@ core but the I/O core on its own DDR2 slice) passes the kernel test on the board
 - `Documentation/ParticleMan/boards.md` section 3.6
 
 ## Tasks
-- [x] Core 0 on DDR2, its boot copy from a block-RAM ROM; `LastWorker` overridable (in Claude's workspace, not yet in the repository; Verilator kernel test with 8 workers passes, 2,665,161 cycles)
-- [ ] Make: `PM_PANO_WORKERS` (8 for the full system), the board kernel with `-D LastWorker`, `test-particleman-hdl-ddr` on the full system
-- [ ] Margin: `TIMESPEC FROM "sys" TO "sys" 32 ns` (a FROM:TO outranks the derived PERIOD); check the `.par`
-- [ ] Tests pass (below)
+- [x] Core 0 on DDR2, its boot copy from a block-RAM ROM; `LastWorker` overridable
+- [x] Make: `PM_PANO_WORKERS`, the board kernel with `-D LastWorker`, `test-particleman-hdl-ddr` on the full system (passes in Verilator: 2,665,161 cycles)
+- [x] Margin: `TIMESPEC "TS_sys_margin" = FROM "sys" TO "sys" 32 ns`; still to check in the `.par`
+- [ ] Tests pass on the Mac (below)
 - [ ] Board build with 8 workers; if it won't place and route or meet timing, 7
 - [ ] Board: the kernel test passes; record LUTs, slices and timing in `boards.md` 3.6
 
 ## Verification
 ```
-./runtest test-particleman-hdl-unit test-particleman-hdl test-particleman-hdl-ddr
-./runtest particleman-pano PM_PANO_DDR=1 PM_PANO_WORKERS=8
+./runtest test-particleman-hdl-unit test-particleman-hdl test-particleman-hdl-ddr test-particleman-kernel
+./runtest particleman-pano PM_PANO_DDR=1 PM_PANO_WORKERS=8 PM_PANO_TRACE=1
 make pano-prog
 make pano-term
 ```

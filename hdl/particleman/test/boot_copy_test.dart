@@ -32,7 +32,7 @@ class _Top extends Module {
   late final ParticleManBootCopy copy;
 
   _Top(Logic clk, Logic reset, Logic cmdFull, Logic wrFull, Logic rdEmpty, Logic rdData, List<int> image,
-      CpuConfig config, {bool stage = false})
+      CpuConfig config, {bool stage = false, String? romFileStem})
       : super(name: 'boot_top') {
     clk = addInput('clk', clk);
     reset = addInput('reset', reset);
@@ -46,6 +46,7 @@ class _Top extends Module {
     copy = ParticleManBootCopy(
       clk: clk, reset: reset, cmdReady: readies[cores], image: image,
       sliceBases: [for (var i = 0; i < cores; i++) i * sliceBytes],
+      romFileStem: romFileStem,
     );
     // The cores and their caches wait for the copy
     final held = (reset | ~copy.done).named('held');
@@ -128,7 +129,7 @@ void main() {
     await Simulator.reset();
   });
 
-  Future<void> copyAndRun({required bool stage}) async {
+  Future<void> copyAndRun({required bool stage, String? romFileStem}) async {
     const name = '../particle/test/isa/04_mem_modes.asm';
     const config = CpuConfig(enableWideFetch: true, enableMemWait: true, tcmSizeBytes: sliceBytes);
     final src = File(name);
@@ -146,7 +147,7 @@ void main() {
     final clk = SimpleClockGenerator(10).clk;
     final reset = Logic(name: 'reset');
     final port = McbPortModel(11, slow: stage);
-    final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, bin, config, stage: stage);
+    final top = _Top(clk, reset, port.cmdFull, port.wrFull, port.rdEmpty, port.rdData, bin, config, stage: stage, romFileStem: romFileStem);
     await top.build();
     reset.inject(1);
     port.attach(clk, top);
@@ -221,4 +222,6 @@ void main() {
       () => copyAndRun(stage: false), timeout: const Timeout(Duration(minutes: 10)));
   test('the same through the register stage (ParticleManMcbStage)',
       () => copyAndRun(stage: true), timeout: const Timeout(Duration(minutes: 10)));
+  test('the same with the image in a block RAM (as core 0\'s)',
+      () => copyAndRun(stage: true, romFileStem: 'core0_mem'), timeout: const Timeout(Duration(minutes: 10)));
 }

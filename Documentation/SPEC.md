@@ -257,8 +257,8 @@ Use these instead of calling `action`, `pasm` or `psim` directly.
   - **Tools:** `make tools`, `make llvm-tools`, `make pmon`.
   - **Particle and Parcore:** `make test-particle`, `make test-particle-isa`, `make test-parcore`, `make test-sim`, `make compiler-tests`, `make llvm-tests`, `make bench-action`, `make test-csp`.
   - **ParticleMan software:** `make test-particleman`, `make test-particleman-shell`, `make test-particleman-prog-run`, `make test-particleman-kernel`, `make particleman-abi`.
-  - **ParticleMan hardware:** `make test-particleman-hdl-unit` (ROHD tests), `make test-particleman-hdl` and `make test-particleman-hdl-ddr` (the kernel test in Verilator, on block RAM and on DDR2), `make particleman-cache-synth` (sizes, XST in the VM).
-  - **Pano G2:** `make particleman-mig` (MIG's controllers), `make particleman-pano` (`PM_PANO_DDR=1` for DDR2, `PM_PANO_TRACE=1` for the bring-up traces), `make pano-prog`, `make pano-term`, `make pano-vm-check`. A failed build brings its reports back to `build/panog2`.
+  - **ParticleMan hardware:** `make test-particleman-hdl-unit` (ROHD tests), `make test-particleman-hdl` and `make test-particleman-hdl-ddr` (the kernel test in Verilator: on block RAM with 3 workers, and the full system on DDR2 with 8), `make particleman-cache-synth` (sizes, XST in the VM).
+  - **Pano G2:** `make particleman-mig` (MIG's controllers), `make particleman-pano` (`PM_PANO_DDR=1` for DDR2, `PM_PANO_WORKERS=8` for the full system, `PM_PANO_TRACE=1` for the bring-up traces), `make pano-prog`, `make pano-term`, `make pano-vm-check`. A failed build brings its reports back to `build/panog2`.
   - **Parcore board:** `make parcore-console`, `make parcore-status`, `make parcore-load` (need `PMON_PORT`).
 
 ---
