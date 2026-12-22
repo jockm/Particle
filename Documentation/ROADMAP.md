@@ -1,13 +1,13 @@
 # Roadmap: ParticleMan, Phase 10 (Pano G2 rev C) and after
 
-Exit for phase 10: 10 cores (core 0, the I/O core, 8 workers) boot to the shell
+Exit for phase 10 (met 22 Dec 2026): 10 cores (core 0, the I/O core, 8 workers) boot to the shell
 on the Pano G2 rev C, each core but the I/O core in its own DDR2 slice behind
 its caches, with Ethernet and the ThinServer LAN boot working.
 
 ## Phase 10
 - [x] 10.3c Full system on DDR2: 10 cores pass the kernel test on the board (22 Dec 2026).
 - [x] 10.3d Margin: the system's paths meet 32 ns (PM-693): 31.8 ns in the 10-core build.
-- [ ] 10.4 Shell on the board: 10 cores boot to the shell; `reboot` (PmCallReboot) tested on the board (ACTIVE.md).
+- [x] 10.4 Shell on the board: 10 cores boot to the shell; `reboot` (PmCallReboot) tested on the board (22 Dec 2026).
 
 ## Open with the speed line
 - [ ] `ghz_core_test` "two-cycle SRAM reads (585) branch prediction" fails on the Mac (boards.md 4.4).
@@ -18,7 +18,7 @@ line's tasks (Particle, Parcore, 700 MHz at 130 nm) are in
 Documentation/road_to_ghz.md, and are not copied here.
 
 ## Phase 12 backlog: software and OS, first
-- [ ] Monitors (daemons: the `Monitor` module kind).
+- [ ] 12.1 Monitors (daemons: the `Monitor` module kind) (ACTIVE.md).
 - [ ] Pipelines in the shell: sequential, then parallel.
 - [ ] Shell scripting.
 - [ ] The ThinServer console and switching to it (610): already in psim (PM-635; the shell's `console`); to try on the board.
