@@ -55,6 +55,13 @@ pub bool outputGiven() {
     return (r & abi.PmConsoleGivenOut) != 0;
 }
 
+// Whether a Ctrl-C has been typed and not read, for a program in raw mode
+// that reads no keys for a while; it is taken, with what was typed before it
+pub bool stopTyped() {
+    (u32 r, _) = osCall(abi.PmCallConsoleMode, abi.PmConsoleTakeStop, 0, 0);
+    return r != 0;
+}
+
 // The console's mode for this process (abi.PmConsoleNormal or
 // abi.PmConsoleRaw, PM-640): the mode it had
 pub (u32, u32) consoleMode(u32 mode) {

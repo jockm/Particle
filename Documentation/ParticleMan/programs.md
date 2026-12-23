@@ -76,7 +76,7 @@ Two packages that programs build into themselves, as they do `ui` (PM-702):
 
 The programs aren't held to Mr OS's sizes: they keep what they need on the heap and grow it, so they take what the worker has, 64 KiB of block RAM today and megabytes once the cores have DDR2 (phase 10, step 3). Their fixed buffers are generous (a line of 4 KiB, 64 arguments).
 
-A tool given no file reads its input: what is typed, or the pipe or the file the shell gives it (phase 12, step 2; [shell.md](shell.md)). A `Reader` made with `console()` reads any of them; `particleman.inputGiven()` and `outputGiven()` say which it is, and `term.key()` always reads the keys. The kernel splits a command line at spaces and has no quotes, so an argument can't hold a space.
+A tool given no file reads its input: what is typed, or the pipe or the file the shell gives it (phase 12, step 2; [shell.md](shell.md)). A `Reader` made with `console()` reads any of them; `particleman.inputGiven()` and `outputGiven()` say which it is, and `term.key()` always reads the keys. At the shell, quotes keep an argument with spaces together ([shell.md](shell.md)); a command line given to `particleman.run` is split at spaces.
 
 ## The text tools (phase 11)
 

@@ -171,7 +171,7 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 
 Names: FAT32 is case-insensitive; ThinServer is case-sensitive. Everything ParticleMan ships is lower case. ThinServer lists names of up to 255 bytes when asked for long names (`THINS_LIST_FLAG_LONG_NAMES`, section [10.4](network.md#104-what-particleman-asked-thinserver-for)); `thinsrv.mod` always asks.
 
-Search rules: a program in `/boot/prog` is run by its name without an extension; anywhere else it needs its path. `.prg` is a program, `.do` a shell script.
+Search rules: a program in `/boot/prog` is run by its name without an extension; anywhere else it needs its path. `.prg` is a program, `.do` a shell script; of the same name, the program goes first ([shell.md](shell.md); phase 12, step 3).
 
 As built (phase 8, step 1): the kernel resolves every path against the process's **current directory** into an absolute one, with no `.`, `..` or doubled `/`. A process starts in its parent's current directory; the kernel's, and so the shell's, is `/boot`. `PmCallChangeDir` and `PmCallGetDir` change and give it. The tree today:
 

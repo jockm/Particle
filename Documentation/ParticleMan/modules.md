@@ -49,6 +49,8 @@ A module is loaded wherever the kernel (or a stub) has room. It works from any a
 * **No zero page and no vectors.** Those belong to the host (the kernel or the program). `fast` globals and trap handlers in a module are compile errors; a driver that needs an `MBOX` or the timer asks the kernel for it.
 * **No heap of its own.** A module's `create` and `destroy` call the host's allocator, through an import (section [7.5](#75-imports-and-loading)).
 
+**Big modules** (phase 12, step 3). A module's code reaches its variables and texts with `LEA`, 32 KiB either way. In a module of more than about 27 KiB of code the Action compiler puts them in the middle of the code, so both ends reach them, up to the 64 KiB a module may have. The shell is the first that needs it.
+
 ### 7.4 Dynamic libraries: dispatch
 
 As the notes describe: a library begins with a hidden dispatch stub and a function table. A call to `MyFunc` becomes a call to the library's dispatcher with `MyFunc`'s index; the dispatcher checks the index and jumps through the table:

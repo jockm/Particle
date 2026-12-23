@@ -418,6 +418,9 @@
 .if (PmConsoleAsk) ^ (2)
     TRAP    15
 .endif
+.if (PmConsoleTakeStop) ^ (3)
+    TRAP    15
+.endif
 .if (PmConsoleGivenIn) ^ (256)
     TRAP    15
 .endif
@@ -434,6 +437,12 @@
     TRAP    15
 .endif
 .if (PmRunJobJoin) ^ (16)
+    TRAP    15
+.endif
+.if (PmRunWords) ^ (32)
+    TRAP    15
+.endif
+.if (PmRunQuiet) ^ (64)
     TRAP    15
 .endif
 .if (PmRunInShift) ^ (8)

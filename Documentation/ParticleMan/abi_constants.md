@@ -282,6 +282,7 @@ PmCallConsoleMode's R2 (PM-640).
 | `PmConsoleNormal` | `0` | Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core. |
 | `PmConsoleRaw` | `1` | Ctrl-C reaches the program as a byte (3). Ctrl-\ stops it in either mode. |
 | `PmConsoleAsk` | `2` | Changes nothing: R1 = the mode, with the PmConsoleGiven bits. |
+| `PmConsoleTakeStop` | `3` | Changes no mode: R1 = 1 when a Ctrl-C has been typed to the caller, which has the console, and not read; it is taken out, with what was typed before it. Else 0 (a shell script, which reads no keys between its lines; phase 12, step 3). |
 | `PmConsoleGivenIn` | `256` | The program's input is a file or a pipe, not the keys (phase 12, step 2). |
 | `PmConsoleGivenOut` | `512` | The program's output goes to a file or a pipe, not the console. |
 
@@ -295,6 +296,8 @@ PmCallRun's R2.
 | `PmRunWindow` | `2` | Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664). |
 | `PmRunJobNew` | `8` | The program starts a new job of the caller's: programs that run together, as a pipeline's do (phase 12, step 2). The foreground job's programs all may print and read the keys, and Ctrl-C stops them all. |
 | `PmRunJobJoin` | `16` | The program joins the caller's newest job. |
+| `PmRunWords` | `32` | The command line is words that each end in a NUL, not text to split at spaces, so an argument can hold a space (the shell's quotes; phase 12, step 3). |
+| `PmRunQuiet` | `64` | The kernel doesn't print that the program isn't there: the caller deals with it (the shell looks for a script; phase 12, step 3). |
 | `PmRunInShift` | `8` | Bits 15:8 of R2: the caller's handle of a file or a pipe that the program's console reads read instead of the keys (0: none). The program has it from then on, and the caller no longer does. |
 | `PmRunOutShift` | `16` | Bits 23:16 of R2: the caller's handle that the program's console writes go to, the same way (0: none). |
 | `PmUiWait` | `4` | PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll). |

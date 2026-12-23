@@ -6,7 +6,7 @@ SHELL - ParticleMan's command line
 .in 4
 The shell runs in core 0 and reads a line at a time. A word that isn't
 one of its commands names a program: prog/<name>.prg under /boot, or a
-path. Arguments are split at spaces; there are no quotes yet. Ctrl-C stops the program in the foreground, and Ctrl-\ stops one
+path, or a script. Arguments are split at spaces, outside quotes. Ctrl-C stops the program in the foreground, and Ctrl-\ stops one
 that has taken Ctrl-C for itself.
 .sh COMMANDS
 .in 4
@@ -45,6 +45,31 @@ The programs of a pipeline run at once, each on a worker of its own. The
 shell's own commands can only be the first: ls | grep txt. Ctrl-C stops
 the whole pipeline, and & before it runs it in the background. write and
 append take their text as typed, with any | < or > in it.
+.sh QUOTES AND VARIABLES
+.in 4
+.nf
+$name, ${name}  a variable's value
+$1 to $9        a script's arguments
+$status         how the last command ended: 0 is well
+"a  $b"         one word, its variables filled in
+'a  $b'         one word, as typed
+set n = $n + 1  arithmetic: + - * / %, with spaces around them
+.fi
+.sh SCRIPTS
+.in 4
+A script is a file of commands, one a line. prog/<name>.do is run by its
+name, any other by its path, which ends in .do. # starts a comment line.
+.sp
+.nf
+if <test>       else and endif are on lines of their own
+while <test>    up to loop
+exit [status]   ends the script
+.fi
+.sp
+A test is a command (true when it ends with 0), two values compared with
+== != < > <= or >=, or exists <path>; not turns it around. A command that
+fails is reported with its line, and the next line runs. cat
+/boot/prog/count.do shows a small one.
 .sh VARIABLES
 .in 4
 LINES and COLUMNS give the screen's size to programs that use the whole

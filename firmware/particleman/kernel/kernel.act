@@ -132,6 +132,8 @@ u32 waitTarget[20];
 // PmCallRun request
 const u32 CmdBytes = 128;
 u8 cmdBuf[128];
+bool cmdWords = false;                  // It is words, each with its NUL (PmRunWords)
+bool cmdQuiet = false;                  // "not found" isn't printed (PmRunQuiet)
 
 // Each process's console mode (PmConsole values, PM-640): in raw mode
 // Ctrl-C reaches it as a byte
@@ -570,6 +572,21 @@ void pollConsole() {
             inCount = inCount + 1;
         }
     }
+}
+
+// Takes the last Ctrl-C waiting to be read, and what was typed before it:
+// 1 when there was one
+u32 takeStop() {
+    pollConsole();
+    for (u32 i : 0..inCount) {
+        u32 at = inCount - 1 - i;
+        if (inBuf[(inHead + at) % InBytes] == 3) {
+            inHead = (inHead + at + 1) % InBytes;
+            inCount = inCount - at - 1;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 bool conAvail() {
@@ -2845,7 +2862,11 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         if (bytes > kept * 4) bytes = kept * 4;
         serveConsole(core, head, bytes, a4);
     } else if (call == abi.PmCallConsoleMode) {
-        if (a2 == abi.PmConsoleAsk) {
+        if (a2 == abi.PmConsoleTakeStop) {
+            u32 taken = 0;
+            if (consoleOwner == core) taken = takeStop();
+            reply(core, head, taken, 0, 0);
+        } else if (a2 == abi.PmConsoleAsk) {
             u32 is = conMode[core];
             if (procKind[core * SlotsEach + InSlot] != 0) is = is | abi.PmConsoleGivenIn;
             if (procKind[writerOf(core) * SlotsEach + OutSlot] != 0) is = is | abi.PmConsoleGivenOut;
@@ -2881,7 +2902,11 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
             return;
         }
+        cmdWords = (a2 & abi.PmRunWords) != 0;
+        cmdQuiet = (a2 & abi.PmRunQuiet) != 0;
         (u32 target, u32 err) = runCommand(n, core, (a2 & abi.PmRunBackground) != 0 || win);
+        cmdWords = false;
+        cmdQuiet = false;
         if (err == abi.DeviceErrNone) {
             if (give != 0) moveSlot(core, give, target, InSlot);
             if (take != 0) moveSlot(core, take, target, OutSlot);
@@ -3984,6 +4009,16 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
     bool first = true;
     for (u32 i : 0..len) {
         u32 c = cmdBuf[i];
+        if (cmdWords) {
+            if (n + 1 == ArgBytes) c = 0;               // No room for more
+            argBuf[n] = c;
+            n = n + 1;
+            if (first && c != 0) nameLen = n;
+            if (c == 0) first = false;
+            inWord = c != 0;
+            if (n == ArgBytes) break;
+            continue;
+        }
         if (c == 0) break;
         if (c == 32) {
             if (inWord) {
@@ -4015,7 +4050,7 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
 
     (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) {
-        loadFailed("not found");
+        if (!cmdQuiet || err != abi.DeviceErrNotFound) loadFailed("not found");
         return (0, err);
     }
     (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
