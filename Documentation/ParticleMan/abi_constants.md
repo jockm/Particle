@@ -443,6 +443,7 @@ Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 
 | `PmErrNoChannel` | `40` | The caller has no channel free to give a child (PmCallChannel). |
 | `PmErrTimedOut` | `41` | What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot). |
 | `PmErrPipeClosed` | `42` | Nothing reads the pipe any more: its end to read is closed. |
+| `PmErrNoConnection` | `43` | A connection (/device/thinsrv/net) couldn't be made, or was lost. |
 
 ## ImageHeader
 

@@ -1215,6 +1215,11 @@
           "name": "PmErrPipeClosed",
           "value": 42,
           "doc": "Nothing reads the pipe any more: its end to read is closed."
+        },
+        {
+          "name": "PmErrNoConnection",
+          "value": 43,
+          "doc": "A connection (/device/thinsrv/net) couldn't be made, or was lost."
         }
       ]
     },

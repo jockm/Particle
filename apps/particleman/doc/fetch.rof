@@ -1,0 +1,33 @@
+.\" ParticleMan's manual: fetch
+.bo 1
+.ce 1
+FETCH - get a file from a web server
+.sh USAGE
+.in 4
+.nf
+fetch URL [FILE]
+.fi
+.sh DESCRIPTION
+.in 4
+Gets the file at URL and prints it, or saves it in FILE, which it replaces.
+URL is http://HOST[:PORT]/PATH; the http:// can be left out. HOST is a name
+or an address, as ThinServer's machine knows it. fetch follows a few
+redirects.
+.sp
+https can't be used: ThinServer, which makes the connection, has no
+encryption for it.
+.sh CONNECTIONS
+.in 4
+fetch reads and writes /device/thinsrv/net/tcp/HOST/PORT, and so can any
+command:
+.sp
+.nf
+cat /device/thinsrv/net/tcp/192.168.0.10/7000
+echo hello > /device/thinsrv/net/udp/192.168.0.10/7000
+.fi
+.sp
+A read waits until something comes, and ends when the other side closes the
+connection. Ctrl-C ends the wait.
+.sh EXIT STATUS
+.in 4
+0, or 1 when it didn't get the file.

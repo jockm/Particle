@@ -70,14 +70,26 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 | 6 | Long names in `FILE_LIST` (a flag) | Names longer than 32 bytes | Done |
 | 7 | `FILE_SETMETA` (`0x4E`); the modification time in `FILE_STAT_RESP` (always sent) | The driver's `setMeta` and `meta` | Done |
 | 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server when `ip` isn't set | Done |
-| 9 | A network proxy | `/device/thinsrv/net` | Done in thinsrv (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`, `THINS_CAP_NET_PROXY`: TCP and UDP sockets, opened from thinsrv's machine). ParticleMan: phase 12, step 6 |
+| 9 | A network proxy | `/device/thinsrv/net` | Done in thinsrv (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`, `THINS_CAP_NET_PROXY`: TCP and UDP sockets, opened from thinsrv's machine). ParticleMan: phase 12, step 6, done: [below](#network-proxy) |
 | 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Done in thinsrv (`THINS_CAP_CONSOLE`; its protocol document still lists it as reserved): `CONSOLE_ATTACH` (a flags word, bit 0 a terminal reset), `DETACH`, `TX` (a length, a reserved word, the bytes); `RX` comes from the server with `ACK_REQ`, sent again every 150 ms until acknowledged. ParticleMan: phase 6, step 3b, done: `console=thinsrv` (PM-635) |
 
-Proposed (phase 8, step 5, and phase 12, step 1), not yet sent to the ThinServer team:
+<a id="network-proxy"></a>**The network proxy, as built (phase 12, step 6; PM-736 to PM-738).** A program opens `/device/thinsrv/net/tcp/HOST/PORT` or `.../udp/HOST/PORT` and reads and writes it as a file, so pipes, `<`, `>`, `cat` and `cp` work on it. ThinServer makes the connection from its machine; the kernel and its driver (`net...` in `thinsrv.act`) know nothing of TCP.
+
+* **Opening** connects, and fails with `PmErrNoConnection` when it can't. ThinServer answers nobody meanwhile, so the kernel waits up to 12 seconds for this one answer, not 3, before it takes the server for lost; the kernel serves no other call in that time, though programs that make none go on.
+* **Reading** waits until something has come (PM-737): at most 1,008 bytes a call, 0 when the other side has closed it. ThinServer never waits, so the kernel asks again on every tick (50 ms) for each process that waits, and serves the others in between. For UDP a read is one datagram, and there is no end.
+* **Writing** waits while the connection can't take more; what is left is kept in core 0's heap until it is sent. For UDP a write of up to 1,008 bytes is one datagram.
+* **Ctrl-C, or another stop,** ends a wait with `PmErrInterrupted`. Position, relocate and delete aren't supported.
+* A process's connections close when it ends, and all of them when the session does (a lost server, `reboot`). There can be 16 at once.
+
+`fetch` gets a file from a web server with them ([programs.md](programs.md)). `make test-particleman-net` tests all this against servers of its own.
+
+Proposed (phase 8, step 5, and phase 12, steps 1 and 6), not yet sent to the ThinServer team:
 
 | Step | Addition | For | Status |
 |---|---|---|---|
 | 11 | With `ACK_REQ`, send `ERROR` instead of `ACK` when a message fails (today the `ACK` goes first, then the `ERROR`), or apply it before acknowledging | A program learning that ThinServer refused a widget message (an unknown element id, a full tab) | Proposed |
+| 13 | In `NET_OPEN`, try each of the host's addresses, not only the first (`localhost` is often `::1` first, where few servers listen), and tell a name that isn't known from a connection refused (both are `IO_ERROR` today) | Connecting to a host by its name; saying what is wrong | Proposed |
+| 14 | Look names up and connect outside the network thread: until `NET_OPEN` is answered (up to 2 s, longer for a slow name lookup), no other request is, from any board | A board that isn't held up by another's connection | Proposed |
 | 12 | Send the host's real time zone in `TIME_GET`'s reply (today `tz_west` and `tz_minutes` are always 0) | Local times in `/boot/os/kernel.log`, which are UTC until then | Proposed |
 
 `thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.

@@ -37,6 +37,10 @@
 // them on its window's session (windowUi), with ACK_REQ: the ACK is the
 // answer. The window's other events (UI_EVT) are kept for it, a few at a
 // time, as they came (windowEvent).
+//
+// The network proxy (phase 12, step 6; PM-736, PM-737): TCP and UDP
+// connections that ThinServer makes from its machine, on the kernel's
+// session (net...). They have handles of their own, apart from the files'.
 package thinsrv;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
@@ -89,6 +93,14 @@ const u32 TsFileRename = 0x4C;
 const u32 TsDirCreate = 0x4D;
 const u32 TsFileSetMeta = 0x4E;
 const u32 TsTimeGet = 0x50;
+const u32 TsNetOpen = 0x70;
+const u32 TsNetClose = 0x72;
+const u32 TsNetRead = 0x73;
+const u32 TsNetWrite = 0x75;
+const u32 TsNetTcp = 1;
+const u32 TsNetUdp = 2;
+const u32 TsCapNet = 0x20;
+const u32 TsErrIo = 12;
 const u32 TsDeleteDir = 1;
 const u32 TsMetaAttr = 1;
 const u32 TsCapTime = 2;
@@ -116,6 +128,8 @@ const u32 BlockBytes = 1008;        // The most a FILE_READ gives
 const u32 ReadsInFlight = 4;
 const u32 TimeoutTicks = 10;         // 500 ms, as StubOS waits
 const u32 Tries = 6;
+const u32 NetOpenTries = 24;        // 12 s: ThinServer looks the name up and
+                                    // connects (up to 2 s) before it answers
 const u32 PingTicks = 40;           // 2 s at 50 ms a tick; leases are 60 s. In
                                     // psim a tick is simulated time, several
                                     // times slower than the server's clock
@@ -171,6 +185,11 @@ bool hWritable[16];
 u8 hPath[4096];         // PathBytes for each handle, NUL-ended
 u8 pathA[256];          // The paths of a call with no handle, as ThinServer takes them
 u8 pathB[256];
+
+// The open connections: ThinServer's handle for each
+const u32 MaxNets = 16;             // As many as thinsrv lets a session have
+bool nUsed[16];
+u32 nServer[16];
 
 // The processes' windows (phase 8, step 4): session s is process s - 1's.
 // Whether it is open, the person has closed it, and its input (a ring each)
@@ -494,9 +513,10 @@ u32 transact(u32 msgType, u32 bytes) {
     return status;
 }
 
+u32 sends = Tries;                  // How many times transactOnce sends
 u32 transactOnce(u32 msgType, u32 bytes) {
     u32 s = nextSeq();
-    for (u32 t : 0..Tries) {
+    for (u32 t : 0..sends) {
         send(msgType, s, bytes);
         u32 start = HwTicks();
         while (await(start, TimeoutTicks)) {
@@ -529,6 +549,9 @@ void forgetHandles() {
     sessionGen = (sessionGen + 1) & 0xFFFFFF;
     for (u32 i : 0..MaxHandles) {
         hUsed[i] = false;
+    }
+    for (u32 i : 0..MaxNets) {
+        nUsed[i] = false;
     }
 }
 
@@ -601,6 +624,9 @@ pub bool start(u32 ip, u32 port) {
     }
     for (u32 i : 0..MaxHandles) {
         hUsed[i] = false;
+    }
+    for (u32 i : 0..MaxNets) {
+        nUsed[i] = false;
     }
     u32 status = transact(TsSessionOpen, putOpen());
     up = status == 0 && rxType() == TsSessionOpenResp;
@@ -906,6 +932,116 @@ pub void drain() {
     while (HwEmpty(abi.PmChanCore0Io) == 0) {
         if (receive()) found();
     }
+}
+
+// ---------------------------------------------------------------------------
+// The network proxy (phase 12, step 6; PM-736, PM-737)
+// ---------------------------------------------------------------------------
+
+// Whether the server has a network proxy (THINS_CAP_NET_PROXY)
+pub bool hasNet() {
+    return up && (caps & TsCapNet) != 0;
+}
+
+// A ThinServer error of a connection as a PmErr or a DeviceErr
+u32 netErr(u32 status) {
+    if (status == TsErrIo) return abi.PmErrNoConnection;
+    return deviceErr(status);
+}
+
+// The index of connection `nh`, or MaxNets when it isn't open
+u32 netSlot(u32 nh) {
+    u32 i = nh & 0xFF;
+    if (i == 0 || i > MaxNets || (nh >> 8) != sessionGen) return MaxNets;
+    if (!nUsed[i - 1]) return MaxNets;
+    return i - 1;
+}
+
+// Connects to `host` (a name or an address) and `port`, by TCP or UDP: a
+// handle for the calls below, and the error. The server answers when it is
+// connected, and nobody else until then.
+pub (u32, u32) netOpen(string host, u32 port, bool udp) {
+    if (!up) return (0, abi.DeviceErrHWError);
+    u32 h = MaxNets;
+    for (u32 i : 0..MaxNets) {
+        if (!nUsed[i] && h == MaxNets) h = i;
+    }
+    if (h == MaxNets) return (0, abi.DeviceErrFull);
+    u32 n = host.len;
+    if (udp) {
+        put16(0, TsNetUdp);
+    } else {
+        put16(0, TsNetTcp);
+    }
+    put16(2, port);
+    put16(4, 0);
+    put16(6, n);
+    for (u32 i : 0..n) {
+        tx[8 + i] = host[i];
+    }
+    tx[8 + n] = 0;
+    sends = NetOpenTries;
+    u32 status = transact(TsNetOpen, 8 + ((n + 1) & 0xFFFE));
+    sends = Tries;
+    if (status != 0) return (0, netErr(status));
+    nServer[h] = rx16(0);
+    nUsed[h] = true;
+    return ((sessionGen << 8) | (h + 1), abi.DeviceErrNone);
+}
+
+pub u32 netClose(u32 nh) {
+    u32 h = netSlot(nh);
+    if (h == MaxNets) return abi.DeviceErrHWError;
+    nUsed[h] = false;
+    if (!up) return abi.DeviceErrNone;
+    put16(0, nServer[h]);
+    return netErr(transact(TsNetClose, 2));
+}
+
+// What has come on connection `nh`, at most a block, into `buf`: its bytes,
+// 1 when the other side has closed it (and everything before has been
+// read), and the error. 0 bytes, 0 and no error: nothing has come yet.
+pub (u32, u32, u32) netRead(u32 nh, u8 buf[]) {
+    u32 h = netSlot(nh);
+    if (h == MaxNets || !up) return (0, 0, abi.DeviceErrHWError);
+    u32 want = buf.len;
+    if (want > BlockBytes) want = BlockBytes;
+    put16(0, nServer[h]);
+    put16(2, want);
+    u32 status = transact(TsNetRead, 4);
+    if (status != 0) return (0, 0, netErr(status));
+    u32 n = rx16(2);
+    if (n > want) n = want;
+    for (u32 i : 0..n) {
+        buf[i] = rxByte(4 + i);
+    }
+    u32 ended = 0;
+    if ((rxFlags() & TsFlagEof) != 0) ended = 1;
+    return (n, ended, abi.DeviceErrNone);
+}
+
+// Sends `data` on connection `nh`: the bytes taken, fewer when it can't take
+// more for now, and the error
+pub (u32, u32) netWrite(u32 nh, u8 data[]) {
+    u32 h = netSlot(nh);
+    if (h == MaxNets || !up) return (0, abi.DeviceErrHWError);
+    u32 done = 0;
+    while (done < data.len) {
+        u32 n = data.len - done;
+        if (n > BlockBytes) n = BlockBytes;
+        put16(0, nServer[h]);
+        put16(2, n);
+        for (u32 j : 0..n) {
+            tx[4 + j] = data[done + j];
+        }
+        if (n % 2 == 1) tx[4 + n] = 0;
+        u32 status = transact(TsNetWrite, 4 + ((n + 1) & 0xFFFE));
+        if (status != 0) return (done, netErr(status));
+        u32 took = rx16(2);
+        done = done + took;
+        if (took < n) break;
+    }
+    return (done, abi.DeviceErrNone);
 }
 
 // ---------------------------------------------------------------------------

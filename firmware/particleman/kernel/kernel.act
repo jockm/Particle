@@ -1394,6 +1394,7 @@ void wakeForStop(u32 core) {
             reply(core, pipeWaitHead[core], pipeWaitBytes[core], 0, 0);     // It is in the pipe
         }
     }
+    netStop(core);
     if (sleepTicks[core] != 0) {
         sleepTicks[core] = 0;
         procState[core] = ProcRunning;
@@ -1548,7 +1549,7 @@ bool givable(u32 core, u32 h, u32 end) {
     u32 s = slotOf(core, h);
     if (s == 0) return false;
     u32 kind = procKind[s - 1];
-    return kind == HFile || kind == end || (kind == HClock && end == HPipeRead);
+    return kind == HFile || kind == HNet || kind == end || (kind == HClock && end == HPipeRead);
 }
 
 // Process `from`'s handle `h` becomes process `to`'s slot `slot`
@@ -1686,6 +1687,8 @@ void serveReadSlot(u32 core, u32 head, u32 s, u32 room) {
         reply(core, head, 0, abi.DeviceErrContainer, 0);
     } else if (kind == HPipeRead) {
         servePipeRead(core, head, dh, room);
+    } else if (kind == HNet) {
+        serveNetRead(core, head, dh, room);
     } else if (kind != HFile) {
         reply(core, head, 0, abi.PmErrBadHandle, 0);
     } else if (isTask(core)) {
@@ -1708,16 +1711,144 @@ void serveOutput(u32 core, u32 head, u32 w, u32 bytes) {
     for (u32 i : 0..bytes) {
         outBytes[i] = reqByte(i);
     }
+    if (procKind[s] == HNet) {
+        serveNetWrite(core, head, procFile[s], bytes, true);
+        return;
+    }
     (u32 n, u32 err) = devWrite(procDev[s], procFile[s], outBytes[..bytes]);
     if (err == abi.DeviceErrNone && n < bytes) err = abi.DeviceErrFull;
     reply(core, head, n, err, 0);
-    if (err != abi.DeviceErrNone && stopAsked[w] == 0) {
+    if (err != abi.DeviceErrNone) outputFailed(core, err);
+}
+
+// What process `core` prints can't be written: it is stopped (stopWriter)
+void outputFailed(u32 core, u32 err) {
+    u32 w = writerOf(core);
+    if (stopAsked[w] == 0) {
         putProc(w);
         puts(": its output can't be written (error ");
         putDec(err);
         puts("), so it is stopped\n");
         stopWriter(core);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Connections (phase 12, step 6; PM-736, PM-737): /device/thinsrv/net/tcp/
+// HOST/PORT and .../udp/HOST/PORT, which ThinServer makes from its machine.
+// A handle of kind HNet, the driver's connection in its procFile. ThinServer
+// never waits, so the kernel does: a read with nothing there, or a write the
+// connection can't take whole, is tried again on every tick, and its process
+// is answered when it is done. The others go on meanwhile.
+// ---------------------------------------------------------------------------
+
+const u32 NetNoWait = 0;
+const u32 NetWaitRead = 1;
+const u32 NetWaitWrite = 2;             // PmCallWrite
+const u32 NetWaitOutput = 3;            // A console write that goes to it
+u32 netWait[20];
+u32 netWaitOn[20];                      // The driver's connection
+u32 netWaitHead[20];
+u32 netWaitBytes[20];                   // A read's room, or a write's bytes
+u32 netWaitDone[20];                    // Of a write: the bytes sent
+u32 netWaitMem[20];                     // and all of it, in core 0's heap
+
+void serveNetRead(u32 core, u32 head, u32 conn, u32 room) {
+    u32 n = room;
+    if (n > DataBytes) n = DataBytes;
+    if (stopAsked[core] != 0) {
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+    } else if (n == 0) {
+        reply(core, head, 0, 0, 0);
+    } else if (!netGive(core, head, conn, n)) {
+        procState[core] = ProcWaitingForOs;
+        netWait[core] = NetWaitRead;
+        netWaitOn[core] = conn;
+        netWaitHead[core] = head;
+        netWaitBytes[core] = n;
+    }
+}
+
+// What has come, at most `room` bytes, as `core`'s answer, or the end (0
+// bytes) or an error; false, with no answer, when nothing has come yet
+bool netGive(u32 core, u32 head, u32 conn, u32 room) {
+    (u32 n, u32 ended, u32 err) = thinsrv.netRead(conn, replyBytes[..room]);
+    if (n == 0 && ended == 0 && err == abi.DeviceErrNone) return false;
+    procState[core] = ProcRunning;
+    reply(core, head, n, err, n);
+    return true;
+}
+
+// The first `bytes` of outBytes to connection `conn`; `output`: they are
+// what `core` prints
+void serveNetWrite(u32 core, u32 head, u32 conn, u32 bytes, bool output) {
+    (u32 n, u32 err) = thinsrv.netWrite(conn, outBytes[..bytes]);
+    u32 mem = 0;
+    if (err == abi.DeviceErrNone && n < bytes) {
+        mem = HwAlloc(bytes);
+        if (mem == 0) err = abi.PmErrNoMemory;
+    }
+    if (mem == 0) {
+        reply(core, head, n, err, 0);
+        if (output && err != abi.DeviceErrNone) outputFailed(core, err);
+        return;
+    }
+    for (u32 i : n..bytes) {
+        poke8(mem + i, outBytes[i]);
+    }
+    procState[core] = ProcWaitingForOs;
+    netWait[core] = NetWaitWrite;
+    if (output) netWait[core] = NetWaitOutput;
+    netWaitOn[core] = conn;
+    netWaitHead[core] = head;
+    netWaitBytes[core] = bytes;
+    netWaitDone[core] = n;
+    netWaitMem[core] = mem;
+}
+
+// On a tick: the reads and writes that wait, tried again. The foreground
+// process gets a Ctrl-C as a byte in raw mode, and can't read it while it
+// waits here (the shell's own cat): it ends the wait.
+void checkNets() {
+    if (netWait[consoleOwner] != NetNoWait && conMode[consoleOwner] == abi.PmConsoleRaw && takeStop() != 0) {
+        puts("^C\n");
+        netStop(consoleOwner);
+    }
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (netWait[p] == NetWaitRead) {
+            if (netGive(p, netWaitHead[p], netWaitOn[p], netWaitBytes[p])) netWait[p] = NetNoWait;
+        } else if (netWait[p] != NetNoWait) {
+            u32 left = netWaitBytes[p] - netWaitDone[p];
+            for (u32 i : 0..left) {
+                outBytes[i] = peek8(netWaitMem[p] + netWaitDone[p] + i);
+            }
+            (u32 n, u32 err) = thinsrv.netWrite(netWaitOn[p], outBytes[..left]);
+            netWaitDone[p] = netWaitDone[p] + n;
+            if (n == left || err != abi.DeviceErrNone) {
+                bool output = netWait[p] == NetWaitOutput;
+                netForget(p);
+                procState[p] = ProcRunning;
+                reply(p, netWaitHead[p], netWaitDone[p], err, 0);
+                if (output && err != abi.DeviceErrNone) outputFailed(p, err);
+            }
+        }
+    }
+}
+
+// Process `p` waits on no connection any more
+void netForget(u32 p) {
+    if (netWait[p] >= NetWaitWrite) HwFree(netWaitMem[p]);
+    netWait[p] = NetNoWait;
+}
+
+// A stop for process `p`: its wait ends, with PmErrInterrupted
+void netStop(u32 p) {
+    if (netWait[p] == NetNoWait) return;
+    u32 done = 0;
+    if (netWait[p] >= NetWaitWrite) done = netWaitDone[p];
+    netForget(p);
+    procState[p] = ProcRunning;
+    reply(p, netWaitHead[p], done, abi.PmErrInterrupted, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1731,6 +1862,8 @@ void serveOutput(u32 core, u32 head, u32 w, u32 bytes) {
 //   /device/thinsrv            files, clock, and console when the server has one
 //   /device/thinsrv/files/...  ThinServer's files, as /boot
 //   /device/thinsrv/clock      the time, as text
+//   /device/thinsrv/net/tcp/HOST/PORT, and udp: a connection (when the
+//                              server has a network proxy)
 // One device shows its jobs as its top-level names (PM-657). The ThinServer
 // driver is built in (PM-633); the serial port is the kernel's console.
 // ---------------------------------------------------------------------------
@@ -1908,6 +2041,12 @@ const u32 NsThinsrv = 4;                // /device/thinsrv
 const u32 NsClock = 5;                  // /device/thinsrv/clock
 const u32 NsSerial = 6;                 // /device/serial
 const u32 NsConsole = 7;                // /device/thinsrv/console
+const u32 NsNet = 8;                    // /device/thinsrv/net
+const u32 NsNetProto = 9;               // /device/thinsrv/net/tcp and /udp
+const u32 NsNetConn = 10;               // .../HOST/PORT: netHost, netPort, netUdp
+string netHost[256];
+u32 netPort = 0;
+bool netUdp = false;
 
 // A process's handle: a ThinServer file or container (the driver's handle in
 // procFile), one of the tree's own containers (its Ns in procFile, the next
@@ -1917,6 +2056,7 @@ const u32 HDir = 2;
 const u32 HClock = 3;
 const u32 HPipeRead = 4;                // A pipe's ends: procFile is the pipe
 const u32 HPipeWrite = 5;
+const u32 HNet = 6;                     // A connection: procFile is the driver's
 u32 procKind[200];
 u32 procPos[200];
 u32 procDev[200];                       // An HFile's device: 0 ThinServer, or a loaded driver
@@ -2023,6 +2163,33 @@ bool absUnderDrv(u32 d) {
     return absLen == dev.len + n || absPath[dev.len + n] == 47;
 }
 
+// What absPath, under /device/thinsrv/net, names. HOST/PORT needn't exist:
+// opening it tells.
+u32 classifyNet() {
+    u32 at = 19;                                        // After ".../net"
+    if (absLen == at) return NsNet;
+    netUdp = absUnder("/device/thinsrv/net/udp");
+    if (!netUdp && !absUnder("/device/thinsrv/net/tcp")) return NsNone;
+    at = at + 4;
+    if (absLen == at) return NsNetProto;
+    at = at + 1;
+    u32 n = 0;
+    while (at < absLen && absPath[at] != 47) {
+        netHost[n] = absPath[at];
+        n = n + 1;
+        at = at + 1;
+    }
+    netHost[n] = 0;
+    netPort = 0;
+    if (at == absLen) return NsNone;
+    for (u32 i : at + 1..absLen) {
+        if (absPath[i] < 48 || absPath[i] > 57 || netPort > 6553) return NsNone;
+        netPort = netPort * 10 + absPath[i] - 48;
+    }
+    if (netPort == 0 || netPort > 65535) return NsNone;
+    return NsNetConn;
+}
+
 // What absPath names (an Ns value)
 u32 classify() {
     nsDev = 0;
@@ -2043,6 +2210,7 @@ u32 classify() {
     if (absIs("/device/thinsrv")) return NsThinsrv;
     if (absIs("/device/thinsrv/clock")) return NsClock;
     if (absIs("/device/thinsrv/console") && thinsrv.hasConsole()) return NsConsole;
+    if (absUnder("/device/thinsrv/net") && thinsrv.hasNet()) return classifyNet();
     if (absUnder("/device/thinsrv/files")) {
         filesFrom(21);
         return NsFiles;
@@ -2057,7 +2225,7 @@ u32 lookup(u32 p) {
 }
 
 bool nsContainer(u32 ns) {
-    return ns == NsRoot || ns == NsDevices || ns == NsThinsrv;
+    return ns == NsRoot || ns == NsDevices || ns == NsThinsrv || ns == NsNet || ns == NsNetProto;
 }
 
 // Entry `i` of one of the tree's own containers: its name in entryBuf, and
@@ -2104,6 +2272,16 @@ bool treeEntry(u32 ns, u32 i) {
         } else if (i == 2 && thinsrv.hasConsole()) {
             entryBuf.name = "console";
             kind = abi.DeviceEntryOther1;
+        } else if (thinsrv.hasNet() && (i == 2 || (i == 3 && thinsrv.hasConsole()))) {
+            entryBuf.name = "net";
+        } else {
+            return false;
+        }
+    } else if (ns == NsNet) {
+        if (i == 0) {
+            entryBuf.name = "tcp";
+        } else if (i == 1) {
+            entryBuf.name = "udp";
         } else {
             return false;
         }
@@ -2174,6 +2352,13 @@ u32 fileOf(u32 core, u32 h) {
         return (free, abi.DeviceErrNone);
     }
     if (ns == NsNone) return (0, abi.DeviceErrNotFound);
+    if (ns == NsNetConn && !container) {
+        (u32 conn, u32 err) = thinsrv.netOpen(netHost, netPort, netUdp);
+        if (err != abi.DeviceErrNone) return (0, err);
+        procFile[s] = conn;
+        procKind[s] = HNet;
+        return (free, abi.DeviceErrNone);
+    }
     if (create) return (0, abi.DeviceErrExists);
     if (nsContainer(ns)) {
         if (!container) return (0, abi.DeviceErrContainer);
@@ -2201,6 +2386,7 @@ u32 closeSlot(u32 s) {
         procFile[s - 1] = 0;
         return devClose(procDev[s - 1], dh);
     }
+    if (kind == HNet) return thinsrv.netClose(procFile[s - 1]);
     if (kind == HPipeRead || kind == HPipeWrite) closePipeEnd(procFile[s - 1], kind == HPipeRead);
     return abi.DeviceErrNone;
 }
@@ -2285,7 +2471,7 @@ void serveMeta(u32 core, u32 head, u32 bytes, u32 room) {
     } else {
         metaBuf.size = 0;
         metaBuf.canRead = true;
-        metaBuf.canWrite = false;
+        metaBuf.canWrite = ns == NsNetConn;
         metaBuf.entryType = nsType(ns);
     }
     replyWord(abi.PmMetaInfoSizeOffset, metaBuf.size);
@@ -2647,6 +2833,7 @@ void serveProcesses(u32 core, u32 head, u32 room) {
 
 // A process ended: its files are closed (PM-639)
 void closeFiles(u32 core) {
+    netForget(core);
     pipeWait[core] = PipeNoWait;
     for (u32 i : 0..SlotsEach) {
         u32 s = core * SlotsEach + i;
@@ -2823,6 +3010,8 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         u32 ps = slotOf(core, a2);
         if (ps != 0 && procKind[ps - 1] == HPipeWrite) {
             servePipeWrite(core, head, procFile[ps - 1], bytes, false);
+        } else if (ps != 0 && procKind[ps - 1] == HNet) {
+            serveNetWrite(core, head, procFile[ps - 1], bytes, false);
         } else if (dh == 0) {
             u32 err = abi.PmErrBadHandle;
             if (ps != 0) err = abi.DeviceErrReadOnly;
@@ -5311,6 +5500,7 @@ u32 main() {
             lostNews();
             checkStops();
             checkSleeps();
+            checkNets();
             continue;
         }
         HwMask();

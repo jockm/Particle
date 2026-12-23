@@ -277,6 +277,7 @@ const int PmErrNotRunning = 39; // No program runs on that core (PmCallKill).
 const int PmErrNoChannel = 40; // The caller has no channel free to give a child (PmCallChannel).
 const int PmErrTimedOut = 41; // What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot).
 const int PmErrPipeClosed = 42; // Nothing reads the pipe any more: its end to read is closed.
+const int PmErrNoConnection = 43; // A connection (/device/thinsrv/net) couldn't be made, or was lost.
 
 // ImageHeader: The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.
 const int PmImageMagicOffset = 0; // PmImageMagic. (4 bytes)

@@ -266,17 +266,18 @@
 .define PmLoadMore 1    ; Another PmLoad follows this one's image: the stub loads it too before it starts the program.
 
 ; OsErrors: Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 are passed through).
-.define PmErrBadCall     32    ; Unknown call number.
-.define PmErrBadHandle   33    ; The handle isn't open in this process.
-.define PmErrBadArgument 34    ; An argument is out of range (a length over the buffer, say).
-.define PmErrNoFreeCore  35    ; No worker is free to run a program, or no task slot in core 0 for a mini program.
-.define PmErrNoMemory    36    ; The image or its stack doesn't fit the core's memory.
-.define PmErrBadImage    37    ; The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits).
-.define PmErrInterrupted 38    ; The call was cut short by a stop request.
-.define PmErrNotRunning  39    ; No program runs on that core (PmCallKill).
-.define PmErrNoChannel   40    ; The caller has no channel free to give a child (PmCallChannel).
-.define PmErrTimedOut    41    ; What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot).
-.define PmErrPipeClosed  42    ; Nothing reads the pipe any more: its end to read is closed.
+.define PmErrBadCall      32    ; Unknown call number.
+.define PmErrBadHandle    33    ; The handle isn't open in this process.
+.define PmErrBadArgument  34    ; An argument is out of range (a length over the buffer, say).
+.define PmErrNoFreeCore   35    ; No worker is free to run a program, or no task slot in core 0 for a mini program.
+.define PmErrNoMemory     36    ; The image or its stack doesn't fit the core's memory.
+.define PmErrBadImage     37    ; The image's header is wrong (magic, version, checksum, bounds or required CAPS0 bits).
+.define PmErrInterrupted  38    ; The call was cut short by a stop request.
+.define PmErrNotRunning   39    ; No program runs on that core (PmCallKill).
+.define PmErrNoChannel    40    ; The caller has no channel free to give a child (PmCallChannel).
+.define PmErrTimedOut     41    ; What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot).
+.define PmErrPipeClosed   42    ; Nothing reads the pipe any more: its end to read is closed.
+.define PmErrNoConnection 43    ; A connection (/device/thinsrv/net) couldn't be made, or was lost.
 
 ; ImageHeader: The header at the start of every image: programs, modules and PARTICLE.OS (modules.md 7.2). Little-endian; offsets are bytes from the image's start.
 .define PmImageMagicOffset           0    ; PmImageMagic. (4 bytes)

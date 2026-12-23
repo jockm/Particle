@@ -938,6 +938,7 @@ void fileFailed(string cmd, string p, u32 err) {
     say(": ");
     sayFileError(err);
     say("\n");
+    if (err == abi.PmErrInterrupted) status = abi.PmExitStopped;    // Ends a script too
 }
 
 void sayFileError(u32 e) {
@@ -963,6 +964,10 @@ void sayFileError(u32 e) {
         say("the device failed (error 7)");
     } else if (e == abi.DeviceErrFull) {
         say("the device is full");
+    } else if (e == abi.PmErrNoConnection) {
+        say("no connection");
+    } else if (e == abi.PmErrInterrupted) {
+        say("stopped");
     } else {
         say("error ");
         sayDec(e);
@@ -1201,7 +1206,7 @@ void cat() {
             fileFailed("cat", pathA, err);
             break;
         }
-        if (n < DataBytes || outError != abi.DeviceErrNone) break;
+        if (n == 0 || outError != abi.DeviceErrNone) break;
     }
     data.destroyArray();
     particleman.close(h);
@@ -1226,7 +1231,7 @@ void writeCmd(bool append) {
             fileFailed(cmd, pathA, abi.DeviceErrContainer);
             return;
         }
-        if (te == abi.DeviceErrNone) {
+        if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
             u32 de = particleman.delete(pathA);
             if (de != abi.DeviceErrNone) {
                 fileFailed(cmd, pathA, de);
@@ -1258,7 +1263,7 @@ u32 copyFile() {
     (u32 from, u32 e) = particleman.open(pathA, 0);
     if (e != abi.DeviceErrNone) return e;
     (u32 kind, u32 te) = typeOf(pathB);
-    if (te == abi.DeviceErrNone) {
+    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
         u32 de = particleman.delete(pathB);
         if (de != abi.DeviceErrNone) {
             particleman.close(from);
@@ -1279,7 +1284,7 @@ u32 copyFile() {
             (u32 w, u32 we) = particleman.writeFile(to, data, n);
             err = we;
         }
-        if (n < DataBytes) break;
+        if (n == 0) break;
     }
     data.destroyArray();
     particleman.close(to);
@@ -1305,11 +1310,12 @@ bool twoPaths(string cmd) {
     return true;
 }
 
-// cp <from> <to>: a file, onto a file or into a directory
+// cp <from> <to>: a file, onto a file or into a directory; or what comes on
+// a connection, or to one
 void cp() {
     if (!twoPaths("cp")) return;
     (u32 kind, u32 e) = typeOf(pathA);
-    if (e == abi.DeviceErrNone && kind != abi.DeviceEntryRegular) e = abi.DeviceErrContainer;
+    if (e == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) e = abi.DeviceErrContainer;
     if (e != abi.DeviceErrNone) {
         fileFailed("cp", pathA, e);
         return;
@@ -1554,7 +1560,7 @@ u32 freeWorkers() {
     (u32 kind, u32 te) = typeOf(pathOut);
     u32 size = infoWord(abi.PmMetaInfoSizeOffset);
     if (te == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) return (0, abi.DeviceErrContainer);
-    if (te == abi.DeviceErrNone && !outAdds) {
+    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular && !outAdds) {
         u32 de = particleman.delete(pathOut);
         if (de != abi.DeviceErrNone) return (0, de);
     }

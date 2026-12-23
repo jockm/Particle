@@ -215,6 +215,7 @@ verify(abi.PmErrNotRunning == 39, "abi.PmErrNotRunning should be 39");
 verify(abi.PmErrNoChannel == 40, "abi.PmErrNoChannel should be 40");
 verify(abi.PmErrTimedOut == 41, "abi.PmErrTimedOut should be 41");
 verify(abi.PmErrPipeClosed == 42, "abi.PmErrPipeClosed should be 42");
+verify(abi.PmErrNoConnection == 43, "abi.PmErrNoConnection should be 43");
 verify(abi.PmImageMagicOffset == 0, "abi.PmImageMagicOffset should be 0");
 verify(abi.PmImageEntryBranchOffset == 4, "abi.PmImageEntryBranchOffset should be 4");
 verify(abi.PmImageFormatVersionOffset == 8, "abi.PmImageFormatVersionOffset should be 8");

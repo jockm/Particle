@@ -86,6 +86,7 @@ As built (phase 12, step 2; PM-725 to PM-727), pipelines and files:
 * **The keys** go to the program that reads them: the first, usually, but in `cat file | more` it is `more`. Ctrl-C stops every program of the pipeline.
 * **A program whose reader has ended** is stopped the next time it prints (`exit 0x0000FF03`): `grep x big.txt | more`, then `q`.
 * **The exit lines** of a pipeline's programs come when the last of them has ended.
+* A connection is a file too: `cat /device/thinsrv/net/tcp/HOST/PORT`, `cmd > /device/thinsrv/net/tcp/HOST/PORT` ([network.md, 10.4](network.md#network-proxy)). `>` and `>>` do the same there.
 * `wc`, `grep`, `roff`, `tail` and `more` read their input when they are given no file; `more` and `man` print plainly when their output isn't the console.
 
 The kernel's side is in [contracts.md](contracts.md#the-process-calls) (`PmCallPipe`, `PmCallRun`). `make test-particleman-pipe THINSRV=...` types about 60 of them.

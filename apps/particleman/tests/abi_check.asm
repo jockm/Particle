@@ -628,6 +628,9 @@
 .if (PmErrPipeClosed) ^ (42)
     TRAP    15
 .endif
+.if (PmErrNoConnection) ^ (43)
+    TRAP    15
+.endif
 .if (PmImageMagicOffset) ^ (0)
     TRAP    15
 .endif

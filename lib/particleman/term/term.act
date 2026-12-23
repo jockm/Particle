@@ -116,6 +116,8 @@ pub void putError(u32 e) {
         case abi.DeviceErrNotEmpty:    puts("not empty");
         case abi.DeviceErrHWError:     puts("the device didn't answer");
         case abi.DeviceErrFull:        puts("the device is full");
+        case abi.PmErrNoConnection:    puts("no connection");
+        case abi.PmErrInterrupted:     puts("stopped");
         default:
             puts("error ");
             putNum(e);

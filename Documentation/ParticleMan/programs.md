@@ -87,6 +87,7 @@ A tool given no file reads its input: what is typed, or the pipe or the file the
 | `tail` | `tail [-n count] [file ...]` | The last lines (10); reads a file twice, so it keeps nothing; without a file, its input (`ls \| tail`) |
 | `find` | `find [dir] [-name pattern] [-type f\|d]` | Walks the tree; reads each directory and closes it before going into its subdirectories, as a process has 8 handles |
 | `diff` | `diff file1 file2` | The classic format (`2c2`, `3a4`, `12d13`). Keeps a hash and an offset a line (as many as memory holds), finds the longest common subsequence with Hirschberg's method in two rows of scores, and reads the changed lines again to print them |
+| `fetch` | `fetch URL [FILE]` | Gets a file from a web server (HTTP/1.0, through `/device/thinsrv/net`) and prints it, or saves it; follows up to 5 redirects; `http` only, as ThinServer's proxy has no encryption (phase 12, step 6; PM-738) |
 | `more` | `more [file ...]` | Without a file, its input (`ls \| more`). A file that fits is printed; a longer one is shown on the alternate screen: Space, `b`, Enter, `k`, the arrows, Page Up and Down, `g`, `G`, Home, End, `n` (the next file), `q` |
 
 | `roff` | `roff [-w width] [-n] [file ...]` | Formats runoff source with the `roff` package: Mr OS's directives (`.fi`, `.nf`, `.br`, `.sp`, `.bp`, `.in`, `.ti`, `.ce`, `.rm`, `.bo`, `.ul`, `.sh`, `.\"`); bold and underline are ANSI sequences, which `-n` leaves out |
@@ -153,7 +154,7 @@ Phase 11 of [Road to ParticleMan](../road_to_particleman.md) gives ParticleMan t
 | **The system** | | | |
 | `reboot` | Stops every program and starts the whole system again, from StubOS | `reboot.a4` | A new OS call, with a timeout (PM-704) |
 
-Left out (PM-701): `fetch` (needs ThinServer's network proxy, not built: [network.md, 10.4](network.md#104-what-particleman-asked-thinserver-for)); `act4c`, `act4c_sh`, `asm`, `mbuild` (ParticleMan's toolchain is the Action compiler on the host; one on the board is a project of its own); `mul` (an interpreter: shell scripting is in phase 12); `gemm_fp4`, `mlp_fp4`, `dot_f16` (MicroRISC4's FP4 and FP16 hardware; ParticleMan's cores have none); `csp_farm`, `csp_sq` (`farm` already does that), `fibers`, `ui_demo` (`counter` already does that).
+Left out (PM-701): `fetch` (it needed ThinServer's network proxy; made in phase 12, step 6, above); `act4c`, `act4c_sh`, `asm`, `mbuild` (ParticleMan's toolchain is the Action compiler on the host; one on the board is a project of its own); `mul` (an interpreter: shell scripting is in phase 12); `gemm_fp4`, `mlp_fp4`, `dot_f16` (MicroRISC4's FP4 and FP16 hardware; ParticleMan's cores have none); `csp_farm`, `csp_sq` (`farm` already does that), `fibers`, `ui_demo` (`counter` already does that).
 
 ## Adding one
 
