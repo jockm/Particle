@@ -20,8 +20,8 @@ Documentation/road_to_ghz.md, and are not copied here.
 ## Phase 12 backlog: software and OS, first
 - [x] 12.1 Monitors: started from `boot.cfg`; the log monitor; the sleep call; tested on the board (22 Dec 2026).
 - [x] 12.2 Pipelines in the shell, and `>`, `>>`, `<`; tested on the board (22 Dec 2026).
-- [ ] 12.3 Shell scripting (ACTIVE.md).
-- [ ] The ThinServer console and switching to it (610): already in psim (PM-635; the shell's `console`); to try on the board.
+- [x] 12.3 Shell scripting, variables and quotes; tested on the board (22 Dec 2026).
+- [ ] 12.4 The ThinServer console and switching to it (610): already in psim (PM-635; the shell's `console`); to try on the board (ACTIVE.md).
 - [ ] Discovery.
 - [ ] DHCP.
 - [ ] The network proxy.
