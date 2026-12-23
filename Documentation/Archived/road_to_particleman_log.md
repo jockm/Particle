@@ -27,6 +27,7 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Found on the way, by `test-particleman-hdl-shell`: the kernel stopped reading the keys when a message was read before its notify was counted (`HwGotMessage`, `HwStream`); older than this step, and only timing.
 - **Phase 12, step 3 - Shell scripts (22 Dec 2026):** `.do` scripts with `if`, `while`, `exit` and arguments, run by the shell itself; `$name`, `$status`, quotes and `set n = $n + 1` at the prompt too (PM-728 to PM-731). `make test-particleman-script` PASS, and tested on the Pano G2.
   Found on the way, in the Action compiler: `destroyArray()` on a global array freed a wrong address (`test_heap_global_array_free.act`); a big module's data now goes in the middle of its code.
+- **Phase 12, step 4 - The ThinServer console (22 Dec 2026):** the shell in ThinServer's window on the Pano G2, there and back (`console`); when thinsrv stops answering, the kernel looks for it every 5 s and opens its session again (PM-732); the log monitor keeps what it can't write meanwhile. `make test-particleman-lost` PASS, and tested on the Pano G2.
 - **Compiler Optimization Track (PM-706):** Completed in `road_to_fast_action.md` (OPT-2: `sieve` 3.81x faster, `checkers` search 1.52x faster).
 
 ## Key Settled Decisions Index (A-K, 595-610, PM-611..PM-710)
@@ -37,6 +38,6 @@ Append-only log of completed phases and settled decisions. Do not read during no
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
-- Per-core timer (410), preemption, ThinServer console switching, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
+- Per-core timer (410), preemption, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
 - NoC folded mesh topology and ParticleMan cluster on psim's NoC model (PM-631).
 - Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).

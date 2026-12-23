@@ -21,9 +21,8 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.1 Monitors: started from `boot.cfg`; the log monitor; the sleep call; tested on the board (22 Dec 2026).
 - [x] 12.2 Pipelines in the shell, and `>`, `>>`, `<`; tested on the board (22 Dec 2026).
 - [x] 12.3 Shell scripting, variables and quotes; tested on the board (22 Dec 2026).
-- [ ] 12.4 The ThinServer console and switching to it (610): already in psim (PM-635; the shell's `console`); to try on the board (ACTIVE.md).
-- [ ] Discovery.
-- [ ] DHCP.
+- [x] 12.4 The ThinServer console, switching to it, and a thinsrv that goes away and comes back; tested on the board (22 Dec 2026).
+- [ ] 12.5 Discovery and DHCP (ACTIVE.md).
 - [ ] The network proxy.
 - [ ] A proper executable format, like ELF (596).
 - [ ] A linking loader (596).
