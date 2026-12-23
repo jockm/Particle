@@ -35,6 +35,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Memory on Pano G2 rev C (PM-617, PM-618, PM-709, PM-710):** Private DRAM per core starting at `0x00000000` via I/D caches + additive `memWait` in `CpuConfig`; ROM boot copy at reset; 10 cores total (Core 0 + I/O + 8 workers).
 - **Modules & Drivers:** `.mod` format, max 64 KiB, R12 dispatch index, `host` allocator import, 14-call `device` interface; ThinServer stays built-in until needed.
 - **Build & Config:** `PM_BOARD` selects board (`panog2c`); local overrides in gitignored `local.mk` (from `local.mk.example`).
+- **Phase 12, Step 5 - Discovery and DHCP (22 Dec 2026):** The I/O core gets the board's address by DHCP and renews it (PM-734), StubOS waits for it up to 10 s (PM-735) and `list` shows every thinsrv that answers (PM-733); StubOS takes only real answers (PM-718). The full system's bitstream now starts with `bootdev=thinsrv` (`PM_PANO_BOOT`; it was `mem`), and `thinsrv_lan.toml` serves every address.
+  Key results: `test-particleman-dhcp` PASS (psim) and `test-particleman-hdl-shell` PASS (Verilator), and on the Pano G2 the board boots from power-on to the shell with nothing typed (192.168.0.128 by DHCP).
+  Left: on the board `list` showed the one thinsrv twice (its hello most likely reached the Mac on two interfaces); to be fixed with the next board build.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

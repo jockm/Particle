@@ -22,8 +22,8 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.2 Pipelines in the shell, and `>`, `>>`, `<`; tested on the board (22 Dec 2026).
 - [x] 12.3 Shell scripting, variables and quotes; tested on the board (22 Dec 2026).
 - [x] 12.4 The ThinServer console, switching to it, and a thinsrv that goes away and comes back; tested on the board (22 Dec 2026).
-- [ ] 12.5 Discovery and DHCP (ACTIVE.md).
-- [ ] The network proxy.
+- [x] 12.5 Discovery and DHCP: power-on to the shell with nothing typed; tested on the board (22 Dec 2026).
+- [ ] 12.6 The network proxy (ACTIVE.md).
 - [ ] A proper executable format, like ELF (596).
 - [ ] A linking loader (596).
 - [ ] A software MMU (boot_and_memory.md).

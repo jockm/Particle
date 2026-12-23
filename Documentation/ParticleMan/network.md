@@ -70,7 +70,7 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 | 6 | Long names in `FILE_LIST` (a flag) | Names longer than 32 bytes | Done |
 | 7 | `FILE_SETMETA` (`0x4E`); the modification time in `FILE_STAT_RESP` (always sent) | The driver's `setMeta` and `meta` | Done |
 | 8 | `SERVER_HELLO` (`0x01`, reply `0x02`) | StubOS finding the server when `ip` isn't set | Done |
-| 9 | A network proxy | `/device/thinsrv/net` | Numbers reserved (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`); not built yet |
+| 9 | A network proxy | `/device/thinsrv/net` | Done in thinsrv (`NET_OPEN` to `NET_WRITE_RESP`, `0x70`–`0x76`, `THINS_CAP_NET_PROXY`: TCP and UDP sockets, opened from thinsrv's machine). ParticleMan: phase 12, step 6 |
 | 10 | A serial console | `/device/thinsrv/console` (section [6.5](kernel.md#65-the-console)) | Done in thinsrv (`THINS_CAP_CONSOLE`; its protocol document still lists it as reserved): `CONSOLE_ATTACH` (a flags word, bit 0 a terminal reset), `DETACH`, `TX` (a length, a reserved word, the bytes); `RX` comes from the server with `ACK_REQ`, sent again every 150 ms until acknowledged. ParticleMan: phase 6, step 3b, done: `console=thinsrv` (PM-635) |
 
 Proposed (phase 8, step 5, and phase 12, step 1), not yet sent to the ThinServer team:
