@@ -86,7 +86,7 @@ particleman-help:
 	@echo "  make test-particleman-script THINSRV=... - Phase 12: scripts, variables and quotes at the shell"
 	@echo "  make test-particleman-lost THINSRV=... - Phase 12: the console on thinsrv from the shell, and a thinsrv that goes away and comes back"
 	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
-	@echo "  make particleman-pano-tree PM_PANO_WORKERS=8 - The boot tree for the Pano G2, its kernel built for the board's workers"
+	@echo "  make particleman-pano-tree - The boot tree for the Pano G2"
 	@echo "                              (thinsrv serves it on the LAN with apps/particleman/thinsrv/thinsrv_lan.toml)"
 	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
@@ -999,12 +999,12 @@ VERILATOR       ?= verilator
 # the kernel prints its bring-up traces (BoardTrace)
 PM_PANO_TRACE ?= 0
 # PM_PANO_WORKERS: how many workers (PM-710: 8 for the full system, with
-# PM_PANO_DDR=1). The kernel is then built for them (-D LastWorker)
+# PM_PANO_DDR=1). Only for the bitstream: the kernel asks the hardware how
+# many there are (CPUINFO; PM-739)
 PM_PANO_WORKERS ?= 3
 # The kernel's -D settings for the board, and the core 0 image it goes in:
 # the tested one when there are none
-PM_PANO_KDEFS := $(strip $(if $(filter 0,$(PM_PANO_TRACE)),,-D BoardTrace=1) \
-	$(if $(filter 3,$(PM_PANO_WORKERS)),,-D LastWorker=$(shell expr 1 + $(PM_PANO_WORKERS))))
+PM_PANO_KDEFS := $(if $(filter 0,$(PM_PANO_TRACE)),,-D BoardTrace=1)
 PM_PANO_KDIR  := $(if $(PM_PANO_KDEFS),$(PM_PANO_BLD)/kernel,$(PM_KERNEL_BUILD_DIR))
 # PM_PANO_BOOT: what the board boots by itself at power-on, StubOS's first
 # bootdev: thinsrv (the shell; the full system's), or mem (the kernel test in
@@ -1024,9 +1024,8 @@ pm_kernel_build = mkdir -p $(1) && \
 	cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(1)/KERNEL.OS > $(1)/core0.bin
 
 # The board's boot tree (phase 10, step 4): a copy of particleman-boot-tree's
-# with PARTICLE.OS built for the board's workers (PM_PANO_KDEFS: give the
-# PM_PANO_WORKERS the bitstream was built with). The tree the tests use keeps
-# its own kernel. thinsrv_lan.toml serves this folder, and the board may write
+# with PARTICLE.OS built with PM_PANO_KDEFS (the traces). The tree the tests
+# use keeps its own kernel. thinsrv_lan.toml serves this folder, and the board may write
 # in it, so it is copied over, not emptied first: files made on the board stay.
 PM_PANO_TREE := $(PANO_BLD)/boot_tree
 PM_PANO_OS   := $(PM_PANO_BLD)/shell
@@ -1043,7 +1042,7 @@ define pm_board_tree
 endef
 particleman-pano-tree: particleman-boot-tree
 	$(call pm_board_tree,$(PM_PANO_OS),$(PM_PANO_TREE),$(PM_PANO_KDEFS))
-	@echo "The board's boot tree: $(PM_PANO_TREE), its kernel for $(PM_PANO_WORKERS) workers"
+	@echo "The board's boot tree: $(PM_PANO_TREE)"
 
 # The board is PM_BOARD (above). PM_PANO_PHY=reset keeps the PHY in reset,
 # the system on the clock pin's 25 MHz (step 1); otherwise the PHY leaves
@@ -1201,9 +1200,12 @@ test-particleman-hdl: test-particleman-kernel particleman-firmware
 # The full system on DDR2 (PM_PANO_DDR=1 PM_PANO_WORKERS=8's design): core 0
 # and 8 workers each in its slice behind its caches, each one's image copied
 # in at reset, a model of each controller's port in place of MIG's (phase 10,
-# step 3); the kernel built for 8 workers
+# step 3); the kernel finds its 8 workers
 test-particleman-hdl-ddr: test-particleman-kernel particleman-firmware
-	$(call pm_hdl_test,$(PM_HDL_SIM_DIR)_ddr,--dram --workers 8, with DDR2 and 8 workers,-D LastWorker=9)
+	$(call pm_hdl_test,$(PM_HDL_SIM_DIR)_ddr,--dram --workers 8, with DDR2 and 8 workers,)
+	@if [ -f $(PM_HDL_SIM_DIR)_ddr/console.txt ]; then \
+		grep -qF "10 cores, 8 of them workers" $(PM_HDL_SIM_DIR)_ddr/console.txt || \
+		{ echo "[FAIL] the kernel didn't find 8 workers"; exit 1; }; fi
 
 # The shell on the same hardware (PM-716): sim/tb_particleman_net.cpp serves
 # the boot tree over its Ethernet, as thinsrv does, and types at the console.
@@ -1215,10 +1217,10 @@ PM_HDL_SHELL_DIR := $(PM_HDL_SIM_DIR)_shell
 test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the shell on ParticleMan's hardware, over its Ethernet, in Verilator (a few minutes)"
-	$(call pm_board_tree,$(PM_HDL_SHELL_DIR)/os,$(PM_HDL_SHELL_DIR)/root,-D LastWorker=9)
+	$(call pm_board_tree,$(PM_HDL_SHELL_DIR)/os,$(PM_HDL_SHELL_DIR)/root,)
 	@if ! command -v $(VERILATOR) > /dev/null; then \
 		echo "[SKIP] ParticleMan shell on the hardware: no $(VERILATOR) (it is in OSS CAD Suite; or give VERILATOR=...)"; exit 0; fi; \
-	$(call pm_kernel_build,$(PM_HDL_SHELL_DIR)/kernel,-D LastWorker=9) && \
+	$(call pm_kernel_build,$(PM_HDL_SHELL_DIR)/kernel,) && \
 	(cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart --sim \
 		--core0 ../../$(PM_HDL_SHELL_DIR)/kernel/core0.bin --worker ../../$(PM_STUB_BOARD_BIN) --io ../../$(PM_IO_NET_BIN) \
 		--out ../../$(PM_HDL_SHELL_DIR) --clock-hz 1000000 --baud 100000 --dram --workers 8) && \
@@ -1230,9 +1232,13 @@ test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particl
 		--after "type a line" --button \
 		--after "boots in 2 s" --type '\n' \
 		--after "stubos> " --type 'set bootdev=thinsrv\n' \
+		--after "stubos> " --type 'list\n' \
+		--after "  192.168.0.121  " --type '' \
+		--after "  192.168.0.122  " --type '' \
 		--after "stubos> " --type 'boot\n' \
 		--after "the board's address (DHCP): 192.168.0.200" --type '' \
 		--after "found thinsrv at 192.168.0.121" --type '' \
+		--after "10 cores, 8 of them workers" --type '' \
 		--after "ParticleMan is up" --type 'hello\n' \
 		--after "exit 0x00000000" --type 'mandel\n' \
 		--after "mandel: 32 iterations, 3 workers" --type 'cat os/boot.cfg | wc -l\n' \

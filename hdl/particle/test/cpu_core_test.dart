@@ -214,6 +214,7 @@ _h: BBRA    _h
           enableWaitHalt: false,
           enableLoadOverlap: true,
           enableWideFetch: true,
+          systemCores: 10,
         ));
     await h.start();
     await h.runToHalt();
@@ -223,7 +224,7 @@ _h: BBRA    _h
     expect(st.reg(3), equals(5), reason: 'CORE_ID');
     expect(st.reg(4), equals(8192), reason: 'TCM_BYTES');
     expect(st.reg(5), equals(40000), reason: 'CLOCK_KHZ');
-    expect(st.reg(6), equals(0x0802), reason: 'COUNTS');
+    expect(st.reg(6), equals(0x0A0802), reason: 'COUNTS');
     // all but the multiplier (bit 0), shadow bank (4) and WAIT/HALT (7);
     // load overlap (9) and wide fetch (10) on
     expect(st.reg(7), equals(0x0002 | 0x0004 | 0x0008 | 0x0020 | 0x0040 |

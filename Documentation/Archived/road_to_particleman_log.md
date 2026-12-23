@@ -39,6 +39,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `test-particleman-dhcp` PASS (psim) and `test-particleman-hdl-shell` PASS (Verilator), and on the Pano G2 the board boots from power-on to the shell with nothing typed (192.168.0.128 by DHCP).
   Left: on the board `list` showed the one thinsrv twice (its hello most likely reached the Mac on two interfaces); to be fixed with the next board build.
 
+- **Phase 12, Step 6 - The network proxy (23 Dec 2026):** A program opens `/device/thinsrv/net/tcp/HOST/PORT` or `udp` as a file, and thinsrv makes the connection (PM-736); a read waits, and Ctrl-C ends it (PM-737); `fetch` gets a file from a web server (PM-738).
+  Key results: `test-particleman-net` PASS (psim, the real thinsrv), and on the Pano G2 `fetch http://example.com/` and lines typed in `nc` both arrive.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, discovery, DHCP, network proxy, ELF/linking loader, software MMU.

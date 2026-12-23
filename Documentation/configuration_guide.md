@@ -39,6 +39,7 @@ The configuration is declared in `hdl/particle/lib/cpu_config.dart` and passed t
 | `enableUlx3sFtdiUart` | `true` | Include the ULX3S on-board FTDI UART (not used by `ParticleSingleCoreTop`, which always has it) |
 | `ulx3sUartFifoChannel` | `0` | FIFO channel of the FTDI UART (not used: `ParticleSingleCoreTop` puts it on channel 0) |
 | `systemClockHz` | `25000000` | The core's clock: what `CPUINFO CLOCK_KHZ` reports (in kHz), and what the board designs work the UART baud divisors out from. `withClockHz(hz)` gives a copy of a configuration with another clock (Parcore's top does that for each core). `ParticleSingleCoreTop` defaults to 35 MHz (the ULX3S's PLL); the Pano G2 builds give 25 MHz |
+| `systemCores` | `0` | The number of cores in the system, counted up to the highest core number: what `CPUINFO COUNTS` reports in bits 23:16. 0 means it isn't said. ParticleMan's designs give it, and its kernel finds its workers with it (PM-739) |
 | `enableAuxGpioUart` | `true` | Include the auxiliary UART on the GPIO header pins (not used by `ParticleSingleCoreTop`, which always has it) |
 | `auxUartFifoChannel` | `1` | FIFO channel of the auxiliary UART (not used: `ParticleSingleCoreTop` puts it on channel 1) |
 | `auxUartDefaultBaud` | `115200` | Baud rate of the auxiliary UART. The core has no MMIO bus yet, so it can't be changed at run time |

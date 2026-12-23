@@ -89,6 +89,15 @@ void main() {
       expect(c.cpu(2).tcmSizeBytes, equals(64 * 1024));
     });
 
+    test('every core says how many cores there are, up to the last worker\'s (PM-739)', () {
+      const small = ParticleManConfig.panoG2Step1;
+      expect(small.cpu(0).cpuinfoCounts >> 16, equals(5));
+      const full = ParticleManConfig(workers: 8, ioCore: true, dram: true);
+      for (final core in full.ringOrder) {
+        expect(full.cpu(core).cpuinfoCounts >> 16, equals(10));
+      }
+    });
+
     test('what it refuses', () {
       for (final bad in [
         const ParticleManConfig(workers: 0),

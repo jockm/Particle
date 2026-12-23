@@ -10,7 +10,8 @@ frame device, whose network has a DHCP server (dhcp.json) or none
    refuses it and gives 10.0.2.16: the I/O core asks for each by itself while
    StubOS waits at its prompt, and StubOS shows the one in use. The first
    DISCOVER and the first REQUEST get lost, and are sent again.
-3. `list` shows both servers. `boot thinsrv` takes the first, though the
+3. `list` shows a server once, though two answers come from its address (the
+   hardware's test has two addresses). `boot thinsrv` takes the first, though the
    second answers the same broadcast later, and though the first sends a
    message of its own with the sequence number of StubOS's next request.
 
@@ -114,7 +115,7 @@ def main(argv):
     servers = Servers()
     servers.start()
     port = ("type", f"set port={servers.port}\n")
-    both = ["10.0.2.2  First server", "10.0.2.2  Second", "stubos> "]
+    both = ["10.0.2.2  First server\nstubos> "]
     ok = run("no DHCP server", psim, without, [
         port, ("type", "list\n"),
         "no address: no DHCP server answered", "stubos> ",

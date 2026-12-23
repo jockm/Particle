@@ -160,6 +160,11 @@ class CpuConfig {
   /// Default baud rate for the auxiliary UART (e.g. 115200)
   final int auxUartDefaultBaud;
 
+  /// The number of cores in the system the core is in, counted up to the
+  /// highest core number: what CPUINFO COUNTS reports in bits 23:16. 0: not
+  /// said (PM-739).
+  final int systemCores;
+
   const CpuConfig({
     this.trapTableBase = 0x00000100,
     this.trapStrideBytes = 16,
@@ -189,6 +194,7 @@ class CpuConfig {
     this.enableUlx3sFtdiUart = true,
     this.ulx3sUartFifoChannel = 0,
     this.systemClockHz = 25000000,
+    this.systemCores = 0,
     this.enableAuxGpioUart = true,
     this.auxUartFifoChannel = 1,
     this.auxUartDefaultBaud = 115200,
@@ -261,16 +267,17 @@ class CpuConfig {
         enableUlx3sFtdiUart: enableUlx3sFtdiUart,
         ulx3sUartFifoChannel: ulx3sUartFifoChannel,
         systemClockHz: systemClockHz ?? this.systemClockHz,
+        systemCores: systemCores,
         enableAuxGpioUart: enableAuxGpioUart,
         auxUartFifoChannel: auxUartFifoChannel,
         auxUartDefaultBaud: auxUartDefaultBaud,
       );
 
   /// CPUINFO COUNTS: the FIFO channels in bits 7:0, log2 of the FIFO depth
-  /// in 15:8 (0 without FIFOs).
+  /// in 15:8 (0 without FIFOs), the system's cores in 23:16 (0: not said).
   int get cpuinfoCounts {
     final depthLog2 = fifoDepth <= 1 ? 0 : (fifoDepth - 1).bitLength;
-    return (fifoChannels & 0xFF) | (depthLog2 << 8);
+    return (fifoChannels & 0xFF) | (depthLog2 << 8) | ((systemCores & 0xFF) << 16);
   }
 
   /// CPUINFO CAPS0: one bit per option (CPUINFO_HAS_* in lib/common.inc).

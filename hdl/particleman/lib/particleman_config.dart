@@ -98,6 +98,11 @@ class ParticleManConfig {
   /// The workers' cores
   List<int> get workerCores => [for (var i = 0; i < workers; i++) firstWorker + i];
 
+  /// The number of cores, counted up to the last worker's (core 1 too when
+  /// it is left out): what CPUINFO COUNTS reports, and where the kernel gets
+  /// its workers from (PM-739)
+  int get systemCores => firstWorker + workers;
+
   /// The cores on the ring, in its order
   List<int> get ringOrder => [0, if (ioCore) ioCoreId, ...workerCores];
 
@@ -148,6 +153,7 @@ class ParticleManConfig {
           enableImmBextr: false,
           enableWideFetch: true,
           systemClockHz: clockHz,
+          systemCores: systemCores,
         )
       : _withDram(core, CpuConfig(
         coreId: core,
@@ -156,6 +162,7 @@ class ParticleManConfig {
         enableAuxGpioUart: false,
         enableWideFetch: true,
         systemClockHz: clockHz,
+        systemCores: systemCores,
       ));
 
   /// A core on DDR2 waits for its caches (memWait, PM-709)

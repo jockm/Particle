@@ -54,6 +54,7 @@
 .define AddressPollMs 20      ; 10 seconds
 .define ListMs        1000    ; `list` ends when no server answers for so long
 .define NameBytes     48      ; The most of a server's name it shows
+.define ShownServers  8       ; The servers it remembers having shown
 .define SlotBytes     16      ; A read in flight: busy, offset, bytes, seq
 .define RxWords       272     ; The longest message kept: 1,088 bytes
 .define OsRoomMargin  0x1000  ; Kept free above PARTICLE.OS for its stack
@@ -263,7 +264,8 @@ _NetStart:
 
 ; ---------------------------------------------------------------------------
 ; _ListServers: shows the address and the name of every ThinServer that
-; answers a broadcast SERVER_HELLO (PM-733). Changes R1-R13.
+; answers a broadcast SERVER_HELLO (PM-733), once: one that is on the network
+; twice (by cable and Wi-Fi) gets the broadcast twice. Changes R1-R13.
 ; ---------------------------------------------------------------------------
 _ListServers:
     PUSH32  R14
@@ -283,6 +285,26 @@ _ListServers:
     LD8     R1, (R13)
     SUB     R1, TsHelloResp
     BBRA.NZ R1, .lsNext
+    LDI     R13, _rxBuf + 4               ; Shown already?
+    LD32    R1, (R13)
+    LDI     R2, _shown
+    LD      R3, R11
+.lsSeen:
+    FBRA.Z  R3, .lsNew
+    LD32    R4, (R2)
+    XOR     R4, R1
+    BRA.Z   R4, .lsNext
+    ADD     R2, 4
+    SUB     R3, 1
+    BBRA    .lsSeen
+.lsNew:
+    LDI     R4, ShownServers
+    LD      R3, R11
+    SLT     R3, R4
+    FBRA.Z  R3, .lsShow
+    ST32    (R2), R1
+    ADD     R11, 1
+.lsShow:
     LDI     R2, _sIndent
     RCALL   _PutStr
     LDI     R13, _rxBuf + 4
@@ -308,7 +330,6 @@ _ListServers:
 .lsNamed:
     LDI     R1, 10
     FIFO.W  R1, R0
-    LDI     R11, 1
     BRA     .lsNext
 .lsEnd:
     BRA.NZ  R11, .lsDone
