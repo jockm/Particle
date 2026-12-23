@@ -5,7 +5,8 @@ order.
 
   stubos_test.py PSIM STUBOS_BIN STUBOS_BOOTMEM_BIN PARTICLE_OS
 
-1. A session (SESSION): the countdown stopped by the first key, then help,
+1. A session (SESSION), at 100 kHz, as `list` waits 10 s for an address
+   here (no I/O core): the countdown stopped by the first key, then help,
    list, env and set, mistakes, then bootdev set to mem and boot, which runs
    the test OS (R1=0x600D). (Booting from thinsrv needs the I/O core:
    boot_test.py.)
@@ -42,6 +43,7 @@ EXPECT_SESSION = [
     "stubos> list",
     "thinsrv  ThinServer at ip (found by a broadcast if not set) and port",
     "mem      PARTICLE.OS already in memory at 0x2000",
+    "no address: no DHCP server answered",
     "stubos> env",
     "bootdev=thinsrv",
     "port=9000",
@@ -105,7 +107,7 @@ def run(name, cmd, stdin, expect, forbid=()):
 def main(argv):
     psim, stubos, stubos_bootmem, os_image = argv
     load = ["--load", f"{os_image}@0x2000"]
-    ok = run("a session", [psim, "--console-input", *load, stubos], SESSION, EXPECT_SESSION,
+    ok = run("a session", [psim, "--console-input", "--clock-khz", "100", *load, stubos], SESSION, EXPECT_SESSION,
              forbid=["port=9000\nip=127.0.0.1"])
     ok = run("the autoboot", [psim, "--console-input", "--clock-khz", "100", *load, stubos_bootmem],
              "", EXPECT_AUTOBOOT, forbid=["stubos> "]) and ok

@@ -6,40 +6,39 @@ typed at StubOS's prompt before it boots (network.md 10.1, 11.1;
 boot_and_memory.md 4). Tested in psim and on the Pano G2.
 
 ## Constraints
-- No code until the questions below are agreed.
-- Software before hardware (PM-719, PM-720). No changes in `hdl/`. StubOS and the I/O core's firmware are in the bitstream, so this step ends with a board build.
+- Software before hardware (PM-719, PM-720). No changes in the design (`hdl/`); only its testbench changed. StubOS and the I/O core's firmware are in the bitstream, so this step ends with a board build.
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - Pure ASCII; CamelCase.
 - The tested kernel stays `LastWorker = 4` (psim); the board's is built with `-D LastWorker=9` (`make particleman-pano-tree`).
 - psim changes additive only; compiler changes pass `make bench-action`.
 - Never run anything on the user's machines: give commands. Questions continue at PM-736 (PM-713 open).
 
-## What exists
-- `bootdev` is `thinsrv` by default, and StubOS boots from it by itself after 2 s. On the Pano G2 that fails only because `myip` and `netmask` aren't set: they are typed at each power-on. With DHCP it would boot with nothing typed.
-- With `ip` not set, StubOS finds thinsrv by a broadcast (`SERVER_HELLO`), and takes the first that answers.
-- thinsrv answers only the addresses in its allowlist, 192.168.0.200 in `thinsrv_lan.toml`: an address from DHCP must be one that thinsrv allows.
-- The I/O core takes a broadcast datagram while the board has no address (io_net.asm), and its firmware uses 2.5 KiB of 8.
-- StubOS must fit in 8 KiB, and has about 860 bytes of code left.
+## Decided (22 Dec 2026)
+- PM-733 A: `list` at StubOS's prompt also shows every thinsrv that answers. Booting takes the first; `set ip=...` chooses.
+- PM-734 A: the I/O core does DHCP, and renews the address by itself.
+- PM-735 A: after 10 s without an address StubOS says so and gives its prompt. With `myip` set, DHCP isn't used.
+- `thinsrv_lan.toml` serves every address (`enforce_allowlist = false`), so the router needn't reserve one.
 
-## Questions
-- PM-733: what discovery adds to the broadcast StubOS sends already.
-- PM-734: which part of ParticleMan speaks DHCP.
-- PM-735: what happens when no DHCP server answers.
+## Built
+- `io_net.asm`: DHCP (network.md 11.1), 3,964 of 8,192 bytes. The kernel is unchanged: its Config without `myip` keeps the address.
+- StubOS (boot_and_memory.md 4.3): the wait for the address, `list`, and only real answers taken (PM-718; also a second thinsrv's late answer). About 180 bytes are left, for its stack.
+- The full system's bitstream now has StubOS with `bootdev=thinsrv` (`PM_PANO_BOOT`): until now it had `bootdev=mem`, the kernel test. `boot mem` still runs that.
+- psim's `frame_device` has a DHCP server (`dhcp`, `dhcp_lease`, `dhcp_lose`); so has the Verilator testbench.
 
 ## Tasks
-- [ ] Agree PM-733 to PM-735; write the design in network.md and boot_and_memory.md
-- [ ] DHCP, and what else PM-733 decides
-- [ ] StubOS ignores the messages thinsrv sends by itself (PM-718: window events, typed keys: no `IS_REPLY` flag), in `_Recv`
-- [ ] Tests in psim (`frame_device` plays the DHCP server), then in Verilator
-- [ ] A board build; then on the board
+- [x] Agree PM-733 to PM-735; the design in network.md and boot_and_memory.md
+- [x] DHCP, `list`, and PM-718's fix
+- [x] Tests in psim and in Verilator
+- [ ] The tests on the Mac
+- [ ] A board build; then on the board: power on and type nothing; `list`; `reboot`
 - [ ] Record; archive; next step from ROADMAP.md
 
 ## Verification
 ```
-./runtest test-particleman-stubos test-particleman-boot test-particleman-psim test-particleman-files test-particleman-lost test-particleman-hdl-shell
+./runtest test-particleman-abi test-particleman-psim test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-files test-particleman-lost test-particleman-hdl-shell
 ```
 
 ## Current State / Blockers
 - 12.4 done (22 Dec 2026): the ThinServer console, tested on the board.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
-- Blockers: PM-733 to PM-735.
+- Blockers: none.

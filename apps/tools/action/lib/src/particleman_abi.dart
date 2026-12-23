@@ -399,10 +399,10 @@ const int PmNetPortLocalMask = 0xFFFF; // 16 bits, before shifting.
 // NetKind: Values of an I/O-core message's Kind.
 const int PmNetKindDatagram = 1; // A UDP datagram, in either direction.
 const int PmNetKindConfig = 2; // Core 0 to I/O core: set the addresses (PmNetConfig layout).
-const int PmNetKindStatus = 3; // I/O core to core 0: link and address status.
+const int PmNetKindStatus = 3; // I/O core to core 0: link and address status. The answer to a Config, and sent again whenever DHCP changes the address.
 
 // NetConfig: The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in network order packed little-endian (192.168.1.2 is 0x0201A8C0).
-const int PmNetConfigMyIpOffset = 0; // The board's IPv4 address (StubOS's myip). (4 bytes)
+const int PmNetConfigMyIpOffset = 0; // The board's IPv4 address (StubOS's myip); 0: the I/O core gets one by DHCP, or keeps the one it has (PM-734). (4 bytes)
 const int PmNetConfigNetmaskOffset = 4; // netmask (4 bytes)
 const int PmNetConfigGatewayOffset = 8; // gateway (4 bytes)
 const int PmNetConfigMacLowOffset = 12; // First four bytes of the MAC address. (4 bytes)
@@ -412,6 +412,6 @@ const int PmNetConfigBytes = 24; // Bytes in all.
 
 // NetStatus: The payload of a PmNetKindStatus message. Offsets are bytes.
 const int PmNetStatusLinkUpOffset = 0; // 1 when the Ethernet link is up. (4 bytes)
-const int PmNetStatusMyIpOffset = 4; // The address in use (0 before a PmNetKindConfig). (4 bytes)
+const int PmNetStatusMyIpOffset = 4; // The address in use (0: none yet). (4 bytes)
 const int PmNetStatusDroppedOffset = 8; // Datagrams dropped since the last status (no room, or for an unknown port). (4 bytes)
 const int PmNetStatusBytes = 12; // Bytes in all.

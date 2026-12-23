@@ -399,10 +399,10 @@
 ; NetKind: Values of an I/O-core message's Kind.
 .define PmNetKindDatagram 1    ; A UDP datagram, in either direction.
 .define PmNetKindConfig   2    ; Core 0 to I/O core: set the addresses (PmNetConfig layout).
-.define PmNetKindStatus   3    ; I/O core to core 0: link and address status.
+.define PmNetKindStatus   3    ; I/O core to core 0: link and address status. The answer to a Config, and sent again whenever DHCP changes the address.
 
 ; NetConfig: The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in network order packed little-endian (192.168.1.2 is 0x0201A8C0).
-.define PmNetConfigMyIpOffset    0    ; The board's IPv4 address (StubOS's myip). (4 bytes)
+.define PmNetConfigMyIpOffset    0    ; The board's IPv4 address (StubOS's myip); 0: the I/O core gets one by DHCP, or keeps the one it has (PM-734). (4 bytes)
 .define PmNetConfigNetmaskOffset 4    ; netmask (4 bytes)
 .define PmNetConfigGatewayOffset 8    ; gateway (4 bytes)
 .define PmNetConfigMacLowOffset  12    ; First four bytes of the MAC address. (4 bytes)
@@ -412,7 +412,7 @@
 
 ; NetStatus: The payload of a PmNetKindStatus message. Offsets are bytes.
 .define PmNetStatusLinkUpOffset  0    ; 1 when the Ethernet link is up. (4 bytes)
-.define PmNetStatusMyIpOffset    4    ; The address in use (0 before a PmNetKindConfig). (4 bytes)
+.define PmNetStatusMyIpOffset    4    ; The address in use (0: none yet). (4 bytes)
 .define PmNetStatusDroppedOffset 8    ; Datagrams dropped since the last status (no room, or for an unknown port). (4 bytes)
 .define PmNetStatusBytes         12    ; Bytes in all.
 

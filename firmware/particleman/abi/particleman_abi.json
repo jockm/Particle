@@ -1759,7 +1759,7 @@
         {
           "name": "PmNetKindStatus",
           "value": 3,
-          "doc": "I/O core to core 0: link and address status."
+          "doc": "I/O core to core 0: link and address status. The answer to a Config, and sent again whenever DHCP changes the address."
         }
       ]
     },
@@ -1773,7 +1773,7 @@
         {
           "name": "MyIp",
           "bytes": 4,
-          "doc": "The board's IPv4 address (StubOS's myip)."
+          "doc": "The board's IPv4 address (StubOS's myip); 0: the I/O core gets one by DHCP, or keeps the one it has (PM-734)."
         },
         {
           "name": "Netmask",
@@ -1817,7 +1817,7 @@
         {
           "name": "MyIp",
           "bytes": 4,
-          "doc": "The address in use (0 before a PmNetKindConfig)."
+          "doc": "The address in use (0: none yet)."
         },
         {
           "name": "Dropped",

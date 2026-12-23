@@ -6,7 +6,8 @@
 //              (hdl/particleman/lib/particleman_mii_mac.dart) and plays the
 //              network the board is on: one host, which answers ARP for every
 //              address but the board's, answers ping, and carries UDP to and
-//              from real sockets on 127.0.0.1. So the I/O core's ARP, IP, UDP
+//              from real sockets on 127.0.0.1. With "dhcp" it is a DHCP server
+//              too (PM-734). So the I/O core's ARP, IP, UDP
 //              and ICMP code runs in psim as on the board, against a real
 //              thinsrv. Off unless a cluster file asks for it ("frame_device").
 // =============================================================================
@@ -80,6 +81,16 @@ class FrameDevice {
   /// Pings to send the board once it has an address (a test of its ICMP)
   final int pings;
 
+  /// DHCP: the addresses it gives the board, one after another (none: no
+  /// server), and for how many seconds. Each is renewed once; asked for the
+  /// second time, it is refused and the next one offered (the last is kept).
+  final List<List<int>> dhcp;
+  final int dhcpLease;
+
+  /// Which of the board's DHCP messages get lost, counted from 1
+  final List<int> dhcpLose;
+  int _dhcpAt = 0, _dhcpRenewed = 0, _dhcpSeen = 0;
+
   RawDatagramSocket? _socket;
   final List<int> _out = [];
   final Queue<int> _inWords = Queue();
@@ -140,7 +151,10 @@ class FrameDevice {
       this.portFile,
       this.hostMac = const [0x02, 0, 0, 0, 0, 0x02],
       this.hostIp = const [10, 0, 2, 2],
-      this.pings = 0});
+      this.pings = 0,
+      this.dhcp = const [],
+      this.dhcpLease = 86400,
+      this.dhcpLose = const []});
 
   int get port => _socket?.port ?? 0;
 
@@ -250,6 +264,10 @@ class FrameDevice {
       final dport = (body[2] << 8) | body[3];
       final ulen = (body[4] << 8) | body[5];
       final payload = Uint8List.fromList(body.sublist(8, ulen.clamp(8, body.length)));
+      if (dport == 67) {
+        if (dhcp.isNotEmpty) _dhcp(payload, src);
+        return;
+      }
       _boardPortFor[dport] = sport;
       _lastBoardPort = sport;
       // The host and broadcasts are 127.0.0.1; any other address is itself
@@ -274,6 +292,74 @@ class FrameDevice {
         _ping();
       }
     }
+  }
+
+  // ---- DHCP: a DISCOVER or a REQUEST from the board ----
+  void _dhcp(Uint8List m, List<int> src) {
+    if (m.length < 241 || m[0] != 1) return;
+    if (dhcpLose.contains(++_dhcpSeen)) {
+      stdout.writeln("[SIM] $label: DHCP: message $_dhcpSeen lost");
+      return;
+    }
+    final options = <int, List<int>>{};
+    for (var i = 240; i < m.length && m[i] != 255;) {
+      if (m[i] == 0) {
+        i++;
+        continue;
+      }
+      if (i + 1 >= m.length || i + 2 + m[i + 1] > m.length) break;
+      options[m[i]] = m.sublist(i + 2, i + 2 + m[i + 1]);
+      i += 2 + m[i + 1];
+    }
+    final kind = options[53]?.first;
+    final ciaddr = m.sublist(12, 16);
+    final renewal = !_same(ciaddr, [0, 0, 0, 0]);
+    var address = dhcp[_dhcpAt];
+    int answer;
+    if (kind == 1) {
+      answer = 2;
+      stdout.writeln("[SIM] $label: DHCP: DISCOVER, ${address.join(".")} offered");
+    } else if (kind == 3) {
+      final wanted = renewal ? ciaddr : options[50] ?? const [];
+      final last = _dhcpAt == dhcp.length - 1;
+      if (!_same(wanted, address) || (renewal && _dhcpRenewed > 0 && !last)) {
+        answer = 6;
+        if (!last) _dhcpAt++;
+        _dhcpRenewed = 0;
+        address = const [0, 0, 0, 0];
+        stdout.writeln("[SIM] $label: DHCP: REQUEST for ${wanted.join(".")} refused");
+      } else {
+        answer = 5;
+        if (renewal) _dhcpRenewed++;
+        stdout.writeln("[SIM] $label: DHCP: REQUEST, ${address.join(".")} "
+            "${renewal ? "renewed" : "given"} for $dhcpLease s");
+      }
+    } else {
+      return;
+    }
+    final o = [
+      53, 1, answer, 54, 4, ...hostIp, //
+      if (answer != 6) ...[
+        51, 4, for (var k = 24; k >= 0; k -= 8) (dhcpLease >> k) & 0xFF, //
+        1, 4, 255, 255, 255, 0, 3, 4, ...hostIp, 6, 8, ...hostIp, 8, 8, 8, 8,
+      ],
+      255,
+    ];
+    final r = Uint8List(240 + (o.length < 60 ? 60 : o.length))
+      ..setRange(0, 4, const [2, 1, 6, 0])
+      ..setRange(4, 8, m, 4)
+      ..setRange(12, 16, answer == 5 ? ciaddr : const [0, 0, 0, 0])
+      ..setRange(16, 20, address)
+      ..setRange(20, 24, hostIp)
+      ..setRange(28, 44, m, 28)
+      ..setRange(236, 240, const [0x63, 0x82, 0x53, 0x63])
+      ..setRange(240, 240 + o.length, o);
+    final n = 8 + r.length;
+    final udp = [0, 67, 0, 68, n >> 8, n & 0xFF, 0, 0, ...r];
+    // A NAK is a broadcast; the rest go to the board's MAC, at its new address
+    final nak = answer == 6;
+    _send(_ether(nak ? const [255, 255, 255, 255, 255, 255] : src, 0x0800,
+        _ipHeader(17, hostIp, nak ? const [255, 255, 255, 255] : address, udp)));
   }
 
   void _learn(List<int> mac, List<int> ip) {

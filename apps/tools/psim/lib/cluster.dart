@@ -228,7 +228,10 @@ class Cluster {
             portFile: portFile == null || File(portFile).isAbsolute ? portFile : "$baseDir/$portFile",
             hostIp: FrameDevice.parseIp((spec["host_ip"] ?? "10.0.2.2") as String),
             hostMac: FrameDevice.parseMac((spec["host_mac"] ?? "02:00:00:00:00:02") as String),
-            pings: _int(spec["pings"] ?? 0, "frame_device pings of core ${ids[i]}"));
+            pings: _int(spec["pings"] ?? 0, "frame_device pings of core ${ids[i]}"),
+            dhcp: [for (final a in (spec["dhcp"] ?? const []) as List) FrameDevice.parseIp(a as String)],
+            dhcpLease: _int(spec["dhcp_lease"] ?? 86400, "frame_device dhcp_lease of core ${ids[i]}"),
+            dhcpLose: [for (final n in (spec["dhcp_lose"] ?? const []) as List) _int(n, "frame_device dhcp_lose of core ${ids[i]}")]);
       } on FormatException catch (e) {
         throw ClusterConfigError("frame_device of core ${ids[i]}: ${e.message}");
       }

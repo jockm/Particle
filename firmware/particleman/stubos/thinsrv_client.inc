@@ -5,13 +5,16 @@
 ;              protocol is ThinServer's docs/ARCHITECTURE_AND_PROTOCOL.md):
 ;              it reads PARTICLE.OS into PmBootPoint through the I/O core.
 ;
-;              1. A Config to the I/O core, from myip, netmask and gateway.
+;              1. A Config to the I/O core, from myip, netmask and gateway,
+;                 and the wait for the board's address: without myip, the I/O
+;                 core gets one by DHCP (PM-734, PM-735).
 ;              2. SERVER_HELLO: to ip if it is set, otherwise a broadcast,
 ;                 and then ip is set to the server that answered (PM-629).
 ;              3. SESSION_OPEN, FILE_OPEN of PARTICLE.OS, then FILE_READs of
 ;                 ReadBytes each, ReadsInFlight at a time (kernel.md, 6.6),
 ;                 then FILE_CLOSE and SESSION_CLOSE.
 ;              A request gets no answer: it is sent again, up to Tries times.
+;              `list` shows every ThinServer that answers a broadcast (PM-733).
 ;
 ; Messages to and from the I/O core are in the PmNet format (contracts.md,
 ; The I/O core): a header word, the remote address, the ports, then the
@@ -38,6 +41,8 @@
 .define TsFileRead        0x45
 .define TsFileReadResp    0x46
 .define TsOpenRead        1
+.define TsIsReply         2       ; In the flags: an answer, not a message of
+                                  ; the server's own
 .define TsErrNotFound     11
 
 .define TsSession     1       ; StubOS's ThinServer session
@@ -45,6 +50,10 @@
 .define ReadsInFlight 4       ; FILE_READs sent before the first answer
 .define TimeoutMs     500     ; How long an answer may take
 .define Tries         6       ; Sends of a request before giving up
+.define AddressPolls  500     ; Waits of AddressPollMs for the board's address:
+.define AddressPollMs 20      ; 10 seconds
+.define ListMs        1000    ; `list` ends when no server answers for so long
+.define NameBytes     48      ; The most of a server's name it shows
 .define SlotBytes     16      ; A read in flight: busy, offset, bytes, seq
 .define RxWords       272     ; The longest message kept: 1,088 bytes
 .define OsRoomMargin  0x1000  ; Kept free above PARTICLE.OS for its stack
@@ -55,28 +64,10 @@
 ; ---------------------------------------------------------------------------
 _BootThinsrv:
     PUSH32  R14
-
-    ; The server's port
-    LDI     R2, _wPort
-    RCALL   _EnvGet
-    BRA.Z   R1, .tsBadPort
-    LD      R2, R1
-    RCALL   _ParseDec
-    BRA.Z   R3, .tsBadPort
-    LD8     R4, (R2)
-    BRA.NZ  R4, .tsBadPort                ; Not all digits
-    LDI     R13, _srvPort
-    ST32    (R13), R1
-
-    ; 1. The I/O core's Config
-    RCALL   _ConfigIo
+    RCALL   _NetStart
     BRA.Z   R1, .tsFail
 
     ; 2. The server: ip, or a broadcast
-    LDI     R1, 0
-    NOT     R1                            ; 255.255.255.255
-    LDI     R13, _srvIp
-    ST32    (R13), R1
     LDI     R13, _found
     ST32    (R13), R0
     LDI     R2, _wIp
@@ -227,10 +218,6 @@ _BootThinsrv:
     LDI     R3, 0
     RCALL   _Transact
     BRA     .tsFail
-.tsBadPort:
-    LDI     R2, _sBadPort
-    RCALL   _PutStr
-    BRA     .tsFail
 .tsBadIp:
     LDI     R2, _sBadIp
     RCALL   _PutStr
@@ -240,6 +227,94 @@ _BootThinsrv:
     RCALL   _PutStr
 .tsFail:
     LDI     R1, 0
+    POP32   R14
+    RRET
+
+; ---------------------------------------------------------------------------
+; _NetStart: the server's port into _srvPort, a broadcast into _srvIp, and
+; the board on the network with an address (_ConfigIo). R1 = 1, or 0 (having
+; said why). Changes R1-R13.
+; ---------------------------------------------------------------------------
+_NetStart:
+    PUSH32  R14
+    LDI     R2, _wPort
+    RCALL   _EnvGet
+    BRA.Z   R1, .nsBadPort
+    LD      R2, R1
+    RCALL   _ParseDec
+    BRA.Z   R3, .nsBadPort
+    LD8     R4, (R2)
+    BRA.NZ  R4, .nsBadPort                ; Not all digits
+    LDI     R13, _srvPort
+    ST32    (R13), R1
+    LDI     R1, 0
+    NOT     R1                            ; 255.255.255.255
+    LDI     R13, _srvIp
+    ST32    (R13), R1
+    RCALL   _ConfigIo
+    POP32   R14
+    RRET
+.nsBadPort:
+    LDI     R2, _sBadPort
+    RCALL   _PutStr
+    LDI     R1, 0
+    POP32   R14
+    RRET
+
+; ---------------------------------------------------------------------------
+; _ListServers: shows the address and the name of every ThinServer that
+; answers a broadcast SERVER_HELLO (PM-733). Changes R1-R13.
+; ---------------------------------------------------------------------------
+_ListServers:
+    PUSH32  R14
+    RCALL   _NetStart
+    BRA.Z   R1, .lsDone
+    LDI     R1, TsHello
+    LDI     R2, 0
+    LDI     R3, 0
+    LDI     R4, 0
+    RCALL   _Send
+    LDI     R11, 0                        ; Servers shown
+.lsNext:
+    LDI     R1, ListMs
+    RCALL   _Recv
+    BRA.Z   R1, .lsEnd
+    LDI     R13, _rxBuf + 13              ; msg_type
+    LD8     R1, (R13)
+    SUB     R1, TsHelloResp
+    BBRA.NZ R1, .lsNext
+    LDI     R2, _sIndent
+    RCALL   _PutStr
+    LDI     R13, _rxBuf + 4
+    LD32    R1, (R13)
+    LDI     R10, 0
+    RCALL   _PutIp
+    LDI     R2, _sIndent
+    RCALL   _PutStr
+    LDI     R2, _rxBuf + 30               ; name_len, the name
+    LD16    R3, (R2)
+    ADD     R2, 2
+    LDI     R4, NameBytes
+    LD      R1, R3
+    SLT     R1, R4
+    FBRA.NZ R1, .lsName
+    LD      R3, R4
+.lsName:
+    FBRA.Z  R3, .lsNamed
+    LD8     R1, (R2++)
+    FIFO.W  R1, R0
+    SUB     R3, 1
+    BBRA    .lsName
+.lsNamed:
+    LDI     R1, 10
+    FIFO.W  R1, R0
+    LDI     R11, 1
+    BRA     .lsNext
+.lsEnd:
+    BRA.NZ  R11, .lsDone
+    LDI     R2, _sNoServers
+    RCALL   _PutStr
+.lsDone:
     POP32   R14
     RRET
 
@@ -447,15 +522,16 @@ _SendRead:
 ; ---------------------------------------------------------------------------
 
 ; _Transact: sends a request (R1 msg_type, R2 session_id, R3 payload bytes,
-; the payload at _txPay) with the next seq (or 1 for a sessionless one), and
+; the payload at _txPay) with the next seq (or 0 for a sessionless one, which
+; no session uses: a second server's late answer isn't the session's), and
 ; waits for the answer with that seq, sending it again after each TimeoutMs,
 ; up to Tries times. R1 = 1 when the answer is in _rxBuf, 0 when none came
 ; (having said so). Changes R1-R13.
 _Transact:
     PUSH32  R14
     LD      R4, R3
-    LDI     R3, 1
-    FBRA.Z  R2, .trSeq                    ; Sessionless: seq 1
+    LDI     R3, 0
+    FBRA.Z  R2, .trSeq                    ; Sessionless: seq 0
     LDI     R13, _seq
     LD32    R3, (R13)
     ADD     R3, 1
@@ -576,8 +652,11 @@ _Send:
 
 ; _Recv: waits up to R1 ms for a datagram from the I/O core, and keeps it in
 ; _rxBuf (its PmNet header, address, ports, then the datagram; the part past
-; RxWords words is dropped). Other messages (a Status) are dropped. R1 = 1
-; when one came, 0 when not. Changes R1-R7, R13.
+; RxWords words is dropped). Only an answer (IS_REPLY) from the server at
+; _srvIp, or from any while that is a broadcast, counts: a message ThinServer
+; sends by itself can have a request's seq (PM-718). A Status leaves the
+; board's address in _myAddr. R1 = 1 when an answer came, 0 when not. Changes
+; R1-R7, R13.
 _Recv:
     LD      R5, R1                        ; ms left
     CPUINFO R6, CPUINFO_CLOCK_KHZ
@@ -617,14 +696,34 @@ _Recv:
     SHIFTR  R1, PmNetKindShift
     AND     R1, PmNetKindMask
     SUB     R1, PmNetKindDatagram
-    BRA.NZ  R1, .rcMs                     ; Not a datagram: wait on
+    FBRA.Z  R1, .rcDatagram
+    LDI     R4, _rxBuf + 12 + PmNetStatusMyIpOffset
+    LD32    R1, (R4)                      ; A Status
+    LDI     R4, _myAddr
+    ST32    (R4), R1
+    BRA     .rcMs                         ; Wait on
+.rcDatagram:
+    LDI     R4, _rxBuf + 14               ; Its flags
+    LD16    R1, (R4)
+    AND     R1, TsIsReply
+    BRA.Z   R1, .rcMs                     ; Not an answer: wait on
+    LDI     R4, _srvIp
+    LD32    R1, (R4)
+    LD      R2, R1
+    NOT     R2
+    FBRA.Z  R2, .rcTake                   ; A broadcast: from any
+    LDI     R4, _rxBuf + 4
+    LD32    R2, (R4)
+    BNE     R1, R2, .rcMs                 ; Another server's
+.rcTake:
     LDI     R1, 1
     RRET
 
 ; _ConfigIo: sends the I/O core a Config from myip, netmask, gateway and mac
-; (0 when not set: for mac, the I/O core's built-in address), and no ticks.
-; R1 = 1, or 0 when one of them isn't an address (having said so). Changes
-; R1-R13.
+; (0 when not set: for mac, the I/O core's built-in address), and no ticks;
+; then waits for the board's address, which without myip the I/O core gets by
+; DHCP. R1 = 1, or 0 when one of them isn't an address, or none came in 10
+; seconds (having said so). Changes R1-R13.
 _ConfigIo:
     PUSH32  R14
     LDI     R8, _txPay
@@ -641,6 +740,8 @@ _ConfigIo:
     RCALL   .ciMac
     BRA.Z   R1, .ciBad
     ST32    (R8++), R0                    ; TickMs: no ticks (it polls)
+    LDI     R13, _myAddr
+    ST32    (R13), R0
     LDI     R13, PmChanCore0Io
     LDI     R1, PmNetConfigBytes | (PmNetKindConfig << PmNetKindShift)
     FIFO.W  R1, R13
@@ -653,6 +754,33 @@ _ConfigIo:
     FIFO.W  R1, R13
     SUB     R4, 1
     BBRA.NZ R4, .ciWord
+    LDI     R11, AddressPolls
+.ciWait:
+    LDI     R1, AddressPollMs
+    RCALL   _Recv
+    LDI     R13, _myAddr
+    LD32    R1, (R13)
+    BRA.NZ  R1, .ciHave
+    SUB     R11, 1
+    BBRA.NZ R11, .ciWait
+    LDI     R2, _sNoAddress
+    RCALL   _PutStr
+    LDI     R1, 0
+    POP32   R14
+    RRET
+.ciHave:
+    LDI     R13, _txPay                   ; myip, or DHCP's: say which it is
+    LD32    R2, (R13)
+    FBRA.NZ R2, .ciDone
+    PUSH32  R1
+    LDI     R2, _sAddress
+    RCALL   _PutStr
+    POP32   R1
+    LDI     R10, 0
+    RCALL   _PutIp
+    LDI     R1, 10
+    FIFO.W  R1, R0
+.ciDone:
     LDI     R1, 1
     POP32   R14
     RRET
@@ -889,6 +1017,10 @@ _PutIp:
 ; Text and state
 ; ---------------------------------------------------------------------------
 _sFound:      .asciz "found thinsrv at "
+_sIndent:     .asciz "  "
+_sNoServers:  .asciz "  no thinsrv answered\n"
+_sAddress:    .asciz "the board's address (DHCP): "
+_sNoAddress:  .asciz "no address: no DHCP server answered (set myip, or boot to try again)\n"
 _sBadPort:    .asciz "boot: port is not a number\n"
 _sBadIp:      .asciz "boot: ip is not an address\n"
 _sBadAddress: .asciz "boot: not an address: "
@@ -910,6 +1042,7 @@ _sTitle:      .asciz "StubOS"         ; Padded to 8 bytes
               .byte  0
 _sOsName:     .asciz "PARTICLE.OS"    ; 12 bytes
 _powers:      .word  10000, 1000, 100, 10, 1
+_myAddr:      .word  0
 _srvIp:       .word  0
 _srvPort:     .word  0
 _found:       .word  0

@@ -42,7 +42,7 @@ StubOS holds the least it takes to boot. It is built with support for the boot d
 | `help`, `?` | A short help message and the commands |
 | `set key=value` | Sets a variable |
 | `env [key]` | Shows a variable, or all of them |
-| `list` | Lists the boot devices StubOS knows (discovered, if it can discover; built in otherwise) |
+| `list` | Lists the boot devices, then every ThinServer on the network that answers, with its address and name (PM-733) |
 | `boot [device]` | Boots from the device, or from `bootdev` |
 
 Variables. The notes have `bootdev` and `ip`. ThinServer also needs the board's own address, so StubOS has more (606):
@@ -52,7 +52,7 @@ Variables. The notes have `bootdev` and `ip`. ThinServer also needs the board's 
 | `bootdev` | The default boot device (`thinsrv` or `sd`) |
 | `ip` | ThinServer's IPv4 address |
 | `port` | ThinServer's UDP port (default 9000) |
-| `myip`, `netmask`, `gateway` | The board's own address, until there is DHCP |
+| `myip`, `netmask`, `gateway` | The board's own address. Not set, the I/O core gets them by DHCP (PM-734); with `myip` set, DHCP isn't used |
 | `mac` | The board's MAC address, `xx:xx:xx:xx:xx:xx`: StubOS sets it at reset from the board's factory address when it can read one and `mac` isn't set (PM-697); not set, the I/O core's built-in address |
 
 Variables are passed on to the OS (they become the start of its environment). The Pano G2's MAC address comes from its factory data block in the SPI flash, read through core 0's SPI flash port ([boards.md, 3.5](boards.md#35-the-factory-mac-address-step-2-fifth-part-pm-697-pm-698)). Whether StubOS keeps its variables across a power cycle (in SPI flash) is still open; psim doesn't need it.
@@ -67,7 +67,9 @@ To let `PARTICLE.OS` use the same image format as everything else (section [7.2]
 
 On ThinServer, StubOS opens a session, reads the file with `FILE_OPEN` and `FILE_READ` (up to 1,024 bytes a datagram), and closes the session. ThinServer's sandbox rejects absolute paths, so the file is `PARTICLE.OS` at the sandbox root (605; section [9.1](devices_and_files.md#91-the-namespace) places the rest).
 
-As built (phase 5, step 4): `boot thinsrv` (`firmware/particleman/stubos/thinsrv_client.inc`) goes through the I/O core. StubOS sends it a Config from `myip`, `netmask`, `gateway` and `mac` (0 when not set), then finds the server (PM-629): at `ip` if it is set, otherwise by a broadcast to `port`, after which `ip` is set to the server that answered. It opens its session (`session_id` 1, titled `StubOS`), opens `PARTICLE.OS` for reading, checks that it fits below the top of memory with 4 KB to spare, and reads it with `FILE_READ`s of 1,008 bytes (ThinServer's largest), 4 in flight; answers may come in any order and are matched by offset. A request with no answer in 500 ms is sent again, with the same `seq` (ThinServer answers a repeat with its first answer), up to 6 times. Then `FILE_CLOSE`, `SESSION_CLOSE`, and the jump. StubOS polls its channel and drops the I/O core's notifications (vector 2). In psim: `make test-particleman-boot THINSRV=<path to thinsrv>`, or by hand with `apps/particleman/thinsrv/thinsrv.toml` (its comment says how).
+As built (phase 5, step 4): `boot thinsrv` (`firmware/particleman/stubos/thinsrv_client.inc`) goes through the I/O core. StubOS sends it a Config from `myip`, `netmask`, `gateway` and `mac` (0 when not set) and waits for the board's address (phase 12.5, below), then finds the server (PM-629): at `ip` if it is set, otherwise by a broadcast to `port`, after which `ip` is set to the server that answered. It opens its session (`session_id` 1, titled `StubOS`), opens `PARTICLE.OS` for reading, checks that it fits below the top of memory with 4 KB to spare, and reads it with `FILE_READ`s of 1,008 bytes (ThinServer's largest), 4 in flight; answers may come in any order and are matched by offset. A request with no answer in 500 ms is sent again, with the same `seq` (ThinServer answers a repeat with its first answer), up to 6 times. Then `FILE_CLOSE`, `SESSION_CLOSE`, and the jump. StubOS polls its channel and drops the I/O core's notifications (vector 2). In psim: `make test-particleman-boot THINSRV=<path to thinsrv>`, or by hand with `apps/particleman/thinsrv/thinsrv.toml` (its comment says how).
+
+As built (phase 12.5): **the address and discovery.** Without `myip`, the I/O core gets the board's address by DHCP ([network.md, 11.1](network.md#111-what-it-does)), and StubOS waits for the Status that has it, up to 10 seconds (PM-735). It prints `the board's address (DHCP): 192.168.0.200`, or that no DHCP server answered, and then gives its prompt, where `myip` can be set or `boot` tried again. So a board that is switched on boots to the shell with nothing typed: the full system's bitstream has StubOS with `bootdev=thinsrv` (`PM_PANO_BOOT`; `mem`, the kernel test in the bitstream, for the designs without DDR2, and before phase 12.5 for all of them). `list` also sends a `SERVER_HELLO` to every ThinServer on `port` and shows the address and name of each that answers within a second (PM-733); booting still takes the first to answer, and `set ip=...` chooses another. StubOS takes as an answer only a message with `IS_REPLY` (PM-718: a message ThinServer sends by itself may have a request's `seq`), from the server it is talking to; a `SERVER_HELLO` has `seq` 0, which no request in a session has, so a second server's late answer isn't taken for the session's. `make test-particleman-dhcp` tests all of it, with a network in psim that gives an address, loses messages, renews, refuses, or has no DHCP server. The code and data of StubOS end at about `0x1750`, and its stack, some tens of bytes, goes down from `0x1800`: there is little room left there.
 
 ---
 
