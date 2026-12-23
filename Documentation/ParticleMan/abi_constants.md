@@ -216,6 +216,7 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallReboot` | `0x32` | Start the whole system again, from StubOS (phase 11, step 8; PM-704): every other program is asked to stop, as by Ctrl-C; when they have all ended, every task ends, every worker is reset, the windows and ThinServer's session close, and the kernel goes back to StubOS, which boots as at power on. R2: PmRebootForce resets the programs still running when the time is up; R3: how long to wait, in ms. No answer when it reboots; PmErrTimedOut when programs were still running when the time was up (they go on), PmErrInterrupted if the caller is stopped meanwhile, PmErrBadArgument while another reboot waits. |
 | `PmCallSleep` | `0x33` | Wait R2 milliseconds (phase 12, step 1; PM-724), for a program on a worker or a task in core 0: at least that long, and up to two of the kernel's 50 ms ticks longer. R1 = 0; PmErrInterrupted when a stop ends it early, DeviceErrHWError when the kernel has no ticks (no ThinServer). |
 | `PmCallLogRead` | `0x234` | Read the kernel's reports (in; phase 12, step 1; PM-721): what the kernel itself has printed on the console since the last read, as text, oldest first. Each byte is given once, to whoever reads it: the log monitor. R2: PmLogWait to wait for some. The kernel keeps the last 2,048 bytes; when older ones were lost, a line says how many. R1 = the bytes, 0 when there are none (without PmLogWait); PmErrBadArgument without room for 64 bytes, or while another process waits here; PmErrInterrupted when a stop ends the wait. |
+| `PmCallPipe` | `0x35` | Make a pipe (phase 12, step 2; PM-725): a buffer in core 0, what is written to one end is read from the other, in order. R1 = two of the caller's handles: the end to read in bits 7:0, the end to write in bits 15:8. PmCallRun gives an end to a program (PmRunInShift, PmRunOutShift). A read waits until there is something, and gives 0 bytes once it is empty and the end to write is closed; a write waits while the buffer is full. PmErrNoMemory when there is no room for it, DeviceErrFailed without two free handles. |
 
 ## Spawn
 
@@ -238,6 +239,14 @@ PmCallLogRead's R2 (PM-721).
 | Name | Value | Meaning |
 |---|---|---|
 | `PmLogWait` | `1` | Wait until there is something to read. |
+
+## ConsoleReadFlags
+
+PmCallConsoleRead's R2 (phase 12, step 2).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmReadKeys` | `1` | Read the keys even when the program's input is a file or a pipe (more, whose text comes from a pipe). |
 
 ## RebootFlags
 
@@ -272,6 +281,9 @@ PmCallConsoleMode's R2 (PM-640).
 |---|---|---|
 | `PmConsoleNormal` | `0` | Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core. |
 | `PmConsoleRaw` | `1` | Ctrl-C reaches the program as a byte (3). Ctrl-\ stops it in either mode. |
+| `PmConsoleAsk` | `2` | Changes nothing: R1 = the mode, with the PmConsoleGiven bits. |
+| `PmConsoleGivenIn` | `256` | The program's input is a file or a pipe, not the keys (phase 12, step 2). |
+| `PmConsoleGivenOut` | `512` | The program's output goes to a file or a pipe, not the console. |
 
 ## RunFlags
 
@@ -281,6 +293,10 @@ PmCallRun's R2.
 |---|---|---|
 | `PmRunBackground` | `1` | Leave the console where it is: the program runs muted (&program in the shell). |
 | `PmRunWindow` | `2` | Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664). |
+| `PmRunJobNew` | `8` | The program starts a new job of the caller's: programs that run together, as a pipeline's do (phase 12, step 2). The foreground job's programs all may print and read the keys, and Ctrl-C stops them all. |
+| `PmRunJobJoin` | `16` | The program joins the caller's newest job. |
+| `PmRunInShift` | `8` | Bits 15:8 of R2: the caller's handle of a file or a pipe that the program's console reads read instead of the keys (0: none). The program has it from then on, and the caller no longer does. |
+| `PmRunOutShift` | `16` | Bits 23:16 of R2: the caller's handle that the program's console writes go to, the same way (0: none). |
 | `PmUiWait` | `4` | PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll). |
 
 ## ProcStates
@@ -423,6 +439,7 @@ Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 
 | `PmErrNotRunning` | `39` | No program runs on that core (PmCallKill). |
 | `PmErrNoChannel` | `40` | The caller has no channel free to give a child (PmCallChannel). |
 | `PmErrTimedOut` | `41` | What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot). |
+| `PmErrPipeClosed` | `42` | Nothing reads the pipe any more: its end to read is closed. |
 
 ## ImageHeader
 

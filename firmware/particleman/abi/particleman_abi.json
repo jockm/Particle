@@ -659,6 +659,11 @@
           "name": "PmCallLogRead",
           "value": "0x234",
           "doc": "Read the kernel's reports (in; phase 12, step 1; PM-721): what the kernel itself has printed on the console since the last read, as text, oldest first. Each byte is given once, to whoever reads it: the log monitor. R2: PmLogWait to wait for some. The kernel keeps the last 2,048 bytes; when older ones were lost, a line says how many. R1 = the bytes, 0 when there are none (without PmLogWait); PmErrBadArgument without room for 64 bytes, or while another process waits here; PmErrInterrupted when a stop ends the wait."
+        },
+        {
+          "name": "PmCallPipe",
+          "value": "0x35",
+          "doc": "Make a pipe (phase 12, step 2; PM-725): a buffer in core 0, what is written to one end is read from the other, in order. R1 = two of the caller's handles: the end to read in bits 7:0, the end to write in bits 15:8. PmCallRun gives an end to a program (PmRunInShift, PmRunOutShift). A read waits until there is something, and gives 0 bytes once it is empty and the end to write is closed; a write waits while the buffer is full. PmErrNoMemory when there is no room for it, DeviceErrFailed without two free handles."
         }
       ]
     },
@@ -717,6 +722,18 @@
       ]
     },
     {
+      "name": "ConsoleReadFlags",
+      "doc": "PmCallConsoleRead's R2 (phase 12, step 2).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmReadKeys",
+          "value": 1,
+          "doc": "Read the keys even when the program's input is a file or a pipe (more, whose text comes from a pipe)."
+        }
+      ]
+    },
+    {
       "name": "RebootFlags",
       "doc": "PmCallReboot's R2 (PM-704).",
       "kind": "constants",
@@ -771,6 +788,21 @@
           "name": "PmConsoleRaw",
           "value": 1,
           "doc": "Ctrl-C reaches the program as a byte (3). Ctrl-\\ stops it in either mode."
+        },
+        {
+          "name": "PmConsoleAsk",
+          "value": 2,
+          "doc": "Changes nothing: R1 = the mode, with the PmConsoleGiven bits."
+        },
+        {
+          "name": "PmConsoleGivenIn",
+          "value": 256,
+          "doc": "The program's input is a file or a pipe, not the keys (phase 12, step 2)."
+        },
+        {
+          "name": "PmConsoleGivenOut",
+          "value": 512,
+          "doc": "The program's output goes to a file or a pipe, not the console."
         }
       ]
     },
@@ -788,6 +820,26 @@
           "name": "PmRunWindow",
           "value": 2,
           "doc": "Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664)."
+        },
+        {
+          "name": "PmRunJobNew",
+          "value": 8,
+          "doc": "The program starts a new job of the caller's: programs that run together, as a pipeline's do (phase 12, step 2). The foreground job's programs all may print and read the keys, and Ctrl-C stops them all."
+        },
+        {
+          "name": "PmRunJobJoin",
+          "value": 16,
+          "doc": "The program joins the caller's newest job."
+        },
+        {
+          "name": "PmRunInShift",
+          "value": 8,
+          "doc": "Bits 15:8 of R2: the caller's handle of a file or a pipe that the program's console reads read instead of the keys (0: none). The program has it from then on, and the caller no longer does."
+        },
+        {
+          "name": "PmRunOutShift",
+          "value": 16,
+          "doc": "Bits 23:16 of R2: the caller's handle that the program's console writes go to, the same way (0: none)."
         },
         {
           "name": "PmUiWait",
@@ -1143,6 +1195,11 @@
           "name": "PmErrTimedOut",
           "value": 41,
           "doc": "What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot)."
+        },
+        {
+          "name": "PmErrPipeClosed",
+          "value": 42,
+          "doc": "Nothing reads the pipe any more: its end to read is closed."
         }
       ]
     },

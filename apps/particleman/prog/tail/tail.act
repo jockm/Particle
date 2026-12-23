@@ -1,11 +1,12 @@
 // apps/particleman/prog/tail/tail.act
 // tail (phase 11): prints the last lines of a file, 10 unless -n says.
 //
-//   tail [-n count] file ...
+//   tail [-n count] [file ...]
 //
 // It reads each file twice, counting its lines and then printing the last
 // ones, so it needs no room for them. With more than one file, each starts
-// with "==> name <==". It ends with 0, or 1 when a file couldn't be read.
+// with "==> name <==". Without a file it reads what is typed, or the pipe
+// (`ls | tail`), and keeps all of it, as that can't be read twice. It ends with 0, or 1 when a file couldn't be read.
 
 package main;
 
@@ -60,6 +61,35 @@ u32 tail(string path, u32 count) {
     return 0;
 }
 
+// The last `count` lines of the program's input
+void tailInput(u32 count) {
+    text.Reader r;
+    r.console();
+    u8 all[] = u8.createArray(4096);
+    u32 n = 0;
+    while (true) {
+        u32 b = r.byte();
+        if (b == 256) break;
+        if (n == all.len) all.resize(n * 2);
+        all[n] = b;
+        n += 1;
+    }
+    // Back from the end to the newline before the first line wanted
+    u32 from = n;
+    u32 seen = 0;
+    while (from > 0) {
+        if (all[from - 1] == 10 && from < n) seen += 1;
+        if (seen == count) break;
+        from -= 1;
+    }
+    if (count == 0) from = n;
+    for (u32 i : from..n) {
+        term.put(all[i]);
+    }
+    all.destroyArray();
+    term.flush();
+}
+
 u32 main() {
     u32 n = text.args(args);
     u32 count = 10;
@@ -68,10 +98,14 @@ u32 main() {
         count = text.number(args[first + 1], 0xFFFFFFFF);
         first += 2;
     }
-    if (first == n || count == 0xFFFFFFFF) {
-        term.puts("usage: tail [-n count] file ...\n");
+    if (count == 0xFFFFFFFF) {
+        term.puts("usage: tail [-n count] [file ...]\n");
         term.flush();
         return 2;
+    }
+    if (first == n) {
+        tailInput(count);
+        return 0;
     }
     u32 status = 0;
     for (u32 i : first..n) {

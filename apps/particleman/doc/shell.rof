@@ -6,8 +6,7 @@ SHELL - ParticleMan's command line
 .in 4
 The shell runs in core 0 and reads a line at a time. A word that isn't
 one of its commands names a program: prog/<name>.prg under /boot, or a
-path. Arguments are split at spaces; there are no quotes yet, and no
-pipes. Ctrl-C stops the program in the foreground, and Ctrl-\ stops one
+path. Arguments are split at spaces; there are no quotes yet. Ctrl-C stops the program in the foreground, and Ctrl-\ stops one
 that has taken Ctrl-C for itself.
 .sh COMMANDS
 .in 4
@@ -33,6 +32,19 @@ run [--window] <program> run it; with --window, in a window of its own
 <program> [args]         run a program
 &<program> [args]        run it in the background
 .fi
+.sh PIPELINES AND FILES
+.in 4
+.nf
+a | b | c       each program reads what the one before it prints
+a > file        what a prints goes into the file
+a >> file       the same, added to the end of the file
+a < file        a reads the file, not the keys
+.fi
+.sp
+The programs of a pipeline run at once, each on a worker of its own. The
+shell's own commands can only be the first: ls | grep txt. Ctrl-C stops
+the whole pipeline, and & before it runs it in the background. write and
+append take their text as typed, with any | < or > in it.
 .sh VARIABLES
 .in 4
 LINES and COLUMNS give the screen's size to programs that use the whole

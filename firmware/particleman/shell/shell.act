@@ -14,8 +14,9 @@
 // and from phase 8: pwd, cd, ls, stat, mkdir, rmdir, rm, cat, write, append,
 // cp, mv and console.
 // Anything else names a program or a mini program to run: `prog args` in the
-// foreground, `&prog args` in the background. Quoting comes later; arguments
-// are split at spaces. At boot it first runs /boot/os/boot.do (phase 7,
+// foreground, `&prog args` in the background; `a | b` runs a pipeline, and
+// `> file`, `>> file` and `< file` give a command its output and its input
+// (phase 12, step 2). Quoting comes later; arguments are split at spaces. At boot it first runs /boot/os/boot.do (phase 7,
 // step 4).
 
 package main;
@@ -23,10 +24,11 @@ package main;
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
 
-const u32 LineBytes = 128;
-const u32 MaxWords = 16;
+const u32 LineBytes = 256;
+const u32 MaxWords = 32;
+const u32 CommandBytes = 128;           // One program and its arguments: the kernel's limit
 
-u8 line[128];
+u8 line[256];
 u32 lineLen = 0;
 u8 keys[32];                            // What one read gave
 u8 echo[96];                            // What the keys show
@@ -35,16 +37,34 @@ u32 outLen = 0;
 u8 buf[512];                            // ps, env
 
 // The words of the line: where each starts, and its length
-u32 wordAt[16];
-u32 wordLen[16];
+u32 wordAt[32];
+u32 wordLen[32];
 u32 words = 0;
 
 // ---------------------------------------------------------------------------
 // Printing: each line goes in one call
 // ---------------------------------------------------------------------------
 
+// Where the shell's own command prints when it isn't the console: a handle
+// of a file or a pipe (0: the console), the error that ended it, and whether
+// the line being printed is a failure's, which goes to the console anyway
+u32 outTo = 0;
+u32 outError = 0;
+bool toConsole = false;
+
+// `n` bytes of `b`, to where the command prints
+void emit(u8 b[], u32 n) {
+    if (outTo == 0 || toConsole) {
+        particleman.write(b, n);
+    } else if (outError == abi.DeviceErrNone) {
+        (u32 wrote, u32 e) = particleman.writeFile(outTo, b, n);
+        if (e == abi.DeviceErrNone && wrote < n) e = abi.DeviceErrFull;
+        outError = e;
+    }
+}
+
 void flush() {
-    if (outLen > 0) particleman.write(out, outLen);
+    if (outLen > 0) emit(out, outLen);
     outLen = 0;
 }
 
@@ -52,7 +72,10 @@ void sayChar(u32 c) {
     if (outLen == out.len) flush();
     out[outLen] = c;
     outLen = outLen + 1;
-    if (c == 10) flush();
+    if (c == 10) {
+        flush();
+        toConsole = false;
+    }
 }
 
 void say(string s) {
@@ -121,8 +144,10 @@ bool scripting = false;
 u32 scriptLine = 0;
 
 // A command has failed: its message follows, after where it was when
-// boot.do is running
+// boot.do is running. It goes to the console, up to the end of its line.
 void fail() {
+    flush();
+    toConsole = true;
     if (scripting) {
         say("boot.do: line ");
         sayDec(scriptLine);
@@ -274,6 +299,9 @@ void help() {
     say("  run [--window] <program> runs it; with --window, in a window of its own\n");
     say("  <program> [args]         runs a program (prog/<name>.prg, or a path)\n");
     say("  &<program> [args]        runs it in the background\n");
+    say("  <command> | <program>    the program reads what the command prints\n");
+    say("  <command> > <file>       prints into the file; >> adds to its end\n");
+    say("  <program> < <file>       the program reads the file, not the keys\n");
 }
 
 u32 word32(u32 at) {
@@ -507,6 +535,13 @@ void runBuiltin() {
     runWith(wordAt[1] - wordAt[0], false, false);
 }
 
+bool tooLong(u32 n) {
+    if (n <= CommandBytes) return false;
+    fail();
+    say("a program and its arguments are at most 128 bytes\n");
+    return true;
+}
+
 void runWith(u32 skip, bool background, bool window) {
     (u32 at, u32 n) = rest(0);
     at = at + skip;
@@ -520,6 +555,7 @@ void runWith(u32 skip, bool background, bool window) {
         say("usage: &<program> [args]\n");
         return;
     }
+    if (tooLong(n)) return;
     for (u32 i : 0..n) {
         buf[i] = line[at + i];
     }
@@ -733,7 +769,7 @@ void ls() {
             fileFailed("ls", pathA, err);
             break;
         }
-        if (n == 0) break;
+        if (n == 0 || outError != abi.DeviceErrNone) break;
         u32 kind = word32(abi.PmEntryTypeOffset);
         if (kind == abi.DeviceEntryContainer) {
             say("    <dir>");
@@ -842,12 +878,12 @@ void cat() {
     u8 data[] = u8.createArray(DataBytes);
     while (true) {
         (u32 n, u32 err) = particleman.readFile(h, data);
-        if (n > 0) particleman.write(data, n);
+        if (n > 0) emit(data, n);
         if (err != abi.DeviceErrNone) {
             fileFailed("cat", pathA, err);
             break;
         }
-        if (n < DataBytes) break;
+        if (n < DataBytes || outError != abi.DeviceErrNone) break;
     }
     data.destroyArray();
     particleman.close(h);
@@ -1014,9 +1050,396 @@ void consoleCmd() {
     say("\n");
 }
 
+// ---------------------------------------------------------------------------
+// Pipelines, and output to and input from files (phase 12, step 2; PM-725 to
+// PM-727): a | b | c, with < file for the first and > or >> file for the
+// last. The programs run at once, each on a worker (or a task), as one job.
+// One of the shell's own commands can be the first.
+// ---------------------------------------------------------------------------
+
+const u32 MaxStages = 8;
+u8 typed[256];                          // The line, its operators and files blanked
+u32 stageAt[8];
+u32 stageLen[8];
+u32 stages = 0;
+bool hasIn = false;
+bool hasOut = false;
+bool outAdds = false;                   // >>
+string pathIn[256];
+string pathOut[256];
+u32 pids[8];
+u32 pidCount = 0;
+
+bool operator(u32 c) {
+    return c == '|' || c == '<' || c == '>';
+}
+
+void pipeFailed(string why) {
+    fail();
+    say("pipeline: ");
+    say(why);
+    say("\n");
+}
+
+// Whether the line has an operator. write and append take their text as
+// typed, whatever is in it.
+bool operators() {
+    if (wordIs(0, "write") || wordIs(0, "append")) return false;
+    for (u32 i : 0..lineLen) {
+        if (operator(line[i])) return true;
+    }
+    return false;
+}
+
+// Takes the file named at typed[from] into `p`, blanking it: where it ends,
+// or 0 when there is no name
+u32 takeFile(u32 from, string p) {
+    u32 i = from;
+    while (i < lineLen && typed[i] == ' ') i = i + 1;
+    u32 n = 0;
+    while (i < lineLen && typed[i] != ' ' && !operator(typed[i])) {
+        if (n + 1 < PathBytes) {
+            p[n] = typed[i];
+            n = n + 1;
+        }
+        typed[i] = ' ';
+        i = i + 1;
+    }
+    p[n] = 0;
+    if (n == 0) return 0;
+    return i;
+}
+
+// The line into its commands and files; false (said why) when it isn't right
+bool parse() {
+    stages = 1;
+    stageAt[0] = 0;
+    hasIn = false;
+    hasOut = false;
+    outAdds = false;
+    for (u32 k : 0..lineLen) {
+        typed[k] = line[k];
+    }
+    u32 i = 0;
+    while (i < lineLen) {
+        u32 c = typed[i];
+        if (!operator(c)) {
+            i = i + 1;
+            continue;
+        }
+        typed[i] = ' ';
+        if (c == '|') {
+            if (hasOut) {
+                pipeFailed("only the last command can have a > file");
+                return false;
+            }
+            if (stages == MaxStages) {
+                pipeFailed("at most 8 commands");
+                return false;
+            }
+            stageLen[stages - 1] = i - stageAt[stages - 1];
+            i = i + 1;
+            stageAt[stages] = i;
+            stages = stages + 1;
+        } else if (c == '<') {
+            if (stages > 1 || hasIn) {
+                pipeFailed("only the first command can have a < file, and only one");
+                return false;
+            }
+            i = takeFile(i + 1, pathIn);
+            hasIn = true;
+        } else {
+            if (hasOut) {
+                pipeFailed("only one > file");
+                return false;
+            }
+            i = i + 1;
+            if (i < lineLen && typed[i] == '>') {
+                outAdds = true;
+                typed[i] = ' ';
+                i = i + 1;
+            }
+            i = takeFile(i, pathOut);
+            hasOut = true;
+        }
+        if (i == 0) {
+            pipeFailed("a file's name is missing");
+            return false;
+        }
+    }
+    stageLen[stages - 1] = lineLen - stageAt[stages - 1];
+    for (u32 s : 0..stages) {
+        bool empty = true;
+        for (u32 k : 0..stageLen[s]) {
+            if (typed[stageAt[s] + k] != ' ') empty = false;
+        }
+        if (empty) {
+            pipeFailed("a command is missing");
+            return false;
+        }
+    }
+    return true;
+}
+
+// Command `s` becomes the line, in words
+void useStage(u32 s) {
+    lineLen = 0;
+    for (u32 k : 0..stageLen[s]) {
+        line[lineLen] = typed[stageAt[s] + k];
+        lineLen = lineLen + 1;
+    }
+    split();
+}
+
+const string OwnCommands = " help ? ps fg bg kill echo set env pwd cd ls stat mkdir rmdir rm cat write append cp mv console clear ";
+
+// Whether the line's first word is one of the shell's own commands (run
+// isn't one here: it names a program)
+bool own() {
+    u32 n = wordLen[0];
+    for (u32 i : 0..OwnCommands.len) {
+        if (OwnCommands[i] != ' ' || i + n + 1 >= OwnCommands.len || OwnCommands[i + n + 1] != ' ') continue;
+        bool same = true;
+        for (u32 k : 0..n) {
+            if (OwnCommands[i + 1 + k] != line[wordAt[0] + k]) same = false;
+        }
+        if (same) return true;
+    }
+    return false;
+}
+
+// Whether the line's program is a mini program, which takes no worker
+bool mini() {
+    if (wordLen[0] < 4) return false;
+    const string dot = ".mod";
+    for (u32 i : 0..4) {
+        if (line[wordAt[0] + wordLen[0] - 4 + i] != dot[i]) return false;
+    }
+    return true;
+}
+
+// The workers nothing runs on
+u32 freeWorkers() {
+    (_, u32 e) = particleman.system(info);
+    if (e != abi.DeviceErrNone) return 0;
+    u32 count = infoWord(abi.PmSystemLastWorkerOffset) + 1 - infoWord(abi.PmSystemFirstWorkerOffset);
+    (u32 n, _) = particleman.processes(buf);
+    u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
+    u32 at = 0;
+    while (at + each <= n) {
+        if (word32(at + abi.PmProcEntryCoreOffset) < abi.PmProcTaskBase && count > 0) count = count - 1;
+        at = at + each;
+    }
+    return count;
+}
+
+// Opens the > or >> file: its handle and the error
+(u32, u32) openOut() {
+    (u32 kind, u32 te) = typeOf(pathOut);
+    u32 size = infoWord(abi.PmMetaInfoSizeOffset);
+    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) return (0, abi.DeviceErrContainer);
+    if (te == abi.DeviceErrNone && !outAdds) {
+        u32 de = particleman.delete(pathOut);
+        if (de != abi.DeviceErrNone) return (0, de);
+    }
+    (u32 h, u32 e) = particleman.open(pathOut, abi.PmOpenCreate);
+    if (e == abi.DeviceErrNone && te == abi.DeviceErrNone && outAdds) particleman.relocate(h, size);
+    return (h, e);
+}
+
+void closeIf(u32 h) {
+    if (h != 0) particleman.close(h);
+}
+
+// Runs the line, which is one program: false (said why) when it can't. The
+// program takes the handles `give` (what it reads) and `take` (where it
+// prints); 0 is the console.
+bool runStage(u32 give, u32 take, bool background) {
+    (u32 at, u32 n) = rest(0);
+    if (wordIs(0, "run") && words > 1) (at, n) = rest(1);
+    if (tooLong(n)) return false;
+    for (u32 i : 0..n) {
+        buf[i] = line[at + i];
+    }
+    u32 flags = (give << abi.PmRunInShift) | (take << abi.PmRunOutShift);
+    if (background) flags = flags | abi.PmRunBackground;
+    if (stages > 1) {
+        if (pidCount == 0) {
+            flags = flags | abi.PmRunJobNew;
+        } else {
+            flags = flags | abi.PmRunJobJoin;
+        }
+    }
+    (u32 pid, u32 err) = particleman.runLine(buf, n, flags);
+    if (err != abi.DeviceErrNone) {
+        fail();
+        u32 k = 0;
+        while (k < n && buf[k] != 32) {
+            sayChar(buf[k]);
+            k = k + 1;
+        }
+        say(": ");
+        sayError(err);
+        say("\n");
+        return false;
+    }
+    pids[pidCount] = pid;
+    pidCount = pidCount + 1;
+    return true;
+}
+
+void pipeline() {
+    if (!parse()) return;
+    bool background = false;
+    if (typed[wordAt[0]] == '&') {
+        background = true;
+        typed[wordAt[0]] = ' ';
+    }
+    // What can't be run is said before anything starts
+    bool ownFirst = false;
+    u32 need = 0;
+    for (u32 s : 0..stages) {
+        useStage(s);
+        if (words == 0) {
+            pipeFailed("a command is missing");
+            return;
+        }
+        if (wordIs(0, "run") && wordIs(1, "--window")) {
+            pipeFailed("run --window can't be in one");
+            return;
+        }
+        if (own()) {
+            if (s > 0) {
+                pipeFailed("the shell's own commands can only come first");
+                return;
+            }
+            if (hasIn) {
+                pipeFailed("the shell's own commands don't read a < file");
+                return;
+            }
+            if (background) {
+                pipeFailed("the shell's own commands can't run in the background");
+                return;
+            }
+            ownFirst = true;
+        } else if (!mini()) {
+            need = need + 1;
+        }
+    }
+    if (need > 1 || stages > 1) {
+        u32 free = freeWorkers();
+        if (need > free) {
+            fail();
+            say("pipeline: it needs ");
+            sayDec(need);
+            say(" workers, and ");
+            sayDec(free);
+            say(" are free\n");
+            return;
+        }
+    }
+
+    u32 give = 0;
+    if (hasIn) {
+        (u32 h, u32 e) = particleman.open(pathIn, 0);
+        if (e != abi.DeviceErrNone) {
+            fileFailed("<", pathIn, e);
+            return;
+        }
+        give = h;
+    }
+    u32 last = 0;
+    if (hasOut) {
+        (u32 h, u32 e) = openOut();
+        if (e != abi.DeviceErrNone) {
+            fileFailed(">", pathOut, e);
+            closeIf(give);
+            return;
+        }
+        last = h;
+    }
+
+    // The programs, in order, each reading the pipe the one before writes
+    pidCount = 0;
+    u32 ownOut = 0;
+    bool ok = true;
+    for (u32 s : 0..stages) {
+        u32 take = last;
+        u32 next = 0;
+        if (s + 1 < stages) {
+            (u32 r, u32 w, u32 e) = particleman.pipe();
+            if (e != abi.DeviceErrNone) {
+                pipeFailed("no room for a pipe");
+                ok = false;
+                closeIf(give);
+                break;
+            }
+            take = w;
+            next = r;
+        } else {
+            last = 0;                                   // The program has it
+        }
+        useStage(s);
+        if (s == 0 && ownFirst) {
+            ownOut = take;
+        } else if (!runStage(give, take, background)) {
+            ok = false;
+            closeIf(give);
+            closeIf(take);
+            closeIf(next);
+            break;
+        }
+        give = next;
+    }
+    if (!ok) {
+        closeIf(last);
+        closeIf(ownOut);
+        for (u32 i : 0..pidCount) {
+            particleman.kill(pids[i], 0);
+        }
+    } else if (ownFirst) {
+        useStage(0);
+        flush();
+        outTo = ownOut;
+        outError = abi.DeviceErrNone;
+        dispatch();
+        flush();
+        outTo = 0;
+        toConsole = false;
+        particleman.close(ownOut);
+        // A program that has stopped reading isn't a failure
+        if (outError != abi.DeviceErrNone && outError != abi.PmErrPipeClosed) fileFailed(">", pathOut, outError);
+        outError = abi.DeviceErrNone;
+    }
+    if (background && ok) {
+        for (u32 i : 0..pidCount) {
+            if (i > 0) say(" ");
+            say("[");
+            sayDec(pids[i]);
+            say("]");
+        }
+        say("\n");
+        return;
+    }
+    for (u32 i : 0..pidCount) {
+        particleman.wait(pids[i]);
+    }
+}
+
 void command() {
     split();
     if (words == 0) return;
+    if (operators()) {
+        pipeline();
+    } else {
+        dispatch();
+    }
+    flush();
+    toConsole = false;
+}
+
+// The line's command: one of the shell's own, or a program
+void dispatch() {
     if (wordIs(0, "help") || wordIs(0, "?")) {
         help();
     } else if (wordIs(0, "ps")) {
@@ -1101,7 +1524,7 @@ void bootDo() {
         if (first < last && script[first] != 35) {             // '#': a comment
             if (last - first > LineBytes) {
                 fail();
-                say("longer than 128 bytes, not run\n");
+                say("longer than 256 bytes, not run\n");
             } else {
                 lineLen = 0;
                 for (u32 i : first..last) {

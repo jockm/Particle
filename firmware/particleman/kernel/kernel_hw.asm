@@ -13,6 +13,10 @@
 ; The cores the kernel keeps a pending notify for (kernel.act's MaxCores)
 .define KMaxCores 16
 
+; How many times a reader looks for the notify of a message whose words are
+; there, before it goes on without it
+.define KNotifyTries 64
+
 ; ---------------------------------------------------------------------------
 ; Vector 2: an MBOX (a worker's Request or Exited, or the I/O core's
 ; Datagram or Tick). An MBOX trap returns with RETI and must keep every register, so
@@ -22,7 +26,10 @@
 ; tick in _kTicks, in the shadow bank. datagramWaiting is the messages the I/O
 ; core has said are coming (its notify comes before each message's words)
 ; that nobody has started to read yet: whoever reads a message's head takes
-; one off (HwGotMessage, or HwStream itself).
+; one off (HwGotMessage, or HwStream itself). A notify still on its way, or
+; pending while traps are masked, when its message's words are read already
+; would be counted after them, and never taken off: so they wait for it a
+; little when there is none to take (KNotifyTries).
 ; ---------------------------------------------------------------------------
 _KNotify:
     LDIS    R1, NI_MBOX_VALUE
@@ -616,10 +623,17 @@ _sPoll:
 
 ; A message: its head and up to 7 more words into rx
 _sMsg:
+    LDI     R1, KNotifyTries
+_sTake:
     DI                                  ; One fewer coming
     LEA     R2, _datagramWaiting
     LD32    R3, (R2)
-    FBRA.Z  R3, _sCounted
+    BRA.NZ  R3, _sTaken
+    EI                                  ; Its notify comes now, if it is late
+    SUB     R1, 1
+    BRA.NZ  R1, _sTake
+    BRA     _sCounted
+_sTaken:
     SUB     R3, 1
     ST32    (R2), R3
 _sCounted:
@@ -939,14 +953,26 @@ _HwComing:
 
 ; asm void HwGotMessage(): a message's head has been read: one fewer coming
 _HwGotMessage:
+    LDI     R3, KNotifyTries
+_hwGotTake:
     DI
     LEA     R2, _datagramWaiting
     LD32    R1, (R2)
-    FBRA.Z  R1, _hwGotNone
+    BRA.NZ  R1, _hwGotIt
+    EI                                  ; Its notify comes now, if it is late
+    SUB     R3, 1
+    BRA.NZ  R3, _hwGotTake
+    RRET
+_hwGotIt:
     SUB     R1, 1
     ST32    (R2), R1
-_hwGotNone:
     EI
+    RRET
+
+; asm void HwForgetComing(): no message is coming after all (nextPending)
+_HwForgetComing:
+    LEA     R2, _datagramWaiting
+    ST32    (R2), R0
     RRET
 
 ; asm u32 HwTicks(): the I/O core's ticks so far (PmNotifyKindTick).

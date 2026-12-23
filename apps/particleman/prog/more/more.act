@@ -11,7 +11,10 @@
 //   n                      the next file
 //   q, Escape, Ctrl-C      quit
 //
-//   more file ...
+//   more [file ...]
+//
+// Without a file it shows the pipe or the file it is given as its input
+// (`ls | more`). When its output isn't the console it only copies.
 //
 // The keys are the pager package's. The screen's size is the term
 // package's (LINES and COLUMNS). Long lines wrap, and a tab goes to the
@@ -39,7 +42,31 @@ u8 buf[256];
 u32 bufAt;
 u32 bufN;
 
+// The program's input, kept whole when that is what is shown
+bool kept = false;
+u8 all[];
+u32 allBytes = 0;
+u32 allAt = 0;
+
+void keepInput() {
+    text.Reader r;
+    r.console();
+    all = u8.createArray(4096);
+    while (true) {
+        u32 b = r.byte();
+        if (b == 256) break;
+        if (allBytes == all.len) all.resize(allBytes * 2);
+        all[allBytes] = b;
+        allBytes += 1;
+    }
+    kept = true;
+}
+
 void seek(u32 to) {
+    if (kept) {
+        allAt = to;
+        return;
+    }
     particleman.relocate(handle, to);
     bufAt = 0;
     bufN = 0;
@@ -47,6 +74,11 @@ void seek(u32 to) {
 
 // The next byte, or 256 at the end
 u32 nextByte() {
+    if (kept) {
+        if (allAt == allBytes) return 256;
+        allAt += 1;
+        return all[allAt - 1];
+    }
     if (bufAt == bufN) {
         (bufN, _) = particleman.readFile(handle, buf);
         bufAt = 0;
@@ -135,14 +167,41 @@ void print() {
     term.flush();
 }
 
+// Shows what seek and nextByte read, titled `title`: pager.Next or Quit
+u32 show(string title, u32 part, u32 parts, bool plain) {
+    if (plain) {
+        print();
+        return pager.Next;
+    }
+    index();
+    u32 what = pager.Next;
+    if (rowCount < rows && parts == 1) {
+        print();
+    } else {
+        pager.open();
+        nextRow = 0xFFFFFFFF;
+        what = pager.run(rowCount, drawRow, title, part, parts);
+    }
+    rowStart.destroyArray();
+    return what;
+}
+
 u32 main() {
     u32 n = text.args(args);
-    if (n < 2) {
-        term.puts("usage: more file ...\n");
+    bool plain = particleman.outputGiven();
+    if (n < 2 && !particleman.inputGiven()) {
+        term.puts("usage: more [file ...]\n");
         term.flush();
         return 2;
     }
     (rows, cols) = term.size();
+    if (n < 2) {
+        keepInput();
+        show("input", 1, 1, plain);
+        pager.close();
+        term.flush();
+        return 0;
+    }
     u32 status = 0;
     for (u32 i : 1..n) {
         (u32 h, u32 e) = particleman.open(args[i], 0);
@@ -153,16 +212,7 @@ u32 main() {
             continue;
         }
         handle = h;
-        index();
-        u32 what = pager.Next;
-        if (rowCount < rows && n == 2) {
-            print();
-        } else {
-            pager.open();
-            nextRow = 0xFFFFFFFF;
-            what = pager.run(rowCount, drawRow, args[i], i, n - 1);
-        }
-        rowStart.destroyArray();
+        u32 what = show(args[i], i, n - 1, plain);
         particleman.close(handle);
         if (what == pager.Quit) break;
     }

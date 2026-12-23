@@ -176,6 +176,7 @@ As built in phase 6, step 4 (kill, the console mode), phase 7, step 1 (the rest)
 | `PmCallReboot` | Scalar | `PmRebootForce` or 0 | R3: how long to wait, in ms | no answer when it reboots: every other program is asked to stop, and once all have ended every task ends, every worker is reset, the windows and ThinServer's session close, and the kernel's `main` returns to StubOS (phase 11, step 8; PM-704). `PmErrTimedOut` when programs were still running when the time was up (they go on; with `PmRebootForce` they are reset and the reboot goes ahead), `PmErrInterrupted` if the caller is stopped meanwhile, `PmErrBadArgument` while another reboot waits |
 | `PmCallSleep` | Scalar | how long, in ms | | 0, after at least that long, and up to two of the kernel's 50 ms ticks longer (phase 12, step 1; PM-724); 0 at once for 0 ms. `PmErrInterrupted` if the caller is stopped meanwhile, `DeviceErrHWError` when the kernel has no ticks (no ThinServer) |
 | `PmCallLogRead` | In | `PmLogWait` to wait for some | the buffer (64 bytes at least), its room | bytes: what the kernel itself has printed since the last read, as text, oldest first (phase 12, step 1; PM-721). Each byte is given once, to whoever reads it. The kernel keeps the last 2,048 bytes; when older ones were lost, `(N bytes lost)` comes first. 0 when there is nothing (without `PmLogWait`); `PmErrBadArgument` with too little room, or while another process waits here; `PmErrInterrupted` if the caller is stopped meanwhile |
+| `PmCallPipe` | Scalar | | | two of the caller's handles: the end to read in bits 7:0, the end to write in bits 15:8 (phase 12, step 2; PM-725). `PmErrNoMemory` without room, `DeviceErrFailed` without two free handles |
 | `PmCallSpawn` | Out | a `PmSpawn` word: each end's channel in the caller (4 bits each), how many (bits 9:8), which the child receives on (bit 12 + i) | the process's name | the child's core: the kernel runs `<program>.<name>.prg` (beside the caller's image) on a free worker, its end i on channel 2 + i, each routed to the caller's channel with `CONFIG` before it starts. `PmErrNoFreeCore`, and the ends given are closed (PM-681); `PmErrBadArgument` for an end that isn't the caller's or is already given; the run's own errors. The child writes where the caller writes (PM-684) and is reset when the caller ends (PM-683). Action's `spawn` makes this call |
 | `PmCallSystem` | In | | the buffer, its room | bytes: the `PmSystem` layout: the cores, the workers' first and last core, core 0's task slots (phase 9; fixed for psim's cluster until the boards find theirs) |
 | `PmCallUi` | Out | ThinServer's message type, `0x18` to `0x24` | its payload, at most 1,024 bytes | 0: sent to the caller's window (opened first if it has none); `PmErrBadArgument`, `DeviceErrUnsupported`, `DeviceErrHWError`, `DeviceErrFailed` (phase 8, step 5) |
@@ -187,6 +188,17 @@ As built in phase 6, step 4 (kill, the console mode), phase 7, step 1 (the rest)
 A task makes these calls, and every other, with `TRAP 1` on core 0 (PM-646): the same registers, with no channel between. The kernel reads the out bytes from the task's memory and writes the in bytes there.
 
 What the modes do to Ctrl-C and Ctrl-\, and how a program takes a stop itself, is in [kernel.md, 6.5](kernel.md#65-the-console).
+
+**Input and output that aren't the console** (phase 12, step 2). `PmCallRun`'s R2 can give the program two of the caller's handles, a file or the right end of a pipe: `PmRunInShift` (bits 15:8), what its console reads read, and `PmRunOutShift` (bits 23:16), where its console writes go. The program has them from then on; if the run fails, the caller keeps them. The program makes the same calls as ever:
+
+* `PmCallConsoleRead` gives 0 bytes at the end of the file, or once the pipe is empty and its other end is closed. With `PmReadKeys` in R2 it reads the keys all the same.
+* `PmCallConsoleWrite` to a pipe nothing reads any more gives `PmErrPipeClosed`, and the program is asked to stop. To a file that can't be written, the same, and the kernel says why.
+* `PmCallConsoleMode` with `PmConsoleAsk` changes nothing, and says which of the two it has (`PmConsoleGivenIn`, `PmConsoleGivenOut`).
+* What a `spawn`ed process prints goes where its parent's lines go.
+
+**A pipe** is a buffer in core 0's heap. A write is always taken whole; its answer waits while more than 4,096 bytes are in the pipe, so a fast writer waits for a slow reader. There are at most 16 pipes.
+
+**A job** is a set of programs that run together: `PmRunJobNew` starts one, `PmRunJobJoin` joins the caller's newest. Every program of the job that has the console may print and read the keys, Ctrl-C stops them all, and the console goes back to the caller when the last one ends.
 
 ### Loading a program
 

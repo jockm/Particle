@@ -317,7 +317,7 @@ u8 next() {
         keysAt = 0;
         keysN = 0;
         while (keysN == 0) {
-            (keysN, _) = particleman.read(keys);
+            (keysN, _) = particleman.readKeys(keys);
         }
     }
     u8 c = keys[keysAt];
