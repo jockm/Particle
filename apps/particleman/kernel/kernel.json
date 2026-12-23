@@ -1,5 +1,6 @@
 {
   "topology": "point_to_point_fifo",
+  "report_cores": true,
   "ni_reset": true,
   "cores": [
     { "id": 0, "name": "core0", "binary": "../../../build/particleman/kernel/core0.bin", "mem_size": 8388608,

@@ -86,7 +86,7 @@ particleman-help:
 	@echo "  make test-particleman-script THINSRV=... - Phase 12: scripts, variables and quotes at the shell"
 	@echo "  make test-particleman-lost THINSRV=... - Phase 12: the console on thinsrv from the shell, and a thinsrv that goes away and comes back"
 	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
-	@echo "  make particleman-pano-tree PM_PANO_WORKERS=8 - The boot tree for the Pano G2, its kernel built for the board's workers"
+	@echo "  make particleman-pano-tree - The boot tree for the Pano G2"
 	@echo "                              (thinsrv serves it on the LAN with apps/particleman/thinsrv/thinsrv_lan.toml)"
 	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
 	@echo "                               command line or in local.mk: Documentation/configuration_guide.md)"
@@ -999,12 +999,12 @@ VERILATOR       ?= verilator
 # the kernel prints its bring-up traces (BoardTrace)
 PM_PANO_TRACE ?= 0
 # PM_PANO_WORKERS: how many workers (PM-710: 8 for the full system, with
-# PM_PANO_DDR=1). The kernel is then built for them (-D LastWorker)
+# PM_PANO_DDR=1). Only for the bitstream: the kernel asks the hardware how
+# many there are (CPUINFO; PM-739)
 PM_PANO_WORKERS ?= 3
 # The kernel's -D settings for the board, and the core 0 image it goes in:
 # the tested one when there are none
-PM_PANO_KDEFS := $(strip $(if $(filter 0,$(PM_PANO_TRACE)),,-D BoardTrace=1) \
-	$(if $(filter 3,$(PM_PANO_WORKERS)),,-D LastWorker=$(shell expr 1 + $(PM_PANO_WORKERS))))
+PM_PANO_KDEFS := $(if $(filter 0,$(PM_PANO_TRACE)),,-D BoardTrace=1)
 PM_PANO_KDIR  := $(if $(PM_PANO_KDEFS),$(PM_PANO_BLD)/kernel,$(PM_KERNEL_BUILD_DIR))
 # PM_PANO_BOOT: what the board boots by itself at power-on, StubOS's first
 # bootdev: thinsrv (the shell; the full system's), or mem (the kernel test in
@@ -1024,9 +1024,8 @@ pm_kernel_build = mkdir -p $(1) && \
 	cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(1)/KERNEL.OS > $(1)/core0.bin
 
 # The board's boot tree (phase 10, step 4): a copy of particleman-boot-tree's
-# with PARTICLE.OS built for the board's workers (PM_PANO_KDEFS: give the
-# PM_PANO_WORKERS the bitstream was built with). The tree the tests use keeps
-# its own kernel. thinsrv_lan.toml serves this folder, and the board may write
+# with PARTICLE.OS built with PM_PANO_KDEFS (the traces). The tree the tests
+# use keeps its own kernel. thinsrv_lan.toml serves this folder, and the board may write
 # in it, so it is copied over, not emptied first: files made on the board stay.
 PM_PANO_TREE := $(PANO_BLD)/boot_tree
 PM_PANO_OS   := $(PM_PANO_BLD)/shell
@@ -1043,7 +1042,7 @@ define pm_board_tree
 endef
 particleman-pano-tree: particleman-boot-tree
 	$(call pm_board_tree,$(PM_PANO_OS),$(PM_PANO_TREE),$(PM_PANO_KDEFS))
-	@echo "The board's boot tree: $(PM_PANO_TREE), its kernel for $(PM_PANO_WORKERS) workers"
+	@echo "The board's boot tree: $(PM_PANO_TREE)"
 
 # The board is PM_BOARD (above). PM_PANO_PHY=reset keeps the PHY in reset,
 # the system on the clock pin's 25 MHz (step 1); otherwise the PHY leaves
@@ -1056,25 +1055,38 @@ PM_PANO_IO   ?= 1
 # PM-618, PM-710). Needs make particleman-mig's output (MIG's controllers)
 PM_PANO_DDR  ?= 0
 PM_PANO_NAME := particleman_$(PM_BOARD)$(if $(filter 1,$(PM_PANO_DDR)),_ddr)$(if $(filter 3,$(PM_PANO_WORKERS)),,_w$(PM_PANO_WORKERS))
+# PM_PANO_PLACEMENT: the placement ISE starts from, 1 to 100. The full system
+# fills most of the chip, and the router can get stuck on a placement after
+# any small change (PM-742): another number gives another placement.
+# PM_PANO_PAR_MINUTES: how long place and route may take (good builds took 3.5
+# to 14 minutes) before the build fails
+# Here: 2 for the full system (1 got stuck on 23 December 2026), else 1
+PM_PANO_PLACEMENT   ?= $(if $(findstring _ddr_w8,$(PM_PANO_NAME)),2,1)
+PM_PANO_PAR_MINUTES ?= 45
+# Each build has a folder of its own in the VM: its shared folder can keep an
+# earlier build's xst and _ngo busy ("Text file busy"), so that they can't be
+# removed, nor the folder moved aside. The old ones can be deleted by hand.
+PM_PANO_FOLDER := $(PM_PANO_NAME)_$(shell date +%Y%m%d_%H%M%S)
 # The ISE build of a ParticleMan design: as the main Makefile's pano_build,
 # with the board's constraints (particleman_board.ucf, written beside the
 # design: its pins, and its clock constrained 1.25 times faster for margin,
 # PM-693). $(1) the design, $(2) where its .v and .ucf are, $(3) the top
 # module, $(4) other files the build needs, $(5) a folder whose rtl/ holds
 # more Verilog for it (MIG's controllers), sent as a tar stream (scp's SFTP
-# mode can't upload a folder to the VM's ssh server).
+# mode can't upload a folder to the VM's ssh server), $(6) the folder in the
+# VM it is built in (none: the design's name).
 define pm_pano_build
 	@mkdir -p $(PANO_BLD)
-	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/$(1)"
-	@scp -q $(2)/$(1).v $(2)/particleman_board.ucf $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(1)/
-	$(if $(5),@COPYFILE_DISABLE=1 tar -C $(5) --exclude '._*' -cf - rtl | $(PANO_SSH) "tar -C $(PANO_DIR)/$(1) -xf -")
-	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1) (particleman_board.ucf)"
-	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))" \
+	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/$(or $(6),$(1))"
+	@scp -q $(2)/$(1).v $(2)/particleman_board.ucf $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1))/
+	$(if $(5),@COPYFILE_DISABLE=1 tar -C $(5) --exclude '._*' -cf - rtl | $(PANO_SSH) "tar -C $(PANO_DIR)/$(or $(6),$(1)) -xf -")
+	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1)) (particleman_board.ucf, placement $(PM_PANO_PLACEMENT))"
+	@$(PANO_SSH) "cd $(PANO_DIR)/$(or $(6),$(1)) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' PANO_PLACEMENT='$(PM_PANO_PLACEMENT)' PANO_PAR_MINUTES='$(PM_PANO_PAR_MINUTES)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))" \
 	|| { echo "==> The build failed; its reports go to $(PANO_BLD) (with a timing report, if place and route got that far)"; \
-		$(PANO_SSH) "cd $(PANO_DIR)/$(1) && if [ -f $(1).ncd ] && [ ! -f $(1).twr ]; then . $(PANO_ISE)/settings64.sh > /dev/null; trce -intstyle silent -v 12 -o $(1).twr $(1).ncd $(1).pcf; fi; true"; \
-		for f in .syr .bld _map.mrp .par .unroutes .twr; do scp -q $(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$$f $(PANO_BLD)/ 2> /dev/null; done; \
+		$(PANO_SSH) "cd $(PANO_DIR)/$(or $(6),$(1)) && if [ -f $(1).ncd ] && [ ! -f $(1).twr ]; then . $(PANO_ISE)/settings64.sh > /dev/null; trce -intstyle silent -v 12 -o $(1).twr $(1).ncd $(1).pcf; fi; true"; \
+		for f in .syr .bld _map.mrp .par .unroutes .twr; do scp -q $(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1))/$(1)$$f $(PANO_BLD)/ 2> /dev/null; done; \
 		exit 1; }
-	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$(f)) $(PANO_BLD)/
+	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1))/$(1)$(f)) $(PANO_BLD)/
 	@echo "$(PANO_BLD)/$(1).bit" > $(PANO_LAST)
 	@echo "==> Bitstream: $(PANO_BLD)/$(1).bit (reports beside it); make pano-prog loads it"
 endef
@@ -1161,10 +1173,7 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
 	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v
 	@cat $(PM_PANO_BLD)/particleman_board.v $(PM_PANO_BLD)/particleman_core.v > $(PM_PANO_BLD)/$(PM_PANO_NAME).v
-	@# The VM's shared folder can keep the last build's xst and _ngo busy
-	@# ("Text file busy"), so the last build's folder is moved aside first
-	@$(PANO_SSH) "cd $(PANO_DIR) 2> /dev/null && if [ -d $(PM_PANO_NAME) ]; then mv $(PM_PANO_NAME) stale_$(PM_PANO_NAME)_$$(date +%s); fi; true"
-	$(call pm_pano_build,$(PM_PANO_NAME),$(PM_PANO_BLD),particleman_board,$(PM_PANO_FILES) $(PM_PANO_IO_FILES),$(if $(filter 1,$(PM_PANO_DDR)),$(PM_MIG_BLD)/user))
+	$(call pm_pano_build,$(PM_PANO_NAME),$(PM_PANO_BLD),particleman_board,$(PM_PANO_FILES) $(PM_PANO_IO_FILES),$(if $(filter 1,$(PM_PANO_DDR)),$(PM_MIG_BLD)/user),$(PM_PANO_FOLDER))
 	@echo "    ParticleMan, the kernel test, at $(PANO_CLOCK_HZ) Hz; console at $(PANO_BAUD) baud"
 
 # The kernel test on the hardware: the same design at 1 MHz (StubOS's
@@ -1201,9 +1210,12 @@ test-particleman-hdl: test-particleman-kernel particleman-firmware
 # The full system on DDR2 (PM_PANO_DDR=1 PM_PANO_WORKERS=8's design): core 0
 # and 8 workers each in its slice behind its caches, each one's image copied
 # in at reset, a model of each controller's port in place of MIG's (phase 10,
-# step 3); the kernel built for 8 workers
+# step 3); the kernel finds its 8 workers
 test-particleman-hdl-ddr: test-particleman-kernel particleman-firmware
-	$(call pm_hdl_test,$(PM_HDL_SIM_DIR)_ddr,--dram --workers 8, with DDR2 and 8 workers,-D LastWorker=9)
+	$(call pm_hdl_test,$(PM_HDL_SIM_DIR)_ddr,--dram --workers 8, with DDR2 and 8 workers,)
+	@if [ -f $(PM_HDL_SIM_DIR)_ddr/console.txt ]; then \
+		grep -qF "10 cores, 8 of them workers" $(PM_HDL_SIM_DIR)_ddr/console.txt || \
+		{ echo "[FAIL] the kernel didn't find 8 workers"; exit 1; }; fi
 
 # The shell on the same hardware (PM-716): sim/tb_particleman_net.cpp serves
 # the boot tree over its Ethernet, as thinsrv does, and types at the console.
@@ -1215,10 +1227,10 @@ PM_HDL_SHELL_DIR := $(PM_HDL_SIM_DIR)_shell
 test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the shell on ParticleMan's hardware, over its Ethernet, in Verilator (a few minutes)"
-	$(call pm_board_tree,$(PM_HDL_SHELL_DIR)/os,$(PM_HDL_SHELL_DIR)/root,-D LastWorker=9)
+	$(call pm_board_tree,$(PM_HDL_SHELL_DIR)/os,$(PM_HDL_SHELL_DIR)/root,)
 	@if ! command -v $(VERILATOR) > /dev/null; then \
 		echo "[SKIP] ParticleMan shell on the hardware: no $(VERILATOR) (it is in OSS CAD Suite; or give VERILATOR=...)"; exit 0; fi; \
-	$(call pm_kernel_build,$(PM_HDL_SHELL_DIR)/kernel,-D LastWorker=9) && \
+	$(call pm_kernel_build,$(PM_HDL_SHELL_DIR)/kernel,) && \
 	(cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart --sim \
 		--core0 ../../$(PM_HDL_SHELL_DIR)/kernel/core0.bin --worker ../../$(PM_STUB_BOARD_BIN) --io ../../$(PM_IO_NET_BIN) \
 		--out ../../$(PM_HDL_SHELL_DIR) --clock-hz 1000000 --baud 100000 --dram --workers 8) && \
@@ -1230,9 +1242,13 @@ test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particl
 		--after "type a line" --button \
 		--after "boots in 2 s" --type '\n' \
 		--after "stubos> " --type 'set bootdev=thinsrv\n' \
+		--after "stubos> " --type 'list\n' \
+		--after "  192.168.0.121  " --type '' \
+		--after "  192.168.0.122  " --type '' \
 		--after "stubos> " --type 'boot\n' \
 		--after "the board's address (DHCP): 192.168.0.200" --type '' \
 		--after "found thinsrv at 192.168.0.121" --type '' \
+		--after "10 cores, 8 of them workers" --type '' \
 		--after "ParticleMan is up" --type 'hello\n' \
 		--after "exit 0x00000000" --type 'mandel\n' \
 		--after "mandel: 32 iterations, 3 workers" --type 'cat os/boot.cfg | wc -l\n' \

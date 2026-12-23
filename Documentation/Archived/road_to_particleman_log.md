@@ -39,6 +39,12 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `test-particleman-dhcp` PASS (psim) and `test-particleman-hdl-shell` PASS (Verilator), and on the Pano G2 the board boots from power-on to the shell with nothing typed (192.168.0.128 by DHCP).
   Left: on the board `list` showed the one thinsrv twice (its hello most likely reached the Mac on two interfaces); to be fixed with the next board build.
 
+- **Phase 12, Step 6 - The network proxy (23 Dec 2026):** A program opens `/device/thinsrv/net/tcp/HOST/PORT` or `udp` as a file, and thinsrv makes the connection (PM-736); a read waits, and Ctrl-C ends it (PM-737); `fetch` gets a file from a web server (PM-738).
+  Key results: `test-particleman-net` PASS (psim, the real thinsrv), and on the Pano G2 `fetch http://example.com/` and lines typed in `nc` both arrive.
+
+- **Phase 12, Step 7 - The number of cores from `CPUINFO` (23 Dec 2026):** `CPUINFO COUNTS` bits 23:16 give the system's cores (PM-739, PM-740), and the kernel finds its workers with them, or says it isn't said and uses 3 (PM-741); a stop reaches a worker before its waiting call is answered; StubOS's `list` shows a server once.
+  Key results: tests PASS on the Mac (psim, ROHD, Verilator); on the Pano G2 the kernel says `10 cores, 8 of them workers`. The board build got stuck in the router with map's placement 1; with placement 2 `par` took 8 minutes and timing is met (31.8 ns; PM-742).
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, discovery, DHCP, network proxy, ELF/linking loader, software MMU.

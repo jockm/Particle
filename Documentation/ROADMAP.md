@@ -23,8 +23,9 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.3 Shell scripting, variables and quotes; tested on the board (22 Dec 2026).
 - [x] 12.4 The ThinServer console, switching to it, and a thinsrv that goes away and comes back; tested on the board (22 Dec 2026).
 - [x] 12.5 Discovery and DHCP: power-on to the shell with nothing typed; tested on the board (22 Dec 2026).
-- [ ] 12.6 The network proxy (ACTIVE.md).
-- [ ] A proper executable format, like ELF (596).
+- [x] 12.6 The network proxy: connections as files, and `fetch`; tested on the board (23 Dec 2026).
+- [x] 12.7 The number of cores from `CPUINFO`: one kernel for every board; tested on the board (23 Dec 2026).
+- [ ] 12.8 A proper executable format (596; ACTIVE.md).
 - [ ] A linking loader (596).
 - [ ] A software MMU (boot_and_memory.md).
 - [ ] Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action MBOX trap handlers.

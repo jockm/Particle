@@ -171,6 +171,20 @@ class Cluster {
       names.add(name);
     }
 
+    // With "report_cores", every core reports how many there are, as the
+    // hardware's CpuConfig.systemCores (CPUINFO COUNTS)
+    final report = json["report_cores"] ?? false;
+    if (report is! bool) throw ClusterConfigError("report_cores must be true or false");
+    if (report) {
+      var highest = 0;
+      for (final id in ids) {
+        if (id > highest) highest = id;
+      }
+      for (final core in cores) {
+        core.systemCores = highest + 1;
+      }
+    }
+
     // FIFO routes and MBOX targets need every core. On a ring the cores are
     // in the order listed.
     final ring = topology == "ring" ? RingNetwork(cores) : null;

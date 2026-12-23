@@ -198,6 +198,10 @@ class ParticleCore {
   /// The clock CPUINFO CLOCK_KHZ reports (psim has no clock of its own).
   int clockKhz = 25000;
 
+  /// The number of cores in the system, up to the highest core number: what
+  /// CPUINFO COUNTS reports in bits 23:16 (0: not said; a cluster sets it).
+  int systemCores = 0;
+
   /// CPUINFO's VERSION: the ISA's major version and the implementation's
   /// minor version, as in the hardware (hdl/particle/lib/constants.dart).
   static const int cpuinfoVersion = 0x00010000;
@@ -216,7 +220,8 @@ class ParticleCore {
       case 4:
         return clockKhz & mask32;
       case 5:
-        return (fifos.length & 0xFF) | (8 << 8); // 256-entry FIFOs
+        // 256-entry FIFOs
+        return (fifos.length & 0xFF) | (8 << 8) | ((systemCores & 0xFF) << 16);
       case 6:
         return (multiplier ? 0x0001 : 0) |
             (divider ? 0x0002 : 0) |

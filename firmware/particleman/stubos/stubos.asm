@@ -668,6 +668,10 @@ _wThinsrv:    .asciz "thinsrv"
 .org 0x1800
 _rxBuf:
     .byte   0
+; The servers `list` has shown
+.org PmStubOsEnvBase - 128 - ShownServers * 4
+_shown:
+    .byte   0
 ; The command line, just below the variables
 .org PmStubOsEnvBase - 128
 _lineBuf:

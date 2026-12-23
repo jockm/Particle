@@ -976,6 +976,14 @@ _HwForgetComing:
     RRET
 
 ; asm u32 HwTicks(): the I/O core's ticks so far (PmNotifyKindTick).
+_HwSystemCores:                           ; CPUINFO COUNTS, bits 23:16
+    CPUINFO R1, CPUINFO_COUNTS
+    SHIFTR  R1, 8
+    SHIFTR  R1, 8
+    LDI     R2, CPUINFO_COUNTS_CORES_MASK
+    AND     R1, R2
+    RRET
+
 _HwTicks:
     LEA     R1, _kTicks
     LD32    R1, (R1)

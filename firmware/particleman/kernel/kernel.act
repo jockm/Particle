@@ -65,15 +65,19 @@ asm u32 HwDrvMeta(string name, device.DeviceMetadata m);
 asm u32 HwDrvMetaOf(device.DeviceHandle h, device.DeviceMetadata m);
 asm u32 HwDrvSetMeta(string name, device.DeviceMetadata m);
 
-// The cores: 0 is the kernel, 1 the I/O core, then the workers. Fixed for
-// the ParticleMan layout in psim; found at boot later.
+// The cores: 0 is the kernel, 1 the I/O core, then the workers, up to
+// lastWorker, which the hardware tells at boot (PM-739; findWorkers).
 const u32 MaxCores = 16;
 
 // Bring-up traces on the console (phase 10: make particleman-pano
 // PM_PANO_TRACE=1 builds the kernel with -D BoardTrace=1); 0 compiles them out
 const u32 BoardTrace = 0;
 const u32 FirstWorker = 2;
-const u32 LastWorker = 4;
+const u32 WorkersNotSaid = 3;           // The workers when it doesn't say (PM-741)
+u32 lastWorker = 1;
+
+// The number of cores in the system, from CPUINFO; 0 when it isn't said
+asm u32 HwSystemCores();
 
 // Process ids (phase 7, step 2): a worker's is its core; core 0's tasks are
 // FirstTask and up (abi.PmProcTaskBase). The per-process tables have
@@ -206,7 +210,7 @@ bool taskReplied[4];
 
 // Whether `p` is a worker's process id, a task's, or either
 bool isWorker(u32 p) {
-    return p >= FirstWorker && p <= LastWorker;
+    return p >= FirstWorker && p <= lastWorker;
 }
 
 bool isTask(u32 p) {
@@ -659,7 +663,7 @@ u32 comingSince = 0;
 
 // Whether a worker's notify waits (MBOX traps masked)
 bool anyPending() {
-    for (u32 core : FirstWorker..LastWorker + 1) {
+    for (u32 core : FirstWorker..lastWorker + 1) {
         if (pending[core] != 0) return true;
     }
     return false;
@@ -676,7 +680,7 @@ u32 nextPending() {
     while (true) {
         HwMask();
         u32 first = 0;
-        for (u32 core : FirstWorker..LastWorker + 1) {
+        for (u32 core : FirstWorker..lastWorker + 1) {
             if (pending[core] != 0) {
                 first = core;
                 break;
@@ -689,7 +693,7 @@ u32 nextPending() {
             bool deeper = true;
             while (deeper) {
                 deeper = false;
-                for (u32 core : FirstWorker..LastWorker + 1) {
+                for (u32 core : FirstWorker..lastWorker + 1) {
                     if (pending[core] != 0 && procChild[core] && procParent[core] == first) {
                         first = core;
                         deeper = true;
@@ -770,7 +774,7 @@ u32 chanPeerIn[80];
 
 // A worker's program image, as its absolute path, for its processes' images
 const u32 ImagePathBytes = 128;
-u8 procImage[(LastWorker + 1) * 128];   // (LastWorker + 1) * ImagePathBytes
+u8 procImage[2048];                     // MaxCores * ImagePathBytes
 
 // CONFIG: `from`'s channel `fromCh` sends to `to`'s channel `toCh`, and
 // that input's sender is `from` (mbox_design.md, part 6)
@@ -966,7 +970,7 @@ void freeEnd(u32 parent, u32 k, bool parentOut) {
 // if it was a child, the channels it had of its parent's
 void spawnEnded(u32 core) {
     if (!isWorker(core)) return;
-    for (u32 c : FirstWorker..LastWorker + 1) {
+    for (u32 c : FirstWorker..lastWorker + 1) {
         if (c != core && procChild[c] && procParent[c] == core && procState[c] != ProcFree) {
             putProc(c);
             puts(": its parent ended\n");
@@ -1489,7 +1493,7 @@ void sayHeld(u32 core) {
 // from each.
 const u32 MaxPipes = 16;
 const u32 PipeHold = 4096;
-const u32 PipeBytes = PipeHold + (LastWorker - 1 + MaxTasks) * DataBytes;
+u32 pipeBytes = 0;                      // Its size: findWorkers
 u32 pipeMem[16];                        // Its ring; 0: the pipe is free
 u32 pipeHead[16];
 u32 pipeCount[16];
@@ -1525,7 +1529,7 @@ void servePipe(u32 core, u32 head) {
     u32 k = 0;
     while (k < MaxPipes && pipeMem[k] != 0) k = k + 1;
     u32 mem = 0;
-    if (k < MaxPipes) mem = HwAlloc(PipeBytes);
+    if (k < MaxPipes) mem = HwAlloc(pipeBytes);
     if (mem == 0) {
         reply(core, head, 0, abi.PmErrNoMemory, 0);
         return;
@@ -1572,7 +1576,7 @@ void pipeGive(u32 core, u32 head, u32 k, u32 room) {
     for (u32 i : 0..n) {
         replyBytes[i] = peek8(pipeMem[k] + pipeHead[k]);
         pipeHead[k] = pipeHead[k] + 1;
-        if (pipeHead[k] == PipeBytes) pipeHead[k] = 0;
+        if (pipeHead[k] == pipeBytes) pipeHead[k] = 0;
     }
     pipeCount[k] = pipeCount[k] - n;
     reply(core, head, n, 0, n);
@@ -1613,11 +1617,11 @@ void servePipeWrite(u32 core, u32 head, u32 k, u32 bytes, bool output) {
         return;
     }
     u32 at = pipeHead[k] + pipeCount[k];
-    if (at >= PipeBytes) at = at - PipeBytes;
+    if (at >= pipeBytes) at = at - pipeBytes;
     for (u32 i : 0..bytes) {
         poke8(pipeMem[k] + at, reqByte(i));
         at = at + 1;
-        if (at == PipeBytes) at = 0;
+        if (at == pipeBytes) at = 0;
     }
     pipeCount[k] = pipeCount[k] + bytes;
     if (pipeCount[k] > 0) {
@@ -3160,9 +3164,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         (u32 child, u32 err) = spawnProcess(core, a2, n);
         reply(core, head, child, err, 0);
     } else if (call == abi.PmCallSystem) {
-        replyWord(abi.PmSystemCoresOffset, LastWorker + 1);
+        replyWord(abi.PmSystemCoresOffset, lastWorker + 1);
         replyWord(abi.PmSystemFirstWorkerOffset, FirstWorker);
-        replyWord(abi.PmSystemLastWorkerOffset, LastWorker);
+        replyWord(abi.PmSystemLastWorkerOffset, lastWorker);
         replyWord(abi.PmSystemTasksOffset, MaxTasks);
         u32 n = abi.PmSystemBytes;
         if (n > a4) n = a4;
@@ -3354,6 +3358,11 @@ void kill(u32 core, bool force) {
         sayHeld(core);
         return;
     }
+    // A task stops at the end of the OS call it is in, or its next one
+    // (taskCall); a worker's stub is told, before the call it waits in is
+    // answered: told after, the program could end by itself first. The stub
+    // stops it when it has read the answer.
+    if (isWorker(core)) HwMbox(0, core | (abi.PmVectorStop << 8));
     if (readRoom[core] != 0) {
         readRoom[core] = 0;
         procState[core] = ProcRunning;
@@ -3372,9 +3381,6 @@ void kill(u32 core, bool force) {
         procState[core] = ProcRunning;
         reply(core, head, 0, abi.PmErrInterrupted, 0);
     }
-    // A task stops at the end of the OS call it is in, or its next one
-    // (taskCall); a worker's stub is told
-    if (isWorker(core)) HwMbox(0, core | (abi.PmVectorStop << 8));
     stopAsked[core] = HwTicks() + 1;
     stopWarned[core] = false;
 }
@@ -3407,7 +3413,7 @@ void askReboot(u32 core, u32 head, u32 flags, u32 ms) {
     rebootTicks = (ms + TickMs - 1) / TickMs;
     if (rebootTicks == 0) rebootTicks = 1;
     procState[core] = ProcWaitingForOs;
-    for (u32 p : FirstWorker..LastWorker + 1) {
+    for (u32 p : FirstWorker..lastWorker + 1) {
         if (p != core && procState[p] != ProcFree && stopAsked[p] == 0) kill(p, false);
     }
 }
@@ -3415,7 +3421,7 @@ void askReboot(u32 core, u32 head, u32 flags, u32 ms) {
 // Whether a program other than the reboot's caller still runs on a worker
 // (the tasks in core 0, the shell among them, end with the reboot)
 bool othersRunning() {
-    for (u32 p : FirstWorker..LastWorker + 1) {
+    for (u32 p : FirstWorker..lastWorker + 1) {
         if (p != rebootCaller && procState[p] != ProcFree) return true;
     }
     return false;
@@ -3438,7 +3444,7 @@ void checkReboot() {
     }
     if (HwTicks() - rebootStart < rebootTicks) return;
     if (rebootForce) {
-        for (u32 p : FirstWorker..LastWorker + 1) {
+        for (u32 p : FirstWorker..lastWorker + 1) {
             if (p != rebootCaller && procState[p] != ProcFree) kill(p, true);
         }
         endCaller();
@@ -3480,7 +3486,7 @@ void rebootNow() {
     for (u32 p : FirstTask..MaxProcs) {
         if (isProc(p) && procState[p] != ProcFree) taskFinish(p, abi.PmExitStopped, false);
     }
-    for (u32 p : FirstWorker..LastWorker + 1) {
+    for (u32 p : FirstWorker..lastWorker + 1) {
         HwReset(p);
         HwMask();
         pending[p] = 0;
@@ -3814,7 +3820,7 @@ bool mapName(u32 n, u32 p) {
 
 // The first free worker, or 0
 u32 freeWorker() {
-    for (u32 core : FirstWorker..LastWorker + 1) {
+    for (u32 core : FirstWorker..lastWorker + 1) {
         if (procState[core] == ProcFree) return core;
     }
     return 0;
@@ -5413,6 +5419,28 @@ bool keepShell() {
     return true;
 }
 
+// How many workers there are, from the hardware, and what depends on it
+void findWorkers() {
+    u32 cores = HwSystemCores();
+    if (cores == 0) {
+        puts("The hardware doesn't say how many cores it has: 3 workers are used\n");
+        cores = FirstWorker + WorkersNotSaid;
+    } else {
+        if (cores > MaxCores) cores = MaxCores;
+        putDec(cores);
+        puts(" cores, ");
+        if (cores > FirstWorker) {
+            putDec(cores - FirstWorker);
+        } else {
+            puts("0");
+        }
+        puts(" of them workers\n");
+    }
+    lastWorker = cores - 1;
+    if (lastWorker < FirstWorker) lastWorker = FirstWorker - 1;
+    pipeBytes = PipeHold + (lastWorker - 1 + MaxTasks) * DataBytes;
+}
+
 u32 main() {
     // Print Banner
     puts("\n");
@@ -5425,6 +5453,7 @@ u32 main() {
     // Announce Kernel Version                                                                                               
     logOn = true;
     puts("ParticleMan Kernel v0.1\n");
+    findWorkers();
     
     for (u32 core : 0..MaxCores) {
         pending[core] = 0;

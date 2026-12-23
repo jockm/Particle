@@ -19,7 +19,8 @@
 .define CPUINFO_CORE_ID     2   ; the core's number (Parcore: 0-3, conductor 7)
 .define CPUINFO_TCM_BYTES   3   ; the core's local memory, in bytes
 .define CPUINFO_CLOCK_KHZ   4   ; its clock in kHz: also the cycles in 1 ms
-.define CPUINFO_COUNTS      5   ; FIFO channels in 7:0, log2 FIFO depth in 15:8
+.define CPUINFO_COUNTS      5   ; FIFO channels in 7:0, log2 FIFO depth in 15:8,
+                                ; the system's cores in 23:16 (0: not said)
 .define CPUINFO_CAPS0       6   ; one bit per option (CPUINFO_HAS_*)
 .define CPUINFO_CAPS1       7   ; reserved for more options: 0 today
 ; CAPS0's bits: 1 when the core has the option
@@ -41,6 +42,8 @@
 .define CPUINFO_COUNTS_FIFOS_MASK   0x00FF  ; COUNTS: FIFO channels in 7:0
 .define CPUINFO_COUNTS_DEPTH_SHIFT  8       ; COUNTS: log2 FIFO depth in 15:8
 .define CPUINFO_COUNTS_DEPTH_MASK   0x00FF  ; (after the shift)
+.define CPUINFO_COUNTS_CORES_SHIFT  16      ; COUNTS: the system's cores, up to the
+.define CPUINFO_COUNTS_CORES_MASK   0x00FF  ; highest number, in 23:16 (after the shift)
 
 ; The network interface's registers, at 0xFFFF_FF00 and up. Load an address
 ; with LDIS, which sign-extends these 16 bits: LDIS R5, NI_MBOX_VALUE
