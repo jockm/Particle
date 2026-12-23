@@ -712,6 +712,57 @@
 .if (PmKindLibrary) ^ (6)
     TRAP    15
 .endif
+.if (PmImageHasSections) ^ (1)
+    TRAP    15
+.endif
+.if (PmSectionsCountOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmSectionsChecksumOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmSectionsFixedBytes) ^ (8)
+    TRAP    15
+.endif
+.if (PmSectionKindOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmSectionFlagsOffset) ^ (2)
+    TRAP    15
+.endif
+.if (PmSectionAtOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmSectionBytesOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmSectionChecksumOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmSectionEntryBytes) ^ (16)
+    TRAP    15
+.endif
+.if (PmSectionKindImage) ^ (1)
+    TRAP    15
+.endif
+.if (PmSectionKindNames) ^ (2)
+    TRAP    15
+.endif
+.if (PmNamesCountOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmNamesFixedBytes) ^ (4)
+    TRAP    15
+.endif
+.if (PmNameAtOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmNameTextOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmNameEntryBytes) ^ (8)
+    TRAP    15
+.endif
 .if (PmExportsCountOffset) ^ (0)
     TRAP    15
 .endif

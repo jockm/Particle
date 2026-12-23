@@ -85,6 +85,8 @@ COMMANDS = [
     ("man wc | grep USAGE", ["\nUSAGE\n"]),
     ("wc -l < /device/thinsrv/clock", [lines(1)]),
     # What can't be run
+    ("/boot/test/prog_kill.prg fault | wc -l",
+     ["fault 14 (misaligned access) at 0x", " in OddRead+0x4, ended, "]),
     ("cat poem.txt |", ["pipeline: a command is missing\n"]),
     ("wc < nosuch.txt", ["<: nosuch.txt: not found\n"]),
     ("wc <", ["pipeline: a file's name is missing\n"]),

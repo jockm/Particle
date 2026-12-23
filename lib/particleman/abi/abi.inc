@@ -286,8 +286,8 @@
 .define PmImageKindOffset            10    ; PmKind value. (2 bytes)
 .define PmImageCapsRequiredOffset    12    ; CAPS0 bits the image needs; a core without them refuses it. (4 bytes)
 .define PmImageAbiVersionOffset      16    ; PmAbiVersion it was built for. (2 bytes)
-.define PmImageFlagsOffset           18    ; Reserved, 0. (2 bytes)
-.define PmImageSizeOffset            20    ; Bytes of the image file, header included. (4 bytes)
+.define PmImageFlagsOffset           18    ; PmImageFlags. (2 bytes)
+.define PmImageSizeOffset            20    ; Bytes of the image, header included: what a loader loads. The section table, if there is one, follows them in the file. (4 bytes)
 .define PmImageBssBytesOffset        24    ; Bytes of zeroed data after the image. (4 bytes)
 .define PmImageStackBytesOffset      28    ; Stack the image needs. (4 bytes)
 .define PmImageLoadAddressOffset     32    ; Where it must load; 0 for a position-independent module. (4 bytes)
@@ -299,7 +299,7 @@
 .define PmImageLibVersionMajorOffset 56    ; A library's major version (0 for other kinds). (2 bytes)
 .define PmImageLibVersionMinorOffset 58    ; A library's minor version. (2 bytes)
 .define PmImageHeaderChecksumOffset  60    ; Sum32 of the header with both checksum fields 0. (4 bytes)
-.define PmImageFileChecksumOffset    64    ; Sum32 of the whole file with both checksum fields 0. (4 bytes)
+.define PmImageFileChecksumOffset    64    ; Sum32 of the image's Size bytes with both checksum fields 0 (not of the sections after them). (4 bytes)
 .define PmImageHeaderBytes           68    ; Bytes in all.
 
 ; ImageKind: Values of the header's Kind.
@@ -309,6 +309,35 @@
 .define PmKindMonitor     4    ; A monitor, a task in core 0 for the life of the system (.mod).
 .define PmKindDriver      5    ; A driver (.mod).
 .define PmKindLibrary     6    ; A dynamic library (.mod).
+
+; ImageFlags: The header's Flags (phase 12, step 8).
+.define PmImageHasSections 1    ; A section table (PmSections) follows the image, at offset Size in the file.
+
+; SectionTable: Start of the section table (phase 12, step 8; PM-743), in the file at the offset the header's Size gives; Count entries (PmSection) follow. A loader never needs it, and skips a kind it doesn't know.
+.define PmSectionsCountOffset    0    ; Number of entries. (4 bytes)
+.define PmSectionsChecksumOffset 4    ; Sum32 of the table, its entries included, with this field 0. (4 bytes)
+.define PmSectionsFixedBytes     8    ; Bytes in all.
+
+; Section: One entry of the section table.
+.define PmSectionKindOffset     0    ; PmSectionKind value. (2 bytes)
+.define PmSectionFlagsOffset    2    ; Reserved, 0. (2 bytes)
+.define PmSectionAtOffset       4    ; Its offset in the file, a multiple of 4. (4 bytes)
+.define PmSectionBytesOffset    8    ; Its size, a multiple of 4. (4 bytes)
+.define PmSectionChecksumOffset 12    ; Sum32 of its bytes; 0 for PmSectionKindImage, which the header's FileChecksum covers. (4 bytes)
+.define PmSectionEntryBytes     16    ; Bytes in all.
+
+; SectionKind: Values of a section's Kind.
+.define PmSectionKindImage 1    ; The image itself: the header's Size bytes from the file's start, the only part that is loaded. Always the first entry.
+.define PmSectionKindNames 2    ; The names of its functions, for fault reports (PM-744): PmNames, then PmName entries, then the texts.
+
+; NamesSection: Start of a PmSectionKindNames section; Count entries (PmName) follow, in order of address, then the texts.
+.define PmNamesCountOffset 0    ; Number of entries. (4 bytes)
+.define PmNamesFixedBytes  4    ; Bytes in all.
+
+; NameEntry: One entry of a names section: a function, up to the next entry's.
+.define PmNameAtOffset   0    ; Offset of its first instruction from the image's start. (4 bytes)
+.define PmNameTextOffset 4    ; Offset of its name from the section's start, a NUL-terminated UTF-8 string. (4 bytes)
+.define PmNameEntryBytes 8    ; Bytes in all.
 
 ; ExportTable: Start of the export table; NameOffset words follow, one per export, in index order.
 .define PmExportsCountOffset      0    ; Number of exports. (4 bytes)

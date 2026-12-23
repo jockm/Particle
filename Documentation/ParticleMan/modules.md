@@ -22,7 +22,7 @@ Monitors are for the smallest essential jobs; anything bigger or needing isolati
 
 ### 7.2 One image format
 
-Programs, modules and `PARTICLE.OS` share one simple format: a header and a flat image, not a full executable format. A proper format (like ELF) and a linking loader come later (596). Every module is a `.mod` file, whatever its kind; the kind is in the header (604).
+Programs, modules and `PARTICLE.OS` share one format: a header and a flat image, and, in a program's file, a table of sections after the image (phase 12, step 8; PM-743). A linking loader comes later (596). Every module is a `.mod` file, whatever its kind; the kind is in the header (604).
 
 | Offset | Field |
 |---|---|
@@ -38,6 +38,15 @@ Programs, modules and `PARTICLE.OS` share one simple format: a header and a flat
 | | Header checksum, then image checksum |
 
 The loader checks every field and every bound before copying anything (the Particle Computer proposal's rule).
+
+**Sections** (phase 12, step 8; PM-743). `Size` is the image: what is loaded. When the header's `Flags` have `PmImageHasSections`, a section table follows the image in the file, then the sections it lists, each with its kind, its place in the file and its checksum. A loader reads `Size` bytes and never needs the rest, so sections cost a program no load time and no memory in its worker. A reader skips a kind it doesn't know, so a new kind doesn't need a new format.
+
+| Section | Holds |
+|---|---|
+| `PmSectionKindImage` | The image itself, code and data together: always the first entry |
+| `PmSectionKindNames` | The names of the program's functions, for fault reports (PM-744; [kernel.md, 6.2](kernel.md#62-traps-and-vectors)) |
+
+Code and data are one section because they are mixed in the image: the allocator's code comes after the program's data. Only programs have sections so far: a fault in a module halts core 0, so nothing could report its functions. Programs still load at `PmWorkerProgramBase` (PM-745); whether they can load elsewhere is for the linking loader.
 
 ### 7.3 Position independence
 

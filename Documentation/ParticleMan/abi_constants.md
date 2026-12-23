@@ -457,8 +457,8 @@ The header at the start of every image: programs, modules and PARTICLE.OS (modul
 | `PmImageKindOffset` | `10` | PmKind value. (2 bytes) |
 | `PmImageCapsRequiredOffset` | `12` | CAPS0 bits the image needs; a core without them refuses it. (4 bytes) |
 | `PmImageAbiVersionOffset` | `16` | PmAbiVersion it was built for. (2 bytes) |
-| `PmImageFlagsOffset` | `18` | Reserved, 0. (2 bytes) |
-| `PmImageSizeOffset` | `20` | Bytes of the image file, header included. (4 bytes) |
+| `PmImageFlagsOffset` | `18` | PmImageFlags. (2 bytes) |
+| `PmImageSizeOffset` | `20` | Bytes of the image, header included: what a loader loads. The section table, if there is one, follows them in the file. (4 bytes) |
 | `PmImageBssBytesOffset` | `24` | Bytes of zeroed data after the image. (4 bytes) |
 | `PmImageStackBytesOffset` | `28` | Stack the image needs. (4 bytes) |
 | `PmImageLoadAddressOffset` | `32` | Where it must load; 0 for a position-independent module. (4 bytes) |
@@ -470,7 +470,7 @@ The header at the start of every image: programs, modules and PARTICLE.OS (modul
 | `PmImageLibVersionMajorOffset` | `56` | A library's major version (0 for other kinds). (2 bytes) |
 | `PmImageLibVersionMinorOffset` | `58` | A library's minor version. (2 bytes) |
 | `PmImageHeaderChecksumOffset` | `60` | Sum32 of the header with both checksum fields 0. (4 bytes) |
-| `PmImageFileChecksumOffset` | `64` | Sum32 of the whole file with both checksum fields 0. (4 bytes) |
+| `PmImageFileChecksumOffset` | `64` | Sum32 of the image's Size bytes with both checksum fields 0 (not of the sections after them). (4 bytes) |
 | `PmImageHeaderBytes` | `68` | Bytes in all. |
 
 ## ImageKind
@@ -485,6 +485,65 @@ Values of the header's Kind.
 | `PmKindMonitor` | `4` | A monitor, a task in core 0 for the life of the system (.mod). |
 | `PmKindDriver` | `5` | A driver (.mod). |
 | `PmKindLibrary` | `6` | A dynamic library (.mod). |
+
+## ImageFlags
+
+The header's Flags (phase 12, step 8).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmImageHasSections` | `1` | A section table (PmSections) follows the image, at offset Size in the file. |
+
+## SectionTable
+
+Start of the section table (phase 12, step 8; PM-743), in the file at the offset the header's Size gives; Count entries (PmSection) follow. A loader never needs it, and skips a kind it doesn't know.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmSectionsCountOffset` | `0` | Number of entries. (4 bytes) |
+| `PmSectionsChecksumOffset` | `4` | Sum32 of the table, its entries included, with this field 0. (4 bytes) |
+| `PmSectionsFixedBytes` | `8` | Bytes in all. |
+
+## Section
+
+One entry of the section table.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmSectionKindOffset` | `0` | PmSectionKind value. (2 bytes) |
+| `PmSectionFlagsOffset` | `2` | Reserved, 0. (2 bytes) |
+| `PmSectionAtOffset` | `4` | Its offset in the file, a multiple of 4. (4 bytes) |
+| `PmSectionBytesOffset` | `8` | Its size, a multiple of 4. (4 bytes) |
+| `PmSectionChecksumOffset` | `12` | Sum32 of its bytes; 0 for PmSectionKindImage, which the header's FileChecksum covers. (4 bytes) |
+| `PmSectionEntryBytes` | `16` | Bytes in all. |
+
+## SectionKind
+
+Values of a section's Kind.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmSectionKindImage` | `1` | The image itself: the header's Size bytes from the file's start, the only part that is loaded. Always the first entry. |
+| `PmSectionKindNames` | `2` | The names of its functions, for fault reports (PM-744): PmNames, then PmName entries, then the texts. |
+
+## NamesSection
+
+Start of a PmSectionKindNames section; Count entries (PmName) follow, in order of address, then the texts.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNamesCountOffset` | `0` | Number of entries. (4 bytes) |
+| `PmNamesFixedBytes` | `4` | Bytes in all. |
+
+## NameEntry
+
+One entry of a names section: a function, up to the next entry's.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmNameAtOffset` | `0` | Offset of its first instruction from the image's start. (4 bytes) |
+| `PmNameTextOffset` | `4` | Offset of its name from the section's start, a NUL-terminated UTF-8 string. (4 bytes) |
+| `PmNameEntryBytes` | `8` | Bytes in all. |
 
 ## ExportTable
 

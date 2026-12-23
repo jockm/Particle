@@ -1263,12 +1263,12 @@
         {
           "name": "Flags",
           "bytes": 2,
-          "doc": "Reserved, 0."
+          "doc": "PmImageFlags."
         },
         {
           "name": "Size",
           "bytes": 4,
-          "doc": "Bytes of the image file, header included."
+          "doc": "Bytes of the image, header included: what a loader loads. The section table, if there is one, follows them in the file."
         },
         {
           "name": "BssBytes",
@@ -1328,7 +1328,7 @@
         {
           "name": "FileChecksum",
           "bytes": 4,
-          "doc": "Sum32 of the whole file with both checksum fields 0."
+          "doc": "Sum32 of the image's Size bytes with both checksum fields 0 (not of the sections after them)."
         }
       ]
     },
@@ -1366,6 +1366,121 @@
           "name": "PmKindLibrary",
           "value": 6,
           "doc": "A dynamic library (.mod)."
+        }
+      ]
+    },
+    {
+      "name": "ImageFlags",
+      "doc": "The header's Flags (phase 12, step 8).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmImageHasSections",
+          "value": 1,
+          "doc": "A section table (PmSections) follows the image, at offset Size in the file."
+        }
+      ]
+    },
+    {
+      "name": "SectionTable",
+      "doc": "Start of the section table (phase 12, step 8; PM-743), in the file at the offset the header's Size gives; Count entries (PmSection) follow. A loader never needs it, and skips a kind it doesn't know.",
+      "kind": "layout",
+      "prefix": "PmSections",
+      "size_name": "PmSectionsFixedBytes",
+      "fields": [
+        {
+          "name": "Count",
+          "bytes": 4,
+          "doc": "Number of entries."
+        },
+        {
+          "name": "Checksum",
+          "bytes": 4,
+          "doc": "Sum32 of the table, its entries included, with this field 0."
+        }
+      ]
+    },
+    {
+      "name": "Section",
+      "doc": "One entry of the section table.",
+      "kind": "layout",
+      "prefix": "PmSection",
+      "size_name": "PmSectionEntryBytes",
+      "fields": [
+        {
+          "name": "Kind",
+          "bytes": 2,
+          "doc": "PmSectionKind value."
+        },
+        {
+          "name": "Flags",
+          "bytes": 2,
+          "doc": "Reserved, 0."
+        },
+        {
+          "name": "At",
+          "bytes": 4,
+          "doc": "Its offset in the file, a multiple of 4."
+        },
+        {
+          "name": "Bytes",
+          "bytes": 4,
+          "doc": "Its size, a multiple of 4."
+        },
+        {
+          "name": "Checksum",
+          "bytes": 4,
+          "doc": "Sum32 of its bytes; 0 for PmSectionKindImage, which the header's FileChecksum covers."
+        }
+      ]
+    },
+    {
+      "name": "SectionKind",
+      "doc": "Values of a section's Kind.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmSectionKindImage",
+          "value": 1,
+          "doc": "The image itself: the header's Size bytes from the file's start, the only part that is loaded. Always the first entry."
+        },
+        {
+          "name": "PmSectionKindNames",
+          "value": 2,
+          "doc": "The names of its functions, for fault reports (PM-744): PmNames, then PmName entries, then the texts."
+        }
+      ]
+    },
+    {
+      "name": "NamesSection",
+      "doc": "Start of a PmSectionKindNames section; Count entries (PmName) follow, in order of address, then the texts.",
+      "kind": "layout",
+      "prefix": "PmNames",
+      "size_name": "PmNamesFixedBytes",
+      "fields": [
+        {
+          "name": "Count",
+          "bytes": 4,
+          "doc": "Number of entries."
+        }
+      ]
+    },
+    {
+      "name": "NameEntry",
+      "doc": "One entry of a names section: a function, up to the next entry's.",
+      "kind": "layout",
+      "prefix": "PmName",
+      "size_name": "PmNameEntryBytes",
+      "fields": [
+        {
+          "name": "At",
+          "bytes": 4,
+          "doc": "Offset of its first instruction from the image's start."
+        },
+        {
+          "name": "Text",
+          "bytes": 4,
+          "doc": "Offset of its name from the section's start, a NUL-terminated UTF-8 string."
         }
       ]
     },

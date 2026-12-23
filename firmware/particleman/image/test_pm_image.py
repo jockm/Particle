@@ -472,5 +472,81 @@ class Host(unittest.TestCase):
             pm_image.bind(self.module, [], (newer, 0x1000))
 
 
+class Sections(unittest.TestCase):
+    """The section table and the names (phase 12, step 8; PM-743, PM-744)."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = Path(self.dir.name) / "hello.prg"
+        self.syms = Path(self.dir.name) / "hello.sym"
+        self.image = bytes(program_image(code=b"\x11\x22" * 40))
+        self.path.write_bytes(self.image)
+        base = C["PmWorkerProgramBase"] + pm_image.HEADER
+        self.syms.write_text("".join(f"0x{v:08X} {n}\n" for v, n in [
+            (4, "_PmBefore"), (base - 4, "_inHeader"), (base + 8, "_main"), (base + 16, "._epilogue_main"),
+            (base + 20, "_lib.particleman.term..putNum..u32"), (base + 40, "_Alias"), (base + 40, "_Al"),
+            (base + 44, "Plain"), (base + 0x10000, "_bss")]))
+        self.at = pm_image.HEADER
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def sealed(self):
+        pm_image.seal(self.path, self.syms)
+        return bytearray(self.path.read_bytes())
+
+    def test_names(self):
+        data = self.sealed()
+        pm_image.check(self.path)
+        self.assertEqual(pm_image.names_of(data),
+                         [(self.at + 8, "main"), (self.at + 20, "term.putNum"), (self.at + 40, "Al")])
+
+    def test_the_image_stays_the_same(self):
+        data = self.sealed()
+        size = len(self.image)
+        self.assertEqual(pm_image.field(data, "Size"), size)
+        self.assertEqual(bytes(data[pm_image.HEADER:size]), self.image[pm_image.HEADER:])
+        self.assertGreater(len(data), size)
+
+    def test_seal_again(self):
+        first = bytes(self.sealed())
+        self.assertEqual(bytes(pm_image.seal(self.path)), first)
+        self.assertEqual(bytes(pm_image.seal(self.path, self.syms)), first)
+
+    def test_every_damaged_byte_after_the_image_is_found(self):
+        data = self.sealed()
+        for at in range(len(self.image), len(data)):
+            bad = bytearray(data)
+            bad[at] ^= 0x10
+            self.assertTrue(pm_image.validate(bad), f"byte {at}")
+
+    def test_cut_short(self):
+        data = self.sealed()
+        for size in range(len(self.image), len(data), 4):
+            self.assertTrue(pm_image.validate(data[:size]), f"{size} bytes")
+
+    def test_a_kind_it_does_not_know(self):
+        data = pm_image.add_sections(bytearray(self.image), [(999, b"abcd")])
+        self.assertEqual([], pm_image.validate(data))
+        self.assertEqual([], pm_image.names_of(data))
+
+    def test_shown_names(self):
+        for label, name in [("_main", "main"), ("_rt_alloc", "rt_alloc"), ("_Point.sum", "Point.sum"),
+                            ("_lib.particleman.text..Reader.open", "text.Reader.open"),
+                            ("_string.equals..string.string", "string.equals"),
+                            ("___spawn", "__spawn")]:
+            self.assertEqual(pm_image.shown_name(label), name)
+
+    def test_not_embedded(self):
+        with self.assertRaises(pm_image.ImageError) as cm:
+            pm_image.embed(self.sealed(), "BootProgram")
+        self.assertIn("sections", " ".join(cm.exception.args[0]))
+
+    def test_dump(self):
+        text = pm_image.dump(self.sealed())
+        self.assertIn("sections: image (", text)
+        self.assertIn("names: 3", text)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

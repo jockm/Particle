@@ -10,7 +10,10 @@ as prog/prog_kill.prg, and psim boots the kernel once for each case of
 prog_kill (run="prog_kill <case>"). Each case waits for a line, then types
 on the console (piped input passes Ctrl-C and Ctrl-\\ through as bytes),
 and its lines must come in order. The fault case's PC must be OddRead's
-(PROG_KILL_SYMBOLS, from pbuild --symbols).
+(PROG_KILL_SYMBOLS, from pbuild --symbols), and the report names it, from the
+program's names section (phase 12, step 8; PM-744). It names none for a file
+without sections, one whose names or section table are damaged or cut short,
+or one that has changed since the program was loaded (the `late` cases).
 
 Standard library only. Exit status 0 when every case passed.
 """
@@ -25,6 +28,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "firmware/particleman/image"))
+import pm_image  # noqa: E402
 from files_test import free_port, wait_for_server, write_config  # noqa: E402
 
 TIMEOUT = 120.0
@@ -48,7 +53,10 @@ CASES = {
              ["^C", "worker 2: still stopping", "^C", "worker 2: reset (kill --force)", ENDED]),
     "fault": ([],
               ["prog_kill: faulting", "worker 2: fault 14 (misaligned access) at 0x",
-               "ended, exit 0x0000FF0E", ENDED]),
+               " in OddRead+0x", ", ended, exit 0x0000FF0E", ENDED]),
+    "trap": ([],
+             ["prog_kill: trapping", "worker 2: trap 9 (not handled) at 0x",
+              " in LastTrap+0x2, ended, exit 0x0000FF09", ENDED]),
     "raw": ([("prog_kill: raw", CTRL_C), ("prog_kill: byte 3", CTRL_BACKSLASH)],
             ["prog_kill: byte 3", "^\\", "worker 2: stopped, exit 0x0000FF03", ENDED]),
     "calls": ([],
@@ -56,15 +64,50 @@ CASES = {
                "prog_kill: kill --force 2", "worker 2: reset (kill --force)", ENDED]),
 }
 
+# The same fault in a changed copy of prog_kill.prg: its report names no function
+NO_NAME = re.compile(r"worker 2: fault 14 \(misaligned access\) at 0x[0-9A-F]{8}, ended, exit 0x0000FF0E")
+
+
+def changed_copies(data):
+    """prog_kill.prg's bytes, changed: what was done to them, and the result."""
+    C = pm_image.C
+    size = pm_image.field(data, "Size")
+    names = next(at for kind, at, _, _ in pm_image.sections_of(data) if kind == C["PmSectionKindNames"])
+
+    def with_byte(at):
+        out = bytearray(data)
+        out[at] ^= 0x41
+        return bytes(out)
+
+    plain = bytearray(data[:size])
+    plain[C["PmImageFlagsOffset"]] = 0
+    head, whole = pm_image.checksums(plain)
+    plain[C["PmImageHeaderChecksumOffset"]:C["PmImageHeaderChecksumOffset"] + 4] = head.to_bytes(4, "little")
+    plain[C["PmImageFileChecksumOffset"]:C["PmImageFileChecksumOffset"] + 4] = whole.to_bytes(4, "little")
+    return {"no sections": bytes(plain), "a damaged name": with_byte(len(data) - 8),
+            "a damaged entry": with_byte(names + 4), "a damaged table": with_byte(size + 20),
+            "a damaged count": with_byte(size + 3), "cut in the names": data[:names + 40],
+            "cut after the image": data[:size]}
+
 
 def run_case(psim, cluster, port, case):
     steps, want = CASES[case]
     return run_steps(psim, cluster, port, f"prog_kill {case}", steps), want
 
 
-def run_steps(psim, cluster, port, command, steps):
+def check_no_name(what, text):
+    m = NO_NAME.search(text)
+    if not m or ENDED not in text:
+        print(f"[FAIL] {what}: expected the fault's report with no function")
+        print(text[-3000:])
+        return False
+    print(f"--- {what}: {m.group(0)}")
+    return True
+
+
+def run_steps(psim, cluster, port, command, steps, before_typing=None):
     """Boots the kernel with run=COMMAND; each step waits for its line, then
-    types its text. The console's text, once the kernel has ended (or at a
+    types its text (after calling before_typing, if given). The console's text, once the kernel has ended (or at a
     failure, or the timeout)."""
     proc = subprocess.Popen([psim, "-C", str(cluster), "--no-exit-on-reset",
                              "--max-cycles", "40000000000"],
@@ -97,6 +140,8 @@ def run_steps(psim, cluster, port, command, steps):
             at = text.find(steps[step][0], seen)
             if at >= 0:
                 seen = at + len(steps[step][0])
+                if before_typing:
+                    before_typing()
                 type_text(steps[step][1])
                 step += 1
         if ENDED in text or any(f in text for f in FAILURES) or proc.poll() is not None:
@@ -167,6 +212,25 @@ def main(argv):
                     ok = False
                 else:
                     print(f"(the PC is in OddRead, at 0x{odd:08X})")
+        # A changed file: the report without a function
+        served = root / "prog" / "prog_kill.prg"
+        good = served.read_bytes()
+        copies = changed_copies(good)
+        for what, data in copies.items():
+            served.write_bytes(data)
+            text = run_steps(psim, cluster, port, "prog_kill fault", [])
+            ok = check_no_name(what, text) and ok
+        served.write_bytes(good)
+        other = bytearray(good)
+        other[pm_image.C["PmImageFileChecksumOffset"]] ^= 0xFF
+        text = run_steps(psim, cluster, port, "prog_kill late", [("prog_kill: waiting", "x\n")])
+        if " in OddRead+0x" not in text:
+            print(f"[FAIL] late: expected the function's name\n{text[-3000:]}")
+            ok = False
+        text = run_steps(psim, cluster, port, "prog_kill late", [("prog_kill: waiting", "x\n")],
+                         lambda: served.write_bytes(bytes(other)))
+        ok = check_no_name("another file since it was loaded", text) and ok
+        served.write_bytes(good)
     finally:
         server.terminate()
         try:

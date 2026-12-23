@@ -14,7 +14,11 @@ finishes the image:
         bases A and B: every word that differs by B - A holds an address, and goes
         in the relocation table (as an offset from the image's start); any other
         difference is position-dependent code, an error. Then sealed.
-  pm_image.py seal  IMAGE   check the header, then fill in both checksums
+  pm_image.py seal  IMAGE [--symbols FILE]
+        check the header, then fill in both checksums. With --symbols, pasm's
+        symbols of the same build (pasm --symbols), a program's file also gets a
+        section table after the image, with the names of its functions: the
+        kernel reads them for a fault report, and never loads them
   pm_image.py check IMAGE   check the header and both checksums
   pm_image.py dump  IMAGE   print the header
   pm_image.py place IMAGE --at ADDR -o OUT
@@ -96,12 +100,144 @@ def sum32(data, start, end, zeroed):
 
 
 def checksums(data):
+    """The header's checksum and the image's (its Size bytes: not the sections)."""
     zeroed = {C["PmImageHeaderChecksumOffset"], C["PmImageFileChecksumOffset"]}
-    return sum32(data, 0, HEADER, zeroed), sum32(data, 0, len(data), zeroed)
+    return sum32(data, 0, HEADER, zeroed), sum32(data, 0, field(data, "Size"), zeroed)
+
+
+def has_sections(data):
+    return bool(field(data, "Flags") & C["PmImageHasSections"])
+
+
+def sections_of(data):
+    """The section table's entries: (kind, offset, bytes, checksum) for each, in order."""
+    if not has_sections(data):
+        return []
+    at = field(data, "Size")
+    out = []
+    for i in range(u32(data, at + C["PmSectionsCountOffset"])):
+        entry = at + C["PmSectionsFixedBytes"] + C["PmSectionEntryBytes"] * i
+        out.append((u16(data, entry + C["PmSectionKindOffset"]), u32(data, entry + C["PmSectionAtOffset"]),
+                    u32(data, entry + C["PmSectionBytesOffset"]),
+                    u32(data, entry + C["PmSectionChecksumOffset"])))
+    return out
+
+
+def section_problems(data):
+    """What is wrong with the section table and its sections, checksums included."""
+    size = field(data, "Size")
+    if size % 4 or size < HEADER or size + C["PmSectionsFixedBytes"] > len(data):
+        return [f"the section table, at offset 0x{size:X}, is not inside the file"]
+    count = u32(data, size + C["PmSectionsCountOffset"])
+    end = size + C["PmSectionsFixedBytes"] + C["PmSectionEntryBytes"] * count
+    if end > len(data):
+        return [f"the section table's {count} entries run past the file's end"]
+    problems = []
+    check_at = size + C["PmSectionsChecksumOffset"]
+    if sum32(data, size, end, {check_at}) != u32(data, check_at):
+        problems.append("the section table's checksum doesn't match")
+    sections = sections_of(data)
+    if not sections or sections[0][:3] != (C["PmSectionKindImage"], 0, size):
+        problems.append("the first section is not the image")
+    for i, (kind, at, length, check) in enumerate(sections[1:], 1):
+        if at % 4 or length % 4 or at < end or at + length > len(data):
+            problems.append(f"section {i} is not inside the file, after the table")
+        elif sum32(data, at, at + length, ()) != check:
+            problems.append(f"section {i}'s checksum doesn't match")
+        elif kind == C["PmSectionKindNames"]:
+            problems.extend(names_problems(data[at:at + length], size))
+    return problems
+
+
+def names_problems(section, size):
+    """What is wrong with a names section of an image of `size` bytes."""
+    fixed, entry = C["PmNamesFixedBytes"], C["PmNameEntryBytes"]
+    count = u32(section, 0) if len(section) >= fixed else 0
+    texts = fixed + entry * count
+    if len(section) < fixed or texts > len(section):
+        return ["the names section's entries run past its end"]
+    last = -1
+    for i in range(count):
+        at = u32(section, fixed + entry * i + C["PmNameAtOffset"])
+        text = u32(section, fixed + entry * i + C["PmNameTextOffset"])
+        if not last < at < size:
+            return [f"name {i} is out of order, or outside the image"]
+        if not texts <= text < len(section) or b"\0" not in section[text:]:
+            return [f"name {i}'s text is not a string inside the section"]
+        last = at
+    return []
+
+
+def names_of(data):
+    """The functions' names: (offset in the image, name) for each, in order of address."""
+    for kind, at, length, _ in sections_of(data):
+        if kind == C["PmSectionKindNames"]:
+            s = data[at:at + length]
+            out = []
+            for i in range(u32(s, 0)):
+                entry = C["PmNamesFixedBytes"] + C["PmNameEntryBytes"] * i
+                text = u32(s, entry + C["PmNameTextOffset"])
+                out.append((u32(s, entry + C["PmNameAtOffset"]),
+                            s[text:s.index(b"\0", text)].decode("utf-8", "replace")))
+            return out
+    return []
+
+
+BASIC_TYPES = {"u8", "s8", "u16", "s16", "u32", "s32", "bool", "string"}
+
+
+def shown_name(label):
+    """A label of the compiler's as a fault report shows it: _main is main,
+    _lib.particleman.term..putNum..u32 (a package's function, and its arguments'
+    types when there is more than one of that name) is term.putNum."""
+    parts = label[1:].split("..")
+    if len(parts) > 1 and all(t in BASIC_TYPES for t in parts[-1].split(".")):
+        parts.pop()
+    if len(parts) > 1:
+        parts[0] = parts[0].rsplit(".", 1)[-1]
+    return ".".join(parts)
+
+
+def names_section(text, base, size):
+    """The names section, from pasm's symbols (`text`) of an image of `size` bytes at
+    `base`. A label that starts with '_' is a function (or a table after the code,
+    which ends the last function); the compiler's own, inside one, start with '.'."""
+    at = {}
+    for line in text.splitlines():
+        value, _, label = line.partition(" ")
+        off = int(value, 16) - base
+        if label.startswith("_") and HEADER <= off < size:
+            name = shown_name(label.strip())
+            if off not in at or (len(name), name) < (len(at[off]), at[off]):
+                at[off] = name
+    entries, texts = b"", b""
+    first = C["PmNamesFixedBytes"] + C["PmNameEntryBytes"] * len(at)
+    for off in sorted(at):
+        entries += struct.pack("<II", off, first + len(texts))
+        texts += at[off].encode("utf-8") + b"\0"
+    out = struct.pack("<I", len(at)) + entries + texts
+    return out + bytes(-len(out) % 4)
+
+
+def add_sections(data, sections):
+    """The image in `data` (its Size bytes) with a section table and `sections`, a
+    list of (kind, bytes), after it. Its checksums are to be filled in after this."""
+    size = field(data, "Size")
+    out = bytearray(data[:size])
+    struct.pack_into("<H", out, C["PmImageFlagsOffset"], field(data, "Flags") | C["PmImageHasSections"])
+    at = size + C["PmSectionsFixedBytes"] + C["PmSectionEntryBytes"] * (len(sections) + 1)
+    table = struct.pack("<II", len(sections) + 1, 0)
+    table += struct.pack("<HHIII", C["PmSectionKindImage"], 0, 0, size, 0)
+    for kind, body in sections:
+        table += struct.pack("<HHIII", kind, 0, at, len(body), sum32(body, 0, len(body), ()))
+        at += len(body)
+    table = bytearray(table)
+    struct.pack_into("<I", table, C["PmSectionsChecksumOffset"], sum32(table, 0, len(table), ()))
+    return out + table + b"".join(body for _, body in sections)
 
 
 def validate(data):
-    """Checks everything but the checksums; returns a list of problems."""
+    """Checks everything but the header's two checksums; returns a list of problems."""
     problems = []
     if len(data) < HEADER:
         return [f"the image is {len(data)} bytes, shorter than its header ({HEADER})"]
@@ -118,7 +254,13 @@ def validate(data):
     if kind not in KINDS:
         problems.append(f"kind {kind} is not a PmKind value")
     size = field(data, "Size")
-    if size != len(data):
+    if has_sections(data):
+        problems.extend(section_problems(data))
+        if size > len(data) or kind != C["PmKindProgram"]:
+            problems.append("only a program has sections yet, after its image")
+            return problems
+        data = data[:size]
+    elif size != len(data):
         problems.append(f"Size says {size} bytes; the image is {len(data)}")
 
     def inside(name, value, align):
@@ -408,9 +550,13 @@ def name_of(data):
     return data[off:data.index(b"\0", off)].decode("utf-8", "replace") if b"\0" in data[off:] else "?"
 
 
-def seal(path):
+def seal(path, symbols=None):
     data = bytearray(Path(path).read_bytes())
     problems = validate(data)
+    if symbols is not None and not problems:
+        names = names_section(Path(symbols).read_text(), field(data, "LoadAddress"), field(data, "Size"))
+        data = add_sections(data, [(C["PmSectionKindNames"], names)])
+        problems = validate(data)
     if problems:
         raise ImageError(problems)
     head, whole = checksums(data)
@@ -455,12 +601,19 @@ def dump(data):
         lines.append("imports: " + ", ".join(f"{n} {a}.{b}" for n, a, b, _ in imports_of(data)))
     if field(data, "Relocs") and not validate(data):
         lines.append(f"relocations: {len(relocations(data))}")
+    if has_sections(data) and not validate(data):
+        kinds = {C["PmSectionKindImage"]: "image", C["PmSectionKindNames"]: "names"}
+        lines.append("sections: " + ", ".join(f"{kinds.get(k, k)} ({n} bytes at 0x{a:X})"
+                                              for k, a, n, _ in sections_of(data)))
+        lines.append(f"names: {len(names_of(data))}")
     return "\n".join(lines)
 
 
 def embed(data, name):
     """The Action source of a const u32 array NAME holding the image's words."""
     problems = validate(data) + checksum_problems(data)
+    if has_sections(data):
+        problems.append("it has sections, which the kernel's compiled-in programs don't: seal it without --symbols")
     if problems:
         raise ImageError(problems)
     words = [u32(data, i) for i in range(0, len(data), 4)]
@@ -478,7 +631,10 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="action", required=True)
     for name in ("seal", "check", "dump"):
-        sub.add_parser(name).add_argument("image")
+        p = sub.add_parser(name)
+        p.add_argument("image")
+        if name == "seal":
+            p.add_argument("--symbols", metavar="FILE")
     p = sub.add_parser("extract")
     p.add_argument("raw")
     p.add_argument("--base", type=number, required=True)
@@ -505,7 +661,7 @@ def main(argv):
     shown = getattr(args, "image", None) or getattr(args, "raw", None) or args.raw_a
     try:
         if args.action == "seal":
-            data = seal(args.image)
+            data = seal(args.image, args.symbols)
             print(f"pm_image: sealed {args.image} ({name_of(data)}, {len(data)} bytes)")
         elif args.action == "check":
             data = check(args.image)

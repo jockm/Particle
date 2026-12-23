@@ -583,14 +583,15 @@ test-particleman-load: test-particleman-kernel
 # skipped, and passes.
 PM_KILL_BUILD_DIR := $(PM_BUILD_DIR)/kernel_kill
 
-$(PM_KILL_BUILD_DIR)/prog_kill.prg: $(ACTION_BIN) $(PASM_BIN)
+$(PM_KILL_BUILD_DIR)/prog_kill.prg: $(ACTION_BIN) $(PASM_BIN) $(PM_IMAGE) make/particleman.mk \
+		$(PM_KERNEL_TEST_DIR)/prog_kill.act $(PM_KERNEL_TEST_DIR)/prog_kill.asm $(PM_KERNEL_TEST_DIR)/pmcalls.asm
 	@mkdir -p $(PM_KILL_BUILD_DIR)
 	@$(PBUILD) --type program $(PM_KERNEL_TEST_DIR)/prog_kill.act $(PM_KERNEL_TEST_DIR)/pmcalls.asm \
 		$(PM_KERNEL_TEST_DIR)/prog_kill.asm -o $(PM_KILL_BUILD_DIR)/prog_kill.bin \
 		--symbols $(PM_KILL_BUILD_DIR)/prog_kill.sym > /dev/null
 	@$(PYTHON) $(PM_IMAGE) extract $(PM_KILL_BUILD_DIR)/prog_kill.bin --base $(PM_PROGRAM_BASE) \
 		-o $(PM_KILL_BUILD_DIR)/prog_kill.prg > /dev/null
-	@$(PYTHON) $(PM_IMAGE) seal $(PM_KILL_BUILD_DIR)/prog_kill.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_KILL_BUILD_DIR)/prog_kill.prg --symbols $(PM_KILL_BUILD_DIR)/prog_kill.sym > /dev/null
 
 test-particleman-kill: test-particleman-kernel $(PM_KILL_BUILD_DIR)/prog_kill.prg
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
@@ -772,6 +773,9 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # --type library into <name>.mod, for /boot/lib; building it keeps its
 # <name>.exports and <name>.interface.act beside it, which the programs that
 # import it are built against.
+#
+# Each program's file gets a names section (seal --symbols; phase 12, step 8),
+# from which the kernel names the function in a fault report (PM-744).
 PM_PROG_SRC   := apps/particleman/prog
 PM_LIB_SRC    := apps/particleman/lib
 PM_PROG_BUILD := $(PM_BUILD_DIR)/prog
@@ -794,18 +798,18 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); [ "$$n" = mod ] && continue; \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a program's folder needs $$n.act"; exit 1; fi; \
 		$(PBUILD) --type program "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
-			-o $(PM_PROG_BUILD)/$$n.bin > /dev/null || { echo "[FAIL] program $$n doesn't build"; exit 1; }; \
+			-o $(PM_PROG_BUILD)/$$n.bin --symbols $(PM_PROG_BUILD)/$$n.sym > /dev/null || { echo "[FAIL] program $$n doesn't build"; exit 1; }; \
 		$(PYTHON) $(PM_IMAGE) extract $(PM_PROG_BUILD)/$$n.bin --base $(PM_PROGRAM_BASE) \
 			-o $(PM_PROG_BUILD)/$$n.prg > /dev/null || exit 1; \
-		$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.prg > /dev/null || exit 1; \
-		rm -f $(PM_PROG_BUILD)/$$n.bin; \
+		$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.prg --symbols $(PM_PROG_BUILD)/$$n.sym > /dev/null || exit 1; \
+		rm -f $(PM_PROG_BUILD)/$$n.bin $(PM_PROG_BUILD)/$$n.sym; \
 		for p in $$(sed -nE 's/^[[:space:]]*process[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\(.*/\1/p' $$(ls "$$d"*.act | grep -v "/\._")); do \
 			$(PBUILD) --type program --process $$p "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
-				-o $(PM_PROG_BUILD)/$$n.$$p.bin > /dev/null || { echo "[FAIL] program $$n, process $$p, doesn't build"; exit 1; }; \
+				-o $(PM_PROG_BUILD)/$$n.$$p.bin --symbols $(PM_PROG_BUILD)/$$n.$$p.sym > /dev/null || { echo "[FAIL] program $$n, process $$p, doesn't build"; exit 1; }; \
 			$(PYTHON) $(PM_IMAGE) extract $(PM_PROG_BUILD)/$$n.$$p.bin --base $(PM_PROGRAM_BASE) \
 				-o $(PM_PROG_BUILD)/$$n.$$p.prg > /dev/null || exit 1; \
-			$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.$$p.prg > /dev/null || exit 1; \
-			rm -f $(PM_PROG_BUILD)/$$n.$$p.bin; \
+			$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.$$p.prg --symbols $(PM_PROG_BUILD)/$$n.$$p.sym > /dev/null || exit 1; \
+			rm -f $(PM_PROG_BUILD)/$$n.$$p.bin $(PM_PROG_BUILD)/$$n.$$p.sym; \
 		done; \
 	done
 	@for d in $(PM_PROG_SRC)/mod/*/; do \
