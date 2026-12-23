@@ -1055,6 +1055,13 @@ PM_PANO_IO   ?= 1
 # PM-618, PM-710). Needs make particleman-mig's output (MIG's controllers)
 PM_PANO_DDR  ?= 0
 PM_PANO_NAME := particleman_$(PM_BOARD)$(if $(filter 1,$(PM_PANO_DDR)),_ddr)$(if $(filter 3,$(PM_PANO_WORKERS)),,_w$(PM_PANO_WORKERS))
+# PM_PANO_PLACEMENT: the placement ISE starts from, 1 to 100. The full system
+# fills most of the chip, and the router can get stuck on a placement after
+# any small change (PM-742): another number gives another placement.
+# PM_PANO_PAR_MINUTES: how long place and route may take (good builds took 3.5
+# to 14 minutes) before the build fails
+PM_PANO_PLACEMENT   ?= 1
+PM_PANO_PAR_MINUTES ?= 45
 # The ISE build of a ParticleMan design: as the main Makefile's pano_build,
 # with the board's constraints (particleman_board.ucf, written beside the
 # design: its pins, and its clock constrained 1.25 times faster for margin,
@@ -1067,8 +1074,8 @@ define pm_pano_build
 	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/$(1)"
 	@scp -q $(2)/$(1).v $(2)/particleman_board.ucf $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(1)/
 	$(if $(5),@COPYFILE_DISABLE=1 tar -C $(5) --exclude '._*' -cf - rtl | $(PANO_SSH) "tar -C $(PANO_DIR)/$(1) -xf -")
-	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1) (particleman_board.ucf)"
-	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))" \
+	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1) (particleman_board.ucf, placement $(PM_PANO_PLACEMENT))"
+	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' PANO_PLACEMENT='$(PM_PANO_PLACEMENT)' PANO_PAR_MINUTES='$(PM_PANO_PAR_MINUTES)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))" \
 	|| { echo "==> The build failed; its reports go to $(PANO_BLD) (with a timing report, if place and route got that far)"; \
 		$(PANO_SSH) "cd $(PANO_DIR)/$(1) && if [ -f $(1).ncd ] && [ ! -f $(1).twr ]; then . $(PANO_ISE)/settings64.sh > /dev/null; trce -intstyle silent -v 12 -o $(1).twr $(1).ncd $(1).pcf; fi; true"; \
 		for f in .syr .bld _map.mrp .par .unroutes .twr; do scp -q $(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$$f $(PANO_BLD)/ 2> /dev/null; done; \

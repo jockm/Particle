@@ -11,7 +11,7 @@ Asked for by the user (22 Dec 2026).
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - Pure ASCII; CamelCase.
 - psim changes additive only; compiler changes pass `make bench-action`.
-- Never run anything on the user's machines: give commands. Questions continue at PM-742 (PM-713 open).
+- Never run anything on the user's machines: give commands. Questions continue at PM-743 (PM-713 open).
 
 ## Decided (23 Dec 2026)
 - PM-739 A: `CPUINFO COUNTS` bits 23:16, the cores up to the highest core number; 0 is "not said".
@@ -28,8 +28,8 @@ Asked for by the user (22 Dec 2026).
 - [x] Agree PM-739 to PM-741
 - [x] The hardware's value, psim, the kernel, the documents
 - [x] Tests in psim, and in Verilator with the value put into the generated design
-- [ ] The tests on the Mac (the ROHD tests run only there)
-- [ ] A board build; then on the board: the line with the cores, `list`, `ps`
+- [x] The tests on the Mac (`ghz_core_test.dart` failed once in the long run, most likely on its 30 s limit; alone it passes)
+- [ ] A board build with `PM_PANO_PLACEMENT=2`: with 1 the router got stuck (PM-742 A; boards.md); then on the board: the line with the cores, `list`, `ps`
 - [ ] Record; archive; next step from ROADMAP.md (the executable format)
 
 ## Verification

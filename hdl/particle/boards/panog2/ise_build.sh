@@ -9,7 +9,10 @@
 #   (default /opt/Xilinx/14.7/ISE_DS); PANO_GENERICS, if set, gives the top
 #   module's parameters (as "CLK_HZ=25000000 BAUD=115200"); PANO_TOP_MODULE,
 #   if set, is the top module's name when it isn't TOP (TOP still names the
-#   output files). Leaves TOP.bit, and the reports
+#   output files). PANO_PLACEMENT, if set, is the placement map starts from
+#   (its cost table, 1 to 100; 1 when not set): another number gives another
+#   placement of the same design. PANO_PAR_MINUTES, if set, is how long place
+#   and route may take before the build fails. Leaves TOP.bit, and the reports
 #   TOP.syr (XST), TOP_map.mrp (map), TOP.par (place and route) and TOP.twr
 #   (timing), here.
 #
@@ -67,9 +70,15 @@ xst -intstyle silent -ifn "$top.xst" -ofn "$top.syr"
 echo "==> ngdbuild"
 ngdbuild -intstyle silent -dd _ngo -uc "$ucf" -p "$part" "$top.ngc" "$top.ngd" > ngdbuild.log
 echo "==> map (report: ${top}_map.mrp)"
-map -intstyle silent -w -p "$part" -o "${top}_map.ncd" "$top.ngd" "$top.pcf" > map.log
+map -intstyle silent -w ${PANO_PLACEMENT:+-t "$PANO_PLACEMENT"} -p "$part" -o "${top}_map.ncd" "$top.ngd" "$top.pcf" > map.log
 echo "==> par (report: $top.par)"
-par -intstyle silent -w "${top}_map.ncd" "$top.ncd" "$top.pcf" > par.log
+status=0
+${PANO_PAR_MINUTES:+timeout "${PANO_PAR_MINUTES}m"} \
+    par -intstyle silent -w "${top}_map.ncd" "$top.ncd" "$top.pcf" > par.log || status=$?
+if [ $status -eq 124 ] && [ -n "$PANO_PAR_MINUTES" ]; then
+    echo "[FAIL] par was stopped after $PANO_PAR_MINUTES minutes: the router is stuck. Try another placement" >&2
+fi
+[ $status -eq 0 ] || exit $status
 echo "==> trce (report: $top.twr)"
 trce -intstyle silent -v 3 -o "$top.twr" "$top.ncd" "$top.pcf" > trce.log
 echo "==> bitgen"
