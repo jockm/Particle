@@ -795,6 +795,11 @@
           "doc": "Changes nothing: R1 = the mode, with the PmConsoleGiven bits."
         },
         {
+          "name": "PmConsoleTakeStop",
+          "value": 3,
+          "doc": "Changes no mode: R1 = 1 when a Ctrl-C has been typed to the caller, which has the console, and not read; it is taken out, with what was typed before it. Else 0 (a shell script, which reads no keys between its lines; phase 12, step 3)."
+        },
+        {
           "name": "PmConsoleGivenIn",
           "value": 256,
           "doc": "The program's input is a file or a pipe, not the keys (phase 12, step 2)."
@@ -830,6 +835,16 @@
           "name": "PmRunJobJoin",
           "value": 16,
           "doc": "The program joins the caller's newest job."
+        },
+        {
+          "name": "PmRunWords",
+          "value": 32,
+          "doc": "The command line is words that each end in a NUL, not text to split at spaces, so an argument can hold a space (the shell's quotes; phase 12, step 3)."
+        },
+        {
+          "name": "PmRunQuiet",
+          "value": 64,
+          "doc": "The kernel doesn't print that the program isn't there: the caller deals with it (the shell looks for a script; phase 12, step 3)."
         },
         {
           "name": "PmRunInShift",
@@ -1200,6 +1215,11 @@
           "name": "PmErrPipeClosed",
           "value": 42,
           "doc": "Nothing reads the pipe any more: its end to read is closed."
+        },
+        {
+          "name": "PmErrNoConnection",
+          "value": 43,
+          "doc": "A connection (/device/thinsrv/net) couldn't be made, or was lost."
         }
       ]
     },
@@ -1744,7 +1764,7 @@
         {
           "name": "PmNetKindStatus",
           "value": 3,
-          "doc": "I/O core to core 0: link and address status."
+          "doc": "I/O core to core 0: link and address status. The answer to a Config, and sent again whenever DHCP changes the address."
         }
       ]
     },
@@ -1758,7 +1778,7 @@
         {
           "name": "MyIp",
           "bytes": 4,
-          "doc": "The board's IPv4 address (StubOS's myip)."
+          "doc": "The board's IPv4 address (StubOS's myip); 0: the I/O core gets one by DHCP, or keeps the one it has (PM-734)."
         },
         {
           "name": "Netmask",
@@ -1802,7 +1822,7 @@
         {
           "name": "MyIp",
           "bytes": 4,
-          "doc": "The address in use (0 before a PmNetKindConfig)."
+          "doc": "The address in use (0: none yet)."
         },
         {
           "name": "Dropped",

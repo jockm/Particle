@@ -8,7 +8,7 @@ Sections are numbered across all the ParticleMan documents, so a number such as 
 
 ## 12. The shell
 
-`shell.mod` is a small Unix- or DOS-like shell. It launches programs and scripts, redirects input and output, and runs pipelines (one program per core, joined by buffers in the kernel; PM-725); later, scripting (expressions, `if`/`else`/`endif`, `while`/`loop`).
+`shell.mod` is a small Unix- or DOS-like shell. It launches programs and scripts, redirects input and output, and runs pipelines (one program per core, joined by buffers in the kernel; PM-725). Its scripts have variables, `if`/`else`/`endif` and `while`/`loop` (PM-728 to PM-731).
 
 Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 
@@ -37,7 +37,7 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 
 (The notes list `pwd` twice; once is meant.) Unlike Mr4OS, naming a program runs it, since the search rules ([9.1](devices_and_files.md#91-the-namespace)) say where programs are. Quoting rules for arguments and paths are still open, as in the Particle Computer proposal.
 
-As built (phase 7, step 3): `firmware/particleman/shell/shell.act`, built as a module (`shell.mod`, about 14 KB). The kernel starts it from `boot.cfg` and starts it again if it ends (kernel.md, 6.3). It talks to the OS only through the `particleman` package. Its prompt is `> `. It keeps its console in raw mode and edits the line itself: Backspace, Ctrl-U (the whole line), Ctrl-C (a new line); keys typed ahead are kept for the next line. Arguments are split at spaces; quoting comes later. Its commands now:
+As built (phase 7, step 3): `firmware/particleman/shell/shell.act`, built as a module (`shell.mod`, about 14 KB). The kernel starts it from `boot.cfg` and starts it again if it ends (kernel.md, 6.3). It talks to the OS only through the `particleman` package. Its prompt is `> `. It keeps its console in raw mode and edits the line itself: Backspace, Ctrl-U (the whole line), Ctrl-C (a new line); keys typed ahead are kept for the next line. Arguments are split at spaces, outside quotes. Its commands now:
 
 | Command | As built |
 |---|---|
@@ -80,14 +80,55 @@ As built (phase 12, step 2; PM-725 to PM-727), pipelines and files:
 | `a < file` | `a` reads the file instead of the keys. In a pipeline, for the first command |
 | `&a \| b > file` | The whole pipeline in the background: `[2] [3]` |
 
-* **Spaces** around `|`, `<`, `>` and `>>` aren't needed. There are no quotes yet, so an argument can't hold one of them; `write` and `append` take their text as typed, whatever is in it. A line is at most 256 bytes, and each program with its arguments 128.
+* **Spaces** around `|`, `<`, `>` and `>>` aren't needed. In quotes they are ordinary characters; `write` and `append` take their text as typed, whatever is in it. A line is at most 256 bytes, and each program with its arguments 128.
 * **The shell's own commands** (`ls`, `cat`, `ps` and the rest) can be the first command only, and not in the background. Their error messages go to the console, not into the pipe. A program has no such second output: its messages go where its lines go.
 * **Too few workers:** nothing is started (`pipeline: it needs 4 workers, and 3 are free`). A program that isn't there stops the ones already started.
 * **The keys** go to the program that reads them: the first, usually, but in `cat file | more` it is `more`. Ctrl-C stops every program of the pipeline.
 * **A program whose reader has ended** is stopped the next time it prints (`exit 0x0000FF03`): `grep x big.txt | more`, then `q`.
 * **The exit lines** of a pipeline's programs come when the last of them has ended.
+* A connection is a file too: `cat /device/thinsrv/net/tcp/HOST/PORT`, `cmd > /device/thinsrv/net/tcp/HOST/PORT` ([network.md, 10.4](network.md#network-proxy)). `>` and `>>` do the same there.
 * `wc`, `grep`, `roff`, `tail` and `more` read their input when they are given no file; `more` and `man` print plainly when their output isn't the console.
 
 The kernel's side is in [contracts.md](contracts.md#the-process-calls) (`PmCallPipe`, `PmCallRun`). `make test-particleman-pipe THINSRV=...` types about 60 of them.
+
+As built (phase 12, step 3; PM-728 to PM-731), **variables and quotes**, at the prompt and in scripts:
+
+| Typed | What it is |
+|---|---|
+| `$name`, `${name}` | The variable's value (`set`, `env`); nothing when it isn't set. The second form is for a letter right after it: `${n}th` |
+| `$1` to `$9` | The script's arguments |
+| `$status` | How the last command ended: a program's exit status (the last program's, in a pipeline); for one of the shell's own, 0, or 1 when it failed |
+| `"a  $b"` | One word: spaces and operators in it are ordinary, and variables are filled in |
+| `'a  $b'` | One word, exactly as typed |
+| `set n = $n + 1` | Arithmetic: `+ - * / %`, with `* / %` first, on whole numbers of at most 9 digits, with spaces around each sign. Without a sign the value is text, as before |
+
+* A value is never split: with `x` set to `a b`, `$x` is one argument. A word that is only an empty variable is left out; in quotes (`"$x"`) it stays, as an empty argument.
+* The kernel is given the words apart (`PmRunWords`), so a program gets each as it is.
+* `write` and `append` take their text as typed, with any `$` and quotes in it. To write a variable's value, `echo $n >> file`.
+* Variables are the system's environment (`set`): every program sees them, and they share 512 bytes.
+
+**Scripts** are `.do` files, one command a line, `#` for a comment line. `backup a b` runs `/boot/prog/backup.do` when there is no `backup.prg`; elsewhere a script needs its path, ending in `.do` (`./x.do`).
+
+| Line | What it does |
+|---|---|
+| `if <test>`, `else`, `endif` | Each on a line of its own; an `if` can be in another |
+| `while <test>`, `loop` | The lines between, as long as the test is true |
+| `exit [status]` | Ends the script, with that status or the last command's |
+
+| Test | True when |
+|---|---|
+| A command, a pipeline, or a script | It ends with 0. What it prints is printed |
+| `a == b`, `a != b` | The two are the same text, or aren't |
+| `a < b`, `>`, `<=`, `>=` | The two numbers compare so. Only after a value, that is, when the test starts with `$`, a digit, `-` or a quote; after a command, `<` and `>` are files |
+| `exists <path>` | Something is there |
+| `not <test>` | The test isn't |
+
+* The shell runs a script itself: it takes no worker and no task slot, and its `cd` and `set` last. A script can run another, up to 8 deep, each with its own arguments. It can't be in a pipeline or in the background, or have a `<` or `>` file, yet.
+* A command that fails is reported with its line (`backup.do: line 3: cp: ...`), and the next line runs. A program that only ends with another status than 0 isn't reported.
+* A mistake in the script itself (an `if` without its `endif`) ends it, and the scripts that ran it. So does Ctrl-C, at a program or between two lines.
+* `boot.do` is run the same way.
+* At most 32 KiB, and 8 `if`s and `while`s one in another.
+
+`prog/count.do` is a small example. `make test-particleman-script THINSRV=...` runs about 60 commands and scripts.
 
 The test types them in a directory it makes, and checks each one's lines and errors. The file commands are built in, as this section lists them; the shell is about 28 KB now. `make test-particleman-shell THINSRV=...` boots a kernel without compiled-in programs, which reads a test `boot.cfg` (`apps/particleman/shell/boot.cfg`) and starts the shell, runs a test `boot.do` (a line of it fails), then types 91 commands at its prompt (the last 27 on the RAM disk, `/device/ram`, phase 8, step 3), and checks that `boot.do` ran once although the shell was started twice.

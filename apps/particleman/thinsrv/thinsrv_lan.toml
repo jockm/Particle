@@ -6,21 +6,27 @@
 #   make particleman-pano-tree PM_PANO_WORKERS=8
 #   <path to thinsrv> --config apps/particleman/thinsrv/thinsrv_lan.toml
 #
-# then, at StubOS's prompt on the board, its address (here 192.168.0.200) and
-# `boot thinsrv`: StubOS finds this server by a broadcast on port 9000
-# (PM-629), or at `ip` if it is set. The board's address is the one client.
-# Change it below to the board's, as StubOS's myip has it. thinsrv listens on
-# every address of this machine (0.0.0.0), so the firewall must let it take
-# UDP on port 9000. The board may write in the folder (the shell's file
-# commands, xi), as psim may in particleman-sim's.
+# then the board boots by itself: it gets its address from the network's DHCP
+# server (PM-734), and StubOS finds this server by a broadcast on port 9000
+# (PM-629), or at `ip` if it is set. `list` at StubOS's prompt shows the
+# servers that answer.
+#
+# Every address is served (enforce_allowlist = false), as DHCP may give the
+# board any: any machine on the LAN can read and write in the folder below,
+# which `make particleman-pano-tree` writes again. To serve one address only,
+# set enforce_allowlist = true and default_read_only = true, and add:
+#
+#   [[clients]]
+#   ip = "192.168.0.200"
+#   root_dir = "./build/panog2/boot_tree"
+#   read_only = false
+#
+# thinsrv listens on every address of this machine (0.0.0.0), so the firewall
+# must let it take UDP on port 9000. The board may write in the folder (the
+# shell's file commands, xi), as psim may in particleman-sim's.
 
 bind_addr = "0.0.0.0:9000"
-enforce_allowlist = true
+enforce_allowlist = false
 default_root_dir = "./build/panog2/boot_tree"
-default_read_only = true
+default_read_only = false
 server_name = "ParticleMan (Pano G2)"
-
-[[clients]]
-ip = "192.168.0.200"
-root_dir = "./build/panog2/boot_tree"
-read_only = false

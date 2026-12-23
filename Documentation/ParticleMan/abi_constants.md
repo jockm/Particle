@@ -282,6 +282,7 @@ PmCallConsoleMode's R2 (PM-640).
 | `PmConsoleNormal` | `0` | Ctrl-C asks the foreground program to stop; a second, while it is stopping, resets its core. |
 | `PmConsoleRaw` | `1` | Ctrl-C reaches the program as a byte (3). Ctrl-\ stops it in either mode. |
 | `PmConsoleAsk` | `2` | Changes nothing: R1 = the mode, with the PmConsoleGiven bits. |
+| `PmConsoleTakeStop` | `3` | Changes no mode: R1 = 1 when a Ctrl-C has been typed to the caller, which has the console, and not read; it is taken out, with what was typed before it. Else 0 (a shell script, which reads no keys between its lines; phase 12, step 3). |
 | `PmConsoleGivenIn` | `256` | The program's input is a file or a pipe, not the keys (phase 12, step 2). |
 | `PmConsoleGivenOut` | `512` | The program's output goes to a file or a pipe, not the console. |
 
@@ -295,6 +296,8 @@ PmCallRun's R2.
 | `PmRunWindow` | `2` | Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664). |
 | `PmRunJobNew` | `8` | The program starts a new job of the caller's: programs that run together, as a pipeline's do (phase 12, step 2). The foreground job's programs all may print and read the keys, and Ctrl-C stops them all. |
 | `PmRunJobJoin` | `16` | The program joins the caller's newest job. |
+| `PmRunWords` | `32` | The command line is words that each end in a NUL, not text to split at spaces, so an argument can hold a space (the shell's quotes; phase 12, step 3). |
+| `PmRunQuiet` | `64` | The kernel doesn't print that the program isn't there: the caller deals with it (the shell looks for a script; phase 12, step 3). |
 | `PmRunInShift` | `8` | Bits 15:8 of R2: the caller's handle of a file or a pipe that the program's console reads read instead of the keys (0: none). The program has it from then on, and the caller no longer does. |
 | `PmRunOutShift` | `16` | Bits 23:16 of R2: the caller's handle that the program's console writes go to, the same way (0: none). |
 | `PmUiWait` | `4` | PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll). |
@@ -440,6 +443,7 @@ Errors an OS call returns in R2 beyond the device errors (DeviceErr values 0-31 
 | `PmErrNoChannel` | `40` | The caller has no channel free to give a child (PmCallChannel). |
 | `PmErrTimedOut` | `41` | What was waited for didn't happen in time: a reboot's programs were still running (PmCallReboot). |
 | `PmErrPipeClosed` | `42` | Nothing reads the pipe any more: its end to read is closed. |
+| `PmErrNoConnection` | `43` | A connection (/device/thinsrv/net) couldn't be made, or was lost. |
 
 ## ImageHeader
 
@@ -626,7 +630,7 @@ Values of an I/O-core message's Kind.
 |---|---|---|
 | `PmNetKindDatagram` | `1` | A UDP datagram, in either direction. |
 | `PmNetKindConfig` | `2` | Core 0 to I/O core: set the addresses (PmNetConfig layout). |
-| `PmNetKindStatus` | `3` | I/O core to core 0: link and address status. |
+| `PmNetKindStatus` | `3` | I/O core to core 0: link and address status. The answer to a Config, and sent again whenever DHCP changes the address. |
 
 ## NetConfig
 
@@ -634,7 +638,7 @@ The payload of a PmNetKindConfig message. Offsets are bytes; addresses are in ne
 
 | Name | Value | Meaning |
 |---|---|---|
-| `PmNetConfigMyIpOffset` | `0` | The board's IPv4 address (StubOS's myip). (4 bytes) |
+| `PmNetConfigMyIpOffset` | `0` | The board's IPv4 address (StubOS's myip); 0: the I/O core gets one by DHCP, or keeps the one it has (PM-734). (4 bytes) |
 | `PmNetConfigNetmaskOffset` | `4` | netmask (4 bytes) |
 | `PmNetConfigGatewayOffset` | `8` | gateway (4 bytes) |
 | `PmNetConfigMacLowOffset` | `12` | First four bytes of the MAC address. (4 bytes) |
@@ -649,6 +653,6 @@ The payload of a PmNetKindStatus message. Offsets are bytes.
 | Name | Value | Meaning |
 |---|---|---|
 | `PmNetStatusLinkUpOffset` | `0` | 1 when the Ethernet link is up. (4 bytes) |
-| `PmNetStatusMyIpOffset` | `4` | The address in use (0 before a PmNetKindConfig). (4 bytes) |
+| `PmNetStatusMyIpOffset` | `4` | The address in use (0: none yet). (4 bytes) |
 | `PmNetStatusDroppedOffset` | `8` | Datagrams dropped since the last status (no room, or for an unknown port). (4 bytes) |
 | `PmNetStatusBytes` | `12` | Bytes in all. |

@@ -21,6 +21,10 @@
 // The server is 192.168.0.121:9000. It answers ARP, and the messages a boot
 // and loading programs need: SERVER_HELLO, sessions, FILE_STAT, FILE_OPEN,
 // FILE_READ and FILE_CLOSE of the files in DIR; anything else is "not found".
+// It is the network's DHCP server too, and gives the board 192.168.0.200
+// (PM-734). A second ThinServer, 192.168.0.122, answers a SERVER_HELLO that
+// was broadcast after the first has: the board must not take its answer for
+// the first one's (PM-733).
 // --lose drops the answer to the Nth FILE_READ of PATH (from 1), once, as a
 // network may, and answers a repeat of that request (the same sequence number,
 // in the same session) with an ACK and no data: the reader must not take that
@@ -49,6 +53,8 @@ static long cycle = 0;
 
 static const uint8_t kServerIp[4] = {192, 168, 0, 121};
 static const uint8_t kServerMac[6] = {0x02, 0, 0, 0, 0, 0x99};
+static const uint8_t kSecondIp[4] = {192, 168, 0, 122};
+static const uint8_t kBoardIp[4] = {192, 168, 0, 200};
 static const long kAnswerCycles = 2000;       // From a request to its answer
 static const unsigned kBlockBytes = 1008;     // The most a FILE_READ gives
 
@@ -88,6 +94,54 @@ static bool readFile(const std::string& path, Bytes& out) {
     bool ok = !ferror(f);                     // A folder can't be read
     fclose(f);
     return ok;
+}
+
+// A datagram to the board: the sender of frame `f`
+static void sendUdp(const Bytes& f, const uint8_t* from, const uint8_t* to, unsigned sport, unsigned dport,
+                    const Bytes& u) {
+    Bytes o;
+    append(o, &f[6], 6);
+    append(o, kServerMac, 6);
+    o.push_back(0x08);
+    o.push_back(0x00);
+    unsigned total = 28 + u.size();
+    uint8_t ip[20] = {0x45, 0, (uint8_t)(total >> 8), (uint8_t)total, 0, 0, 0x40, 0, 64, 17};
+    memcpy(ip + 12, from, 4);
+    memcpy(ip + 16, to, 4);
+    unsigned sum = 0;
+    for (int i = 0; i < 20; i += 2) sum += ip[i] << 8 | ip[i + 1];
+    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
+    ip[10] = ~sum >> 8 & 0xFF;
+    ip[11] = ~sum & 0xFF;
+    append(o, ip, 20);
+    unsigned n = 8 + u.size();
+    for (unsigned v : {sport, dport, n, 0u}) {    // No UDP checksum
+        o.push_back(v >> 8);
+        o.push_back(v & 0xFF);
+    }
+    append(o, u.data(), u.size());
+    sendFrame(o);
+}
+
+// A DHCP message from the board: an OFFER for a DISCOVER, an ACK for a
+// REQUEST
+static void dhcp(const Bytes& f) {
+    if (f.size() < 42 + 243) return;
+    const uint8_t* m = &f[42];
+    const uint8_t magic[4] = {0x63, 0x82, 0x53, 0x63};
+    if (m[0] != 1 || memcmp(m + 236, magic, 4) || m[240] != 53) return;
+    bool discover = m[242] == 1;
+    printf("\n[tb] DHCP: %s\n", discover ? "DISCOVER, 192.168.0.200 offered" : "REQUEST, 192.168.0.200 given");
+    Bytes u(240);
+    u[0] = 2; u[1] = 1; u[2] = 6;
+    memcpy(&u[4], m + 4, 4);
+    memcpy(&u[16], kBoardIp, 4);
+    memcpy(&u[28], m + 28, 16);
+    memcpy(&u[236], magic, 4);
+    const uint8_t options[] = {53, 1, (uint8_t)(discover ? 2 : 5), 54, 4, 192, 168, 0, 1, 51, 4, 0, 1, 0x51, 0x80,
+                               1, 4, 255, 255, 255, 0, 3, 4, 192, 168, 0, 1, 255};
+    append(u, options, sizeof options);
+    sendUdp(f, kServerIp, kBoardIp, 67, 68, u);
 }
 
 // A ThinServer request, in the UDP datagram of Ethernet frame `f`
@@ -174,30 +228,9 @@ static void serve(const Bytes& f) {
     put16(u, status);
     append(u, p.data(), p.size());
 
-    Bytes o;
-    append(o, &f[6], 6);
-    append(o, kServerMac, 6);
-    o.push_back(0x08);
-    o.push_back(0x00);
-    unsigned total = 28 + u.size();
-    uint8_t ip[20] = {0x45, 0, (uint8_t)(total >> 8), (uint8_t)total, 0, 0, 0x40, 0, 64, 17};
-    memcpy(ip + 12, kServerIp, 4);
-    memcpy(ip + 16, &f[26], 4);
-    unsigned sum = 0;
-    for (int i = 0; i < 20; i += 2) sum += ip[i] << 8 | ip[i + 1];
-    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
-    ip[10] = ~sum >> 8 & 0xFF;
-    ip[11] = ~sum & 0xFF;
-    append(o, ip, 20);
-    append(o, &f[36], 2);                     // The ports, swapped
-    append(o, &f[34], 2);
-    unsigned n = 8 + u.size();
-    o.push_back(n >> 8);
-    o.push_back(n & 0xFF);
-    o.push_back(0);                           // No UDP checksum
-    o.push_back(0);
-    append(o, u.data(), u.size());
-    sendFrame(o);
+    unsigned port = f[34] << 8 | f[35];
+    sendUdp(f, kServerIp, &f[26], 9000, port, u);
+    if (type == 0x01 && f[33] == 0xFF) sendUdp(f, kSecondIp, &f[26], 9000, port, u);
 }
 
 // A frame from the board, without its FCS
@@ -216,6 +249,8 @@ static void receive(const Bytes& f) {
         sendFrame(o);
     } else if (type == 0x0800 && f[23] == 17 && (f[36] << 8 | f[37]) == 9000) {
         serve(f);
+    } else if (type == 0x0800 && f[23] == 17 && (f[36] << 8 | f[37]) == 67) {
+        dhcp(f);
     }
 }
 

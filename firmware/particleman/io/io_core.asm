@@ -247,9 +247,13 @@ _status:
     LD      R1, 1
     ; Link up
     TO_CORE0 R1, _w6
+    ; The address in use: myip, or without it the host's own, 127.0.0.1, as
+    ; psim's device is a socket there (io_net.asm asks for one by DHCP)
     LDI     R13, _config_words
     LD32    R1, (R13)
-    ; The address in use (myip)
+    FBRA.NZ R1, _statusIp
+    LOAD32  R1, 0x0100007F
+_statusIp:
     TO_CORE0 R1, _w7
     LDI     R13, _dropped
     LD32    R1, (R13)

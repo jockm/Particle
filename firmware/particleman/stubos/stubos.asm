@@ -173,6 +173,7 @@ _cmdHelp:
 _cmdList:
     LDI     R2, _sList
     RCALL   _PutLines
+    RCALL   _ListServers
     JUMP    _promptClear
 
 ; boot [device]

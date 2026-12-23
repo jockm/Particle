@@ -25,6 +25,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Found on the way: `text.args` trapped on an argument that filled its string; thinsrv always sends a time zone of 0, so the log is in UTC (network.md 10.4, step 12).
 - **Phase 12, step 2 - Pipelines (22 Dec 2026):** `a | b | c`, `>`, `>>` and `<` at the shell, all programs at once through buffers in the kernel (PM-725 to PM-727); `PmCallPipe`, jobs, a program's input and output given by `PmCallRun`; `tail`, `more` and `man` in pipelines. `make test-particleman-pipe` PASS, and tested on the Pano G2.
   Found on the way, by `test-particleman-hdl-shell`: the kernel stopped reading the keys when a message was read before its notify was counted (`HwGotMessage`, `HwStream`); older than this step, and only timing.
+- **Phase 12, step 3 - Shell scripts (22 Dec 2026):** `.do` scripts with `if`, `while`, `exit` and arguments, run by the shell itself; `$name`, `$status`, quotes and `set n = $n + 1` at the prompt too (PM-728 to PM-731). `make test-particleman-script` PASS, and tested on the Pano G2.
+  Found on the way, in the Action compiler: `destroyArray()` on a global array freed a wrong address (`test_heap_global_array_free.act`); a big module's data now goes in the middle of its code.
+- **Phase 12, step 4 - The ThinServer console (22 Dec 2026):** the shell in ThinServer's window on the Pano G2, there and back (`console`); when thinsrv stops answering, the kernel looks for it every 5 s and opens its session again (PM-732); the log monitor keeps what it can't write meanwhile. `make test-particleman-lost` PASS, and tested on the Pano G2.
 - **Compiler Optimization Track (PM-706):** Completed in `road_to_fast_action.md` (OPT-2: `sieve` 3.81x faster, `checkers` search 1.52x faster).
 
 ## Key Settled Decisions Index (A-K, 595-610, PM-611..PM-710)
@@ -32,9 +35,12 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Memory on Pano G2 rev C (PM-617, PM-618, PM-709, PM-710):** Private DRAM per core starting at `0x00000000` via I/D caches + additive `memWait` in `CpuConfig`; ROM boot copy at reset; 10 cores total (Core 0 + I/O + 8 workers).
 - **Modules & Drivers:** `.mod` format, max 64 KiB, R12 dispatch index, `host` allocator import, 14-call `device` interface; ThinServer stays built-in until needed.
 - **Build & Config:** `PM_BOARD` selects board (`panog2c`); local overrides in gitignored `local.mk` (from `local.mk.example`).
+- **Phase 12, Step 5 - Discovery and DHCP (22 Dec 2026):** The I/O core gets the board's address by DHCP and renews it (PM-734), StubOS waits for it up to 10 s (PM-735) and `list` shows every thinsrv that answers (PM-733); StubOS takes only real answers (PM-718). The full system's bitstream now starts with `bootdev=thinsrv` (`PM_PANO_BOOT`; it was `mem`), and `thinsrv_lan.toml` serves every address.
+  Key results: `test-particleman-dhcp` PASS (psim) and `test-particleman-hdl-shell` PASS (Verilator), and on the Pano G2 the board boots from power-on to the shell with nothing typed (192.168.0.128 by DHCP).
+  Left: on the board `list` showed the one thinsrv twice (its hello most likely reached the Mac on two interfaces); to be fixed with the next board build.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
-- Per-core timer (410), preemption, shell scripting, ThinServer console switching, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
+- Per-core timer (410), preemption, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
 - NoC folded mesh topology and ParticleMan cluster on psim's NoC model (PM-631).
 - Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).

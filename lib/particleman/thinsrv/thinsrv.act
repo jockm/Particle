@@ -37,6 +37,10 @@
 // them on its window's session (windowUi), with ACK_REQ: the ACK is the
 // answer. The window's other events (UI_EVT) are kept for it, a few at a
 // time, as they came (windowEvent).
+//
+// The network proxy (phase 12, step 6; PM-736, PM-737): TCP and UDP
+// connections that ThinServer makes from its machine, on the kernel's
+// session (net...). They have handles of their own, apart from the files'.
 package thinsrv;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
@@ -89,6 +93,14 @@ const u32 TsFileRename = 0x4C;
 const u32 TsDirCreate = 0x4D;
 const u32 TsFileSetMeta = 0x4E;
 const u32 TsTimeGet = 0x50;
+const u32 TsNetOpen = 0x70;
+const u32 TsNetClose = 0x72;
+const u32 TsNetRead = 0x73;
+const u32 TsNetWrite = 0x75;
+const u32 TsNetTcp = 1;
+const u32 TsNetUdp = 2;
+const u32 TsCapNet = 0x20;
+const u32 TsErrIo = 12;
 const u32 TsDeleteDir = 1;
 const u32 TsMetaAttr = 1;
 const u32 TsCapTime = 2;
@@ -116,6 +128,8 @@ const u32 BlockBytes = 1008;        // The most a FILE_READ gives
 const u32 ReadsInFlight = 4;
 const u32 TimeoutTicks = 10;         // 500 ms, as StubOS waits
 const u32 Tries = 6;
+const u32 NetOpenTries = 24;        // 12 s: ThinServer looks the name up and
+                                    // connects (up to 2 s) before it answers
 const u32 PingTicks = 40;           // 2 s at 50 ms a tick; leases are 60 s. In
                                     // psim a tick is simulated time, several
                                     // times slower than the server's clock
@@ -146,6 +160,16 @@ u32 caps = 0;
 u32 seq = 0;
 u32 lastPing = 0;
 
+// The server has stopped answering (PM-732): every LookTicks one
+// SESSION_OPEN goes out, with sequence number lookSeq, and nothing waits for
+// its answer, which drain sees when it comes. How many times the server was
+// lost, and found again, for the kernel to say.
+const u32 LookTicks = 100;          // 5 s
+bool lost = false;
+u32 lookSeq = 0;
+u32 timesLost = 0;
+u32 timesFound = 0;
+
 // A request's payload, and the last message from the I/O core (its PmNet
 // words, then the datagram)
 u8 tx[1024];
@@ -161,6 +185,11 @@ bool hWritable[16];
 u8 hPath[4096];         // PathBytes for each handle, NUL-ended
 u8 pathA[256];          // The paths of a call with no handle, as ThinServer takes them
 u8 pathB[256];
+
+// The open connections: ThinServer's handle for each
+const u32 MaxNets = 16;             // As many as thinsrv lets a session have
+bool nUsed[16];
+u32 nServer[16];
 
 // The processes' windows (phase 8, step 4): session s is process s - 1's.
 // Whether it is open, the person has closed it, and its input (a ring each)
@@ -484,9 +513,10 @@ u32 transact(u32 msgType, u32 bytes) {
     return status;
 }
 
+u32 sends = Tries;                  // How many times transactOnce sends
 u32 transactOnce(u32 msgType, u32 bytes) {
     u32 s = nextSeq();
-    for (u32 t : 0..Tries) {
+    for (u32 t : 0..sends) {
         send(msgType, s, bytes);
         u32 start = HwTicks();
         while (await(start, TimeoutTicks)) {
@@ -499,19 +529,9 @@ u32 transactOnce(u32 msgType, u32 bytes) {
     return TsNoAnswer;
 }
 
-// Opens the kernel's session again, after the server has forgotten it: the
-// files it had open are gone, so every handle from before is refused from
-// now on (sessionGen), and the console is attached again if it was. tx is
-// kept, for the request that found the session gone.
-u8 txKept[1024];
-bool reopen() {
-    for (u32 i : 0..1024) {
-        txKept[i] = tx[i];
-    }
-    sessionGen = (sessionGen + 1) & 0xFFFFFF;
-    for (u32 i : 0..MaxHandles) {
-        hUsed[i] = false;
-    }
+// A SESSION_OPEN for the kernel into tx: flags 0, no size hints, the title
+// "ParticleMan"; its bytes
+u32 putOpen() {
     put16(0, 0);
     put16(2, 0);
     put16(4, 0);
@@ -521,7 +541,31 @@ bool reopen() {
         tx[8 + i] = title[i];
     }
     tx[8 + title.len] = 0;
-    u32 status = transactOnce(TsSessionOpen, 8 + ((title.len + 1) & 0xFFFE));
+    return 8 + ((title.len + 1) & 0xFFFE);
+}
+
+// Refuses every handle from before (sessionGen): the server has closed them
+void forgetHandles() {
+    sessionGen = (sessionGen + 1) & 0xFFFFFF;
+    for (u32 i : 0..MaxHandles) {
+        hUsed[i] = false;
+    }
+    for (u32 i : 0..MaxNets) {
+        nUsed[i] = false;
+    }
+}
+
+// Opens the kernel's session again, after the server has forgotten it: the
+// files it had open are gone, so every handle from before is refused from
+// now on (sessionGen), and the console is attached again if it was. tx is
+// kept, for the request that found the session gone.
+u8 txKept[1024];
+bool reopen() {
+    for (u32 i : 0..1024) {
+        txKept[i] = tx[i];
+    }
+    forgetHandles();
+    u32 status = transactOnce(TsSessionOpen, putOpen());
     bool ok = status == 0 && rxType() == TsSessionOpenResp;
     if (ok && consoleOn) {
         put16(0, 0);
@@ -581,17 +625,10 @@ pub bool start(u32 ip, u32 port) {
     for (u32 i : 0..MaxHandles) {
         hUsed[i] = false;
     }
-    // flags 0, no size hints, the title "ParticleMan"
-    put16(0, 0);
-    put16(2, 0);
-    put16(4, 0);
-    string title[16] = "ParticleMan";
-    put16(6, title.len);
-    for (u32 i : 0..title.len) {
-        tx[8 + i] = title[i];
+    for (u32 i : 0..MaxNets) {
+        nUsed[i] = false;
     }
-    tx[8 + title.len] = 0;
-    u32 status = transact(TsSessionOpen, 8 + ((title.len + 1) & 0xFFFE));
+    u32 status = transact(TsSessionOpen, putOpen());
     up = status == 0 && rxType() == TsSessionOpenResp;
     if (up) caps = rx16(6);
     lastPing = HwTicks();
@@ -613,23 +650,62 @@ pub void stop() {
     curSession = Session;
     transactOnce(TsSessionClose, 0);
     up = false;
+    lost = false;
     consoleOn = false;
+}
+
+// The server doesn't answer any more: the driver is down until it does again
+void loseServer() {
+    up = false;
+    consoleOn = false;
+    for (u32 w : 0..MaxSessions) {
+        if (winOn[w]) winClosed[w] = true;
+    }
+    lost = true;
+    timesLost = timesLost + 1;
+    lastPing = HwTicks();
+}
+
+// Looks for the lost server, every LookTicks
+void look() {
+    if (HwTicks() - lastPing < LookTicks) return;
+    lastPing = HwTicks();
+    lookSeq = nextSeq();
+    send(TsSessionOpen, lookSeq, putOpen());
+}
+
+// The answer to look's last SESSION_OPEN, in rx: the server is there again,
+// with a new session
+void found() {
+    if (!lost || rxType() != TsSessionOpenResp || rxStatus() != 0 || rxSeq() != lookSeq) return;
+    forgetHandles();
+    caps = rx16(6);
+    lost = false;
+    up = true;
+    timesFound = timesFound + 1;
+    lastPing = HwTicks();
+}
+
+// How many times the server was lost, and found again
+pub u32 lostCount() {
+    return timesLost;
+}
+
+pub u32 foundCount() {
+    return timesFound;
 }
 
 // Called by the kernel on its ticks: pings the session every PingTicks, as
 // thinsrv closes a session idle for a minute (PM-637), and each window's
 // (a window that doesn't answer is taken as closed)
 pub void housekeeping() {
+    if (lost) look();
     if (!up) return;
     if (HwTicks() - lastPing < PingTicks) return;
     lastPing = HwTicks();
     u32 status = transact(TsSessionPing, 0);
     if (status == TsNoAnswer || status == TsErrNoSession) {
-        up = false;
-        consoleOn = false;
-        for (u32 w : 0..MaxSessions) {
-            if (winOn[w]) winClosed[w] = true;
-        }
+        loseServer();
         return;
     }
     for (u32 w : 0..MaxSessions) {
@@ -831,7 +907,7 @@ pub bool consoleWrite(u8 data[]) {
         u32 status = transact(TsConsoleTx, 4 + ((n + 1) & 0xFFFE));
         if (status != 0) {
             consoleOn = false;
-            if (status == TsNoAnswer || status == TsErrNoSession) up = false;
+            if (status == TsNoAnswer || status == TsErrNoSession) loseServer();
             return false;
         }
         done = done + n;
@@ -854,8 +930,118 @@ pub u32 consoleGet() {
 // Drops datagrams nobody waits for (an answer to a request sent again)
 pub void drain() {
     while (HwEmpty(abi.PmChanCore0Io) == 0) {
-        receive();
+        if (receive()) found();
     }
+}
+
+// ---------------------------------------------------------------------------
+// The network proxy (phase 12, step 6; PM-736, PM-737)
+// ---------------------------------------------------------------------------
+
+// Whether the server has a network proxy (THINS_CAP_NET_PROXY)
+pub bool hasNet() {
+    return up && (caps & TsCapNet) != 0;
+}
+
+// A ThinServer error of a connection as a PmErr or a DeviceErr
+u32 netErr(u32 status) {
+    if (status == TsErrIo) return abi.PmErrNoConnection;
+    return deviceErr(status);
+}
+
+// The index of connection `nh`, or MaxNets when it isn't open
+u32 netSlot(u32 nh) {
+    u32 i = nh & 0xFF;
+    if (i == 0 || i > MaxNets || (nh >> 8) != sessionGen) return MaxNets;
+    if (!nUsed[i - 1]) return MaxNets;
+    return i - 1;
+}
+
+// Connects to `host` (a name or an address) and `port`, by TCP or UDP: a
+// handle for the calls below, and the error. The server answers when it is
+// connected, and nobody else until then.
+pub (u32, u32) netOpen(string host, u32 port, bool udp) {
+    if (!up) return (0, abi.DeviceErrHWError);
+    u32 h = MaxNets;
+    for (u32 i : 0..MaxNets) {
+        if (!nUsed[i] && h == MaxNets) h = i;
+    }
+    if (h == MaxNets) return (0, abi.DeviceErrFull);
+    u32 n = host.len;
+    if (udp) {
+        put16(0, TsNetUdp);
+    } else {
+        put16(0, TsNetTcp);
+    }
+    put16(2, port);
+    put16(4, 0);
+    put16(6, n);
+    for (u32 i : 0..n) {
+        tx[8 + i] = host[i];
+    }
+    tx[8 + n] = 0;
+    sends = NetOpenTries;
+    u32 status = transact(TsNetOpen, 8 + ((n + 1) & 0xFFFE));
+    sends = Tries;
+    if (status != 0) return (0, netErr(status));
+    nServer[h] = rx16(0);
+    nUsed[h] = true;
+    return ((sessionGen << 8) | (h + 1), abi.DeviceErrNone);
+}
+
+pub u32 netClose(u32 nh) {
+    u32 h = netSlot(nh);
+    if (h == MaxNets) return abi.DeviceErrHWError;
+    nUsed[h] = false;
+    if (!up) return abi.DeviceErrNone;
+    put16(0, nServer[h]);
+    return netErr(transact(TsNetClose, 2));
+}
+
+// What has come on connection `nh`, at most a block, into `buf`: its bytes,
+// 1 when the other side has closed it (and everything before has been
+// read), and the error. 0 bytes, 0 and no error: nothing has come yet.
+pub (u32, u32, u32) netRead(u32 nh, u8 buf[]) {
+    u32 h = netSlot(nh);
+    if (h == MaxNets || !up) return (0, 0, abi.DeviceErrHWError);
+    u32 want = buf.len;
+    if (want > BlockBytes) want = BlockBytes;
+    put16(0, nServer[h]);
+    put16(2, want);
+    u32 status = transact(TsNetRead, 4);
+    if (status != 0) return (0, 0, netErr(status));
+    u32 n = rx16(2);
+    if (n > want) n = want;
+    for (u32 i : 0..n) {
+        buf[i] = rxByte(4 + i);
+    }
+    u32 ended = 0;
+    if ((rxFlags() & TsFlagEof) != 0) ended = 1;
+    return (n, ended, abi.DeviceErrNone);
+}
+
+// Sends `data` on connection `nh`: the bytes taken, fewer when it can't take
+// more for now, and the error
+pub (u32, u32) netWrite(u32 nh, u8 data[]) {
+    u32 h = netSlot(nh);
+    if (h == MaxNets || !up) return (0, abi.DeviceErrHWError);
+    u32 done = 0;
+    while (done < data.len) {
+        u32 n = data.len - done;
+        if (n > BlockBytes) n = BlockBytes;
+        put16(0, nServer[h]);
+        put16(2, n);
+        for (u32 j : 0..n) {
+            tx[4 + j] = data[done + j];
+        }
+        if (n % 2 == 1) tx[4 + n] = 0;
+        u32 status = transact(TsNetWrite, 4 + ((n + 1) & 0xFFFE));
+        if (status != 0) return (done, netErr(status));
+        u32 took = rx16(2);
+        done = done + took;
+        if (took < n) break;
+    }
+    return (done, abi.DeviceErrNone);
 }
 
 // ---------------------------------------------------------------------------

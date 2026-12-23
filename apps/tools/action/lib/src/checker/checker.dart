@@ -127,6 +127,10 @@ class Checker {
   final Set<String> borrowedParams = {};
   Map<String, int> locals = {};
   final Set<String> globals = {};
+
+  /// The globals declared `T name[]`: heap arrays, wherever in the program
+  /// they are made (a function that only destroys one doesn't show it).
+  final Set<String> globalArrays = {};
   Map<String, TypeInfo> types = {};
   final Map<String, StructInfo> structs = {};
   final Map<String, int> arrayLens = {};
@@ -493,6 +497,7 @@ class Checker {
           boundAddrs[d.name] = d.boundAddr!;
         } else {
           globals.add(d.name);
+          if (d.isPtr && !d.isRefDecl) globalArrays.add(d.name);
         }
       } on CompileError catch (e) {
         throw e.at(d.loc);

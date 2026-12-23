@@ -35,6 +35,14 @@
 ;                with a Status, as io_core.asm; a board with an address then
 ;                announces it (a gratuitous ARP) and asks for its gateway's
 ;                MAC, so the first datagram off the network isn't dropped.
+;              * a Config without an address (myip 0) starts DHCP (PM-734):
+;                DISCOVER, the first OFFER, REQUEST, ACK, sent again after
+;                1, 2, 4, 8 and then every 16 seconds; the address, the mask
+;                and the gateway are the server's. It is asked for again
+;                from half of its time on, and lost when its time ends or the
+;                server refuses it (NAK): then DHCP starts over. Core 0 is
+;                told by a Status each time the address changes. A later
+;                Config without an address keeps the one it has.
 ;              Anything else from the MAC is discarded; anything else from
 ;              core 0 is dropped and counted.
 ;              The frames are the MAC's (Documentation/ParticleMan/boards.md,
@@ -49,7 +57,8 @@
 ;              divider, WAIT, stack or DRAM.
 ; Registers: R8 the MAC's channel, R9 core 0's, R10 the words left of a
 ; message or frame, R11 the cycles left to the next tick, R12 the cycles
-; between ticks (0: no ticks); R1-R7, R13 and R14 scratch. RCALL keeps the
+; between ticks (0: none, before the first Config); R1-R7, R13, R14 and R15
+; scratch. RCALL keeps the
 ; return address in R14; a subroutine here uses neither LOAD32, TO_CORE0 nor
 ; a far JUMP, which would change it. Addresses are kept in network order,
 ; the first byte in bits 31:24 (as they are in the frames).
@@ -79,6 +88,48 @@
 .define IoMdioChannel 2
 ; No PHY found
 .define NoPhy 0xFF
+; The ticks' period when core 0 asks for none: DHCP's seconds are counted on
+; ticks, in ms
+.define OwnTickMs 100
+; DHCP: its states (0: off, the address is core 0's), a REQUEST's sends
+; before it starts over, the longest wait between sends, and the lease when
+; the server gives no time, in seconds
+.define DhcpDiscover 1
+.define DhcpRequest 2
+.define DhcpBound 3
+.define DhcpTries 4
+.define DhcpLongestWait 16
+.define DhcpDefaultLease 3600
+; Its messages: the bytes sent (300, the least BOOTP allows), the words
+; before the options, their magic number, and the ports 68 (ours) and 67
+.define DhcpBytes 300
+.define DhcpFixedWords 60
+.define DhcpMagic 0x63825363
+.define DhcpPorts 0x00440043
+
+; Writes a word to core 0, waiting while its channel is full: a FIFO.W to a
+; full channel is dropped (particle_spec.md, FIFO.W). Changes R14.
+.macro TO_CORE0 reg, again
+%again:
+    FIFO.TRYW %reg, R9
+    BBRA.Z  R14, %again
+.endmacro
+
+; %reg = %reg >> 16, or << 16 (the shifts take 0 to 15)
+.macro SHR16 reg
+    SHIFTR  %reg, 8
+    SHIFTR  %reg, 8
+.endmacro
+.macro SHL16 reg
+    SHIFTL  %reg, 8
+    SHIFTL  %reg, 8
+.endmacro
+
+; %reg = the word at %label
+.macro GET reg, label
+    LDI     R13, %label
+    LD32    %reg, (R13)
+.endmacro
 
 _main:
     LD      R8, PmChanIoDevice
@@ -132,33 +183,21 @@ _pollIdle:
     BBRA    _poll
 _tickDue:
     ADD     R11, R12                    ; The next one, counted from this one
+    GET     R1, _config_words + PmNetConfigTickMsOffset
+    FBRA.Z  R1, _tickOwn                ; Core 0 wants none
     LD      R1, PmNotifyKindTick
     RCALL   _notifyKind
+_tickOwn:
+    GET     R1, _dhcpMs                 ; A second of DHCP's?
+    GET     R2, _tickMs
+    SUB     R1, R2
+    LDI     R13, _dhcpMs
+    ST32    (R13), R1
+    JUMP.N  R1, _dhcpSecond
+_tickStatus:
+    GET     R1, _statusDue              ; A Status core 0 hasn't been sent
+    JUMP.NZ R1, _statusAgain
     JUMP    _poll
-
-; Writes a word to core 0, waiting while its channel is full: a FIFO.W to a
-; full channel is dropped (particle_spec.md, FIFO.W). Changes R14.
-.macro TO_CORE0 reg, again
-%again:
-    FIFO.TRYW %reg, R9
-    BBRA.Z  R14, %again
-.endmacro
-
-; %reg = %reg >> 16, or << 16 (the shifts take 0 to 15)
-.macro SHR16 reg
-    SHIFTR  %reg, 8
-    SHIFTR  %reg, 8
-.endmacro
-.macro SHL16 reg
-    SHIFTL  %reg, 8
-    SHIFTL  %reg, 8
-.endmacro
-
-; %reg = the word at %label
-.macro GET reg, label
-    LDI     R13, %label
-    LD32    %reg, (R13)
-.endmacro
 
 ; ======================= From the MAC =======================
 _fromDevice:
@@ -284,6 +323,23 @@ _ipIn:
     LDI     R2, 0x45                    ; IPv4, a 20-byte header (no options)
     SEQ     R1, R2
     JUMP.Z  R1, _discard
+    ; DHCP's answer, to whatever address: UDP to port 68 while it runs
+    GET     R1, _dhcpState
+    JUMP.Z  R1, _ipNotDhcp
+    GET     R1, _rx + 24
+    SHR16   R1
+    LDI     R2, 0xFF
+    AND     R1, R2
+    LDI     R2, 17
+    SEQ     R1, R2
+    FBRA.Z  R1, _ipNotDhcp
+    GET     R1, _rx + 36
+    LDI     R2, 0xFFFF
+    AND     R1, R2
+    LDI     R2, DhcpPorts >> 16
+    SEQ     R1, R2
+    JUMP.NZ R1, _dhcpIn
+_ipNotDhcp:
     GET     R3, _rx + 32                ; To: the board, or a broadcast
     GET     R4, _myIp
     LD      R6, R3
@@ -332,6 +388,11 @@ _udpForUs:
     JUMP.NZ R2, _discard
     SUB     R1, 8
     LD      R6, R1                      ; R6: the payload's bytes
+    ADD     R1, 3
+    SHIFTR  R1, 2
+    LD      R2, R10
+    SLT     R2, R1
+    JUMP.NZ R2, _discard                ; More than the frame has
     ; The sender, cached when on the board's network
     GET     R2, _rx + 28
     GET     R3, _myIp
@@ -527,8 +588,548 @@ _txBroadcast:
     LD      R4, 0
     NOT     R4
     LDI     R5, 0xFFFF
-; R4, R5: the MAC to send to (its bytes 0-3, 4-5)
 _txSend:
+    RCALL   _txHead
+    FBRA.Z  R10, _txDone                ; The payload, in network order
+_txWord:
+    FIFO.R  R1, R9
+    REV32   R1
+    FIFO.W  R1, R8
+    SUB     R10, 1
+    BBRA.NZ R10, _txWord
+_txDone:
+    JUMP    _poll
+
+; A Config: the address and ports words are skipped; the payload's first
+; PmNetConfigBytes go into _config_words, any more are skipped, and a field
+; it doesn't reach is 0. Then the board's addresses in network order, the
+; ticks, a Status, and the gratuitous ARP.
+_config:
+    FIFO.R  R1, R9                      ; The address: not used
+    FIFO.R  R1, R9                      ; The ports: not used
+    SUB     R10, 2
+    LDI     R13, _config_words
+    LD      R6, PmNetConfigBytes / 4
+_configClear:
+    ST32    (R13), R0
+    ADD     R13, 4
+    SUB     R6, 1
+    BBRA.NZ R6, _configClear
+    LDI     R13, _config_words
+    LD      R6, PmNetConfigBytes / 4
+_configWord:
+    FBRA.Z  R10, _configured_words
+    FIFO.R  R1, R9
+    SUB     R10, 1
+    BBRA.Z  R6, _configWord             ; Past the layout: skipped
+    ST32    (R13), R1
+    ADD     R13, 4
+    SUB     R6, 1
+    BBRA    _configWord
+_configured_words:
+    ; The MAC first, and whether it is another than before (R7: 0 if not)
+    GET     R6, _macA
+    GET     R7, _macB
+    GET     R1, _config_words + PmNetConfigMacLowOffset
+    GET     R2, _config_words + PmNetConfigMacHighOffset
+    LD      R3, R1
+    OR      R3, R2
+    JUMP.Z  R3, _configMacBuiltIn
+    REV32   R1                          ; Bytes 0-3, the first in 31:24
+    LDI     R13, _macA
+    ST32    (R13), R1
+    REV32   R2                          ; Bytes 4-5, in 15:0
+    SHR16   R2
+    LDI     R13, _macB
+    ST32    (R13), R2
+    JUMP    _configMacSet
+_configMacBuiltIn:
+    RCALL   _builtInMac
+_configMacSet:
+    GET     R1, _macA
+    XOR     R6, R1
+    GET     R1, _macB
+    XOR     R7, R1
+    OR      R7, R6
+    GET     R1, _config_words + PmNetConfigMyIpOffset
+    JUMP.Z  R1, _configDhcp
+    REV32   R1
+    LDI     R13, _myIp
+    ST32    (R13), R1
+    GET     R1, _config_words + PmNetConfigNetmaskOffset
+    REV32   R1
+    LDI     R13, _mask
+    ST32    (R13), R1
+    GET     R1, _config_words + PmNetConfigGatewayOffset
+    REV32   R1
+    LDI     R13, _gateway
+    ST32    (R13), R1
+    LDI     R13, _dhcpState             ; No DHCP
+    ST32    (R13), R0
+    JUMP    _ticks
+; No address: DHCP, unless it already has one for this MAC. The first send is
+; at the next tick.
+_configDhcp:
+    JUMP.NZ R7, _configDhcpStart
+    GET     R1, _dhcpState
+    SUB     R1, DhcpBound
+    JUMP.Z  R1, _ticks
+_configDhcpStart:
+    RCALL   _dhcpOver
+    LDI     R13, _dhcpMs
+    ST32    (R13), R0
+
+; The cycles between ticks: TickMs times the clock in kHz (the cycles in a
+; ms), by adding, as the I/O core has no multiplier. The first tick comes a
+; whole period after the Config. When core 0 wants no ticks, OwnTickMs.
+_ticks:
+    GET     R6, _config_words + PmNetConfigTickMsOffset
+    FBRA.NZ R6, _ticksGiven
+    LDI     R6, OwnTickMs
+_ticksGiven:
+    LDI     R13, _tickMs
+    ST32    (R13), R6
+    CPUINFO R2, CPUINFO_CLOCK_KHZ
+    LD      R12, 0
+_ticksAdd:
+    ADD     R12, R2
+    SUB     R6, 1
+    BBRA.NZ R6, _ticksAdd
+    LD      R11, R12
+
+; A Status to core 0 (after the Config is marked as given): link up, the
+; address in use, and the datagrams dropped since the last Status
+_status:
+    LDI     R13, _configured
+    LD      R1, 1
+    ST32    (R13), R1
+    RCALL   _notify                     ; First, as for a datagram
+    LDI     R1, PmNetStatusBytes | (PmNetKindStatus << PmNetKindShift)
+    TO_CORE0 R1, _st1
+_statusRest:
+    LDI     R13, _statusDue
+    ST32    (R13), R0
+    LD      R1, 0                       ; No remote address
+    TO_CORE0 R1, _st2
+    TO_CORE0 R1, _st3                   ; No ports
+    ; The link: the PHY's status (register 1) bit 2, read twice (it holds a
+    ; drop until read); up without a PHY
+    LD      R1, 1
+    GET     R5, _phy
+    LDI     R2, NoPhy
+    SEQ     R2, R5
+    JUMP.NZ R2, _stLink
+    LD      R4, 1
+    RCALL   _mdioRead
+    LD      R4, 1
+    RCALL   _mdioRead
+    SHIFTR  R1, 2
+    AND     R1, 1
+_stLink:
+    TO_CORE0 R1, _st4
+    GET     R1, _myIp
+    REV32   R1
+    TO_CORE0 R1, _st5                   ; The address in use
+    GET     R1, _dropped
+    TO_CORE0 R1, _st6
+    LDI     R13, _dropped
+    ST32    (R13), R0
+    ; The gratuitous ARP: the board's address, asked for by the board; and
+    ; the gateway's MAC asked for now, before the first datagram for it
+    GET     R1, _myIp
+    JUMP.Z  R1, _poll
+    RCALL   _arpRequest
+    GET     R1, _gateway
+    JUMP.Z  R1, _poll
+    RCALL   _arpRequest
+    JUMP    _poll
+
+; ======================= DHCP (PM-734) =======================
+; A Status core 0 didn't ask for: the address has changed. As a datagram, its
+; header goes only if core 0's channel has room; otherwise at the next tick.
+_statusAgain:
+    LDI     R1, PmNetStatusBytes | (PmNetKindStatus << PmNetKindShift)
+    FIFO.TRYW R1, R9
+    JUMP.Z  R14, _poll
+    RCALL   _notify
+    JUMP    _statusRest
+
+; A second has passed (_dhcpMs is below 0)
+_dhcpSecond:
+    LDI     R2, 1000
+    ADD     R1, R2
+    ST32    (R13), R1
+    GET     R5, _dhcpState
+    JUMP.Z  R5, _tickStatus
+    LD      R1, R5
+    SUB     R1, DhcpBound
+    FBRA.NZ R1, _dhcpCount
+    GET     R1, _dhcpLeft               ; The address's time
+    SUB     R1, 1
+    ST32    (R13), R1
+    FBRA.NZ R1, _dhcpCount
+    RCALL   _dhcpOver                   ; It has ended
+    JUMP    _tickStatus
+_dhcpCount:
+    GET     R1, _dhcpWait               ; Time to send?
+    SUB     R1, 1
+    ST32    (R13), R1
+    JUMP.NZ R1, _tickStatus
+    LD      R1, R5
+    SUB     R1, DhcpBound
+    FBRA.NZ R1, _dhcpWaitMore
+    GET     R1, _dhcpLeft               ; Bound: again after half of what is
+    SHIFTR  R1, 1                       ; left
+    JUMP.NZ R1, _dhcpWaitSet
+    LD      R1, 1
+    FBRA    _dhcpWaitSet
+_dhcpWaitMore:
+    SUB     R5, DhcpRequest             ; A REQUEST no one answers: over again
+    FBRA.NZ R5, _dhcpWaitDouble
+    GET     R1, _dhcpTriesLeft
+    SUB     R1, 1
+    ST32    (R13), R1
+    FBRA.NZ R1, _dhcpWaitDouble
+    LD      R1, DhcpDiscover
+    LDI     R13, _dhcpState
+    ST32    (R13), R1
+_dhcpWaitDouble:
+    GET     R1, _dhcpInterval           ; This wait, and twice it next time
+    LD      R2, R1
+    SHIFTL  R2, 1
+    LDI     R3, DhcpLongestWait + 1
+    LD      R4, R2
+    SLT     R4, R3
+    FBRA.Z  R4, _dhcpWaitSet
+    ST32    (R13), R2
+_dhcpWaitSet:
+    LDI     R13, _dhcpWait
+    ST32    (R13), R1
+
+; Sends a DISCOVER, or a REQUEST: for the address offered, or, when bound,
+; for more time (from the address, so it goes in ciaddr; to every server)
+_dhcpSend:
+    LDI     R1, DhcpBytes
+    LDI     R13, _txBytes
+    ST32    (R13), R1
+    LD      R4, 0
+    NOT     R4
+    LDI     R13, _txTo
+    ST32    (R13), R4
+    LOAD32  R1, DhcpPorts
+    LDI     R13, _txPorts
+    ST32    (R13), R1
+    LDI     R5, 0xFFFF
+    RCALL   _txHead
+    LOAD32  R1, 0x01010600              ; A request, Ethernet, 6-byte MACs
+    FIFO.W  R1, R8
+    GET     R1, _dhcpXid
+    FIFO.W  R1, R8
+    FIFO.W  R0, R8                      ; secs, flags
+    GET     R1, _myIp                   ; ciaddr: 0 until it is bound
+    FIFO.W  R1, R8
+    FIFO.W  R0, R8                      ; yiaddr, siaddr, giaddr
+    FIFO.W  R0, R8
+    FIFO.W  R0, R8
+    GET     R1, _macA                   ; chaddr
+    FIFO.W  R1, R8
+    GET     R1, _macB
+    SHL16   R1
+    FIFO.W  R1, R8
+    LDI     R3, DhcpFixedWords - 10     ; The rest of it, sname and file: 0
+_dhcpZeros:
+    FIFO.W  R0, R8
+    SUB     R3, 1
+    BBRA.NZ R3, _dhcpZeros
+    LOAD32  R1, DhcpMagic
+    FIFO.W  R1, R8
+    GET     R5, _dhcpState              ; 53: the kind, 1 DISCOVER, 3 REQUEST
+    LOAD32  R1, 0x35010137
+    LD      R2, R5
+    SUB     R2, DhcpDiscover
+    FBRA.Z  R2, _dhcpKind
+    LOAD32  R1, 0x35010337
+_dhcpKind:
+    FIFO.W  R1, R8
+    LDI     R13, _dhcpOptions
+    LD      R3, 4
+_dhcpOption:
+    LD32    R1, (R13)
+    FIFO.W  R1, R8
+    ADD     R13, 4
+    SUB     R3, 1
+    BBRA.NZ R3, _dhcpOption
+    LD      R3, 9                       ; Zeros after the end
+    SUB     R5, DhcpRequest
+    JUMP.NZ R5, _dhcpEnd
+    LDI     R1, 0x3204                  ; 50: the address asked for
+    FIFO.W  R1, R8
+    GET     R1, _dhcpOffered
+    FIFO.W  R1, R8
+    LDI     R1, 0x3604                  ; 54: the server that offered it
+    FIFO.W  R1, R8
+    GET     R1, _dhcpServer
+    FIFO.W  R1, R8
+    LD      R3, 5
+_dhcpEnd:
+    LDI     R1, 0xFF00                  ; 255: the end
+    SHL16   R1
+    FIFO.W  R1, R8
+_dhcpPad:
+    FIFO.W  R0, R8
+    SUB     R3, 1
+    BBRA.NZ R3, _dhcpPad
+    JUMP    _poll
+
+; A datagram to port 68: the payload's words start here (R10 left)
+_dhcpIn:
+    GET     R6, _rx + 40                ; The UDP length
+    SHR16   R6
+    LD      R1, R6
+    LDI     R2, 8 + DhcpFixedWords * 4 + 1
+    SLT     R1, R2
+    JUMP.NZ R1, _discard                ; No options: BOOTP
+    SUB     R6, 8
+    LD      R1, R6
+    ADD     R1, 3
+    SHIFTR  R1, 2
+    LD      R2, R10
+    SLT     R2, R1
+    JUMP.NZ R2, _discard                ; More than the frame has
+    LDI     R3, DhcpFixedWords
+    SUB     R10, R3
+    LDI     R2, DhcpFixedWords * 4
+    SUB     R6, R2                      ; R6: the options' bytes
+    LDI     R13, _dhcpRx                ; Keeps the first 9 words, and the
+    LD      R2, 9                       ; last (the magic) in R7
+_dhcpFixed:
+    FIFO.R  R7, R8
+    FBRA.Z  R2, _dhcpFixedNext
+    ST32    (R13), R7
+    ADD     R13, 4
+    SUB     R2, 1
+_dhcpFixedNext:
+    SUB     R3, 1
+    BBRA.NZ R3, _dhcpFixed
+    ; An answer to the board's own message?
+    LOAD32  R1, DhcpMagic
+    XOR     R7, R1
+    GET     R1, _dhcpRx                 ; op: 2, a reply
+    SHR16   R1
+    SHIFTR  R1, 8
+    LD      R2, 2
+    XOR     R1, R2
+    OR      R7, R1
+    GET     R1, _dhcpRx + 4
+    GET     R2, _dhcpXid
+    XOR     R1, R2
+    OR      R7, R1
+    GET     R1, _dhcpRx + 28
+    GET     R2, _macA
+    XOR     R1, R2
+    OR      R7, R1
+    GET     R1, _dhcpRx + 32
+    SHR16   R1
+    GET     R2, _macB
+    XOR     R1, R2
+    OR      R7, R1
+    JUMP.NZ R7, _discard
+    ; Its options: R4, R5 the word being read and its bytes left
+    LDI     R13, _optKind
+    LD      R3, 5
+_optClear:
+    ST32    (R13), R0
+    ADD     R13, 4
+    SUB     R3, 1
+    BBRA.NZ R3, _optClear
+    LD      R5, 0
+_opt:
+    RCALL   _optByte
+    JUMP.Z  R1, _opt                    ; Padding
+    LD      R2, R1
+    LDI     R3, 0xFF
+    SEQ     R2, R3
+    JUMP.NZ R2, _optsDone
+    LD      R7, R1                      ; R7: its code
+    RCALL   _optByte
+    LD      R3, R1                      ; R3: its bytes
+    LD      R2, 0                       ; R2: its first 4
+    LD      R15, 4
+_optValue:
+    FBRA.Z  R3, _optKeep
+    RCALL   _optByte
+    SUB     R3, 1
+    BBRA.Z  R15, _optValue
+    SHIFTL  R2, 8
+    OR      R2, R1
+    SUB     R15, 1
+    BBRA    _optValue
+.macro OPTION code, label
+    LD      R1, R7
+    LDI     R13, %code
+    SEQ     R1, R13
+    LDI     R13, %label
+    JUMP.NZ R1, _optStore
+.endmacro
+_optKeep:
+    OPTION  53, _optKind
+    OPTION  1, _optMask
+    OPTION  3, _optRouter
+    OPTION  51, _optLease
+    OPTION  54, _optServer
+    JUMP    _opt
+_optStore:
+    ST32    (R13), R2
+    JUMP    _opt
+_optsDone:
+    FBRA.Z  R10, _dhcpAnswer            ; The rest of the frame
+    FIFO.R  R1, R8
+    SUB     R10, 1
+    BBRA    _optsDone
+_dhcpAnswer:
+    GET     R7, _dhcpState
+    GET     R6, _optKind
+    GET     R5, _optServer
+    GET     R4, _dhcpRx + 16            ; yiaddr
+    LD      R1, R6
+    SUB     R1, 5
+    JUMP.Z  R1, _dhcpAck
+    LD      R1, R6
+    SUB     R1, 6
+    JUMP.Z  R1, _dhcpNak
+    SUB     R6, 2                       ; An OFFER: the first is taken
+    JUMP.NZ R6, _poll
+    SUB     R7, DhcpDiscover
+    JUMP.NZ R7, _poll
+    JUMP.Z  R4, _poll
+    LDI     R13, _dhcpOffered
+    ST32    (R13), R4
+    LDI     R13, _dhcpServer
+    ST32    (R13), R5
+    LD      R1, DhcpRequest
+    LDI     R13, _dhcpState
+    ST32    (R13), R1
+    LD      R1, DhcpTries
+    LDI     R13, _dhcpTriesLeft
+    ST32    (R13), R1
+    LD      R1, 2
+    LDI     R13, _dhcpWait
+    ST32    (R13), R1
+    LDI     R13, _dhcpInterval
+    ST32    (R13), R1
+    JUMP    _dhcpSend
+
+; Refused, by the server the address is from: over again
+_dhcpNak:
+    SUB     R7, DhcpDiscover
+    JUMP.Z  R7, _poll
+    GET     R1, _dhcpServer
+    SEQ     R1, R5
+    JUMP.Z  R1, _poll
+    RCALL   _dhcpOver
+    JUMP    _tickStatus
+
+; The address is the board's, for _optLease seconds
+_dhcpAck:
+    SUB     R7, DhcpDiscover
+    JUMP.Z  R7, _poll
+    JUMP.Z  R4, _poll
+    LDI     R13, _dhcpServer
+    ST32    (R13), R5
+    GET     R1, _optLease
+    FBRA.NZ R1, _dhcpLeaseSet
+    LDI     R1, DhcpDefaultLease
+_dhcpLeaseSet:
+    LDI     R13, _dhcpLeft
+    ST32    (R13), R1
+    SHIFTR  R1, 1                       ; Asked for again from half of it on
+    FBRA.NZ R1, _dhcpHalf
+    LD      R1, 1
+_dhcpHalf:
+    LDI     R13, _dhcpWait
+    ST32    (R13), R1
+    LD      R1, DhcpBound
+    LDI     R13, _dhcpState
+    ST32    (R13), R1
+    GET     R1, _optMask
+    FBRA.NZ R1, _dhcpMaskSet
+    LDI     R1, 0xFF                    ; None given: 255.255.255.0
+    NOT     R1
+_dhcpMaskSet:
+    LDI     R13, _mask
+    ST32    (R13), R1
+    GET     R1, _optRouter
+    LDI     R13, _gateway
+    ST32    (R13), R1
+    GET     R1, _myIp
+    ST32    (R13), R4
+    SEQ     R1, R4
+    JUMP.NZ R1, _poll                   ; The same address: core 0 has it
+    LD      R1, 1                       ; Another: a Status, and the ARPs
+    LDI     R13, _statusDue
+    ST32    (R13), R1
+    JUMP    _tickStatus
+
+; ======================= Subroutines =======================
+; DHCP starts over, with no address and a new number for its messages: a
+; DISCOVER at the next second. Core 0 is told if there was an address.
+; Changes R1, R2, R13.
+_dhcpOver:
+    GET     R1, _myIp
+    ST32    (R13), R0
+    FBRA.Z  R1, _doNone
+    LD      R1, 1
+    LDI     R13, _statusDue
+    ST32    (R13), R1
+_doNone:
+    LDI     R13, _mask
+    ST32    (R13), R0
+    LDI     R13, _gateway
+    ST32    (R13), R0
+    GET     R1, _dhcpXid
+    LDI     R2, 0xFFFF
+    AND     R1, R2
+    ADD     R1, 1
+    AND     R1, R2
+    GET     R2, _macB
+    SHL16   R2
+    OR      R1, R2
+    LDI     R13, _dhcpXid
+    ST32    (R13), R1
+    LD      R1, 1
+    LDI     R13, _dhcpWait
+    ST32    (R13), R1
+    LDI     R13, _dhcpInterval
+    ST32    (R13), R1
+    LD      R1, DhcpDiscover
+    LDI     R13, _dhcpState
+    ST32    (R13), R1
+    RRET
+
+; R1 = the next byte of the options, or 255 after the last (R4 the word
+; being read, R5 its bytes left, R6 all the bytes left). Changes nothing else.
+_optByte:
+    FBRA.NZ R6, _obMore
+    LDI     R1, 0xFF
+    RRET
+_obMore:
+    FBRA.NZ R5, _obTake
+    FIFO.R  R4, R8
+    SUB     R10, 1
+    LD      R5, 4
+_obTake:
+    LD      R1, R4
+    SHR16   R1
+    SHIFTR  R1, 8
+    SHIFTL  R4, 8
+    SUB     R5, 1
+    SUB     R6, 1
+    RRET
+
+; The headers of a datagram of _txBytes bytes to _txTo (its MAC in R4, R5:
+; bytes 0-3, 4-5), with the ports _txPorts. The payload follows. Changes
+; R1-R7, R13.
+_txHead:
     GET     R6, _txBytes
     LDI     R1, 42                      ; The frame's length
     ADD     R1, R6
@@ -593,7 +1194,7 @@ _txSend:
     GET     R1, _txPorts                ; w9: the local port, the remote
     LD      R2, R1
     SHR16   R2
-    JUMP.NZ R2, _txPortsSet
+    FBRA.NZ R2, _txPortsSet
     LDI     R2, DefaultLocalPort
     SHL16   R2
     OR      R1, R2
@@ -603,130 +1204,8 @@ _txPortsSet:
     ADD     R1, 8
     SHL16   R1
     FIFO.W  R1, R8
-    FBRA.Z  R10, _txDone                ; The payload, in network order
-_txWord:
-    FIFO.R  R1, R9
-    REV32   R1
-    FIFO.W  R1, R8
-    SUB     R10, 1
-    BBRA.NZ R10, _txWord
-_txDone:
-    JUMP    _poll
+    RRET
 
-; A Config: the address and ports words are skipped; the payload's first
-; PmNetConfigBytes go into _config_words, any more are skipped, and a field
-; it doesn't reach is 0. Then the board's addresses in network order, the
-; ticks, a Status, and the gratuitous ARP.
-_config:
-    FIFO.R  R1, R9                      ; The address: not used
-    FIFO.R  R1, R9                      ; The ports: not used
-    SUB     R10, 2
-    LDI     R13, _config_words
-    LD      R6, PmNetConfigBytes / 4
-_configClear:
-    ST32    (R13), R0
-    ADD     R13, 4
-    SUB     R6, 1
-    BBRA.NZ R6, _configClear
-    LDI     R13, _config_words
-    LD      R6, PmNetConfigBytes / 4
-_configWord:
-    FBRA.Z  R10, _configured_words
-    FIFO.R  R1, R9
-    SUB     R10, 1
-    BBRA.Z  R6, _configWord             ; Past the layout: skipped
-    ST32    (R13), R1
-    ADD     R13, 4
-    SUB     R6, 1
-    BBRA    _configWord
-_configured_words:
-    GET     R1, _config_words + PmNetConfigMyIpOffset
-    REV32   R1
-    LDI     R13, _myIp
-    ST32    (R13), R1
-    GET     R1, _config_words + PmNetConfigNetmaskOffset
-    REV32   R1
-    LDI     R13, _mask
-    ST32    (R13), R1
-    GET     R1, _config_words + PmNetConfigGatewayOffset
-    REV32   R1
-    LDI     R13, _gateway
-    ST32    (R13), R1
-    GET     R1, _config_words + PmNetConfigMacLowOffset
-    GET     R2, _config_words + PmNetConfigMacHighOffset
-    LD      R3, R1
-    OR      R3, R2
-    JUMP.Z  R3, _configMacBuiltIn
-    REV32   R1                          ; Bytes 0-3, the first in 31:24
-    LDI     R13, _macA
-    ST32    (R13), R1
-    REV32   R2                          ; Bytes 4-5, in 15:0
-    SHR16   R2
-    LDI     R13, _macB
-    ST32    (R13), R2
-    JUMP    _ticks
-_configMacBuiltIn:
-    RCALL   _builtInMac
-
-; The cycles between ticks: TickMs times the clock in kHz (the cycles in a
-; ms), by adding, as the I/O core has no multiplier. The first tick comes a
-; whole period after the Config.
-_ticks:
-    GET     R6, _config_words + PmNetConfigTickMsOffset
-    CPUINFO R2, CPUINFO_CLOCK_KHZ
-    LD      R12, 0
-    FBRA.Z  R6, _ticksSet
-_ticksAdd:
-    ADD     R12, R2
-    SUB     R6, 1
-    BBRA.NZ R6, _ticksAdd
-_ticksSet:
-    LD      R11, R12
-
-; A Status to core 0 (after the Config is marked as given): link up, the
-; address in use, and the datagrams dropped since the last Status
-_status:
-    LDI     R13, _configured
-    LD      R1, 1
-    ST32    (R13), R1
-    RCALL   _notify                     ; First, as for a datagram
-    LDI     R1, PmNetStatusBytes | (PmNetKindStatus << PmNetKindShift)
-    TO_CORE0 R1, _st1
-    LD      R1, 0                       ; No remote address
-    TO_CORE0 R1, _st2
-    TO_CORE0 R1, _st3                   ; No ports
-    ; The link: the PHY's status (register 1) bit 2, read twice (it holds a
-    ; drop until read); up without a PHY
-    LD      R1, 1
-    GET     R5, _phy
-    LDI     R2, NoPhy
-    SEQ     R2, R5
-    JUMP.NZ R2, _stLink
-    LD      R4, 1
-    RCALL   _mdioRead
-    LD      R4, 1
-    RCALL   _mdioRead
-    SHIFTR  R1, 2
-    AND     R1, 1
-_stLink:
-    TO_CORE0 R1, _st4
-    GET     R1, _config_words + PmNetConfigMyIpOffset
-    TO_CORE0 R1, _st5                   ; The address in use (myip)
-    GET     R1, _dropped
-    TO_CORE0 R1, _st6
-    LDI     R13, _dropped
-    ST32    (R13), R0
-    ; The gratuitous ARP: the board's address, asked for by the board; and
-    ; the gateway's MAC asked for now, before the first datagram for it
-    GET     R1, _myIp
-    JUMP.Z  R1, _poll
-    RCALL   _arpRequest
-    GET     R1, _gateway
-    JUMP.Z  R1, _poll
-    RCALL   _arpRequest
-    JUMP    _poll
-
-; ======================= Subroutines =======================
 ; Core 0: a message is coming on its channel (_notify), or the kind in R1
 ; (_notifyKind). MBOX names core 0 and the vector itself. Changes R1, R2.
 _notify:
@@ -911,6 +1390,51 @@ _dropped:
 ; 1 once core 0 has sent a Config
 _configured:
     .word   0
+; The ms between ticks, and what is left of DHCP's second
+_tickMs:
+    .word   0
+_dhcpMs:
+    .word   0
+; 1: core 0 is to be sent a Status
+_statusDue:
+    .word   0
+; DHCP: its state; the number in its messages (the MAC's bytes 4-5, then a
+; count); the seconds to the next send, and the wait after that; the sends
+; left; the address offered and the server; the seconds left of the address
+_dhcpState:
+    .word   0
+_dhcpXid:
+    .word   0
+_dhcpWait:
+    .word   0
+_dhcpInterval:
+    .word   0
+_dhcpTriesLeft:
+    .word   0
+_dhcpOffered:
+    .word   0
+_dhcpServer:
+    .word   0
+_dhcpLeft:
+    .word   0
+; An answer's first 9 words (op, xid, secs, ciaddr, yiaddr, siaddr, giaddr,
+; the MAC), and its options
+_dhcpRx:
+    .word   0, 0, 0, 0, 0, 0, 0, 0, 0
+_optKind:
+    .word   0
+_optMask:
+    .word   0
+_optRouter:
+    .word   0
+_optLease:
+    .word   0
+_optServer:
+    .word   0
+; The options after the kind, from the length of 55 on: it wants the mask
+; and the router; 12, the name a router may show: "particleman"
+_dhcpOptions:
+    .word   0x0201030C, 0x0B706172, 0x7469636C, 0x656D616E
 ; The PHY's MDIO address (NoPhy: none)
 _phy:
     .word   0

@@ -171,7 +171,7 @@ A driver can stand in front of another. ThinServer does four jobs; its driver ca
 
 Names: FAT32 is case-insensitive; ThinServer is case-sensitive. Everything ParticleMan ships is lower case. ThinServer lists names of up to 255 bytes when asked for long names (`THINS_LIST_FLAG_LONG_NAMES`, section [10.4](network.md#104-what-particleman-asked-thinserver-for)); `thinsrv.mod` always asks.
 
-Search rules: a program in `/boot/prog` is run by its name without an extension; anywhere else it needs its path. `.prg` is a program, `.do` a shell script.
+Search rules: a program in `/boot/prog` is run by its name without an extension; anywhere else it needs its path. `.prg` is a program, `.do` a shell script; of the same name, the program goes first ([shell.md](shell.md); phase 12, step 3).
 
 As built (phase 8, step 1): the kernel resolves every path against the process's **current directory** into an absolute one, with no `.`, `..` or doubled `/`. A process starts in its parent's current directory; the kernel's, and so the shell's, is `/boot`. `PmCallChangeDir` and `PmCallGetDir` change and give it. The tree today:
 
@@ -181,10 +181,12 @@ As built (phase 8, step 1): the kernel resolves every path against the process's
 | `/boot/...` | ThinServer's files (the boot device) | as on the server |
 | `/device` | `serial`, `thinsrv`, then each public driver loaded from `boot.cfg` (step 3) | container |
 | `/device/serial` | The serial port: the console's device | a device (`DeviceEntryOther1`) |
-| `/device/thinsrv` | `files`, `clock`, and `console` when the server has one (PM-657) | container |
+| `/device/thinsrv` | `files`, `clock`, and `console` and `net` when the server has them (PM-657) | container |
 | `/device/thinsrv/files/...` | ThinServer's files, as `/boot` | as on the server |
 | `/device/thinsrv/clock` | The time, read as text: seconds since 1970 (UTC), a dot, milliseconds, a newline | regular |
 | `/device/thinsrv/console` | ThinServer's console | a device |
+| `/device/thinsrv/net` | `tcp` and `udp` (phase 12, step 6; PM-736) | container |
+| `/device/thinsrv/net/tcp/HOST/PORT`, `/udp/HOST/PORT` | A connection to `HOST` (a name or an address), made by ThinServer's machine when it is opened | a device |
 | `/device/<name>/...` | A loaded driver's files, `/device/ram` the RAM disk's (step 3) | as on the device |
 
 The tree's own containers can be listed (`ls /device`), not changed. The serial port and ThinServer's console can't be opened yet: they are the kernel's console, which the shell's `console` command switches (step 2, `PmCallConsole`). `/device/thinsrv/ui` and `/net` come later, as does `/boot/temp`'s cleaning. `rmdir` refuses a directory that is any process's current directory (`DeviceErrInUse`), and the root of a device (`DeviceErrForbidden`). `make test-particleman-tree THINSRV=...` runs `prog_tree`, which lists the tree, reads the clock, and makes, renames, protects and deletes things on ThinServer.

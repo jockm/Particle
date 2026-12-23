@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -61,6 +61,7 @@ particleman-help:
 	@echo "  make test-particleman-drivers - Phase 3: drivers built with --type driver, checked against the driver interface"
 	@echo "  make test-particleman-psim  - Phases 4-5: psim's UDP device, console input and NI_RESET; the I/O core's service"
 	@echo "  make test-particleman-os    - Phase 5: the test PARTICLE.OS (--type os), packed and booted at PmBootPoint"
+	@echo "  make test-particleman-dhcp - Phase 12.5: the board's address by DHCP (given, renewed, refused, none), and StubOS's list"
 	@echo "  make test-particleman-stubos - Phase 5: StubOS's prompt, variables, list and boot, with console input"
 	@echo "  make test-particleman-prog-run THINSRV=... - Phase 11: the standard programs at the shell"
 	@echo "  make test-particleman-factory-mac - Phase 10: StubOS reads the factory MAC address from the SPI flash"
@@ -82,6 +83,8 @@ particleman-help:
 	@echo "  make test-particleman-window THINSRV=... - Phase 8: each process's window (run --window), with a thinsrv that has a terminal"
 	@echo "  make test-particleman-monitor THINSRV=... - Phase 12: monitors started from boot.cfg, the log, and sleep"
 	@echo "  make test-particleman-pipe THINSRV=... - Phase 12: pipelines, and output to and input from files, at the shell"
+	@echo "  make test-particleman-script THINSRV=... - Phase 12: scripts, variables and quotes at the shell"
+	@echo "  make test-particleman-lost THINSRV=... - Phase 12: the console on thinsrv from the shell, and a thinsrv that goes away and comes back"
 	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
 	@echo "  make particleman-pano-tree PM_PANO_WORKERS=8 - The boot tree for the Pano G2, its kernel built for the board's workers"
 	@echo "                              (thinsrv serves it on the LAN with apps/particleman/thinsrv/thinsrv_lan.toml)"
@@ -384,6 +387,18 @@ test-particleman-factory-mac: test-particleman-stubos
 	@$(PYTHON) apps/particleman/stubos/factory_mac_test.py $(PSIM) apps/particleman/stubos/factory_mac.json \
 		$(PM_BUILD_DIR)/factory_block.bin || { echo "[FAIL] ParticleMan factory MAC address"; exit 1; }
 	@echo "[PASS] ParticleMan factory MAC address"
+	@$(DOT_CLEAN_CMD)
+
+# Phase 12.5: the board's address by DHCP, and StubOS's list (PM-733 to
+# PM-735): dhcp.json, StubOS and io_net.asm on psim's frame device, whose
+# network has a DHCP server, and dhcp_none.json, without one
+test-particleman-dhcp: test-particleman-stubos
+	@mkdir -p $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_net.bin > /dev/null
+	@echo "----------------------------------------------------------------"
+	@$(PYTHON) apps/particleman/stubos/dhcp_test.py $(PSIM) apps/particleman/stubos/dhcp.json \
+		apps/particleman/stubos/dhcp_none.json || { echo "[FAIL] ParticleMan DHCP"; exit 1; }
+	@echo "[PASS] ParticleMan DHCP"
 	@$(DOT_CLEAN_CMD)
 
 # Phase 5: StubOS boots the test PARTICLE.OS from a real thinsrv (PM-625).
@@ -899,6 +914,42 @@ test-particleman-pipe: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan pipelines: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# Phase 12, step 3: scripts, variables and quotes at the shell (PM-728 to
+# 731). script_test.py boots a copy of the boot tree with scripts of its own
+# and types the commands. Without THINSRV it is skipped.
+test-particleman-script: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: scripts, variables and quotes (expect: each command's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/script_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/script "$(THINSRV)" || { echo "[FAIL] ParticleMan scripts"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan scripts"; \
+	else echo "[SKIP] ParticleMan scripts: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+# Phase 12, step 4: the console moved to ThinServer from the shell, and a
+# ThinServer that goes away and comes back (PM-732). lost_test.py stops and
+# starts thinsrv. Without THINSRV it is skipped.
+test-particleman-lost: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: the console on thinsrv from the shell, and a lost thinsrv (expect: the shell's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/lost_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/lost "$(THINSRV)" || { echo "[FAIL] ParticleMan lost thinsrv"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan lost thinsrv"; \
+	else echo "[SKIP] ParticleMan lost thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+# Phase 12, step 6: connections to other machines through thinsrv's network
+# proxy, and fetch (PM-736 to PM-738). net_test.py plays the other machines.
+# Without THINSRV it is skipped.
+test-particleman-net: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: connections, and fetch (expect: each command's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/net_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/net "$(THINSRV)" || { echo "[FAIL] ParticleMan connections"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan connections"; \
+	else echo "[SKIP] ParticleMan connections: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
 # ParticleMan in psim, booting to the shell, by hand: thinsrv serves the
 # boot tree; sim.py types StubOS's commands, then passes your keys to the
 # console as they are pressed (Ctrl-C and Ctrl-\ to the kernel, Ctrl-] stops
@@ -908,7 +959,7 @@ particleman-sim: particleman-firmware particleman-boot-tree
 	@PM_PSIM_ARGS="$(PM_PSIM_ARGS)" $(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,
@@ -954,7 +1005,13 @@ PM_PANO_WORKERS ?= 3
 # the tested one when there are none
 PM_PANO_KDEFS := $(strip $(if $(filter 0,$(PM_PANO_TRACE)),,-D BoardTrace=1) \
 	$(if $(filter 3,$(PM_PANO_WORKERS)),,-D LastWorker=$(shell expr 1 + $(PM_PANO_WORKERS))))
-PM_PANO_CORE0 := $(if $(PM_PANO_KDEFS),$(PM_PANO_BLD)/kernel/core0.bin,$(PM_KERNEL_BUILD_DIR)/core0.bin)
+PM_PANO_KDIR  := $(if $(PM_PANO_KDEFS),$(PM_PANO_BLD)/kernel,$(PM_KERNEL_BUILD_DIR))
+# PM_PANO_BOOT: what the board boots by itself at power-on, StubOS's first
+# bootdev: thinsrv (the shell; the full system's), or mem (the kernel test in
+# the bitstream, for bringing a design up). `boot mem` runs the kernel test
+# with either.
+PM_PANO_BOOT  ?= $(if $(filter 1,$(PM_PANO_DDR)),thinsrv,mem)
+PM_PANO_CORE0 := $(PM_PANO_BLD)/core0.bin
 
 # The kernel with -D settings, as core 0's image (StubOS, then KERNEL.OS):
 # shell commands; $(1) the folder (its core0.bin), $(2) the settings
@@ -1092,6 +1149,8 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@mkdir -p $(PM_PANO_BLD)
 	$(if $(PM_PANO_KDEFS),@$(call pm_kernel_build,$(PM_PANO_BLD)/kernel,$(PM_PANO_KDEFS)) && \
 		echo "==> The kernel for the board ($(PM_PANO_KDEFS))")
+	@cat $(PM_BUILD_DIR)/$(if $(filter mem,$(PM_PANO_BOOT)),stubos_bootmem,stubos).bin $(PM_PANO_KDIR)/KERNEL.OS > $(PM_PANO_CORE0)
+	@echo "==> At power-on the board boots from $(PM_PANO_BOOT) (PM_PANO_BOOT)"
 	@cd $(PM_HDL_DIR) && $(DART) run bin/generate_particleman_panog2.dart \
 		--core0 ../../$(PM_PANO_CORE0) --worker ../../$(PM_STUB_BOARD_BIN) \
 		--out ../../$(PM_PANO_BLD) --clock-hz $(PANO_CLOCK_HZ) --baud $(PANO_BAUD) \
@@ -1149,8 +1208,8 @@ test-particleman-hdl-ddr: test-particleman-kernel particleman-firmware
 # The shell on the same hardware (PM-716): sim/tb_particleman_net.cpp serves
 # the boot tree over its Ethernet, as thinsrv does, and types at the console.
 # The board's button is pressed after programs have run (DDR2 keeps them),
-# then StubOS boots the shell, which runs hello, mandel on 3 workers, and
-# reboot. Three answers are lost on the way: one of StubOS's reads, one of
+# then StubOS gets its address by DHCP and boots the shell, which runs hello,
+# mandel on 3 workers, and reboot. Three answers are lost on the way: one of StubOS's reads, one of
 # the kernel's into core 0 and one it streams to a worker.
 PM_HDL_SHELL_DIR := $(PM_HDL_SIM_DIR)_shell
 test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particleman-boot-tree
@@ -1170,10 +1229,10 @@ test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particl
 		--lose PARTICLE.OS:29 --lose os/shell.mod:5 --lose prog/mandel.prg:4 \
 		--after "type a line" --button \
 		--after "boots in 2 s" --type '\n' \
-		--after "stubos> " --type 'set myip=192.168.0.200\n' \
-		--after "stubos> " --type 'set netmask=255.255.255.0\n' \
 		--after "stubos> " --type 'set bootdev=thinsrv\n' \
 		--after "stubos> " --type 'boot\n' \
+		--after "the board's address (DHCP): 192.168.0.200" --type '' \
+		--after "found thinsrv at 192.168.0.121" --type '' \
 		--after "ParticleMan is up" --type 'hello\n' \
 		--after "exit 0x00000000" --type 'mandel\n' \
 		--after "mandel: 32 iterations, 3 workers" --type 'cat os/boot.cfg | wc -l\n' \

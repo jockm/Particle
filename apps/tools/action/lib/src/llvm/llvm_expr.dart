@@ -727,6 +727,7 @@ extension _LlvmExpressions on LlvmGen {
         (element && cleanType(_getExprType(expr.expr).$1) == 'string') ||
         (targetVar != null &&
             (dynamicArrays.contains(targetVar) ||
+                (globalArrays.contains(targetVar) && !locals.containsKey(targetVar)) ||
                 arrayDims.containsKey(targetVar) ||
                 arrayLens.containsKey(targetVar) ||
                 openArrays.contains(targetVar) ||

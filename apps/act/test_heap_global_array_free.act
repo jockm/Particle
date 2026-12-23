@@ -1,0 +1,37 @@
+// A global heap array destroyed in a function that doesn't make it: the
+// free has to step back over the array's length, as for a local. When it
+// didn't, the block wasn't reused, or the next one was spoiled.
+
+u8 bytes[];
+u32 words[];
+ref string names[];
+
+void make() {
+    bytes = u8.createArray(9);
+    words = u32.createArray(5);
+    names = string.createArray(3);
+}
+
+void drop() {
+    names.destroyArray();
+    words.destroyArray();
+    bytes.destroyArray();
+}
+
+void main() {
+    // Freed and made again many times, they must stay in the same place
+    // and sound: a lost block each time would use up the memory
+    for (u32 round : 0..3000) {
+        make();
+        if (bytes.len != 9 || words.len != 5 || names.len != 3) trap(15);
+        for (u32 i : 0..5) {
+            if (words[i] != 0) trap(15);
+            words[i] = round + i;
+        }
+        bytes[8] = 7;
+        if (words[4] != round + 4 || bytes[8] != 7) trap(15);
+        drop();
+        if (bytes.exists() || words.exists() || names.exists()) trap(15);
+    }
+    trap(0);
+}

@@ -49,6 +49,8 @@ A module is loaded wherever the kernel (or a stub) has room. It works from any a
 * **No zero page and no vectors.** Those belong to the host (the kernel or the program). `fast` globals and trap handlers in a module are compile errors; a driver that needs an `MBOX` or the timer asks the kernel for it.
 * **No heap of its own.** A module's `create` and `destroy` call the host's allocator, through an import (section [7.5](#75-imports-and-loading)).
 
+**Big modules** (phase 12, step 3). A module's code reaches its variables and texts with `LEA`, 32 KiB either way. In a module of more than about 27 KiB of code the Action compiler puts them in the middle of the code, so both ends reach them, up to the 64 KiB a module may have. The shell is the first that needs it.
+
 ### 7.4 Dynamic libraries: dispatch
 
 As the notes describe: a library begins with a hidden dispatch stub and a function table. A call to `MyFunc` becomes a call to the library's dispatcher with `MyFunc`'s index; the dispatcher checks the index and jumps through the table:
@@ -108,7 +110,7 @@ As built (phase 7, step 2). The tasks are stackful (PM-645), not `protokernel`'s
     * One that ends by itself is started again after 1 s. When it has ended within 5 s of its start 3 times in a row (or couldn't be started), it is left ended. The kernel says each of these (`monitor os/log.mod: starting it again`).
     * One that is killed stays ended, until the next boot.
     * A monitor waits with `particleman.sleep`, or in a call that waits for something. One that loops without an OS call stops the whole kernel, as any task does.
-* **The log monitor** (`firmware/particleman/monitors/log`, `os/log.mod`; PM-721) writes what the kernel itself prints to `/boot/os/kernel.log`: programs started and ended, faults, failures. What programs print isn't in it. Each line has its date and time, from ThinServer's clock (UTC for now: network.md 10.4, step 12). It writes at most once a second, and opens the file each time, so the file is whole after every write; the last second before a reboot can be missing. When the file is over 64 KiB at a boot, it becomes `kernel.old.log` (replacing the one there) and a new one is started.
+* **The log monitor** (`firmware/particleman/monitors/log`, `os/log.mod`; PM-721) writes what the kernel itself prints to `/boot/os/kernel.log`: programs started and ended, faults, failures. What programs print isn't in it. Each line has its date and time, from ThinServer's clock (UTC for now: network.md 10.4, step 12). It writes at most once a second, and opens the file each time, so the file is whole after every write; the last second before a reboot can be missing. While ThinServer is away it keeps what it can't write, up to 2,048 bytes, and writes it when ThinServer is back. When the file is over 64 KiB at a boot, it becomes `kernel.old.log` (replacing the one there) and a new one is started.
 * **Not yet:** a task can't take a stop itself (`lib/particleman/stop` is for programs), and a fault in a task isn't caught: it halts core 0, as any fault there does. A task that loops without calling the OS stops the whole kernel until it does.
 
 `make test-particleman-tasks THINSRV=...` runs `mod_task` this way (`apps/particleman/kernel`): its arguments, a table of function values (relocated words), the heap through `host` (allocate, grow, free), a second task, a program on a worker, `ps`, `kill` both ways, a console read, Ctrl-C at a task in the foreground, a file, and a module that isn't there.

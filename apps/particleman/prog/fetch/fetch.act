@@ -1,0 +1,332 @@
+// apps/particleman/prog/fetch/fetch.act
+// fetch (phase 12, step 6; PM-738): gets a file from a web server, through
+// ThinServer's network proxy, and prints it, or saves it in FILE.
+//
+//   fetch URL [FILE]
+//
+// URL is [http://]HOST[:PORT][/PATH]; https can't work, as the proxy has no
+// encryption. The connection is /device/thinsrv/net/tcp/HOST/PORT. It asks
+// with HTTP/1.0, so the server closes the connection at the end, and follows
+// up to MaxMoves redirects. It ends with 0, or 1 when it didn't get the file.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+const u32 MaxMoves = 5;
+const u32 DefaultPort = 80;
+
+string args[4][512];
+string url[512];
+string host[256];
+u32 port = DefaultPort;
+u32 pathAt = 0;                 // Where the path starts in url; url.len: none
+
+// The connection, and what has come on it and isn't used yet
+u32 conn = 0;
+u8 buf[2048];
+u32 at = 0;
+u32 have = 0;
+u32 readError = 0;
+
+string line[1024];
+string moved[512];              // A redirect's Location
+u32 status = 0;                 // The answer's: its number, and its text's
+u32 reasonAt = 0;               // place in the first line
+bool sized = false;             // It said how many bytes come
+u32 size = 0;
+
+u32 failed(string why) {
+    term.puts("fetch: ");
+    term.puts(url);
+    term.puts(": ");
+    term.puts(why);
+    term.newline();
+    term.flush();
+    return 1;
+}
+
+u32 failedWith(string what, u32 e) {
+    term.fail("fetch", what, e);
+    return 1;
+}
+
+bool startsWith(string s, string with) {
+    return s.len >= with.len && text.find(s, with, 0, true) == 0;
+}
+
+// Adds `s` to `to` from `n`: where it ends
+u32 add(string to[], u32 n, string s) {
+    for (u32 i : 0..s.len) {
+        if (n + 1 < to.capacity) {
+            to[n] = s[i];
+            n += 1;
+        }
+    }
+    to[n] = 0;
+    return n;
+}
+
+// Takes url apart into host, port and pathAt: false when it isn't one
+bool parse() {
+    u32 i = 0;
+    if (startsWith(url, "http://")) i = 7;
+    u32 n = 0;
+    while (i < url.len && url[i] != '/' && url[i] != ':' && url[i] != '?' && url[i] != '#') {
+        if (n + 1 >= host.capacity) return false;
+        host[n] = url[i];
+        n += 1;
+        i += 1;
+    }
+    host[n] = 0;
+    if (n == 0) return false;
+    port = DefaultPort;
+    if (i < url.len && url[i] == ':') {
+        i += 1;
+        port = 0;
+        while (i < url.len && url[i] >= '0' && url[i] <= '9' && port < 65536) {
+            port = port * 10 + url[i] - '0';
+            i += 1;
+        }
+        if (port == 0 || port > 65535) return false;
+        if (i < url.len && url[i] != '/' && url[i] != '?' && url[i] != '#') return false;
+    }
+    pathAt = i;
+    return true;
+}
+
+// `v` in decimal, added to `to` from `n`: where it ends
+u32 addNum(string to[], u32 n, u32 v) {
+    u32 unit = 1;
+    while (v / unit >= 10) {
+        unit = unit * 10;
+    }
+    while (unit > 0) {
+        if (n + 1 < to.capacity) {
+            to[n] = '0' + (v / unit) % 10;
+            n += 1;
+        }
+        unit = unit / 10;
+    }
+    to[n] = 0;
+    return n;
+}
+
+// Connects, and asks for the file: the error
+u32 ask() {
+    string request[1024];
+    u32 n = add(request, 0, "/device/thinsrv/net/tcp/");
+    n = add(request, n, host);
+    n = add(request, n, "/");
+    addNum(request, n, port);
+    (u32 h, u32 e) = particleman.open(request, 0);
+    if (e != abi.DeviceErrNone) return e;
+    conn = h;
+    at = 0;
+    have = 0;
+    readError = abi.DeviceErrNone;
+
+    n = add(request, 0, "GET ");
+    if (pathAt == url.len || url[pathAt] != '/') n = add(request, n, "/");
+    u32 i = pathAt;
+    while (i < url.len && url[i] != '#') {
+        request[n] = url[i];
+        n += 1;
+        i += 1;
+    }
+    request[n] = 0;
+    n = add(request, n, " HTTP/1.0\r\nHost: ");
+    n = add(request, n, host);
+    if (port != DefaultPort) {
+        n = add(request, n, ":");
+        n = addNum(request, n, port);
+    }
+    n = add(request, n, "\r\nUser-Agent: ParticleMan\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+    (_, u32 we) = particleman.writeFile(conn, request, n);
+    return we;
+}
+
+// More of what comes, into buf: false at the end, or on an error (readError)
+bool more() {
+    (u32 n, u32 e) = particleman.readFile(conn, buf);
+    at = 0;
+    have = n;
+    readError = e;
+    return n > 0 && e == abi.DeviceErrNone;
+}
+
+// The next line of the answer's head into line, without its CR and LF (one
+// too long is cut short): false when the connection ends first
+bool headLine() {
+    u32 n = 0;
+    while (true) {
+        if (at == have && !more()) return false;
+        u8 c = buf[at];
+        at += 1;
+        if (c == 10) break;
+        if (c != 13 && n + 1 < line.capacity) {
+            line[n] = c;
+            n += 1;
+        }
+    }
+    line[n] = 0;
+    return true;
+}
+
+// What follows "Name:" in line, and its spaces: where it starts
+u32 valueAt(u32 after) {
+    while (after < line.len && line[after] == ' ') {
+        after += 1;
+    }
+    return after;
+}
+
+// Reads the answer's head: 0, or 1 having said what is wrong with it
+u32 head(string reason[]) {
+    if (!headLine()) {
+        if (readError != abi.DeviceErrNone) return failedWith(url, readError);
+        return failed("the server closed the connection without an answer");
+    }
+    if (!startsWith(line, "HTTP/")) return failed("the answer isn't a web server's");
+    u32 i = 0;
+    while (i < line.len && line[i] != ' ') {
+        i += 1;
+    }
+    i = valueAt(i);
+    status = 0;
+    add(reason, 0, "");
+    u32 n = 0;
+    while (i < line.len && n + 1 < reason.capacity) {
+        if (n < 3 && line[i] >= '0' && line[i] <= '9') status = status * 10 + line[i] - '0';
+        reason[n] = line[i];
+        n += 1;
+        i += 1;
+    }
+    reason[n] = 0;
+    sized = false;
+    size = 0;
+    moved[0] = 0;
+    while (true) {
+        if (!headLine()) return failed("the connection ended in the answer's head");
+        if (line.len == 0) return 0;
+        if (startsWith(line, "Content-Length:")) {
+            sized = true;
+            for (u32 k : valueAt(15)..line.len) {
+                if (line[k] >= '0' && line[k] <= '9') size = size * 10 + line[k] - '0';
+            }
+        } else if (startsWith(line, "Location:")) {
+            u32 m = 0;
+            for (u32 k : valueAt(9)..line.len) {
+                if (m + 1 < moved.capacity) moved[m] = line[k];
+                if (m + 1 < moved.capacity) m += 1;
+            }
+            moved[m] = 0;
+        } else if (startsWith(line, "Transfer-Encoding: chunked")) {
+            return failed("it comes in chunks, which fetch can't read");
+        }
+    }
+    return 0;
+}
+
+// url becomes the place a redirect names: another server's, or a path on
+// this one
+bool move() {
+    if (moved.len == 0) return false;
+    string next[512];
+    if (moved[0] == '/') {
+        u32 n = add(next, 0, host);
+        n = add(next, n, ":");
+        n = addNum(next, n, port);
+        add(next, n, moved);
+    } else {
+        add(next, 0, moved);
+    }
+    add(url, 0, next);
+    return true;
+}
+
+// The file itself, to `file`, or printed when that is empty: 0 or 1
+u32 body(string file) {
+    u32 to = 0;
+    if (file.len > 0) {
+        u8 info[512];
+        (_, u32 me) = particleman.meta(file, info);
+        if (me == abi.DeviceErrNone) {
+            u32 de = particleman.delete(file);
+            if (de != abi.DeviceErrNone) return failedWith(file, de);
+        }
+        (u32 h, u32 e) = particleman.open(file, abi.PmOpenCreate);
+        if (e != abi.DeviceErrNone) return failedWith(file, e);
+        to = h;
+    }
+    u32 done = 0;
+    u32 err = abi.DeviceErrNone;
+    while (!sized || done < size) {
+        if (at == have && !more()) break;
+        u32 n = have - at;
+        if (sized && n > size - done) n = size - done;
+        if (to != 0) {
+            (_, err) = particleman.writeFile(to, buf[at..at + n], n);
+        } else {
+            (_, err) = particleman.write(buf[at..at + n], n);
+        }
+        if (err != abi.DeviceErrNone) break;
+        at += n;
+        done += n;
+    }
+    if (to != 0) {
+        u32 ce = particleman.close(to);
+        if (err == abi.DeviceErrNone) err = ce;
+        if (err != abi.DeviceErrNone) return failedWith(file, err);
+    }
+    if (err != abi.DeviceErrNone) return 1;             // Nothing reads it
+    if (readError != abi.DeviceErrNone) return failedWith(url, readError);
+    if (sized && done < size) {
+        term.puts("fetch: the connection ended early: ");
+        term.putNum(done, 0);
+        term.puts(" of ");
+        term.putNum(size, 0);
+        term.puts(" bytes\n");
+        term.flush();
+        return 1;
+    }
+    if (to != 0) {
+        term.puts(file);
+        term.puts(": ");
+        term.putNum(done, 0);
+        term.puts(" bytes\n");
+        term.flush();
+    }
+    return 0;
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n < 2 || n > 3 || text.isOption(args[1])) {
+        term.puts("usage: fetch URL [FILE]\n");
+        term.flush();
+        return 2;
+    }
+    add(url, 0, args[1]);
+    string reason[80];
+    for (u32 moves : 0..MaxMoves + 1) {
+        if (startsWith(url, "https://")) {
+            return failed("https can't be used: ThinServer's proxy has no encryption");
+        }
+        if (!parse()) return failed("not a web address (http://HOST[:PORT]/PATH)");
+        u32 e = ask();
+        if (e != abi.DeviceErrNone) return failedWith(url, e);
+        u32 bad = head(reason);
+        if (bad != 0) return bad;
+        if (status >= 200 && status < 300) {
+            if (n == 3) return body(args[2]);
+            return body("");
+        }
+        particleman.close(conn);
+        if (status < 300 || status >= 400 || !move()) return failed(reason);
+    }
+    return failed("too many redirects");
+}

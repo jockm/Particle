@@ -16,7 +16,8 @@
 // Anything else names a program or a mini program to run: `prog args` in the
 // foreground, `&prog args` in the background; `a | b` runs a pipeline, and
 // `> file`, `>> file` and `< file` give a command its output and its input
-// (phase 12, step 2). Quoting comes later; arguments are split at spaces. At boot it first runs /boot/os/boot.do (phase 7,
+// (phase 12, step 2). Quotes, $variables, and scripts with if and while
+// (phase 12, step 3). At boot it first runs /boot/os/boot.do (phase 7,
 // step 4).
 
 package main;
@@ -24,11 +25,16 @@ package main;
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
 
-const u32 LineBytes = 256;
-const u32 MaxWords = 32;
+const u32 LineBytes = 256;              // As typed, or in a script
+const u32 FilledBytes = 512;            // With its variables filled in
+const u32 MaxWords = 64;
 const u32 CommandBytes = 128;           // One program and its arguments: the kernel's limit
 
-u8 line[256];
+// The line as typed. A command works on `line`: the same without its quotes
+// and with its variables filled in (fillIn).
+u8 typed[256];
+u32 typedLen = 0;
+u8 line[512];
 u32 lineLen = 0;
 u8 keys[32];                            // What one read gave
 u8 echo[96];                            // What the keys show
@@ -37,8 +43,9 @@ u32 outLen = 0;
 u8 buf[512];                            // ps, env
 
 // The words of the line: where each starts, and its length
-u32 wordAt[32];
-u32 wordLen[32];
+u32 wordAt[64];
+u32 wordLen[64];
+bool wordQuoted[64];                    // Quotes are in it: an operator isn't one
 u32 words = 0;
 
 // ---------------------------------------------------------------------------
@@ -136,21 +143,20 @@ void sayError(u32 e) {
 // The line
 // ---------------------------------------------------------------------------
 
-// boot.do (devices_and_files.md, 9.3; phase 7, step 4): run once a boot,
-// not when the kernel starts the shell again (--restart, PM-653). A line
-// that fails is reported with its number, and the next one runs (PM-654).
-const u32 ScriptBytes = 4096;           // From the heap: a module's globals are in its image
-bool scripting = false;
-u32 scriptLine = 0;
 
 // A command has failed: its message follows, after where it was when
-// boot.do is running. It goes to the console, up to the end of its line.
+// a script is running. It goes to the console, up to the end of its line.
 void fail() {
     flush();
     toConsole = true;
-    if (scripting) {
-        say("boot.do: line ");
-        sayDec(scriptLine);
+    status = StatusFailed;
+    if (scripts > 0) {
+        u32 f = scripts - 1;
+        for (u32 i : 0..scriptNameLen[f]) {
+            sayChar(texts[scriptName[f] + i]);
+        }
+        say(": line ");
+        sayDec(scriptLine[f]);
         say(": ");
     }
 }
@@ -165,7 +171,7 @@ u32 keysLen = 0;
 // (Ctrl-C), or when the read failed (`stopped`: the shell is being stopped).
 // Keys after the line's end are kept for the next line.
 bool readLine() {
-    lineLen = 0;
+    typedLen = 0;
     while (true) {
         if (keysAt == keysLen) {
             (u32 n, u32 err) = particleman.read(keys);
@@ -193,31 +199,31 @@ bool readLine() {
                 echo[e + 1] = 67;
                 echo[e + 2] = 10;
                 particleman.write(echo, e + 3);
-                lineLen = 0;
+                typedLen = 0;
                 return false;
             } else if (c == 8 || c == 127) {
-                if (lineLen > 0) {
-                    lineLen = lineLen - 1;
+                if (typedLen > 0) {
+                    typedLen = typedLen - 1;
                     echo[e] = 8;
                     echo[e + 1] = 32;
                     echo[e + 2] = 8;
                     e = e + 3;
                 }
             } else if (c == 21) {                       // Ctrl-U
-                while (lineLen > 0) {
+                while (typedLen > 0) {
                     if (e + 3 > echo.len) {
                         particleman.write(echo, e);
                         e = 0;
                     }
-                    lineLen = lineLen - 1;
+                    typedLen = typedLen - 1;
                     echo[e] = 8;
                     echo[e + 1] = 32;
                     echo[e + 2] = 8;
                     e = e + 3;
                 }
-            } else if (c >= 32 && c < 127 && lineLen < LineBytes) {
-                line[lineLen] = c;
-                lineLen = lineLen + 1;
+            } else if (c >= 32 && c < 127 && typedLen < LineBytes) {
+                typed[typedLen] = c;
+                typedLen = typedLen + 1;
                 echo[e] = c;
                 e = e + 1;
             }
@@ -229,20 +235,6 @@ bool readLine() {
         if (e > 0) particleman.write(echo, e);
     }
     return false;
-}
-
-// Splits the line into words at spaces
-void split() {
-    words = 0;
-    u32 i = 0;
-    while (i < lineLen && words < MaxWords) {
-        while (i < lineLen && line[i] == 32) i = i + 1;
-        if (i == lineLen) break;
-        wordAt[words] = i;
-        while (i < lineLen && line[i] != 32) i = i + 1;
-        wordLen[words] = i - wordAt[words];
-        words = words + 1;
-    }
 }
 
 bool wordIs(u32 w, string s) {
@@ -265,12 +257,291 @@ bool wordIs(u32 w, string s) {
     return (v, true);
 }
 
-// The rest of the line from word `w`, as typed: where it starts, its bytes
+// The rest of the line from word `w`, its spaces as typed: where it starts, its bytes
 (u32, u32) rest(u32 w) {
     if (w >= words) return (lineLen, 0);
-    u32 end = lineLen;
-    while (end > wordAt[w] && line[end - 1] == 32) end = end - 1;
+    u32 end = wordAt[words - 1] + wordLen[words - 1];
     return (wordAt[w], end - wordAt[w]);
+}
+
+// Whether word `w` ends with `s`, and is longer
+bool endsWith(u32 w, string s) {
+    if (w >= words || wordLen[w] <= s.len) return false;
+    u32 at = wordAt[w] + wordLen[w] - s.len;
+    for (u32 i : 0..s.len) {
+        if (line[at + i] != s[i]) return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Quotes and variables (phase 12, step 3; PM-729)
+// ---------------------------------------------------------------------------
+
+// How the last command ended: $status. A program's is its exit status; one
+// of the shell's own has 0, or 1 when it failed. `status` is this command's,
+// `lastStatus` the one its line sees.
+const u32 StatusFailed = 1;
+u32 status = 0;
+u32 lastStatus = 0;
+
+// The shell's own errors beside the kernel's
+const u32 TooLong = 0x1000;
+const u32 NoProgram = 0x1001;
+
+string varName[66];
+u8 varValue[256];
+
+bool nameChar(u32 c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+bool fillFull = false;                  // The filled line has no more room
+
+void putFilled(u32 c) {
+    if (lineLen == FilledBytes) {
+        fillFull = true;
+        return;
+    }
+    line[lineLen] = c;
+    lineLen = lineLen + 1;
+}
+
+void putDecFilled(u32 v) {
+    if (v >= 10) putDecFilled(v / 10);
+    putFilled(48 + v % 10);
+}
+
+// The value of the variable named at typed[from], after its '$', into the
+// line: where its name ends. ${name} names one with a letter right after it.
+u32 putVariable(u32 from, u32 to) {
+    u32 i = from;
+    bool braces = i < to && typed[i] == '{';
+    if (braces) i = i + 1;
+    u32 first = i;
+    u32 n = 0;
+    while (i < to && nameChar(typed[i]) && n + 2 < varName.capacity) {
+        varName[n] = typed[i];
+        n = n + 1;
+        i = i + 1;
+        // $1 to $9 are one digit
+        if (n == 1 && !braces && typed[first] >= '0' && typed[first] <= '9') break;
+    }
+    varName[n] = 0;
+    if (n == 0 || (braces && (i >= to || typed[i] != '}'))) {
+        putFilled('$');                                 // Only a '$'
+        return from;
+    }
+    if (braces) i = i + 1;
+    if (n == 1 && typed[first] >= '0' && typed[first] <= '9') {
+        u32 k = typed[first] - '0';
+        if (scripts > 0 && k <= argCount[scripts - 1]) {
+            u32 a = (scripts - 1) * ArgsEach + k;
+            for (u32 j : 0..argLen[a]) {
+                putFilled(texts[argAt[a] + j]);
+            }
+        }
+    } else if (varName.equals("status")) {
+        putDecFilled(lastStatus);
+    } else {
+        (u32 got, u32 e) = particleman.getEnv(varName, varValue);
+        if (e == abi.DeviceErrNone) {
+            for (u32 j : 0..got) {
+                putFilled(varValue[j]);
+            }
+        }
+    }
+    return i;
+}
+
+// Fills in the typed line from `from` to `to`: into `line`, without its
+// quotes and with its variables' values, and its words. "..." keeps its
+// spaces and fills in its variables, '...' keeps all as typed. A value is
+// never split at its spaces. A word with nothing in it counts only when it
+// has quotes, or with `keepEmpty`. False (said why) when it isn't right.
+bool fillIn(u32 from, u32 to, bool keepEmpty) {
+    lineLen = 0;
+    words = 0;
+    fillFull = false;
+    u32 i = from;
+    while (i < to) {
+        if (typed[i] == ' ') {
+            putFilled(' ');
+            i = i + 1;
+            continue;
+        }
+        // write's and append's text is as typed, whatever is in it
+        if (words == 2 && !wordQuoted[0] && (wordIs(0, "write") || wordIs(0, "append"))) {
+            u32 end = to;
+            while (end > i && typed[end - 1] == ' ') end = end - 1;
+            wordAt[2] = lineLen;
+            wordLen[2] = end - i;
+            wordQuoted[2] = false;
+            for (u32 k : i..end) {
+                putFilled(typed[k]);
+            }
+            words = 3;
+            break;
+        }
+        u32 start = lineLen;
+        bool quoted = false;
+        u32 quote = 0;
+        while (i < to && (quote != 0 || typed[i] != ' ')) {
+            u32 c = typed[i];
+            i = i + 1;
+            if (quote == 0 && (c == '"' || c == 39)) {
+                quote = c;
+                quoted = true;
+            } else if (quote != 0 && c == quote) {
+                quote = 0;
+            } else if (c == '$' && quote != 39) {
+                i = putVariable(i, to);
+            } else {
+                putFilled(c);
+            }
+        }
+        if (quote != 0) {
+            fail();
+            say("a quote isn't closed\n");
+            return false;
+        }
+        if (lineLen > start || quoted || keepEmpty) {
+            if (words == MaxWords) {
+                fail();
+                say("more than 64 words\n");
+                return false;
+            }
+            wordAt[words] = start;
+            wordLen[words] = lineLen - start;
+            wordQuoted[words] = quoted;
+            words = words + 1;
+        }
+    }
+    if (fillFull) {
+        fail();
+        say("longer than 512 bytes with its variables filled in\n");
+        return false;
+    }
+    return true;
+}
+
+// Whether the typed line's first word from `from` is `s`, without quotes
+bool typedIs(u32 from, string s) {
+    u32 i = from;
+    while (i < typedLen && typed[i] == ' ') i = i + 1;
+    for (u32 k : 0..s.len) {
+        if (i + k >= typedLen || typed[i + k] != s[k]) return false;
+    }
+    return i + s.len == typedLen || typed[i + s.len] == ' ';
+}
+
+// Where the word after the first from `from` starts, or the line's end
+u32 afterWord(u32 from) {
+    u32 i = from;
+    while (i < typedLen && typed[i] == ' ') i = i + 1;
+    while (i < typedLen && typed[i] != ' ') i = i + 1;
+    while (i < typedLen && typed[i] == ' ') i = i + 1;
+    return i;
+}
+
+// Word `w` as a number that may be negative (two's complement), and whether
+// it is one
+(u32, bool) signedNumber(u32 w) {
+    u32 at = wordAt[w];
+    u32 n = wordLen[w];
+    bool minus = n > 1 && line[at] == '-';
+    if (minus) {
+        at = at + 1;
+        n = n - 1;
+    }
+    if (n == 0 || n > 9) return (0, false);
+    u32 v = 0;
+    for (u32 i : 0..n) {
+        u32 c = line[at + i];
+        if (c < '0' || c > '9') return (0, false);
+        v = v * 10 + c - '0';
+    }
+    if (minus) v = 0 - v;
+    return (v, true);
+}
+
+bool negative(u32 v) {
+    return (v >> 31) != 0;
+}
+
+u32 size(u32 v) {
+    if (negative(v)) return 0 - v;
+    return v;
+}
+
+// a / b, or what is left of it, towards 0; b isn't 0
+u32 divide(u32 a, u32 b, bool left) {
+    u32 q = size(a) / size(b);
+    if (left) {
+        u32 r = size(a) - q * size(b);
+        if (negative(a)) return 0 - r;
+        return r;
+    }
+    if (negative(a) != negative(b)) return 0 - q;
+    return q;
+}
+
+// Whether word `w` is one of + - * / % without quotes: it, or 0
+u32 sign(u32 w) {
+    if (w >= words || wordQuoted[w] || wordLen[w] != 1) return 0;
+    u32 c = line[wordAt[w]];
+    if (c == '+' || c == '-' || c == '*' || c == '/' || c == '%') return c;
+    return 0;
+}
+
+// The words from `w` as arithmetic, * / % before + -: the value and whether
+// it could be done (said why not)
+(u32, bool) arithmetic(u32 w) {
+    u32 total = 0;
+    u32 term = 0;
+    u32 op = '+';
+    u32 k = w;
+    while (true) {
+        u32 v = 0;
+        bool ok = false;
+        if (k < words) (v, ok) = signedNumber(k);
+        if (!ok) {
+            fail();
+            say("set: ");
+            if (k < words) {
+                sayWord(k);
+                say(": not a number (of at most 9 digits)\n");
+            } else {
+                say("a number is missing\n");
+            }
+            return (0, false);
+        }
+        if (op == '+' || op == '-') {
+            total = total + term;
+            term = v;
+            if (op == '-') term = 0 - v;
+        } else if (op == '*') {
+            term = term * v;
+        } else if (v == 0) {
+            fail();
+            say("set: divided by 0\n");
+            return (0, false);
+        } else {
+            term = divide(term, v, op == '%');
+        }
+        k = k + 1;
+        if (k == words) return (total + term, true);
+        op = sign(k);
+        if (op == 0) {
+            fail();
+            say("set: ");
+            sayWord(k);
+            say(": + - * / or % is needed there\n");
+            return (0, false);
+        }
+        k = k + 1;
+    }
+    return (0, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -285,7 +556,8 @@ void help() {
     say("  bg <pid>                 mutes pid, and takes the console back\n");
     say("  kill [--force] <pid>     stops pid; or resets it at once\n");
     say("  echo <text>              prints the text\n");
-    say("  set <name> [value]       sets a variable; without a value, removes it\n");
+    say("  set <name> [value]       sets a variable; without a value, removes it;\n");
+    say("                           set n = $n + 1 does arithmetic\n");
     say("  env [name]               the variables, or one\n");
     say("  clear                    clears the screen\n");
     say("  pwd, cd [dir]            the current directory (cd alone: /boot)\n");
@@ -302,6 +574,8 @@ void help() {
     say("  <command> | <program>    the program reads what the command prints\n");
     say("  <command> > <file>       prints into the file; >> adds to its end\n");
     say("  <program> < <file>       the program reads the file, not the keys\n");
+    say("  <script> [args]          runs a script (prog/<name>.do, or a path)\n");
+    say("  $name, \"...\", '...'      a variable's value; quotes (man shell)\n");
 }
 
 u32 word32(u32 at) {
@@ -429,7 +703,8 @@ void echoCmd() {
     say("\n");
 }
 
-// set <name> [value], or set <name>=<value>
+// set <name> [value], set <name>=<value>, or set <name> = <value>, where the
+// value can be arithmetic: set n = $n + 1
 void set() {
     if (words < 2) {
         fail();
@@ -452,9 +727,21 @@ void set() {
             return;
         }
     } else {
-        (u32 a, u32 b) = rest(2);
-        valAt = a;
-        valLen = b;
+        u32 w = 2;
+        if (wordIs(2, "=") && !wordQuoted[2]) w = 3;
+        if (w == 3 && sign(4) != 0) {
+            (u32 v, bool ok) = arithmetic(3);
+            if (!ok) return;
+            // The value goes at the end of the line
+            valAt = lineLen;
+            if (negative(v)) putFilled('-');
+            putDecFilled(size(v));
+            valLen = lineLen - valAt;
+        } else {
+            (u32 a, u32 b) = rest(w);
+            valAt = a;
+            valLen = b;
+        }
     }
     if (nameLen == 0 || nameLen + valLen > buf.len) {
         fail();
@@ -511,68 +798,84 @@ void env() {
     }
 }
 
-// Runs the line from word `w` (its first byte `skip` bytes in): in the
-// foreground, waiting for it, or in the background
-void runCmd(u32 skip, bool background) {
-    runWith(skip, background, false);
-}
-
-// run [--window] <program> [args] (phase 8, step 4; PM-664): with --window,
-// the program gets a window of its own and runs beside the shell, as & does
-void runBuiltin() {
-    if (words >= 2 && wordIs(1, "--window")) {
-        if (words < 3) {
-            usage("run [--window] <program> [args]");
-            return;
+// Runs the program that word `w` names, with the words after it: its
+// process, and the error (said by failedRun)
+(u32, u32) launch(u32 w, u32 flags) {
+    u32 n = 0;
+    for (u32 k : w..words) {
+        if (n + wordLen[k] + 1 > CommandBytes) return (0, TooLong);
+        for (u32 i : 0..wordLen[k]) {
+            buf[n] = line[wordAt[k] + i];
+            n = n + 1;
         }
-        runWith(wordAt[2] - wordAt[0], true, true);
-        return;
+        buf[n] = 0;
+        n = n + 1;
     }
-    if (words < 2) {
-        usage("run [--window] <program> [args]");
-        return;
+    (u32 pid, u32 err) = particleman.runLine(buf, n, flags | abi.PmRunWords | abi.PmRunQuiet);
+    // Not there, and no script either: again, and the kernel says where it looked
+    if (err == abi.DeviceErrNotFound && !findScript(w)) {
+        (pid, err) = particleman.runLine(buf, n, flags | abi.PmRunWords);
+        if (err == abi.DeviceErrNotFound) err = NoProgram;
     }
-    runWith(wordAt[1] - wordAt[0], false, false);
+    return (pid, err);
 }
 
-bool tooLong(u32 n) {
-    if (n <= CommandBytes) return false;
-    fail();
-    say("a program and its arguments are at most 128 bytes\n");
-    return true;
-}
-
-void runWith(u32 skip, bool background, bool window) {
-    (u32 at, u32 n) = rest(0);
-    at = at + skip;
-    n = n - skip;
-    while (n > 0 && line[at] == 32) {
-        at = at + 1;
-        n = n - 1;
-    }
-    if (n == 0) {
+// Why the program that word `w` names didn't run. DeviceErrNotFound is a
+// script's here, where only a program can be.
+void failedRun(u32 w, u32 err) {
+    if (err == TooLong) {
         fail();
-        say("usage: &<program> [args]\n");
+        say("a program and its arguments are at most 128 bytes\n");
         return;
     }
-    if (tooLong(n)) return;
-    for (u32 i : 0..n) {
-        buf[i] = line[at + i];
+    fail();
+    sayWord(w);
+    say(": ");
+    if (err == NoProgram) {
+        say("not found");
+    } else if (err == abi.DeviceErrNotFound) {
+        say("a script, which can't be in a pipeline or in the background, or have a < or > file");
+    } else {
+        sayError(err);
+    }
+    say("\n");
+}
+
+// Waits for `pid`: how it ended is the command's status
+void waitFor(u32 pid) {
+    (u32 how, u32 err) = particleman.wait(pid);
+    if (err == abi.DeviceErrNone) {
+        status = how;
+    } else {
+        status = StatusFailed;
+    }
+}
+
+// Runs what word `w` names: a program, in the foreground (waiting for it) or
+// in the background, or a script, whose lines come next (runScripts)
+void run(u32 w, bool background, bool window) {
+    if (words <= w) {
+        usage("&<program> [args]");
+        return;
     }
     u32 flags = 0;
     if (background) flags = abi.PmRunBackground;
     if (window) flags = flags | abi.PmRunWindow;
-    (u32 pid, u32 err) = particleman.runLine(buf, n, flags);
-    if (err != abi.DeviceErrNone) {
-        fail();
-        u32 k = 0;
-        while (k < n && buf[k] != 32) {
-            sayChar(buf[k]);
-            k = k + 1;
+    if (!background && endsWith(w, ".do")) {
+        if (findScript(w)) {
+            startScript(w);
+        } else {
+            failedRun(w, NoProgram);
         }
-        say(": ");
-        sayError(err);
-        say("\n");
+        return;
+    }
+    (u32 pid, u32 err) = launch(w, flags);
+    if (err == abi.DeviceErrNotFound && !background) {
+        startScript(w);
+        return;
+    }
+    if (err != abi.DeviceErrNone) {
+        failedRun(w, err);
         return;
     }
     if (background) {
@@ -581,7 +884,22 @@ void runWith(u32 skip, bool background, bool window) {
         say("]\n");
         return;
     }
-    particleman.wait(pid);
+    waitFor(pid);
+}
+
+// run [--window] <program> [args] (phase 8, step 4; PM-664): with --window,
+// the program gets a window of its own and runs beside the shell, as & does
+void runBuiltin() {
+    bool window = words >= 2 && wordIs(1, "--window");
+    if (words < 2 || (window && words < 3)) {
+        usage("run [--window] <program> [args]");
+        return;
+    }
+    if (window) {
+        run(2, true, true);
+    } else {
+        run(1, false, false);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -620,6 +938,7 @@ void fileFailed(string cmd, string p, u32 err) {
     say(": ");
     sayFileError(err);
     say("\n");
+    if (err == abi.PmErrInterrupted) status = abi.PmExitStopped;    // Ends a script too
 }
 
 void sayFileError(u32 e) {
@@ -645,6 +964,10 @@ void sayFileError(u32 e) {
         say("the device failed (error 7)");
     } else if (e == abi.DeviceErrFull) {
         say("the device is full");
+    } else if (e == abi.PmErrNoConnection) {
+        say("no connection");
+    } else if (e == abi.PmErrInterrupted) {
+        say("stopped");
     } else {
         say("error ");
         sayDec(e);
@@ -883,7 +1206,7 @@ void cat() {
             fileFailed("cat", pathA, err);
             break;
         }
-        if (n < DataBytes || outError != abi.DeviceErrNone) break;
+        if (n == 0 || outError != abi.DeviceErrNone) break;
     }
     data.destroyArray();
     particleman.close(h);
@@ -908,7 +1231,7 @@ void writeCmd(bool append) {
             fileFailed(cmd, pathA, abi.DeviceErrContainer);
             return;
         }
-        if (te == abi.DeviceErrNone) {
+        if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
             u32 de = particleman.delete(pathA);
             if (de != abi.DeviceErrNone) {
                 fileFailed(cmd, pathA, de);
@@ -940,7 +1263,7 @@ u32 copyFile() {
     (u32 from, u32 e) = particleman.open(pathA, 0);
     if (e != abi.DeviceErrNone) return e;
     (u32 kind, u32 te) = typeOf(pathB);
-    if (te == abi.DeviceErrNone) {
+    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
         u32 de = particleman.delete(pathB);
         if (de != abi.DeviceErrNone) {
             particleman.close(from);
@@ -961,7 +1284,7 @@ u32 copyFile() {
             (u32 w, u32 we) = particleman.writeFile(to, data, n);
             err = we;
         }
-        if (n < DataBytes) break;
+        if (n == 0) break;
     }
     data.destroyArray();
     particleman.close(to);
@@ -987,11 +1310,12 @@ bool twoPaths(string cmd) {
     return true;
 }
 
-// cp <from> <to>: a file, onto a file or into a directory
+// cp <from> <to>: a file, onto a file or into a directory; or what comes on
+// a connection, or to one
 void cp() {
     if (!twoPaths("cp")) return;
     (u32 kind, u32 e) = typeOf(pathA);
-    if (e == abi.DeviceErrNone && kind != abi.DeviceEntryRegular) e = abi.DeviceErrContainer;
+    if (e == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) e = abi.DeviceErrContainer;
     if (e != abi.DeviceErrNone) {
         fileFailed("cp", pathA, e);
         return;
@@ -1058,7 +1382,6 @@ void consoleCmd() {
 // ---------------------------------------------------------------------------
 
 const u32 MaxStages = 8;
-u8 typed[256];                          // The line, its operators and files blanked
 u32 stageAt[8];
 u32 stageLen[8];
 u32 stages = 0;
@@ -1074,6 +1397,23 @@ bool operator(u32 c) {
     return c == '|' || c == '<' || c == '>';
 }
 
+// The first operator at or after typed[from] that isn't in quotes, or
+// typedLen. `from` isn't in quotes.
+u32 nextOperator(u32 from) {
+    u32 quote = 0;
+    for (u32 i : from..typedLen) {
+        u32 c = typed[i];
+        if (quote != 0) {
+            if (c == quote) quote = 0;
+        } else if (c == '"' || c == 39) {
+            quote = c;
+        } else if (operator(c)) {
+            return i;
+        }
+    }
+    return typedLen;
+}
+
 void pipeFailed(string why) {
     fail();
     say("pipeline: ");
@@ -1084,29 +1424,34 @@ void pipeFailed(string why) {
 // Whether the line has an operator. write and append take their text as
 // typed, whatever is in it.
 bool operators() {
-    if (wordIs(0, "write") || wordIs(0, "append")) return false;
-    for (u32 i : 0..lineLen) {
-        if (operator(line[i])) return true;
-    }
-    return false;
+    if (typedIs(0, "write") || typedIs(0, "append")) return false;
+    return nextOperator(0) < typedLen;
 }
 
 // Takes the file named at typed[from] into `p`, blanking it: where it ends,
-// or 0 when there is no name
+// or 0 (said why) when there is no name
 u32 takeFile(u32 from, string p) {
     u32 i = from;
-    while (i < lineLen && typed[i] == ' ') i = i + 1;
-    u32 n = 0;
-    while (i < lineLen && typed[i] != ' ' && !operator(typed[i])) {
-        if (n + 1 < PathBytes) {
-            p[n] = typed[i];
-            n = n + 1;
+    while (i < typedLen && typed[i] == ' ') i = i + 1;
+    u32 first = i;
+    u32 quote = 0;
+    while (i < typedLen && (quote != 0 || (typed[i] != ' ' && !operator(typed[i])))) {
+        u32 c = typed[i];
+        if (quote != 0) {
+            if (c == quote) quote = 0;
+        } else if (c == '"' || c == 39) {
+            quote = c;
         }
-        typed[i] = ' ';
         i = i + 1;
     }
-    p[n] = 0;
-    if (n == 0) return 0;
+    if (!fillIn(first, i, false)) return 0;
+    if (words != 1 || wordLen[0] == 0 || !wordPath(0, p)) {
+        pipeFailed("a file's name is missing");
+        return 0;
+    }
+    for (u32 k : first..i) {
+        typed[k] = ' ';
+    }
     return i;
 }
 
@@ -1117,16 +1462,11 @@ bool parse() {
     hasIn = false;
     hasOut = false;
     outAdds = false;
-    for (u32 k : 0..lineLen) {
-        typed[k] = line[k];
-    }
     u32 i = 0;
-    while (i < lineLen) {
+    while (true) {
+        i = nextOperator(i);
+        if (i == typedLen) break;
         u32 c = typed[i];
-        if (!operator(c)) {
-            i = i + 1;
-            continue;
-        }
         typed[i] = ' ';
         if (c == '|') {
             if (hasOut) {
@@ -1154,7 +1494,7 @@ bool parse() {
                 return false;
             }
             i = i + 1;
-            if (i < lineLen && typed[i] == '>') {
+            if (i < typedLen && typed[i] == '>') {
                 outAdds = true;
                 typed[i] = ' ';
                 i = i + 1;
@@ -1162,12 +1502,9 @@ bool parse() {
             i = takeFile(i, pathOut);
             hasOut = true;
         }
-        if (i == 0) {
-            pipeFailed("a file's name is missing");
-            return false;
-        }
+        if (i == 0) return false;
     }
-    stageLen[stages - 1] = lineLen - stageAt[stages - 1];
+    stageLen[stages - 1] = typedLen - stageAt[stages - 1];
     for (u32 s : 0..stages) {
         bool empty = true;
         for (u32 k : 0..stageLen[s]) {
@@ -1181,17 +1518,12 @@ bool parse() {
     return true;
 }
 
-// Command `s` becomes the line, in words
-void useStage(u32 s) {
-    lineLen = 0;
-    for (u32 k : 0..stageLen[s]) {
-        line[lineLen] = typed[stageAt[s] + k];
-        lineLen = lineLen + 1;
-    }
-    split();
+// Command `s` becomes the line, in words; false when it isn't right
+bool useStage(u32 s) {
+    return fillIn(stageAt[s], stageAt[s] + stageLen[s], false);
 }
 
-const string OwnCommands = " help ? ps fg bg kill echo set env pwd cd ls stat mkdir rmdir rm cat write append cp mv console clear ";
+const string OwnCommands = " help ? ps fg bg kill echo set env pwd cd ls stat mkdir rmdir rm cat write append cp mv console clear exit ";
 
 // Whether the line's first word is one of the shell's own commands (run
 // isn't one here: it names a program)
@@ -1206,16 +1538,6 @@ bool own() {
         if (same) return true;
     }
     return false;
-}
-
-// Whether the line's program is a mini program, which takes no worker
-bool mini() {
-    if (wordLen[0] < 4) return false;
-    const string dot = ".mod";
-    for (u32 i : 0..4) {
-        if (line[wordAt[0] + wordLen[0] - 4 + i] != dot[i]) return false;
-    }
-    return true;
 }
 
 // The workers nothing runs on
@@ -1238,7 +1560,7 @@ u32 freeWorkers() {
     (u32 kind, u32 te) = typeOf(pathOut);
     u32 size = infoWord(abi.PmMetaInfoSizeOffset);
     if (te == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) return (0, abi.DeviceErrContainer);
-    if (te == abi.DeviceErrNone && !outAdds) {
+    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular && !outAdds) {
         u32 de = particleman.delete(pathOut);
         if (de != abi.DeviceErrNone) return (0, de);
     }
@@ -1255,12 +1577,8 @@ void closeIf(u32 h) {
 // program takes the handles `give` (what it reads) and `take` (where it
 // prints); 0 is the console.
 bool runStage(u32 give, u32 take, bool background) {
-    (u32 at, u32 n) = rest(0);
-    if (wordIs(0, "run") && words > 1) (at, n) = rest(1);
-    if (tooLong(n)) return false;
-    for (u32 i : 0..n) {
-        buf[i] = line[at + i];
-    }
+    u32 w = 0;
+    if (wordIs(0, "run") && words > 1) w = 1;
     u32 flags = (give << abi.PmRunInShift) | (take << abi.PmRunOutShift);
     if (background) flags = flags | abi.PmRunBackground;
     if (stages > 1) {
@@ -1270,17 +1588,9 @@ bool runStage(u32 give, u32 take, bool background) {
             flags = flags | abi.PmRunJobJoin;
         }
     }
-    (u32 pid, u32 err) = particleman.runLine(buf, n, flags);
+    (u32 pid, u32 err) = launch(w, flags);
     if (err != abi.DeviceErrNone) {
-        fail();
-        u32 k = 0;
-        while (k < n && buf[k] != 32) {
-            sayChar(buf[k]);
-            k = k + 1;
-        }
-        say(": ");
-        sayError(err);
-        say("\n");
+        failedRun(w, err);
         return false;
     }
     pids[pidCount] = pid;
@@ -1288,18 +1598,13 @@ bool runStage(u32 give, u32 take, bool background) {
     return true;
 }
 
-void pipeline() {
+void pipeline(bool background) {
     if (!parse()) return;
-    bool background = false;
-    if (typed[wordAt[0]] == '&') {
-        background = true;
-        typed[wordAt[0]] = ' ';
-    }
     // What can't be run is said before anything starts
     bool ownFirst = false;
     u32 need = 0;
     for (u32 s : 0..stages) {
-        useStage(s);
+        if (!useStage(s)) return;
         if (words == 0) {
             pipeFailed("a command is missing");
             return;
@@ -1322,7 +1627,7 @@ void pipeline() {
                 return;
             }
             ownFirst = true;
-        } else if (!mini()) {
+        } else if (!endsWith(0, ".mod")) {
             need = need + 1;
         }
     }
@@ -1400,6 +1705,7 @@ void pipeline() {
     } else if (ownFirst) {
         useStage(0);
         flush();
+        status = 0;
         outTo = ownOut;
         outError = abi.DeviceErrNone;
         dispatch();
@@ -1421,18 +1727,32 @@ void pipeline() {
         say("\n");
         return;
     }
+    // The last program's status is the pipeline's
+    u32 failed = status;
     for (u32 i : 0..pidCount) {
-        particleman.wait(pids[i]);
+        waitFor(pids[i]);
     }
+    if (!ok) status = failed;
 }
 
+// Runs the typed line
 void command() {
-    split();
-    if (words == 0) return;
+    lastStatus = status;
+    status = 0;
+    u32 first = 0;
+    while (first < typedLen && typed[first] == ' ') first = first + 1;
+    bool background = first < typedLen && typed[first] == '&';
+    if (background) typed[first] = ' ';
     if (operators()) {
-        pipeline();
-    } else {
-        dispatch();
+        pipeline(background);
+    } else if (fillIn(0, typedLen, false)) {
+        if (background) {
+            run(0, true, false);
+        } else if (words > 0) {
+            dispatch();
+        } else {
+            status = lastStatus;
+        }
     }
     flush();
     toConsole = false;
@@ -1490,57 +1810,465 @@ void dispatch() {
         sayChar(27);
         say("[H");
         flush();
-    } else if (line[wordAt[0]] == 38) {                 // '&'
-        runCmd(1, true);
+    } else if (wordIs(0, "exit")) {
+        exitScript();
+    } else if (wordIs(0, "if") || wordIs(0, "else") || wordIs(0, "endif") || wordIs(0, "while") ||
+               wordIs(0, "loop")) {
+        fail();
+        sayWord(0);
+        say(": only in a script\n");
     } else {
-        runCmd(0, false);
+        run(0, false, false);
     }
 }
 
-// Runs /boot/os/boot.do, each line as if typed; nothing when there is none
-void bootDo() {
-    (u32 h, u32 err) = particleman.open("os/boot.do", 0);
-    if (err != abi.DeviceErrNone) return;
-    u8 script[] = u8.createArray(ScriptBytes);
-    (u32 n, u32 rerr) = particleman.readFile(h, script);
-    particleman.close(h);
-    if (rerr != abi.DeviceErrNone) {
-        say("boot.do: it can't be read\n");
-        script.destroyArray();
+// ---------------------------------------------------------------------------
+// Scripts (phase 12, step 3; PM-728, PM-730, PM-731): .do files, a command a
+// line, run by the shell itself. A script that runs another waits for it, so
+// they are a stack, not calls of one function by itself: the shell's own
+// stack is small.
+// ---------------------------------------------------------------------------
+
+const u32 MaxScripts = 8;
+const u32 ScriptMost = 32768;           // A script's bytes
+const u32 ArgsEach = 10;                // $1 to $9 (0 isn't used)
+const u32 BlocksEach = 8;               // if and while, one in another
+
+// The scripts running, the first below: each one's name, arguments and text,
+// one after another in `texts`, from the heap
+u32 scripts = 0;
+u8 texts[];
+u32 textsUsed = 0;
+u32 scriptBase[8];                      // Where the script's bytes start
+u32 scriptName[8];
+u32 scriptNameLen[8];
+u32 scriptAt[8];                        // The next line, and the text's end
+u32 scriptEnd[8];
+u32 scriptLine[8];                      // The line running
+u32 argCount[8];
+u32 argAt[80];
+u32 argLen[80];
+
+// Its open blocks: what each one is, and how its lines go
+u32 blocks[8];
+bool blockWhile[64];
+bool blockElse[64];                     // Its else has been
+u32 blockState[64];
+u32 blockAt[64];                        // A while's line, to go back to
+u32 blockLine[64];
+const u32 BlockRuns = 0;                // Its lines run
+const u32 BlockSkips = 1;               // They don't: the test was false
+const u32 BlockDead = 2;                // Nor does its else: it is over, or
+                                        // the block around it doesn't run
+
+// A test that is a script (if backup a): 1 when the script it started ends,
+// 2 the same after a not; 0: none
+u32 testing[8];
+
+string scriptPath[256];
+
+// Whether word `w` names a script: a path that ends in .do, or a name for
+// /boot/prog/<name>.do. Its path goes into scriptPath.
+bool findScript(u32 w) {
+    bool path = false;
+    for (u32 i : 0..wordLen[w]) {
+        if (line[wordAt[w] + i] == '/') path = true;
+    }
+    bool ends = endsWith(w, ".do");
+    if (path && !ends) return false;
+    u32 n = 0;
+    if (!path) {
+        const string dir = "/boot/prog/";
+        for (u32 i : 0..dir.len) {
+            scriptPath[i] = dir[i];
+        }
+        n = dir.len;
+    }
+    if (wordLen[w] == 0 || n + wordLen[w] + 4 > PathBytes) return false;
+    for (u32 i : 0..wordLen[w]) {
+        scriptPath[n] = line[wordAt[w] + i];
+        n = n + 1;
+    }
+    if (!ends) {
+        scriptPath[n] = '.';
+        scriptPath[n + 1] = 'd';
+        scriptPath[n + 2] = 'o';
+        n = n + 3;
+    }
+    scriptPath[n] = 0;
+    (u32 kind, u32 e) = typeOf(scriptPath);
+    return e == abi.DeviceErrNone && kind == abi.DeviceEntryRegular;
+}
+
+// Room for `n` bytes more in texts: false when there is none
+bool textRoom(u32 n) {
+    if (!texts.exists()) {
+        texts = u8.createArray(n + 256);
+        return texts.exists();
+    }
+    if (textsUsed + n > texts.len) texts.resize(textsUsed + n + 256);
+    return textsUsed + n <= texts.len;
+}
+
+// Starts the script at scriptPath, with the line's words after `w` as its
+// arguments. Its lines run next, from runScripts.
+void startScript(u32 w) {
+    if (scripts == MaxScripts) {
+        fail();
+        say("more than 8 scripts, one in another\n");
         return;
     }
-    if (n == ScriptBytes) say("boot.do: longer than 4096 bytes, the rest ignored\n");
-    scripting = true;
-    scriptLine = 0;
-    u32 at = 0;
-    while (at < n) {
-        scriptLine = scriptLine + 1;
-        u32 end = at;
-        while (end < n && script[end] != 10) end = end + 1;
-        u32 last = end;
-        if (last > at && script[last - 1] == 13) last = last - 1;
-        u32 first = at;
-        while (first < last && (script[first] == 32 || script[first] == 9)) first = first + 1;
-        if (first < last && script[first] != 35) {             // '#': a comment
-            if (last - first > LineBytes) {
-                fail();
-                say("longer than 256 bytes, not run\n");
+    (u32 kind, u32 me) = typeOf(scriptPath);
+    u32 bytes = infoWord(abi.PmMetaInfoSizeOffset);
+    (u32 h, u32 e) = particleman.open(scriptPath, 0);
+    if (e != abi.DeviceErrNone) {
+        fileFailed("script", scriptPath, e);
+        return;
+    }
+    if (bytes > ScriptMost || !textRoom(scriptPath.len + lineLen + bytes)) {
+        particleman.close(h);
+        fail();
+        sayPath(scriptPath);
+        say(": longer than 32 KiB, or no room for it\n");
+        return;
+    }
+    u32 f = scripts;
+    scriptBase[f] = textsUsed;
+    // Its name: the path's last part
+    u32 from = 0;
+    for (u32 i : 0..scriptPath.len) {
+        if (scriptPath[i] == '/') from = i + 1;
+    }
+    scriptName[f] = textsUsed;
+    scriptNameLen[f] = scriptPath.len - from;
+    for (u32 i : from..scriptPath.len) {
+        texts[textsUsed] = scriptPath[i];
+        textsUsed = textsUsed + 1;
+    }
+    argCount[f] = 0;
+    for (u32 k : w + 1..words) {
+        if (argCount[f] + 1 == ArgsEach) break;
+        argCount[f] = argCount[f] + 1;
+        u32 a = f * ArgsEach + argCount[f];
+        argAt[a] = textsUsed;
+        argLen[a] = wordLen[k];
+        for (u32 i : 0..wordLen[k]) {
+            texts[textsUsed] = line[wordAt[k] + i];
+            textsUsed = textsUsed + 1;
+        }
+    }
+    (u32 n, u32 re) = particleman.readFile(h, texts[textsUsed..textsUsed + bytes]);
+    particleman.close(h);
+    if (re != abi.DeviceErrNone) {
+        textsUsed = scriptBase[f];
+        fileFailed("script", scriptPath, re);
+        return;
+    }
+    scriptAt[f] = textsUsed;
+    textsUsed = textsUsed + n;
+    scriptEnd[f] = textsUsed;
+    scriptLine[f] = 0;
+    blocks[f] = 0;
+    testing[f] = 0;
+    scripts = scripts + 1;
+}
+
+// The script running has ended: `status` is its last command's. The one that
+// ran it goes on, and has its answer if the script was its test.
+void endScript() {
+    scripts = scripts - 1;
+    textsUsed = scriptBase[scripts];
+    if (scripts == 0) {
+        texts.destroyArray();
+        return;
+    }
+    u32 f = scripts - 1;
+    if (testing[f] != 0) {
+        bool yes = (status == 0) == (testing[f] == 1);
+        testing[f] = 0;
+        tested(yes);
+    }
+}
+
+// exit [status]: the script ends
+void exitScript() {
+    if (scripts == 0) {
+        fail();
+        say("exit: only in a script\n");
+        return;
+    }
+    if (words > 1) {
+        (u32 v, bool ok) = number(1);
+        if (!ok || words > 2) {
+            usage("exit [status]");
+            return;
+        }
+        status = v;
+    } else {
+        status = lastStatus;
+    }
+    endScript();
+}
+
+// Ends every script, after a mistake in one or a Ctrl-C (said already)
+void endAll() {
+    while (scripts > 0) {
+        testing[scripts - 1] = 0;
+        if (scripts > 1) testing[scripts - 2] = 0;
+        endScript();
+    }
+}
+
+void scriptWrong(string why) {
+    fail();
+    say(why);
+    say("\n");
+    endAll();
+}
+
+// The innermost open block of the script running, which has one
+u32 block() {
+    return (scripts - 1) * BlocksEach + blocks[scripts - 1] - 1;
+}
+
+// Whether the script's lines run now, or are in a part that doesn't
+bool running() {
+    return blocks[scripts - 1] == 0 || blockState[block()] == BlockRuns;
+}
+
+// The answer to the innermost block's test
+void tested(bool yes) {
+    if (yes) {
+        blockState[block()] = BlockRuns;
+    } else {
+        blockState[block()] = BlockSkips;
+    }
+}
+
+// Word 1 of a comparison: 1 ==, 2 !=, 3 <, 4 >, 5 <=, 6 >=, 0 none of them
+u32 comparison() {
+    if (words < 2 || wordQuoted[1]) return 0;
+    if (wordIs(1, "==")) return 1;
+    if (wordIs(1, "!=")) return 2;
+    if (wordIs(1, "<")) return 3;
+    if (wordIs(1, ">")) return 4;
+    if (wordIs(1, "<=")) return 5;
+    if (wordIs(1, ">=")) return 6;
+    return 0;
+}
+
+// The test of an if or a while, typed from `from` on (PM-728): a command,
+// true when it ends with 0; two values compared; or exists <path>. not turns
+// it around. The answer goes to the block (tested), at once or, when the
+// command is a script, when it ends.
+void test(u32 from) {
+    bool is = true;                     // The answer wanted
+    u32 at = from;
+    while (typedIs(at, "not")) {
+        is = !is;
+        at = afterWord(at);
+    }
+    while (at < typedLen && typed[at] == ' ') at = at + 1;
+    if (at == typedLen) {
+        scriptWrong("there is nothing to test");
+        return;
+    }
+    lastStatus = status;
+    u32 c = typed[at];
+    // Where < and > compare: after a value. After a command they are files.
+    bool value = c == '$' || c == '"' || c == 39 || c == '-' || (c >= '0' && c <= '9');
+    if (!fillIn(at, typedLen, true)) {
+        tested(false);
+        return;
+    }
+    u32 how = comparison();
+    if (how > 2 && !value) how = 0;
+    if (how != 0) {
+        if (words != 3) {
+            scriptWrong("a comparison is two values (quotes keep one with spaces together)");
+            return;
+        }
+        if (how <= 2) {
+            bool same = wordLen[0] == wordLen[2];
+            for (u32 i : 0..wordLen[0]) {
+                if (same && line[wordAt[0] + i] != line[wordAt[2] + i]) same = false;
+            }
+            tested((same == (how == 1)) == is);
+            return;
+        }
+        (u32 a, bool aok) = signedNumber(0);
+        (u32 b, bool bok) = signedNumber(2);
+        if (!aok || !bok) {
+            fail();
+            say("< and > compare numbers\n");
+            tested(false);
+            return;
+        }
+        // Signed: the sign bit turned over puts the negative ones first
+        bool less = (a ^ 0x80000000) < (b ^ 0x80000000);
+        bool answer = less;                             // <
+        if (how == 4) answer = !less && a != b;
+        if (how == 5) answer = less || a == b;
+        if (how == 6) answer = !less;
+        tested(answer == is);
+        return;
+    }
+    if (typedIs(at, "exists")) {
+        if (words != 2 || !wordPath(1, pathA)) {
+            scriptWrong("exists is given one path");
+            return;
+        }
+        (_, u32 e) = typeOf(pathA);
+        tested((e == abi.DeviceErrNone) == is);
+        return;
+    }
+    // A command: the line without the test's own words
+    for (u32 i : at..typedLen) {
+        typed[i - at] = typed[i];
+    }
+    typedLen = typedLen - at;
+    u32 f = scripts;
+    command();
+    if (scripts > f) {
+        testing[f - 1] = 1;
+        if (!is) testing[f - 1] = 2;
+    } else if (status == abi.PmExitStopped) {
+        stoppedAll();
+    } else if (scripts == f) {
+        tested((status == 0) == is);
+    }
+}
+
+void stoppedAll() {
+    scriptWrong("stopped");
+    status = abi.PmExitStopped;
+}
+
+// A new block, an if or a while: its number; NoBlock (said why) when they go
+// too deep
+const u32 NoBlock = 0xFFFFFFFF;
+u32 openBlock(bool loops) {
+    u32 f = scripts - 1;
+    if (blocks[f] == BlocksEach) {
+        scriptWrong("more than 8 ifs and whiles, one in another");
+        return NoBlock;
+    }
+    bool dead = !running();
+    blocks[f] = blocks[f] + 1;
+    u32 b = block();
+    blockWhile[b] = loops;
+    blockElse[b] = false;
+    blockState[b] = BlockDead;
+    if (!dead) blockState[b] = BlockSkips;
+    return b;
+}
+
+// The next line of the script running
+void step() {
+    u32 f = scripts - 1;
+    if (scriptAt[f] >= scriptEnd[f]) {
+        if (blocks[f] == 0) {
+            endScript();
+        } else {
+            scriptLine[f] = blockLine[block()];
+            if (blockWhile[block()]) {
+                scriptWrong("a while without its loop");
             } else {
-                lineLen = 0;
-                for (u32 i : first..last) {
-                    u32 c = script[i];
-                    if (c == 9) c = 32;
-                    line[lineLen] = c;
-                    lineLen = lineLen + 1;
-                }
-                command();
-                flush();
+                scriptWrong("an if without its endif");
             }
         }
-        at = end + 1;
+        return;
     }
-    scripting = false;
-    script.destroyArray();
+    u32 from = scriptAt[f];
+    scriptLine[f] = scriptLine[f] + 1;
+    u32 at = from;
+    u32 end = from;
+    while (end < scriptEnd[f] && texts[end] != 10) end = end + 1;
+    scriptAt[f] = end + 1;
+    if (end > at && texts[end - 1] == 13) end = end - 1;
+    while (at < end && (texts[at] == ' ' || texts[at] == 9)) at = at + 1;
+    if (at == end || texts[at] == '#') return;
+    if (end - at > LineBytes) {
+        fail();
+        say("longer than 256 bytes, not run\n");
+        return;
+    }
+    typedLen = 0;
+    for (u32 i : at..end) {
+        u32 c = texts[i];
+        if (c == 9) c = ' ';
+        typed[typedLen] = c;
+        typedLen = typedLen + 1;
+    }
+    bool isIf = typedIs(0, "if");
+    if (isIf || typedIs(0, "while")) {
+        u32 b = openBlock(!isIf);
+        if (b == NoBlock) return;
+        blockAt[b] = from;
+        blockLine[b] = scriptLine[f];
+        if (blockState[b] == BlockSkips) test(afterWord(0));
+    } else if (typedIs(0, "else")) {
+        if (blocks[f] == 0 || blockWhile[block()] || blockElse[block()]) {
+            scriptWrong("an else without its if");
+        } else if (afterWord(0) != typedLen) {
+            scriptWrong("else is alone on its line");
+        } else {
+            u32 b = block();
+            blockElse[b] = true;
+            if (blockState[b] == BlockSkips) {
+                blockState[b] = BlockRuns;
+            } else {
+                blockState[b] = BlockDead;
+            }
+        }
+    } else if (typedIs(0, "endif")) {
+        if (blocks[f] == 0 || blockWhile[block()]) {
+            scriptWrong("an endif without its if");
+        } else {
+            blocks[f] = blocks[f] - 1;
+        }
+    } else if (typedIs(0, "loop")) {
+        if (blocks[f] == 0 || !blockWhile[block()]) {
+            scriptWrong("a loop without its while");
+        } else {
+            u32 b = block();
+            blocks[f] = blocks[f] - 1;
+            if (blockState[b] == BlockRuns) {
+                scriptAt[f] = blockAt[b];
+                scriptLine[f] = blockLine[b] - 1;
+            }
+        }
+    } else if (running()) {
+        command();
+        if (status == abi.PmExitStopped && scripts > f) stoppedAll();
+    }
+}
+
+// Runs the scripts that the last command started, to their end. Ctrl-C ends
+// them: at a program, which it stops, or between two lines.
+void runScripts() {
+    while (scripts > 0) {
+        if (particleman.stopTyped()) {
+            say("^C\n");
+            stoppedAll();
+        } else {
+            step();
+        }
+        flush();
+    }
+}
+
+// boot.do (devices_and_files.md, 9.3; phase 7, step 4): run once a boot,
+// not when the kernel starts the shell again (--restart, PM-653); nothing
+// when there is none
+void bootDo() {
+    scriptPath = "/boot/os/boot.do";
+    (_, u32 e) = typeOf(scriptPath);
+    if (e != abi.DeviceErrNone) return;
+    lineLen = 0;
+    words = 0;
+    startScript(0);
+    runScripts();
 }
 
 // Whether the kernel started the shell again (its argument --restart)
@@ -1566,6 +2294,7 @@ u32 ModuleMain() {
         flush();
         if (readLine()) {
             command();
+            runScripts();
             flush();
         } else if (stopped) {
             return abi.PmExitStopped;

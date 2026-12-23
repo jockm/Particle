@@ -120,6 +120,10 @@ class CodeGen extends Checker {
   /// program of its own kind, which the kernel starts from boot.cfg.
   bool get _monitorMode => outputType == 'monitor';
 
+  /// The lines of assembly past which a module's data goes in the middle of
+  /// its code: about 27 KiB of code.
+  static const _bigModuleLines = 12000;
+
   /// The function a mini program starts at (modules.md, 7.1).
   static const moduleEntryName = 'ModuleMain';
 
@@ -405,11 +409,13 @@ class CodeGen extends Checker {
       _emitStartup();
     }
 
+    final functionStarts = <int>[];
     for (final f in funcDecls) {
       if (f.inPrelude && unusedPrelude.contains(f.name)) continue;
       // A dynamic library's functions are in the library
       if (!f.isInline && f.body != null && _libraryOf(f.name) == null) {
         final from = asm.length;
+        functionStarts.add(from);
         genFunc(f);
         if (_pic) _routeAllocation(f.name, from);
       }
@@ -434,6 +440,7 @@ class CodeGen extends Checker {
 
     // Emit global variable data section AFTER all code. A program's or an
     // OS's zeroed globals go in its BSS instead, after the image
+    final dataStart = asm.length;
     final bss = <(String, int)>[];
     final emitGlobals = dataDecls
         .where((d) => !d.isConst && d.boundAddr == null && !fastAddrs.containsKey(d.name))
@@ -553,6 +560,14 @@ class CodeGen extends Checker {
     }
     if (_libraryMode || _exportsHost) _emitExportTable();
     if (dynamicLibraries.isNotEmpty || _usesHost) _emitImportTable();
+    // A module's code reaches its data with LEA, 32 KiB either way. In a big
+    // one the data goes in the middle of the code, so both ends reach it.
+    if (_moduleMode && dataStart > _bigModuleLines) {
+      emit('.align  4', 'The rest of the code');
+      final data = asm.sublist(dataStart);
+      asm.removeRange(dataStart, asm.length);
+      asm.insertAll(functionStarts.lastWhere((at) => at <= dataStart ~/ 2), data);
+    }
     if (!_pic) {
       asm.add(
           '; ------------------------------------------------------------------------------');
