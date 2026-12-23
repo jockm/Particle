@@ -5,13 +5,14 @@ TAIL - print the last lines of a file
 .sh USAGE
 .in 4
 .nf
-tail [-n count] file ...
+tail [-n count] [file ...]
 .fi
 .sh DESCRIPTION
 .in 4
 Prints the last 10 lines of each file, or the last count. With more than
 one file, each starts with ==> name <==. tail reads a file twice, once
-to count its lines and once to print, so it keeps none of them.
+to count its lines and once to print, so it keeps none of them. Without
+a file it prints the last lines of its input, as in ls | tail.
 .sh EXIT STATUS
 .in 4
 0, or 1 when a file couldn't be read.

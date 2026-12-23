@@ -76,7 +76,7 @@ Two packages that programs build into themselves, as they do `ui` (PM-702):
 
 The programs aren't held to Mr OS's sizes: they keep what they need on the heap and grow it, so they take what the worker has, 64 KiB of block RAM today and megabytes once the cores have DDR2 (phase 10, step 3). Their fixed buffers are generous (a line of 4 KiB, 64 arguments).
 
-There are no pipes yet (phase 12), so a tool given no file reads what is typed. The kernel splits a command line at spaces and has no quotes, so an argument can't hold a space.
+A tool given no file reads its input: what is typed, or the pipe or the file the shell gives it (phase 12, step 2; [shell.md](shell.md)). A `Reader` made with `console()` reads any of them; `particleman.inputGiven()` and `outputGiven()` say which it is, and `term.key()` always reads the keys. The kernel splits a command line at spaces and has no quotes, so an argument can't hold a space.
 
 ## The text tools (phase 11)
 
@@ -84,10 +84,10 @@ There are no pipes yet (phase 12), so a tool given no file reads what is typed. 
 |---|---|---|
 | `wc` | `wc [-l] [-w] [-c] [file ...]` | Lines, words and bytes, and a total for more than one file |
 | `grep` | `grep [-i] [-v] [-n] [-c] [-l] pattern [file ...]` | The lines that hold `pattern`; with `*` or `?` in it, the lines it matches whole. Ends with 0 when a line matched, 1 when none did |
-| `tail` | `tail [-n count] file ...` | The last lines (10); reads the file twice, so it keeps nothing |
+| `tail` | `tail [-n count] [file ...]` | The last lines (10); reads a file twice, so it keeps nothing; without a file, its input (`ls \| tail`) |
 | `find` | `find [dir] [-name pattern] [-type f\|d]` | Walks the tree; reads each directory and closes it before going into its subdirectories, as a process has 8 handles |
 | `diff` | `diff file1 file2` | The classic format (`2c2`, `3a4`, `12d13`). Keeps a hash and an offset a line (as many as memory holds), finds the longest common subsequence with Hirschberg's method in two rows of scores, and reads the changed lines again to print them |
-| `more` | `more file ...` | A file that fits is printed; a longer one is shown on the alternate screen: Space, `b`, Enter, `k`, the arrows, Page Up and Down, `g`, `G`, Home, End, `n` (the next file), `q` |
+| `more` | `more [file ...]` | Without a file, its input (`ls \| more`). A file that fits is printed; a longer one is shown on the alternate screen: Space, `b`, Enter, `k`, the arrows, Page Up and Down, `g`, `G`, Home, End, `n` (the next file), `q` |
 
 | `roff` | `roff [-w width] [-n] [file ...]` | Formats runoff source with the `roff` package: Mr OS's directives (`.fi`, `.nf`, `.br`, `.sp`, `.bp`, `.in`, `.ti`, `.ce`, `.rm`, `.bo`, `.ul`, `.sh`, `.\"`); bold and underline are ANSI sequences, which `-n` leaves out |
 | `man` | `man [topic ...]` | Formats `/boot/doc/<topic>.rof` with the `roff` package and shows it with the `pager` package; `man` alone lists the pages |

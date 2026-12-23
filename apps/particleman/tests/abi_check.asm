@@ -367,6 +367,9 @@
 .if (PmCallLogRead) ^ (564)
     TRAP    15
 .endif
+.if (PmCallPipe) ^ (53)
+    TRAP    15
+.endif
 .if (PmSpawnEndBits) ^ (4)
     TRAP    15
 .endif
@@ -391,6 +394,9 @@
 .if (PmLogWait) ^ (1)
     TRAP    15
 .endif
+.if (PmReadKeys) ^ (1)
+    TRAP    15
+.endif
 .if (PmRebootForce) ^ (1)
     TRAP    15
 .endif
@@ -409,10 +415,31 @@
 .if (PmConsoleRaw) ^ (1)
     TRAP    15
 .endif
+.if (PmConsoleAsk) ^ (2)
+    TRAP    15
+.endif
+.if (PmConsoleGivenIn) ^ (256)
+    TRAP    15
+.endif
+.if (PmConsoleGivenOut) ^ (512)
+    TRAP    15
+.endif
 .if (PmRunBackground) ^ (1)
     TRAP    15
 .endif
 .if (PmRunWindow) ^ (2)
+    TRAP    15
+.endif
+.if (PmRunJobNew) ^ (8)
+    TRAP    15
+.endif
+.if (PmRunJobJoin) ^ (16)
+    TRAP    15
+.endif
+.if (PmRunInShift) ^ (8)
+    TRAP    15
+.endif
+.if (PmRunOutShift) ^ (16)
     TRAP    15
 .endif
 .if (PmUiWait) ^ (4)
@@ -587,6 +614,9 @@
     TRAP    15
 .endif
 .if (PmErrTimedOut) ^ (41)
+    TRAP    15
+.endif
+.if (PmErrPipeClosed) ^ (42)
     TRAP    15
 .endif
 .if (PmImageMagicOffset) ^ (0)

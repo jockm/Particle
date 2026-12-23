@@ -5,14 +5,15 @@ MORE - show files a screen at a time
 .sh USAGE
 .in 4
 .nf
-more file ...
+more [file ...]
 .fi
 .sh DESCRIPTION
 .in 4
 A file that fits on the screen is printed as it is. A longer one is
 shown on the screen of its own, with a prompt on the last line that says
 how far through it you are. Long lines wrap, and a tab goes to the next
-multiple of 8. The screen's size is LINES and COLUMNS.
+multiple of 8. The screen's size is LINES and COLUMNS. Without a file it
+shows its input, as in ls | more.
 .sh KEYS
 .in 4
 .nf

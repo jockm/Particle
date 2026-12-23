@@ -38,6 +38,7 @@ asm void HwUnmask();
 asm void HwInstallNotify();
 asm u32 HwTicks();
 asm u32 HwComing();
+asm void HwForgetComing();
 asm void HwReset(u32 core);
 asm void HwToTask(u32 t);
 asm void HwToKernel(u32 t);
@@ -157,8 +158,14 @@ u8 outBytes[2048];
 
 // Each process's open files: the ThinServer driver's handle, 0 when the
 // slot is free; the process's handle is the slot + 1
+//
+// Two slots after those are the process's input and output when they aren't
+// the console's (a file or a pipe; phase 12, step 2). No handle names them.
 const u32 FilesEach = 8;
-u32 procFile[160];                      // MaxProcs * FilesEach
+const u32 InSlot = 8;
+const u32 OutSlot = 9;
+const u32 SlotsEach = 10;
+u32 procFile[200];                      // MaxProcs * SlotsEach
 
 // The I/O core's ticks (PM-637), when the kernel uses ThinServer. Without
 // them the kernel polls the console rather than sleeping, as console input
@@ -588,7 +595,17 @@ void consoleStop(u32 c) {
     }
     u32 owner = consoleOwner;
     if (procState[owner] == ProcFree) return;
-    kill(owner, stopAsked[owner] != 0);
+    u32 job = procJob[owner];
+    if (job == 0) {
+        kill(owner, stopAsked[owner] != 0);
+        return;
+    }
+    // A pipeline: every program of it
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (isProc(p) && procState[p] != ProcFree && procJob[p] == job) {
+            kill(p, stopAsked[p] != 0);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -601,6 +618,11 @@ void consoleStop(u32 c) {
 
 // What nextPending gives when nothing waits but a task can go on
 const u32 NothingYet = 0xFF;
+
+// Whether a message is said to be coming that isn't there, and since when
+const u32 ComingTicks = 2;
+bool comingSeen = false;
+u32 comingSince = 0;
 
 // Whether a worker's notify waits (MBOX traps masked)
 bool anyPending() {
@@ -651,10 +673,20 @@ u32 nextPending() {
             return 1;
         }
         if (HwComing() != 0) {
-            // Coming, not there yet: its words come soon after the notify
+            // Coming, not there yet: its words come soon after the notify.
+            // One that hasn't come for ComingTicks was miscounted, and the
+            // console mustn't wait for it.
+            if (!comingSeen) {
+                comingSeen = true;
+                comingSince = HwTicks();
+            } else if (HwTicks() - comingSince >= ComingTicks) {
+                HwForgetComing();
+                comingSeen = false;
+            }
             HwUnmask();
             continue;
         }
+        comingSeen = false;
         HwUnmask();
         pollConsole();
         if (readRoom[consoleOwner] != 0 && inCount > 0) return 0;
@@ -1119,6 +1151,12 @@ void started(u32 core, u32 bytes) {
     procState[core] = ProcRunning;
     running = running + 1;
     procRan[core] = true;
+    if (heldExit[core]) {
+        // The program that ran here before, in a pipeline still running
+        putExit(core, heldStatus[core], heldPc[core]);
+        heldExit[core] = false;
+    }
+    procJob[core] = 0;
     if (!procBackground[core]) consoleOwner = core;
     putProc(core);
     puts(": started, ");
@@ -1313,6 +1351,16 @@ void checkLog() {
 // A stop for process `core`: a sleep or a log read it waits in ends, with
 // PmErrInterrupted
 void wakeForStop(u32 core) {
+    if (pipeWait[core] != PipeNoWait) {
+        u32 how = pipeWait[core];
+        pipeWait[core] = PipeNoWait;
+        procState[core] = ProcRunning;
+        if (how == PipeWaitRead) {
+            reply(core, pipeWaitHead[core], 0, abi.PmErrInterrupted, 0);
+        } else {
+            reply(core, pipeWaitHead[core], pipeWaitBytes[core], 0, 0);     // It is in the pipe
+        }
+    }
     if (sleepTicks[core] != 0) {
         sleepTicks[core] = 0;
         procState[core] = ProcRunning;
@@ -1322,6 +1370,320 @@ void wakeForStop(u32 core) {
         logReader = 0;
         procState[core] = ProcRunning;
         reply(core, logReadHead, 0, abi.PmErrInterrupted, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Jobs: the programs of a pipeline (phase 12, step 2; PM-725)
+// ---------------------------------------------------------------------------
+
+// A process's job (0: none), how many jobs there have been, and the newest
+// each process has started
+u32 procJob[20];
+u32 jobs = 0;
+u32 newestJob[20];
+
+// Exits not yet reported: a pipeline's come when the last of its programs
+// has ended, so they don't land in the middle of what another one shows
+bool heldExit[20];
+u32 heldStatus[20];
+u32 heldPc[20];
+
+// Whether process `p` is in the job that has the console
+bool inJob(u32 p) {
+    return procJob[p] != 0 && procJob[p] == procJob[consoleOwner];
+}
+
+// Whether what process `p` prints is shown: it has the console, or it is in
+// the job that has it, or it started that job (the shell, whose own command
+// may be in it), or it may print anyway
+bool mayPrint(u32 p) {
+    return p == consoleOwner || procOutput[p] || inJob(p) ||
+           (procJob[consoleOwner] != 0 && procParent[consoleOwner] == p);
+}
+
+// A running process of `core`'s job other than `core`, one that waits for
+// the keys if there is one; 0 when there is none
+u32 jobMate(u32 core) {
+    u32 mate = 0;
+    if (procJob[core] == 0) return 0;
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (p != core && isProc(p) && procState[p] != ProcFree && procJob[p] == procJob[core] &&
+            (mate == 0 || readRoom[p] != 0)) {
+            mate = p;
+        }
+    }
+    return mate;
+}
+
+// Who has the console after `core`, which had it and has ended
+u32 nextOwner(u32 core) {
+    u32 mate = jobMate(core);
+    if (mate != 0) return mate;
+    return procParent[core];
+}
+
+void sayExit(u32 core, u32 status, u32 pc) {
+    if (jobMate(core) != 0) {
+        heldExit[core] = true;
+        heldStatus[core] = status;
+        heldPc[core] = pc;
+        return;
+    }
+    sayHeld(core);
+    putExit(core, status, pc);
+}
+
+// The exits held for `core`'s job, once none of its programs runs
+void sayHeld(u32 core) {
+    if (jobMate(core) != 0) return;
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (heldExit[p] && procJob[p] == procJob[core]) {
+            heldExit[p] = false;
+            putExit(p, heldStatus[p], heldPc[p]);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pipes, and a program's input and output (phase 12, step 2; PM-725, PM-726)
+// ---------------------------------------------------------------------------
+
+// A pipe is a ring in core 0's heap. A write is taken whole, always: the
+// writer's answer waits while more than PipeHold bytes are there, so each
+// process has at most one write past that, and the ring has room for one
+// from each.
+const u32 MaxPipes = 16;
+const u32 PipeHold = 4096;
+const u32 PipeBytes = PipeHold + (LastWorker - 1 + MaxTasks) * DataBytes;
+u32 pipeMem[16];                        // Its ring; 0: the pipe is free
+u32 pipeHead[16];
+u32 pipeCount[16];
+bool pipeReadOpen[16];
+bool pipeWriteOpen[16];
+
+// What a process waits for in a pipe, which pipe, its request's header, and
+// a read's room or a write's bytes
+const u32 PipeNoWait = 0;
+const u32 PipeWaitRead = 1;
+const u32 PipeWaitWrite = 2;            // PmCallWrite
+const u32 PipeWaitOutput = 3;           // A console write that goes to the pipe
+u32 pipeWait[20];
+u32 pipeWaitOn[20];
+u32 pipeWaitHead[20];
+u32 pipeWaitBytes[20];
+
+void servePipe(u32 core, u32 head) {
+    u32 a = 0;
+    u32 b = 0;
+    for (u32 i : 0..FilesEach) {
+        if (procKind[core * SlotsEach + i] != 0) continue;
+        if (a == 0) {
+            a = i + 1;
+        } else if (b == 0) {
+            b = i + 1;
+        }
+    }
+    if (b == 0) {
+        reply(core, head, 0, abi.DeviceErrFailed, 0);
+        return;
+    }
+    u32 k = 0;
+    while (k < MaxPipes && pipeMem[k] != 0) k = k + 1;
+    u32 mem = 0;
+    if (k < MaxPipes) mem = HwAlloc(PipeBytes);
+    if (mem == 0) {
+        reply(core, head, 0, abi.PmErrNoMemory, 0);
+        return;
+    }
+    pipeMem[k] = mem;
+    pipeHead[k] = 0;
+    pipeCount[k] = 0;
+    pipeReadOpen[k] = true;
+    pipeWriteOpen[k] = true;
+    procFile[core * SlotsEach + a - 1] = k;
+    procKind[core * SlotsEach + a - 1] = HPipeRead;
+    procFile[core * SlotsEach + b - 1] = k;
+    procKind[core * SlotsEach + b - 1] = HPipeWrite;
+    reply(core, head, a | (b << 8), 0, 0);
+}
+
+// Whether process `core` can give its handle `h` to a program it runs, as
+// its input or its output (`end`: the pipe's end that fits); 0 is none
+bool givable(u32 core, u32 h, u32 end) {
+    if (h == 0) return true;
+    u32 s = slotOf(core, h);
+    if (s == 0) return false;
+    u32 kind = procKind[s - 1];
+    return kind == HFile || kind == end || (kind == HClock && end == HPipeRead);
+}
+
+// Process `from`'s handle `h` becomes process `to`'s slot `slot`
+void moveSlot(u32 from, u32 h, u32 to, u32 slot) {
+    u32 s = from * SlotsEach + h - 1;
+    u32 d = to * SlotsEach + slot;
+    procFile[d] = procFile[s];
+    procPos[d] = procPos[s];
+    procDev[d] = procDev[s];
+    procKind[d] = procKind[s];
+    procFile[s] = 0;
+    procKind[s] = 0;
+}
+
+// Up to `room` of pipe `k`'s bytes, as `core`'s answer; then the writers
+// held go on if there is room again
+void pipeGive(u32 core, u32 head, u32 k, u32 room) {
+    u32 n = pipeCount[k];
+    if (n > room) n = room;
+    for (u32 i : 0..n) {
+        replyBytes[i] = peek8(pipeMem[k] + pipeHead[k]);
+        pipeHead[k] = pipeHead[k] + 1;
+        if (pipeHead[k] == PipeBytes) pipeHead[k] = 0;
+    }
+    pipeCount[k] = pipeCount[k] - n;
+    reply(core, head, n, 0, n);
+    if (pipeCount[k] > PipeHold) return;
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (pipeWait[p] >= PipeWaitWrite && pipeWaitOn[p] == k) {
+            pipeWait[p] = PipeNoWait;
+            procState[p] = ProcRunning;
+            reply(p, pipeWaitHead[p], pipeWaitBytes[p], 0, 0);
+        }
+    }
+}
+
+void servePipeRead(u32 core, u32 head, u32 k, u32 room) {
+    u32 n = room;
+    if (n > DataBytes) n = DataBytes;
+    if (n == 0 || pipeCount[k] > 0) {
+        pipeGive(core, head, k, n);
+    } else if (!pipeWriteOpen[k]) {
+        reply(core, head, 0, 0, 0);                             // The end
+    } else if (stopAsked[core] != 0) {
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+    } else {
+        procState[core] = ProcWaitingForOs;
+        pipeWait[core] = PipeWaitRead;
+        pipeWaitOn[core] = k;
+        pipeWaitHead[core] = head;
+        pipeWaitBytes[core] = n;
+    }
+}
+
+// The request's first `bytes` bytes into pipe `k`; `output`: they are what
+// the program prints
+void servePipeWrite(u32 core, u32 head, u32 k, u32 bytes, bool output) {
+    if (!pipeReadOpen[k]) {
+        reply(core, head, 0, abi.PmErrPipeClosed, 0);
+        if (output) stopWriter(core);
+        return;
+    }
+    u32 at = pipeHead[k] + pipeCount[k];
+    if (at >= PipeBytes) at = at - PipeBytes;
+    for (u32 i : 0..bytes) {
+        poke8(pipeMem[k] + at, reqByte(i));
+        at = at + 1;
+        if (at == PipeBytes) at = 0;
+    }
+    pipeCount[k] = pipeCount[k] + bytes;
+    if (pipeCount[k] > 0) {
+        for (u32 p : FirstWorker..MaxProcs) {
+            if (pipeWait[p] == PipeWaitRead && pipeWaitOn[p] == k) {
+                pipeWait[p] = PipeNoWait;
+                procState[p] = ProcRunning;
+                pipeGive(p, pipeWaitHead[p], k, pipeWaitBytes[p]);
+                break;
+            }
+        }
+    }
+    if (pipeCount[k] <= PipeHold) {
+        reply(core, head, bytes, 0, 0);
+        return;
+    }
+    procState[core] = ProcWaitingForOs;
+    pipeWait[core] = PipeWaitWrite;
+    if (output) pipeWait[core] = PipeWaitOutput;
+    pipeWaitOn[core] = k;
+    pipeWaitHead[core] = head;
+    pipeWaitBytes[core] = bytes;
+}
+
+// A program whose output nothing reads any more is stopped, as few look at
+// what a print answers: `core`'s, or its parent's when it is a spawned process
+void stopWriter(u32 core) {
+    u32 w = writerOf(core);
+    if (procState[w] != ProcFree && stopAsked[w] == 0) kill(w, false);
+}
+
+// An end of pipe `k` is closed (one process at a time has each)
+void closePipeEnd(u32 k, bool read) {
+    if (read) {
+        pipeReadOpen[k] = false;
+        pipeCount[k] = 0;
+    } else {
+        pipeWriteOpen[k] = false;
+    }
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (pipeWait[p] == PipeNoWait || pipeWaitOn[p] != k) continue;
+        u32 how = pipeWait[p];
+        if (read != (how >= PipeWaitWrite)) continue;
+        pipeWait[p] = PipeNoWait;
+        procState[p] = ProcRunning;
+        if (how == PipeWaitRead) {
+            reply(p, pipeWaitHead[p], 0, 0, 0);                 // The end
+        } else {
+            reply(p, pipeWaitHead[p], 0, abi.PmErrPipeClosed, 0);
+            if (how == PipeWaitOutput) stopWriter(p);
+        }
+    }
+    if (!pipeReadOpen[k] && !pipeWriteOpen[k]) {
+        HwFree(pipeMem[k]);
+        pipeMem[k] = 0;
+    }
+}
+
+// A read from slot `s` (index + 1) of process `core`
+void serveReadSlot(u32 core, u32 head, u32 s, u32 room) {
+    u32 kind = procKind[s - 1];
+    u32 dh = procFile[s - 1];
+    u32 d = procDev[s - 1];
+    if (kind == HClock) {
+        serveClockRead(core, head, s, room);
+    } else if (kind == HDir) {
+        reply(core, head, 0, abi.DeviceErrContainer, 0);
+    } else if (kind == HPipeRead) {
+        servePipeRead(core, head, dh, room);
+    } else if (kind != HFile) {
+        reply(core, head, 0, abi.PmErrBadHandle, 0);
+    } else if (isTask(core)) {
+        serveReadTask(core, d, dh, room);
+    } else if (d != 0) {
+        serveReadDrv(core, head, d, dh, room);
+    } else {
+        serveRead(core, head, dh, room);
+    }
+}
+
+// What `core` prints, the request's first `bytes` bytes, to the file or the
+// pipe that is process `w`'s output (`core`, or the parent it was spawned by)
+void serveOutput(u32 core, u32 head, u32 w, u32 bytes) {
+    u32 s = w * SlotsEach + OutSlot;
+    if (procKind[s] == HPipeWrite) {
+        servePipeWrite(core, head, procFile[s], bytes, true);
+        return;
+    }
+    for (u32 i : 0..bytes) {
+        outBytes[i] = reqByte(i);
+    }
+    (u32 n, u32 err) = devWrite(procDev[s], procFile[s], outBytes[..bytes]);
+    if (err == abi.DeviceErrNone && n < bytes) err = abi.DeviceErrFull;
+    reply(core, head, n, err, 0);
+    if (err != abi.DeviceErrNone && stopAsked[w] == 0) {
+        putProc(w);
+        puts(": its output can't be written (error ");
+        putDec(err);
+        puts("), so it is stopped\n");
+        stopWriter(core);
     }
 }
 
@@ -1520,9 +1882,11 @@ const u32 NsConsole = 7;                // /device/thinsrv/console
 const u32 HFile = 1;
 const u32 HDir = 2;
 const u32 HClock = 3;
-u32 procKind[160];
-u32 procPos[160];
-u32 procDev[160];                       // An HFile's device: 0 ThinServer, or a loaded driver
+const u32 HPipeRead = 4;                // A pipe's ends: procFile is the pipe
+const u32 HPipeWrite = 5;
+u32 procKind[200];
+u32 procPos[200];
+u32 procDev[200];                       // An HFile's device: 0 ThinServer, or a loaded driver
 
 // The device of the last path classify found NsFiles for
 u32 nsDev = 0;
@@ -1738,7 +2102,7 @@ void inheritCwd(u32 p, u32 parent) {
 // The slot of process `core`'s handle `h` (index + 1), or 0
 u32 slotOf(u32 core, u32 h) {
     if (h == 0 || h > FilesEach) return 0;
-    u32 s = core * FilesEach + h - 1;
+    u32 s = core * SlotsEach + h - 1;
     if (procKind[s] == 0) return 0;
     return s + 1;
 }
@@ -1758,10 +2122,10 @@ u32 fileOf(u32 core, u32 h) {
 (u32, u32) openFile(u32 core, u32 bytes, u32 flags) {
     u32 free = 0;
     for (u32 i : 0..FilesEach) {
-        if (free == 0 && procKind[core * FilesEach + i] == 0) free = i + 1;
+        if (free == 0 && procKind[core * SlotsEach + i] == 0) free = i + 1;
     }
     if (free == 0) return (0, abi.DeviceErrFailed);
-    u32 s = core * FilesEach + free - 1;
+    u32 s = core * SlotsEach + free - 1;
     takeReq(0, bytes);
     u32 ns = lookup(core);
     bool create = (flags & abi.PmOpenCreate) != 0;
@@ -1804,6 +2168,7 @@ u32 closeSlot(u32 s) {
         procFile[s - 1] = 0;
         return devClose(procDev[s - 1], dh);
     }
+    if (kind == HPipeRead || kind == HPipeWrite) closePipeEnd(procFile[s - 1], kind == HPipeRead);
     return abi.DeviceErrNone;
 }
 
@@ -2218,7 +2583,7 @@ void serveProcesses(u32 core, u32 head, u32 room) {
     for (u32 c : FirstWorker..MaxProcs) {
         if (isProc(c) && procState[c] != ProcFree && n + each <= room && n + each <= DataBytes) {
             u32 flags = 0;
-            if (consoleOwner == c) flags = flags | abi.PmProcFlagForeground;
+            if (consoleOwner == c || inJob(c)) flags = flags | abi.PmProcFlagForeground;
             if (stopAsked[c] != 0) flags = flags | abi.PmProcFlagStopAsked;
             if (procOutput[c]) flags = flags | abi.PmProcFlagOutput;
             if (procWin[c]) flags = flags | abi.PmProcFlagWindow;
@@ -2249,8 +2614,9 @@ void serveProcesses(u32 core, u32 head, u32 room) {
 
 // A process ended: its files are closed (PM-639)
 void closeFiles(u32 core) {
-    for (u32 i : 0..FilesEach) {
-        u32 s = core * FilesEach + i;
+    pipeWait[core] = PipeNoWait;
+    for (u32 i : 0..SlotsEach) {
+        u32 s = core * SlotsEach + i;
         if (procKind[s] != 0) closeSlot(s + 1);
     }
 }
@@ -2293,12 +2659,16 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
         u32 w = writerOf(core);
+        if (procKind[w * SlotsEach + OutSlot] != 0) {
+            serveOutput(core, head, w, bytes);
+            return;
+        }
         if (procWin[w]) {
             for (u32 i : 0..bytes) {
                 echoBuf[i] = reqByte(i);
             }
             winWrite(w, echoBuf, bytes);
-        } else if (w == consoleOwner || procOutput[w]) {
+        } else if (mayPrint(w)) {
             for (u32 i : 0..bytes) {
                 conPutc(reqByte(i));
             }
@@ -2310,7 +2680,12 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         // ended): the stub stops the program at the end of this call, or a
         // program that takes stops sees it (PM-643)
         reply(core, head, 0, abi.PmErrInterrupted, 0);
+    } else if (call == abi.PmCallConsoleRead && (a2 & abi.PmReadKeys) == 0 &&
+               procKind[core * SlotsEach + InSlot] != 0) {
+        serveReadSlot(core, head, core * SlotsEach + InSlot + 1, a4);
     } else if (call == abi.PmCallConsoleRead) {
+        // In a pipeline the keys go to the program that reads them
+        if (inJob(core) && readRoom[consoleOwner] == 0) consoleOwner = core;
         // Waits for input (and for the console) in the main loop
         procState[core] = ProcWaitingForOs;
         readHeader[core] = head;
@@ -2399,20 +2774,11 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             reply(core, head, 0, closeSlot(s), 0);
         }
     } else if (call == abi.PmCallRead) {
-        u32 dh = fileOf(core, a2);
         u32 s = slotOf(core, a2);
-        if (s != 0 && procKind[s - 1] == HClock) {
-            serveClockRead(core, head, s, a4);
-        } else if (s != 0 && procKind[s - 1] == HDir) {
-            reply(core, head, 0, abi.DeviceErrContainer, 0);
-        } else if (dh == 0) {
+        if (s == 0) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
-        } else if (isTask(core)) {
-            serveReadTask(core, fileDev, dh, a4);
-        } else if (fileDev != 0) {
-            serveReadDrv(core, head, fileDev, dh, a4);
         } else {
-            serveRead(core, head, dh, a4);
+            serveReadSlot(core, head, s, a4);
         }
     } else if (call == abi.PmCallWrite) {
         u32 dh = fileOf(core, a2);
@@ -2421,9 +2787,12 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         for (u32 i : 0..bytes) {
             outBytes[i] = reqByte(i);
         }
-        if (dh == 0) {
+        u32 ps = slotOf(core, a2);
+        if (ps != 0 && procKind[ps - 1] == HPipeWrite) {
+            servePipeWrite(core, head, procFile[ps - 1], bytes, false);
+        } else if (dh == 0) {
             u32 err = abi.PmErrBadHandle;
-            if (slotOf(core, a2) != 0) err = abi.DeviceErrReadOnly;
+            if (ps != 0) err = abi.DeviceErrReadOnly;
             reply(core, head, 0, err, 0);
         } else {
             (u32 n, u32 err) = devWrite(fileDev, dh, outBytes[..bytes]);
@@ -2476,7 +2845,12 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         if (bytes > kept * 4) bytes = kept * 4;
         serveConsole(core, head, bytes, a4);
     } else if (call == abi.PmCallConsoleMode) {
-        if (a2 != abi.PmConsoleNormal && a2 != abi.PmConsoleRaw) {
+        if (a2 == abi.PmConsoleAsk) {
+            u32 is = conMode[core];
+            if (procKind[core * SlotsEach + InSlot] != 0) is = is | abi.PmConsoleGivenIn;
+            if (procKind[writerOf(core) * SlotsEach + OutSlot] != 0) is = is | abi.PmConsoleGivenOut;
+            reply(core, head, is, 0, 0);
+        } else if (a2 != abi.PmConsoleNormal && a2 != abi.PmConsoleRaw) {
             reply(core, head, 0, abi.PmErrBadArgument, 0);
         } else {
             u32 was = conMode[core];
@@ -2501,7 +2875,22 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             cmdBuf[i] = reqByte(i);
         }
         bool win = (a2 & abi.PmRunWindow) != 0;
+        u32 give = (a2 >> abi.PmRunInShift) & 0xFF;
+        u32 take = (a2 >> abi.PmRunOutShift) & 0xFF;
+        if (!givable(core, give, HPipeRead) || !givable(core, take, HPipeWrite)) {
+            reply(core, head, 0, abi.PmErrBadHandle, 0);
+            return;
+        }
         (u32 target, u32 err) = runCommand(n, core, (a2 & abi.PmRunBackground) != 0 || win);
+        if (err == abi.DeviceErrNone) {
+            if (give != 0) moveSlot(core, give, target, InSlot);
+            if (take != 0) moveSlot(core, take, target, OutSlot);
+            if ((a2 & abi.PmRunJobNew) != 0) {
+                jobs = jobs + 1;
+                newestJob[core] = jobs;
+            }
+            if ((a2 & (abi.PmRunJobNew | abi.PmRunJobJoin)) != 0) procJob[target] = newestJob[core];
+        }
         if (err == abi.DeviceErrNone && win) {
             // Titled by its name (PM-664): the first argument, without its path
             u32 from = target * ArgBytes;
@@ -2623,6 +3012,8 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             waitHeader[core] = head;
             waitTarget[core] = a2;
         }
+    } else if (call == abi.PmCallPipe) {
+        servePipe(core, head);
     } else if (call == abi.PmCallSleep) {
         serveSleep(core, head, a2);
     } else if (call == abi.PmCallLogRead) {
@@ -2649,7 +3040,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             } else if ((a3 & abi.PmFgMute) != 0) {
                 // bg: muted, and the console comes back if it had it
                 procOutput[a2] = false;
-                if (consoleOwner == a2) consoleOwner = core;
+                if (consoleOwner == a2 || inJob(a2)) consoleOwner = core;
             } else {
                 // fg: the keyboard and the only output
                 for (u32 p : 0..MaxProcs) {
@@ -2680,6 +3071,13 @@ void serveConsoleRead() {
     u32 n = takeInput(readRoom[core]);
     readRoom[core] = 0;
     procState[core] = ProcRunning;
+    // Another program of a pipeline that waits for the keys has them next
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (p != core && inJob(p) && procState[p] != ProcFree && readRoom[p] != 0) {
+            consoleOwner = p;
+            break;
+        }
+    }
     reply(core, readHeader[core], n, 0, n);
 }
 
@@ -2703,6 +3101,7 @@ void kill(u32 core, bool force) {
         taskFinish(core, abi.PmExitStopped, false);
         putProc(core);
         puts(": ended (kill --force)\n");
+        sayHeld(core);
         return;
     }
     // A core still loading (a load that failed part way) only a reset frees
@@ -2722,6 +3121,7 @@ void kill(u32 core, bool force) {
         ended(core, abi.PmExitStopped);
         putProc(core);
         puts(": reset (kill --force)\n");
+        sayHeld(core);
         return;
     }
     if (readRoom[core] != 0) {
@@ -2904,7 +3304,7 @@ void ended(u32 core, u32 status) {
             reply(c, head, status, 0, 0);
         }
     }
-    if (consoleOwner == core) consoleOwner = procParent[core];
+    if (consoleOwner == core) consoleOwner = nextOwner(core);
     procOutput[core] = false;
     spawnEnded(core);
     uiWaiting[core] = false;
@@ -2940,6 +3340,11 @@ void serveExit(u32 core, u32 notify) {
     ended(core, status);
     conMode[core] = abi.PmConsoleNormal;
     running = running - 1;
+    sayExit(core, status, pc);
+}
+
+// "worker 2: exit 0x...", or how it was stopped
+void putExit(u32 core, u32 status, u32 pc) {
     putProc(core);
     puts(": ");
     if (status == abi.PmExitStopped) {
@@ -3969,13 +4374,7 @@ void taskFinish(u32 p, u32 status, bool report) {
     procState[p] = ProcFree;
     running = running - 1;
     ended(p, status);
-    if (!report) return;
-    putProc(p);
-    puts(": ");
-    if (status == abi.PmExitStopped) puts("stopped, ");
-    puts("exit ");
-    putHex(status);
-    puts("\n");
+    if (report) sayExit(p, status, 0);
 }
 
 // The running task's ModuleMain has returned `status` (kernel_hw.asm's
@@ -4795,7 +5194,7 @@ u32 main() {
         conMode[p] = abi.PmConsoleNormal;
         stopAsked[p] = 0;
     }
-    for (u32 i : 0..MaxProcs * FilesEach) {
+    for (u32 i : 0..MaxProcs * SlotsEach) {
         procFile[i] = 0;
         procKind[i] = 0;
     }

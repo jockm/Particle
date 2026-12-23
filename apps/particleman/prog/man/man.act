@@ -2,7 +2,8 @@
 // man (phase 11; PM-703): the manual. Each page is a runoff source,
 // /boot/doc/<topic>.rof, formatted with the roff package and shown a
 // screen at a time with the pager package (as more shows a file); a page
-// that fits on the screen is printed as it is. With no topic, it lists the
+// that fits on the screen is printed as it is, and so is any page when the
+// output isn't the console (`man wc | grep line`). With no topic, it lists the
 // pages there are.
 //
 //   man [topic ...]
@@ -91,7 +92,7 @@ u32 list() {
 }
 
 // Formats the page for `topic` into lines: the error
-u32 format(string topic, u32 width) {
+u32 format(string topic, u32 width, bool bold) {
     path = Dir;
     path.concat("/");
     path.concat(topic);
@@ -99,7 +100,7 @@ u32 format(string topic, u32 width) {
     text.Reader r;
     u32 e = r.open(path);
     if (e != 0) return e;
-    f.start(width, true, keepLine);
+    f.start(width, bold, keepLine);
     while (r.line(source)) {
         f.feed(source);
     }
@@ -116,8 +117,9 @@ u32 main() {
     lines = string.createArray(64);
     count = 0;
     u32 status = 0;
+    bool plain = particleman.outputGiven();
     for (u32 i : 1..n) {
-        u32 e = format(args[i], width);
+        u32 e = format(args[i], width, !plain);
         if (e != 0) {
             pager.close();
             if (e == abi.DeviceErrNotFound) {
@@ -132,7 +134,7 @@ u32 main() {
             continue;
         }
         u32 what = pager.Next;
-        if (count < rows && n == 2) {
+        if (plain || (count < rows && n == 2)) {
             for (u32 k : 0..count) {
                 term.puts(lines[k]);
                 term.newline();

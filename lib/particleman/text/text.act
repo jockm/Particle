@@ -64,6 +64,7 @@ pub const u8 CtrlD = 4;
 pub type Reader {
     u32 handle;
     bool fromConsole;
+    bool typed;             // From the keys: Ctrl-D ends it
     bool ended;
     u32 at;
     u32 n;
@@ -83,9 +84,11 @@ pub u32 Reader.open(string path) {
     return e;
 }
 
-// Reads what is typed at the console
+// Reads what is typed at the console, or the file or the pipe the program
+// was given as its input (`a | b`, `b < file`)
 pub void Reader.console() {
     this.fromConsole = true;
+    this.typed = !particleman.inputGiven();
     this.ended = false;
     this.at = 0;
     this.n = 0;
@@ -110,7 +113,7 @@ pub u32 Reader.byte() {
             (got, _) = particleman.read(this.buf);
             // Ctrl-D ends the input: what came before it in the read counts
             for (u32 i : 0..got) {
-                if (this.buf[i] == CtrlD) {
+                if (this.typed && this.buf[i] == CtrlD) {
                     got = i;
                     this.ended = true;
                     break;

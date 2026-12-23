@@ -36,6 +36,25 @@ pub (u32, u32) read(u8 buf[]) {
     return (r, e);
 }
 
+// Reads the keys, as read does, even when this program's input is a file or
+// a pipe (`a | more`: more's keys; phase 12, step 2)
+pub (u32, u32) readKeys(u8 buf[]) {
+    (u32 r, u32 e) = osCall(abi.PmCallConsoleRead, abi.PmReadKeys, buf, buf.len);
+    return (r, e);
+}
+
+// Whether this program's input is a file or a pipe (`a | b`, `b < file`)
+pub bool inputGiven() {
+    (u32 r, _) = osCall(abi.PmCallConsoleMode, abi.PmConsoleAsk, 0, 0);
+    return (r & abi.PmConsoleGivenIn) != 0;
+}
+
+// Whether its output goes to a file or a pipe (`a | b`, `a > file`)
+pub bool outputGiven() {
+    (u32 r, _) = osCall(abi.PmCallConsoleMode, abi.PmConsoleAsk, 0, 0);
+    return (r & abi.PmConsoleGivenOut) != 0;
+}
+
 // The console's mode for this process (abi.PmConsoleNormal or
 // abi.PmConsoleRaw, PM-640): the mode it had
 pub (u32, u32) consoleMode(u32 mode) {
@@ -336,4 +355,12 @@ pub u32 sleep(u32 ms) {
 pub (u32, u32) readLog(u8 buf[], u32 flags) {
     (u32 r, u32 e) = osCall(abi.PmCallLogRead, flags, buf, buf.len);
     return (r, e);
+}
+
+// Makes a pipe (phase 12, step 2): the handle of the end to read, the handle
+// of the end to write, and the error. runLine's flags give an end to a
+// program (abi.PmRunInShift, abi.PmRunOutShift).
+pub (u32, u32, u32) pipe() {
+    (u32 r, u32 e) = osCall(abi.PmCallPipe, 0, 0, 0);
+    return (r & 0xFF, (r >> 8) & 0xFF, e);
 }

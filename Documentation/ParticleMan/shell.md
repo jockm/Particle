@@ -8,7 +8,7 @@ Sections are numbered across all the ParticleMan documents, so a number such as 
 
 ## 12. The shell
 
-`shell.mod` is a small Unix- or DOS-like shell. First it must launch programs and scripts and redirect input and output; later, sequential pipelines, parallel pipelines (one stage per core, joined by channels the kernel routes with `CONFIG`), and scripting (expressions, `if`/`else`/`endif`, `while`/`loop`).
+`shell.mod` is a small Unix- or DOS-like shell. It launches programs and scripts, redirects input and output, and runs pipelines (one program per core, joined by buffers in the kernel; PM-725); later, scripting (expressions, `if`/`else`/`endif`, `while`/`loop`).
 
 Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 
@@ -70,5 +70,24 @@ As built (phase 8, step 2), the file commands, on any path the kernel resolves (
 | `write <file> <text>`, `append <file> <text>` | The text as typed and a newline; `write` replaces the file |
 | `cp <from> <to>`, `mv <from> <to>` | A file onto a file, or into a directory under its own name. `mv` renames; across devices it copies, then removes |
 | `console [device]` | The primary console's device, or moves it: `serial` or `thinsrv/console` (or `/device/serial`, `/device/thinsrv/console`); the old console gets a line saying where it went |
+
+As built (phase 12, step 2; PM-725 to PM-727), pipelines and files:
+
+| Typed | What it does |
+|---|---|
+| `a \| b \| c` | Each program reads what the one before it prints. They run at once, each on its own worker (a mini program as a task), at most 8 |
+| `a > file`, `a >> file` | What `a` prints goes into the file: replacing it, or added to its end. In a pipeline, for the last command |
+| `a < file` | `a` reads the file instead of the keys. In a pipeline, for the first command |
+| `&a \| b > file` | The whole pipeline in the background: `[2] [3]` |
+
+* **Spaces** around `|`, `<`, `>` and `>>` aren't needed. There are no quotes yet, so an argument can't hold one of them; `write` and `append` take their text as typed, whatever is in it. A line is at most 256 bytes, and each program with its arguments 128.
+* **The shell's own commands** (`ls`, `cat`, `ps` and the rest) can be the first command only, and not in the background. Their error messages go to the console, not into the pipe. A program has no such second output: its messages go where its lines go.
+* **Too few workers:** nothing is started (`pipeline: it needs 4 workers, and 3 are free`). A program that isn't there stops the ones already started.
+* **The keys** go to the program that reads them: the first, usually, but in `cat file | more` it is `more`. Ctrl-C stops every program of the pipeline.
+* **A program whose reader has ended** is stopped the next time it prints (`exit 0x0000FF03`): `grep x big.txt | more`, then `q`.
+* **The exit lines** of a pipeline's programs come when the last of them has ended.
+* `wc`, `grep`, `roff`, `tail` and `more` read their input when they are given no file; `more` and `man` print plainly when their output isn't the console.
+
+The kernel's side is in [contracts.md](contracts.md#the-process-calls) (`PmCallPipe`, `PmCallRun`). `make test-particleman-pipe THINSRV=...` types about 60 of them.
 
 The test types them in a directory it makes, and checks each one's lines and errors. The file commands are built in, as this section lists them; the shell is about 28 KB now. `make test-particleman-shell THINSRV=...` boots a kernel without compiled-in programs, which reads a test `boot.cfg` (`apps/particleman/shell/boot.cfg`) and starts the shell, runs a test `boot.do` (a line of it fails), then types 91 commands at its prompt (the last 27 on the RAM disk, `/device/ram`, phase 8, step 3), and checks that `boot.do` ran once although the shell was started twice.
