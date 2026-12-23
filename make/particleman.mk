@@ -1062,25 +1062,30 @@ PM_PANO_NAME := particleman_$(PM_BOARD)$(if $(filter 1,$(PM_PANO_DDR)),_ddr)$(if
 # to 14 minutes) before the build fails
 PM_PANO_PLACEMENT   ?= 1
 PM_PANO_PAR_MINUTES ?= 45
+# Each build has a folder of its own in the VM: its shared folder can keep an
+# earlier build's xst and _ngo busy ("Text file busy"), so that they can't be
+# removed, nor the folder moved aside. The old ones can be deleted by hand.
+PM_PANO_FOLDER := $(PM_PANO_NAME)_$(shell date +%Y%m%d_%H%M%S)
 # The ISE build of a ParticleMan design: as the main Makefile's pano_build,
 # with the board's constraints (particleman_board.ucf, written beside the
 # design: its pins, and its clock constrained 1.25 times faster for margin,
 # PM-693). $(1) the design, $(2) where its .v and .ucf are, $(3) the top
 # module, $(4) other files the build needs, $(5) a folder whose rtl/ holds
 # more Verilog for it (MIG's controllers), sent as a tar stream (scp's SFTP
-# mode can't upload a folder to the VM's ssh server).
+# mode can't upload a folder to the VM's ssh server), $(6) the folder in the
+# VM it is built in (none: the design's name).
 define pm_pano_build
 	@mkdir -p $(PANO_BLD)
-	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/$(1)"
-	@scp -q $(2)/$(1).v $(2)/particleman_board.ucf $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(1)/
-	$(if $(5),@COPYFILE_DISABLE=1 tar -C $(5) --exclude '._*' -cf - rtl | $(PANO_SSH) "tar -C $(PANO_DIR)/$(1) -xf -")
-	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(1) (particleman_board.ucf, placement $(PM_PANO_PLACEMENT))"
-	@$(PANO_SSH) "cd $(PANO_DIR)/$(1) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' PANO_PLACEMENT='$(PM_PANO_PLACEMENT)' PANO_PAR_MINUTES='$(PM_PANO_PAR_MINUTES)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))" \
+	@$(PANO_SSH) "mkdir -p $(PANO_DIR)/$(or $(6),$(1))"
+	@scp -q $(2)/$(1).v $(2)/particleman_board.ucf $(PANO_SRC)/ise_build.sh $(4) $(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1))/
+	$(if $(5),@COPYFILE_DISABLE=1 tar -C $(5) --exclude '._*' -cf - rtl | $(PANO_SSH) "tar -C $(PANO_DIR)/$(or $(6),$(1)) -xf -")
+	@echo "==> Building $(1) for $(PANO_PART) in $(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1)) (particleman_board.ucf, placement $(PM_PANO_PLACEMENT))"
+	@$(PANO_SSH) "cd $(PANO_DIR)/$(or $(6),$(1)) && $(PANO_ENV) PANO_GENERICS='' PANO_TOP_MODULE='$(3)' PANO_PLACEMENT='$(PM_PANO_PLACEMENT)' PANO_PAR_MINUTES='$(PM_PANO_PAR_MINUTES)' bash ise_build.sh $(1) $(PANO_PART) particleman_board.ucf $(1).v$(if $(5), \$$(find rtl -name '*.v' ! -name '._*' | sort))" \
 	|| { echo "==> The build failed; its reports go to $(PANO_BLD) (with a timing report, if place and route got that far)"; \
-		$(PANO_SSH) "cd $(PANO_DIR)/$(1) && if [ -f $(1).ncd ] && [ ! -f $(1).twr ]; then . $(PANO_ISE)/settings64.sh > /dev/null; trce -intstyle silent -v 12 -o $(1).twr $(1).ncd $(1).pcf; fi; true"; \
-		for f in .syr .bld _map.mrp .par .unroutes .twr; do scp -q $(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$$f $(PANO_BLD)/ 2> /dev/null; done; \
+		$(PANO_SSH) "cd $(PANO_DIR)/$(or $(6),$(1)) && if [ -f $(1).ncd ] && [ ! -f $(1).twr ]; then . $(PANO_ISE)/settings64.sh > /dev/null; trce -intstyle silent -v 12 -o $(1).twr $(1).ncd $(1).pcf; fi; true"; \
+		for f in .syr .bld _map.mrp .par .unroutes .twr; do scp -q $(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1))/$(1)$$f $(PANO_BLD)/ 2> /dev/null; done; \
 		exit 1; }
-	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(1)/$(1)$(f)) $(PANO_BLD)/
+	@scp -q $(foreach f,.bit .syr _map.mrp .par .twr,$(PANO_HOST):$(PANO_DIR)/$(or $(6),$(1))/$(1)$(f)) $(PANO_BLD)/
 	@echo "$(PANO_BLD)/$(1).bit" > $(PANO_LAST)
 	@echo "==> Bitstream: $(PANO_BLD)/$(1).bit (reports beside it); make pano-prog loads it"
 endef
@@ -1167,10 +1172,7 @@ particleman-pano: test-particleman-kernel particleman-firmware
 	@echo "==> sv2v: $(PM_PANO_BLD)/particleman_core.v"
 	@$(SV2V) $(PM_PANO_BLD)/particleman_core.sv > $(PM_PANO_BLD)/particleman_core.v
 	@cat $(PM_PANO_BLD)/particleman_board.v $(PM_PANO_BLD)/particleman_core.v > $(PM_PANO_BLD)/$(PM_PANO_NAME).v
-	@# The VM's shared folder can keep the last build's xst and _ngo busy
-	@# ("Text file busy"), so the last build's folder is moved aside first
-	@$(PANO_SSH) "cd $(PANO_DIR) 2> /dev/null && if [ -d $(PM_PANO_NAME) ]; then mv $(PM_PANO_NAME) stale_$(PM_PANO_NAME)_$$(date +%s); fi; true"
-	$(call pm_pano_build,$(PM_PANO_NAME),$(PM_PANO_BLD),particleman_board,$(PM_PANO_FILES) $(PM_PANO_IO_FILES),$(if $(filter 1,$(PM_PANO_DDR)),$(PM_MIG_BLD)/user))
+	$(call pm_pano_build,$(PM_PANO_NAME),$(PM_PANO_BLD),particleman_board,$(PM_PANO_FILES) $(PM_PANO_IO_FILES),$(if $(filter 1,$(PM_PANO_DDR)),$(PM_MIG_BLD)/user),$(PM_PANO_FOLDER))
 	@echo "    ParticleMan, the kernel test, at $(PANO_CLOCK_HZ) Hz; console at $(PANO_BAUD) baud"
 
 # The kernel test on the hardware: the same design at 1 MHz (StubOS's

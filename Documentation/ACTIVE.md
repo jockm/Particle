@@ -29,6 +29,7 @@ Asked for by the user (22 Dec 2026).
 - [x] The hardware's value, psim, the kernel, the documents
 - [x] Tests in psim, and in Verilator with the value put into the generated design
 - [x] The tests on the Mac (`ghz_core_test.dart` failed once in the long run, most likely on its 30 s limit; alone it passes)
+- [x] The new kernel on the old bitstream: it says the number isn't said and uses 3 workers (PM-741); Ctrl-C ends a waiting `cat`
 - [ ] A board build with `PM_PANO_PLACEMENT=2`: with 1 the router got stuck (PM-742 A; boards.md); then on the board: the line with the cores, `list`, `ps`
 - [ ] Record; archive; next step from ROADMAP.md (the executable format)
 
