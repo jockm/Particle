@@ -775,6 +775,10 @@ u32 chanPeerIn[80];
 // A worker's program image, as its absolute path, for its processes' images
 const u32 ImagePathBytes = 128;
 u8 procImage[2048];                     // MaxCores * ImagePathBytes
+u8 imageFile[2048];                      // The file a program was loaded from, as
+                                        // ThinServer's path (MaxCores * ImagePathBytes),
+u32 procSum[16];                        // and its image's checksum: for its functions'
+                                        // names, when it faults (PM-744)
 
 // CONFIG: `from`'s channel `fromCh` sends to `to`'s channel `toCh`, and
 // that input's sender is `from` (mbox_design.md, part 6)
@@ -3571,6 +3575,7 @@ void serveExit(u32 core, u32 notify) {
         len = len - 1;
     }
     closeFiles(core);
+    if (isFault(status)) findFault(core, status & 15, pc);
     procState[core] = ProcFree;
     stopAsked[core] = 0;
     ended(core, status);
@@ -3579,16 +3584,195 @@ void serveExit(u32 core, u32 notify) {
     sayExit(core, status, pc);
 }
 
+// ---------------------------------------------------------------------------
+// The function a program faulted in (phase 12, step 8; PM-744; contracts.md,
+// "Images"): its file's names section, which is never loaded with it, is read
+// from ThinServer once it has faulted. A file without one, one that has changed
+// since the program was loaded, or a ThinServer that is away: no name, and the
+// report is as it was.
+// ---------------------------------------------------------------------------
+
+const u32 FaultNameBytes = 48;
+u8 faultName[768];                      // MaxCores * FaultNameBytes: NUL-ended, or empty
+u32 faultPast[16];                      // The PC's distance from the function's start
+const u32 MaxSections = 16;             // The most a file's table is read for
+const u32 MaxNamesBytes = 0x40000;      // The biggest names section read
+
+// The next `bytes` of open file `dh` (a multiple of 4) into core 0's memory
+// at `mem`; the error
+u32 readWords(u32 dh, u32 mem, u32 bytes) {
+    u32 done = 0;
+    u32 err = abi.DeviceErrNone;
+    while (done < bytes && err == abi.DeviceErrNone) {
+        u32 k = bytes - done;
+        if (k > DataBytes) k = DataBytes;
+        (u32 g, u32 e) = thinsrv.read(dh, outBytes[..k]);
+        u32 j = 0;
+        while (j + 3 < g) {
+            poke32(mem + done + j, outBytes[j] | (outBytes[j + 1] << 8) |
+                   (outBytes[j + 2] << 16) | (outBytes[j + 3] << 24));
+            j = j + 4;
+        }
+        done = done + g;
+        err = e;
+        if (g != k && err == abi.DeviceErrNone) err = abi.PmErrBadImage;
+    }
+    return err;
+}
+
+// The sum of the words of the `bytes` at `at` (Sum32, contracts.md)
+u32 sumWords(u32 at, u32 bytes) {
+    u32 sum = 0;
+    u32 i = 0;
+    while (i < bytes) {
+        sum = sum + peek32(at + i);
+        i = i + 4;
+    }
+    return sum;
+}
+
+// The `bytes` at offset `at` of open file `dh`, in core 0's heap; 0 when
+// they can't be read
+u32 readPart(u32 dh, u32 at, u32 bytes) {
+    u32 mem = HwAlloc(bytes);
+    if (mem == 0) return 0;
+    thinsrv.relocate(dh, at);
+    if (readWords(dh, mem, bytes) != abi.DeviceErrNone) {
+        HwFree(mem);
+        return 0;
+    }
+    return mem;
+}
+
+// The names section of open file `dh`, whose header is in imageHead, in
+// core 0's heap, checked, and its bytes; (0, 0) when there is none
+(u32, u32) readNames(u32 dh) {
+    u32 flags = headWord(abi.PmImageAbiVersionOffset / 4) >> 16;
+    if ((flags & abi.PmImageHasSections) == 0) return (0, 0);
+    u32 size = headWord(abi.PmImageSizeOffset / 4);
+    u32 fixed = readPart(dh, size, abi.PmSectionsFixedBytes);
+    if (fixed == 0) return (0, 0);
+    u32 count = peek32(fixed + abi.PmSectionsCountOffset);
+    HwFree(fixed);
+    if (count == 0 || count > MaxSections) return (0, 0);
+    u32 bytes = abi.PmSectionsFixedBytes + count * abi.PmSectionEntryBytes;
+    u32 table = readPart(dh, size, bytes);
+    if (table == 0) return (0, 0);
+    u32 at = 0;
+    u32 len = 0;
+    u32 sum = 0;
+    u32 check = peek32(table + abi.PmSectionsChecksumOffset);
+    if (sumWords(table, bytes) - check == check) {
+        for (u32 i : 0..count) {
+            u32 entry = table + abi.PmSectionsFixedBytes + i * abi.PmSectionEntryBytes;
+            if ((peek32(entry) & 0xFFFF) == abi.PmSectionKindNames && at == 0) {
+                at = peek32(entry + abi.PmSectionAtOffset);
+                len = peek32(entry + abi.PmSectionBytesOffset);
+                sum = peek32(entry + abi.PmSectionChecksumOffset);
+            }
+        }
+    }
+    HwFree(table);
+    if (at == 0 || len < abi.PmNamesFixedBytes || len % 4 != 0 || len > MaxNamesBytes) return (0, 0);
+    u32 names = readPart(dh, at, len);
+    if (names == 0) return (0, 0);
+    if (sumWords(names, len) != sum) {
+        HwFree(names);
+        return (0, 0);
+    }
+    return (names, len);
+}
+
+// Finds the function `core`'s program was in when trap `n` ended it at `pc`:
+// faultName and faultPast. After a TRAP the PC is the next instruction's,
+// which can be the next function's; a fault's is its own.
+void findFault(u32 core, u32 n, u32 pc) {
+    u32 out = core * FaultNameBytes;
+    faultName[out] = 0;
+    u32 from = core * ImagePathBytes;
+    if (imageFile[from] == 0 || !thinsrv.isUp()) return;
+    for (u32 i : 0..ImagePathBytes) {
+        libPath[i] = imageFile[from + i];
+    }
+    (u32 dh, u32 err) = thinsrv.open(libPath, false, abi.DeviceEntryRegular);
+    if (err != abi.DeviceErrNone) return;
+    (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
+    u32 base = headWord(abi.PmImageLoadAddressOffset / 4);
+    if (rerr != abi.DeviceErrNone || got != abi.PmImageHeaderBytes ||
+        headWord(0) != abi.PmImageMagic ||
+        headWord(abi.PmImageFileChecksumOffset / 4) != procSum[core] ||
+        pc < base || pc - base >= headWord(abi.PmImageSizeOffset / 4)) {
+        thinsrv.close(dh);
+        return;
+    }
+    (u32 names, u32 len) = readNames(dh);
+    thinsrv.close(dh);
+    if (names == 0) return;
+    // The last one that starts at the instruction or before it
+    u32 where = pc - base;
+    if (n != abi.PmVectorMisaligned && n != abi.PmVectorUndefined && where >= 2) where = where - 2;
+    u32 count = peek32(names + abi.PmNamesCountOffset);
+    u32 text = 0;
+    if (count <= (len - abi.PmNamesFixedBytes) / abi.PmNameEntryBytes) {
+        for (u32 i : 0..count) {
+            u32 entry = names + abi.PmNamesFixedBytes + i * abi.PmNameEntryBytes;
+            u32 at = peek32(entry + abi.PmNameAtOffset);
+            if (at > where) break;
+            text = peek32(entry + abi.PmNameTextOffset);
+            faultPast[core] = pc - base - at;
+        }
+    }
+    if (text != 0) {
+        u32 k = 0;
+        while (k + 1 < FaultNameBytes && text + k < len && peek8(names + text + k) != 0) {
+            faultName[out + k] = peek8(names + text + k);
+            k = k + 1;
+        }
+        faultName[out + k] = 0;
+    }
+    HwFree(names);
+}
+
+// " in rows+0x24", when the function is known
+void putFault(u32 core) {
+    u32 at = core * FaultNameBytes;
+    if (faultName[at] == 0) return;
+    puts(" in ");
+    while (faultName[at] != 0) {
+        putc(faultName[at]);
+        at = at + 1;
+    }
+    puts("+0x");
+    u32 shift = 28;
+    while (shift > 0 && (faultPast[core] >> shift) == 0) shift = shift - 4;
+    while (true) {
+        u32 d = (faultPast[core] >> shift) & 15;
+        if (d < 10) {
+            putc(48 + d);
+        } else {
+            putc(55 + d);
+        }
+        if (shift == 0) break;
+        shift = shift - 4;
+    }
+}
+
+// Whether exit status `status` says a trap ended it
+bool isFault(u32 status) {
+    return status > abi.PmExitTrapBase && status <= (abi.PmExitTrapBase | 15);
+}
+
 // "worker 2: exit 0x...", or how it was stopped
 void putExit(u32 core, u32 status, u32 pc) {
     putProc(core);
     puts(": ");
     if (status == abi.PmExitStopped) {
         puts("stopped, ");
-    } else if (status > abi.PmExitTrapBase && status <= (abi.PmExitTrapBase | 15)) {
+    } else if (isFault(status)) {
         putTrap(status & 15);
         puts(" at ");
         putHex(pc);
+        putFault(core);
         puts(", ended, ");
     }
     puts("exit ");
@@ -3982,21 +4166,7 @@ u32 libFind(u32 n, u32 major, u32 minor, u32 depth) {
     for (u32 w : 0..abi.PmImageHeaderBytes / 4) {
         poke32(mem + w * 4, headWord(w));
     }
-    u32 done = abi.PmImageHeaderBytes;
-    while (done < size && err == abi.DeviceErrNone) {
-        u32 k = size - done;
-        if (k > DataBytes) k = DataBytes;
-        (u32 g, u32 e) = thinsrv.read(dh, outBytes[..k]);
-        u32 j = 0;
-        while (j + 3 < g) {
-            poke32(mem + done + j, outBytes[j] | (outBytes[j + 1] << 8) |
-                   (outBytes[j + 2] << 16) | (outBytes[j + 3] << 24));
-            j = j + 4;
-        }
-        done = done + g;
-        err = e;
-        if (g != k && err == abi.DeviceErrNone) err = abi.PmErrBadImage;
-    }
+    err = readWords(dh, mem + abi.PmImageHeaderBytes, size - abi.PmImageHeaderBytes);
     thinsrv.close(dh);
     if (err != abi.DeviceErrNone || sum32(mem, size) != peek32(mem + abi.PmImageFileChecksumOffset)) {
         HwFree(mem);
@@ -4301,6 +4471,16 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
             procImage[img + i] = absPath[i];
         }
     }
+    // The file it is loaded from, for a fault report (findFault)
+    u32 fileLen = 0;
+    while (pathBuf[fileLen] != 0) fileLen = fileLen + 1;
+    imageFile[img] = 0;
+    if (fileLen < ImagePathBytes) {
+        for (u32 i : 0..fileLen + 1) {
+            imageFile[img + i] = pathBuf[i];
+        }
+    }
+    procSum[core] = headWord(abi.PmImageFileChecksumOffset / 4);
     procChild[core] = false;
     inheritCwd(core, parent);
     readRoom[core] = 0;

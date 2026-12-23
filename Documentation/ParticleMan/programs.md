@@ -190,7 +190,7 @@ The boot tree is made again from nothing by each `make particleman-boot-tree`, a
 
    or on the command line, `make particleman-sim PM_BOOT_FILES=../my_boot`. Its files and folders are copied the same way: `../my_boot/notes/n.txt` becomes `/boot/notes/n.txt`, and `../my_boot/prog/x.prg` becomes `/boot/prog/x.prg` (run as `x`). A file there replaces the built one of the same path, so `../my_boot/os/boot.do` or `../my_boot/os/boot.cfg` is a way to try your own without changing the checked-in ones. Keep the folder outside the checkout (or in a folder git ignores).
 
-A program you are writing is better as a standard program (above): it is built for you, each time. A program built some other way (a `.prg` from `pbuild --type program` and `pm_image.py extract` and `seal`, as the rule does) can go in your own folder.
+A program you are writing is better as a standard program (above): it is built for you, each time. A program built some other way (a `.prg` from `pbuild --type program` and `pm_image.py extract` and `seal`, as the rule does) can go in your own folder. With `pbuild --symbols FILE` and `pm_image.py seal --symbols FILE`, a fault report names the function.
 
 **What doesn't last.** `make particleman-sim` copies the boot tree to `build/particleman/sim_thinsrv/root` and serves that, starting afresh each run: what the shell writes there (`write`, `cp`, `mkdir`) is gone at the next run, and so is everything on the RAM disk. To keep a file, put it in one of the folders above.
 

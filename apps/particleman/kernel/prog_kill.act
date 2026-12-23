@@ -11,6 +11,8 @@
 //   deaf     masks MBOX traps and loops: Ctrl-C can't stop it ("still
 //            stopping"); a second Ctrl-C resets its core
 //   fault    reads a word at an odd address: fault 14, with its PC
+//   trap     a trap with no handler, the last instruction of its function
+//   late     as fault, once a line is typed
 //   raw      raw mode (PM-640): Ctrl-C comes as a byte; Ctrl-\ stops it
 //   calls    the kill call's errors, then kill --force on itself
 
@@ -27,6 +29,7 @@ asm u32 PmConsoleMode(u32 mode);
 asm u32 PmKill(u32 core, u32 flags);
 asm void MaskedLoop();
 asm u32 OddRead();
+asm void LastTrap();
 
 u32 osError = 0;
 u8 line[16];
@@ -95,6 +98,15 @@ u32 main() {
         say("prog_kill: faulting\n");
         OddRead();
         return 0xBAD3;
+    } else if (isCase(n, "trap")) {
+        say("prog_kill: trapping\n");
+        LastTrap();
+        return 0xBAD5;
+    } else if (isCase(n, "late")) {
+        say("prog_kill: waiting\n");
+        PmRead(buf, 16);
+        OddRead();
+        return 0xBAD4;
     } else if (isCase(n, "raw")) {
         PmConsoleMode(abi.PmConsoleRaw);
         say("prog_kill: raw\n");
