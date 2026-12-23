@@ -25,8 +25,8 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.5 Discovery and DHCP: power-on to the shell with nothing typed; tested on the board (22 Dec 2026).
 - [x] 12.6 The network proxy: connections as files, and `fetch`; tested on the board (23 Dec 2026).
 - [x] 12.7 The number of cores from `CPUINFO`: one kernel for every board; tested on the board (23 Dec 2026).
-- [ ] 12.8 A proper executable format (596; ACTIVE.md).
-- [ ] A linking loader (596).
+- [x] 12.8 A proper executable format (596): sections in program files, and the function in a fault report; tested on the board (23 Dec 2026).
+- [ ] 12.9 A linking loader (596; ACTIVE.md).
 - [ ] A software MMU (boot_and_memory.md).
 - [ ] Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action MBOX trap handlers.
 - [ ] The ParticleMan cluster on psim's NoC model (PM-631).

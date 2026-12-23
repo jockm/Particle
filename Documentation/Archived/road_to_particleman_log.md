@@ -45,6 +45,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 12, Step 7 - The number of cores from `CPUINFO` (23 Dec 2026):** `CPUINFO COUNTS` bits 23:16 give the system's cores (PM-739, PM-740), and the kernel finds its workers with them, or says it isn't said and uses 3 (PM-741); a stop reaches a worker before its waiting call is answered; StubOS's `list` shows a server once.
   Key results: tests PASS on the Mac (psim, ROHD, Verilator); on the Pano G2 the kernel says `10 cores, 8 of them workers`. The board build got stuck in the router with map's placement 1; with placement 2 `par` took 8 minutes and timing is met (31.8 ns; PM-742).
 
+- **Phase 12, Step 8 - A proper executable format (23 Dec 2026):** A section table follows the image in a program's file (PM-743); its names section, never loaded, lets the kernel say which function a program faulted in (PM-744). Programs still load at `0x1000` (PM-745).
+  Key results: the ParticleMan psim targets PASS in the container, nine damaged or changed files included; on the Pano G2, with the same bitstream, a fault says `in OddRead+0x4` and a trap `in LastTrap+0x2`, in a pipeline too.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
