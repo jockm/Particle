@@ -490,6 +490,22 @@ void pollWindows() {
 // What the ThinServer driver has to tell: its session opened again after the
 // server forgot it (its lease ran out), and a status it had no DeviceErr for
 u32 reopensSeen = 0;
+// Says when ThinServer has stopped answering, and when it is there again
+// (PM-732). After the console has gone back to the serial port, if it was in
+// ThinServer's window.
+u32 lostSeen = 0;
+u32 foundSeen = 0;
+void lostNews() {
+    if (thinsrv.lostCount() != lostSeen) {
+        lostSeen = thinsrv.lostCount();
+        puts("thinsrv: no answer; the kernel looks for it every 5 seconds\n");
+    }
+    if (thinsrv.foundCount() != foundSeen) {
+        foundSeen = thinsrv.foundCount();
+        puts("thinsrv: found again, the session is open (files open before are closed)\n");
+    }
+}
+
 void thinsrvNews() {
     u32 r = thinsrv.reopenCount();
     if (r != reopensSeen) {
@@ -5292,6 +5308,7 @@ u32 main() {
             thinsrvNews();
             pollWindows();
             if (conThinsrv && !thinsrv.consoleUp()) consoleToSerial("thinsrv's session is lost");
+            lostNews();
             checkStops();
             checkSleeps();
             continue;

@@ -98,8 +98,9 @@ u32 writeOut() {
 
 void flush() {
     if (outLen == 0) return;
+    // What can't be written now is kept for the next time, while it fits
     u32 e = writeOut();
-    outLen = 0;
+    if (e == abi.DeviceErrNone || outLen == out.len) outLen = 0;
     if (e != abi.DeviceErrNone && !failed) {
         particleman.print("log: can't write /boot/os/kernel.log\n");
     }

@@ -12,28 +12,25 @@ switching between them, on the Pano G2 (kernel.md 6.5; decision 610).
 - psim changes additive only; compiler changes pass `make bench-action`.
 - Never run anything on the user's machines: give commands. Questions continue at PM-733 (PM-713 open).
 
-## What exists
-- `console thinsrv/console` and `console serial` at the shell; `set console=thinsrv` at StubOS's prompt, for the whole boot.
-- Checked in psim by hand (22 Dec 2026): there and back from a script, and a stopped thinsrv gives the console back to the serial port.
-- When thinsrv is restarted at once, the kernel opens its session again. When it doesn't answer for a few seconds, the kernel gives it up until the next reboot.
-
-## Questions
-- PM-732: whether the kernel looks for a lost thinsrv again.
+## Decided
+- PM-732: the kernel looks for a lost thinsrv every 5 seconds, without holding up the shell. The console stays on the serial port until it is moved again.
+- The design, as built: kernel.md 6.5.
 
 ## Tasks
-- [ ] Try it on the board
-- [ ] Agree PM-732, and build it
-- [ ] A test of the switch from the shell (`test-particleman-console` starts there by `set console=thinsrv`)
+- [x] The console in ThinServer's window on the board, from the shell (22 Dec 2026)
+- [x] Agree PM-732, and build it
+- [x] `test-particleman-lost`: the switch from the shell, thinsrv stopped and started
+- [ ] The tests on the Mac
+- [ ] The board: thinsrv stopped and started (no board build)
 - [ ] Record; archive; next step from ROADMAP.md
 
 ## Verification
 ```
-./runtest test-particleman-console test-particleman-shell test-particleman-window test-particleman-monitor
+./runtest test-particleman-files test-particleman-console test-particleman-shell test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-lost test-particleman-hdl-shell
 ```
 
 ## Current State / Blockers
 - 12.3 done (22 Dec 2026): shell scripts, tested on the board.
-- To find out: at one boot on 22 Dec 2026 the board went back to StubOS in the middle of the kernel's banner. The button, or a reset of its own?
 - With the next board build that is needed anyway (PM-718): StubOS ignores the messages thinsrv sends by itself (window events, typed keys: no `IS_REPLY` flag), in `_Recv`.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
-- Blockers: PM-732.
+- Blockers: none; the tests on the Mac and the board come next.
