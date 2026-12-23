@@ -1060,7 +1060,8 @@ PM_PANO_NAME := particleman_$(PM_BOARD)$(if $(filter 1,$(PM_PANO_DDR)),_ddr)$(if
 # any small change (PM-742): another number gives another placement.
 # PM_PANO_PAR_MINUTES: how long place and route may take (good builds took 3.5
 # to 14 minutes) before the build fails
-PM_PANO_PLACEMENT   ?= 1
+# Here: 2 for the full system (1 got stuck on 23 December 2026), else 1
+PM_PANO_PLACEMENT   ?= $(if $(findstring _ddr_w8,$(PM_PANO_NAME)),2,1)
 PM_PANO_PAR_MINUTES ?= 45
 # Each build has a folder of its own in the VM: its shared folder can keep an
 # earlier build's xst and _ngo busy ("Text file busy"), so that they can't be

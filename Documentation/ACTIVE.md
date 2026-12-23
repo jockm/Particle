@@ -1,45 +1,39 @@
-# Active Step: 12.7 - The number of cores from CPUINFO
+# Active Step: 12.8 - A proper executable format
 
 ## Goal
-The kernel asks the hardware how many cores there are, so one kernel fits
-every board, and `PM_PANO_WORKERS` is only given to build the bitstream.
-Asked for by the user (22 Dec 2026).
+Decide whether ParticleMan's image format grows into a proper executable
+format (596), and what it carries that today's doesn't, then build that. The
+linking loader (596) is the step after it.
 
 ## Constraints
-- Software before hardware (PM-719, PM-720).
-- Changes in `hdl/particle` only for this one value (PM-740); none in `hdl/parcore`.
+- No code until the questions below are agreed.
+- Software before hardware (PM-719, PM-720). No changes in `hdl/`. StubOS and the workers' stub are in the bitstream: a change there needs a board build.
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - Pure ASCII; CamelCase.
-- psim changes additive only; compiler changes pass `make bench-action`.
-- Never run anything on the user's machines: give commands. Questions continue at PM-743 (PM-713 open).
+- psim changes additive only, off unless asked for; pasm's output for a source stays the same; compiler changes pass `make bench-action`.
+- Never run anything on the user's machines: give commands. Questions continue at PM-746 (PM-713 open).
 
-## Decided (23 Dec 2026)
-- PM-739 A: `CPUINFO COUNTS` bits 23:16, the cores up to the highest core number; 0 is "not said".
-- PM-740 A: `hdl/particle` may change for it.
-- PM-741 A: when it isn't said, the kernel says so and uses 3 workers.
+## What exists
+- One flat image with a header (`PART`; modules.md 7.2, contracts.md "Images"): kind, versions, sizes, BSS, stack, checksums, and tables of exports, imports and relocations.
+- Modules are relocated by the loader. Programs aren't: they always load at `0x1000`.
+- The loader already links libraries into programs (phase 9, step 1).
+- StubOS jumps to `+4` of `PARTICLE.OS` (decision F), so any new format keeps that for the OS.
+- Loading 32 KiB takes 49,349 of the 50,000 cycles allowed (contracts.md).
+- A fault report gives a trap's name and its address, but not the function. pasm can already write a program's symbols (`--symbols`).
 
-## Built
-- `CpuConfig.systemCores`, given by `ParticleManConfig`; psim's clusters report theirs with `"report_cores": true` (ParticleMan's kernel clusters). Other designs stay as they were.
-- The kernel's `findWorkers`: `lastWorker` and the pipes' size are set at boot, and it prints `10 cores, 8 of them workers`. `-D LastWorker` is gone from the make files.
-- A stop (Ctrl-C) is told to the worker before the call it waits in is answered: a quick program could end by itself first (`exit 1`, not `stopped`).
-- StubOS's `list` shows a thinsrv once, though it answers twice.
+## Questions
+- PM-743: which format.
+- PM-744: what it adds for fault reports.
+- PM-745: whether programs can load at any address.
 
 ## Tasks
-- [x] Agree PM-739 to PM-741
-- [x] The hardware's value, psim, the kernel, the documents
-- [x] Tests in psim, and in Verilator with the value put into the generated design
-- [x] The tests on the Mac (`ghz_core_test.dart` failed once in the long run, most likely on its 30 s limit; alone it passes)
-- [x] The new kernel on the old bitstream: it says the number isn't said and uses 3 workers (PM-741); Ctrl-C ends a waiting `cat`
-- [ ] A board build with `PM_PANO_PLACEMENT=2`: with 1 the router got stuck (PM-742 A; boards.md); then on the board: the line with the cores, `list`, `ps`
-- [ ] Record; archive; next step from ROADMAP.md (the executable format)
-
-## Verification
-```
-./runtest test-particle test-sim test-sim-cluster test-particleman-hdl-unit test-particleman-abi test-particleman-kernel test-particleman-dhcp test-particleman-kill test-particleman-pipe test-particleman-net test-particleman-hdl-ddr test-particleman-hdl-shell
-```
+- [ ] Agree PM-743 to PM-745; write the design in modules.md and contracts.md
+- [ ] The packer, the kernel's loader, and the tests
+- [ ] Test on the board; record; archive; next step from ROADMAP.md
 
 ## Current State / Blockers
-- 12.6 done (23 Dec 2026).
-- Until the board has the new bitstream, a new kernel uses 3 workers on it.
+- 12.7 done (23 Dec 2026).
+- `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
+- To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
-- Blockers: none.
+- Blockers: PM-743 to PM-745.
