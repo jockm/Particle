@@ -679,6 +679,12 @@ bool anyPending() {
 u32 nextPending() {
     conFlush();
     while (true) {
+        // A tick first: programs that ask again and again (reads that don't
+        // wait) don't hold up the clock, or what has come for the others
+        if (HwTicks() != ticksSeen) {
+            ticksSeen = HwTicks();
+            return 1;
+        }
         HwMask();
         u32 first = 0;
         for (u32 core : FirstWorker..lastWorker + 1) {
@@ -1305,6 +1311,14 @@ u32 logReader = 0;
 u32 logReadHead = 0;
 u32 logRoom = 0;
 
+// The ticks that take at least `ms`: one more than it is, as the first may
+// come at once
+u32 ticksFor(u32 ms) {
+    u32 n = ms / TickMs + 1;
+    if (ms % TickMs != 0) n = n + 1;
+    return n;
+}
+
 void serveSleep(u32 core, u32 head, u32 ms) {
     if (stopAsked[core] != 0) {
         reply(core, head, 0, abi.PmErrInterrupted, 0);
@@ -1318,9 +1332,7 @@ void serveSleep(u32 core, u32 head, u32 ms) {
         reply(core, head, 0, abi.DeviceErrHWError, 0);
         return;
     }
-    // One more than it takes: the first tick may come at once
-    u32 n = ms / TickMs + 1;
-    if (ms % TickMs != 0) n = n + 1;
+    u32 n = ticksFor(ms);
     procState[core] = ProcWaitingForOs;
     sleepHead[core] = head;
     sleepStart[core] = HwTicks();
@@ -1334,6 +1346,75 @@ void checkSleeps() {
             sleepTicks[p] = 0;
             procState[p] = ProcRunning;
             reply(p, sleepHead[p], 0, 0, 0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Reads with a time limit (phase 12, step 11; PM-753): of the console, a
+// window, a pipe or a connection. The read is served as any other; when it
+// has to wait, its limit is kept here, and a tick after it ends the wait
+// with PmErrTimedOut.
+// ---------------------------------------------------------------------------
+
+u32 limitStart[20];                     // The tick it came,
+u32 limitTicks[20];                     // and the ticks it waits (0: no limit)
+
+// Whether process `p` waits in a read: of the console or its window, a pipe,
+// or a connection
+bool readWaits(u32 p) {
+    return readRoom[p] != 0 || pipeWait[p] == PipeWaitRead || netWait[p] == NetWaitRead;
+}
+
+// Ends process `p`'s waiting read with nothing read, and error `err`
+void endRead(u32 p, u32 err) {
+    u32 head = readHeader[p];
+    if (pipeWait[p] == PipeWaitRead) {
+        head = pipeWaitHead[p];
+        pipeWait[p] = PipeNoWait;
+    } else if (netWait[p] == NetWaitRead) {
+        head = netWaitHead[p];
+        netForget(p);
+    }
+    readRoom[p] = 0;
+    limitTicks[p] = 0;
+    procState[p] = ProcRunning;
+    reply(p, head, 0, err, 0);
+}
+
+// After process `p`'s read has been served: `how` is its R2, whose limit
+// starts now if the read waits
+void limitRead(u32 p, u32 how) {
+    limitTicks[p] = 0;
+    if ((how & abi.PmReadTimed) == 0 || !readWaits(p)) return;
+    // What has already come is not waited for
+    if (p == consoleOwner) serveConsoleRead();
+    if (procWin[p] && readRoom[p] != 0) {
+        thinsrv.drain();
+        pollWindows();
+    }
+    if (!readWaits(p)) return;
+    u32 ms = how >> abi.PmReadMsShift;
+    if (ms == 0) {
+        endRead(p, abi.PmErrTimedOut);
+    } else if (!ticking) {
+        endRead(p, abi.DeviceErrHWError);
+    } else {
+        limitStart[p] = HwTicks();
+        limitTicks[p] = ticksFor(ms);
+    }
+}
+
+// On a tick: the reads whose time is up
+void checkLimits() {
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (limitTicks[p] != 0 && HwTicks() - limitStart[p] >= limitTicks[p]) {
+            if (p == consoleOwner) serveConsoleRead();
+            if (readWaits(p)) {
+                endRead(p, abi.PmErrTimedOut);
+            } else {
+                limitTicks[p] = 0;
+            }
         }
     }
 }
@@ -2920,6 +3001,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     } else if (call == abi.PmCallConsoleRead && (a2 & abi.PmReadKeys) == 0 &&
                procKind[core * SlotsEach + InSlot] != 0) {
         serveReadSlot(core, head, core * SlotsEach + InSlot + 1, a4);
+        limitRead(core, a2);
     } else if (call == abi.PmCallConsoleRead) {
         // In a pipeline the keys go to the program that reads them
         if (inJob(core) && readRoom[consoleOwner] == 0) consoleOwner = core;
@@ -2935,6 +3017,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         } else if (procWin[core]) {
             serveWindowRead(core);          // Keys already typed in its window
         }
+        limitRead(core, a2);
     } else if (call == abi.PmCallGetArgs) {
         u32 count = procArgsLen[core];
         if (count > a4) count = a4;
@@ -3011,11 +3094,14 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             reply(core, head, 0, closeSlot(s), 0);
         }
     } else if (call == abi.PmCallRead) {
-        u32 s = slotOf(core, a2);
+        u32 h = a2;
+        if ((h & abi.PmReadTimed) != 0) h = h & (abi.PmReadTimed - 1);
+        u32 s = slotOf(core, h);
         if (s == 0) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
         } else {
             serveReadSlot(core, head, s, a4);
+            limitRead(core, a2);
         }
     } else if (call == abi.PmCallWrite) {
         u32 dh = fileOf(core, a2);
@@ -6070,6 +6156,7 @@ u32 main() {
             checkStops();
             checkSleeps();
             checkNets();
+            checkLimits();
             continue;
         }
         HwMask();

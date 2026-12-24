@@ -180,10 +180,10 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallGetEnv` | `0x303` | Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes. |
 | `PmCallSpawn` | `0x104` | Start a process of the caller's program on a free worker (out: the process's name; R2: a PmSpawn word, its ends; phase 9, step 5; PM-677, PM-681 to 686): its image, <program>.<name>.prg beside the program's own, gets the ends on its worker's channels 2 and 3, in order, and the kernel routes each to the caller's channel it names. R1 = the child's core; PmErrNoFreeCore when no worker is free (the ends given are then closed). The child writes where the caller writes, and is stopped when the caller ends. Action's spawn makes this call. |
 | `PmCallConsoleWrite` | `0x108` | Write bytes to the console (out): R1 = bytes written (a muted process's too). |
-| `PmCallConsoleRead` | `0x209` | Read bytes from the console (in): waits for at least one; R1 = bytes read. |
+| `PmCallConsoleRead` | `0x209` | Read bytes from the console (in; R2: PmReadKeys, and a time limit, PmReadTimed): waits for at least one; R1 = bytes read. PmErrTimedOut when none came in time. |
 | `PmCallOpen` | `0x110` | Open a file or directory (out: the path; driver call open). |
 | `PmCallClose` | `0x11` | Close a handle. |
-| `PmCallRead` | `0x212` | Read from a handle (R2) into a buffer (in). |
+| `PmCallRead` | `0x212` | Read from a handle (R2) into a buffer (in). R2 can also hold a time limit (PmReadTimed), for a pipe or a connection: PmErrTimedOut when nothing came in time. A file never waits for one. |
 | `PmCallWrite` | `0x113` | Write a buffer to a handle (R2) (out). |
 | `PmCallPosition` | `0x14` | Get a handle's position. |
 | `PmCallRelocate` | `0x15` | Set a handle's position. |
@@ -248,6 +248,16 @@ PmCallConsoleRead's R2 (phase 12, step 2).
 | Name | Value | Meaning |
 |---|---|---|
 | `PmReadKeys` | `1` | Read the keys even when the program's input is a file or a pipe (more, whose text comes from a pipe). |
+
+## ReadLimit
+
+A time limit in R2 of PmCallConsoleRead and PmCallRead (phase 12, step 11; PM-753).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmReadTimed` | `128` | Wait only so long: R2's bits 31:PmReadMsShift are the milliseconds, 0 to answer at once. At least that long, and up to two of the kernel's 50 ms ticks longer. |
+| `PmReadMsShift` | `8` | Where the milliseconds start. |
+| `PmReadMsMost` | `0xFFFFFF` | The most milliseconds there is room for: about 4.6 hours. |
 
 ## RebootFlags
 

@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-timed particleman-timed-programs test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -869,7 +869,7 @@ test-particleman-prog-run: particleman-firmware particleman-boot-tree
 PM_BOOT_SHIPPED := firmware/particleman/boot/files
 # The manual's pages (PM-703): runoff sources, copied to /boot/doc for man
 PM_DOC_SRC := apps/particleman/doc
-particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs particleman-shared-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
+particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs particleman-shared-programs particleman-timed-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
 	@rm -rf $(PM_TREE_DIR)
 	@mkdir -p $(PM_TREE_DIR)/os $(PM_TREE_DIR)/prog/mod $(PM_TREE_DIR)/test
 	@cp $(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_TREE_DIR)/PARTICLE.OS
@@ -885,6 +885,7 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@cp $(PM_SHELL_BUILD_DIR)/prog_spawn.prg $(PM_SHELL_BUILD_DIR)/prog_spawn.talker.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/
 	@cp $(PM_SHARED_BUILD_DIR)/*.mod $(PM_SHARED_BUILD_DIR)/prog_tally.prg $(PM_TREE_DIR)/test/
+	@cp $(PM_TIMED_BUILD_DIR)/mod_timed.mod $(PM_TIMED_BUILD_DIR)/prog_timed.prg $(PM_TREE_DIR)/test/
 	@cp -R $(PM_BOOT_SHIPPED)/. $(PM_TREE_DIR)/
 	@if [ -n "$(PM_BOOT_FILES)" ]; then \
 		if [ ! -d "$(PM_BOOT_FILES)" ]; then echo "PM_BOOT_FILES: $(PM_BOOT_FILES) isn't a folder"; exit 1; fi; \
@@ -1005,6 +1006,32 @@ test-particleman-shared: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan shared libraries: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# Phase 12, step 11: reads with a time limit, of keys, windows, pipes and
+# connections (PM-753). prog_timed.prg and mod_timed.mod go to /boot/test;
+# timed_test.py boots a copy of the boot tree. Without THINSRV it is skipped.
+PM_TIMED_BUILD_DIR := $(PM_BUILD_DIR)/timed
+
+particleman-timed-programs: $(ACTION_BIN) $(PASM_BIN)
+	@mkdir -p $(PM_TIMED_BUILD_DIR)
+	@$(PBUILD) --type program $(PM_SHELL_TEST_DIR)/prog_timed.act -o $(PM_TIMED_BUILD_DIR)/prog_timed.bin \
+		--symbols $(PM_TIMED_BUILD_DIR)/prog_timed.sym > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_TIMED_BUILD_DIR)/prog_timed.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_TIMED_BUILD_DIR)/prog_timed.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_TIMED_BUILD_DIR)/prog_timed.prg --symbols $(PM_TIMED_BUILD_DIR)/prog_timed.sym > /dev/null
+	@$(PBUILD) --type module $(PM_SHELL_TEST_DIR)/mod_timed.act -o $(PM_TIMED_BUILD_DIR)/mod_timed.a.bin > /dev/null
+	@$(PBUILD) build/mod_timed.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o $(PM_TIMED_BUILD_DIR)/mod_timed.b.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) link $(PM_TIMED_BUILD_DIR)/mod_timed.a.bin $(PM_TIMED_BUILD_DIR)/mod_timed.b.bin \
+		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_TIMED_BUILD_DIR)/mod_timed.mod > /dev/null
+
+test-particleman-timed: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: reads with a time limit (expect: each command's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/timed_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/timed_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan timed reads"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan timed reads"; \
+	else echo "[SKIP] ParticleMan timed reads: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
 # Phase 12, step 10: driver load and driver unload in the shell (PM-749 to
 # PM-751). driver_test.py boots a copy of the boot tree. Without THINSRV it
 # is skipped.
@@ -1017,7 +1044,7 @@ test-particleman-driver-load: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan driver load: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load test-particleman-timed
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,

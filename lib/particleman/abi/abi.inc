@@ -114,10 +114,10 @@
 .define PmCallGetEnv       0x303    ; Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes.
 .define PmCallSpawn        0x104    ; Start a process of the caller's program on a free worker (out: the process's name; R2: a PmSpawn word, its ends; phase 9, step 5; PM-677, PM-681 to 686): its image, <program>.<name>.prg beside the program's own, gets the ends on its worker's channels 2 and 3, in order, and the kernel routes each to the caller's channel it names. R1 = the child's core; PmErrNoFreeCore when no worker is free (the ends given are then closed). The child writes where the caller writes, and is stopped when the caller ends. Action's spawn makes this call.
 .define PmCallConsoleWrite 0x108    ; Write bytes to the console (out): R1 = bytes written (a muted process's too).
-.define PmCallConsoleRead  0x209    ; Read bytes from the console (in): waits for at least one; R1 = bytes read.
+.define PmCallConsoleRead  0x209    ; Read bytes from the console (in; R2: PmReadKeys, and a time limit, PmReadTimed): waits for at least one; R1 = bytes read. PmErrTimedOut when none came in time.
 .define PmCallOpen         0x110    ; Open a file or directory (out: the path; driver call open).
 .define PmCallClose        0x11    ; Close a handle.
-.define PmCallRead         0x212    ; Read from a handle (R2) into a buffer (in).
+.define PmCallRead         0x212    ; Read from a handle (R2) into a buffer (in). R2 can also hold a time limit (PmReadTimed), for a pipe or a connection: PmErrTimedOut when nothing came in time. A file never waits for one.
 .define PmCallWrite        0x113    ; Write a buffer to a handle (R2) (out).
 .define PmCallPosition     0x14    ; Get a handle's position.
 .define PmCallRelocate     0x15    ; Set a handle's position.
@@ -167,6 +167,11 @@
 
 ; ConsoleReadFlags: PmCallConsoleRead's R2 (phase 12, step 2).
 .define PmReadKeys 1    ; Read the keys even when the program's input is a file or a pipe (more, whose text comes from a pipe).
+
+; ReadLimit: A time limit in R2 of PmCallConsoleRead and PmCallRead (phase 12, step 11; PM-753).
+.define PmReadTimed   128    ; Wait only so long: R2's bits 31:PmReadMsShift are the milliseconds, 0 to answer at once. At least that long, and up to two of the kernel's 50 ms ticks longer.
+.define PmReadMsShift 8    ; Where the milliseconds start.
+.define PmReadMsMost  0xFFFFFF    ; The most milliseconds there is room for: about 4.6 hours.
 
 ; RebootFlags: PmCallReboot's R2 (PM-704).
 .define PmRebootForce 1    ; Reset the programs still running when the time is up, rather than give up (reboot -f).

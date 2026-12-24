@@ -400,6 +400,15 @@
 .if (PmReadKeys) ^ (1)
     TRAP    15
 .endif
+.if (PmReadTimed) ^ (128)
+    TRAP    15
+.endif
+.if (PmReadMsShift) ^ (8)
+    TRAP    15
+.endif
+.if (PmReadMsMost) ^ (16777215)
+    TRAP    15
+.endif
 .if (PmRebootForce) ^ (1)
     TRAP    15
 .endif

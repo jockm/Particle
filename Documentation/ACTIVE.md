@@ -1,35 +1,35 @@
-# Active Step: 12.11 - Asynchronous calls for blocking drivers
+# Active Step: 12.11 - Reads with a time limit
 
 ## Goal
-Core 0 goes on serving the other programs while one call waits for
-ThinServer's answer (PM-638). Today they all wait for it.
+A program can ask whether a key has been pressed, or wait only so long for
+one; the same for a pipe and a connection (PM-753). The asynchronous calls
+(12.12, PM-752 A) come after it.
 
 ## Constraints
-- No code until the question below is agreed.
 - Software before hardware (PM-719, PM-720). No changes in `hdl/`. StubOS and the workers' stub are in the bitstream: a change there needs a board build.
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - Pure ASCII; CamelCase.
 - psim changes additive only, off unless asked for; pasm's output for a source stays the same; compiler changes pass `make bench-action`.
-- Never run anything on the user's machines: give commands. Questions continue at PM-753 (PM-713 open).
+- Never run anything on the user's machines: give commands. Questions continue at PM-754 (PM-713 open).
+
+## Decided
+- PM-752 A: while a call waits for ThinServer, everything that doesn't need ThinServer goes on; its own calls take turns. For 12.12.
+- PM-753 B: a time limit for every read that waits: keys, pipes and connections. First, before 12.12.
 
 ## What exists
-- Every wait for ThinServer goes through `waitMessage` in `lib/particleman/thinsrv/thinsrv.act`, where core 0 sleeps in `WAIT`. A request without an answer is sent again after 500 ms.
-- Requests from other workers are recorded meanwhile (`pending`) and served afterwards. The tasks in core 0 (the shell, the log monitor) stand still too.
-- The driver has one buffer to send from and one to receive in, and the kernel's path and data buffers are shared by all calls.
-- Tasks in core 0 have stacks of their own, and the kernel can switch to one and back (`runTasks`, `HwToTask`).
-
-## Question
-- PM-752: how much goes on while a call waits for ThinServer.
+- `PmReadTimed` in R2 of `PmCallConsoleRead` and `PmCallRead` (contracts.md); `limitRead` and `checkLimits` in the kernel (kernel.md 6.5).
+- `particleman.readWithin`, `readKeysWithin`, `readFileWithin`; `term.keyWithin`.
+- `prog_timed.prg` and `mod_timed.mod` in `/boot/test`.
 
 ## Tasks
-- [ ] Agree PM-752; write the design in kernel.md 6.3
-- [ ] First a test that measures it: how long other programs wait while ThinServer is slow
-- [ ] The kernel and the ThinServer driver, with tests
-- [ ] Test on the board; record; archive; next step from ROADMAP.md
+- [x] The design, the kernel, the packages, and the tests; passed in the container
+- [ ] The tests on the Mac
+- [ ] Test on the board; record; archive; next step 12.12
 
 ## Current State / Blockers
 - 12.10 is done on the board and the Mac (24 Dec 2026).
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; the next run was complete.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
-- Blockers: PM-752.
+- StubOS, the workers' stub and the I/O core are byte for byte the same: no board build.
+- Blockers: none.

@@ -303,6 +303,7 @@ pub const u32 KeyF10       = 0x113;
 pub const u32 KeyF11       = 0x114;
 pub const u32 KeyF12       = 0x115;
 pub const u32 KeyUnknown   = 0x1FF;    // A sequence it doesn't know
+pub const u32 KeyNone      = 0x1FE;    // keyWithin: no key came in time
 
 pub u32 ctrl(u8 c) {
     return c & 31;
@@ -356,6 +357,19 @@ pub u32 key() {
         default:
             return c;
     }
+}
+
+// The next key, waiting at most `ms` milliseconds for it (and up to 100 ms
+// more), or not at all with 0: KeyNone when none came
+pub u32 keyWithin(u32 ms) {
+    if (!pending()) {
+        flush();
+        keysAt = 0;
+        keysN = 0;
+        (keysN, _) = particleman.readKeysWithin(keys, ms);
+        if (keysN == 0) return KeyNone;
+    }
+    return key();
 }
 
 // After an Escape: ESC [ params final, or ESC O final
