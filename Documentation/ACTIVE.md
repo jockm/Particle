@@ -1,36 +1,36 @@
-# Active Step: 12.9 - A linking loader
+# Active Step: 12.10 - driver load and driver unload
 
 ## Goal
-Finish libraries (596): modules in core 0 can import them and share them, and
-a fault in a program's library names the function.
+Load and unload drivers from the shell while the system runs (PM-660). Today
+only `boot.cfg` loads them, at boot, and they stay until the next boot.
 
 ## Constraints
+- No code until the questions below are agreed.
 - Software before hardware (PM-719, PM-720). No changes in `hdl/`. StubOS and the workers' stub are in the bitstream: a change there needs a board build.
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - Pure ASCII; CamelCase.
 - psim changes additive only, off unless asked for; pasm's output for a source stays the same; compiler changes pass `make bench-action`.
-- Never run anything on the user's machines: give commands. Questions continue at PM-749 (PM-713 open).
+- Never run anything on the user's machines: give commands. Questions continue at PM-752 (PM-713 open).
 
 ## What exists
-- Programs: the kernel finds, checks, relocates and links the libraries a program imports, and sends them to its worker (phase 9, step 1; modules.md 7.5). `sum` with `numbers` uses it.
-- Built in this step: `coreFind`, `linkImports` and `sweepLibs` in the kernel; `link --symbols` in the packer; the test library `tally` (`apps/particleman/shell/libs`), in `/boot/test` on the board too.
-- Most programs hold their own copy of `particleman`, `term`, `text` and the allocator: about 12.5 KB of `wc`'s 14.3 KB.
+- `loadDriver` in the kernel loads up to 4 drivers from `boot.cfg` (devices_and_files.md 8.1). A driver's number is its place in the tables.
+- `ram.mod` takes 256 KiB from the kernel's heap when it is first asked to describe itself, and has no call in which to give it back.
+- A driver's libraries are freed once `drvLibs` no longer has them (12.9, `sweepLibs`).
+- ThinServer's driver is built into the kernel (PM-658), so it can't be unloaded.
 
-## Decided
-- PM-746 A: finish libraries; programs still load at `0x1000`.
-- PM-747 A: a library stays in core 0 until the last module that uses it ends.
-- PM-748 A: the standard packages stay inside each program.
-- No software MMU: it waits for a hardware MMU.
+## Questions
+- PM-749: the order of the three items that shared one line in ROADMAP.md.
+- PM-750: what `driver unload` does when the device is in use.
+- PM-751: how a driver gives back its memory.
 
 ## Tasks
-- [x] The design (modules.md 7.5), the kernel, the packer, and the tests; passed in the container
-- [ ] The tests on the Mac
+- [ ] Agree PM-749 to PM-751; write the design in devices_and_files.md 8.1 and shell.md
+- [ ] The kernel, the shell's `driver` command, and the tests
 - [ ] Test on the board; record; archive; next step from ROADMAP.md
 
 ## Current State / Blockers
-- 12.8 is done on the board and the Mac (23 Dec 2026).
-- StubOS, the workers' stub and the I/O core are byte for byte the same: no board build.
+- 12.9 is done on the board and the Mac (23 Dec 2026).
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; the next run was complete.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
-- Blockers: none.
+- Blockers: PM-749 to PM-751.
