@@ -54,6 +54,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 12, Step 10 - driver load and driver unload (24 Dec 2026):** The shell loads and unloads drivers while the system runs (`PmCallDriver`; PM-660, PM-749). A driver whose device is in use stays, and the shell says by what (PM-750). A 15th driver call, `unload`, gives back what the driver took (PM-751).
   Key results: `bench-action` and `test-particleman` PASS on the Mac, the new `test-particleman-driver-load` included (40 loads and unloads lose no memory); on the Pano G2, with the same bitstream, `ram` and `tally` load and unload as expected.
 
+- **Phase 12, Step 11 - Reads with a time limit (24 Dec 2026):** A read of the keys, a window, a pipe or a connection waits at most the milliseconds it is given, or not at all with 0 (PM-753): `PmReadTimed`, `particleman.readWithin` and its two companions, `term.keyWithin`.
+  Key results: `bench-action` and `test-particleman` PASS on the Mac, the new `test-particleman-timed` included; it works on the Pano G2 with the same bitstream. The test also showed a fault that was there before: the kernel's 50 ms tick is 75 ms on the board, as the I/O core's idle loop takes 15 cycles there, not psim's 10 (PM-754).
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.
