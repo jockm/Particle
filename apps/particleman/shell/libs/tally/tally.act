@@ -1,0 +1,29 @@
+// apps/particleman/shell/libs/tally/tally.act
+// A library for the tests of libraries (phase 12, step 9; make
+// test-particleman-shared): a total that lives in its variables, so whoever
+// shares the library shares the total. It imports a library itself (numbers)
+// and allocates, and faults when asked to. Built into /boot/test, beside the
+// programs that import it, not into /boot/lib.
+package tally;
+
+import "github.com/jockm/Particle/apps/particleman/lib/numbers" dynamic;
+
+asm u32 TallyOddRead();
+
+u32 total = 0;
+
+// Adds `v` to the total: the new total
+pub u32 add(u32 v) {
+    total = total + v;
+    return total;
+}
+
+// The total as text, on the host's heap; the caller frees it
+pub string[] text() {
+    return numbers.text(total);
+}
+
+// Reads a word at an odd address: fault 14, in the library
+pub u32 fault() {
+    return TallyOddRead() + total;
+}

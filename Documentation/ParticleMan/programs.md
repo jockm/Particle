@@ -30,7 +30,7 @@ A library is a package in `apps/particleman/lib/<name>/<name>.act`; its `pub` fu
 import "github.com/jockm/Particle/apps/particleman/lib/numbers" dynamic;
 ```
 
-and is built against its interface. When the program runs, the kernel loads the library into the program's worker after it ([modules.md, 7.5](modules.md#75-imports-and-loading)): from the program's own folder if it is there, else from `/boot/lib`. A library allocates on the program's heap, so the program frees what it is given. To change a library without breaking the programs built against it, add exports at the end (the minor version goes up); taking one out or changing one needs the major version raised in `<name>.exports`, and the programs rebuilt.
+and is built against its interface. A mini program, a monitor or a driver imports one the same way, but core 0 has a single copy, which its modules share, variables included ([modules.md, 7.5](modules.md#75-imports-and-loading)). When the program runs, the kernel loads the library into the program's worker after it ([modules.md, 7.5](modules.md#75-imports-and-loading)): from the program's own folder if it is there, else from `/boot/lib`. A library allocates on the program's heap, so the program frees what it is given. To change a library without breaking the programs built against it, add exports at the end (the minor version goes up); taking one out or changing one needs the major version raised in `<name>.exports`, and the programs rebuilt.
 
 ## Widgets
 
@@ -172,7 +172,7 @@ Left out (PM-701): `fetch` (it needed ThinServer's network proxy; made in phase 
 | `PARTICLE.OS` | The kernel |
 | `os/` | `boot.cfg`, `boot.do`, `shell.mod`, `ram.mod`, `log.mod` (the log monitor; it writes `kernel.log` here) |
 | `prog/`, `prog/mod/` | The standard programs, only (PM-662) |
-| `test/` | The test programs (`prog_kill`, `prog_child`, `prog_cat`, `mod_task`, `mod_child`), to run by path in the sim: `/boot/test/prog_child.prg a b` |
+| `test/` | The test programs (`prog_kill`, `prog_child`, `prog_cat`, `mod_task`, `mod_child`; and `prog_tally`, `mod_tally` and the driver `drvTally`, which import the library `tally` beside them), to run by path in the sim: `/boot/test/prog_child.prg a b` |
 
 Each automated test still makes a folder of its own, with the programs it needs.
 

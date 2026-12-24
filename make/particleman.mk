@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -774,7 +774,7 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # <name>.exports and <name>.interface.act beside it, which the programs that
 # import it are built against.
 #
-# Each program's file gets a names section (seal --symbols; phase 12, step 8),
+# Each program's and library's file gets a names section (seal --symbols; phase 12, step 8),
 # from which the kernel names the function in a fault report (PM-744).
 PM_PROG_SRC   := apps/particleman/prog
 PM_LIB_SRC    := apps/particleman/lib
@@ -786,13 +786,13 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 	@for d in $(PM_LIB_SRC)/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a library's folder needs $$n.act"; exit 1; fi; \
-		$(PBUILD) --type library "$$d$$n.act" -o $(PM_PROG_BUILD)/lib/$$n.a.bin > /dev/null \
+		$(PBUILD) --type library "$$d$$n.act" -o $(PM_PROG_BUILD)/lib/$$n.a.bin --symbols $(PM_PROG_BUILD)/lib/$$n.sym > /dev/null \
 			|| { echo "[FAIL] library $$n doesn't build"; exit 1; }; \
 		$(PBUILD) build/$$n.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) \
 			-o $(PM_PROG_BUILD)/lib/$$n.b.bin > /dev/null || exit 1; \
 		$(PYTHON) $(PM_IMAGE) link $(PM_PROG_BUILD)/lib/$$n.a.bin $(PM_PROG_BUILD)/lib/$$n.b.bin \
-			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_PROG_BUILD)/lib/$$n.mod > /dev/null || exit 1; \
-		rm -f $(PM_PROG_BUILD)/lib/$$n.a.bin $(PM_PROG_BUILD)/lib/$$n.b.bin; \
+			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) --symbols $(PM_PROG_BUILD)/lib/$$n.sym -o $(PM_PROG_BUILD)/lib/$$n.mod > /dev/null || exit 1; \
+		rm -f $(PM_PROG_BUILD)/lib/$$n.a.bin $(PM_PROG_BUILD)/lib/$$n.b.bin $(PM_PROG_BUILD)/lib/$$n.sym; \
 	done
 	@for d in $(PM_PROG_SRC)/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); [ "$$n" = mod ] && continue; \
@@ -869,7 +869,7 @@ test-particleman-prog-run: particleman-firmware particleman-boot-tree
 PM_BOOT_SHIPPED := firmware/particleman/boot/files
 # The manual's pages (PM-703): runoff sources, copied to /boot/doc for man
 PM_DOC_SRC := apps/particleman/doc
-particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
+particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs particleman-shared-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
 	@rm -rf $(PM_TREE_DIR)
 	@mkdir -p $(PM_TREE_DIR)/os $(PM_TREE_DIR)/prog/mod $(PM_TREE_DIR)/test
 	@cp $(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_TREE_DIR)/PARTICLE.OS
@@ -884,6 +884,7 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_SHELL_BUILD_DIR)/prog_spawn.prg $(PM_SHELL_BUILD_DIR)/prog_spawn.talker.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/
+	@cp $(PM_SHARED_BUILD_DIR)/*.mod $(PM_SHARED_BUILD_DIR)/prog_tally.prg $(PM_TREE_DIR)/test/
 	@cp -R $(PM_BOOT_SHIPPED)/. $(PM_TREE_DIR)/
 	@if [ -n "$(PM_BOOT_FILES)" ]; then \
 		if [ ! -d "$(PM_BOOT_FILES)" ]; then echo "PM_BOOT_FILES: $(PM_BOOT_FILES) isn't a folder"; exit 1; fi; \
@@ -963,7 +964,48 @@ particleman-sim: particleman-firmware particleman-boot-tree
 	@PM_PSIM_ARGS="$(PM_PSIM_ARGS)" $(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net
+# Phase 12, step 9: libraries in core 0, shared by the modules that import
+# them, and the function in a fault in a library (PM-746, PM-747). The
+# library (tally), a mini program, a driver and a program that import it go
+# to /boot/test; shared_test.py boots a copy of the boot tree. Without
+# THINSRV it is skipped.
+PM_SHARED_BUILD_DIR := $(PM_BUILD_DIR)/shared
+PM_TALLY_DIR        := $(PM_SHELL_TEST_DIR)/libs/tally
+
+particleman-shared-programs: particleman-programs
+	@rm -rf $(PM_SHARED_BUILD_DIR)
+	@mkdir -p $(PM_SHARED_BUILD_DIR)
+	@$(PBUILD) --type library $(PM_TALLY_DIR)/tally.act $(PM_TALLY_DIR)/tally_odd.asm \
+		-o $(PM_SHARED_BUILD_DIR)/tally.a.bin --symbols $(PM_SHARED_BUILD_DIR)/tally.sym > /dev/null
+	@$(PBUILD) build/tally.asm $(PM_TALLY_DIR)/tally_odd.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) \
+		-o $(PM_SHARED_BUILD_DIR)/tally.b.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) link $(PM_SHARED_BUILD_DIR)/tally.a.bin $(PM_SHARED_BUILD_DIR)/tally.b.bin \
+		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) --symbols $(PM_SHARED_BUILD_DIR)/tally.sym \
+		-o $(PM_SHARED_BUILD_DIR)/tally.mod > /dev/null
+	@for m in module:mod_tally driver:drvTally; do \
+		n=$${m#*:}; \
+		$(PBUILD) --type $${m%%:*} $(PM_SHELL_TEST_DIR)/$$n.act -o $(PM_SHARED_BUILD_DIR)/$$n.a.bin > /dev/null || exit 1; \
+		$(PBUILD) build/$$n.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) \
+			-o $(PM_SHARED_BUILD_DIR)/$$n.b.bin > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) link $(PM_SHARED_BUILD_DIR)/$$n.a.bin $(PM_SHARED_BUILD_DIR)/$$n.b.bin \
+			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_SHARED_BUILD_DIR)/$$n.mod > /dev/null || exit 1; \
+	done
+	@$(PBUILD) --type program $(PM_SHELL_TEST_DIR)/prog_tally.act -o $(PM_SHARED_BUILD_DIR)/prog_tally.bin \
+		--symbols $(PM_SHARED_BUILD_DIR)/prog_tally.sym > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_SHARED_BUILD_DIR)/prog_tally.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_SHARED_BUILD_DIR)/prog_tally.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_SHARED_BUILD_DIR)/prog_tally.prg --symbols $(PM_SHARED_BUILD_DIR)/prog_tally.sym > /dev/null
+
+test-particleman-shared: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: libraries shared in core 0 (expect: each command's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/shared_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/shared_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan shared libraries"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan shared libraries"; \
+	else echo "[SKIP] ParticleMan shared libraries: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,

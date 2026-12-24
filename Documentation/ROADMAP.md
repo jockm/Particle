@@ -27,13 +27,12 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.7 The number of cores from `CPUINFO`: one kernel for every board; tested on the board (23 Dec 2026).
 - [x] 12.8 A proper executable format (596): sections in program files, and the function in a fault report; tested on the board (23 Dec 2026).
 - [ ] 12.9 A linking loader (596; ACTIVE.md).
-- [ ] A software MMU (boot_and_memory.md).
 - [ ] Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action MBOX trap handlers.
 - [ ] The ParticleMan cluster on psim's NoC model (PM-631).
 
 ## Phase 12 backlog: hardware, after the software
 - [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715).
 - [ ] Per-core timer (410), then preemption, which needs it.
-- [ ] A per-core MMU option (boot_and_memory.md).
+- [ ] An MMU in each core, as an option (boot_and_memory.md 5.4). It replaces the software MMU, dropped 23 Dec 2026.
 - [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, once hardware is there (PM-689).
 - [ ] NoC folded mesh; a duplicate-MBOX sequence bit (412).
