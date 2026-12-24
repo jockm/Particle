@@ -51,8 +51,11 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 12, Step 9 - A linking loader (23 Dec 2026):** Mini programs, monitors and drivers import libraries; core 0 has one copy of each, shared, variables included (PM-746), and freed when the last module that uses it ends (PM-747). A fault in a program's library names the library's function. The standard packages stay inside each program (PM-748). The software MMU is dropped: an MMU waits for the hardware.
   Key results: `test-particleman` PASS on the Mac, the new `test-particleman-shared` included; on the Pano G2, with the same bitstream, two mini programs share `tally`, it starts afresh once both have ended, and a fault says `in TallyOddRead+0x4`.
 
+- **Phase 12, Step 10 - driver load and driver unload (24 Dec 2026):** The shell loads and unloads drivers while the system runs (`PmCallDriver`; PM-660, PM-749). A driver whose device is in use stays, and the shell says by what (PM-750). A 15th driver call, `unload`, gives back what the driver took (PM-751).
+  Key results: `bench-action` and `test-particleman` PASS on the Mac, the new `test-particleman-driver-load` included (40 loads and unloads lose no memory); on the Pano G2, with the same bitstream, `ram` and `tally` load and unload as expected.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.
 - NoC folded mesh topology and ParticleMan cluster on psim's NoC model (PM-631).
-- Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).
+- Async blocking driver calls (PM-638), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).
