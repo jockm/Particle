@@ -279,6 +279,10 @@ PM_PSIM_DIR       := apps/particleman/psim
 PM_IO_SRC         := firmware/particleman/io/io_core.asm
 PM_IO_NET_SRC     := firmware/particleman/io/io_net.asm
 PM_IO_NET_BIN     := $(BUILD_DIR)/particleman/io_net.bin
+# PM_IO_NET_BIN is the hardware's (the board, Verilator): a turn of the I/O
+# core's idle loop takes 15 cycles there, 10 in psim, and its ticks are
+# counted in turns (PM-754). make test-particleman-hdl-shell checks it (sleep).
+PM_IO_NET_HW_IDLE := 15
 PM_PSIM_BUILD_DIR := $(PM_BUILD_DIR)/psim
 test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
@@ -760,7 +764,7 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@$(PBUILD) $(PM_STUB_SRC) -D PmStubNoStandalone -o $(PM_STUB_BOARD_BIN) > /dev/null
 	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
-	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_IO_NET_BIN) > /dev/null
+	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -D IdleCycles=$(PM_IO_NET_HW_IDLE) -o $(PM_IO_NET_BIN) > /dev/null
 
 # The standard programs (programs.md; PM-661): each folder in
 # apps/particleman/prog is a program, built with --type program into
@@ -1306,7 +1310,8 @@ test-particleman-hdl-ddr: test-particleman-kernel particleman-firmware
 # the boot tree over its Ethernet, as thinsrv does, and types at the console.
 # The board's button is pressed after programs have run (DDR2 keeps them),
 # then StubOS gets its address by DHCP and boots the shell, which runs hello,
-# mandel on 3 workers, and reboot. Three answers are lost on the way: one of StubOS's reads, one of
+# mandel on 3 workers, sleep, and reboot. sleep 2000 takes 2,000,000 cycles at
+# 1 MHz when the ticks are right, and 3,000,000 when they aren't (PM-754). Three answers are lost on the way: one of StubOS's reads, one of
 # the kernel's into core 0 and one it streams to a worker.
 PM_HDL_SHELL_DIR := $(PM_HDL_SIM_DIR)_shell
 test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particleman-boot-tree
@@ -1335,7 +1340,9 @@ test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particl
 		--after "found thinsrv at 192.168.0.121" --type '' \
 		--after "10 cores, 8 of them workers" --type '' \
 		--after "ParticleMan is up" --type 'hello\n' \
-		--after "exit 0x00000000" --type 'mandel\n' \
+		--after "exit 0x00000000" --type 'sleep 2000\n' \
+		--after "worker 2: started" --type '' \
+		--after "exit 0x00000000" --within 2300000 --type 'mandel\n' \
 		--after "mandel: 32 iterations, 3 workers" --type 'cat os/boot.cfg | wc -l\n' \
 		--after "| wc -l" --type '' \
 		--after "exit 0x00000000" --type 'reboot\n' \

@@ -8,11 +8,11 @@ It merges three sources:
 
 * `Documentation/Notes/ParticleManOSThoughts.md`: the current thinking (boot, StubOS, modules, drivers, the device tree, the shell). Where the sources disagree, the notes win, unless these documents say otherwise and why.
 * `Documentation/Proposals/Completed/ParticleMan.md`: the earlier proposal (core 0 as the OS core, process states, `trap 0` and `trap 1`, `kill`, the HDL and build layout). Its agreed decisions are kept (section [2](#2-decisions-so-far)).
-* [ThinServer](https://github.com/jockm/ThinServer) (`docs/ARCHITECTURE_AND_PROTOCOL.md`): file and UI serving over UDP, to be extended with time and a network proxy. ThinServer is another team's work. What ParticleMan needed from it was written as a proposal for that team, [ThinServer Additions for ParticleMan](Proposals/Other/ThinServerForParticleMan.md); at their request, the Particle side has since made some ThinServer changes too (section [10.4](ParticleMan/network.md#104-what-particleman-asked-thinserver-for)).
+* [ThinServer](https://github.com/jockm/ThinServer) (`docs/ARCHITECTURE_AND_PROTOCOL.md`): file and UI serving over UDP, to be extended with time and a network proxy. ThinServer is another team's work. What ParticleMan needed from it was written as a proposal for that team, [ThinServer Additions for ParticleMan](Proposals/Completed/ThinServerForParticleMan.md); at their request, the Particle side has since made some ThinServer changes too (section [10.4](ParticleMan/network.md#104-what-particleman-asked-thinserver-for)).
 
 MicroRISC4's Mr4OS (`Documentation/mr4os_guide.md` in that repository) is the precedent for the worker stub, the streaming loader, console ownership and the shell commands.
 
-**Priority.** This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"): its priority is the software, not the hardware or its speed goal, and it goes ahead alongside the speed line under the rules there. 
+**Priority.** This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"): its priority is the software, not the hardware or its speed goal, and it comes first until the software and OS tasks are done (PM-720). 
 Questions 595–610 were numbered before the two lines split, and are all answered (section [2](#2-decisions-so-far)). From PM-611 on, this line's questions are numbered `PM-` and a number; PM-611 and PM-612 are answered too.
 
 ## The documents
@@ -172,6 +172,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-684 | A child writes to its parent's console or window. | Answer |
 | PM-685 | `chan<T>.create()` gives a channel's two ends; an end given to `spawn` moves to the child. | Answer |
 | PM-686 | `spawn` passes channel ends only for now; values go over a channel. | Answer |
+| PM-687 | Withdrawn: asked by mistake. | - |
 | PM-688 | Phase 10 is built in this line, in new places only (`hdl/particleman`, its make targets); what it needs in `hdl/particle` is a request to the speed line. | Answer |
 | PM-689 | The Pano G2 first: there is no working ULX3S for now. | Answer |
 | PM-690 | On the Pano G2, the smallest working system first, then a step at a time: block RAM, then Ethernet, then DDR2 and caches, then about 16 cores ([boards.md](ParticleMan/boards.md)). | Answer |
@@ -197,7 +198,49 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-710 | On the Pano G2 rev C, 10 cores, not about 16 (replaces PM-615's count): core 0, the I/O core and 8 workers, each worker with the whole ISA. The full system is built with 8 workers, and with 7 if ISE can't place and route it or meet 25 MHz. Measured (18 December 2026, `make particleman-cache-synth`): a worker's core is 3,543 LUTs, 4,439 with its caches; a cached worker with its ring stop about 5,200, so 8 workers come to about 85% of the chip's LUTs. Using fewer LUTs, for more cores, can come later ([boards.md, 3.6](ParticleMan/boards.md#36-ddr2-and-the-caches-step-3)). | A |
 | PM-711 | The agent workflow (as MicroRISC4's): `Documentation/ACTIVE.md` and `ROADMAP.md` come from this document (the current step: phase 10, step 3, the full system); `road_to_ghz.md` stays the speed line's. | A |
 | PM-712 | The archive is named as `AGENTS.md` names it (`Archived/Road_to_ParticleMan_Log.md`), its stray chat line removed, and `SPEC.md` section 6 says the timing met (40 ns), the margin open. | A |
+| PM-713 | **Open.** Whether to add a "no magic numbers" rule (named constants in place of bare numbers in code). The user leans toward not adopting it now. | Open |
 | PM-714 | `SPEC.md` has an Action grammar (EBNF, section 3.1), written from the parser: an agent reads about 2,500 tokens instead of the 38,000 of the language guide. | A |
+| PM-715 | `reboot` works on the boards without `NI_RESET`: the kernel stops its caller first. `NI_RESET` on the boards comes later, with the hardware tasks. | C |
+| PM-716 | The shell is tested on the simulated hardware, with network answers lost: `make test-particleman-hdl-shell`. | A |
+| PM-717 | ThinServer's source may be read (not changed) to see how it answers a repeated request. | A |
+| PM-718 | StubOS ignores the messages thinsrv sends by itself; done with the next board build that was needed anyway. | A |
+| PM-719 | `ROADMAP.md` points to `road_to_ghz.md` and doesn't copy its tasks. The software and OS tasks are finished before the hardware ones. | A |
+| PM-720 | "Software before hardware" is for the whole project, the speed line included. | A |
+| PM-721 | The first monitor is a log writer: it saves the kernel's reports to a file on ThinServer. | A |
+| PM-722 | Monitors start from a list in `boot.cfg`, before the shell, so they run even if the shell fails. | A |
+| PM-723 | The kernel reports a monitor that ends and starts it again, but gives up after 3 quick ends in a row. One the user kills stays ended. | A |
+| PM-724 | An OS call to sleep for a number of milliseconds, for monitors and for programs on workers: without it core 0 never rests. | A |
+| PM-725 | A pipeline's programs run all at once, each on its own worker; the kernel passes the data through a small buffer. Not worker to worker: that takes the channels `spawn` needs, and programs would have to change. | A |
+| PM-726 | `>`, `>>` and `<` came in the same step as `\|`: they need the same kernel change. | A |
+| PM-727 | The shell's own commands can be in a pipeline, as its first command only. | A |
+| PM-728 | `if` and `while` test a command (true when it ends with 0), two values compared, or `exists`; `not` turns it around. | A |
+| PM-729 | `$name`, `$1` to `$9`, `$status`, `"..."`, `'...'` and `set n = $n + 1`, at the prompt too. | A |
+| PM-730 | A script runs in the shell itself, by its name, so its `cd` and `set` last. Not in a pipeline or in the background yet. | A |
+| PM-731 | A command that fails in a script is reported with its line, and the script goes on; `exit` ends it. | A |
+| PM-732 | When thinsrv stops answering, the kernel looks for it every 5 s and opens its session again. | A |
+| PM-733 | StubOS's `list` shows every thinsrv that answers. Booting takes the first; `set ip=...` chooses another. | A |
+| PM-734 | The I/O core does DHCP: it has the room, always runs, and can renew the address. | A |
+| PM-735 | With no DHCP answer, StubOS says so after about 10 s and shows its prompt. If `myip` is set, DHCP isn't used. | A |
+| PM-736 | A program opens a network connection as a file: `/device/thinsrv/net/tcp/HOST/PORT`, or `udp`. | A |
+| PM-737 | A read from a connection waits until something comes or the other side closes; Ctrl-C ends the wait. | A |
+| PM-738 | `fetch URL [FILE]` is the one network program for now. Only `http`: thinsrv's proxy has no encryption. | A |
+| PM-739 | `CPUINFO COUNTS` bits 23:16 give the system's cores; 0 is "not said". | A |
+| PM-740 | `hdl/particle` may change for PM-739. | A |
+| PM-741 | When the hardware doesn't say how many cores it has, the kernel says so and uses 3 workers. | A |
+| PM-742 | A setting picks another placement when the router gets stuck: `PM_PANO_PLACEMENT`. The full system uses 2. | A |
+| PM-743 | The image format stays `PART` and gains a table of sections; a reader skips a kind it doesn't know. | A |
+| PM-744 | The functions' names are a section of the program's file, not sent to the worker. | A |
+| PM-745 | Programs still load at `0x1000`. | A |
+| PM-746 | Modules in core 0 can import libraries, and a fault inside a library names the function. Programs that load at any address: not needed, as a worker runs one program. | A |
+| PM-747 | A shared library stays in core 0 until the last module that uses it ends. | A |
+| PM-748 | The standard packages stay inside each program: as libraries they would save no worker memory and be slower. | A |
+| PM-749 | The order: `driver load` and `driver unload`, then asynchronous calls, then Action `MBOX` handlers. | A |
+| PM-750 | `driver unload` refuses while the device is in use, and says why. | A |
+| PM-751 | The driver interface gains a call, `unload`, in which a driver gives back what it took. | A |
+| PM-752 | While a call waits for ThinServer, everything that doesn't need ThinServer goes on; ThinServer's own calls take turns. | A |
+| PM-753 | A time limit for every read that can wait: keys, pipes and connections, not only keys. | B |
+| PM-754 | The slow tick (75 ms on the board, not 50) is fixed now, with a board build of its own, so 12.12 can be timed on the board. | A |
+| PM-755 | **Open.** Where the [Road to Action Tools](road_to_action_tools.md) comes in the order; it is agreed (AT-709 to AT-723) but isn't in `ROADMAP.md`. (a) After the software tasks in `ROADMAP.md`, before the hardware ones; (b) next, after 12.12; (c) after the hardware tasks. Recommended: (a). | Open |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
