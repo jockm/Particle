@@ -240,7 +240,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-752 | While a call waits for ThinServer, everything that doesn't need ThinServer goes on; ThinServer's own calls take turns. | A |
 | PM-753 | A time limit for every read that can wait: keys, pipes and connections, not only keys. | B |
 | PM-754 | The slow tick (75 ms on the board, not 50) is fixed now, with a board build of its own, so 12.12 can be timed on the board. | A |
-| PM-755 | **Open.** Where the [Road to Action Tools](road_to_action_tools.md) comes in the order; it is agreed (AT-709 to AT-723) but isn't in `ROADMAP.md`. (a) After the software tasks in `ROADMAP.md`, before the hardware ones; (b) next, after 12.12; (c) after the hardware tasks. Recommended: (a). | Open |
+| PM-755 | The [Road to Action Tools](road_to_action_tools.md) comes after the software tasks in `ROADMAP.md`, before the hardware ones. | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 

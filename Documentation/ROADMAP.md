@@ -33,6 +33,7 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [ ] 12.12 (ACTIVE.md) Asynchronous calls for blocking drivers, so core 0 serves other workers while ThinServer answers (PM-638): everything that doesn't need ThinServer goes on, and its own calls take turns (PM-752).
 - [ ] Action `MBOX` trap handlers.
 - [ ] The ParticleMan cluster on psim's NoC model (PM-631).
+- [ ] The Road to Action Tools: the Particle tools written in Action (PM-755; Documentation/road_to_action_tools.md). After the tasks above, before the hardware ones; its phase 1 can start.
 
 ## Phase 12 backlog: hardware, after the software
 - [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715).
