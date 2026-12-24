@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -249,18 +249,18 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 
 # Phase 3: the nulldev driver is built with --type driver, which checks it against
 # the driver interface (lib/particleman/device/driver), then linked and checked:
-# a Driver image whose 14 exports are the driver calls in the PmDrv... order.
+# a Driver image whose 15 exports are the driver calls in the PmDrv... order.
 test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "----------------------------------------------------------------"
-	@echo "Testing: $(PM_TEST_DIR)/nulldev (expect: a Driver, its 14 calls in order)"
+	@echo "Testing: $(PM_TEST_DIR)/nulldev (expect: a Driver, its 15 calls in order)"
 	@$(PBUILD) --type driver $(PM_TEST_DIR)/nulldev/nulldev.act -o $(PM_BUILD_DIR)/nulldev.a.bin
 	@$(PBUILD) build/nulldev.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/nulldev.b.bin
 	@$(PYTHON) $(PM_IMAGE) link $(PM_BUILD_DIR)/nulldev.a.bin $(PM_BUILD_DIR)/nulldev.b.bin \
 		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_BUILD_DIR)/nulldev.mod
 	@$(PYTHON) $(PM_IMAGE) check $(PM_BUILD_DIR)/nulldev.mod
 	@out=$$($(PYTHON) $(PM_IMAGE) dump $(PM_BUILD_DIR)/nulldev.mod); echo "$$out" | grep -E "Kind|exports"; \
-	want="exports: 0 describe, 1 open, 2 close, 3 read, 4 write, 5 position, 6 relocate, 7 readEntry, 8 delete, 9 rename, 10 meta, 11 metaOf, 12 setMeta, 13 special"; \
+	want="exports: 0 describe, 1 open, 2 close, 3 read, 4 write, 5 position, 6 relocate, 7 readEntry, 8 delete, 9 rename, 10 meta, 11 metaOf, 12 setMeta, 13 special, 14 unload"; \
 	if ! echo "$$out" | grep -qF "Kind: Driver" || ! echo "$$out" | grep -qF "$$want"; then \
 		echo "[FAIL] ParticleMan driver tests"; exit 1; fi; \
 	echo "[PASS] ParticleMan driver tests"
@@ -1005,7 +1005,19 @@ test-particleman-shared: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan shared libraries: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared
+# Phase 12, step 10: driver load and driver unload in the shell (PM-749 to
+# PM-751). driver_test.py boots a copy of the boot tree. Without THINSRV it
+# is skipped.
+test-particleman-driver-load: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: driver load and driver unload (expect: each command's lines)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/driver_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/driver_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan driver load"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan driver load"; \
+	else echo "[SKIP] ParticleMan driver load: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,

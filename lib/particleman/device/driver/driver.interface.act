@@ -50,3 +50,9 @@ pub u32 setMeta(string name, device.DeviceMetadata m);
 
 // 13: bytes of result written
 pub (u32, u32) special(device.DeviceSpecialArgs args);
+
+// 14: the driver is about to be unloaded (PM-751): it frees what it took from
+// the heap and stops what it started. The kernel calls it last, with none of
+// the device's files open. An error: it can't, nothing has changed, and it
+// stays loaded.
+pub u32 unload();

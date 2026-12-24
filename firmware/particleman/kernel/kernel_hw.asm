@@ -411,6 +411,9 @@ _HwDrvMetaOf:
     BRA     _kDrvGo
 _HwDrvSetMeta:
     LD      R12, 12
+    BRA     _kDrvGo
+_HwDrvUnload:
+    LD      R12, 14
 _kDrvGo:
     LEA     R13, _kDrvNow
     LD32    R13, (R13)

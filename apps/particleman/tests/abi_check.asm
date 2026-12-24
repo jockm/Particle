@@ -370,6 +370,9 @@
 .if (PmCallPipe) ^ (53)
     TRAP    15
 .endif
+.if (PmCallDriver) ^ (310)
+    TRAP    15
+.endif
 .if (PmSpawnEndBits) ^ (4)
     TRAP    15
 .endif
@@ -506,6 +509,12 @@
     TRAP    15
 .endif
 .if (PmExitReportBytes) ^ (8)
+    TRAP    15
+.endif
+.if (PmDriverLoad) ^ (1)
+    TRAP    15
+.endif
+.if (PmDriverUnload) ^ (2)
     TRAP    15
 .endif
 .if (PmOpenCreate) ^ (1)
@@ -853,7 +862,10 @@
 .if (PmDrvSpecial) ^ (13)
     TRAP    15
 .endif
-.if (PmDrvCount) ^ (14)
+.if (PmDrvUnload) ^ (14)
+    TRAP    15
+.endif
+.if (PmDrvCount) ^ (15)
     TRAP    15
 .endif
 .if (DeviceErrNone) ^ (0)

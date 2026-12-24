@@ -200,6 +200,19 @@ pub u32 makeDir(string path) {
     return close(h);
 }
 
+// Loads the driver in the file `path` (on ThinServer), or unloads the driver
+// `name` of /device (abi.PmCallDriver): what the kernel answered, for
+// DeviceErrInUse, and the error
+pub u32 loadDriver(string path) {
+    (_, u32 e) = osCall(abi.PmCallDriver, abi.PmDriverLoad, path, path.len);
+    return e;
+}
+
+pub (u32, u32) unloadDriver(string name) {
+    (u32 r, u32 e) = osCall(abi.PmCallDriver, abi.PmDriverUnload, name, name.len);
+    return (r, e);
+}
+
 // Sets `path`'s metadata flags (abi.PmMetaCanRead, abi.PmMetaCanWrite):
 // without PmMetaCanWrite it is read-only
 pub u32 setMeta(string path, u32 flags) {
