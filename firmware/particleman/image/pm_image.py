@@ -9,14 +9,15 @@ finishes the image:
   pm_image.py extract RAW --base ADDR -o IMAGE
         the image built at ADDR, cut out of pasm's binary RAW (a program: ADDR is
         PmWorkerProgramBase)
-  pm_image.py link RAW_A RAW_B --bases A B -o IMAGE
+  pm_image.py link RAW_A RAW_B --bases A B [--symbols FILE] -o IMAGE
         a position-independent module from two builds of the same assembly, at
         bases A and B: every word that differs by B - A holds an address, and goes
         in the relocation table (as an offset from the image's start); any other
-        difference is position-dependent code, an error. Then sealed.
+        difference is position-dependent code, an error. Then sealed. --symbols,
+        for a library: as for seal, the symbols of the build at base A
   pm_image.py seal  IMAGE [--symbols FILE]
         check the header, then fill in both checksums. With --symbols, pasm's
-        symbols of the same build (pasm --symbols), a program's file also gets a
+        symbols of the same build (pasm --symbols), the file also gets a
         section table after the image, with the names of its functions: the
         kernel reads them for a fault report, and never loads them
   pm_image.py check IMAGE   check the header and both checksums
@@ -256,8 +257,8 @@ def validate(data):
     size = field(data, "Size")
     if has_sections(data):
         problems.extend(section_problems(data))
-        if size > len(data) or kind != C["PmKindProgram"]:
-            problems.append("only a program has sections yet, after its image")
+        if size > len(data) or kind not in (C["PmKindProgram"], C["PmKindLibrary"]):
+            problems.append("only a program or a library has sections yet, after its image")
             return problems
         data = data[:size]
     elif size != len(data):
@@ -479,7 +480,7 @@ def extract(raw, base):
     return data
 
 
-def link(raw_a, raw_b, base_a, base_b):
+def link(raw_a, raw_b, base_a, base_b, symbols=None):
     """A module, with its relocation table, from two builds at different bases; sealed."""
     if base_a == base_b:
         raise ImageError(["the two bases must differ"])
@@ -516,6 +517,9 @@ def link(raw_a, raw_b, base_a, base_b):
         a += struct.pack("<I", len(offsets)) + b"".join(struct.pack("<I", o) for o in offsets)
         struct.pack_into("<I", a, C["PmImageRelocsOffset"], table)
     struct.pack_into("<I", a, C["PmImageSizeOffset"], len(a))
+    if symbols is not None:
+        names = names_section(Path(symbols).read_text(), base_a, len(a))
+        a = add_sections(a, [(C["PmSectionKindNames"], names)])
     problems = validate(a)
     if problems:
         raise ImageError(problems)
@@ -643,6 +647,7 @@ def main(argv):
     p.add_argument("raw_a")
     p.add_argument("raw_b")
     p.add_argument("--bases", type=number, nargs=2, required=True, metavar=("A", "B"))
+    p.add_argument("--symbols", metavar="FILE")
     p.add_argument("-o", "--output", required=True)
     p = sub.add_parser("place")
     p.add_argument("image")
@@ -673,7 +678,8 @@ def main(argv):
             Path(args.output).write_bytes(bytes(data))
             print(f"pm_image: {args.output}: {len(data)} bytes from 0x{args.base:X}")
         elif args.action == "link":
-            data = link(Path(args.raw_a).read_bytes(), Path(args.raw_b).read_bytes(), *args.bases)
+            data = link(Path(args.raw_a).read_bytes(), Path(args.raw_b).read_bytes(), *args.bases,
+                        symbols=args.symbols)
             Path(args.output).write_bytes(bytes(data))
             print(f"pm_image: linked {args.output} ({name_of(data)}, {len(data)} bytes, "
                   f"{len(relocations(data))} relocations)")

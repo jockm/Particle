@@ -1,0 +1,41 @@
+// apps/particleman/shell/prog_tally.act
+// The same on a worker (shared_test.py): it has a copy of the library of its
+// own, and a fault in the library names the library's function.
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/apps/particleman/shell/libs/tally" dynamic;
+
+u8 args[64];
+
+// "NAME N [hold|fault]": adds N to the library's total and prints it; hold
+// then waits until it is stopped; fault faults in the library
+u32 use(u32 n) {
+    u32 i = 0;
+    while (i < n && args[i] != 0) i = i + 1;
+    i = i + 1;
+    u32 v = 0;
+    while (i < n && args[i] >= 48 && args[i] <= 57) {
+        v = v * 10 + args[i] - 48;
+        i = i + 1;
+    }
+    u32 now = tally.add(v);
+    string shown[] = tally.text();
+    particleman.print("tally: ");
+    if (shown.exists()) {
+        particleman.print(shown);
+        shown.destroy();
+    }
+    particleman.print("\n");
+    if (i + 1 < n && args[i + 1] == 104) {
+        while (true) particleman.sleep(100);
+    }
+    if (i + 1 < n && args[i + 1] == 102) return tally.fault();
+    return now;
+}
+
+u32 main() {
+    (u32 n, _) = particleman.args(args);
+    return use(n);
+}

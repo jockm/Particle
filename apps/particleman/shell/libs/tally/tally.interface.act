@@ -1,0 +1,13 @@
+// The interface of library 'tally' 1.0, written by the Action
+// compiler (--type library) from its source: a program that imports it dynamic is
+// built against this file when the library's source isn't there
+// (Documentation/ParticleMan/modules.md, 7.5). Don't edit it: build the library.
+package tally;
+
+import "github.com/jockm/Particle/apps/particleman/lib/numbers" dynamic;
+
+pub u32 add(u32 v);
+
+pub string[] text();
+
+pub u32 fault();

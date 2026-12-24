@@ -333,6 +333,15 @@ class Libraries(unittest.TestCase):
         self.assertEqual(pm_image.export_names(data), ["add", "count"])
         self.assertIn("exports: 0 add, 1 count", pm_image.dump(data))
 
+    def test_a_library_with_names(self):
+        names = pm_image.names_section(f"0x{A + pm_image.HEADER + 4:08X} _apps.lib.calc..add\n", A, 0x100)
+        data = pm_image.add_sections(library_image(), [(C["PmSectionKindNames"], names)])
+        self.assertEqual(pm_image.validate(data), [])
+        self.assertEqual(pm_image.names_of(data), [(pm_image.HEADER + 4, "calc.add")])
+        self.assertEqual(pm_image.export_names(data), ["add", "count"])
+        struct.pack_into("<H", data, C["PmImageKindOffset"], C["PmKindDriver"])
+        self.assertIn("only a program or a library has sections", " / ".join(pm_image.validate(data)))
+
     def test_a_library_needs_exports(self):
         data = library_image()
         struct.pack_into("<I", data, C["PmImageExportsOffset"], 0)

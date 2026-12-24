@@ -45,8 +45,14 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 12, Step 7 - The number of cores from `CPUINFO` (23 Dec 2026):** `CPUINFO COUNTS` bits 23:16 give the system's cores (PM-739, PM-740), and the kernel finds its workers with them, or says it isn't said and uses 3 (PM-741); a stop reaches a worker before its waiting call is answered; StubOS's `list` shows a server once.
   Key results: tests PASS on the Mac (psim, ROHD, Verilator); on the Pano G2 the kernel says `10 cores, 8 of them workers`. The board build got stuck in the router with map's placement 1; with placement 2 `par` took 8 minutes and timing is met (31.8 ns; PM-742).
 
+- **Phase 12, Step 8 - A proper executable format (23 Dec 2026):** A section table follows the image in a program's file (PM-743); its names section, never loaded, lets the kernel say which function a program faulted in (PM-744). Programs still load at `0x1000` (PM-745).
+  Key results: the ParticleMan psim targets PASS in the container, nine damaged or changed files included; on the Pano G2, with the same bitstream, a fault says `in OddRead+0x4` and a trap `in LastTrap+0x2`, in a pipeline too.
+
+- **Phase 12, Step 9 - A linking loader (23 Dec 2026):** Mini programs, monitors and drivers import libraries; core 0 has one copy of each, shared, variables included (PM-746), and freed when the last module that uses it ends (PM-747). A fault in a program's library names the library's function. The standard packages stay inside each program (PM-748). The software MMU is dropped: an MMU waits for the hardware.
+  Key results: `test-particleman` PASS on the Mac, the new `test-particleman-shared` included; on the Pano G2, with the same bitstream, two mini programs share `tally`, it starts afresh once both have ended, and a fault says `in TallyOddRead+0x4`.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
-- Per-core timer (410), preemption, discovery, DHCP, network proxy, ELF/linking loader, software MMU.
+- Per-core timer (410), preemption, an MMU in each core.
 - NoC folded mesh topology and ParticleMan cluster on psim's NoC model (PM-631).
 - Async blocking driver calls (PM-638), shell `driver load`/`unload` (PM-660), Action `MBOX` trap handlers, duplicate-`MBOX` sequence bit (412).
