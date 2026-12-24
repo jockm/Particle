@@ -151,6 +151,7 @@ const int PmCallReboot = 0x32; // Start the whole system again, from StubOS (pha
 const int PmCallSleep = 0x33; // Wait R2 milliseconds (phase 12, step 1; PM-724), for a program on a worker or a task in core 0: at least that long, and up to two of the kernel's 50 ms ticks longer. R1 = 0; PmErrInterrupted when a stop ends it early, DeviceErrHWError when the kernel has no ticks (no ThinServer).
 const int PmCallLogRead = 0x234; // Read the kernel's reports (in; phase 12, step 1; PM-721): what the kernel itself has printed on the console since the last read, as text, oldest first. Each byte is given once, to whoever reads it: the log monitor. R2: PmLogWait to wait for some. The kernel keeps the last 2,048 bytes; when older ones were lost, a line says how many. R1 = the bytes, 0 when there are none (without PmLogWait); PmErrBadArgument without room for 64 bytes, or while another process waits here; PmErrInterrupted when a stop ends the wait.
 const int PmCallPipe = 0x35; // Make a pipe (phase 12, step 2; PM-725): a buffer in core 0, what is written to one end is read from the other, in order. R1 = two of the caller's handles: the end to read in bits 7:0, the end to write in bits 15:8. PmCallRun gives an end to a program (PmRunInShift, PmRunOutShift). A read waits until there is something, and gives 0 bytes once it is empty and the end to write is closed; a write waits while the buffer is full. PmErrNoMemory when there is no room for it, DeviceErrFailed without two free handles.
+const int PmCallDriver = 0x136; // Load or unload a driver (phase 12, step 10; PM-660, PM-750, PM-751; out: R2 PmDriverLoad: its file's path, on ThinServer; PmDriverUnload: its name in /device). The kernel says on the console what it loaded or unloaded, or why a load failed. R1 = 0, or for DeviceErrInUse the files open on the device in bits 15:0 and the processes whose current directory is on it in bits 31:16. DeviceErrNotFound when no such driver is loaded, DeviceErrUnsupported for a device built into the kernel.
 
 // Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
 const int PmSpawnEndBits = 4; // Bits of each end's channel: end i is bits 4i+3 to 4i.
@@ -219,6 +220,10 @@ const int PmProcEntryBytes = 12; // Bytes in all.
 const int PmExitReportStatusOffset = 0; // The exit status. (4 bytes)
 const int PmExitReportPcOffset = 4; // For a fault (vectors 14, 15), the faulting instruction; for an unhandled TRAP n, the instruction after it; otherwise 0. (4 bytes)
 const int PmExitReportBytes = 8; // Bytes in all.
+
+// DriverActions: PmCallDriver's R2.
+const int PmDriverLoad = 1; // Load the driver in the file, and add it to /device.
+const int PmDriverUnload = 2; // Unload the driver, unless its device is in use.
 
 // OpenFlags: PmCallOpen's R2.
 const int PmOpenCreate = 1; // Make the entry if it isn't there.
@@ -378,7 +383,8 @@ const int PmDrvMetaByName = 10; // meta(string name)
 const int PmDrvMetaByHandle = 11; // metaOf(DeviceHandle): its own name, not a second meta (PM-623)
 const int PmDrvSetMeta = 12; // setMeta
 const int PmDrvSpecial = 13; // special
-const int PmDrvCount = 14; // Number of driver calls: a driver exports exactly these.
+const int PmDrvUnload = 14; // unload
+const int PmDrvCount = 15; // Number of driver calls: a driver exports exactly these.
 
 // DeviceErr: Errors a driver returns (devices_and_files.md 8.2). Values 0-31 are kept for device errors.
 const int DeviceErrNone = 0; // Success.

@@ -664,6 +664,11 @@
           "name": "PmCallPipe",
           "value": "0x35",
           "doc": "Make a pipe (phase 12, step 2; PM-725): a buffer in core 0, what is written to one end is read from the other, in order. R1 = two of the caller's handles: the end to read in bits 7:0, the end to write in bits 15:8. PmCallRun gives an end to a program (PmRunInShift, PmRunOutShift). A read waits until there is something, and gives 0 bytes once it is empty and the end to write is closed; a write waits while the buffer is full. PmErrNoMemory when there is no room for it, DeviceErrFailed without two free handles."
+        },
+        {
+          "name": "PmCallDriver",
+          "value": "0x136",
+          "doc": "Load or unload a driver (phase 12, step 10; PM-660, PM-750, PM-751; out: R2 PmDriverLoad: its file's path, on ThinServer; PmDriverUnload: its name in /device). The kernel says on the console what it loaded or unloaded, or why a load failed. R1 = 0, or for DeviceErrInUse the files open on the device in bits 15:0 and the processes whose current directory is on it in bits 31:16. DeviceErrNotFound when no such driver is loaded, DeviceErrUnsupported for a device built into the kernel."
         }
       ]
     },
@@ -967,6 +972,23 @@
           "name": "Pc",
           "bytes": 4,
           "doc": "For a fault (vectors 14, 15), the faulting instruction; for an unhandled TRAP n, the instruction after it; otherwise 0."
+        }
+      ]
+    },
+    {
+      "name": "DriverActions",
+      "doc": "PmCallDriver's R2.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmDriverLoad",
+          "value": 1,
+          "doc": "Load the driver in the file, and add it to /device."
+        },
+        {
+          "name": "PmDriverUnload",
+          "value": 2,
+          "doc": "Unload the driver, unless its device is in use."
         }
       ]
     },
@@ -1659,8 +1681,13 @@
           "doc": "special"
         },
         {
-          "name": "PmDrvCount",
+          "name": "PmDrvUnload",
           "value": 14,
+          "doc": "unload"
+        },
+        {
+          "name": "PmDrvCount",
+          "value": 15,
           "doc": "Number of driver calls: a driver exports exactly these."
         }
       ]

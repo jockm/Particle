@@ -28,6 +28,7 @@ A driver is a library that exports this table, at these indices, in this order. 
 | 11 | `metaOf(device.DeviceHandle h, device.DeviceMetadata m)`: fills in `m` | `u32` error |
 | 12 | `setMeta(string name, device.DeviceMetadata m)` | `u32` error |
 | 13 | `special(device.DeviceSpecialArgs args)` | `(u32 len, u32)` |
+| 14 | `unload()` (phase 12, step 10; PM-751): the driver is about to be unloaded | `u32` error |
 
 Changes from the notes (607, 623, agreed):
 
@@ -43,7 +44,7 @@ Changes from the notes (607, 623, agreed):
 
 **Changed (PM-658):** ThinServer's driver stays built in for now. The kernel uses 26 of its calls (the console, streaming a program to a worker, ticks, the session's ping, the time) where the table has 14, and the driver calls 12 of the kernel's routines, so `thinsrv.mod` can't replace it unchanged. It moves to a module when there is a reason (a second job such as `net`, or a driver that needs the same kernel routines), with a second interface for its other calls.
 
-**Loading a driver (phase 8, step 3, as built).** `boot.cfg`'s `drivers` names each driver's file (section 9.2); the kernel loads them in order once the file is read, only from there for now (PM-660). For each, it reads the image from ThinServer, checks it is a driver (`PmKindDriver`) and its checksums, relocations and imports (as a mini program's, modules.md 7.6), takes the image and its BSS from its heap and zeroes the BSS, links its imports (`host`, and since phase 12, step 9 any library, which it shares with the other modules: modules.md 7.5; before that `host` was the only one, PM-659), and asks it to `describe` itself. Its `name` is its place in the tree, `/device/<name>`: 1 to 31 bytes, no `/`, and not a device's already (`serial`, `thinsrv`, an earlier driver), or it is refused. `isPublic` lists it in `/device`. Up to 4 are loaded. Each line says what happened:
+**Loading a driver (phase 8, step 3, as built).** `boot.cfg`'s `drivers` names each driver's file (section 9.2); the kernel loads them in order once the file is read, only from there at boot (PM-660; `driver load` came later, below). For each, it reads the image from ThinServer, checks it is a driver (`PmKindDriver`) and its checksums, relocations and imports (as a mini program's, modules.md 7.6), takes the image and its BSS from its heap and zeroes the BSS, links its imports (`host`, and since phase 12, step 9 any library, which it shares with the other modules: modules.md 7.5; before that `host` was the only one, PM-659), and asks it to `describe` itself. Its `name` is its place in the tree, `/device/<name>`: 1 to 31 bytes, no `/`, and not a device's already (`serial`, `thinsrv`, an earlier driver), or it is refused. `isPublic` lists it in `/device`. Up to 4 are loaded. Each line says what happened:
 
 ```
 driver ram: /device/ram, A RAM disk in core 0, 256 KiB, empty at boot
@@ -53,6 +54,12 @@ boot.cfg: drivers: os/ram.mod: /device/ram is taken, skipped
 ```
 
 The kernel calls a loaded driver through its dispatcher, as a module calls a library: `kernel_hw.asm`'s `HwDrv<call>` routines put the call's index in R12 and jump to it, so the arguments reach the driver's function as the kernel's Action code left them. A loaded driver's handles are never 0. Its calls are synchronous, as ThinServer's are (638).
+
+**Loading and unloading while the system runs (phase 12, step 10; PM-660).** `driver load <file>` and `driver unload <name>` in the shell ([shell.md](shell.md)), or `PmCallDriver` ([contracts.md](contracts.md)), do what `boot.cfg` does at boot, and undo it. The file must be on ThinServer. The messages are the same, beginning with `driver load:`.
+
+A driver is unloaded only when nothing uses it (PM-750): no program has a file or directory open on its device, or its current directory there. Otherwise it stays, and the shell says how many do. The kernel then calls the driver's `unload` (PM-751): the driver frees what it took from the heap and stops what it started. What it doesn't free is lost until the next boot. When `unload` answers an error, nothing has changed and the driver stays loaded. Last, the kernel frees the driver's image, and its libraries if no other module uses them (modules.md 7.5). The kernel also calls `unload` for a driver that has described itself but can't have its name. A driver built before `unload` was added has 14 calls: it is unloaded without being asked.
+
+`serial` and `thinsrv` are built into the kernel and can't be unloaded. Unloading `ram` loses the files on it.
 
 **Errors (PM-659).** A call's error goes back to the program that made it, and the shell says it in words. A driver that can't be loaded is reported, as above. When a loaded driver answers `DeviceErrFailed`, `DeviceErrHWError` or `DeviceErrIntError`, or a value that isn't a `DeviceErr`, the kernel also says so on the console (`device ram: write: an internal error`), so a failure inside a driver is seen even when the program ignores it; a value that isn't a `DeviceErr` reaches the program as `DeviceErrFailed`. A fault in a driver halts core 0, as one in a task does. `DeviceErrFull` (13, new) is for a device with no room left.
 

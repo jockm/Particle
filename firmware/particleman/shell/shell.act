@@ -567,6 +567,8 @@ void help() {
     say("  write <file> <text>      writes a line to a file; append adds one\n");
     say("  cp <from> <to>           copies a file\n");
     say("  mv <from> <to>, rm <file>  moves or removes a file\n");
+    say("  driver load <file>       loads a driver, into /device\n");
+    say("  driver unload <name>     unloads one that nothing uses\n");
     say("  console [device]         the console, or moves it: serial, thinsrv/console\n");
     say("  run [--window] <program> runs it; with --window, in a window of its own\n");
     say("  <program> [args]         runs a program (prog/<name>.prg, or a path)\n");
@@ -1186,6 +1188,54 @@ void rm() {
     if (e != abi.DeviceErrNone) fileFailed("rm", pathA, e);
 }
 
+// "3 files", "1 file"
+void sayCount(u32 n, string one) {
+    sayDec(n);
+    sayChar(32);
+    say(one);
+    if (n != 1) sayChar(115);
+}
+
+// driver load <file>, driver unload <name> (phase 12, step 10; PM-660). The
+// kernel says what it loaded or unloaded, and why it couldn't load.
+void driverCmd() {
+    if (words != 3 || !wordPath(2, pathA) || (!wordIs(1, "load") && !wordIs(1, "unload"))) {
+        usage("driver load <file>, or driver unload <name>");
+        return;
+    }
+    flush();
+    if (wordIs(1, "load")) {
+        if (particleman.loadDriver(pathA) != abi.DeviceErrNone) status = StatusFailed;
+        return;
+    }
+    (u32 used, u32 e) = particleman.unloadDriver(pathA);
+    if (e == abi.DeviceErrNone) return;
+    fail();
+    say("driver unload: ");
+    sayPath(pathA);
+    say(": ");
+    if (e == abi.DeviceErrInUse && used != 0) {
+        say("in use: ");
+        u32 files = used & 0xFFFF;
+        u32 dirs = used >> 16;
+        if (files != 0) {
+            sayCount(files, "open file");
+            if (dirs != 0) say(", ");
+        }
+        if (dirs != 0) {
+            say("the current directory of ");
+            sayCount(dirs, "program");
+        }
+    } else if (e == abi.DeviceErrNotFound) {
+        say("no such driver is loaded");
+    } else if (e == abi.DeviceErrUnsupported) {
+        say("built into the kernel");
+    } else {
+        sayFileError(e);
+    }
+    say("\n");
+}
+
 // cat <file>: its bytes, as they are
 void cat() {
     if (words != 2 || !wordPath(1, pathA)) {
@@ -1800,6 +1850,8 @@ void dispatch() {
         cp();
     } else if (wordIs(0, "mv")) {
         mv();
+    } else if (wordIs(0, "driver")) {
+        driverCmd();
     } else if (wordIs(0, "console")) {
         consoleCmd();
     } else if (wordIs(0, "run")) {

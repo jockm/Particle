@@ -27,6 +27,8 @@ cat <file>               print a file
 write <file> <text>      write a line to a file; append adds one
 cp <from> <to>           copy a file
 mv <from> <to>, rm <file>  move or remove a file
+driver load <file>       load a driver, into /device
+driver unload <name>     unload one that nothing uses
 console [device]         the console, or move it
 run [--window] <program> run it; with --window, in a window of its own
 <program> [args]         run a program

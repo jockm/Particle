@@ -31,6 +31,7 @@ Built-in commands (from the notes; Mr4OS is the precedent for how they behave):
 | `echo <text>` | Prints the text |
 | `set <name> <value>`, `env [name]` | Environment variables |
 | `clear` | Clears the terminal |
+| `driver load <file>`, `driver unload <name>` | Loads a driver from a file on ThinServer into `/device`, or unloads one that nothing uses (phase 12, step 10; [devices_and_files.md, 8.1](devices_and_files.md#81-the-driver-table)) |
 | `console [device]` | Shows the primary console, or switches it (section [6.5](kernel.md#65-the-console)) |
 
 **The keys:** the shell runs its console in raw mode (PM-640; [kernel.md, 6.5](kernel.md#65-the-console)), so at its prompt Ctrl-C reaches it and clears the line being typed. A program it runs in the foreground starts in normal mode: Ctrl-C stops it, a second press resets its core, and Ctrl-\ does the same in either mode.
@@ -69,6 +70,7 @@ As built (phase 8, step 2), the file commands, on any path the kernel resolves (
 | `cat <file>` | Its bytes, as they are, 1 KiB at a time |
 | `write <file> <text>`, `append <file> <text>` | The text as typed and a newline; `write` replaces the file |
 | `cp <from> <to>`, `mv <from> <to>` | A file onto a file, or into a directory under its own name. `mv` renames; across devices it copies, then removes |
+| `driver load <file>`, `driver unload <name>` | Loads a driver from a file on ThinServer into `/device`, or unloads one that nothing uses (phase 12, step 10; [devices_and_files.md, 8.1](devices_and_files.md#81-the-driver-table)) |
 | `console [device]` | The primary console's device, or moves it: `serial` or `thinsrv/console` (or `/device/serial`, `/device/thinsrv/console`); the old console gets a line saying where it went |
 
 As built (phase 12, step 2; PM-725 to PM-727), pipelines and files:

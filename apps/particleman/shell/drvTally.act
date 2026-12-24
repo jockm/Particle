@@ -68,3 +68,8 @@ pub u32 setMeta(string name, device.DeviceMetadata m) {
 pub (u32, u32) special(device.DeviceSpecialArgs args) {
     return (0, abi.DeviceErrUnsupported);
 }
+
+// Nothing to give back
+pub u32 unload() {
+    return abi.DeviceErrNone;
+}

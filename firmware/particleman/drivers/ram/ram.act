@@ -457,3 +457,11 @@ pub u32 setMeta(string name, device.DeviceMetadata m) {
 pub (u32, u32) special(device.DeviceSpecialArgs args) {
     return (0, abi.DeviceErrUnsupported);
 }
+
+// The driver is being unloaded, with no file open: the blocks go back to
+// the kernel's heap, and the files with them
+pub u32 unload() {
+    if (bData.exists()) bData.destroy();
+    blocks = 0;
+    return abi.DeviceErrNone;
+}

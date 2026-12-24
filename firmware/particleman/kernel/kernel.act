@@ -64,6 +64,7 @@ asm u32 HwDrvRename(string name, string newName);
 asm u32 HwDrvMeta(string name, device.DeviceMetadata m);
 asm u32 HwDrvMetaOf(device.DeviceHandle h, device.DeviceMetadata m);
 asm u32 HwDrvSetMeta(string name, device.DeviceMetadata m);
+asm u32 HwDrvUnload();
 
 // The cores: 0 is the kernel, 1 the I/O core, then the workers, up to
 // lastWorker, which the hardware tells at boot (PM-739; findWorkers).
@@ -1882,12 +1883,12 @@ string pathBuf2[260];                   // The first of rename's two
 // ---------------------------------------------------------------------------
 // The devices with files (phase 8, step 3): device 0 is ThinServer's driver,
 // built in (PM-633); devices 1 to MaxDrivers are drivers loaded from
-// boot.cfg (PM-658, PM-660), in core 0's memory, each called through its
-// dispatcher. A loaded driver's handles are never 0.
+// boot.cfg (PM-658) or by PmCallDriver, in core 0's memory, each called
+// through its dispatcher. A driver keeps its number until it is unloaded; a
+// free one's name has length 0. A loaded driver's handles are never 0.
 
 const u32 MaxDrivers = 4;
 const u32 DrvNameBytes = 32;
-u32 drivers = 0;                        // Loaded so far
 u32 drvDispatch[4];
 u32 drvMem[4];
 bool drvPublic[4];
@@ -2126,6 +2127,14 @@ bool resolve(u32 p) {
     return true;
 }
 
+bool inIs(string s) {
+    if (inLen != s.len) return false;
+    for (u32 i : 0..s.len) {
+        if (inPath[i] != s[i]) return false;
+    }
+    return true;
+}
+
 bool absIs(string s) {
     if (absLen != s.len) return false;
     for (u32 i : 0..s.len) {
@@ -2161,7 +2170,7 @@ void filesFrom(u32 at) {
 bool absUnderDrv(u32 d) {
     const string dev = "/device/";
     u32 n = drvNameLen[d - 1];
-    if (absLen < dev.len + n) return false;
+    if (n == 0 || absLen < dev.len + n) return false;
     for (u32 i : 0..dev.len) {
         if (absPath[i] != dev[i]) return false;
     }
@@ -2206,7 +2215,7 @@ u32 classify() {
         filesFrom(5);
         return NsFiles;
     }
-    for (u32 d : 1..drivers + 1) {
+    for (u32 d : 1..MaxDrivers + 1) {
         if (absUnderDrv(d)) {
             filesFrom(8 + drvNameLen[d - 1]);
             nsDev = d;
@@ -2258,8 +2267,8 @@ bool treeEntry(u32 ns, u32 i) {
             // The loaded drivers that are public
             u32 d = 0;
             u32 k = 1;
-            for (u32 j : 1..drivers + 1) {
-                if (drvPublic[j - 1] && d == 0) {
+            for (u32 j : 1..MaxDrivers + 1) {
+                if (drvNameLen[j - 1] != 0 && drvPublic[j - 1] && d == 0) {
                     k = k + 1;
                     if (k == i) d = j;
                 }
@@ -3062,6 +3071,11 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
         reply(core, head, 0, serveSetMeta(core, bytes), 0);
+    } else if (call == abi.PmCallDriver) {
+        u32 bytes = a4;
+        if (bytes > kept * 4) bytes = kept * 4;
+        (u32 r, u32 e) = serveDriver(core, a2, bytes);
+        reply(core, head, r, e, 0);
     } else if (call == abi.PmCallChangeDir) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
@@ -4016,13 +4030,22 @@ u32 headWord(u32 i) {
 }
 
 // Says why a program couldn't be run, or a driver loaded
-bool loadingDriver = false;
-void loadFailed(string why) {
-    if (loadingDriver) {
+const u32 LoadRun = 0;                  // What is being loaded: a program,
+const u32 LoadBoot = 1;                 // a driver boot.cfg lists,
+const u32 LoadDriver = 2;               // or one for PmCallDriver
+u32 loading = 0;
+void putLoading() {
+    if (loading == LoadBoot) {
         puts("boot.cfg: drivers: ");
+    } else if (loading == LoadDriver) {
+        puts("driver load: ");
     } else {
         puts("run: ");
     }
+}
+
+void loadFailed(string why) {
+    putLoading();
     puts(pathBuf);
     puts(": ");
     puts(why);
@@ -4208,11 +4231,7 @@ bool setLibPath(u8 name[], u32 n, bool own) {
 
 // Says why the library at libPath can't be loaded
 void libFailed(string why) {
-    if (loadingDriver) {
-        puts("boot.cfg: drivers: ");
-    } else {
-        puts("run: ");
-    }
+    putLoading();
     puts(libPath);
     puts(": ");
     puts(why);
@@ -4223,11 +4242,7 @@ void libFailed(string why) {
 // major.minor; says so when it doesn't
 bool versionOk(u32 version, u32 major, u32 minor) {
     if ((version & 0xFFFF) == major && (version >> 16) >= minor) return true;
-    if (loadingDriver) {
-        puts("boot.cfg: drivers: ");
-    } else {
-        puts("run: ");
-    }
+    putLoading();
     puts(libPath);
     puts(": version ");
     putDec(version & 0xFFFF);
@@ -4243,11 +4258,8 @@ bool versionOk(u32 version, u32 major, u32 minor) {
 
 // Says that the library named nameBuf's first `n` bytes isn't there
 void libNotFound(u32 n) {
-    if (loadingDriver) {
-        puts("boot.cfg: drivers: library ");
-    } else {
-        puts("run: library ");
-    }
+    putLoading();
+    puts("library ");
     putBytes(nameBuf, n);
     if (libsHere) {
         puts(": not found (in the module's folder, or /boot/lib)\n");
@@ -5478,7 +5490,7 @@ bool drvNameTaken() {
         }
         if (taken) return true;
     }
-    for (u32 d : 0..drivers) {
+    for (u32 d : 0..MaxDrivers) {
         taken = drvNameLen[d] == n;
         for (u32 i : 0..n) {
             if (taken && drvName[d * DrvNameBytes + i] != drvDesc.name[i]) taken = false;
@@ -5488,28 +5500,64 @@ bool drvNameTaken() {
     return false;
 }
 
-// Loads the driver whose path is drvPaths' entry `k` (relative to /boot) into
-// core 0's memory, with its BSS zeroed, links its imports (linkModule), asks it to describe itself, and
-// adds it to the tree as /device/<its name>. Says what happened.
-void loadDriver(u32 k) {
-    for (u32 i : 0..drvPathLen[k]) {
-        cmdBuf[i] = drvPaths[k * DrvPathBytes + i];
+// Says why a driver isn't loaded; `err`, for the caller
+u32 drvFailed(string why, u32 err) {
+    putLoading();
+    puts(pathBuf);
+    puts(": ");
+    puts(why);
+    if (loading == LoadBoot) puts(", skipped");
+    puts("\n");
+    return err;
+}
+
+// Whether a loaded driver exports `call`: one built before the call was
+// added has a shorter table
+bool drvHas(u32 d, u32 call) {
+    u32 mem = drvMem[d - 1];
+    u32 table = peek32(mem + abi.PmImageExportsOffset);
+    return table != 0 && peek32(mem + table + abi.PmExportsCountOffset) > call;
+}
+
+// Takes driver d out of core 0: its memory, and the libraries only it used.
+// It has given back what it took (its unload) before this.
+void drvForget(u32 d) {
+    HwFree(drvMem[d - 1]);
+    drvMem[d - 1] = 0;
+    drvDispatch[d - 1] = 0;
+    drvNameLen[d - 1] = 0;
+    drvLibs[d - 1] = 0;
+    sweepLibs();
+}
+
+// Asks driver d to give back what it took (PM-751); its error
+u32 drvUnload(u32 d) {
+    if (!drvHas(d, abi.PmDrvUnload)) return abi.DeviceErrNone;
+    HwDrvUse(drvDispatch[d - 1]);
+    return HwDrvUnload();
+}
+
+// Loads the driver whose path is in inPath, against process `p`'s current
+// directory, into core 0's memory, with its BSS zeroed, links its imports
+// (linkModule), asks it to describe itself, and adds it to the tree as
+// /device/<its name>. Says what happened; the error.
+u32 loadDriver(u32 p) {
+    if (lookup(p) != NsFiles || nsDev != 0) {
+        putLoading();
+        putBytes(inPath, inLen);
+        puts(": not a file on ThinServer");
+        if (loading == LoadBoot) puts(", skipped");
+        puts("\n");
+        return abi.DeviceErrNotFound;
     }
-    cmdBuf[drvPathLen[k]] = 0;
-    if (!mapName(drvPathLen[k], 0)) {
-        puts("boot.cfg: drivers: ");
-        putBytes(drvPaths[k * DrvPathBytes..(k + 1) * DrvPathBytes], drvPathLen[k]);
-        puts(": not a file on ThinServer, skipped\n");
-        return;
+    u32 d = 0;
+    for (u32 i : 0..MaxDrivers) {
+        if (d == 0 && drvNameLen[i] == 0) d = i + 1;
     }
-    if (drivers == MaxDrivers) {
-        loadFailed("at most 4 drivers are loaded, skipped");
-        return;
-    }
+    if (d == 0) return drvFailed("at most 4 drivers are loaded", abi.PmErrNoMemory);
     (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) {
-        loadFailed("not found, skipped");
-        return;
+        return drvFailed("not found", abi.DeviceErrNotFound);
     }
     (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
     u32 kind = headWord(abi.PmImageFormatVersionOffset / 4) >> 16;
@@ -5519,19 +5567,16 @@ void loadDriver(u32 k) {
         headWord(0) != abi.PmImageMagic || kind != abi.PmKindDriver ||
         size < abi.PmImageHeaderBytes || size % 4 != 0) {
         thinsrv.close(dh);
-        loadFailed("not a driver, skipped");
-        return;
+        return drvFailed("not a driver", abi.PmErrBadImage);
     }
     if (size > 0x100000 || bss > 0x400000) {
         thinsrv.close(dh);
-        loadFailed("it needs more memory than core 0 has, skipped");
-        return;
+        return drvFailed("it needs more memory than core 0 has", abi.PmErrNoMemory);
     }
     u32 mem = HwAlloc(size + bss);
     if (mem == 0) {
         thinsrv.close(dh);
-        loadFailed("no room in core 0 for it, skipped");
-        return;
+        return drvFailed("no room in core 0 for it", abi.PmErrNoMemory);
     }
     for (u32 i : 0..abi.PmImageHeaderBytes / 4) {
         poke32(mem + i * 4, headWord(i));
@@ -5555,8 +5600,7 @@ void loadDriver(u32 k) {
     thinsrv.close(dh);
     if (err != abi.DeviceErrNone) {
         HwFree(mem);
-        loadFailed("the read failed part way, skipped");
-        return;
+        return drvFailed("the read failed part way", abi.PmErrBadImage);
     }
     for (u32 i : 0..(bss + 3) / 4) {
         poke32(mem + size + i * 4, 0);
@@ -5564,43 +5608,40 @@ void loadDriver(u32 k) {
     if (linkModule(mem, size) != abi.DeviceErrNone) {
         HwFree(mem);
         sweepLibs();
-        return;
+        return abi.PmErrBadImage;
     }
-    u32 uses = linkLibs;                // Kept once the driver is in the tree
+    drvLibs[d - 1] = linkLibs;
     linkLibs = 0;
     // Its description: its name is its place in /device
-    u32 d = drivers + 1;
     drvDispatch[d - 1] = mem + peek32(mem + abi.PmImageEntryOffset);
     drvMem[d - 1] = mem;
-    drvNameLen[d - 1] = 0;
     drvDesc.name = "";
     drvDesc.description = "";
     drvDesc.isPublic = false;
     HwDrvUse(drvDispatch[d - 1]);
     u32 derr = HwDrvDescribe(drvDesc);
     if (derr != abi.DeviceErrNone || !drvNameOk()) {
-        HwFree(mem);
-        sweepLibs();
-        loadFailed("its description has no name the tree can take, skipped");
-        return;
+        drvUnload(d);
+        drvForget(d);
+        return drvFailed("its description has no name the tree can take", abi.PmErrBadImage);
     }
     if (drvNameTaken()) {
-        HwFree(mem);
-        sweepLibs();
-        puts("boot.cfg: drivers: ");
+        drvUnload(d);
+        drvForget(d);
+        putLoading();
         puts(pathBuf);
         puts(": /device/");
         puts(drvDesc.name);
-        puts(" is taken, skipped\n");
-        return;
+        puts(" is taken");
+        if (loading == LoadBoot) puts(", skipped");
+        puts("\n");
+        return abi.DeviceErrExists;
     }
     for (u32 i : 0..drvDesc.name.len) {
         drvName[(d - 1) * DrvNameBytes + i] = drvDesc.name[i];
     }
     drvNameLen[d - 1] = drvDesc.name.len;
     drvPublic[d - 1] = drvDesc.isPublic;
-    drivers = d;
-    drvLibs[d - 1] = uses;
     puts("driver ");
     puts(drvDesc.name);
     puts(": /device/");
@@ -5610,15 +5651,76 @@ void loadDriver(u32 k) {
         puts(drvDesc.description);
     }
     puts("\n");
+    return abi.DeviceErrNone;
 }
 
 // Loads the drivers boot.cfg listed, in its order
 void loadDrivers() {
-    loadingDriver = true;
+    loading = LoadBoot;
     for (u32 k : 0..drvPathCount) {
-        loadDriver(k);
+        inLen = drvPathLen[k];
+        for (u32 i : 0..inLen) {
+            inPath[i] = drvPaths[k * DrvPathBytes + i];
+        }
+        loadDriver(0);
     }
-    loadingDriver = false;
+    loading = LoadRun;
+}
+
+// Unloads the driver named in inPath (phase 12, step 10; PM-660), unless a
+// program has a file open on its device, or its current directory there
+// (PM-750). For DeviceErrInUse, how many of each (abi.PmCallDriver); the
+// error.
+(u32, u32) unloadDriver() {
+    if (inIs("serial") || inIs("thinsrv")) return (0, abi.DeviceErrUnsupported);
+    u32 d = 0;
+    for (u32 i : 0..MaxDrivers) {
+        bool same = drvNameLen[i] != 0 && drvNameLen[i] == inLen;
+        for (u32 j : 0..inLen) {
+            if (same && drvName[i * DrvNameBytes + j] != inPath[j]) same = false;
+        }
+        if (same) d = i + 1;
+    }
+    if (d == 0) return (0, abi.DeviceErrNotFound);
+    u32 files = 0;
+    for (u32 s : 0..procKind.capacity) {
+        if (procKind[s] == HFile && procDev[s] == d) files = files + 1;
+    }
+    u32 dirs = 0;
+    for (u32 p : 0..MaxProcs) {
+        if (p == 0 || (p >= FirstWorker && procState[p] != ProcFree)) {
+            absLen = 0;
+            while (absLen < CwdBytes && procCwd[p * CwdBytes + absLen] != 0) {
+                absPath[absLen] = procCwd[p * CwdBytes + absLen];
+                absLen = absLen + 1;
+            }
+            if (absUnderDrv(d)) dirs = dirs + 1;
+        }
+    }
+    if (files + dirs != 0) return (files | (dirs << 16), abi.DeviceErrInUse);
+    u32 err = drvChecked(d, "unload", drvUnload(d));
+    if (err != abi.DeviceErrNone) return (0, err);
+    puts("driver ");
+    putDrv(d);
+    puts(": unloaded\n");
+    drvForget(d);
+    return (0, abi.DeviceErrNone);
+}
+
+// PmCallDriver: R2 the action, the request's bytes a path or a name
+(u32, u32) serveDriver(u32 core, u32 action, u32 bytes) {
+    takeReq(0, bytes);
+    if (inLen == 0 || (action != abi.PmDriverLoad && action != abi.PmDriverUnload)) {
+        return (0, abi.PmErrBadArgument);
+    }
+    if (action == abi.PmDriverUnload) {
+        (u32 used, u32 uerr) = unloadDriver();
+        return (used, uerr);
+    }
+    loading = LoadDriver;
+    u32 err = loadDriver(core);
+    loading = LoadRun;
+    return (0, err);
 }
 
 // The value of top-level key cfgKey, its first token `t`; the token after it
