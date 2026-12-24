@@ -193,7 +193,10 @@ def main(argv):
             ("worker 2: exit 0x00000002", "hello --window x\n", None),
             ("worker 2: exit 0x00000001\n" + PROMPT, f"run --window {child} read\n", None),
             ("[2]", "", lambda: typed.append(relay.type(3, b"typed\r"))),
-            ("worker 2: exit 0x00000005", f"run --window {child} spin\n", None),
+            # Keys with a time limit, in a window (phase 12, step 11)
+            ("worker 2: exit 0x00000005", "run --window /boot/test/prog_timed.prg keys\n", None),
+            ("[2]", "", lambda: (wait_text(3, "press a key", 60), typed.append(relay.type(3, b"ab")))),
+            ("worker 2: exit 0x00000000", f"run --window {child} spin\n", None),
             ("[2]\n" + PROMPT, "ps\n", None),
             ("[WIN]", "", lambda: typed.append(relay.type(3, b"\x03"))),
             ("worker 2: stopped", f"run --window {child} spin\n", None),
@@ -267,6 +270,12 @@ def main(argv):
                 time.sleep(0.1)
         seen_updates = [0]
 
+        def wait_text(session, text, seconds):
+            # Until the window's terminal shows `text`
+            deadline = time.time() + seconds
+            while time.time() < deadline and text.encode() not in relay.text.get(session, b""):
+                time.sleep(0.1)
+
         proc = subprocess.Popen([psim, "-C", str(cluster), "--no-exit-on-reset",
                                  "--max-cycles", "80000000000"],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -316,6 +325,8 @@ def main(argv):
                 "hello from a worker\r\none\r\ntwo\r\n", "[ended: exit 0x00000002]",
                 "hello from a worker\r\nx\r\n", "[ended: exit 0x00000001]",
                 "typed\r\n", "prog_child: read typed", "[ended: exit 0x00000005]",
+                "timed: no key now\r\n", "timed: press a key\r\n", "timed: key 97\r\n",
+                "timed: and key 98\r\n", "[ended: exit 0x00000000]",
                 "^C\r\n", "[ended: exit 0x0000FF03]"]),
             ("task 17's window", win18, ["greetings, Ada\r\n", "[ended: exit 0x00000000]"]),
             ("counter's terminal", win3, ["counter: in its window", "counter: quit"]),

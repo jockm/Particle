@@ -138,7 +138,7 @@ As built in phase 6, step 3 (the classes of the table above):
 |---|---|---|---|---|
 | `PmCallOpen` | Out | `PmOpen` flags: `PmOpenCreate`, `PmOpenContainer` | the path | the process's handle (1 to 8) |
 | `PmCallClose` | Scalar | the handle | | 0 |
-| `PmCallRead` | In | the handle | the buffer, its room | bytes read: all the room asked for, fewer at the end of the file (no cap; phase 6, step 3d) |
+| `PmCallRead` | In | the handle | the buffer, its room | bytes read: all the room asked for, fewer at the end of the file (no cap; phase 6, step 3d); a pipe or a connection can have a time limit (below) |
 | `PmCallWrite` | Out | the handle | the bytes | bytes written |
 | `PmCallPosition` | Scalar | the handle | | the position |
 | `PmCallRelocate` | Scalar | the handle | R3: the new position | the position |
@@ -193,6 +193,7 @@ What the modes do to Ctrl-C and Ctrl-\, and how a program takes a stop itself, i
 **Input and output that aren't the console** (phase 12, step 2). `PmCallRun`'s R2 can give the program two of the caller's handles, a file or the right end of a pipe: `PmRunInShift` (bits 15:8), what its console reads read, and `PmRunOutShift` (bits 23:16), where its console writes go. The program has them from then on; if the run fails, the caller keeps them. The program makes the same calls as ever:
 
 * `PmCallConsoleRead` gives 0 bytes at the end of the file, or once the pipe is empty and its other end is closed. With `PmReadKeys` in R2 it reads the keys all the same.
+* **A read with a time limit** (phase 12, step 11; PM-753): `PmCallConsoleRead` and `PmCallRead` take one in R2, `PmReadTimed` and the milliseconds in bits 31:8 (with `PmCallRead`'s handle in bits 6:0). It is for reads that wait: the console's or a window's keys, a pipe, a connection. When nothing has come in time the answer is 0 bytes and `PmErrTimedOut`, which tells it from the end (0 bytes and no error). 0 ms answers at once. A longer limit takes at least that long, and up to two of the kernel's 50 ms ticks more; without ticks it is `DeviceErrHWError`. A file never waits, so its limit does nothing.
 * `PmCallConsoleWrite` to a pipe nothing reads any more gives `PmErrPipeClosed`, and the program is asked to stop. To a file that can't be written, the same, and the kernel says why.
 * `PmCallConsoleMode` with `PmConsoleAsk` changes nothing, and says which of the two it has (`PmConsoleGivenIn`, `PmConsoleGivenOut`).
 * What a `spawn`ed process prints goes where its parent's lines go.

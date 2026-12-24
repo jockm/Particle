@@ -129,6 +129,8 @@ As built (phase 12, step 4; PM-732): **a ThinServer that goes away.** When it ha
 
 As built (phase 6, step 4; PM-640): the kernel reads console input as it comes, so a key acts at once, and keeps the rest for reads. Ctrl-C asks the foreground process to stop, and a second while it is stopping resets its core. A process in raw mode (`PmCallConsoleMode` with `PmConsoleRaw`; a text editor, say, or the shell) gets Ctrl-C as a byte (3) instead, and the kernel doesn't echo what it reads (phase 7, step 3): it shows what it likes, as the shell does when it edits its line. Ctrl-\ acts as Ctrl-C does in either mode, so a raw program can always be stopped from the keyboard. With no process running, the key is only shown (`^C`). Without the I/O core's ticks (no ThinServer) the kernel polls the console rather than sleeping, and "still stopping" is never said. In psim, `--console-keys` passes the keys to the console from a terminal, Ctrl-] ending psim; `make particleman-sim` used it until phase 7; it now boots to the shell, where `prog_kill spin` (in its boot tree) tries them, with your keys passed through a pipe (Ctrl-] ends psim).
 
+**Reads with a time limit** (phase 12, step 11; PM-753; [contracts.md](contracts.md)). The kernel serves such a read as any other. If it has to wait, the kernel keeps its limit (`limitRead`), and the tick after the time is up ends the wait (`checkLimits`). The kernel looks at the ticks before it takes the next request, so programs that ask again and again without waiting don't hold up the clock or the others' input.
+
 ---
 
 ### 6.6 Throughput: not repeating Mr4OS's slow loads

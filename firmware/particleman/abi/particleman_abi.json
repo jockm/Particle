@@ -483,7 +483,7 @@
         {
           "name": "PmCallConsoleRead",
           "value": "0x209",
-          "doc": "Read bytes from the console (in): waits for at least one; R1 = bytes read."
+          "doc": "Read bytes from the console (in; R2: PmReadKeys, and a time limit, PmReadTimed): waits for at least one; R1 = bytes read. PmErrTimedOut when none came in time."
         },
         {
           "name": "PmCallOpen",
@@ -498,7 +498,7 @@
         {
           "name": "PmCallRead",
           "value": "0x212",
-          "doc": "Read from a handle (R2) into a buffer (in)."
+          "doc": "Read from a handle (R2) into a buffer (in). R2 can also hold a time limit (PmReadTimed), for a pipe or a connection: PmErrTimedOut when nothing came in time. A file never waits for one."
         },
         {
           "name": "PmCallWrite",
@@ -735,6 +735,28 @@
           "name": "PmReadKeys",
           "value": 1,
           "doc": "Read the keys even when the program's input is a file or a pipe (more, whose text comes from a pipe)."
+        }
+      ]
+    },
+    {
+      "name": "ReadLimit",
+      "doc": "A time limit in R2 of PmCallConsoleRead and PmCallRead (phase 12, step 11; PM-753).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmReadTimed",
+          "value": 128,
+          "doc": "Wait only so long: R2's bits 31:PmReadMsShift are the milliseconds, 0 to answer at once. At least that long, and up to two of the kernel's 50 ms ticks longer."
+        },
+        {
+          "name": "PmReadMsShift",
+          "value": 8,
+          "doc": "Where the milliseconds start."
+        },
+        {
+          "name": "PmReadMsMost",
+          "value": "0xFFFFFF",
+          "doc": "The most milliseconds there is room for: about 4.6 hours."
         }
       ]
     },
