@@ -87,7 +87,8 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
   read it again). Check again after writing.
 * The ISE VM (`ise-vm`) and the Pano board are driven from the Mac by `make`.
   A board build takes 15 to 40 minutes: run the unit tests and the Verilator
-  tests first. A failed build brings its reports back to `build/panog2`.
+  tests first. A failed build brings its reports back to `build/panog2`. The
+  steps of a board test are in `Documentation/ParticleMan/boards.md`, 3.7.
 * Run tests with `./runtest`. "They passed" from the user is enough; don't ask
   for the output of tests that passed.
 * The Windows machine runs the long ASIC (ORFS) jobs, from `main`.
