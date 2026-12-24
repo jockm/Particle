@@ -71,8 +71,12 @@
     VECTOR_TABLE _main
 
 ; The cycles of one idle turn of the poll loop, both channels empty (as
-; io_core.asm's: the same loop)
+; io_core.asm's: the same loop). 10 is psim's count; the hardware takes 15, a
+; cycle or two more for its branches, so its build gives -D IdleCycles=15
+; (PM_IO_NET_HW_IDLE in make/particleman.mk; PM-754).
+.ifndef IdleCycles
 .define IdleCycles 10
+.endif
 ; The ARP cache's entries: the address, the MAC's first 4 bytes, its last 2
 .define ArpEntries 4
 ; The words of a frame's headers: padding, Ethernet, IPv4, UDP (or ARP)

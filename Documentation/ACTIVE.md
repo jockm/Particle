@@ -32,5 +32,5 @@ ThinServer's answer (PM-638). Today they all wait for it.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; the next run was complete.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
 - StubOS, the workers' stub and the I/O core are byte for byte the same: no board build.
-- The kernel's tick is 75 ms on the board, not 50 (boards.md): how and when to fix it is PM-754.
+- The kernel's tick was 75 ms on the board, not 50 (boards.md; PM-754 A): fixed in the I/O core's firmware; it needs a new bitstream, then `sleep` timed on the board.
 - Blockers: none.

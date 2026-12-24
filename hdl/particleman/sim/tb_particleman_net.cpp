@@ -13,6 +13,8 @@
 //         --after TEXT --button       ... presses the board's button (reset:
 //                                     DDR2 keeps its contents)
 //         --after TEXT --end          ... the test has passed
+//   Before --type, --button or --end, --within N: the text has to come at
+//   most N cycles after the one before it.
 //
 // Run it in the folder of the memories' bank files. The steps go in order,
 // and each looks for its text after the one before's. It prints what the
@@ -259,12 +261,13 @@ static void receive(const Bytes& f) {
 // ---------------------------------------------------------------------------
 
 enum Act { kType, kButton, kEnd };
-struct Step { std::string after; Act act; std::string text; };
+struct Step { std::string after; Act act; std::string text; long within; };
 
 int main(int argc, char** argv) {
     long divisor = 0, maxCycles = 60000000;
     std::vector<Step> steps;
     std::string after;
+    long within = 0;                          // The next step's (0: no limit)
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto next = [&]() -> std::string {
@@ -281,16 +284,20 @@ int main(int argc, char** argv) {
             losses.push_back({v.substr(0, c), (unsigned)atol(v.c_str() + c + 1), 0, false, false, 0});
         }
         else if (a == "--after") after = next();
+        else if (a == "--within") within = atol(next().c_str());
         else if (a == "--type") {
             std::string v = next(), typed;
             for (size_t k = 0; k < v.size(); k++) {
                 if (v[k] == '\\' && k + 1 < v.size() && v[k + 1] == 'n') { typed += '\r'; k++; }
                 else typed += v[k];
             }
-            steps.push_back({after, kType, typed});
+            steps.push_back({after, kType, typed, within});
+            within = 0;
         }
-        else if (a == "--button") steps.push_back({after, kButton, ""});
-        else if (a == "--end") steps.push_back({after, kEnd, ""});
+        else if (a == "--button" || a == "--end") {
+            steps.push_back({after, a == "--end" ? kEnd : kButton, "", within});
+            within = 0;
+        }
         else { fprintf(stderr, "tb_particleman_net: unknown option %s\n", a.c_str()); exit(2); }
     }
     if (divisor <= 0 || root.empty() || steps.empty()) {
@@ -308,6 +315,7 @@ int main(int argc, char** argv) {
 
     std::string text;                         // What the console has printed
     size_t step = 0, from = 0;
+    long stepAt = 0;                          // When the last step's text came
     bool passed = false;
     long resetEnds = 4;
     std::deque<int> keys;                     // The serial line in, a cycle each
@@ -385,8 +393,13 @@ int main(int argc, char** argv) {
             const Step& s = steps[step];
             size_t at = text.find(s.after, from);
             if (at == std::string::npos) continue;
+            if (s.within > 0) {
+                printf("\n[tb] \"%s\" after %ld cycles, at most %ld\n", s.after.c_str(), cycle - stepAt, s.within);
+                if (cycle - stepAt > s.within) break;
+            }
             from = at + s.after.size();
             step++;
+            stepAt = cycle;
             if (s.act == kEnd) {
                 passed = true;
             } else if (s.act == kButton) {
