@@ -9,7 +9,7 @@ ThinServer's answer (PM-638). Today they all wait for it.
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - Pure ASCII; CamelCase.
 - psim changes additive only, off unless asked for; pasm's output for a source stays the same; compiler changes pass `make bench-action`.
-- Never run anything on the user's machines: give commands. Questions continue at PM-755 (PM-713 open).
+- Never run anything on the user's machines: give commands. Questions continue at PM-756 (PM-713 and PM-755 open: road_to_particleman.md, section 2).
 
 ## Decided
 - PM-752 A: while a call waits for ThinServer, everything that doesn't need ThinServer goes on; its own calls take turns.
@@ -32,5 +32,5 @@ ThinServer's answer (PM-638). Today they all wait for it.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; the next run was complete.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
 - StubOS, the workers' stub and the I/O core are byte for byte the same: no board build.
-- The kernel's tick was 75 ms on the board, not 50 (boards.md; PM-754 A): fixed in the I/O core's firmware; it needs a new bitstream, then `sleep` timed on the board.
+- The kernel's tick was 75 ms on the board, not 50 (boards.md; PM-754 A): fixed in the I/O core's firmware; not tested on the board yet. It needs a new bitstream (`make particleman-pano PM_PANO_DDR=1 PM_PANO_WORKERS=8`), then `/boot/test/prog_timed.prg keys` on the board: `it took` should be about 500 to 570.
 - Blockers: none.

@@ -36,14 +36,25 @@ So the two lines don't undo each other's work:
 3. **Shared files.** A zip carries only files its own line changed. Before changing a shared file (the `Makefile`, psim, the compiler, pasm, `lib/`), pull the current version first.
 4. **Branches.** ParticleMan code goes on the `particleman` branch and is merged into `main` when its tests pass. Documents go on `main`.
 5. **Make targets** for ParticleMan go in `make/particleman.mk`, included from the `Makefile` by one line.
-6. **No hardware changes** in `hdl/particle` or `hdl/parcore`. What ParticleMan needs there (the per-core timer, the worker reset, core 0's `CONFIG` sender) waits for its phase 10 and is planned with the speed line.
+6. **No hardware changes** in `hdl/particle` or `hdl/parcore` without the user's agreement; ParticleMan's own hardware goes in `hdl/particleman` (PM-688). An agreed change is off by default, so Parcore's generated SystemVerilog stays the same byte for byte (PM-692, PM-709, PM-740).
 7. **`Documentation/road_to_ghz.md`** belongs to the speed line: the ParticleMan line doesn't edit it.
 8. **When the two lines conflict, the ParticleMan line wins** until the software and OS tasks are done; after that, the speed line does (PM-720). Rules 1 to 7 hold either way.
 
 ## Question numbers
-Each line numbers its own questions. The speed line uses plain numbers, continuing from the last one used. The ParticleMan line uses `PM-` and a number, continuing from PM-611 (its questions 595–610 were numbered before the split). The Road to fast Action uses `OPT-` and a number, from OPT-1.
+Each line numbers its own questions. The speed line uses plain numbers, continuing from the last one used. The next free numbers:
+
+| Work | Numbers | Next free |
+|---|---|---|
+| The speed line | plain numbers | 611 |
+| The ParticleMan line | `PM-` and a number, from PM-611 | in `Documentation/ACTIVE.md` |
+| The Road to fast Action | `OPT-` and a number, from OPT-1 | in [road_to_fast_action.md](road_to_fast_action.md) |
+| The Road to Action Tools | `AT-` and a number, from AT-709 | AT-724 |
+
+- ParticleMan's questions 595–610 were numbered before the split. The speed line used 595 and 596 too, so there those two numbers mean something else.
+- The Road to Action Tools first used PM-709 to PM-723, which ParticleMan used as well. On 24 December 2026 they became AT-709 to AT-723. Commits and chats from before then still say `PM-`.
+- Record every answer: ParticleMan's in [road_to_particleman.md](road_to_particleman.md), section 2, and the others' in their own documents.
 
 ## Conversation rules
 - Numbered questions; stop and ask only for a real decision, otherwise keep going. A number is only ever given to a question the user must answer, written as a question, with its options and a recommendation. A plan, a choice already made, or news is never numbered: it goes in the hand-back's prose.
-- Every hand-back ends with: Install, Add and commit, Run locally, Send back from local runs, Run on the remote system, Send back from remote runs. Commands in fenced blocks. "None." for an empty section. The user has dyslexia: be consistent.
+- Every hand-back ends with the sections in `AGENTS.md`, "Handing work back": Install, Add and commit, Run locally, Send back from local runs, Run on the remote system, Send back from remote runs. Commands in fenced blocks. "None." for an empty section. The user has dyslexia: be consistent.
 - The user keeps a terminal tab open for each project. Commands for each repository go in their own fenced blocks, labelled with the repository's name, without `cd`.
