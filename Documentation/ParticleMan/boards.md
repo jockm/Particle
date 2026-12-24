@@ -173,6 +173,77 @@ So the caches cost about 900 LUTs a core. A first run gave `cached_core` 12,471 
 - **In Verilator** (`make test-particleman-hdl-ddr`): the same design, with a model of each port in place of MIG's (`lib/particleman_mcb_model.dart`, SystemVerilog only: queues of 4 commands and 64 words, a command every 6 clocks).
 - *Tested:* `test/boot_copy_test.dart` (two cores on one port, the copy done before any read, then each runs `04_mem_modes` from DRAM, as psim). The kernel test passes in Verilator on the DDR2 design, in 2,351,193 cycles (2,344,145 on block RAM). Without `--dram` the generated design is unchanged byte for byte.
 
+### 3.7 How to test on the board, step by step
+
+For the full system (10 cores on DDR2). Every command runs on the Mac, from the root of `Particle-ParticleMan`.
+
+**1. What needs building.** It depends on what changed since the last board test:
+
+| What changed | Build |
+|---|---|
+| `hdl/`, StubOS, the workers' stub, the I/O core's firmware | A bitstream (step 2) |
+| The kernel, modules, programs, `/boot` files | The boot tree (step 3) |
+| Both | Both |
+
+**2. The bitstream** (15 to 40 minutes). Run the unit tests and the Verilator tests first.
+
+```
+make particleman-pano PM_PANO_DDR=1 PM_PANO_WORKERS=8
+```
+
+If it ends with `the router is stuck`, build from another placement (the default here is 2; PM-742):
+
+```
+make particleman-pano PM_PANO_DDR=1 PM_PANO_WORKERS=8 PM_PANO_PLACEMENT=3
+```
+
+The reports of a failed build are in `build/panog2`.
+
+**3. The boot tree,** which thinsrv serves to the board. Stop thinsrv first. Files made on the board stay.
+
+```
+make particleman-pano-tree
+```
+
+**4. Start thinsrv** in a terminal of its own, if it isn't running:
+
+```
+/Volumes/Sidcar/Projects/StuffLabs/ThinServer/target/debug/thinsrv --config apps/particleman/thinsrv/thinsrv_lan.toml
+```
+
+**5. Load the board and open its console,** in a second terminal. Without a new bitstream, leave out `make pano-prog` and press the board's button once the console is open.
+
+```
+make pano-prog PANO_BIT=build/panog2/particleman_panog2c_ddr_w8.bit
+make pano-term
+```
+
+**6. Wait for the shell.** The board gets its address by DHCP, finds thinsrv and boots by itself, until `ParticleMan is up`. If it stops at `stubos>`, type `list` to see whether thinsrv answers, then `boot`.
+
+**7. Type the test's commands** at the shell, one at a time. A short check that the system is well:
+
+```
+ps
+hello
+mandel
+```
+
+`ps` should show workers 2 to 9, and `mandel` draws 22 rows.
+
+**8. Keep the console's text,** from power-on to the last command, for the hand-back.
+
+**Still to do: the tick fix (PM-754).** It needs a new bitstream, but no new boot tree. After step 6, type:
+
+```
+/boot/test/prog_timed.prg keys
+mandel
+ps
+```
+
+For the first one, press no key until it says `press a key`, then press any key. `it took` should be about 500 to 570 (before the fix: 755 to 789).
+
+**Until the boards have `NI_RESET`** (PM-715), don't use `kill --force`, `reboot -f` on a program that ignores the stop, or Ctrl-C in `mandel` or `heat`: they lose workers. The board's button brings them back.
+
 ## 4. Requests to the speed line
 
 ### 4.1 `FIFO.STAT` on a two-way channel: done (PM-692)
