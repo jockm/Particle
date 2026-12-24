@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions continue from **PM-709**.
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-724. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: PM-709 to PM-723 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 can start.
+**Status.** Agreed: AT-709 to AT-723 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 can start.
 
 ---
 
@@ -52,7 +52,7 @@ Three facts set the limits:
 
 ## 3. The approach
 
-**A port, not a rewrite, and not a translation.** Each tool keeps its behaviour, its options and its messages, so it can be checked against the Dart one. Inside, it is written as idiomatic Action: where Dart throws, Action returns an `Err`; where Dart uses a regular expression, Action uses the `regex` package (PM-721), or a scanner where that is plainer.
+**A port, not a rewrite, and not a translation.** Each tool keeps its behaviour, its options and its messages, so it can be checked against the Dart one. Inside, it is written as idiomatic Action: where Dart throws, Action returns an `Err`; where Dart uses a regular expression, Action uses the `regex` package (AT-721), or a scanner where that is plainer.
 
 **Checked against the Dart tool.** For each tool there is a corpus and a comparison:
 
@@ -92,7 +92,7 @@ Each change is in both compilers (Particle and LLVM), in the language server, in
 
 **Today:** `x += 1;`.
 
-**Decided** (PM-710): `x++;` and `x--;` as **statements**, as in Go, not expressions. They work on anything `+=` works on: a variable, a field, an element, a `fast` global, a variable bound with `@`. They wrap as `+= 1` does. On a `bool`, a reference or a function value they are errors.
+**Decided** (AT-710): `x++;` and `x--;` as **statements**, as in Go, not expressions. They work on anything `+=` works on: a variable, a field, an element, a `fast` global, a variable bound with `@`. They wrap as `+= 1` does. On a `bool`, a reference or a function value they are errors.
 
 As statements, they cannot appear inside an expression, so `a[i++] = i;` and its questions about order can't be written. Action's `for` already counts by itself, so C's `for (;; i++)` is not missed. Prefix forms (`++x`) are not added: as statements they would mean the same thing.
 
@@ -100,7 +100,7 @@ As statements, they cannot appear inside an expression, so `a[i++] = i;` and its
 
 **Today:** errors are numbers. The `particleman` package returns `(value, error)` as `(u32, u32)`, with error codes from the ABI (`PmErrNoMemory`, `DeviceErrNotFound`, ...). Nothing says that the second number is an error, nothing names it, and nothing ties a POSIX `errno` to a ParticleMan code.
 
-**Decided** (PM-711): a built-in type `Err`, returned as the last value of a function, as Go does:
+**Decided** (AT-711): a built-in type `Err`, returned as the last value of a function, as Go does:
 
 ```c
 (u32, Err) parseNumber(string s) {
@@ -159,7 +159,7 @@ So:
 
 * an `Err` needs no heap and no ownership: it is copied, returned and stored freely;
 * its fields are numbers, `bool`s and enums: no strings and no references. Text goes in a table, and a field holds its index;
-* it takes four slots in a tuple, which is why tuples need more than four slots (PM-723, 4.8);
+* it takes four slots in a tuple, which is why tuples need more than four slots (AT-723, 4.8);
 * it can't be sent on a channel, because a descriptor's address means nothing in another core's image; send `e.code()` (a number the program chooses) instead.
 
 **OS errors.** `os` declares the common kinds (`NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `Failed`), each embedding `os.OsErr`, whose field `code` holds the native code. Each platform maps its codes onto them: `errno` on POSIX, `DeviceErr...` and `PmErr...` on ParticleMan. A tool checks `e.is(os.NotFound)` and works on both.
@@ -173,13 +173,13 @@ So:
 if (e.failed()) return (0, e);
 ```
 
-**Decided** (PM-712): no shorthand, as in Go.
+**Decided** (AT-712): no shorthand, as in Go.
 
 ### 4.3 Enums that name a type
 
 **Today:** `enum Mode { IDLE, RUNNING }` makes global constants only. A variable that holds one is declared `u32` (language guide, 3.3).
 
-**Decided** (PM-714): an alias.
+**Decided** (AT-714): an alias.
 
 * `enum Mode { ... }` also declares `Mode` as a type alias of `u32`, so `Mode m = RUNNING;` and `Mode current(Machine k)` can be written.
 * `enum Mode : u8 { ... }` chooses another integer type for it; a member that does not fit is an error.
@@ -193,7 +193,7 @@ As an alias, `Mode` is interchangeable with its integer type, as every alias is 
 
 As [road_to_generics.md](road_to_generics.md) proposes: **interfaces** over user-defined types, and **template functions** (`[T]`) that are instantiated by name, through a `type` alias or a binding on a type. That gives `sort`, `min`, `max`, `find` and the like.
 
-It does not give **generic types**, and the tools need them: the compiler's source names a map or a set in about 230 places. Without generic types, each one is written by hand for each pair of types. **Decided** (PM-715): road_to_generics is extended in the same spirit, with types that are instantiated by name:
+It does not give **generic types**, and the tools need them: the compiler's source names a map or a set in about 230 places. Without generic types, each one is written by hand for each pair of types. **Decided** (AT-715): road_to_generics is extended in the same spirit, with types that are instantiated by name:
 
 ```c
 [K, V] type Map {
@@ -236,18 +236,18 @@ Code that runs when a block is left, however it is left. Tools open files and al
 }
 ```
 
-**The name.** Decided (PM-713). The candidates were `defer`, `onexit`, `cleanup` and `later`; it is **`defer`**: Go, Zig, Swift and Odin all use it, so it is the word people will look for. `onexit` suggests the program's exit; `cleanup` names one use, not what it does; `later` doesn't say when.
+**The name.** Decided (AT-713). The candidates were `defer`, `onexit`, `cleanup` and `later`; it is **`defer`**: Go, Zig, Swift and Odin all use it, so it is the word people will look for. `onexit` suggests the program's exit; `cleanup` names one use, not what it does; `later` doesn't say when.
 
 **The rules:**
 
-* **Block scope** (decided, PM-713), as in Zig and Swift: deferred code runs when the `{ }` block that holds it is left, not only when the function returns (Go's rule). In a loop, it runs at the end of every pass. Go's function scope would need a list on the heap for a `defer` in a loop; block scope needs nothing at run time, and it matches Action's block-scoped locals.
+* **Block scope** (decided, AT-713), as in Zig and Swift: deferred code runs when the `{ }` block that holds it is left, not only when the function returns (Go's rule). In a loop, it runs at the end of every pass. Go's function scope would need a list on the heap for a `defer` in a loop; block scope needs nothing at run time, and it matches Action's block-scoped locals.
 * `defer statement;` or `defer { statements }`.
 * Deferred code runs in reverse order, on every way out of the block: its end, `return`, `break`, `continue`. A `return` works out its values first, then the deferred code runs.
 * It does not run on `trap(N)`, on a fault, or when a process is killed, as Go's deferred calls don't run on `os.Exit`.
 * Deferred code can't `return`, `break` or `continue` out of its block, and can't contain another `defer`.
 * In a task, a `defer` can't be pending across a pause (`yield`, `waitUntil`), since locals don't survive it.
 * **Ownership.** `defer x.destroy();` counts as destroying `x` at every way out. Moving `x` somewhere else while that is pending is an error (`'x' is destroyed by the defer at line 12; it can't be moved`).
-* **`onerror`** (PM-713; Zig calls it `errdefer`): deferred code that runs only when the function returns a failed `Err`. A function that opens files for its caller needs it: a plain `defer` would close them on success too.
+* **`onerror`** (AT-713; Zig calls it `errdefer`): deferred code that runs only when the function returns a failed `Err`. A function that opens files for its caller needs it: a plain `defer` would close them on success too.
 
   ```c
   (os.File, os.File, Err) openPair(string a, string b) {
@@ -261,7 +261,7 @@ Code that runs when a block is left, however it is left. Tools open files and al
   }
   ```
 
-  For the ownership checker, `onerror fa.close()` closes `fa` on the failing paths, and `fa` moves to the caller on the others. How it knows (PM-713): at compile time, from the function's own `return`; it never looks for an `Err` anywhere else.
+  For the ownership checker, `onerror fa.close()` closes `fa` on the failing paths, and `fa` moves to the caller on the others. How it knows (AT-713): at compile time, from the function's own `return`; it never looks for an `Err` anywhere else.
 
   * `onerror` is allowed only in a function whose **last result is an `Err`**.
   * A `return` works out its values first, so the compiler holds the `Err` being returned, in its register or slot. Before the pending `onerror` code, it emits one test of the kind word (zero is none), the test `e.failed()` makes, and runs the code only when it is not zero.
@@ -296,7 +296,7 @@ If the case you ran into is a different one, tell me and it goes on this list.
 
 These were found by reading the Dart tools. They aren't on the original list, but the compiler can't be ported without them.
 
-**Variants, for the syntax tree** (PM-716). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. Action builds on interfaces (4.4) with a **type switch**:
+**Variants, for the syntax tree** (AT-716). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. Action builds on interfaces (4.4) with a **type switch**:
 
 ```c
 type Loc { u32 file; u32 line; u32 col; };
@@ -337,7 +337,7 @@ if (e.kind == Binary) { ... }          // one kind, outside a switch
 
 Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` makes it plain that the switch is on the kind, not the value, and gives interfaces and `Err` one form. The checker ports almost line by line. The other choices are a record with a kind and every field of every kind (simple, wasteful, and nothing checks which fields belong to which kind), or a new `variant` type (a tagged union), which is more language than this needs.
 
-**64-bit integers on Particle** (PM-717, decided). Constant folding is exact, and psim needs 32 × 32 into 64 bits. `u64` and `s64` go in the Particle back end, with the operations done in a few runtime routines (`lib/int64.asm`): the LLVM compiler has them already, so the language stays the same on both. Exact folding past 64 bits then needs a small library (`wide`: 128-bit add, multiply and shift), used only by the compiler. Floating point on Particle is not needed until the LLVM back end is ported (phase 11 of this road), and then only to fold and print `f64` constants, which a software library can do.
+**64-bit integers on Particle** (AT-717, decided). Constant folding is exact, and psim needs 32 × 32 into 64 bits. `u64` and `s64` go in the Particle back end, with the operations done in a few runtime routines (`lib/int64.asm`): the LLVM compiler has them already, so the language stays the same on both. Exact folding past 64 bits then needs a small library (`wide`: 128-bit add, multiply and shift), used only by the compiler. Floating point on Particle is not needed until the LLVM back end is ported (phase 11 of this road), and then only to fold and print `f64` constants, which a software library can do.
 
 **Package `init` functions.** The tools build tables before they start: pasm's opcodes, the compiler's keywords and built-in names. In Dart these are map literals. Global maps can't have starting values (they are on the heap), so each package may declare `void init()`, run once before `main`, in the order of imports, as in Go. A package without one costs nothing.
 
@@ -351,7 +351,7 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 
 **Today** a function returns at most four values, because they come back in R1 to R4 and the compiler does nothing else ("Maximum 4 scalar return values supported"). It is a limit of the compiler, not a choice. Go has none: its register ABI returns up to 9 integers in registers and the rest on the stack.
 
-**Decided** (PM-723): returns work as arguments already do. The first four slots come back in R1 to R4. For a fifth and later slot, the caller reserves 4 bytes each on its stack before the call, as it does for arguments 5 and up: the callee finds the area just above its arguments and writes the values there. The LLVM back end returns a structure, which LLVM already handles. A function with four values or fewer is compiled exactly as today. A four-word `Err` (4.2) needs this.
+**Decided** (AT-723): returns work as arguments already do. The first four slots come back in R1 to R4. For a fifth and later slot, the caller reserves 4 bytes each on its stack before the call, as it does for arguments 5 and up: the callee finds the area just above its arguments and writes the values there. The LLVM back end returns a structure, which LLVM already handles. A function with four values or fewer is compiled exactly as today. A four-word `Err` (4.2) needs this.
 
 ---
 
@@ -369,7 +369,7 @@ A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/l
 | `fmt` | Writing numbers and strings to a `Builder` or a `Writer`: decimal, hexadecimal with a width, padding, signed values. Overloaded `put`, since Action has no variable arguments: `b.put("r"); b.put(n); b.hex(addr, 8);` | all |
 | `collections` | `List[T]`, `Map[K, V]`, `Set[T]` (generic types, 4.4), `sort` and `binarySearch` (template functions) | all |
 | `scan` | A character scanner for hand-written lexers: `peek`, `next`, `skipSpace`, `ident`, `number`, positions and line numbers | `pasm`, `action` |
-| `regex` | Regular expressions (PM-721): a subset in the style of RE2, run as a Pike machine, so a match's time grows with the text and never explodes: characters, classes, `.`, `*`, `+`, `?`, `{m,n}`, alternation, groups and captures, anchors; no back-references | `pasm`, `pasm_lint`, the language servers, and the programs to come |
+| `regex` | Regular expressions (AT-721): a subset in the style of RE2, run as a Pike machine, so a match's time grows with the text and never explodes: characters, classes, `.`, `*`, `+`, `?`, `{m,n}`, alternation, groups and captures, anchors; no back-references | `pasm`, `pasm_lint`, the language servers, and the programs to come |
 | `json` | Reading and writing JSON | `action.json`, psim's cluster files, the language servers |
 | `sha256` | SHA-256 of bytes and of files (a port of the compiler's own `sha256.dart`) | `action` (modules), `action verify` |
 | `path` | `join`, `dir`, `base`, `ext`, `relative`, `clean` | `action`, `pbuild` |
@@ -381,7 +381,7 @@ ParticleMan's own packages (`term`, `text`, `pager`, `roff`) stay where they are
 
 ### 5.2 `os` and `io`
 
-**The names.** Decided (PM-709): two packages, as Go has:
+**The names.** Decided (AT-709): two packages, as Go has:
 
 * **`os`**: what the platform does, and nothing more: a file is a handle with `read`, `write`, `seek` and `close`; a directory is listed by entries.
 * **`io`**: what is built on it, the same on every platform: buffering, readers and writers, lines, whole files.
@@ -436,12 +436,12 @@ lib/std/os/
 ├── os.act                      the types, the error kinds, what is shared
 ├── os_particleman.act          //act:build particle && particleman
 ├── os_posix.act                //act:build llvm && (macos || linux)
-└── os_posix.c                  stat and readdir, in a layout of Action's own (PM-718)
+└── os_posix.c                  stat and readdir, in a layout of Action's own (AT-718)
 ```
 
 **ParticleMan**: each call is one or two calls of the `particleman` package (`open`, `readFile`, `writeFile`, `relocate`, `readEntry`, `meta`, `delete`, `rename`, `makeDir`, `changeDir`, `getDir`, `time`, `run`, `wait`, `args`, `getEnv`). The error codes map onto `os`'s kinds (4.2).
 
-**POSIX**: the C library, through `extern`: `open`, `read`, `write`, `lseek`, `close`, `mkdir`, `unlink`, `rmdir`, `rename`, `chdir`, `getcwd`, `getenv`, `clock_gettime`, `posix_spawnp` and `waitpid`, and `errno`. The two calls that return a C structure, `stat` and `readdir`, are the problem: their layouts differ between macOS and Linux. **Decided** (PM-718): a C file of a few lines, `os_posix.c`, copies the fields Action needs into a layout of its own, since the C library's own headers know the layouts. `action build --target llvm` (and `llbuild`) compiles and links it with the package.
+**POSIX**: the C library, through `extern`: `open`, `read`, `write`, `lseek`, `close`, `mkdir`, `unlink`, `rmdir`, `rename`, `chdir`, `getcwd`, `getenv`, `clock_gettime`, `posix_spawnp` and `waitpid`, and `errno`. The two calls that return a C structure, `stat` and `readdir`, are the problem: their layouts differ between macOS and Linux. **Decided** (AT-718): a C file of a few lines, `os_posix.c`, copies the fields Action needs into a layout of its own, since the C library's own headers know the layouts. `action build --target llvm` (and `llbuild`) compiles and links it with the package.
 
 **Windows** comes later. The LLVM compiler builds there, with Microsoft's C library, and `os_windows.act` would be a third file; nothing in the tools needs to know.
 
@@ -499,7 +499,7 @@ Simulating Particle cores on a Particle core is slow, but it is the clearest pro
 
 ### 7.4 `pbuild` and `action build`
 
-`pbuild` is 406 lines of bash that run the compiler, the linter, the assembler and psim, with options passed through. People use it for assembly alone as well (`pbuild boot.asm`), so it stays a tool of its own (PM-722), ported together with `action build`:
+`pbuild` is 406 lines of bash that run the compiler, the linter, the assembler and psim, with options passed through. People use it for assembly alone as well (`pbuild boot.asm`), so it stays a tool of its own (AT-722), ported together with `action build`:
 
 * The work is one package, `build`: given sources and options, it runs the steps the sources need. A build of `.asm` files only lints and assembles; it doesn't need the compiler.
 * **`pbuild`** becomes an Action program on that package, with exactly today's options and messages. On ParticleMan it is `/boot/prog/pbuild.prg`, so an assembly-only build runs there without the compiler.
@@ -535,7 +535,7 @@ The compiler stops at the first error today, by throwing. In Action, each step r
 
 **Today** `action` compiles one program, and has three modes as options: `--fetch`, `--vendor` and `--verify` ([2.12 in the language guide](action-language-guide.md#modules-and-versions)). `pbuild` and `llbuild` are scripts, and `pasm`, `pasm_lint` and `psim` are separate programs.
 
-**Decided** (PM-719): subcommands, as `go`, `dart` and `cargo` have:
+**Decided** (AT-719): subcommands, as `go`, `dart` and `cargo` have:
 
 | Command | Does | Today |
 |---|---|---|
@@ -560,7 +560,7 @@ On ParticleMan, `action` is one program whose subcommands run the others with `o
 
 **Today** a compiler test is a program in `apps/act` that ends with `trap(0)` when it passes and `trap(15)` when it fails, run in psim by the Makefile, and the Dart tools have Dart tests.
 
-**Decided** (PM-720), as Go does it:
+**Decided** (AT-720), as Go does it:
 
 * Tests are in files ending `_test.act`, in the package they test. A normal build leaves them out.
 * A test is a function whose name starts with `test`, taking a `testing.T`:
@@ -593,7 +593,7 @@ Each phase ends with something that runs and is tested.
 
 | Phase | Work | Done when |
 |---|---|---|
-| 0 | **Agree.** **Done** (17 December 2026): PM-709 to PM-723 answered | No open question blocks phase 1 |
+| 0 | **Agree.** **Done** (17 December 2026): AT-709 to AT-723 answered | No open question blocks phase 1 |
 | 1 | **Small language changes.** `++` and `--`; enums that name a type; global strings; package `init`; `defer` and `onerror`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** Tuples of any size (4.8); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
@@ -625,20 +625,20 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 
 | # | Decision |
 |---|---|
-| PM-709 | Two packages, `os` (the platform's calls) and `io` (built on it) |
-| PM-710 | `++` and `--` are statements, postfix only |
-| PM-711 | Error kinds are declared with `error` and build on each other by embedding; an `Err` is four words, its kind and 12 bytes of fields, with no heap (4.2) |
-| PM-712 | No shorthand for passing an error on |
-| PM-713 | `defer`, block scope; `onerror` runs only when the function returns a failed `Err` (4.5) |
-| PM-714 | An enum's name is a type alias of its integer type; `enum Mode : u8`, `Mode.IDLE`, `Mode.name(v)`, and a warning for a `switch` that misses members |
-| PM-715 | Generic types, instantiated by name, as well as template functions |
-| PM-716 | A syntax tree is written with interfaces and a type switch, `default` required: `switch (x.kind)` with `case T name:`, the same for interfaces and `Err`, and `x.kind == T` in an `if` (4.7) |
-| PM-717 | `u64` and `s64` in the Particle back end, with runtime routines |
-| PM-718 | A small C file for `stat` and directory entries on POSIX |
-| PM-719 | Subcommands, keeping today's options and tools |
-| PM-720 | Tests in Go's style (8.2) |
-| PM-721 | A small `regex` package |
-| PM-722 | `pasm_lint`, `pasm`, `psim`, then `pbuild` and `action build` together, the compiler, then the language servers; `pbuild` stays a tool of its own (7.4) |
-| PM-723 | Tuples of any size: values past the fourth come back on the caller's stack (4.8) |
+| AT-709 | Two packages, `os` (the platform's calls) and `io` (built on it) |
+| AT-710 | `++` and `--` are statements, postfix only |
+| AT-711 | Error kinds are declared with `error` and build on each other by embedding; an `Err` is four words, its kind and 12 bytes of fields, with no heap (4.2) |
+| AT-712 | No shorthand for passing an error on |
+| AT-713 | `defer`, block scope; `onerror` runs only when the function returns a failed `Err` (4.5) |
+| AT-714 | An enum's name is a type alias of its integer type; `enum Mode : u8`, `Mode.IDLE`, `Mode.name(v)`, and a warning for a `switch` that misses members |
+| AT-715 | Generic types, instantiated by name, as well as template functions |
+| AT-716 | A syntax tree is written with interfaces and a type switch, `default` required: `switch (x.kind)` with `case T name:`, the same for interfaces and `Err`, and `x.kind == T` in an `if` (4.7) |
+| AT-717 | `u64` and `s64` in the Particle back end, with runtime routines |
+| AT-718 | A small C file for `stat` and directory entries on POSIX |
+| AT-719 | Subcommands, keeping today's options and tools |
+| AT-720 | Tests in Go's style (8.2) |
+| AT-721 | A small `regex` package |
+| AT-722 | `pasm_lint`, `pasm`, `psim`, then `pbuild` and `action build` together, the compiler, then the language servers; `pbuild` stays a tool of its own (7.4) |
+| AT-723 | Tuples of any size: values past the fourth come back on the caller's stack (4.8) |
 
 No questions are open.

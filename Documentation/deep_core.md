@@ -144,3 +144,17 @@ Then:
 **The first ORFS result on IHP** (r3-s2, 2.0 ns asked): **286.85 MHz** (3.49 ns), against the GHz core's 253 MHz with the same options (row 37). The run is clean: 0 routing violations, 40% utilization, 1.08 mm² of cells. The worst path is a load: the data SRAM's output (3.20 ns from the clock) through the bank and word select and the align, into EX's forwarding (`exA`), 1.53 ns over its two cycles. ORFS's period (2.0 + 1.53 ns) treats that shortfall as one cycle's; spread over the path's two cycles it allows about 2.77 ns (361 MHz), so the real limit is that or the worst one-cycle path, whichever is slower (`make asic-paths` shows both). It showed the one-cycle paths are as slow: AL's ring PC (`ringHead` through the head's 16:1 read and the instruction's length into a 32-bit carry chain, 3.25 ns of logic, −1.49 ns) and EX's forwarding into the pointer adder and the odd-target check (`exFa` into `m1R2` and `m1D2`, −1.42 ns), so 286.85 MHz is the real figure. Both are well under 20 levels by `make asic-depth`: on IHP's real wires a cell with its buffers takes about 0.16 ns, and ABC lets paths with room grow toward the deepest one (31 levels), which the next steps cut. The SRAM alone takes most of the two cycles: with no logic after it, two cycles allow at most about 570 MHz, and 700 MHz (two cycles 2.86 ns) needs a third.
 
 **The second ORFS result on IHP** (after cutting the 31-level groups): **312.21 MHz** (3.20 ns), from 286.85. The worst paths are now EX's: forwarding into the adder and the result into `m1R1` (−1.20 ns), and the pointer adder into `m1R2` (−1.18 ns); then the ring's PC (−1.14 ns), a store's data into the SRAM's pins (−1.15 ns, now from registers) and TAS's read over its two cycles (−0.56 ns). On IHP's wires a cell with its buffers takes about 0.15 ns, so 500 MHz (2.0 ns, about 1.55 ns of logic) allows about 10 cells a stage. EX's path is 20. A forwarding pick, a 32-bit Kogge-Stone add and a result select can't be under about 13 cells (about 390 MHz), so 500 MHz needs the add split across two stages, or forwarding out of EX (591).
+
+## Where this stopped
+
+The speed line waits until the software and OS tasks are done (PM-720, [working_rules.md](working_rules.md)). Work on this core stopped on 5 December 2026, after branch prediction step 1 (596a) was built and pushed (commit `5ce8bf3`).
+
+**Not recorded: its clock on IHP.** The run was asked for on the Windows machine, and no result is in these documents, so it may not have been run. Look for `/tmp/deep-btb.txt` there first. If it isn't there, run this from `main`:
+
+```
+make asic-clean ASIC_CORE=deep ASIC_PLATFORM=ihp-sg13g2 ASIC_SRAM_CYCLES=2 ASIC_BTB_ENTRIES=16
+make asic-baseline ASIC_CORE=deep ASIC_PLATFORM=ihp-sg13g2 ASIC_SRAM_CYCLES=2 ASIC_BTB_ENTRIES=16 > /tmp/deep-btb.txt 2>&1
+make asic-paths ASIC_CORE=deep ASIC_PLATFORM=ihp-sg13g2 ASIC_SRAM_CYCLES=2 ASIC_BTB_ENTRIES=16 > /tmp/deep-btb-paths.txt 2>&1
+```
+
+Compare its clock with 330.69 MHz, the deep core without the buffer. Then rank the next wins again: "Biggest wins" in [road_to_ghz.md](road_to_ghz.md) has the return stack and the late results next.
