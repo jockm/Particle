@@ -1501,12 +1501,29 @@ u32 main() { u32 b[3]; clear(b); return 0; }
       expect(main, contains('LD      R14, ${PmProgramZeroPageBase + 4}'));
     });
 
-    test('a program needs main, and trap handlers are not supported yet', () {
+    test('a program needs main, and its handlers are on vectors 5 to 13', () {
       expect(() => compileSource('u32 f() { return 1; }', type: 'program'),
           throwsA(isA<CompileError>()));
-      expect(
-          () => compileSource('trap(3) onTick() { } void main() { }', type: 'program'),
-          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('trap handlers'))));
+      for (final bad in ['trap(3) h() { }', 'mbox(4) h(u32 v, u32 s) { }', 'trap(14) h() { }']) {
+        expect(
+            () => compileSource('$bad void main() { }', type: 'program'),
+            throwsA(isA<CompileError>()
+                .having((e) => e.message, 'message', contains('a program has vectors 5 to 13'))));
+      }
+    });
+
+    test('a program gives the worker stub the table of its handlers', () {
+      final asm = compileSource(
+          'trap(5) t() { }\nmbox(9) m(u32 v, u32 s) { }\nvoid main() { }', type: 'program');
+      final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('RCALL   _main'));
+      expect(start, contains('LOAD32  R12, _PmHandlers'));
+      expect(start, contains('PmStubZpHandlerTableOffset'));
+      final table = asm.substring(asm.indexOf('_PmHandlers:'));
+      final words = RegExp(r'\.word   (\S+)').allMatches(table).take(16).map((m) => m[1]).toList();
+      expect(words[5], '_trap_entry_5');
+      expect(words[9], '_mbox_entry_9');
+      expect(words.where((w) => w == '0').length, 14);
+      expect(asm, contains('_trap_entry_5:\n    POP32   R14'));
     });
 
     test('the startup code gives the allocator the heap start the loader wrote', () {

@@ -2276,7 +2276,7 @@ trap(N) name() { body }
 
 declares the function that runs when trap `N` is taken, by a `TRAP N` instruction or by hardware (a fault). For an `MBOX` from another core, see [Mbox handlers](#mbox-handlers).
 
-- `N` is a constant from 1 to 15. Binding trap 0 (reset) is not supported yet, since vector 0 runs the startup code.
+- `N` is a constant from 1 to 15; in a ParticleMan program (`--type program`), 5 to 13, as the others are the worker stub's. Binding trap 0 (reset) is not supported yet, since vector 0 runs the startup code.
 - A handler has no return value and takes no arguments. The empty `()` is required, and so is a body.
 - A handler runs only as a trap. Calling it or using it as a function value is an error.
 - At most one handler per trap, `trap(N)` and `mbox(N)` together.
@@ -2296,7 +2296,8 @@ declares the function that runs when another core's `MBOX` on vector `N` comes. 
 - No other `MBOX` is taken while a handler runs. Keep it short: the core's queue holds 4.
 - Don't use `trap(N)`, the heap (`create`, `destroy`, `resize`) or an OS call in an mbox handler: the interrupted code may be in the middle of one.
 - `MBOX` traps are off until the program has its stack and its `fast` globals. `asm("DI");` turns them off and `asm("EI");` on.
-- A program has them with `--type bare` (the default) and `--type os`. A ParticleMan program, module, library or driver can't have one: the vectors belong to the worker's stub or the kernel.
+- `--type bare` (the default), `--type os` and `--type program` have them; a ParticleMan program has vectors 5 to 13, for `trap(N)` too. A module, library or driver can't have one: the vectors belong to its host.
+- In a ParticleMan program, `particleman.sendMbox(core, vector, value)` sends one to the program on another worker; `core` is its process id, from `run` or a handler's `source`. Without a handler there, or before that program's `main`, it is dropped. A handler that never returns holds up Ctrl-C and `kill`.
 - `mbox` is a word of its own only here: a function or variable may still be called `mbox`.
 
 The vectors are defined by the Particle specification:

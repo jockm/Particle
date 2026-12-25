@@ -55,7 +55,7 @@ A worker's program ends in one of three ways, and the stub reports each to core 
 |---|---|
 | `main` returns | `main`'s result (R1) |
 | `TRAP 0` while the startup marker is set | R1 at the trap |
-| A trap the program has no handler for (vector `n`) | `PmExitTrapBase \| n` |
+| A `TRAP n` or a fault the program has no handler for (vector `n`); an `MBOX` without a handler is dropped (PM-758) | `PmExitTrapBase \| n` |
 | A stop (kill), for a program that doesn't take stops itself | `PmExitStopped`, which is `PmExitTrapBase \| PmVectorStop` |
 
 The report's payload is the `PmExitReport` layout: the status, then the PC (PM-641): for a fault, the faulting instruction; for an unhandled `TRAP n`, the instruction after it; otherwise 0. A stub before `PmAbiVersion` 2 sent the status alone, and the kernel still takes that. The stub clears the marker after reporting, and a forced reset clears the whole zero page (decision B, 601).

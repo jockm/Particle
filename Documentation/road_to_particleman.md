@@ -243,6 +243,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-755 | The [Road to Action Tools](road_to_action_tools.md) comes after the software tasks in `ROADMAP.md`, before the hardware ones. | A |
 | PM-756 | An `MBOX` handler in Action is written `mbox(N) name(u32 value, u32 source) { ... }`; `trap(N)` stays as it is. | A |
 | PM-757 | The kernel's own `MBOX` handler stays in assembly. | A |
+| PM-758 | Programs on workers get `mbox` handlers now, with a change in the workers' stub and a new bitstream. | B |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -267,7 +268,7 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 | The ParticleMan cluster on psim's NoC model (the UDP device on the ring, then the mesh), instead of the direct `point_to_point_fifo` wiring | psim | Later (631). Until then `NI_CONFIG` works on `point_to_point_fifo` too: phase 6, step 1 |
 | Loading and unloading drivers from the shell (`driver load <path>`, `driver unload <name>`), with what happens to open files and current directories on a device that goes | Kernel, shell | Later (660): wanted |
 | Asynchronous calls for blocking drivers (ThinServer's first), so core 0 serves other workers during a round trip | Kernel, driver table | Built in phase 12, step 12 (PM-752; [kernel.md 6.3](ParticleMan/kernel.md#63-os-calls)) |
-| Handlers for `MBOX` traps in Action (they return with `RETI`, keeping every register) | Compiler | Built in phase 12, step 13 (PM-756), for `--type bare` and `--type os`. The kernel's vector 2 stays in assembly (PM-757) |
+| Handlers for `MBOX` traps in Action (they return with `RETI`, keeping every register) | Compiler | Built in phase 12, step 13 (PM-756), for `--type bare`, `--type os` and `--type program` (PM-758). The kernel's vector 2 stays in assembly (PM-757) |
 | A ParticleMan top: core 0, the I/O core, workers, lean cores | HDL | `hdl/particleman` (phase 10, step 1): core 0 and the workers on the ring, on block RAM; the I/O core with step 2 ([boards.md](ParticleMan/boards.md), 3) |
 | `FIFO.STAT` on a two-way channel: the receive buffer's empty bit and count, the output's full bit (`NiStatus.both`) | HDL | Done (PM-692): made here, additively ([boards.md](ParticleMan/boards.md), 4.1); Parcore's SystemVerilog unchanged |
 

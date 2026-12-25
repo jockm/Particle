@@ -12,6 +12,8 @@
 ;           build/particleman/worker_stub.bin
 ;     Built with -D PmStubNoStandalone, for the boards, it never looks:
 ;     DDR2 (and block RAM, across the button) keeps the last program there.
+;     The boards copy this image from a ROM of 512 words, the 64 before
+;     0x100 included: keep it to 1,792 bytes, or the ROM doubles.
 ;   * otherwise the stub waits for core 0 (phase 6): a Load notify, then the
 ;     image from PmChanWorkerOs. A program core 0 loaded reports its exit to
 ;     core 0 (PmCallExit), and its OS calls (TRAP 1) go to core 0: Request,
@@ -42,6 +44,17 @@
     FBRA    PmStubTrapExit
 .endmacro
 
+; Vector n of those free for programs (PmVectorFirstFree to PmVectorLastFree):
+; a TRAP n, or an MBOX from another core. PmStubDispatch looks for the
+; program's handler. R14 and R13 go on the stack: an MBOX may change nothing.
+.macro PmStubFreeSlot n
+.org PmVectorTableBase + (%n) * PmVectorStride
+    PUSH32  R14
+    PUSH32  R13
+    LD      R13, %n
+    FBRA    PmStubDispatch
+.endmacro
+
 ; Writes `reg` to core 0's channel (R11), waiting while it is full. Changes R14.
 .macro PmStubPut reg, again
 %again:
@@ -52,7 +65,7 @@
 ; ------------------------------------------------------------------------------
 ; The vector table. The stub owns every vector. A slot changes no register
 ; before it branches, so a TRAP's R1-R4 reach the stub unchanged and R14 holds
-; its return address.
+; its return address (the free slots keep R13 and R14 on the stack).
 ; ------------------------------------------------------------------------------
 .org PmVectorTableBase
     FBRA    PmStubReset                 ; 0: reset, or a program's exit (TRAP 0)
@@ -63,15 +76,15 @@
 .org PmVectorTableBase + PmVectorStop * PmVectorStride
     FBRA    PmStubStop                  ; 3: an MBOX from core 0: stop (kill)
     PmStubTrapSlot 4
-    PmStubTrapSlot 5
-    PmStubTrapSlot 6
-    PmStubTrapSlot 7
-    PmStubTrapSlot 8
-    PmStubTrapSlot 9
-    PmStubTrapSlot 10
-    PmStubTrapSlot 11
-    PmStubTrapSlot 12
-    PmStubTrapSlot 13
+    PmStubFreeSlot 5
+    PmStubFreeSlot 6
+    PmStubFreeSlot 7
+    PmStubFreeSlot 8
+    PmStubFreeSlot 9
+    PmStubFreeSlot 10
+    PmStubFreeSlot 11
+    PmStubFreeSlot 12
+    PmStubFreeSlot 13
     PmStubTrapSlot 14                   ; misaligned access
     PmStubTrapSlot 15                   ; undefined opcode (psim ends a TRAP 15 itself)
 
@@ -83,6 +96,9 @@
 
 PmStubOsCall:
     BRA     PmStubOsCallBody
+
+PmStubDispatch:
+    BRA     PmStubDispatchBody
 
 ; A trap with no handler: R13 is its vector.
 PmStubTrapExit:
@@ -98,8 +114,11 @@ PmStubTrapExit:
 ; doesn't is stopped now, if it is running its own code. In an OS call, or
 ; with no program, the stop waits: the end of the call (PmStubStopIfAsked)
 ; or the next load deals with it.
+; Not in the shadow registers: a trap handler of the program may be using them.
 PmStubStop:
-    XCHGMOST
+    PUSH32  R1
+    PUSH32  R2
+    PUSH32  R3
     LDI     R2, PmStubZeroPageBase + PmStubZpStopRequestedOffset
     LD      R1, 1
     ST32    (R2), R1
@@ -111,29 +130,81 @@ PmStubStop:
     LDI     R2, PmStubZeroPageBase + PmStubZpStopWantedOffset
     LD32    R1, (R2)
     FBRA.NZ R1, PmStubStopLater
-    XCHGMOST
     EI                                  ; The exit's report needs MBOX traps
     LDI     R1, PmExitStopped
     BRA     PmStubProgramExited
 PmStubStopLater:
-    XCHGMOST
+    POP32   R3
+    POP32   R2
+    POP32   R1
     RETI
 
 ; Vector 2: an MBOX from core 0. Its notify word goes into the zero page, where
-; the stub waits for it (PmStubWaitNotify). The program's registers are kept in
-; the shadow bank meanwhile.
+; the stub waits for it (PmStubWaitNotify). The registers it uses are kept on
+; the stack: the call may be a trap handler's, which has the program's
+; registers in the shadow bank.
 PmStubNotify:
-    XCHGMOST
+    PUSH32  R1
+    PUSH32  R2
     LDIS    R1, NI_MBOX_VALUE
     LD32    R1, (R1)
     LDI     R2, PmStubZeroPageBase + PmStubZpNotifyOffset
     ST32    (R2), R1
-    XCHGMOST
+    POP32   R2
+    POP32   R1
+    RETI
+
+; A vector free for programs: R13 = n, and the interrupted code's R13 and R14
+; on the stack. When the program has a handler for it (HandlerTable: 16
+; words, by vector), it runs with every register as it was, but for R14, which
+; is still on the stack: the compiler's entry code takes it from there.
+; Without one, a TRAP n ends the program, and an MBOX is dropped, as is one
+; that comes when no program runs. The two come to the same vector: after a
+; TRAP, R14 is just past it.
+PmStubDispatchBody:
+    LDI     R14, PmStubZeroPageBase + PmStubZpHandlerTableOffset
+    LD32    R14, (R14)
+    FBRA.Z  R14, PmStubNoHandler
+    SHIFTL  R13, 2
+    ADD     R14, R13
+    SHIFTR  R13, 2
+    LD32    R14, (R14)
+    FBRA.Z  R14, PmStubNoHandler
+    POP32   R13
+    JMP     R14, R0
+PmStubNoHandler:
+    PUSH32  R12
+    LD      R14, R15
+    ADD     R14, 8
+    LD32    R14, (R14)                  ; The interrupted code's R14
+    LD      R12, R14                    ; A return address? Even, and in memory
+    AND     R12, 1
+    BRA.NZ  R12, PmStubDropMbox
+    CPUINFO R12, CPUINFO_TCM_BYTES
+    SLT     R12, R14
+    BRA.NZ  R12, PmStubDropMbox
+    SUB     R14, 2
+    LD16    R14, (R14)
+    LD      R12, R14                    ; TRAP n is 0xA300 | n
+    LDI     R14, 0xA300
+    OR      R14, R13
+    SEQ     R12, R14
+    BRA.Z   R12, PmStubDropMbox
+    POP32   R12
+    ADD     R15, 4
+    POP32   R14
+    BRA     PmStubTrapExit
+PmStubDropMbox:
+    POP32   R12
+    POP32   R13
+    POP32   R14
     RETI
 
 ; Vector 0. With the startup marker set it is the program's exit, its status in
-; R1; otherwise it is a reset.
+; R1; otherwise it is a reset. MBOX traps are off until the stub waits for
+; core 0 or runs a program: there may be no stack yet.
 PmStubReset:
+    DI
     LDI     R13, PmStubZeroPageBase + PmStubZpStartupMarkerOffset
     LD32    R12, (R13)
     LOAD32  R11, PmStartupMarker
@@ -169,6 +240,7 @@ PmStubClearZeroPage:
 
     ; The program's stack: the top of this core's memory
     CPUINFO R15, CPUINFO_TCM_BYTES
+    EI
 
     ; Running: the state, then the startup marker (decision B)
     RCALL   PmStubMarkRunning
@@ -752,6 +824,8 @@ PmStubUnpackDone:
 PmStubProgramExited:
     LDI     R13, PmStubZeroPageBase + PmStubZpStartupMarkerOffset
     ST32    (R13), R0                   ; clear the marker first
+    LDI     R13, PmStubZeroPageBase + PmStubZpHandlerTableOffset
+    ST32    (R13), R0                   ; Its handlers go with it
     LDI     R13, PmStubZeroPageBase + PmStubZpExitStatusOffset
     ST32    (R13), R1
     LDI     R13, PmStubZeroPageBase + PmStubZpStateOffset
@@ -759,7 +833,11 @@ PmStubProgramExited:
     ST32    (R13), R12
     LDI     R13, PmStubZeroPageBase + PmStubZpFromCore0Offset
     LD32    R13, (R13)
+.ifdef PmStubNoStandalone
+    BRA.Z   R13, PmStubIdle             ; Not from core 0: nobody to tell
+.else
     BRA.Z   R13, PmStubPrintExit
+.endif
 
     ; Loaded by core 0: report the exit (Exited, then the PmCallExit message
     ; when granted), then wait for the next load
@@ -797,6 +875,8 @@ PmStubProgramExited:
     ST32    (R13), R0
     BRA     PmStubIdle
 
+.ifdef PmStubNoStandalone
+.else
     ; Standalone: print "exit 0x" and the status in 8 hex digits, then halt.
 PmStubPrintExit:
     PmStubPutChar 0x65                  ; e
@@ -825,6 +905,7 @@ PmStubHexOut:
     BRA.NZ  R9, PmStubHexDigit
     PmStubPutChar 0x0A                  ; newline
     HALT
+.endif
 
 ; ------------------------------------------------------------------------------
 ; The OS call in progress: the call, then its arguments

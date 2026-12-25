@@ -829,13 +829,14 @@ class CodeGen extends Checker {
     if (!hasMain) {
       throw CompileError("--type $what: the ${_osMode ? 'OS' : 'program'} has no 'main'");
     }
-    if (_programMode && _mboxHandlerNames.isNotEmpty) {
-      throw CompileError('--type program: mbox handlers are not supported yet '
-          '(the worker stub owns the vectors, and does not take handlers yet)');
-    }
-    if (_programMode && _trapHandlers.isNotEmpty) {
-      throw CompileError('--type program: trap handlers are not supported yet '
-          '(a program\'s traps go to the worker stub, which does not take handlers yet)');
+    if (_programMode) {
+      for (final v in _trapHandlers.keys) {
+        if (v < pm.PmVectorFirstFree || v > pm.PmVectorLastFree) {
+          throw CompileError("--type program: '${sourceName(_trapHandlers[v]!)}' is bound to vector $v; "
+              'a program has vectors ${pm.PmVectorFirstFree} to ${pm.PmVectorLastFree}, '
+              'and the others are the worker stub\'s');
+        }
+      }
     }
     final mainDecl = _funcDecls.firstWhere((f) => f.name == 'main');
     final mainReturnsNothing = cleanType(mainDecl.retType) == 'void';
@@ -896,9 +897,16 @@ class CodeGen extends Checker {
       emitLabel('_start');
       _emitFastStartingValues();
       _emitHeapStart();
+      if (_trapHandlers.isNotEmpty) {
+        // Last: an MBOX may come as soon as the stub knows the handlers
+        emit('LOAD32  R12, _PmHandlers', 'The handlers, for the worker stub');
+        emit('LDI     R13, PmStubZeroPageBase + PmStubZpHandlerTableOffset');
+        emit('ST32    (R13), R12');
+      }
       emit('RCALL   _main', 'Run the program');
       if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: exit status 0');
       emit('TRAP    0', 'Exit: the worker stub reports R1 as the exit status');
+      _emitProgramHandlers();
     }
     asm.add('');
   }
@@ -1471,6 +1479,32 @@ class CodeGen extends Checker {
     emit('PUSH32  R14', "The interrupted code's R14");
     emit('LOAD_R14_32 _mbox_entry_$v', "The entry code of '${sourceName(_trapHandlers[v]!)}'");
     emit('JMP     R14, R0', 'It returns with RETI');
+  }
+
+  /// A program's handlers, for the worker stub (`HandlerTable`): 16 words by
+  /// vector, each the entry code's address or 0. The stub jumps there with
+  /// every register as the trap left it but R14, which it leaves on the stack.
+  void _emitProgramHandlers() {
+    if (_trapHandlers.isEmpty) return;
+    asm.add('');
+    for (final v in _trapHandlers.keys.toList()..sort()) {
+      final handler = _trapHandlers[v]!;
+      if (_mboxHandlerNames.contains(handler)) continue;
+      emitLabel('_trap_entry_$v');
+      emit('POP32   R14', "The TRAP's return address");
+      emit('FAST_ENTER_TRAP');
+      emit('LOAD_R14_32 _$handler', 'Trap $v handler');
+      emit('JMP     R14, R0', 'The handler returns from the trap');
+    }
+    _emitMboxEntries();
+    emit('.align  4');
+    emitLabel('_PmHandlers');
+    for (var v = 0; v < 16; v++) {
+      final handler = _trapHandlers[v];
+      emit(handler == null
+          ? '.word   0'
+          : '.word   ${_mboxHandlerNames.contains(handler) ? '_mbox_entry_$v' : '_trap_entry_$v'}');
+    }
   }
 
   /// The entry code of each mbox handler. It keeps on the stack every

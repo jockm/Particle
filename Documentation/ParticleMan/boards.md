@@ -232,6 +232,16 @@ mandel
 
 **8. Keep the console's text,** from power-on to the last command, for the hand-back.
 
+**Still to do: handlers in programs (12.13, PM-758).** It needs a new bitstream and a new boot tree. After step 6, type:
+
+```
+/boot/test/prog_mbox.prg
+mandel
+ps
+```
+
+The first one should end with `mbox: all right`.
+
 **Until the boards have `NI_RESET`** (PM-715), don't use `kill --force`, `reboot -f` on a program that ignores the stop, or Ctrl-C in `mandel` or `heat`: they lose workers. The board's button brings them back.
 
 ## 4. Requests to the speed line
