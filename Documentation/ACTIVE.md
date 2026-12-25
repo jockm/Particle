@@ -32,9 +32,11 @@ workers. Before this step only assembly could.
 - [ ] Record; archive; next step from ROADMAP.md (the ParticleMan cluster on psim's NoC model, PM-631)
 
 ## Current State / Blockers
+- `test-particleman` failed on the Mac on 25 Dec 2026 in `test-particleman-timed`: a fault of 12.12. A connection's read could end by its time limit while ThinServer's answer, with its data, was on the way; the data was lost. Fixed in the kernel (`limitOver`), and `test-particleman-async` now checks it.
 - The stub's change passes every ParticleMan psim target in the container, and `prog_mbox` on the 10-core design in Verilator (25 Dec 2026). StubOS and the I/O core are unchanged.
 - The compiler's output is the same as before for every Action source without a handler.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.
+- To do some time: in `cat <connection> | wc`, the first Ctrl-C stops `wc`, but the shell's `cat` needs a second one.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
 - Blockers: none.

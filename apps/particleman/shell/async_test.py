@@ -16,6 +16,7 @@ Standard library only. Exit status 0 when every case is right.
 """
 
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -26,15 +27,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
 from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from net_test import tcp  # noqa: E402
 
 TIMEOUT = 240.0
 BEATS = 2               # Within 500 ms: the driver then asks again
 HOLD_LIMIT = 8.0
 LATE = 0.15             # Seconds; and one answer in LOST is lost
+LATER = 0.8             # The read is then nearly always waiting for one
 LOST = 9
 HELD = 12               # Answers to hold in each case
 PROG = "/boot/test/prog_async.prg"
 MOD = "/boot/test/mod_async.mod"
+LINES = 14              # Sent on a connection, one at a time
 SAID = "a call for ThinServer inside another"
 
 
@@ -90,7 +94,7 @@ class Relay:
         self.port = self.front.getsockname()[1]
         self.client = None
         self.sim = None
-        self.mode = ""          # "", "beats", or "late" (and some answers lost)
+        self.mode = ""          # "", "beats", or "late" (and some answers lost), "later"
         self.count = 0
         self.held = 0           # Answers let go after their beats
         self.stuck = 0          # Answers let go without them
@@ -126,12 +130,12 @@ class Relay:
                     else:
                         keep.append((d, came, beats))
                         continue
-                elif self.mode == "late":
-                    if time.time() - came < LATE:
+                elif self.mode in ("late", "later"):
+                    if time.time() - came < (LATE if self.mode == "late" else LATER):
                         keep.append((d, came, beats))
                         continue
                     self.count += 1
-                    if self.count % LOST == 0:
+                    if self.mode == "late" and self.count % LOST == 0:
                         continue
                 if self.client:
                     self.front.sendto(d, self.client)
@@ -203,6 +207,43 @@ def stops(sim, relay, root):
     sim.expect("\nstill here\n")
 
 
+def dribble(c):
+    """LINES lines, with time between them for reads that end with nothing"""
+    for i in range(LINES):
+        time.sleep(1.4 + 0.11 * (i % 7))    # The 300 ms of a read, in psim, and more
+        c.sendall(f"line {i} of the connection\n".encode())
+
+
+def limits(sim, relay, who, conn):
+    """Reads of a connection whose time limit ends while ThinServer is asked:
+    every line still comes, once"""
+    print(f"--- time limits on a connection, {who}")
+    at = len(sim.text)
+    relay.mode = "later"
+    sim.type(f"{who} {conn}\n")
+    sim.expect("timed: the end\n")
+    relay.mode = ""
+    sim.expect("> ")
+    got = re.findall(r"line (\d+) of the connection", sim.text[at:].replace("timed: got ", ""))
+    print(f"lines: {len(got)} of {LINES}")
+    if got != [str(i) for i in range(LINES)]:
+        raise AssertionError(f"lines were lost or came twice: {got}")
+
+
+def net_stops(sim, relay, conn):
+    """Ctrl-C at any moment of a connection's read is taken the first time"""
+    print("--- Ctrl-C while a connection is read")
+    relay.mode = "late"
+    for i in range(6):
+        sim.type(f"cat {conn}\n" if i % 2 else f"wc {conn}\n")
+        sim.expect(f"cat {conn}\n" if i % 2 else "started")
+        time.sleep(0.2 + 0.17 * i)
+        sim.type("\x03")
+        sim.expect("^C\n")
+        sim.expect("> ", 30)
+    relay.mode = ""
+
+
 def run(psim, cluster, port, root):
     relay = Relay(port)
     sim = Psim(psim, cluster)
@@ -217,6 +258,12 @@ def run(psim, cluster, port, root):
         case(sim, relay, root, "a mini program waits, a mini program goes on", [MOD], MOD)
         case(sim, relay, root, "three wait in turn, a program goes on", [PROG, MOD, PROG], PROG)
         stops(sim, relay, root)
+        conn = f"/device/thinsrv/net/tcp/127.0.0.1/{tcp(dribble)}"
+        for who in ("/boot/test/prog_timed.prg", "/boot/test/mod_timed.mod"):
+            limits(sim, relay, who, conn)
+        net_stops(sim, relay, f"/device/thinsrv/net/tcp/127.0.0.1/{tcp(lambda c: time.sleep(600))}")
+        sim.type("echo and here\n")
+        sim.expect("\nand here\n")
         bad = [w for w in ("beat: BAD", SAID, "overflowed", "fault ") if w in sim.text]
         if bad:
             raise AssertionError(f"the console says {bad}")
