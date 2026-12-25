@@ -50,6 +50,8 @@ import "github.com/jockm/Particle/lib/particleman/device";
 asm void HwPut(u32 channel, u32 value);
 asm u32 HwEmpty(u32 channel);
 asm void HwSleep();
+asm u32 HwNews();                       // 1: a tick or a request came (HwMeanwhile)
+asm void HwMeanwhile();                 // The kernel serves the other programs
 asm void HwMask();
 asm void HwUnmask();
 asm u32 HwTicks();
@@ -482,8 +484,14 @@ bool waitMessage(u32 start, u32 ticks) {
         if (HwEmpty(abi.PmChanCore0Io) == 0) return true;
         u32 now = HwTicks();
         if (now - start >= ticks) return false;
+        if (HwNews() != 0) {
+            // The kernel serves the other programs (PM-752), then the wait
+            // goes on: an answer that came is seen before the time limit
+            HwMeanwhile();
+            continue;
+        }
         HwMask();
-        if (HwComing() == 0 && HwEmpty(abi.PmChanCore0Io) != 0 && HwTicks() == now) {
+        if (HwComing() == 0 && HwEmpty(abi.PmChanCore0Io) != 0 && HwNews() == 0) {
             HwSleep();
         } else {
             HwUnmask();
@@ -1379,6 +1387,11 @@ pub (u32, u32) readTo(device.DeviceHandle dh, u32 total, u32 chan, u32 head) {
         st[StSeq] = seq;
         st[StStart] = HwTicks();
         u32 r = HwStream(st, rx);
+        while (r == 3) {
+            // As in waitMessage. The time limit runs on.
+            HwMeanwhile();
+            r = HwStream(st, rx);
+        }
         seq = st[StSeq];
         u32 sentOn = st[StSendOn] * BlockBytes;
         if (st[StSendOn] != lastOn) tries = 1;     // Progress

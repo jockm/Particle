@@ -1,0 +1,164 @@
+// apps/particleman/shell/prog_async.act
+// Programs that go on while another one waits for ThinServer (async_test.py;
+// phase 12, step 12; PM-752):
+//   prog_async beat        ten times a second: waits for a key, writes and
+//                          reads its own pipe, asks for its directory, and
+//                          prints "beat N"; it ends at q
+//   prog_async slow NAME   writes, reads, checks and deletes /boot/test/NAME.dat
+//                          until /boot/test/end is there; then the result
+//                          goes to /boot/test/NAME.txt
+// The makefile also builds it as a mini program, a task in core 0, with
+// ModuleMain in place of main.
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/term";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+string args[4][64];
+const u32 PipeBytes = 700;
+const u32 FileBytes = 3000;
+u8 buf[3000];
+u8 back[3000];
+string path[64];
+
+// `n` bytes that differ from call to call, by `seed`
+void fill(u32 n, u32 seed) {
+    for (u32 i : 0..n) {
+        buf[i] = (i * 7 + seed * 13 + (i >> 8)) & 0xFF;
+    }
+}
+
+bool same(u32 n) {
+    for (u32 i : 0..n) {
+        if (buf[i] != back[i]) return false;
+    }
+    return true;
+}
+
+// Its pipe and its directory: what came back is what went in
+bool checks(u32 r, u32 w, u32 seed) {
+    fill(PipeBytes, seed);
+    (u32 out, u32 e1) = particleman.writeFile(w, buf, PipeBytes);
+    if (e1 != abi.DeviceErrNone || out != PipeBytes) return false;
+    u32 got = 0;
+    while (got < PipeBytes) {
+        (u32 n, u32 e2) = particleman.readFileWithin(r, back[got..PipeBytes], 1000);
+        if (e2 != abi.DeviceErrNone || n == 0) return false;
+        got = got + n;
+    }
+    if (!same(PipeBytes)) return false;
+    (u32 len, u32 e3) = particleman.getDir(back);
+    return e3 == abi.DeviceErrNone && len > 1 && back[0] == 47;
+}
+
+u32 beat() {
+    (u32 r, u32 w, u32 e) = particleman.pipe();
+    if (e != abi.DeviceErrNone) return 1;
+    term.raw();
+    u32 n = 0;
+    while (true) {
+        u32 k = term.keyWithin(100);
+        if (k == 113) break;
+        n = n + 1;
+        if (k != term.KeyNone) {
+            term.puts("beat: key ");
+            term.putNum(k);
+            term.newline();
+        }
+        if (!checks(r, w, n)) term.puts("beat: BAD\n");
+        term.puts("beat ");
+        term.putNum(n);
+        term.newline();
+        term.flush();
+    }
+    term.cooked();
+    term.puts("beat: the end\n");
+    term.flush();
+    return 0;
+}
+
+// path: "/boot/test/", the name and `end`
+void setPath(string name, string end) {
+    const string dir = "/boot/test/";
+    u32 n = 0;
+    for (u32 i : 0..dir.len) {
+        path[n] = dir[i];
+        n = n + 1;
+    }
+    for (u32 i : 0..name.len) {
+        if (name[i] == 0) break;
+        path[n] = name[i];
+        n = n + 1;
+    }
+    for (u32 i : 0..end.len) {
+        path[n] = end[i];
+        n = n + 1;
+    }
+    path[n] = 0;
+}
+
+// One round with NAME.dat: 0, or the step that failed
+u32 once(string name, u32 seed) {
+    setPath(name, ".dat");
+    (u32 h, u32 e) = particleman.open(path, abi.PmOpenCreate);
+    if (e != abi.DeviceErrNone) return 1;
+    fill(FileBytes, seed);
+    u32 done = 0;
+    while (done < FileBytes) {
+        (u32 n, u32 we) = particleman.writeFile(h, buf[done..FileBytes], FileBytes - done);
+        if (we != abi.DeviceErrNone || n == 0) return 2;
+        done = done + n;
+    }
+    if (particleman.close(h) != abi.DeviceErrNone) return 3;
+    (h, e) = particleman.open(path, 0);
+    if (e != abi.DeviceErrNone) return 4;
+    done = 0;
+    while (done < FileBytes) {
+        (u32 n, u32 re) = particleman.readFile(h, back[done..FileBytes]);
+        if (re != abi.DeviceErrNone || n == 0) return 5;
+        done = done + n;
+    }
+    if (!same(FileBytes)) return 6;
+    if (particleman.close(h) != abi.DeviceErrNone) return 7;
+    if (particleman.delete(path) != abi.DeviceErrNone) return 8;
+    return 0;
+}
+
+u32 slow(string name) {
+    const string good = "async: good\n";
+    const string bad = "async: BAD 0\n";
+    u32 at = 0;
+    u32 seed = 1;
+    while (at == 0) {
+        (_, u32 e) = particleman.meta("/boot/test/end", back);
+        if (e == abi.DeviceErrNone) break;
+        at = once(name, seed);
+        seed = seed + 1;
+    }
+    setPath(name, ".txt");
+    (u32 h, u32 oe) = particleman.open(path, abi.PmOpenCreate);
+    if (oe != abi.DeviceErrNone) return 9;
+    u32 n = good.len;
+    for (u32 i : 0..good.len) {
+        buf[i] = good[i];
+    }
+    if (at != 0) {
+        n = bad.len;
+        for (u32 i : 0..bad.len) {
+            buf[i] = bad[i];
+        }
+        buf[bad.len - 2] = 48 + at;
+    }
+    particleman.writeFile(h, buf, n);
+    particleman.close(h);
+    return at;
+}
+
+u32 main() {
+    u32 n = text.args(args);
+    if (n == 2 && args[1].equals("beat")) return beat();
+    if (n == 3 && args[1].equals("slow")) return slow(args[2]);
+    return 0xBAD;
+}

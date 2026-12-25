@@ -69,7 +69,7 @@ As built (phase 7, step 2): on core 0, **vector 1** is the kernel's too (`_kOsCa
 
 ### 6.3 OS calls
 
-Calls are synchronous for the caller. Core 0 waits for at most one driver call at a time (638): a call to a blocking driver, ThinServer's, sleeps in `WAIT` until its answers come, and other workers' requests are recorded meanwhile and served after it; asynchronous calls for blocking drivers come later. A worker's program executes `TRAP 1`; the stub raises `MBOX` vector 2 on core 0 to ask for its channel, sends the request when core 0 grants it, then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
+Calls are synchronous for the caller. One call at a time waits for a blocking driver, ThinServer's (638), and the calls that don't need ThinServer are served meanwhile (PM-752; below). A worker's program executes `TRAP 1`; the stub raises `MBOX` vector 2 on core 0 to ask for its channel, sends the request when core 0 grants it, then waits for the reply (in `WAIT`, so the core sleeps) and returns to the program.
 
 Register convention (as the Particle Computer proposal, on the Action ABI):
 
@@ -87,6 +87,18 @@ The first calls: console write and read, open, read, write, close, stat, list a 
 As built (phase 7, step 2): a task's call is the same call, served by the same code (`serveCall`), with no channel: the kernel reads the task's out bytes from core 0's memory and writes its in bytes there. A call that waits (a console read, a wait) gives way to the other tasks and to the workers until its answer comes; every call gives way once more after it is served, so a task that calls the OS in a loop can't keep the workers waiting (PM-645). `PmCallYield` (`particleman.yield()`) only gives way: a task that loops without calling the OS must call it in its loop. On a worker it does nothing.
 
 As built (phase 7, step 3): **what the kernel starts.** StubOS's `run` variable, when it is set and not empty, names the one program the kernel runs, and no shell: a hook for tests and debugging (PM-650). The test kernels that still have compiled-in programs run those. Otherwise the kernel reads `/boot/os/boot.cfg` ([devices_and_files.md, 9.2](devices_and_files.md#92-bootcfg)) and starts its `shell` in the foreground, as process 16 when it is a mini program. When the shell ends (it returns, it is killed, or it doesn't start), the kernel says `shell: starting it again` and does; after `shell_restarts` ends in a row each within 5 s of the start (3 by default; 0: never), it says `shell: it has ended N times in a row, back to StubOS`, stops every process with `kill --force`, and ends (PM-649). From the second quick end on, it waits 1 s first. Every start but the first gives the shell the argument `--restart`, so it runs `boot.do` only once a boot (phase 7, step 4; PM-653). **The environment** (PM-648) is StubOS's variables, one for the whole system: `PmCallSetEnv` sets or removes one, `PmCallEnvList` lists them all. **`fg --fgoutput`** (PM-651): `PmCallForeground` with `PmFgOutput` lets a process print while another has the console; plain `fg` gives the console and mutes everyone else; `PmFgMute` (`bg`) mutes a process and takes the console back if it had it.
+
+As built (phase 12, step 12): **while a call waits for ThinServer** (PM-752). The driver has one buffer to send from and one to receive in, so one call at a time has ThinServer: here it is called the owner. The owner waits on its own stack, in the driver (`waitMessage`, and `HwStream` for a file read or a load). When a tick or a worker's request comes, the driver calls the kernel's `meanwhile` before it sleeps again, and `meanwhile` serves what doesn't need ThinServer:
+
+* reads of the keys on the serial port, pipes, files in a loaded driver such as the RAM disk, prints on the serial port;
+* `sleep`, time limits, `wait`, Ctrl-C, `kill`, the log's reads, `ps`, the arguments, the environment, the current directory;
+* the tasks in core 0, until they make a call that needs ThinServer.
+
+A call that needs ThinServer is kept, with its words, and the kept calls are served in the order they came. `needsServer` in `kernel.act` decides which are which; a call it doesn't list only waits for its turn, so a new call is safe before anyone thinks of it. While a call waits, these wait too: opening any path, windows, printing when the console is in ThinServer's window, `kill --force`, the end of a program, and anything a program does before it is all started.
+
+How it works: `HwMeanwhile` runs `meanwhile` on the kernel's own stack, also when the owner is a task, so tasks need no bigger stacks. The buffers all calls share (`reqWords`, `replyBytes`, `outBytes`) and the route of the workers' channel are put back before the owner goes on. A tick with nothing to serve costs only a check (`somethingNow`), and loads stay in their budget (6.6). The driver's time limits run on meanwhile. If a call that needs ThinServer is ever served by mistake, the serial port says `a call for ThinServer inside another`.
+
+`make test-particleman-async` holds each of ThinServer's answers until another program has printed two more lines, with programs on workers and tasks in core 0 in every combination, then stops programs while answers come late and some are lost. A file read whose answer takes more than 500 ms is asked for again with a new number, so ThinServer must answer reads within that time, as before.
 
 ### 6.4 Loading a program
 

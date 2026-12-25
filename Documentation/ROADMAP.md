@@ -29,8 +29,8 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.9 A linking loader (596): libraries shared in core 0, and faults named in libraries; tested on the board (23 Dec 2026).
 - [x] 12.10 `driver load` and `driver unload` in the shell (PM-660); tested on the board (24 Dec 2026).
 - [x] 12.11 Reads with a time limit: keys, windows, pipes and connections (PM-753); tested on the board (24 Dec 2026).
-- [ ] The kernel's tick was 75 ms on the board, not 50 (PM-754; boards.md): fixed, to be tested with a new bitstream.
-- [ ] 12.12 (ACTIVE.md) Asynchronous calls for blocking drivers, so core 0 serves other workers while ThinServer answers (PM-638): everything that doesn't need ThinServer goes on, and its own calls take turns (PM-752).
+- [x] The kernel's tick was 75 ms on the board, not 50 (PM-754; boards.md): fixed; tested on the board with a new bitstream (24 Dec 2026).
+- [ ] 12.12 (ACTIVE.md) Asynchronous calls for blocking drivers, so core 0 serves other workers while ThinServer answers (PM-638): everything that doesn't need ThinServer goes on, and its own calls take turns (PM-752). Built; to be tested on the Mac and the board.
 - [ ] Action `MBOX` trap handlers.
 - [ ] The ParticleMan cluster on psim's NoC model (PM-631).
 - [ ] The Road to Action Tools: the Particle tools written in Action (PM-755; Documentation/road_to_action_tools.md). After the tasks above, before the hardware ones; its phase 1 can start.

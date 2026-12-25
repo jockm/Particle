@@ -35,12 +35,17 @@ u32 main() {
     // The arguments: NUL-separated, shown with spaces
     u32 n = PmGetArgs(buf, 1400);
     if (osError != 0) return 0xBAD1;
-    for (u32 i : 0..n) {
-        if (buf[i] == 0) buf[i] = 32;
+    // In one write: another program's may come between two
+    const string head = "args: ";
+    for (u32 i : 0..head.len) {
+        part[i] = head[i];
     }
-    say("args: ");
-    PmWrite(buf, n);
-    say("\n");
+    for (u32 i : 0..n) {
+        part[head.len + i] = buf[i];
+        if (buf[i] == 0) part[head.len + i] = 32;
+    }
+    part[head.len + n] = 10;
+    PmWrite(part, head.len + n + 1);
 
     // An environment variable from StubOS
     buf[0] = 98; buf[1] = 111; buf[2] = 111; buf[3] = 116;    // "bootdev"
