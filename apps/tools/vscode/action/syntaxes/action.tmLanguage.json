@@ -92,7 +92,7 @@
         { "name": "variable.language.this.action", "match": "\\bthis\\b" },
         {
           "name": "support.function.builtin.action",
-          "match": "\\b(trap|readFifo|writeFifo|tryReadFifo|peek8|peek16|peek32|poke8|poke16|poke32|callAddr|yield|waitUntil|pkExit)\\b(?=\\s*\\()"
+          "match": "\\b(trap|mbox|readFifo|writeFifo|tryReadFifo|peek8|peek16|peek32|poke8|poke16|poke32|callAddr|yield|waitUntil|pkExit)\\b(?=\\s*\\()"
         },
         {
           "name": "support.function.builtin.action",

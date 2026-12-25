@@ -589,6 +589,59 @@ void main() {
           contains("'h' is a trap handler"));
     });
 
+    test('an mbox(N) handler is a function its vector\'s entry code calls', () {
+      final asm = compileSource('''
+        const u32 News = 2;
+        volatile u32 sum = 0;
+        mbox(News) onNews(u32 value, u32 source) { sum = sum + value + source; }
+        void main() { }
+      ''');
+      final slot = asm.substring(asm.indexOf('_vector_2:'), asm.indexOf('_vector_3:'));
+      expect(slot, contains('PUSH32  R14'));
+      expect(slot, contains('LOAD_R14_32 _mbox_entry_2'));
+      expect(slot, isNot(contains('FAST_ENTER_TRAP')));
+      final from = asm.indexOf('_mbox_entry_2:');
+      final entry = asm.substring(from, asm.indexOf('    RETI', from));
+      expect(entry, contains('NI_MBOX_VALUE'));
+      expect(entry, contains('NI_MBOX_SOURCE'));
+      expect(entry, contains('RCALL   _onNews'));
+      expect(entry, isNot(contains('XCHGMOST')));
+      for (final r in [1, 2, 3, 4, 11, 12, 13]) {
+        expect(entry, contains('PUSH32  R$r\n'));
+        expect(entry, contains('POP32   R$r\n'));
+      }
+      expect(functionBody(asm, 'onNews'), contains('RRET'));
+      // MBOX traps are off until the program has its stack
+      expect(asm.indexOf('    DI'), lessThan(asm.indexOf('_start:')));
+      expect(asm.indexOf('    EI'), greaterThan(asm.indexOf('_start:')));
+    });
+
+    test('without an mbox handler nothing changes', () {
+      final asm = compileSource('trap(2) h() { }\nvoid main() { }');
+      expect(asm, isNot(contains('_mbox_entry')));
+      expect(asm, isNot(contains(RegExp(r'^\s+(DI|EI|RETI)\b', multiLine: true))));
+    });
+
+    test('mbox handler errors', () {
+      const main = '\nvoid main() { }';
+      String? of(String decl) => compileErrorOf('$decl$main');
+      expect(of('mbox(16) h(u32 v, u32 s) { }'), contains('out of range'));
+      expect(of('mbox(0) h(u32 v, u32 s) { }'), contains('trap 0 (reset)'));
+      expect(of('mbox(14) h(u32 v, u32 s) { }'), contains("vector 14 is a fault's"));
+      expect(of('mbox(2) h() { }'), contains("written 'mbox(N) h(u32 value, u32 source)"));
+      expect(of('mbox(2) h(u32 v) { }'), contains("written 'mbox(N) h(u32 value, u32 source)"));
+      expect(of('mbox(2) h(u8 v, u32 s) { }'), contains("written 'mbox(N) h(u32 value, u32 source)"));
+      expect(of('mbox(2) h(u32 v, u32 s);'), contains('needs a body'));
+      expect(of('pub mbox(2) h(u32 v, u32 s) { }'), contains("an mbox handler cannot be 'pub'"));
+      expect(of('trap(2) a() { }\nmbox(2) b(u32 v, u32 s) { }'), contains("bound to both 'a' and 'b'"));
+      expect(compileErrorOf('mbox(2) h(u32 v, u32 s) { }\nvoid main() { h(1, 2); }'),
+          contains("'h' is an mbox handler"));
+    });
+
+    test('mbox is still a name for a function', () {
+      expect(compileErrorOf('u32 mbox(u32 v) { return v; }\nvoid main() { u32 a = mbox(3); }'), isNull);
+    });
+
     test('trap() accepts a const trap number', () {
       final asm = compileSource('const u32 DONE = 0;\nvoid main() { trap(DONE); }');
       expect(asm, contains('TRAP    0'));
@@ -1448,12 +1501,29 @@ u32 main() { u32 b[3]; clear(b); return 0; }
       expect(main, contains('LD      R14, ${PmProgramZeroPageBase + 4}'));
     });
 
-    test('a program needs main, and trap handlers are not supported yet', () {
+    test('a program needs main, and its handlers are on vectors 5 to 13', () {
       expect(() => compileSource('u32 f() { return 1; }', type: 'program'),
           throwsA(isA<CompileError>()));
-      expect(
-          () => compileSource('trap(3) onTick() { } void main() { }', type: 'program'),
-          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains('trap handlers'))));
+      for (final bad in ['trap(3) h() { }', 'mbox(4) h(u32 v, u32 s) { }', 'trap(14) h() { }']) {
+        expect(
+            () => compileSource('$bad void main() { }', type: 'program'),
+            throwsA(isA<CompileError>()
+                .having((e) => e.message, 'message', contains('a program has vectors 5 to 13'))));
+      }
+    });
+
+    test('a program gives the worker stub the table of its handlers', () {
+      final asm = compileSource(
+          'trap(5) t() { }\nmbox(9) m(u32 v, u32 s) { }\nvoid main() { }', type: 'program');
+      final start = asm.substring(asm.indexOf('_start:'), asm.indexOf('RCALL   _main'));
+      expect(start, contains('LOAD32  R12, _PmHandlers'));
+      expect(start, contains('PmStubZpHandlerTableOffset'));
+      final table = asm.substring(asm.indexOf('_PmHandlers:'));
+      final words = RegExp(r'\.word   (\S+)').allMatches(table).take(16).map((m) => m[1]).toList();
+      expect(words[5], '_trap_entry_5');
+      expect(words[9], '_mbox_entry_9');
+      expect(words.where((w) => w == '0').length, 14);
+      expect(asm, contains('_trap_entry_5:\n    POP32   R14'));
     });
 
     test('the startup code gives the allocator the heap start the loader wrote', () {

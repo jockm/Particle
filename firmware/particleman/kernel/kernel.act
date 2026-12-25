@@ -39,6 +39,10 @@ asm void HwInstallNotify();
 asm u32 HwTicks();
 asm u32 HwComing();
 asm void HwForgetComing();
+asm u32 HwNews();
+asm void HwAgain();
+asm void HwCopyWords(u32 from[], u32 to[]);
+asm void HwCopyBytes(u8 from[], u8 to[]);
 asm void HwReset(u32 core);
 asm void HwToTask(u32 t);
 asm void HwToKernel(u32 t);
@@ -192,6 +196,7 @@ const u32 TaskReady = 1;
 const u32 TaskRunning = 2;
 const u32 TaskBlocked = 3;
 const u32 TaskDone = 4;
+const u32 TaskTurn = 5;                 // Waits for ThinServer, which another call has (waitTurn)
 const u32 NoTask = 0xFF;
 const u32 TaskStackBytes = 4096;        // When the image's StackBytes is 0
 const u32 StackGuard = 0x4B435453;      // 'STCK', at the bottom of a task's stack
@@ -252,7 +257,14 @@ void consoleToSerial(string why) {
 }
 
 void conFlush() {
-    if (!conThinsrv || conLen == 0) return;
+    if (!conThinsrv || waiting) return;
+    // What came while another call had ThinServer
+    u32 late = lateLen;
+    lateLen = 0;
+    for (u32 i : 0..late) {
+        conPutc(lateOut[i]);
+    }
+    if (conLen == 0) return;
     u32 n = conLen;
     conLen = 0;
     if (!thinsrv.consoleWrite(conOut[..n])) consoleToSerial("thinsrv's console is lost");
@@ -286,6 +298,13 @@ void putc(u32 c) {
 }
 
 void conPutc(u32 c) {
+    if (conThinsrv && waiting) {
+        if (lateLen < 256) {
+            lateOut[lateLen] = c;
+            lateLen = lateLen + 1;
+        }
+        return;
+    }
     if (conThinsrv) {
         // thinsrv's window is a terminal: a newline is CR LF there
         if (c == 10) {
@@ -303,7 +322,7 @@ void conPutc(u32 c) {
 // Console input: whether a byte is waiting, and the next one
 bool rawAvail() {
     if (conThinsrv) {
-        thinsrv.drain();
+        if (!waiting) thinsrv.drain();
         return thinsrv.consoleAvail() != 0;
     }
     return HwEmpty(abi.PmChanConsole) == 0;
@@ -656,6 +675,7 @@ void consoleStop(u32 c) {
 
 // What nextPending gives when nothing waits but a task can go on
 const u32 NothingYet = 0xFF;
+const u32 KeptCall = 0xFE;               // A call kept while another waited (serveKept)
 
 // Whether a message is said to be coming that isn't there, and since when
 const u32 ComingTicks = 2;
@@ -688,7 +708,10 @@ u32 nextPending() {
         HwMask();
         u32 first = 0;
         for (u32 core : FirstWorker..lastWorker + 1) {
-            if (pending[core] != 0) {
+            // An exit goes before the calls kept while another waited, which
+            // may never run out; a new request after them
+            if (pending[core] != 0 && (keptCalls == 0 ||
+                (pending[core] & abi.PmNotifyKindMask) == abi.PmNotifyKindExited)) {
                 first = core;
                 break;
             }
@@ -710,6 +733,10 @@ u32 nextPending() {
             }
             HwUnmask();
             return first;
+        }
+        if (keptCalls != 0) {
+            HwUnmask();
+            return KeptCall;
         }
         if (HwTicks() != ticksSeen || HwEmpty(abi.PmChanCore0Io) == 0) {
             ticksSeen = HwTicks();
@@ -755,6 +782,7 @@ u32 nextPending() {
 // CONFIG for core 0's own table: entry `entry` of PmChanCore0Workers, the
 // value `core`'s PmChanWorkerOs
 void configWorkers(u32 entry, u32 core) {
+    if (entry == 0) workersRoute = core;
     HwConfig((entry << 20) | (abi.PmChanCore0Workers << 16) | (core << 8) | abi.PmChanWorkerOs);
 }
 
@@ -1197,6 +1225,7 @@ void load(u32 core, u32 image[], string args, u32 argsLen) {
 // `core`'s program is loaded and running
 void started(u32 core, u32 bytes) {
     procState[core] = ProcRunning;
+    newProcs = newProcs | (1 << core);
     running = running + 1;
     procRan[core] = true;
     if (heldExit[core]) {
@@ -2966,6 +2995,10 @@ void serveRequest(u32 core, u32 notify) {
     }
     procState[core] = ProcRunning;
     u32 call = (head >> abi.PmMsgCallShift) & abi.PmMsgCallMask;
+    if (waiting && needsServer(core, call, a2, a3)) {
+        keepCall(core, head, a2, a3, a4, kept);
+        return;
+    }
     serveCall(core, head, call, a2, a3, a4, kept);
 }
 
@@ -3228,6 +3261,15 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
                 newestJob[core] = jobs;
             }
             if ((a2 & (abi.PmRunJobNew | abi.PmRunJobJoin)) != 0) procJob[target] = newestJob[core];
+            if (consoleOwner == target && procJob[target] != 0) {
+                // A program of the pipeline may wait for the keys already
+                for (u32 p : FirstWorker..MaxProcs) {
+                    if (p != target && inJob(p) && procState[p] != ProcFree && readRoom[p] != 0 && !procWin[p]) {
+                        consoleOwner = p;
+                        break;
+                    }
+                }
+            }
         }
         if (err == abi.DeviceErrNone && win) {
             // Titled by its name (PM-664): the first argument, without its path
@@ -3406,8 +3448,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
 void serveConsoleRead() {
     u32 core = consoleOwner;
     if (readRoom[core] == 0 || !conAvail()) return;
-    u32 n = takeInput(readRoom[core]);
-    readRoom[core] = 0;
+    u32 room = readRoom[core];
+    readRoom[core] = 0;                 // First: its echo may wait for ThinServer
+    u32 n = takeInput(room);
     procState[core] = ProcRunning;
     // Another program of a pipeline that waits for the keys has them next
     for (u32 p : FirstWorker..MaxProcs) {
@@ -3426,6 +3469,18 @@ void serveConsoleRead() {
 // A task (phase 7, step 2) ends at once with `force`; otherwise at the end of
 // the OS call it is in, or of its next one (taskCall).
 void kill(u32 core, bool force) {
+    if (waiting) {
+        if (procState[core] == ProcStopping) return;            // It is ending
+        if (force || procState[core] == ProcLoading || netWait[core] != NetNoWait ||
+            (newProcs & (1 << core)) != 0) {
+            // This needs ThinServer, or ends what waits for it, or a program
+            // that isn't all started yet: afterwards
+            killLater[core] = 1;
+            if (force) killLater[core] = 2;
+            killsLater = true;
+            return;
+        }
+    }
     monitorKilled(core);
     if (rebootCaller == core) {
         // Its reboot is called off: stopped while it waited (PM-704)
@@ -3446,6 +3501,8 @@ void kill(u32 core, bool force) {
     if (force || procState[core] == ProcLoading) {
         u32 state = procState[core];
         HwReset(core);
+        procState[core] = ProcStopping;
+        dropCall(core);
         HwMask();
         pending[core] = 0;
         HwUnmask();
@@ -3636,14 +3693,7 @@ void putTrap(u32 n) {
 // the console goes back to whoever ran it, if it had it
 void ended(u32 core, u32 status) {
     procExit[core] = status;
-    for (u32 c : FirstWorker..MaxProcs) {
-        if (isProc(c) && waitHeader[c] != 0 && waitTarget[c] == core) {
-            u32 head = waitHeader[c];
-            waitHeader[c] = 0;
-            procState[c] = ProcRunning;
-            reply(c, head, status, 0, 0);
-        }
-    }
+    killLater[core] = 0;
     if (consoleOwner == core) consoleOwner = nextOwner(core);
     procOutput[core] = false;
     spawnEnded(core);
@@ -3653,6 +3703,16 @@ void ended(u32 core, u32 status) {
     windowEnded(core, status);
     if (shellWanted && core == shellPid) shellEnded();
     monitorEnded(core);
+    // Those that wait for it last: what comes before may wait for ThinServer,
+    // and they would go on meanwhile
+    for (u32 c : FirstWorker..MaxProcs) {
+        if (isProc(c) && waitHeader[c] != 0 && waitTarget[c] == core) {
+            u32 head = waitHeader[c];
+            waitHeader[c] = 0;
+            procState[c] = ProcRunning;
+            reply(c, head, status, 0, 0);
+        }
+    }
 }
 
 void serveExit(u32 core, u32 notify) {
@@ -5081,6 +5141,7 @@ u32 linkModule(u32 mem, u32 size) {
     }
     poke32(sp + 20, mem + peek32(mem + abi.PmImageEntryOffset));
     poke32(sp + 24, HwTaskStart());
+    newProcs = newProcs | (1 << (FirstTask + t));
     taskSp[t] = sp;
     taskMem[t] = mem;
     taskStack[t] = stack;
@@ -5104,18 +5165,18 @@ u32 linkModule(u32 mem, u32 size) {
 // ended. A task that has overwritten its stack's guard word is ended.
 void runTasks() {
     for (u32 t : 0..MaxTasks) {
-        if (taskState[t] == TaskReady) {
+        if (canRun(t)) {
             curTask = t;
             taskState[t] = TaskRunning;
             HwToTask(t);
             curTask = NoTask;
-            if (taskState[t] != TaskDone && peek32(taskStack[t]) != StackGuard) {
+            if (!waiting && taskState[t] != TaskDone && peek32(taskStack[t]) != StackGuard) {
                 putProc(FirstTask + t);
                 puts(": its stack overflowed\n");
                 taskFinish(FirstTask + t, abi.PmExitStopped, true);
             }
         }
-        if (taskState[t] == TaskDone) {
+        if (taskState[t] == TaskDone && !waiting) {
             HwFree(taskStack[t]);
             HwFree(taskMem[t]);
             taskState[t] = TaskFree;
@@ -5130,9 +5191,16 @@ void runTasks() {
 // Whether a task can go on
 bool tasksReady() {
     for (u32 t : 0..MaxTasks) {
-        if (taskState[t] == TaskReady) return true;
+        if (canRun(t)) return true;
     }
     return false;
+}
+
+// Whether task t can go on now: while a call waits for ThinServer, not when
+// it needs it too, nor when it is new (it may not be all set up)
+bool canRun(u32 t) {
+    if (waiting) return taskState[t] == TaskReady && (newProcs & (1 << (FirstTask + t))) == 0;
+    return taskState[t] == TaskReady || taskState[t] == TaskTurn;
 }
 
 // Task `p` has ended with `status` (it returned, it was stopped, or kill
@@ -5143,6 +5211,7 @@ void taskFinish(u32 p, u32 status, bool report) {
     u32 t = p - FirstTask;
     if (taskState[t] == TaskFree || taskState[t] == TaskDone) return;
     taskState[t] = TaskDone;
+    procState[p] = ProcStopping;
     closeFiles(p);
     readRoom[p] = 0;
     waitHeader[p] = 0;
@@ -5158,6 +5227,7 @@ void taskFinish(u32 p, u32 status, bool report) {
 // _KTaskStart): the task ends, and never runs again
 void taskReturned(u32 status) {
     u32 t = curTask;
+    waitTurn(t);
     taskFinish(FirstTask + t, status, true);
     while (true) {
         HwToKernel(t);
@@ -5175,6 +5245,7 @@ void taskReturned(u32 status) {
     u32 t = curTask;
     u32 p = FirstTask + t;
     if (call == abi.PmCallExit) taskReturned(a2);
+    if (waiting && needsServer(p, call, a2, a3)) waitTurn(t);
     u32 kept = 0;
     if ((call & abi.PmCallOut) != 0) {
         u32 bytes = a4;
@@ -5204,6 +5275,7 @@ void taskReturned(u32 status) {
         HwToKernel(t);
     }
     if (taskState[t] != TaskDone && stopAsked[p] != 0) {
+        waitTurn(t);
         taskFinish(p, abi.PmExitStopped, true);
     }
     while (taskState[t] == TaskDone) {
@@ -6045,6 +6117,225 @@ bool keepShell() {
     return true;
 }
 
+// ---------------------------------------------------------------------------
+// While a call waits for ThinServer (phase 12, step 12; PM-752; kernel.md
+// 6.3). The driver has one buffer each way, so one call at a time has
+// ThinServer: the owner. While it waits, the driver calls HwMeanwhile when a
+// tick or a request comes, and meanwhile() serves every call that doesn't
+// need ThinServer. The others are kept, and served in the order they came
+// once the owner is done.
+// ---------------------------------------------------------------------------
+bool mainLoop = false;                  // The main loop runs: calls can be served
+bool waiting = false;                   // meanwhile() runs: ThinServer has an owner
+u32 newProcs = 0;                       // A bit for each process started since the main
+                                        // loop came round: perhaps not all set up yet
+// The shared buffers, as the owner left them
+u32 keptReq[512];
+u8 keptReply[2048];
+u8 keptOut[2048];
+u32 workersRoute = 0;                   // The worker our output goes to (configWorkers)
+// What the console gets meanwhile, when it is ThinServer's window
+u8 lateOut[256];
+u32 lateLen = 0;
+// kill's that need ThinServer: 1, or 2 for --force
+u32 killLater[20];
+bool killsLater = false;
+// A worker's calls kept for later: their words after one another in keptCall
+const u32 KeptCallWords = 1024;
+u32 keptCall[1024];
+u32 keptUsed = 0;
+u32 keptCalls = 0;
+u32 keptOrder = 0;
+u32 callOrder[16];                      // 0: none kept
+u32 callHead[16];
+u32 callA2[16];
+u32 callA3[16];
+u32 callA4[16];
+u32 callAt[16];
+u32 callWords[16];
+
+// Whether handle slot `s` (0: none) is ThinServer's
+bool slotNeeds(u32 s) {
+    if (s == 0) return false;
+    u32 kind = procKind[s - 1];
+    return kind == HNet || kind == HClock || (kind == HFile && procDev[s - 1] == 0);
+}
+
+// Whether process p's call needs ThinServer. A call that isn't listed does,
+// as far as this knows: it then only waits for its turn.
+bool needsServer(u32 p, u32 call, u32 a2, u32 a3) {
+    if (call == abi.PmCallConsoleWrite) {
+        u32 w = writerOf(p);
+        if (procKind[w * SlotsEach + OutSlot] != 0) return slotNeeds(w * SlotsEach + OutSlot + 1);
+        return procWin[w] || (conThinsrv && mayPrint(w));
+    }
+    if (call == abi.PmCallConsoleRead) {
+        if ((a2 & abi.PmReadKeys) == 0 && procKind[p * SlotsEach + InSlot] != 0) {
+            return slotNeeds(p * SlotsEach + InSlot + 1);
+        }
+        return procWin[p];
+    }
+    if (call == abi.PmCallRead) {
+        u32 h = a2;
+        if ((h & abi.PmReadTimed) != 0) h = h & (abi.PmReadTimed - 1);
+        return slotNeeds(slotOf(p, h));
+    }
+    if (call == abi.PmCallWrite || call == abi.PmCallClose || call == abi.PmCallPosition ||
+        call == abi.PmCallRelocate) {
+        return slotNeeds(slotOf(p, a2));
+    }
+    if (call == abi.PmCallKill) return (a3 & abi.PmKillForce) != 0;
+    return !(call == abi.PmCallGetArgs || call == abi.PmCallGetEnv || call == abi.PmCallEnvList ||
+             call == abi.PmCallGetDir || call == abi.PmCallSystem || call == abi.PmCallPipe ||
+             call == abi.PmCallWait || call == abi.PmCallConsoleMode || call == abi.PmCallSleep ||
+             call == abi.PmCallLogRead || call == abi.PmCallYield || call == abi.PmCallStopClear ||
+             call == abi.PmCallProcesses || call == abi.PmCallForeground);
+}
+
+// Keeps worker `core`'s call for later; its `kept` words are in reqWords
+void keepCall(u32 core, u32 head, u32 a2, u32 a3, u32 a4, u32 kept) {
+    keptOrder = keptOrder + 1;
+    keptCalls = keptCalls + 1;
+    callOrder[core] = keptOrder;
+    callHead[core] = head;
+    callA2[core] = a2;
+    callA3[core] = a3;
+    callA4[core] = a4;
+    callAt[core] = keptUsed;
+    callWords[core] = kept;
+    for (u32 i : 0..kept) {
+        keptCall[keptUsed + i] = reqWords[i];
+    }
+    keptUsed = keptUsed + kept;
+}
+
+// Worker `core` has no call kept any more
+void dropCall(u32 core) {
+    if (!isWorker(core) || callOrder[core] == 0) return;
+    callOrder[core] = 0;
+    keptCalls = keptCalls - 1;
+    if (keptCalls == 0) keptUsed = 0;
+}
+
+// Serves the call that was kept first
+void serveKept() {
+    u32 first = 0;
+    for (u32 c : FirstWorker..lastWorker + 1) {
+        if (callOrder[c] != 0 && (first == 0 || callOrder[c] < callOrder[first])) first = c;
+    }
+    if (first == 0) return;
+    u32 kept = callWords[first];
+    for (u32 i : 0..kept) {
+        reqWords[i] = keptCall[callAt[first] + i];
+    }
+    dropCall(first);
+    u32 head = callHead[first];
+    procState[first] = ProcRunning;
+    serveCall(first, head, (head >> abi.PmMsgCallShift) & abi.PmMsgCallMask,
+              callA2[first], callA3[first], callA4[first], kept);
+}
+
+// The kill's that had to wait for ThinServer
+void lateKills() {
+    if (!killsLater) return;
+    killsLater = false;
+    for (u32 p : FirstWorker..MaxProcs) {
+        u32 how = killLater[p];
+        killLater[p] = 0;
+        if (how != 0 && procState[p] != ProcFree) kill(p, how == 2);
+    }
+}
+
+// The requests that came, but for those of new processes, and those there is
+// no room to keep: they stay in pending
+void serveMeanwhile() {
+    for (u32 core : FirstWorker..lastWorker + 1) {
+        if (keptUsed + 512 > KeptCallWords) return;
+        HwMask();
+        u32 notify = pending[core];
+        bool now = notify != 0 && (notify & abi.PmNotifyKindMask) == abi.PmNotifyKindRequest &&
+                   procState[core] == ProcRunning && (newProcs & (1 << core)) == 0;
+        if (now) pending[core] = 0;
+        HwUnmask();
+        if (now) serveRequest(core, notify);
+    }
+}
+
+// Whether there is something to serve now: most ticks bring nothing, and the
+// wait then costs only this
+bool somethingNow() {
+    if (tasksReady()) return true;
+    for (u32 core : FirstWorker..lastWorker + 1) {
+        if ((pending[core] & abi.PmNotifyKindMask) == abi.PmNotifyKindRequest && pending[core] != 0) return true;
+    }
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (stopAsked[p] != 0 && !stopWarned[p]) return true;
+        if (sleepTicks[p] != 0 && HwTicks() - sleepStart[p] >= sleepTicks[p]) return true;
+        if (limitTicks[p] != 0 && HwTicks() - limitStart[p] >= limitTicks[p]) return true;
+    }
+    if (logReader != 0 && logCount != 0) return true;
+    if (inCount < InBytes && rawAvail()) return true;
+    return readRoom[consoleOwner] != 0 && inCount > 0;
+}
+
+// From inside a wait for ThinServer (HwMeanwhile), on the kernel's stack:
+// what doesn't need it goes on. The owner finds everything as it was.
+void meanwhile() {
+    if (!mainLoop) return;
+    if (waiting) {
+        // needsServer missed one: its answer, or the owner's, may be lost
+        waiting = false;
+        serialPuts("ParticleMan kernel: a call for ThinServer inside another\n");
+        waiting = true;
+        return;
+    }
+    waiting = true;
+    if (!somethingNow()) {
+        waiting = false;
+        return;
+    }
+    u32 wasSp = kernelSp;
+    u32 wasTask = curTask;
+    u32 wasRoute = workersRoute;
+    HwCopyWords(reqWords, keptReq);
+    HwCopyBytes(replyBytes, keptReply);
+    HwCopyBytes(outBytes, keptOut);
+    curTask = NoTask;
+    pollConsole();
+    serveConsoleRead();
+    checkStops();
+    checkSleeps();
+    checkLimits();
+    checkLog();
+    // The tasks go on until ThinServer answers or something new comes (the
+    // driver then calls this again)
+    while (true) {
+        serveMeanwhile();
+        runTasks();
+        if (!tasksReady()) break;
+        if (HwNews() != 0) break;
+        if (HwEmpty(abi.PmChanCore0Io) == 0) {
+            HwAgain();
+            break;
+        }
+    }
+    HwCopyWords(keptReq, reqWords);
+    HwCopyBytes(keptReply, replyBytes);
+    HwCopyBytes(keptOut, outBytes);
+    if (workersRoute != wasRoute) configWorkers(0, wasRoute);
+    curTask = wasTask;
+    kernelSp = wasSp;
+    waiting = false;
+}
+
+// A task waits here until ThinServer has no owner
+void waitTurn(u32 t) {
+    while (waiting) {
+        taskState[t] = TaskTurn;
+        HwToKernel(t);
+    }
+}
+
 // How many workers there are, from the hardware, and what depends on it
 void findWorkers() {
     u32 cores = HwSystemCores();
@@ -6132,7 +6423,10 @@ u32 main() {
     } else {
         puts("ParticleMan kernel: no ThinServer, so no shell\n");
     }
+    mainLoop = true;
     while (running > 0 || shellWanted || rebootEnding != 0) {
+        newProcs = 0;
+        lateKills();
         checkReboot();
         if (rebooting) break;
         keepMonitors();
@@ -6142,6 +6436,10 @@ u32 main() {
         if (running == 0 && !shellWanted) break;
         u32 core = nextPending();
         if (core == NothingYet) continue;
+        if (core == KeptCall) {
+            serveKept();
+            continue;
+        }
         if (core == 0) {
             serveConsoleRead();
             continue;
@@ -6172,6 +6470,7 @@ u32 main() {
             serveExit(core, notify);
         }
     }
+    mainLoop = false;
     if (rebooting) {
         puts("ParticleMan kernel: back to StubOS\n");
     } else {

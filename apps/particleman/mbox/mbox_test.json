@@ -1,0 +1,14 @@
+{
+  "cores": [
+    {
+      "id": 0,
+      "name": "receiver",
+      "binary": "../../../build/particleman/mbox/receiver.bin"
+    },
+    {
+      "id": 1,
+      "name": "sender",
+      "binary": "../../../build/particleman/mbox/sender.bin"
+    }
+  ]
+}

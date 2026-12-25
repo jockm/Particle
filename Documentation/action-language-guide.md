@@ -627,7 +627,7 @@ void run(u32 entry) {
 }
 ```
 
-**Trap handlers** run when a trap is taken, whether raised by the `trap(N)` intrinsic, by hardware (such as a misaligned access, trap 14), or by another core:
+**Trap handlers** run when a trap is taken, raised by the `trap(N)` intrinsic or by hardware (such as a misaligned access, trap 14):
 
 ```c
 u32 ticks = 0;
@@ -644,6 +644,22 @@ void main() {
 ```
 
 A trap handler has no return value and takes no arguments, and the empty `()` is required. It runs only as a trap: calling it directly is an error.
+
+**Mbox handlers** run when another core sends an `MBOX`. The two parameters are the value sent and the number of the core that sent it:
+
+```c
+volatile u32 news = 0;
+
+mbox(2) onNews(u32 value, u32 source) {
+    news = value;                   // runs between two instructions of main
+}
+
+void main() {
+    while (news == 0) { }           // volatile: read again each time
+}
+```
+
+An `MBOX` can come at any moment, so a global that a handler changes and other code reads must be `volatile`. Use `mbox(N)` for an `MBOX` and `trap(N)` for a `TRAP` or a fault: the two return in different ways.
 
 ## 1.10 Heap memory and ownership
 
@@ -964,7 +980,7 @@ The generated assembly is organized as follows:
 1. A header comment, then `.include "lib/common.inc"`.
 2. **If the program defines `main`:** the trap vector table at `.org 0x00000100`, one vector every `TRAP_STRIDE_BYTES` (from `lib/common.inc`, 16 bytes). Each vector fits in 8 halfwords:
    - vector 0, `_vector_reset`: `LOAD_R14_32 _start` and `JMP R14, R0`, a jump to the startup code
-   - vectors 1–15 (`_vector_mbox`, then `_vector_2` … `_vector_15`): with a trap handler, `FAST_ENTER_TRAP`, `LOAD_R14_32` of the handler and `JMP R14, R0`, a jump to the handler, which returns from the trap itself; without one, `FAST_ENTER_TRAP` then `FAST_EXIT_TRAP`
+   - vectors 1–15 (`_vector_mbox`, then `_vector_2` … `_vector_15`): with a trap handler, `FAST_ENTER_TRAP`, `LOAD_R14_32` of the handler and `JMP R14, R0`, a jump to the handler, which returns from the trap itself; with an mbox handler, `PUSH32 R14` and a jump to its entry code (`_mbox_entry_N`), which returns with `RETI`; without one, `FAST_ENTER_TRAP` then `FAST_EXIT_TRAP`
 
    Every vector is emitted, so no trap can land in the middle of code.
 
@@ -1139,6 +1155,8 @@ Every error is printed as `action: error: …`. A message about the program star
 | `the channel must be a constant` | A FIFO channel was not a constant. |
 | `'…' is a trap handler; it runs only when its trap is taken` | A trap handler was called or used as a function value. |
 | `trap N is bound to both '…' and '…'` | Two handlers for the same trap. |
+| `'…' is an mbox handler; it runs only when another core's MBOX comes` | An mbox handler was called or used as a function value. |
+| `'…': vector N is a fault's, which an mbox handler cannot return from; …` | `mbox(14)` or `mbox(15)`. |
 | `'…' returns from the task; use it as a statement` | `yield`, `waitUntil` or `pkExit` was used inside an expression. |
 | `'…' can only be used in a task function` | `yield`, `waitUntil` or `pkExit` was used outside a `task`. |
 | `task '…': '…' is read after a pause but was set before it` | A local's value was expected to survive a pause. Keep it in the task's state. |
@@ -1934,6 +1952,7 @@ ReturnType TypeName.method(params) { body }    // method, see 3.8
 static ReturnType TypeName.name(params) { body }  // static function, see 3.8
 ReturnType string.method(params) { body }      // method of string
 trap(N) name() { body }                        // trap handler, see 3.12
+mbox(N) name(u32 value, u32 source) { body }   // mbox handler, see 3.12
 ```
 
 **Parameters:**
@@ -2255,12 +2274,31 @@ A task is a function that can pause and resume. The `protokernel` package (`lib/
 trap(N) name() { body }
 ```
 
-declares the function that runs when trap `N` is taken, whether by a `TRAP N` instruction, by hardware or by another core.
+declares the function that runs when trap `N` is taken, by a `TRAP N` instruction or by hardware (a fault). For an `MBOX` from another core, see [Mbox handlers](#mbox-handlers).
 
-- `N` is a constant from 1 to 15. Binding trap 0 (reset) is not supported yet, since vector 0 runs the startup code.
+- `N` is a constant from 1 to 15; in a ParticleMan program (`--type program`), 5 to 13, as the others are the worker stub's. Binding trap 0 (reset) is not supported yet, since vector 0 runs the startup code.
 - A handler has no return value and takes no arguments. The empty `()` is required, and so is a body.
 - A handler runs only as a trap. Calling it or using it as a function value is an error.
-- At most one handler per trap.
+- At most one handler per trap, `trap(N)` and `mbox(N)` together.
+
+### Mbox handlers
+
+```
+mbox(N) name(u32 value, u32 source) { body }
+```
+
+declares the function that runs when another core's `MBOX` on vector `N` comes. `value` is the word sent, and `source` the core that sent it.
+
+- `N` is a constant from 1 to 13. 14 and 15 are the faults' vectors.
+- The two `u32` parameters are required, their names are free, and there is no return value.
+- It runs only when an `MBOX` comes. Calling it or using it as a function value is an error.
+- The interrupted code keeps every register: the vector's entry code saves them on the stack (36 bytes, besides the handler's own frame), calls the handler and returns with `RETI`. Trap handlers use the shadow registers instead; an `MBOX` may come while one runs.
+- No other `MBOX` is taken while a handler runs. Keep it short: the core's queue holds 4.
+- Don't use `trap(N)`, the heap (`create`, `destroy`, `resize`) or an OS call in an mbox handler: the interrupted code may be in the middle of one.
+- `MBOX` traps are off until the program has its stack and its `fast` globals. `asm("DI");` turns them off and `asm("EI");` on.
+- `--type bare` (the default), `--type os` and `--type program` have them; a ParticleMan program has vectors 5 to 13, for `trap(N)` too. A module, library or driver can't have one: the vectors belong to its host.
+- In a ParticleMan program, `particleman.sendMbox(core, vector, value)` sends one to the program on another worker; `core` is its process id, from `run` or a handler's `source`. Without a handler there, or before that program's `main`, it is dropped. A handler that never returns holds up Ctrl-C and `kill`.
+- `mbox` is a word of its own only here: a function or variable may still be called `mbox`.
 
 The vectors are defined by the Particle specification:
 

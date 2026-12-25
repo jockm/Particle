@@ -16,6 +16,11 @@ part of '../compiler.dart';
 // expressions.dart: each function here is named after the one it mirrors.
 
 extension _CheckWalk on Checker {
+  /// The error for a use of handler [name] as a function.
+  String _onlyATrap(String name) => _mboxHandlerNames.contains(name)
+      ? "'$name' is an mbox handler; it runs only when another core's MBOX comes"
+      : "'$name' is a trap handler; it runs only when its trap is taken";
+
   /// Mirrors [CodeGen.genFunc].
   void _checkFunc(FuncDeclNode func) {
     try {
@@ -807,7 +812,7 @@ extension _CheckWalk on Checker {
       if (_floatConsts.containsKey(name) && !_isVariableInScope(name)) return;
       if (funcSignatures.containsKey(name)) {
         if (_trapHandlerNames.contains(name)) {
-          throw CompileError("'$name' is a trap handler; it runs only when its trap is taken");
+          throw CompileError(_onlyATrap(name));
         }
         return;
       }
@@ -1062,8 +1067,7 @@ extension _CheckWalk on Checker {
       throw CompileError("'$name' returns nothing, so its call has no value to use");
     }
     if (_trapHandlerNames.contains(expr.name)) {
-      throw CompileError(
-          "'${expr.name}' is a trap handler; it runs only when its trap is taken");
+      throw CompileError(_onlyATrap(expr.name));
     }
     if (expr.name == 'trap' && expr.args.length == 1 && !funcSignatures.containsKey('trap')) {
       int n;

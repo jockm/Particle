@@ -160,6 +160,9 @@ class Checker {
   /// Trap handlers (`trap(N) name() { ... }`): they run only as traps.
   final Set<String> _trapHandlerNames = {};
 
+  /// Of those, the ones for an `MBOX` (`mbox(N)`).
+  final Set<String> _mboxHandlerNames = {};
+
   /// True while generating a task function.
   bool currentFuncIsTask = false;
 
@@ -891,7 +894,7 @@ class Checker {
             "'${_displayName(f)}' is declared 'asm', a routine in Particle assembly, which the LLVM compiler cannot use; declare a C function with 'extern' instead");
       } else if (f.trapExpr != null && target.isHosted) {
         err = CompileError(
-            "'${f.name}' is a trap handler; trap handlers are Particle hardware, which the LLVM compiler does not have");
+            "'${f.name}' is ${f.handlerKind}; trap handlers are Particle hardware, which the LLVM compiler does not have");
       }
       if (err != null) throw err.at(f.loc);
       for (final p in f.params) {
@@ -938,7 +941,7 @@ class Checker {
     return f.name;
   }
 
-  /// Checks the trap handlers (`trap(N) name() { ... }`) in [funcs] and returns the handler's
+  /// Checks the handlers (`trap(N) name() { ... }`, `mbox(N) name(...) { ... }`) in [funcs] and returns the handler's
   /// name for each bound trap number.
   Map<int, String> _collectTrapHandlers(List<FuncDeclNode> funcs) {
     final handlers = <int, String>{};
@@ -959,12 +962,17 @@ class Checker {
         throw CompileError(
             "'${f.name}': binding trap 0 (reset) is not supported yet; vector 0 runs the startup code").at(f.loc);
       }
+      if (f.isMbox && n >= 14) {
+        throw CompileError("'${f.name}': vector $n is a fault's, which an mbox handler cannot "
+            'return from; use a trap handler for it, and another vector here').at(f.loc);
+      }
       final other = handlers[n];
       if (other != null) {
         throw CompileError("trap $n is bound to both '$other' and '${f.name}'").at(f.loc);
       }
       handlers[n] = f.name;
       _trapHandlerNames.add(f.name);
+      if (f.isMbox) _mboxHandlerNames.add(f.name);
     }
     return handlers;
   }

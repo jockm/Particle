@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-timed particleman-timed-programs test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-mbox-program particleman-mbox-programs test-particleman-mbox test-particleman-async particleman-async-programs test-particleman-timed particleman-timed-programs test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -762,6 +762,8 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
 	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN) > /dev/null
 	@$(PBUILD) $(PM_STUB_SRC) -D PmStubNoStandalone -o $(PM_STUB_BOARD_BIN) > /dev/null
+	@n=$$(($$(wc -c < $(PM_STUB_BOARD_BIN)))); if [ $$n -gt 1792 ]; then \
+		echo "[FAIL] the boards' stub is $$n bytes; their boot ROM holds 1792 (worker_stub.asm)"; exit 1; fi
 	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -D IdleCycles=$(PM_IO_NET_HW_IDLE) -o $(PM_IO_NET_BIN) > /dev/null
@@ -873,7 +875,7 @@ test-particleman-prog-run: particleman-firmware particleman-boot-tree
 PM_BOOT_SHIPPED := firmware/particleman/boot/files
 # The manual's pages (PM-703): runoff sources, copied to /boot/doc for man
 PM_DOC_SRC := apps/particleman/doc
-particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs particleman-shared-programs particleman-timed-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
+particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-programs particleman-shared-programs particleman-timed-programs particleman-async-programs particleman-mbox-programs $(PM_KILL_BUILD_DIR)/prog_kill.prg
 	@rm -rf $(PM_TREE_DIR)
 	@mkdir -p $(PM_TREE_DIR)/os $(PM_TREE_DIR)/prog/mod $(PM_TREE_DIR)/test
 	@cp $(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_TREE_DIR)/PARTICLE.OS
@@ -890,6 +892,8 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/
 	@cp $(PM_SHARED_BUILD_DIR)/*.mod $(PM_SHARED_BUILD_DIR)/prog_tally.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TIMED_BUILD_DIR)/mod_timed.mod $(PM_TIMED_BUILD_DIR)/prog_timed.prg $(PM_TREE_DIR)/test/
+	@cp $(PM_ASYNC_BUILD_DIR)/mod_async.mod $(PM_ASYNC_BUILD_DIR)/prog_async.prg $(PM_TREE_DIR)/test/
+	@cp $(PM_MBOX_BUILD_DIR)/prog_mbox.prg $(PM_TREE_DIR)/test/
 	@cp -R $(PM_BOOT_SHIPPED)/. $(PM_TREE_DIR)/
 	@if [ -n "$(PM_BOOT_FILES)" ]; then \
 		if [ ! -d "$(PM_BOOT_FILES)" ]; then echo "PM_BOOT_FILES: $(PM_BOOT_FILES) isn't a folder"; exit 1; fi; \
@@ -1036,6 +1040,73 @@ test-particleman-timed: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan timed reads: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# Phase 12, step 13: MBOX handlers in Action (PM-756). A cluster of two cores:
+# one sends 3000 MBOXes while the other works, trap handlers included, and
+# checks its results; with the optimisations and without (-O0).
+PM_MBOX_DIR       := apps/particleman/mbox
+PM_MBOX_BUILD_DIR := $(PM_BUILD_DIR)/mbox
+
+test-particleman-mbox: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: MBOX handlers in Action (expect: exit 0, optimised and not)"
+	@mkdir -p $(PM_MBOX_BUILD_DIR)
+	@$(PBUILD) $(PM_MBOX_DIR)/mbox_sender.asm -o $(PM_MBOX_BUILD_DIR)/sender.bin > /dev/null
+	@for o in "" "-O0"; do \
+		$(PBUILD) $$o $(PM_MBOX_DIR)/mbox_receiver.act -o $(PM_MBOX_BUILD_DIR)/receiver.bin > /dev/null || exit 1; \
+		out=$$($(PSIM) -C $(PM_MBOX_DIR)/mbox_test.json --max-cycles 100000000); got=$$?; \
+		if [ $$got -ne 0 ]; then echo "$$out" | tail -8; echo "[FAIL] ParticleMan mbox $$o: exit $$got"; exit 1; fi; \
+	done
+	@echo "[PASS] ParticleMan mbox"
+	@$(DOT_CLEAN_CMD)
+
+# The same in programs on workers (PM-758): the workers' stub finds the
+# program's handlers. prog_mbox.prg goes to /boot/test. Without THINSRV it is
+# skipped.
+particleman-mbox-programs: $(ACTION_BIN) $(PASM_BIN)
+	@mkdir -p $(PM_MBOX_BUILD_DIR)
+	@$(PBUILD) --type program $(PM_MBOX_DIR)/prog_mbox.act -o $(PM_MBOX_BUILD_DIR)/prog_mbox.bin \
+		--symbols $(PM_MBOX_BUILD_DIR)/prog_mbox.sym > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_MBOX_BUILD_DIR)/prog_mbox.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_MBOX_BUILD_DIR)/prog_mbox.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_MBOX_BUILD_DIR)/prog_mbox.prg --symbols $(PM_MBOX_BUILD_DIR)/prog_mbox.sym > /dev/null
+
+test-particleman-mbox-program: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: MBOX and trap handlers in programs (expect: mbox: all right, twice)"
+	@$(PYTHON) $(PM_MBOX_DIR)/mbox_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/mbox_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan mbox program"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan mbox program"; \
+	else echo "[SKIP] ParticleMan mbox program: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+# Phase 12, step 12: the other programs go on while a call waits for
+# ThinServer (PM-752). prog_async.prg and mod_async.mod (the same source, with
+# ModuleMain for main) go to /boot/test; async_test.py boots a copy of the
+# boot tree through a relay that holds ThinServer's answers back. Without
+# THINSRV it is skipped.
+PM_ASYNC_BUILD_DIR := $(PM_BUILD_DIR)/async
+
+particleman-async-programs: $(ACTION_BIN) $(PASM_BIN)
+	@mkdir -p $(PM_ASYNC_BUILD_DIR)
+	@$(PBUILD) --type program $(PM_SHELL_TEST_DIR)/prog_async.act -o $(PM_ASYNC_BUILD_DIR)/prog_async.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_ASYNC_BUILD_DIR)/prog_async.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_ASYNC_BUILD_DIR)/prog_async.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_ASYNC_BUILD_DIR)/prog_async.prg > /dev/null
+	@sed 's/^u32 main() {/u32 ModuleMain() {/' $(PM_SHELL_TEST_DIR)/prog_async.act > $(PM_ASYNC_BUILD_DIR)/mod_async.act
+	@$(PBUILD) --type module $(PM_ASYNC_BUILD_DIR)/mod_async.act -o $(PM_ASYNC_BUILD_DIR)/mod_async.a.bin > /dev/null
+	@$(PBUILD) build/mod_async.asm -D PmModuleBuildBase=$(PM_MODULE_BASE_B) -o $(PM_ASYNC_BUILD_DIR)/mod_async.b.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) link $(PM_ASYNC_BUILD_DIR)/mod_async.a.bin $(PM_ASYNC_BUILD_DIR)/mod_async.b.bin \
+		--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(PM_ASYNC_BUILD_DIR)/mod_async.mod > /dev/null
+
+test-particleman-async: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: programs that go on while ThinServer is slow (expect: beats in every case)"
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/async_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_BUILD_DIR)/async_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan async"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan async"; \
+	else echo "[SKIP] ParticleMan async: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
 # Phase 12, step 10: driver load and driver unload in the shell (PM-749 to
 # PM-751). driver_test.py boots a copy of the boot tree. Without THINSRV it
 # is skipped.
@@ -1048,7 +1119,7 @@ test-particleman-driver-load: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan driver load: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load test-particleman-timed
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load test-particleman-timed test-particleman-mbox test-particleman-mbox-program test-particleman-async
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,

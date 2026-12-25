@@ -368,6 +368,29 @@ pub u32 kill(u32 core, u32 flags) {
     return err;
 }
 
+// Process ids from FirstWorker are workers' cores; from FirstTask, tasks in
+// core 0 (kernel.act)
+const u32 FirstWorker = 2;
+const u32 FirstTask = 16;
+
+// MBOX R1, R2: the parameters come in those registers
+void sendRaw(u32 value, u32 to) {
+    asm("MBOX    R1, R2");
+}
+
+// Sends `value` to the program on worker `core` (its process id: from run,
+// or an mbox handler's `source`), which takes it in its mbox(vector)
+// handler, if it has one; a program without one never knows. `vector` is
+// abi.PmVectorFirstFree to abi.PmVectorLastFree. It waits while the other
+// core has 4 messages it hasn't taken. The error: abi.PmErrBadArgument for
+// another vector, or a process that isn't on a worker.
+pub u32 sendMbox(u32 core, u32 vector, u32 value) {
+    if (vector < abi.PmVectorFirstFree || vector > abi.PmVectorLastFree) return abi.PmErrBadArgument;
+    if (core < FirstWorker || core >= FirstTask) return abi.PmErrBadArgument;
+    sendRaw(value, core | (vector << 8));
+    return abi.DeviceErrNone;
+}
+
 // Starts the whole system again, from StubOS (PM-704): every other program
 // is asked to stop; once they have ended, the kernel resets the workers and
 // goes back to StubOS, which boots as at power on. It waits `ms` for them;

@@ -57,6 +57,12 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 12, Step 11 - Reads with a time limit (24 Dec 2026):** A read of the keys, a window, a pipe or a connection waits at most the milliseconds it is given, or not at all with 0 (PM-753): `PmReadTimed`, `particleman.readWithin` and its two companions, `term.keyWithin`.
   Key results: `bench-action` and `test-particleman` PASS on the Mac, the new `test-particleman-timed` included; it works on the Pano G2 with the same bitstream. The test also showed a fault that was there before: the kernel's 50 ms tick is 75 ms on the board, as the I/O core's idle loop takes 15 cycles there, not psim's 10 (PM-754).
 
+- **Fix - The kernel's tick (24 Dec 2026):** 50 ms on the board too, not 75 (PM-754): the hardware's I/O core firmware counts its idle loop as 15 cycles, not psim's 10.
+  Key results: `test-particleman` PASS on the Mac; on the Pano G2, with a new bitstream (timing met at 31.7 ns), a wait of 500 ms takes 518, not 755 to 789, and `mandel`'s picture is complete.
+
+- **Phase 12, Step 12 - Asynchronous calls for blocking drivers (24 Dec 2026):** While one call waits for ThinServer, core 0 serves every call that doesn't need it, and its tasks go on; ThinServer's own calls take turns (PM-752; kernel.md 6.3).
+  Key results: `test-particleman` PASS on the Mac, the new `test-particleman-async` included (it holds each answer until another program has gone on). On the Pano G2, with the same bitstream, a program on ThinServer's files and one on the console run together, and the first finds every byte right after thinsrv was stopped for 2 seconds. After about 3 seconds without an answer a file call gives up, as before.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

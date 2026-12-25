@@ -55,7 +55,7 @@ _kNotifyTick:
     LD32    R1, (R2)
     ADD     R1, 1
     ST32    (R2), R1
-    BRA     _kNotifyDone
+    BRA     _kNotifyNews
 _kNotifyWorker:
     LDI     R3, KMaxCores
     LD      R4, R2
@@ -64,6 +64,10 @@ _kNotifyWorker:
     SHIFTL  R2, 2
     LOAD32  R3, _pending                ; The kernel's BSS: past LDI's reach
     ADD     R2, R3
+    ST32    (R2), R1
+_kNotifyNews:
+    LD      R1, 1
+    LEA     R2, _kNews
     ST32    (R2), R1
 _kNotifyDone:
     XCHGMOST                            ; The interrupted code's registers
@@ -608,6 +612,9 @@ _sWait:
     LD      R3, StTimeout
     SLT     R2, R3
     BRA.Z   R2, _sTimeout
+    LEA     R2, _kNews                  ; A tick or a request: the kernel
+    LD32    R2, (R2)                    ; serves it, and calls again
+    BRA.NZ  R2, _sNews
     DI
     LEA     R2, _datagramWaiting
     LD32    R3, (R2)
@@ -615,10 +622,9 @@ _sWait:
     FIFO.STAT R1, R7
     AND     R1, 1
     BRA.Z   R1, _sPoll
-    LEA     R2, _kTicks                 ; A tick since: check the timeout again
+    LEA     R2, _kNews                  ; A tick or a request since
     LD32    R2, (R2)
-    SEQ     R2, R12
-    BRA.Z   R2, _sPoll
+    BRA.NZ  R2, _sPoll
     WAIT
 _sPoll:
     EI
@@ -828,6 +834,9 @@ _sOther:
 _sTimeout:
     LD      R1, 1
     BRA     _sReturn
+_sNews:
+    LD      R1, 3
+    BRA     _sReturn
 _sDone:
     LD      R1, 0
 _sReturn:
@@ -883,6 +892,22 @@ _hwFromMemW:
     BBRA.NZ R4, _hwFromMem
 _hwFromMemDone:
     JMP     R13, R0
+
+; asm void HwCopyWords(u32 from[], u32 to[]) and HwCopyBytes(u8 from[], u8
+; to[]): all of `from`, as words: word-aligned, an even number of words, at
+; least two (meanwhile). R1 and R2 are from's address and length, R3 is to's.
+_HwCopyBytes:
+    SHIFTR  R2, 2
+_HwCopyWords:
+    SHIFTR  R2, 1
+_hwCopyPair:
+    LD32    R4, (R1++)
+    ST32    (R3++), R4
+    LD32    R4, (R1++)
+    ST32    (R3++), R4
+    SUB     R2, 1
+    BBRA.NZ R2, _hwCopyPair
+    RRET
 
 ; asm void HwDrop(u32 from, u32 words): reads and drops `words` words
 _HwDrop:
@@ -972,6 +997,43 @@ _hwGotIt:
     EI
     RRET
 
+; asm u32 HwNews(): 1 when a tick or a worker's notify came since the last
+; HwMeanwhile: a wait for ThinServer then calls that before it sleeps
+_HwNews:
+    LEA     R1, _kNews
+    LD32    R1, (R1)
+    RRET
+
+; asm void HwAgain(): the next wait calls HwMeanwhile again, with no news
+_HwAgain:
+    LD      R2, 1
+    LEA     R1, _kNews
+    ST32    (R1), R2
+    RRET
+
+; asm void HwMeanwhile(): from inside a wait for ThinServer: kernel.act's
+; meanwhile, on the kernel's own stack. When a task's call waits, that stack
+; is as the switch to the task left it (kernelSp), and free below.
+_HwMeanwhile:
+    PUSH32  R14
+    PUSH32  R5
+    LEA     R1, _kNews
+    ST32    (R1), R0
+    LD      R5, R15
+    LOAD32  R1, _curTask
+    LD32    R1, (R1)
+    LDI     R2, 0xFF                    ; NoTask: on the kernel's stack already
+    SEQ     R1, R2
+    BRA.NZ  R1, _hwMeanwhileHere
+    LOAD32  R1, _kernelSp
+    LD32    R15, (R1)
+_hwMeanwhileHere:
+    RCALL   _meanwhile
+    LD      R15, R5
+    POP32   R5
+    POP32   R14
+    RRET
+
 ; asm void HwForgetComing(): no message is coming after all (nextPending)
 _HwForgetComing:
     LEA     R2, _datagramWaiting
@@ -1011,6 +1073,11 @@ _kTicks:
 ; each message's words) whose head nobody has read yet: _KNotify adds one,
 ; HwGotMessage and HwStream take one off
 _datagramWaiting:
+    .word   0
+
+; 1 when a tick or a worker's notify came since the kernel last served the
+; other programs from inside a wait (_KNotify; HwMeanwhile)
+_kNews:
     .word   0
 
 ; The dispatcher of the loaded driver HwDrv<call> goes to (HwDrvUse)
