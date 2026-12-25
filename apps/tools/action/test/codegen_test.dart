@@ -589,6 +589,59 @@ void main() {
           contains("'h' is a trap handler"));
     });
 
+    test('an mbox(N) handler is a function its vector\'s entry code calls', () {
+      final asm = compileSource('''
+        const u32 News = 2;
+        volatile u32 sum = 0;
+        mbox(News) onNews(u32 value, u32 source) { sum = sum + value + source; }
+        void main() { }
+      ''');
+      final slot = asm.substring(asm.indexOf('_vector_2:'), asm.indexOf('_vector_3:'));
+      expect(slot, contains('PUSH32  R14'));
+      expect(slot, contains('LOAD_R14_32 _mbox_entry_2'));
+      expect(slot, isNot(contains('FAST_ENTER_TRAP')));
+      final from = asm.indexOf('_mbox_entry_2:');
+      final entry = asm.substring(from, asm.indexOf('    RETI', from));
+      expect(entry, contains('NI_MBOX_VALUE'));
+      expect(entry, contains('NI_MBOX_SOURCE'));
+      expect(entry, contains('RCALL   _onNews'));
+      expect(entry, isNot(contains('XCHGMOST')));
+      for (final r in [1, 2, 3, 4, 11, 12, 13]) {
+        expect(entry, contains('PUSH32  R$r\n'));
+        expect(entry, contains('POP32   R$r\n'));
+      }
+      expect(functionBody(asm, 'onNews'), contains('RRET'));
+      // MBOX traps are off until the program has its stack
+      expect(asm.indexOf('    DI'), lessThan(asm.indexOf('_start:')));
+      expect(asm.indexOf('    EI'), greaterThan(asm.indexOf('_start:')));
+    });
+
+    test('without an mbox handler nothing changes', () {
+      final asm = compileSource('trap(2) h() { }\nvoid main() { }');
+      expect(asm, isNot(contains('_mbox_entry')));
+      expect(asm, isNot(contains(RegExp(r'^\s+(DI|EI|RETI)\b', multiLine: true))));
+    });
+
+    test('mbox handler errors', () {
+      const main = '\nvoid main() { }';
+      String? of(String decl) => compileErrorOf('$decl$main');
+      expect(of('mbox(16) h(u32 v, u32 s) { }'), contains('out of range'));
+      expect(of('mbox(0) h(u32 v, u32 s) { }'), contains('trap 0 (reset)'));
+      expect(of('mbox(14) h(u32 v, u32 s) { }'), contains("vector 14 is a fault's"));
+      expect(of('mbox(2) h() { }'), contains("written 'mbox(N) h(u32 value, u32 source)"));
+      expect(of('mbox(2) h(u32 v) { }'), contains("written 'mbox(N) h(u32 value, u32 source)"));
+      expect(of('mbox(2) h(u8 v, u32 s) { }'), contains("written 'mbox(N) h(u32 value, u32 source)"));
+      expect(of('mbox(2) h(u32 v, u32 s);'), contains('needs a body'));
+      expect(of('pub mbox(2) h(u32 v, u32 s) { }'), contains("an mbox handler cannot be 'pub'"));
+      expect(of('trap(2) a() { }\nmbox(2) b(u32 v, u32 s) { }'), contains("bound to both 'a' and 'b'"));
+      expect(compileErrorOf('mbox(2) h(u32 v, u32 s) { }\nvoid main() { h(1, 2); }'),
+          contains("'h' is an mbox handler"));
+    });
+
+    test('mbox is still a name for a function', () {
+      expect(compileErrorOf('u32 mbox(u32 v) { return v; }\nvoid main() { u32 a = mbox(3); }'), isNull);
+    });
+
     test('trap() accepts a const trap number', () {
       final asm = compileSource('const u32 DONE = 0;\nvoid main() { trap(DONE); }');
       expect(asm, contains('TRAP    0'));

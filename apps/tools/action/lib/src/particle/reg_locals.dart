@@ -34,7 +34,7 @@ extension _RegLocals on CodeGen {
   /// register. Empty when the function doesn't qualify at all.
   Map<String, int> _pickRegLocals(FuncDeclNode func) {
     if (!optimize) return {};
-    if (func.isTask || func.trapExpr != null || func.isInline || func.isAsm || func.body == null) {
+    if (func.isTask || (func.trapExpr != null && !func.isMbox) || func.isInline || func.isAsm || func.body == null) {
       return {};
     }
     // Parameters past the fourth slot are on the caller's stack, above the

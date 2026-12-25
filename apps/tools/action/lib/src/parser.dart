@@ -270,6 +270,41 @@ class Parser {
     return FuncDeclNode('void', false, name, [], body, trapExpr: trapExpr);
   }
 
+  /// `mbox(N) name(u32 value, u32 source) { ... }`: a function run when
+  /// another core's `MBOX` on vector N comes. The two parameters are the
+  /// value sent and the core that sent it.
+  FuncDeclNode _parseMboxHandler() {
+    consume(); // mbox
+    consume('PUNCT', '(');
+    final vector = _parseConstExpr();
+    consume('PUNCT', ')');
+    final nameTok = peek();
+    if (nameTok.type != 'IDENT') {
+      throw CompileError(
+          "${nameTok.loc}: expected the handler's name after 'mbox(N)', got '${nameTok.val}'");
+    }
+    consume();
+    final name = nameTok.val;
+    final how = "an mbox handler is written 'mbox(N) $name(u32 value, u32 source) { ... }'";
+    if (peek().val != '(') throw CompileError('${peek().loc}: $how');
+    consume('PUNCT', '(');
+    final params = <Param>[];
+    while (peek().val != ')') {
+      params.add(_parseParam());
+      if (peek().val != ',') break;
+      consume();
+    }
+    consume('PUNCT', ')');
+    if (params.length != 2 ||
+        params.any((p) => p.type != 'u32' || p.isPtr || p.isOpenArr || p.isRefArray)) {
+      throw CompileError('${nameTok.loc}: $how');
+    }
+    if (peek().val != '{') {
+      throw CompileError("${peek().loc}: mbox handler '$name' needs a body");
+    }
+    return FuncDeclNode('void', false, name, params, parseBlock(), trapExpr: vector)..isMbox = true;
+  }
+
   AstNode parseTopLevel() {
     final start = peek();
     try {
@@ -373,7 +408,7 @@ class Parser {
       }
       if (decl is FuncDeclNode && decl.trapExpr != null) {
         throw CompileError(
-            "${pubTok.loc}: a trap handler cannot be 'pub': it runs only as a trap");
+            "${pubTok.loc}: ${decl.handlerKind} cannot be 'pub': it runs only as a trap");
       }
       if (decl is FuncDeclNode && decl.name == 'main') {
         throw CompileError("${pubTok.loc}: 'main' cannot be 'pub'");
@@ -526,6 +561,15 @@ class Parser {
             "${peek().loc}: a trap handler cannot be ${isInline ? 'inline' : 'volatile'}");
       }
       return _parseTrapHandler();
+    }
+
+    // mbox(N) name(u32 value, u32 source) { ... }: a handler for an MBOX
+    if (peek().type == 'IDENT' && peek().val == 'mbox' && ahead(1).val == '(') {
+      if (isInline || isVolatile) {
+        throw CompileError(
+            "${peek().loc}: an mbox handler cannot be ${isInline ? 'inline' : 'volatile'}");
+      }
+      return _parseMboxHandler();
     }
 
     // type Name { ... }; or type Name = fn(...) -> RetType;

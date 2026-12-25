@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-async particleman-async-programs test-particleman-timed particleman-timed-programs test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-mbox test-particleman-async particleman-async-programs test-particleman-timed particleman-timed-programs test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -1037,6 +1037,25 @@ test-particleman-timed: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan timed reads: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# Phase 12, step 13: MBOX handlers in Action (PM-756). A cluster of two cores:
+# one sends 3000 MBOXes while the other works, trap handlers included, and
+# checks its results; with the optimisations and without (-O0).
+PM_MBOX_DIR       := apps/particleman/mbox
+PM_MBOX_BUILD_DIR := $(PM_BUILD_DIR)/mbox
+
+test-particleman-mbox: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: MBOX handlers in Action (expect: exit 0, optimised and not)"
+	@mkdir -p $(PM_MBOX_BUILD_DIR)
+	@$(PBUILD) $(PM_MBOX_DIR)/mbox_sender.asm -o $(PM_MBOX_BUILD_DIR)/sender.bin > /dev/null
+	@for o in "" "-O0"; do \
+		$(PBUILD) $$o $(PM_MBOX_DIR)/mbox_receiver.act -o $(PM_MBOX_BUILD_DIR)/receiver.bin > /dev/null || exit 1; \
+		out=$$($(PSIM) -C $(PM_MBOX_DIR)/mbox_test.json --max-cycles 100000000); got=$$?; \
+		if [ $$got -ne 0 ]; then echo "$$out" | tail -8; echo "[FAIL] ParticleMan mbox $$o: exit $$got"; exit 1; fi; \
+	done
+	@echo "[PASS] ParticleMan mbox"
+	@$(DOT_CLEAN_CMD)
+
 # Phase 12, step 12: the other programs go on while a call waits for
 # ThinServer (PM-752). prog_async.prg and mod_async.mod (the same source, with
 # ModuleMain for main) go to /boot/test; async_test.py boots a copy of the
@@ -1077,7 +1096,7 @@ test-particleman-driver-load: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan driver load: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load test-particleman-timed test-particleman-async
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load test-particleman-timed test-particleman-mbox test-particleman-async
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,

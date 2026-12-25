@@ -385,6 +385,7 @@ class CodeGen extends Checker {
       // Each vector fits in 8 halfwords; the reset vector jumps to the
       // startup code after the table
       emitLabel('_vector_reset');
+      if (_mboxHandlerNames.isNotEmpty) emit('DI', 'No MBOX trap before the program has its stack');
       emit('LOAD_R14_32 _start', 'Startup code');
       emit('JMP     R14, R0', 'Jump to _start (discard link)');
       emit('.align  TRAP_STRIDE_BYTES');
@@ -395,8 +396,14 @@ class CodeGen extends Checker {
       // without swaps back and returns.
       for (var v = 1; v < backend.vectorCount; v++) {
         emitLabel(v == 1 ? '_vector_mbox' : '_vector_$v');
-        emit('FAST_ENTER_TRAP');
         final handler = _trapHandlers[v];
+        if (handler != null && _mboxHandlerNames.contains(handler)) {
+          _emitMboxSlot(v);
+          emit('.align  TRAP_STRIDE_BYTES');
+          asm.add('');
+          continue;
+        }
+        emit('FAST_ENTER_TRAP');
         if (handler != null) {
           emit('LOAD_R14_32 _$handler', 'Trap $v handler');
           emit('JMP     R14, R0', 'The handler returns from the trap');
@@ -407,6 +414,7 @@ class CodeGen extends Checker {
         asm.add('');
       }
       _emitStartup();
+      _emitMboxEntries();
     }
 
     final functionStarts = <int>[];
@@ -821,6 +829,10 @@ class CodeGen extends Checker {
     if (!hasMain) {
       throw CompileError("--type $what: the ${_osMode ? 'OS' : 'program'} has no 'main'");
     }
+    if (_programMode && _mboxHandlerNames.isNotEmpty) {
+      throw CompileError('--type program: mbox handlers are not supported yet '
+          '(the worker stub owns the vectors, and does not take handlers yet)');
+    }
     if (_programMode && _trapHandlers.isNotEmpty) {
       throw CompileError('--type program: trap handlers are not supported yet '
           '(a program\'s traps go to the worker stub, which does not take handlers yet)');
@@ -867,13 +879,18 @@ class CodeGen extends Checker {
       emitLabel('_start');
       emit('CPUINFO R15, CPUINFO_TCM_BYTES', 'The stack: the top of memory');
       _emitOsBssClear();
+      // An mbox handler may run as soon as the vectors are in place: the
+      // zero-page globals come first then
+      final early = _mboxHandlerNames.isNotEmpty;
+      if (early) _emitFastStartingValues();
       _emitOsVectorInstall();
-      _emitFastStartingValues();
+      if (!early) _emitFastStartingValues();
       emit('RCALL   _main', 'Run the OS');
       if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: status 0');
       _emitOsVectorRestore();
       emit('TRAP    0', 'Back to StubOS, through vector 0 (in psim, the end of the run)');
       _emitOsVectorSlots();
+      _emitMboxEntries();
     } else {
       asm.add('; Startup code: the worker stub has set the stack pointer');
       emitLabel('_start');
@@ -987,8 +1004,13 @@ class CodeGen extends Checker {
     emit('.align  TRAP_STRIDE_BYTES');
     emitLabel('_PmOsVectors');
     for (var v = 1; v < backend.vectorCount; v++) {
-      emit('FAST_ENTER_TRAP', 'Vector $v');
       final handler = _trapHandlers[v];
+      if (handler != null && _mboxHandlerNames.contains(handler)) {
+        _emitMboxSlot(v);
+        emit('.align  TRAP_STRIDE_BYTES');
+        continue;
+      }
+      emit('FAST_ENTER_TRAP', 'Vector $v');
       if (handler != null) {
         emit('LOAD_R14_32 _$handler', 'Trap $v handler');
         emit('JMP     R14, R0', 'The handler returns from the trap');
@@ -1040,7 +1062,7 @@ class CodeGen extends Checker {
       throw CompileError("--type module: the module has no '$moduleEntryName'");
     }
     if (_trapHandlers.isNotEmpty) {
-      throw CompileError('--type $what: a $what has no trap handlers: the vectors belong to its host');
+      throw CompileError('--type $what: a $what has no trap handlers, and no mbox handlers: the vectors belong to its host');
     }
     for (final d in dataDecls) {
       if (d.isFast && !d.isConst) {
@@ -1437,8 +1459,48 @@ class CodeGen extends Checker {
     emitImmediate(15, stackTop);
     emit('; Stack pointer set to 0x${stackTop.toRadixString(16).toUpperCase().padLeft(8, '0')} (--stack-top)');
     _emitFastStartingValues();
+    if (_mboxHandlerNames.isNotEmpty) emit('EI', 'MBOX traps from here on');
     emit('JUMP    _main', 'Run the program');
     asm.add('');
+  }
+
+  /// The slot of vector [v], which has an mbox handler: a jump to its entry
+  /// code. An `MBOX` trap leaves R14 alone (the return PC is in EPC), so R14
+  /// goes on the stack before the jump uses it.
+  void _emitMboxSlot(int v) {
+    emit('PUSH32  R14', "The interrupted code's R14");
+    emit('LOAD_R14_32 _mbox_entry_$v', "The entry code of '${sourceName(_trapHandlers[v]!)}'");
+    emit('JMP     R14, R0', 'It returns with RETI');
+  }
+
+  /// The entry code of each mbox handler. It keeps on the stack every
+  /// register a call may change, calls the handler as an ordinary function
+  /// (which keeps R5-R10 itself) and returns with `RETI`. Not in the shadow
+  /// registers: an `MBOX` may come while a trap handler is using them.
+  void _emitMboxEntries() {
+    for (final v in _trapHandlers.keys.toList()..sort()) {
+      final handler = _trapHandlers[v]!;
+      if (!_mboxHandlerNames.contains(handler)) continue;
+      const kept = [1, 2, 3, 4, 11, 12, 13];
+      asm.add("; Vector $v: an MBOX for '${sourceName(handler)}'");
+      emitLabel('_mbox_entry_$v');
+      for (final r in kept) {
+        emit('PUSH32  R$r');
+      }
+      emit('LDIS    R1, NI_MBOX_VALUE');
+      emit('LD32    R1, (R1)', 'The value');
+      emit('LDIS    R2, NI_MBOX_SOURCE');
+      emit('LD32    R2, (R2)');
+      emit('LDI     R3, 0xFF');
+      emit('AND     R2, R3', 'The core that sent it');
+      emit('RCALL   _$handler');
+      for (final r in kept.reversed) {
+        emit('POP32   R$r');
+      }
+      emit('POP32   R14', 'As the vector kept it');
+      emit('RETI', 'To the interrupted code, MBOX traps on again');
+      asm.add('');
+    }
   }
 
   void genFunc(FuncDeclNode func) {
@@ -1459,7 +1521,8 @@ class CodeGen extends Checker {
     regLocals = {};
     savedRegs = [];
 
-    final isHandler = func.trapExpr != null;
+    // An mbox handler is an ordinary function: _emitMboxEntries calls it
+    final isHandler = func.trapExpr != null && !func.isMbox;
     if (func.name == 'main') {
       // The startup code (_start) has set the stack pointer
       if (_fixedImage) {

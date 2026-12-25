@@ -497,6 +497,7 @@ pub u32 Point.sum() {
       'metaOf': 'pub u32 metaOf(device.DeviceHandle h, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',
       'setMeta': 'pub u32 setMeta(string name, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',
       'special': 'pub (u32, u32) special(device.DeviceSpecialArgs args) { return (0, abi.DeviceErrUnsupported); }',
+      'unload': 'pub u32 unload() { return abi.DeviceErrNone; }',
     };
 
     setUp(() {
@@ -529,7 +530,7 @@ pub u32 Point.sum() {
       // In another order in the source: the interface gives the order
       final asm = build(Map.fromEntries(calls.entries.toList().reversed));
       expect(asm, contains('.half   PmImageFormatVersion, PmKindDriver'));
-      expect(asm, contains('.word   14'));
+      expect(asm, contains('.word   15'));
       final names = asm.substring(asm.indexOf('_PmExports:'));
       expect(names.indexOf('"describe"'), lessThan(names.indexOf('"open"')));
       expect(names.indexOf('"meta"'), lessThan(names.indexOf('"metaOf"')));

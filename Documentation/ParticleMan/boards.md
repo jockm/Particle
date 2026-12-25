@@ -232,25 +232,6 @@ mandel
 
 **8. Keep the console's text,** from power-on to the last command, for the hand-back.
 
-**Still to do: programs go on while ThinServer is slow (12.12, PM-752).** It needs a new boot tree, but no new bitstream. After step 6, type:
-
-```
-& /boot/test/prog_async.prg slow s0
-/boot/test/prog_async.prg beat
-```
-
-`beat 1`, `beat 2` and so on come several times a second. In thinsrv's terminal, press Ctrl-Z: thinsrv stands still. The beats must go on. After about 2 seconds, type `fg` there. Then press `q` on the board's console, and type:
-
-```
-echo x > /boot/test/end
-sleep 2000
-cat /boot/test/s0.txt
-rm /boot/test/end
-rm /boot/test/s0.txt
-```
-
-`cat` should say `async: good`. If thinsrv stood still for more than about 3 seconds, `async: BAD` and a number is right: the kernel gave up on an answer.
-
 **Until the boards have `NI_RESET`** (PM-715), don't use `kill --force`, `reboot -f` on a program that ignores the stop, or Ctrl-C in `mandel` or `heat`: they lose workers. The board's button brings them back.
 
 ## 4. Requests to the speed line

@@ -405,6 +405,14 @@ class FuncDeclNode extends AstNode {
   /// is a trap handler.
   AstNode? trapExpr;
 
+  /// `mbox(N) name(u32 value, u32 source) { ... }`: a handler for an `MBOX`
+  /// from another core on vector N ([trapExpr]). It is an ordinary function
+  /// that the vector's entry code calls, and that code returns with `RETI`.
+  bool isMbox = false;
+
+  /// What a message calls a handler: "a trap handler" or "an mbox handler".
+  String get handlerKind => isMbox ? 'an mbox handler' : 'a trap handler';
+
   /// `asm ReturnType name(params);`: a prototype for a routine written in
   /// assembly, supplied by an .asm file.
   bool isAsm = false;

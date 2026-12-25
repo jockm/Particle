@@ -77,7 +77,7 @@ extension _NameRules on Checker {
             : f.isExtern
                 ? "an 'extern' function names one C function"
                 : f.trapExpr != null
-                    ? 'a trap handler runs only as a trap'
+                    ? '${f.handlerKind} runs only as a trap'
                     : f.isTask
                         ? 'a task cannot be overloaded'
                         : f.name == 'main'
