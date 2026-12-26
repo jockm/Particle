@@ -703,7 +703,9 @@ extension _Expressions on CodeGen {
           emit('LD      R$targetReg, R1');
         }
       } else if (lhs is ArrayAccessNode) {
-        final (tName, _) = _emitArrayElemAddr(lhs, 14, 3, true);
+        // Each index is worked out in R3: with more than one, the flat index
+        // is kept in R2
+        final (tName, _) = _emitArrayElemAddr(lhs, 14, lhs.base is ArrayAccessNode ? 2 : 3, true);
         _emitLoadTyped(1, 14, tName, false);
         emit('POP32   R2', 'Restore compound RHS');
         stackOffset -= 4;

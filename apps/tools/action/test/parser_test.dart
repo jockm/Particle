@@ -84,6 +84,46 @@ void main() {
       expect(parseErrorOf('void h() @ trap(3) { }'), contains("written 'trap(N) h() { ... }'"));
     });
 
+    group('++ and --', () {
+      AstNode stmt(String src) =>
+          (parse('void f() { $src }').decls.single as FuncDeclNode).body!.stmts.first;
+      String? error(String src) => parseErrorOf('void f() { $src }');
+
+      test('x++; is x += 1;, and x--; is x -= 1;', () {
+        for (final (src, op) in [('x++;', '+='), ('x--;', '-='), ('a.b[2]++;', '+='), ('x ++;', '+=')]) {
+          final e = (stmt(src) as ExprStmtNode).expr as CompoundAssignNode;
+          expect(e.op, op, reason: src);
+          expect((e.rhs as IntLitNode).val, 1);
+          expect(e.isStep, isTrue);
+        }
+        expect(((stmt('x += 1;') as ExprStmtNode).expr as CompoundAssignNode).isStep, isFalse);
+      });
+      test('two minus signs before a value are a subtraction', () {
+        for (final src in ['y = a--b;', 'y = a--1;', 'y = a--(b);', 'y = a---b;', 'y = --a;']) {
+          expect(error(src), isNull, reason: src);
+        }
+      });
+      test('they are statements, not expressions', () {
+        for (final src in [
+          'a[i++] = 1;', 'f(i--);', 'y = i++;', 'if (i--) { }', 'while (i-- > 0) { }',
+          'return i++;', 'i++ + 1;', 'i++++;', 'for (u32 j : 0..i++) { }',
+        ]) {
+          expect(error(src), contains('is a statement of its own'), reason: src);
+        }
+      });
+      test('they go after their variable', () {
+        for (final src in ['++i;', '--i;', 'y = ++i;']) {
+          expect(error(src), contains('goes after its variable'), reason: src);
+        }
+        for (final src in ['3++;', 'f()++;', '-i++;', 'a * i++;']) {
+          expect(error(src), contains('is only for a variable'), reason: src);
+        }
+      });
+      test("a missing ';' at the end of the line is what is reported", () {
+        expect(error('i++\ni = 2;'), contains('Expected PUNCT'));
+      });
+    });
+
     test('preprocessor lines are not accepted', () {
       expect(() => parse('#define X 1'), throwsA(isA<CompileError>()));
     });

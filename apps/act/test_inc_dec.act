@@ -1,0 +1,125 @@
+// test_inc_dec: 'x++;' and 'x--;' on variables, fields, elements and fast
+// globals of every integer type; they wrap as '+= 1' does, and an index is
+// evaluated once
+// Passes with trap(0); fails with trap(15).
+
+type Box {
+    u8 small;
+    s16 below;
+    u32 v;
+    u32 row[3];
+};
+
+type Shelf {
+    Box box;
+    ref Box other;
+};
+
+void Shelf.count() {
+    this.box.v++;
+    this.other.v--;
+}
+
+u32 total = 5;
+u16 narrow = 0xFFFF;
+fast u32 ticks;
+u32 calls = 0;
+
+u32 next() {
+    calls++;
+    return calls;
+}
+
+void main() {
+    u32 ok = 1;
+
+    u32 x = 10;
+    x++;
+    if (x != 11) ok = 0;
+    x--;
+    x--;
+    if (x != 9) ok = 0;
+    (x)++;
+    x ++;
+    if (x != 11) ok = 0;
+
+    // They wrap at the type's size
+    u32 top = 0xFFFFFFFF;
+    top++;
+    if (top != 0) ok = 0;
+    top--;
+    if (top != 0xFFFFFFFF) ok = 0;
+    u8 b = 255;
+    b++;
+    if (b != 0) ok = 0;
+    b--;
+    if (b != 255) ok = 0;
+    s8 c = 127;
+    c++;
+    if (c != -128) ok = 0;
+    s16 h = -32768;
+    h--;
+    if (h != 32767) ok = 0;
+    s32 n = 0;
+    n--;
+    if (n != -1) ok = 0;
+
+    // Globals, and one in the zero page
+    total++;
+    if (total != 6) ok = 0;
+    narrow++;
+    if (narrow != 0) ok = 0;
+    ticks++;
+    ticks++;
+    ticks--;
+    if (ticks != 1) ok = 0;
+
+    // Fields, also through a reference and in a method
+    Shelf s;
+    s.box.small = 0;
+    s.box.small--;
+    if (s.box.small != 255) ok = 0;
+    s.box.below = 0;
+    s.box.below--;
+    if (s.box.below != -1) ok = 0;
+    s.box.v = 7;
+    s.box.row[2] = 3;
+    s.box.row[2]++;
+    if (s.box.row[2] != 4) ok = 0;
+    s.other = Box.create(v: 20);
+    s.other.v++;
+    s.count();
+    if (s.box.v != 8 || s.other.v != 20) ok = 0;
+
+    // Elements: the index is evaluated once
+    u32 a[4] = {1, 2, 3, 4};
+    a[next()]++;
+    if (calls != 1 || a[0] != 1 || a[1] != 3 || a[2] != 3) ok = 0;
+    a[next()]--;
+    if (calls != 2 || a[2] != 2 || a[3] != 4) ok = 0;
+    u8 m[2][3];
+    m[1][2] = 9;
+    m[1][2]++;
+    if (m[1][2] != 10) ok = 0;
+
+    // In loops and after an 'if' without braces
+    u32 i = 0;
+    u32 odd = 0;
+    while (i < 10) {
+        if ((i & 1) == 1) odd++; else odd += 0;
+        i++;
+    }
+    if (odd != 5) ok = 0;
+
+    // Two minus signs before a value are still a subtraction
+    s32 p = 5;
+    s32 q = 2;
+    if (p--q != 7) ok = 0;
+    if (p != 5) ok = 0;
+
+    if (ok == 1) {
+        trap(0);
+    } else {
+        trap(15);
+    }
+}

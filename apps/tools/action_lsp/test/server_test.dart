@@ -81,6 +81,17 @@ void main() {
       await c.close();
     });
 
+    test('x++; is accepted on a number, and a wrong use is shown at its place', () async {
+      final c = await TestClient.start({'main.act': 'void main() {\n    u8 b = 3;\n    b++;\n}\n'});
+      expect(await c.open('main.act'), isEmpty);
+      final d = await c.change('main.act', 'void main() {\n    bool b = true;\n    b++;\n}\n', 2);
+      expect(d.length, equals(1));
+      final first = asMap(d.first);
+      expect(first['message'] as String, contains("'++' is only for a number"));
+      expect(asMap(asMap(first['range'])['start'])['line'], equals(2));
+      await c.close();
+    });
+
     test('unsaved text is what gets checked', () async {
       final c = await TestClient.start({'main.act': 'void main() { }\n'});
       expect(await c.open('main.act', 'void main() { u32 x = nope; }\n'), isNot(isEmpty));

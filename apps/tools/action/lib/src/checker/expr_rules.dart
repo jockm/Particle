@@ -75,6 +75,28 @@ extension _ExprRules on Checker {
   bool _isSignedCompound(Object lhsType, AstNode rhs) =>
       _isSignedName(lhsType) || _isSignedOperand(rhs);
 
+  /// The target of `x++;` or `x--;` ([op]) is one number.
+  void _checkStepTarget(AstNode target, String op) {
+    if (target is VarAccessNode) _checkDefined(target.name);
+    if (target is MemberAccessNode && (target.member == 'len' || target.member == 'capacity')) {
+      final (t, _) = _getExprType(target.expr);
+      if (structs[_ctName(t)]?.fields.containsKey(target.member) != true) {
+        throw CompileError("'$op' can't change an array's or a string's '.${target.member}'");
+      }
+    }
+    final type = _ctName(_getExprType(target).$1);
+    final kind = _kindOf(target);
+    if (kind == _Kind.scalar && type != 'bool' && type != 'void') return;
+    final what = switch (kind) {
+      _Kind.array => 'an array',
+      _Kind.string => 'a string',
+      _Kind.function => 'a function',
+      _Kind.reference => "a reference to a '$type'",
+      _ => "a '$type'",
+    };
+    throw CompileError("'$op' is only for a number, and ${_targetName(target)} is $what");
+  }
+
   bool _isWordType(Object tName) =>
       ['u32', 's32', 'string'].contains(tName) ||
       fnTypes.containsKey(tName) ||

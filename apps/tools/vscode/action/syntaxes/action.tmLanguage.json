@@ -111,6 +111,7 @@
         { "name": "keyword.operator.range.action", "match": "\\.\\." },
         { "name": "keyword.operator.arrow.action", "match": "->" },
         { "name": "keyword.operator.assignment.compound.action", "match": "(\\+|-|\\*|/|%|&|\\||\\^|<<|>>)=" },
+        { "name": "keyword.operator.increment.action", "match": "\\+\\+|--(?=\\s*;)" },
         { "name": "keyword.operator.comparison.action", "match": "==|!=|<=|>=|<|>" },
         { "name": "keyword.operator.logical.action", "match": "&&|\\|\\||!" },
         { "name": "keyword.operator.bitwise.action", "match": "<<|>>|&|\\||\\^|~" },

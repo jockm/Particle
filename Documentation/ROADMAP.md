@@ -34,7 +34,7 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.13 Action `MBOX` trap handlers, `mbox(N)`, also in programs on workers (PM-756 to PM-758); tested on the board (25 Dec 2026).
 - [x] 12.14 The ParticleMan cluster on psim's NoC model, its ring (PM-631, PM-759); tested on the Mac (25 Dec 2026).
 - [ ] The Road to Action Tools: the Particle tools written in Action (PM-755; Documentation/road_to_action_tools.md). After the tasks above, before the hardware ones. Its phase 1, the small language changes, in both compilers:
-  - [ ] AT 1.1 (ACTIVE.md) `++` and `--`.
+  - [ ] AT 1.1 (ACTIVE.md) `++` and `--`. Built; to be tested on the Mac.
   - [ ] AT 1.2 Enums that name a type.
   - [ ] AT 1.3 Global strings.
   - [ ] AT 1.4 Package `init`.

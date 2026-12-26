@@ -133,6 +133,8 @@ void main() {
     count = count + delta;
     count += 1;             // compound assignment
     count %= 4;             // every arithmetic operator has one
+    count++;                // the same as count += 1;
+    count--;                // and as count -= 1;
 }
 ```
 
@@ -1083,6 +1085,9 @@ Every error is printed as `action: error: …`. A message about the program star
 | `Unexpected character '…'` | A character that is not part of Action, such as `#` from a C preprocessor line. |
 | `Unexpected token '…'` | A syntax error. |
 | `pointer type '…*' is not supported; Action has no pointers` | `T*` was used. `*x`, `&x` and `->` give similar messages. |
+| `'x++;' is a statement of its own, and can't be used inside another one` | `++` or `--` was used in an expression, such as `a[i++]`. Write it on a line of its own. |
+| `'++' goes after its variable, as in 'x++;'` | `++x` was written. |
+| `'++' is only for a number, and '…' is …` | `++` or `--` on a `bool`, an array, a string, a value of a user-defined type, a reference or a function value. |
 | `undefined identifier '…'` | A name that is not a variable, constant or function in scope. When a local of that name exists elsewhere in the function, the message adds where it is declared and that it is not in scope there. |
 | `no source files are built for …` | Every file named has a build directive that leaves it out for this compiler (see [2.11](#211-code-for-both-targets)). |
 | `//act:build …` | A build directive that is misplaced, repeated, malformed, names something unknown or can never be true. |
@@ -1567,6 +1572,7 @@ In this repository, `make deps-tests` tests fetching, vendoring and building wit
 +  -  *  /  %  &  |  ^  ~  !  <  >  =
 == != <= >= << >> && || -> ..
 += -= *= /= %= &= |= ^= <<= >>=
+++ --
 :  ;  ,  (  )  {  }  [  ]  @  .
 ```
 
@@ -1861,6 +1867,8 @@ Only numbers are compared:
 
 `=` stores into a variable, field or array element, and yields the stored value. Chaining (`a = b = 0`) works. The right side is evaluated once. Compound operators load the target, apply the operation and store the result.
 
+`x++;` and `x--;` are the same as `x += 1;` and `x -= 1;`, and are described with the statements ([3.6](#36-statements)): they are not operators, and have no value.
+
 A whole array is not assigned: `b = a` for fixed arrays is an error (copy the elements). A string buffer is the exception: giving one a string copies the characters (up to its capacity). Giving a reference variable another reference **moves** it (see [3.10](#310-heap-allocation-and-ownership)); a value of a user-defined type is copied with `a.copyFrom(b)` (see [3.8](#38-user-defined-types)).
 
 ### Member access
@@ -1909,6 +1917,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 | Block | `{ statements }` |
 | Empty | `;` |
 | Expression | `expression;` |
+| Step | `x++;` or `x--;` |
 | Declaration | see [3.4](#34-declarations) |
 | If | `if (cond) stmt` or `if (cond) stmt else stmt` |
 | While | `while (cond) stmt` |
@@ -1924,6 +1933,8 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 | Assertion | `verify(const-expr, "msg");` |
 
 **Conditions** are integers or `bool`s, and are true when non-zero (see [3.5](#35-expressions-and-operators)).
+
+**`x++;` and `x--;`** add 1 to a number and take 1 from it, as in Go. `x` is a variable, a field or an array element of an integer type (or, with LLVM, a floating-point one), and it wraps as with `x += 1;`. An index in it is evaluated once. On a `bool`, an array, a string, a value of a user-defined type, a reference or a function value they are errors. They are statements: `a[i++] = 1;` and `y = x++;` are errors, and so is `++x;`. Two minus signs before a value are still a subtraction: `a--b` is `a - (-b)`.
 
 **Range `for`:** `var` is declared by the loop header and must have a type. It starts at `start` and the body runs while `var < end`, compared signed if `var` has a signed type. `end` is evaluated **once**, before the loop starts. After each pass, `var` increases by 1. The body may change `var`.
 

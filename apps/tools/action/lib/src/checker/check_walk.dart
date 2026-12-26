@@ -822,6 +822,7 @@ extension _CheckWalk on Checker {
     } else if (expr is CompoundAssignNode) {
       final opChar = expr.op.substring(0, expr.op.length - 1);
       _checkWritable(expr.lhs);
+      if (expr.isStep) _checkStepTarget(expr.lhs, opChar * 2);
       _checkFloatOperands(opChar, expr.lhs, expr.rhs);
       _checkCompoundConst(expr, opChar);
       _checkExpr(expr.rhs);

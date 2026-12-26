@@ -1506,9 +1506,48 @@ class Parser {
       return _finishVarDecl(tName, false, name, isConst, isVolatile);
     }
 
+    if (tok.val == '-' && _isDoubled()) {
+      throw CompileError("${tok.loc}: '--' goes after its variable, as in 'x--;'");
+    }
+    _stmtStart = pos;
     final expr = parseExpr();
+    final stepTok = peek();
+    if (_atStep()) {
+      // x++; is x += 1;
+      consume();
+      consume();
+      consume('PUNCT', ';');
+      return ExprStmtNode(_at(stepTok,
+          CompoundAssignNode('${stepTok.val}=', expr, _at(stepTok, IntLitNode(1)), isStep: true)));
+    }
     consume('PUNCT', ';');
     return ExprStmtNode(expr);
+  }
+
+  /// Where the expression statement being read starts: only there can `++`
+  /// or `--` follow a variable.
+  int _stmtStart = -1;
+
+  /// True at two `+` or two `-` with nothing between them. They are two
+  /// tokens, not one, as `a--b` is `a - (-b)`.
+  bool _isDoubled() {
+    final a = peek();
+    final b = ahead(1);
+    return a.type == 'OP' &&
+        (a.val == '+' || a.val == '-') &&
+        b.val == a.val &&
+        b.lineno == a.lineno &&
+        b.col == a.col + 1;
+  }
+
+  /// True at a `++` or `--` that comes after its variable: no value follows
+  /// a `--`, or it is a subtraction of a negative value.
+  bool _atStep() {
+    if (!_isDoubled()) return false;
+    if (peek().val == '+') return true;
+    final next = ahead(2);
+    return !(const ['IDENT', 'KEYWORD', 'INT', 'HEX', 'BIN', 'FLOAT', 'STRING', 'CHAR'].contains(next.type) ||
+        const ['(', '-', '~', '!'].contains(next.val));
   }
 
   AstNode parseExpr() => parseAssignment();
@@ -1582,8 +1621,22 @@ class Parser {
   }
 
   AstNode parseAdditive() {
+    final start = pos;
     var node = parseMultiplicative();
     while (['+', '-'].contains(peek().val)) {
+      if (_atStep()) {
+        final op = peek().val * 2;
+        // At the end of a line, only the ';' is missing
+        final ends = ahead(2).val == ';' || ahead(2).lineno != peek().lineno;
+        if (start != _stmtStart || !ends) {
+          throw CompileError("${peek().loc}: 'x$op;' is a statement of its own, "
+              "and can't be used inside another one");
+        }
+        if (node is! VarAccessNode && node is! ArrayAccessNode && node is! MemberAccessNode) {
+          throw CompileError("${peek().loc}: '$op' is only for a variable, a field or an element");
+        }
+        return node;
+      }
       final opTok = consume();
       node = _at(opTok, BinaryOpNode(opTok.val, node, parseMultiplicative()));
     }
@@ -1605,6 +1658,9 @@ class Parser {
       final what = t.val == '*' ? 'pointer dereference' : 'address-of';
       throw CompileError(
           "${t.loc}: $what '${t.val}' is not supported; Action has no pointers (user-defined types and arrays are passed by reference)");
+    }
+    if (t.val == '+' && _isDoubled()) {
+      throw CompileError("${t.loc}: '++' goes after its variable, as in 'x++;'");
     }
     if (['-', '~', '!'].contains(t.val)) {
       final op = consume().val;

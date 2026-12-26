@@ -1428,6 +1428,40 @@ u32 main() { u32 b[3]; clear(b); return 0; }
     });
   });
 
+  group('++ and --', () {
+    const program = """
+type P { u8 a; u16 row[3]; };
+fast u32 ticks;
+u32 bound @ 0x8000;
+u8 grid[2][3];
+void main() {
+    u32 x = 3;
+    P p;
+    x++;
+    p.a--;
+    p.row[x]++;
+    ticks++;
+    bound--;
+    grid[1][2]++;
+}
+""";
+    test('give the code of += 1 and -= 1', () {
+      final long = program.replaceAll('++;', ' += 1;').replaceAll('--;', ' -= 1;');
+      for (final optimize in [true, false]) {
+        expect(mnemonics(compileSource(program, optimize: optimize)),
+            mnemonics(compileSource(long, optimize: optimize)));
+      }
+    });
+  });
+
+  test('a compound assignment keeps the flat index of two dimensions in R2', () {
+    // Each index is read into R3
+    final body = functionBody(
+        compileSource('u8 g[2][3];\nvoid main() { g[1][2] += 4; }'), 'main');
+    expect(body, contains('ADD     R2, R3'));
+    expect(body, isNot(contains('POP32   R3')));
+  });
+
   group('undeclared functions', () {
     test('a call to a function nothing declares is an error', () {
       expect(compileErrorOf(wrapMain('u32 x = add(1, 2);')),

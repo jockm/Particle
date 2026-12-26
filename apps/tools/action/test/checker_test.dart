@@ -742,6 +742,30 @@ void main() {
 '''),
           contains("Cannot implicitly convert function reference to non-function type 'u32'"));
     });
+    test('++ and -- are only for numbers', () {
+      const types = 'type P { u32 v; u8 a[4]; };\n'
+          'type F = fn(u32) -> u32;\n'
+          'u32 same(u32 a) { return a; }\n';
+      String? error(String src) => checkErrorOf(
+          '${types}void f(P p, ref P r[], u8 o[]) { $src }\nvoid main() { }\n');
+      for (final (src, what) in [
+        ('bool b = true; b++;', "'b' is a 'bool'"),
+        ('p++;', "'p' is a reference to a 'P'"),
+        ('P own; own++;', "'own' is a 'P'"),
+        ('r[0]--;', "an array element is a reference to a 'P'"),
+        ('o++;', "'o' is an array"),
+        ('p.a--;', "field 'a' is an array"),
+        ('u8 w[2][3]; w[1]++;', 'an array element is an array'),
+        ('F g = same; g++;', "'g' is a function"),
+        ('string s[8]; s++;', "'s' is a string"),
+      ]) {
+        expect(error(src), contains('is only for a number, and $what'), reason: src);
+      }
+      expect(error('o.len++;'), contains("can't change an array's or a string's '.len'"));
+      expect(error('zz++;'), contains("undefined identifier 'zz'"));
+      expect(error('const string s = "x"; s++;'), contains('is a constant'));
+      expect(error('p.v++; p.a[1]--; r[0].v++; o[2]++; s16 n; n--;'), isNull);
+    });
     test('Nonexistent method reference rejected', () {
       expect(checkErrorOf(calculator + '''void main() {
     CalcMethod op = Calculator.nonexistent;

@@ -100,7 +100,11 @@ class CompoundAssignNode extends AstNode {
   final String op;
   AstNode lhs;
   AstNode rhs;
-  CompoundAssignNode(this.op, this.lhs, this.rhs);
+
+  /// Written `x++;` or `x--;`: the same as `x += 1;` or `x -= 1;`, but only
+  /// for a number.
+  final bool isStep;
+  CompoundAssignNode(this.op, this.lhs, this.rhs, {this.isStep = false});
 }
 
 class YieldNode extends AstNode {
