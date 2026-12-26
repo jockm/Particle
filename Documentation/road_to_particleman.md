@@ -28,6 +28,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | [ThinServer and the I/O Core](ParticleMan/network.md) | 10, 11 | What ThinServer provides, how ParticleMan uses it, and the I/O core that carries its datagrams. |
 | [The Shell](ParticleMan/shell.md) | 12 | The shell module and its built-in commands. |
 | [Standard Programs](ParticleMan/programs.md) | — | The programs that come with ParticleMan, where their sources go, how to add one, and how to add files to the boot tree. |
+| [Writing UI Programs](ParticleMan/ui_programs.md) | — | How to write a program with a window: its elements, its events, and examples. |
 | [Changes to Action and the Tools](ParticleMan/toolchain.md) | 13 | Naming, the new compiler outputs and modes, the image packer, and how the changes are checked. |
 | [Contracts](ParticleMan/contracts.md) | — | The binary contracts (phase 1): memory, vectors, how a worker talks to core 0, loading, the image format, the I/O core's messages, throughput targets. |
 | [ABI Constants](ParticleMan/abi_constants.md) | — | Every number of the contracts, generated from `firmware/particleman/abi/particleman_abi.json`. |
@@ -247,6 +248,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-759 | On psim's ring, a target of its own, `test-particleman-ring`, runs the boot, the shell, pipes, `kill` and the `mbox` program; the other tests keep the direct wires. | A |
 | PM-760 | Credits that come after a route has changed are ignored by the network interface: an additive change in `hdl/particle`, made with the next bitstream that changes the interface, such as the one for `NI_RESET` ([boards.md](ParticleMan/boards.md), 4.5). | A |
 | PM-761 | `README.md` is updated, and the other documents are checked, once before AT 1.2, and again in a small check at the end of each phase of the Road to Action Tools. | A |
+| PM-762 | `road_to_ui.md` (windows over a serial link) moves to `Documentation/Archived`: ThinServer's windows do that job. Writing UI programs gets a guide of its own ([ui_programs.md](ParticleMan/ui_programs.md)). | B |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 

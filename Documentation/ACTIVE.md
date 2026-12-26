@@ -14,7 +14,7 @@ section 4.3 says (AT-714): another integer type (`enum Mode : u8`), `Mode.IDLE`,
 - Pure ASCII; CamelCase.
 - A program that doesn't use the new forms compiles byte for byte as before (`make particleman-bench-asm`, `diff -r`); `make bench-action` passes before the commit.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-725, ParticleMan's at PM-762 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-725, ParticleMan's at PM-765 (PM-713, PM-763 and PM-764 open).
 
 ## Tasks
 - [ ] Read section 4.3 against the compiler; ask what it leaves open

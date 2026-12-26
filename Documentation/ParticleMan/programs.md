@@ -34,38 +34,7 @@ and is built against its interface. A mini program, a monitor or a driver import
 
 ## Widgets
 
-A program puts widgets in its window with the `ui` package (`lib/particleman/ui`; phase 8, step 5; PM-667 to 670); the window opens with the first call, its terminal behind its console button, so `print` and `read` still work. `counter` is the example.
-
-```
-import "github.com/jockm/Particle/lib/particleman/ui";
-
-ui.Event e;
-
-ui.tab(1, "Main");              // a tab, and a new list for it (the first is selected)
-ui.label(10, "count: 0");
-ui.hint(ui.FullWidth);          // for the next element: Auto, NewRow, FullWidth, Compact
-ui.gauge(11, 0, 20, 0);
-ui.button(12, "+1");
-ui.show();                      // sends the tab's whole list
-while (ui.next(e) == 0) {       // waits for an event; Ctrl-C ends the wait
-    if (e.kind == ui.Click && e.elem == 12) {
-        ui.setText(10, "count: 1");
-        ui.setValue(11, 1);
-    }
-}
-```
-
-| Call | What |
-|---|---|
-| `tab(id, title)`, `tabLayout(mode, arg)`, `show()` | Start a tab's list, its layout (`LayoutAuto`, `LayoutColumns` with `arg` columns, `LayoutRows`), and send it |
-| `label`, `button`, `toggle(id, text, on)`, `choice(id, text, index, selected)`, `gauge(id, min, max, value)`, `slider(id, min, max, value)`, `input(id, text, maxLen)`, `divider(id)`, `groupBegin(id, title, columns)`, `groupEnd(id)`, `log(id, text, maxBytes)` | Add an element to the list; ids are the program's own, 1 and up, unique in the tab |
-| `hint(h)` | The layout hint of the next element |
-| `use(tab)`, `closeTab(tab)` | Make a tab current (and select it), or close it |
-| `setText`, `setValue`, `setFlags` (`Disabled`, `Hidden`, `ReadOnly`, `Highlight`), `setRange`, `logAppend`, `logClear`, `remove`, `clear` | Change the current tab's elements |
-| `close()` | Close the window now (PM-707): a program with its own Quit calls it as it ends, so its window doesn't stay as PM-665 keeps others. Its writes go to the console from then on |
-| `next(e)`, `poll(e)` | The next event, waiting or not: `e.kind` (`Click`, `Change`, `Submit`, `TabSelected`; 0 for none), `e.tab`, `e.elem`, `e.value` (a toggle's 0 or 1, a slider's place, a choice's index), `e.text` (an input's) |
-
-A list holds at most 32 elements in 1,024 bytes, and a text 128 bytes; `show()` answers `abi.PmErrBadArgument` past that. ThinServer doesn't report an error in applying a message (it acknowledges it first), so a wrong id is silently ignored there. The window keeps 4 events for the program, dropping the oldest, so a program should take them as they come.
+A program puts widgets (labels, buttons, sliders and more) in its window with the `ui` package (`lib/particleman/ui`; phase 8, step 5; PM-667 to 670). The window opens with the first call, its terminal behind its console button, so `print` and `read` still work. [Writing UI Programs](ui_programs.md) is the guide: a first program, every element, events, and the limits. `counter`, `uimon` and `uimand` are the programs to look at.
 
 ## The terminal and text packages (phase 11)
 

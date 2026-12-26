@@ -78,7 +78,7 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Action Tools, Step AT 1.1c - Libraries with overloaded functions (26 Dec 2026):** The `.exports` file lists each version with its parameter types, as `total(u32, u32)`, and the compiler reads it back; when a listed function gets another version, it says what to write.
   Key results: `compiler-tests`, `bench-action` and `test-particleman` PASS on the Mac.
 
-- **The documents (26 Dec 2026):** `README.md` now covers ParticleMan, the Pano G2 and ThinServer (PM-761). Corrected: the grammar in SPEC.md, status lines of the `road_to_...` documents, Getting Started, the language server's README, one broken link.
+- **The documents (26 Dec 2026):** `README.md` now covers ParticleMan, the Pano G2 and ThinServer (PM-761). Corrected: the grammar in SPEC.md, status lines of the `road_to_...` documents, Getting Started, the language server's README, one broken link. New: a guide to writing UI programs, `ParticleMan/ui_programs.md`; `road_to_ui.md` is archived (PM-762).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
