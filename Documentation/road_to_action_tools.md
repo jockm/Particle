@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-724. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-725. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-723 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 can start.
 
@@ -89,6 +89,8 @@ and the target constant `COMPILER_OS_PARTICLEMAN` is 1 there. A build without `-
 Each change is in both compilers (Particle and LLVM), in the language server, in the language guide, and in `make compiler-tests` and `make llvm-tests`. None changes the code made for a program that does not use it, so `apps/bench`'s assembly stays byte for byte the same.
 
 ### 4.1 `++` and `--`
+
+**Built** (26 December 2026; step AT 1.1 in [ROADMAP.md](ROADMAP.md)).
 
 **Today:** `x += 1;`.
 
@@ -641,4 +643,10 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-722 | `pasm_lint`, `pasm`, `psim`, then `pbuild` and `action build` together, the compiler, then the language servers; `pbuild` stays a tool of its own (7.4) |
 | AT-723 | Tuples of any size: values past the fourth come back on the caller's stack (4.8) |
 
-No questions are open.
+### Open
+
+**AT-724.** Compound assignment is to accept only numbers, as `++` does (step AT 1.1b). What may be done to a `bool`?
+
+* **A.** (recommended) `&=`, `|=` and `^=` work on a `bool`; `+=`, `-=`, `*=`, `/=`, `%=`, `<<=` and `>>=` are errors.
+* **B.** All of them work, as today: the result is stored as 1 when it isn't zero.
+* **C.** None of them work.
