@@ -63,6 +63,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 12, Step 12 - Asynchronous calls for blocking drivers (24 Dec 2026):** While one call waits for ThinServer, core 0 serves every call that doesn't need it, and its tasks go on; ThinServer's own calls take turns (PM-752; kernel.md 6.3).
   Key results: `test-particleman` PASS on the Mac, the new `test-particleman-async` included (it holds each answer until another program has gone on). On the Pano G2, with the same bitstream, a program on ThinServer's files and one on the console run together, and the first finds every byte right after thinsrv was stopped for 2 seconds. After about 3 seconds without an answer a file call gives up, as before.
 
+- **Phase 12, Step 13 - Action MBOX trap handlers (25 Dec 2026):** `mbox(N) name(u32 value, u32 source)` in Action (PM-756), and `trap(N)` and `mbox(N)` in programs on workers, which the workers' stub finds in the program's table (PM-758); `particleman.sendMbox` sends one.
+  Key results: `compiler-tests`, `bench-action`, `test-particleman` and `test-particleman-hdl-shell` PASS on the Mac; on the Pano G2, with a new bitstream (timing met at 31.8 ns, 73% of the LUTs), `prog_mbox` ends with `mbox: all right`. On the way, a fault of step 12 was found and fixed: a timed read of a connection could lose data.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

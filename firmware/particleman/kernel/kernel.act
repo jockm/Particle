@@ -1435,9 +1435,16 @@ void limitRead(u32 p, u32 how) {
 }
 
 // On a tick: the reads whose time is up
+bool limitOver(u32 p) {
+    // While a call waits for ThinServer, a connection's read isn't ended: the
+    // data for it may be what is on its way, and nobody would get it
+    if (waiting && netWait[p] == NetWaitRead) return false;
+    return limitTicks[p] != 0 && HwTicks() - limitStart[p] >= limitTicks[p];
+}
+
 void checkLimits() {
     for (u32 p : FirstWorker..MaxProcs) {
-        if (limitTicks[p] != 0 && HwTicks() - limitStart[p] >= limitTicks[p]) {
+        if (limitOver(p)) {
             if (p == consoleOwner) serveConsoleRead();
             if (readWaits(p)) {
                 endRead(p, abi.PmErrTimedOut);
@@ -1880,6 +1887,11 @@ void serveNetRead(u32 core, u32 head, u32 conn, u32 room) {
     } else if (n == 0) {
         reply(core, head, 0, 0, 0);
     } else if (!netGive(core, head, conn, n)) {
+        if (stopAsked[core] != 0) {
+            // It was stopped while ThinServer was asked (meanwhile)
+            reply(core, head, 0, abi.PmErrInterrupted, 0);
+            return;
+        }
         procState[core] = ProcWaitingForOs;
         netWait[core] = NetWaitRead;
         netWaitOn[core] = conn;
@@ -1903,7 +1915,9 @@ bool netGive(u32 core, u32 head, u32 conn, u32 room) {
 void serveNetWrite(u32 core, u32 head, u32 conn, u32 bytes, bool output) {
     (u32 n, u32 err) = thinsrv.netWrite(conn, outBytes[..bytes]);
     u32 mem = 0;
-    if (err == abi.DeviceErrNone && n < bytes) {
+    if (err == abi.DeviceErrNone && n < bytes && stopAsked[core] != 0) {
+        err = abi.PmErrInterrupted;     // Stopped while ThinServer was asked
+    } else if (err == abi.DeviceErrNone && n < bytes) {
         mem = HwAlloc(bytes);
         if (mem == 0) err = abi.PmErrNoMemory;
     }
@@ -6271,7 +6285,7 @@ bool somethingNow() {
     for (u32 p : FirstWorker..MaxProcs) {
         if (stopAsked[p] != 0 && !stopWarned[p]) return true;
         if (sleepTicks[p] != 0 && HwTicks() - sleepStart[p] >= sleepTicks[p]) return true;
-        if (limitTicks[p] != 0 && HwTicks() - limitStart[p] >= limitTicks[p]) return true;
+        if (limitOver(p)) return true;
     }
     if (logReader != 0 && logCount != 0) return true;
     if (inCount < InBytes && rawAvail()) return true;
