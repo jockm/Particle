@@ -10,7 +10,7 @@ repository root unless a step says otherwise.
 - **Git** to clone the repository, and for Action modules (`action --fetch`)
   and `make deps-tests`. Git is the only version control system supported.
 - **Dart SDK 3.x** for the Dart-based tools and ROHD hardware projects.
-- **Node.js 20 or later**, including npm, to package the VS Code extensions.
+- **Node.js 22 or later**, including npm, to package the VS Code extensions.
 - **Visual Studio Code** to install and use the extensions.
 - **Python 3.8 or later** for project tools and test scripts, including the
   Parcore guest-test generators that `make test` runs.
@@ -546,6 +546,26 @@ This builds the LLVM compiler if needed, builds the Action test programs for
 this computer with clang, and runs them. Tests with the line
 `//act:build particle`, which need Particle hardware, are skipped.
 
+### ParticleMan tests
+
+```sh
+make test-particleman THINSRV=../ThinServer/target/debug/thinsrv
+```
+
+This runs every test of ParticleMan, the operating system, in the simulator. Most
+of them need [ThinServer](https://github.com/jockm/ThinServer), cloned and built
+beside this project; without `THINSRV` those are skipped. You can set `THINSRV`
+once in `local.mk` (see `local.mk.example`). `make particleman-help` lists each test.
+
+### Several test targets at once
+
+`./runtest` runs make targets one after another. It prints one line for each that
+passes, and the whole output of the first that fails:
+
+```sh
+./runtest compiler-tests llvm-tests test-sim
+```
+
 ### Official RISC-V ISA compliance tests (`riscv-tests`)
 
 To verify Parcore against the 67 official RISC-V ISA architectural tests
@@ -681,6 +701,8 @@ Run `make help` to see the available targets. Common ones include:
 | `make test-lint` | Run assembly linter tests |
 | `make deps-tests` | Test fetching, vendoring, and building with Action modules |
 | `make llvm-tests` | Build and run Action tests using the LLVM backend |
+| `make particleman-sim THINSRV=...` | Run ParticleMan in the simulator, to its shell |
+| `make test-particleman THINSRV=...` | Run every ParticleMan test |
 | `make clean` | Remove build outputs and generated hardware files |
 | `make ulx3s-bit`, `make parcore-bit` | Build a ULX3S bitstream: one Particle core, or Parcore (OSS CAD Suite) |
 | `make parcore-profile` | Profile Parcore running the benchmark guest (Verilator) |

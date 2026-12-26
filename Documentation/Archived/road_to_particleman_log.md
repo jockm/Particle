@@ -75,6 +75,11 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Action Tools, Step AT 1.1b - Compound assignment only on numbers (26 Dec 2026):** `+=` and the others are errors on what isn't a number, on both sides; on a `bool`, only `&=`, `|=` and `^=` work (AT-724). A change to `.len` or `.capacity`, and `f() = 1;`, are errors too.
   Key results: `compiler-tests`, `llvm-tests`, `bench-action` and `test-particleman` PASS on the Mac.
 
+- **Action Tools, Step AT 1.1c - Libraries with overloaded functions (26 Dec 2026):** The `.exports` file lists each version with its parameter types, as `total(u32, u32)`, and the compiler reads it back; when a listed function gets another version, it says what to write.
+  Key results: `compiler-tests`, `bench-action` and `test-particleman` PASS on the Mac.
+
+- **The documents (26 Dec 2026):** `README.md` now covers ParticleMan, the Pano G2 and ThinServer (PM-761). Corrected: the grammar in SPEC.md, status lines of the `road_to_...` documents, Getting Started, the language server's README, one broken link.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

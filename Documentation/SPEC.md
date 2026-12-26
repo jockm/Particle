@@ -94,6 +94,8 @@ top         ::= "pub" top                          (* visible outside the packag
               | "asm" funcproto                              (* body in assembly elsewhere *)
               | "extern" funcproto                           (* C function, LLVM only *)
               | "trap" "(" constexpr ")" IDENT "(" ")" block (* handler, constexpr 0..15 *)
+              | "mbox" "(" constexpr ")" IDENT "(" type IDENT "," type IDENT ")" block
+                                                             (* MBOX handler: u32 value, u32 source *)
               | "task" IDENT "(" params ")" block            (* coroutine, returns u16 *)
               | "process" IDENT "(" params ")" block         (* CSP layer 4 *)
               | "network" IDENT "{" { "chan" "<" type ">" IDENT { "," IDENT } ";"
@@ -134,6 +136,7 @@ stmt        ::= block | ";"
               | "verify" "(" expr "," STRING ")" ";"
               | "(" target { "," target } ")" "=" expr ";"     (* tuple; target: _ | name | type name [ "[" "]" ] *)
               | [ "volatile" ] [ "const" ] vardecl | "ref" type IDENT [ "[" [ constexpr ] "]" ] ";"
+              | expr ( "++" | "--" ) ";"                       (* a variable, field or element: += 1, -= 1 *)
               | expr ";" ;
 
 expr        ::= or [ ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ] ;
@@ -144,7 +147,7 @@ bits        ::= shift { ( "&" | "|" | "^" ) shift } ;     (* one level, ABOVE co
 shift       ::= add { ( "<<" | ">>" ) add } ;
 add         ::= mul { ( "+" | "-" ) mul } ;
 mul         ::= unary { ( "*" | "/" | "%" ) unary } ;
-unary       ::= ( "-" | "~" | "!" ) unary | postfix ;   (* no * & ++ -- *)
+unary       ::= ( "-" | "~" | "!" ) unary | postfix ;   (* no * &; a--b is a - (-b) *)
 postfix     ::= primary { "." IDENT [ "(" [ args ] ")" ] | "[" expr "]"
                         | "[" [ expr ] ".." [ expr ] "]"   (* slice *)
                         | "(" [ args ] ")" } ;              (* call a function value *)
@@ -159,7 +162,7 @@ primary     ::= INT | HEX | BIN | FLOAT | CHAR | STRING | "true" | "false"
               | "(" expr ")" ;
 ```
 
-**Notes:** numbers allow `_` between digits (`0x`, `0b`, decimal; floats with `.` or `e`). Comments are `//` and `/* */`; a file's `//act:build` line selects targets. Built-in methods: `T.create(field: v, ...)`, `T.createArray(n)`, `string.create(n)`, `x.destroy()`, `x.resize(n)`, `x.exists()`, `x.unset()`, `x.sameAs(y)`, `x.copyFrom(y)`, and on channel ends `recv`, `send`, `ready`. `process`, `network`, `task`, `select`, `spawn`, `chan`, `core` and `trap` are identifiers, keywords only in these places. There is no `struct` (use `type`) and no pointer syntax.
+**Notes:** numbers allow `_` between digits (`0x`, `0b`, decimal; floats with `.` or `e`). Comments are `//` and `/* */`; a file's `//act:build` line selects targets. Built-in methods: `T.create(field: v, ...)`, `T.createArray(n)`, `string.create(n)`, `x.destroy()`, `x.resize(n)`, `x.exists()`, `x.unset()`, `x.sameAs(y)`, `x.copyFrom(y)`, and on channel ends `recv`, `send`, `ready`. Compound assignment, `++` and `--` are for numbers only; on a `bool`, only `&=`, `|=` and `^=` work. The left side of an assignment is a variable, a field or an element, never `.len` or `.capacity`. `process`, `network`, `task`, `select`, `spawn`, `chan`, `core`, `trap` and `mbox` are identifiers, keywords only in these places. There is no `struct` (use `type`) and no pointer syntax.
 
 ---
 
@@ -173,7 +176,7 @@ Full references: `Documentation/pasm_assembler.md`, `Documentation/particle_simu
   - Lint suppression: `; pasm-disable-line [code]`, `; pasm-disable-next-line`, `; pasm-disable` / `; pasm-enable`.
   - Includes: `lib/common.inc` (macros/MMIO), `lib/vectors.inc` (vector slots), `lib/alloc.asm` (heap).
 - **`psim` Exit Codes:** `0` (`TRAP 0` / `HALT`), `15` (`TRAP 15` / bounds or ref trap), `16` (sim/arg error), `17` (cycle limit, default 10M), `18` (PC past memory), `19` (cluster deadlock).
-- **`psim` Cluster Devices:** `topology` (`point_to_point_fifo` or `ring`), `udp_device`, `frame_device`, `spi_flash`, `console_input`, `ni_reset`.
+- **`psim` Cluster Devices:** `topology` (`point_to_point_fifo` or `ring`), `udp_device`, `frame_device`, `spi_flash`, `console_input`, `ni_reset`, `two_way_channels` (ring).
 
 ---
 

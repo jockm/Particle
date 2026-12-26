@@ -36,11 +36,20 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [ ] The Road to Action Tools: the Particle tools written in Action (PM-755; Documentation/road_to_action_tools.md). After the tasks above, before the hardware ones. Its phase 1, the small language changes, in both compilers:
   - [x] AT 1.1 `++` and `--`; tested on the Mac (26 Dec 2026).
   - [x] AT 1.1b Compound assignment (`+=` and the others) only on numbers, on both sides; on a `bool`, only `&=`, `|=` and `^=` (AT-724); tested on the Mac (26 Dec 2026).
-  - [ ] AT 1.1c (ACTIVE.md) A library with an overloaded `pub` function builds once and is refused the next time. Built; to be tested on the Mac.
-  - [ ] AT 1.2 Enums that name a type.
+  - [x] AT 1.1c A library may export an overloaded function, listed with its parameter types; tested on the Mac (26 Dec 2026).
+  - [x] `README.md`, and a check of the other documents (PM-761; 26 Dec 2026). Again, a small one, at the end of each phase.
+  - [ ] AT 1.2 (ACTIVE.md) Enums that name a type.
   - [ ] AT 1.3 Global strings.
   - [ ] AT 1.4 Package `init`.
   - [ ] AT 1.5 `defer` and `onerror`.
+  - [ ] The documents' check at the end of phase 1 (PM-761).
+  The phases after it (road_to_action_tools.md, section 9):
+  - [ ] Phase 2: `Err`, and tuples of any size.
+  - [ ] Phase 3: generics: template functions, generic types, interfaces and the type switch (road_to_generics.md); `u64` and `s64` on Particle.
+  - [ ] Phase 4: `action`'s subcommands, `action test`.
+  - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.
+  - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`; the compiler.
+  - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
 
 ## Phase 12 backlog: hardware, after the software
 - [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715). In the same bitstream: credits from a core that is no longer the route are ignored (PM-760; boards.md 4.5).

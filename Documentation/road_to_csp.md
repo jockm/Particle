@@ -61,7 +61,7 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | 11 | A core's image holds only its own process and what it calls, not the whole program | Later; today each image holds every process |
 | 12 | More channels a core: the ISA and psim have 0 to 3 today (0 the console), so a process has at most three ends; the NoC's packets carry 4 bits, channels 0 to 15 (noc_design.md) | HDL and psim, with the speed line; a network can already ask for more in `action.json`'s `cluster` |
 | 13 | Layer 6: a `WAIT` that wakes on a channel (data waiting, or room to send), so a waiting `select` sleeps instead of polling | If measurements show polling costs too much |
-| 14 | `MBOX` in the language: a doorbell channel, and handlers for `MBOX` traps in Action | Later (also road_to_particleman.md section 14) |
+| 14 | `MBOX` in the language: a doorbell channel, and handlers for `MBOX` traps in Action | The handlers: done (December 2026; `mbox(N)`, PM-756 to PM-758). The doorbell channel: later |
 | 15 | `spawn` passing values as well as ends (`spawn worker(jobs, answers, 3)`), and more than two ends a child (with row 12) | Later (PM-686) |
 | 16 | Sending an end over a channel, and a child spawning children of its own with ends it was given | Later; today a child can spawn with channels it makes itself |
 | 17 | A spawned process's image holding only that process and what it calls | Later; with row 11 |

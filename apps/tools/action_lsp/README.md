@@ -18,6 +18,10 @@ it. Other editors can run `build/tools/action_lsp` as an LSP server for
 | `textDocument/hover` | Types of variables, parameters and fields; function signatures; constant and enum values; type layouts; `//` comments above a declaration. |
 | `textDocument/definition` | Locals, parameters, globals, functions, methods, types, fields, constants, enum members, and the file named by an `import`. |
 | `textDocument/completion` | After `.`: fields, methods and built-in members. Elsewhere: names in scope, keywords, types and built-ins. |
+| `textDocument/references` | Every place a name is declared or used, in the program and the packages it imports. |
+| `textDocument/rename` | Renames a name in all those places. A name in a fetched module can't be renamed. |
+| `textDocument/signatureHelp` | The parameters of the call being typed; every version of an overloaded function. |
+| `textDocument/codeAction` | Quick fixes for the compiler's messages, organize imports, and extract or inline a constant. |
 | `textDocument/documentSymbol` | Functions, methods, tasks, trap handlers, types (with fields), enums (with members), globals, constants and aliases. |
 
 While the current text does not parse, hover, definition, completion and the
@@ -34,9 +38,9 @@ information for it.
 A program is checked for the targets `action.json` names (`"target"`:
 `"particle"` by default, `"llvm"`, or both). With both, each is checked, and
 an error found for only one of them is published as a warning prefixed with
-its name (`for llvm: ...`); an error found for both is an error. A file whose
-header comment has `// Target: particle` (or `llvm`) is checked for that
-target only. Hover and the other features use the first target's types.
+its name (`for llvm: ...`); an error found for both is an error. A file with a
+build directive, such as `//act:build llvm`, is checked only for the targets it
+is built for. Hover and the other features use the first target's types.
 
 ## Which files form a program
 
@@ -54,6 +58,8 @@ shown as an error on that file while the defaults are used.
 | `lib/src/project.dart` | `action.json` |
 | `lib/src/symbols.dart` | Declarations of a checked program |
 | `lib/src/features.dart` | Hover, definition, completion and outline |
+| `lib/src/refactor.dart` | References and rename |
+| `lib/src/code_actions.dart` | Quick fixes, organize imports, constants |
 | `lib/src/documents.dart` | Open documents, paths and positions |
 
 Tests (`dart test`, also run by `make compiler-tests`) drive the server over

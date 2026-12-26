@@ -1,6 +1,13 @@
 # Particle Processor & Toolchain Fabric
 
-**Particle** is a 32-bit load/store RISC processor architecture utilizing compact 16-bit instructions, inspired by the Hitachi SH-2, ARM Thumb, and lessons learned from the MiniRISC4 computing fabric. It is targeted for synthesis on modern FPGAs (specifically Lattice ECP5 on the ULX3S platform and modern SoC FPGAs) and implemented cleanly in **Intel ROHD (Rapid Open Hardware Development in Dart)** with zero legacy Verilog source codebases.
+**Particle** is a 32-bit load/store RISC processor architecture utilizing compact 16-bit instructions, inspired by the Hitachi SH-2, ARM Thumb, and lessons learned from the MiniRISC4 computing fabric. It is targeted for synthesis on FPGAs (the Lattice ECP5 of the ULX3S and the Xilinx Spartan-6 of the Pano Logic G2) and implemented cleanly in **Intel ROHD (Rapid Open Hardware Development in Dart)** with zero legacy Verilog source codebases.
+
+The project has four main parts:
+
+* **Particle**: the processor, its assembler (`pasm`) and its simulator (`psim`).
+* **Action**: a small systems language, compiled for Particle and, through LLVM, for your own computer.
+* **ParticleMan**: an operating system for many Particle cores. It boots over the network to a shell, and runs each program on a core of its own. It runs in `psim` and, with 10 cores, on the Pano Logic G2.
+* **Parcore**: RISC-V emulation on a cluster of Particle cores.
 
 ---
 
@@ -29,30 +36,44 @@ particle/
 │   ├── cluster_config_example.json    # Example psim multi-core cluster file
 │   ├── hdl_architecture.md            # ROHD hardware: the core, modules and designs
 │   ├── parcore_architecture.md        # Parcore: RISC-V emulation on a Particle cluster
-│   ├── road_to_ghz.md                 # What stands between the design and multi-GHz, to return to
+│   ├── road_to_particleman.md         # ParticleMan: overview, decisions and plan
+│   ├── ParticleMan/                   # ParticleMan's design, one document for each part
+│   ├── ROADMAP.md, ACTIVE.md          # The next steps, and the current one
+│   ├── road_to_*.md                   # Plans: Action's tools, generics, CSP, speed and more
+│   ├── SPEC.md                        # Short reference to all of it, also for LLM agents
+│   ├── panog2.md                      # The Pano Logic G2 board
 │   ├── configuration_guide.md         # CpuConfig, SystemVerilog generation, synthesis, VS Code tasks
 │   ├── memory_map_and_conventions.md  # Memory map, vector layout and calling convention
 │   └── Notes/                         # Project notes
+├── AGENTS.md                          # How LLM agents work on this project
 ├── Makefile                           # Build, test and tool targets ('make help')
+├── make/particleman.mk                # ParticleMan's targets ('make particleman-help')
+├── runtest                            # Runs make targets, with one line for each that passes
 ├── action.json                        # Project file for the Action language server
 ├── pbuild, pbuild.cmd                 # Build (and run) a Particle program in one step
 ├── llbuild, llbuild.cmd               # Build (and run) an Action program for this computer
 ├── pdev.cmd                           # Windows: opens a Git Bash shell set up for this project
 ├── hdl/
 │   ├── particle/                      # Particle core in ROHD (lib, test, bin/generate.dart)
-│   └── parcore/                       # Multi-core Parcore fabric in ROHD
+│   ├── parcore/                       # Multi-core Parcore fabric in ROHD
+│   └── particleman/                   # ParticleMan's system on chip, and the Pano G2 board
 ├── firmware/
-│   └── parcore/                       # Parcore pipeline microkernels (assembly)
+│   ├── parcore/                       # Parcore pipeline microkernels (assembly)
+│   └── particleman/                   # StubOS, the kernel, the workers' stub, drivers, the shell
 ├── lib/
 │   ├── common.inc                     # Architectural macros, vector defines & tiered loads
 │   ├── particle_runtime.asm           # Vector table & cold-boot entry for hand-written assembly (not used by the compiler)
 │   ├── alloc.asm                      # Heap allocator
 │   ├── integer.act, string.act        # The Action prelude: Integer and string methods
 │   ├── protokernel/                   # The protokernel package
+│   ├── particleman/                   # The packages ParticleMan's programs use
 │   └── *.act                          # Other Action libraries
 ├── apps/
 │   ├── asm/                           # Assembly validation suites
 │   ├── act/                           # Action programs and the compiler's test programs
+│   ├── bench/                         # Benchmarks
+│   ├── particleman/                   # ParticleMan's standard programs and tests
+│   ├── riscv/                         # RISC-V guest programs for Parcore
 │   └── tools/                         # The toolchain, in Dart (built into build/tools)
 │       ├── action/                    # Action compiler (action, action_llvm)
 │       ├── action_lsp/                # Action language server
@@ -61,6 +82,7 @@ particle/
 │       ├── psim/                      # Instruction-accurate simulator & p4db
 │       └── vscode/                    # VS Code extensions for Action and Particle assembly
 ├── TableGen/                          # LLVM backend description of the Particle ISA
+├── asic/                              # ASIC builds with OpenROAD
 └── third_party/
     └── riscv-tests/                   # Official RISC-V ISA tests (git submodule)
 ```
@@ -146,7 +168,25 @@ One program can target both: a file that starts with `//act:build llvm` (or
 define constants such as `COMPILER_TARGET_LLVM` for smaller differences. See
 section 2.11 of the guide.
 
-### 5. Run ROHD Hardware Tests & Generate SystemVerilog
+### 5. Run ParticleMan in the Simulator
+
+ParticleMan loads its kernel, programs and files over UDP from **ThinServer**, a
+program on your computer. Clone and build
+[ThinServer](https://github.com/jockm/ThinServer) beside this project first.
+
+```bash
+make particleman-sim THINSRV=../ThinServer/target/debug/thinsrv   # boots to the shell
+make test-particleman THINSRV=../ThinServer/target/debug/thinsrv  # every ParticleMan test
+```
+
+At the shell, `ls /boot/prog` lists the programs, `man intro` shows a manual page, and
+Ctrl-] stops the simulator. You can set `THINSRV` once in `local.mk` (see
+`local.mk.example`).
+
+To learn more, read [Road to ParticleMan](Documentation/road_to_particleman.md). To
+run it on a Pano Logic G2, follow [ParticleMan on boards](Documentation/ParticleMan/boards.md#37-how-to-test-on-the-board-step-by-step).
+
+### 6. Run ROHD Hardware Tests & Generate SystemVerilog
 ```bash
 make test-particle                     # Particle ROHD tests
 make generate-particle                 # emits synthesizable particle_top.sv
@@ -164,6 +204,6 @@ Decisions and the direction of development are always made by a human, all resea
 
 Multiple LLMs have been used:
 - Google Gemini
-- Antropic Claude
+- Anthropic Claude
 - Microsoft Copilot
 
