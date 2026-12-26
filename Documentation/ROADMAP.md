@@ -32,11 +32,16 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] The kernel's tick was 75 ms on the board, not 50 (PM-754; boards.md): fixed; tested on the board with a new bitstream (24 Dec 2026).
 - [x] 12.12 Asynchronous calls for blocking drivers, so core 0 serves other workers while ThinServer answers (PM-638): everything that doesn't need ThinServer goes on, and its own calls take turns (PM-752); tested on the board (24 Dec 2026).
 - [x] 12.13 Action `MBOX` trap handlers, `mbox(N)`, also in programs on workers (PM-756 to PM-758); tested on the board (25 Dec 2026).
-- [ ] 12.14 (ACTIVE.md) The ParticleMan cluster on psim's NoC model, its ring (PM-631, PM-759). Built; to be tested on the Mac.
-- [ ] The Road to Action Tools: the Particle tools written in Action (PM-755; Documentation/road_to_action_tools.md). After the tasks above, before the hardware ones; its phase 1 can start.
+- [x] 12.14 The ParticleMan cluster on psim's NoC model, its ring (PM-631, PM-759); tested on the Mac (25 Dec 2026).
+- [ ] The Road to Action Tools: the Particle tools written in Action (PM-755; Documentation/road_to_action_tools.md). After the tasks above, before the hardware ones. Its phase 1, the small language changes, in both compilers:
+  - [ ] AT 1.1 (ACTIVE.md) `++` and `--`.
+  - [ ] AT 1.2 Enums that name a type.
+  - [ ] AT 1.3 Global strings.
+  - [ ] AT 1.4 Package `init`.
+  - [ ] AT 1.5 `defer` and `onerror`.
 
 ## Phase 12 backlog: hardware, after the software
-- [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715).
+- [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715). In the same bitstream: credits from a core that is no longer the route are ignored (PM-760; boards.md 4.5).
 - [ ] Per-core timer (410), then preemption, which needs it.
 - [ ] An MMU in each core, as an option (boot_and_memory.md 5.4). It replaces the software MMU, dropped 23 Dec 2026.
 - [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, once hardware is there (PM-689).

@@ -66,6 +66,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 12, Step 13 - Action MBOX trap handlers (25 Dec 2026):** `mbox(N) name(u32 value, u32 source)` in Action (PM-756), and `trap(N)` and `mbox(N)` in programs on workers, which the workers' stub finds in the program's table (PM-758); `particleman.sendMbox` sends one.
   Key results: `compiler-tests`, `bench-action`, `test-particleman` and `test-particleman-hdl-shell` PASS on the Mac; on the Pano G2, with a new bitstream (timing met at 31.8 ns, 73% of the LUTs), `prog_mbox` ends with `mbox: all right`. On the way, a fault of step 12 was found and fixed: a timed read of a connection could lose data.
 
+- **Phase 12, Step 14 - The ParticleMan cluster on psim's ring (25 Dec 2026):** psim's ring takes the UDP device, the frame device and `ni_reset`, and `two_way_channels` makes its channels work as on the boards (PM-631, PM-759): `make test-particleman-ring` runs the boot, the shell, pipes, `kill` and `mbox` there.
+  Key results: `test-sim`, `test-sim-cluster`, `test-particle-isa` and `test-particleman` PASS on the Mac; no firmware changed. The ring showed that late credits of an earlier route are counted for the new one; the repair comes with the `NI_RESET` bitstream (PM-760).
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

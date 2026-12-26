@@ -245,6 +245,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-757 | The kernel's own `MBOX` handler stays in assembly. | A |
 | PM-758 | Programs on workers get `mbox` handlers now, with a change in the workers' stub and a new bitstream. | B |
 | PM-759 | On psim's ring, a target of its own, `test-particleman-ring`, runs the boot, the shell, pipes, `kill` and the `mbox` program; the other tests keep the direct wires. | A |
+| PM-760 | Credits that come after a route has changed are ignored by the network interface: an additive change in `hdl/particle`, made with the next bitstream that changes the interface, such as the one for `NI_RESET` ([boards.md](ParticleMan/boards.md), 4.5). | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
