@@ -1846,6 +1846,42 @@ void main() {
       }
     });
 
+    group('an overloaded function', () {
+      const one = 'pub u32 put(u32 a) { return a; }\n';
+      const two = '${one}pub u32 put(u32 a, u8 b[]) { return a + b[0]; }\n';
+      String build(String src, [String? exports]) => compileSource(src,
+          type: 'library', extraFiles: {if (exports != null) 'main.exports': exports});
+      Matcher error(String text) =>
+          throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
+
+      test('exports each version, and the .exports file is read back (AT 1.1c)', () {
+        final dir = Directory.systemTemp.createTempSync('action_lib_');
+        try {
+          final src = File('${dir.path}/io.act')..writeAsStringSync(two);
+          final opts = CompileOptions(includeDirs: [dir.path], type: 'library');
+          final first = compile([src.path], options: opts);
+          final file = File('${dir.path}/io.exports');
+          expect(ExportsFile.parse(file.readAsStringSync(), file.path).names,
+              ['put(u32)', 'put(u32, u8[])']);
+          expect(compile([src.path], options: opts), first);
+        } finally {
+          dir.deleteSync(recursive: true);
+        }
+      });
+      test('a listed function that gets another version is named by hand', () {
+        expect(() => build(two, 'version 1.0\nput\n'),
+            error("write the one it was in its place, 'put(u32)' or 'put(u32, u8[])'"));
+        final asm = build(two, 'version 1.0\nput(u32, u8[])\n');
+        final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
+        expect(d.indexOf('BRA     _put..u32.u8_a'), lessThan(d.indexOf('BRA     _put..u32 ')));
+      });
+      test('a version that is gone is an error, and the last one left gets its plain name', () {
+        expect(() => build(one, 'version 2.0\nput(u32)\n'), error("write 'put' in its place"));
+        expect(() => build(one, 'version 1.0\nput\nput(u32, u8[])\n'),
+            error("'put(u32, u8[])' is export 1 in the library's .exports file, but is no longer"));
+      });
+    });
+
     test('a library has pub functions, keeps its listed exports, and has no main', () {
       Matcher error(String text) =>
           throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));

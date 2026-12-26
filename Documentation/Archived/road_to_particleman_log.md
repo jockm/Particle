@@ -72,6 +72,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Action Tools, Step AT 1.1 - `++` and `--` (26 Dec 2026):** `x++;` and `x--;` are statements, only for numbers, and give the code of `+= 1` and `-= 1` in both compilers (AT-710).
   Key results: `compiler-tests`, `llvm-tests`, `bench-action` and `test-particleman` PASS on the Mac. On the way, a fault of the Particle compiler was found and fixed: `m[i][j] += v` changed the wrong element. Two more were found, and are in ROADMAP.md (AT 1.1b, AT 1.1c).
 
+- **Action Tools, Step AT 1.1b - Compound assignment only on numbers (26 Dec 2026):** `+=` and the others are errors on what isn't a number, on both sides; on a `bool`, only `&=`, `|=` and `^=` work (AT-724). A change to `.len` or `.capacity`, and `f() = 1;`, are errors too.
+  Key results: `compiler-tests`, `llvm-tests`, `bench-action` and `test-particleman` PASS on the Mac.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

@@ -1,0 +1,14 @@
+// A ParticleMan program that calls each version of an overloaded function of
+// the calc library, imported dynamic (AT 1.1c): each version is an export of
+// its own, and the compiler chooses by the arguments.
+// expect: exit 0x00000141
+package main;
+
+import "github.com/jockm/Particle/apps/particleman/tests/calc" dynamic;
+
+u32 main() {
+    calc.Pair p;
+    p.a = 3;
+    p.b = 4;
+    return calc.total(5) + calc.total(6, 6) + calc.total(p);    // 5 + 12 + 304
+}

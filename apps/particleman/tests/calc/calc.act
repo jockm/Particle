@@ -43,3 +43,10 @@ pub u32[] squares(u32 n) {
     }
     return a;
 }
+
+// Exports 5 to 7: one function with three versions (AT 1.1c), one of them
+// with a type of the library's own
+pub type Pair { pub u32 a; pub u32 b; };
+pub u32 total(u32 a) { return a; }
+pub u32 total(u32 a, u32 b) { return a + b; }
+pub u32 total(Pair p) { return 100 * p.a + p.b; }

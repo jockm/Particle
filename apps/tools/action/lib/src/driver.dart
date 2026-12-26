@@ -147,7 +147,10 @@ class ExportsFile {
   const ExportsFile(this.version, this.names);
 
   static final _versionLine = RegExp(r'^version\s+(\d+)\.(\d+)$');
-  static final _name = RegExp(r'^[A-Za-z_][\w.]*$');
+  /// A function's name; one version of an overloaded function has its
+  /// parameter types after it, as `put(u32, u8[])` (see [exportedName]).
+  static final _name = RegExp(r'^[A-Za-z_][\w.]*(\((%T%(, %T%)*)?\))?$'
+      .replaceAll('%T%', r'(ref )?[A-Za-z_][\w.]*(\[\])*'));
 
   /// Reads [text], the file at [path].
   static ExportsFile parse(String text, String path) {
@@ -507,7 +510,7 @@ ImportedLibrary importedLibrary(PackageInfo info) {
   }
   final file = ExportsFile.parse(File(path).readAsStringSync(), path);
   return ImportedLibrary(info.prefix, info.name, file.version,
-      {for (var i = 0; i < file.names.length; i++) file.names[i]: i});
+      {for (var i = 0; i < file.names.length; i++) exportedName(file.names[i]): i});
 }
 
 /// Compiles [sources] to assembly text for [backend] (Particle by default).
@@ -566,9 +569,9 @@ String compile(List<String> sources,
     final out = cg.generate(mergedAst);
     // A new export is added to the file (or the file is made)
     if (exportsPath != null &&
-        (exportsFile == null || exportsFile.names.join('\n') != cg.exports.join('\n'))) {
+        (exportsFile == null || exportsFile.names.join('\n') != cg.listedExports.join('\n'))) {
       File(exportsPath)
-          .writeAsStringSync(ExportsFile(cg.libraryVersion, cg.exports).format(imageName));
+          .writeAsStringSync(ExportsFile(cg.libraryVersion, cg.listedExports).format(imageName));
     }
     // A library made of a package writes its interface (PM-621); a driver
     // is reached only through the driver interface

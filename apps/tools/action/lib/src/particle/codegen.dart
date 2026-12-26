@@ -160,6 +160,10 @@ class CodeGen extends Checker {
   /// `--type library`: the exports in index order, after [generate].
   final List<String> exports = [];
 
+  /// `--type library`: [exports] as the `.exports` file lists them, a version
+  /// of an overloaded function with its parameter types (`put(u32, u8[])`).
+  List<String> listedExports = const [];
+
   /// `--type library` made of a package's files: the package's prefix,
   /// which the names of its exports leave out (`add`, not `calc..add`).
   /// Set by the driver.
@@ -1105,8 +1109,10 @@ class CodeGen extends Checker {
       }
     }
     String exportName(FuncDeclNode f) {
-      final mine = libraryPrefix == null ? null : '$libraryPrefix$packageMark';
-      return mine != null && f.name.startsWith(mine) ? f.name.substring(mine.length) : f.name;
+      final prefix = libraryPrefix;
+      return prefix != null && f.name.startsWith('$prefix$packageMark')
+          ? _exportNameIn(prefix, f.name)
+          : f.name;
     }
 
     final names = [for (final f in own) exportName(f)];
@@ -1114,10 +1120,17 @@ class CodeGen extends Checker {
       ..clear()
       ..addEntries([for (final f in own) MapEntry(exportName(f), f.name)]);
     // A driver's exports are the driver interface's calls, in its order
-    final before = _driverMode ? _checkDriver(own, exportName) : previousExports ?? const <String>[];
+    final before = _driverMode ? _checkDriver(own, exportName)
+        : [for (final n in previousExports ?? const <String>[]) exportedName(n)];
     for (var i = 0; i < before.length; i++) {
       if (!names.contains(before[i])) {
-        throw CompileError("--type library: '${sourceName(before[i])}' is export $i in the "
+        final listed = previousExports![i];
+        final now = _relisted(listed, own, exportName);
+        if (now != null) {
+          throw CompileError(
+              "--type library: '$listed' is export $i in the library's .exports file, but $now");
+        }
+        throw CompileError("--type library: '$listed' is export $i in the "
             "library's .exports file, but is no longer one of its pub functions: make it pub "
             'again, or raise the major version in the .exports file and take it out of the list');
       }
@@ -1126,9 +1139,62 @@ class CodeGen extends Checker {
       ..clear()
       ..addAll(before)
       ..addAll(names.where((n) => !before.contains(n)));
+    final listed = {for (final f in own) exportName(f): _listedExport(f, exportName(f))};
+    listedExports = [for (final n in exports) listed[n] ?? n];
     if (exports.isEmpty) {
       throw CompileError('--type library: the library has no pub functions to export');
     }
+  }
+
+  /// The name library [prefix] exports its function [name] by: without the
+  /// package, also in the parameter types of an overloaded function's version.
+  String _exportNameIn(String prefix, String name) {
+    final own = name.substring(prefix.length + packageMark.length);
+    final i = own.indexOf(overloadMark);
+    if (i < 0) return own;
+    final types = own.substring(i + overloadMark.length).replaceAllMapped(
+        RegExp('(^|\\.|ref_)${RegExp.escape(prefix)}\\.'), (m) => m[1]!);
+    return '${own.substring(0, i)}$overloadMark$types';
+  }
+
+  /// How the `.exports` file lists [f], whose export name is [name]: a version
+  /// of an overloaded function with its parameter types, as the source writes
+  /// them (see [exportedName]).
+  String _listedExport(FuncDeclNode f, String name) {
+    if (!name.contains(overloadMark)) return name;
+    final own = libraryPrefix == null ? null : '$libraryPrefix$packageMark';
+    final types = [
+      for (final p in f.params)
+        if (!(p.name == 'this' && !f.isStatic))
+          '${p.isRefArray ? 'ref ' : ''}'
+              '${(own == null ? cleanName(p.type) : cleanName(p.type).replaceFirst(own, '')).replaceAll(packageMark, '.')}'
+              '${p.isOpenArr ? '[]' * p.openRank : ''}'
+    ];
+    return '${withoutOverload(name)}(${types.join(', ')})';
+  }
+
+  /// Why the listed export [listed] isn't one of the library's by its name,
+  /// when the function is still there: it got another version, so each is
+  /// listed with its parameter types now, or it has only one left. Null: it
+  /// is gone. The file is corrected by hand, as only the author knows which
+  /// version programs already call by the index.
+  String? _relisted(String listed, List<FuncDeclNode> own, String Function(FuncDeclNode) exportName) {
+    final plain = listed.split('(').first;
+    if (plain != listed) {
+      for (final f in own) {
+        if (exportName(f) == plain && overloadName(plain, _paramTypes(f)) == exportedName(listed)) {
+          return "that function has only one version now: write '$plain' in its place";
+        }
+      }
+      return null;
+    }
+    final versions = [
+      for (final f in own)
+        if (withoutOverload(exportName(f)) == plain) "'${_listedExport(f, exportName(f))}'"
+    ];
+    if (versions.isEmpty) return null;
+    return 'that function has more than one version now: write the one it was in its place, '
+        '${versions.join(' or ')}, so that programs built before still call it';
   }
 
   /// `--type driver` (PM-622): the driver's pub functions are exactly the
@@ -1324,7 +1390,7 @@ class CodeGen extends Checker {
       emit('RCALL   _$name');
       return;
     }
-    final export = name.substring(lib.prefix.length + packageMark.length);
+    final export = _exportNameIn(lib.prefix, name);
     final index = lib.indices[export];
     if (index == null) {
       throw CompileError("'${sourceName(name)}' is not an export of library '${lib.name}' "

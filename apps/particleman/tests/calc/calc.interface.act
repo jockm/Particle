@@ -15,3 +15,11 @@ pub u32 count();
 pub u32 scaled(u32 a, u32 b);
 
 pub u32[] squares(u32 n);
+
+pub type Pair { pub u32 a; pub u32 b; };
+
+pub u32 total(u32 a);
+
+pub u32 total(u32 a, u32 b);
+
+pub u32 total(Pair p);

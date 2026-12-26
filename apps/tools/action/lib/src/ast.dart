@@ -665,6 +665,22 @@ String overloadTypeName(String type, {bool open = false, int rank = 1, bool refA
   return '${refArray ? 'ref_' : ''}$t${open ? '_a' * rank : ''}';
 }
 
+/// The own name of the function a library's `.exports` file lists as
+/// [listed]: one version of an overloaded function is listed with its
+/// parameter types, as `put(u32, ref Point[])`, and named
+/// `put~~u32.ref_Point_a`.
+String exportedName(String listed) {
+  final i = listed.indexOf('(');
+  if (i < 0) return listed;
+  final types = listed.substring(i + 1, listed.length - 1).trim();
+  return overloadName(listed.substring(0, i), [
+    if (types.isNotEmpty)
+      for (final t in types.split(',').map((t) => t.trim()))
+        overloadTypeName(t.replaceFirst('ref ', '').replaceAll('[]', ''),
+            open: t.endsWith('[]'), rank: '[]'.allMatches(t).length, refArray: t.startsWith('ref '))
+  ]);
+}
+
 /// The parameter types of [f] as written, for telling a second definition
 /// of a function from an overload before types are resolved.
 String writtenParamKey(FuncDeclNode f) => '${f.isStatic ? 'static ' : ''}${[
