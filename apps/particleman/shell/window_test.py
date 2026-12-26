@@ -208,7 +208,15 @@ def main(argv):
             ("worker 2: started", "", lambda: use_uimand()),
             ("worker 2: exit 0x00000000", "uimon\n", None),
             ("worker 2: started", "", lambda: use_uimon()),
-            ("worker 2: exit 0x00000000", "ps\n", None),
+            # Ctrl-C at the console stops a program with a window while the
+            # shell waits for it, but not one beside the shell (PM-763)
+            ("worker 2: exit 0x00000000", "uimon\n", None),
+            ("worker 2: started", "\x03", lambda: wait_update(3, "workers in use", 60)),
+            ("worker 2: stopped", "& uimon\n", None),
+            ("[2]", "\x03", lambda: wait_update(3, "workers in use", 60)),
+            ("", "ps\n", lambda: time.sleep(1)),
+            ("uimon [WIN]", "kill 2\n", None),
+            ("worker 2: stopped", "ps\n", None),
             ("task slots in core 0\n", "ls /boot/prog\n", lambda: relay.forget(1)),
             # The listing and the message come in either order: the message
             # comes when the request that finds the session gone is answered
@@ -344,6 +352,7 @@ def main(argv):
                 "prog_child [WIN]",
                 "worker 2: its window was closed, so it is asked to stop", "worker 2: stopped",
                 "task 17: started",
+                "> uimon", "> uimon", "^C", "worker 2: stopped", "uimon [WIN]", "worker 2: stopped",
                 "5 cores: 0 the kernel, 1 the I/O core, workers 2-4; 4 task slots in core 0",
                 "hello.prg"]),
         ]

@@ -597,16 +597,30 @@ void serveWindowRead(u32 p) {
 }
 u8 echoBuf[2048];
 
+// The program with a window that the console's owner waits for (the shell,
+// for one it runs in the foreground); 0 when there is none. It never has
+// the console (PM-666), but Ctrl-C there stops it (PM-763).
+u32 waitedWindow() {
+    if (waitHeader[consoleOwner] == 0) return 0;
+    u32 p = waitTarget[consoleOwner];
+    if (!procWin[p]) return 0;
+    return p;
+}
+
 // Reads what console input has come (PM-640): Ctrl-\ always, and Ctrl-C
 // unless the foreground process is in raw mode, stop the foreground
-// process; the rest is kept for reads
+// process, or the one with a window it waits for; the rest is kept for reads
 void pollConsole() {
     while (inCount < InBytes && rawAvail()) {
         u32 c = rawGet();
-        u32 owner = consoleOwner;
-        if (c == 28 || (c == 3 && (procState[owner] == ProcFree ||
-                                   conMode[owner] == abi.PmConsoleNormal))) {
-            consoleStop(c);
+        u32 owner = waitedWindow();
+        bool stops = owner != 0;
+        if (!stops) {
+            owner = consoleOwner;
+            stops = procState[owner] == ProcFree || conMode[owner] == abi.PmConsoleNormal;
+        }
+        if (c == 28 || (c == 3 && stops)) {
+            consoleStop(c, owner);
         } else {
             inBuf[(inHead + inCount) % InBytes] = c;
             inCount = inCount + 1;
@@ -641,16 +655,15 @@ u32 conGet() {
     return c;
 }
 
-// Ctrl-C or Ctrl-\ at the console (PM-640): the first asks the foreground
-// process to stop, a second while it is stopping resets its core. With no
-// process running, it is only shown.
-void consoleStop(u32 c) {
+// Ctrl-C or Ctrl-\ at the console (PM-640): the first asks process `owner`
+// to stop, a second while it is stopping resets its core. With no process
+// running, it is only shown.
+void consoleStop(u32 c, u32 owner) {
     if (c == 3) {
         puts("^C\n");
     } else {
         puts("^\\\n");
     }
-    u32 owner = consoleOwner;
     if (procState[owner] == ProcFree) return;
     u32 job = procJob[owner];
     if (job == 0) {

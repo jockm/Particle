@@ -249,6 +249,8 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-760 | Credits that come after a route has changed are ignored by the network interface: an additive change in `hdl/particle`, made with the next bitstream that changes the interface, such as the one for `NI_RESET` ([boards.md](ParticleMan/boards.md), 4.5). | A |
 | PM-761 | `README.md` is updated, and the other documents are checked, once before AT 1.2, and again in a small check at the end of each phase of the Road to Action Tools. | A |
 | PM-762 | `road_to_ui.md` (windows over a serial link) moves to `Documentation/Archived`: ThinServer's windows do that job. Writing UI programs gets a guide of its own ([ui_programs.md](ParticleMan/ui_programs.md)). | B |
+| PM-763 | Ctrl-C at the console stops a program that has a window while the shell waits for it; one started with `&` or `run --window` isn't stopped (this changes PM-666). | A |
+| PM-764 | A proposal to the ThinServer team about a window's layout ([ThinServerWindowLayout.md](Proposals/InProgress/ThinServerWindowLayout.md)); the user sends it. | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 

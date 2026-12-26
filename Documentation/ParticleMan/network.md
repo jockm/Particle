@@ -38,7 +38,7 @@ A session is a window and a set of file handles. Session `1 + core number`: the 
 
 **As built (phase 8, step 4; PM-663 to 666).** A process's window is a terminal (ThinServer's console, `THINS_CAP_CONSOLE`) on session 1 + its process id: worker 2's is session 3, task 17's session 18. The kernel opens it (`SESSION_OPEN`, titled by the program's name, then `CONSOLE_ATTACH` with a reset) when the program asks (`PmCallWindow`, `particleman.window(title)`) or the shell runs it with `run --window` (`PmRunWindow`, PM-664); workers have no network of their own, so the kernel talks to ThinServer for every window, through the same driver. Files still go through the kernel's session (639). The kernel pings each window it keeps, with its own. In ThinServer's own window, a session's terminal opens with its "80x25 Console" button.
 
-* **Its writes and reads** go to the window and never to the console, each newline as CR LF; its reads are echoed there unless it is in raw mode. It is never the console's foreground (PM-666), and nothing mutes it.
+* **Its writes and reads** go to the window and never to the console, each newline as CR LF; its reads are echoed there unless it is in raw mode. It is never the console's foreground (PM-666), and nothing mutes it. Ctrl-C at the console stops it too while the console's owner, such as the shell, waits for it (PM-763).
 * **Keys typed in it** are its own: Ctrl-C and Ctrl-\ there stop it, as at the console (PM-666). Each `CONSOLE_RX` is acknowledged, and one sent again dropped, per session.
 * **When it ends** (PM-665) the window says `[ended: exit 0x...]` and stays open, so its output can still be read: until the person closes it, or the next program with a window on the same process id reuses the session (`SESSION_OPEN` starts it afresh). A program may close its window itself first (`PmCallWindowClose`, `ui.close()`; PM-707): `uimand`, `uimon` and `counter` do at their Quit, so a window of widgets doesn't outlast its program.
 * **Closing it** (ThinServer's `UI_EVT` `WINDOW_CLOSE`, acknowledged) closes the session. If its program still runs, the kernel asks it to stop, as a terminal that goes away stops what runs in it, and says so on the console (`worker 2: its window was closed, so it is asked to stop`). A window whose ping goes unanswered is taken as closed too.
@@ -83,7 +83,7 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 
 `fetch` gets a file from a web server with them ([programs.md](programs.md)). `make test-particleman-net` tests all this against servers of its own.
 
-Proposed (phase 8, step 5, and phase 12, steps 1 and 6), not yet sent to the ThinServer team:
+Proposed (phase 8, step 5, phase 12, steps 1 and 6, and PM-764), in one document for the ThinServer team: [ThinServer Window Layout, and Four Smaller Additions](../Proposals/InProgress/ThinServerWindowLayout.md):
 
 | Step | Addition | For | Status |
 |---|---|---|---|
@@ -91,6 +91,7 @@ Proposed (phase 8, step 5, and phase 12, steps 1 and 6), not yet sent to the Thi
 | 13 | In `NET_OPEN`, try each of the host's addresses, not only the first (`localhost` is often `::1` first, where few servers listen), and tell a name that isn't known from a connection refused (both are `IO_ERROR` today) | Connecting to a host by its name; saying what is wrong | Proposed |
 | 14 | Look names up and connect outside the network thread: until `NET_OPEN` is answered (up to 2 s, longer for a slow name lookup), no other request is, from any board | A board that isn't held up by another's connection | Proposed |
 | 12 | Send the host's real time zone in `TIME_GET`'s reply (today `tz_west` and `tz_minutes` are always 0) | Local times in `/boot/os/kernel.log`, which are UTC until then | Proposed |
+| 15 to 19 | A window's elements in the order they were sent; the layout hints and modes; groups that enclose their elements; one option of a choice marked at a time; the read-only and highlight flags, and a log's height | Windows that look as the program describes them ([ui_programs.md](ui_programs.md)) | Proposed (PM-764) |
 
 `thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
 

@@ -122,7 +122,7 @@ As built (phase 6, step 1): `firmware/particleman/kernel/kernel.act` loads a pro
 
 | Key | Normal mode (the default) | Raw mode |
 |---|---|---|
-| Ctrl-C | The kernel asks the foreground process to stop; a second press while it is stopping resets its core | Comes to the process as a byte (3), like any other key: a text editor's copy, say |
+| Ctrl-C | The kernel asks the foreground process to stop (or the one with a window that it waits for, PM-763); a second press while it is stopping resets its core | Comes to the process as a byte (3), like any other key: a text editor's copy, say |
 | Ctrl-\ | As Ctrl-C | As Ctrl-C in normal mode: the key the kernel always keeps, so a raw process that hangs can still be stopped from the keyboard |
 
 * **Asking for raw mode:** `PmCallConsoleMode` with `PmConsoleRaw` (`PmConsoleNormal` to go back); it returns the mode the process had. The mode is the process's own: it goes back to normal when the process ends. A program that wants Ctrl-C for itself uses raw mode; the shell does, so at its prompt Ctrl-C clears the line being typed (phase 7).

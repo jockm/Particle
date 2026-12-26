@@ -14,7 +14,7 @@ section 4.3 says (AT-714): another integer type (`enum Mode : u8`), `Mode.IDLE`,
 - Pure ASCII; CamelCase.
 - A program that doesn't use the new forms compiles byte for byte as before (`make particleman-bench-asm`, `diff -r`); `make bench-action` passes before the commit.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-725, ParticleMan's at PM-765 (PM-713, PM-763 and PM-764 open).
+- Questions: the Road to Action Tools' continue at AT-725, ParticleMan's at PM-765 (PM-713 open).
 
 ## Tasks
 - [ ] Read section 4.3 against the compiler; ask what it leaves open
@@ -25,6 +25,8 @@ section 4.3 says (AT-714): another integer type (`enum Mode : u8`), `Mode.IDLE`,
 - [ ] Record; archive; next step from ROADMAP.md (AT 1.3)
 
 ## Current State / Blockers
+- PM-763 (Ctrl-C at the console, for a program with a window): built, in the kernel; to be tested on the Mac and the board.
+- The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.
 - To do some time: in `cat <connection> | wc`, the first Ctrl-C stops `wc`, but the shell's `cat` needs a second one.

@@ -99,17 +99,17 @@ At the shell:
 
 | Type | What happens |
 |---|---|
-| `clicks` | It runs. The shell waits until it ends |
+| `clicks` | It runs. The shell waits until it ends. Ctrl-C stops it |
 | `& clicks` | It runs beside the shell, which gives its process id, such as `[2]` |
 | `kill 2` | It is asked to stop |
 
-The console's keys don't reach a program that has a window, so **Ctrl-C at the console doesn't stop it**. While the shell waits for it, stop it with its own Quit, or by closing its window. Ctrl-C does work in the window's own terminal, which the **80x25 Console** button opens. That terminal also shows what the program writes with `particleman.print`.
+Closing its window stops it too, and so does Ctrl-C in the window's own terminal, which the **80x25 Console** button opens. Other keys typed at the console don't reach a program that has a window. Its terminal also shows what the program writes with `particleman.print`.
 
 ## Where elements go
 
 * **ThinServer draws a tab's elements from top to bottom, in the order of their ids.** The order you add them in doesn't matter. So number them from top to bottom, and leave gaps (10, 20, 30) for elements you add later.
 * **Tabs are in the order of their ids too.** Use 1 for the first one: ThinServer makes a tab 1 itself, called "Main", and `ui.tab(1, ...)` gives it your title. If you don't use it, it stays there, empty.
-* **Each element gets a line of its own.** `ui.hint` (`Auto`, `NewRow`, `FullWidth`, `Compact`), `ui.tabLayout` and a group's columns are sent to ThinServer, but it doesn't act on them yet. Your program should look right without them.
+* **Each element gets a line of its own.** `ui.hint` (`Auto`, `NewRow`, `FullWidth`, `Compact`), `ui.tabLayout` and a group's columns are sent to ThinServer, but it doesn't act on them yet. Your program should look right without them. (We have [asked for this](../Proposals/InProgress/ThinServerWindowLayout.md), and for the order of the list in place of the ids'.)
 
 ## The elements
 
