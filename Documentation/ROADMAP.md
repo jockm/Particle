@@ -35,7 +35,7 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [x] 12.14 The ParticleMan cluster on psim's NoC model, its ring (PM-631, PM-759); tested on the Mac (25 Dec 2026).
 - [ ] The Road to Action Tools: the Particle tools written in Action (PM-755; Documentation/road_to_action_tools.md). After the tasks above, before the hardware ones. Its phase 1, the small language changes, in both compilers:
   - [x] AT 1.1 `++` and `--`; tested on the Mac (26 Dec 2026).
-  - [ ] AT 1.1b (ACTIVE.md) Compound assignment (`+=` and the others) only on numbers: today it also accepts arrays, strings, records, references, function values and `.len`, on both sides. AT-724: what about `bool`?
+  - [ ] AT 1.1b (ACTIVE.md) Compound assignment (`+=` and the others) only on numbers: today it also accepts arrays, strings, records, references, function values and `.len`, on both sides. On a `bool`, only `&=`, `|=` and `^=` (AT-724). Built; to be tested on the Mac.
   - [ ] AT 1.1c A library with an overloaded `pub` function builds once and is refused the next time: the compiler can't read back the name it wrote in the `.exports` file.
   - [ ] AT 1.2 Enums that name a type.
   - [ ] AT 1.3 Global strings.

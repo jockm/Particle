@@ -1085,6 +1085,9 @@ Every error is printed as `action: error: …`. A message about the program star
 | `Unexpected character '…'` | A character that is not part of Action, such as `#` from a C preprocessor line. |
 | `Unexpected token '…'` | A syntax error. |
 | `pointer type '…*' is not supported; Action has no pointers` | `T*` was used. `*x`, `&x` and `->` give similar messages. |
+| `'+=' cannot be used on …` | A compound operator on something that isn't a number, or one other than `&=`, `\|=` and `^=` on a `bool`. |
+| `'=' needs a variable, a field or an element on its left` | Something that can't hold a value was assigned to, such as `f() = 1;`. |
+| `'.len' of an array or a string cannot be changed` | `x.len = …`. |
 | `'x++;' is a statement of its own, and can't be used inside another one` | `++` or `--` was used in an expression, such as `a[i++]`. Write it on a line of its own. |
 | `'++' goes after its variable, as in 'x++;'` | `++x` was written. |
 | `'++' is only for a number, and '…' is …` | `++` or `--` on a `bool`, an array, a string, a value of a user-defined type, a reference or a function value. |
@@ -1865,7 +1868,9 @@ Only numbers are compared:
 
 ### Assignment
 
-`=` stores into a variable, field or array element, and yields the stored value. Chaining (`a = b = 0`) works. The right side is evaluated once. Compound operators load the target, apply the operation and store the result.
+`=` stores into a variable, field or array element, and yields the stored value. Chaining (`a = b = 0`) works. The right side is evaluated once. Compound operators load the target, apply the operation and store the result. The left side of `=` and of a compound operator is a variable, a field or an array element. The `.len` and `.capacity` of an array or a string cannot be changed.
+
+The two sides of a compound operator are numbers, as those of `+` are: `a += 1;` is an error for an array, a string, a value of a user-defined type, a reference or a function value, and so is one of those on the right. On a `bool` only `&=`, `|=` and `^=` work, as in `ok &= ready;`. They work on the bits, so their right side should be a `bool` too: with `u32 n = 6`, `ok &= n;` gives 0, and `ok &= bool(n);` keeps `ok`.
 
 `x++;` and `x--;` are the same as `x += 1;` and `x -= 1;`, and are described with the statements ([3.6](#36-statements)): they are not operators, and have no value.
 

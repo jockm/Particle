@@ -822,7 +822,11 @@ extension _CheckWalk on Checker {
     } else if (expr is CompoundAssignNode) {
       final opChar = expr.op.substring(0, expr.op.length - 1);
       _checkWritable(expr.lhs);
-      if (expr.isStep) _checkStepTarget(expr.lhs, opChar * 2);
+      if (expr.isStep) {
+        _checkStepTarget(expr.lhs, opChar * 2);
+      } else {
+        _checkCompoundOperands(expr);
+      }
       _checkFloatOperands(opChar, expr.lhs, expr.rhs);
       _checkCompoundConst(expr, opChar);
       _checkExpr(expr.rhs);
@@ -952,6 +956,7 @@ extension _CheckWalk on Checker {
     }
     final left = expr.left;
     final right = expr.right;
+    _checkIsTarget(left, '=');
     _checkWritable(left);
     final lk = _kindOf(left);
     final leftIsRef = lk == _Kind.reference ||
@@ -1472,8 +1477,13 @@ extension _CheckWalk on Checker {
     }
   }
 
-  /// `main`'s command line cannot be written to.
+  /// [target] can be written to: not a constant's values, `main`'s command
+  /// line or a built-in length.
   void _checkWritable(AstNode target) {
+    // No field has either name
+    if (target is MemberAccessNode && (target.member == 'len' || target.member == 'capacity')) {
+      throw CompileError("'.${target.member}' of an array or a string cannot be changed");
+    }
     var t = target;
     while (t is ArrayAccessNode || t is MemberAccessNode) {
       t = t is ArrayAccessNode ? t.base : (t as MemberAccessNode).expr;

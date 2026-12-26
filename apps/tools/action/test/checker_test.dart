@@ -761,10 +761,73 @@ void main() {
       ]) {
         expect(error(src), contains('is only for a number, and $what'), reason: src);
       }
-      expect(error('o.len++;'), contains("can't change an array's or a string's '.len'"));
       expect(error('zz++;'), contains("undefined identifier 'zz'"));
       expect(error('const string s = "x"; s++;'), contains('is a constant'));
       expect(error('p.v++; p.a[1]--; r[0].v++; o[2]++; s16 n; n--;'), isNull);
+    });
+    group('compound assignment', () {
+      const types = 'type P { u32 v; u8 a[4]; bool on; };\n'
+          'type F = fn(u32) -> u32;\n'
+          'u32 same(u32 a) { return a; }\n';
+      const ops = ['+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=', '>>='];
+      String? error(String src) => checkErrorOf(
+          '${types}void f(P p, ref P r[], u8 o[]) { $src }\nvoid main() { }\n');
+
+      test('is only for numbers, on both sides', () {
+        for (final op in ops) {
+          expect(error('o $op 1;'), contains("'$op' cannot be used on the array 'o'"));
+          expect(error('u32 x = 1; x $op o;'), contains("'$op' cannot be used on the array 'o'"));
+          expect(error('u32 x = 8; x $op 2;'), isNull);
+        }
+        for (final (src, what) in [
+          ('p += 1;', "the reference 'p'"),
+          ('P q; q += 1;', "the 'P' value 'q'"),
+          ('r[0] += 1;', 'the reference'),
+          ('p.a += 1;', "the array 'a'"),
+          ('u8 w[2][3]; w[1] += 1;', 'the array'),
+          ('string s[8]; s += 1;', "the string 's'"),
+          ('F g = same; g += 1;', "the function value 'g'"),
+          ('u32 x; x += "a";', 'the string'),
+          ('u32 x; x += same;', "the function value 'same'"),
+          ('u32 x; x += p;', "the reference 'p'"),
+        ]) {
+          expect(error(src), contains("'+=' cannot be used on $what"), reason: src);
+        }
+        expect(error('string s[8]; s[0] += 1; o[1] -= 2; r[0].v *= 3; u32 x; x += o.len;'), isNull);
+      });
+      test('changes only the bits of a bool (AT-724)', () {
+        for (final op in ops) {
+          for (final (src, name) in [('bool b; b $op 1;', "'b'"), ('p.on $op true;', "field 'on'")]) {
+            expect(
+                error(src),
+                const ['&=', '|=', '^='].contains(op)
+                    ? isNull
+                    : contains("'$op' cannot be used on a bool, as $name is"),
+                reason: src);
+          }
+        }
+        expect(error('bool b = true; u32 x; x += b;'), isNull);
+      });
+    });
+    test('an assignment needs something to store into', () {
+      for (final op in ['=', '+=']) {
+        for (final left in ['3', 'g()', '(x + 1)']) {
+          expect(
+              checkErrorOf('u32 x;\nu32 g() { return 1; }\nvoid main() { $left $op 1; }'),
+              contains("'$op' needs a variable, a field or an element on its left"));
+        }
+      }
+    });
+    test("an array's or a string's .len and .capacity cannot be changed", () {
+      for (final src in [
+        'o.len = 1;', 'o.len += 1;', 'o.len++;', 'string s[8]; s.len = 0;',
+        'u32 x[] = u32.createArray(4); x.len = 1;',
+      ]) {
+        expect(checkErrorOf('void f(u8 o[]) { $src }\nvoid main() { }'),
+            contains("'.len' of an array or a string cannot be changed"), reason: src);
+      }
+      expect(checkErrorOf('void main() { string s[8]; s.capacity = 4; }'),
+          contains("'.capacity' of an array or a string cannot be changed"));
     });
     test('Nonexistent method reference rejected', () {
       expect(checkErrorOf(calculator + '''void main() {

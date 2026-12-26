@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-725. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-723 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 can start.
+**Status.** Agreed: AT-709 to AT-724 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -642,11 +642,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-721 | A small `regex` package |
 | AT-722 | `pasm_lint`, `pasm`, `psim`, then `pbuild` and `action build` together, the compiler, then the language servers; `pbuild` stays a tool of its own (7.4) |
 | AT-723 | Tuples of any size: values past the fourth come back on the caller's stack (4.8) |
+| AT-724 | (26 December 2026) Compound assignment is only for numbers, on both sides; on a `bool`, only `&=`, `\|=` and `^=` work |
 
-### Open
-
-**AT-724.** Compound assignment is to accept only numbers, as `++` does (step AT 1.1b). What may be done to a `bool`?
-
-* **A.** (recommended) `&=`, `|=` and `^=` work on a `bool`; `+=`, `-=`, `*=`, `/=`, `%=`, `<<=` and `>>=` are errors.
-* **B.** All of them work, as today: the result is stored as 1 when it isn't zero.
-* **C.** None of them work.
+No questions are open.

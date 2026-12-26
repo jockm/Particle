@@ -75,15 +75,34 @@ extension _ExprRules on Checker {
   bool _isSignedCompound(Object lhsType, AstNode rhs) =>
       _isSignedName(lhsType) || _isSignedOperand(rhs);
 
+  /// The left side of assignment [op] is something that holds a value.
+  void _checkIsTarget(AstNode lhs, String op) {
+    if (lhs is VarAccessNode || lhs is ArrayAccessNode || lhs is MemberAccessNode) return;
+    throw CompileError("'$op' needs a variable, a field or an element on its left");
+  }
+
+  /// The two sides of `x += v;` and the other compound assignments are
+  /// numbers, as those of `x + v` are. Of a `bool`, only the bits are
+  /// changed (AT-724).
+  void _checkCompoundOperands(CompoundAssignNode e) {
+    final lhs = e.lhs;
+    _checkIsTarget(lhs, e.op);
+    if (lhs is VarAccessNode) _checkDefined(lhs.name);
+    for (final side in [lhs, e.rhs]) {
+      final k = _kindOf(side);
+      if (k != _Kind.scalar) {
+        throw CompileError("'${e.op}' cannot be used on the ${_kindWords(k, side)}");
+      }
+    }
+    if (_ctName(_getExprType(lhs).$1) == 'bool' && !const ['&=', '|=', '^='].contains(e.op)) {
+      throw CompileError("'${e.op}' cannot be used on a bool, as ${_targetName(lhs)} is; "
+          "only '&=', '|=' and '^=' can");
+    }
+  }
+
   /// The target of `x++;` or `x--;` ([op]) is one number.
   void _checkStepTarget(AstNode target, String op) {
     if (target is VarAccessNode) _checkDefined(target.name);
-    if (target is MemberAccessNode && (target.member == 'len' || target.member == 'capacity')) {
-      final (t, _) = _getExprType(target.expr);
-      if (structs[_ctName(t)]?.fields.containsKey(target.member) != true) {
-        throw CompileError("'$op' can't change an array's or a string's '.${target.member}'");
-      }
-    }
     final type = _ctName(_getExprType(target).$1);
     final kind = _kindOf(target);
     if (kind == _Kind.scalar && type != 'bool' && type != 'void') return;
