@@ -244,6 +244,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-756 | An `MBOX` handler in Action is written `mbox(N) name(u32 value, u32 source) { ... }`; `trap(N)` stays as it is. | A |
 | PM-757 | The kernel's own `MBOX` handler stays in assembly. | A |
 | PM-758 | Programs on workers get `mbox` handlers now, with a change in the workers' stub and a new bitstream. | B |
+| PM-759 | On psim's ring, a target of its own, `test-particleman-ring`, runs the boot, the shell, pipes, `kill` and the `mbox` program; the other tests keep the direct wires. | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 
@@ -265,7 +266,7 @@ Superseded from the proposal: the `list` command is now `ps`; `run` is replaced 
 | I and D caches, and a private DRAM region for each core on the Pano G2's two memory controllers, from `0x00000000`, with the boot image copied in from a small ROM at reset (617, 618) | HDL | Under way (phase 10, step 3): DDR2 tested on the board; the caches, the port arbiter and `memWait` (PM-709) built and tested in simulation. A cached worker synthesized: 10 cores in all (PM-710, replacing 615's count). The workers on DDR2, with the boot copy (618) and a register stage at each controller's port: the kernel test passes on the board (18 December 2026). Next: the full system (core 0 on DDR2 too, 8 workers). The memory is DDR2, two 16-bit controllers ([boards.md](ParticleMan/boards.md), 2); through the hard controllers (691) |
 | An SD-card controller for the ULX3S | HDL | Not started (the old proposal's [section 9](Proposals/Completed/ParticleMan.md#9-source-layout-configuration-and-build-plan)) |
 | The NoC's topology: a folded mesh, as Mr4 moved to (the one-way ring first, noc_design.md 374) | HDL, psim | To plan with the speed line (631) |
-| The ParticleMan cluster on psim's NoC model (the UDP device on the ring, then the mesh), instead of the direct `point_to_point_fifo` wiring | psim | Later (631). Until then `NI_CONFIG` works on `point_to_point_fifo` too: phase 6, step 1 |
+| The ParticleMan cluster on psim's NoC model, instead of the direct `point_to_point_fifo` wiring | psim | On the ring: built in phase 12, step 14 (`two_way_channels`, `make test-particleman-ring`; PM-631, PM-759). On the mesh: with the mesh |
 | Loading and unloading drivers from the shell (`driver load <path>`, `driver unload <name>`), with what happens to open files and current directories on a device that goes | Kernel, shell | Later (660): wanted |
 | Asynchronous calls for blocking drivers (ThinServer's first), so core 0 serves other workers during a round trip | Kernel, driver table | Built in phase 12, step 12 (PM-752; [kernel.md 6.3](ParticleMan/kernel.md#63-os-calls)) |
 | Handlers for `MBOX` traps in Action (they return with `RETI`, keeping every register) | Compiler | Built in phase 12, step 13 (PM-756), for `--type bare`, `--type os` and `--type program` (PM-758). The kernel's vector 2 stays in assembly (PM-757) |

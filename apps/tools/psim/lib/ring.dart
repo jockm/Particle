@@ -78,7 +78,13 @@ class RingNetwork {
   /// Core number -> router index, set by [connectMbox].
   Map<int, int> _byId = const {};
 
-  RingNetwork(List<ParticleCore> cores) {
+  /// The channels carry words both ways, as on ParticleMan's boards
+  /// ("two_way_channels", PM-631): FIFO.STAT on a routed channel gives the
+  /// words that have come and whether a write would be taken, and several
+  /// cores may be routed to one channel, which CONFIG gives to one at a time.
+  final bool twoWay;
+
+  RingNetwork(List<ParticleCore> cores, {this.twoWay = false}) {
     for (var i = 0; i < cores.length; i++) {
       final ni = RingInterface._(i, cores[i]).._net = this;
       nis.add(ni);
@@ -88,15 +94,57 @@ class RingNetwork {
   }
 
   /// Routes core [from]'s channel [ch] to core [to]'s channel [toCh]. A
-  /// receiving channel can have one sender only: credits are per link.
+  /// receiving channel can have one sender only: credits are per link. With
+  /// [twoWay], more may be routed to it; the first is the sender.
   void route(int from, int ch, int to, int toCh) {
     final receiver = nis[to];
     final existing = receiver._senders[toCh];
-    if (existing != null) {
+    if (existing != null && !twoWay) {
       throw StateError("channel $toCh of core $to already has a sender (core ${existing.$1})");
     }
     nis[from]._routes[ch] = (to, toCh);
+    if (existing != null) return;
     receiver._senders[toCh] = (from, ch);
+  }
+
+  /// Core [to]'s channel [toCh] returns its credits to core [from]'s channel
+  /// [ch], whether that is routed to it now or not ("rx" in a cluster file).
+  void sender(int to, int toCh, int from, int ch) {
+    nis[to]._senders[toCh] = (from, ch);
+  }
+
+  /// Core [i] was reset (NI_RESET): its queues are empty, what was on its way
+  /// to it is lost, and the links to and from it start again with their
+  /// credits. An MBOX to it that wasn't answered counts as answered.
+  void resetCore(int i) {
+    final ni = nis[i];
+    ni._queue.clear();
+    ni._control.clear();
+    ni._mboxOut = null;
+    ni._mboxRetryAt = null;
+    ni._owed.fillRange(0, 4, 0);
+    for (var j = 0; j < _links.length; j++) {
+      if (_links[j]?.dest == i) _links[j] = null;
+    }
+    for (final other in nis) {
+      other._queue.removeWhere((p) => p.dest == i && p.type != PacketType.config);
+      other._control.removeWhere((p) => p.dest == i);
+      if (other._mboxOut?.dest == i) {
+        other._mboxOut = null;
+        other._mboxRetryAt = null;
+      }
+      for (var ch = 0; ch < 4; ch++) {
+        if (other._routes[ch]?.$1 == i) other._credits[ch] = bufferWords;
+        if (other._senders[ch]?.$1 == i) other._owed[ch] = 0;
+      }
+    }
+    for (var ch = 0; ch < 4; ch++) {
+      final to = ni._routes[ch];
+      if (to == null) continue;
+      final sender = nis[to.$1]._senders[to.$2];
+      final held = sender == (i, ch) ? nis[to.$1].core.fifos[to.$2].length : 0;
+      ni._credits[ch] = bufferWords - held;
+    }
   }
 
   /// One cycle, after the cores have run theirs: every router takes the
@@ -204,9 +252,15 @@ class RingInterface implements NetworkPort {
   /// Words held: 256 minus the credits (words in flight, in the receiver's
   /// buffer, or read but not yet credited). Full: a write now wouldn't be
   /// taken (no credit, or the injection queue is full); FIFO.TRYW returns 0
-  /// then. Empty: every credit is back.
+  /// then. Empty: every credit is back. On a two-way channel the words and
+  /// empty are the receive buffer's, as in the hardware (NiStatus.both).
   @override
   int txStatus(int ch) {
+    if (_net.twoWay) {
+      final words = core.fifos[ch].length;
+      final full = _credits[ch] == 0 || _queue.length >= RingNetwork.injectionQueue;
+      return (words << 8) | (full ? 2 : 0) | (words == 0 ? 1 : 0);
+    }
     final held = RingNetwork.bufferWords - _credits[ch];
     final full = _credits[ch] == 0 || _queue.length >= RingNetwork.injectionQueue;
     return (held << 8) | (full ? 2 : 0) | (held == 0 ? 1 : 0);
@@ -301,7 +355,12 @@ class RingInterface implements NetworkPort {
         q.add(p.payload);
       case PacketType.credit:
         _credits[p.channel] += p.payload;
-        if (_credits[p.channel] > RingNetwork.bufferWords) {
+        // On a two-way channel, credits from the core routed to before may
+        // come after a CONFIG. The hardware counts them, in 9 bits, and so
+        // does this; a word lost by it stops the run above ("overflowed").
+        if (_net.twoWay) {
+          _credits[p.channel] &= 0x1FF;
+        } else if (_credits[p.channel] > RingNetwork.bufferWords) {
           throw StateError("ring: core $index's channel ${p.channel} has more credits than buffer");
         }
       case PacketType.flush:

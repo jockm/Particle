@@ -187,7 +187,10 @@ class Cluster {
 
     // FIFO routes and MBOX targets need every core. On a ring the cores are
     // in the order listed.
-    final ring = topology == "ring" ? RingNetwork(cores) : null;
+    final twoWay = json["two_way_channels"] ?? false;
+    if (twoWay is! bool) throw ClusterConfigError("two_way_channels must be true or false");
+    if (twoWay && topology != "ring") throw ClusterConfigError("two_way_channels is for the ring topology");
+    final ring = topology == "ring" ? RingNetwork(cores, twoWay: twoWay) : null;
 
     // ParticleMan's UDP device on a channel of a core (network.md, 11.2)
     final devices = <UdpDevice>[];
@@ -195,7 +198,6 @@ class Cluster {
       final spec = (coreList[i] as Map<String, dynamic>)["udp_device"];
       if (spec == null) continue;
       if (spec is! Map<String, dynamic>) throw ClusterConfigError("udp_device of core ${ids[i]} must be a JSON object");
-      if (ring != null) throw ClusterConfigError("core ${ids[i]}: a udp_device needs the point_to_point_fifo topology");
       final ch = _int(spec["channel"], "udp_device channel of core ${ids[i]}");
       if (ch < 0 || ch >= cores[i].fifos.length) {
         throw ClusterConfigError("core ${ids[i]}: udp_device channel $ch is out of range (0..${cores[i].fifos.length - 1})");
@@ -222,7 +224,6 @@ class Cluster {
       final spec = (coreList[i] as Map<String, dynamic>)["frame_device"];
       if (spec == null) continue;
       if (spec is! Map<String, dynamic>) throw ClusterConfigError("frame_device of core ${ids[i]} must be a JSON object");
-      if (ring != null) throw ClusterConfigError("core ${ids[i]}: a frame_device needs the point_to_point_fifo topology");
       final ch = _int(spec["channel"], "frame_device channel of core ${ids[i]}");
       if (ch < 0 || ch >= cores[i].fifos.length) {
         throw ClusterConfigError("core ${ids[i]}: frame_device channel $ch is out of range (0..${cores[i].fifos.length - 1})");
@@ -328,6 +329,22 @@ class Cluster {
           }
         }
       }
+      // On a ring with two-way channels, who sends to a channel at the start,
+      // when that core isn't routed to it yet: the ones a CONFIG gives in turn
+      final senders = (entry["fifo_connections"] as Map?)?["rx"];
+      if (twoWay && ring != null && senders is List) {
+        for (final sender in senders) {
+          final ch = _int(sender["channel"], "rx channel of core ${ids[i]}");
+          final source = _int(sender["source_core"], "source_core of core ${ids[i]}");
+          final sch = _int(sender["source_channel"] ?? ch, "source_channel of core ${ids[i]}");
+          final f = byId[source];
+          if (f == null) throw ClusterConfigError("core ${ids[i]}: source_core $source does not exist");
+          if (ch < 0 || ch >= cores[i].fifos.length || sch < 0 || sch >= cores[f].txRoutes.length) {
+            throw ClusterConfigError("core ${ids[i]}: rx channel $ch from channel $sch is out of range (0..${cores[i].fifos.length - 1})");
+          }
+          ring.sender(i, ch, f, sch);
+        }
+      }
       // MBOX target: named, or the other core of a pair
       final named = entry["mbox_target"];
       int? target;
@@ -411,7 +428,6 @@ class Cluster {
     final niReset = json["ni_reset"] ?? false;
     if (niReset is! bool) throw ClusterConfigError("ni_reset must be true or false");
     if (niReset) {
-      if (ring != null) throw ClusterConfigError("ni_reset needs the point_to_point_fifo topology");
       if (!byId.containsKey(0)) throw ClusterConfigError("ni_reset needs a core 0, which resets the others");
       for (var i = 0; i < cores.length; i++) {
         cores[i].onReset = ids[i] == 0
@@ -438,6 +454,7 @@ class Cluster {
       core.write8(base + i, bytes[i]);
     }
     core.reset();
+    ring?.resetCore(index);
     core.inWait = false;
     regs.forEach((r, v) => core.r[r] = v);
     resets++;
