@@ -212,11 +212,11 @@ def main(argv):
             # shell waits for it, but not one beside the shell (PM-763)
             ("worker 2: exit 0x00000000", "uimon\n", None),
             ("worker 2: started", "\x03", lambda: wait_update(3, "workers in use", 60)),
-            ("worker 2: stopped", "& uimon\n", None),
+            ("worker 2: stopped", "& uimon\n", lambda: closes("Ctrl-C at the console", 1)),
             ("[2]", "\x03", lambda: wait_update(3, "workers in use", 60)),
             ("", "ps\n", lambda: time.sleep(1)),
             ("uimon [WIN]", "kill 2\n", None),
-            ("worker 2: stopped", "ps\n", None),
+            ("worker 2: stopped", "ps\n", lambda: closes("kill", 2)),
             ("task slots in core 0\n", "ls /boot/prog\n", lambda: relay.forget(1)),
             # The listing and the message come in either order: the message
             # comes when the request that finds the session gone is answered
@@ -254,6 +254,17 @@ def main(argv):
             time.sleep(1.0)
             quit_closes("uimon", lambda: relay.event(3, 1, 7, 1))
 
+        def closes(what, count):
+            # A window with widgets closes when its program is stopped
+            # (PM-765): `count` of them, since uimon's Quit
+            deadline = time.time() + 30
+            while relay.closed.get(3, 0) < after_quits[0] + count:
+                if time.time() > deadline:
+                    not_closed.append(what)
+                    return
+                time.sleep(0.1)
+        after_quits = [0]
+
         def quit_closes(name, send_quit):
             # Clicks the program's Quit: its window should close (ui.close,
             # PM-707), not stay as PM-665 keeps others
@@ -265,6 +276,7 @@ def main(argv):
                     not_closed.append(name)
                     return
                 time.sleep(0.1)
+            after_quits[0] = relay.closed.get(3, 0)
         not_closed = []
 
         def wait_update(session, text, seconds):
@@ -380,7 +392,7 @@ def main(argv):
             print("[FAIL] the window the person closed should be closed (SESSION_CLOSE)")
             ok = False
         if not_closed:
-            print(f"[FAIL] Quit should close the window (ui.close, PM-707): {not_closed}")
+            print(f"[FAIL] Quit, Ctrl-C and kill should close a window with widgets (PM-707, PM-765): {not_closed}")
             ok = False
         if "[ended: exit 0x00000003]" in win3:
             print("[FAIL] counter's window should close at its Quit, not say it ended")

@@ -81,7 +81,7 @@ What to notice:
 * **Check what `ui.show()` returns.** It isn't 0 when there is no window, for example because ThinServer isn't there.
 * **`ui.next(e)` waits for an event** and returns 0. It returns something else when the program is asked to stop, so the loop ends by itself.
 * **`ui.setText` changes one element.** You don't send the list again.
-* **Call `ui.close()` before you end at your own Quit.** Without it the window stays open after the program, so that its last contents can be read.
+* **Call `ui.close()` before you end at your own Quit.** Without it the window stays open after the program, so that its last contents can be read. When Ctrl-C or `kill` stops the program, ParticleMan closes the window itself.
 
 ## Building it
 
@@ -99,9 +99,9 @@ At the shell:
 
 | Type | What happens |
 |---|---|
-| `clicks` | It runs. The shell waits until it ends. Ctrl-C stops it |
+| `clicks` | It runs. The shell waits until it ends. Ctrl-C stops it, and its window closes |
 | `& clicks` | It runs beside the shell, which gives its process id, such as `[2]` |
-| `kill 2` | It is asked to stop |
+| `kill 2` | It is asked to stop, and its window closes |
 
 Closing its window stops it too, and so does Ctrl-C in the window's own terminal, which the **80x25 Console** button opens. Other keys typed at the console don't reach a program that has a window. Its terminal also shows what the program writes with `particleman.print`.
 
@@ -337,7 +337,7 @@ u32 main() {
 | A change doesn't show | The id is wrong, or another tab is current. ThinServer doesn't report a wrong id |
 | Two options are marked | The program didn't give every option the new value |
 | Some clicks are lost | The program was busy, and more than 4 events came |
-| The window stays after the program | It ended without `ui.close()` |
+| The window stays after the program | It ended by itself, without `ui.close()` |
 
 ## Where to look next
 

@@ -61,6 +61,18 @@ const _builtinMembers = {
   'copyFrom': 'Copies the fields of another value of the same type (one without references): `a.copyFrom(b)`.',
 };
 
+/// The methods of a channel end (`@T c`, `T@ c`). They never wait; `x = @c`
+/// and `c @= x` do.
+const _channelMembers = {
+  'trySend': 'If there is room, sends `x` and gives true; otherwise false. `c @= x;` waits for room.',
+  'tryRecv': 'If a message is waiting, puts it in `x` and gives true; otherwise false. `x = @c;` waits for one.',
+  'count': 'How many whole messages are waiting.',
+  'ready': 'True if a message is waiting (`@T`), or if there is room for one (`T@`).',
+};
+
+/// True for the type of a channel end, `@u32` or `u32@`
+bool _isEnd(String type) => type.startsWith('@') || type.endsWith('@');
+
 /// The part of an expression before the word at the cursor: names joined
 /// by `.`, each with the number of `[...]` indexes after it.
 class Chain {
@@ -290,6 +302,10 @@ class Features {
         final b = _builtinMembers[word];
         return b == null ? null : _code('.$word') + b;
       }
+      if (_isEnd(base.type)) {
+        final m = _channelMembers[word];
+        return m == null ? null : _code('.$word') + m;
+      }
       if (base.isTypeName) {
         final st = index.staticsOf(base.type)[word];
         if (st != null) return _describeAll(st.first);
@@ -440,7 +456,7 @@ class Features {
       final dims = d.dimExprs.isNotEmpty
           ? (d.arrayDims != null ? d.arrayDims!.map((n) => '[$n]').join() : '[...]')
           : (d.isPtr ? '[]' : '');
-      return '${d.isFast ? 'fast ' : ''}${d.isVolatile && d.boundAddr == null ? 'volatile ' : ''}${d.typeName} ${s.name}$dims'
+      return '${d.isFast ? 'fast ' : ''}${d.isVolatile && d.boundAddr == null ? 'volatile ' : ''}${s.type} ${s.name}$dims'
           '${d.boundAddr != null ? ' @ 0x${d.boundAddr!.toRadixString(16).toUpperCase()}' : ''}';
     }
     return '${s.type ?? '?'} ${s.name}${s.isArray ? '[]' : ''}';
@@ -457,7 +473,7 @@ class Features {
     final f = s.decl as FuncDeclNode;
     final params = [
       for (final p in f.params)
-        if (p.name != 'this') '${p.type} ${p.name}${p.isOpenArr ? '[]' : ''}'
+        if (p.name != 'this') '${p.chanType?.written ?? p.type} ${p.name}${p.isOpenArr ? '[]' : ''}'
     ].join(', ');
     if (f.isTask) return 'task ${s.name}($params)';
     if (f.trapExpr != null) {
@@ -706,6 +722,13 @@ class Features {
           add('create', _ciMethod, '${base.type}.create()', _builtinMembers['create']);
         }
         add('createArray', _ciMethod, '${base.type}.createArray(N)', _builtinMembers['createArray']);
+        return items;
+      }
+      // A channel end's methods; `@=` and `@` send and receive
+      if (_isEnd(base.type)) {
+        for (final m in base.type.startsWith('@') ? ['tryRecv', 'count', 'ready'] : ['trySend', 'ready']) {
+          add(m, _ciMethod, m.startsWith('try') ? '$m(x)' : '$m()', _channelMembers[m]);
+        }
         return items;
       }
       if (base.isArray || base.type == 'string') {

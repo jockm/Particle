@@ -27,9 +27,9 @@ void print_dec(u32 v) {
 }
 
 u32 main() {
-    in chan<u32> squares = chan<u32>.input(1);
-    in chan<u32> counts = chan<u32>.input(2);
-    out chan<u32> jobs = chan<u32>.output(3);
+    @u32 squares = chan.input(1);
+    @u32 counts = chan.input(2);
+    u32@ jobs = chan.output(3);
     u32 ok = 1;
 
     u32 sent = 0;           // jobs handed out
@@ -42,12 +42,12 @@ u32 main() {
     while (answers < Jobs || counting) {
         rounds = rounds + 1;
         select {
-        case jobs.send(sent + 1) if (sent < Jobs):
+        case jobs @= sent + 1 if (sent < Jobs):
             sent = sent + 1;
-        case squares.recv(u32 sq):
+        case u32 sq = @squares:
             sumSq = sumSq + sq;
             answers = answers + 1;
-        case counts.recv(u32 n) if (counting):
+        case u32 n = @counts if (counting):
             if (n == Done) {
                 counting = false;
                 break;          // leaves the select
@@ -70,9 +70,9 @@ u32 main() {
     u32 x = 0;
     u32 took = 0;
     select {
-    case squares.recv(x):
+    case x = @squares:
         took = 1;
-    case counts.recv(x):
+    case x = @counts:
         took = 2;
     default:
         took = 3;
@@ -80,16 +80,16 @@ u32 main() {
     if (took != 3) ok = 0;
 
     // A guard that is false leaves its case out, even when it is ready
-    jobs.send(0);           // the squarer answers 0, then stops
+    jobs @= 0;           // the squarer answers 0, then stops
     while (squares.count() == 0) {
     }
     select {
-    case squares.recv(x) if (false):
+    case x = @squares if (false):
         took = 4;
     default:
         took = 5;
     }
-    if (took != 5 || squares.recv() != 0) ok = 0;
+    if (took != 5 || @squares != 0) ok = 0;
 
     if (ok == 1) {
         print_str("CSP L2 OK\n");

@@ -274,6 +274,35 @@ void main() {
       await c.close();
     });
 
+    test('a channel end is shown as it is written, with its methods', () async {
+      const src = 'type Job { u32 id; }\nu32 one(@u32 from, Job@ to) {\n    Job j;\n    to @= j;\n'
+          '    return @from;\n}\nu32 main() {\n    Job@ jobs = chan.output(1);\n    @u32 back = chan.input(2);\n'
+          '    if (back.ready()) return 1;\n    if (jobs.ready()) return 2;\n    return one(back, jobs);\n}\n';
+      final c = await TestClient.start({'chan.act': src});
+      await c.open('chan.act');
+      Future<String> hoverAt(String what) async {
+        final (l, ch) = find(src, what);
+        final h = asMap(await c.result('textDocument/hover', c.at('chan.act', l, ch)));
+        return asMap(h['contents'])['value'] as String;
+      }
+
+      Future<List<Object?>> labelsAfter(String what) async {
+        final (l, ch) = find(src, what);
+        final r = await c.result('textDocument/completion', c.at('chan.act', l, ch + what.indexOf('.') + 1));
+        final items = r is List ? r : asMap(r)['items'] as List;
+        return [for (final i in items) asMap(i)['label']];
+      }
+
+      expect(await hoverAt('jobs = '), contains('Job@ jobs'));
+      expect(await hoverAt('back = '), contains('@u32 back'));
+      expect(await hoverAt('from;'), contains('@u32 from'));
+      expect(await hoverAt('one(back'), contains('u32 one(@u32 from, Job@ to)'));
+      expect(await hoverAt('ready()) return 1'), contains('a message is waiting'));
+      expect(await labelsAfter('back.ready'), equals(['tryRecv', 'count', 'ready']));
+      expect(await labelsAfter('jobs.ready'), equals(['trySend', 'ready']));
+      await c.close();
+    });
+
     test('hover inside and after a lambda', () async {
       const src = 'type Op = fn(u8) -> u8;\nvoid main() {\n    u32 total = 1;\n'
           '    Op f = fn(u8 val) -> u8 { return val + 1; };\n    total += 2;\n}\n';

@@ -6,7 +6,7 @@
 // core:
 //
 //   network farm {
-//       chan<u32> job1, res1;
+//       chan u32 job1, res1;
 //       core 0: boss(job1, res1);
 //       core 1: worker(job1, res1);
 //   }
@@ -201,7 +201,7 @@ NetworkPlan? planNetwork(ProgramNode program, ClusterSize size) {
       }
       final c = chans[chanName]!;
       if (c.elem != t.elem) {
-        throw CompileError("${place.loc}: channel '$chanName' is chan<${c.elem}>, and parameter "
+        throw CompileError("${place.loc}: channel '$chanName' carries ${c.elem}, and parameter "
             "'${param.name}' of '${f.name}' is ${t.shown}");
       }
       final number = ends.length + 1;
@@ -222,10 +222,10 @@ NetworkPlan? planNetwork(ProgramNode program, ClusterSize size) {
   }
   for (final c in net.chans) {
     if (!senders.containsKey(c.name)) {
-      throw CompileError("${c.loc}: channel '${c.name}' has no sender: give it to an out end");
+      throw CompileError("${c.loc}: channel '${c.name}' has no sender: give it to a sending end (${c.elem}@)");
     }
     if (!receivers.containsKey(c.name)) {
-      throw CompileError("${c.loc}: channel '${c.name}' has no receiver: give it to an in end");
+      throw CompileError("${c.loc}: channel '${c.name}' has no receiver: give it to a receiving end (@${c.elem})");
     }
   }
   cores.sort((a, b) => a.core.compareTo(b.core));
@@ -274,9 +274,8 @@ void lowerNetwork(ProgramNode program, ClusterSize size, {int? core, bool needCo
       args.add('__netArg$i');
       continue;
     }
-    final dir = end.isIn ? 'in' : 'out';
-    text.writeln('    $dir chan<${end.elem}> __netEnd$i = '
-        'chan<${end.elem}>.${end.isIn ? 'input' : 'output'}(${end.number});');
+    text.writeln('    ${ChanType(end.isIn, end.elem).written} __netEnd$i = '
+        'chan.${end.isIn ? 'input' : 'output'}(${end.number});');
     args.add('__netEnd$i');
   }
   text.writeln('    ${mine.process}(${args.join(', ')});');
@@ -311,8 +310,7 @@ void lowerProcessImage(ProgramNode program, String name) {
   final args = <String>[];
   for (var i = 0; i < f.params.length; i++) {
     final t = f.params[i].chanType!;
-    text.writeln('    ${t.isIn ? 'in' : 'out'} chan<${t.elem}> __procEnd$i = '
-        'chan<${t.elem}>.${t.isIn ? 'input' : 'output'}(${2 + i});');
+    text.writeln('    ${t.written} __procEnd$i = chan.${t.isIn ? 'input' : 'output'}(${2 + i});');
     args.add('__procEnd$i');
   }
   text.writeln('    $name(${args.join(', ')});');

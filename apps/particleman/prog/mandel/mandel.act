@@ -65,18 +65,18 @@ void compute(Job j, Row r) {
 
 // On another worker: computes each row it is given and sends it back,
 // until it is told to stop, which it answers with a row Stop
-process rows(in chan<Job> jobs, out chan<Row> results) {
+process rows(@Job jobs, Row@ results) {
     Job j;
     Row r;
     while (true) {
-        jobs.recv(j);
+        j = @jobs;
         if (j.row == Stop) {
             r.row = Stop;
-            results.send(r);
+            results @= r;
             return;
         }
         compute(j, r);
-        results.send(r);
+        results @= r;
     }
 }
 
@@ -146,10 +146,10 @@ u32 main() {
     // A channel each way to each process: the program keeps the out end of
     // one and the in end of the other, a half of channel 2 each for the
     // first, of 3 for the second (PM-708)
-    (out chan<Job> toA, in chan<Job> aJobs) = chan<Job>.create();
-    (out chan<Row> aResults, in chan<Row> fromA) = chan<Row>.create();
-    (out chan<Job> toB, in chan<Job> bJobs) = chan<Job>.create();
-    (out chan<Row> bResults, in chan<Row> fromB) = chan<Row>.create();
+    (Job@ toA, @Job aJobs) = chan.create();
+    (Row@ aResults, @Row fromA) = chan.create();
+    (Job@ toB, @Job bJobs) = chan.create();
+    (Row@ bResults, @Row fromB) = chan.create();
     bool haveA = want >= 2 && spawn rows(aJobs, aResults);
     bool haveB = want >= 3 && spawn rows(bJobs, bResults);
     u32 workers = 1;
@@ -164,18 +164,18 @@ u32 main() {
     while (got < H) {
         makeJob(next);
         select {
-        case toA.send(job) if (haveA && !aBusy && next < H):
+        case toA @= job if (haveA && !aBusy && next < H):
             aBusy = true;
             next += 1;
-        case toB.send(job) if (haveB && !bBusy && next < H):
+        case toB @= job if (haveB && !bBusy && next < H):
             bBusy = true;
             next += 1;
-        case fromA.recv(done):
+        case done = @fromA:
             keep(1);
             aBusy = false;
             got += 1;
             printReady();
-        case fromB.recv(done):
+        case done = @fromB:
             keep(2);
             bBusy = false;
             got += 1;
@@ -196,12 +196,12 @@ u32 main() {
     // The processes stop, each answering, so their lines come before ours
     job.row = Stop;
     if (haveA) {
-        toA.send(job);
-        fromA.recv(done);
+        toA @= job;
+        done = @fromA;
     }
     if (haveB) {
-        toB.send(job);
-        fromB.recv(done);
+        toB @= job;
+        done = @fromB;
     }
 
     for (u32 r : 0..H) {

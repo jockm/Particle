@@ -1222,8 +1222,7 @@ extension _CheckWalk on Checker {
         _checkArgValue(expr.args[1], ParamSig(elem, false, false));
       case 'recv':
         if (!scalar) {
-          throw CompileError("recv() gives a scalar; a message of $elem is received into a "
-              'value: c.recv(x)');
+          throw recordInExpression(elem);
         }
       case 'recvInto':
       case 'tryRecv':
@@ -1232,7 +1231,7 @@ extension _CheckWalk on Checker {
         _checkLvalue(x);
         final (t, isPtr) = _getExprType(x);
         if (isPtr || cleanName(t) != elem) {
-          throw CompileError("${op.op == 'tryRecv' ? 'tryRecv' : 'recv'}(x): x must be a $elem, "
+          throw CompileError("${op.op == 'tryRecv' ? 'tryRecv(x)' : 'x = @c'}: x must be a $elem, "
               'the channel\'s message type');
         }
     }
@@ -1247,13 +1246,13 @@ extension _CheckWalk on Checker {
       if (_chanScalars.contains(t)) return 1;
       final td = _typeDefs[t];
       if (td == null || seen.contains(t)) {
-        throw CompileError("chan<$elem>: a message is a scalar (u8 to u32, s8 to s32, bool) or a "
+        throw CompileError("a channel of $elem: a message is a scalar (u8 to u32, s8 to s32, bool) or a "
             "type of them; '$t' is not");
       }
       var bytes = 0;
       for (final f in td.fields) {
         if (f.isPtr || f.isArrayRef || f.isRefArray || cleanName(f.type) == 'string') {
-          throw CompileError("chan<$elem>: a message carries values, never references, and "
+          throw CompileError("a channel of $elem: a message carries values, never references, and "
               "'$t.${f.name}' is one");
         }
         var n = 1;
@@ -1267,7 +1266,7 @@ extension _CheckWalk on Checker {
     }
 
     if (words(elem, {}) > 64) {
-      throw CompileError("chan<$elem>: a message is at most 64 words (a quarter of a channel's "
+      throw CompileError("a channel of $elem: a message is at most 64 words (a quarter of a channel's "
           'buffer), so a sender never waits for room that cannot come');
     }
   }

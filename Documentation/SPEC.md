@@ -75,7 +75,7 @@ Full reference: `Documentation/action-language-guide.md`
 - **Zero Page:** `fast` globals (scalars/refs only) live in zero page (`0x0004`-`0x00FF` bare; `0x0028`-`0x00F3` ParticleMan workers).
 - **Packages & Targets:** `package main;` + `action.json` module name enables package imports (`pub` visibility). `//act:build particle|llvm|macos|linux|windows` filters whole files; `COMPILER_TARGET_*` / `COMPILER_OS_*` constants filter branches.
 - **Tasks (`protokernel`):** `task f(State t)` where `State`'s first field is `u16 lc;`. Locals do not survive `yield`/`waitUntil`.
-- **CSP (Particle only):** `in chan<T>`, `out chan<T>` (value types <= 64 words), `select`, `process`, `network`, and ParticleMan `spawn` (`chan<T>.create()`, max 2 channel ends on worker channels 2-3).
+- **CSP (Particle only):** channel ends `@T c` (receives) and `T@ c` (sends) (value types <= 64 words), `x = @c;`, `c @= x;`, `select`, `process`, `network`, and ParticleMan `spawn` (`(T@ a, @T b) = chan.create();`, max 2 channel ends on worker channels 2-3).
 - **Intrinsics:** `trap(N)`, `readFifo`/`writeFifo`/`tryReadFifo`, `peek8/16/32`, `poke8/16/32`, `callAddr`, `asm("...")`, `osCall(call, a2, a3, a4)`.
 
 ### 3.1 Grammar (EBNF, from the parser: `apps/tools/action/lib/src/parser.dart`)
@@ -98,7 +98,7 @@ top         ::= "pub" top                          (* visible outside the packag
                                                              (* MBOX handler: u32 value, u32 source *)
               | "task" IDENT "(" params ")" block            (* coroutine, returns u16 *)
               | "process" IDENT "(" params ")" block         (* CSP layer 4 *)
-              | "network" IDENT "{" { "chan" "<" type ">" IDENT { "," IDENT } ";"
+              | "network" IDENT "{" { "chan" type IDENT { "," IDENT } ";"
                                     | "core" expr ":" IDENT "(" [ args ] ")" ";" } "}"
               | "ref" type IDENT [ "[" [ constexpr ] "]" ] ";"  (* ref global / ref array *)
               | [ "volatile" ] [ "inline" ] ( funcdecl | vardecl ) ;
@@ -117,7 +117,7 @@ init        ::= "{" [ ( IDENT ":" ival | ival ) { "," ( IDENT ":" ival | ival ) 
 ival        ::= expr | init ;
 type        ::= "u8" | "s8" | "u16" | "s16" | "u32" | "s32" | "u64" | "s64"
               | "f32" | "f64" | "bool" | "string" | "void" | [ "type" ] IDENT
-              | ( "in" | "out" ) "chan" "<" type ">" ;   (* a channel end: var or param only *)
+              | "@" type | type "@" ;                     (* a channel end, receiving | sending: var or param only *)
 
 block       ::= "{" { stmt } "}" ;
 stmt        ::= block | ";"
@@ -126,8 +126,7 @@ stmt        ::= block | ";"
               | "for" "(" type IDENT ":" expr ".." expr ")" stmt   (* the only for: up by 1, end excluded *)
               | "switch" "(" expr ")" stmt                    (* body holds case labels *)
               | "case" expr ":" | "default" ":"               (* no fallthrough; continue falls *)
-              | "select" "{" { "case" IDENT "." ( "recv" "(" ( type IDENT | expr ) ")"
-                                              | "send" "(" expr ")" )
+              | "select" "{" { "case" ( IDENT "@=" expr | [ ( type IDENT | expr ) "=" ] "@" IDENT )
                                [ "if" "(" expr ")" ] ":" { stmt } }
                          [ "default" ":" { stmt } ] "}"
               | "return" [ expr ] ";" | "return" "(" expr "," expr { "," expr } ")" ";"
@@ -137,6 +136,7 @@ stmt        ::= block | ";"
               | "(" target { "," target } ")" "=" expr ";"     (* tuple; target: _ | name | type name [ "[" "]" ] *)
               | [ "volatile" ] [ "const" ] vardecl | "ref" type IDENT [ "[" [ constexpr ] "]" ] ";"
               | expr ( "++" | "--" ) ";"                       (* a variable, field or element: += 1, -= 1 *)
+              | expr "@=" expr ";"                             (* send on a channel end *)
               | expr ";" ;
 
 expr        ::= or [ ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) expr ] ;
@@ -147,7 +147,7 @@ bits        ::= shift { ( "&" | "|" | "^" ) shift } ;     (* one level, ABOVE co
 shift       ::= add { ( "<<" | ">>" ) add } ;
 add         ::= mul { ( "+" | "-" ) mul } ;
 mul         ::= unary { ( "*" | "/" | "%" ) unary } ;
-unary       ::= ( "-" | "~" | "!" ) unary | postfix ;   (* no * &; a--b is a - (-b) *)
+unary       ::= ( "-" | "~" | "!" ) unary | "@" postfix | postfix ;   (* @c: receive; no * &; a--b is a - (-b) *)
 postfix     ::= primary { "." IDENT [ "(" [ args ] ")" ] | "[" expr "]"
                         | "[" [ expr ] ".." [ expr ] "]"   (* slice *)
                         | "(" [ args ] ")" } ;              (* call a function value *)
@@ -157,12 +157,12 @@ primary     ::= INT | HEX | BIN | FLOAT | CHAR | STRING | "true" | "false"
               | scalar "(" expr ")"                        (* conversion; scalar = a number type or bool *)
               | "sizeof" "(" ( type | expr ) ")"
               | "fn" [ IDENT ] "(" params ")" [ "->" type ] block   (* lambda *)
-              | "chan" "<" type ">" "." ( "create" "(" ")" | ( "input" | "output" ) "(" expr ")" )
+              | "chan" "." ( "create" "(" ")" | ( "input" | "output" ) "(" expr ")" )
               | "spawn" IDENT "(" [ args ] ")"
               | "(" expr ")" ;
 ```
 
-**Notes:** numbers allow `_` between digits (`0x`, `0b`, decimal; floats with `.` or `e`). Comments are `//` and `/* */`; a file's `//act:build` line selects targets. Built-in methods: `T.create(field: v, ...)`, `T.createArray(n)`, `string.create(n)`, `x.destroy()`, `x.resize(n)`, `x.exists()`, `x.unset()`, `x.sameAs(y)`, `x.copyFrom(y)`, and on channel ends `recv`, `send`, `ready`. Compound assignment, `++` and `--` are for numbers only; on a `bool`, only `&=`, `|=` and `^=` work. The left side of an assignment is a variable, a field or an element, never `.len` or `.capacity`. `process`, `network`, `task`, `select`, `spawn`, `chan`, `core`, `trap` and `mbox` are identifiers, keywords only in these places. There is no `struct` (use `type`) and no pointer syntax.
+**Notes:** numbers allow `_` between digits (`0x`, `0b`, decimal; floats with `.` or `e`). Comments are `//` and `/* */`; a file's `//act:build` line selects targets. Built-in methods: `T.create(field: v, ...)`, `T.createArray(n)`, `string.create(n)`, `x.destroy()`, `x.resize(n)`, `x.exists()`, `x.unset()`, `x.sameAs(y)`, `x.copyFrom(y)`, and on channel ends `tryRecv`, `trySend`, `ready`, `count`. Compound assignment, `++` and `--` are for numbers only; on a `bool`, only `&=`, `|=` and `^=` work. The left side of an assignment is a variable, a field or an element, never `.len` or `.capacity`. `process`, `network`, `task`, `select`, `spawn`, `chan`, `core`, `trap` and `mbox` are identifiers, keywords only in these places. There is no `struct` (use `type`) and no pointer syntax.
 
 ---
 

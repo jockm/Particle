@@ -1,0 +1,116 @@
+// apps/act/csp/l4_forms.act
+//act:build particle
+// The forms of the channels' syntax (AT-725 to AT-728) that the other tests
+// don't use: a record declared from a message, messages dropped, numbers of
+// several sizes, a number received inside an expression, and records in a
+// select. A network of two cores: the sender sends, the checker checks.
+// Prints "CSP FORMS OK" when all of it is right.
+
+type Pair {
+    u32 a;
+    s32 b;
+}
+
+void print_str(string s) {
+    for (u32 i : 0..s.len) {
+        writeFifo(0, s[i]);
+    }
+}
+
+void sendPair(Pair@ to, u32 a, s32 b) {
+    Pair p;
+    p.a = a;
+    p.b = b;
+    to @= p;
+}
+
+process sender(Pair@ pairs, u32@ numbers, @u8 go) {
+    // Declared, dropped, and into a variable that is there
+    sendPair(pairs, 1, -1);
+    sendPair(pairs, 2, -2);
+    sendPair(pairs, 3, -3);
+    // Dropped as the only statement of an if and of a for
+    sendPair(pairs, 4, 0);
+    sendPair(pairs, 5, 0);
+    sendPair(pairs, 6, 0);
+    sendPair(pairs, 7, -7);
+    // Dropped, then used inside expressions
+    numbers @= 100;
+    numbers @= 20;
+    numbers @= 3;
+    numbers @= 4;
+    // The select's, one at a time, as the checker asks
+    for (u32 i : 0..6) {
+        u8 which = @go;
+        if (which == 'p') {
+            sendPair(pairs, i, s32(i) * -10);
+        } else {
+            numbers @= i;
+        }
+    }
+}
+
+process checker(@Pair pairs, @u32 numbers, u8@ go) {
+    u32 bad = 0;
+
+    Pair p = @pairs;
+    if (p.a != 1 || p.b != -1) bad |= 1;
+    @pairs;
+    p = @pairs;
+    if (p.a != 3 || p.b != -3) bad |= 2;
+    if (bad == 0) @pairs;
+    for (u32 i : 0..2) @pairs;
+    Pair q = @pairs;
+    if (q.a != 7 || q.b != -7 || p.a != 3) bad |= 4;
+
+    @numbers;
+    u32 n = 2;
+    n += @numbers * 2 + @numbers;           // 2 + 20 * 2 + 3
+    u32 at[2];
+    at[1] = @numbers;
+    if (n != 45 || at[1] != 4) bad |= 8;
+
+    // Six rounds: a pair, or a number, and which of the cases took it
+    u32 seen = 0;
+    for (u32 i : 0..6) {
+        if (i % 2 == 0) {
+            go @= 'p';
+        } else {
+            go @= 'n';
+        }
+        select {
+        case Pair r = @pairs if (i == 0):
+            if (r.a != 0 || r.b != 0) bad |= 16;
+            seen |= 1;
+        case q = @pairs if (i == 2):
+            if (q.a != 2 || q.b != -20) bad |= 32;
+            seen |= 2;
+        case @pairs if (i == 4):
+            seen |= 4;
+        case u16 small = @numbers if (i == 1):
+            if (small != 1) bad |= 64;
+            seen |= 8;
+        case at[0] = @numbers if (i == 3):
+            if (at[0] != 3) bad |= 128;
+            seen |= 16;
+        case @numbers if (i == 5):
+            seen |= 32;
+        }
+    }
+    if (seen != 63) bad |= 256;
+
+    if (bad == 0) {
+        print_str("CSP FORMS OK\n");
+    } else {
+        print_str("CSP FORMS FAILED\n");
+    }
+}
+
+network forms {
+    chan Pair pairs;
+    chan u32 numbers;
+    chan u8 go;
+
+    core 0: checker(pairs, numbers, go);
+    core 1: sender(pairs, numbers, go);
+}

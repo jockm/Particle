@@ -99,9 +99,9 @@ class Parser {
   }
 
   /// The channel type of the last type parsed, until a declaration takes it
-  /// (CSP layer 1): `in chan<T>` and `out chan<T>` parse as u32 (the channel
-  /// number) with this set. A channel type left untaken is one in a place
-  /// that can't hold a channel end.
+  /// (CSP layer 1): `@T` and `T@` parse as u32 (the channel number) with this
+  /// set. A channel type left untaken is one in a place that can't hold a
+  /// channel end.
   ChanType? _lastChan;
   String? _lastChanLoc;
 
@@ -120,32 +120,56 @@ class Parser {
     }
   }
 
-  /// `chan<T>`, after `in` or `out`, or in `chan<T>.input(n)`: T
-  String _parseChanElem() {
-    final chanTok = consume('IDENT', 'chan');
-    if (peek().val != '<') {
-      throw CompileError("${chanTok.loc}: 'chan' takes its message type in < >: chan<u32>");
-    }
-    consume();
-    final elem = parseType();
-    _noChanLeft();
-    final close = consume();
-    if (close.val != '>') {
-      throw CompileError("${close.loc}: expected '>' after chan's message type, got '${close.val}'");
-    }
-    return elem;
-  }
-
-  String parseType() {
-    _noChanLeft();
+  /// The syntax before AT-725 (`in chan<T>`, `out chan<T>`, `chan<T>`): what
+  /// to write now
+  void _rejectOldChan() {
     final t = peek();
     if ((t.val == 'in' || t.val == 'out') && ahead(1).val == 'chan' && ahead(2).val == '<') {
-      consume();
-      final elem = _parseChanElem();
-      _lastChan = ChanType(t.val == 'in', elem);
-      _lastChanLoc = t.loc;
-      return 'u32';
+      throw CompileError("${t.loc}: a channel end is written '@T name' (it receives) or "
+          "'T@ name' (it sends), such as '${t.val == 'in' ? '@u32 jobs' : 'u32@ jobs'}'");
     }
+    if (t.type == 'IDENT' && t.val == 'chan' && ahead(1).val == '<') {
+      throw CompileError("${t.loc}: 'chan' takes no '< >': the message type comes from the "
+          "declaration, as in '(u32@ a, @u32 b) = chan.create();' or '@u32 c = chan.input(1);', "
+          "and a network's channels are 'chan u32 a, b;'");
+    }
+  }
+
+  /// True where a type that starts a declaration begins: `u32 x`, `Job j`,
+  /// `@u32 c`, `@Job c`, `Job@ c`. Not at `@c`, which receives.
+  bool _atTypedName() {
+    var i = 0;
+    if (peek().val == '@') i = 1;
+    final t = ahead(i);
+    if ([..._primitiveTypes, 'string', 'type'].contains(t.val)) return true;
+    if (t.type != 'IDENT') return false;
+    return ahead(i + 1).type == 'IDENT' || (i == 0 && ahead(1).val == '@');
+  }
+
+  /// A type: `T`, or a channel end's (AT-725), `@T` (it receives) or `T@`
+  /// (it sends)
+  String parseType() {
+    _noChanLeft();
+    _rejectOldChan();
+    final t = peek();
+    final isIn = t.val == '@';
+    if (isIn) consume();
+    final elem = _parsePlainType();
+    if (peek().val == '@') {
+      final at = consume('PUNCT', '@');
+      if (isIn) {
+        throw CompileError("${at.loc}: a channel end receives ('@$elem') or sends ('$elem@'), not both");
+      }
+    } else if (!isIn) {
+      return elem;
+    }
+    _lastChan = ChanType(isIn, elem);
+    _lastChanLoc = t.loc;
+    return 'u32';
+  }
+
+  String _parsePlainType() {
+    final t = peek();
     if (t.val == 'type') {
       consume();
       final sName = consume('IDENT').val;
@@ -524,7 +548,7 @@ class Parser {
       return decl;
     }
 
-    // network name { chan<T> a, b; core N: proc(a, b); } (CSP layer 4)
+    // network name { chan T a, b; core N: proc(a, b); } (CSP layer 4)
     if (peek().val == 'network' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' &&
         ahead(2).val == '{') {
       if (isInline || isVolatile) {
@@ -997,7 +1021,7 @@ class Parser {
   //     }
   //     next = pick (round robin: the case after the chosen one goes first)
   //     switch (pick) {               // break leaves, as in a switch
-  //       case k + 1: T v; end.recv(v); body   (or end.send(value); body)
+  //       case k + 1: T v; v = @end; body   (or end @= value; body)
   //       case n + 1: the default's body
   //     }
   //   }
@@ -1030,37 +1054,47 @@ class Parser {
         continue;
       }
       if (t.val != 'case') {
-        throw CompileError("${t.loc}: a select holds cases ('case end.recv(x):', "
-            "'case end.send(v):') and a default");
+        throw CompileError("${t.loc}: a select holds cases ('case x = @c:', "
+            "'case c @= v:') and a default");
       }
       consume();
-      final chanTok = consume('IDENT');
-      consume('PUNCT', '.');
-      final opTok = consume('IDENT');
-      if (opTok.val != 'recv' && opTok.val != 'send') {
-        throw CompileError("${opTok.loc}: a select case is a recv or a send, not '${opTok.val}'");
-      }
-      consume('PUNCT', '(');
+      final at = peek();
+      final Token chanTok;
+      var op = 'recv';
       AstNode? arg;
       String? declType;
       String? declName;
-      final at = peek();
-      if (opTok.val == 'recv' &&
-          ([..._primitiveTypes, 'string'].contains(at.val) || knownTypes.contains(at.val) ||
-              (at.type == 'IDENT' && ahead(1).type == 'IDENT'))) {
+      if (_atTypedName()) {
+        // case T x = @c:
         declType = parseType();
         _noChanLeft();
         declName = consume('IDENT').val;
-      } else if (peek().val != ')') {
-        arg = parseExpr();
-      }
-      consume('PUNCT', ')');
-      if (opTok.val == 'recv' && arg == null && declName == null) {
-        throw CompileError("${opTok.loc}: a select's recv puts the message somewhere: "
-            "'case ${chanTok.val}.recv(u32 v):' or 'case ${chanTok.val}.recv(x):'");
-      }
-      if (opTok.val == 'send' && arg == null) {
-        throw CompileError("${opTok.loc}: send takes the message");
+        chanTok = _selectRecv(at);
+      } else if (at.val == '@') {
+        // case @c: takes a message and drops it
+        chanTok = _selectRecv(at, assigned: false);
+      } else {
+        // case c @= v:  or  case x = @c:
+        if (at.type == 'IDENT' && ahead(1).val == '.' &&
+            const ['recv', 'send'].contains(ahead(2).val) && ahead(3).val == '(') {
+          final c = at.val;
+          throw CompileError(ahead(2).val == 'send'
+              ? "${at.loc}: a select case sends with '@=': 'case $c @= v:'"
+              : "${at.loc}: a select case receives with '@': 'case x = @$c:' or 'case u32 x = @$c:'");
+        }
+        final left = parseLogicalOr();
+        if (peek().val == '@=') {
+          if (at.type != 'IDENT' || left is! VarAccessNode) {
+            throw CompileError("${at.loc}: '@=' sends on a channel end, a variable");
+          }
+          consume();
+          chanTok = at;
+          op = 'send';
+          arg = parseExpr();
+        } else {
+          arg = left;
+          chanTok = _selectRecv(at);
+        }
       }
       AstNode? guard;
       if (peek().val == 'if') {
@@ -1072,7 +1106,7 @@ class Parser {
       consume('PUNCT', ':');
       final body = _selectBody();
       _noSelectContinue(body);
-      cases.add((chan: chanTok.val, op: opTok.val, arg: arg, declType: declType,
+      cases.add((chan: chanTok.val, op: op, arg: arg, declType: declType,
           declName: declName, guard: guard, body: body, loc: chanTok.loc));
     }
     consume('PUNCT', '}');
@@ -1125,16 +1159,15 @@ class Parser {
       final c = cases[k];
       sw.add(CaseLabelNode(IntLitNode(k + 1))..loc = c.loc);
       if (c.op == 'send') {
-        sw.add(ExprStmtNode(CallNode(methodCallName('send'), [v(c.chan), c.arg!])..loc = c.loc));
+        sw.add(ExprStmtNode(CallNode(methodCallName(chanSendOp), [v(c.chan), c.arg!])..loc = c.loc));
       } else {
-        AstNode target;
+        AstNode? target = c.arg;
         if (c.declName != null) {
           sw.add(VarDeclNode(c.declType!, false, c.declName!)..loc = c.loc);
           target = v(c.declName!);
-        } else {
-          target = c.arg!;
         }
-        sw.add(ExprStmtNode(CallNode(methodCallName('recv'), [v(c.chan), target])..loc = c.loc));
+        final got = CallNode(methodCallName(chanRecvOp), [v(c.chan)])..loc = c.loc;
+        sw.add(ExprStmtNode(target == null ? got : (BinaryOpNode('=', target, got)..loc = c.loc)));
       }
       sw.add(c.body);
     }
@@ -1146,6 +1179,18 @@ class Parser {
     return BlockNode(stmts)..loc = selTok.loc;
   }
 
+  /// A select case's `= @c` (or `@c` on its own): c
+  Token _selectRecv(Token at, {bool assigned = true}) {
+    if ((assigned && peek().val != '=') || (!assigned && peek().val != '@') ||
+        (assigned && ahead(1).val != '@')) {
+      throw CompileError("${at.loc}: a select case receives or sends: 'case x = @c:', "
+          "'case u32 x = @c:' or 'case c @= v:'");
+    }
+    if (assigned) consume();
+    consume('PUNCT', '@');
+    return consume('IDENT');
+  }
+
   NetworkNode _parseNetwork() {
     final netTok = consume('IDENT', 'network');
     final name = consume('IDENT').val;
@@ -1154,8 +1199,11 @@ class Parser {
     final places = <({AstNode core, String process, List<AstNode> args, String loc})>[];
     while (peek().val != '}') {
       final t = peek();
-      if (t.val == 'chan' && ahead(1).val == '<') {
-        final elem = _parseChanElem();
+      if (t.val == 'chan' && t.type == 'IDENT') {
+        _rejectOldChan();
+        consume();
+        final elem = parseType();
+        _noChanLeft();
         while (true) {
           final n = consume('IDENT');
           chans.add((name: n.val, elem: elem, loc: n.loc));
@@ -1179,7 +1227,7 @@ class Parser {
         consume('PUNCT', ';');
         places.add((core: core, process: proc.val, args: args, loc: t.loc));
       } else {
-        throw CompileError("${t.loc}: a network holds its channels ('chan<u32> a, b;') and its "
+        throw CompileError("${t.loc}: a network holds its channels ('chan u32 a, b;') and its "
             "cores ('core 1: worker(a, b);')");
       }
     }
@@ -1437,7 +1485,7 @@ class Parser {
             if ([..._primitiveTypes, 'string'].contains(pTok.val) ||
                 knownTypes.contains(pTok.val)) {
               isDecl = true;
-            } else if (pTok.type == 'IDENT' && ahead(1).type == 'IDENT') {
+            } else if (_atTypedName()) {
               isDecl = true;
             }
 
@@ -1497,9 +1545,7 @@ class Parser {
     if (tok.val == 'ref' && !isConst && !isVolatile) {
       return _parseRefArrayDecl(consume());
     }
-    if ([..._primitiveTypes, 'string'].contains(tok.val) ||
-        tok.val == 'type' ||
-        (tok.type == 'IDENT' && ahead(1).type == 'IDENT')) {
+    if (_atTypedName()) {
       final tName = parseType();
       _rejectPointerType(tName);
       final name = consume('IDENT').val;
@@ -1511,6 +1557,13 @@ class Parser {
     }
     _stmtStart = pos;
     final expr = parseExpr();
+    if (peek().val == '@=') {
+      // c @= x; sends x on c
+      final sendTok = consume();
+      final node = CallNode(methodCallName(chanSendOp), [expr, parseExpr()])..loc = sendTok.loc;
+      consume('PUNCT', ';');
+      return ExprStmtNode(node);
+    }
     final stepTok = peek();
     if (_atStep()) {
       // x++; is x += 1;
@@ -1559,8 +1612,13 @@ class Parser {
   }
 
   AstNode parseAssignment() {
+    final start = pos;
     final node = parseLogicalOr();
     final tok = peek();
+    if (tok.val == '@=' && start != _stmtStart) {
+      throw CompileError("${tok.loc}: 'c @= x;' is a statement of its own, "
+          "and can't be used inside another one");
+    }
     if (tok.val == '=') {
       consume();
       final rhs = parseAssignment();
@@ -1661,6 +1719,11 @@ class Parser {
     }
     if (t.val == '+' && _isDoubled()) {
       throw CompileError("${t.loc}: '++' goes after its variable, as in 'x++;'");
+    }
+    if (t.val == '@') {
+      // @c: the next message of c
+      consume();
+      return CallNode(methodCallName(chanRecvOp), [parsePostfix()])..loc = t.loc;
     }
     if (['-', '~', '!'].contains(t.val)) {
       final op = consume().val;
@@ -1866,29 +1929,27 @@ class Parser {
 
   AstNode _parsePrimary() {
     final tok = peek();
-    // chan<T>.input(n), chan<T>.output(n): an end of the channel numbered n
-    // (CSP layer 1), until networks and spawn hand them out
-    if (tok.val == 'chan' && tok.type == 'IDENT' && ahead(1).val == '<') {
-      final elem = _parseChanElem();
+    // chan.input(n), chan.output(n): an end of the channel numbered n (CSP
+    // layer 1), and chan.create() (layer 5): a channel, both its ends, its
+    // number from the OS. The message type comes from the declaration they
+    // are given to (AT-727); the channel pass fills it in.
+    _rejectOldChan();
+    if (tok.val == 'chan' && tok.type == 'IDENT' && ahead(1).val == '.' &&
+        const ['create', 'input', 'output'].contains(ahead(2).val) && ahead(3).val == '(') {
+      consume();
       consume('PUNCT', '.');
-      final which = consume('IDENT');
-      if (which.val == 'create') {
-        // CSP layer 5: a channel, both its ends; its number comes from the OS
-        consume('PUNCT', '(');
+      final which = consume('IDENT').val;
+      consume('PUNCT', '(');
+      if (which == 'create') {
         consume('PUNCT', ')');
         final node = CallNode(chanCreateName, [])..loc = tok.loc;
-        chanOps[node] = ChanOp('create', ChanType(false, elem));
+        chanOps[node] = const ChanOp('create', ChanType(false, ''));
         return node;
       }
-      if (which.val != 'input' && which.val != 'output') {
-        throw CompileError("${which.loc}: a channel end is made with chan<$elem>.input(n) or "
-            "chan<$elem>.output(n), and a channel with chan<$elem>.create()");
-      }
-      consume('PUNCT', '(');
       final n = parseExpr();
       consume('PUNCT', ')');
       final node = CallNode(chanCallName('make'), [n])..loc = tok.loc;
-      chanOps[node] = ChanOp('make', ChanType(which.val == 'input', elem));
+      chanOps[node] = ChanOp('make', ChanType(which == 'input', ''));
       return node;
     }
     // spawn worker(a, b) (CSP layer 5): starts a process on a free worker

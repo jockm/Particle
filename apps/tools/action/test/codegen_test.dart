@@ -673,10 +673,11 @@ void main() {
   });
 
   group('channels (CSP layer 1)', () {
-    test('an end is its channel number; its methods are FIFO instructions', () {
-      final asm = compileSource('type Job { u32 id; s32 x; }\n'
-          '${wrapMain('out chan<u32> o = chan<u32>.output(1); in chan<Job> i = chan<Job>.input(2); '
-              'Job j; o.send(5); i.recv(j); bool b = i.tryRecv(j); u32 n = i.count();')}');
+    const ends = 'u32@ o = chan.output(1); @Job i = chan.input(2); @u32 n = chan.input(3); Job j; ';
+    String prog(String body) => 'type Job { u32 id; s32 x; }\n${wrapMain('$ends$body')}';
+
+    test('an end is its channel number; its operations are FIFO instructions', () {
+      final asm = compileSource(prog('o @= 5; j = @i; bool b = i.tryRecv(j); u32 k = i.count();'));
       expect(asm, contains('FIFO.STAT'));
       expect(asm, contains('FIFO.W  R1, R2'));
       expect(asm, contains('FIFO.R  R1, R2'));
@@ -686,66 +687,127 @@ void main() {
       expect(compileSource(wrapMain('u32 x = 1;')), isNot(contains('FIFO.STAT')));
     });
 
+    test('a number received is a value; a record goes into a variable', () {
+      compileSource(prog('u32 s = @n + @n * 2; s += @n; if (@n == 3) s = 1; while (@n != 0) { } s = -@n;'));
+      compileSource(prog('Job k = @i; j = @i;'));
+      expect(compileErrorOf(prog('u32 s = (@i).id;')), isNotNull);
+      expect(compileErrorOf('type J { u32 a; }\nu32 f(J x) { return x.a; }\n'
+              'u32 main() { @J c = chan.input(1); return f(@c); }'),
+          contains("a message of J goes into a variable, and can't be used inside an expression"));
+      expect(compileErrorOf(prog('u32 s = 1 + @i;')), contains('a message of Job goes into a variable'));
+      expect(compileErrorOf(prog('type Job k; u32 s = 0; s = @i;')), contains('x must be a Job'));
+    });
+
+    test('@c; drops a message', () {
+      expect('FIFO.R '.allMatches(compileSource(prog('@n;'))).length, 1);
+      final asm = compileSource(prog('@i; if (o.ready()) @i; else @i; while (i.ready()) @i; for (u32 k : 0..3) @i;'));
+      expect('of 2, dropped'.allMatches(asm).length, 10);
+    });
+
+    test("'@=' and '@' share their character with addresses", () {
+      compileSource('u32 REG @ 0x8000;\nu32@ gone;\n@u32 got;\n'
+          '${wrapMain('gone = chan.output(1); got = chan.input(2); u32 here @ 0x8010; here = @got; gone @= here; REG = @got; gone@=REG;here=@got;')}');
+    });
+
+    test('an end given on takes its type from where it goes', () {
+      compileSource('void f(u32@ o) { o @= 1; }\n${wrapMain('f(chan.output(1)); u32@ a; a = chan.output(2); u32@ b = a;')}');
+      expect(compileErrorOf(wrapMain('u32 x = chan.input(1);')), contains('this is a receiving end'));
+      expect(compileErrorOf(wrapMain('chan.input(1);')), contains("can't be a statement"));
+      compileSource(wrapMain('u32 chan = 3; chan = chan + 1;'));
+    });
+
     test('an end is used only as one', () {
-      expect(compileErrorOf('u32 main() { in chan<u32> c = chan<u32>.input(1); c.send(3); return 0; }'),
-          contains('send sends: in chan<u32> receives'));
-      expect(compileErrorOf('u32 main() { out chan<u32> c = chan<u32>.output(1); u32 x = c; return x; }'),
-          contains("a channel end can't be given to 'x'"));
-      expect(compileErrorOf('u32 main() { in chan<u32> c = chan<u8>.input(1); return 0; }'),
-          contains("'c' is in chan<u32>, and this is in chan<u8>"));
-      expect(compileErrorOf('void f(out chan<u32> o) { o.send(1); }\n'
-              'u32 main() { in chan<u32> c = chan<u32>.input(1); f(c); return 0; }'),
-          contains("argument 1 of 'f' is out chan<u32>, and this is in chan<u32>"));
-      expect(compileErrorOf('u32 main() { out chan<u32> c = chan<u32>.output(1); c = c + 1; return 0; }'),
-          contains("can't be an operand of '+'"));
-      expect(compileErrorOf('type P { in chan<u32> c; }\nu32 main() { return 0; }'),
+      expect(compileErrorOf(prog('n @= 3;')), contains("'n @= x' sends, and 'n' is a receiving end (@u32)"));
+      expect(compileErrorOf(prog('u32 x = @o;')), contains("'@o' receives, and 'o' is a sending end (u32@)"));
+      expect(compileErrorOf(prog('u32 x = n;')), contains("a channel end can't be given to 'x', which isn't one; use 'x = @n'"));
+      expect(compileErrorOf(prog('o = 3;')), contains("use 'o @= x'"));
+      expect(compileErrorOf(prog('o @= n;')), contains("'n' is a receiving end (@u32)"));
+      expect(compileErrorOf(prog('@n = 3;')), contains("'@n' receives; to send, write 'n @= x;'"));
+      expect(compileErrorOf(prog('u32 x = 1; x @= 3;')), contains("'@=' sends on a channel end, a variable declared 'T@ c', and 'x' is not one"));
+      expect(compileErrorOf(prog('u32 x = 1; x = @x;')), contains("'@' receives from a channel end, a variable declared '@T c', and 'x' is not one"));
+      expect(compileErrorOf(prog('u32 x = (o @= 3);')), contains('is a statement of its own'));
+      expect(compileErrorOf(prog('if (o @= 3) { }')), contains('is a statement of its own'));
+      expect(compileErrorOf(prog('@u32 c = chan.output(1);')),
+          contains("'c' is a receiving end (@u32), and this is a sending end (u32@)"));
+      expect(compileErrorOf(prog('@u32 c = i;')),
+          contains("'c' is a receiving end (@u32), and this is a receiving end (@Job)"));
+      expect(compileErrorOf('void f(u32@ o) { o @= 1; }\n'
+              'u32 main() { @u32 c = chan.input(1); f(c); return 0; }'),
+          contains("argument 1 of 'f' is a sending end (u32@), and this is a receiving end (@u32)"));
+      expect(compileErrorOf(prog('o = o + 1;')), contains("can't be an operand of '+'"));
+      expect(compileErrorOf('type P { @u32 c; }\nu32 main() { return 0; }'),
           contains('a channel end can be a variable or a parameter'));
+      expect(compileErrorOf(prog('@u32@ c;')), contains("receives ('@u32') or sends ('u32@'), not both"));
+    });
+
+    test('the syntax before AT-725 says what to write', () {
+      expect(compileErrorOf(wrapMain('in chan<u32> c = chan<u32>.input(1);')), contains("such as '@u32 jobs'"));
+      expect(compileErrorOf('void f(out chan<u32> c) { }\n${wrapMain('')}'), contains("such as 'u32@ jobs'"));
+      expect(compileErrorOf(wrapMain('@u32 c = chan<u32>.input(1);')), contains("'chan' takes no '< >'"));
+      expect(compileErrorOf(prog('o.send(3);')), contains("a message is sent with '@=': 'o @= x;'"));
+      expect(compileErrorOf(prog('u32 x = n.recv();')), contains("a message is received with '@': 'x = @n;'"));
+      expect(compileErrorOf(prog('i.recv(j);')), contains("'x = @i;'"));
+      expect(compileErrorOf(prog('select { case n.recv(u32 x): }')), contains("'case x = @n:'"));
+      expect(compileErrorOf(prog('select { case o.send(1): }')), contains("'case o @= v:'"));
+      expect(compileErrorOf('network n { chan<u32> a; }'), contains("'chan u32 a, b;'"));
+    });
+
+    test('a type of the program may have a send and a recv of its own', () {
+      compileSource('type P { u32 x; }\nvoid P.send(u32 v) { this.x = v; }\nu32 P.recv() { return this.x; }\n'
+          '${wrapMain('P p; p.send(3); u32 r = p.recv();')}');
     });
 
     test('a message carries values only', () {
       expect(compileErrorOf('type R { u32 a; u32 b[]; }\n'
-              'u32 main() { in chan<R> c = chan<R>.input(1); return 0; }'),
+              'u32 main() { @R c = chan.input(1); return 0; }'),
           contains("a message carries values, never references, and 'R.b' is one"));
     });
   });
 
   group('select (CSP layer 2)', () {
-    const ends = 'in chan<u32> a = chan<u32>.input(1); in chan<u32> b = chan<u32>.input(2); '
-        'out chan<u32> o = chan<u32>.output(3); u32 n = 0; bool more = true; ';
+    const ends = '@u32 a = chan.input(1); @u32 b = chan.input(2); '
+        'u32@ o = chan.output(3); u32 n = 0; bool more = true; ';
 
     test('a select polls its ends and runs the chosen case', () {
-      final asm = compileSource(wrapMain('${ends}select { case a.recv(u32 x): n = x; '
-          'case b.recv(n) if (more): more = false; break; case o.send(n + 1): n = 0; }'));
+      final asm = compileSource(wrapMain('${ends}select { case u32 x = @a: n = x; '
+          'case n = @b if (more): more = false; break; case o @= n + 1: n = 0; }'));
       expect(asm, contains('FIFO.STAT'));
       expect(asm, contains('FIFO.R'));
       expect(asm, contains('FIFO.W'));
     });
 
+    test('a case may drop its message, or take a record', () {
+      compileSource(wrapMain('${ends}select { case @a: n = 1; case @b if (more): n = 2; }'));
+      compileSource('type J { u32 a; u32 b; }\n${wrapMain('@J c = chan.input(1); J k; u32 v[2]; '
+          '@u32 d = chan.input(2); select { case J j = @c: k.a = j.b; case k = @c: k.b = 1; case @c: k.b = 2; '
+          'case v[1] = @d: v[0] = 1; case k.a = @d: k.b = 3; }')}');
+    });
+
     test('a default, and a select that is an ordinary name elsewhere', () {
-      compileSource(wrapMain('${ends}select { case a.recv(n): n = n + 1; default: n = 9; }'));
+      compileSource(wrapMain('${ends}select { case n = @a: n = n + 1; default: n = 9; }'));
       compileSource(wrapMain('u32 select = 3; select = select + 1;'));
     });
 
     test('a select is checked', () {
       expect(compileErrorOf(wrapMain('${ends}select { }')), contains('a select needs at least one case'));
       expect(compileErrorOf(wrapMain('${ends}select { case a.count(): n = 1; }')),
-          contains("a select case is a recv or a send, not 'count'"));
-      expect(compileErrorOf(wrapMain('${ends}select { case a.recv(): n = 1; }')),
-          contains("a select's recv puts the message somewhere"));
-      expect(compileErrorOf(wrapMain('${ends}select { case a.send(1): n = 1; }')),
-          contains('send sends: in chan<u32> receives'));
+          contains('a select case receives or sends'));
+      expect(compileErrorOf(wrapMain('${ends}select { case n = 3: n = 1; }')),
+          contains('a select case receives or sends'));
+      expect(compileErrorOf(wrapMain('${ends}select { case a @= 1: n = 1; }')),
+          contains("'a @= x' sends, and 'a' is a receiving end (@u32)"));
       expect(compileErrorOf(wrapMain('${ends}select { default: n = 1; default: n = 2; }')),
           contains('a select has one default'));
-      expect(compileErrorOf(wrapMain('${ends}while (more) { select { case a.recv(n): continue; } }')),
+      expect(compileErrorOf(wrapMain('${ends}while (more) { select { case n = @a: continue; } }')),
           contains("continue directly in a select's case"));
     });
   });
 
   group('networks (CSP layer 4)', () {
-    const procs = 'process w(in chan<u32> a, out chan<u32> b) { b.send(a.recv()); }\n'
-        'process q(out chan<u32> a, in chan<u32> b, u32 k) { a.send(k); u32 x = b.recv(); }\n'
+    const procs = 'process w(@u32 a, u32@ b) { b @= @a; }\n'
+        'process q(u32@ a, @u32 b, u32 k) { a @= k; u32 x = @b; }\n'
         'void f() { }\n';
-    const net = '${procs}network n { chan<u32> x, y; core 0: q(x, y, 3); core 1: w(x, y); }';
+    const net = '${procs}network n { chan u32 x, y; core 0: q(x, y, 3); core 1: w(x, y); }';
 
     test("a core's image is its process, called with its ends", () {
       final asm = compileSource(net, core: 1);
@@ -764,23 +826,23 @@ void main() {
 
     test('a network is checked', () {
       String? err(String body) => compileErrorOf('${procs}network n { $body }', core: 0);
-      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 0: w(x, y);'), contains("core 0 already runs 'q'"));
-      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 9: w(x, y);'), contains('the cluster has cores 0 to 4, not 9'));
-      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 1: f();'), contains("'f' is a function; a network places processes"));
-      expect(err('chan<u32> x, y; core 0: q(x, y); core 1: w(x, y);'), contains("process 'q' takes 3 arguments, and is given 2"));
-      expect(err('chan<u32> x, y; core 0: q(x, y, 3); core 1: w(y, x);'), contains("channel 'y' already has its receiver"));
-      expect(err('chan<u32> x, y, z; core 0: q(x, y, 3); core 1: w(x, y);'), contains("channel 'z' has no sender"));
-      expect(err('chan<u8> x; chan<u32> y; core 0: q(x, y, 3); core 1: w(x, y);'),
-          contains("channel 'x' is chan<u8>, and parameter 'a' of 'q' is out chan<u32>"));
-      expect(err('chan<u32> x, y; core 0: q(x, y, x); core 1: w(x, y);'), contains("'x' is a channel, and parameter 'k'"));
+      expect(err('chan u32 x, y; core 0: q(x, y, 3); core 0: w(x, y);'), contains("core 0 already runs 'q'"));
+      expect(err('chan u32 x, y; core 0: q(x, y, 3); core 9: w(x, y);'), contains('the cluster has cores 0 to 4, not 9'));
+      expect(err('chan u32 x, y; core 0: q(x, y, 3); core 1: f();'), contains("'f' is a function; a network places processes"));
+      expect(err('chan u32 x, y; core 0: q(x, y); core 1: w(x, y);'), contains("process 'q' takes 3 arguments, and is given 2"));
+      expect(err('chan u32 x, y; core 0: q(x, y, 3); core 1: w(y, x);'), contains("channel 'y' already has its receiver"));
+      expect(err('chan u32 x, y, z; core 0: q(x, y, 3); core 1: w(x, y);'), contains("channel 'z' has no sender"));
+      expect(err('chan u8 x; chan u32 y; core 0: q(x, y, 3); core 1: w(x, y);'),
+          contains("channel 'x' carries u8, and parameter 'a' of 'q' is a sending end (u32@)"));
+      expect(err('chan u32 x, y; core 0: q(x, y, x); core 1: w(x, y);'), contains("'x' is a channel, and parameter 'k'"));
     });
 
     test('a core has channels 1 to 3', () {
       expect(
-          compileErrorOf('process r(in chan<u32> a, in chan<u32> b, in chan<u32> c, in chan<u32> d) { }\n'
-              'process s(out chan<u32> a, out chan<u32> b, out chan<u32> c) { }\n'
-              'process t(out chan<u32> a) { }\n'
-              'network n { chan<u32> a, b, c, d; core 0: r(a, b, c, d); core 1: s(a, b, c); core 2: t(d); }',
+          compileErrorOf('process r(@u32 a, @u32 b, @u32 c, @u32 d) { }\n'
+              'process s(u32@ a, u32@ b, u32@ c) { }\n'
+              'process t(u32@ a) { }\n'
+              'network n { chan u32 a, b, c, d; core 0: r(a, b, c, d); core 1: s(a, b, c); core 2: t(d); }',
               core: 0),
           contains("'r' on core 0 needs more channel ends than the core has: channels 1 to 3"));
     });
@@ -1094,18 +1156,18 @@ u32 main() { u32 b[3]; clear(b); return 0; }
   });
 
   group('spawn (CSP layer 5)', () {
-    const worker = 'process worker(in chan<u32> jobs, out chan<u32> answers) {\n'
-        '    while (true) { u32 n = jobs.recv(); if (n == 0) return; answers.send(n * n); }\n'
+    const worker = 'process worker(@u32 jobs, u32@ answers) {\n'
+        '    while (true) { u32 n = @jobs; if (n == 0) return; answers @= n * n; }\n'
         '}\n';
     String prog(String body) => '${worker}u32 main() {\n'
-        '    (out chan<u32> toW, in chan<u32> wJobs) = chan<u32>.create();\n'
-        '    (out chan<u32> wAnswers, in chan<u32> fromW) = chan<u32>.create();\n'
+        '    (u32@ toW, @u32 wJobs) = chan.create();\n'
+        '    (u32@ wAnswers, @u32 fromW) = chan.create();\n'
         '    $body\n'
         '    return 0;\n'
         '}\n';
 
     test('create and spawn are OS calls', () {
-      final asm = compileSource(prog('if (!spawn worker(wJobs, wAnswers)) return 1; toW.send(7); u32 x = fromW.recv();'));
+      final asm = compileSource(prog('if (!spawn worker(wJobs, wAnswers)) return 1; toW @= 7; u32 x = @fromW;'));
       expect(asm, contains('__chanCreate'));
       expect(asm, contains('__spawn'));
     });
@@ -1113,7 +1175,7 @@ u32 main() { u32 b[3]; clear(b); return 0; }
     test('create says which end the caller keeps (PM-708)', () {
       // The out end when the in end goes to spawn (1), the in end when the
       // out end does (2), and 0 for a channel kept whole
-      final asm = compileSource(prog('(out chan<u32> a, in chan<u32> b) = chan<u32>.create();\n'
+      final asm = compileSource(prog('(u32@ a, @u32 b) = chan.create();\n'
           '    if (!spawn worker(wJobs, wAnswers)) return 1;'));
       final keeps = RegExp(r'LD\s+R1, (\d)\s+; Imm4 load \(\d\)\n\s+RCALL\s+___chanCreate')
           .allMatches(asm)
@@ -1131,7 +1193,7 @@ u32 main() { u32 b[3]; clear(b); return 0; }
       expect(compileErrorOf(prog('spawn worker(wJobs, wAnswers); wJobs.count();')),
           contains("'wJobs' went to the child with spawn"));
       expect(compileErrorOf(prog('spawn worker(wAnswers, wJobs);')),
-          contains('argument 1 of spawn worker is in chan<u32>, and this is out chan<u32>'));
+          contains('argument 1 of spawn worker is a receiving end (@u32), and this is a sending end (u32@)'));
       expect(compileErrorOf(prog('spawn main(wJobs, wAnswers);')),
           contains("'main' is a function; spawn starts a process"));
       expect(compileErrorOf(prog('spawn worker(wJobs);')), contains("process 'worker' takes 2 ends, and is given 1"));
@@ -1140,9 +1202,9 @@ u32 main() { u32 b[3]; clear(b); return 0; }
     });
 
     test('create gives a pair', () {
-      expect(compileErrorOf('u32 main() { (out chan<u32> a, out chan<u32> b) = chan<u32>.create(); return 0; }'),
+      expect(compileErrorOf('u32 main() { (u32@ a, u32@ b) = chan.create(); return 0; }'),
           contains('gives the two ends of one channel'));
-      expect(compileErrorOf('u32 main() { out chan<u32> a = chan<u32>.create(); return 0; }'),
+      expect(compileErrorOf('u32 main() { u32@ a = chan.create(); return 0; }'),
           contains("gives a channel's two ends"));
     });
   });

@@ -224,7 +224,7 @@ ProgramNode _addBuiltins(ProgramNode program, CompileOptions options) {
     ..isAsm = true
     ..isBuiltin = true;
   program.decls.add(decl);
-  // chan<T>.create() and spawn (CSP layer 5): their OS calls, for a
+  // chan.create() and spawn (CSP layer 5): their OS calls, for a
   // program that uses them
   var creates = false;
   var spawns = false;
@@ -246,7 +246,7 @@ ProgramNode _addBuiltins(ProgramNode program, CompileOptions options) {
   return program;
 }
 
-/// chan<T>.create(): a channel number of the caller's from ParticleMan
+/// chan.create(): a channel number of the caller's from ParticleMan
 /// (PmCallChannel, 0x30), both ends on it; 0 for both when it has none free.
 /// `keep` is the end the caller keeps (1 out, 2 in, 0 not known; PM-708),
 /// which the channel pass works out.

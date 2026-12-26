@@ -4,11 +4,11 @@
 // stops after answering 0.
 
 u32 main() {
-    in chan<u32> jobs = chan<u32>.input(3);
-    out chan<u32> back = chan<u32>.output(1);
+    @u32 jobs = chan.input(3);
+    u32@ back = chan.output(1);
     while (true) {
-        u32 n = jobs.recv();
-        back.send(n * n);
+        u32 n = @jobs;
+        back @= n * n;
         if (n == 0) trap(0);    // Ends this core's run
     }
     return 0;

@@ -38,7 +38,9 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [x] AT 1.1b Compound assignment (`+=` and the others) only on numbers, on both sides; on a `bool`, only `&=`, `|=` and `^=` (AT-724); tested on the Mac (26 Dec 2026).
   - [x] AT 1.1c A library may export an overloaded function, listed with its parameter types; tested on the Mac (26 Dec 2026).
   - [x] `README.md`, and a check of the other documents (PM-761; 26 Dec 2026), and a guide to writing UI programs (PM-762; ParticleMan/ui_programs.md). Again, a small check, at the end of each phase.
-  - [ ] Ctrl-C at the console stops a program with a window that the shell waits for (PM-763). Built; to be tested on the Mac and the board.
+  - [x] Ctrl-C at the console stops a program with a window that the shell waits for (PM-763); tested on the Mac and the board (26 Dec 2026).
+  - [x] A window with widgets closes when Ctrl-C or `kill` stops its program (PM-765); tested on the Mac and the board (26 Dec 2026).
+  - [ ] AT 1.6 A lighter syntax for channels: `@T c`, `T@ c`, `x = @c;`, `c @= x;` (AT-725 to AT-728), before AT 1.2. Built; to be tested on the Mac and the board.
   - [ ] AT 1.2 (ACTIVE.md) Enums that name a type.
   - [ ] AT 1.3 Global strings.
   - [ ] AT 1.4 Package `init`.

@@ -87,47 +87,47 @@ void edgeMsg(s32 v) {
 // A part on another worker. Its left neighbour gives it its place; it
 // spawns the next part if more are wanted and a worker is free, says how
 // long the chain is from it on, then steps with its neighbours.
-process part(in chan<Msg> fromLeft, out chan<Msg> toLeft) {
-    fromLeft.recv(msg);
+process part(@Msg fromLeft, Msg@ toLeft) {
+    msg = @fromLeft;
     u32 index = msg.index;
     u32 want = msg.n;
-    (out chan<Msg> toRight, in chan<Msg> rightIn) = chan<Msg>.create();
-    (out chan<Msg> rightOut, in chan<Msg> fromRight) = chan<Msg>.create();
+    (Msg@ toRight, @Msg rightIn) = chan.create();
+    (Msg@ rightOut, @Msg fromRight) = chan.create();
     bool right = index + 1 < want && spawn part(rightIn, rightOut);
     u32 here = 1;
     if (right) {
         msg.kind = Setup;
         msg.index = index + 1;
         msg.n = want;
-        toRight.send(msg);
-        fromRight.recv(msg);
+        toRight @= msg;
+        msg = @fromRight;
         here += msg.n;
     }
     msg.kind = Count;
     msg.n = here;
-    toLeft.send(msg);
+    toLeft @= msg;
 
-    fromLeft.recv(msg);                         // Start
+    msg = @fromLeft;                         // Start
     u32 parts = msg.n;
     u32 steps = u32(msg.v[0]);
     u32 every = u32(msg.v[1]);
-    if (right) toRight.send(msg);
+    if (right) toRight @= msg;
     (_, count) = slice(index, parts);
     for (u32 j : 0..count) {
         cur[j] = Cold;
     }
     for (u32 s : 0..steps) {
         edgeMsg(cur[0]);
-        toLeft.send(msg);
+        toLeft @= msg;
         if (right) {
             edgeMsg(cur[count - 1]);
-            toRight.send(msg);
+            toRight @= msg;
         }
-        fromLeft.recv(msg);
+        msg = @fromLeft;
         s32 left = msg.v[0];
         s32 rightEdge = Cold;
         if (right) {
-            fromRight.recv(msg);
+            msg = @fromRight;
             rightEdge = msg.v[0];
         }
         relax(left, rightEdge);
@@ -139,22 +139,22 @@ process part(in chan<Msg> fromLeft, out chan<Msg> toLeft) {
             for (u32 j : 0..count) {
                 msg.v[j] = cur[j];
             }
-            toLeft.send(msg);
+            toLeft @= msg;
             if (right) {
                 for (u32 k : index + 1..parts) {
-                    fromRight.recv(msg);
-                    toLeft.send(msg);
+                    msg = @fromRight;
+                    toLeft @= msg;
                 }
             }
         }
     }
     // Done: once the parts after it have stopped, it answers and stops
-    fromLeft.recv(msg);
+    msg = @fromLeft;
     if (right) {
-        toRight.send(msg);
-        fromRight.recv(msg);
+        toRight @= msg;
+        msg = @fromRight;
     }
-    toLeft.send(msg);
+    toLeft @= msg;
 }
 
 const string Shades = " .:-=+*%#@";
@@ -205,16 +205,16 @@ u32 main() {
     u32 every = steps / 10;
 
     // The chain: the program is part 0, its right neighbour part 1
-    (out chan<Msg> toRight, in chan<Msg> rightIn) = chan<Msg>.create();
-    (out chan<Msg> rightOut, in chan<Msg> fromRight) = chan<Msg>.create();
+    (Msg@ toRight, @Msg rightIn) = chan.create();
+    (Msg@ rightOut, @Msg fromRight) = chan.create();
     bool right = want > 1 && spawn part(rightIn, rightOut);
     u32 parts = 1;
     if (right) {
         msg.kind = Setup;
         msg.index = 1;
         msg.n = want;
-        toRight.send(msg);
-        fromRight.recv(msg);
+        toRight @= msg;
+        msg = @fromRight;
         parts += msg.n;
     }
 
@@ -246,7 +246,7 @@ u32 main() {
         msg.n = parts;
         msg.v[0] = s32(steps);
         msg.v[1] = s32(every);
-        toRight.send(msg);
+        toRight @= msg;
     }
     (_, count) = slice(0, parts);
     for (u32 j : 0..count) {
@@ -256,8 +256,8 @@ u32 main() {
         s32 rightEdge = Cold;
         if (right) {
             edgeMsg(cur[count - 1]);
-            toRight.send(msg);
-            fromRight.recv(msg);
+            toRight @= msg;
+            msg = @fromRight;
             rightEdge = msg.v[0];
         }
         relax(Hot, rightEdge);
@@ -267,7 +267,7 @@ u32 main() {
             }
             if (right) {
                 for (u32 k : 1..parts) {
-                    fromRight.recv(msg);
+                    msg = @fromRight;
                     (u32 first, _) = slice(msg.index, parts);
                     for (u32 j : 0..msg.n) {
                         bar[first + j] = msg.v[j];
@@ -280,8 +280,8 @@ u32 main() {
     (u32 s1, u32 ms1, _, _) = particleman.time();
     if (right) {
         msg.kind = Done;
-        toRight.send(msg);
-        fromRight.recv(msg);
+        toRight @= msg;
+        msg = @fromRight;
     }
     u32 took = (s1 - s0) * 1000 + ms1 - ms0;
     term.puts("heat: ");

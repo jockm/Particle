@@ -160,8 +160,8 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-671 | Phase 9, step 1 is libraries in workers; `spawn` waits for CSP layer 1 (the channel type) in Action, and whether the CSP work comes next is asked after step 1. | Answer |
 | PM-672 | Libraries live in `/boot/lib/<name>.mod`, found by the import's name, the program's own folder searched first; the standard ones come from `apps/particleman/lib/<name>/`. | Answer |
 | PM-673 | After phase 9, step 1: the CSP work in Action (layers 1 and 4, with psim tests), then `spawn` (layer 5) to finish phase 9; then phase 10, the boards. | Answer |
-| PM-674 | Channels are typed: `chan<T>`, as the CSP proposal has them. | Answer |
-| PM-675 | Ends are spelled `in chan<T>` and `out chan<T>`. | Answer |
+| PM-674 | Channels are typed, as the CSP proposal has them. (Written `chan<T>` until AT-725.) | Answer |
+| PM-675 | Ends are spelled `in chan<T>` and `out chan<T>`. (Now `@T` and `T@`: AT-725, 26 December 2026.) | Answer |
 | PM-676 | On Particle, in this order: channels (layer 1), `select` (layer 2), `process` and `network` (layer 4), then `spawn` in ParticleMan (layer 5), with psim tests each time; LLVM and channels in tasks later. | Answer |
 | PM-677 | `spawn` starts a `process` of the same program, built as an image of its own beside it (`farm.worker.prg`), its ends checked against the process's parameters. | Answer |
 | PM-678 | A `network` builds one image per core, plus a psim cluster file that joins them. | Answer |
@@ -171,7 +171,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-682 | A spawned process's ends are its worker's channels 2 and 3: two at most, on each side. (Each channel carries a link each way since PM-708.) | Answer |
 | PM-683 | A parent's children are stopped when it ends, their cores freed. | Answer |
 | PM-684 | A child writes to its parent's console or window. | Answer |
-| PM-685 | `chan<T>.create()` gives a channel's two ends; an end given to `spawn` moves to the child. | Answer |
+| PM-685 | `chan.create()` (`chan<T>.create()` until AT-727) gives a channel's two ends; an end given to `spawn` moves to the child. | Answer |
 | PM-686 | `spawn` passes channel ends only for now; values go over a channel. | Answer |
 | PM-687 | Withdrawn: asked by mistake. | - |
 | PM-688 | Phase 10 is built in this line, in new places only (`hdl/particleman`, its make targets); what it needs in `hdl/particle` is a request to the speed line. | Answer |
@@ -251,6 +251,7 @@ This is the overview: what ParticleMan is, what has been decided, what it needs,
 | PM-762 | `road_to_ui.md` (windows over a serial link) moves to `Documentation/Archived`: ThinServer's windows do that job. Writing UI programs gets a guide of its own ([ui_programs.md](ParticleMan/ui_programs.md)). | B |
 | PM-763 | Ctrl-C at the console stops a program that has a window while the shell waits for it; one started with `&` or `run --window` isn't stopped (this changes PM-666). | A |
 | PM-764 | A proposal to the ThinServer team about a window's layout ([ThinServerWindowLayout.md](Proposals/InProgress/ThinServerWindowLayout.md)); the user sends it. | A |
+| PM-765 | A window with widgets closes when its program is stopped by Ctrl-C or `kill`; a window with only text stays. A program that ends by itself still follows PM-665 and PM-707. | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
 

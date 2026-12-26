@@ -80,6 +80,12 @@ Append-only log of completed phases and settled decisions. Do not read during no
 
 - **The documents (26 Dec 2026):** `README.md` now covers ParticleMan, the Pano G2 and ThinServer (PM-761). Corrected: the grammar in SPEC.md, status lines of the `road_to_...` documents, Getting Started, the language server's README, one broken link. New: a guide to writing UI programs, `ParticleMan/ui_programs.md`; `road_to_ui.md` is archived (PM-762).
 
+- **Ctrl-C and a program with a window (26 Dec 2026):** Ctrl-C at the console stops a program with a window while the shell waits for it (PM-763). A proposal to the ThinServer team about a window's layout, with the four smaller ones not sent before: Proposals/InProgress/ThinServerWindowLayout.md (PM-764).
+  Key results: `test-particleman` PASS on the Mac; on the Pano, Ctrl-C stopped `uimon` and left `& uimon`. The board showed that a stopped program's window stayed open, as PM-665 says; for a window with widgets, that changes (PM-765).
+
+- **A stopped program's window (26 Dec 2026):** A window with widgets closes when Ctrl-C or `kill` stops its program; one with only text stays (PM-765).
+  Key results: `test-particleman` PASS on the Mac; on the Pano, `uimon`'s window closed with both, and `run --window hello`'s stayed.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

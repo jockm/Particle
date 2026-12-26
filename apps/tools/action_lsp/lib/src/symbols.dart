@@ -62,7 +62,8 @@ class Sym {
   /// (locals, parameters).
   final String? container;
 
-  /// The value's type, for variables, parameters, fields and constants.
+  /// The value's type, for variables, parameters, fields and constants. A
+  /// channel end's is as the program writes it: `@u32`, `u32@`.
   final String? type;
 
   /// True for arrays: fixed (`T a[N]`), heap (`T a[]`) and open (`T a[]`
@@ -393,7 +394,7 @@ class ProgramIndex {
         if (p.name == 'this') continue;
         locals.add(_sym(p.name, SymKind.parameter, p.loc ?? f.loc,
             container: f.name,
-            type: p.type,
+            type: p.chanType?.written ?? p.type,
             isArray: p.isOpenArr || p.isPtr,
             decl: p));
       }
@@ -439,7 +440,7 @@ class ProgramIndex {
       for (final t in n.targets) {
         if (t.isWildcard || t.typeName == null || t.name == null) continue;
         add(_sym(t.name!, SymKind.local, n.loc,
-            container: fn, type: t.typeName, isArray: t.isPtr, decl: n));
+            container: fn, type: t.chanType?.written ?? t.typeName, isArray: t.isPtr, decl: n));
       }
     }
   }
@@ -448,7 +449,7 @@ class ProgramIndex {
     final t = d.typeName;
     return _sym(d.name, kind, d.loc,
         container: fn,
-        type: t is String ? t : t.toString(),
+        type: d.chanType?.written ?? (t is String ? t : t.toString()),
         isArray: d.isPtr || d.dimExprs.isNotEmpty,
         isHeapRef: d.isPtr,
         decl: d);

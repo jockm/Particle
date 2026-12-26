@@ -39,18 +39,18 @@ void printLine(string before, u32 v) {
     particleman.write(out, n + 1);
 }
 
-process squarer(in chan<u32> jobs, out chan<u32> answers) {
+process squarer(@u32 jobs, u32@ answers) {
     while (true) {
-        u32 n = jobs.recv();
-        answers.send(n * n);
+        u32 n = @jobs;
+        answers @= n * n;
         if (n == 0) return;         // 0: no more work, answered so the boss knows
 
     }
 }
 
 u32 main() {
-    (out chan<u32> toA, in chan<u32> aJobs) = chan<u32>.create();
-    (out chan<u32> aAnswers, in chan<u32> fromA) = chan<u32>.create();
+    (u32@ toA, @u32 aJobs) = chan.create();
+    (u32@ aAnswers, @u32 fromA) = chan.create();
     if (!spawn squarer(aJobs, aAnswers)) {
         particleman.print("farm: no worker free\n");
         return 1;
@@ -60,16 +60,16 @@ u32 main() {
     u32 next = 1;
     while (got < 10) {
         select {
-        case toA.send(next) if (next <= 10):
+        case toA @= next if (next <= 10):
             next = next + 1;
-        case fromA.recv(u32 sq):
+        case u32 sq = @fromA:
             printLine("  ", sq);
             sum = sum + sq;
             got = got + 1;
         }
     }
-    toA.send(0);
-    fromA.recv();                   // its last answer: it has stopped
+    toA @= 0;
+    @fromA;                   // its last answer: it has stopped
     printLine("farm: ", sum);
     if (sum != 385) return 2;
     return 0;

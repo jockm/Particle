@@ -385,7 +385,8 @@ void putProc(u32 p) {
 // keys typed there are its own, Ctrl-C and Ctrl-\ too. It stays open after
 // the program ends, until the person closes it, or the next program with a
 // window on that process id replaces it; unless the program closes it first
-// (PmCallWindowClose, PM-707).
+// (PmCallWindowClose, PM-707), or it has widgets and Ctrl-C or kill stopped
+// the program: they would look alive (PM-765).
 // ---------------------------------------------------------------------------
 
 bool procWin[20];                       // It has a window, and runs
@@ -393,6 +394,8 @@ bool uiWaiting[20];                     // A PmCallUiEvent waits for an event
 u32 uiWaitHead[20];                     // ...its header
 u32 uiRoom[20];                         // ...and its room
 bool winKept[20];                       // Its window is kept after it ended
+bool winWidgets[20];                    // Its window has had widgets (PmCallUi)
+bool procStopped[20];                   // Ctrl-C, Ctrl-\ or kill asked it to stop
 const u32 WinBufBytes = 128;
 u8 winBuf[2560];                        // MaxProcs * WinBufBytes: keys typed, not yet read
 u32 winHead[20];
@@ -412,6 +415,7 @@ u32 openWindow(u32 p, u8 title[], u32 n) {
     if (err != abi.DeviceErrNone) return err;
     procWin[p] = true;
     winKept[p] = false;
+    winWidgets[p] = false;
     winAtLineStart[p] = true;
     winHead[p] = 0;
     winCount[p] = 0;
@@ -449,10 +453,18 @@ void winSay(u32 p, string s) {
     winWrite(p, replyBytes, n);
 }
 
-// Process p ended: its window says so, and is kept (PM-665)
+// Process p ended: its window says so, and is kept (PM-665); one with widgets
+// closes if the program was stopped (PM-765)
 void windowEnded(u32 p, u32 status) {
+    bool stopped = procStopped[p];
+    procStopped[p] = false;
     if (!procWin[p]) return;
     procWin[p] = false;
+    if (stopped && winWidgets[p]) {
+        thinsrv.windowClose(p + 1);
+        winCount[p] = 0;
+        return;
+    }
     winKept[p] = true;
     const string hex = "0123456789ABCDEF";
     const string head = "\n[ended: exit 0x";
@@ -3359,6 +3371,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             for (u32 i : 0..n) {
                 echoBuf[i] = reqByte(i);
             }
+            winWidgets[core] = true;
             u32 status = thinsrv.windowUi(core + 1, a2, echoBuf[..n]);
             if (status != 0) err = abi.DeviceErrFailed;
         }
@@ -3508,6 +3521,7 @@ void kill(u32 core, bool force) {
             return;
         }
     }
+    procStopped[core] = true;
     monitorKilled(core);
     if (rebootCaller == core) {
         // Its reboot is called off: stopped while it waited (PM-704)

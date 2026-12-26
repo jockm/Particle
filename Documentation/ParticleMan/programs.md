@@ -92,7 +92,7 @@ The games seed the **`random`** package (`lib/particleman/random`, xorshift32) f
 
 A program can start its own `process`es on other workers with `spawn` (phase 9, step 5; the language guide's 3.16). Each process is its own image, `<name>.<process>.prg`, beside the program's: the make rule builds one for each `process` declared in the program's folder (`pbuild --type program --process <process>`), and the boot tree takes them with the program. `prog/farm` is the example; `prog/mandel` talks both ways with two processes at once, and `prog/heat` makes a chain, each process spawning the next with the program's own processes.
 
-A worker has two channels for spawned processes, 2 and 3, and each carries a link each way, to different processes (PM-708): a channel's output and its input are routed apart. `chan<T>.create()` tells ParticleMan which end the program keeps when the other goes to a `spawn` in the same function, so it takes only that half. A spawned process's own ends are halves of its channels 2 and 3, so the other halves are its to give: a process with an end each way can still talk both ways with one child of its own.
+A worker has two channels for spawned processes, 2 and 3, and each carries a link each way, to different processes (PM-708): a channel's output and its input are routed apart. `chan.create()` tells ParticleMan which end the program keeps when the other goes to a `spawn` in the same function, so it takes only that half. A spawned process's own ends are halves of its channels 2 and 3, so the other halves are its to give: a process with an end each way can still talk both ways with one child of its own.
 
 ## Programs to come (phase 11)
 

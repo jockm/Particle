@@ -122,7 +122,7 @@ Because user-defined types in Action do **not** embed hidden vtable headers in t
 
 * **Ownership & Null Safety**: Interface references obey the exact same ownership, borrowing, `.exists()`, `.unset()`, and `.sameAs()` rules as `ref T` references. They are never `0` (null).
 
-* **Restrictions**: Because an interface value is 2 words, it cannot be placed in a 1-word `fast` global on Particle, and cannot be sent across typed hardware channels (`chan<T>`), which only carry value-copied scalars/records without references.
+* **Restrictions**: Because an interface value is 2 words, it cannot be placed in a 1-word `fast` global on Particle, and cannot be sent across typed hardware channels (`@T`, `T@`), which only carry value-copied scalars/records without references.
 
 ## 4. Pillar 2: Alias-Gated Simple Templates (`[T]`)
 

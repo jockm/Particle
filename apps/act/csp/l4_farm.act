@@ -25,24 +25,24 @@ void print_dec(u32 v) {
     print_char(48 + v % 10);
 }
 
-process boss(out chan<u32> jobs, in chan<u32> fromDealer, in chan<u32> fromWorker, u32 count) {
+process boss(u32@ jobs, @u32 fromDealer, @u32 fromWorker, u32 count) {
     for (u32 n : 1..count + 1) {
-        jobs.send(n);
+        jobs @= n;
     }
     u32 sum = 0;
     u32 byDealer = 0;
     u32 byWorker = 0;
     while (byDealer + byWorker < count) {
         select {
-        case fromDealer.recv(u32 sq):
+        case u32 sq = @fromDealer:
             sum = sum + sq;
             byDealer = byDealer + 1;
-        case fromWorker.recv(u32 sq):
+        case u32 sq = @fromWorker:
             sum = sum + sq;
             byWorker = byWorker + 1;
         }
     }
-    jobs.send(0);               // the dealer and the worker stop
+    jobs @= 0;               // the dealer and the worker stop
     print_str("squares 1..");
     print_dec(count);
     print_str(": ");
@@ -59,31 +59,31 @@ process boss(out chan<u32> jobs, in chan<u32> fromDealer, in chan<u32> fromWorke
     }
 }
 
-process dealer(in chan<u32> jobs, out chan<u32> answers, out chan<u32> pass) {
+process dealer(@u32 jobs, u32@ answers, u32@ pass) {
     while (true) {
-        u32 n = jobs.recv();
+        u32 n = @jobs;
         if (n == 0) {
-            pass.send(0);
+            pass @= 0;
             return;             // the core stops
         }
         if (n % 2 == 1) {
-            answers.send(n * n);
+            answers @= n * n;
         } else {
-            pass.send(n);
+            pass @= n;
         }
     }
 }
 
-process worker(in chan<u32> jobs, out chan<u32> answers) {
+process worker(@u32 jobs, u32@ answers) {
     while (true) {
-        u32 n = jobs.recv();
+        u32 n = @jobs;
         if (n == 0) return;
-        answers.send(n * n);
+        answers @= n * n;
     }
 }
 
 network farm {
-    chan<u32> jobs, odd, even, passed;
+    chan u32 jobs, odd, even, passed;
 
     core 0: boss(jobs, odd, even, 10);
     core 1: dealer(jobs, odd, passed);

@@ -297,7 +297,7 @@ class VarDeclNode extends AstNode {
   /// Declared in a block inside the function's outermost one: its storage
   /// may have been used by an earlier block, so its declaration clears it.
   bool nested = false;
-  /// `in chan<T> name` or `out chan<T> name` (CSP layer 1): a channel end,
+  /// `@T name` or `T@ name` (CSP layer 1, AT-725): a channel end,
   /// stored as a u32 (its channel number); null for any other variable.
   ChanType? chanType;
   VarDeclNode(this.typeName, this.isPtr, this.name,
@@ -331,19 +331,22 @@ class Param {
 // Channels (CSP layer 1; Documentation/Proposals/Action/action_csp_proposal.md)
 // ------------------------------------------------------------------------------
 
-/// A channel end's type: `in chan<T>` (receiving) or `out chan<T>` (sending),
-/// T the message type. The variable itself is a u32, its channel number; the
-/// channel pass (channels.dart) checks how it is used and turns its method
-/// calls into channel operations.
+/// A channel end's type: `@T` (it receives) or `T@` (it sends), T the message
+/// type; '' until the channel pass knows it (`chan.input(n)`). The variable
+/// itself is a u32, its channel number; the channel pass (channels.dart)
+/// checks how it is used and turns `c @= x`, `@c` and its method calls into
+/// channel operations.
 class ChanType {
   final bool isIn;
   final String elem;
   const ChanType(this.isIn, this.elem);
-  String get shown => '${isIn ? 'in' : 'out'} chan<$elem>';
+  /// As the program writes it
+  String get written => isIn ? '@$elem' : '$elem@';
+  String get shown => 'a ${isIn ? 'receiving' : 'sending'} end${elem.isEmpty ? '' : ' ($written)'}';
   bool sameAs(ChanType o) => isIn == o.isIn && elem == o.elem;
 }
 
-/// `network name { chan<T> a, b; core N: proc(a, b, 3); }` (CSP layer 4):
+/// `network name { chan T a, b; core N: proc(a, b, 3); }` (CSP layer 4):
 /// the channels of a cluster and the process on each core. The network pass
 /// (networks.dart) checks it and takes it out of the program.
 class NetworkNode extends AstNode {
@@ -358,8 +361,9 @@ class NetworkNode extends AstNode {
   NetworkNode(this.name, this.chans, this.places);
 }
 
-/// A channel operation the channel pass made: `make` (chan<T>.input(n) or
-/// .output(n)), `send`, `trySend`, `recv` (a value), `recvInto` (recv(x)),
+/// A channel operation the channel pass made: `make` (chan.input(n) or
+/// chan.output(n)), `send` (c @= x), `trySend`, `recv` (@c, a value),
+/// `recvInto` (x = @c, x a record), `recvDrop` (@c; with a record),
 /// `tryRecv`, `ready`, `count`. The call's first argument is the channel end
 /// (but for make, the number).
 class ChanOp {
@@ -371,12 +375,17 @@ class ChanOp {
 /// The channel operation of a call the channel pass made, if it is one.
 final chanOps = Expando<ChanOp>('chanOp');
 
+/// How the parser writes `c @= x` and `@c`: a call of a method no program
+/// can name, on c. The channel pass makes them channel operations.
+const chanSendOp = '@=';
+const chanRecvOp = '@';
+
 /// `spawn worker(a, b)` (CSP layer 5): the process a call starts. The parser
 /// makes it a call of [spawnCallName], the process's name first; the channel
 /// pass checks it.
 final spawnOf = Expando<String>('spawnOf');
 
-/// The functions `chan<T>.create()` and `spawn` call (driver.dart adds them
+/// The functions `chan.create()` and `spawn` call (driver.dart adds them
 /// to a program that uses them): an OS call each.
 const chanCreateName = '__chanCreate';
 const spawnCallName = '__spawn';
@@ -537,7 +546,7 @@ class TupleTarget {
   bool isPtr;
   bool isWildcard;
 
-  /// `(out chan<T> a, in chan<T> b) = chan<T>.create();` (CSP layer 5): the
+  /// `(T@ a, @T b) = chan.create();` (CSP layer 5): the
   /// end this target declares
   ChanType? chanType;
   TupleTarget(

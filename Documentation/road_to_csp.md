@@ -49,7 +49,7 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | # | Item | Status |
 |---|---|---|
 | 1 | Agree on the directions above, then design | Not started |
-| 2 | A design proposal: [Proposals/Action/action_csp_proposal.md](Proposals/Action/action_csp_proposal.md) | Agreed for ParticleMan's phase 9 (PM-674 to 677): typed channels, `in chan<T>` / `out chan<T>`; Particle first: layers 1, 2, 4, then 5 |
+| 2 | A design proposal: [Proposals/Action/action_csp_proposal.md](Proposals/Action/action_csp_proposal.md) | Agreed for ParticleMan's phase 9 (PM-674 to 677): typed channels, then `in chan<T>` / `out chan<T>`, now `@T` / `T@` (row 18); Particle first: layers 1, 2, 4, then 5 |
 | 3 | Layer 1: channel types and their operations, on Particle | Done (December 2026): the guide's 3.16; `make test-csp` |
 | 4 | Layer 2: `select` | Done (December 2026): the guide's 3.16; `make test-csp` runs `l2`, a boss and two workers on three cores |
 | 5 | Layer 4: `process` and `network` | Done (December 2026, PM-678 to 680): the guide's 3.16; `pbuild` builds an image for each core and the psim cluster file; `make test-csp` runs `l4_farm` |
@@ -65,3 +65,4 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | 15 | `spawn` passing values as well as ends (`spawn worker(jobs, answers, 3)`), and more than two ends a child (with row 12) | Later (PM-686) |
 | 16 | Sending an end over a channel, and a child spawning children of its own with ends it was given | Later; today a child can spawn with channels it makes itself |
 | 17 | A spawned process's image holding only that process and what it calls | Later; with row 11 |
+| 18 | A lighter syntax: `@T c` receives, `T@ c` sends, `x = @c;`, `c @= x;`, `chan.create()` (AT-725 to AT-728) | Done (26 December 2026): the guide's 3.16; `make test-csp` runs `l4_forms` |

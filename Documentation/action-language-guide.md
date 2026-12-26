@@ -1161,6 +1161,11 @@ Every error is printed as `action: error: …`. A message about the program star
 | `Circular dependency or unknown type in struct/type definition` | Types contain each other by value, or a field's type is undefined. |
 | `'break' outside of loop or switch block` | A `break` has no enclosing loop or `switch`. `continue` has the same rule. |
 | `the channel must be a constant` | A FIFO channel was not a constant. |
+| `a channel end is written '@T name' (it receives) or 'T@ name' (it sends)` | `in chan<T>` or `out chan<T>`, the syntax before 26 December 2026. |
+| `'chan' takes no '< >'` | `chan<T>.create()`, or `chan<T> a;` in a network: write `chan.create()`, and `chan T a;`. |
+| `a message is sent with '@='` / `a message is received with '@'` | `c.send(x)` or `c.recv()`: write `c @= x;`, and `x = @c`. |
+| `'c @= x' sends, and 'c' is a receiving end (@T)` / `'@c' receives, and 'c' is a sending end (T@)` | A channel end used the wrong way round. |
+| `a message of T goes into a variable, and can't be used inside an expression` | `@c` inside an expression, where the message is a record: `T x = @c;` first. |
 | `'…' is a trap handler; it runs only when its trap is taken` | A trap handler was called or used as a function value. |
 | `trap N is bound to both '…' and '…'` | Two handlers for the same trap. |
 | `'…' is an mbox handler; it runs only when another core's MBOX comes` | An mbox handler was called or used as a function value. |
@@ -1872,6 +1877,8 @@ Only numbers are compared:
 
 The two sides of a compound operator are numbers, as those of `+` are: `a += 1;` is an error for an array, a string, a value of a user-defined type, a reference or a function value, and so is one of those on the right. On a `bool` only `&=`, `|=` and `^=` work, as in `ok &= ready;`. They work on the bits, so their right side should be a `bool` too: with `u32 n = 6`, `ok &= n;` gives 0, and `ok &= bool(n);` keeps `ok`.
 
+`c @= x;` sends on a channel, and `@c` receives from one ([3.16](#316-channels)). `@` binds as `-` and `!` do: `@c + 1` is `(@c) + 1`.
+
 `x++;` and `x--;` are the same as `x += 1;` and `x -= 1;`, and are described with the statements ([3.6](#36-statements)): they are not operators, and have no value.
 
 A whole array is not assigned: `b = a` for fixed arrays is an error (copy the elements). A string buffer is the exception: giving one a string copies the characters (up to its capacity). Giving a reference variable another reference **moves** it (see [3.10](#310-heap-allocation-and-ownership)); a value of a user-defined type is copied with `a.copyFrom(b)` (see [3.8](#38-user-defined-types)).
@@ -2382,46 +2389,59 @@ type Job {
     s32 x;
 }
 
-u32 square(out chan<u32> to, in chan<u32> from, u32 n) {   // ends given as arguments
-    to.send(n);
-    return from.recv();
+u32 square(u32@ to, @u32 from, u32 n) {   // ends given as arguments
+    to @= n;
+    return @from;
 }
 
 u32 main() {
-    out chan<u32> toW = chan<u32>.output(1);   // the end of local channel 1
-    in chan<u32> fromW = chan<u32>.input(2);
-    out chan<Job> jobs = chan<Job>.output(3);
+    u32@ toW = chan.output(1);   // the end of local channel 1
+    @u32 fromW = chan.input(2);
+    Job@ jobs = chan.output(3);
     Job j;
     j.id = 1;
     j.x = 7;
-    jobs.send(j);                              // two words, never split
+    jobs @= j;                              // two words, never split
     return square(toW, fromW, 5);
 }
 ```
 
-**Types.** `in chan<T>` receives, `out chan<T>` sends. `in` and `out` are keywords only before `chan`. `T` is a scalar (`u8` to `u32`, `s8` to `s32`, `bool`), or a type whose fields are scalars, fixed arrays of them, or such types, at most 64 words: a message carries values, never references. A channel end is a local variable, a global, or a parameter (passed as its channel number), not a field, an array element or a return value. It is used only as one: by its methods, given to a parameter of the same channel type, or assigned from an end of the same type; anything else (arithmetic, giving it to a `u32`) is an error.
+**Types.** `@T c` declares an end that receives messages of type `T`, and `T@ c` one that sends them. The `@` is on the same side as when the end is used: `x = @c` receives, `c @= x` sends (AT-725). `T` is a scalar (`u8` to `u32`, `s8` to `s32`, `bool`), or a type whose fields are scalars, fixed arrays of them, or such types, at most 64 words: a message carries values, never references. A channel end is a local variable, a global, or a parameter (passed as its channel number), not a field, an array element or a return value. It is used only as one: to send or receive, by its methods, given to a parameter of the same channel type, or assigned from an end of the same type; anything else (arithmetic, giving it to a `u32`) is an error.
 
-**Ends.** `chan<T>.input(n)` and `chan<T>.output(n)` are the ends of local channel `n`, which the cluster's routing joins to another core's. Networks (`process`, `network`) and `spawn` will hand ends out instead.
+(An address has its `@` after the name, `u32 REG @ 0x8000;`, so the two are never confused: see [3.4](#34-declarations).)
+
+**Ends.** `chan.input(n)` and `chan.output(n)` are the ends of local channel `n`, which the cluster's routing joins to another core's. The message type is that of the end they are given to (AT-727). Networks (`process`, `network`) and `spawn` hand ends out instead.
+
+**Sending and receiving** wait until they can go ahead:
+
+| Written | On | Does |
+|---|---|---|
+| `c @= x;` | `T@` | Waits until the channel has room for the whole message, then sends it (`FIFO.STAT`, then a `FIFO.W` a word) |
+| `x = @c;` | `@T` | Waits for a message and puts it in `x`: a variable, a field or an element, also one declared there, `Job j = @c;` |
+| `@c;` | `@T` | Waits for a message and drops it |
+
+- `c @= x;` is a statement: it has no value, and can't be used inside another one.
+- `@c` is a value when the message is a scalar, so it can be part of an expression: `sum += @c;`, `if (@c == 0) return;`. Each `@c` takes a message of its own.
+- A record goes into a variable: `x = @c;` or `Job j = @c;`, not inside an expression. Its fields are copied into `x`. (Other records can't be copied with `=`; see [3.8](#38-user-defined-types).)
+
+**Methods** never wait:
 
 | Call | On | Does |
 |---|---|---|
-| `c.send(v)` | `out` | Waits until the channel has room for the whole message, then sends it (`FIFO.STAT`, then a `FIFO.W` a word) |
-| `c.trySend(v)` | `out` | Sends and gives `true` if there's room; otherwise `false`, and sends nothing |
-| `c.recv()` | `in` | Waits for a scalar message and gives it |
-| `c.recv(x)` | `in` | Waits for a message and puts it in `x` (a variable, field or element of type `T`) |
-| `c.tryRecv(x)` | `in` | If a whole message is waiting, puts it in `x` and gives `true`; otherwise `false`, `x` unchanged |
-| `c.ready()` | both | `in`: a whole message is waiting. `out`: there's room for one |
-| `c.count()` | `in` | How many whole messages are waiting |
+| `c.trySend(x)` | `T@` | Sends and gives `true` if there's room; otherwise `false`, and sends nothing |
+| `c.tryRecv(x)` | `@T` | If a whole message is waiting, puts it in `x` and gives `true`; otherwise `false`, `x` unchanged |
+| `c.ready()` | both | `@T`: a whole message is waiting. `T@`: there's room for one |
+| `c.count()` | `@T` | How many whole messages are waiting |
 
 **`select`** (layer 2) waits until one of several channel operations can go ahead, does that one, and runs its case:
 
 ```c
 select {
-case jobs.send(next) if (next < last):   // a guard: the case is left out while it is false
+case jobs @= next if (next < last):   // a guard: the case is left out while it is false
     next = next + 1;
-case squares.recv(u32 sq):               // declares sq, for this case only
+case u32 sq = @squares:               // declares sq, for this case only
     sum = sum + sq;
-case counts.recv(n):                     // or puts the message in an existing variable
+case n = @counts:                     // or puts the message in an existing variable
     if (n == 0) break;                   // break leaves the select
     total = total + n;
 default:                                 // no case is ready: don't wait
@@ -2429,7 +2449,7 @@ default:                                 // no case is ready: don't wait
 }
 ```
 
-- Each case is one `send` or `recv` on a channel end, then a colon and its statements, up to the next `case`, `default` or the closing brace. A case ends by itself, and `break` leaves the `select` early. `continue` directly in a case is an error (in a `switch` it would mean fall through); in a loop inside a case it is the loop's.
+- Each case sends (`case c @= x:`) or receives (`case x = @c:`, `case u32 x = @c:`, or `case @c:` to drop the message), then a colon and its statements, up to the next `case`, `default` or the closing brace. A case ends by itself, and `break` leaves the `select` early. `continue` directly in a case is an error (in a `switch` it would mean fall through); in a loop inside a case it is the loop's.
 - Guards are evaluated once, when the `select` starts.
 - Without `default`, the `select` waits (polling with `FIFO.STAT`) until a case is ready. With one, it runs `default` when none is.
 - When several cases are ready, the one after the case chosen last time, at this `select`, goes first (round robin), so a busy channel can't keep the others waiting. Every run chooses the same way.
@@ -2438,18 +2458,18 @@ default:                                 // no case is ready: don't wait
 **`process` and `network`** (layer 4) say, at build time, what runs on each core and how the channels join them:
 
 ```c
-process worker(in chan<u32> jobs, out chan<u32> answers) {
+process worker(@u32 jobs, u32@ answers) {
     while (true) {
-        u32 n = jobs.recv();
+        u32 n = @jobs;
         if (n == 0) return;          // the core stops
-        answers.send(n * n);
+        answers @= n * n;
     }
 }
 
-process boss(out chan<u32> jobs, in chan<u32> answers, u32 count) { ... }
+process boss(u32@ jobs, @u32 answers, u32 count) { ... }
 
 network farm {
-    chan<u32> jobs, answers;         // both ends of each
+    chan u32 jobs, answers;         // both ends of each
 
     core 0: boss(jobs, answers, 10);
     core 1: worker(jobs, answers);
@@ -2457,7 +2477,7 @@ network farm {
 ```
 
 - A `process` is a function that returns nothing and that a network places on a core. Its parameters are channel ends and values; when it returns, its core stops (`TRAP 0`).
-- A `network` declares its channels, a `chan<T>` here being both ends, and places a process on each core with `core N:`. Each channel goes to exactly one `out` parameter and one `in` parameter of the same message type. A core runs one process, and the cores must exist on the cluster. A program has one network, and with it no `main`.
+- A `network` declares its channels, a `chan T` here being both ends, and places a process on each core with `core N:`. Each channel goes to exactly one sending parameter (`T@`) and one receiving parameter (`@T`) of the same message type. A core runs one process, and the cores must exist on the cluster. A program has one network, and with it no `main`.
 - The compiler numbers each core's ends itself, 1 up in the order of the process's parameters (PM-679); a psim core has channels 1 to 3, 0 being the console. The cluster's size is psim's unless `action.json`'s `cluster` says otherwise (PM-680).
 - The program is built once for each core (PM-678). `pbuild farm.act -o build/farm.bin` makes `build/farm.core0.bin`, `build/farm.core1.bin` and so on, and `build/farm.json`, the psim cluster file that joins them; `pbuild --sim` runs it. By hand: `action farm.act --cluster build/farm.json`, then `action farm.act --core N` for each core it prints. Each image holds the whole program, with a `main` that makes its core's ends and calls its process.
 - `process`, `network` and `core` are keywords only in these places; elsewhere they are ordinary names.
@@ -2465,23 +2485,23 @@ network farm {
 **`spawn`** (layer 5, ParticleMan) starts one of the program's processes while it runs, on a free worker:
 
 ```c
-process squarer(in chan<u32> jobs, out chan<u32> answers) { ... }
+process squarer(@u32 jobs, u32@ answers) { ... }
 
 u32 main() {
-    (out chan<u32> toA, in chan<u32> aJobs) = chan<u32>.create();
-    (out chan<u32> aAnswers, in chan<u32> fromA) = chan<u32>.create();
+    (u32@ toA, @u32 aJobs) = chan.create();
+    (u32@ aAnswers, @u32 fromA) = chan.create();
     if (!spawn squarer(aJobs, aAnswers)) {    // the ends go to the child
         ...                                    // no worker free
     }
-    toA.send(7);
-    u32 sq = fromA.recv();
+    toA @= 7;
+    u32 sq = @fromA;
     ...
 }
 ```
 
-- `chan<T>.create()` makes a channel and gives both its ends, as a pair: `(out chan<T> a, in chan<T> b) = chan<T>.create();`. The number comes from ParticleMan (`PmCallChannel`). A worker has two channels to give, 2 and 3, and each carries a link each way, to different children (PM-708): its output half and its input half are routed apart. When one end of a pair goes to a `spawn` in the same function, `create` tells ParticleMan which end the parent keeps, so it takes only that half; otherwise it takes the whole channel, as before. So a parent can talk both ways with two children at once, and a child with two ends can still give its free halves to children of its own. A half goes back when its child ends.
+- `chan.create()` makes a channel and gives both its ends, as a pair: `(T@ a, @T b) = chan.create();`. The number comes from ParticleMan (`PmCallChannel`). A worker has two channels to give, 2 and 3, and each carries a link each way, to different children (PM-708): its output half and its input half are routed apart. When one end of a pair goes to a `spawn` in the same function, `create` tells ParticleMan which end the parent keeps, so it takes only that half; otherwise it takes the whole channel, as before. So a parent can talk both ways with two children at once, and a child with two ends can still give its free halves to children of its own. A half goes back when its child ends.
 - `spawn p(ends)` is true when the process started. It is false at once when no worker is free, and the ends given are closed (PM-681). An end given to `spawn` goes to the child: the parent can't use it anywhere else in the function (PM-685). A spawned process takes channel ends only, two at most: send it values over a channel (PM-686). `spawn` on its own is a statement too.
 - The child is its own image, `<program>.<process>.prg` beside the program's (PM-677); `make particleman-programs` builds one for each `process` in a standard program, with `pbuild --process NAME`, which gives it a `main` that makes its ends (channels 2 and 3, in the order of its parameters) and calls it. It writes where its parent writes (PM-684), and ParticleMan stops it when its parent ends (PM-683). A process may spawn the program's processes too: its children's images are the program's, as its parent's are (PM-708).
 - `apps/particleman/prog/farm` is an example; `make test-particleman-shell` runs it, and `test/prog_spawn.prg`, which spawns until no worker is free. `prog/mandel` talks both ways with two children at once, and `prog/heat` makes a chain, each part spawning the next (PM-708); `make test-particleman-prog-run` runs both.
 
-`readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters (`l1`: the operations; `l2`: `select`, a boss and two workers on three cores; `l4_farm`: a network of three cores, built by `pbuild`). Not yet: a timeout case in `select`, several processes on one core, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.
+`readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters (`l1`: the operations; `l4_forms`: every way to write them; `l2`: `select`, a boss and two workers on three cores; `l4_farm`: a network of three cores, built by `pbuild`). Not yet: a timeout case in `select`, several processes on one core, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.

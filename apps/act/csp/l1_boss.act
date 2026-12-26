@@ -29,15 +29,15 @@ void print_dec(u32 v) {
 }
 
 // An end given to a function: borrowed, of the same type
-u32 squareOf(out chan<u32> to, in chan<u32> from, u32 n) {
-    to.send(n);
-    return from.recv();
+u32 squareOf(u32@ to, @u32 from, u32 n) {
+    to @= n;
+    return @from;
 }
 
 u32 main() {
-    out chan<u32> toW = chan<u32>.output(1);
-    in chan<u32> fromW = chan<u32>.input(2);
-    out chan<Job> jobs = chan<Job>.output(3);
+    u32@ toW = chan.output(1);
+    @u32 fromW = chan.input(2);
+    Job@ jobs = chan.output(3);
     u32 ok = 1;
 
     // Scalars: the worker squares each
@@ -56,12 +56,12 @@ u32 main() {
         j.id = i;
         j.x = 3 + i;
         j.y = 0 - 2;
-        jobs.send(j);
+        jobs @= j;
     }
     // id + x * y: -6, -7, -8, -9, as u32s; their sum wraps to 0 - 30
     u32 total = 0;
     for (u32 i : 0..4) {
-        total = total + fromW.recv();
+        total = total + @fromW;
     }
     print_str("jobs: 4 answers\n");
     if (total + 30 != 0) ok = 0;
@@ -70,12 +70,12 @@ u32 main() {
     u32 x = 99;
     if (fromW.tryRecv(x) || x != 99) ok = 0;
     if (!toW.ready()) ok = 0;
-    toW.send(100);              // the worker answers 100*100 and 7
+    toW @= 100;              // the worker answers 100*100 and 7
     while (fromW.count() < 2) {
     }
     u32 got = 0;
     if (!fromW.tryRecv(got) || got != 10000) ok = 0;
-    if (fromW.recv() != 7) ok = 0;
+    if (@fromW != 7) ok = 0;
     if (!toW.trySend(0)) ok = 0;   // stop
 
     if (ok == 1) {

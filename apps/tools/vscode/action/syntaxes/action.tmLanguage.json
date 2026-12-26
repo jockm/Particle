@@ -71,7 +71,7 @@
         },
         {
           "name": "storage.type.action",
-          "match": "\\b(type|enum|fn|task)\\b|\\b(process|network)(?=\\s+[A-Za-z_])|\\b(in|out)(?=\\s+chan\\b)|\\bchan(?=\\s*<)"
+          "match": "\\b(type|enum|fn|task)\\b|\\b(process|network)(?=\\s+[A-Za-z_])|\\bchan(?=\\s*\\.\\s*(create|input|output)\\b)|\\bchan(?=\\s+[A-Za-z_])"
         },
         {
           "name": "keyword.other.action",
@@ -110,6 +110,7 @@
       "patterns": [
         { "name": "keyword.operator.range.action", "match": "\\.\\." },
         { "name": "keyword.operator.arrow.action", "match": "->" },
+        { "name": "keyword.operator.channel.action", "match": "@=?" },
         { "name": "keyword.operator.assignment.compound.action", "match": "(\\+|-|\\*|/|%|&|\\||\\^|<<|>>)=" },
         { "name": "keyword.operator.increment.action", "match": "\\+\\+|--(?=\\s*;)" },
         { "name": "keyword.operator.comparison.action", "match": "==|!=|<=|>=|<|>" },

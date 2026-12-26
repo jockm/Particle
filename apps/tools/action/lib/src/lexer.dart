@@ -35,6 +35,7 @@ const List<(String, String)> tokenTypes = [
   ('OP_LE', r'<='),
   ('OP_GE', r'>='),
   ('COMPOUND_ASSIGN', r'\+=|-=|\*=|/=|%=|&=|\|=|\^=|<<=|>>='),
+  ('CHAN_SEND', r'@='),
   ('OP_SHL', r'<<'),
   ('OP_SHR', r'>>'),
   ('OP_AND', r'&&'),

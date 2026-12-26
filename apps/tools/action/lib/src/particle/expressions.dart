@@ -2086,6 +2086,11 @@ extension _Expressions on CodeGen {
       case 'recvInto':
         _chanRecvSetup(chan, expr.args[1]);
         _chanReadInto(k, scalar, elem);
+      case 'recvDrop':
+        genExpr(chan, 2);
+        for (var i = 0; i < k; i++) {
+          emit('FIFO.R  R1, R2', 'Word ${i + 1} of $k, dropped');
+        }
       case 'tryRecv':
         _chanRecvSetup(chan, expr.args[1]);
         final none = newLabel('chan_none');

@@ -2,19 +2,24 @@
 // Channels (CSP layer 1; Documentation/Proposals/Action/action_csp_proposal.md)
 // ------------------------------------------------------------------------------
 //
-// A channel end (`in chan<T>`, `out chan<T>`) is stored as a u32, its local
-// channel number; the parser records its type on its declaration. This
-// pass, after the block scopes are resolved (so every local has a name of
-// its own), turns each method call on a channel end into a channel
-// operation (a call named `__chan_<op>`, its ChanOp in [chanOps]), which the
-// checker types and the code generator compiles to FIFO instructions, and
-// checks that a channel end is used only as one:
+// A channel end (`@T c` receives, `T@ c` sends; AT-725) is stored as a u32,
+// its local channel number; the parser records its type on its declaration.
+// This pass, after the block scopes are resolved (so every local has a name
+// of its own), turns `c @= x`, `@c` and each method call on a channel end
+// into a channel operation (a call named `__chan_<op>`, its ChanOp in
+// [chanOps]), which the checker types and the code generator compiles to
+// FIFO instructions, and checks that a channel end is used only as one:
 //
-//   * its methods: send, trySend (an out end); recv, tryRecv, count (an in
-//     end); ready (either);
+//   * `c @= x;` and trySend (a sending end); `@c`, tryRecv, count (a
+//     receiving end); ready (either);
 //   * given to a parameter of the same channel type;
 //   * assigned from, or initialized with, an end of the same type, or
-//     chan<T>.input(n) / chan<T>.output(n).
+//     chan.input(n) / chan.output(n), which take their message type from
+//     there (AT-727).
+//
+// `@c` is a value when the message is a scalar. A record goes into a
+// variable: `x = @c;` and `T x = @c;` become the operation recvInto, and
+// `@c;` on its own recvDrop.
 //
 // Anything else (arithmetic on it, giving it to a u32, returning it) is an
 // error. A message type is a scalar, a type whose fields are scalars or
@@ -26,8 +31,19 @@ import 'ast.dart';
 import 'errors.dart';
 import 'scope_resolve.dart';
 
-const _sendOps = {'send', 'trySend'};
-const _recvOps = {'recv', 'tryRecv', 'count'};
+/// The message types that are values; the others are records
+const _scalars = {'u8', 's8', 'u16', 's16', 'u32', 's32', 'bool'};
+
+/// The error for `@c` inside an expression, where the message is a record
+CompileError recordInExpression(String elem) =>
+    CompileError("a message of $elem goes into a variable, and can't be used inside "
+        "an expression: '$elem x = @c;' or 'x = @c;'");
+
+/// How a channel and its two ends are made
+String _createForm(String elem) {
+  final t = elem.isEmpty ? 'T' : elem;
+  return '($t@ a, @$t b) = chan.create();';
+}
 
 /// Turns channel method calls into channel operations and checks how
 /// channel ends are used. [hosted]: the LLVM compiler, which has no
@@ -47,8 +63,7 @@ void lowerChannels(ProgramNode root, {required bool hosted}) {
       if (d.params.any((p) => p.chanType != null)) any = true;
     }
   }
-  // A program with no channels is untouched (no cost when unused), but for
-  // chan<T>.input(n) / .output(n) given to a plain variable
+  // A program with no channels is untouched (no cost when unused)
   for (final d in root.decls.whereType<FuncDeclNode>()) {
     final ends = <String, ChanType>{...globals};
     for (final p in d.params) {
@@ -65,7 +80,7 @@ void lowerChannels(ProgramNode root, {required bool hosted}) {
     pass.checkMoves(d);
   }
   if (any && hosted) {
-    throw CompileError('channels (in chan<T>, out chan<T>) are Particle hardware for now: '
+    throw CompileError('channels (@T, T@) are Particle hardware for now: '
         'the LLVM compiler has none yet (CSP layer 1)');
   }
   for (final d in root.decls) {
@@ -106,21 +121,31 @@ String? spawnableProblem(FuncDeclNode f) {
 void _checkInit(VarDeclNode d, ChanType t, Map<String, ChanType> ends) {
   final init = d.initExpr;
   if (init == null) return;
+  _adopt(init, t);
   final got = _endType(init, ends);
   final op = init is CallNode ? chanOps[init] : null;
   if (op != null && op.op == 'create') {
-    throw CompileError("chan<${op.type.elem}>.create() gives a channel's two ends: "
-            '(out chan<${op.type.elem}> a, in chan<${op.type.elem}> b) = chan<${op.type.elem}>.create();')
+    throw CompileError("chan.create() gives a channel's two ends: ${_createForm(t.elem)}")
         .at(init.loc ?? d.loc ?? '');
   }
   if (got == null) {
     throw CompileError("'${sourceName(d.name)}' is ${t.shown}: give it a channel end, such as "
-            "chan<${t.elem}>.${t.isIn ? 'input' : 'output'}(1)")
+            'chan.${t.isIn ? 'input' : 'output'}(1)')
         .at(init.loc ?? d.loc ?? '');
   }
   if (!got.sameAs(t)) {
     throw CompileError("'${sourceName(d.name)}' is ${t.shown}, and this is ${got.shown}")
         .at(init.loc ?? d.loc ?? '');
+  }
+}
+
+/// chan.input(n) and chan.output(n) take their message type from the end
+/// they are given to, [t]
+void _adopt(AstNode e, ChanType t) {
+  if (e is! CallNode) return;
+  final op = chanOps[e];
+  if (op != null && op.op == 'make' && op.type.elem.isEmpty) {
+    chanOps[e] = ChanOp('make', ChanType(op.type.isIn, t.elem));
   }
 }
 
@@ -146,6 +171,7 @@ ChanType? _endType(AstNode e, Map<String, ChanType> ends) {
       return ('bool', false);
     case 'send':
     case 'recvInto':
+    case 'recvDrop':
       return ('void', false);
   }
   return ('u32', false);
@@ -164,7 +190,7 @@ class _Pass {
   /// The accesses spawn's own call keeps
   final Set<AstNode> _spawnUses = Set.identity();
 
-  /// chan<T>.create() calls, each to be a tuple's right side
+  /// chan.create() calls, each to be a tuple's right side
   final List<CallNode> _creates = [];
 
   /// Each create's call and the names of its out and in ends
@@ -190,9 +216,7 @@ class _Pass {
   void checkMoves(FuncDeclNode f) {
     for (final c in _creates) {
       if (chanOps[c]?.op == 'create') {
-        final elem = chanOps[c]!.type.elem;
-        throw CompileError('chan<$elem>.create() gives a channel\'s two ends: '
-                '(out chan<$elem> a, in chan<$elem> b) = chan<$elem>.create();')
+        throw CompileError("chan.create() gives a channel's two ends: ${_createForm('')}")
             .at(c.loc ?? '');
       }
     }
@@ -255,27 +279,26 @@ class _Pass {
     return out;
   }
 
-  /// `(out chan<T> a, in chan<T> b) = chan<T>.create();`
+  /// `(T@ a, @T b) = chan.create();`
   void _tupleEnds(TupleAssignNode n) {
     final e = n.expr;
     final op = e is CallNode ? chanOps[e] : null;
     final declared = n.targets.where((t) => t.chanType != null).toList();
     if (op == null || op.op != 'create') {
       if (declared.isNotEmpty) {
-        throw CompileError('channel ends come in a pair from chan<T>.create(): '
-                '(out chan<T> a, in chan<T> b) = chan<T>.create();')
+        throw CompileError('channel ends come in a pair from chan.create(): '
+                '${_createForm(declared.first.chanType!.elem)}')
             .at(n.loc ?? '');
       }
       return;
     }
-    final elem = op.type.elem;
+    final elem = declared.isEmpty ? '' : declared.first.chanType!.elem;
     final ok = n.targets.length == 2 &&
         declared.length == 2 &&
         declared[0].chanType!.isIn != declared[1].chanType!.isIn &&
         declared.every((t) => t.chanType!.elem == elem);
     if (!ok) {
-      throw CompileError('chan<$elem>.create() gives the two ends of one channel: '
-              '(out chan<$elem> a, in chan<$elem> b) = chan<$elem>.create();')
+      throw CompileError('chan.create() gives the two ends of one channel: ${_createForm(elem)}')
           .at(n.loc ?? e.loc ?? '');
     }
     chanOps[e as CallNode] = null;      // an ordinary call from here on
@@ -289,21 +312,70 @@ class _Pass {
   void run(FuncDeclNode f) {
     final body = f.body;
     if (body == null) return;
-    for (var i = 0; i < body.stmts.length; i++) {
-      body.stmts[i] = rewriteTree(body.stmts[i], _visit);
-    }
+    rewriteTree(body, _visit);
+    // A received record that went into no variable
+    rewriteTree(body, (x) {
+      if (_record(x) != null) throw recordInExpression(chanOps[x]!.type.elem).at(x.loc ?? '');
+      return x;
+    });
   }
 
   CompileError _misuse(AstNode e, String what) {
     final t = _endType(e, ends)!;
-    final name = e is VarAccessNode ? "'${sourceName(e.name)}' " : '';
-    return CompileError("${name}is ${t.shown}: a channel end can't be $what; use its methods "
-            "(${t.isIn ? 'recv, tryRecv, count, ready' : 'send, trySend, ready'}), or give it "
-            'to a parameter of the same type')
+    final name = e is VarAccessNode ? sourceName(e.name) : null;
+    final c = name ?? 'c';
+    return CompileError("${name == null ? 'this' : "'$name'"} is ${t.shown}: a channel end can't be "
+            "$what; use '${t.isIn ? 'x = @$c' : '$c @= x'}' or its methods "
+            "(${_methods(t)}), or give it to a parameter of the same type")
         .at(e.loc ?? '');
   }
 
+  static String _methods(ChanType t) => t.isIn ? 'tryRecv, count, ready' : 'trySend, ready';
+
+  /// The channel of a received record, when [e] is `@c` and c carries one
+  CallNode? _record(AstNode? e) {
+    if (e is! CallNode) return null;
+    final op = chanOps[e];
+    return op != null && op.op == 'recv' && !_scalars.contains(op.type.elem) ? e : null;
+  }
+
+  /// `x = @c`, a record: received into x
+  CallNode _into(CallNode recv, AstNode x) {
+    final out = CallNode(chanCallName('recvInto'), [recv.args[0], x])..loc = recv.loc;
+    chanOps[out] = ChanOp('recvInto', chanOps[recv]!.type);
+    return out;
+  }
+
+  /// `T x = @c;` where the message is a record: x declared, and the message
+  /// received into it
+  void _records(BlockNode b) {
+    for (var i = 0; i < b.stmts.length; i++) {
+      final d = b.stmts[i];
+      if (d is! VarDeclNode || d.isConst) continue;
+      final recv = _record(d.initExpr);
+      if (recv == null) continue;
+      d.initExpr = null;
+      b.stmts.insert(
+          ++i, ExprStmtNode(_into(recv, VarAccessNode(d.name)..loc = recv.loc))..loc = recv.loc);
+    }
+  }
+
   AstNode _visit(AstNode n) {
+    if (n is BlockNode) {
+      _records(n);
+      return n;
+    }
+    if (n is ExprStmtNode) {
+      if (_isEnd(n.expr)) throw _misuse(n.expr, 'a statement');
+      // @c; with a record: its words are read, and kept nowhere
+      final recv = _record(n.expr);
+      if (recv != null) {
+        n.expr = CallNode(chanCallName('recvDrop'), recv.args)..loc = recv.loc;
+        chanOps[n.expr] = ChanOp('recvDrop', chanOps[recv]!.type);
+      }
+      return n;
+    }
+    if (n is IfNode && _isEnd(n.cond)) throw _misuse(n.cond, 'a condition');
     if (n is TupleAssignNode) {
       _tupleEnds(n);
       return n;
@@ -320,6 +392,14 @@ class _Pass {
     if (n is CallNode) return _call(n);
     if (n is BinaryOpNode) {
       if (n.op == '=') {
+        final to = n.left;
+        if (to is CallNode && chanOps[to]?.op == 'recv') {
+          final c = sourceName((to.args[0] as VarAccessNode).name);
+          throw CompileError("'@$c' receives; to send, write '$c @= x;'").at(n.loc ?? '');
+        }
+        final record = _record(n.right);
+        if (record != null) return _into(record, to);
+        if (_endType(to, ends) != null) _adopt(n.right, _endType(to, ends)!);
         final lt = _endType(n.left, ends);
         final rt = _endType(n.right, ends);
         if (lt != null && n.left is VarAccessNode) {
@@ -350,7 +430,6 @@ class _Pass {
       }
     }
     if (n is ArrayAccessNode && _isEnd(n.index)) throw _misuse(n.index, 'an index');
-    if (n is IfNode && _isEnd(n.cond)) throw _misuse(n.cond, 'a condition');
     if (n is WhileNode && _isEnd(n.cond)) throw _misuse(n.cond, 'a condition');
     return n;
   }
@@ -363,15 +442,24 @@ class _Pass {
       return n;
     }
     if (chanOps[n] != null) return n;
-    // c.method(args): a channel operation
+    // c @= x, @c and c.method(args): channel operations
     if (isMethodCall(n.name) && n.args.isNotEmpty) {
       final t = _endType(n.args[0], ends);
+      final m = methodOfCall(n.name);
+      if ((m == chanSendOp || m == chanRecvOp) && (t == null || n.args[0] is! VarAccessNode)) {
+        final c = n.args[0];
+        final what = c is VarAccessNode && c is! LambdaNode ? "'${sourceName(c.name)}'" : 'this';
+        throw CompileError(m == chanSendOp
+                ? "'@=' sends on a channel end, a variable declared 'T@ c', and $what is not one"
+                : "'@' receives from a channel end, a variable declared '@T c', and $what is not one")
+            .at(n.loc ?? '');
+      }
       if (t != null) {
         if (n.args[0] is! VarAccessNode) {
           throw CompileError('call a channel end\'s methods on a variable that holds it')
               .at(n.loc ?? '');
         }
-        return _operation(n, methodOfCall(n.name), t);
+        return _operation(n, m, t);
       }
     }
     // A function: an end only to a parameter of its type, and such a
@@ -379,8 +467,9 @@ class _Pass {
     final params = funcParams[n.name];
     for (var i = 0; i < n.args.length; i++) {
       final a = n.args[i];
-      final at = _endType(a, ends);
       final want = params != null && i < params.length ? params[i] : null;
+      if (want != null) _adopt(a, want);
+      final at = _endType(a, ends);
       if (want != null) {
         if (at == null) {
           throw CompileError("argument ${i + 1} of '${sourceName(n.name)}' is ${want.shown}: "
@@ -401,37 +490,42 @@ class _Pass {
 
   AstNode _operation(CallNode n, String m, ChanType t) {
     final args = n.args.sublist(1);
+    final c = sourceName((n.args[0] as VarAccessNode).name);
     String op;
-    if (m == 'send' || m == 'trySend') {
-      if (t.isIn) throw CompileError("$m sends: ${t.shown} receives").at(n.loc ?? '');
-      if (args.length != 1) throw CompileError('$m takes the message').at(n.loc ?? '');
-      op = m;
+    if (m == chanSendOp) {
+      if (t.isIn) throw CompileError("'$c @= x' sends, and '$c' is ${t.shown}").at(n.loc ?? '');
+      op = 'send';
+    } else if (m == chanRecvOp) {
+      if (!t.isIn) throw CompileError("'@$c' receives, and '$c' is ${t.shown}").at(n.loc ?? '');
+      op = 'recv';
+    } else if (m == 'send') {
+      throw CompileError("a message is sent with '@=': '$c @= x;'").at(n.loc ?? '');
     } else if (m == 'recv') {
-      if (!t.isIn) throw CompileError("recv receives: ${t.shown} sends").at(n.loc ?? '');
-      if (args.length > 1) {
-        throw CompileError('recv() gives the message; recv(x) puts it in x').at(n.loc ?? '');
-      }
-      op = args.isEmpty ? 'recv' : 'recvInto';
+      throw CompileError("a message is received with '@': 'x = @$c;'").at(n.loc ?? '');
+    } else if (m == 'trySend') {
+      if (t.isIn) throw CompileError("trySend sends, and '$c' is ${t.shown}").at(n.loc ?? '');
+      if (args.length != 1) throw CompileError('trySend takes the message').at(n.loc ?? '');
+      op = m;
     } else if (m == 'tryRecv') {
-      if (!t.isIn) throw CompileError("tryRecv receives: ${t.shown} sends").at(n.loc ?? '');
+      if (!t.isIn) throw CompileError("tryRecv receives, and '$c' is ${t.shown}").at(n.loc ?? '');
       if (args.length != 1) throw CompileError('tryRecv(x) puts the message in x').at(n.loc ?? '');
       op = m;
     } else if (m == 'count') {
-      if (!t.isIn) throw CompileError("count is for an in end: ${t.shown} sends").at(n.loc ?? '');
+      if (!t.isIn) {
+        throw CompileError("count is for a receiving end, and '$c' is ${t.shown}").at(n.loc ?? '');
+      }
       if (args.isNotEmpty) throw CompileError('count() takes no arguments').at(n.loc ?? '');
       op = m;
     } else if (m == 'ready') {
       if (args.isNotEmpty) throw CompileError('ready() takes no arguments').at(n.loc ?? '');
       op = m;
     } else {
-      throw CompileError("${t.shown} has no method '$m': "
-              "${t.isIn ? 'recv, tryRecv, count, ready' : 'send, trySend, ready'}")
+      throw CompileError("'$c' is ${t.shown}, and has no method '$m': ${_methods(t)}")
           .at(n.loc ?? '');
     }
     for (final a in args) {
       if (_isEnd(a)) throw _misuse(a, 'sent as a message (with spawn, layer 5)');
     }
-    assert(_sendOps.contains(op) || _recvOps.contains(op) || op == 'recvInto' || op == 'ready');
     final out = CallNode(chanCallName(op), n.args)..loc = n.loc;
     chanOps[out] = ChanOp(op, t);
     return out;

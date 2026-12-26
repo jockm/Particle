@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-725. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-729. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-724 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-728 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -357,6 +357,26 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 
 ---
 
+### 4.9 Channels
+
+`in chan<T>` and `out chan<T>` were the only `< >` in the language, and generics (4.4) use `[ ]`. **Decided** (AT-725 to AT-728): the `@` says which way an end goes, on the same side where it is declared and where it is used.
+
+```c
+process squarer(@u32 jobs, u32@ answers) {      // jobs receives, answers sends
+    while (true) {
+        u32 n = @jobs;                          // receive
+        if (n == 0) return;
+        answers @= n * n;                       // send
+    }
+}
+```
+
+* `chan.create()`, `chan.input(n)` and `chan.output(n)` take the message type from the declaration, and a network's channels are `chan u32 jobs, answers;`.
+* `trySend`, `tryRecv`, `ready` and `count` stay methods: they don't wait.
+* The old syntax is gone; the compiler says what to write in its place.
+
+The guide's [3.16](action-language-guide.md#316-channels) has all of it.
+
 ## 5. Libraries
 
 ### 5.1 The packages
@@ -596,7 +616,7 @@ Each phase ends with something that runs and is tested.
 | Phase | Work | Done when |
 |---|---|---|
 | 0 | **Agree.** **Done** (17 December 2026): AT-709 to AT-723 answered | No open question blocks phase 1 |
-| 1 | **Small language changes.** `++` and `--`; enums that name a type; global strings; package `init`; `defer` and `onerror`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
+| 1 | **Small language changes.** `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init`; `defer` and `onerror`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** Tuples of any size (4.8); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
@@ -643,5 +663,9 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-722 | `pasm_lint`, `pasm`, `psim`, then `pbuild` and `action build` together, the compiler, then the language servers; `pbuild` stays a tool of its own (7.4) |
 | AT-723 | Tuples of any size: values past the fourth come back on the caller's stack (4.8) |
 | AT-724 | (26 December 2026) Compound assignment is only for numbers, on both sides; on a `bool`, only `&=`, `\|=` and `^=` work |
+| AT-725 | (26 December 2026) `@T c` declares a channel end that receives, `T@ c` one that sends; `x = @c;` receives and `c @= x;` sends (4.9) |
+| AT-726 | (26 December 2026) The character is `@` |
+| AT-727 | (26 December 2026) `chan` stays the word for a whole channel, without `< >`: `(T@ a, @T b) = chan.create();`, `chan.input(n)`, `chan.output(n)`, and `chan T a, b;` in a network |
+| AT-728 | (26 December 2026) Before AT 1.2, and the old syntax goes |
 
 No questions are open.
