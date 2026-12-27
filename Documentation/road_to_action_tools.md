@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-733. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-735. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-730 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -672,5 +672,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-728 | (26 December 2026) Before AT 1.2, and the old syntax goes |
 | AT-729 | (26 December 2026) Two enums may have a member of the same name: it is then written with its enum, and is an error on its own (4.3) |
 | AT-730 | (26 December 2026) Any other constant declared twice (two `const`s, or a `const` and an enum's member) is an error |
+| AT-731 | (26 December 2026) `g = "text";` into a heap string, a variable or a record's field, makes a new heap string and copies the text, as an element of a `ref string` array does. The old string is not freed. A heap array given an array that is not on the heap is an error |
+| AT-732 | (26 December 2026) A library's start is designed now, in AT 1.3, so its global heap strings can have starting values; package `init` (AT 1.4) uses it too |
 
 No questions are open.

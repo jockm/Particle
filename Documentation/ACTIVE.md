@@ -14,10 +14,11 @@ section 4.6 proposes: a string buffer with a `const string`, a heap string
 - Pure ASCII; CamelCase.
 - A program that doesn't use the new forms compiles byte for byte as before (`make particleman-bench-asm`, `diff -r`); `make bench-action` passes before the commit.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-733, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-735, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
 - [x] Read section 4.6 against the compiler; ask what it leaves open (AT-731, AT-732)
+- [ ] A library's start code (AT-732): agree on the design
 - [ ] The faults below, each with a test
 - [ ] Both compilers: the starting values, made before `main` and before a module's or library's entry
 - [ ] Tests in `apps/act`, for `make compiler-tests` and `make llvm-tests`
@@ -26,7 +27,7 @@ section 4.6 proposes: a string buffer with a `const string`, a heap string
 - [ ] Record; archive; next step from ROADMAP.md (AT 1.4)
 
 ## Current State / Blockers
-- Waiting for the user's answers to AT-731 (a heap string given text) and AT-732 (a library has no start code).
+- Waiting for the user's answers to AT-733 (when a library's start code runs) and AT-734 (a library's heap strings when the kernel frees it).
 - Found while reading (26 Dec 2026), both compilers unless said, to be fixed in this step:
   - `g = "text";` into a heap string variable or a record's field keeps the text's own address; `destroy()` then frees memory that isn't the heap's.
   - The same for a heap array given an array that is not on the heap.
