@@ -1978,6 +1978,76 @@ void main() {
     });
   });
 
+  group("a package's init and teardown (AT 1.4)", () {
+    String part(String asm, String f) =>
+        asm.substring(asm.indexOf('_$f:'), asm.indexOf('._epilogue_$f:'));
+    const main = 'void main() { }';
+    String libraryError(String source) {
+      try {
+        compileSource(source, type: 'library');
+      } on CompileError catch (e) {
+        return e.message;
+      }
+      return '';
+    }
+
+    test('init runs before main, after the global strings are made', () {
+      final asm = compileSource('string g[] = "a";\nvoid init() { g[0] = 1; }\n$main');
+      expect(asm.indexOf('RCALL   _program.start.code'), lessThan(asm.indexOf('JUMP    _main')));
+      final start = part(asm, 'program.start.code');
+      expect(start.indexOf('_g'), lessThan(start.indexOf('RCALL   _init')));
+      expect(compileSource(main), isNot(contains('program.start.code')));
+    });
+
+    test('nothing else calls them (AT-735)', () {
+      for (final n in ['init', 'teardown']) {
+        expect(compileErrorOf('void $n() { }\nvoid f() { $n(); }\n$main'), contains('cannot be called'));
+        expect(compileErrorOf('pub void $n() { }\n$main'), contains("cannot be 'pub'"));
+        expect(compileErrorOf('inline void $n() { }\n$main'), contains('is an ordinary function'));
+      }
+      expect(compileErrorOf('void init() { }\nu32 f() { return 1; }'), contains("has no 'main'"));
+    });
+
+    test('with parameters or a result they are ordinary functions', () {
+      final asm = compileSource('u32 n;\nvoid init(u32 a) { n = a; }\nu32 teardown() { return n; }\n'
+          'void main() { init(3); u32 a = teardown(); }');
+      expect(asm, isNot(contains('program.start.code')));
+      final both = compileSource('u32 n;\nvoid init() { n = 1; }\nvoid init(u32 a) { n = a; }\nvoid main() { init(3); }');
+      expect(RegExp('RCALL').allMatches(part(both, 'program.start.code')).length, equals(1));
+    });
+
+    test('teardown runs when a mini program returns, not in a program (AT-737)', () {
+      final p = compileSource('void teardown() { }\n$main');
+      expect(p, isNot(contains('RCALL   _teardown')));
+      for (final m in ['u32 ModuleMain() { return 3; }', 'void ModuleMain() { }']) {
+        final asm = compileSource('void init() { }\nvoid teardown() { }\n$m', type: 'module');
+        final entry = part(asm, 'ModuleMain');
+        // The program's own may be expanded in place
+        final at = [for (final f in ['start', 'body', 'end']) entry.indexOf('program.$f.code')];
+        expect(at[0], greaterThan(0));
+        expect(at[1], greaterThan(at[0]));
+        expect(at[2], greaterThan(at[1]));
+      }
+      expect(compileSource('void init() { }\nu32 ModuleMain() { return 3; }', type: 'module'),
+          isNot(contains('program.body.code')));
+    });
+
+    test("a library's call no OS, also through other functions (AT-736)", () {
+      const f = 'pub u32 f() { return 1; }\n';
+      for (final n in ['init', 'teardown']) {
+        final asm = compileSource('${f}void $n() { }', type: 'library');
+        expect(part(asm, n == 'init' ? 'program.start.code' : 'program.end.code'), contains('RCALL   _$n'));
+        expect(asm, contains('_PmDispatchStart'));
+        expect(libraryError('${f}void $n() { osCall(1, 2, 3, 4); }'),
+            contains("a library's '$n' cannot call the OS"));
+      }
+      const deep = 'type T { u32 x; }\nvoid T.go() { osCall(1, 2, 3, 4); }\nvoid mid() { T t = {x: 1}; t.go(); }\n';
+      expect(libraryError('$f${deep}void init() { mid(); }'), contains('mid calls T.go'));
+      compileSource('$f${deep}void init() { }\nvoid other() { mid(); }', type: 'library');
+      compileSource('${deep}void init() { mid(); }\nu32 ModuleMain() { return 1; }', type: 'module');
+    });
+  });
+
   group('--type library (ParticleMan)', () {
     const calc = '''
       u32 calls = 0;

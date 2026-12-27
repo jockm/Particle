@@ -13,3 +13,4 @@ total(u32, u32)
 total(Pair)
 nameLen
 shorten
+cube

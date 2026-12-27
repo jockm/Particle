@@ -312,6 +312,7 @@ extension _NameRules on Checker {
               ? methods.single
               : _choose(base, methods, call.args.sublist(1), skipThis: true, loc: call.loc);
       _checkPubMember(base, _pubFuncs.contains(chosen), owner, call.loc);
+      _methodCallees[call] = chosen;
       if (chosen != base) call.name = methodCallName(chosen.substring(declType.length + 1));
       _pickArgFunctionValues(call, chosen, 1);
       return;

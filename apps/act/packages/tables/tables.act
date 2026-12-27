@@ -1,0 +1,34 @@
+// tables: a package that builds a table on the heap before main
+// (test_package_init), and one more function called init, an ordinary one
+package tables;
+
+import "github.com/jockm/Particle/apps/act/packages/steps";
+
+pub u32 squares[];
+
+pub type Range {
+    pub u32 low;
+    pub u32 high;
+}
+
+void init() {
+    steps.add(2);
+    squares = u32.createArray(10);
+    fill();
+}
+
+void fill() {
+    for (u32 i : 0..squares.len) squares[i] = i * i;
+}
+
+// With parameters, init is a function like any other
+pub void init(Range r, u32 high) {
+    r.low = 0;
+    r.high = high;
+}
+
+// Not run in a program: its memory goes with it
+void teardown() {
+    steps.add(9);
+    squares.destroyArray();
+}

@@ -133,6 +133,8 @@ class CodeGen extends Checker {
   @override
   bool get makesLibrary => _libraryMode;
   @override
+  bool get makesModule => _moduleMode;
+  @override
   String? get startCodeCaller => _moduleMode ? moduleEntryName : null;
 
   /// The start (start_values.dart), called by the startup code: after the

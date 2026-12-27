@@ -536,6 +536,7 @@ class Checker {
     // Calls of static functions and of overloaded functions name the
     // function they call (see names.dart)
     _resolveNames(root, funcDecls);
+    _checkPackageFuncs(root, funcDecls);
     _findUnusedPrelude(root, funcDecls);
     _findWrittenParams(rawFuncDecls);
 
@@ -593,6 +594,15 @@ class Checker {
   /// calls the start, when no startup code of the compiler's does.
   bool _hasStartCode = false;
   bool get makesLibrary => false;
+  bool get makesModule => false;
+
+  /// The packages' `init` and `teardown` functions, and where the one being
+  /// looked at calls what it calls (start_values.dart).
+  final List<FuncDeclNode> _runForPackages = [];
+  final Map<String, String?> _callLocs = {};
+
+  /// The function each method call runs (names.dart).
+  final Map<CallNode, String> _methodCallees = Map.identity();
   String? get startCodeCaller => null;
 
   /// The program's enums; those whose `name(v)` is used; each function's

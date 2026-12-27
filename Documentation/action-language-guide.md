@@ -1172,6 +1172,8 @@ Every error is printed as `action: error: …`. A message about the program star
 | `global array '…' is given its values in braces` | A global array was given something other than a brace initializer (or, for a string, a string literal or a string constant). |
 | `… is a heap array, and the array '…' is not on the heap` | A heap array is given only a reference to a heap array: make a new one with `createArray()`, and copy the elements. |
 | `…create(n) takes a size, a number, not the string` | `string.create("text")`: a heap string is given its text with `string s[] = "text";`. |
+| `a package's 'void init()' is run for it, once, …, and cannot be called` | `void init()` and `void teardown()` run by themselves (see [2.12](#a-packages-start-and-end-init-and-teardown)). Give a function that the program calls another name. |
+| `a library's 'init' cannot call the OS (…)` | A dynamic library's `init` and `teardown` must not wait: do it in a function that the importer calls. The brackets show the calls that lead there. |
 | `'…': a global string starts as a string literal or a string constant` | A global's value is made before any code of the program runs, so it cannot be another variable. |
 | `Redefinition of function 'f' in …` | `f` is defined in two source files. |
 | `'…' is an array; 'fast' applies only to single values …` | `fast` was put on an array, string, tuple or record stored in place (see [3.4](#34-declarations)). |
@@ -1497,9 +1499,36 @@ pub void init(Point p, u32 x, u32 y) {
 - The members of a type are visible outside its package only when they are `pub` too: a field (`pub u32 x;`), a method (`pub void Point.move(...)`), a static function (`pub static ...`) and a constant of the type (`pub const ...`). Giving a field a value by name, in `{...}` or `create(...)`, counts as using it.
 - A `pub` declaration cannot use a private type of its package, in its parameters, its result, its fields or its type: an importer could not name it.
 - A **method** must be declared in its type's own package.
+- A package can have a `void init()`, which runs before `main`, and a `void teardown()` (see [below](#a-packages-start-and-end-init-and-teardown)).
 - A package cannot declare `main`, and packages cannot import each other in a cycle.
 - `import "file.act";` still works inside a package: the file **joins the importing package**, and its declarations are private to it. For example, a type declared in such a file is the package's own and not `pub`, so a `pub` function cannot take one. A file that starts with a `package` line cannot be imported as a file.
 - `-D NAME=VALUE` sets a constant called `NAME` in any package.
+
+### A package's start and end: `init` and `teardown`
+
+A package that must build something before it is used, such as a table on the heap, does it in `void init()`:
+
+```c
+package tables;
+
+pub u32 squares[];
+
+void init() {                       // runs once, before main
+    squares = u32.createArray(10);
+    for (u32 i : 0..squares.len) squares[i] = i * i;
+}
+
+void teardown() {                   // runs when a library or a mini program ends
+    squares.destroyArray();
+}
+```
+
+- Nothing calls them but the program's own start and end: calling one, or using it as a value, is an error, and it cannot be `pub`. With parameters or a result, `init` and `teardown` are functions like any other (`geometry.init` above).
+- A package has one `init` and one `teardown` at most, in any of its files. A program's own files can have them too, also without a `package` line.
+- **The order:** first the global strings on the heap get their starting values, in every package (see [3.9](#39-arrays-strings-and-slices)). Then each package's `init` runs, after those of the packages it imports; the program's own is the last, just before `main`. `teardown` runs in the opposite order. A package without them costs nothing.
+- **`init` runs** before `main`; in a ParticleMan mini program, before `ModuleMain`; in a dynamic library, at the first call of any of its functions. No `mbox` handler runs before `init` is done, so it cannot wait for one.
+- **`teardown` runs** only where memory stays behind: before core 0 frees a dynamic library, and when a mini program's `ModuleMain` returns. It does not run in an ordinary program, whose memory goes with it, nor when a mini program is stopped, faults, or calls `particleman.exit()`: what it has on the heap then stays behind.
+- **In a dynamic library neither may call the OS** (`particleman.print`, `sleep`, ...), nor a function of another dynamic library: in core 0 another program would run meanwhile, and could call the library half set up. The compiler follows the calls they make and reports one that does. It cannot follow a function value or assembly, so the rule there is yours to keep. In programs and mini programs `init` may call the OS.
 
 ### Names in the output
 

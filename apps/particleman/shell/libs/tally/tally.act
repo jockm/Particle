@@ -11,13 +11,27 @@ import "github.com/jockm/Particle/apps/particleman/lib/numbers" dynamic;
 asm u32 TallyOddRead();
 
 u32 total = 0;
+u32 adds = 0;
 // Made by the library's start, at its first call, and destroyed when the
 // kernel frees the library (AT-733, AT-734)
 string label[] = "tally: ";
+// The same, by init and teardown (AT-737)
+u32 history[];
+
+void init() {
+    history = u32.createArray(16);
+}
+
+void teardown() {
+    history.destroyArray();
+}
 
 // Adds `v` to the total: the new total
 pub u32 add(u32 v) {
-    total = total + v;
+    for (u32 i : 0..history.len) total = total - history[i];
+    history[adds % history.len] += v;
+    adds = adds + 1;
+    for (u32 i : 0..history.len) total = total + history[i];
     return total;
 }
 

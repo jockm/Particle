@@ -3,13 +3,13 @@
 
 u32 g[];
 
-void init() {
+void setup() {
     g = u32.createArray(4);
 }
 
 void main() {
     u32 ok = 1;
-    init();
+    setup();
     g[1] = 5;
     if (g[1] != 5) ok = 0;
     if (g.len != 4) ok = 0;

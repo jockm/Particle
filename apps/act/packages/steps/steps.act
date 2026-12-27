@@ -1,0 +1,17 @@
+// steps: keeps the order in which packages start (test_package_init)
+package steps;
+
+pub u32 log[8];
+pub u32 count = 0;
+string name[] = "steps";
+
+pub void add(u32 id) {
+    log[count] = id;
+    count += 1;
+}
+
+// The first package of all: nothing it imports has an init. The global
+// strings are there already.
+void init() {
+    if (name.equals("steps")) add(1);
+}
