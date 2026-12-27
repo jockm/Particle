@@ -14,10 +14,11 @@ section 4.6 proposes: a string buffer with a `const string`, a heap string
 - Pure ASCII; CamelCase.
 - A program that doesn't use the new forms compiles byte for byte as before (`make particleman-bench-asm`, `diff -r`); `make bench-action` passes before the commit.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-731, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-733, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] Read section 4.6 against the compiler; ask what it leaves open
+- [x] Read section 4.6 against the compiler; ask what it leaves open (AT-731, AT-732)
+- [ ] The faults below, each with a test
 - [ ] Both compilers: the starting values, made before `main` and before a module's or library's entry
 - [ ] Tests in `apps/act`, for `make compiler-tests` and `make llvm-tests`
 - [ ] The Action language guide; SPEC.md
@@ -25,7 +26,13 @@ section 4.6 proposes: a string buffer with a `const string`, a heap string
 - [ ] Record; archive; next step from ROADMAP.md (AT 1.4)
 
 ## Current State / Blockers
-- AT 1.2 (enums that name a type; a constant declared twice is an error): built, in both compilers and the language server; to be tested on the Mac.
+- Waiting for the user's answers to AT-731 (a heap string given text) and AT-732 (a library has no start code).
+- Found while reading (26 Dec 2026), both compilers unless said, to be fixed in this step:
+  - `g = "text";` into a heap string variable or a record's field keeps the text's own address; `destroy()` then frees memory that isn't the heap's.
+  - The same for a heap array given an array that is not on the heap.
+  - Particle only: `.len` of a global heap string scans the reference, not the string.
+  - `string.create("abc")` and `T.createArray("abc")` compile, with the text's address as the size.
+- Section 4.6 is wrong on one point: `ref string w[2] = {"a", "b"};` is an error in a function too.
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.

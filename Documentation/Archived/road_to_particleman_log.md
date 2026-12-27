@@ -92,6 +92,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **A program's exit behind a busy mini program (26 Dec 2026):** `nextPending` served a tick before all else, so a mini program whose every ThinServer call took longer than a tick kept each program's exit from being seen (since 12.12). After a tick, a worker that waits now goes first.
   Key results: found by `test-particleman-async` on the Mac; a new case there fails on the old kernel. `test-particleman` PASS on the Mac; Ctrl-C in `sleep` at once on the Pano.
 
+- **AT 1.2 - Enums that name a type (26 Dec 2026):** `enum Mode : u8` declares a type; `Mode.IDLE`, `Mode.name(v)`, and a warning for a `switch` that misses members (AT-714). Two enums may share a member's name (AT-729); any other constant declared twice is an error, where the last one used to win (AT-730). In both compilers and the language server.
+  Key results: `compiler-tests`, `llvm-tests`, `bench-action`, `test-particleman` PASS on the Mac; programs without the new forms compile byte for byte as before.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.
