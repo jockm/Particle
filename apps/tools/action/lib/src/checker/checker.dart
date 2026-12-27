@@ -537,6 +537,7 @@ class Checker {
 
     // Calls of static functions and of overloaded functions name the
     // function they call (see names.dart)
+    _checkOwnDestroys(root);
     _resolveNames(root, funcDecls);
     _checkPackageFuncs(root, funcDecls);
     _findUnusedPrelude(root, funcDecls);

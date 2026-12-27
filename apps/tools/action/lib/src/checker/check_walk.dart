@@ -775,6 +775,11 @@ extension _CheckWalk on Checker {
       _checkSize(expr.capExpr, 'string.create(n)');
     } else if (expr is HeapFreeNode) {
       _checkWritable(expr.expr);
+      if (_destroysInPlace(expr)) {
+        expr.inPlace = true;
+        _checkLvalue(expr.expr);
+        return;
+      }
       final targetVar = expr.expr is VarAccessNode ? (expr.expr as VarAccessNode).name : null;
       if (targetVar != null && borrowedParams.contains(targetVar)) {
         throw CompileError("cannot destroy borrowed reference parameter '$targetVar'");

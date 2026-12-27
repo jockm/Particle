@@ -2048,6 +2048,77 @@ void main() {
     });
   });
 
+  group("a type's own destroy (AT 1.5b)", () {
+    const t = 'u32 n;\ntype Bar { u32 id; }\ntype Foo { Bar b; ref Bar r; Bar a[2]; string s[4]; }\n'
+        'type Out { u32 z; ref Bar one; ref Bar many[2]; }\n';
+    const own = '${t}void Bar.destroy() { n += this.id; }\n';
+
+    test('runs first, and then the memory is freed', () {
+      final asm = compileSource('${own}void main() { Bar b = Bar.create(); b.destroy(); }');
+      final main = asm.substring(asm.indexOf('_main:'));
+      final call = main.indexOf('RCALL   _Bar.destroy');
+      expect(call, greaterThan(0));
+      expect(main.indexOf('free', call), greaterThan(call));
+      final without = compileSource('${t}void main() { Bar b = Bar.create(); b.destroy(); }');
+      expect(without, isNot(contains('_Bar.destroy')));
+    });
+
+    test('a value stored in place: only its own, and an error without one', () {
+      const uses = {
+        'Bar q; q.destroy();': "it is a 'Bar' stored on the stack",
+        'Foo f; f.b.destroy();': "cannot destroy 'f.b': it is stored inside its 'Foo'",
+        'Foo f; f.a[1].destroy();': "cannot destroy 'f.a[...]': it is stored in its array",
+        'Bar q[2]; q[1].destroy();': "cannot destroy 'q[...]': it is stored in its array",
+      };
+      for (final e in uses.entries) {
+        expect(compileErrorOf('$t${wrapMain(e.key)}'), contains(e.value), reason: e.key);
+        final asm = compileSource('$own${wrapMain(e.key)}');
+        expect(asm, contains('RCALL   _Bar.destroy'), reason: e.key);
+      }
+    });
+
+    test('what is not on the heap is not destroyed', () {
+      const bad = {
+        'Foo f; f.s.destroy();': "cannot destroy 'f.s': it is not on the heap",
+        'u32 a[2]; a.destroyArray();': "cannot destroy 'a': it is not on the heap",
+        'Foo f; f.b.id.destroy();': 'only values on the heap are destroyed',
+      };
+      for (final e in bad.entries) {
+        expect(compileErrorOf('$t${wrapMain(e.key)}'), contains(e.value), reason: e.key);
+      }
+    });
+
+    test('how it is declared', () {
+      const form = "a type's own destroy is an ordinary method without parameters or a result: void Bar.destroy()";
+      expect(compileErrorOf('${t}void Bar.destroy(u32 x) { }\nvoid main() { }'), contains(form));
+      expect(compileErrorOf('${t}u32 Bar.destroy() { return 1; }\nvoid main() { }'), contains(form));
+      expect(compileErrorOf('${t}void Bar.destroy() { this.destroy(); }\nvoid main() { }'),
+          contains("cannot destroy borrowed reference parameter 'this'"));
+      expect(compileErrorOf('${t}void Bar.destroyArray() { }\nvoid main() { }'),
+          contains("'destroyArray' is built in for every type"));
+    });
+
+    test('an index with a call in it is worked out once', () {
+      const f = '${t}u32 next() { n += 1; return n - 1; }\ntype H { u32 more[]; }\n';
+      for (final s in [
+        'ref Bar r[2]; r[next()].destroy();',
+        'H h[2]; h[next()].more.destroyArray();',
+        'H h[2]; h[next()].more.resize(4);',
+        'H h[2]; h[next()].more[1] = 2;',
+        'H h[2]; h[next()].more[1] += 2;',
+      ]) {
+        final asm = compileSource('$f${wrapMain(s)}', optimize: false);
+        expect('RCALL   _next'.allMatches(asm).length, equals(1), reason: s);
+      }
+    });
+
+    test('a compound assignment through a stored reference changes the field', () {
+      for (final s in ['Out o; o.one.id += 1;', 'Out o; o.many[1].id += 1;']) {
+        expect(compileSource('$t${wrapMain(s)}'), contains('Dereference pointer base'), reason: s);
+      }
+    });
+  });
+
   group('defer (AT 1.5)', () {
     const d = 'u32 n;\nvoid f(u32 a) { n += a; n ^= 3; n += a; n ^= 5; n += a; }\n';
     int calls(String body, [String ret = 'void']) {

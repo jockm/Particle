@@ -1,0 +1,83 @@
+// test_ref_paths: fields reached through references held in fields and arrays, and a call in an
+// index, which runs once (AT 1.5b)
+// Passes with trap(0); fails with trap(15).
+
+type Bar {
+    u32 id;
+    u8 small;
+    bool flag;
+    u32 more[];
+    string text[];
+    ref Bar next;
+}
+
+type Out {
+    u32 z;
+    ref Bar one;
+    ref Bar many[2];
+}
+
+u32 which = 0;
+ref Bar kept[2];
+
+u32 next() {
+    which += 1;
+    return which - 1;
+}
+
+void once(bool ok) {
+    if (which != 1 || !ok) trap(15);
+    which = 0;
+}
+
+void main() {
+    // A compound assignment changes the field, not the reference
+    Out o;
+    o.one = Bar.create(id: 3);
+    o.many[1] = Bar.create(id: 4);
+    kept[1] = Bar.create(id: 5);
+    o.one.next = Bar.create(id: 6);
+    o.one.id += 1;
+    o.one.id <<= 2;
+    o.one.small -= 1;
+    o.one.flag |= true;
+    o.many[1].id++;
+    kept[1].id *= 2;
+    o.one.next.id -= 2;
+    if (o.one.id != 16 || o.one.small != 255 || !o.one.flag) trap(15);
+    if (o.many[1].id != 5 || kept[1].id != 10 || o.one.next.id != 4) trap(15);
+    o.one.next.destroy();
+    o.one.destroy();
+    o.many[1].destroy();
+    kept[1].destroy();
+
+    // An index with a call in it
+    ref Bar r[2];
+    r[0] = Bar.create(id: 1);
+    r[1] = Bar.create(id: 2);
+    r[next()].id += 4;
+    once(r[0].id == 5);
+    r[next()].destroy();
+    once(!r[0].exists() && r[1].exists());
+    r[1].destroy();
+
+    Bar v[2];
+    v[0].more = u32.createArray(3);
+    v[1].more = u32.createArray(2);
+    v[next()].more[1] = 7;
+    once(v[0].more[1] == 7 && v[1].more[1] == 0);
+    v[next()].more[1] += 1;
+    once(v[0].more[1] == 8);
+    u32 x = v[next()].more[1];
+    once(x == 8);
+    v[next()].more.resize(5);
+    once(v[0].more.len == 5 && v[1].more.len == 2 && v[0].more[1] == 8);
+    v[next()].more.destroyArray();
+    once(!v[0].more.exists() && v[1].more.exists());
+    v[1].more.destroyArray();
+    v[0].text = "abc";
+    u8 c = v[next()].text[1];
+    once(c == 'b');
+    v[0].text.destroy();
+    trap(0);
+}

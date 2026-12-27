@@ -46,6 +46,7 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [x] AT 1.3 Global strings with starting values; a library's start and end (AT-731 to AT-734); tested on the Mac and the Pano (27 Dec 2026).
   - [x] AT 1.4 Package `init` and `teardown` (AT-735 to AT-737); tested on the Mac and the Pano (27 Dec 2026).
   - [ ] AT 1.5 `defer` (AT-713). Built; to be tested on the Mac. `onerror` moves to phase 2: it needs `Err`.
+  - [ ] AT 1.5b A type's own `destroy` (AT-738), and faults found on the way: destroying a value stored in place, `+=` through a stored reference, a call in an index run twice. Built; to be tested on the Mac.
   - [ ] (ACTIVE.md) The documents' check at the end of phase 1 (PM-761).
   The phases after it (road_to_action_tools.md, section 9):
   - [ ] Phase 2: `Err`, `onerror`, and tuples of any size.

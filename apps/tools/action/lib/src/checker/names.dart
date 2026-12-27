@@ -233,6 +233,12 @@ extension _NameRules on Checker {
   AstNode _resolveNode(AstNode n, String owner, Object? ret) {
     if (n is CallNode) {
       _resolveCall(n, owner);
+    } else if (n is HeapFreeNode) {
+      final t = _typeOrNull(n.expr);
+      if (t is String && structs.containsKey(cleanName(t))) {
+        final (_, versions) = _methodVersions(cleanName(t), 'destroy');
+        if (versions.isNotEmpty) n.own = versions.first;
+      }
     } else if (n is MemberAccessNode) {
       _checkFieldAccess(n, owner);
     } else if (n is VarDeclNode && n.initExpr != null) {
@@ -578,6 +584,8 @@ extension _NameRules on Checker {
           } else {
             use(x.name);
           }
+        } else if (x is HeapFreeNode) {
+          useMethod('destroy');
         } else if (x is VarAccessNode) {
           use(x.name);
         } else if (x is MemberAccessNode && x.expr is VarAccessNode) {

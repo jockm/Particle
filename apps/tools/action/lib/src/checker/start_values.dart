@@ -270,8 +270,8 @@ extension _StartValues on Checker {
       while (next.isNotEmpty) {
         final (g, path) = next.removeAt(0);
         rewriteTree(g.body!, (n) {
-          if (n is! CallNode) return n;
-          final callee = _methodCallees[n] ?? n.name;
+          final callee = n is CallNode ? _methodCallees[n] ?? n.name : (n is HeapFreeNode ? n.own : null);
+          if (callee == null) return n;
           final called = bodies[callee];
           final shown = [...path, sourceName(callee)];
           final library = root.dynamicPackages.any((p) => callee.startsWith('$p$packageMark'));

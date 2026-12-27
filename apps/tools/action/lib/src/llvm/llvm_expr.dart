@@ -720,11 +720,49 @@ extension _LlvmExpressions on LlvmGen {
     _startBlock(endB);
   }
 
+  /// Runs the type's own `destroy` on the value at [p], or on each element of
+  /// the heap array at [p], before its memory is freed (AT-738).
+  void _genOwnDestroy(HeapFreeNode n, String p) {
+    final type = cleanName(_getExprType(n.expr).$1);
+    final (_, embedOffset) = _resolveMethod(type, 'destroy');
+    void run(String at) =>
+        _ins('call void ${_fnName(n.own!)}(ptr ${embedOffset > 0 ? _offset(at, '$embedOffset') : at})');
+    if (!_destroysElements(n)) {
+      if (_kindOf(n.expr) != _Kind.array) run(p);
+      return;
+    }
+    final count = _headerLen(p).v;
+    final left = '%${_newBlock('destroy.left')}';
+    _allocas.add('  $left = alloca i32');
+    _ins('store i32 $count, ptr $left');
+    final head = _newBlock('destroy.head'), body = _newBlock('destroy.elem'), end = _newBlock('destroy.end');
+    _startBlock(head);
+    final k = _val('load i32, ptr $left');
+    final none = _val('icmp eq i32 $k, 0');
+    _terminator('br i1 $none, label %$end, label %$body');
+    _body.add('$body:');
+    _terminated = false;
+    final rest = _val('sub i32 $k, 1');
+    _ins('store i32 $rest, ptr $left');
+    final i = _val('sub i32 $count, $k');
+    final at = _val('mul i32 $i, ${structSize(type)}');
+    final wide = _val('zext i32 $at to i64');
+    run(_val('getelementptr inbounds i8, ptr $p, i64 $wide'));
+    _br(head);
+    _body.add('$end:');
+    _terminated = false;
+  }
+
   _V _genFree(HeapFreeNode expr) {
+    if (expr.inPlace) return _expr(CallNode(methodCallName('destroy'), [expr.expr])..loc = expr.loc);
     final targetVar = expr.expr is VarAccessNode ? (expr.expr as VarAccessNode).name : null;
     final field = _refField(expr.expr);
     final element = _isRefElement(expr.expr);
-    final p = _conv(_expr(expr.expr), 'ptr');
+    // The address of a field or element, found once: see the Particle one
+    final held = (field != null || element) && (expr.own != null || _hasEffects(expr.expr))
+        ? _lvalue(expr.expr).$1
+        : null;
+    final p = held != null ? _V(_val('load ptr, ptr $held'), 'ptr') : _conv(_expr(expr.expr), 'ptr');
     _globalRefCheck(expr.expr, p.v);
     final stored = _storedRefName(expr.expr);
     if (stored != null) _nullCheck(p.v, stored);
@@ -738,16 +776,21 @@ extension _LlvmExpressions on LlvmGen {
                 arrayLens.containsKey(targetVar) ||
                 openArrays.contains(targetVar) ||
                 cleanType(typeOf(targetVar).name) == 'string'));
-    if (isArr) {
-      _freeHeapArray(p.v);
-    } else {
-      _free(p.v);
-    }
-    if (targetVar != null && (locals.containsKey(targetVar) || globals.contains(targetVar))) {
+    void free() => isArr ? _freeHeapArray(p.v) : _free(p.v);
+    // With a destroy of its own the reference is cleared first, so that it
+    // can't be used, or destroyed again, meanwhile
+    if (expr.own == null) free();
+    if (held != null) {
+      _ins('store ptr null, ptr $held');
+    } else if (targetVar != null && (locals.containsKey(targetVar) || globals.contains(targetVar))) {
       _ins('store ptr null, ptr ${_varAddr(targetVar)}');
     } else if (field != null || element) {
       final (addr, _) = _lvalue(expr.expr);
       _ins('store ptr null, ptr $addr');
+    }
+    if (expr.own != null) {
+      _genOwnDestroy(expr, p.v);
+      free();
     }
     return const _V('0', 'i32');
   }
@@ -763,7 +806,8 @@ extension _LlvmExpressions on LlvmGen {
     }
     final refElems = targetVar != null ? typeOf(targetVar).refElems : (field?.refElems ?? false);
     final es = refElems ? target.pointerSize : _getElemSize(elemT, false);
-    final p = _conv(_expr(expr.expr), 'ptr');
+    final held = field != null && _hasEffects(expr.expr) ? _lvalue(expr.expr).$1 : null;
+    final p = held != null ? _V(_val('load ptr, ptr $held'), 'ptr') : _conv(_expr(expr.expr), 'ptr');
     if (field != null) {
       _nullCheck(p.v, "field '${(expr.expr as MemberAccessNode).member}'");
     } else {
@@ -792,7 +836,7 @@ extension _LlvmExpressions on LlvmGen {
     if (targetVar != null && (locals.containsKey(targetVar) || globals.contains(targetVar))) {
       _ins('store ptr $payload, ptr ${_varAddr(targetVar)}');
     } else if (field != null) {
-      final (addr, _) = _lvalue(expr.expr);
+      final addr = held ?? _lvalue(expr.expr).$1;
       _ins('store ptr $payload, ptr $addr');
     }
     return _V(payload, 'ptr');

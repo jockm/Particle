@@ -861,6 +861,11 @@ class HeapStringAllocNode extends AstNode {
 
 class HeapFreeNode extends AstNode {
   AstNode expr;
+
+  /// The type's own `destroy`, which runs first, and whether there is
+  /// nothing else to do: the value is stored in place (AT-738).
+  String? own;
+  bool inPlace = false;
   HeapFreeNode(this.expr);
   @override
   AstNode? get innerExpr => expr;

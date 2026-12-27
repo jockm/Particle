@@ -796,6 +796,39 @@ void main() {
 }
 ```
 
+**A type's own `destroy`.** Destroying a value frees that value, and what is stored in it. It does not free what its `ref` fields, heap arrays and heap strings refer to. Give the type a `void destroy()` method to say what goes with it. It runs first, and then the memory is freed:
+
+```c
+type Track {
+    u32 length;
+    string title[];
+}
+
+void Track.destroy() {
+    if (this.title.exists()) this.title.destroy();
+}
+
+type Album {
+    ref Track first;            // on the heap
+    Track hidden;               // stored in the Album
+}
+
+void Album.destroy() {
+    if (this.first.exists()) this.first.destroy();   // frees its title, then the Track
+    this.hidden.destroy();                           // only runs Track's destroy: there is no memory to free
+}
+
+void main() {
+    Album a = Album.create();
+    a.first = Track.create(length: 240);
+    a.first.title = "One";
+    a.hidden.title = "Two";
+    a.destroy();                // frees everything
+}
+```
+
+Section [3.10](#310-heap-allocation-and-ownership) has its rules.
+
 Reading a field into a variable (`Node n = head.next;`) copies the reference: both then refer to the same value, and the compiler does not stop you from destroying it through one and then using the other.
 
 The compiler also rejects freeing an array that was only **borrowed** as a parameter:
@@ -1136,7 +1169,12 @@ Every error is printed as `action: error: …`. A message about the program star
 | `cannot assign to '…': it is a '…' stored on the stack` | Instances are never copied. Make the variable a reference. |
 | `cannot assign '…', a '…' stored on the stack, to reference '…'` | A reference cannot point at an instance stored on the stack. The same applies to a reference field. |
 | `cannot assign a '…' stored inside another type or an array to reference '…'` | A reference cannot point into another value. |
-| `cannot destroy '…': it is a '…' stored on the stack` | Only references from `.create()` can be destroyed. |
+| `cannot destroy '…': it is a '…' stored on the stack` | Only references from `.create()` can be destroyed. (A value stored in place can be, too, when its type has its own `destroy`: see [3.10](#310-heap-allocation-and-ownership).) |
+| `cannot destroy '…': it is stored inside its '…', and goes with it` | A field or an array element stored in place is freed with what holds it. |
+| `cannot destroy '…': it is not on the heap, so there is nothing to free` | A fixed array or string was destroyed. |
+| `a type's own destroy is an ordinary method without parameters or a result` | A `destroy` method was declared in another form (see [3.10](#310-heap-allocation-and-ownership)). |
+| `'…' is pub, so its destroy must be pub too` | Code outside the package that destroys one has to run it. |
+| `'…' is built in for every type, so '…' cannot have a method of that name` | `createArray`, `destroyArray`, `resize`, `exists`, `unset`, `sameAs` and `copyFrom` always mean the built-in ones. |
 | `'ref' needs a user-defined type` | `ref` was used with a scalar or `string`. For an array reference write `T name[]`. |
 | `global '…' of type '…' is given its values as {field: value, ...}, or is a reference` | A global stored in place was given something other than a brace initializer. |
 | `the constant N does not fit in bool` | A `bool` holds only 0 or 1. |
@@ -1955,7 +1993,7 @@ Only numbers are compared:
 
 ### Assignment
 
-`=` stores into a variable, field or array element, and yields the stored value. Chaining (`a = b = 0`) works. The right side is evaluated once. Compound operators load the target, apply the operation and store the result. The left side of `=` and of a compound operator is a variable, a field or an array element. The `.len` and `.capacity` of an array or a string cannot be changed.
+`=` stores into a variable, field or array element, and yields the stored value. Chaining (`a = b = 0`) works. The right side is evaluated once. Compound operators load the target, apply the operation and store the result; an index in the target is evaluated once. The left side of `=` and of a compound operator is a variable, a field or an array element. The `.len` and `.capacity` of an array or a string cannot be changed.
 
 The two sides of a compound operator are numbers, as those of `+` are: `a += 1;` is an error for an array, a string, a value of a user-defined type, a reference or a function value, and so is one of those on the right. On a `bool` only `&=`, `|=` and `^=` work, as in `ok &= ready;`. They work on the bits, so their right side should be a `bool` too: with `u32 n = 6`, `ok &= n;` gives 0, and `ok &= bool(n);` keeps `ok`.
 
@@ -2174,7 +2212,7 @@ type Name {
 - Assigning a reference variable to the field moves it there (see [3.10](#310-heap-allocation-and-ownership)). Assigning `T.create()`, `T.createArray(n)` or another reference field also works. Assigning a value stored in place, or `0`, is an error; `obj.field.unset()` empties the field.
 - `obj.field.member`, `obj.field[i]`, `.len`, `.capacity`, method calls and passing the field to a function go through the reference. With reference checks on, each first checks it is not empty; element access is also bounds-checked against the heap header.
 - `obj.field.destroy()` or `obj.field.destroyArray()` frees the value and leaves the field empty. `obj.field.resize(n)` updates the field. `obj.field.exists()` tests it.
-- Destroying `obj` does not free what its fields refer to.
+- Destroying `obj` does not free what its fields refer to, unless its type has a `destroy` of its own that does (see [3.10](#310-heap-allocation-and-ownership)).
 
 **Embedding:** `OtherType;` inlines `OtherType`'s fields at that position, aligned as a nested field of that type would be. Its fields can then be accessed directly on the outer type. If the outer type declares a field with the same name, the outer field wins. Methods of the embedded type can be called on the outer type, and the receiver is adjusted to point at the embedded part. You can also refer to the embedded part as a whole by its type name: `sprite.Point`.
 
@@ -2194,7 +2232,7 @@ type Name {
 
 - assigning to a variable stored in place is an error
 - assigning a variable stored in place, or a field or array element of a user-defined type, to a reference is an error
-- destroying a variable stored in place is an error
+- destroying a value stored in place (a variable, a field or an array element) is an error, unless its type has its own `destroy`, which then runs (see [3.10](#310-heap-allocation-and-ownership))
 
 **Starting values:** a value stored in place takes a brace initializer, `Point p = {x: 1, y: 2};`, and one on the heap takes the same values by name in `create`: `Point.create(x: 1, y: 2)`. Nested values and arrays take nested braces: `Shape.create(at: {x: 1}, marks: {4, 5})`. A string field takes a string literal, and a reference field a reference (which moves into it). Fields not given are zero (references empty). `create` takes no other arguments.
 
@@ -2303,7 +2341,7 @@ type Tree {
 - An open-array parameter `ref T xs[]` takes an array of references, and `T xs[]` an array of values; passing one for the other is an error.
 - `ref T a[] = T.createArray(n)` makes a heap array of n empty references (locals, globals and fields; `string.createArray(n)` for strings). The declaration decides whether `createArray` makes values or references; giving an array of values to an array of references, or the reverse, is an error. `a.len` is the current length.
 - `a.resize(m)` keeps the first elements; growing adds empty references, and shrinking drops the last ones without destroying what they point at, so destroy them first.
-- `a.destroyArray()` frees only the array (it is shallow): destroy the elements first.
+- `a.destroyArray()` frees only the array (it is shallow): destroy the elements first. This holds even when their type has its own `destroy`.
 - A record field can be a fixed array of references (`ref T kids[4]`) or a reference to a heap array of references (`ref T more[]`). The element type must be a user-defined type or `string`.
 
 ## 3.10 Heap allocation and ownership
@@ -2317,7 +2355,7 @@ type Tree {
 | `T.create()` | Allocates one `T`, zeroed, and returns a reference to it. |
 | `T.create(f: v, ...)` | The same, with fields given values by name (see [3.8](#38-user-defined-types)). |
 | `h.resize(n)` | Resizes heap array `h` to `n` elements and updates `h`. |
-| `h.destroyArray()` / `h.destroy()` | Frees `h` and leaves the reference empty. |
+| `h.destroyArray()` / `h.destroy()` | Frees `h` and leaves the reference empty. Runs the type's own `destroy` first, if it has one (see below). |
 | `h.exists()` | 1 if `h` has a value, 0 if it is empty. |
 | `h.unset()` | Empties the reference (a statement). |
 | `a.sameAs(b)` | 1 if `a` and `b` refer to the same value (or are both empty), else 0. |
@@ -2343,6 +2381,18 @@ void main() {
 There is no null: a reference is never `0`. One declared `ref T name;` (a user-defined type) or `T name[];` (a heap array or string) without a value starts empty. Giving a reference `0`, passing or returning `0` for one, and comparing one with `0` are errors.
 
 Heap arrays and strings carry a 4-byte header that holds the length (arrays) or capacity (strings). `.len`, `.capacity` and bounds checks read this header.
+
+### A type's own `destroy`
+
+`void T.destroy() { ... }` says what must happen when a `T` is destroyed, usually destroying what its fields refer to. A type without one works as if it were not there.
+
+- `x.destroy()`, where `x` is a reference to a `T` on the heap, empties `x`, runs `T.destroy`, and then frees the memory. `T.destroy` must not free the value itself: `this.destroy()` is an error, as for any parameter.
+- `x.destroy()`, where `x` is a `T` stored in place (a variable, a field or an array element), only runs `T.destroy`: there is no memory to free. `x` can still be used afterwards.
+- `a.destroyArray()`, where `a` is a heap array of `T`s stored in it, runs `T.destroy` for each element, from the first, and then frees the array. An array of references (`ref T a[]`) leaves its elements alone.
+- Nothing else runs it: not the end of a block or of the program, not `unset()`, not destroying the value that holds `x`, and not the elements that `resize()` drops. A type destroys the values stored in its own fields by calling their `destroy()`.
+- A type that embeds `T` (`T;`) and has no `destroy` of its own uses `T`'s. One that has its own can call `this.T.destroy();`.
+- It has no parameters and no result, and there is one for each type. In a package, the `destroy` of a `pub` type is `pub`.
+- It must be ready for fields that are empty: test them with `exists()`.
 
 ### Ownership rules
 

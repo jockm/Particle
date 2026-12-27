@@ -27,6 +27,7 @@
 //     enums.dart         enums as types: Mode.IDLE, Mode.name(v), switches
 //     start_values.dart  global strings' starting values, a library's start and end
 //     defer_rules.dart   what deferred code may do
+//     destroy_rules.dart what destroy() does, and a type's own
 //     coroutines.dart    task functions and their operations
 //     flow.dart          the flow analysis framework
 //     initializers.dart  brace initializers, constant tables, T.create
@@ -67,6 +68,7 @@ part 'checker/scopes.dart';
 part 'checker/enums.dart';
 part 'checker/start_values.dart';
 part 'checker/defer_rules.dart';
+part 'checker/destroy_rules.dart';
 part 'checker/types.dart';
 part 'checker/expr_rules.dart';
 part 'checker/assign_rules.dart';

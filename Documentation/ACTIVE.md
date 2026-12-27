@@ -11,7 +11,7 @@ longer true. No code.
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-738, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-739, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
 - [ ] `README.md`, the guide, SPEC.md, the tools' READMEs, `ParticleMan/`: phase 1's new forms, and old forms still shown
@@ -20,7 +20,8 @@ longer true. No code.
 - [ ] Record; archive; then phase 2 (`Err`, `onerror`, tuples of any size): read sections 4.2 and 4.8 against the compiler
 
 ## Current State / Blockers
-- AT 1.5 (`defer`): built, in both compilers and the language server; to be tested on the Mac.
+- AT 1.5 (`defer`) and AT 1.5b (a type's own `destroy`, AT-738): built, in both compilers; to be tested on the Mac.
+- To watch: in `r[f()].arr[g()] = x`, Particle works out `g()` first and LLVM `f()` first. The guide doesn't promise an order yet.
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.

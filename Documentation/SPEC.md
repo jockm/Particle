@@ -66,7 +66,7 @@ Full reference: `Documentation/particle_spec.md`
 Full reference: `Documentation/action-language-guide.md`
 
 - **No Pointers, No Null:** No `*`, `&`, `->`, or `0` for references. User types (`type Name { ... }`) and arrays pass by reference automatically. Empty references use `ref T x;` / `T a[];`, tested with `.exists()`, cleared with `.unset()`, compared with `.sameAs()`.
-- **Ownership:** Heap values (`T.create()`, `T.createArray(n)`, `string.create(n)`) have single ownership; assignment moves them. Parameters are borrowed and cannot be destroyed.
+- **Ownership:** Heap values (`T.create()`, `T.createArray(n)`, `string.create(n)`) have single ownership; assignment moves them. Parameters are borrowed and cannot be destroyed. A type's own `void T.destroy()` runs before a `T`'s memory is freed (for each element of a heap array of values), and by itself for a `T` stored in place, which without one can't be destroyed.
 - **Types:** `u8/s8/u16/s16/u32/s32/bool/string/void` (Particle); plus `u64/s64/f32/f64` and `extern` C calls (LLVM only). No `struct` keyword (use `type`).
 - **Precedence Gotcha:** Bitwise `& | ^` bind tighter than `== != < <= > >=` (opposite of C).
 - **Control Flow:**

@@ -84,9 +84,14 @@ def tcp(serve, little=False):
 
     def run():
         while True:
-            c, _ = s.accept()
-            with c:
-                serve(c)
+            # The other side may end a connection at any moment, and macOS then
+            # says "reset": that ends the connection, not the server
+            try:
+                c, _ = s.accept()
+                with c:
+                    serve(c)
+            except ConnectionError:
+                pass
 
     threading.Thread(target=run, daemon=True).start()
     return s.getsockname()[1]

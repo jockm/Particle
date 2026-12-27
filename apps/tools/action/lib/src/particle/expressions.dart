@@ -76,6 +76,17 @@ extension _Expressions on CodeGen {
       }
     }
 
+    // A heap array in a field whose path has a call in it: found once, here,
+    // and kept while the indices are worked out
+    final held = boundsCheck && _refField(baseNode)?.isArrayRef == true && _hasEffects(baseNode);
+    if (held) {
+      _emitLvalueAddr(baseNode, 14);
+      emit('LD32    R14, (R14)', 'Load heap pointer');
+      _checkFieldRef((baseNode as MemberAccessNode).member, 14);
+      emit('PUSH32  R14', 'Keep the heap pointer');
+      stackOffset += 4;
+    }
+
     // 2. Evaluate flat offset across indices
     // We accumulate into R{idx_scratch}. A single index in a register local
     // that needs no check is used where it is (step 7)
@@ -122,13 +133,17 @@ extension _Expressions on CodeGen {
         } else if (dimIdx == 0 && _refField(baseNode)?.isArrayRef == true) {
           // Heap array held in a field: check against its header
           final field = (baseNode as MemberAccessNode).member;
-          emit('PUSH32  R3', 'Preserve index');
-          stackOffset += 4;
-          _emitLvalueAddr(baseNode, 14);
-          emit('POP32   R3', 'Restore index');
-          stackOffset -= 4;
-          emit('LD32    R14, (R14)', "Load heap pointer for field '$field'");
-          _checkFieldRef(field, 14);
+          if (held) {
+            emit('LD32    R14, (R15)', "Heap pointer for field '$field'");
+          } else {
+            emit('PUSH32  R3', 'Preserve index');
+            stackOffset += 4;
+            _emitLvalueAddr(baseNode, 14);
+            emit('POP32   R3', 'Restore index');
+            stackOffset -= 4;
+            emit('LD32    R14, (R14)', "Load heap pointer for field '$field'");
+            _checkFieldRef(field, 14);
+          }
           emit('SUB     R14, 4', 'Point to prefix header');
           emit('LD32    R14, (R14)', 'Read dynamic bound from prefix header');
           final (baseT, _) = _getExprType(baseNode);
@@ -235,13 +250,16 @@ extension _Expressions on CodeGen {
                 (boundAddrs.containsKey(baseName) ||
                     locals.containsKey(baseName) ||
                     globals.contains(baseName))));
-    if (!baseIsLoad && direct == null) {
+    if (!baseIsLoad && !held && direct == null) {
       emit('PUSH32  R$idxScratch', 'Save flat index across base address computation');
       stackOffset += 4;
     }
 
     // 3. Compute Base Address into addr_reg
-    if (isOpen && regLocals.containsKey(baseName)) {
+    if (held) {
+      emit('POP32   R$addrReg', 'The heap pointer');
+      stackOffset -= 4;
+    } else if (isOpen && regLocals.containsKey(baseName)) {
       emit('LD      R$addrReg, R${regLocals[baseName]}', "Open array '$baseName' (in R${regLocals[baseName]})");
     } else if (isOpen) {
       final offset = stackOffset - locals[baseName]!;
@@ -288,7 +306,7 @@ extension _Expressions on CodeGen {
     }
 
     // Restore accumulated index
-    if (!baseIsLoad && direct == null) {
+    if (!baseIsLoad && !held && direct == null) {
       emit('POP32   R$idxScratch', 'Restore flat index');
       stackOffset -= 4;
     }
@@ -403,6 +421,60 @@ extension _Expressions on CodeGen {
     return (baseType, elemSz);
   }
 
+  /// Runs the type's own `destroy` before its memory, at R1, is freed
+  /// (AT-738): once, or for each element of a heap array. Keeps R1.
+  void _genOwnDestroy(HeapFreeNode n) {
+    final type = cleanName(_getExprType(n.expr).$1);
+    final (_, embedOffset) = _resolveMethod(type, 'destroy');
+    void push(int r, String why) {
+      emit('PUSH32  R$r', why);
+      stackOffset += 4;
+    }
+
+    void pop(int r, [String why = '']) {
+      emit('POP32   R$r', why);
+      stackOffset -= 4;
+    }
+
+    void run() {
+      if (embedOffset > 0) {
+        emitImmediate(14, embedOffset);
+        emit('ADD     R1, R14');
+      }
+      _emitCall(n.own!);
+    }
+
+    if (!_destroysElements(n)) {
+      if (_kindOf(n.expr) == _Kind.array) return;
+      push(1, "The value, while its own destroy runs");
+      run();
+      pop(1);
+      return;
+    }
+    final next = newLabel('destroy_elem'), done = newLabel('destroy_done');
+    push(1, 'The array, while its elements are destroyed');
+    emit('LD      R2, R1');
+    emit('SUB     R2, 4', 'Point to prefix header');
+    emit('LD32    R2, (R2)', 'How many');
+    push(1, 'The next element');
+    push(2, 'How many are left');
+    emitLabel(next);
+    pop(2);
+    pop(1);
+    emit('JUMP.Z  R2, $done');
+    emit('SUB     R2, 1');
+    emit('LD      R3, R1');
+    emitImmediate(14, structSize(type));
+    emit('ADD     R3, R14');
+    push(3, 'The next element');
+    push(2, 'How many are left');
+    run();
+    emit('JUMP    $next');
+    emitLabel(done);
+    stackOffset -= 8;
+    pop(1);
+  }
+
   void genExpr(AstNode expr, [int targetReg = 1]) {
     // An operation on constants is evaluated exactly at compile time
     if (_emitFoldedConst(expr, targetReg)) return;
@@ -430,11 +502,25 @@ extension _Expressions on CodeGen {
       genExpr(expr.capExpr, 2);
       backend.genStringAlloc(targetReg, 2);
       return;
+    } else if (expr is HeapFreeNode && expr.inPlace) {
+      genExpr(CallNode(methodCallName('destroy'), [expr.expr])..loc = expr.loc, 1);
+      return;
     } else if (expr is HeapFreeNode) {
       final targetVar = expr.expr is VarAccessNode ? (expr.expr as VarAccessNode).name : null;
       final field = _refField(expr.expr);
       final element = _isRefElement(expr.expr);
-      genExpr(expr.expr, 1);
+      // The address of a field or element, kept when it can't be worked out
+      // again: that would run a call in it twice, or the type's own destroy
+      // may have changed what it depends on
+      final held = (field != null || element) && (expr.own != null || _hasEffects(expr.expr));
+      if (held) {
+        _emitLvalueAddr(expr.expr, 14);
+        emit('PUSH32  R14', 'Where the reference is');
+        stackOffset += 4;
+        emit('LD32    R1, (R14)');
+      } else {
+        genExpr(expr.expr, 1);
+      }
       _checkGlobalRef(expr.expr, 1);
       _checkStoredRef(expr.expr, 1);
       if (targetVar != null && affineState.containsKey(targetVar)) {
@@ -450,12 +536,22 @@ extension _Expressions on CodeGen {
                   arrayLens.containsKey(targetVar) ||
                   openArrays.contains(targetVar) ||
                   cleanType(typeOf(targetVar).name) == 'string'));
-      if (isArr) {
-        backend.genArrayFree(1);
-      } else {
-        backend.genHeapFree(1);
+      void free() {
+        if (isArr) {
+          backend.genArrayFree(1);
+        } else {
+          backend.genHeapFree(1);
+        }
       }
-      if (targetVar != null && locals.containsKey(targetVar)) {
+
+      // With a destroy of its own the reference is cleared first, so that
+      // it can't be used, or destroyed again, meanwhile
+      if (expr.own == null && !held) free();
+      if (held) {
+        emit('POP32   R14', 'Where the reference is');
+        stackOffset -= 4;
+        emit('ST32    (R14), R0', 'Zero out destroyed reference');
+      } else if (targetVar != null && locals.containsKey(targetVar)) {
         final off = stackOffset - locals[targetVar]!;
         emitImmediate(14, off);
         emit('ADD     R14, R15');
@@ -470,6 +566,8 @@ extension _Expressions on CodeGen {
         _emitLvalueAddr(expr.expr, 14);
         emit('ST32    (R14), R0', 'Zero out destroyed reference element');
       }
+      if (expr.own != null) _genOwnDestroy(expr);
+      if (expr.own != null || held) free();
       return;
     } else if (expr is HeapArrayResizeNode) {
       final targetVar = expr.expr is VarAccessNode ? (expr.expr as VarAccessNode).name : null;
@@ -487,7 +585,14 @@ extension _Expressions on CodeGen {
       if (field != null) {
         // The field's address computation may use R2, so load the array
         // pointer first and keep it while the count is evaluated
-        genExpr(expr.expr, 1);
+        if (_hasEffects(expr.expr)) {
+          _emitLvalueAddr(expr.expr, 14);
+          emit('PUSH32  R14', 'Where the reference is');
+          stackOffset += 4;
+          emit('LD32    R1, (R14)');
+        } else {
+          genExpr(expr.expr, 1);
+        }
         _checkFieldRef((expr.expr as MemberAccessNode).member, 1);
         emit('PUSH32  R1', 'Preserve array pointer');
         stackOffset += 4;
@@ -540,6 +645,10 @@ extension _Expressions on CodeGen {
       } else if (targetVar != null && globals.contains(targetVar)) {
         _emitGlobalAddr(14, targetVar);
         emit('ST32    (R14), R1', "Update global reference '$targetVar' after resize");
+      } else if (field != null && _hasEffects(expr.expr)) {
+        emit('POP32   R14', 'Where the reference is');
+        stackOffset -= 4;
+        emit('ST32    (R14), R1', 'Update reference field after resize');
       } else if (field != null) {
         emit('PUSH32  R1', 'Preserve resized pointer');
         stackOffset += 4;
@@ -722,6 +831,11 @@ extension _Expressions on CodeGen {
         final sName = cleanName(tName);
         final f = fieldOf(sName, member);
         _emitLvalueAddr(baseExpr, 14);
+        if (_getExprType(baseExpr).$2) {
+          // A reference held in a field or an element: what it refers to
+          emit('LD32    R14, (R14)', "Dereference pointer base '${baseExpr.nodeName ?? ''}'");
+          _checkStoredRef(baseExpr, 14);
+        }
         if (f.offset > 0) {
           emitImmediateKeepR14(3, f.offset);
           emit('ADD     R14, R3');

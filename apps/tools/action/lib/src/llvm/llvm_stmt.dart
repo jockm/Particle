@@ -353,9 +353,15 @@ extension _LlvmStatements on LlvmGen {
       volatile = el.$3;
     } else {
       final m = lhs as MemberAccessNode;
-      final (bt, _) = _getExprType(m.expr);
+      final (bt, basePtr) = _getExprType(m.expr);
       final f = fieldOf(cleanName(bt), m.member);
-      final (base, vol) = _lvalue(m.expr);
+      var (base, vol) = _lvalue(m.expr);
+      if (basePtr) {
+        // A reference held in a field or an element: what it refers to
+        base = _val('load ptr, ptr $base');
+        final what = _storedRefName(m.expr);
+        if (what != null) _nullCheck(base, what);
+      }
       addr = _offset(base, '${f.offset}');
       tName = f.type;
       isPtr = f.isPtr;

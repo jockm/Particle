@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-738. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-739. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-730 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -683,5 +683,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-735 | (27 December 2026) A package's `init` is `void init()`, with no parameters and no `pub`, in every program, also one without packages. Calling it is an error. With parameters it is an ordinary function |
 | AT-736 | (27 December 2026) A dynamic library's `init` may not call the OS, nor another dynamic library; the compiler follows the calls and reports one. A program's and a mini program's may |
 | AT-737 | (27 December 2026) A package may also have `void teardown()` (the user's name for it), with the rules of `init`: it runs before a library is freed and when a mini program's `ModuleMain` returns, in the opposite order. Not in an ordinary program, nor when a mini program is stopped or calls `exit()` |
+| AT-738 | (27 December 2026) A type may have its own `void T.destroy()`: `x.destroy()` runs it first and then frees `x`. A type without one works as before |
 
 No questions are open.
