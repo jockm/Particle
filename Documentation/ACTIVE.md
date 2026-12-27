@@ -25,7 +25,7 @@ section 4.3 says (AT-714): another integer type (`enum Mode : u8`), `Mode.IDLE`,
 - [ ] Record; archive; next step from ROADMAP.md (AT 1.3)
 
 ## Current State / Blockers
-- AT 1.6 (the channels' new syntax): built, in the compiler and the language server; to be tested on the Mac and the board.
+- AT 1.6 (the channels' new syntax): `compiler-tests`, `test-csp`, `llvm-tests` and `bench-action` pass on the Mac. `test-particleman` found an older kernel fault (a program's exit put off while a mini program is busy with a slow ThinServer); fixed, to be tested on the Mac and the board.
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.

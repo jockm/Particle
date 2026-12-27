@@ -721,15 +721,22 @@ bool anyPending() {
 // when none of them, but a task can go on. Sleeps until one of them; while a
 // read waits, or without ticks, it polls the console instead (it gives no
 // MBOX).
+bool tickLast = false;                  // nextPending gave a tick last time
+
 u32 nextPending() {
     conFlush();
     while (true) {
         // A tick first: programs that ask again and again (reads that don't
-        // wait) don't hold up the clock, or what has come for the others
-        if (HwTicks() != ticksSeen) {
+        // wait) don't hold up the clock, or what has come for the others.
+        // But not two ticks in a row while a worker waits: a task whose
+        // every call waits for ThinServer longer than a tick would bring a
+        // new one each time, and a program's exit would never be seen.
+        if (HwTicks() != ticksSeen && !(tickLast && (keptCalls != 0 || anyPending()))) {
             ticksSeen = HwTicks();
+            tickLast = true;
             return 1;
         }
+        tickLast = false;
         HwMask();
         u32 first = 0;
         for (u32 core : FirstWorker..lastWorker + 1) {

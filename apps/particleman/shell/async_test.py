@@ -33,6 +33,7 @@ TIMEOUT = 240.0
 BEATS = 2               # Within 500 ms: the driver then asks again
 HOLD_LIMIT = 8.0
 LATE = 0.15             # Seconds; and one answer in LOST is lost
+SLOW = 0.5              # Longer than a tick, always
 LATER = 0.8             # The read is then nearly always waiting for one
 LOST = 9
 HELD = 12               # Answers to hold in each case
@@ -94,7 +95,7 @@ class Relay:
         self.port = self.front.getsockname()[1]
         self.client = None
         self.sim = None
-        self.mode = ""          # "", "beats", or "late" (and some answers lost), "later"
+        self.mode = ""          # "", "beats", or "late" (and some answers lost), "slow", "later"
         self.count = 0
         self.held = 0           # Answers let go after their beats
         self.stuck = 0          # Answers let go without them
@@ -130,8 +131,8 @@ class Relay:
                     else:
                         keep.append((d, came, beats))
                         continue
-                elif self.mode in ("late", "later"):
-                    if time.time() - came < (LATE if self.mode == "late" else LATER):
+                elif self.mode in ("late", "slow", "later"):
+                    if time.time() - came < {"late": LATE, "slow": SLOW, "later": LATER}[self.mode]:
                         keep.append((d, came, beats))
                         continue
                     self.count += 1
@@ -207,6 +208,30 @@ def stops(sim, relay, root):
     sim.expect("\nstill here\n")
 
 
+def busy_task(sim, relay, root):
+    """Programs end while a mini program asks ThinServer all the time, and each
+    answer takes longer than a tick: the kernel once served only the ticks"""
+    print("--- programs end while a mini program is busy with slow answers")
+    end = root / "test" / "end"
+    sim.type("echo a clean prompt\n")
+    sim.expect("\na clean prompt\n> ")
+    sim.type(f"& {MOD} slow s1\n")
+    sim.expect("]\n> ")
+    relay.mode = "slow"
+    for _ in range(3):
+        sim.type("sleep 3000000\n")
+        sim.expect("started", 60)
+        sim.type("\x03")
+        sim.expect("^C\n", 60)
+        sim.expect("> ", 60)
+    relay.mode = ""
+    end.touch()
+    sim.expect("task 17: exit 0x00000000")
+    end.unlink()
+    sim.type("\n")
+    sim.expect("> ")
+
+
 def dribble(c):
     """LINES lines, with time between them for reads that end with nothing"""
     for i in range(LINES):
@@ -258,6 +283,7 @@ def run(psim, cluster, port, root):
         case(sim, relay, root, "a mini program waits, a mini program goes on", [MOD], MOD)
         case(sim, relay, root, "three wait in turn, a program goes on", [PROG, MOD, PROG], PROG)
         stops(sim, relay, root)
+        busy_task(sim, relay, root)
         conn = f"/device/thinsrv/net/tcp/127.0.0.1/{tcp(dribble)}"
         for who in ("/boot/test/prog_timed.prg", "/boot/test/mod_timed.mod"):
             limits(sim, relay, who, conn)

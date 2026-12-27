@@ -100,6 +100,8 @@ A call that needs ThinServer is kept, with its words, and the kept calls are ser
 
 How it works: `HwMeanwhile` runs `meanwhile` on the kernel's own stack, also when the owner is a task, so tasks need no bigger stacks. The buffers all calls share (`reqWords`, `replyBytes`, `outBytes`) and the route of the workers' channel are put back before the owner goes on. A tick with nothing to serve costs only a check (`somethingNow`), and loads stay in their budget (6.6). The driver's time limits run on meanwhile. A program's time limit on a connection's read is checked only afterwards: the answer on its way may hold the data for it, which would be lost if the read had already ended (found 25 December 2026). If a call that needs ThinServer is ever served by mistake, the serial port says `a call for ThinServer inside another`.
 
+Once the owner is done, the main loop (`nextPending`) serves a tick first, then the exits, then the kept calls. After a tick, a worker that waits goes before the next tick. Otherwise a mini program whose every call waits for ThinServer longer than a tick (50 ms) would bring a new tick each time, and no program's exit would be seen (26 December 2026).
+
 `make test-particleman-async` holds each of ThinServer's answers until another program has printed two more lines, with programs on workers and tasks in core 0 in every combination, then stops programs while answers come late and some are lost. A file read whose answer takes more than 500 ms is asked for again with a new number, so ThinServer must answer reads within that time, as before.
 
 ### 6.4 Loading a program
