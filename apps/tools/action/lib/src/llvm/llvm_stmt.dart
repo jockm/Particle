@@ -277,7 +277,7 @@ extension _LlvmStatements on LlvmGen {
     final init = stmt.initExpr;
     if (init == null) return;
     final name = stmt.name;
-    if (stmt.typeName == 'string' && init is StringLitNode) {
+    if (stmt.typeName == 'string' && init is StringLitNode && !stmt.isPtr) {
       stringLens[name] = init.val.length;
       _declare('declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)');
       final lit = _stringConst(init.val);
@@ -290,7 +290,10 @@ extension _LlvmStatements on LlvmGen {
       _stringCopy(_slots[name]!, init, cap);
       return;
     }
-    final v = _expr(init);
+    var v = _expr(init);
+    if (_copiesIntoHeapString(VarAccessNode(name), init)) {
+      v = _V(_heapStringCopy(_conv(v, 'ptr').v), 'ptr');
+    }
     if (init is HeapAllocNode || init is HeapArrayAllocNode || init is HeapStringAllocNode) {
       affineState[name] = 'VALID';
     }

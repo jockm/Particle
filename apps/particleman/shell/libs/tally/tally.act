@@ -11,6 +11,9 @@ import "github.com/jockm/Particle/apps/particleman/lib/numbers" dynamic;
 asm u32 TallyOddRead();
 
 u32 total = 0;
+// Made by the library's start, at its first call, and destroyed when the
+// kernel frees the library (AT-733, AT-734)
+string label[] = "tally: ";
 
 // Adds `v` to the total: the new total
 pub u32 add(u32 v) {
@@ -21,6 +24,15 @@ pub u32 add(u32 v) {
 // The total as text, on the host's heap; the caller frees it
 pub string[] text() {
     return numbers.text(total);
+}
+
+// What to print before the total: copied into `out`, its length
+pub u32 name(u8 out[]) {
+    u32 n = label.len;
+    for (u32 i : 0..n) {
+        out[i] = label[i];
+    }
+    return n;
 }
 
 // Reads a word at an odd address: fault 14, in the library

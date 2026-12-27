@@ -1164,6 +1164,7 @@ extension _Expressions on CodeGen {
         stackOffset += 4;
         genExpr(right, 1);
         _normalizeBool(targetType, right, 1);
+        if (_copiesIntoHeapString(left, right)) _emitHeapStringCopy();
         emit('POP32   R13', 'Restore lvalue address');
         stackOffset -= 4;
         final (tName, isPtr) = _getExprType(left);
@@ -1199,6 +1200,7 @@ extension _Expressions on CodeGen {
         return;
       } else if (left is VarAccessNode) {
         final name = left.name;
+        if (_copiesIntoHeapString(left, right)) _emitHeapStringCopy();
         if (right is HeapAllocNode ||
             right is HeapArrayAllocNode ||
             right is HeapStringAllocNode) {

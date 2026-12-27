@@ -373,6 +373,9 @@
 .define PmHostVersionMajor 1    ; Major version of the host interface.
 .define PmHostVersionMinor 0    ; Minor version of the host interface.
 
+; LibraryCalls: Indices that every library's dispatcher knows besides its exports (AT-734).
+.define PmLibEnd 4294967295    ; The library ends: it destroys the heap strings it started with. Called before a library is freed. One without start code answers PmErrBadCall.
+
 ; DriverCalls: Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).
 .define PmDrvDescribe     0    ; describe
 .define PmDrvOpen         1    ; open

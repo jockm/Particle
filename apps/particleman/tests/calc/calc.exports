@@ -11,3 +11,5 @@ squares
 total(u32)
 total(u32, u32)
 total(Pair)
+nameLen
+shorten

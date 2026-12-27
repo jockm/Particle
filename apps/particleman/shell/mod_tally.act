@@ -8,6 +8,8 @@ import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/apps/particleman/shell/libs/tally" dynamic;
 
 u8 args[64];
+// On the heap, made before the program starts
+string lineEnd[] = "\n";
 
 // "NAME N [hold|fault]": adds N to the library's total and prints it; hold
 // then waits until it is stopped; fault faults in the library
@@ -22,12 +24,15 @@ u32 use(u32 n) {
     }
     u32 now = tally.add(v);
     string shown[] = tally.text();
-    particleman.print("tally: ");
+    u8 label[16];
+    u32 len = tally.name(label);
+    particleman.write(label, len);
     if (shown.exists()) {
         particleman.print(shown);
         shown.destroy();
     }
-    particleman.print("\n");
+    particleman.print(lineEnd);
+    lineEnd.destroy();
     if (i + 1 < n && args[i + 1] == 104) {
         while (true) particleman.sleep(100);
     }

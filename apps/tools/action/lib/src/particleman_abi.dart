@@ -373,6 +373,9 @@ const int PmHostExportCount = 3; // Exports a host has: exactly these.
 const int PmHostVersionMajor = 1; // Major version of the host interface.
 const int PmHostVersionMinor = 0; // Minor version of the host interface.
 
+// LibraryCalls: Indices that every library's dispatcher knows besides its exports (AT-734).
+const int PmLibEnd = 4294967295; // The library ends: it destroys the heap strings it started with. Called before a library is freed. One without start code answers PmErrBadCall.
+
 // DriverCalls: Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).
 const int PmDrvDescribe = 0; // describe
 const int PmDrvOpen = 1; // open

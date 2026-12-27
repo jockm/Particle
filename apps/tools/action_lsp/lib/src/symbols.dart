@@ -155,6 +155,7 @@ class ProgramIndex {
       }
       if (d is VarDeclNode && d.name.contains(internalNameMark)) continue;
       if (isEnumTable(d.nodeName)) continue;             // Made for Mode.name(v)
+      if (isStartCode(d.nodeName)) continue;             // Made for global heap strings
       final syms = _declare(d);
       for (final s in syms) {
         final path = s.declStart?.path;

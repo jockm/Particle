@@ -1,0 +1,34 @@
+// A library's start and end (AT-733, AT-734). The first call of any export
+// starts calc, with the call's own arguments kept, the fifth on the stack
+// included; the start runs once. The end, which core 0's kernel calls before
+// it frees a library, destroys the heap strings it started with: started and
+// ended 4000 times, they would fill the heap many times over if it didn't.
+// expect: exit 0x000000E1
+package main;
+
+import "github.com/jockm/Particle/apps/particleman/tests/calc" dynamic;
+
+// Calls calc's dispatcher with the index PmLibEnd, as the kernel does
+void endCalc() {
+    asm("PUSH32 R14");
+    asm("LOAD32 R13, _PmImportSlot0");
+    asm("LD32 R13, (R13)");
+    asm("LOAD32 R12, PmLibEnd");
+    asm("JMP R13, R14");
+    asm("POP32 R14");
+}
+
+u32 main() {
+    endCalc();                              // Not started yet: nothing happens
+    u32 a = calc.sum5(1, 2, 3, 4, 5);       // 55, and it starts
+    u32 b = calc.nameLen();                 // 12
+    b = b + calc.shorten();                 // 10: "ca", "sum", "scale"
+    b = b + calc.nameLen();                 // 10: it didn't start again
+    for (u32 i : 0..4000) {
+        endCalc();
+        if (calc.nameLen() != 12) return 1; // Started again, its strings new
+    }
+    endCalc();
+    endCalc();                              // Ended already
+    return a + b + calc.scaled(6, 7) + calc.sum5(10, 20, 0, 0, 0) + 4;  // 225
+}

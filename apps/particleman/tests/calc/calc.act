@@ -50,3 +50,19 @@ pub type Pair { pub u32 a; pub u32 b; };
 pub u32 total(u32 a) { return a; }
 pub u32 total(u32 a, u32 b) { return a + b; }
 pub u32 total(Pair p) { return 100 * p.a + p.b; }
+
+// Heap strings with starting values: made by the library's start, at the
+// first call of any export (AT-733), and destroyed by its end (AT-734)
+string title[] = "calc";
+ref string parts[3] = {"sum", "scale"};
+
+// Export 8: how long they are together
+pub u32 nameLen() {
+    return title.len + parts[0].len + parts[1].len;
+}
+
+// Export 9: changes the title, which the next start makes again
+pub u32 shorten() {
+    title[2] = 0;
+    return nameLen();
+}

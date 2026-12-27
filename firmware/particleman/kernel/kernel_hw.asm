@@ -377,6 +377,13 @@ _HwDrvUse:
     ST32    (R2), R1
     RRET
 
+; asm void HwLibEnd(u32 dispatch): the index PmLibEnd to a library's or a
+; driver's dispatcher, which returns straight to the kernel (AT-734)
+_HwLibEnd:
+    LD      R12, 0                      ; PmLibEnd, 0xFFFFFFFF: LOAD32 would
+    SUB     R12, 1                      ; change R14, the return address
+    JMP     R1, R0
+
 _HwDrvDescribe:
     LD      R12, 0
     BRA     _kDrvGo

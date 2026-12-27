@@ -23,3 +23,7 @@ pub u32 total(u32 a);
 pub u32 total(u32 a, u32 b);
 
 pub u32 total(Pair p);
+
+pub u32 nameLen();
+
+pub u32 shorten();

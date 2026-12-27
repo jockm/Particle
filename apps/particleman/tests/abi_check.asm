@@ -829,6 +829,9 @@
 .if (PmHostVersionMinor) ^ (0)
     TRAP    15
 .endif
+.if (PmLibEnd) ^ (4294967295)
+    TRAP    15
+.endif
 .if (PmDrvDescribe) ^ (0)
     TRAP    15
 .endif

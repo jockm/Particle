@@ -304,6 +304,24 @@ void main() {
       await c.close();
     });
 
+    test("a global's starting value names a string constant", () async {
+      const src = 'const string NAME = "ab";\nstring g[] = NAME;\nref string w[2] = {"x", NAME};\n'
+          'void main() {\n    g.destroy();\n}\n';
+      final c = await TestClient.start({'gs.act': src});
+      expect(await c.open('gs.act'), isNotNull);
+      final (l, ch) = find(src, 'NAME =');
+      final refs = await c.result('textDocument/references', {
+        ...c.at('gs.act', l, ch),
+        'context': {'includeDeclaration': true}
+      });
+      expect((refs as List).length, equals(3));
+      final syms = await c.result('textDocument/documentSymbol', {
+        'textDocument': {'uri': c.uri('gs.act')}
+      });
+      expect([for (final s in syms as List) asMap(s)['name']], equals(['NAME', 'g', 'w', 'main']));
+      await c.close();
+    });
+
     test('a channel end is shown as it is written, with its methods', () async {
       const src = 'type Job { u32 id; }\nu32 one(@u32 from, Job@ to) {\n    Job j;\n    to @= j;\n'
           '    return @from;\n}\nu32 main() {\n    Job@ jobs = chan.output(1);\n    @u32 back = chan.input(2);\n'

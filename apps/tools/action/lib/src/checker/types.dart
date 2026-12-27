@@ -456,18 +456,45 @@ extension _TypeRules on Checker {
     return dims.last;
   }
 
-  /// `elem = value` for an element of an array of references to strings:
-  /// every element owns a heap string, so a value that is not one (a
-  /// literal, a buffer, a parameter, another element...) is copied into a
-  /// new heap string. A heap string variable is moved in instead.
+  /// `x = value` for a heap string: an element of an array of references, a
+  /// reference field or a variable. A value that is not a heap string (a
+  /// literal, a string constant, a buffer, a parameter) is copied into a new
+  /// heap string (AT-731); a heap string is moved in. An element also copies
+  /// another element, or a field: each owns its string.
   bool _copiesIntoHeapString(AstNode left, AstNode right) {
-    if (!_isRefElement(left) || cleanType(_getExprType(left).$1) != 'string') return false;
     if (right is HeapStringAllocNode) return false;
     if (right is IntLitNode && right.val == 0) return false;
-    if (right is VarAccessNode && _isHeapArrayRef(right.name) && !typeOf(right.name).refElems) {
-      return false;
+    if (_isRefElement(left) && cleanType(_getExprType(left).$1) == 'string') {
+      return !(right is VarAccessNode && _isHeapArrayRef(right.name) && !typeOf(right.name).refElems);
     }
-    return true;
+    return _holdsHeapString(left) && _isPlacedString(right);
+  }
+
+  /// Whether [e] is a variable or a field that holds a heap string.
+  bool _holdsHeapString(AstNode e) {
+    if (e is MemberAccessNode) {
+      final f = _refField(e);
+      return f != null && f.isArrayRef && !f.refElems && cleanName(f.type) == 'string';
+    }
+    if (e is! VarAccessNode || openArrays.contains(e.name) || borrowedParams.contains(e.name)) return false;
+    final t = typeOf(e.name);
+    return cleanName(t.name) == 'string' &&
+        !t.refElems &&
+        !boundAddrs.containsKey(e.name) &&
+        !arrayDims.containsKey(e.name) &&
+        !arrayLens.containsKey(e.name);
+  }
+
+  /// Whether [e] is a string that is not on the heap, or is a caller's.
+  bool _isPlacedString(AstNode e) {
+    if (e is StringLitNode) return true;
+    if (e is VarAccessNode) {
+      return cleanName(typeOf(e.name).name) == 'string' && !typeOf(e.name).refElems && !_holdsHeapString(e);
+    }
+    if (e is MemberAccessNode || e is ArrayAccessNode) {
+      return cleanName(_getExprType(e).$1) == 'string' && (_fixedStringCap(e) != null || _openRow(e) != null);
+    }
+    return false;
   }
 
   /// The length an array passed as an open-array argument has when it is

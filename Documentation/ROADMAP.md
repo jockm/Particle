@@ -43,8 +43,8 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [x] AT 1.6 A lighter syntax for channels: `@T c`, `T@ c`, `x = @c;`, `c @= x;` (AT-725 to AT-728), before AT 1.2. Tested on the Mac and the board (26 Dec 2026).
   - [x] Kernel fix: a program's exit is seen while a mini program asks a slow ThinServer all the time (since 12.12); tested on the Mac and the board (26 Dec 2026).
   - [x] AT 1.2 Enums that name a type; a constant declared twice is an error (AT-714, AT-729, AT-730); tested on the Mac (26 Dec 2026).
-  - [ ] AT 1.3 (ACTIVE.md) Global strings.
-  - [ ] AT 1.4 Package `init`.
+  - [ ] AT 1.3 Global strings with starting values; a library's start and end (AT-731 to AT-734). Built; to be tested on the Mac and the board.
+  - [ ] AT 1.4 (ACTIVE.md) Package `init`.
   - [ ] AT 1.5 `defer` and `onerror`.
   - [ ] The documents' check at the end of phase 1 (PM-761).
   The phases after it (road_to_action_tools.md, section 9):
@@ -52,7 +52,7 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [ ] Phase 3: generics: template functions, generic types, interfaces and the type switch (road_to_generics.md); `u64` and `s64` on Particle.
   - [ ] Phase 4: `action`'s subcommands, `action test`.
   - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.
-  - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`; the compiler.
+  - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler.
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
 
 ## Phase 12 backlog: hardware, after the software

@@ -200,7 +200,13 @@ extension _Ownership on Checker {
       }
     }
     final sig = funcSignatures[f.name];
-    final a = _RefAnalysis(this, f, tracked, params, summaries,
+    final a = _RefAnalysis(this, f, tracked, params, {
+      ...params,
+      for (final d in decls) d.name
+    }, {
+      for (final d in decls)
+        if (d.dimExprs.length == 1 && !d.isRefArray && cleanName(d.typeName) == 'string') d.name
+    }, summaries,
         sig != null && _returnsReference(sig));
     try {
       FlowWalker<_RefFacts>(a).stmt(f.body!, _RefFacts(start));
@@ -217,6 +223,9 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
   final FuncDeclNode func;
   final Set<String> tracked;
   final Set<String> params;
+
+  /// The function's locals, and those of them that are string buffers.
+  final Set<String> locals, buffers;
   final Map<String, bool> summaries;
   final bool returnsRef;
   final List<String> errors = [];
@@ -228,7 +237,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
   /// may be empty.
   final Set<int> tupleInvalid = {};
 
-  _RefAnalysis(this.g, this.func, this.tracked, this.params, this.summaries,
+  _RefAnalysis(this.g, this.func, this.tracked, this.params, this.locals, this.buffers, this.summaries,
       this.returnsRef);
 
   /// Location of the node being looked at, for error messages.
@@ -423,7 +432,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     if (e is HeapAllocNode || e is HeapArrayAllocNode || e is HeapStringAllocNode) {
       return (_refValid, _ev(e, s));
     }
-    if (e is StringLitNode) return (_refValid, s);
+    if (e is StringLitNode || _isBuffer(e)) return (_refValid, _ev(e, s));
     if (e is VarAccessNode) {
       if (tracked.contains(e.name)) {
         _valueUse(e.name, s);
@@ -445,6 +454,17 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
       return (valid ? _refValid : _refMaybeNull, after);
     }
     return (_refMaybeNull, _ev(e, s));
+  }
+
+  /// Whether [e] is a string stored in place: a heap string given it holds a
+  /// copy, so it has a value (AT-731).
+  bool _isBuffer(AstNode e) {
+    if (e is VarAccessNode) {
+      return buffers.contains(e.name) || (!locals.contains(e.name) && g._fixedStringCap(e) != null);
+    }
+    return (e is MemberAccessNode || e is ArrayAccessNode) &&
+        g.cleanName(g._getExprType(e).$1) == 'string' &&
+        g._fixedStringCap(e) != null;
   }
 
   /// Evaluates [e] for its uses of tracked references. A tracked variable

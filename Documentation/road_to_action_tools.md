@@ -278,24 +278,26 @@ Code that runs when a block is left, however it is left. Tools open files and al
 
 ### 4.6 Global strings with starting values
 
-**Today** a global string buffer can start as a string literal, and nothing else:
+**Built** (AT 1.3, 26 December 2026): the guide's [3.9](action-language-guide.md#39-arrays-strings-and-slices).
 
 ```c
-string greeting[16] = "hello";          // fine
 const string NAME = "particle";
-string copy[16] = NAME;                 // error: a global string starts as a string literal
-string g[] = "hello";                   // a global heap string: not allowed
-ref string words[3] = {"a", "b"};       // error: a global array of references starts empty
+const string TITLE = NAME;               // a string constant of the same text
+string copy[16] = NAME;                  // also in a table or a record's field
+string g[] = "hello";                    // a heap string, its capacity 6
+ref string words[3] = {"a", NAME};       // heap strings; words[2] starts empty
 ```
 
-**Proposed:**
+* The two heap forms work in functions too. At the top level they hold literals and string constants.
+* A string that is not on the heap is copied when a heap string is given it (AT-731).
+* The compiler turns the globals' values into two functions, the **start** and the **end**, the same in both compilers. What calls them is the platform's:
 
-* A global string buffer can start with any constant string: a literal, a `const string`, or (once it exists) a constant expression of them.
-* `string g[] = "text";` at the top level makes a heap string that starts with the text, its capacity the text's length and the terminator. It is a global reference, so it can be destroyed or replaced later.
-* `ref string g[N] = {"a", "b"};` makes each element a heap string, as the same line does in a function.
-* Each is made by the startup code before `main` (and before a module's or library's entry, so it works under ParticleMan's `--type` builds too).
-
-If the case you ran into is a different one, tell me and it goes on this list.
+| | The start | The end |
+|---|---|---|
+| A program (Particle, ParticleMan, LLVM) | before `main` | never: its memory goes with it |
+| A mini program | before `ModuleMain` | never: it destroys its strings itself |
+| A dynamic library (ParticleMan) | at the first call of any export (AT-733) | before the kernel frees it (AT-734) |
+| A dynamic library (LLVM, phase 9) | at the first call of any export | before it is taken out of the program |
 
 ### 4.7 What else the port needs
 
@@ -344,7 +346,7 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 
 **64-bit integers on Particle** (AT-717, decided). Constant folding is exact, and psim needs 32 × 32 into 64 bits. `u64` and `s64` go in the Particle back end, with the operations done in a few runtime routines (`lib/int64.asm`): the LLVM compiler has them already, so the language stays the same on both. Exact folding past 64 bits then needs a small library (`wide`: 128-bit add, multiply and shift), used only by the compiler. Floating point on Particle is not needed until the LLVM back end is ported (phase 11 of this road), and then only to fold and print `f64` constants, which a software library can do.
 
-**Package `init` functions.** The tools build tables before they start: pasm's opcodes, the compiler's keywords and built-in names. In Dart these are map literals. Global maps can't have starting values (they are on the heap), so each package may declare `void init()`, run once before `main`, in the order of imports, as in Go. A package without one costs nothing.
+**Package `init` functions.** The tools build tables before they start: pasm's opcodes, the compiler's keywords and built-in names. In Dart these are map literals. Global maps can't have starting values (they are on the heap), so each package may declare `void init()`, run once before `main`, in the order of imports, as in Go. A package without one costs nothing. In a dynamic library it is part of the start (4.6), at the library's first call (AT-733).
 
 **Nothing else is needed, but these would help:**
 
@@ -627,7 +629,7 @@ Each phase ends with something that runs and is tested.
 | 6 | **The libraries, on ParticleMan.** The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
 | 7 | **`pasm_lint`, then `pasm`.** | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
 | 8 | **`psim`.** | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
-| 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm` | Every make target gives the same files through both |
+| 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm`. **Dynamic libraries in `action_llvm`** (`import "path" dynamic;` on macOS and Linux), with the start and the end of 4.6 | Every make target gives the same files through both; a program and a library built on the Mac, the library starting at its first call |
 | 10 | **The compiler.** Front end, Particle back end, modules; the bootstrap | `make test-port-action` passes, and the compiler builds itself on the host and under ParticleMan (psim, with large workers) |
 | 11 | **Later, one at a time.** The LLVM back end in Action (then the Dart tools can retire); the language servers; `action fmt` and `action doc`; the tools on the board, once it has DDR2 | By need |
 
@@ -674,5 +676,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-730 | (26 December 2026) Any other constant declared twice (two `const`s, or a `const` and an enum's member) is an error |
 | AT-731 | (26 December 2026) `g = "text";` into a heap string, a variable or a record's field, makes a new heap string and copies the text, as an element of a `ref string` array does. The old string is not freed. A heap array given an array that is not on the heap is an error |
 | AT-732 | (26 December 2026) A library's start is designed now, in AT 1.3, so its global heap strings can have starting values; package `init` (AT 1.4) uses it too |
+| AT-733 | (26 December 2026) A library's start code runs at the first call of any of its functions: its dispatcher sees to it, so programs already built, the loaders and the kernel need nothing. It is the rule for every platform, also for libraries that a program may one day load itself |
+| AT-734 | (26 December 2026) A library is told that it ends before it is freed, and destroys its heap strings with starting values. Core 0's kernel does this, with the index `PmLibEnd`; a program compiled with its packages in it, and a library on a worker, go with their heap and need no end |
 
 No questions are open.

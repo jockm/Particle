@@ -419,7 +419,11 @@ extension _LlvmExpressions on LlvmGen {
         _globalRefCheck(baseExpr, p.v);
         return _headerLen(p.v);
       }
-      if (t.name == 'string') return _strlen(_stringAddr(arrName));
+      if (t.name == 'string') {
+        final p = _stringAddr(arrName);
+        if (_isHeapArrayRef(arrName)) _globalRefCheck(baseExpr, p);
+        return _strlen(p);
+      }
       if (baseExpr is VarAccessNode) return _i32(arrayLens[baseExpr.name] ?? 0);
       if (baseExpr is MemberAccessNode) {
         final (parentT, _) = _getExprType(baseExpr.expr);
@@ -620,7 +624,8 @@ extension _LlvmExpressions on LlvmGen {
     }
     if (left is MemberAccessNode) {
       final (addr, vol) = _lvalue(left);
-      final v = _expr(right);
+      var v = _expr(right);
+      if (_copiesIntoHeapString(left, right)) v = _V(_heapStringCopy(_conv(v, 'ptr').v), 'ptr');
       final (tName, isPtr) = _getExprType(left);
       _store(addr, v, tName, isPtr, volatile: vol);
       return v;
@@ -638,6 +643,7 @@ extension _LlvmExpressions on LlvmGen {
     }
     if (left is VarAccessNode) {
       final name = left.name;
+      if (_copiesIntoHeapString(left, right)) v = _V(_heapStringCopy(_conv(v, 'ptr').v), 'ptr');
       if (right is HeapAllocNode || right is HeapArrayAllocNode || right is HeapStringAllocNode) {
         affineState[name] = 'VALID';
         if (right is HeapArrayAllocNode) dynamicArrays.add(name);

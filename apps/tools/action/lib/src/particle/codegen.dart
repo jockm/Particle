@@ -130,6 +130,18 @@ class CodeGen extends Checker {
   /// A ParticleMan dynamic library (`--type library`): position-independent
   /// as a module is, exporting the `pub` functions of its own source files
   /// through a dispatcher (modules.md, 7.4).
+  @override
+  bool get makesLibrary => _libraryMode;
+  @override
+  String? get startCodeCaller => _moduleMode ? moduleEntryName : null;
+
+  /// The start (start_values.dart), called by the startup code: after the
+  /// `fast` globals have their values and the heap its place, and before a
+  /// handler may run.
+  void _emitStartCall() {
+    if (_hasStartCode) emit('RCALL   _$_startFunc', 'The global strings on the heap');
+  }
+
   bool get _libraryMode => outputType == 'library' || outputType == 'driver';
 
   /// A ParticleMan driver (`--type driver`): a library that exports exactly
@@ -281,6 +293,10 @@ class CodeGen extends Checker {
       }
     } else if (globals.contains(arrName)) {
       _emitGlobalAddr(14, arrName!);
+      if (_isHeapArrayRef(arrName)) {
+        emit('LD32    R14, (R14)', "The heap string '$arrName' refers to");
+        _checkGlobalRef(VarAccessNode(arrName), 14);
+      }
     } else {
       emitImmediate(targetReg, 0);
       return;
@@ -379,6 +395,8 @@ class CodeGen extends Checker {
       _emitProgramImage(hasMain);
     } else if (_pic) {
       _emitPicImage();
+    } else if (_hasStartCode && !hasMain) {
+      throw CompileError(_noStartMessage);
     } else if (hasMain) {
       asm.add(
           '; ------------------------------------------------------------------------------');
@@ -887,9 +905,15 @@ class CodeGen extends Checker {
       // An mbox handler may run as soon as the vectors are in place: the
       // zero-page globals come first then
       final early = _mboxHandlerNames.isNotEmpty;
-      if (early) _emitFastStartingValues();
+      if (early) {
+        _emitFastStartingValues();
+        _emitStartCall();
+      }
       _emitOsVectorInstall();
-      if (!early) _emitFastStartingValues();
+      if (!early) {
+        _emitFastStartingValues();
+        _emitStartCall();
+      }
       emit('RCALL   _main', 'Run the OS');
       if (mainReturnsNothing) emit('LD      R1, 0', 'main returns nothing: status 0');
       _emitOsVectorRestore();
@@ -901,6 +925,7 @@ class CodeGen extends Checker {
       emitLabel('_start');
       _emitFastStartingValues();
       _emitHeapStart();
+      _emitStartCall();
       if (_trapHandlers.isNotEmpty) {
         // Last: an MBOX may come as soon as the stub knows the handlers
         emit('LOAD32  R12, _PmHandlers', 'The handlers, for the worker stub');
@@ -1459,6 +1484,12 @@ class CodeGen extends Checker {
   /// stack (with a fifth argument and up) and R14 are the function's own;
   /// the dispatcher uses only R11-R13, which a call may clobber. An index
   /// past the last export returns 0 in R1 and PmErrBadCall in R2.
+  ///
+  /// A library with start code (start_values.dart) runs it at its first call
+  /// (AT-733), with that call's registers kept. The index PmLibEnd, past any
+  /// export, runs its end if it has started (AT-734): core 0's kernel calls it
+  /// before it frees a library. A library without start code answers it like
+  /// any index past the last.
   void _emitDispatcher() {
     asm.add(
         '; ------------------------------------------------------------------------------');
@@ -1466,6 +1497,13 @@ class CodeGen extends Checker {
     asm.add(
         '; ------------------------------------------------------------------------------');
     emitLabel('_PmDispatch');
+    final starts = _libraryMode && _hasStartCode;
+    if (starts) {
+      emit('LEA     R11, _PmStarted', 'The start (AT-733): once, at the first call');
+      emit('LD32    R11, (R11)');
+      emit('JUMP.Z  R11, _PmDispatchStart');
+      emitLabel('_PmDispatchGo');
+    }
     emit('LD      R11, R12', 'The index');
     emitImmediate(13, exports.length);
     emit('SLT     R11, R13', 'Unsigned: 1 when the index is below the count');
@@ -1475,9 +1513,44 @@ class CodeGen extends Checker {
       emit('BRA     _${_exportLabels[exports[i]]}', 'Export $i: ${exports[i]}');
     }
     emitLabel('_PmDispatchBad');
+    if (starts) {
+      emit('LD      R13, R12');
+      emit('ADD     R13, 1', 'PmLibEnd is 0xFFFFFFFF (LOAD32 would change R14)');
+      emit('JUMP.Z  R13, _PmDispatchEnd', 'The library ends (AT-734)');
+      emitLabel('_PmDispatchError');
+    }
     emit('LD      R1, 0');
     emitImmediate(2, pm.PmErrBadCall);
     emit('RRET', 'PmErrBadCall in R2');
+    if (starts) {
+      emitLabel('_PmDispatchStart');
+      emit('LD      R13, R12');
+      emit('ADD     R13, 1', 'PmLibEnd is 0xFFFFFFFF (LOAD32 would change R14)');
+      emit('JUMP.Z  R13, _PmDispatchError', 'It ends, and never started');
+      for (final r in [14, 12, 4, 3, 2, 1]) {
+        emit('PUSH32  R$r', r == 14 ? 'The call, kept while the start runs' : '');
+      }
+      emit('LEA     R11, _PmStarted');
+      emit('LD      R12, 1');
+      emit('ST32    (R11), R12');
+      emit('RCALL   _$_startFunc');
+      for (final r in [1, 2, 3, 4, 12, 14]) {
+        emit('POP32   R$r');
+      }
+      emit('JUMP    _PmDispatchGo');
+      emitLabel('_PmDispatchEnd');
+      emit('PUSH32  R14');
+      emit('LEA     R11, _PmStarted');
+      emit('ST32    (R11), R0', 'Not started any more');
+      emit('RCALL   _$_endFunc');
+      emit('LD      R1, 0');
+      emit('LD      R2, 0');
+      emit('POP32   R14');
+      emit('RRET');
+      emit('.align  4');
+      emitLabel('_PmStarted');
+      emit('.word   0');
+    }
     asm.add('');
   }
 
@@ -1533,6 +1606,7 @@ class CodeGen extends Checker {
     emitImmediate(15, stackTop);
     emit('; Stack pointer set to 0x${stackTop.toRadixString(16).toUpperCase().padLeft(8, '0')} (--stack-top)');
     _emitFastStartingValues();
+    _emitStartCall();
     if (_mboxHandlerNames.isNotEmpty) emit('EI', 'MBOX traps from here on');
     emit('JUMP    _main', 'Run the program');
     asm.add('');

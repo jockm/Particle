@@ -1628,6 +1628,18 @@
       ]
     },
     {
+      "name": "LibraryCalls",
+      "doc": "Indices that every library's dispatcher knows besides its exports (AT-734).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmLibEnd",
+          "value": 4294967295,
+          "doc": "The library ends: it destroys the heap strings it started with. Called before a library is freed. One without start code answers PmErrBadCall."
+        }
+      ]
+    },
+    {
       "name": "DriverCalls",
       "doc": "Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).",
       "kind": "constants",

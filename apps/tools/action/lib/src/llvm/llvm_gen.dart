@@ -129,12 +129,18 @@ class LlvmGen extends Checker {
   final Map<AstNode, String> _caseBlocks = Map.identity();
   FuncDeclNode? _func;
 
+  /// No startup code of the compiler's runs before `main`, so `main` calls
+  /// the start (start_values.dart).
+  @override
+  String? get startCodeCaller => 'main';
+
   /// Generates the LLVM module for [root], after checking it.
   String generate(ProgramNode root, {String sourceName = 'main.act'}) {
     _prepare(root);
     final scope = _ScopeSnapshot(this);
     _checkProgramBody();
     scope.restore(this);
+    if (_hasStartCode && !_funcDecls.any((f) => f.name == 'main')) throw CompileError(_noStartMessage);
 
     final mainFile = _locFile(root.decls.isEmpty ? null : root.decls.first.loc) ?? sourceName;
     _di = _DebugInfo(this, mainFile);

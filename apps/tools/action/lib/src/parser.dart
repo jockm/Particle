@@ -923,15 +923,19 @@ class Parser {
           'array its elements after createArray()');
     }
     // const string NAME = "text": a read-only string, sized to fit
+    var isStringConst = false;
     if (isConst && dimExprs.isEmpty && !isPtr && tName == 'string') {
-      if (initExpr is! StringLitNode) {
-        throw CompileError("${peek().loc}: string constant '$name' is given a string literal: "
-            'const string $name = "...";');
+      if (initExpr is! StringLitNode && initExpr is! VarAccessNode) {
+        throw CompileError("${peek().loc}: string constant '$name' is given a string literal or "
+            'another string constant: const string $name = "...";');
       }
-      dimExprs.add(IntLitNode(initExpr.val.length + 1));
+      // Another constant's size is known once the program is read
+      // (start_values.dart)
+      if (initExpr is StringLitNode) dimExprs.add(IntLitNode(initExpr.val.length + 1));
+      isStringConst = true;
     }
     // const T name[N] = {...}: a read-only table, not a compile-time value
-    final isTable = isConst && dimExprs.isNotEmpty;
+    final isTable = isConst && (dimExprs.isNotEmpty || isStringConst);
     if (chan != null && (isConst || isPtr || dimExprs.isNotEmpty || boundAddrExpr != null || initList != null)) {
       throw CompileError("${declTok.loc}: '$name' is one channel end: not a constant, an array or "
           "at a fixed address");
@@ -1015,7 +1019,9 @@ class Parser {
       }
       return d..isRefArray = true;
     }
-    if (d.initList != null) {
+    // ref string g[N] = {"a", "b"}: each value is copied into a heap string
+    final heapStrings = tName == 'string' && d.dimExprs.isNotEmpty;
+    if (d.initList != null && !heapStrings) {
       throw CompileError("${refTok.loc}: '$name' holds references; a brace initializer gives "
           'values to an array or record stored in place');
     }

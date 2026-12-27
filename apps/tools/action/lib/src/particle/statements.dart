@@ -93,7 +93,7 @@ extension _Statements on CodeGen {
       if (_declClearsFirst(stmt)) _clearLocal(stmt.name);
       final init = stmt.initExpr;
       if (init != null) {
-        if (stmt.typeName == 'string' && init is StringLitNode) {
+        if (stmt.typeName == 'string' && init is StringLitNode && !stmt.isPtr) {
           _emitStringInit(stmt.name, init);
           return;
         }
@@ -106,6 +106,7 @@ extension _Statements on CodeGen {
         if (_genIntoRegLocal(stmt.name, init)) return;
         genExpr(init, 1);
         if (!stmt.isPtr && stmt.dimExprs.isEmpty) _normalizeBool(stmt.typeName, init, 1);
+        if (_copiesIntoHeapString(VarAccessNode(stmt.name), init)) _emitHeapStringCopy();
         final name = stmt.name;
         if (init is HeapAllocNode ||
             init is HeapArrayAllocNode ||

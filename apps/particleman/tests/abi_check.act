@@ -282,6 +282,7 @@ verify(abi.PmHostRealloc == 2, "abi.PmHostRealloc should be 2");
 verify(abi.PmHostExportCount == 3, "abi.PmHostExportCount should be 3");
 verify(abi.PmHostVersionMajor == 1, "abi.PmHostVersionMajor should be 1");
 verify(abi.PmHostVersionMinor == 0, "abi.PmHostVersionMinor should be 0");
+verify(abi.PmLibEnd == 4294967295, "abi.PmLibEnd should be 4294967295");
 verify(abi.PmDrvDescribe == 0, "abi.PmDrvDescribe should be 0");
 verify(abi.PmDrvOpen == 1, "abi.PmDrvOpen should be 1");
 verify(abi.PmDrvClose == 2, "abi.PmDrvClose should be 2");

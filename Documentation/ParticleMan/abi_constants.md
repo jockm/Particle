@@ -609,6 +609,14 @@ The host's allocator, which a module or library imports as the library named hos
 | `PmHostVersionMajor` | `1` | Major version of the host interface. |
 | `PmHostVersionMinor` | `0` | Minor version of the host interface. |
 
+## LibraryCalls
+
+Indices that every library's dispatcher knows besides its exports (AT-734).
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmLibEnd` | `4294967295` | The library ends: it destroys the heap strings it started with. Called before a library is freed. One without start code answers PmErrBadCall. |
+
 ## DriverCalls
 
 Indices of the driver table: the export index of each driver call (devices_and_files.md 8.1).

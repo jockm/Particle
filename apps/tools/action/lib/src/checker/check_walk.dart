@@ -284,13 +284,14 @@ extension _CheckWalk on Checker {
     }
     final init = stmt.initExpr;
     if (init == null) return;
-    if (stmt.typeName == 'string' && init is StringLitNode) {
+    if (stmt.typeName == 'string' && init is StringLitNode && !stmt.isPtr) {
       final capacity = stmt.arrayDim;
       if (capacity == null) {
         final shown = sourceName(stmt.name);
         throw CompileError(
             "string '$shown' needs a size, for example 'string $shown[32] = ...'; "
-            "for text that never changes use 'const string $shown = ...'");
+            "for text that never changes use 'const string $shown = ...', "
+            "and for a heap string 'string $shown[] = ...'");
       }
       if (init.val.length >= capacity) {
         throw CompileError(
@@ -310,6 +311,12 @@ extension _CheckWalk on Checker {
       _checkConstFits(init, cleanName(stmt.typeName), stmt.isPtr, "variable '${stmt.name}'");
     }
     _checkArrayKinds(typeOf(stmt.name).refElems, init, stmt.name);
+    if (stmt.isPtr && (cleanName(stmt.typeName) != 'string' || stmt.isRefArray)) {
+      _checkHeapArrayValue(init, "'${sourceName(stmt.name)}'");
+    }
+    if (_holdsHeapString(VarAccessNode(stmt.name))) {
+      _checkHeapStringValue(init, "'${sourceName(stmt.name)}'");
+    }
     _validateFnTypeAssignment(stmt.typeName, init, stmt.name);
     _checkRecordAssignment(stmt.name, init);
     _checkExpr(init);
@@ -761,9 +768,9 @@ extension _CheckWalk on Checker {
     if (expr is HeapAllocNode) {
       _checkCreateValues(expr);
     } else if (expr is HeapArrayAllocNode) {
-      _checkExpr(expr.countExpr);
+      _checkSize(expr.countExpr, '${cleanName(expr.typeName)}.createArray(n)');
     } else if (expr is HeapStringAllocNode) {
-      _checkExpr(expr.capExpr);
+      _checkSize(expr.capExpr, 'string.create(n)');
     } else if (expr is HeapFreeNode) {
       _checkWritable(expr.expr);
       final targetVar = expr.expr is VarAccessNode ? (expr.expr as VarAccessNode).name : null;
@@ -787,9 +794,9 @@ extension _CheckWalk on Checker {
       _checkWritable(expr.expr);
       if (_refField(expr.expr) != null) {
         _checkExpr(expr.expr);
-        _checkExpr(expr.newLenExpr);
+        _checkSize(expr.newLenExpr, 'resize(n)');
       } else {
-        _checkExpr(expr.newLenExpr);
+        _checkSize(expr.newLenExpr, 'resize(n)');
         _checkExpr(expr.expr);
       }
     } else if (expr is HeapArrayFreeNode) {
@@ -942,6 +949,35 @@ extension _CheckWalk on Checker {
     _checkLvalue(expr);
   }
 
+  /// The size [e] given to [what] is a number.
+  void _checkSize(AstNode e, String what) {
+    final k = _kindOf(e);
+    if (k != _Kind.scalar) {
+      final hint = what.startsWith('string') && k == _Kind.string
+          ? "; a string's text is given with '=', as in 'string s[] = \"text\";'"
+          : '';
+      throw CompileError("$what takes a size, a number, not the ${_kindWords(k, e)}$hint");
+    }
+    _checkExpr(e);
+  }
+
+  /// A heap string ([what]) takes a string; `string.createArray(n)` makes one
+  /// too.
+  void _checkHeapStringValue(AstNode right, String what) {
+    if (right is HeapArrayAllocNode && cleanName(right.typeName) == 'string') return;
+    final k = _kindOf(right);
+    if (k != _Kind.string) throw CompileError('$what is a heap string, not the ${_kindWords(k, right)}');
+  }
+
+  /// A heap array ([what]) takes a reference to a heap array: one stored in
+  /// place, or a caller's, is not copied (AT-731).
+  void _checkHeapArrayValue(AstNode right, String what) {
+    if (_kindOf(right) != _Kind.array || _isHeapValue(right)) return;
+    final borrowed = right is VarAccessNode && openArrays.contains(right.name);
+    throw CompileError("$what is a heap array, and the ${_kindWords(_Kind.array, right)} is "
+        '${borrowed ? "the caller's" : 'not on the heap'}; make a new one with createArray(), and copy the elements');
+  }
+
   /// Mirrors [CodeGen._genBinaryOp].
   void _checkBinaryOp(BinaryOpNode expr) {
     if (expr.op == '&&' || expr.op == '||') {
@@ -992,6 +1028,8 @@ extension _CheckWalk on Checker {
       final (lt, lp) = _getExprType(left);
       _checkConstFits(right, lt, lp, 'assignment to ${_targetName(left)}');
     }
+    if (lk == _Kind.array && leftIsRef) _checkHeapArrayValue(right, _targetName(left));
+    if (_holdsHeapString(left)) _checkHeapStringValue(right, _targetName(left));
     if (left is MemberAccessNode) {
       final rf = _refField(left);
       if (rf != null) _checkRefFieldAssignment(left, rf, right);
@@ -1033,7 +1071,9 @@ extension _CheckWalk on Checker {
       // Affine move semantics
       if (right is VarAccessNode) {
         final rhsName = right.name;
-        if (borrowedParams.contains(rhsName) && affineState.containsKey(name)) {
+        if (borrowedParams.contains(rhsName) &&
+            affineState.containsKey(name) &&
+            !_copiesIntoHeapString(left, right)) {
           throw CompileError("cannot take ownership of borrowed parameter '$rhsName'");
         }
         if (affineState.containsKey(rhsName)) {

@@ -1906,6 +1906,78 @@ void main() {
     });
   });
 
+  group('global strings with starting values (AT 1.3)', () {
+    const n = 'const string N = "abc";\n';
+    String start(String asm) =>
+        asm.substring(asm.indexOf('_program.start.code:'), asm.indexOf('._epilogue_program.start.code:'));
+
+    test('a const string is a starting value, by its name', () {
+      final named = compileSource('${n}const string K = N;\nstring c[8] = K;\n${wrapMain('u32 a = K.len;')}');
+      final plain = compileSource('${n}const string K = "abc";\nstring c[8] = "abc";\n${wrapMain('u32 a = K.len;')}');
+      expect(named, equals(plain));
+      expect(compileErrorOf('${n}string c[3] = N;\n${wrapMain('')}'), contains("does not fit in 'c'"));
+      expect(compileErrorOf('const string A = B;\nconst string B = A;\n${wrapMain('')}'),
+          contains('is given its own value'));
+      expect(compileErrorOf('const u32 A = 1;\nconst string B = A;\n${wrapMain('')}'),
+          contains('is given a string literal or another string constant'));
+    });
+
+    test('heap strings are made before main, and only when a program has some', () {
+      final asm = compileSource('${n}string g[] = "hi";\nref string w[3] = {"a", N};\n${wrapMain('')}');
+      expect(asm.indexOf('RCALL   _program.start.code'), lessThan(asm.indexOf('JUMP    _main')));
+      expect(start(asm), contains('_g'));
+      expect(start(asm), contains('_w'));
+      expect(asm, isNot(contains('program.end.code')), reason: 'only a library ends');
+      expect(compileSource('string g[];\n${wrapMain('')}'), isNot(contains('program.start.code')));
+    });
+
+    test('their values are constant strings that fit the dimensions', () {
+      const c = 'starts as a string literal or a string constant';
+      expect(compileErrorOf('string b[4];\nstring g[] = b;\n${wrapMain('')}'), contains(c));
+      expect(compileErrorOf('string g[] = 5;\n${wrapMain('')}'), contains(c));
+      expect(compileErrorOf('ref string w[1] = {"a", "b"};\n${wrapMain('')}'), contains("'w' has 1 element"));
+      expect(compileErrorOf(wrapMain('ref string w[1] = {"a", "b"};')), contains("'w' has 1 element"));
+      expect(compileErrorOf('string g[] = "a";\nu32 f() { return 1; }'), contains("has no 'main'"));
+    });
+
+    test('a string that is not on the heap is copied; an array is not (AT-731)', () {
+      const t = 'type R { string s[]; u32 a[]; }\nstring b[8] = "abc";\nu32 v[3];\nstring g[];\nu32 h[];\n';
+      for (final s in ['g = "x";', 'g = b;', 'string s[] = b; s.destroy();', 'R r = R.create(); r.s = "x";']) {
+        expect(compileSource('$t${wrapMain(s)}'), contains('str_dup'), reason: s);
+      }
+      expect(compileSource('$t${wrapMain('string s[] = string.create(4); g = s;')}'), isNot(contains('str_dup')));
+      compileSource('$t${wrapMain('string s[] = string.createArray(4); g = string.createArray(4);')}');
+      expect(compileErrorOf('$t${wrapMain('g = 5;')}'), contains("'g' is a heap string, not the number 5"));
+      for (final s in ['h = v;', 'u32 a[] = v;', 'R r = R.create(); r.a = v;']) {
+        expect(compileErrorOf('$t${wrapMain(s)}'), contains('is not on the heap; make a new one'), reason: s);
+      }
+    });
+
+    test('a size is a number', () {
+      expect(compileErrorOf(wrapMain('string s[] = string.create("abc");')), contains('takes a size, a number'));
+      expect(compileErrorOf(wrapMain('u32 s[] = u32.createArray("abc");')), contains('takes a size, a number'));
+    });
+
+    test('.len of a global heap string reads the string', () {
+      final asm = compileSource('string g[];\n${wrapMain('g = string.create(4); u32 n = g.len;')}');
+      expect(asm, contains("The heap string 'g' refers to"));
+    });
+
+    test('a library starts at its first call, and has an end (AT-733, AT-734)', () {
+      const lib = 'string g[] = "hi";\npub u32 f() { return g.len; }\n';
+      final asm = compileSource(lib, type: 'library');
+      final d = asm.substring(asm.indexOf('_PmDispatch:'), asm.indexOf('_PmDispatchBad:'));
+      expect(d, contains('JUMP.Z  R11, _PmDispatchStart'));
+      expect(d, isNot(contains('R14')), reason: "R14 is the caller's return address");
+      expect(asm, contains('RCALL   _program.start.code'));
+      expect(asm, contains('RCALL   _program.end.code'));
+      expect(asm, isNot(contains('LOAD32  R13')), reason: 'LOAD32 goes through R14');
+      final module = compileSource('string g[] = "hi";\nu32 ModuleMain() { return g.len; }', type: 'module');
+      expect(module.indexOf('RCALL   _program.start.code'), greaterThan(module.indexOf('_ModuleMain:')));
+      expect(module, isNot(contains('program.end.code')));
+    });
+  });
+
   group('--type library (ParticleMan)', () {
     const calc = '''
       u32 calls = 0;

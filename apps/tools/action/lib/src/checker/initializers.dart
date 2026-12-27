@@ -45,9 +45,10 @@ extension _Initializers on Checker {
         throw CompileError("a brace initializer gives values to an array or a record; "
             "'${d.name}' is a ${cleanName(d.typeName)}");
       }
-      if (isGlobal && d.isRefArray) {
-        throw CompileError("'${d.name}' is an array of references; a global one starts empty, "
-            'so give its elements values in code');
+      if (d.isRefArray) {
+        // ref string g[N] = {...} (a global's is in the start code by now)
+        _checkRefStrings(d);
+        return;
       }
       final dims = d.arrayDims ?? (d.arrayDim != null ? [d.arrayDim!] : <int>[]);
       _checkInitValue(d.typeName, dims, init, d.name, isGlobal: isGlobal);
@@ -95,7 +96,7 @@ extension _Initializers on Checker {
       }
       if (isGlobal) {
         if (init is! StringLitNode) {
-          throw CompileError('${_q(what)}: a global string starts as a string literal').at(init.loc);
+          throw CompileError('${_q(what)}: a global string starts as a string literal or a string constant').at(init.loc);
         }
         final cap = dims.isNotEmpty ? dims.last : 0;
         if (init.val.length >= cap) {

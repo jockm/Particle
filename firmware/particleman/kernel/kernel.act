@@ -55,6 +55,8 @@ asm u32 HwHost();
 // Calls to a loaded driver, through its dispatcher (phase 8, step 3): the
 // driver table of devices_and_files.md 8.1, in its order
 asm void HwDrvUse(u32 dispatch);
+// Tells the library or driver whose dispatcher this is that it ends (AT-734)
+asm void HwLibEnd(u32 dispatch);
 asm u32 HwDrvDescribe(device.DeviceDescription d);
 asm (device.DeviceHandle, u32) HwDrvOpen(string name, bool create, u32 entryType);
 asm u32 HwDrvClose(device.DeviceHandle h);
@@ -4343,6 +4345,7 @@ const u32 MaxCoreLibs = 16;
 const u32 CorePathBytes = 128;
 u32 coreMem[16];                        // Its image, then its BSS; 0: free
 u32 coreNeeds[16];                      // The libraries it imports, a bit each
+bool coreLinked[16];                    // It can be called: relocated, its imports filled
 u8 corePath[2048];                      // MaxCoreLibs * CorePathBytes, NUL-ended
 u32 taskLibs[4];                        // What each task imports, a bit each
 u32 drvLibs[4];                         // ...and each driver
@@ -4353,6 +4356,13 @@ u32 libHost = 0;                        // The allocator a library's "host" is
 bool libOwnFolder = false;              // libPath is in the program's own folder
 u32 libBytes = 0;                       // What readLib read: its Size and BssBytes
 u32 libZero = 0;
+
+// Tells the library or driver at `mem` that it ends, before its memory is
+// freed (AT-734): it destroys the heap strings it started with. One that
+// never started, or has none, does nothing.
+void endLib(u32 mem) {
+    HwLibEnd(mem + peek32(mem + abi.PmImageEntryOffset));
+}
 
 // Frees the libraries in core 0 that no task, driver or library uses
 void sweepLibs() {
@@ -4370,6 +4380,10 @@ void sweepLibs() {
             if (((used >> i) & 1) != 0) used = used | coreNeeds[i];
         }
         if (used == before) break;
+    }
+    // Every one ends before any is freed: one may use another
+    for (u32 i : 0..MaxCoreLibs) {
+        if (coreMem[i] != 0 && ((used >> i) & 1) == 0 && coreLinked[i]) endLib(coreMem[i]);
     }
     for (u32 i : 0..MaxCoreLibs) {
         if (coreMem[i] != 0 && ((used >> i) & 1) == 0) {
@@ -4712,10 +4726,12 @@ u32 coreFind(u32 n, u32 major, u32 minor, u32 depth) {
     u32 size = libBytes;
     coreMem[i] = mem;
     coreNeeds[i] = 0;
+    coreLinked[i] = false;
     if (!relocateLib(mem, size, mem)) return MaxCoreLibs;
     (bool ok, u32 uses) = linkImports(mem, size, depth);
     if (!ok) return MaxCoreLibs;
     coreNeeds[i] = uses;
+    coreLinked[i] = true;
     return i;
 }
 
@@ -5728,6 +5744,7 @@ bool drvHas(u32 d, u32 call) {
 // Takes driver d out of core 0: its memory, and the libraries only it used.
 // It has given back what it took (its unload) before this.
 void drvForget(u32 d) {
+    endLib(drvMem[d - 1]);
     HwFree(drvMem[d - 1]);
     drvMem[d - 1] = 0;
     drvDispatch[d - 1] = 0;

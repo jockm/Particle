@@ -10,4 +10,6 @@ pub u32 add(u32 v);
 
 pub string[] text();
 
+pub u32 name(u8 out[]);
+
 pub u32 fault();

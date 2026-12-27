@@ -348,6 +348,8 @@ class Checker {
         else if (d is EnumDeclNode) ...[d.name, ...d.members.map((m) => m.$1)],
       ..._overloads.keys,
     });
+    // A const string named as a global's starting value (start_values.dart)
+    _nameConstStrings(root);
     // Mode.IDLE and Mode.name(v) (enums.dart)
     _lowerEnums(root);
     // Channel ends: their method calls become channel operations (CSP layer 1)
@@ -406,6 +408,7 @@ class Checker {
     }
     _layoutStructs(typeDefs);
     _makeEnumNames(root);
+    _makeStartCode(root);
     _enumDecls.addAll({for (final d in root.decls) if (d is EnumDeclNode) d.name: d});
     _dataDecls = root.decls.whereType<VarDeclNode>().toList();
     _readOnlyGlobals.addAll([for (final d in _dataDecls) if (d.isReadOnly) d.name]);
@@ -584,6 +587,13 @@ class Checker {
     }
     _checkGlobalData(_dataDecls);
   }
+
+  /// Whether the program has start code ([_makeStartCode]); whether what is
+  /// built is a dynamic library, which has an end too; and the function that
+  /// calls the start, when no startup code of the compiler's does.
+  bool _hasStartCode = false;
+  bool get makesLibrary => false;
+  String? get startCodeCaller => null;
 
   /// The program's enums; those whose `name(v)` is used; each function's
   /// variables with the enums they are declared as; and the switches looked

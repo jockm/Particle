@@ -1169,7 +1169,10 @@ Every error is printed as `action: error: …`. A message about the program star
 | `type '…' is not declared` | A variable, parameter, result, field or function type uses a type that does not exist; declare it, or import the file that does. |
 | `'len' is not a method: the length is 'x.len', without parentheses` | `x.len()` was written for an array's or string's length. |
 | `method '…' of '…' is not declared` | A method call on a type that has no such method (for a string, no string function of that name; see [1.5](#15-arrays-and-strings)). Arrays and numbers have no methods. |
-| `global array '…' is given its values in braces` | A global array was given something other than a brace initializer (or, for a string, a string literal). |
+| `global array '…' is given its values in braces` | A global array was given something other than a brace initializer (or, for a string, a string literal or a string constant). |
+| `… is a heap array, and the array '…' is not on the heap` | A heap array is given only a reference to a heap array: make a new one with `createArray()`, and copy the elements. |
+| `…create(n) takes a size, a number, not the string` | `string.create("text")`: a heap string is given its text with `string s[] = "text";`. |
+| `'…': a global string starts as a string literal or a string constant` | A global's value is made before any code of the program runs, so it cannot be another variable. |
 | `Redefinition of function 'f' in …` | `f` is defined in two source files. |
 | `'…' is an array; 'fast' applies only to single values …` | `fast` was put on an array, string, tuple or record stored in place (see [3.4](#34-declarations)). |
 | `'fast' applies only to global variables, declared outside functions` | `fast` was used inside a function. |
@@ -1720,7 +1723,7 @@ ref Type name[D];              // array of references (see 3.9)
 
 - Array dimensions and `@` addresses are **constant expressions**: literals, `const` and `enum` names, `sizeof`, and operators over them.
 - **Locals** are allocated in the function's stack frame, which is zero-filled each time the function is entered. A local declared without a value is zero; one declared in an inner block is cleared each time its declaration runs (so it is zero on every pass of a loop). Blocks side by side never run at the same time, so their locals share the same words of the frame.
-- **Globals** are emitted after the code. A global scalar may have a **constant-expression** initializer, a global string buffer a string literal (`string msg[16] = "hello";`), and a global array or record a brace initializer whose values are constants. A global, element or field of function type starts with the name of a function of that type (`Op handler = reset;`, `const Op table[2] = { start, stop };`), or empty. Anything not given a value starts zero. A global of a user-defined type is stored in the data section, unless it is a reference.
+- **Globals** are emitted after the code. A global scalar may have a **constant-expression** initializer, a global string a string literal or a string constant (`string msg[16] = "hello";`; also a heap string, see [3.9](#39-arrays-strings-and-slices)), and a global array or record a brace initializer whose values are constants. A global, element or field of function type starts with the name of a function of that type (`Op handler = reset;`, `const Op table[2] = { start, stop };`), or empty. Anything not given a value starts zero. A global of a user-defined type is stored in the data section, unless it is a reference.
 - `ref Type name;` declares a reference that starts **empty**; `Type name = 0;` is an error (there is no null).
 - **Bound variables** (`@`) allocate no storage. Every access goes to the given address. Bound variables can be declared at the top level or inside functions.
 - `volatile` is accepted before a top-level declaration and has no effect. Accesses to bound variables are never optimized away.
@@ -1797,6 +1800,7 @@ u32 f(u32 n) {
 const Type NAME = constant-expression;
 const Type NAME[D] = {e1, e2, ...};    // a constant table
 const string NAME = "text";            // a string constant
+const string ALSO = NAME;              // another, of the same text
 ```
 
 The value is computed at compile time (see [3.13](#313-compile-time-evaluation)) and no storage is created. The value must fit `Type`, and the constant has that type. A constant can be used anywhere a literal can. A `-D NAME=VALUE` on the command line defines a constant, and overrides a `const` of the same name (taking its type).
@@ -2159,6 +2163,24 @@ Open array parameters of 2 or 3 dimensions (`T m[][]`) are described in [3.7](#3
 - A string literal used in an expression evaluates to the address of a read-only copy in the string table. You can pass it to a `string s` or `string s[]` parameter that the function does not write through (writing through one is found at compile time, see [3.7](#37-functions)). Passed to a `string s[]` parameter, its `.len` works but its `.capacity` is 0.
 - Strings are not compared with `==`: use `a.equals(b)` or `a.compare(b)` from `lib/string.act`.
 - `string g[N] = "text";` at the top level starts with the text; `const string NAME = "text";` is a string constant (see [3.4](#34-declarations)).
+- The name of a string constant can be a starting value wherever a literal can: `string g[16] = NAME;`, in a table (`string t[2][16] = {NAME, "two"};`) and in a record's field.
+- **A heap string given text:** `string s[] = "text";` makes a heap string that starts with the text, its capacity the text's length and the terminator. So does `s = "text";`, for a heap string that is a variable or a record's field. Any string that is not on the heap (a literal, a string constant, a buffer, a parameter) is **copied** into a new heap string; a heap string is moved. The string that `s` had before is not freed: destroy it first.
+- `ref string w[3] = {"a", NAME};` gives elements their own heap strings; `w[2]` starts empty.
+- **At the top level** both forms are made before `main`, and hold only literals and string constants:
+
+```c
+const string NAME = "particle";
+string title[] = NAME;                // on the heap before main runs
+ref string words[3] = {"a", "b"};     // words[2] starts empty
+
+void main() {
+    title[0] = 'P';                   // its own copy: NAME doesn't change
+    title.destroy();                  // the program destroys them, as any heap value
+    title = "another";                // or gives them another value
+}
+```
+
+  They need code, which runs before anything else of the program: from the startup code, before `main`; in a ParticleMan mini program, before `ModuleMain`. In a ParticleMan **dynamic library** it runs at the first call of any of the library's functions, whoever makes it, and once. When core 0's kernel frees the library, the library destroys these strings first; what else it put on the heap is its own to destroy. A program is not told that it ends: destroy what it made, above all in a mini program, which uses the kernel's heap.
 
 **Arrays of strings:** `string names[3][8]` is 3 strings, each a buffer of 8 bytes. `names.len` is 3. `names[i]` is one string: `names[i].len` scans it, `names[i].capacity` is 8, `names[i][j]` is a character, `names[i] = "abc"` copies into it, and it can be passed to a `string s` or `string s[]` parameter. `string names[3][8] = {"ann", "bob"};` gives the strings their values, and `string names[][]` is an open-array parameter that takes the whole array.
 

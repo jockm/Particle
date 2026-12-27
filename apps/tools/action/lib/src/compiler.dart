@@ -25,6 +25,7 @@
 //     references.dart    record references versus records stored in place
 //     ownership.dart     reference flow analysis
 //     enums.dart         enums as types: Mode.IDLE, Mode.name(v), switches
+//     start_values.dart  global strings' starting values, a library's start and end
 //     coroutines.dart    task functions and their operations
 //     flow.dart          the flow analysis framework
 //     initializers.dart  brace initializers, constant tables, T.create
@@ -63,6 +64,7 @@ part 'checker/checker.dart';
 part 'checker/check_walk.dart';
 part 'checker/scopes.dart';
 part 'checker/enums.dart';
+part 'checker/start_values.dart';
 part 'checker/types.dart';
 part 'checker/expr_rules.dart';
 part 'checker/assign_rules.dart';

@@ -1,0 +1,131 @@
+// test_global_strings: global strings with starting values (AT 1.3): a const string named as the
+// value, in a buffer, a table, a record's field and another const string; heap strings and arrays
+// of them, made before main; a string that is not on the heap, copied into a heap string (AT-731)
+// Passes with trap(0); fails with trap(15).
+
+import "lib/string.act";
+
+const string NAME = "particle";
+const string TITLE = NAME;
+const string LAST = TITLE;
+
+type Item {
+    u32 id;
+    string label[12];
+    string note[];
+}
+
+string copy[16] = NAME;
+string table[3][12] = {NAME, "two", TITLE};
+Item item = {id: 7, label: LAST};
+string g[] = "hello";
+string named[] = TITLE;
+string empty[] = "";
+ref string words[3] = {"a", NAME};
+ref string grid[2][2] = {{"x"}, {"y", "z"}};
+string later[];
+string buffer[8] = "abc";
+u32 sizes[LAST.len] = {1, 2};
+
+void check(bool ok) {
+    if (!ok) trap(15);
+}
+
+void keep(Item it, string text) {
+    it.note = text;                     // a parameter: copied
+}
+
+void fill(string s[]) {
+    s[0] = 'J';
+}
+
+u32 length(string s) {
+    return s.len;
+}
+
+void main() {
+    // Buffers, tables and fields
+    check(copy.equals("particle") && copy.capacity == 16);
+    check(TITLE.len == 8 && LAST.equals(NAME) && sizes.len == 8);
+    check(table[0].equals(NAME) && table[1].equals("two") && table[2].equals("particle"));
+    check(item.id == 7 && item.label.equals("particle"));
+
+    // Heap strings made before main
+    check(g.exists() && g.len == 5 && g.capacity == 6 && g.equals("hello"));
+    check(named.equals("particle") && named.capacity == 9);
+    check(empty.exists() && empty.len == 0 && empty.capacity == 1);
+    check(words[0].equals("a") && words[1].equals(NAME) && !words[2].exists());
+    check(grid[0][0].equals("x") && !grid[0][1].exists() && grid[1][0].equals("y") && grid[1][1].equals("z"));
+    check(!later.exists());
+
+    // Each is its own copy, and can be changed, destroyed and replaced
+    fill(g);
+    check(g.equals("Jello") && length(g) == 5);
+    named[0] = 'P';
+    check(named.equals("Particle") && NAME.equals("particle") && words[1].equals("particle"));
+    g.destroy();
+    check(!g.exists());
+    g = "again";
+    check(g.equals("again") && g.capacity == 6);
+    g.destroy();
+
+    // A value that is not on the heap is copied
+    later = buffer;
+    buffer[0] = 'Q';
+    check(later.equals("abc") && later.capacity == 4);
+    later.destroy();
+    later = table[1];
+    check(later.equals("two"));
+    later.destroy();
+    later = NAME;
+    check(later.equals("particle"));
+    later.destroy();
+    Item r = Item.create();
+    r.note = "first";
+    check(r.note.len == 5 && r.note.capacity == 6);
+    r.note.destroy();
+    keep(r, buffer);
+    buffer[0] = 'a';
+    check(r.note.equals("Qbc"));
+
+    // A heap string is moved, not copied
+    later = string.create(20);
+    later[0] = 'm';
+    check(later.len == 1);
+    string t[] = string.create(32);
+    t[0] = 't';
+    r.note.destroy();
+    r.note = t;
+    check(r.note.capacity == 32);
+    r.note.destroy();
+    r.destroy();
+
+    // The same forms in a function
+    string s[] = "local";
+    check(s.len == 5 && s.capacity == 6);
+    s[0] = 'L';
+    check(s.equals("Local"));
+    s.destroy();
+    s = NAME;
+    check(s.equals("particle"));
+    s.destroy();
+    string b[] = buffer;
+    buffer[1] = 'B';
+    check(b.equals("abc"));
+    b.destroy();
+    const string HERE = NAME;
+    check(HERE.len == 8);
+    for (u32 i : 0..3) {
+        ref string few[3] = {"one", HERE};
+        check(few[0].equals("one") && few[1].equals("particle") && !few[2].exists());
+        few[0].destroy();
+        few[1].destroy();
+    }
+
+    named.destroy();
+    empty.destroy();
+    later.destroy();
+    words[0].destroy();
+    words[1].destroy();
+    trap(0);
+}
