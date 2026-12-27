@@ -1,0 +1,226 @@
+// test_defer: deferred code runs when its block is left, however it is left (AT 1.5): at its end,
+// by return, break and continue, the last defer first; a return works out its value before
+// Passes with trap(0); fails with trap(15).
+
+import "lib/string.act";
+
+const u32 END = 1000;
+
+string log[64];
+u32 used = 0;
+u32 x = 7;
+u32 freed = 0;
+
+type Pair {
+    u32 a;
+    u32 b;
+}
+
+void check(bool ok) {
+    if (!ok) trap(15);
+}
+
+void note(u8 c) {
+    log[used] = c;
+    used += 1;
+    log[used] = 0;
+}
+
+// The log since the last call is `s`
+void logged(string s) {
+    check(log.equals(s));
+    used = 0;
+    log[0] = 0;
+}
+
+void order() {
+    defer note('a');
+    note('b');
+    defer { note('c'); note('d'); }
+    note('e');
+}
+
+u32 early(u32 n) {
+    defer note('1');
+    if (n == 0) return 10;
+    defer note('2');
+    if (n == 1) {
+        defer note('3');
+        return 11;
+    }
+    note('4');
+    return 12;
+}
+
+// The value is worked out first
+u32 value() {
+    u32 v = 5;
+    defer v = 100;
+    return v + 1;
+}
+
+(u32, bool, u32) three(u32 n) {
+    u32 a = n;
+    defer { a = 0; note('t'); }
+    return (a, a > 2, a * a);
+}
+
+bool isBig(u32 n) {
+    defer note('q');
+    return n > 100;
+}
+
+string[] made(bool twice) {
+    string s[] = "text";
+    string t[] = "gone";
+    defer { t.destroy(); freed += 1; }
+    if (twice) s[0] = 'n';
+    return s;
+}
+
+Pair pair(u32 a) {
+    defer note('p');
+    return Pair.create(a: a, b: 2);
+}
+
+void loops() {
+    for (u32 i : 0..5) {
+        defer note('.');
+        if (i == 1) continue;
+        if (i == 3) break;
+        note(48 + i);
+    }
+    logged("0..2..");
+    u32 i = 0;
+    while (true) {
+        defer i += 1;
+        if (i == 2) break;
+        for (u32 j : 0..2) {
+            defer note('j');
+            if (j == 1) break;          // leaves only the inner loop
+        }
+    }
+    check(i == 3);
+    logged("jjjj");
+}
+
+u32 cases(u32 n) {
+    defer note('$');
+    switch (n) {
+    case 0:
+        defer note('z');
+        note('0');
+    case 1:
+        defer note('o');
+        if (used > 0) break;
+        note('1');
+        continue;                       // into the next case
+    case 2:
+        note('2');
+    case 3:
+        defer note('r');
+        return 33;
+    default:
+        note('d');
+    }
+    return n;
+}
+
+// The names in deferred code are those seen where it is written
+void names() {
+    defer check(x == 7);
+    u32 y = 1;
+    defer note(48 + y);
+    {
+        u32 y = 5;
+        u32 x = 3;
+        y += x;
+        if (y == 8) {
+            u32 y = 9;
+            y += 1;
+            return;
+        }
+    }
+}
+
+void nested() {
+    defer {
+        for (u32 i : 0..3) {
+            if (i == 1) continue;
+            u32 t = i;
+            note(65 + t);
+        }
+    }
+    {
+        defer note('i');
+        note('n');
+    }
+    note('m');
+}
+
+inline u32 twice(u32 n) {
+    defer note('w');
+    if (n == 0) return 1;
+    return n * 2;
+}
+
+type Fn = fn(u32) -> u32;
+
+void main() {
+    order();
+    logged("becda");
+    check(early(0) == 10);
+    logged("1");
+    check(early(1) == 11);
+    logged("321");
+    check(early(2) == 12);
+    logged("421");
+    check(value() == 6);
+    (u32 a, bool b, u32 c) = three(3);
+    check(a == 3 && b && c == 9);
+    logged("t");
+    check(isBig(101) && !isBig(100));
+    logged("qq");
+
+    string s[] = made(true);
+    check(!s.equals("text"));
+    check(s[0] == 'n' && s.len == 4 && freed == 1);
+    s.destroy();
+    ref Pair p = pair(8);
+    check(p.a == 8 && p.b == 2);
+    p.destroy();
+    logged("p");
+
+    loops();
+    check(cases(0) == 0);
+    logged("0z$");
+    check(cases(1) == 1);
+    logged("1o2$");
+    check(cases(3) == 33);
+    logged("r$");
+    check(cases(9) == 9);
+    logged("d$");
+    names();
+    logged("1");
+    nested();
+    logged("nimAC");
+    check(twice(0) == 1 && twice(4) + twice(5) == 18);
+    logged("www");
+
+    Fn f = fn(u32 n) -> u32 {
+        defer note('l');
+        if (n > 3) return 1;
+        return 2;
+    };
+    check(f(4) == 1 && f(1) == 2);
+    logged("ll");
+
+    // Many allocations: each pass gives its own back
+    for (u32 i : 0..END) {
+        string t[] = string.create(200);
+        defer t.destroy();
+        if (i % 3 == 0) continue;
+        t[0] = 'a';
+    }
+    trap(0);
+}

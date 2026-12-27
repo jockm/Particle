@@ -35,6 +35,13 @@ bool _sameFacts<T extends FlowFacts<T>>(T? a, T? b) {
 
 /// What an analysis does at the leaves of control flow.
 abstract class FlowAnalysis<T extends FlowFacts<T>> {
+  /// In a copy of deferred code (defers.dart): the way out it is for. The same
+  /// code runs at each, so a message says which one it means.
+  String? deferExit;
+  String get atDeferExit => deferExit == null
+      ? ''
+      : ' (in deferred code, run when its block is left at ${deferExit!.split(':').skip(1).join(':')})';
+
   /// A statement without control flow of its own (declaration, expression,
   /// assignment, coroutine operation, asm, verify, tuple assignment).
   /// Returns null if control does not continue (e.g. `pkExit`).
@@ -85,9 +92,12 @@ class FlowWalker<T extends FlowFacts<T>> {
     }
     if (stmt is BlockNode) {
       T? cur = s;
+      final outer = a.deferExit;
+      a.deferExit = stmt.deferExit ?? outer;
       for (final st in stmt.stmts) {
         cur = this.stmt(st, cur);
       }
+      a.deferExit = outer;
       return cur;
     }
     if (stmt is IfNode) {
@@ -147,12 +157,12 @@ class FlowWalker<T extends FlowFacts<T>> {
     }
     if (stmt is ReturnNode) {
       var cur = s!;
-      a.onReturn(stmt, cur);
-      return null;
+      if (!stmt.held) a.onReturn(stmt, cur);
+      return stmt.holds ? cur : null;
     }
     if (stmt is TupleReturnNode) {
       a.onTupleReturn(stmt, s!);
-      return null;
+      return stmt.holds ? s : null;
     }
     return a.simpleStmt(stmt, s!);
   }

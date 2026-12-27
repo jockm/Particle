@@ -307,7 +307,20 @@ class _FunctionScopes {
       throw CompileError('a lambda is a value; give it to a variable, field or parameter')
           .at(node.expr.loc ?? node.loc);
     }
-    if (node is BlockNode) {
+    final d = node is BlockNode ? node.defer : null;
+    if (node is BlockNode && d != null && node.deferExit == null) {
+      d.names = [for (final b in _blocks) Map.of(b)];
+    } else if (node is BlockNode && d != null) {
+      // A copy of deferred code: its names are those seen at the defer
+      final here = [..._blocks];
+      _blocks
+        ..clear()
+        ..addAll([for (final b in d.names as List<Map<String, _Visible>>) Map.of(b)]);
+      _inBlock(node, () => _blockStmts(node));
+      _blocks
+        ..clear()
+        ..addAll(here);
+    } else if (node is BlockNode) {
       if (identical(node, func.body)) {
         _blockStmts(node);
       } else {

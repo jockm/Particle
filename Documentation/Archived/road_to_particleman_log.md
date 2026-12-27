@@ -98,6 +98,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **AT 1.3 - Global strings with starting values; a library's start and end (27 Dec 2026):** `const string K = NAME;`, `string buf[16] = NAME;`, and heap strings `string g[] = "text";` and `ref string w[3] = {...};`, made before `main`. A dynamic library makes its own at its first call (AT-733) and destroys them when core 0's kernel is about to free it, with the dispatcher index `PmLibEnd` (AT-734). Text given to a heap string is copied (AT-731). Four faults in heap strings and arrays fixed, in both compilers.
   Key results: `compiler-tests`, `llvm-tests`, `bench-action`, `test-csp`, `test-particleman` PASS on the Mac; on the Pano the library is started, shared, freed and loaded again, by mini programs, a worker program and a driver (`tally:` 5, 5, 23, 6, 7, 101, 2).
 
+- **AT 1.4 - A package's `init` and `teardown` (27 Dec 2026):** `void init()` runs once before `main`, after those of the packages it imports; in a dynamic library, at its first call (AT-735). `void teardown()` runs before core 0's kernel frees a library, and when a mini program's `ModuleMain` returns (AT-737). A library's may not call the OS: the compiler follows the calls (AT-736).
+  Key results: `compiler-tests`, `llvm-tests`, `bench-action`, `test-csp`, `test-particleman` PASS on the Mac; on the Pano the library and the mini program build and free their tables (`tally:` 5, 5, 23, 6, 7, 101, 2). Nothing is left in the kernel's heap.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

@@ -202,6 +202,8 @@ extension _CheckWalk on Checker {
           types[target.name!] = TypeInfo(target.typeName!, target.isPtr, false);
         }
       }
+    } else if (stmt is ReturnNode && stmt.held) {
+      // Its value was checked where it was worked out
     } else if (stmt is ReturnNode) {
       final retTypeInfo = currentFuncRet;
       if (retTypeInfo.$1 is List) {

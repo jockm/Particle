@@ -15,8 +15,8 @@ import 'features.dart';
 import 'symbols.dart';
 
 const actionKeywords = {
-  'asm', 'bool', 'break', 'case', 'const', 'continue', 'default', 'else', 'enum', 'extern', 'f32',
-  'f64', 'false', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'package', 'pub', 'ref', 'return',
+  'asm', 'bool', 'break', 'case', 'const', 'continue', 'default', 'defer', 'else', 'enum', 'extern', 'f32',
+  'f64', 'false', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'onerror', 'package', 'pub', 'ref', 'return',
   's8', 's16', 's32', 's64', 'sizeof', 'static', 'string', 'switch', 'true', 'type', 'u8', 'u16',
   'u32', 'u64', 'verify', 'void', 'volatile', 'while', 'this',
 };

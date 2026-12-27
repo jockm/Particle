@@ -44,11 +44,11 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [x] Kernel fix: a program's exit is seen while a mini program asks a slow ThinServer all the time (since 12.12); tested on the Mac and the board (26 Dec 2026).
   - [x] AT 1.2 Enums that name a type; a constant declared twice is an error (AT-714, AT-729, AT-730); tested on the Mac (26 Dec 2026).
   - [x] AT 1.3 Global strings with starting values; a library's start and end (AT-731 to AT-734); tested on the Mac and the Pano (27 Dec 2026).
-  - [ ] AT 1.4 Package `init` and `teardown` (AT-735 to AT-737). Built; to be tested on the Mac and the board.
-  - [ ] AT 1.5 (ACTIVE.md) `defer` and `onerror`.
-  - [ ] The documents' check at the end of phase 1 (PM-761).
+  - [x] AT 1.4 Package `init` and `teardown` (AT-735 to AT-737); tested on the Mac and the Pano (27 Dec 2026).
+  - [ ] AT 1.5 `defer` (AT-713). Built; to be tested on the Mac. `onerror` moves to phase 2: it needs `Err`.
+  - [ ] (ACTIVE.md) The documents' check at the end of phase 1 (PM-761).
   The phases after it (road_to_action_tools.md, section 9):
-  - [ ] Phase 2: `Err`, and tuples of any size.
+  - [ ] Phase 2: `Err`, `onerror`, and tuples of any size.
   - [ ] Phase 3: generics: template functions, generic types, interfaces and the type switch (road_to_generics.md); `u64` and `s64` on Particle.
   - [ ] Phase 4: `action`'s subcommands, `action test`.
   - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.

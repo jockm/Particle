@@ -15,6 +15,8 @@ import 'ast.dart';
 import 'errors.dart';
 import 'lexer.dart';
 
+part 'defers.dart';
+
 const _primitiveTypes = ['u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'f32', 'f64', 'bool'];
 
 /// Integer types that can receive `.createArray(n)` directly.
@@ -41,6 +43,9 @@ class Parser {
   /// The enum the last type parsed names, or null: what a declaration
   /// remembers of an alias (`enumName` in ast.dart).
   String? _lastEnum;
+
+  /// The blocks, loops and switches around what is parsed (defers.dart).
+  final List<_Frame> _frames = [];
 
   /// [name] with any alias resolved.
   String _resolveAlias(String name) => aliases[name] ?? name;
@@ -1273,11 +1278,14 @@ class Parser {
   /// A select case's statements: up to the next case, default or the end
   BlockNode _selectBody() {
     final at = peek();
-    final stmts = <AstNode>[];
-    while (peek().val != 'case' && peek().val != 'default' && peek().val != '}') {
-      stmts.add(parseStatement());
-    }
-    return BlockNode(stmts)..loc = at.loc;
+    return _in(_FrameKind.switchBody, () => _in(_FrameKind.block, () {
+          final stmts = <AstNode>[];
+          while (peek().val != 'case' && peek().val != 'default' && peek().val != '}') {
+            stmts.add(peek().val == 'defer' && peek().type == 'KEYWORD' ? _parseDefer() : parseStatement());
+          }
+          stmts.addAll(_endCopies(peek().loc));
+          return BlockNode(stmts)..loc = at.loc;
+        }));
   }
 
   /// continue directly in a select's body (not in a loop inside it)
@@ -1298,17 +1306,27 @@ class Parser {
 
   BlockNode parseBlock() {
     consume('PUNCT', '{');
-    final stmts = <AstNode>[];
-    while (peek().val != '}' && peek().type != 'EOF') {
-      final st = parseStatement();
-      stmts.add(st);
-      if (st is VarDeclNode && st.initList != null && !st.isReadOnly) {
-        stmts.addAll(_expandInitializer(st));
+    final cases = _frames.isNotEmpty && _frames.last.kind == _FrameKind.switchBody;
+    return _in(cases ? _FrameKind.cases : _FrameKind.block, () {
+      final stmts = <AstNode>[];
+      while (peek().val != '}' && peek().type != 'EOF') {
+        if (peek().val == 'defer' && peek().type == 'KEYWORD') {
+          stmts.add(_parseDefer());
+          continue;
+        }
+        // A case ends where the next one starts
+        if (cases && (peek().val == 'case' || peek().val == 'default')) stmts.addAll(_endCopies(peek().loc));
+        final st = parseStatement();
+        stmts.add(st);
+        if (st is VarDeclNode && st.initList != null && !st.isReadOnly) {
+          stmts.addAll(_expandInitializer(st));
+        }
       }
-    }
-    final close = peek();
-    consume('PUNCT', '}');
-    return BlockNode(stmts)..endLoc = close.loc;
+      final close = peek();
+      stmts.addAll(_endCopies(close.loc));
+      consume('PUNCT', '}');
+      return BlockNode(stmts)..endLoc = close.loc;
+    });
   }
 
   AstNode parseStatement() {
@@ -1334,6 +1352,16 @@ class Parser {
     if ((tok.val == 'pub' || tok.val == 'package') && tok.type == 'KEYWORD') {
       throw CompileError(
           "${tok.loc}: '${tok.val}' can be used only outside functions");
+    }
+    if (tok.val == 'defer' && tok.type == 'KEYWORD') {
+      throw CompileError(_inDeferred
+          ? "${tok.loc}: deferred code cannot contain another 'defer'"
+          : "${tok.loc}: 'defer' runs its statement when the { } block that holds it is left; "
+              'write it in the block, not as the only statement of an if, else or loop');
+    }
+    if (tok.val == 'onerror' && tok.type == 'KEYWORD') {
+      throw CompileError("${tok.loc}: 'onerror' is for functions that return an Err, "
+          "which Action doesn't have yet");
     }
     if (tok.val == ';') {
       consume('PUNCT', ';');
@@ -1385,7 +1413,7 @@ class Parser {
       consume('PUNCT', '(');
       final expr = parseExpr();
       consume('PUNCT', ')');
-      final body = parseStatement();
+      final body = _in(_FrameKind.switchBody, parseStatement);
       return SwitchNode(expr, body);
     }
 
@@ -1400,7 +1428,7 @@ class Parser {
       consume('OP_RANGE', '..');
       final endExpr = parseExpr();
       consume('PUNCT', ')');
-      final body = parseStatement();
+      final body = _in(_FrameKind.loop, parseStatement);
       return ForRangeNode(varType, varName, startExpr, endExpr, body)..enumName = varEnum;
     }
 
@@ -1409,7 +1437,7 @@ class Parser {
       consume('PUNCT', '(');
       final cond = parseExpr();
       consume('PUNCT', ')');
-      final body = parseStatement();
+      final body = _in(_FrameKind.loop, parseStatement);
       return WhileNode(cond, body);
     }
 
@@ -1427,13 +1455,13 @@ class Parser {
     if (tok.val == 'break') {
       consume();
       consume('PUNCT', ';');
-      return BreakNode();
+      return _leaving(BreakNode(), tok, 'break');
     }
 
     if (tok.val == 'continue') {
       consume();
       consume('PUNCT', ';');
-      return ContinueNode();
+      return _leaving(ContinueNode(), tok, 'continue');
     }
 
     if (tok.val == 'return') {
@@ -1475,7 +1503,7 @@ class Parser {
             throw CompileError(
                 'Maximum 4 scalar return values supported in Particle ABI, got ${retExprs.length}');
           }
-          return TupleReturnNode(retExprs);
+          return _leaving(TupleReturnNode(retExprs), tok, 'return');
         }
       }
 
@@ -1484,7 +1512,7 @@ class Parser {
         expr = parseExpr();
       }
       consume('PUNCT', ';');
-      return ReturnNode(expr);
+      return _leaving(ReturnNode(expr), tok, 'return');
     }
 
     // Destructuring assignment / tuple declaration: (u32 a, _) = fn(); or (a, b) = fn();
@@ -2102,7 +2130,7 @@ class Parser {
         throw CompileError("${peek().loc}: a lambda's body is a block: "
             "fn${nameTok != null ? ' ${nameTok.val}' : ''}(...) -> T { ... }");
       }
-      final body = parseBlock();
+      final body = _in(_FrameKind.function, parseBlock);
       return LambdaNode(nameTok?.val, params, retT, body)..loc = tok.loc;
     }
     // T(x): a conversion to a scalar type (or an alias of one)

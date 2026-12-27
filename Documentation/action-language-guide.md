@@ -707,6 +707,21 @@ void main() {
 }
 ```
 
+Every way out of a function must free what it made. `defer` keeps that in one place: its statement runs when the `{ }` block that holds it is left, wherever that happens:
+
+```c
+bool report(u32 n) {
+    string line[] = string.create(80);
+    defer line.destroy();                 // runs at every return below
+
+    if (n == 0) return false;
+    line[0] = 'n';
+    return line.len > 0;                  // worked out first, then line is freed
+}
+```
+
+Section [3.6](#36-statements) has its rules.
+
 A heap array is always declared with `[]` (`u32 samples[]`). Giving `createArray` to a plain `u32` or to a fixed-size array is a compile error.
 
 A reference is never 0: Action has no null. A reference that has no value yet is **empty**. Declare one with `ref` (or, for a heap array or string, just leave out its value), test it with `.exists()`, and empty it again with `.unset()`:
@@ -1172,6 +1187,8 @@ Every error is printed as `action: error: …`. A message about the program star
 | `global array '…' is given its values in braces` | A global array was given something other than a brace initializer (or, for a string, a string literal or a string constant). |
 | `… is a heap array, and the array '…' is not on the heap` | A heap array is given only a reference to a heap array: make a new one with `createArray()`, and copy the elements. |
 | `…create(n) takes a size, a number, not the string` | `string.create("text")`: a heap string is given its text with `string s[] = "text";`. |
+| `… (in deferred code, run when its block is left at 5:13)` | The code of a `defer` is wrong for the way out at that line and column: usually a value it destroys is empty, moved or already destroyed there (see [3.6](#36-statements)). |
+| `'…' is returned here, but the 'defer' at … uses it after that` | The caller owns what is returned, so deferred code can't destroy or use it. |
 | `a package's 'void init()' is run for it, once, …, and cannot be called` | `void init()` and `void teardown()` run by themselves (see [2.12](#a-packages-start-and-end-init-and-teardown)). Give a function that the program calls another name. |
 | `a library's 'init' cannot call the OS (…)` | A dynamic library's `init` and `teardown` must not wait: do it in a function that the importer calls. The brackets show the calls that lead there. |
 | `'…': a global string starts as a string literal or a string constant` | A global's value is made before any code of the program runs, so it cannot be another variable. |
@@ -2004,6 +2021,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 | Break | `break;` (exits the innermost loop or switch) |
 | Continue | `continue;` (next iteration, or fall through to the next case) |
 | Return | `return;`, `return expr;` or `return (e1, e2, …);` |
+| Defer | `defer stmt`, only directly in a block or a case: `stmt` runs when the block is left |
 | Tuple assign | `(targets) = call;` |
 | Assembly | `asm("text");` |
 | Task operation | `protokernel.yield(t);`, `protokernel.waitUntil(t, cond);`, `protokernel.pkExit(t);`, only in a task (see [3.11](#311-tasks)) |
@@ -2018,6 +2036,29 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 **Switch:** each `case` label is a constant expression. Control jumps to the matching label, or to `default:` if none matches, or past the switch if there is no `default`. Each case ends with an implicit `break`. A `continue` that is directly inside the switch (not inside a loop within it) jumps to the next case label in source order, or out of the switch from the last case. `break` leaves the switch.
 
 **Continue in loops:** in a `while`, `continue` re-tests the condition. In a `for`, it steps the variable and re-tests.
+
+**Defer:** `defer statement;` or `defer { statements }` runs the statement when the `{ }` block that holds it is left, however it is left: at its end, by `return`, `break` or `continue`. A case of a `switch` or a `select` is a block too.
+
+```c
+void copyAll(u32 count) {
+    for (u32 i : 0..count) {
+        u8 buf[] = u8.createArray(512);
+        defer buf.destroyArray();         // at the end of every pass
+        if (i == 3) continue;             // here too
+        buf[0] = 1;
+    }
+}
+```
+
+- It belongs to its block, not to the function: in a loop it runs at the end of every pass. Several run in reverse order, the last one written first.
+- A `return` works out its values first, and then the deferred code runs, from the inner blocks to the outer ones. It can't change what is returned.
+- Only a `defer` that was reached runs: a `return` above it doesn't run it.
+- The deferred code is worked out when it runs, with the values that variables have then; its names mean what they mean where the `defer` is written.
+- It does not run on `trap(N)`, on a fault, on `particleman.exit()`, or when a program is stopped.
+- Deferred code cannot leave its block with `return`, `break` or `continue` (a loop inside it can use its own `break`), and cannot contain another `defer`.
+- The compiler checks it at each way out, as if it were written there. After `defer s.destroy();`, `s` can't be destroyed, moved or returned in that block. When `s` has no value yet at some way out, the message says which one; write `defer { if (s.exists()) s.destroy(); }`.
+- In a task, the block of a `defer` cannot pause: its locals would be gone.
+- The compiler puts a copy of the code at each way out. When it is long and there are many, put it in a function.
 
 **Tuple targets** can be `Type name` (declares a new variable), `Type name[]` (declares a heap array or string from a `T[]` result), `name` (an existing variable) or `_` (discard). There can be up to four.
 
@@ -2450,7 +2491,9 @@ Constant expressions are computed **exactly**, with no limit on size: `-1 < 0` i
 
 ## 3.14 Keywords
 
-**In use:** `asm` `bool` `break` `case` `const` `continue` `default` `else` `enum` `extern` `f32` `f64` `false` `fast` `fn` `for` `if` `import` `inline` `package` `pub` `ref` `return` `s8` `s16` `s32` `s64` `sizeof` `static` `string` `switch` `true` `type` `u8` `u16` `u32` `u64` `verify` `void` `volatile` `while`
+**In use:** `asm` `bool` `break` `case` `const` `continue` `default` `defer` `else` `enum` `extern` `f32` `f64` `false` `fast` `fn` `for` `if` `import` `inline` `package` `pub` `ref` `return` `s8` `s16` `s32` `s64` `sizeof` `static` `string` `switch` `true` `type` `u8` `u16` `u32` `u64` `verify` `void` `volatile` `while`
+
+**Reserved:** `onerror`, for deferred code that runs only when a function returns an `Err`, which Action doesn't have yet.
 
 **Built-in names** (identifiers with special meaning): `this`, `trap`, `readFifo`, `writeFifo`, `tryReadFifo`, `peek8`, `peek16`, `peek32`, `poke8`, `poke16`, `poke32`, `callAddr`, and the methods `create`, `createArray`, `destroy`, `destroyArray`, `resize`, `exists`, `unset`, `sameAs`, `copyFrom`, `len`, `capacity`. `task` starts a task declaration when it is followed by a name and `(`. `as` names an import only after a package import's path. `yield`, `waitUntil` and `pkExit` are task operations when they come from the `protokernel` package.
 

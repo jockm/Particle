@@ -226,6 +226,8 @@ Order: template functions first, then generic types, then interfaces. Interfaces
 
 ### 4.5 `defer`
 
+**Built**, except `onerror` (AT 1.5, 27 December 2026): the guide's [3.6](action-language-guide.md#36-statements). `onerror` needs a function whose last result is an `Err` (4.2), so it is built in phase 2, with `Err`; until then the word is reserved.
+
 Code that runs when a block is left, however it is left. Tools open files and allocate, and every early `return` would otherwise repeat the clean-up.
 
 ```c
@@ -274,7 +276,7 @@ Code that runs when a block is left, however it is left. Tools open files and al
   * Only a `return` out of the block runs it. A block that ends, or is left by `break` or `continue`, returned no error, so its `onerror` code doesn't run. Nor does a `trap`.
   * An `Err` held in a variable, or returned by a call and not passed on, doesn't count: only the value this function returns.
 
-**Compiling it.** Both back ends copy the deferred code to each way out of the block. When the copies would be large, a block's deferred code is compiled once, with each way out jumping to it and then on to where it was going.
+**Compiling it.** The parser copies the deferred code to each way out of the block, so both back ends and all checks see ordinary code. Compiling a large one once, with each way out jumping to it and then on to where it was going, isn't built: a function does the same.
 
 ### 4.6 Global strings with starting values
 
@@ -621,8 +623,8 @@ Each phase ends with something that runs and is tested.
 | Phase | Work | Done when |
 |---|---|---|
 | 0 | **Agree.** **Done** (17 December 2026): AT-709 to AT-723 answered | No open question blocks phase 1 |
-| 1 | **Small language changes.** `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init`; `defer` and `onerror`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
-| 2 | **`Err` and tuples.** Tuples of any size (4.8); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
+| 1 | **Small language changes.** `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init`; `defer`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
+| 2 | **`Err` and tuples.** Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
 | 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |

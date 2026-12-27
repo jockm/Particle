@@ -79,6 +79,10 @@ extension _LlvmStatements on LlvmGen {
         if (cleanName(name) == 'bool' && !isPtr) v = _fromBool(_truth(v));
         agg = _val('insertvalue $_retTy $agg, $ty ${v.v}, $i');
       }
+      if (stmt.holds) {
+        _heldResults.add('ret $_retTy $agg');
+        return;
+      }
       _terminator('ret $_retTy $agg');
     } else if (stmt is TupleAssignNode) {
       final v = _expr(stmt.expr);
@@ -96,6 +100,8 @@ extension _LlvmStatements on LlvmGen {
         final slot = _varAddr(name);
         if (slot != null) _store(slot, ev, t.name, t.isPtr);
       }
+    } else if (stmt is ReturnNode && stmt.held) {
+      _terminator(_heldResults.removeLast());
     } else if (stmt is ReturnNode) {
       if (currentFuncIsTask) {
         _br('task.end');
@@ -107,12 +113,20 @@ extension _LlvmStatements on LlvmGen {
       }
       final v = _expr(stmt.expr!);
       if (_retTy == 'void') {
-        _terminator('ret void');
+        if (stmt.holds) {
+          _heldResults.add('ret void');
+        } else {
+          _terminator('ret void');
+        }
         return;
       }
       var cv = _conv(v, _retTy);
       final (rt, rp) = currentFuncRet;
       if (cleanName(rt) == 'bool' && !rp) cv = _fromBool(_truth(cv));
+      if (stmt.holds) {
+        _heldResults.add('ret $_retTy ${cv.v}');
+        return;
+      }
       _terminator('ret $_retTy ${cv.v}');
     } else if (stmt is IfNode) {
       int? constVal;

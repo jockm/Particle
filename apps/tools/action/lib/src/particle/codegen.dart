@@ -352,6 +352,9 @@ class CodeGen extends Checker {
 
   /// Checks [root] (throwing the first error) and generates the complete
   /// assembly program for it.
+  /// How many registers each held result has ([_Statements._holdResult]).
+  final List<int> _heldResults = [];
+
   /// The program uses the built-in osCall (not a function of its own), and
   /// whether its arguments are being generated (an open array goes as its
   /// address).

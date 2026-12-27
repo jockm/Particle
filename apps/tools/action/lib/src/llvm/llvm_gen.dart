@@ -129,6 +129,10 @@ class LlvmGen extends Checker {
   final Map<AstNode, String> _caseBlocks = Map.identity();
   FuncDeclNode? _func;
 
+  /// The `ret` of each held result ([ReturnNode.holds]): its value is worked
+  /// out before the deferred code, and it is written after it.
+  final List<String> _heldResults = [];
+
   /// No startup code of the compiler's runs before `main`, so `main` calls
   /// the start (start_values.dart).
   @override

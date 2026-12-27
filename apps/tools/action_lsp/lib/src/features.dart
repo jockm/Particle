@@ -8,7 +8,7 @@ import 'documents.dart';
 import 'symbols.dart';
 
 const _keywords = [
-  'asm', 'break', 'case', 'const', 'continue', 'default', 'else', 'enum',
+  'asm', 'break', 'case', 'const', 'continue', 'default', 'defer', 'else', 'enum',
   'extern', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'package', 'pub', 'ref', 'return',
   'sizeof', 'static', 'switch', 'task', 'type', 'verify', 'void', 'volatile', 'while',
 ];

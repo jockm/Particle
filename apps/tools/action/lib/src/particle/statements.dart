@@ -1,6 +1,15 @@
 part of '../compiler.dart';
 
 extension _Statements on CodeGen {
+  /// Keeps the function's result, in R1 to R[n], while the deferred code of a
+  /// `return` runs ([ReturnNode.holds]).
+  void _holdResult(int n) {
+    for (var i = 1; i <= n; i++) {
+      emit('PUSH32  R$i', 'The result, while the deferred code runs');
+      stackOffset += 4;
+    }
+    _heldResults.add(n);
+  }
 
   void genStmt(AstNode stmt) {
     if (stmt is BlockNode) {
@@ -259,6 +268,10 @@ extension _Statements on CodeGen {
           stackOffset -= 4;
         }
       }
+      if (stmt.holds) {
+        _holdResult(numReturns);
+        return;
+      }
       emit('JUMP    ._epilogue_$currentFuncName');
     } else if (stmt is TupleAssignNode) {
       // Save return registers if RHS is evaluated
@@ -298,6 +311,16 @@ extension _Statements on CodeGen {
       if (stmt.expr != null) {
         genExpr(stmt.expr!, 1);
         if (!retTypeInfo.$2) _normalizeBool(retTypeInfo.$1, stmt.expr!, 1);
+      }
+      if (stmt.holds) {
+        _holdResult(1);
+        return;
+      }
+      if (stmt.held) {
+        for (var i = _heldResults.removeLast(); i >= 1; i--) {
+          emit('POP32   R$i', 'The result');
+          stackOffset -= 4;
+        }
       }
       if (inlineReturnStack.isNotEmpty) {
         final (lblInlineEnd, initialOffset) = inlineReturnStack.last;

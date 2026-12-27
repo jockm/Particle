@@ -2048,6 +2048,62 @@ void main() {
     });
   });
 
+  group('defer (AT 1.5)', () {
+    const d = 'u32 n;\nvoid f(u32 a) { n += a; n ^= 3; n += a; n ^= 5; n += a; }\n';
+    int calls(String body, [String ret = 'void']) {
+      final asm = compileSource('$d$ret g(u32 x) { $body }\nvoid main() { g(n); }');
+      final g = asm.substring(asm.indexOf('_g:'), asm.indexOf('._epilogue_g:'));
+      return RegExp('RCALL   _f').allMatches(g).length;
+    }
+
+    test('a copy at each way out, and none where control never goes', () {
+      expect(calls('defer f(1);'), equals(1));
+      expect(calls('defer f(1); if (x == 1) return; n = 2;'), equals(2));
+      expect(calls('defer f(1); if (x == 1) return 1; return 2;', 'u32'), equals(2));
+      expect(calls('defer f(1); if (x == 1) { return 1; } else { return 2; }', 'u32'), equals(2));
+      expect(calls('while (x < 9) { defer f(1); x += 1; if (x == 3) continue; if (x == 5) break; n = 1; }'),
+          equals(3));
+      // A break leaves the loop, not the function
+      expect(calls('defer f(1); while (true) { if (x == 3) break; x += 1; }'), equals(1));
+    });
+
+    test('a return works out its value first', () {
+      final asm = compileSource('${d}u32 g() { defer f(1); return n; }\nvoid main() { g(); }');
+      final g = asm.substring(asm.indexOf('_g:'), asm.indexOf('._epilogue_g:'));
+      expect(g.indexOf('PUSH32  R1'), lessThan(g.indexOf('RCALL   _f')));
+      expect(g.lastIndexOf('POP32   R1'), greaterThan(g.indexOf('RCALL   _f')));
+    });
+
+    test('what deferred code may not do', () {
+      const w = {
+        'defer { return; }': "cannot leave its block with 'return'",
+        'while (true) { defer break; }': "cannot leave its block with 'break'",
+        'while (true) { defer { if (n == 1) continue; } }': "cannot leave its block with 'continue'",
+        'defer { defer f(1); }': "cannot contain another 'defer'",
+        'if (n == 1) defer f(1);': 'write it in the block',
+        'defer u32 a = 1;': 'would be gone at once',
+        'onerror f(1);': 'is for functions that return an Err',
+      };
+      w.forEach((code, msg) => expect(compileErrorOf('$d${wrapMain(code)}'), contains(msg), reason: code));
+      compileSource('$d${wrapMain('defer { while (true) { if (n == 1) break; n -= 1; } }')}');
+    });
+
+    test('a value it destroys is not moved, destroyed or returned before', () {
+      const s = 'string g[];\nvoid main() { string s[] = "a"; defer s.destroy();';
+      expect(compileErrorOf('$s g = s; }'), contains('was moved'));
+      expect(compileErrorOf('$s s.destroy(); }'), contains('run when its block is left at 2:'));
+      expect(compileErrorOf('string[] f() { string s[] = "a"; defer s.destroy(); return s; }\nvoid main() { }'),
+          contains("'s' is returned here, but the 'defer' at 1:"));
+      compileSource('u32 f() { string s[] = "a"; defer s.destroy(); return s.len; }\nvoid main() { }');
+    });
+
+    test('its names are those seen where it is written', () {
+      const f = 'u32 g;\nvoid main() { u32 a = 1; defer g = a; { u32 a = 2; g += a; return; } }';
+      const plain = 'u32 g;\nvoid main() { u32 a = 1; { u32 b = 2; g += b; { g = a; } return; } }';
+      expect(mnemonics(compileSource(f)), equals(mnemonics(compileSource(plain))));
+    });
+  });
+
   group('--type library (ParticleMan)', () {
     const calc = '''
       u32 calls = 0;

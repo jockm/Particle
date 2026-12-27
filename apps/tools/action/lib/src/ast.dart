@@ -497,7 +497,29 @@ class BlockNode extends AstNode {
 
   /// Where the closing brace is (`file:line:col`), when the source has one.
   String? endLoc;
+
+  /// A `defer` (defers.dart): this empty block stands where it is written,
+  /// or, with [deferExit], this block is a copy of its code, which runs when
+  /// control leaves the block of the `defer` there.
+  Defer? defer;
+  String? deferExit;
+
+  /// The copy at the end of the block, dropped when control never gets there.
+  bool deferEnd = false;
   BlockNode(this.stmts);
+}
+
+/// One `defer` of the source.
+class Defer {
+  final String loc;
+
+  /// The tokens of its statement, from [start]: each way out of the block
+  /// parses them again, for a copy of its own.
+  final int start;
+
+  /// The names seen where it is written, for its copies ([resolveBlockScopes]).
+  Object? names;
+  Defer(this.loc, this.start);
 }
 
 class IfNode extends AstNode {
@@ -583,6 +605,9 @@ class TupleTarget {
 
 class TupleReturnNode extends AstNode {
   final List<AstNode> exprs;
+
+  /// See [ReturnNode.holds].
+  bool holds = false;
   TupleReturnNode(this.exprs);
 }
 
@@ -602,6 +627,11 @@ class TupleAssignNode extends AstNode {
 
 class ReturnNode extends AstNode {
   AstNode? expr;
+
+  /// `return e;` with deferred code to run is three statements of a block:
+  /// one that works out the value and [holds] it, the deferred code, and one
+  /// that leaves with the [held] value.
+  bool holds = false, held = false;
   ReturnNode([this.expr]);
   @override
   AstNode? get innerExpr => expr;

@@ -244,7 +244,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
   String? _here;
 
   void _error(String msg) =>
-      errors.add(CompileError("in '${func.name}': $msg").at(_here ?? func.loc).message);
+      errors.add(CompileError("in '${func.name}': $msg$atDeferExit").at(_here ?? func.loc).message);
 
   void _visit(AstNode n) {
     if (n.loc != null) _here = n.loc;

@@ -187,6 +187,8 @@ class Checker {
   /// when it has a location.
   void note(NoteSeverity severity, String message, [AstNode? at]) {
     final located = CompileError(message).at(at?.loc).message;
+    // Deferred code is checked at each way out of its block: say it once
+    if (notes.any((n) => n.severity == severity && n.message == located)) return;
     notes.add(CompileNote(severity, located));
   }
 
@@ -547,6 +549,8 @@ class Checker {
     _lowerCoroutineOps(funcDecls);
     _checkPrototypes(funcDecls);
 
+    // Deferred code (see defer_rules.dart)
+    _checkDefers(funcDecls);
     // Decide which record variables are references (see references.dart)
     final savedTypes = Map<String, TypeInfo>.of(types);
     _classifyReferences(funcDecls, dataDecls);

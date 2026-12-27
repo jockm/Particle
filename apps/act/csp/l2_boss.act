@@ -39,15 +39,17 @@ u32 main() {
     u32 numbers = 0;
     bool counting = true;
     u32 rounds = 0;
+    u32 taken = 0;
     while (answers < Jobs || counting) {
         rounds = rounds + 1;
         select {
         case jobs @= sent + 1 if (sent < Jobs):
             sent = sent + 1;
         case u32 sq = @squares:
+            defer answers = answers + 1;    // at the end of the case
             sumSq = sumSq + sq;
-            answers = answers + 1;
         case u32 n = @counts if (counting):
+            defer taken = taken + 1;        // also when the case is left by break
             if (n == Done) {
                 counting = false;
                 break;          // leaves the select
@@ -64,7 +66,7 @@ u32 main() {
     print_str(" in ");
     print_dec(numbers);
     print_str("\n");
-    if (sumSq != 2870 || sumCount != 465 || numbers != 30 || sent != Jobs) ok = 0;
+    if (sumSq != 2870 || sumCount != 465 || numbers != 30 || taken != 31 || sent != Jobs) ok = 0;
 
     // Nothing is left to come: the default is taken
     u32 x = 0;
