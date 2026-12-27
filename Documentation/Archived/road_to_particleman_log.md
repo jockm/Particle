@@ -86,6 +86,12 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **A stopped program's window (26 Dec 2026):** A window with widgets closes when Ctrl-C or `kill` stops its program; one with only text stays (PM-765).
   Key results: `test-particleman` PASS on the Mac; on the Pano, `uimon`'s window closed with both, and `run --window hello`'s stayed.
 
+- **AT 1.6 - A lighter syntax for channels (26 Dec 2026):** `@T c` receives, `T@ c` sends; `x = @c;`, `c @= x;`, `chan.create()` (AT-725 to AT-728). `farm`, `mandel`, `heat` and the CSP tests are converted; `l4_forms` is new. The old syntax is an error that says what to write.
+  Key results: `compiler-tests`, `test-csp`, `llvm-tests`, `bench-action` PASS on the Mac; the three programs right on the Pano; code the same or a little shorter.
+
+- **A program's exit behind a busy mini program (26 Dec 2026):** `nextPending` served a tick before all else, so a mini program whose every ThinServer call took longer than a tick kept each program's exit from being seen (since 12.12). After a tick, a worker that waits now goes first.
+  Key results: found by `test-particleman-async` on the Mac; a new case there fails on the old kernel. `test-particleman` PASS on the Mac; Ctrl-C in `sleep` at once on the Pano.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.
