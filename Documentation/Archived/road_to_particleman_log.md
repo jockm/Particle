@@ -95,6 +95,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **AT 1.2 - Enums that name a type (26 Dec 2026):** `enum Mode : u8` declares a type; `Mode.IDLE`, `Mode.name(v)`, and a warning for a `switch` that misses members (AT-714). Two enums may share a member's name (AT-729); any other constant declared twice is an error, where the last one used to win (AT-730). In both compilers and the language server.
   Key results: `compiler-tests`, `llvm-tests`, `bench-action`, `test-particleman` PASS on the Mac; programs without the new forms compile byte for byte as before.
 
+- **AT 1.3 - Global strings with starting values; a library's start and end (27 Dec 2026):** `const string K = NAME;`, `string buf[16] = NAME;`, and heap strings `string g[] = "text";` and `ref string w[3] = {...};`, made before `main`. A dynamic library makes its own at its first call (AT-733) and destroys them when core 0's kernel is about to free it, with the dispatcher index `PmLibEnd` (AT-734). Text given to a heap string is copied (AT-731). Four faults in heap strings and arrays fixed, in both compilers.
+  Key results: `compiler-tests`, `llvm-tests`, `bench-action`, `test-csp`, `test-particleman` PASS on the Mac; on the Pano the library is started, shared, freed and loaded again, by mini programs, a worker program and a driver (`tally:` 5, 5, 23, 6, 7, 101, 2).
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.
