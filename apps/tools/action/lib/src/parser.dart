@@ -33,7 +33,14 @@ class Parser {
   /// target. Filled in by the driver after a first pass over the program.
   final Map<String, String> aliases;
 
-  Parser(this.tokens, {this.aliases = const {}});
+  /// The aliases that name an enum, each with the enum's name (AT-714).
+  final Map<String, String> enumTypes;
+
+  Parser(this.tokens, {this.aliases = const {}, this.enumTypes = const {}});
+
+  /// The enum the last type parsed names, or null: what a declaration
+  /// remembers of an alias (`enumName` in ast.dart).
+  String? _lastEnum;
 
   /// [name] with any alias resolved.
   String _resolveAlias(String name) => aliases[name] ?? name;
@@ -170,6 +177,7 @@ class Parser {
 
   String _parsePlainType() {
     final t = peek();
+    _lastEnum = enumTypes[t.val == 'type' ? ahead(1).val : t.val];
     if (t.val == 'type') {
       consume();
       final sName = consume('IDENT').val;
@@ -227,6 +235,16 @@ class Parser {
   EnumDeclNode parseEnum() {
     consume('KEYWORD', 'enum');
     final name = consume('IDENT').val;
+    // enum Mode : u8 { ... }: the integer type Mode is an alias of
+    String? baseType;
+    if (peek().val == ':') {
+      consume('PUNCT', ':');
+      final typeTok = peek();
+      baseType = _parsePlainType();
+      if (!const ['u8', 's8', 'u16', 's16', 'u32', 's32'].contains(baseType)) {
+        throw CompileError("${typeTok.loc}: an enum's type is u8, s8, u16, s16, u32 or s32, not '$baseType'");
+      }
+    }
     consume('PUNCT', '{');
     final members = <(String, AstNode?)>[];
     final memberLocs = <String?>[];
@@ -248,7 +266,10 @@ class Parser {
     if (peek().val == ';') {
       consume('PUNCT', ';');
     }
-    return EnumDeclNode(name, members)..memberLocs.addAll(memberLocs);
+    return EnumDeclNode(name, members)
+      ..memberLocs.addAll(memberLocs)
+      ..baseType = baseType ?? 'u32'
+      ..hasBaseType = baseType != null;
   }
 
   VerifyNode parseVerify() {
@@ -383,6 +404,7 @@ class Parser {
     }
     final fTok = peek();
     final fType = parseType();
+    final fEnum = _lastEnum;
     if (peek().val == ';') {
       consume('PUNCT', ';');
       if (['u8', 's8', 'u16', 's16', 'u32', 's32', 'bool', 'void']
@@ -416,6 +438,7 @@ class Parser {
       consume('PUNCT', ';');
     }
     fields.add(FieldDecl(fType, arrayRef, fName, fDims, false, isArrayRef: arrayRef)
+      ..enumName = fEnum
       ..loc = fTok.loc);
   }
 
@@ -757,6 +780,7 @@ class Parser {
     if (peek().val == '(') {
       consume('PUNCT', '(');
       final params = <Param>[];
+      final retEnum = tName is String ? _lastEnum : null;
       Token? variadic;
       if (boundStruct != null) {
         // Automatically prepend receiver 'this' by reference. A string's
@@ -796,6 +820,7 @@ class Parser {
         consume('PUNCT', ';');
         return FuncDeclNode(tName, isPtr, name, params, null,
             isInline: isInline)
+          ..retEnum = retEnum
           ..isVariadic = variadic != null;
       }
       if (variadic != null) {
@@ -803,7 +828,7 @@ class Parser {
             "${variadic.loc}: only a C function declared 'extern' can take '...'");
       }
       final body = parseBlock();
-      return FuncDeclNode(tName, isPtr, name, params, body, isInline: isInline);
+      return FuncDeclNode(tName, isPtr, name, params, body, isInline: isInline)..retEnum = retEnum;
     } else {
       return _finishVarDecl(tName, isPtr, name, isConst, isVolatile);
     }
@@ -815,6 +840,7 @@ class Parser {
     if (peek().val == 'ref') refTok = consume();
     final pType = parseType();
     final pChan = _takeChan();
+    final pEnum = pChan == null ? _lastEnum : null;
     var pPtr = false;
     _rejectPointerType(pType);
     final pTok = peek();
@@ -847,6 +873,7 @@ class Parser {
       throw CompileError("${pTok.loc}: a channel end parameter is one end, not an array of them");
     }
     return Param(pType, pPtr, pName, isOpenArr)
+      ..enumName = pEnum
       ..chanType = pChan
       ..loc = pTok.loc
       ..isRefArray = refTok != null
@@ -859,6 +886,7 @@ class Parser {
   VarDeclNode _finishVarDecl(
       Object tName, bool isPtr, String name, bool isConst, bool isVolatile) {
     final chan = _takeChan();
+    final enumName = chan == null ? _lastEnum : null;
     final declTok = peek();
     final dimExprs = <AstNode>[];
     AstNode? boundAddrExpr;
@@ -910,6 +938,7 @@ class Parser {
     }
     final node = VarDeclNode(tName, isPtr, name, initExpr, isConst && !isTable, isVolatile);
     node.chanType = chan;
+    node.enumName = enumName;
     node.dimExprs = dimExprs;
     node.boundAddrExpr = boundAddrExpr;
     node.initList = initList;
@@ -1358,6 +1387,7 @@ class Parser {
       consume('KEYWORD', 'for');
       consume('PUNCT', '(');
       final varType = parseType();
+      final varEnum = _lastEnum;
       final varName = consume('IDENT').val;
       consume('PUNCT', ':');
       final startExpr = parseExpr();
@@ -1365,7 +1395,7 @@ class Parser {
       final endExpr = parseExpr();
       consume('PUNCT', ')');
       final body = parseStatement();
-      return ForRangeNode(varType, varName, startExpr, endExpr, body);
+      return ForRangeNode(varType, varName, startExpr, endExpr, body)..enumName = varEnum;
     }
 
     if (tok.val == 'while') {
@@ -1493,6 +1523,7 @@ class Parser {
               final tN = parseType();
               _rejectPointerType(tN);
               final tChan = _takeChan();
+              final tEnum = tChan == null ? _lastEnum : null;
               final vN = consume('IDENT').val;
               // T name[]: a heap array (or string) from the tuple
               var isArr = false;
@@ -1502,7 +1533,8 @@ class Parser {
                 isArr = true;
               }
               targets.add(TupleTarget(
-                  name: vN, typeName: tN, isPtr: isArr, isWildcard: false, chanType: tChan));
+                  name: vN, typeName: tN, isPtr: isArr, isWildcard: false, chanType: tChan)
+                ..enumName = tEnum);
             } else {
               final vN = consume('IDENT').val;
               targets.add(TupleTarget(name: vN, isWildcard: false));
@@ -2081,7 +2113,9 @@ class Parser {
         throw CompileError("${tok.loc}: a conversion '${tok.val}(...)' takes exactly one value");
       }
       consume('PUNCT', ')');
-      return ConvertNode(_resolveAlias(tok.val), e)..loc = tok.loc;
+      return ConvertNode(_resolveAlias(tok.val), e)
+        ..enumName = enumTypes[tok.val]
+        ..loc = tok.loc;
     }
     if (tok.type == 'IDENT' ||
         ([..._arrayElemTypes, 'string'].contains(tok.val) &&

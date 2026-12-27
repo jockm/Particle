@@ -194,6 +194,7 @@ extension _ReadOnlyParams on Checker {
   /// null.
   String? _readOnlyValue(AstNode e) {
     if (e is StringLitNode) return 'a string literal';
+    if (e is ArrayAccessNode && isEnumTable(e.base.nodeName)) return "a member's name";
     final root = _valueRoot(e) ?? (e is VarAccessNode ? e.name : null);
     if (root == null) return null;
     if (_readOnlyGlobals.contains(root) && !locals.containsKey(root)) {

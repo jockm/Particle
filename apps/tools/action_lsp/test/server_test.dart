@@ -274,6 +274,36 @@ void main() {
       await c.close();
     });
 
+    test("an enum's name is a type, with its members and name(v)", () async {
+      const src = 'enum Mode : u8 { None, Run }\nenum Kind { None = 5, Big }\ntype M { Mode mode; }\n'
+          'Mode get(Mode m) {\n    return m;\n}\nu32 main() {\n    M rec;\n    Mode now = Mode.None;\n'
+          '    rec.mode = Mode.Run;\n    return get(now) + Kind.None + Mode.name(now).len;\n}\n';
+      final c = await TestClient.start({'en.act': src});
+      final notes = await c.open('en.act');
+      expect(notes, isNotNull);
+      Future<String> hoverAt(String what, [int skip = 0]) async {
+        final (l, ch) = find(src, what);
+        final h = asMap(await c.result('textDocument/hover', c.at('en.act', l, ch + skip)));
+        return asMap(h['contents'])['value'] as String;
+      }
+
+      expect(await hoverAt('now ='), contains('Mode now'));
+      expect(await hoverAt('mode = Mode.Run'), contains('Mode mode'));
+      expect(await hoverAt('Mode.None;'), contains('enum Mode : u8'));
+      expect(await hoverAt('Mode.None;', 5), contains('None = 0'));
+      expect(await hoverAt('Kind.None +', 5), contains('None = 5'));
+      expect(await hoverAt('get(now)'), contains('Mode get(Mode m)'));
+      expect(await hoverAt('Mode.name(', 5), contains('empty string'));
+      final (l, ch) = find(src, 'Kind.None +');
+      final r = await c.result('textDocument/completion', c.at('en.act', l, ch + 5));
+      final items = r is List ? r : asMap(r)['items'] as List;
+      expect([for (final i in items) asMap(i)['label']], equals(['None', 'Big', 'name']));
+      final d = await c.result('textDocument/definition', c.at('en.act', l, ch + 5));
+      final target = asMap(d is List ? d.first : d);
+      expect(asMap(asMap(target['range'])['start']), equals({'line': 1, 'character': 12}));
+      await c.close();
+    });
+
     test('a channel end is shown as it is written, with its methods', () async {
       const src = 'type Job { u32 id; }\nu32 one(@u32 from, Job@ to) {\n    Job j;\n    to @= j;\n'
           '    return @from;\n}\nu32 main() {\n    Job@ jobs = chan.output(1);\n    @u32 back = chan.input(2);\n'

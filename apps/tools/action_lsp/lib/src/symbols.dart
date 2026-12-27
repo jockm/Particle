@@ -154,6 +154,7 @@ class ProgramIndex {
         continue;
       }
       if (d is VarDeclNode && d.name.contains(internalNameMark)) continue;
+      if (isEnumTable(d.nodeName)) continue;             // Made for Mode.name(v)
       final syms = _declare(d);
       for (final s in syms) {
         final path = s.declStart?.path;
@@ -212,6 +213,11 @@ class ProgramIndex {
   /// versions together.
   Map<String, List<Sym>> staticsOf(String typeName) {
     final out = <String, List<Sym>>{};
+    // An enum's members, `Mode.IDLE`
+    final e = globals[typeName];
+    if (e != null && e.kind == SymKind.enumType) {
+      return {for (final m in e.children) m.name: [m]};
+    }
     final prefix = '$typeName.';
     for (final e in globals.entries) {
       final k = withoutOverload(e.key);
@@ -323,10 +329,11 @@ class ProgramIndex {
       bool isArray = false,
       bool isHeapRef = false,
       Object? decl,
+      String? key,
       String? searchFor}) {
     // Block-scoped locals carry internal names, and a package's declarations
     // their package's prefix; show the source's
-    final key = name;
+    key ??= name;
     name = name.contains(packageMark) ? baseName(name) : sourceName(name);
     final start = parseLoc(loc);
     SrcLoc? at;
@@ -350,6 +357,7 @@ class ProgramIndex {
         doc: doc);
     if (const {
       SymKind.type,
+      SymKind.enumType,
       SymKind.alias,
       SymKind.functionType,
       SymKind.enumMember,
@@ -394,7 +402,7 @@ class ProgramIndex {
         if (p.name == 'this') continue;
         locals.add(_sym(p.name, SymKind.parameter, p.loc ?? f.loc,
             container: f.name,
-            type: p.chanType?.written ?? p.type,
+            type: p.chanType?.written ?? p.enumName ?? p.type,
             isArray: p.isOpenArr || p.isPtr,
             decl: p));
       }
@@ -440,7 +448,7 @@ class ProgramIndex {
       for (final t in n.targets) {
         if (t.isWildcard || t.typeName == null || t.name == null) continue;
         add(_sym(t.name!, SymKind.local, n.loc,
-            container: fn, type: t.chanType?.written ?? t.typeName, isArray: t.isPtr, decl: n));
+            container: fn, type: t.chanType?.written ?? t.enumName ?? t.typeName, isArray: t.isPtr, decl: n));
       }
     }
   }
@@ -449,7 +457,7 @@ class ProgramIndex {
     final t = d.typeName;
     return _sym(d.name, kind, d.loc,
         container: fn,
-        type: d.chanType?.written ?? (t is String ? t : t.toString()),
+        type: d.chanType?.written ?? d.enumName ?? (t is String ? t : t.toString()),
         isArray: d.isPtr || d.dimExprs.isNotEmpty,
         isHeapRef: d.isPtr,
         decl: d);
@@ -460,7 +468,7 @@ class ProgramIndex {
     for (final f in d.fields) {
       final fs = _sym(f.name, SymKind.field, f.loc ?? d.loc,
           container: d.name,
-          type: f.type,
+          type: f.enumName ?? f.type,
           isArray: f.isArrayRef || f.dimExprs.isNotEmpty,
           isHeapRef: f.isPtr,
           decl: f);
@@ -474,7 +482,9 @@ class ProgramIndex {
     for (var i = 0; i < d.members.length; i++) {
       final (m, _) = d.members[i];
       final loc = i < d.memberLocs.length ? d.memberLocs[i] : d.loc;
-      s.children.add(_sym(m, SymKind.enumMember, loc, container: d.name, decl: d));
+      // A name that two enums share is `Mode.IDLE` in the program (AT-729)
+      final own = m.startsWith('${d.name}.') ? m.substring(d.name.length + 1) : null;
+      s.children.add(_sym(own ?? m, SymKind.enumMember, loc, key: m, container: d.name, decl: d));
     }
     return s;
   }

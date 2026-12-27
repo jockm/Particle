@@ -70,6 +70,9 @@ const _channelMembers = {
   'ready': 'True if a message is waiting (`@T`), or if there is room for one (`T@`).',
 };
 
+/// An enum's `Mode.name(v)`
+const _enumNameDoc = 'The name of the member whose value is `v`, or an empty string.';
+
 /// True for the type of a channel end, `@u32` or `u32@`
 bool _isEnd(String type) => type.startsWith('@') || type.endsWith('@');
 
@@ -150,6 +153,9 @@ class Features {
     var r = t.startsWith('type ') ? t.substring(5) : t;
     final alias = index.globals[r];
     if (alias != null && alias.kind == SymKind.alias && alias.type != null) r = alias.type!;
+    // A value of an enum's type is an integer
+    final d = index.globals[r]?.decl;
+    if (d is EnumDeclNode) r = d.baseType;
     return r;
   }
 
@@ -217,7 +223,10 @@ class Features {
         return Val(_clean(t), isArray: s.isArray, isHeapRef: s.isHeapRef);
       case SymKind.type:
       case SymKind.alias:
+        if (index.globals[s.type]?.kind == SymKind.enumType) return Val(s.type!, isTypeName: true);
         return Val(_clean(s.name), isTypeName: true);
+      case SymKind.enumType:
+        return Val(s.key, isTypeName: true);
       default:
         return null;
     }
@@ -306,6 +315,9 @@ class Features {
         final m = _channelMembers[word];
         return m == null ? null : _code('.$word') + m;
       }
+      if (word == 'name' && index.globals[base.type]?.kind == SymKind.enumType && base.isTypeName) {
+        return _code('string ${baseName(base.type)}.name(v)') + _enumNameDoc;
+      }
       if (base.isTypeName) {
         final st = index.staticsOf(base.type)[word];
         if (st != null) return _describeAll(st.first);
@@ -367,7 +379,8 @@ class Features {
         final decl = s.decl;
         var t = s.type ?? '?';
         if (decl is FieldDecl) {
-          t = decl.isPtr && !decl.isArrayRef ? 'ref ${decl.type}' : decl.type;
+          final of = decl.enumName ?? decl.type;
+          t = decl.isPtr && !decl.isArrayRef ? 'ref $of' : of;
         }
         final dims = s.isArray && decl is FieldDecl && decl.isArrayRef ? '[]' : '';
         buf.write(_code('$t ${s.name}$dims'));
@@ -388,7 +401,8 @@ class Features {
         final members = [
           for (final m in s.children) '    ${m.name} = ${info?.constants[m.key] ?? '?'},'
         ];
-        buf.write(_code('enum ${s.name} {\n${members.join('\n')}\n}'));
+        final e = s.decl as EnumDeclNode;
+        buf.write(_code('enum ${s.name}${e.hasBaseType ? ' : ${e.baseType}' : ''} {\n${members.join('\n')}\n}'));
       case SymKind.enumMember:
         buf.write(_code('${s.name} = ${_value(s.key)}'));
         buf.write('Member of enum `${s.container}`.\n');
@@ -473,7 +487,7 @@ class Features {
     final f = s.decl as FuncDeclNode;
     final params = [
       for (final p in f.params)
-        if (p.name != 'this') '${p.chanType?.written ?? p.type} ${p.name}${p.isOpenArr ? '[]' : ''}'
+        if (p.name != 'this') '${p.chanType?.written ?? p.enumName ?? p.type} ${p.name}${p.isOpenArr ? '[]' : ''}'
     ].join(', ');
     if (f.isTask) return 'task ${s.name}($params)';
     if (f.trapExpr != null) {
@@ -481,7 +495,7 @@ class Features {
       return 'trap($n) ${s.name}()';
     }
     final prefix = [if (f.isAsm) 'asm', if (f.isInline) 'inline'].join(' ');
-    return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retType, f.retPtr)} ${s.displayName}($params)';
+    return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retEnum ?? f.retType, f.retPtr)} ${s.displayName}($params)';
   }
 
   String _typeDecl(Sym s) {
@@ -666,6 +680,8 @@ class Features {
         add(s.name, _ciTypeParameter, 'type ${s.name} = ${s.type}', s.doc);
       case SymKind.functionType:
         add(s.name, _ciInterface, 'function type', s.doc);
+      case SymKind.enumType:
+        add(s.name, _ciEnum, 'enum', s.doc);
       case SymKind.enumMember:
         add(s.name, _ciEnumMember, '${s.container} = ${_value(s.key)}', s.doc);
       case SymKind.constant:
@@ -702,6 +718,13 @@ class Features {
     if (chain.parts.isNotEmpty) {
       final base = resolveChain(chain, pos);
       if (base == null) return const [];
+      if (base.isTypeName && index.globals[base.type]?.kind == SymKind.enumType) {
+        for (final m in index.globals[base.type]!.children) {
+          add(m.name, _ciEnumMember, '${baseName(base.type)} = ${_value(m.key)}', m.doc);
+        }
+        add('name', _ciMethod, 'string name(v)', _enumNameDoc);
+        return items;
+      }
       if (base.isTypeName) {
         for (final e in index.staticsOf(base.type).entries) {
           final v = e.value.first;
@@ -911,6 +934,7 @@ const _ciInterface = 8;
 const _ciModule = 9;
 const _ciProperty = 10;
 const _ciKeyword = 14;
+const _ciEnum = 13;
 const _ciEnumMember = 20;
 const _ciConstant = 21;
 const _ciStruct = 22;

@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-729. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-731. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-728 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-730 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -179,7 +179,9 @@ if (e.failed()) return (0, e);
 
 ### 4.3 Enums that name a type
 
-**Today:** `enum Mode { IDLE, RUNNING }` makes global constants only. A variable that holds one is declared `u32` (language guide, 3.3).
+**Built** (AT 1.2, 26 December 2026): the guide's [3.4](action-language-guide.md#enums).
+
+**Before:** `enum Mode { IDLE, RUNNING }` makes global constants only. A variable that holds one is declared `u32` (language guide, 3.3).
 
 **Decided** (AT-714): an alias.
 
@@ -188,6 +190,7 @@ if (e.failed()) return (0, e);
 * The members stay global as today, and can also be written `Mode.IDLE`.
 * `Mode.name(v)` gives a member's name as a string constant (`"IDLE"`), or an empty string for a value that is not a member. The table is made only if it is used. The tools need this for messages (token kinds, opcodes, instruction classes).
 * A `switch` on a value of type `Mode` that covers neither every member nor `default` gets a warning.
+* Two enums may have a member of the same name, written `Color.None` and `Shape.None` (AT-729). Any other constant declared twice is an error (AT-730); before, the last one won.
 
 As an alias, `Mode` is interchangeable with its integer type, as every alias is today. A distinct type (one that needs `Mode(x)` to convert) would catch more mistakes, but it would be the first type alias in Action that is not interchangeable.
 
@@ -667,5 +670,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-726 | (26 December 2026) The character is `@` |
 | AT-727 | (26 December 2026) `chan` stays the word for a whole channel, without `< >`: `(T@ a, @T b) = chan.create();`, `chan.input(n)`, `chan.output(n)`, and `chan T a, b;` in a network |
 | AT-728 | (26 December 2026) Before AT 1.2, and the old syntax goes |
+| AT-729 | (26 December 2026) Two enums may have a member of the same name: it is then written with its enum, and is an error on its own (4.3) |
+| AT-730 | (26 December 2026) Any other constant declared twice (two `const`s, or a `const` and an enum's member) is an error |
 
 No questions are open.

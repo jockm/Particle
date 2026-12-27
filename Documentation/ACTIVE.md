@@ -1,12 +1,12 @@
-# Active Step: AT 1.2 - Enums that name a type
+# Active Step: AT 1.3 - Global strings with starting values
 
 The Road to Action Tools (PM-755; Documentation/road_to_action_tools.md), phase 1.
 The other steps are in ROADMAP.md.
 
 ## Goal
-`enum Mode { ... }` also declares `Mode` as a type, as road_to_action_tools.md
-section 4.3 says (AT-714): another integer type (`enum Mode : u8`), `Mode.IDLE`,
-`Mode.name(v)`, and a warning for a `switch` that misses members. In both compilers.
+A global string can start with any constant string, as road_to_action_tools.md
+section 4.6 proposes: a string buffer with a `const string`, a heap string
+(`string g[] = "text";`), and the elements of a `ref string g[N]`. In both compilers.
 
 ## Constraints
 - Software before hardware (PM-719, PM-720). No changes in `hdl/`.
@@ -14,18 +14,18 @@ section 4.3 says (AT-714): another integer type (`enum Mode : u8`), `Mode.IDLE`,
 - Pure ASCII; CamelCase.
 - A program that doesn't use the new forms compiles byte for byte as before (`make particleman-bench-asm`, `diff -r`); `make bench-action` passes before the commit.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-731 (AT-729 and AT-730 open), ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-731, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] Read section 4.3 against the compiler; ask what it leaves open
-- [ ] Both compilers, and the language server
+- [ ] Read section 4.6 against the compiler; ask what it leaves open
+- [ ] Both compilers: the starting values, made before `main` and before a module's or library's entry
 - [ ] Tests in `apps/act`, for `make compiler-tests` and `make llvm-tests`
-- [ ] The Action language guide; SPEC.md 3.1
+- [ ] The Action language guide; SPEC.md
 - [ ] The tests on the Mac: `compiler-tests`, `llvm-tests`, `bench-action`, `test-particleman`
-- [ ] Record; archive; next step from ROADMAP.md (AT 1.3)
+- [ ] Record; archive; next step from ROADMAP.md (AT 1.4)
 
 ## Current State / Blockers
-- Found while reading for this step: a constant declared twice (two enums' members, or two `const`s) compiles, and the last one wins, also in the numbers of the members after it. To be fixed in this step (AT-729, AT-730).
+- AT 1.2 (enums that name a type; a constant declared twice is an error): built, in both compilers and the language server; to be tested on the Mac.
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.

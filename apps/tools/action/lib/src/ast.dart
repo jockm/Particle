@@ -160,6 +160,11 @@ class EnumDeclNode extends AstNode {
 
   /// Where each member's name is (`file:line:col`), in member order.
   final List<String?> memberLocs = [];
+
+  /// The integer type the enum's name is an alias of (AT-714), and whether
+  /// the program gives it (`enum Mode : u8`).
+  String baseType = 'u32';
+  bool hasBaseType = false;
   EnumDeclNode(this.name, this.members);
   @override
   String? get nodeName => name;
@@ -234,6 +239,10 @@ class FieldDecl {
 
   /// `pub T name;`: visible outside the type's package.
   bool isPub = false;
+
+  /// The enum this is declared as (`Mode m`), whose type is an alias of an
+  /// integer type; null for any other type.
+  String? enumName;
   FieldDecl(this.type, this.isPtr, this.name, this.dimExprs, this.isEmbedded,
       {this.isArrayRef = false});
 }
@@ -257,6 +266,10 @@ typedef TupleElemType = (String, bool);
 class VarDeclNode extends AstNode {
   /// A type name, or for tuple targets the list of element types.
   Object typeName;
+
+  /// The enum this is declared as (`Mode m`), whose type is an alias of an
+  /// integer type; null for any other type.
+  String? enumName;
   bool isPtr;
   String name;
   AstNode? initExpr;
@@ -309,6 +322,10 @@ class VarDeclNode extends AstNode {
 /// A function parameter: `(type, isPtr, name, isOpenArray)`.
 class Param {
   String type;
+
+  /// The enum this is declared as (`Mode m`), whose type is an alias of an
+  /// integer type; null for any other type.
+  String? enumName;
   bool isPtr;
   String name;
   bool isOpenArr;
@@ -403,6 +420,9 @@ const builtinOsCall = 'osCall';
 class FuncDeclNode extends AstNode {
   /// Return type name, or `List<TupleElemType>` for tuple returns.
   Object retType;
+
+  /// The enum the result is declared as, if any (see [VarDeclNode.enumName]).
+  String? retEnum;
 
   /// The function returns a reference: a heap array (`T[] f()`), a heap
   /// string (`string[] f()`) or, with [retRefArray], a heap array of
@@ -517,6 +537,10 @@ class WhileNode extends AstNode {
 
 class ForRangeNode extends AstNode {
   String varType;
+
+  /// The enum this is declared as (`Mode m`), whose type is an alias of an
+  /// integer type; null for any other type.
+  String? enumName;
   String varName;
   AstNode startExpr;
   AstNode endExpr;
@@ -543,6 +567,10 @@ class AsmNode extends AstNode {
 class TupleTarget {
   String? name;
   String? typeName;
+
+  /// The enum this is declared as (`Mode m`), whose type is an alias of an
+  /// integer type; null for any other type.
+  String? enumName;
   bool isPtr;
   bool isWildcard;
 
@@ -752,6 +780,10 @@ class RecordInitNode extends AstNode {
 /// conversions truncate, or extend by the operand's signedness.
 class ConvertNode extends AstNode {
   final String typeName;
+
+  /// The enum this is declared as (`Mode m`), whose type is an alias of an
+  /// integer type; null for any other type.
+  String? enumName;
   AstNode expr;
   ConvertNode(this.typeName, this.expr);
 }

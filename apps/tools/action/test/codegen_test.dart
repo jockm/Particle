@@ -672,6 +672,75 @@ void main() {
     });
   });
 
+  group('enums that name a type (AT-714)', () {
+    const two = 'enum A { None, X }\nenum B : u8 { None = 7, Y }\n';
+
+    List<String> warningsOf(String src) {
+      final notes = <CompileNote>[];
+      compileSource(src, notes: notes);
+      return [for (final n in notes) if (n.severity == NoteSeverity.warning) n.message];
+    }
+
+    test('a name in two enums is written with its enum', () {
+      compileSource('$two${wrapMain('u32 v = A.None + B.None + A.X + Y; A a = X; B b = B.Y;')}');
+      compileSource('enum A { None = 1, X = None + 1, Z }\nenum B { None = 7 }\nverify(X == 2 && Z == 3, "own");\n${wrapMain('')}');
+      expect(compileErrorOf('$two${wrapMain('u32 v = None;')}'),
+          contains("'None' is a member of both 'A' and 'B': write A.None or B.None"));
+      expect(compileErrorOf('$two${wrapMain('u32 v = A.Y;')}'), contains("enum 'A' has no member 'Y'"));
+      expect(compileErrorOf('$two${wrapMain('u32 v = A.count();')}'), contains("enum 'A' has no 'count(...)'"));
+      expect(compileErrorOf('$two${wrapMain('u32 v = A.name().len;')}'), contains('takes the value whose name it gives'));
+    });
+
+    test('a local or a parameter hides a member and an enum', () {
+      compileSource('type R { u32 X; }\n${two}u32 f(u32 None, R A) { return None + A.X; }\n'
+          '${wrapMain('R r; u32 None = f(1, r); u32 A = None; const u32 K = 3; { u32 X = K; None = X + A; }')}');
+    });
+
+    test('a constant is declared once (AT-730)', () {
+      expect(compileErrorOf('const u32 N = 1;\nconst u32 N = 1;\n${wrapMain('')}'),
+          contains("constant 'N' is already declared"));
+      expect(compileErrorOf('enum A { N }\nconst u32 N = 1;\n${wrapMain('')}'),
+          contains("constant 'N' is already declared, as a member of enum 'A'"));
+      expect(compileErrorOf('enum A { N, N }\n${wrapMain('')}'), contains("enum 'A' has two members named 'N'"));
+      expect(compileErrorOf('enum A { N }\nenum A { M }\n${wrapMain('')}'), contains("enum 'A' is already declared"));
+      expect(compileErrorOf('enum A { N }\nu32 A;\n${wrapMain('')}'), contains("an enum's name is a type"));
+      expect(compileErrorOf('enum A { N }\ntype A { u32 x; }\n${wrapMain('')}'), contains("type 'A' is already defined"));
+    });
+
+    test('its members fit its type', () {
+      expect(compileErrorOf('enum A : u8 { P = 255, Q }\n${wrapMain('')}'),
+          contains("'Q' is 256, which does not fit in u8"));
+      expect(compileErrorOf('enum A : bool { P }\n${wrapMain('')}'), contains("an enum's type is u8"));
+      expect(compileErrorOf('$two${wrapMain('B b = 300;')}'), contains('the constant 300 does not fit in u8'));
+      compileSource('enum A { N = -1 }\n${wrapMain('s32 a = N;')}');
+    });
+
+    test('the table of names is made only when it is used', () {
+      expect(compileSource('$two${wrapMain('A a = X;')}'), isNot(contains('name.table')));
+      final asm = compileSource('$two${wrapMain('u32 n = A.name(X).len + A.name(3).len;')}');
+      expect(asm, contains('A.name.table'));
+      expect(asm, isNot(contains('B.name.table')));
+      expect(compileErrorOf('${two}void w(string s) { s[0] = 1; }\n${wrapMain('w(A.name(X));')}'),
+          contains("a member's name cannot be passed to 'w': it changes its parameter 's'"));
+    });
+
+    test('a switch that misses members and has no default gets a warning', () {
+      const e = 'enum E { P, Q, R, S = 2 }\ntype T { E e; E es[2]; u32 n; }\nE f() { return P; }\n';
+      String sw(String v, String cases) => '$e${wrapMain('E x = P; T t; switch ($v) { $cases }')}';
+      for (final v in ['x', 't.e', 't.es[1]', 'f()', 'E(t.n)']) {
+        expect(warningsOf(sw(v, 'case P: t.n = 1;')).single,
+            contains("this switch on 'E' has no case for Q and R, and no default"));
+      }
+      expect(warningsOf(sw('x', 'case P: case Q: case S: t.n = 1;')), isEmpty);
+      expect(warningsOf(sw('x', 'case P: t.n = 1; default: t.n = 2;')), isEmpty);
+      expect(warningsOf(sw('x + 1', 'case P: t.n = 1;')), isEmpty);
+      expect(warningsOf(sw('t.n', 'case P: t.n = 1;')), isEmpty);
+      // An inline function's, once
+      expect(warningsOf('${e}inline u32 g(E v) { switch (v) { case P: return 1; } return 0; }\n'
+          '${wrapMain('u32 n = g(P) + g(Q);')}').length, 1);
+    });
+  });
+
   group('channels (CSP layer 1)', () {
     const ends = 'u32@ o = chan.output(1); @Job i = chan.input(2); @u32 n = chan.input(3); Job j; ';
     String prog(String body) => 'type Job { u32 id; s32 x; }\n${wrapMain('$ends$body')}';

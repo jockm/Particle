@@ -36,6 +36,7 @@ class PackageLoader {
   final bool Function(String path) isBuilt;
   final String Function(String path) read;
   final Map<String, String> aliases;
+  final Map<String, String> enumTypes;
   final Set<String> predefined;
 
   final List<AstNode> decls = [];
@@ -95,6 +96,7 @@ class PackageLoader {
       required this.isBuilt,
       required this.read,
       required this.aliases,
+      this.enumTypes = const {},
       required this.predefined});
 
   List<Token> _tokens(String path) => tokenize(read(path), fname: path);
@@ -136,7 +138,7 @@ class PackageLoader {
   /// imports): its names are seen everywhere.
   void _loadPlain(String path) {
     if (!_plainFiles.add(path) || !isBuilt(path)) return;
-    final ast = Parser(_tokens(path), aliases: aliases).parseProgram();
+    final ast = Parser(_tokens(path), aliases: aliases, enumTypes: enumTypes).parseProgram();
     for (final d in ast.decls) {
       if (d is ImportNode) {
         final res = resolvePath(d.path, path);
@@ -315,7 +317,7 @@ class PackageLoader {
     final names = <String>{}, pubNames = <String>{}, plainNames = <String>{};
     final firstPass = <_UnitFile, List<AstNode>>{};
     for (final f in files) {
-      final ast = Parser(rewritePackageTokens(f.tokens, imports: f.imports), aliases: aliases)
+      final ast = Parser(rewritePackageTokens(f.tokens, imports: f.imports), aliases: aliases, enumTypes: enumTypes)
           .parseProgram();
       firstPass[f] = ast.decls;
       for (final d in ast.decls) {
@@ -351,7 +353,7 @@ class PackageLoader {
                       own: names,
                       plain: plainNames,
                       used: f.used.add),
-                  aliases: aliases)
+                  aliases: aliases, enumTypes: enumTypes)
               .parseProgram()
               .decls;
       if (prefix == null) {

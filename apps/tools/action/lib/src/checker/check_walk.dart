@@ -126,6 +126,7 @@ extension _CheckWalk on Checker {
       _breakDepth++;
       _checkCaseLabels(stmt.body);
       _checkCaseConsts(stmt);
+      _checkEnumSwitch(stmt);
       _checkExpr(stmt.expr);
       _flowDepth++;
       _checkStmt(stmt.body);

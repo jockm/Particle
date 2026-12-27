@@ -1,0 +1,97 @@
+// test_enum_types: an enum's name is a type (AT-714): variables, fields, elements and results of
+// it; enum E : T; E.MEMBER; members of one name in two enums (AT-729); E.name(v), for values close
+// together, far apart, negative, and of no member
+// Passes with trap(0); fails with trap(15).
+
+enum Mode { IDLE, RUNNING, STOPPED = 10, FAULT }
+enum Color : u8 { Red = 1, None, Blue }
+enum Shape { None = 50, Round, Next = None + 5 }
+enum Far : s16 { Low = -300, Mid = 5, High = 30000, Also = 5 }
+enum Near : s8 { M2 = -2, M1, Zero, P1 }
+enum Bits { Top = 0x80000000, One = 1 }
+type State = Mode;
+
+type Machine {
+    Mode mode;
+    Color colors[3];
+    u32 count;
+}
+
+Mode now = RUNNING;
+Color table[3] = {Red, Color.None, Color.Blue};
+const Mode First = Mode.IDLE;
+u32 sized[Mode.FAULT];
+
+Mode modeOf(Machine m) {
+    return m.mode;
+}
+
+(Mode, u32) both(u32 n) {
+    return (Mode.STOPPED, n);
+}
+
+bool same(string a, string b) {
+    if (a.len != b.len) return false;
+    for (u32 i : 0..a.len) {
+        if (a[i] != b[i]) return false;
+    }
+    return true;
+}
+
+// A parameter hides a member and an enum of its name
+u32 hides(u32 None, Machine Mode) {
+    return None + Mode.count;
+}
+
+u32 digit(Mode m) {
+    switch (m) {
+    case Mode.IDLE: return 1;
+    case RUNNING: return 2;
+    case STOPPED: return 3;
+    case Mode.FAULT: return 4;
+    }
+    return 9;
+}
+
+void main() {
+    u32 ok = 1;
+
+    // The members, and the type
+    if (Mode.IDLE != 0 || Mode.STOPPED != 10 || FAULT != 11 || First != IDLE) ok = 0;
+    if (Color.None != 2 || Blue != 3 || Shape.None != 50 || Round != 51 || Next != 55) ok = 0;
+    if (sizeof(Mode) != 4 || sizeof(Color) != 1 || sizeof(Far) != 2 || sized.len != 11) ok = 0;
+    Machine m;
+    m.mode = Mode.STOPPED;
+    m.colors[1] = Color.None;
+    m.count = 7;
+    if (modeOf(m) != STOPPED || m.colors[1] != table[1] || now != RUNNING) ok = 0;
+    State s = FAULT;
+    u32 wide = 258;
+    if (s != 11 || Mode(300) != 300 || Color(wide) != Color.None) ok = 0;
+    (Mode a, u32 n) = both(4);
+    if (a != STOPPED || n != 4) ok = 0;
+    if (hides(5, m) != 12) ok = 0;
+    for (Mode k : 0..12) {
+        u32 want = 9;
+        if (k < 2) want = k + 1;
+        if (k > 9) want = k - 7;
+        if (digit(k) != want) ok = 0;
+    }
+
+    // The names
+    if (!same(Mode.name(m.mode), "STOPPED") || !same(Mode.name(now), "RUNNING")) ok = 0;
+    if (Mode.name(2).len != 0 || Mode.name(12).len != 0 || Mode.name(0xFFFFFFFF).len != 0) ok = 0;
+    if (!same(Color.name(table[1]), "None") || Color.name(0).len != 0 || Color.name(255).len != 0) ok = 0;
+    if (!same(Shape.name(Shape.None), "None") || !same(Shape.name(55), "Next")) ok = 0;
+    if (!same(Far.name(-300), "Low") || !same(Far.name(5), "Mid") || !same(Far.name(High), "High")) ok = 0;
+    if (Far.name(-1).len != 0 || Far.name(6).len != 0) ok = 0;
+    s8 v = -1;
+    if (!same(Near.name(v), "M1") || !same(Near.name(P1), "P1") || Near.name(-3).len != 0) ok = 0;
+    if (!same(Bits.name(Top), "Top") || !same(Bits.name(One), "One") || Bits.name(0).len != 0) ok = 0;
+    string text[16] = Mode.name(modeOf(m));
+    if (!same(text, "STOPPED")) ok = 0;
+    text = Mode.name(IDLE);
+    if (!same(text, "IDLE") || Mode.name(FAULT)[1] != 'A') ok = 0;
+
+    if (ok == 1) { trap(0); } else { trap(15); }
+}

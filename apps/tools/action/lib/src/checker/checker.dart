@@ -345,9 +345,11 @@ class Checker {
       for (final d in root.decls)
         if (d is VarDeclNode && d.isConst) d.name
         else if (d is FuncDeclNode) d.name
-        else if (d is EnumDeclNode) ...d.members.map((m) => m.$1),
+        else if (d is EnumDeclNode) ...[d.name, ...d.members.map((m) => m.$1)],
       ..._overloads.keys,
     });
+    // Mode.IDLE and Mode.name(v) (enums.dart)
+    _lowerEnums(root);
     // Channel ends: their method calls become channel operations (CSP layer 1)
     lowerChannels(root, hosted: target.isHosted);
     // Constants: -D definitions first, then the program's enum members and
@@ -403,6 +405,8 @@ class Checker {
       }
     }
     _layoutStructs(typeDefs);
+    _makeEnumNames(root);
+    _enumDecls.addAll({for (final d in root.decls) if (d is EnumDeclNode) d.name: d});
     _dataDecls = root.decls.whereType<VarDeclNode>().toList();
     _readOnlyGlobals.addAll([for (final d in _dataDecls) if (d.isReadOnly) d.name]);
     for (final d in _dataDecls) {
@@ -512,6 +516,7 @@ class Checker {
     for (final name in List.of(_pendingConsts.keys)) {
       _constValue(name);
     }
+    _checkEnumTypes(root);
 
     // Evaluate top-level verify assertions
     for (final d in root.decls) {
@@ -579,6 +584,14 @@ class Checker {
     }
     _checkGlobalData(_dataDecls);
   }
+
+  /// The program's enums; those whose `name(v)` is used; each function's
+  /// variables with the enums they are declared as; and the switches looked
+  /// at (enums.dart).
+  final Map<String, EnumDeclNode> _enumDecls = {};
+  final Set<String> _namedEnums = {};
+  final Map<String?, Map<String, String?>> _enumVars = {};
+  final Set<SwitchNode> _enumSwitches = Set.identity();
 
   /// Type information for [name], or [def] when it is unknown.
   TypeInfo typeOf(String? name, [TypeInfo def = const TypeInfo('u32', false)]) =>

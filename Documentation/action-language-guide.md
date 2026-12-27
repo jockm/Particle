@@ -540,9 +540,27 @@ verify(sizeof(Header) == 8, "Header must be 8 bytes");
 verify(FAULT == 11, "enum numbering changed");
 ```
 
-- `const` values and `enum` members exist only at compile time and use no memory.
+- `const` values and `enum` members exist only at compile time and use no memory. Each name is declared once: a second constant of the same name is an error.
 - A constant can be used **anywhere a literal can**: array sizes, `case` labels, `@` addresses, trap numbers and FIFO channels.
 - `verify(condition, "message")` stops compilation with your message if the condition is false. It works at the top level and inside functions.
+
+**An enum's name is a type.** Declare what holds one of its values with it, and print a value's name with `name(v)`:
+
+```c
+enum Color : u8 { Red, Green, Blue }     // one byte; without ": u8", a u32
+
+type Lamp { Color color; bool on; }
+
+void show(Lamp lamp) {
+    puts(Color.name(lamp.color));        // "Green"
+    switch (lamp.color) {
+    case Color.Red: puts("stop");
+    case Color.Green: puts("go");
+    }                                    // warning: no case for Blue, and no default
+}
+```
+
+`Color.Red` and `Red` are the same constant. When two enums have a member of the same name, write it with its enum. See [3.4](#enums) for the rules.
 
 **How constants get their types.** A literal, an `enum` member, a `sizeof`, or an expression made only of those is **untyped**: it takes the type of whatever it is used with, and it is an error if the value does not fit. A `const` has the type it is declared with, and its value must fit that type.
 
@@ -1161,6 +1179,11 @@ Every error is printed as `action: error: …`. A message about the program star
 | `Circular dependency or unknown type in struct/type definition` | Types contain each other by value, or a field's type is undefined. |
 | `'break' outside of loop or switch block` | A `break` has no enclosing loop or `switch`. `continue` has the same rule. |
 | `the channel must be a constant` | A FIFO channel was not a constant. |
+| `'…' is a member of both '…' and '…': write … or …` | Two enums have a member of this name: write it with its enum. |
+| `constant '…' is already declared` | Two `const`s, or a `const` and an enum's member, have one name. The compiler took the last one before 26 December 2026. |
+| `'…' is already declared, as an enum` | A global variable or a function has the name of an enum, which is a type. |
+| `enum '…' : T: '…' is N, which does not fit in T` | A member is too large, or negative, for the enum's type. |
+| `this switch on '…' has no case for …, and no default` | A warning: the value is declared as an enum, and some members have no case. |
 | `a channel end is written '@T name' (it receives) or 'T@ name' (it sends)` | `in chan<T>` or `out chan<T>`, the syntax before 26 December 2026. |
 | `'chan' takes no '< >'` | `chan<T>.create()`, or `chan<T> a;` in a network: write `chan.create()`, and `chan T a;`. |
 | `a message is sent with '@='` / `a message is received with '@'` | `c.send(x)` or `c.recv()`: write `c @= x;`, and `x = @c`. |
@@ -1662,7 +1685,7 @@ A function type is a 4-byte code address. See [3.7](#37-functions).
 
 ### Enum types
 
-`enum Name { ... }` defines integer constants (see [3.4](#34-declarations)). The enum name is not a distinct type. Declare variables that hold enum values as `u32` (or another integer type).
+`enum Name { ... }` defines integer constants, and `Name` as a type alias of `u32`; `enum Name : T { ... }` makes it an alias of the integer type `T`. See [3.4](#enums).
 
 ### Type aliases
 
@@ -1803,9 +1826,18 @@ void f() {
 
 ```
 enum Name { A, B, C = expr, D }
+enum Name : T { ... }
 ```
 
-Members are numbered from 0, or from the last explicit value plus one. Here A=0, B=1, C=expr, D=expr+1. The members become **global** constants. They are not qualified by the enum name: write `C`, not `Name.C`. The trailing `;` is optional.
+Members are numbered from 0, or from the last explicit value plus one. Here A=0, B=1, C=expr, D=expr+1. The members become **global** constants, untyped as a literal is ([3.13](#313-compile-time-evaluation)). The trailing `;` is optional.
+
+**The type.** `Name` is a type alias: of `u32`, or of `T`, which is `u8`, `s8`, `u16`, `s16`, `u32` or `s32`. As with every alias, `Name` and its integer type are the same type, so a `Name` can hold any number of that type, and `Name(x)` converts to it. With `: T`, a member that doesn't fit in `T` is an error. To hold a negative member in a `Name`, give the enum a signed type. No other type, global variable or function can have the enum's name.
+
+**`Name.C`** is the member `C`, and so is `C` on its own. Two enums may have a member of the same name: then it is written with its enum, `Color.None` and `Shape.None`, and `None` alone is an error. Inside an enum's own braces, its own members come first. A parameter, a variable or a constant of a function that has a member's or an enum's name hides it, as it hides any global.
+
+**`Name.name(v)`** is the name of the member whose value is `v`, as a string that can't be changed, or an empty string when no member has that value. It can be used where a string literal can: `puts(Name.name(v));`, `string s[16] = Name.name(v);`, `Name.name(v).len`. When two members have one value, it gives the first one's name. The table of names (each as long as the longest) is made only for an enum whose `name` is used.
+
+**A `switch` on an enum.** When a value declared as a `Name` (a variable, a parameter, a field, an element, a function's result, or `Name(x)`) is switched on, and the `switch` has neither a case for every member nor a `default`, the compiler gives a warning with the missing ones. Any other value, such as `v + 1`, gives none. A function that returns a value still needs a `return` after a `switch` with a case for every member, since a `Name` can hold other numbers.
 
 ### Compile-time assertions
 

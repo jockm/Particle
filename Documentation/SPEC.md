@@ -75,6 +75,7 @@ Full reference: `Documentation/action-language-guide.md`
 - **Zero Page:** `fast` globals (scalars/refs only) live in zero page (`0x0004`-`0x00FF` bare; `0x0028`-`0x00F3` ParticleMan workers).
 - **Packages & Targets:** `package main;` + `action.json` module name enables package imports (`pub` visibility). `//act:build particle|llvm|macos|linux|windows` filters whole files; `COMPILER_TARGET_*` / `COMPILER_OS_*` constants filter branches.
 - **Tasks (`protokernel`):** `task f(State t)` where `State`'s first field is `u16 lc;`. Locals do not survive `yield`/`waitUntil`.
+- **Enums:** `enum Mode : u8 { A, B }` declares global constants and `Mode`, an alias of the integer type (`u32` without `:`); `Mode.A` (needed when two enums share a member's name); `Mode.name(v)` gives a string, `""` for no member; a `switch` on a `Mode` with missing members and no `default` warns.
 - **CSP (Particle only):** channel ends `@T c` (receives) and `T@ c` (sends) (value types <= 64 words), `x = @c;`, `c @= x;`, `select`, `process`, `network`, and ParticleMan `spawn` (`(T@ a, @T b) = chan.create();`, max 2 channel ends on worker channels 2-3).
 - **Intrinsics:** `trap(N)`, `readFifo`/`writeFifo`/`tryReadFifo`, `peek8/16/32`, `poke8/16/32`, `callAddr`, `asm("...")`, `osCall(call, a2, a3, a4)`.
 
@@ -84,7 +85,7 @@ Full reference: `Documentation/action-language-guide.md`
 program     ::= [ "package" IDENT ";" ] { top } ;
 top         ::= "pub" top                          (* visible outside the package *)
               | "import" STRING [ "as" IDENT ] [ "dynamic" ] [ ";" ]
-              | "enum" IDENT "{" IDENT [ "=" expr ] { [ "," ] IDENT [ "=" expr ] } [ "," ] "}" [ ";" ]
+              | "enum" IDENT [ ":" type ] "{" IDENT [ "=" expr ] { [ "," ] IDENT [ "=" expr ] } [ "," ] "}" [ ";" ]
               | "verify" "(" expr "," STRING ")" ";"        (* compile-time check *)
               | "type" IDENT "{" { [ "pub" ] ( field | "const" type IDENT "=" expr [ ";" ] ) } "}" [ ";" ]
               | "type" IDENT "=" type [ ";" ]                (* alias *)

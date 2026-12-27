@@ -205,9 +205,69 @@ ProgramNode loadProgram(List<String> sources, CompileOptions options) {
   // Aliases may be declared after their use, or in another file, so a
   // program that declares any is loaded a second time with them resolved
   final first = _loadOnce(sources, options, const {});
-  final aliasDecls = first.decls.whereType<TypeAliasNode>().toList();
+  _checkRepeatedConstants(first.decls);
+  // An enum's name is an alias of its integer type (AT-714)
+  final aliasDecls = [
+    ...first.decls.whereType<TypeAliasNode>(),
+    for (final d in first.decls)
+      if (d is EnumDeclNode) TypeAliasNode(d.name, d.baseType, d.loc ?? '')
+  ];
   if (aliasDecls.isEmpty) return _addBuiltins(first, options);
-  return _addBuiltins(_loadOnce(sources, options, _resolveAliases(aliasDecls, first.decls)), options);
+  final aliases = _resolveAliases(aliasDecls, first.decls);
+  final enums = {for (final d in first.decls) if (d is EnumDeclNode) d.name};
+  final targets = {for (final a in first.decls.whereType<TypeAliasNode>()) a.name: a.target};
+  final enumTypes = <String, String>{};
+  for (final name in aliases.keys) {
+    String? t = name;
+    while (t != null && !enums.contains(t)) {
+      t = targets[t];
+    }
+    if (t != null) enumTypes[name] = t;
+  }
+  return _addBuiltins(_loadOnce(sources, options, aliases, enumTypes), options);
+}
+
+/// A constant is declared once (AT-730): a `const`, or an enum's member. Two
+/// enums may have a member of the same name (AT-729; checker/enums.dart). An
+/// enum's name is a type's, so no function and no variable has it too.
+void _checkRepeatedConstants(List<AstNode> decls) {
+  final consts = <String, String?>{};
+  final members = <String, (String, String?)>{};
+  final enums = <String, String?>{};
+  String at(String? loc) => loc == null ? '' : ' (at $loc)';
+  for (final d in decls) {
+    if (d is VarDeclNode && d.isConst) {
+      if (consts.containsKey(d.name)) {
+        throw CompileError("constant '${d.name}' is already declared${at(consts[d.name])}").at(d.loc);
+      }
+      consts[d.name] = d.loc;
+    } else if (d is EnumDeclNode) {
+      if (enums.containsKey(d.name)) {
+        throw CompileError("enum '${d.name}' is already declared${at(enums[d.name])}").at(d.loc);
+      }
+      enums[d.name] = d.loc;
+      final own = <String>{};
+      for (var i = 0; i < d.members.length; i++) {
+        final m = d.members[i].$1;
+        if (!own.add(m)) {
+          throw CompileError("enum '${d.name}' has two members named '$m'").at(d.memberLocs[i]);
+        }
+        members.putIfAbsent(m, () => (d.name, d.memberLocs[i]));
+      }
+    }
+  }
+  for (final d in decls) {
+    if (d is VarDeclNode && d.isConst && members.containsKey(d.name)) {
+      final (e, loc) = members[d.name]!;
+      throw CompileError("constant '${d.name}' is already declared, as a member of enum '$e'${at(loc)}")
+          .at(d.loc);
+    }
+    if ((d is VarDeclNode || d is FuncDeclNode) && enums.containsKey(d.nodeName)) {
+      throw CompileError("'${d.nodeName}' is already declared, as an enum${at(enums[d.nodeName])}; "
+              "an enum's name is a type")
+          .at(d.loc);
+    }
+  }
 }
 
 /// Adds the built-in `osCall` ([builtinOsCall]) for Particle, unless the
@@ -306,7 +366,8 @@ Map<String, String> _resolveAliases(
 }
 
 ProgramNode _loadOnce(
-    List<String> sources, CompileOptions options, Map<String, String> aliases) {
+    List<String> sources, CompileOptions options, Map<String, String> aliases,
+    [Map<String, String> enumTypes = const {}]) {
   final allDecls = <AstNode>[];
   final seenFuncs = <String, String>{};
   final seenTypes = <String, String>{};
@@ -367,6 +428,7 @@ ProgramNode _loadOnce(
         isBuilt: isBuilt,
         read: readSource,
         aliases: aliases,
+        enumTypes: enumTypes,
         predefined: parseDefines(options.defines).keys.toSet());
     // A library made of a package's files is loaded as the package itself
     if (options.asPackage || isLibraryType(options.type)) {
@@ -407,7 +469,7 @@ ProgramNode _loadOnce(
       return false;
     }
     final fileTokens = tokenize(content, fname: realP);
-    final parserInst = Parser(fileTokens, aliases: aliases);
+    final parserInst = Parser(fileTokens, aliases: aliases, enumTypes: enumTypes);
     final parsedAst = parserInst.parseProgram();
 
     for (final decl in parsedAst.decls) {

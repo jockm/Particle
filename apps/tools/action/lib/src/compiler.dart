@@ -24,6 +24,7 @@
 //     constants.dart     exact constants (Go rules) and folding
 //     references.dart    record references versus records stored in place
 //     ownership.dart     reference flow analysis
+//     enums.dart         enums as types: Mode.IDLE, Mode.name(v), switches
 //     coroutines.dart    task functions and their operations
 //     flow.dart          the flow analysis framework
 //     initializers.dart  brace initializers, constant tables, T.create
@@ -43,10 +44,13 @@
 //     llvm_expr.dart     expressions
 //     llvm_debug.dart    DWARF debug information
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'ast.dart';
 import 'errors.dart';
+import 'lexer.dart';
+import 'parser.dart';
 import 'particle/backend.dart';
 import 'particle/particle.dart';
 import 'channels.dart';
@@ -58,6 +62,7 @@ import 'target.dart';
 part 'checker/checker.dart';
 part 'checker/check_walk.dart';
 part 'checker/scopes.dart';
+part 'checker/enums.dart';
 part 'checker/types.dart';
 part 'checker/expr_rules.dart';
 part 'checker/assign_rules.dart';
