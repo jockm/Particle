@@ -58,6 +58,7 @@ This document has three parts:
   - [3.14 Keywords](#314-keywords)
   - [3.15 Known limitations and pitfalls](#315-known-limitations-and-pitfalls)
   - [3.16 Channels](#316-channels)
+  - [3.17 Errors](#317-errors)
 
 ---
 
@@ -526,7 +527,7 @@ void main() {
 }
 ```
 
-There is a target for each value, and `(a, b) = ...` is the only thing that takes more than one: `u32 q = divmod(17, 5);` is an error. A record comes back as a reference, which the caller owns. The first four values come back in registers and the others on the stack, so a function with four or fewer is a little faster.
+There is a target for each value, and `(a, b) = ...` is the only thing that takes more than one: `u32 q = divmod(17, 5);` is an error. A record comes back as a reference, which the caller owns. The last value is often an `Err`, which says whether the function failed ([3.17](#317-errors)). The first four values come back in registers and the others on the stack, so a function with four or fewer is a little faster.
 
 ## 1.8 Constants, enums and compile-time checks
 
@@ -1221,6 +1222,9 @@ Every error is printed as `action: error: …`. A message about the program star
 | `'…' returns N values, and is given M targets` | `(a, b) = f();` needs a target for each value; `_` takes one that isn't needed. |
 | `'…' returns N values, which only (a, b) = ... takes` | A call of a function with several values was used as one value. |
 | `value N of '…' is a …, and '…' is a …` | A target can't hold the value it is given. |
+| `'…' returns an error, which is dropped here` | A call whose results include an `Err` can't be a statement of its own: test the error, or write `_ = f();` ([3.17](#317-errors)). |
+| `the fields of an error can't be changed` | An error is made once; make a new one. |
+| `… is a '…', and an Err may be of another kind` | An `Err` was given to a variable of one kind: use `e.as(Kind)`, after `e.is(Kind)`. |
 | `an inline function returns one value, or none` | An `inline` function was declared with a tuple as its result. |
 | `Tuple return arity mismatch` | `return (…)` has the wrong number of values. |
 | `The initializer of global variable '…' must be a constant expression` | A global was initialized from a non-constant. |
@@ -2007,7 +2011,7 @@ The two sides of a compound operator are numbers, as those of `+` are: `a += 1;`
 
 `x++;` and `x--;` are the same as `x += 1;` and `x -= 1;`, and are described with the statements ([3.6](#36-statements)): they are not operators, and have no value.
 
-A whole array is not assigned: `b = a` for fixed arrays is an error (copy the elements). A string buffer is the exception: giving one a string copies the characters (up to its capacity). Giving a reference variable another reference **moves** it (see [3.10](#310-heap-allocation-and-ownership)); a value of a user-defined type is copied with `a.copyFrom(b)` (see [3.8](#38-user-defined-types)).
+A whole array is not assigned: `b = a` for fixed arrays is an error (copy the elements). A string buffer is the exception: giving one a string copies the characters (up to its capacity). So does giving one to a `string out[]` parameter, which is the caller's buffer. Giving a reference variable another reference **moves** it (see [3.10](#310-heap-allocation-and-ownership)); a value of a user-defined type is copied with `a.copyFrom(b)` (see [3.8](#38-user-defined-types)).
 
 ### Order of evaluation
 
@@ -2186,7 +2190,7 @@ A lambda is a function value, written where one is expected: given to a variable
 - Lambdas may be written inside lambdas. A lambda cannot be `inline` or a task.
 - Messages name a lambda `lambda 'pow'`, or `lambda at main.act:12:9` when it has no name. In the debugger and the assembly it is the function `main.pow` or `main.lambda1`, named after the function it is written in.
 
-**Return values:** a scalar, reference or function value is returned in R1. The values of a tuple are returned in R1 to R4, and the fifth and later on the caller's stack (see [2.6](#26-calling-convention-and-inline-assembly)). In a tuple-returning function, every `return` must give the declared number of values. In a scalar function, `return (a, b)` is an error. An `inline` function has one result, or none. A function must not run off the end of its body without returning a value (see **Missing return** in [3.6](#36-statements)).
+**Return values:** a scalar, reference or function value is returned in R1. A result of a small type (`u8`, `s8`, `u16`, `s16`) keeps its low bits, as a variable of the type does: `u8 low(u32 x) { return x; }` gives 0 for 256. The values of a tuple are returned in R1 to R4, and the fifth and later on the caller's stack (see [2.6](#26-calling-convention-and-inline-assembly)). In a tuple-returning function, every `return` must give the declared number of values. In a scalar function, `return (a, b)` is an error. An `inline` function has one result, or none. A function must not run off the end of its body without returning a value (see **Missing return** in [3.6](#36-statements)).
 
 **Returning heap arrays:** a function declared `T[] name(...)` returns a heap array of `T` (`string[]`: a heap string; `ref T[]`: a heap array of references), and a tuple element can be `T[]` too. Returning one moves it to the caller, which owns it. Only a heap array can be returned this way: an array stored in the function's frame, and an open array parameter (borrowed from the caller), are errors, and so is `return 0` (return an empty `T a[];` instead).
 
@@ -2574,7 +2578,7 @@ Constant expressions are computed **exactly**, with no limit on size: `-1 < 0` i
 
 **In use:** `asm` `bool` `break` `case` `const` `continue` `default` `defer` `else` `enum` `extern` `f32` `f64` `false` `fast` `fn` `for` `if` `import` `inline` `package` `pub` `ref` `return` `s8` `s16` `s32` `s64` `sizeof` `static` `string` `switch` `true` `type` `u8` `u16` `u32` `u64` `verify` `void` `volatile` `while`
 
-**Reserved:** `onerror`, for deferred code that runs only when a function returns an `Err`, which Action doesn't have yet.
+**Reserved:** `onerror`, for deferred code that runs only when a function returns a failed `Err` ([3.17](#317-errors)); it is not there yet.
 
 **Built-in names** (identifiers with special meaning): `this`, `trap`, `readFifo`, `writeFifo`, `tryReadFifo`, `peek8`, `peek16`, `peek32`, `poke8`, `poke16`, `poke32`, `callAddr`, and the methods `create`, `createArray`, `destroy`, `destroyArray`, `resize`, `exists`, `unset`, `sameAs`, `copyFrom`, `len`, `capacity`. `task` starts a task declaration when it is followed by a name and `(`. `as` names an import only after a package import's path. `yield`, `waitUntil` and `pkExit` are task operations when they come from the `protokernel` package.
 
@@ -2712,3 +2716,68 @@ u32 main() {
 - `apps/particleman/prog/farm` is an example; `make test-particleman-shell` runs it, and `test/prog_spawn.prg`, which spawns until no worker is free. `prog/mandel` talks both ways with two children at once, and `prog/heat` makes a chain, each part spawning the next (PM-708); `make test-particleman-prog-run` runs both.
 
 `readFifo`, `writeFifo` and `tryReadFifo` stay, for raw channel numbers. A program with no channels compiles exactly as before. `make test-csp` runs the tests in `apps/act/csp` as psim clusters (`l1`: the operations; `l4_forms`: every way to write them; `l2`: `select`, a boss and two workers on three cores; `l4_farm`: a network of three cores, built by `pbuild`). Not yet: a timeout case in `select`, several processes on one core, `spawn` (with the moves that keep a channel to one sender and one receiver), channels in tasks, and LLVM.
+
+## 3.17 Errors
+
+A function that can fail returns an **`Err`**, as its last value or its only one. It is a built-in type, in both compilers:
+
+```c
+error SyntaxErr {
+    u32 line;
+    const string TEXT = "syntax error";
+}
+
+(u32, Err) digit(string s, u32 at) {
+    if (s[at] < '0' || s[at] > '9') return (0, SyntaxErr.make(line: 1));
+    return (s[at] - '0', Err.none);
+}
+
+void main() {
+    (u32 d, Err e) = digit("x1", 0);
+    if (e.failed()) {
+        string why[40];
+        e.message(why);               // "syntax error"
+        trap(1);
+    }
+    trap(0);
+}
+```
+
+**Kinds.** `error Name { ... }` declares a kind of error, and `error Name;` one with no fields. A kind may be `pub`, and is then named with its package as usual (`os.NotFound`).
+
+- Its fields are numbers of up to 32 bits, bools and enums, and take at most 12 bytes. An error has no strings and no references: keep a text in a table, and its index in the error. The fields are seen wherever the kind is, without a `pub` of their own.
+- It may **embed** other kinds, as a type embeds a type, and is then each of them, and has their fields: `error ParseErr { SyntaxErr; u16 col; }`. Inside it, an embedded kind takes whole words (4 bytes).
+- `const string TEXT = "...";` is its text.
+
+**An error is a plain value** of four words, wherever it is: a variable, a parameter, a field, an element or a result. It is copied when it is given to something, uses no heap, and is not destroyed. An `Err` holds an error of any kind, or none; a variable of a kind (`ParseErr p`) holds that kind only.
+
+| Written | Meaning |
+|---------|---------|
+| `Err e;`, `Err.none` | no error |
+| `ParseErr.make(line: 3, col: 7)` | an error; fields that are left out are 0 |
+| `e.failed()`, `e.ok()` | whether it is an error, or none |
+| `e.is(SyntaxErr)` | whether it is that kind, or one that embeds it at any depth |
+| `e.kind == ParseErr`, `!=` | whether it is exactly that kind |
+| `e.as(SyntaxErr)` | its fields as that kind; `TRAP 15` when `e.is(SyntaxErr)` is false |
+| `e.message(out)` | its text, copied into a string buffer as far as it fits |
+
+- **The fields don't change.** They are given once, in `make`, and read from a value of the kind: `e.as(SyntaxErr).line`, or `p.line`. For other values, make a new error: `e = ParseErr.make(line: p.line, col: 9);`.
+- **An error is not dropped by accident.** A call whose results include an error can't be a statement of its own. `_ = f.close();`, or `(n, _) = f.read(buf);`, drops the error on purpose. `defer f.close();` drops it too: there is nowhere left to give it to.
+- Errors are not compared with `==`, and there is no short way to pass one on: write `if (e.failed()) return (0, e);`.
+- **The text** is that of the kind's own method when it has one, then its `TEXT`, then that of the first kind it embeds that has either, and else its name:
+
+  ```c
+  error Port { u32 number; }
+
+  void Port.message(string out[]) {
+      out = "port 0 is in use";
+      out[5] = u8('0' + this.number);
+  }
+  ```
+
+- **Dynamic libraries.** A kind is known by a number made from its full name (its package's import path and its name), so it is the same kind in a program and in the libraries it uses. A library may return a kind that the program doesn't know: `is` finds the kinds that it embeds, and its text is there. The compiler reports two kinds of a program that have the same number.
+- An error can't be sent on a channel: it is known by an address in its core's memory. Send a number.
+- `error` is an ordinary name everywhere but at the start of such a declaration. A program that has a type of its own named `Err`, and no `error`, keeps it.
+
+**In a register or on the stack.** An error is passed by address, as a value of any user-defined type is. A function that returns one takes the address of the place for it as a parameter more, after its own: `(u32, Err) f(u32 n)` is called as `u32 f(u32 n, Err out)`, and `Err g()` returns the address it was given. An `asm` or `extern` routine that returns an error does the same. The first word is the address of the kind's descriptor, or 0 for no error (a pointer, so an `Err` is 24 bytes in a 64-bit program).
+

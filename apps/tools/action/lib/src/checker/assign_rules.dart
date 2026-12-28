@@ -27,7 +27,7 @@ extension _AssignRules on Checker {
               "Unknown function '$fnName' in function pointer assignment");
         }
         final actRet = sig.retType;
-        final actParams = [for (final p in sig.params) cleanName(p.type)];
+        final actParams = [for (final p in sig.params) p.isOpen && p.type == 'string' ? 'string[]' : cleanName(p.type)];
         final expParamsClean = [for (final p in expParams) cleanName(p)];
         if (expParamsClean.length != actParams.length ||
             !_listEq(expParamsClean, actParams) ||

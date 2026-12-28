@@ -11,6 +11,38 @@ extension _ExprRules on Checker {
       !arrayDims.containsKey(name) &&
       !arrayLens.containsKey(name);
 
+  /// [e] as the result of a function that returns a [type]: a result of a small
+  /// type keeps its low bits (AT-744), with a conversion where the value may
+  /// not fit.
+  AstNode _asResult(AstNode e, Object? type, bool isPtr) {
+    final t = cleanName(type);
+    if (isPtr || !_smallRanges.containsKey(t) || _fitsSmall(e, t)) return e;
+    final c = ConvertNode(t, e)..loc = e.loc;
+    exprTypes[c] = (t, false);
+    return c;
+  }
+
+  /// The value of [e], as it is in a register, is one of the small type [t].
+  bool _fitsSmall(AstNode e, String t) {
+    final (low, high) = _smallRanges[t]!;
+    final c = _tryConst(e);
+    if (c != null) return c.value >= BigInt.from(low) && c.value <= BigInt.from(high);
+    if (_isBoolValued(e)) return true;
+    if (e is BinaryOpNode && e.op == '&' && low == 0) {
+      return _fitsSmall(e.left, t) || _fitsSmall(e.right, t);
+    }
+    // An assembly or C routine may leave more in the register
+    if (e is CallNode) {
+      final name = isMethodCall(e.name) ? _methodCallees[e] : e.name;
+      if (chanOps[e] != null || name == null || !_definedFuncs.contains(name)) return false;
+    } else if (e is! VarAccessNode && e is! MemberAccessNode && e is! ArrayAccessNode && e is! ConvertNode) {
+      return false;
+    }
+    final (from, isPtr) = _getExprType(e);
+    final range = _smallRanges[cleanName(from)];
+    return !isPtr && range != null && range.$1 >= low && range.$2 <= high;
+  }
+
   /// Reports a name that is not a variable, constant or function in scope.
   Never _undefinedName(String name) =>
       throw CompileError("undefined identifier '$name'");
@@ -121,3 +153,11 @@ extension _ExprRules on Checker {
       fnTypes.containsKey(tName) ||
       structs.containsKey(tName);
 }
+
+/// The least and the greatest value of each type smaller than a register.
+const _smallRanges = {
+  'u8': (0, 0xFF),
+  's8': (-0x80, 0x7F),
+  'u16': (0, 0xFFFF),
+  's16': (-0x8000, 0x7FFF),
+};

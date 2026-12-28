@@ -1346,6 +1346,43 @@ u32 main() { u32 b[3]; clear(b); return 0; }
     });
   });
 
+  group('small results and strings given to a caller', () {
+    test('a small result keeps its low bits, where it may not fit (AT-744)', () {
+      String body(String f) {
+        final asm = compileSource('$f\n${wrapMain('u32 n = f(256);')}', optimize: false);
+        return asm.substring(asm.indexOf('_f:'), asm.indexOf('_main:'));
+      }
+
+      expect(body('u8 f(u32 x) { return x; }'), contains('u8(...): keep the low byte'));
+      expect(body('s16 f(u32 x) { return x + 1; }'), contains('s16(...): sign-extend'));
+      for (final f in [
+        'u8 f(u32 x) { return 7; }',
+        'u8 f(u32 x) { return x & 15; }',
+        'u8 f(u32 x) { u8 a = 3; return a; }',
+        'u16 f(u32 x) { u8 a = 3; return a; }',
+        'u8 f(u32 x) { return x == 3; }',
+        'u32 f(u32 x) { return x; }',
+      ]) {
+        expect(body(f), isNot(contains('(...):')));
+      }
+    });
+
+    test('a string given to a string out[] is copied into the caller\'s', () {
+      final asm = compileSource('void f(string out[]) { out = "abc"; }\n'
+          '${wrapMain('string s[8]; f(s);')}');
+      expect(asm, contains('Copy next byte'));
+      expect(compileErrorOf('void f(string out[]) { out = "abc"; }\n${wrapMain('f("x");')}'),
+          contains("it changes its parameter 'out'"));
+    });
+
+    test('an inline function has a result of its own', () {
+      expect(
+          compileErrorOf('inline u32 one(u32 x) { return x + 1; }\n'
+              '(u32, u32) f() { u32 a = one(3); return (a, 2); }\n${wrapMain('(u32 a, _) = f();')}'),
+          isNull);
+    });
+  });
+
   group('type aliases', () {
     test('an alias is interchangeable with its type', () {
       expect(

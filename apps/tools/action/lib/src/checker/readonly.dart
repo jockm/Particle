@@ -119,7 +119,8 @@ extension _ReadOnlyParams on Checker {
       // change the caller's value; a string's is copied into
       final l = n.left;
       if (l is! VarAccessNode ||
-          f.params.any((p) => p.name == l.name && !p.isOpenArr && cleanName(p.type) == 'string')) {
+          f.params.any((p) =>
+              p.name == l.name && p.openRank == 1 && !p.isRefArray && cleanName(p.type) == 'string')) {
         target(l);
       }
     } else if (n is CompoundAssignNode) {

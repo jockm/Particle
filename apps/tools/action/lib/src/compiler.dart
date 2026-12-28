@@ -19,6 +19,8 @@
 //     check_walk.dart    the walk over every function
 //     scopes.dart        function scope and block-scoped local constants
 //     tuple_rules.dart   taking several return values
+//     err_types.dart     Err and the kinds of errors: their layout and functions
+//     err_rules.dart     errors as values: copying, passing and returning them
 //     types.dart         expression typing, sizes, constant evaluation
 //     expr_rules.dart    expression rules shared by checker and generators
 //     assign_rules.dart  what may be assigned to what
@@ -72,6 +74,8 @@ part 'checker/start_values.dart';
 part 'checker/defer_rules.dart';
 part 'checker/destroy_rules.dart';
 part 'checker/tuple_rules.dart';
+part 'checker/err_types.dart';
+part 'checker/err_rules.dart';
 part 'checker/types.dart';
 part 'checker/expr_rules.dart';
 part 'checker/assign_rules.dart';

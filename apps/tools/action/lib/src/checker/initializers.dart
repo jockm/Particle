@@ -109,6 +109,7 @@ extension _Initializers on Checker {
     }
     final info = structs[ct];
     if (info != null) {
+      if (_errKinds.contains(ct)) throw CompileError(_noErrInBraces(_q(what))).at(init.loc);
       if (init is! RecordInitNode) {
         throw CompileError("${_q(what)} is a '$ct', so its value is written {field: value, ...}")
             .at(init.loc);
@@ -319,6 +320,7 @@ extension _CreateValues on Checker {
     if (dims.isNotEmpty) {
       throw CompileError("'$shown' is an array, so its values are written in braces: {a, b, ...}");
     }
+    if (!isPtr && _errKinds.contains(type)) throw CompileError(_noErrInBraces("'$shown'"));
     if (!isPtr && structs.containsKey(type)) {
       throw CompileError("'$shown' is a '$type', so its value is written {field: value, ...}");
     }
@@ -391,6 +393,9 @@ extension _CreateValues on Checker {
     return false;
   }
 
+  String _noErrInBraces(String what) =>
+      '$what is an error, which starts as none: give it one in a statement of its own';
+
   /// `dst.copyFrom(src)`: two values of the same user-defined type, which
   /// holds no references.
   void _checkCopyFrom(CallNode call) {
@@ -408,7 +413,7 @@ extension _CreateValues on Checker {
     }
     final dt = cleanName(_getExprType(dst).$1);
     final st = cleanName(_getExprType(src).$1);
-    if (dt != st) throw CompileError("copyFrom() copies a '$dt' from a '$dt', not from a '$st'");
+    if (dt != st && !(_errKinds.contains(dt) && _errKinds.contains(st))) throw CompileError("copyFrom() copies a '$dt' from a '$dt', not from a '$st'");
     if (_holdsReferences(dt)) {
       throw CompileError("a '$dt' holds references, so it cannot be copied: the copy would be a "
           'second owner of what they refer to');

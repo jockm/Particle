@@ -36,6 +36,13 @@ const packageMark = '..';
 /// the module with `.` between the parts (`drivers.uart`).
 final Map<String, String> packageDisplayNames = {};
 
+/// What the names of the functions the compiler makes for a kind of error
+/// start with (checker/err_types.dart).
+const errorFuncMark = 'err~';
+
+/// The import path of each loaded package, by its prefix.
+final Map<String, String> packageImportPaths = {};
+
 /// [name] without the package prefix of its internal name (`init` for
 /// `drivers.uart..init`).
 String baseName(String name) {
@@ -49,7 +56,7 @@ final _packagePrefix = RegExp(r'([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\.\.(?=[A-Za-
 /// source writes it: `x~2` is `x`, and `drivers.uart..init` is `uart.init`.
 String sourceName(String name) {
   var s = name.contains(internalNameMark)
-      ? name.replaceAll(_overloadSuffix, '').replaceAll(_internalSuffix, '')
+      ? name.replaceAll(errorFuncMark, '').replaceAll(_overloadSuffix, '').replaceAll(_internalSuffix, '')
       : name;
   if (s.contains(packageMark) && packageDisplayNames.isNotEmpty) {
     s = s.replaceAllMapped(_packagePrefix, (m) {

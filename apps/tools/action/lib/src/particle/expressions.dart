@@ -1265,16 +1265,32 @@ extension _Expressions on CodeGen {
 
   /// `dst = src` for a fixed string buffer [left] of [cap] bytes: copies
   /// the characters of string [right] up to the terminator, at most
-  /// cap - 1 of them, and ends the buffer with a terminator.
-  void _genStringCopy(AstNode left, AstNode right, int cap) {
-    _emitLvalueAddr(left, 13);
+  /// cap - 1 of them, and ends the buffer with a terminator. An open string
+  /// has no [cap] here: its own is read, and 0 (a literal) takes nothing.
+  void _genStringCopy(AstNode left, AstNode right, int? cap) {
+    if (cap == null) {
+      genExpr(left, 13);
+    } else {
+      _emitLvalueAddr(left, 13);
+    }
     emit('PUSH32  R13', 'Preserve string buffer address');
     stackOffset += 4;
     genExpr(right, 1);
     if (_isRefElement(right)) _checkStoredRef(right, 1);
     emit('POP32   R13', 'Restore string buffer address');
     stackOffset -= 4;
-    emitImmediate(3, cap > 0 ? cap - 1 : 0);
+    final lblNone = cap == null ? newLabel('str_copy_none') : null;
+    if (cap == null) {
+      emit('PUSH32  R13', 'The buffer');
+      stackOffset += 4;
+      genExpr(MemberAccessNode(left, 'capacity'), 3);
+      emit('POP32   R13');
+      stackOffset -= 4;
+      emit('FBRA.Z  R3, $lblNone', 'No room at all');
+      emit('SUB     R3, 1');
+    } else {
+      emitImmediate(3, cap > 0 ? cap - 1 : 0);
+    }
     final lblLoop = newLabel('str_copy');
     final lblDone = newLabel('str_copy_done');
     emitLabel(lblLoop);
@@ -1288,6 +1304,7 @@ extension _Expressions on CodeGen {
     emit('JUMP    $lblLoop', 'Copy next byte');
     emitLabel(lblDone);
     emit('LD8     (R13), R0', 'Store null terminator');
+    if (lblNone != null) emitLabel(lblNone);
   }
 
   /// `left = right`; the value is left in R1.
@@ -1300,6 +1317,10 @@ extension _Expressions on CodeGen {
     final cap = _fixedStringCap(left);
     if (cap != null) {
       _genStringCopy(left, right, cap);
+      return;
+    }
+    if (_isOpenString(left)) {
+      _genStringCopy(left, right, null);
       return;
     }
     if (unused && left is VarAccessNode && _genIntoRegLocal(left.name, right)) return;
@@ -1736,7 +1757,7 @@ extension _Expressions on CodeGen {
       final fnT = typeOf(expr.name).name;
       if (fnTypes.containsKey(fnT)) {
         final (pTypes, _) = fnTypes[fnT]!;
-        final paramSigs = [for (final p in pTypes) ParamSig(p, false, false)];
+        final paramSigs = [for (final p in pTypes) _fnParam(p)];
         stackArea = _beginStackArgs(expr.args, paramSigs, 1);
         _genCallArgList(expr.args, paramSigs, 1, stackArea);
       } else {
@@ -1808,7 +1829,7 @@ extension _Expressions on CodeGen {
     stackOffset += 4;
     final slot = stackOffset;
     final (pTypes, _) = fnTypes[fnT]!;
-    final paramSigs = [for (final p in pTypes) ParamSig(cleanName(p), false, false)];
+    final paramSigs = [for (final p in pTypes) _fnParam(p)];
     final area = _beginStackArgs(args, paramSigs, 1);
     _genCallArgList(args, paramSigs, 1, area);
     // Load the function into R13 (using only R14, so R1-R4 keep the arguments)

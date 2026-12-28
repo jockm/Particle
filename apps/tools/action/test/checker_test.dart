@@ -649,6 +649,68 @@ void main() {
     });
   });
 
+  group('errors (AT-711, AT-740, AT-741, AT-745)', () {
+    const kinds = 'error SyntaxErr { u32 line; const string TEXT = "syntax error"; }\n'
+        'error ParseErr { SyntaxErr; u16 col; }\nerror Timeout;\n'
+        'Err f() { return ParseErr.make(line: 1, col: 2); }\n'
+        '(u32, Err) g() { return (1, Err.none); }\n'
+        'void take(Err e) { }\nvoid number(u32 n) { }\n';
+    String? inMain(String body) => checkErrorOf('${kinds}void main() { $body }\n');
+    test('what can be done with one', () {
+      for (final body in [
+        'Err e = f(); (u32 n, Err e2) = g(); (n, _) = g(); _ = g(); _ = f(); defer f();',
+        'Err e; e = Timeout.make(); take(e); take(f()); if (e.failed() || e.ok()) { }',
+        'if (f().is(SyntaxErr)) { } Err e = f(); if (e.kind == ParseErr || Timeout != e.kind) { }',
+        'ParseErr p = f().as(ParseErr); u32 n = p.line + p.col; Err e = p; n = f().as(SyntaxErr).line;',
+        'string out[20]; f().message(out); Err all[3]; all[1] = f(); all[0] = all[1];',
+      ]) {
+        expect(inMain(body), isNull);
+      }
+      expect(checkErrorOf('void main() { Err e; if (e.failed()) { } }\n'), isNull);
+    });
+    test('an error is not dropped by accident', () {
+      expect(inMain('f();'), contains("'f' returns an error, which is dropped here"));
+      expect(inMain('g();'), contains("'g' returns 2 values, one of them an error, which is dropped here"));
+      expect(inMain('u32 n = g();'), contains("'g' returns 2 values, which only (a, b) = ... takes"));
+      expect(inMain('_ = 3;'), contains("'_ = ...' drops the results of a call"));
+    });
+    test('an error is a value of its own type', () {
+      expect(inMain('Err e = 0;'), contains('no error is written Err.none'));
+      expect(inMain('take(3);'), contains("argument 1 of 'take' is an Err, not the number 3"));
+      expect(inMain('number(f());'), contains("argument 1 of 'number' is a u32, not an error"));
+      expect(inMain('ParseErr p = f();'), contains('use e.as(ParseErr)'));
+      expect(inMain('ParseErr p = Timeout.make();'), contains("'p' is a 'ParseErr', not a 'Timeout'"));
+      expect(inMain('Err e; if (e == Err.none) { }'), contains("errors are not compared with '=='"));
+      expect(inMain('Err e = Timeout.create();'), contains('not made with create()'));
+      expect(inMain('ref Err e;'), contains("leave out 'ref'"));
+      expect(checkErrorOf('${kinds}u32 h() { return f(); }\nvoid main() { }\n'), contains("'h' does not return an error"));
+      expect(checkErrorOf('${kinds}Err e = Timeout.make();\nvoid main() { }\n'), contains('a global starts with no error'));
+      expect(checkErrorOf('${kinds}Err main() { return Err.none; }\n'), contains("'main' can't return an error"));
+    });
+    test('its fields are given once, by name', () {
+      const once = "the fields of an error can't be changed";
+      expect(inMain('ParseErr p = f().as(ParseErr); p.line = 3;'), contains(once));
+      expect(inMain('ParseErr p = f().as(ParseErr); p.col += 3;'), contains(once));
+      expect(inMain('Err e = ParseErr.make(row: 3);'), contains("error 'ParseErr' has no field 'row'"));
+      expect(inMain('Err e = ParseErr.make(col: 3, col: 3);'), contains("gives 'col' twice"));
+      expect(inMain('Err e = ParseErr.make(3);'), contains('gives the fields their values by name'));
+      expect(inMain('Err e = f(); if (e.is(Nothing)) { }'), contains("'Nothing' is not a kind of error"));
+    });
+    test('what a kind can hold', () {
+      String? decl(String d) => checkErrorOf('$d\nvoid main() { }\n');
+      expect(decl('error E { u32 a; u32 b; u32 c; }'), isNull);
+      expect(decl('error E { u32 a; u32 b; u32 c; bool d; }'), contains('its fields take 13 bytes'));
+      expect(decl('error E { string s[]; }'), contains("field 's' can't be in an error"));
+      expect(decl('error E { u32 a[2]; }'), contains("field 'a' can't be in an error"));
+      expect(decl('type P { u32 x; }\nerror E { P; }'), contains("'P' is not a kind of error"));
+      expect(decl('error E { F; }\nerror F { E; }'), contains('embeds itself'));
+      expect(decl('error E { const u32 N = 3; }'), contains('the only constant of an error is its text'));
+      expect(decl('error E;\nvoid E.message() { }'), contains("'void E.message(string out[])'"));
+      expect(decl('error E;\ntype Err { u32 x; }'), contains("a type of the program can't have its name"));
+      expect(decl('type Err { u32 x; }'), isNull);
+    });
+  });
+
   // From apps/tools/test_tuple_diagnostics.py and
   // tools/test_method_fn_ptr_negatives.py, which these replace
   group('tuple and method reference errors', () {

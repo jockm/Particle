@@ -717,6 +717,9 @@ class Parser {
       }
     }
 
+    // error Name { ... } or error Name;: a kind of error
+    if (_atErrorDecl()) return _parseError();
+
     var isConst = false;
     if (peek().val == 'const') {
       consume();
@@ -833,6 +836,48 @@ class Parser {
     } else {
       return _finishVarDecl(tName, isPtr, name, isConst, isVolatile);
     }
+  }
+
+  bool _atErrorDecl() =>
+      peek().val == 'error' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' &&
+      const {'{', ';'}.contains(ahead(2).val);
+
+  /// `error Name { fields; const string TEXT = "..."; }` (AT-711). It is a
+  /// type of its own kind: err_types.dart gives it its layout.
+  TypeDefNode _parseError() {
+    final at = consume();
+    final name = consume('IDENT').val;
+    final fields = <FieldDecl>[];
+    final node = TypeDefNode(name, fields)
+      ..isError = true
+      ..loc = at.loc;
+    knownTypes.add(name);
+    if (peek().val == ';') {
+      consume();
+      return node;
+    }
+    consume('PUNCT', '{');
+    while (peek().val != '}' && peek().type != 'EOF') {
+      if (peek().val == 'const') {
+        final c = consume();
+        final type = parseType();
+        final cName = consume('IDENT').val;
+        if (type != 'string' || cName != 'TEXT') {
+          throw CompileError("${c.loc}: the only constant of an error is its text: const string TEXT = \"...\";");
+        }
+        consume('OP', '=');
+        node.errorText = parseExpr();
+        consume('PUNCT', ';');
+        continue;
+      }
+      if (peek().val == 'pub') {
+        throw CompileError("${peek().loc}: the fields of an error are seen wherever the error is; leave out 'pub'");
+      }
+      _parseField(fields);
+    }
+    consume('PUNCT', '}');
+    if (peek().val == ';') consume();
+    return node;
   }
 
   /// One parameter: `[ref] Type name[[]...]`.
@@ -1507,6 +1552,20 @@ class Parser {
       return _leaving(ReturnNode(expr), tok, 'return');
     }
 
+    // _ = f();: called for what it does, its results dropped on purpose
+    if (tok.val == '_' && ahead(1).val == '=') {
+      consume();
+      consume('OP', '=');
+      final e = parseExpr();
+      consume('PUNCT', ';');
+      if (e is! CallNode) {
+        throw CompileError("${tok.loc}: '_ = ...' drops the results of a call; there is no call here");
+      }
+      return ExprStmtNode(e)
+        ..drops = true
+        ..loc = tok.loc;
+    }
+
     // Destructuring assignment / tuple declaration: (u32 a, _) = fn(); or (a, b) = fn();
     if (tok.val == '(') {
       final savedPos = pos;
@@ -1832,9 +1891,14 @@ class Parser {
             }
           }
           consume('PUNCT', ')');
-          if (named.isNotEmpty && member != 'create') {
+          if (named.isNotEmpty && member != 'create' && member != 'make') {
             throw CompileError("${openTok.loc}: named values (field: value) are given only to "
                 "T.create(...), not to '$member'");
+          }
+          if (named.isNotEmpty && member == 'make') {
+            node = CallNode(methodCallName(member), [node, for (final (_, v) in named) v])..loc = openTok.loc;
+            callLabels[node] = [for (final (n, _) in named) n];
+            continue;
           }
 
           // Intercept dynamic allocation pseudo-constructors

@@ -109,6 +109,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **The documents' check after phase 1 (PM-761; 27 Dec 2026):** the 66 examples of the guide and the UI guide's programs compile; the status of the Action tools' and CSP roads, and the list of ParticleMan's weak areas, brought up to date.
 - **AT 2.1 - The order of evaluation (28 Dec 2026):** a statement is worked out from left to right, in both compilers (AT-739; the guide's 3.5): a value that a later part could change is held first. Older faults fixed: an assignment as a right operand gave a wrong value on Particle, and a slice's start was worked out twice.
   Key results: all tests PASS on the Mac; of the 742 programs that compile here, 8 give other code (`edit` among them), the others byte for byte as before.
+- **AT 2.2 - Tuples of any size (28 Dec 2026):** a function returns any number of values; the fifth and later come back on the caller's stack (AT-723). The number and the kinds of the targets are checked. Older faults fixed: records in a tuple, numbers kept as a `bool` through one, targets at a fixed address, and several values used as one.
+  Key results: all tests PASS on the Mac; no program that compiled before gives other code.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

@@ -249,6 +249,15 @@ class ProgramIndex {
           if (e.key != name && withoutOverload(e.key) == name) e.value
       ];
 
+  /// The types embedded in [t]. A kind of error embeds other kinds, and has
+  /// the methods of an Err.
+  List<String> _embeddedIn(String t) {
+    final d = globals[t]?.decl;
+    final own = d is TypeDefNode ? d.errorFields : null;
+    if (own != null) return [for (final f in own) if (f.isEmbedded) f.type, 'Err'];
+    return [for (final (e, _) in info?.types[t]?.embedded ?? const <(String, int)>[]) e];
+  }
+
   Map<String, Sym> methodsOf(String typeName) {
     final out = <String, Sym>{};
     void add(String t, Set<String> seen) {
@@ -256,7 +265,7 @@ class ProgramIndex {
       for (final s in globals.values) {
         if (s.kind == SymKind.method && s.container == t) out.putIfAbsent(s.name, () => s);
       }
-      for (final (embedded, _) in info?.types[t]?.embedded ?? const <(String, int)>[]) {
+      for (final embedded in _embeddedIn(t)) {
         add(embedded, seen);
       }
     }
@@ -276,7 +285,7 @@ class ProgramIndex {
       for (final f in ts.children) {
         if (f.name == field) return f;
       }
-      for (final (embedded, _) in info?.types[t]?.embedded ?? const <(String, int)>[]) {
+      for (final embedded in _embeddedIn(t)) {
         final r = find(embedded);
         if (r != null) return r;
       }
@@ -309,6 +318,14 @@ class ProgramIndex {
   // --------------------------------------------------------------------------
 
   List<Sym> _declare(AstNode d) {
+    // What the compiler makes for errors: only the methods of an Err are for
+    // the program
+    if (d is FuncDeclNode && d.inErrors) {
+      if (!d.name.startsWith('Err.')) return const [];
+      return _function(d..loc = null);
+    }
+    if (d is TypeDefNode && (d.name.contains('~') || d.name == 'Err' && globals.containsKey('Err'))) return const [];
+    if ((d is FnTypeNode || d is VarDeclNode) && (d.nodeName ?? '').startsWith('__')) return const [];
     if (d is FuncDeclNode) return _function(d);
     if (d is TypeDefNode) return [_type(d)];
     if (d is TypeAliasNode) {
@@ -399,7 +416,7 @@ class ProgramIndex {
     if (end != null) _bodyEnd[s] = end;
     if (f.body != null) {
       final locals = <Sym>[];
-      for (final p in f.params) {
+      for (final p in f.asWritten?.$3 ?? f.params) {
         if (p.name == 'this') continue;
         locals.add(_sym(p.name, SymKind.parameter, p.loc ?? f.loc,
             container: f.name,
@@ -443,7 +460,7 @@ class ProgramIndex {
       _collectLocals(n.body, fn, out, end);
     } else if (n is SwitchNode) {
       _collectLocals(n.body, fn, out, endOf(n.body));
-    } else if (n is VarDeclNode) {
+    } else if (n is VarDeclNode && !n.name.startsWith('err~')) {
       add(_variable(n, n.isConst ? SymKind.localConstant : SymKind.local, fn));
     } else if (n is TupleAssignNode) {
       for (final t in n.targets) {
@@ -466,7 +483,8 @@ class ProgramIndex {
 
   Sym _type(TypeDefNode d) {
     final s = _sym(d.name, SymKind.type, d.loc, decl: d);
-    for (final f in d.fields) {
+    for (final f in d.errorFields ?? d.fields) {
+      if (f.name.startsWith('__')) continue;
       final fs = _sym(f.name, SymKind.field, f.loc ?? d.loc,
           container: d.name,
           type: f.enumName ?? f.type,

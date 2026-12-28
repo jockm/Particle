@@ -1,0 +1,7 @@
+package deep;
+
+pub error Gone { u32 where; const string TEXT = "gone"; }
+
+pub Err look() {
+    return Gone.make(where: 8);
+}

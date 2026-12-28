@@ -644,7 +644,12 @@ extension _LlvmExpressions on LlvmGen {
     final cap = _fixedStringCap(left);
     if (cap != null) {
       final dst = _lvalue(left).$1;
-      return _V(_stringCopy(dst, right, cap), 'ptr');
+      return _V(_stringCopy(dst, right, '$cap'), 'ptr');
+    }
+    if (_isOpenString(left)) {
+      final dst = _conv(_expr(left), 'ptr').v;
+      final room = _expr(MemberAccessNode(left, 'capacity'));
+      return _V(_stringCopy(dst, right, room.v, mayBeNone: true), 'ptr');
     }
     if (left is MemberAccessNode) {
       final (addr, vol) = _lvalue(left);
@@ -688,12 +693,23 @@ extension _LlvmExpressions on LlvmGen {
   }
 
   /// Copies string [src] into the buffer at [dst] of [cap] bytes: at most
-  /// cap - 1 characters, then a terminator. Gives [dst].
-  String _stringCopy(String dst, AstNode src, int cap) {
+  /// cap - 1 characters, then a terminator. Gives [dst]. A [cap] known only
+  /// when the program runs [mayBeNone]: then nothing is written.
+  String _stringCopy(String dst, AstNode src, String cap, {bool mayBeNone = false}) {
     var p = _conv(_expr(src), 'ptr').v;
     final what = _storedRefName(src);
     if (what != null) _nullCheck(p, what);
     _strCopyUsed = true;
+    if (mayBeNone) {
+      final copy = _newBlock('copy'), done = _newBlock('copied');
+      final some = _val('icmp ne i32 $cap, 0');
+      _terminator('br i1 $some, label %$copy, label %$done');
+      _startBlock(copy);
+      _ins('call void @act.strcopy(ptr $dst, ptr $p, i32 $cap)');
+      _br(done);
+      _startBlock(done);
+      return dst;
+    }
     _ins('call void @act.strcopy(ptr $dst, ptr $p, i32 $cap)');
     return dst;
   }
@@ -889,7 +905,7 @@ extension _LlvmExpressions on LlvmGen {
       final (callee, fnT, args) = cv;
       final (pTypes, rt) = fnTypes[fnT]!;
       final fp = _conv(_expr(callee), 'ptr');
-      final sigs = [for (final p in pTypes) ParamSig(cleanName(p), false, false)];
+      final sigs = [for (final p in pTypes) _fnParam(p)];
       final ret = _retType(cleanName(rt), false);
       final argv = _argList(args, sigs);
       return _callResult(ret, 'call $ret ${fp.v}(${argv.join(', ')})', rt, false);
@@ -905,7 +921,7 @@ extension _LlvmExpressions on LlvmGen {
       String ret;
       if (fnTypes.containsKey(fnT)) {
         final (pTypes, rt) = fnTypes[fnT]!;
-        sigs = [for (final p in pTypes) ParamSig(cleanName(p), false, false)];
+        sigs = [for (final p in pTypes) _fnParam(p)];
         ret = _retType(cleanName(rt), false);
       } else {
         sigs = [for (final _ in expr.args) const ParamSig('u32', false, false)];

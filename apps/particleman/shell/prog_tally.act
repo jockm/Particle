@@ -25,6 +25,14 @@ u32 use(u32 n) {
     // The library's first call, which starts it
     (u32 e, u32 d, u32 c, u32 b, u32 a, u32 size) = tally.turn(1, 2, 3, 4, 5);
     if (a != 1 || b != 2 || c != 3 || d != 4 || e != 5 || size != 16) particleman.print("turn: wrong\n");
+    (u32 kept, Err fault) = tally.under(3, 2);
+    string why[32];
+    fault.message(why);
+    if (kept != 2 || !fault.is(tally.Full) || fault.as(tally.Full).limit != 2 || why.len != 14) {
+        particleman.print("under: wrong\n");
+    }
+    (_, fault) = tally.under(1, 2);
+    if (fault.failed()) particleman.print("under: wrong\n");
     u32 now = tally.add(v);
     string shown[] = tally.text();
     u8 label[16];

@@ -55,6 +55,20 @@ pub (u32, u32, u32, u32, u32, u32) turn(u32 a, u32 b, u32 c, u32 d, u32 e) {
     return (e, d, c, b, a, history.len);
 }
 
+// An error whose kind only the library knows: to a program it is a Full
+pub error Full {
+    u32 limit;
+}
+error Over {
+    Full;
+    const string TEXT = "over the limit";
+}
+
+pub (u32, Err) under(u32 v, u32 limit) {
+    if (v >= limit) return (limit, Over.make(limit: limit));
+    return (v, Err.none);
+}
+
 // Reads a word at an odd address: fault 14, in the library
 pub u32 fault() {
     return TallyOddRead() + total;
