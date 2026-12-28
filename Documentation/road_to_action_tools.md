@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-742. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-741 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 is next. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-743 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -618,6 +618,36 @@ On ParticleMan, `action` is one program whose subcommands run the others with `o
 
 Benchmarks (`bench` functions, run with `action test --bench`, counting cycles in psim) can come later.
 
+### 8.3 Debugging
+
+Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`; debugging Action source on Particle, in psim; and a debugger that works in ParticleMan, on a program on a worker.
+
+**Today:**
+
+| Where | What works | What is missing |
+|---|---|---|
+| `action_llvm` with LLDB or GDB (tried with LLDB 18 and GDB on Linux, `-O0`) | breakpoints by line and by function, the call stack, stepping, locals and parameters, records and the values they refer to, fixed arrays, globals | an enum's names (it shows a number); the length of a heap array or an open array parameter (it shows a pointer); a function's parameter and return types, so `finish` shows no result; nothing says what a stop in a failed check was; no tests, and optimised builds not looked at |
+| psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster | Action lines, names and variables: the compiler gives the assembler no line or variable information |
+| ParticleMan | a fault report names the function (phase 12, step 8) | everything else |
+| VS Code | syntax colours | breakpoints and stepping |
+
+**Part 1: LLDB.** Close the gaps above. The heap and open arrays, strings, `Err`, and later `List` and `Map`, get a small LLDB script that shows them as Action does. A test runs LLDB on a program and compares what it prints. From then on, a step that changes the language also brings its debug information and a line in that test.
+
+**Part 2: source on Particle.** The compiler writes which address belongs to which line, and where each variable is (a register, the stack, a fixed address) with its type; `pasm` turns that into a **debug section** of the program file, beside the names section of phase 12, or a file of its own for a bare program. p4db then takes `b file.act:12`, steps by line, shows the call stack, and prints variables. This comes before `pasm` and `psim` are ported (phases 7 and 8), so the ports have it from the start.
+
+**Part 3: the debugger program in ParticleMan** (AT-743). A program of its own, `debug`, for resident development: writing, building and debugging a program in ParticleMan itself, with no debugger on another computer. It is written in Action, on the libraries of phases 5 and 6.
+
+* `debug <program> [args]` at the shell starts the program on one worker, while the debugger runs on another. It also opens a program that has faulted, to look at what is left.
+* It shows the source, from the files beside the program, and has p4db's commands: breakpoints at a line or a function, step by line, step into and out of a function, the call stack, variables, memory and registers.
+* The program keeps the console, or gets a window of its own, so its output and the debugger's don't mix.
+* The program's worker is looked at by its stub, which reads and writes memory and registers when the kernel asks; the kernel gives the debugger calls for that.
+* It needs two free workers. Mini programs, drivers and the kernel run on core 0, which the debugger needs to keep running, so they aren't debugged this way: psim is the place for them.
+* VS Code debugs a program on the board through the same kernel calls.
+
+**What the hardware allows.** `TRAP` puts its return address in R14, which holds a function's own return address, so a `TRAP` written over an instruction would damage the program it stops. `MBOX` traps keep it in `EPC`, and leave every register alone. So the plan is a breakpoint that is a branch to itself (`FBRA` with 0, two bytes, as short as any instruction): the core waits there, with nothing changed, until core 0's `MBOX` finds it by its `EPC`. It needs no new hardware. A step is a breakpoint on the next instructions. A stop is seen at core 0's next look, not at once, and code with `DI` can't be looked at. A `BREAK` instruction, or stepping and watching memory in hardware, would be better, and would need a new bitstream; the older proposal for Parcore (Proposals/Parcore/11) describes such hardware. To check first: that a worker sees the changed instruction at once on each board (on the Pano, a store drops the line from the instruction cache).
+
+**To decide when each part starts:** the debug section's format; what an optimised program shows (the compiler keeps locals in registers, and moves small functions into their callers); the kernel's calls.
+
 ---
 
 ## 9. Plan of action
@@ -629,10 +659,12 @@ Each phase ends with something that runs and is tested.
 | 0 | **Agree.** **Done** (17 December 2026): AT-709 to AT-723 answered | No open question blocks phase 1 |
 | 1 | **Small language changes.** **Done** (27 December 2026): `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init` and `teardown`; `defer`; a type's own `destroy` (AT-738). In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
+| 2b | **Debugging, part 1: LLDB** (8.3). | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
 | 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
 | 6 | **The libraries, on ParticleMan.** The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
+| 6b | **Debugging, parts 2 and 3** (8.3): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
 | 7 | **`pasm_lint`, then `pasm`.** | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
 | 8 | **`psim`.** | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
 | 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm`. **Dynamic libraries in `action_llvm`** (`import "path" dynamic;` on macOS and Linux), with the start and the end of 4.6 | Every make target gives the same files through both; a program and a library built on the Mac, the library starting at its first call |
@@ -691,5 +723,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-739 | (27 December 2026) The parts of a statement are worked out from left to right, the left side of `=` first, as in Java, C# and Dart, in both compilers. An array element is found last, so a right side may give the array a new size |
 | AT-740 | (27 December 2026) Error kinds are compared by a number made from the kind's full name, not by the descriptor's address, so they are the same in a program and in its dynamic libraries. The compiler reports two kinds with the same number |
 | AT-741 | (27 December 2026) A call that drops an `Err` is an error; `_ = f.close();` or `(n, _) = ...` drops it on purpose |
+| AT-742 | (28 December 2026) Debugging: LLDB right after phase 2; Particle and ParticleMan after phase 6, before the tools are ported (phases 2b and 6b) |
+| AT-743 | (28 December 2026) On Particle a debugger of our own, at the command line and in VS Code, and also as a program in ParticleMan, for resident development. LLDB is for programs built with `action_llvm` |
 
 No questions are open.

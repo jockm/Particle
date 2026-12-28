@@ -53,9 +53,11 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [ ] (ACTIVE.md) Phase 2: `Err`, `onerror`, and tuples of any size.
     - [ ] AT 2.1 Statements are worked out from left to right, in both compilers (AT-739). Built; to be tested on the Mac.
     - [ ] AT 2.2 Tuples of any size. AT 2.3 `Err`. AT 2.4 `onerror`.
+  - [ ] Phase 2b: debugging, part 1: everything LLDB needs from `action_llvm`, with a test (section 8.3; AT-742).
   - [ ] Phase 3: generics: template functions, generic types, interfaces and the type switch (road_to_generics.md); `u64` and `s64` on Particle.
   - [ ] Phase 4: `action`'s subcommands, `action test`.
   - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.
+  - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
   - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler.
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
 
