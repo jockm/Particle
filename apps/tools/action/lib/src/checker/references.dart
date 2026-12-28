@@ -90,6 +90,14 @@ extension _References on Checker {
         for (final d in allDecls) {
           if (d.isRefArray) types[d.name] = TypeInfo(d.typeName, false, false, true);
         }
+        // A tuple assignment gives its targets references
+        for (final name in _tupleTargetNames(f.body!)) {
+          if (localRecords.contains(name)) {
+            refs.add(name);
+          } else if (!localNames.contains(name) && globalRecords.contains(name) && _globalRefs.add(name)) {
+            changed = true;
+          }
+        }
         final assignments = <(String, AstNode)>[];
         _collectAssignments(f.body!, assignments);
 
@@ -171,6 +179,18 @@ extension _References on Checker {
       if (left is VarAccessNode) out.add((left.name, node.right));
       _collectAssignments(node.right, out);
     }
+  }
+
+  /// The variables that the tuple assignments in [body] set.
+  Set<String> _tupleTargetNames(AstNode body) {
+    final names = <String>{};
+    rewriteTree(body, (n) {
+      if (n is TupleAssignNode) {
+        names.addAll([for (final t in n.targets) if (!t.isWildcard) t.name!]);
+      }
+      return n;
+    });
+    return names;
   }
 
   /// Names declared by local declarations, for-loop variables and tuple

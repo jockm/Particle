@@ -26,7 +26,7 @@ Full reference: `Documentation/particle_spec.md`
 | Register | Role |
 | :--- | :--- |
 | `R0` | Hardwired zero (writes discarded). |
-| `R1`-`R4` | Caller-saved. Arg slots 1-4; return value (`R1`) or tuple return (`R1`-`R4`). |
+| `R1`-`R4` | Caller-saved. Arg slots 1-4; return value (`R1`) or tuple return (`R1`-`R4`, the fifth and later on the caller's stack). |
 | `R5`-`R10` | Callee-saved (Action keeps locals and open-array ptr/len here). |
 | `R11`-`R13` | Caller-saved scratch (`R12` = library dispatch index; `R13` = compiler scratch). |
 | `R14` | Link register (`RCALL`/`RRET`), immediate accumulator, trap link, `FIFO.TRYR/TRYW` status. Clobbered by `LOAD16/24/32` and far `JUMP`. |
@@ -111,7 +111,7 @@ field       ::= [ "ref" ] type IDENT { "[" constexpr "]" } [ "[" "]" ] [ ";" ] ;
 funcproto   ::= rettype fname "(" params ")" ";" ;
 funcdecl    ::= rettype fname "(" params ")" ( ";" | block ) ;
 rettype     ::= type [ "[" "]" ]                     (* T[]: returns a heap array/string *)
-              | "(" type [ "[" "]" ] { "," type [ "[" "]" ] } ")"   (* tuple, max 4 *)
+              | "(" type [ "[" "]" ] { "," type [ "[" "]" ] } ")"   (* tuple *)
               | "ref" type "[" "]" ;
 fname       ::= IDENT [ "." IDENT ] | "string" "." IDENT ;   (* T.m: method, gets this *)
 params      ::= [ "void" | param { "," param } [ "," "..." ] ] ;  (* ... extern only *)

@@ -512,7 +512,7 @@ Fields are laid out in order, each **aligned to its size** (`u16` on 2 bytes, `u
 
 ## 1.7 Multiple return values
 
-A function can return up to four values as a tuple:
+A function can return any number of values, as a tuple:
 
 ```c
 (u32, u32) divmod(u32 a, u32 b) {
@@ -525,6 +525,8 @@ void main() {
     (u32 only_q, _) = divmod(8, 3);   // '_' discards a value
 }
 ```
+
+There is a target for each value, and `(a, b) = ...` is the only thing that takes more than one: `u32 q = divmod(17, 5);` is an error. A record comes back as a reference, which the caller owns. The first four values come back in registers and the others on the stack, so a function with four or fewer is a little faster.
 
 ## 1.8 Constants, enums and compile-time checks
 
@@ -1092,7 +1094,7 @@ You need this when you write `asm(...)` blocks or link to hand-written assembly.
 | Register | Role |
 |----------|------|
 | R0 | always zero |
-| R1–R4 | argument slots 1–4, in order. R1 holds the return value. R1–R4 hold tuple return values. |
+| R1–R4 | argument slots 1–4, in order. R1 holds the return value. R1–R4 hold the first four values of a tuple. |
 | R5–R10 | preserved (callee-saved, as in the Particle specification): compiled code keeps some locals here, and an open-array parameter's address and length, saving those it uses on entry and restoring them on return ([Road to fast Action](road_to_fast_action.md), steps 1 and 1b) |
 | R13 | compiler scratch |
 | R14 | link register (return address) and compiler scratch. The `LOAD16`/`LOAD24`/`LOAD32` and `RCALL` macros and long `JUMP`s overwrite it. |
@@ -1102,6 +1104,7 @@ You need this when you write `asm(...)` blocks or link to hand-written assembly.
 - Indirect calls through function values use `JMP Rn, R14`.
 - Scalars are passed by value. Instances of user-defined types are passed by **address**. An open array takes **two** slots: data address, then length. A method's receiver (`this`) takes the first slot.
 - **Slots 1–4** go in R1–R4. **Slots 5 and up** go on the stack: before evaluating the arguments, the caller reserves 4 bytes per extra slot below its stack pointer, with slot 5 at the lowest address, and releases the area after the call. The callee finds slot 5 just above its saved return address.
+- **Return values 1–4** come back in R1–R4. **Values 5 and up** come back on the stack: the caller reserves 4 bytes for each, just above the area of the argument slots, with value 5 at the lowest address. The callee writes them there, and the caller releases the area when it has taken the values.
 - **R5–R10 are preserved across calls**: a function that keeps a local in one saves it first and restores it before returning. Assembly routines must preserve them too. A function whose inline assembly names one of R5–R10 (or uses `XCHG`) keeps all its locals in its frame, so its `asm(...)` blocks may use them freely. Assume R1–R4 and R11–R14 are clobbered.
 - Labels: functions and globals are `_name`. Methods and static functions are `_Type.method` and lambdas `_outer.name`. A name in Action cannot contain `.`, so these never collide with a function's own name: a function may be called `Point_move` alongside the method `Point.move`. The versions of an overloaded function add `..` and their parameter types (`_twice..u8`).
 - **Trap handlers** are jumped to from their vector after `FAST_ENTER_TRAP` swaps R1–R14 with the shadow registers, so the interrupted code's registers are untouched. A handler keeps no return address of its own: it ends with `FAST_EXIT_TRAP`, which swaps the registers back and returns to the interrupted code.
@@ -1215,7 +1218,10 @@ Every error is printed as `action: error: …`. A message about the program star
 | `division by zero` | Division or remainder by a constant 0. |
 | `cannot destroy borrowed reference parameter '…'` | A parameter was freed inside the function that borrowed it. |
 | `Function signature mismatch: cannot assign …` | A function value does not match the function type. |
-| `Maximum 4 scalar return values supported` | A tuple has more than four elements. |
+| `'…' returns N values, and is given M targets` | `(a, b) = f();` needs a target for each value; `_` takes one that isn't needed. |
+| `'…' returns N values, which only (a, b) = ... takes` | A call of a function with several values was used as one value. |
+| `value N of '…' is a …, and '…' is a …` | A target can't hold the value it is given. |
+| `an inline function returns one value, or none` | An `inline` function was declared with a tuple as its result. |
 | `Tuple return arity mismatch` | `return (…)` has the wrong number of values. |
 | `The initializer of global variable '…' must be a constant expression` | A global was initialized from a non-constant. |
 | `'…' is a function value; a global starts with the name of a function, or empty` | A global (or an element or field of one) of function type was given something other than a function's name. |
@@ -2123,7 +2129,7 @@ void copyAll(u32 count) {
 - In a task, the block of a `defer` cannot pause: its locals would be gone.
 - The compiler puts a copy of the code at each way out. When it is long and there are many, put it in a function.
 
-**Tuple targets** can be `Type name` (declares a new variable), `Type name[]` (declares a heap array or string from a `T[]` result), `name` (an existing variable) or `_` (discard). There can be up to four.
+**Tuple targets** can be `Type name` (declares a new variable), `Type name[]` (declares a heap array or string from a `T[]` result), `name` (an existing variable) or `_` (discard). There is one for each value of the function, and it can hold that value: a number for a number, and otherwise the same type.
 
 **Missing return:** a function whose result type is not `void` must not run off the end of its body (Go's rule). Its last statement must be one that ends it: a `return`; `trap(0)` (reset); inline assembly, which leaves the result in R1 itself; a block that ends with one; an `if`/`else` whose branches both end with one; a `switch` with a `default` whose every case ends with one (a case may end with `continue` to fall into the next); or a `while` loop whose condition is a non-zero constant and that no `break` leaves. `trap(N)` for any other `N` does not end a function, since its handler can return.
 
@@ -2136,7 +2142,7 @@ asm ReturnType name(params);                   // routine written in assembly
 asm (T1, T2, ...) name(params);                // one returning a tuple, as an Action function does
 extern ReturnType name(params);                // C function (LLVM only, see 2.10)
 extern ReturnType name(params, ...);           // variadic C function
-(T1, T2, ...) name(params) { body }            // tuple return, up to 4
+(T1, T2, ...) name(params) { body }            // tuple return, any number of values
 T[] name(params) { body }                      // returns a heap array (string[]: a heap string)
 ref T[] name(params) { body }                  // returns a heap array of references
 inline ReturnType name(params) { body }
@@ -2180,7 +2186,7 @@ A lambda is a function value, written where one is expected: given to a variable
 - Lambdas may be written inside lambdas. A lambda cannot be `inline` or a task.
 - Messages name a lambda `lambda 'pow'`, or `lambda at main.act:12:9` when it has no name. In the debugger and the assembly it is the function `main.pow` or `main.lambda1`, named after the function it is written in.
 
-**Return values:** a scalar, reference or function value is returned in R1. Tuples return in R1 to R4. In a tuple-returning function, every `return` must give the declared number of values. In a scalar function, `return (a, b)` is an error. A function must not run off the end of its body without returning a value (see **Missing return** in [3.6](#36-statements)).
+**Return values:** a scalar, reference or function value is returned in R1. The values of a tuple are returned in R1 to R4, and the fifth and later on the caller's stack (see [2.6](#26-calling-convention-and-inline-assembly)). In a tuple-returning function, every `return` must give the declared number of values. In a scalar function, `return (a, b)` is an error. An `inline` function has one result, or none. A function must not run off the end of its body without returning a value (see **Missing return** in [3.6](#36-statements)).
 
 **Returning heap arrays:** a function declared `T[] name(...)` returns a heap array of `T` (`string[]`: a heap string; `ref T[]`: a heap array of references), and a tuple element can be `T[]` too. Returning one moves it to the caller, which owns it. Only a heap array can be returned this way: an array stored in the function's frame, and an open array parameter (borrowed from the caller), are errors, and so is `return 0` (return an empty `T a[];` instead).
 

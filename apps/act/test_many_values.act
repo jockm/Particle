@@ -1,0 +1,166 @@
+// test_many_values: functions with any number of values; the fifth and later come back on the
+// caller's stack (AT-723)
+// Passes with trap(0); fails with trap(15).
+
+type Point { s32 x; s32 y; }
+
+type BinOp = fn(u32, u32) -> u32;
+
+type Box {
+    u32 base;
+    u32 seen;
+}
+
+u32 total = 0;
+u32 g5 = 0;
+bool flag = false;
+
+(u32, u32, u32, u32, u32) five(u32 n) {
+    return (n, n + 1, n + 2, n + 3, n + 4);
+}
+
+// With arguments on the stack too
+(u32, u32, u32, u32, u32, u32, u32, u32) eight(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u32 g) {
+    u32 local = a + g;
+    return (g, f, e, d, c, b, a, local);
+}
+
+// An open array takes two argument slots
+(u32, u32, u32, u32, u32, u32) ends(u32 a[], u32 b[], u32 c[]) {
+    return (a[0], a[a.len - 1], b[0], b[b.len - 1], c[0], c[c.len - 1]);
+}
+
+(u8, s16, bool, string[], Point, u32[], s8) mixed(bool on) {
+    Point p = Point.create(x: -3, y: 4);
+    u32 list[] = u32.createArray(2);
+    list[1] = 42;
+    string text[] = "text";
+    return (200, -300, on, text, p, list, -8);
+}
+
+(u32, u32, u32, u32, u32, u32) Box.all(u32 k) {
+    this.seen += 1;
+    return (this.base, k, this.base + k, this.seen, 5, 6);
+}
+
+// Function values
+(BinOp, u32, u32, u32, BinOp) pick() {
+    return (add, 1, 2, 3, fn(u32 a, u32 b) -> u32 { return a * b; });
+}
+
+u32 add(u32 a, u32 b) {
+    return a + b;
+}
+
+// Each level has its own room for the values
+(u32, u32, u32, u32, u32, u32) down(u32 n) {
+    if (n == 0) return (1, 2, 3, 4, 5, 6);
+    (u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) = down(n - 1);
+    return (a + n, b + n, c + n, d + n, e + n, f + n);
+}
+
+// The values are worked out before the deferred code runs
+(u32, u32, u32, u32, u32, u32) deferred(u32 n) {
+    defer {
+        total += 100;
+        n = 0;
+        five(9);
+    }
+    if (n == 7) return (n, n, n, n, n, total);
+    return (n, 2, 3, 4, n + 4, n + 5);
+}
+
+Point home;
+
+(Point, Point, u32) places() {
+    return (Point.create(x: 1, y: 2), Point.create(x: 3, y: 4), 9);
+}
+
+(u32, u32, u32, u32, u32) calls() {
+    return (total, five2(1), five2(2), five2(3), five2(4));
+}
+
+u32 five2(u32 n) {
+    (_, _, _, _, u32 last) = five(n);
+    total += 1;
+    return last;
+}
+
+// A number kept as a bool is 0 or 1, and a small type keeps its low bits
+(bool, bool, u32, u32, u32, bool, u32) convert(u32 x) {
+    return (x, x - 256, x, x, x + 255, x, x);
+}
+
+void check(bool ok) {
+    if (!ok) trap(15);
+}
+
+void main() {
+    u32 before = 11;
+    (u32 a, u32 b, u32 c, u32 d, u32 e) = five(10);
+    u32 after = 22;
+    check(a == 10 && b == 11 && c == 12 && d == 13 && e == 14);
+    (e, _, a, _, g5) = five(20);
+    check(e == 20 && a == 22 && g5 == 24 && before == 11 && after == 22);
+
+    // Called for what it does: the values are dropped
+    five(1);
+    check(before == 11 && after == 22 && e == 20);
+
+    (u32 i, u32 j, u32 k, u32 l, u32 m, u32 n, u32 o, u32 p) = eight(1, 2, 3, 4, 5, 6, 7);
+    check(i == 7 && j == 6 && k == 5 && l == 4 && m == 3 && n == 2 && o == 1 && p == 8);
+
+    u32 x[3] = {1, 2, 3};
+    u32 y[2] = {4, 5};
+    u32 z[4] = {6, 7, 8, 9};
+    (i, j, k, l, m, n) = ends(x, y, z);
+    check(i == 1 && j == 3 && k == 4 && l == 5 && m == 6 && n == 9);
+
+    (u8 small, s16 low, bool on, string text[], Point at, u32 list[], s8 tiny) = mixed(true);
+    check(small == 200 && low == -300 && on && text.len == 4 && text[3] == 't' && tiny == -8);
+    check(at.x == -3 && at.y == 4 && list.len == 2 && list[1] == 42);
+    at.destroy();
+    text.destroy();
+    list.destroyArray();
+
+    // A record comes back as a reference, into a global too
+    Point near = Point.create(x: 8, y: 8);
+    near.destroy();
+    (near, home, a) = places();
+    check(near.x == 1 && near.y == 2 && home.x == 3 && home.y == 4 && a == 9);
+    near.destroy();
+    home.destroy();
+
+    Box box;
+    box.base = 30;
+    (i, j, k, l, m, n) = box.all(3);
+    check(i == 30 && j == 3 && k == 33 && l == 1 && m == 5 && n == 6);
+
+    (BinOp first, _, _, _, BinOp fifthOp) = pick();
+    check(first(3, 4) == 7 && fifthOp(3, 4) == 12);
+
+    (i, j, k, l, m, n) = down(5);
+    check(i == 16 && j == 17 && k == 18 && l == 19 && m == 20 && n == 21);
+
+    (i, j, k, l, m, n) = deferred(1);
+    check(i == 1 && j == 2 && m == 5 && n == 6 && total == 100);
+    (i, j, k, l, m, n) = deferred(7);
+    check(i == 7 && m == 7 && n == 100 && total == 200);
+
+    (bool yes, bool no, flag, u8 low8, s8 high8, bool fifth, bool sixth) = convert(256);
+    check(yes == flag && !no && yes && low8 == 0 && high8 == -1 && fifth == yes && sixth == yes);
+
+    total = 0;
+    (i, j, k, l, m) = calls();
+    check(i == 0 && j == 5 && k == 6 && l == 7 && m == 8 && total == 4);
+
+    // In a loop: the stack stays level
+    for (u32 q : 0..2000) {
+        (_, _, _, _, m) = five(q);
+        five(q);
+        if (q % 3 == 0) continue;
+        (i, _, _, _, _, _) = down(1);
+    }
+    check(m == 2003 && i == 2 && before == 11 && after == 22);
+    trap(0);
+}

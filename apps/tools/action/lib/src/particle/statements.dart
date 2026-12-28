@@ -188,42 +188,71 @@ extension _Statements on CodeGen {
       final numReturns = stmt.exprs.length;
       // Check if all return expressions are simple leaves (IntLitNode or VarAccessNode)
       // which can safely be placed directly into R1..Rn without evaluation clobbering
-      final allSimple =
+      final rets = currentFuncRet.$1 as List;
+      void asBool(int i, int reg) {
+        final (type, isPtr) = rets[i] as TupleElemType;
+        if (!isPtr) _normalizeBool(type, stmt.exprs[i], reg);
+      }
+
+      final allSimple = numReturns <= 4 &&
           stmt.exprs.every((e) => e is IntLitNode || e is VarAccessNode);
       if (allSimple) {
         for (var i = 0; i < stmt.exprs.length; i++) {
           genExpr(stmt.exprs[i], i + 1);
+          asBool(i, i + 1);
         }
       } else {
         for (var i = 0; i < stmt.exprs.length; i++) {
           genExpr(stmt.exprs[i], 1);
+          asBool(i, 1);
           emit('PUSH32  R1', 'Save tuple return elem ${i + 1}');
           stackOffset += 4;
         }
-        for (var i = numReturns - 1; i >= 0; i--) {
+        // The fifth and later: to where the caller keeps room, above the
+        // arguments that are on the stack
+        final slots = funcSignatures[currentFuncName]!.params.fold(0, (n, p) => n + p.slots);
+        for (var i = numReturns - 1; i >= 4; i--) {
+          emit('POP32   R1', 'Tuple return elem ${i + 1}');
+          stackOffset -= 4;
+          emitImmediate(14, stackOffset + ((slots > 4 ? slots - 4 : 0) + i - 4) * 4);
+          emit('ADD     R14, R15');
+          emit('ST32    (R14), R1', 'It goes back on the stack');
+        }
+        for (var i = (numReturns > 4 ? 4 : numReturns) - 1; i >= 0; i--) {
           final targetR = i + 1;
           emit('POP32   R$targetR', 'Restore tuple return into R$targetR');
           stackOffset -= 4;
         }
       }
       if (stmt.holds) {
-        _holdResult(numReturns);
+        _holdResult(numReturns > 4 ? 4 : numReturns);
         return;
       }
       emit('JUMP    ._epilogue_$currentFuncName');
     } else if (stmt is TupleAssignNode) {
-      // Save return registers if RHS is evaluated
+      // The first four values are in R1-R4, the others on top of the stack
+      final onStack = stmt.targets.length > 4 ? stmt.targets.length - 4 : 0;
+      final rets = _getExprType(stmt.expr).$1 as List;
+      _keepStackResults = onStack > 0;
       genExpr(stmt.expr, 1);
       for (var i = 0; i < stmt.targets.length; i++) {
         final target = stmt.targets[i];
         if (target.isWildcard) continue;
-        final regSrc = i + 1;
-        final name = target.name!;
-        if (target.typeName != null) {
-          types[name] = TypeInfo(target.typeName!, target.isPtr, false);
+        final regSrc = i < 4 ? i + 1 : 1;
+        if (i >= 4) {
+          emitImmediate(14, (i - 4) * 4);
+          emit('ADD     R14, R15');
+          emit('LD32    R1, (R14)', 'Value ${i + 1}, from the stack');
         }
+        final name = target.name!;
         final t = typeOf(name);
-        if (regLocals.containsKey(name)) {
+        if (cleanName((rets[i] as TupleElemType).$1) != 'bool' && !t.isPtr) {
+          _normalizeBoolResult(t.name, regSrc);
+        }
+        if (boundAddrs.containsKey(name)) {
+          _emitFixedAddr(14, boundAddrs[name]!);
+          _emitStoreTyped(14, regSrc, t.name, t.isPtr);
+        } else if (regLocals.containsKey(name)) {
           _storeLocal(name, regSrc);
         } else if (locals.containsKey(name)) {
           final offset = stackOffset - locals[name]!;
@@ -233,11 +262,16 @@ extension _Statements on CodeGen {
           } else {
             emit('LD      R14, R15');
           }
-          _emitStoreTyped(14, regSrc, t.name, t.isPtr);
+          _emitStoreTyped(14, regSrc, t.name, t.isPtr || t.isRef);
         } else if (globals.contains(name)) {
           _emitGlobalAddr(14, name);
-          _emitStoreTyped(14, regSrc, t.name, t.isPtr);
+          _emitStoreTyped(14, regSrc, t.name, t.isPtr || t.isRef);
         }
+      }
+      if (onStack > 0) {
+        emitImmediate(14, onStack * 4);
+        emit('ADD     R15, R14', 'Release stack results');
+        stackOffset -= onStack * 4;
       }
     } else if (stmt is ReturnNode) {
       final retTypeInfo = currentFuncRet;

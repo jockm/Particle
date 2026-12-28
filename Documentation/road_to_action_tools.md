@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-743 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 is next. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-743 are answered, and AT-744 is open (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -362,9 +362,18 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 
 ### 4.8 Tuples of any size
 
-**Today** a function returns at most four values, because they come back in R1 to R4 and the compiler does nothing else ("Maximum 4 scalar return values supported"). It is a limit of the compiler, not a choice. Go has none: its register ABI returns up to 9 integers in registers and the rest on the stack.
+**Built** (AT 2.2, 28 December 2026): the guide's [1.7](action-language-guide.md#17-multiple-return-values) and [2.6](action-language-guide.md#26-calling-convention-and-inline-assembly).
 
-**Decided** (AT-723): returns work as arguments already do. The first four slots come back in R1 to R4. For a fifth and later slot, the caller reserves 4 bytes each on its stack before the call, as it does for arguments 5 and up: the callee finds the area just above its arguments and writes the values there. The LLVM back end returns a structure, which LLVM already handles. A function with four values or fewer is compiled exactly as today. A four-word `Err` (4.2) needs this.
+**Before,** a function returned at most four values, because they come back in R1 to R4 and the compiler did nothing else. It was a limit of the compiler, not a choice. Go has none: its register ABI returns up to 9 integers in registers and the rest on the stack.
+
+**Decided** (AT-723): returns work as arguments already do. The first four slots come back in R1 to R4. For a fifth and later slot, the caller reserves 4 bytes each on its stack before the call, as it does for arguments 5 and up: the callee finds the area just above its arguments and writes the values there. The LLVM back end returns a structure, which LLVM already handles. A function with four values or fewer is compiled exactly as before. A four-word `Err` (4.2) needs this.
+
+Found on the way, and fixed:
+
+* `(a, b, c) = f();` with the wrong number of targets, or with a value of another kind, ended the compiler with an internal error or gave a wrong program. The number and the kinds are checked now.
+* A record in a tuple (`(P p, u32 n) = f();`) was taken for one stored in place, so its fields were wrong. It is a reference.
+* On Particle, a number kept as a `bool` through a tuple was not made 0 or 1, and a target at a fixed address (`volatile u32 R @ ...`) was not written.
+* A call of such a function used as one value (`u32 a = f();`) compiled on Particle and ended `action_llvm` with an internal error. It is an error now, as is an `inline` function with several values.
 
 ---
 
@@ -726,4 +735,16 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-742 | (28 December 2026) Debugging: LLDB right after phase 2; Particle and ParticleMan after phase 6, before the tools are ported (phases 2b and 6b) |
 | AT-743 | (28 December 2026) On Particle a debugger of our own, at the command line and in VS Code, and also as a program in ParticleMan, for resident development. LLDB is for programs built with `action_llvm` |
 
-No questions are open.
+**Open:**
+
+**AT-744** (28 December 2026): what is the result of a function with a small result type, when the value is too big for it?
+
+```c
+u8 low(u32 x) { return x; }
+u32 y = low(256);                // 256 today, in both compilers
+```
+
+A parameter of a small type keeps its low bits (`p(256)` for a `u8` gives 0 inside `p`), and so does a variable. A result doesn't, not even with several values.
+
+* **A (recommended).** The result keeps its low bits too, as in C, Go (`uint8(x)`) and for parameters here. It costs an instruction or two, and only in a function where the compiler can't see that the value fits.
+* **B.** It stays as it is, and the guide says so: write `return u8(x);`.

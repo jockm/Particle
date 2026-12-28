@@ -195,13 +195,9 @@ extension _CheckWalk on Checker {
         _checkExpr(e);
       }
     } else if (stmt is TupleAssignNode) {
+      _severalValues = stmt.expr;
       _checkExpr(stmt.expr);
-      for (final target in stmt.targets) {
-        if (target.isWildcard) continue;
-        if (target.typeName != null) {
-          types[target.name!] = TypeInfo(target.typeName!, target.isPtr, false);
-        }
-      }
+      _checkTupleAssign(stmt);
     } else if (stmt is ReturnNode && stmt.held) {
       // Its value was checked where it was worked out
     } else if (stmt is ReturnNode) {
@@ -750,6 +746,9 @@ extension _CheckWalk on Checker {
   }
 
   void _checkExprInner(AstNode expr) {
+    if (expr is CallNode && !identical(expr, _severalValues) && !identical(expr, _statementExpr)) {
+      _rejectTupleValue(expr);
+    }
     if (expr is ConvertNode) {
       _checkConvert(expr);
       return;

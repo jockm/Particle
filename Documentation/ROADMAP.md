@@ -51,8 +51,9 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [x] The documents' check at the end of phase 1 (PM-761; 27 Dec 2026).
   The phases after it (road_to_action_tools.md, section 9):
   - [ ] (ACTIVE.md) Phase 2: `Err`, `onerror`, and tuples of any size.
-    - [ ] AT 2.1 Statements are worked out from left to right, in both compilers (AT-739). Built; to be tested on the Mac.
-    - [ ] AT 2.2 Tuples of any size. AT 2.3 `Err`. AT 2.4 `onerror`.
+    - [x] AT 2.1 Statements are worked out from left to right, in both compilers (AT-739); tested on the Mac (28 Dec 2026).
+    - [ ] AT 2.2 Tuples of any size (AT-723). Built; to be tested on the Mac.
+    - [ ] AT 2.3 `Err`. AT 2.4 `onerror`.
   - [ ] Phase 2b: debugging, part 1: everything LLDB needs from `action_llvm`, with a test (section 8.3; AT-742).
   - [ ] Phase 3: generics: template functions, generic types, interfaces and the type switch (road_to_generics.md); `u64` and `s64` on Particle.
   - [ ] Phase 4: `action`'s subcommands, `action test`.

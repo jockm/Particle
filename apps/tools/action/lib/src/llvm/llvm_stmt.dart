@@ -91,14 +91,11 @@ extension _LlvmStatements on LlvmGen {
         final target = stmt.targets[i];
         if (target.isWildcard) continue;
         final name = target.name!;
-        if (target.typeName != null) {
-          types[name] = TypeInfo(target.typeName!, target.isPtr, false);
-        }
         final t = typeOf(name);
         final ev = _V(_val('extractvalue ${v.ty} ${v.v}, $i'), elems[i],
             i < elems.length && _isSignedName(cleanName(t.name)));
         final slot = _varAddr(name);
-        if (slot != null) _store(slot, ev, t.name, t.isPtr);
+        if (slot != null) _store(slot, ev, t.name, t.isPtr || t.isRef, volatile: boundAddrs.containsKey(name));
       }
     } else if (stmt is ReturnNode && stmt.held) {
       _terminator(_heldResults.removeLast());

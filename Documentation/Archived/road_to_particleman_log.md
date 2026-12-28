@@ -107,6 +107,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Kernel fix - calls kept while ThinServer is busy (27 Dec 2026):** their words shared 4 KB, given back only when none was kept; with two programs and a mini program always writing files, every other program stood still (since 12.12). Each has memory of its own now. `net_test.py`'s server survives a reset connection, and the tests start ThinServer minimized.
   Key results: `test-particleman` PASS on the Mac; on the Pano, 471 beats beside three programs writing 2 KB blocks without a pause, `async: good` three times.
 - **The documents' check after phase 1 (PM-761; 27 Dec 2026):** the 66 examples of the guide and the UI guide's programs compile; the status of the Action tools' and CSP roads, and the list of ParticleMan's weak areas, brought up to date.
+- **AT 2.1 - The order of evaluation (28 Dec 2026):** a statement is worked out from left to right, in both compilers (AT-739; the guide's 3.5): a value that a later part could change is held first. Older faults fixed: an assignment as a right operand gave a wrong value on Particle, and a slice's start was worked out twice.
+  Key results: all tests PASS on the Mac; of the 742 programs that compile here, 8 give other code (`edit` among them), the others byte for byte as before.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
