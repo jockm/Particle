@@ -12,7 +12,7 @@ Without THINSRV (empty) the test says it was skipped and passes. Otherwise:
      then 5,000 bytes of 'a' to 'z' over and over); out.txt is removed.
      WORK_DIR/thinsrv.toml: thinsrv on 127.0.0.1 at a free port, its one
      client 127.0.0.1, that folder, writable;
-  2. thinsrv starts (it opens its window), and must answer a SERVER_HELLO;
+  2. thinsrv starts (its window minimized; with --interactive, open), and must answer a SERVER_HELLO;
   3. psim runs CLUSTER_JSON (StubOS on core 0, the I/O core, the workers),
      typing set ip, set port and boot thinsrv at StubOS's prompt;
   4. the console must say each LINE, in order, and each --present TEXT
@@ -62,7 +62,7 @@ def make_root(work, os_image):
     return root
 
 
-def write_config(work, root, port):
+def write_config(work, root, port, minimized=True):
     toml = work / "thinsrv.toml"
     toml.write_text(
         "# Written by apps/particleman/kernel/files_test.py for one run\n"
@@ -71,6 +71,7 @@ def write_config(work, root, port):
         f'default_root_dir = "{root.resolve()}"\n'
         "default_read_only = false\n"
         'server_name = "ParticleMan kernel test"\n'
+        f"start_minimized = {str(minimized).lower()}\n"
         "\n"
         "[[clients]]\n"
         'ip = "127.0.0.1"\n'
@@ -173,7 +174,7 @@ def main(argv):
         (root / dest).parent.mkdir(parents=True, exist_ok=True)
         (root / dest).write_bytes(Path(src).read_bytes())
     port = free_port()
-    toml = write_config(work, root, port)
+    toml = write_config(work, root, port, minimized=not interactive)
     print(f"thinsrv: {thinsrv} --config {toml} (127.0.0.1:{port}), files in {root}")
     server = subprocess.Popen([thinsrv, "--config", str(toml.resolve())], cwd=work)
     try:

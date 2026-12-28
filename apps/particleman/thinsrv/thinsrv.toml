@@ -14,6 +14,7 @@ enforce_allowlist = true
 default_root_dir = "./build/particleman/thinsrv_root"
 default_read_only = true
 server_name = "ParticleMan (psim)"
+# start_minimized = true                # Its window minimized; or: thinsrv --minimized
 
 # psim's UDP device sends from 127.0.0.1
 [[clients]]

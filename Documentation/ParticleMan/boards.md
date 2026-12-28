@@ -211,6 +211,8 @@ make particleman-pano-tree
 /Volumes/Sidcar/Projects/StuffLabs/ThinServer/target/debug/thinsrv --config apps/particleman/thinsrv/thinsrv_lan.toml
 ```
 
+Add `--minimized` to start it with its window minimized. `start_minimized = true` in the `.toml` file does the same, every time.
+
 **5. Load the board and open its console,** in a second terminal. Without a new bitstream, leave out `make pano-prog` and press the board's button once the console is open.
 
 ```

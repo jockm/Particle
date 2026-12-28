@@ -9,7 +9,7 @@ Otherwise it (PM-630):
   1. puts PARTICLE_OS in WORK_DIR/root, and writes WORK_DIR/thinsrv.toml:
      thinsrv on 127.0.0.1 at a free port, its one client 127.0.0.1, reading
      that folder only;
-  2. starts thinsrv with it (it opens its window), and waits until it
+  2. starts thinsrv with it (its window minimized), and waits until it
      answers a SERVER_HELLO;
   3. runs StubOS and the I/O core (CLUSTER_JSON) twice:
      a. with ip set: set ip=127.0.0.1, set port=N, boot thinsrv;
@@ -50,6 +50,7 @@ def write_config(work, port):
         f'default_root_dir = "{root.resolve()}"\n'
         "default_read_only = true\n"
         'server_name = "ParticleMan boot test"\n'
+        "start_minimized = true\n"
         "\n"
         "[[clients]]\n"
         'ip = "127.0.0.1"\n'

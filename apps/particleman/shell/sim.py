@@ -85,7 +85,7 @@ def main(argv):
         shutil.rmtree(root)
     shutil.copytree(tree, root)
     port = free_port()
-    toml = write_config(work, root, port)
+    toml = write_config(work, root, port, minimized=False)     # Its windows are yours
     print(f"thinsrv: {thinsrv} --config {toml} (127.0.0.1:{port}), files in {root}")
     server = subprocess.Popen([thinsrv, "--config", str(toml.resolve())], cwd=work)
     try:

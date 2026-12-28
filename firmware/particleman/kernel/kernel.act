@@ -6205,10 +6205,12 @@ u32 lateLen = 0;
 // kill's that need ThinServer: 1, or 2 for --force
 u32 killLater[20];
 bool killsLater = false;
-// A worker's calls kept for later: their words after one another in keptCall
-const u32 KeptCallWords = 1024;
-u32 keptCall[1024];
-u32 keptUsed = 0;
+// A worker's calls kept for later. The words of each are in memory of its own
+// from the heap: a call must never wait because the others' words take the
+// room, or programs that keep ThinServer busy would stop everyone else.
+// keptSpare is the memory for the next one (0: none)
+const u32 KeptCallBytes = 2048;         // As reqWords
+u32 keptSpare = 0;
 u32 keptCalls = 0;
 u32 keptOrder = 0;
 u32 callOrder[16];                      // 0: none kept
@@ -6216,7 +6218,7 @@ u32 callHead[16];
 u32 callA2[16];
 u32 callA3[16];
 u32 callA4[16];
-u32 callAt[16];
+u32 callAt[16];                         // Where its words are (0: it has none)
 u32 callWords[16];
 
 // Whether handle slot `s` (0: none) is ThinServer's
@@ -6266,12 +6268,14 @@ void keepCall(u32 core, u32 head, u32 a2, u32 a3, u32 a4, u32 kept) {
     callA2[core] = a2;
     callA3[core] = a3;
     callA4[core] = a4;
-    callAt[core] = keptUsed;
+    callAt[core] = 0;
     callWords[core] = kept;
+    if (kept == 0) return;
+    callAt[core] = keptSpare;
+    keptSpare = 0;
     for (u32 i : 0..kept) {
-        keptCall[keptUsed + i] = reqWords[i];
+        poke32(callAt[core] + i * 4, reqWords[i]);
     }
-    keptUsed = keptUsed + kept;
 }
 
 // Worker `core` has no call kept any more
@@ -6279,7 +6283,13 @@ void dropCall(u32 core) {
     if (!isWorker(core) || callOrder[core] == 0) return;
     callOrder[core] = 0;
     keptCalls = keptCalls - 1;
-    if (keptCalls == 0) keptUsed = 0;
+    if (callAt[core] == 0) return;
+    if (keptSpare == 0) {
+        keptSpare = callAt[core];
+    } else {
+        HwFree(callAt[core]);
+    }
+    callAt[core] = 0;
 }
 
 // Serves the call that was kept first
@@ -6291,7 +6301,7 @@ void serveKept() {
     if (first == 0) return;
     u32 kept = callWords[first];
     for (u32 i : 0..kept) {
-        reqWords[i] = keptCall[callAt[first] + i];
+        reqWords[i] = peek32(callAt[first] + i * 4);
     }
     dropCall(first);
     u32 head = callHead[first];
@@ -6311,11 +6321,14 @@ void lateKills() {
     }
 }
 
-// The requests that came, but for those of new processes, and those there is
-// no room to keep: they stay in pending
+// The requests that came, but for those of new processes, and those that come
+// when core 0 has no memory left to keep one: they stay in pending
 void serveMeanwhile() {
     for (u32 core : FirstWorker..lastWorker + 1) {
-        if (keptUsed + 512 > KeptCallWords) return;
+        if (keptSpare == 0) {
+            keptSpare = HwAlloc(KeptCallBytes);
+            if (keptSpare == 0) return;
+        }
         HwMask();
         u32 notify = pending[core];
         bool now = notify != 0 && (notify & abi.PmNotifyKindMask) == abi.PmNotifyKindRequest &&

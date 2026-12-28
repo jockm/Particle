@@ -47,6 +47,7 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [x] AT 1.4 Package `init` and `teardown` (AT-735 to AT-737); tested on the Mac and the Pano (27 Dec 2026).
   - [ ] AT 1.5 `defer` (AT-713). Built; to be tested on the Mac. `onerror` moves to phase 2: it needs `Err`.
   - [ ] AT 1.5b A type's own `destroy` (AT-738), and faults found on the way: destroying a value stored in place, `+=` through a stored reference, a call in an index run twice. Built; to be tested on the Mac.
+  - [ ] Kernel fix: calls kept while ThinServer is busy no longer fill their memory and stop the other programs (since 12.12); and the tests start ThinServer minimized. Built; to be tested on the Mac and the board.
   - [ ] (ACTIVE.md) The documents' check at the end of phase 1 (PM-761).
   The phases after it (road_to_action_tools.md, section 9):
   - [ ] Phase 2: `Err`, `onerror`, and tuples of any size.

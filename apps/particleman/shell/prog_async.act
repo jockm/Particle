@@ -7,6 +7,8 @@
 //   prog_async slow NAME   writes, reads, checks and deletes /boot/test/NAME.dat
 //                          until /boot/test/end is there; then the result
 //                          goes to /boot/test/NAME.txt
+//   prog_async big NAME    the same, but writes the largest blocks a call
+//                          takes, one after another
 // The makefile also builds it as a mini program, a task in core 0, with
 // ModuleMain in place of main.
 package main;
@@ -126,7 +128,33 @@ u32 once(string name, u32 seed) {
     return 0;
 }
 
-u32 slow(string name) {
+// One round of `big`: as once(), with BigWrites blocks of BigBytes
+const u32 BigBytes = 2048;
+const u32 BigWrites = 8;
+
+u32 onceBig(string name, u32 seed) {
+    setPath(name, ".dat");
+    (u32 h, u32 e) = particleman.open(path, abi.PmOpenCreate);
+    if (e != abi.DeviceErrNone) return 1;
+    fill(BigBytes, seed);
+    for (u32 i : 0..BigWrites) {
+        (u32 n, u32 we) = particleman.writeFile(h, buf[0..BigBytes], BigBytes);
+        if (we != abi.DeviceErrNone || n != BigBytes) return 2;
+    }
+    if (particleman.close(h) != abi.DeviceErrNone) return 3;
+    (h, e) = particleman.open(path, 0);
+    if (e != abi.DeviceErrNone) return 4;
+    (u32 got, u32 re) = particleman.readFile(h, back[0..BigBytes]);
+    if (re != abi.DeviceErrNone || got == 0 || got > BigBytes) return 5;
+    for (u32 i : 0..got) {
+        if (buf[i] != back[i]) return 6;
+    }
+    if (particleman.close(h) != abi.DeviceErrNone) return 7;
+    if (particleman.delete(path) != abi.DeviceErrNone) return 8;
+    return 0;
+}
+
+u32 slow(string name, bool big) {
     const string good = "async: good\n";
     const string bad = "async: BAD 0\n";
     u32 at = 0;
@@ -134,7 +162,11 @@ u32 slow(string name) {
     while (at == 0) {
         (_, u32 e) = particleman.meta("/boot/test/end", back);
         if (e == abi.DeviceErrNone) break;
-        at = once(name, seed);
+        if (big) {
+            at = onceBig(name, seed);
+        } else {
+            at = once(name, seed);
+        }
         seed = seed + 1;
     }
     setPath(name, ".txt");
@@ -159,6 +191,7 @@ u32 slow(string name) {
 u32 main() {
     u32 n = text.args(args);
     if (n == 2 && args[1].equals("beat")) return beat();
-    if (n == 3 && args[1].equals("slow")) return slow(args[2]);
+    if (n == 3 && args[1].equals("slow")) return slow(args[2], false);
+    if (n == 3 && args[1].equals("big")) return slow(args[2], true);
     return 0xBAD;
 }

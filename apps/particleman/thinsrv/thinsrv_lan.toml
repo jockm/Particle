@@ -30,3 +30,4 @@ enforce_allowlist = false
 default_root_dir = "./build/panog2/boot_tree"
 default_read_only = false
 server_name = "ParticleMan (Pano G2)"
+# start_minimized = true                # Its window minimized; or: thinsrv --minimized

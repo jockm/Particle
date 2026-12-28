@@ -179,6 +179,9 @@ make particleman-sim THINSRV=../ThinServer/target/debug/thinsrv   # boots to the
 make test-particleman THINSRV=../ThinServer/target/debug/thinsrv  # every ParticleMan test
 ```
 
+The tests start ThinServer with its window minimized; `make particleman-sim` leaves it
+open, as programs with a window show it there.
+
 At the shell, `ls /boot/prog` lists the programs, `man intro` shows a manual page, and
 Ctrl-] stops the simulator. You can set `THINSRV` once in `local.mk` (see
 `local.mk.example`).

@@ -21,6 +21,7 @@ longer true. No code.
 
 ## Current State / Blockers
 - AT 1.5 (`defer`) and AT 1.5b (a type's own `destroy`, AT-738): built, in both compilers; to be tested on the Mac.
+- Kernel fix (kept calls, kernel.md 6.3) and ThinServer started minimized by the tests: built; to be tested on the Mac and the board.
 - To watch: in `r[f()].arr[g()] = x`, Particle works out `g()` first and LLVM `f()` first. The guide doesn't promise an order yet.
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.

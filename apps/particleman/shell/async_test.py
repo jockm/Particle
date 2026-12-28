@@ -143,24 +143,24 @@ class Relay:
             self.queue = keep
 
 
-def case(sim, relay, root, name, workers, beater):
+def case(sim, relay, root, name, workers, beater, how="slow", held=HELD):
     """`workers` in the background on files; `beater` goes on meanwhile"""
     print(f"--- {name}")
     end = root / "test" / "end"
     if end.exists():
         end.unlink()
     for i, w in enumerate(workers):
-        sim.type(f"& {w} slow s{i}\n")
+        sim.type(f"& {w} {how} s{i}\n")
         sim.expect("> ")
     sim.type(f"{beater} beat\n")
     sim.expect("beat 3\n")
     relay.held = relay.stuck = 0
     relay.mode = "beats"
     limit = time.time() + TIMEOUT
-    while relay.held < HELD and relay.stuck < 2 and time.time() < limit:
+    while relay.held < held and relay.stuck < 2 and time.time() < limit:
         time.sleep(0.05)
     print(f"answers held for {BEATS} beats: {relay.held}, without them: {relay.stuck}")
-    if relay.stuck or relay.held < HELD:
+    if relay.stuck or relay.held < held:
         raise AssertionError("the foreground program stood still while a call waited for ThinServer")
     sim.type("x")
     sim.expect("beat: key 120\n")
@@ -282,6 +282,9 @@ def run(psim, cluster, port, root):
         case(sim, relay, root, "a mini program waits, a program goes on", [MOD], PROG)
         case(sim, relay, root, "a mini program waits, a mini program goes on", [MOD], MOD)
         case(sim, relay, root, "three wait in turn, a program goes on", [PROG, MOD, PROG], PROG)
+        # The words of the calls that wait fill the most memory they can
+        case(sim, relay, root, "three write large blocks in turn, a program goes on",
+             [PROG, MOD, PROG], PROG, "big", 30)
         stops(sim, relay, root)
         busy_task(sim, relay, root)
         conn = f"/device/thinsrv/net/tcp/127.0.0.1/{tcp(dribble)}"

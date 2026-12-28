@@ -557,6 +557,10 @@ of them need [ThinServer](https://github.com/jockm/ThinServer), cloned and built
 beside this project; without `THINSRV` those are skipped. You can set `THINSRV`
 once in `local.mk` (see `local.mk.example`). `make particleman-help` lists each test.
 
+The tests start ThinServer with its window minimized (`start_minimized = true` in the
+configuration they write), so it doesn't come up over your work. This needs a ThinServer
+that knows the setting; an older one ignores it and opens its window.
+
 ### Several test targets at once
 
 `./runtest` runs make targets one after another. It prints one line for each that
