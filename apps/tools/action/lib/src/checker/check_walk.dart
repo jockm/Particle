@@ -191,8 +191,10 @@ extension _CheckWalk on Checker {
         _checkConstFits(stmt.exprs[i], rtName, rtPtr,
             "return value ${i + 1} of ${_shownFunc(currentFuncName)}");
       }
-      for (final e in stmt.exprs) {
-        _checkExpr(e);
+      for (var i = 0; i < stmt.exprs.length; i++) {
+        _checkExpr(stmt.exprs[i]);
+        final (type, isPtr) = retTypes[i] as TupleElemType;
+        stmt.exprs[i] = _asResult(stmt.exprs[i], type, isPtr);
       }
     } else if (stmt is TupleAssignNode) {
       _severalValues = stmt.expr;
@@ -220,6 +222,7 @@ extension _CheckWalk on Checker {
         _checkConstFits(stmt.expr, retTypeInfo.$1, retTypeInfo.$2,
             "return value of ${_shownFunc(currentFuncName)}");
         _checkExpr(stmt.expr!);
+        stmt.expr = _asResult(stmt.expr!, retTypeInfo.$1, retTypeInfo.$2);
       }
     } else if (stmt is IfNode) {
       // A constant condition selects one branch; the other is left out
@@ -1029,6 +1032,12 @@ extension _CheckWalk on Checker {
       _checkExpr(right);
       return;
     }
+    if (_isOpenString(left)) {
+      _checkStringSource(right, 1 << 32, _targetName(left));
+      _checkExpr(left);
+      _checkExpr(right);
+      return;
+    }
     if (_isRefElement(left)) _checkRefElementAssignment(left as ArrayAccessNode, right);
     if (left is VarAccessNode || left is MemberAccessNode || left is ArrayAccessNode) {
       final (lt, lp) = _getExprType(left);
@@ -1111,7 +1120,7 @@ extension _CheckWalk on Checker {
         throw CompileError("'${_exprText(callee)}' returns nothing, so its call has no value to use");
       }
       _checkArgCount(_exprText(callee), args.length, fn.$1.length);
-      _checkCallArgList(args, [for (final p in fn.$1) ParamSig(cleanName(p), false, false)]);
+      _checkCallArgList(args, [for (final p in fn.$1) _fnParam(p)]);
       _checkExpr(callee);
       return;
     }
@@ -1228,7 +1237,7 @@ extension _CheckWalk on Checker {
       if (fnTypes.containsKey(fnT)) {
         final (pTypes, _) = fnTypes[fnT]!;
         _checkArgCount(expr.name, expr.args.length, pTypes.length);
-        _checkCallArgList(expr.args, [for (final p in pTypes) ParamSig(p, false, false)]);
+        _checkCallArgList(expr.args, [for (final p in pTypes) _fnParam(p)]);
       } else {
         for (var i = 0; i < expr.args.length && i < 4; i++) {
           _checkExpr(expr.args[i]);
@@ -1293,6 +1302,10 @@ extension _CheckWalk on Checker {
       if (_chanScalars.contains(t)) return 1;
       final td = _typeDefs[t];
       if (td == null || seen.contains(t)) {
+        if (t == _errKindFn) {
+          throw CompileError("a channel of ${sourceName(elem)}: an error is known by an address, "
+              "which means nothing to another core, so it can't be sent; send a number");
+        }
         throw CompileError("a channel of $elem: a message is a scalar (u8 to u32, s8 to s32, bool) or a "
             "type of them; '$t' is not");
       }

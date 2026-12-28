@@ -40,6 +40,9 @@ class _LocalConstState {
 /// The scope of the function an inline function is expanded into, saved
 /// while the inline body is walked.
 class _CallerScope {
+
+  /// The caller's own result type ([Checker.currentFuncRet]).
+  (Object?, bool) result = (null, false);
   final Map<String, int> locals;
   final Map<String, TypeInfo> types;
   final Map<String, List<int>> arrayDims;
@@ -176,7 +179,9 @@ extension _Scopes on Checker {
         Set.of(borrowedParams),
         affineState,
         _hiddenCallerNames,
-        _hideLocalConsts());
+        _hideLocalConsts())
+      ..result = currentFuncRet;
+    currentFuncRet = (cleanType(func.retType), func.retPtr);
     // The caller's names, which the inline body may not use
     _hiddenCallerNames = {..._hiddenCallerNames, ...locals.keys, ...saved.consts.values.keys}
       ..removeWhere((n) => n.contains(RegExp(r'~(len\d*|end)$')));
@@ -201,6 +206,7 @@ extension _Scopes on Checker {
   }
 
   void _leaveInlineBody(_CallerScope s) {
+    currentFuncRet = s.result;
     locals = s.locals;
     types = s.types;
     arrayDims

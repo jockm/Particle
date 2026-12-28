@@ -70,7 +70,10 @@ extension _Defers on Parser {
     final out = <BlockNode>[];
     for (final d in defers.reversed) {
       pos = d.start;
-      out.add(BlockNode([_in(_FrameKind.deferred, parseStatement)])
+      final s = _in(_FrameKind.deferred, parseStatement);
+      // `defer f.close();` has nowhere to give an error to
+      if (s is ExprStmtNode) s.drops = true;
+      out.add(BlockNode([s])
         ..defer = d
         ..deferExit = exit
         ..loc = d.loc);

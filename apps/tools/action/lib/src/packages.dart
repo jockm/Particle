@@ -142,7 +142,9 @@ List<Token> rewritePackageTokens(List<Token> tokens,
     if (t.val == '{' && t.type == 'PUNCT') {
       depth++;
       // type Name {   (out ends with: type, Name)
-      if (out.length >= 2 && out[out.length - 2].val == 'type' && out[out.length - 2].type == 'KEYWORD') {
+      final opens = out.length >= 2 ? out[out.length - 2] : null;
+      if (opens?.val == 'type' && opens?.type == 'KEYWORD' ||
+          depth == 1 && opens?.val == 'error' && opens?.type == 'IDENT') {
         typeBodies.add(depth);
       }
       out.add(t);

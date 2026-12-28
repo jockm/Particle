@@ -1,0 +1,246 @@
+// test_errors: Err and kinds of errors (AT-711, AT-740, AT-741, AT-745)
+// Passes with trap(0); fails with trap(15).
+
+error IoErr {
+    u32 detail;
+    const string TEXT = "input or output failed";
+};
+error NotFound { IoErr; const string TEXT = "not found"; }
+error SyntaxErr { u32 line; const string TEXT = "syntax error"; };
+error ParseErr {
+    SyntaxErr;
+    u16 col;
+    u16 file;
+    const string TEXT = "cannot parse";
+};
+error Timeout;
+error Quiet { SyntaxErr; }
+enum Mode : u8 { SLOW, FAST }
+error Small { u8 a; bool b; s16 c; Mode m; s8 d; }
+// Two kinds in one: NotFound's fields come second
+error BadPath { Timeout; SyntaxErr; NotFound; u8 extra; }
+error Loud { u32 code; const string TEXT = "not this"; }
+
+void Loud.message(string out[]) {
+    out = "loud 0";
+    out[5] = u8(48 + this.code);
+}
+error Louder { Loud; }
+
+type Job {
+    u32 n;
+    Err e;
+    Err many[2];
+}
+
+Err last;
+u32 calls = 0;
+
+(u32, Err) digits(string s) {
+    if (s.len == 0) return (0, Timeout.make());
+    u32 n = 0;
+    for (u32 i : 0..s.len) {
+        if (s[i] < 48 || s[i] > 57) return (n, ParseErr.make(line: 1, col: i + 1));
+        n = n * 10 + s[i] - 48;
+    }
+    return (n, Err.none);
+}
+
+Err check(u32 n) {
+    calls += 1;
+    if (n == 0) return Err.none;
+    if (n == 1) return NotFound.make(detail: 77);
+    if (n == 2) return check(1);
+    Err e = Timeout.make();
+    return e;
+}
+
+(u32, u32, Err, string[], u32, u32, Err) lots(u32 a, u32 b, u32 c, u32 d, u32 e) {
+    string s[] = "text";
+    return (a, b, Timeout.make(), s, d, e, SyntaxErr.make(line: c));
+}
+
+(Err, Err) two(u32 n) {
+    return (check(n), check(n + 1));
+}
+
+// The first value is worked out before the call changes it
+(u32, Err) inOrder() {
+    calls = 5;
+    return (calls, check(1));
+}
+
+Err keep(Err e, u32 n) {
+    if (n > 0) e = Timeout.make();
+    return e;
+}
+
+// The parameter stays as it was passed, though the global changes
+bool same(Err e) {
+    last = Timeout.make();
+    return e.is(NotFound);
+}
+
+Err deferred(u32 n) {
+    Err e = check(n);
+    defer {
+        e = Timeout.make();
+        calls = 100;
+    }
+    if (n == 1) return e;
+    return Err.none;
+}
+
+type Try = fn(u32) -> Err;
+
+Err apply(Try t, u32 n) {
+    return t(n);
+}
+
+ParseErr exact(u32 line) {
+    return ParseErr.make(line: line, file: 9);
+}
+
+type Reader { u32 pos; Err bad; }
+
+Err Reader.step() {
+    this.pos += 1;
+    if (this.pos > 2) this.bad = SyntaxErr.make(line: this.pos);
+    return this.bad;
+}
+
+inline Err inl(u32 n) {
+    if (n == 3) return Timeout.make();
+    return Err.none;
+}
+
+void expect(bool ok) {
+    if (!ok) trap(15);
+}
+
+void says(Err e, string want) {
+    string got[40];
+    e.message(got);
+    expect(got.len == want.len);
+    for (u32 i : 0..got.len) {
+        expect(got[i] == want[i]);
+    }
+}
+
+void main() {
+    // None, and one with no value
+    Err none;
+    expect(none.ok() && !none.failed() && !none.is(IoErr) && !(none.kind == Timeout));
+    expect(Err.none.ok());
+
+    (u32 n, Err e) = digits("120");
+    expect(n == 120 && e.ok());
+    (n, e) = digits("12x");
+    expect(n == 12 && e.failed());
+    expect(e.is(ParseErr) && e.is(SyntaxErr) && !e.is(IoErr) && !e.is(Timeout));
+    expect(e.kind == ParseErr && e.kind != SyntaxErr);
+    ParseErr p = e.as(ParseErr);
+    expect(p.line == 1 && p.col == 3 && p.file == 0);
+    expect(e.as(SyntaxErr).line == 1);
+    says(e, "cannot parse");
+    (_, e) = digits("");
+    expect(e.kind == Timeout);
+    says(e, "Timeout");
+    says(none, "no error");
+
+    e = check(2);
+    expect(e.is(NotFound) && e.is(IoErr) && e.kind == NotFound && e.as(IoErr).detail == 77);
+    says(e, "not found");
+    expect(check(3).failed() && check(0).ok() && check(1).as(NotFound).detail == 77);
+    _ = check(1);
+    if (check(3).failed() && check(0).failed()) trap(15);
+
+    // Text from a kind it embeds, and a method
+    says(Quiet.make(line: 3), "syntax error");
+    says(Loud.make(code: 7), "loud 7");
+    Louder l = Louder.make(code: 4);
+    says(l, "loud 4");
+    string tiny[6];
+    e.message(tiny);
+    expect(tiny.len == 5 && tiny[4] == 'f');
+
+    Small s = Small.make(d: -5, a: 200, c: -300, m: FAST, b: true);
+    expect(s.a == 200 && s.b && s.c == -300 && s.m == FAST && s.d == -5);
+    BadPath b = BadPath.make(extra: 3, detail: 1000, line: 12);
+    e = b;
+    expect(e.is(NotFound) && e.is(IoErr) && e.is(Timeout) && e.is(SyntaxErr) && !e.is(ParseErr));
+    expect(e.as(IoErr).detail == 1000 && e.as(SyntaxErr).line == 12 && e.as(NotFound).kind == NotFound);
+    expect(e.as(BadPath).extra == 3);
+    says(e, "syntax error");
+
+    // Copies are values of their own
+    Err copy = e;
+    e = Err.none;
+    expect(copy.is(BadPath) && e.ok());
+    p = exact(5);
+    e = p;
+    p = exact(6);
+    expect(e.as(ParseErr).line == 5 && p.line == 6 && p.file == 9);
+    e = e.as(SyntaxErr);
+    expect(e.kind == SyntaxErr && e.as(SyntaxErr).line == 5);
+    e = ParseErr.make(line: e.as(SyntaxErr).line + 1);
+    expect(e.as(ParseErr).line == 6);
+
+    (u32 a, u32 c, Err e1, string t[], u32 d, u32 f, Err e2) = lots(1, 2, 3, 4, 5);
+    expect(a == 1 && c == 2 && d == 4 && f == 5 && e1.kind == Timeout && e2.as(SyntaxErr).line == 3);
+    expect(t.len == 4);
+    t.destroy();
+    (e1, e2) = two(0);
+    expect(e1.ok() && e2.is(NotFound));
+    (e1, _) = two(1);
+    expect(e1.is(NotFound));
+    (n, e) = inOrder();
+    expect(n == 5 && calls == 6 && e.failed());
+
+    e = NotFound.make(detail: 8);
+    e1 = keep(e, 1);
+    expect(e1.kind == Timeout && e.is(NotFound));
+    e = keep(e, 1);
+    expect(e.kind == Timeout);
+    last = check(1);
+    expect(same(last) && last.kind == Timeout);
+
+    e = deferred(1);
+    expect(e.is(NotFound) && calls == 100);
+    expect(deferred(3).ok());
+
+    // In fields, elements, globals and function values
+    Job j;
+    j.e = check(1);
+    j.many[1] = j.e;
+    j.many[0] = Timeout.make();
+    expect(j.many[1].is(NotFound) && j.many[0].is(Timeout) && j.e.as(IoErr).detail == 77);
+    Job h = Job.create(n: 4);
+    expect(h.e.ok());
+    h.many[j.n + 1] = j.many[1];
+    last = h.many[1];
+    expect(last.is(NotFound) && same(h.many[1]));
+    h.destroy();
+    Try check2 = check;
+    expect(check2(1).is(NotFound));
+    e = check2(3);
+    expect(e.is(Timeout) && apply(check, 1).is(NotFound));
+    e = apply(fn(u32 x) -> Err { return SyntaxErr.make(line: x); }, 41);
+    expect(e.as(SyntaxErr).line == 41);
+
+    Reader r;
+    expect(r.step().ok() && r.step().ok());
+    e = r.step();
+    expect(e.as(SyntaxErr).line == 3 && r.bad.failed());
+    expect(inl(3).failed() && inl(2).ok());
+    e = inl(3);
+    expect(e.is(Timeout));
+
+    for (u32 i : 0..2000) {
+        Err x;
+        expect(x.ok());
+        x = check(i % 4);
+        expect(x.failed() == (i % 4 != 0));
+    }
+    trap(0);
+}

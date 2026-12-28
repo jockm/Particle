@@ -1,0 +1,40 @@
+// test_package_errors: errors made in packages (AT-711)
+// Passes with trap(0); fails with trap(15).
+package main;
+
+import "github.com/jockm/Particle/apps/act/packages/faults";
+import "github.com/jockm/Particle/apps/act/packages/faults/deep";
+
+error Mine { faults.Broken; }
+
+void expect(bool ok) {
+    if (!ok) trap(15);
+}
+
+void main() {
+    faults.Box b;
+    expect(b.fill(3).ok() && b.n == 3);
+    Err e = b.fill(12);
+    expect(e.is(faults.Broken) && e.kind != faults.Broken && faults.isBroken(e));
+    faults.Broken k = e.as(faults.Broken);
+    expect(k.code == 12 && k.kind == faults.Broken);
+    string text[20];
+    e.message(text);
+    expect(text.equals("hidden 3"));
+    k.message(text);
+    expect(text.equals("broken"));
+
+    (u32 n, Err f) = faults.find(0);
+    expect(n == 0 && f.is(deep.Gone) && f.kind == faults.Lost && f.as(deep.Gone).where == 4);
+    (n, f) = faults.find(1);
+    expect(n == 1 && f.kind == deep.Gone);
+    f.message(text);
+    expect(text.equals("gone"));
+    (_, f) = faults.find(2);
+    expect(f.ok());
+
+    e = Mine.make(code: 5);
+    expect(faults.isBroken(e) && e.as(faults.Broken).code == 5);
+    expect(faults.isBroken(faults.Broken.make(code: 1)) == false);
+    trap(0);
+}

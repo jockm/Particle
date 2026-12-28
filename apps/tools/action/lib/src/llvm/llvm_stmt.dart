@@ -298,7 +298,7 @@ extension _LlvmStatements on LlvmGen {
     final cap = _fixedStringCap(VarAccessNode(name));
     if (cap != null) {
       // A string buffer starts as a copy of another string
-      _stringCopy(_slots[name]!, init, cap);
+      _stringCopy(_slots[name]!, init, '$cap');
       return;
     }
     var v = _expr(init);

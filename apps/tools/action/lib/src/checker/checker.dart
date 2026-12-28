@@ -314,6 +314,11 @@ class Checker {
     _checkProgramBody();
   }
 
+  /// A parameter of a function type. Only the compiler's own have an open
+  /// string among them (`string[]`: err_types.dart).
+  ParamSig _fnParam(String p) =>
+      p == 'string[]' ? const ParamSig('string', true, true) : ParamSig(cleanName(p), false, false);
+
   /// The checks of the whole program: constants, types, signatures, trap
   /// handlers, globals, coroutine operations, prototypes and references.
   void _prepare(ProgramNode root) {
@@ -333,6 +338,7 @@ class Checker {
       }
     }
     // Type constants, then the versions of overloaded functions (names.dart)
+    _makeErrors(root);
     _rewriteTypeConstants(root);
     final declaredFuncs = root.decls.whereType<FuncDeclNode>().toList();
     _nameOverloads(declaredFuncs);
@@ -546,6 +552,7 @@ class Checker {
     // function they call (see names.dart)
     _checkOwnDestroys(root);
     _resolveNames(root, funcDecls);
+    if (_errKinds.isNotEmpty) _lowerErrors(funcDecls);
     _checkPackageFuncs(root, funcDecls);
     _findUnusedPrelude(root, funcDecls);
     _findWrittenParams(rawFuncDecls);
@@ -603,6 +610,12 @@ class Checker {
     _checkGlobalData(_dataDecls);
   }
 
+  /// `Err` and the kinds of errors, when the program has any (err_types.dart),
+  /// and each function that returns errors: the types it returns.
+  final Set<String> _errKinds = {};
+  final Map<String, _ErrResults> _errResults = {};
+  final Set<String> _errFnTypes = {};
+
   /// Whether the program has start code ([_makeStartCode]); whether what is
   /// built is a dynamic library, which has an end too; and the function that
   /// calls the start, when no startup code of the compiler's does.
@@ -614,6 +627,9 @@ class Checker {
   /// looked at calls what it calls (start_values.dart).
   final List<FuncDeclNode> _runForPackages = [];
   final Map<String, String?> _callLocs = {};
+
+  /// The functions with a body.
+  late final Set<String> _definedFuncs = {for (final f in _funcDecls) if (f.body != null) f.name};
 
   /// The function each method call runs (names.dart).
   final Map<CallNode, String> _methodCallees = Map.identity();
@@ -689,7 +705,8 @@ class Checker {
   }
 
   static const _builtinTypeNames = {
-    'u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'bool', 'string', 'f32', 'f64', 'void'
+    'u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'bool', 'string', 'f32', 'f64', 'void',
+    'string[]', // (_fnParam)
   };
 
   void _validateBackendType(Object tName, [String context = '']) {
@@ -735,6 +752,8 @@ class Checker {
         return (subFunc, embedOffset + subOff);
       }
     }
+    // A kind of error has the methods of an Err
+    if (structName != _errType && _errKinds.contains(structName)) return _resolveMethod(_errType, methodName);
     return (null, 0);
   }
 
@@ -857,6 +876,12 @@ class Checker {
             fields[fName] =
                 FieldInfo(offset, fType, fPtr, fDim, isArrayRef: f.isArrayRef, refElems: f.isRefArray);
             offset += fSize;
+          }
+          // Every error has the size of an Err, and a kind's fields are whole
+          // words (err_types.dart)
+          if (d.isError) {
+            recordAlign = math.max(recordAlign, 4);
+            if (_errKinds.contains(d.name)) offset = target.pointerSize + _errBytes;
           }
           structs[d.name] =
               StructInfo(fields, alignUp(offset, recordAlign), embeddedList, recordAlign);

@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-743 are answered, and AT-744 is open (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-745 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -100,6 +100,15 @@ As statements, they cannot appear inside an expression, so `a[i++] = i;` and its
 
 ### 4.2 The `Err` type
 
+**Built** (AT 2.3, 28 December 2026), but for the kinds of `os`: the guide's [3.17](action-language-guide.md#317-errors). What is not as it was planned below:
+
+* **A returned error is not four slots of the result.** The caller passes the address of the place for it, as a parameter more. That is shorter and faster: a function that succeeds writes one word, and the caller tests one word. So an `Err` doesn't need results past the fourth (4.8).
+* `e.kind` is only compared (`==`, `!=`) for now: the `switch` comes with the type switch (4.7).
+* There is no `e.code()`: a program that sends an error to another core sends a field or a number of its own.
+* The fields can't be changed (AT-745), not even in the copy that `as` gives.
+* `defer f.close();` may drop an error.
+
+
 **Today:** errors are numbers. The `particleman` package returns `(value, error)` as `(u32, u32)`, with error codes from the ABI (`PmErrNoMemory`, `DeviceErrNotFound`, ...). Nothing says that the second number is an error, nothing names it, and nothing ties a POSIX `errno` to a ParticleMan code.
 
 **Decided** (AT-711): a built-in type `Err`, returned as the last value of a function, as Go does:
@@ -163,7 +172,6 @@ So:
 
 * an `Err` needs no heap and no ownership: it is copied, returned and stored freely;
 * its fields are numbers, `bool`s and enums: no strings and no references. Text goes in a table, and a field holds its index;
-* it takes four slots in a tuple, which is why tuples need more than four slots (AT-723, 4.8);
 * it can't be sent on a channel, because a descriptor's address means nothing in another core's image; send `e.code()` (a number the program chooses) instead.
 
 **OS errors.** `os` declares the common kinds (`NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `Failed`), each embedding `os.OsErr`, whose field `code` holds the native code. Each platform maps its codes onto them: `errno` on POSIX, `DeviceErr...` and `PmErr...` on ParticleMan. A tool checks `e.is(os.NotFound)` and works on both.
@@ -366,7 +374,7 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 
 **Before,** a function returned at most four values, because they come back in R1 to R4 and the compiler did nothing else. It was a limit of the compiler, not a choice. Go has none: its register ABI returns up to 9 integers in registers and the rest on the stack.
 
-**Decided** (AT-723): returns work as arguments already do. The first four slots come back in R1 to R4. For a fifth and later slot, the caller reserves 4 bytes each on its stack before the call, as it does for arguments 5 and up: the callee finds the area just above its arguments and writes the values there. The LLVM back end returns a structure, which LLVM already handles. A function with four values or fewer is compiled exactly as before. A four-word `Err` (4.2) needs this.
+**Decided** (AT-723): returns work as arguments already do. The first four slots come back in R1 to R4. For a fifth and later slot, the caller reserves 4 bytes each on its stack before the call, as it does for arguments 5 and up: the callee finds the area just above its arguments and writes the values there. The LLVM back end returns a structure, which LLVM already handles. A function with four values or fewer is compiled exactly as before. 
 
 Found on the way, and fixed:
 
@@ -734,17 +742,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-741 | (27 December 2026) A call that drops an `Err` is an error; `_ = f.close();` or `(n, _) = ...` drops it on purpose |
 | AT-742 | (28 December 2026) Debugging: LLDB right after phase 2; Particle and ParticleMan after phase 6, before the tools are ported (phases 2b and 6b) |
 | AT-743 | (28 December 2026) On Particle a debugger of our own, at the command line and in VS Code, and also as a program in ParticleMan, for resident development. LLDB is for programs built with `action_llvm` |
+| AT-744 | (28 December 2026) A result of a small type (`u8`, `s8`, `u16`, `s16`) keeps its low bits, as a variable and a parameter do; it costs two instructions, only where the value may not fit |
+| AT-745 | (28 December 2026) The fields of an `Err` are read-only: they are given once, in `make` |
 
-**Open:**
-
-**AT-744** (28 December 2026): what is the result of a function with a small result type, when the value is too big for it?
-
-```c
-u8 low(u32 x) { return x; }
-u32 y = low(256);                // 256 today, in both compilers
-```
-
-A parameter of a small type keeps its low bits (`p(256)` for a `u8` gives 0 inside `p`), and so does a variable. A result doesn't, not even with several values.
-
-* **A (recommended).** The result keeps its low bits too, as in C, Go (`uint8(x)`) and for parameters here. It costs an instruction or two, and only in a function where the compiler can't see that the value fits.
-* **B.** It stays as it is, and the guide says so: write `return u8(x);`.
+No questions are open.

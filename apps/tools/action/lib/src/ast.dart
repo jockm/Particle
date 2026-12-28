@@ -255,6 +255,13 @@ class TypeDefNode extends AstNode {
   /// used as `Name.NAME`. Each is also a top-level constant named
   /// `Name.NAME` (see [typeConstName]).
   final List<VarDeclNode> consts = [];
+
+  /// `error Name { ... }`: a kind of error (err_types.dart), and its `TEXT`.
+  bool isError = false;
+  AstNode? errorText;
+
+  /// Its fields as written; [fields] become those of its layout.
+  List<FieldDecl>? errorFields;
   TypeDefNode(this.name, this.fields);
   @override
   String? get nodeName => name;
@@ -483,6 +490,13 @@ class FuncDeclNode extends AstNode {
   /// program made of packages: compiled only when the program uses it.
   bool inPrelude = false;
 
+  /// One of the functions the compiler makes for errors (err_types.dart).
+  bool inErrors = false;
+
+  /// The result and the parameters as written, when errors among the results
+  /// changed them (checker/err_rules.dart).
+  (Object, bool, List<Param>)? asWritten;
+
   /// The name as declared, before an overloaded function is given its
   /// own name (see [overloadName]).
   late String declaredName = name;
@@ -616,7 +630,7 @@ class TupleAssignNode extends AstNode {
   AstNode expr;
 
   /// The locals the targets with a type declare, made once.
-  late final List<VarDeclNode> targetDecls = [
+  late List<VarDeclNode> targetDecls = [
     for (final t in targets)
       if (!t.isWildcard && t.typeName != null) VarDeclNode(t.typeName!, t.isPtr, t.name!)..loc = loc
   ];
@@ -639,6 +653,10 @@ class ReturnNode extends AstNode {
 
 class ExprStmtNode extends AstNode {
   AstNode expr;
+
+  /// `_ = f();`: the results are dropped on purpose (AT-741). So are those of
+  /// a call that is all of a `defer`.
+  bool drops = false;
   ExprStmtNode(this.expr);
   @override
   AstNode? get innerExpr => expr;
@@ -686,6 +704,10 @@ class TrapNode extends AstNode {
 /// Names the compiler makes up contain `~` or `.`, which a program cannot
 /// write in a name, so they can never clash with the program's own names.
 const callValueName = '~callValue';
+
+/// The names given to the values of a call: `ParseErr.make(line: 3)`. Only
+/// the kinds of errors take them (err_types.dart).
+final callLabels = Expando<List<String>>('callLabels');
 
 /// The name of the [CallNode] for `a.copyFrom(b)`.
 const copyFromName = '~copyFrom';

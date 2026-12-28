@@ -1,0 +1,40 @@
+// Errors of a package, and one of a package it imports (test_package_errors)
+package faults;
+
+import "github.com/jockm/Particle/apps/act/packages/faults/deep" as deep;
+
+pub error Broken {
+    u32 code;
+    const string TEXT = WHY;
+}
+const string WHY = "broken";
+
+// Seen by nobody else, but a Broken to them
+error Hidden { Broken; u16 part; }
+void Hidden.message(string out[]) {
+    out = "hidden 0";
+    out[7] = u8(48 + this.part);
+}
+
+pub error Lost { deep.Gone; }
+
+pub type Box {
+    pub u32 n;
+    pub Err last;
+}
+
+pub Err Box.fill(u32 n) {
+    if (n > 9) this.last = Hidden.make(code: n, part: 3);
+    this.n = n;
+    return this.last;
+}
+
+pub (u32, Err) find(u32 n) {
+    if (n == 0) return (0, Lost.make(where: 4));
+    if (n == 1) return (1, deep.look());
+    return (n, Err.none);
+}
+
+pub bool isBroken(Err e) {
+    return e.is(Broken) && e.kind != Broken;
+}

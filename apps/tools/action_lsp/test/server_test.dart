@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -1014,6 +1015,35 @@ void main() {
       expect(sigs.length, equals(6));
       expect(sigs[h['activeSignature'] as int], equals('s16 Integer.max(s16 a, s16 b)'));
       expect(h['activeParameter'], equals(1));
+      await c.close();
+    });
+
+    test('errors: a function as written, the fields of a kind, and what the compiler makes stays hidden', () async {
+      final c = await TestClient.start({});
+      const src = 'error SyntaxErr { u32 line; }\nerror ParseErr { SyntaxErr; u16 col; }\n\n'
+          '// Reads it\n(u32, Err) parse(u32 n) {\n    return (n, ParseErr.make(line: 3));\n}\n\n'
+          'void main() {\n    (u32 v, Err e) = parse(4);\n    ParseErr p = e.as(ParseErr);\n'
+          '    u32 l = p.line;\n    p.line;\n}\n';
+      await c.open('main.act', src);
+      Future<String> hover(String at, [int plus = 0]) async {
+        final (l, ch) = find(src, at, plus);
+        return jsonEncode(await c.result('textDocument/hover', c.at('main.act', l, ch)));
+      }
+
+      expect(await hover('parse(4)'), contains('(u32, Err) parse(u32 n)'));
+      expect(await hover('p.line;', 2), contains('u32 line'));
+      final symbols = jsonEncode(await c.result('textDocument/documentSymbol', {
+        'textDocument': {'uri': c.uri('main.act')}
+      }));
+      expect(symbols, contains('ParseErr'));
+      expect(symbols, isNot(contains('__')));
+      expect(symbols, isNot(contains('~')));
+      final (l, ch) = find(src, 'p.line;\n}', 2);
+      final items = jsonEncode(await c.result('textDocument/completion', c.at('main.act', l, ch)));
+      for (final name in ['line', 'col', 'failed', 'message']) {
+        expect(items, contains('"$name"'));
+      }
+      expect(items, isNot(contains('__')));
       await c.close();
     });
   });

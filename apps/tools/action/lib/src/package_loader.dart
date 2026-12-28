@@ -333,6 +333,7 @@ class PackageLoader {
         : PackageInfo(name!, prefix, importPath!, folder!, names, pubNames, plainNames);
     if (info != null) {
       packageDisplayNames[prefix!] = name!;
+      packageImportPaths[prefix] = importPath!;
       packages[prefix] = info;
     }
 

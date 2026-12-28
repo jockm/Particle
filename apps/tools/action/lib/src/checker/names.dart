@@ -149,41 +149,7 @@ extension _NameRules on Checker {
     final savedLocals = locals;
     try {
       for (final f in funcs) {
-        if (f.body == null) continue;
-        types = Map<String, TypeInfo>.of(savedTypes);
-        locals = {};
-        for (final p in f.params) {
-          types[p.name] = TypeInfo(p.type, p.isPtr, false, p.isRefArray);
-          locals[p.name] = 0;
-          if (p.isOpenArr) openArrays.add(p.name);
-        }
-        final decls = <VarDeclNode>[];
-        _collectLocalDecls(f.body, decls);
-        final arrays = <String>[];
-        for (final d in decls) {
-          if (d.isConst) continue;
-          types[d.name] = TypeInfo(d.typeName, d.isPtr, false, d.isRefArray);
-          locals[d.name] = 0;
-          // Its dimensions tell a row of an array of strings from a character
-          if (d.dimExprs.isNotEmpty && !arrayDims.containsKey(d.name)) {
-            try {
-              final dims = [for (final e in d.dimExprs) _evalConstExpr(e)];
-              arrayDims[d.name] = dims;
-              arrayLens[d.name] = dims.first;
-              arrays.add(d.name);
-            } on CompileError {
-              // Reported when the function is checked
-            }
-          }
-        }
-        _resolveIn(f, f.name, cleanType(f.retType));
-        for (final p in f.params) {
-          openArrays.remove(p.name);
-        }
-        for (final a in arrays) {
-          arrayDims.remove(a);
-          arrayLens.remove(a);
-        }
+        _withTypesOf(f, savedTypes, () => _resolveIn(f, f.name, cleanType(f.retType)));
       }
       types = Map<String, TypeInfo>.of(savedTypes);
       locals = {};
@@ -198,6 +164,45 @@ extension _NameRules on Checker {
     types = savedTypes;
     locals = savedLocals;
     root.callChoices.addAll(_callChoices);
+  }
+
+  /// Runs [look] with the types of the parameters and locals of [f].
+  void _withTypesOf(FuncDeclNode f, Map<String, TypeInfo> savedTypes, void Function() look) {
+    if (f.body == null) return;
+    types = Map<String, TypeInfo>.of(savedTypes);
+    locals = {};
+    for (final p in f.params) {
+      types[p.name] = TypeInfo(p.type, p.isPtr, false, p.isRefArray);
+      locals[p.name] = 0;
+      if (p.isOpenArr) openArrays.add(p.name);
+    }
+    final decls = <VarDeclNode>[];
+    _collectLocalDecls(f.body, decls);
+    final arrays = <String>[];
+    for (final d in decls) {
+      if (d.isConst) continue;
+      types[d.name] = TypeInfo(d.typeName, d.isPtr, false, d.isRefArray);
+      locals[d.name] = 0;
+      // Its dimensions tell a row of an array of strings from a character
+      if (d.dimExprs.isNotEmpty && !arrayDims.containsKey(d.name)) {
+        try {
+          final dims = [for (final e in d.dimExprs) _evalConstExpr(e)];
+          arrayDims[d.name] = dims;
+          arrayLens[d.name] = dims.first;
+          arrays.add(d.name);
+        } on CompileError {
+          // Reported when the function is checked
+        }
+      }
+    }
+    look();
+    for (final p in f.params) {
+      openArrays.remove(p.name);
+    }
+    for (final a in arrays) {
+      arrayDims.remove(a);
+      arrayLens.remove(a);
+    }
   }
 
   /// Resolves the calls and function values in [node], part of [owner] (a
@@ -317,7 +322,9 @@ extension _NameRules on Checker {
           methods.length == 1 && !_overloads.containsKey(base)
               ? methods.single
               : _choose(base, methods, call.args.sublist(1), skipThis: true, loc: call.loc);
-      _checkPubMember(base, _pubFuncs.contains(chosen), owner, call.loc);
+      // The text of an error is for everyone who has the error
+      final open = m == 'message' && _errKinds.contains(declType);
+      _checkPubMember(base, open || _pubFuncs.contains(chosen), owner, call.loc);
       _methodCallees[call] = chosen;
       if (chosen != base) call.name = methodCallName(chosen.substring(declType.length + 1));
       _pickArgFunctionValues(call, chosen, 1);
@@ -346,6 +353,7 @@ extension _NameRules on Checker {
       final r = _methodVersions(embedType, m);
       if (r.$2.isNotEmpty) return r;
     }
+    if (sName != _errType && _errKinds.contains(sName)) return _methodVersions(_errType, m);
     return (null, const []);
   }
 

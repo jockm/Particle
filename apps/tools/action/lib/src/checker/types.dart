@@ -194,6 +194,11 @@ extension _TypeRules on Checker {
         final fn = fnTypes[cv.$2];
         return (fn?.$2 ?? 'u32', false);
       }
+      if (!isMethodCall(expr.name) && _isVariableInScope(expr.name)) {
+        // A call through a variable of a function type
+        final fn = fnTypes[typeOf(expr.name).name];
+        if (fn != null) return (fn.$2, false);
+      }
       String fname;
       if (isMethodCall(expr.name)) {
         final mName = methodOfCall(expr.name);
@@ -438,6 +443,17 @@ extension _TypeRules on Checker {
     }
     if (e is ArrayAccessNode && _isStringRow(e)) return _rowCapacity(e);
     return null;
+  }
+
+  /// [e] is an open string parameter (`string out[]`): the caller's buffer,
+  /// into which a string given to it is copied. So is one string of an open
+  /// array of them (`string names[][]`).
+  bool _isOpenString(AstNode e) {
+    final (name, used) = e is VarAccessNode ? (e.name, 0) : _openRow(e) ?? ('', 0);
+    return openArrays.contains(name) &&
+        used == (openRanks[name] ?? 1) - 1 &&
+        !typeOf(name).refElems &&
+        cleanName(typeOf(name).name) == 'string';
   }
 
   /// The capacity of string row [row] of a fixed array of strings: its

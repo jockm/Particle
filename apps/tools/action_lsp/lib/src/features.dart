@@ -8,7 +8,7 @@ import 'documents.dart';
 import 'symbols.dart';
 
 const _keywords = [
-  'asm', 'break', 'case', 'const', 'continue', 'default', 'defer', 'else', 'enum',
+  'asm', 'break', 'case', 'const', 'continue', 'default', 'defer', 'else', 'enum', 'error',
   'extern', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'package', 'pub', 'ref', 'return',
   'sizeof', 'static', 'switch', 'task', 'type', 'verify', 'void', 'volatile', 'while',
 ];
@@ -24,6 +24,7 @@ const _builtinTypes = {
   's64': '8 bytes, signed: -9223372036854775808 to 9223372036854775807 (LLVM compiler only)',
   'f32': '4 bytes, IEEE 754 single precision (LLVM compiler only)',
   'f64': '8 bytes, IEEE 754 double precision (LLVM compiler only)',
+  'Err': 'an error, or none: `e.failed()`, `e.ok()`, `e.is(Kind)`, `e.as(Kind)`, `e.kind == Kind`, `e.message(out)`',
   'bool': '1 byte: 0 (false) or 1 (true); other values are stored as 1',
   'string': 'null-terminated bytes: a fixed buffer `string s[N]`, or a heap string',
   'void': 'no value',
@@ -486,7 +487,7 @@ class Features {
   String _signature(Sym s) {
     final f = s.decl as FuncDeclNode;
     final params = [
-      for (final p in f.params)
+      for (final p in f.asWritten?.$3 ?? f.params)
         if (p.name != 'this') '${p.chanType?.written ?? p.enumName ?? p.type} ${p.name}${p.isOpenArr ? '[]' : ''}'
     ].join(', ');
     if (f.isTask) return 'task ${s.name}($params)';
@@ -495,7 +496,7 @@ class Features {
       return 'trap($n) ${s.name}()';
     }
     final prefix = [if (f.isAsm) 'asm', if (f.isInline) 'inline'].join(' ');
-    return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retEnum ?? f.retType, f.retPtr)} ${s.displayName}($params)';
+    return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retEnum ?? f.asWritten?.$1 ?? f.retType, f.asWritten?.$2 ?? f.retPtr)} ${s.displayName}($params)';
   }
 
   String _typeDecl(Sym s) {
@@ -645,7 +646,7 @@ class Features {
   List<Param> _paramsOf(Sym s) {
     final d = s.decl;
     if (d is! FuncDeclNode) return const [];
-    return [for (final p in d.params) if (p.name != 'this' || d.isStatic) p];
+    return [for (final p in d.asWritten?.$3 ?? d.params) if (p.name != 'this' || d.isStatic) p];
   }
 
   /// The [start, end] of each parameter in a signature's text.
