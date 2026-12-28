@@ -9,14 +9,14 @@ It runs in two places, from one source:
 
 **Status: a plan only (28 December 2026).** This road isn't scheduled. It isn't in `ACTIVE.md` or `ROADMAP.md`, and nothing in it starts, until the user says so. Statuses of other work given here are as of that date.
 
-It belongs to the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"). Its questions are numbered `PB-`, from PB-1. The next free one is PB-8.
+It belongs to the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"). Its questions are numbered `PB-`, from PB-1. The next free one is PB-9.
 
 ---
 
 ## 1. Summary
 
 * **It depends on the [Road to Action Tools](road_to_action_tools.md).** The version for computers needs that road's phases 2 to 5. Building on ParticleMan needs its phases 7, 9 and 10. Section [6](#6-what-it-needs-from-the-current-roadmap) lists each one.
-* **It depends on ThinServer.** ThinServer has no code editor, no list of files, and no working layout. Section [5](#5-what-it-needs-from-thinserver) lists what to propose to the ThinServer team.
+* **It depends on ThinServer.** ThinServer has no code editor, no list of files, no context menus, and no views side by side. Section [5](#5-what-it-needs-from-thinserver) lists what to propose to the ThinServer team.
 * **It needs some things no roadmap has yet.** Section [7](#7-what-no-roadmap-has-yet) lists them. The largest are the Windows version of the `os` package, and a ThinServer client in Action for computers.
 * **Computers come first, ParticleMan second.** The editor, the project and the views are the same source in both. Resident editing can come well before resident building, because it doesn't need the compiler.
 
@@ -39,6 +39,7 @@ An LLVM project is Action, with C files linked in, as `llbuild` does today (PB-4
 
 | Job | What it has |
 |---|---|
+| **Layout** | Views at the left, right and bottom, and files side by side; moved by dragging or from a context menu; remembered for each project (4.5) |
 | **Editing** | Several files open in tabs; undo and redo; cut, copy and paste; find and replace; go to a line; automatic indent; line numbers; a mark on files that aren't saved |
 | **Highlighting** | Action, Particle assembly, C, JSON, TOML and Markdown |
 | **Files** | The project as a tree; new, rename, move and delete, for files and folders; find in all files |
@@ -47,13 +48,13 @@ An LLVM project is Action, with C files linked in, as `llbuild` does today (PB-4
 | **Source control** (git) | What has changed; the differences in a file; stage and unstage; commit; the history; switch and make branches; pull and push |
 | **Debugging** | Breakpoints by line; continue, pause, step into, over and out; the call stack; variables; memory and registers on Particle |
 
-**Later, not in the first version:** completion, hover, go to definition and rename (they need the language server, section 6); merging conflicts in a view of its own; more than one window; plugins.
+**Later, not in the first version:** completion, hover, go to definition and rename (they need the language server, section 6); merging conflicts in a view of its own; views in windows of their own; plugins.
 
 ### 2.3 The project
 
 A project is a folder with an `action.json`, as today ([2.9 in the language guide](action-language-guide.md#the-project-file-actionjson)). It already says which files form a program, the include folders, the defines and the targets, and the compiler and the language server read it.
 
-ParticleBuilder keeps its own settings beside it, in `particlebuilder.json`: the things to build and run, each with a name, a target, the kind of image (`--type`), C files, options and arguments. A file of its own means the compiler doesn't change. The same project opens on a computer and on ParticleMan.
+ParticleBuilder keeps its own settings beside it, in `particlebuilder.json`: the things to build and run, each with a name, a target, the kind of image (`--type`), C files, options and arguments. A file of its own means the compiler doesn't change. The layout is the person's, not the project's, so it goes in `particlebuilder.layout.json`, which git should ignore. The same project opens on a computer and on ParticleMan.
 
 ---
 
@@ -137,6 +138,50 @@ One view, with three debuggers behind it:
 * **On ParticleMan**, `debug` (Action Tools phase 6b) should be a package with a small program on it. ParticleBuilder then uses the package, and its debugger takes no worker of its own.
 * **From a computer to a board**, the board makes the connection. ThinServer's network proxy already lets a ParticleMan program open a TCP connection to the computer, so nothing on ParticleMan has to listen.
 
+### 4.5 The layout
+
+The person decides where things go (PB-8). ParticleBuilder only gives a layout to start from:
+
+```text
++-----------+-----------------------------+-----------+
+| Files     |  main.act | util.act        | Debugger  |
+| Changes   |                             |           |
+| (stacked) |  the editor                 |           |
+|           +-----------------------------+           |
+|           |  Problems | Output          |           |
++-----------+-----------------------------+-----------+
+```
+
+**Views and places.** Every view (files, changes, problems, output, debugger) and every open file is a tab. A place holds one tab or a stack of them, of which one is shown. The layout is places inside splits, side by side or one above another.
+
+| Level | What the person can do | Like | When |
+|---|---|---|---|
+| **1, the minimum** | Move any view to the left, right or bottom; stack views in a place; split the editor to the right or down; drag tabs between places; drag the edges; hide and show a place | VS Code, Zed | Phase 2 can't start without it |
+| **2, the goal** | Drop any tab on any edge of any place, which splits it there, or on its middle, which stacks it. Files and views can be mixed | JetBrains, Eclipse | In phase 1 if the library below fits; otherwise later |
+| **3, later** | Pull a tab out into a window of its own | JetBrains, Eclipse | Phase 11 |
+
+ParticleBuilder describes the layout as splits and stacks from the start. So going from level 1 to level 2 changes ThinServer, and not ParticleBuilder.
+
+**Who does what:**
+
+* **ThinServer moves things.** Dragging a tab or an edge, and showing where it will land, need no round trip.
+* **ParticleBuilder keeps the layout.** It sends one when it opens a project; ThinServer tells it when the person has changed it, and it saves that.
+* **Nothing can be lost.** A View menu brings back a closed view, and "Reset layout" goes back to the first one.
+
+**Context menus** (a right click). Whatever dragging does, a menu does too:
+
+| On | The menu |
+|---|---|
+| **A view's tab** | Move to: left, right, bottom, or a stack with another view; split: left, right, up, down; close; reset layout |
+| **A file's tab** | Split right, split down; move to the other editor; close, close others, close all; show in Files |
+| **The editor** | Cut, copy, paste; find; go to line; set or clear a breakpoint; run to here while debugging |
+| **Files** | New file, new folder; rename; delete; find in this folder; open to the side |
+| **Changes** | Show the differences; stage, unstage; throw the change away, after asking |
+
+The entries that move and split are the same for every program, so ThinServer has them itself. The others are ParticleBuilder's: it gives each element its menu, and gets an event with the entry chosen.
+
+**It looks feasible.** ThinServer uses egui 0.29, and egui has context menus. Two libraries do docking for it: [`egui_dock`](https://docs.rs/egui_dock/) (tabs moved between places, splits, resizing, tabs pulled out into egui windows, and the layout changed from code) and [`egui_tiles`](https://github.com/rerun-io/egui_tiles) (splits, grids, tabs, and docking by dragging). Each release of either goes with one egui version. Which to use, or neither, is for the ThinServer team to choose; not tried yet.
+
 ---
 
 ## 5. What it needs from ThinServer
@@ -160,7 +205,8 @@ ThinServer is another team's work, so each of these is a proposal to them, not a
 |---|---|---|
 | **A code editor element** | PB-1. It holds a whole file; sends and takes numbered edits; shows colours, line numbers, a mark in the margin (a breakpoint, an error, where the program stopped) and a highlighted line; selects, copies and pastes | An input is one line. A text is at most 128 bytes |
 | **A list element**, with levels that open and close | The files, the problems, the changes, the call stack, the variables | A row would be a button. 32 elements a message, 128 a tab |
-| **Panes** | Files at the left, the editor in the middle, output below, with edges that can be dragged | One column |
+| **Docking** (4.5): several tabs shown at once, in splits and stacks. A client sends a layout, and is told when the person changes it. Level 1 at least, level 2 if possible | PB-8. A flexible layout | One tab is shown at a time, as one column. At most 16 tabs a session by default, too few when every open file is one |
+| **Context menus** (4.5): ThinServer's own on a tab, to move and split; a client's on an element or a row of a list, with an event for the entry chosen | PB-8. Placing views, and the actions on files, text and changes | None |
 | **Keys as events** | Save, build, run and step from the keyboard, whatever is selected | Only an input's text and Enter |
 | **A window that fills ThinServer's** | An IDE needs the space | Every session is a small window inside ThinServer's own |
 
@@ -183,7 +229,9 @@ On ParticleMan, ThinServer's computer runs git on the project (PB-3). The files 
 
 A computer's ParticleBuilder doesn't need any of this: it runs git itself.
 
-### 5.4 Session numbers
+### 5.4 Starting ThinServer, and session numbers
+
+On a computer, ParticleBuilder looks for a running ThinServer and uses it. If there is none, it starts one (PB-5).
 
 ThinServer keeps its sessions by number alone, for all clients together. ParticleMan uses 1 for the kernel, and 1 plus the process number for each window. So ParticleBuilder on a computer must use other numbers, from `0x4000` up, or it could clash with a board or with ParticleMan in psim. That needs no change in ThinServer.
 
@@ -233,12 +281,12 @@ Found while writing this. Each needs a place in a roadmap when this road starts.
 
 | # | Gap | Why it matters | Where it belongs |
 |---|---|---|---|
-| 1 | **`os` for Windows.** Action Tools 5.3 says "later", with no phase | ParticleBuilder must run on Windows | Action Tools phase 5, or PB phase 7 (PB-7) |
-| 2 | **Starting a program without waiting.** `os.run` runs a program and waits for its end | A build that can be stopped; a program being debugged. It needs a start, pipes both ways, an "is it done", and a stop | Action Tools phases 5 and 6 |
+| 1 | **`os` for Windows.** Action Tools 5.3 says "later", with no phase | ParticleBuilder must run on Windows | PB phase 7 (PB-7) |
+| 2 | **Starting a program without waiting.** `os.run` runs a program and waits for its end | Starting ThinServer (PB-5); a build that can be stopped; a program being debugged. It needs a start, pipes both ways, an "is it done", and a stop | Action Tools phases 5 and 6 |
 | 3 | **UDP and TCP sockets on a computer** | Talking to ThinServer (UDP) and to a board (TCP). The psim port needs UDP too (7.3 there) | Action Tools phase 5 |
 | 4 | **A ThinServer client for computers, in Action.** The one there is, `lib/particleman/thinsrv`, is part of the kernel | The `ui` package on a computer | PB phase 2 |
 | 5 | **Waiting for several things at once.** `ui.next` waits only for the window, with no time limit; `ui.poll` with a sleep answers up to 100 ms late, or more | Keys, build output and the debugger all at once | The kernel, PB phase 8 |
-| 6 | **The kernel keeps 4 window events and drops the oldest.** It also passes on only message types `0x18` to `0x24` | One dropped edit damages the text (5.2); new elements need new messages | The kernel, PB phase 8 |
+| 6 | **The kernel keeps 4 window events and drops the oldest.** It also passes on only message types `0x18` to `0x24` | One dropped edit damages the text (5.2); the code editor, the layout and the menus need new messages | The kernel, PB phase 8 |
 | 7 | **A debug adapter for Particle** (DAP). AT-743 implies one for VS Code, but no phase names it | Debugging Particle programs from a computer | Action Tools phase 6b, or PB phase 6 |
 | 8 | **Starting and debugging a program on a board from a computer** | Today a program is started at the board's own shell | PB phase 10: a small program on the board that connects to the computer (4.4) |
 | 9 | **Git for ParticleMan** | Section 5.3 | ThinServer, then the kernel, PB phase 8 |
@@ -256,9 +304,9 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 
 | Phase | Work | Needs first | Done when |
 |---|---|---|---|
-| 0 | **Agree.** PB-5 to PB-7 answered; the two ThinServer proposals (5.2, 5.3) written and sent | Nothing | No open question blocks phase 2, and the ThinServer team has agreed to the editor |
-| 1 | **ThinServer's additions** (5.1, 5.2), by the ThinServer team | Phase 0 | A small test client edits `kernel.act` in the code editor, with no difference between the two copies after a scripted hour of typing and lost messages |
-| 2 | **The window, files and editing**, on macOS and Linux: the ThinServer client, the project, the file tree, tabs, editing, saving | AT 2, 3, 4 and 5; phase 1; gap 3 | ParticleBuilder is used to change a file of its own source |
+| 0 | **Agree.** PB-1 to PB-8 are answered. Left: the two ThinServer proposals (5.2, 5.3), written and sent | Nothing | The ThinServer team has agreed to the editor, the docking and the context menus |
+| 1 | **ThinServer's additions** (5.1, 5.2), by the ThinServer team | Phase 0 | A small test client edits `kernel.act` in the code editor, with no difference between the two copies after a scripted hour of typing and lost messages. In the same client, views are moved, stacked and split, by dragging and from the menu, and the layout comes back after a restart |
+| 2 | **The window, files and editing**, on macOS and Linux: the ThinServer client, the project, the file tree, tabs, editing, saving; the layout and its menus (4.5, level 1) | AT 2, 3, 4 and 5; phase 1; gaps 2 and 3 | ParticleBuilder is used to change a file of its own source, and opens again with the layout it was left in |
 | 3 | **Highlighting and finding:** the six languages; find, replace and find in files | Phase 2 | Every source in the repository is coloured without an error, and typing in `kernel.act` stays smooth |
 | 4 | **Building and running** for all targets: `action build`, the problems list, the output, psim | AT 4; gap 2; phase 2 | A program for each target of 2.1 is built and run from ParticleBuilder, and its files equal the command line's |
 | 5 | **Source control** on computers, with the installed git | Phase 4 | ParticleBuilder's own changes are committed and pushed with it |
@@ -267,7 +315,7 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 | 8 | **Resident: editing.** ParticleBuilder on ParticleMan: files, editing, highlighting, running programs, git through ThinServer | AT 6; gaps 5, 6 and 9; phases 3 and 5 | A file is edited, saved and committed from ParticleMan, in psim and on the Pano |
 | 9 | **Resident: building.** Assembly first (AT 7 and 9), then Action (AT 10) | AT 7, 9 and 10; phases 4 and 8 | A program is written, built and run on the Pano, with no development tools on another computer |
 | 10 | **Resident: debugging**, and debugging on a board from a computer | AT 6b part 3; gap 8; phases 6 and 9; `NI_RESET` wanted | The program of phase 9 is stopped at a line and stepped, from ParticleMan and from the Mac |
-| 11 | **Later, one at a time:** the language server's features (computers first); psim on ParticleMan | AT 8, AT 11 | By need |
+| 11 | **Later, one at a time:** the language server's features (computers first); psim on ParticleMan; views in windows of their own (4.5, level 3) | AT 8, AT 11 | By need |
 
 * **Phase 1 doesn't wait for Action.** It can start as soon as the ThinServer team agrees, so it is the best thing to start early.
 * **From phase 2 on, every change is also compiled for ParticleMan,** even before it can run there. Otherwise "one source" would be found not to be true in phase 8, when it is expensive.
@@ -278,6 +326,7 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 | Risk | What to do about it |
 |---|---|
 | The ThinServer team doesn't want a code editor element, or it comes late | Ask in phase 0, before anything is built. The terminal is the other way (PB-1), but it is fixed at 80 by 25 today |
+| Docking doesn't fit ThinServer's design, or its egui version | Level 1 is the minimum and level 2 the goal, with the same messages for both. A trial of the two libraries in ThinServer, before the proposal is agreed |
 | The compiler needs more than 8 MB on a worker, or is too slow | Not known until AT 10. Phase 8 is useful without it, and assembly builds don't need it |
 | The two copies of a text come to differ | Phase 1's test is made for this. Checksums, and sending the text again |
 | Git lets a board run programs on the computer | The rules of 5.3, agreed before any code, with tests that try to break them |
@@ -304,22 +353,9 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 | PB-2 | Written in Action, one source for macOS, Linux, Windows and ParticleMan |
 | PB-3 | On ParticleMan, git runs on ThinServer's computer. A small git written in Action isn't planned |
 | PB-4 | With LLVM: Action programs, with C files linked in. Not C and C++ projects of their own |
+| PB-5 | On a computer, ParticleBuilder uses a running ThinServer, or starts one |
+| PB-6 | The editor's keys work as in most editors: typing goes in, Shift selects, Ctrl or Cmd with a letter does a command. No vi mode |
+| PB-7 | Windows comes after macOS and Linux work, as phase 7. `lldb-dap` is tried there early (4.4) |
+| PB-8 | The layout is the person's to change. At minimum as in VS Code or Zed; the goal is JetBrains or Eclipse: views stacked on each other and dragged from edge to edge. Context menus say where things go, so ThinServer gains them (4.5) |
 
-### Open
-
-None of these blocks this document. They are to be answered in phase 0.
-
-**PB-5. On a computer, who starts ThinServer?**
-
-* A. ParticleBuilder looks for a running ThinServer, and starts one if there is none. **Recommended:** starting ParticleBuilder is then one step, and a ThinServer already serving a board is used as it is.
-* B. The person always starts it first.
-
-**PB-6. How do the editor's keys work?**
-
-* A. As in most editors: typing goes in, Shift selects, and Ctrl or Cmd with a letter does a command. **Recommended:** it is what egui, which ThinServer uses, gives most of already.
-* B. As A, with a vi mode like `xi`'s that can be turned on. More work inside ThinServer.
-
-**PB-7. When does Windows come?**
-
-* A. After macOS and Linux work, as phase 7. **Recommended:** nothing else waits for it, and the design is settled by then. Trying `lldb-dap` on Windows early (4.4) finds the main risk.
-* B. From phase 2, together with the others. Then `os` for Windows is needed in Action Tools phase 5, which makes that phase longer.
+No questions are open.
