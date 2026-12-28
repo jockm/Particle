@@ -1,7 +1,7 @@
 part of 'parser.dart';
 
 // ------------------------------------------------------------------------------
-// defer (Road to Action Tools, 4.5; AT-713)
+// defer and onerror (Road to Action Tools, 4.5; AT-713)
 // ------------------------------------------------------------------------------
 //
 // `defer statement;` runs the statement when the `{ }` block that holds it is
@@ -16,6 +16,10 @@ part of 'parser.dart';
 //     ([ReturnNode.holds]);
 //   * the copy at a block's end goes when control never gets there, and what
 //     a copy may not do is checked (checker/defer_rules.dart).
+//
+// `onerror statement;` is the same, but only a `return` has a copy. Which of
+// them run is decided where the error returned is known
+// (checker/err_rules.dart).
 
 enum _FrameKind { block, cases, loop, switchBody, function, deferred }
 
@@ -28,6 +32,11 @@ class _Frame {
 }
 
 extension _Defers on Parser {
+  bool get _atDefer {
+    final t = peek();
+    return t.type == 'KEYWORD' && (t.val == 'defer' || t.val == 'onerror');
+  }
+
   T _in<T>(_FrameKind kind, T Function() parse) {
     _frames.add(_Frame(kind));
     try {
@@ -48,13 +57,13 @@ extension _Defers on Parser {
   /// `defer statement;` in the block of the innermost frame: the empty block
   /// that marks its place.
   BlockNode _parseDefer() {
-    final tok = consume('KEYWORD', 'defer');
-    if (_inDeferred) throw CompileError("${tok.loc}: deferred code cannot contain another 'defer'");
-    final d = Defer(tok.loc, pos);
+    final tok = consume('KEYWORD');
+    if (_inDeferred) throw CompileError("${tok.loc}: deferred code cannot contain another '${tok.val}'");
+    final d = Defer(tok.loc, pos, onError: tok.val == 'onerror');
     // Parsed here once for its errors, and to find its end
     final s = _in(_FrameKind.deferred, parseStatement);
     if (s is VarDeclNode || s is TupleAssignNode && s.targetDecls.isNotEmpty) {
-      throw CompileError("${tok.loc}: a 'defer' runs a statement; a variable declared by it would be "
+      throw CompileError("${tok.loc}: '${tok.val}' runs a statement; a variable declared by it would be "
           'gone at once');
     }
     _frames.last.defers.add(d);
@@ -85,7 +94,12 @@ extension _Defers on Parser {
   /// The copies for the end of the block being parsed, or of its case.
   List<BlockNode> _endCopies(String exit) {
     final f = _frames.last;
-    final out = _copies(f.defers, exit);
+    for (final d in f.defers) {
+      if (d.onError && !d.used) {
+        throw CompileError("${d.loc}: this 'onerror' never runs: no 'return' after it leaves its block");
+      }
+    }
+    final out = _copies([for (final d in f.defers) if (!d.onError) d], exit);
     for (final c in out) {
       c.deferEnd = true;
     }
@@ -103,7 +117,11 @@ extension _Defers on Parser {
       if (f.kind == _FrameKind.deferred) {
         throw CompileError("${at.loc}: deferred code cannot leave its block with '$what'");
       }
-      if (f.defers.isNotEmpty) defers.add([...f.defers]);
+      final run = [for (final d in f.defers) if (!d.onError || what == 'return') d];
+      for (final d in run) {
+        d.used = true;
+      }
+      if (run.isNotEmpty) defers.add(run);
     }
     if (defers.isEmpty) return leave;
     final copies = [for (final d in defers) ..._copies(d, at.loc)];

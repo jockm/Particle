@@ -523,7 +523,7 @@ class BlockNode extends AstNode {
   BlockNode(this.stmts);
 }
 
-/// One `defer` of the source.
+/// One `defer`, or `onerror`, of the source.
 class Defer {
   final String loc;
 
@@ -533,7 +533,13 @@ class Defer {
 
   /// The names seen where it is written, for its copies ([resolveBlockScopes]).
   Object? names;
-  Defer(this.loc, this.start);
+
+  /// `onerror`: it runs only when a `return` gives a failed `Err`. [used] says
+  /// that some `return` leaves its block after it.
+  final bool onError;
+  bool used = false;
+  String get word => onError ? 'onerror' : 'defer';
+  Defer(this.loc, this.start, {this.onError = false});
 }
 
 class IfNode extends AstNode {

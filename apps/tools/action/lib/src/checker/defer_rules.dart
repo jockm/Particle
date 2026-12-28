@@ -47,7 +47,7 @@ extension _DeferRules on Checker {
         }
       } else {
         if (pending != null && _pausesOrExits(s)) {
-          throw CompileError("the 'defer' at ${_lineCol(pending.loc)} is still to run when the task pauses or "
+          throw CompileError("the '${pending.word}' at ${_lineCol(pending.loc)} is still to run when the task pauses or "
                   'exits here, and its locals would be gone; pause outside its block')
               .at(s.loc ?? block.loc ?? '');
         }

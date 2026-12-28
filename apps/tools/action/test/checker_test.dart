@@ -649,6 +649,28 @@ void main() {
     });
   });
 
+  group('a value of a user-defined type, where another is expected', () {
+    const t = 'type P { u32 x; }\ntype Q { u32 y; }\ntype S { P; u32 z; }\ntype H { ref P p; }\n'
+        'u32 g(P p) { return p.x; }\nvoid all(P p[]) { }\n';
+    test('arguments, fields and results', () {
+      String? inMain(String body) => checkErrorOf('${t}void main() { $body }\n');
+      expect(inMain('P p; S s; g(p); g(s); P a[2]; all(a); g(a[1]);'), isNull);
+      expect(inMain('Q q; g(q);'), contains("a 'P' is expected here, not a 'Q'"));
+      expect(inMain('u32 n = 1; g(n);'), contains("a 'P' is expected here, not the value 'n'"));
+      expect(inMain('Q q[2]; all(q);'), contains("an array of 'P' is expected here; 'q' is an array of 'Q'"));
+      expect(inMain('H h; Q q = Q.create(y: 1); h.p = q;'), contains("a 'P' is expected here, not a 'Q'"));
+      expect(checkErrorOf('${t}P f() { return Q.create(y: 1); }\nvoid main() { }\n'),
+          contains("a 'P' is expected here, not a 'Q'"));
+    });
+    test('one stored in the function is not returned', () {
+      expect(checkErrorOf('${t}P f() { P p; return p; }\nvoid main() { }\n'),
+          contains("'p' is stored in the function itself"));
+      expect(checkErrorOf('${t}(P, u32) f() { P p; return (p, 1); }\nvoid main() { }\n'),
+          contains("'p' is stored in the function itself"));
+      expect(checkErrorOf('${t}P f(P p) { return p; }\nP h() { ref P p; return p; }\nvoid main() { }\n'), isNull);
+    });
+  });
+
   group('errors (AT-711, AT-740, AT-741, AT-745)', () {
     const kinds = 'error SyntaxErr { u32 line; const string TEXT = "syntax error"; }\n'
         'error ParseErr { SyntaxErr; u16 col; }\nerror Timeout;\n'

@@ -11,14 +11,15 @@ Functions return errors that say what they are, and as many values as they need.
 - Both compilers and the language server; programs without the new forms compile byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-746, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-747 (AT-746 open), ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
 - [x] AT-739 to AT-741 answered (road_to_action_tools.md, section 11)
 - [x] AT 2.1 The order of evaluation, left to right (AT-739; the guide's 3.5); tested on the Mac (28 Dec 2026)
 - [x] AT 2.2 Tuples of any size (AT-723; section 4.8); tested on the Mac (28 Dec 2026)
-- [ ] AT 2.3 `Err` and `error` kinds (AT-711, AT-712, AT-740, AT-741, AT-745; the guide's 3.17), and small results keep their low bits (AT-744): built; to be tested on the Mac
-- [ ] AT 2.4 `onerror` (AT-713; section 4.5)
+- [x] AT 2.3 `Err` and `error` kinds (AT-711, AT-712, AT-740, AT-741, AT-745; the guide's 3.17), and small results keep their low bits (AT-744); tested on the Mac (28 Dec 2026)
+- [ ] AT 2.4 `onerror` (AT-713; the guide's 3.6), and records of another type are reported: built; to be tested on the Mac
+- [ ] AT 2.5 References that come with an error (AT-746)
 - [ ] The documents' check at the end of the phase (PM-761)
 
 ## Current State / Blockers

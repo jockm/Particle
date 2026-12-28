@@ -111,6 +111,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; of the 742 programs that compile here, 8 give other code (`edit` among them), the others byte for byte as before.
 - **AT 2.2 - Tuples of any size (28 Dec 2026):** a function returns any number of values; the fifth and later come back on the caller's stack (AT-723). The number and the kinds of the targets are checked. Older faults fixed: records in a tuple, numbers kept as a `bool` through one, targets at a fixed address, and several values used as one.
   Key results: all tests PASS on the Mac; no program that compiled before gives other code.
+- **AT 2.3 - `Err` and the kinds of errors (28 Dec 2026):** `error K { ... }` declares a kind, and an `Err` holds an error of any kind, or none, without the heap (AT-711, AT-740); its fields are read-only (AT-745), and a call can't drop one by accident (AT-741). A small result keeps its low bits (AT-744). Older faults fixed: a string given to a `string out[]` parameter did not reach the caller, an inline function had its caller's result type, and a call through a function variable was always a `u32`.
+  Key results: all tests PASS on the Mac, one of them with an error from a dynamic library whose kind the program doesn't know.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

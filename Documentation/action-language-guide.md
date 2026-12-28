@@ -1223,6 +1223,10 @@ Every error is printed as `action: error: …`. A message about the program star
 | `'…' returns N values, which only (a, b) = ... takes` | A call of a function with several values was used as one value. |
 | `value N of '…' is a …, and '…' is a …` | A target can't hold the value it is given. |
 | `'…' returns an error, which is dropped here` | A call whose results include an `Err` can't be a statement of its own: test the error, or write `_ = f();` ([3.17](#317-errors)). |
+| `this 'onerror' never runs` | No `return` after it leaves its block, and nothing else runs it ([3.6](#36-statements)). |
+| `'onerror' … is only for a function whose last result is an Err` | It looks at the error that is returned, so there must be one. |
+| `a '…' is expected here, not …` | A value of one user-defined type was given where another is needed. A type that starts with the one it embeds is accepted. |
+| `'…' is stored in the function itself, so it is gone when the function returns` | A value of a user-defined type that was never given a reference can't be returned: make one with `T.create(...)`. |
 | `the fields of an error can't be changed` | An error is made once; make a new one. |
 | `… is a '…', and an Err may be of another kind` | An `Err` was given to a variable of one kind: use `e.as(Kind)`, after `e.is(Kind)`. |
 | `an inline function returns one value, or none` | An `inline` function was declared with a tuple as its result. |
@@ -2095,6 +2099,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 | Continue | `continue;` (next iteration, or fall through to the next case) |
 | Return | `return;`, `return expr;` or `return (e1, e2, …);` |
 | Defer | `defer stmt`, only directly in a block or a case: `stmt` runs when the block is left |
+| Onerror | `onerror stmt`, as `defer`: `stmt` runs when a `return` leaves the block with a failed `Err` |
 | Tuple assign | `(targets) = call;` |
 | Assembly | `asm("text");` |
 | Task operation | `protokernel.yield(t);`, `protokernel.waitUntil(t, cond);`, `protokernel.pkExit(t);`, only in a task (see [3.11](#311-tasks)) |
@@ -2132,6 +2137,28 @@ void copyAll(u32 count) {
 - The compiler checks it at each way out, as if it were written there. After `defer s.destroy();`, `s` can't be destroyed, moved or returned in that block. When `s` has no value yet at some way out, the message says which one; write `defer { if (s.exists()) s.destroy(); }`.
 - In a task, the block of a `defer` cannot pause: its locals would be gone.
 - The compiler puts a copy of the code at each way out. When it is long and there are many, put it in a function.
+
+**Onerror:** `onerror statement;` or `onerror { statements }` is a `defer` that runs only when the function returns an error, for what the caller gets when all goes well. It is for a function whose last result is an `Err` ([3.17](#317-errors)):
+
+```c
+error TooMany { u32 asked; }
+
+// The caller gets the numbers, and destroys them
+(u32[], Err) firstSquares(u32 count, u32 room) {
+    u32 list[] = u32.createArray(room);
+    onerror list.destroyArray();          // only when an error is returned
+    for (u32 i : 0..count) {
+        if (i == room) return (list, TooMany.make(asked: count));
+        list[i] = i * i;
+    }
+    return (list, Err.none);
+}
+```
+
+- Only a `return` runs it, and only when the last value it gives is a failed error. The end of the block, `break` and `continue` don't: they return nothing. It is an error when no `return` after it leaves its block.
+- It runs in its turn with the `defer`s, the last one written first, and the rules of `defer` hold for it.
+- The compiler adds a test of the error that is returned. There is none, and no code either, at `return (n, Err.none);`, and none at a `return` of an error made there with `make(...)`.
+- A reference that it destroys can be returned, as `list` is above: the caller then gets it empty.
 
 **Tuple targets** can be `Type name` (declares a new variable), `Type name[]` (declares a heap array or string from a `T[]` result), `name` (an existing variable) or `_` (discard). There is one for each value of the function, and it can hold that value: a number for a number, and otherwise the same type.
 
@@ -2576,9 +2603,7 @@ Constant expressions are computed **exactly**, with no limit on size: `-1 < 0` i
 
 ## 3.14 Keywords
 
-**In use:** `asm` `bool` `break` `case` `const` `continue` `default` `defer` `else` `enum` `extern` `f32` `f64` `false` `fast` `fn` `for` `if` `import` `inline` `package` `pub` `ref` `return` `s8` `s16` `s32` `s64` `sizeof` `static` `string` `switch` `true` `type` `u8` `u16` `u32` `u64` `verify` `void` `volatile` `while`
-
-**Reserved:** `onerror`, for deferred code that runs only when a function returns a failed `Err` ([3.17](#317-errors)); it is not there yet.
+**In use:** `asm` `bool` `break` `case` `const` `continue` `default` `defer` `else` `enum` `extern` `f32` `f64` `false` `fast` `fn` `for` `if` `import` `inline` `onerror` `package` `pub` `ref` `return` `s8` `s16` `s32` `s64` `sizeof` `static` `string` `switch` `true` `type` `u8` `u16` `u32` `u64` `verify` `void` `volatile` `while`
 
 **Built-in names** (identifiers with special meaning): `this`, `trap`, `readFifo`, `writeFifo`, `tryReadFifo`, `peek8`, `peek16`, `peek32`, `poke8`, `poke16`, `poke32`, `callAddr`, and the methods `create`, `createArray`, `destroy`, `destroyArray`, `resize`, `exists`, `unset`, `sameAs`, `copyFrom`, `len`, `capacity`. `task` starts a task declaration when it is followed by a name and `(`. `as` names an import only after a package import's path. `yield`, `waitUntil` and `pkExit` are task operations when they come from the `protokernel` package.
 
@@ -2762,7 +2787,7 @@ void main() {
 | `e.message(out)` | its text, copied into a string buffer as far as it fits |
 
 - **The fields don't change.** They are given once, in `make`, and read from a value of the kind: `e.as(SyntaxErr).line`, or `p.line`. For other values, make a new error: `e = ParseErr.make(line: p.line, col: 9);`.
-- **An error is not dropped by accident.** A call whose results include an error can't be a statement of its own. `_ = f.close();`, or `(n, _) = f.read(buf);`, drops the error on purpose. `defer f.close();` drops it too: there is nowhere left to give it to.
+- **An error is not dropped by accident.** A call whose results include an error can't be a statement of its own. `_ = f.close();`, or `(n, _) = f.read(buf);`, drops the error on purpose. `defer f.close();` drops it too: there is nowhere left to give it to. `onerror f.close();` runs only when the function returns an error ([3.6](#36-statements)).
 - Errors are not compared with `==`, and there is no short way to pass one on: write `if (e.failed()) return (0, e);`.
 - **The text** is that of the kind's own method when it has one, then its `TEXT`, then that of the first kind it embeds that has either, and else its name:
 
