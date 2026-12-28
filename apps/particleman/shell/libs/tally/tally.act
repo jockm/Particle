@@ -49,6 +49,12 @@ pub u32 name(u8 out[]) {
     return n;
 }
 
+// More values than there are registers for them, and more arguments: both on
+// the caller's stack (AT-723)
+pub (u32, u32, u32, u32, u32, u32) turn(u32 a, u32 b, u32 c, u32 d, u32 e) {
+    return (e, d, c, b, a, history.len);
+}
+
 // Reads a word at an odd address: fault 14, in the library
 pub u32 fault() {
     return TallyOddRead() + total;

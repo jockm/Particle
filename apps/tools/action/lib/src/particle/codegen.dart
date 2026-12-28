@@ -60,6 +60,10 @@ class CodeGen extends Checker {
   /// register; and the registers its entry saved, in the order saved.
   Map<String, int> regLocals = {};
 
+  /// Set by a tuple assignment for its call: the values that come back on the
+  /// stack are left there, on top, for it to take (AT-723).
+  bool _keepStackResults = false;
+
   /// The values kept by [_hold]: the stack offset of each.
   final Map<AstNode, int> heldAt = Map.identity();
   List<int> savedRegs = [];

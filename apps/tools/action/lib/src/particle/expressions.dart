@@ -1532,7 +1532,7 @@ extension _Expressions on CodeGen {
       // Reserve any stack-argument area before the receiver is evaluated and
       // held on the stack. The receiver counts as the first slot(s).
       final stackArea = _beginStackArgs(
-          expr.args, funcSignatures[targetFunc]?.params ?? <ParamSig>[], 1);
+          expr.args, funcSignatures[targetFunc]?.params ?? <ParamSig>[], 1, targetFunc);
 
       if (rcvNode is CallNode) {
         // Evaluated receiver returned pointer in R1
@@ -1753,7 +1753,7 @@ extension _Expressions on CodeGen {
       }
     } else {
       final paramSigs = funcSignatures[expr.name]!.params;
-      final area = _beginStackArgs(expr.args, paramSigs, 1);
+      final area = _beginStackArgs(expr.args, paramSigs, 1, expr.name);
       _osCallArgs = expr.name == builtinOsCall && _builtinOsCall;
       _genCallArgList(expr.args, paramSigs, 1, area);
       _osCallArgs = false;
@@ -1831,20 +1831,31 @@ extension _Expressions on CodeGen {
   /// below its frame before evaluating any argument. Slot 5 is at the lowest
   /// address. [base] is the stackOffset position of that lowest word.
   /// Returns null when every argument fits in R1..R4.
+  ///
+  /// The fifth and later values [callee] returns go above them, the fifth at
+  /// the lowest address (AT-723).
   _StackArgs? _beginStackArgs(
-      List<AstNode> args, List<ParamSig> paramSigs, int startReg) {
+      List<AstNode> args, List<ParamSig> paramSigs, int startReg, [String? callee]) {
     final lastSlot = startReg - 1 + _argSlotCount(args, paramSigs);
-    if (lastSlot <= 4) return null;
-    final bytes = (lastSlot - 4) * 4;
+    final argBytes = lastSlot <= 4 ? 0 : (lastSlot - 4) * 4;
+    final resultBytes = callee == null ? 0 : _stackResults(funcSignatures[callee]?.retType) * 4;
+    final keep = _keepStackResults;
+    _keepStackResults = false;
+    final bytes = argBytes + resultBytes;
+    if (bytes == 0) return null;
     emitImmediate(14, bytes);
-    emit('SUB     R15, R14', 'Reserve $bytes bytes for stack arguments');
+    emit('SUB     R15, R14',
+        'Reserve $bytes bytes for stack ${resultBytes == 0 ? 'arguments' : argBytes == 0 ? 'results' : 'arguments and results'}');
     stackOffset += bytes;
-    return _StackArgs(bytes, stackOffset);
+    return _StackArgs(keep ? argBytes : bytes, stackOffset);
   }
+
+  /// How many of the values of return type [ret] come back on the stack.
+  int _stackResults(Object? ret) => ret is List && ret.length > 4 ? ret.length - 4 : 0;
 
   /// Releases the area of [_beginStackArgs] after the call returns.
   void _endStackArgs(_StackArgs? area) {
-    if (area == null) return;
+    if (area == null || area.bytes == 0) return;
     emitImmediate(14, area.bytes);
     emit('ADD     R15, R14', 'Release stack arguments');
     stackOffset -= area.bytes;
@@ -2518,6 +2529,7 @@ extension _Expressions on CodeGen {
 
 /// The stack-argument area of one call, see `_beginStackArgs`.
 class _StackArgs {
+  /// What the caller releases after the call.
   final int bytes;
   final int base;
   const _StackArgs(this.bytes, this.base);

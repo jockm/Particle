@@ -746,10 +746,6 @@ class Parser {
         }
       }
       consume('PUNCT', ')');
-      if (tupleRetTypes.length > 4) {
-        throw CompileError(
-            'Maximum 4 scalar return values supported in Particle ABI, got ${tupleRetTypes.length}');
-      }
       tName = tupleRetTypes;
       isPtr = false;
     } else {
@@ -1499,10 +1495,6 @@ class Parser {
           }
           consume('PUNCT', ')');
           consume('PUNCT', ';');
-          if (retExprs.length > 4) {
-            throw CompileError(
-                'Maximum 4 scalar return values supported in Particle ABI, got ${retExprs.length}');
-          }
           return _leaving(TupleReturnNode(retExprs), tok, 'return');
         }
       }
@@ -1585,10 +1577,6 @@ class Parser {
         consume('OP', '=');
         final rhsExpr = parseExpr();
         consume('PUNCT', ';');
-        if (targets.length > 4) {
-          throw CompileError(
-              'Maximum 4 scalar return values supported in Particle ABI, got ${targets.length}');
-        }
         return TupleAssignNode(targets, rhsExpr);
       }
     }

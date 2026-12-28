@@ -22,6 +22,9 @@ u32 use(u32 n) {
         v = v * 10 + args[i] - 48;
         i = i + 1;
     }
+    // The library's first call, which starts it
+    (u32 e, u32 d, u32 c, u32 b, u32 a, u32 size) = tally.turn(1, 2, 3, 4, 5);
+    if (a != 1 || b != 2 || c != 3 || d != 4 || e != 5 || size != 16) particleman.print("turn: wrong\n");
     u32 now = tally.add(v);
     string shown[] = tally.text();
     u8 label[16];

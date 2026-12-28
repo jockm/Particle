@@ -180,6 +180,9 @@ class Checker {
   /// and calls to functions that return nothing are allowed only there.
   AstNode? _statementExpr;
 
+  /// The call whose values the tuple assignment being checked takes.
+  AstNode? _severalValues;
+
   /// Warnings and information found while generating code, in order.
   final List<CompileNote> notes = [];
 
@@ -571,7 +574,9 @@ class Checker {
     // Inline functions are expanded where they are called, wherever they
     // are declared
     for (final f in funcDecls) {
-      if (f.isInline) inlineFuncs[f.name] = f;
+      if (!f.isInline) continue;
+      _checkInlineResult(f);
+      inlineFuncs[f.name] = f;
     }
 
     // The global scope every function starts from

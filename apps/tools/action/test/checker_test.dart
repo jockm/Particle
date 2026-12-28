@@ -699,13 +699,47 @@ void main() {}
 '''),
           contains("Tuple return arity mismatch in 'bad_arity_high': expected 2, got 3"));
     });
-    test('Exceeding ABI capacity (> 4 scalar return values)', () {
-      expect(checkErrorOf('''(u32, u32, u32, u32, u32) bad_abi() {
-    return (1, 2, 3, 4, 5);
-}
-void main() {}
+    test('a function returns any number of values', () {
+      expect(
+          checkErrorOf('''(u32, u32, u32, u32, u32) f() { return (1, 2, 3, 4, 5); }
+void main() { (_, _, _, _, u32 last) = f(); f(); }
 '''),
-          contains('Maximum 4 scalar return values supported in Particle ABI'));
+          isNull);
+    });
+    const two = '(u32, bool) f() { return (1, true); }\n'
+        'type P { u32 x; }\nu32 one() { return 1; }\n'
+        '(P, string[], u32[], u32) heap() {\n'
+        '  string s[] = "a"; u32 a[] = u32.createArray(2);\n'
+        '  return (P.create(x: 1), s, a, 4);\n}\n'
+        '(u32, u32) P.pair() { return (this.x, 2); }\n'
+        'const u32 K = 1;\n';
+    String? inMain(String body) => checkErrorOf('${two}void main() { $body }\n');
+    test('each value needs a target of its kind', () {
+      expect(inMain('(u32 a, bool b) = f(); (a, _) = f();'), isNull);
+      expect(inMain('(P p, string s[], u32 a[], _) = heap(); p.destroy(); s.destroy(); a.destroyArray();'),
+          isNull);
+      expect(inMain('(u32 a, u32 b, u32 c) = f();'),
+          contains("'f' returns 2 values, and is given 3 targets"));
+      expect(inMain('(P p, _) = heap();'), contains("'heap' returns 4 values, and is given 2 targets"));
+      expect(inMain('(u32 a, u32 b) = one();'), contains("'one' returns one value, and is given 2 targets"));
+      expect(inMain('(u32 a, u32 b) = 5;'), contains('only a call of a function that returns several values'));
+      expect(inMain('(u32 a, _, _, _) = heap();'), contains("value 1 of 'heap' is a 'P', and 'a' is a 'u32'"));
+      expect(inMain('(_, _, u32 a, _) = heap();'), contains("value 3 of 'heap' is a heap array of 'u32'"));
+      expect(inMain('(P p, _) = f();'), contains("value 1 of 'f' is a 'u32', and 'p' is a 'P'"));
+      expect(inMain('u32 a[4]; (a, _) = f();'), contains("'a' is an array, and value 1 of 'f' is a 'u32'"));
+      expect(inMain('(K, _) = f();'), contains("'K' is a constant"));
+      expect(inMain('(none, _) = f();'), contains("undefined identifier 'none'"));
+    });
+    test('several values are not one value', () {
+      for (final body in ['u32 a = f();', 'u32 a = 1 + f();', 'if (f()) { }', 'one2(f());']) {
+        expect(checkErrorOf('${two}u32 one2(u32 x) { return x; }\nvoid main() { $body }\n'),
+            contains("'f' returns 2 values, which only (a, b) = ... takes"));
+      }
+      expect(inMain('P p; u32 a = p.pair();'), contains("'pair' returns 2 values"));
+    });
+    test('an inline function has one value', () {
+      expect(checkErrorOf('inline (u32, u32) f() { return (1, 2); }\nvoid main() { }\n'),
+          contains("an inline function returns one value, or none: 'f' cannot return several"));
     });
     const calculator = '''type Calculator {
     u32 base;

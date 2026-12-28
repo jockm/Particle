@@ -12,4 +12,6 @@ pub string[] text();
 
 pub u32 name(u8 out[]);
 
+pub (u32, u32, u32, u32, u32, u32) turn(u32 a, u32 b, u32 c, u32 d, u32 e);
+
 pub u32 fault();

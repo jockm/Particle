@@ -1312,6 +1312,40 @@ u32 main() { u32 b[3]; clear(b); return 0; }
     });
   });
 
+  group('several return values', () {
+    test('up to four come back in R1-R4, and more on the stack', () {
+      final four = compileSource('(u32, u32, u32, u32) f() { return (1, 2, 3, 4); }\n'
+          '${wrapMain('(u32 a, u32 b, u32 c, u32 d) = f();')}');
+      expect(four, isNot(contains('stack results')));
+      final five = compileSource('(u32, u32, u32, u32, u32) f() { return (1, 2, 3, 4, 5); }\n'
+          '${wrapMain('(u32 a, u32 b, u32 c, u32 d, u32 e) = f();')}');
+      expect(five, contains('It goes back on the stack'));
+      expect(five, contains('Value 5, from the stack'));
+      expect('Release stack results'.allMatches(five).length, 1);
+    });
+
+    test('a record comes back as a reference', () {
+      final asm = compileSource('type P { u32 x; u32 y; }\n'
+          '(P, u32) f() { return (P.create(x: 1), 2); }\n'
+          'P g;\n'
+          '${wrapMain('(P p, _) = f(); (g, _) = f(); u32 n = p.x + g.y; p.destroy(); g.destroy();')}');
+      expect(asm, contains('RCALL   _f'));
+    });
+
+    test('a number kept as a bool becomes 0 or 1', () {
+      const store = 'Store as a bool: 0 or 1';
+      expect(
+          compileSource('(u32, u32) f(u32 x) { return (x, 2); }\nbool g;\n${wrapMain('(g, _) = f(1);')}'),
+          contains(store));
+      expect(
+          compileSource('(bool, u32) f(u32 x) { return (x, 2); }\n${wrapMain('(bool g, _) = f(1);')}'),
+          contains(store));
+      expect(
+          compileSource('(bool, u32) f(u32 x) { return (x == 1, 2); }\n${wrapMain('(bool g, _) = f(1);')}'),
+          isNot(contains(store)));
+    });
+  });
+
   group('type aliases', () {
     test('an alias is interchangeable with its type', () {
       expect(
