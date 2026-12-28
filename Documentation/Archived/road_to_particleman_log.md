@@ -101,6 +101,13 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **AT 1.4 - A package's `init` and `teardown` (27 Dec 2026):** `void init()` runs once before `main`, after those of the packages it imports; in a dynamic library, at its first call (AT-735). `void teardown()` runs before core 0's kernel frees a library, and when a mini program's `ModuleMain` returns (AT-737). A library's may not call the OS: the compiler follows the calls (AT-736).
   Key results: `compiler-tests`, `llvm-tests`, `bench-action`, `test-csp`, `test-particleman` PASS on the Mac; on the Pano the library and the mini program build and free their tables (`tally:` 5, 5, 23, 6, 7, 101, 2). Nothing is left in the kernel's heap.
 
+- **AT 1.5 - `defer` (27 Dec 2026):** `defer statement;` runs when its block is left, last one first, after a `return`'s values are worked out (AT-713). The parser copies the code to each way out, so both compilers and all checks see ordinary code. `onerror` is reserved for phase 2.
+- **AT 1.5b - A type's own `destroy` (27 Dec 2026):** `void T.destroy()` runs before a `T`'s memory is freed, for each element of a heap array of values, and by itself for a value stored in place (AT-738). Older faults fixed: `x.ref.field += 1` changed the reference, destroying a value stored in place damaged the heap, and `destroy`, `resize` and an index into a field's heap array ran a call in the path twice.
+  Key results, both: `compiler-tests`, `llvm-tests` (197 passed), `bench-action`, `test-csp` PASS on the Mac; programs without the new forms compile byte for byte as before.
+- **Kernel fix - calls kept while ThinServer is busy (27 Dec 2026):** their words shared 4 KB, given back only when none was kept; with two programs and a mini program always writing files, every other program stood still (since 12.12). Each has memory of its own now. `net_test.py`'s server survives a reset connection, and the tests start ThinServer minimized.
+  Key results: `test-particleman` PASS on the Mac; on the Pano, 471 beats beside three programs writing 2 KB blocks without a pause, `async: good` three times.
+- **The documents' check after phase 1 (PM-761; 27 Dec 2026):** the 66 examples of the guide and the UI guide's programs compile; the status of the Action tools' and CSP roads, and the list of ParticleMan's weak areas, brought up to date.
+
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
 - Per-core timer (410), preemption, an MMU in each core.

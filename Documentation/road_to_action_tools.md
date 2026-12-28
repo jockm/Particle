@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-739. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-742. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-730 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 has started; its steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-738 are answered; AT-739 to AT-741 are open (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -23,7 +23,7 @@ This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two
 * **Then the tools, smallest first:** `pasm_lint`, `pasm`, `psim`, `pbuild` and `action build` together, the compiler, and last the language servers (optional).
 * **Every port is checked against the Dart tool.** The two must give the same output, byte for byte, on everything in the repository. The Dart tool stays the reference until the Action one passes, and then the compiler builds itself.
 * **One command.** `action` gains subcommands, as `go` and `dart` have: `action build`, `action test`, `action fetch` and so on. The options of today (`--fetch`, `--vendor`, `--verify`) keep working.
-* **ParticleMan's weak spots** come out of mapping `os` onto it: no file times, no truncation, no standard error, no pipes, few handles, and 64 KiB workers until DDR2 (section [6](#6-weak-areas-in-the-particleman-api)).
+* **ParticleMan's weak spots** come out of mapping `os` onto it: no file times, no truncation, no standard error and few handles (section [6](#6-weak-areas-in-the-particleman-api)).
 
 ---
 
@@ -44,7 +44,7 @@ This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two
 
 Three facts set the limits:
 
-* **Memory.** A ParticleMan worker has 64 KiB of block RAM today, and megabytes once the cores have DDR2 ([road_to_particleman.md](road_to_particleman.md), phase 10, step 3). `pasm_lint` and `pasm` may fit in 64 KiB; the compiler will not. In psim, a worker's memory is set per core in the cluster file, so the port can go ahead in psim long before the board has DDR2.
+* **Memory.** A ParticleMan worker in block RAM has 64 KiB; on the Pano G2's DDR2 it has 8 MB (since 18 December 2026; [boards.md](ParticleMan/boards.md)). `pasm_lint` and `pasm` may fit in 64 KiB; the compiler will not. In psim, a worker's memory is set per core in the cluster file, so the port can also be tested there.
 * **Speed of the code.** The Particle compiler loads and stores every variable around every operation (road_to_particleman.md, section 15). A compiler compiled by it will be slow on Particle. The optimising pass (PM-706) is its own road; this one does not wait for it, but it will show how much it matters.
 * **No floats or 64-bit integers on Particle.** The compiler's constant folding is exact (`BigInt` in Dart), and its LLVM back end folds `f64` constants. psim multiplies 32 by 32 into 64 bits. See section [4.7](#47-what-else-the-port-needs).
 
@@ -485,14 +485,14 @@ Mapping `os` (5.2) onto the `particleman` package shows what ParticleMan doesn't
 | **No file times.** `PmMetaInfo` has a size, flags and a type, but no time. | `pbuild` and `action build`, to skip what is up to date; the language servers | Add the time last written (seconds since 1970) to `PmMetaInfo` and `PmEntry`, from ThinServer's listing and FAT32's entries. A new field at the end, so an ABI minor version. |
 | **No truncation.** `PmOpen` has `Create` and `Container`; nothing says what happens to an existing file opened to write, and nothing shortens one. | every tool that writes its output over an older, longer file | `PmOpenTruncate` and `PmOpenAppend` flags, and ThinServer's truncate (a request to that team, as section 10.4 of network.md did before). |
 | **No standard error.** A program has one console. | every tool: its messages must not mix with its output when that is redirected | A second output stream, `PmCallWriteErr`, which goes to the console too until the shell can redirect it. |
-| **No redirection or pipes.** Phase 12 of road_to_particleman. | `pbuild` running tools; tests that compare output | Until then, the tools write to files named on their command line, as the Dart ones already can. The shell's `>` and `2>` would be the first part of phase 12 to do. |
+| **Redirection and pipes:** done (phase 12, step 2): `|`, `<`, `>` and `>>`. Still no `2>`, which needs the row above. | `pbuild` running tools; tests that compare output | - |
 | **8 handles a process.** | the compiler, which reads every file of a program | Enough if each file is read whole and closed at once, as the compiler does. To be watched, not changed. |
-| **Arguments split at spaces, with no quotes.** | any path with a space | Quotes in the kernel's split (`"a b"`). |
+| **Arguments with spaces:** done (phase 12, step 3): quotes in the shell, and `PmRunWords` for a program that runs another. | any path with a space | - |
 | **512 bytes of environment**, StubOS's (PM-648). | `ACTION_CACHE` and paths in variables | Enough for now; to be watched. |
-| **`run` can't wait for a child's output or give it files.** | `pbuild`, `action test` | With redirection (above), `run` takes the files for the child's input and outputs. |
-| **No network for programs.** The network proxy is phase 12. | `action fetch` (git), psim's UDP device | `fetch` stays a host command until there is a proxy and a way to fetch without git (8.1). psim on ParticleMan leaves out its UDP device. |
+| **`run` with files for a child's input and output:** done in the ABI (phase 12, step 2): `PmCallRun` takes the caller's handles. | `pbuild`, `action test` | `os.run` uses them (5.2). |
+| **The network:** partly. A TCP or UDP connection is a file (phase 12, step 6), and `fetch` reads from a web server, without `https`. | `action fetch` (git), psim's UDP device | `action fetch` stays a host command until there is a way to fetch without git (8.1). psim on ParticleMan leaves out its UDP device at first. |
 | **`/boot/temp` isn't cleaned at boot.** | tools that write files in between steps | Clean it at boot, as the namespace says (devices_and_files.md, 9.1). |
-| **64 KiB workers.** | the compiler | DDR2 (phase 10, step 3). Until then, psim with large workers. |
+| **64 KiB workers:** only in block RAM. On the Pano G2's DDR2 a worker has 8 MB. | the compiler | - |
 
 ---
 
@@ -623,7 +623,7 @@ Each phase ends with something that runs and is tested.
 | Phase | Work | Done when |
 |---|---|---|
 | 0 | **Agree.** **Done** (17 December 2026): AT-709 to AT-723 answered | No open question blocks phase 1 |
-| 1 | **Small language changes.** `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init`; `defer`. In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
+| 1 | **Small language changes.** **Done** (27 December 2026): `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init` and `teardown`; `defer`; a type's own `destroy` (AT-738). In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
@@ -633,7 +633,7 @@ Each phase ends with something that runs and is tested.
 | 8 | **`psim`.** | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
 | 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm`. **Dynamic libraries in `action_llvm`** (`import "path" dynamic;` on macOS and Linux), with the start and the end of 4.6 | Every make target gives the same files through both; a program and a library built on the Mac, the library starting at its first call |
 | 10 | **The compiler.** Front end, Particle back end, modules; the bootstrap | `make test-port-action` passes, and the compiler builds itself on the host and under ParticleMan (psim, with large workers) |
-| 11 | **Later, one at a time.** The LLVM back end in Action (then the Dart tools can retire); the language servers; `action fmt` and `action doc`; the tools on the board, once it has DDR2 | By need |
+| 11 | **Later, one at a time.** The LLVM back end in Action (then the Dart tools can retire); the language servers; `action fmt` and `action doc`; the tools on the board | By need |
 
 Phases 1 to 3 are language work in the Dart compilers, and can overlap with the libraries of phase 5 as each feature lands.
 
@@ -685,4 +685,10 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-737 | (27 December 2026) A package may also have `void teardown()` (the user's name for it), with the rules of `init`: it runs before a library is freed and when a mini program's `ModuleMain` returns, in the opposite order. Not in an ordinary program, nor when a mini program is stopped or calls `exit()` |
 | AT-738 | (27 December 2026) A type may have its own `void T.destroy()`: `x.destroy()` runs it first and then frees `x`. A type without one works as before |
 
-No questions are open.
+### Open (27 December 2026), before phase 2
+
+| # | Question | Recommendation |
+|---|---|---|
+| AT-739 | In what order are the parts of a statement worked out? The guide doesn't say, and the two compilers differ: in `r[f()].arr[g()]`, Particle calls `g()` first and LLVM `f()` first; in `a[f()] = g()` both call `g()` first, and in `r[f()].v = g()` both call `f()` first | Left to right everywhere, in both compilers |
+| AT-740 | How are two error kinds compared, when a program and a dynamic library each have their own descriptor of `os.NotFound`? | By a number made from the kind's full name, not by the descriptor's address |
+| AT-741 | What does a call do that drops an `Err` (`f.close();`)? | An error, unless it is dropped with `_` |

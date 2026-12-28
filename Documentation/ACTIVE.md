@@ -1,28 +1,27 @@
-# Active Step: The documents' check at the end of phase 1 (PM-761)
+# Active Step: Phase 2 of the Road to Action Tools: `Err`, `onerror`, tuples of any size
 
 The Road to Action Tools (PM-755; Documentation/road_to_action_tools.md).
 The other steps are in ROADMAP.md.
 
 ## Goal
-A small check: the documents say what phase 1 built, and nothing that is no
-longer true. No code.
+Functions return errors that say what they are, and as many values as they need.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
+- Both compilers and the language server; programs without the new forms compile byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-739, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-742, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] `README.md`, the guide, SPEC.md, the tools' READMEs, `ParticleMan/`: phase 1's new forms, and old forms still shown
-- [ ] The examples in the guide compile
-- [ ] Links; status lines of the `road_to_...` documents
-- [ ] Record; archive; then phase 2 (`Err`, `onerror`, tuples of any size): read sections 4.2 and 4.8 against the compiler
+- [ ] AT-739 to AT-741 answered (road_to_action_tools.md, section 11)
+- [ ] AT 2.1 The order of evaluation, as AT-739 says; the guide's 3.5
+- [ ] AT 2.2 Tuples of any size (AT-723; section 4.8)
+- [ ] AT 2.3 `Err` and `error` kinds (AT-711, AT-712; section 4.2)
+- [ ] AT 2.4 `onerror` (AT-713; section 4.5)
+- [ ] The documents' check at the end of the phase (PM-761)
 
 ## Current State / Blockers
-- AT 1.5 (`defer`) and AT 1.5b (a type's own `destroy`, AT-738): built, in both compilers; to be tested on the Mac.
-- Kernel fix (kept calls, kernel.md 6.3) and ThinServer started minimized by the tests: built; to be tested on the Mac and the board.
-- To watch: in `r[f()].arr[g()] = x`, Particle works out `g()` first and LLVM `f()` first. The guide doesn't promise an order yet.
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.

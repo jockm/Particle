@@ -4,7 +4,9 @@ Particle cores are meant to work like transputers: each core runs from its own m
 
 This document collects what Action needs to make channel programming natural. It is separate from [Road to GHz](road_to_ghz.md) and has a lower priority than that. It's a list of directions to agree on before any design, not a design. A concrete design built from these directions is proposed in [Channels and Processes in Action](Proposals/Action/action_csp_proposal.md).
 
-## Where Action is today
+**Status.** Typed channels, `select`, `process`, `network`, ParticleMan's `spawn` and `mbox(N)` handlers are built (December 2026): the guide's [3.16](action-language-guide.md#316-channels). What is left is in [Tracking](#tracking). The sections before it are from before that work, and are kept for their reasons.
+
+## Where Action was before
 
 * `readFifo(CH)`, `writeFifo(CH, value)` and `tryReadFifo(CH, x)` map one to one onto `FIFO.R`, `FIFO.W` and `FIFO.TRYR`, and carry one 32-bit word. `CH` must be a constant, though the instructions take the channel from a register.
 * Tasks (`task`, and `yield`/`waitUntil`/`pkExit` from the `protokernel` package) let several pieces of code share one core cooperatively. `waitUntil(t, readFifo(0) == 1)` blocks the whole core rather than just the task: there's no "wait for this channel" that lets other tasks run.
@@ -48,7 +50,7 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Agree on the directions above, then design | Not started |
+| 1 | Agree on the directions above, then design | Done (row 2) |
 | 2 | A design proposal: [Proposals/Action/action_csp_proposal.md](Proposals/Action/action_csp_proposal.md) | Agreed for ParticleMan's phase 9 (PM-674 to 677): typed channels, then `in chan<T>` / `out chan<T>`, now `@T` / `T@` (row 18); Particle first: layers 1, 2, 4, then 5 |
 | 3 | Layer 1: channel types and their operations, on Particle | Done (December 2026): the guide's 3.16; `make test-csp` |
 | 4 | Layer 2: `select` | Done (December 2026): the guide's 3.16; `make test-csp` runs `l2`, a boss and two workers on three cores |
