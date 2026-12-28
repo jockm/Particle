@@ -2048,6 +2048,34 @@ void main() {
     });
   });
 
+  group('the order of evaluation (AT 2.1)', () {
+    const t = 'u32 total;\nu32 a[4];\nu32 f(u32 n) { total = n; return 0; }\nu32 g() { total = 9; return 0; }\n';
+
+    test('the left side of an assignment first', () {
+      for (final s in ['a[f(1)] = g();', 'a[f(1)] += g();', 'a[f(1)] = a[g()];']) {
+        for (final optimize in [true, false]) {
+          final asm = compileSource('$t${wrapMain(s)}', optimize: optimize);
+          final main = asm.substring(asm.indexOf('_main:'));
+          expect(main.indexOf('RCALL   _f'), lessThan(main.indexOf('RCALL   _g')), reason: s);
+          expect('RCALL   _f'.allMatches(main).length, equals(1), reason: s);
+        }
+      }
+    });
+
+    test('a value the right side can change is kept', () {
+      expect(compileSource('$t${wrapMain('a[total] = g();')}'), contains('Kept: worked out before'));
+      expect(compileSource('$t${wrapMain('total += g();')}'), contains('The value before'));
+    });
+
+    test('nothing is kept when the order cannot be seen', () {
+      for (final s in ['u32 i = 1; a[i] = g();', 'a[2] = g();', 'u32 n = 1; n += g();', 'a[total] = 5;']) {
+        final asm = compileSource('$t${wrapMain(s)}');
+        expect(asm, isNot(contains('Kept: worked out before')), reason: s);
+        expect(asm, isNot(contains('The value before')), reason: s);
+      }
+    });
+  });
+
   group("a type's own destroy (AT 1.5b)", () {
     const t = 'u32 n;\ntype Bar { u32 id; }\ntype Foo { Bar b; ref Bar r; Bar a[2]; string s[4]; }\n'
         'type Out { u32 z; ref Bar one; ref Bar many[2]; }\n';

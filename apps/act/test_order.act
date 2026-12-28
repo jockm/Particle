@@ -1,0 +1,168 @@
+// test_order: the parts of a statement are worked out from left to right, the left side of an
+// assignment first (AT-739)
+// Passes with trap(0); fails with trap(15).
+
+u32 log = 0;
+u32 total = 0;
+
+// Notes that it ran: t(1), t(2) and t(3) make log 123. Always 0, so it can be an index
+u32 t(u32 n) {
+    log = log * 10 + n;
+    return 0;
+}
+
+u32 setTotal(u32 v) {
+    total = v;
+    return 0;
+}
+
+type In { u32 v; }
+
+type Rec {
+    u32 v;
+    u32 a[2];
+    In in;
+    u32 more[];
+    ref In far;
+}
+
+void In.bump(u32 by) { this.v += by; }
+
+u32 grid[2][2];
+u32 row[4];
+s8 small[4];
+Rec recs[2];
+u32 heap[];
+ref In refs[2];
+string names[2][8];
+
+type Two = fn(u32, u32) -> u32;
+u32 pair(u32 a, u32 b) { return a * 10 + b; }
+Two table[1] = {pair};
+
+In pick(u32 n) {
+    t(n);
+    return refs[0];
+}
+
+u32 grow(u32 n) {
+    heap.resize(n);
+    return 3;
+}
+
+u32 first(u32 a[]) { return a.len * 10 + a[0]; }
+
+void open(u32 a[][]) {
+    a[t(1)][t(2)] = t(3);
+    a[t(4)][t(5)] += t(6);
+}
+
+void check(bool ok) {
+    if (!ok) trap(15);
+}
+
+void order(u32 want) {
+    check(log == want);
+    log = 0;
+}
+
+void calls() {
+    pair(t(1), t(2));
+    order(12);
+    u32 x = t(1) + t(2) * t(3) - t(4);
+    order(1234);
+    bool b = t(1) > t(2);
+    order(12);
+    table[t(1)](t(2), t(3));
+    order(123);
+    pick(1).bump(t(2));
+    order(12);
+}
+
+void elements() {
+    grid[t(1)][t(2)] = t(3);
+    order(123);
+    grid[t(1)][t(2)] += t(3);
+    order(123);
+    recs[t(1)].a[t(2)] = t(3);
+    order(123);
+    u32 x = recs[t(1)].a[t(2)] + recs[t(3)].more[t(4)];
+    order(1234);
+    recs[t(1)].more[t(2)] = t(3);
+    order(123);
+    recs[t(1)].v += t(2);
+    order(12);
+    recs[t(1)].far.v += t(2);
+    order(12);
+    recs[t(1)].in.copyFrom(refs[t(2)]);
+    order(12);
+    row[t(1)] = row[t(2)] = t(3);
+    order(123);
+    names[t(1)] = names[t(2) + 1];
+    order(12);
+    small[1] = -8;
+    small[t(1) + 1] /= s8(t(2) + 2);
+    check(small[1] == -4);
+    order(12);
+    u32 a[2][2];
+    open(a);
+    order(123456);
+
+    // A slice's start is worked out once
+    row[2] = 7;
+    check(first(row[t(1) + 2..t(2) + 4]) == 27);
+    order(12);
+    check(first(row[t(1) + 2..]) == 27);
+    order(1);
+}
+
+// What is read first has the value from before what comes after it
+void values() {
+    total = 1;
+    check(total + setTotal(5) == 1);
+    total = 1;
+    check(pair(total, setTotal(5)) == 10);
+    total = 1;
+    total += 7 + setTotal(100);
+    check(total == 8);
+    row[1] = 0;
+    row[2] = 0;
+    total = 1;
+    row[total] = 7 + setTotal(2);
+    check(row[1] == 7 && row[2] == 0);
+    total = 1;
+    row[total] += 1 + setTotal(2);
+    check(row[1] == 8 && row[2] == 0);
+
+    u32 n = 1;
+    check(n + (n = 5) == 6);
+    n = 1;
+    n += (n = 5);
+    check(n == 6);
+    n = 1;
+    row[n] = (n = 2) + 5;
+    check(row[1] == 7 && n == 2);
+}
+
+// The array is found last: a right side, or an index, may give it a new size
+void resized() {
+    heap[0] = 5;
+    heap[1] = grow(64);
+    check(heap[0] == 5 && heap[1] == 3);
+    heap[1] += grow(100);
+    check(heap[1] == 6);
+    heap[grow(200)] = 9;
+    check(heap[3] == 9 && heap[grow(300)] == 9);
+}
+
+void main() {
+    heap = u32.createArray(4);
+    recs[0].more = u32.createArray(4);
+    recs[0].far = In.create();
+    refs[0] = In.create();
+    calls();
+    elements();
+    values();
+    resized();
+    trap(0);
+}

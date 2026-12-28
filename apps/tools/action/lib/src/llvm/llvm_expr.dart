@@ -13,7 +13,23 @@ extension _LlvmExpressions on LlvmGen {
     return v;
   }
 
+  /// Works out [nodes] in order and keeps them for [_exprInner], until
+  /// [_release] (order_rules.dart).
+  void _hold(List<AstNode> nodes) {
+    for (final n in nodes) {
+      _heldValues[n] = _expr(n);
+      heldNodes.add(n);
+    }
+  }
+
+  void _release(List<AstNode> nodes) {
+    nodes.forEach(_heldValues.remove);
+    heldNodes.removeAll(nodes);
+  }
+
   _V _exprInner(AstNode expr) {
+    final kept = _heldValues[expr];
+    if (kept != null) return kept;
     if (expr is UnaryOpNode ||
         expr is ConvertNode ||
         expr is MemberAccessNode ||
@@ -184,6 +200,14 @@ extension _LlvmExpressions on LlvmGen {
   /// The address of an array element, its type and whether it is volatile.
   (String, Object, bool) _elemAddr(ArrayAccessNode node, {bool isWrite = false}) {
     final (baseNode, idxList) = _splitIndex(node);
+    if (idxList.any((x) => !heldNodes.contains(x) && _hasEffects(x))) {
+      // The array is found after them: they may give it a new size
+      final hold = _partsToHold(node, const [], effects: true);
+      _hold(hold);
+      final at = _elemAddr(node, isWrite: isWrite);
+      _release(hold);
+      return at;
+    }
     final baseName = baseNode.nodeName;
     final refElems = _isRefArray(baseNode);
     final isOpen = baseName != null && openArrays.contains(baseName);
@@ -630,6 +654,9 @@ extension _LlvmExpressions on LlvmGen {
       _store(addr, v, tName, isPtr, volatile: vol);
       return v;
     }
+    // The left side's parts first, where that could be seen
+    final hold = left is ArrayAccessNode ? _partsToHold(left, [right]) : <AstNode>[];
+    _hold(hold);
     var v = _expr(right);
     if (left is ArrayAccessNode) {
       if (_copiesIntoHeapString(left, right)) {
@@ -639,6 +666,7 @@ extension _LlvmExpressions on LlvmGen {
       }
       final (addr, tName, vol) = _elemAddr(left, isWrite: true);
       _store(addr, v, tName, _isRefElement(left), volatile: vol);
+      _release(hold);
       return v;
     }
     if (left is VarAccessNode) {
@@ -979,8 +1007,11 @@ extension _LlvmExpressions on LlvmGen {
   _V _genCopyFrom(CallNode expr) {
     final t = cleanName(_getExprType(expr.args[0]).$1);
     final sig = ParamSig(t, false, false);
+    final hold = _partsToHold(expr.args[0], [expr.args[1]]);
+    _hold(hold);
     final src = _argValues(expr.args[1], sig).single.substring(4);
     final dst = _argValues(expr.args[0], sig).single.substring(4);
+    _release(hold);
     _declare('declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)');
     _ins('call void @llvm.memmove.p0.p0.i64(ptr $dst, ptr $src, i64 ${structs[t]!.size}, i1 false)');
     return const _V('0', 'i32');

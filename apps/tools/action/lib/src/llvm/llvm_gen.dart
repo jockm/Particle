@@ -133,6 +133,9 @@ class LlvmGen extends Checker {
   /// out before the deferred code, and it is written after it.
   final List<String> _heldResults = [];
 
+  /// The values kept by [_hold].
+  final Map<AstNode, _V> _heldValues = Map.identity();
+
   /// No startup code of the compiler's runs before `main`, so `main` calls
   /// the start (start_values.dart).
   @override

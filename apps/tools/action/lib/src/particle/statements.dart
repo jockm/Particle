@@ -136,74 +136,12 @@ extension _Statements on CodeGen {
         _emitStoreTyped(14, 1, t.name, t.isPtr);
       }
     } else if (stmt is CompoundAssignNode) {
-      // Compound assignment: lhs op= rhs
-      final opChar = stmt.op.substring(0, stmt.op.length - 1); // Remove trailing '='
-      final lhsReg = stmt.lhs is VarAccessNode ? regLocals[(stmt.lhs as VarAccessNode).name] : null;
-      if (lhsReg != null) {
-        // A local in a register: the right side, then the operation on it
-        _genCompoundInReg(stmt.lhs as VarAccessNode, opChar, stmt.rhs, lhsReg);
-        return;
-      }
-      genExpr(stmt.rhs, 2);
-      emit('PUSH32  R2', 'Save compound RHS');
-      stackOffset += 4;
-
-      // Evaluate LHS address
-      final lhs = stmt.lhs;
-      if (lhs is VarAccessNode) {
-        final name = lhs.name;
-        final t = typeOf(name);
-        if (boundAddrs.containsKey(name)) {
-          _emitFixedAddr(14, boundAddrs[name]!);
-        } else if (locals.containsKey(name)) {
-          final offset = stackOffset - locals[name]!;
-          emitImmediate(14, offset);
-          emit('ADD     R14, R15');
-        } else {
-          _emitGlobalAddr(14, name);
-        }
-        _emitLoadTyped(1, 14, t.name, t.isPtr);
-        emit('POP32   R2', 'Restore compound RHS');
-        stackOffset -= 4;
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(t.name, stmt.rhs));
-        _normalizeBoolResult(t.isPtr ? null : t.name, 1);
-        _emitStoreTyped(14, 1, t.name, t.isPtr);
-      } else if (lhs is ArrayAccessNode) {
-        // Each index is worked out in R3: with more than one, the flat index
-        // is kept in R2
-        final (tName, _) = _emitArrayElemAddr(lhs, 14, lhs.base is ArrayAccessNode ? 2 : 3, true);
-        _emitLoadTyped(1, 14, tName, false);
-        emit('POP32   R2', 'Restore compound RHS');
-        stackOffset -= 4;
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(tName, stmt.rhs));
-        _normalizeBoolResult(tName, 1);
-        _emitStoreTyped(14, 1, tName, false);
-        return;
-      } else if (lhs is MemberAccessNode) {
-        final baseExpr = lhs.expr;
-        final member = lhs.member;
-        final (tName, _) = _getExprType(baseExpr);
-        final sName = cleanName(tName);
-        final f = fieldOf(sName, member);
-        _emitLvalueAddr(baseExpr, 14);
-        if (f.offset > 0) {
-          emitImmediateKeepR14(3, f.offset);
-          emit('ADD     R14, R3');
-        }
-        _emitLoadTyped(1, 14, f.type, f.isPtr);
-        emit('POP32   R2', 'Restore compound RHS');
-        stackOffset -= 4;
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(f.type, stmt.rhs));
-        _normalizeBoolResult(f.isPtr ? null : f.type, 1);
-        _emitStoreTyped(14, 1, f.type, f.isPtr);
-      }
-      return;
+      genExpr(stmt, 1);
     } else if (stmt is ExprStmtNode) {
       final e = stmt.expr;
       final lhsReg = e is CompoundAssignNode && e.lhs is VarAccessNode ? regLocals[(e.lhs as VarAccessNode).name] : null;
-      if (optimize && lhsReg != null) {
+      if (optimize && lhsReg != null && !_orderMatters((e as CompoundAssignNode).lhs, e.rhs)) {
         // Nothing reads its value: the operation on the register only (step 7)
-        e as CompoundAssignNode;
         _genCompoundInReg(e.lhs as VarAccessNode, e.op.substring(0, e.op.length - 1), e.rhs, lhsReg);
         return;
       }

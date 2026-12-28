@@ -2003,6 +2003,31 @@ The two sides of a compound operator are numbers, as those of `+` are: `a += 1;`
 
 A whole array is not assigned: `b = a` for fixed arrays is an error (copy the elements). A string buffer is the exception: giving one a string copies the characters (up to its capacity). Giving a reference variable another reference **moves** it (see [3.10](#310-heap-allocation-and-ownership)); a value of a user-defined type is copied with `a.copyFrom(b)` (see [3.8](#38-user-defined-types)).
 
+### Order of evaluation
+
+The parts of a statement are worked out **from left to right**, the left side of an assignment first, in both compilers:
+
+```c
+u32 log = 0;
+u32 next(u32 n) { log = log * 10 + n; return 0; }
+
+void main() {
+    u32 grid[2][2];
+    grid[next(1)][next(2)] = next(3) + next(4);     // log is 1234
+
+    u32 n = 1;
+    u32 x = n + (n = 5);                            // 6: the first n was read before it changed
+}
+```
+
+- The arguments of a call are worked out from the first to the last, after the value the method is called on.
+- A compound operator reads the target's old value first, then works out the right side: after `n += (n = 5)`, with `n` 1 before, `n` is 6.
+- `&&` and `||` work out the right side only when it is needed (above).
+- An array element is **found last**, when its indices and the right side are ready. So in `list[i] = f();`, `i` is read before `f` runs, but the value goes into the `list` there is afterwards, also when `f` has given it a new size. The index is checked then too.
+- A field's place is found first: in `current.count = f();` the value goes into the record `current` referred to before `f` ran.
+
+A statement is easier to read when its order doesn't matter: give a value that depends on it a variable of its own.
+
 ### Member access
 
 `.` accesses a field or calls a method. The special members are:

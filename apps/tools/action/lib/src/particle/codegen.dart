@@ -59,6 +59,9 @@ class CodeGen extends Checker {
   /// The current function's locals in registers (reg_locals.dart): name to
   /// register; and the registers its entry saved, in the order saved.
   Map<String, int> regLocals = {};
+
+  /// The values kept by [_hold]: the stack offset of each.
+  final Map<AstNode, int> heldAt = Map.identity();
   List<int> savedRegs = [];
 
   /// What is known of indexes here, and the locals that stand for an

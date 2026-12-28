@@ -299,6 +299,10 @@ class Checker {
   /// checked is recorded.
   final Map<AstNode, (Object, bool)> exprTypes = Map.identity();
 
+  /// Parts of the path being worked out that already have their value
+  /// (order_rules.dart).
+  final Set<AstNode> heldNodes = Set.identity();
+
   /// Checks [root] and throws the first error found. The program-level
   /// state (types, constants, signatures, the types of locals...) is left
   /// as checking left it.

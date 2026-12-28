@@ -23,6 +23,7 @@
 //     assign_rules.dart  what may be assigned to what
 //     constants.dart     exact constants (Go rules) and folding
 //     references.dart    record references versus records stored in place
+//     order_rules.dart   the order in which a statement's parts are worked out
 //     ownership.dart     reference flow analysis
 //     enums.dart         enums as types: Mode.IDLE, Mode.name(v), switches
 //     start_values.dart  global strings' starting values, a library's start and end
@@ -81,6 +82,7 @@ part 'checker/initializers.dart';
 part 'checker/readonly.dart';
 part 'checker/floats.dart';
 part 'checker/names.dart';
+part 'checker/order_rules.dart';
 part 'particle/codegen.dart';
 part 'particle/statements.dart';
 part 'particle/expressions.dart';

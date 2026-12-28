@@ -170,7 +170,7 @@ extension _BoundsFacts on CodeGen {
   /// Whether `base[idx]` is known in range, so needs no check. [dims] are
   /// the fixed array's dimensions (empty for anything else).
   bool _indexProven(AstNode base, AstNode idx, bool isOpen, List<int> dims) {
-    if (!optimize || base is! VarAccessNode) return false;
+    if (!optimize || base is! VarAccessNode || heldNodes.contains(idx)) return false;
     if (idx is! VarAccessNode || constants.containsKey(idx.name)) {
       return _constIndexInRange(base, idx, isOpen, dims);
     }

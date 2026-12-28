@@ -14,8 +14,8 @@ Functions return errors that say what they are, and as many values as they need.
 - Questions: the Road to Action Tools' continue at AT-742, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] AT-739 to AT-741 answered (road_to_action_tools.md, section 11)
-- [ ] AT 2.1 The order of evaluation, as AT-739 says; the guide's 3.5
+- [x] AT-739 to AT-741 answered (road_to_action_tools.md, section 11)
+- [ ] AT 2.1 The order of evaluation, left to right (AT-739; the guide's 3.5): built; to be tested on the Mac
 - [ ] AT 2.2 Tuples of any size (AT-723; section 4.8)
 - [ ] AT 2.3 `Err` and `error` kinds (AT-711, AT-712; section 4.2)
 - [ ] AT 2.4 `onerror` (AT-713; section 4.5)

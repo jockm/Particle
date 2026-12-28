@@ -333,8 +333,14 @@ extension _LlvmStatements on LlvmGen {
   /// `lhs op= rhs`, as a statement or an expression; gives the new value.
   _V _genCompound(CompoundAssignNode e) {
     final op = e.op.substring(0, e.op.length - 1);
-    final rhs = _expr(e.rhs);
     final lhs = e.lhs;
+    // The value before is read first where that could be seen
+    final inOrder = _orderMatters(lhs, e.rhs);
+    final hold = inOrder && lhs is ArrayAccessNode ? _partsToHold(lhs, [e.rhs], effects: true) : <AstNode>[];
+    _hold(hold);
+    _V? before;
+    if (inOrder && lhs is! MemberAccessNode) before = _expr(lhs);
+    var rhs = inOrder && lhs is MemberAccessNode ? null : _expr(e.rhs);
     String addr;
     Object tName;
     bool isPtr;
@@ -367,10 +373,12 @@ extension _LlvmStatements on LlvmGen {
       isPtr = f.isPtr;
       volatile = vol;
     }
-    final old = _load(addr, tName, isPtr, volatile: volatile);
+    final old = before ?? _load(addr, tName, isPtr, volatile: volatile);
+    rhs ??= _expr(e.rhs);
     final signed = _isSignedCompound(tName, e.rhs);
     final r = _arith(op, old, rhs, signed);
     _store(addr, r, tName, isPtr, volatile: volatile);
+    _release(hold);
     return r;
   }
 

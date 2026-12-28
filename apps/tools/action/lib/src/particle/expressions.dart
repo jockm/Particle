@@ -76,15 +76,17 @@ extension _Expressions on CodeGen {
       }
     }
 
-    // A heap array in a field whose path has a call in it: found once, here,
-    // and kept while the indices are worked out
-    final held = boundsCheck && _refField(baseNode)?.isArrayRef == true && _hasEffects(baseNode);
-    if (held) {
-      _emitLvalueAddr(baseNode, 14);
-      emit('LD32    R14, (R14)', 'Load heap pointer');
-      _checkFieldRef((baseNode as MemberAccessNode).member, 14);
-      emit('PUSH32  R14', 'Keep the heap pointer');
-      stackOffset += 4;
+    // What the path starts with is found after the indices, and maybe twice:
+    // where that could be seen, its parts are worked out first, once
+    final first = <AstNode>[];
+    _pathParts(baseNode, first);
+    first.removeWhere(heldNodes.contains);
+    if (first.any((f) => _hasEffects(f) || idxList.any((x) => !heldNodes.contains(x) && _orderMatters(f, x)))) {
+      final hold = _partsToHold(node, const [], effects: true);
+      _hold(hold);
+      final at = _emitArrayElemAddr(node, addrReg, idxScratch, isWrite);
+      _release(hold);
+      return at;
     }
 
     // 2. Evaluate flat offset across indices
@@ -108,6 +110,7 @@ extension _Expressions on CodeGen {
           idxList.length == 1 &&
           (proven || !boundsCheck) &&
           idxExpr is VarAccessNode &&
+          !heldNodes.contains(idxExpr) &&
           regLocals.containsKey(idxExpr.name)) {
         direct = regLocals[idxExpr.name];
         continue;
@@ -133,17 +136,13 @@ extension _Expressions on CodeGen {
         } else if (dimIdx == 0 && _refField(baseNode)?.isArrayRef == true) {
           // Heap array held in a field: check against its header
           final field = (baseNode as MemberAccessNode).member;
-          if (held) {
-            emit('LD32    R14, (R15)', "Heap pointer for field '$field'");
-          } else {
-            emit('PUSH32  R3', 'Preserve index');
-            stackOffset += 4;
-            _emitLvalueAddr(baseNode, 14);
-            emit('POP32   R3', 'Restore index');
-            stackOffset -= 4;
-            emit('LD32    R14, (R14)', "Load heap pointer for field '$field'");
-            _checkFieldRef(field, 14);
-          }
+          emit('PUSH32  R3', 'Preserve index');
+          stackOffset += 4;
+          _emitLvalueAddr(baseNode, 14);
+          emit('POP32   R3', 'Restore index');
+          stackOffset -= 4;
+          emit('LD32    R14, (R14)', "Load heap pointer for field '$field'");
+          _checkFieldRef(field, 14);
           emit('SUB     R14, 4', 'Point to prefix header');
           emit('LD32    R14, (R14)', 'Read dynamic bound from prefix header');
           final (baseT, _) = _getExprType(baseNode);
@@ -250,16 +249,13 @@ extension _Expressions on CodeGen {
                 (boundAddrs.containsKey(baseName) ||
                     locals.containsKey(baseName) ||
                     globals.contains(baseName))));
-    if (!baseIsLoad && !held && direct == null) {
+    if (!baseIsLoad && direct == null) {
       emit('PUSH32  R$idxScratch', 'Save flat index across base address computation');
       stackOffset += 4;
     }
 
     // 3. Compute Base Address into addr_reg
-    if (held) {
-      emit('POP32   R$addrReg', 'The heap pointer');
-      stackOffset -= 4;
-    } else if (isOpen && regLocals.containsKey(baseName)) {
+    if (isOpen && regLocals.containsKey(baseName)) {
       emit('LD      R$addrReg, R${regLocals[baseName]}', "Open array '$baseName' (in R${regLocals[baseName]})");
     } else if (isOpen) {
       final offset = stackOffset - locals[baseName]!;
@@ -306,7 +302,7 @@ extension _Expressions on CodeGen {
     }
 
     // Restore accumulated index
-    if (!baseIsLoad && !held && direct == null) {
+    if (!baseIsLoad && direct == null) {
       emit('POP32   R$idxScratch', 'Restore flat index');
       stackOffset -= 4;
     }
@@ -475,7 +471,81 @@ extension _Expressions on CodeGen {
     pop(1);
   }
 
+  /// Works out [nodes] in order and keeps them on the stack, where [genExpr]
+  /// takes them from until [_release] (order_rules.dart).
+  void _hold(List<AstNode> nodes) {
+    for (final n in nodes) {
+      genExpr(n, 1);
+      emit('PUSH32  R1', 'Kept: worked out before what follows it');
+      stackOffset += 4;
+      heldAt[n] = stackOffset;
+      heldNodes.add(n);
+    }
+  }
+
+  void _release(List<AstNode> nodes) {
+    if (nodes.isEmpty) return;
+    for (var left = nodes.length * 4; left > 0; left -= 12) {
+      emit('ADD     R15, ${left < 12 ? left : 12}', 'Drop what was kept');
+    }
+    stackOffset -= nodes.length * 4;
+    nodes.forEach(heldAt.remove);
+    heldNodes.removeAll(nodes);
+  }
+
+  /// `lhs op= rhs` where the right side can change the left one, or the other
+  /// way round: the old value is read first, then the right side is worked
+  /// out. The value is left in R1.
+  void _genCompoundInOrder(CompoundAssignNode e) {
+    final op = e.op.substring(0, e.op.length - 1);
+    final lhs = e.lhs;
+    final (tName, isPtr) = _getExprType(lhs);
+    final hold = lhs is ArrayAccessNode ? _partsToHold(lhs, [e.rhs], effects: true) : <AstNode>[];
+    _hold(hold);
+    if (lhs is MemberAccessNode) {
+      _emitLvalueAddr(lhs, 13);
+      emit('PUSH32  R13', 'Where the field is');
+      stackOffset += 4;
+      _emitLoadTyped(1, 13, tName, isPtr);
+    } else {
+      genExpr(lhs, 1);
+    }
+    emit('PUSH32  R1', 'The value before');
+    stackOffset += 4;
+    genExpr(e.rhs, 2);
+    emit('POP32   R1', 'The value before');
+    stackOffset -= 4;
+    _emitBinaryCalc(op, 1, 2, signed: _isSignedCompound(tName, e.rhs));
+    _normalizeBoolResult(isPtr ? null : tName, 1);
+    if (lhs is MemberAccessNode) {
+      emit('POP32   R13', 'Where the field is');
+      stackOffset -= 4;
+      _emitStoreTyped(13, 1, tName, isPtr);
+    } else if (lhs is VarAccessNode && regLocals.containsKey(lhs.name)) {
+      _storeLocal(lhs.name, 1);
+    } else {
+      emit('PUSH32  R1', 'The new value');
+      stackOffset += 4;
+      if (lhs is ArrayAccessNode) {
+        _emitArrayElemAddr(lhs, 14, 2, true);
+      } else {
+        _emitLvalueAddr(lhs, 14);
+      }
+      emit('POP32   R1', 'The new value');
+      stackOffset -= 4;
+      _emitStoreTyped(14, 1, tName, isPtr);
+    }
+    _release(hold);
+  }
+
   void genExpr(AstNode expr, [int targetReg = 1]) {
+    final kept = heldAt[expr];
+    if (kept != null) {
+      emitImmediate(targetReg, stackOffset - kept);
+      emit('ADD     R$targetReg, R15');
+      emit('LD32    R$targetReg, (R$targetReg)', 'Worked out before');
+      return;
+    }
     // An operation on constants is evaluated exactly at compile time
     if (_emitFoldedConst(expr, targetReg)) return;
     if (expr is ConvertNode) {
@@ -777,6 +847,11 @@ extension _Expressions on CodeGen {
       }
     } else if (expr is CompoundAssignNode) {
       // Compound assignment: lhs op= rhs
+      if (_orderMatters(expr.lhs, expr.rhs)) {
+        _genCompoundInOrder(expr);
+        if (targetReg != 1) emit('LD      R$targetReg, R1');
+        return;
+      }
       final opChar = expr.op.substring(0, expr.op.length - 1); // Strip trailing '='
       final lhsReg = expr.lhs is VarAccessNode ? regLocals[(expr.lhs as VarAccessNode).name] : null;
       if (lhsReg != null) {
@@ -906,12 +981,15 @@ extension _Expressions on CodeGen {
     final t = cleanName(_getExprType(expr.args[0]).$1);
     final info = structs[t]!;
     final sig = ParamSig(t, false, false);
+    final hold = _partsToHold(expr.args[0], [expr.args[1]]);
+    _hold(hold);
     _emitArgValue(expr.args[1], sig, 1);
     emit('PUSH32  R1', 'Source of copyFrom');
     stackOffset += 4;
     _emitArgValue(expr.args[0], sig, 1);
     emit('POP32   R2', 'Source of copyFrom');
     stackOffset -= 4;
+    _release(hold);
     final words = info.size % 4 == 0 && info.align >= 4;
     final count = words ? info.size ~/ 4 : info.size;
     if (count == 0) return;
@@ -1212,7 +1290,132 @@ extension _Expressions on CodeGen {
     emit('LD8     (R13), R0', 'Store null terminator');
   }
 
+  /// `left = right`; the value is left in R1.
+  void _genAssignment(BinaryOpNode expr) {
+    // A statement of its own: nothing reads its value (step 7)
+    final unused = _assignValueUnused;
+    _assignValueUnused = false;
+    final left = expr.left;
+    final right = expr.right;
+    final cap = _fixedStringCap(left);
+    if (cap != null) {
+      _genStringCopy(left, right, cap);
+      return;
+    }
+    if (unused && left is VarAccessNode && _genIntoRegLocal(left.name, right)) return;
+    Object? targetType;
+    if (left is VarAccessNode || left is MemberAccessNode || left is ArrayAccessNode) {
+      final (lt, lp) = _getExprType(left);
+      if (!lp) targetType = lt;
+    }
+    // A field's address is computed first and the RHS evaluated once
+    // after it; every other target evaluates the RHS first, but for an
+    // element given a literal, a constant or a register local (step 2)
+    final elementFast = optimize &&
+        left is ArrayAccessNode &&
+        targetType != 'bool' &&
+        !_copiesIntoHeapString(left, right) &&
+        (_isConstOperand(right) || (right is VarAccessNode && regLocals.containsKey(right.name)));
+    // The left side's parts first, where that could be seen
+    final hold = left is ArrayAccessNode ? _partsToHold(left, [right]) : <AstNode>[];
+    _hold(elementFast ? const [] : hold);
+    if (left is! MemberAccessNode && !elementFast) {
+      genExpr(right, 1);
+      _normalizeBool(targetType, right, 1);
+    }
+    if (left is MemberAccessNode) {
+      // Compute lvalue address into R13 BEFORE evaluating RHS or altering stack offset
+      _emitLvalueAddr(left, 13);
+      emit('PUSH32  R13', 'Preserve lvalue address');
+      stackOffset += 4;
+      genExpr(right, 1);
+      _normalizeBool(targetType, right, 1);
+      if (_copiesIntoHeapString(left, right)) _emitHeapStringCopy();
+      emit('POP32   R13', 'Restore lvalue address');
+      stackOffset -= 4;
+      final (tName, isPtr) = _getExprType(left);
+      _emitStoreTyped(13, 1, tName, isPtr);
+      return;
+    } else if (left is ArrayAccessNode) {
+      if (_copiesIntoHeapString(left, right)) {
+        _checkStoredRef(right, 1);
+        _emitHeapStringCopy();
+      }
+      if (elementFast) {
+        // The value needs nothing the address does (step 2): the address
+        // first, then the value, with no push
+        final (tName, _) = _emitArrayElemAddr(left, 14, 2, true);
+        var src = 1;
+        if (right is IntLitNode && right.val == 0) {
+          src = 0;
+        } else if (right is VarAccessNode && regLocals.containsKey(right.name)) {
+          src = regLocals[right.name]!;
+        } else {
+          emitImmediateKeepR14(1, right is IntLitNode ? right.val : constants[(right as VarAccessNode).name]!);
+        }
+        _emitStoreTyped(14, src, tName, false);
+        if (src != 1 && !unused) emit('LD      R1, R$src', 'The value of the assignment');
+        return;
+      }
+      emit('PUSH32  R1', 'Preserve RHS');
+      stackOffset += 4;
+      final (tName, _) = _emitArrayElemAddr(left, 14, 2, true);
+      emit('POP32   R1', 'Restore RHS');
+      stackOffset -= 4;
+      _emitStoreTyped(14, 1, tName, false);
+      _release(hold);
+      return;
+    } else if (left is VarAccessNode) {
+      final name = left.name;
+      if (_copiesIntoHeapString(left, right)) _emitHeapStringCopy();
+      if (right is HeapAllocNode ||
+          right is HeapArrayAllocNode ||
+          right is HeapStringAllocNode) {
+        affineState[name] = 'VALID';
+        if (right is HeapArrayAllocNode) {
+          dynamicArrays.add(name);
+        }
+      }
+      // Affine move semantics
+      if (right is VarAccessNode) {
+        final rhsName = right.name;
+        if (affineState.containsKey(rhsName)) {
+          affineState[rhsName] = 'MOVED';
+          affineState[name] = 'VALID';
+          if (dynamicArrays.contains(rhsName)) {
+            dynamicArrays.add(name);
+          }
+        }
+      } else if (right is HeapAllocNode ||
+          right is HeapArrayAllocNode ||
+          right is HeapStringAllocNode) {
+        affineState[name] = 'VALID';
+      }
+      final t = typeOf(name);
+      if (regLocals.containsKey(name)) {
+        _storeLocal(name, 1);
+      } else if (boundAddrs.containsKey(name)) {
+        _emitFixedAddr(14, boundAddrs[name]!);
+        _emitStoreTyped(14, 1, t.name, t.isPtr);
+      } else if (locals.containsKey(name)) {
+        final offset = stackOffset - locals[name]!;
+        emitImmediate(14, offset);
+        emit('ADD     R14, R15');
+        _emitStoreTyped(14, 1, t.name, t.isPtr);
+      } else {
+        _emitGlobalAddr(14, name);
+        _emitStoreTyped(14, 1, t.name, t.isPtr);
+      }
+    }
+  }
+
   void _genBinaryOp(BinaryOpNode expr, int targetReg) {
+    if (expr.op == '=') {
+      // Its value is in R1
+      _genAssignment(expr);
+      if (targetReg != 1) emit('LD      R$targetReg, R1');
+      return;
+    }
     // The right operand can be longer than an Imm4 branch reaches, so the
     // register test hops over a wide (8-bit) branch, as _genCondJump does.
     if (expr.op == '&&') {
@@ -1242,121 +1445,6 @@ extension _Expressions on CodeGen {
       emitLabel(lblEnd);
       return;
     }
-    if (expr.op == '=') {
-      // A statement of its own: nothing reads its value (step 7)
-      final unused = _assignValueUnused;
-      _assignValueUnused = false;
-      final left = expr.left;
-      final right = expr.right;
-      final cap = _fixedStringCap(left);
-      if (cap != null) {
-        _genStringCopy(left, right, cap);
-        return;
-      }
-      if (unused && left is VarAccessNode && _genIntoRegLocal(left.name, right)) return;
-      Object? targetType;
-      if (left is VarAccessNode || left is MemberAccessNode || left is ArrayAccessNode) {
-        final (lt, lp) = _getExprType(left);
-        if (!lp) targetType = lt;
-      }
-      // A field's address is computed first and the RHS evaluated once
-      // after it; every other target evaluates the RHS first, but for an
-      // element given a literal, a constant or a register local (step 2)
-      final elementFast = optimize &&
-          left is ArrayAccessNode &&
-          targetType != 'bool' &&
-          !_copiesIntoHeapString(left, right) &&
-          (_isConstOperand(right) || (right is VarAccessNode && regLocals.containsKey(right.name)));
-      if (left is! MemberAccessNode && !elementFast) {
-        genExpr(right, 1);
-        _normalizeBool(targetType, right, 1);
-      }
-      if (left is MemberAccessNode) {
-        // Compute lvalue address into R13 BEFORE evaluating RHS or altering stack offset
-        _emitLvalueAddr(left, 13);
-        emit('PUSH32  R13', 'Preserve lvalue address');
-        stackOffset += 4;
-        genExpr(right, 1);
-        _normalizeBool(targetType, right, 1);
-        if (_copiesIntoHeapString(left, right)) _emitHeapStringCopy();
-        emit('POP32   R13', 'Restore lvalue address');
-        stackOffset -= 4;
-        final (tName, isPtr) = _getExprType(left);
-        _emitStoreTyped(13, 1, tName, isPtr);
-        return;
-      } else if (left is ArrayAccessNode) {
-        if (_copiesIntoHeapString(left, right)) {
-          _checkStoredRef(right, 1);
-          _emitHeapStringCopy();
-        }
-        if (elementFast) {
-          // The value needs nothing the address does (step 2): the address
-          // first, then the value, with no push
-          final (tName, _) = _emitArrayElemAddr(left, 14, 2, true);
-          var src = 1;
-          if (right is IntLitNode && right.val == 0) {
-            src = 0;
-          } else if (right is VarAccessNode && regLocals.containsKey(right.name)) {
-            src = regLocals[right.name]!;
-          } else {
-            emitImmediateKeepR14(1, right is IntLitNode ? right.val : constants[(right as VarAccessNode).name]!);
-          }
-          _emitStoreTyped(14, src, tName, false);
-          if (src != 1 && !unused) emit('LD      R1, R$src', 'The value of the assignment');
-          return;
-        }
-        emit('PUSH32  R1', 'Preserve RHS');
-        stackOffset += 4;
-        final (tName, _) = _emitArrayElemAddr(left, 14, 2, true);
-        emit('POP32   R1', 'Restore RHS');
-        stackOffset -= 4;
-        _emitStoreTyped(14, 1, tName, false);
-        return;
-      } else if (left is VarAccessNode) {
-        final name = left.name;
-        if (_copiesIntoHeapString(left, right)) _emitHeapStringCopy();
-        if (right is HeapAllocNode ||
-            right is HeapArrayAllocNode ||
-            right is HeapStringAllocNode) {
-          affineState[name] = 'VALID';
-          if (right is HeapArrayAllocNode) {
-            dynamicArrays.add(name);
-          }
-        }
-        // Affine move semantics
-        if (right is VarAccessNode) {
-          final rhsName = right.name;
-          if (affineState.containsKey(rhsName)) {
-            affineState[rhsName] = 'MOVED';
-            affineState[name] = 'VALID';
-            if (dynamicArrays.contains(rhsName)) {
-              dynamicArrays.add(name);
-            }
-          }
-        } else if (right is HeapAllocNode ||
-            right is HeapArrayAllocNode ||
-            right is HeapStringAllocNode) {
-          affineState[name] = 'VALID';
-        }
-        final t = typeOf(name);
-        if (regLocals.containsKey(name)) {
-          _storeLocal(name, 1);
-        } else if (boundAddrs.containsKey(name)) {
-          _emitFixedAddr(14, boundAddrs[name]!);
-          _emitStoreTyped(14, 1, t.name, t.isPtr);
-        } else if (locals.containsKey(name)) {
-          final offset = stackOffset - locals[name]!;
-          emitImmediate(14, offset);
-          emit('ADD     R14, R15');
-          _emitStoreTyped(14, 1, t.name, t.isPtr);
-        } else {
-          _emitGlobalAddr(14, name);
-          _emitStoreTyped(14, 1, t.name, t.isPtr);
-        }
-      }
-      return;
-    }
-
     // Road to fast Action, step 2: an operand that is only a load (a
     // literal, a constant, a variable's value) needs no push. The right one
     // is loaded after the left, as before; a left literal or constant may be
@@ -1873,6 +1961,14 @@ extension _Expressions on CodeGen {
     final pOpen = pSig.isOpen;
     if (pOpen) {
       if (arg is SliceNode) {
+        // Its start is used twice, and its end before it
+        final hold = _partsToHold(arg, const [], effects: true);
+        if (hold.isNotEmpty) {
+          _hold(hold);
+          _emitArgValue(arg, pSig, curReg);
+          _release(hold);
+          return;
+        }
         final baseExpr = arg.base;
         final baseName = baseExpr.nodeName;
         final (elemT, _) = _getExprType(baseExpr);
