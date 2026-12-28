@@ -923,9 +923,15 @@ void main() {
       d = await c.change('main.act', src, 4);
       a = await actions(c, 'main.act', diag: d.first);
       expect(applied(c, 'main.act', src, a.single), contains('    if (a.exists()) {\n        a.v = 2;\n    }'));
+      // One that came with an error
+      src = 'error E;\ntype N { u32 v; };\n(N, Err) find(u32 id) { ref N n; if (id == 0) return (n, E.make()); '
+          'return (N.create(), Err.none); }\nvoid main() {\n    (N a, Err e) = find(1);\n    a.v = 2;\n}\n';
+      d = await c.change('main.act', src, 40);
+      a = await actions(c, 'main.act', diag: d.first);
+      expect(applied(c, 'main.act', src, a.single), contains('    if (e.ok()) {\n        a.v = 2;\n    }'));
       // An ambiguous call: one fix per version
       src = 'u8 f(u8 x, u8 y) { return 1; }\nu16 f(u16 x, u16 y) { return 2; }\nvoid main() {\n    u8 a = 1;\n    u16 b = 2;\n    u32 r = f(a, b);\n}\n';
-      d = await c.change('main.act', src, 5);
+      d = await c.change('main.act', src, 45);
       a = await actions(c, 'main.act', diag: d.first);
       expect([for (final x in a) x['title']], equals(['Call f(u8, u8)', 'Call f(u16, u16)']));
       expect(applied(c, 'main.act', src, a.first), contains('u32 r = f(a, u8(b));'));

@@ -113,6 +113,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; no program that compiled before gives other code.
 - **AT 2.3 - `Err` and the kinds of errors (28 Dec 2026):** `error K { ... }` declares a kind, and an `Err` holds an error of any kind, or none, without the heap (AT-711, AT-740); its fields are read-only (AT-745), and a call can't drop one by accident (AT-741). A small result keeps its low bits (AT-744). Older faults fixed: a string given to a `string out[]` parameter did not reach the caller, an inline function had its caller's result type, and a call through a function variable was always a `u32`.
   Key results: all tests PASS on the Mac, one of them with an error from a dynamic library whose kind the program doesn't know.
+- **AT 2.4 - `onerror` (28 Dec 2026):** a `defer` that runs only when a `return` gives a failed `Err` (AT-713); a reference it destroys comes back empty. A value of another user-defined type is reported where one is expected, and so is returning a value stored in the function.
+  Key results: all tests PASS on the Mac; no program that compiled before gives other code.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

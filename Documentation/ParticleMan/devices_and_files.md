@@ -35,7 +35,7 @@ Changes from the notes (607, 623, agreed):
 * `readentry` and `setmeta` are spelled `readEntry` and `setMeta`, so every name is camelCase (section [13.1](toolchain.md#131-names)).
 * `read` takes no separate length: an Action array (slice) carries its own, so the length is the slice's.
 * The second `meta`, on an open handle, is `metaOf`: as an overload its export would be named after its parameter types (623).
-* A record a call returns (`describe`, `readEntry`, `meta`, `metaOf`) is passed in by the caller and filled in: an Action tuple holds only plain values (623).
+* A record a call returns (`describe`, `readEntry`, `meta`, `metaOf`) is passed in by the caller and filled in (623): it needs no heap that way, which a record returned in a tuple would.
 * A handle is `device.DeviceHandle`, a type alias, `u32` for now, so its width can change in one place (623).
 * `mkdir` is `open` with `create` and a container type; `rmdir` is `delete` on a container.
 * A call the device can't do returns `DeviceErrUnsupported` (new), so the table is always full; `describe`'s `can...` flags say in advance.

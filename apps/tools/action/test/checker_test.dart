@@ -671,6 +671,42 @@ void main() {
     });
   });
 
+  group('references that came with an error (AT-746)', () {
+    const f = 'error E;\ntype P { u32 x; }\n'
+        '(P, Err) mk(u32 n) { ref P a; if (n == 0) return (a, E.make()); return (P.create(x: n), Err.none); }\n'
+        '(P, Err) pass(u32 n) { (P a, Err e) = mk(n); if (e.failed()) return (a, e); return (a, Err.none); }\n'
+        '(P, Err) undo(Err e) { P a = P.create(x: 1); onerror a.destroy(); return (a, e); }\n'
+        '(P, Err) bad() { ref P a; return (a, Err.none); }\n';
+    String? inMain(String body) => checkErrorOf('${f}void main() { $body }\n');
+    test('they are there when the error is none', () {
+      for (final body in [
+        '(P p, Err e) = mk(1); if (e.failed()) return; p.x = 1;',
+        '(P p, Err e) = pass(1); if (e.ok()) p.x = 1;',
+        '(P p, Err e) = undo(Err.none); if (e.is(E)) return; else if (e.failed()) return; p.x = 1;',
+        '(P p, Err e) = mk(1); Err k = e; P q = p; if (k.ok() && q.x == 1) { }',
+        '(P p, Err e) = mk(1); (P q, Err k) = mk(2); if (e.failed() || k.failed()) return; p.x = q.x;',
+        'for (u32 i : 0..3) { (P p, Err e) = mk(i); if (e.failed()) continue; p.x = i; }',
+      ]) {
+        expect(inMain(body), isNull, reason: body);
+      }
+    });
+    test('and may be empty otherwise', () {
+      expect(inMain('(P p, Err e) = mk(1); p.x = 1;'),
+          contains("'p' may be empty here; test the error that came with it first, as in 'if (e.ok())"));
+      for (final body in [
+        '(P p, Err e) = mk(1); if (e.failed()) p.x = 1;',
+        '(P p, Err e) = mk(1); if (!e.is(E)) p.x = 1;',
+        '(P p, Err e) = mk(1); if (e.failed()) { } p.x = 1;',
+        '(P p, Err e) = mk(1); (_, e) = mk(2); if (e.ok()) p.x = 1;',
+        '(P p, Err e) = mk(1); (P q, Err k) = mk(2); if (e.ok()) q.x = 1;',
+        '(P p, Err e) = bad(); if (e.ok()) p.x = 1;',
+        '(P p, _) = mk(1); p.x = 1;',
+      ]) {
+        expect(inMain(body), contains('may be empty here'), reason: body);
+      }
+    });
+  });
+
   group('errors (AT-711, AT-740, AT-741, AT-745)', () {
     const kinds = 'error SyntaxErr { u32 line; const string TEXT = "syntax error"; }\n'
         'error ParseErr { SyntaxErr; u16 col; }\nerror Timeout;\n'

@@ -1,0 +1,95 @@
+// test_error_refs: a reference that came with an error is there when there is none
+// (AT-746)
+// Passes with trap(0); fails with trap(15).
+
+error Missing { u32 at; }
+
+type Node {
+    u32 value;
+}
+
+u32 alive = 0;
+
+(Node, Err) open(u32 n) {
+    ref Node none;
+    if (n == 0) return (none, Missing.make(at: 1));
+    alive += 1;
+    return (Node.create(value: n), Err.none);
+}
+
+void Node.close() {
+    alive -= 1;
+}
+
+// Passes on what it got, with the error that came with it
+(Node, Err) again(u32 n) {
+    (Node a, Err e) = open(n);
+    return (a, e);
+}
+
+// Both, or none
+(Node, Node, Err) both(u32 n, u32 m) {
+    ref Node none;
+    (Node a, Err e) = open(n);
+    if (e.failed()) return (none, none, e);
+    onerror {
+        a.close();
+        a.destroy();
+    }
+    (Node b, Err f) = open(m);
+    if (f.failed()) return (a, none, f);
+    b.value += a.value;
+    return (a, b, Err.none);
+}
+
+(u32[], string[], Err) lists(u32 n) {
+    u32 a[];
+    string s[];
+    if (n > 5) return (a, s, Missing.make(at: n));
+    a = u32.createArray(n);
+    s = "abc";
+    return (a, s, Err.none);
+}
+
+u32 sum(u32 count) {
+    u32 total = 0;
+    for (u32 i : 0..count) {
+        (Node x, Err e) = again(i);
+        if (e.failed()) continue;
+        total += x.value;
+        x.close();
+        x.destroy();
+    }
+    return total;
+}
+
+Err work() {
+    (Node a, Node b, Err e) = both(3, 4);
+    if (e.failed()) return e;
+    defer {
+        a.close();
+        a.destroy();
+        b.close();
+        b.destroy();
+    }
+    if (a.value != 3 || b.value != 7) return Missing.make(at: 100);
+    (u32 list[], string s[], Err f) = lists(5);
+    if (f.failed()) return f;
+    defer list.destroyArray();
+    defer s.destroy();
+    list[4] = s[2];
+    if (list[4] != 'c') return Missing.make(at: 101);
+    return Err.none;
+}
+
+void main() {
+    if (sum(5) != 10 || alive != 0) trap(15);
+    if (work().failed() || alive != 0) trap(15);
+    (Node a, Node b, Err e) = both(3, 0);
+    if (e.ok() || a.exists() || b.exists() || alive != 0) trap(15);
+    (a, b, e) = both(0, 3);
+    if (e.ok() || a.exists() || b.exists() || alive != 0) trap(15);
+    (_, _, e) = lists(6);
+    if (!e.is(Missing) || e.as(Missing).at != 6) trap(15);
+    trap(0);
+}

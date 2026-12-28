@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-745 are answered, and AT-746 is open (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-746 are answered (section [11](#11-decisions-and-open-questions)). Phase 1 is done (27 December 2026); phase 2 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -107,6 +107,7 @@ As statements, they cannot appear inside an expression, so `a[i++] = i;` and its
 * There is no `e.code()`: a program that sends an error to another core sends a field or a number of its own.
 * The fields can't be changed (AT-745), not even in the copy that `as` gives.
 * `defer f.close();` may drop an error.
+* What came with an error needs no `exists()` once the error is tested (AT-746, built in AT 2.5). A dynamic library's functions are not seen, so this doesn't hold for them yet: to look at when `os` is built (phases 5 and 6).
 
 
 **Today:** errors are numbers. The `particleman` package returns `(value, error)` as `(u32, u32)`, with error codes from the ABI (`PmErrNoMemory`, `DeviceErrNotFound`, ...). Nothing says that the second number is an error, nothing names it, and nothing ties a POSIX `errno` to a ParticleMan code.
@@ -744,17 +745,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-743 | (28 December 2026) On Particle a debugger of our own, at the command line and in VS Code, and also as a program in ParticleMan, for resident development. LLDB is for programs built with `action_llvm` |
 | AT-744 | (28 December 2026) A result of a small type (`u8`, `s8`, `u16`, `s16`) keeps its low bits, as a variable and a parameter do; it costs two instructions, only where the value may not fit |
 | AT-745 | (28 December 2026) The fields of an `Err` are read-only: they are given once, in `make` |
+| AT-746 | (28 December 2026) A reference that came with an `Err` is there once the error is tested and is none; the compiler checks it in the function called too, and `exists()` is needed only where that doesn't hold |
 
-**Open:**
-
-**AT-746** (28 December 2026): what must a caller write to use a reference that came with an error?
-
-```c
-(File f, Err e) = open("a");      // open returns an empty f when it fails
-if (e.failed()) return e;
-f.read();                         // an error today: 'f' may be empty here
-```
-
-* **A (recommended).** The compiler follows the test: after `e.ok()`, what came with `e` is there. It checks this in the function called too: one that could return an empty reference with no error is reported, or its callers must test `f.exists()` as today. Nothing is tested when the program runs.
-* **B.** What comes with an `Err` counts as there, with no check when compiling. A mistake is found when the program runs, by the reference check.
-* **C.** It stays: the caller writes `f.exists()` as well as `e.failed()`.
+No questions are open.

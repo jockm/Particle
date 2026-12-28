@@ -96,6 +96,20 @@ extension _ErrRules on Checker {
     }
   }
 
+  /// The errors that [e] returns, when it is a call that returns any.
+  _ErrResults? _results(AstNode e) {
+    if (e is! CallNode) return null;
+    final cv = _callValue(e);
+    if (cv != null) return _errFnTypes.contains(cv.$2) ? _errorsIn(fnTypes[cv.$2]!.$2, false) : null;
+    if (_isVariableInScope(e.name)) {
+      final t = typeOf(e.name).name;
+      return _errFnTypes.contains(t) ? _errorsIn(fnTypes[t]!.$2, false) : null;
+    }
+    return _errResults[_calleeOf(e)];
+  }
+
+  String _calleeOf(CallNode e) => isMethodCall(e.name) ? _methodCallees[e] ?? '' : e.name;
+
   /// What a function that returns [r] returns itself: the results that are
   /// not errors, or the first error's place when all are.
   (Object, bool) _restOf(_ErrResults r) {
@@ -134,19 +148,8 @@ class _ErrLowering {
 
   String _typeOf(AstNode e) => c.cleanName(c._getExprType(e).$1);
 
-  /// The errors that [e] returns, when it is a call that returns any.
-  _ErrResults? _results(AstNode e) {
-    if (e is! CallNode) return null;
-    final cv = c._callValue(e);
-    if (cv != null) return c._errFnTypes.contains(cv.$2) ? c._errorsIn(c.fnTypes[cv.$2]!.$2, false) : null;
-    if (c._isVariableInScope(e.name)) {
-      final t = c.typeOf(e.name).name;
-      return c._errFnTypes.contains(t) ? c._errorsIn(c.fnTypes[t]!.$2, false) : null;
-    }
-    return c._errResults[_calleeOf(e)];
-  }
-
-  String _calleeOf(CallNode e) => isMethodCall(e.name) ? c._methodCallees[e] ?? '' : e.name;
+  _ErrResults? _results(AstNode e) => c._results(e);
+  String _calleeOf(CallNode e) => c._calleeOf(e);
 
   /// A new variable of type [type] that the program can't name.
   VarAccessNode _temp(String type, [bool isPtr = false]) {

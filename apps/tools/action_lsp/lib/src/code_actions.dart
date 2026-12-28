@@ -116,6 +116,13 @@ class CodeActions {
       final fix = _existsFix(at.line, m!.group(2)!, d);
       return fix == null ? const [] : [fix];
     }
+    // One that came with an error
+    if ((m = RegExp(r"'\w+' may be empty here; test the error that came with it first, as in 'if \((\w+)\.ok\(\)\)")
+            .firstMatch(message)) !=
+        null) {
+      final fix = _existsFix(at.line, m!.group(1)!, d, test: 'ok');
+      return fix == null ? const [] : [fix];
+    }
     // Strings compared with == or !=
     if ((m = RegExp(r"^strings cannot be compared with '(==|!=)'").firstMatch(message)) != null) {
       final fix = _equalsFix(at, m!.group(1)!, d);
@@ -280,13 +287,13 @@ class CodeActions {
     return out;
   }
 
-  Map<String, Object?>? _existsFix(int line, String name, Map<String, Object?> d) {
+  Map<String, Object?>? _existsFix(int line, String name, Map<String, Object?> d, {String test = 'exists'}) {
     final text = lines[line];
     final t = text.trim();
     if (!t.endsWith(';') || t.startsWith('}') || t.startsWith('if ') || t.startsWith('return')) return null;
     final indent = text.substring(0, text.length - text.trimLeft().length);
-    return _action("Check '$name.exists()' first", 'quickfix', [
-      _edit(Pos(line, 0), Pos(line, text.length), '${indent}if ($name.exists()) {\n$indent    $t\n$indent}')
+    return _action("Check '$name.$test()' first", 'quickfix', [
+      _edit(Pos(line, 0), Pos(line, text.length), '${indent}if ($name.$test()) {\n$indent    $t\n$indent}')
     ], diagnostic: d);
   }
 
