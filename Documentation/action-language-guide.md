@@ -781,6 +781,7 @@ void main() {
 - `create()` and `createArray()` always give a valid reference. If the heap is exhausted, the program traps instead (see [2.3](#23-bounds-and-reference-checking)).
 - A function whose every `return` gives a valid reference returns a valid reference. Otherwise its result may be empty and has to be checked.
 - `x.exists()` makes `x` valid where the test is true and empty where it is false. `!x.exists()`, `x.exists() != 0` and `x.exists() == 1` work too, and so do `&&` and `||`: `if (a.exists() && a.id == 7)` is fine.
+- A reference that came with an `Err` needs no `exists()`: testing the error is enough ([3.17](#317-errors)).
 - `x.unset()` empties `x`. It is an error while `x` certainly still owns its value: destroy it, or move it somewhere else, first.
 - A reference held in a global or a field cannot be followed this way, so a variable given one may be empty. Using an empty reference held in a global or a field traps at run time (see [2.3](#23-bounds-and-reference-checking)).
 - Memory from `create()`, `createArray()` and `string.create()` is zeroed, so the reference fields of a new value start out empty.
@@ -1185,6 +1186,7 @@ Every error is printed as `action: error: …`. A message about the program star
 | `-D true=…: 'true' is built in and cannot be redefined` | `true` and `false` cannot be defined with `-D`. |
 | `'…' is empty here (it was emptied with unset(), destroyed, or never given a value)` | A reference was used where it certainly has no value. |
 | `'…' may be empty here; check it with '….exists()' first` | A reference was used where it is empty on some path, or came from a global or from a function that can return an empty one. |
+| `'…' may be empty here; test the error that came with it first` | A function returned the reference and an `Err`: use it after `if (e.failed()) return …;`, or inside `if (e.ok())` ([3.17](#317-errors)). |
 | `'…' still owns its value; destroy it, or move it …, before unset()` | `unset()` would lose the only reference to a value. |
 | `'…': a reference cannot be 0; declare one that starts empty as 'ref T …;'` | There is no null; `ref T name;` declares an empty reference, and `T name[];` an empty heap array. `… is a reference, so it cannot be given 0; empty it with ….unset()` is the same for an assignment, and `the result of '…' is a reference, so it cannot be 0` for a `return`. |
 | `references are compared with a.sameAs(b), not '=='` | `==` or `!=` on two references. `a reference is not compared with 0; use r.exists()` for a comparison with 0. |
@@ -1296,7 +1298,7 @@ It provides:
   - add a missing import: `integer.act` or `string.act` for `Integer` and the string methods, or a file in the workspace, its `lib/` or an include folder that declares the name;
   - make a member or a name `pub` (in your own module only);
   - for an ambiguous call, one fix per version, converting the arguments that call for it (`u8(x)`);
-  - for "'x' may be empty here", put the statement in `if (x.exists()) { … }`;
+  - for "'x' may be empty here", put the statement in `if (x.exists()) { … }`, or in `if (e.ok()) { … }` when `x` came with the error `e`;
   - turn `a == b` on strings into `a.equals(b)` (and `!=` into `!a.equals(b)`);
   - name a package like its folder;
   - for a method that is not declared, write a stub of it, after the type's last method: its parameter types from the call's arguments, its result from what the call is given to.
@@ -2463,7 +2465,7 @@ These rules are checked at compile time, along every path through each function,
 1. A variable that receives a heap allocation **owns** it. `create()`, `createArray()` and `string.create()` give a valid reference.
 2. `b = a`, `T b = a;` and `obj.field = a`, where `a` is a reference variable, **move** the reference to `b` or the field. After that, `a` cannot be used at all, not even tested, until it is given a new value.
 3. `x.unset()`, `x.destroy()` and `x.destroyArray()` make `x` empty. A local reference declared without a value is empty. `x.unset()` is an error while `x` is certainly still the owner of a value: destroy it, or move it, first.
-4. A reference must be **definitely valid** to be used: reading or writing a field or element, `.len`, `.capacity`, calling a method on it, passing it to a function, destroying or resizing it. On every path to the use, it must have been allocated, received from a function that always returns a valid reference, or tested with `exists()`.
+4. A reference must be **definitely valid** to be used: reading or writing a field or element, `.len`, `.capacity`, calling a method on it, passing it to a function, destroying or resizing it. On every path to the use, it must have been allocated, received from a function that always returns a valid reference, or tested with `exists()`; or it came with an `Err` that was tested ([3.17](#317-errors)).
 5. Assigning, returning, comparing (`sameAs`) and testing (`exists()`) a reference only require that it has not been moved.
 6. Where paths meet (after an `if`, at the top of a loop), a reference that is valid on one path and empty or moved on another **may be** empty or moved, and must be tested before it is used.
 7. A function returns a valid reference when every `return` in it gives a definitely valid one, even when it calls itself. Otherwise a call's result may be empty. The same holds for each reference of a tuple result, position by position.
@@ -2788,6 +2790,15 @@ void main() {
 
 - **The fields don't change.** They are given once, in `make`, and read from a value of the kind: `e.as(SyntaxErr).line`, or `p.line`. For other values, make a new error: `e = ParseErr.make(line: p.line, col: 9);`.
 - **An error is not dropped by accident.** A call whose results include an error can't be a statement of its own. `_ = f.close();`, or `(n, _) = f.read(buf);`, drops the error on purpose. `defer f.close();` drops it too: there is nowhere left to give it to. `onerror f.close();` runs only when the function returns an error ([3.6](#36-statements)).
+- **What comes with an error is there when there is no error.** A reference that a function returns with an `Err` may be empty, and testing the error is all it needs:
+
+  ```c
+  (File f, Err e) = open("a");
+  if (e.failed()) return e;
+  f.read();                            // f has a value here: no f.exists()
+  ```
+
+  The compiler checks this in the function too: every `return` there that may give no error must give a reference that has a value. When one doesn't, the caller tests `f.exists()` as before. It also does for a function whose code the compiler doesn't see (`asm`, `extern`, a dynamic library), and for one called through a function value. `e.ok()`, `e.failed()` and `e.is(...)` are followed, also in `&&`, `||` and `!`, for errors in local variables and parameters. `trap(N)` doesn't count as leaving the function: write a `return`.
 - Errors are not compared with `==`, and there is no short way to pass one on: write `if (e.failed()) return (0, e);`.
 - **The text** is that of the kind's own method when it has one, then its `TEXT`, then that of the first kind it embeds that has either, and else its name:
 

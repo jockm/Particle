@@ -23,39 +23,106 @@ part of '../compiler.dart';
 // function returns a definitely valid one; otherwise its result may be null.
 // References kept in fields, globals and array elements are not followed
 // here; a variable given one may be null.
+//
+// Errors (AT-746): the local variables that hold an `Err` are followed too: no
+// error, or one. For a reference and an error, the state that the reference
+// has in each of these two cases is kept while it is not the same, so a test
+// of the error (`e.failed()`, `e.ok()`, `e.is(...)`) says what the reference
+// is. A call gives such a pair for each reference that comes with an error,
+// when every `return` of the function that gives no error gives a valid one.
 
 const int _refValid = 1;
 const int _refNull = 2;
 const int _refMoved = 4;
 const int _refMaybeNull = _refValid | _refNull;
 
+const int _errIsNone = 1;
+const int _errIsOne = 2;
+
 class _RefFacts extends FlowFacts<_RefFacts> {
   final Map<String, int> states;
-  _RefFacts(this.states);
+
+  /// The errors followed: [_errIsNone], [_errIsOne], or both when unknown.
+  final Map<String, int> errs;
+
+  /// The states of a reference with no error in an error variable, and with
+  /// one, where they are not just its state in [states].
+  final Map<(String, String), (int, int)> links;
+  _RefFacts(this.states, [Map<String, int>? errs, Map<(String, String), (int, int)>? links])
+      : errs = errs ?? {},
+        links = links ?? {};
 
   @override
-  _RefFacts copy() => _RefFacts(Map.of(states));
+  _RefFacts copy() => _RefFacts(Map.of(states), Map.of(errs), Map.of(links));
+
+  /// The states of [ref] with no error in [err], and with one. 0: that is not
+  /// the case here.
+  (int, int) link(String ref, String err) => links[(ref, err)] ?? _plain(ref, err);
+  (int, int) _plain(String ref, String err) {
+    final st = states[ref] ?? _refValid, e = errs[err] ?? 0;
+    return (e & _errIsNone != 0 ? st : 0, e & _errIsOne != 0 ? st : 0);
+  }
 
   @override
   _RefFacts join(_RefFacts o) {
-    final r = Map.of(states);
-    o.states.forEach((k, v) => r[k] = (r[k] ?? 0) | v);
-    return _RefFacts(r);
+    final r = _RefFacts(Map.of(states), Map.of(errs));
+    o.states.forEach((k, v) => r.states[k] = (r.states[k] ?? 0) | v);
+    o.errs.forEach((k, v) => r.errs[k] = (r.errs[k] ?? 0) | v);
+    for (final e in r.errs.keys) {
+      for (final x in r.states.keys) {
+        final (aNone, aOne) = link(x, e);
+        final (bNone, bOne) = o.link(x, e);
+        final both = (aNone | bNone, aOne | bOne);
+        if (both != r._plain(x, e)) r.links[(x, e)] = both;
+      }
+    }
+    return r;
   }
 
   @override
-  bool sameAs(_RefFacts o) {
-    if (states.length != o.states.length) return false;
-    for (final e in states.entries) {
-      if (o.states[e.key] != e.value) return false;
-    }
-    return true;
-  }
+  bool sameAs(_RefFacts o) => _same(states, o.states) && _same(errs, o.errs) && _same(links, o.links);
 
+  static bool _same<K, V>(Map<K, V> a, Map<K, V> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+  /// [name] has a new value, whose state is [state].
   _RefFacts withState(String name, int state) {
     final r = copy();
     r.states[name] = state;
+    r.links.removeWhere((k, _) => k.$1 == name);
     return r;
+  }
+
+  /// [name] is found to be [state], one of those it could have.
+  _RefFacts narrowed(String name, int state) {
+    final r = copy();
+    r.states[name] = state;
+    links.forEach((k, v) {
+      if (k.$1 == name) r.links[k] = (v.$1 & state, v.$2 & state);
+    });
+    return r;
+  }
+
+  /// The error variable [name] has a new value.
+  _RefFacts withErr(String name, int state) {
+    final r = copy();
+    r.errs[name] = state;
+    r.links.removeWhere((k, _) => k.$2 == name);
+    return r;
+  }
+
+  /// The error in [name] is found to be none, or one; null when it can't be.
+  _RefFacts? whenErr(String name, int state) {
+    if ((errs[name] ?? 0) & state == 0) return null;
+    final found = {
+      for (final k in links.keys)
+        if (k.$2 == name) k.$1: state == _errIsNone ? links[k]!.$1 : links[k]!.$2
+    };
+    var r = this;
+    for (final e in found.entries) {
+      if (e.value != 0) r = r.narrowed(e.key, e.value);
+    }
+    return r.withErr(name, state);
   }
 }
 
@@ -139,26 +206,28 @@ extension _Ownership on Checker {
             if (_tupleElemIsReference((f.retType as List)[i] as TupleElemType))
               '${f.name}#$i': true
     };
+    // And whether it is valid when an error returned with it is none:
+    // 'name!error' and 'name#index!error', with the error's place
+    for (final k in summaries.keys.toList()) {
+      final r = _errResults[k.split('#').first];
+      if (r != null) summaries.addAll({for (final i in r.at) '$k!$i': true});
+    }
     final saved = Map<String, TypeInfo>.of(types);
     try {
       var changed = true;
       while (changed) {
         changed = false;
         for (final f in bodies) {
-          final keys = [
-            if (summaries[f.name] == true) f.name,
-            for (final k in summaries.keys)
-              if (k.startsWith('${f.name}#') && summaries[k] == true) k
-          ];
-          if (keys.isEmpty) continue;
+          bool of_(String k) => k == f.name || k.startsWith('${f.name}#') || k.startsWith('${f.name}!');
+          if (!summaries.entries.any((e) => e.value && of_(e.key))) continue;
           final a = _analyzeReferences(f, summaries);
           if (!a.returnsValid && summaries[f.name] == true) {
             summaries[f.name] = false;
             changed = true;
           }
-          for (final i in a.tupleInvalid) {
-            if (summaries['${f.name}#$i'] == true) {
-              summaries['${f.name}#$i'] = false;
+          for (final k in [for (final i in a.tupleInvalid) '${f.name}#$i', ...a.invalidWithNoError]) {
+            if (summaries[k] == true) {
+              summaries[k] = false;
               changed = true;
             }
           }
@@ -177,11 +246,13 @@ extension _Ownership on Checker {
     final refs = _functionRefs[f.name] ?? const <String>{};
     final tracked = <String>{};
     final start = <String, int>{};
+    final errs = <String, int>{};
     final params = <String>{};
     for (final p in f.params) {
       final isRecordRef = _isRecordTypeName(p.type) && !p.isPtr && !p.isOpenArr;
       types[p.name] = TypeInfo(p.type, p.isPtr, isRecordRef || p.isOpenArr, p.isRefArray);
       params.add(p.name);
+      if (isRecordRef && _isErrType(p.type, false)) errs[p.name] = _errIsNone | _errIsOne;
       if (isRecordRef) {
         tracked.add(p.name);
         start[p.name] = _refValid;
@@ -193,6 +264,7 @@ extension _Ownership on Checker {
       final isRecordRef = _isRecordTypeName(d.typeName) && refs.contains(d.name);
       types[d.name] = TypeInfo(d.typeName, d.isPtr, isRecordRef, d.isRefArray);
       if (d.dimExprs.isNotEmpty) continue;
+      if (_isErrType(d.typeName, d.isPtr)) errs[d.name] = _errIsNone;
       if (isRecordRef || d.isPtr || (cleanName(d.typeName) == 'string')) {
         tracked.add(d.name);
         // Locals have no value until their declaration runs
@@ -209,7 +281,7 @@ extension _Ownership on Checker {
     }, summaries,
         sig != null && _returnsReference(sig));
     try {
-      FlowWalker<_RefFacts>(a).stmt(f.body!, _RefFacts(start));
+      FlowWalker<_RefFacts>(a).stmt(f.body!, _RefFacts(start, errs));
     } on CompileError catch (e) {
       // An error in typing an expression: place it where the walk was
       throw e.at(a._here ?? f.loc);
@@ -236,6 +308,9 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
   /// The positions of a tuple result some `return` gives a reference that
   /// may be empty.
   final Set<int> tupleInvalid = {};
+
+  /// The summaries of this function that a `return` with no error makes false.
+  final Set<String> invalidWithNoError = {};
 
   _RefAnalysis(this.g, this.func, this.tracked, this.params, this.locals, this.buffers, this.summaries,
       this.returnsRef);
@@ -272,7 +347,14 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     if (st == _refNull) {
       _error("'$name' is empty here (it was emptied with unset(), destroyed, or never given a value)");
     } else {
-      _error("'$name' may be empty here; check it with '$name.exists()' first");
+      final e = [
+        for (final l in s.links.entries)
+          if (l.key.$1 == name && l.value.$1 == _refValid && !l.key.$2.startsWith(errorFuncMark)) l.key.$2
+      ].firstOrNull;
+      _error(e == null
+          ? "'$name' may be empty here; check it with '$name.exists()' first"
+          : "'$name' may be empty here; test the error that came with it first, as in 'if ($e.ok()) { ... }' "
+              "or 'if ($e.failed()) return ...;'");
     }
   }
 
@@ -284,6 +366,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     if (stmt is VarDeclNode) {
       if (stmt.isConst) return s;
       final init = stmt.initExpr;
+      if (s.errs.containsKey(stmt.name)) return s.withErr(stmt.name, _errIsNone);
       if (tracked.contains(stmt.name)) {
         if (init == null) return s.withState(stmt.name, _refNull);
         return _assignVar(stmt.name, init, s);
@@ -299,6 +382,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
         if (!t.isWildcard && t.name != null && tracked.contains(t.name)) {
           final valid = callee != null && summaries['$callee#$i'] == true;
           cur = cur.withState(t.name!, valid ? _refValid : _refMaybeNull);
+          cur = _linkResult(cur, t.name!, call, '$callee#$i');
         }
       }
       return cur;
@@ -328,6 +412,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     if (returnsRef) {
       final (st, _) = _refValue(e, s);
       if (st != _refValid) returnsValid = false;
+      _checkWithNoError(func.name, e, st, s);
     } else {
       _ev(e, s);
     }
@@ -341,6 +426,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
       if (summaries.containsKey('${func.name}#$i')) {
         final (st, _) = _refValue(e, cur);
         if (st != _refValid) tupleInvalid.add(i);
+        _checkWithNoError('${func.name}#$i', e, st, cur);
       }
       if (_isTracked(e)) {
         _valueUse((e as VarAccessNode).name, cur);
@@ -377,13 +463,98 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
       // is not reached (null facts)
       final st = s.states[name] ?? _refValid;
       _RefFacts? narrow(int to) =>
-          st & to != 0 ? s.withState(name, st & to) : (st & _refMoved != 0 ? s : null);
+          st & to != 0 ? s.narrowed(name, st & to) : (st & _refMoved != 0 ? s : null);
       final valid = narrow(_refValid);
       final isNull = narrow(_refNull);
       return positive ? (valid, isNull) : (isNull, valid);
     }
     final after = _ev(c, s);
+    final error = _errorTest(c, after);
+    if (error != null) {
+      final (name, onlyThen) = error;
+      return (after.whenErr(name, _errIsOne), onlyThen ? after.whenErr(name, _errIsNone) : after.copy());
+    }
     return (after, after.copy());
+  }
+
+  /// The value [e] of a `return`, of the state [st], for the summary [key]:
+  /// what it is when an error returned with it is none.
+  void _checkWithNoError(String key, AstNode e, int st, _RefFacts s) {
+    for (final i in g._errResults[func.name]?.at ?? const <int>[]) {
+      final out = '$_errOut$i';
+      final none = _isTracked(e)
+          ? s.link((e as VarAccessNode).name, out).$1
+          : (s.errs[out] ?? 0) & _errIsNone != 0
+              ? st
+              : 0;
+      if (none & ~_refValid != 0) invalidWithNoError.add('$key!$i');
+    }
+  }
+
+  /// [name] was given the result of [call] that the summary [key] is about:
+  /// it goes with the errors that came with it.
+  _RefFacts _linkResult(_RefFacts s, String name, AstNode call, String key) {
+    if (call is! CallNode) return s;
+    final r = g._results(call);
+    if (r == null) return s;
+    var out = s;
+    for (var k = 0; k < r.at.length; k++) {
+      final to = call.args[call.args.length - r.at.length + k];
+      if (to is! VarAccessNode || !s.errs.containsKey(to.name) || summaries['$key!${r.at[k]}'] != true) continue;
+      if (identical(out, s)) out = s.copy();
+      out.links[(name, to.name)] = (_refValid, s.states[name]!);
+    }
+    return out;
+  }
+
+  /// The error variable that [e] is, when it is followed.
+  String? _errVar(AstNode e, _RefFacts s) => e is VarAccessNode && s.errs.containsKey(e.name) ? e.name : null;
+
+  /// What [call] leaves in the error variables given to it.
+  _RefFacts _setErrors(CallNode call, _RefFacts s) {
+    if (s.errs.isEmpty || call.args.isEmpty) return s;
+    if (call.name == copyFromName || call.name == _errCopy) {
+      final copy = call.name == _errCopy;
+      final to = _errVar(call.args[copy ? 1 : 0], s), from = _errVar(call.args[copy ? 0 : 1], s);
+      if (to == null || to == from) return s;
+      final out = s.withErr(to, from == null ? _errIsNone | _errIsOne : s.errs[from]!);
+      if (from != null) {
+        s.links.forEach((k, v) {
+          if (k.$2 == from) out.links[(k.$1, to)] = v;
+        });
+      }
+      return out;
+    }
+    if (call.name.startsWith(errorFuncMark)) {
+      // K.make(...), and e.as(K), which traps when there is none
+      final to = _errVar(call.args.last, s);
+      return to == null ? s : s.withErr(to, _errIsOne);
+    }
+    if (call.name == _errNone) {
+      final to = _errVar(call.args.last, s);
+      return to == null ? s : s.withErr(to, _errIsNone);
+    }
+    var out = s;
+    final n = g._results(call)?.at.length ?? 0;
+    for (final a in call.args.sublist(call.args.length - n)) {
+      final to = _errVar(a, out);
+      if (to != null) out = out.withErr(to, _errIsNone | _errIsOne);
+    }
+    return out;
+  }
+
+  /// When [c] tests an error variable: its name, and whether [c] is false
+  /// only with no error in it. It is true only with one.
+  (String, bool)? _errorTest(AstNode c, _RefFacts s) {
+    if (c is ExistsNode && c.expr is MemberAccessNode && (c.expr as MemberAccessNode).member == _errKindField) {
+      final e = _errVar((c.expr as MemberAccessNode).expr, s);
+      if (e != null) return (e, true);
+    }
+    if (c is CallNode && (c.name == _errIs || c.name == _errIsExactly)) {
+      final e = _errVar(c.args.first, s);
+      if (e != null) return (e, false);
+    }
+    return null;
   }
 
   /// When [c] tests whether a tracked reference exists, its name and
@@ -421,7 +592,11 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
   _RefFacts _assignVar(String name, AstNode rhs, _RefFacts s) {
     final (st, after) = _refValue(rhs, s);
     var r = after.withState(name, st);
+    if (rhs is CallNode) r = _linkResult(r, name, rhs, g._calleeName(rhs) ?? '');
     if (_isTracked(rhs) && (rhs as VarAccessNode).name != name) {
+      after.links.forEach((k, v) {
+        if (k.$1 == rhs.name) r.links[(name, k.$2)] = v;
+      });
       r = r.withState(rhs.name, _refMoved);
     }
     return r;
@@ -553,6 +728,11 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
 
   /// `left = right`.
   _RefFacts _assign(AstNode left, AstNode right, _RefFacts s) {
+    if (left is MemberAccessNode && left.member == _errKindField) {
+      // e = Err.none; (err_rules.dart)
+      final e = _errVar(left.expr, s);
+      if (e != null) return s.withErr(e, _errIsNone);
+    }
     if (left is VarAccessNode && tracked.contains(left.name)) {
       return _assignVar(left.name, right, s);
     }
@@ -597,6 +777,6 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
       }
       cur = _ev(arg, cur);
     }
-    return cur;
+    return _setErrors(call, cur);
   }
 }
