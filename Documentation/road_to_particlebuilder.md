@@ -188,6 +188,8 @@ The entries that move and split are the same for every program, so ThinServer ha
 
 ThinServer is another team's work, so each of these is a proposal to them, not a change we make.
 
+**The document for them** is [ThinServer Additions for ParticleBuilder](Proposals/InProgress/ThinServerForParticleBuilder.md): steps 20 to 29, with the messages, the rules and the tests. It goes with [ThinServer Window Layout](Proposals/InProgress/ThinServerWindowLayout.md). This section says why each thing is needed.
+
 ### 5.1 Already proposed
 
 [ThinServer Window Layout](Proposals/InProgress/ThinServerWindowLayout.md) (PM-764; the user sends it):
@@ -199,7 +201,7 @@ ThinServer is another team's work, so each of these is a proposal to them, not a
 | 19, the read-only flag | A file that can't be changed, and source shown while debugging |
 | 11, an error in place of an acknowledgement | Knowing that an edit was refused |
 
-### 5.2 To propose: the window
+### 5.2 The window (steps 20 to 27)
 
 | Addition | Why | Today |
 |---|---|---|
@@ -212,7 +214,7 @@ ThinServer is another team's work, so each of these is a proposal to them, not a
 
 The code editor's events must never be dropped or reordered: one lost edit makes the two copies differ. The proposal has to say how a difference is noticed and put right, for example with a checksum and by sending the text again.
 
-### 5.3 To propose: git
+### 5.3 Git (steps 28 and 29)
 
 On ParticleMan, ThinServer's computer runs git on the project (PB-3). The files are there already, and so are the person's git settings, keys and passwords, which never go to the board.
 
@@ -304,7 +306,7 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 
 | Phase | Work | Needs first | Done when |
 |---|---|---|---|
-| 0 | **Agree.** PB-1 to PB-8 are answered. Left: the two ThinServer proposals (5.2, 5.3), written and sent | Nothing | The ThinServer team has agreed to the editor, the docking and the context menus |
+| 0 | **Agree.** PB-1 to PB-8 are answered. The ThinServer proposal is written (section 5). Left: sending it | Nothing | The ThinServer team has agreed to the editor, the docking and the context menus |
 | 1 | **ThinServer's additions** (5.1, 5.2), by the ThinServer team | Phase 0 | A small test client edits `kernel.act` in the code editor, with no difference between the two copies after a scripted hour of typing and lost messages. In the same client, views are moved, stacked and split, by dragging and from the menu, and the layout comes back after a restart |
 | 2 | **The window, files and editing**, on macOS and Linux: the ThinServer client, the project, the file tree, tabs, editing, saving; the layout and its menus (4.5, level 1) | AT 2, 3, 4 and 5; phase 1; gaps 2 and 3 | ParticleBuilder is used to change a file of its own source, and opens again with the layout it was left in |
 | 3 | **Highlighting and finding:** the six languages; find, replace and find in files | Phase 2 | Every source in the repository is coloured without an error, and typing in `kernel.act` stays smooth |
