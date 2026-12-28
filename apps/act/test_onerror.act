@@ -1,0 +1,194 @@
+// test_onerror: deferred code that runs only when an error is returned (AT-713)
+// Passes with trap(0); fails with trap(15).
+
+error Bad { u32 at; }
+error Worse { Bad; }
+
+type File {
+    u32 n;
+    bool open;
+}
+
+// What ran, in order, as decimal digits
+u32 ran = 0;
+
+void run(u32 n) {
+    ran = ran * 10 + n;
+}
+
+void File.close() {
+    this.open = false;
+    run(9);
+}
+
+Err may(u32 n) {
+    if (n == 0) return Err.none;
+    return Bad.make(at: n);
+}
+
+// Every kind of return: none, a new error, and one that has to be tested
+(u32, Err) first(u32 n) {
+    defer run(1);
+    onerror run(2);
+    if (n == 0) return (5, Err.none);
+    if (n == 1) return (6, Bad.make(at: 1));
+    defer run(3);
+    onerror {
+        run(4);
+        run(5);
+    }
+    return (n, may(n - 2));
+}
+
+Err alone(u32 n) {
+    onerror run(1);
+    onerror run(2);
+    Err e = may(n);
+    defer e = Err.none;
+    if (n == 7) {
+        onerror run(3);
+        return e;
+    }
+    return may(n);
+}
+
+// A return above it, and one in a block that it is not in
+Err places(u32 n) {
+    if (n == 1) return Bad.make(at: 1);
+    onerror run(1);
+    for (u32 i : 0..3) {
+        onerror run(2);
+        if (i == 0) continue;
+        if (n == 2) break;
+        if (n == 3) return may(i);
+    }
+    return may(n);
+}
+
+File openFile(u32 n) {
+    return File.create(n: n, open: true);
+}
+
+// As in the guide: the caller gets both files, or none is open
+(File, File, Err) pair(u32 n) {
+    File a = openFile(1);
+    onerror a.close();
+    ref File none;
+    if (n == 1) return (a, none, Bad.make(at: 4));
+    File b = openFile(2);
+    onerror b.close();
+    return (a, b, may(n));
+}
+
+// What onerror destroys comes back empty
+(u32[], u32, Err) numbers(u32 n) {
+    u32 list[] = u32.createArray(4);
+    onerror list.destroyArray();
+    list[3] = 8;
+    u32 size = list.len;
+    defer size = 0;
+    return (list, size + n, may(n));
+}
+
+(u32, ParseResult) scan(u32 n) {
+    onerror run(6);
+    if (n == 0) {
+        ParseResult ok;
+        return (1, ok);
+    }
+    return (2, ParseResult.make(line: n));
+}
+error ParseResult { u32 line; }
+
+void ck(bool ok) {
+    if (!ok) trap(15);
+}
+
+void ckRan(u32 want) {
+    ck(ran == want);
+    ran = 0;
+}
+
+void main() {
+    (u32 v, Err e) = first(0);
+    ck(v == 5 && e.ok());
+    ckRan(1);
+    (v, e) = first(1);
+    ck(v == 6 && e.is(Bad));
+    ckRan(21);
+    (v, e) = first(2);
+    ck(v == 2 && e.ok());
+    ckRan(31);
+    (v, e) = first(3);
+    ck(v == 3 && e.as(Bad).at == 1);
+    ckRan(45321);
+
+    ck(alone(0).ok());
+    ckRan(0);
+    e = alone(3);
+    ck(e.as(Bad).at == 3);
+    ckRan(21);
+    e = alone(7);
+    ck(e.as(Bad).at == 7);
+    ckRan(321);
+
+    e = places(0);
+    ck(e.ok());
+    ckRan(0);
+    e = places(1);
+    ck(e.failed());
+    ckRan(0);
+    e = places(2);
+    ck(e.failed());
+    ckRan(1);
+    e = places(3);
+    ck(e.as(Bad).at == 1);
+    ckRan(21);
+
+    (File a, File b, Err e2) = pair(0);
+    ck(e2.ok());
+    if (a.exists() && b.exists()) {
+        ck(a.open && b.open && a.n == 1 && b.n == 2);
+        a.destroy();
+        b.destroy();
+    } else {
+        trap(15);
+    }
+    ckRan(0);
+    (a, b, e2) = pair(1);
+    ck(e2.failed() && !b.exists());
+    if (a.exists()) {
+        ck(!a.open);
+        a.destroy();
+    } else {
+        trap(15);
+    }
+    ckRan(9);
+    (a, b, e2) = pair(2);
+    if (a.exists() && b.exists()) {
+        ck(e2.failed() && !a.open && !b.open);
+        a.destroy();
+        b.destroy();
+    } else {
+        trap(15);
+    }
+    ckRan(99);
+
+    (u32 list[], u32 size, Err e3) = numbers(0);
+    if (list.exists()) {
+        ck(e3.ok() && size == 4 && list[3] == 8);
+        list.destroyArray();
+    } else {
+        trap(15);
+    }
+    (list, size, e3) = numbers(3);
+    ck(e3.as(Bad).at == 3 && size == 7 && !list.exists());
+
+    (v, e) = scan(0);
+    ck(v == 1 && e.ok());
+    ckRan(0);
+    (v, e) = scan(4);
+    ck(v == 2 && e.as(ParseResult).line == 4);
+    ckRan(6);
+    trap(0);
+}

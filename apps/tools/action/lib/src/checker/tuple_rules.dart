@@ -36,6 +36,8 @@ extension _TupleRules on Checker {
             '${_valueWords(type, isPtr)}');
       }
       if (_canTake(cleanName(to.name), to.isPtr, type, isPtr)) continue;
+      // An Err holds an error of any kind
+      if (cleanName(to.name) == _errType && _isErrType(type, isPtr)) continue;
       throw CompileError('value ${i + 1} of ${_calledName(e as CallNode)} is ${_valueWords(type, isPtr)}, '
           "and '$shown' is ${_valueWords(cleanName(to.name), to.isPtr)}");
     }

@@ -475,6 +475,43 @@ extension _CheckWalk on Checker {
     if (k == _Kind.array || k == _Kind.string) {
       throw CompileError("$what is a $ct, not the ${_kindWords(k, v)}");
     }
+    if (!structs.containsKey(ct)) return;
+    _checkRecordType(v, ct);
+    var place = v;
+    while (place is MemberAccessNode && _refField(place) == null) {
+      place = place.expr;
+    }
+    if (place is VarAccessNode &&
+        locals.containsKey(place.name) &&
+        _kindOf(place) == _Kind.record) {
+      throw CompileError("$what is a '${sourceName(ct)}', and '${_exprText(v)}' is stored in the function itself, "
+          "so it is gone when the function returns; make one with ${sourceName(ct)}.create(...), or declare "
+          "it 'ref ${sourceName(ct)}' for none");
+    }
+  }
+
+  /// [e] is used as a value of the user-defined type [want]: it is one, or its
+  /// type starts with one that it embeds, at the same address.
+  void _checkRecordType(AstNode e, Object? want, {bool elements = false}) {
+    final w = cleanName(want);
+    final (t, _) = _getExprType(e);
+    final have = cleanName(t);
+    if (have == w || !structs.containsKey(w) && !(elements && structs.containsKey(have))) return;
+    if (e is IntLitNode && e.val == 0) return;
+    if (_errKinds.contains(w) && _errKinds.contains(have)) return;
+    if (elements) {
+      throw CompileError("an array of '${sourceName(w)}' is expected here; '${_exprText(e)}' is an array of "
+          "'${sourceName(have)}'");
+    }
+    var start = have;
+    while (true) {
+      final first = structs[start]?.embedded.where((x) => x.$2 == 0).firstOrNull;
+      if (first == null) break;
+      start = first.$1;
+      if (start == w) return;
+    }
+    final is_ = structs.containsKey(have) ? "a '${sourceName(have)}'" : 'the ${_kindWords(_kindOf(e), e)}';
+    throw CompileError("a '${sourceName(w)}' is expected here, not $is_");
   }
 
   /// [e] as source text, for messages (indexes are shown as `[…]`).
@@ -1038,6 +1075,12 @@ extension _CheckWalk on Checker {
       _checkExpr(right);
       return;
     }
+    if (left is MemberAccessNode) {
+      final field = _refField(left);
+      if (field != null && !field.isArrayRef && structs.containsKey(cleanName(field.type))) {
+        _checkRecordType(right, field.type);
+      }
+    }
     if (_isRefElement(left)) _checkRefElementAssignment(left as ArrayAccessNode, right);
     if (left is VarAccessNode || left is MemberAccessNode || left is ArrayAccessNode) {
       final (lt, lp) = _getExprType(left);
@@ -1460,6 +1503,7 @@ extension _CheckWalk on Checker {
             ? "an array of references ('ref ${pSig.type} ...[]') is expected here, not an array of values"
             : "an array of values is expected here, not an array of references");
       }
+      if (pType != null) _checkRecordType(argBase, pType, elements: true);
       if (arg is SliceNode) {
         final baseExpr = arg.base;
         final baseName = baseExpr.nodeName;
@@ -1497,6 +1541,7 @@ extension _CheckWalk on Checker {
         _getExprType(arg);
       }
     } else if (pType != null && pType.isNotEmpty && structs.containsKey(pType) && !pSig.isPtr) {
+      _checkRecordType(arg, pType);
       if (_refField(arg) != null) {
         _checkExpr(arg);
       } else {

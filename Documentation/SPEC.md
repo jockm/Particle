@@ -79,6 +79,7 @@ Full reference: `Documentation/action-language-guide.md`
 - **Enums:** `enum Mode : u8 { A, B }` declares global constants and `Mode`, an alias of the integer type (`u32` without `:`); `Mode.A` (needed when two enums share a member's name); `Mode.name(v)` gives a string, `""` for no member; a `switch` on a `Mode` with missing members and no `default` warns.
 - **`Err`:** a function that can fail returns an `Err` last. `error K { u32 line; const string TEXT = "..."; }` declares a kind (at most 12 bytes of numbers, bools and enums; may embed kinds). `K.make(line: 3)`, `Err.none`, `e.failed()`, `e.ok()`, `e.is(K)`, `e.as(K).line`, `e.kind == K`, `e.message(out)`. A plain value: no heap, copied by `=`, its fields never change. A call that returns one can't be a statement of its own; `_ = f();` drops it.
 - **`defer stmt`:** runs when its `{ }` block (or case) is left, by its end, `return`, `break` or `continue`, last one first; after a `return`'s values are worked out; not on `trap`, faults or `exit()`. No `return`/`break`/`continue` out of it, no nested `defer`, no pause while one is pending. Checked at each way out. `onerror` is reserved.
+- **`onerror stmt`:** a `defer` that only a `return` with a failed `Err` as its last value runs; only in a function whose last result is an `Err`. A reference it destroys is returned empty.
 - **`void init()` / `void teardown()`:** at most one each per package, no parameters, not `pub`, never called by the program. `init` runs before `main` (a library: at its first call), after global strings are made and after those of the packages it imports; `teardown` runs in the opposite order before a library is freed and when `ModuleMain` returns. A library's may not call the OS or another library.
 - **Strings' starting values:** `const string K = NAME;`, `string buf[16] = NAME;`; heap strings `string s[] = "text";` and `ref string w[3] = {"a", NAME};`, also global (literals and string constants only), made before `main`. A string that isn't on the heap is copied when a heap string is given it; a heap array given an array that isn't on the heap is an error.
 - **CSP (Particle only):** channel ends `@T c` (receives) and `T@ c` (sends) (value types <= 64 words), `x = @c;`, `c @= x;`, `select`, `process`, `network`, and ParticleMan `spawn` (`(T@ a, @T b) = chan.create();`, max 2 channel ends on worker channels 2-3).
@@ -139,7 +140,7 @@ stmt        ::= block | ";"
                          [ "default" ":" { stmt } ] "}"
               | "return" [ expr ] ";" | "return" "(" expr "," expr { "," expr } ")" ";"
               | "break" ";" | "continue" ";"
-              | "defer" stmt                                   (* directly in a block or case *)
+              | ( "defer" | "onerror" ) stmt                   (* directly in a block or case *)
               | "asm" "(" STRING ")" ";"
               | "verify" "(" expr "," STRING ")" ";"
               | "(" target { "," target } ")" "=" expr ";"     (* tuple; target: _ | name | type name [ "[" "]" ] *)

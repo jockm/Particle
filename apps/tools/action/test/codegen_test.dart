@@ -1383,6 +1383,50 @@ u32 main() { u32 b[3]; clear(b); return 0; }
     });
   });
 
+  group('onerror (AT 2.4)', () {
+    const e = 'error Bad;\nu32 n;\nvoid f(u32 a) { n = a; }\n';
+    String body(String code) {
+      final asm = compileSource('$e(u32, Err) g(Err given) { $code }\n${wrapMain('_ = g(Err.none);')}',
+          optimize: false);
+      return asm.substring(asm.indexOf('_g:'), asm.indexOf('._epilogue_g:'));
+    }
+
+    int calls(String code) => 'RCALL   _f'.allMatches(body(code)).length;
+    int tests(String code) => 'FBRA'.allMatches(body(code)).length;
+
+    test('it runs when an error is returned, and is tested only when that is not known', () {
+      expect(calls('onerror f(1); return (1, Err.none);'), 0);
+      expect(calls('onerror f(1); return (1, Bad.make());'), 1);
+      expect(tests('onerror f(1); return (1, Bad.make());'), 0);
+      expect(calls('onerror f(1); return (1, given);'), 1);
+      expect(tests('onerror f(1); return (1, given);'), greaterThan(0));
+    });
+
+    test('several in a row have one test', () {
+      expect(tests('onerror f(1); onerror f(2); return (1, given);'), tests('onerror f(1); return (1, given);'));
+      expect(calls('onerror f(1); onerror f(2); return (1, given);'), 2);
+    });
+
+    test('the end of its block, break and continue leave it out', () {
+      expect(
+          calls('while (n < 3) { onerror f(1); if (n == 1) break; if (n == 2) return (1, Bad.make()); n += 1; } '
+              'return (1, Err.none);'),
+          1);
+    });
+
+    test('where it may be', () {
+      const w = {
+        '(Err, u32) g() { onerror f(1); return (Err.none, 1); }': 'whose last result is an Err',
+        'u32 g() { onerror f(1); return 1; }': 'whose last result is an Err',
+        'Err g() { { onerror f(1); } return Err.none; }': "no 'return' after it leaves its block",
+        'Err g() { onerror { defer f(1); } return Err.none; }': "cannot contain another 'defer'",
+        '(u32[], Err) g(Err x) { u32 a[] = u32.createArray(2); onerror a.destroyArray(); defer a[0] = 1; '
+            'return (a, x); }': "uses it after that, when it is the caller's",
+      };
+      w.forEach((g, msg) => expect(compileErrorOf('$e$g\n${wrapMain('n = 1;')}'), contains(msg), reason: g));
+    });
+  });
+
   group('type aliases', () {
     test('an alias is interchangeable with its type', () {
       expect(
@@ -2252,7 +2296,8 @@ void main() {
         'defer { defer f(1); }': "cannot contain another 'defer'",
         'if (n == 1) defer f(1);': 'write it in the block',
         'defer u32 a = 1;': 'would be gone at once',
-        'onerror f(1);': 'is for functions that return an Err',
+        'onerror f(1);': 'never runs: no',
+        'onerror f(1); return;': 'only for a function whose last result is an Err',
       };
       w.forEach((code, msg) => expect(compileErrorOf('$d${wrapMain(code)}'), contains(msg), reason: code));
       compileSource('$d${wrapMain('defer { while (true) { if (n == 1) break; n -= 1; } }')}');

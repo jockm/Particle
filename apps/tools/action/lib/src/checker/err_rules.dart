@@ -187,7 +187,18 @@ class _ErrLowering {
   List<AstNode> _stmtInner(AstNode s) {
     switch (s) {
       case BlockNode():
-        _block(s);
+        final d = s.defer;
+        if (d != null && d.onError && s.deferExit == null) {
+          final r = c._errResults[f.name];
+          if (r == null || r.at.last != r.all.length - 1) throw CompileError(_noErrorToTest);
+        }
+        final first = s.stmts.firstOrNull;
+        if ((first is ReturnNode && first.holds || first is TupleReturnNode && first.holds) &&
+            s.stmts.any(_isOnError)) {
+          _returnWithErrors(s);
+        } else {
+          _block(s);
+        }
       case IfNode():
         s.cond = _expr(s.cond);
         s.thenBody = _one(s.thenBody);
@@ -407,10 +418,7 @@ class _ErrLowering {
         }
         if (!_isFixed(values[i])) {
           final (type, isPtr) = r.all[i];
-          final own = _temp(type, isPtr);
-          // It must be declared where it gets its value
-          final d = _hidden.removeLast()..initExpr = _expr(values[i]);
-          f.scopes?.decls.insert(0, d);
+          final (own, d) = _keep(type, isPtr, _expr(values[i]));
           before.add(d);
           rest[k] = own;
         }
@@ -429,6 +437,96 @@ class _ErrLowering {
         ? (TupleReturnNode(rest)..holds = holds)
         : (ReturnNode(rest.isEmpty ? VarAccessNode('$_errOut${r.at.first}') : rest.single)..holds = holds);
     return [...before, last..loc = s.loc];
+  }
+
+  static bool _isOnError(AstNode s) => s is BlockNode && (s.defer?.onError ?? false);
+
+  /// A `return` with `onerror` code to run after it, as the parser leaves it:
+  /// the return that holds its values, the copies of the deferred code, and
+  /// the return that ends it. The code runs when the error returned is one:
+  /// known here for `Err.none` and `Kind.make(...)`, and else tested.
+  void _returnWithErrors(BlockNode b) {
+    final leave = b.stmts.first;
+    final r = c._errResults[f.name]!;
+    final values = leave is TupleReturnNode ? leave.exprs : [(leave as ReturnNode).expr!];
+    if (values.length != r.all.length) {
+      _block(b); // which reports it
+      return;
+    }
+    final err = values.last;
+    bool? failed;
+    if (err is CallNode) {
+      if (err.name == _errNone) failed = false;
+      if (err.name.startsWith(errorFuncMark) && err.name.contains('.make$internalNameMark')) failed = true;
+    }
+    // A reference that is returned and that `onerror` code uses: it is read
+    // after that code, so the caller gets it empty when it was destroyed
+    final late_ = <String>{};
+    if (failed != false) {
+      final used = <String>{};
+      for (final s in b.stmts.where(_isOnError)) {
+        rewriteTree(s, (n) {
+          if (n is VarAccessNode) used.add(n.name);
+          return n;
+        });
+      }
+      for (var i = 0; i < values.length; i++) {
+        final v = values[i];
+        final (type, isPtr) = r.all[i];
+        if (r.at.contains(i) || v is! VarAccessNode || c.globals.contains(v.name)) continue;
+        if (isPtr || c._isRecordTypeName(type) || c.cleanName(type) == 'string') late_.add(v.name);
+      }
+      if (!late_.any(used.contains)) late_.clear();
+    }
+    final List<AstNode> begin;
+    AstNode end = b.stmts.last;
+    if (late_.isEmpty) {
+      begin = _stmt(leave);
+    } else {
+      for (final s in b.stmts.whereType<BlockNode>()) {
+        if (s.defer != null && !s.defer!.onError) c._checkNotReturned(f, leave, s);
+      }
+      begin = [];
+      for (var i = 0; i < values.length; i++) {
+        final v = values[i];
+        if (r.at.contains(i)) {
+          begin.addAll(_give(i, r, v));
+        } else if (!(v is VarAccessNode && late_.contains(v.name)) && c._tryConst(v) == null) {
+          final (type, isPtr) = r.all[i];
+          final (own, d) = _keep(type, isPtr, _expr(v));
+          begin.add(d);
+          values[i] = own;
+        }
+      }
+      final rest = [for (var i = 0; i < values.length; i++) if (!r.at.contains(i)) values[i]];
+      end = (rest.length == 1 ? ReturnNode(rest.single) : TupleReturnNode(rest))..loc = leave.loc;
+    }
+    final out = [...begin];
+    BlockNode? tested; // what the last test of the error runs
+    for (final s in b.stmts.sublist(1, b.stmts.length - 1)) {
+      if (!_isOnError(s) || failed == true) {
+        out.add(_one(s));
+        tested = null;
+      } else if (failed == null) {
+        if (tested == null) {
+          tested = BlockNode([])..loc = s.loc;
+          final kind = _kindWord(VarAccessNode('$_errOut${r.at.last}')..loc = s.loc);
+          out.add(IfNode(ExistsNode(kind)..loc = s.loc, tested)..loc = s.loc);
+        }
+        tested.stmts.add(_one(s));
+      }
+    }
+    b.stmts
+      ..clear()
+      ..addAll([...out, end]);
+  }
+
+  /// A hidden variable declared where it gets the value [v].
+  (VarAccessNode, VarDeclNode) _keep(String type, bool isPtr, AstNode v) {
+    final own = _temp(type, isPtr);
+    final d = _hidden.removeLast()..initExpr = v;
+    f.scopes?.decls.insert(0, d);
+    return (own, d);
   }
 
   List<AstNode> _give(int i, _ErrResults r, AstNode v) {

@@ -9,7 +9,7 @@ import 'symbols.dart';
 
 const _keywords = [
   'asm', 'break', 'case', 'const', 'continue', 'default', 'defer', 'else', 'enum', 'error',
-  'extern', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'package', 'pub', 'ref', 'return',
+  'extern', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'onerror', 'package', 'pub', 'ref', 'return',
   'sizeof', 'static', 'switch', 'task', 'type', 'verify', 'void', 'volatile', 'while',
 ];
 

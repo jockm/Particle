@@ -31,6 +31,9 @@ const _exactKind = 0x100;
 const _errNone = '__errNone', _errCopy = '__errCopy', _errIs = '__errIs', _errAs = '__errAs';
 const _errIsExactly = '__errIsExactly';
 
+const _noErrorToTest = "'onerror' runs when the function returns a failed Err: it is only for a "
+    'function whose last result is an Err';
+
 /// The bytes an error has for its fields.
 const _errBytes = 12;
 
@@ -107,6 +110,12 @@ extension _ErrTypes on Checker {
     }
     if (kinds.isEmpty && !_mentionsErr(root)) {
       _rejectLabels(root, const {});
+      for (final d in root.decls) {
+        rewriteTree(d, (n) {
+          if (n is BlockNode && (n.defer?.onError ?? false)) throw CompileError(_noErrorToTest).at(n.loc);
+          return n;
+        }, intoLambdas: true);
+      }
       return;
     }
     _errKinds.addAll({_errType, ...kinds.keys});

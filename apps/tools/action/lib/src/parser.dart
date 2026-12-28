@@ -1322,7 +1322,7 @@ class Parser {
     return _in(_FrameKind.switchBody, () => _in(_FrameKind.block, () {
           final stmts = <AstNode>[];
           while (peek().val != 'case' && peek().val != 'default' && peek().val != '}') {
-            stmts.add(peek().val == 'defer' && peek().type == 'KEYWORD' ? _parseDefer() : parseStatement());
+            stmts.add(_atDefer ? _parseDefer() : parseStatement());
           }
           stmts.addAll(_endCopies(peek().loc));
           return BlockNode(stmts)..loc = at.loc;
@@ -1351,7 +1351,7 @@ class Parser {
     return _in(cases ? _FrameKind.cases : _FrameKind.block, () {
       final stmts = <AstNode>[];
       while (peek().val != '}' && peek().type != 'EOF') {
-        if (peek().val == 'defer' && peek().type == 'KEYWORD') {
+        if (_atDefer) {
           stmts.add(_parseDefer());
           continue;
         }
@@ -1394,15 +1394,11 @@ class Parser {
       throw CompileError(
           "${tok.loc}: '${tok.val}' can be used only outside functions");
     }
-    if (tok.val == 'defer' && tok.type == 'KEYWORD') {
+    if (_atDefer) {
       throw CompileError(_inDeferred
-          ? "${tok.loc}: deferred code cannot contain another 'defer'"
-          : "${tok.loc}: 'defer' runs its statement when the { } block that holds it is left; "
+          ? "${tok.loc}: deferred code cannot contain another '${tok.val}'"
+          : "${tok.loc}: '${tok.val}' runs its statement when the { } block that holds it is left; "
               'write it in the block, not as the only statement of an if, else or loop');
-    }
-    if (tok.val == 'onerror' && tok.type == 'KEYWORD') {
-      throw CompileError("${tok.loc}: 'onerror' is for functions that return an Err, "
-          "which Action doesn't have yet");
     }
     if (tok.val == ';') {
       consume('PUNCT', ';');
