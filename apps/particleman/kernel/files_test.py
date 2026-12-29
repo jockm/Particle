@@ -8,7 +8,7 @@ kernel's programs use its files.
   files_test.py PSIM CLUSTER_JSON PARTICLE_OS WORK_DIR THINSRV --interactive
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise:
-  1. WORK_DIR/root gets PARTICLE_OS as PARTICLE.OS, and hello.txt (a line,
+  1. the folder it serves gets PARTICLE_OS as PARTICLE.OS, and hello.txt (a line,
      then 5,000 bytes of 'a' to 'z' over and over); out.txt is removed.
      WORK_DIR/thinsrv.toml: thinsrv on 127.0.0.1 at a free port, its one
      client 127.0.0.1, that folder, writable;
@@ -30,11 +30,13 @@ foreground program, PM-640), and Ctrl-] stops psim, then thinsrv.
 Standard library only. Exit status 0 when every line came.
 """
 
+import hashlib
 import shutil
 import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -50,8 +52,18 @@ def free_port():
         return s.getsockname()[1]
 
 
+def served_folder(work):
+    """The folder thinsrv serves in the test that works in WORK. It is in the
+    system's temporary folder, not in WORK (the build folder): on a drive
+    that keeps no extended attributes, macOS may put a file ._name next to each
+    file that is opened, and the tests would list them."""
+    work.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(str(work.resolve()).encode()).hexdigest()[:12]
+    return Path(tempfile.gettempdir()).resolve() / "particleman-tests" / f"{work.name}-{key}"
+
+
 def make_root(work, os_image):
-    root = work / "root"
+    root = served_folder(work)
     root.mkdir(parents=True, exist_ok=True)
     (root / "PARTICLE.OS").write_bytes(Path(os_image).read_bytes())
     pattern = bytes(97 + i % 26 for i in range(PATTERN_BYTES))

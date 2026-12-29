@@ -6,7 +6,7 @@ test-particleman-load; kernel.md 6.6, the targets in contracts.md).
                READ_SYMBOLS IO_SYMBOLS WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise
-thinsrv serves WORK_DIR/root: PARTICLE_OS as PARTICLE.OS, and BIG_PRG and
+thinsrv serves a temporary folder: PARTICLE_OS as PARTICLE.OS, and BIG_PRG and
 SMALL_PRG as prog/prog_big.prg and prog/prog_small.prg (prog_load with 32 KiB
 of pad, and with one word). psim runs twice, StubOS booting the kernel with
 run=prog_big big, then run=prog_small small. Each run must load the program,
@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from load_pad import pad_word  # noqa: E402
 
 TIMEOUT = 120.0
@@ -172,7 +172,7 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     (root / "prog").mkdir(parents=True, exist_ok=True)
     (root / "PARTICLE.OS").write_bytes(Path(os_image).read_bytes())
     (root / "prog" / "prog_big.prg").write_bytes(Path(big).read_bytes())

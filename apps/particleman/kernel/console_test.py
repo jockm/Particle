@@ -6,7 +6,7 @@ console moves to thinsrv's console window.
   console_test.py PSIM CLUSTER_JSON PARTICLE_OS WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise,
-as files_test.py: WORK_DIR/root gets PARTICLE_OS, thinsrv starts with that
+as files_test.py: the folder it serves gets PARTICLE_OS, thinsrv starts with that
 root. Then psim talks to thinsrv through a small UDP relay in this script,
 which:
   * keeps the text of every CONSOLE_TX (what the kernel shows in thinsrv's

@@ -4,7 +4,7 @@ test-particleman-timed.
 
   timed_test.py PSIM CLUSTER_JSON TREE_DIR WORK_DIR [THINSRV]
 
-thinsrv serves a copy of TREE_DIR (the boot tree) from WORK_DIR/root.
+thinsrv serves a copy of TREE_DIR (the boot tree) from a temporary folder.
 /boot/test's prog_timed.prg, on a worker, and mod_timed.mod, a task in core
 0, read keys, a pipe and a connection, each with a time limit. (The window's
 keys are in window_test.py.) Without THINSRV (empty) the test says it was
@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import ENDED, run_steps  # noqa: E402
 from net_test import NET, tcp  # noqa: E402
 
@@ -52,10 +52,10 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(tree, root)
+    shutil.copytree(tree, root, ignore=shutil.ignore_patterns("._*"))
     (root / "os" / "boot.cfg").write_text('shell = "os/shell.mod"\nshell_restarts = 1\n')
     port = free_port()
     conn = f"{NET}/tcp/127.0.0.1/{tcp(late)}"

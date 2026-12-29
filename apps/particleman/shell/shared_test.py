@@ -4,7 +4,7 @@ test-particleman-shared.
 
   shared_test.py PSIM CLUSTER_JSON TREE_DIR WORK_DIR [THINSRV]
 
-thinsrv serves a copy of TREE_DIR (the boot tree) from WORK_DIR/root. In
+thinsrv serves a copy of TREE_DIR (the boot tree) from a temporary folder. In
 /boot/test, mod_tally (a mini program), prog_tally (a program) and drvTally
 (a driver) import the library tally, which imports numbers (/boot/lib). The
 library keeps a total in its variables, so the total shows who shares it and
@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "firmware/particleman/image"))
 import pm_image  # noqa: E402
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import ENDED, run_steps  # noqa: E402
 
 PROMPT = "> "
@@ -111,10 +111,10 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(tree, root)
+    shutil.copytree(tree, root, ignore=shutil.ignore_patterns("._*"))
     test = root / "test"
     good = bytearray((test / "tally.mod").read_bytes())
     damaged = bytearray(good)

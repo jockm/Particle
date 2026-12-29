@@ -4,7 +4,7 @@ make test-particleman-mbox-program.
 
   mbox_test.py PSIM CLUSTER_JSON TREE_DIR WORK_DIR [THINSRV]
 
-thinsrv serves a copy of TREE_DIR (the boot tree) from WORK_DIR/root; psim
+thinsrv serves a copy of TREE_DIR (the boot tree) from a temporary folder; psim
 boots the shell and runs /boot/test/prog_mbox.prg twice. Without THINSRV
 (empty) the test says it was skipped and passes.
 
@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shell"))
 from async_test import Psim  # noqa: E402
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 
 
 def main(argv):
@@ -36,10 +36,10 @@ def main(argv):
         print(f"[FAIL] no thinsrv at {thinsrv}")
         return 1
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(tree, root)
+    shutil.copytree(tree, root, ignore=shutil.ignore_patterns("._*"))
     (root / "os" / "boot.cfg").write_text('shell = "os/shell.mod"\nshell_restarts = 1\n')
     port = free_port()
     toml = write_config(work, root, port)

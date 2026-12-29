@@ -5,7 +5,7 @@ PM-647): make test-particleman-run.
   run_test.py PSIM CLUSTER_JSON PARTICLE_OS PROG_RUN PROG_CHILD WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise
-thinsrv serves WORK_DIR/root, with PARTICLE_OS as PARTICLE.OS and the two
+thinsrv serves a temporary folder, with PARTICLE_OS as PARTICLE.OS and the two
 programs in prog/, and psim boots the kernel with run="prog_run x". prog_run
 uses only the particleman package (osCall, no assembly): it runs prog_child
 on the other workers in the foreground and waits, in the background (ps,
@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import ENDED, check, run_steps  # noqa: E402
 
 # Typed once prog_run is about to give the console away: the kernel keeps
@@ -65,7 +65,7 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     (root / "prog").mkdir(parents=True, exist_ok=True)
     (root / "PARTICLE.OS").write_bytes(Path(os_image).read_bytes())
     (root / "prog" / "prog_run.prg").write_bytes(Path(prog_run).read_bytes())

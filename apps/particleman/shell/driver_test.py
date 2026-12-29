@@ -4,7 +4,7 @@ PM-750, PM-751): make test-particleman-driver-load.
 
   driver_test.py PSIM CLUSTER_JSON TREE_DIR WORK_DIR [THINSRV]
 
-thinsrv serves a copy of TREE_DIR (the boot tree) from WORK_DIR/root, whose
+thinsrv serves a copy of TREE_DIR (the boot tree) from a temporary folder, whose
 boot.cfg loads the RAM disk. Without THINSRV (empty) the test says it was
 skipped and passes.
 
@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "firmware/particleman/image"))
 import pm_image  # noqa: E402
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from shared_test import boot  # noqa: E402
 
 RAM = "driver ram: /device/ram, A RAM disk in core 0, 256 KiB, empty at boot"
@@ -102,10 +102,10 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(tree, root)
+    shutil.copytree(tree, root, ignore=shutil.ignore_patterns("._*"))
     (root / "test" / "again.do").write_text(AGAIN)
     older = bytearray((root / "test" / "drvTally.mod").read_bytes())
     count = pm_image.field(older, "Exports") + pm_image.C["PmExportsCountOffset"]

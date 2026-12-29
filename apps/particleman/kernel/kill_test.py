@@ -5,7 +5,7 @@ PM-640 to PM-643): make test-particleman-kill.
   kill_test.py PSIM CLUSTER_JSON PARTICLE_OS PROG_KILL PROG_KILL_SYMBOLS WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise
-thinsrv serves WORK_DIR/root, with PARTICLE_OS as PARTICLE.OS and PROG_KILL
+thinsrv serves a temporary folder, with PARTICLE_OS as PARTICLE.OS and PROG_KILL
 as prog/prog_kill.prg, and psim boots the kernel once for each case of
 prog_kill (run="prog_kill <case>"). Each case waits for a line, then types
 on the console (piped input passes Ctrl-C and Ctrl-\\ through as bytes),
@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "firmware/particleman/image"))
 import pm_image  # noqa: E402
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 
 TIMEOUT = 120.0
 FAILURES = ("HALT at PC", "Out-of-Bounds", "Deadlock", "Cycle limit", "\nload: ", "no such case")
@@ -186,7 +186,7 @@ def main(argv):
         if name.strip() == "_OddRead":
             odd = int(value, 16)
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     (root / "prog").mkdir(parents=True, exist_ok=True)
     (root / "PARTICLE.OS").write_bytes(Path(os_image).read_bytes())
     (root / "prog" / "prog_kill.prg").write_bytes(Path(prog).read_bytes())
