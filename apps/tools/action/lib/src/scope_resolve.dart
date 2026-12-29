@@ -423,6 +423,7 @@ class _FunctionScopes {
 
     var afterLabel = false;
     for (final s in body.stmts) {
+      if (s is ContinueNode && s.implied) continue;
       if (s is CaseLabelNode || s is DefaultLabelNode) {
         // Consecutive labels share one case. Case values are constants from
         // outside the cases.

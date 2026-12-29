@@ -242,6 +242,7 @@ A few things to know:
   }
   ```
 - Each `case` ends with an **implicit `break`**. To fall through into the next case, end the case with `continue`. `break` still leaves the `switch` early.
+- Labels that stand together share the statements after them: `case 3: case 4: work();`. A case that does nothing is written `case 3: break;`.
 - `continue` in a loop goes to the next iteration. Directly inside a `switch` case (even one inside a loop) it means "fall through". `continue` in the last case simply leaves the `switch`.
 - `case` labels can be any integer constant: a literal, a character, a `const`, an `enum` member, or a constant expression.
 
@@ -2248,7 +2249,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 - **A loop never wraps.** `for (u8 i : 0..250: 100)` is 0, 100, 200. A range of a small variable (`u8`, `s8`, `u16`, `s16`) is cut to the numbers its type holds: with `n` 300, `for (u8 i : 0..n)` is 0 to 255. A constant past them is an error; `0..256` is all of a `u8`.
 - With a step, a range of constants in the wrong direction, such as `0..10: -1`, is an error, because the loop would never run.
 
-**Switch:** each `case` label is a constant expression. Control jumps to the matching label, or to `default:` if none matches, or past the switch if there is no `default`. Each case ends with an implicit `break`. A `continue` that is directly inside the switch (not inside a loop within it) jumps to the next case label in source order, or out of the switch from the last case. `break` leaves the switch.
+**Switch:** each `case` label is a constant expression. Control jumps to the matching label, or to `default:` if none matches, or past the switch if there is no `default`. Each case ends with an implicit `break`. A `continue` that is directly inside the switch (not inside a loop within it) jumps to the next case label in source order, or out of the switch from the last case. `break` leaves the switch. Labels with nothing between them, `case 3: case 4:` or `case 3: default:`, share the statements after the last one; `case 3: break;` does nothing for 3.
 
 **Continue in loops:** in a `while`, `continue` re-tests the condition. In a `for`, it steps the variable and re-tests.
 
@@ -3362,9 +3363,9 @@ bool isZero(Expr e) {
 | `x.kind == T`, `!=` | whether the value's type is `T` |
 | `x.as(T)` | the value, as a `T`; `TRAP 15` when it has another type |
 
-`x.kind` is used in these ways only. A `T` is a type that fits the interface, or the name of an alias for one; an interface can't be a case. `default` is required, since any type can fit an interface. As in any `switch`, a case ends by itself, and `continue` goes on in the next one ([3.6](#36-statements)): an empty case does nothing, so write `case Literal: continue;` to share the statements of the next.
+`x.kind` is used in these ways only. A `T` is a type that fits the interface, or the name of an alias for one; an interface can't be a case. `default` is required, since any type can fit an interface. As in any `switch`, a case ends by itself, `continue` goes on in the next one, and labels that stand together, `case Literal: case Name:`, share their statements ([3.6](#36-statements)).
 
-**The name in a case** is for that case only, and only borrows the value: its fields can be read and changed, its methods called, and it can be given to functions. It can't be destroyed, kept in a variable or a field, or returned. In that case, `x` can't be destroyed, moved or given another value by its name; it can be returned. With a name, `x` is a variable, a field or an element of an array. A `continue` can't go into a case with a name.
+**The name in a case** is for that case only, and only borrows the value: its fields can be read and changed, its methods called, and it can be given to functions. It can't be destroyed, kept in a variable or a field, or returned. In that case, `x` can't be destroyed, moved or given another value by its name; it can be returned. A case with a name has one type, and its own statements. With a name, `x` is a variable, a field or an element of an array. A `continue` can't go into a case with a name.
 
 **`x.as(T)`** is for one use of the value, `x.as(Literal).value`, and for taking it out of the interface: `Literal n = x.as(Literal);` moves the value from `x` to `n`, as giving a reference to a variable always does. `n` can then be kept, returned or destroyed.
 

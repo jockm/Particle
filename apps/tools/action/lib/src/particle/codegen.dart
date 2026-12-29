@@ -23,6 +23,9 @@ class _FlowContext {
   /// the first label).
   int currentCase = -1;
 
+  /// Switch: the label just before goes on at the next one (AT-763).
+  bool goesOn = false;
+
   _FlowContext.loop(String this.continueLabel)
       : caseLabels = const [],
         endLabel = null,

@@ -41,6 +41,11 @@ extension _Statements on CodeGen {
       return;
     } else if (stmt is ContinueNode) {
       final ctx = flowStack.last;
+      if (stmt.implied) {
+        // The next label follows: nothing to jump over
+        ctx.goesOn = true;
+        return;
+      }
       if (ctx.isSwitch) {
         // Fall through into the next case (or leave the switch after the last)
         final next = ctx.currentCase + 1;
@@ -465,9 +470,10 @@ extension _Statements on CodeGen {
     }
     if (ctx != null) {
       final idx = ctx.caseLabels.indexOf(label);
-      if (idx > 0 || (idx == 0 && ctx.currentCase >= 0)) {
+      if (!ctx.goesOn && (idx > 0 || (idx == 0 && ctx.currentCase >= 0))) {
         emit('JUMP    ${ctx.endLabel}', 'Implicit break at end of case');
       }
+      ctx.goesOn = false;
       if (idx >= 0) ctx.currentCase = idx;
     }
     emitLabel(label);

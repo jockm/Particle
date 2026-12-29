@@ -1198,6 +1198,11 @@ void main() {
       ]) {
         expect(checkErrorOf('$p$src'), contains(msg), reason: src);
       }
+      expect(checkErrorOf('${p}A a = A.create(); switch (q) { case 1: a.destroy(); continue; case 2: case 3: a.x = 1; default: } }'),
+          contains("'a' may be empty here"));
+      expect(checkErrorOf('u32 f(u32 q) { switch (q) { case 1: case 2: return 1; case 3: default: return 2; } }\nvoid main() { }'), isNull);
+      expect(checkErrorOf('u32 f(u32 q) { switch (q) { case 1: case 2: return 1; default: case 3: } }\nvoid main() { }'),
+          contains("missing return at the end of 'f'"));
       for (final src in [
         'ref A a; switch (q) { case 1: a = A.create(); a.x = 3; default: } }',
         'A a = A.create(); switch (q) { case 1: a.destroy(); case 2: a.x = 1; default: a.x = 2; } }',
@@ -1219,6 +1224,7 @@ void main() {
       for (final src in [
         one('case A a: a.id++; see(a); case B: s.id = 1;'),
         one('case U u: u.id = 1;'),
+        one('case A: case B: s.id = 1;'),
         one('case A a: switch (s.kind) { case A b: b.id = a.id; default: } switch (a.up.kind) { case B b: b.id++; default: }'),
         own('case A: A t = s.as(A); see(t);'),
         box('case A a: see(a); S up = a.up; a.up = B.create(); a.id++;'),
@@ -1241,6 +1247,7 @@ void main() {
         (one('case nope: s.id = 1;'), "'nope' is not a type"),
         (one('case A: s.id = 1; case U: s.id = 2;'), "this switch has two cases for 'A'"),
         (one('case A: case B b: b.id = 1;'), "a case with a name has one type"),
+        (one('case A a: case B: s.id = 1;'), "a case with a name has one type"),
         (one('case A: s.id = 1; continue; case B b: b.id = 1;'), "whose name 'b' has no value then"),
         (one('case A a: a = A.create();'), "'a' is the case's name for the value of 's', so it can't be given another value"),
         (own('case A a: a.destroy();'), "so it can't be destroyed"),

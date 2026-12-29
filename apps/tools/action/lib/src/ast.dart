@@ -798,7 +798,11 @@ class BreakNode extends AstNode {}
 
 /// `continue;` — the next loop iteration, or, directly inside a `switch`
 /// case, fall through into the next case.
-class ContinueNode extends AstNode {}
+class ContinueNode extends AstNode {
+  /// Between two labels that stand together, which share the statements after
+  /// them (AT-763): not written, but made by the parser.
+  bool implied = false;
+}
 
 class AsmNode extends AstNode {
   final String asmText;
