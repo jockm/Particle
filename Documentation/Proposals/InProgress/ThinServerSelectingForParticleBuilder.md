@@ -1,6 +1,6 @@
 # ThinServer 0.2.0 at `c0a04d1`: Two Things Found by the Window Test
 
-**Status:** Proposed (29 December 2026). Nothing here changes ThinServer from the Particle side.
+**Status:** Done in ThinServer `4877aac` (29 December 2026), and checked on macOS with the window test. The text below is about `c0a04d1`, before it. Nothing here changes ThinServer from the Particle side.
 **For:** [ThinServer](https://github.com/jockm/ThinServer), commit `c0a04d1`.
 **Goes with:** `particlebuilder_selecting.patch`, beside this file: a trial fix and four tests. It applies to `c0a04d1` with `git apply`.
 **Before it:** `ThinServerSessionsForParticleBuilder.md` (steps 54 and 55). Both are done.
