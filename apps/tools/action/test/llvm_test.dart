@@ -91,6 +91,21 @@ void main() {
       expect(llvmOf('void main() { }\n', debugInfo: false), isNot(contains('!dbg')));
     });
 
+    test("types have Action's names in the debug information", () {
+      final ir = llvmOf('enum Mode : u8 { IDLE, STOP = 7 }\nerror Lost { u32 at; }\n'
+          'Err f(u32 a[], Mode m, u8 g[][]) { return Lost.make(at: a.len + g.len); }\n'
+          'void main() { u32 h[] = u32.createArray(2); u8 g[2][3]; Err e = f(h, STOP, g); h.destroy(); }\n');
+      for (final t in [
+        'DW_TAG_typedef, name: "u32"', 'DW_TAG_typedef, name: "u32[]"', 'DW_TAG_typedef, name: "open array"',
+        'DW_TAG_enumeration_type, name: "Mode"', '!DIEnumerator(name: "STOP", value: 7, isUnsigned: true)',
+        'DW_TAG_structure_type, name: "u8[][]"', 'DW_TAG_structure_type, name: "Lost"',
+        '!DILocalVariable(name: "a.len", ', '!DILocalVariable(name: "g.len1", ',
+      ]) {
+        expect(ir, contains(t));
+      }
+      expect(ir, isNot(contains('DIGlobalVariable(name: "__')));
+    });
+
     test('on Windows, run-time messages go to fprintf(stderr), not dprintf', () {
       const src = 'u32 a[4];\nvoid main() { u32 i = 5; a[i] = 1; }\n';
       final win = llvmOf(src, os: 'windows');

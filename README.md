@@ -153,11 +153,12 @@ It needs clang (LLVM 15 or later).
 make llvm-tools                        # builds build/tools/action_llvm
 ./llbuild apps/act/helloworld_llvm.act --run   # compile, link with clang, and run
 make llvm-tests                        # run the Action test programs natively
+./llbuild main.act --debug             # build, and open in LLDB
 ```
 
 `llbuild` accepts several `.act` files, C sources and libraries (`-l`), and
 optimization levels (`-O0` to `-O3`); the programs carry debug information for
-`lldb`/`gdb`. The language is the same, with additions only the LLVM compiler
+`lldb`/`gdb` (`make lldb-tests` checks it). The language is the same, with additions only the LLVM compiler
 has so far (`u64`/`s64`, `f32`/`f64`, and `extern` C functions such as
 `printf`); Particle hardware features (inline assembly, FIFOs, trap handlers)
 are not available. See section 2.10 of the

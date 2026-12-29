@@ -17,6 +17,8 @@ Language support for the Action language (`.act` files):
   ambiguous calls, `exists()` checks, string comparisons, method stubs),
   organize imports, and extract and inline a constant
 - Checking of the project file `action.json`
+- Breakpoints in `.act` files, for a debugger such as CodeLLDB (the Action
+  language guide, 2.10)
 
 It starts the Action language server, `action_lsp`, which it looks for in
 this order:

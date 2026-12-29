@@ -838,6 +838,13 @@ class Checker {
               offset += embedSz;
               continue;
             }
+            if (fType == 'string' && fDim == null && !fPtr && !f.isArrayRef && !f.isRefArray) {
+              // One byte, and `p.s = "text"` would write an address there
+              throw CompileError("string field '${sourceName(fName)}' of '${sourceName(d.name)}' needs a size, "
+                      "for example 'string ${sourceName(fName)}[32];'; for a heap string use "
+                      "'string ${sourceName(fName)}[];'")
+                  .at(f.loc ?? d.loc);
+            }
             int elemSz;
             if (fPtr || f.isRefArray) {
               elemSz = target.pointerSize;

@@ -972,6 +972,11 @@ void main() {
         }
       }
     });
+    test('a string field has a size, or is on the heap', () {
+      expect(checkErrorOf('type P { u32 a; string s; }\nvoid main() { }'),
+          contains("string field 's' of 'P' needs a size"));
+      expect(checkErrorOf('type P { string s[8]; string h[]; ref string t[]; }\nvoid main() { }'), isNull);
+    });
     test("an array's or a string's .len and .capacity cannot be changed", () {
       for (final src in [
         'o.len = 1;', 'o.len += 1;', 'o.len++;', 'string s[8]; s.len = 0;',

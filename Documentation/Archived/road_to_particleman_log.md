@@ -115,6 +115,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac, one of them with an error from a dynamic library whose kind the program doesn't know.
 - **AT 2.4 - `onerror` (28 Dec 2026):** a `defer` that runs only when a `return` gives a failed `Err` (AT-713); a reference it destroys comes back empty. A value of another user-defined type is reported where one is expected, and so is returning a value stored in the function.
   Key results: all tests PASS on the Mac; no program that compiled before gives other code.
+- **AT 2.5 - References that come with an error (28 Dec 2026):** what a function returns beside an `Err` needs no `exists()` once the error is tested; the compiler checks it in the function called too (AT-746). Phase 2 is done.
+  Key results: all tests PASS on the Mac. The ParticleMan tests now serve their files from the temporary folder: on the Sidcar drive, `ls` in a test showed macOS' `._` files.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

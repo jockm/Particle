@@ -597,8 +597,8 @@ make llvm-tools
 ./llbuild app.act helpers.c -lm            # with C sources and libraries
 ```
 
-The programs have debug information, so `lldb` or `gdb` can step through the
-Action source. See section 2.10 of the
+The programs have debug information: `./llbuild main.act --debug` opens one in
+LLDB, at its Action source. See section 2.10 of the
 [Action language guide](Documentation/action-language-guide.md) for the
 options and for what differs from Particle, and section 2.11 for writing a
 program for both Particle and LLVM.
@@ -705,6 +705,7 @@ Run `make help` to see the available targets. Common ones include:
 | `make test-lint` | Run assembly linter tests |
 | `make deps-tests` | Test fetching, vendoring, and building with Action modules |
 | `make llvm-tests` | Build and run Action tests using the LLVM backend |
+| `make lldb-tests` | Check what LLDB shows of Action programs (skipped without LLDB) |
 | `make particleman-sim THINSRV=...` | Run ParticleMan in the simulator, to its shell |
 | `make test-particleman THINSRV=...` | Run every ParticleMan test |
 | `make clean` | Remove build outputs and generated hardware files |

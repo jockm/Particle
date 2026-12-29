@@ -180,6 +180,7 @@ class LlvmGen extends Checker {
       'attributes #0 = { nounwind uwtable }',
       'attributes #1 = { alwaysinline nounwind uwtable }',
       'attributes #2 = { noreturn nounwind }',
+      'attributes #3 = { noinline noreturn nounwind uwtable }',
       '',
       if (debugInfo) ..._di.emit(),
     ];

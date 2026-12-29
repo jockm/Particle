@@ -1376,7 +1376,8 @@ make llvm-tools                       # builds build/tools/action_llvm
 | `-fno-bounds-check`, `-fno-reference-check` | As for the compiler. (`--stack-top` is for Particle only: the program uses the stack the operating system gives it.) |
 | `--emit-llvm` | Stop after the `.ll`. |
 | `--run [-- ARGS]` | Run the program; `llbuild` exits with its exit status. |
-| `CLANG=…` | Use another clang. |
+| `--debug [-- ARGS]` | Run the program in LLDB (see [Debugging with LLDB](#debugging-with-lldb)). |
+| `CLANG=…`, `LLDB=…` | Use another clang, or another LLDB. |
 
 On Windows, run `llbuild` in the shell `pdev.cmd` opens, with the LLVM installed as in Getting Started. It needs a clang that uses Microsoft's UCRT C library, as llvm-mingw's UCRT build and the official LLVM for Windows do.
 
@@ -1411,14 +1412,63 @@ The language is the same, with these differences:
   A `string` is passed as `char *`, a user-defined type as a pointer to it, `u32` as `unsigned`, `s64` as `long long`. After `...`, smaller integers and `bool` are passed as `int`. An open array cannot be passed to C.
 - **Particle hardware is not there:** inline assembly, `asm` prototypes, FIFOs and trap handlers are errors. An `@` address is read and written exactly as written (volatile), as are `peek8/16/32` and `poke8/16/32`; on a computer with an operating system, most such addresses are not yours to use.
 - **The heap** is the C library's (`calloc`, `realloc`, `free`).
-- **Debugging:** the program has full debug information, so lldb or gdb show Action lines, parameters, locals (including arrays and user-defined types) and globals:
+- **Debugging:** the program has full debug information, for LLDB and gdb (see [Debugging with LLDB](#debugging-with-lldb)).
 
-  ```sh
-  ./llbuild main.act -o build/llvm/main
-  lldb build/llvm/main          # breakpoint set -f main.act -l 12, run, frame variable
+`make llvm-tests` builds the test programs with `llbuild` and runs them. A test that needs Particle hardware has the line `//act:build particle` and is skipped (see [2.11](#211-code-for-both-targets)). In the same way, a test that needs what only the LLVM compiler has (such as `f32`) has the line `//act:build llvm`, and `make compiler-tests` skips it. `make lldb-tests` checks what LLDB shows of a program.
+
+### Debugging with LLDB
+
+```sh
+./llbuild --debug main.act              # builds main.act and opens it in LLDB
+./llbuild --debug main.act -- one two   # with arguments for the program
+```
+
+| LLDB command | What it does |
+|--------------|--------------|
+| `b main.act:12`, `b sum`, `b Point.move` | Stop at a line, in a function, in a method. |
+| `run`, `continue`, `next`, `step`, `finish` | Start, go on, go to the next line, step into a call, run until the function returns and show its result. |
+| `bt`, `up`, `down` | The call stack, and moving in it. |
+| `frame variable` | The parameters and locals. `frame variable nums[3]`, `frame variable b.items[1].x` and `frame variable *p` show one element, one field, and what reference `p` refers to. |
+| `target variable count` | A global. |
+| `p total * 2`, `p twice(6)` | Work out a value, which may call a function. |
+
+Values look as Action has them:
+
+```
+(u32[]) nums = length 5: 0, 10, 20, 30, 40
+(string) name = "Ada"
+(Mode) mode = STOP
+(Err) e = NotFound(line: 12, mode: STOP)
+(Err) fine = none
+(ref Point[]) points = length 2: empty, empty
+```
+
+A run-time check that fails prints its message and **stops the program at that line**, before it exits, so that its variables can be looked at.
+
+LLDB shows names, numbers and enums by itself. The lengths and elements of heap arrays and open array parameters, the kind of an `Err`, and the stop at a failed check come from a small script, `apps/tools/action/lldb/action_lldb.py`. `llbuild --debug` loads it. To have it in every LLDB, add this line to `~/.lldbinit`, with the folder where the repository is:
+
+```
+command script import /path/to/Particle/apps/tools/action/lldb/action_lldb.py
+```
+
+What to know:
+
+- `p` works out C expressions: `->` for a field through a reference (LLDB corrects a `.`), `(Mode)1` for an enum's member, and no elements of an `m[][]` parameter: use `frame variable m[1][2]` for those.
+- `finish` shows an enum as its number, and nothing for a function that returns several values: they are in the caller's variables after the next line.
+- A local shows zero before the line that declares it.
+- **Build without `-O` to debug.** An optimized program can be debugged, and stops at failed checks too, but its lines run in another order, and a variable that is no longer needed shows as missing or with an old value.
+- On a Mac, LLDB may ask for permission to debug programs: `sudo DevToolsSecurity -enable` gives it once and for all.
+- In VS Code, the extension CodeLLDB debugs a program built with `llbuild`; a configuration for it in `.vscode/launch.json`:
+
+  ```json
+  {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Action program",
+      "program": "${workspaceFolder}/build/llvm/main",
+      "initCommands": ["command script import ${workspaceFolder}/apps/tools/action/lldb/action_lldb.py"]
+  }
   ```
-
-`make llvm-tests` builds the test programs with `llbuild` and runs them. A test that needs Particle hardware has the line `//act:build particle` and is skipped (see [2.11](#211-code-for-both-targets)). In the same way, a test that needs what only the LLVM compiler has (such as `f32`) has the line `//act:build llvm`, and `make compiler-tests` skips it.
 
 ## 2.11 Code for both targets
 
@@ -2268,6 +2318,7 @@ type Name {
 - **Layout:** fields are placed in declaration order, each at the next offset that is a multiple of its **alignment**: 1 for `u8`/`s8`/`bool`/`string`, 2 for `u16`/`s16`, 4 for `u32`/`s32`/`f32`, references and function values (8 with LLVM, as for `u64`/`s64`/`f64`), and for a nested or embedded type, that type's alignment. A type aligns to its most-aligned field, and its size is padded to a multiple of that, so arrays of it stay aligned. Use `verify(sizeof(Name) == N, "...")` to pin a layout.
 - Types may be declared in any order. Types that contain each other by value are an error.
 - Embedding a scalar type (`u32;`) is not allowed.
+- A `string` field has a size, `string name[32];`, or is a heap string, `string name[];`. `string name;` is an error.
 - A field can't be named `len` or `capacity`: those are an array's and a string's (`.len`, `.capacity`), and would hide the field.
 
 **Reference fields:** `ref OtherType field;` and `Type field[];` each hold one pointer-sized reference. `OtherType` may be the type being declared, which is how linked structures are built. `ref` needs a user-defined type; for an array write `Type field[]`.

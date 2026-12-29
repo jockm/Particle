@@ -1,0 +1,120 @@
+//act:build llvm
+// The values that lldb_test.py looks at. It finds a line by the mark in the
+// comment at its end.
+
+enum Mode : u8 { IDLE, RUN, STOP = 7 }
+enum Level : s32 { LOW = -5, HIGH = 100 }
+
+type Point {
+    s32 x;
+    s32 y;
+    Mode mode;
+}
+
+type Bag {
+    Point items[];
+    u32 used;
+    u8 raw[4];
+    string names[3][8];
+    ref Point two[2];
+    ref Point more[];
+    string note[];
+    Mode modes[2];
+}
+
+type Op = fn(u32) -> u32;
+
+error NotFound {
+    u32 line;
+    Mode mode;
+}
+error Lost;
+
+Point origin = {x: 1, y: -2};
+Mode gMode = RUN;
+u32 table[3] = {1, 2, 3};
+u32 gHeap[];
+
+u32 twice(u32 x) {
+    return x * 2;
+}
+
+Op handler = twice;
+
+(u32, Err) find(u32 k) {
+    if (k == 0) {
+        return (0, NotFound.make(line: 12, mode: STOP));
+    }
+    return (k, Err.none);
+}
+
+Err lose() {
+    return Lost.make();
+}
+
+u32 sum(u32 list[], Mode mode) {
+    u32 total = 0;
+    for (u32 i : 0..list.len) {
+        total = total + list[i];
+    }
+    return total;               // mark: sum
+}
+
+Mode after(Mode mode) {
+    return STOP;                // mark: after
+}
+
+void Point.move(s32 dx) {
+    this.x = this.x + dx;       // mark: move
+}
+
+u32 rows(u32 grid[][], string names[][], ref Point points[], s8 few[], bool yes) {
+    return grid.len + names.len;    // mark: rows
+}
+
+void main() {
+    u32 nums[] = u32.createArray(5);
+    for (u32 i : 0..5) {
+        nums[i] = i * 10;
+    }
+    gHeap = u32.createArray(12);
+    gHeap[11] = 1;
+    Mode mode = after(IDLE);
+    Level level = LOW;
+    u32 total = sum(nums, mode);
+
+    u32 v;
+    Err e;
+    Err fine = Err.none;
+    (v, e) = find(0);
+    Err lost = lose();
+
+    Bag b;
+    b.items = Point.createArray(3);
+    b.items[1].x = -4;
+    b.names[1] = "two";
+    b.raw[2] = 200;
+    b.two[1] = Point.create(x: 9, mode: RUN);
+    b.more = Point.createArray(2);
+    b.note = "a \"note\"\n";
+    b.modes[1] = STOP;
+    b.two[1].move(3);
+
+    u32 grid[2][3];
+    grid[1][2] = 5;
+    s8 few[3];
+    few[0] = -2;
+    ref string words[] = string.createArray(2);
+    words[0] = "one";
+    u32 empty[];
+    string buf[8] = "abc";
+    u8 small = 65;
+    u64 wide = 0x123456789A;
+    f32 half = 0.5;
+    ref Point far = Point.create(x: 4);
+    v = rows(grid, b.names, b.more, few, true);
+    if (total != 100) {         // mark: end
+        trap(1);
+    }
+    trap(0);
+}
