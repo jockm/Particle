@@ -14,7 +14,7 @@ This document outlines the architecture, data structures, login/authentication f
 - **32-bit / 64-bit native design:** Use standard 32-bit unsigned identifiers (`uint32`), full-width integer timestamps (`uint64`), and clean data structures that scale naturally from 32-bit to 64-bit targets without artificial packing limits.
 - **Proper multiuser separation:** Prevent accidental or unauthorized access between users' processes, files, home directories, terminals, and network/host sessions.
 - **Pluggable authentication:** Support local passwords (salted memory-hard or iterated hash), optional key/token auth, optional ThinServer-delegated challenge-response auth, and optional auto-login for development or appliance deployments.
-- **Graceful login/logout lifecycle:** Support interactive login on serial/virtual consoles, optional GUI/framebuffer login screens, `logout`, `su`, idle lock, and failed-login backoff.
+- **Graceful login/logout lifecycle:** Support interactive login on serial/virtual consoles, optional GUI/framebuffer login screens, `logout`, `become`, idle lock, and failed-login backoff.
 
 ### Non-Goals
 - **Full POSIX/PAM complexity in Phase 1:** Avoid dynamic module loaders, NSS plugins, or sprawling ACL engines initially. Keep the core small, deterministic, and easy to audit.
@@ -36,28 +36,63 @@ Use standard 32-bit unsigned IDs (forward-compatible with 64-bit architectures):
 
 | Field | Type | Meaning |
 | :--- | :--- | :--- |
-| `userId` | `uint32` | User ID (`0` = `root`/system, `1..=999` = reserved/services, `1000..=65533` = regular users, `65534`/`65535` or `0xFFFFFFFF` = `nobody`/invalid) |
-| `groupId` | `uint32` | Primary Group ID (same numbering convention) |
+| `userId` | `uint32` | User ID (`0` = `admin`/system, `1..=999` = reserved/services, `1000..=65533` = regular users, `65534`/`65535` or `0xFFFFFFFF` = `nobody`/invalid) |
+| `groupId` | `uint32` | Primary Group ID (same numbering convention; `0` = `admin` group) |
 | `groups` | `uint32[]` | Supplementary groups for shared hardware, devices, and projects |
 | `userName` | UTF-8 string (`1..=32` chars, `[a-z0-9_-]`) | Canonical login name |
-| `homeDir` | Path string | e.g., `/home/<userName>` or `/root` |
+| `homeDir` | Path string | e.g., `/home/<userName>` or `/admin` (replaces the existing `work` directory with `home`) |
 | `shell` | Path string | Default shell/init program launched after login |
 | `flags` | `uint32` | Bitmask: `userDisabled` (`1 << 0`), `userNoPassword` (`1 << 1`), `userAdmin` (`1 << 2`), `userAutologinOk` (`1 << 3`) |
 | `lastLoginAt` | `uint64` | Unix timestamp (seconds) of last successful login |
 
 ### Suggested On-Disk User Files
-Keep formats minimal, human-readable, and easy to parse:
-- `/etc/passwd` — `userName:userId:groupId:homeDir:shell:flags` (world-readable, **no** password hashes).
-- `/etc/group` — `groupName:groupId:member1,member2` (world-readable).
-- `/etc/shadow` — `userName:algorithm:params:saltHex:hashHex:flags:lastChangedAt` (`root`-only readable; never exposed to normal users).
-- `/etc/login.conf` (or structured config equivalent):
-  - `requireLogin = true | false`
-  - `defaultUser = "<userName>"` (optional; empty disables auto-login)
-  - `allowRootLogin = false | true`
-  - `maxLoginAttempts = 5`
-  - `lockoutSeconds = 30`
-  - `idleLogoutSeconds = 0` (`0` = disabled)
-  - `respawnAutoLoginOnLogout = false | true`
+Store account databases as TOML files under `/os/config/` (not Unix colon-delimited files):
+- `/os/config/users.toml` — world-readable user records (**no** password hashes):
+  ```toml
+  [users.admin]
+  userId = 0
+  groupId = 0
+  homeDir = "/admin"
+  shell = "/os/shell.mod"
+  flags = ["userAdmin"]
+
+  [users.alice]
+  userId = 1000
+  groupId = 1000
+  homeDir = "/home/alice"
+  shell = "/os/shell.mod"
+  flags = ["userAutologinOk"]
+  ```
+- `/os/config/group.toml` — world-readable group records:
+  ```toml
+  [groups.admin]
+  groupId = 0
+  members = ["admin"]
+
+  [groups.video]
+  groupId = 10
+  members = ["alice"]
+  ```
+- `/os/config/shadow.toml` — `admin`-only readable credential records (never exposed to normal users):
+  ```toml
+  [shadow.alice]
+  algorithm = "argon2id"
+  params = "..."
+  saltHex = "..."
+  hashHex = "..."
+  flags = []
+  lastChangedAt = 0
+  ```
+- `/os/config/login.toml`:
+  ```toml
+  requireLogin = true
+  defaultUser = "" # optional; empty disables auto-login
+  allowAdminLogin = false
+  maxLoginAttempts = 5
+  lockoutSeconds = 30
+  idleLogoutSeconds = 0 # 0 = disabled
+  respawnAutoLoginOnLogout = false
+  ```
 
 ---
 
@@ -66,7 +101,7 @@ Keep formats minimal, human-readable, and easy to parse:
 ```mermaid
 stateDiagram-v2
     [*] --> Boot
-    Boot --> CheckConfig: Load /etc/login.conf & /etc/passwd
+    Boot --> CheckConfig: Load /os/config/login.toml & /os/config/users.toml
     CheckConfig --> AutoLogin: requireLogin == false OR defaultUser set
     CheckConfig --> LoginPrompt: requireLogin == true AND no defaultUser
     AutoLogin --> SessionActive: Set userId/groupId/homeDir/userName (audit log)
@@ -81,12 +116,12 @@ stateDiagram-v2
 ```
 
 ### Modes of Operation
-1. **Single-user / Legacy mode** (`requireLogin = false`, no `/etc/passwd`):
-   - Boots directly as `defaultUser` (or `root` / `userId = 0` for legacy compatibility).
+1. **Single-user / Legacy mode** (`requireLogin = false`, no `/os/config/users.toml`):
+   - Boots directly as `defaultUser` (or `admin` / `userId = 0` for legacy compatibility).
    - Zero behavioral change for existing ParticleMan OS workflows.
 2. **Default login (auto-login) with multiuser enabled** (`defaultUser = "alice"`):
-   - Boots directly into `alice` (`userId = 1000`, non-root preferred).
-   - Other users can still switch via `login`, `su <userName>`, or additional consoles/sessions.
+   - Boots directly into `alice` (`userId = 1000`, non-admin preferred).
+   - Other users can still switch via `login`, `become <userName>`, or additional consoles/sessions.
    - Logging out drops back to a `login:` prompt by default (or re-runs auto-login when `respawnAutoLoginOnLogout = true` for kiosk/appliance setups).
 3. **Strict multiuser mode** (`requireLogin = true`, no `defaultUser`):
    - Every console, GUI login session, or remote login must authenticate before a shell or user program spawns.
@@ -102,11 +137,11 @@ stateDiagram-v2
 
 ### Privilege Switching & Session Controls
 - `logout` / `exit` from login shell — tears down user session, closes user-owned handles, clears terminal state, and returns to login prompt (or auto-login).
-- `su [userName]` — authenticates target user (skips password when invoked by `root`) and spawns a shell with target `userId`/`groupId`.
-- `sudo <cmd>` (later phase) — allowlisted privilege escalation with audit logging instead of handing out full root shells.
+- `become [userName]` — authenticates target user (skips password when invoked by `admin`) and spawns a shell with target `userId`/`groupId`.
+- `admin <cmd>` (later phase) — allowlisted privilege escalation with audit logging instead of handing out full `admin` shells.
 - `whoami` / `id` — prints current `userName`, `userId`, `groupId`, and supplementary `groups`.
-- `passwd` — lets a user change their own password (requiring current password) and lets `root` reset any user's password.
-- `useradd` / `usermod` / `userdel` — basic account management utilities (creating/removing `/home/<userName>`, updating `/etc/passwd`, `/etc/group`, `/etc/shadow`).
+- `password` — lets a user change their own password (requiring current password) and lets `admin` reset any user's password.
+- `useradd` / `usermod` / `userdel` — basic account management utilities (creating/removing `/home/<userName>`, updating `/os/config/users.toml`, `/os/config/group.toml`, `/os/config/shadow.toml`).
 
 ---
 
@@ -116,7 +151,7 @@ stateDiagram-v2
 On 32-bit (and later 64-bit) CPUs, choose a strong, standard KDF scaled to available RAM:
 - **Preferred (sufficient RAM):** **Argon2id** (or **scrypt**) with a per-user random salt (at least 16 bytes) and tuned memory/time parameters.
 - **Fallback (lower-RAM 32-bit targets):** **PBKDF2-HMAC-SHA256** with a high iteration count tuned to ~100–300 ms on target hardware.
-- Always store `algorithm` and `params` in `/etc/shadow` so deployments can transparently upgrade hashes at next login.
+- Always store `algorithm` and `params` in `/os/config/shadow.toml` so deployments can transparently upgrade hashes at next login.
 - Always use a **constant-time byte comparison** when verifying digests.
 
 ### Anti-Replay, Rate Limiting & Hygiene
@@ -139,25 +174,25 @@ Adding users is meaningful only when the OS enforces identity boundaries across 
 - Inherit credentials across process creation (`fork`/`spawn`).
 - Check execute permissions before `exec`.
 - Prefer explicit kernel syscalls or a small privileged login service over broad `setuid` support where possible.
-- Restrict process signaling (`kill`), inspection/debugging, and priority changes so non-root users can only affect their own processes.
+- Restrict process signaling (`kill`), inspection/debugging, and priority changes so non-`admin` users can only affect their own processes.
 
 ### 5.2 Filesystem Ownership & Permissions
-- Store `userId: uint32`, `groupId: uint32`, and `mode: uint32` (POSIX `rwx` for owner/group/other, plus sticky bit for `/tmp`) in filesystem metadata.
+- Store `userId: uint32`, `groupId: uint32`, and `mode: uint32` (POSIX `rwx` for owner/group/other, plus sticky bit for `/temp`) in filesystem metadata.
 - Enforce permission checks on every path operation:
   - `open` (read, write, create, truncate, append)
   - `stat`, `list` (directory read + execute/traverse)
   - `delete`, `rename` (parent directory write + sticky bit)
-  - `mkdir`, `setMeta` (only owner or `root` may `chown`/`chmod`)
+  - `mkdir`, `setMeta` (only owner or `admin` may `chown`/`chmod`)
 - Standard directory permissions:
-  - `/home/<userName>` — `0700` (or `0750`)
-  - `/etc/shadow` — `0600` (`root:root`)
-  - `/tmp` — `1777` (sticky bit)
+  - `/home/<userName>` — `0700` (or `0750`; existing `work` directory becomes `home`)
+  - `/os/config/shadow.toml` — `0600` (`admin:admin`)
+  - `/temp` — `1777` (sticky bit)
 - Reject `..` traversal escapes and validate symlinks against permissions.
 
 ### 5.3 Per-User Environment, Terminals & IPC
 - Initialize `USER`, `LOGNAME`, `HOME`, `SHELL`, and `PATH` on login, and set `cwd` to `homeDir` (falling back to `/` with a warning if missing).
 - Track owning `userId` on each TTY/console/window session; reset scrollback and input buffers on logout so the next user cannot read prior output or inject input.
-- Define access policy for shared hardware (framebuffer, audio, serial ports, raw network sockets, device nodes) via group membership (e.g., `video`, `audio`, `net`, `wheel`/`admin`).
+- Define access policy for shared hardware (framebuffer, audio, serial ports, raw network sockets, device nodes) via group membership (e.g., `video`, `audio`, `net`, `admin`).
 - Scope IPC channels, named pipes, and shared memory segments by `userId`/`groupId`/`mode`.
 
 ---
@@ -181,19 +216,19 @@ If ParticleMan OS connects to ThinServer for remote UI, files, consoles, or host
 ## 7. Phased Implementation Roadmap
 
 ### Phase 0: Design & Schema Lock
-- Reconcile `userId`/`groupId` ranges, `userName` rules, and `/etc/passwd`, `/etc/group`, `/etc/shadow`, `/etc/login.conf` formats with the ParticleMan OS repository.
+- Reconcile `userId`/`groupId` ranges, `userName` rules, and `/os/config/users.toml`, `/os/config/group.toml`, `/os/config/shadow.toml`, `/os/config/login.toml` formats with the ParticleMan OS repository.
 - Choose default KDF parameters (`Argon2id` / `scrypt` vs. `PBKDF2-HMAC-SHA256`) for target 32-bit hardware.
 - Decide default login and logout behavior (`defaultUser`, `respawnAutoLoginOnLogout`).
 
 ### Phase 1: Identity Scaffolding & Optional Default Login (Non-Breaking)
 - Add `userId`, `groupId`, `effectiveUserId`, `effectiveGroupId`, and `supplementaryGroups` to ParticleMan OS process structs.
 - Implement user/group database parser and `whoami` / `id`.
-- Add `/etc/login.conf` with `requireLogin` and `defaultUser` auto-login support.
+- Add `/os/config/login.toml` with `requireLogin` and `defaultUser` auto-login support.
 - Initialize `USER`, `HOME`, `SHELL`, and `cwd` on session start.
 
 ### Phase 2: Password Auth & Interactive Login
 - Implement password hashing, per-user random salt, and constant-time comparison.
-- Build `login` (echo disabled during password entry), `passwd`, `logout`, `su`, and account tools (`useradd`, `usermod`, `userdel`).
+- Build `login` (echo disabled during password entry), `password`, `logout`, `become`, and account tools (`useradd`, `usermod`, `userdel`).
 - Add failed-attempt exponential backoff/lockout and audit logging (no secrets logged).
 
 ### Phase 3: OS-Level Permissions & Isolation
@@ -207,7 +242,7 @@ If ParticleMan OS connects to ThinServer for remote UI, files, consoles, or host
 - If using ThinServer for multiuser sessions, add per-user auth/sandboxing/session ownership (Section 6) and wire challenge-response login.
 
 ### Phase 5: Hardening & UX Polish
-- Add `sudo` with allowlisted commands and audit logging.
+- Add `admin <cmd>` with allowlisted commands and audit logging.
 - Add optional Ed25519 key or token auth for headless/automated sessions.
 - Run security and soak tests covering auth bypass, lockout, replay, and cross-user isolation.
 
@@ -222,7 +257,7 @@ If ParticleMan OS connects to ThinServer for remote UI, files, consoles, or host
 | Bad Credentials | Unknown user and wrong password return identical generic error; repeated failures trigger backoff/lockout |
 | Secret Hygiene | Password echo is suppressed on console/GUI; logs and debug outputs contain no plaintext passwords, salts, or hashes |
 | Replay Protection | Reusing a network login challenge nonce fails |
-| File Isolation | User `alice` cannot read/write/delete `bob`'s `0700` home directory or `/etc/shadow`; `root` can |
+| File Isolation | User `alice` cannot read/write/delete `bob`'s `0700` home directory or `/os/config/shadow.toml`; `admin` can |
 | Process Isolation | User `alice` cannot `kill` or inspect a process owned by `bob` |
 | Logout Reset | After `logout`, prior user's console scrollback, open file handles, and env vars are cleared |
 | Session Takeover | User `bob` cannot hijack `alice`'s active session or terminal |
@@ -233,7 +268,7 @@ If ParticleMan OS connects to ThinServer for remote UI, files, consoles, or host
 ## 9. Open Questions & Decisions
 
 1. **Authoritative user DB:** Local ParticleMan OS filesystem only, host/ThinServer config, or hybrid (host-delegated when connected, local fallback)?
-2. **Default user privilege:** Keep `defaultUser` as a non-root account (e.g., `userId = 1000`) with `su`/`sudo` for admin tasks, or allow `userId = 0` temporarily during migration?
+2. **Default user privilege:** Keep `defaultUser` as a non-`admin` account (e.g., `userId = 1000`) with `become`/`admin` for admin tasks, or allow `userId = 0` temporarily during migration?
 3. **KDF choice:** Confirm whether target 32-bit hardware has enough RAM for `Argon2id`/`scrypt` or should start with `PBKDF2-HMAC-SHA256`.
 4. **Logout behavior in auto-login mode:** Drop to a `login:` prompt (recommended) or immediately re-login `defaultUser` (`respawnAutoLoginOnLogout = true`)?
 5. **Group-based hardware access:** Which device classes need dedicated groups (`video`, `audio`, `net`, `storage`, `admin`)?
