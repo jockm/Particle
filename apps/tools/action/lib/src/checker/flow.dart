@@ -112,6 +112,7 @@ class FlowWalker<T extends FlowFacts<T>> {
     if (stmt is ForRangeNode) {
       var entry = a.expr(stmt.startExpr, s!);
       entry = a.expr(stmt.endExpr, entry);
+      if (stmt.stepExpr != null) entry = a.expr(stmt.stepExpr!, entry);
       entry = a.forInit(stmt, entry);
       return _loop(entry, (head) => (head.copy(), head.copy()), stmt.body);
     }

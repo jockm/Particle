@@ -73,6 +73,9 @@ class LlvmGen extends Checker {
   /// Run-time checks of indexes, and of references the flow analysis does
   /// not follow.
   final bool boundsCheck;
+
+  /// A for loop checks its step: the message for that is needed.
+  bool _checksStep = false;
   final bool referenceCheck;
 
   /// Emit debug information.

@@ -119,6 +119,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac. The ParticleMan tests now serve their files from the temporary folder: on the Sidcar drive, `ls` in a test showed macOS' `._` files.
 - **AT 2b.1 - Debugging with LLDB (28 Dec 2026):** `llbuild --debug` opens a program in LLDB, which shows arrays, strings, enums and errors as Action has them, and stops where a run-time check failed; `make lldb-tests` checks it. Phase 2b is done.
   Key results: all tests PASS on the Mac; the same in LLDB 18, 20, 21 and 22. A `string` field without a size is now an error: it had one byte.
+- **AT 3.1 - Template functions (29 Dec 2026):** `[T] T max(T left, T right) { ... }`, and a `type` line that makes a function, a method or a static function of it (AT-747, AT-748; the guide's 3.18), in packages, library interfaces, the language server and LLDB.
+  Key results: all tests PASS on the Mac; no program that compiled before gives other code. Now errors: a field that isn't there, `.len` of a number, and a number given for an array or a string.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

@@ -8,7 +8,7 @@
 
 **Author:** Particle & Parcore
 
-**Built so far:** template functions (section 4), 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Two details differ from the first text and are corrected below: `pub`, `static` and `inline` come before the brackets (AT-747), and `T` is never an array (AT-748).
+**Built so far:** template functions (section 4), tested on the Mac 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Two details differ from the first text and are corrected below: `pub`, `static` and `inline` come before the brackets (AT-747), and `T` is never an array (AT-748).
 
 ## 1. Executive Summary & Design Philosophy
 

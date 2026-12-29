@@ -997,6 +997,24 @@ void main() {
       expect(checkErrorOf('u32 f(string s) { return s.len; }\nvoid main() { string h[] = "x"; string b[4]; '
           'u32 x = f("a") + f(b) + f(h); h.destroy(); }'), isNull);
     });
+    test('the step of a for loop', () {
+      String? of(String loop) => checkErrorOf('void main() { u32 a = 1; s32 n = 2; bool b; for ($loop) { a++; } }');
+      for (final ok in ['u32 i : 0..10: 2', 'u32 i : 10..0: -2', 'u32 i : 0..10: a', 'u32 i : 10..0: -(a + 1)',
+          'u32 i : 10..0: -n', 'u8 i : 0..256', 'u8 i : 256..0: -1', 's8 i : -128..128: 5', 'u8 i : 0..a', 'u32 i : 5..5: 1']) {
+        expect(of(ok), isNull, reason: ok);
+      }
+      for (final (loop, msg) in [
+        ('u32 i : 0..10: 0', 'the step of a for loop is more than 0'),
+        ('u32 i : 10..0: -a + 1', "after the '-' of a step comes one value"),
+        ('u32 i : 0..10: -1', 'this loop never runs: it counts down from 0 to 10'),
+        ('u32 i : 10..0: 1', 'this loop never runs: it counts up from 10 to 0'),
+        ('u32 i : 0..10: b', 'the step of a for loop is a whole number'),
+        ('u8 i : 0..257', "257 is past what 'i', a 'u8', holds"),
+        ('s8 i : -129..0', "-129 is past what 'i', a 's8', holds"),
+      ]) {
+        expect(of(loop), contains(msg), reason: loop);
+      }
+    });
     test('template functions', () {
       const max = '[T] T max(T a, T b) { if (a > b) return a; return b; }\n';
       expect(checkErrorOf('${max}type big = [T = u8] T max(T, T);\nvoid main() { u8 x = big(1, 2); }'), isNull);

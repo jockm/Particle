@@ -158,6 +158,10 @@ extension _RegLocals on CodeGen {
           visit(n.endExpr, depth);
           use(n.varName, depth + 1, 3);
           use(loopEndName(n.varName), depth + 1);
+          if (n.stepExpr != null) {
+            visit(n.stepExpr, depth);
+            if (n.stepConst == null) use(loopStepName(n.varName), depth + 1);
+          }
           visit(n.body, depth + 1);
         case SwitchNode():
           visit(n.expr, depth);

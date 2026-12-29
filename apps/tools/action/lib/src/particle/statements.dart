@@ -365,13 +365,21 @@ extension _Statements on CodeGen {
       // 1. Initialize induction variable
       if (!_genIntoRegLocal(stmt.varName, stmt.startExpr)) {
         genExpr(stmt.startExpr, 1);
+        if (stmt.cutStart) _cutToSmall(stmt);
         _storeLocal(stmt.varName, 1, "Init for-loop var '${stmt.varName}'");
       }
 
       // 2. Evaluate upper bound once and store into pre-allocated slot
-      if (!_genIntoRegLocal(endVarName, stmt.endExpr)) {
+      if (stmt.cutEnd || !_genIntoRegLocal(endVarName, stmt.endExpr)) {
         genExpr(stmt.endExpr, 1);
+        if (stmt.cutEnd) _cutToSmall(stmt);
         _storeLocal(endVarName, 1, "Cache upper bound for loop '${stmt.varName}'");
+      }
+
+      if (stmt.isDown || (stmt.stepExpr != null && stmt.stepConst != 1)) {
+        _genSteppedFor(stmt, endVarName, lblEnd);
+        breakStack.removeLast();
+        return;
       }
 
       if (optimize) {
@@ -612,6 +620,154 @@ extension _Statements on CodeGen {
     final slt = _isSignedName(cleanName(stmt.varType)) ? 'SSLT' : 'SLT';
     emit('${slt.padRight(7)} R1, $end', "'${stmt.varName}' < its end");
     emit('JUMP.NZ R1, $lblBody', 'Round again');
+    emitLabel(lblEnd);
+  }
+
+  /// R1, an end of the range of [loop], cut to the numbers that its small
+  /// variable holds, and one more.
+  void _cutToSmall(ForRangeNode loop) {
+    final t = cleanName(loop.varType);
+    final (low, high) = _smallRanges[t]!;
+    final signed = _isSignedName(t);
+    final less = signed ? 'SSLT   ' : 'SLT    ';
+    void cut(int limit, bool above) {
+      final ok = newLabel('for_cut');
+      emitImmediate(2, limit);
+      emit('LD      R3, R${above ? 2 : 1}');
+      emit('$less R3, R${above ? 1 : 2}', "Is the range past what a '$t' holds?");
+      emit('FBRA.Z  R3, $ok');
+      emit('LD      R1, R2', 'Then it ends there');
+      emitLabel(ok);
+    }
+
+    cut(high + 1, true);
+    if (signed) cut(low, false);
+  }
+
+  /// A `for` loop with a step, or one that counts down (the variable and the
+  /// end already set). A pass follows only when the whole step fits before
+  /// the end, so the variable never wraps:
+  ///
+  ///   up:   i < end at the start; then i < end and end - i > step
+  ///   down: i >= end and i - end >= step, before every pass, as the high end
+  ///         isn't one of its numbers (AT-749)
+  void _genSteppedFor(ForRangeNode stmt, String endVarName, String lblEnd) {
+    final v = stmt.varName;
+    final less = _isSignedName(cleanName(stmt.varType)) ? 'SSLT   ' : 'SLT    ';
+    final signed = less.startsWith('SS');
+    final step = stmt.stepConst;
+    final end = _tryConst(stmt.endExpr)?.value;
+    final stepName = loopStepName(v);
+
+    if (step == null) {
+      if (!_genIntoRegLocal(stepName, stmt.stepExpr!)) {
+        genExpr(stmt.stepExpr!, 1);
+        _storeLocal(stepName, 1, "The step of '$v'");
+      }
+      if (boundsCheck) {
+        final ok = newLabel('step_ok');
+        _loadLocal(stepName, 2, "The step of '$v'");
+        if (stmt.stepSigned) {
+          emit('LD      R1, 0');
+          emit('SSLT    R1, R2', 'It is more than 0');
+          emit('FBRA.NZ R1, $ok');
+        } else {
+          emit('FBRA.NZ R2, $ok', 'It is more than 0');
+        }
+        emit('TRAP    15', "The step of the loop over '$v' is not more than 0");
+        emitLabel(ok);
+      }
+    }
+
+    // The variable changes by the step; R1 is kept
+    void move() {
+      final op = stmt.isDown ? 'SUB' : 'ADD';
+      final r = regLocals[v];
+      var by = '${step ?? ''}';
+      if (step == null || step > 15) {
+        final s = step == null ? regLocals[stepName] : null;
+        if (s != null) {
+          by = 'R$s';
+        } else {
+          step == null ? _loadLocal(stepName, 2, 'The step') : emitImmediate(2, step.toSigned(32));
+          by = 'R2';
+        }
+      }
+      if (r != null) {
+        emit('$op     R$r, $by', "Step '$v'");
+        return;
+      }
+      emitImmediate(14, stackOffset - locals[v]!);
+      emit('ADD     R14, R15');
+      emit('LD32    R3, (R14)');
+      emit('$op     R3, $by', "Step '$v'");
+      emit('ST32    (R14), R3');
+    }
+
+    // Leaves in R1 whether another pass follows, and steps the variable;
+    // jumps to [body] when it does
+    void next(String body) {
+      final range = signed ? (-BigInt.from(0x80000000), BigInt.from(0x7FFFFFFF)) : (BigInt.zero, BigInt.from(0xFFFFFFFF));
+      if (step != null && end != null) {
+        // One comparison with a constant
+        final limit = stmt.isDown ? end + BigInt.from(step) : end - BigInt.from(step);
+        if (limit < range.$1 || limit > range.$2) return;
+        _loadLocal(v, 1, "'$v'");
+        emitImmediate(2, limit.toSigned(32).toInt());
+        emit('$less R1, R2', stmt.isDown ? 'Too near the end for one more step?' : 'Is there one more?');
+        move();
+        emit('JUMP.${stmt.isDown ? 'Z ' : 'NZ'} R1, $body', 'Round again');
+        return;
+      }
+      _loadLocal(v, 1, "'$v'");
+      _loadLocal(endVarName, 2, "The end of '$v'");
+      // After a body that never changes the variable, it is below its end
+      if (stmt.isDown || _writes(stmt.body, v)) {
+        emit('LD      R3, R1');
+        emit('$less R3, R2', "'$v' < its end");
+      }
+      if (stmt.isDown) {
+        emit('JUMP.NZ R3, $lblEnd', 'Past it already');
+        emit('SUB     R1, R2', 'What is left');
+      } else {
+        if (_writes(stmt.body, v)) emit('JUMP.Z  R3, $lblEnd', 'Past it already');
+        emit('SUB     R2, R1', 'What is left');
+      }
+      if (step != null) {
+        emitImmediate(3, step.toSigned(32));
+      } else {
+        _loadLocal(stepName, 3, 'The step');
+      }
+      if (stmt.isDown) {
+        emit('SLT     R1, R3', 'Less than a step?');
+      } else {
+        emit('SLT     R3, R2', 'More than a step?');
+        emit('LD      R1, R3');
+      }
+      move();
+      emit('JUMP.${stmt.isDown ? 'Z ' : 'NZ'} R1, $body', 'Round again');
+    }
+
+    final lblBody = newLabel('for_body');
+    final lblNext = newLabel('for_step');
+    if (stmt.isDown) {
+      emit('JUMP    $lblNext', 'The test and the step are below the body');
+    } else {
+      _loadLocal(v, 1, "'$v'");
+      _loadLocal(endVarName, 2, "The end of '$v'");
+      emit('$less R1, R2', "'$v' < its end");
+      emit('JUMP.Z  R1, $lblEnd', 'Not once');
+    }
+    emitLabel(lblBody);
+    flowStack.add(_FlowContext.loop(lblNext));
+    // The variable is below the high end in the body (step 5)
+    final bound = optimize && cleanName(stmt.varType) == 'u32' && _isRegU32(v)
+        ? _boundOf(stmt.isDown ? stmt.startExpr : stmt.endExpr)
+        : null;
+    _withFact(bound == null ? null : _IdxFact(v, bound.$1, bound.$2), stmt.body, whole: true);
+    flowStack.removeLast();
+    emitLabel(lblNext);
+    next(lblBody);
     emitLabel(lblEnd);
   }
 

@@ -1208,6 +1208,7 @@ class Checker {
     } else if (node is ForRangeNode) {
       decls.add(node.loopVar);
       decls.add(node.loopEnd);
+      if (node.stepInLocal) decls.add(node.loopStep);
       _collectLocalDecls(node.body, decls);
     } else if (node is SwitchNode) {
       _collectLocalDecls(node.body, decls);

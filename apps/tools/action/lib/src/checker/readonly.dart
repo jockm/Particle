@@ -146,7 +146,7 @@ extension _ReadOnlyParams on Checker {
     if (n is BlockNode) return n.stmts;
     if (n is IfNode) return [n.cond, n.thenBody, if (n.elseBody != null) n.elseBody!];
     if (n is WhileNode) return [n.cond, n.body];
-    if (n is ForRangeNode) return [n.startExpr, n.endExpr, n.body];
+    if (n is ForRangeNode) return [n.startExpr, n.endExpr, if (n.stepExpr != null) n.stepExpr!, n.body];
     if (n is SwitchNode) return [n.expr, n.body];
     if (n is VarDeclNode) return [if (n.initExpr != null) n.initExpr!];
     if (n is ExprStmtNode) return [n.expr];

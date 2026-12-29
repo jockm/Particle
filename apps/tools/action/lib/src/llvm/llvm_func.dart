@@ -478,7 +478,7 @@ extension _LlvmFunctions on LlvmGen {
   }
 
   /// Whether local [name] is one that the compiler made, not the source.
-  bool _isMade(String name) => name.endsWith('~end') || name.startsWith('__');
+  bool _isMade(String name) => name.endsWith('~end') || name.endsWith('~step') || name.startsWith('__');
 
   void _zero(String slot, int size) {
     _declare('declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)');
@@ -532,6 +532,7 @@ extension _LlvmFunctions on LlvmGen {
       'index': 'action: index %u is out of range for \'%s\' (length %u) at %s\n',
       'null': 'action: null reference in %s at %s\n',
       'oom': 'action: out of memory at %s\n',
+      if (_checksStep) 'step': 'action: the step of a for loop is not more than 0 at %s\n',
     };
     final g = <String, String>{};
     msgs.forEach((k, m) => g[k] = _stringConst(m));
@@ -560,6 +561,14 @@ extension _LlvmFunctions on LlvmGen {
       '  unreachable',
       '}',
       '',
+      if (_checksStep) ...[
+        'define internal void @act.fail.step(ptr %where) #2 {',
+        ...report(g['step']!, 'ptr %where'),
+        '  call void @act.failed()',
+        '  unreachable',
+        '}',
+        '',
+      ],
     ]);
   }
 
