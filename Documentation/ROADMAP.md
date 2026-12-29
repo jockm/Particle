@@ -57,8 +57,14 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 2.4 `onerror` (AT-713); tested on the Mac (28 Dec 2026).
     - [x] AT 2.5 References that come with an error (AT-746); tested on the Mac (28 Dec 2026).
     - [x] The documents' check at the end of phase 2 (PM-761; 28 Dec 2026).
-  - [ ] (ACTIVE.md) Phase 2b: debugging, part 1: everything LLDB needs from `action_llvm`, with a test (section 8.3; AT-742). Built; to be tested on the Mac.
-  - [ ] Phase 3: generics: template functions, generic types, interfaces and the type switch (road_to_generics.md); `u64` and `s64` on Particle.
+  - [x] Phase 2b: debugging, part 1: everything LLDB needs from `action_llvm`, with a test (section 8.3; AT-742); tested on the Mac (28 Dec 2026).
+  - [ ] (ACTIVE.md) Phase 3: generics (road_to_generics.md; road_to_action_tools.md, 4.4 and 4.7).
+    - [ ] AT 3.1 Template functions.
+    - [ ] AT 3.2 Generic types.
+    - [ ] AT 3.3 Interfaces.
+    - [ ] AT 3.4 The type switch, on an interface's type and an `Err`'s kind.
+    - [ ] AT 3.5 `u64` and `s64` on Particle.
+    - [ ] The documents' check at the end of phase 3 (PM-761).
   - [ ] Phase 4: `action`'s subcommands, `action test`.
   - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.
   - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).

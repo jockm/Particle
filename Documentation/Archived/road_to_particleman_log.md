@@ -117,6 +117,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; no program that compiled before gives other code.
 - **AT 2.5 - References that come with an error (28 Dec 2026):** what a function returns beside an `Err` needs no `exists()` once the error is tested; the compiler checks it in the function called too (AT-746). Phase 2 is done.
   Key results: all tests PASS on the Mac. The ParticleMan tests now serve their files from the temporary folder: on the Sidcar drive, `ls` in a test showed macOS' `._` files.
+- **AT 2b.1 - Debugging with LLDB (28 Dec 2026):** `llbuild --debug` opens a program in LLDB, which shows arrays, strings, enums and errors as Action has them, and stops where a run-time check failed; `make lldb-tests` checks it. Phase 2b is done.
+  Key results: all tests PASS on the Mac; the same in LLDB 18, 20, 21 and 22. A `string` field without a size is now an error: it had one byte.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

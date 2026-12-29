@@ -2,7 +2,7 @@
 
 **Document Identifier:** ACT-PROP-GENERICS
 
-**Status:** Agreed, not started. It is phase 3 of the [Road to Action Tools](road_to_action_tools.md#9-plan-of-action), after `Err` and tuples. Two things are added to it there: generic types, such as `Map` and `List` ([4.4](road_to_action_tools.md#44-generics), AT-715), and a `switch` on the type behind an interface ([4.7](road_to_action_tools.md#47-what-else-the-port-needs), AT-716).
+**Status:** Agreed; started 28 December 2026. It is phase 3 of the [Road to Action Tools](road_to_action_tools.md#9-plan-of-action), after `Err` and tuples. Two things are added to it there: generic types, such as `Map` and `List` ([4.4](road_to_action_tools.md#44-generics), AT-715), and a `switch` on the type behind an interface ([4.7](road_to_action_tools.md#47-what-else-the-port-needs), AT-716).
 
 **Target Language:** Action (`action` for Particle RISC & `action_llvm` for LLVM IR)
 

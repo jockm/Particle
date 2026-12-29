@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-746 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026) and 2 (28 December 2026) are done; phase 2b is built. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-746 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -328,7 +328,8 @@ interface Expr { pub Loc loc; }          // every expression node has a loc
 type Literal { pub Loc loc; u32 value; };
 type Name    { pub Loc loc; string id[64]; };
 type Binary  { pub Loc loc; u8 op; ref Expr left; ref Expr right; };
-type Call    { pub Loc loc; ref Expr callee; List[Expr] args; };
+type Call    { pub Loc loc; ref Expr callee; Exprs args; };
+type Exprs = [T = Expr] List;            // a generic type is used by its alias (4.4)
 
 // building: a Binary becomes an Expr when it is stored as one
 Expr e = Binary.create(op: '+', left: Literal.create(value: 1),
@@ -644,12 +645,12 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 
 | Where | What works | What is missing |
 |---|---|---|
-| `action_llvm` with LLDB | everything of part 1, below (built) | the values of a function that returns several, at `finish` |
+| `action_llvm` with LLDB | everything of part 1, below | the values of a function that returns several, at `finish` |
 | psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster | Action lines, names and variables: the compiler gives the assembler no line or variable information |
 | ParticleMan | a fault report names the function (phase 12, step 8) | everything else |
 | VS Code | a program built with `llbuild`, with the extension CodeLLDB (not tried yet) | programs on Particle |
 
-**Part 1: LLDB** (built 28 December 2026; the guide's [2.10](action-language-guide.md#debugging-with-lldb)).
+**Part 1: LLDB** (done 28 December 2026; the guide's [2.10](action-language-guide.md#debugging-with-lldb)).
 
 * The compiler's debug information has Action's names for types, an enum's members, and what a function takes and gives.
 * A script (`apps/tools/action/lldb/action_lldb.py`) shows heap arrays and open arrays with their length and elements, strings, and an `Err` with its kind and fields; and it stops the program where a run-time check failed. `List` and `Map` come into it when they are built.
@@ -682,7 +683,7 @@ Each phase ends with something that runs and is tested.
 | 0 | **Agree.** **Done** (17 December 2026): AT-709 to AT-723 answered | No open question blocks phase 1 |
 | 1 | **Small language changes.** **Done** (27 December 2026): `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init` and `teardown`; `defer`; a type's own `destroy` (AT-738). In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** **Done** (28 December 2026). Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
-| 2b | **Debugging, part 1: LLDB** (8.3). Built (28 December 2026) | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
+| 2b | **Debugging, part 1: LLDB** (8.3). **Done** (28 December 2026) | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
 | 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
 | 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |

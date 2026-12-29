@@ -1,21 +1,26 @@
-# Active Step: Phase 2b of the Road to Action Tools: debugging with LLDB
+# Active Step: AT 3.1, template functions
 
-The Road to Action Tools (PM-755; Documentation/road_to_action_tools.md, section 8.3; AT-742).
-The other steps are in ROADMAP.md.
+Phase 3 of the Road to Action Tools (PM-755): generics (road_to_generics.md, section 4;
+road_to_action_tools.md, 4.4). The other steps are in ROADMAP.md.
 
 ## Goal
-LLDB shows a program built with `action_llvm` as Action has it, and a test checks that.
+`[T] T max(T left, T right) { ... }` declares a template; `type maxByte = [T = u8] T max(T, T);`,
+`static Port.lookup = ...` and `Port.get = [Self, ...] ...` make functions of it. In both compilers,
+the language server and the guide.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
-- The code of programs doesn't change, only what is said about it (`make bench-action`).
+- A program that uses no template compiles byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-747, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-749, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] AT 2b.1 Debug information, the LLDB script, `llbuild --debug`, `make lldb-tests`, breakpoints in VS Code; a `string` field without a size is an error: built; to be tested on the Mac
-- [x] The documents (the guide's 2.10, SPEC.md, README.md, GettingStarted.md)
+- [ ] Answers to AT-747 (where `pub` goes) and AT-748 (an array as a template's type)
+- [ ] Templates and their aliases in the parser and the package loader
+- [ ] Error messages that name the alias and its types; a direct call of a template is an error
+- [ ] The language server: hover and go to definition
+- [ ] Tests in `apps/act`, unit tests, a line in `make lldb-tests`, the guide
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
