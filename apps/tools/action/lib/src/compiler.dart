@@ -64,6 +64,7 @@ import 'channels.dart';
 import 'networks.dart';
 import 'particleman_abi.dart' as pm;
 import 'scope_resolve.dart';
+import 'templates.dart';
 import 'target.dart';
 
 part 'checker/checker.dart';

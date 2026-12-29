@@ -162,6 +162,18 @@ class ProgramIndex {
         if (path != null) (byFile[path] ??= []).add(s);
       }
     }
+    if (program.templates.isEmpty) return;
+    for (final t in program.templates.values) {
+      final start = parseLoc(t.loc);
+      if (start != null) files.add(start.$1);
+      for (final s in _function(t.proto)) {
+        final path = s.declStart?.path;
+        if (path != null) (byFile[path] ??= []).add(s);
+      }
+    }
+    for (final list in byFile.values) {
+      list.sort((a, b) => a.declStart!.start < b.declStart!.start ? -1 : b.declStart!.start < a.declStart!.start ? 1 : 0);
+    }
   }
 
   /// The function whose body contains [pos] in [path], with its locals and
@@ -326,7 +338,7 @@ class ProgramIndex {
     }
     if (d is TypeDefNode && (d.name.contains('~') || d.name == 'Err' && globals.containsKey('Err'))) return const [];
     if ((d is FnTypeNode || d is VarDeclNode) && (d.nodeName ?? '').startsWith('__')) return const [];
-    if (d is FuncDeclNode) return _function(d);
+    if (d is FuncDeclNode) return d.templateUse == null ? _function(d) : [_madeFromTemplate(d, d.templateUse!)];
     if (d is TypeDefNode) return [_type(d)];
     if (d is TypeAliasNode) {
       return [_sym(d.name, SymKind.alias, d.loc, decl: d, type: d.target)];
@@ -383,6 +395,17 @@ class ProgramIndex {
       globals[key] = s;
     }
     return s;
+  }
+
+  /// A function made from a template: it is declared where its alias is. Its
+  /// body is the template's, which is indexed once, as written.
+  Sym _madeFromTemplate(FuncDeclNode f, TemplateUse use) {
+    final isMethod = use.owner != null && !use.isStatic;
+    final s = _sym(isMethod ? use.shortName : f.declaredName, isMethod ? SymKind.method : SymKind.function, use.loc,
+        container: isMethod ? f.params.first.type : null, decl: f, key: f.name, searchFor: use.shortName);
+    final prev = globals[f.name];
+    if (prev != null) otherDecls.add(prev);
+    return globals[f.name] = s;
   }
 
   List<Sym> _function(FuncDeclNode f, {bool topLevel = true}) {

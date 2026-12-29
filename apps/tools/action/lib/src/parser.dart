@@ -14,8 +14,11 @@
 import 'ast.dart';
 import 'errors.dart';
 import 'lexer.dart';
+import 'scope_resolve.dart' show baseName, packageMark;
+import 'templates.dart';
 
 part 'defers.dart';
+part 'template_syntax.dart';
 
 const _primitiveTypes = ['u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'f32', 'f64', 'bool'];
 
@@ -38,7 +41,11 @@ class Parser {
   /// The aliases that name an enum, each with the enum's name (AT-714).
   final Map<String, String> enumTypes;
 
-  Parser(this.tokens, {this.aliases = const {}, this.enumTypes = const {}});
+  /// Not 0: the number of the function made from a template that the tokens
+  /// are, which keeps the names made in it apart.
+  final int serial;
+
+  Parser(this.tokens, {this.aliases = const {}, this.enumTypes = const {}, this.serial = 0});
 
   /// The enum the last type parsed names, or null: what a declaration
   /// remembers of an alias (`enumName` in ast.dart).
@@ -479,6 +486,7 @@ class Parser {
           decl.isTask ||
           decl.isAsm ||
           decl.isExtern) {
+        if (decl is TemplateUse && decl.owner != null) return decl..isStatic = true;
         throw CompileError("${staticTok.loc}: 'static' is for a function of a type, written "
             "'static T Type.name(params)', and called as 'Type.name(args)'");
       }
@@ -558,6 +566,19 @@ class Parser {
       isInline = true;
     }
 
+    // [T] T max(T left, T right) { ... }: a template function
+    if (peek().val == '[') {
+      if (isVolatile) throw CompileError("${peek().loc}: a template cannot be volatile");
+      return _parseTemplate(isInline);
+    }
+    // Port.get = [Self, K = u16] ...: a method made from a template
+    if (ahead(1).val == '.' && ahead(3).val == '=' && ahead(4).val == '[') {
+      final owner = consume();
+      consume();
+      final name = consume('IDENT');
+      return _parseTemplateUse(owner, name);
+    }
+
     // process name(ends, constants) { ... } (CSP layer 4): a function
     // returning nothing, placed on a core by a network
     if (peek().val == 'process' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' &&
@@ -635,6 +656,7 @@ class Parser {
         ahead(1).type == 'IDENT' &&
         ['{', '='].contains(ahead(2).val)) {
       final typeTok = consume();
+      if (ahead(1).val == '=' && ahead(2).val == '[') return _parseTemplateUse(null, consume());
       final tName = consume('IDENT').val;
       if (peek().val == '=' && ahead(1).val != 'fn') {
         // type Name = Target;  -- an alias
@@ -1111,7 +1133,7 @@ class Parser {
   // body would fall into the next case, so it is refused.
   // ---------------------------------------------------------------------------
 
-  int _selects = 0;
+  late int _selects = serial * 10000;
   final List<VarDeclNode> _pendingGlobals = [];
 
   AstNode _parseSelect() {

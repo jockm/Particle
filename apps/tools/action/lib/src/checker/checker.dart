@@ -310,9 +310,22 @@ class Checker {
   /// state (types, constants, signatures, the types of locals...) is left
   /// as checking left it.
   void check(ProgramNode root) {
-    _prepare(root);
+    _prepareProgram(root);
     _checkProgramBody();
   }
+
+  /// [_prepare], where an error in a template's text says which function it
+  /// was found for.
+  void _prepareProgram(ProgramNode root) {
+    _program = root;
+    try {
+      _prepare(root);
+    } on CompileError catch (e) {
+      throw withTemplateNote(e, root, null);
+    }
+  }
+
+  late ProgramNode _program;
 
   /// A parameter of a function type. Only the compiler's own have an open
   /// string among them (`string[]`: err_types.dart).
@@ -601,13 +614,21 @@ class Checker {
   /// Checks every function (see check_walk.dart) and then the initial
   /// values of the globals.
   void _checkProgramBody() {
-    for (final f in _funcDecls) {
-      if (f.body != null) _checkEndsWithReturn(f);
+    FuncDeclNode? at;
+    try {
+      for (final f in _funcDecls) {
+        at = f;
+        if (f.body != null) _checkEndsWithReturn(f);
+      }
+      for (final f in _funcDecls) {
+        at = f;
+        if (!f.isInline && f.body != null) _checkFunc(f);
+      }
+      at = null;
+      _checkGlobalData(_dataDecls);
+    } on CompileError catch (e) {
+      throw withTemplateNote(e, _program, at);
     }
-    for (final f in _funcDecls) {
-      if (!f.isInline && f.body != null) _checkFunc(f);
-    }
-    _checkGlobalData(_dataDecls);
   }
 
   /// `Err` and the kinds of errors, when the program has any (err_types.dart),

@@ -383,6 +383,8 @@ class PackageLoader {
     if (d is FuncDeclNode) return d.name.contains('.') ? const {} : {d.name};
     if (d is TypeDefNode) return {d.name};
     if (d is TypeAliasNode) return {d.name};
+    if (d is TemplateNode) return {d.name};
+    if (d is TemplateUse) return d.owner == null ? {d.name} : const {};
     if (d is FnTypeNode) return {d.name};
     if (d is VarDeclNode) return {d.name};
     if (d is EnumDeclNode) return {d.name, for (final m in d.members) m.$1};
@@ -392,21 +394,27 @@ class PackageLoader {
   /// Rules for a declaration of the package with [prefix] (null for the
   /// program's own).
   void _checkDecl(AstNode d, String? prefix, String pkgName) {
+    if (d is TemplateUse && d.owner != null) {
+      _checkOwner(d.owner!.val, d, prefix);
+    }
     if (d is! FuncDeclNode) return;
     if (prefix != null && d.name == '$prefix$packageMark' 'main') {
       throw CompileError("package '$pkgName' cannot declare 'main': it belongs to the program").at(d.loc);
     }
     // A method is declared in its type's own package
     if (d.params.isNotEmpty && d.params.first.name == 'this' && d.name.contains('.')) {
-      final type = d.params.first.type.toString();
-      final typePrefix = type.contains(packageMark) ? type.substring(0, type.lastIndexOf(packageMark)) : null;
-      if (typePrefix != prefix) {
-        final owner = typePrefix == null ? 'the program' : "package '${packageDisplayNames[typePrefix]}'";
-        throw CompileError("a method of '${sourceName(type)}' must be declared in $owner, "
-                'where the type is declared')
-            .at(d.loc);
-      }
+      _checkOwner(d.params.first.type.toString(), d, prefix);
     }
+  }
+
+  /// [d], a method or static function of [type], is in the type's package.
+  void _checkOwner(String type, AstNode d, String? prefix) {
+    final typePrefix = type.contains(packageMark) ? type.substring(0, type.lastIndexOf(packageMark)) : null;
+    if (typePrefix == prefix) return;
+    final owner = typePrefix == null ? 'the program' : "package '${packageDisplayNames[typePrefix]}'";
+    throw CompileError("a method of '${sourceName(type)}' must be declared in $owner, "
+            'where the type is declared')
+        .at(d.loc);
   }
 
   /// A pub declaration of [info] cannot use a type of the package that is
@@ -446,6 +454,16 @@ class PackageLoader {
           check(pt, d, "function type '${sourceName(d.name)}'");
         }
         check(d.retType, d, "function type '${sourceName(d.name)}'");
+      } else if (d is TemplateNode && d.name.startsWith(mine)) {
+        final f = d.proto;
+        check(f.retType, d, "template '${sourceName(d.name)}'");
+        for (final prm in f.params) {
+          if (!d.typeParams.any((t) => t.val == prm.type)) check(prm.type, d, "template '${sourceName(d.name)}'");
+        }
+      } else if (d is TemplateUse && d.name.startsWith(mine)) {
+        for (final (_, t) in d.bindings) {
+          if (t != null) check(t.val, d, "function '${sourceName(d.name)}'");
+        }
       } else if (d is TypeAliasNode && d.name.startsWith(mine)) {
         check(d.target, d, "alias '${sourceName(d.name)}'");
       }

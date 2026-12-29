@@ -59,6 +59,7 @@ This document has three parts:
   - [3.15 Known limitations and pitfalls](#315-known-limitations-and-pitfalls)
   - [3.16 Channels](#316-channels)
   - [3.17 Errors](#317-errors)
+  - [3.18 Templates](#318-templates)
 
 ---
 
@@ -315,6 +316,25 @@ void main() {
 ```
 
 See [3.7](#37-functions) for how the version is chosen.
+
+**Templates:** when the code is the same for every type, write it once, with a name in place of the type, and say which functions you want of it:
+
+```c
+[T] T larger(T left, T right) {
+    if (left > right) return left;
+    return right;
+}
+
+type largerByte = [T = u8] T larger(T, T);
+type largerSigned = [T = s32] T larger(T, T);
+
+void main() {
+    u8 a = largerByte(7, 200);
+    s32 b = largerSigned(-5, 3);
+}
+```
+
+See [3.18](#318-templates).
 
 ## 1.5 Arrays and strings
 
@@ -1163,6 +1183,13 @@ Every error is printed as `action: error: …`. A message about the program star
 | `'++' goes after its variable, as in 'x++;'` | `++x` was written. |
 | `'++' is only for a number, and '…' is …` | `++` or `--` on a `bool`, an array, a string, a value of a user-defined type, a reference or a function value. |
 | `undefined identifier '…'` | A name that is not a variable, constant or function in scope. When a local of that name exists elsewhere in the function, the message adds where it is declared and that it is not in scope there. |
+| `type '…' has no field '…'` | A field that the type doesn't have, nor a type embedded in it. |
+| `'…' is not of a user-defined type, so it has no field '…'` | A field of a number, an array or a string. |
+| `an array of '…' is expected here, not …`, `a string is expected here, not …` | A number was given for an array or a string. |
+| `only an array or a string has '.len'` | `.len` or `.capacity` of a number or of a value of a user-defined type. |
+| `'…' is a template; make a function of it first` | A template was called or used as a value. Give it a `type` line (see [3.18](#318-templates)); the message shows one. |
+| `the template is '…', not '…'` | The part of an alias after the brackets isn't the template's result, name and parameter types. |
+| `… (in '…', template '…' with T = …, at …)` | The error is in a template's code, for the function named: the code doesn't work for that type. |
 | `no source files are built for …` | Every file named has a build directive that leaves it out for this compiler (see [2.11](#211-code-for-both-targets)). |
 | `//act:build …` | A build directive that is misplaced, repeated, malformed, names something unknown or can never be true. |
 | `variable '…' is already declared in this block` | Two declarations of one name in the same block. An inner block may reuse the name. |
@@ -2868,3 +2895,72 @@ void main() {
 
 **In a register or on the stack.** An error is passed by address, as a value of any user-defined type is. A function that returns one takes the address of the place for it as a parameter more, after its own: `(u32, Err) f(u32 n)` is called as `u32 f(u32 n, Err out)`, and `Err g()` returns the address it was given. An `asm` or `extern` routine that returns an error does the same. The first word is the address of the kind's descriptor, or 0 for no error (a pointer, so an `Err` is 24 bytes in a 64-bit program).
 
+## 3.18 Templates
+
+A **template** is a function with one or more type parameters, in brackets before its result:
+
+```c
+[T] void sort(T list[]) {
+    for (u32 i : 1..list.len) {
+        T held = list[i];
+        u32 j = i;
+        while (j > 0 && list[j - 1] > held) {
+            list[j] = list[j - 1];
+            j--;
+        }
+        list[j] = held;
+    }
+}
+```
+
+It makes no code of its own, and it can't be called. A `type` line makes a function of it, with a name of its own, a type for each type parameter, and the template's result, name and parameter types as the template has them:
+
+```c
+type sortWords = [T = u32] void sort(T[]);
+type sortSigned = [T = s16] void sort(T[]);
+
+void main() {
+    u32 words[4] = {7, 1, 9, 3};
+    sortWords(words);
+}
+```
+
+`sortWords` is an ordinary function: it can be called, given to a variable of a function type, and overloaded (two `type` lines may use one name when their parameters differ). It costs what the same function written by hand costs.
+
+**What `T` can be:** a number type, `bool`, `string`, an enum, a user-defined type, a function type, or an alias of one of them. It can't be an array; a template takes an array as `T list[]`. The code is checked for each type it is used with, as if it were written with that type. So `sort` works for numbers, and for a `Point` it is an error, because `>` doesn't compare two `Point`s. A template that nothing uses is only checked for its syntax.
+
+**Order of the words:** `pub`, `static` and `inline` come first, as everywhere: `pub inline [T] T max(T left, T right) { ... }`.
+
+**Methods and static functions of a type** are made in the same way, with the type's name in front:
+
+```c
+type Port {
+    u16 id;
+    u32 value;
+}
+
+[Self, K, V] V getOr(Self target, K id, V fallback) {
+    if (target.id == id) return target.value;
+    return fallback;
+}
+
+[T] T larger(T left, T right) {
+    if (left > right) return left;
+    return right;
+}
+
+Port.get = [Self, K = u16, V = u32] V getOr(Self, K, V);     // a method
+static Port.larger = [T = u16] T larger(T, T);               // a static function
+
+void main() {
+    Port p = {id: 80, value: 42};
+    u32 v = p.get(80, 0);
+    u16 id = Port.larger(p.id, 443);
+}
+```
+
+The first parameter of a method's template is the value it is called on. A type parameter named `Self` needs no type there: it is the type in front. As with any method, the line belongs in the type's own package.
+
+**Packages:** a `pub` template can be used in another package, as `[T = u32] T geo.pick(T, T)`. Its code still belongs to its own package: it uses that package's names, also those that are not `pub`, and of your type only what is `pub`, when that type is in a package too. A dynamic library's interface has its templates whole. A function that the library itself makes of one (`pub type`) is in the library; one that your program makes is in your program, so it can't use what is private in the library.
+
+A task, a process and a trap handler can't be templates.

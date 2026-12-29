@@ -143,7 +143,7 @@ class LlvmGen extends Checker {
 
   /// Generates the LLVM module for [root], after checking it.
   String generate(ProgramNode root, {String sourceName = 'main.act'}) {
-    _prepare(root);
+    _prepareProgram(root);
     final scope = _ScopeSnapshot(this);
     _checkProgramBody();
     scope.restore(this);

@@ -4,8 +4,8 @@
 //
 // Building a library made of a package (--type library) also writes its
 // interface, `<package>.interface.act` in its folder: the package's imports,
-// its pub types, enums and constants as written, and a prototype (no body) for
-// each pub function. A program that imports the library dynamic is built
+// its pub types, enums and constants and its templates as written, and a
+// prototype (no body) for each pub function. A program that imports the library dynamic is built
 // against the interface when it is there, so the library's source needn't be
 // (Documentation/ParticleMan/modules.md, 7.5).
 
@@ -69,7 +69,21 @@ String libraryInterface(String name, (int, int) version, List<String> files) {
         if (!imports.contains(whole)) imports.add(whole);
         continue;
       }
+      // Templates, whole: a function is made of one where its alias is
+      // (templates.dart), and an alias here may use one that isn't pub
+      var head = start;
+      while (const {'pub', 'static', 'inline'}.contains(tokens[head].val)) {
+        head++;
+      }
+      if (tokens[head].val == '[') {
+        decls.add(whole);
+        continue;
+      }
       if (first.val != 'pub') continue;
+      if (tokens[head + 1].val == '.' && tokens[head + 3].val == '=' && tokens[head + 4].val == '[') {
+        decls.add(whole);
+        continue;
+      }
       final kind = tokens[start + 1].val;
       if (kind == 'const' || kind == 'type' || kind == 'enum' ||
           kind == 'error' && tokens[start + 2].type == 'IDENT' && tokens[start + 3].val != '(') {

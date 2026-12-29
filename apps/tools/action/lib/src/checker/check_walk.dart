@@ -143,8 +143,7 @@ extension _CheckWalk on Checker {
       } else if (lhs is ArrayAccessNode) {
         _checkArrayElem(lhs, isWrite: true);
       } else if (lhs is MemberAccessNode) {
-        _getExprType(lhs.expr);
-        _checkLvalue(lhs.expr);
+        _checkLvalue(lhs);
       }
     } else if (stmt is ExprStmtNode) {
       final e = stmt.expr;
@@ -725,7 +724,7 @@ extension _CheckWalk on Checker {
     if (node is VarAccessNode) {
       _checkDefined(node.name);
     } else if (node is MemberAccessNode) {
-      _getExprType(node.expr);
+      _getExprType(node);
       _checkLvalue(node.expr);
     } else if (node is ArrayAccessNode) {
       _checkArrayElem(node);
@@ -890,8 +889,7 @@ extension _CheckWalk on Checker {
       } else if (lhs is ArrayAccessNode) {
         _checkArrayElem(lhs, isWrite: true);
       } else if (lhs is MemberAccessNode) {
-        _getExprType(lhs.expr);
-        _checkLvalue(lhs.expr);
+        _checkLvalue(lhs);
       }
     } else if (expr is BinaryOpNode) {
       _checkBinaryOp(expr);
@@ -904,6 +902,13 @@ extension _CheckWalk on Checker {
   void _checkMemberAccess(MemberAccessNode expr) {
     final baseExpr = expr.expr;
     final member = expr.member;
+    if (member == 'len' || member == 'capacity') {
+      final k = _kindOf(baseExpr);
+      if (k != _Kind.array && k != _Kind.string && baseExpr is! CallNode) {
+        throw CompileError("only an array or a string has '.$member', not the ${_kindWords(k, baseExpr)}")
+            .at(expr.loc);
+      }
+    }
     if ((member == 'capacity' ||
             (member == 'len' &&
                 !(baseExpr is VarAccessNode &&
@@ -1291,6 +1296,7 @@ extension _CheckWalk on Checker {
     }
     final sigInfo = funcSignatures[expr.name];
     if (sigInfo == null) {
+      _notATemplate(expr.name);
       // Every Action file of the program is here; anything else must be
       // promised by a prototype ('asm' for an assembly routine)
       throw CompileError(
@@ -1299,7 +1305,7 @@ extension _CheckWalk on Checker {
     }
     _checkArgCount(expr.name, expr.args.length, sigInfo.params.length, variadic: sigInfo.isVariadic);
     _checkReadOnlyArgs(expr, expr.name, expr.name);
-    _checkCallArgList(expr.args, sigInfo.params);
+    _checkCallArgList(expr.args, sigInfo.params, isExtern: sigInfo.isExtern);
   }
 
   /// An inline function's body, checked in place with its parameters and
@@ -1443,10 +1449,18 @@ extension _CheckWalk on Checker {
     throw CompileError("'$callee' takes ${variadic ? 'at least ' : ''}$what, not $given");
   }
 
-  void _checkCallArgList(List<AstNode> args, List<ParamSig> paramSigs) {
+  void _checkCallArgList(List<AstNode> args, List<ParamSig> paramSigs, {bool isExtern = false}) {
     for (var i = 0; i < args.length && i < paramSigs.length; i++) {
       final p = paramSigs[i];
       if (!p.isOpen) _checkConstFits(args[i], p.type, p.isPtr, 'argument ${i + 1}');
+      // A C function may take 0 for no string
+      if (!isExtern && (p.isOpen || cleanName(p.type) == 'string') && _kindOf(args[i]) == _Kind.scalar) {
+        final what = cleanName(p.type) == 'string' && p.openRank < 2 && !p.isRefArray
+            ? 'a string'
+            : "an array of '${cleanName(p.type)}'";
+        throw CompileError("$what is expected here, not the ${_kindWords(_Kind.scalar, args[i])}")
+            .at(args[i].loc);
+      }
     }
     for (var i = 0; i < args.length; i++) {
       _checkArgValue(

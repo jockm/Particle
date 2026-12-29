@@ -372,6 +372,11 @@ class Features {
       case SymKind.trapHandler:
       case SymKind.prototype:
         buf.write(_code(_signature(s)));
+        final use = (s.decl as FuncDeclNode).templateUse;
+        if (use != null) {
+          buf.write('Made from template `${sourceName(use.pattern.name.val)}`, with '
+              '${[for (final e in use.types.entries) '`${e.key} = ${sourceName(e.value)}`'].join(', ')}.\n');
+        }
       case SymKind.type:
         buf.write(_code(_typeDecl(s)));
         final st = info?.types[s.key];
@@ -495,7 +500,12 @@ class Features {
       final n = f.trapExpr is IntLitNode ? '${(f.trapExpr as IntLitNode).val}' : 'N';
       return 'trap($n) ${s.name}()';
     }
-    final prefix = [if (f.isAsm) 'asm', if (f.isInline) 'inline'].join(' ');
+    final t = index.program.templates[f.name];
+    final prefix = [
+      if (f.isAsm) 'asm',
+      if (f.isInline) 'inline',
+      if (t != null && identical(t.proto, f)) '[${t.typeParams.map((p) => baseName(p.val)).join(', ')}]',
+    ].join(' ');
     return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retEnum ?? f.asWritten?.$1 ?? f.retType, f.asWritten?.$2 ?? f.retPtr)} ${s.displayName}($params)';
   }
 

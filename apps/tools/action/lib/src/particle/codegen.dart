@@ -385,7 +385,7 @@ class CodeGen extends Checker {
     // Check the whole program first; then put the program-level state
     // back as it was before the functions were checked, since code
     // generation walks them again in the same order
-    _prepare(root);
+    _prepareProgram(root);
     final scope = _ScopeSnapshot(this);
     _checkProgramBody();
     scope.restore(this);

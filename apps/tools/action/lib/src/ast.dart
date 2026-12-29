@@ -6,6 +6,7 @@
 // lowerCamelCase) so the code generator reads the same way.
 
 import 'lexer.dart';
+import 'templates.dart';
 
 /// Base class of every syntax tree node.
 abstract class AstNode {
@@ -143,6 +144,53 @@ class TypeAliasNode extends AstNode {
   String? get nodeName => name;
 }
 
+/// `[T] T max(T left, T right) { ... }`: a template function, kept as its
+/// tokens (templates.dart).
+class TemplateNode extends AstNode {
+  final String name;
+  final List<Token> typeParams;
+  final TemplateHead head;
+
+  /// From `{` to `}`.
+  final List<Token> body;
+  final bool isInline;
+
+  /// The template read as a function, its type parameters as unknown types:
+  /// for editors.
+  final FuncDeclNode proto;
+  TemplateNode(this.name, this.typeParams, this.head, this.body, this.isInline, this.proto);
+  @override
+  String? get nodeName => name;
+}
+
+/// A function made from a template: `type maxByte = [T = u8] T max(T, T);`,
+/// or with [owner], `Port.get = ...` and `static Port.lookup = ...`.
+class TemplateUse extends AstNode {
+  final Token? owner;
+  final String shortName;
+
+  /// Each type parameter and its type; none for a method's `Self`.
+  final List<(Token, Token?)> bindings;
+  final TemplateHead pattern;
+  bool isStatic = false;
+  TemplateUse(this.owner, this.shortName, this.bindings, this.pattern);
+  String get name => owner == null ? shortName : '${owner!.val}.$shortName';
+
+  /// The type of each type parameter, and the function, once it is made.
+  final Map<String, String> types = {};
+  FuncDeclNode? function;
+
+  /// What a message about the function's code adds.
+  String get note {
+    final place = (loc ?? '').split('/').last;
+    return " (in '$name', template '${pattern.name.val}' with "
+        "${[for (final e in types.entries) '${e.key} = ${e.value}'].join(', ')}, at $place)";
+  }
+
+  @override
+  String? get nodeName => name;
+}
+
 class FnTypeNode extends AstNode {
   final String name;
   final List<String> paramTypes;
@@ -210,6 +258,11 @@ class ProgramNode extends AstNode {
   /// The version each call of an overloaded function calls, by the call's
   /// place (`file:line:col`), for editors.
   final Map<String, String> callChoices = {};
+
+  /// The template functions, by name, and what is made from them
+  /// (templates.dart); neither is among [decls].
+  final Map<String, TemplateNode> templates = {};
+  final List<TemplateUse> templateUses = [];
 }
 
 /// One field of a `type` declaration.
@@ -492,6 +545,9 @@ class FuncDeclNode extends AstNode {
 
   /// One of the functions the compiler makes for errors (err_types.dart).
   bool inErrors = false;
+
+  /// The alias this function was made from a template for (templates.dart).
+  TemplateUse? templateUse;
 
   /// The result and the parameters as written, when errors among the results
   /// changed them (checker/err_rules.dart).

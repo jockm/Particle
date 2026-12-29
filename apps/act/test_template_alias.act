@@ -1,0 +1,186 @@
+// Template functions, and the functions made from them (AT 3.1;
+// Documentation/road_to_generics.md, section 4; the guide's 3.18)
+
+import "integer.act";
+
+enum Mode : u8 { IDLE, RUN, STOP = 7 }
+
+type Point {
+    s32 x;
+    s32 y;
+}
+
+type Port {
+    u16 id;
+    u32 other;
+}
+
+type Less = fn(u32, u32) -> bool;
+
+[T] T max(T left, T right) {
+    if (left > right) return left;
+    return right;
+}
+
+inline [T] T min(T left, T right) {
+    if (left < right) return left;
+    return right;
+}
+
+// Used before it is declared, and with an alias of a type
+type maxByte = [T = u8] T max(T, T);
+type maxSigned = [T = s32] T max(T, T);
+type maxWord = [T = Word] T max(T, T);
+type Word = u32;
+type minShort = [T = s16] T min(T, T);
+
+// Two functions of one name: overloads, as with written ones
+type least = [T = u32] T min(T, T);
+type least = [T = s32] T min(T, T);
+
+// Several type parameters; arrays; a local of the type; sizeof
+[K, V] V lookup(K keys[], V values[], K key, V other) {
+    for (u32 i : 0..keys.len) {
+        if (keys[i] == key) {
+            V found = values[i];
+            return found;
+        }
+    }
+    return other;
+}
+type lookupPort = [K = u16, V = u32] V lookup(K[], V[], K, V);
+type lookupMode = [V = Mode, K = s8] V lookup(K[], V[], K, V);
+
+[T] void sort(T list[]) {
+    for (u32 i : 1..list.len) {
+        T held = list[i];
+        u32 j = i;
+        while (j > 0 && list[j - 1] > held) {
+            list[j] = list[j - 1];
+            j--;
+        }
+        list[j] = held;
+    }
+}
+type sortWords = [T = u32] void sort(T[]);
+type sortSmall = [T = s8] void sort(T[]);
+
+[T] u32 bytes(T list[]) {
+    return list.len * sizeof(T);
+}
+type pointBytes = [T = Point] u32 bytes(T[]);
+type shortBytes = [T = u16] u32 bytes(T[]);
+
+// Several results, a heap array as a result, a template that calls a function
+// made from another
+[T] (T, T) span(T list[]) {
+    T low = list[0];
+    T high = list[0];
+    for (u32 i : 1..list.len) {
+        if (list[i] < low) low = list[i];
+        if (list[i] > high) high = list[i];
+    }
+    return (low, high);
+}
+type spanWords = [T = u32] (T, T) span(T[]);
+
+[T] T[] copyOf(T list[]) {
+    T out[] = T.createArray(list.len);
+    for (u32 i : 0..list.len) out[i] = list[i];
+    return out;
+}
+type copyBytes = [T = u8] T[] copyOf(T[]);
+
+[T] T top(T a, T b, T c) {
+    return maxSigned(maxSigned(a, b), c);
+}
+type topSigned = [T = s32] T top(T, T, T);
+
+// A type of its own as the type: by reference, as in any function
+[T] s32 across(T from, T to) {
+    from.x++;
+    return to.x - from.x;
+}
+type distance = [T = Point] s32 across(T, T);
+
+// A function type as the type
+[F] bool ask(F question, u32 a, u32 b) {
+    return question(a, b);
+}
+type askLess = [F = Less] bool ask(F, u32, u32);
+
+bool isLess(u32 a, u32 b) { return a < b; }
+
+// Methods and static functions of a type
+[Self, K, V] V getOr(Self target, K key, V fallback) {
+    if (target.id == key) return target.other;
+    target.other++;
+    return fallback;
+}
+Port.get = [Self, K = u16, V = u32] V getOr(Self, K, V);
+Port.getOwn = [Self = Port, K = u8, V = u32] V getOr(Self, K, V);
+static Port.max = [T = u16] T max(T, T);
+static Integer.low = [T = s8] T min(T, T);
+
+// Strings
+[T] u32 lengthOf(T text) {
+    return text.len;
+}
+type textLength = [T = string] u32 lengthOf(T);
+
+void main() {
+    u8 a = 200;
+    if (maxByte(a, 7) != 200) trap(15);
+    if (maxSigned(-5, 3) != 3) trap(15);
+    if (maxWord(0xFFFFFFFF, 3) != 0xFFFFFFFF) trap(15);
+    if (minShort(-5, 3) != -5) trap(15);
+    s32 neg = -5;
+    u32 big = 0xFFFFFFF0;
+    if (least(neg, 3) != -5) trap(15);
+    if (least(big, 3) != 3) trap(15);
+
+    u16 ports[3] = {22, 80, 443};
+    u32 values[3] = {1, 2, 3};
+    if (lookupPort(ports, values, 80, 9) != 2) trap(15);
+    if (lookupPort(ports, values, 81, 9) != 9) trap(15);
+    s8 keys[2] = {-1, 1};
+    Mode modes[2] = {RUN, STOP};
+    Mode m = lookupMode(keys, modes, 1, IDLE);
+    if (m != STOP) trap(15);
+
+    sortWords(values);
+    u32 mixed[5] = {5, 0xFFFFFFFF, 0, 7, 5};
+    sortWords(mixed);
+    if (mixed[0] != 0 || mixed[1] != 5 || mixed[2] != 5 || mixed[3] != 7 || mixed[4] != 0xFFFFFFFF) trap(15);
+    s8 small[4] = {3, -100, 100, -1};
+    sortSmall(small);
+    if (small[0] != -100 || small[1] != -1 || small[2] != 3 || small[3] != 100) trap(15);
+
+    Point ps[3];
+    if (pointBytes(ps) != 24 || shortBytes(ports) != 6) trap(15);
+    (u32 low, u32 high) = spanWords(mixed);
+    if (low != 0 || high != 0xFFFFFFFF) trap(15);
+
+    u8 raw[3] = {9, 8, 255};
+    u8 copy[] = copyBytes(raw);
+    if (copy.len != 3 || copy[2] != 255) trap(15);
+    copy.destroy();
+    if (topSigned(-3, -1, -2) != -1) trap(15);
+
+    ps[0].x = 4;
+    ps[1].x = 10;
+    if (distance(ps[0], ps[1]) != 5 || ps[0].x != 5) trap(15);
+
+    if (!askLess(isLess, 1, 2) || askLess(isLess, 2, 1)) trap(15);
+    Less f = isLess;
+    if (!askLess(f, 1, 2)) trap(15);
+
+    Port p = {id: 80, other: 42};
+    if (p.get(80, 1) != 42) trap(15);
+    if (p.get(81, 1) != 1 || p.other != 43) trap(15);
+    if (p.getOwn(80, 1) != 43) trap(15);
+    if (Port.max(3, 60000) != 60000) trap(15);
+    if (Integer.low(-100, 5) != -100) trap(15);
+    if (textLength("four") != 4) trap(15);
+    trap(0);
+}

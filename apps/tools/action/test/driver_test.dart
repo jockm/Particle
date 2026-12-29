@@ -444,6 +444,23 @@ pub u32 Point.sum() {
       expect(text, isNot(contains('return')), reason: 'no bodies');
     });
 
+    test("a library's functions made from templates are called in the library", () {
+      write('geo/geo.act', '${File('${dir.path}/geo/geo.act').readAsStringSync()}\n'
+          'u32 hidden(u32 x) { return x; }\n'
+          '[T] T same(T a) { hidden(1); return a; }\n'
+          'pub [T] T first(T a, T b) { return a; }\n'
+          'pub type sameByte = [T = u8] T same(T);\n');
+      build('geo/geo.act', 'library');
+      File('${dir.path}/geo/geo.act').deleteSync();
+      write('main.act', '${head}type firstWord = [T = u32] T geo.first(T, T);\n'
+          'u32 main() { return geo.sameByte(3) + firstWord(1, 2); }\n');
+      final asm = build('main.act', 'program');
+      expect(asm, contains("Call 'geo.sameByte': export"));
+      expect(asm, contains('_firstWord:'));
+      write('main.act', '${head}type mine = [T = u32] T geo.same(T);\nu32 main() { return mine(1); }\n');
+      expect(errorOf('main.act', 'program'), contains("'same' is not pub in package 'geo'"));
+    });
+
     test('a dynamic import builds against the interface, without the source', () {
       build('geo/geo.act', 'library');
       File('${dir.path}/geo/geo.act').deleteSync();

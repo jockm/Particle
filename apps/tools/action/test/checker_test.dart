@@ -977,6 +977,50 @@ void main() {
           contains("string field 's' of 'P' needs a size"));
       expect(checkErrorOf('type P { string s[8]; string h[]; ref string t[]; }\nvoid main() { }'), isNull);
     });
+    test('a field that is not there, and .len of what has none', () {
+      const p = 'type P { u32 x; }\n';
+      expect(checkErrorOf('${p}void main() { P p; u32 a = p.y; }'), contains("type 'P' has no field 'y'"));
+      expect(checkErrorOf('${p}void main() { P p; p.y = 3; }'), contains("type 'P' has no field 'y'"));
+      expect(checkErrorOf('${p}void main() { P p[2]; p[1].y += 3; }'), contains("type 'P' has no field 'y'"));
+      expect(checkErrorOf('u32 f(u8 a) { return a.y; }\nvoid main() { }'),
+          contains("'a' is not of a user-defined type, so it has no field 'y'"));
+      expect(checkErrorOf('void main() { u32 n; n.y = 3; }'), contains("so it has no field 'y'"));
+      expect(checkErrorOf('void main() { u32 n; u32 a = n.len; }'), contains("only an array or a string has '.len'"));
+    });
+    test('a number is not given where an array or a string belongs', () {
+      expect(checkErrorOf('u32 f(u32 a[]) { return a.len; }\nvoid main() { u32 n = 5; u32 x = f(n); }'),
+          contains("an array of 'u32' is expected here, not the value 'n'"));
+      expect(checkErrorOf('u32 f(string s) { return s.len; }\nvoid main() { u32 x = f(5); }'),
+          contains('a string is expected here, not the number 5'));
+      expect(checkErrorOf('type P { u32 x; }\nvoid P.f(string s) { }\nvoid main() { P p; p.f(p.x); }'),
+          contains('a string is expected here'));
+      expect(checkErrorOf('u32 f(string s) { return s.len; }\nvoid main() { string h[] = "x"; string b[4]; '
+          'u32 x = f("a") + f(b) + f(h); h.destroy(); }'), isNull);
+    });
+    test('template functions', () {
+      const max = '[T] T max(T a, T b) { if (a > b) return a; return b; }\n';
+      expect(checkErrorOf('${max}type big = [T = u8] T max(T, T);\nvoid main() { u8 x = big(1, 2); }'), isNull);
+      for (final (src, msg) in [
+        ('void main() { u32 x = max(1, 2); }', "'max' is a template; make a function of it first, such as "
+            "'type myMax = [T = u32] T max(T, T);'"),
+        ('type P { u32 x; }\ntype m = [T = P] T max(T, T);\nvoid main() { }',
+            "'>' cannot be used on the reference 'a' (in 'm', template 'max' with T = P"),
+        ('type m = [K = u8] T max(T, T);\nvoid main() { }', "has no type parameter 'K'; it has T"),
+        ('type m = [T] T max(T, T);\nvoid main() { }', "'T' needs a type, as in 'T = u32'"),
+        ('type m = [T = u8] T max(T);\nvoid main() { }', "the template is 'T max(T, T)', not 'T max(T)'"),
+        ('type m = [T = u8] T max(T a, T b);\nvoid main() { }', "without their names: leave out 'a'"),
+        ('type m = [T = u8[]] T max(T, T);\nvoid main() { }', "'T' cannot be an array"),
+        ('type m = [T = Foo] T max(T, T);\nvoid main() { }', "'Foo' is not a type"),
+        ('type m = [T = u8] T other(T, T);\nvoid main() { }', "there is no template 'other'"),
+        ('type m = [T = u8] T max(T, T);\nu8 m(u8 a, u8 b) { return a; }\nvoid main() { }', 'is already declared'),
+        ('u32 max(u32 a) { return a; }\nvoid main() { }', "'max' is already declared, as a template"),
+        ('[T] pub T other(T a) { return a; }\nvoid main() { }', "'pub' comes before the brackets"),
+        ('type P { u32 x; }\nP.big = [T = u8] T max(T, T);\nvoid main() { }',
+            "the first parameter of a method of 'P' is a 'P'"),
+      ]) {
+        expect(checkErrorOf('$max$src'), contains(msg), reason: src);
+      }
+    });
     test("an array's or a string's .len and .capacity cannot be changed", () {
       for (final src in [
         'o.len = 1;', 'o.len += 1;', 'o.len++;', 'string s[8]; s.len = 0;',
