@@ -48,7 +48,7 @@ An LLVM project is Action, with C files linked in, as `llbuild` does today (PB-4
 | **Source control** (git) | What has changed; the differences in a file; stage and unstage; commit; the history; switch and make branches; pull and push |
 | **Debugging** | Breakpoints by line; continue, pause, step into, over and out; the call stack; variables; memory and registers on Particle |
 
-**Later, not in the first version:** completion, hover, go to definition and rename (they need the language server, section 6); merging conflicts in a view of its own; views in windows of their own; plugins.
+**Later, not in the first version:** completion, hover, go to definition and rename (they need the language server, section 6); more refactorings (4.6); merging conflicts in a view of its own; views in windows of their own; plugins.
 
 ### 2.3 The project
 
@@ -182,6 +182,51 @@ The entries that move and split are the same for every program, so ThinServer ha
 
 **It looks feasible.** ThinServer uses egui 0.29, and egui has context menus. Two libraries do docking for it: [`egui_dock`](https://docs.rs/egui_dock/) (tabs moved between places, splits, resizing, tabs pulled out into egui windows, and the layout changed from code) and [`egui_tiles`](https://github.com/rerun-io/egui_tiles) (splits, grids, tabs, and docking by dragging). Each release of either goes with one egui version. Which to use, or neither, is for the ThinServer team to choose; not tried yet.
 
+### 4.6 Refactoring
+
+This comes after the first complete version, as phase 12. A refactoring changes how the code is written, and not what the program does.
+
+**What there is today.** The Action language server, which VS Code uses, can find all references, rename, extract or inline a constant, organize the imports, and fix some of the compiler's errors. The assembly language server has no refactorings. On a computer, ParticleBuilder runs the language server as another program, so each refactoring is written once and works in both editors.
+
+**Rename must be fixed first.** From reading its source (29 December 2026), it has three gaps:
+
+* **It looks at one program,** and the packages that program imports. When a `pub` function in `lib/` is renamed, other programs that use it aren't changed.
+* **It looks at one target,** the first in `action.json`. A use in a file that is built only for another target can be missed.
+* **It doesn't check for clashes.** A name can be changed to one that is already used.
+
+**What to add:**
+
+| Group | Refactoring | What it does | Size |
+|---|---|---|---|
+| **A** | Rename | The three gaps closed | Small to medium |
+| **B** | Safe delete | Deletes a declaration only when nothing uses it, in any program or target | Small |
+| **B** | Extract or inline a variable | Keeps the order of evaluation, which Action defines from left to right | Small |
+| **B** | Add the missing `switch` cases | For a `switch` on an enum. The compiler already warns about them | Small |
+| **C** | Change the parameters | Adds, removes or reorders them, and changes every call | Medium |
+| **C** | Extract a function | The selected lines become a function. The way to break up a large file, such as `kernel.act` | Large |
+| **D** | Move to another file or package | Changes the imports and `pub` as well | Large |
+| **D** | Return an `Err` | For a function that returns a number when it fails, and its callers | Large |
+| **D** | `destroy` to `defer` | One `defer` in place of a `destroy` before each `return` | Medium |
+| **D** | Make generic | A type or function written for one type becomes one for any `T` (Action Tools phase 3) | Large |
+| **D** | Rename in assembly | Labels, constants and register aliases, in the assembly language server | Medium |
+
+**Ownership.** A heap value has one owner, and a parameter is only borrowed. So extracting a function must know who destroys each value that goes in or comes out. When that isn't clear, it refuses and says why. The same for a selection with a `return`, `break`, `yield` or `defer` that would come to mean something else.
+
+**"Same program".** After a refactoring that shouldn't change the machine code, ParticleBuilder builds the program before and after, for each of its targets, and compares the two without their debug information. When they are equal, byte for byte, it says "Same program".
+
+* **It fits** rename, organize imports, and extracting or inlining a constant.
+* **It doesn't fit** the others. A new function, another order of the functions, or a `defer` can give different code that does the same. For those, the program's tests are run.
+* **One exception:** `Mode.name(v)` gives an enum member's name as text. So renaming a member can change the program, and ParticleBuilder says so.
+
+It hasn't been tried yet. The first test is whether a rename leaves the output of `action`, `pasm` and `action_llvm` the same.
+
+**How it is used:**
+
+* From the editor's context menu, and with a shortcut. Only what can be done at that place is shown.
+* A change in more than one file is shown first, file by file, and any part can be left out. ThinServer's code editor can already show text that is read only, with colours and marks, so nothing new is needed from ThinServer.
+* One undo takes back the whole refactoring, in every file.
+* Files of a fetched module are never changed.
+
 ---
 
 ## 5. What it needs from ThinServer
@@ -294,6 +339,8 @@ Found while writing this. Each needs a place in a roadmap when this road starts.
 | 7 | **A debug adapter for Particle** (DAP). AT-743 implies one for VS Code, but no phase names it | Debugging Particle programs from a computer | Action Tools phase 6b, or PB phase 6 |
 | 8 | **Starting and debugging a program on a board from a computer** | Today a program is started at the board's own shell | PB phase 10: a small program on the board that connects to the computer (4.4) |
 | 9 | **Git for ParticleMan** | Section 5.3 | ThinServer, then the kernel, PB phase 8 |
+| 10 | **Rename misses places, and doesn't check for clashes** | A rename can break another program or target (4.6) | Today's language server, `apps/tools/action_lsp`, or PB phase 12 |
+| 11 | **The compiler doesn't record where a piece of code ends, and leaves out comments** | Extracting and moving code need both (4.6) | Action Tools phase 10, when the front end is ported |
 
 Two limits to watch, not to change yet:
 
@@ -320,9 +367,11 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 | 9 | **Resident: building.** Assembly first (AT 7 and 9), then Action (AT 10) | AT 7, 9 and 10; phases 4 and 8 | A program is written, built and run on the Pano, with no development tools on another computer |
 | 10 | **Resident: debugging**, and debugging on a board from a computer | AT 6b part 3; gap 8; phases 6 and 9; `NI_RESET` wanted | The program of phase 9 is stopped at a line and stepped, from ParticleMan and from the Mac |
 | 11 | **Later, one at a time:** the language server's features (computers first); psim on ParticleMan; views in windows of their own (4.5, level 3) | AT 8, AT 11 | By need |
+| 12 | **Refactoring** (4.6): rename and "Same program" first (group A), then groups B, C and D | Phases 3, 4 and 5; the language server's features on computers (phase 11); gaps 10 and 11, the second for groups C and D | A `pub` name in `lib/` is renamed in every program and target that uses it, and each is the "Same program". A part of `kernel.act` is extracted to a function, and the ParticleMan tests pass |
 
 * **Phase 1 doesn't wait for Action.** It can start as soon as the ThinServer team agrees, so it is the best thing to start early.
 * **From phase 2 on, every change is also compiled for ParticleMan,** even before it can run there. Otherwise "one source" would be found not to be true in phase 8, when it is expensive.
+* **Phase 12 doesn't wait for phases 7 to 10.** Its groups A and B can also be added to today's language server at any time, and would then work in VS Code before ParticleBuilder exists. On ParticleMan, refactoring waits for the language server in Action (AT 11).
 * **Phase 8 doesn't wait for the compiler** (AT 10). Until phase 9, a project edited on ParticleMan is built on the computer that holds its files.
 
 ### 8.1 The largest risks
@@ -343,7 +392,7 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 * **Make targets** go in `make/particleman.mk`.
 * **ThinServer** changes are proposals, in `Documentation/Proposals/InProgress/`.
 * **Kernel and ABI changes** (gaps 5, 6 and 9) are additive: programs already built go on working.
-* **The compiler, pasm and psim** don't change for this road, apart from what the Road to Action Tools already plans.
+* **The compiler, pasm and psim** don't change for this road, apart from what the Road to Action Tools already plans, and gap 11.
 
 ---
 
