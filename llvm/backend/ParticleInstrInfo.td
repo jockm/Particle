@@ -469,7 +469,7 @@ def BGETI : ALU_ri<0x8A, "bget">;
 let mayLoad = 1, mayStore = 1, hasSideEffects = 1 in
 def TAS : FRR<0x8B, (outs GPR:$rl), (ins GPR:$rr, GPR:$rl_in),
               "tas (${rr}), $rl",
-              [(set GPR:$rl, (atomic_swap_32 GPR:$rr, GPR:$rl_in))]> {
+              [(set GPR:$rl, (atomic_swap_i32 GPR:$rr, GPR:$rl_in))]> {
   let Constraints = "$rl = $rl_in";
 }
 

@@ -57,6 +57,8 @@ def ParticleInstrInfo : InstrInfo {
   let guessInstructionProperties = 0;
 }
 
+defm : RemapAllTargetPseudoPointerOperands<GPR>;
+
 def ParticleAsmParser : AsmParser {
   // Accept "sp", "lr", "zero" as register names.
   let ShouldEmitMatchRegisterAltName = 1;

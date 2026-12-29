@@ -515,14 +515,14 @@ Important POSIX gaps to document honestly in the wrapper:
 
 ## 9. Phased Execution Checklist
 
-- [ ] Phase 1: Layout & TableGen sync
-  - Move `tablegen/` to `llvm/backend/`, remove `tablegen/`, and consolidate
+- [x] Phase 1: Layout & TableGen sync (done 29 Dec 2026: 166/166 opcodes match, all 10 LLVM 23.1.5 TableGen backends pass)
+  - [x] Move `tablegen/` to `llvm/backend/`, remove `tablegen/`, and consolidate
     READMEs.
-  - Update `.td` files and `check_tablegen.sh` for LLVM 23.1.5.
-  - Add 2-word formats (`LDI`, `LDIS`, `LEA`, `BEXTR`/`SBEXTR`, long branches).
-  - Add `MBOX`, `RETI`, `EI`, `DI`, `WAIT`, `HALT`, `CPUINFO`.
-  - Fix `JTBL`, `LLVMTrapVector`, and `CAPS0` subtarget features.
-  - Add `diff_opcodes.py` and pass `check_tablegen.sh`.
+  - [x] Update `.td` files and `check_tablegen.sh` for LLVM 23.1.5 (`atomic_swap_i32`, `defm : RemapAllTargetPseudoPointerOperands<GPR>`).
+  - [x] Add 2-word formats (`LDI`, `LDIS`, `LEA`, `BEXTR`/`SBEXTR`, long branches).
+  - [x] Add `MBOX`, `RETI`, `EI`, `DI`, `WAIT`, `HALT`, `CPUINFO`.
+  - [x] Fix `JTBL`, `LLVMTrapVector`, and `CAPS0` subtarget features.
+  - [x] Add `diff_opcodes.py` and pass `check_tablegen.sh`.
 - [ ] Phase 2: Minimal C++ backend + MC layer
   - Target registration, `Triple::particle`, `EM_PARTICLE`.
   - Assembler, disassembler, object writer, and `llvm-lit` MC round-trip tests.
