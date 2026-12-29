@@ -28,7 +28,13 @@ test-llvm-bare: $(PSIM)
 	@$(PLBUILD) --toolchain "$(PARTICLE_LLVM_BIN)" --type bare llvm/test/bare/irq_bare.c --sim
 
 test-llvm-particleman:
-	@echo "test-llvm-particleman: wired in Phase 5"
+	@if [ -z "$(PARTICLE_LLVM_BIN)" ]; then \
+		echo "Skipping test-llvm-particleman: set PARTICLE_LLVM_BIN to your Particle LLVM build/bin dir"; \
+		exit 0; \
+	fi
+	@$(PLBUILD) --toolchain "$(PARTICLE_LLVM_BIN)" --type program --libc particleman llvm/test/particleman/hello_pm.c
+	@$(PLBUILD) --toolchain "$(PARTICLE_LLVM_BIN)" --type program --libc particleman llvm/test/particleman/file_pm.c
+	@$(PLBUILD) --toolchain "$(PARTICLE_LLVM_BIN)" --type program --libc particleman llvm/test/particleman/sleep_pm.c
 
 test-llvm-posix:
 	@echo "test-llvm-posix: wired in Phase 6"
