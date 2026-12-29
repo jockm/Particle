@@ -23,7 +23,7 @@ LLDB and the guide.
 - [x] Error messages; the language server and LLDB
 - [x] Tests on both targets, and across a dynamic library; the guide (3.22)
 - [ ] The tests on the Mac
-- [ ] Answer to AT-763 (labels of a `switch` that stand together)
+- [x] AT-763: labels of a `switch` that stand together share the statements after them (the guide's 3.6)
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.

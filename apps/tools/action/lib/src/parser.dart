@@ -1438,6 +1438,13 @@ class Parser {
         // A case ends where the next one starts
         if (cases && (peek().val == 'case' || peek().val == 'default')) stmts.addAll(_endCopies(peek().loc));
         final st = parseStatement();
+        // case 3: case 4: both go on with what comes after (AT-763)
+        bool isLabel(AstNode? s) => s is CaseLabelNode || s is DefaultLabelNode;
+        if (cases && isLabel(st) && isLabel(stmts.lastOrNull)) {
+          stmts.add(ContinueNode()
+            ..implied = true
+            ..loc = st.loc);
+        }
         stmts.add(st);
         if (st is CaseLabelNode && st.named != null) stmts.add(st.named!);
         if (st is VarDeclNode && st.initList != null && !st.isReadOnly) {

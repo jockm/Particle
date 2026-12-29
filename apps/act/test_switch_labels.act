@@ -1,0 +1,53 @@
+// Labels of a switch that stand together share the statements after them
+// (AT-763; the guide's 3.6)
+
+interface S { u32 id; }
+type A { u32 id; }
+type B { u32 id; }
+type C { u32 id; }
+error E1;
+error E2;
+enum Mode { IDLE, RUN, STOP }
+
+u32 of(u32 n) {
+    switch (n) {
+        case 1: case 2: return 12;
+        case 3:
+        case 4:
+        case 5: {
+            u32 twice = n * 2;
+            return twice;
+        }
+        case 6: break;
+        case 7: n = 70; continue;
+        case 8: case 9: n += 1; break;
+        case 10: default: return 100;
+    }
+    return n;
+}
+u32 first(u32 n) { switch (n) { default: case 1: return 5; case 2: return 6; } }
+u32 kinds(S s) { switch (s.kind) { case A: case B: s.id++; return 1; default: return 2; } }
+u32 errors(Err e) { switch (e.kind) { case E1: case E2: return 1; default: return 2; } }
+u32 modes(Mode m) { switch (m) { case IDLE: case STOP: return 1; case RUN: return 2; } return 3; }
+u32 loops() {
+    u32 t = 0;
+    for (u32 i : 0..6) {
+        switch (i) {
+            case 0: case 1: defer t += 100; t += i; if (i == 1) break; t += 10;
+            case 2: case 3: while (true) { t++; if (t > 0) break; }
+            default:
+        }
+    }
+    return t;
+}
+void main() {
+    if (of(1) != 12 || of(2) != 12 || of(3) != 6 || of(4) != 8 || of(5) != 10) trap(15);
+    if (of(6) != 6 || of(7) != 71 || of(8) != 9 || of(9) != 10 || of(10) != 100 || of(11) != 100) trap(15);
+    if (first(0) != 5 || first(1) != 5 || first(2) != 6) trap(15);
+    A a; B b; C c;
+    if (kinds(a) != 1 || kinds(b) != 1 || kinds(c) != 2 || a.id != 1 || b.id != 1 || c.id != 0) trap(15);
+    if (errors(E1.make()) != 1 || errors(E2.make()) != 1 || errors(Err.none) != 2) trap(15);
+    if (modes(IDLE) != 1 || modes(RUN) != 2 || modes(STOP) != 1) trap(15);
+    if (loops() != 213) trap(15);
+    trap(0);
+}

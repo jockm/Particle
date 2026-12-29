@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-764. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-762 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-763 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -774,5 +774,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-760 | (29 December 2026) `pub` is never written in an interface: whoever can use it can use everything in it, and `pub interface` says whether other packages can |
 | AT-761 | (29 December 2026) The name in `case Binary b:` borrows the value: it can be used and changed, but not destroyed, kept or returned, and the value stays where it is in that case |
 | AT-762 | (29 December 2026) `x.as(T)` gives a value of an interface as its own type, and stops the program when it has another; given to a variable, it takes the value out of `x` |
+| AT-763 | (29 December 2026) Labels of a `switch` that stand together, `case 3: case 4:`, share the statements after them, as in C, Java and Dart; a case that does nothing is `case 3: break;` |
 
-Open: AT-763, on labels of a `switch` that stand together (asked 29 December 2026).
+No questions are open.

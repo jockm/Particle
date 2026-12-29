@@ -167,7 +167,7 @@ extension _TypeSwitch on Checker {
         } else {
           cases.add(([s], []));
         }
-      } else if (cases.isNotEmpty) {
+      } else if (cases.isNotEmpty && !(s is ContinueNode && s.implied)) {
         // The name of a case is declared right after its label
         if (!cases.last.$1.any((l) => l is CaseLabelNode && identical(l.named, s))) cases.last.$2.add(s);
       }
