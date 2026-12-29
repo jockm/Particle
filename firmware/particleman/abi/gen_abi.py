@@ -35,7 +35,6 @@ OUTPUTS = {
     "act_check": ROOT / "apps/particleman/tests/abi_check.act",
     "asm_check": ROOT / "apps/particleman/tests/abi_check.asm",
     "doc": ROOT / "Documentation/ParticleMan/abi_constants.md",
-    "c_header": ROOT / "llvm/runtime/particleman/include/particleman_abi.h",
 }
 IMPORT_PATH = "github.com/jockm/Particle/lib/particleman/abi"
 NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
@@ -287,24 +286,6 @@ def gen_doc(data, sections):
     return "\n".join(lines).rstrip() + "\n"
 
 
-def gen_c_header(sections):
-    lines = [
-        "/* " + HEADER_NOTE + " */",
-        "",
-        "#ifndef PARTICLEMAN_ABI_H",
-        "#define PARTICLEMAN_ABI_H",
-        "",
-    ]
-    for g, items in sections:
-        lines.append(f"/* {g['name']} */")
-        for n, v, sp, doc in items:
-            shown = sp if sp.startswith("0x") else str(v)
-            lines.append(f"#define {n} {shown}u")
-        lines.append("")
-    lines.append("#endif /* PARTICLEMAN_ABI_H */")
-    return "\n".join(lines) + "\n"
-
-
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true", help="fail if a generated file is out of date")
@@ -323,7 +304,6 @@ def main(argv):
         "act_check": gen_act_check(sections),
         "asm_check": gen_asm_check(sections),
         "doc": gen_doc(data, sections),
-        "c_header": gen_c_header(sections),
     }
     stale = []
     for key, text in texts.items():

@@ -1354,5 +1354,3 @@ guest-tests: $(GUEST_TEST_BINS)
 .PHONY: guest-tests
 # ParticleMan (the ParticleMan line of work)
 include make/particleman.mk
-# Particle LLVM backend (TableGen / plbuild)
-include make/llvm_backend.mk
