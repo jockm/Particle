@@ -1085,6 +1085,49 @@ void main() {
         expect(checkErrorOf('$list$src'), contains(msg), reason: src);
       }
     });
+    test('loops over containers', () {
+      const p = 'type P { u32 x; }\n';
+      for (final src in [
+        'void main() { u32 a[3]; u32 s = 0; for (u32 x : a) s += x; for (u32 i, u32 x : a) a[i] = x; }',
+        '${p}void main() { P a[3]; for (P p : a) p.x = 1; }',
+        'void f(string n[][]) { for (string s : n) { for (u8 c : s) { u8 d = c; } } }\nvoid main() { }',
+      ]) {
+        expect(checkErrorOf(src), isNull, reason: src);
+      }
+      const walk = '(u32, bool) P.iterBegin() { return (0, false); }\n'
+          '(u32, bool) P.iterNext(u32 at) { return (0, false); }\nu32 P.iterValue(u32 at) { return 0; }\n';
+      for (final (src, msg) in [
+        ('void main() { u32 a[3]; for (u32 x : a) x = 5; }', "'x' is the loop's name for the item"),
+        ('void main() { u32 a[3]; for (u32 x : a) x++; }', "'x' is the loop's name for the item"),
+        ('void main() { u32 a[3]; for (u32 i, u32 x : a) i += 2; }', "'i' is the loop's name for the key"),
+        ('void main() { u32 a[] = u32.createArray(3); for (u32 x : a) a.resize(5); }',
+            "'a' can't be resized inside the loop that walks it"),
+        ('void main() { u32 a[] = u32.createArray(3); for (u32 x : a) a.destroyArray(); }',
+            "'a' can't be destroyed inside the loop that walks it"),
+        ('type H { u32 a[]; }\nvoid main() { H h = H.create(); for (u32 x : h.a) h.destroy(); }',
+            "'h' can't be destroyed inside the loop that walks 'h.a'"),
+        ('u32[] f() { return u32.createArray(2); }\nvoid main() { for (u32 x : f()) { } }',
+            'give this value a name first'),
+        ('void main() { u32 a = 5; for (u32 x : a) { } }', "a for loop walks an array, a string or a type with"),
+        ('void main() { for (u32 x : nope) { } }', "undefined identifier 'nope'"),
+        ('void main() { string n[2][4]; for (u32 x : n) { } }', "the items of 'n' are strings, not 'u32'"),
+        ('void main() { u32 g[2][2]; for (u32 x : g) { } }', "'g' has rows: walk one of them"),
+        ('void main() { u32 a[3]; for (u32 i, u32 x : 0..3) { } }', 'a loop over a range has one variable'),
+        ('${p}void main() { P n; for (u32 x : n) { } }', "a for loop can't walk a 'P': it has no 'iterBegin' method"),
+        ('$p${walk}void main() { P n; for (u32 i, u32 x : n) { } }', "a 'P' has no 'iterKey' method"),
+        ('$p${walk.replaceFirst('(u32, bool) P.iterBegin() { return (0, false); }', 'u32 P.iterBegin() { return 0; }')}'
+            'void main() { P n; for (u32 x : n) { } }', "'P.iterBegin()' gives the first place"),
+        ('$p${walk.replaceFirst('iterNext(u32 at)', 'iterNext()')}void main() { P n; for (u32 x : n) { } }',
+            "'P.iterNext()' takes a place"),
+        ('${p}void main() { P a[3]; ref P k; for (P p : a) k = p; }',
+            "cannot assign a 'P' stored inside another type or an array"),
+        ('${p}P f() { P a[3]; for (P p : a) return p; return P.create(); }\nvoid main() { }',
+            'is stored in the function itself'),
+        ('${p}P f() { P a[3]; return a[1]; }\nvoid main() { }', 'is stored in the function itself'),
+      ]) {
+        expect(checkErrorOf(src), contains(msg), reason: src);
+      }
+    });
     test("an array's or a string's .len and .capacity cannot be changed", () {
       for (final src in [
         'o.len = 1;', 'o.len += 1;', 'o.len++;', 'string s[8]; s.len = 0;',

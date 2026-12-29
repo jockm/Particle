@@ -370,7 +370,9 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
       if (s.errs.containsKey(stmt.name)) return s.withErr(stmt.name, _errIsNone);
       if (tracked.contains(stmt.name)) {
         if (init == null) return s.withState(stmt.name, _refNull);
-        return _assignVar(stmt.name, init, s);
+        final after = stmt.isLoopItem ? _ev(init, s) : _assignVar(stmt.name, init, s);
+        // An item of a loop is there, or the program has stopped
+        return stmt.isLoopItem || stmt.mustExist ? after.withState(stmt.name, _refValid) : after;
       }
       return init == null ? s : _ev(init, s);
     }

@@ -501,6 +501,24 @@ pub u32 Point.sum() {
       expect(errorOf('main.act', 'program'), contains('geo'));
     });
 
+    test('a loop over a type of a package needs its iter methods to be pub', () {
+      String source(String pub) => '${File('${dir.path}/geo/geo.act').readAsStringSync()}\n'
+          'pub [T] type Row { pub T items[4]; }\n'
+          '$pub [T] (u32, bool) Row.iterBegin() { return (0, true); }\n'
+          'pub [T] (u32, bool) Row.iterNext(u32 at) { return (at + 1, at < 3); }\n'
+          'pub [T] T Row.iterValue(u32 at) { return this.items[at]; }\n';
+      final plain = File('${dir.path}/geo/geo.act').readAsStringSync();
+      write('main.act', '${head}type Bytes = [T = u8] geo.Row;\n'
+          'u32 main() { Bytes b; u32 s = 0; for (u8 x : b) s += x; return s; }\n');
+      write('geo/geo.act', source('pub'));
+      build('geo/geo.act', 'library');
+      expect(build('main.act', 'program'), contains('_Bytes.iterNext:'));
+      write('geo/geo.act', plain);
+      write('geo/geo.act', source(''));
+      build('geo/geo.act', 'library');
+      expect(errorOf('main.act', 'program'), contains("'iterBegin' of 'Bytes' is not pub"));
+    });
+
     test('a dynamic import builds against the interface, without the source', () {
       build('geo/geo.act', 'library');
       File('${dir.path}/geo/geo.act').deleteSync();

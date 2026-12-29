@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-758. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-753 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-757 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -239,7 +239,7 @@ void main() {
 
 Order: template functions first, then generic types, then iterators (below), then interfaces. Interfaces are also what section [4.7](#47-what-else-the-port-needs) builds on.
 
-**Iterators** (added 29 December 2026; step AT 3.2b). A `for` loop counts, so everything else is walked by index: `for (u32 i : 0..a.len)` and `a[i]`, and a `Map` or a tree has no index to give. The step gives `for` a form that walks an array, and a way for a type to say how it is walked, so that `List`, `Map` and the program's own types work in it. It comes right after generic types because the containers of `collections` are what it is for, and before the libraries are written, so they have it from the start. To decide when the step starts: how the loop is written, what a type declares, whether the value is a copy or a reference and may be changed, two values at once (a map's key and value, an element and its index), and what may happen to the container during the loop.
+**Iterators** (step AT 3.2b). **Built** (29 December 2026): the guide's [3.20](action-language-guide.md#320-loops-over-arrays-and-other-containers). `for (T x : a)` walks an array, a slice or a string, and `for (K k, V v : table)` gives the index or key too (AT-754). A type is walked by its methods `iterBegin()`, `iterNext(at)`, `iterValue(at)` and, for the key, `iterKey(at)`; the loop itself keeps the place, a number or a reference (AT-755). So there is no iterator object, as Java has: a function can't return one in place, and one on the heap would have to be freed. What this can't do is keep an iterator or pass it on; if the libraries turn out to need that, it can be added beside it.
 
 ### 4.5 `defer`
 
@@ -370,7 +370,7 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 
 **Nothing else is needed, but these would help:**
 
-* `for` over the elements of an array, a `List` or a `Map`: it is now step AT 3.2b, iterators ([4.4](#44-generics)).
+* `for` over the elements of an array, a `List` or a `Map`: **built** (AT 3.2b; [4.4](#44-generics)).
 * Counting down, and steps other than 1: **built** (AT 3.1b): `for (u32 i : n..0: -1)` (AT-749, AT-750; the guide's [3.6](action-language-guide.md#36-statements)).
 * A `string` slice that is still a string (today a slice of a string is a `u8[]`), so a scanner can hand out tokens without copying them.
 
@@ -763,5 +763,9 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-751 | (29 December 2026) Values are compared and hashed with the methods `a.equals(b)` and `a.hash()`, on everything, as in Java: built in for numbers, `bool` and enums; `string` has them in `lib/string.act`; a user-defined type declares its own |
 | AT-752 | (29 December 2026) In a template or a generic type, `ref T` is plain `T` when `T` is a number, a `bool`, an enum or a function type |
 | AT-753 | (29 December 2026) A method of a generic type is checked, and makes code, only when something uses it |
+| AT-754 | (29 December 2026) A loop over a container is `for (T x : a)`, and with the index or the key `for (K k, T x : a)` |
+| AT-755 | (29 December 2026) A type that `for` can walk has the methods `iterBegin()`, `iterNext(at)` and `iterValue(at)`, and `iterKey(at)` for the key; the loop keeps the place |
+| AT-756 | (29 December 2026) The loop variable is as a parameter: a number is a copy, a value of a user-defined type a reference to the item; it can't be given another value |
+| AT-757 | (29 December 2026) The container can't be destroyed, resized or replaced by name inside its loop; its methods may change it, with no check at run time |
 
-Open: AT-754 to AT-757, on iterators (step AT 3.2b; asked 29 December 2026).
+No questions are open.

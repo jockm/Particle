@@ -364,6 +364,8 @@ extension _LlvmExpressions on LlvmGen {
   _V _member(MemberAccessNode expr) {
     final baseExpr = expr.expr;
     final member = expr.member;
+    final row = member == 'len' || member == 'capacity' ? _rowLen(baseExpr) : null;
+    if (row != null) return _i32(row);
     if ((member == 'len' || member == 'capacity') && baseExpr is CallNode) {
       final p = _conv(_expr(baseExpr), 'ptr').v;
       _nullCheck(p, 'the result of a call');

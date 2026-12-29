@@ -367,7 +367,8 @@ extension _CheckWalk on Checker {
       _checkHeapStringValue(init, "'${sourceName(stmt.name)}'");
     }
     _validateFnTypeAssignment(stmt.typeName, init, stmt.name);
-    _checkRecordAssignment(stmt.name, init);
+    if (stmt.isLoopItem || stmt.mustExist) _checkRecordType(init, stmt.typeName);
+    if (!stmt.isLoopItem) _checkRecordAssignment(stmt.name, init);
     _checkExpr(init);
     final name = stmt.name;
     if (init is HeapAllocNode || init is HeapArrayAllocNode || init is HeapStringAllocNode) {
@@ -527,12 +528,13 @@ extension _CheckWalk on Checker {
     if (!structs.containsKey(ct)) return;
     _checkRecordType(v, ct);
     var place = v;
-    while (place is MemberAccessNode && _refField(place) == null) {
-      place = place.expr;
+    while (place is MemberAccessNode && _refField(place) == null ||
+        place is ArrayAccessNode && !_isRefElement(place)) {
+      place = place is ArrayAccessNode ? _splitIndex(place).$1 : (place as MemberAccessNode).expr;
     }
     if (place is VarAccessNode &&
         locals.containsKey(place.name) &&
-        _kindOf(place) == _Kind.record) {
+        (_kindOf(place) == _Kind.record || arrayDims.containsKey(place.name) && !typeOf(place.name).refElems)) {
       throw CompileError("$what is a '${sourceName(ct)}', and '${_exprText(v)}' is stored in the function itself, "
           "so it is gone when the function returns; make one with ${sourceName(ct)}.create(...), or declare "
           "it 'ref ${sourceName(ct)}' for none");
@@ -962,6 +964,7 @@ extension _CheckWalk on Checker {
         _checkExpr(baseExpr);
         return;
       }
+      if (_rowLen(baseExpr) != null) return;
     }
     if ((member == 'capacity' ||
             (member == 'len' &&

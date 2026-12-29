@@ -126,8 +126,14 @@ extension _Statements on CodeGen {
           _genStringCopy(VarAccessNode(stmt.name), init, cap);
           return;
         }
-        if (_genIntoRegLocal(stmt.name, init)) return;
-        genExpr(init, 1);
+        final isPlain = !stmt.isLoopItem && !stmt.mustExist;
+        if (isPlain && _genIntoRegLocal(stmt.name, init)) return;
+        if (stmt.isLoopItem) {
+          _genResult(init, 1);
+        } else {
+          genExpr(init, 1);
+        }
+        if (stmt.mustExist && referenceCheck) backend.genNullTrap(1, 'an item of a loop');
         if (!stmt.isPtr && stmt.dimExprs.isEmpty) _normalizeBool(stmt.typeName, init, 1);
         if (_copiesIntoHeapString(VarAccessNode(stmt.name), init)) _emitHeapStringCopy();
         final name = stmt.name;

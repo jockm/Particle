@@ -753,6 +753,50 @@ void main() {
     await c.close();
   });
 
+  test('loops over containers: hover, definition and completion', () async {
+    const text = '''type Bag { u32 items[4]; u32 count; }
+(u32, bool) Bag.iterBegin() { return (0, this.count > 0); }
+(u32, bool) Bag.iterNext(u32 at) { return (at + 1, at + 1 < this.count); }
+u32 Bag.iterValue(u32 at) { return this.items[at]; }
+
+void main() {
+    Bag bag;
+    u32 list[3] = {1, 2, 3};
+    string names[2][8] = {"a", "b"};
+    u32 total = 0;
+    for (u32 value : bag) total += value;
+    for (u32 index, u32 item : list) { total += item * index; }
+    for (string word : names) { total += word.len; }
+}
+''';
+    final c = await TestClient.start({});
+    expect(await c.open('main.act', text), isEmpty);
+    Future<String> hover(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      return asMap(asMap(await c.result('textDocument/hover', c.at('main.act', l, ch)))['contents'])['value'] as String;
+    }
+
+    Future<int> definition(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      final loc = asMap(await c.result('textDocument/definition', c.at('main.act', l, ch)));
+      return asMap(asMap(loc['range'])['start'])['line'] as int;
+    }
+
+    expect(await hover('value;'), contains('u32 value'));
+    expect(await hover('item * index'), contains('u32 item'));
+    expect(await hover('index; }'), contains('u32 index'));
+    expect(await hover('word.len'), contains('string word'));
+    expect(await definition('value;'), equals(10));
+    expect(await definition('item * index'), equals(11));
+    expect(await definition('word.len'), equals(12));
+    final (l, ch) = find(text, 'item * index');
+    final got = await c.result('textDocument/completion', c.at('main.act', l, ch));
+    final labels = [for (final i in (got is List ? got : asMap(got)['items'] as List)) asMap(i)['label'] as String];
+    expect(labels, containsAll(['item', 'index', 'total']));
+    expect(labels.where((x) => x.contains('~')), isEmpty);
+    await c.close();
+  });
+
   group('modules', () {
     final prelude = File('${Directory.current.path}/../../../lib/string.act').readAsStringSync();
     final integerPrelude = File('${Directory.current.path}/../../../lib/integer.act').readAsStringSync();

@@ -16,11 +16,12 @@ and `Map`. In both compilers, the language server, LLDB and the guide.
 - Questions: the Road to Action Tools' continue at AT-758, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] Answers to AT-754 (how the loop is written), AT-755 (what a type declares), AT-756 (what the loop variable is), AT-757 (changing the container in the loop)
-- [ ] The loop over arrays and strings
-- [ ] The loop over types, generic ones too
-- [ ] Error messages; the language server and LLDB
-- [ ] Tests on both targets; the guide
+- [x] Answers to AT-754 (how the loop is written), AT-755 (what a type declares), AT-756 (what the loop variable is), AT-757 (changing the container in the loop)
+- [x] The loop over arrays, slices and strings
+- [x] The loop over types, generic ones too
+- [x] Error messages; the language server and LLDB
+- [x] Tests on both targets; the guide (3.20)
+- [ ] The tests on the Mac
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.

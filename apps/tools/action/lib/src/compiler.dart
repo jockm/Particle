@@ -89,6 +89,7 @@ part 'checker/initializers.dart';
 part 'checker/readonly.dart';
 part 'checker/floats.dart';
 part 'checker/names.dart';
+part 'checker/for_each.dart';
 part 'checker/order_rules.dart';
 part 'particle/codegen.dart';
 part 'particle/statements.dart';

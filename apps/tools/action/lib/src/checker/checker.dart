@@ -1230,6 +1230,10 @@ class Checker {
       decls.add(node.loopEnd);
       if (node.stepInLocal) decls.add(node.loopStep);
       _collectLocalDecls(node.body, decls);
+    } else if (node is ForEachNode) {
+      if (node.key != null) decls.add(node.key!);
+      decls.add(node.value);
+      _collectLocalDecls(node.body, decls);
     } else if (node is SwitchNode) {
       _collectLocalDecls(node.body, decls);
     } else if (node is VarDeclNode) {
@@ -1365,6 +1369,19 @@ class Checker {
       return d is List<int> ? d : (d is int ? [d] : null);
     }
     return null;
+  }
+
+  /// The length of [e], a row of an array with fixed dimensions (`m[1]` of
+  /// `u32 m[4][3]` is 3), or null when it is none.
+  int? _rowLen(AstNode e) {
+    if (e is! ArrayAccessNode) return null;
+    final (root, indices) = _splitIndex(e);
+    if (root is VarAccessNode && openArrays.contains(root.name)) return null;
+    final dims = _fixedDimsOf(root);
+    if (dims == null || indices.length >= dims.length) return null;
+    final refElems = root is VarAccessNode ? typeOf(root.name).refElems : _refArrayRank(root) != null;
+    final isText = cleanType(_getExprType(root).$1) == 'string' && !refElems;
+    return isText && indices.length == dims.length - 1 ? null : dims[indices.length];
   }
 
   /// True when [call] is one of the memory built-ins (see [_memoryBuiltins]).

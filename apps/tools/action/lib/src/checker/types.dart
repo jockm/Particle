@@ -30,13 +30,14 @@ extension _TypeRules on Checker {
       final t = typeOf(n, const TypeInfo('u32', false));
       final ct = _ctName(t.name);
       if (ct == 'string') {
-        return t.refElems || (arrayDims[n]?.length ?? 1) > 1 ? _Kind.array : _Kind.string;
+        return t.refElems || _rankOf(n) > 1 ? _Kind.array : _Kind.string;
       }
       if (t.refElems ||
           arrayDims.containsKey(n) ||
           openArrays.contains(n) ||
           arrayLens.containsKey(n) ||
-          dynamicArrays.contains(n)) {
+          dynamicArrays.contains(n) ||
+          t.isPtr && structs.containsKey(ct)) {
         return _Kind.array;
       }
       return _kindOfType(ct, t.isRef || t.isPtr);
@@ -62,6 +63,7 @@ extension _TypeRules on Checker {
     if (e is ArrayAccessNode) {
       final (t, isPtr) = _getExprType(e);
       final ct = _ctName(t);
+      if (_rowLen(e) != null) return _Kind.array;
       if (ct == 'string') return _Kind.string;
       final (base, indices) = _splitIndex(e);
       var rank = 1;

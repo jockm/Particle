@@ -434,6 +434,11 @@ class VarDeclNode extends AstNode {
   /// `ref T name;`: a reference to a `T` that starts empty.
   bool isRefDecl = false;
 
+  /// The variable of a loop over a container (checker/for_each.dart):
+  /// [isLoopItem], a reference to an item stored in place, in an array; and
+  /// [mustExist], when the program stops if the item is empty.
+  bool isLoopItem = false, mustExist = false;
+
   /// `= {...}`: the brace initializer as written. A local's is turned into
   /// assignments after the declaration ([expanded]); a global's is the
   /// initial contents of its storage.
@@ -710,6 +715,9 @@ class SwitchNode extends AstNode {
 class WhileNode extends AstNode {
   AstNode cond;
   AstNode body;
+
+  /// The variable for the items, when it was a loop over a container.
+  String? walks;
   WhileNode(this.cond, this.body);
 }
 
@@ -744,9 +752,27 @@ class ForRangeNode extends AstNode {
       const {'u64', 's64'}.contains(varType) ? varType : 'u32', false, loopEndName(varName))
     ..loc = loc;
   bool get stepInLocal => stepExpr != null && stepExpr is! IntLitNode;
+
+  /// When it was a loop over an array: the variable for the items.
+  String? walks;
+  VarDeclNode? itemDecl;
   late final VarDeclNode loopStep = VarDeclNode('u32', false, loopStepName(varName))..loc = loc;
   ForRangeNode(
       this.varType, this.varName, this.startExpr, this.endExpr, this.body);
+}
+
+/// `for (T x : a)` and `for (K k, V v : table)`: a loop over an array, a
+/// string or a type that can be walked. The checker turns it into one of the
+/// loops above (checker/for_each.dart).
+class ForEachNode extends AstNode {
+  final VarDeclNode? key;
+  final VarDeclNode value;
+  AstNode over;
+  AstNode body;
+
+  /// Where its variables are.
+  LocalScope? scope;
+  ForEachNode(this.key, this.value, this.over, this.body);
 }
 
 class BreakNode extends AstNode {}
@@ -1085,7 +1111,7 @@ class ExistsNode extends AstNode {
 /// loop, or a `switch` case) and the locals it declares.
 class LocalScope {
   /// The node that opens the block (null for the outermost one).
-  final AstNode? opener;
+  AstNode? opener;
   final LocalScope? parent;
 
   /// The locals, in order (constants and `@` variables are left out).
@@ -1162,6 +1188,11 @@ AstNode rewriteTree(AstNode node, AstNode Function(AstNode n) f, {bool intoLambd
       node.startExpr = r(node.startExpr);
       node.endExpr = r(node.endExpr);
       node.stepExpr = ro(node.stepExpr);
+      node.body = r(node.body);
+    case ForEachNode():
+      node.over = r(node.over);
+      if (node.key != null) r(node.key!);
+      r(node.value);
       node.body = r(node.body);
     case TupleReturnNode():
       list(node.exprs);

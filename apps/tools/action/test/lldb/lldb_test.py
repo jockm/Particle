@@ -49,6 +49,10 @@ VALUES = [
     ("frame variable at value", ["(u32) at = 1", "(u16) value = 41"]),
     ("frame variable *this", [
         '(Names) *this', 'keys = length 2: empty, "Ann"', "values = length 2: 0, 41", "mode = RUN"]),
+    ("breakpoint set --one-shot true --file values.act --line {each}", ["main"]),
+    ("continue", ["// mark: each"]),
+    ("thread step-over", ["values.act"]),
+    ("frame variable *each", ["x = 0", "y = 6"]),
     ("continue", ["// mark: rows"]),
     ("frame variable", [
         "(u32[][]) grid = length 2 x 3", "[2] = 0", "[2] = 5",
