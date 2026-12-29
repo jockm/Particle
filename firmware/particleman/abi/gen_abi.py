@@ -264,7 +264,7 @@ def gen_doc(data, sections):
         "",
         f"<!-- {HEADER_NOTE} -->",
         "",
-        "Part of [Road to ParticleMan](../road_to_particleman.md). Every number ParticleMan's "
+        "Part of [ParticleMan](README.md). Every number ParticleMan's "
         "programs share, generated from "
         f"[`{SOURCE_REL}`](../../{SOURCE_REL}). "
         "What they mean, and the formats built from them, are in [contracts.md](contracts.md). "

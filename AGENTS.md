@@ -15,7 +15,7 @@ an earlier chat. At the start of a session, read in this order:
    always).
 
 Decisions already made, with their numbers, are in
-`Documentation/road_to_particleman.md`, section 2. Record each new one there.
+`Documentation/decisions.md`. Record each new one there.
 
 ## Handing work back
 

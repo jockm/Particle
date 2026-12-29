@@ -1,6 +1,6 @@
 # ParticleMan: ThinServer and the I/O Core
 
-Part of [Road to ParticleMan](../road_to_particleman.md). What ThinServer provides, how ParticleMan uses it, and the I/O core that carries its datagrams.
+Part of [ParticleMan](README.md). What ThinServer provides, how ParticleMan uses it, and the I/O core that carries its datagrams.
 
 Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
 

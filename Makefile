@@ -917,7 +917,7 @@ test-sim-cluster: $(PSIM) $(PASM_BIN)
 	if [ $$failed -ne 0 ]; then exit 1; fi
 	@echo "==> [PASS] All multi-core simulator tests passed."
 
-# Channels and processes in Action (CSP; Documentation/road_to_csp.md): each
+# Channels and processes in Action (CSP; the language guide, 3.16): each
 # .act in apps/act/csp builds to build/csp, and each cluster file there runs
 # them, ending with exit 0 and a line "CSP ... OK".
 test-csp: $(PSIM) $(PASM_BIN) $(ACTION_BIN)

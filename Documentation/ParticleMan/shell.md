@@ -1,6 +1,6 @@
 # ParticleMan: The Shell
 
-Part of [Road to ParticleMan](../road_to_particleman.md). The shell module and its built-in commands.
+Part of [ParticleMan](README.md). The shell module and its built-in commands.
 
 Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
 

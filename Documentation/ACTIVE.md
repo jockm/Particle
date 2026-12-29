@@ -14,7 +14,7 @@ LLDB and the guide.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-764, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-764, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
 - [x] AT-761 (the name in a `case` borrows the value) and AT-762 (`as` on an interface)

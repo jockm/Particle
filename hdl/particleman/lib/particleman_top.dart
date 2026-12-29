@@ -5,7 +5,7 @@
 //              ring, each with its block RAM, and the console.
 // =============================================================================
 //
-// Phase 10, step 1 (PM-690) of Documentation/road_to_particleman.md: what
+// Phase 10, step 1 (PM-690) of Documentation/Archived/road_to_particleman.md: what
 // psim's kernel test runs (apps/particleman/kernel/kernel.json), in
 // hardware. Built from hdl/particle's parts, which it doesn't change
 // (working rules, rule 6): ParticleCpuCore, ParticleBlockRamTdp, and the

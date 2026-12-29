@@ -1,10 +1,12 @@
 # Road to CSP
 
+> **Archived 29 December 2026 (PM-766).** The main layers are built: the guide's [3.16](../action-language-guide.md#316-channels). What is left is in `Documentation/ROADMAP.md`, "Channels and processes, later", with the row numbers of the table in [Tracking](#tracking).
+
 Particle cores are meant to work like transputers: each core runs from its own memory and talks to others only over channels, in the style of Hoare's Communicating Sequential Processes (CSP). The hardware is largely there (FIFO channels routed by each core's channel table over the network on chip, `MBOX` for interrupts between cores, `WAIT` to sleep until one arrives). What's missing is support for it in the language. Today an Action program uses channels through three built-ins that read and write words on a constant channel number.
 
-This document collects what Action needs to make channel programming natural. It is separate from [Road to GHz](road_to_ghz.md) and has a lower priority than that. It's a list of directions to agree on before any design, not a design. A concrete design built from these directions is proposed in [Channels and Processes in Action](Proposals/Action/action_csp_proposal.md).
+This document collects what Action needs to make channel programming natural. It is separate from [Road to GHz](../road_to_ghz.md) and has a lower priority than that. It's a list of directions to agree on before any design, not a design. A concrete design built from these directions is proposed in [Channels and Processes in Action](../Proposals/Action/action_csp_proposal.md).
 
-**Status.** Typed channels, `select`, `process`, `network`, ParticleMan's `spawn` and `mbox(N)` handlers are built (December 2026): the guide's [3.16](action-language-guide.md#316-channels). What is left is in [Tracking](#tracking). The sections before it are from before that work, and are kept for their reasons.
+**Status.** Typed channels, `select`, `process`, `network`, ParticleMan's `spawn` and `mbox(N)` handlers are built (December 2026): the guide's [3.16](../action-language-guide.md#316-channels). The sections before [Tracking](#tracking) are from before that work, and are kept for their reasons.
 
 ## Where Action was before
 
@@ -34,7 +36,7 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 5. **`par` and `spawn`:**
    * on one core, tasks;
    * across cores, code started on another core, by the conductor or ParticleMan's loader, with the channels between them set up by `CONFIG` (the channel tables) and handed to it as `chan` values.
-6. **`MBOX` in the language:** a doorbell `chan` (as Act4's `mbox(core)`), and a handler for `MBOX`es that reads the sender and value (the `NI_` registers, [mbox_design.md](mbox_design.md)).
+6. **`MBOX` in the language:** a doorbell `chan` (as Act4's `mbox(core)`), and a handler for `MBOX`es that reads the sender and value (the `NI_` registers, [mbox_design.md](../mbox_design.md)).
 7. **Topology:** how a program says which cores connect to which. A build-time description (like psim's cluster JSON, which the conductor then sends as `CONFIG`) or calls at run time.
 8. **The LLVM target:** channels as thread-safe queues and cores as threads, so CSP programs run and can be tested on a computer.
 9. **psim** already runs clusters with routed channels; the CSP tests would run there first.
@@ -51,7 +53,7 @@ To be shaped to Action's design and its compiler, not copied from Act4:
 | # | Item | Status |
 |---|---|---|
 | 1 | Agree on the directions above, then design | Done (row 2) |
-| 2 | A design proposal: [Proposals/Action/action_csp_proposal.md](Proposals/Action/action_csp_proposal.md) | Agreed for ParticleMan's phase 9 (PM-674 to 677): typed channels, then `in chan<T>` / `out chan<T>`, now `@T` / `T@` (row 18); Particle first: layers 1, 2, 4, then 5 |
+| 2 | A design proposal: [Proposals/Action/action_csp_proposal.md](../Proposals/Action/action_csp_proposal.md) | Agreed for ParticleMan's phase 9 (PM-674 to 677): typed channels, then `in chan<T>` / `out chan<T>`, now `@T` / `T@` (row 18); Particle first: layers 1, 2, 4, then 5 |
 | 3 | Layer 1: channel types and their operations, on Particle | Done (December 2026): the guide's 3.16; `make test-csp` |
 | 4 | Layer 2: `select` | Done (December 2026): the guide's 3.16; `make test-csp` runs `l2`, a boss and two workers on three cores |
 | 5 | Layer 4: `process` and `network` | Done (December 2026, PM-678 to 680): the guide's 3.16; `pbuild` builds an image for each core and the psim cluster file; `make test-csp` runs `l4_farm` |

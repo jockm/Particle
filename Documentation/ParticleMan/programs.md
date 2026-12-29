@@ -96,7 +96,7 @@ A worker has two channels for spawned processes, 2 and 3, and each carries a lin
 
 ## Programs to come (phase 11)
 
-Phase 11 of [Road to ParticleMan](../road_to_particleman.md) gives ParticleMan the programs that make Mr OS, MicroRISC4's OS (`mr4src/act4/apps` in the MicroRISC4 repository), feel complete: programs with the same names that do the same jobs, written as idiomatic Action for ParticleMan, not ports line by line. Where the shell already does a job (`ls`, `cat`, `ps`, `cp`, `mv`, `rm`), there is no program. The list was settled by PM-701 to PM-705: the terminal code is a package, `lib/particleman/term` (702); `man`'s pages are `roff` sources in `/boot/doc` (703); `reboot` is an OS call that fails with a status if the system doesn't stop in time (704).
+Phase 11 of [Road to ParticleMan](../Archived/road_to_particleman.md) gives ParticleMan the programs that make Mr OS, MicroRISC4's OS (`mr4src/act4/apps` in the MicroRISC4 repository), feel complete: programs with the same names that do the same jobs, written as idiomatic Action for ParticleMan, not ports line by line. Where the shell already does a job (`ls`, `cat`, `ps`, `cp`, `mv`, `rm`), there is no program. The list was settled by PM-701 to PM-705: the terminal code is a package, `lib/particleman/term` (702); `man`'s pages are `roff` sources in `/boot/doc` (703); `reboot` is an OS call that fails with a status if the system doesn't stop in time (704).
 
 | Program | What it does | Mr OS's | What it uses |
 |---|---|---|---|

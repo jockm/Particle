@@ -36,10 +36,10 @@ particle/
 │   ├── cluster_config_example.json    # Example psim multi-core cluster file
 │   ├── hdl_architecture.md            # ROHD hardware: the core, modules and designs
 │   ├── parcore_architecture.md        # Parcore: RISC-V emulation on a Particle cluster
-│   ├── road_to_particleman.md         # ParticleMan: overview, decisions and plan
+│   ├── decisions.md                   # ParticleMan: every decision, with its number
 │   ├── ParticleMan/                   # ParticleMan's design, one document for each part
 │   ├── ROADMAP.md, ACTIVE.md          # The next steps, and the current one
-│   ├── road_to_*.md                   # Plans: Action's tools, generics, CSP, speed and more
+│   ├── road_to_*.md                   # Plans: Action's tools, generics, speed and more
 │   ├── SPEC.md                        # Short reference to all of it, also for LLM agents
 │   ├── panog2.md                      # The Pano Logic G2 board
 │   ├── configuration_guide.md         # CpuConfig, SystemVerilog generation, synthesis, VS Code tasks
@@ -187,7 +187,7 @@ At the shell, `ls /boot/prog` lists the programs, `man intro` shows a manual pag
 Ctrl-] stops the simulator. You can set `THINSRV` once in `local.mk` (see
 `local.mk.example`).
 
-To learn more, read [Road to ParticleMan](Documentation/road_to_particleman.md). To
+To learn more, read [ParticleMan](Documentation/ParticleMan/README.md). To
 run it on a Pano Logic G2, follow [ParticleMan on boards](Documentation/ParticleMan/boards.md#37-how-to-test-on-the-board-step-by-step).
 
 ### 6. Run ROHD Hardware Tests & Generate SystemVerilog

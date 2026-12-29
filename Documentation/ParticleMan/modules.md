@@ -1,6 +1,6 @@
 # ParticleMan: Modules and Dynamic Libraries
 
-Part of [Road to ParticleMan](../road_to_particleman.md). The kinds of module, the image format, position independence, and how library calls are dispatched and linked.
+Part of [ParticleMan](README.md). The kinds of module, the image format, position independence, and how library calls are dispatched and linked.
 
 Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
 
