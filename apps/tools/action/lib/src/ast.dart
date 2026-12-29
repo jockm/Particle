@@ -382,6 +382,11 @@ class TypeDefNode extends AstNode {
   /// `Name.NAME` (see [typeConstName]).
   final List<VarDeclNode> consts = [];
 
+  /// `interface Name { ... }`: its methods, without `this`; null for a type.
+  /// And its fields as written, with the interfaces it is made of.
+  List<FuncDeclNode>? methods;
+  List<FieldDecl>? written;
+
   /// The alias this type was made for, from a generic type.
   GenericUse? madeFor;
 
@@ -631,6 +636,9 @@ class FuncDeclNode extends AstNode {
   /// (templates.dart).
   MadeNode? madeFor;
 
+  /// The prototype of an interface's method (checker/interfaces.dart).
+  bool ofInterface = false;
+
   /// Checked, and in the program, only when something uses it (AT-753).
   bool isLazy = false;
 
@@ -773,6 +781,14 @@ class ForEachNode extends AstNode {
   /// Where its variables are.
   LocalScope? scope;
   ForEachNode(this.key, this.value, this.over, this.body);
+}
+
+/// A value of type [from] given to the interface [to]: only until
+/// [_lowerInterfaces] (checker/interfaces.dart).
+class AsInterfaceNode extends AstNode {
+  AstNode expr;
+  final String from, to;
+  AsInterfaceNode(this.expr, this.from, this.to);
 }
 
 class BreakNode extends AstNode {}
@@ -1080,6 +1096,9 @@ class HeapFreeNode extends AstNode {
   /// nothing else to do: the value is stored in place (AT-738).
   String? own;
   bool inPlace = false;
+
+  /// The variable that holds its table, for a value of an interface type.
+  String? table;
   HeapFreeNode(this.expr);
   @override
   AstNode? get innerExpr => expr;
@@ -1246,6 +1265,8 @@ AstNode rewriteTree(AstNode node, AstNode Function(AstNode n) f, {bool intoLambd
       node.expr = r(node.expr);
       node.newLenExpr = r(node.newLenExpr);
     case ExistsNode():
+      node.expr = r(node.expr);
+    case AsInterfaceNode():
       node.expr = r(node.expr);
     case YieldNode():
       node.taskRef = r(node.taskRef);

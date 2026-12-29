@@ -46,7 +46,7 @@
       ]
     },
     "type-declaration": {
-      "match": "\\b(type|error)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "match": "\\b(type|error|interface)\\s+([A-Za-z_][A-Za-z0-9_]*)",
       "captures": {
         "1": { "name": "storage.type.action" },
         "2": { "name": "entity.name.type.action" }

@@ -151,12 +151,18 @@ extension _NameRules on Checker {
       // A lazy function when something uses it (AT-753)
       final lazy = {for (final f in funcs) if (f.isLazy) f.name: f};
       final next = <FuncDeclNode>[];
+      void use(String name) {
+        final f = lazy.remove(name);
+        if (f != null) next.add(f);
+      }
+
       void look(FuncDeclNode f) {
         _atFunc = f;
         if (f.isLazy) _checkSignatureTypes(f);
         _withTypesOf(f, savedTypes, () {
           _lowerForEach(f);
           _resolveIn(f, f.name, cleanType(f.retType));
+          if (_interfaces.isNotEmpty) _giveInterfaces(f.body!, f.name, cleanType(f.retType), f.retPtr, use);
         });
         _atFunc = null;
         if (lazy.isNotEmpty && f.body != null) _takeUsed(f.body!, lazy, next);
@@ -601,6 +607,7 @@ extension _NameRules on Checker {
     }
     if (pt == 'f32' || pt == 'f64') return (at == pt ? 2 : 0, false);
     if (fnTypes.containsKey(pt)) return (at == pt ? 2 : (at.startsWith('fn_') || fnTypes.containsKey(at) ? 1 : 0), false);
+    if (at != pt && _isInterface(pt) && !p.isPtr && _fits(at, pt)) return (1, false);
     return (at == pt ? 2 : 0, false);
   }
 

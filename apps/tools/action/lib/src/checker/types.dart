@@ -44,6 +44,8 @@ extension _TypeRules on Checker {
     }
     if (e is MemberAccessNode) {
       if (e.member == 'len' || e.member == 'capacity') return _Kind.scalar;
+      final word = _itemWord(e);
+      if (word != null) return word.$2 ? _Kind.reference : _Kind.function;
       final FieldInfo f;
       try {
         final (bT, _) = _getExprType(e.expr);
@@ -60,6 +62,7 @@ extension _TypeRules on Checker {
       if (f.refElems || f.isArrayRef || f.dim != null) return _Kind.array;
       return _kindOfType(ct, f.isPtr);
     }
+    if (e is AsInterfaceNode) return _Kind.reference;
     if (e is ArrayAccessNode) {
       final (t, isPtr) = _getExprType(e);
       final ct = _ctName(t);
@@ -116,6 +119,7 @@ extension _TypeRules on Checker {
   /// Infers `(type name, is pointer)` for an expression.
   (Object, bool) _getExprType(AstNode? expr) {
     if (expr is ConvertNode) return (expr.typeName, false);
+    if (expr is AsInterfaceNode) return (expr.to, false);
     if (expr is FloatLitNode) return ('f64', false);
     if (expr is VarAccessNode && !_isVariableInScope(expr.name) && _floatConsts.containsKey(expr.name)) {
       return (_floatConsts[expr.name]!.$2, false);
@@ -143,6 +147,8 @@ extension _TypeRules on Checker {
       return (info.name, info.isPtr);
     } else if (expr is MemberAccessNode && expr.member == 'len') {
       return ('u32', false);
+    } else if (expr is MemberAccessNode && _itemWord(expr) != null) {
+      return _itemWord(expr)!;
     } else if (expr is MemberAccessNode) {
       final base = expr.expr;
       if (base is VarAccessNode &&
@@ -572,6 +578,10 @@ extension _TypeRules on Checker {
   /// How a run-time message names the stored reference [e] (a `ref` field
   /// or an element of an array of references), or null when it is not one.
   String? _storedRefName(AstNode e) {
+    if (e is MemberAccessNode && e.member == _itemField && e.expr is ArrayAccessNode) {
+      final (base, _) = _splitIndex(e.expr as ArrayAccessNode);
+      return "an element of '${base is VarAccessNode ? base.name : base is MemberAccessNode ? base.member : 'an array'}'";
+    }
     if (e is MemberAccessNode && _refField(e) != null) return "field '${e.member}'";
     if (_isRefElement(e)) {
       final (base, _) = _splitIndex(e as ArrayAccessNode);

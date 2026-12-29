@@ -61,7 +61,7 @@ extension _AssignRules on Checker {
     // 3. HeapAllocNode (Type.create())
     if (rhsExpr is HeapAllocNode) {
       final allocT = cleanName(rhsExpr.typeName);
-      if (cleanTgt != allocT) {
+      if (cleanTgt != allocT && !_asInterface.contains(rhsExpr)) {
         throw CompileError(
             "Cannot assign instance of type '$allocT' to variable of type '$targetType'");
       }
@@ -83,7 +83,7 @@ extension _AssignRules on Checker {
       if (rhsExpr is IntLitNode && rhsExpr.val == 0) {
         return;
       }
-      if (cleanRhs != cleanTgt) {
+      if (cleanRhs != cleanTgt && !_asInterface.contains(rhsExpr)) {
         throw CompileError(
             "Cannot assign type '$cleanRhs' to reference variable of type '$targetType'");
       }

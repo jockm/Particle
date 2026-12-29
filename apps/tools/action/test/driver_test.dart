@@ -281,6 +281,38 @@ pub u32 Point.sum() {
           contains("main.act:2:14: 'pub' can be used only outside functions"));
     });
 
+    test('interfaces across packages', () {
+      write('draw/draw.act', '''
+package draw;
+
+pub interface Shape { u32 area(); u32 id; }
+interface Hidden { u32 area(); }
+type Box { u32 id; }
+u32 Box.area() { return 9; }
+pub Shape box() { return Box.create(id: 7); }
+pub u32 total(ref Shape shapes[]) { u32 t = 0; for (Shape s : shapes) t += s.area(); return t; }
+u32 mine(Hidden h) { return h.area(); }
+pub type Secret { u32 id; }
+u32 Secret.area() { return 1; }
+pub u32 own() { Secret s; return total1(s) + mine(s); }
+u32 total1(Shape s) { return s.area() + s.id; }
+''');
+      const both = 'package main;\nimport "example.com/m/geo";\nimport "example.com/m/draw";\n';
+      expect(errorOf('${both}type Square { u32 side; u32 id; }\n'
+          'u32 Square.area() { return this.side * this.side; }\n'
+          'void main() { ref draw.Shape list[2]; list[0] = draw.box(); list[1] = Square.create(side: 2);\n'
+          '    draw.Shape s = draw.box(); u32 t = draw.total(list) + s.area() + s.id + draw.own(); }\n'), isNull);
+      expect(errorOf('${both}void main() { draw.Hidden h; }\n'), contains("'Hidden' is not pub in package 'draw'"));
+      expect(errorOf('${both}u32 f(draw.Shape s) { return s.id; }\nvoid main() { geo.Point p; u32 x = f(p); }\n'),
+          contains("'geo.Point' doesn't fit the interface 'draw.Shape': it doesn't have the field 'u32 id', or the "
+              "method 'u32 area()'"));
+      expect(errorOf('${both}u32 f(draw.Shape s) { return s.id; }\nvoid main() { draw.Secret p; u32 x = f(p); }\n'),
+          contains("'draw.Secret' doesn't fit the interface 'draw.Shape' here: its 'id' is not pub"));
+      write('bad/bad.act', 'package bad;\ntype Secret { u32 x; }\npub interface Shape { u32 area(Secret s); }\n');
+      expect(errorOf('package main;\nimport "example.com/m/bad";\nvoid main() { }\n'),
+          contains("pub method 'bad.Shape.area' uses 'bad.Secret', which is not pub"));
+    });
+
     test('a package cannot import itself through another, declare main, or show a private type', () {
       write('a/a.act', 'package a;\nimport "example.com/m/b";\npub u32 f() { return b.g(); }\n');
       write('b/b.act', 'package b;\nimport "example.com/m/a";\npub u32 g() { return a.f(); }\n');

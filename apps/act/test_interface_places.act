@@ -1,0 +1,83 @@
+// Interfaces in every place a value can be: elements with an index that does
+// something, parts, arrays in a value, tuples, and chains (AT-758 to AT-760; Documentation/road_to_action_tools.md,
+// 4.4; the guide's 3.21)
+
+interface S { u32 v(); string name[8]; u32 nums[3]; ref S up; u32 heap[]; }
+type A { u32 x; string name[8]; u32 nums[3]; ref S up; u32 heap[]; }
+u32 A.v() { return this.x; }
+u32 idx = 0;
+u32 nextIdx() { idx++; return idx; }
+ref S list[4];
+u32 f(S s, u32 a, u32 b, S t, u32 c) { return s.v() + a * 10 + b * 100 + t.v() * 1000 + c * 10000; }
+S chain(u32 n) { ref S prev; for (u32 i : 0..n) { S a = A.create(x: i, up: prev); prev = a; } return prev; }
+u32 sumUp(S s) { u32 t = 0; ref S at; at = s.up; t = s.v(); while (at.exists()) { t = t * 10 + at.v(); at = at.up; } return t; }
+(S, S) two(S a, S b) { return (b, a); }
+void bump(S s) { s.nums[1] += 2; s.nums[2] = s.nums[1] * 2; }
+S change(S s, S t) { s = t; return s; }
+bool lazy(S s, bool on) { return on && s.v() == 5 || !on && s.up.exists(); }
+type H { ref S one; ref A two; }
+type Same = S;
+type Job = fn(S, u32) -> u32;
+fast ref S quick;
+ref S grid[2][3];
+u32 vOf(Same s) { return s.v(); }
+
+// Arrays of the function itself, whose elements are interfaces or have them
+void inLocals() {
+    ref S own[3];
+    own[1] = A.create(x: 4);
+    S q = own[1];
+    if (!q.exists() || q.v() != 4) trap(15);
+    H h[3];
+    h[1].one = A.create(x: 5);
+    h[2].two = A.create(x: 6);
+    S r = h[1].one;
+    A a = h[2].two;
+    if (!r.exists() || !a.exists() || r.v() != 5 || a.x != 6) trap(15);
+    u32 n = 0;
+    for (S s : own) { if (s.exists()) n += s.v(); }
+    if (n != 4) trap(15);
+
+    // A fast global, rows, and a function value that calls a method
+    quick = A.create(x: 9);
+    if (!quick.exists() || vOf(quick) != 9) trap(15);
+    grid[1][2] = quick;
+    if (grid[1][2].v() != 9 || grid[0][1].exists()) trap(15);
+    for (S s : grid[1]) if (s.exists()) n += s.v();
+    if (n != 13) trap(15);
+    Job job = fn(S s, u32 more) -> u32 { return s.v() + more; };
+    if (job(own[1], 3) != 7) trap(15);
+}
+
+void main() {
+    inLocals();
+    A a = A.create(x: 5); A b = A.create(x: 6);
+    if (f(a, 1, 2, b, 3) != 36215) trap(15);
+    S c = chain(4);
+    if (!c.exists()) { trap(15); return; }
+    if (sumUp(c) != 3210) trap(15);
+    if (c.up.up.v() != 1) trap(15);
+    list[nextIdx()] = a;
+    list[nextIdx()] = c;
+    if (idx != 2 || list[1].v() != 5 || list[2].up.v() != 2) trap(15);
+    (S x, S y) = two(list[1], list[2]);
+    if (!x.exists() || !y.exists() || x.v() != 3 || y.v() != 5) trap(15);
+    bump(b);
+    if (b.nums[1] != 2 || b.nums[2] != 4) trap(15);
+    S d = change(list[1], b);
+    if (!d.exists() || d.v() != 6 || list[1].v() != 5) trap(15);
+    if (!lazy(list[1], true) || lazy(d, false) || !lazy(list[2], false)) trap(15);
+    d.heap = u32.createArray(3);
+    d.heap[2] = 7;
+    u32 s = 0;
+    for (u32 h : d.heap) s += h;
+    if (s != 7 || d.heap.len != 3) trap(15);
+    d.name = "dee";
+    if (d.name.len != 3 || d.name[0] != 'd') trap(15);
+    list[1] = list[2];
+    if (list[1].v() != 3) trap(15);
+    switch (list[1].v()) { case 3: s = 1; default: s = 2; }
+    if (s != 1) trap(15);
+    if (list[1].v() + list[2].v() * 2 != 9) trap(15);
+    trap(0);
+}

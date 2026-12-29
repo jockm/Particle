@@ -659,6 +659,11 @@ class Parser {
           "${t.loc}: 'struct' is deprecated; use 'type ${ahead(1).val} { ... }' instead");
     }
 
+    // interface Name { u32 area(); Loc loc; Other; }
+    if (peek().val == 'interface' && peek().type == 'IDENT' && ahead(1).type == 'IDENT' && ahead(2).val == '{') {
+      return _parseInterface();
+    }
+
     if (peek().val == 'type' &&
         ahead(1).type == 'IDENT' &&
         ['{', '='].contains(ahead(2).val)) {
@@ -1372,6 +1377,52 @@ class Parser {
       _noSelectContinue(n.thenBody);
       if (n.elseBody != null) _noSelectContinue(n.elseBody!);
     }
+  }
+
+  TypeDefNode _parseInterface() {
+    final at = consume();
+    final name = consume('IDENT').val;
+    consume('PUNCT', '{');
+    final fields = <FieldDecl>[];
+    final methods = <FuncDeclNode>[];
+    while (peek().val != '}' && peek().type != 'EOF') {
+      final first = peek();
+      if (const {'pub', 'static', 'inline', 'const', 'asm', 'task'}.contains(first.val)) {
+        throw CompileError(first.val == 'pub'
+            ? "${first.loc}: leave out 'pub': whoever can use an interface can use all of it"
+            : "${first.loc}: '${first.val}' can't be in an interface, which has methods and fields");
+      }
+      // A method ends with `);`, or with a body that it can't have
+      var end = pos;
+      while (tokens[end].val != ';' && tokens[end].val != '{' && tokens[end].type != 'EOF') {
+        end++;
+      }
+      if (tokens[end - 1].val != ')') {
+        _parseField(fields);
+        continue;
+      }
+      var open = end - 1, depth = 0;
+      for (; open > pos; open--) {
+        if (tokens[open].val == ')') depth++;
+        if (tokens[open].val == '(' && --depth == 0) break;
+      }
+      final named = tokens[open - 1];
+      if (tokens[end].val == '{') {
+        throw CompileError("${named.loc}: a method of an interface has no body here; each type has its own");
+      }
+      if (tokens[open - 2].val == '.') {
+        throw CompileError("${named.loc}: a method of an interface is written without a type: '${named.val}(...)'");
+      }
+      final m = _parseTopLevel();
+      if (m is! FuncDeclNode) throw CompileError("${first.loc}: expected a method, such as 'u32 area();'");
+      methods.add(m..loc = named.loc);
+    }
+    consume('PUNCT', '}');
+    if (peek().val == ';') consume('PUNCT', ';');
+    knownTypes.add(name);
+    return TypeDefNode(name, fields)
+      ..methods = methods
+      ..loc = at.loc;
   }
 
   BlockNode parseBlock() {

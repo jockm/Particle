@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-761. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-757 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-760 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -241,6 +241,8 @@ Order: template functions first, then generic types, then iterators (below), the
 
 **Iterators** (step AT 3.2b). **Built**, tested on the Mac (29 December 2026): the guide's [3.20](action-language-guide.md#320-loops-over-arrays-and-other-containers). `for (T x : a)` walks an array, a slice or a string, and `for (K k, V v : table)` gives the index or key too (AT-754). A type is walked by its methods `iterBegin()`, `iterNext(at)`, `iterValue(at)` and, for the key, `iterKey(at)`; the loop itself keeps the place, a number or a reference (AT-755). So there is no iterator object, as Java has: a function can't return one in place, and one on the heap would have to be freed. What this can't do is keep an iterator or pass it on; if the libraries turn out to need that, it can be added beside it.
 
+**Interfaces** (step AT 3.3). **Built** (29 December 2026): the guide's [3.21](action-language-guide.md#321-interfaces). Any type that has the methods and fields fits, and doesn't say so (AT-758); an interface can be made of others (AT-759); nothing in one is written `pub` (AT-760). A value is two words, the reference and the address of the type's table for the interface. The table also has the type's number, which the type switch ([4.7](#47-what-else-the-port-needs)) compares.
+
 ### 4.5 `defer`
 
 **Built** (AT 1.5, 27 December 2026, and `onerror` in AT 2.4, 28 December 2026): the guide's [3.6](action-language-guide.md#36-statements). Added to the plan below: a reference that `onerror` destroys comes back to the caller empty, and an `onerror` that no `return` can run is an error.
@@ -327,12 +329,12 @@ These were found by reading the Dart tools. They aren't on the original list, bu
 ```c
 type Loc { u32 file; u32 line; u32 col; };
 
-interface Expr { pub Loc loc; }          // every expression node has a loc
+interface Expr { Loc loc; }          // every expression node has a loc
 
-type Literal { pub Loc loc; u32 value; };
-type Name    { pub Loc loc; string id[64]; };
-type Binary  { pub Loc loc; u8 op; ref Expr left; ref Expr right; };
-type Call    { pub Loc loc; ref Expr callee; Exprs args; };
+type Literal { Loc loc; u32 value; };
+type Name    { Loc loc; string id[64]; };
+type Binary  { Loc loc; u8 op; ref Expr left; ref Expr right; };
+type Call    { Loc loc; ref Expr callee; Exprs args; };
 type Exprs = [T = Expr] List;            // a generic type is used by its alias (4.4)
 
 // building: a Binary becomes an Expr when it is stored as one
@@ -767,5 +769,8 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-755 | (29 December 2026) A type that `for` can walk has the methods `iterBegin()`, `iterNext(at)` and `iterValue(at)`, and `iterKey(at)` for the key; the loop keeps the place |
 | AT-756 | (29 December 2026) The loop variable is as a parameter: a number is a copy, a value of a user-defined type a reference to the item; it can't be given another value |
 | AT-757 | (29 December 2026) The container can't be destroyed, resized or replaced by name inside its loop; its methods may change it, with no check at run time |
+| AT-758 | (29 December 2026) A type doesn't say that it fits an interface: any type with the methods and fields fits, checked where a value is given to the interface; the error names what is missing |
+| AT-759 | (29 December 2026) An interface can be made of others, by naming them in it: `interface File { Reader; Writer; void close(); }`; its values can be given to each of them |
+| AT-760 | (29 December 2026) `pub` is never written in an interface: whoever can use it can use everything in it, and `pub interface` says whether other packages can |
 
-Open: AT-758 to AT-760, on interfaces (step AT 3.3; asked 29 December 2026).
+No questions are open.

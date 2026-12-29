@@ -797,6 +797,91 @@ void main() {
     await c.close();
   });
 
+  test('interfaces: hover, definition, completion and symbols', () async {
+    const text = '''// What can be drawn.
+interface Shape {
+    // Its size.
+    u32 area();
+    u32 id;
+}
+interface Named {
+    Shape;
+    string label(u32 most);
+}
+type Square { u32 side; u32 id; }
+u32 Square.area() { return this.side * this.side; }
+type Row { ref Shape first; ref Shape all[4]; }
+ref Shape global[3];
+
+Shape bigger(Shape a, Shape b) { if (a.area() > b.area()) return a; return b; }
+
+void main() {
+    Square s = {side: 2};
+    Row row;
+    Shape shape = bigger(s, s);
+    row.all[1] = Square.create(side: 3);
+    global[2] = Square.create(side: 4);
+    u32 x = shape.area() + shape.id;
+    row.first = shape;
+}
+''';
+    final c = await TestClient.start({});
+    expect(await c.open('main.act', text), isEmpty);
+    Future<String> hover(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      return asMap(asMap(await c.result('textDocument/hover', c.at('main.act', l, ch)))['contents'])['value'] as String;
+    }
+
+    Future<int> definition(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      final loc = asMap(await c.result('textDocument/definition', c.at('main.act', l, ch)));
+      return asMap(asMap(loc['range'])['start'])['line'] as int;
+    }
+
+    Future<List<String>> complete(String needle, int offset) async {
+      final (l, ch) = find(text, needle, offset);
+      final got = await c.result('textDocument/completion', c.at('main.act', l, ch));
+      return [for (final i in (got is List ? got : asMap(got)['items'] as List)) asMap(i)['label'] as String];
+    }
+
+    final shown = {
+      for (final (n, o) in [
+        ('Shape shape', 0), ('Named {', 0), ('shape.area', 6), ('shape.id', 6), ('shape;', 0), ('row.first', 4),
+        ('row.all', 4), ('global[2]', 0), ('Row row', 0), ('bigger(s', 0),
+      ])
+        n: await hover(n, o)
+    };
+    expect(shown['Shape shape'], contains('interface Shape {\n    u32 area();\n    u32 id;\n}'));
+    expect(shown['Shape shape'], contains('What can be drawn.'));
+    expect(shown['Named {'], contains('interface Named {\n    Shape;\n    string label(u32 most);\n}'));
+    expect(shown['shape.area'], contains('u32 Shape.area()'));
+    expect(shown['shape.area'], contains('Its size.'));
+    expect(shown['shape.id'], contains('u32 id'));
+    expect(shown['shape;'], contains('Shape shape'));
+    expect(shown['row.first'], contains('ref Shape first'));
+    expect(shown['row.all'], contains('ref Shape all'));
+    expect(shown['global[2]'], contains('ref Shape global[3]'));
+    expect(shown['Row row'], contains('ref Shape first;'));
+    expect(shown['bigger(s'], contains('Shape bigger(Shape a, Shape b)'));
+    for (final e in shown.entries) {
+      expect(e.value, isNot(contains('~')), reason: e.key);
+    }
+    expect(await definition('Shape shape'), equals(1));
+    expect(await definition('shape.area', 6), equals(3));
+    expect(await definition('shape.id', 6), equals(4));
+    final labels = await complete('shape.area', 6);
+    expect(labels, containsAll(['area', 'id']));
+    expect(labels.where((x) => x.contains('~') ), isEmpty);
+    expect((await complete('bigger(s', 0)).where((x) => x.contains('~') || x.startsWith('__')), isEmpty);
+    final syms = await c.result('textDocument/documentSymbol', {
+      'textDocument': {'uri': c.uri('main.act')}
+    }) as List;
+    expect([for (final s in syms) asMap(s)['name']],
+        equals(['Shape', 'Named', 'Square', 'Square.area', 'Row', 'global', 'bigger', 'main']));
+    expect([for (final s in asMap(syms.first)['children'] as List) asMap(s)['name']], equals(['area', 'id']));
+    await c.close();
+  });
+
   group('modules', () {
     final prelude = File('${Directory.current.path}/../../../lib/string.act').readAsStringSync();
     final integerPrelude = File('${Directory.current.path}/../../../lib/integer.act').readAsStringSync();

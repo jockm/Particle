@@ -133,6 +133,7 @@ List<Token> rewritePackageTokens(List<Token> tokens,
   // Brace depths at which a `type Name {` body was opened
   final typeBodies = <int>[];
   var depth = 0;
+  var interfaceBody = false;
 
   for (var i = 0; i < tokens.length; i++) {
     final t = tokens[i];
@@ -144,7 +145,8 @@ List<Token> rewritePackageTokens(List<Token> tokens,
       // type Name {   (out ends with: type, Name)
       final opens = out.length >= 2 ? out[out.length - 2] : null;
       if (opens?.val == 'type' && opens?.type == 'KEYWORD' ||
-          depth == 1 && opens?.val == 'error' && opens?.type == 'IDENT') {
+          depth == 1 && (opens?.val == 'error' || opens?.val == 'interface') && opens?.type == 'IDENT') {
+        interfaceBody = opens?.val == 'interface';
         typeBodies.add(depth);
       }
       out.add(t);
@@ -195,7 +197,8 @@ List<Token> rewritePackageTokens(List<Token> tokens,
       final inTypeBody = typeBodies.isNotEmpty && typeBodies.last == depth;
       final afterType = prev != null &&
           (prev.type == 'IDENT' || (prev.type == 'KEYWORD' && _typeKeywords.contains(prev.val)));
-      if (inTypeBody && afterType) {
+      // and a method's name in an interface comes before its parameters
+      if (inTypeBody && (afterType || interfaceBody && next?.val == '(' && prev != null && !const {'{', ';'}.contains(prev.val))) {
         out.add(t);
         continue;
       }

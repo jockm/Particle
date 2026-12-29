@@ -356,7 +356,7 @@ extension _CreateValues on Checker {
             throw CompileError("'${path.join('.')}' is a reference, so it cannot be 0; "
                 'leave it out, and it starts empty');
           }
-          if (k != _Kind.reference || cleanName(_getExprType(v).$1) != slot.type) {
+          if (k != _Kind.reference || cleanName(_getExprType(v).$1) != slot.type && !_asInterface.contains(v)) {
             throw CompileError("'${path.join('.')}' is a reference to a '${slot.type}', "
                 'not the ${_kindWords(k, v)}');
           }

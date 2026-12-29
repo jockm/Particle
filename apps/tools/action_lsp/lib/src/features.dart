@@ -9,7 +9,7 @@ import 'symbols.dart';
 
 const _keywords = [
   'asm', 'break', 'case', 'const', 'continue', 'default', 'defer', 'else', 'enum', 'error',
-  'extern', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'onerror', 'package', 'pub', 'ref', 'return',
+  'extern', 'fast', 'fn', 'for', 'if', 'import', 'inline', 'interface', 'onerror', 'package', 'pub', 'ref', 'return',
   'sizeof', 'static', 'switch', 'task', 'type', 'verify', 'void', 'volatile', 'while',
 ];
 
@@ -383,13 +383,13 @@ class Features {
         buf.write(_code(_typeDecl(s)));
         buf.write(_madeFrom((s.decl as TypeDefNode).madeFor));
         final st = info?.types[s.key];
-        if (st != null) buf.write('Size ${st.size} bytes, aligned to ${st.align}.\n');
+        if (st != null && !_isInterface(s)) buf.write('Size ${st.size} bytes, aligned to ${st.align}.\n');
       case SymKind.field:
         final decl = s.decl;
         var t = s.type ?? '?';
         if (decl is FieldDecl) {
           final of = decl.enumName ?? decl.type;
-          t = decl.isPtr && !decl.isArrayRef ? 'ref $of' : of;
+          t = decl.isPtr && !decl.isArrayRef || decl.isRefArray || isInterfaceItem(of) ? 'ref ${withoutItem(of)}' : of;
         }
         final dims = s.isArray && decl is FieldDecl && decl.isArrayRef ? '[]' : '';
         buf.write(_code('$t ${s.name}$dims'));
@@ -479,7 +479,7 @@ class Features {
       final dims = d.dimExprs.isNotEmpty
           ? (d.arrayDims != null ? d.arrayDims!.map((n) => '[$n]').join() : '[...]')
           : (d.isPtr ? '[]' : '');
-      return '${d.isFast ? 'fast ' : ''}${d.isVolatile && d.boundAddr == null ? 'volatile ' : ''}${s.type} ${s.name}$dims'
+      return '${d.isFast ? 'fast ' : ''}${d.isVolatile && d.boundAddr == null ? 'volatile ' : ''}${d.isRefArray || isInterfaceItem(d.typeName) ? 'ref ' : ''}${s.type} ${s.name}$dims'
           '${d.boundAddr != null ? ' @ 0x${d.boundAddr!.toRadixString(16).toUpperCase()}' : ''}';
     }
     return '${s.type ?? '?'} ${s.name}${s.isArray ? '[]' : ''}';
@@ -492,11 +492,11 @@ class Features {
     return isPtr ? '$t[]' : '$t';
   }
 
-  String _signature(Sym s) {
+  String _signature(Sym s, {bool short = false}) {
     final f = s.decl as FuncDeclNode;
     final params = [
       for (final p in f.asWritten?.$3 ?? f.params)
-        if (p.name != 'this') '${p.chanType?.written ?? p.enumName ?? p.type} ${p.name}${p.isOpenArr ? '[]' : ''}'
+        if (p.name != 'this' && !p.name.contains('~')) '${p.isRefArray ? 'ref ' : ''}${p.chanType?.written ?? p.enumName ?? p.type} ${p.name}${p.isOpenArr ? '[]' : ''}'
     ].join(', ');
     if (f.isTask) return 'task ${s.name}($params)';
     if (f.trapExpr != null) {
@@ -513,15 +513,18 @@ class Features {
       if (f.isInline) 'inline',
       if (typeParams != null) '[${typeParams.map((p) => baseName(p.val)).join(', ')}]',
     ].join(' ');
-    return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retEnum ?? f.asWritten?.$1 ?? f.retType, f.asWritten?.$2 ?? f.retPtr)} ${s.displayName}($params)';
+    return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retEnum ?? f.asWritten?.$1 ?? f.retType, f.asWritten?.$2 ?? f.retPtr)} ${short ? s.name : s.displayName}($params)';
   }
 
   String _typeDecl(Sym s) {
     final info = index.info?.types[s.key];
     final rows = <String>[];
+    final isInterface = _isInterface(s);
     for (final f in s.children) {
+      if (f.decl is FuncDeclNode) rows.add('    ${_signature(f, short: true)};');
+      if (f.decl is! FieldDecl) continue;
       final d = f.decl as FieldDecl;
-      String text;
+      var text = '';
       if (d.isEmbedded) {
         text = '${d.type};';
       } else if (d.isArrayRef) {
@@ -529,22 +532,23 @@ class Features {
       } else if (d.isPtr) {
         text = 'ref ${d.type} ${d.name};';
       } else {
+        if (d.isRefArray || isInterfaceItem(d.type)) text = 'ref ';
         final dim = info?.fields[d.name]?.dim;
         final dims = dim is int
             ? '[$dim]'
             : dim is List<int>
                 ? dim.map((n) => '[$n]').join()
                 : '';
-        text = '${d.type} ${d.name}$dims;';
+        text += '${withoutItem(d.type)} ${d.name}$dims;';
       }
       final fi = info?.fields[d.name];
       final sz = fi == null ? null : _fieldSize(fi);
       final comment = fi == null ? '' : '  // offset ${fi.offset}${sz != null ? ', $sz bytes' : ''}';
-      rows.add('    ${text.padRight(24)}$comment');
+      rows.add(isInterface ? '    $text' : '    ${text.padRight(24)}$comment');
     }
     final g = index.program.generics[s.key];
     final params = g != null && identical(g.proto, s.decl) ? '[${g.typeParams.map((p) => baseName(p.val)).join(', ')}] ' : '';
-    return '${params}type ${s.name} {\n${rows.join('\n')}\n}';
+    return '${params}${isInterface ? 'interface' : 'type'} ${s.name} {\n${rows.join('\n')}\n}';
   }
 
   // ----------------------------------------------------------- definition
@@ -695,7 +699,8 @@ class Features {
       case SymKind.function || SymKind.task || SymKind.prototype:
         add(s.name, _ciFunction, _signature(s), s.doc);
       case SymKind.type:
-        add(s.name, _ciStruct, 'type', s.doc);
+        final isInterface = _isInterface(s);
+        add(s.name, isInterface ? _ciInterface : _ciStruct, isInterface ? 'interface' : 'type', s.doc);
       case SymKind.alias:
         add(s.name, _ciTypeParameter, 'type ${s.name} = ${s.type}', s.doc);
       case SymKind.functionType:
@@ -800,7 +805,8 @@ class Features {
         final seen = <String>{};
         void fieldsOf(Sym t) {
           for (final f in t.children) {
-            final d = f.decl as FieldDecl;
+            final d = f.decl;
+            if (d is! FieldDecl) continue;
             if (d.isEmbedded) {
               final inner = index.globals[d.type];
               if (inner != null) fieldsOf(inner);
@@ -900,7 +906,7 @@ class Features {
         if (cs < start || end < ce) continue;
         children.add({
           'name': c.name,
-          'kind': c.kind == SymKind.field ? _skField : _skEnumMember,
+          'kind': c.kind == SymKind.field ? _skField : c.kind == SymKind.method ? _skMethod : _skEnumMember,
           if (c.type != null) 'detail': sourceName(c.type!),
           'range': rangeJson(cs, ce),
           'selectionRange': rangeJson(cs, ce),
@@ -909,7 +915,7 @@ class Features {
     }
     return {
       'name': s.displayName,
-      'kind': _symbolKind(s.kind),
+      'kind': s.kind == SymKind.type && _isInterface(s) ? _skInterface : _symbolKind(s.kind),
       if (_detail(s) != null) 'detail': sourceName(_detail(s)!),
       'range': rangeJson(start, end),
       'selectionRange': rangeJson(sel.start, sel.end),
@@ -929,9 +935,11 @@ class Features {
         _ => null,
       };
 
+  static bool _isInterface(Sym s) => (s.decl as TypeDefNode).methods != null;
+
   int _symbolKind(SymKind k) => switch (k) {
         SymKind.function || SymKind.task || SymKind.trapHandler || SymKind.prototype => 12,
-        SymKind.method => 6,
+        SymKind.method => _skMethod,
         SymKind.type => 23,
         SymKind.field => _skField,
         SymKind.alias => 26,
@@ -944,7 +952,9 @@ class Features {
 }
 
 // LSP SymbolKind and CompletionItemKind values
+const _skMethod = 6;
 const _skField = 8;
+const _skInterface = 11;
 const _skEnumMember = 22;
 const _ciMethod = 2;
 const _ciFunction = 3;

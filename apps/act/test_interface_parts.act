@@ -1,0 +1,110 @@
+// Interfaces made of others, with generic types, loops, lambdas, defer and
+// expression trees (AT-758 to AT-760; Documentation/road_to_action_tools.md,
+// 4.4; the guide's 3.21)
+
+import "string.act";
+interface Writer { u32 write(string text); }
+interface Reader { (u32, bool) read(); }
+interface File { Reader; Writer; void close(); }
+interface Any { }
+type Mem { u32 count; u32 at; bool closed; }
+u32 Mem.write(string text) { this.count += text.len; return text.len; }
+(u32, bool) Mem.read() { this.at++; return (this.at, this.at < 4); }
+void Mem.close() { this.closed = true; }
+type Null { u8 x; }
+u32 Null.write(string text) { return 0; }
+
+interface Expr { u32 value(); u32 depth(); }
+type Lit { u32 v; }
+type Bin { u8 op; ref Expr left; ref Expr right; }
+u32 Lit.value() { return this.v; }
+u32 Lit.depth() { return 1; }
+u32 Bin.value() { if (this.op == '+') return this.left.value() + this.right.value(); return this.left.value() * this.right.value(); }
+u32 Bin.depth() { u32 a = this.left.depth(); u32 b = this.right.depth(); if (b > a) a = b; return a + 1; }
+u32 freed = 0;
+void Lit.destroy() { freed++; }
+void Bin.destroy() { this.left.destroy(); this.right.destroy(); freed += 10; }
+
+[T] type List { ref T items[]; u32 count; }
+static [T] List List.of(u32 n) { List l = List.create(); l.items = T.createArray(n); return l; }
+[T] void List.add(T v) { if (this.count == this.items.len) this.items.resize(this.count * 2); this.items[this.count] = v; this.count++; }
+[T] T List.get(u32 i) { return this.items[i]; }
+[T] (u32, bool) List.iterBegin() { return (0, this.count > 0); }
+[T] (u32, bool) List.iterNext(u32 at) { return (at + 1, at + 1 < this.count); }
+[T] T List.iterValue(u32 at) { return this.items[at]; }
+[T] void List.swap(u32 a, u32 b) { ref T held = this.items[a]; this.items[a] = this.items[b]; this.items[b] = held; }
+type Exprs = [T = Expr] List;
+
+interface Walk { (u32, bool) iterBegin(); (u32, bool) iterNext(u32 at); u32 iterValue(u32 at); }
+type Three { u32 a; }
+(u32, bool) Three.iterBegin() { return (0, true); }
+(u32, bool) Three.iterNext(u32 at) { return (at + 1, at < 2); }
+u32 Three.iterValue(u32 at) { return this.a + at; }
+
+type Link { u32 v; ref Expr e; ref Linked next; }
+interface Linked { Linked follow(); u32 num(); }
+Linked Link.follow() { return this.next; }
+u32 Link.num() { return this.v; }
+
+void hello(Writer w) { w.write("hello"); }
+Writer writerOf(File f) { return f; }
+File openMem() { return Mem.create(count: 100); }
+Writer direct() { return openMem(); }
+inline u32 twice(Expr e) { return e.value() * 2; }
+type Fn = fn(Expr) -> u32;
+u32 viaDefer(File f) { defer f.close(); if (f.write("ab") == 2) return 5; return 6; }
+u32 total(Walk w) { u32 t = 0; for (u32 x : w) t += x; return t; }
+bool same(Any a, Any b) { return a.sameAs(b); }
+
+void main() {
+    Mem m = Mem.create();
+    hello(m);
+    Null n;
+    hello(n);
+    if (m.count != 5) trap(15);
+    if (viaDefer(m) != 5 || !m.closed || m.count != 7) trap(15);
+    Writer w = writerOf(m);
+    w.write("xyz");
+    if (m.count != 10) trap(15);
+    Writer d = direct();
+    if (d.write("four") != 4) trap(15);
+    File f = openMem();
+    Writer part = f;
+    part.write("a");
+    File g = openMem();
+    hello(g);
+    u32 s = 0;
+    while (true) { (u32 v, bool more) = g.read(); s += v; if (!more) break; }
+    if (s != 10) trap(15);
+
+    Expr e = Bin.create(op: '+', left: Lit.create(v: 2), right: Bin.create(op: '*', left: Lit.create(v: 3), right: Lit.create(v: 4)));
+    if (e.value() != 14 || e.depth() != 3 || twice(e) != 28) trap(15);
+    Fn fv = fn(Expr x) -> u32 { return x.value() + 1; };
+    if (fv(e) != 15 || fv(Lit.create(v: 7)) != 8) trap(15);
+    e.destroy();
+    if (freed != 23) trap(15);
+
+    Exprs all = Exprs.of(1);
+    all.add(Lit.create(v: 1));
+    all.add(Lit.create(v: 2));
+    all.add(Bin.create(op: '+', left: Lit.create(v: 3), right: Lit.create(v: 4)));
+    all.swap(0, 2);
+    s = 0;
+    for (Expr x : all) s = s * 10 + x.value();
+    if (s != 721 || all.get(0).depth() != 2) trap(15);
+    Lit lits[3];
+    lits[1].v = 5;
+    s = 0;
+    for (Expr x : lits) s += x.value();
+    if (s != 5) trap(15);
+    Three t = {a: 10};
+    if (total(t) != 33) trap(15);
+
+    Link l1 = Link.create(v: 1);
+    Linked cur = Link.create(v: 2, next: l1);
+    s = 0;
+    while (cur.exists()) { s = s * 10 + cur.num(); cur = cur.follow(); }
+    if (s != 21) trap(15);
+    if (!same(m, m) || same(m, t)) trap(15);
+    trap(0);
+}

@@ -536,8 +536,8 @@ extension _CheckWalk on Checker {
         locals.containsKey(place.name) &&
         (_kindOf(place) == _Kind.record || arrayDims.containsKey(place.name) && !typeOf(place.name).refElems)) {
       throw CompileError("$what is a '${sourceName(ct)}', and '${_exprText(v)}' is stored in the function itself, "
-          "so it is gone when the function returns; make one with ${sourceName(ct)}.create(...), or declare "
-          "it 'ref ${sourceName(ct)}' for none");
+          "so it is gone when the function returns; make one with "
+          "${_isInterface(ct) ? '' : sourceName(ct)}.create(...), or declare it 'ref ${sourceName(ct)}' for none");
     }
   }
 
@@ -547,6 +547,7 @@ extension _CheckWalk on Checker {
     final w = cleanName(want);
     final (t, _) = _getExprType(e);
     final have = cleanName(t);
+    if (_asInterface.contains(e)) return;
     if (have == w || !structs.containsKey(w) && !(elements && structs.containsKey(have))) return;
     if (e is IntLitNode && e.val == 0) return;
     if (_errKinds.contains(w) && _errKinds.contains(have)) return;
@@ -1709,7 +1710,7 @@ extension _CheckWalk on Checker {
       return;
     }
     if (right is HeapAllocNode) {
-      if (cleanName(right.typeName) != elemT) {
+      if (cleanName(right.typeName) != elemT && !_asInterface.contains(right)) {
         throw CompileError(
             "Cannot assign instance of type '${cleanName(right.typeName)}' to $what, a reference to '$elemT'");
       }
@@ -1729,7 +1730,7 @@ extension _CheckWalk on Checker {
       }
     }
     final (rt, _) = _getExprType(right);
-    if (cleanName(rt) != elemT) {
+    if (cleanName(rt) != elemT && !_asInterface.contains(right)) {
       throw CompileError("Cannot assign type '${cleanName(rt)}' to $what, a reference to '$elemT'");
     }
   }
@@ -1804,7 +1805,7 @@ extension _CheckWalk on Checker {
       case _Kind.record:
       case _Kind.reference:
         throw CompileError("method '$mName' of '$sName' is not declared; "
-            "a method is declared as 'T $sName.$mName(...)'");
+            "${_isInterface(sName) ? "an interface's methods are in its '{ ... }'" : "a method is declared as 'T $sName.$mName(...)'"}");
       default:
         // Type.name(...) for a name that is not declared at all
         if (rcv is VarAccessNode && !_isVariableInScope(rcv.name) && !constants.containsKey(rcv.name) &&

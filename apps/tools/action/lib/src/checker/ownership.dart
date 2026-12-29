@@ -138,7 +138,7 @@ extension _Ownership on Checker {
 
   /// `n.f = rhs` for a reference field: the value must be a reference.
   void _checkRefFieldAssignment(MemberAccessNode target, FieldInfo f, AstNode rhs) {
-    final what = "reference field '${target.member}'";
+    final what = target.member == _itemField ? _storedRefName(target)! : "reference field '${target.member}'";
     if (f.isArrayRef) {
       if (rhs is HeapArrayAllocNode && cleanName(rhs.typeName) != cleanName(f.type)) {
         throw CompileError(
@@ -502,7 +502,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     if (r == null) return s;
     var out = s;
     for (var k = 0; k < r.at.length; k++) {
-      final to = call.args[call.args.length - r.at.length + k];
+      final to = call.args[call.args.length - (g._argsAfterErrors[call] ?? 0) - r.at.length + k];
       if (to is! VarAccessNode || !s.errs.containsKey(to.name) || summaries['$key!${r.at[k]}'] != true) continue;
       if (identical(out, s)) out = s.copy();
       out.links[(name, to.name)] = (_refValid, s.states[name]!);
@@ -539,7 +539,8 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     }
     var out = s;
     final n = g._results(call)?.at.length ?? 0;
-    for (final a in call.args.sublist(call.args.length - n)) {
+    final end = call.args.length - (g._argsAfterErrors[call] ?? 0);
+    for (final a in call.args.sublist(end - n, end)) {
       final to = _errVar(a, out);
       if (to != null) out = out.withErr(to, _errIsNone | _errIsOne);
     }

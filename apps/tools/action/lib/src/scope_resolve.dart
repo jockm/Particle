@@ -23,6 +23,13 @@ import 'errors.dart';
 /// Marks the internal names [resolveBlockScopes] makes.
 const internalNameMark = '~';
 
+/// The record that an element of an array of interfaces is in memory is
+/// `Shape~item`; what a program writes for it is `ref Shape`.
+const interfaceItem = '~item';
+bool isInterfaceItem(Object? type) => type is String && type.endsWith(interfaceItem);
+String withoutItem(String type) =>
+    isInterfaceItem(type) ? type.substring(0, type.length - interfaceItem.length) : type;
+
 final _internalSuffix = RegExp(r'~\d+');
 
 /// The parameter types of an overload's own name (`Integer.min~~u8.u8`).

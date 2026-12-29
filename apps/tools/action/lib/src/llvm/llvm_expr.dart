@@ -774,6 +774,22 @@ extension _LlvmExpressions on LlvmGen {
   /// Runs the type's own `destroy` on the value at [p], or on each element of
   /// the heap array at [p], before its memory is freed (AT-738).
   void _genOwnDestroy(HeapFreeNode n, String p) {
+    final table = n.table;
+    if (table != null) {
+      // Of an interface: the one its table has, if any
+      final t = _val('load ptr, ptr ${_slots[table]}');
+      final f = _val('load ptr, ptr ${_offset(t, '8')}');
+      final has = _val('icmp ne ptr $f, null');
+      final run = _newBlock('destroy.own'), end = _newBlock('destroy.none');
+      _terminator('br i1 $has, label %$run, label %$end');
+      _body.add('$run:');
+      _terminated = false;
+      _ins('call void $f(ptr $p)');
+      _terminator('br label %$end');
+      _body.add('$end:');
+      _terminated = false;
+      return;
+    }
     final type = cleanName(_getExprType(n.expr).$1);
     final (_, embedOffset) = _resolveMethod(type, 'destroy');
     void run(String at) =>
@@ -939,11 +955,38 @@ extension _LlvmExpressions on LlvmGen {
       return _callResult(ret, 'call $ret ${fp.v}(${args.join(', ')})',
           fnTypes.containsKey(fnT) ? fnTypes[fnT]!.$2 : 'u32', false);
     }
+    if (expr.name.startsWith(_tableIn) || expr.name.startsWith(_fieldIn)) return _interfacePart(expr);
+    if (_interfaceSlots.containsKey(expr.name)) return _interfaceCall(expr);
     final sig = funcSignatures[expr.name]!;
     if (sig.isExtern) return _externCall(expr, sig);
     final ret = _retType(sig.retType, sig.retPtr);
     final args = _argList(expr.args, sig.params);
     return _callResult(ret, 'call $ret ${_fnName(expr.name)}(${args.join(', ')})', sig.retType, sig.retPtr);
+  }
+
+  /// The table in a table, or where a field of an interface's value is.
+  _V _interfacePart(CallNode e) {
+    final isTable = e.name.startsWith(_tableIn);
+    final slot = int.parse(e.name.substring((isTable ? _tableIn : _fieldIn).length).split('~').first);
+    final args = [for (final a in _argList(e.args, funcSignatures[e.name]!.params)) a.split(' ').last];
+    final word = _offset(args.last, '${slot * 8}');
+    if (isTable) return _V(_val('load ptr, ptr $word'), 'ptr');
+    final at = _val('load i64, ptr $word');
+    return _V(_val('getelementptr i8, ptr ${args.first}, i64 $at'), 'ptr');
+  }
+
+  /// A call of an interface's method: the last argument is the value's table.
+  _V _interfaceCall(CallNode e) {
+    final sig = funcSignatures[e.name]!;
+    final table = e.args.last;
+    final late_ = _isSimpleTable(table);
+    String load() => _conv(_expr(table), 'ptr').v;
+    final before = late_ ? null : load();
+    final args = _argList(e.args.sublist(0, e.args.length - 1), sig.params.sublist(0, sig.params.length - 1));
+    final t = before ?? load();
+    final f = _val('load ptr, ptr ${_offset(t, '${_interfaceSlots[e.name]! * 8}')}');
+    final ret = _retType(sig.retType, sig.retPtr);
+    return _callResult(ret, 'call $ret $f(${args.join(', ')})', sig.retType, sig.retPtr);
   }
 
   _V _callResult(String ret, String call, Object retType, bool retPtr) {

@@ -63,7 +63,7 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 3.1b Steps in `for` loops, and counting down (AT-749, AT-750); tested on the Mac (29 Dec 2026).
     - [x] AT 3.2 Generic types (AT-751, AT-752, AT-753); tested on the Mac (29 Dec 2026).
     - [x] AT 3.2b Iterators: `for` over arrays, strings and types (AT-754 to AT-757); tested on the Mac (29 Dec 2026).
-    - [ ] (ACTIVE.md) AT 3.3 Interfaces.
+    - [ ] (ACTIVE.md) AT 3.3 Interfaces (AT-758, AT-759, AT-760); built, not tested on the Mac yet.
     - [ ] AT 3.4 The type switch, on an interface's type and an `Err`'s kind.
     - [ ] AT 3.5 `u64` and `s64` on Particle.
     - [ ] The documents' check at the end of phase 3 (PM-761).
