@@ -526,10 +526,10 @@ Important POSIX gaps to document honestly in the wrapper:
 - [~] Phase 2: Minimal C++ backend + MC layer (sources written 29 Dec 2026; needs LLVM 23.1.5 source checkout to compile and run `llvm-mc` tests)
   - Target registration notes and relocation list in `llvm/patches/README.md`.
   - `TargetInfo`, `MCTargetDesc`, `AsmParser`, `Disassembler`, `ELFObjectWriter`, `InstPrinter`, `MCCodeEmitter`, `AsmBackend`, and `llvm/test/mc/` tests.
-- [ ] Phase 3: CodeGen + `lld` + `clang`
-  - ISel lowering, frame lowering, branch relaxation, relocations.
-  - `compiler-rt` basics (`i64`, soft mul/div, `memcpy`/`memset`).
-  - `llvm-lit` codegen FileCheck tests.
+- [~] Phase 3: CodeGen + `lld` + `clang` (sources written 29 Dec 2026; needs LLVM 23.1.5 source checkout to compile and run `llc` tests; `i64` pair convention to be aligned after AT 3.5)
+  - `TargetMachine`, `Subtarget`, `RegisterInfo`, `FrameLowering`, `InstrInfo`, `ISelLowering`, `ISelDAGToDAG`, `MCInstLower`, `AsmPrinter`, `BranchRelaxation`.
+  - `clang` and `lld` integration notes in `llvm/patches/README.md`.
+  - Freestanding `compiler-rt` `memops.c` (`memcpy`, `memset`, `memmove`) and `llvm/test/codegen/` tests.
 - [ ] Phase 4: Wrapper commands & bare-metal programs
   - `./plbuild` and `make/llvm_backend.mk`.
   - `particle_bare.ld`, `crt0_bare.S`, `particle_bare.h`.

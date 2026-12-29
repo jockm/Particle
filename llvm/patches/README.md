@@ -72,3 +72,33 @@ ninja -C build-particle llvm-mc llvm-objdump llvm-readobj
 build-particle/bin/llvm-mc -triple=particle-none-elf -show-encoding llvm/test/mc/basic.s
 build-particle/bin/llvm-mc -triple=particle-none-elf -show-encoding llvm/test/mc/two_word.s
 ```
+
+## 5. `clang` integration (Phase 3)
+
+- `clang/lib/Basic/Targets/Particle.h` + `Particle.cpp`:
+  - Data layout: `"e-m:e-p:32:32-i32:32-n32-S32"`
+  - Predefined macros: `__particle__` (always), `__particleman__` (when OS is
+    `particleman`)
+  - Pointer / `int` / `long`: 32-bit; `long long`: 64-bit; `double`: 64-bit
+    (soft-float via `compiler-rt`)
+  - Register names: `r0`-`r15`, aliases `zero`, `lr`, `sp`
+- `clang/lib/Driver/ToolChains/`: add bare-metal / ParticleMan toolchain
+  wiring (`-mcpu`, `-nostdlib`, linker script selection).
+
+## 6. `lld` ELF target integration (Phase 3)
+
+- Add `lld/ELF/Arch/Particle.cpp` and register `EM_PARTICLE` in `Target.cpp`:
+  - `R_PARTICLE_32`: write 32-bit `val`
+  - `R_PARTICLE_BR_FWD4` / `BACK4`: 4-bit halfword displacement
+  - `R_PARTICLE_BR_FWD8` / `BACK8`: 8-bit halfword displacement
+  - `R_PARTICLE_BR_16`: 16-bit signed halfword displacement (relative to branch PC)
+  - `R_PARTICLE_PCREL_16`: 16-bit signed byte displacement (relative to `LEA` PC)
+  - `R_PARTICLE_ABS_B0..B3`: byte-select absolute address patches for
+    `LDI8` + `PUSH8`
+
+## 7. Run Phase 3 CodeGen tests
+
+```sh
+build-particle/bin/llc -mtriple=particle-none-elf llvm/test/codegen/alu.ll -o -
+build-particle/bin/llc -mtriple=particle-none-elf llvm/test/codegen/control_flow.ll -o -
+```

@@ -20,9 +20,36 @@ tablegen(LLVM ParticleGenSubtargetInfo.inc       -gen-subtarget)
 
 add_public_tablegen_target(ParticleCommonTableGen)
 
+add_llvm_target(ParticleCodeGen
+  ParticleAsmPrinter.cpp
+  ParticleBranchRelaxation.cpp
+  ParticleFrameLowering.cpp
+  ParticleISelDAGToDAG.cpp
+  ParticleISelLowering.cpp
+  ParticleInstrInfo.cpp
+  ParticleMCInstLower.cpp
+  ParticleRegisterInfo.cpp
+  ParticleSubtarget.cpp
+  ParticleTargetMachine.cpp
+
+  LINK_COMPONENTS
+  AsmPrinter
+  CodeGen
+  CodeGenTypes
+  Core
+  MC
+  ParticleDesc
+  ParticleInfo
+  SelectionDAG
+  Support
+  Target
+  TargetParser
+
+  ADD_TO_COMPONENT
+  Particle
+)
+
 add_subdirectory(AsmParser)
 add_subdirectory(Disassembler)
 add_subdirectory(MCTargetDesc)
 add_subdirectory(TargetInfo)
-
-# add_llvm_target(ParticleCodeGen ...C++ sources...) is added in Phase 3.
