@@ -297,7 +297,76 @@ and TLB. There is **no hardware cache coherence** in v1.
 
 ---
 
-## 10. Phased Implementation Roadmap
+## 10. Tooling, Compiler, Debugger, and Binary Format Changes
+
+All tool changes are **opt-in** so non-MMU builds stay byte-identical
+(`working_rules.md`, rule 2).
+
+### `pasm` (Assembler)
+- **New mnemonics & symbols:** `CRRD`, `CRWR`, `SRET`, `TLBI.ALL`, `TLBI.ASID`,
+  `TLBI.VA`, and symbolic CR names (`SSTATUS`, `STVEC`, `SEPC`, `SCAUSE`,
+  `STVAL`, `SATP`, `SSCRATCH`, `MMU_CTRL`).
+- **Gating:** Behind an opt-in flag/directive (e.g., `--mmu`) so legacy code
+  and hand-written benchmarks are unchanged. Emit a lint warning or error if
+  privileged instructions are assembled without it.
+- **Section separation for W^X:** Emit distinct, page-aligned (`4096`-byte)
+  regions for code (**RX**), read-only data (**R**, e.g., string literals,
+  `const` tables), and writable data/BSS (**RW**, **NX**). Jump tables
+  (`JTBL`) stay in **RX** or **R** so they are never writable at runtime.
+
+### Action Compiler (`action`) and `action_llvm`
+- **Target/feature flag:** Add an opt-in MMU/v2 trap target flag (e.g.,
+  `--mmu`) so existing non-MMU code generation is unchanged.
+- **Trap & `MBOX` handlers:** When targeting `STVEC`/`SCAUSE`/`SEPC`, emit
+  supervisor prologues/epilogues using `CRRD`/`CRWR`, `SSCRATCH`, and `SRET`
+  (leaving `R14` untouched) instead of the legacy `0x0000_0100` stride table
+  and `RETI`.
+- **Supervisor intrinsics:** Add `crRead(id)`, `crWrite(id, val)`, `sret()`,
+  `tlbiAll()`, `tlbiAsid(asid)`, and `tlbiVa(va)` for OS kernel code written
+  in Action (guarded for Particle / supervisor use so `action_llvm` host
+  builds keep compiling cleanly).
+- **W^X code layout:** Group generated code, read-only constants/strings, and
+  mutable globals into separate sections so the OS loader can map them `RX`,
+  `R`, and `RW` (NX).
+- **User-mode hygiene:** Ensure standard user programs never emit privileged
+  instructions (`DI`, `EI`, `HALT`, `CR*`, `SRET`, `TLBI`).
+
+### Binary Format (`PmImageHeader` / `PART`) and `pbuild`
+- **Today:** `PmImageHeader` is 68 bytes (`PmImageFormatVersion = 1`,
+  `PmAbiVersion = 2`) describing one flat image loaded at
+  `PmWorkerProgramBase` (`0x1000`).
+- **What changes for W^X / NX:** The OS loader must know the page-aligned
+  boundaries and permissions of each segment before setting up PTEs. Add a
+  backward-compatible **`PmImageFormatVersion = 2`** (keeping v1 loadable for
+  non-MMU builds) with:
+  - A small **segment table** (each entry: file offset, virtual address,
+    file size, memory size including BSS, and flags `R`/`W`/`X`/`U`).
+  - Header **requirement flags** (e.g., `PM_IMG_FLAG_MMU`, `PM_IMG_FLAG_WX`,
+    `PM_IMG_FLAG_SUPERVISOR` for OS/drivers).
+- **`pbuild`:** Add `--mmu` / `--wx` flags to drive `action` and `pasm` with
+  page-aligned sections and emit a v2 `PART` header.
+
+### `psim` and Debugger (`psim --debug`)
+- **`psim`:** Opt-in `--mmu` flag and cluster JSON fields (`enable_mmu`,
+  `itlb_entries`, `dtlb_entries`, `asid_bits`, `phys_bytes`). Implement
+  `S`/`U` privilege checks, CRs, `0xD3`/`0xD4`, `STVEC`/`SCAUSE`/`SEPC`/
+  `STVAL`, 2-level hardware walker, split I/D-TLB, and `MBOX` shootdown.
+- **`psim --debug`:**
+  - Print and edit CRs (`SSTATUS`, `STVEC`, `SEPC`, `SCAUSE`, `STVAL`, `SATP`,
+    `SSCRATCH`, `MMU_CTRL`) and current privilege mode (`S`/`U`).
+  - Commands to dump the I-TLB / D-TLB and walk a virtual address (`va -> pa`
+    with PTE flags `V/R/W/X/U/A/D/G/NC`).
+  - Memory reads/writes by **virtual address** (default when `SATP.MODE=1`) or
+    explicit **physical address**.
+  - Breakpoints / stop conditions on `SCAUSE` codes (e.g., any page fault or
+    NX violation).
+- **Symbols & LLDB:** `pasm --symbols` stays valid as virtual addresses (or
+  base-relative offsets for PIC modules/libraries). Host LLDB is unaffected;
+  remote/Particle debugging needs only the active `SATP` and VA/PA view.
+
+---
+
+## 11. Phased Implementation Roadmap
 
 Work begins **after** the current Road to Action Tools and ParticleMan tasks
 in `Documentation/ACTIVE.md` are finished.
@@ -306,15 +375,21 @@ in `Documentation/ACTIVE.md` are finished.
    - Update `Documentation/particle_spec.md` with `enableMmu` behaviour,
      `0xD3`/`0xD4`, CRs, `SCAUSE` table, and `CPUINFO` items 8 and 9.
    - Reserve `CAPS0` bit 11 in `lib/common.inc` and `particleman_abi.json`.
+   - Define `PmImageFormatVersion = 2` segment table and flags in
+     `particleman_abi.json`.
 2. **Phase 1 - Reference Simulator (`psim`)**
    - Add opt-in `--mmu` (and cluster JSON field) to `psim`.
    - Implement `S`/`U` privilege, CRs, `0xD3`/`0xD4`, `STVEC` trap entry,
      2-level walker, split I/D-TLB, `MBOX` shootdown test harness.
    - Verify all existing tests pass unchanged when `--mmu` is off.
-3. **Phase 2 - Assembler, Compiler & Debugger**
-   - Add `CRRD`, `CRWR`, `SRET`, `TLBI.ALL`, `TLBI.ASID`, `TLBI.VA` to `pasm`.
-   - Update `psim --debug` and any trap-frame helpers to display `SSTATUS`,
-     `STVEC`, `SEPC`, `SCAUSE`, `STVAL`, `SATP`, and translate VAs.
+3. **Phase 2 - Assembler, Compiler, Binary Format & Debugger**
+   - Add `CRRD`, `CRWR`, `SRET`, `TLBI.*` and page-aligned sections to `pasm`.
+   - Add `--mmu` target flag, `STVEC`/`SCAUSE`/`SEPC` trap lowering, W^X
+     section layout, and supervisor intrinsics to `action`.
+   - Add `PmImageFormatVersion = 2` output and `--mmu`/`--wx` flags to
+     `pbuild`.
+   - Update `psim --debug` with CR, TLB, VA->PA walk, and `SCAUSE` break
+     support.
 4. **Phase 3 - Hardware RTL (`hdl/particle`, `hdl/particleman`)**
    - Add `enableMmu`, `itlbEntries`, `dtlbEntries`, `asidBits`, and
      `physMemBytes` to `CpuConfig` (default `enableMmu = false`).
@@ -327,8 +402,8 @@ in `Documentation/ACTIVE.md` are finished.
 5. **Phase 4 - ParticleMan OS Support**
    - Add physical frame allocator and 2-level page table builder.
    - Identity-map kernel + MMIO (`NC=1`, `G=1`, `U=0`) and enable `SATP`.
-   - Run worker programs in User mode (`U=1`) with W^X code/data separation and
-     guard pages around stacks.
+   - Load `PmImageFormatVersion = 2` programs in User mode (`U=1`) with W^X
+     code/data separation and guard pages around stacks.
    - Add `MBOX`-based TLB shootdown helper for shared mappings.
 6. **Phase 5 - Board Bring-Up (Pano G2)**
    - Measure LUT count and 25 MHz timing margin with `enableMmu = true` on
@@ -338,7 +413,7 @@ in `Documentation/ACTIVE.md` are finished.
 
 ---
 
-## 11. Open Questions
+## 12. Open Questions
 
 None at this time. Questions arising during Phase 0-5 will be numbered
 `MMU-11` onward and recorded in Section 2.
