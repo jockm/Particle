@@ -125,6 +125,7 @@ help:
 	@echo "  make action-lsp       - Build the Action language server ($(ACTION_LSP_BIN))"
 	@echo "  make llvm-tools       - Build the Action compiler for LLVM ($(ACTION_LLVM_BIN))"
 	@echo "  make llvm-tests       - Build the Action test suites with LLVM and run them on this computer"
+	@echo "  make lldb-tests       - Check what LLDB shows of Action programs (skipped without lldb)"
 	@echo "  make deps             - Fetch the modules action.json requires (action --fetch; needs git)"
 	@echo "  make vendor           - Copy the modules the build uses into vendor/ (action --vendor)"
 	@echo "  make deps-tests       - Test fetching, vendoring and building with modules (needs git)"
@@ -1085,6 +1086,12 @@ llvm-tests: $(ACTION_LLVM_BIN)
 	echo "==> [PASS] $$passed LLVM tests passed ($$skipped Particle-only tests skipped)."
 	@$(DOT_CLEAN_CMD)
 
+# LLDB on two small programs: what it shows of them (action_lldb.py)
+lldb-tests: $(ACTION_LLVM_BIN)
+	@echo "==> Debugging Action programs in LLDB..."
+	@"$(PYTHON)" apps/tools/action/test/lldb/lldb_test.py $(LLBUILD) $(LLVM_BUILD_DIR)/lldb
+	@$(DOT_CLEAN_CMD)
+
 # ------------------------------------------------------------------------------
 # Linter Test Suite (pasm_lint)
 # ------------------------------------------------------------------------------
@@ -1176,7 +1183,7 @@ $(BUILD_DIR):
 # Toolchain Targets
 # ------------------------------------------------------------------------------
 .PHONY: deps vendor deps-tests
-.PHONY: tools pmon pasm-lint pasm-lsp psim pasm action action-lsp llvm-tools llvm-tests vscode-ext vscode-install vscode-remove-old-pasm lint-tool conductor-size core1-size dot-clean install-hooks
+.PHONY: tools pmon pasm-lint pasm-lsp psim pasm action action-lsp llvm-tools llvm-tests lldb-tests vscode-ext vscode-install vscode-remove-old-pasm lint-tool conductor-size core1-size dot-clean install-hooks
 
 tools: pasm-lint pasm-lsp pasm psim action action-lsp pmon
 	@$(DOT_CLEAN_CMD)

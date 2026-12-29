@@ -32,7 +32,7 @@ extension _LlvmFunctions on LlvmGen {
           : target.alignOf(elem);
       final (ty, init) = _dataInit(d, size);
       text = '$name = internal ${d.isReadOnly ? 'constant' : 'global'} $ty $init, align $align';
-      diType = _di.array(_diElement(d.typeName, d.isRefArray), elem, dims);
+      diType = _di.array(_diElement(d.typeName, d.isRefArray, d.enumName), elem, dims);
     } else if (structs.containsKey(cleanT) && !d.isPtr && !_globalRefs.contains(d.name)) {
       final info = structs[cleanT]!;
       final (ty, init) = _dataInit(d, info.size);
@@ -59,11 +59,10 @@ extension _LlvmFunctions on LlvmGen {
       }
       final align = st == 'ptr' || st == 'double' ? 8 : (st == 'float' ? 4 : int.parse(st.substring(1)) ~/ 8);
       text = '$name = internal global $st $init, align $align';
-      diType = isRef && structs.containsKey(cleanT)
-          ? _di.pointerTo(_di.record(cleanT))
-          : (d.isPtr ? _di.pointerTo(_di.element(d.typeName, false)) : _di.scalar(d.typeName));
+      diType = _diHeld(d, isRef);
     }
-    if (debugInfo) text += ', !dbg !${_di.global(d.name, path, line, diType)}';
+    // Not the compiler's own tables
+    if (debugInfo && !d.name.startsWith('__') && !isEnumTable(d.name)) text += ', !dbg !${_di.global(d.name, path, line, diType)}';
     _globalIr.add(text);
   }
 
@@ -109,10 +108,60 @@ extension _LlvmFunctions on LlvmGen {
 
   /// The debug type of an element of an array of [tName]: for an array of
   /// references, a pointer.
-  int _diElement(Object tName, bool refElems) {
-    if (!refElems) return _di.element(tName, false);
+  int _diElement(Object tName, bool refElems, [String? enumName]) {
+    if (!refElems) return _di.element(tName, enumName);
     final t = cleanName(tName);
     return t == 'string' ? _di.scalar('string') : _di.pointerTo(_di.scalar(t));
+  }
+
+  /// The debug type of variable [d], which is a value of a simple type or
+  /// ([isRef]) a reference.
+  int _diHeld(VarDeclNode d, bool isRef) {
+    final t = cleanName(d.typeName);
+    if (d.isRefArray) return _di.heapArray(t, refElems: true);
+    if (d.isPtr && !d.isRefDecl) return _di.heapArray(t, enumName: d.enumName);
+    if (isRef && structs.containsKey(t)) return _di.pointerTo(_di.record(t));
+    return _di.scalar(t, d.enumName);
+  }
+
+  /// The debug information of [func]: its result as the code gives it (a
+  /// tuple's values come back apart, which DWARF can't say), and what it takes.
+  int _diFunction(FuncDeclNode func, String path, int line) {
+    int? result;
+    final kind = errorKindOf(func.name);
+    if (kind != null) {
+      result = _di.pointerTo(_di.record(kind));
+    } else if (func.name == 'main') {
+      result = _di.scalar('s32');
+    } else if (func.retType is String && cleanName(func.retType) != 'void' && cleanName(func.retType) != '') {
+      final t = cleanName(func.retType);
+      result = func.retRefArray
+          ? _di.heapArray(t, refElems: true)
+          : func.retPtr
+              ? _di.heapArray(t, enumName: func.retEnum)
+              // Not as its enum: LLDB's `finish` shows no result of one
+              : _di._passed(t);
+    }
+    final params = <int>[];
+    for (final p in func.params) {
+      if (func.name == 'main') break;
+      final t = cleanName(p.type);
+      if (p.isOpenArr) {
+        params.add(_diOpenArray(p));
+        for (var k = 0; k < p.openRank; k++) {
+          params.add(_di.scalar('u32'));
+        }
+      } else {
+        params.add(p.isPtr ? _di.heapArray(t, enumName: p.enumName) : _di._passed(t, p.enumName));
+      }
+    }
+    return _di.subprogram(_displayName(func), path, line, result, params);
+  }
+
+  int _diOpenArray(Param p) {
+    final t = cleanName(p.type);
+    return _di.arrayRef(p.isRefArray ? 'ref $t' : (p.enumName ?? t), _diElement(p.type, p.isRefArray, p.enumName),
+        rank: p.openRank < 1 ? 1 : p.openRank, open: true);
   }
 
   /// [v] wrapped to [bits] bits, written as a signed decimal.
@@ -202,7 +251,7 @@ extension _LlvmFunctions on LlvmGen {
     _retTy = ret;
     final path = _locFile(func.loc) ?? 'main.act';
     final (line, _) = _lineCol(func.loc);
-    _scope = debugInfo ? _di.subprogram(_displayName(func), path, line) : null;
+    _scope = debugInfo ? _diFunction(func, path, line) : null;
     _subprogram = _scope;
     _blockOf.clear();
     _declScope.clear();
@@ -244,12 +293,12 @@ extension _LlvmFunctions on LlvmGen {
           sigParams.add('i32 %a.${p.name}.len');
         }
         _paramSlot(p.name, 'ptr', '%a.${p.name}', _diParam(p, argNo, path, line));
-        _paramSlot(lenName(p.name), 'i32', '%a.${p.name}.len', null);
+        _paramSlot(lenName(p.name), 'i32', '%a.${p.name}.len', _diLen(p, 0, path, line));
         if (p.openRank > 1) openRanks[p.name] = p.openRank;
         for (var k = 1; k < p.openRank; k++) {
           locals[lenName(p.name, k)] = 0;
           sigParams.add('i32 %a.${p.name}.len$k');
-          _paramSlot(lenName(p.name, k), 'i32', '%a.${p.name}.len$k', null);
+          _paramSlot(lenName(p.name, k), 'i32', '%a.${p.name}.len$k', _diLen(p, k, path, line));
         }
       } else {
         final ty = isRef ? 'ptr' : _regTy(p.type, p.isPtr);
@@ -311,13 +360,22 @@ extension _LlvmFunctions on LlvmGen {
     final t = types[p.name]!;
     final int ty;
     if (p.isOpenArr) {
-      ty = _di.pointerTo(_diElement(p.type, p.isRefArray));
+      ty = _diOpenArray(p);
     } else if (t.isRef) {
       ty = _di.pointerTo(_di.scalar(p.type));
     } else {
-      ty = _di.scalar(p.type);
+      ty = p.isPtr ? _di.heapArray(p.type, enumName: p.enumName) : _di.scalar(p.type, p.enumName);
     }
-    return _di.variable(p.name, _scope!, path, _lineCol(p.loc ?? _func?.loc).$1, ty, arg: arg);
+    return _di.variable(p.name, _scope!, path, _lineCol(p.loc ?? _func?.loc).$1, ty,
+        arg: arg, hidden: _isMade(p.name));
+  }
+
+  /// The hidden variable that holds a length of open array [p]: `a.len`, and
+  /// for the other dimensions `a.len1`, ...
+  int? _diLen(Param p, int k, String path, int line) {
+    if (!debugInfo || _scope == null) return null;
+    return _di.variable('${sourceName(p.name)}.len${k == 0 ? '' : k}', _scope!, path, line, _di.scalar('u32'),
+        hidden: true);
   }
 
   /// A stack slot of LLVM type [ty] for variable [name].
@@ -396,7 +454,7 @@ extension _LlvmFunctions on LlvmGen {
       slot = _newSlot(d.name, '[$size x i8]', align: align);
       _slotInfo[d.name] = ('[', size);
       _zero(slot, size);
-      if (debugInfo) diType = _di.array(_diElement(d.typeName, d.isRefArray), elem, dims);
+      if (debugInfo) diType = _di.array(_diElement(d.typeName, d.isRefArray, d.enumName), elem, dims);
     } else if (_isStorageRecord(d.typeName, d.isPtr) && !t.isRef) {
       final info = structs[cleanT]!;
       slot = _newSlot(d.name, '[${info.size} x i8]', align: info.align);
@@ -409,17 +467,18 @@ extension _LlvmFunctions on LlvmGen {
       _slotInfo[d.name] = (st, 0);
       _allocas.add('  store $st ${_zeroOf(st)}, ptr $slot');
       if (debugInfo) {
-        diType = t.isRef
-            ? _di.pointerTo(_di.record(cleanT))
-            : (d.isPtr ? _di.pointerTo(_di.element(d.typeName, false)) : _di.scalar(d.typeName));
+        diType = _diHeld(d, d.isPtr || t.isRef);
       }
     }
-    if (debugInfo && _scope != null && !d.name.endsWith('~end')) {
+    if (debugInfo && _scope != null && !_isMade(d.name)) {
       final line = _lineCol(d.loc ?? _func?.loc).$1;
       final scope = _diScopeOf(_declScope[d]);
       _declareVar(slot, _di.variable(d.name, scope, path, line, diType!), scope: scope);
     }
   }
+
+  /// Whether local [name] is one that the compiler made, not the source.
+  bool _isMade(String name) => name.endsWith('~end') || name.startsWith('__');
 
   void _zero(String slot, int size) {
     _declare('declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)');
@@ -477,21 +536,27 @@ extension _LlvmFunctions on LlvmGen {
     final g = <String, String>{};
     msgs.forEach((k, m) => g[k] = _stringConst(m));
     _funcIr.addAll([
+      // Where a debugger stops, with the message printed (action_lldb.py)
+      'define internal void @act.failed() #3 {',
+      '  call void @exit(i32 15)',
+      '  unreachable',
+      '}',
+      '',
       'define internal void @act.fail.index(i32 %i, ptr %what, i32 %len, ptr %where) #2 {',
       ...report(g['index']!, 'i32 %i, ptr %what, i32 %len, ptr %where'),
-      '  call void @exit(i32 15)',
+      '  call void @act.failed()',
       '  unreachable',
       '}',
       '',
       'define internal void @act.fail.null(ptr %what, ptr %where) #2 {',
       ...report(g['null']!, 'ptr %what, ptr %where'),
-      '  call void @exit(i32 15)',
+      '  call void @act.failed()',
       '  unreachable',
       '}',
       '',
       'define internal void @act.fail.oom(ptr %where) #2 {',
       ...report(g['oom']!, 'ptr %where'),
-      '  call void @exit(i32 15)',
+      '  call void @act.failed()',
       '  unreachable',
       '}',
       '',

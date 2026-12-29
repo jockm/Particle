@@ -1,0 +1,262 @@
+"""Shows an Action program's values in LLDB as Action writes them.
+
+    ./llbuild --debug main.act                 # loads this file itself
+    (lldb) command script import <this file>   # or by hand, or in ~/.lldbinit
+
+What the compiler's debug information says is shown by LLDB itself: names,
+numbers, enums, records and fixed arrays. This file adds:
+
+  * arrays on the heap (u32 a[]) and open array parameters: their length and
+    their elements
+  * strings: the text, without its address
+  * an Err: its kind and fields, or "none"
+  * a failed run-time check: the program stops where the check is, before it
+    exits, with its message on the console
+
+llvm_debug.dart says how the debug information marks these.
+"""
+
+import re
+
+import lldb
+
+CATEGORY = "action"
+HEADER = 8  # bytes before a heap array's elements; its length is the first u32
+SHOWN = 8  # elements in an array's summary
+SHOWN_BYTES = 32
+MAX_CHILDREN = 1 << 20  # more than this is not a length: a value not given yet
+
+
+def _pointer(value):
+    return value.GetValueAsUnsigned(0)
+
+
+def _read_u32(value, address):
+    error = lldb.SBError()
+    n = value.GetProcess().ReadUnsignedFromMemory(address, 4, error)
+    return n if error.Success() else None
+
+
+def _elements(value):
+    """The pointer to the first element of array VALUE: VALUE itself, or for
+    an open array of more dimensions, what is in it."""
+    return value if value.GetType().IsPointerType() else value.GetChildMemberWithName("__elements")
+
+
+def _is_open(value):
+    """Whether VALUE is an open array parameter (`u32 a[]`, `u32 m[][]`)."""
+    t = value.GetType()
+    return not t.IsPointerType() or t.GetTypedefedType().GetName() == "open array"
+
+
+def _lengths(value):
+    """VALUE's length in each dimension, or None when it can't be known."""
+    rank = value.GetType().GetName().count("[]")
+    if not _is_open(value):
+        n = _read_u32(value, _pointer(value) - HEADER)
+        return None if n is None else [n]
+    frame = value.GetFrame()
+    out = []
+    for k in range(rank):
+        n = frame.FindVariable(f"{value.GetName()}.len{k or ''}") if frame.IsValid() else None
+        if n is None or not n.IsValid():
+            return None
+        out.append(n.GetValueAsUnsigned(0))
+    return out
+
+
+class ArrayElements:
+    """The elements of a `T[]`."""
+
+    def __init__(self, value, _):
+        self.value = value
+        self.update()
+
+    def update(self):
+        self.lengths = []
+        self.type = None
+        raw = self.value.GetNonSyntheticValue()
+        base = _pointer(_elements(raw))
+        lengths = _lengths(raw) if base else None
+        if lengths and max(lengths) <= MAX_CHILDREN:
+            self.lengths = lengths
+            pointer = _elements(raw).GetType()
+            while pointer.IsTypedefType():
+                pointer = pointer.GetTypedefedType()
+            element = pointer.GetPointeeType()
+            # A row of an array of two or three dimensions is a fixed array
+            for n in reversed(lengths[1:]):
+                element = element.GetArrayType(n)
+            self.type = element
+            self.base = base
+        return False
+
+    def num_children(self, limit=None):
+        return self.lengths[0] if self.lengths else 0
+
+    def has_children(self):
+        return bool(self.lengths and self.lengths[0])
+
+    def get_child_index(self, name):
+        try:
+            return int(name.strip("[]"))
+        except ValueError:
+            return -1
+
+    def get_child_at_index(self, i):
+        if not 0 <= i < self.num_children():
+            return None
+        return self.value.CreateValueFromAddress(f"[{i}]", self.base + i * self.type.GetByteSize(), self.type)
+
+
+def array_summary(value, _):
+    raw = value.GetNonSyntheticValue()
+    if not _pointer(_elements(raw)):
+        return "empty"
+    lengths = _lengths(raw)
+    if lengths is None or max(lengths) > MAX_CHILDREN:
+        return "length unknown"
+    text = "length " + " x ".join(str(n) for n in lengths)
+    # The first elements too: LLDB shows no elements of a reference by itself
+    n = lengths[0]
+    elements = ArrayElements(raw, None)
+    shown = [_short(elements.get_child_at_index(i)) for i in range(min(n, SHOWN))]
+    if not shown or shown[0] == "{...}":
+        return text
+    return f"{text}: {', '.join(shown)}{', ...' if n > SHOWN else ''}"
+
+
+def bytes_summary(value, _):
+    """A fixed array of u8 or s8: numbers. LLDB shows it as text."""
+    raw = value.GetNonSyntheticValue()
+    n = raw.GetNumChildren()
+    signed = raw.GetType().GetName().startswith("s")
+    each = [raw.GetChildAtIndex(i) for i in range(min(n, SHOWN_BYTES))]
+    shown = ", ".join(str(e.GetValueAsSigned(0) if signed else e.GetValueAsUnsigned(0)) for e in each)
+    return f"{shown}{', ...' if n > SHOWN_BYTES else ''}"
+
+
+def string_summary(value, _):
+    """The text up to its terminator, in quotes."""
+    address = _pointer(value)
+    if not address:
+        return "empty"
+    error = lldb.SBError()
+    data = b""
+    while len(data) < 1024:
+        # In small parts: the text may end just before memory that isn't there
+        part = value.GetProcess().ReadMemory(address + len(data), 16 - (address + len(data)) % 16, error)
+        if not error.Success():
+            return f"no string at {address:#x}"
+        end = part.find(b"\0")
+        data += part if end < 0 else part[:end]
+        if end >= 0:
+            return _quoted(data)
+    return _quoted(data) + "..."
+
+
+def _quoted(data):
+    names = {9: "\\t", 10: "\\n", 13: "\\r", 34: '\\"', 92: "\\\\"}
+    return '"' + "".join(names.get(b) or (chr(b) if 32 <= b < 127 else f"\\x{b:02x}") for b in data) + '"'
+
+
+def _error(value):
+    """The kind of the error that Err VALUE holds, as a value of the kind's
+    type; None for no error, or when the kind isn't known."""
+    raw = value.GetNonSyntheticValue()
+    kind = raw.GetChildMemberWithName("__kind").GetValueAsUnsigned(0)
+    if not kind:
+        return None
+    # The kind is a function whose result, in the debug information, is a
+    # pointer to a value of the kind's type
+    function = value.GetTarget().ResolveLoadAddress(kind).GetFunction()
+    of = function.GetType().GetFunctionReturnType().GetPointeeType() if function.IsValid() else None
+    if of is None or not of.IsValid():
+        return None
+    address = raw.GetLoadAddress()
+    if address == lldb.LLDB_INVALID_ADDRESS:
+        return None
+    return value.CreateValueFromAddress("error", address, of)
+
+
+def _fields(error):
+    return [error.GetChildAtIndex(i) for i in range(error.GetNumChildren())
+            if not error.GetChildAtIndex(i).GetName().startswith("__")]
+
+
+def _short(value):
+    if value.GetType().IsPointerType() and not _pointer(value):
+        return "empty"
+    return value.GetSummary() or value.GetValue() or "{...}"
+
+
+def err_summary(value, _):
+    if not value.GetNonSyntheticValue().GetChildMemberWithName("__kind").GetValueAsUnsigned(0):
+        return "none"
+    error = _error(value)
+    if error is None:
+        return "an error of a kind that is not known here"
+    fields = ", ".join(f"{f.GetName()}: {_short(f)}" for f in _fields(error))
+    return f"{error.GetType().GetName()}({fields})"
+
+
+class ErrFields:
+    """The fields of the error in an Err."""
+
+    def __init__(self, value, _):
+        self.value = value
+        self.update()
+
+    def update(self):
+        error = _error(self.value)
+        self.fields = _fields(error) if error is not None else []
+        return False
+
+    def num_children(self, limit=None):
+        return len(self.fields)
+
+    def has_children(self):
+        return bool(self.fields)
+
+    def get_child_index(self, name):
+        for i, f in enumerate(self.fields):
+            if f.GetName() == name:
+                return i
+        return -1
+
+    def get_child_at_index(self, i):
+        return self.fields[i] if 0 <= i < len(self.fields) else None
+
+
+def check_failed(frame, _location, *_):
+    """At @act.failed: shows the line whose check failed. The message is
+    printed already; `continue` lets the program exit, with status 15."""
+    thread = frame.GetThread()
+    for f in thread:
+        if f.GetLineEntry().IsValid() and not re.match(r"act\.fail", f.GetFunctionName() or ""):
+            thread.SetSelectedFrame(f.GetFrameID())
+            break
+    return True
+
+
+def __lldb_init_module(debugger, _):
+    here = __name__
+    for command in (
+        # Small numbers as numbers, not as characters
+        f"type format add --category {CATEGORY} --format unsigned u8",
+        f"type format add --category {CATEGORY} --format decimal s8",
+        f"type summary add --category {CATEGORY} --no-value --skip-pointers --python-function {here}.string_summary string",
+        f"type summary add --category {CATEGORY} --expand --no-value --python-function {here}.array_summary -x '^.+\\[\\]$'",
+        f"type synthetic add --category {CATEGORY} --python-class {here}.ArrayElements -x '^.+\\[\\]$'",
+        f"type summary add --category {CATEGORY} --python-function {here}.bytes_summary -x '^([us]8|(un)?signed char)\\[[0-9]+\\]$'",
+        f"type summary add --category {CATEGORY} --python-function {here}.err_summary Err",
+        f"type synthetic add --category {CATEGORY} --python-class {here}.ErrFields Err",
+        f"type category enable {CATEGORY}",
+    ):
+        debugger.HandleCommand(command)
+    # Without a program yet (~/.lldbinit), for the ones that come
+    target = debugger.GetSelectedTarget()
+    if not target.IsValid():
+        target = debugger.GetDummyTarget()
+    stop = target.BreakpointCreateByName("act.failed")
+    stop.SetScriptCallbackFunction(f"{here}.check_failed")

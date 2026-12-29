@@ -1,0 +1,15 @@
+//act:build llvm
+// A run-time check that fails under LLDB (lldb_test.py)
+
+u32 pick(u32 list[], u32 i) {
+    return list[i];             // mark: pick
+}
+
+void main(ref string args[]) {
+    u32 a[4];
+    a[2] = 5;
+    u32 x = pick(a, 7);
+    if (x == 5) {
+        trap(1);
+    }
+}

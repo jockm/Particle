@@ -89,6 +89,14 @@ String _fullKindName(String name) {
   return '${packageImportPaths[prefix] ?? prefix}.${baseName(name)}';
 }
 
+/// The kind that function [name] is the descriptor of, or null.
+String? errorKindOf(String name) {
+  const end = '${internalNameMark}kind';
+  return name.startsWith(errorFuncMark) && name.endsWith(end)
+      ? name.substring(errorFuncMark.length, name.length - end.length)
+      : null;
+}
+
 extension _ErrTypes on Checker {
   /// The type of the fields of kind [k], without the word for the kind: what
   /// a kind that embeds it has inside it.
