@@ -44,6 +44,11 @@ VALUES = [
     ("breakpoint set --name largerByte", ["largerByte"]),
     ("continue", ["largerByte(left=65, right=66)"]),
     ("frame variable", ["(u8) left = 65", "(u8) right = 66"]),
+    ("breakpoint set --file values.act --line {put}", ["Names.put"]),
+    ("continue", ["Names.put(this=", "// mark: put"]),
+    ("frame variable at value", ["(u32) at = 1", "(u16) value = 41"]),
+    ("frame variable *this", [
+        '(Names) *this', 'keys = length 2: empty, "Ann"', "values = length 2: 0, 41", "mode = RUN"]),
     ("continue", ["// mark: rows"]),
     ("frame variable", [
         "(u32[][]) grid = length 2 x 3", "[2] = 0", "[2] = 5",

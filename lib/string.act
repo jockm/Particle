@@ -98,6 +98,18 @@ u32 string.equals(string other) {
     return string.equals(this, other);
 }
 
+// A number made from every character (FNV-1a): equal strings have the same
+// hash. It is what a map puts its keys in order by.
+u32 string.hash() {
+    u32 h = 0x811C9DC5;
+    u32 i = 0;
+    while (this[i] != 0) {
+        h = (h ^ this[i]) * 16777619;
+        i++;
+    }
+    return h;
+}
+
 // Search for the first occurrence of byte ch in this string.
 // Returns 0-based index if found, -1 if not found.
 s32 string.find(u8 ch) {

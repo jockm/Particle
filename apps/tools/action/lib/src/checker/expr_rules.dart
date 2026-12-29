@@ -49,6 +49,15 @@ extension _ExprRules on Checker {
     throw CompileError("undefined identifier '$name'");
   }
 
+  /// A generic type is no type: an alias makes one of it.
+  void _notAGeneric(String name, [String where = '']) {
+    final g = _program.generics[name];
+    if (g == null) return;
+    final shown = sourceName(name);
+    throw CompileError("'$shown' is a generic type; make a type of it first, such as "
+        "'type My${baseName(name)} = [${g.typeParams.map((p) => '${baseName(p.val)} = u32').join(', ')}] $shown;'$where");
+  }
+
   /// A template is no function: an alias makes one of it (templates.dart).
   void _notATemplate(String name) {
     final t = _program.templates[name];

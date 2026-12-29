@@ -1,0 +1,313 @@
+// Generic types, and the types made from them (AT 3.2;
+// Documentation/road_to_action_tools.md, 4.4; the guide's 3.19)
+
+import "string.act";
+
+enum Color : u8 { RED, GREEN = 7, BLUE }
+
+type Point {
+    s32 x;
+    s32 y;
+}
+bool Point.equals(Point other) { return this.x == other.x && this.y == other.y; }
+u32 Point.hash() { return this.x.hash() ^ this.y; }
+
+type Half = fn(u32) -> u32;
+u32 halve(u32 x) { return x / 2; }
+u32 same(u32 x) { return x; }
+
+// ---------------------------------------------------------------- a list
+
+[T] type List {
+    ref T items[];
+    u32 count;
+}
+
+static [T] List List.of(u32 size) {
+    List made = List.create();
+    made.items = T.createArray(size);
+    return made;
+}
+
+[T] void List.add(T value) {
+    if (this.count == this.items.len) this.items.resize(this.count * 2);
+    this.items[this.count] = value;
+    this.count++;
+}
+
+[T] T List.get(u32 i) { return this.items[i]; }
+
+[T] s32 List.find(T value) {
+    for (u32 i : 0..this.count) {
+        if (this.items[i].equals(value)) return i;
+    }
+    return -1;
+}
+
+[T] void List.swap(u32 a, u32 b) {
+    ref T held = this.items[a];
+    this.items[a] = this.items[b];
+    this.items[b] = held;
+}
+
+// Right for numbers only: a list of anything else can't call it (AT-753)
+[T] T List.sum() {
+    T total = 0;
+    for (u32 i : 0..this.count) total += this.items[i];
+    return total;
+}
+
+// The items, for the caller to keep
+[T] ref T[] List.take() {
+    ref T out[] = this.items;
+    this.items.unset();
+    this.count = 0;
+    return out;
+}
+
+[T] void List.destroy() {
+    this.items.destroyArray();
+}
+
+// ----------------------------------------------------- a map, by its hash
+
+[K, V] type Map {
+    ref K keys[];
+    ref V values[];
+    bool used[];
+    u32 count;
+}
+
+static [K, V] Map Map.of(u32 size) {
+    Map m = Map.create();
+    m.keys = K.createArray(size);
+    m.values = V.createArray(size);
+    m.used = bool.createArray(size);
+    return m;
+}
+
+// Where key is, or the free place it goes in
+[K, V] u32 Map.place(K key) {
+    u32 at = key.hash() % this.used.len;
+    while (this.used[at]) {
+        if (this.keys[at].equals(key)) return at;
+        at++;
+        if (at == this.used.len) at = 0;
+    }
+    return at;
+}
+
+[K, V] (V, bool) Map.get(K key) {
+    u32 at = this.place(key);
+    ref V none;
+    if (!this.used[at]) return (none, false);
+    return (this.values[at], true);
+}
+
+[K, V] void Map.put(K key, V value) {
+    u32 at = this.place(key);
+    if (!this.used[at]) {
+        this.used[at] = true;
+        this.count++;
+        if ((this.count + 1) * 4 > this.used.len * 3) {
+            this.used[at] = false;
+            this.count--;
+            this.grow();
+            this.put(key, value);
+            return;
+        }
+        this.keys[at] = key;
+    }
+    this.values[at] = value;
+}
+
+[K, V] void Map.grow() {
+    Map bigger = Map.of(this.used.len * 2);
+    for (u32 i : 0..this.used.len) {
+        if (this.used[i]) {
+            u32 at = bigger.place(this.keys[i]);
+            bigger.keys[at] = this.keys[i];
+            bigger.values[at] = this.values[i];
+            bigger.used[at] = true;
+        }
+    }
+    this.keys.destroyArray();
+    this.values.destroyArray();
+    this.used.destroyArray();
+    this.keys = bigger.keys;
+    this.values = bigger.values;
+    this.used = bigger.used;
+}
+
+// ------------------------------------ values in place, and other odd places
+
+[A, B] type Pair {
+    const u32 PARTS = 2;
+    A first;
+    B second;
+}
+[A, B] A Pair.larger(A other) {
+    A mine = this.first;
+    if (mine > other) return mine;
+    return other;
+}
+// What is written for a reference is right for a number too
+[A, B] u32 Pair.clear() {
+    ref A one = this.first;
+    if (!one.exists()) return 1;
+    defer one.destroy();
+    this.first.unset();
+    return 0;
+}
+
+type Numbers = [T = u32] List;
+type Signed = [T = s16] List;
+type Colors = [T = Color] List;
+type Names = [T = string] List;
+type Points = [T = Point] List;
+type Halves = [T = Half] List;
+type Squares = [K = u32, V = u32] Map;
+type Symbols = [V = Point, K = string] Map;
+type Places = [K = Point, V = string] Map;
+type ByColor = [K = Color, V = s8] Map;
+type Range = [A = s32, B = u8] Pair;
+type Chosen = [A = Half, B = Color] Pair;
+type Words = Numbers;
+
+// A type made from a generic type can have methods of its own
+u32 Numbers.last() { return this.get(this.count - 1); }
+
+Numbers shared;
+
+void numbers() {
+    Numbers n = Numbers.of(2);
+    for (u32 i : 0..10) n.add(i * i);
+    if (n.count != 10 || n.get(9) != 81 || n.last() != 81) trap(15);
+    if (n.find(49) != 7 || n.find(50) != -1) trap(15);
+    n.swap(0, 9);
+    if (n.get(0) != 81 || n.get(9) != 0 || n.sum() != 285) trap(15);
+    Words w = n;
+    if (w.last() != 0) trap(15);
+    w.destroy();
+
+    Signed s = Signed.of(4);
+    s.add(-5);
+    s.add(3);
+    if (s.sum() != -2 || s.find(-5) != 0) trap(15);
+    Colors c = Colors.of(1);
+    c.add(Color.RED);
+    c.add(Color.BLUE);
+    if (c.find(Color.BLUE) != 1 || c.find(Color.GREEN) != -1) trap(15);
+    Halves h = Halves.of(2);
+    h.add(halve);
+    h.add(same);
+    Half f = h.get(0);
+    if (f(8) != 4) trap(15);
+
+    shared.items = u32.createArray(1);
+    shared.add(5);
+    shared.add(6);
+    if (shared.sum() != 11) trap(15);
+    u32 kept[] = shared.take();
+    if (!kept.exists() || kept.len != 2 || kept[1] != 6 || shared.count != 0) trap(15);
+}
+
+void strings() {
+    Names n = Names.of(1);
+    n.add("zero");
+    n.add("one");
+    n.add("three");
+    if (n.get(1).len != 3 || n.get(2)[4] != 'e') trap(15);
+    if (n.find("three") != 2 || n.find("four") != -1) trap(15);
+    n.swap(0, 2);
+    string first[] = n.get(0);
+    if (!first.exists() || !first.equals("three")) trap(15);
+    ref string all[] = n.take();
+    if (!all.exists() || all.len != 4 || !all[1].equals("one") || n.items.exists()) trap(15);
+}
+
+void points() {
+    Point a = Point.create(x: 1, y: -2);
+    Point b = Point.create(x: 1, y: -2);
+    Points p = Points.of(1);
+    p.add(a);
+    if (p.find(b) != 0) trap(15);
+    b.y = 4;
+    if (p.find(b) != -1) trap(15);
+    p.add(b);
+    p.swap(0, 1);
+    Point top = p.get(0);
+    if (!top.sameAs(b)) trap(15);
+    ref Point both[] = p.take();
+    if (!both.exists() || both[1].y != -2) trap(15);
+}
+
+void maps() {
+    Squares q = Squares.of(4);
+    for (u32 i : 0..100) q.put(i * 3, i);
+    for (u32 i : 0..100) q.put(i * 3, i * i);
+    if (q.count != 100) trap(15);
+    for (u32 i : 0..300) {
+        (u32 v, bool ok) = q.get(i);
+        if (ok != (i % 3 == 0)) trap(15);
+        if (ok && v != (i / 3) * (i / 3)) trap(15);
+    }
+
+    Symbols s = Symbols.of(2);
+    Point start = Point.create(x: 7, y: 8);
+    s.put("main", start);
+    s.put("start", start);
+    s.put("stop", Point.create(x: 1, y: 1));
+    (Point got, bool ok) = s.get("start");
+    if (!ok || !got.exists() || got.y != 8 || s.count != 3) trap(15);
+    (got, ok) = s.get("sto");
+    if (ok || got.exists()) trap(15);
+
+    Places at = Places.of(4);
+    at.put(start, "home");
+    (string name[], bool found) = at.get(Point.create(x: 7, y: 8));
+    if (!found || !name.exists() || !name.equals("home")) trap(15);
+    (name, found) = at.get(Point.create(x: 8, y: 7));
+    if (found) trap(15);
+
+    ByColor c = ByColor.of(4);
+    c.put(Color.GREEN, -7);
+    (s8 n, bool there) = c.get(Color.GREEN);
+    if (!there || n != -7) trap(15);
+}
+
+void pairs() {
+    Range r = {first: -5, second: 200};
+    if (r.larger(-9) != -5 || r.larger(2) != 2 || r.second != 200) trap(15);
+    if (r.clear() != 0 || r.first != 0) trap(15);
+    Chosen c = {first: halve, second: Color.BLUE};
+    Half f = c.first;
+    if (f(6) != 3 || c.clear() != 0 || Range.PARTS + Chosen.PARTS != 4) trap(15);
+}
+
+// equals() and hash() of numbers, bools and enums; equal values, equal hashes
+void hashes() {
+    u32 a = 5;
+    u8 b = 5;
+    if (!a.equals(5) || a.equals(6) || a.hash() != b.hash() || a.hash() == 5) trap(15);
+    bool on = true;
+    Color c = Color.BLUE;
+    if (!on.equals(true) || !c.equals(Color.BLUE) || c.hash() == a.hash()) trap(15);
+    string s[8] = "abc";
+    string t[] = "abc";
+    if (s.hash() != t.hash()) trap(15);
+    s = "acb";
+    if (s.hash() == t.hash()) trap(15);
+    s = "";
+    if (s.hash() != 0x811C9DC5) trap(15);
+}
+
+void main() {
+    numbers();
+    strings();
+    points();
+    maps();
+    pairs();
+    hashes();
+    trap(0);
+}

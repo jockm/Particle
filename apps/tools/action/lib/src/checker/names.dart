@@ -148,13 +148,35 @@ extension _NameRules on Checker {
     final savedTypes = Map<String, TypeInfo>.of(types);
     final savedLocals = locals;
     try {
-      for (final f in funcs) {
+      // A lazy function when something uses it (AT-753)
+      final lazy = {for (final f in funcs) if (f.isLazy) f.name: f};
+      final next = <FuncDeclNode>[];
+      void look(FuncDeclNode f) {
+        _atFunc = f;
+        if (f.isLazy) _checkSignatureTypes(f);
         _withTypesOf(f, savedTypes, () => _resolveIn(f, f.name, cleanType(f.retType)));
+        _atFunc = null;
+        if (lazy.isNotEmpty && f.body != null) _takeUsed(f.body!, lazy, next);
+      }
+
+      for (final f in funcs) {
+        if (!f.isLazy) look(f);
       }
       types = Map<String, TypeInfo>.of(savedTypes);
       locals = {};
       for (final d in root.decls) {
-        if (d is VarDeclNode) _resolveIn(d, d.name, null);
+        if (d is! VarDeclNode) continue;
+        _resolveIn(d, d.name, null);
+        if (lazy.isNotEmpty) _takeUsed(d, lazy, next);
+      }
+      while (next.isNotEmpty) {
+        look(next.removeLast());
+      }
+      if (lazy.isNotEmpty) {
+        root.unusedMethods.addAll(lazy.values);
+        final unused = lazy.values.toSet();
+        funcs.removeWhere(unused.contains);
+        root.decls.removeWhere(unused.contains);
       }
     } on CompileError catch (e) {
       types = savedTypes;
@@ -164,6 +186,28 @@ extension _NameRules on Checker {
     types = savedTypes;
     locals = savedLocals;
     root.callChoices.addAll(_callChoices);
+  }
+
+  /// Moves the functions of [lazy] that [node], whose names are resolved,
+  /// uses to [next].
+  void _takeUsed(AstNode node, Map<String, FuncDeclNode> lazy, List<FuncDeclNode> next) {
+    void use(String? name) {
+      final f = lazy.remove(name);
+      if (f != null) next.add(f);
+    }
+
+    rewriteTree(node, (n) {
+      if (n is CallNode) {
+        use(_methodCallees[n] ?? n.name);
+      } else if (n is HeapFreeNode) {
+        use(n.own);
+      } else if (n is VarAccessNode) {
+        use(n.name);
+      } else if (n is MemberAccessNode && n.expr is VarAccessNode) {
+        use(methodFuncName((n.expr as VarAccessNode).name, n.member));
+      }
+      return n;
+    }, intoLambdas: true);
   }
 
   /// Runs [look] with the types of the parameters and locals of [f].
@@ -237,7 +281,17 @@ extension _NameRules on Checker {
 
   AstNode _resolveNode(AstNode n, String owner, Object? ret) {
     if (n is CallNode) {
+      final builtin = _builtinCompare(n);
+      if (builtin != null) return builtin;
+      final rcv = isMethodCall(n.name) ? n.args.first : null;
+      if (rcv is VarAccessNode && !_isVariableInScope(rcv.name)) _notAGeneric(rcv.name);
       _resolveCall(n, owner);
+    } else if (n is ExistsNode && _isMadeScalar(n.expr)) {
+      return IntLitNode(1)..loc = n.loc;
+    } else if (n is ExprStmtNode && n.expr is HeapFreeNode && _isMadeScalar((n.expr as HeapFreeNode).expr)) {
+      return BlockNode([])..loc = n.loc;
+    } else if (n is BinaryOpNode && n.isUnset && _isMadeScalar(n.left)) {
+      n.isUnset = false;
     } else if (n is HeapFreeNode) {
       final t = _typeOrNull(n.expr);
       if (t is String && structs.containsKey(cleanName(t))) {
@@ -264,12 +318,50 @@ extension _NameRules on Checker {
     } else if (n is ReturnNode && n.expr != null && ret != null) {
       n.expr = _pickFunctionValue(n.expr!, ret);
     }
+    if (n is HeapAllocNode) _notAGeneric(n.typeName);
+    if (n is HeapArrayAllocNode) _notAGeneric(n.typeName);
     if (n is HeapAllocNode) _checkFieldNames(n.typeName, [for (final p in n.fieldPaths) p.first as String], owner, n.loc);
     if (n is VarDeclNode && n.initList is RecordInitNode) {
       _checkFieldNames(cleanName(n.typeName), [for (final (f, _) in (n.initList as RecordInitNode).fields) f],
           owner, n.loc);
     }
     return n;
+  }
+
+  /// Whether [e] is a number, a bool, an enum or a function in code made from a template
+  /// or a generic type. There, what is written for a reference is right for
+  /// it too: it always exists, `destroy()` does nothing, and `unset()` makes
+  /// it 0.
+  bool _isMadeScalar(AstNode e) {
+    if (_atFunc?.madeFor == null) return false;
+    final t = _typeOrNull(e);
+    if (t is! String) return false;
+    return _isNumberName(t) && _kindOf(e) == _Kind.scalar || fnTypes.containsKey(t) && _kindOf(e) == _Kind.function;
+  }
+
+  static bool _isNumberName(String t) =>
+      Checker._builtinTypeNames.contains(t) && t != 'string' && t != 'void' && t.isNotEmpty;
+
+  /// `a.equals(b)` and `a.hash()` on a number, a bool or an enum (AT-751), so
+  /// that a template can compare and hash whatever its type is.
+  AstNode? _builtinCompare(CallNode call) {
+    if (!isMethodCall(call.name)) return null;
+    final m = methodOfCall(call.name);
+    if (m != 'equals' && m != 'hash') return null;
+    final a = call.args.first;
+    if (a is VarAccessNode && !_isVariableInScope(a.name) && _isTypeName(a.name)) return null;
+    final t = _typeOrNull(a);
+    if (t is! String || !_isNumberName(t)) return null;
+    if (_kindOf(a) != _Kind.scalar) return null;
+    final want = m == 'equals' ? 2 : 1;
+    if (call.args.length != want) {
+      throw CompileError("'$m' of a '$t' takes ${want == 2 ? 'the value to compare it with' : 'no arguments'}: "
+          "x.$m(${want == 2 ? 'y' : ''})");
+    }
+    if (m == 'equals') return BinaryOpNode('==', a, call.args[1])..loc = call.loc;
+    if (t == 'f32' || t == 'f64') throw CompileError("a '$t' has no 'hash()': numbers that are nearly equal differ in it");
+    if (t == 'u64' || t == 's64') return CallNode(hashName64, [a])..loc = call.loc;
+    return CallNode(hashName, [a])..loc = call.loc;
   }
 
   Object? _typeOrNull(AstNode e) {
@@ -519,11 +611,21 @@ extension _NameRules on Checker {
   /// The package the code of function [owner] is written in: for one made
   /// from a template, or a lambda in it, the template's.
   String _packageOfCode(String owner) {
-    for (final u in _program.templateUses) {
-      final f = u.function?.name;
-      if (f != null && (owner == f || owner.startsWith('$f.'))) return _packageOfName(u.pattern.name.val);
+    for (final u in _program.madeNodes) {
+      for (final made in u.functions) {
+        final f = made.name;
+        if (owner == f || owner.startsWith('$f.')) return _packageOfName(u.origin.val);
+      }
     }
     return _packageOfName(owner);
+  }
+
+  /// The package a member of a type belongs to: the type's, but for what a
+  /// type made from a generic type has from that, the generic type's.
+  String _packageOfMember(String member) {
+    final use = _typeDefs[member.substring(0, member.lastIndexOf('.'))]?.madeFor;
+    if (use == null || _ownMethods.contains(member)) return _packageOfName(member);
+    return _packageOfName(use.origin.val);
   }
 
   /// A member of a type that is not `pub` cannot be used outside the
@@ -531,7 +633,7 @@ extension _NameRules on Checker {
   /// and [owner] the function or global using it.
   void _checkPubMember(String member, bool isPub, String owner, String? loc) {
     if (isPub) return;
-    final pkg = _packageOfName(member);
+    final pkg = _packageOfMember(member);
     if (pkg.isEmpty || pkg == _packageOfCode(owner)) return;
     final dot = member.lastIndexOf('.');
     throw CompileError("'${member.substring(dot + 1)}' of '${sourceName(member.substring(0, dot))}' is not "
@@ -542,7 +644,7 @@ extension _NameRules on Checker {
   /// `x.field` for a field of another package's type.
   void _checkFieldAccess(MemberAccessNode n, String owner) {
     final t = _typeOrNull(n.expr);
-    if (t is! String || !t.contains(packageMark)) return;
+    if (t is! String || !t.contains(packageMark) && _typeDefs[t]?.madeFor == null) return;
     final declType = _fieldOwner(t, n.member);
     if (declType == null) return;
     _checkPubMember(methodFuncName(declType, n.member), _pubFields.contains(methodFuncName(declType, n.member)),

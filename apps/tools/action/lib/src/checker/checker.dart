@@ -321,11 +321,19 @@ class Checker {
     try {
       _prepare(root);
     } on CompileError catch (e) {
-      throw withTemplateNote(e, root, null);
+      throw withTemplateNote(e, root, _atFunc);
     }
   }
 
   late ProgramNode _program;
+
+  /// While the names are resolved, and references followed: in which function.
+  FuncDeclNode? _atFunc;
+
+  /// The methods made from generic types; and those that the program adds to
+  /// such a type itself.
+  final Set<String> _genericMethods = {};
+  final Set<String> _ownMethods = {};
 
   /// A parameter of a function type. Only the compiler's own have an open
   /// string among them (`string[]`: err_types.dart).
@@ -357,6 +365,11 @@ class Checker {
     _nameOverloads(declaredFuncs);
     for (final f in declaredFuncs) {
       if (f.isPub) _pubFuncs.add(f.name);
+      if (f.madeFor is GenericUse) {
+        _genericMethods.add(f.name);
+      } else if (root.madeNodes.isNotEmpty) {
+        _ownMethods.add(f.name);
+      }
     }
     for (final t in root.decls.whereType<TypeDefNode>()) {
       _typeDefs[t.name] = t;
@@ -448,22 +461,7 @@ class Checker {
     }
     final rawFuncDecls = root.decls.whereType<FuncDeclNode>().toList();
     for (final f in rawFuncDecls) {
-      try {
-        _validateBackendType(f.retType, "return type of function '${_displayFuncName(f)}'");
-      } on CompileError catch (e) {
-        throw e.at(f.loc);
-      }
-      for (final p in f.params) {
-        try {
-          _validateBackendType(
-              p.type,
-              p.name == 'this'
-                  ? "method '${f.name}'"
-                  : "parameter '${p.name}' of function '${_displayFuncName(f)}'");
-        } on CompileError catch (e) {
-          throw e.at(p.loc ?? f.loc);
-        }
-      }
+      if (!f.isLazy) _checkSignatureTypes(f);
       funcSignatures[f.name] = FuncSig(
           cleanType(f.retType),
           f.retPtr,
@@ -594,6 +592,7 @@ class Checker {
     // Inline functions are expanded where they are called, wherever they
     // are declared
     for (final f in funcDecls) {
+      _atFunc = f;
       if (!f.isInline) continue;
       _checkInlineResult(f);
       inlineFuncs[f.name] = f;
@@ -730,6 +729,26 @@ class Checker {
     'string[]', // (_fnParam)
   };
 
+  /// The types of [f]'s result and parameters exist, and the target has them.
+  void _checkSignatureTypes(FuncDeclNode f) {
+    try {
+      _validateBackendType(f.retType, "return type of function '${_displayFuncName(f)}'");
+    } on CompileError catch (e) {
+      throw e.at(f.loc);
+    }
+    for (final p in f.params) {
+      try {
+        _validateBackendType(
+            p.type,
+            p.name == 'this'
+                ? "method '${f.name}'"
+                : "parameter '${p.name}' of function '${_displayFuncName(f)}'");
+      } on CompileError catch (e) {
+        throw e.at(p.loc ?? f.loc);
+      }
+    }
+  }
+
   void _validateBackendType(Object tName, [String context = '']) {
     if (tName is List) {
       for (final sub in tName) {
@@ -743,6 +762,7 @@ class Checker {
         !_declaredTypes.contains(clean) &&
         !fnTypes.containsKey(clean)) {
       final ctxStr = context.isNotEmpty ? ' (in $context)' : '';
+      _notAGeneric(clean, ctxStr);
       throw CompileError("type '$clean' is not declared; declare it with 'type $clean { ... }', "
           'or import the file that does$ctxStr');
     }

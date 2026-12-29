@@ -1054,6 +1054,18 @@ extension _Expressions on CodeGen {
     if ((member == 'len' || member == 'capacity') && _genOpenRankMember(baseExpr, member, targetReg)) {
       return;
     }
+    if ((member == 'len' || member == 'capacity') && baseExpr is CallNode) {
+      // The heap array or string that a function returns
+      genExpr(baseExpr, 14);
+      if (referenceCheck) backend.genNullTrap(14, 'the result of a call');
+      if (member == 'len' && _kindOf(baseExpr) == _Kind.string) {
+        _emitStringScanAt14(null, targetReg);
+      } else {
+        emit('SUB     R14, 4', 'Point to prefix header');
+        emit('LD32    R$targetReg, (R14)', 'Read .$member from its header');
+      }
+      return;
+    }
     // An open array parameter carries its length in a hidden slot. Its type
     // is also marked as a pointer, so this must be checked before the
     // dynamic (heap header) cases below. For an open string the slot is the

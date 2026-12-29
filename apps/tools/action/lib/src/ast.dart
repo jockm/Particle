@@ -163,32 +163,100 @@ class TemplateNode extends AstNode {
   String? get nodeName => name;
 }
 
-/// A function made from a template: `type maxByte = [T = u8] T max(T, T);`,
-/// or with [owner], `Port.get = ...` and `static Port.lookup = ...`.
-class TemplateUse extends AstNode {
-  final Token? owner;
-  final String shortName;
+/// `[K, V] type Map { ... }`: a generic type, kept as its tokens
+/// (templates.dart).
+class GenericNode extends AstNode {
+  final String name;
+  final List<Token> typeParams;
 
-  /// Each type parameter and its type; none for a method's `Self`.
-  final List<(Token, Token?)> bindings;
-  final TemplateHead pattern;
+  /// From `{` to `}`.
+  final List<Token> body;
+
+  /// The type read as it is, its type parameters as unknown types: for
+  /// editors.
+  final TypeDefNode proto;
+
+  /// Its methods and static functions.
+  final List<GenericMethodNode> methods = [];
+  GenericNode(this.name, this.typeParams, this.body, this.proto);
+  @override
+  String? get nodeName => name;
+}
+
+/// `[K, V] V Map.get(K key) { ... }`: a method of a generic type, or with
+/// `static` before it, a static function.
+class GenericMethodNode extends AstNode {
+  final Token owner;
+  final List<Token> typeParams;
+  final TemplateHead head;
+  final List<Token> body;
+  final bool isInline;
   bool isStatic = false;
-  TemplateUse(this.owner, this.shortName, this.bindings, this.pattern);
-  String get name => owner == null ? shortName : '${owner!.val}.$shortName';
+  final FuncDeclNode proto;
+  GenericMethodNode(this.owner, this.typeParams, this.head, this.body, this.isInline, this.proto);
+  @override
+  String? get nodeName => proto.name;
+}
 
-  /// The type of each type parameter, and the function, once it is made.
+/// What is made by giving types to a template or a generic type.
+abstract class MadeNode extends AstNode {
+  /// Each type parameter and its type; none for a method's `Self`.
+  List<(Token, Token?)> get bindings;
+  String get name;
+
+  /// The template's or generic type's name.
+  Token get origin;
+
+  /// The type of each type parameter, once it is made.
   final Map<String, String> types = {};
-  FuncDeclNode? function;
 
-  /// What a message about the function's code adds.
+  /// Where the code it is made from is: a file, and its first and last line.
+  final List<(String, int, int)> spans = [];
+  final List<FuncDeclNode> functions = [];
+
+  String get kindWord;
+
+  /// What a message about the code adds.
   String get note {
     final place = (loc ?? '').split('/').last;
-    return " (in '$name', template '${pattern.name.val}' with "
+    return " (in '$name', $kindWord '${origin.val}' with "
         "${[for (final e in types.entries) '${e.key} = ${e.value}'].join(', ')}, at $place)";
   }
 
   @override
   String? get nodeName => name;
+}
+
+/// A function made from a template: `type maxByte = [T = u8] T max(T, T);`,
+/// or with [owner], `Port.get = ...` and `static Port.lookup = ...`.
+class TemplateUse extends MadeNode {
+  final Token? owner;
+  final String shortName;
+  @override
+  final List<(Token, Token?)> bindings;
+  final TemplateHead pattern;
+  bool isStatic = false;
+  TemplateUse(this.owner, this.shortName, this.bindings, this.pattern);
+  @override
+  String get name => owner == null ? shortName : '${owner!.val}.$shortName';
+  @override
+  Token get origin => pattern.name;
+  @override
+  String get kindWord => 'template';
+}
+
+/// A type made from a generic type:
+/// `type Symbols = [K = string, V = u32] Map;`
+class GenericUse extends MadeNode {
+  @override
+  final String name;
+  @override
+  final List<(Token, Token?)> bindings;
+  @override
+  final Token origin;
+  GenericUse(this.name, this.bindings, this.origin);
+  @override
+  String get kindWord => 'generic type';
 }
 
 class FnTypeNode extends AstNode {
@@ -262,7 +330,12 @@ class ProgramNode extends AstNode {
   /// The template functions, by name, and what is made from them
   /// (templates.dart); neither is among [decls].
   final Map<String, TemplateNode> templates = {};
-  final List<TemplateUse> templateUses = [];
+  final Map<String, GenericNode> generics = {};
+  final List<MadeNode> madeNodes = [];
+
+  /// The methods of made types that nothing uses: not checked, and no code
+  /// (AT-753). For editors.
+  final List<FuncDeclNode> unusedMethods = [];
 }
 
 /// One field of a `type` declaration.
@@ -308,6 +381,9 @@ class TypeDefNode extends AstNode {
   /// used as `Name.NAME`. Each is also a top-level constant named
   /// `Name.NAME` (see [typeConstName]).
   final List<VarDeclNode> consts = [];
+
+  /// The alias this type was made for, from a generic type.
+  GenericUse? madeFor;
 
   /// `error Name { ... }`: a kind of error (err_types.dart), and its `TEXT`.
   bool isError = false;
@@ -546,8 +622,12 @@ class FuncDeclNode extends AstNode {
   /// One of the functions the compiler makes for errors (err_types.dart).
   bool inErrors = false;
 
-  /// The alias this function was made from a template for (templates.dart).
-  TemplateUse? templateUse;
+  /// The alias this function was made for, from a template or a generic type
+  /// (templates.dart).
+  MadeNode? madeFor;
+
+  /// Checked, and in the program, only when something uses it (AT-753).
+  bool isLazy = false;
 
   /// The result and the parameters as written, when errors among the results
   /// changed them (checker/err_rules.dart).
@@ -863,6 +943,9 @@ String lenName(String array, [int k = 0]) => k == 0 ? '$array~len' : '$array~len
 
 /// The hidden variable holding the end of the range loop over [loopVar].
 String loopEndName(String loopVar) => '$loopVar~end';
+
+/// The built-in function behind `n.hash()` for a number.
+const hashName = '__hash', hashName64 = '__hash64';
 
 /// The hidden variable holding that loop's step, when it isn't a constant.
 String loopStepName(String loopVar) => '$loopVar~step';

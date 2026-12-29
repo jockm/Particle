@@ -359,6 +359,12 @@ class Features {
 
   String _code(String s) => '```action\n$s\n```\n';
 
+  /// What a function or a type was made from, if it was.
+  String _madeFrom(MadeNode? use) => use == null
+      ? ''
+      : 'Made from ${use.kindWord} `${sourceName(use.origin.val)}`, with '
+          '${[for (final e in use.types.entries) '`${e.key} = ${sourceName(e.value)}`'].join(', ')}.\n';
+
   String _typeText(String t, bool isArray) => isArray ? '$t[]' : t;
 
   /// Markdown describing a declaration.
@@ -372,13 +378,10 @@ class Features {
       case SymKind.trapHandler:
       case SymKind.prototype:
         buf.write(_code(_signature(s)));
-        final use = (s.decl as FuncDeclNode).templateUse;
-        if (use != null) {
-          buf.write('Made from template `${sourceName(use.pattern.name.val)}`, with '
-              '${[for (final e in use.types.entries) '`${e.key} = ${sourceName(e.value)}`'].join(', ')}.\n');
-        }
+        buf.write(_madeFrom((s.decl as FuncDeclNode).madeFor));
       case SymKind.type:
         buf.write(_code(_typeDecl(s)));
+        buf.write(_madeFrom((s.decl as TypeDefNode).madeFor));
         final st = info?.types[s.key];
         if (st != null) buf.write('Size ${st.size} bytes, aligned to ${st.align}.\n');
       case SymKind.field:
@@ -501,10 +504,14 @@ class Features {
       return 'trap($n) ${s.name}()';
     }
     final t = index.program.templates[f.name];
+    var typeParams = t != null && identical(t.proto, f) ? t.typeParams : null;
+    for (final g in index.program.generics.values) {
+      if (g.methods.any((m) => identical(m.proto, f))) typeParams = g.typeParams;
+    }
     final prefix = [
       if (f.isAsm) 'asm',
       if (f.isInline) 'inline',
-      if (t != null && identical(t.proto, f)) '[${t.typeParams.map((p) => baseName(p.val)).join(', ')}]',
+      if (typeParams != null) '[${typeParams.map((p) => baseName(p.val)).join(', ')}]',
     ].join(' ');
     return '${prefix.isEmpty ? '' : '$prefix '}${_retText(f.retEnum ?? f.asWritten?.$1 ?? f.retType, f.asWritten?.$2 ?? f.retPtr)} ${s.displayName}($params)';
   }
@@ -535,7 +542,9 @@ class Features {
       final comment = fi == null ? '' : '  // offset ${fi.offset}${sz != null ? ', $sz bytes' : ''}';
       rows.add('    ${text.padRight(24)}$comment');
     }
-    return 'type ${s.name} {\n${rows.join('\n')}\n}';
+    final g = index.program.generics[s.key];
+    final params = g != null && identical(g.proto, s.decl) ? '[${g.typeParams.map((p) => baseName(p.val)).join(', ')}] ' : '';
+    return '${params}type ${s.name} {\n${rows.join('\n')}\n}';
   }
 
   // ----------------------------------------------------------- definition

@@ -217,7 +217,8 @@ extension _CheckWalk on Checker {
       if (stmt.expr != null) {
         _rejectZeroReference(retTypeInfo.$1, retTypeInfo.$2, stmt.expr!,
             _zeroResultMessage("the result of ${_shownFunc(currentFuncName)}", retTypeInfo.$1, retTypeInfo.$2));
-        _checkResultKind(stmt.expr!, retTypeInfo.$1, retTypeInfo.$2, "the result of ${_shownFunc(currentFuncName)}");
+        _checkResultKind(stmt.expr!, retTypeInfo.$1, retTypeInfo.$2, "the result of ${_shownFunc(currentFuncName)}",
+            refArray: funcSignatures[currentFuncName]?.retRefArray ?? false);
         _checkConstFits(stmt.expr, retTypeInfo.$1, retTypeInfo.$2,
             "return value of ${_shownFunc(currentFuncName)}");
         _checkExpr(stmt.expr!);
@@ -492,14 +493,15 @@ extension _CheckWalk on Checker {
   /// A returned value [v] is of the kind the result ([what], of type [t])
   /// is: a heap array or string when [isPtr], and never an array stored in
   /// the frame or a parameter borrowed from the caller.
-  void _checkResultKind(AstNode v, Object? t, bool isPtr, String what) {
+  /// [refArray]: the result is `ref T[]`.
+  void _checkResultKind(AstNode v, Object? t, bool isPtr, String what, {bool refArray = false}) {
     if (t is List) return;
     final ct = cleanName(t);
     final k = _kindOf(v);
     final c = _tryConst(v);
     if (c != null) return;
     if (isPtr) {
-      final wantString = ct == 'string';
+      final wantString = ct == 'string' && !refArray;
       final kindOk = wantString ? k == _Kind.string : k == _Kind.array;
       if (kindOk && v is VarAccessNode && openArrays.contains(v.name)) {
         throw CompileError("'${v.name}' is borrowed from the caller, so it cannot be returned");
@@ -507,7 +509,7 @@ extension _CheckWalk on Checker {
       if (kindOk && v is VarAccessNode && borrowedParams.contains(v.name) && wantString) {
         throw CompileError("'${v.name}' is borrowed from the caller, so it cannot be returned");
       }
-      final want = wantString ? 'a heap string' : "a heap array of '$ct'";
+      final want = wantString ? 'a heap string' : "a heap array of '${refArray ? 'ref ' : ''}$ct'";
       if (!kindOk) throw CompileError("$what is $want, not the ${_kindWords(k, v)}");
       if (!_isHeapValue(v)) {
         throw CompileError("$what is $want; the ${_kindWords(k, v)} is stored in place, "
@@ -952,9 +954,13 @@ extension _CheckWalk on Checker {
     final member = expr.member;
     if (member == 'len' || member == 'capacity') {
       final k = _kindOf(baseExpr);
-      if (k != _Kind.array && k != _Kind.string && baseExpr is! CallNode) {
+      if (k != _Kind.array && k != _Kind.string) {
         throw CompileError("only an array or a string has '.$member', not the ${_kindWords(k, baseExpr)}")
             .at(expr.loc);
+      }
+      if (baseExpr is CallNode) {
+        _checkExpr(baseExpr);
+        return;
       }
     }
     if ((member == 'capacity' ||

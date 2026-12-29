@@ -12,6 +12,7 @@ part of '../compiler.dart';
 extension _DeferRules on Checker {
   void _checkDefers(List<FuncDeclNode> funcs) {
     for (final f in funcs) {
+      _atFunc = f;
       if (f.body == null) continue;
       var any = false;
       rewriteTree(f.body!, (n) {

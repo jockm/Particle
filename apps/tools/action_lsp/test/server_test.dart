@@ -693,6 +693,66 @@ void main() {
     await c.close();
   });
 
+  test('generic types: hover, definition, completion and symbols', () async {
+    const text = '''// Values in a row.
+[T] type List {
+    ref T items[];
+    u32 count;
+}
+// The value at i.
+[T] T List.get(u32 i) { return this.items[i]; }
+[T] void List.drop() { this.count = 0; }
+static [T] List List.empty() { return List.create(); }
+
+// Some bytes.
+type Bytes = [T = u8] List;
+
+void main() {
+    Bytes b = Bytes.empty();
+    u32 x = b.get(1);
+    b.count = 2;
+}
+''';
+    final c = await TestClient.start({});
+    expect(await c.open('main.act', text), isEmpty);
+    Future<String> hover(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      return asMap(asMap(await c.result('textDocument/hover', c.at('main.act', l, ch)))['contents'])['value'] as String;
+    }
+
+    Future<int> definition(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      final loc = asMap(await c.result('textDocument/definition', c.at('main.act', l, ch)));
+      return asMap(asMap(loc['range'])['start'])['line'] as int;
+    }
+
+    final type = await hover('Bytes b');
+    expect(type, contains('type Bytes {'));
+    expect(type, contains('u8 items[];'));
+    expect(type, contains('Made from generic type `List`, with `T = u8`.'));
+    expect(type, contains('Some bytes.'));
+    final get = await hover('b.get', 2);
+    expect(get, contains('u8 Bytes.get(u32 i)'));
+    expect(get, contains('Made from generic type `List`'));
+    expect(get, contains('The value at i.'));
+    expect(await hover('List;'), contains('[T] type List {'));
+    expect(await hover('List.drop', 5), contains('[T] void List.drop()'));
+    expect(await definition('Bytes b'), equals(11));
+    expect(await definition('b.get', 2), equals(6));
+    expect(await definition('b.count', 2), equals(3));
+    expect(await definition('List;'), equals(1));
+    final (l, ch) = find(text, 'b.get', 2);
+    final got = await c.result('textDocument/completion', c.at('main.act', l, ch));
+    final labels = [for (final i in (got is List ? got : asMap(got)['items'] as List)) asMap(i)['label']];
+    expect(labels, containsAll(['get', 'drop', 'items', 'count']));
+    final syms = await c.result('textDocument/documentSymbol', {
+      'textDocument': {'uri': c.uri('main.act')}
+    }) as List;
+    expect([for (final s in syms) asMap(s)['name']],
+        equals(['List', 'List.get', 'List.drop', 'List.empty', 'Bytes', 'main']));
+    await c.close();
+  });
+
   group('modules', () {
     final prelude = File('${Directory.current.path}/../../../lib/string.act').readAsStringSync();
     final integerPrelude = File('${Directory.current.path}/../../../lib/integer.act').readAsStringSync();

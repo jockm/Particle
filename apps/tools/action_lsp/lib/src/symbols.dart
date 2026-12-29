@@ -162,13 +162,24 @@ class ProgramIndex {
         if (path != null) (byFile[path] ??= []).add(s);
       }
     }
-    if (program.templates.isEmpty) return;
-    for (final t in program.templates.values) {
-      final start = parseLoc(t.loc);
+    program.unusedMethods.forEach(_methodOfMade);
+    if (program.templates.isEmpty && program.generics.isEmpty) return;
+    void addAll(String? loc, List<Sym> syms) {
+      final start = parseLoc(loc);
       if (start != null) files.add(start.$1);
-      for (final s in _function(t.proto)) {
+      for (final s in syms) {
         final path = s.declStart?.path;
         if (path != null) (byFile[path] ??= []).add(s);
+      }
+    }
+
+    for (final t in program.templates.values) {
+      addAll(t.loc, _function(t.proto));
+    }
+    for (final g in program.generics.values) {
+      addAll(g.loc, [_type(g.proto)]);
+      for (final m in g.methods) {
+        addAll(m.loc, _function(m.proto));
       }
     }
     for (final list in byFile.values) {
@@ -338,7 +349,15 @@ class ProgramIndex {
     }
     if (d is TypeDefNode && (d.name.contains('~') || d.name == 'Err' && globals.containsKey('Err'))) return const [];
     if ((d is FnTypeNode || d is VarDeclNode) && (d.nodeName ?? '').startsWith('__')) return const [];
-    if (d is FuncDeclNode) return d.templateUse == null ? _function(d) : [_madeFromTemplate(d, d.templateUse!)];
+    if (d is FuncDeclNode) {
+      final use = d.madeFor;
+      if (use is TemplateUse) return [_madeFromTemplate(d, use)];
+      if (use is GenericUse) {
+        _methodOfMade(d);
+        return const [];
+      }
+      return _function(d);
+    }
     if (d is TypeDefNode) return [_type(d)];
     if (d is TypeAliasNode) {
       return [_sym(d.name, SymKind.alias, d.loc, decl: d, type: d.target)];
@@ -406,6 +425,17 @@ class ProgramIndex {
     final prev = globals[f.name];
     if (prev != null) otherDecls.add(prev);
     return globals[f.name] = s;
+  }
+
+  /// A method of a type made from a generic type: it is where the generic
+  /// type's method is, which is indexed once, as written.
+  void _methodOfMade(FuncDeclNode f) {
+    if (f.madeFor is! GenericUse) return;
+    final isMethod = f.params.isNotEmpty && f.params.first.name == 'this';
+    final owner = f.madeFor!.name;
+    final name = f.declaredName.startsWith('$owner.') ? f.declaredName.substring(owner.length + 1) : f.declaredName;
+    globals[f.name] = _sym(isMethod ? name : f.declaredName, isMethod ? SymKind.method : SymKind.function, f.loc,
+        container: isMethod ? owner : null, decl: f, key: f.name, searchFor: name);
   }
 
   List<Sym> _function(FuncDeclNode f, {bool topLevel = true}) {
@@ -505,7 +535,7 @@ class ProgramIndex {
   }
 
   Sym _type(TypeDefNode d) {
-    final s = _sym(d.name, SymKind.type, d.loc, decl: d);
+    final s = _sym(d.name, SymKind.type, d.madeFor?.loc ?? d.loc, decl: d);
     for (final f in d.errorFields ?? d.fields) {
       if (f.name.startsWith('__')) continue;
       final fs = _sym(f.name, SymKind.field, f.loc ?? d.loc,
