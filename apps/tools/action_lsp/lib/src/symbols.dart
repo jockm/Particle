@@ -348,7 +348,10 @@ class ProgramIndex {
       return _function(d..loc = null);
     }
     if (d is TypeDefNode && (d.name.contains('~') || d.name == 'Err' && globals.containsKey('Err'))) return const [];
-    if ((d is FnTypeNode || d is VarDeclNode) && (d.nodeName ?? '').startsWith('__')) return const [];
+    if ((d is FnTypeNode || d is VarDeclNode) && ((d.nodeName ?? '').startsWith('__') || (d.nodeName ?? '').startsWith(internalNameMark))) {
+      return const [];
+    }
+    if (d is FuncDeclNode && d.ofInterface) return _methodOfInterface(d);
     if (d is FuncDeclNode) {
       final use = d.madeFor;
       if (use is TemplateUse) return [_madeFromTemplate(d, use)];
@@ -416,6 +419,20 @@ class ProgramIndex {
     return s;
   }
 
+  /// A method of an interface is shown in it, and declared there: those of
+  /// the interfaces it is made of are in theirs.
+  List<Sym> _methodOfInterface(FuncDeclNode f) {
+    final s = _function(f).single;
+    final of = globals[s.container];
+    final own = of?.decl;
+    if (own is TypeDefNode && own.methods!.any((m) => m.loc == f.loc)) {
+      of!.children
+        ..add(s)
+        ..sort((a, b) => a.declStart == null || b.declStart == null ? 0 : a.declStart!.start < b.declStart!.start ? -1 : 1);
+    }
+    return const [];
+  }
+
   /// A function made from a template: it is declared where its alias is. Its
   /// body is the template's, which is indexed once, as written.
   Sym _madeFromTemplate(FuncDeclNode f, TemplateUse use) {
@@ -447,7 +464,9 @@ class ProgramIndex {
       container = t;
       if (name.startsWith('$t.')) name = name.substring(t.length + 1);
     }
-    final kind = f.body == null
+    final kind = f.ofInterface
+        ? SymKind.method
+        : f.body == null
         ? SymKind.prototype
         : f.isTask
             ? SymKind.task
@@ -541,7 +560,7 @@ class ProgramIndex {
     final t = d.typeName;
     return _sym(d.name, kind, d.loc,
         container: fn,
-        type: d.chanType?.written ?? d.enumName ?? (t is String ? t : t.toString()),
+        type: d.chanType?.written ?? d.enumName ?? withoutItem(t is String ? t : t.toString()),
         isArray: d.isPtr || d.dimExprs.isNotEmpty,
         isHeapRef: d.isPtr,
         decl: d);
@@ -549,11 +568,12 @@ class ProgramIndex {
 
   Sym _type(TypeDefNode d) {
     final s = _sym(d.name, SymKind.type, d.madeFor?.loc ?? d.loc, decl: d);
-    for (final f in d.errorFields ?? d.fields) {
-      if (f.name.startsWith('__')) continue;
+    for (final f in d.errorFields ?? d.written ?? d.fields) {
+      // What the compiler made: `next~table` of a reference to an interface
+      if (f.name.startsWith('__') || f.name.contains(internalNameMark)) continue;
       final fs = _sym(f.name, SymKind.field, f.loc ?? d.loc,
           container: d.name,
-          type: f.enumName ?? f.type,
+          type: f.enumName ?? withoutItem(f.type),
           isArray: f.isArrayRef || f.dimExprs.isNotEmpty,
           isHeapRef: f.isPtr,
           decl: f);

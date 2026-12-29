@@ -85,11 +85,14 @@ extension _References on Checker {
         for (final d in _localRecordDecls(f.body!)) {
           types[d.name] = TypeInfo(d.typeName, d.isPtr, refs.contains(d.name), d.isRefArray);
         }
-        // An element of an array of references is a reference
+        // An element of an array of references is a reference, and one of an
+        // array of records can have fields that are
         final allDecls = <VarDeclNode>[];
         _collectLocalDecls(f.body, allDecls);
         for (final d in allDecls) {
-          if (d.isRefArray) types[d.name] = TypeInfo(d.typeName, false, false, true);
+          if (d.isRefArray || (d.dimExprs.isNotEmpty || d.isPtr) && _isRecordTypeName(d.typeName)) {
+            types[d.name] = TypeInfo(d.typeName, d.isPtr, false, d.isRefArray);
+          }
         }
         // A tuple assignment gives its targets references
         for (final name in _tupleTargetNames(f.body!)) {

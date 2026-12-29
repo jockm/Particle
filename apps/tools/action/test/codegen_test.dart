@@ -230,6 +230,15 @@ void main() {
       '''), isNull);
     });
 
+    test('a task can use interfaces, and a value of one is kept in its state', () {
+      const one = 'interface S { u32 v(); }\ntype A { u32 x; }\nu32 A.v() { return this.x; }\n'
+          'type Work { pt; ref S from; u32 sum; }\n';
+      expect(taskError('${one}task run(Work w) { while (w.sum < 9) { w.sum += w.from.v(); yield(w); } }\n'
+          'void main() { Work w = Work.create(from: A.create(x: 2)); run(w); }'), isNull);
+      expect(taskError('${one}task run(Work w, S s) { w.sum += s.v(); yield(w); w.sum += s.v(); }\n'
+          'void main() { Work w; A a; run(w, a); }'), isNull);
+    });
+
     test('task rules', () {
       expect(taskError('u16 f(pt t) { yield(t); }\nvoid main() { }'),
           contains("can only be used in a task function"));

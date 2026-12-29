@@ -42,6 +42,26 @@ type largerByte = [T = u8] T larger(T, T);
 }
 type Names = [K = string, V = u16] Table;
 
+interface Shape {
+    u32 area();
+}
+type Square {
+    u32 side;
+    ref Shape inner;
+}
+u32 Square.area() { return this.side * this.side; }
+type Frame {
+    Mode mode;
+    ref Shape one;
+    ref Shape two;
+}
+ref Shape gShape;
+
+u32 areas(ref Shape shapes[], Shape first) {
+    u32 sum = first.area();
+    return sum + shapes.len;    // mark: areas
+}
+
 error NotFound {
     u32 line;
     Mode mode;
@@ -138,6 +158,15 @@ void main() {
     for (Point each : b.items) {
         each.y = 6;             // mark: each
     }
+    ref Shape three[3];
+    three[1] = Square.create(side: 2);
+    ref Shape many[] = Shape.createArray(2);
+    many[0] = Square.create(side: 3, inner: Square.create(side: 4));
+    Frame frame = Frame.create(two: Square.create(side: 5));
+    gShape = Square.create(side: 6);
+    ref Shape none;
+    Shape shape = Square.create(side: 7);
+    v = areas(many, shape);
     v = rows(grid, b.names, b.more, few, true);
     if (total != 100) {         // mark: end
         trap(1);

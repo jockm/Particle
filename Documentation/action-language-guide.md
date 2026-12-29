@@ -62,6 +62,7 @@ This document has three parts:
   - [3.18 Templates](#318-templates)
   - [3.19 Generic types](#319-generic-types)
   - [3.20 Loops over arrays and other containers](#320-loops-over-arrays-and-other-containers)
+  - [3.21 Interfaces](#321-interfaces)
 
 ---
 
@@ -553,6 +554,16 @@ void main() {
 ```
 
 Fields are laid out in order, each **aligned to its size** (`u16` on 2 bytes, `u32` and references on 4), and a type's size is padded to its most-aligned field. So `sizeof(Sprite)` is 12, not 9.
+
+When code should work with values of several types, an **interface** says what they have in common. Any type with those methods fits it:
+
+```c
+interface Mover { void move(s32 dx, s32 dy); }
+
+void step(Mover it) { it.move(1, 0); }      // a Point, a Sprite, ...
+```
+
+See [3.21](#321-interfaces).
 
 ## 1.7 Multiple return values
 
@@ -1213,6 +1224,9 @@ Every error is printed as `action: error: …`. A message about the program star
 | `'…' is a template; make a function of it first` | A template was called or used as a value. Give it a `type` line (see [3.18](#318-templates)); the message shows one. |
 | `'…' is the loop's name for the item, and can't be given another value` | In `for (T x : a)`, `x` stands for the item. To change an array's number, use its index (see [3.20](#320-loops-over-arrays-and-other-containers)). |
 | `'…' can't be destroyed inside the loop that walks it` (or resized, emptied, given another value) | Do it after the loop. |
+| `'…' doesn't fit the interface '…': it doesn't have …` | The type needs every method and field of the interface, with the same types (see [3.21](#321-interfaces)). |
+| `'…' is an interface, whose values are always references: write 'ref …'` | Declare the field, array or empty variable with `ref` (see [3.21](#321-interfaces)). |
+| `cannot assign '…', a '…' stored on the stack, as a '…'` | A variable of an interface keeps a reference: make the value with `create()` (see [3.21](#321-interfaces)). |
 | `a for loop can't walk a '…': it has no 'iterBegin' method` | The type doesn't say how it is walked (see [3.20](#320-loops-over-arrays-and-other-containers)). |
 | `null reference in an item of a loop` (when the program runs) | An item is empty. If that is right, test it in the loop with `x.exists()`. |
 | `'…' is a generic type; make a type of it first` | A generic type was used as a type. Give it a `type` line (see [3.19](#319-generic-types)); the message shows one. |
@@ -1501,11 +1515,12 @@ Values look as Action has them:
 (Err) e = NotFound(line: 12, mode: STOP)
 (Err) fine = none
 (ref Point[]) points = length 2: empty, empty
+(interface Shape *) s = Square(side: 3)
 ```
 
 A run-time check that fails prints its message and **stops the program at that line**, before it exits, so that its variables can be looked at.
 
-LLDB shows names, numbers and enums by itself. The lengths and elements of heap arrays and open array parameters, the kind of an `Err`, and the stop at a failed check come from a small script, `apps/tools/action/lldb/action_lldb.py`. `llbuild --debug` loads it. To have it in every LLDB, add this line to `~/.lldbinit`, with the folder where the repository is:
+LLDB shows names, numbers and enums by itself. The lengths and elements of heap arrays and open array parameters, the kind of an `Err`, the type of a value of an interface, and the stop at a failed check come from a small script, `apps/tools/action/lldb/action_lldb.py`. `llbuild --debug` loads it. To have it in every LLDB, add this line to `~/.lldbinit`, with the folder where the repository is:
 
 ```
 command script import /path/to/Particle/apps/tools/action/lldb/action_lldb.py
@@ -2725,7 +2740,7 @@ Constant expressions are computed **exactly**, with no limit on size: `-1 < 0` i
 
 **In use:** `asm` `bool` `break` `case` `const` `continue` `default` `defer` `else` `enum` `extern` `f32` `f64` `false` `fast` `fn` `for` `if` `import` `inline` `onerror` `package` `pub` `ref` `return` `s8` `s16` `s32` `s64` `sizeof` `static` `string` `switch` `true` `type` `u8` `u16` `u32` `u64` `verify` `void` `volatile` `while`
 
-**Built-in names** (identifiers with special meaning): `this`, `trap`, `readFifo`, `writeFifo`, `tryReadFifo`, `peek8`, `peek16`, `peek32`, `poke8`, `poke16`, `poke32`, `callAddr`, and the methods `create`, `createArray`, `destroy`, `destroyArray`, `resize`, `exists`, `unset`, `sameAs`, `copyFrom`, `len`, `capacity`. `task` starts a task declaration when it is followed by a name and `(`. `as` names an import only after a package import's path. `yield`, `waitUntil` and `pkExit` are task operations when they come from the `protokernel` package.
+**Built-in names** (identifiers with special meaning): `this`, `trap`, `readFifo`, `writeFifo`, `tryReadFifo`, `peek8`, `peek16`, `peek32`, `poke8`, `poke16`, `poke32`, `callAddr`, and the methods `create`, `createArray`, `destroy`, `destroyArray`, `resize`, `exists`, `unset`, `sameAs`, `copyFrom`, `len`, `capacity`. `task` starts a task declaration when it is followed by a name and `(`, and `interface` an interface when it is followed by a name and `{`. `as` names an import only after a package import's path. `yield`, `waitUntil` and `pkExit` are task operations when they come from the `protokernel` package.
 
 ## 3.15 Known limitations and pitfalls
 
@@ -3207,3 +3222,98 @@ u32 Chain.iterValue(Node at) { return at.value; }
 The loop asks for the next place after each pass, so there is no iterator to make or to destroy, and nothing on the heap. In a package, the methods must be `pub` for other packages to walk the type.
 
 In a task, a loop over a container can't pause, because its place doesn't survive a pause; keep the place in the task's state and use `while`.
+
+## 3.21 Interfaces
+
+An **interface** says what a value can do, and not what type it has. Code that takes an interface works with values of every type that fits it:
+
+```c
+interface Shape {
+    u32 area();
+    void grow(u32 by);
+}
+
+type Square { u32 side; }
+u32 Square.area() { return this.side * this.side; }
+void Square.grow(u32 by) { this.side += by; }
+
+type Box { u32 wide; u32 high; }
+u32 Box.area() { return this.wide * this.high; }
+void Box.grow(u32 by) { this.wide += by; this.high += by; }
+
+u32 total(ref Shape shapes[]) {
+    u32 sum = 0;
+    for (Shape s : shapes) sum += s.area();
+    return sum;
+}
+
+void main() {
+    ref Shape all[2];
+    all[0] = Square.create(side: 3);
+    all[1] = Box.create(wide: 2, high: 5);
+    all[1].grow(1);
+    u32 sum = total(all);           // 9 + 18
+}
+```
+
+**What fits.** A type doesn't say that it fits an interface: it fits when it has all of the interface's methods and fields, and that is checked where a value of it is given to the interface. The parameters and the result of each method must be exactly those of the interface, and a field must have the same type. What is missing is in the message:
+
+```
+draw.act:21:11: 'Box' doesn't fit the interface 'Shape': it doesn't have the method 'void grow(u32)' (its 'grow' is 'void grow(u16)')
+```
+
+The methods and fields of an embedded type count too. Only user-defined types fit an interface: numbers, enums, strings, arrays and an `Err` don't.
+
+**In an interface** are methods without a body, and fields. A field is read and changed as any field, `s.id = 5`. There is no `pub`, `static` or `inline` in it: whoever can use the interface can use everything in it. The name `interface` has a meaning only at the start of a declaration.
+
+**A value of an interface is always a reference**, so a field, an array or a variable that starts empty is written with `ref`:
+
+| Written | What it is |
+|---|---|
+| `void draw(Shape s)` | a parameter |
+| `Shape make(u32 n)` | a result |
+| `Shape s = Square.create(side: 2);` | a variable with a value |
+| `ref Shape s;` | a variable that starts empty |
+| `ref Shape next;`, `ref Shape parts[4];`, `ref Shape many[];` | fields |
+| `ref Shape list[8];`, `ref Shape list[] = Shape.createArray(n);` | arrays |
+| `u32 total(ref Shape shapes[])` | an array parameter |
+| `type Shapes = [T = Shape] List;` | the type of a generic type's items |
+
+Everything else is as for a reference to any type (see [3.10](#310-heap-allocation-and-ownership)): it moves when it is given to another variable or field, `s.exists()` tests it, `s.destroy()` frees it, and the type's own `destroy` runs then. A value stored in place can be given to a parameter, and not to a variable, a field or a result, which would keep a reference to it. A reference that a method of an interface returns may be empty, since the compiler doesn't know which method runs: test it with `exists()` first.
+
+**An interface made of others** has all that is in them, and what it adds:
+
+```c
+interface Reader { (u32, bool) read(); }
+interface Writer { void write(u32 value); }
+interface File {
+    Reader;
+    Writer;
+    void close();
+}
+
+void copy(Reader from, Writer to) {
+    while (true) {
+        (u32 value, bool more) = from.read();
+        if (!more) break;
+        to.write(value);
+    }
+}
+
+void append(File from, File to) {
+    copy(from, to);                 // a File is a Reader, and a Writer
+    from.close();
+}
+```
+
+A value of an interface can be given to any interface that it is made of, and not to another one that it happens to fit.
+
+**Versions of a function:** when one version takes `Square` and another takes `Shape`, a `Square` goes to the first.
+
+**Loops:** an interface that has `iterBegin`, `iterNext` and `iterValue` can be walked (see [3.20](#320-loops-over-arrays-and-other-containers)).
+
+**Packages:** `pub interface` can be used by other packages. When code outside a type's package gives a value to an interface, the methods and fields it needs must be `pub`; inside the package they needn't be, so a package can hand out a value of a type that is private. A dynamic library can take and return values of its `pub` interfaces.
+
+**What it costs.** A value of an interface is two words: the reference, and the address of a table with the type's methods. A call reads the method's address from the table and calls it, so it can't be put inline. There is one table for each type and interface that are used together. A type pays nothing for fitting an interface: its values have no extra word, and its own calls are as before.
+
+**Limits:** an interface has no type parameters, no constants and no static functions, and `sizeof`, `create` and `copyFrom` can't be used on it. `Shape.area` can't be a function value, since it is another function for each type: a small function that calls it can, `fn(Shape s) -> u32 { return s.area(); }`. A C function, a routine in assembly and a channel take no interfaces. An array of `Square` can't be given where an array of `Shape` is expected.

@@ -10,6 +10,7 @@ numbers, enums, records and fixed arrays. This file adds:
     their elements
   * strings: the text, without its address
   * an Err: its kind and fields, or "none"
+  * a value of an interface: its own type and fields
   * a failed run-time check: the program stops where the check is, before it
     exits, with its message on the console
 
@@ -178,9 +179,55 @@ def _error(value):
     return value.CreateValueFromAddress("error", address, of)
 
 
-def _fields(error):
-    return [error.GetChildAtIndex(i) for i in range(error.GetNumChildren())
-            if not error.GetChildAtIndex(i).GetName().startswith("__")]
+def _fields(record):
+    each = [record.GetChildAtIndex(i) for i in range(record.GetNumChildren())]
+    return [f for f in each if not f.GetName().startswith("__")]
+
+
+def _table(value):
+    """The table that says what type VALUE, a reference to an interface, has:
+    a variable's is in `name.table`, any other is in the word after it."""
+    address = value.GetLoadAddress()
+    frame, name = value.GetFrame(), f"{value.GetName()}.table"
+    for find in (frame.FindVariable if frame.IsValid() else None, value.GetTarget().FindFirstGlobalVariable):
+        if find and (own := find(value.GetName())).IsValid() and own.GetLoadAddress() == address:
+            return find(name).GetValueAsUnsigned(0)
+    error = lldb.SBError()
+    size = value.GetType().GetByteSize()
+    word = value.GetProcess().ReadPointerFromMemory(address + size, error)
+    return word if error.Success() else 0
+
+
+def _fitted(value):
+    """What VALUE, a reference to an interface, refers to, as a value of its
+    own type; None when it is empty, or its type isn't known."""
+    raw = value.GetNonSyntheticValue()
+    if not raw.GetType().IsPointerType():
+        raw = raw.GetChildMemberWithName("value").GetNonSyntheticValue()  # `ref Shape`, an element
+    if not _pointer(raw):
+        return None
+    target = value.GetTarget()
+    # The symbol of the table is `act.itab~Square~Shape`
+    name = (target.ResolveLoadAddress(_table(raw)).GetSymbol().GetName() or "").split("~")
+    if len(name) != 3 or name[0] != "act.itab":
+        return None
+    of = target.FindFirstType(name[1].replace("..", "."))
+    return raw.CreateValueFromAddress("value", _pointer(raw), of) if of.IsValid() else None
+
+
+def interface_summary(value, _):
+    raw = value.GetNonSyntheticValue()
+    if not _pointer(raw if raw.GetType().IsPointerType() else raw.GetChildMemberWithName("value")):
+        return "empty"
+    of = _fitted(value)
+    if of is None:
+        return "a value of a type that is not known here"
+    # In it, only the type of a value of an interface: they can go round
+    def shown(f):
+        inner = _fitted(f) if f.GetType().GetName().startswith("interface ") else None
+        return f"{inner.GetType().GetName()}(...)" if inner is not None else _short(f)
+    fields = ", ".join(f"{f.GetName()}: {shown(f)}" for f in _fields(of))
+    return f"{of.GetType().GetName()}({fields})"
 
 
 def _short(value):
@@ -227,6 +274,22 @@ class ErrFields:
         return self.fields[i] if 0 <= i < len(self.fields) else None
 
 
+class InterfaceFields(ErrFields):
+    """The fields of what a reference to an interface refers to. They are looked
+    for when they are asked for: _table makes such a value too."""
+
+    def update(self):
+        self.found = None
+        return False
+
+    @property
+    def fields(self):
+        if self.found is None:
+            of = _fitted(self.value)
+            self.found = _fields(of) if of is not None else []
+        return self.found
+
+
 class CheckFailed:
     """At @act.failed: shows the line whose check failed. The message is
     printed already; `continue` lets the program exit, with status 15.
@@ -259,6 +322,8 @@ def __lldb_init_module(debugger, _):
         f"type summary add --category {CATEGORY} --python-function {here}.bytes_summary -x '^([us]8|(un)?signed char)\\[[0-9]+\\]$'",
         f"type summary add --category {CATEGORY} --python-function {here}.err_summary Err",
         f"type synthetic add --category {CATEGORY} --python-class {here}.ErrFields Err",
+        f"type summary add --category {CATEGORY} --no-value --python-function {here}.interface_summary -x '^interface .+ \\*$' -x '^ref [^\\[]+$'",
+        f"type synthetic add --category {CATEGORY} --python-class {here}.InterfaceFields -x '^interface .+ \\*$' -x '^ref [^\\[]+$'",
         f"type category enable {CATEGORY}",
     ):
         debugger.HandleCommand(command)

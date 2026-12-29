@@ -420,6 +420,24 @@ extension _Expressions on CodeGen {
   /// Runs the type's own `destroy` before its memory, at R1, is freed
   /// (AT-738): once, or for each element of a heap array. Keeps R1.
   void _genOwnDestroy(HeapFreeNode n) {
+    final table = n.table;
+    if (table != null) {
+      // Of an interface: the one its table has, if any
+      final none = newLabel('no_destroy');
+      emit('PUSH32  R1', "The value, while its own destroy runs");
+      stackOffset += 4;
+      _loadLocal(table, 13, 'Its table');
+      emitImmediate(14, 4);
+      emit('ADD     R14, R13');
+      emit('LD32    R14, (R14)', "Its type's own destroy, from the table");
+      emit('FBRA.Z  R14, $none');
+      emit('ADD     R13, R14');
+      emit('JMP     R13, R14', 'destroy()');
+      emitLabel(none);
+      emit('POP32   R1');
+      stackOffset -= 4;
+      return;
+    }
     final type = cleanName(_getExprType(n.expr).$1);
     final (_, embedOffset) = _resolveMethod(type, 'destroy');
     void push(int r, String why) {
@@ -1703,6 +1721,15 @@ extension _Expressions on CodeGen {
       return;
     }
 
+    if (expr.name.startsWith(_tableIn) || expr.name.startsWith(_fieldIn)) {
+      _genInterfacePart(expr, targetReg);
+      return;
+    }
+    if (_interfaceSlots.containsKey(expr.name)) {
+      _genInterfaceCall(expr, targetReg);
+      return;
+    }
+
     if (inlineFuncs.containsKey(expr.name)) {
       final func = inlineFuncs[expr.name]!;
       final lblInlineEnd = newLabel('inline_end_${expr.name}');
@@ -1813,6 +1840,66 @@ extension _Expressions on CodeGen {
         emit('LD      R$targetReg, R1');
       }
     }
+  }
+
+  /// The table in a table, or where a field of an interface's value is.
+  void _genInterfacePart(CallNode e, int targetReg) {
+    final isTable = e.name.startsWith(_tableIn);
+    final slot = int.parse(e.name.substring((isTable ? _tableIn : _fieldIn).length).split('~').first);
+    _genCallArgList(e.args, funcSignatures[e.name]!.params);
+    final table = isTable ? 1 : 2;
+    emitImmediate(14, slot * 4);
+    emit('ADD     R14, R$table');
+    emit('LD32    R14, (R14)', isTable ? 'The table of a part of the interface' : 'Where the field is');
+    emit('ADD     R1, R14');
+    if (targetReg != 1) emit('LD      R$targetReg, R1');
+  }
+
+  /// A call of an interface's method: the last argument is the value's table,
+  /// which has where the method is, from the table's own address.
+  void _genInterfaceCall(CallNode e, int targetReg) {
+    final sig = funcSignatures[e.name]!;
+    final args = e.args.sublist(0, e.args.length - 1);
+    final sigs = sig.params.sublist(0, sig.params.length - 1);
+    final table = e.args.last;
+    final late_ = _isSimpleTable(table);
+    var at = 0;
+    if (!late_) {
+      genExpr(table, 1);
+      emit('PUSH32  R1', 'The table of the interface');
+      stackOffset += 4;
+      at = stackOffset;
+    }
+    final area = _beginStackArgs(args, sigs, 1, e.name);
+    _genCallArgList(args, sigs, 1, area);
+    if (!late_) {
+      emitImmediate(14, stackOffset - at);
+      emit('ADD     R14, R15');
+      emit('LD32    R13, (R14)', 'The table');
+    } else if (table is VarAccessNode) {
+      if (locals.containsKey(table.name)) {
+        _loadLocal(table.name, 13, 'The table');
+      } else {
+        genExpr(table, 13);
+      }
+    } else {
+      // A record of ours: its second word
+      final cell = (table as MemberAccessNode).expr as VarAccessNode;
+      emitImmediate(14, stackOffset - locals[cell.name]! + 4);
+      emit('ADD     R14, R15');
+      emit('LD32    R13, (R14)', 'The table');
+    }
+    emitImmediate(14, _interfaceSlots[e.name]! * 4);
+    emit('ADD     R14, R13');
+    emit('LD32    R14, (R14)', "Where '${sourceName(e.name)}' is");
+    emit('ADD     R13, R14');
+    emit('JMP     R13, R14', "Call '${sourceName(e.name)}' of the value's type");
+    _endStackArgs(area);
+    if (!late_) {
+      emit('ADD     R15, 4', 'Release the table');
+      stackOffset -= 4;
+    }
+    if (targetReg != 1) emit('LD      R$targetReg, R1');
   }
 
   void _emitArrayLen(AstNode baseExpr, [int targetReg = 14]) {

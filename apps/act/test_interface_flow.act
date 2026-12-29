@@ -1,0 +1,58 @@
+// Interfaces with defer, onerror, a type's own destroy, generic types and
+// embedded types (AT-758 to AT-760; Documentation/road_to_action_tools.md,
+// 4.4; the guide's 3.21)
+
+interface S { u32 v(); }
+type A { u32 x; }
+u32 A.v() { return this.x; }
+u32 dead = 0;
+void A.destroy() { dead += this.x; }
+error Oops;
+u32 ran = 0;
+S f(u32 n) { defer ran++; S a = A.create(x: n); if (n == 1) return a; S b = A.create(x: n * 2); a.destroy(); return b; }
+(S, Err) g(u32 n) {
+    S a = A.create(x: n);
+    onerror a.destroy();
+    defer ran += 10;
+    if (n > 5) return (a, Oops.make());
+    return (a, Err.none);
+}
+void each() { for (u32 i : 1..4) { S a = A.create(x: i); defer a.destroy(); if (i == 2) continue; ran += a.v(); } }
+interface Eq { bool equals(Eq other); u32 hash(); }
+type K { u32 k; }
+bool K.equals(Eq other) { return this.k.hash() == other.hash(); }
+u32 K.hash() { return this.k.hash(); }
+[T] type Set { ref T items[]; u32 count; }
+[T] bool Set.has(T v) { for (u32 i : 0..this.count) if (this.items[i].equals(v)) return true; return false; }
+[T] void Set.add(T v) { if (this.has(v)) return; this.items[this.count] = v; this.count++; }
+type Keys = [T = Eq] Set;
+[T] T pick(T a, T b, bool first) { if (first) return a; return b; }
+type pickS = [T = S] T pick(T, T, bool);
+type Holder { ref S one; }
+type Outer { u32 pad; Holder; }
+void main() {
+    S a = f(1);
+    if (!a.exists()) { trap(15); return; }
+    S b = f(3);
+    if (!b.exists() || a.v() != 1 || b.v() != 6 || ran != 2 || dead != 3) trap(15);
+    (S c, Err e) = g(4);
+    if (e.failed()) { trap(15); return; }
+    if (c.v() != 4 || ran != 12) trap(15);
+    (c, e) = g(6);
+    if (e.ok() || c.exists() || dead != 9 || ran != 22) trap(15);
+    dead = 0; ran = 0;
+    each();
+    if (dead != 6 || ran != 4) trap(15);
+    Keys k = Keys.create();
+    k.items = Eq.createArray(4);
+    k.add(K.create(k: 5)); k.add(K.create(k: 6)); k.add(K.create(k: 5));
+    if (k.count != 2 || !k.has(K.create(k: 6)) || k.has(K.create(k: 7))) trap(15);
+    A z = {x: 9};
+    if (pickS(z, z, true).v() != 9) trap(15);
+    Outer o;
+    o.one = A.create(x: 8);
+    if (o.one.v() != 8) trap(15);
+    o.one.destroy();
+    if (o.one.exists() || dead != 14) trap(15);
+    trap(0);
+}

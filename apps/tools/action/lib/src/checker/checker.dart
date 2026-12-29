@@ -333,6 +333,27 @@ class Checker {
   /// The methods made from generic types; and those that the program adds to
   /// such a type itself.
   final Set<String> _genericMethods = {};
+
+  // Interfaces (interfaces.dart)
+  final Map<String, _Interface> _interfaces = {};
+  final Map<String, InterfaceTable> _tables = {};
+  final Map<String, FuncDeclNode?> _funcByName = {};
+
+  /// The word of a table that each method of an interface is in; the places of
+  /// the interfaces among a function's results; the function types that return
+  /// one; and the values of other types that are given to interfaces.
+  final Map<String, int> _interfaceSlots = {};
+  final Map<String, List<int>> _interfaceResults = {};
+  final Set<String> _interfaceFnTypes = {};
+  final Set<AstNode> _asInterface = Set.identity();
+
+  /// The variables whose value a variable, field or result of an interface
+  /// keeps: in which function, and what it does with it.
+  final List<(String, VarAccessNode, AsInterfaceNode, String)> _keptAsInterface = [];
+
+  /// How many arguments of a call come after the places for its errors.
+  final Map<AstNode, int> _argsAfterErrors = Map.identity();
+  bool _interfacesLowered = false;
   final Set<String> _ownMethods = {};
 
   /// A parameter of a function type. Only the compiler's own have an open
@@ -360,6 +381,7 @@ class Checker {
     }
     // Type constants, then the versions of overloaded functions (names.dart)
     _makeErrors(root);
+    _makeInterfaces(root);
     _rewriteTypeConstants(root);
     final declaredFuncs = root.decls.whereType<FuncDeclNode>().toList();
     _nameOverloads(declaredFuncs);
@@ -564,6 +586,7 @@ class Checker {
     _checkOwnDestroys(root);
     _resolveNames(root, funcDecls);
     if (_errKinds.isNotEmpty) _lowerErrors(funcDecls);
+    if (_interfaces.isNotEmpty) _lowerInterfaces(root, funcDecls);
     _checkPackageFuncs(root, funcDecls);
     _findUnusedPrelude(root, funcDecls);
     _findWrittenParams(rawFuncDecls);
@@ -580,6 +603,7 @@ class Checker {
     // Decide which record variables are references (see references.dart)
     final savedTypes = Map<String, TypeInfo>.of(types);
     _classifyReferences(funcDecls, dataDecls);
+    if (_keptAsInterface.isNotEmpty) _checkKeptAsInterface(funcDecls);
     types = savedTypes;
     // Follow references through every path (see ownership.dart)
     _checkReferenceFlow(funcDecls);
@@ -869,7 +893,7 @@ class Checker {
               embeddedList.add((fType, embedBaseOff));
               fields[fName] = FieldInfo(embedBaseOff, fType, false, null);
               for (final sub in structs[fType]!.fields.entries) {
-                if (sub.key.contains('~')) continue;
+                if (sub.key.contains('~') && !sub.key.endsWith(_tableMark)) continue;
                 final sv = sub.value;
                 fields.putIfAbsent(
                     sub.key,
@@ -888,7 +912,8 @@ class Checker {
             }
             int elemSz;
             if (fPtr || f.isRefArray) {
-              elemSz = target.pointerSize;
+              // An interface in an array: the value and its table
+              elemSz = target.pointerSize * (f.isRefArray && !fPtr && _isInterface(fType) ? 2 : 1);
             } else if (fType == 'u32' || fType == 's32') {
               elemSz = 4;
             } else if (fType == 'u64' || fType == 's64' || fType == 'f64') {
@@ -916,11 +941,14 @@ class Checker {
             } else {
               fSize = elemSz;
             }
-            final fAlign = structs.containsKey(fType) && !fPtr
+            final fAlign = structs.containsKey(fType) && !fPtr && !f.isRefArray
                 ? structs[fType]!.align
-                : target.alignOf(elemSz);
+                : target.alignOf(math.min(elemSz, 8));
             if (fAlign > recordAlign) recordAlign = fAlign;
             offset = alignUp(offset, fAlign);
+            // A field of an interface is where the table says, and its
+            // companion after it (interfaces.dart)
+            if (d.methods != null) offset = fName.endsWith(_tableMark) ? target.pointerSize : 0;
             fields[fName] =
                 FieldInfo(offset, fType, fPtr, fDim, isArrayRef: f.isArrayRef, refElems: f.isRefArray);
             offset += fSize;
@@ -967,7 +995,7 @@ class Checker {
     final defined = {for (final f in funcs) if (f.body != null) f.name};
     final asmNames = {for (final f in funcs) if (f.isAsm || f.isExtern) f.name};
     for (final f in funcs) {
-      if (f.body != null || f.isInline) continue;
+      if (f.body != null || f.isInline || f.ofInterface) continue;
       if (f.isExtern) {
         if (defined.contains(f.name)) {
           throw CompileError(

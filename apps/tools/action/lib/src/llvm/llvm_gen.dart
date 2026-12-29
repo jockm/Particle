@@ -167,6 +167,7 @@ class LlvmGen extends Checker {
         _genFunction(f);
       }
     }
+    _genInterfaceTables();
     if (_runtimeUsed) _genRuntime();
     if (_strCopyUsed) _genStrCopy();
 

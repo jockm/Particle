@@ -1,0 +1,114 @@
+// Interfaces: values of different types behind one interface, in variables,
+// fields, arrays and results (AT-758 to AT-760; Documentation/road_to_action_tools.md,
+// 4.4; the guide's 3.21)
+
+import "string.act";
+interface Named { string name[8]; }
+interface Shape { Named; u32 area(); void grow(u32 by); }
+interface Solid { Shape; u32 depth; u32 volume(u32 a, u32 b, u32 c, u32 d, u32 e); }
+type Label { u8 pad; string name[8]; }
+type Square { u32 side; string name[8]; }
+u32 Square.area() { return this.side * this.side; }
+void Square.grow(u32 by) { this.side += by; }
+type Base { u32 w; u32 h; }
+u32 Base.area() { return this.w * this.h; }
+void Base.grow(u32 by) { this.w += by; this.h += by; }
+type Box { u32 depth; Label; Base; }
+u32 Box.volume(u32 a, u32 b, u32 c, u32 d, u32 e) { return this.area() * this.depth + a + b * 10 + c * 100 + d * 1000 + e * 10000; }
+u32 gone = 0;
+void Box.destroy() { gone += this.depth; }
+error Bad { u32 why; }
+type Node { u32 v; ref Shape shape; ref Node next; ref Shape all[]; ref Shape two[2]; }
+ref Shape gShape;
+ref Shape gAll[3];
+
+u32 twice(Shape s) { return s.area() * 2; }
+u32 lenOf(Named n) { return n.name.len; }
+Shape pick(Shape a, Shape b, bool first) { if (first) return a; return b; }
+Shape make(u32 n) { return Square.create(side: n); }
+(Shape, Err) open(u32 n) { ref Shape none; if (n == 0) return (none, Bad.make(why: 3)); return (make(n), Err.none); }
+(u32, Shape, bool, Named, u32, u32) many(Solid s) { return (1, s, true, s, 5, 6); }
+u32 sum(ref Shape list[]) { u32 t = 0; for (Shape s : list) t += s.area(); return t; }
+type Pick = fn(Shape, u32) -> Shape;
+Shape same(Shape s, u32 by) { s.grow(by); return s; }
+u32 which(Square s) { return 1; }
+u32 which(Shape s) { return 2; }
+inline u32 Square.count(u32 k) { u32 t = this.side; for (u32 i : 0..k) t += i; return t; }
+interface Counts { u32 count(u32 k); }
+u32 counted(Counts c) { return c.count(4); }
+u32 calls = 0;
+u32 at() { calls++; return 1; }
+
+void main() {
+    Square q = Square.create(side: 3);
+    q.name = "sq";
+    Box b = Box.create(depth: 2, w: 4, h: 5);
+    b.name = "box";
+    if (twice(q) != 18 || twice(b) != 40) trap(15);
+    if (lenOf(q) != 2 || lenOf(b) != 3) trap(15);
+    Shape s = b;
+    if (s.name.len != 3 || !s.name.equals("box") || lenOf(s) != 3) trap(15);
+    s.name = "crate";
+    if (s.area() != 20) trap(15);
+    s.grow(1);
+    if (s.area() != 30) trap(15);
+
+    // Fields and arrays
+    Node n = Node.create(v: 1, shape: s);
+    if (n.shape.area() != 30 || twice(n.shape) != 60 || n.shape.name.len != 5) trap(15);
+    n.next = Node.create(v: 2, shape: Square.create(side: 5));
+    if (n.next.shape.area() != 25 || n.next.shape.name.len != 0) trap(15);
+    n.all = Shape.createArray(3);
+    n.all[0] = make(2);
+    n.all[at()] = make(3);
+    n.all[2] = make(4);
+    if (calls != 1 || sum(n.all) != 29 || sum(n.all[1..]) != 25) trap(15);
+    if (n.all[at()].area() != 9 || calls != 2 || twice(n.all[at()]) != 18 || calls != 3) trap(15);
+    n.all.resize(5);
+    if (n.all.len != 5 || n.all[4].exists() || n.all[2].area() != 16) trap(15);
+    n.two[1] = make(6);
+    if (n.two[0].exists() || n.two[1].area() != 36) trap(15);
+    n.two[1].destroy();
+    if (n.two[1].exists()) trap(15);
+
+    // Globals
+    if (gShape.exists()) trap(15);
+    gShape = make(7);
+    if (gShape.area() != 49) trap(15);
+    gAll[2] = gShape;
+    if (gAll[2].area() != 49 || gAll[0].exists()) trap(15);
+
+    // Results
+    if (make(9).area() != 81 || twice(make(2)) != 8 || pick(q, make(4), false).area() != 16) trap(15);
+    (Shape o, Err e) = open(0);
+    if (e.ok()) trap(15);
+    (o, e) = open(6);
+    if (e.failed()) { trap(15); return; }
+    if (o.area() != 36) trap(15);
+    Solid d = Box.create(depth: 3, w: 1, h: 2);
+    if (d.depth != 3 || d.volume(1, 2, 3, 4, 5) != 54327) trap(15);
+    d.depth = 4;
+    if (d.volume(0, 0, 0, 0, 0) != 8) trap(15);
+    (u32 one, Shape sh, bool yes, Named nm, u32 five, u32 six) = many(d);
+    if (one != 1 || !yes || five != 5 || six != 6) trap(15);
+    if (!sh.exists() || sh.area() != 2 || !nm.exists() || nm.name.len != 0) trap(15);
+
+    // Function values, and versions of a function
+    Pick p = same;
+    if (p(q, 1).area() != 16 || q.side != 4) trap(15);
+    if (which(q) != 1 || which(d) != 2) trap(15);
+
+    // Destroying runs the type's own destroy
+    gone = 0;
+    Shape last = Box.create(depth: 9);
+    last.destroy();
+    if (gone != 9 || last.exists()) trap(15);
+    last = make(3);
+    last.destroy();
+    if (gone != 9) trap(15);
+
+    // An inline method has an address too
+    Square fifth = {side: 5};
+    if (counted(fifth) != 11 || fifth.count(1) != 5) trap(15);
+    trap(0);
+}

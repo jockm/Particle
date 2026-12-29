@@ -1128,6 +1128,66 @@ void main() {
         expect(checkErrorOf(src), contains(msg), reason: src);
       }
     });
+    test('interfaces: what fits one, and where a value of one can be', () {
+      const one = 'interface S { u32 v(); u32 id; }\ntype A { u32 id; }\nu32 A.v() { return this.id; }\n'
+          'type B { u32 x; }\nvoid f(S s) { }\nvoid all(ref S s[]) { }\n';
+      const two = 'interface R { u32 read(); }\ninterface W { void write(u32 x); }\ninterface F { R; W; void close(); }\n'
+          'type M { u32 x; }\nu32 M.read() { return 1; }\nvoid M.write(u32 x) { }\nvoid M.close() { }\n'
+          'void r(R x) { }\nvoid both(F x) { }\n';
+      for (final src in [
+        '${one}void main() { A a; f(a); A b = A.create(); S s = b; s.id = s.v(); }',
+        '${one}void main() { ref S list[3]; list[1] = A.create(); all(list); all(list[1..]); for (S s : list) s.id = 1; }',
+        '${one}void main() { A list[3]; for (S s : list) f(s); }',
+        '${one}type H { ref S one; ref S many[]; }\nvoid main() { H h = H.create(one: A.create()); h.many = S.createArray(2); }',
+        '${one}S g(A a) { return a; }\nvoid main() { A a; S s = g(a); }',
+        '${two}void main() { M m; r(m); both(m); }',
+        '${two}void g(F x) { r(x); R y = x; y.read(); }\nvoid main() { }',
+        '${two}void h(R x) { }\nvoid h(M x) { }\nvoid main() { M m; h(m); }',
+        '${two}W k(F x) { return x; }\nvoid main() { M m; k(m).write(1); }',
+        'interface Any { }\ntype A { u32 x; }\nvoid f(Any a) { }\nvoid main() { A a; f(a); }',
+        'interface S { S next(); }\ntype A { ref S n; }\nS A.next() { return this.n; }\nvoid main() { S s = A.create(); }',
+        'u32 interface = 3;\nvoid main() { interface = interface + 1; }',
+      ]) {
+        expect(checkErrorOf(src), isNull, reason: src);
+      }
+      for (final (src, msg) in [
+        ('${one}void main() { B b; f(b); }',
+            "'B' doesn't fit the interface 'S': it doesn't have the field 'u32 id', or the method 'u32 v()'"),
+        ('${one}type C { u16 id; }\nbool C.v() { return true; }\nvoid main() { C c; f(c); }',
+            "the field 'u32 id' (its 'id' has another type), or the method 'u32 v()' (its 'v' is 'bool v()')"),
+        ('${one}void main() { f(5); }', "a 'S' is expected here, an interface, not the number 5"),
+        ('${one}void main() { f("abc"); }', 'only values of user-defined types fit an interface'),
+        ('${one}type C { S s; }\nvoid main() { }', "whose values are always references: write 'ref S s'"),
+        ('${one}void main() { S s; }', "whose values are always references: write 'ref S s'"),
+        ('${one}void main() { S s = S.create(); }', "'S' is an interface, which has no values of its own"),
+        ('${one}void main() { u32 x = sizeof(S); }', 'an interface has no size'),
+        ('${one}void main() { A a; S s = a; }', "cannot assign 'a', a 'A' stored on the stack, as a 'S'"),
+        ('${one}S g() { A a; return a; }\nvoid main() { }', "cannot return 'a', a 'A' stored on the stack, as a 'S'"),
+        ('${one}void main() { A a[3]; S s = a[1]; }', "cannot assign a 'A' stored inside another type or an array as a 'S'"),
+        ('${one}A g;\nvoid main() { S s = g; }', "cannot assign 'g', a 'A' stored in place, as a 'S'"),
+        ('${one}void main() { ref A a[3]; all(a); }', "an array of 'ref S' is expected here, not of 'A'"),
+        ('${one}void g(S s) { A a = s; }\nvoid main() { }', "Cannot assign type 'S' to reference variable of type 'A'"),
+        ('${one}void g(S s) { s.v(1); }\nvoid main() { }', "'S.v' takes 0 arguments, not 1"),
+        ('${one}void g(S s) { s.w(); }\nvoid main() { }', "method 'w' of 'S' is not declared"),
+        ('${one}void main() { ref S s; f(s); }', "'s' is empty here"),
+        ('${one}void main() { S s = A.create(); s.destroy(); f(s); }', "'s' is empty here"),
+        ('${one}u32 S.w() { return 1; }\nvoid main() { }', "'S' is an interface, so its methods are in 'interface S { ... }'"),
+        ('${two}void g(R x) { both(x); }\nvoid main() { }', "a 'F' is expected here; 'R' is another interface, which is not made of it"),
+        ('${one}type G = fn(S) -> u32;\nvoid main() { G g = S.v; }', "'S.v' is another function for each type, so it has no address"),
+        ('${one}asm void p(S s);\nvoid main() { }', "'p' is written in assembly, which can't take or return an interface"),
+        ('${one}process p(@S a) { }\nvoid main() { }', 'a channel of S: a message carries values, never references'),
+        ('interface S { u32 v() { return 1; } }\nvoid main() { }', 'a method of an interface has no body here'),
+        ('interface S { pub u32 v(); }\nvoid main() { }', "leave out 'pub'"),
+        ('interface S { static u32 v(); }\nvoid main() { }', "'static' can't be in an interface"),
+        ('interface S { T; }\ninterface T { S; }\nvoid main() { }', "interface 'S' is made of itself"),
+        ('type T { u32 x; }\ninterface S { T; }\nvoid main() { }', "'T' is not an interface, so 'S' can't be made of it"),
+        ('interface S { u32 v(); }\ninterface T { S; bool v(); }\nvoid main() { }', "interface 'T' has 'v' twice, with other results"),
+        ('interface S { u32 v; }\ninterface T { S; u32 v; }\nvoid main() { }', "interface 'T' has the field 'v' twice: 'S' has it too"),
+        ('interface S { u32 v; u32 v(); }\nvoid main() { }', "has both a field and a method named 'v'"),
+      ]) {
+        expect(checkErrorOf(src), contains(msg), reason: src);
+      }
+    });
     test("an array's or a string's .len and .capacity cannot be changed", () {
       for (final src in [
         'o.len = 1;', 'o.len += 1;', 'o.len++;', 'string s[8]; s.len = 0;',

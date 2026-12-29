@@ -53,6 +53,12 @@ VALUES = [
     ("continue", ["// mark: each"]),
     ("thread step-over", ["values.act"]),
     ("frame variable *each", ["x = 0", "y = 6"]),
+    ("breakpoint set --file values.act --line {areas}", ["areas"]),
+    ("continue", ["areas(shapes=length 2: Square(side: 3, inner: Square(...)), empty, first=Square(side: 7", "// mark: areas"]),
+    ("frame variable shapes first", [
+        "(ref Shape[]) shapes = length 2: Square(side: 3, inner: Square(...)), empty",
+        "(interface Shape *) first = Square(side: 7, inner: empty)"]),
+    ("frame variable first->side shapes[0]", ["(u32) first->side = 7", "(ref Shape) shapes[0] = Square(side: 3"]),
     ("continue", ["// mark: rows"]),
     ("frame variable", [
         "(u32[][]) grid = length 2 x 3", "[2] = 0", "[2] = 5",
@@ -76,9 +82,12 @@ VALUES = [
         "[2] = 5", "few = -2, 0, 0", '(ref string[]) words = length 2: "one", empty',
         "(u32[]) empty = empty", 'buf = "abc"', "(u8) small = 66", "(u64) wide = 78187493530", "(f32) half = 0.5"]),
     ("frame variable *far", ["x = 4"]),
-    ("target variable origin gMode table gHeap", [
+    ("frame variable three shape *frame", [
+        "[0] = empty", "[1] = Square(side: 2, inner: empty)", "[2] = empty",
+        "(interface Shape *) shape = Square(side: 7", "mode = IDLE", "two = Square(side: 5"]),
+    ("target variable origin gMode table gHeap gShape", [
         "x = 1", "y = -2", "(Mode) gMode = RUN", "[2] = 3",
-        "(u32[]) gHeap = length 12: 0, 0, 0, 0, 0, 0, 0, 0, ..."]),
+        "(u32[]) gHeap = length 12: 0, 0, 0, 0, 0, 0, 0, 0, ...", "gShape = Square(side: 6"]),
     ("expression handler(21)", ["(u32)", "42"]),
     ("continue", ["exited with status = 0"]),
 ]

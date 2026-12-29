@@ -450,7 +450,14 @@ class PackageLoader {
         check(d.typeName, d, "'${sourceName(d.name)}'");
       } else if (d is TypeDefNode && d.name.startsWith(mine)) {
         for (final fd in d.fields) {
-          check(fd.type, d, "type '${sourceName(d.name)}'");
+          check(fd.type, d, "${d.methods == null ? 'type' : 'interface'} '${sourceName(d.name)}'");
+        }
+        for (final m in d.methods ?? const <FuncDeclNode>[]) {
+          final shown = "method '${sourceName(d.name)}.${m.name}'";
+          check(m.retType, m, shown);
+          for (final prm in m.params) {
+            check(prm.type, m, shown);
+          }
         }
       } else if (d is FnTypeNode && d.name.startsWith(mine)) {
         for (final pt in d.paramTypes) {

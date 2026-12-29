@@ -1,0 +1,29 @@
+// Fields through an interface: numbers of every size, arrays and records
+// stored in place (AT-758; the guide's 3.21)
+
+type Loc { u32 file; u32 line; u32 col; }
+interface Expr { Loc loc; u8 marks[4]; u16 small; s8 low; bool on; }
+type Literal { u8 pad; bool on; s8 low; u16 small; Loc loc; u32 value; u8 marks[4]; }
+type Binary { Loc loc; u8 op; u8 marks[4]; ref Expr left; ref Expr right; u16 small; bool on; s8 low; }
+void Loc.move(u32 by) { this.line += by; }
+u32 lineOf(Loc l) { return l.line; }
+u32 sum(u8 m[]) { u32 t = 0; for (u8 x : m) t += x; return t; }
+void main() {
+    Expr e = Binary.create(op: '+', left: Literal.create(value: 1, loc: {line: 7}), right: Literal.create(loc: {file: 2, line: 9, col: 3}));
+    e.loc.line = 5;
+    e.loc.move(3);
+    if (e.loc.line != 8 || lineOf(e.loc) != 8) trap(15);
+    e.marks[2] = 4; e.marks[3]++; e.marks[2] += 5;
+    if (sum(e.marks) != 10 || e.marks.len != 4) trap(15);
+    e.small = 65535; e.small++;
+    if (e.small != 0) trap(15);
+    e.low = -3; e.low -= 2;
+    if (e.low != -5 || e.low > 0) trap(15);
+    if (e.on) trap(15);
+    e.on = true;
+    if (!e.on) trap(15);
+    Loc copy;
+    copy.copyFrom(e.loc);
+    if (copy.line != 8) trap(15);
+    trap(0);
+}

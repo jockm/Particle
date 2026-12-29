@@ -8,7 +8,7 @@
 
 **Author:** Particle & Parcore
 
-**Built so far:** template functions (section 4), tested on the Mac 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Generic types ([4.4](road_to_action_tools.md#44-generics) of the Road to Action Tools), tested on the Mac 29 December 2026; the guide's [3.19](action-language-guide.md#319-generic-types). Two details differ from the first text and are corrected below: `pub`, `static` and `inline` come before the brackets (AT-747), and `T` is never an array (AT-748).
+**Built so far:** template functions (section 4), tested on the Mac 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Generic types ([4.4](road_to_action_tools.md#44-generics) of the Road to Action Tools), tested on the Mac 29 December 2026; the guide's [3.19](action-language-guide.md#319-generic-types). Interfaces (section 3), built 29 December 2026; the guide's [3.21](action-language-guide.md#321-interfaces). Where a detail differs from the first text, it is corrected below: `pub`, `static` and `inline` come before the brackets (AT-747); `T` is never an array (AT-748); nothing in an interface is written `pub` (AT-760), and an interface can be made of others (AT-759).
 
 ## 1. Executive Summary & Design Philosophy
 
@@ -18,7 +18,7 @@ Traditional generics and C++-style templates introduce significant complexity: a
 
 This proposal introduces a **two-pillar systems alternative** to full generics that preserves Action's minimalist philosophy:
 
-1. **Type-Only Interfaces (`interface`)**: Structural/contractual interfaces over user-defined `type`s (requiring specific methods and `pub` fields) without introducing boxing or primitive wrapper hierarchies.
+1. **Type-Only Interfaces (`interface`)**: Structural/contractual interfaces over user-defined `type`s (requiring specific methods and fields) without introducing boxing or primitive wrapper hierarchies.
 
 2. **Alias-Gated Simple Templates (`[T]` + Explicit Materialization)**: Lightweight, monomorphized function templates declared with `[T]` brackets that **cannot be called directly**, and must instead be explicitly instantiated and named via a `type` alias or type-bound binding (`Port.lookup = ...` / `static Port.lookup = ...`).
 
@@ -48,7 +48,7 @@ A central conclusion of this design is that **primitive numeric interfaces (`INu
 
 ## 3. Pillar 1: Type-Only Interfaces (`interface`)
 
-Interfaces apply exclusively to **user-defined `type`s**. They define a compile-time contract of required methods and `pub` fields that any conforming `type` must provide.
+Interfaces apply exclusively to **user-defined `type`s**. They define a compile-time contract of required methods and fields that any conforming `type` must provide.
 
 ### 3.1 Syntax
 
@@ -73,7 +73,7 @@ u32 Point.getY() {
 }
 
 interface IPoint {
-    pub u32 foo;
+    u32 foo;
     u32 getX();
     u32 getY();
 }
@@ -81,13 +81,17 @@ interface IPoint {
 
 ### 3.2 Conformance Rules
 
+* **Structural**: A type doesn't say that it fits an interface. Any type that has the methods and fields fits, and that is checked where a value of it is given to the interface (AT-758).
+
+* **Interfaces Made of Others**: An interface named inside another one, `interface File { Reader; Writer; void close(); }`, gives it all its methods and fields. A `File` can be given to a `Reader`: its table has the addresses of its parts' tables (AT-759).
+
 * **Method Signatures**: Every method listed in `interface IPoint` must exist on the conforming `type` with matching parameter types and return type (excluding the implicit `this` receiver). Note that interface method signatures omit a concrete type prefix (`u32 getX();`, not `u32 Point.getX();`) so any type (`Point`, `Vec2`, `Cursor`) can conform.
 
-* **Field Requirements**: Any field declared in the interface (e.g., `pub u32 foo;`) must exist on the conforming `type` with the exact same type and accessible visibility (`pub` when accessed across packages).
+* **Field Requirements**: Any field declared in the interface (e.g., `u32 foo;`) must exist on the conforming `type` with the exact same type and accessible visibility (`pub` when the value is given to the interface in another package).
 
 * **Promoted Members**: Fields and methods promoted via Action's **type embedding** (`OtherType;` inside a `type` body) count toward satisfying an interface.
 
-* **Package Visibility**: Across package boundaries, only `pub` fields and `pub` methods of a `type` satisfy an interface. Private members cannot fulfill a public interface outside their defining package.
+* **Package Visibility**: `pub` is never written inside an interface: whoever can use it can use all of it, and `pub interface` says whether other packages can (AT-760). Across package boundaries, only `pub` fields and `pub` methods of a `type` satisfy an interface. Private members cannot fulfill a public interface outside their defining package.
 
 * **No Implicit Boxing of Primitives**: Scalar types (`u32`, `s16`, `f32`, `bool`, `string`) cannot satisfy a user-defined `interface`.
 
@@ -116,6 +120,8 @@ Because user-defined types in Action do **not** embed hidden vtable headers in t
 
   2. `witness_addr`: Address of a compiler-generated static **witness/dispatch table** for `(ConcreteType, Interface)` containing:
 
+     * A number that says which type it is (for the type switch), the type's own `destroy` if it has one, and the tables of the interfaces it is made of.
+
      * Byte offsets for each required interface field (allowing direct `LOAD`/`STORE` at `instance_addr + field_offset`).
 
      * Function pointers for each required interface method (invoked with `instance_addr` passed in `R1` as `this`).
@@ -124,7 +130,7 @@ Because user-defined types in Action do **not** embed hidden vtable headers in t
 
 * **Ownership & Null Safety**: Interface references obey the exact same ownership, borrowing, `.exists()`, `.unset()`, and `.sameAs()` rules as `ref T` references. They are never `0` (null).
 
-* **Restrictions**: Because an interface value is 2 words, it cannot be placed in a 1-word `fast` global on Particle, and cannot be sent across typed hardware channels (`@T`, `T@`), which only carry value-copied scalars/records without references.
+* **Restrictions**: An interface value cannot be sent across typed hardware channels (`@T`, `T@`), which only carry value-copied scalars/records without references.
 
 ## 4. Pillar 2: Alias-Gated Simple Templates (`[T]`)
 
@@ -252,7 +258,7 @@ void main() {
 
 ### Phase 1: Lexer & AST Additions (`action` & `action_llvm`)
 
-1. **Keywords**: Add `interface` to the reserved keyword table.
+1. **Keywords**: `interface` starts a declaration when a name and `{` follow it; elsewhere it is an ordinary name.
 
 2. **AST Nodes**:
 
@@ -264,7 +270,7 @@ void main() {
 
 3. **Parser Updates**:
 
-   * Parse `interface Name { ... }` blocks (accepting `pub` fields and method signatures without bodies).
+   * Parse `interface Name { ... }` blocks (fields, method signatures without bodies, and other interfaces' names).
 
    * Parse leading `[IDENT, ...]` before function declarations as `TemplateFuncDeclNode`.
 
@@ -286,11 +292,11 @@ void main() {
 
 2. **Interface Conformance Checker**:
 
-   * When a concrete `type` is passed to a parameter, assigned to a variable, or stored in a field of type `IMyInterface`, verify all required interface methods and `pub` fields exist with matching signatures/types.
+   * When a concrete `type` is passed to a parameter, assigned to a variable, or stored in a field of type `IMyInterface`, verify all required interface methods and fields exist with matching signatures/types.
 
-   * Emit clear diagnostics naming the missing or mismatched member (e.g., `type 'Point' does not satisfy interface 'IPoint': missing method 'u32 getY()'`).
+   * Emit clear diagnostics naming the missing or mismatched member (`'Point' doesn't fit the interface 'IPoint': it doesn't have the method 'u32 getY()'`).
 
-   * Generate a unique static witness table symbol `_witness..ConcreteType..InterfaceName` for each conforming pair used in the program.
+   * Generate a unique static witness table symbol `itab~ConcreteType~InterfaceName` for each conforming pair used in the program.
 
 ### Phase 3: Backend Code Generation (Particle & LLVM)
 
@@ -322,7 +328,8 @@ void main() {
 
 ```text
 InterfaceDecl     := "pub"? "interface" IDENT "{" InterfaceMember* "}" ";"?
-InterfaceMember   := "pub"? Type IDENT ";"
+InterfaceMember   := "ref"? Type IDENT ("[" ConstExpr? "]")* ";"
+                   | IDENT ";"
                    | Type IDENT "(" ParamTypeList? ")" ";"
 
 TemplateFuncDecl  := "pub"? "inline"? "[" IdentList "]" ReturnType IDENT "(" ParamList? ")" Block

@@ -19,6 +19,11 @@ part of '../compiler.dart';
 //     than one dimension it is a record, `u32[][]`, that holds the address
 //   * an Err's kind is a function: its result, for the debugger, is a pointer
 //     to a value of the kind
+//   * a value of an interface is a pointer to the record `interface Shape`,
+//     which has no members. Its table is in the hidden variable `s.table`, or
+//     in memory in the word after it; an element of an array of them is the
+//     record `ref Shape`. The table's symbol, `act.itab~Square~Shape`, says what
+//     the type of the value is
 
 class _DebugInfo {
   final LlvmGen g;
@@ -30,17 +35,22 @@ class _DebugInfo {
   final Map<String, int> _types = {};
   final Map<String, int> _enums = {};
   final List<int> _globals = [];
+
+  /// Types that no variable may have, but that a debugger needs.
+  final Set<int> _kept = {};
   late final int cu;
   late final int _globalsList;
+  late final int _keptList;
   int _firstFile = -1;
 
   _DebugInfo(this.g, String mainPath) {
     _firstFile = file(mainPath);
     cu = _reserve();
     _globalsList = _reserve();
+    _keptList = g._interfaces.isEmpty ? -1 : _reserve();
     _set(cu,
         'distinct !DICompileUnit(language: DW_LANG_C99, file: !$_firstFile, producer: "action_llvm", '
-        'isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug, globals: !$_globalsList)');
+        'isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug, globals: !$_globalsList${_keptList < 0 ? '' : ', retainedTypes: !$_keptList'})');
   }
 
   int _reserve() {
@@ -98,15 +108,20 @@ class _DebugInfo {
   int variable(String name, int scope, String path, int line, int type,
       {int arg = 0, bool hidden = false}) {
     final a = arg > 0 ? 'arg: $arg, ' : '';
-    return node('!DILocalVariable(name: "${_esc(sourceName(name))}", ${a}scope: !$scope, '
+    return node('!DILocalVariable(name: "${_esc(_shown(name))}", ${a}scope: !$scope, '
         'file: !${file(path)}, line: $line, type: !$type${hidden ? ', flags: DIFlagArtificial' : ''})');
   }
+
+  /// `s~table`, the second word of `s`, is `s.table` for a debugger.
+  static String _shown(String name) => sourceName(name).replaceAll(_tableMark, '.table');
+
+  void keep(String record_) => _kept.add(record(record_));
 
   int expression() => node('!DIExpression()');
 
   /// A global variable; returns its DIGlobalVariableExpression.
   int global(String name, String path, int line, int type) {
-    final v = node('distinct !DIGlobalVariable(name: "${_esc(sourceName(name))}", scope: !$cu, '
+    final v = node('distinct !DIGlobalVariable(name: "${_esc(_shown(name))}", scope: !$cu, '
         'file: !${file(path)}, line: $line, type: !$type, isLocal: true, isDefinition: true)');
     final e = node('!DIGlobalVariableExpression(var: !$v, expr: !${expression()})');
     _globals.add(e);
@@ -140,7 +155,7 @@ class _DebugInfo {
   /// A reference to an array of [elem], whose name is [name]; [open]: an open
   /// array parameter.
   int arrayRef(String name, int elem, {int rank = 1, bool open = false}) {
-    final shown = '${sourceName(name)}${'[]' * rank}';
+    final shown = '${isInterfaceItem(name) ? 'ref ' : ''}${sourceName(withoutItem(name))}${'[]' * rank}';
     // With more dimensions, a debugger would take m[1] for the second element:
     // so a record with the address in it, which can't be indexed as a pointer
     if (rank > 1) {
@@ -202,6 +217,7 @@ class _DebugInfo {
       case 'string':
         return _named('string', pointerTo(_char));
     }
+    if (t == _tableType) return scalar('u64');
     final fn = g.fnTypes[t];
     if (fn != null) {
       final known = _types[t];
@@ -257,8 +273,9 @@ class _DebugInfo {
     final id = _reserve();
     _types[name] = id;
     final members = <String>[];
+    final isInterface = g._isInterface(name);
     for (final e in info.fields.entries) {
-      if (e.key.contains('~')) continue;
+      if (isInterface || e.key.contains('~') && e.key != _itemField) continue;
       final f = e.value;
       final en = g._fieldEnum(name, e.key, {});
       final int t;
@@ -284,12 +301,12 @@ class _DebugInfo {
         t = dims.isEmpty ? scalar(f.type, en) : array(element(f.type, en), elemBytes, dims);
         bytes = dims.isEmpty ? elemBytes : dims.fold(elemBytes, (a, d) => a * d);
       }
-      members.add('!${node('!DIDerivedType(tag: DW_TAG_member, name: "${_esc(e.key)}", scope: !$id, '
+      members.add('!${node('!DIDerivedType(tag: DW_TAG_member, name: "${_esc(e.key.replaceAll(_itemField, 'value'))}", scope: !$id, '
           'baseType: !$t, size: ${bytes * 8}, offset: ${f.offset * 8})')}');
     }
     _set(id,
-        'distinct !DICompositeType(tag: DW_TAG_structure_type, name: "${_esc(sourceName(name))}", '
-        'size: ${info.size * 8}, align: ${info.align * 8}, elements: !${node('!{${members.join(', ')}}')})');
+        'distinct !DICompositeType(tag: DW_TAG_structure_type, name: "${isInterface ? 'interface ' : isInterfaceItem(name) ? 'ref ' : ''}'
+        '${_esc(sourceName(withoutItem(name)))}", size: ${isInterface ? 0 : info.size * 8}, align: ${info.align * 8}, elements: !${node('!{${members.join(', ')}}')})');
     return id;
   }
 
@@ -297,6 +314,7 @@ class _DebugInfo {
   List<String> emit() {
     final flags4 = node('!{i32 7, !"Dwarf Version", i32 4}');
     final flagsDi = node('!{i32 2, !"Debug Info Version", i32 3}');
+    if (_keptList >= 0) _set(_keptList, '!{${_kept.map((e) => '!$e').join(', ')}}');
     _set(_globalsList, '!{${_globals.map((e) => '!$e').join(', ')}}');
     return [
       '!llvm.dbg.cu = !{!$cu}',

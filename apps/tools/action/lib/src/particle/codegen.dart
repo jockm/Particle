@@ -452,10 +452,12 @@ class CodeGen extends Checker {
     }
 
     final functionStarts = <int>[];
+    // An inline method has code of its own when a table has its address
+    final inTables = {for (final t in _tables.values) for (final (f, _) in t.methods) f};
     for (final f in funcDecls) {
       if (f.inPrelude && unusedPrelude.contains(f.name)) continue;
       // A dynamic library's functions are in the library
-      if (!f.isInline && f.body != null && _libraryOf(f.name) == null) {
+      if ((!f.isInline || inTables.contains(f.name)) && f.body != null && _libraryOf(f.name) == null) {
         final from = asm.length;
         functionStarts.add(from);
         genFunc(f);
@@ -470,6 +472,7 @@ class CodeGen extends Checker {
         ..clear()
         ..addAll({for (final name in hostExports.keys) name: 'PmHost.$name'});
     }
+    _emitInterfaceTables();
     if (_libraryMode || _exportsHost) _emitDispatcher();
     if (_exportsHost) _emitHostExports();
     if (_pic && _usesHost && dynamicLibraries.isEmpty) {
@@ -818,6 +821,71 @@ class CodeGen extends Checker {
     _emitLabelAddr(reg, '_$name', comment);
   }
 
+  /// The tables of the types that are given to interfaces (interfaces.dart).
+  /// Every address in one is from the table's own, so it is right wherever a
+  /// module is loaded.
+  void _emitInterfaceTables() {
+    final thunks = <String, (String, int)>{};
+    for (final t in _tables.values) {
+      final label = '_${t.name}';
+      String place((String, int) f) {
+        final (name, offset) = f;
+        if (offset == 0 && _libraryOf(name) == null) return '_$name - $label';
+        // `this` is a part of the value, or the method is in a library
+        final own = '$name~at$offset';
+        thunks[own] = f;
+        return '_$own - $label';
+      }
+
+      asm.add('');
+      asm.add("; '${sourceName(t.type)}' as the interface '${sourceName(t.interface)}'");
+      emit('.align  4');
+      emitLabel(label);
+      emit('.word   0x${t.id.toRadixString(16).padLeft(8, '0').toUpperCase()}', 'Its type');
+      emit('.word   ${t.destroy == null ? '0' : place(t.destroy!)}', 'Its own destroy');
+      for (final p in t.parts) {
+        emit('.word   _$p - $label');
+      }
+      for (final o in t.offsets) {
+        emit('.word   $o', 'Where a field is');
+      }
+      for (final m in t.methods) {
+        emit('.word   ${place(m)}');
+      }
+    }
+    for (final e in thunks.entries) {
+      final (name, offset) = e.value;
+      emit('.align  2');
+      emitLabel('_${e.key}');
+      if (_libraryOf(name) == null) {
+        // Jumps on to it, so arguments on the stack stay where they are
+        emit('LD      R12, R14', 'The return address');
+        emitImmediate(14, offset);
+        emit('ADD     R1, R14', 'The part of the value that the method is for');
+        _emitLabelAddr(13, '_$name');
+        emit('LD      R14, R12');
+        emit('JMP     R13, R0');
+        continue;
+      }
+      final sig = funcSignatures[name]!;
+      if (sig.params.fold(0, (n, p) => n + p.slots) > 4 || _stackResults(sig.retType) > 0) {
+        throw CompileError("'${sourceName(name)}' of library '${_libraryOf(name)!.name}' takes or returns more than "
+            'four words, and can not be called through an interface');
+      }
+      emit('PUSH32  R14');
+      stackOffset += 4;
+      if (offset > 0) {
+        emitImmediate(14, offset);
+        emit('ADD     R1, R14', 'The part of the value that the method is for');
+      }
+      _emitCall(name);
+      emit('POP32   R14');
+      stackOffset -= 4;
+      emit('RRET');
+    }
+    if (_tables.isNotEmpty) emit('.align  4');
+  }
+
   /// Loads the address of [label] into R[reg], leaving it in R14 too, as
   /// `LOAD32` does. A module is position-independent, so it uses `LEA`,
   /// which is relative to the PC (modules.md, 7.3); a word of data that
@@ -1131,7 +1199,7 @@ class CodeGen extends Checker {
   void _chooseExports() {
     final own = [
       for (final f in _funcDecls)
-        if (f.isPub && !f.inPrelude && f.madeFor is! GenericUse && _isOwnSource(f.loc)) f
+        if (f.isPub && !f.ofInterface && !f.inPrelude && f.madeFor is! GenericUse && _isOwnSource(f.loc)) f
     ];
     for (final f in own) {
       if (f.isInline) {

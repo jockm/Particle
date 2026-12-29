@@ -1,0 +1,39 @@
+// A ParticleMan program and the calc library with an interface between them
+// (AT 3.3): the library calls a method of the program's type, the program one
+// of a value that the library made, and the library's own type is given to the
+// interface here, in the program.
+// expect: exit 0x000001BC
+package main;
+
+import "github.com/jockm/Particle/apps/particleman/tests/calc" dynamic;
+
+type Doubler {
+    u8 kind;
+    u32 step;
+    u32 now;
+}
+
+u32 Doubler.next(u32 more) {
+    this.now = this.now * 2 + more + this.step;
+    return this.now;
+}
+
+u32 twice(calc.Counter c) { return c.next(0) + c.next(0); }
+
+u32 main() {
+    Doubler d = {step: 1, now: 1};
+    u32 a = calc.run(d, 3);             // 3, 8, 19
+    u32 b = d.step;                     // 2
+    u32 sum = a + b;                    // 21
+    calc.Counter t = calc.ticks(100);
+    if (t.exists()) {
+        sum += t.next(5);               // 115: 136
+        sum += calc.run(t, 1);          // 125: 261
+        sum += t.step;                  // 11: 272
+        t.destroy();
+    }
+    calc.Ticks own = {step: 7};
+    sum += twice(own);                  // 7 + 14: 293
+    sum += twice(d);                    // 40 + 82: 415
+    return sum + own.step + 22;         // 444
+}

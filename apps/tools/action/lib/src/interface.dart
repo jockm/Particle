@@ -86,7 +86,7 @@ String libraryInterface(String name, (int, int) version, List<String> files) {
       }
       final kind = tokens[start + 1].val;
       if (kind == 'const' || kind == 'type' || kind == 'enum' ||
-          kind == 'error' && tokens[start + 2].type == 'IDENT' && tokens[start + 3].val != '(') {
+          (kind == 'error' || kind == 'interface') && tokens[start + 2].type == 'IDENT' && tokens[start + 3].val != '(') {
         decls.add(whole);
       } else if (brace != null && !assigns) {
         // A function: an inline one whole, since it is copied into its

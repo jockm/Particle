@@ -11,6 +11,50 @@ extension _LlvmFunctions on LlvmGen {
 
   String _globalName(String name) => '@"act.$name"';
 
+  /// The tables of the types that are given to interfaces (interfaces.dart).
+  void _genInterfaceTables() {
+    final thunks = <String>{};
+    for (final t in _tables.values) {
+      String at((String, int) f) {
+        final (name, offset) = f;
+        if (offset == 0) return 'ptr ${_fnName(name)}';
+        // `this` is a part of the value
+        final own = _fnName('$name~at$offset');
+        if (thunks.add(own)) {
+          final sig = funcSignatures[name]!;
+          final ret = _retType(sig.retType, sig.retPtr);
+          final types = [
+            for (final p in sig.params)
+              if (p.isOpen) ...['ptr', for (var k = 0; k < p.openRank; k++) 'i32'] else
+                structs.containsKey(cleanName(p.type)) ? 'ptr' : _regTy(p.type, p.isPtr)
+          ];
+          final params = [for (var i = 0; i < types.length; i++) '${types[i]} %a$i'];
+          final call = 'call $ret ${_fnName(name)}(${['ptr %this', ...params.skip(1)].join(', ')})';
+          _funcIr.addAll([
+            'define internal $ret $own(${params.join(', ')}) #0 {',
+            '  %this = getelementptr i8, ptr %a0, i64 $offset',
+            if (ret == 'void') ...['  $call', '  ret void'] else ...['  %r = $call', '  ret $ret %r'],
+            '}',
+            '',
+          ]);
+        }
+        return 'ptr $own';
+      }
+
+      final words = [
+        'i64 ${t.id}',
+        t.destroy == null ? 'ptr null' : at(t.destroy!),
+        for (final p in t.parts) 'ptr ${_fnName(p)}',
+        for (final o in t.offsets) 'i64 $o',
+        for (final m in t.methods) at(m),
+      ];
+      final type = '{ ${words.map((w) => w.split(' ').first).join(', ')} }';
+      // With debug information it has a symbol, which a debugger reads
+      if (debugInfo) _di.keep(t.type);
+      _globalIr.add('${_fnName(t.name)} = ${debugInfo ? 'internal' : 'private'} constant $type { ${words.join(', ')} }');
+    }
+  }
+
   // ------------------------------------------------------------ globals
 
   void _genGlobal(VarDeclNode d) {
@@ -286,27 +330,27 @@ extension _LlvmFunctions on LlvmGen {
         locals[lenName(p.name)] = 0;
         if (isMain) {
           // The command line: C's argc and argv
-          sigParams.add('i32 %a.${p.name}.len');
-          sigParams.add('ptr %a.${p.name}');
+          sigParams.add('i32 %a.${p.name.replaceAll(internalNameMark, '.')}.len');
+          sigParams.add('ptr %a.${p.name.replaceAll(internalNameMark, '.')}');
         } else {
-          sigParams.add('ptr %a.${p.name}');
-          sigParams.add('i32 %a.${p.name}.len');
+          sigParams.add('ptr %a.${p.name.replaceAll(internalNameMark, '.')}');
+          sigParams.add('i32 %a.${p.name.replaceAll(internalNameMark, '.')}.len');
         }
-        _paramSlot(p.name, 'ptr', '%a.${p.name}', _diParam(p, argNo, path, line));
-        _paramSlot(lenName(p.name), 'i32', '%a.${p.name}.len', _diLen(p, 0, path, line));
+        _paramSlot(p.name, 'ptr', '%a.${p.name.replaceAll(internalNameMark, '.')}', _diParam(p, argNo, path, line));
+        _paramSlot(lenName(p.name), 'i32', '%a.${p.name.replaceAll(internalNameMark, '.')}.len', _diLen(p, 0, path, line));
         if (p.openRank > 1) openRanks[p.name] = p.openRank;
         for (var k = 1; k < p.openRank; k++) {
           locals[lenName(p.name, k)] = 0;
-          sigParams.add('i32 %a.${p.name}.len$k');
-          _paramSlot(lenName(p.name, k), 'i32', '%a.${p.name}.len$k', _diLen(p, k, path, line));
+          sigParams.add('i32 %a.${p.name.replaceAll(internalNameMark, '.')}.len$k');
+          _paramSlot(lenName(p.name, k), 'i32', '%a.${p.name.replaceAll(internalNameMark, '.')}.len$k', _diLen(p, k, path, line));
         }
       } else {
         final ty = isRef ? 'ptr' : _regTy(p.type, p.isPtr);
-        sigParams.add('$ty %a.${p.name}');
+        sigParams.add('$ty %a.${p.name.replaceAll(internalNameMark, '.')}');
         // The slot holds the value as stored (a u8 in one byte)
         final st = isRef ? 'ptr' : _storeTy(p.type, p.isPtr);
         final slot = _newSlot(p.name, st);
-        _storeParam(slot, ty, st, '%a.${p.name}', cleanPt == 'bool' && !p.isPtr);
+        _storeParam(slot, ty, st, '%a.${p.name.replaceAll(internalNameMark, '.')}', cleanPt == 'bool' && !p.isPtr);
         _declareVar(slot, _diParam(p, argNo, path, line));
       }
     }
@@ -367,7 +411,7 @@ extension _LlvmFunctions on LlvmGen {
       ty = p.isPtr ? _di.heapArray(p.type, enumName: p.enumName) : _di.scalar(p.type, p.enumName);
     }
     return _di.variable(p.name, _scope!, path, _lineCol(p.loc ?? _func?.loc).$1, ty,
-        arg: arg, hidden: _isMade(p.name));
+        arg: p.type == _tableType ? 0 : arg, hidden: _isMade(p.name));
   }
 
   /// The hidden variable that holds a length of open array [p]: `a.len`, and
@@ -470,15 +514,16 @@ extension _LlvmFunctions on LlvmGen {
         diType = _diHeld(d, d.isPtr || t.isRef);
       }
     }
-    if (debugInfo && _scope != null && !_isMade(d.name)) {
+    final isTable = d.name.endsWith(_tableMark) && !_isMade(d.name.substring(0, d.name.length - _tableMark.length));
+    if (debugInfo && _scope != null && (isTable || !_isMade(d.name))) {
       final line = _lineCol(d.loc ?? _func?.loc).$1;
       final scope = _diScopeOf(_declScope[d]);
-      _declareVar(slot, _di.variable(d.name, scope, path, line, diType!), scope: scope);
+      _declareVar(slot, _di.variable(d.name, scope, path, line, diType!, hidden: isTable), scope: scope);
     }
   }
 
   /// Whether local [name] is one that the compiler made, not the source.
-  bool _isMade(String name) => name.endsWith('~end') || name.endsWith('~step') || name.startsWith('__');
+  bool _isMade(String name) => sourceName(name).contains(internalNameMark) || name.startsWith('__');
 
   void _zero(String slot, int size) {
     _declare('declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)');

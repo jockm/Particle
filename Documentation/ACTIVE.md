@@ -17,11 +17,12 @@ server, LLDB and the guide. The type switch on it is the next step (AT 3.4).
 - Questions: the Road to Action Tools' continue at AT-761, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] Answers to AT-758 (does a type say that it fits), AT-759 (interfaces made of others), AT-760 (`pub` in an interface)
-- [ ] Interfaces as parameters, results, variables, fields and array elements; ownership
-- [ ] Modules and dynamic libraries: the tables of methods there
-- [ ] Error messages that name what is missing; the language server and LLDB
-- [ ] Tests on both targets; the guide
+- [x] AT-758 (a type doesn't say that it fits), AT-759 (interfaces made of others), AT-760 (no `pub` in an interface)
+- [x] Interfaces as parameters, results, variables, fields and array elements; ownership
+- [x] Modules and dynamic libraries: the tables of methods there
+- [x] Error messages that name what is missing; the language server and LLDB
+- [x] Tests on both targets; the guide (3.21)
+- [ ] The tests on the Mac
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
