@@ -15,14 +15,9 @@ namespace llvm {
 class ParticleTargetMachine;
 class FunctionPass;
 
-namespace ParticleISD {
-enum NodeType : unsigned {
-  FIRST_NUMBER = 0, // Replaced with ISD::BUILTIN_OP_END in Phase 3 ISel.
-  CALL,
-  RET_GLUE,
-  WRAPPER,
-};
-} // namespace ParticleISD
+FunctionPass *createParticleISelDag(ParticleTargetMachine &TM,
+                                    CodeGenOptLevel OptLevel);
+FunctionPass *createParticleBranchRelaxationPass();
 
 } // namespace llvm
 
