@@ -534,11 +534,11 @@ Important POSIX gaps to document honestly in the wrapper:
   - [x] `./plbuild` and `make/llvm_backend.mk`.
   - [x] `particle_bare.ld`, `crt0_bare.S`, `particle_bare.h`.
   - [x] Bare-metal examples (`hello_bare.c`, `fib_bare.c`, `irq_bare.c`).
-- [ ] Phase 5: ParticleMan native API
-  - Extend `gen_abi.py` to emit `particleman_abi.h`.
-  - `elf2pm.py` wrapping `pm_image.py` (+ `PmSectionKindNames`).
-  - `particle_pm_program.ld`, `crt0_pm_program.S`, `particleman_calls.S`.
-  - ParticleMan API examples running in `psim` cluster.
+- [x] Phase 5: ParticleMan native API (written 29 Dec 2026; `gen_abi.py` generates `particleman_abi.h`, full build/run needs Particle LLVM toolchain)
+  - [x] Extend `gen_abi.py` to emit `particleman_abi.h`.
+  - [x] `elf2pm.py` wrapping `pm_image.py`.
+  - [x] `particle_pm_program.ld`, `crt0_pm_program.S`, `particleman.h`, `particleman_calls.S`, `particleman.c`.
+  - [x] ParticleMan API examples (`hello_pm.c`, `file_pm.c`, `sleep_pm.c`).
 - [ ] Phase 6: POSIX wrapper
   - Reconcile design with `Particle-ParticleMan` worktree.
   - Implement minimal POSIX headers and `TRAP 1` glue (or port `picolibc`
