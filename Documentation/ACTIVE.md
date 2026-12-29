@@ -1,27 +1,27 @@
-# Active Step: AT 3.2b, iterators
+# Active Step: AT 3.3, interfaces
 
-Phase 3 of the Road to Action Tools (PM-755; road_to_action_tools.md, section 4.4).
+Phase 3 of the Road to Action Tools (PM-755; road_to_generics.md, section 3; road_to_action_tools.md, 4.4 and 4.7).
 The other steps are in ROADMAP.md.
 
 ## Goal
-A `for` loop walks an array, a string, and any type that says how it is walked, such as `List`
-and `Map`. In both compilers, the language server, LLDB and the guide.
+`interface Shape { u32 area(); }` names methods and fields, and a parameter, variable, field or array
+of type `Shape` holds a value of any user-defined type that has them. In both compilers, the language
+server, LLDB and the guide. The type switch on it is the next step (AT 3.4).
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
-- A program without the new loop compiles byte for byte as before (`make bench-action`).
+- A program without an interface compiles byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-758, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-761, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [x] Answers to AT-754 (how the loop is written), AT-755 (what a type declares), AT-756 (what the loop variable is), AT-757 (changing the container in the loop)
-- [x] The loop over arrays, slices and strings
-- [x] The loop over types, generic ones too
-- [x] Error messages; the language server and LLDB
-- [x] Tests on both targets; the guide (3.20)
-- [ ] The tests on the Mac
+- [ ] Answers to AT-758 (does a type say that it fits), AT-759 (interfaces made of others), AT-760 (`pub` in an interface)
+- [ ] Interfaces as parameters, results, variables, fields and array elements; ownership
+- [ ] Modules and dynamic libraries: the tables of methods there
+- [ ] Error messages that name what is missing; the language server and LLDB
+- [ ] Tests on both targets; the guide
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.

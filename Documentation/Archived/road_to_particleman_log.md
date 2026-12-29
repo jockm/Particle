@@ -125,6 +125,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac. A loop over a small variable is now the same in both compilers (`0..256` on a `u8` never ended with LLVM).
 - **AT 3.2 - Generic types (29 Dec 2026):** `[K, V] type Map { ... }` with its methods, and `type Symbols = [K = string, V = Symbol] Map;` (AT-751, AT-752, AT-753; the guide's 3.19). A method is checked and compiled only when something uses it; `equals()` and `hash()` work on numbers, bools, enums and strings.
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: `f().len` crashed, a returned global record was wrong on Particle, and `ref string[] f()` could return nothing.
+- **AT 3.2b - Loops over containers (29 Dec 2026):** `for (T x : a)` and `for (K k, T x : a)` walk arrays, slices, strings, and types with `iterBegin`, `iterNext`, `iterValue` and `iterKey` (AT-754 to AT-757; the guide's 3.20). The loop keeps the place, so there is no iterator on the heap.
+  Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: `.len` of a row of a fixed array, a fixed array given to an `inline` function on Particle, and returning an element of a local array is an error.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
