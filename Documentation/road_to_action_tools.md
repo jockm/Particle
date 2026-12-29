@@ -324,7 +324,7 @@ ref string words[3] = {"a", NAME};       // heap strings; words[2] starts empty
 
 These were found by reading the Dart tools. They aren't on the original list, but the compiler can't be ported without them.
 
-**Variants, for the syntax tree** (AT-716). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. **Built** (AT 3.4, 29 December 2026): the guide's [3.22](action-language-guide.md#322-the-type-switch). Action builds on interfaces (4.4) with a **type switch**:
+**Variants, for the syntax tree** (AT-716). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. **Built** (AT 3.4), tested on the Mac (29 December 2026): the guide's [3.22](action-language-guide.md#322-the-type-switch). Action builds on interfaces (4.4) with a **type switch**:
 
 ```c
 type Loc { u32 file; u32 line; u32 col; };

@@ -32,7 +32,7 @@ On the speed line, raw performance of the silicon comes first: Particle at **700
 ## Rules for the ParticleMan line
 So the two lines don't undo each other's work:
 1. **psim** is the speed line's reference (the differential ISA test). ParticleMan's psim changes only add things, are off unless a cluster file or an option asks for them, and `make test-sim`, `make test-sim-cluster` and `make test-particle-isa` pass before every commit.
-2. **The Action compiler and pasm** build the speed line's benchmarks. The compiler's output may change to make code faster ([Road to fast Action](road_to_fast_action.md), OPT-1), but never its results: `make bench-action` passes before every compiler commit (the Action benchmarks give the results recorded in `apps/bench/action_bench.json`, in no more cycles), with the `.act` suite and the compiler's tests. Comparing `apps/bench`'s assembly before and after (`make particleman-bench-asm`, `diff -r`) shows what changed. pasm's output for a given source stays the same: new pasm behaviour goes behind new options or directives, so the hand-written benchmarks don't move.
+2. **The Action compiler and pasm** build the speed line's benchmarks. The compiler's output may change to make code faster ([Road to fast Action](Archived/road_to_fast_action.md), OPT-1), but never its results: `make bench-action` passes before every compiler commit (the Action benchmarks give the results recorded in `apps/bench/action_bench.json`, in no more cycles), with the `.act` suite and the compiler's tests. Comparing `apps/bench`'s assembly before and after (`make particleman-bench-asm`, `diff -r`) shows what changed. pasm's output for a given source stays the same: new pasm behaviour goes behind new options or directives, so the hand-written benchmarks don't move.
 3. **Shared files.** A zip carries only files its own line changed. Before changing a shared file (the `Makefile`, psim, the compiler, pasm, `lib/`), pull the current version first.
 4. **Branches.** ParticleMan code goes on the `particleman` branch and is merged into `main` when its tests pass. Documents go on `main`.
 5. **Make targets** for ParticleMan go in `make/particleman.mk`, included from the `Makefile` by one line.
@@ -47,7 +47,7 @@ Each line numbers its own questions. The speed line uses plain numbers, continui
 |---|---|---|
 | The speed line | plain numbers | 611 |
 | The ParticleMan line | `PM-` and a number, from PM-611 | in `Documentation/ACTIVE.md` |
-| The Road to fast Action | `OPT-` and a number, from OPT-1 | in [road_to_fast_action.md](road_to_fast_action.md) |
+| The Road to fast Action | `OPT-` and a number, from OPT-1 | in [road_to_fast_action.md](Archived/road_to_fast_action.md) |
 | The Road to Action Tools | `AT-` and a number, from AT-709 | in [road_to_action_tools.md](road_to_action_tools.md) |
 
 - ParticleMan's questions 595–610 were numbered before the split. The speed line used 595 and 596 too, so there those two numbers mean something else.
@@ -59,3 +59,5 @@ Each line numbers its own questions. The speed line uses plain numbers, continui
 - Every hand-back ends with the sections in `AGENTS.md`, "Handing work back": Install, Add and commit, Run locally, Send back from local runs, Run on the remote system, Send back from remote runs. Commands in fenced blocks. "None." for an empty section. The user has dyslexia: be consistent.
 - The user keeps a terminal tab open for each project. Commands for each repository go in their own fenced blocks, labelled with the repository's name, without `cd`.
 - The merge into `main` is one line with its own message and the push: `git merge --no-ff particleman -m "Merge particleman: ..." && git push` (29 December 2026).
+- After handing over work with tests to run, write no new code, and nothing into the user's folder, until the user has reported the results of that run (29 December 2026). A run takes 20 minutes or more, and new files change what it tests. Answering questions and planning in the chat are fine.
+- The user runs a hand-back's commands in the order they are written: the commit comes before the tests. So anything that must wait for the tests, such as the merge into `main`, stands after them.

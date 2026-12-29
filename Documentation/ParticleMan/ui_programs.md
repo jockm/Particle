@@ -109,7 +109,7 @@ Closing its window stops it too, and so does Ctrl-C in the window's own terminal
 
 * **ThinServer draws a tab's elements from top to bottom, in the order of their ids.** The order you add them in doesn't matter. So number them from top to bottom, and leave gaps (10, 20, 30) for elements you add later.
 * **Tabs are in the order of their ids too.** Use 1 for the first one: ThinServer makes a tab 1 itself, called "Main", and `ui.tab(1, ...)` gives it your title. If you don't use it, it stays there, empty.
-* **Each element gets a line of its own.** `ui.hint` (`Auto`, `NewRow`, `FullWidth`, `Compact`), `ui.tabLayout` and a group's columns are sent to ThinServer, but it doesn't act on them yet. Your program should look right without them. (We have [asked for this](../Proposals/InProgress/ThinServerWindowLayout.md), and for the order of the list in place of the ids'.)
+* **Each element gets a line of its own.** `ui.hint` (`Auto`, `NewRow`, `FullWidth`, `Compact`), `ui.tabLayout` and a group's columns are sent to ThinServer, but it doesn't act on them yet. Your program should look right without them. ([We asked for this](../Proposals/Completed/ThinServerWindowLayout.md), and for the order of the list in place of the ids'. ThinServer 0.2.0 has both; this section describes the versions before it.)
 
 ## The elements
 

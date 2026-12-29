@@ -22,11 +22,12 @@ LLDB and the guide.
 - [x] The name in a `case`; `default` required; ownership
 - [x] Error messages; the language server and LLDB
 - [x] Tests on both targets, and across a dynamic library; the guide (3.22)
-- [ ] The tests on the Mac
+- [x] The tests on the Mac (29 Dec 2026)
 - [x] AT-763: labels of a `switch` that stand together share the statements after them (the guide's 3.6)
+- [ ] The tests on the Mac for AT-763
 
 ## Current State / Blockers
-- The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
+- The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.
 - To do some time: in `cat <connection> | wc`, the first Ctrl-C stops `wc`, but the shell's `cat` needs a second one.
