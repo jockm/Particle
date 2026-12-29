@@ -83,15 +83,15 @@ ThinServer belongs to another team, so what ParticleMan needed was written as a 
 
 `fetch` gets a file from a web server with them ([programs.md](programs.md)). `make test-particleman-net` tests all this against servers of its own.
 
-Proposed (phase 8, step 5, phase 12, steps 1 and 6, and PM-764), in one document for the ThinServer team: [ThinServer Window Layout, and Four Smaller Additions](../Proposals/InProgress/ThinServerWindowLayout.md):
+Proposed (phase 8, step 5, phase 12, steps 1 and 6, and PM-764), in one document for the ThinServer team: [ThinServer Window Layout, and Four Smaller Additions](../Proposals/Completed/ThinServerWindowLayout.md). All of it is done in ThinServer 0.2.0 (29 December 2026); "today" below means before that:
 
 | Step | Addition | For | Status |
 |---|---|---|---|
-| 11 | With `ACK_REQ`, send `ERROR` instead of `ACK` when a message fails (today the `ACK` goes first, then the `ERROR`), or apply it before acknowledging | A program learning that ThinServer refused a widget message (an unknown element id, a full tab) | Proposed |
-| 13 | In `NET_OPEN`, try each of the host's addresses, not only the first (`localhost` is often `::1` first, where few servers listen), and tell a name that isn't known from a connection refused (both are `IO_ERROR` today) | Connecting to a host by its name; saying what is wrong | Proposed |
-| 14 | Look names up and connect outside the network thread: until `NET_OPEN` is answered (up to 2 s, longer for a slow name lookup), no other request is, from any board | A board that isn't held up by another's connection | Proposed |
-| 12 | Send the host's real time zone in `TIME_GET`'s reply (today `tz_west` and `tz_minutes` are always 0) | Local times in `/boot/os/kernel.log`, which are UTC until then | Proposed |
-| 15 to 19 | A window's elements in the order they were sent; the layout hints and modes; groups that enclose their elements; one option of a choice marked at a time; the read-only and highlight flags, and a log's height | Windows that look as the program describes them ([ui_programs.md](ui_programs.md)) | Proposed (PM-764) |
+| 11 | With `ACK_REQ`, send `ERROR` instead of `ACK` when a message fails (today the `ACK` goes first, then the `ERROR`), or apply it before acknowledging | A program learning that ThinServer refused a widget message (an unknown element id, a full tab) | Done in ThinServer 0.2.0 |
+| 13 | In `NET_OPEN`, try each of the host's addresses, not only the first (`localhost` is often `::1` first, where few servers listen), and tell a name that isn't known from a connection refused (both are `IO_ERROR` today) | Connecting to a host by its name; saying what is wrong | Done in ThinServer 0.2.0 |
+| 14 | Look names up and connect outside the network thread: until `NET_OPEN` is answered (up to 2 s, longer for a slow name lookup), no other request is, from any board | A board that isn't held up by another's connection | Done in ThinServer 0.2.0 |
+| 12 | Send the host's real time zone in `TIME_GET`'s reply (today `tz_west` and `tz_minutes` are always 0) | Local times in `/boot/os/kernel.log`, which are UTC until then | Done in ThinServer 0.2.0 |
+| 15 to 19 | A window's elements in the order they were sent; the layout hints and modes; groups that enclose their elements; one option of a choice marked at a time; the read-only and highlight flags, and a log's height | Windows that look as the program describes them ([ui_programs.md](ui_programs.md)) | Done in ThinServer 0.2.0 (PM-764) |
 
 `thinsrv.mod` reads the capability bits when it opens a session, and answers a call the server can't make (an older server, or steps 9 and 10 for now) with `DeviceErrUnsupported`, as `describe` says. StubOS sends `SERVER_HELLO` when its `ip` variable isn't set.
 

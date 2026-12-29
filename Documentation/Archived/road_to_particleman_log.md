@@ -129,6 +129,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: `.len` of a row of a fixed array, a fixed array given to an `inline` function on Particle, and returning an element of a local array is an error.
 - **AT 3.3 - Interfaces (29 Dec 2026):** `interface Shape { u32 area(); }`: a value of any user-defined type with its methods and fields can be given to it (AT-758), an interface can be made of others (AT-759), and nothing in one is `pub` (AT-760); the guide's 3.21. A value is two words, the reference and the type's table; LLDB shows the real type.
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. It works across dynamic libraries, and module tables need no relocations. Fixed on the way: `A a = h[1].one;` for an array of the function itself.
+- **AT 3.4 - The type switch (29 Dec 2026):** `switch (x.kind)` on the type behind an interface and on the kind of an `Err`, with a name that borrows the value (`case Binary b:`, AT-761), `x.kind == T`, and `x.as(T)`, which can take the value out (AT-762); the guide's 3.22. `default` is required.
+  Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: references were never followed inside a `switch`, a loop over an array of `Err` didn't work, and an inline function on Particle got the place of a stored reference, not the reference.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

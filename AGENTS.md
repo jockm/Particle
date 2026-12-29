@@ -28,7 +28,8 @@ section with nothing in it says "None."
    "None." when the files were edited directly.
 2. **Add and commit**: `git add`, the commit (a heredoc message), and
    `git push`.
-3. **Run locally**: the commands to run on the Mac.
+3. **Run locally**: the commands to run on the Mac. The merge into `main`
+   comes last here, after the tests it waits for.
 4. **Send back from local runs**: exactly what to send back (which output,
    which file), if anything.
 5. **Run on the remote system**: the commands for the Windows machine, run in
