@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-758. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-753 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -764,4 +764,4 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-752 | (29 December 2026) In a template or a generic type, `ref T` is plain `T` when `T` is a number, a `bool`, an enum or a function type |
 | AT-753 | (29 December 2026) A method of a generic type is checked, and makes code, only when something uses it |
 
-No questions are open.
+Open: AT-754 to AT-757, on iterators (step AT 3.2b; asked 29 December 2026).
