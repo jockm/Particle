@@ -16,12 +16,11 @@ numbers, enums, records and fixed arrays. This file adds:
 llvm_debug.dart says how the debug information marks these.
 """
 
-import re
-
 import lldb
 
 CATEGORY = "action"
 HEADER = 8  # bytes before a heap array's elements; its length is the first u32
+FAILED = "act.failed"  # where a failed run-time check goes, to exit
 SHOWN = 8  # elements in an array's summary
 SHOWN_BYTES = 32
 MAX_CHILDREN = 1 << 20  # more than this is not a length: a value not given yet
@@ -228,15 +227,24 @@ class ErrFields:
         return self.fields[i] if 0 <= i < len(self.fields) else None
 
 
-def check_failed(frame, _location, *_):
+class CheckFailed:
     """At @act.failed: shows the line whose check failed. The message is
-    printed already; `continue` lets the program exit, with status 15."""
-    thread = frame.GetThread()
-    for f in thread:
-        if f.GetLineEntry().IsValid() and not re.match(r"act\.fail", f.GetFunctionName() or ""):
-            thread.SetSelectedFrame(f.GetFrameID())
-            break
-    return True
+    printed already; `continue` lets the program exit, with status 15.
+
+    A stop hook, and not the breakpoint's own callback: since LLDB 22 the
+    frame that a callback selects is forgotten."""
+
+    def __init__(self, target, _args, _dict):
+        pass
+
+    def handle_stop(self, context, _stream):
+        thread = context.GetThread()
+        if thread.GetFrameAtIndex(0).GetFunctionName() == FAILED:
+            for f in thread:
+                if f.GetLineEntry().IsValid() and not (f.GetFunctionName() or "").startswith("act.fail"):
+                    thread.SetSelectedFrame(f.GetFrameID())
+                    break
+        return True
 
 
 def __lldb_init_module(debugger, _):
@@ -254,9 +262,11 @@ def __lldb_init_module(debugger, _):
         f"type category enable {CATEGORY}",
     ):
         debugger.HandleCommand(command)
-    # Without a program yet (~/.lldbinit), for the ones that come
+    # Both hold for the selected program, or without one yet (~/.lldbinit) for
+    # the ones that come
     target = debugger.GetSelectedTarget()
     if not target.IsValid():
         target = debugger.GetDummyTarget()
-    stop = target.BreakpointCreateByName("act.failed")
-    stop.SetScriptCallbackFunction(f"{here}.check_failed")
+    target.BreakpointCreateByName(FAILED)
+    quiet = lldb.SBCommandReturnObject()
+    debugger.GetCommandInterpreter().HandleCommand(f"target stop-hook add -P {here}.CheckFailed", quiet)
