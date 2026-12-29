@@ -1,24 +1,26 @@
-# Active Step: AT 3.1b, steps in for loops
+# Active Step: AT 3.2, generic types
 
-Phase 3 of the Road to Action Tools (PM-755; road_to_action_tools.md). The user's proposal, between
-AT 3.1 (template functions) and AT 3.2 (generic types). The other steps are in ROADMAP.md.
+Phase 3 of the Road to Action Tools (PM-755; road_to_action_tools.md, section 4.4; AT-715).
+The other steps are in ROADMAP.md.
 
 ## Goal
-`for (u32 i : 0..14: 2)` counts by 2, and `for (u32 i : a.len..0: -1)` counts down (AT-749, AT-750;
-the guide's 3.6), in both compilers.
+`[K, V] type Map { ... }` with methods `[K, V] V Map.get(K key) { ... }` declares a generic type;
+`type Symbols = [K = string, V = Symbol] Map;` makes a type of it, with its methods. In both
+compilers, the language server, LLDB and the guide.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
-- A program without the new form compiles byte for byte as before (`make bench-action`).
+- A program without a generic type compiles byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-751, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-754, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [x] The step and the `-` in the parser and the checker; the loops in both compilers, which never wrap
-- [x] A small loop variable's range is cut to its type, the same in both compilers (`0..256` on a `u8` never ended with LLVM)
-- [x] `apps/act/test_for_steps.act`, unit tests, the guide
-- [ ] Test on the Mac
+- [ ] Answers to AT-751 (hashing and comparing keys), AT-752 (`ref T`), AT-753 (when a method is checked)
+- [ ] Generic types and their aliases, in packages and library interfaces too
+- [ ] Error messages that name the alias and its types
+- [ ] The language server and LLDB
+- [ ] Tests: `Map` and `List` for several types, on both targets; the guide
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.

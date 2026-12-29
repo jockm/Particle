@@ -121,6 +121,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; the same in LLDB 18, 20, 21 and 22. A `string` field without a size is now an error: it had one byte.
 - **AT 3.1 - Template functions (29 Dec 2026):** `[T] T max(T left, T right) { ... }`, and a `type` line that makes a function, a method or a static function of it (AT-747, AT-748; the guide's 3.18), in packages, library interfaces, the language server and LLDB.
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. Now errors: a field that isn't there, `.len` of a number, and a number given for an array or a string.
+- **AT 3.1b - Steps in for loops (29 Dec 2026):** `for (u32 i : 0..14: 2)` counts by 2 and `for (u32 i : n..0: -1)` counts down (AT-749, AT-750; the guide's 3.6); a loop never wraps.
+  Key results: all tests PASS on the Mac. A loop over a small variable is now the same in both compilers (`0..256` on a `u8` never ended with LLVM).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
