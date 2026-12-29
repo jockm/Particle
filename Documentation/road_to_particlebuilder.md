@@ -249,13 +249,13 @@ This comes right after the first complete version, on computers, as phase 11. Th
 
 ThinServer is another team's work, so each of these is a proposal to them, not a change we make.
 
-**The document for them** is [ThinServer Additions for ParticleBuilder](Proposals/InProgress/ThinServerForParticleBuilder.md): steps 20 to 29, with the messages, the rules and the tests. It goes with [ThinServer Window Layout](Proposals/InProgress/ThinServerWindowLayout.md). This section says why each thing is needed.
+**The document for them** is [ThinServer Additions for ParticleBuilder](Proposals/Completed/ThinServerForParticleBuilder.md): steps 20 to 29, with the messages, the rules and the tests. It goes with [ThinServer Window Layout](Proposals/Completed/ThinServerWindowLayout.md). This section says why each thing is needed.
 
-**Where it stands (29 December 2026):** Phase 1 is done. ThinServer 0.2.0 (`4877aac`) has steps 11 to 57. On Linux, the hour of typing over a bad network passes. On macOS, the window test (`apps/tools/particlebuilder/window_test.py`) passes, 19 of 19 steps. Windows comes with phase 7 (PB-7). What was checked is in the proposals: [steps 35 to 47](Proposals/InProgress/ThinServerFixesForParticleBuilder.md), [steps 48 to 53](Proposals/InProgress/ThinServerWindowForParticleBuilder.md), [steps 54 and 55](Proposals/InProgress/ThinServerSessionsForParticleBuilder.md), and [steps 56 and 57](Proposals/InProgress/ThinServerSelectingForParticleBuilder.md). The "Today" columns below are from before 0.2.0.
+**Where it stands (29 December 2026):** Phase 1 is done. ThinServer 0.2.0 (`4877aac`) has steps 11 to 57. On Linux, the hour of typing over a bad network passes. On macOS, the window test (`apps/tools/particlebuilder/window_test.py`) passes, 19 of 19 steps. Windows comes with phase 7 (PB-7). What was checked is in the proposals: [steps 35 to 47](Proposals/Completed/ThinServerFixesForParticleBuilder.md), [steps 48 to 53](Proposals/Completed/ThinServerWindowForParticleBuilder.md), [steps 54 and 55](Proposals/Completed/ThinServerSessionsForParticleBuilder.md), and [steps 56 and 57](Proposals/Completed/ThinServerSelectingForParticleBuilder.md). The "Today" columns below are from before 0.2.0.
 
 ### 5.1 The earlier proposal
 
-[ThinServer Window Layout](Proposals/InProgress/ThinServerWindowLayout.md) (PM-764), done in ThinServer 0.2.0:
+[ThinServer Window Layout](Proposals/Completed/ThinServerWindowLayout.md) (PM-764), done in ThinServer 0.2.0:
 
 | Step | Needed for |
 |---|---|
@@ -409,7 +409,7 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 
 * **Branches.** Code goes on the `particleman` branch, and is merged into `main` when its tests pass. This document and its changes go on `main`.
 * **Make targets** go in `make/particleman.mk`.
-* **ThinServer** changes are proposals, in `Documentation/Proposals/InProgress/`.
+* **ThinServer** changes are proposals, in `Documentation/Proposals/InProgress/` until they are built, then in `Documentation/Proposals/Completed/`.
 * **Kernel and ABI changes** (gaps 5, 6 and 9) are additive: programs already built go on working.
 * **The compiler, pasm and psim** don't change for this road, apart from what the Road to Action Tools already plans, and gap 11.
 

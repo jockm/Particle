@@ -1,9 +1,9 @@
 # Proposal: ThinServer Additions for ParticleBuilder
 
-**Status:** Proposed (28 December 2026). Nothing here changes ThinServer from the Particle side.
+**Status:** Done in ThinServer 0.2.0 (`4877aac`, 29 December 2026): steps 20 to 29, with the later fixes of steps 30 to 57. Proposed 28 December 2026; the text below is from before it was built. Nothing here changes ThinServer from the Particle side.
 **For:** [ThinServer](https://github.com/jockm/ThinServer), protocol version 1, as of commit `dc41184`.
 **Needed by:** ParticleBuilder, an IDE whose window ThinServer draws. It runs on macOS, Linux and Windows, and on ParticleMan, the OS for groups of Particle cores.
-**Goes with:** `ThinServerWindowLayout.md` (steps 11 to 19), which is still open. This document continues its numbers, and doesn't repeat it.
+**Goes with:** `ThinServerWindowLayout.md` (steps 11 to 19), which is done too. This document continues its numbers, and doesn't repeat it.
 
 ## 1. What to add and change
 
