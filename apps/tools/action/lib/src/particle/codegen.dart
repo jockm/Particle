@@ -1131,7 +1131,7 @@ class CodeGen extends Checker {
   void _chooseExports() {
     final own = [
       for (final f in _funcDecls)
-        if (f.isPub && !f.inPrelude && _isOwnSource(f.loc)) f
+        if (f.isPub && !f.inPrelude && f.madeFor is! GenericUse && _isOwnSource(f.loc)) f
     ];
     for (final f in own) {
       if (f.isInline) {
@@ -1403,7 +1403,10 @@ class CodeGen extends Checker {
       (driverReference != null && name.startsWith('$driverReference$packageMark'));
 
   /// The library imported `dynamic` that declares [name], if any.
+  /// The methods of a type made from a generic type are not in it: each
+  /// program has the ones it uses.
   ImportedLibrary? _libraryOf(String name) {
+    if (_genericMethods.contains(name)) return null;
     for (final lib in dynamicLibraries.values) {
       if (name.startsWith('${lib.prefix}$packageMark')) return lib;
     }

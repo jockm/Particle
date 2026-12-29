@@ -46,6 +46,7 @@ extension _ErrRules on Checker {
 
   void _lowerErrors(List<FuncDeclNode> funcs) {
     for (final f in funcs) {
+      _atFunc = f;
       final r = _errorsIn(f.retType, f.retPtr);
       if (r == null) continue;
       _errResults[f.name] = r;
@@ -67,6 +68,7 @@ extension _ErrRules on Checker {
     final savedLocals = locals;
     try {
       for (final f in funcs) {
+        _atFunc = f;
         if (f.inErrors) continue;
         _withTypesOf(f, saved, () => _ErrLowering(this, f).run());
       }
@@ -76,6 +78,7 @@ extension _ErrRules on Checker {
     }
     // Then the functions themselves: the calls are looked at as written
     for (final f in funcs) {
+      _atFunc = f;
       final r = _errResults[f.name];
       if (r == null || f.inErrors) continue;
       final rest = _restOf(r);

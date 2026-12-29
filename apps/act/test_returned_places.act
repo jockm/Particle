@@ -1,0 +1,60 @@
+// What a function returns, used where it is called: a record that is a global,
+// in an array or in a field, and a heap string's or array's .len
+
+type P { u32 x; string name[8]; string text[]; }
+type H { u32 a; P p; P ps[3]; P many[]; }
+
+P g;
+P gs[3];
+H h;
+ref string words[2];
+
+P getP() { return g; }
+P getA(u32 i) { return gs[i]; }
+P H.one() { return this.p; }
+P H.of(u32 i) { return this.ps[i]; }
+P H.heap(u32 i) { return this.many[i]; }
+(P, bool) both(u32 i) { return (gs[i], true); }
+(P, bool) H.both(u32 i) { return (this.p, true); }
+string[] word(u32 i) { return words[i]; }
+u32[] numbers(u32 n) { return u32.createArray(n); }
+ref string[] strings(u32 n) { return string.createArray(n); }
+
+void records() {
+    g.x = 5;
+    gs[1].x = 6;
+    h.p.x = 7;
+    h.ps[2].x = 8;
+    h.many = P.createArray(4);
+    h.many[3].x = 9;
+    P p = getP();
+    if (!p.exists() || p.x != 5) trap(15);
+    p = getA(1);
+    if (!p.exists() || p.x != 6) trap(15);
+    p = h.one();
+    if (!p.exists() || p.x != 7) trap(15);
+    p = h.of(2);
+    if (!p.exists() || p.x != 8) trap(15);
+    p = h.heap(3);
+    if (!p.exists() || p.x != 9) trap(15);
+    (P q, bool ok) = both(1);
+    if (!ok || !q.exists() || q.x != 6) trap(15);
+    (q, ok) = h.both(1);
+    if (!ok || !q.exists() || q.x != 7) trap(15);
+}
+
+void lengths() {
+    g.name = "hello";
+    g.text = "xyz";
+    words[0] = "abc";
+    words[1] = "de";
+    if (getP().x != 5 || getP().name.len != 5 || getP().text.len != 3) trap(15);
+    if (word(0).len != 3 || word(1).len != 2 || word(0).capacity != 4) trap(15);
+    if (numbers(6).len != 6 || strings(7).len != 7) trap(15);
+}
+
+void main() {
+    records();
+    lengths();
+    trap(0);
+}

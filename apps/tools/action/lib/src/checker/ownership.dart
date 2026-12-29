@@ -234,6 +234,7 @@ extension _Ownership on Checker {
         }
       }
       for (final f in bodies) {
+        _atFunc = f;
         final a = _analyzeReferences(f, summaries);
         if (a.errors.isNotEmpty) throw CompileError(a.errors.first);
       }

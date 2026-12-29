@@ -461,6 +461,46 @@ pub u32 Point.sum() {
       expect(errorOf('main.act', 'program'), contains("'same' is not pub in package 'geo'"));
     });
 
+    test('generic types of a library: a program has the methods it uses', () {
+      write('geo/geo.act', '${File('${dir.path}/geo/geo.act').readAsStringSync()}\n'
+          'pub u32 twice(u32 x) { return x * 2; }\n'
+          'pub [T] type Box { pub T item; u32 uses; }\n'
+          'pub [T] T Box.take() { this.uses = twice(this.uses) + 1; return this.item; }\n'
+          'pub [T] void Box.other() { }\n'
+          '[T] void Box.secret() { }\n'
+          'pub type Bytes = [T = u8] Box;\n'
+          'pub u32 Bytes.more(u32 n) { return this.uses + n; }\n');
+      build('geo/geo.act', 'library');
+      final exports = File('${dir.path}/geo/geo.exports').readAsStringSync();
+      expect(exports, contains('Bytes.more'));
+      expect(exports, isNot(contains('Bytes.take')));
+      File('${dir.path}/geo/geo.act').deleteSync();
+      write('main.act', '${head}type Words = [T = u32] geo.Box;\n'
+          'u32 main() { geo.Bytes b; Words w; return b.take() + w.take() + b.more(1); }\n');
+      final asm = build('main.act', 'program');
+      expect(asm, contains('_geo..Bytes.take:'));
+      expect(asm, contains('_Words.take:'));
+      expect(asm, isNot(contains('_Words.other')));
+      expect(asm, contains("Call 'geo.Bytes.more': export"));
+      for (final (code, msg) in [
+        ('Words w; w.secret();', "'secret' of 'Words' is not pub"),
+        ('Words w; w.uses = 1;', "'uses' of 'Words' is not pub"),
+        ('geo.Bytes b; b.uses = 1;', "'uses' of 'geo.Bytes' is not pub"),
+      ]) {
+        write('main.act', '${head}type Words = [T = u32] geo.Box;\nu32 main() { $code return 0; }\n');
+        expect(errorOf('main.act', 'program'), contains(msg), reason: code);
+      }
+      // A method that the program adds is its own, but sees no more than others
+      write('main.act', '${head}type Words = [T = u32] geo.Box;\n'
+          'u32 Words.mine() { return this.item; }\nu32 main() { Words w; return w.mine(); }\n');
+      expect(build('main.act', 'program'), contains('_Words.mine:'));
+      write('main.act', '${head}type Words = [T = u32] geo.Box;\n'
+          'u32 Words.mine() { return this.uses; }\nu32 main() { Words w; return w.mine(); }\n');
+      expect(errorOf('main.act', 'program'), contains("'uses' of 'Words' is not pub"));
+      write('main.act', '${head}u32 geo.Box.mine() { return 1; }\nu32 main() { return 0; }\n');
+      expect(errorOf('main.act', 'program'), contains('geo'));
+    });
+
     test('a dynamic import builds against the interface, without the source', () {
       build('geo/geo.act', 'library');
       File('${dir.path}/geo/geo.act').deleteSync();

@@ -1,6 +1,20 @@
 part of '../compiler.dart';
 
 extension _Statements on CodeGen {
+  /// A record that is a global, or in an array or a field, and not a
+  /// reference to one.
+  bool _isRecordInPlace(AstNode e) =>
+      (e is VarAccessNode || e is MemberAccessNode || e is ArrayAccessNode) && _kindOf(e) == _Kind.record;
+
+  /// The value a function returns, into [reg]: of a record, its address.
+  void _genResult(AstNode e, int reg) {
+    if (_isRecordInPlace(e)) {
+      _emitLvalueAddr(e, reg);
+    } else {
+      genExpr(e, reg);
+    }
+  }
+
   /// Keeps the function's result, in R1 to R[n], while the deferred code of a
   /// `return` runs ([ReturnNode.holds]).
   void _holdResult(int n) {
@@ -195,7 +209,7 @@ extension _Statements on CodeGen {
       }
 
       final allSimple = numReturns <= 4 &&
-          stmt.exprs.every((e) => e is IntLitNode || e is VarAccessNode);
+          stmt.exprs.every((e) => e is IntLitNode || e is VarAccessNode && !_isRecordInPlace(e));
       if (allSimple) {
         for (var i = 0; i < stmt.exprs.length; i++) {
           genExpr(stmt.exprs[i], i + 1);
@@ -203,7 +217,7 @@ extension _Statements on CodeGen {
         }
       } else {
         for (var i = 0; i < stmt.exprs.length; i++) {
-          genExpr(stmt.exprs[i], 1);
+          _genResult(stmt.exprs[i], 1);
           asBool(i, 1);
           emit('PUSH32  R1', 'Save tuple return elem ${i + 1}');
           stackOffset += 4;
@@ -281,7 +295,7 @@ extension _Statements on CodeGen {
         return;
       }
       if (stmt.expr != null) {
-        genExpr(stmt.expr!, 1);
+        _genResult(stmt.expr!, 1);
         if (!retTypeInfo.$2) _normalizeBool(retTypeInfo.$1, stmt.expr!, 1);
       }
       if (stmt.holds) {

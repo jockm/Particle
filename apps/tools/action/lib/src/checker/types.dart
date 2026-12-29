@@ -82,7 +82,7 @@ extension _TypeRules on Checker {
     if (e is CallNode) {
       final (t, isPtr) = _getExprType(e);
       final ct = _ctName(t);
-      if (ct == 'string' && isPtr) return _Kind.string;
+      if (ct == 'string' && isPtr) return _callResult(e)?.retRefArray ?? false ? _Kind.array : _Kind.string;
       if (structs.containsKey(ct)) return _Kind.reference;
       if (isPtr) return _Kind.array;
       return _kindOfType(ct, false);
@@ -101,6 +101,14 @@ extension _TypeRules on Checker {
     if (structs.containsKey(ct)) return isRef ? _Kind.reference : _Kind.record;
     if (isRef) return ct == 'string' ? _Kind.string : _Kind.array;
     return _Kind.scalar;
+  }
+
+  /// The signature of the function that [e] calls by name, if it does.
+  FuncSig? _callResult(CallNode e) {
+    if (!isMethodCall(e.name)) return _isVariableInScope(e.name) ? null : funcSignatures[e.name];
+    final (rcvT, _) = _getExprType(e.args[0]);
+    final sName = cleanName(rcvT), mName = methodOfCall(e.name);
+    return funcSignatures[_resolveMethod(sName, mName).$1 ?? methodFuncName(sName, mName)];
   }
 
   /// Infers `(type name, is pointer)` for an expression.

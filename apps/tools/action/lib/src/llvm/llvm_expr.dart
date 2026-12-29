@@ -364,6 +364,11 @@ extension _LlvmExpressions on LlvmGen {
   _V _member(MemberAccessNode expr) {
     final baseExpr = expr.expr;
     final member = expr.member;
+    if ((member == 'len' || member == 'capacity') && baseExpr is CallNode) {
+      final p = _conv(_expr(baseExpr), 'ptr').v;
+      _nullCheck(p, 'the result of a call');
+      return member == 'len' && _kindOf(baseExpr) == _Kind.string ? _strlen(p) : _headerLen(p);
+    }
     if (member == 'len' || member == 'capacity') {
       final (root, indices) =
           baseExpr is ArrayAccessNode ? _splitIndex(baseExpr) : (baseExpr, <AstNode>[]);

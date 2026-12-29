@@ -36,6 +36,7 @@ extension _Coroutines on Checker {
   /// points of each task.
   void _lowerCoroutineOps(List<FuncDeclNode> funcs) {
     for (final f in funcs) {
+      _atFunc = f;
       if (f.body == null) continue;
       _loweringFunc = f;
       _nextStep = 1;

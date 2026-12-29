@@ -1039,6 +1039,52 @@ void main() {
         expect(checkErrorOf('$max$src'), contains(msg), reason: src);
       }
     });
+    test('generic types', () {
+      const list = '[T] type List { ref T items[]; u32 count; }\n'
+          '[T] T List.get(u32 i) { return this.items[i]; }\n'
+          '[T] bool List.has(T v) { return this.items[0].equals(v); }\n'
+          '[T] u32 List.sum() { u32 s = 0; for (u32 i : 0..this.count) s += this.items[i]; return s; }\n';
+      for (final src in [
+        'type A = [T = u8] List;\nvoid main() { A a; u32 s = a.sum(); if (a.has(3)) s = 1; }',
+        // sum isn't right for a P, but nothing uses it (AT-753)
+        'type P { u32 x; }\ntype A = [T = P] List;\nvoid main() { A a; P p = a.get(0); }',
+        'type A = [T = u8] List;\nu8 A.first() { return this.get(0); }\nvoid main() { A a; u8 x = a.first(); }',
+        'type A = [T = u8] List;\ntype B = A;\nvoid main() { B b; u8 x = b.get(0); }',
+        // A result that is an array of strings
+        '[T] ref T[] List.take() { ref T out[] = this.items; return out; }\ntype A = [T = string] List;\n'
+            'void main() { A a; ref string all[] = a.take(); if (all.exists() && all.len == a.take().len) a.count = 1; }',
+        'void main() { u32 a = 5; enum32(a.hash()); }\nvoid enum32(u32 h) { }',
+      ]) {
+        expect(checkErrorOf('$list$src'), isNull, reason: src);
+      }
+      for (final (src, msg) in [
+        ('void main() { List l; }', "'List' is a generic type; make a type of it first, such as "
+            "'type MyList = [T = u32] List;'"),
+        ('type A = [T = List] List;\nvoid main() { }', "'List' is a generic type; give the types to it first"),
+        ('type A = [K = u8] List;\nvoid main() { }', "generic type 'List' has no type parameter 'K'; it has T"),
+        ('type A = [T = u8] Lst;\nvoid main() { }', "there is no generic type 'Lst'"),
+        ('type P { u32 x; }\ntype A = [T = P] List;\nvoid main() { A a; u32 s = a.sum(); }',
+            "'+=' cannot be used on the reference (in 'A', generic type 'List' with T = P"),
+        ('type A = [T = u8] List;\ntype B = [T = string] List;\nvoid main() { A a; B b; u32 s = a.sum() + b.sum(); }',
+            "(in 'B', generic type 'List' with T = string"),
+        ('type P { u32 x; }\ntype A = [T = P] List;\nvoid main() { P p; A a; bool s = a.has(p); }',
+            "method 'equals' of 'P' is not declared"),
+        ('[K] u32 List.bad() { return 1; }\nvoid main() { }', "'List' has the type parameters [T]; write the same ones"),
+        ('[T] u32 Foo.bad() { return 1; }\nvoid main() { }', "'Foo' is not a generic type"),
+        ('[T] type List { u32 x; }\nvoid main() { }', "'List' is already declared, as a generic type"),
+        ('type A = [T = u8] List;\ntype A = [T = u16] List;\nvoid main() { }', "'A' is already declared"),
+        ('type A = [T = u8] List;\nu8 A.get(u32 i) { return 1; }\nvoid main() { }', "'A.get' is already declared"),
+        ('[T] type Two { T items[]; }\ntype A = [T = string] Two;\nvoid main() { }', "write 'ref T items[]'"),
+        ('inline [T] type Two { T item; }\nvoid main() { }', "a type can't be 'inline'"),
+        ('void main() { List.create(); }', "'List' is a generic type; make a type of it first"),
+        ('[T] task List.go() { yield; }\nvoid main() { }', "a task can't be a template"),
+        ('[T] type Two { List items; }\ntype A = [T = u8] Two;\nvoid main() { }', "'List' is a generic type"),
+        ('void main() { bool a = true; u32 b = a.hash(1); }', "'hash' of a 'bool' takes no arguments"),
+        ('void main() { u32 a = 5; if (a.equals()) a = 1; }', "'equals' of a 'u32' takes the value to compare it with"),
+      ]) {
+        expect(checkErrorOf('$list$src'), contains(msg), reason: src);
+      }
+    });
     test("an array's or a string's .len and .capacity cannot be changed", () {
       for (final src in [
         'o.len = 1;', 'o.len += 1;', 'o.len++;', 'string s[8]; s.len = 0;',

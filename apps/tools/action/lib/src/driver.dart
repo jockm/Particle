@@ -214,7 +214,7 @@ ProgramNode loadProgram(List<String> sources, CompileOptions options) {
       if (d is EnumDeclNode) TypeAliasNode(d.name, d.baseType, d.loc ?? '')
   ];
   if (aliasDecls.isEmpty) {
-    makeTemplateFunctions(first, const {}, const {});
+    makeFromTemplates(first, const {}, const {});
     return _addBuiltins(first, options);
   }
   final aliases = _resolveAliases(aliasDecls, first.decls);
@@ -229,8 +229,32 @@ ProgramNode loadProgram(List<String> sources, CompileOptions options) {
     if (t != null) enumTypes[name] = t;
   }
   final program = _loadOnce(sources, options, aliases, enumTypes);
-  makeTemplateFunctions(program, aliases, enumTypes);
+  makeFromTemplates(program, aliases, enumTypes);
   return _addBuiltins(program, options);
+}
+
+/// `hash()` of numbers, bools and enums (AT-751), for a program that asks for
+/// the hash of anything. `string` has its own, in lib/string.act.
+void _addHashes(ProgramNode program) {
+  if (program.decls.any((d) => d is FuncDeclNode && d.name == hashName)) return;
+  var used = false;
+  for (final f in program.decls.whereType<FuncDeclNode>()) {
+    if (f.body == null) continue;
+    rewriteTree(f.body!, (x) {
+      if (x is CallNode && x.name == methodCallName('hash')) used = true;
+      return x;
+    }, intoLambdas: true);
+  }
+  if (!used) return;
+  // Every bit of the number counts in the low bits of the result
+  final decls = Parser(tokenize('''
+u32 $hashName(u32 key) { u32 h = key * 0x9E3779B1; return h ^ (h >> 16); }
+u32 $hashName64(u64 key) { u32 low = key & 0xFFFFFFFF; u32 high = key >> 32; return $hashName(low ^ $hashName(high)); }
+''', fname: '<built-in>')).parseProgram().decls;
+  for (final d in decls.whereType<FuncDeclNode>()) {
+    d.isLazy = true;
+  }
+  program.decls.addAll(decls);
 }
 
 /// A constant is declared once (AT-730): a `const`, or an enum's member. Two
@@ -279,6 +303,7 @@ void _checkRepeatedConstants(List<AstNode> decls) {
 /// Adds the built-in `osCall` ([builtinOsCall]) for Particle, unless the
 /// program declares a function of that name itself.
 ProgramNode _addBuiltins(ProgramNode program, CompileOptions options) {
+  _addHashes(program);
   if (options.target != 'particle') return program;
   if (program.decls.any((d) => d is FuncDeclNode && d.name == builtinOsCall)) return program;
   // A prototype, marked asm: no Action body, and generated in place
@@ -341,7 +366,7 @@ Map<String, String> _resolveAliases(
   const builtin = {'u8', 's8', 'u16', 's16', 'u32', 's32', 'bool', 'string'};
   final declared = <String>{
     for (final d in decls)
-      if (d is TypeDefNode) d.name else if (d is FnTypeNode) d.name
+      if (d is TypeDefNode || d is GenericUse || d is FnTypeNode) d.nodeName!
   };
   final raw = <String, TypeAliasNode>{};
   for (final a in aliasDecls) {

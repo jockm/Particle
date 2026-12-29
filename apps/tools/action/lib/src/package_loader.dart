@@ -384,6 +384,8 @@ class PackageLoader {
     if (d is TypeDefNode) return {d.name};
     if (d is TypeAliasNode) return {d.name};
     if (d is TemplateNode) return {d.name};
+    if (d is GenericNode) return {d.name};
+    if (d is GenericUse) return {d.name};
     if (d is TemplateUse) return d.owner == null ? {d.name} : const {};
     if (d is FnTypeNode) return {d.name};
     if (d is VarDeclNode) return {d.name};
@@ -397,6 +399,7 @@ class PackageLoader {
     if (d is TemplateUse && d.owner != null) {
       _checkOwner(d.owner!.val, d, prefix);
     }
+    if (d is GenericMethodNode) _checkOwner(d.owner.val, d, prefix);
     if (d is! FuncDeclNode) return;
     if (prefix != null && d.name == '$prefix$packageMark' 'main') {
       throw CompileError("package '$pkgName' cannot declare 'main': it belongs to the program").at(d.loc);
@@ -460,9 +463,20 @@ class PackageLoader {
         for (final prm in f.params) {
           if (!d.typeParams.any((t) => t.val == prm.type)) check(prm.type, d, "template '${sourceName(d.name)}'");
         }
-      } else if (d is TemplateUse && d.name.startsWith(mine)) {
+      } else if (d is GenericNode && d.name.startsWith(mine)) {
+        for (final fd in d.proto.fields) {
+          if (fd.isPub && !d.typeParams.any((t) => t.val == fd.type)) check(fd.type, d, "generic type '${sourceName(d.name)}'");
+        }
+      } else if (d is GenericMethodNode && d.owner.val.startsWith(mine)) {
+        final f = d.proto;
+        final skip = {for (final t in d.typeParams) t.val};
+        if (!skip.contains(f.retType)) check(f.retType, d, "'${sourceName(f.name)}'");
+        for (final prm in f.params) {
+          if (!skip.contains(prm.type)) check(prm.type, d, "'${sourceName(f.name)}'");
+        }
+      } else if (d is MadeNode && d.name.startsWith(mine)) {
         for (final (_, t) in d.bindings) {
-          if (t != null) check(t.val, d, "function '${sourceName(d.name)}'");
+          if (t != null) check(t.val, d, "${d is GenericUse ? 'type' : 'function'} '${sourceName(d.name)}'");
         }
       } else if (d is TypeAliasNode && d.name.startsWith(mine)) {
         check(d.target, d, "alias '${sourceName(d.name)}'");

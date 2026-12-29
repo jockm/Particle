@@ -60,6 +60,7 @@ This document has three parts:
   - [3.16 Channels](#316-channels)
   - [3.17 Errors](#317-errors)
   - [3.18 Templates](#318-templates)
+  - [3.19 Generic types](#319-generic-types)
 
 ---
 
@@ -345,7 +346,7 @@ void main() {
 }
 ```
 
-See [3.18](#318-templates).
+A type can be written once in the same way, with its methods: a list or a map of anything. See [3.18](#318-templates) and [3.19](#319-generic-types).
 
 ## 1.5 Arrays and strings
 
@@ -426,7 +427,7 @@ void main() {
 
 The literal must fit in the capacity, and the compiler checks this. Writes to a string are bounds-checked so that the final byte stays free for the null terminator.
 
-Strings are not compared with `==`. `lib/string.act` gives the `string` type its methods: `s.copy(src)`, `s.concat(src)`, `s.compare(other)`, `s.equals(other)` and `s.find(ch)`. The comparisons are also static functions of `string`: `string.compare(a, b)` and `string.equals(a, b)`. Bring it in with `import "lib/string.act";` (a program made of packages has it already, see [2.12](#212-packages)).
+Strings are not compared with `==`. `lib/string.act` gives the `string` type its methods: `s.copy(src)`, `s.concat(src)`, `s.compare(other)`, `s.equals(other)`, `s.find(ch)` and `s.hash()`. The comparisons are also static functions of `string`: `string.compare(a, b)` and `string.equals(a, b)`. Bring it in with `import "lib/string.act";` (a program made of packages has it already, see [2.12](#212-packages)).
 
 ## 1.6 User-defined types and methods
 
@@ -1117,7 +1118,7 @@ Heap arrays and strings store a 4-byte header (element count or capacity) **imme
 These Action modules are also in `lib/`:
 
 - **`lib/protokernel/`**: the `protokernel` package, with the task operations and status constants (see [3.11](#311-tasks)).
-- **`lib/string.act`**: the methods of `string`: `s.copy(src)` and `s.concat(src)` (which respect `s`'s capacity), `s.compare(other)`, `s.equals(other)` and `s.find(ch)`; and the static functions `string.compare(a, b)` and `string.equals(a, b)`.
+- **`lib/string.act`**: the methods of `string`: `s.copy(src)` and `s.concat(src)` (which respect `s`'s capacity), `s.compare(other)`, `s.equals(other)`, `s.find(ch)` and `s.hash()` (a number that is the same for equal strings); and the static functions `string.compare(a, b)` and `string.equals(a, b)`.
 - **`lib/integer.act`**: the type `Integer`, with the smallest and largest value of each integer type as constants (`Integer.MIN_U8`, `Integer.MAX_U8`, `Integer.MIN_S8` … `Integer.MAX_S32`), and static functions: `Integer.min(a, b)` and `Integer.max(a, b)` for each integer type, and `Integer.abs(v)`, `Integer.sign(v)` (−1, 0 or 1) and `Integer.neg(v)` for each signed type. `abs` returns the unsigned type of the same size, so `Integer.abs(Integer.MIN_S8)` is 128; `neg` wraps, so the negation of the smallest value is itself.
 
 ## 2.6 Calling convention and inline assembly
@@ -1199,8 +1200,10 @@ Every error is printed as `action: error: …`. A message about the program star
 | `an array of '…' is expected here, not …`, `a string is expected here, not …` | A number was given for an array or a string. |
 | `only an array or a string has '.len'` | `.len` or `.capacity` of a number or of a value of a user-defined type. |
 | `'…' is a template; make a function of it first` | A template was called or used as a value. Give it a `type` line (see [3.18](#318-templates)); the message shows one. |
+| `'…' is a generic type; make a type of it first` | A generic type was used as a type. Give it a `type` line (see [3.19](#319-generic-types)); the message shows one. |
+| `'T items[]' with T = string is one string, not an array of them; write 'ref T items[]' …` | See "One text for every type" in [3.18](#318-templates). |
 | `the template is '…', not '…'` | The part of an alias after the brackets isn't the template's result, name and parameter types. |
-| `… (in '…', template '…' with T = …, at …)` | The error is in a template's code, for the function named: the code doesn't work for that type. |
+| `… (in '…', template '…' with T = …, at …)`, or `generic type '…'` | The error is in the code of a template or a generic type, for the function or type named: the code doesn't work for that `T`. |
 | `the step of a for loop is more than 0` | A step of 0, or a negative one. To count down, write the `-` in the loop: `10..0: -2`. |
 | `after the '-' of a step comes one value` | Put brackets around the whole step: `-(a + b)`. |
 | `this loop never runs: it counts …` | The range and the step go in different directions. |
@@ -2950,6 +2953,32 @@ void main() {
 
 **What `T` can be:** a number type, `bool`, `string`, an enum, a user-defined type, a function type, or an alias of one of them. It can't be an array; a template takes an array as `T list[]`. The code is checked for each type it is used with, as if it were written with that type. So `sort` works for numbers, and for a `Point` it is an error, because `>` doesn't compare two `Point`s. A template that nothing uses is only checked for its syntax.
 
+**One text for every type.** Some things differ between numbers, strings and values of user-defined types. In the code of a template or a generic type, write what is right for a user-defined type, and it is right for all of them:
+
+| In the code | For a number, `bool`, enum or function | For `string` | For a user-defined type |
+|---|---|---|---|
+| `T a` as a parameter | `u32 a` | `string a` | `Point a` |
+| `ref T held;` or `ref T held = list[i];` | `u32 held` | `string held[]`, a heap string | `ref Point held` |
+| `ref T items[]` | `u32 items[]` | `ref string items[]` | `ref Point items[]` |
+| `T` or `(T, bool)` as the result | `u32` | `string[]`, a heap string | `Point` |
+| `a.equals(b)`, `a.hash()` | built in (not for a function; `hash()` not for `f32` and `f64`) | in `lib/string.act` | the type's own methods |
+| `a.exists()` | true | tests it | tests it |
+| `a.destroy()` | does nothing | frees it | frees it |
+| `a.unset()` | makes it 0 | makes it empty | makes it empty |
+
+`T items[]` without `ref` is an array of values in place, and an error for `string`, where it would be one string. A string that is a parameter can't be returned, in a template as elsewhere: it is the caller's. `equals()` and `hash()` of a number, a `bool` or an enum work everywhere, not only in a template: `a.equals(b)` is `a == b`, and `a.hash()` is a `u32` in which every bit of `a` counts. A user-defined type that is compared or hashed in a template declares the methods itself:
+
+```c
+type Place {
+    s32 x;
+    s32 y;
+}
+bool Place.equals(Place other) { return this.x == other.x && this.y == other.y; }
+u32 Place.hash() { return this.x.hash() ^ this.y; }
+```
+
+Two values that are equal must have the same hash.
+
 **Order of the words:** `pub`, `static` and `inline` come first, as everywhere: `pub inline [T] T max(T left, T right) { ... }`.
 
 **Methods and static functions of a type** are made in the same way, with the type's name in front:
@@ -2985,3 +3014,77 @@ The first parameter of a method's template is the value it is called on. A type 
 **Packages:** a `pub` template can be used in another package, as `[T = u32] T geo.pick(T, T)`. Its code still belongs to its own package: it uses that package's names, also those that are not `pub`, and of your type only what is `pub`, when that type is in a package too. A dynamic library's interface has its templates whole. A function that the library itself makes of one (`pub type`) is in the library; one that your program makes is in your program, so it can't use what is private in the library.
 
 A task, a process and a trap handler can't be templates.
+
+## 3.19 Generic types
+
+A **generic type** is a type with one or more type parameters, in brackets before `type`. Its methods have the same brackets before their result, and its static functions too:
+
+```c
+[T] type List {
+    ref T items[];
+    u32 count;
+}
+
+static [T] List List.of(u32 size) {
+    List made = List.create();
+    made.items = T.createArray(size);
+    return made;
+}
+
+[T] void List.add(T value) {
+    if (this.count == this.items.len) this.items.resize(this.count * 2);
+    this.items[this.count] = value;
+    this.count++;
+}
+
+[T] T List.get(u32 i) { return this.items[i]; }
+
+[T] s32 List.find(T value) {
+    for (u32 i : 0..this.count) {
+        if (this.items[i].equals(value)) return i;
+    }
+    return -1;
+}
+
+[T] T List.sum() {
+    T total = 0;
+    for (u32 i : 0..this.count) total += this.items[i];
+    return total;
+}
+
+type Numbers = [T = u32] List;
+
+void main() {
+    Numbers primes = Numbers.of(4);
+    primes.add(2);
+    primes.add(3);
+    u32 total = primes.sum();       // 5
+    s32 at = primes.find(3);        // 1
+}
+```
+
+It can't be used itself, only the types made from it: a `type` line gives a name, and a type for each type parameter. `Numbers` is then an ordinary type, with its fields, its methods and its static functions, and costs what the same type written by hand costs. In the code of a generic type, its name (`List`) means the type being made.
+
+What a type parameter can be, and how to write code that is right for every type, is as for a template (see [3.18](#318-templates)). Several type parameters are given in any order, by name:
+
+```c
+[K, V] type Entry {
+    K key;
+    V value;
+}
+type PortName = [V = u8, K = u16] Entry;
+```
+
+**Only what is used is made.** A method of a made type is checked, and is in the program, when something uses it. So `List` can have `sum()`, which is right for numbers only: a list of strings has every other method, and it is an error only to call `sum()` on it. The message says for which type:
+
+```
+list.act:27:44: '+=' cannot be used on the string (in 'Names', generic type 'List' with T = string, at list.act:31:5)
+```
+
+A method that nothing uses is only checked for its syntax.
+
+**More methods.** A made type can have methods of its own, as any type can: `u32 Numbers.last() { return this.get(this.count - 1); }`. They are for that type alone.
+
+**Packages:** a `pub` generic type can be used in another package: `type Ports = [T = u16] geo.List;`. Its fields and methods still belong to its own package, so your package sees only those that are `pub`, and the generic type's own code sees everything of its package. The methods are written in the generic type's package; those that you add to your type, in yours. A dynamic library's interface has its generic types whole, and a program has its own copy of the methods it uses; those can't call what is private in the library.
+
+**Limits:** a generic type can't be made from another one that isn't made yet (`[T] type Set { List items; }`); a `type` line for the inner one comes first. A type parameter can't be an array or a number. Generic types have no tasks or processes.

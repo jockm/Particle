@@ -59,6 +59,7 @@ extension _References on Checker {
     while (changed) {
       changed = false;
       for (final f in funcs) {
+        _atFunc = f;
         if (f.body == null) continue;
         final params = <String>{
           for (final p in f.params)

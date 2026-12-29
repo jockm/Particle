@@ -22,8 +22,8 @@ part 'template_syntax.dart';
 
 const _primitiveTypes = ['u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'f32', 'f64', 'bool'];
 
-/// Integer types that can receive `.createArray(n)` directly.
-const _arrayElemTypes = ['u8', 's8', 'u16', 's16', 'u32', 's32', 'bool'];
+/// The built-in types that can receive `.createArray(n)` directly.
+const _arrayElemTypes = _primitiveTypes;
 
 /// The types a value can be converted to with `T(x)`.
 const _convertTypes = {'u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'bool', 'f32', 'f64'};
@@ -487,6 +487,12 @@ class Parser {
           decl.isAsm ||
           decl.isExtern) {
         if (decl is TemplateUse && decl.owner != null) return decl..isStatic = true;
+        if (decl is GenericMethodNode) {
+          final proto = decl.proto;
+          if (proto.params.firstOrNull?.name == 'this') proto.params.removeAt(0);
+          proto.isStatic = true;
+          return decl..isStatic = true;
+        }
         throw CompileError("${staticTok.loc}: 'static' is for a function of a type, written "
             "'static T Type.name(params)', and called as 'Type.name(args)'");
       }
@@ -540,8 +546,9 @@ class Parser {
       return parseImport();
     }
     if (peek().val == 'ref') {
-      // ref T[] name(...): a function that returns a heap array of references
-      if (ahead(2).val == '[' && ahead(3).val == ']' && ahead(5).val == '(') {
+      // ref T[] name(...), ref T[] Type.name(...): a function that returns a heap array of references
+      if (ahead(2).val == '[' && ahead(3).val == ']' &&
+          (ahead(5).val == '(' || ahead(5).val == '.' && ahead(7).val == '(')) {
         consume('KEYWORD', 'ref');
         final f = _parseTopLevel();
         if (f is! FuncDeclNode) throw CompileError("${peek().loc}: expected a function");

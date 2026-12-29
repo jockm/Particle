@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-750 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-753 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -211,14 +211,14 @@ As an alias, `Mode` is interchangeable with its integer type, as every alias is 
 
 As [road_to_generics.md](road_to_generics.md) proposes: **interfaces** over user-defined types, and **template functions** (`[T]`) that are instantiated by name, through a `type` alias or a binding on a type. That gives `sort`, `min`, `max`, `find` and the like.
 
-It does not give **generic types**, and the tools need them: the compiler's source names a map or a set in about 230 places. Without generic types, each one is written by hand for each pair of types. **Decided** (AT-715): road_to_generics is extended in the same spirit, with types that are instantiated by name:
+It does not give **generic types**, and the tools need them: the compiler's source names a map or a set in about 230 places. Without generic types, each one is written by hand for each pair of types. **Decided** (AT-715): road_to_generics is extended in the same spirit, with types that are instantiated by name. **Built** (AT 3.2, 29 December 2026): the guide's [3.19](action-language-guide.md#319-generic-types).
 
 ```c
 [K, V] type Map {
-    K keys[];
-    V values[];
+    ref K keys[];
+    ref V values[];
     u32 count;
-};
+}
 
 [K, V] (V, bool) Map.get(K key) { ... }
 [K, V] void Map.put(K key, V value) { ... }
@@ -232,10 +232,14 @@ void main() {
 ```
 
 * A generic type can't be used until it is instantiated by a `type` alias, as a template function can't be called until it is.
-* The alias gets every method of the generic type, checked for the concrete types when the alias is declared.
-* Hashing and comparing keys come from an interface (`hash()` and `equals()`), or, for `string` and the integers, from overloaded functions in `collections`.
+* The alias gets every method of the generic type. One is checked for the concrete types, and makes code, only when something uses it (AT-753), so `List.sum()` doesn't stop a list of strings.
+* Keys are compared and hashed with the methods `a.equals(b)` and `a.hash()` (AT-751), as in Java: built in for numbers, `bool` and enums, in `lib/string.act` for strings, and declared by a user-defined type itself.
+* `ref T` is plain `T` for a number, a `bool`, an enum or a function type (AT-752). In the same way, `exists()` is true there, `destroy()` does nothing and `unset()` makes it 0; and with `T = string`, a local `ref T` and a result `T` are heap strings. The guide's [3.18](action-language-guide.md#318-templates) has the table.
+* A generic type can't be built from another generic type for now.
 
-Order: template functions first, then generic types, then interfaces. Interfaces are also what section [4.7](#47-what-else-the-port-needs) builds on.
+Order: template functions first, then generic types, then iterators (below), then interfaces. Interfaces are also what section [4.7](#47-what-else-the-port-needs) builds on.
+
+**Iterators** (added 29 December 2026; step AT 3.2b). A `for` loop counts, so everything else is walked by index: `for (u32 i : 0..a.len)` and `a[i]`, and a `Map` or a tree has no index to give. The step gives `for` a form that walks an array, and a way for a type to say how it is walked, so that `List`, `Map` and the program's own types work in it. It comes right after generic types because the containers of `collections` are what it is for, and before the libraries are written, so they have it from the start. To decide when the step starts: how the loop is written, what a type declares, whether the value is a copy or a reference and may be changed, two values at once (a map's key and value, an element and its index), and what may happen to the container during the loop.
 
 ### 4.5 `defer`
 
@@ -366,7 +370,7 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 
 **Nothing else is needed, but these would help:**
 
-* `for (T x : array)` over the elements of an array or open array. Today it is `for (u32 i : 0..a.len)` and `a[i]`.
+* `for` over the elements of an array, a `List` or a `Map`: it is now step AT 3.2b, iterators ([4.4](#44-generics)).
 * Counting down, and steps other than 1: **built** (AT 3.1b): `for (u32 i : n..0: -1)` (AT-749, AT-750; the guide's [3.6](action-language-guide.md#36-statements)).
 * A `string` slice that is still a string (today a slice of a string is a `u8[]`), so a scanner can hand out tokens without copying them.
 
@@ -684,7 +688,7 @@ Each phase ends with something that runs and is tested.
 | 1 | **Small language changes.** **Done** (27 December 2026): `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init` and `teardown`; `defer`; a type's own `destroy` (AT-738). In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** **Done** (28 December 2026). Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 2b | **Debugging, part 1: LLDB** (8.3). **Done** (28 December 2026) | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
-| 3 | **Generics.** Template functions, then generic types, then interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types, on both targets |
+| 3 | **Generics.** Template functions, then generic types, iterators, interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types and walked by `for`, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
 | 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
 | 6 | **The libraries, on ParticleMan.** The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
@@ -756,5 +760,8 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-748 | (29 December 2026) A template's type is never an array: it is a number, `bool`, `string`, an enum, a user-defined type or a function type, or an alias of one |
 | AT-749 | (29 December 2026) A `for` loop may have a step after a second `:`, and a `-` written there counts down: `15..4: -3`. A range has its low end and never its high end, in both directions, so a loop down starts one step below the high end |
 | AT-750 | (29 December 2026) A step is more than 0: a constant that isn't is an error, and a variable is checked once, before the loop |
+| AT-751 | (29 December 2026) Values are compared and hashed with the methods `a.equals(b)` and `a.hash()`, on everything, as in Java: built in for numbers, `bool` and enums; `string` has them in `lib/string.act`; a user-defined type declares its own |
+| AT-752 | (29 December 2026) In a template or a generic type, `ref T` is plain `T` when `T` is a number, a `bool`, an enum or a function type |
+| AT-753 | (29 December 2026) A method of a generic type is checked, and makes code, only when something uses it |
 
 No questions are open.
