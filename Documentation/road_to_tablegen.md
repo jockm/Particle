@@ -141,15 +141,16 @@ llvm/                                  # New top-level area (replaces tablegen/)
     posix/                             # End-to-end POSIX wrapper tests
 ```
 
-Top-level wrapper scripts at repo root (matching `./pbuild` and `./llbuild`):
+Top-level wrapper script at repo root (matching `./pbuild` and `./llbuild`):
 
-- `./plbuild` (or `./pcc` — decide name in Open Questions below)
+- `./plbuild`
 
 Migration note:
 
 - Move `tablegen/Particle/*.td` into `llvm/backend/`.
-- Remove the stale `tablegen/README.md` once its unique notes are merged into
-  `llvm/README.md`, and remove `tablegen/` once migrated.
+- Merge any unique notes from `tablegen/README.md` into `llvm/README.md`.
+- Remove `tablegen/` immediately when `llvm/backend/` is created (git history
+  preserves the original prototype).
 - Add `llvm/backend/gen/` and build outputs to `.gitignore`.
 
 ---
@@ -162,8 +163,8 @@ Reference: `Documentation/particle_spec.md` (and `psim` where normative).
 
 - [ ] Reconcile `tablegen/README.md` and `tablegen/Particle/README.md` into one
   `llvm/README.md`.
-- [ ] Pin and document the supported LLVM version (currently verified with
-  18.1.3).
+- [ ] Pin and update for **LLVM 23.1.5** (`/opt/homebrew/opt/llvm/bin/llvm-tblgen`;
+  the prototype in `tablegen/` was verified against 18.1.3).
 - [ ] Add `llvm/tools/diff_opcodes.py` to mechanically compare every opcode in
   `ParticleInstrInfo.td` against `Documentation/particle_spec.md` and `psim`.
 
@@ -502,8 +503,8 @@ Important POSIX gaps to document honestly in the wrapper:
      and with `clang`/`lld` in `psim`.
    - ParticleMan cluster tests (both direct-wire and `test-particleman-ring`).
 5. **Licensing and upstream hygiene.** Keep LLVM patches minimal and
-   version-stamped in `llvm/patches/` so rebasing from LLVM 18.x to newer LLVM
-   releases is straightforward.
+   version-stamped in `llvm/patches/` so rebasing from LLVM 23.1.5 to newer
+   LLVM releases is straightforward.
 6. **Hardware/board builds.** Only test on Pano G2 once `psim` and Verilator
    tests pass; board builds take 15-40 minutes.
 7. **Inline assembly syntax parity.** Decide whether inline asm follows `pasm`
@@ -515,7 +516,9 @@ Important POSIX gaps to document honestly in the wrapper:
 ## 9. Phased Execution Checklist
 
 - [ ] Phase 1: Layout & TableGen sync
-  - Move `tablegen/` to `llvm/backend/` and consolidate READMEs.
+  - Move `tablegen/` to `llvm/backend/`, remove `tablegen/`, and consolidate
+    READMEs.
+  - Update `.td` files and `check_tablegen.sh` for LLVM 23.1.5.
   - Add 2-word formats (`LDI`, `LDIS`, `LEA`, `BEXTR`/`SBEXTR`, long branches).
   - Add `MBOX`, `RETI`, `EI`, `DI`, `WAIT`, `HALT`, `CPUINFO`.
   - Fix `JTBL`, `LLVMTrapVector`, and `CAPS0` subtarget features.
@@ -546,15 +549,13 @@ Important POSIX gaps to document honestly in the wrapper:
 
 ---
 
-## 10. Open Questions
+## 10. Decisions
 
-1. Wrapper script name: `./plbuild`, `./pcc`, or extend `./llbuild` with a
-   `--target particle` flag?
-2. Pinned LLVM version: stay on LLVM 18.x (already used to test `tablegen/`)
-   or target a newer release installed on the Mac?
-3. POSIX wrapper base: custom thin `libc` in this repo or `picolibc` with a
-   ParticleMan syscall backend?
-4. `R14` ABI rule in `ParticleCallingConv.td`: keep `R14` callee-saved (like
-   RISC-V `ra`) or treat `R14` as caller-saved scratch/link?
-5. Should `tablegen/` be removed as soon as `llvm/backend/` exists, or kept
-   until Phase 1 verification passes?
+1. **Wrapper script name:** `./plbuild` beside `./pbuild` and `./llbuild`.
+2. **Pinned LLVM version:** LLVM **23.1.5** (`/opt/homebrew/opt/llvm`).
+3. **POSIX wrapper base:** custom thin `libc` in `llvm/runtime/posix/` (no
+   external `picolibc` dependency).
+4. **`R14` ABI rule:** keep `R14` callee-saved in `CSR_Particle` (RISC-V `ra`
+   style: saved/restored only when a function overwrites `R14`).
+5. **Removing `tablegen/`:** delete `tablegen/` as soon as `llvm/backend/` is
+   created (git history keeps the old prototype).
