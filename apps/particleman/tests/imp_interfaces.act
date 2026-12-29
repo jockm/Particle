@@ -2,7 +2,7 @@
 // (AT 3.3): the library calls a method of the program's type, the program one
 // of a value that the library made, and the library's own type is given to the
 // interface here, in the program.
-// expect: exit 0x000001BC
+// expect: exit 0x000001C7
 package main;
 
 import "github.com/jockm/Particle/apps/particleman/tests/calc" dynamic;
@@ -30,10 +30,13 @@ u32 main() {
         sum += t.next(5);               // 115: 136
         sum += calc.run(t, 1);          // 125: 261
         sum += t.step;                  // 11: 272
+        // The library's type has the same number in both (AT 3.4)
+        if (t.kind == calc.Ticks) sum += t.as(calc.Ticks).step;     // 11: 283
+        if (t.kind == Doubler) sum = 0;
         t.destroy();
     }
     calc.Ticks own = {step: 7};
-    sum += twice(own);                  // 7 + 14: 293
-    sum += twice(d);                    // 40 + 82: 415
-    return sum + own.step + 22;         // 444
+    sum += twice(own);                  // 7 + 14: 304
+    sum += twice(d);                    // 40 + 82: 426
+    return sum + own.step + 22;         // 455
 }

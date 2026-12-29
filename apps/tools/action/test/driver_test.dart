@@ -294,6 +294,7 @@ pub u32 total(ref Shape shapes[]) { u32 t = 0; for (Shape s : shapes) t += s.are
 u32 mine(Hidden h) { return h.area(); }
 pub type Secret { u32 id; }
 u32 Secret.area() { return 1; }
+pub void Secret.poke() { }
 pub u32 own() { Secret s; return total1(s) + mine(s); }
 u32 total1(Shape s) { return s.area() + s.id; }
 ''');
@@ -308,6 +309,10 @@ u32 total1(Shape s) { return s.area() + s.id; }
               "method 'u32 area()'"));
       expect(errorOf('${both}u32 f(draw.Shape s) { return s.id; }\nvoid main() { draw.Secret p; u32 x = f(p); }\n'),
           contains("'draw.Secret' doesn't fit the interface 'draw.Shape' here: its 'id' is not pub"));
+      expect(errorOf('${both}u32 f(draw.Shape s) { switch (s.kind) { case draw.Secret q: q.poke(); return 1; default: } '
+          'if (s.kind == draw.Secret) s.as(draw.Secret).poke(); return 0; }\nvoid main() { u32 x = f(draw.box()); }\n'), isNull);
+      expect(errorOf('${both}u32 f(draw.Shape s) { if (s.kind == draw.Box) return 1; return 0; }\nvoid main() { }\n'),
+          contains("'Box' is not pub in package 'draw'"));
       write('bad/bad.act', 'package bad;\ntype Secret { u32 x; }\npub interface Shape { u32 area(Secret s); }\n');
       expect(errorOf('package main;\nimport "example.com/m/bad";\nvoid main() { }\n'),
           contains("pub method 'bad.Shape.area' uses 'bad.Secret', which is not pub"));

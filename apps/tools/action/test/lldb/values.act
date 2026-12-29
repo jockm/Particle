@@ -62,6 +62,15 @@ u32 areas(ref Shape shapes[], Shape first) {
     return sum + shapes.len;    // mark: areas
 }
 
+u32 look(Shape shape) {
+    switch (shape.kind) {
+        case Square square:
+            return square.side;     // mark: look
+        default:
+            return 0;
+    }
+}
+
 error NotFound {
     u32 line;
     Mode mode;
@@ -167,6 +176,7 @@ void main() {
     ref Shape none;
     Shape shape = Square.create(side: 7);
     v = areas(many, shape);
+    v = look(shape);
     v = rows(grid, b.names, b.more, few, true);
     if (total != 100) {         // mark: end
         trap(1);

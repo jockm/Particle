@@ -1721,6 +1721,10 @@ extension _Expressions on CodeGen {
       return;
     }
 
+    if (expr.name.startsWith(_kindIn) || expr.name.startsWith(_asIn)) {
+      _genInterfaceKind(expr, targetReg);
+      return;
+    }
     if (expr.name.startsWith(_tableIn) || expr.name.startsWith(_fieldIn)) {
       _genInterfacePart(expr, targetReg);
       return;
@@ -1752,6 +1756,9 @@ extension _Expressions on CodeGen {
           emit('PUSH32  R2', "Spill inline param '${p.name}': its length");
           stackOffset += 4;
           lenSlots[i] = stackOffset;
+        } else if (isRef && _storedRefName(argExpr) != null) {
+          // The reference that a field or an element holds, not its place
+          _genCallArgList([argExpr], [funcSignatures[func.name]!.params[i]], 1);
         } else if (isRef) {
           _emitLvalueAddr(argExpr, 1);
         } else {
@@ -1852,6 +1859,24 @@ extension _Expressions on CodeGen {
     emit('ADD     R14, R$table');
     emit('LD32    R14, (R14)', isTable ? 'The table of a part of the interface' : 'Where the field is');
     emit('ADD     R1, R14');
+    if (targetReg != 1) emit('LD      R$targetReg, R1');
+  }
+
+  /// The number of the type of a value of an interface; or the value, which
+  /// must have the type with the number in the name.
+  void _genInterfaceKind(CallNode e, int targetReg) {
+    _genCallArgList(e.args, funcSignatures[e.name]!.params);
+    if (e.name.startsWith(_kindIn)) {
+      emit('LD32    R1, (R2)', 'The number of its type');
+    } else {
+      final ok = newLabel('kind_ok');
+      emit('LD32    R2, (R2)', 'The number of its type');
+      emitImmediate(14, int.parse(e.name.split('~')[1]));
+      emit('SEQ     R14, R2');
+      emit('FBRA.NZ R14, $ok', 'Branch if it is that type');
+      emit('TRAP    15', 'x.as(...): the value has another type');
+      emitLabel(ok);
+    }
     if (targetReg != 1) emit('LD      R$targetReg, R1');
   }
 

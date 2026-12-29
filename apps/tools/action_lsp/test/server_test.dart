@@ -882,6 +882,58 @@ void main() {
     await c.close();
   });
 
+  test('a switch on a kind: hover, definition and completion of the name in a case', () async {
+    const text = '''interface Shape { u32 id; }
+type Square { u32 id; u32 side; }
+type Dot { u32 id; }
+error Late { u32 by; }
+
+u32 size(Shape shape, Err e) {
+    switch (shape.kind) {
+        case Square square: return square.side;
+        case Dot: return 1;
+        default:
+    }
+    switch (e.kind) { case Late late: return late.by; default: }
+    if (shape.kind == Square) return shape.as(Square).side;
+    return 0;
+}
+void main() { }
+''';
+    final c = await TestClient.start({});
+    expect(await c.open('main.act', text), isEmpty);
+    Future<String> hover(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      return asMap(asMap(await c.result('textDocument/hover', c.at('main.act', l, ch)))['contents'])['value'] as String;
+    }
+
+    Future<int> definition(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      final loc = asMap(await c.result('textDocument/definition', c.at('main.act', l, ch)));
+      return asMap(asMap(loc['range'])['start'])['line'] as int;
+    }
+
+    Future<List<String>> complete(String needle, int offset) async {
+      final (l, ch) = find(text, needle, offset);
+      final got = await c.result('textDocument/completion', c.at('main.act', l, ch));
+      return [for (final i in (got is List ? got : asMap(got)['items'] as List)) asMap(i)['label'] as String];
+    }
+
+    expect(await hover('square.side'), contains('Square square'));
+    expect(await hover('Square square'), contains('type Square {'));
+    expect(await hover('Dot:'), contains('type Dot {'));
+    expect(await hover('late.by'), contains('Late late'));
+    expect(await hover('shape.kind', 6), contains('The type of the value of an interface'));
+    expect(await hover('.as(Square)', 1), contains('The value as its own type'));
+    expect(await definition('square.side'), equals(7));
+    expect(await definition('square.side', 7), equals(1));
+    expect(await definition('Dot:'), equals(2));
+    expect(await complete('square.side', 7), containsAll(['side', 'id']));
+    expect(await complete('shape.kind', 6), containsAll(['kind', 'as', 'id']));
+    expect((await complete('return 0', 0)).where((x) => x.contains('~')), isEmpty);
+    await c.close();
+  });
+
   group('modules', () {
     final prelude = File('${Directory.current.path}/../../../lib/string.act').readAsStringSync();
     final integerPrelude = File('${Directory.current.path}/../../../lib/integer.act').readAsStringSync();

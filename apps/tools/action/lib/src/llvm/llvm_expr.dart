@@ -955,6 +955,7 @@ extension _LlvmExpressions on LlvmGen {
       return _callResult(ret, 'call $ret ${fp.v}(${args.join(', ')})',
           fnTypes.containsKey(fnT) ? fnTypes[fnT]!.$2 : 'u32', false);
     }
+    if (expr.name.startsWith(_kindIn) || expr.name.startsWith(_asIn)) return _interfaceKind(expr);
     if (expr.name.startsWith(_tableIn) || expr.name.startsWith(_fieldIn)) return _interfacePart(expr);
     if (_interfaceSlots.containsKey(expr.name)) return _interfaceCall(expr);
     final sig = funcSignatures[expr.name]!;
@@ -962,6 +963,19 @@ extension _LlvmExpressions on LlvmGen {
     final ret = _retType(sig.retType, sig.retPtr);
     final args = _argList(expr.args, sig.params);
     return _callResult(ret, 'call $ret ${_fnName(expr.name)}(${args.join(', ')})', sig.retType, sig.retPtr);
+  }
+
+  /// The number of the type of a value of an interface; or the value, which
+  /// must have the type with the number in the name.
+  _V _interfaceKind(CallNode e) {
+    final args = [for (final a in _argList(e.args, funcSignatures[e.name]!.params)) a.split(' ').last];
+    final number = _val('load i32, ptr ${args.last}');
+    if (e.name.startsWith(_kindIn)) return _V(number, 'i32');
+    final [_, want, _, type] = e.name.split('~');
+    final ok = _val('icmp eq i32 $number, ${_intText(BigInt.parse(want), 32)}');
+    _checksKind = true;
+    _failUnless(ok, 'kind', ['ptr ${_stringConst(sourceName(type))}', 'ptr ${_stringConst(_where)}']);
+    return _V(args.first, 'ptr');
   }
 
   /// The table in a table, or where a field of an interface's value is.

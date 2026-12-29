@@ -1,0 +1,50 @@
+// A switch on the kind of an error, and loops over errors (AT-716, AT-761,
+// AT-762; Documentation/road_to_action_tools.md, 4.7; the guide's 3.22)
+
+import "string.act";
+error SyntaxErr { u32 line; const string TEXT = "syntax"; }
+error ParseErr { SyntaxErr; u16 col; }
+error Timeout;
+error Other { u8 x; }
+type Holder { Err e; ParseErr p; }
+u32 which(Err e) {
+    switch (e.kind) {
+        case ParseErr p: return p.line * 100 + p.col;
+        case SyntaxErr s: return s.line;
+        case Timeout: return 7;
+        default: if (e.ok()) return 1; return 2;
+    }
+}
+u32 calls = 0;
+Err make(u32 n) {
+    calls++;
+    if (n == 0) return Err.none;
+    if (n == 1) return Timeout.make();
+    if (n == 2) return ParseErr.make(line: 3, col: 4);
+    if (n == 3) return SyntaxErr.make(line: 9);
+    return Other.make(x: 1);
+}
+(u32, Err) two(u32 n) { return (n, make(n)); }
+void main() {
+    if (which(make(0)) != 1 || which(make(1)) != 7 || which(make(2)) != 304) trap(15);
+    if (which(make(3)) != 9 || which(make(4)) != 2) trap(15);
+    calls = 0;
+    u32 n = 0;
+    switch (make(2).kind) { case Timeout: n = 1; case ParseErr p: n = p.col; default: n = 3; }
+    if (n != 4 || calls != 1) trap(15);
+    Holder h;
+    h.e = make(3);
+    switch (h.e.kind) { case SyntaxErr s: n = s.line; h.e = Err.none; n += s.line; default: n = 0; }
+    if (n != 18 || h.e.failed()) trap(15);
+    (u32 x, Err e) = two(1);
+    switch (e.kind) { case Timeout: n = x; continue; case Other: n += 5; default: n = 0; }
+    if (n != 6) trap(15);
+    Err many[3];
+    many[1] = make(2);
+    for (Err m : many) { switch (m.kind) { case ParseErr p: n += p.line; if (n > 0) break; n = 0; default: n += 100; } }
+    if (n != 209) trap(15);
+    ParseErr own = ParseErr.make(line: 1, col: 2);
+    switch (own.kind) { case ParseErr: n = 1; default: n = 2; }
+    if (n != 1) trap(15);
+    trap(0);
+}

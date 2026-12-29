@@ -59,6 +59,9 @@ VALUES = [
         "(ref Shape[]) shapes = length 2: Square(side: 3, inner: Square(...)), empty",
         "(interface Shape *) first = Square(side: 7, inner: empty)"]),
     ("frame variable first->side shapes[0]", ["(u32) first->side = 7", "(ref Shape) shapes[0] = Square(side: 3"]),
+    ("breakpoint set --file values.act --line {look}", ["look"]),
+    ("continue", ["look(shape=Square(side: 7", "// mark: look"]),
+    ("frame variable *square", ["(Square) *square", "side = 7"]),
     ("continue", ["// mark: rows"]),
     ("frame variable", [
         "(u32[][]) grid = length 2 x 3", "[2] = 0", "[2] = 5",

@@ -6,20 +6,20 @@
 
 interface Shape {
     u32 area();
-    u8 kind;
+    u8 group;
 }
 
-type Square { u32 side; u8 kind; }
+type Square { u32 side; u8 group; }
 type Size { u32 w; u32 h; }
-type Box { u8 kind; Size; }
+type Box { u8 group; Size; }
 
 u32 Square.area() { return this.side * this.side; }
 u32 Size.area() { return this.w * this.h; }
 
-u32 total(Shape s) { return s.area() + s.kind; }
+u32 total(Shape s) { return s.area() + s.group; }
 
 u32 ModuleMain() {
-    Square q = {side: 5, kind: 100};
-    Box b = {kind: 4, w: 6, h: 6};
+    Square q = {side: 5, group: 100};
+    Box b = {group: 4, w: 6, h: 6};
     return total(q) + total(b);             // 25 + 100 + 36 + 4 = 165
 }

@@ -230,6 +230,12 @@ void main() {
       '''), isNull);
     });
 
+    test('x.as(T) stops the program when the value has another type', () {
+      final asm = compileSource('interface S { u32 id; }\ntype A { u32 id; }\n'
+          'u32 f(S s) { return s.as(A).id; }\nvoid main() { A a; f(a); }');
+      expect(asm, contains('x.as(...): the value has another type'));
+    });
+
     test('a task can use interfaces, and a value of one is kept in its state', () {
       const one = 'interface S { u32 v(); }\ntype A { u32 x; }\nu32 A.v() { return this.x; }\n'
           'type Work { pt; ref S from; u32 sum; }\n';
@@ -237,6 +243,10 @@ void main() {
           'void main() { Work w = Work.create(from: A.create(x: 2)); run(w); }'), isNull);
       expect(taskError('${one}task run(Work w, S s) { w.sum += s.v(); yield(w); w.sum += s.v(); }\n'
           'void main() { Work w; A a; run(w, a); }'), isNull);
+      expect(taskError('${one}task run(Work w) { switch (w.from.kind) { case A a: w.sum = a.x; yield(w); default: } }\n'
+          'void main() { }'), isNull);
+      expect(taskError('${one}task run(Work w) { switch (w.from.kind) { case A a: yield(w); w.sum = a.x; default: } }\n'
+          'void main() { }'), contains("'a' is read after a pause"));
     });
 
     test('task rules', () {

@@ -597,11 +597,13 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     final (st, after) = _refValue(rhs, s);
     var r = after.withState(name, st);
     if (rhs is CallNode) r = _linkResult(r, name, rhs, g._calleeName(rhs) ?? '');
-    if (_isTracked(rhs) && (rhs as VarAccessNode).name != name) {
+    // `b = x.as(Binary)` moves the value out of x
+    final from = _asSource(rhs);
+    if (_isTracked(from) && (from as VarAccessNode).name != name) {
       after.links.forEach((k, v) {
-        if (k.$1 == rhs.name) r.links[(name, k.$2)] = v;
+        if (k.$1 == from.name) r.links[(name, k.$2)] = v;
       });
-      r = r.withState(rhs.name, _refMoved);
+      r = r.withState(from.name, _refMoved);
     }
     return r;
   }
@@ -626,6 +628,7 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     }
     final c = g._tryConst(e);
     if (c != null) return (c.value == BigInt.zero ? _refNull : _refMaybeNull, s);
+    if (e is CallNode && e.name.startsWith(_asIn)) return (_refValid, _ev(e, s));
     if (e is CallNode) {
       final after = _ev(e, s);
       final callee = g._calleeName(e);
@@ -699,8 +702,10 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
       // A reference given to a field of the new value moves into it
       var cur = s;
       for (final a in e.args) {
-        if (_isTracked(a)) {
-          final name = (a as VarAccessNode).name;
+        final from = _asSource(a);
+        if (_isTracked(from)) {
+          final name = (from as VarAccessNode).name;
+          if (!identical(from, a)) cur = _ev(a, cur);
           _valueUse(name, cur);
           cur = cur.withState(name, _refMoved);
         } else {
@@ -742,8 +747,9 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     }
     // Storing a variable's reference elsewhere reads it.
     var cur = s;
-    if (_isTracked(right)) {
-      final name = (right as VarAccessNode).name;
+    if (_isTracked(_asSource(right))) {
+      final name = (_asSource(right) as VarAccessNode).name;
+      if (!identical(_asSource(right), right)) cur = _ev(right, cur);
       _valueUse(name, cur);
       // A whole variable (a global), a reference field or an element of an
       // array of references takes it over

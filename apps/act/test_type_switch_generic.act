@@ -1,0 +1,44 @@
+// The type switch in templates, generic types, inline functions and lambdas
+// (AT-716, AT-761, AT-762;
+// Documentation/road_to_action_tools.md, 4.7; the guide's 3.22)
+
+interface S { u32 id; }
+type A { u32 id; u32 x; }
+type B { u32 id; ref S in; }
+[T] bool isA(S s, T like) { return s.kind == T; }
+type isAnA = [T = A] bool isA(S, T);
+[T] u32 idOf(S s, T like) { switch (s.kind) { case T t: return t.id + 100; default: return s.id; } }
+type idOfB = [T = B] u32 idOf(S, T);
+[T] type Finder { ref S items[]; }
+[T] u32 Finder.count() { u32 n = 0; for (S s : this.items) if (s.exists() && s.kind == T) n++; return n; }
+[T] T Finder.first() { ref T none; for (u32 i : 0..this.items.len) if (this.items[i].exists() && this.items[i].kind == T) return this.items[i].as(T); return none; }
+type Bs = [T = B] Finder;
+inline u32 pick(S s) { switch (s.kind) { case A a: return a.x; case B b: return b.id; default: return 0; } }
+type Fn = fn(S) -> u32;
+type Part { u32 pad; B; }
+S lift(S s) { if (s.kind == B) { B b = s.as(B); S in = b.in; b.destroy(); return in; } return s; }
+ref S g;
+void main() {
+    A a = A.create(id: 1, x: 9);
+    B b = B.create(id: 2);
+    if (!isAnA(a, a) || isAnA(b, a) || idOfB(a, b) != 1 || idOfB(b, b) != 102) trap(15);
+    Bs f; f.items = S.createArray(4);
+    f.items[1] = a; f.items[2] = b; f.items[3] = B.create(id: 5);
+    if (f.count() != 2) trap(15);
+    B q = f.first();
+    if (!q.exists()) { trap(15); return; }
+    if (q.id != 2) trap(15);
+    if (pick(f.items[1]) + pick(q) * 100 != 209) trap(15);
+    Fn l = fn(S s) -> u32 { switch (s.kind) { case A a: return a.x * 2; default: return 1; } };
+    if (l(f.items[1]) != 18 || l(q) != 1) trap(15);
+    Part p = {id: 7};
+    if (isAnA(p, f.items[1].as(A)) || idOfB(p, q) != 7) trap(15);
+    S up = lift(B.create(id: 3, in: A.create(id: 4)));
+    if (!up.exists()) { trap(15); return; }
+    if (up.kind != A || up.id != 4) trap(15);
+    g = up;
+    if (!g.exists() || g.kind != A || g.as(A).id != 4) trap(15);
+    switch (g.kind) { case A x: x.id = 8; default: trap(15); }
+    if (g.id != 8) trap(15);
+    trap(0);
+}
