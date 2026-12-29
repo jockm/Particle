@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-758. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-761. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-757 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -239,7 +239,7 @@ void main() {
 
 Order: template functions first, then generic types, then iterators (below), then interfaces. Interfaces are also what section [4.7](#47-what-else-the-port-needs) builds on.
 
-**Iterators** (step AT 3.2b). **Built** (29 December 2026): the guide's [3.20](action-language-guide.md#320-loops-over-arrays-and-other-containers). `for (T x : a)` walks an array, a slice or a string, and `for (K k, V v : table)` gives the index or key too (AT-754). A type is walked by its methods `iterBegin()`, `iterNext(at)`, `iterValue(at)` and, for the key, `iterKey(at)`; the loop itself keeps the place, a number or a reference (AT-755). So there is no iterator object, as Java has: a function can't return one in place, and one on the heap would have to be freed. What this can't do is keep an iterator or pass it on; if the libraries turn out to need that, it can be added beside it.
+**Iterators** (step AT 3.2b). **Built**, tested on the Mac (29 December 2026): the guide's [3.20](action-language-guide.md#320-loops-over-arrays-and-other-containers). `for (T x : a)` walks an array, a slice or a string, and `for (K k, V v : table)` gives the index or key too (AT-754). A type is walked by its methods `iterBegin()`, `iterNext(at)`, `iterValue(at)` and, for the key, `iterKey(at)`; the loop itself keeps the place, a number or a reference (AT-755). So there is no iterator object, as Java has: a function can't return one in place, and one on the heap would have to be freed. What this can't do is keep an iterator or pass it on; if the libraries turn out to need that, it can be added beside it.
 
 ### 4.5 `defer`
 
@@ -768,4 +768,4 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-756 | (29 December 2026) The loop variable is as a parameter: a number is a copy, a value of a user-defined type a reference to the item; it can't be given another value |
 | AT-757 | (29 December 2026) The container can't be destroyed, resized or replaced by name inside its loop; its methods may change it, with no check at run time |
 
-No questions are open.
+Open: AT-758 to AT-760, on interfaces (step AT 3.3; asked 29 December 2026).
