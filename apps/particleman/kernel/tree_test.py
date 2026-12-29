@@ -5,7 +5,7 @@ test-particleman-tree.
   tree_test.py PSIM CLUSTER_JSON PARTICLE_OS PROG_TREE WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise
-thinsrv serves WORK_DIR/root, with PARTICLE_OS as PARTICLE.OS and prog_tree
+thinsrv serves a temporary folder, with PARTICLE_OS as PARTICLE.OS and prog_tree
 in prog/, and psim boots the kernel with run="prog_tree". prog_tree lists
 /, /device and /device/thinsrv, reads the clock, and makes, changes into,
 renames, protects and deletes a directory and a file on ThinServer. Its
@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import ENDED, check, run_steps  # noqa: E402
 
 # DeviceErr: 0 none, 1 exists, 2 not found, 3 a container, 5 forbidden,
@@ -89,7 +89,7 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
     (root / "prog").mkdir(parents=True)

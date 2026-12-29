@@ -5,7 +5,7 @@ test-particleman-tasks.
   tasks_test.py PSIM CLUSTER_JSON PARTICLE_OS MOD_TASK MOD_CHILD PROG_CHILD WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise
-thinsrv serves WORK_DIR/root, with PARTICLE_OS as PARTICLE.OS, the two
+thinsrv serves a temporary folder, with PARTICLE_OS as PARTICLE.OS, the two
 modules in prog/mod/ and prog_child in prog/, and psim boots the kernel with
 run="prog/mod/mod_task.mod x". The kernel loads mod_task into core 0 and
 runs it as a task: it uses the particleman package as a program does, runs
@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import CTRL_C, ENDED, check, run_steps  # noqa: E402
 
 STEPS = [("mod_task: type a line", "hello\n"), ("mod_child: reading", CTRL_C)]
@@ -78,7 +78,7 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
     (root / "prog" / "mod").mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,7 @@ test-particleman-monitor.
 
   monitor_test.py PSIM CLUSTER_JSON TREE_DIR MON_ENDS_MOD WORK_DIR [THINSRV]
 
-thinsrv serves a copy of TREE_DIR (the boot tree) from WORK_DIR/root, with a
+thinsrv serves a copy of TREE_DIR (the boot tree) from a temporary folder, with a
 boot.cfg that lists the log monitor, one that isn't there, one that ends at
 once (MON_ENDS_MOD) and one too many. psim boots the kernel to the shell; the
 test types each command at its prompt and checks what it prints, in order,
@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import ENDED, run_steps  # noqa: E402
 
 PROMPT = "> "
@@ -121,10 +121,10 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(tree, root)
+    shutil.copytree(tree, root, ignore=shutil.ignore_patterns("._*"))
     (root / "os" / "boot.cfg").write_text(BOOT_CFG)
     (root / "os" / "mon_ends.mod").write_bytes(Path(mon_ends).read_bytes())
     # A long log of the boots before: set aside, a new one started

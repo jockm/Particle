@@ -4,7 +4,7 @@ PM-738): make test-particleman-net.
 
   net_test.py PSIM CLUSTER_JSON TREE_DIR WORK_DIR [THINSRV]
 
-thinsrv serves a copy of TREE_DIR (the boot tree) from WORK_DIR/root, and
+thinsrv serves a copy of TREE_DIR (the boot tree) from a temporary folder, and
 makes the connections, to the servers this test plays on 127.0.0.1: a small
 web server, a TCP server that waits before it speaks, one that takes what it
 is sent slowly, and a UDP one that answers. psim boots the kernel to the
@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import ENDED, run_steps  # noqa: E402
 
 CTRL_C = "\x03"
@@ -217,10 +217,10 @@ def main(argv):
         print(f"[FAIL] no thinsrv at {thinsrv}")
         return 1
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(tree, root)
+    shutil.copytree(tree, root, ignore=shutil.ignore_patterns("._*"))
     (root / "work").mkdir(exist_ok=True)
     (root / "os" / "boot.cfg").write_text(BOOT_CFG)
     (root / "work" / "long.txt").write_text(LONG)

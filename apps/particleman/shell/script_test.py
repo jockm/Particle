@@ -4,7 +4,7 @@ test-particleman-script.
 
   script_test.py PSIM CLUSTER_JSON TREE_DIR WORK_DIR [THINSRV]
 
-thinsrv serves a copy of TREE_DIR (the boot tree) from WORK_DIR/root, with
+thinsrv serves a copy of TREE_DIR (the boot tree) from a temporary folder, with
 the scripts below in prog/ and work/. psim boots the kernel to the shell; the
 test types each command at its prompt and checks what it prints, in order.
 Without THINSRV (empty) the test says it was skipped and passes.
@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import ENDED, run_steps  # noqa: E402
 
 CTRL_C = "\x03"
@@ -240,10 +240,10 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
-    shutil.copytree(tree, root)
+    shutil.copytree(tree, root, ignore=shutil.ignore_patterns("._*"))
     (root / "os" / "boot.cfg").write_text(BOOT_CFG)
     (root / "work").mkdir(exist_ok=True)
     (root / "work" / "poem.txt").write_text(POEM)

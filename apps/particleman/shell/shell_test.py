@@ -4,7 +4,7 @@
   shell_test.py PSIM CLUSTER_JSON PARTICLE_OS SHELL_MOD BOOT_CFG BOOT_DO PROG_CHILD MOD_CHILD WORK_DIR [THINSRV]
 
 Without THINSRV (empty) the test says it was skipped and passes. Otherwise
-thinsrv serves WORK_DIR/root: PARTICLE.OS (a kernel without compiled-in
+thinsrv serves a temporary folder: PARTICLE.OS (a kernel without compiled-in
 programs), os/boot.cfg and os/shell.mod, prog/prog_child.prg and
 prog/mod/mod_child.mod, and os/boot.do. psim boots the kernel with run
 empty, so it reads boot.cfg and starts the shell, which runs boot.do (a line
@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "kernel"))
-from files_test import free_port, wait_for_server, write_config  # noqa: E402
+from files_test import free_port, served_folder, wait_for_server, write_config  # noqa: E402
 from kill_test import CTRL_C, ENDED, check, run_steps  # noqa: E402
 
 PROMPT = "> "
@@ -256,7 +256,7 @@ def main(argv):
         return 1
     thinsrv = str(Path(found).resolve())
     work = Path(work)
-    root = work / "root"
+    root = served_folder(work)
     if root.exists():
         shutil.rmtree(root)
     (root / "os").mkdir(parents=True)
