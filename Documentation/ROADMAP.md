@@ -77,5 +77,18 @@ Documentation/road_to_ghz.md, and are not copied here.
 - [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715). In the same bitstream: credits from a core that is no longer the route are ignored (PM-760; boards.md 4.5).
 - [ ] Per-core timer (410), then preemption, which needs it.
 - [ ] An MMU in each core, as an option (boot_and_memory.md 5.4). It replaces the software MMU, dropped 23 Dec 2026.
-- [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, once hardware is there (PM-689).
-- [ ] NoC folded mesh; a duplicate-MBOX sequence bit (412).
+- [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, and ParticleMan booting to the shell there, once hardware is there (PM-689).
+- [ ] NoC folded mesh, in the HDL and in psim (PM-631); a duplicate-MBOX sequence bit (412).
+- [ ] To find out: whether StubOS keeps its variables in the SPI flash.
+
+## Channels and processes, later (one at a time, by need)
+From the Road to CSP, which is archived (PM-766). The row numbers are those of its table (Archived/road_to_csp.md, Tracking).
+- [ ] Row 7: a channel operation inside a `task` pauses the task, not the core. Then row 10: several processes on one core, as tasks.
+- [ ] Row 8: channels, processes and networks in `action_llvm`, so these programs run and are tested on a computer.
+- [ ] Row 9: a time limit in `select` (`case after(ticks):`). It waits for the per-core timer (410).
+- [ ] Rows 11 and 17: a core's image, or a spawned process's, holds only its own process and what it calls.
+- [ ] Row 12: more channels a core than 0 to 3, in the HDL and psim, with the speed line.
+- [ ] Row 13: a `WAIT` that wakes on a channel, if measurements show that polling costs too much.
+- [ ] Row 14: a doorbell channel for `MBOX`.
+- [ ] Row 15: `spawn` passing values as well as ends, and more than two ends a child (with row 12).
+- [ ] Row 16: sending an end over a channel, and a child that spawns with ends it was given.

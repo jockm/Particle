@@ -1,6 +1,6 @@
 # ParticleMan: Contracts
 
-Part of [Road to ParticleMan](../road_to_particleman.md). The binary contracts every part of ParticleMan builds against: memory, vectors, how a worker talks to core 0, how a program is loaded, the image format, the I/O core's messages, and the throughput targets. This is phase 1 of the plan.
+Part of [ParticleMan](README.md). The binary contracts every part of ParticleMan builds against: memory, vectors, how a worker talks to core 0, how a program is loaded, the image format, the I/O core's messages, and the throughput targets. This is phase 1 of the plan.
 
 Every number is a named constant, defined once in [`firmware/particleman/abi/particleman_abi.json`](../../firmware/particleman/abi/particleman_abi.json) and listed with its value in [ABI Constants](abi_constants.md). This document names the constants and doesn't repeat their values, so the two can't disagree. Action code imports them (`import "github.com/jockm/Particle/lib/particleman/abi";`, then `abi.PmVectorOsCall`); assembly includes `lib/particleman/abi/abi.inc`.
 

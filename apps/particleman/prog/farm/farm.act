@@ -5,8 +5,8 @@
 // below, built as its own image, /boot/prog/farm.squarer.prg, beside this
 // one; it would write to this program's console (PM-684), and it stops when
 // this program ends (PM-683). A worker has two channels to give (PM-682), so
-// one squarer is all the boss can feed until there are more (road_to_csp.md,
-// row 12). `farm` prints each square, then "farm: 385", and ends with 0.
+// one squarer is all the boss can feed until there are more (ROADMAP.md,
+// CSP row 12). `farm` prints each square, then "farm: 385", and ends with 0.
 
 package main;
 

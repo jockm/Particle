@@ -1,6 +1,6 @@
 # ParticleMan: Hardware, Boot and Memory
 
-Part of [Road to ParticleMan](../road_to_particleman.md). What ParticleMan assumes of the hardware, how a board boots, and where everything sits in each core's memory.
+Part of [ParticleMan](README.md). What ParticleMan assumes of the hardware, how a board boots, and where everything sits in each core's memory.
 
 Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
 
@@ -15,7 +15,7 @@ Most of it exists already ([mbox_design.md](../mbox_design.md), [noc_design.md](
 * **`CONFIG`**: in ParticleMan, core 0 is the conductor. Its network interface is built with `configSender`, so it can route channels between workers at run time (needed for `spawn` and pipelines).
 * **`LEA disp16`** and the other 2-word PC-relative instructions (`RJUMP`, `BRA`): position-independent code. Every ParticleMan core is built with them (`enableLongBranches`).
 
-Still needed (section [14](../road_to_particleman.md#14-hardware-and-psim-work-this-needs) lists them all): a per-core timer (item 410), a sequence bit against duplicate `MBOX` (412), a reset line from core 0 to each worker, the Ethernet MAC on the Pano G2, and the SD-card controller on the ULX3S.
+Still needed ([ROADMAP.md](../ROADMAP.md) lists what is left): a per-core timer (item 410), a sequence bit against duplicate `MBOX` (412), a reset line from core 0 to each worker, the Ethernet MAC on the Pano G2, and the SD-card controller on the ULX3S.
 
 ---
 

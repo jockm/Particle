@@ -3,7 +3,7 @@
 ## Two lines of work
 Particle has two lines of work, each in its own sessions. The ParticleMan line comes first (below):
 - **The speed line** (hardware): the raw performance of the silicon. Its priority is below.
-- **The ParticleMan line** (software): the ParticleMan OS, Action's module and library support, and the tool and psim changes they need ([Road to ParticleMan](road_to_particleman.md), with its design documents in `Documentation/ParticleMan/`). Its priority is the software, not the hardware or its speed goal.
+- **The ParticleMan line** (software): the ParticleMan OS, Action's module and library support, and the tool and psim changes they need ([ParticleMan](ParticleMan/README.md), with its design documents in `Documentation/ParticleMan/`). Its priority is the software, not the hardware or its speed goal.
 
 A session belongs to the line its work is about. When it isn't clear, ask.
 
@@ -52,7 +52,11 @@ Each line numbers its own questions. The speed line uses plain numbers, continui
 
 - ParticleMan's questions 595–610 were numbered before the split. The speed line used 595 and 596 too, so there those two numbers mean something else.
 - The Road to Action Tools first used PM-709 to PM-723, which ParticleMan used as well. On 24 December 2026 they became AT-709 to AT-723. Commits and chats from before then still say `PM-`.
-- Record every answer: ParticleMan's in [road_to_particleman.md](road_to_particleman.md), section 2, and the others' in their own documents.
+- Record every answer: ParticleMan's in [decisions.md](decisions.md), and the others' in their own documents.
+
+## Roads and proposals
+- When a road's work is done, archive it (PM-766): move its live parts out first (decisions still added to, work that is left, reference that is still used), then move it to `Documentation/Archived` and update every link to it. A link is never a reason to keep a road, and neither are a few items left for later: they go in `Documentation/ROADMAP.md`.
+- A proposal that is built moves from `Documentation/Proposals/InProgress` to `Documentation/Proposals/Completed`, with its status line updated.
 
 ## Conversation rules
 - Numbered questions; stop and ask only for a real decision, otherwise keep going. A number is only ever given to a question the user must answer, written as a question, with its options and a recommendation. A plan, a choice already made, or news is never numbered: it goes in the hand-back's prose.

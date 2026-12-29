@@ -1,6 +1,6 @@
 # ParticleMan: The Kernel
 
-Part of [Road to ParticleMan](../road_to_particleman.md). Processes, traps and vectors, OS calls, loading programs, the console, and moving data quickly.
+Part of [ParticleMan](README.md). Processes, traps and vectors, OS calls, loading programs, the console, and moving data quickly.
 
 Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
 

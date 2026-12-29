@@ -1,6 +1,6 @@
 # ParticleMan: Writing UI Programs
 
-How to write a program with a window: labels, buttons, sliders and the like, drawn by ThinServer on your computer. Part of [Road to ParticleMan](../road_to_particleman.md). For programs in general, read [Standard Programs](programs.md) first.
+How to write a program with a window: labels, buttons, sliders and the like, drawn by ThinServer on your computer. Part of [ParticleMan](README.md). For programs in general, read [Standard Programs](programs.md) first.
 
 Every example here was built and run, with ThinServer drawing its window.
 

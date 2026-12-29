@@ -1,6 +1,6 @@
 # ParticleMan: Changes to Action and the Tools
 
-Part of [Road to ParticleMan](../road_to_particleman.md). Naming, the new compiler outputs and modes, the image packer, and how the changes are checked.
+Part of [ParticleMan](README.md). Naming, the new compiler outputs and modes, the image packer, and how the changes are checked.
 
 Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
 

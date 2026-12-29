@@ -45,7 +45,7 @@ This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two
 Three facts set the limits:
 
 * **Memory.** A ParticleMan worker in block RAM has 64 KiB; on the Pano G2's DDR2 it has 8 MB (since 18 December 2026; [boards.md](ParticleMan/boards.md)). `pasm_lint` and `pasm` may fit in 64 KiB; the compiler will not. In psim, a worker's memory is set per core in the cluster file, so the port can also be tested there.
-* **Speed of the code.** The Particle compiler loads and stores every variable around every operation (road_to_particleman.md, section 15). A compiler compiled by it will be slow on Particle. The optimising pass (PM-706) is its own road; this one does not wait for it, but it will show how much it matters.
+* **Speed of the code.** The Particle compiler loads and stores every variable around every operation (Archived/road_to_particleman.md, section 15). A compiler compiled by it will be slow on Particle. The optimising pass (PM-706) is its own road; this one does not wait for it, but it will show how much it matters.
 * **No floats or 64-bit integers on Particle.** The compiler's constant folding is exact (`BigInt` in Dart), and its LLVM back end folds `f64` constants. psim multiplies 32 by 32 into 64 bits. See section [4.7](#47-what-else-the-port-needs).
 
 ---
@@ -551,7 +551,7 @@ The smallest, and the first proof. 1,304 lines; it reads assembly a line at a ti
 | The UDP device (for `thinsrv`) | sockets through `extern` | left out until programs have a network |
 | `--core-stats`, the time | `os.now` | `os.now` |
 
-Simulating Particle cores on a Particle core is slow, but it is the clearest proof there is that the language is complete. On the host, built by LLVM with `-O2`, the Action psim may be faster than the Dart one; that is worth measuring, because psim's speed limits the ParticleMan tests (road_to_particleman.md, section 15).
+Simulating Particle cores on a Particle core is slow, but it is the clearest proof there is that the language is complete. On the host, built by LLVM with `-O2`, the Action psim may be faster than the Dart one; that is worth measuring, because psim's speed limits the ParticleMan tests (Archived/road_to_particleman.md, section 15).
 
 *Done when* the compiler tests, `apps/bench` and the ParticleMan tests give the same exit status, output and cycle counts in both.
 

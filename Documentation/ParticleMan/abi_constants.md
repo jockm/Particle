@@ -2,7 +2,7 @@
 
 <!-- Generated from firmware/particleman/abi/particleman_abi.json by gen_abi.py: don't edit; edit the source and run `make particleman-abi`. -->
 
-Part of [Road to ParticleMan](../road_to_particleman.md). Every number ParticleMan's programs share, generated from [`firmware/particleman/abi/particleman_abi.json`](../../firmware/particleman/abi/particleman_abi.json). What they mean, and the formats built from them, are in [contracts.md](contracts.md). Action code imports them as the package `github.com/jockm/Particle/lib/particleman/abi` (`abi.PmVectorOsCall`); assembly includes `lib/particleman/abi/abi.inc`.
+Part of [ParticleMan](README.md). Every number ParticleMan's programs share, generated from [`firmware/particleman/abi/particleman_abi.json`](../../firmware/particleman/abi/particleman_abi.json). What they mean, and the formats built from them, are in [contracts.md](contracts.md). Action code imports them as the package `github.com/jockm/Particle/lib/particleman/abi` (`abi.PmVectorOsCall`); assembly includes `lib/particleman/abi/abi.inc`.
 
 ABI version: **2**.
 

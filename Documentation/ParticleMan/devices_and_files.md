@@ -1,6 +1,6 @@
 # ParticleMan: Drivers, Devices and Files
 
-Part of [Road to ParticleMan](../road_to_particleman.md). The driver table, its data structures, the device tree, the file namespace, and the boot configuration.
+Part of [ParticleMan](README.md). The driver table, its data structures, the device tree, the file namespace, and the boot configuration.
 
 Sections are numbered across all the ParticleMan documents, so a number such as 6.5 names one place. A number in brackets such as (601) is a decision, listed in the overview.
 
