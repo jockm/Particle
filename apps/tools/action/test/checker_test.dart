@@ -1188,6 +1188,86 @@ void main() {
         expect(checkErrorOf(src), contains(msg), reason: src);
       }
     });
+    test('references are followed inside a switch', () {
+      const p = 'type A { u32 x; ref A n; }\nvoid main() { u32 q = 1; ';
+      for (final (src, msg) in [
+        ('ref A a; switch (q) { case 1: a.x = 3; default: } }', "'a' is empty here"),
+        ('A a = A.create(); switch (q) { case 1: a.destroy(); default: } a.x = 1; }', "'a' may be empty here"),
+        ('A a = A.create(); switch (q) { case 1: A b = a; default: } a.x = 1; }', "'a' may have been moved to another variable"),
+        ('A a = A.create(); switch (q) { case 1: a.destroy(); continue; case 2: a.x = 1; default: } }', "'a' may be empty here"),
+      ]) {
+        expect(checkErrorOf('$p$src'), contains(msg), reason: src);
+      }
+      for (final src in [
+        'ref A a; switch (q) { case 1: a = A.create(); a.x = 3; default: } }',
+        'A a = A.create(); switch (q) { case 1: a.destroy(); case 2: a.x = 1; default: a.x = 2; } }',
+        'A a = A.create(); switch (q) { case 1: a.destroy(); return; default: } a.x = 1; }',
+        'A a = A.create(); while (q < 9) { switch (q) { case 1: q = 3; default: q++; } a.x = q; } }',
+      ]) {
+        expect(checkErrorOf('$p$src'), isNull, reason: src);
+      }
+    });
+    test('kinds: a switch on the type of a value or the kind of an error, and as()', () {
+      const p = 'interface S { u32 id; }\ntype A { u32 id; ref S up; }\ntype B { u32 id; }\ntype C { u32 x; }\n'
+          'type Box { ref S s; }\ninterface T { S; }\nvoid see(A a) { }\nerror K1 { u32 n; }\nerror K2;\n'
+          'Err mk() { return K1.make(n: 1); }\nS give() { return A.create(); }\ntype U = A;\n';
+      String one(String cases) => '${p}void f(S s) { switch (s.kind) { $cases default: } }\nvoid main() { }';
+      String own(String cases) =>
+          '${p}void f() { S s = A.create(); switch (s.kind) { $cases default: } }\nvoid main() { }';
+      String box(String cases) => '${p}void f(Box b) { switch (b.s.kind) { $cases default: } }\nvoid main() { }';
+      String err(String cases) => '${p}void f() { Err e = mk(); switch (e.kind) { $cases } }\nvoid main() { }';
+      for (final src in [
+        one('case A a: a.id++; see(a); case B: s.id = 1;'),
+        one('case U u: u.id = 1;'),
+        one('case A a: switch (s.kind) { case A b: b.id = a.id; default: } switch (a.up.kind) { case B b: b.id++; default: }'),
+        own('case A: A t = s.as(A); see(t);'),
+        box('case A a: see(a); S up = a.up; a.up = B.create(); a.id++;'),
+        err('case K1 k: u32 x = k.n; case K2: default: '),
+        '${p}S f(S s) { switch (s.kind) { case A a: a.id = 2; return s; default: return give(); } }\nvoid main() { }',
+        '${p}Err f() { Err e = mk(); switch (e.kind) { case K1 k: return k; default: return e; } }\nvoid main() { }',
+        '${p}bool f(S s) { return s.kind == A && s.as(A).up.exists() || B != s.kind; }\nvoid main() { }',
+        '${p}void f() { switch (give().kind) { case A: return; default: } switch (mk().kind) { case K1 k: u32 n = k.n; default: } }\nvoid main() { }',
+        '${p}void f(Err l[]) { for (Err e : l) if (e.kind == K2) return; }\nvoid main() { Err l[3]; f(l); for (Err e : l) { if (e.failed()) return; } }',
+      ]) {
+        expect(checkErrorOf(src), isNull, reason: src);
+      }
+      for (final (src, msg) in [
+        ('${p}void f(S s) { switch (s.kind) { case A: s.id = 1; } }\nvoid main() { }',
+            "a switch on a kind needs a 'default': any type can fit 'S'"),
+        (err('case K1: return;'), "needs a 'default': an Err can hold no error, or one of another kind"),
+        (one('case C: s.id = 1;'), "'C' doesn't fit the interface 'S': it doesn't have the field 'u32 id', so a 'S' is never one"),
+        (one('case T: s.id = 1;'), "'T' is an interface, and the kind of a value is its own type"),
+        (one('case 5: s.id = 1;'), "a case here is a type, as in 'case Square:'"),
+        (one('case nope: s.id = 1;'), "'nope' is not a type"),
+        (one('case A: s.id = 1; case U: s.id = 2;'), "this switch has two cases for 'A'"),
+        (one('case A: case B b: b.id = 1;'), "a case with a name has one type"),
+        (one('case A: s.id = 1; continue; case B b: b.id = 1;'), "whose name 'b' has no value then"),
+        (one('case A a: a = A.create();'), "'a' is the case's name for the value of 's', so it can't be given another value"),
+        (own('case A a: a.destroy();'), "so it can't be destroyed"),
+        (box('case A a: Box c = Box.create(s: a);'), "so it can't be kept; to take the value, use 'b.s.as(A)'"),
+        ('${p}A f(S s) { switch (s.kind) { case A a: return a; default: return A.create(); } }\nvoid main() { }', "so it can't be returned"),
+        (own('case A a: s.destroy();'), "'s' can't be destroyed in the case where 'a' is its value"),
+        (own('case A a: s = B.create();'), "'s' can't be given another value in the case"),
+        (own('case A a: S t = s;'), "'s' can't be moved in the case"),
+        (own('case A a: A t = s.as(A);'), "'s' can't be moved in the case"),
+        ('${p}void f() { switch (give().kind) { case A a: see(a); default: } }\nvoid main() { }', 'give this value a name first'),
+        ('${p}void f(S s) { u32 k = s.kind; }\nvoid main() { }', 'the kind of a value is only compared with a type'),
+        ('${p}void f(S s) { if (s.kind == 3) return; }\nvoid main() { }', "a kind is compared with a type, as in 'x.kind == Square'"),
+        ('${p}void f(S s) { if (s.is(A)) return; }\nvoid main() { }', "use '.kind == A'"),
+        ('${p}void f(S s) { u32 x = s.as(C).x; }\nvoid main() { }', "'C' doesn't fit the interface 'S'"),
+        ('${p}ref S g;\nvoid f() { S s = g; A a = s.as(A); }\nvoid main() { }', "'s' may be empty here"),
+        ('${p}void f() { S s = A.create(); A a = s.as(A); s.id = 1; }\nvoid main() { }', "'s' was moved to another variable"),
+        ('${p}void f() { ref S s; switch (s.kind) { case A: default: } }\nvoid main() { }', "'s' is empty here"),
+        ('${p}void f(A a) { switch (a.id) { case A b: default: } }\nvoid main() { }',
+            'a name in a case is for a switch on the kind of a value of an interface or of an Err'),
+        ('interface Z { u32 kind; }\nvoid main() { }', "a field can't be named 'kind'"),
+        (err('case K1 k: k.n = 3; default: '), "the fields of an error can't be changed"),
+        (err('case A: default: '), "'A' is not a kind of error"),
+        (err('case Err: default: '), "'Err' is not a kind of error"),
+      ]) {
+        expect(checkErrorOf(src), contains(msg), reason: src);
+      }
+    });
     test("an array's or a string's .len and .capacity cannot be changed", () {
       for (final src in [
         'o.len = 1;', 'o.len += 1;', 'o.len++;', 'string s[8]; s.len = 0;',

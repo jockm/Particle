@@ -347,6 +347,14 @@ class Checker {
   final Set<String> _interfaceFnTypes = {};
   final Set<AstNode> _asInterface = Set.identity();
 
+  /// What the switches on a kind of the function being resolved have for
+  /// themselves (type_switch.dart).
+  final List<VarDeclNode> _kindLocals = [];
+  int _kindSerial = 0;
+
+  /// The types that the aliases of the program name.
+  final Map<String, String> _aliasTargets = {};
+
   /// The variables whose value a variable, field or result of an interface
   /// keeps: in which function, and what it does with it.
   final List<(String, VarAccessNode, AsInterfaceNode, String)> _keptAsInterface = [];
@@ -584,6 +592,11 @@ class Checker {
     // Calls of static functions and of overloaded functions name the
     // function they call (see names.dart)
     _checkOwnDestroys(root);
+    if (_hasKinds) {
+      for (final d in root.decls) {
+        if (d is TypeAliasNode) _aliasTargets[d.name] = d.target;
+      }
+    }
     _resolveNames(root, funcDecls);
     if (_errKinds.isNotEmpty) _lowerErrors(funcDecls);
     if (_interfaces.isNotEmpty) _lowerInterfaces(root, funcDecls);

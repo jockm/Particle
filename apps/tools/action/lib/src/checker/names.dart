@@ -162,6 +162,12 @@ extension _NameRules on Checker {
         _withTypesOf(f, savedTypes, () {
           _lowerForEach(f);
           _resolveIn(f, f.name, cleanType(f.retType));
+          _checkKindsUsed(f.body!);
+          if (_kindLocals.isNotEmpty) {
+            f.body!.stmts.insertAll(0, _kindLocals);
+            f.scopes?.decls.insertAll(0, _kindLocals);
+            _kindLocals.clear();
+          }
           if (_interfaces.isNotEmpty) _giveInterfaces(f.body!, f.name, cleanType(f.retType), f.retPtr, use);
         });
         _atFunc = null;
@@ -291,6 +297,8 @@ extension _NameRules on Checker {
   }
 
   AstNode _resolveNode(AstNode n, String owner, Object? ret) {
+    final kinds = _resolveKind(n);
+    if (kinds != null) return kinds;
     if (n is CallNode) {
       final builtin = _builtinCompare(n);
       if (builtin != null) return builtin;

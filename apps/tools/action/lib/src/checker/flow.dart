@@ -121,7 +121,16 @@ class FlowWalker<T extends FlowFacts<T>> {
       final ctx = _FlowContext2<T>.switchBlock(dispatch);
       _ctx.add(ctx);
       // Control enters the body only at a case label
-      final last = this.stmt(stmt.body, null);
+      T? last;
+      final body = stmt.body;
+      if (body is BlockNode) {
+        final outer = a.deferExit;
+        a.deferExit = body.deferExit ?? outer;
+        for (final st in body.stmts) {
+          last = this.stmt(st, last);
+        }
+        a.deferExit = outer;
+      }
       _ctx.removeLast();
       T? exit = joinFacts(last, ctx.fallThrough);
       for (final b in ctx.breaks) {

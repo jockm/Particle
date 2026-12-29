@@ -14,14 +14,16 @@ LLDB and the guide.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-763, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-764, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] Answers to AT-761 (what the name in a `case` can do) and AT-762 (`as` on an interface)
-- [ ] `x.kind == T` on an interface; `switch (x.kind)` on an interface and on an `Err`
-- [ ] The name in a `case`; `default` required; ownership
-- [ ] Error messages; the language server and LLDB
-- [ ] Tests on both targets, and across a dynamic library; the guide
+- [x] AT-761 (the name in a `case` borrows the value) and AT-762 (`as` on an interface)
+- [x] `x.kind == T` on an interface; `switch (x.kind)` on an interface and on an `Err`
+- [x] The name in a `case`; `default` required; ownership
+- [x] Error messages; the language server and LLDB
+- [x] Tests on both targets, and across a dynamic library; the guide (3.22)
+- [ ] The tests on the Mac
+- [ ] Answer to AT-763 (labels of a `switch` that stand together)
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.

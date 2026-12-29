@@ -218,11 +218,6 @@ class _ErrLowering {
         if (s.stepExpr != null) s.stepExpr = _expr(s.stepExpr!);
         s.body = _one(s.body);
       case SwitchNode():
-        if (s.expr is MemberAccessNode && (s.expr as MemberAccessNode).member == 'kind' &&
-            _isErr((s.expr as MemberAccessNode).expr)) {
-          throw CompileError("a switch on the kind of an error is not there yet: use "
-              "'if (e.kind == ...)', or e.is(...) for a kind and all that embed it");
-        }
         s.expr = _expr(s.expr);
         s.body = _one(s.body);
       case VarDeclNode():
@@ -253,7 +248,11 @@ class _ErrLowering {
     }
     final v = d.initExpr;
     if (v == null) return [d];
-    d.initExpr = null;
+    // Also the item of a loop: an error is a value, so that is a copy
+    d
+      ..initExpr = null
+      ..isLoopItem = false
+      ..mustExist = false;
     return [d, ..._assign(VarAccessNode(d.name)..loc = d.loc, v, "'$shown'")];
   }
 
@@ -601,7 +600,7 @@ class _ErrLowering {
     } else if (n is CompoundAssignNode) {
       _rejectFieldChange(n.lhs);
     } else if (n is MemberAccessNode && n.member == 'kind' && _isErr(n.expr)) {
-      throw CompileError("the kind of an error is only compared with a kind, as in e.kind == ParseErr");
+      throw CompileError("the kind of an error is only compared with a kind, as in e.kind == ParseErr, or switched on");
     } else if (n is HeapAllocNode) {
       if (_isErrName(n.typeName)) _rejectCreate(n);
       for (final a in n.args) {

@@ -63,6 +63,7 @@ This document has three parts:
   - [3.19 Generic types](#319-generic-types)
   - [3.20 Loops over arrays and other containers](#320-loops-over-arrays-and-other-containers)
   - [3.21 Interfaces](#321-interfaces)
+  - [3.22 The type switch](#322-the-type-switch)
 
 ---
 
@@ -1224,6 +1225,8 @@ Every error is printed as `action: error: …`. A message about the program star
 | `'…' is a template; make a function of it first` | A template was called or used as a value. Give it a `type` line (see [3.18](#318-templates)); the message shows one. |
 | `'…' is the loop's name for the item, and can't be given another value` | In `for (T x : a)`, `x` stands for the item. To change an array's number, use its index (see [3.20](#320-loops-over-arrays-and-other-containers)). |
 | `'…' can't be destroyed inside the loop that walks it` (or resized, emptied, given another value) | Do it after the loop. |
+| `a switch on a kind needs a 'default'` | A value can have a type, or an error a kind, that no case is for (see [3.22](#322-the-type-switch)). |
+| `'…' is the case's name for the value of '…', so it can't be …` | The name in `case T name:` only borrows the value. To take it, use `x.as(T)` in a case without a name (see [3.22](#322-the-type-switch)). |
 | `'…' doesn't fit the interface '…': it doesn't have …` | The type needs every method and field of the interface, with the same types (see [3.21](#321-interfaces)). |
 | `'…' is an interface, whose values are always references: write 'ref …'` | Declare the field, array or empty variable with `ref` (see [3.21](#321-interfaces)). |
 | `cannot assign '…', a '…' stored on the stack, as a '…'` | A variable of an interface keeps a reference: make the value with `create()` (see [3.21](#321-interfaces)). |
@@ -2222,7 +2225,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 | Range for | `for (Type var : start..end) stmt`, `for (Type var : start..end: step) stmt` or `for (Type var : start..end: -step) stmt` |
 | Container for | `for (Type var : container) stmt` or `for (Type key, Type var : container) stmt` (see [3.20](#320-loops-over-arrays-and-other-containers)) |
 | Switch | `switch (expr) stmt` |
-| Case label | `case CONST:` or `default:` (only inside a switch body) |
+| Case label | `case CONST:` or `default:` (only inside a switch body); `case Type:` or `case Type name:` in a switch on a kind (see [3.22](#322-the-type-switch)) |
 | Break | `break;` (exits the innermost loop or switch) |
 | Continue | `continue;` (next iteration, or fall through to the next case) |
 | Return | `return;`, `return expr;` or `return (e1, e2, …);` |
@@ -2918,6 +2921,7 @@ void main() {
 | `e.failed()`, `e.ok()` | whether it is an error, or none |
 | `e.is(SyntaxErr)` | whether it is that kind, or one that embeds it at any depth |
 | `e.kind == ParseErr`, `!=` | whether it is exactly that kind |
+| `switch (e.kind) { case ParseErr p: ... default: ... }` | the case of its kind (see [3.22](#322-the-type-switch)) |
 | `e.as(SyntaxErr)` | its fields as that kind; `TRAP 15` when `e.is(SyntaxErr)` is false |
 | `e.message(out)` | its text, copied into a string buffer as far as it fits |
 
@@ -3310,6 +3314,8 @@ A value of an interface can be given to any interface that it is made of, and no
 
 **Versions of a function:** when one version takes `Square` and another takes `Shape`, a `Square` goes to the first.
 
+**Which type it has:** `x.kind == Square`, `x.as(Square)` and a `switch` on `x.kind` (see [3.22](#322-the-type-switch)). So a field of an interface can't be named `kind`.
+
 **Loops:** an interface that has `iterBegin`, `iterNext` and `iterValue` can be walked (see [3.20](#320-loops-over-arrays-and-other-containers)).
 
 **Packages:** `pub interface` can be used by other packages. When code outside a type's package gives a value to an interface, the methods and fields it needs must be `pub`; inside the package they needn't be, so a package can hand out a value of a type that is private. A dynamic library can take and return values of its `pub` interfaces.
@@ -3317,3 +3323,80 @@ A value of an interface can be given to any interface that it is made of, and no
 **What it costs.** A value of an interface is two words: the reference, and the address of a table with the type's methods. A call reads the method's address from the table and calls it, so it can't be put inline. There is one table for each type and interface that are used together. A type pays nothing for fitting an interface: its values have no extra word, and its own calls are as before.
 
 **Limits:** an interface has no type parameters, no constants and no static functions, and `sizeof`, `create` and `copyFrom` can't be used on it. `Shape.area` can't be a function value, since it is another function for each type: a small function that calls it can, `fn(Shape s) -> u32 { return s.area(); }`. A C function, a routine in assembly and a channel take no interfaces. An array of `Square` can't be given where an array of `Shape` is expected.
+
+## 3.22 The type switch
+
+Code that has a value of an interface can ask which type it has. `x.kind` is that type, and a `switch` on it has a case for each type that the code knows:
+
+```c
+interface Expr {
+    u32 line;
+}
+type Literal { u32 line; u32 value; }
+type Binary  { u32 line; u8 op; ref Expr left; ref Expr right; }
+type Name    { u32 line; u32 id; }
+
+u32 depth(Expr e) {
+    switch (e.kind) {
+        case Literal:
+            return 1;
+        case Binary b:
+            u32 left = depth(b.left);
+            u32 right = depth(b.right);
+            if (left > right) return left + 1;
+            return right + 1;
+        default:
+            return 0;
+    }
+}
+
+bool isZero(Expr e) {
+    return e.kind == Literal && e.as(Literal).value == 0;
+}
+```
+
+| Written | Meaning |
+|---|---|
+| `switch (x.kind) { case T: ... default: ... }` | the case of the value's type runs |
+| `case T name:` | the same, and `name` is the value, as a `T` |
+| `x.kind == T`, `!=` | whether the value's type is `T` |
+| `x.as(T)` | the value, as a `T`; `TRAP 15` when it has another type |
+
+`x.kind` is used in these ways only. A `T` is a type that fits the interface, or the name of an alias for one; an interface can't be a case. `default` is required, since any type can fit an interface. As in any `switch`, a case ends by itself, and `continue` goes on in the next one ([3.6](#36-statements)): an empty case does nothing, so write `case Literal: continue;` to share the statements of the next.
+
+**The name in a case** is for that case only, and only borrows the value: its fields can be read and changed, its methods called, and it can be given to functions. It can't be destroyed, kept in a variable or a field, or returned. In that case, `x` can't be destroyed, moved or given another value by its name; it can be returned. With a name, `x` is a variable, a field or an element of an array. A `continue` can't go into a case with a name.
+
+**`x.as(T)`** is for one use of the value, `x.as(Literal).value`, and for taking it out of the interface: `Literal n = x.as(Literal);` moves the value from `x` to `n`, as giving a reference to a variable always does. `n` can then be kept, returned or destroyed.
+
+```c
+Expr rightOf(Expr e) {
+    if (e.kind != Binary) return e;
+    Binary b = e.as(Binary);            // e has no value now
+    Expr right = b.right;
+    b.destroy();
+    return right;
+}
+```
+
+An empty reference has no kind: the compiler asks for a test with `exists()` first where it follows the reference, and elsewhere the program stops, as at any use of an empty reference.
+
+**The kind of an `Err`** is switched on in the same way:
+
+```c
+error Missing { u32 id; }
+error Late;
+
+u32 code(Err e) {
+    switch (e.kind) {
+        case Missing m: return 100 + m.id;
+        case Late:      return 1;
+        default:        return 0;       // no error, or one of another kind
+    }
+}
+```
+
+- A case is for exactly that kind. For a kind and all that embed it, use `e.is(...)` ([3.17](#317-errors)).
+- The name is a copy of the error's fields, so it can be used freely; the fields don't change, as in any error.
+- No error goes to `default`.
+
+**What it costs.** For an interface, `x.kind` is one number, read from the type's table; the number is made from the type's full name, so a type is the same in a program and in the dynamic libraries it uses. For an `Err`, each case is one call.

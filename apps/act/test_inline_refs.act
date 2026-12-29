@@ -1,0 +1,25 @@
+// References that fields and elements hold, given to inline functions
+
+interface S { u32 id; }
+type A { u32 id; u32 x; }
+type F { ref A one; ref S two; A in; }
+ref A g;
+A mk(u32 x) { return A.create(x: x); }
+S ms(u32 x) { return A.create(x: x); }
+inline u32 p(A s, u32 k) { return s.x + k; }
+inline u32 q(S s) { return s.as(A).x; }
+void main() {
+    ref A l[2]; l[1] = A.create(x: 9);
+    if (p(l[1], 1) != 10) trap(15);
+    F f; f.one = A.create(x: 3); f.in.x = 4; f.two = A.create(x: 5);
+    if (p(f.one, 1) != 4) trap(15);
+    if (p(f.in, 1) != 5) trap(15);
+    if (q(f.two) != 5) trap(15);
+    if (p(mk(6), 1) != 7) trap(15);
+    if (q(ms(8)) != 8) trap(15);
+    g = A.create(x: 2);
+    if (p(g, 0) != 2 || q(g) != 2) trap(15);
+    A arr[3]; arr[2].x = 1;
+    if (p(arr[2], 0) != 1 || q(arr[2]) != 1) trap(15);
+    trap(0);
+}

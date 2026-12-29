@@ -702,6 +702,9 @@ class CaseLabelNode extends AstNode {
   AstNode expr;
   int? val;
   String? label;
+
+  /// `case Square s:`: the declaration of s, the statement after the label.
+  VarDeclNode? named;
   CaseLabelNode(this.expr, [this.label]);
   @override
   AstNode? get innerExpr => expr;

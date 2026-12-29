@@ -1,0 +1,72 @@
+// A switch on the type behind an interface, x.kind == T and x.as(T): an
+// expression tree, elements of arrays, and moving a value out (AT-716, AT-761,
+// AT-762; Documentation/road_to_action_tools.md, 4.7; the guide's 3.22)
+
+interface Expr { u32 line; }
+type Lit { u32 line; u32 value; }
+type Name { u32 line; u8 id; }
+type Bin { u8 op; u32 line; ref Expr left; ref Expr right; }
+type Neg { u32 line; ref Expr of; }
+u32 freed = 0;
+void Bin.destroy() { freed++; }
+u32 Bin.sum() { return this.line + this.op; }
+
+Expr lit(u32 v) { return Lit.create(value: v, line: 1); }
+Expr bin(u8 op, Expr l, Expr r) { return Bin.create(op: op, left: l, right: r); }
+u32 eval(Expr e) {
+    switch (e.kind) {
+        case Lit l: return l.value;
+        case Bin b:
+            u32 left = eval(b.left);
+            u32 right = eval(b.right);
+            if (b.op == '+') return left + right;
+            return left * right;
+        case Name: return 100;
+        default: return 1000;
+    }
+}
+u32 kinds(Expr e) {
+    u32 n = 0;
+    switch (e.kind) { case Lit: continue; case Name: n = 1; case Bin: n = 2; continue; default: n += 10; }
+    if (e.kind == Lit) n += 100;
+    if (Bin != e.kind) n += 1000;
+    return n;
+}
+u32 idx = 0;
+u32 next() { idx++; return idx; }
+ref Expr list[4];
+Expr fold(Expr e) {
+    switch (e.kind) {
+        case Bin b:
+            if (b.left.kind == Lit && b.right.kind == Lit) return lit(eval(e));
+            return e;
+        default: return e;
+    }
+}
+type Pair { ref Expr one; ref Bin two; }
+void main() {
+    Expr e = Bin.create(op: '+', left: lit(2), right: Bin.create(op: '*', left: lit(3), right: lit(4)));
+    if (eval(e) != 14) trap(15);
+    if (kinds(e) != 12 || kinds(lit(1)) != 1101) trap(15);
+    Expr nm = Name.create(id: 5);
+    if (kinds(nm) != 1001 || eval(nm) != 100) trap(15);
+    Expr ng = Neg.create();
+    if (kinds(ng) != 1010 || eval(ng) != 1000) trap(15);
+    if (e.as(Bin).op != '+' || e.as(Bin).right.as(Bin).left.as(Lit).value != 3) trap(15);
+    e.as(Bin).op = '*';
+    if (eval(e) != 24 || e.as(Bin).sum() != '*') trap(15);
+    list[1] = lit(7); list[2] = Bin.create(op: '+', line: 5, left: lit(1), right: lit(1));
+    switch (list[next()].kind) { case Lit l: l.value++; if (l.value != 8) trap(15); default: trap(15); }
+    switch (list[next()].kind) { case Lit l: trap(15); case Bin b: b.line = 6; if (b.sum() != 6 + '+') trap(15); default: trap(15); }
+    if (idx != 2 || list[1].as(Lit).value != 8 || list[2].line != 6) trap(15);
+    if (list[next() - 2].kind != Lit || idx != 3) trap(15);
+    Bin own = e.as(Bin);
+    if (own.op != '*') trap(15);
+    Pair p = Pair.create(two: own);
+    if (p.two.op != 42) trap(15);
+    p.two.destroy();
+    if (freed != 1) trap(15);
+    Expr f = fold(Bin.create(op: 43, left: lit(4), right: lit(5)));
+    if (!f.exists() || f.kind != Lit || f.as(Lit).value != 9) trap(15);
+    trap(0);
+}

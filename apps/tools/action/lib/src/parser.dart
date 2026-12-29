@@ -1439,6 +1439,7 @@ class Parser {
         if (cases && (peek().val == 'case' || peek().val == 'default')) stmts.addAll(_endCopies(peek().loc));
         final st = parseStatement();
         stmts.add(st);
+        if (st is CaseLabelNode && st.named != null) stmts.add(st.named!);
         if (st is VarDeclNode && st.initList != null && !st.isReadOnly) {
           stmts.addAll(_expandInitializer(st));
         }
@@ -1502,6 +1503,14 @@ class Parser {
     }
     if (tok.val == 'case') {
       consume('KEYWORD', 'case');
+      // case Square s: in a switch on a kind (AT-716)
+      if (peek().type == 'IDENT' && ahead(1).type == 'IDENT' && ahead(2).val == ':') {
+        final type = consume('IDENT');
+        final name = consume('IDENT');
+        consume('PUNCT', ':');
+        return CaseLabelNode(VarAccessNode(type.val)..loc = type.loc)
+          ..named = (VarDeclNode(_resolveAlias(type.val), false, name.val)..loc = name.loc);
+      }
       final caseExpr = parseExpr();
       consume('PUNCT', ':');
       return CaseLabelNode(caseExpr);

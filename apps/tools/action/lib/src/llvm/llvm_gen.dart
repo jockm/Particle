@@ -76,6 +76,9 @@ class LlvmGen extends Checker {
 
   /// A for loop checks its step: the message for that is needed.
   bool _checksStep = false;
+
+  /// Whether a value of an interface is taken as a type of its own.
+  bool _checksKind = false;
   final bool referenceCheck;
 
   /// Emit debug information.

@@ -578,6 +578,7 @@ extension _LlvmFunctions on LlvmGen {
       'null': 'action: null reference in %s at %s\n',
       'oom': 'action: out of memory at %s\n',
       if (_checksStep) 'step': 'action: the step of a for loop is not more than 0 at %s\n',
+      if (_checksKind) 'kind': 'action: the value is not a \'%s\' at %s\n',
     };
     final g = <String, String>{};
     msgs.forEach((k, m) => g[k] = _stringConst(m));
@@ -606,8 +607,15 @@ extension _LlvmFunctions on LlvmGen {
       '  unreachable',
       '}',
       '',
-      if (_checksStep) ...[
-        'define internal void @act.fail.step(ptr %where) #2 {',
+      if (_checksKind) ...[
+        'define internal void @act.fail.kind(ptr %what, ptr %where) #2 {',
+        ...report(g['kind']!, 'ptr %what, ptr %where'),
+        '  call void @act.failed()',
+        '  unreachable',
+        '}',
+        '',
+      ],
+      if (_checksStep) ...[        'define internal void @act.fail.step(ptr %where) #2 {',
         ...report(g['step']!, 'ptr %where'),
         '  call void @act.failed()',
         '  unreachable',

@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-763. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-764. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-760 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-762 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -324,7 +324,7 @@ ref string words[3] = {"a", NAME};       // heap strings; words[2] starts empty
 
 These were found by reading the Dart tools. They aren't on the original list, but the compiler can't be ported without them.
 
-**Variants, for the syntax tree** (AT-716). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. Action builds on interfaces (4.4) with a **type switch**:
+**Variants, for the syntax tree** (AT-716). The compiler's syntax tree is 60 classes of node in a Dart class hierarchy, and it is walked with `is` tests and `switch` on type. Action has no subtyping and no unions. **Built** (AT 3.4, 29 December 2026): the guide's [3.22](action-language-guide.md#322-the-type-switch). Action builds on interfaces (4.4) with a **type switch**:
 
 ```c
 type Loc { u32 file; u32 line; u32 col; };
@@ -359,7 +359,7 @@ if (e.kind == Binary) { ... }          // one kind, outside a switch
 ```
 
 * `.kind` is a pseudomember of every interface value and every `Err` (4.2): its exact type or kind. `switch (x.kind)` and `x.kind == T` are where it can be used.
-* An `Expr` is two words: the node's address and its witness table, which says which type it is. Each `case` compares the witness, one word. A name after the type (`case Binary b:`) borrows the node as that type, so `b.left` is a plain field read; for an `Err`, it is a copy of the fields. The name sits in the `case`, so the type is written once and can't disagree with a cast.
+* An `Expr` is two words: the node's address and its witness table, which says which type it is. The table has a number for the type, and each `case` compares it, one word. A name after the type (`case Binary b:`) borrows the node as that type (AT-761), so `b.left` is a plain field read; `e.as(Binary)` is the node as that type outside a `switch`, and takes it out of `e` when it is given to a variable (AT-762); for an `Err`, it is a copy of the fields. The name sits in the `case`, so the type is written once and can't disagree with a cast.
 * Fields every node shares (`loc`) are read through the interface without a switch.
 * `e.destroy()` goes through the witness to the right type. A tree is freed by a function that walks it.
 * An interface is open (any type that fits it can join), so a switch on one can't be checked for missing cases: `default` is required.
@@ -772,5 +772,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-758 | (29 December 2026) A type doesn't say that it fits an interface: any type with the methods and fields fits, checked where a value is given to the interface; the error names what is missing |
 | AT-759 | (29 December 2026) An interface can be made of others, by naming them in it: `interface File { Reader; Writer; void close(); }`; its values can be given to each of them |
 | AT-760 | (29 December 2026) `pub` is never written in an interface: whoever can use it can use everything in it, and `pub interface` says whether other packages can |
+| AT-761 | (29 December 2026) The name in `case Binary b:` borrows the value: it can be used and changed, but not destroyed, kept or returned, and the value stays where it is in that case |
+| AT-762 | (29 December 2026) `x.as(T)` gives a value of an interface as its own type, and stops the program when it has another; given to a variable, it takes the value out of `x` |
 
-Open: AT-761 and AT-762, on the type switch (step AT 3.4; asked 29 December 2026).
+Open: AT-763, on labels of a `switch` that stand together (asked 29 December 2026).

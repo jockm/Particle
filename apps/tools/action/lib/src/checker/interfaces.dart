@@ -108,6 +108,10 @@ extension _Interfaces on Checker {
                     "${from == i.name ? '' : ": '${sourceName(from)}' has it too"}")
                 .at(f.loc ?? i.def.loc);
           }
+          if (f.name == 'kind') {
+            throw CompileError("interface '${sourceName(i.name)}': a field can't be named 'kind': x.kind is the type of the value")
+                .at(f.loc ?? i.def.loc);
+          }
           i.fields.add(f);
         }
       }
@@ -650,6 +654,12 @@ extension _Interfaces on Checker {
       funcSignatures[f.name] = FuncSig(retType, sig.retPtr, sigs,
           isExtern: sig.isExtern, isVariadic: sig.isVariadic, retRefArray: refArray);
     }
+    // The kind of a value, and the value as its own type: from its table too
+    for (final e in funcSignatures.entries.toList()) {
+      if (!e.key.startsWith(_kindIn) && !e.key.startsWith(_asIn)) continue;
+      funcSignatures[e.key] = FuncSig(
+          e.value.retType, false, [e.value.params.first, const ParamSig(_tableType, false, false)]);
+    }
     for (final e in fnTypes.entries.toList()) {
       final (params, ret) = e.value;
       if (!params.any((p) => _isInterface(p)) && !_isInterface(ret)) continue;
@@ -796,6 +806,8 @@ class _InterfaceLowering {
         return ArrayAccessNode(_again(e.base), _copy(e.index))..loc = e.loc;
       case CallNode() when e.name.startsWith(_fieldIn):
         return CallNode(e.name, [_again(e.args[0]), _again(e.args[1])])..loc = e.loc;
+      case CallNode() when e.name.startsWith(_asIn):
+        return CallNode(e.name, [for (final a in e.args) _again(a)])..loc = e.loc;
       case CallNode() when e.name.startsWith(_tableIn):
         return CallNode(e.name, [_again(e.args[0])])..loc = e.loc;
       default:
@@ -1002,6 +1014,9 @@ class _InterfaceLowering {
 
   List<AstNode> _decl(VarDeclNode d) {
     if (d.initExpr != null) d.initExpr = _expr(d.initExpr!);
+    final from = d.initExpr;
+    // The name in a case, which refers to a value of an interface
+    if (from is AsInterfaceNode && !c._isInterface(d.typeName)) d.initExpr = _valueOf(from);
     if (!c._isOneInterface(d.typeName, d.isPtr) || d.isRefArray || d.isConst) return [d];
     final t = VarDeclNode(_tableType, false, '${d.name}$_tableMark')
       ..nested = d.nested

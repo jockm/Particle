@@ -59,6 +59,8 @@ const _builtinMembers = {
   'exists': '1 if the reference has a value, 0 if it is empty.',
   'sameAs': '1 if two references are to the same value: `a.sameAs(b)`.',
   'unset': 'Empties the reference (it must not still own its value): `r.unset()`.',
+  'kind': 'The type of the value of an interface, or the kind of an `Err`: `switch (x.kind) { case Square s: ... }`, `x.kind == Square`.',
+  'as': 'The value as its own type, or the error as a kind of it: `x.as(Square)`. The program stops when it is another.',
   'copyFrom': 'Copies the fields of another value of the same type (one without references): `a.copyFrom(b)`.',
 };
 
@@ -817,6 +819,10 @@ class Features {
         }
 
         fieldsOf(st);
+        if (_isInterface(st)) {
+          add('kind', _ciProperty, 'the type of the value', _builtinMembers['kind']);
+          add('as', _ciMethod, 'as(Type)', _builtinMembers['as']);
+        }
         for (final m in index.methodsOf(base.type).values) {
           add(m.name, _ciMethod, _signature(m), m.doc);
         }
