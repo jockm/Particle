@@ -135,6 +135,9 @@ void main() {
     ages.keys = string.createArray(2);
     ages.values = u16.createArray(2);
     u32 at = ages.put(1, "Ann", 41);
+    for (Point each : b.items) {
+        each.y = 6;             // mark: each
+    }
     v = rows(grid, b.names, b.more, few, true);
     if (total != 100) {         // mark: end
         trap(1);

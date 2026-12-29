@@ -75,7 +75,7 @@ extension _References on Checker {
         final refs = _functionRefs.putIfAbsent(f.name, () => <String>{});
         // `ref T name;` is a reference from its declaration
         for (final d in _localRecordDecls(f.body!)) {
-          if (d.isRefDecl) refs.add(d.name);
+          if (d.isRefDecl || d.isLoopItem) refs.add(d.name);
         }
         // Give this function's parameters and locals their types while its
         // calls are inspected (the caller restores the type table).

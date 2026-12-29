@@ -1486,11 +1486,39 @@ class Parser {
     if (tok.val == 'for') {
       consume('KEYWORD', 'for');
       consume('PUNCT', '(');
-      final varType = parseType();
-      final varEnum = _lastEnum;
-      final varName = consume('IDENT').val;
+      VarDeclNode parseVar() {
+        final type = parseType();
+        final varEnum = _lastEnum;
+        final name = consume('IDENT');
+        return VarDeclNode(type, type == 'string', name.val)
+          ..enumName = varEnum
+          ..nested = true
+          ..loc = name.loc;
+      }
+
+      var item = parseVar();
+      VarDeclNode? key;
+      if (peek().val == ',') {
+        consume();
+        key = item;
+        item = parseVar();
+      }
       consume('PUNCT', ':');
+      final startLoc = peek().loc;
       final startExpr = parseExpr();
+      if (key != null || peek().val != '..') {
+        // for (T x : a), for (K k, V v : table): a loop over a container
+        if (peek().val == '..') {
+          throw CompileError("${key!.loc}: a loop over a range has one variable");
+        }
+        consume('PUNCT', ')');
+        startExpr.loc ??= startLoc;
+        final body = _in(_FrameKind.loop, parseStatement);
+        return ForEachNode(key, item, startExpr, body);
+      }
+      final varType = item.typeName as String;
+      final varEnum = item.enumName;
+      final varName = item.name;
       consume('OP_RANGE', '..');
       final endExpr = parseExpr();
       // a..b: step, or a..b: -step to count down (AT-749): the sign written

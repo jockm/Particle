@@ -366,6 +366,17 @@ class _FunctionScopes {
         if (node.stepInLocal) _scope.decls.add(node.loopStep);
         _body(node.body);
       });
+    } else if (node is ForEachNode) {
+      _expr(node.over);
+      _inBlock(node, () {
+        for (final d in [node.key, node.value]) {
+          if (d == null) continue;
+          d.name = _declare(d.name, d.loc);
+          _scope.decls.add(d);
+        }
+        node.scope = _scope;
+        _body(node.body);
+      });
     } else if (node is SwitchNode) {
       _expr(node.expr);
       _switchBody(node.body);
@@ -619,6 +630,10 @@ class _FunctionScopes {
       _collectDeclNames(node.body, out);
     } else if (node is ForRangeNode) {
       out.add(node.varName);
+      _collectDeclNames(node.body, out);
+    } else if (node is ForEachNode) {
+      if (node.key != null) out.add(node.key!.name);
+      out.add(node.value.name);
       _collectDeclNames(node.body, out);
     } else if (node is SwitchNode) {
       _collectDeclNames(node.body, out);

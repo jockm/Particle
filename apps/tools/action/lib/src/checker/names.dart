@@ -154,7 +154,10 @@ extension _NameRules on Checker {
       void look(FuncDeclNode f) {
         _atFunc = f;
         if (f.isLazy) _checkSignatureTypes(f);
-        _withTypesOf(f, savedTypes, () => _resolveIn(f, f.name, cleanType(f.retType)));
+        _withTypesOf(f, savedTypes, () {
+          _lowerForEach(f);
+          _resolveIn(f, f.name, cleanType(f.retType));
+        });
         _atFunc = null;
         if (lazy.isNotEmpty && f.body != null) _takeUsed(f.body!, lazy, next);
       }
@@ -219,6 +222,7 @@ extension _NameRules on Checker {
       types[p.name] = TypeInfo(p.type, p.isPtr, false, p.isRefArray);
       locals[p.name] = 0;
       if (p.isOpenArr) openArrays.add(p.name);
+      if (p.openRank > 1) openRanks[p.name] = p.openRank;
     }
     final decls = <VarDeclNode>[];
     _collectLocalDecls(f.body, decls);
@@ -242,6 +246,7 @@ extension _NameRules on Checker {
     look();
     for (final p in f.params) {
       openArrays.remove(p.name);
+      openRanks.remove(p.name);
     }
     for (final a in arrays) {
       arrayDims.remove(a);

@@ -61,6 +61,7 @@ This document has three parts:
   - [3.17 Errors](#317-errors)
   - [3.18 Templates](#318-templates)
   - [3.19 Generic types](#319-generic-types)
+  - [3.20 Loops over arrays and other containers](#320-loops-over-arrays-and-other-containers)
 
 ---
 
@@ -228,6 +229,16 @@ A few things to know:
   ```
 
   The high end isn't one of the numbers in that direction either, so `a.len..0: -1` starts at the last index.
+- `for` also walks an array itself, or a string, or a type that says how it is walked (see [3.20](#320-loops-over-arrays-and-other-containers)):
+
+  ```c
+  void main() {
+      u32 a[3] = {4, 5, 6};
+      u32 total = 0;
+      for (u32 x : a) total += x;             // each value
+      for (u32 i, u32 x : a) a[i] = x * 2;    // each index and its value
+  }
+  ```
 - Each `case` ends with an **implicit `break`**. To fall through into the next case, end the case with `continue`. `break` still leaves the `switch` early.
 - `continue` in a loop goes to the next iteration. Directly inside a `switch` case (even one inside a loop) it means "fall through". `continue` in the last case simply leaves the `switch`.
 - `case` labels can be any integer constant: a literal, a character, a `const`, an `enum` member, or a constant expression.
@@ -1200,6 +1211,10 @@ Every error is printed as `action: error: …`. A message about the program star
 | `an array of '…' is expected here, not …`, `a string is expected here, not …` | A number was given for an array or a string. |
 | `only an array or a string has '.len'` | `.len` or `.capacity` of a number or of a value of a user-defined type. |
 | `'…' is a template; make a function of it first` | A template was called or used as a value. Give it a `type` line (see [3.18](#318-templates)); the message shows one. |
+| `'…' is the loop's name for the item, and can't be given another value` | In `for (T x : a)`, `x` stands for the item. To change an array's number, use its index (see [3.20](#320-loops-over-arrays-and-other-containers)). |
+| `'…' can't be destroyed inside the loop that walks it` (or resized, emptied, given another value) | Do it after the loop. |
+| `a for loop can't walk a '…': it has no 'iterBegin' method` | The type doesn't say how it is walked (see [3.20](#320-loops-over-arrays-and-other-containers)). |
+| `null reference in an item of a loop` (when the program runs) | An item is empty. If that is right, test it in the loop with `x.exists()`. |
 | `'…' is a generic type; make a type of it first` | A generic type was used as a type. Give it a `type` line (see [3.19](#319-generic-types)); the message shows one. |
 | `'T items[]' with T = string is one string, not an array of them; write 'ref T items[]' …` | See "One text for every type" in [3.18](#318-templates). |
 | `the template is '…', not '…'` | The part of an alias after the brackets isn't the template's result, name and parameter types. |
@@ -2190,6 +2205,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 | If | `if (cond) stmt` or `if (cond) stmt else stmt` |
 | While | `while (cond) stmt` |
 | Range for | `for (Type var : start..end) stmt`, `for (Type var : start..end: step) stmt` or `for (Type var : start..end: -step) stmt` |
+| Container for | `for (Type var : container) stmt` or `for (Type key, Type var : container) stmt` (see [3.20](#320-loops-over-arrays-and-other-containers)) |
 | Switch | `switch (expr) stmt` |
 | Case label | `case CONST:` or `default:` (only inside a switch body) |
 | Break | `break;` (exits the innermost loop or switch) |
@@ -3088,3 +3104,106 @@ A method that nothing uses is only checked for its syntax.
 **Packages:** a `pub` generic type can be used in another package: `type Ports = [T = u16] geo.List;`. Its fields and methods still belong to its own package, so your package sees only those that are `pub`, and the generic type's own code sees everything of its package. The methods are written in the generic type's package; those that you add to your type, in yours. A dynamic library's interface has its generic types whole, and a program has its own copy of the methods it uses; those can't call what is private in the library.
 
 **Limits:** a generic type can't be made from another one that isn't made yet (`[T] type Set { List items; }`); a `type` line for the inner one comes first. A type parameter can't be an array or a number. Generic types have no tasks or processes.
+
+## 3.20 Loops over arrays and other containers
+
+`for (T x : container)` runs its body once for each item, in order, with `x` as the item. With two variables, `for (K k, T x : container)`, the first is the item's index, or its key:
+
+```c
+type Point {
+    s32 x;
+    s32 y;
+}
+
+void main() {
+    u32 list[4] = {1, 2, 3, 4};
+    u32 total = 0;
+    for (u32 v : list) total += v;              // 10
+    for (u32 v : list[1..3]) total += v;        // a slice: 2 and 3
+    for (u32 i, u32 v : list) list[i] = v * 2;
+
+    Point corners[4];
+    for (Point p : corners) p.x = 5;            // changes the array's points
+
+    string names[2][8] = {"Ann", "Bo"};
+    for (string name : names) total += name.len;
+
+    string text[8] = "hello";
+    for (u8 c : text) total += c;               // each character
+}
+```
+
+**What can be walked:**
+
+| Container | `x` | `k`, if there |
+|---|---|---|
+| An array: fixed, open or on the heap | the element | its index, any integer type |
+| A slice, `a[2..5]` | the element | its place in the slice, from 0 |
+| A row of an array with more dimensions, `m[2]` | the element | its index |
+| A string | each character, a `u8`, up to the end of the text | its index |
+| A type with the methods below | what `iterValue()` gives | what `iterKey()` gives |
+
+The container is a variable, a field or an element of an array. The result of a call is given a name first.
+
+**The loop variables** are as a function's parameters: a number is a copy, and a value of a user-defined type is a reference to the item, so `p.x = 5` changes the one in the container. They can't be given another value. A number in an array is changed through its index, as above.
+
+**Empty items.** An array of references can have empty elements. When the loop's body tests `x.exists()`, `x` may be empty, and the compiler checks its use as for any reference. When the body doesn't, the program stops at an item that is empty, as at any null reference (not with `-fno-reference-check`).
+
+**During the loop** the container can't be destroyed, resized, emptied or given another value by its name; that is an error. An array's length is read once, before the first item. A type's methods may be called, `list.add(x)` too: whether the loop sees the new item is up to the type.
+
+`break`, `continue` and `defer` work as in any loop.
+
+**A type that can be walked** has three methods, and a fourth for loops with two variables. The loop keeps a *place*, which means something only to the type:
+
+| Method | Gives |
+|---|---|
+| `(P, bool) T.iterBegin()` | the first place, and whether there is an item there |
+| `(P, bool) T.iterNext(P at)` | the place after `at`, and whether there is an item there |
+| `V T.iterValue(P at)` | the item at `at` |
+| `K T.iterKey(P at)` | its key; needed only for `for (K k, V v : ...)` |
+
+The place can be a number, as in a list:
+
+```c
+[T] type List {
+    ref T items[];
+    u32 count;
+}
+
+[T] (u32, bool) List.iterBegin() { return (0, this.count > 0); }
+[T] (u32, bool) List.iterNext(u32 at) { return (at + 1, at + 1 < this.count); }
+[T] T List.iterValue(u32 at) { return this.items[at]; }
+[T] u32 List.iterKey(u32 at) { return at; }
+
+type Numbers = [T = u32] List;
+
+void main() {
+    Numbers primes;
+    primes.items = u32.createArray(4);
+    primes.items[0] = 2;
+    primes.items[1] = 3;
+    primes.count = 2;
+    u32 total = 0;
+    for (u32 p : primes) total += p;            // 5
+}
+```
+
+or a reference, as in a chain of nodes:
+
+```c
+type Node {
+    u32 value;
+    ref Node next;
+}
+type Chain {
+    ref Node head;
+}
+
+(Node, bool) Chain.iterBegin() { return (this.head, this.head.exists()); }
+(Node, bool) Chain.iterNext(Node at) { return (at.next, at.next.exists()); }
+u32 Chain.iterValue(Node at) { return at.value; }
+```
+
+The loop asks for the next place after each pass, so there is no iterator to make or to destroy, and nothing on the heap. In a package, the methods must be `pub` for other packages to walk the type.
+
+In a task, a loop over a container can't pause, because its place doesn't survive a pause; keep the place in the task's state and use `while`.

@@ -496,6 +496,8 @@ class ProgramIndex {
     }
 
     void add(Sym s) => out.add(s..visibleUntil = until);
+    // What the compiler makes for itself, such as `x~end`
+    bool isMade(String name) => sourceName(name).contains(internalNameMark);
     if (n is BlockNode) {
       final end = endOf(n);
       for (final s in n.stmts) {
@@ -508,16 +510,27 @@ class ProgramIndex {
       _collectLocals(n.body, fn, out, endOf(n.body));
     } else if (n is ForRangeNode) {
       final end = endOf(n.body);
-      out.add(_sym(n.varName, SymKind.local, n.loc,
-          container: fn, type: n.varType, decl: n)..visibleUntil = end);
+      if (!isMade(n.varName)) {
+        out.add(_sym(n.varName, SymKind.local, n.loc,
+            container: fn, type: n.varType, decl: n)..visibleUntil = end);
+      }
+      _collectLocals(n.body, fn, out, end);
+      // The items of a loop over an array, where they have no variable
+      final item = n.itemDecl;
+      if (item != null && item.initExpr == null) out.add(_variable(item, SymKind.local, fn)..visibleUntil = end);
+    } else if (n is ForEachNode) {
+      final end = endOf(n.body);
+      for (final d in [n.key, n.value]) {
+        if (d != null) out.add(_variable(d, SymKind.local, fn)..visibleUntil = end);
+      }
       _collectLocals(n.body, fn, out, end);
     } else if (n is SwitchNode) {
       _collectLocals(n.body, fn, out, endOf(n.body));
-    } else if (n is VarDeclNode && !n.name.startsWith('err~')) {
+    } else if (n is VarDeclNode && !n.name.startsWith('err~') && !isMade(n.name)) {
       add(_variable(n, n.isConst ? SymKind.localConstant : SymKind.local, fn));
     } else if (n is TupleAssignNode) {
       for (final t in n.targets) {
-        if (t.isWildcard || t.typeName == null || t.name == null) continue;
+        if (t.isWildcard || t.typeName == null || t.name == null || isMade(t.name!)) continue;
         add(_sym(t.name!, SymKind.local, n.loc,
             container: fn, type: t.chanType?.written ?? t.enumName ?? t.typeName, isArray: t.isPtr, decl: n));
       }

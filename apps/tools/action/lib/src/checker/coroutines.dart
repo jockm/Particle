@@ -145,6 +145,12 @@ extension _Coroutines on Checker {
   }
 
   void _checkForLoopsDoNotPause(FuncDeclNode f, AstNode node) {
+    final walks = node is ForRangeNode ? node.walks : node is WhileNode ? node.walks : null;
+    if (walks != null && _pauses(node is WhileNode ? node.body : (node as ForRangeNode).body)) {
+      throw CompileError("task '${f.name}': the 'for' loop over '${sourceName(walks)}' pauses, but its place does not "
+              "survive a pause; use a 'while' loop with the place in the task's state")
+          .at(node.loc);
+    }
     if (node is ForRangeNode) {
       if (_pauses(node.body)) {
         throw CompileError(

@@ -184,7 +184,7 @@ extension _Scopes on Checker {
     currentFuncRet = (cleanType(func.retType), func.retPtr);
     // The caller's names, which the inline body may not use
     _hiddenCallerNames = {..._hiddenCallerNames, ...locals.keys, ...saved.consts.values.keys}
-      ..removeWhere((n) => n.contains(RegExp(r'~(len\d*|end)$')));
+      ..removeWhere((n) => n.contains(RegExp(r'~[a-z]+\d*$')));
     locals = {};
     types = Map.of(global.types);
     arrayDims

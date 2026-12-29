@@ -250,6 +250,8 @@ void main() {
     test('locals do not survive a pause', () {
       expect(taskError('task f(pt t) { for (u32 i : 0..3) { yield(t); } }\nvoid main() { }'),
           contains("the 'for' loop over 'i' pauses"));
+      expect(taskError('task f(pt t, u32 a[]) { for (u32 x : a) { yield(t); } }\nvoid main() { }'),
+          contains("the 'for' loop over 'x' pauses"));
       expect(taskError('task f(pt t) { u32 x = 5; yield(t); u32 y = x; }\nvoid main() { }'),
           contains("'x' is read after a pause"));
       expect(taskError('u32 g = 0;\ntask f(pt t) { u32 x; if (g == 1) { x = 1; } yield(t); g = x; }\nvoid main() { }'),

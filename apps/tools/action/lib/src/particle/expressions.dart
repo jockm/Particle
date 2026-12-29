@@ -1054,6 +1054,11 @@ extension _Expressions on CodeGen {
     if ((member == 'len' || member == 'capacity') && _genOpenRankMember(baseExpr, member, targetReg)) {
       return;
     }
+    final row = member == 'len' || member == 'capacity' ? _rowLen(baseExpr) : null;
+    if (row != null) {
+      emitImmediate(targetReg, row);
+      return;
+    }
     if ((member == 'len' || member == 'capacity') && baseExpr is CallNode) {
       // The heap array or string that a function returns
       genExpr(baseExpr, 14);
@@ -1707,13 +1712,20 @@ extension _Expressions on CodeGen {
       // the caller's stack frame
       final paramTypes = <TypeInfo>[];
       final paramSlots = <int>[];
+      final lenSlots = <int, int>{};
       for (var i = 0; i < func.params.length; i++) {
         final p = func.params[i];
         final argExpr = expr.args[i];
         final cleanPt = cleanName(p.type);
         final isRef = structs.containsKey(cleanPt) && !p.isPtr;
-        paramTypes.add(TypeInfo(p.type, p.isPtr, isRef, p.isRefArray));
-        if (isRef) {
+        paramTypes.add(TypeInfo(p.type, p.isPtr, isRef && !p.isOpenArr, p.isRefArray));
+        if (p.isOpenArr) {
+          // Its address, and its length as any open array parameter has
+          _genCallArgList([argExpr], [funcSignatures[func.name]!.params[i]], 1);
+          emit('PUSH32  R2', "Spill inline param '${p.name}': its length");
+          stackOffset += 4;
+          lenSlots[i] = stackOffset;
+        } else if (isRef) {
           _emitLvalueAddr(argExpr, 1);
         } else {
           genExpr(argExpr, 1);
@@ -1734,6 +1746,11 @@ extension _Expressions on CodeGen {
       for (var i = 0; i < func.params.length; i++) {
         types[func.params[i].name] = paramTypes[i];
         locals[func.params[i].name] = paramSlots[i];
+        final len = lenSlots[i];
+        if (len != null) {
+          openArrays.add(func.params[i].name);
+          locals[lenName(func.params[i].name)] = len;
+        }
       }
       final frameBytes = _allocateLocalFrame(func.name, func.scopes);
 
@@ -1745,7 +1762,7 @@ extension _Expressions on CodeGen {
       regLocals = callerRegs;
 
       // Deallocate pushed inline params and locals
-      final paramBytes = func.params.length * 4 + frameBytes;
+      final paramBytes = (func.params.length + lenSlots.length) * 4 + frameBytes;
       if (paramBytes > 0) {
         emitImmediate(14, paramBytes);
         emit('ADD     R15, R14', "Deallocate inline '${expr.name}' parameters");

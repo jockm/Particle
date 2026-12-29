@@ -370,6 +370,7 @@ extension _LlvmStatements on LlvmGen {
       return;
     }
     var v = _expr(init);
+    if (stmt.mustExist) _nullCheck(_conv(v, 'ptr').v, 'an item of a loop');
     if (_copiesIntoHeapString(VarAccessNode(name), init)) {
       v = _V(_heapStringCopy(_conv(v, 'ptr').v), 'ptr');
     }
