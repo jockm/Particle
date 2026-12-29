@@ -61,8 +61,8 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [ ] (ACTIVE.md) Phase 3: generics (road_to_generics.md; road_to_action_tools.md, 4.4 and 4.7).
     - [x] AT 3.1 Template functions (AT-747, AT-748); tested on the Mac (29 Dec 2026).
     - [x] AT 3.1b Steps in `for` loops, and counting down (AT-749, AT-750); tested on the Mac (29 Dec 2026).
-    - [ ] (ACTIVE.md) AT 3.2 Generic types (AT-751, AT-752, AT-753): built, not tested on the Mac yet.
-    - [ ] AT 3.2b Iterators: `for` over arrays, `List`, `Map` and the program's own types (road_to_action_tools.md, 4.4).
+    - [x] AT 3.2 Generic types (AT-751, AT-752, AT-753); tested on the Mac (29 Dec 2026).
+    - [ ] (ACTIVE.md) AT 3.2b Iterators: `for` over arrays, `List`, `Map` and the program's own types (road_to_action_tools.md, 4.4).
     - [ ] AT 3.3 Interfaces.
     - [ ] AT 3.4 The type switch, on an interface's type and an `Err`'s kind.
     - [ ] AT 3.5 `u64` and `s64` on Particle.

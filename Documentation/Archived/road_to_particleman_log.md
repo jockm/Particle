@@ -123,6 +123,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. Now errors: a field that isn't there, `.len` of a number, and a number given for an array or a string.
 - **AT 3.1b - Steps in for loops (29 Dec 2026):** `for (u32 i : 0..14: 2)` counts by 2 and `for (u32 i : n..0: -1)` counts down (AT-749, AT-750; the guide's 3.6); a loop never wraps.
   Key results: all tests PASS on the Mac. A loop over a small variable is now the same in both compilers (`0..256` on a `u8` never ended with LLVM).
+- **AT 3.2 - Generic types (29 Dec 2026):** `[K, V] type Map { ... }` with its methods, and `type Symbols = [K = string, V = Symbol] Map;` (AT-751, AT-752, AT-753; the guide's 3.19). A method is checked and compiled only when something uses it; `equals()` and `hash()` work on numbers, bools, enums and strings.
+  Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: `f().len` crashed, a returned global record was wrong on Particle, and `ref string[] f()` could return nothing.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

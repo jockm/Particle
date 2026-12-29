@@ -1,28 +1,26 @@
-# Active Step: AT 3.2, generic types
+# Active Step: AT 3.2b, iterators
 
-Phase 3 of the Road to Action Tools (PM-755; road_to_action_tools.md, section 4.4; AT-715).
+Phase 3 of the Road to Action Tools (PM-755; road_to_action_tools.md, section 4.4).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`[K, V] type Map { ... }` with methods `[K, V] V Map.get(K key) { ... }` declares a generic type;
-`type Symbols = [K = string, V = Symbol] Map;` makes a type of it, with its methods. In both
-compilers, the language server, LLDB and the guide.
+A `for` loop walks an array, a string, and any type that says how it is walked, such as `List`
+and `Map`. In both compilers, the language server, LLDB and the guide.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
-- A program without a generic type compiles byte for byte as before (`make bench-action`).
+- A program without the new loop compiles byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-754, ParticleMan's at PM-766 (PM-713 open).
+- A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
+- Questions: the Road to Action Tools' continue at AT-758, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [x] Answers to AT-751 (`equals()` and `hash()`), AT-752 (`ref T`), AT-753 (checked when used)
-- [x] Generic types and their aliases, in packages and library interfaces too
-- [x] Error messages that name the alias and its types
-- [x] The language server and LLDB
-- [x] Tests: `Map` and `List` for several types, on both targets; the guide (3.19)
-- [x] Iterators are in the roadmap, as the next step (AT 3.2b)
-- [ ] The tests on the Mac
+- [ ] Answers to AT-754 (how the loop is written), AT-755 (what a type declares), AT-756 (what the loop variable is), AT-757 (changing the container in the loop)
+- [ ] The loop over arrays and strings
+- [ ] The loop over types, generic ones too
+- [ ] Error messages; the language server and LLDB
+- [ ] Tests on both targets; the guide
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
