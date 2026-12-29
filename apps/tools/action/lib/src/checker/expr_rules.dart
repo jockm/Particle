@@ -44,8 +44,20 @@ extension _ExprRules on Checker {
   }
 
   /// Reports a name that is not a variable, constant or function in scope.
-  Never _undefinedName(String name) =>
-      throw CompileError("undefined identifier '$name'");
+  Never _undefinedName(String name) {
+    _notATemplate(name);
+    throw CompileError("undefined identifier '$name'");
+  }
+
+  /// A template is no function: an alias makes one of it (templates.dart).
+  void _notATemplate(String name) {
+    final t = _program.templates[name];
+    if (t == null) return;
+    final ps = [for (final p in t.typeParams) baseName(p.val)];
+    throw CompileError("'$name' is a template; make a function of it first, such as "
+        "'type my${baseName(name)[0].toUpperCase()}${baseName(name).substring(1)} = "
+        "[${ps.map((p) => '$p = u32').join(', ')}] ${t.head.shape(ps)};'");
+  }
 
   /// The channel of a FIFO built-in: its first argument, a constant.
   int _fifoChannel(CallNode expr) {

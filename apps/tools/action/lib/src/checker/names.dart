@@ -516,13 +516,23 @@ extension _NameRules on Checker {
     return i < 0 ? '' : name.substring(0, i);
   }
 
+  /// The package the code of function [owner] is written in: for one made
+  /// from a template, or a lambda in it, the template's.
+  String _packageOfCode(String owner) {
+    for (final u in _program.templateUses) {
+      final f = u.function?.name;
+      if (f != null && (owner == f || owner.startsWith('$f.'))) return _packageOfName(u.pattern.name.val);
+    }
+    return _packageOfName(owner);
+  }
+
   /// A member of a type that is not `pub` cannot be used outside the
   /// type's package. [member] is the member's full name (`geo..Point.x`)
   /// and [owner] the function or global using it.
   void _checkPubMember(String member, bool isPub, String owner, String? loc) {
     if (isPub) return;
     final pkg = _packageOfName(member);
-    if (pkg.isEmpty || pkg == _packageOfName(owner)) return;
+    if (pkg.isEmpty || pkg == _packageOfCode(owner)) return;
     final dot = member.lastIndexOf('.');
     throw CompileError("'${member.substring(dot + 1)}' of '${sourceName(member.substring(0, dot))}' is not "
             "pub: only its own package can use it")

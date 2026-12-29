@@ -41,6 +41,9 @@ VALUES = [
     ("frame variable nums", ["(u32[]) nums = length 5: 0, 10, 20, 30, 40"]),
     ("continue", ["Point.move(this=", "dx=3)"]),
     ("frame variable *this", ["x = 9", "mode = RUN"]),
+    ("breakpoint set --name largerByte", ["largerByte"]),
+    ("continue", ["largerByte(left=65, right=66)"]),
+    ("frame variable", ["(u8) left = 65", "(u8) right = 66"]),
     ("continue", ["// mark: rows"]),
     ("frame variable", [
         "(u32[][]) grid = length 2 x 3", "[2] = 0", "[2] = 5",
@@ -62,7 +65,7 @@ VALUES = [
     ("frame variable b.items[1].x", ["= -4"]),
     ("frame variable grid few words empty buf small wide half", [
         "[2] = 5", "few = -2, 0, 0", '(ref string[]) words = length 2: "one", empty',
-        "(u32[]) empty = empty", 'buf = "abc"', "(u8) small = 65", "(u64) wide = 78187493530", "(f32) half = 0.5"]),
+        "(u32[]) empty = empty", 'buf = "abc"', "(u8) small = 66", "(u64) wide = 78187493530", "(f32) half = 0.5"]),
     ("frame variable *far", ["x = 4"]),
     ("target variable origin gMode table gHeap", [
         "x = 1", "y = -2", "(Mode) gMode = RUN", "[2] = 3",

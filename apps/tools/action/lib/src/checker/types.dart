@@ -157,7 +157,16 @@ extension _TypeRules on Checker {
             "Use '$possibleType.${expr.member}' with signature fn($possibleType, ...) instead.");
       }
 
-      final f = fieldOf(possibleType, expr.member);
+      final f = structs[possibleType]?.fields[expr.member];
+      if (f == null) {
+        if (possibleType.isEmpty || expr.member == 'capacity') return (_defaultField.type, false);
+        final shown = expr.expr.nodeName;
+        throw CompileError(structs.containsKey(possibleType)
+                ? "type '$possibleType' has no field '${expr.member}'"
+                : "${shown == null ? 'this' : "'$shown'"} is not of a user-defined type, "
+                    "so it has no field '${expr.member}'")
+            .at(expr.loc);
+      }
       return (f.type, f.isPtr);
     } else if (expr is ArrayAccessNode) {
       final (curr, indices) = _splitIndex(expr);

@@ -647,6 +647,52 @@ void main() {
     });
   });
 
+  test('templates: hover, definition and symbols', () async {
+    const text = '''// The larger one.
+[T] T larger(T left, T right) {
+    T out = left;
+    if (right > out) out = right;
+    return out;
+}
+
+type Port { u16 id; }
+[Self] u32 idOf(Self p) { return p.id; }
+
+// Of bytes.
+type largerByte = [T = u8] T larger(T, T);
+Port.number = [Self] u32 idOf(Self);
+
+void main() {
+    Port p;
+    u32 x = largerByte(1, 2) + p.number();
+}
+''';
+    final c = await TestClient.start({});
+    expect(await c.open('main.act', text), isEmpty);
+    Future<String> hover(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      return asMap(asMap(await c.result('textDocument/hover', c.at('main.act', l, ch)))['contents'])['value'] as String;
+    }
+
+    final call = await hover('largerByte(1');
+    expect(call, contains('u8 largerByte(u8 left, u8 right)'));
+    expect(call, contains('Made from template `larger`, with `T = u8`.'));
+    expect(call, contains('Of bytes.'));
+    expect(await hover('p.number', 2), contains('u32 Port.number()'));
+    expect(await hover('larger(T, T)'), contains('[T] T larger(T left, T right)'));
+    expect(await hover('out = right'), contains('T out'));
+    Future<int> definition(String needle, [int offset = 0]) async {
+      final (l, ch) = find(text, needle, offset);
+      final loc = asMap(await c.result('textDocument/definition', c.at('main.act', l, ch)));
+      return asMap(asMap(loc['range'])['start'])['line'] as int;
+    }
+
+    expect(await definition('largerByte(1'), equals(11));
+    expect(await definition('larger(T, T)'), equals(1));
+    expect(await definition('p.number', 2), equals(12));
+    await c.close();
+  });
+
   group('modules', () {
     final prelude = File('${Directory.current.path}/../../../lib/string.act').readAsStringSync();
     final integerPrelude = File('${Directory.current.path}/../../../lib/integer.act').readAsStringSync();

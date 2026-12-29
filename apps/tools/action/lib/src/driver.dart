@@ -17,6 +17,7 @@ import 'package_loader.dart';
 import 'packages.dart';
 import 'parser.dart';
 import 'paths.dart' as p;
+import 'templates.dart';
 
 /// Options controlling one compilation.
 class CompileOptions {
@@ -212,7 +213,10 @@ ProgramNode loadProgram(List<String> sources, CompileOptions options) {
     for (final d in first.decls)
       if (d is EnumDeclNode) TypeAliasNode(d.name, d.baseType, d.loc ?? '')
   ];
-  if (aliasDecls.isEmpty) return _addBuiltins(first, options);
+  if (aliasDecls.isEmpty) {
+    makeTemplateFunctions(first, const {}, const {});
+    return _addBuiltins(first, options);
+  }
   final aliases = _resolveAliases(aliasDecls, first.decls);
   final enums = {for (final d in first.decls) if (d is EnumDeclNode) d.name};
   final targets = {for (final a in first.decls.whereType<TypeAliasNode>()) a.name: a.target};
@@ -224,7 +228,9 @@ ProgramNode loadProgram(List<String> sources, CompileOptions options) {
     }
     if (t != null) enumTypes[name] = t;
   }
-  return _addBuiltins(_loadOnce(sources, options, aliases, enumTypes), options);
+  final program = _loadOnce(sources, options, aliases, enumTypes);
+  makeTemplateFunctions(program, aliases, enumTypes);
+  return _addBuiltins(program, options);
 }
 
 /// A constant is declared once (AT-730): a `const`, or an enum's member. Two

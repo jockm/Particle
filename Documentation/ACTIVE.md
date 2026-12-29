@@ -16,11 +16,13 @@ the language server and the guide.
 - Questions: the Road to Action Tools' continue at AT-749, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [ ] Answers to AT-747 (where `pub` goes) and AT-748 (an array as a template's type)
-- [ ] Templates and their aliases in the parser and the package loader
-- [ ] Error messages that name the alias and its types; a direct call of a template is an error
-- [ ] The language server: hover and go to definition
-- [ ] Tests in `apps/act`, unit tests, a line in `make lldb-tests`, the guide
+- [x] AT-747: `pub`, `static` and `inline` before the brackets; AT-748: never an array
+- [x] Templates and their aliases in the parser and the package loader
+- [x] Error messages that name the alias and its types; a direct call of a template is an error
+- [x] The language server: hover and go to definition
+- [x] Tests in `apps/act`, unit tests, a line in `make lldb-tests`, the guide (3.18)
+- [x] Found on the way: a field that isn't there, `.len` of a number, and a number given for an array or a string are errors
+- [ ] Test on the Mac
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.

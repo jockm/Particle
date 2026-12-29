@@ -8,6 +8,8 @@
 
 **Author:** Particle & Parcore
 
+**Built so far:** template functions (section 4), 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Two details differ from the first text and are corrected below: `pub`, `static` and `inline` come before the brackets (AT-747), and `T` is never an array (AT-748).
+
 ## 1. Executive Summary & Design Philosophy
 
 Action is a small, systems-oriented programming language built for direct hardware control, predictable memory layouts, implicit pass-by-reference for user-defined types, and zero-overhead execution on both bare-metal Particle cores and LLVM host targets.
@@ -241,8 +243,8 @@ void main() {
 | :--- | :--- |
 | **Overloading** | Instantiated aliases (`maxUnsigned`, `maxSigned`) are concrete functions and may share an overloaded name if explicitly declared as versions, or remain distinct named aliases. Uninstantiated `[T]` templates cannot be called directly via overload resolution. |
 | **Function Values & Lambdas** | Both concrete template instantiations (`maxUnsigned`) and type-bound method references (`Port.getOrDefault`) evaluate to standard Action function values (`fn(...) -> ...`). |
-| **Ownership & `ref` Tracking** | When a template is instantiated with a user-defined type or heap array (`T = Node` or `T = u32[]`), the monomorphized body undergoes full affine move/borrow checking just like any hand-written function. |
-| **Inline Functions** | `[T]` templates may be marked `inline` (`[T] inline T max(T left, T right)`), expanding directly at call sites of the concrete alias with zero call overhead. |
+| **Ownership & `ref` Tracking** | When a template is instantiated with a user-defined type (`T = Node`), the monomorphized body undergoes full affine move/borrow checking just like any hand-written function. |
+| **Inline Functions** | `[T]` templates may be marked `inline` (`inline [T] T max(T left, T right)`), expanding directly at call sites of the concrete alias with zero call overhead. |
 | **Compile-Time Evaluation** | Instantiations over constant expressions or `sizeof(T)` inside `[T]` bodies evaluate per concrete specialization. |
 | **Target Directives (`particle` / `llvm`)** | Instantiated templates compile identically across `action` (Particle assembly) and `action_llvm` (LLVM IR), including `u64`, `s64`, `f32`, and `f64` on LLVM. |
 
@@ -323,7 +325,7 @@ InterfaceDecl     := "pub"? "interface" IDENT "{" InterfaceMember* "}" ";"?
 InterfaceMember   := "pub"? Type IDENT ";"
                    | Type IDENT "(" ParamTypeList? ")" ";"
 
-TemplateFuncDecl  := "[" IdentList "]" "pub"? "inline"? ReturnType IDENT "(" ParamList? ")" Block
+TemplateFuncDecl  := "pub"? "inline"? "[" IdentList "]" ReturnType IDENT "(" ParamList? ")" Block
 
 TemplateBinding   := IDENT ("=" Type)?
 TemplateBindList  := TemplateBinding ("," TemplateBinding)*

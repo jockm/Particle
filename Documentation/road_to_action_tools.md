@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-746 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-748 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -752,5 +752,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-744 | (28 December 2026) A result of a small type (`u8`, `s8`, `u16`, `s16`) keeps its low bits, as a variable and a parameter do; it costs two instructions, only where the value may not fit |
 | AT-745 | (28 December 2026) The fields of an `Err` are read-only: they are given once, in `make` |
 | AT-746 | (28 December 2026) A reference that came with an `Err` is there once the error is tested and is none; the compiler checks it in the function called too, and `exists()` is needed only where that doesn't hold |
+| AT-747 | (29 December 2026) `pub`, `static` and `inline` come before a template's brackets: `pub inline [T] T max(T left, T right)` |
+| AT-748 | (29 December 2026) A template's type is never an array: it is a number, `bool`, `string`, an enum, a user-defined type or a function type, or an alias of one |
 
 No questions are open.

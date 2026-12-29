@@ -24,6 +24,12 @@ type Bag {
 
 type Op = fn(u32) -> u32;
 
+[T] T larger(T left, T right) {
+    if (left > right) return left;
+    return right;               // mark: larger
+}
+type largerByte = [T = u8] T larger(T, T);
+
 error NotFound {
     u32 line;
     Mode mode;
@@ -112,6 +118,7 @@ void main() {
     u64 wide = 0x123456789A;
     f32 half = 0.5;
     ref Point far = Point.create(x: 4);
+    small = largerByte(small, 66);
     v = rows(grid, b.names, b.more, few, true);
     if (total != 100) {         // mark: end
         trap(1);
