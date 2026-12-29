@@ -8,7 +8,7 @@
 
 **Author:** Particle & Parcore
 
-**Built so far:** template functions (section 4), tested on the Mac 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Generic types ([4.4](road_to_action_tools.md#44-generics) of the Road to Action Tools), tested on the Mac 29 December 2026; the guide's [3.19](action-language-guide.md#319-generic-types). Interfaces (section 3), built 29 December 2026; the guide's [3.21](action-language-guide.md#321-interfaces). Where a detail differs from the first text, it is corrected below: `pub`, `static` and `inline` come before the brackets (AT-747); `T` is never an array (AT-748); nothing in an interface is written `pub` (AT-760), and an interface can be made of others (AT-759).
+**Built so far:** template functions (section 4), tested on the Mac 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Generic types ([4.4](road_to_action_tools.md#44-generics) of the Road to Action Tools), tested on the Mac 29 December 2026; the guide's [3.19](action-language-guide.md#319-generic-types). Interfaces (section 3), tested on the Mac 29 December 2026; the guide's [3.21](action-language-guide.md#321-interfaces). Where a detail differs from the first text, it is corrected below: `pub`, `static` and `inline` come before the brackets (AT-747); `T` is never an array (AT-748); nothing in an interface is written `pub` (AT-760), and an interface can be made of others (AT-759).
 
 ## 1. Executive Summary & Design Philosophy
 

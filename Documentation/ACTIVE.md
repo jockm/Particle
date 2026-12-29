@@ -1,28 +1,27 @@
-# Active Step: AT 3.3, interfaces
+# Active Step: AT 3.4, the type switch
 
-Phase 3 of the Road to Action Tools (PM-755; road_to_generics.md, section 3; road_to_action_tools.md, 4.4 and 4.7).
+Phase 3 of the Road to Action Tools (PM-755; road_to_action_tools.md, 4.2 and 4.7; AT-716).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`interface Shape { u32 area(); }` names methods and fields, and a parameter, variable, field or array
-of type `Shape` holds a value of any user-defined type that has them. In both compilers, the language
-server, LLDB and the guide. The type switch on it is the next step (AT 3.4).
+`switch (x.kind) { case Binary b: ... default: ... }` and `x.kind == Binary`, on the type of a value of
+an interface, and the same `switch` on the kind of an `Err`. In both compilers, the language server,
+LLDB and the guide.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
-- A program without an interface compiles byte for byte as before (`make bench-action`).
+- A program without a type switch compiles byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-761, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-763, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [x] AT-758 (a type doesn't say that it fits), AT-759 (interfaces made of others), AT-760 (no `pub` in an interface)
-- [x] Interfaces as parameters, results, variables, fields and array elements; ownership
-- [x] Modules and dynamic libraries: the tables of methods there
-- [x] Error messages that name what is missing; the language server and LLDB
-- [x] Tests on both targets; the guide (3.21)
-- [ ] The tests on the Mac
+- [ ] Answers to AT-761 (what the name in a `case` can do) and AT-762 (`as` on an interface)
+- [ ] `x.kind == T` on an interface; `switch (x.kind)` on an interface and on an `Err`
+- [ ] The name in a `case`; `default` required; ownership
+- [ ] Error messages; the language server and LLDB
+- [ ] Tests on both targets, and across a dynamic library; the guide
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/InProgress/ThinServerWindowLayout.md): the user sends it.
