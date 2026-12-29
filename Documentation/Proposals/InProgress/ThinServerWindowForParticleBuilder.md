@@ -1,6 +1,6 @@
 # ThinServer 0.2.0 at `959a38a`: Steps 35 to 47 Checked, and What Is Left
 
-**Status:** Proposed (28 December 2026). Nothing here changes ThinServer from the Particle side.
+**Status:** Done in ThinServer `52bd0e6` (28 December 2026), and the shortcuts of step 53 in `c0a04d1`. See `ThinServerSessionsForParticleBuilder.md`. Nothing here changes ThinServer from the Particle side.
 **For:** [ThinServer](https://github.com/jockm/ThinServer), commit `959a38a`.
 **Goes with:** `particlebuilder_window.patch`, beside this file: ten tests, and a trial fix for nine of them. It applies to `959a38a` with `git apply`.
 **Before it:** `ThinServerFixesForParticleBuilder.md` (steps 35 to 47).

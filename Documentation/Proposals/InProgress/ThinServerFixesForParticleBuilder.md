@@ -1,6 +1,6 @@
 # ThinServer 0.2.0: What ParticleBuilder Still Needs
 
-**Status:** Proposed (28 December 2026). Nothing here changes ThinServer from the Particle side.
+**Status:** Done in ThinServer, and checked. `c0a04d1` has all of it (28 December 2026). Nothing here changes ThinServer from the Particle side.
 **For:** [ThinServer](https://github.com/jockm/ThinServer) 0.2.0, commit `7455e3d`.
 **Goes with:** `ThinServerForParticleBuilder.md`, called "the proposal" here. Its rules are what these steps measure against. The numbers go on from ThinServer's own steps, which end at 34.
 

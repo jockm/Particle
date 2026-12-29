@@ -190,7 +190,7 @@ ThinServer is another team's work, so each of these is a proposal to them, not a
 
 **The document for them** is [ThinServer Additions for ParticleBuilder](Proposals/InProgress/ThinServerForParticleBuilder.md): steps 20 to 29, with the messages, the rules and the tests. It goes with [ThinServer Window Layout](Proposals/InProgress/ThinServerWindowLayout.md). This section says why each thing is needed.
 
-**Where it stands (28 December 2026):** ThinServer 0.2.0 (`959a38a`) has all the messages, loses no edits, and keeps the layout. Its window still ignores the mouse in the editor. What is left is in [Steps 35 to 47 Checked](Proposals/InProgress/ThinServerWindowForParticleBuilder.md), steps 48 to 53, with a patch. Before it: [steps 35 to 47](Proposals/InProgress/ThinServerFixesForParticleBuilder.md). The "Today" columns below are from before 0.2.0.
+**Where it stands (28 December 2026):** ThinServer 0.2.0 (`c0a04d1`) has all of steps 11 to 55, checked on Linux by running it. Nothing is left on our list for ThinServer. Still to do for phase 1: a look at it on a real screen, on macOS and Windows, and the small test client. What was checked is in the proposals: [steps 35 to 47](Proposals/InProgress/ThinServerFixesForParticleBuilder.md), [steps 48 to 53](Proposals/InProgress/ThinServerWindowForParticleBuilder.md), and [steps 54 and 55](Proposals/InProgress/ThinServerSessionsForParticleBuilder.md). The "Today" columns below are from before 0.2.0.
 
 ### 5.1 The earlier proposal
 
@@ -309,7 +309,7 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 | Phase | Work | Needs first | Done when |
 |---|---|---|---|
 | 0 | **Agree.** **Done** (28 December 2026): PB-1 to PB-8 are answered, and the ThinServer team has taken the proposal (section 5) | Nothing | The ThinServer team has agreed to the editor, the docking and the context menus |
-| 1 | **ThinServer's additions** (5.1, 5.2), by the ThinServer team. Under way: steps 11 to 47 are in, and steps 48 to 53 are left (section 5) | Phase 0 | A small test client edits `kernel.act` in the code editor, with no difference between the two copies after a scripted hour of typing and lost messages. In the same client, views are moved, stacked and split, by dragging and from the menu, and the layout comes back after a restart |
+| 1 | **ThinServer's additions** (5.1, 5.2), by the ThinServer team. Steps 11 to 55 are in. The test client is left (section 5) | Phase 0 | A small test client edits `kernel.act` in the code editor, with no difference between the two copies after a scripted hour of typing and lost messages. In the same client, views are moved, stacked and split, by dragging and from the menu, and the layout comes back after a restart |
 | 2 | **The window, files and editing**, on macOS and Linux: the ThinServer client, the project, the file tree, tabs, editing, saving; the layout and its menus (4.5, level 1) | AT 2, 3, 4 and 5; phase 1; gaps 2 and 3 | ParticleBuilder is used to change a file of its own source, and opens again with the layout it was left in |
 | 3 | **Highlighting and finding:** the six languages; find, replace and find in files | Phase 2 | Every source in the repository is coloured without an error, and typing in `kernel.act` stays smooth |
 | 4 | **Building and running** for all targets: `action build`, the problems list, the output, psim | AT 4; gap 2; phase 2 | A program for each target of 2.1 is built and run from ParticleBuilder, and its files equal the command line's |
