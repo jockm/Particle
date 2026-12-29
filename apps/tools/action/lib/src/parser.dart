@@ -1486,9 +1486,27 @@ class Parser {
       final startExpr = parseExpr();
       consume('OP_RANGE', '..');
       final endExpr = parseExpr();
+      // a..b: step, or a..b: -step to count down (AT-749): the sign written
+      // here is the direction
+      AstNode? step;
+      Token? minus;
+      if (peek().val == ':') {
+        consume();
+        minus = match('-');
+        final at = peek();
+        step = minus == null ? parseLogicalOr() : parsePostfix();
+        step.loc ??= at.loc;
+        if (minus != null && peek().val != ')') {
+          throw CompileError("${minus.loc}: after the '-' of a step comes one value; put brackets around "
+              "more than that, as in '-(a + b)'");
+        }
+      }
       consume('PUNCT', ')');
       final body = _in(_FrameKind.loop, parseStatement);
-      return ForRangeNode(varType, varName, startExpr, endExpr, body)..enumName = varEnum;
+      return ForRangeNode(varType, varName, startExpr, endExpr, body)
+        ..enumName = varEnum
+        ..stepExpr = step
+        ..isDown = minus != null;
     }
 
     if (tok.val == 'while') {

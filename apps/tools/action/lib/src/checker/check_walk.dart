@@ -259,11 +259,59 @@ extension _CheckWalk on Checker {
       _breakDepth++;
       _checkExpr(stmt.startExpr);
       _checkExpr(stmt.endExpr);
+      _checkRange(stmt);
       _flowDepth++;
       _checkStmt(stmt.body);
       _flowDepth--;
       _breakDepth--;
     }
+  }
+
+  /// The numbers and the step of a `for` loop (AT-749, AT-750).
+  void _checkRange(ForRangeNode loop) {
+    final step = loop.stepExpr;
+    final start = _tryConst(loop.startExpr)?.value, end = _tryConst(loop.endExpr)?.value;
+    if (step != null) {
+      _checkExpr(step);
+      final (t, isPtr) = _getExprType(step);
+      final ct = cleanName(t);
+      final isWhole = const {'u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64'}.contains(ct);
+      if (_kindOf(step) != _Kind.scalar || isPtr || !isWhole || step is VarAccessNode && cleanName(typeOf(step.name).name) == 'bool') {
+        throw CompileError('the step of a for loop is a whole number').at(step.loc);
+      }
+      loop.stepSigned = _isSignedName(ct);
+      final c = _tryConst(step)?.value;
+      if (c != null) {
+        if (c.sign <= 0) {
+          throw CompileError(c.sign == 0
+                  ? 'the step of a for loop is more than 0'
+                  : loop.isDown
+                      ? "the step of a for loop is more than 0, not $c: the '-' in the loop says that it counts down"
+                      : "the step of a for loop is more than 0; to count down, write the '-' in the loop: "
+                          "': -${-c}'")
+              .at(step.loc);
+        }
+        if (c.bitLength > 32) throw CompileError('the step $c is too large').at(step.loc);
+        loop.stepConst = c.toInt();
+      }
+      if (start != null && end != null && (loop.isDown ? start < end : start > end)) {
+        throw CompileError("this loop never runs: it counts ${loop.isDown ? 'down' : 'up'} from $start to $end")
+            .at(step.loc);
+      }
+    }
+    // A small variable: the range is cut to the numbers its type holds
+    final small = cleanName(loop.varType) == 'bool' ? null : _smallRanges[cleanName(loop.varType)];
+    if (small == null) return;
+    bool mayPass(AstNode e, BigInt? c) {
+      if (c == null) return !_fitsSmall(e, cleanName(loop.varType));
+      if (c >= BigInt.from(small.$1) && c <= BigInt.from(small.$2 + 1)) return false;
+      throw CompileError("$c is past what '${sourceName(loop.varName)}', a '${cleanName(loop.varType)}', holds: "
+              "its loop goes from ${small.$1} to ${small.$2}, the range ${small.$1}..${small.$2 + 1} at most")
+          .at(e.loc ?? loop.loc);
+    }
+
+    loop.cutStart = mayPass(loop.startExpr, start);
+    loop.cutEnd = mayPass(loop.endExpr, end);
   }
 
   /// A local declaration statement.

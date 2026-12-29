@@ -644,9 +644,27 @@ class ForRangeNode extends AstNode {
   AstNode endExpr;
   AstNode body;
 
-  /// The loop variable and its end value as locals, made once.
+  /// `a..b: step`, and `a..b: -step`, which [isDown] says. It has the numbers
+  /// from the low end up to, not including, the high end in both directions
+  /// (AT-749). Null for a step of 1.
+  AstNode? stepExpr;
+  bool isDown = false;
+
+  /// Set by the checker: the step, when it is a constant; whether the step's
+  /// type is signed; and whether the start and the end may be past what a
+  /// small variable holds, and are cut to that.
+  int? stepConst;
+  bool stepSigned = false;
+  bool cutStart = false;
+  bool cutEnd = false;
+
+  /// The loop variable, its end value and its step as locals, made once.
   late final VarDeclNode loopVar = VarDeclNode(varType, false, varName)..loc = loc;
-  late final VarDeclNode loopEnd = VarDeclNode('u32', false, loopEndName(varName))..loc = loc;
+  late final VarDeclNode loopEnd = VarDeclNode(
+      const {'u64', 's64'}.contains(varType) ? varType : 'u32', false, loopEndName(varName))
+    ..loc = loc;
+  bool get stepInLocal => stepExpr != null && stepExpr is! IntLitNode;
+  late final VarDeclNode loopStep = VarDeclNode('u32', false, loopStepName(varName))..loc = loc;
   ForRangeNode(
       this.varType, this.varName, this.startExpr, this.endExpr, this.body);
 }
@@ -845,6 +863,9 @@ String lenName(String array, [int k = 0]) => k == 0 ? '$array~len' : '$array~len
 
 /// The hidden variable holding the end of the range loop over [loopVar].
 String loopEndName(String loopVar) => '$loopVar~end';
+
+/// The hidden variable holding that loop's step, when it isn't a constant.
+String loopStepName(String loopVar) => '$loopVar~step';
 
 class CallNode extends AstNode {
   String name;
@@ -1057,6 +1078,7 @@ AstNode rewriteTree(AstNode node, AstNode Function(AstNode n) f, {bool intoLambd
     case ForRangeNode():
       node.startExpr = r(node.startExpr);
       node.endExpr = r(node.endExpr);
+      node.stepExpr = ro(node.stepExpr);
       node.body = r(node.body);
     case TupleReturnNode():
       list(node.exprs);

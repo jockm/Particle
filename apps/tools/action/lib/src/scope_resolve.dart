@@ -357,11 +357,13 @@ class _FunctionScopes {
     } else if (node is ForRangeNode) {
       _expr(node.startExpr);
       _expr(node.endExpr);
+      _expr(node.stepExpr);
       _inBlock(node, () {
         node.varName = _declare(node.varName, node.loc);
         _scope.decls
           ..add(node.loopVar)
           ..add(node.loopEnd);
+        if (node.stepInLocal) _scope.decls.add(node.loopStep);
         _body(node.body);
       });
     } else if (node is SwitchNode) {

@@ -1,0 +1,138 @@
+// Steps in for loops, and loops that count down (AT 3.1b; the guide's 3.6).
+// A range has its low end and not its high end, in both directions.
+
+u32 calls;
+u32 three() { calls++; return 3; }
+
+// The numbers of a loop, one after the other, as a sum that knows their order
+u32 mix(u32 sum, u32 x) { return sum * 31 + x + 1; }
+
+[T] u32 up(T from, T to, u32 by) {
+    u32 sum = 0;
+    for (T i : from..to: by) sum = mix(sum, u32(i));
+    return sum;
+}
+[T] u32 down(T from, T to, u32 by) {
+    u32 sum = 0;
+    for (T i : from..to: -by) sum = mix(sum, u32(i));
+    return sum;
+}
+type upWord = [T = u32] u32 up(T, T, u32);
+type downWord = [T = u32] u32 down(T, T, u32);
+type upSigned = [T = s32] u32 up(T, T, u32);
+type downSigned = [T = s32] u32 down(T, T, u32);
+type upByte = [T = u8] u32 up(T, T, u32);
+type downSmall = [T = s8] u32 down(T, T, u32);
+
+u32 total(u32 a[]) {
+    u32 sum = 0;
+    for (u32 i : a.len..0: -1) sum = mix(sum, a[i]);
+    return sum;
+}
+
+u32 bytes(u32 to) {
+    u32 n = 0;
+    for (u8 i : 0..to) n++;
+    return n;
+}
+
+void main() {
+    // Constants
+    u32 sum = 0;
+    for (u32 i : 0..14: 2) sum = mix(sum, i);
+    u32 want = 0;
+    u32 seven[7] = {0, 2, 4, 6, 8, 10, 12};
+    for (u32 i : 0..7) want = mix(want, seven[i]);
+    if (sum != want) trap(15);
+    if (upWord(0, 14, 2) != want || upWord(0, 13, 2) != want || upSigned(0, 13, 2) != want) trap(15);
+
+    // Down: 12, 9, 6, not 15, and not 3, which is below 4
+    sum = 0;
+    for (u32 i : 15..4: -3) sum = mix(sum, i);
+    if (sum != mix(mix(mix(0, 12), 9), 6)) trap(15);
+    if (downWord(15, 4, 3) != sum || downSigned(15, 4, 3) != sum) trap(15);
+    sum = 0;
+    for (u32 i : 4..0: -1) sum = mix(sum, i);
+    if (sum != mix(mix(mix(mix(0, 3), 2), 1), 0) || downWord(4, 0, 1) != sum) trap(15);
+
+    // Backwards through an array, and through an empty one
+    u32 a[3] = {5, 6, 7};
+    if (total(a) != mix(mix(mix(0, 7), 6), 5)) trap(15);
+    if (total(a[0..0]) != 0) trap(15);
+
+    // Not once
+    if (upWord(5, 5, 1) != 0 || upWord(6, 5, 1) != 0 || downWord(5, 5, 1) != 0 || downWord(5, 6, 1) != 0) trap(15);
+    if (downWord(5, 3, 3) != 0) trap(15);
+
+    // Negative numbers
+    s32 minus5 = -5;
+    s32 minus1 = -1;
+    s32 minus100 = -100;
+    if (upSigned(-5, 3, 4) != mix(mix(0, u32(minus5)), u32(minus1))) trap(15);
+    if (downSigned(3, -5, 4) != mix(mix(0, u32(minus1)), u32(minus5))) trap(15);
+    s32 low = -3;
+    s32 count = 0;
+    for (s32 i : 3..low: -2) count += i;
+    if (count != 1 - 1 - 3) trap(15);
+
+    // The variable never wraps
+    if (upWord(0xFFFFFFF0, 0xFFFFFFFF, 10) != mix(mix(0, 0xFFFFFFF0), 0xFFFFFFFA)) trap(15);
+    if (upWord(1, 0xFFFFFFFF, 0x80000000) != mix(mix(0, 1), 0x80000001)) trap(15);
+    if (downWord(10, 0, 4) != mix(mix(0, 6), 2)) trap(15);
+    if (upSigned(0x7FFFFFF0, 0x7FFFFFFF, 10) != mix(mix(0, 0x7FFFFFF0), 0x7FFFFFFA)) trap(15);
+    if (upByte(0, 250, 100) != mix(mix(mix(0, 0), 100), 200)) trap(15);
+    if (downSmall(100, -128, 100) != mix(mix(0, 0), u32(minus100))) trap(15);
+    sum = 0;
+    for (u8 i : 0..250: 100) sum += i;
+    if (sum != 300) trap(15);
+
+    // All the numbers of a small type, up and down; a range past them is cut
+    u32 n = 0;
+    for (u8 i : 0..256) n += i;
+    if (n != 32640) trap(15);
+    n = 0;
+    for (u8 i : 256..0: -1) n = mix(n, i);
+    u32 m = 0;
+    for (u32 i : 256..0: -1) m = mix(m, i);
+    if (n != m) trap(15);
+    s32 all = 0;
+    for (s8 i : -128..128) all += i;
+    if (all != -128) trap(15);
+    if (bytes(300) != 256 || bytes(256) != 256 || bytes(7) != 7 || bytes(0) != 0) trap(15);
+
+    // The step is worked out once, before the loop
+    n = 0;
+    for (u32 i : 0..9: three()) n++;
+    if (n != 3 || calls != 1) trap(15);
+    u32 by = 2;
+    n = 0;
+    for (u32 i : 10..0: -(by + 1)) { n = mix(n, i); by = 50; }
+    if (n != mix(mix(mix(0, 7), 4), 1)) trap(15);
+
+    // continue, break, and a body that changes the variable
+    n = 0;
+    for (u32 i : 20..0: -5) {
+        if (i == 10) continue;
+        n = mix(n, i);
+        if (i == 5) break;
+    }
+    if (n != mix(mix(0, 15), 5)) trap(15);
+    n = 0;
+    for (u32 i : 0..20: 5) {
+        if (i == 5) continue;
+        if (i == 10) i = 14;
+        n = mix(n, i);
+    }
+    if (n != mix(mix(mix(0, 0), 14), 19)) trap(15);
+    n = 0;
+    for (u32 i : 0..10: by) { i = 100; n++; }
+    if (n != 1) trap(15);
+
+    // Loops in loops
+    n = 0;
+    for (u32 y : 6..0: -2) {
+        for (u32 x : 0..6: 3) n = mix(n, y * 10 + x);
+    }
+    if (n != mix(mix(mix(mix(mix(mix(0, 40), 43), 20), 23), 0), 3)) trap(15);
+    trap(0);
+}

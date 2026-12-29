@@ -215,7 +215,18 @@ void main() {
 
 A few things to know:
 
-- `for` only counts **upward by 1**, and its upper bound is **exclusive**. The bound is evaluated once, before the first iteration.
+- A range has its low end and **not its high end**: `0..8` is 0 to 7. Both ends are evaluated once, before the first iteration.
+- `for` counts up by 1. A second `:` gives another step, and a minus sign there counts **down**:
+
+  ```c
+  void main() {
+      u32 a[5];
+      for (u32 i : 0..10: 2) { }          // 0, 2, 4, 6, 8
+      for (u32 i : a.len..0: -1) { }      // 4, 3, 2, 1, 0: every index of a, backwards
+  }
+  ```
+
+  The high end isn't one of the numbers in that direction either, so `a.len..0: -1` starts at the last index.
 - Each `case` ends with an **implicit `break`**. To fall through into the next case, end the case with `continue`. `break` still leaves the `switch` early.
 - `continue` in a loop goes to the next iteration. Directly inside a `switch` case (even one inside a loop) it means "fall through". `continue` in the last case simply leaves the `switch`.
 - `case` labels can be any integer constant: a literal, a character, a `const`, an `enum` member, or a constant expression.
@@ -1190,6 +1201,10 @@ Every error is printed as `action: error: …`. A message about the program star
 | `'…' is a template; make a function of it first` | A template was called or used as a value. Give it a `type` line (see [3.18](#318-templates)); the message shows one. |
 | `the template is '…', not '…'` | The part of an alias after the brackets isn't the template's result, name and parameter types. |
 | `… (in '…', template '…' with T = …, at …)` | The error is in a template's code, for the function named: the code doesn't work for that type. |
+| `the step of a for loop is more than 0` | A step of 0, or a negative one. To count down, write the `-` in the loop: `10..0: -2`. |
+| `after the '-' of a step comes one value` | Put brackets around the whole step: `-(a + b)`. |
+| `this loop never runs: it counts …` | The range and the step go in different directions. |
+| `… is past what '…', a '…', holds` | The range of a `for` loop is larger than its variable's type. |
 | `no source files are built for …` | Every file named has a build directive that leaves it out for this compiler (see [2.11](#211-code-for-both-targets)). |
 | `//act:build …` | A build directive that is misplaced, repeated, malformed, names something unknown or can never be true. |
 | `variable '…' is already declared in this block` | Two declarations of one name in the same block. An inner block may reuse the name. |
@@ -2171,7 +2186,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 | Declaration | see [3.4](#34-declarations) |
 | If | `if (cond) stmt` or `if (cond) stmt else stmt` |
 | While | `while (cond) stmt` |
-| Range for | `for (Type var : start..end) stmt` |
+| Range for | `for (Type var : start..end) stmt`, `for (Type var : start..end: step) stmt` or `for (Type var : start..end: -step) stmt` |
 | Switch | `switch (expr) stmt` |
 | Case label | `case CONST:` or `default:` (only inside a switch body) |
 | Break | `break;` (exits the innermost loop or switch) |
@@ -2188,7 +2203,13 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 
 **`x++;` and `x--;`** add 1 to a number and take 1 from it, as in Go. `x` is a variable, a field or an array element of an integer type (or, with LLVM, a floating-point one), and it wraps as with `x += 1;`. An index in it is evaluated once. On a `bool`, an array, a string, a value of a user-defined type, a reference or a function value they are errors. They are statements: `a[i++] = 1;` and `y = x++;` are errors, and so is `++x;`. Two minus signs before a value are still a subtraction: `a--b` is `a - (-b)`.
 
-**Range `for`:** `var` is declared by the loop header and must have a type. It starts at `start` and the body runs while `var < end`, compared signed if `var` has a signed type. `end` is evaluated **once**, before the loop starts. After each pass, `var` increases by 1. The body may change `var`.
+**Range `for`:** `var` is declared by the loop header and must have a type. It starts at `start` and the body runs while `var < end`, compared signed if `var` has a signed type. `end` and the step are evaluated **once**, before the loop starts. After each pass, `var` increases by the step, or by 1 without one. The body may change `var`.
+
+- **Counting down:** a `-` before the step says so, and only that `-` does. A range has its low end and never its high end, in both directions. So the step is taken *before* each pass, and the loop goes on while a whole step fits: `15..4: -3` is 12, 9, 6, and `n..0: -4` is the first index of each block of 4, from the last block to the first (when `n` is a multiple of 4).
+- **After the `-` comes one value:** `-amount`, `-a.len`, `-(a + b)`. `-a + b` is an error.
+- **The step is more than 0.** A constant that isn't, is an error. A variable is checked before the loop starts, and one that is 0 or negative stops the program as a failed bounds check does (`TRAP 15`, and not with `-fno-bounds-check`).
+- **A loop never wraps.** `for (u8 i : 0..250: 100)` is 0, 100, 200. A range of a small variable (`u8`, `s8`, `u16`, `s16`) is cut to the numbers its type holds: with `n` 300, `for (u8 i : 0..n)` is 0 to 255. A constant past them is an error; `0..256` is all of a `u8`.
+- With a step, a range of constants in the wrong direction, such as `0..10: -1`, is an error, because the loop would never run.
 
 **Switch:** each `case` label is a constant expression. Control jumps to the matching label, or to `default:` if none matches, or past the switch if there is no `default`. Each case ends with an implicit `break`. A `continue` that is directly inside the switch (not inside a loop within it) jumps to the next case label in source order, or out of the switch from the last case. `break` leaves the switch.
 

@@ -168,6 +168,9 @@ extension _LlvmStatements on LlvmGen {
       if (!_terminated) _br(head);
       _body.add('$endB:');
       _terminated = false;
+    } else if (stmt is ForRangeNode &&
+        (stmt.stepExpr != null || _smallRanges.containsKey(cleanName(stmt.varType)))) {
+      _genSteppedFor(stmt);
     } else if (stmt is ForRangeNode) {
       final head = _newBlock('for');
       final bodyB = _newBlock('for.body');
@@ -175,10 +178,10 @@ extension _LlvmStatements on LlvmGen {
       final endB = _newBlock('for.end');
       final vt = typeOf(stmt.varName);
       _store(_slots[stmt.varName]!, _expr(stmt.startExpr), vt.name, false);
-      _store(_slots[loopEndName(stmt.varName)]!, _expr(stmt.endExpr), 'u32', false);
+      _store(_slots[loopEndName(stmt.varName)]!, _expr(stmt.endExpr), stmt.loopEnd.typeName, false);
       _startBlock(head);
       final i = _load(_slots[stmt.varName]!, vt.name, false);
-      final end = _load(_slots[loopEndName(stmt.varName)]!, 'u32', false);
+      final end = _load(_slots[loopEndName(stmt.varName)]!, stmt.loopEnd.typeName, false);
       final ty = i.ty == 'i64' ? 'i64' : 'i32';
       final signed = _isSignedName(cleanName(stmt.varType));
       final c = _val('icmp ${signed ? 'slt' : 'ult'} $ty ${_conv(i, ty).v}, ${_conv(end, ty).v}');
@@ -197,6 +200,71 @@ extension _LlvmStatements on LlvmGen {
       _terminated = false;
     }
     // AsmNode (rejected by the checker), VerifyNode: nothing to generate
+  }
+
+  /// A `for` loop with a step, one that counts down, or one with a small
+  /// variable. A pass follows only when the whole step fits before the end, so
+  /// the variable never wraps:
+  ///
+  ///   up:   i < end at the start; then i < end and end - i > step
+  ///   down: i >= end and i - end >= step, before every pass, as the high end
+  ///         isn't one of its numbers (AT-749)
+  void _genSteppedFor(ForRangeNode stmt) {
+    final bodyB = _newBlock('for.body');
+    final stepB = _newBlock('for.step');
+    final endB = _newBlock('for.end');
+    final vt = typeOf(stmt.varName).name;
+    final ct = cleanName(stmt.varType);
+    final signed = _isSignedName(ct);
+    final ty = const {'u64', 's64'}.contains(ct) ? 'i64' : 'i32';
+    String less(String a, String b, {bool orSame = false}) =>
+        _val('icmp ${signed ? 's' : 'u'}l${orSame ? 'e' : 't'} $ty $a, $b');
+    // A small variable's range is cut to the numbers its type holds
+    String cut(String v, bool may) {
+      if (!may) return v;
+      final (low, high) = _smallRanges[ct]!;
+      v = _val('select i1 ${less('${high + 1}', v)}, $ty ${high + 1}, $ty $v');
+      return signed ? _val('select i1 ${less(v, '$low')}, $ty $low, $ty $v') : v;
+    }
+
+    final start = cut(_conv(_expr(stmt.startExpr), ty).v, stmt.cutStart);
+    final end = cut(_conv(_expr(stmt.endExpr), ty).v, stmt.cutEnd);
+    var step = '${stmt.stepConst ?? 1}';
+    if (stmt.stepExpr != null && stmt.stepConst == null) {
+      final s = _expr(stmt.stepExpr!);
+      if (boundsCheck) {
+        final ok = _val('icmp ${stmt.stepSigned ? 'sgt' : 'ne'} ${s.ty} ${s.v}, 0');
+        _checksStep = true;
+        _failUnless(ok, 'step', ['ptr ${_stringConst(_where)}']);
+      }
+      step = _conv(s, ty).v;
+    }
+    // Whether there is a pass after [i], and its number
+    void next(String i) {
+      final near = stmt.isDown ? less(end, i, orSame: true) : less(i, end);
+      final left = _val('sub $ty ${stmt.isDown ? '$i, $end' : '$end, $i'}');
+      final fits = _val('icmp ${stmt.isDown ? 'uge' : 'ugt'} $ty $left, $step');
+      final more = _val('and i1 $near, $fits');
+      final n = _val('${stmt.isDown ? 'sub' : 'add'} $ty $i, $step');
+      _store(_slots[stmt.varName]!, _V(n, ty, signed), vt, false);
+      _terminator('br i1 $more, label %$bodyB, label %$endB');
+    }
+
+    if (stmt.isDown) {
+      next(start);
+    } else {
+      _store(_slots[stmt.varName]!, _V(start, ty, signed), vt, false);
+      _terminator('br i1 ${less(start, end)}, label %$bodyB, label %$endB');
+    }
+    _body.add('$bodyB:');
+    _terminated = false;
+    _flows.add(_LFlow.loop(endB, stepB));
+    _genStmt(stmt.body);
+    _flows.removeLast();
+    _startBlock(stepB);
+    next(_conv(_load(_slots[stmt.varName]!, vt, false), ty).v);
+    _body.add('$endB:');
+    _terminated = false;
   }
 
   /// The element types of an aggregate type `{ a, b }`.

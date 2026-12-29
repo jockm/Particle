@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-744. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-748 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-750 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -367,7 +367,7 @@ Dart, Java and C# switch on a type in the same way (`case IfStmt s:`); `.kind` m
 **Nothing else is needed, but these would help:**
 
 * `for (T x : array)` over the elements of an array or open array. Today it is `for (u32 i : 0..a.len)` and `a[i]`.
-* Counting down: `for (u32 i : n..0 by -1)` or similar. Today it is a `while`.
+* Counting down, and steps other than 1: **built** (AT 3.1b): `for (u32 i : n..0: -1)` (AT-749, AT-750; the guide's [3.6](action-language-guide.md#36-statements)).
 * A `string` slice that is still a string (today a slice of a string is a `u8[]`), so a scanner can hand out tokens without copying them.
 
 ### 4.8 Tuples of any size
@@ -754,5 +754,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-746 | (28 December 2026) A reference that came with an `Err` is there once the error is tested and is none; the compiler checks it in the function called too, and `exists()` is needed only where that doesn't hold |
 | AT-747 | (29 December 2026) `pub`, `static` and `inline` come before a template's brackets: `pub inline [T] T max(T left, T right)` |
 | AT-748 | (29 December 2026) A template's type is never an array: it is a number, `bool`, `string`, an enum, a user-defined type or a function type, or an alias of one |
+| AT-749 | (29 December 2026) A `for` loop may have a step after a second `:`, and a `-` written there counts down: `15..4: -3`. A range has its low end and never its high end, in both directions, so a loop down starts one step below the high end |
+| AT-750 | (29 December 2026) A step is more than 0: a constant that isn't is an error, and a variable is checked once, before the loop |
 
 No questions are open.

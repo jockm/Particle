@@ -212,6 +212,7 @@ class _ErrLowering {
       case ForRangeNode():
         s.startExpr = _expr(s.startExpr);
         s.endExpr = _expr(s.endExpr);
+        if (s.stepExpr != null) s.stepExpr = _expr(s.stepExpr!);
         s.body = _one(s.body);
       case SwitchNode():
         if (s.expr is MemberAccessNode && (s.expr as MemberAccessNode).member == 'kind' &&

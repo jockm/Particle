@@ -1,27 +1,23 @@
-# Active Step: AT 3.1, template functions
+# Active Step: AT 3.1b, steps in for loops
 
-Phase 3 of the Road to Action Tools (PM-755): generics (road_to_generics.md, section 4;
-road_to_action_tools.md, 4.4). The other steps are in ROADMAP.md.
+Phase 3 of the Road to Action Tools (PM-755; road_to_action_tools.md). The user's proposal, between
+AT 3.1 (template functions) and AT 3.2 (generic types). The other steps are in ROADMAP.md.
 
 ## Goal
-`[T] T max(T left, T right) { ... }` declares a template; `type maxByte = [T = u8] T max(T, T);`,
-`static Port.lookup = ...` and `Port.get = [Self, ...] ...` make functions of it. In both compilers,
-the language server and the guide.
+`for (u32 i : 0..14: 2)` counts by 2, and `for (u32 i : a.len..0: -1)` counts down (AT-749, AT-750;
+the guide's 3.6), in both compilers.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
-- A program that uses no template compiles byte for byte as before (`make bench-action`).
+- A program without the new form compiles byte for byte as before (`make bench-action`).
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- Questions: the Road to Action Tools' continue at AT-749, ParticleMan's at PM-766 (PM-713 open).
+- Questions: the Road to Action Tools' continue at AT-751, ParticleMan's at PM-766 (PM-713 open).
 
 ## Tasks
-- [x] AT-747: `pub`, `static` and `inline` before the brackets; AT-748: never an array
-- [x] Templates and their aliases in the parser and the package loader
-- [x] Error messages that name the alias and its types; a direct call of a template is an error
-- [x] The language server: hover and go to definition
-- [x] Tests in `apps/act`, unit tests, a line in `make lldb-tests`, the guide (3.18)
-- [x] Found on the way: a field that isn't there, `.len` of a number, and a number given for an array or a string are errors
+- [x] The step and the `-` in the parser and the checker; the loops in both compilers, which never wrap
+- [x] A small loop variable's range is cut to its type, the same in both compilers (`0..256` on a `u8` never ended with LLVM)
+- [x] `apps/act/test_for_steps.act`, unit tests, the guide
 - [ ] Test on the Mac
 
 ## Current State / Blockers
