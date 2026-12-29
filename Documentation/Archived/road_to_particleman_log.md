@@ -127,6 +127,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: `f().len` crashed, a returned global record was wrong on Particle, and `ref string[] f()` could return nothing.
 - **AT 3.2b - Loops over containers (29 Dec 2026):** `for (T x : a)` and `for (K k, T x : a)` walk arrays, slices, strings, and types with `iterBegin`, `iterNext`, `iterValue` and `iterKey` (AT-754 to AT-757; the guide's 3.20). The loop keeps the place, so there is no iterator on the heap.
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: `.len` of a row of a fixed array, a fixed array given to an `inline` function on Particle, and returning an element of a local array is an error.
+- **AT 3.3 - Interfaces (29 Dec 2026):** `interface Shape { u32 area(); }`: a value of any user-defined type with its methods and fields can be given to it (AT-758), an interface can be made of others (AT-759), and nothing in one is `pub` (AT-760); the guide's 3.21. A value is two words, the reference and the type's table; LLDB shows the real type.
+  Key results: all tests PASS on the Mac; no program that compiled before gives other code. It works across dynamic libraries, and module tables need no relocations. Fixed on the way: `A a = h[1].one;` for an array of the function itself.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
