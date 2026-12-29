@@ -1,11 +1,7 @@
-# llvm/lib/Target/Particle/CMakeLists.txt (TableGen part)
+# llvm/lib/Target/Particle/CMakeLists.txt
 #
 # Target LLVM version: 23.1.5
-# Also needed outside this directory (see llvm/patches/ in Phase 2):
-#   * add "Particle" to LLVM_EXPERIMENTAL_TARGETS_TO_BUILD at configure time
-#   * add `particle` to Triple::ArchType (llvm/include/llvm/TargetParser/Triple.h
-#     and llvm/lib/TargetParser/Triple.cpp)
-#   * add EM_PARTICLE and R_PARTICLE_* relocations to BinaryFormat/ELF.h
+# See llvm/patches/README.md for the minimal edits needed in the LLVM tree.
 
 add_llvm_component_group(Particle)
 
@@ -24,4 +20,9 @@ tablegen(LLVM ParticleGenSubtargetInfo.inc       -gen-subtarget)
 
 add_public_tablegen_target(ParticleCommonTableGen)
 
-# add_llvm_target(ParticleCodeGen ...C++ sources...) goes here in Phase 2.
+add_subdirectory(AsmParser)
+add_subdirectory(Disassembler)
+add_subdirectory(MCTargetDesc)
+add_subdirectory(TargetInfo)
+
+# add_llvm_target(ParticleCodeGen ...C++ sources...) is added in Phase 3.

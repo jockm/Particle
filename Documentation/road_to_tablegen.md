@@ -523,9 +523,9 @@ Important POSIX gaps to document honestly in the wrapper:
   - [x] Add `MBOX`, `RETI`, `EI`, `DI`, `WAIT`, `HALT`, `CPUINFO`.
   - [x] Fix `JTBL`, `LLVMTrapVector`, and `CAPS0` subtarget features.
   - [x] Add `diff_opcodes.py` and pass `check_tablegen.sh`.
-- [ ] Phase 2: Minimal C++ backend + MC layer
-  - Target registration, `Triple::particle`, `EM_PARTICLE`.
-  - Assembler, disassembler, object writer, and `llvm-lit` MC round-trip tests.
+- [~] Phase 2: Minimal C++ backend + MC layer (sources written 29 Dec 2026; needs LLVM 23.1.5 source checkout to compile and run `llvm-mc` tests)
+  - Target registration notes and relocation list in `llvm/patches/README.md`.
+  - `TargetInfo`, `MCTargetDesc`, `AsmParser`, `Disassembler`, `ELFObjectWriter`, `InstPrinter`, `MCCodeEmitter`, `AsmBackend`, and `llvm/test/mc/` tests.
 - [ ] Phase 3: CodeGen + `lld` + `clang`
   - ISel lowering, frame lowering, branch relaxation, relocations.
   - `compiler-rt` basics (`i64`, soft mul/div, `memcpy`/`memset`).
