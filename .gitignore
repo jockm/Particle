@@ -95,3 +95,6 @@ coverage/
 .nyc_output/
 # This checkout's own make settings (local.mk.example is the template)
 local.mk
+
+# Generated TableGen outputs
+llvm/backend/gen/
