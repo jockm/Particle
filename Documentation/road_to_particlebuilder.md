@@ -48,7 +48,7 @@ An LLVM project is Action, with C files linked in, as `llbuild` does today (PB-4
 | **Source control** (git) | What has changed; the differences in a file; stage and unstage; commit; the history; switch and make branches; pull and push |
 | **Debugging** | Breakpoints by line; continue, pause, step into, over and out; the call stack; variables; memory and registers on Particle |
 
-**Later, not in the first version:** completion, hover, go to definition and rename (they need the language server, section 6); more refactorings (4.6); merging conflicts in a view of its own; views in windows of their own; plugins.
+**Later, not in the first version:** errors as you type, completion, go to definition and hover (4.7, phase 11); refactoring (4.6, phase 12); merging conflicts in a view of its own; views in windows of their own; plugins.
 
 ### 2.3 The project
 
@@ -158,7 +158,7 @@ The person decides where things go (PB-8). ParticleBuilder only gives a layout t
 |---|---|---|---|
 | **1, the minimum** | Move any view to the left, right or bottom; stack views in a place; split the editor to the right or down; drag tabs between places; drag the edges; hide and show a place | VS Code, Zed | Phase 2 can't start without it |
 | **2, the goal** | Drop any tab on any edge of any place, which splits it there, or on its middle, which stacks it. Files and views can be mixed | JetBrains, Eclipse | In phase 1 if the library below fits; otherwise later |
-| **3, later** | Pull a tab out into a window of its own | JetBrains, Eclipse | Phase 11 |
+| **3, later** | Pull a tab out into a window of its own | JetBrains, Eclipse | Phase 13 |
 
 ParticleBuilder describes the layout as splits and stacks from the start. So going from level 1 to level 2 changes ThinServer, and not ParticleBuilder.
 
@@ -226,6 +226,22 @@ It hasn't been tried yet. The first test is whether a rename leaves the output o
 * A change in more than one file is shown first, file by file, and any part can be left out. ThinServer's code editor can already show text that is read only, with colours and marks, so nothing new is needed from ThinServer.
 * One undo takes back the whole refactoring, in every file.
 * Files of a fetched module are never changed.
+
+### 4.7 Help while typing
+
+This comes right after the first complete version, on computers, as phase 11. The Action language server already does all four for VS Code, and ParticleBuilder runs the same one as another program. In this order:
+
+| | What it does | What the language server gives today |
+|---|---|---|
+| 1. **Errors as you type** | A line under the error in the text, a mark in the margin, and an entry in Problems | The compiler's first error and its warnings, 300 ms after typing pauses |
+| 2. **Completion** | A list at the cursor, after a `.` or a shortcut. Typing narrows it, the arrow keys move in it, Enter or Tab picks, Escape closes it | Fields, methods, names in scope, keywords, types and built-ins |
+| 3. **Go to definition** | From the editor's menu, or a shortcut; and back again | Everything a program declares, and the file of an `import` |
+| 4. **Hover** | A small box when the mouse rests on a name. For a call, its parameters | Types, function signatures, values, and the comment above a declaration |
+
+* **The list must not slow typing down.** Letters go into the text at once, as they do now. The list follows when the answer comes, and an answer for an older text isn't shown.
+* **ThinServer needs three new things** (gap 12): the list at the cursor, the small box, and the line under an error. Go to definition needs nothing new. The proposal to the ThinServer team is written when phase 11 comes near.
+* **On ParticleMan,** this waits for the language server in Action (AT 11), in phase 13.
+* **Assembly** has a language server too. What it can do is looked at when phase 11 starts.
 
 ---
 
@@ -303,10 +319,10 @@ These are in [ROADMAP.md](ROADMAP.md) already. ParticleBuilder adds nothing to t
 | **Phase 6b, part 2**: Action lines and variables in p4db | Debugging Particle programs by line | 6 |
 | **Phase 6b, part 3**: `debug` and the kernel's debugging calls (AT-743) | Debugging on a board, and on ParticleMan | 10 |
 | **Phase 7**: `pasm_lint` and `pasm` in Action | Building on ParticleMan: assembly | 9 |
-| **Phase 8**: `psim` in Action | Running a bare Particle program on ParticleMan. Not needed for ParticleMan's own programs | 11 |
+| **Phase 8**: `psim` in Action | Running a bare Particle program on ParticleMan. Not needed for ParticleMan's own programs | 13 |
 | **Phase 9**: `pbuild` and `action build` in Action | Building on ParticleMan | 9 |
 | **Phase 10**: the compiler in Action | Building on ParticleMan: Action | 9 |
-| **Phase 11**: the language servers in Action (optional there) | Completion, hover and errors as you type, on ParticleMan | 11 |
+| **Phase 11**: the language servers in Action (optional there) | Completion, hover and errors as you type, on ParticleMan | 13 |
 | **`NI_RESET` on the boards** (PM-715, a hardware task) | Stopping a program that ignores the stop. Without it the worker is lost until the board is reset, which will happen often in an IDE | 10 |
 
 Not needed: the LLVM back end in Action (phase 11), as ParticleMan can't link or run its output; preemption; and `action fmt`, though it would be a useful button.
@@ -341,6 +357,7 @@ Found while writing this. Each needs a place in a roadmap when this road starts.
 | 9 | **Git for ParticleMan** | Section 5.3 | ThinServer, then the kernel, PB phase 8 |
 | 10 | **Rename misses places, and doesn't check for clashes** | A rename can break another program or target (4.6) | Today's language server, `apps/tools/action_lsp`, or PB phase 12 |
 | 11 | **The compiler doesn't record where a piece of code ends, and leaves out comments** | Extracting and moving code need both (4.6) | Action Tools phase 10, when the front end is ported |
+| 12 | **ThinServer's code editor can't show a list at the cursor, a small box over the text, or a line under an error** | Completion, hover, and errors as you type (4.7) | A proposal to the ThinServer team, before PB phase 11 |
 
 Two limits to watch, not to change yet:
 
@@ -366,12 +383,14 @@ Each phase ends with something that runs and is tested. "AT" is the Road to Acti
 | 8 | **Resident: editing.** ParticleBuilder on ParticleMan: files, editing, highlighting, running programs, git through ThinServer | AT 6; gaps 5, 6 and 9; phases 3 and 5 | A file is edited, saved and committed from ParticleMan, in psim and on the Pano |
 | 9 | **Resident: building.** Assembly first (AT 7 and 9), then Action (AT 10) | AT 7, 9 and 10; phases 4 and 8 | A program is written, built and run on the Pano, with no development tools on another computer |
 | 10 | **Resident: debugging**, and debugging on a board from a computer | AT 6b part 3; gap 8; phases 6 and 9; `NI_RESET` wanted | The program of phase 9 is stopped at a line and stepped, from ParticleMan and from the Mac |
-| 11 | **Later, one at a time:** the language server's features (computers first); psim on ParticleMan; views in windows of their own (4.5, level 3) | AT 8, AT 11 | By need |
-| 12 | **Refactoring** (4.6): rename and "Same program" first (group A), then groups B, C and D | Phases 3, 4 and 5; the language server's features on computers (phase 11); gaps 10 and 11, the second for groups C and D | A `pub` name in `lib/` is renamed in every program and target that uses it, and each is the "Same program". A part of `kernel.act` is extracted to a function, and the ParticleMan tests pass |
+| 11 | **Help while typing** (4.7), on computers: errors as you type, completion, go to definition, hover | Phases 3 and 4; gaps 2 and 12 | All four are used to change ParticleBuilder's own source, and typing in `kernel.act` stays smooth with them on |
+| 12 | **Refactoring** (4.6): rename and "Same program" first (group A), then groups B, C and D | Phases 3, 4 and 5; phase 11; gaps 10 and 11, the second for groups C and D | A `pub` name in `lib/` is renamed in every program and target that uses it, and each is the "Same program". A part of `kernel.act` is extracted to a function, and the ParticleMan tests pass |
+| 13 | **Later, one at a time:** help while typing and refactoring on ParticleMan; psim on ParticleMan; views in windows of their own (4.5, level 3) | AT 8, AT 11 | By need |
 
 * **Phase 1 doesn't wait for Action.** It can start as soon as the ThinServer team agrees, so it is the best thing to start early.
 * **From phase 2 on, every change is also compiled for ParticleMan,** even before it can run there. Otherwise "one source" would be found not to be true in phase 8, when it is expensive.
-* **Phase 12 doesn't wait for phases 7 to 10.** Its groups A and B can also be added to today's language server at any time, and would then work in VS Code before ParticleBuilder exists. On ParticleMan, refactoring waits for the language server in Action (AT 11).
+* **Phases 11 and 12 don't wait for phases 7 to 10.** They can come right after phase 6, on computers.
+* **Part of phase 12 can come early.** Groups A and B can also be added to today's language server at any time, and would then work in VS Code before ParticleBuilder exists. On ParticleMan, refactoring waits for the language server in Action (AT 11), in phase 13.
 * **Phase 8 doesn't wait for the compiler** (AT 10). Until phase 9, a project edited on ParticleMan is built on the computer that holds its files.
 
 ### 8.1 The largest risks
