@@ -1,0 +1,147 @@
+package scan;
+
+// Going through a text a character at a time, for a lexer or a parser that is
+// written by hand (road_to_action_tools.md, 5.1; the guide's 2.14).
+//
+//   scan.Scanner s;
+//   s.start(text);
+//   s.skipSpace();
+//   if (s.ident(name)) ... else if (s.accept("=")) ...
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// A place in a text. line and column are counted from 1.
+pub type Place {
+    pub u32 at;
+    pub u32 line;
+    pub u32 column;
+}
+
+pub type Scanner {
+    string text[];
+    /// The place of the next character, and its line, counted from 1.
+    pub u32 at;
+    pub u32 line;
+    u32 lineStart;
+}
+
+pub void Scanner.destroy() {
+    if (this.text.exists()) this.text.destroy();
+}
+
+/// Starts at the beginning of text, of which it keeps a copy.
+pub void Scanner.start(string text) {
+    if (this.text.exists()) this.text.destroy();
+    this.text = text;
+    this.at = 0;
+    this.line = 1;
+    this.lineStart = 0;
+}
+
+/// The next character, without going past it; 0 at the end.
+pub u8 Scanner.peek() { return this.text[this.at]; }
+
+/// The one n places after it: ahead(0) is peek().
+pub u8 Scanner.ahead(u32 n) {
+    for (u32 i : this.at..this.at + n) {
+        if (this.text[i] == 0) return 0;
+    }
+    return this.text[this.at + n];
+}
+
+pub bool Scanner.atEnd() { return this.text[this.at] == 0; }
+
+/// The next character, and goes past it; 0 at the end, where it stays.
+pub u8 Scanner.next() {
+    u8 c = this.text[this.at];
+    if (c == 0) return 0;
+    this.at += 1;
+    if (c == '\n') {
+        this.line += 1;
+        this.lineStart = this.at;
+    }
+    return c;
+}
+
+/// The column of the next character, counted from 1.
+pub u32 Scanner.column() { return this.at - this.lineStart + 1; }
+
+/// Where the scanner is, for messages and to come back to.
+pub void Scanner.mark(Place place) {
+    place.at = this.at;
+    place.line = this.line;
+    place.column = this.column();
+}
+
+/// Goes back to a place that mark gave.
+pub void Scanner.back(Place place) {
+    this.at = place.at;
+    this.line = place.line;
+    this.lineStart = place.at + 1 - place.column;
+}
+
+/// Whether part comes next; if so, goes past it.
+pub bool Scanner.accept(string part) {
+    if (!this.isNext(part)) return false;
+    for (u32 i : 0..part.len) _ = this.next();
+    return true;
+}
+
+/// Whether part comes next.
+pub bool Scanner.isNext(string part) {
+    u32 i = 0;
+    while (part[i] != 0) {
+        if (this.text[this.at + i] != part[i]) return false;
+        i += 1;
+    }
+    return true;
+}
+
+/// Goes past spaces, tabs and ends of lines.
+pub void Scanner.skipSpace() {
+    while (strings.isSpace(this.peek())) _ = this.next();
+}
+
+/// Goes past spaces and tabs, and stays on the line.
+pub void Scanner.skipBlanks() {
+    while (this.peek() == ' ' || this.peek() == '\t') _ = this.next();
+}
+
+/// Goes to the end of the line, before its \n.
+pub void Scanner.skipLine() {
+    while (this.peek() != '\n' && this.peek() != 0) _ = this.next();
+}
+
+pub bool isIdentStart(u8 c) { return strings.isLetter(c) || c == '_'; }
+
+pub bool isIdentPart(u8 c) { return isIdentStart(c) || strings.isDigit(c); }
+
+/// A name comes next (a letter or _, and then digits too): goes past it, and
+/// puts it in name, cut short when it doesn't fit. False when none comes.
+pub bool Scanner.ident(string name[]) {
+    if (!isIdentStart(this.peek())) return false;
+    u32 from = this.at;
+    while (isIdentPart(this.peek())) _ = this.next();
+    u32 n = 0;
+    while (from + n < this.at && n + 1 < name.capacity) {
+        name[n] = this.text[from + n];
+        n += 1;
+    }
+    if (n + 1 < name.capacity) name[n] = 0;
+    return true;
+}
+
+/// Reads a number that starts with a digit, as strings.toU64 does: 12, 0xFF,
+/// 0b101, 1_000. Goes past all its letters and digits, also when they are no
+/// number.
+pub (u64, Err) Scanner.number() {
+    u32 from = this.at;
+    while (isIdentPart(this.peek())) _ = this.next();
+    string text[] = strings.copy(this.text, from, this.at);
+    (u64 v, Err e) = strings.toU64(text);
+    text.destroy();
+    return (v, e);
+}
+
+/// The text from place from up to where the scanner is, as a heap string.
+pub string[] Scanner.since(u32 from) { return strings.copy(this.text, from, this.at); }

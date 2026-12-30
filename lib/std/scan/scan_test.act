@@ -1,0 +1,74 @@
+package scan;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testWords(testing.T t) {
+    Scanner s;
+    s.start("let _x1 = 0x1F;\n  y");
+    string name[8];
+    t.expect(s.ident(name), "a name");
+    t.equal(name, "let", "let");
+    t.expect(!s.ident(name), "a space is no name");
+    s.skipBlanks();
+    u32 from = s.at;
+    t.expect(s.ident(name), "another");
+    t.equal(name, "_x1", "_x1");
+    s.skipSpace();
+    t.expect(!s.accept("=="), "no ==");
+    t.expect(s.accept("="), "=");
+    string all[] = s.since(from);
+    t.equal(all, "_x1 =", "since");
+    all.destroy();
+    s.skipSpace();
+    (u64 v, Err e) = s.number();
+    t.expect(e.ok(), "a number");
+    t.equal(v, 31, "0x1F");
+    t.expect(s.peek() == ';' && s.ahead(0) == ';' && s.ahead(1) == '\n' && s.ahead(99) == 0, "ahead");
+    t.equal(s.column(), 15, "column");
+    s.skipLine();
+    t.equal(s.line, 1, "the end of the line");
+    s.skipSpace();
+    t.equal(s.line, 2, "line");
+    t.equal(s.column(), 3, "column in it");
+    t.expect(s.next() == 'y' && s.atEnd() && s.next() == 0 && s.atEnd(), "the end");
+    s.destroy();
+}
+
+void testMark(testing.T t) {
+    Scanner s;
+    s.start("ab\ncd\nef");
+    s.skipLine();
+    _ = s.next();
+    _ = s.next();
+    Place place;
+    s.mark(place);
+    t.expect(place.at == 4 && place.line == 2 && place.column == 2, "mark");
+    s.skipLine();
+    s.skipSpace();
+    t.expect(s.line == 3 && s.peek() == 'e', "further");
+    s.back(place);
+    t.expect(s.peek() == 'd' && s.line == 2 && s.column() == 2, "back");
+    s.start("x");
+    t.expect(s.at == 0 && s.line == 1 && s.peek() == 'x', "another text");
+    s.destroy();
+}
+
+void testOdd(testing.T t) {
+    Scanner s;
+    s.start("longName 12ab 9");
+    string small[5];
+    t.expect(s.ident(small), "a long name");
+    t.equal(small, "long", "cut short");
+    t.expect(s.peek() == ' ', "but past all of it");
+    s.skipSpace();
+    (u64 v, Err e) = s.number();
+    t.expect(e.is(strings.BadNumber), "12ab");
+    t.expect(s.peek() == ' ', "past it too");
+    s.skipSpace();
+    (v, e) = s.number();
+    t.equal(v, 9, "9");
+    s.start("");
+    t.expect(s.atEnd() && s.ahead(3) == 0 && !s.accept("a"), "nothing");
+    s.destroy();
+}

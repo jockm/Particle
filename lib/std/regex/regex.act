@@ -1,0 +1,493 @@
+package regex;
+
+// Regular expressions (AT-721; the guide's 2.14), as those of Dart and of most
+// languages, but for \1 and for looking more than one character ahead or back.
+// They run as a Pike machine: it goes through the text once, with every way to
+// match at the same time, so a pattern is never slow on some text.
+//
+//   regex.Regex word = regex.must("(\\w+):");
+//   regex.Match m;
+//   if (word.find(line, m)) { string name[] = m.group(line, 1); ... }
+//
+// A character is a byte. Letters are those of ASCII.
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// For compileWith: added together.
+pub const u32 IgnoreCase = 1;       // a is A too
+pub const u32 MultiLine = 2;        // ^ and $ also at the ends of lines
+pub const u32 DotAll = 4;           // . is \n and \r too
+
+const u32 None = 0xFFFFFFFF;
+
+bool isWord(u8 c) { return strings.isLetter(c) || strings.isDigit(c) || c == '_'; }
+
+// The ways to match that go on at the same time, the first one first: where
+// each is in the code, and the places that it remembers.
+// (pub for Regex; its fields are not.)
+pub type Threads {
+    u32 count;
+    u32 places[];
+    u32 saved[];
+}
+
+/// A regular expression, from compile or must.
+pub type Regex {
+    u8 ops[];
+    s32 xs[];
+    s32 ys[];
+    u32 sets[];
+    /// How many groups it has, without the whole match.
+    pub u32 groups;
+    bool onlyAtStart;               // it starts with ^
+    bool filters;                   // a match starts with one of first
+    u32 first[SetWords];
+    // For the machine
+    Threads now;
+    Threads later;
+    u32 seen[];                     // in which round each instruction was reached
+    u32 round;
+    u32 slots;                      // places that a thread can remember
+    u32 kept;                       // and does: none when only yes or no is asked
+    u32 held[];                     // those of the thread that is going on
+    u32 waiting[];                  // three words each: see follow
+}
+
+pub void Regex.destroy() {
+    this.ops.destroyArray();
+    this.xs.destroyArray();
+    this.ys.destroyArray();
+    this.sets.destroyArray();
+    this.now.places.destroyArray();
+    this.now.saved.destroyArray();
+    this.later.places.destroyArray();
+    this.later.saved.destroyArray();
+    this.seen.destroyArray();
+    this.held.destroyArray();
+    this.waiting.destroyArray();
+}
+
+pub (Regex, Err) compile(string pattern) {
+    (Regex r, Err e) = compileWith(pattern, 0);
+    if (e.failed()) {
+        ref Regex none;
+        return (none, e);
+    }
+    return (r, Err.none);
+}
+
+/// With flags: IgnoreCase, MultiLine, DotAll, added together.
+pub (Regex, Err) compileWith(string pattern, u32 flags) {
+    ref Regex none;
+    Compiler c;
+    c.text = pattern;
+    c.length = pattern.len;
+    c.flags = flags;
+    c.ops = u8.createArray(32);
+    c.xs = s32.createArray(32);
+    c.ys = s32.createArray(32);
+    c.sets = u32.createArray(4 * SetWords);
+    c.groups = 1;
+    c.emit(SAVE, 0, 0);
+    c.alternatives();
+    if (c.at < c.length) c.fail(c.at);
+    c.emit(SAVE, 1, 0);
+    c.emit(MATCH, 0, 0);
+    c.text.destroy();
+    if (c.failed) {
+        c.ops.destroyArray();
+        c.xs.destroyArray();
+        c.ys.destroyArray();
+        c.sets.destroyArray();
+        return (none, BadPattern.make(at: c.failedAt));
+    }
+    Regex r = Regex.create();
+    r.ops = c.ops;
+    r.xs = c.xs;
+    r.ys = c.ys;
+    r.sets = c.sets;
+    r.groups = c.groups - 1;
+    r.slots = c.groups * 2;
+    r.now.places = u32.createArray(c.count);
+    r.now.saved = u32.createArray(c.count * r.slots);
+    r.later.places = u32.createArray(c.count);
+    r.later.saved = u32.createArray(c.count * r.slots);
+    r.seen = u32.createArray(c.count);
+    r.held = u32.createArray(r.slots);
+    r.waiting = u32.createArray(c.count * 6);
+    r.onlyAtStart = r.ops[1] == u8(BEGIN);
+    r.findFirst(c.count);
+    return (r, Err.none);
+}
+
+/// For a pattern that is written in the program: a wrong one stops it.
+pub Regex must(string pattern) { return mustWith(pattern, 0); }
+
+pub Regex mustWith(string pattern, u32 flags) {
+    (Regex r, Err e) = compileWith(pattern, flags);
+    while (e.failed()) trap(15);
+    return r;
+}
+
+// ------------------------------------------------------------------ matches
+
+/// Where a match and its groups are. One Match can be used again and again.
+pub type Match {
+    u32 places[];
+    u32 count;                      // groups, with the whole match
+}
+
+pub void Match.destroy() {
+    if (this.places.exists()) this.places.destroyArray();
+}
+
+/// Whether group n took part in the match. Group 0 is all of it.
+pub bool Match.has(u32 n) {
+    if (n >= this.count) trap(15);
+    return this.places[n * 2 + 1] != None && this.places[n * 2] != None;
+}
+
+/// The place where group n starts, and the one after its end; 0 when it took
+/// no part.
+pub u32 Match.start(u32 n) {
+    if (!this.has(n)) return 0;
+    return this.places[n * 2];
+}
+
+pub u32 Match.end(u32 n) {
+    if (!this.has(n)) return 0;
+    return this.places[n * 2 + 1];
+}
+
+/// The text of group n, as a heap string, or "". text is the one that was
+/// searched.
+pub string[] Match.group(string text, u32 n) { return strings.copy(text, this.start(n), this.end(n)); }
+
+/// Where to look for the next match.
+pub u32 Match.next() {
+    if (this.end(0) == this.start(0)) return this.end(0) + 1;
+    return this.end(0);
+}
+
+// -------------------------------------------------------------- the machine
+
+bool Regex.inSet(s32 set, u8 c) { return (this.sets[u32(set) * SetWords + c / 32] >> (c & 31) & 1) == 1; }
+
+// Whether the instruction at place i takes c.
+bool Regex.takes(u32 i, u8 c) {
+    u8 op = this.ops[i];
+    if (op == u8(CHAR)) return this.xs[i] == s32(c);
+    if (op == u8(SET)) return this.inSet(this.xs[i], c);
+    if (op == u8(FOLD)) return this.xs[i] == s32(strings.lower(c));
+    if (op == u8(NOT_END)) return c != '\n' && c != '\r';
+    return op == u8(ANY);
+}
+
+// The set of the characters that a match can start with. Without one there is
+// nothing to filter: it can be empty.
+void Regex.findFirst(u32 count) {
+    u32 top = 0;
+    bool empty = false;
+    this.round = 1;
+    this.waiting[0] = 0;
+    top = 1;
+    while (top > 0) {
+        top -= 1;
+        u32 i = this.waiting[top];
+        if (this.seen[i] == 1) continue;
+        this.seen[i] = 1;
+        u8 op = this.ops[i];
+        if (op == u8(MATCH)) {
+            empty = true;
+        } else if (op == u8(SPLIT)) {
+            this.waiting[top] = u32(s32(i) + this.ys[i]);
+            this.waiting[top + 1] = u32(s32(i) + this.xs[i]);
+            top += 2;
+        } else if (op == u8(JUMP)) {
+            this.waiting[top] = u32(s32(i) + this.xs[i]);
+            top += 1;
+        } else if (op <= u8(SET)) {
+            for (u32 c : 1..256) {
+                if (this.takes(i, u8(c))) this.first[c / 32] = this.first[c / 32] | (1 << (c & 31));
+            }
+        } else {
+            this.waiting[top] = i + 1;
+            top += 1;
+        }
+    }
+    this.filters = !empty;
+}
+
+// Whether the instruction at place i, which takes no character, holds at place
+// at of text.
+bool Regex.holds(u32 i, string text, u32 at) {
+    u8 op = this.ops[i];
+    u8 next = text[at];
+    if (op == u8(END)) return next == 0;
+    if (op == u8(LINE_END)) return next == 0 || next == '\n' || next == '\r';
+    if (op == u8(AHEAD)) return next != 0 && this.inSet(this.xs[i], next);
+    if (op == u8(NOT_AHEAD)) return next == 0 || !this.inSet(this.xs[i], next);
+    u8 last = 0;
+    if (at > 0) last = text[at - 1];
+    if (op == u8(BEGIN)) return at == 0;
+    if (op == u8(LINE_BEGIN)) return at == 0 || last == '\n' || last == '\r';
+    if (op == u8(BEHIND)) return at > 0 && this.inSet(this.xs[i], last);
+    if (op == u8(NOT_BEHIND)) return at == 0 || !this.inSet(this.xs[i], last);
+    bool word = isWord(last) != isWord(next);
+    return word == (op == u8(WORD));
+}
+
+void copy(u32 to[], u32 at, u32 from[], u32 first, u32 count) {
+    u32 end = at + count;
+    while (at < end) {
+        to[at] = from[first];
+        at += 1;
+        first += 1;
+    }
+}
+
+// Adds to list the thread at instruction start, or those it splits into, up to
+// the instructions that take a character. held has what it remembers.
+//
+// What is still to do is in waiting, three words each: an instruction, or a
+// place to put back in held after a SAVE (None, the slot, and what it was).
+void Regex.follow(Threads list, u32 start, string text, u32 at) {
+    u32 top = 3;
+    this.waiting[0] = start;
+    while (top > 0) {
+        top -= 3;
+        u32 i = this.waiting[top];
+        if (i == None) {
+            this.held[this.waiting[top + 1]] = this.waiting[top + 2];
+            continue;
+        }
+        while (this.seen[i] != this.round) {
+            this.seen[i] = this.round;
+            u8 op = this.ops[i];
+            if (op <= u8(SET) || op == u8(MATCH)) {
+                u32 n = list.count;
+                list.places[n] = i;
+                u32 to = n * this.slots;
+                copy(list.saved, to, this.held, 0, this.kept);
+                list.count = n + 1;
+                break;
+            }
+            if (op == u8(JUMP)) {
+                i = u32(s32(i) + this.xs[i]);
+            } else if (op == u8(SPLIT)) {
+                this.waiting[top] = u32(s32(i) + this.ys[i]);
+                top += 3;
+                i = u32(s32(i) + this.xs[i]);
+            } else if (op == u8(SAVE)) {
+                if (this.kept == 0) {
+                    i += 1;
+                    continue;
+                }
+                u32 slot = u32(this.xs[i]);
+                this.waiting[top] = None;
+                this.waiting[top + 1] = slot;
+                this.waiting[top + 2] = this.held[slot];
+                top += 3;
+                this.held[slot] = at;
+                i += 1;
+            } else {
+                if (!this.holds(i, text, at)) break;
+                i += 1;
+            }
+        }
+    }
+}
+
+// Makes m ready for the places of this pattern.
+void Regex.prepare(Match m) {
+    if (m.places.exists() && m.places.len < this.slots) m.places.destroyArray();
+    if (!m.places.exists()) m.places = u32.createArray(this.slots);
+    m.count = this.slots / 2;
+}
+
+// Looks for a match that starts at from, or with search anywhere after it.
+// kept is 0 when the places in m aren't wanted.
+bool Regex.run(string text, u32 from, bool search, Match m) {
+    if (this.onlyAtStart) {
+        if (from > 0) return false;
+        search = false;
+    }
+    bool found = false;
+    u32 at = from;
+    this.now.count = 0;
+    while (true) {
+        if (this.now.count == 0 && at > from && (found || !search)) return found;
+        if (this.now.count == 0 && this.filters && !found) {
+            // No match has begun: on to a character that one can start with
+            while (search && text[at] != 0 && (this.first[text[at] / 32] >> (text[at] & 31) & 1) == 0) at += 1;
+            if (text[at] == 0) return false;
+        }
+        // The threads of now were added in the round before; a new one, which
+        // starts here, comes after them
+        if (!found && (search || at == from)) {
+            if (this.now.count == 0) this.nextRound();
+            for (u32 k : 0..this.kept) this.held[k] = None;
+            this.follow(this.now, 0, text, at);
+        }
+        this.nextRound();
+        this.later.count = 0;
+        u8 c = text[at];
+        for (u32 t : 0..this.now.count) {
+            u32 i = this.now.places[t];
+            u32 saved = t * this.slots;
+            if (this.ops[i] == u8(MATCH)) {
+                if (this.kept == 0) return true;
+                // Those after it are worth less
+                for (u32 k : 0..this.kept) m.places[k] = this.now.saved[saved + k];
+                found = true;
+                break;
+            }
+            if (c == 0 || !this.takes(i, c)) continue;
+            i += 1;
+            u8 next = this.ops[i];
+            if (next <= u8(SET)) {
+                // Most of them: on to the next character, with no way to choose
+                if (this.seen[i] == this.round) continue;
+                this.seen[i] = this.round;
+                u32 n = this.later.count;
+                this.later.places[n] = i;
+                u32 to = n * this.slots;
+                copy(this.later.saved, to, this.now.saved, saved, this.kept);
+                this.later.count = n + 1;
+                continue;
+            }
+            copy(this.held, 0, this.now.saved, saved, this.kept);
+            this.follow(this.later, i, text, at + 1);
+        }
+        if (c == 0) return found;
+        this.swapLists();
+        at += 1;
+    }
+}
+
+void Regex.nextRound() {
+    this.round += 1;
+    if (this.round != 0) return;
+    for (u32 i : 0..this.seen.len) this.seen[i] = 0;
+    this.round = 1;
+}
+
+void Regex.swapLists() {
+    u32 places[] = this.now.places;
+    u32 saved[] = this.now.saved;
+    this.now.places.unset();
+    this.now.saved.unset();
+    this.now.count = this.later.count;
+    this.now.places = this.later.places;
+    this.now.saved = this.later.saved;
+    this.later.places.unset();
+    this.later.saved.unset();
+    this.later.places = places;
+    this.later.saved = saved;
+}
+
+// --------------------------------------------------------------------- using
+
+/// Whether text has a match in it. For the whole text: ^(?:...)$.
+pub bool Regex.matches(string text) {
+    Match none;
+    this.kept = 0;
+    return this.run(text, 0, true, none);
+}
+
+/// Looks for the first match in text.
+pub bool Regex.find(string text, Match m) {
+    this.prepare(m);
+    this.kept = this.slots;
+    return this.run(text, 0, true, m);
+}
+
+/// Looks for the first match at from or after it. For every match:
+///
+///   u32 at = 0;
+///   while (r.findFrom(text, at, m)) { ...; at = m.next(); }
+pub bool Regex.findFrom(string text, u32 from, Match m) {
+    if (from > text.len) return false;
+    this.prepare(m);
+    this.kept = this.slots;
+    return this.run(text, from, true, m);
+}
+
+/// Looks for a match that starts at place at.
+pub bool Regex.matchAt(string text, u32 at, Match m) {
+    if (at > text.len) return false;
+    this.prepare(m);
+    this.kept = this.slots;
+    return this.run(text, at, false, m);
+}
+
+/// Adds text to to, with with in the place of every match. In with, $1 is what
+/// group 1 matched, $0 the whole match, and $$ a $.
+pub void Regex.replace(strings.Builder to, string text, string with) {
+    Match m;
+    u32 at = 0;
+    u32 kept = 0;
+    while (this.findFrom(text, at, m)) {
+        _ = to.write(text[kept..m.start(0)]);
+        u32 i = 0;
+        while (with[i] != 0) {
+            u8 next = with[i + 1];
+            if (with[i] != '$' || !strings.isDigit(next) && next != '$') {
+                to.putByte(with[i]);
+                i += 1;
+                continue;
+            }
+            if (next == '$') to.putByte('$');
+            else if (next - '0' <= this.groups) _ = to.write(text[m.start(next - '0')..m.end(next - '0')]);
+            i += 2;
+        }
+        kept = m.end(0);
+        at = m.next();
+    }
+    _ = to.write(text[kept..]);
+    m.destroy();
+}
+
+/// The parts of text between the matches, as heap strings. To free them:
+/// strings.destroyEach(parts); parts.destroyArray();
+pub ref string[] Regex.split(string text) {
+    Match m;
+    u32 count = 1;
+    u32 at = 0;
+    while (this.nextSplit(text, at, m)) {
+        count += 1;
+        at = m.end(0);
+    }
+    ref string parts[] = string.createArray(count);
+    at = 0;
+    for (u32 i : 0..count - 1) {
+        _ = this.nextSplit(text, at, m);
+        parts[i] = strings.copy(text, at, m.start(0));
+        at = m.end(0);
+    }
+    parts[count - 1] = strings.copy(text, at, text.len);
+    m.destroy();
+    return parts;
+}
+
+// The next match that text is split at: not an empty one at the start of a
+// part, or at the end.
+bool Regex.nextSplit(string text, u32 from, Match m) {
+    u32 at = from;
+    while (this.findFrom(text, at, m)) {
+        if (m.end(0) > m.start(0)) return true;
+        if (m.start(0) > from && m.start(0) < text.len) return true;
+        at = m.next();
+    }
+    return false;
+}
+
+const string Special = "\\^$.|?*+()[]{}";
+
+/// Adds text to to as a pattern that matches just that text.
+pub void escape(strings.Builder to, string text) {
+    for (u32 i : 0..text.len) {
+        for (u32 k : 0..Special.len) if (text[i] == Special[k]) to.putByte('\\');
+        to.putByte(text[i]);
+    }
+}

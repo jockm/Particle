@@ -145,6 +145,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   An overloaded function is chosen by the best fit when no version fits exactly, and `true`, `false` and comparisons are a `bool` there (3.7).
 - **AT 5.3 - `collections` (30 Dec 2026):** `List`, `Map` and `Set` of any type, `sort` by the items' `compare` or by a function (AT-767); LLDB shows them; the guide's 2.14.
   Numbers have `compare()`, and a template can take a function whose type has `T` in it (3.18).
+- **AT 5.4 - `path`, `flag` and `glob` (30 Dec 2026):** paths, the command line with its help, and `*` and `?`; the guide's 2.14.
+  Found on the way: an element of a `ref string` array lost the string that a function gave it.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

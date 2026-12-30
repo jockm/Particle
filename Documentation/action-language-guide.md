@@ -1903,6 +1903,8 @@ The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<na
 | `path` | The parts of a path, joining, cleaning, the way from one to another |
 | `flag` | Reading the command line, and the help for it |
 | `glob` | Matching names with `*` and `?` |
+| `scan` | Going through a text a character at a time, for lexers and parsers |
+| `regex` | Regular expressions |
 | `testing` | Tests (see [2.13](#213-tests)) |
 
 ```c
@@ -2111,6 +2113,67 @@ void main() {
 | `glob.isPattern(text)` | `bool`: whether it has a `*` or a `?`. |
 
 The functions of `path` that give a string give a heap string of its own, for you to destroy. Paths have `/`; those of Windows (`C:\`) come with `os` for Windows.
+
+### `scan`
+
+```c
+scan.Scanner s;
+s.start("width = 0x20;");
+string name[32];
+if (s.ident(name)) {
+    s.skipSpace();
+    if (s.accept("=")) {
+        s.skipSpace();
+        (u64 v, Err e) = s.number();
+    }
+}
+s.destroy();
+```
+
+| Call | Does |
+|---|---|
+| `s.start(text)` | Starts at the beginning of a text, of which it keeps a copy. |
+| `s.peek()`, `s.ahead(n)`, `s.atEnd()` | The next character, the one `n` places after it (0 at the end), and whether there is none left. |
+| `s.next()` | The next character, and goes past it. |
+| `s.accept(text)`, `s.isNext(text)` | Whether this text comes next. `accept` goes past it. |
+| `s.ident(name)`, `s.number()` | A name (`bool`), and a number (`(u64, Err)`, as `strings.toU64` reads it). |
+| `s.skipSpace()`, `s.skipBlanks()`, `s.skipLine()` | Past spaces and ends of lines; past spaces on this line; to the end of the line. |
+| `s.at`, `s.line`, `s.column()` | Where the next character is. Lines and columns are counted from 1. |
+| `s.mark(place)`, `s.back(place)` | Keep the place in a `scan.Place` (`at`, `line`, `column`), and go back to it. |
+| `s.since(at)` | The text from a place up to here, as a heap string. |
+
+### `regex`
+
+```c
+regex.Regex label = regex.must("^\\s*(\\w+):");
+regex.Match m;
+if (label.find(line, m)) {
+    string name[] = m.group(line, 1);
+    io.out.line(name);
+    name.destroy();
+}
+m.destroy();
+label.destroy();
+```
+
+| Call | Does |
+|---|---|
+| `regex.compile(pattern)`, `regex.compileWith(pattern, flags)` | `(regex.Regex, Err)`. The flags are `regex.IgnoreCase`, `regex.MultiLine` and `regex.DotAll`, added together. The error is a `regex.BadPattern`, with the place `at`. |
+| `regex.must(pattern)`, `regex.mustWith(pattern, flags)` | The same for a pattern that is written in the program: a wrong one stops it. |
+| `r.matches(text)` | `bool`: whether there is a match anywhere in the text. It is faster than `find`. |
+| `r.find(text, m)`, `r.findFrom(text, at, m)`, `r.matchAt(text, at, m)` | `bool`: the first match, the first from a place on, and one that starts at that place. |
+| `m.start(n)`, `m.end(n)`, `m.has(n)`, `m.group(text, n)` | Where group `n` is, whether it took part, and its text as a heap string. Group 0 is the whole match. |
+| `m.next()` | Where to look for the next match: `while (r.findFrom(text, at, m)) { ...; at = m.next(); }` |
+| `r.replace(b, text, with)` | Adds the text to a `strings.Builder` with every match replaced. `$1` in `with` is group 1, `$0` the match, `$$` a `$`. |
+| `r.split(text)` | The parts between the matches, as `strings.split` gives them. |
+| `regex.escape(b, text)` | Adds a pattern that matches just this text. |
+
+- **What a pattern can have**: characters and `.`; sets, `[a-z_]` and `[^,]`; `\d`, `\w`, `\s` and `\D`, `\W`, `\S`; groups, `(...)` and `(?:...)`; `a|b`; `*`, `+`, `?`, `{2}`, `{2,}`, `{2,5}` (up to 1000), and a `?` after one of these for the shortest match; `^`, `$`, `\b`, `\B`; `\n`, `\r`, `\t`, `\f`, `\v`, `\x41`; and a `\` before any other sign.
+- **Looking ahead and back is for one character**: `(?=[a-z])`, `(?!=)`, `(?<=\.)`, `(?<!\w)`. There are no back-references (`\1`) and no named groups.
+- **It is never slow on some text.** The time grows with the length of the text times that of the pattern, whatever they are.
+- A match is what Dart, JavaScript and Perl give: the first in the text, and of several there the one the pattern prefers. It differs from Dart where a repeat goes round something that can be empty, as in `(|a)+`: Dart then looks for a round that isn't.
+- A character is a byte, and letters are those of ASCII.
+- Making a `Regex` takes more time than using it: make it once, not in a loop.
 
 ---
 
