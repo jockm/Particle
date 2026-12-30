@@ -658,7 +658,9 @@ class ParticleAssembler {
     return [shortBranch(cond, false, 2), (0xB0 << 8) | (1 + farWords.length), ...farWords];
   }
 
-  /// Decodes escape sequences (\n, \r, \t, \0, \\, \", \') inside string literals.
+  static final _hexByte = RegExp('[0-9a-fA-F]{2}');
+
+  /// Decodes escape sequences (\n, \r, \t, \0, \\, \", \', \xHH) inside string literals.
   List<int> _unescapeAsciz(String s) {
     final out = <int>[];
     for (int i = 0; i < s.length; i++) {
@@ -685,6 +687,10 @@ class ParticleAssembler {
             break;
           case "'":
             out.add(39);
+            break;
+          case 'x' when _hexByte.matchAsPrefix(s, i + 1) != null:
+            out.add(int.parse(s.substring(i + 1, i + 3), radix: 16));
+            i += 2;
             break;
           default:
             out.add(s.codeUnitAt(i));

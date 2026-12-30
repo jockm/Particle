@@ -1,0 +1,65 @@
+package sha256;
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void check(testing.T t, string text, string wanted) {
+    string got[] = hex(text[..]);
+    t.equal(got, wanted, text);
+    got.destroy();
+}
+
+// The examples of FIPS 180-4, and the lengths around the end of a block, which
+// Python's hashlib gave.
+void testTexts(testing.T t) {
+    check(t, "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    check(t, "abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    check(t, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+}
+
+void checkLength(testing.T t, u32 n, string wanted) {
+    Hash h;
+    u8 one[1] = {'a'};
+    for (u32 i : 0..n) _ = h.write(one);
+    string got[] = h.hex();
+    t.equal(got, wanted, "a length");
+    got.destroy();
+}
+
+void testLengths(testing.T t) {
+    checkLength(t, 55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318");
+    checkLength(t, 56, "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a");
+    checkLength(t, 63, "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34");
+    checkLength(t, 64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb");
+    checkLength(t, 65, "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0");
+    checkLength(t, 119, "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb");
+    checkLength(t, 120, "2f3d335432c70b580af0e8e1b3674a7c020d683aa5f73aaaedfdc55af904c21c");
+    checkLength(t, 1000, "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+}
+
+void testAgain(testing.T t) {
+    Hash h;
+    string text[4] = "abc";
+    _ = h.write(text[..1]);
+    _ = h.write(text[1..]);
+    string first[] = h.hex();
+    _ = h.write(text[..]);
+    string second[] = h.hex();
+    t.equal(first, second, "in parts, and used again");
+    first.destroy();
+    second.destroy();
+}
+
+void testFile(testing.T t) {
+    if (COMPILER_TARGET_PARTICLE) return;
+    (string none[], Err e) = file("no/such/file");
+    t.expect(e.is(os.NotFound), "no file");
+    if (io.writeText("build/test/sha256_test.txt", "abc").failed()) t.stop("writeText");
+    (string got[], e) = file("build/test/sha256_test.txt");
+    if (e.failed()) t.stop("file");
+    t.equal(got, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "file");
+    got.destroy();
+    _ = os.remove("build/test/sha256_test.txt");
+}

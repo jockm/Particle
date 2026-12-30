@@ -77,8 +77,8 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 5.2 `strings` and `fmt`; tested on the Mac (29 Dec 2026).
     - [x] AT 5.3 `collections`: `List`, `Map`, `Set`, sorting (AT-767); tested on the Mac (30 Dec 2026).
     - [x] AT 5.4 `path`, `flag` and `glob`; tested on the Mac (30 Dec 2026).
-    - [ ] (ACTIVE.md) AT 5.5 `scan` and `regex` (AT-721).
-    - [ ] AT 5.6 `json` and `sha256`.
+    - [x] AT 5.5 `scan` and `regex` (AT-721); tested on the Mac (30 Dec 2026).
+    - [ ] (ACTIVE.md) AT 5.6 `json` and `sha256`.
     - [ ] The documents' check at the end of phase 5 (PM-761).
   - [ ] Phase 6: the libraries, on ParticleMan.
   - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).

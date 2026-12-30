@@ -1905,6 +1905,8 @@ The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<na
 | `glob` | Matching names with `*` and `?` |
 | `scan` | Going through a text a character at a time, for lexers and parsers |
 | `regex` | Regular expressions |
+| `json` | Reading and writing JSON |
+| `sha256` | The SHA-256 of bytes and of files |
 | `testing` | Tests (see [2.13](#213-tests)) |
 
 ```c
@@ -2175,6 +2177,56 @@ label.destroy();
 - A character is a byte, and letters are those of ASCII.
 - Making a `Regex` takes more time than using it: make it once, not in a loop.
 
+### `json`
+
+```c
+(json.Value root, Err e) = json.parse(text);
+if (e.failed()) return e;
+io.out.line(root.get("action").get("target").asString());
+for (string name, json.Value package : root.get("packages")) {
+    io.out.line(name);
+}
+root.destroy();
+
+json.Value report = json.newMap();
+report.put("ok", true);
+report.put("tests", 71);
+report.writeIndented(io.out, "  ");
+report.destroy();
+```
+
+| Call | Does |
+|---|---|
+| `json.parse(text)` | `(json.Value, Err)`. The error is a `json.BadJson`, with the place of the mistake, `line` and `column`, counted from 1. |
+| `v.kind`, `v.isNull()` | `json.Kind.NULL`, `BOOL`, `NUMBER`, `STRING`, `LIST` or `MAP`. |
+| `v.get(key)`, `v.at(i)` | The value of a key of a map, and value `i` of a list. When it isn't there, or `v` is of another kind, it is a null, so that `v.get("a").get("b")` is always safe. |
+| `v.has(key)`, `v.count()` | Whether a map has the key; how many values a map or a list has. |
+| `for (json.Value x : v)`, `for (string key, json.Value x : v)` | The values of a list or a map, in the order of the text. |
+| `v.asString()`, `v.asBool()` | The text of a string, or `""`; `true` for `true` only. |
+| `v.asU32()`, `v.asS64()` | A whole number, with an `Err`: `json.WrongKind`, or `strings.BadNumber` and `strings.OutOfRange`. |
+| `v.asWritten()` | A number as it is written, such as `1.5e3`. |
+| `json.newMap()`, `newList()`, `newString(text)`, `newNumber(n)`, `newBool(b)`, `newNull()` | Make a value. |
+| `v.put(key, x)`, `v.add(x)` | Give a map a value, and add one to a list. `x` is a text, a number, a `bool` or a `json.Value`, which belongs to `v` then. |
+| `v.write(to)`, `v.writeIndented(to, "  ")` | Write it to any writer, on one line or over several. |
+| `json.quote(to, text)` | Writes a text as a JSON string. |
+
+- What `get`, `at` and `asString` give stays the value's own: only the whole is destroyed.
+- A number is kept as it is written, so that nothing is lost when it is written again. There is no `f64` on Particle, so there is no call for a number with a fraction.
+- Texts are UTF-8: `\u00e9` becomes the character itself. `\u0000` is refused, as a string ends at a 0.
+- A key that comes twice has its last value. Lists and maps can be 200 deep (`json.Deepest`).
+
+### `sha256`
+
+```c
+(string sum[], Err e) = sha256.file("release.zip");
+```
+
+| Call | Does |
+|---|---|
+| `sha256.hex(data)` | The SHA-256 of bytes, as a heap string of 64 digits. |
+| `sha256.file(path)`, `sha256.hexOf(reader)` | The same for a file, and for all that is left in a reader, with an `Err`. |
+| `h.write(data)`, `h.hex()`, `h.finish(out)` | A `sha256.Hash h;` takes the bytes in parts, and is an `io.Writer`. At the end `hex` gives the digits, or `finish` puts the 32 bytes in `out`. Then it starts again. |
+
 ---
 
 # Part 3: Reference
@@ -2197,7 +2249,7 @@ label.destroy();
 
 **Character literals:** a single character or escape in single quotes: `'A'`, `'\n'`, `'\0'`, `'\x41'`. The value is the character code.
 
-**String literals:** `"text"`, with escapes `\n \r \t \\ \" \0 \xNN`.
+**String literals:** `"text"`, with escapes `\n \r \t \\ \" \0 \xNN`. A string is bytes: `\xNN` is one byte, and a character that isn't ASCII is its bytes in UTF-8, so `"é".len` is 2.
 
 **Operators and punctuation:**
 

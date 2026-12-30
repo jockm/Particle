@@ -1,0 +1,147 @@
+package json;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void same(testing.T t, string text, string wanted) {
+    (Value v, Err e) = parse(text);
+    t.expect(e.ok(), text);
+    if (e.failed()) return;
+    strings.Builder b;
+    v.write(b);
+    t.equal(b.text, wanted, text);
+    b.destroy();
+    v.destroy();
+}
+
+void testSame(testing.T t) {
+    same(t, " null ", "null");
+    same(t, "[true, false , null]", "[true,false,null]");
+    same(t, "[]", "[]");
+    same(t, "{ }", "{}");
+    same(t, "{\"b\": 1, \"a\": [ {} , [] ]}", "{\"b\":1,\"a\":[{},[]]}");
+    same(t, "[0, -0, 12, -1.50, 1e5, 2.5E-3, 123456789012345678901234567890]",
+        "[0,-0,12,-1.50,1e5,2.5E-3,123456789012345678901234567890]");
+    same(t, "{\"a\": 1, \"a\": 2}", "{\"a\":2}");
+    same(t, "\"\"", "\"\"");
+}
+
+void testEscapes(testing.T t) {
+    same(t, "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", "\"\\\"\\\\/\\b\\f\\n\\r\\t\"");
+    same(t, "\"\\u0041\\u001f\"", "\"A\\u001f\"");
+    (Value v, Err e) = parse("\"\\u00e9 \\u20AC \\ud83d\\ude00 \\ud83d!\"");
+    if (e.failed()) t.stop("parse");
+    t.equal(v.asString(), "\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80 \xEF\xBF\xBD!", "as UTF-8");
+    v.destroy();
+}
+
+void wrong(testing.T t, string text, u32 line, u32 column) {
+    (Value none, Err e) = parse(text);
+    t.expect(e.is(BadJson), text);
+    if (!e.is(BadJson)) return;
+    BadJson bad = e.as(BadJson);
+    t.equal(bad.line, line, text);
+    t.equal(bad.column, column, text);
+}
+
+void testWrong(testing.T t) {
+    wrong(t, "", 1, 1);
+    wrong(t, "nul", 1, 1);
+    wrong(t, "nullx", 1, 1);
+    wrong(t, "1 2", 1, 3);
+    wrong(t, "01", 1, 2);
+    wrong(t, "-", 1, 2);
+    wrong(t, "1.", 1, 3);
+    wrong(t, "1e+", 1, 4);
+    wrong(t, "[1,]", 1, 4);
+    wrong(t, "[1", 1, 3);
+    wrong(t, "{\"a\" 1}", 1, 6);
+    wrong(t, "{a: 1}", 1, 2);
+    wrong(t, "{\"a\": 1,\n  }", 2, 3);
+    wrong(t, "\"abc", 1, 5);
+    wrong(t, "\"a\nb\"", 1, 3);
+    wrong(t, "\"\\x\"", 1, 2);
+    wrong(t, "\"\\u12G4\"", 1, 2);
+    wrong(t, "\"\\u0000\"", 1, 2);
+}
+
+void testDeep(testing.T t) {
+    strings.Builder b;
+    for (u32 i : 0..Deepest) b.putByte('[');
+    for (u32 i : 0..Deepest) b.putByte(']');
+    same(t, b.text, b.text);
+    b.clear();
+    for (u32 i : 0..5000) b.putByte('[');
+    (Value none, Err e) = parse(b.text);
+    t.expect(e.is(BadJson), "too deep");
+    b.destroy();
+}
+
+void testAsking(testing.T t) {
+    (Value v, Err e) = parse("{\"name\": \"io\", \"on\": true, \"n\": 42, \"far\": -5000000000, \"part\": 1.5,\"list\": [1, \"two\", null], \"in\": {\"x\": {\"y\": \"deep\"}}}");
+    if (e.failed()) t.stop("parse");
+    t.equal(v.count(), 7, "count");
+    t.equal(v.get("name").asString(), "io", "asString");
+    t.expect(v.get("on").asBool(), "asBool");
+    t.equal(v.get("in").get("x").get("y").asString(), "deep", "one in the other");
+    t.expect(v.get("no").get("no").at(3).isNull(), "what isn't there");
+    t.equal(v.get("n").asString(), "", "a number is no string");
+    t.equal(v.get("part").asWritten(), "1.5", "asWritten");
+    t.expect(v.has("n") && !v.has("m"), "has");
+
+    (u32 n, e) = v.get("n").asU32();
+    t.expect(e.ok() && n == 42, "asU32");
+    (s64 far, e) = v.get("far").asS64();
+    t.expect(e.ok() && far == -5000000000, "asS64");
+    (n, e) = v.get("far").asU32();
+    t.expect(e.is(strings.OutOfRange), "too large");
+    (n, e) = v.get("part").asU32();
+    t.expect(e.is(strings.BadNumber), "with a fraction");
+    (n, e) = v.get("name").asU32();
+    t.expect(e.is(WrongKind), "no number");
+    (n, e) = v.get("no").asU32();
+    t.expect(e.is(WrongKind), "nothing");
+
+    Value list = v.get("list");
+    t.equal(list.count(), 3, "count of a list");
+    t.equal(list.at(1).asString(), "two", "at");
+    t.expect(list.at(3).isNull(), "past the end");
+    v.destroy();
+}
+
+void testFor(testing.T t) {
+    (Value v, Err e) = parse("{\"b\": [1, 2, 3], \"a\": 4}");
+    if (e.failed()) t.stop("parse");
+    strings.Builder b;
+    for (string key, Value one : v) {
+        b.put(key);
+        for (Value n : one) b.put(n.asWritten());
+    }
+    t.equal(b.text, "b123a", "for");
+    b.destroy();
+    v.destroy();
+}
+
+void testMaking(testing.T t) {
+    Value root = newMap();
+    root.put("name", "a \"b\"");
+    root.put("n", 7);
+    root.put("on", true);
+    root.put("n", -8);
+    Value list = newList();
+    list.add("x");
+    list.add(5000000000);
+    list.add(false);
+    list.add(newNull());
+    list.add(newMap());
+    root.put("list", list);
+
+    strings.Builder b;
+    root.write(b);
+    t.equal(b.text, "{\"name\":\"a \\\"b\\\"\",\"n\":-8,\"on\":true,\"list\":[\"x\",5000000000,false,null,{}]}", "write");
+    b.clear();
+    root.writeIndented(b, "  ");
+    t.equal(b.text, "{\n  \"name\": \"a \\\"b\\\"\",\n  \"n\": -8,\n  \"on\": true,\n  \"list\": [\n    \"x\",\n    5000000000,\n    false,\n    null,\n    {}\n  ]\n}", "writeIndented");
+    b.destroy();
+    root.destroy();
+}

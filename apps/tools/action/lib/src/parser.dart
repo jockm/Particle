@@ -11,6 +11,8 @@
 //  * Array dimensions, `@` addresses and coroutine step numbers may be any
 //    constant expression (a `const`, an enum member, ...), not only a literal.
 
+import 'dart:convert' show utf8;
+
 import 'ast.dart';
 import 'errors.dart';
 import 'lexer.dart';
@@ -2315,8 +2317,9 @@ class Parser {
     }
     if (tok.type == 'STRING') {
       consume();
-      final raw = decodeEscapes(tok.val.substring(1, tok.val.length - 1));
-      return StringLitNode(raw);
+      // A string is bytes: one character each here, UTF-8 for what isn't ASCII
+      final text = String.fromCharCodes(utf8.encode(tok.val.substring(1, tok.val.length - 1)));
+      return StringLitNode(decodeEscapes(text));
     }
     // fn [name](params) [-> Ret] { body }: a lambda
     if (tok.val == 'fn' &&
