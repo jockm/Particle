@@ -116,10 +116,20 @@ extension _TypeRules on Checker {
     return funcSignatures[_resolveMethod(sName, mName).$1 ?? methodFuncName(sName, mName)];
   }
 
+  static const _operators64 = {'+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'};
+
   /// Infers `(type name, is pointer)` for an expression.
   (Object, bool) _getExprType(AstNode? expr) {
     if (expr is ConvertNode) return (expr.typeName, false);
     if (expr is AsInterfaceNode) return (expr.to, false);
+    // The value of an assignment to a 64-bit number, or of an operation on one
+    if (expr is CompoundAssignNode || expr is BinaryOpNode && expr.op == '=') {
+      final to = expr is CompoundAssignNode ? expr.lhs : (expr as BinaryOpNode).left;
+      final (t, isPtr) = _getExprType(to);
+      if (!isPtr && _is64Name(t)) return (t, false);
+    } else if (expr is BinaryOpNode && _operators64.contains(expr.op) || expr is UnaryOpNode && expr.op != '!') {
+      if (_is64Operand(expr!)) return (_isSignedOperand(expr) ? 's64' : 'u64', false);
+    }
     if (expr is FloatLitNode) return ('f64', false);
     if (expr is VarAccessNode && !_isVariableInScope(expr.name) && _floatConsts.containsKey(expr.name)) {
       return (_floatConsts[expr.name]!.$2, false);

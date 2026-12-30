@@ -116,7 +116,7 @@ extension _ForEach on Checker {
         VarAccessNode() => VarAccessNode(e.name)..loc = loc,
         MemberAccessNode() => MemberAccessNode(_copyPath(e.expr, loc), e.member)..loc = loc,
         ArrayAccessNode() => ArrayAccessNode(_copyPath(e.base, loc), _copyPath(e.index, loc))..loc = loc,
-        IntLitNode() => IntLitNode(e.val)..loc = loc,
+        IntLitNode() => IntLitNode(e.val, e.big)..loc = loc,
         _ => throw StateError('not a path'),
       };
 

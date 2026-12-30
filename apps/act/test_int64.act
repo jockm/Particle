@@ -1,0 +1,207 @@
+// 64-bit integers: arithmetic, comparisons, conversions, and every place a
+// value can be (AT-717; Documentation/road_to_action_tools.md, 4.7)
+
+type Rec { u8 tag; u64 big; s64 low; u32 after; u64 row[3]; }
+type Holder { Rec inside; ref Rec far; u64 heap[]; }
+u64 g = 0x123456789ABCDEF0;
+s64 gs = -5;
+u64 gz;
+u64 table[4] = {1, 0x100000000, 3, 0xFFFFFFFFFF};
+const u64 BIG = 0xFEDCBA9876543210;
+const u64 CT[3] = {5, 0x500000005, 7};
+Rec gr = {tag: 3, big: 0xAAAABBBBCCCCDDDD, low: -7, row: {1, 2, 0x300000003}};
+u32 calls = 0;
+u32 at() { calls++; return 1; }
+
+u64 id(u64 a) { return a; }
+u64 mix(u32 a, u64 b, u8 c, s64 d, u64 e, u32 f) { return a + b * 2 + c + u64(d) + (e << 1) + f; }
+(u64, bool) half(u64 v) { return (v / 2, v % 2 == 1); }
+(u64, u32, s64, u64, u32) many(u64 v) { return (v, 1, -2, v + 3, 4); }
+s64 neg(s64 v) { return -v; }
+inline u64 twice(u64 v) { u64 t = v; t += v; return t; }
+u64 Rec.sum(u64 more) { return this.big + this.row[2] + more; }
+type Fn = fn(u64, u32) -> u64;
+u64 plus(u64 a, u32 b) { return a + b; }
+u64 total(u64 list[]) { u64 t = 0; for (u64 v : list) t += v; return t; }
+[T] T larger(T a, T b) { if (a > b) return a; return b; }
+type larger64 = [T = u64] T larger(T, T);
+type largerS = [T = s64] T larger(T, T);
+bool same(u64 a, u64 b) { return a == b; }
+
+void arith() {
+    u64 a = 0xFFFFFFFF;
+    a += 1;
+    if (a != 0x100000000) trap(15);
+    a -= 1;
+    if (a != 0xFFFFFFFF || a == 0) trap(15);
+    a = 0x123456789;
+    u64 b = 0x10;
+    if (a * b != 0x1234567890 || a * a != 0x4B66DC326FB98751) trap(15);
+    if (a / b != 0x12345678 || a % b != 9) trap(15);
+    if (BIG / 0x123456789 != 0xE0000000 || BIG % 0x123456789 != 0x96543210) trap(15);
+    if ((a & 0xF0F0F0F0F) != 0x103050709 || (a | 0xF00000000) != 0xF23456789 || (a ^ a) != 0) trap(15);
+    if (~a != 0xFFFFFFFEDCBA9876) trap(15);
+    u64 z = 0;
+    if (a / z != 0xFFFFFFFFFFFFFFFF || a % z != a) trap(15);
+    s64 s = -100;
+    if (s / 7 != -14 || s % 7 != -2 || s / -7 != 14 || neg(s) != 100) trap(15);
+    s64 least = -0x7FFFFFFFFFFFFFFF - 1;
+    s64 m1 = -1;
+    if (least / m1 != least || least % m1 != 0 || -least != least) trap(15);
+    if (s >> 2 != -25 || s << 40 != -109951162777600) trap(15);
+    u32 n = 0;
+    u64 one = 1;
+    u64 big = BIG;
+    for (u32 i : 0..64) {
+        u64 bit = one << i;
+        if (bit >> i != 1) trap(15);
+        if (i > 0 && bit != (one << (i - 1)) * 2) trap(15);
+        s64 top = least >> i;
+        if (top >= 0) trap(15);
+        n++;
+    }
+    if (n != 64 || one << 64 != 1 || least >> 63 != -1) trap(15);
+    if (a << 32 != 0x2345678900000000 || a >> 32 != 1 || a << 4 != 0x1234567890 || a >> 36 != 0) trap(15);
+    if (a << 0 != a || a >> 0 != a || big >> 31 != 0x1FDB97530 || big << 33 != 0xECA8642000000000) trap(15);
+}
+
+void compare() {
+    u64 a = 0x100000000;
+    u64 b = 0xFFFFFFFF;
+    if (!(a > b) || a < b || a <= b || !(a >= b) || a == b) trap(15);
+    if (!(b < a) || !(b <= a) || b >= a || b > a) trap(15);
+    s64 m = -1;
+    s64 p = 1;
+    if (m > p || m >= p || !(m < p) || !(m <= p) || m == p || !(m <= m) || m < m) trap(15);
+    if (m > 0 || !(m < 0) || p <= 0) trap(15);
+    if (a > 5 && b > 5 && 5 < a) { calls = 0; } else trap(15);
+    u32 small = 7;
+    if (a < small || !(small < a) || small == a) trap(15);
+    s32 less = -3;
+    if (m < less || !(less < m)) trap(15);
+    bool q = a > b;
+    if (!q) trap(15);
+    if (!a) trap(15);
+    if (a) q = false;
+    if (q) trap(15);
+    if (gz || !(a && b)) trap(15);
+    bool t = bool(a);
+    if (!t) trap(15);
+    while (a) a -= 0x80000000;
+    if (a != 0) trap(15);
+    u64 one = 1;
+    s64 least = -0x300000000;
+    a = 0x300000000;
+    if (larger64(one, a) != 0x300000000 || largerS(m, least) != -1) trap(15);
+}
+
+void convert() {
+    u64 big = BIG;
+    u32 u = 0xFFFFFFFF;
+    s32 s = -2;
+    u64 a = u;
+    if (a != 0xFFFFFFFF) trap(15);
+    s64 b = s;
+    if (b != -2) trap(15);
+    a = u64(s);
+    if (a != 0xFFFFFFFFFFFFFFFE) trap(15);
+    u = u32(big);
+    if (u != 0x76543210) trap(15);
+    u8 c = u8(big >> 8);
+    if (c != 0x32) trap(15);
+    s16 h = s16(big >> 40);
+    if (h != -9030) trap(15);
+    a = u64(u) * u;
+    if (a != 0x36B1B9D7A44A4100) trap(15);
+    s8 n = -3;
+    b = s64(n) * 5000000000;
+    if (b != -15000000000) trap(15);
+    a = 'x';
+    if (a != 120) trap(15);
+}
+
+void places() {
+    if (g != 0x123456789ABCDEF0 || gs != -5 || gz != 0) trap(15);
+    g++; gs--; gz += 5000000000;
+    if (g != 0x123456789ABCDEF1 || gs != -6 || gz != 5000000000) trap(15);
+    if (table[1] != 0x100000000 || table[3] != 0xFFFFFFFFFF || CT[1] != 0x500000005) trap(15);
+    table[at()] += 7;
+    table[at()]++;
+    if (table[1] != 0x100000008 || calls != 2) trap(15);
+    if (total(table) != 1 + 0x100000008 + 3 + 0xFFFFFFFFFF) trap(15);
+    if (gr.big != 0xAAAABBBBCCCCDDDD || gr.low != -7 || gr.row[2] != 0x300000003 || gr.tag != 3) trap(15);
+    if (gr.sum(1) != 0xAAAABBBECCCCDDE1) trap(15);
+    Rec r = {big: 9, after: 77};
+    r.big *= 1000000000000;
+    r.row[1] = r.big;
+    r.low = -1;
+    if (r.after != 77 || r.row[1] != 9000000000000 || r.row[0] != 0 || r.low != -1) trap(15);
+    Rec copy;
+    copy.copyFrom(r);
+    if (copy.big != 9000000000000 || copy.after != 77) trap(15);
+    Holder o = Holder.create(far: Rec.create(big: 0x700000007, low: -9));
+    o.heap = u64.createArray(3);
+    o.heap[2] = o.far.big;
+    o.heap[2] <<= 4;
+    o.inside.low -= 0x100000000;
+    if (o.heap[2] != 0x7000000070 || o.inside.low != -0x100000000 || o.far.low != -9) trap(15);
+    if (o.heap[1] != 0 || o.heap.len != 3 || total(o.heap) != 0x7000000070) trap(15);
+    u64 grid[2][3];
+    grid[1][2] = 0x900000009;
+    if (total(grid[1]) != 0x900000009 || grid[0][2] != 0) trap(15);
+    if (sizeof(Rec) != 56 || sizeof(u64) != 8 || sizeof(grid) != 48) trap(15);
+    u64 x;
+    u64 y;
+    x = y = 0x600000006;
+    if (x != y || x != 0x600000006) trap(15);
+    u32 w = 5;
+    w += x;
+    if (w != 11) trap(15);
+}
+
+void functions() {
+    if (id(0x800000001) != 0x800000001) trap(15);
+    if (mix(1, 0x100000000, 2, -3, 0x200000000, 4) != 0x600000004) trap(15);
+    (u64 h, bool odd) = half(0x300000001);
+    if (h != 0x180000000 || !odd) trap(15);
+    (u64 a, u32 b, s64 c, u64 d, u32 e) = many(0x500000000);
+    if (a != 0x500000000 || b != 1 || c != -2 || d != 0x500000003 || e != 4) trap(15);
+    (_, _, c, _, e) = many(1);
+    if (c != -2 || e != 4) trap(15);
+    if (twice(0x90000000) != 0x120000000) trap(15);
+    Fn f = plus;
+    if (f(0xFFFFFFFF, 1) != 0x100000000) trap(15);
+    f = fn(u64 v, u32 k) -> u64 { return v << k; };
+    if (f(3, 33) != 0x600000000 || !same(f(1, 40), 0x10000000000)) trap(15);
+    if (id(id(1) + id(0xFFFFFFFF)) != 0x100000000) trap(15);
+    u64 none = 0;
+    if (none.equals(1) || !none.equals(0) || g.hash() == 0) trap(15);
+}
+
+void flow() {
+    u64 t = 0;
+    for (u64 i : 0xFFFFFFFE..0x100000003) t += i;
+    if (t != 0xFFFFFFFE + 0xFFFFFFFF + 0x100000000 + 0x100000001 + 0x100000002) trap(15);
+    u32 n = 0;
+    for (s64 i : 5..-6: -5) { if (i == 0) continue; n++; t = u64(i); }
+    if (n != 1 || t != 0xFFFFFFFFFFFFFFFB) trap(15);
+    n = 0;
+    for (u64 i : 0..0xFFFFFFFFFFFFFFFF: 0x4000000000000000) n++;
+    if (n != 4) trap(15);
+    u64 step = 3;
+    for (u64 i : 10..0: -step) n += u32(i);
+    if (n != 4 + 7 + 4 + 1) trap(15);
+    switch (BIG + 1) { case 0x76543211: trap(15); case 0xFEDCBA9876543211: n = 1; default: trap(15); }
+    switch (gs) { case -6: n++; case 6: trap(15); }
+    if (n != 2) trap(15);
+}
+
+void main() {
+    arith();
+    compare();
+    convert();
+    places();
+    functions();
+    flow();
+    trap(0);
+}

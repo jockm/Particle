@@ -1,0 +1,18 @@
+// A ParticleMan mini program (--type module) that works with 64-bit integers
+// (AT 3.5): lib/int64.asm is in its image, and is right wherever the module is
+// loaded: it must give the same result at both addresses.
+// expect: R1=0x000000A7
+
+u64 big = 0x100000000;
+s64 least = -7;
+
+u32 ModuleMain() {
+    u32 n = 4;
+    u64 a = big * 1000 + 12;
+    u32 sum = u32(a / big % 900);               // 100
+    sum += u32((a << n) >> (n + 36));           // 1000 / 16 = 62: 162
+    if (a % 1000000007 == 967265954) sum += 1;  // 163
+    if (least / 2 == -3 && least % 2 == -1) sum += 2;
+    if (least >> n == -1) sum += 2;             // 167
+    return sum;
+}

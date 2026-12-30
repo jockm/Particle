@@ -7,11 +7,11 @@ extension _Statements on CodeGen {
       (e is VarAccessNode || e is MemberAccessNode || e is ArrayAccessNode) && _kindOf(e) == _Kind.record;
 
   /// The value a function returns, into [reg]: of a record, its address.
-  void _genResult(AstNode e, int reg) {
+  void _genResult(AstNode e, int reg, [Object? type]) {
     if (_isRecordInPlace(e)) {
       _emitLvalueAddr(e, reg);
     } else {
-      genExpr(e, reg);
+      _genFor(type, e, reg);
     }
   }
 
@@ -77,11 +77,14 @@ extension _Statements on CodeGen {
       final orderedLabels = <String>[];
       _collectSwitchLabels(stmt.body, cases, defaultHolder, orderedLabels);
 
+      final wide = _is64(stmt.expr);
+      if (wide) _genSwitchTests64(stmt, cases);
+
       // Evaluate switch discriminant into R1
-      genExpr(stmt.expr, 1);
+      if (!wide) genExpr(stmt.expr, 1);
 
       // Generate dispatch checks without modifying stack
-      for (final (val, cLbl) in cases) {
+      for (final (val, cLbl) in wide ? const <(int, String)>[] : cases) {
         final lblMatch = newLabel('case_match');
         final lblSkip = newLabel('case_skip');
         emit('LD      R3, R1', 'Copy discriminant for comparison');
@@ -131,12 +134,18 @@ extension _Statements on CodeGen {
           _genStringCopy(VarAccessNode(stmt.name), init, cap);
           return;
         }
+        if (stmt.dimExprs.isEmpty && _isWide(stmt.typeName, stmt.isPtr)) {
+          _gen64(init);
+          _addressOf64(stmt.name);
+          _store64(14);
+          return;
+        }
         final isPlain = !stmt.isLoopItem && !stmt.mustExist;
         if (isPlain && _genIntoRegLocal(stmt.name, init)) return;
         if (stmt.isLoopItem) {
           _genResult(init, 1);
         } else {
-          genExpr(init, 1);
+          _genFor(stmt.isPtr || stmt.dimExprs.isNotEmpty ? null : stmt.typeName, init, 1);
         }
         if (stmt.mustExist && referenceCheck) backend.genNullTrap(1, 'an item of a loop');
         if (!stmt.isPtr && stmt.dimExprs.isEmpty) _normalizeBool(stmt.typeName, init, 1);
@@ -165,7 +174,7 @@ extension _Statements on CodeGen {
     } else if (stmt is ExprStmtNode) {
       final e = stmt.expr;
       final lhsReg = e is CompoundAssignNode && e.lhs is VarAccessNode ? regLocals[(e.lhs as VarAccessNode).name] : null;
-      if (optimize && lhsReg != null && !_orderMatters((e as CompoundAssignNode).lhs, e.rhs)) {
+      if (optimize && lhsReg != null && !_isCompound64(e as CompoundAssignNode) && !_orderMatters(e.lhs, e.rhs)) {
         // Nothing reads its value: the operation on the register only (step 7)
         _genCompoundInReg(e.lhs as VarAccessNode, e.op.substring(0, e.op.length - 1), e.rhs, lhsReg);
         return;
@@ -188,7 +197,7 @@ extension _Statements on CodeGen {
       // waitUntil(task, step, cond): case step: if (!cond) { task.lc = step; return PK_WAITING; }
       emitLabel('._step_${currentFuncName}_${stmt.stepConst}');
       final lblContinue = newLabel('wait_cont');
-      genExpr(stmt.cond, 1);
+      _genTruth(stmt.cond);
       emit('FBRA.NZ  R1, $lblContinue', 'Condition satisfied, proceed');
       // Step value first: loading it may need R14 (LOAD macro)
       emitImmediate(1, stmt.stepConst);
@@ -214,6 +223,15 @@ extension _Statements on CodeGen {
       // Check if all return expressions are simple leaves (IntLitNode or VarAccessNode)
       // which can safely be placed directly into R1..Rn without evaluation clobbering
       final rets = currentFuncRet.$1 as List;
+      if (_has64(rets)) {
+        final words = _genTupleReturn64(stmt, rets);
+        if (stmt.holds) {
+          _holdResult(words > 4 ? 4 : words);
+          return;
+        }
+        emit('JUMP    ._epilogue_$currentFuncName');
+        return;
+      }
       void asBool(int i, int reg) {
         final (type, isPtr) = rets[i] as TupleElemType;
         if (!isPtr) _normalizeBool(type, stmt.exprs[i], reg);
@@ -258,6 +276,11 @@ extension _Statements on CodeGen {
       // The first four values are in R1-R4, the others on top of the stack
       final onStack = stmt.targets.length > 4 ? stmt.targets.length - 4 : 0;
       final rets = _getExprType(stmt.expr).$1 as List;
+      if (_has64(rets) ||
+          stmt.targets.any((t) => !t.isWildcard && _isWide(typeOf(t.name!).name, typeOf(t.name!).isPtr))) {
+        _genTupleAssign64(stmt, rets);
+        return;
+      }
       _keepStackResults = onStack > 0;
       genExpr(stmt.expr, 1);
       for (var i = 0; i < stmt.targets.length; i++) {
@@ -305,12 +328,15 @@ extension _Statements on CodeGen {
         emit('JUMP    ._task_end_$currentFuncName', 'End the task');
         return;
       }
-      if (stmt.expr != null) {
-        _genResult(stmt.expr!, 1);
+      final wide = stmt.expr != null && _isWide(retTypeInfo.$1, retTypeInfo.$2);
+      if (wide) {
+        _gen64(stmt.expr!);
+      } else if (stmt.expr != null) {
+        _genResult(stmt.expr!, 1, retTypeInfo.$2 ? null : retTypeInfo.$1);
         if (!retTypeInfo.$2) _normalizeBool(retTypeInfo.$1, stmt.expr!, 1);
       }
       if (stmt.holds) {
-        _holdResult(1);
+        _holdResult(wide ? 2 : 1);
         return;
       }
       if (stmt.held) {
@@ -384,6 +410,12 @@ extension _Statements on CodeGen {
       final lblBody = newLabel('for_body');
       final lblEnd = newLabel('for_end');
       breakStack.add(lblEnd);
+
+      if (_isWide(stmt.varType)) {
+        _genFor64(stmt, lblEnd);
+        breakStack.removeLast();
+        return;
+      }
 
       final endVarName = loopEndName(stmt.varName);
 
@@ -504,6 +536,7 @@ extension _Statements on CodeGen {
     final lblCont = newLabel('hop_cont');
 
     if (condExpr is BinaryOpNode &&
+        !_compares64(condExpr) &&
         ['==', '!=', '<=', '>=', '<', '>'].contains(condExpr.op)) {
       if (optimize && _isLoadOnly(condExpr.right)) {
         // No push: the right side is only a load (step 2)
@@ -549,7 +582,7 @@ extension _Statements on CodeGen {
         emit('FBRA.NZ  R1, $lblHop', 'Hop if condition false (L <= R)');
       }
     } else {
-      genExpr(condExpr, 1);
+      _genTruth(condExpr);
       emit('FBRA.Z   R1, $lblHop', 'Hop if condition false');
     }
 
@@ -576,7 +609,7 @@ extension _Statements on CodeGen {
       _genCondJumpTrue(condExpr.right, trueTarget);
       emitLabel(lblSkip);
     } else {
-      genExpr(condExpr, 1);
+      _genTruth(condExpr);
       final lblCont = newLabel('hop_cont');
       final lblHop = newLabel('hop_true');
       emit('FBRA.NZ R1, $lblHop', 'Hop if condition true (!= 0)');
@@ -821,13 +854,18 @@ extension _Statements on CodeGen {
     if (inReg != null) {
       r = inReg;
     } else {
-      genExpr(cond, 1);
+      _genTruth(cond);
     }
     emit('${whenTrue ? 'JUMP.NZ' : 'JUMP.Z '} R$r, $target');
     return true;
   }
 
   void _genCompareBranch(BinaryOpNode c, String target, bool whenTrue) {
+    if (_compares64(c)) {
+      _genCompare64(c);
+      emit('${whenTrue ? 'JUMP.NZ' : 'JUMP.Z '} R1, $target');
+      return;
+    }
     final op = c.op;
     final signed = _isSignedBinary(c);
     final r = c.right;

@@ -64,6 +64,7 @@ particle/
 │   ├── common.inc                     # Architectural macros, vector defines & tiered loads
 │   ├── particle_runtime.asm           # Vector table & cold-boot entry for hand-written assembly (not used by the compiler)
 │   ├── alloc.asm                      # Heap allocator
+│   ├── int64.asm                      # 64-bit division and shifts
 │   ├── integer.act, string.act        # The Action prelude: Integer and string methods
 │   ├── protokernel/                   # The protokernel package
 │   ├── particleman/                   # The packages ParticleMan's programs use
@@ -159,7 +160,7 @@ make llvm-tests                        # run the Action test programs natively
 `llbuild` accepts several `.act` files, C sources and libraries (`-l`), and
 optimization levels (`-O0` to `-O3`); the programs carry debug information for
 `lldb`/`gdb` (`make lldb-tests` checks it). The language is the same, with additions only the LLVM compiler
-has so far (`u64`/`s64`, `f32`/`f64`, and `extern` C functions such as
+has so far (`f32`/`f64`, and `extern` C functions such as
 `printf`); Particle hardware features (inline assembly, FIFOs, trap handlers)
 are not available. See section 2.10 of the
 [Action language guide](Documentation/action-language-guide.md).

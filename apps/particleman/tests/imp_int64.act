@@ -1,0 +1,18 @@
+// A ParticleMan program and the calc library with 64-bit integers between them
+// (AT 3.5): as arguments, in two registers each and past the fourth, and as
+// results. Both divide and shift, each with its own copy of lib/int64.asm.
+// expect: exit 0x000001F4
+package main;
+
+import "github.com/jockm/Particle/apps/particleman/tests/calc" dynamic;
+
+u64 total = 0x500000000;
+
+u32 main() {
+    u64 r = calc.ratio(4, total * 3, 0x100000000);          // 15 << 4 = 240
+    (s64 q, u64 left) = calc.divided(-0x700000001, 0x100000000);
+    if (q != -7 || left != 0xFFFFFFFFFFFFFFFF) return 1;
+    u32 shift = 33;
+    r += (total >> shift) * 130;                            // 2 * 130: 500
+    return u32(r);
+}

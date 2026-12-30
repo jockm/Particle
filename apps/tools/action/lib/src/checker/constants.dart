@@ -49,7 +49,7 @@ extension _ConstRules on Checker {
   _ConstVal _constExact(AstNode? expr, {bool arrayNames = true}) {
     if (expr == null) return _ConstVal(BigInt.zero, null);
     if (expr is IntLitNode) {
-      return _ConstVal(BigInt.from(expr.val), null);
+      return _ConstVal(expr.exact, null);
     } else if (expr is VarAccessNode) {
       final c = _constInfo(expr.name);
       if (c != null) return c;
@@ -419,7 +419,8 @@ extension _ConstRules on Checker {
 
   /// Each case label of [sw] is a constant used as the switch value's type.
   void _checkCaseConsts(SwitchNode sw) {
-    final (t, isPtr) = _getExprType(sw.expr);
+    var (t, isPtr) = _getExprType(sw.expr);
+    if (!isPtr && _is64Operand(sw.expr)) t = _isSignedOperand(sw.expr) ? 's64' : 'u64';
     void walk(AstNode? n) {
       if (n is CaseLabelNode) {
         _checkConstFits(n.expr, t, isPtr, 'case label');

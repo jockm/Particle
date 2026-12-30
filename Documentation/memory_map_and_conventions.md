@@ -50,7 +50,7 @@ This is the convention the Action compiler uses; hand-written assembly that call
 | Register | Role | Across a call |
 |---|---|---|
 | `R0` | Always zero (writes are discarded) | — |
-| `R1` | Argument 1; the return value (and the first of a tuple's) | Clobbered |
+| `R1` | Argument 1; the return value (and the first of a tuple's). A 64-bit value is two arguments or results, the low word first | Clobbered |
 | `R2`–`R4` | Arguments 2–4; further values of a tuple | Clobbered |
 | `R5`–`R10` | General purpose: compiled code keeps up to six locals here, an open-array parameter's address and length counting as two (Road to fast Action, steps 1 and 1b) | Preserved: a function that uses one saves it on entry and restores it on the way out, and so must a routine in assembly |
 | `R11`–`R13` | Scratch (`R13` is the compiler's) | Clobbered |

@@ -102,7 +102,7 @@ extension _Expressions on CodeGen {
 
       // Runtime Bounds Check with TRAP 15 (use R13 to avoid clobbering);
       // none where a test has just shown the index in range (step 5)
-      final proven = boundsCheck && idxList.length == 1 && _indexProven(baseNode, idxExpr, isOpen, dims);
+      final proven = boundsCheck && idxList.length == 1 && !_is64(idxExpr) && _indexProven(baseNode, idxExpr, isOpen, dims);
       if (proven) {
         emit('; ${baseName ?? ''}[${idxExpr is VarAccessNode ? idxExpr.name : idxExpr is IntLitNode ? idxExpr.val : ''}] is in range: no check');
       }
@@ -117,7 +117,7 @@ extension _Expressions on CodeGen {
       }
 
       // Evaluate current index into R3
-      genExpr(idxExpr, 3);
+      _genIndex(idxExpr, 3);
       if (boundsCheck && !proven) {
         final lblInBounds = newLabel('in_bounds');
         if (isOpen && dimIdx == 0) {
@@ -364,7 +364,7 @@ extension _Expressions on CodeGen {
         emit('PUSH32  R$idxScratch', 'Preserve accumulated flat index');
         stackOffset += 4;
       }
-      genExpr(idxList[dimIdx], 3);
+      _genIndex(idxList[dimIdx], 3);
       if (boundsCheck) {
         final ok = newLabel('in_bounds');
         _emitOpenLen(name, dimIdx, 14);
@@ -493,7 +493,7 @@ extension _Expressions on CodeGen {
   /// takes them from until [_release] (order_rules.dart).
   void _hold(List<AstNode> nodes) {
     for (final n in nodes) {
-      genExpr(n, 1);
+      _genIndex(n, 1);
       emit('PUSH32  R1', 'Kept: worked out before what follows it');
       stackOffset += 4;
       heldAt[n] = stackOffset;
@@ -566,6 +566,17 @@ extension _Expressions on CodeGen {
     }
     // An operation on constants is evaluated exactly at compile time
     if (_emitFoldedConst(expr, targetReg)) return;
+    if (expr is CompoundAssignNode && _isCompound64(expr)) {
+      _genCompound64(expr);
+      if (targetReg != 1) emit('LD      R$targetReg, R1');
+      return;
+    }
+    // The low word of a 64-bit value; a variable's is loaded as it is
+    if (expr is! VarAccessNode && expr is! MemberAccessNode && expr is! ArrayAccessNode && _is64(expr)) {
+      _gen64(expr);
+      if (targetReg != 1) emit('LD      R$targetReg, R1', 'The low word');
+      return;
+    }
     if (expr is ConvertNode) {
       _genConvert(expr, targetReg);
       return;
@@ -855,7 +866,7 @@ extension _Expressions on CodeGen {
       } else if (expr.op == '!') {
         final lblTrue = newLabel('not_true');
         final lblDone = newLabel('not_done');
-        genExpr(expr.operand, 1);
+        _genTruth(expr.operand);
         emit('FBRA.Z  R1, $lblTrue');
         emit('LD      R$targetReg, 0');
         emit('JUMP    $lblDone');
@@ -985,7 +996,13 @@ extension _Expressions on CodeGen {
         }
         continue;
       }
-      genExpr(v, 1);
+      if (_isWide(slot.type, slot.isRef)) {
+        _gen64(v);
+        addressInR14(slot.offset);
+        _store64(14);
+        continue;
+      }
+      _genFor(slot.isRef ? null : slot.type, v, 1);
       if (!slot.isRef) _normalizeBool(slot.type, v, 1);
       addressInR14(slot.offset);
       _emitStoreTyped(14, 1, slot.type, slot.isRef);
@@ -1025,7 +1042,7 @@ extension _Expressions on CodeGen {
   /// `T(x)`: truncates to the width of `T` and extends by its signedness
   /// (from 32 bits, the width of every value in a register).
   void _genConvert(ConvertNode expr, int targetReg) {
-    genExpr(expr.expr, targetReg);
+    _genFor(expr.typeName, expr.expr, targetReg);
     final scratch = targetReg == 14 ? 13 : 14;
     switch (expr.typeName) {
       case 'u8':
@@ -1376,7 +1393,7 @@ extension _Expressions on CodeGen {
     final hold = left is ArrayAccessNode ? _partsToHold(left, [right]) : <AstNode>[];
     _hold(elementFast ? const [] : hold);
     if (left is! MemberAccessNode && !elementFast) {
-      genExpr(right, 1);
+      _genFor(targetType, right, 1);
       _normalizeBool(targetType, right, 1);
     }
     if (left is MemberAccessNode) {
@@ -1384,7 +1401,7 @@ extension _Expressions on CodeGen {
       _emitLvalueAddr(left, 13);
       emit('PUSH32  R13', 'Preserve lvalue address');
       stackOffset += 4;
-      genExpr(right, 1);
+      _genFor(targetType, right, 1);
       _normalizeBool(targetType, right, 1);
       if (_copiesIntoHeapString(left, right)) _emitHeapStringCopy();
       emit('POP32   R13', 'Restore lvalue address');
@@ -1472,28 +1489,33 @@ extension _Expressions on CodeGen {
       if (targetReg != 1) emit('LD      R$targetReg, R1');
       return;
     }
+    if (_compares64(expr)) {
+      _genCompare64(expr);
+      if (targetReg != 1) emit('LD      R$targetReg, R1');
+      return;
+    }
     // The right operand can be longer than an Imm4 branch reaches, so the
     // register test hops over a wide (8-bit) branch, as _genCondJump does.
     if (expr.op == '&&') {
-      genExpr(expr.left, targetReg);
+      _genTruth(expr.left, targetReg);
       final lblEnd = newLabel('sc_and_end');
       final lblRhs = newLabel('sc_and_rhs');
       emit('FBRA.NZ R$targetReg, $lblRhs', 'Hop to RHS if LHS true');
       emit('JUMP    $lblEnd', 'Short-circuit AND: exit with 0');
       emitLabel(lblRhs);
-      genExpr(expr.right, targetReg);
+      _genTruth(expr.right, targetReg);
       emit('NEZ     R$targetReg', 'Normalize boolean result');
       emitLabel(lblEnd);
       return;
     } else if (expr.op == '||') {
-      genExpr(expr.left, targetReg);
+      _genTruth(expr.left, targetReg);
       final lblTrue = newLabel('sc_or_true');
       final lblEnd = newLabel('sc_or_end');
       final lblRhs = newLabel('sc_or_rhs');
       emit('FBRA.Z  R$targetReg, $lblRhs', 'Hop to RHS if LHS false');
       emit('JUMP    $lblTrue', 'Short-circuit OR: exit with 1');
       emitLabel(lblRhs);
-      genExpr(expr.right, targetReg);
+      _genTruth(expr.right, targetReg);
       emit('NEZ     R$targetReg', 'Normalize boolean result');
       emit('JUMP    $lblEnd');
       emitLabel(lblTrue);
@@ -1744,6 +1766,7 @@ extension _Expressions on CodeGen {
       final paramTypes = <TypeInfo>[];
       final paramSlots = <int>[];
       final lenSlots = <int, int>{};
+      var wideParams = 0;
       for (var i = 0; i < func.params.length; i++) {
         final p = func.params[i];
         final argExpr = expr.args[i];
@@ -1761,8 +1784,14 @@ extension _Expressions on CodeGen {
           _genCallArgList([argExpr], [funcSignatures[func.name]!.params[i]], 1);
         } else if (isRef) {
           _emitLvalueAddr(argExpr, 1);
+        } else if (_isWide(p.type, p.isPtr)) {
+          _gen64(argExpr);
+          _push64("Spill inline param '${p.name}'");
+          paramSlots.add(stackOffset);
+          wideParams++;
+          continue;
         } else {
-          genExpr(argExpr, 1);
+          _genFor(p.isPtr ? null : p.type, argExpr, 1);
           if (!p.isPtr) _normalizeBool(p.type, argExpr, 1);
         }
         emit('PUSH32  R1', "Spill inline param '${p.name}'");
@@ -1796,7 +1825,7 @@ extension _Expressions on CodeGen {
       regLocals = callerRegs;
 
       // Deallocate pushed inline params and locals
-      final paramBytes = (func.params.length + lenSlots.length) * 4 + frameBytes;
+      final paramBytes = (func.params.length + lenSlots.length + wideParams) * 4 + frameBytes;
       if (paramBytes > 0) {
         emitImmediate(14, paramBytes);
         emit('ADD     R15, R14', "Deallocate inline '${expr.name}' parameters");
@@ -2012,8 +2041,12 @@ extension _Expressions on CodeGen {
     return _StackArgs(keep ? argBytes : bytes, stackOffset);
   }
 
-  /// How many of the values of return type [ret] come back on the stack.
-  int _stackResults(Object? ret) => ret is List && ret.length > 4 ? ret.length - 4 : 0;
+  /// How many words of the values of return type [ret] come back on the stack.
+  int _stackResults(Object? ret) {
+    if (ret is! List) return 0;
+    final (_, words) = _resultWords(ret);
+    return words > 4 ? words - 4 : 0;
+  }
 
   /// Releases the area of [_beginStackArgs] after the call returns.
   void _endStackArgs(_StackArgs? area) {
@@ -2313,8 +2346,10 @@ extension _Expressions on CodeGen {
       }
     } else if (_isFixedStringField(arg)) {
       _emitLvalueAddr(arg, curReg);
+    } else if (pSig.slots == 2) {
+      _gen64Into(arg, curReg);
     } else {
-      genExpr(arg, curReg);
+      _genFor(pIsPtr ? null : pType, arg, curReg);
       if (!pIsPtr) _normalizeBool(pType, arg, curReg);
     }
   }

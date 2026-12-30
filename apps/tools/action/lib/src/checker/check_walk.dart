@@ -292,7 +292,7 @@ extension _CheckWalk on Checker {
                           "': -${-c}'")
               .at(step.loc);
         }
-        if (c.bitLength > 32) throw CompileError('the step $c is too large').at(step.loc);
+        if (c.bitLength > (_is64Name(loop.varType) ? 63 : 32)) throw CompileError('the step $c is too large').at(step.loc);
         loop.stepConst = c.toInt();
       }
       if (start != null && end != null && (loop.isDown ? start < end : start > end)) {
@@ -1305,7 +1305,10 @@ extension _CheckWalk on Checker {
             "tryReadFifo takes 2 arguments (channel, variable), got ${expr.args.length}");
       }
       _checkWritable(expr.args[1]);
-      _getExprType(expr.args[1]);
+      final (into, isRef) = _getExprType(expr.args[1]);
+      if (!isRef && _is64Name(into)) {
+        throw CompileError("tryReadFifo reads one word of 32 bits: its variable can't be a ${cleanName(into)}");
+      }
       _checkLvalue(expr.args[1]);
       return;
     }

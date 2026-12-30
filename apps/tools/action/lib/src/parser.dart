@@ -2274,7 +2274,7 @@ class Parser {
     if (tok.type == 'INT' || tok.type == 'HEX' || tok.type == 'BIN') {
       consume();
       try {
-        return IntLitNode(parseIntAuto(tok.val));
+        return IntLitNode.of(parseBigAuto(tok.val));
       } on CompileError catch (e) {
         throw e.at(tok.loc);
       }

@@ -217,6 +217,18 @@ void main() {
       expect(err, contains("action: index 3 is out of range for 'a' (length 3) at main.act:4:"));
     });
 
+    test('a 64-bit index is checked with all its bits', () {
+      if (!haveClang) return;
+      final (code, err) = run('void main() {\n    u32 a[3];\n    u64 i = 0x100000001;\n    a[i] = 1;\n}\n');
+      expect(code, 15);
+      expect(err, contains("is out of range for 'a' (length 3) at main.act:4:"));
+    });
+
+    test('a 64-bit value as a bool counts all its bits', () {
+      if (!haveClang) return;
+      expect(run('bool any(u64 v) { return v; }\nvoid main() { if (!any(0x100000000)) trap(3); trap(4); }').$1, 4);
+    });
+
     test('trap(N) exits with N, main returns its result', () {
       if (!haveClang) return;
       expect(run('void main() { trap(9); }').$1, 9);

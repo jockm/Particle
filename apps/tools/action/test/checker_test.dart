@@ -252,7 +252,7 @@ void main() {
     });
 
     test('an unsupported return type', () {
-      expect(checkErrorOf('u64 f() { return 1; }\nvoid main() { }'), startsWith('1:0: 64-bit'));
+      expect(checkErrorOf('f64 f() { return 1; }\nvoid main() { }'), startsWith('1:0: floating-point'));
     });
   });
 

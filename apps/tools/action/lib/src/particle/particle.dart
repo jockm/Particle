@@ -13,9 +13,10 @@ class ParticleAsmBackend extends Backend {
   int get pointerSize => 4;
 
   /// Particle faults (vector 14) on a misaligned 16- or 32-bit access, so
-  /// values are naturally aligned: u8 1, u16 2, u32 and references 4.
+  /// values are naturally aligned: u8 1, u16 2, u32 and references 4. A u64
+  /// or s64 is two words: 8 gives records the layout they have with LLVM.
   @override
-  int alignOf(int size) => size >= 4 ? 4 : (size >= 2 ? 2 : 1);
+  int alignOf(int size) => size >= 8 ? 8 : size >= 4 ? 4 : (size >= 2 ? 2 : 1);
 
   /// Direct stride vector table (Particle spec section 3): 16 vectors of
   /// 64 bytes from 0x100. Vector 0 is reset, 1 the inbound MBOX, 2-13
@@ -30,8 +31,8 @@ class ParticleAsmBackend extends Backend {
   @override
   bool supportsType(String tName) {
     final clean = tName.trim();
-    // Particle RISC is currently a 32-bit architecture; u64/s64 are not natively supported
-    return ['u8', 's8', 'u16', 's16', 'u32', 's32', 'bool', 'string', 'void']
+    // A u64 or s64 is a pair of registers (int64.dart)
+    return ['u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'bool', 'string', 'void']
         .contains(clean);
   }
 

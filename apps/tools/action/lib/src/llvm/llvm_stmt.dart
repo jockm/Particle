@@ -75,8 +75,8 @@ extension _LlvmStatements on LlvmGen {
         final rt = rets[i];
         final (Object? name, bool isPtr) = rt is (Object?, bool) ? rt : (rt, false);
         final ty = _regTy(name, isPtr);
-        var v = _conv(_expr(stmt.exprs[i]), ty);
-        if (cleanName(name) == 'bool' && !isPtr) v = _fromBool(_truth(v));
+        final raw = _expr(stmt.exprs[i]);
+        final v = cleanName(name) == 'bool' && !isPtr ? _fromBool(_truth(raw)) : _conv(raw, ty);
         agg = _val('insertvalue $_retTy $agg, $ty ${v.v}, $i');
       }
       if (stmt.holds) {
@@ -117,9 +117,8 @@ extension _LlvmStatements on LlvmGen {
         }
         return;
       }
-      var cv = _conv(v, _retTy);
       final (rt, rp) = currentFuncRet;
-      if (cleanName(rt) == 'bool' && !rp) cv = _fromBool(_truth(cv));
+      final cv = cleanName(rt) == 'bool' && !rp ? _fromBool(_truth(v)) : _conv(v, _retTy);
       if (stmt.holds) {
         _heldResults.add('ret $_retTy ${cv.v}');
         return;
@@ -283,7 +282,7 @@ extension _LlvmStatements on LlvmGen {
     final blocks = <String>[];
     String? defaultB;
     final cases = <String>[];
-    final seen = <int>{};
+    final seen = <BigInt>{};
     final d = _expr(stmt.expr);
     final dv = d.isPtr ? _conv(d, 'i64') : d;
     for (final l in labels) {
@@ -292,8 +291,9 @@ extension _LlvmStatements on LlvmGen {
       blocks.add(b);
       if (l is CaseLabelNode) {
         final e = l.expr;
-        final val = e is IntLitNode ? e.val : _evalConstExpr(e);
-        if (seen.add(val)) cases.add('${dv.ty} ${_intText(BigInt.from(val), dv.ty == 'i64' ? 64 : 32)}, label %$b');
+        final wide = dv.ty == 'i64';
+        final val = wide ? _constExact(e).value.toUnsigned(64) : BigInt.from(e is IntLitNode ? e.val : _evalConstExpr(e));
+        if (seen.add(val)) cases.add('${dv.ty} ${_intText(val, wide ? 64 : 32)}, label %$b');
       } else {
         defaultB = b;
       }

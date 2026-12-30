@@ -121,7 +121,10 @@ List<Token> tokenize(String sourceText, {String fname = '<stdin>'}) {
 /// binary, with an optional leading minus sign and `_` between digits. Like
 /// Python, a decimal literal with a leading zero (other than zero itself) is
 /// rejected.
-int parseIntAuto(String text) {
+int parseIntAuto(String text) => parseBigAuto(text).toSigned(64).toInt();
+
+/// [parseIntAuto], of a number up to the largest `u64`.
+BigInt parseBigAuto(String text) {
   final digits = RegExp(r'^[+-]?(0x[0-9a-fA-F](_?[0-9a-fA-F])*|0b[01](_?[01])*|\d(_?\d)*)$');
   if (!digits.hasMatch(text.trim())) {
     final t = text.trim();
@@ -141,18 +144,19 @@ int parseIntAuto(String text) {
   } else if (s.startsWith('+')) {
     s = s.substring(1);
   }
-  int? v;
+  BigInt? v;
   if (s.startsWith('0x') || s.startsWith('0X')) {
-    v = int.tryParse(s.substring(2), radix: 16);
+    v = BigInt.tryParse(s.substring(2), radix: 16);
   } else if (s.startsWith('0b')) {
-    v = int.tryParse(s.substring(2), radix: 2);
+    v = BigInt.tryParse(s.substring(2), radix: 2);
   } else if (RegExp(r'^\d+$').hasMatch(s) &&
       !(s.length > 1 && s.startsWith('0') && RegExp(r'[1-9]').hasMatch(s))) {
-    v = int.tryParse(s);
+    v = BigInt.tryParse(s);
   }
   if (v == null) {
     throw CompileError("invalid literal for int() with base 0: '$text'");
   }
+  if (v.bitLength > 64) throw CompileError("the number '$text' does not fit in 64 bits");
   return neg ? -v : v;
 }
 

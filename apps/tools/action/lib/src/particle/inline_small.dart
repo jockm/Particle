@@ -294,13 +294,13 @@ extension _InlineSmall on CodeGen {
       for (final (c, e) in sf.arms) {
         final value = _substitute(e, args);
         if (c == null) {
-          genExpr(value, targetReg);
+          _genFor(ret, value, targetReg);
           _normalizeBool(ret, value, targetReg);
           break;
         }
         final next = newLabel('inline_next');
         _genCondJump(_substitute(c, args), next);
-        genExpr(value, targetReg);
+        _genFor(ret, value, targetReg);
         _normalizeBool(ret, value, targetReg);
         emit('JUMP    $end');
         emitLabel(next);

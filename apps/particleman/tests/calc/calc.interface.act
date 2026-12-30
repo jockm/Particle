@@ -45,3 +45,7 @@ pub u32 Ticks.next(u32 more);
 pub u32 run(Counter c, u32 times);
 
 pub Counter ticks(u32 from);
+
+pub u64 ratio(u32 left, u64 a, u64 by);
+
+pub (s64, u64) divided(s64 v, s64 by);
