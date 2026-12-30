@@ -2246,6 +2246,32 @@ extension ParticleDeepBuild on ParticleGhzCore {
       ]);
     }
 
+    final pqSeq = <Conditional>[];
+    if (btb) {
+      // The predicted targets: emptied by a redirect; ID takes the oldest,
+      // fetch adds one. Keep rValid out of pqCount subtract/compare paths.
+      final pqNextBase =
+          (pqCount - mux<Logic>(pqPop, Const(1, width: 3), Const(0, width: 3)))
+              .named('pqNextBase');
+      for (var k = 0; k < pqN; k++) {
+        final shiftVal =
+            mux<Logic>(pqPop, k + 1 < pqN ? pq[k + 1] : pq[k], pq[k]);
+        final normalVal = mux<Logic>(
+            fPredict & pqNextBase.eq(Const(k, width: 3)), fPredHw, shiftVal);
+        pqSeq.add(pq[k] <
+            (k == 0
+                ? mux<Logic>(
+                    rValid, mux<Logic>(fPredict, fPredHw, pq[k]), normalVal)
+                : mux<Logic>(rValid, pq[k], normalVal)));
+      }
+      pqSeq.add(pqCount <
+          mux<Logic>(
+              rValid,
+              mux<Logic>(fPredict, Const(1, width: 3), Const(0, width: 3)),
+              pqNextBase +
+                  mux<Logic>(fPredict, Const(1, width: 3), Const(0, width: 3))));
+    }
+
     Sequential(clk, reset: reset, resetValues: {
       rValid: Const(1),
       rTarget: c32(trapBase),
@@ -2356,28 +2382,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
           f3Pred < f2Pred & f2Valid & ~rValid,
           f3PredSlot < f2PredSlot,
         ],
-        // The predicted targets: emptied by a redirect; ID takes the oldest,
-        // fetch adds one. Keep rValid out of pqCount subtract/compare paths.
-        final pqNextBase =
-            (pqCount - mux<Logic>(pqPop, Const(1, width: 3), Const(0, width: 3)))
-                .named('pqNextBase');
-        for (var k = 0; k < pqN; k++) {
-          final shiftVal =
-              mux<Logic>(pqPop, k + 1 < pqN ? pq[k + 1] : pq[k], pq[k]);
-          final normalVal = mux<Logic>(
-              fPredict & pqNextBase.eq(Const(k, width: 3)), fPredHw, shiftVal);
-          pq[k] <
-              (k == 0
-                  ? mux<Logic>(
-                      rValid, mux<Logic>(fPredict, fPredHw, pq[k]), normalVal)
-                  : mux<Logic>(rValid, pq[k], normalVal));
-        }
-        pqCount <
-            mux<Logic>(
-                rValid,
-                mux<Logic>(fPredict, Const(1, width: 3), Const(0, width: 3)),
-                pqNextBase +
-                    mux<Logic>(fPredict, Const(1, width: 3), Const(0, width: 3)));
+        ...pqSeq,
       ],
       If(fetchIssue, then: [
         // Predicted (582): on at the target (a +2 one fetches its word and
