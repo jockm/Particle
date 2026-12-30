@@ -20,10 +20,10 @@ IEEE 754 `lib/float32.asm` soft-float library.
 ## Tasks
 - [x] Phase 0: `road_to_fpu.md`, `decisions.md` (FPU-1..FPU-5), `particle_spec.md` (4.10-4.11)
 - [x] `lib/common.inc`: `CPUINFO_HAS_XTRA` and `CPUINFO_HAS_FPU32*` (bits 11-18)
-- [ ] `psim`: `F0`-`F15`, `FPCSR`, `XTRA` FPU32 ops + `FMADD.S`/`FMSUB.S`, debugger float view
-- [ ] `pasm` & `pasm_lint`: `F0`-`F15`, FPU32 mnemonics, `FLW`/`FSW`, `.float`, `--no-fpu32`
-- [ ] `lib/float32.asm`: full IEEE 754 binary32 soft-float library + tests
-- [ ] Differential tests on the Mac (`make test-sim`, `make test-particle-isa`)
+- [x] `psim`: `F0`-`F15`, `FPCSR`, `XTRA` FPU32 ops + `FMADD.S`/`FMSUB.S`, debugger float view
+- [x] `pasm` & `pasm_lint`: `F0`-`F15`, FPU32 mnemonics, `FLW`/`FSW`, `.float`, `--no-fpu32`
+- [x] `lib/float32.asm`: full IEEE 754 binary32 soft-float library + tests (`apps/asm/fpu/`)
+- [x] Differential & FPU32 tests on the Mac (`make test-sim`, `make test-sim-cluster`, `make test-particle-isa`, `pasm_lint`, 28/28 `fpu32_hw_test.asm`, 15/15 `float32_soft_test.asm`, 148/148 IEEE 754 edge-case matrix)
 
 ## Current State / Blockers
 - Previous active step AT 5.6 (`json` and `sha256`): code and guide done; Mac tests and end-of-phase-5 docs check (PM-761) still pending.

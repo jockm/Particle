@@ -8,6 +8,8 @@ import "dart:collection";
 import "dart:io";
 import "dart:typed_data";
 
+import "fpu32.dart";
+
 const int mask32 = 0xFFFFFFFF;
 const int sign32 = 0x80000000;
 
@@ -100,6 +102,11 @@ class ParticleCore {
 
   final Registers r = Registers();
   final Uint32List shadowR = Uint32List(16);
+
+  /// Dedicated IEEE 754 binary32 register bank (F0..F15, all writable) and
+  /// floating-point control/status register (FPCSR).
+  final Uint32List f = Uint32List(16);
+  int fpcsr = 0;
 
   int pc = 0x00000100;
   final List<Queue<int>> fifos;
@@ -195,6 +202,11 @@ class ParticleCore {
   /// only its bit in CPUINFO CAPS0.
   bool wideFetch = false;
 
+  /// XTRA (0xF0) escape prefix and FPU32 extension (off by default).
+  bool xtra = false;
+  bool fpu32 = false;
+  bool fpu32Fma = false;
+
   /// The clock CPUINFO CLOCK_KHZ reports (psim has no clock of its own).
   int clockKhz = 25000;
 
@@ -233,7 +245,10 @@ class ParticleCore {
             (waitHalt ? 0x0080 : 0) |
             (mboxReceive ? 0x0100 : 0) |
             (loadOverlap ? 0x0200 : 0) |
-            (wideFetch ? 0x0400 : 0);
+            (wideFetch ? 0x0400 : 0) |
+            ((xtra || fpu32) ? 0x0800 : 0) |
+            (fpu32 ? 0x1000 : 0) |
+            ((fpu32 && fpu32Fma) ? 0x2000 : 0);
       default:
         return 0; // CAPS1 and items 8-15
     }
@@ -362,7 +377,9 @@ class ParticleCore {
     for (var i = 0; i < 16; i++) {
       r.raw[i] = 0;
       shadowR[i] = 0;
+      f[i] = 0;
     }
+    fpcsr = 0;
     pc = trapBase;
     cycleCount = 0;
     stallCycles = 0;
@@ -1223,6 +1240,26 @@ class ParticleCore {
       } else {
         r[14] = 0;
       }
+    } else if (opcode == 0xF0) {
+      // XTRA 32-bit escape prefix (Documentation/particle_spec.md, 4.11)
+      if (!(xtra || fpu32)) {
+        triggerTrap(15, pc);
+      } else {
+        final w1 = read16((pc + 2) & mask32);
+        if (!_trapTaken) {
+          final fam = (w1 >> 13) & 0x7;
+          final sub = (w1 >> 8) & 0x1F;
+          final rs2 = (w1 >> 4) & 0xF;
+          final rmOrRs3 = w1 & 0xF;
+          final disp8 = w1 & 0xFF;
+          if (fam != 0 || !fpu32) {
+            triggerTrap(15, pc);
+          } else {
+            nextPc = (pc + 4) & mask32;
+            _execFpu32(sub, rr, rl, rs2, rmOrRs3, disp8, pc);
+          }
+        }
+      }
     } else {
       // Undefined opcode: vector 15, R14 = its address (as on hardware)
       triggerTrap(15, pc);
@@ -1241,5 +1278,145 @@ class ParticleCore {
     }
     cycleCount++;
     return true;
+  }
+
+  /// Executes an XTRA fam=000 (FPU32) instruction (spec 4.11).
+  void _execFpu32(int sub, int rd, int rs1, int rs2, int rmOrRs3, int disp8, int instPc) {
+    // FLW / FSW use disp8 as a signed 8-bit word offset (*4).
+    if (sub == 0x18 || sub == 0x19) {
+      final signedDisp = disp8 < 0x80 ? disp8 : disp8 - 0x100;
+      final addr = (r[rs1] + (signedDisp * 4)) & mask32;
+      if ((addr & 3) != 0) {
+        triggerTrap(14, instPc);
+        return;
+      }
+      if (sub == 0x18) {
+        final v = read32(addr);
+        if (!_trapTaken) f[rd] = v;
+      } else {
+        write32(addr, f[rd]);
+      }
+      return;
+    }
+
+    // FMADD.S / FMSUB.S encode Fs3 in [3:0] and use FPCSR.rm.
+    if (sub == 0x07 || sub == 0x08) {
+      if (!fpu32Fma) {
+        triggerTrap(15, instPc);
+        return;
+      }
+      final rm = fpuResolveRm(0, fpcsr);
+      if (rm < 0) {
+        triggerTrap(15, instPc);
+        return;
+      }
+      final c = sub == 0x07 ? f[rmOrRs3] : (f[rmOrRs3] ^ fpuSign32) & fpuMask32;
+      final res = fpuFma(f[rs1], f[rs2], c, rm);
+      f[rd] = res.bits;
+      fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      return;
+    }
+
+    // Ops that ignore the rounding mode field.
+    switch (sub) {
+      case 0x05: // FMIN.S
+        final res = fpuMin(f[rs1], f[rs2]);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+        return;
+      case 0x06: // FMAX.S
+        final res = fpuMax(f[rs1], f[rs2]);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+        return;
+      case 0x09: // FNEG.S
+        f[rd] = (f[rs1] ^ fpuSign32) & fpuMask32;
+        return;
+      case 0x0A: // FABS.S
+        f[rd] = f[rs1] & 0x7FFFFFFF;
+        return;
+      case 0x0B: // FSGNJ.S
+        f[rd] = (f[rs1] & 0x7FFFFFFF) | (f[rs2] & fpuSign32);
+        return;
+      case 0x0C: // FEQ.S
+        final res = fpuEq(f[rs1], f[rs2]);
+        r[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+        return;
+      case 0x0D: // FLT.S
+        final res = fpuLt(f[rs1], f[rs2]);
+        r[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+        return;
+      case 0x0E: // FLE.S
+        final res = fpuLe(f[rs1], f[rs2]);
+        r[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+        return;
+      case 0x0F: // FCLASS.S
+        r[rd] = fpuClassify(f[rs1]);
+        return;
+      case 0x14: // FRDCSR
+        r[rd] = fpcsr & fpuCsrMask;
+        return;
+      case 0x15: // FWRCSR
+        final old = fpcsr & fpuCsrMask;
+        fpcsr = r[rs1] & fpuCsrMask;
+        r[rd] = old;
+        return;
+      case 0x16: // FMV.W.X
+        f[rd] = r[rs1] & fpuMask32;
+        return;
+      case 0x17: // FMV.X.W
+        r[rd] = f[rs1] & fpuMask32;
+        return;
+    }
+
+    // Ops that use the rounding mode field.
+    final rm = fpuResolveRm(rmOrRs3, fpcsr);
+    if (rm < 0) {
+      triggerTrap(15, instPc);
+      return;
+    }
+    switch (sub) {
+      case 0x00: // FADD.S
+        final res = fpuAdd(f[rs1], f[rs2], rm);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x01: // FSUB.S
+        final res = fpuSub(f[rs1], f[rs2], rm);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x02: // FMUL.S
+        final res = fpuMul(f[rs1], f[rs2], rm);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x03: // FDIV.S
+        final res = fpuDiv(f[rs1], f[rs2], rm);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x04: // FSQRT.S
+        final res = fpuSqrt(f[rs1], rm);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x10: // FCVT.S.W
+        final res = fpuCvtSFromW(r[rs1], rm);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x11: // FCVT.S.WU
+        final res = fpuCvtSFromWU(r[rs1], rm);
+        f[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x12: // FCVT.W.S
+        final res = fpuCvtWFromS(f[rs1], rm);
+        r[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      case 0x13: // FCVT.WU.S
+        final res = fpuCvtWUFromS(f[rs1], rm);
+        r[rd] = res.bits;
+        fpcsr = (fpcsr | res.flags) & fpuCsrMask;
+      default:
+        triggerTrap(15, instPc);
+    }
   }
 }

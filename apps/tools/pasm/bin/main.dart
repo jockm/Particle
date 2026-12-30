@@ -29,6 +29,7 @@ void printUsage() {
   stdout.writeln("                        Define symbol (NAME or NAME=VAL)");
   stdout.writeln("  --format {bin,hex}    Output format (default: bin)");
   stdout.writeln("  --no-long-branches    For a core without the 2-word branches, RJUMP label and LEA");
+  stdout.writeln("  --no-fpu32            For a core without XTRA FPU32 and F0-F15 registers");
   stdout.writeln("  --symbols FILE        Also write each symbol and its value to FILE, a line each");
   stdout.writeln("                        (0x0000ABCD name), in order of value");
 }
@@ -78,6 +79,9 @@ void main(List<String> args) {
     } else if (arg == "--no-long-branches") {
       // For a core without the 2-word PC-relative instructions
       defines[ParticleAssembler.noLongBranchesSymbol] = 1;
+    } else if (arg == "--no-fpu32") {
+      // For a core without XTRA FPU32
+      defines[ParticleAssembler.noFpu32Symbol] = 1;
     } else if (!arg.startsWith("-")) {
       sources.add(arg);
     }

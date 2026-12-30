@@ -18,6 +18,21 @@ final Map<String, int> regMap = {
   "sp": 15,
 };
 
+/// Dedicated IEEE 754 binary32 register names (F0..F15, all writable).
+final Map<String, int> fpRegMap = {
+  for (int i = 0; i < 16; i++) "f$i": i,
+};
+
+/// Static rounding mode keywords encoded in XTRA Word 1 bits [3:0].
+/// 0 is dynamic (FPCSR.rm).
+const Map<String, int> fpRoundingModes = {
+  "rne": 1,
+  "rtz": 2,
+  "rdn": 3,
+  "rup": 4,
+  "rmm": 5,
+};
+
 /// Exception thrown when syntax, immediate ranges, or operands fail validation.
 /// Emits clean compiler-style diagnostic messages: "<file>:<line>: error: <msg>"
 class AssemblerError implements Exception {
