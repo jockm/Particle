@@ -74,6 +74,10 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
   ISE VM, the boards): give the commands instead. Editing files in the
   repository is fine.
 * The user has dyslexia: use the same names and wording every time.
+* When asking for output back from any run (local or remote), never use vague
+  phrases like "the summary lines" or "the top worst paths". Always give a
+  ready-to-copy command or script that extracts the exact lines needed, or
+  explicit start/end markers telling the user how to identify them.
 * Priorities: the software and OS tasks first, for the whole project
   (PM-720; Documentation/ROADMAP.md, "Order after phase 10"). Then Particle,
   then Parcore, then firmware (Documentation/road_to_ghz.md, "Priorities").
