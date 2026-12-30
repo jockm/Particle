@@ -157,6 +157,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; `edit` and `xi` no longer say "saved" when nothing was written.
 - **AT 6.2b - `f32` from `main` (30 Dec 2026):** `main` merged; `--float soft|hard` for `action build`, `run` and `test`; `make test-f32`; exact `fmt.fixed` and `strings.toF32`.
   Key results: all tests PASS on the Mac; `f32` gives the same bits with the routines, with the FPU and on a computer. Found on the way: products and quotients below 2^-126 were wrong in `lib/float32.asm`.
+- **AT 6.3 - The kernel's files and messages (30 Dec 2026):** the time a file was written, emptying and appending, a rename onto a file; `err>` and `all>` (AT-768, AT-771), and what a program runs prints where it prints (AT-772). The documents' check at the end of phase 6 (PM-761).
+  Key results: all tests PASS on the Mac; `os` has no work-arounds on ParticleMan. Found on the way: the shell never got the console back from a program that outlived the one that ran it.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

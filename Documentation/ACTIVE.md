@@ -1,10 +1,10 @@
-# Active Step: AT 6.3, the kernel's files and messages
+# Active Step: AT 6b.1, lines in p4db
 
-Phase 6 of the Road to Action Tools (AT-768, AT-771, AT-772; ParticleMan/missing.md).
+Phase 6b of the Road to Action Tools (AT-742, AT-743; its section 8.3).
 The other steps are in ROADMAP.md.
 
 ## Goal
-ParticleMan gives the time a file was written, empties and appends to files, and keeps a program's messages apart from its output, so `os` needs no work-arounds there.
+In psim's debugger p4db, a program is stopped at a line of its Action source, stepped by line, and shows its source and its calls.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -12,15 +12,14 @@ ParticleMan gives the time a file was written, empties and appends to files, and
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-773, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-776, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] The kernel and the drivers: file times, `PmOpenTruncate`, `PmOpenAppend`, `PmRenameReplace`
-- [x] Messages: `PmWriteMessage`; `err>`, `err>>`, `all>`, `all>>` and `all|` in the shell; the programs' errors
-- [x] What a program runs prints where the program prints
-- [x] `os` without its work-arounds, `os.runWith` with a file for the messages
-- [ ] The tests on the Mac
-- [ ] After this step: the documents' check at the end of phase 6 (PM-761)
+- [ ] AT-773 to AT-775 answered
+- [ ] The compiler writes the lines; `pasm` and `pm_image.py` keep them in a debug section
+- [ ] p4db: a breakpoint at a line or a function, a step by line, into and out of a function, the source, the calls
+- [ ] A test like `make lldb-tests`; programs without debug information are unchanged
+- [ ] The guide and the simulator's document
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.
