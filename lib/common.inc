@@ -35,6 +35,14 @@
 .define CPUINFO_HAS_MBOX_TRAP   0x0100  ; takes MBOX traps
 .define CPUINFO_HAS_LOAD_OVERLAP 0x0200 ; a load's next instruction can overlap
 .define CPUINFO_HAS_WIDE_FETCH  0x0400  ; 2-word instructions leave no bubble
+.define CPUINFO_HAS_XTRA        0x0800  ; 0xF0 XTRA 32-bit escape prefix
+.define CPUINFO_HAS_FPU32       0x1000  ; full IEEE 754 FPU32 + F0-F15
+.define CPUINFO_HAS_FPU32_FMA   0x2000  ; FMADD.S, FMSUB.S
+.define CPUINFO_HAS_FPU32_FTZ   0x4000  ; reserved (0 for full IEEE 754)
+.define CPUINFO_HAS_FPU64       0x8000  ; reserved for fam=001 FPU64
+.define CPUINFO_HAS_VEC         0x10000 ; reserved for fam=010 Vector/SIMD
+.define CPUINFO_HAS_MAT         0x20000 ; reserved for fam=011 Matrix
+.define CPUINFO_HAS_INT64       0x40000 ; reserved for 64-bit integer ops
 ; The other items' values and fields
 .define CPUINFO_ID_PART         0x54524150  ; CPUINFO_ID on every Particle core
 .define CPUINFO_VERSION_MAJOR_SHIFT 16      ; VERSION: ISA major in 31:16

@@ -194,5 +194,10 @@ Every decision of the ParticleMan line of work ([working_rules.md](working_rules
 | PM-764 | A proposal to the ThinServer team about a window's layout ([ThinServerWindowLayout.md](Proposals/Completed/ThinServerWindowLayout.md)); the user sends it. Done in ThinServer 0.2.0. | A |
 | PM-765 | A window with widgets closes when its program is stopped by Ctrl-C or `kill`; a window with only text stays. A program that ends by itself still follows PM-665 and PM-707. | A |
 | PM-766 | A finished road is archived: its live parts move out first, and every link to it is updated. ParticleMan's decisions, old and new, are in this document. `road_to_particleman.md` and `road_to_csp.md` are the first two. | A |
+| FPU-1 | Floating-point and future extensions use a 2-word (32-bit) `XTRA` escape prefix at primary opcode `0xF0`, leaving 89 primary opcodes free for future 64-bit integer instructions (`LD64`/`ST64`, 64-bit ALU) ([road_to_fpu.md](road_to_fpu.md)). | A |
+| FPU-2 | FPU32 uses a dedicated FP register bank (`F*`), not unified GPRs (`R0`-`R15`), with `FLW`/`FSW`, `FMV.W.X`/`FMV.X.W`, and lazy context save/restore. | A |
+| FPU-3 | FPU32 implements full IEEE 754 binary32 including subnormals everywhere (no `FTZ` shortcut; `CPUINFO_HAS_FPU32_FTZ` stays reserved/0). | A |
+| FPU-4 | `FMADD.S` and `FMSUB.S` opcodes and `psim` support are defined now; hardware FMA is deferred until Pano G2 area/timing is measured (`CPUINFO_HAS_FPU32_FMA`). | A |
+| FPU-5 | The dedicated FP register bank has 16 writable registers (`F0`-`F15`, matching the 4-bit register fields in 32-bit `XTRA`). | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).

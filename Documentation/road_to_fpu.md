@@ -370,8 +370,8 @@ parses `f32`, `f64`, and `FLOAT` literals (currently LLVM-only).
 ## 9. Phased Implementation Plan
 
 1. **Phase 0 — Agree on Spec (done)**
-   - FPU-1 through FPU-5 agreed (30 December 2026).
-   - Next: update `Documentation/particle_spec.md` §4 (`XTRA`, `F0`-`F15`, `FPCSR`, `CAPS0`) and record the decisions in `Documentation/decisions.md`.
+   - FPU-1 through FPU-5 agreed and recorded in `Documentation/decisions.md` (30 December 2026).
+   - `Documentation/particle_spec.md` §4.10/§4.11 updated (`XTRA`, `F0`-`F15`, `FPCSR`, `CAPS0`).
 2. **Phase 1 — Tooling & Soft-Float Foundation (no HDL risk)**
    - Add `CPUINFO_HAS_*` defines to `lib/common.inc`.
    - Implement `XTRA` FPU32 + `F0`-`F15` + `FPCSR` + `FMADD.S`/`FMSUB.S` in
