@@ -74,6 +74,7 @@ u32 search(text.Reader r, string pattern, string name) {
 }
 
 u32 usage() {
+    term.message();
     term.puts("usage: grep [-i] [-v] [-n] [-c] [-l] pattern [file ...]\n");
     term.flush();
     return 2;

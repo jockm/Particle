@@ -64,7 +64,7 @@ As built (phase 8, step 2), the file commands, on any path the kernel resolves (
 |---|---|
 | `pwd`, `cd [dir]` | The current directory; `cd` alone goes to `/boot`. A program the shell runs starts in it |
 | `ls [dir]` | Each entry: its size, `<dir>` or `<dev>`, then its name (a directory's ends in `/`); on a file, that file |
-| `stat <path>` | `file, N bytes`, `directory` or `device`, and `read-write` or `read-only` |
+| `stat <path>` | `file, N bytes`, `directory` or `device`, `read-write` or `read-only`, and when it was last written, in UTC. `ls` shows no times: ThinServer's listing has none |
 | `mkdir <dir>`, `rmdir <dir>` | `rmdir` removes only an empty directory that is no process's current directory |
 | `rm <file>` | Not a directory: `rmdir` is for those |
 | `cat <file>` | Its bytes, as they are, 1 KiB at a time |
@@ -79,11 +79,15 @@ As built (phase 12, step 2; PM-725 to PM-727), pipelines and files:
 |---|---|
 | `a \| b \| c` | Each program reads what the one before it prints. They run at once, each on its own worker (a mini program as a task), at most 8 |
 | `a > file`, `a >> file` | What `a` prints goes into the file: replacing it, or added to its end. In a pipeline, for the last command |
+| `a err> file`, `a err>> file` | `a`'s messages, such as errors, go into the file (AT-768). For any command of a pipeline: `a err> x \| b err> y` |
+| `a all> file`, `a all>> file`, `a all\| b` | What `a` prints and its messages, together (AT-771) |
 | `a < file` | `a` reads the file instead of the keys. In a pipeline, for the first command |
 | `&a \| b > file` | The whole pipeline in the background: `[2] [3]` |
 
 * **Spaces** around `|`, `<`, `>` and `>>` aren't needed. In quotes they are ordinary characters; `write` and `append` take their text as typed, whatever is in it. A line is at most 256 bytes, and each program with its arguments 128.
-* **The shell's own commands** (`ls`, `cat`, `ps` and the rest) can be the first command only, and not in the background. Their error messages go to the console, not into the pipe. A program has no such second output: its messages go where its lines go.
+* **The shell's own commands** (`ls`, `cat`, `ps` and the rest) can be the first command only, and not in the background. They can have `err>` and `all>` too.
+* **Messages** go to the console, or the program's window, also when the output goes to a file or a pipe. `err>` and `all>` are written as one word, with a space before them: `cat err > x` prints the file `err`, and `echo all | wc` says `all`. A command has one of the two.
+* **A program that runs another:** what the other one prints goes where the first one's goes, unless it was given a file (AT-772). When the first ends before it, the rest goes to the console.
 * **Too few workers:** nothing is started (`pipeline: it needs 4 workers, and 3 are free`). A program that isn't there stops the ones already started.
 * **The keys** go to the program that reads them: the first, usually, but in `cat file | more` it is `more`. Ctrl-C stops every program of the pipeline.
 * **A program whose reader has ended** is stopped the next time it prints (`exit 0x0000FF03`): `grep x big.txt | more`, then `q`.

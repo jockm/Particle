@@ -113,7 +113,7 @@ const int PmCallExit = 0x01; // Report the program's exit status (sent by the st
 const int PmCallGetArgs = 0x202; // Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes.
 const int PmCallGetEnv = 0x303; // Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes.
 const int PmCallSpawn = 0x104; // Start a process of the caller's program on a free worker (out: the process's name; R2: a PmSpawn word, its ends; phase 9, step 5; PM-677, PM-681 to 686): its image, <program>.<name>.prg beside the program's own, gets the ends on its worker's channels 2 and 3, in order, and the kernel routes each to the caller's channel it names. R1 = the child's core; PmErrNoFreeCore when no worker is free (the ends given are then closed). The child writes where the caller writes, and is stopped when the caller ends. Action's spawn makes this call.
-const int PmCallConsoleWrite = 0x108; // Write bytes to the console (out): R1 = bytes written (a muted process's too).
+const int PmCallConsoleWrite = 0x108; // Write bytes to the console (out; R2: PmWriteMessage for a message, not output): R1 = bytes written (a muted process's too).
 const int PmCallConsoleRead = 0x209; // Read bytes from the console (in; R2: PmReadKeys, and a time limit, PmReadTimed): waits for at least one; R1 = bytes read. PmErrTimedOut when none came in time.
 const int PmCallOpen = 0x110; // Open a file or directory (out: the path; driver call open).
 const int PmCallClose = 0x11; // Close a handle.
@@ -123,7 +123,7 @@ const int PmCallPosition = 0x14; // Get a handle's position.
 const int PmCallRelocate = 0x15; // Set a handle's position.
 const int PmCallReadEntry = 0x216; // Read the next entry of an open directory (R2) (in).
 const int PmCallDelete = 0x117; // Delete a file or empty directory (out: the path).
-const int PmCallRename = 0x118; // Rename or move (out: the two paths, each ending in a NUL).
+const int PmCallRename = 0x118; // Rename or move (out: the two paths, each ending in a NUL; R2: PmRenameReplace).
 const int PmCallMeta = 0x319; // Get a name's metadata (in-out: the path, then the metadata).
 const int PmCallSetMeta = 0x11A; // Set a name's metadata (out: a PmMetaInfo layout, only its Flags used, then the path).
 const int PmCallChangeDir = 0x11B; // Change the process's current directory (out: the path; phase 8, step 1). A process starts in its parent's; the shell, in /boot.
@@ -190,6 +190,7 @@ const int PmConsoleAsk = 2; // Changes nothing: R1 = the mode, with the PmConsol
 const int PmConsoleTakeStop = 3; // Changes no mode: R1 = 1 when a Ctrl-C has been typed to the caller, which has the console, and not read; it is taken out, with what was typed before it. Else 0 (a shell script, which reads no keys between its lines; phase 12, step 3).
 const int PmConsoleGivenIn = 256; // The program's input is a file or a pipe, not the keys (phase 12, step 2).
 const int PmConsoleGivenOut = 512; // The program's output goes to a file or a pipe, not the console.
+const int PmConsoleGivenMessages = 1024; // The program's messages go to a file or a pipe, not the console (AT 6.3).
 
 // RunFlags: PmCallRun's R2.
 const int PmRunBackground = 1; // Leave the console where it is: the program runs muted (&program in the shell).
@@ -200,6 +201,8 @@ const int PmRunWords = 32; // The command line is words that each end in a NUL, 
 const int PmRunQuiet = 64; // The kernel doesn't print that the program isn't there: the caller deals with it (the shell looks for a script; phase 12, step 3).
 const int PmRunInShift = 8; // Bits 15:8 of R2: the caller's handle of a file or a pipe that the program's console reads read instead of the keys (0: none). The program has it from then on, and the caller no longer does.
 const int PmRunOutShift = 16; // Bits 23:16 of R2: the caller's handle that the program's console writes go to, the same way (0: none).
+const int PmRunMessageShift = 24; // Bits 31:24 of R2: the caller's handle that the program's messages go to, the same way (0: none; AT-768).
+const int PmRunAll = 128; // The program's messages go where its output goes (all> in the shell; AT-771).
 const int PmUiWait = 4; // PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll).
 
 // ProcStates: A process's state (kernel.md 6.1), in PmProcEntry.
@@ -230,9 +233,17 @@ const int PmExitReportBytes = 8; // Bytes in all.
 const int PmDriverLoad = 1; // Load the driver in the file, and add it to /device.
 const int PmDriverUnload = 2; // Unload the driver, unless its device is in use.
 
+// WriteFlags: PmCallConsoleWrite's R2.
+const int PmWriteMessage = 1; // A message to the person, not the program's output (AT-768): it goes to the console or the program's window, or where PmRunMessageShift says.
+
+// RenameFlags: PmCallRename's R2.
+const int PmRenameReplace = 1; // A file that has the new name is replaced, in one step (AT 6.3).
+
 // OpenFlags: PmCallOpen's R2.
 const int PmOpenCreate = 1; // Make the entry if it isn't there.
 const int PmOpenContainer = 2; // The entry is a container (a directory).
+const int PmOpenTruncate = 4; // The file is empty once it is open (AT 6.3).
+const int PmOpenAppend = 8; // The first write goes to the end of the file, as it is when it is opened (AT 6.3).
 
 // EntryInfo: PmCallReadEntry's answer: this, then the entry's name and a NUL. Offsets are bytes.
 const int PmEntryTypeOffset = 0; // A DeviceEntryType value. (4 bytes)
@@ -244,7 +255,8 @@ const int PmEntryBytes = 12; // Bytes in all.
 const int PmMetaInfoSizeOffset = 0; // Bytes. (4 bytes)
 const int PmMetaInfoFlagsOffset = 4; // PmMeta flags. (4 bytes)
 const int PmMetaInfoTypeOffset = 8; // A DeviceEntryType value (phase 8, step 1). (4 bytes)
-const int PmMetaInfoBytes = 12; // Bytes in all.
+const int PmMetaInfoModifiedOffset = 12; // When it was last written: seconds since 1 January 1970, UTC; 0 when that is not known (AT 6.3). (4 bytes)
+const int PmMetaInfoBytes = 16; // Bytes in all.
 
 // Time: PmCallGetTime's answer (phase 8, step 1). Offsets are bytes.
 const int PmTimeSecondsOffset = 0; // Since 1 January 1970, UTC. (4 bytes)
@@ -393,6 +405,7 @@ const int PmDrvSetMeta = 12; // setMeta
 const int PmDrvSpecial = 13; // special
 const int PmDrvUnload = 14; // unload
 const int PmDrvCount = 15; // Number of driver calls: a driver exports exactly these.
+const int PmDrvVersion = 2; // The version of the driver calls, which a driver gives in DeviceDescription.version. 2: open's flags, the time in open and write, and rename's replace (AT 6.3).
 
 // DeviceErr: Errors a driver returns (devices_and_files.md 8.2). Values 0-31 are kept for device errors.
 const int DeviceErrNone = 0; // Success.

@@ -118,30 +118,16 @@ u32 kernelHandle(u32 handle) { return (handle & 0xFF) - First; }
 /// Truncate or Append.
 pub (File, Err) open(string path, u32 flags) {
     ref File none;
-    Info info;
-    bool there = false;
-    if ((flags & (Truncate | Append)) != 0) {
-        Err e = stat(path, info);
-        if (e.failed() && !e.is(NotFound)) return (none, e);
-        there = e.ok();
-        // The kernel can't empty a file yet: it is made again
-        if (there && (flags & Truncate) != 0) {
-            if (info.kind != Kind.FILE) return (none, BadArgument.make());
-            e = withPath(abi.PmCallDelete, path);
-            if (e.failed()) return (none, e);
-            flags |= Create;
-            info.size = 0;
-        }
-    }
     u32 how = 0;
-    if ((flags & Create) != 0) how = abi.PmOpenCreate;
+    if ((flags & Create) != 0) how |= abi.PmOpenCreate;
+    if ((flags & Truncate) != 0) how |= abi.PmOpenTruncate;
+    if ((flags & Append) != 0) how |= abi.PmOpenAppend;
     (u32 h, u32 code) = osCall(abi.PmCallOpen, how, path, path.len);
     if (code != abi.DeviceErrNone) {
         Err e = fromCode(code);
         if (e.ok()) e = Failed.make();      // so that it surely is an error
         return (none, e);
     }
-    if ((flags & Append) != 0 && there) osCall(abi.PmCallRelocate, h, info.size, 0);
     u32 handle = h + First;
     if ((flags & (Write | Append)) == 0) handle |= NotToWrite;
     else if ((flags & Read) == 0) handle |= NotToRead;
@@ -168,7 +154,9 @@ pub (u32, Err) File.write(u8 buf[]) {
     if (h == NoHandle || h == StdIn || (h & NotToWrite) != 0) return (0, BadArgument.make());
     if (buf.len == 0) return (0, Err.none);
     if (h <= StdErr) {
-        (u32 n, u32 e) = osCall(abi.PmCallConsoleWrite, 0, buf, buf.len);
+        u32 how = 0;
+        if (h == StdErr) how = abi.PmWriteMessage;
+        (u32 n, u32 e) = osCall(abi.PmCallConsoleWrite, how, buf, buf.len);
         return (n, fromCode(e));
     }
     (u32 n, u32 e) = osCall(abi.PmCallWrite, kernelHandle(h), buf, buf.len);
@@ -187,13 +175,13 @@ Err closeHandle(u32 handle) {
     return fromCode(e);
 }
 
-// The kernel can't tell when a file was last written yet: modified is 0
+/// What path is. modified is 0 for what has no such time, as a device.
 pub Err stat(string path, Info info) {
     if (toScratch(0, path) == 0) return TooLong.make();
     (_, u32 e) = osCall(abi.PmCallMeta, path.len, scratch, scratch.len);
     if (e != abi.DeviceErrNone) return fromCode(e);
     info.size = word(abi.PmMetaInfoSizeOffset);
-    info.modified = 0;
+    info.modified = word(abi.PmMetaInfoModifiedOffset);
     u32 kind = word(abi.PmMetaInfoTypeOffset);
     if (kind == abi.DeviceEntryRegular) info.kind = Kind.FILE;
     else if (kind == abi.DeviceEntryContainer) info.kind = Kind.DIR;
@@ -206,18 +194,10 @@ pub Err remove(string path) { return withPath(abi.PmCallDelete, path); }
 
 /// Gives a file or a directory another name. A file of that name is replaced.
 pub Err rename(string from, string to) {
-    Info info;
-    if (stat(to, info).ok() && info.kind == Kind.FILE) {
-        // Not when from isn't there: to would be lost
-        Err e = stat(from, info);
-        if (e.failed()) return e;
-        e = remove(to);
-        if (e.failed()) return e;
-    }
     u32 n = toScratch(0, from);
     if (n > 0) n = toScratch(n, to);
     if (n == 0) return TooLong.make();
-    (_, u32 e) = osCall(abi.PmCallRename, 0, scratch, n);
+    (_, u32 e) = osCall(abi.PmCallRename, abi.PmRenameReplace, scratch, n);
     return fromCode(e);
 }
 
@@ -329,14 +309,20 @@ pub (u32, Err) run(string program, ref string args[]) {
     return (status, e);
 }
 
-/// The same, with other files for its input and its output. A file is the
-/// program's from then on, and closed here. Its messages can't have a file yet.
+/// The same, with other files for its input, its output and its messages. A
+/// file is the program's from then on, and closed here. output and errors can
+/// be the same file. What isn't given a file goes where this program's goes.
 pub (u32, Err) runWith(string program, ref string args[], File input, File output, File errors) {
-    if (errors.handle != StdErr) return (0, Unsupported.make());
-    if (input.handle == NoHandle || output.handle == NoHandle) return (0, BadArgument.make());
+    if (input.handle == NoHandle || output.handle == NoHandle || errors.handle == NoHandle) return (0, BadArgument.make());
+    // The kernel can't send one of the two to the other place of this program's
+    if (output.handle == StdErr || (errors.handle == StdOut && output.handle != StdOut)) {
+        return (0, Unsupported.make());
+    }
     u32 how = abi.PmRunWords | abi.PmRunQuiet;
     if (input.handle > StdErr) how |= kernelHandle(input.handle) << abi.PmRunInShift;
     if (output.handle > StdErr) how |= kernelHandle(output.handle) << abi.PmRunOutShift;
+    if (errors.handle == output.handle) how |= abi.PmRunAll;
+    else if (errors.handle > StdErr) how |= kernelHandle(errors.handle) << abi.PmRunMessageShift;
     u32 n = toScratch(0, program);
     for (string word : args) {
         if (n > 0) n = toScratch(n, word);
@@ -346,6 +332,7 @@ pub (u32, Err) runWith(string program, ref string args[], File input, File outpu
     if (e != abi.DeviceErrNone) return (0, fromCode(e));
     if (input.handle > StdErr) input.handle = NoHandle;
     if (output.handle > StdErr) output.handle = NoHandle;
+    if (errors.handle > StdErr) errors.handle = NoHandle;
     (u32 status, e) = osCall(abi.PmCallWait, process, 0, 0);
     return (status, fromCode(e));
 }

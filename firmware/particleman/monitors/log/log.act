@@ -85,16 +85,11 @@ void makeStamp() {
 
 // Writes out's bytes at the end of the file, made if it isn't there: the error
 Err writeOut() {
-    (u32 h, Err e) = particleman.open("/boot/os/kernel.log", abi.PmOpenCreate);
+    (u32 h, Err e) = particleman.open("/boot/os/kernel.log", abi.PmOpenCreate | abi.PmOpenAppend);
     if (e.failed()) return e;
-    (_, Err me) = particleman.meta("/boot/os/kernel.log", info);
-    if (me.ok()) {
-        _ = particleman.relocate(h, infoWord(abi.PmMetaInfoSizeOffset));
-        (_, Err we) = particleman.writeFile(h, out, outLen);
-        me = we;
-    }
+    (_, e) = particleman.writeFile(h, out, outLen);
     _ = particleman.close(h);
-    return me;
+    return e;
 }
 
 void flush() {
@@ -103,7 +98,7 @@ void flush() {
     Err e = writeOut();
     if (e.ok() || outLen == out.len) outLen = 0;
     if (e.failed() && !failed) {
-        particleman.print("log: can't write /boot/os/kernel.log\n");
+        particleman.message("log: can't write /boot/os/kernel.log\n");
     }
     failed = e.failed();
 }
@@ -118,8 +113,7 @@ void put(u32 c) {
 void setAside() {
     (_, Err e) = particleman.meta("/boot/os/kernel.log", info);
     if (e.failed() || infoWord(abi.PmMetaInfoSizeOffset) < LogMost) return;
-    _ = particleman.delete("/boot/os/kernel.old.log");
-    _ = particleman.rename("/boot/os/kernel.log", "/boot/os/kernel.old.log");
+    _ = particleman.replace("/boot/os/kernel.log", "/boot/os/kernel.old.log");
 }
 
 u32 ModuleMain() {

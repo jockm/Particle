@@ -23,7 +23,7 @@ u32 main() {
         if (window && args[first + i] != flag[i]) window = false;
     }
     if (window && particleman.window("hello").failed()) {
-        particleman.print("hello: no window here\n");
+        particleman.message("hello: no window here\n");
     }
     particleman.print("hello from a worker\n");
     // The arguments, each ending in a NUL; the first is the name

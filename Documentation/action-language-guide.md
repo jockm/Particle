@@ -1957,14 +1957,15 @@ void main() {
 | `(os.Dir d, Err e) = os.openDir(path)`, `d.next(name)` | `next` gives `(bool, Err)`: the name of the next entry, or false at the end. `d.destroy()` closes it. |
 | `os.currentDir(out)`, `os.changeDir(path)` | The current directory. |
 | `os.argCount()`, `os.arg(i, out)`, `os.getEnv(name, out)` | The arguments (0 is the program's name) and the environment. `getEnv` gives `(bool, Err)`: whether it is set. |
-| `os.run(program, args)` | `(u32, Err)`: runs a program, waits, and gives its exit status. `os.runWith(program, args, in, out, errors)` gives it other files. |
+| `os.run(program, args)` | `(u32, Err)`: runs a program, waits, and gives its exit status. `os.runWith(program, args, in, out, errors)` gives it other files for its input, its output and its messages. |
 | `os.now()`, `os.exit(status)` | `(u32, u32)`: seconds since 1970 and milliseconds. Ends the program. |
 
 - **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `IsDirectory` (a `BadArgument`), `ReadOnly` (a `Denied`), `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
 - **Sizes and positions are `u32`**: files up to 4 GB.
 - **On bare Particle** (without an operating system) only the console works: `StdIn`, `StdOut` and `StdErr` are FIFO 0. Everything else gives `os.Unsupported`, so a program that uses these packages compiles there, and `now` is 0.
 - **On ParticleMan** `run` takes a path, or a name without a `/`, which is `/boot/prog/<name>.prg`. More kinds of errors, each a `Failed`, are there only: `NoAnswer`, `NoWorker`, `BadProgram`, `NotRunning`, `NoChannel`, `PipeClosed` and `NoConnection`; `os.fromCode(code)` makes the error for a number of the kernel or of a driver, and `os.codeOf(e)` gives the number.
-- Not on ParticleMan yet: `modified` is 0, `os.Truncate` deletes the file and makes it again, the messages (`StdErr`) go where the output goes, and `runWith` can't give the messages a file. `runWith` closes the files that it gives to the program.
+- **`rename`** replaces a file that has the new name. On ParticleMan, not when the two names differ only in upper and lower case.
+- **On ParticleMan**, the messages (`StdErr`) go to the console or the program's window, or where `err>` in the shell says. `runWith` closes the files that it gives to the program. For the output and the messages in one file, give it the same file twice.
 - Windows is not there yet.
 
 ### `io`

@@ -123,7 +123,7 @@ u32 main() {
             want = text.number(args[i + 1], 0);
             i += 2;
         } else if (text.isOption(args[i]) || text.number(args[i], 0) == 0) {
-            particleman.print("usage: mandel [-w workers] [iterations]\n");
+            particleman.message("usage: mandel [-w workers] [iterations]\n");
             return 1;
         } else {
             maxIter = text.number(args[i], 32);
@@ -131,7 +131,7 @@ u32 main() {
         }
     }
     if (want < 1 || want > 3) {
-        particleman.print("mandel: -w takes 1, 2 or 3\n");
+        particleman.message("mandel: -w takes 1, 2 or 3\n");
         return 1;
     }
     if (maxIter < 8) maxIter = 8;

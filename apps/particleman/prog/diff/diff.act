@@ -239,6 +239,7 @@ bool loaded(string path, File f) {
 u32 main() {
     u32 n = text.args(args);
     if (n != 3) {
+        term.message();
         term.puts("usage: diff file1 file2\n");
         term.flush();
         return 2;

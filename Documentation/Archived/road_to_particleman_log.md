@@ -155,6 +155,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; the 72 library tests that a ParticleMan program can run pass there too.
 - **AT 6.2 - The `particleman` package gives `Err` (30 Dec 2026):** every call that can fail gives an `Err` of the `os` package's kinds (AT-770), in the programs, the shell and `log`; the compiler leaves out the functions of imported packages that nothing uses.
   Key results: all tests PASS on the Mac; `edit` and `xi` no longer say "saved" when nothing was written.
+- **AT 6.2b - `f32` from `main` (30 Dec 2026):** `main` merged; `--float soft|hard` for `action build`, `run` and `test`; `make test-f32`; exact `fmt.fixed` and `strings.toF32`.
+  Key results: all tests PASS on the Mac; `f32` gives the same bits with the routines, with the FPU and on a computer. Found on the way: products and quotients below 2^-126 were wrong in `lib/float32.asm`.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

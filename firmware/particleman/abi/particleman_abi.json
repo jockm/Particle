@@ -478,7 +478,7 @@
         {
           "name": "PmCallConsoleWrite",
           "value": "0x108",
-          "doc": "Write bytes to the console (out): R1 = bytes written (a muted process's too)."
+          "doc": "Write bytes to the console (out; R2: PmWriteMessage for a message, not output): R1 = bytes written (a muted process's too)."
         },
         {
           "name": "PmCallConsoleRead",
@@ -528,7 +528,7 @@
         {
           "name": "PmCallRename",
           "value": "0x118",
-          "doc": "Rename or move (out: the two paths, each ending in a NUL)."
+          "doc": "Rename or move (out: the two paths, each ending in a NUL; R2: PmRenameReplace)."
         },
         {
           "name": "PmCallMeta",
@@ -835,6 +835,11 @@
           "name": "PmConsoleGivenOut",
           "value": 512,
           "doc": "The program's output goes to a file or a pipe, not the console."
+        },
+        {
+          "name": "PmConsoleGivenMessages",
+          "value": 1024,
+          "doc": "The program's messages go to a file or a pipe, not the console (AT 6.3)."
         }
       ]
     },
@@ -882,6 +887,16 @@
           "name": "PmRunOutShift",
           "value": 16,
           "doc": "Bits 23:16 of R2: the caller's handle that the program's console writes go to, the same way (0: none)."
+        },
+        {
+          "name": "PmRunMessageShift",
+          "value": 24,
+          "doc": "Bits 31:24 of R2: the caller's handle that the program's messages go to, the same way (0: none; AT-768)."
+        },
+        {
+          "name": "PmRunAll",
+          "value": 128,
+          "doc": "The program's messages go where its output goes (all> in the shell; AT-771)."
         },
         {
           "name": "PmUiWait",
@@ -1015,6 +1030,30 @@
       ]
     },
     {
+      "name": "WriteFlags",
+      "doc": "PmCallConsoleWrite's R2.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmWriteMessage",
+          "value": 1,
+          "doc": "A message to the person, not the program's output (AT-768): it goes to the console or the program's window, or where PmRunMessageShift says."
+        }
+      ]
+    },
+    {
+      "name": "RenameFlags",
+      "doc": "PmCallRename's R2.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmRenameReplace",
+          "value": 1,
+          "doc": "A file that has the new name is replaced, in one step (AT 6.3)."
+        }
+      ]
+    },
+    {
       "name": "OpenFlags",
       "doc": "PmCallOpen's R2.",
       "kind": "constants",
@@ -1028,6 +1067,16 @@
           "name": "PmOpenContainer",
           "value": 2,
           "doc": "The entry is a container (a directory)."
+        },
+        {
+          "name": "PmOpenTruncate",
+          "value": 4,
+          "doc": "The file is empty once it is open (AT 6.3)."
+        },
+        {
+          "name": "PmOpenAppend",
+          "value": 8,
+          "doc": "The first write goes to the end of the file, as it is when it is opened (AT 6.3)."
         }
       ]
     },
@@ -1076,6 +1125,11 @@
           "name": "Type",
           "bytes": 4,
           "doc": "A DeviceEntryType value (phase 8, step 1)."
+        },
+        {
+          "name": "Modified",
+          "bytes": 4,
+          "doc": "When it was last written: seconds since 1 January 1970, UTC; 0 when that is not known (AT 6.3)."
         }
       ]
     },
@@ -1723,6 +1777,11 @@
           "name": "PmDrvCount",
           "value": 15,
           "doc": "Number of driver calls: a driver exports exactly these."
+        },
+        {
+          "name": "PmDrvVersion",
+          "value": 2,
+          "doc": "The version of the driver calls, which a driver gives in DeviceDescription.version. 2: open's flags, the time in open and write, and rename's replace (AT 6.3)."
         }
       ]
     },

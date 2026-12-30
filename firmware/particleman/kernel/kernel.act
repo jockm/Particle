@@ -58,15 +58,15 @@ asm void HwDrvUse(u32 dispatch);
 // Tells the library or driver whose dispatcher this is that it ends (AT-734)
 asm void HwLibEnd(u32 dispatch);
 asm u32 HwDrvDescribe(device.DeviceDescription d);
-asm (device.DeviceHandle, u32) HwDrvOpen(string name, bool create, u32 entryType);
+asm (device.DeviceHandle, u32) HwDrvOpen(string name, u32 flags, u32 entryType, u32 now);
 asm u32 HwDrvClose(device.DeviceHandle h);
 asm (u32, u32) HwDrvRead(device.DeviceHandle h, u8 buffer[]);
-asm (u32, u32) HwDrvWrite(device.DeviceHandle h, u8 buffer[]);
+asm (u32, u32) HwDrvWrite(device.DeviceHandle h, u8 buffer[], u32 now);
 asm (u32, u32) HwDrvPosition(device.DeviceHandle h);
 asm (u32, u32) HwDrvRelocate(device.DeviceHandle h, u32 to);
 asm (u32, u32) HwDrvReadEntry(device.DeviceHandle h, device.DeviceContainerEntry entry);
 asm u32 HwDrvDelete(string name);
-asm u32 HwDrvRename(string name, string newName);
+asm u32 HwDrvRename(string name, string newName, bool replace);
 asm u32 HwDrvMeta(string name, device.DeviceMetadata m);
 asm u32 HwDrvMetaOf(device.DeviceHandle h, device.DeviceMetadata m);
 asm u32 HwDrvSetMeta(string name, device.DeviceMetadata m);
@@ -172,13 +172,21 @@ u8 outBytes[2048];
 // Each process's open files: the ThinServer driver's handle, 0 when the
 // slot is free; the process's handle is the slot + 1
 //
-// Two slots after those are the process's input and output when they aren't
-// the console's (a file or a pipe; phase 12, step 2). No handle names them.
+// Three slots after those are the process's input, output and messages when
+// they aren't the console's (a file or a pipe; phase 12, step 2; AT-768). No
+// handle names them.
 const u32 FilesEach = 8;
 const u32 InSlot = 8;
 const u32 OutSlot = 9;
-const u32 SlotsEach = 10;
-u32 procFile[200];                      // MaxProcs * SlotsEach
+const u32 MessageSlot = 10;
+const u32 SlotsEach = 11;
+u32 procFile[220];                      // MaxProcs * SlotsEach
+
+// Whether a process's messages go where its output goes (all>; AT-771), and
+// the process whose output and messages it shares where it has none of its
+// own: the one that ran it, while that runs (AT-772; 0: none)
+bool procAll[20];
+u32 procShares[20];
 
 // The I/O core's ticks (PM-637), when the kernel uses ThinServer. Without
 // them the kernel polls the console rather than sleeping, as console input
@@ -1860,10 +1868,34 @@ void serveReadSlot(u32 core, u32 head, u32 s, u32 room) {
     }
 }
 
+// Where process `p`'s output, or its messages, go when that isn't the
+// console: a slot (index + 1), its own or that of the process it shares with
+// (AT-772); 0 for the console, or the window of process printsFor.
+u32 printsFor = 0;
+u32 printSlot(u32 p, bool message) {
+    u32 w = writerOf(p);
+    printsFor = w;
+    while (true) {
+        u32 slot = OutSlot;
+        if (message) slot = MessageSlot;
+        if (procKind[w * SlotsEach + slot] != 0) return w * SlotsEach + slot + 1;
+        if (message && procAll[w]) {
+            message = false;
+            continue;
+        }
+        if (procWin[w]) {
+            printsFor = w;
+            return 0;
+        }
+        if (procShares[w] == 0) return 0;
+        w = writerOf(procShares[w]);
+    }
+    return 0;
+}
+
 // What `core` prints, the request's first `bytes` bytes, to the file or the
-// pipe that is process `w`'s output (`core`, or the parent it was spawned by)
-void serveOutput(u32 core, u32 head, u32 w, u32 bytes) {
-    u32 s = w * SlotsEach + OutSlot;
+// pipe in slot `s`
+void serveOutput(u32 core, u32 head, u32 s, u32 bytes) {
     if (procKind[s] == HPipeWrite) {
         servePipeWrite(core, head, procFile[s], bytes, true);
         return;
@@ -2084,13 +2116,37 @@ u32 drvChecked(u32 d, string call, u32 err) {
     return err;
 }
 
-(u32, u32) devOpen(u32 d, string name, bool create, u32 entryType) {
+// The time for a loaded driver, which has no clock: ThinServer's, in seconds
+// since 1970, and the ticks since it was asked. 0 when it isn't known.
+const u32 ClockKeepTicks = 12000;       // 10 minutes
+u32 clockSecs = 0;
+u32 clockTick = 0;                      // When it was asked, or when that failed
+bool clockAsked = false;
+
+u32 now() {
+    if (!waiting && (!clockAsked || HwTicks() - clockTick >= ClockKeepTicks)) {
+        clockAsked = true;
+        (u32 secs, _, _, u32 err) = thinsrv.time();
+        if (err == abi.DeviceErrNone) {
+            clockSecs = secs;
+            clockTick = HwTicks();
+        } else {
+            if (clockSecs != 0) clockSecs = clockSecs + (HwTicks() - clockTick) * TickMs / 1000;
+            clockTick = HwTicks();
+        }
+    }
+    if (clockSecs == 0) return 0;
+    return clockSecs + (HwTicks() - clockTick) * TickMs / 1000;
+}
+
+(u32, u32) devOpen(u32 d, string name, u32 flags, u32 entryType) {
     if (d == 0) {
-        (u32 th, u32 terr) = thinsrv.open(name, create, entryType);
+        (u32 th, u32 terr) = thinsrv.open(name, flags, entryType);
         return (th, terr);
     }
+    u32 at = now();
     HwDrvUse(drvDispatch[d - 1]);
-    (u32 h, u32 err) = HwDrvOpen(name, create, entryType);
+    (u32 h, u32 err) = HwDrvOpen(name, flags, entryType, at);
     err = drvChecked(d, "open", err);
     if (err == abi.DeviceErrNone && h == 0) err = drvChecked(d, "open", abi.DeviceErrIntError);
     return (h, err);
@@ -2121,8 +2177,9 @@ u32 devClose(u32 d, u32 h) {
         (u32 tn, u32 terr) = thinsrv.write(h, buffer);
         return (tn, terr);
     }
+    u32 at = now();
     HwDrvUse(drvDispatch[d - 1]);
-    (u32 n, u32 err) = HwDrvWrite(h, buffer);
+    (u32 n, u32 err) = HwDrvWrite(h, buffer, at);
     return (n, drvChecked(d, "write", err));
 }
 
@@ -2162,10 +2219,10 @@ u32 devDelete(u32 d, string name) {
     return drvChecked(d, "delete", HwDrvDelete(name));
 }
 
-u32 devRename(u32 d, string name, string newName) {
-    if (d == 0) return thinsrv.rename(name, newName);
+u32 devRename(u32 d, string name, string newName, bool replace) {
+    if (d == 0) return thinsrv.rename(name, newName, replace);
     HwDrvUse(drvDispatch[d - 1]);
-    return drvChecked(d, "rename", HwDrvRename(name, newName));
+    return drvChecked(d, "rename", HwDrvRename(name, newName, replace));
 }
 
 u32 devMeta(u32 d, string name, device.DeviceMetadata m) {
@@ -2224,9 +2281,9 @@ const u32 HClock = 3;
 const u32 HPipeRead = 4;                // A pipe's ends: procFile is the pipe
 const u32 HPipeWrite = 5;
 const u32 HNet = 6;                     // A connection: procFile is the driver's
-u32 procKind[200];
-u32 procPos[200];
-u32 procDev[200];                       // An HFile's device: 0 ThinServer, or a loaded driver
+u32 procKind[220];
+u32 procPos[220];
+u32 procDev[220];                       // An HFile's device: 0 ThinServer, or a loaded driver
 
 // The device of the last path classify found NsFiles for
 u32 nsDev = 0;
@@ -2519,7 +2576,7 @@ u32 fileOf(u32 core, u32 h) {
     if (ns == NsFiles) {
         u32 entryType = abi.DeviceEntryRegular;
         if (container) entryType = abi.DeviceEntryContainer;
-        (u32 dh, u32 err) = devOpen(nsDev, pathBuf, create, entryType);
+        (u32 dh, u32 err) = devOpen(nsDev, pathBuf, flags, entryType);
         if (err != abi.DeviceErrNone) return (0, err);
         procFile[s] = dh;
         procDev[s] = nsDev;
@@ -2648,10 +2705,12 @@ void serveMeta(u32 core, u32 head, u32 bytes, u32 room) {
         metaBuf.canRead = true;
         metaBuf.canWrite = ns == NsNetConn;
         metaBuf.entryType = nsType(ns);
+        metaBuf.modified = 0;
     }
     replyWord(abi.PmMetaInfoSizeOffset, metaBuf.size);
     replyWord(abi.PmMetaInfoFlagsOffset, metaFlags(metaBuf.canRead, metaBuf.canWrite));
     replyWord(abi.PmMetaInfoTypeOffset, metaBuf.entryType);
+    replyWord(abi.PmMetaInfoModifiedOffset, metaBuf.modified);
     u32 n = abi.PmMetaInfoBytes;
     if (n > room) n = room;
     reply(core, head, n, abi.DeviceErrNone, n);
@@ -2684,8 +2743,27 @@ u32 serveDelete(u32 core, u32 bytes) {
     return devDelete(nsDev, pathBuf);
 }
 
-// Rename: the two paths, each ending in a NUL; on the same device
-u32 serveRename(u32 core, u32 bytes) {
+// Whether the names of pathBuf and pathBuf2 differ, in the case of letters
+// only (1) or in more (2); 0 when they are the same
+u32 pathsDiffer() {
+    u32 how = 0;
+    for (u32 i : 0..pathBuf.capacity) {
+        u32 a = pathBuf[i];
+        u32 b = pathBuf2[i];
+        if (a != b) {
+            if (a >= 'a' && a <= 'z') a = a - 32;
+            if (b >= 'a' && b <= 'z') b = b - 32;
+            if (a != b) return 2;
+            how = 1;
+        }
+        if (a == 0) break;
+    }
+    return how;
+}
+
+// Rename: the two paths, each ending in a NUL; on the same device. With
+// `replace`, a file that has the new name is replaced.
+u32 serveRename(u32 core, u32 bytes, bool replace) {
     takeReq(0, bytes);
     u32 next = inLen + 1;
     u32 ns = lookup(core);
@@ -2700,7 +2778,14 @@ u32 serveRename(u32 core, u32 bytes) {
     takeReq(next, bytes - next);
     u32 ns2 = lookup(core);
     if (ns2 != NsFiles || nsDev != d) return abi.DeviceErrUnsupported;    // Another device
-    return devRename(d, pathBuf2, pathBuf);
+    if (replace) {
+        // A server that knows no upper and lower case would delete the file
+        // itself: then the new name isn't replaced
+        u32 differ = pathsDiffer();
+        if (differ == 0) return devMeta(d, pathBuf, metaBuf);
+        if (differ == 1) replace = false;
+    }
+    return devRename(d, pathBuf2, pathBuf, replace);
 }
 
 // SetMeta: a PmMetaInfo layout (its flags), then the path
@@ -3057,11 +3142,12 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     if (call == abi.PmCallConsoleWrite) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
-        u32 w = writerOf(core);
-        if (procKind[w * SlotsEach + OutSlot] != 0) {
-            serveOutput(core, head, w, bytes);
+        u32 s = printSlot(core, (a2 & abi.PmWriteMessage) != 0);
+        if (s != 0) {
+            serveOutput(core, head, s - 1, bytes);
             return;
         }
+        u32 w = printsFor;
         if (procWin[w]) {
             for (u32 i : 0..bytes) {
                 echoBuf[i] = reqByte(i);
@@ -3233,7 +3319,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
     } else if (call == abi.PmCallRename) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
-        reply(core, head, 0, serveRename(core, bytes), 0);
+        reply(core, head, 0, serveRename(core, bytes, (a2 & abi.PmRenameReplace) != 0), 0);
     } else if (call == abi.PmCallSetMeta) {
         u32 bytes = a4;
         if (bytes > kept * 4) bytes = kept * 4;
@@ -3263,7 +3349,8 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         } else if (a2 == abi.PmConsoleAsk) {
             u32 is = conMode[core];
             if (procKind[core * SlotsEach + InSlot] != 0) is = is | abi.PmConsoleGivenIn;
-            if (procKind[writerOf(core) * SlotsEach + OutSlot] != 0) is = is | abi.PmConsoleGivenOut;
+            if (printSlot(core, false) != 0) is = is | abi.PmConsoleGivenOut;
+            if (printSlot(core, true) != 0) is = is | abi.PmConsoleGivenMessages;
             reply(core, head, is, 0, 0);
         } else if (a2 != abi.PmConsoleNormal && a2 != abi.PmConsoleRaw) {
             reply(core, head, 0, abi.PmErrBadArgument, 0);
@@ -3292,7 +3379,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         bool win = (a2 & abi.PmRunWindow) != 0;
         u32 give = (a2 >> abi.PmRunInShift) & 0xFF;
         u32 take = (a2 >> abi.PmRunOutShift) & 0xFF;
-        if (!givable(core, give, HPipeRead) || !givable(core, take, HPipeWrite)) {
+        u32 said = (a2 >> abi.PmRunMessageShift) & 0xFF;
+        if (!givable(core, give, HPipeRead) || !givable(core, take, HPipeWrite) ||
+            !givable(core, said, HPipeWrite) || (said != 0 && said == take)) {
             reply(core, head, 0, abi.PmErrBadHandle, 0);
             return;
         }
@@ -3304,6 +3393,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         if (err == abi.DeviceErrNone) {
             if (give != 0) moveSlot(core, give, target, InSlot);
             if (take != 0) moveSlot(core, take, target, OutSlot);
+            if (said != 0) moveSlot(core, said, target, MessageSlot);
+            procAll[target] = (a2 & abi.PmRunAll) != 0;
+            procShares[target] = core;
             if ((a2 & abi.PmRunJobNew) != 0) {
                 jobs = jobs + 1;
                 newestJob[core] = jobs;
@@ -3746,7 +3838,18 @@ void ended(u32 core, u32 status) {
     killLater[core] = 0;
     if (consoleOwner == core) consoleOwner = nextOwner(core);
     procOutput[core] = false;
+    // Those that share its output go on to the one it shared with
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (procShares[p] == core) procShares[p] = procShares[core];
+    }
+    procShares[core] = 0;
+    procAll[core] = false;
     spawnEnded(core);
+    // Those it ran and didn't wait for are its parent's now, which so gets
+    // the console back after them
+    for (u32 p : FirstWorker..MaxProcs) {
+        if (procParent[p] == core && !procChild[p]) procParent[p] = procParent[core];
+    }
     uiWaiting[core] = false;
     sleepTicks[core] = 0;
     if (logReader == core) logReader = 0;
@@ -3939,7 +4042,7 @@ void findFault(u32 core, u32 n, u32 pc) {
 // checksum is `sum`, for a PC at offset `past`: core's faultName, faultPast
 void nameAt(u32 core, u32 sum, u32 where, u32 past) {
     u32 out = core * FaultNameBytes;
-    (u32 dh, u32 err) = thinsrv.open(libPath, false, abi.DeviceEntryRegular);
+    (u32 dh, u32 err) = thinsrv.open(libPath, 0, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) return;
     (u32 got, u32 rerr) = thinsrv.read(dh, imageHead[..abi.PmImageHeaderBytes]);
     if (rerr != abi.DeviceErrNone || got != abi.PmImageHeaderBytes ||
@@ -4635,7 +4738,7 @@ u32 libFind(u32 n, u32 major, u32 minor, u32 depth) {
     u32 err = abi.DeviceErrNotFound;
     for (u32 pass : 0..2) {
         if (err != abi.DeviceErrNone && setLibPath(nameBuf, n, pass == 0)) {
-            (u32 h, u32 e) = thinsrv.open(libPath, false, abi.DeviceEntryRegular);
+            (u32 h, u32 e) = thinsrv.open(libPath, 0, abi.DeviceEntryRegular);
             dh = h;
             err = e;
             libOwnFolder = pass == 0;
@@ -4700,7 +4803,7 @@ u32 coreFind(u32 n, u32 major, u32 minor, u32 depth) {
                 if (!versionOk(version, major, minor)) return MaxCoreLibs;
                 return there;
             }
-            (u32 h, u32 e) = thinsrv.open(libPath, false, abi.DeviceEntryRegular);
+            (u32 h, u32 e) = thinsrv.open(libPath, 0, abi.DeviceEntryRegular);
             dh = h;
             err = e;
         }
@@ -4915,7 +5018,7 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
         return (0, abi.DeviceErrNotFound);
     }
 
-    (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
+    (u32 dh, u32 err) = thinsrv.open(pathBuf, 0, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) {
         if (!cmdQuiet || err != abi.DeviceErrNotFound) loadFailed("not found");
         return (0, err);
@@ -5778,7 +5881,7 @@ u32 loadDriver(u32 p) {
         if (d == 0 && drvNameLen[i] == 0) d = i + 1;
     }
     if (d == 0) return drvFailed("at most 4 drivers are loaded", abi.PmErrNoMemory);
-    (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
+    (u32 dh, u32 err) = thinsrv.open(pathBuf, 0, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) {
         return drvFailed("not found", abi.DeviceErrNotFound);
     }
@@ -5841,12 +5944,18 @@ u32 loadDriver(u32 p) {
     drvDesc.name = "";
     drvDesc.description = "";
     drvDesc.isPublic = false;
+    drvDesc.version = 0;
     HwDrvUse(drvDispatch[d - 1]);
     u32 derr = HwDrvDescribe(drvDesc);
     if (derr != abi.DeviceErrNone || !drvNameOk()) {
         drvUnload(d);
         drvForget(d);
         return drvFailed("its description has no name the tree can take", abi.PmErrBadImage);
+    }
+    if (drvDesc.version != abi.PmDrvVersion) {
+        drvUnload(d);
+        drvForget(d);
+        return drvFailed("it was made for other driver calls: build it again", abi.PmErrBadImage);
     }
     if (drvNameTaken()) {
         drvUnload(d);
@@ -6041,7 +6150,7 @@ void readBootCfg() {
         cmdBuf[i] = name[i];
     }
     if (!mapName(name.len, 0)) return;
-    (u32 dh, u32 err) = thinsrv.open(pathBuf, false, abi.DeviceEntryRegular);
+    (u32 dh, u32 err) = thinsrv.open(pathBuf, 0, abi.DeviceEntryRegular);
     if (err != abi.DeviceErrNone) {
         puts("boot.cfg: not found, the defaults\n");
         return;
@@ -6232,9 +6341,9 @@ bool slotNeeds(u32 s) {
 // as far as this knows: it then only waits for its turn.
 bool needsServer(u32 p, u32 call, u32 a2, u32 a3) {
     if (call == abi.PmCallConsoleWrite) {
-        u32 w = writerOf(p);
-        if (procKind[w * SlotsEach + OutSlot] != 0) return slotNeeds(w * SlotsEach + OutSlot + 1);
-        return procWin[w] || (conThinsrv && mayPrint(w));
+        u32 s = printSlot(p, (a2 & abi.PmWriteMessage) != 0);
+        if (s != 0) return slotNeeds(s);
+        return procWin[printsFor] || (conThinsrv && mayPrint(printsFor));
     }
     if (call == abi.PmCallConsoleRead) {
         if ((a2 & abi.PmReadKeys) == 0 && procKind[p * SlotsEach + InSlot] != 0) {

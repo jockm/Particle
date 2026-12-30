@@ -99,6 +99,7 @@ u32 main() {
         first += 2;
     }
     if (count == 0xFFFFFFFF) {
+        term.message();
         term.puts("usage: tail [-n count] [file ...]\n");
         term.flush();
         return 2;

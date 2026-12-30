@@ -30,6 +30,7 @@ u8 eName[2048];                         // MaxEntries * NameBytes, NUL-ended
 u32 eSize[64];
 u32 eFirst[64];                         // Its first block + 1; 0 for none
 bool eReadOnly[64];
+u32 eModified[64];                      // Seconds since 1970; 0 when not known
 
 // Block b's next block + 1 (0: the last); whether it is in use; its bytes
 u32 bNext[512];
@@ -119,7 +120,7 @@ bool isOpen(u32 e) {
 
 // A new entry in `dir`, named by name's last part (lastAt, lastLen); the
 // entry and the error
-(u32, u32) make(u32 dir, string name, u32 entryType) {
+(u32, u32) make(u32 dir, string name, u32 entryType, u32 now) {
     if (!isDir(dir)) return (0, abi.DeviceErrNotFound);
     if (dir != Top && eReadOnly[dir - 1]) return (0, abi.DeviceErrReadOnly);
     if (lastLen + 1 > NameBytes) return (0, abi.DeviceErrForbidden);
@@ -135,6 +136,7 @@ bool isOpen(u32 e) {
             eSize[i] = 0;
             eFirst[i] = 0;
             eReadOnly[i] = false;
+            eModified[i] = now;
             return (i + 1, abi.DeviceErrNone);
         }
     }
@@ -216,11 +218,13 @@ void fillMeta(u32 e, device.DeviceMetadata m) {
         m.size = 0;
         m.canWrite = true;
         m.entryType = abi.DeviceEntryContainer;
+        m.modified = 0;
         return;
     }
     m.size = eSize[e - 1];
     m.canWrite = !eReadOnly[e - 1];
     m.entryType = eType[e - 1];
+    m.modified = eModified[e - 1];
 }
 
 // ---------------------------------------------------------------------------
@@ -244,12 +248,14 @@ pub u32 describe(device.DeviceDescription d) {
     d.canRenameContainers = true;
     d.canGetMeta = true;
     d.canSetMeta = true;
+    d.version = abi.PmDrvVersion;
     return abi.DeviceErrNone;
 }
 
-// Opens an entry; with `create`, makes it when it isn't there (a container:
-// it must not be there). A file opened is not truncated.
-pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
+// Opens an entry; with PmOpenCreate, makes it when it isn't there (a
+// container: it must not be there).
+pub (device.DeviceHandle, u32) open(string name, u32 flags, u32 entryType, u32 now) {
+    bool create = (flags & abi.PmOpenCreate) != 0;
     u32 h = MaxHandles;
     for (u32 i : 0..MaxHandles) {
         if (!hUsed[i] && h == MaxHandles) h = i;
@@ -262,7 +268,7 @@ pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
     if (lastLen != 0) e = child(dir, name, lastAt, lastLen);
     if (e == NoEntry) {
         if (!create) return (0, abi.DeviceErrNotFound);
-        (u32 made, u32 merr) = make(dir, name, entryType);
+        (u32 made, u32 merr) = make(dir, name, entryType, now);
         if (merr != abi.DeviceErrNone) return (0, merr);
         e = made;
     } else if (create && container) {
@@ -270,9 +276,17 @@ pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
     } else if (isDir(e) != container) {
         return (0, abi.DeviceErrContainer);
     }
+    hPos[h] = 0;
+    if (!container && (flags & (abi.PmOpenTruncate | abi.PmOpenAppend)) != 0) {
+        if (eReadOnly[e - 1]) return (0, abi.DeviceErrReadOnly);
+        if ((flags & abi.PmOpenTruncate) != 0) {
+            freeBlocks(e);
+            eModified[e - 1] = now;
+        }
+        hPos[h] = eSize[e - 1];
+    }
     hUsed[h] = true;
     hEntry[h] = e;
-    hPos[h] = 0;
     return (h + 1, abi.DeviceErrNone);
 }
 
@@ -306,7 +320,7 @@ pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]) {
     return (n, abi.DeviceErrNone);
 }
 
-pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]) {
+pub (u32, u32) write(device.DeviceHandle h, u8 buffer[], u32 now) {
     u32 s = slot(h);
     if (s == MaxHandles) return (0, abi.DeviceErrIntError);
     u32 e = hEntry[s];
@@ -342,6 +356,7 @@ pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]) {
     }
     hPos[s] = pos;
     if (pos > eSize[e - 1]) eSize[e - 1] = pos;
+    if (n > 0) eModified[e - 1] = now;
     return (n, err);
 }
 
@@ -406,9 +421,9 @@ pub u32 delete(string name) {
     return abi.DeviceErrNone;
 }
 
-// Moves or renames an entry; newName mustn't be there, and a directory can't
-// go into itself
-pub u32 rename(string name, string newName) {
+// Moves or renames an entry; a directory can't go into itself. newName
+// mustn't be there, but for a file, not open, with replace.
+pub u32 rename(string name, string newName, bool replace) {
     (u32 e, u32 err) = find(name);
     if (err != abi.DeviceErrNone) return err;
     if (e == Top) return abi.DeviceErrForbidden;
@@ -416,12 +431,22 @@ pub u32 rename(string name, string newName) {
     if (perr != abi.DeviceErrNone) return perr;
     if (lastLen == 0) return abi.DeviceErrExists;
     if (!isDir(dir)) return abi.DeviceErrNotFound;
-    if (child(dir, newName, lastAt, lastLen) != NoEntry) return abi.DeviceErrExists;
+    u32 old = child(dir, newName, lastAt, lastLen);
+    if (old == e) return abi.DeviceErrNone;
+    if (old != NoEntry) {
+        if (!replace || isDir(old) || isDir(e)) return abi.DeviceErrExists;
+        if (isOpen(old)) return abi.DeviceErrInUse;
+        if (eReadOnly[old - 1]) return abi.DeviceErrReadOnly;
+    }
     if (lastLen + 1 > NameBytes) return abi.DeviceErrForbidden;
     u32 up = dir;
     while (up != Top) {
         if (up == e) return abi.DeviceErrForbidden;
         up = eParent[up - 1];
+    }
+    if (old != NoEntry) {
+        freeBlocks(old);
+        eUsed[old - 1] = false;
     }
     eParent[e - 1] = dir;
     for (u32 k : 0..lastLen) {

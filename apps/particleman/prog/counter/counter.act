@@ -76,7 +76,7 @@ u32 main() {
     ui.hint(ui.NewRow);
     ui.button(Quit, "Quit");
     if (ui.show() != 0) {
-        particleman.print("counter: no window here\n");
+        particleman.message("counter: no window here\n");
         return 0;
     }
     particleman.print("counter: in its window\n");

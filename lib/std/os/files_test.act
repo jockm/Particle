@@ -38,9 +38,7 @@ void testFile(testing.T t) {
     t.equal(info.size, 10, "size");
     t.expect(info.kind == Kind.FILE, "a file");
     (u32 seconds, u32 ms) = now();
-    if (!COMPILER_OS_PARTICLEMAN) {
-        t.expect(seconds - info.modified < 10 || info.modified - seconds < 10, "modified just now");
-    }
+    t.expect(seconds - info.modified < 10 || info.modified - seconds < 10, "modified just now");
     t.expect(ms < 1000, "milliseconds");
 
     (File f, Err e) = open(One, Read);
@@ -63,6 +61,18 @@ void testFile(testing.T t) {
     t.expect(hello(One, Write + Create + Truncate).ok(), "Truncate");
     _ = stat(One, info);
     t.equal(info.size, 5, "size after Truncate");
+    t.expect(hello(Two, Write + Create).ok() && hello(Two, Write + Append).ok(), "a longer one");
+    t.expect(rename(One, Two).ok(), "rename onto a file");
+    _ = stat(Two, info);
+    t.equal(info.size, 5, "the file is replaced");
+    t.expect(rename(One, Two).is(NotFound), "rename what isn't there");
+    t.expect(stat(Two, info).ok(), "the other is kept");
+    t.expect(rename(Two, One).ok(), "rename back");
+    t.expect(hello(Two, Write + Truncate).is(NotFound), "Truncate without Create");
+    t.expect(hello(Two, Write + Append).is(NotFound), "Append without Create");
+    t.expect(hello(Top, Write + Truncate).failed(), "Truncate a directory");
+    t.expect(rename(One, One).ok(), "rename to itself");
+    t.expect(stat(One, info).ok(), "it is still there");
     t.expect(rename(One, Two).ok(), "rename");
     t.expect(stat(One, info).is(NotFound), "the old name");
     t.expect(remove(Two).ok(), "remove");

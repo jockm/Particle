@@ -140,7 +140,7 @@ u32 main() {
     ui.hint(ui.FullWidth);
     ui.slider(Iterations, 8, 256, maxIter);
     if (ui.show() != 0) {
-        particleman.print("uimand: no window (it needs ThinServer)\n");
+        particleman.message("uimand: no window (it needs ThinServer)\n");
         return 1;
     }
     home();

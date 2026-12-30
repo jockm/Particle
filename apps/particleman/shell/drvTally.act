@@ -13,11 +13,12 @@ pub u32 describe(device.DeviceDescription d) {
     d.description = "A driver that imports a library";
     tally.add(100);
     d.isPublic = true;
+    d.version = abi.PmDrvVersion;
     d.isCaseSensitive = true;
     return abi.DeviceErrNone;
 }
 
-pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
+pub (device.DeviceHandle, u32) open(string name, u32 flags, u32 entryType, u32 now) {
     return (0, abi.DeviceErrUnsupported);
 }
 
@@ -29,7 +30,7 @@ pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]) {
     return (0, abi.DeviceErrUnsupported);
 }
 
-pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]) {
+pub (u32, u32) write(device.DeviceHandle h, u8 buffer[], u32 now) {
     return (0, abi.DeviceErrUnsupported);
 }
 
@@ -49,7 +50,7 @@ pub u32 delete(string name) {
     return abi.DeviceErrUnsupported;
 }
 
-pub u32 rename(string name, string newName) {
+pub u32 rename(string name, string newName, bool replace) {
     return abi.DeviceErrUnsupported;
 }
 

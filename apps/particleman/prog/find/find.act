@@ -110,6 +110,7 @@ u32 main() {
         } else if (i + 1 < n && args[i].equals("-type") && args[i + 1].equals("d")) {
             wantType = 1;
         } else {
+            term.message();
             term.puts("usage: find [dir] [-name pattern] [-type f|d]\n");
             term.flush();
             return 2;

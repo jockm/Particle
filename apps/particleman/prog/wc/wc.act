@@ -60,6 +60,7 @@ u32 main() {
                 case 'w': showWords = true;
                 case 'c': showBytes = true;
                 default:
+                    term.message();
                     term.puts("usage: wc [-l] [-w] [-c] [file ...]\n");
                     term.flush();
                     return 2;
