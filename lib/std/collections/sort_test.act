@@ -1,0 +1,114 @@
+package collections;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+type sortWords = [T = u32] void sort(ref T[]);
+type sortBytes = [T = s8] void sort(ref T[]);
+type findWord = [T = u32] (u32, bool) search(ref T[], T);
+type sortNames = [T = string] void sort(ref T[]);
+type sortNamesBy = [T = string] void sortBy(ref T[], fn(T, T) -> bool);
+
+type Card { u32 rank; u32 number; }
+s32 Card.compare(Card other) { return this.number.compare(other.number); }
+type Cards = [T = Card] List;
+type sortCards = [T = Card] void sort(ref T[]);
+
+bool before(string a, string b) { return a.compare(b) < 0; }
+
+// Numbers that look random, the same each time.
+u32 seed = 1;
+u32 random() {
+    seed = seed * 1103515245 + 12345;
+    return seed >> 8;
+}
+
+void testSort(testing.T t) {
+    u32 list[100];
+    for (u32 n : 0..100) {
+        u32 sum = 0;
+        for (u32 i : 0..n) {
+            list[i] = random() % 50;
+            sum += list[i];
+        }
+        sortWords(list[..n]);
+        bool right = true;
+        for (u32 i : 0..n) {
+            sum -= list[i];
+            if (i > 0 && list[i - 1] > list[i]) right = false;
+        }
+        if (!right || sum != 0) t.fail("sorted, with the same numbers");
+    }
+    s8 small[4] = {5, -128, 127, -1};
+    sortBytes(small);
+    t.expect(small[0] == -128 && small[1] == -1 && small[3] == 127, "signed");
+}
+
+void testSearch(testing.T t) {
+    u32 list[5] = {2, 4, 4, 4, 9};
+    (u32 at, bool found) = findWord(list, 4);
+    t.expect(found && at == 1, "the first of several");
+    (at, found) = findWord(list, 5);
+    t.expect(!found && at == 4, "where it would be");
+    (at, found) = findWord(list, 10);
+    t.expect(!found && at == 5, "at the end");
+    (at, found) = findWord(list[..0], 1);
+    t.expect(!found && at == 0, "in nothing");
+}
+
+void testSortNames(testing.T t) {
+    ref string list[5] = {"pear", "apple", "fig", "Apple", ""};
+    sortNamesBy(list, fn(string a, string b) -> bool { return a.len < b.len; });
+    t.expect(list[0].len == 0 && list[1].equals("fig") == 1 && list[2].equals("pear") == 1, "sortBy its length");
+    t.expect(list[3].equals("apple") == 1 && list[4].equals("Apple") == 1, "equal ones stay in their order");
+    sortNames(list);
+    string all[40];
+    for (string s : list) {
+        all.concat(s);
+        all.concat(",");
+    }
+    t.equal(all, ",Apple,apple,fig,pear,", "sort an array");
+    Names names;
+    for (string s : list) names.insert(0, s);
+    names.sort();
+    all = "";
+    for (string s : names) {
+        all.concat(s);
+        all.concat(",");
+    }
+    t.equal(all, ",Apple,apple,fig,pear,", "sort a list");
+    (u32 at, bool found) = names.searchBy("fig", before);
+    t.expect(found && at == 3, "searchBy");
+    (at, found) = names.searchBy("banana", before);
+    t.expect(!found && at == 3, "searchBy, none");
+    (at, found) = names.search("pear");
+    t.expect(found && at == 4, "search");
+    names.destroy();
+}
+
+void testKeepsOrder(testing.T t) {
+    Cards cards;
+    for (u32 i : 0..77) cards.add(Card.create(rank: random() % 5, number: i));
+    cards.sortBy(fn(Card a, Card b) -> bool { return a.rank < b.rank; });
+    bool right = true;
+    for (u32 i : 1..77) {
+        if (cards.get(i - 1).rank > cards.get(i).rank) right = false;
+        if (cards.get(i - 1).rank == cards.get(i).rank && cards.get(i - 1).number > cards.get(i).number) right = false;
+    }
+    t.expect(right, "equal ones stay in their order");
+    t.equal(cards.count, 77, "all there");
+    cards.sort();
+    right = true;
+    for (u32 i, Card c : cards) if (c.number != i) right = false;
+    t.expect(right, "sorted by its own compare");
+    ref Card hand[5];
+    for (u32 i : 0..5) hand[i] = Card.create(number: 9 - i);
+    sortCards(hand);
+    t.expect(hand[0].number == 5 && hand[4].number == 9, "an array of them");
+    cards.destroy();
+    Numbers n;
+    n.sort();
+    for (u32 i : 0..9) n.add(9 - i);
+    n.sort();
+    for (u32 i, u32 v : n) t.equal(v, i + 1, "a list of numbers");
+    n.destroy();
+}

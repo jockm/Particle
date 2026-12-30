@@ -1886,7 +1886,7 @@ testTrim ...
 - **The exit status** is the number of tests that failed, at most 100. It is 1 when the tests don't compile.
 - **A program** (`package main;`) can have tests too: its own `main` isn't run.
 - What the package prints is shown with the test that was running.
-- In psim, a program stops after 100,000,000 cycles; `--max-cycles N` changes that.
+- In psim, a test program has 1 MB of memory (`--stack-top` changes that) and stops after 100,000,000 cycles (`--max-cycles N`).
 - `action help test` lists the options. The tests run on bare Particle and on your computer, not yet as a ParticleMan program.
 
 ## 2.14 The standard library
@@ -1899,6 +1899,7 @@ The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<na
 | `io` | Readers and writers, buffers, lines, whole files, the program's own output |
 | `strings` | A text that grows (`Builder`), looking in texts, changing them, splitting and joining them, reading numbers |
 | `fmt` | Writing numbers and texts to any writer: decimal, hexadecimal, with a width |
+| `collections` | `List`, `Map` and `Set` of any type, sorting, searching |
 | `testing` | Tests (see [2.13](#213-tests)) |
 
 ```c
@@ -2006,6 +2007,63 @@ These write to any `io.Writer`: `io.out`, a file, an `io.BufWriter`, a `strings.
 | `fmt.putByte(to, c)` | One character. |
 
 They give no error. A `Builder` has none, and an `io.BufWriter` keeps it for its `flush`: write to a file through one.
+
+### `collections`
+
+```c
+type Names = [T = string] collections.List;
+type Ages = [K = string, V = u32] collections.Map;
+
+void main() {
+    Names names;
+    names.add("Bo");
+    names.add("Ann");
+    names.sort();
+    for (string name : names) io.out.line(name);
+
+    Ages ages;
+    ages.put("Ann", 41);
+    if (ages.has("Ann")) fmt.put(io.out, ages.get("Ann"));
+    names.destroy();
+    ages.destroy();
+}
+```
+
+A collection starts empty and needs nothing before its first use. `x.count` is how many items it has.
+
+| `List` | Does |
+|---|---|
+| `add(x)`, `insert(i, x)`, `set(i, x)` | At the end; before the item at `i`; in the place of it, which is destroyed. |
+| `get(i)`, `last()` | The item, which stays the list's. A place that isn't there stops the program, as an array's index does. |
+| `take(i)`, `pop()` | Take the item, or the last one, out of the list. It is yours then. |
+| `remove(i)` | Takes it out and destroys it. |
+| `indexOf(x)`, `contains(x)` | By `equals`. `indexOf` gives an `s32`, -1 for none. |
+| `sort()`, `sortBy(before)` | Items of which neither comes first stay in their order. |
+| `search(x)`, `searchBy(x, before)` | In a sorted list: `(u32, bool)`, the place and true, or the place where it would be and false. |
+| `reserve(n)` | Makes room for `n` items at once. |
+
+| `Map` and `Set` | Do |
+|---|---|
+| `map.put(k, v)`, `set.add(x)` | `put` replaces the value of a key that is there, and destroys the old one. `add` gives false when `x` was there. |
+| `map.get(k)` | The value, which stays the map's. Without that key it is 0, or an empty reference: test it with `exists()`, or ask `has` first. |
+| `map.has(k)`, `set.has(x)` | `bool` |
+| `map.remove(k)`, `set.remove(x)` | Removes and destroys it; false when it isn't there. |
+| `for (K k, V v : map)`, `for (V v : map)`, `for (T x : set)` | In the order of adding. |
+
+- **A collection owns what is in it.** A string is copied into it. A value of a type of your own is the collection's once it is added, so don't destroy it yourself. When it is in two collections, one of them must `forget` it.
+- `clear()` destroys the items and keeps a list's memory; `destroy()` gives all memory back, and the collection can be used again; `forget()` makes it empty and destroys nothing.
+- **A key**, or an item of a `Set`, is a number, a `bool`, an enum, a string, or a type with the methods `equals` and `hash`. Don't change one that is in the collection.
+- **`sort()` uses the order that the items have**, their `compare`. Numbers and strings have it. A type of your own declares it, and `sortBy` takes any other order:
+
+  ```c
+  s32 Card.compare(Card other) { return this.rank.compare(other.rank); }
+
+  cards.sort();
+  cards.sortBy(fn(Card a, Card b) -> bool { return a.name.len < b.name.len; });
+  ```
+
+- **For arrays** there are templates: `type sortWords = [T = u32] void collections.sort(ref T[]);`, and `sortBy(ref T[], fn(T, T) -> bool)` and `(u32, bool) search(ref T[], T)`. This `sort` uses no memory, but items of which neither comes first may change places.
+- LLDB shows what is in each of them.
 
 ---
 
@@ -3228,12 +3286,12 @@ void main() {
 | `ref T held;` or `ref T held = list[i];` | `u32 held` | `string held[]`, a heap string | `ref Point held` |
 | `ref T items[]` | `u32 items[]` | `ref string items[]` | `ref Point items[]` |
 | `T` or `(T, bool)` as the result | `u32` | `string[]`, a heap string | `Point` |
-| `a.equals(b)`, `a.hash()` | built in (not for a function; `hash()` not for `f32` and `f64`) | in `lib/string.act` | the type's own methods |
+| `a.equals(b)`, `a.compare(b)`, `a.hash()` | built in (not for a function; `hash()` not for `f32` and `f64`) | in `lib/string.act` | the type's own methods |
 | `a.exists()` | true | tests it | tests it |
 | `a.destroy()` | does nothing | frees it | frees it |
 | `a.unset()` | makes it 0 | makes it empty | makes it empty |
 
-`T items[]` without `ref` is an array of values in place, and an error for `string`, where it would be one string. A string that is a parameter can't be returned, in a template as elsewhere: it is the caller's. `equals()` and `hash()` of a number, a `bool` or an enum work everywhere, not only in a template: `a.equals(b)` is `a == b`, and `a.hash()` is a `u32` in which every bit of `a` counts. A user-defined type that is compared or hashed in a template declares the methods itself:
+`T items[]` without `ref` is an array of values in place, and an error for `string`, where it would be one string. A string that is a parameter can't be returned, in a template as elsewhere: it is the caller's. `equals()`, `compare()` and `hash()` of a number, a `bool` or an enum work everywhere, not only in a template: `a.equals(b)` is `a == b`, `a.compare(b)` is less than 0 when `a` is less, more than 0 when `b` is, and 0 when they are the same, and `a.hash()` is a `u32` in which every bit of `a` counts. A user-defined type that is compared or hashed in a template declares the methods itself (`s32 Place.compare(Place other)` for an order):
 
 ```c
 type Place {
@@ -3245,6 +3303,22 @@ u32 Place.hash() { return this.x.hash() ^ this.y; }
 ```
 
 Two values that are equal must have the same hash.
+
+**A function as a parameter** has its type written out in a template or a generic type's method, since it can have `T` in it. Elsewhere a function type has a name (see [3.7](#37-functions)).
+
+```c
+[T] u32 howMany(T list[], fn(T) -> bool yes) {
+    u32 n = 0;
+    for (T x : list) if (yes(x)) n++;
+    return n;
+}
+type howManyWords = [T = u32] u32 howMany(T[], fn(T) -> bool);
+
+void main() {
+    u32 list[4] = {3, 9, 1, 7};
+    u32 large = howManyWords(list, fn(u32 x) -> bool { return x > 5; });     // 2
+}
+```
 
 **Order of the words:** `pub`, `static` and `inline` come first, as everywhere: `pub inline [T] T max(T left, T right) { ... }`.
 

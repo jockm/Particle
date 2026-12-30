@@ -38,7 +38,7 @@ import 'parser.dart';
 import 'scope_resolve.dart';
 
 /// The end of a type written from [i] in [t]: `T`, `ref T`, `@T`, `T@`,
-/// `T[]`, or a tuple `(T, bool)`.
+/// `T[]`, a tuple `(T, bool)`, or a function type `fn(T, T) -> bool`.
 int _typeEnd(List<Token> t, int i) {
   if (t[i].val == '(') {
     var depth = 0;
@@ -48,6 +48,17 @@ int _typeEnd(List<Token> t, int i) {
       i++;
     } while (depth > 0);
     return i;
+  }
+  if (t[i].val == 'fn' && t[i + 1].val == '(') {
+    var depth = 0;
+    i++;
+    do {
+      if (t[i].type == 'EOF') return i;
+      if (t[i].val == '(') depth++;
+      if (t[i].val == ')') depth--;
+      i++;
+    } while (depth > 0);
+    return t[i].val == '->' ? _typeEnd(t, i + 1) : i;
   }
   if (t[i].val == 'ref') i++;
   if (t[i].val == '@') i++;
@@ -123,7 +134,9 @@ class TemplateHead {
   String shape(List<String> typeParams) {
     String text(List<Token> tokens) => [
           for (final t in tokens)
-            typeParams.contains(baseName(t.val)) ? baseName(t.val) : (t.val == 'ref' || t.val == ',' ? '${t.val} ' : t.val)
+            typeParams.contains(baseName(t.val))
+                ? baseName(t.val)
+                : (t.val == 'ref' || t.val == ',' ? '${t.val} ' : t.val == '->' ? ' -> ' : t.val)
         ].join();
     return '${text(ret)} ${name.val}(${[for (final p in params) text(p.$1)].join(', ')})';
   }
@@ -388,6 +401,20 @@ class _Maker {
     final out = <Token>[];
     Token at(Token place, String val, [String type = 'PUNCT']) =>
         Token(type, val, place.lineno, place.col, place.fname);
+    // fn(T, T) -> bool before: a function type of its own, declared first
+    String fnName(Token param) => '${owner?.val ?? ''}.$name.${param.val}${_serial}';
+    for (final (type, pName) in h.params) {
+      if (type.first.val != 'fn') continue;
+      final arrow = type.indexWhere((k) => k.val == '->');
+      out.addAll([
+        at(pName!, 'type', 'KEYWORD'),
+        at(pName, fnName(pName), 'IDENT'),
+        at(pName, '=', 'OP'),
+        ...types.write(arrow < 0 ? type : type.sublist(0, arrow), _Place.param),
+        if (arrow >= 0) ...types.write(type.sublist(arrow), _Place.param),
+        at(pName, ';'),
+      ]);
+    }
     if (isStatic) out.add(at(h.ret.first, 'static', 'KEYWORD'));
     if (isInline) out.add(at(h.ret.first, 'inline', 'KEYWORD'));
     out.addAll(types.write(h.ret, _Place.result));
@@ -400,6 +427,10 @@ class _Maker {
       first = false;
       // T name[]: the brackets follow the name
       final dims = type.indexWhere((k) => k.val == '[');
+      if (type.first.val == 'fn') {
+        out.addAll([at(pName!, fnName(pName), 'IDENT'), at(pName, pName.val, pName.type)]);
+        continue;
+      }
       out.addAll(types.write([
         ...dims < 0 ? type : type.sublist(0, dims),
         pName!,

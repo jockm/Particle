@@ -1000,6 +1000,14 @@ String loopEndName(String loopVar) => '$loopVar~end';
 /// The built-in function behind `n.hash()` for a number.
 const hashName = '__hash', hashName64 = '__hash64';
 
+/// The function that `compare()` of a number of type [type] calls.
+String compareNameOf(String type) => switch (type) {
+      's8' || 's16' || 's32' => '__compare_s32',
+      'u64' || 's64' => '__compare_$type',
+      'f32' || 'f64' => '__compare_f64',
+      _ => '__compare_u32',
+    };
+
 /// The hidden variable holding that loop's step, when it isn't a constant.
 String loopStepName(String loopVar) => '$loopVar~step';
 

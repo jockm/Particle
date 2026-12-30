@@ -141,6 +141,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **AT 4.2 - Tests (29 Dec 2026):** `action test` runs the `_test.act` files of a package in psim and on this computer, with the package `testing` (lib/std/testing) and golden files (AT-720); the guide's 2.13. The documents' check at the end of phase 4 (PM-761).
 - **AT 5.1 - `os` and `io` (29 Dec 2026):** the first packages of `lib/std`, for macOS, Linux and bare Particle, with tests that `make test-std` runs (AT-765, AT-766); a package can have a C file; the guide's 2.14.
   Found on the way: a string given as bytes, and slices of strings, had the wrong address or length in both compilers.
+- **AT 5.2 - `strings` and `fmt` (29 Dec 2026):** a `Builder`, searching, changing and splitting texts, reading and writing numbers; the guide's 2.14.
+  An overloaded function is chosen by the best fit when no version fits exactly, and `true`, `false` and comparisons are a `bool` there (3.7).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

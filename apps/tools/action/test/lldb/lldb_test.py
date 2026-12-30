@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs LLDB on two small programs, and compares what it shows of them.
+"""Runs LLDB on three small programs, and compares what it shows of them.
 
 usage: lldb_test.py LLBUILD WORK_DIR
 
@@ -102,6 +102,19 @@ FAILED = [
     ("frame variable args", ["length 3: ", '"one"', '"two words"']),
     ("continue", ["exited with status = 15"]),
 ]
+COLLECTIONS = [
+    ("breakpoint set --file collections.act --line {show}", ["show"]),
+    ("breakpoint set --file collections.act --line {end}", ["main"]),
+    ("run", ["// mark: show"]),
+    ("frame variable *names *ages", [
+        '(Names) *names = count 2: "one", "two"', '[0] = "one"', '[1] = "two"',
+        '(Ages) *ages = count 2: "Ann": 41, "Cy": 50', '["Ann"] = 41', '["Cy"] = 50']),
+    ("continue", ["// mark: end"]),
+    ("frame variable points words none", [
+        "(Points) points = count 1", "[0] = 0x",
+        '(Words) words = count 1: "a"', "(Words) none = count 0"]),
+    ("continue", ["exited with status = 0"]),
+]
 MESSAGE = "action: index 7 is out of range for 'list' (length 4) at failed.act:5:"
 
 
@@ -163,6 +176,8 @@ def check(name, steps, outputs, text):
     if outputs is None or "end" not in outputs:
         print(text)
         print(f"[FAIL] {name}: LLDB did not get to the end")
+        if sys.platform == "darwin":
+            print("A window of macOS may have waited for your approval to debug: run the test again, and look for it")
         return False
     good = True
     for i, (command, wanted) in enumerate(steps):
@@ -197,6 +212,11 @@ def main():
     if MESSAGE not in text:
         print(f"[FAIL] failed: the program's message is missing: {MESSAGE}")
         ok = False
+    outputs, text = debug(llbuild, lldb, work, "collections", COLLECTIONS)
+    if check("collections", COLLECTIONS, outputs, text):
+        print("collections.act: a List, a Map and a Set show what is in them")
+    else:
+        good = False
     if ok:
         print("failed.act: it stops at the check that failed")
     if "launch failed" in text or "Not allowed" in text:

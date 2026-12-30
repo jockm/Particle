@@ -1,0 +1,144 @@
+package collections;
+
+// Lists, maps and sets of any type (road_to_action_tools.md, 5.1; the guide's
+// 2.14). A program makes the types it needs:
+//
+//   type Names = [T = string] collections.List;
+//   type Ages = [K = string, V = u32] collections.Map;
+//
+// Each is empty at the start and needs nothing before its first use. It owns
+// what is put in it: a string is copied, and a value of a type of your own is
+// the collection's from then on. destroy() destroys all of it.
+
+/// Items in a row, one after the other.
+pub [T] type List {
+    ref T items[];
+    /// How many items there are.
+    pub u32 count;
+}
+
+/// Destroys the items and gives the memory back. The list can be used again.
+pub [T] void List.destroy() {
+    this.clear();
+    if (this.items.exists()) this.items.destroyArray();
+}
+
+/// Destroys the items, and keeps the memory.
+pub [T] void List.clear() {
+    for (u32 i : 0..this.count) {
+        if (this.items[i].exists()) this.items[i].destroy();
+        this.items[i].unset();
+    }
+    this.count = 0;
+}
+
+/// Makes the list empty without destroying the items: they are in another
+/// collection too, say.
+pub [T] void List.forget() {
+    for (u32 i : 0..this.count) this.items[i].unset();
+    this.count = 0;
+}
+
+/// Makes room for this many items, so that adding them moves nothing.
+pub [T] void List.reserve(u32 room) {
+    if (!this.items.exists()) {
+        if (room < 8) room = 8;
+        this.items = T.createArray(room);
+    } else if (room > this.items.len) {
+        if (room < this.items.len * 2) room = this.items.len * 2;
+        this.items.resize(room);
+    }
+}
+
+/// Adds an item at the end.
+pub [T] void List.add(T value) {
+    this.reserve(this.count + 1);
+    this.items[this.count] = value;
+    this.count += 1;
+}
+
+// Stops the program when there is no item i.
+[T] void List.check(u32 i) {
+    if (i >= this.count) trap(15);
+}
+
+/// The item at place i. It stays the list's: don't destroy it.
+pub [T] T List.get(u32 i) {
+    this.check(i);
+    ref T item = this.items[i];
+    while (!item.exists()) trap(15);        // so that it surely is there
+    return item;
+}
+
+/// The last item.
+pub [T] T List.last() { return this.get(this.count - 1); }
+
+/// Puts another item at place i, and destroys the one that was there.
+pub [T] void List.set(u32 i, T value) {
+    this.check(i);
+    if (this.items[i].exists()) this.items[i].destroy();
+    this.items[i] = value;
+}
+
+/// Puts an item at place i, before the one that is there.
+pub [T] void List.insert(u32 i, T value) {
+    if (i > this.count) trap(15);
+    this.reserve(this.count + 1);
+    u32 at = this.count;
+    while (at > i) {
+        ref T moved = this.items[at - 1];
+        this.items[at - 1].unset();
+        this.items[at] = moved;
+        at -= 1;
+    }
+    this.items[i] = value;
+    this.count += 1;
+}
+
+/// Takes the item at place i out of the list and gives it: it is the caller's
+/// then.
+pub [T] T List.take(u32 i) {
+    this.check(i);
+    ref T taken = this.items[i];
+    while (!taken.exists()) trap(15);
+    this.items[i].unset();
+    for (u32 at : i + 1..this.count) {
+        ref T moved = this.items[at];
+        this.items[at].unset();
+        this.items[at - 1] = moved;
+    }
+    this.count -= 1;
+    return taken;
+}
+
+/// Takes the last item out of the list and gives it.
+pub [T] T List.pop() { return this.take(this.count - 1); }
+
+/// Takes the item at place i out of the list, and destroys it.
+pub [T] void List.remove(u32 i) {
+    this.check(i);
+    if (this.items[i].exists()) this.items[i].destroy();
+    this.items[i].unset();
+    for (u32 at : i + 1..this.count) {
+        ref T moved = this.items[at];
+        this.items[at].unset();
+        this.items[at - 1] = moved;
+    }
+    this.count -= 1;
+}
+
+/// The place of the first item that is the same as value, or -1.
+pub [T] s32 List.indexOf(T value) {
+    for (u32 i : 0..this.count) {
+        if (this.items[i].equals(value)) return s32(i);
+    }
+    return -1;
+}
+
+pub [T] bool List.contains(T value) { return this.indexOf(value) >= 0; }
+
+// for (T x : list) and for (u32 i, T x : list)
+pub [T] (u32, bool) List.iterBegin() { return (0, this.count > 0); }
+pub [T] (u32, bool) List.iterNext(u32 at) { return (at + 1, at + 1 < this.count); }
+pub [T] T List.iterValue(u32 at) { return this.items[at]; }
+pub [T] u32 List.iterKey(u32 at) { return at; }
