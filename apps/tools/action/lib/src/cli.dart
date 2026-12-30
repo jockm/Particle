@@ -117,6 +117,7 @@ const _displayName = {
   'core': '--core',
   'cluster': '--cluster',
   'process': '--process',
+  'float': '--float',
 };
 
 /// Parsed command-line arguments.
@@ -146,6 +147,9 @@ class CliArgs {
 
   /// --process, when given (the process whose image to build)
   String? process;
+
+  /// --float=soft|hard (default: soft)
+  bool hardFloat = false;
 
   /// `--fetch`, `--vendor` or `--verify`, when given: work on the modules
   /// instead of compiling
@@ -180,6 +184,7 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
     if (!llvm) '--core': 'core',
     if (!llvm) '--cluster': 'cluster',
     if (!llvm) '--process': 'process',
+    if (!llvm) '--float': 'float',
     '-o': 'output',
     '--output': 'output',
     '-D': 'define',
@@ -215,6 +220,11 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
         a.cluster = value;
       case 'process':
         a.process = value;
+      case 'float':
+        if (value != 'soft' && value != 'hard') {
+          throw UsageError("argument --float: invalid choice: '$value' (choose from 'soft', 'hard')");
+        }
+        a.hardFloat = value == 'hard';
       case 'type':
         if (!outputTypes.contains(value)) {
           throw UsageError("argument --type: invalid choice: '$value' "
@@ -360,7 +370,8 @@ int runCli(List<String> argv, {bool llvm = false}) {
       stackTop: args.stackTop ?? defaultStackTop,
       type: args.type ?? outputTypes.first,
       core: args.core,
-      process: args.process);
+      process: args.process,
+      hardFloat: args.hardFloat);
   try {
     final code = llvm
         ? compileLlvm(args.sources, notes: notes, options: options, debugInfo: args.debugInfo)

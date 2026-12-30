@@ -31,8 +31,9 @@ class ParticleAsmBackend extends Backend {
   @override
   bool supportsType(String tName) {
     final clean = tName.trim();
-    // A u64 or s64 is a pair of registers (int64.dart)
-    return ['u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'bool', 'string', 'void']
+    // A u64 or s64 is a pair of registers (int64.dart); f32 is supported via
+    // --float=soft (lib/float32.asm) or --float=hard (XTRA FPU32, float32.dart).
+    return ['u8', 's8', 'u16', 's16', 'u32', 's32', 'u64', 's64', 'f32', 'bool', 'string', 'void']
         .contains(clean);
   }
 

@@ -535,7 +535,11 @@ extension _Expressions on CodeGen {
     genExpr(e.rhs, 2);
     emit('POP32   R1', 'The value before');
     stackOffset -= 4;
-    _emitBinaryCalc(op, 1, 2, signed: _isSignedCompound(tName, e.rhs));
+    if (cleanName(tName) == 'f32' && !isPtr) {
+      _emitF32BinaryCalc(op, 1);
+    } else {
+      _emitBinaryCalc(op, 1, 2, signed: _isSignedCompound(tName, e.rhs));
+    }
     _normalizeBoolResult(isPtr ? null : tName, 1);
     if (lhs is MemberAccessNode) {
       emit('POP32   R13', 'Where the field is');
@@ -568,6 +572,17 @@ extension _Expressions on CodeGen {
     }
     // An operation on constants is evaluated exactly at compile time
     if (_emitFoldedConst(expr, targetReg)) return;
+    if (expr is FloatLitNode) {
+      _emitF32Lit(expr.val, targetReg);
+      return;
+    }
+    if (expr is VarAccessNode && !locals.containsKey(expr.name) && !globals.contains(expr.name)) {
+      final fc = _floatConsts[expr.name];
+      if (fc != null && fc.$2 == 'f32') {
+        _emitF32Lit(fc.$1, targetReg);
+        return;
+      }
+    }
     if (expr is CompoundAssignNode && _isCompound64(expr)) {
       _genCompound64(expr);
       if (targetReg != 1) emit('LD      R$targetReg, R1');
@@ -860,8 +875,12 @@ extension _Expressions on CodeGen {
       }
     } else if (expr is UnaryOpNode) {
       if (expr.op == '-') {
-        genExpr(expr.operand, targetReg);
-        emit('NEG     R$targetReg');
+        if (_isF32(expr.operand)) {
+          _genF32Neg(expr.operand, targetReg);
+        } else {
+          genExpr(expr.operand, targetReg);
+          emit('NEG     R$targetReg');
+        }
       } else if (expr.op == '~') {
         genExpr(expr.operand, targetReg);
         emit('NOT     R$targetReg');
@@ -885,13 +904,17 @@ extension _Expressions on CodeGen {
       }
       final opChar = expr.op.substring(0, expr.op.length - 1); // Strip trailing '='
       final lhsReg = expr.lhs is VarAccessNode ? regLocals[(expr.lhs as VarAccessNode).name] : null;
-      if (lhsReg != null) {
+      if (lhsReg != null && !_isF32(expr.lhs)) {
         // A local in a register: the right side, then the operation on it
         _genCompoundInReg(expr.lhs as VarAccessNode, opChar, expr.rhs, lhsReg);
         if (targetReg != lhsReg) emit('LD      R$targetReg, R$lhsReg');
         return;
       }
-      genExpr(expr.rhs, 2);
+      if (_isF32(expr.lhs)) {
+        _genF32Operand(expr.rhs, 2);
+      } else {
+        genExpr(expr.rhs, 2);
+      }
       emit('PUSH32  R2', 'Save compound RHS');
       stackOffset += 4;
 
@@ -911,7 +934,13 @@ extension _Expressions on CodeGen {
         _emitLoadTyped(1, 14, t.name, t.isPtr);
         emit('POP32   R2', 'Restore compound RHS');
         stackOffset -= 4;
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(t.name, expr.rhs));
+        if (cleanName(t.name) == 'f32' && !t.isPtr) {
+          emit('PUSH32  R14', 'Preserve address across f32 op');
+          _emitF32BinaryCalc(opChar, 1);
+          emit('POP32   R14', 'Restore address after f32 op');
+        } else {
+          _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(t.name, expr.rhs));
+        }
         _normalizeBoolResult(t.isPtr ? null : t.name, 1);
         _emitStoreTyped(14, 1, t.name, t.isPtr);
         if (targetReg != 1) {
@@ -924,7 +953,13 @@ extension _Expressions on CodeGen {
         _emitLoadTyped(1, 14, tName, false);
         emit('POP32   R2', 'Restore compound RHS');
         stackOffset -= 4;
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(tName, expr.rhs));
+        if (cleanName(tName) == 'f32') {
+          emit('PUSH32  R14', 'Preserve address across f32 op');
+          _emitF32BinaryCalc(opChar, 1);
+          emit('POP32   R14', 'Restore address after f32 op');
+        } else {
+          _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(tName, expr.rhs));
+        }
         _normalizeBoolResult(tName, 1);
         _emitStoreTyped(14, 1, tName, false);
         if (targetReg != 1) {
@@ -949,7 +984,13 @@ extension _Expressions on CodeGen {
         _emitLoadTyped(1, 14, f.type, f.isPtr);
         emit('POP32   R2', 'Restore compound RHS');
         stackOffset -= 4;
-        _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(f.type, expr.rhs));
+        if (cleanName(f.type) == 'f32' && !f.isPtr) {
+          emit('PUSH32  R14', 'Preserve address across f32 op');
+          _emitF32BinaryCalc(opChar, 1);
+          emit('POP32   R14', 'Restore address after f32 op');
+        } else {
+          _emitBinaryCalc(opChar, 1, 2, signed: _isSignedCompound(f.type, expr.rhs));
+        }
         _normalizeBoolResult(f.isPtr ? null : f.type, 1);
         _emitStoreTyped(14, 1, f.type, f.isPtr);
         if (targetReg != 1) {
@@ -1044,6 +1085,7 @@ extension _Expressions on CodeGen {
   /// `T(x)`: truncates to the width of `T` and extends by its signedness
   /// (from 32 bits, the width of every value in a register).
   void _genConvert(ConvertNode expr, int targetReg) {
+    if (_genF32Convert(expr, targetReg)) return;
     _genFor(expr.typeName, expr.expr, targetReg);
     final scratch = targetReg == 14 ? 13 : 14;
     switch (expr.typeName) {
@@ -1494,6 +1536,10 @@ extension _Expressions on CodeGen {
     if (_compares64(expr)) {
       _genCompare64(expr);
       if (targetReg != 1) emit('LD      R$targetReg, R1');
+      return;
+    }
+    if (_comparesF32(expr) || (const ['+', '-', '*', '/'].contains(expr.op) && (_isF32(expr.left) || _isF32(expr.right)))) {
+      _genF32Binary(expr, targetReg);
       return;
     }
     // The right operand can be longer than an Imm4 branch reaches, so the

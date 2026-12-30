@@ -73,6 +73,12 @@ class CodeGen extends Checker {
   /// Whether anything calls lib/int64.asm (int64.dart).
   bool _uses64Routines = false;
 
+  /// Whether anything calls lib/float32.asm (float32.dart).
+  bool _usesFloat32Routines = false;
+
+  /// Emit XTRA FPU32 instructions instead of lib/float32.asm calls.
+  bool hardFloat = false;
+
   /// The exact value of each case, by its label.
   final Map<String, BigInt> _caseValues = {};
 
@@ -654,6 +660,9 @@ class CodeGen extends Checker {
     }
     if (_uses64Routines) {
       asm.add('.include "lib/int64.asm"\n');
+    }
+    if (_usesFloat32Routines) {
+      asm.add('.include "lib/float32.asm"\n');
     }
     if (!_pic) {
       asm.add(
