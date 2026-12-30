@@ -1,0 +1,67 @@
+// Loops over arrays, strings and slices (AT-754 to AT-757;
+// Documentation/road_to_action_tools.md, 4.4; the guide's 3.20)
+
+type P { u32 x; string name[8]; }
+void P.bump() { this.x++; }
+enum Mode : u8 { A, B = 5 }
+u32 sumOf(u32 a[]) { u32 s = 0; for (u32 x : a) s += x; return s; }
+u32 rows(u32 g[][], string names[][]) {
+    u32 s = 0;
+    for (u32 r : 0..g.len) for (u32 x : g[r]) s += x;
+    for (string n : names) s += n.len;
+    return s;
+}
+P gp[3];
+P gh[];
+const u32 T[3] = {4, 5, 6};
+const string NAME = "abc";
+void main() {
+    u32 a[4] = {1, 2, 3, 4};
+    if (sumOf(a) != 10) trap(15);
+    for (u32 i, u32 x : a) a[i] = x * 2;
+    if (sumOf(a) != 20) trap(15);
+    u32 s = 0;
+    for (u32 x : a[1..3]) s += x;
+    if (s != 10) trap(15);
+    s = 0;
+    for (u8 k, u32 x : a[1..]) s += k * x;
+    if (s != 22) trap(15);
+    for (u32 i, P p : gp) { p.x = i; p.bump(); p.name = "ab"; }
+    if (gp[2].x != 3 || gp[0].name.len != 2) trap(15);
+    gh = P.createArray(2); for (P p : gh) p.x = 1; if (gh[1].x != 1) trap(15);
+    P h[] = P.createArray(3);
+    for (P p : h) p.x = 7;
+    if (h[2].x != 7) trap(15);
+    ref P r[3];
+    r[1] = P.create(x: 5);
+    s = 0;
+    for (P p : r) { if (!p.exists()) continue; s += p.x; }
+    if (s != 5) trap(15);
+    string text[8] = "hello";
+    s = 0;
+    for (u8 c : text) { if (c == 'l') s++; }
+    if (s != 2) trap(15);
+    s = 0;
+    for (u8 c : NAME) s += c;
+    for (u32 t : T) s += t;
+    if (s != 97 + 98 + 99 + 15) trap(15);
+    ref string words[] = string.createArray(2);
+    words[0] = "one"; words[1] = "three";
+    s = 0;
+    for (string w : words) { s += w.len; if (w[0] == 't') s += 10; }
+    if (s != 18) trap(15);
+    string names[3][8] = {"a", "bb", "ccc"};
+    s = 0;
+    for (u32 i, string w : names) { s += w.len * i; for (u8 c : w) s += c - 'a'; }
+    if (s != 2 + 6 + 2 + 6) trap(15);
+    u32 g[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    if (rows(g, names) != 27) trap(15);
+    Mode m[2] = {B, A};
+    s = 0;
+    for (Mode q : m) { switch (q) { case A: s += 1; case B: s += 10; } }
+    if (s != 11) trap(15);
+    s = 0;
+    for (u32 x : a) { if (x == 4) continue; if (x == 8) break; s += x; }
+    if (s != 8) trap(15);
+    trap(0);
+}

@@ -1,0 +1,36 @@
+// The .len of a row of a fixed array, and an open array given to an inline
+// function, which has its length there too
+
+type G { u32 q; u8 raw[4][3]; }
+type P { u32 x; }
+
+G g;
+u16 half[2][3];
+u32 deep[3][5][2];
+
+inline u32 total(u32 k, u32 a[], u32 j) {
+    u32 s = k * j;
+    for (u32 i : 0..a.len) s += a[i];
+    return s;
+}
+u32 again(u32 b[]) { return total(0, b, 1); }
+
+void main() {
+    u32 local[2][3];
+    if (g.raw[1].len != 3 || half[1].len != 3 || local[1].len != 3) trap(15);
+    if (deep[2].len != 5 || deep[2][1].len != 2 || local[0].capacity != 3) trap(15);
+    string texts[2][3][8];
+    texts[1][2] = "abc";
+    if (texts.len != 2 || texts[1].len != 3 || texts[1][2].len != 3) trap(15);
+    ref string words[2][3];
+    words[1][2] = "abcd";
+    if (words[1].len != 3 || words[1][2].len != 4) trap(15);
+
+    u32 a[3] = {4, 5, 6};
+    u32 b = 9;
+    if (total(1, a, 2) + b != 26 || again(a) != 15 || total(0, a[1..], 0) != 11) trap(15);
+    u32 c[] = u32.createArray(4);
+    c[3] = 8;
+    if (total(0, c, b) != 8) trap(15);
+    trap(0);
+}
