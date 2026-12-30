@@ -72,7 +72,7 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 4.1 `action`'s subcommands (AT-719, AT-764); tested on the Mac (29 Dec 2026).
     - [x] AT 4.2 The `testing` package and `action test` (AT-720); tested on the Mac (29 Dec 2026).
     - [x] The documents' check at the end of phase 4 (PM-761; 29 Dec 2026).
-  - [ ] (ACTIVE.md) Phase 5: the libraries, on POSIX, each with its tests (road_to_action_tools.md, 5). AT-765 is open.
+  - [ ] (ACTIVE.md) Phase 5: the libraries, on POSIX, each with its tests (road_to_action_tools.md, 5).
     - [ ] (ACTIVE.md) AT 5.1 `os` and `io`, with `os_posix.c` (AT-709, AT-718).
     - [ ] AT 5.2 `strings` and `fmt`.
     - [ ] AT 5.3 `collections`.
@@ -84,6 +84,7 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
   - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler.
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
+  - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through `os` and `io` together then.
 
 ## Phase 12 backlog: hardware, after the software
 - [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715). In the same bitstream: credits from a core that is no longer the route are ignored (PM-760; boards.md 4.5).

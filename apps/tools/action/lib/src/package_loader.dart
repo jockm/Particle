@@ -57,6 +57,10 @@ class PackageLoader {
   /// The prefixes of the interfaces loaded by [loadReference].
   final Set<String> referencePackages = {};
 
+  /// The C files (.c) in the folders of the imported packages that are part
+  /// of this build (AT-718).
+  final List<String> cFiles = [];
+
   /// Loads the interface of the package [importPath], not imported but
   /// checked against (the driver interface, PM-622). Call it after
   /// [loadPackage] or [loadProgram].
@@ -226,13 +230,16 @@ class PackageLoader {
     if (!dir.existsSync()) {
       throw CompileError("$loc: package '$importPath' not found (no folder $folder)");
     }
-    final all = dir
-        .listSync()
-        .whereType<File>()
-        .map((f) => p.realPath(f.path))
-        .where((f) => f.endsWith('.act') && (!f.endsWith(testSuffix) || folder == tests?.folder))
-        .toList()
-      ..sort();
+    // Not the ._ files that macOS makes on some drives
+    final here = [
+      for (final f in dir.listSync().whereType<File>())
+        if (!p.basename(f.path).startsWith('._')) p.realPath(f.path)
+    ]..sort();
+    final all = [
+      for (final f in here)
+        if (f.endsWith('.act') && (!f.endsWith(testSuffix) || folder == tests?.folder)) f
+    ];
+    cFiles.addAll(here.where((f) => f.endsWith('.c') && isBuilt(f)));
     final interfaces = all.where((f) => f.endsWith(interfaceSuffix)).toList();
     final files = isDynamic && interfaces.isNotEmpty
         ? interfaces

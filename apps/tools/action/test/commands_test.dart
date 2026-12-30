@@ -237,6 +237,16 @@ void testNever(testing.T t) { }""");
       expect(action(['build', 'prog']).$1, 0);
     });
 
+    test('a package brings its C file, and only where it is for', () {
+      if (!_built || !_haveClang) return;
+      module();
+      write('withc/withc.act', '//act:build llvm\npackage withc;\nextern u32 c_seven();\npub u32 seven() { return c_seven(); }\n');
+      write('withc/withc.c', '//act:build llvm\nunsigned c_seven(void) { return 7; }\n');
+      write('withc/other.c', '//act:build particle\nthis is not C\n');
+      write('uses/main.act', 'package main;\nimport "github.com/jockm/Particle/withc";\nu32 main() { return withc.seven(); }\n');
+      expect(action(['run', '--target', 'llvm', 'uses']).$1, 7);
+    });
+
     test('mistakes are told as the test is written', () {
       if (!_built) return;
       module();

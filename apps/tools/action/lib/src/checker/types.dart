@@ -108,6 +108,29 @@ extension _TypeRules on Checker {
     return _Kind.scalar;
   }
 
+  /// Whether [arg], given to an open array parameter, is a string, or a slice
+  /// of one, whose address is in a variable or whose length must be counted:
+  /// its memory says only how much fits in it. [toString]: the parameter is a
+  /// `string s[]`, which takes a string's capacity where it is known. (A
+  /// string in a buffer of a fixed size needs neither.)
+  bool _isHeldString(AstNode arg, bool toString) {
+    final base = arg is SliceNode ? arg.base : arg;
+    if (base is CallNode || base is StringLitNode || _kindOf(base) != _Kind.string) return false;
+    var held = false, fixed = false;
+    if (base is VarAccessNode) {
+      final n = base.name;
+      final variable = locals.containsKey(n) || globals.contains(n);
+      held = openArrays.contains(n) || variable && typeOf(n).isPtr && !arrayDims.containsKey(n) && !arrayLens.containsKey(n);
+      fixed = boundAddrs.containsKey(n) || arrayDims.containsKey(n) || arrayLens.containsKey(n) || !locals.containsKey(n);
+      // A `string s` parameter
+      if (!held && !fixed) return true;
+    } else {
+      held = _refField(base)?.isArrayRef == true || _isFixedStringField(base);
+    }
+    if (arg is! SliceNode) return held && !toString;
+    return arg.endExpr == null ? held || !fixed : _isRefElement(base);
+  }
+
   /// The signature of the function that [e] calls by name, if it does.
   FuncSig? _callResult(CallNode e) {
     if (!isMethodCall(e.name)) return _isVariableInScope(e.name) ? null : funcSignatures[e.name];

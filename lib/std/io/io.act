@@ -1,0 +1,267 @@
+package io;
+
+// Input and output, the same on every platform: readers and writers, buffers,
+// lines, whole files, and the program's own output (road_to_action_tools.md,
+// 5.2; the guide's 2.14).
+
+import "github.com/jockm/Particle/lib/std/os";
+
+const u32 BufferSize = 4096;
+
+/// Something to read from, as an os.File. read gives how many bytes it put in
+/// buf: 0 at the end, and otherwise at least 1.
+pub interface Reader { (u32, Err) read(u8 buf[]); }
+
+/// Something to write to, as an os.File. write gives how many bytes of buf it
+/// wrote, which may be fewer than there are: writeAll writes them all.
+pub interface Writer { (u32, Err) write(u8 buf[]); }
+
+pub Err writeAll(Writer to, u8 data[]) {
+    u32 at = 0;
+    while (at < data.len) {
+        (u32 n, Err e) = to.write(data[at..]);
+        if (e.failed()) return e;
+        if (n == 0) return os.Failed.make();
+        at += n;
+    }
+    return Err.none;
+}
+
+/// Writes a text.
+pub Err put(Writer to, string text) { return writeAll(to, text[..]); }
+
+// ------------------------------------------------- the program's own output
+
+/// The program's output, or its messages. Nothing is kept back. An error is
+/// forgotten: there is nowhere to tell it.
+pub type Output { u32 file; }
+
+pub Output out;
+pub Output err;
+
+void init() {
+    out.file = os.StdOut;
+    err.file = os.StdErr;
+}
+
+pub (u32, Err) Output.write(u8 buf[]) {
+    os.File f = os.std(this.file);
+    (u32 n, Err e) = f.write(buf);
+    f.destroy();
+    return (n, e);
+}
+
+pub void Output.put(string text) { _ = put(this, text); }
+
+/// The text, and a new line.
+pub void Output.line(string text) {
+    this.put(text);
+    this.put("\n");
+}
+
+// ---------------------------------------------------------- buffered reading
+
+/// Reads from another reader in large pieces, and gives them out in small
+/// ones, or line by line. It keeps the reader, and destroys it when it is
+/// destroyed itself:
+///
+///   io.BufReader r = io.BufReader.create(from: f);     // f is r's now
+pub type BufReader {
+    pub ref Reader from;
+    u8 data[];
+    u32 at;                     // what is in data and not given out yet:
+    u32 end;                    // data[at..end]
+}
+
+pub void BufReader.destroy() {
+    if (this.from.exists()) this.from.destroy();
+    if (this.data.exists()) this.data.destroyArray();
+}
+
+// Reads the next piece when all is given out; false at the end.
+(bool, Err) BufReader.fill() {
+    if (this.at < this.end) return (true, Err.none);
+    if (!this.data.exists()) this.data = u8.createArray(BufferSize);
+    this.at = 0;
+    this.end = 0;
+    (u32 n, Err e) = this.from.read(this.data);
+    if (e.failed()) return (false, e);
+    this.end = n;
+    return (n > 0, Err.none);
+}
+
+pub (u32, Err) BufReader.read(u8 buf[]) {
+    if (buf.len == 0) return (0, Err.none);
+    (bool more, Err e) = this.fill();
+    if (!more) return (0, e);
+    u32 n = this.end - this.at;
+    if (n > buf.len) n = buf.len;
+    for (u32 i : 0..n) buf[i] = this.data[this.at + i];
+    this.at += n;
+    return (n, Err.none);
+}
+
+/// Reads one byte; false at the end.
+pub (u8, bool, Err) BufReader.next() {
+    (bool more, Err e) = this.fill();
+    if (!more) return (0, false, e);
+    u8 c = this.data[this.at];
+    this.at += 1;
+    return (c, true, Err.none);
+}
+
+/// Puts the next line in line, without its end (\n or \r\n); false when there
+/// is none left. When the line doesn't fit, line has its start, the rest is
+/// skipped, and the error is an os.TooLong.
+pub (bool, Err) BufReader.readLine(string line[]) {
+    u32 n = 0;
+    bool any = false;
+    bool fits = line.capacity > 0;
+    bool returned = false;                  // a \r that may belong to the end
+    while (true) {
+        (u8 c, bool more, Err e) = this.next();
+        if (e.failed()) return (false, e);
+        if (!more || c == '\n') {
+            if (returned && !more) fits = addByte(line, n, '\r') && fits;
+            if (returned && !more && fits) n += 1;
+            if (line.capacity > 0) line[n] = 0;
+            if (!more && !any) return (false, Err.none);
+            if (!fits) return (true, os.TooLong.make());
+            return (true, Err.none);
+        }
+        any = true;
+        if (returned) {
+            if (fits) fits = addByte(line, n, '\r');
+            if (fits) n += 1;
+            returned = false;
+        }
+        if (c == '\r') {
+            returned = true;
+        } else {
+            if (fits) fits = addByte(line, n, c);
+            if (fits) n += 1;
+        }
+    }
+}
+
+// Puts c at place n; false when that leaves no room for the end.
+bool addByte(string line[], u32 n, u8 c) {
+    if (n + 1 >= line.capacity) return false;
+    line[n] = c;
+    return true;
+}
+
+// ---------------------------------------------------------- buffered writing
+
+/// Collects what is written, and gives it to another writer in large pieces.
+/// It keeps the writer, and destroys it when it is destroyed itself, after
+/// writing what is left.
+///
+/// put and putByte keep an error for flush: call it at the end, and test it.
+pub type BufWriter {
+    pub ref Writer to;
+    u8 data[];
+    u32 used;
+    Err problem;                // the first error; nothing is written after it
+}
+
+/// Writes what is left, and gives the first error there was.
+pub Err BufWriter.flush() {
+    if (this.used > 0 && this.problem.ok()) this.problem = writeAll(this.to, this.data[..this.used]);
+    this.used = 0;
+    return this.problem;
+}
+
+pub void BufWriter.destroy() {
+    _ = this.flush();
+    if (this.to.exists()) this.to.destroy();
+    if (this.data.exists()) this.data.destroyArray();
+}
+
+pub void BufWriter.putByte(u8 c) {
+    if (!this.data.exists()) this.data = u8.createArray(BufferSize);
+    if (this.used == this.data.len) _ = this.flush();
+    this.data[this.used] = c;
+    this.used += 1;
+}
+
+pub void BufWriter.put(string text) {
+    for (u32 i : 0..text.len) this.putByte(text[i]);
+}
+
+pub (u32, Err) BufWriter.write(u8 buf[]) {
+    for (u8 c : buf) this.putByte(c);
+    if (this.problem.failed()) return (0, this.problem);
+    return (buf.len, Err.none);
+}
+
+// --------------------------------------------------------------- whole files
+
+/// Opens a file to read it, with a buffer.
+pub (BufReader, Err) open(string path) {
+    ref BufReader none;
+    (os.File f, Err e) = os.open(path, os.Read);
+    if (e.failed()) return (none, e);
+    return (BufReader.create(from: f), Err.none);
+}
+
+/// Makes a file, or empties the one that is there, to write it, with a buffer.
+pub (BufWriter, Err) create(string path) {
+    ref BufWriter none;
+    (os.File f, Err e) = os.open(path, os.Write + os.Create + os.Truncate);
+    if (e.failed()) return (none, e);
+    return (BufWriter.create(to: f), Err.none);
+}
+
+/// Everything that is left to read, as a heap array.
+pub (u8[], Err) readAll(Reader from) {
+    u8 none[];
+    u8 data[] = u8.createArray(BufferSize);
+    u32 used = 0;
+    while (true) {
+        if (used == data.len) data.resize(used * 2);
+        (u32 n, Err e) = from.read(data[used..]);
+        if (e.failed()) {
+            data.destroyArray();
+            return (none, e);
+        }
+        if (n == 0) break;
+        used += n;
+    }
+    data.resize(used);
+    return (data, Err.none);
+}
+
+/// A whole file, as a heap array of its bytes.
+pub (u8[], Err) readFile(string path) {
+    u8 none[];
+    (os.File f, Err e) = os.open(path, os.Read);
+    if (e.failed()) return (none, e);
+    (u8 data[], e) = readAll(f);
+    f.destroy();
+    if (e.failed()) return (none, e);
+    return (data, Err.none);
+}
+
+/// A whole file, as a heap string. A 0 in it would end the text.
+pub (string[], Err) readText(string path) {
+    string none[];
+    (u8 data[], Err e) = readFile(path);
+    if (e.failed()) return (none, e);
+    string text[] = string.create(data.len + 1);     // all 0
+    for (u32 i : 0..data.len) text[i] = data[i];
+    data.destroyArray();
+    return (text, Err.none);
+}
+
+/// Makes a file with these bytes, or puts them in the place of what was in it.
+pub Err writeFile(string path, u8 data[]) {
+    (os.File f, Err e) = os.open(path, os.Write + os.Create + os.Truncate);
+    if (e.failed()) return e;
+    defer f.destroy();
+    e = writeAll(f, data);
+    if (e.failed()) return e;
+    return f.close();
+}
+
+pub Err writeText(string path, string text) { return writeFile(path, text[..]); }

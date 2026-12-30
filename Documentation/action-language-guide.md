@@ -42,6 +42,7 @@ This document has three parts:
   - [2.11 Code for both targets](#211-code-for-both-targets)
   - [2.12 Packages](#212-packages)
   - [2.13 Tests](#213-tests)
+  - [2.14 The standard library](#214-the-standard-library)
 - [Part 3: Reference](#part-3-reference)
   - [3.1 Lexical structure](#31-lexical-structure)
   - [3.2 Modules and imports](#32-modules-and-imports)
@@ -1519,6 +1520,8 @@ The language is the same, with these differences:
   }
   ```
 
+  A package can have a **C file** in its folder (`.c`), which is compiled and linked with every program that uses the package. Its first line can be a build directive, `//act:build llvm && macos` ([2.11](#211-code-for-both-targets)).
+
   A `string` is passed as `char *`, a user-defined type as a pointer to it, `u32` as `unsigned`, `s64` as `long long`. After `...`, smaller integers and `bool` are passed as `int`. An open array cannot be passed to C.
 - **Particle hardware is not there:** inline assembly, `asm` prototypes, FIFOs and trap handlers are errors. An `@` address is read and written exactly as written (volatile), as are `peek8/16/32` and `poke8/16/32`; on a computer with an operating system, most such addresses are not yours to use.
 - **The heap** is the C library's (`calloc`, `realloc`, `free`).
@@ -1885,6 +1888,80 @@ testTrim ...
 - What the package prints is shown with the test that was running.
 - In psim, a program stops after 100,000,000 cycles; `--max-cycles N` changes that.
 - `action help test` lists the options. The tests run on bare Particle and on your computer, not yet as a ParticleMan program.
+
+## 2.14 The standard library
+
+The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<name>`. `make test-std` runs their tests.
+
+| Package | What |
+|---|---|
+| `os` | Files, directories, the environment, the arguments, running other programs, the time |
+| `io` | Readers and writers, buffers, lines, whole files, the program's own output |
+| `testing` | Tests (see [2.13](#213-tests)) |
+
+```c
+package main;
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+
+// Shows the lines of a file.
+Err show(string path) {
+    (io.BufReader r, Err e) = io.open(path);
+    if (e.failed()) return e;
+    defer r.destroy();                       // closes the file too
+    string line[200];
+    while (true) {
+        (bool more, e) = r.readLine(line);
+        if (e.failed()) return e;
+        if (!more) return Err.none;
+        io.out.line(line);
+    }
+}
+
+void main() {
+    Err e = show("notes.txt");
+    if (e.is(os.NotFound)) io.err.line("there is no notes.txt");
+}
+```
+
+### `os`
+
+| Call | Does |
+|---|---|
+| `(os.File f, Err e) = os.open(path, flags)` | Opens a file. `flags` is `os.Read`, `os.Write` or both, and with them `os.Create`, `os.Truncate` or `os.Append`, added together. |
+| `f.read(buf)`, `f.write(buf)` | `(u32, Err)`: how many bytes were read (0 at the end) or written, which may be fewer than there are. |
+| `f.seek(position)` | `(u32, Err)`: goes on at a place in the file. |
+| `f.close()`, `f.destroy()` | `close` says whether it worked. `destroy` closes the file if it is open, and frees it. |
+| `os.std(os.StdOut)` | The program's own files: `StdIn`, `StdOut`, `StdErr`. |
+| `os.stat(path, info)` | Fills an `os.Info`: `size`, `kind` (`os.Kind.FILE`, `DIR`, `DEVICE`, `OTHER`), `modified` (seconds since 1970). |
+| `os.remove(path)`, `os.rename(from, to)`, `os.makeDir(path)` | Each gives an `Err`. `remove` takes a file or an empty directory. |
+| `(os.Dir d, Err e) = os.openDir(path)`, `d.next(name)` | `next` gives `(bool, Err)`: the name of the next entry, or false at the end. `d.destroy()` closes it. |
+| `os.currentDir(out)`, `os.changeDir(path)` | The current directory. |
+| `os.argCount()`, `os.arg(i, out)`, `os.getEnv(name, out)` | The arguments (0 is the program's name) and the environment. `getEnv` gives `(bool, Err)`: whether it is set. |
+| `os.run(program, args)` | `(u32, Err)`: runs a program, waits, and gives its exit status. `os.runWith(program, args, in, out, errors)` gives it other files. |
+| `os.now()`, `os.exit(status)` | `(u32, u32)`: seconds since 1970 and milliseconds. Ends the program. |
+
+- **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
+- **Sizes and positions are `u32`**: files up to 4 GB.
+- **On bare Particle** (without an operating system) only the console works: `StdIn`, `StdOut` and `StdErr` are FIFO 0. Everything else gives `os.Unsupported`, so a program that uses these packages compiles there, and `now` is 0.
+- macOS and Linux are there. Windows is not yet, nor is a ParticleMan program.
+
+### `io`
+
+| Name | Is |
+|---|---|
+| `io.out`, `io.err` | The program's output and messages: `io.out.put(text)`, `io.out.line(text)`. |
+| `io.Reader`, `io.Writer` | Interfaces with `read` and `write`, as an `os.File` has them. |
+| `io.open(path)` | `(io.BufReader, Err)`: a file to read, with a buffer: `readLine(line)`, `next()` for one byte, `read(buf)`. |
+| `io.create(path)` | `(io.BufWriter, Err)`: a new file to write, with a buffer: `put(text)`, `putByte(c)`, `write(buf)`, `flush()`. |
+| `io.readText(path)`, `io.readFile(path)`, `io.readAll(reader)` | Everything, as a heap string or a heap array of bytes, with an `Err`. |
+| `io.writeText(path, text)`, `io.writeFile(path, data)` | A whole file. |
+| `io.writeAll(writer, data)`, `io.put(writer, text)` | Write all of it, however little the writer takes at a time. |
+
+- **A `BufReader` keeps its reader**, and a `BufWriter` its writer: `io.BufReader r = io.BufReader.create(from: f);`. After that `f` can't be used, and `r.destroy()` destroys it.
+- **`put` and `putByte` of a `BufWriter` keep an error for `flush`.** Call it at the end, and test it. `destroy` writes what is left too, but can't say whether that worked.
+- `readLine` leaves out the end of the line, `\n` or `\r\n`. When a line doesn't fit, `line` has its start, and the error is an `os.TooLong`; the next call reads the next line.
 
 ---
 

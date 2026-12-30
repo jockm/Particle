@@ -323,6 +323,9 @@ class ProgramNode extends AstNode {
   /// (the driver interface, for `--type driver`): not imported by it.
   final Set<String> referencePackages = {};
 
+  /// The C files of its packages, for a program for this computer.
+  final List<String> cFiles = [];
+
   /// The version each call of an overloaded function calls, by the call's
   /// place (`file:line:col`), for editors.
   final Map<String, String> callChoices = {};

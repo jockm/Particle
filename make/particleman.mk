@@ -1466,3 +1466,16 @@ test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particl
 # hdl/particleman's own tests (dart test)
 test-particleman-hdl-unit:
 	@cd $(PM_HDL_DIR) && $(DART) test
+
+# ------------------------------------------------------------------------------
+# Action's standard library: the tests of the packages in lib/std
+# ------------------------------------------------------------------------------
+
+.PHONY: test-std
+test-std: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
+	@echo "==> Testing lib/std on Particle (psim)..."
+	@$(ACTION_BIN) test --target particle './lib/std/...'
+	@echo "==> Testing lib/std on this computer..."
+	@$(ACTION_BIN) test --target llvm './lib/std/...'
+	@$(DOT_CLEAN_CMD)
+	@echo "==> [PASS] The tests of lib/std passed on Particle and on this computer."

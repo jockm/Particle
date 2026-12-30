@@ -1,0 +1,34 @@
+package os;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testErrors(testing.T t) {
+    string text[60];
+    Err e = errorOf(NOT_FOUND, 2);
+    t.expect(e.is(NotFound) && e.is(OsErr), "the kinds");
+    t.equal(e.as(OsErr).code, 2, "code");
+    e.message(text);
+    t.equal(text, "not found", "text");
+    errorOf(FAILED, 105).message(text);
+    t.equal(text, "the system reported error 105", "text with the number");
+    errorOf(FAILED, 0).message(text);
+    t.equal(text, "the system reported error 0", "text with 0");
+    string small[8];
+    errorOf(FAILED, 5).message(small);
+    t.equal(small, "the sys", "cut short");
+    t.expect(errorOf(NONE, 0).ok(), "no error");
+    for (u32 i : u32(NOT_FOUND)..u32(FAILED) + 1) {
+        Err each = errorOf(i, 7);
+        t.expect(each.is(OsErr) && each.as(OsErr).code == 7, "every kind is an OsErr");
+    }
+}
+
+void testClosed(testing.T t) {
+    File f = std(StdOut);
+    t.expect(f.close().ok(), "close");
+    t.expect(f.close().ok(), "close again");
+    u8 b[1] = {65};
+    (u32 n, Err e) = f.write(b);
+    t.expect(e.is(BadArgument), "a closed file");
+    f.destroy();
+}

@@ -66,7 +66,7 @@ particle/
 │   ├── alloc.asm                      # Heap allocator
 │   ├── int64.asm                      # 64-bit division and shifts
 │   ├── integer.act, string.act        # The Action prelude: Integer and string methods
-│   ├── std/                           # Action's standard library (so far: testing)
+│   ├── std/                           # Action's standard library (so far: os, io, testing)
 │   ├── protokernel/                   # The protokernel package
 │   ├── particleman/                   # The packages ParticleMan's programs use
 │   └── *.act                          # Other Action libraries

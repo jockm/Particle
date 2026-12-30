@@ -1,0 +1,122 @@
+package os;
+
+// The operating system: files, directories, the environment, the arguments,
+// other programs, the time (road_to_action_tools.md, 5.2; the guide's 2.14).
+//
+// This file has what is the same everywhere. The rest is in a file for each
+// platform, with the same functions:
+//
+//   os_posix.act     macOS and Linux, with os_posix.c
+//   os_bare.act      Particle without an operating system: only the console
+
+// ------------------------------------------------------------- the errors
+
+/// Any error of the operating system. code is its own number for it.
+pub error OsErr { u32 code; }
+
+pub error NotFound { OsErr; const string TEXT = "not found"; }
+pub error Exists { OsErr; const string TEXT = "it exists already"; }
+pub error NotEmpty { OsErr; const string TEXT = "the directory is not empty"; }
+pub error Denied { OsErr; const string TEXT = "not allowed"; }
+pub error NoSpace { OsErr; const string TEXT = "no space is left"; }
+pub error NoMemory { OsErr; const string TEXT = "no memory is left"; }
+pub error InUse { OsErr; const string TEXT = "in use"; }
+pub error Unsupported { OsErr; const string TEXT = "not supported here"; }
+pub error Interrupted { OsErr; const string TEXT = "interrupted"; }
+pub error TimedOut { OsErr; const string TEXT = "it took too long"; }
+pub error BadArgument { OsErr; const string TEXT = "not a usable file or value"; }
+
+/// A text is longer than the string it was to go in, or than a name may be.
+pub error TooLong { OsErr; const string TEXT = "too long"; }
+
+/// Every other error.
+pub error Failed { OsErr; }
+
+pub void OsErr.message(string out[]) {
+    string text[40] = "the system reported error ";
+    u32 at = 26;
+    u32 unit = 1;
+    while (this.code / unit >= 10) unit = unit * 10;
+    while (unit > 0) {
+        text[at] = u8('0' + this.code / unit % 10);
+        at += 1;
+        unit = unit / 10;
+    }
+    text[at] = 0;
+    u32 i = 0;
+    while (i + 1 < out.capacity && text[i] != 0) {
+        out[i] = text[i];
+        i += 1;
+    }
+    if (out.capacity > 0) out[i] = 0;
+}
+
+// What a platform's error is. os_posix.c has the same numbers.
+enum Problem {
+    NONE, NOT_FOUND, EXISTS, NOT_EMPTY, DENIED, NO_SPACE, NO_MEMORY, IN_USE,
+    UNSUPPORTED, INTERRUPTED, TIMED_OUT, BAD_ARGUMENT, TOO_LONG, FAILED
+}
+
+Err errorOf(u32 problem, u32 code) {
+    switch (problem) {
+        case NONE: return Err.none;
+        case NOT_FOUND: return NotFound.make(code: code);
+        case EXISTS: return Exists.make(code: code);
+        case NOT_EMPTY: return NotEmpty.make(code: code);
+        case DENIED: return Denied.make(code: code);
+        case NO_SPACE: return NoSpace.make(code: code);
+        case NO_MEMORY: return NoMemory.make(code: code);
+        case IN_USE: return InUse.make(code: code);
+        case UNSUPPORTED: return Unsupported.make(code: code);
+        case INTERRUPTED: return Interrupted.make(code: code);
+        case TIMED_OUT: return TimedOut.make(code: code);
+        case BAD_ARGUMENT: return BadArgument.make(code: code);
+        case TOO_LONG: return TooLong.make(code: code);
+        default: return Failed.make(code: code);
+    }
+}
+
+// -------------------------------------------------------------- the files
+
+// How open opens a file: added together, as os.Write + os.Create.
+pub const u32 Read = 1;
+pub const u32 Write = 2;
+pub const u32 Create = 4;           // make it when it isn't there
+pub const u32 Truncate = 8;         // empty it first
+pub const u32 Append = 16;          // write at its end
+
+/// The program's own files: its input, its output, its messages.
+pub const u32 StdIn = 0;
+pub const u32 StdOut = 1;
+pub const u32 StdErr = 2;
+
+const u32 NoHandle = 0xFFFFFFFF;
+
+/// An open file, from open or std. destroy closes it.
+pub type File { u32 handle; }
+
+/// One of the program's own files: StdIn, StdOut or StdErr. Destroying it
+/// doesn't close it.
+pub File std(u32 which) { return File.create(handle: which); }
+
+/// Closes the file, and says whether that worked. Closing it again does
+/// nothing.
+pub Err File.close() {
+    u32 h = this.handle;
+    this.handle = NoHandle;
+    if (h == NoHandle || h <= StdErr) return Err.none;
+    return closeHandle(h);
+}
+
+pub void File.destroy() { _ = this.close(); }
+
+// -------------------------------------------------------- the directories
+
+/// What an entry of a directory is.
+pub enum Kind { FILE, DIR, DEVICE, OTHER }
+
+pub type Info {
+    pub u32 size;           // in bytes; the largest u32 when it is more
+    pub Kind kind;
+    pub u32 modified;       // when it was last written: seconds since 1970
+}

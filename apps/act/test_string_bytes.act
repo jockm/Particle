@@ -1,0 +1,116 @@
+// test_string_bytes.act - a string given to an open array parameter: as bytes
+// (u8 b[]) with its number of characters, whatever it is kept in, and slices
+// of it.
+
+u32 len = 0;
+u32 cap = 0;
+
+void bytes(u8 b[]) {
+    len = b.len;
+    if (b.len > 0 && b[0] != 'a') trap(15);
+    if (b.len > 2 && b[2] != 'c') trap(15);
+}
+
+void tail(u8 b[]) {
+    len = b.len;
+    if (b[0] != 'b' || b[b.len - 1] != 'd') trap(15);
+}
+
+void text(string s[]) {
+    cap = s.capacity;
+    if (s[0] != 'a' || s.len != 4) trap(15);
+}
+
+void want(u32 n) {
+    if (len != n) trap(15);
+    len = 99;
+}
+
+void plain(string s, u32 one) {
+    bytes(s); want(4);
+    bytes(s[..]); want(4);
+    bytes(s[0..3]); want(3);
+    bytes(s[..one + 2]); want(3);
+    tail(s[1..]); want(3);
+    tail(s[one..]); want(3);
+    tail(s[one..4]); want(3);
+    text(s);
+    if (cap != 4) trap(15);          // how much fits is not known here
+}
+
+void open(string s[], u32 one, u32 room) {
+    bytes(s); want(4);
+    bytes(s[..]); want(4);
+    tail(s[one..]); want(3);
+    tail(s[1..4]); want(3);
+    text(s);
+    if (cap != room) trap(15);
+}
+
+type Names { string fixed[8]; string heap[]; ref string list[2]; }
+
+string global[8] = "abcd";
+string globalHeap[] = "abcd";
+const string Fixed = "abcd";
+u32 calls = 0;
+
+u32 next() {
+    calls += 1;
+    return 1;
+}
+
+void main() {
+    u32 one = 1;
+    plain("abcd", one);
+    plain(Fixed, one);
+    string a[8] = "abcd";
+    open(a, one, 8);
+    plain(a, one);
+    bytes(a); want(4);
+    bytes(a[..]); want(4);
+    tail(a[one..]); want(3);
+
+    string h[] = string.create(8);
+    h = "abcd";                      // a new string, that it just fits in
+    open(h, one, 5);
+    plain(h, one);
+    bytes(h); want(4);
+    bytes(h[..]); want(4);
+    tail(h[one..]); want(3);
+    text(h);
+    if (cap != 5) trap(15);
+    h.destroy();
+
+    bytes(global); want(4);
+    bytes(global[..]); want(4);
+    bytes(globalHeap); want(4);
+    tail(globalHeap[one..]); want(3);
+    bytes(Fixed); want(4);
+    tail(Fixed[1..]); want(3);
+    bytes("abcd"); want(4);
+
+    Names n;
+    n.fixed = "abcd";
+    n.heap = "abcd";
+    bytes(n.fixed); want(4);
+    bytes(n.fixed[..]); want(4);
+    tail(n.fixed[one..]); want(3);
+    bytes(n.heap); want(4);
+    bytes(n.heap[..]); want(4);
+    tail(n.heap[1..]); want(3);
+
+    string rows[2][8] = {"x", "abcd"};
+    bytes(rows[one]); want(4);
+    bytes(rows[1][..]); want(4);
+    tail(rows[one][one..]); want(3);
+    ref string words[2] = {"x", "abcd"};
+    bytes(words[1]); want(4);
+    bytes(words[one][..]); want(4);
+    bytes(words[one][..3]); want(3);
+    tail(words[one][next()..]); want(3);
+    if (calls != 1) trap(15);        // its start is worked out once
+    string empty[4];
+    bytes(empty); want(0);
+    bytes(empty[..]); want(0);
+    trap(0);
+}

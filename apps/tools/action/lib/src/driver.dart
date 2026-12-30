@@ -502,6 +502,7 @@ ProgramNode _loadOnce(
     program.filePackages.addAll(loader.filePackages);
     program.dynamicPackages.addAll(loader.dynamicPackages);
     program.referencePackages.addAll(loader.referencePackages);
+    program.cFiles.addAll(loader.cFiles);
     return program;
   }
 
@@ -733,11 +734,25 @@ String compileLlvm(List<String> sources,
       predefinedConstants: predefined);
   notes?.addAll(loadNotes(mergedAst));
   try {
-    return gen.generate(mergedAst);
+    final text = gen.generate(mergedAst);
+    if (mergedAst.cFiles.isEmpty) return text;
+    // For the program that links it: the first line, then the C files
+    final first = text.indexOf('\n') + 1;
+    return '${text.substring(0, first)}${[for (final f in mergedAst.cFiles) '$_cFileMark$f\n'].join()}'
+        '${text.substring(first)}';
   } finally {
     notes?.addAll(gen.notes);
   }
 }
+
+const _cFileMark = '; C file: ';
+
+/// The C files of the packages of a program, from its LLVM text: they are
+/// compiled and linked with it.
+List<String> cFilesOf(String llvmText) => [
+      for (final line in llvmText.split('\n').takeWhile((l) => l.startsWith(';')))
+        if (line.startsWith(_cFileMark)) line.substring(_cFileMark.length)
+    ];
 
 /// The cluster a program's network must fit: the one in the action.json
 /// nearest its first file, or psim's.

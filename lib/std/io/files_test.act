@@ -1,0 +1,42 @@
+//act:build llvm
+
+package io;
+
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/testing";
+
+const string Path = "build/test/io_test.txt";
+
+void testFiles(testing.T t) {
+    Err e = writeText(Path, "one\ntwo\n");
+    if (e.failed()) t.stop("writeText");
+    (string text[], e) = readText(Path);
+    if (e.failed()) t.stop("readText");
+    t.equal(text, "one\ntwo\n", "text");
+    text.destroy();
+    (BufReader r, e) = open(Path);
+    if (e.failed()) t.stop("open");
+    checkLine(t, r, "one");
+    checkLine(t, r, "two");
+    r.destroy();
+    t.expect(os.remove(Path).ok(), "remove");
+    (u8 none[], e) = readFile(Path);
+    t.expect(e.is(os.NotFound), "it is gone");
+}
+
+// More than one buffer, both ways
+void testLargeFile(testing.T t) {
+    (BufWriter w, Err e) = create(Path);
+    if (e.failed()) t.stop("create");
+    for (u32 i : 0..10000) w.putByte(u8(i));
+    t.expect(w.flush().ok(), "flush");
+    w.destroy();
+    (u8 data[], e) = readFile(Path);
+    if (e.failed()) t.stop("readFile");
+    t.equal(data.len, 10000, "length");
+    bool same = true;
+    for (u32 i, u8 v : data) if (v != u8(i)) same = false;
+    t.expect(same, "the bytes");
+    data.destroyArray();
+    t.expect(os.remove(Path).ok(), "remove");
+}
