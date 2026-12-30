@@ -534,12 +534,15 @@ extension _TypeRules on Checker {
   /// `x = value` for a heap string: an element of an array of references, a
   /// reference field or a variable. A value that is not a heap string (a
   /// literal, a string constant, a buffer, a parameter) is copied into a new
-  /// heap string (AT-731); a heap string is moved in. An element also copies
-  /// another element, or a field: each owns its string.
+  /// heap string (AT-731); a heap string, and what a function gives as a
+  /// `string[]`, is moved in. An element also copies another
+  /// element, or a field: each owns its string.
   bool _copiesIntoHeapString(AstNode left, AstNode right) {
     if (right is HeapStringAllocNode) return false;
     if (right is IntLitNode && right.val == 0) return false;
     if (_isRefElement(left) && cleanType(_getExprType(left).$1) == 'string') {
+      // A function that gives a `string[]` gives a heap string: moved in too
+      if (right is CallNode && _getExprType(right).$2) return false;
       return !(right is VarAccessNode && _isHeapArrayRef(right.name) && !typeOf(right.name).refElems);
     }
     return _holdsHeapString(left) && _isPlacedString(right);

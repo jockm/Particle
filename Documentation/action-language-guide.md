@@ -1900,6 +1900,9 @@ The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<na
 | `strings` | A text that grows (`Builder`), looking in texts, changing them, splitting and joining them, reading numbers |
 | `fmt` | Writing numbers and texts to any writer: decimal, hexadecimal, with a width |
 | `collections` | `List`, `Map` and `Set` of any type, sorting, searching |
+| `path` | The parts of a path, joining, cleaning, the way from one to another |
+| `flag` | Reading the command line, and the help for it |
+| `glob` | Matching names with `*` and `?` |
 | `testing` | Tests (see [2.13](#213-tests)) |
 
 ```c
@@ -2064,6 +2067,50 @@ A collection starts empty and needs nothing before its first use. `x.count` is h
 
 - **For arrays** there are templates: `type sortWords = [T = u32] void collections.sort(ref T[]);`, and `sortBy(ref T[], fn(T, T) -> bool)` and `(u32, bool) search(ref T[], T)`. This `sort` uses no memory, but items of which neither comes first may change places.
 - LLDB shows what is in each of them.
+
+### `flag`
+
+A program says which options it has, and asks what it was given:
+
+```c
+void main() {
+    flag.Flags f;
+    f.usage("copy [options] FROM TO");
+    f.option("-v", "--verbose", "say what it does");
+    f.value("-o", "--output", "FILE", "where the result goes");
+    f.parse();
+    if (f.has("--verbose")) io.out.line(f.get("--output"));
+    for (string file : f.rest) io.out.line(file);
+    f.destroy();
+}
+```
+
+| Call | Does |
+|---|---|
+| `f.option(short, long, help)`, `f.value(short, long, name, help)` | Declare an option, without and with a value. Either name can be `""`. |
+| `f.parse()` | Reads the program's arguments. When one is wrong it says so, and the program ends with status 2. `-h` and `--help` show the help. |
+| `f.has(name)`, `f.count(name)` | Whether it was given, and how many times. `name` is either of its names; one that isn't declared stops the program. |
+| `f.get(name)`, `f.all(name)` | The last value, or `""`; and all of them, as a `collections.List`. They stay the `Flags`'. |
+| `f.rest`, `f.before` | The arguments that are no options, and how many of them came before a `--`. |
+| `f.read(args)`, `f.problem()`, `f.help(writer)` | What `parse` is made of: read a list of arguments (false when one is wrong), what was wrong, and the help. |
+
+- A value can be given as `-o FILE`, `-oFILE`, `--output FILE` or `--output=FILE`. Short options are not put together: `-vx` is not `-v -x`.
+- After `--` everything is in `f.rest`, whatever it starts with. `-` alone is there too.
+
+### `path` and `glob`
+
+| Call | Gives, for `a/b.act` |
+|---|---|
+| `path.dir(p)`, `path.base(p)`, `path.ext(p)`, `path.withoutExt(p)` | `a`, `b.act`, `.act`, `a/b` |
+| `path.join(a, b)` | `a/b`; `b` alone when it is absolute |
+| `path.clean(p)` | The shortest path to the same place: `a/../b/./c` gives `b/c`. |
+| `path.relative(p, from)` | The way from a directory: `a/b` from `a/c` gives `../b`. |
+| `path.absolute(p)` | `(string[], Err)`: from the root |
+| `path.isAbsolute(p)` | `bool` |
+| `glob.matches(text, pattern)` | `bool`: `*` is any characters or none, `?` any one. |
+| `glob.isPattern(text)` | `bool`: whether it has a `*` or a `?`. |
+
+The functions of `path` that give a string give a heap string of its own, for you to destroy. Paths have `/`; those of Windows (`C:\`) come with `os` for Windows.
 
 ---
 
@@ -2825,7 +2872,7 @@ type Tree {
 
 - The references start empty. An element can be given `T.create()` or another reference, and `nodes[i].unset()` empties it. Giving it a variable moves the variable's reference into the array.
 - The flow analysis does not follow elements: using one that is empty (`nodes[i].val`, a method call, passing it, `.len` of a string element) is checked at run time, like a `ref` field. A variable given an element may be empty, so check it with `.exists()` first.
-- The elements of a `ref string` array own heap strings. A value that is not a heap string (a literal, a fixed buffer, another element) is copied into a new heap string whose capacity is its length plus the terminator; a heap string variable is moved in. Every element that is set must be destroyed.
+- The elements of a `ref string` array own heap strings. A value that is not a heap string (a literal, a fixed buffer, another element) is copied into a new heap string whose capacity is its length plus the terminator; a heap string variable, and what a function gives as a `string[]`, is moved in. Every element that is set must be destroyed.
 - `a.len` is N. `words[i].len` scans the string and `words[i].capacity` reads its heap header. `words[i][j]` is a character of the string and may be written. The strings of `main`'s command-line array are the exception: they are read-only and have no capacity.
 - `nodes[i].destroy()` frees the value and leaves the element empty.
 - An open-array parameter `ref T xs[]` takes an array of references, and `T xs[]` an array of values; passing one for the other is an error.

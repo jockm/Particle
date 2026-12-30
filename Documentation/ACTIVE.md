@@ -1,10 +1,10 @@
-# Active Step: AT 5.3, `collections`
+# Active Step: AT 5.4, `path`, `flag` and `glob`
 
-Phase 5 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5; AT-767).
+Phase 5 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`lib/std/collections`: `List`, `Map` and `Set` of any type, sorting and searching, on both targets.
+`lib/std/path`, `lib/std/flag` (the command line) and `lib/std/glob`, on both targets.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,10 +15,9 @@ The other steps are in ROADMAP.md.
 - Questions: the Road to Action Tools' continue at AT-768, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `List`, `Map`, `Set`, `sort`, `sortBy`, `search`, and their tests
-- [x] `compare()` of numbers, and functions as parameters of templates and generic methods (AT-767; apps/act/test_template_function.act)
-- [x] LLDB shows them (apps/tools/action/test/lldb/collections.act)
-- [x] The guide (2.14, 3.18)
+- [x] `path`, `flag`, `glob`, and their tests
+- [x] A fault found on the way: an element of a `ref string` array lost the string that a function gave it (apps/act/test_string_element.act)
+- [x] The guide (2.14)
 - [ ] The tests on the Mac
 
 ## Current State / Blockers

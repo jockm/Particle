@@ -1,0 +1,9 @@
+usage: build [options] files
+
+options:
+  -v, --verbose         show each step
+  -o, --output FILE     where it goes
+  -I DIR                look here too
+  -O LEVEL
+  -O2                   faster code
+  -fno-bounds-check     leave out the check of an index

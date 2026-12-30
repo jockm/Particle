@@ -1,0 +1,265 @@
+package flag;
+
+// Reading the command line (road_to_action_tools.md, 5.1; the guide's 2.14).
+// A program says which options it has, and asks what was given:
+//
+//   flag.Flags f;
+//   f.usage("copy [options] FROM TO");
+//   f.option("-v", "--verbose", "say what it does");
+//   f.value("-o", "--output", "FILE", "where the result goes");
+//   f.parse();
+//   if (f.has("--verbose")) ...
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 LongestArg = 4096;
+const u32 HelpColumn = 24;
+
+pub type Texts = [T = string] collections.List;
+
+// pub for Flags; its fields are not
+pub type Option {
+    string short[];             // "-o", or "" for none
+    string long[];              // "--output", or ""
+    string valueName[];         // "FILE", or "" for an option without a value
+    string help[];
+    u32 given;
+    ref Texts values;
+}
+
+pub void Option.destroy() {
+    this.short.destroy();
+    this.long.destroy();
+    this.valueName.destroy();
+    this.help.destroy();
+    this.values.destroy();
+}
+
+pub type Options = [T = Option] collections.List;
+
+/// The options of a program, and what it was given.
+pub type Flags {
+    string line[];              // the usage line
+    Options options;
+    strings.Builder wrong;
+    /// The arguments that are no options, in their order. Those after a `--`
+    /// are here too, whatever they start with.
+    pub Texts rest;
+    /// How many of rest came before a `--`. Without one it is all of them.
+    pub u32 before;
+}
+
+pub void Flags.destroy() {
+    if (this.line.exists()) this.line.destroy();
+    this.options.destroy();
+    this.wrong.destroy();
+    this.rest.destroy();
+}
+
+/// The line that the help starts with: the program's name and what it takes.
+pub void Flags.usage(string line) {
+    if (this.line.exists()) this.line.destroy();
+    this.line = line;
+}
+
+/// An option without a value. short is as "-v", long as "--verbose"; either
+/// can be "". A long one with one `-`, as "-fast", works too.
+pub void Flags.option(string short, string long, string help) { this.value(short, long, "", help); }
+
+/// An option with a value, which name stands for in the help. It can be given
+/// as `-o FILE`, `-oFILE`, `--output FILE` or `--output=FILE`, and more than
+/// once.
+pub void Flags.value(string short, string long, string name, string help) {
+    Option o = Option.create();
+    o.short = short;
+    o.long = long;
+    o.valueName = name;
+    o.help = help;
+    o.values = Texts.create();
+    this.options.add(o);
+}
+
+// The option that is called name; it must be one the program has declared.
+Option Flags.find(string name) {
+    for (u32 i : 0..this.options.count) {
+        Option o = this.options.get(i);
+        if (name[0] != 0 && (o.short.equals(name) == 1 || o.long.equals(name) == 1)) return o;
+    }
+    trap(15);
+    return this.options.get(0);
+}
+
+/// Whether an option was given. name is its short or its long name; a name
+/// that the program has not declared stops it, as a wrong index does.
+pub bool Flags.has(string name) { return this.find(name).given > 0; }
+
+/// How many times it was given.
+pub u32 Flags.count(string name) { return this.find(name).given; }
+
+/// Its value, the last one when it was given more than once, or "" when it
+/// was not given. It stays the Flags': don't destroy it.
+pub string[] Flags.get(string name) {
+    Option o = this.find(name);
+    if (o.values.count == 0) o.values.add("");
+    return o.values.last();
+}
+
+/// All its values, in their order. They stay the Flags'.
+pub Texts Flags.all(string name) {
+    Option o = this.find(name);
+    if (o.given == 0) o.values.clear();         // the "" that get puts there
+    ref Texts values = o.values;
+    while (!values.exists()) trap(15);
+    return values;
+}
+
+/// What was wrong, after read gave false.
+pub string[] Flags.problem() {
+    this.wrong.put("");
+    string text[] = this.wrong.text;
+    while (!text.exists()) trap(15);
+    return text;
+}
+
+bool Flags.fail(string before, string name, string after) {
+    this.wrong.clear();
+    this.wrong.put(before);
+    this.wrong.put(name);
+    this.wrong.put(after);
+    return false;
+}
+
+// Whether text starts with name and has more after it.
+bool goesOn(string text, string name) {
+    return name[0] != 0 && strings.startsWith(text, name) && text[name.len] != 0;
+}
+
+/// Reads arguments, without the program's name; false when one is wrong, and
+/// problem says which.
+pub bool Flags.read(Texts args) {
+    u32 at = 0;
+    while (at < args.count) {
+        string arg[] = args.get(at);
+        at += 1;
+        if (arg[0] != '-' || arg[1] == 0) {     // "-" alone is a file's name
+            this.rest.add(arg);
+            this.before = this.rest.count;
+            continue;
+        }
+        if (arg.equals("--") == 1) {
+            this.before = this.rest.count;
+            while (at < args.count) {
+                this.rest.add(args.get(at));
+                at += 1;
+            }
+            return true;
+        }
+        // The whole of it first: "-O2" can be an option beside "-O LEVEL"
+        s32 found = -1;
+        u32 valueAt = 0;                        // where a value is in arg
+        for (u32 i : 0..this.options.count) {
+            Option o = this.options.get(i);
+            if (o.short.equals(arg) == 1 || o.long.equals(arg) == 1) found = s32(i);
+        }
+        if (found < 0) {
+            for (u32 i : 0..this.options.count) {
+                Option o = this.options.get(i);
+                if (goesOn(arg, o.long) && arg[o.long.len] == '=') {
+                    found = s32(i);
+                    valueAt = o.long.len + 1;
+                } else if (found < 0 && o.valueName[0] != 0 && o.short.len == 2 && goesOn(arg, o.short)) {
+                    found = s32(i);
+                    valueAt = 2;
+                }
+            }
+        }
+        if (found < 0) return this.fail("unknown option '", arg, "'");
+        Option o = this.options.get(u32(found));
+        o.given += 1;
+        if (o.valueName[0] == 0) {
+            if (valueAt > 0) return this.fail("option '", o.long, "' takes no value");
+            continue;
+        }
+        if (valueAt > 0) {
+            string value[] = strings.copy(arg, valueAt, arg.len);
+            o.values.add(value);
+            value.destroy();
+        } else if (at < args.count) {
+            o.values.add(args.get(at));
+            at += 1;
+        } else {
+            return this.fail("option '", arg, "' needs a value");
+        }
+    }
+    return true;
+}
+
+/// Reads the arguments of this program. When one is wrong it says so, and the
+/// program ends with status 2. With `-h` or `--help` it shows the help, and
+/// the program ends with status 0.
+pub void Flags.parse() {
+    this.option("-h", "--help", "show this");
+    Texts args;
+    string arg[] = string.create(LongestArg);
+    for (u32 i : 1..os.argCount()) {
+        Err e = os.arg(i, arg);
+        if (e.failed()) {
+            io.err.line("an argument is too long");
+            os.exit(2);
+        }
+        args.add(arg);
+    }
+    arg.destroy();
+    bool good = this.read(args);
+    args.destroy();
+    if (this.has("--help")) {
+        this.help(io.out);
+        os.exit(0);
+    }
+    if (!good) {
+        io.err.line(this.problem());
+        if (this.line.exists()) {
+            io.err.put("usage: ");
+            io.err.line(this.line);
+        }
+        os.exit(2);
+    }
+}
+
+/// Writes the usage line and the options.
+pub void Flags.help(io.Writer to) {
+    strings.Builder b;
+    if (this.line.exists()) {
+        b.put("usage: ");
+        b.put(this.line);
+        b.put("\n\n");
+    }
+    b.put("options:\n");
+    for (u32 i : 0..this.options.count) {
+        Option o = this.options.get(i);
+        u32 start = b.length();
+        b.put("  ");
+        b.put(o.short);
+        if (o.short[0] != 0 && o.long[0] != 0) b.put(", ");
+        b.put(o.long);
+        if (o.valueName[0] != 0) {
+            b.putByte(' ');
+            b.put(o.valueName);
+        }
+        if (o.help[0] != 0) {
+            // The text on the next line when the names are too long for it
+            if (b.length() - start + 2 > HelpColumn) {
+                b.putByte('\n');
+                start = b.length();
+            }
+            while (b.length() - start < HelpColumn) b.putByte(' ');
+            b.put(o.help);
+        }
+        b.putByte('\n');
+    }
+    _ = io.put(to, b.text);
+    b.destroy();
+}

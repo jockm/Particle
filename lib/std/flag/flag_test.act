@@ -1,0 +1,98 @@
+package flag;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void declare(Flags f) {
+    f.usage("build [options] files");
+    f.option("-v", "--verbose", "show each step");
+    f.value("-o", "--output", "FILE", "where it goes");
+    f.value("-I", "", "DIR", "look here too");
+    f.value("-O", "", "LEVEL", "");
+    f.option("-O2", "", "faster code");
+    f.option("", "-fno-bounds-check", "leave out the check of an index");
+}
+
+// Reads the words of line.
+bool readLine(Flags f, string line) {
+    Texts args;
+    ref string words[] = strings.words(line);
+    for (string w : words) args.add(w);
+    strings.destroyEach(words);
+    words.destroyArray();
+    bool good = f.read(args);
+    args.destroy();
+    return good;
+}
+
+void testNothing(testing.T t) {
+    Flags f;
+    declare(f);
+    t.expect(readLine(f, ""), "no arguments");
+    t.expect(!f.has("-v") && !f.has("--output"), "nothing given");
+    t.equal(f.get("-o"), "", "no value");
+    t.equal(f.all("-o").count, 0, "none at all");
+    t.equal(f.rest.count, 0, "no rest");
+    f.destroy();
+}
+
+void testOptions(testing.T t) {
+    Flags f;
+    declare(f);
+    t.expect(readLine(f, "a.act -v -o out b.act -Ilib -I more --verbose -O2 -O3 -fno-bounds-check -"), "read");
+    t.expect(f.has("-v") && f.has("--verbose"), "by either name");
+    t.equal(f.count("-v"), 2, "count");
+    t.equal(f.get("--output"), "out", "a value");
+    t.equal(f.all("-I").count, 2, "two values");
+    t.equal(f.all("-I").get(0), "lib", "beside it");
+    t.equal(f.get("-I"), "more", "the last");
+    t.expect(f.has("-O2"), "the whole name first");
+    t.equal(f.get("-O"), "3", "then a value");
+    t.expect(f.has("-fno-bounds-check"), "long with one -");
+    t.equal(f.rest.count, 3, "rest");
+    t.equal(f.rest.get(1), "b.act", "between the options");
+    t.equal(f.rest.get(2), "-", "- alone");
+    t.equal(f.before, 3, "no --");
+    f.destroy();
+}
+
+void testValues(testing.T t) {
+    Flags f;
+    declare(f);
+    t.expect(readLine(f, "--output=a=b -o -v --output= x -- -v --"), "read");
+    t.equal(f.all("-o").count, 3, "three");
+    t.equal(f.all("-o").get(0), "a=b", "after the first =");
+    t.equal(f.all("-o").get(1), "-v", "whatever it is");
+    t.equal(f.get("-o"), "", "an empty one");
+    t.expect(!f.has("-v"), "not an option");
+    t.equal(f.rest.count, 3, "rest");
+    t.equal(f.before, 1, "before --");
+    t.equal(f.rest.get(1), "-v", "after --");
+    f.destroy();
+}
+
+void checkWrong(testing.T t, string line, string problem) {
+    Flags f;
+    declare(f);
+    t.expect(!readLine(f, line), line);
+    t.equal(f.problem(), problem, "problem");
+    f.destroy();
+}
+
+void testWrong(testing.T t) {
+    checkWrong(t, "a -x", "unknown option '-x'");
+    checkWrong(t, "--outputs", "unknown option '--outputs'");
+    checkWrong(t, "-vv", "unknown option '-vv'");
+    checkWrong(t, "a -o", "option '-o' needs a value");
+    checkWrong(t, "--verbose=1", "option '--verbose' takes no value");
+}
+
+void testHelp(testing.T t) {
+    Flags f;
+    declare(f);
+    strings.Builder b;
+    f.help(b);
+    t.golden("help.txt", b.text);
+    b.destroy();
+    f.destroy();
+}

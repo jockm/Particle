@@ -1,0 +1,164 @@
+package path;
+
+// Paths, with `/` between their parts (road_to_action_tools.md, 5.1; the
+// guide's 2.14). Only absolute looks at the system; the others work on the
+// text. Those that give a string give a heap string of its own, for the caller
+// to destroy.
+
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 Longest = 4096;       // the longest name of the current directory
+
+pub bool isAbsolute(string path) { return path[0] == '/'; }
+
+/// Where the last part starts: after the last `/`.
+u32 lastPart(string path) { return u32(strings.lastIndexOf(path, "/") + 1); }
+
+/// first and then second: "a" and "b" give "a/b". When second is absolute, it
+/// is second alone.
+pub string[] join(string first, string second) {
+    strings.Builder b;
+    if (!isAbsolute(second)) {
+        b.put(first);
+        u32 n = first.len;
+        if (n > 0 && first[n - 1] != '/') b.putByte('/');
+    }
+    b.put(second);
+    return b.take();
+}
+
+/// The path without its last part: "a/b.act" gives "a", "/a" gives "/", and
+/// "b.act" gives "".
+pub string[] dir(string path) {
+    u32 end = lastPart(path);
+    while (end > 1 && path[end - 1] == '/') end -= 1;
+    return strings.copy(path, 0, end);
+}
+
+/// The last part: "a/b.act" gives "b.act".
+pub string[] base(string path) { return strings.copy(path, lastPart(path), path.len); }
+
+// Where the extension starts: at the last `.` of the last part, unless that
+// part starts with it.
+u32 extension(string path) {
+    s32 dot = strings.lastIndexOf(path, ".");
+    if (dot <= s32(lastPart(path))) return path.len;
+    return u32(dot);
+}
+
+/// The extension, with its `.`: "a/b.act" gives ".act". Without one it is "",
+/// and so it is for ".profile".
+pub string[] ext(string path) { return strings.copy(path, extension(path), path.len); }
+
+/// The path without its extension: "a/b.act" gives "a/b".
+pub string[] withoutExt(string path) { return strings.copy(path, 0, extension(path)); }
+
+/// The shortest path to the same place: without `.`, `x/..` and a second `/`.
+/// "" gives ".".
+pub string[] clean(string path) {
+    strings.Builder b;
+    bool root = isAbsolute(path);
+    if (root) b.putByte('/');
+    // How many of the parts in b a `..` can take away
+    u32 depth = 0;
+    u32 at = 0;
+    while (path[at] != 0) {
+        u32 from = at;
+        while (path[at] != 0 && path[at] != '/') at += 1;
+        u32 n = at - from;
+        if (path[at] == '/') at += 1;
+        if (n == 0 || n == 1 && path[from] == '.') continue;
+        bool up = n == 2 && path[from] == '.' && path[from + 1] == '.';
+        if (up && depth > 0) {
+            depth -= 1;
+            string shorter[] = dir(b.text);
+            b.clear();
+            b.put(shorter);
+            shorter.destroy();
+            continue;
+        }
+        if (up && root) continue;           // above the root there is nothing
+        if (!up) depth += 1;
+        if (b.length() > 0 && b.text[b.length() - 1] != '/') b.putByte('/');
+        _ = b.write(path[from..from + n]);
+    }
+    if (b.length() == 0) b.putByte('.');
+    return b.take();
+}
+
+/// The way from the directory from to path: "a/b" from "a/c" gives "../b".
+/// Without a way that the names tell (one of the two is absolute, or from goes
+/// above where it starts), it is path itself, cleaned.
+pub string[] relative(string path, string from) {
+    string to[] = clean(path);
+    string start[] = clean(from);
+    if (start.equals(".") == 1) start[0] = 0;      // the same place
+    if (to.equals(".") == 1) to[0] = 0;
+    if (isAbsolute(to) != isAbsolute(start)) {
+        start.destroy();
+        string alone[] = whole(to);
+        to.destroy();
+        return alone;
+    }
+    // What both have, in whole parts
+    u32 same = 0;
+    u32 i = 0;
+    while (true) {
+        bool toEnds = to[i] == 0 || to[i] == '/';
+        bool startEnds = start[i] == 0 || start[i] == '/';
+        if (toEnds && startEnds) same = i;
+        if (to[i] == 0 || to[i] != start[i]) break;
+        i += 1;
+    }
+    strings.Builder b;
+    u32 at = same;
+    while (start[at] != 0) {
+        while (start[at] == '/') at += 1;
+        if (start[at] == 0) break;
+        if (start[at] == '.' && start[at + 1] == '.' && (start[at + 2] == 0 || start[at + 2] == '/')) {
+            start.destroy();
+            b.destroy();
+            string alone[] = whole(to);
+            to.destroy();
+            return alone;
+        }
+        if (b.length() > 0) b.putByte('/');
+        b.put("..");
+        while (start[at] != 0 && start[at] != '/') at += 1;
+    }
+    at = same;
+    while (to[at] == '/') at += 1;
+    if (to[at] != 0) {
+        if (b.length() > 0) b.putByte('/');
+        _ = b.write(to[at..]);
+    }
+    if (b.length() == 0) b.putByte('.');
+    to.destroy();
+    start.destroy();
+    return b.take();
+}
+
+// A copy of a cleaned path, where "" is the current directory.
+string[] whole(string cleaned) {
+    if (cleaned[0] == 0) return strings.copy(".", 0, 1);
+    return strings.copy(cleaned, 0, cleaned.len);
+}
+
+/// The path from the root, cleaned. A link in it stays as it is.
+pub (string[], Err) absolute(string path) {
+    string none[];
+    string here[] = string.create(Longest);
+    if (!isAbsolute(path)) {
+        Err e = os.currentDir(here);
+        if (e.failed()) {
+            here.destroy();
+            return (none, e);
+        }
+    }
+    string all[] = join(here, path);
+    here.destroy();
+    string cleaned[] = clean(all);
+    all.destroy();
+    return (cleaned, Err.none);
+}

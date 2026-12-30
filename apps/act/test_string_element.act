@@ -1,0 +1,43 @@
+// test_string_element.act - what an element of a `ref string` array gets: the
+// heap string itself of a variable or of a function that gives a `string[]`,
+// and a copy of anything else. The heap has to be as it was at the end.
+
+string[] make(u8 c) {
+    string s[] = string.create(20);
+    s[0] = c;
+    return s;
+}
+
+type Row { ref string cells[2]; }
+string[] Row.make() { return make('r'); }
+
+void round() {
+    ref string list[] = string.createArray(4);
+    list[0] = make('a');
+    if (list[0].capacity != 20) trap(15);       // the same string, no copy
+    string held[] = make('b');
+    list[1] = held;
+    if (list[1].capacity != 20) trap(15);
+    list[2] = "abc";
+    list[3] = list[2];                          // a copy of its own
+    list[2][0] = 'x';
+    if (list[3][0] != 'a' || list[3].capacity != 4) trap(15);
+    for (u32 i : 0..4) list[i].destroy();
+    list.destroyArray();
+
+    Row row;
+    row.cells[0] = row.make();
+    ref string fixed[2] = {make('c'), "d"};
+    row.cells[1] = fixed[0];
+    if (row.cells[0][0] != 'r' || row.cells[1][0] != 'c') trap(15);
+    row.cells[0].destroy();
+    row.cells[1].destroy();
+    fixed[0].destroy();
+    fixed[1].destroy();
+}
+
+void main() {
+    // Each round would lose some bytes: 3000 rounds don't fit in the memory
+    for (u32 i : 0..3000) round();
+    trap(0);
+}
