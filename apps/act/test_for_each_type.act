@@ -1,0 +1,98 @@
+// Loops over types that say how they are walked, generic ones too (AT-755;
+// Documentation/road_to_action_tools.md, 4.4; the guide's 3.20)
+
+import "string.act";
+type Node { u32 v; ref Node next; }
+type Chain { ref Node head; }
+(Node, bool) Chain.iterBegin() { return (this.head, this.head.exists()); }
+(Node, bool) Chain.iterNext(Node at) { return (at.next, at.next.exists()); }
+u32 Chain.iterValue(Node at) { return at.v; }
+
+type Count { u32 end; }
+(u32, bool) Count.iterBegin() { return (0, this.end > 0); }
+(u32, bool) Count.iterNext(u32 at) { return (at + 1, at + 1 < this.end); }
+u32 Count.iterValue(u32 at) { return at; }
+
+type P { u32 x; }
+[T] type List { ref T items[]; u32 count; }
+static [T] List List.of(u32 n) { List l = List.create(); l.items = T.createArray(n); return l; }
+[T] void List.add(T v) { this.items[this.count] = v; this.count++; }
+[T] (u32, bool) List.iterBegin() { return (0, this.count > 0); }
+[T] (u32, bool) List.iterNext(u32 at) { return (at + 1, at + 1 < this.count); }
+[T] T List.iterValue(u32 at) { return this.items[at]; }
+[T] u32 List.iterKey(u32 at) { return at; }
+[T] u32 List.howMany(T v) { u32 n = 0; for (T x : this) if (x.equals(v)) n++; return n; }
+[T] u32 List.inner(T v) { u32 n = 0; for (T x : this.items) { if (!x.exists()) break; if (x.equals(v)) n++; } return n; }
+[K, V] type Map { ref K keys[]; ref V values[]; bool used[]; }
+static [K, V] Map Map.of(u32 n) { Map m = Map.create(); m.keys = K.createArray(n); m.values = V.createArray(n); m.used = bool.createArray(n); return m; }
+[K, V] void Map.put(K k, V v) { u32 at = k.hash() % this.used.len; while (this.used[at]) at = (at + 1) % this.used.len; this.used[at] = true; this.keys[at] = k; this.values[at] = v; }
+[K, V] (u32, bool) Map.from(u32 at) { while (at < this.used.len) { if (this.used[at]) return (at, true); at++; } return (at, false); }
+[K, V] (u32, bool) Map.iterBegin() { (u32 at, bool ok) = this.from(0); return (at, ok); }
+[K, V] (u32, bool) Map.iterNext(u32 at) { (at, bool ok) = this.from(at + 1); return (at, ok); }
+[K, V] K Map.iterKey(u32 at) { return this.keys[at]; }
+[K, V] V Map.iterValue(u32 at) { return this.values[at]; }
+bool P.equals(P o) { return this.x == o.x; }
+type Nums = [T = u32] List;
+type Names = [T = string] List;
+type Ps = [T = P] List;
+type Ages = [K = string, V = u32] Map;
+type Back = [K = u32, V = string] Map;
+type Lists = [T = Nums] List;
+Nums shared;
+void main() {
+    Chain c;
+    c.head = Node.create(v: 1);
+    c.head.next = Node.create(v: 2);
+    c.head.next.next = Node.create(v: 3);
+    u32 s = 0;
+    for (u32 v : c) { if (v == 2) continue; s = s * 10 + v; }
+    if (s != 13) trap(15);
+    Count n = {end: 5};
+    s = 0;
+    for (u32 v : n) { if (v == 1) continue; if (v == 4) break; for (u32 w : n) { if (w < 3) continue; s += w * v; } }
+    if (s != 35) trap(15);
+    Nums l = Nums.of(9);
+    for (u32 i : 0..5) l.add(i);
+    s = 0;
+    for (u32 i, u32 x : l) s += i * x;
+    if (s != 30) trap(15);
+    for (u32 x : l) { if (x == 4 || x == 5) l.add(x + 1); s = x; }
+    if (s != 6 || l.howMany(5) != 1 || l.inner(5) != 1) trap(15);
+    Names m = Names.of(3);
+    m.add("ab"); m.add("cde"); m.add("ab");
+    s = 0;
+    for (string t : m) s += t.len;
+    if (s != 7 || m.howMany("ab") != 2 || m.inner("ab") != 2) trap(15);
+    Ps ps = Ps.of(2);
+    ps.add(P.create(x: 3)); ps.add(P.create(x: 4));
+    for (P p : ps) p.x *= 2;
+    s = 0;
+    for (P p : ps) { s += p.x; p.destroy(); }
+    if (s != 14) trap(15);
+    Ages a = Ages.of(7);
+    a.put("Ann", 41); a.put("Bo", 7);
+    s = 0;
+    for (string name, u32 age : a) s += name.len * age;
+    if (s != 137) trap(15);
+    s = 0;
+    for (u32 age : a) s += age;
+    if (s != 48) trap(15);
+    Back b = Back.of(3);
+    b.put(5, "five");
+    for (u32 k, string t : b) { if (k != 5 || !t.equals("five")) trap(15); s = 1; }
+    if (s != 1) trap(15);
+    Lists ls = Lists.of(2);
+    ls.add(l);
+    s = 0;
+    for (Nums q : ls) for (u32 x : q) s += x;
+    if (s != 21) trap(15);
+    shared.items = u32.createArray(2); shared.add(8);
+    for (u32 x : shared) s = x;
+    if (s != 8) trap(15);
+    s = 0;
+    for (u32 x : l) { defer s++; if (x == 2) continue; if (x == 4) break; }
+    if (s != 5) trap(15);
+    Nums none = Nums.of(1);
+    for (u32 x : none) trap(15);
+    trap(0);
+}

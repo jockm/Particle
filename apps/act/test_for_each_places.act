@@ -1,0 +1,48 @@
+// Loops over arrays in fields and rows, in inline functions and lambdas, and
+// inside each other (AT-754; the guide's 3.20)
+
+type P { u32 x; ref P sub; u32 list[]; }
+type G { P rows[2]; ref P deep; u8 raw[4][3]; }
+G g;
+inline u32 total(u32 a[]) { u32 s = 0; for (u32 x : a) s += x; return s; }
+type Fn = fn(u32) -> u32;
+u32 one(u32 x) { return x + 1; }
+u32 lam(u32 n) { Fn f = fn(u32 k) -> u32 { u32 a[2] = {1, 2}; u32 s = k; for (u32 x : a) s += x; return s; }; return f(n); }
+(u32, bool) find(u32 a[], u32 want) { for (u32 i, u32 x : a) { if (x == want) return (i, true); } return (0, false); }
+void main() {
+    G h;
+    h.rows[1].list = u32.createArray(3);
+    for (u32 i : 0..3) h.rows[1].list[i] = i;
+    u32 s = 0;
+    u32 r = 1;
+    for (u32 x : h.rows[r].list) { r = 0; s += x; }
+    if (s != 3) trap(15);
+    for (P p : g.rows) { p.x = 3; p.sub = P.create(x: 9); }
+    s = 0;
+    for (P p : g.rows) { s += p.x; for (P q : g.rows) s += q.sub.x; }
+    if (s != 42) trap(15);
+    for (u8 b : g.raw[1]) s += b;
+    u32 a[3] = {4, 5, 6};
+    if (total(a) != 15 || lam(2) != 5) trap(15);
+    (u32 at, bool ok) = find(a, 6);
+    if (!ok || at != 2) trap(15);
+    Fn fs[2]; fs[0] = one; fs[1] = one;
+    s = 0;
+    for (Fn f : fs) s = f(s);
+    if (s != 2) trap(15);
+    s16 sm[2] = {-1, -2}; s32 t = 0;
+    for (s16 v : sm) t += v;
+    if (t != -3) trap(15);
+    bool bs[2] = {true, false}; s = 0;
+    for (bool b : bs) if (b) s++;
+    if (s != 1) trap(15);
+    for (u32 x : a) { switch (x) { case 4: continue; case 5: s += 10; case 6: { for (u32 x : a[..1]) s += x; } } }
+    if (s != 25 - 0) trap(15);
+    s = 0;
+    for (u32 x : a) for (u32 y : a) { if (y == 5) break; s += x * y; }
+    if (s != 60) trap(15);
+    u8 w[300]; s = 0;
+    for (u8 i, u8 x : w) s++;
+    if (s != 300) trap(15);
+    trap(0);
+}
