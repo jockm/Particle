@@ -75,8 +75,8 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [ ] (ACTIVE.md) Phase 5: the libraries, on POSIX, each with its tests (road_to_action_tools.md, 5).
     - [x] AT 5.1 `os` and `io`, with `os_posix.c` (AT-709, AT-718, AT-765, AT-766); tested on the Mac (29 Dec 2026).
     - [x] AT 5.2 `strings` and `fmt`; tested on the Mac (29 Dec 2026).
-    - [ ] (ACTIVE.md) AT 5.3 `collections`: `List`, `Map`, `Set`, sorting (AT-767).
-    - [ ] AT 5.4 `path`, `flag` and `glob`.
+    - [x] AT 5.3 `collections`: `List`, `Map`, `Set`, sorting (AT-767); tested on the Mac (30 Dec 2026).
+    - [ ] (ACTIVE.md) AT 5.4 `path`, `flag` and `glob`.
     - [ ] AT 5.5 `scan` and `regex` (AT-721).
     - [ ] AT 5.6 `json` and `sha256`.
     - [ ] The documents' check at the end of phase 5 (PM-761).

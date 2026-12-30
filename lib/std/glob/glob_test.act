@@ -1,0 +1,34 @@
+package glob;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void yes(testing.T t, string text, string pattern) { t.expect(matches(text, pattern), pattern); }
+
+void no(testing.T t, string text, string pattern) { t.expect(!matches(text, pattern), pattern); }
+
+void testMatches(testing.T t) {
+    yes(t, "main.act", "main.act");
+    yes(t, "main.act", "*.act");
+    yes(t, "main.act", "*");
+    yes(t, "main.act", "m*n.*");
+    yes(t, "main.act", "????.act");
+    yes(t, "main.act", "main.act*");
+    yes(t, "main.act", "**.act");
+    yes(t, "aab", "*ab");
+    yes(t, "abcabd", "*abd");
+    yes(t, "", "");
+    yes(t, "", "*");
+    no(t, "main.act", "main");
+    no(t, "main.act", "*.asm");
+    no(t, "main.act", "???.act");
+    no(t, "main.act", "main.act?");
+    no(t, "main.act", "");
+    no(t, "", "?");
+    no(t, "Main", "main");
+    no(t, "aaaaaaaaaaaaaaaaaaaaaaaa", "*a*a*a*a*b");
+}
+
+void testIsPattern(testing.T t) {
+    t.expect(isPattern("*.act") && isPattern("a?"), "patterns");
+    t.expect(!isPattern("main.act") && !isPattern(""), "names");
+}

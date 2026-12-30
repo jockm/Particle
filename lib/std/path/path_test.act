@@ -1,0 +1,105 @@
+package path;
+
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testParts(testing.T t) {
+    ref string paths[8] = {"a/b.act", "b.act", "/b", "a/b/", "a//b.c.d", ".profile", "a.b/c", ""};
+    ref string dirs[8] = {"a", "", "/", "a/b", "a", "", "a.b", ""};
+    ref string bases[8] = {"b.act", "b.act", "b", "", "b.c.d", ".profile", "c", ""};
+    ref string exts[8] = {".act", ".act", "", "", ".d", "", "", ""};
+    ref string stems[8] = {"a/b", "b", "/b", "a/b/", "a//b.c", ".profile", "a.b/c", ""};
+    for (u32 i, string p : paths) {
+        string s[] = dir(p);
+        t.equal(s, dirs[i], "dir");
+        s.destroy();
+        s = base(p);
+        t.equal(s, bases[i], "base");
+        s.destroy();
+        s = ext(p);
+        t.equal(s, exts[i], "ext");
+        s.destroy();
+        s = withoutExt(p);
+        t.equal(s, stems[i], "withoutExt");
+        s.destroy();
+    }
+}
+
+void checkJoin(testing.T t, string a, string b, string wanted) {
+    string s[] = join(a, b);
+    t.equal(s, wanted, "join");
+    s.destroy();
+}
+
+void testJoin(testing.T t) {
+    checkJoin(t, "a", "b", "a/b");
+    checkJoin(t, "a/", "b", "a/b");
+    checkJoin(t, "", "b", "b");
+    checkJoin(t, "a", "/b", "/b");
+    checkJoin(t, "/", "b", "/b");
+    checkJoin(t, "a", "", "a/");
+}
+
+void checkClean(testing.T t, string path, string wanted) {
+    string s[] = clean(path);
+    t.equal(s, wanted, path);
+    s.destroy();
+}
+
+void testClean(testing.T t) {
+    checkClean(t, "a/b", "a/b");
+    checkClean(t, "", ".");
+    checkClean(t, ".", ".");
+    checkClean(t, "./a//b/", "a/b");
+    checkClean(t, "a/../b", "b");
+    checkClean(t, "a/..", ".");
+    checkClean(t, "a/b/../..", ".");
+    checkClean(t, "../a", "../a");
+    checkClean(t, "a/../../b", "../b");
+    checkClean(t, "../../a/..", "../..");
+    checkClean(t, "/", "/");
+    checkClean(t, "/..", "/");
+    checkClean(t, "/../a/./b/..", "/a");
+    checkClean(t, "//a", "/a");
+    checkClean(t, "a/...", "a/...");
+}
+
+void checkRelative(testing.T t, string path, string from, string wanted) {
+    string s[] = relative(path, from);
+    t.equal(s, wanted, path);
+    s.destroy();
+}
+
+void testRelative(testing.T t) {
+    checkRelative(t, "a/b", "a", "b");
+    checkRelative(t, "a/b", "a/c", "../b");
+    checkRelative(t, "a", "a", ".");
+    checkRelative(t, "a", "a/b/c", "../..");
+    checkRelative(t, "ab", "a", "../ab");
+    checkRelative(t, "a", "ab", "../a");
+    checkRelative(t, "a", ".", "a");
+    checkRelative(t, ".", "a", "..");
+    checkRelative(t, ".", ".", ".");
+    checkRelative(t, "/a/b", "/a/c/d", "../../b");
+    checkRelative(t, "/a", "/", "a");
+    checkRelative(t, "/", "/a", "..");
+    checkRelative(t, "/a", "b", "/a");
+    checkRelative(t, "a/./b", "/c", "a/b");
+    checkRelative(t, "a", "../b", "a");
+    checkRelative(t, "../a", "../b", "../a");
+}
+
+void testAbsolute(testing.T t) {
+    (string s[], Err e) = absolute("/a/../b");
+    if (e.failed()) t.stop("an absolute path");
+    t.equal(s, "/b", "an absolute path");
+    s.destroy();
+    if (!COMPILER_TARGET_PARTICLE) {
+        string here[1024];
+        _ = os.currentDir(here);
+        (string all[], e) = absolute("x/..");
+        if (e.failed()) t.stop("absolute");
+        t.equal(all, here, "the current directory");
+        all.destroy();
+    }
+}
