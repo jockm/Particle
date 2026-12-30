@@ -147,14 +147,15 @@ Then:
 
 ## Where this stopped
 
-The speed line waits until the software and OS tasks are done (PM-720, [working_rules.md](working_rules.md)). Work on this core stopped on 5 December 2026, after branch prediction step 1 (596a) was built and pushed (commit `5ce8bf3`).
+Branch prediction step 1 (596a, BTB-16, commit `5ce8bf3`) was measured on IHP SG13G2 (`r3-s2-btb16`, 2026-12-30, 0 DRC violations, 1,213,127 µm², 45% utilization, 243 mW):
 
-**Not recorded: its clock on IHP.** The run was asked for on the Windows machine, and no result is in these documents, so it may not have been run. Look for `/tmp/deep-btb.txt` there first. If it isn't there, run this from `main`:
+* **Overall fmax (incl. I/O):** **304.53 MHz** (3.28 ns, WNS −1.28 ns at `ioRe`, TNS −2,195.76 ns).
+* **Register-to-register fmax (one cycle):** **324.8 MHz** (slack −1.079 ns at 2.0 ns target → 3.079 ns), vs 330.69 MHz without BTB-16 (−1.8% clock).
+* **Work-done index (clock / cycles):** **244.2** (324.8 / 1.330), up **+31.2%** from 186.2 (330.69 / 1.776) without BTB-16; still 22% behind the GHz core's 313.2 (297.24 / 0.949).
+* **Worst one-cycle reg-to-reg paths:**
+  1. `exFa[0..2]` → `ks_add32c_8`/`ks_add32c_9` (pointer address +const add) → `m1Ni[0..1]` (−1.08 ns), `m1Io` (−1.03), `m1StData` (−1.02), `m1ShFill` (−1.02), `m1R2` (−1.02), `redirectTarget` (−0.99).
+  2. `redirectValid` → `pq1[0..7]` / `pq2[0..7]` (−0.99 to −1.02 ns).
+  3. `m1Fifo[0]` → `d2LateSel[6]` (−0.99 ns).
+* **Two-cycle SRAM bank path (`3b`):** `imem_bank0/A_DOUT[2]` (3.148 ns) → `mux4_1` → `w2ImemWord[2]`, slack −0.204 ns at 4.0 ns (4.204 ns over 2 cycles → **475.7 MHz** ceiling). Breaking past ~476 MHz requires 3-cycle SRAM reads or decoupled `sramDiv` + coherent L0 buffer (road_to_ghz.md row 43).
 
-```
-make asic-clean ASIC_CORE=deep ASIC_PLATFORM=ihp-sg13g2 ASIC_SRAM_CYCLES=2 ASIC_BTB_ENTRIES=16
-make asic-baseline ASIC_CORE=deep ASIC_PLATFORM=ihp-sg13g2 ASIC_SRAM_CYCLES=2 ASIC_BTB_ENTRIES=16 > /tmp/deep-btb.txt 2>&1
-make asic-paths ASIC_CORE=deep ASIC_PLATFORM=ihp-sg13g2 ASIC_SRAM_CYCLES=2 ASIC_BTB_ENTRIES=16 > /tmp/deep-btb-paths.txt 2>&1
-```
-
-Compare its clock with 330.69 MHz, the deep core without the buffer. Then rank the next wins again: "Biggest wins" in [road_to_ghz.md](road_to_ghz.md) has the return stack and the late results next.
+Next: rank and execute the next biggest win in [road_to_ghz.md](road_to_ghz.md) — cutting EX's `exFa` → `ks_add32c_8/9` → `m1Ni`/`m1Io`/`m1StData`/`m1R2` path + `redirectValid` fanout, then the return stack and decoupled `sramDiv` + coherent L0 buffer.
