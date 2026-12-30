@@ -26,6 +26,17 @@ class CpuConfig {
   /// Enable the DSP multiplier hardware (2 cycles) (if false, traps to soft emulation)
   final bool enableMultiplier;
 
+  /// Enable the 2-word (32-bit) XTRA escape prefix (0xF0). Default: false.
+  final bool enableXtra;
+
+  /// Enable full IEEE 754 binary32 FPU32 (fam=000, F0-F15, FPCSR).
+  /// Requires [enableXtra]. Default: false.
+  final bool enableFpu32;
+
+  /// Enable FMADD.S / FMSUB.S hardware (deferred until Pano G2 measurement;
+  /// FPU-4). Requires [enableFpu32]. Default: false.
+  final bool enableFpu32Fma;
+
   /// Enable multi-cycle non-restoring divider hardware (if false, traps to soft emulation)
   final bool enableDivider;
 
@@ -172,6 +183,9 @@ class CpuConfig {
     this.fifoDepth = 256,
     this.coreId = 0,
     this.enableMultiplier = true,
+    this.enableXtra = false,
+    this.enableFpu32 = false,
+    this.enableFpu32Fma = false,
     this.enableDivider = true,
     this.enablePointerModes = true,
     this.enableSubword = true,
@@ -245,6 +259,9 @@ class CpuConfig {
         fifoDepth: fifoDepth,
         coreId: coreId,
         enableMultiplier: enableMultiplier,
+        enableXtra: enableXtra,
+        enableFpu32: enableFpu32,
+        enableFpu32Fma: enableFpu32Fma,
         enableDivider: enableDivider,
         enablePointerModes: enablePointerModes,
         enableSubword: enableSubword,
@@ -292,5 +309,8 @@ class CpuConfig {
       (enableWaitHalt ? 0x0080 : 0) |
       (enableMboxReceive ? 0x0100 : 0) |
       (enableLoadOverlap ? 0x0200 : 0) |
-      (enableWideFetch ? 0x0400 : 0);
+      (enableWideFetch ? 0x0400 : 0) |
+      ((enableXtra || enableFpu32) ? 0x0800 : 0) |
+      (enableFpu32 ? 0x1000 : 0) |
+      ((enableFpu32 && enableFpu32Fma) ? 0x2000 : 0);
 }

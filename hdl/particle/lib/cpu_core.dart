@@ -8,6 +8,7 @@ import 'alu.dart';
 import 'constants.dart';
 import 'cpu_config.dart';
 import 'divider.dart';
+import 'fpu32.dart';
 import 'register_file.dart';
 import 'multiplier.dart';
 
@@ -247,6 +248,7 @@ class ParticleCpuCore extends Module {
     final mboxValueReg = Logic(name: 'mboxValueReg', width: 32);
     final mboxSourceReg = Logic(name: 'mboxSourceReg', width: 8);
     final eDivStarted = Logic(name: 'eDivStarted');
+    final eFpuStarted = config.enableFpu32 ? Logic(name: 'eFpuStarted') : null;
     // The last cycle's register writes, for forwarding (port 2 wins). Whether
     // E's operands are one of them is worked out a cycle early, when the
     // writes are made, so E only selects.
@@ -259,6 +261,7 @@ class ParticleCpuCore extends Module {
     // W
     final lValid = Logic(name: 'lValid');
     final lIsMul = Logic(name: 'lIsMul'); // W writes a MUL's result
+    final lIsFlw = config.enableFpu32 ? Logic(name: 'lIsFlw') : null;
 
     pcReg = ePc;
     pcOut <= ePc;
@@ -817,6 +820,78 @@ class ParticleCpuCore extends Module {
     // NI_MBOX_SOURCE (0xFFFF_FF04 and 0xFFFF_FF08), which the core answers
     // (epc, mboxMasked, mboxValueReg and mboxSourceReg are declared above)
     final divWaiting = eValid & eDivStarted;
+    // FPU32 (XTRA fam = 000): instantiated only when config.enableFpu32 is true
+    final fpuWaiting =
+        eFpuStarted == null ? Const(0) : (eValid & eFpuStarted);
+    final xFam = eImm16.slice(15, 13);
+    final xSub = eImm16.slice(12, 8);
+    final xRs2 = eImm16.slice(7, 4);
+    final xRm = eImm16.slice(3, 0);
+    final xDisp8 = eImm16.slice(7, 0);
+    final isXtra = config.enableFpu32 ? op(ParticleOpcodes.xtra) : Const(0);
+    final isFpuFam = config.enableFpu32 ? isXtra & xFam.eq(Const(0, width: 3)) : Const(0);
+    Logic fSub(int s) => isFpuFam & xSub.eq(Const(s, width: 5));
+    final isFlw = config.enableFpu32 ? fSub(Fpu32SubOps.flw) : Const(0);
+    final isFsw = config.enableFpu32 ? fSub(Fpu32SubOps.fsw) : Const(0);
+    final isFpuMem = isFlw | isFsw;
+    final isFpuFastGpr = config.enableFpu32
+        ? (fSub(Fpu32SubOps.feq) |
+            fSub(Fpu32SubOps.flt) |
+            fSub(Fpu32SubOps.fle) |
+            fSub(Fpu32SubOps.fclass) |
+            fSub(Fpu32SubOps.frdcsr) |
+            fSub(Fpu32SubOps.fwrcsr) |
+            fSub(Fpu32SubOps.fmvXW))
+        : Const(0);
+    final isFpuFastFp = config.enableFpu32
+        ? (fSub(Fpu32SubOps.fneg) |
+            fSub(Fpu32SubOps.fabs) |
+            fSub(Fpu32SubOps.fsgnj) |
+            fSub(Fpu32SubOps.fmin) |
+            fSub(Fpu32SubOps.fmax) |
+            fSub(Fpu32SubOps.fmvWX))
+        : Const(0);
+    final isFpuMulti = config.enableFpu32
+        ? (fSub(Fpu32SubOps.fadd) |
+            fSub(Fpu32SubOps.fsub) |
+            fSub(Fpu32SubOps.fmul) |
+            fSub(Fpu32SubOps.fdiv) |
+            fSub(Fpu32SubOps.fsqrt) |
+            fSub(Fpu32SubOps.fcvtSW) |
+            fSub(Fpu32SubOps.fcvtSWu) |
+            fSub(Fpu32SubOps.fcvtWS) |
+            fSub(Fpu32SubOps.fcvtWuS))
+        : Const(0);
+    final fpuEffAddr = valB + (xDisp8.signExtend(32) << 2);
+    final fpuMisaligned = isFpuMem & ~fpuEffAddr.slice(1, 0).eq(Const(0, width: 2));
+    final fpuStart = config.enableFpu32 ? Logic(name: 'fpuStart') : null;
+    final fpuAbort = config.enableFpu32 ? Logic(name: 'fpuAbort') : null;
+    final fpuImmEn = config.enableFpu32 ? Logic(name: 'fpuImmEn') : null;
+    ParticleFpu32? fpuUnit;
+    if (config.enableFpu32) {
+      fpuUnit = ParticleFpu32(
+        clk: clk,
+        reset: coreReset,
+        hold: hold,
+        start: fpuStart!,
+        abort: fpuAbort!,
+        sub: xSub,
+        rd: rr,
+        rs1: rl,
+        rs2: xRs2,
+        rmField: xRm,
+        gprRs1: valB,
+        immWriteEn: fpuImmEn!,
+        fpWEn: run(lValid & lIsFlw!),
+        fpWAddr: ldDest,
+        fpWData: memPortBRData,
+      );
+    }
+    final isFpuValid = config.enableFpu32
+        ? (isFpuMem | isFpuFastGpr | isFpuFastFp | isFpuMulti) &
+            ~(isFpuMulti & fpuUnit!.illegalRm)
+        : Const(0);
+    final effIllegal = config.enableFpu32 ? ~(validOpcode | isFpuValid) : illegal;
     // Without MBOX receive an incoming strobe is ignored
     // A HALT sleeps until reset: no MBOX is taken while it is in E
     final haltInE = config.enableWaitHalt
@@ -834,11 +909,11 @@ class ParticleCpuCore extends Module {
 
     // In E: nothing happens if the MBOX is taken, the opcode is illegal, the
     // access is misaligned or the instruction is a TRAP
-    final execRuns = (eValid & ~eDivStarted & ~mboxTake).named('execRuns');
-    final faultIllegal = execRuns & illegal;
-    final faultAlign = execRuns & ~illegal & misaligned;
-    final trapInstr = execRuns & ~illegal & isTrapInstr;
-    final doExec = (execRuns & ~illegal & ~misaligned & ~isTrapInstr).named('doExec');
+    final execRuns = (eValid & ~eDivStarted & (eFpuStarted == null ? Const(1) : ~eFpuStarted) & ~mboxTake).named('execRuns');
+    final faultIllegal = execRuns & effIllegal;
+    final faultAlign = execRuns & ~effIllegal & (config.enableFpu32 ? (misaligned | fpuMisaligned) : misaligned);
+    final trapInstr = execRuns & ~effIllegal & isTrapInstr;
+    final doExec = (execRuns & ~effIllegal & ~(config.enableFpu32 ? (misaligned | fpuMisaligned) : misaligned) & ~isTrapInstr).named('doExec');
     // A branch or jump E decides (D decided the others)
     final ctlTaken = (doExec & ~eResolved & branchTaken).named('ctlTaken');
     // A branch or jump to an odd address runs (a JMP still links) and then
@@ -899,7 +974,7 @@ class ParticleCpuCore extends Module {
       rfWAddr < rr,
       rfWData < aluUnit.result,
       If(lPort2 == null ? lValid : lValid & ~lPort2, then: [
-        rfWEn < Const(1),
+        rfWEn < (lIsFlw == null ? Const(1) : ~lIsFlw),
         rfWAddr < ldDest,
         rfWData < wbData,
       ]),
@@ -908,7 +983,19 @@ class ParticleCpuCore extends Module {
         rfWAddr < rr,
         rfWData < divResult,
       ]),
+      if (fpuUnit != null)
+        If(fpuWaiting & fpuUnit.done & fpuUnit.resultToGpr & ~mboxTake, then: [
+          rfWEn < Const(1),
+          rfWAddr < rr,
+          rfWData < fpuUnit.result,
+        ]),
       If(doExec, then: [
+        if (fpuUnit != null)
+          If(isFpuFastGpr, then: [
+            rfWEn < Const(1),
+            rfWAddr < rr,
+            rfWData < fpuUnit.fastGprResult,
+          ]),
         If(aluWritesRr, then: [rfWEn < Const(1)]),
         If(aluWritesR14, then: [rfWEn < Const(1), rfWAddr < Const(14, width: 4)]),
         If(isLdi, then: [
@@ -1018,11 +1105,16 @@ class ParticleCpuCore extends Module {
     // -------------------------------------------------------------------------
     // Memory port B, FIFOs, MBOX and SARF outputs
     // -------------------------------------------------------------------------
-    memPortBAddr <= effAddr;
-    memPortBWData <= storeWData;
-    memPortBBEn <= storeBEn;
-    memPortBWEn <= run(doExec & (isStoreOp | isTas));
-    memPortBREn <= run(doExec & (isLoadOp | isTas));
+    memPortBAddr <= (config.enableFpu32 ? mux(isFpuMem, fpuEffAddr, effAddr) : effAddr);
+    memPortBWData <= (config.enableFpu32 ? mux(isFsw, fpuUnit!.fStoreData, storeWData) : storeWData);
+    memPortBBEn <= (config.enableFpu32 ? mux(isFsw, Const(0xF, width: 4), storeBEn) : storeBEn);
+    memPortBWEn <= run(doExec & (isStoreOp | isTas | isFsw));
+    memPortBREn <= run(doExec & (isLoadOp | isTas | isFlw));
+    if (fpuUnit != null) {
+      fpuStart! <= run(doExec & isFpuMulti);
+      fpuAbort! <= fpuWaiting & mboxTake;
+      fpuImmEn! <= run(doExec & (isFpuFastFp | isFpuFastGpr));
+    }
 
     fifoChanSelect <= valB.slice(1, 0);
     fifoPushData <= valA;
@@ -1081,10 +1173,13 @@ class ParticleCpuCore extends Module {
         haltStall |
         (doExec & fifoWriteStall) |
         (doExec & isDivOp) |
-        (divWaiting & ~divDone & ~mboxTake)).named('eStall');
+        (divWaiting & ~divDone & ~mboxTake) |
+        (config.enableFpu32
+            ? ((doExec & isFpuMulti) | (fpuWaiting & ~fpuUnit!.done & ~mboxTake))
+            : Const(0))).named('eStall');
     final eDone = (eValid & ~eStall).named('eDone');
     // A load, TAS or MUL writes in W, the next cycle, when E must be empty
-    final wNext = (doExec & (isLoadOp | isTas | isMulOp)).named('wNext');
+    final wNext = (doExec & (isLoadOp | isTas | isMulOp | isFlw)).named('wNext');
 
     final eRedirect = Logic(name: 'eRedirect');
     final eTarget = Logic(name: 'eTarget', width: 32);
@@ -1137,6 +1232,7 @@ class ParticleCpuCore extends Module {
       ParticleOpcodes.ldis,
       if (config.enableLongBranches) ...ParticleOpcodes.longBranchOps,
       if (config.enableImmBextr) ...ParticleOpcodes.immBextrOps,
+      if (config.enableFpu32) ParticleOpcodes.xtra,
     ]);
     final dImmReady = fValid & fPc.eq(dPc + Const(2, width: 32));
     final eFree = (~eValid | eDone).named('eFree');
@@ -1315,6 +1411,7 @@ class ParticleCpuCore extends Module {
       eImm16: Const(0, width: 16),
       eResolved: Const(0),
       eDivStarted: Const(0),
+      if (eFpuStarted != null) eFpuStarted: Const(0),
       fw1D: Const(0, width: 32),
       fw2D: Const(0, width: 32),
       eFa1: Const(0),
@@ -1324,6 +1421,7 @@ class ParticleCpuCore extends Module {
       lValid: Const(0),
       if (lPort2 != null) lPort2: Const(0),
       lIsMul: Const(0),
+      if (lIsFlw != null) lIsFlw: Const(0),
       ldMboxReg: Const(0, width: 2),
       ldDest: Const(0, width: 4),
       ldSizeCode: Const(0, width: 2),
@@ -1393,20 +1491,25 @@ class ParticleCpuCore extends Module {
         eImm16 < memPortARData,
         eResolved < dResolves,
         eDivStarted < Const(0),
+        if (eFpuStarted != null) eFpuStarted < Const(0),
       ], orElse: [
         If(eStall, then: [
           eA < valA,
           eB < valB,
           If(doExec & isDivOp, then: [eDivStarted < Const(1)]),
+          if (eFpuStarted != null)
+            If(doExec & isFpuMulti, then: [eFpuStarted < Const(1)]),
         ], orElse: [
           eValid < Const(0),
           eDivStarted < Const(0),
+          if (eFpuStarted != null) eFpuStarted < Const(0),
         ]),
       ]),
 
       lValid < wNext,
       if (lPort2 != null) lPort2 < wNext & dAdvance & overlap!.mayP1,
       lIsMul < wNext & isMulOp,
+      if (lIsFlw != null) lIsFlw < wNext & isFlw,
       ldMboxReg <
           mux<Logic>(wNext & isLoadOp & effAddr.eq(Const(0xFFFFFF04, width: 32)),
               Const(1, width: 2),
