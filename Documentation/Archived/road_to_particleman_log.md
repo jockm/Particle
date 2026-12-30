@@ -159,6 +159,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; `f32` gives the same bits with the routines, with the FPU and on a computer. Found on the way: products and quotients below 2^-126 were wrong in `lib/float32.asm`.
 - **AT 6.3 - The kernel's files and messages (30 Dec 2026):** the time a file was written, emptying and appending, a rename onto a file; `err>` and `all>` (AT-768, AT-771), and what a program runs prints where it prints (AT-772). The documents' check at the end of phase 6 (PM-761).
   Key results: all tests PASS on the Mac; `os` has no work-arounds on ParticleMan. Found on the way: the shell never got the console back from a program that outlived the one that ran it.
+- **AT 6b.1 - Lines in p4db (30 Dec 2026):** `--debug` builds (AT-773), the debug section of a program (contracts.md), and p4db by line: `break`, `step`, `next`, `out`, `continue`, `list`, `calls` (AT-774).
+  Key results: all tests PASS on the Mac; a debug build does the same as a normal one, and normal builds are unchanged. `make test-p4db` is new.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

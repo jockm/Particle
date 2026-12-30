@@ -1876,7 +1876,10 @@ extension _Expressions on CodeGen {
       final frameBytes = _allocateLocalFrame(func.name, func.scopes);
 
       inlineReturnStack.add((lblInlineEnd, stackOffset));
+      _debugNote('inline "${sourceName(func.name)}"');
+      _debugParams(func);
       genBlock(func.body!);
+      _debugNote('close');
       emitLabel(lblInlineEnd);
       inlineReturnStack.removeLast();
       _debugGoOn(callLine);

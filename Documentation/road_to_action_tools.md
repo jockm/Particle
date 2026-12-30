@@ -663,7 +663,7 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 | Where | What works | What is missing |
 |---|---|---|
 | `action_llvm` with LLDB | everything of part 1, below | the values of a function that returns several, at `finish` |
-| psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster; lines, functions and calls of a program built with `--debug` (AT 6b.1) | variables (AT 6b.2) |
+| psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster; lines, functions, calls and variables of a program built with `--debug` (AT 6b.1, 6b.2) | ParticleMan's own programs (part 3) |
 | ParticleMan | a fault report names the function (phase 12, step 8) | everything else |
 | VS Code | a program built with `llbuild`, with the extension CodeLLDB (not tried yet) | programs on Particle |
 
@@ -674,7 +674,7 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 * `llbuild --debug` builds a program and opens it in LLDB, with the script.
 * `make lldb-tests` runs LLDB on two programs and compares what it shows. From now on, a step that changes the language also brings its debug information and a line in that test (`apps/tools/action/test/lldb`).
 
-**Part 2: source on Particle** (lines: done 30 December 2026, AT 6b.1; variables: AT 6b.2). The compiler writes which address belongs to which line, and where each variable is (a register, the stack, a fixed address) with its type; `pasm` turns that into a **debug section** of the program file, beside the names section of phase 12, or a file of its own for a bare program. p4db then takes `b file.act:12`, steps by line, shows the call stack, and prints variables. This comes before `pasm` and `psim` are ported (phases 7 and 8), so the ports have it from the start.
+**Part 2: source on Particle** (done 30 December 2026: lines, AT 6b.1; variables, AT 6b.2). The compiler writes which address belongs to which line, and where each variable is (the stack or a fixed address; a debug build has none in registers) with its type; `pasm` turns that into a **debug section** of the program file, beside the names section of phase 12, or a file of its own for a bare program. p4db then takes `b file.act:12`, steps by line, shows the call stack, and prints variables. This comes before `pasm` and `psim` are ported (phases 7 and 8), so the ports have it from the start.
 
 **Part 3: the debugger program in ParticleMan** (AT-743). A program of its own, `debug`, for resident development: writing, building and debugging a program in ParticleMan itself, with no debugger on another computer. It is written in Action, on the libraries of phases 5 and 6.
 

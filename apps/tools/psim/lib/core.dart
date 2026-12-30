@@ -439,6 +439,9 @@ class ParticleCore {
     return (off >= 0 && off < sh.length) ? off : -1;
   }
 
+  /// Whether [addr] is in this core's memory, or in the memory it shares.
+  bool hasMemory(int addr) => addr >= 0 && (addr < memSize || _sharedOffset(addr) >= 0);
+
   int read8(int addr) {
     final off = _sharedOffset(addr);
     if (off >= 0) return shared![off];

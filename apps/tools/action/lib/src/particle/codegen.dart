@@ -65,6 +65,11 @@ class CodeGen extends Checker {
   final Map<String, int> _debugFiles = {};
   (int, int)? _debugAt;
 
+  /// And the types of its variables, and the variable of each loop by the
+  /// loop's body (debug_vars.dart).
+  final _debugTypes = _DebugTypes();
+  final Map<AstNode, VarDeclNode> _debugLoops = Map.identity();
+
   /// The current function's locals in registers (reg_locals.dart): name to
   /// register; and the registers its entry saved, in the order saved.
   Map<String, int> regLocals = {};
@@ -700,6 +705,7 @@ class CodeGen extends Checker {
         asm.add('_$name: .reserve ${words * 4}');
       }
     }
+    _debugProgram([for (final d in dataDecls) if (!d.isConst) d]);
     return asm.join('\n');
   }
 
@@ -2020,6 +2026,7 @@ class CodeGen extends Checker {
       emitLabel(lblEntry0);
     }
 
+    _debugParams(func);
     genBlock(func.body!);
 
     if (func.isTask) {
@@ -2074,10 +2081,13 @@ class CodeGen extends Checker {
 
   void genBlock(BlockNode block) {
     _enterBlock();
+    _debugOpen(block);
     for (final stmt in block.stmts) {
       _factsBefore(stmt);
       genStmt(stmt);
+      _debugDeclares(stmt);
     }
+    _debugNote('close');
     _leaveBlock();
   }
 

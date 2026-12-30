@@ -56,7 +56,7 @@ particleman-help:
 	@echo "  make test-std               - The tests of lib/std, on bare Particle and on this computer"
 	@echo "  make test-std-particleman   - The same tests as ParticleMan programs in psim (THINSRV=...)"
 	@echo "  make test-f32               - f32 with the routines of lib/float32.asm and with the FPU"
-	@echo "  make test-p4db              - p4db on Action source: breakpoints and steps by line, the calls, the source"
+	@echo "  make test-p4db              - p4db on Action source: breakpoints and steps by line, the calls, the source, the variables"
 	@echo "  make test-particleman-abi   - Check the ABI constants: generator tests, files current, Action and pasm values"
 	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --type program"
 	@echo "  make test-particleman-modules - Phase 3: mini programs built with --type module, linked and run at two addresses"

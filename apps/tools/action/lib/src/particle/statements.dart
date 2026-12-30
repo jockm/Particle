@@ -26,6 +26,17 @@ extension _Statements on CodeGen {
   }
 
   void genStmt(AstNode stmt) {
+    // A loop's body that is one statement: a block for the loop's variable
+    final loop = stmt is BlockNode ? null : _debugLoops.remove(stmt);
+    if (loop != null) {
+      _debugNote('open');
+      _debugDeclaration(loop);
+    }
+    _genStmt(stmt);
+    if (loop != null) _debugNote('close');
+  }
+
+  void _genStmt(AstNode stmt) {
     _debugLine(stmt);
     if (stmt is BlockNode) {
       genBlock(stmt);
@@ -60,11 +71,13 @@ extension _Statements on CodeGen {
       }
       return;
     } else if (stmt is CaseLabelNode) {
+      _debugCase();
       if (stmt.label != null) {
         _emitCaseLabel(stmt.label!);
       }
       return;
     } else if (stmt is DefaultLabelNode) {
+      _debugCase();
       if (stmt.label != null) {
         _emitCaseLabel(stmt.label!);
       }
@@ -408,6 +421,7 @@ extension _Statements on CodeGen {
       breakStack.removeLast();
     } else if (stmt is ForRangeNode) {
       final loopLine = _debugAt;
+      if (debug) _debugLoops[stmt.body] = stmt.loopVar;
       final lblLoop = newLabel('for_start');
       final lblBody = newLabel('for_body');
       final lblEnd = newLabel('for_end');

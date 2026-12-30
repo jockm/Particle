@@ -1,0 +1,270 @@
+program apps/tools/psim/test/debug/vars.act
+(p4db) print gMode
+Mode gMode = RUN
+(p4db) locals
+The core is in code without debug information.
+(p4db) break 119
+Breakpoint 1 at apps/tools/psim/test/debug/vars.act:119
+(p4db) continue
+Breakpoint 1
+main at apps/tools/psim/test/debug/vars.act:119
+  119          nums[i] = i * 10;
+(p4db) continue
+Breakpoint 1
+main at apps/tools/psim/test/debug/vars.act:119
+  119          nums[i] = i * 10;
+(p4db) locals
+u32 nums[] = length 5: {0, 0, 0, 0, 0}
+u32 i = 1
+(p4db) print nums[i]
+u32 nums[1] = 0
+(p4db) delete 1
+(p4db) break Point.move
+Breakpoint 2 at Point.move, apps/tools/psim/test/debug/vars.act:90
+(p4db) break rows
+Breakpoint 3 at rows, apps/tools/psim/test/debug/vars.act:81
+(p4db) break areas
+Breakpoint 4 at areas, apps/tools/psim/test/debug/vars.act:85
+(p4db) continue
+Breakpoint 2
+Point.move at apps/tools/psim/test/debug/vars.act:90
+   90      this.x = this.x + dx;
+(p4db) locals
+Point this = {x: 9, y: 0, mode: RUN}
+s32 dx = 3
+(p4db) print this.mode
+Mode this.mode = RUN
+(p4db) calls 1
+main at apps/tools/psim/test/debug/vars.act:145
+  145      b.two[1].move(3);
+(p4db) locals
+u32 nums[] = length 5: {0, 10, 20, 30, 40}
+Level level = LOW
+u32 v = 0
+Err e = NotFound {line: 12, mode: STOP}
+Err fine = none
+Err lost = Lost
+f32 half = 0.1
+u64 far = 18446744073709551615
+bool on = true
+u8 small = 200
+s16 less = -300
+Bag b = {items: length 3: {{x: 0, y: 0, mode: IDLE}, {x: -4, y: 0, mode: IDLE}, {x: 0, y: 0, mod ...
+(p4db) print b
+Bag b = {
+  items: length 3: {{x: 0, y: 0, mode: IDLE}, {x: -4, y: 0, mode: IDLE}, {x: 0, y: 0, mode: IDLE}}
+  used: 0
+  raw: {0, 0, 200, 0}
+  names: {"", "two", ""}
+  two: {empty, {x: 9, y: 0, mode: RUN}}
+  more: length 2: {empty, empty}
+  note: "a \"note\"\n"
+  modes: {IDLE, STOP}
+  weight: 2.5
+}
+(p4db) print b.items[1].x
+s32 b.items[1].x = -4
+(p4db) print b.names[1]
+string[8] b.names[1] = "two"
+(p4db) print b.names[1][0]
+u8 b.names[1][0] = 116
+(p4db) print b.two[1].mode
+Mode b.two[1].mode = RUN
+(p4db) print b.note.len
+u32 b.note.len = 9
+(p4db) print nums
+u32 nums[] = length 5: {0, 10, 20, 30, 40}
+(p4db) print nums.len
+u32 nums.len = 5
+(p4db) print e.line
+u32 e.line = 12
+(p4db) print e
+Err e = NotFound {line: 12, mode: STOP}
+(p4db) print gHeap
+u32 gHeap[] = length 120: {
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0,
+  ... and 20 more
+}
+(p4db) print list
+There is no variable 'list' here yet.
+(p4db) print nosuch
+There is no variable 'nosuch' here.
+(p4db) list
+  140      b.two[1] = Point.create(x: 9, mode: RUN);
+  141      b.more = Point.createArray(2);
+  142      b.note = "a \"note\"\n";
+  143      b.modes[1] = STOP;
+  144      b.weight = 2.5;
+  145      b.two[1].move(3);
+  146
+  147      u32 grid[2][3];
+  148      grid[1][2] = 6;
+  149      string words[2][6];
+(p4db) continue
+Breakpoint 3
+rows at apps/tools/psim/test/debug/vars.act:81
+   81      return grid.len + names.len;
+(p4db) locals
+u32 grid[][] = length 2 x 3: {{0, 0, 0}, {0, 0, 6}}
+string names[][] = length 2 x 6: {"one", ""}
+ref Point points[] = length 2: {empty, empty}
+s8 few = -7
+u64 wide = 1099511627776
+bool yes = true
+(p4db) print grid[1][2]
+u32 grid[1][2] = 6
+(p4db) print grid[1]
+u32[3] grid[1] = {0, 0, 6}
+(p4db) calls
+  0  rows at apps/tools/psim/test/debug/vars.act:81
+  1  main at apps/tools/psim/test/debug/vars.act:153
+(p4db) continue
+Breakpoint 4
+areas at apps/tools/psim/test/debug/vars.act:85
+   85      u32 sum = first.area();
+(p4db) locals
+ref Shape shapes[] = length 2: {empty, Square {side: 7, inner: empty}}
+Shape first = Square {side: 3, inner: empty}
+(p4db) print shapes[1].side
+u32 shapes[1].side = 7
+(p4db) break 98
+Breakpoint 5 at apps/tools/psim/test/debug/vars.act:98
+(p4db) break 101
+Breakpoint 6 at apps/tools/psim/test/debug/vars.act:101
+(p4db) break 95
+Breakpoint 7 at apps/tools/psim/test/debug/vars.act:95
+(p4db) break 106
+Breakpoint 8 at apps/tools/psim/test/debug/vars.act:106
+(p4db) break 109
+Breakpoint 9 at apps/tools/psim/test/debug/vars.act:109
+(p4db) break 67
+Breakpoint 10 at apps/tools/psim/test/debug/vars.act:67
+(p4db) break twice
+Breakpoint 11 at twice, apps/tools/psim/test/debug/vars.act:60
+(p4db) continue
+Breakpoint 7
+blocks at apps/tools/psim/test/debug/vars.act:95
+   95      for (u32 i : 0..n) sum += i;
+(p4db) step 3
+blocks at apps/tools/psim/test/debug/vars.act:96
+   96      if (n > 2) {
+blocks at apps/tools/psim/test/debug/vars.act:97
+   97          u32 inner = sum;
+Breakpoint 5
+blocks at apps/tools/psim/test/debug/vars.act:98
+   98          sum += inner;
+(p4db) locals
+u32 n = 3
+u32 sum = 3
+u32 inner = 3
+(p4db) print i
+There is no variable 'i' here.
+(p4db) continue
+Breakpoint 8
+blocks at apps/tools/psim/test/debug/vars.act:106
+  106              sum += three;
+(p4db) locals
+u32 n = 3
+u32 sum = 6
+u32 three = 33
+(p4db) continue
+Breakpoint 10
+blocks, in an inline function, at apps/tools/psim/test/debug/vars.act:67
+   67      return total;
+(p4db) locals
+u32 x = 39
+u32 by = 5
+u32 total = 195
+(p4db) continue
+Breakpoint 11
+twice at apps/tools/psim/test/debug/vars.act:60
+   60      return x * 2;
+(p4db) locals
+u32 x = 234
+(p4db) print inner
+There is no variable 'inner' here.
+(p4db) continue
+
+[SIM] Reset Trap 0 triggered at PC: 0x........ (R1=0x........, Cycles=...)
+Program terminated cleanly at PC: 0x........ in ... cycles.
+(p4db) locals
+u32 nums[] = length 5: {0, 10, 20, 30, 40}
+Level level = LOW
+u32 v = 468
+Err e = NotFound {line: 12, mode: STOP}
+Err fine = none
+Err lost = Lost
+f32 half = 0.1
+u64 far = 18446744073709551615
+bool on = true
+u8 small = 200
+s16 less = -300
+Bag b = {items: length 3: {{x: 0, y: 0, mode: IDLE}, {x: -4, y: 0, mode: IDLE}, {x: 0, y: 0, mod ...
+u32 grid[2][3] = {{0, 0, 0}, {0, 0, 6}}
+string words[2][6] = {"one", ""}
+string word[12] = "in place"
+string said[] = "elsewhere"
+Square sq = {side: 3, inner: empty}
+Square outer = {side: 4, inner: Square {side: 5, inner: empty}}
+ref Shape shapes[2] = {empty, Square {side: 7, inner: empty}}
+Numbers list = count 2: {4, 5}
+Ages ages = count 1: {"bob": 41}
+Seen seen = count 1: {8}
+Op op = twice
+(p4db) print n
+There is no variable 'n' here.
+(p4db) print quick
+u32 quick = 77
+(p4db) print x
+There is no variable 'x' here.
+(p4db) calls 1
+There is no call 1: calls lists them.
+(p4db) print ages["bob"]
+u16 ages["bob"] = 41
+(p4db) print ages["ann"]
+ages has no key "ann".
+(p4db) print ages
+Ages ages = count 1: {"bob": 41}
+(p4db) print list[1]
+u32 list[1] = 5
+(p4db) print list[2]
+list has 2 items.
+(p4db) print outer.inner.side
+u32 outer.inner.side = 5
+(p4db) print gShape
+Shape gShape = Square {side: 6, inner: empty}
+(p4db) print handler
+Op handler = twice
+(p4db) print big
+s64 big = -5000000000
+(p4db) print origin
+Point origin = {x: 1, y: -2, mode: IDLE}
+(p4db) print origin.y
+s32 origin.y = -2
+(p4db) print origin.z
+origin is of type Point, which has no field 'z'.
+(p4db) print origin.
+A field's name comes after the '.'.
+(p4db) print table[2]
+u32 table[2] = 3
+(p4db) print table[3]
+table has 3 items, from 0.
+(p4db) print table[v]
+table has 3 items, from 0.
+(p4db) print reg
+u32 reg = 0
+(p4db) print v + 1
+print shows a variable, or a part of one, and not '+ 1'.
+(p4db) print 3
+print shows a variable, or a part of one: print x, print p.y, print a[2]
+(p4db) print
+Print what? print x, print p.y, print a[2]; locals shows them all
+(p4db) p v
+u32 v = 468
+(p4db) help print
+  print, p <what>    Show a variable or a part of it: x, p.y, a[2], a.len
+(p4db) calls 7
+There is no call 7: calls lists them.

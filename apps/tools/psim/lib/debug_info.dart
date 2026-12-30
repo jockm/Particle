@@ -4,7 +4,7 @@
 // Description: A program's debug information (pasm --debug-info; the layouts
 // are in Documentation/ParticleMan/contracts.md, "The debug section"), and
 // what p4db works out from it: the line at an address, the addresses of a
-// line, and the calls that led to where a core is.
+// line, the calls that led to where a core is, and its variables.
 // =============================================================================
 
 import "dart:convert";
@@ -29,6 +29,39 @@ class DebugLine {
   DebugLine(this.at, this.file, this.line, this.again, this.inline);
 }
 
+/// A field of a record, [value] bytes from its start; or a member of an enum,
+/// of value [value].
+class DebugField {
+  final int value, type;
+  final String name;
+  DebugField(this.value, this.type, this.name);
+}
+
+/// A type: [of] is the number of the one it is made of.
+class DebugType {
+  static const unsigned = 1, signed = 2, boolean = 3, float = 4, enumeration = 5, string = 6, text = 7, record = 8,
+      error = 9, reference = 10, array = 11, heap = 12, open = 13, interface = 14, function = 15;
+
+  final int kind, bytes, of, count;
+  final String name;
+  final List<DebugField> fields;
+  const DebugType(this.kind, this.bytes, this.of, this.count, this.name, this.fields);
+
+  static const byte = DebugType(unsigned, 1, 0xFFFF, 0, "u8", []);
+  static const word = DebugType(unsigned, 4, 0xFFFF, 0, "u32", []);
+}
+
+/// A variable, for the code from [from] to [until]. [at] is counted from where
+/// R10 points for a [frame] one, and is the address of any other.
+class DebugVariable {
+  static const frame = 0, program = 1, fixed = 2, inline = 3;
+
+  final int from, until, at, type, place;
+  final bool hidden, everywhere;
+  final String name;
+  DebugVariable(this.name, this.type, this.place, this.at, this.from, this.until, this.hidden, this.everywhere);
+}
+
 class DebugInfoError implements Exception {
   final String message;
   DebugInfoError(this.message);
@@ -42,7 +75,27 @@ class DebugInfo {
   final functions = <DebugFunction>[];
   final lines = <DebugLine>[];
   final files = <String>[];
+  final types = <DebugType>[];
+  final variables = <DebugVariable>[];
+
+  /// The number of the type by what an Err, or a value of an interface, has
+  /// the address of.
+  final kinds = <int, int>{};
   late final int codeBytes, codeSum;
+
+  static const _unknown = DebugType(0, 4, 0xFFFF, 0, "?", []);
+  DebugType typeOf(int n) => n < types.length ? types[n] : _unknown;
+
+  /// An array in place of [count] times [of], which the program has no type
+  /// for by itself.
+  DebugType arrayOf(DebugType of, int count) {
+    var n = types.indexOf(of);
+    if (n < 0) {
+      n = types.length;
+      types.add(of);
+    }
+    return DebugType(DebugType.array, of.bytes * count, n, count, "", const []);
+  }
 
   /// Reads [data], for a program loaded at [loaded].
   DebugInfo(Uint8List data, int loaded) {
@@ -73,6 +126,40 @@ class DebugInfo {
       final at = u32(40) + 8 * i;
       final f = u16(at + 4);
       lines.add(DebugLine(loaded + u32(at), file(f & 0x3FFF), u16(at + 6), (f & 0x8000) != 0, (f & 0x4000) != 0));
+    }
+    if (u16(6) < 76) return; // Of before AT 6b.2: lines only
+    for (var i = 0; i < u32(44); i++) {
+      final at = u32(48) + 20 * i;
+      final kind = u16(at), count = u32(at + 8), first = u32(at + 12);
+      final hasFields = kind == DebugType.record || kind == DebugType.error || kind == DebugType.enumeration;
+      types.add(DebugType(kind, u32(at + 4), u16(at + 2), hasFields ? 0 : count, text(u32(at + 16)), [
+        if (hasFields)
+          for (var f = u32(56) + 12 * first; f < u32(56) + 12 * (first + count); f += 12)
+            DebugField(u32(f), u16(f + 4), text(u32(f + 8)))
+      ]));
+    }
+    for (var i = 0; i < u32(60); i++) {
+      final at = u32(64) + 20 * i;
+      final flags = u16(at + 14), place = flags & 0xFF, until = u32(at + 4);
+      final everywhere = until == 0xFFFFFFFF;
+      final where = u32(at + 8);
+      variables.add(DebugVariable(
+          text(u32(at + 16)),
+          u16(at + 12),
+          place,
+          switch (place) {
+            DebugVariable.frame => where.toSigned(32),
+            DebugVariable.program => loaded + where,
+            _ => where,
+          },
+          everywhere ? 0 : loaded + u32(at),
+          everywhere ? until : loaded + until,
+          (flags & 0x8000) != 0,
+          everywhere));
+    }
+    for (var i = 0; i < u32(68); i++) {
+      final at = u32(72) + 8 * i;
+      kinds[loaded + u32(at)] = u16(at + 4);
     }
   }
 
@@ -184,5 +271,8 @@ class Frame {
 
   /// Where it returns to, and its caller's frame.
   final int returnTo, callerFrame;
-  Frame(this.function, this.line, this.frame, this.returnTo, this.callerFrame);
+
+  /// An address in the code that it is at: for a caller, in its call.
+  final int at;
+  Frame(this.function, this.line, this.frame, this.returnTo, this.callerFrame, this.at);
 }

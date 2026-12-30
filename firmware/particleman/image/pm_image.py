@@ -233,15 +233,27 @@ def debug_section(info, base):
         raise ImageError(problems)
     less = base - u32(out, C["PmDebugBaseOffset"])
     struct.pack_into("<III", out, C["PmDebugBaseOffset"], base, 0, 0)       # Base, CodeBytes, CodeSum
-    at, step = u32(out, C["PmDebugFunctionsAtOffset"]), C["PmDebugFunctionBytes"]
-    for i in range(u32(out, C["PmDebugFunctionsOffset"])):
-        for name in ("At", "Body", "Leave", "End"):
-            word = at + step * i + C[f"PmDebugFunction{name}Offset"]
-            struct.pack_into("<I", out, word, u32(out, word) - less)
-    at, step = u32(out, C["PmDebugLinesAtOffset"]), C["PmDebugLineBytes"]
-    for i in range(u32(out, C["PmDebugLinesOffset"])):
-        word = at + step * i + C["PmDebugLineAtOffset"]
-        struct.pack_into("<I", out, word, u32(out, word) - less)
+
+    def move(table, entry, names, of=lambda word: True):
+        at, step = u32(out, C[f"PmDebug{table}AtOffset"]), C[f"PmDebug{entry}Bytes"]
+        for i in range(u32(out, C[f"PmDebug{table}Offset"])):
+            for name in names:
+                if of(at + step * i):
+                    word = at + step * i + C[f"PmDebug{entry}{name}Offset"]
+                    struct.pack_into("<I", out, word, (u32(out, word) - less) & 0xFFFFFFFF)
+
+    def is_global(v):
+        return u32(out, v + C["PmDebugVariableUntilOffset"]) == C["PmDebugEverywhere"]
+
+    def in_program(v):
+        place = struct.unpack_from("<H", out, v + C["PmDebugVariablePlaceOffset"])[0]
+        return place & ~C["PmDebugHidden"] == C["PmDebugPlaceProgram"]
+
+    move("Functions", "Function", ("At", "Body", "Leave", "End"))
+    move("Lines", "Line", ("At",))
+    move("Variables", "Variable", ("At",), in_program)
+    move("Variables", "Variable", ("From", "Until"), lambda v: not is_global(v))
+    move("Kinds", "KindOf", ("At",))
     return bytes(out)
 
 
@@ -252,7 +264,11 @@ def debug_problems(section):
     version = struct.unpack_from("<H", section, C["PmDebugVersionOffset"])[0]
     if version != C["PmDebugVersion"]:
         return [f"the debug information is of version {version}, not {C['PmDebugVersion']}"]
-    for name, each in (("Files", 4), ("Functions", C["PmDebugFunctionBytes"]), ("Lines", C["PmDebugLineBytes"])):
+    if struct.unpack_from("<H", section, C["PmDebugHeaderBytesOffset"])[0] < C["PmDebugBytes"]:
+        return ["the debug information has no variables: build the program again"]
+    for name, each in (("Files", 4), ("Functions", C["PmDebugFunctionBytes"]), ("Lines", C["PmDebugLineBytes"]),
+                       ("Types", C["PmDebugTypeBytes"]), ("Fields", C["PmDebugFieldBytes"]),
+                       ("Variables", C["PmDebugVariableBytes"]), ("Kinds", C["PmDebugKindOfBytes"])):
         count, at = u32(section, C[f"PmDebug{name}Offset"]), u32(section, C[f"PmDebug{name}AtOffset"])
         if at + each * count > len(section):
             return [f"the debug information's {name} run past its end"]

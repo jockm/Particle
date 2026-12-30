@@ -101,6 +101,7 @@ part 'particle/int64.dart';
 part 'particle/float32.dart';
 part 'particle/const_emit.dart';
 part 'particle/debug_lines.dart';
+part 'particle/debug_vars.dart';
 part 'particle/ref_traps.dart';
 part 'particle/reg_locals.dart';
 part 'particle/bounds_facts.dart';

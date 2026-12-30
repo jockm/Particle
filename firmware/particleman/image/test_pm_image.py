@@ -343,22 +343,36 @@ class Libraries(unittest.TestCase):
         self.assertIn("only a program or a library has sections", " / ".join(pm_image.validate(data)))
 
     def test_a_program_with_debug_information(self):
-        # A function "f" of a.act and its one line, as pasm writes them: from 0x100
+        # A function "f" of a.act, its one line, a local "x" and a global "g" of
+        # one type, and what has the address of a table, as pasm writes them: from 0x100
         at = 0x1000 - 0x100 + pm_image.HEADER
         info = struct.pack("<IHHIII", C["PmDebugMagic"], 1, C["PmDebugBytes"], 0x100, 8, 99)
-        texts = C["PmDebugBytes"] + 4 + C["PmDebugFunctionBytes"] + C["PmDebugLineBytes"]
-        info += struct.pack("<IIIIII", 1, 44, 1, 48, 1, 48 + 28)
+        types = C["PmDebugBytes"] + 4 + C["PmDebugFunctionBytes"] + C["PmDebugLineBytes"]
+        variables = types + C["PmDebugTypeBytes"]
+        kinds = variables + 2 * C["PmDebugVariableBytes"]
+        texts = kinds + C["PmDebugKindOfBytes"]
+        info += struct.pack("<IIIIII", 1, 76, 1, 80, 1, 80 + 28)
+        info += struct.pack("<IIIIIIII", 1, types, 0, variables, 2, variables, 1, kinds)
         info += struct.pack("<I", texts)
         info += struct.pack("<IIIIIHHI", at, at + 2, at + 4, at + 6, texts + 6, 0, 0, 7)
-        info += struct.pack("<IHH", at + 2, 0, 8) + b"a.act\0f\0"
+        info += struct.pack("<IHH", at + 2, 0, 8)
+        info += struct.pack("<HHIIII", C["PmDebugKindUnsigned"], C["PmDebugNoType"], 4, 0, 0, texts + 8)
+        info += struct.pack("<IIiHHI", at + 2, at + 4, -4, 0, C["PmDebugPlaceFrame"], texts + 12)
+        info += struct.pack("<IIIHHI", 0, C["PmDebugEverywhere"], at + 8, 0, C["PmDebugPlaceProgram"], texts + 14)
+        info += struct.pack("<IHH", at + 12, 0, 0) + b"a.act\0f\0u32\0x\0g\0"
         section = pm_image.debug_section(info, 0x1000)
         self.assertEqual(pm_image.debug_problems(section), [])
         self.assertEqual(struct.unpack_from("<III", section, 8), (0x1000, 0, 0))
-        self.assertEqual(struct.unpack_from("<IIII", section, 48),
+        self.assertEqual(struct.unpack_from("<IIII", section, 80),
                          tuple(pm_image.HEADER + i for i in (0, 2, 4, 6)))
-        self.assertEqual(struct.unpack_from("<I", section, 76), (pm_image.HEADER + 2,))
-        self.assertEqual(pm_image.debug_problems(section[:60]), ["the debug information's Functions run past its end"])
-        self.assertIn("PmDebugMagic", pm_image.debug_problems(b"\0" * 60)[0])
+        self.assertEqual(struct.unpack_from("<I", section, 108), (pm_image.HEADER + 2,))
+        self.assertEqual(struct.unpack_from("<IIi", section, variables), (pm_image.HEADER + 2, pm_image.HEADER + 4, -4))
+        self.assertEqual(struct.unpack_from("<III", section, variables + 20), (0, C["PmDebugEverywhere"], pm_image.HEADER + 8))
+        self.assertEqual(struct.unpack_from("<I", section, kinds), (pm_image.HEADER + 12,))
+        old = section[:6] + struct.pack("<H", 44) + section[8:]
+        self.assertIn("no variables", pm_image.debug_problems(old)[0])
+        self.assertEqual(pm_image.debug_problems(section[:90]), ["the debug information's Functions run past its end"])
+        self.assertIn("PmDebugMagic", pm_image.debug_problems(b"\0" * 90)[0])
 
     def test_a_library_needs_exports(self):
         data = library_image()

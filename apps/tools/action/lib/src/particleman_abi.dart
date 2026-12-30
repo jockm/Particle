@@ -366,7 +366,15 @@ const int PmDebugFunctionsOffset = 28; // How many functions. (4 bytes)
 const int PmDebugFunctionsAtOffset = 32; // Where they are: PmDebugFunction entries, in order of address. (4 bytes)
 const int PmDebugLinesOffset = 36; // How many lines. (4 bytes)
 const int PmDebugLinesAtOffset = 40; // Where they are: PmDebugLine entries, in order of address. (4 bytes)
-const int PmDebugBytes = 44; // Bytes in all.
+const int PmDebugTypesOffset = 44; // How many types. This and what follows are there when HeaderBytes says so (AT 6b.2). (4 bytes)
+const int PmDebugTypesAtOffset = 48; // Where they are: PmDebugType entries, numbered from 0. (4 bytes)
+const int PmDebugFieldsOffset = 52; // How many fields, of all the types. (4 bytes)
+const int PmDebugFieldsAtOffset = 56; // Where they are: PmDebugField entries. (4 bytes)
+const int PmDebugVariablesOffset = 60; // How many variables. (4 bytes)
+const int PmDebugVariablesAtOffset = 64; // Where they are: PmDebugVariable entries, a function's in the order they are declared. (4 bytes)
+const int PmDebugKindsOffset = 68; // How many kinds. (4 bytes)
+const int PmDebugKindsAtOffset = 72; // Where they are: PmDebugKindOf entries, in order of address. (4 bytes)
+const int PmDebugBytes = 76; // Bytes in all.
 
 // DebugFunction: One function of the debug section. Offsets are bytes.
 const int PmDebugFunctionAtOffset = 0; // Its first instruction. (4 bytes)
@@ -385,11 +393,64 @@ const int PmDebugLineFileOffset = 4; // Its file, as in PmDebugFunction, with Pm
 const int PmDebugLineLineOffset = 6; // Its line; 65535 for one past that. (2 bytes)
 const int PmDebugLineBytes = 8; // Bytes in all.
 
+// DebugType: One type of the debug section. Offsets are bytes.
+const int PmDebugTypeKindOffset = 0; // A PmDebugKind... value. (2 bytes)
+const int PmDebugTypeOfOffset = 2; // The type it is made of: an array's items, what a reference is to, an enum's numbers; PmDebugNoType: none. (2 bytes)
+const int PmDebugTypeBytesOffset = 4; // Its size. (4 bytes)
+const int PmDebugTypeCountOffset = 8; // The items of an array in place; the dimensions of an open array; the fields of a record, an Err or an enum. (4 bytes)
+const int PmDebugTypeFirstOffset = 12; // The first of its fields. (4 bytes)
+const int PmDebugTypeNameOffset = 16; // The offset of its name, as the source writes it; empty for an array and a reference. (4 bytes)
+const int PmDebugTypeBytes = 20; // Bytes in all.
+
+// DebugField: One field of a record, or member of an enum. Offsets are bytes.
+const int PmDebugFieldValueOffset = 0; // Bytes from the record's start; or the member's value. (4 bytes)
+const int PmDebugFieldTypeOffset = 4; // Its type; PmDebugNoType for a member. (2 bytes)
+const int PmDebugFieldPadOffset = 6; // 0. (2 bytes)
+const int PmDebugFieldNameOffset = 8; // The offset of its name. (4 bytes)
+const int PmDebugFieldBytes = 12; // Bytes in all.
+
+// DebugVariable: One variable, for the code where it can be seen. Offsets are bytes.
+const int PmDebugVariableFromOffset = 0; // The first address of that code. (4 bytes)
+const int PmDebugVariableUntilOffset = 4; // Just past it; PmDebugEverywhere for a global. (4 bytes)
+const int PmDebugVariableAtOffset = 8; // Where it is, as Place says. (4 bytes)
+const int PmDebugVariableTypeOffset = 12; // Its type. (2 bytes)
+const int PmDebugVariablePlaceOffset = 14; // A PmDebugPlace... value, with PmDebugHidden. (2 bytes)
+const int PmDebugVariableNameOffset = 16; // The offset of its name. (4 bytes)
+const int PmDebugVariableBytes = 20; // Bytes in all.
+
+// DebugKindOf: What type has an address in the first word of an Err, or in the table of a value of an interface. Offsets are bytes.
+const int PmDebugKindOfAtOffset = 0; // The address. (4 bytes)
+const int PmDebugKindOfTypeOffset = 4; // The type. (2 bytes)
+const int PmDebugKindOfPadOffset = 6; // 0. (2 bytes)
+const int PmDebugKindOfBytes = 8; // Bytes in all.
+
 // DebugValues: Values of the debug section.
 const int PmDebugMagic = 0x62446D50; // The bytes PmDb.
 const int PmDebugVersion = 1; // The version of these layouts.
 const int PmDebugLineAgain = 0x8000; // In PmDebugLine File: the line goes on here (a loop's step, or after an inline function), so a breakpoint isn't put here.
 const int PmDebugLineInline = 0x4000; // In PmDebugLine File: the line is an inline function's, whose code is in place of its call.
+const int PmDebugNoType = 65535; // No type.
+const int PmDebugEverywhere = 0xFFFFFFFF; // In PmDebugVariableUntil: the variable is a global.
+const int PmDebugPlaceFrame = 0; // At: from where R10 points (signed).
+const int PmDebugPlaceProgram = 1; // At: an address, from Base.
+const int PmDebugPlaceFixed = 2; // At: an address as it is (`fast`, `@`).
+const int PmDebugPlaceInline = 3; // No variable: the code of the inline function Name, which sees only the variables after this one.
+const int PmDebugHidden = 32768; // In Place: a word that goes with another variable: `a.len`, `a.len1`, `s.table`.
+const int PmDebugKindUnsigned = 1; // A type's kind. A number.
+const int PmDebugKindSigned = 2; // A type's kind. A number with a sign.
+const int PmDebugKindBool = 3; // A type's kind. false is 0.
+const int PmDebugKindFloat = 4; // A type's kind. An f32 or f64.
+const int PmDebugKindEnum = 5; // A type's kind. One of its fields' values.
+const int PmDebugKindString = 6; // A type's kind. The address of a text that ends in a NUL; 0: empty.
+const int PmDebugKindText = 7; // A type's kind. A text in place, of up to Bytes.
+const int PmDebugKindRecord = 8; // A type's kind. Its fields.
+const int PmDebugKindError = 9; // A type's kind. An Err: its first word says its kind (PmDebugKindOf), and 0 is no error.
+const int PmDebugKindReference = 10; // A type's kind. The address of its Of; 0: empty.
+const int PmDebugKindArray = 11; // A type's kind. Count of Of, in place.
+const int PmDebugKindHeap = 12; // A type's kind. The address of an array; its length is in the word before it.
+const int PmDebugKindOpen = 13; // A type's kind. An array parameter: its address, with its lengths in hidden variables.
+const int PmDebugKindInterface = 14; // A type's kind. The address of a value, whose table is in the next word or in a hidden variable.
+const int PmDebugKindFunction = 15; // A type's kind. The address of a function.
 
 // NamesSection: Start of a PmSectionKindNames section; Count entries (PmName) follow, in order of address, then the texts.
 const int PmNamesCountOffset = 0; // Number of entries. (4 bytes)
