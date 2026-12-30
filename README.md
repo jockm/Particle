@@ -67,7 +67,7 @@ particle/
 │   ├── int64.asm                      # 64-bit division and shifts
 │   ├── integer.act, string.act        # The Action prelude: Integer and string methods
 │   ├── std/                           # Action's standard library (so far: os, io, strings, fmt, collections, path,
-│   │                                  # flag, glob, testing)
+│   │                                  # flag, glob, scan, regex, testing)
 │   ├── protokernel/                   # The protokernel package
 │   ├── particleman/                   # The packages ParticleMan's programs use
 │   └── *.act                          # Other Action libraries

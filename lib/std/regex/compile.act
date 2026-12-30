@@ -1,0 +1,494 @@
+package regex;
+
+// From a pattern to instructions. Jumps are relative, so the code of a part
+// can be moved and copied as it is: a repeat puts instructions around the code
+// that is there already, and x{3} has it three times.
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// A text that is not a regular expression, or uses what is not supported. at
+/// is the place in it.
+pub error BadPattern { u32 at; const string TEXT = "not a regular expression"; }
+
+const u32 MostRepeats = 1000;
+const u32 MostCode = 50000;
+
+enum Op {
+    CHAR,           // x: this character
+    FOLD,           // x: this one, a small letter, or its capital
+    ANY,            // any character
+    NOT_END,        // any but \n and \r
+    SET,            // x: one of a set
+    SPLIT,          // go on at x, and when that fails at y
+    JUMP,           // go on at x
+    SAVE,           // x: remember this place
+    BEGIN, END,     // the start and the end of the text
+    LINE_BEGIN, LINE_END,
+    WORD, NOT_WORD, // \b and \B
+    AHEAD, NOT_AHEAD, BEHIND, NOT_BEHIND,   // x: the next, the last character is one of a set
+    MATCH
+}
+
+const u32 SetWords = 8;         // 256 bits
+
+type Compiler {
+    string text[];
+    u32 length;
+    u32 at;
+    u32 flags;
+    u8 ops[];
+    s32 xs[];
+    s32 ys[];
+    u32 count;
+    u32 sets[];
+    u32 setCount;
+    u32 groups;                 // with 0, the whole match
+    bool failed;
+    u32 failedAt;
+}
+
+// The character n places on, 0 after the end.
+u8 Compiler.look(u32 n) {
+    if (this.at + n >= this.length) return 0;
+    return this.text[this.at + n];
+}
+
+// The first mistake counts. It goes to the end, so that nothing more is read.
+void Compiler.fail(u32 at) {
+    if (this.failed) return;
+    this.failed = true;
+    this.failedAt = at;
+    this.at = this.length;
+}
+
+// Room for one more instruction.
+void Compiler.room() {
+    if (this.count >= MostCode) this.fail(this.at);
+    if (this.count < this.ops.len) return;
+    u32 n = this.ops.len * 2;
+    this.ops.resize(n);
+    this.xs.resize(n);
+    this.ys.resize(n);
+}
+
+void Compiler.emit(Op op, s32 x, s32 y) {
+    this.room();
+    u32 n = this.count;
+    this.ops[n] = u8(op);
+    this.xs[n] = x;
+    this.ys[n] = y;
+    this.count = n + 1;
+}
+
+// Puts an instruction before the code from place at on.
+void Compiler.insert(u32 at, Op op, s32 x, s32 y) {
+    this.emit(op, 0, 0);
+    u32 i = this.count - 1;
+    while (i > at) {
+        this.ops[i] = this.ops[i - 1];
+        this.xs[i] = this.xs[i - 1];
+        this.ys[i] = this.ys[i - 1];
+        i -= 1;
+    }
+    this.ops[at] = u8(op);
+    this.xs[at] = x;
+    this.ys[at] = y;
+}
+
+// ------------------------------------------------------------------- sets
+
+u32 Compiler.newSet() {
+    if ((this.setCount + 1) * SetWords > this.sets.len) this.sets.resize(this.sets.len * 2);
+    u32 set = this.setCount;
+    for (u32 i : 0..SetWords) this.sets[set * SetWords + i] = 0;
+    this.setCount = set + 1;
+    return set;
+}
+
+void Compiler.addChar(u32 set, u32 c) {
+    u32 word = set * SetWords + c / 32;
+    this.sets[word] = this.sets[word] | (1 << (c & 31));
+}
+
+void Compiler.addRange(u32 set, u32 from, u32 to) {
+    for (u32 c : from..to + 1) {
+        this.addChar(set, c);
+        if (this.flags & IgnoreCase) {
+            this.addChar(set, strings.lower(u8(c)));
+            this.addChar(set, strings.upper(u8(c)));
+        }
+    }
+}
+
+void Compiler.invert(u32 set) {
+    for (u32 i : 0..SetWords) this.sets[set * SetWords + i] = ~this.sets[set * SetWords + i];
+}
+
+// Adds what \d, \w, \s mean, or everything else for \D, \W, \S; false for any
+// other letter.
+bool Compiler.addClass(u32 set, u8 letter) {
+    u8 small = strings.lower(letter);
+    if (small != 'd' && small != 'w' && small != 's') return false;
+    for (u32 c : 0..256) {
+        bool in = false;
+        if (small == 's') in = strings.isSpace(u8(c));
+        else in = strings.isDigit(u8(c)) || small == 'w' && isWord(u8(c));
+        if (in == (small == letter)) this.addChar(set, c);
+    }
+    return true;
+}
+
+// The character that is written after a `\` at this.at; goes past it.
+u32 Compiler.escape() {
+    u32 at = this.at;
+    u8 c = this.look(0);
+    this.at += 1;
+    if (c == 0) {
+        this.at = at;
+        this.fail(at);
+        return 0;
+    }
+    if (c == 'n') return '\n';
+    if (c == 'r') return '\r';
+    if (c == 't') return '\t';
+    if (c == 'f') return 12;
+    if (c == 'v') return 11;
+    if (c == 'x') {
+        u32 v = 0;
+        for (u32 i : 0..2) {
+            u32 digit = strings.digitOf(this.look(0));
+            if (digit > 15) {
+                this.fail(at);
+                return 0;
+            }
+            v = v * 16 + digit;
+            this.at += 1;
+        }
+        return v;
+    }
+    // \1 would mean what group 1 matched, which this can't do
+    if (isWord(c)) this.fail(at);
+    return c;
+}
+
+// [...], after its `[`. Gives the set.
+u32 Compiler.charSet() {
+    u32 start = this.at;
+    u32 set = this.newSet();
+    bool not = this.look(0) == '^';
+    if (not) this.at += 1;
+    if (this.look(0) == ']') this.fail(this.at);
+    while (this.look(0) != ']' && !this.failed) {
+        u32 from = this.look(0);
+        if (from == 0) {
+            this.fail(start - 1);
+            break;
+        }
+        this.at += 1;
+        bool isClass = false;
+        if (from == '\\') {
+            if (this.addClass(set, this.look(0))) {
+                this.at += 1;
+                isClass = true;
+            } else if (this.look(0) == 'b') {
+                this.at += 1;
+                from = 8;
+            } else {
+                from = this.escape();
+            }
+        }
+        // A `-` that is the first or the last is itself
+        if (this.look(0) != '-' || this.look(1) == ']' || this.look(1) == 0) {
+            if (!isClass) this.addRange(set, from, from);
+            continue;
+        }
+        if (isClass) {
+            this.addRange(set, '-', '-');
+            this.at += 1;
+            continue;
+        }
+        this.at += 1;
+        u32 to = this.look(0);
+        this.at += 1;
+        if (to == '\\') to = this.escape();
+        if (this.failed) break;
+        if (to < from) {
+            this.fail(this.at - 1);
+            break;
+        }
+        this.addRange(set, from, to);
+    }
+    if (this.failed) return set;
+    this.at += 1;
+    if (not) this.invert(set);
+    return set;
+}
+
+// ------------------------------------------------------------- the pattern
+
+void Compiler.char(u32 c) {
+    if ((this.flags & IgnoreCase) != 0 && strings.isLetter(u8(c))) this.emit(FOLD, s32(strings.lower(u8(c))), 0);
+    else this.emit(CHAR, s32(c), 0);
+}
+
+// a|b|c, up to a `)` or the end.
+void Compiler.alternatives() {
+    u32 start = this.count;
+    this.sequence();
+    if (this.look(0) != '|' || this.failed) return;
+    this.at += 1;
+    u32 first = this.count - start;
+    this.insert(start, SPLIT, 1, s32(first + 2));
+    this.emit(JUMP, 0, 0);
+    u32 jump = this.count - 1;
+    this.alternatives();
+    this.xs[jump] = s32(this.count - jump);
+}
+
+void Compiler.sequence() {
+    while (!this.failed) {
+        u8 c = this.look(0);
+        if (c == 0 || c == '|' || c == ')') return;
+        u32 start = this.count;
+        bool repeats = this.atom();
+        if (!this.failed) this.repeat(start, repeats);
+    }
+}
+
+// One part of a sequence; false when it has no width, and can't be repeated.
+bool Compiler.atom() {
+    u32 at = this.at;
+    u8 c = this.look(0);
+    this.at += 1;
+    if (c == '.') {
+        if (this.flags & DotAll) this.emit(ANY, 0, 0);
+        else this.emit(NOT_END, 0, 0);
+        return true;
+    }
+    if (c == '^') {
+        if (this.flags & MultiLine) this.emit(LINE_BEGIN, 0, 0);
+        else this.emit(BEGIN, 0, 0);
+        return false;
+    }
+    if (c == '$') {
+        if (this.flags & MultiLine) this.emit(LINE_END, 0, 0);
+        else this.emit(END, 0, 0);
+        return false;
+    }
+    if (c == '[') {
+        u32 set = this.charSet();
+        this.emit(SET, s32(set), 0);
+        return true;
+    }
+    if (c == '(') return this.group(at);
+    if (c == '\\') {
+        u8 letter = this.look(0);
+        if (letter == 'b' || letter == 'B') {
+            this.at += 1;
+            if (letter == 'b') this.emit(WORD, 0, 0);
+            else this.emit(NOT_WORD, 0, 0);
+            return false;
+        }
+        u32 set = this.newSet();
+        if (this.addClass(set, letter)) {
+            this.at += 1;
+            this.emit(SET, s32(set), 0);
+            return true;
+        }
+        this.setCount = set;            // it wasn't needed
+        this.char(this.escape());
+        return true;
+    }
+    if (c == '*' || c == '+' || c == '?') {
+        this.fail(at);
+        return false;
+    }
+    this.char(c);
+    return true;
+}
+
+// (...), after its `(`.
+bool Compiler.group(u32 at) {
+    if (this.look(0) != '?') {
+        s32 n = s32(this.groups);
+        this.groups += 1;
+        this.emit(SAVE, n * 2, 0);
+        this.alternatives();
+        this.emit(SAVE, n * 2 + 1, 0);
+        this.close(at);
+        return true;
+    }
+    this.at += 1;
+    if (this.accept(":")) {
+        this.alternatives();
+        this.close(at);
+        return true;
+    }
+    Op op = AHEAD;
+    if (this.accept("=")) op = AHEAD;
+    else if (this.accept("!")) op = NOT_AHEAD;
+    else if (this.accept("<=")) op = BEHIND;
+    else if (this.accept("<!")) op = NOT_BEHIND;
+    else {
+        this.fail(at);
+        return false;
+    }
+    // One character: more would take a machine of its own
+    u32 start = this.count;
+    if (this.look(0) == ')' || !this.atom() || this.count != start + 1) {
+        this.fail(at);
+        return false;
+    }
+    this.count = start;
+    this.emit(op, s32(this.setOf(start)), 0);
+    this.close(at);
+    return false;
+}
+
+bool Compiler.accept(string text) {
+    for (u32 i : 0..text.len) if (this.look(i) != text[i]) return false;
+    this.at += text.len;
+    return true;
+}
+
+void Compiler.close(u32 at) {
+    if (this.look(0) == ')') this.at += 1;
+    else this.fail(at);
+}
+
+// The set of the characters that the instruction at place i takes.
+u32 Compiler.setOf(u32 i) {
+    if (this.ops[i] == u8(SET)) return u32(this.xs[i]);
+    u32 set = this.newSet();
+    if (this.ops[i] == u8(ANY) || this.ops[i] == u8(NOT_END)) {
+        if (this.ops[i] == u8(NOT_END)) {
+            this.addChar(set, '\n');
+            this.addChar(set, '\r');
+        }
+        this.invert(set);
+    } else {
+        this.addChar(set, u32(this.xs[i]));
+        if (this.ops[i] == u8(FOLD)) this.addChar(set, strings.upper(u8(this.xs[i])));
+    }
+    return set;
+}
+
+// ------------------------------------------------------------------ repeats
+
+// A number at this.at, or most + 1 for none or a larger one.
+u32 Compiler.number(u32 most) {
+    if (!strings.isDigit(this.look(0))) return most + 1;
+    u32 v = 0;
+    while (strings.isDigit(this.look(0))) {
+        if (v <= most) v = v * 10 + (this.look(0) - '0');
+        this.at += 1;
+    }
+    if (v > most) return most + 1;
+    return v;
+}
+
+// *, +, ?, {m}, {m,}, {m,n} after the code from start on, and a ? after it
+// that takes the shortest.
+void Compiler.repeat(u32 start, bool repeats) {
+    u32 at = this.at;
+    u8 c = this.look(0);
+    u32 least = 0;
+    u32 most = 0xFFFFFFFF;                      // no limit
+    if (c == '+') least = 1;
+    else if (c == '?') most = 1;
+    else if (c == '{' && strings.isDigit(this.look(1))) {
+        this.at += 1;
+        least = this.number(MostRepeats);
+        if (this.look(0) == ',') {
+            this.at += 1;
+            if (this.look(0) != '}') most = this.number(MostRepeats);
+        } else {
+            most = least;
+        }
+        if (this.look(0) != '}' || least > MostRepeats || most < least) {
+            this.fail(at);
+            return;
+        }
+        if (most != 0xFFFFFFFF && most > MostRepeats) {
+            this.fail(at);
+            return;
+        }
+    } else if (c != '*') {
+        return;
+    }
+    this.at += 1;
+    if (!repeats) {
+        this.fail(at);
+        return;
+    }
+    bool shortest = this.look(0) == '?';
+    if (shortest) this.at += 1;
+    u8 after = this.look(0);
+    if (after == '*' || after == '+' || after == '?') {
+        this.fail(this.at);
+        return;
+    }
+
+    u32 size = this.count - start;
+    if (most == 0) {
+        this.count = start;
+        return;
+    }
+    if (most == 0xFFFFFFFF) {
+        if (least == 0) {                       // SPLIT; code; JUMP back
+            this.insert(start, SPLIT, 1, s32(size + 2));
+            if (shortest) this.swap(start);
+            this.emit(JUMP, 0 - s32(size + 1), 0);
+            return;
+        }
+        for (u32 i : 1..least) this.copy(start, size);
+        this.emit(SPLIT, 0 - s32(size), 1);     // code; SPLIT back
+        if (shortest) this.swap(this.count - 1);
+        return;
+    }
+    // least times, and then up to most - least times more, each only after
+    // the one before it
+    for (u32 i : 1..least) this.copy(start, size);
+    if (least == 0) {
+        this.insert(start, SPLIT, 1, 0);
+        start += 1;
+    }
+    u32 taken = least;
+    if (taken == 0) taken = 1;
+    u32 firstSplit = this.count;
+    for (u32 i : taken..most) {
+        this.emit(SPLIT, 1, 0);
+        this.copy(start, size);
+        if (this.failed) return;
+    }
+    u32 end = this.count;
+    if (least == 0) {
+        this.ys[start - 1] = s32(end - (start - 1));
+        if (shortest) this.swap(start - 1);
+    }
+    u32 split = firstSplit;
+    while (split < end) {
+        this.ys[split] = s32(end - split);
+        if (shortest) this.swap(split);
+        split += size + 1;
+    }
+}
+
+// Tries the other way of a SPLIT first.
+void Compiler.swap(u32 i) {
+    s32 x = this.xs[i];
+    this.xs[i] = this.ys[i];
+    this.ys[i] = x;
+}
+
+void Compiler.copy(u32 from, u32 size) {
+    for (u32 i : from..from + size) {
+        if (this.failed) return;
+        this.room();
+        u32 n = this.count;
+        this.ops[n] = this.ops[i];
+        this.xs[n] = this.xs[i];
+        this.ys[n] = this.ys[i];
+        this.count = n + 1;
+    }
+}

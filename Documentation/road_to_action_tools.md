@@ -417,7 +417,7 @@ The guide's [3.16](action-language-guide.md#316-channels) has all of it.
 
 ### 5.1 The packages
 
-A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io`, `strings`, `fmt`, `collections` (tested on the Mac), `path`, `flag` and `glob` (AT 5.4, not tested on the Mac yet); the guide's [2.14](action-language-guide.md#214-the-standard-library).
+A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io`, `strings`, `fmt`, `collections`, `path`, `flag`, `glob` (tested on the Mac), `scan` and `regex` (AT 5.5, not tested on the Mac yet); the guide's [2.14](action-language-guide.md#214-the-standard-library).
 
 | Package | What | Needed by |
 |---|---|---|
@@ -427,7 +427,7 @@ A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/l
 | `fmt` | Writing numbers and strings to a `Builder` or a `Writer`: decimal, hexadecimal with a width, padding, signed values. Overloaded `put`, since Action has no variable arguments: `b.put("r"); b.put(n); b.hex(addr, 8);`. The calls of a `Builder` are methods, in `strings`; those for any `Writer` are functions, in `fmt` | all |
 | `collections` | `List[T]`, `Map[K, V]`, `Set[T]` (generic types, 4.4), `sort` and `binarySearch` (template functions) | all |
 | `scan` | A character scanner for hand-written lexers: `peek`, `next`, `skipSpace`, `ident`, `number`, positions and line numbers | `pasm`, `action` |
-| `regex` | Regular expressions (AT-721): a subset in the style of RE2, run as a Pike machine, so a match's time grows with the text and never explodes: characters, classes, `.`, `*`, `+`, `?`, `{m,n}`, alternation, groups and captures, anchors; no back-references | `pasm`, `pasm_lint`, the language servers, and the programs to come |
+| `regex` | Regular expressions (AT-721): a subset in the style of RE2, run as a Pike machine, so a match's time grows with the text and never explodes: characters, classes, `.`, `*`, `+`, `?`, `{m,n}`, alternation, groups and captures, anchors; no back-references. Also, for the tools' own patterns: the shortest match, `\b`, and looking one character ahead or back. The patterns of the Dart tools give what they give in Dart | `pasm`, `pasm_lint`, the language servers, and the programs to come |
 | `json` | Reading and writing JSON | `action.json`, psim's cluster files, the language servers |
 | `sha256` | SHA-256 of bytes and of files (a port of the compiler's own `sha256.dart`) | `action` (modules), `action verify` |
 | `path` | `join`, `dir`, `base`, `ext`, `relative`, `clean` | `action`, `pbuild` |

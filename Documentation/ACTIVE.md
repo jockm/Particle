@@ -1,10 +1,10 @@
-# Active Step: AT 5.4, `path`, `flag` and `glob`
+# Active Step: AT 5.5, `scan` and `regex`
 
-Phase 5 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5).
+Phase 5 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5; AT-721).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`lib/std/path`, `lib/std/flag` (the command line) and `lib/std/glob`, on both targets.
+`lib/std/scan` (a character scanner) and `lib/std/regex` (regular expressions, run as a Pike machine), on both targets.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,8 +15,8 @@ The other steps are in ROADMAP.md.
 - Questions: the Road to Action Tools' continue at AT-768, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `path`, `flag`, `glob`, and their tests
-- [x] A fault found on the way: an element of a `ref string` array lost the string that a function gave it (apps/act/test_string_element.act)
+- [x] `scan` and its tests
+- [x] `regex`, checked against Dart's RegExp with the tools' patterns and random ones, and its tests
 - [x] The guide (2.14)
 - [ ] The tests on the Mac
 
@@ -25,6 +25,7 @@ The other steps are in ROADMAP.md.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.
 - To do some time: in `cat <connection> | wc`, the first Ctrl-C stops `wc`, but the shell's `cat` needs a second one.
+- To watch: on Particle, a `regex` match with groups takes about 4,500 cycles a character (`matches` 600). It matters when `pasm_lint` is ported (phase 7).
 - To do some time: on bare Particle, a heap that grows into the stack isn't noticed.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
 - Blockers: none.
