@@ -5,8 +5,10 @@ with 32-bit floats (`f32`) while preserving ample opcode and capability space
 for future 64-bit integers, 64-bit floats (`f64`), vector/SIMD, and matrix
 extensions.
 
-This is a design and planning document. Decisions FPU-1 through FPU-5 are
-agreed and recorded in section 11.
+Phases 0 through 4 are **complete and verified** (30 December 2026). Decisions
+FPU-1 through FPU-5 are agreed and recorded in section 11. Remaining follow-ups
+are measuring Pano G2 area/timing before enabling `enableFpu32` or
+`enableFpu32Fma` on board builds, and the reserved Phase 5 extensions.
 
 ---
 

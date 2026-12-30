@@ -67,7 +67,7 @@ Full reference: `Documentation/action-language-guide.md`
 
 - **No Pointers, No Null:** No `*`, `&`, `->`, or `0` for references. User types (`type Name { ... }`) and arrays pass by reference automatically. Empty references use `ref T x;` / `T a[];`, tested with `.exists()`, cleared with `.unset()`, compared with `.sameAs()`.
 - **Ownership:** Heap values (`T.create()`, `T.createArray(n)`, `string.create(n)`) have single ownership; assignment moves them. Parameters are borrowed and cannot be destroyed. A type's own `void T.destroy()` runs before a `T`'s memory is freed (for each element of a heap array of values), and by itself for a `T` stored in place, which without one can't be destroyed.
-- **Types:** `u8/s8/u16/s16/u32/s32/u64/s64/bool/string/void`; plus `f32/f64` and `extern` C calls (LLVM only). No `struct` keyword (use `type`).
+- **Types:** `u8/s8/u16/s16/u32/s32/u64/s64/f32/bool/string/void` (`f32` on Particle uses `--float=soft|hard`, default `soft`); plus `f64` and `extern` C calls (LLVM only). No `struct` keyword (use `type`).
 - **Precedence Gotcha:** Bitwise `& | ^` bind tighter than `== != < <= > >=` (opposite of C).
 - **Control Flow:**
   - `for (T i : start..end)` counts up by 1, exclusive upper bound evaluated once; `start..end: 3` in steps, `high..low: -3` down (the low end is in, the high end never is). It never wraps.
@@ -196,10 +196,11 @@ primary     ::= INT | HEX | BIN | FLOAT | CHAR | STRING | "true" | "false"
 Full references: `Documentation/pasm_assembler.md`, `Documentation/particle_simulator_documentation.md`
 
 - **`pasm` Key Features:**
-  - Directives: `.org`, `.align`, `.define`, `.byte`/`.half`/`.word`/`.asciz`, `.reserve` (BSS after `__image_end`), `.include`, `.ifdef`/`.ifndef`/`.if`, `.macro`.
+  - Directives: `.org`, `.align`, `.define`, `.byte`/`.half`/`.word`/`.float`/`.asciz`, `.reserve` (BSS after `__image_end`), `.include`, `.ifdef`/`.ifndef`/`.if`, `.macro`.
+  - Optional FPU32: `pasm` supports `F0`-`F15`, `XTRA` FPU32 mnemonics, and `FLW`/`FSW` (`--no-fpu32` rejects them); `psim` enables them with `--fpu32` / `--fpu32-fma` (cluster JSON `"fpu32"`, `"fpu32_fma"`).
   - Auto-sizing pseudo-ops: `JUMP`, `JUMP.Z/NZ/N/P`, and `RJUMP label, R14` (`RCALL`).
   - Lint suppression: `; pasm-disable-line [code]`, `; pasm-disable-next-line`, `; pasm-disable` / `; pasm-enable`.
-  - Includes: `lib/common.inc` (macros/MMIO), `lib/vectors.inc` (vector slots), `lib/alloc.asm` (heap), `lib/int64.asm` (64-bit division and shifts).
+  - Includes: `lib/common.inc` (macros/MMIO), `lib/vectors.inc` (vector slots), `lib/alloc.asm` (heap), `lib/int64.asm` (64-bit division and shifts), `lib/float32.asm` (IEEE 754 binary32 soft-float).
 - **`psim` Exit Codes:** `0` (`TRAP 0` / `HALT`), `15` (`TRAP 15` / bounds or ref trap), `16` (sim/arg error), `17` (cycle limit, default 10M), `18` (PC past memory), `19` (cluster deadlock).
 - **`psim` Cluster Devices:** `topology` (`point_to_point_fifo` or `ring`), `udp_device`, `frame_device`, `spi_flash`, `console_input`, `ni_reset`, `two_way_channels` (ring).
 

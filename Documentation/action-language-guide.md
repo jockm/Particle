@@ -1503,7 +1503,7 @@ The language is the same, with these differences:
   - `const f64 PI = 3.14159;` is worked out in double precision at compile time.
   - After `...` in a C call, an `f32` is passed as a `double`, as C does, so `printf("%f", x)` works for both.
 
-  Particle does not have floating point yet: `f32` and `f64` there are an error.
+  On Particle, `f32` is supported with `--float=soft` (default, using `lib/float32.asm`) or `--float=hard` (native `XTRA` FPU32 instructions). `f64` remains LLVM-only. The standard library provides `lib/std/math` (`PI`, `E`, `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `exp`, `log`, `pow`, rounding, and classification), `strings.toF32`, and `fmt.fixed`/`fmt.put(f32)`.
 - **References are 8 bytes**, so types with references are larger: use `sizeof`, not fixed numbers.
 - **Arithmetic is the same as on Particle:** overflow wraps; dividing by zero gives all ones (the remainder: the dividend); a shift count is masked to 5 bits (6 for a 64-bit value).
 - **`trap(N)`** exits the program with status N, so `trap(0)` is success. `main` may return a `u32`, its exit status, and may take the command line as `ref string args[]` (see [3.7](#37-functions)).
@@ -2301,7 +2301,7 @@ Each file is loaded once, however many times it is imported, so circular imports
 | `bool` | 1 | no | zero-extend | 0 or 1 (non-zero becomes 1) |
 | `u64` | 8 | no | — | — |
 | `s64` | 8 | yes | — | — |
-| `f32` | 4 | — | — | — (LLVM only) |
+| `f32` | 4 | — | — | — (`--float=soft\|hard` on Particle; native on LLVM) |
 | `f64` | 8 | — | — | — (LLVM only) |
 
 Expressions are evaluated at 32 bits, or at 64 when an operand is `u64` or `s64`. `f32` and `f64` are IEEE 754 floating point; they do not mix with integers or with each other without a conversion (see [3.5](#35-expressions-and-operators)). Constants take the type they are used with (see [3.13](#313-compile-time-evaluation)). `true` and `false` are the constants 1 and 0.
@@ -2489,7 +2489,7 @@ A `const` declared at the top level of a file is **global**. One declared inside
 
 **Constant tables and string constants** do have storage: they are arrays that cannot be changed. A table is given all its values in braces (as above, and they must be constants); a string constant is sized to fit its text, and its `.len` and `.capacity` are constants (`u8 buf[GREETING.len + 1];` works). Writing to one is an error, and so is passing one to a parameter the function writes through (see [3.7](#37-functions)). On Particle they are kept with the program's data; with LLVM, in read-only memory. Declared inside a function, they follow the scope rules of locals but are stored with the globals.
 
-`const f32` and `const f64` constants (LLVM only) hold floating-point values, worked out in double precision.
+`const f32` (Particle and LLVM) and `const f64` (LLVM only) constants hold floating-point values, worked out in double precision.
 
 ```c
 void f() {
@@ -2558,7 +2558,7 @@ verify(constant-expression, "message");
 
 The operands of arithmetic, bitwise and comparison operators are numbers. Using one on a string, an array, a value of a user-defined type, a reference or a function value is an error (except `==` and `!=` on two function values).
 
-**Floating point** (LLVM only): `+ - * /`, the comparisons and unary `-` work on `f32` and `f64`. Both operands have the same type: an untyped constant (an integer or floating-point literal, or arithmetic on them) takes the other operand's type, and anything else is converted with `T(x)`. `%`, `& | ^ ~` and the shifts are for integers.
+**Floating point** (`f32` on Particle and LLVM; `f64` LLVM only): `+ - * /`, the comparisons and unary `-` work on `f32` and `f64`. Both operands have the same type: an untyped constant (an integer or floating-point literal, or arithmetic on them) takes the other operand's type, and anything else is converted with `T(x)`. `%`, `& | ^ ~` and the shifts are for integers.
 
 ### Conversions
 

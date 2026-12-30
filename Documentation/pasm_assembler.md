@@ -20,6 +20,7 @@ build/tools/pasm [options] <source.asm> [<source.asm> ...]
   * `bin`: Raw little-endian machine code binary.
   * `hex`: One 16-bit hexadecimal word per line (for FPGA Block RAM initialization).
 * `--no-long-branches`: Assemble for a core built without the 2-word PC-relative instructions (`CpuConfig.enableLongBranches` off). `BRA`, `BRA.Z`/`NZ`/`N`/`P`, `RJUMP label, Rl`, `BEQ`, `BNE` and `LEA` are errors (`long-branch`); `JUMP`, `JUMP.cc` and `RCALL` use the forms without them. It predefines `__NO_LONG_BRANCHES`, which `-D __NO_LONG_BRANCHES` does too, and which macros can test with `.ifdef`.
+* `--no-fpu32`: Assemble for a core built without `XTRA` FPU32 (`CpuConfig.enableFpu32` off). Rejects FPU32 mnemonics and `F0`–`F15` as register names, and predefines `__NO_FPU32`.
 * `--symbols FILE`: Also write the symbol table to `FILE`, one symbol a line (`0x00001044 _ReadStart`), in order of value: labels and `.define`s, as the assembler resolved them. `pbuild --symbols FILE` passes it on. ParticleMan's throughput test reads it for the addresses it gives psim's `--core-stats` (phase 6, step 3d).
 
 A listing, with each line's address, bytes and source line number, each label with its address, and a symbol table, is always written beside the output, with the same name and the extension `.lst`.
@@ -33,6 +34,8 @@ Each line holds at most one label, instruction, directive or macro call; `;` sta
 ### Registers
 
 `R0` through `R15`, or `SP` for `R15`. `R0` always reads zero. For their roles in the calling convention, see `memory_map_and_conventions.md`.
+
+Unless `--no-fpu32` is given, `F0` through `F15` are dedicated 32-bit IEEE 754 floating-point registers (all writable; `F0` is not hardwired to zero), used by `XTRA` (`0xF0`) FPU32 instructions (`FADD.S`, `FSUB.S`, `FMUL.S`, `FDIV.S`, `FSQRT.S`, `FMIN.S`, `FMAX.S`, `FMADD.S`, `FMSUB.S`, `FNEG.S`, `FABS.S`, `FSGNJ.S`, `FEQ.S`, `FLT.S`, `FLE.S`, `FCLASS.S`, `FCVT.S.W`, `FCVT.S.WU`, `FCVT.W.S`, `FCVT.WU.S`, `FRDCSR`, `FWRCSR`, `FMV.W.X`, `FMV.X.W`, `FLW`, `FSW`). Arithmetic and conversion instructions accept an optional final rounding mode (`RNE`, `RTZ`, `RDN`, `RUP`, `RMM`; default dynamic `FPCSR.rm`). `FLW`/`FSW` take `offset(Rs1)` with a 4-byte-aligned signed byte offset in `[-512, +508]` (or `(Rs1)` for 0). The `.float` directive emits little-endian IEEE 754 binary32 words (`nan`, `inf`, `-inf`, and decimal literals).
 
 ### Memory operands
 

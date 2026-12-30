@@ -45,6 +45,8 @@ build/tools/psim -C <cluster.json> [options]
 | `--core-id` | `<n>` | What `CPUINFO CORE_ID` reports (default 0). |
 | `--load-overlap` | — | Report load overlap in `CPUINFO CAPS0` (bit 9). psim doesn't model timing, so nothing else changes. |
 | `--wide-fetch` | — | Report wide fetch in `CPUINFO CAPS0` (bit 10). As for `--load-overlap`, nothing else changes. |
+| `--fpu32` | — | Enable `XTRA` (`0xF0`) full IEEE 754 binary32 FPU32, `F0`–`F15`, and `FPCSR` (sets `CPUINFO CAPS0` bits 11–12). Cluster JSON key: `"fpu32": true`. In `p4db`, `r` also displays `F0`–`F15` and `FPCSR`. |
+| `--fpu32-fma` | — | Enable `FMADD.S` and `FMSUB.S` with single exact rounding (sets `CPUINFO CAPS0` bit 13; implies `--fpu32`). Cluster JSON key: `"fpu32_fma": true`. |
 
 ### Exit codes
 
