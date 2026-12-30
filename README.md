@@ -39,7 +39,7 @@ particle/
 │   ├── decisions.md                   # ParticleMan: every decision, with its number
 │   ├── ParticleMan/                   # ParticleMan's design, one document for each part
 │   ├── ROADMAP.md, ACTIVE.md          # The next steps, and the current one
-│   ├── road_to_*.md                   # Plans: Action's tools, generics, speed and more
+│   ├── road_to_*.md                   # Plans: Action's tools, and the processor's speed
 │   ├── SPEC.md                        # Short reference to all of it, also for LLM agents
 │   ├── panog2.md                      # The Pano Logic G2 board
 │   ├── configuration_guide.md         # CpuConfig, SystemVerilog generation, synthesis, VS Code tasks

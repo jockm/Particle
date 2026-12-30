@@ -1,7 +1,7 @@
 part of '../compiler.dart';
 
 // ------------------------------------------------------------------------------
-// Interfaces (road_to_generics.md, section 3; the guide's 3.21)
+// Interfaces (Archived/road_to_generics.md, section 3; the guide's 3.21)
 // ------------------------------------------------------------------------------
 //
 //   interface Shape { u32 area(); string name[8]; }

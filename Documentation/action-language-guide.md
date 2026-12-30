@@ -2,7 +2,7 @@
 
 **Tutorial · User Guide · Reference**
 
-Action is a small systems language. It is built for work close to the hardware: memory-mapped I/O, hardware FIFOs, trap handlers, inline assembly and cooperative multitasking. It also provides bounds-checked arrays, methods attached to types, multiple return values, type aliases, compile-time assertions and ownership-checked heap allocation. Action has **no pointers**: instances of user-defined types and arrays are passed by reference automatically.
+Action is a small systems language. It is built for work close to the hardware: memory-mapped I/O, hardware FIFOs, trap handlers, inline assembly and cooperative multitasking. It also provides bounds-checked arrays, methods attached to types, multiple return values, errors as values, interfaces, generic types, compile-time assertions and ownership-checked heap allocation. Action has **no pointers**: instances of user-defined types and arrays are passed by reference automatically.
 
 There are two compilers. `action` generates assembly for the **Particle** processor, and `action_llvm` generates LLVM IR, which `clang` turns into a program for your computer (see [2.10](#210-building-for-your-computer-llvm)). Unless a section says otherwise, the parts of this guide about generated code, the runtime and the tools describe the Particle target.
 
