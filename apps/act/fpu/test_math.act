@@ -1,0 +1,85 @@
+// Test lib/std/math and strings.toF32 / fmt.fixed on Particle
+package main;
+import "github.com/jockm/Particle/lib/std/math";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/fmt";
+
+type Buf { string text[64]; u32 used; }
+
+(u32, Err) Buf.write(u8 data[]) {
+    for (u32 i : 0..data.len) {
+        this.text[this.used] = data[i];
+        this.used += 1;
+    }
+    this.text[this.used] = 0;
+    return (data.len, Err.none);
+}
+
+void Buf.reset() {
+    this.text[0] = 0;
+    this.used = 0;
+}
+
+bool near(f32 got, f32 want, f32 tol) {
+    return math.abs(got - want) <= tol;
+}
+
+u32 main() {
+    if (!math.isNaN(math.nan())) { return 1; }
+    if (!math.isInf(math.inf())) { return 2; }
+    if (!math.isInf(math.negInf())) { return 3; }
+    if (!math.isFinite(1.5)) { return 4; }
+    f32 nz = -0.0;
+    if (!math.signBit(nz)) { return 5; }
+    if (math.signBit(0.0)) { return 6; }
+
+    if (math.abs(-3.5) != 3.5) { return 7; }
+    if (math.copySign(2.5, -1.0) != -2.5) { return 8; }
+    if (math.min(1.5, 2.5) != 1.5) { return 9; }
+    if (math.max(1.5, 2.5) != 2.5) { return 10; }
+    if (math.floor(-2.3) != -3.0) { return 11; }
+    if (math.ceil(2.3) != 3.0) { return 12; }
+    if (math.trunc(-2.7) != -2.0) { return 13; }
+    if (math.round(2.5) != 3.0) { return 14; }
+
+    if (!near(math.sqrt(9.0), 3.0, 0.0001)) { return 15; }
+    if (!near(math.sqrt(2.0), 1.41421356, 0.0001)) { return 16; }
+    if (!near(math.sin(math.HALF_PI), 1.0, 0.0001)) { return 17; }
+    if (!near(math.cos(math.PI), -1.0, 0.0001)) { return 18; }
+    if (!near(math.tan(0.78539816), 1.0, 0.001)) { return 19; }
+    if (!near(math.atan(1.0), 0.78539816, 0.0001)) { return 20; }
+    if (!near(math.atan2(1.0, -1.0), 2.35619449, 0.0001)) { return 21; }
+    if (!near(math.exp(1.0), math.E, 0.0005)) { return 22; }
+    if (!near(math.log(math.E), 1.0, 0.0005)) { return 23; }
+    if (!near(math.pow(2.0, 10.0), 1024.0, 0.01)) { return 24; }
+    if (!near(math.pow(-2.0, 3.0), -8.0, 0.001)) { return 25; }
+
+    // strings.toF32
+    (f32 p1, Err e1) = strings.toF32("-3.5");
+    if (e1.failed() || p1 != -3.5) { return 26; }
+    (f32 p2, Err e2) = strings.toF32("1.25e2");
+    if (e2.failed() || p2 != 125.0) { return 27; }
+    (f32 p3, Err e3) = strings.toF32("nan");
+    if (e3.failed() || !math.isNaN(p3)) { return 28; }
+    (f32 p4, Err e4) = strings.toF32("-inf");
+    if (e4.failed() || p4 != math.negInf()) { return 29; }
+    (f32 _, Err e5) = strings.toF32("abc");
+    if (!e5.failed()) { return 30; }
+
+    // fmt.fixed
+    Buf out;
+    out.reset();
+    fmt.fixed(out, 3.14159, 2);
+    if (!out.text.equals("3.14")) { return 31; }
+    out.reset();
+    fmt.fixed(out, -0.5, 1);
+    if (!out.text.equals("-0.5")) { return 32; }
+    out.reset();
+    fmt.fixed(out, math.inf(), 2);
+    if (!out.text.equals("inf")) { return 33; }
+    out.reset();
+    fmt.fixed(out, math.nan(), 2);
+    if (!out.text.equals("nan")) { return 34; }
+
+    return 0;
+}

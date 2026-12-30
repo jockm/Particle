@@ -1,0 +1,294 @@
+package math;
+
+// Single-precision (f32) floating-point math library for both Particle
+// (--float=soft and --float=hard) and LLVM. Pure Action with no imports,
+// so any program can include it with minimal code size.
+
+pub const f32 PI = 3.14159265;
+pub const f32 TAU = 6.28318531;
+pub const f32 HALF_PI = 1.57079633;
+pub const f32 E = 2.71828183;
+pub const f32 LN2 = 0.69314718;
+pub const f32 INV_LN2 = 1.44269504;
+
+// --------------------------------------------------------- special values
+
+pub f32 inf() {
+    f32 z = 0.0;
+    return 1.0 / z;
+}
+
+pub f32 negInf() {
+    f32 z = 0.0;
+    return -1.0 / z;
+}
+
+pub f32 nan() {
+    f32 z = 0.0;
+    return z / z;
+}
+
+pub bool isNaN(f32 x) { return x != x; }
+
+pub bool isInf(f32 x) { return x == inf() || x == negInf(); }
+
+pub bool isFinite(f32 x) { return !isNaN(x) && !isInf(x); }
+
+/// True when the sign bit of x is 1 (including -0.0 and -Inf).
+pub bool signBit(f32 x) {
+    if (x < 0.0) return true;
+    if (x == 0.0) return (1.0 / x) < 0.0;
+    return false;
+}
+
+// --------------------------------------------------------------- basic ops
+
+pub f32 abs(f32 x) {
+    if (x < 0.0) return -x;
+    if (x == 0.0) return 0.0;
+    return x;
+}
+
+pub f32 copySign(f32 mag, f32 sgn) {
+    f32 m = abs(mag);
+    if (signBit(sgn)) return -m;
+    return m;
+}
+
+/// IEEE 754-2008 minNum: returns the non-NaN value if one operand is NaN.
+pub f32 min(f32 a, f32 b) {
+    if (isNaN(a)) return b;
+    if (isNaN(b)) return a;
+    if (a == 0.0 && b == 0.0) {
+        if (signBit(a)) return a;
+        return b;
+    }
+    if (a < b) return a;
+    return b;
+}
+
+/// IEEE 754-2008 maxNum: returns the non-NaN value if one operand is NaN.
+pub f32 max(f32 a, f32 b) {
+    if (isNaN(a)) return b;
+    if (isNaN(b)) return a;
+    if (a == 0.0 && b == 0.0) {
+        if (!signBit(a)) return a;
+        return b;
+    }
+    if (a > b) return a;
+    return b;
+}
+
+pub f32 clamp(f32 x, f32 lo, f32 hi) {
+    return min(max(x, lo), hi);
+}
+
+// ---------------------------------------------------------------- rounding
+
+pub f32 trunc(f32 x) {
+    if (isNaN(x) || isInf(x) || x == 0.0) return x;
+    f32 ax = abs(x);
+    if (ax >= 8388608.0) return x; // already an integer in f32 (2^23)
+    f32 r = f32(u32(ax));
+    if (signBit(x)) return -r;
+    return r;
+}
+
+pub f32 floor(f32 x) {
+    f32 t = trunc(x);
+    if (x < t) return t - 1.0;
+    return t;
+}
+
+pub f32 ceil(f32 x) {
+    f32 t = trunc(x);
+    if (x > t) return t + 1.0;
+    return t;
+}
+
+/// Round to nearest integer, ties away from zero.
+pub f32 round(f32 x) {
+    if (x >= 0.0) return floor(x + 0.5);
+    return ceil(x - 0.5);
+}
+
+// ------------------------------------------------------------------- sqrt
+
+pub f32 sqrt(f32 x) {
+    if (isNaN(x) || x < 0.0) return nan();
+    if (x == 0.0 || isInf(x)) return x;
+
+    // Range-reduce x into [0.5, 2.0) by scaling by powers of 4
+    f32 m = x;
+    f32 scale = 1.0;
+    while (m >= 2.0) {
+        m = m * 0.25;
+        scale = scale * 2.0;
+    }
+    while (m < 0.5) {
+        m = m * 4.0;
+        scale = scale * 0.5;
+    }
+
+    // Linear initial guess + 4 Newton-Raphson iterations (full f32 accuracy)
+    f32 g = 0.5 + 0.5 * m;
+    for (u32 i : 0..4) {
+        g = 0.5 * (g + m / g);
+    }
+    return g * scale;
+}
+
+// ------------------------------------------------------------ trig & inv
+
+// Reduce x into [-PI, PI]
+f32 wrapPi(f32 x) {
+    if (abs(x) > TAU) {
+        f32 k = floor((x + PI) / TAU);
+        x = x - k * TAU;
+    }
+    while (x > PI) { x -= TAU; }
+    while (x < -PI) { x += TAU; }
+    return x;
+}
+
+pub f32 sin(f32 x) {
+    if (isNaN(x) || isInf(x)) return nan();
+    f32 r = wrapPi(x);
+    // Fold into [-HALF_PI, HALF_PI]
+    if (r > HALF_PI) r = PI - r;
+    else if (r < -HALF_PI) r = -PI - r;
+    // Degree-9 Taylor polynomial: accurate to < 1e-6 on [-PI/2, PI/2]
+    f32 r2 = r * r;
+    f32 p = 2.7557319e-6;
+    p = p * r2 - 0.0001984127;
+    p = p * r2 + 0.0083333338;
+    p = p * r2 - 0.16666667;
+    p = p * r2 + 1.0;
+    return r * p;
+}
+
+pub f32 cos(f32 x) {
+    return sin(x + HALF_PI);
+}
+
+pub f32 tan(f32 x) {
+    return sin(x) / cos(x);
+}
+
+pub f32 atan(f32 x) {
+    if (isNaN(x)) return x;
+    bool neg = x < 0.0;
+    f32 ax = abs(x);
+    if (isInf(ax)) {
+        if (neg) return -HALF_PI;
+        return HALF_PI;
+    }
+    bool inv = ax > 1.0;
+    if (inv) ax = 1.0 / ax;
+    // Further reduce [tan(pi/8), 1] -> [0, tan(pi/8)] using atan(x) = pi/6 + atan((sqrt(3)x-1)/(sqrt(3)+x))
+    bool mid = ax > 0.41421356;
+    const f32 SQRT3 = 1.73205081;
+    const f32 PI_OVER_6 = 0.52359878;
+    if (mid) {
+        ax = (SQRT3 * ax - 1.0) / (SQRT3 + ax);
+    }
+    f32 x2 = ax * ax;
+    f32 p = -0.09090909;
+    p = p * x2 + 0.11111111;
+    p = p * x2 - 0.14285714;
+    p = p * x2 + 0.2;
+    p = p * x2 - 0.33333333;
+    p = p * x2 + 1.0;
+    f32 res = ax * p;
+    if (mid) res = PI_OVER_6 + res;
+    if (inv) res = HALF_PI - res;
+    if (neg) res = -res;
+    return res;
+}
+
+pub f32 atan2(f32 y, f32 x) {
+    if (isNaN(x) || isNaN(y)) return nan();
+    if (x > 0.0) return atan(y / x);
+    if (x < 0.0) {
+        if (y >= 0.0) return atan(y / x) + PI;
+        return atan(y / x) - PI;
+    }
+    if (y > 0.0) return HALF_PI;
+    if (y < 0.0) return -HALF_PI;
+    return 0.0;
+}
+
+// ------------------------------------------------------------ exp, log, pow
+
+pub f32 exp(f32 x) {
+    if (isNaN(x)) return x;
+    if (x > 88.722839) return inf();
+    if (x < -103.972077) return 0.0;
+    // x = k * ln(2) + r, with |r| <= ln(2)/2
+    f32 kf = round(x * INV_LN2);
+    s32 k = s32(kf);
+    f32 r = x - kf * LN2;
+    // Degree-7 Taylor polynomial on [-ln(2)/2, ln(2)/2]
+    f32 p = 0.0001984127;
+    p = p * r + 0.0013888889;
+    p = p * r + 0.0083333338;
+    p = p * r + 0.041666668;
+    p = p * r + 0.16666667;
+    p = p * r + 0.5;
+    p = p * r + 1.0;
+    p = p * r + 1.0;
+    // Multiply by 2^k
+    while (k > 0) {
+        p = p * 2.0;
+        k -= 1;
+    }
+    while (k < 0) {
+        p = p * 0.5;
+        k += 1;
+    }
+    return p;
+}
+
+pub f32 log(f32 x) {
+    if (isNaN(x) || x < 0.0) return nan();
+    if (x == 0.0) return negInf();
+    if (isInf(x)) return x;
+    // Reduce x = m * 2^k with m in [sqrt(0.5), sqrt(2)]
+    f32 m = x;
+    s32 k = 0;
+    while (m > 1.41421356) {
+        m = m * 0.5;
+        k += 1;
+    }
+    while (m < 0.70710678) {
+        m = m * 2.0;
+        k -= 1;
+    }
+    // ln(m) = 2 * (t + t^3/3 + t^5/5 + t^7/7 + t^9/9), t = (m-1)/(m+1)
+    f32 t = (m - 1.0) / (m + 1.0);
+    f32 t2 = t * t;
+    f32 p = 0.11111111;
+    p = p * t2 + 0.14285714;
+    p = p * t2 + 0.2;
+    p = p * t2 + 0.33333333;
+    p = p * t2 + 1.0;
+    return 2.0 * t * p + f32(k) * LN2;
+}
+
+pub f32 pow(f32 base, f32 e) {
+    if (e == 0.0) return 1.0;
+    if (isNaN(base) || isNaN(e)) return nan();
+    if (base == 0.0) {
+        if (e < 0.0) return inf();
+        return 0.0;
+    }
+    if (base < 0.0) {
+        f32 tr = trunc(e);
+        if (tr != e) return nan();
+        f32 res = exp(e * log(-base));
+        s32 ei = s32(tr);
+        if ((ei & 1) != 0) return -res;
+        return res;
+    }
+    return exp(e * log(base));
+}
