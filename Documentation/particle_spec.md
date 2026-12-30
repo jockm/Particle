@@ -301,7 +301,7 @@ FIFO channels are 256 entries deep. A channel number is taken modulo the number 
 
 ### 4.11 Extended Instructions: `XTRA` (`0xF0`) & FPU32 (`fam = 000`)
 
-Full roadmap and rationale: `Documentation/road_to_fpu.md` (decisions FPU-1 through FPU-5). Cores without `XTRA` (or without the requested family/sub-opcode) raise Vector 15.
+Full roadmap and rationale: `Documentation/Archived/road_to_fpu.md` (decisions FPU-1 through FPU-5). Cores without `XTRA` (or without the requested family/sub-opcode) raise Vector 15.
 
 `0xF0`: `XTRA` is a 32-bit (2-word, little-endian) escape instruction at an even PC (`PC + 4` when done):
 - Word 0 (`PC + 0`): `[15:8]` `0xF0`, `[7:4]` `Rd`/`Fd`, `[3:0]` `Rs1`/`Fs1`.
@@ -387,7 +387,7 @@ Added `CPUINFO` (item 21 of Road to GHz, 511–518):
 - §4.10: `CAPS0` bit 10, wide fetch (row 26 of Road to GHz, 520–522).
 - §4.10: `COUNTS` bits 23:16, the system's cores (ParticleMan's PM-739).
 
-Added `XTRA` (`0xF0`) and FPU32 (`fam = 000`, `Documentation/road_to_fpu.md`, FPU-1 through FPU-5):
+Added `XTRA` (`0xF0`) and FPU32 (`fam = 000`, `Documentation/Archived/road_to_fpu.md`, FPU-1 through FPU-5):
 - §4.10: `CAPS0` bits 11-13 (`XTRA`, `FPU32`, `FPU32_FMA`) and reserved bits 14-18 (`FTZ`, `FPU64`, `VEC`, `MAT`, `INT64`).
 - §4.11: 32-bit `XTRA` escape encoding, dedicated `F0`-`F15` register bank, `FPCSR`, and FPU32 sub-opcodes `0x00`-`0x19`.
 

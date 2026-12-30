@@ -1,9 +1,9 @@
 # Active Step: Road to FPU — Complete (Phases 0–4 Done)
 
-Phases 0 through 4 of [road_to_fpu.md](road_to_fpu.md) are complete and verified.
+Phases 0 through 4 of [road_to_fpu.md](Archived/road_to_fpu.md) are complete and verified.
 
 ## Summary
-- [x] Phase 0: `road_to_fpu.md`, `decisions.md` (FPU-1..FPU-5), `particle_spec.md` (4.10-4.11)
+- [x] Phase 0: `Archived/road_to_fpu.md`, `decisions.md` (FPU-1..FPU-5), `particle_spec.md` (4.10-4.11)
 - [x] Phase 1: `lib/common.inc`, `psim` (`--fpu32`, `--fpu32-fma`), `pasm`/`pasm_lint`, `lib/float32.asm`, 148/148 IEEE 754 checks
 - [x] Phase 2: Action `f32` on Particle (`--float=soft|hard`, `test_f32.act` 21/21 both modes, `bench-action` pass)
 - [x] Phase 3: `CpuConfig` flags (default `false`), `hdl/particle/lib/fpu32.dart`, `cpu_core.dart` integration, `fpu32_hw_test.dart` (29/29), `test-particle-isa` (174/174), Parcore SV byte-identical
