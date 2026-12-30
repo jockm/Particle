@@ -1,0 +1,65 @@
+package fmt;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+// A Writer that takes one byte at a time.
+type Slow { string text[64]; u32 used; }
+
+(u32, Err) Slow.write(u8 buf[]) {
+    if (buf.len == 0) return (0, Err.none);
+    this.text[this.used] = buf[0];
+    this.used += 1;
+    this.text[this.used] = 0;
+    return (1, Err.none);
+}
+
+void check(testing.T t, Slow w, string wanted) {
+    t.equal(w.text, wanted, "text");
+    w.text = "";
+    w.used = 0;
+}
+
+void testPut(testing.T t) {
+    Slow w;
+    u8 a = 255;
+    s8 b = -128;
+    u16 c = 65535;
+    s16 d = -32768;
+    u32 e = 4294967295;
+    s32 f = -2147483648;
+    u64 g = 18446744073709551615;
+    s64 h = 1;
+    h = h << 63;
+    put(w, a); put(w, " "); put(w, b);
+    check(t, w, "255 -128");
+    put(w, c); put(w, " "); put(w, d);
+    check(t, w, "65535 -32768");
+    put(w, e); put(w, " "); put(w, f);
+    check(t, w, "4294967295 -2147483648");
+    put(w, g); put(w, " "); put(w, h);
+    check(t, w, "18446744073709551615 -9223372036854775808");
+    put(w, 0); put(w, false); put(w, true); putByte(w, '.');
+    check(t, w, "0falsetrue.");
+    g = 4294967296;
+    put(w, g);
+    check(t, w, "4294967296");
+    g = 100000000000;
+    put(w, g);
+    check(t, w, "100000000000");
+}
+
+void testWidth(testing.T t) {
+    Slow w;
+    right(w, 42, 5); right(w, -42, 5); right(w, 123456, 3);
+    check(t, w, "   42  -42123456");
+    right(w, "ab", 4); left(w, "cd", 4); left(w, "efghi", 4);
+    check(t, w, "  abcd  efghi");
+}
+
+void testHex(testing.T t) {
+    Slow w;
+    hex(w, 0, 0); put(w, " "); hex(w, 0xBEEF, 0); put(w, " "); hex(w, 0xBEEF, 8);
+    check(t, w, "0 BEEF 0000BEEF");
+    hexLower(w, 0xBEEF, 2); put(w, " "); hex(w, 0xFFFFFFFFFFFFFFFF, 1); put(w, " "); hex(w, 9, 18);
+    check(t, w, "beef FFFFFFFFFFFFFFFF 000000000000000009");
+}

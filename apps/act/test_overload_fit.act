@@ -1,0 +1,53 @@
+// test_overload_fit.act - which version of a function is called when none
+// fits exactly: the one that fits as well as every other in each argument.
+
+interface Writer { void write(u32 v); }
+type Out { u32 last; }
+void Out.write(u32 v) { this.last = v; }
+
+u32 called = 0;
+
+void put(Writer to, bool v) { called = 1; }
+void put(Writer to, u8 v) { called = 8; }
+void put(Writer to, u32 v) { called = 32; }
+void put(Writer to, s32 v) { called = 33; }
+void put(Writer to, u64 v) { called = 64; }
+void put(Writer to, string v) { called = 7; }
+
+void one(s32 v) { called = 33; }
+void one(bool v) { called = 1; }
+
+void two(u32 a, u8 b) { called = 8; }
+void two(u32 a, u32 b) { called = 32; }
+
+void want(u32 n) {
+    if (called != n) trap(15);
+    called = 0;
+}
+
+const bool On = true;
+
+void main() {
+    Out o;
+    u8 small = 1;
+    u32 word = 1;
+    s32 signed = -1;
+    u64 large = 1;
+    u16 other = 1;
+    put(o, small); want(8);
+    put(o, word); want(32);
+    put(o, signed); want(33);
+    put(o, large); want(64);
+    put(o, "text"); want(7);
+    put(o, 5); want(33);             // a constant counts as s32
+    put(o, true); want(1);
+    put(o, word == 1); want(1);
+    put(o, On); want(1);
+    put(o, !(word == 1) || small > 2); want(1);
+    one(false); want(1);
+    one(1); want(33);
+    one(On); want(1);
+    two(small, small); want(8);
+    two(other, word); want(32);
+    trap(0);
+}

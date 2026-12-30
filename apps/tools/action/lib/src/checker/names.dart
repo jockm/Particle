@@ -530,15 +530,18 @@ extension _NameRules on Checker {
     final taking = <String>[];
     final exact = <String>[];
     final scores = <String, int>{};
+    final fits = <String, List<int>>{};
     for (final v in versions) {
       final params = funcSignatures[v]!.params.skip(skipThis ? 1 : 0).toList();
       if (params.length != args.length) continue;
       var all = true, allExact = true, score = 0;
+      final each = fits[v] = <int>[];
       for (var i = 0; i < args.length; i++) {
         final (m, preferred) = _argMatch(args[i], params[i]);
+        each.add(m);
         if (m == 0) all = false;
         if (m < 2) allExact = false;
-        if (preferred) score++;
+        score += preferred;
       }
       if (!all) continue;
       taking.add(v);
@@ -553,7 +556,13 @@ extension _NameRules on Checker {
       return top.length == 1 ? top.single : null;
     }
 
-    final chosen = exact.isNotEmpty ? pick(exact) : (taking.length == 1 ? taking.single : null);
+    // None fits exactly: one that fits as well as every other in each
+    // argument, and is the only one to do so
+    bool asWell(String v, String other) =>
+        [for (var i = 0; i < args.length; i++) fits[v]![i] >= fits[other]![i]].every((x) => x);
+    final best = [for (final v in taking) if (taking.every((o) => asWell(v, o))) v];
+
+    final chosen = pick(exact.isNotEmpty ? exact : best);
     if (chosen != null) return chosen;
     final shown = sourceName(base);
     final given = args.map(_shownArgType).join(', ');
@@ -578,15 +587,23 @@ extension _NameRules on Checker {
     return t is String && t.isNotEmpty ? sourceName(t) : '?';
   }
 
+  /// Whether [e] is written as something true or false: `true`, a comparison,
+  /// `&&`, `||` or `!`.
+  static bool _isTruth(AstNode e) =>
+      e is IntLitNode && e.isBool ||
+      e is UnaryOpNode && e.op == '!' ||
+      e is BinaryOpNode && const {'==', '!=', '<', '>', '<=', '>=', '&&', '||'}.contains(e.op);
+
   /// How well [arg] fits parameter [p]: 0 not at all, 1 with a conversion,
-  /// 2 exactly; and whether it is an integer constant whose type (s32, or
-  /// u32 when larger) is the parameter's.
-  (int, bool) _argMatch(AstNode arg, ParamSig p) {
+  /// 2 exactly; and 1 when it is an integer constant whose type (s32, or
+  /// u32 when larger) is the parameter's, or 2 for true or false and a bool.
+  (int, int) _argMatch(AstNode arg, ParamSig p) {
     final pt = cleanName(p.type);
     // An overloaded function as a value: any function type may take it
     if (arg is VarAccessNode && _overloads.containsKey(arg.name) && !_isVariableInScope(arg.name)) {
-      return (fnTypes.containsKey(pt) ? 1 : 0, false);
+      return (fnTypes.containsKey(pt) ? 1 : 0, 0);
     }
+    if (pt == 'bool' && _isTruth(arg)) return (2, 2);
     String? constType;
     if (!p.isOpen) {
       try {
@@ -595,28 +612,28 @@ extension _NameRules on Checker {
         if (c.type == null) {
           if (_intTypes.contains(pt)) {
             final preferred = pt == (c.value > BigInt.from(0x7FFFFFFF) ? 'u32' : 's32');
-            return (_fitsType(c.value, pt) ? 2 : 0, preferred);
+            return (_fitsType(c.value, pt) ? 2 : 0, preferred ? 1 : 0);
           }
-          if (pt == 'f32' || pt == 'f64') return (1, false);
-          return (0, false);
+          if (pt == 'f32' || pt == 'f64') return (1, 0);
+          return (0, 0);
         }
       } on CompileError {
         // Not a constant: its type decides
       }
     }
     final at = constType ?? _typeOrNull(arg);
-    if (at is! String || at.isEmpty) return (1, false);
+    if (at is! String || at.isEmpty) return (1, 0);
     if (p.isOpen) {
-      return (at == pt || (pt == 'u8' && at == 'string') ? 2 : 0, false);
+      return (at == pt || (pt == 'u8' && at == 'string') ? 2 : 0, 0);
     }
     if (_intTypes.contains(pt)) {
-      if (at == pt) return (2, false);
-      return (_intTypes.contains(at) ? 1 : 0, false);
+      if (at == pt) return (2, 0);
+      return (_intTypes.contains(at) ? 1 : 0, 0);
     }
-    if (pt == 'f32' || pt == 'f64') return (at == pt ? 2 : 0, false);
-    if (fnTypes.containsKey(pt)) return (at == pt ? 2 : (at.startsWith('fn_') || fnTypes.containsKey(at) ? 1 : 0), false);
-    if (at != pt && _isInterface(pt) && !p.isPtr && _fits(at, pt)) return (1, false);
-    return (at == pt ? 2 : 0, false);
+    if (pt == 'f32' || pt == 'f64') return (at == pt ? 2 : 0, 0);
+    if (fnTypes.containsKey(pt)) return (at == pt ? 2 : (at.startsWith('fn_') || fnTypes.containsKey(at) ? 1 : 0), 0);
+    if (at != pt && _isInterface(pt) && !p.isPtr && _fits(at, pt)) return (1, 0);
+    return (at == pt ? 2 : 0, 0);
   }
 
   // ------------------------------------------------------------ pub members

@@ -1,0 +1,213 @@
+package strings;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testLooking(testing.T t) {
+    t.expect(startsWith("main.act", "main"), "startsWith");
+    t.expect(startsWith("main", ""), "startsWith nothing");
+    t.expect(!startsWith("ma", "main"), "longer than the text");
+    t.expect(endsWith("main.act", ".act"), "endsWith");
+    t.expect(!endsWith("act", ".act"), "endsWith, longer");
+    t.expect(endsWith("act", ""), "endsWith nothing");
+    t.equal(indexOf("a, b, c", ", "), 1, "indexOf");
+    t.equal(indexOf("a, b, c", ", ", 2), 4, "indexOf from");
+    t.equal(indexOf("a, b, c", ", ", 5), -1, "indexOf, no more");
+    t.equal(indexOf("aab", "ab"), 1, "a false start");
+    t.equal(indexOf("ab", "", 2), 2, "nothing at the end");
+    t.equal(indexOf("ab", "b", 9), -1, "from after the end");
+    t.equal(lastIndexOf("a/b/c", "/"), 3, "lastIndexOf");
+    t.equal(lastIndexOf("abc", "/"), -1, "lastIndexOf, none");
+    t.expect(contains("abc", "bc") && !contains("abc", "cb"), "contains");
+}
+
+void checkTrim(testing.T t, string text, string wanted) {
+    string s[16] = text;
+    trim(s);
+    t.equal(s, wanted, "trim");
+}
+
+void testTrim(testing.T t) {
+    checkTrim(t, "  hi  ", "hi");
+    checkTrim(t, "a b", "a b");
+    checkTrim(t, "\t\r\n a", "a");
+    checkTrim(t, "   ", "");
+    checkTrim(t, "", "");
+    string s[8] = " x ";
+    trimEnd(s);
+    t.equal(s, " x", "trimEnd");
+    string h[] = " heap ";
+    trim(h);
+    t.equal(h, "heap", "a heap string");
+    h.destroy();
+}
+
+void testCase(testing.T t) {
+    string s[16] = "aZ@[`{ 09";
+    toUpper(s);
+    t.equal(s, "AZ@[`{ 09", "toUpper");
+    toLower(s);
+    t.equal(s, "az@[`{ 09", "toLower");
+}
+
+void testBuilder(testing.T t) {
+    Builder b;
+    string none[] = b.take();
+    t.equal(none, "", "take from an empty one");
+    none.destroy();
+    b.put("");
+    t.equal(b.text, "", "nothing");
+    b.put("n = ");
+    u8 small = 200;
+    s16 minus = -5;
+    b.put(small);
+    b.putByte(' ');
+    b.put(minus);
+    b.putByte(' ');
+    b.put(true);
+    b.putByte(' ');
+    b.hex(0xBEEF, 8);
+    t.equal(b.text, "n = 200 -5 true 0000BEEF", "text");
+    t.equal(b.length(), 24, "length");
+    b.clear();
+    t.equal(b.text, "", "clear");
+    b.right(7, 3);
+    b.right("ab", 3);
+    b.left("c", 3);
+    b.putByte('|');
+    t.equal(b.text, "  7 abc  |", "right and left");
+    b.clear();
+    for (u32 i : 0..100) b.putByte(u8('a' + i % 26));
+    t.equal(b.length(), 100, "it grows");
+    t.equal(b.text.len, 100, "and has its end");
+    t.expect(b.text[99] == 'v', "the last");
+    string all[] = b.take();
+    t.equal(all.len, 100, "take");
+    all.destroy();
+    b.put("again");
+    t.equal(b.text, "again", "after take");
+    _ = b.write("again, and more"[5..]);
+    t.equal(b.text, "again, and more", "write a slice");
+    b.destroy();
+}
+
+void testReplaceJoin(testing.T t) {
+    Builder b;
+    replace(b, "a-b--c", "-", "+-");
+    t.equal(b.text, "a+-b+-+-c", "replace");
+    b.clear();
+    replace(b, "aaa", "aa", "");
+    t.equal(b.text, "a", "replace with nothing");
+    b.clear();
+    replace(b, "ab", "", "x");
+    t.equal(b.text, "ab", "replace nothing");
+    b.clear();
+    ref string parts[3] = {"a", "", "c"};
+    join(b, parts, ", ");
+    t.equal(b.text, "a, , c", "join");
+    b.destroy();
+}
+
+void checkSplit(testing.T t, string text, string separator, string wanted) {
+    ref string parts[] = split(text, separator);
+    Builder b;
+    b.put(parts.len);
+    for (string part : parts) {
+        b.putByte('|');
+        b.put(part);
+    }
+    t.equal(b.text, wanted, text);
+    b.destroy();
+    destroyEach(parts);
+    parts.destroyArray();
+}
+
+void testSplit(testing.T t) {
+    checkSplit(t, "a,b", ",", "2|a|b");
+    checkSplit(t, "a,,b,", ",", "4|a||b|");
+    checkSplit(t, "", ",", "1|");
+    checkSplit(t, "abc", ",", "1|abc");
+    checkSplit(t, "a--b---c", "--", "3|a|b|-c");
+    checkSplit(t, "abc", "", "1|abc");
+    ref string all[] = words("  one two\t\nthree ");
+    t.equal(all.len, 3, "words");
+    t.equal(all[0], "one", "the first");
+    t.equal(all[2], "three", "the last");
+    destroyEach(all);
+    all.destroyArray();
+    ref string none[] = words(" ");
+    t.equal(none.len, 0, "no words");
+    none.destroyArray();
+    string part[] = copy("abcdef", 2, 4);
+    t.equal(part, "cd", "copy");
+    part.destroy();
+    part = copy("abc", 2, 99);
+    t.equal(part, "c", "copy past the end");
+    part.destroy();
+    part = copy("abc", 7, 5);
+    t.equal(part, "", "copy after the end");
+    part.destroy();
+}
+
+void good(testing.T t, string text, u64 wanted) {
+    (u64 v, Err e) = toU64(text);
+    t.expect(e.ok(), text);
+    t.equal(v, wanted, text);
+}
+
+void bad(testing.T t, string text, u32 at) {
+    (u64 v, Err e) = toU64(text);
+    t.expect(e.is(BadNumber), text);
+    if (e.is(BadNumber)) t.equal(e.as(BadNumber).at, at, text);
+}
+
+void testNumbers(testing.T t) {
+    good(t, "0", 0);
+    good(t, "1_000_000", 1000000);
+    good(t, "0xDEADbeef", 0xDEADBEEF);
+    good(t, "0b1010_0101", 0xA5);
+    good(t, "18446744073709551615", 0xFFFFFFFFFFFFFFFF);
+    good(t, "0xFFFF_FFFF_FFFF_FFFF", 0xFFFFFFFFFFFFFFFF);
+    bad(t, "", 0);
+    bad(t, "x", 0);
+    bad(t, "12x", 2);
+    bad(t, "0x", 2);
+    bad(t, "0b2", 2);
+    bad(t, "_1", 0);
+    bad(t, "1_", 2);
+    bad(t, "1__2", 2);
+    bad(t, "0x_1", 2);
+    bad(t, "-1", 0);
+    bad(t, " 1", 0);
+    (u64 v, Err e) = toU64("18446744073709551616");
+    t.expect(e.is(OutOfRange), "one more than a u64");
+    (v, e) = toU64("99999999999999999999");
+    t.expect(e.is(OutOfRange), "much more");
+    (v, e) = toU64("0x10000000000000000");
+    t.expect(e.is(OutOfRange), "in hexadecimal");
+    (v, e) = toU64("99999999999999999999x");
+    t.expect(e.is(BadNumber), "not a number, however long");
+    (u32 small, e) = toU32("4294967295");
+    t.expect(e.ok() && small == 0xFFFFFFFF, "the largest u32");
+    (small, e) = toU32("4294967296");
+    t.expect(e.is(OutOfRange), "one more");
+}
+
+void testSigned(testing.T t) {
+    (s32 v, Err e) = toS32("-2147483648");
+    t.expect(e.ok(), "the smallest");
+    t.equal(v, -2147483648, "the smallest");
+    (v, e) = toS32("2147483647");
+    t.equal(v, 2147483647, "the largest");
+    (v, e) = toS32("2147483648");
+    t.expect(e.is(OutOfRange), "one more");
+    (v, e) = toS32("-2147483649");
+    t.expect(e.is(OutOfRange), "one less");
+    (v, e) = toS32("-0x10");
+    t.equal(v, -16, "in hexadecimal");
+    (v, e) = toS32("-");
+    t.expect(e.is(BadNumber), "only a sign");
+    (s64 w, e) = toS64("-9223372036854775808");
+    t.expect(e.ok() && w < 0 && w == 0 - w, "the smallest s64");
+    (w, e) = toS64("9223372036854775808");
+    t.expect(e.is(OutOfRange), "one more than the largest");
+}

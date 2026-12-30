@@ -417,14 +417,14 @@ The guide's [3.16](action-language-guide.md#316-channels) has all of it.
 
 ### 5.1 The packages
 
-A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is.
+A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io` (tested on the Mac), `strings` and `fmt` (AT 5.2, not tested on the Mac yet); the guide's [2.14](action-language-guide.md#214-the-standard-library).
 
 | Package | What | Needed by |
 |---|---|---|
 | `os` | Files, directories, the environment, the arguments, the exit, running another program, the time, the console mode. The only package with a file for each platform (5.2) | all |
 | `io` | `Reader` and `Writer` interfaces, buffered reading and writing, files as readers and writers, `io.out` and `io.err`, reading a whole file, reading a line | all |
 | `strings` | A growing string (`Builder`), `split`, `trim`, `startsWith`, `endsWith`, `indexOf`, `replace`, `toLower`, `toUpper`; reading numbers (decimal, hexadecimal, binary, with `_`) | all |
-| `fmt` | Writing numbers and strings to a `Builder` or a `Writer`: decimal, hexadecimal with a width, padding, signed values. Overloaded `put`, since Action has no variable arguments: `b.put("r"); b.put(n); b.hex(addr, 8);` | all |
+| `fmt` | Writing numbers and strings to a `Builder` or a `Writer`: decimal, hexadecimal with a width, padding, signed values. Overloaded `put`, since Action has no variable arguments: `b.put("r"); b.put(n); b.hex(addr, 8);`. The calls of a `Builder` are methods, in `strings`; those for any `Writer` are functions, in `fmt` | all |
 | `collections` | `List[T]`, `Map[K, V]`, `Set[T]` (generic types, 4.4), `sort` and `binarySearch` (template functions) | all |
 | `scan` | A character scanner for hand-written lexers: `peek`, `next`, `skipSpace`, `ident`, `number`, positions and line numbers | `pasm`, `action` |
 | `regex` | Regular expressions (AT-721): a subset in the style of RE2, run as a Pike machine, so a match's time grows with the text and never explodes: characters, classes, `.`, `*`, `+`, `?`, `{m,n}`, alternation, groups and captures, anchors; no back-references | `pasm`, `pasm_lint`, the language servers, and the programs to come |
@@ -444,7 +444,7 @@ ParticleMan's own packages (`term`, `text`, `pager`, `roff`) stay where they are
 * **`os`**: what the platform does, and nothing more: a file is a handle with `read`, `write`, `seek` and `close`; a directory is listed by entries.
 * **`io`**: what is built on it, the same on every platform: buffering, readers and writers, lines, whole files.
 
-**Built** (AT 5.1), not tested on the Mac yet: the guide's [2.14](action-language-guide.md#214-the-standard-library) has the calls. It differs from this first sketch:
+**Built** (AT 5.1, 29 December 2026): the guide's [2.14](action-language-guide.md#214-the-standard-library) has the calls. It differs from this first sketch:
 
 * A `File` and a `Dir` are on the heap (AT-766), since a function can't return a record that is on the stack.
 * `run` has no `flags`, and waits. `runWith` also takes the files for the program's input, output and messages. **To come:** flags for `run`, and more in other places of the API (the user's wish, 29 December 2026; the last line of the road in ROADMAP.md).

@@ -1068,6 +1068,9 @@ class FloatLitNode extends AstNode {
 }
 
 class IntLitNode extends AstNode {
+  /// Written `true` or `false`.
+  bool isBool = false;
+
   final int val;
 
   /// The number, when [val] can't hold it: 2^63 and up.
