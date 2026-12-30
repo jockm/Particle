@@ -1,0 +1,194 @@
+package strings;
+
+// Working with texts (road_to_action_tools.md, 5.1; the guide's 2.14). What
+// can't make a text longer changes it in place; what can writes to a Builder.
+// Letters are those of ASCII.
+
+// --------------------------------------------------------- the characters
+
+pub bool isSpace(u8 c) { return c == ' ' || c >= '\t' && c <= '\r'; }
+
+pub bool isDigit(u8 c) { return c >= '0' && c <= '9'; }
+
+pub bool isLetter(u8 c) { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'; }
+
+pub u8 lower(u8 c) {
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+pub u8 upper(u8 c) {
+    if (c >= 'a' && c <= 'z') return c - 32;
+    return c;
+}
+
+// ---------------------------------------------------------------- looking
+
+// Whether part stands at place at of text.
+bool isAt(string text, u32 at, string part) {
+    u32 i = 0;
+    while (part[i] != 0) {
+        if (text[at + i] != part[i]) return false;      // also at text's end
+        i += 1;
+    }
+    return true;
+}
+
+pub bool startsWith(string text, string part) { return isAt(text, 0, part); }
+
+pub bool endsWith(string text, string part) {
+    u32 all = text.len;
+    u32 n = part.len;
+    return n <= all && isAt(text, all - n, part);
+}
+
+/// The place of the first part in text, or -1.
+pub s32 indexOf(string text, string part) { return indexOf(text, part, 0); }
+
+/// The place of the first part in text at from or after it, or -1.
+pub s32 indexOf(string text, string part, u32 from) {
+    u32 n = text.len;
+    for (u32 at : from..n + 1) {
+        if (isAt(text, at, part)) return s32(at);
+    }
+    return -1;
+}
+
+/// The place of the last part in text, or -1.
+pub s32 lastIndexOf(string text, string part) {
+    s32 found = -1;
+    u32 n = text.len;
+    for (u32 at : 0..n + 1) {
+        if (isAt(text, at, part)) found = s32(at);
+    }
+    return found;
+}
+
+pub bool contains(string text, string part) { return indexOf(text, part) >= 0; }
+
+// -------------------------------------------------------- changing in place
+
+/// Takes the spaces, tabs and ends of lines from both ends.
+pub void trim(string text[]) {
+    trimEnd(text);
+    u32 from = 0;
+    while (isSpace(text[from])) from += 1;
+    if (from == 0) return;
+    u32 at = 0;
+    while (text[from + at] != 0) {
+        text[at] = text[from + at];
+        at += 1;
+    }
+    text[at] = 0;
+}
+
+/// Takes them from the end only.
+pub void trimEnd(string text[]) {
+    u32 n = text.len;
+    while (n > 0 && isSpace(text[n - 1])) {
+        n -= 1;
+        text[n] = 0;
+    }
+}
+
+pub void toLower(string text[]) {
+    for (u32 i : 0..text.len) text[i] = lower(text[i]);
+}
+
+pub void toUpper(string text[]) {
+    for (u32 i : 0..text.len) text[i] = upper(text[i]);
+}
+
+// ------------------------------------------------------------ to a Builder
+
+/// Adds text to to, with with in the place of every old.
+pub void replace(Builder to, string text, string old, string with) {
+    u32 n = old.len;
+    u32 at = 0;
+    while (text[at] != 0) {
+        if (n > 0 && isAt(text, at, old)) {
+            to.put(with);
+            at += n;
+        } else {
+            to.putByte(text[at]);
+            at += 1;
+        }
+    }
+}
+
+/// Adds the parts to to, with between between them.
+pub void join(Builder to, ref string parts[], string between) {
+    for (u32 i : 0..parts.len) {
+        if (i > 0) to.put(between);
+        to.put(parts[i]);
+    }
+}
+
+// --------------------------------------------------------------- splitting
+
+/// The parts of text between the separators, as heap strings: "a,,b" has 3,
+/// and "" has 1. To free them: destroyEach(parts); parts.destroyArray();
+pub ref string[] split(string text, string separator) {
+    u32 n = separator.len;
+    u32 count = 1;
+    u32 at = 0;
+    while (n > 0 && text[at] != 0) {
+        if (isAt(text, at, separator)) {
+            count += 1;
+            at += n;
+        } else {
+            at += 1;
+        }
+    }
+    ref string parts[] = string.createArray(count);
+    u32 from = 0;
+    for (u32 i : 0..count) {
+        s32 end = -1;
+        if (i + 1 < count) end = indexOf(text, separator, from);
+        u32 to = text.len;
+        if (end >= 0) to = u32(end);
+        parts[i] = copy(text, from, to);
+        from = to + n;
+    }
+    return parts;
+}
+
+/// The words of text: what stands between spaces, tabs and ends of lines. They
+/// are freed as those of split.
+pub ref string[] words(string text) {
+    u32 count = 0;
+    u32 at = 0;
+    while (true) {
+        while (isSpace(text[at])) at += 1;
+        if (text[at] == 0) break;
+        count += 1;
+        while (text[at] != 0 && !isSpace(text[at])) at += 1;
+    }
+    ref string parts[] = string.createArray(count);
+    at = 0;
+    for (u32 i : 0..count) {
+        while (isSpace(text[at])) at += 1;
+        u32 from = at;
+        while (text[at] != 0 && !isSpace(text[at])) at += 1;
+        parts[i] = copy(text, from, at);
+    }
+    return parts;
+}
+
+/// The characters of text from from up to to, as a heap string. Places after
+/// its end are its end.
+pub string[] copy(string text, u32 from, u32 to) {
+    u32 n = text.len;
+    if (to > n) to = n;
+    if (from > to) from = to;
+    string part[] = string.create(to - from + 1);
+    for (u32 i : 0..to - from) part[i] = text[from + i];
+    return part;
+}
+
+/// Destroys the heap strings of an array, and leaves the array.
+pub void destroyEach(ref string parts[]) {
+    for (u32 i : 0..parts.len) {
+        if (parts[i].exists()) parts[i].destroy();
+    }
+}

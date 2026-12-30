@@ -1897,6 +1897,8 @@ The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<na
 |---|---|
 | `os` | Files, directories, the environment, the arguments, running other programs, the time |
 | `io` | Readers and writers, buffers, lines, whole files, the program's own output |
+| `strings` | A text that grows (`Builder`), looking in texts, changing them, splitting and joining them, reading numbers |
+| `fmt` | Writing numbers and texts to any writer: decimal, hexadecimal, with a width |
 | `testing` | Tests (see [2.13](#213-tests)) |
 
 ```c
@@ -1962,6 +1964,48 @@ void main() {
 - **A `BufReader` keeps its reader**, and a `BufWriter` its writer: `io.BufReader r = io.BufReader.create(from: f);`. After that `f` can't be used, and `r.destroy()` destroys it.
 - **`put` and `putByte` of a `BufWriter` keep an error for `flush`.** Call it at the end, and test it. `destroy` writes what is left too, but can't say whether that worked.
 - `readLine` leaves out the end of the line, `\n` or `\r\n`. When a line doesn't fit, `line` has its start, and the error is an `os.TooLong`; the next call reads the next line.
+
+### `strings`
+
+```c
+strings.Builder b;
+b.put("line ");
+b.put(n);                                // a number, a text or a bool
+b.put(": 0x");
+b.hex(address, 8);
+io.out.line(b.text);
+b.destroy();
+```
+
+| Call | Does |
+|---|---|
+| `b.put(v)`, `b.putByte(c)`, `b.write(bytes)` | Add to a `strings.Builder`. `b.write(text[2..5])` adds a part of a text. |
+| `b.right(v, width)`, `b.left(text, width)`, `b.hex(v, width)`, `b.hexLower(v, width)` | The same as in `fmt`, below. |
+| `b.text`, `b.length()`, `b.clear()` | The text so far, its length, and starting again with the same memory. |
+| `b.take()` | The text as a heap string of its own. The `Builder` is empty after it. |
+| `startsWith`, `endsWith`, `contains` `(text, part)` | `bool` |
+| `indexOf(text, part)`, `indexOf(text, part, from)`, `lastIndexOf(text, part)` | `s32`: the place, or -1. |
+| `trim(s)`, `trimEnd(s)`, `toLower(s)`, `toUpper(s)` | Change the string itself. Letters are those of ASCII. |
+| `replace(b, text, old, with)`, `join(b, parts, between)` | Add the result to a `Builder`. |
+| `split(text, separator)`, `words(text)` | The parts, as `ref string[]`, an array of heap strings. To free it: `strings.destroyEach(parts); parts.destroyArray();` |
+| `copy(text, from, to)` | A part of a text, as a heap string. |
+| `toU32`, `toS32`, `toU64`, `toS64` `(text)` | The number and an `Err`: `123`, `-5`, `0xFF`, `0b1010`, `1_000_000`. The error is a `strings.BadNumber`, with the place `at`, or a `strings.OutOfRange`. |
+| `isSpace`, `isDigit`, `isLetter`, `lower`, `upper`, `digitOf` `(c)` | One character. |
+
+- `b.text` is there after the first `put`, also of `""`. Read it, and don't change it. It is another string after the next `put` that makes it grow, so don't keep it.
+
+### `fmt`
+
+These write to any `io.Writer`: `io.out`, a file, an `io.BufWriter`, a `strings.Builder`.
+
+| Call | Does |
+|---|---|
+| `fmt.put(to, v)` | A number of any integer type in decimal, a text, or `true` or `false`. |
+| `fmt.right(to, v, width)`, `fmt.left(to, text, width)` | At the right or the left of `width` places, filled with spaces. What is longer is written whole. |
+| `fmt.hex(to, v, width)`, `fmt.hexLower(to, v, width)` | In hexadecimal, with zeros before it up to `width` digits. |
+| `fmt.putByte(to, c)` | One character. |
+
+They give no error. A `Builder` has none, and an `io.BufWriter` keeps it for its `flush`: write to a file through one.
 
 ---
 
@@ -2552,7 +2596,10 @@ A lambda is a function value, written where one is expected: given to a variable
 1. The versions that take every argument, with the conversions allowed anywhere, are kept.
 2. If one of them matches every argument's type exactly, it is used. An integer constant matches exactly any integer type it fits.
 3. When several match exactly, an integer constant counts as `s32` (or `u32`, when it is larger than `s32` can hold) to choose between them. So with versions for `u8`, `u32` and `s32`, `twice(10)` uses `twice(s32)`; with only `u8` and `u32`, it is ambiguous.
-4. Otherwise exactly one version must take the arguments. Anything else is an error that lists the versions; convert an argument (`u8(x)`) to say which.
+4. When none matches exactly, the version is used that fits at least as well as every other one in each argument. So `put(Writer to, u8 v)` and not `put(Writer to, u32 v)` is called for a `Builder` and a `u8`: both take the `Builder` as a `Writer`, and only one takes the `u8` as it is.
+5. Anything else is an error that lists the versions; convert an argument (`u8(x)`) to say which.
+
+`true`, `false`, a comparison and what `&&`, `||` and `!` give are a `bool` here: they go to a version that takes one, when there is one.
 
 An overloaded function used as a value is given to a variable, parameter or result of a function type, whose type picks the version: `fn(u8) -> u32 f = twice;`. Anywhere else it is an error. Each version has a label of its own (see [2.4](#24-understanding-the-output)); a name with one version keeps its plain label.
 

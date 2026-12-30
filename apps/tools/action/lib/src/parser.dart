@@ -2287,7 +2287,7 @@ class Parser {
     }
     if (tok.val == 'true' || tok.val == 'false') {
       consume();
-      return IntLitNode(tok.val == 'true' ? 1 : 0);
+      return IntLitNode(tok.val == 'true' ? 1 : 0)..isBool = true;
     }
     if (tok.type == 'STRING') {
       consume();

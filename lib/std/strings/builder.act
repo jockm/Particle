@@ -1,0 +1,110 @@
+package strings;
+
+// A text that grows (the guide's 2.14).
+
+import "github.com/jockm/Particle/lib/std/fmt";
+
+/// A text that grows as it is written to. It is a Writer too, for fmt and io.
+///
+///   strings.Builder b;
+///   b.put("line ");
+///   b.put(n);
+///   io.out.line(b.text);
+///   b.destroy();
+pub type Builder {
+    /// The text so far, to read and not to change. It is there after the
+    /// first call that puts something, "" too.
+    pub string text[];
+    u32 used;
+}
+
+pub void Builder.destroy() {
+    if (this.text.exists()) this.text.destroy();
+    this.used = 0;
+}
+
+/// The number of characters, without counting them.
+pub u32 Builder.length() { return this.used; }
+
+/// Makes the text empty, and keeps its memory.
+pub void Builder.clear() {
+    this.used = 0;
+    if (this.text.exists() && this.text.capacity > 1) this.text[0] = 0;
+}
+
+/// The text as a heap string of its own, for the caller to destroy. The
+/// Builder is empty after it.
+pub string[] Builder.take() {
+    string text[] = this.text;
+    this.text.unset();
+    this.used = 0;
+    if (!text.exists()) text = string.create(1);
+    return text;
+}
+
+// Makes room for more characters, and the end.
+void Builder.room(u32 more) {
+    u32 need = this.used + more + 1;
+    if (!this.text.exists()) {
+        u32 first = 32;
+        if (need > first) first = need;
+        this.text = string.create(first);
+        return;
+    }
+    u32 has = this.text.capacity;
+    if (need <= has) return;
+    if (need < has * 2) need = has * 2;
+    this.text.resize(need);
+}
+
+pub (u32, Err) Builder.write(u8 buf[]) {
+    this.room(buf.len);
+    u32 at = this.used;
+    for (u8 c : buf) {
+        this.text[at] = c;
+        at += 1;
+    }
+    this.used = at;
+    if (at + 1 < this.text.capacity) this.text[at] = 0;
+    return (buf.len, Err.none);
+}
+
+pub void Builder.putByte(u8 c) {
+    this.room(1);
+    this.text[this.used] = c;
+    this.used += 1;
+    if (this.used + 1 < this.text.capacity) this.text[this.used] = 0;
+}
+
+/// Adds a text, a number in decimal, or true or false.
+pub void Builder.put(string text) { (_, _) = this.write(text[..]); }
+pub void Builder.put(bool v) { fmt.put(this, v); }
+pub void Builder.put(u8 v) { fmt.put(this, v); }
+pub void Builder.put(s8 v) { fmt.put(this, v); }
+pub void Builder.put(u16 v) { fmt.put(this, v); }
+pub void Builder.put(s16 v) { fmt.put(this, v); }
+pub void Builder.put(u32 v) { fmt.put(this, v); }
+pub void Builder.put(s32 v) { fmt.put(this, v); }
+pub void Builder.put(u64 v) { fmt.put(this, v); }
+pub void Builder.put(s64 v) { fmt.put(this, v); }
+
+/// Adds a text or a number at the right of width places, with spaces before
+/// it. One that is longer is added whole.
+pub void Builder.right(string text, u32 width) { fmt.right(this, text, width); }
+pub void Builder.right(u8 v, u32 width) { fmt.right(this, v, width); }
+pub void Builder.right(s8 v, u32 width) { fmt.right(this, v, width); }
+pub void Builder.right(u16 v, u32 width) { fmt.right(this, v, width); }
+pub void Builder.right(s16 v, u32 width) { fmt.right(this, v, width); }
+pub void Builder.right(u32 v, u32 width) { fmt.right(this, v, width); }
+pub void Builder.right(s32 v, u32 width) { fmt.right(this, v, width); }
+pub void Builder.right(u64 v, u32 width) { fmt.right(this, v, width); }
+pub void Builder.right(s64 v, u32 width) { fmt.right(this, v, width); }
+
+/// Adds a text at the left of width places, with spaces after it.
+pub void Builder.left(string text, u32 width) { fmt.left(this, text, width); }
+
+/// Adds a number in hexadecimal, with 0s before it up to width digits.
+pub void Builder.hex(u64 v, u32 width) { fmt.hex(this, v, width); }
+
+/// The same, with small letters.
+pub void Builder.hexLower(u64 v, u32 width) { fmt.hexLower(this, v, width); }

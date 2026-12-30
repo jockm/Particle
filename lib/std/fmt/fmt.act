@@ -1,0 +1,131 @@
+package fmt;
+
+// Writing numbers and texts to a Writer: a strings.Builder, an io.BufWriter,
+// io.out, an os.File (road_to_action_tools.md, 5.1; the guide's 2.14).
+//
+//   fmt.put(io.out, count);
+//   fmt.hex(io.out, address, 8);
+//
+// These give no error: a Builder has none, an io.BufWriter keeps it for its
+// flush, and io.out forgets it. Write to a file through an io.BufWriter.
+
+import "github.com/jockm/Particle/lib/std/io";
+
+const u32 Digits = 20;          // the most that a u64 has
+
+// Puts the digits of v at the end of buf, and gives the place of the first.
+u32 decimal(u8 buf[], u64 v) {
+    u32 at = buf.len;
+    while (v > 0xFFFFFFFF) {    // dividing 64 bits is slow on Particle
+        at -= 1;
+        buf[at] = u8('0' + v % 10);
+        v = v / 10;
+    }
+    u32 low = u32(v);
+    while (low >= 10) {
+        at -= 1;
+        buf[at] = u8('0' + low % 10);
+        low = low / 10;
+    }
+    at -= 1;
+    buf[at] = u8('0' + low);
+    return at;
+}
+
+// v without its sign: the smallest s64 too.
+u64 size(s64 v) {
+    if (v < 0) return 0 - u64(v);
+    return u64(v);
+}
+
+void number(io.Writer to, bool minus, u64 v, u32 width) {
+    u8 buf[Digits + 1];
+    u32 at = decimal(buf, v);
+    if (minus) {
+        at -= 1;
+        buf[at] = '-';
+    }
+    spaces(to, buf.len - at, width);
+    _ = io.writeAll(to, buf[at..]);
+}
+
+// What is missing to width.
+void spaces(io.Writer to, u32 used, u32 width) {
+    u8 space[1] = {' '};
+    while (used < width) {
+        _ = io.writeAll(to, space);
+        used += 1;
+    }
+}
+
+// ------------------------------------------------------------ as it is
+
+/// Writes a text, a number in decimal, or true or false.
+pub void put(io.Writer to, string text) { _ = io.put(to, text); }
+
+pub void put(io.Writer to, bool v) {
+    if (v) put(to, "true");
+    else put(to, "false");
+}
+
+pub void put(io.Writer to, u8 v) { number(to, false, v, 0); }
+pub void put(io.Writer to, u16 v) { number(to, false, v, 0); }
+pub void put(io.Writer to, u32 v) { number(to, false, v, 0); }
+pub void put(io.Writer to, u64 v) { number(to, false, v, 0); }
+pub void put(io.Writer to, s8 v) { number(to, v < 0, size(v), 0); }
+pub void put(io.Writer to, s16 v) { number(to, v < 0, size(v), 0); }
+pub void put(io.Writer to, s32 v) { number(to, v < 0, size(v), 0); }
+pub void put(io.Writer to, s64 v) { number(to, v < 0, size(v), 0); }
+
+pub void putByte(io.Writer to, u8 c) {
+    u8 one[1];
+    one[0] = c;
+    _ = io.writeAll(to, one);
+}
+
+// ---------------------------------------------------------- with a width
+
+/// Writes a number or a text at the right of width places, with spaces before
+/// it. One that is longer is written whole.
+pub void right(io.Writer to, string text, u32 width) {
+    spaces(to, text.len, width);
+    put(to, text);
+}
+
+pub void right(io.Writer to, u8 v, u32 width) { number(to, false, v, width); }
+pub void right(io.Writer to, u16 v, u32 width) { number(to, false, v, width); }
+pub void right(io.Writer to, u32 v, u32 width) { number(to, false, v, width); }
+pub void right(io.Writer to, u64 v, u32 width) { number(to, false, v, width); }
+pub void right(io.Writer to, s8 v, u32 width) { number(to, v < 0, size(v), width); }
+pub void right(io.Writer to, s16 v, u32 width) { number(to, v < 0, size(v), width); }
+pub void right(io.Writer to, s32 v, u32 width) { number(to, v < 0, size(v), width); }
+pub void right(io.Writer to, s64 v, u32 width) { number(to, v < 0, size(v), width); }
+
+/// Writes a text at the left of width places, with spaces after it.
+pub void left(io.Writer to, string text, u32 width) {
+    put(to, text);
+    spaces(to, text.len, width);
+}
+
+/// Writes a number in hexadecimal, with 0s before it up to width digits.
+pub void hex(io.Writer to, u64 v, u32 width) { inHex(to, v, width, 'A'); }
+
+/// The same, with small letters.
+pub void hexLower(io.Writer to, u64 v, u32 width) { inHex(to, v, width, 'a'); }
+
+void inHex(io.Writer to, u64 v, u32 width, u8 ten) {
+    u8 buf[16];
+    u32 at = buf.len;
+    while (width > buf.len) {
+        putByte(to, '0');
+        width -= 1;
+    }
+    while (at == buf.len || v != 0 || buf.len - at < width) {
+        u32 digit = u32(v & 15);
+        at -= 1;
+        if (digit < 10) buf[at] = u8('0' + digit);
+        else buf[at] = u8(ten + digit - 10);
+        v = v >> 4;
+    }
+    _ = io.writeAll(to, buf[at..]);
+}

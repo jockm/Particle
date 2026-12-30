@@ -1,10 +1,10 @@
-# Active Step: AT 5.1, `os` and `io`
+# Active Step: AT 5.2, `strings` and `fmt`
 
 Phase 5 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5; AT-709, AT-718).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`lib/std/os` (files, directories, the environment, running a program, the time) and `lib/std/io` (readers, writers, lines, whole files) on macOS and Linux, with tests that `action test --target llvm` runs.
+`lib/std/strings` (a `Builder`, looking, changing, splitting, reading numbers) and `lib/std/fmt` (numbers and texts to any writer), on both targets.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,11 +15,9 @@ The other steps are in ROADMAP.md.
 - Questions: the Road to Action Tools' continue at AT-767, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] AT-765, AT-766
-- [x] `os`, for macOS and Linux and for bare Particle; a package's C file is compiled and linked by `action` and `llbuild`
-- [x] `io`
-- [x] Tests in Action, `make test-std`; the guide (2.14)
-- [x] A fault found on the way: a string given as bytes (`u8 b[]`), and slices of strings (apps/act/test_string_bytes.act)
+- [x] `fmt`, `strings`, and their tests
+- [x] Which version of a function is called when none fits exactly, and `true`, `false` and comparisons as a `bool` (the guide's 3.7; apps/act/test_overload_fit.act)
+- [x] The guide (2.14)
 - [ ] The tests on the Mac
 
 ## Current State / Blockers
