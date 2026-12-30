@@ -1634,14 +1634,38 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final newPtr = [
       for (var k = 0; k < 6; k++) ptrAdds[k] & exStepOH[k].replicate(32),
     ].reduce((a, b) => a | b).named('newPtr');
-    // The address's window and I/O checks, made on each candidate beside
-    // the adds and picked after, not after the pick
+    // The address's window, I/O, and NI checks, computed directly from
+    // valA against constant-shifted bounds in parallel with ptrAdds (0 adder
+    // delay on m1InWin, m1Io, and m1NiR).
+    const ptrSteps = [1, 2, 4, -1, -2, -4];
     Logic isIo(Logic a) => a.getRange(28, 32).eq(Const(0xF, width: 4));
-    Logic checkEff(Logic Function(Logic) f) => mux<Logic>(
-        exPtr & exPre,
-        [for (var k = 0; k < 6; k++) f(ptrAdds[k]) & exStepOH[k]]
-            .reduce((a, b) => a | b),
-        f(valA));
+    Logic inRangeShifted(Logic a, int lo, int hi, int step) {
+      final loS = (lo - step) & 0xFFFFFFFF;
+      final hiS = (hi - step) & 0xFFFFFFFF;
+      return loS <= hiS
+          ? a.gte(c32(loS)) & a.lte(c32(hiS))
+          : a.gte(c32(loS)) | a.lte(c32(hiS));
+    }
+    Logic checkEffPre(Logic Function(Logic) base, Logic Function(Logic, int) shifted) =>
+        mux<Logic>(
+            exPtr & exPre,
+            [
+              for (var k = 0; k < ptrSteps.length; k++)
+                shifted(valA, ptrSteps[k]) & exStepOH[k],
+            ].reduce((a, b) => a | b),
+            base(valA));
+    Logic checkEqK(int k) => checkEffPre(
+          (a) => a.eq(c32(k)),
+          (a, step) => a.eq(c32((k - step) & 0xFFFFFFFF)),
+        );
+    Logic checkInWinEff() => checkEffPre(
+          inWindow,
+          (a, step) => inRangeShifted(a, trapBase, config.imemBytes - 1, step),
+        );
+    Logic checkIsIoEff() => checkEffPre(
+          isIo,
+          (a, step) => inRangeShifted(a, 0xF0000000, 0xFFFFFFFF, step),
+        );
     final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
     // A store's lanes and mask (586a). A store through Rr == Rl stores the
     // new pointer (554f)
@@ -2333,20 +2357,27 @@ extension ParticleDeepBuild on ParticleGhzCore {
           f3PredSlot < f2PredSlot,
         ],
         // The predicted targets: emptied by a redirect; ID takes the oldest,
-        // fetch adds one
-        for (var k = 0; k < pqN; k++)
+        // fetch adds one. Keep rValid out of pqCount subtract/compare paths.
+        final pqNextBase =
+            (pqCount - mux<Logic>(pqPop, Const(1, width: 3), Const(0, width: 3)))
+                .named('pqNextBase');
+        for (var k = 0; k < pqN; k++) {
+          final shiftVal =
+              mux<Logic>(pqPop, k + 1 < pqN ? pq[k + 1] : pq[k], pq[k]);
+          final normalVal = mux<Logic>(
+              fPredict & pqNextBase.eq(Const(k, width: 3)), fPredHw, shiftVal);
           pq[k] <
-              mux<Logic>(
-                  fPredict &
-                      mux<Logic>(rValid, Const(0, width: 3),
-                              pqCount - mux<Logic>(pqPop, Const(1, width: 3), Const(0, width: 3)))
-                          .eq(Const(k, width: 3)),
-                  fPredHw,
-                  mux<Logic>(pqPop & ~rValid, k + 1 < pqN ? pq[k + 1] : pq[k], pq[k])),
+              (k == 0
+                  ? mux<Logic>(
+                      rValid, mux<Logic>(fPredict, fPredHw, pq[k]), normalVal)
+                  : mux<Logic>(rValid, pq[k], normalVal));
+        }
         pqCount <
-            mux<Logic>(rValid, Const(0, width: 3),
-                    pqCount - mux<Logic>(pqPop, Const(1, width: 3), Const(0, width: 3))) +
+            mux<Logic>(
+                rValid,
                 mux<Logic>(fPredict, Const(1, width: 3), Const(0, width: 3)),
+                pqNextBase +
+                    mux<Logic>(fPredict, Const(1, width: 3), Const(0, width: 3)));
       ],
       If(fetchIssue, then: [
         // Predicted (582): on at the target (a +2 one fetches its word and
@@ -2573,11 +2604,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
         m1ShMask < exShMask,
         m1ShFill < exShFill,
         m1LateKind < exLateKind,
-        m1InWin < checkEff(inWindow),
-        m1Io < checkEff(isIo),
+        m1InWin < checkInWinEff(),
+        m1Io < checkIsIoEff(),
         m1NiR < [
-          checkEff((a) => a.eq(c32(0xFFFFFF08))),
-          checkEff((a) => a.eq(c32(0xFFFFFF04))),
+          checkEqK(0xFFFFFF08),
+          checkEqK(0xFFFFFF04),
         ].concat(),
         m1LateLo < regLo.sum,
         m1LateC < regLo.carry,
