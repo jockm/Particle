@@ -612,6 +612,8 @@ class CodeGen extends Checker {
             emit('.word   0x${(v >> 32).toRadixString(16).padLeft(8, '0').toUpperCase()}', 'The high word');
           } else if (fnTypes.containsKey(cleanT) && !d.isPtr && init is VarAccessNode) {
             emit('.word   _${init.name}', "Function '${sourceName(init.name)}'");
+          } else if (_f32Init(d) case final bits?) {
+            emit('.word   0x${bits.toRadixString(16).padLeft(8, '0').toUpperCase()}', 'An f32');
           } else if (init is IntLitNode) {
             emit('.word   ${init.val}');
           } else if (init != null) {
@@ -666,10 +668,12 @@ class CodeGen extends Checker {
       asm.removeRange(codeEnd, asm.length);
       asm.insertAll(functionStarts.lastWhere((at) => at <= codeEnd ~/ 2), data);
     }
-    if (_uses64Routines) {
+    // What only a function that was left out calls is left out too
+    bool called(String routine) => dropped == 0 || asm.any((l) => l.startsWith('    RCALL   $routine'));
+    if (_uses64Routines && called('_i64_')) {
       asm.add('.include "lib/int64.asm"\n');
     }
-    if (_usesFloat32Routines) {
+    if (_usesFloat32Routines && called('__f')) {
       asm.add('.include "lib/float32.asm"\n');
     }
     if (!_pic) {
@@ -850,7 +854,7 @@ class CodeGen extends Checker {
       final v = _constExact(init).value;
       return v == BigInt.zero ? null : v;
     }
-    final v = init is IntLitNode ? init.val : _evalConstExpr(init);
+    final v = _f32Init(d) ?? (init is IntLitNode ? init.val : _evalConstExpr(init));
     return v == 0 ? null : v;
   }
 
@@ -1818,6 +1822,13 @@ class CodeGen extends Checker {
       for (final r in kept) {
         emit('PUSH32  R$r');
       }
+      if (hardFloat) {
+        // An f32 operation of the interrupted code may be half done
+        for (final f in _floatScratch) {
+          emit('FMV.X.W R1, F$f');
+          emit('PUSH32  R1');
+        }
+      }
       emit('LDIS    R1, NI_MBOX_VALUE');
       emit('LD32    R1, (R1)', 'The value');
       emit('LDIS    R2, NI_MBOX_SOURCE');
@@ -1825,6 +1836,12 @@ class CodeGen extends Checker {
       emit('LDI     R3, 0xFF');
       emit('AND     R2, R3', 'The core that sent it');
       emit('RCALL   _$handler');
+      if (hardFloat) {
+        for (final f in _floatScratch.reversed) {
+          emit('POP32   R1');
+          emit('FMV.W.X F$f, R1');
+        }
+      }
       for (final r in kept.reversed) {
         emit('POP32   R$r');
       }

@@ -230,7 +230,10 @@ extension _InlineSmall on CodeGen {
       CallNode() => CallNode(e.name, [for (final a in e.args) s(a)]),
       _ => e,
     };
-    if (!identical(out, e)) out.loc ??= e.loc;
+    if (!identical(out, e)) {
+      out.loc ??= e.loc;
+      if (e is! VarAccessNode) out.asFloat = e.asFloat;
+    }
     return out;
   }
 

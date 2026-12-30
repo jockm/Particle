@@ -585,6 +585,8 @@ extension _NameRules on Checker {
     } on CompileError {
       // Not a constant
     }
+    final f = a is BinaryOpNode || a is UnaryOpNode ? _floatTypeOf(a) : null;
+    if (f != null) return f == 'float' ? 'f64' : f;
     final t = _typeOrNull(a);
     return t is String && t.isNotEmpty ? sourceName(t) : '?';
   }
@@ -623,7 +625,9 @@ extension _NameRules on Checker {
         // Not a constant: its type decides
       }
     }
-    final at = constType ?? _typeOrNull(arg);
+    // Arithmetic on f32 or f64 values has their type
+    final ft = constType == null && (arg is BinaryOpNode || arg is UnaryOpNode) ? _floatTypeOf(arg) : null;
+    final at = constType ?? (ft == 'float' ? 'f64' : ft) ?? _typeOrNull(arg);
     if (at is! String || at.isEmpty) return (1, 0);
     if (p.isOpen) {
       return (at == pt || (pt == 'u8' && at == 'string') ? 2 : 0, 0);
@@ -632,6 +636,8 @@ extension _NameRules on Checker {
       if (at == pt) return (2, 0);
       return (_intTypes.contains(at) ? 1 : 0, 0);
     }
+    // A constant such as 1.5 is an f64 first, and fits an f32 too
+    if (pt == 'f32' && at == 'f64' && _floatTypeOf(arg) == 'float') return (1, 0);
     if (pt == 'f32' || pt == 'f64') return (at == pt ? 2 : 0, 0);
     if (fnTypes.containsKey(pt)) return (at == pt ? 2 : (at.startsWith('fn_') || fnTypes.containsKey(at) ? 1 : 0), 0);
     if (at != pt && _isInterface(pt) && !p.isPtr && _fits(at, pt)) return (1, 0);

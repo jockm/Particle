@@ -12,7 +12,12 @@ extension _ConstEmit on CodeGen {
       return false;
     }
     final c = _tryConst(expr);
-    if (c == null) return false;
+    if (c == null) {
+      final f = expr is MemberAccessNode ? null : _tryFloatConst(expr);
+      if (f == null) return false;
+      _emitF32Lit(f.$1, targetReg);
+      return true;
+    }
     emitImmediate(targetReg, _bits32(c.value));
     return true;
   }

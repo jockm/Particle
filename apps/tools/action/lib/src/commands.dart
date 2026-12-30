@@ -84,6 +84,8 @@ for Particle:
                         library, driver or os (action --help)
   --stack-top ADDR      the first stack pointer (default 0x00010000)
   --process NAME        the image that spawn starts for process NAME
+  --float soft|hard     f32 with the routines of lib/float32.asm (soft, the
+                        default) or with the core's FPU; run: in a psim with one
   --symbols FILE        write the assembler's symbols to FILE
   --debug               run: in psim's debugger
   --base ADDR           run: psim --base
@@ -276,7 +278,7 @@ final _networkLine = RegExp(r'^\s*network\s+[A-Za-z_][A-Za-z0-9_]*\s*\{', multiL
 
 const _particleOnly = {
   '--format', '--type', '--stack-top', '--process', '--symbols', '--base', '--no-exit-on-reset',
-  '--max-cycles',
+  '--max-cycles', '--float',
 };
 const _llvmOnly = {'-O1', '-O2', '-O3', '-Os', '-l', '-L', '-g', '-g0', '--emit-llvm'};
 /// Where the stack of a test program starts on Particle: 1 MB of memory.
@@ -310,6 +312,9 @@ class _Build {
 
   String? target, output, format, type, process, symbols, base, maxCycles;
   int? stackTop;
+
+  /// `--float=hard`: the core has an FPU, and psim's gets one.
+  bool hardFloat = false;
   var optimise = '-O0';
   final includes = <String>[], defines = <String>[], link = <String>[], programArgs = <String>[];
   var bounds = true, references = true, debugInfo = true, verbose = false, help = false;
@@ -420,6 +425,8 @@ class _Build {
           type = a.type ?? type;
           stackTop = a.stackTop ?? stackTop;
           process = a.process ?? process;
+        case '--float':
+          hardFloat = parseArgs([word, value(), 'x.act']).hardFloat;
         case '--symbols':
           symbols = value();
         case '--base':
@@ -451,7 +458,7 @@ class _Build {
 
   static const _takesValue = {
     '--target', '--output', '--include', '--include-dir', '--define', '--format', '--type', '--stack-top',
-    '--process', '--symbols', '--base', '--max-cycles',
+    '--process', '--symbols', '--base', '--max-cycles', '--float',
   };
 
   void _input(String name) {
@@ -511,6 +518,7 @@ class _Build {
       type: type ?? outputTypes.first,
       core: core,
       process: process,
+      hardFloat: hardFloat,
       tests: tests,
       overlays: overlays);
 
@@ -587,6 +595,7 @@ class _Build {
       if (base != null) ...['--base', base!],
       if (maxCycles != null) ...['--max-cycles', maxCycles!],
       if (given.contains('--no-exit-on-reset')) '--no-exit-on-reset',
+      if (hardFloat) '--fpu32',
     ];
     _say('Running: psim ${args.join(' ')}');
     return _start(_tool('psim', 'psim'), args);
@@ -608,7 +617,7 @@ class _Build {
     final path = p.withoutExtension(to), cluster = '$path.json';
     _folderOf(cluster);
     final cores = writeNetworkCluster(act, cluster,
-        options: CompileOptions(includeDirs: _allIncludes, defines: [...defines, ..._targetDefines(null)]));
+        options: CompileOptions(includeDirs: _allIncludes, hardFloat: hardFloat, defines: [...defines, ..._targetDefines(null)]));
     for (final core in cores) {
       final text = p.join('build', '$stem.core$core.asm');
       _say('Compiling: ${act.join(' ')}, core $core -> $text');
@@ -784,7 +793,7 @@ extension on _Build {
       while (memory < (stackTop ?? 0)) {
         memory *= 2;
       }
-      args = [image, '--mem-size', '$memory', '--max-cycles', maxCycles ?? '100000000'];
+      args = [image, '--mem-size', '$memory', '--max-cycles', maxCycles ?? '100000000', if (hardFloat) '--fpu32'];
     }
     if (exec case final command?) {
       args = [...command.skip(1), target == 'llvm' ? program : args.first];

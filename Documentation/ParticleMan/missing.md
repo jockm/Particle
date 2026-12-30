@@ -26,6 +26,8 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | An environment for each program. There is one for the whole system, of 512 bytes. | `os.getEnv` (AT 6.1) | - |
 | Flags for `os.run`: to run in the background, or in a window. | the user (29 December 2026) | the end of the Road to Action Tools |
 | More programs than workers: each needs a core of its own. | the tests of `os.run` (AT 6.1) | - |
+| A check that a program made with `--float hard` runs on a core with an FPU. Without one it stops with a fault. | `f32` (AT 6.2b) | - |
+| A program finds the FPU's flags and rounding (`FPCSR`) as the last program on the worker left them. The compiler's own code doesn't depend on the flags. | `f32` (AT 6.2b) | - |
 | Protection between programs, and preemption. | boot_and_memory.md 5.4 | ROADMAP, the phase 12 backlog |
 
 ## Time and the network

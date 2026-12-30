@@ -24,7 +24,8 @@ bool near(f32 got, f32 want, f32 tol) {
     return math.abs(got - want) <= tol;
 }
 
-u32 main() {
+// 0, or the number of the check that failed
+u32 check() {
     if (!math.isNaN(math.nan())) { return 1; }
     if (!math.isInf(math.inf())) { return 2; }
     if (!math.isInf(math.negInf())) { return 3; }
@@ -82,4 +83,9 @@ u32 main() {
     if (!out.text.equals("nan")) { return 34; }
 
     return 0;
+}
+
+void main() {
+    if (check() != 0) { trap(15); }
+    trap(0);
 }

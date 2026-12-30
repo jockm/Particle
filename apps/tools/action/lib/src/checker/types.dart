@@ -174,7 +174,7 @@ extension _TypeRules on Checker {
       expr = expr.innerExpr;
     }
     if (expr is VarAccessNode) {
-      if (funcSignatures.containsKey(expr.name)) {
+      if (funcSignatures.containsKey(expr.name) && !_isVariableInScope(expr.name)) {
         return ('fn_${expr.name}', false);
       }
       final info = typeOf(expr.name);

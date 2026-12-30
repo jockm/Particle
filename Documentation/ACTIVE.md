@@ -1,10 +1,10 @@
-# Active Step: AT 6.2, `particleman` gives `Err`
+# Active Step: AT 6.2b, `f32` from `main`
 
-Phase 6 of the Road to Action Tools (PM-755; road_to_action_tools.md, 4.2; AT-770).
+Phase 6 of the Road to Action Tools (asked for on 30 December 2026). What `main` did is in Archived/road_to_fpu.md.
 The other steps are in ROADMAP.md.
 
 ## Goal
-Every call of the `particleman` package that can fail gives an `Err` of the `os` package's kinds, and every program, the shell and the `log` monitor use it.
+`particleman` has all of `main`, and `f32` works in the tools, the libraries and ParticleMan as the integer types do.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,10 +15,11 @@ Every call of the `particleman` package that can fail gives an `Err` of the `os`
 - Questions: the Road to Action Tools' continue at AT-771, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] The package, `text`, `term`, the shell, `log`, the programs and the test programs
-- [x] New kinds: `os.IsDirectory`, `os.ReadOnly` (everywhere), `os.NoAnswer` (ParticleMan)
-- [x] The compiler leaves out the functions of imported packages that nothing uses
-- [x] What ParticleMan lacks: ParticleMan/missing.md. Add to it when something turns up
+- [x] Merge `main`
+- [x] `--float soft|hard` for `action build`, `run` and `test`, and for networks
+- [x] The faults found: very small results in `lib/float32.asm`, integer constants given to an `f32`, constants worked out differently on the two targets, `fmt.fixed` and `strings.toF32`
+- [x] A program pays for `lib/float32.asm` and `lib/int64.asm` only when it uses them
+- [x] `make test-f32`, and unit tests
 - [ ] The tests on the Mac
 
 ## Current State / Blockers

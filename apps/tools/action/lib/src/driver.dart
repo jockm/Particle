@@ -782,7 +782,7 @@ List<int> writeNetworkCluster(List<String> sources, String clusterPath,
   final plan = planNetwork(program, options.cluster ?? _clusterOf(sources));
   if (plan == null) throw CompileError('--cluster: the program has no network');
   final stem = p.withoutExtension(p.basename(clusterPath));
-  File(clusterPath).writeAsStringSync(plan.clusterJson(stem));
+  File(clusterPath).writeAsStringSync(plan.clusterJson(stem, fpu: options.hardFloat));
   return [for (final c in plan.cores) c.core];
 }
 

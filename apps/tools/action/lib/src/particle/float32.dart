@@ -16,6 +16,10 @@ part of '../compiler.dart';
 //                           native XTRA FPU32 instructions, and moves the
 //                           result back with FMV.X.W (no soft-float library).
 
+/// The registers that an operation of `--float=hard` uses. Nothing is in them
+/// between operations, so a call or a change of task keeps nothing of the FPU.
+const _floatScratch = [1, 2];
+
 extension _Float32 on CodeGen {
   /// Packs a Dart double into an unsigned 32-bit IEEE 754 binary32 pattern.
   int _f32Bits(double v) {
@@ -23,10 +27,17 @@ extension _Float32 on CodeGen {
     return bd.getUint32(0, Endian.little);
   }
 
+  /// The starting value of an `f32` global as its bits; null for another type.
+  int? _f32Init(VarDeclNode d) {
+    final init = d.initExpr;
+    if (init == null || d.isPtr || cleanName(d.typeName) != 'f32') return null;
+    return _f32Bits(_tryFloatConst(init)?.$1 ?? _constExact(init).value.toDouble());
+  }
+
   /// Whether [e] is an f32 expression (literal, float constant, float variable,
   /// float conversion, or arithmetic on floats).
   bool _isF32(AstNode e) {
-    if (e is FloatLitNode) return true;
+    if (e is FloatLitNode || e.asFloat != null) return true;
     if (e is ConvertNode) return cleanName(e.typeName) == 'f32';
     if (e is UnaryOpNode && e.op == '-') return _isF32(e.operand);
     if (e is BinaryOpNode && !e.identity) {

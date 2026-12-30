@@ -417,7 +417,7 @@ The guide's [3.16](action-language-guide.md#316-channels) has all of it.
 
 ### 5.1 The packages
 
-A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io`, `strings`, `fmt`, `collections`, `path`, `flag`, `glob`, `scan`, `regex`, `json`, `sha256` (all tested on the Mac), and `os` on ParticleMan (AT 6.1, tested on the Mac); the guide's [2.14](action-language-guide.md#214-the-standard-library).
+A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io`, `strings`, `fmt`, `collections`, `path`, `flag`, `glob`, `scan`, `regex`, `json`, `sha256` (all tested on the Mac), `os` on ParticleMan (AT 6.1, tested on the Mac), and `math` (from `main`, AT 6.2b); the guide's [2.14](action-language-guide.md#214-the-standard-library).
 
 | Package | What | Needed by |
 |---|---|---|

@@ -285,6 +285,8 @@ extension _ConstRules on Checker {
       throw CompileError('division by zero');
     }
     if ((l == null) == (r == null)) return;
+    // With an f32 or f64 the constant is one too
+    if (_floatTypeOf(l == null ? expr.left : expr.right) != null) return;
     if (l != null && l.type == null) {
       _requireConstFits(l, _operandType(expr.right), "operand of '$op'");
     } else if (r != null && r.type == null) {

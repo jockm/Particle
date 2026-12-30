@@ -1471,7 +1471,7 @@ test-particleman-hdl-unit:
 # Action's standard library: the tests of the packages in lib/std
 # ------------------------------------------------------------------------------
 
-.PHONY: test-std test-std-particleman
+.PHONY: test-std test-std-particleman test-f32
 test-std: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
 	@echo "==> Testing lib/std on Particle (psim)..."
 	@$(ACTION_BIN) test --target particle './lib/std/...'
@@ -1479,6 +1479,32 @@ test-std: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
 	@$(ACTION_BIN) test --target llvm './lib/std/...'
 	@$(DOT_CLEAN_CMD)
 	@echo "==> [PASS] The tests of lib/std passed on Particle and on this computer."
+
+# f32: the routines of lib/float32.asm and the FPU (apps/asm/fpu), the programs
+# in apps/act/fpu, and lib/std again with the FPU. --float soft is test-std's.
+F32_BUILD_DIR := $(BUILD_DIR)/f32
+
+test-f32: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
+	@mkdir -p $(F32_BUILD_DIR)
+	@for t in float32_soft_test fpu32_hw_test; do \
+		echo "==> $$t"; \
+		$(PASM_BIN) apps/asm/fpu/$$t.asm -I lib -I . -o $(F32_BUILD_DIR)/$$t.bin > /dev/null \
+			&& $(PSIM) --fpu32 --fpu32-fma $(F32_BUILD_DIR)/$$t.bin || { echo "[FAIL] $$t"; exit 1; }; \
+	done
+	@for f in soft hard; do for t in test_f32 test_math; do \
+		echo "==> $$t with --float $$f"; \
+		$(ACTION_BIN) run --float $$f apps/act/fpu/$$t.act || { echo "[FAIL] $$t with --float $$f"; exit 1; }; \
+	done; done
+	@for f in soft hard; do \
+		echo "==> apps/act/fpu/tests with --float $$f"; \
+		$(ACTION_BIN) test --target particle --float $$f ./apps/act/fpu/tests || exit 1; \
+	done
+	@echo "==> apps/act/fpu/tests on this computer"
+	@$(ACTION_BIN) test --target llvm ./apps/act/fpu/tests
+	@echo "==> lib/std with --float hard"
+	@$(ACTION_BIN) test --target particle --float hard './lib/std/...'
+	@$(DOT_CLEAN_CMD)
+	@echo "[PASS] f32 with the routines and with the FPU"
 
 # The same tests on ParticleMan (AT-769): each package's tests are a ParticleMan
 # program, which exec_program.py runs in psim, with a thinsrv for its files.
