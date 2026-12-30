@@ -66,6 +66,7 @@ particle/
 │   ├── alloc.asm                      # Heap allocator
 │   ├── int64.asm                      # 64-bit division and shifts
 │   ├── integer.act, string.act        # The Action prelude: Integer and string methods
+│   ├── std/                           # Action's standard library (so far: testing)
 │   ├── protokernel/                   # The protokernel package
 │   ├── particleman/                   # The packages ParticleMan's programs use
 │   └── *.act                          # Other Action libraries
@@ -144,6 +145,10 @@ build/tools/psim build/helloworld.bin          # add -d for the p4db debugger
 make compiler-tests                    # Action compiler, language server and test programs
 make test                              # hardware and simulator tests
 ```
+
+A package's own tests are in its files ending `_test.act`:
+`build/tools/action test FOLDER` runs them in the simulator, and on this computer
+with `--target llvm` (guide, 2.13).
 
 ### 4. Build Action Programs for Your Computer (LLVM)
 
