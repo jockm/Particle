@@ -1,0 +1,89 @@
+// Inline methods are put in place of their calls, and have code of their own
+// where something needs it; methods on a string written in place (AT 3.6)
+
+import "string.act";
+
+type Size {
+    u32 w;
+    u32 h;
+}
+
+type Box {
+    u8 tag;
+    Size;
+    ref Size far;
+    Size many[2];
+}
+
+type Fn = fn(u32) -> u32;
+type SizeFn = fn(Size, u32) -> u32;
+
+u32 calls = 0;
+
+inline u32 Size.area() { return this.w * this.h; }
+inline void Size.grow(u32 by) {
+    if (by == 0) return;
+    u32 more = by;
+    this.w += more;
+    this.h += more;
+}
+inline u32 Size.scaled(u32 k, u64 big) {
+    u32 t = this.area() * k;            // another inline method
+    return t + u32(big >> 32);
+}
+inline u32 Size.sum(u32 n) {            // it calls itself
+    if (n == 0) return this.w;
+    return this.sum(n - 1) + 1;
+}
+static inline u32 Size.two(u32 k) { return k * 2; }
+inline u32 twice(u32 k) { return k * 2; }
+inline bool string.starts(u8 c) { return this[0] == c; }
+Fn doubled = twice;
+
+u32 next() { calls++; return calls; }
+Size make(u32 w) { return Size.create(w: w, h: 2); }
+u32 byRef(Size s, u32 more) {
+    u32 w = 100;                        // not the method's 'this.w'
+    s.grow(more);
+    return s.area() + w;
+}
+
+u32 bytes(u8 list[]) { return list.len * 100 + list[0]; }
+u32 room(string text[]) { return text.capacity; }
+
+void main() {
+    Size s = {w: 3, h: 4};
+    if (s.area() != 12) trap(15);
+    s.grow(0);
+    s.grow(next());
+    if (s.w != 4 || s.h != 5 || calls != 1) trap(15);
+    if (s.scaled(2, 0x700000000) != 47) trap(15);
+    if (s.sum(3) != 7) trap(15);
+    if (byRef(s, 1) != 130 || s.w != 5) trap(15);
+
+    // Of an embedded type, a stored reference and an element
+    Box b = {tag: 1, w: 2, h: 3, far: Size.create(w: 6, h: 7)};
+    b.grow(1);
+    if (b.area() != 12 || b.tag != 1) trap(15);
+    b.far.grow(2);
+    if (b.far.area() != 72) trap(15);
+    b.many[next() - 1].grow(9);
+    if (b.many[1].area() != 81 || b.many[0].w != 0 || calls != 2) trap(15);
+    u32 at = 1;
+    if (b.many[at].area() + b.far.area() != 153) trap(15);
+
+    // As function values
+    Fn f = twice;
+    SizeFn g = Size.sum;
+    if (f(4) != 8 || doubled(5) != 10 || g(s, 2) != 7 || Size.two(3) != 6) trap(15);
+
+    // A string written in place
+    string t[8] = "abc";
+    if ("abc".hash() != t.hash() || !"abc".equals(t) || "abd".equals(t)) trap(15);
+    if ("hello".find('l') != 2 || "abc".compare("abd") >= 0) trap(15);
+    if (!"xyz".starts('x') || !t.starts('a') || "xyz".starts('y')) trap(15);
+    if ("four".len != 4 || "four".capacity != 5 || "four"[1] != 'o') trap(15);
+    if (bytes("four") != 400 + 'f' || room("four") != 5) trap(15);
+    if (bytes("four"[1..3]) != 200 + 'o' || bytes("four"[2..]) != 200 + 'u') trap(15);
+    trap(0);
+}

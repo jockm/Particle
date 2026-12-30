@@ -122,6 +122,7 @@ extension _TypeRules on Checker {
   (Object, bool) _getExprType(AstNode? expr) {
     if (expr is ConvertNode) return (expr.typeName, false);
     if (expr is AsInterfaceNode) return (expr.to, false);
+    if (expr is StringLitNode) return ('string', false);
     // The value of an assignment to a 64-bit number, or of an operation on one
     if (expr is CompoundAssignNode || expr is BinaryOpNode && expr.op == '=') {
       final to = expr is CompoundAssignNode ? expr.lhs : (expr as BinaryOpNode).left;
@@ -551,6 +552,8 @@ extension _TypeRules on Checker {
   /// The length an array passed as an open-array argument has when it is
   /// a fixed array variable or field: its first dimension (0 otherwise).
   int _fixedArgLength(AstNode arg) {
+    // A string written in place: its characters and the terminator
+    if (arg is StringLitNode) return arg.val.length + 1;
     if (arg is ArrayAccessNode) {
       // A row of an array of more dimensions: the length of the next one
       final (base, indices) = _splitIndex(arg);

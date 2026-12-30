@@ -65,6 +65,8 @@ extension _Expressions on CodeGen {
     var dims = arrayDims[baseName] ?? <int>[];
     if (dims.isEmpty && baseName != null && arrayLens.containsKey(baseName)) {
       dims = [arrayLens[baseName]!];
+    } else if (baseNode is StringLitNode) {
+      dims = [baseNode.val.length + 1];
     } else if (dims.isEmpty && baseNode is MemberAccessNode) {
       final (pT, _) = _getExprType(baseNode.expr);
       final sName = cleanName(pT);
@@ -1606,6 +1608,7 @@ extension _Expressions on CodeGen {
       final sName = cleanName(tName);
       var (targetFunc, embedOffset) = _resolveMethod(sName, mName);
       targetFunc ??= methodFuncName(sName, mName);
+      if (_genInlineMethod(targetFunc, rcvNode, embedOffset, expr, targetReg)) return;
 
       // Reserve any stack-argument area before the receiver is evaluated and
       // held on the stack. The receiver counts as the first slot(s).
@@ -1756,8 +1759,9 @@ extension _Expressions on CodeGen {
       return;
     }
 
-    if (inlineFuncs.containsKey(expr.name)) {
+    if (inlineFuncs.containsKey(expr.name) && !expandingInline.contains(expr.name)) {
       final func = inlineFuncs[expr.name]!;
+      expandingInline.add(expr.name);
       final lblInlineEnd = newLabel('inline_end_${expr.name}');
       final initialOffset = stackOffset;
 
@@ -1822,6 +1826,7 @@ extension _Expressions on CodeGen {
       emitLabel(lblInlineEnd);
       inlineReturnStack.removeLast();
       _leaveInlineBody(caller);
+      expandingInline.remove(expr.name);
       regLocals = callerRegs;
 
       // Deallocate pushed inline params and locals
@@ -1876,6 +1881,24 @@ extension _Expressions on CodeGen {
         emit('LD      R$targetReg, R1');
       }
     }
+  }
+
+  /// Puts the body of inline method [name] in place of its call, as that of an
+  /// inline function: the receiver is its first argument. False when it isn't
+  /// inline, or can only be called (it then has code of its own): one that
+  /// calls itself, or a method of an embedded type on the result of a call.
+  bool _genInlineMethod(String name, AstNode rcv, int embedOffset, CallNode call, int targetReg) {
+    final f = inlineFuncs[name];
+    if (f == null || expandingInline.contains(name)) return false;
+    var at = rcv;
+    final own = f.params.first.type;
+    if (cleanName(_getExprType(rcv).$1) != cleanName(own)) {
+      if (rcv is! VarAccessNode && rcv is! MemberAccessNode && rcv is! ArrayAccessNode) return false;
+      at = MemberAccessNode(rcv, cleanName(own))..loc = rcv.loc;
+      if (fieldOf(cleanName(_getExprType(rcv).$1), cleanName(own)).offset != embedOffset) return false;
+    }
+    _genCall(CallNode(name, [at, ...call.args.sublist(1)])..loc = call.loc, targetReg);
+    return true;
   }
 
   /// The table in a table, or where a field of an interface's value is.
@@ -1958,7 +1981,9 @@ extension _Expressions on CodeGen {
 
   void _emitArrayLen(AstNode baseExpr, [int targetReg = 14]) {
     final baseName = baseExpr.nodeName ?? '';
-    if (baseName.isNotEmpty && openArrays.contains(baseName) &&
+    if (baseExpr is StringLitNode) {
+      emitImmediate(targetReg, baseExpr.val.length);
+    } else if (baseName.isNotEmpty && openArrays.contains(baseName) &&
         _openLenInReg(baseName, targetReg, "Dynamic len for open array '$baseName'")) {
     } else if (baseName.isNotEmpty && openArrays.contains(baseName)) {
       final lenOff = stackOffset - locals[lenName(baseName)]!;
@@ -2330,7 +2355,11 @@ extension _Expressions on CodeGen {
               (cleanName(pType) != 'string' || _fixedArgLength(arg) == 0)) {
             // A string passed as bytes, or whose capacity is not known here
             // (a parameter, a literal): its length
-            _emitStringScanLen(argName, curReg + 1);
+            if (arg is StringLitNode) {
+              emitImmediate(curReg + 1, arg.val.length);
+            } else {
+              _emitStringScanLen(argName, curReg + 1);
+            }
           } else {
             emitImmediate(curReg + 1, _fixedArgLength(arg));
           }

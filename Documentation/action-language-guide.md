@@ -1340,6 +1340,7 @@ Every error is printed as `action: error: …`. A message about the program star
 | `the channel must be a constant` | A FIFO channel was not a constant. |
 | `'…' is a member of both '…' and '…': write … or …` | Two enums have a member of this name: write it with its enum. |
 | `constant '…' is already declared` | Two `const`s, or a `const` and an enum's member, have one name. The compiler took the last one before 26 December 2026. |
+| `'…' is already declared, as a function` / `a global variable` / `a constant` | A global variable has the name of something else at the top level. Before 29 December 2026 only the assembler found this. |
 | `'…' is already declared, as an enum` | A global variable or a function has the name of an enum, which is a type. |
 | `enum '…' : T: '…' is N, which does not fit in T` | A member is too large, or negative, for the enum's type. |
 | `this switch on '…' has no case for …, and no default` | A warning: the value is declared as an enum, and some members have no case. |
@@ -2026,6 +2027,7 @@ Local variables follow Go's rules:
 - The initializer is evaluated before the new name is in scope: `u32 x = x + 1;` in an inner block reads the outer `x`.
 - A local declared in an inner block may have the name of a local or parameter from an enclosing block, or of a global variable, constant, enum member or function. It hides that name until its block ends.
 - Declaring a name twice in the same block is an error (`variable 'x' is already declared in this block`).
+- A global variable has a name of its own: no function, constant or other global variable of the package has it. (Several functions may have one name, see [3.7](#37-functions).)
 - A function's parameters belong to its outermost block. A local in that block cannot have a parameter's name, but a local in an inner block can.
 - The variable of a `for` loop belongs to the loop. Two loops one after the other can each declare `i`, and the loop's `i` may hide an outer `i`.
 - Each `switch` case is a block of its own, from its label (or a run of labels together) to the next label. A local declared in one case cannot be used in another, even when the case falls through.
@@ -2388,7 +2390,7 @@ A lambda is a function value, written where one is expected: given to a variable
 
 **Returning heap arrays:** a function declared `T[] name(...)` returns a heap array of `T` (`string[]`: a heap string; `ref T[]`: a heap array of references), and a tuple element can be `T[]` too. Returning one moves it to the caller, which owns it. Only a heap array can be returned this way: an array stored in the function's frame, and an open array parameter (borrowed from the caller), are errors, and so is `return 0` (return an empty `T a[];` instead).
 
-**Inline functions** are expanded at each call site, and may be declared before or after their callers. They have no address. An inline function that calls itself, directly or through other inline functions, is an error. They may declare locals, which live in their own frame for the duration of the expansion. The arguments are evaluated in the caller's scope; the body then has a scope of its own: the globals, its parameters, and its own locals and constants. Using a variable or constant of the function it is expanded into is an error; pass it as a parameter instead.
+**Inline functions** and inline methods are expanded at each call site, and may be declared before or after their callers. One that is used as a function value, or whose type is given to an interface, has code of its own as well. An inline method that calls itself is called as any other. An inline function that calls itself, directly or through other inline functions, is an error. They may declare locals, which live in their own frame for the duration of the expansion. The arguments are evaluated in the caller's scope; the body then has a scope of its own: the globals, its parameters, and its own locals and constants. Using a variable or constant of the function it is expanded into is an error; pass it as a parameter instead.
 
 **Prototypes:** a function must be declared before the program can call it: by its definition (anywhere in the program) or by a prototype. Calling an undeclared name is an error. Every prototype must be matched by a definition in the Action sources, which may come later or in another file. A routine written in assembly is declared with `asm` in front of its prototype instead; it must not also be defined in Action. Its label is `_name`, and it follows the calling convention in [2.6](#26-calling-convention-and-inline-assembly).
 
@@ -2498,7 +2500,7 @@ Open array parameters of 2 or 3 dimensions (`T m[][]`) are described in [3.7](#3
 - `.len` scans for the null terminator. `.capacity` is N.
 - Indexing gives single bytes. Writes are bounds-checked against N−1.
 - For a `string s[]` open-array parameter, `.capacity` is the string's capacity, passed by the caller: a fixed string's size, a heap string's capacity, or the capacity of a row of an array of strings. A `string s` parameter passed on to one gives its length, since its capacity is not known there. `.len` still scans for the terminator. A string passed to a `u8 b[]` parameter gives its length: `b.len` is the number of characters.
-- A string literal used in an expression evaluates to the address of a read-only copy in the string table. You can pass it to a `string s` or `string s[]` parameter that the function does not write through (writing through one is found at compile time, see [3.7](#37-functions)). Passed to a `string s[]` parameter, its `.len` works but its `.capacity` is 0.
+- A string literal used in an expression evaluates to the address of a read-only copy in the string table. You can pass it to a `string s` or `string s[]` parameter that the function does not write through (writing through one is found at compile time, see [3.7](#37-functions)). Its `.len` is the number of its characters and its `.capacity` one more, also in a function with a `string s[]` parameter. Methods can be called on it: `"abc".hash()`.
 - Strings are not compared with `==`: use `a.equals(b)` or `a.compare(b)` from `lib/string.act`.
 - `string g[N] = "text";` at the top level starts with the text; `const string NAME = "text";` is a string constant (see [3.4](#34-declarations)).
 - The name of a string constant can be a starting value wherever a literal can: `string g[16] = NAME;`, in a table (`string t[2][16] = {NAME, "two"};`) and in a record's field.

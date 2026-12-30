@@ -133,6 +133,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; no program that compiled before gives other code. Fixed on the way: references were never followed inside a `switch`, a loop over an array of `Err` didn't work, and an inline function on Particle got the place of a stored reference, not the reference.
 - **AT 3.4 - Labels that stand together (AT-763, 29 Dec 2026):** `case 3: case 4:` in a `switch` share the statements after them, as in C, Java and Dart; a case that does nothing is `case 3: break;`.
   Key results: all tests PASS on the Mac; only programs with such labels give other code.
+- **AT 3.5 - `u64` and `s64` on Particle (29 Dec 2026):** a value is two registers, the low word first; dividing and shifting by a variable are routines in `lib/int64.asm`, in a program only when something uses them (AT-717); the guide's 3.3.
+  Key results: all tests PASS on the Mac; about 900 random programs gave the same results with both compilers; no program that compiled before gives other code. Fixed on the way, with LLVM: the check of a 64-bit index, a 64-bit value given as a `bool`, and a `switch` on 64 bits.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
