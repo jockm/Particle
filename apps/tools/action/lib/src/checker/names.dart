@@ -361,22 +361,24 @@ extension _NameRules on Checker {
   static bool _isNumberName(String t) =>
       Checker._builtinTypeNames.contains(t) && t != 'string' && t != 'void' && t.isNotEmpty;
 
-  /// `a.equals(b)` and `a.hash()` on a number, a bool or an enum (AT-751), so
-  /// that a template can compare and hash whatever its type is.
+  /// `a.equals(b)`, `a.compare(b)` (AT-767) and `a.hash()` on a number, a bool
+  /// or an enum (AT-751), so that a template can compare and hash whatever its
+  /// type is.
   AstNode? _builtinCompare(CallNode call) {
     if (!isMethodCall(call.name)) return null;
     final m = methodOfCall(call.name);
-    if (m != 'equals' && m != 'hash') return null;
+    if (m != 'equals' && m != 'compare' && m != 'hash') return null;
     final a = call.args.first;
     if (a is VarAccessNode && !_isVariableInScope(a.name) && _isTypeName(a.name)) return null;
     final t = _typeOrNull(a);
     if (t is! String || !_isNumberName(t)) return null;
     if (_kindOf(a) != _Kind.scalar) return null;
-    final want = m == 'equals' ? 2 : 1;
+    final want = m == 'hash' ? 1 : 2;
     if (call.args.length != want) {
       throw CompileError("'$m' of a '$t' takes ${want == 2 ? 'the value to compare it with' : 'no arguments'}: "
           "x.$m(${want == 2 ? 'y' : ''})");
     }
+    if (m == 'compare') return CallNode(compareNameOf(t), call.args.sublist(0))..loc = call.loc;
     if (m == 'equals') return BinaryOpNode('==', a, call.args[1])..loc = call.loc;
     if (t == 'f32' || t == 'f64') throw CompileError("a '$t' has no 'hash()': numbers that are nearly equal differ in it");
     if (t == 'u64' || t == 's64') return CallNode(hashName64, [a])..loc = call.loc;

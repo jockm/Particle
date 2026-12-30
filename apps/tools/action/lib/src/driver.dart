@@ -240,24 +240,29 @@ ProgramNode loadProgram(List<String> sources, CompileOptions options) {
   return _addBuiltins(program, options);
 }
 
-/// `hash()` of numbers, bools and enums (AT-751), for a program that asks for
-/// the hash of anything. `string` has its own, in lib/string.act.
+/// `hash()` and `compare()` of numbers, bools and enums (AT-751, AT-767), for
+/// a program that asks for the hash of anything, or compares anything.
+/// `string` has its own, in lib/string.act.
 void _addHashes(ProgramNode program) {
   if (program.decls.any((d) => d is FuncDeclNode && d.name == hashName)) return;
-  var used = false;
+  var used = false, compared = false;
   for (final f in program.decls.whereType<FuncDeclNode>()) {
     if (f.body == null) continue;
     rewriteTree(f.body!, (x) {
       if (x is CallNode && x.name == methodCallName('hash')) used = true;
+      if (x is CallNode && x.name == methodCallName('compare')) compared = true;
       return x;
     }, intoLambdas: true);
   }
-  if (!used) return;
+  if (!used && !compared) return;
   // Every bit of the number counts in the low bits of the result
-  final decls = Parser(tokenize('''
+  final decls = Parser(tokenize('''${!used ? '' : '''
 u32 $hashName(u32 key) { u32 h = key * 0x9E3779B1; return h ^ (h >> 16); }
 u32 $hashName64(u64 key) { u32 low = key & 0xFFFFFFFF; u32 high = key >> 32; return $hashName(low ^ $hashName(high)); }
-''', fname: '<built-in>')).parseProgram().decls;
+'''}${!compared ? '' : [
+    for (final t in ['u32', 's32', 'u64', 's64', 'f64'])
+      's32 ${compareNameOf(t)}($t a, $t b) { if (a < b) return -1; if (a > b) return 1; return 0; }\n'
+  ].join()}''', fname: '<built-in>')).parseProgram().decls;
   for (final d in decls.whereType<FuncDeclNode>()) {
     d.isLazy = true;
   }

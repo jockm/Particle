@@ -1,0 +1,197 @@
+package collections;
+
+// Sorting, and searching what is sorted. sort and search take the order that
+// the items have themselves, their compare: numbers and strings have one, and
+// a type of your own declares it:
+//
+//   s32 Card.compare(Card other) { return this.rank.compare(other.rank); }
+//
+// It gives less than 0 when this comes first, more than 0 when other does, and
+// 0 when neither does. sortBy and searchBy take a function that says whether
+// one item comes before another:
+//
+//   names.sortBy(fn(string a, string b) -> bool { return a.len < b.len; });
+//
+// For arrays they are templates:
+//
+//   type sortWords = [T = u32] void collections.sort(T[]);
+
+/// Sorts an array, the smallest first. It needs no memory. Items of which
+/// neither comes first may change places.
+pub [T] void sort(ref T list[]) {
+    // A heap: no item comes before the two below it, or the other way round:
+    // the item at i comes after those at 2 * i + 1 and 2 * i + 2
+    u32 end = list.len;
+    u32 top = end / 2;
+    while (end > 1) {
+        u32 at = 0;
+        u32 to = 0;
+        if (top > 0) {                      // make the heap, from the bottom up
+            top -= 1;
+            at = top;
+            to = top;
+        } else {                            // the last item goes to the end
+            end -= 1;
+            to = end;
+        }
+        while (true) {
+            if (to != at) {                 // they change places
+                ref T a = list[at];
+                ref T b = list[to];
+                list[at].unset();
+                list[to].unset();
+                list[at] = b;
+                list[to] = a;
+                at = to;
+                if (at == end) at = 0;      // what came from the end sinks
+            }
+            to = at * 2 + 1;
+            if (to >= end) break;
+            if (to + 1 < end && list[to].compare(list[to + 1]) < 0) to += 1;
+            if (list[to].compare(list[at]) <= 0) break;
+        }
+    }
+}
+
+/// Looks for an item in a sorted array: its place and true, or the place where
+/// it would be and false. Of several, it is the first.
+pub [T] (u32, bool) search(ref T list[], T wanted) {
+    u32 low = 0;
+    u32 high = list.len;
+    while (low < high) {
+        u32 middle = low + (high - low) / 2;
+        if (list[middle].compare(wanted) < 0) low = middle + 1;
+        else high = middle;
+    }
+    return (low, low < list.len && list[low].compare(wanted) == 0);
+}
+
+/// Sorts an array: before says whether its first item comes before its second.
+pub [T] void sortBy(ref T list[], fn(T, T) -> bool before) {
+    u32 n = list.len;
+    if (n < 2) return;
+    u32 order[] = u32.createArray(n);           // the item for each place
+    u32 merged[] = u32.createArray(n);
+    for (u32 i : 0..n) order[i] = i;
+    u32 width = 1;
+    while (width < n) {
+        u32 low = 0;
+        while (low < n) {
+            u32 middle = low + width;
+            if (middle > n) middle = n;
+            u32 end = middle + width;
+            if (end > n) end = n;
+            u32 a = low;
+            u32 b = middle;
+            for (u32 to : low..end) {
+                // The right one only when it is before the left one, so that
+                // equal ones stay in their order
+                if (b < end && (a == middle || before(list[order[b]], list[order[a]]))) {
+                    merged[to] = order[b];
+                    b += 1;
+                } else {
+                    merged[to] = order[a];
+                    a += 1;
+                }
+            }
+            low = end;
+        }
+        for (u32 i : 0..n) order[i] = merged[i];
+        width = width * 2;
+    }
+    // Each item to its place, a ring of them at a time
+    for (u32 first : 0..n) {
+        if (order[first] == first) continue;
+        ref T held = list[first];
+        list[first].unset();
+        u32 to = first;
+        while (order[to] != first) {
+            u32 from = order[to];
+            ref T moved = list[from];
+            list[from].unset();
+            list[to] = moved;
+            order[to] = to;
+            to = from;
+        }
+        list[to] = held;
+        order[to] = to;
+    }
+    order.destroyArray();
+    merged.destroyArray();
+}
+
+/// Sorts a list, the smallest first. Items of which neither comes first stay in
+/// their order, here and in sortBy.
+pub [T] void List.sort() { this.sortBy(fn(T a, T b) -> bool { return a.compare(b) < 0; }); }
+
+/// Sorts a list: before says whether its first item comes before its second.
+pub [T] void List.sortBy(fn(T, T) -> bool before) {
+    u32 n = this.count;
+    if (n < 2) return;
+    u32 order[] = u32.createArray(n);           // the item for each place
+    u32 merged[] = u32.createArray(n);
+    for (u32 i : 0..n) order[i] = i;
+    u32 width = 1;
+    while (width < n) {
+        u32 low = 0;
+        while (low < n) {
+            u32 middle = low + width;
+            if (middle > n) middle = n;
+            u32 end = middle + width;
+            if (end > n) end = n;
+            u32 a = low;
+            u32 b = middle;
+            for (u32 to : low..end) {
+                // The right one only when it is before the left one, so that
+                // equal ones stay in their order
+                if (b < end && (a == middle || before(this.items[order[b]], this.items[order[a]]))) {
+                    merged[to] = order[b];
+                    b += 1;
+                } else {
+                    merged[to] = order[a];
+                    a += 1;
+                }
+            }
+            low = end;
+        }
+        for (u32 i : 0..n) order[i] = merged[i];
+        width = width * 2;
+    }
+    // Each item to its place, a ring of them at a time
+    for (u32 first : 0..n) {
+        if (order[first] == first) continue;
+        ref T held = this.items[first];
+        this.items[first].unset();
+        u32 to = first;
+        while (order[to] != first) {
+            u32 from = order[to];
+            ref T moved = this.items[from];
+            this.items[from].unset();
+            this.items[to] = moved;
+            order[to] = to;
+            to = from;
+        }
+        this.items[to] = held;
+        order[to] = to;
+    }
+    order.destroyArray();
+    merged.destroyArray();
+}
+
+/// Looks for an item in a sorted list, as search does in an array.
+pub [T] (u32, bool) List.search(T wanted) {
+    (u32 at, bool found) = this.searchBy(wanted, fn(T a, T b) -> bool { return a.compare(b) < 0; });
+    return (at, found);
+}
+
+/// Looks for an item in a list that is sorted with before, as search does.
+pub [T] (u32, bool) List.searchBy(T wanted, fn(T, T) -> bool before) {
+    u32 low = 0;
+    u32 high = this.count;
+    while (low < high) {
+        u32 middle = low + (high - low) / 2;
+        if (before(this.items[middle], wanted)) low = middle + 1;
+        else high = middle;
+    }
+    return (low, low < this.count && !before(wanted, this.items[low]));
+}

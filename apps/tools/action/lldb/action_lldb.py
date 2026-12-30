@@ -11,6 +11,8 @@ numbers, enums, records and fixed arrays. This file adds:
   * strings: the text, without its address
   * an Err: its kind and fields, or "none"
   * a value of an interface: its own type and fields
+  * a List, a Map and a Set of lib/std/collections: how many there are, and
+    each of them
   * a failed run-time check: the program stops where the check is, before it
     exits, with its message on the console
 
@@ -290,6 +292,83 @@ class InterfaceFields(ErrFields):
         return self.found
 
 
+# The fields of the types made from the generic types of lib/std/collections.
+# The debug information has only the name that the program gives such a type.
+COLLECTIONS = {("items", "count"): "List", ("keys", "values", "slots", "count"): "Map", ("items", "slots", "count"): "Set"}
+
+
+def is_collection(of, _dict):
+    if of.IsPointerType() or not of.IsAggregateType():
+        return False
+    if not 2 <= of.GetNumberOfFields() <= 4:
+        return False
+    return tuple(of.GetFieldAtIndex(i).GetName() for i in range(of.GetNumberOfFields())) in COLLECTIONS
+
+
+class CollectionItems:
+    """The items of a List or a Set, and the values of a Map by their keys."""
+
+    def __init__(self, value, _):
+        self.value = value
+        self.update()
+
+    def update(self):
+        self.found = None
+        return False
+
+    @property
+    def entries(self):
+        if self.found is None:
+            self.found = self._entries()
+        return self.found
+
+    def _entries(self):
+        raw = self.value.GetNonSyntheticValue()
+
+        def array(of, name):
+            return ArrayElements(of.GetChildMemberWithName(name).GetNonSyntheticValue(), None)
+
+        count = raw.GetChildMemberWithName("count").GetValueAsUnsigned(0)
+        slots = raw.GetChildMemberWithName("slots").GetNonSyntheticValue()
+        keys = array(raw, "keys") if raw.GetChildMemberWithName("keys").IsValid() else None
+        items = array(raw, "values" if keys else "items")
+        places = range(min(count, items.num_children()))
+        if slots.IsValid():
+            dead = array(slots, "dead")
+            used = min(slots.GetChildMemberWithName("used").GetValueAsUnsigned(0), dead.num_children())
+            places = [i for i in range(used) if not dead.get_child_at_index(i).GetValueAsUnsigned(0)]
+        out = []
+        for i in places:
+            item = items.get_child_at_index(i)
+            name = f"[{_short(keys.get_child_at_index(i))}]" if keys else f"[{len(out)}]"
+            out.append(item.Clone(name))
+        return out
+
+    def num_children(self, limit=None):
+        return len(self.entries)
+
+    def has_children(self):
+        return bool(self.entries)
+
+    def get_child_index(self, name):
+        for i, e in enumerate(self.entries):
+            if e.GetName().strip("[]") == name.strip("[]"):
+                return i
+        return -1
+
+    def get_child_at_index(self, i):
+        return self.entries[i] if 0 <= i < len(self.entries) else None
+
+
+def collection_summary(value, _):
+    raw = value.GetNonSyntheticValue()
+    entries = CollectionItems(raw, None).entries
+    keyed = raw.GetChildMemberWithName("keys").IsValid()
+    shown = [f"{e.GetName()[1:-1]}: {_short(e)}" if keyed else _short(e) for e in entries[:SHOWN]]
+    more = ", ..." if len(entries) > SHOWN else ""
+    return f"count {len(entries)}{': ' if shown else ''}{', '.join(shown)}{more}"
+
+
 class CheckFailed:
     """At @act.failed: shows the line whose check failed. The message is
     printed already; `continue` lets the program exit, with status 15.
@@ -324,6 +403,8 @@ def __lldb_init_module(debugger, _):
         f"type synthetic add --category {CATEGORY} --python-class {here}.ErrFields Err",
         f"type summary add --category {CATEGORY} --no-value --python-function {here}.interface_summary -x '^interface .+ \\*$' -x '^ref [^\\[]+$'",
         f"type synthetic add --category {CATEGORY} --python-class {here}.InterfaceFields -x '^interface .+ \\*$' -x '^ref [^\\[]+$'",
+        f"type summary add --category {CATEGORY} --expand --python-function {here}.collection_summary --recognizer-function {here}.is_collection",
+        f"type synthetic add --category {CATEGORY} --python-class {here}.CollectionItems --recognizer-function {here}.is_collection",
         f"type category enable {CATEGORY}",
     ):
         debugger.HandleCommand(command)

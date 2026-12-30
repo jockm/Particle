@@ -45,7 +45,9 @@ extension TemplateSyntax on Parser {
     }
     // Read as a function too: that finds the end of the body, and what is
     // wrong with the syntax whether or not the template is used
+    _inTemplate = true;
     final decl = _parseTopLevel();
+    _inTemplate = false;
     if (decl is! FuncDeclNode || decl.body == null) {
       throw CompileError("${open.loc}: '[${baseName(params.first.val)}]' starts a template function, such as "
           "'[T] T max(T left, T right) { ... }'");

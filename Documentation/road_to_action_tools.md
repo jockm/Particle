@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-767. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-768. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-766 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-767 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -417,7 +417,7 @@ The guide's [3.16](action-language-guide.md#316-channels) has all of it.
 
 ### 5.1 The packages
 
-A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io` (tested on the Mac), `strings` and `fmt` (AT 5.2, not tested on the Mac yet); the guide's [2.14](action-language-guide.md#214-the-standard-library).
+A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io`, `strings`, `fmt` (tested on the Mac) and `collections` (AT 5.3, not tested on the Mac yet); the guide's [2.14](action-language-guide.md#214-the-standard-library).
 
 | Package | What | Needed by |
 |---|---|---|
@@ -668,7 +668,7 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 **Part 1: LLDB** (done 28 December 2026; the guide's [2.10](action-language-guide.md#debugging-with-lldb)).
 
 * The compiler's debug information has Action's names for types, an enum's members, and what a function takes and gives.
-* A script (`apps/tools/action/lldb/action_lldb.py`) shows heap arrays and open arrays with their length and elements, strings, and an `Err` with its kind and fields; and it stops the program where a run-time check failed. `List` and `Map` come into it when they are built.
+* A script (`apps/tools/action/lldb/action_lldb.py`) shows heap arrays and open arrays with their length and elements, strings, and an `Err` with its kind and fields; and it stops the program where a run-time check failed. A `List`, a `Map` and a `Set` show what is in them (AT 5.3).
 * `llbuild --debug` builds a program and opens it in LLDB, with the script.
 * `make lldb-tests` runs LLDB on two programs and compares what it shows. From now on, a step that changes the language also brings its debug information and a line in that test (`apps/tools/action/test/lldb`).
 
@@ -787,5 +787,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-764 | (29 December 2026) Until phase 9, `action build` and `action run` do their work in the Dart `action` itself, for both targets; `pbuild` and `llbuild` stay as they are |
 | AT-765 | (29 December 2026) The libraries work on bare Particle too: `os_bare.act` has the console, and everything else gives `os.Unsupported`, so every package compiles there and its tests that need no files run in psim |
 | AT-766 | (29 December 2026) `os.open` gives a `File` on the heap, and so does `os.openDir` a `Dir`: `destroy` closes and frees it, and a buffered reader or writer can keep it |
+| AT-767 | (29 December 2026) A list sorts in two ways: `sort()` by the items' own `compare`, which is built in for numbers as `equals` and `hash` are, and `sortBy(before)` with a function. For that, a template and a generic type's method can have a parameter of a function type with `T` in it |
 
 No questions are open.

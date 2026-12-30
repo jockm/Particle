@@ -1,0 +1,198 @@
+package collections;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+type Place { s32 x; s32 y; }
+bool Place.equals(Place other) { return this.x == other.x && this.y == other.y; }
+u32 Place.hash() { return this.x.hash() ^ this.y; }
+u32 destroyed = 0;
+void Place.destroy() { destroyed += 1; }
+
+type Numbers = [T = u32] List;
+type Names = [T = string] List;
+type Places = [T = Place] List;
+type Ages = [K = string, V = u32] Map;
+type Texts = [K = u32, V = string] Map;
+type Grid = [K = Place, V = Place] Map;
+type Words = [T = string] Set;
+type Bits = [T = u16] Set;
+
+void testNumbers(testing.T t) {
+    Numbers n;
+    t.expect(!n.contains(1), "empty");
+    for (u32 i : 0..20) n.add(i * i);
+    t.equal(n.count, 20, "count");
+    t.equal(n.get(19), 361, "get");
+    t.equal(n.last(), 361, "last");
+    t.equal(n.indexOf(49), 7, "indexOf");
+    t.equal(n.indexOf(50), -1, "indexOf, none");
+    n.insert(0, 1000);
+    n.insert(21, 2000);
+    n.insert(3, 3000);
+    t.equal(n.get(3), 3000, "insert");
+    t.equal(n.get(4), 4, "after it");
+    t.equal(n.take(0), 1000, "take");
+    t.equal(n.pop(), 2000, "pop");
+    n.remove(2);
+    t.equal(n.count, 20, "count after it");
+    u32 sum = 0;
+    for (u32 i, u32 v : n) {
+        t.equal(v, i * i, "in order");
+        sum += v;
+    }
+    t.equal(sum, 2470, "sum");
+    n.set(1, 5);
+    t.equal(n.get(1), 5, "set");
+    n.clear();
+    t.equal(n.count, 0, "clear");
+    n.destroy();
+    n.add(1);
+    t.equal(n.get(0), 1, "after destroy");
+    n.destroy();
+}
+
+void testNames(testing.T t) {
+    Names n;
+    string buffer[8] = "one";
+    n.add(buffer);
+    buffer = "two";
+    n.add(buffer);
+    n.insert(1, "between");
+    for (u32 i : 0..10) n.add("x");
+    t.equal(n.get(0), "one", "a copy");
+    t.equal(n.get(1), "between", "insert");
+    t.equal(n.get(2), "two", "after it");
+    t.equal(n.indexOf("two"), 2, "indexOf");
+    n.set(0, "ONE");
+    t.equal(n.get(0), "ONE", "set");
+    n.remove(1);
+    string taken[] = n.take(1);
+    t.equal(taken, "two", "take");
+    taken.destroy();
+    t.equal(n.count, 11, "count");
+    n.destroy();
+}
+
+void testPlaces(testing.T t) {
+    destroyed = 0;
+    Places p;
+    for (s32 i : 0..12) p.add(Place.create(x: i, y: -i));
+    p.get(3).y = 7;
+    t.equal(p.get(3).y, 7, "the one in the list");
+    Place third = {x: 3, y: 7};
+    t.equal(p.indexOf(third), 3, "indexOf");
+    p.remove(0);
+    t.equal(destroyed, 1, "remove destroys");
+    Place taken = p.take(0);
+    t.equal(destroyed, 1, "take doesn't");
+    t.equal(taken.x, 1, "take");
+    taken.destroy();
+    p.set(0, Place.create(x: 9));
+    t.equal(destroyed, 3, "set destroys");
+    p.destroy();
+    t.equal(destroyed, 13, "destroy destroys them all");
+    Places other;
+    Place kept = Place.create(x: 1);
+    other.add(kept);
+    other.forget();
+    other.destroy();
+    t.equal(destroyed, 13, "forget doesn't");
+}
+
+void testMap(testing.T t) {
+    Ages a;
+    t.expect(!a.has("Ann"), "empty");
+    t.expect(!a.remove("Ann"), "remove from an empty one");
+    a.put("Ann", 41);
+    a.put("Bo", 7);
+    a.put("Ann", 42);
+    t.equal(a.count, 2, "count");
+    t.equal(a.get("Ann"), 42, "get");
+    t.equal(a.get("Cy"), 0, "get, none");
+    string all[40];
+    u32 sum = 0;
+    for (string name, u32 age : a) {
+        all.concat(name);
+        sum = sum * 100 + age;
+    }
+    t.equal(all, "AnnBo", "the order of adding");
+    t.equal(sum, 4207, "and the values");
+    t.expect(a.remove("Ann") && !a.has("Ann"), "remove");
+    t.equal(a.count, 1, "count after it");
+    a.put("Ann", 1);
+    all = "";
+    for (string name, u32 age : a) all.concat(name);
+    t.equal(all, "BoAnn", "added again, at the end");
+    a.destroy();
+    t.expect(!a.has("Bo"), "after destroy");
+    a.put("Bo", 3);
+    t.equal(a.get("Bo"), 3, "and used again");
+    a.destroy();
+}
+
+void testLargeMap(testing.T t) {
+    Texts m;
+    string text[8] = "a0";
+    for (u32 i : 0..500) {
+        text[1] = u8('0' + i % 10);
+        m.put(i * 64, text);
+    }
+    t.equal(m.count, 500, "count");
+    bool right = true;
+    for (u32 i : 0..500) {
+        string v[] = m.get(i * 64);
+        if (!v.exists() || v[1] != u8('0' + i % 10)) right = false;
+    }
+    t.expect(right, "every value");
+    string none[] = m.get(1);
+    t.expect(!none.exists(), "none");
+    for (u32 i : 0..500) {
+        if (i % 3 != 0) t.expect(m.remove(i * 64), "remove");
+    }
+    t.equal(m.count, 167, "what is left");
+    for (u32 round : 0..2000) {         // the dead ones don't pile up
+        m.put(100000 + round, "x");
+        _ = m.remove(100000 + round);
+    }
+    t.equal(m.count, 167, "the same");
+    u32 before = 0;
+    right = true;
+    for (u32 k, string v : m) {
+        if (k % 192 != 0 || k < before) right = false;
+        before = k;
+    }
+    t.expect(right, "in order still");
+    m.destroy();
+}
+
+void testPlacesMap(testing.T t) {
+    destroyed = 0;
+    Grid g;
+    g.put(Place.create(x: 1, y: 2), Place.create(x: 10));
+    Place at = {x: 1, y: 2};
+    Place found = g.get(at);
+    if (!found.exists()) t.stop("found by its equals and its hash");
+    t.equal(found.x, 10, "the value");
+    at.x = 2;
+    t.expect(!g.has(at), "another key");
+    g.destroy();
+    t.equal(destroyed, 2, "the key and the value");
+}
+
+void testSet(testing.T t) {
+    Words w;
+    t.expect(w.add("b"), "added");
+    t.expect(w.add("a"), "added");
+    t.expect(!w.add("b"), "there already");
+    t.equal(w.count, 2, "count");
+    t.expect(w.has("a") && !w.has("c"), "has");
+    string all[8];
+    for (string s : w) all.concat(s);
+    t.equal(all, "ba", "the order of adding");
+    t.expect(w.remove("b") && !w.remove("b"), "remove");
+    w.destroy();
+    Bits b;
+    for (u32 i : 0..100) _ = b.add(u16(i % 10));
+    t.equal(b.count, 10, "each once");
+    b.destroy();
+}

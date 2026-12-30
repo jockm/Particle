@@ -584,6 +584,9 @@ class _FunctionScopes {
     }
     final fd = FuncDeclNode(l.retType, false, name, l.params, l.body)
       ..loc = l.loc
+      // Checked, and in the program, as the function it is in
+      ..madeFor = func.madeFor
+      ..isLazy = func.isLazy
       ..lambdaShown = l.lambdaName != null
           ? "lambda '${l.lambdaName}'"
           : 'lambda at ${(l.loc ?? '').split('/').last}';

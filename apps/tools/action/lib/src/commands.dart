@@ -114,10 +114,12 @@ options:
                         as for action build
   --update              write what t.golden compares with: testdata/NAME
   -I, -D, -O0, -O1, -O2, -O3, -Os, -fno-bounds-check, -fno-reference-check,
-  --stack-top, -l, -L, -g0, -v
+  -l, -L, -g0, -v
                         as for action build
   --max-cycles N        stop a program in psim after N cycles (default
                         100000000)
+  --stack-top ADDR      the first stack pointer (default 0x00100000: a program
+                        in psim has 1 MB)
   -h, --help            show this
 
 The programs are build/test/NAME.bin and build/test/llvm/NAME.''';
@@ -272,6 +274,9 @@ const _particleOnly = {
   '--max-cycles',
 };
 const _llvmOnly = {'-O1', '-O2', '-O3', '-Os', '-l', '-L', '-g', '-g0', '--emit-llvm'};
+/// Where the stack of a test program starts on Particle: 1 MB of memory.
+const testStackTop = 0x100000;
+
 const _testOnly = {'--update'};
 const _notForTest = {
   '-o', '--output', '--format', '--type', '--process', '--symbols', '--base', '--no-exit-on-reset', '--emit-llvm',
@@ -734,6 +739,9 @@ extension on _Build {
     tests = found;
     overlays = {main: found.mainText(importPath)};
 
+    // Tests with what they test are larger than most programs
+    stackTop ??= testStackTop;
+
     final stem = p.basename(folder);
     final String program;
     final List<String> args;
@@ -748,7 +756,11 @@ extension on _Build {
       program = _tool('psim', 'psim');
       final image = p.join('build', 'test', '$stem.bin');
       _asWritten(() => _particleImage(p.join('build', 'test', '$stem.asm'), image));
-      args = [image, '--max-cycles', maxCycles ?? '100000000'];
+      var memory = 0x20000;
+      while (memory < stackTop!) {
+        memory *= 2;
+      }
+      args = [image, '--mem-size', '$memory', '--max-cycles', maxCycles ?? '100000000'];
     }
     final report = TestReport(found, stdout.write,
         update: given.contains('--update'), dropReturns: Platform.isWindows && target == 'llvm');

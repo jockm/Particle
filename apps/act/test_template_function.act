@@ -1,0 +1,77 @@
+// test_template_function.act - a template or a generic type's method that
+// takes a function, and compare() of numbers (AT-767; the guide's 3.18)
+
+import "string.act";
+
+[T] u32 howMany(T list[], fn(T) -> bool yes) {
+    u32 n = 0;
+    for (T x : list) if (yes(x)) n++;
+    return n;
+}
+type odds = [T = u32] u32 howMany(T[], fn(T) -> bool);
+
+[T] type Pair { ref T a; ref T b; }
+// Two functions, one without a result
+[T] void Pair.each(fn(T, u32) -> void act, fn(T) -> bool when) {
+    if (when(this.a)) act(this.a, 1);
+    if (when(this.b)) act(this.b, 2);
+}
+// Only checked when it is used: a Point has no compare
+[T] bool Pair.inOrder() {
+    fn_unused();
+    return this.a.compare(this.b) <= 0;
+}
+[T] T Pair.first(fn(T, T) -> bool before) {
+    if (before(this.b, this.a)) return this.b;
+    return this.a;
+}
+void fn_unused() { }
+
+type Point { u32 x; }
+type Numbers = [T = u32] Pair;
+type Texts = [T = string] Pair;
+type Points = [T = Point] Pair;
+
+enum Level { LOW, HIGH }
+u32 sum = 0;
+
+bool isOdd(u32 v) { return v % 2 == 1; }
+bool always(u32 v) { return true; }
+void add(u32 v, u32 place) { sum = sum * 10 + v * place; }
+
+void main() {
+    u32 list[5] = {1, 2, 3, 5, 8};
+    if (odds(list, isOdd) != 3) trap(15);
+    if (odds(list, fn(u32 v) -> bool { return v > 4; }) != 2) trap(15);
+
+    Numbers n = {a: 3, b: 4};
+    n.each(add, isOdd);
+    if (sum != 3) trap(15);
+    n.each(add, always);
+    if (sum != 338) trap(15);
+    if (!n.inOrder() || n.first(fn(u32 a, u32 b) -> bool { return a > b; }) != 4) trap(15);
+    Texts t;
+    t.a = "pear";
+    t.b = "fig";
+    if (t.inOrder()) trap(15);
+    string least[] = t.first(fn(string a, string b) -> bool { return a.len < b.len; });
+    if (!least.exists() || least.len != 3) trap(15);
+    Points p = Points.create(a: Point.create(x: 5), b: Point.create(x: 2));
+    Point least2 = p.first(fn(Point a, Point b) -> bool { return a.x < b.x; });
+    if (!least2.exists() || least2.x != 2) trap(15);
+
+    u8 small = 200;
+    s8 minus = -1;
+    s32 signed = -5;
+    u64 large = 1;
+    s64 low = -1;
+    large = large << 40;
+    low = low << 40;
+    if (small.compare(100) <= 0 || small.compare(200) != 0 || small.compare(201) >= 0) trap(15);
+    if (minus.compare(0) >= 0 || signed.compare(-6) <= 0) trap(15);
+    if (large.compare(5) <= 0 || low.compare(5) >= 0) trap(15);
+    Level level = HIGH;
+    bool yes = true;
+    if (level.compare(LOW) <= 0 || yes.compare(false) <= 0) trap(15);
+    trap(0);
+}

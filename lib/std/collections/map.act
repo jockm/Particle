@@ -1,0 +1,320 @@
+package collections;
+
+// Maps and sets. The entries are in arrays, in the order in which they were
+// added, and that is the order of a loop. Slots says where an entry is: it is
+// looked for from the slot of its hash on, until an empty slot. An entry that
+// is removed stays, dead, until the entries are put together again.
+
+// Where the entries of a map or a set are.
+type Slots {
+    u32 slots[];            // 0: empty; else the entry's place and 1
+    u32 hashes[];           // of each entry
+    bool dead[];
+    u32 used;               // entries, with the dead ones
+}
+
+const u32 FirstRoom = 8;
+
+// Gives the memory back.
+void Slots.free() {
+    if (this.slots.exists()) this.slots.destroyArray();
+    if (this.hashes.exists()) this.hashes.destroyArray();
+    if (this.dead.exists()) this.dead.destroyArray();
+    this.used = 0;
+}
+
+// Memory for so many entries, and half as many slots more, all empty. The
+// number of slots is a power of 2.
+void Slots.start(u32 room) {
+    this.free();
+    this.slots = u32.createArray(room * 2);
+    this.hashes = u32.createArray(room);
+    this.dead = bool.createArray(room);
+}
+
+u32 Slots.room() {
+    if (!this.hashes.exists()) return 0;
+    return this.hashes.len;
+}
+
+// Adds an entry with this hash, and gives its place.
+u32 Slots.add(u32 hash) {
+    u32 entry = this.used;
+    this.hashes[entry] = hash;
+    u32 at = hash & (this.slots.len - 1);
+    while (this.slots[at] != 0) at = (at + 1) & (this.slots.len - 1);
+    this.slots[at] = entry + 1;
+    this.used = entry + 1;
+    return entry;
+}
+
+// The first entry with this hash, looking from slot at on, and the slot after
+// it: (entry, next slot, whether there is one). from is a hash, or that slot.
+(u32, u32, bool) Slots.next(u32 hash, u32 from) {
+    u32 last = this.slots.len - 1;
+    u32 at = from & last;
+    while (this.slots[at] != 0) {
+        u32 entry = this.slots[at] - 1;
+        at = (at + 1) & last;
+        if (this.hashes[entry] == hash && !this.dead[entry]) return (entry, at, true);
+    }
+    return (0, 0, false);
+}
+
+// The first entry from place at on that isn't dead.
+(u32, bool) Slots.from(u32 at) {
+    while (at < this.used) {
+        if (!this.dead[at]) return (at, true);
+        at += 1;
+    }
+    return (at, false);
+}
+
+// A hash whose low bits, which choose the slot, count every bit.
+u32 mixed(u32 hash) { return hash ^ (hash >> 16) ^ (hash >> 8); }
+
+// ------------------------------------------------------------------- maps
+
+/// Values, each with a key. A key is a number, a bool, an enum, a string, or a
+/// type with the methods equals and hash.
+pub [K, V] type Map {
+    ref K keys[];
+    ref V values[];
+    Slots slots;
+    /// How many entries there are.
+    pub u32 count;
+}
+
+/// Destroys the keys and the values, and gives the memory back. The map can be
+/// used again.
+pub [K, V] void Map.destroy() {
+    this.clear();
+    if (this.keys.exists()) this.keys.destroyArray();
+    if (this.values.exists()) this.values.destroyArray();
+}
+
+/// Removes every entry.
+pub [K, V] void Map.clear() {
+    for (u32 i : 0..this.slots.used) {
+        if (this.keys[i].exists()) this.keys[i].destroy();
+        if (this.values[i].exists()) this.values[i].destroy();
+    }
+    this.forget();
+}
+
+/// Removes every entry without destroying the keys and the values.
+pub [K, V] void Map.forget() {
+    for (u32 i : 0..this.slots.used) {
+        this.keys[i].unset();
+        this.values[i].unset();
+    }
+    this.slots.free();
+    this.count = 0;
+}
+
+// The place of the entry of key.
+[K, V] (u32, bool) Map.find(K key) {
+    if (this.count == 0) return (0, false);
+    u32 hash = mixed(key.hash());
+    u32 from = hash;
+    while (true) {
+        (u32 entry, from, bool more) = this.slots.next(hash, from);
+        if (!more) return (0, false);
+        if (this.keys[entry].equals(key)) return (entry, true);
+    }
+}
+
+// Puts the entries together without the dead ones, with room for more.
+[K, V] void Map.grow() {
+    u32 room = FirstRoom;
+    while (room < this.count * 2) room = room * 2;
+    if (!this.keys.exists()) {
+        this.keys = K.createArray(room);
+        this.values = V.createArray(room);
+        this.slots.start(room);
+        return;
+    }
+    u32 hashes[] = u32.createArray(this.count + 1);
+    u32 to = 0;
+    for (u32 i : 0..this.slots.used) {
+        if (this.slots.dead[i]) continue;
+        hashes[to] = this.slots.hashes[i];
+        if (to != i) {
+            ref K key = this.keys[i];
+            this.keys[i].unset();
+            this.keys[to] = key;
+            ref V value = this.values[i];
+            this.values[i].unset();
+            this.values[to] = value;
+        }
+        to += 1;
+    }
+    if (room != this.keys.len) {
+        this.keys.resize(room);
+        this.values.resize(room);
+    }
+    this.slots.start(room);
+    for (u32 i : 0..to) _ = this.slots.add(hashes[i]);
+    hashes.destroyArray();
+}
+
+/// Gives key the value value. A value that it had is destroyed. When key is
+/// there already and is of a type of your own, the one you give stays yours.
+pub [K, V] void Map.put(K key, V value) {
+    (u32 entry, bool found) = this.find(key);
+    if (found) {
+        if (this.values[entry].exists()) this.values[entry].destroy();
+        this.values[entry] = value;
+        return;
+    }
+    if (this.slots.used == this.slots.room()) this.grow();
+    entry = this.slots.add(mixed(key.hash()));
+    this.keys[entry] = key;
+    this.values[entry] = value;
+    this.count += 1;
+}
+
+pub [K, V] bool Map.has(K key) {
+    (_, bool found) = this.find(key);
+    return found;
+}
+
+/// The value of key. It stays the map's: don't destroy it. Without that key,
+/// a number is 0 and a reference is empty.
+pub [K, V] V Map.get(K key) {
+    (u32 entry, bool found) = this.find(key);
+    if (found) return this.values[entry];
+    ref V none;
+    return none;
+}
+
+/// Removes key and its value, and destroys them; false when it isn't there.
+pub [K, V] bool Map.remove(K key) {
+    (u32 entry, bool found) = this.find(key);
+    if (!found) return false;
+    this.slots.dead[entry] = true;
+    if (this.keys[entry].exists()) this.keys[entry].destroy();
+    if (this.values[entry].exists()) this.values[entry].destroy();
+    this.keys[entry].unset();
+    this.values[entry].unset();
+    this.count -= 1;
+    return true;
+}
+
+// for (V v : map) and for (K k, V v : map), in the order of adding
+pub [K, V] (u32, bool) Map.iterBegin() {
+    (u32 at, bool more) = this.slots.from(0);
+    return (at, more);
+}
+pub [K, V] (u32, bool) Map.iterNext(u32 at) {
+    (at, bool more) = this.slots.from(at + 1);
+    return (at, more);
+}
+pub [K, V] V Map.iterValue(u32 at) { return this.values[at]; }
+pub [K, V] K Map.iterKey(u32 at) { return this.keys[at]; }
+
+// ------------------------------------------------------------------- sets
+
+/// Items that are there once. An item is what a map's key can be.
+pub [T] type Set {
+    ref T items[];
+    Slots slots;
+    /// How many items there are.
+    pub u32 count;
+}
+
+pub [T] void Set.destroy() {
+    this.clear();
+    if (this.items.exists()) this.items.destroyArray();
+}
+
+/// Removes every item.
+pub [T] void Set.clear() {
+    for (u32 i : 0..this.slots.used) {
+        if (this.items[i].exists()) this.items[i].destroy();
+    }
+    this.forget();
+}
+
+/// Removes every item without destroying it.
+pub [T] void Set.forget() {
+    for (u32 i : 0..this.slots.used) this.items[i].unset();
+    this.slots.free();
+    this.count = 0;
+}
+
+[T] (u32, bool) Set.find(T item) {
+    if (this.count == 0) return (0, false);
+    u32 hash = mixed(item.hash());
+    u32 from = hash;
+    while (true) {
+        (u32 entry, from, bool more) = this.slots.next(hash, from);
+        if (!more) return (0, false);
+        if (this.items[entry].equals(item)) return (entry, true);
+    }
+}
+
+[T] void Set.grow() {
+    u32 room = FirstRoom;
+    while (room < this.count * 2) room = room * 2;
+    if (!this.items.exists()) {
+        this.items = T.createArray(room);
+        this.slots.start(room);
+        return;
+    }
+    u32 hashes[] = u32.createArray(this.count + 1);
+    u32 to = 0;
+    for (u32 i : 0..this.slots.used) {
+        if (this.slots.dead[i]) continue;
+        hashes[to] = this.slots.hashes[i];
+        if (to != i) {
+            ref T moved = this.items[i];
+            this.items[i].unset();
+            this.items[to] = moved;
+        }
+        to += 1;
+    }
+    if (room != this.items.len) this.items.resize(room);
+    this.slots.start(room);
+    for (u32 i : 0..to) _ = this.slots.add(hashes[i]);
+    hashes.destroyArray();
+}
+
+/// Adds an item; false when it was there already. A value of a type of your
+/// own is the set's only when it was added.
+pub [T] bool Set.add(T item) {
+    (_, bool found) = this.find(item);
+    if (found) return false;
+    if (this.slots.used == this.slots.room()) this.grow();
+    u32 entry = this.slots.add(mixed(item.hash()));
+    this.items[entry] = item;
+    this.count += 1;
+    return true;
+}
+
+pub [T] bool Set.has(T item) {
+    (_, bool found) = this.find(item);
+    return found;
+}
+
+/// Removes an item, and destroys it; false when it isn't there.
+pub [T] bool Set.remove(T item) {
+    (u32 entry, bool found) = this.find(item);
+    if (!found) return false;
+    this.slots.dead[entry] = true;
+    if (this.items[entry].exists()) this.items[entry].destroy();
+    this.items[entry].unset();
+    this.count -= 1;
+    return true;
+}
+
+// for (T x : set), in the order of adding
+pub [T] (u32, bool) Set.iterBegin() {
+    (u32 at, bool more) = this.slots.from(0);
+    return (at, more);
+}
+pub [T] (u32, bool) Set.iterNext(u32 at) {
+    (at, bool more) = this.slots.from(at + 1);
+    return (at, more);
+}
+pub [T] T Set.iterValue(u32 at) { return this.items[at]; }

@@ -165,6 +165,9 @@ class Parser {
     return ahead(i + 1).type == 'IDENT' || (i == 0 && ahead(1).val == '@');
   }
 
+  /// Reading the text of a template, which is not compiled as it is.
+  bool _inTemplate = false;
+
   /// A type: `T`, or a channel end's (AT-725), `@T` (it receives) or `T@`
   /// (it sends)
   String parseType() {
@@ -198,6 +201,27 @@ class Parser {
       return consume().val;
     } else if (t.type == 'IDENT') {
       return _resolveAlias(consume().val);
+    }
+    // In a template, `fn(T, T) -> bool` can be a parameter's type (AT-767);
+    // the function made from it gets a type with a name (templates.dart)
+    if (t.val == 'fn') {
+      if (!_inTemplate) {
+        throw CompileError("${t.loc}: a function type has a name here: declare it with "
+            "'type Name = fn(...) -> ...;', and write the name");
+      }
+      consume();
+      consume('PUNCT', '(');
+      while (peek().val != ')') {
+        parseType();
+        if (peek().val != ',') break;
+        consume();
+      }
+      consume('PUNCT', ')');
+      if (peek().val == '->') {
+        consume('OP_ARROW', '->');
+        parseType();
+      }
+      return 'u32';
     }
     throw CompileError("${t.loc}: Expected type specifier, got '${t.val}'");
   }

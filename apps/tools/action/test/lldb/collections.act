@@ -1,0 +1,34 @@
+// The List, the Map and the Set of lib/std/collections in LLDB (lldb_test.py).
+
+package main;
+
+import "github.com/jockm/Particle/lib/std/collections";
+
+type Point { s32 x; s32 y; }
+type Names = [T = string] collections.List;
+type Points = [T = Point] collections.List;
+type Ages = [K = string, V = u16] collections.Map;
+type Words = [T = string] collections.Set;
+
+u32 show(Names names, Ages ages) {
+    return names.count + ages.count;    // mark: show
+}
+
+void main() {
+    Names names;
+    names.add("one");
+    names.add("two");
+    Points points;
+    points.add(Point.create(x: 1, y: 2));
+    Ages ages;
+    ages.put("Ann", 41);
+    ages.put("Bo", 7);
+    ages.put("Cy", 50);
+    _ = ages.remove("Bo");
+    Words words;
+    _ = words.add("a");
+    Words none;
+    u32 all = show(names, ages);
+    if (all != 4) trap(1);              // mark: end
+    trap(0);
+}
