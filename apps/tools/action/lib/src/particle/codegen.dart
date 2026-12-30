@@ -59,6 +59,12 @@ class CodeGen extends Checker {
   /// Road to fast Action: the optimisations, on unless `-O0` (OPT-1).
   bool optimize = true;
 
+  /// `--debug` (debug_lines.dart): the files named so far, and the line that
+  /// the code belongs to now.
+  bool debug = false;
+  final Map<String, int> _debugFiles = {};
+  (int, int)? _debugAt;
+
   /// The current function's locals in registers (reg_locals.dart): name to
   /// register; and the registers its entry saved, in the order saved.
   Map<String, int> regLocals = {};
@@ -1863,6 +1869,7 @@ class CodeGen extends Checker {
     asm.add(
         '; ------------------------------------------------------------------------------');
     emitLabel('_${func.name}');
+    _debugFunction(func);
 
     locals = {};
     stackOffset = 0;
@@ -1883,12 +1890,15 @@ class CodeGen extends Checker {
         emit('LD      R1, 0', 'args: no strings');
         emit('LD      R2, 0', 'args.len = 0');
       }
+      _debugFrame(caller: _fixedImage);
     } else if (isHandler) {
       // Entered by a jump from its vector: there is no return address to
       // keep (the trap's is in the shadow R14, restored by FAST_EXIT_TRAP)
+      _debugFrame(caller: false);
     } else {
       emit('PUSH32  R14', 'Preserve return address link');
       stackOffset = 4;
+      _debugFrame(caller: true);
     }
 
     // Locals in registers (reg_locals.dart): R5-R10 are the caller's, so
@@ -2047,9 +2057,11 @@ class CodeGen extends Checker {
       for (final r in savedRegs.reversed) {
         emit('POP32   R$r', 'The caller\'s R$r');
       }
+      _debugNote('leave');
       emit('POP32   R14', 'Restore return address link');
       emit('RRET', 'Return to caller');
     }
+    _debugNote('end');
     // The peephole pass (step 7), but never over inline assembly
     var hasAsm = false;
     rewriteTree(func.body!, (x) {

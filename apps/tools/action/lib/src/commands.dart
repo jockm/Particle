@@ -87,7 +87,8 @@ for Particle:
   --float soft|hard     f32 with the routines of lib/float32.asm (soft, the
                         default) or with the core's FPU; run: in a psim with one
   --symbols FILE        write the assembler's symbols to FILE
-  --debug               run: in psim's debugger
+  --debug               a debug build: with debug information, NAME.dbg, and
+                        without optimisations; run: in psim's debugger, p4db
   --base ADDR           run: psim --base
   --max-cycles N        run: psim --max-cycles, which stops the program
   --no-exit-on-reset    run: psim --no-exit-on-reset
@@ -97,7 +98,7 @@ for this computer (--target llvm):
   -l LIB, -L DIR        link with a library; where to look for it (repeatable)
   -g0                   no debug information
   --emit-llvm           build: stop after the .ll file
-  --debug               run: in LLDB
+  --debug               run: in LLDB (a program has debug information anyway)
 
 A program with a network is one image for each core, NAME.core<N>.bin, and a
 cluster file for psim, NAME.json.''';
@@ -289,7 +290,7 @@ const _notForTest = {
   '-o', '--output', '--format', '--process', '--symbols', '--base', '--no-exit-on-reset', '--emit-llvm',
   '--debug',
 };
-const _runOnly = {'--debug', '--base', '--max-cycles', '--no-exit-on-reset'};
+const _runOnly = {'--base', '--max-cycles', '--no-exit-on-reset'};
 
 class _Build {
   final bool run;
@@ -513,6 +514,7 @@ class _Build {
       defines: [...defines, ..._targetDefines(os)],
       boundsCheck: bounds,
       optimize: optimise != '-O0' || !given.contains('-O0') || target == 'llvm',
+      debug: given.contains('--debug') && target == 'particle',
       referenceCheck: references,
       stackTop: stackTop ?? defaultStackTop,
       type: type ?? outputTypes.first,
@@ -574,6 +576,7 @@ class _Build {
       ...sources,
       ..._includeArgs,
       ...['-o', to, '--format', format ?? 'bin'],
+      if (given.contains('--debug')) ...['--debug-info', '${p.withoutExtension(to)}.dbg'],
       for (final d in defines) ...['-D', d],
       if (symbols != null) ...['--symbols', symbols!],
     ]);
@@ -625,8 +628,9 @@ class _Build {
       _assemble([text], '$path.core$core.${format ?? 'bin'}');
     }
     if (!run) return 0;
-    _say('Running: psim -C $cluster');
-    return _start(_tool('psim', 'psim'), ['-C', p.basename(cluster)], folder: p.dirname(cluster).isEmpty ? null : p.dirname(cluster));
+    final debug = [if (given.contains('--debug')) '--debug'];
+    _say('Running: psim -C $cluster ${debug.join()}');
+    return _start(_tool('psim', 'psim'), ['-C', p.basename(cluster), ...debug], folder: p.dirname(cluster).isEmpty ? null : p.dirname(cluster));
   }
 
   // This computer: compile to LLVM IR, then clang

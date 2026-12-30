@@ -1546,6 +1546,180 @@
           "name": "PmSectionKindNames",
           "value": 2,
           "doc": "The names of its functions, for fault reports (PM-744): PmNames, then PmName entries, then the texts."
+        },
+        {
+          "name": "PmSectionKindDebug",
+          "value": 3,
+          "doc": "The debug information of a program built with --debug: a PmDebug layout (AT 6b.1; AT-773)."
+        }
+      ]
+    },
+    {
+      "name": "DebugSection",
+      "doc": "The debug section starts with this (contracts.md, The debug section). Its offsets are from its start; addresses are offsets from Base. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebug",
+      "size_name": "PmDebugBytes",
+      "fields": [
+        {
+          "name": "Magic",
+          "bytes": 4,
+          "doc": "PmDebugMagic."
+        },
+        {
+          "name": "Version",
+          "bytes": 2,
+          "doc": "PmDebugVersion."
+        },
+        {
+          "name": "HeaderBytes",
+          "bytes": 2,
+          "doc": "Bytes of this layout, so a later version can add to it."
+        },
+        {
+          "name": "Base",
+          "bytes": 4,
+          "doc": "The address the program was built for, which the addresses count from."
+        },
+        {
+          "name": "CodeBytes",
+          "bytes": 4,
+          "doc": "Bytes of the code it is about; 0 in a program file, whose image it is beside."
+        },
+        {
+          "name": "CodeSum",
+          "bytes": 4,
+          "doc": "The sum of that code's words."
+        },
+        {
+          "name": "Files",
+          "bytes": 4,
+          "doc": "How many source files."
+        },
+        {
+          "name": "FilesAt",
+          "bytes": 4,
+          "doc": "Where they are: each a word, the offset of its path (a text that ends in a NUL)."
+        },
+        {
+          "name": "Functions",
+          "bytes": 4,
+          "doc": "How many functions."
+        },
+        {
+          "name": "FunctionsAt",
+          "bytes": 4,
+          "doc": "Where they are: PmDebugFunction entries, in order of address."
+        },
+        {
+          "name": "Lines",
+          "bytes": 4,
+          "doc": "How many lines."
+        },
+        {
+          "name": "LinesAt",
+          "bytes": 4,
+          "doc": "Where they are: PmDebugLine entries, in order of address."
+        }
+      ]
+    },
+    {
+      "name": "DebugFunction",
+      "doc": "One function of the debug section. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebugFunction",
+      "size_name": "PmDebugFunctionBytes",
+      "fields": [
+        {
+          "name": "At",
+          "bytes": 4,
+          "doc": "Its first instruction."
+        },
+        {
+          "name": "Body",
+          "bytes": 4,
+          "doc": "From here R10 points to its frame: the caller's R10, then the return address."
+        },
+        {
+          "name": "Leave",
+          "bytes": 4,
+          "doc": "From here R10 is the caller's again, and the return address is on top of the stack."
+        },
+        {
+          "name": "End",
+          "bytes": 4,
+          "doc": "Just past its last instruction."
+        },
+        {
+          "name": "Name",
+          "bytes": 4,
+          "doc": "The offset of its name, as the source writes it."
+        },
+        {
+          "name": "File",
+          "bytes": 2,
+          "doc": "The file it is declared in, counted from 0; Files when it is in none."
+        },
+        {
+          "name": "Flags",
+          "bytes": 2,
+          "doc": "0."
+        },
+        {
+          "name": "Line",
+          "bytes": 4,
+          "doc": "The line it is declared at."
+        }
+      ]
+    },
+    {
+      "name": "DebugLine",
+      "doc": "One entry of the lines: the code from At up to the next entry is of this line. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebugLine",
+      "size_name": "PmDebugLineBytes",
+      "fields": [
+        {
+          "name": "At",
+          "bytes": 4,
+          "doc": "Where a statement starts."
+        },
+        {
+          "name": "File",
+          "bytes": 2,
+          "doc": "Its file, as in PmDebugFunction, with PmDebugLineAgain and PmDebugLineInline."
+        },
+        {
+          "name": "Line",
+          "bytes": 2,
+          "doc": "Its line; 65535 for one past that."
+        }
+      ]
+    },
+    {
+      "name": "DebugValues",
+      "doc": "Values of the debug section.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmDebugMagic",
+          "value": "0x62446D50",
+          "doc": "The bytes PmDb."
+        },
+        {
+          "name": "PmDebugVersion",
+          "value": 1,
+          "doc": "The version of these layouts."
+        },
+        {
+          "name": "PmDebugLineAgain",
+          "value": "0x8000",
+          "doc": "In PmDebugLine File: the line goes on here (a loop's step, or after an inline function), so a breakpoint isn't put here."
+        },
+        {
+          "name": "PmDebugLineInline",
+          "value": "0x4000",
+          "doc": "In PmDebugLine File: the line is an inline function's, whose code is in place of its call."
         }
       ]
     },

@@ -1863,6 +1863,7 @@ extension _Expressions on CodeGen {
       final callerRegs = regLocals;
       regLocals = {};
       final caller = _enterInlineBody(func);
+      final callLine = _debugAt;
       for (var i = 0; i < func.params.length; i++) {
         types[func.params[i].name] = paramTypes[i];
         locals[func.params[i].name] = paramSlots[i];
@@ -1878,6 +1879,7 @@ extension _Expressions on CodeGen {
       genBlock(func.body!);
       emitLabel(lblInlineEnd);
       inlineReturnStack.removeLast();
+      _debugGoOn(callLine);
       _leaveInlineBody(caller);
       expandingInline.remove(expr.name);
       regLocals = callerRegs;

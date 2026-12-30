@@ -1057,7 +1057,7 @@ Examples:
 ./pbuild main.act drivers.act asmlib.asm -o build/fw.bin 
 ```
 
-It accepts `.act` and `.asm` sources together, and passes `-D`, `-I`, `--stack-top`, the bounds-check flags, the reference-check flags and `-O0` through to the tools. `--sim` runs the binary in psim, `--debug` runs it under psim's debugger, and `--no-exit-on-reset` is passed to psim. If a tool it needs has not been built, pbuild says which `make` target builds it. If a tool fails, pbuild exits with that tool's status; after `--sim` it exits with psim's status (see [2.7](#27-running-in-the-simulator)).
+It accepts `.act` and `.asm` sources together, and passes `-D`, `-I`, `--stack-top`, the bounds-check flags, the reference-check flags and `-O0` through to the tools. `--debug` makes a debug build ([below](#debugging-on-particle)). `--sim` runs the binary in psim, `--debug` runs it under psim's debugger, and `--no-exit-on-reset` is passed to psim. If a tool it needs has not been built, pbuild says which `make` target builds it. If a tool fails, pbuild exits with that tool's status; after `--sim` it exits with psim's status (see [2.7](#27-running-in-the-simulator)).
 
 ## 2.2 Multi-file projects
 
@@ -1219,6 +1219,28 @@ psim runs a binary until it ends. Only two trap **instructions** end a run; ever
 | 17 | the cycle limit (10,000,000, or `--max-cycles`) was reached |
 | 18 | the PC ran past the end of memory without a trap |
 | 19 | a multi-core run deadlocked: every running core was waiting on an empty FIFO |
+
+<a id="debugging-on-particle"></a>**Debugging on Particle:** `action run --debug` (or `pbuild --debug --sim`) opens a program in psim's debugger, p4db, which knows its source:
+
+```
+$ build/tools/action run --debug apps/bench/qsort.act
+(p4db) break qsort.act:35
+Breakpoint 1 at apps/bench/qsort.act:35
+(p4db) continue
+Breakpoint 1
+main at apps/bench/qsort.act:35
+   35      quicksort(a, 0, 119);
+(p4db) step
+quicksort at apps/bench/qsort.act:9
+    9      if (lo >= hi) return;
+(p4db) calls
+  0  quicksort at apps/bench/qsort.act:9
+  1  main at apps/bench/qsort.act:35
+```
+
+- `step` goes into a function, `next` over it, and `out` leaves it. `list` shows the source. The [simulator's document](particle_simulator_documentation.md#4-interactive-debugger-p4db) has every command.
+- **A debug build** (`--debug`) has no optimisations, so it is larger and slower: for the `qsort` benchmark, 23% more code and 1.8 times as many cycles. It does the same as a normal build. Each function keeps its frame's address in `R10`, so inline assembly in it shouldn't change `R10`.
+- Its debug information is in `NAME.dbg` beside `NAME.bin`. A normal build has none, and isn't changed by any of this.
 
 `--no-exit-on-reset` makes `TRAP 0` jump to the reset vector instead of ending the run. Under `--debug`, `TRAP 0` and `TRAP 15` stop at the debugger prompt. `psim -C <file.json>` runs several programs as a multi-core cluster, with FIFO channels routed between the cores; see `particle_simulator_documentation.md`.
 

@@ -10,7 +10,8 @@ class LineReader {
   int historyIdx = 0;
 
   String? readLine(String prompt) {
-    if (!stdin.hasTerminal) {
+    // /dev/null counts as a terminal, and has no modes
+    if (!stdin.hasTerminal || !stdout.hasTerminal) {
       stdout.write(prompt);
       return stdin.readLineSync();
     }

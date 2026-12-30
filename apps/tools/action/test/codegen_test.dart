@@ -652,6 +652,27 @@ void main() {
       expect(entry(compileSource(src)), isNot(contains('FMV')));
     });
 
+    test('a debug build says which code belongs to which line', () {
+      const src = 'inline u32 two() {\n    return 2;\n}\n'
+          'u32 f(u32 n) {\n    for (u32 i : 0..n) {\n        n += two();\n    }\n    return n;\n}\n'
+          'void main() {\n    u32 a = f(3);\n}\n';
+      final asm = compileSource(src, debug: true);
+      final notes = [
+        for (final l in asm.split('\n'))
+          if (l.trim().startsWith('.debug')) l.trim().substring(6).trim().replaceAll(RegExp(r'"[^"]*main.act"'), 'main.act')
+      ];
+      expect(notes, [
+        'file 1 main.act',
+        'function 1 4 "f"', 'body', 'line 1 5', 'line 1 6', 'line 1 2 inline', 'line 1 6 again', 'line 1 5 again',
+        'line 1 8', 'leave', 'end',
+        'function 1 10 "main"', 'body', 'line 1 11', 'end',
+      ]);
+      // Each function's frame is where R10 points
+      expect(functionBody(asm, 'f'), contains('PUSH32  R10'));
+      expect(compileSource(src), isNot(contains('.debug')));
+      expect(compileSource(src, optimize: false), isNot(contains('R10')));
+    });
+
     test('an f32 constant is worked out as when the program runs', () {
       // 16777217.0 / 2.5 is 6710886.5 as an f32, and nearer to 6710887.0 as an f64
       final asm = compileSource('const f32 C = 2.5;\nf32 g = 16777217.0 / C;\n'

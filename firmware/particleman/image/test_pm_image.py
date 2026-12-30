@@ -342,6 +342,24 @@ class Libraries(unittest.TestCase):
         struct.pack_into("<H", data, C["PmImageKindOffset"], C["PmKindDriver"])
         self.assertIn("only a program or a library has sections", " / ".join(pm_image.validate(data)))
 
+    def test_a_program_with_debug_information(self):
+        # A function "f" of a.act and its one line, as pasm writes them: from 0x100
+        at = 0x1000 - 0x100 + pm_image.HEADER
+        info = struct.pack("<IHHIII", C["PmDebugMagic"], 1, C["PmDebugBytes"], 0x100, 8, 99)
+        texts = C["PmDebugBytes"] + 4 + C["PmDebugFunctionBytes"] + C["PmDebugLineBytes"]
+        info += struct.pack("<IIIIII", 1, 44, 1, 48, 1, 48 + 28)
+        info += struct.pack("<I", texts)
+        info += struct.pack("<IIIIIHHI", at, at + 2, at + 4, at + 6, texts + 6, 0, 0, 7)
+        info += struct.pack("<IHH", at + 2, 0, 8) + b"a.act\0f\0"
+        section = pm_image.debug_section(info, 0x1000)
+        self.assertEqual(pm_image.debug_problems(section), [])
+        self.assertEqual(struct.unpack_from("<III", section, 8), (0x1000, 0, 0))
+        self.assertEqual(struct.unpack_from("<IIII", section, 48),
+                         tuple(pm_image.HEADER + i for i in (0, 2, 4, 6)))
+        self.assertEqual(struct.unpack_from("<I", section, 76), (pm_image.HEADER + 2,))
+        self.assertEqual(pm_image.debug_problems(section[:60]), ["the debug information's Functions run past its end"])
+        self.assertIn("PmDebugMagic", pm_image.debug_problems(b"\0" * 60)[0])
+
     def test_a_library_needs_exports(self):
         data = library_image()
         struct.pack_into("<I", data, C["PmImageExportsOffset"], 0)

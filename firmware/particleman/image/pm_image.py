@@ -15,11 +15,13 @@ finishes the image:
         in the relocation table (as an offset from the image's start); any other
         difference is position-dependent code, an error. Then sealed. --symbols,
         for a library: as for seal, the symbols of the build at base A
-  pm_image.py seal  IMAGE [--symbols FILE]
+  pm_image.py seal  IMAGE [--symbols FILE] [--debug FILE]
         check the header, then fill in both checksums. With --symbols, pasm's
         symbols of the same build (pasm --symbols), the file also gets a
         section table after the image, with the names of its functions: the
-        kernel reads them for a fault report, and never loads them
+        kernel reads them for a fault report, and never loads them. With --debug,
+        pasm's debug information of the same build (pasm --debug-info; a program
+        built with action --debug), it gets a section with that too
   pm_image.py check IMAGE   check the header and both checksums
   pm_image.py dump  IMAGE   print the header
   pm_image.py place IMAGE --at ADDR -o OUT
@@ -147,6 +149,8 @@ def section_problems(data):
             problems.append(f"section {i}'s checksum doesn't match")
         elif kind == C["PmSectionKindNames"]:
             problems.extend(names_problems(data[at:at + length], size))
+        elif kind == C["PmSectionKindDebug"]:
+            problems.extend(debug_problems(data[at:at + length]))
     return problems
 
 
@@ -218,6 +222,41 @@ def names_section(text, base, size):
         texts += at[off].encode("utf-8") + b"\0"
     out = struct.pack("<I", len(at)) + entries + texts
     return out + bytes(-len(out) % 4)
+
+
+def debug_section(info, base):
+    """The debug section, from pasm's debug file (`info`), for an image built at `base`:
+    the same, with the addresses counted from the image's start."""
+    out = bytearray(info)
+    problems = debug_problems(out)
+    if problems:
+        raise ImageError(problems)
+    less = base - u32(out, C["PmDebugBaseOffset"])
+    struct.pack_into("<III", out, C["PmDebugBaseOffset"], base, 0, 0)       # Base, CodeBytes, CodeSum
+    at, step = u32(out, C["PmDebugFunctionsAtOffset"]), C["PmDebugFunctionBytes"]
+    for i in range(u32(out, C["PmDebugFunctionsOffset"])):
+        for name in ("At", "Body", "Leave", "End"):
+            word = at + step * i + C[f"PmDebugFunction{name}Offset"]
+            struct.pack_into("<I", out, word, u32(out, word) - less)
+    at, step = u32(out, C["PmDebugLinesAtOffset"]), C["PmDebugLineBytes"]
+    for i in range(u32(out, C["PmDebugLinesOffset"])):
+        word = at + step * i + C["PmDebugLineAtOffset"]
+        struct.pack_into("<I", out, word, u32(out, word) - less)
+    return bytes(out)
+
+
+def debug_problems(section):
+    """What is wrong with a debug section, or a debug file."""
+    if len(section) < C["PmDebugBytes"] or u32(section, 0) != C["PmDebugMagic"]:
+        return ["the debug information doesn't start with PmDebugMagic"]
+    version = struct.unpack_from("<H", section, C["PmDebugVersionOffset"])[0]
+    if version != C["PmDebugVersion"]:
+        return [f"the debug information is of version {version}, not {C['PmDebugVersion']}"]
+    for name, each in (("Files", 4), ("Functions", C["PmDebugFunctionBytes"]), ("Lines", C["PmDebugLineBytes"])):
+        count, at = u32(section, C[f"PmDebug{name}Offset"]), u32(section, C[f"PmDebug{name}AtOffset"])
+        if at + each * count > len(section):
+            return [f"the debug information's {name} run past its end"]
+    return []
 
 
 def add_sections(data, sections):
@@ -554,12 +593,17 @@ def name_of(data):
     return data[off:data.index(b"\0", off)].decode("utf-8", "replace") if b"\0" in data[off:] else "?"
 
 
-def seal(path, symbols=None):
+def seal(path, symbols=None, debug=None):
     data = bytearray(Path(path).read_bytes())
     problems = validate(data)
+    sections = []
     if symbols is not None and not problems:
         names = names_section(Path(symbols).read_text(), field(data, "LoadAddress"), field(data, "Size"))
-        data = add_sections(data, [(C["PmSectionKindNames"], names)])
+        sections.append((C["PmSectionKindNames"], names))
+    if debug is not None and not problems:
+        sections.append((C["PmSectionKindDebug"], debug_section(Path(debug).read_bytes(), field(data, "LoadAddress"))))
+    if sections:
+        data = add_sections(data, sections)
         problems = validate(data)
     if problems:
         raise ImageError(problems)
@@ -606,7 +650,8 @@ def dump(data):
     if field(data, "Relocs") and not validate(data):
         lines.append(f"relocations: {len(relocations(data))}")
     if has_sections(data) and not validate(data):
-        kinds = {C["PmSectionKindImage"]: "image", C["PmSectionKindNames"]: "names"}
+        kinds = {C["PmSectionKindImage"]: "image", C["PmSectionKindNames"]: "names",
+                 C["PmSectionKindDebug"]: "debug"}
         lines.append("sections: " + ", ".join(f"{kinds.get(k, k)} ({n} bytes at 0x{a:X})"
                                               for k, a, n, _ in sections_of(data)))
         lines.append(f"names: {len(names_of(data))}")
@@ -639,6 +684,7 @@ def main(argv):
         p.add_argument("image")
         if name == "seal":
             p.add_argument("--symbols", metavar="FILE")
+            p.add_argument("--debug", metavar="FILE")
     p = sub.add_parser("extract")
     p.add_argument("raw")
     p.add_argument("--base", type=number, required=True)
@@ -666,7 +712,7 @@ def main(argv):
     shown = getattr(args, "image", None) or getattr(args, "raw", None) or args.raw_a
     try:
         if args.action == "seal":
-            data = seal(args.image, args.symbols)
+            data = seal(args.image, args.symbols, args.debug)
             print(f"pm_image: sealed {args.image} ({name_of(data)}, {len(data)} bytes)")
         elif args.action == "check":
             data = check(args.image)

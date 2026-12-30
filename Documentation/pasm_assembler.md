@@ -22,6 +22,7 @@ build/tools/pasm [options] <source.asm> [<source.asm> ...]
 * `--no-long-branches`: Assemble for a core built without the 2-word PC-relative instructions (`CpuConfig.enableLongBranches` off). `BRA`, `BRA.Z`/`NZ`/`N`/`P`, `RJUMP label, Rl`, `BEQ`, `BNE` and `LEA` are errors (`long-branch`); `JUMP`, `JUMP.cc` and `RCALL` use the forms without them. It predefines `__NO_LONG_BRANCHES`, which `-D __NO_LONG_BRANCHES` does too, and which macros can test with `.ifdef`.
 * `--no-fpu32`: Assemble for a core built without `XTRA` FPU32 (`CpuConfig.enableFpu32` off). Rejects FPU32 mnemonics and `F0`–`F15` as register names, and predefines `__NO_FPU32`.
 * `--symbols FILE`: Also write the symbol table to `FILE`, one symbol a line (`0x00001044 _ReadStart`), in order of value: labels and `.define`s, as the assembler resolved them. `pbuild --symbols FILE` passes it on. ParticleMan's throughput test reads it for the addresses it gives psim's `--core-stats` (phase 6, step 3d).
+* `--debug-info FILE`: Also write the program's debug information, from the `.debug` lines, to `FILE` (its layout: [contracts.md](ParticleMan/contracts.md), "The debug section"). `action build --debug` gives it, and `psim -d` reads it.
 
 A listing, with each line's address, bytes and source line number, each label with its address, and a symbol table, is always written beside the output, with the same name and the extension `.lst`.
 
@@ -93,6 +94,7 @@ The 2-word branches take a target either way, up to 32K halfwords off (`branch-r
 * `.org <expr>`: Sets the program emission counter to `<expr>`. Used to locate code at vector slots (e.g., `.org 0x00000100`).
 * `.align <boundary>`: Pads emission with zero bytes until the current address is aligned to an integer multiple of `<boundary>` bytes. The boundary must be positive; it need not be a power of two.
 * `.define <symbol> <expression>`: Defines a compile-time numeric constant or label alias. A symbol can be defined only once, and a register name (`R0`–`R15`, `SP`) cannot be defined.
+* `.debug ...`: What the code after it belongs to, written by `action --debug`: a file, a function, its frame, a line (`apps/tools/action/lib/src/particle/debug_lines.dart` lists the forms). It makes no code, and matters only with `--debug-info`.
 * `.global <symbol>` and `.data`: Accepted and ignored (every label is visible to every file already). Any other unknown directive is an error.
 
 Labels must be unique, and cannot be register names. Instructions must be at even addresses, and bytes cannot be emitted twice at the same address (an `.org` back over earlier code is an error).

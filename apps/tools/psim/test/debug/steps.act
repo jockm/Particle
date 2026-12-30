@@ -1,0 +1,62 @@
+// What p4db shows of an Action program (make test-p4db): steps.txt has the
+// commands and their answers. A change here moves lines: run
+// debug_test.py --update and read what changed.
+package main;
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+type Counter { u32 n; }
+
+void Counter.add(u32 by) {
+    this.n += by;
+}
+
+inline u32 twice(u32 x) {
+    u32 y = x * 2;
+    return y;
+}
+
+u32 factorial(u32 n) {
+    if (n < 2) return 1;
+    return n * factorial(n - 1);
+}
+
+// More arguments than registers for them
+u32 sum(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) {
+    return a + b + c + d + e + f;
+}
+
+(u32, u32) both(u32 a) {
+    defer last += 1;
+    return (a, a + 1);
+}
+
+u32 last = 0;
+
+trap(3) onThree() {
+    last = 3;
+}
+
+void main() {
+    Counter c;
+    for (u32 i : 0..3) c.add(i);
+
+    u32 t = twice(c.n) + twice(1);
+    t = factorial(4);
+    t = sum(1, 2, 3, 4, 5,
+            6);
+    (u32 a, u32 b) = both(t);
+    (u32 v, Err e) = strings.toU32("42");
+    trap(3);
+    u32 left = 4;
+    while (left > 0) {
+        left -= 1;
+        if (left == 1) break;
+    }
+    switch (left) {
+        case 0: t = 0;
+        case 1: t = 1;
+        default: t = 2;
+    }
+    trap(0);
+}

@@ -14,6 +14,7 @@
 # Build artifacts
 **/*.bin
 **/*.lst
+**/*.dbg
 
 # ROHD-generated SystemVerilog top-level outputs
 hdl/particle/particle_top.sv

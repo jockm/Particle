@@ -12,7 +12,7 @@ import "package:pasm/assembler.dart";
 
 /// Prints exact CLI usage matching tools/pasm.py
 void printUsage() {
-  stdout.writeln("usage: pasm [-h] [-I INCLUDE] [-o OUTPUT] [-D DEFINE] [--format {bin,hex}] [--no-long-branches] [--symbols FILE] source [source ...]");
+  stdout.writeln("usage: pasm [-h] [-I INCLUDE] [-o OUTPUT] [-D DEFINE] [--format {bin,hex}] [--no-long-branches] [--symbols FILE] [--debug-info FILE] source [source ...]");
   stdout.writeln("");
   stdout.writeln("Particle Two-Pass Macro Assembler");
   stdout.writeln("");
@@ -32,6 +32,8 @@ void printUsage() {
   stdout.writeln("  --no-fpu32            For a core without XTRA FPU32 and F0-F15 registers");
   stdout.writeln("  --symbols FILE        Also write each symbol and its value to FILE, a line each");
   stdout.writeln("                        (0x0000ABCD name), in order of value");
+  stdout.writeln("  --debug-info FILE     Also write the program's debug information, from the .debug");
+  stdout.writeln("                        lines of action --debug, to FILE (for psim -d)");
 }
 
 void main(List<String> args) {
@@ -41,6 +43,7 @@ void main(List<String> args) {
   final includes = <String>[];
   final defines = <String, int>{};
   String? symbolsFile;
+  String? debugFile;
 
   // Parse command-line options
   for (int i = 0; i < args.length; i++) {
@@ -76,6 +79,8 @@ void main(List<String> args) {
       if (i + 1 < args.length) format = args[++i];
     } else if (arg == "--symbols") {
       if (i + 1 < args.length) symbolsFile = args[++i];
+    } else if (arg == "--debug-info") {
+      if (i + 1 < args.length) debugFile = args[++i];
     } else if (arg == "--no-long-branches") {
       // For a core without the 2-word PC-relative instructions
       defines[ParticleAssembler.noLongBranchesSymbol] = 1;
@@ -163,6 +168,13 @@ void main(List<String> args) {
     outFile.writeAsStringSync(buf.toString());
   } else {
     outFile.writeAsBytesSync(outBytes);
+  }
+
+  final debugPath = debugFile;
+  if (debugPath != null) {
+    File(debugPath)
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(asm.debugInfo.bytes(outBytes, startAddr));
   }
 
   // Automatically emit .lst listing file alongside the binary

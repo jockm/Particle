@@ -567,6 +567,65 @@ Values of a section's Kind.
 |---|---|---|
 | `PmSectionKindImage` | `1` | The image itself: the header's Size bytes from the file's start, the only part that is loaded. Always the first entry. |
 | `PmSectionKindNames` | `2` | The names of its functions, for fault reports (PM-744): PmNames, then PmName entries, then the texts. |
+| `PmSectionKindDebug` | `3` | The debug information of a program built with --debug: a PmDebug layout (AT 6b.1; AT-773). |
+
+## DebugSection
+
+The debug section starts with this (contracts.md, The debug section). Its offsets are from its start; addresses are offsets from Base. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugMagicOffset` | `0` | PmDebugMagic. (4 bytes) |
+| `PmDebugVersionOffset` | `4` | PmDebugVersion. (2 bytes) |
+| `PmDebugHeaderBytesOffset` | `6` | Bytes of this layout, so a later version can add to it. (2 bytes) |
+| `PmDebugBaseOffset` | `8` | The address the program was built for, which the addresses count from. (4 bytes) |
+| `PmDebugCodeBytesOffset` | `12` | Bytes of the code it is about; 0 in a program file, whose image it is beside. (4 bytes) |
+| `PmDebugCodeSumOffset` | `16` | The sum of that code's words. (4 bytes) |
+| `PmDebugFilesOffset` | `20` | How many source files. (4 bytes) |
+| `PmDebugFilesAtOffset` | `24` | Where they are: each a word, the offset of its path (a text that ends in a NUL). (4 bytes) |
+| `PmDebugFunctionsOffset` | `28` | How many functions. (4 bytes) |
+| `PmDebugFunctionsAtOffset` | `32` | Where they are: PmDebugFunction entries, in order of address. (4 bytes) |
+| `PmDebugLinesOffset` | `36` | How many lines. (4 bytes) |
+| `PmDebugLinesAtOffset` | `40` | Where they are: PmDebugLine entries, in order of address. (4 bytes) |
+| `PmDebugBytes` | `44` | Bytes in all. |
+
+## DebugFunction
+
+One function of the debug section. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugFunctionAtOffset` | `0` | Its first instruction. (4 bytes) |
+| `PmDebugFunctionBodyOffset` | `4` | From here R10 points to its frame: the caller's R10, then the return address. (4 bytes) |
+| `PmDebugFunctionLeaveOffset` | `8` | From here R10 is the caller's again, and the return address is on top of the stack. (4 bytes) |
+| `PmDebugFunctionEndOffset` | `12` | Just past its last instruction. (4 bytes) |
+| `PmDebugFunctionNameOffset` | `16` | The offset of its name, as the source writes it. (4 bytes) |
+| `PmDebugFunctionFileOffset` | `20` | The file it is declared in, counted from 0; Files when it is in none. (2 bytes) |
+| `PmDebugFunctionFlagsOffset` | `22` | 0. (2 bytes) |
+| `PmDebugFunctionLineOffset` | `24` | The line it is declared at. (4 bytes) |
+| `PmDebugFunctionBytes` | `28` | Bytes in all. |
+
+## DebugLine
+
+One entry of the lines: the code from At up to the next entry is of this line. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugLineAtOffset` | `0` | Where a statement starts. (4 bytes) |
+| `PmDebugLineFileOffset` | `4` | Its file, as in PmDebugFunction, with PmDebugLineAgain and PmDebugLineInline. (2 bytes) |
+| `PmDebugLineLineOffset` | `6` | Its line; 65535 for one past that. (2 bytes) |
+| `PmDebugLineBytes` | `8` | Bytes in all. |
+
+## DebugValues
+
+Values of the debug section.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugMagic` | `0x62446D50` | The bytes PmDb. |
+| `PmDebugVersion` | `1` | The version of these layouts. |
+| `PmDebugLineAgain` | `0x8000` | In PmDebugLine File: the line goes on here (a loop's step, or after an inline function), so a breakpoint isn't put here. |
+| `PmDebugLineInline` | `0x4000` | In PmDebugLine File: the line is an inline function's, whose code is in place of its call. |
 
 ## NamesSection
 

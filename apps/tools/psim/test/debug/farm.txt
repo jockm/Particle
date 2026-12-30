@@ -1,0 +1,48 @@
+network apps/act/csp/l4_farm.act
+(p4db) cores
+* [0] boss             PC: 0x........  Cycles: ...  RUNNING
+  [1] dealer           PC: 0x........  Cycles: ...  RUNNING
+  [2] worker           PC: 0x........  Cycles: ...  RUNNING
+(p4db) break boss
+Breakpoint 1 at boss, apps/act/csp/l4_farm.act:29
+(p4db) continue
+Breakpoint 1
+boss: boss at apps/act/csp/l4_farm.act:29
+   29      for (u32 n : 1..count + 1) {
+(p4db) calls
+  0  boss at apps/act/csp/l4_farm.act:29
+  1  main at its start
+(p4db) next
+boss: boss at apps/act/csp/l4_farm.act:30
+   30          jobs @= n;
+(p4db) next
+boss: boss at apps/act/csp/l4_farm.act:29
+   29      for (u32 n : 1..count + 1) {
+(p4db) switch 1
+Selected dealer.
+(p4db) break dealer
+Breakpoint 2 at dealer, apps/act/csp/l4_farm.act:63
+(p4db) continue
+Breakpoint 2
+dealer: dealer at apps/act/csp/l4_farm.act:63
+   63      while (true) {
+(p4db) next
+dealer: dealer at apps/act/csp/l4_farm.act:64
+   64          u32 n = @jobs;
+(p4db) delete
+(p4db) next
+dealer: dealer at apps/act/csp/l4_farm.act:65
+   65          if (n == 0) {
+(p4db) out
+dealer: main, at its start
+(p4db) continue
+
+[SIM] dealer: Reset Trap 0 triggered at PC: 0x........ (R1=0x........, Cycles=...)
+
+[SIM] worker: Reset Trap 0 triggered at PC: 0x........ (R1=0x........, Cycles=...)
+squares 1..10: 385, dealer 5, worker 5
+CSP L4 OK
+
+[SIM] boss: Reset Trap 0 triggered at PC: 0x........ (R1=0x........, Cycles=...)
+Program terminated cleanly at PC: 0x........ in ... cycles.
+(p4db) q
