@@ -664,6 +664,12 @@ class Checker {
         at = f;
         if (!f.isInline && f.body != null) _checkFunc(f);
       }
+      // An inline function on its own too, as nothing may call it. (After its
+      // callers: a name of theirs in it has an error that says so.)
+      for (final f in _funcDecls) {
+        at = f;
+        if (f.isInline && f.body != null) _checkFunc(f);
+      }
       at = null;
       _checkGlobalData(_dataDecls);
     } on CompileError catch (e) {

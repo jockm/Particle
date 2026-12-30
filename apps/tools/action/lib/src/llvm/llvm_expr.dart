@@ -164,6 +164,7 @@ extension _LlvmExpressions on LlvmGen {
   }
 
   (String, bool) _lvalueInner(AstNode node) {
+    if (node is StringLitNode) return (_stringConst(node.val), false);
     if (node is VarAccessNode) {
       final name = node.name;
       final isRef = typeOf(name).isRef;
@@ -217,6 +218,8 @@ extension _LlvmExpressions on LlvmGen {
     var dims = arrayDims[baseName] ?? <int>[];
     if (dims.isEmpty && baseName != null && arrayLens.containsKey(baseName)) {
       dims = [arrayLens[baseName]!];
+    } else if (baseNode is StringLitNode) {
+      dims = [baseNode.val.length + 1];
     } else if (dims.isEmpty && baseNode is MemberAccessNode) {
       final (pT, _) = _getExprType(baseNode.expr);
       final mDim = fieldOf(cleanName(pT), baseNode.member).dim;
@@ -495,6 +498,7 @@ extension _LlvmExpressions on LlvmGen {
 
   /// Length of [baseExpr] as an open array argument without an end.
   _V _arrayLen(AstNode baseExpr) {
+    if (baseExpr is StringLitNode) return _i32(baseExpr.val.length);
     final baseName = baseExpr.nodeName ?? '';
     if (baseName.isNotEmpty && openArrays.contains(baseName)) {
       return _load(_slots[lenName(baseName)]!, 'u32', false);
@@ -1021,6 +1025,7 @@ extension _LlvmExpressions on LlvmGen {
     targetFunc ??= methodFuncName(sName, mName);
     String rcv;
     if (rcvNode is CallNode ||
+        rcvNode is StringLitNode ||
         (sName == 'string' && rcvNode is VarAccessNode && !arrayLens.containsKey(rcvNode.name))) {
       // A string variable that is not a fixed array (a parameter, an open
       // array, a heap string) holds the string's address

@@ -2529,4 +2529,51 @@ void main() {
       expect(() => compileSource('Err e; void main() { if (e.exists()) trap(1); }'), error('use e.failed()'));
     });
   });
+
+  group('AT 3.6', () {
+    Matcher error(String text) =>
+        throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
+    const size = 'type S { u32 w; }\n';
+
+    test('an inline method is put in place of its call', () {
+      final asm = compileSource('${size}inline u32 S.twice() { return this.w * 2; }\n'
+          'void main() { S s = {w: 1}; u32 x = s.twice(); trap(0); }');
+      expect(asm, isNot(contains('RCALL   _S.twice')));
+      expect(asm, isNot(contains('\n_S.twice:')));
+    });
+
+    test('one that calls itself, or is a function value, has code of its own', () {
+      final asm = compileSource('${size}type F = fn(u32) -> u32;\n'
+          'inline u32 S.down(u32 n) { if (n == 0) return 0; return this.down(n - 1); }\n'
+          'inline u32 dbl(u32 k) { return k * 2; }\n'
+          'void main() { S s; s.down(3); F f = dbl; f(1); trap(0); }');
+      expect('\n_S.down:'.allMatches(asm).length, 1);
+      expect('\n_dbl:'.allMatches(asm).length, 1);
+    });
+
+    test('an inline function is checked when nothing calls it', () {
+      expect(() => compileSource('inline u32 f() { return nothing; }\nvoid main() { }'),
+          error("undefined identifier 'nothing'"));
+    });
+
+    test('a global variable has a name of its own', () {
+      expect(() => compileSource('u32 a[3];\nu32 a() { return 1; }\nvoid main() { }'),
+          error("'a' is already declared, as a global variable"));
+      expect(() => compileSource('u32 a() { return 1; }\nu32 a;\nvoid main() { }'),
+          error("'a' is already declared, as a function"));
+      expect(() => compileSource('const u32 K = 1;\nu32 K;\nvoid main() { }'),
+          error("'K' is already declared, as a constant"));
+      expect(() => compileSource('u32 x;\nu8 x;\nvoid main() { }'),
+          error("'x' is already declared, as a global variable"));
+      compileSource('u32 f();\nu32 f() { return 1; }\nu32 f(u32 a) { return a; }\nvoid main() { f(); }');
+    });
+
+    test('a string written in place', () {
+      expect(() => compileSource('void string.cut() { this[0] = 0; }\nvoid main() { "abc".cut(); }'),
+          error("a string literal cannot be passed to 'string.cut'"));
+      expect(() => compileSource('void main() { "abc"[0] = 1; }'), error("can't be changed"));
+      final asm = compileSource('u32 g; void main() { g = "abc".len + "abc".capacity; trap(0); }');
+      expect(asm, contains('LD      R1, 7'));
+    });
+  });
 }

@@ -67,6 +67,9 @@ class CodeGen extends Checker {
   /// stack are left there, on top, for it to take (AT-723).
   bool _keepStackResults = false;
 
+  /// The inline functions whose bodies are being put in place of a call.
+  final Set<String> expandingInline = {};
+
   /// Whether anything calls lib/int64.asm (int64.dart).
   bool _uses64Routines = false;
 
@@ -463,15 +466,36 @@ class CodeGen extends Checker {
     final functionStarts = <int>[];
     // An inline method has code of its own when a table has its address
     final inTables = {for (final t in _tables.values) for (final (f, _) in t.methods) f};
+    void make(FuncDeclNode f) {
+      final from = asm.length;
+      functionStarts.add(from);
+      genFunc(f);
+      if (_pic) _routeAllocation(f.name, from);
+    }
+
+    final inline = <FuncDeclNode>[];
     for (final f in funcDecls) {
       if (f.inPrelude && unusedPrelude.contains(f.name)) continue;
       // A dynamic library's functions are in the library
-      if ((!f.isInline || inTables.contains(f.name)) && f.body != null && _libraryOf(f.name) == null) {
-        final from = asm.length;
-        functionStarts.add(from);
-        genFunc(f);
-        if (_pic) _routeAllocation(f.name, from);
+      if (f.body == null || _libraryOf(f.name) != null) continue;
+      if (f.isInline && !inTables.contains(f.name)) {
+        inline.add(f);
+      } else {
+        make(f);
       }
+    }
+    // So has one that is used as a function value, or that calls itself: the
+    // code of some other function, or of a global, names it
+    bool isNamed(FuncDeclNode f) {
+      final label = RegExp('(?<![\\w.])${RegExp.escape('_${f.name}')}(?![\\w.])');
+      return dataDecls.any((d) => d.initExpr is VarAccessNode && (d.initExpr as VarAccessNode).name == f.name) ||
+          asm.any((l) => label.hasMatch(l.split(';').first));
+    }
+
+    for (var i = 0; i < inline.length; i++) {
+      if (!isNamed(inline[i])) continue;
+      make(inline.removeAt(i));
+      i = -1;
     }
     if (_exportsHost) {
       exports

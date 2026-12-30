@@ -1667,6 +1667,7 @@ extension _CheckWalk on Checker {
     while (t is ArrayAccessNode || t is MemberAccessNode) {
       t = t is ArrayAccessNode ? t.base : (t as MemberAccessNode).expr;
     }
+    if (t is StringLitNode) throw CompileError("a string written in place can't be changed");
     if (t is VarAccessNode &&
         _readOnlyGlobals.contains(t.name) &&
         !locals.containsKey(t.name) &&

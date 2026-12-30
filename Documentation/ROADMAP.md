@@ -65,7 +65,8 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 3.2b Iterators: `for` over arrays, strings and types (AT-754 to AT-757); tested on the Mac (29 Dec 2026).
     - [x] AT 3.3 Interfaces (AT-758, AT-759, AT-760); tested on the Mac (29 Dec 2026).
     - [x] AT 3.4 The type switch, on an interface's type and an `Err`'s kind (AT-716, AT-761, AT-762), and labels that stand together (AT-763); tested on the Mac (29 Dec 2026).
-    - [ ] (ACTIVE.md) AT 3.5 `u64` and `s64` on Particle (AT-717).
+    - [x] AT 3.5 `u64` and `s64` on Particle (AT-717); tested on the Mac (29 Dec 2026).
+    - [ ] (ACTIVE.md) AT 3.6 Faults found on the way: methods on a string written in place, inline methods on Particle, and a global variable with the name of a function.
     - [ ] The documents' check at the end of phase 3 (PM-761).
   - [ ] Phase 4: `action`'s subcommands, `action test`.
   - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.

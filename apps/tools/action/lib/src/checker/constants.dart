@@ -166,6 +166,9 @@ extension _ConstRules on Checker {
     }
     if (expr is MemberAccessNode && (expr.member == 'len' || expr.member == 'capacity')) {
       final base = expr.expr;
+      if (base is StringLitNode) {
+        return _ConstVal(BigInt.from(base.val.length + (expr.member == 'len' ? 0 : 1)), null);
+      }
       if (base is VarAccessNode && !locals.containsKey(base.name)) {
         final text = _stringConsts[base.name];
         if (text != null) {

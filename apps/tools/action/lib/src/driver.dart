@@ -286,6 +286,23 @@ void _checkRepeatedConstants(List<AstNode> decls) {
       }
     }
   }
+  // A variable's name is its own: no other variable, function or constant has it
+  final values = <String, AstNode>{};
+  for (final d in decls) {
+    if (d is! VarDeclNode && d is! FuncDeclNode) continue;
+    final name = d.nodeName!;
+    final other = values[name];
+    if (other == null) {
+      values[name] = d;
+    } else if (d is! FuncDeclNode || other is! FuncDeclNode) {
+      final what = other is FuncDeclNode
+          ? 'a function'
+          : (other as VarDeclNode).isConst
+              ? 'a constant'
+              : 'a global variable';
+      throw CompileError("'$name' is already declared, as $what${at(other.loc)}").at(d.loc);
+    }
+  }
   for (final d in decls) {
     if (d is VarDeclNode && d.isConst && members.containsKey(d.name)) {
       final (e, loc) = members[d.name]!;
