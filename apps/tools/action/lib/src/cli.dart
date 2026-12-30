@@ -11,6 +11,8 @@
 //          [--type KIND] sources [sources ...]
 //   action --fetch | --vendor | --verify
 //
+// The subcommands (action build, action run, ...) are in commands.dart.
+//
 // action_llvm takes the same options except --stack-top and --type, and
 // -g / -g0 for debug information.
 
@@ -30,7 +32,8 @@ const String usageLine =
     '              [--stack-top ADDR] [--type KIND] [--core N] [--cluster FILE]\n'
     '              [--process NAME]\n'
     '              sources [sources ...]\n'
-    '       $toolName --fetch | --vendor | --verify';
+    '       $toolName --fetch | --vendor | --verify\n'
+    '       $toolName <command> [arguments]   (see $toolName help)';
 
 const String helpText = '''$usageLine
 
@@ -320,7 +323,7 @@ int runCli(List<String> argv, {bool llvm = false}) {
     return 0;
   }
   moduleCommand = tool;
-  if (args.moduleMode != null) return _runModuleMode(args.moduleMode!, tool);
+  if (args.moduleMode != null) return runModuleMode(args.moduleMode!, tool);
 
   if (args.cluster != null) {
     try {
@@ -364,17 +367,17 @@ int runCli(List<String> argv, {bool llvm = false}) {
         : compile(args.sources, notes: notes, options: options);
     File(output).writeAsStringSync(code);
   } on CompileError catch (e) {
-    _printNotes(notes, tool);
+    printNotes(notes, tool);
     stderr.writeln('$tool: error: ${e.message}');
     return 1;
   }
-  _printNotes(notes, tool);
+  printNotes(notes, tool);
   return 0;
 }
 
 /// Warnings and information go to stderr; they do not change the exit
 /// status.
-void _printNotes(List<CompileNote> notes, String tool) {
+void printNotes(List<CompileNote> notes, String tool) {
   for (final n in notes) {
     stderr.writeln(n.format(tool));
   }
@@ -382,7 +385,7 @@ void _printNotes(List<CompileNote> notes, String tool) {
 
 /// `--fetch`, `--vendor` or `--verify`, for the module whose action.json
 /// is in the current folder or one above it.
-int _runModuleMode(String mode, String tool) {
+int runModuleMode(String mode, String tool) {
   try {
     final main = findModuleFile(Directory.current.path);
     if (main == null) {

@@ -11,6 +11,7 @@ export 'src/target.dart';
 export 'src/particle/backend.dart';
 export 'src/particle/particle.dart';
 export 'src/cli.dart' show runCli, parseArgs, CliArgs, UsageError, helpText, toolName, llvmHelpText, llvmToolName;
+export 'src/commands.dart' show runCommand, isCommand, isProgramFile, projectTarget, actionVersion;
 export 'src/analysis.dart';
 export 'src/compiler.dart' show isEnumTable, isStartCode, Checker, CodeGen, LlvmGen, LlvmTarget, StructInfo, FieldInfo, FuncSig, ParamSig, TypeInfo;
 export 'src/driver.dart';

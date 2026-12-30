@@ -130,7 +130,8 @@ make tools                             # compiler, assembler, linter, simulator,
 
 `pbuild` compiles, lints, assembles and, with `--sim`, runs the program in the
 simulator; `--sim --debug` runs it under the p4db debugger instead. The tools can
-also be run one at a time:
+also be run one at a time, and `build/tools/action run apps/act/helloworld.act` does
+the same from any folder (`action help` lists its commands):
 
 ```bash
 build/tools/action apps/act/helloworld.act -o build/helloworld.asm

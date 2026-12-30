@@ -974,15 +974,40 @@ The tools are Dart programs, built into `build/tools` with `make tools` (or one 
 
 | Tool | Does |
 |------|------|
-| `build/tools/action` | compiles Action to Particle assembly |
+| `build/tools/action` | builds and runs programs (`action run`), and compiles Action to Particle assembly |
 | `build/tools/pasm` | assembles to a binary |
 | `build/tools/pasm_lint` | checks assembly for common mistakes |
 | `build/tools/psim` | simulates a binary |
 | `pbuild` | runs all of the above in one step |
 
+### One command
+
+`action` followed by a command does the whole job, for Particle and for your computer (AT-719):
+
+```sh
+build/tools/action run main.act                          # build, and run in psim
+build/tools/action run --target llvm main.act -- a b     # on this computer, with arguments
+build/tools/action build myprogram                       # a folder: all its files are one program
+```
+
+| Command | Does |
+|---|---|
+| `action build [files or folder]` | Compiles, lints and assembles, to `build/NAME.bin`. With `--target llvm`, compiles and links a program for this computer, `build/llvm/NAME`. |
+| `action run [files or folder] [-- arguments]` | Builds, runs the program in psim or on this computer, and exits with its status. |
+| `action fetch`, `action vendor`, `action verify` | Work on the modules, as `--fetch`, `--vendor` and `--verify` (see [Modules and versions](#modules-and-versions)). |
+| `action asm`, `action lint`, `action sim`, `action lsp` | Are `pasm`, `pasm_lint`, `psim` and `action_lsp`, with their own options. |
+| `action version`, `action help [command]` | Say which version this is, and what a command takes. |
+
+- **A folder** stands for its `.act` files, and for Particle its `.asm` files. Tests (`_test.act`) and library interfaces are left out. The program gets the folder's name. Without any file, it is the current folder.
+- **The target** is what `--target` says. Without it, it is the one that the nearest `action.json` names in `"target"`, and `particle` when that names both or nothing.
+- **The options** are those of the compiler below, of `pbuild` and of `llbuild`: `-o`, `-I`, `-D`, `-O0`, `--type`, `--format`, `-l`, `--emit-llvm` and so on. `action help build` lists them. One that is for the other target is an error. `-v` shows each step, and `action run --debug` opens psim's debugger or LLDB.
+- The other tools are looked for beside `action`, or in the folder that `ACTION_TOOLS` names. So a program can be built from any folder.
+
+`pbuild` and `llbuild` work as before, and give the same files.
+
 ### The compiler
 
-The direct form is:
+Without a command, `action` only compiles, to assembly:
 
 ```sh
 build/tools/action [options] source.act [more.act ...]  
@@ -1781,7 +1806,7 @@ An entry has exactly one of `version`, `commit` and `path`.
 **Fetching.** The compiler never uses the network while building. Fetching is a separate step:
 
 ```sh
-action --fetch       # in Particle: make deps
+action fetch         # or action --fetch; in Particle: make deps
 ```
 
 It fetches every version the requirement graph needs into the cache and records a checksum of each one in **`action.sum`**, next to `action.json`. **Fetching needs git**, which the compiler runs to fetch each version (`git clone` of its tag). Other version control systems may be supported in the future. The cache is `~/.cache/action`, or the folder named by the `ACTION_CACHE` environment variable. A cached version is in a folder named for its path and version (`~/.cache/action/github.com/jockm/plib@v1.4.0`), and its files are read-only, so it can't be edited by accident.
@@ -1791,7 +1816,7 @@ It fetches every version the requirement graph needs into the cache and records 
 **`vendor/`.** To build without the cache, for example offline, or to keep exactly the code a build used for years:
 
 ```sh
-action --vendor      # in Particle: make vendor
+action vendor        # or action --vendor; in Particle: make vendor
 ```
 
 It copies the versions the build uses into `vendor/<module path>/` and lists them in `vendor/modules.txt`. When `vendor/` exists, builds use it and nothing else; when `action.json` asks for something `vendor/` does not have, the build says to run `action --vendor` again. Commit `vendor/` if you use it.
