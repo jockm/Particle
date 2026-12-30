@@ -135,6 +135,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; only programs with such labels give other code.
 - **AT 3.5 - `u64` and `s64` on Particle (29 Dec 2026):** a value is two registers, the low word first; dividing and shifting by a variable are routines in `lib/int64.asm`, in a program only when something uses them (AT-717); the guide's 3.3.
   Key results: all tests PASS on the Mac; about 900 random programs gave the same results with both compilers; no program that compiled before gives other code. Fixed on the way, with LLVM: the check of a 64-bit index, a 64-bit value given as a `bool`, and a `switch` on 64 bits.
+- **AT 3.6 - Faults found on the way (29 Dec 2026):** methods, `.len` and `.capacity` of a string written in place; an `inline` method is put in place of its call on Particle; a global variable with the name of a function, a constant or another one is an error of the compiler.
+  Key results: all tests PASS on the Mac; of the programs that compiled before, only `test_interface.act` gives other code. The documents' check at the end of phase 3 (PM-761) archived `road_to_generics.md` (PM-766).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

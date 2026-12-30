@@ -10,15 +10,15 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-764. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-765. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-763 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) are done; phase 3 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-763 are answered (section [11](#11-decisions-and-open-questions)). AT-764 is open. Phases 1 (27 December 2026), 2 and 2b (28 December 2026) and 3 (29 December 2026) are done; phase 4 is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
 ## 1. Summary
 
-* **Language first.** Action gains `++` and `--`, an `Err` type, enums that name a type, generics ([road_to_generics.md](road_to_generics.md), plus generic types), `defer`, and global strings with starting values. The port also needs a few things not on the original list: a way to write a syntax tree (variants), 64-bit integers on Particle, and package `init` functions (section [4.7](#47-what-else-the-port-needs)).
+* **Language first.** Action gains `++` and `--`, an `Err` type, enums that name a type, generics ([road_to_generics.md](Archived/road_to_generics.md), plus generic types), `defer`, and global strings with starting values. The port also needs a few things not on the original list: a way to write a syntax tree (variants), 64-bit integers on Particle, and package `init` functions (section [4.7](#47-what-else-the-port-needs)).
 * **Libraries next.** A standard library in `lib/std`: `os` and `io` for the platform, then `strings`, `fmt`, `collections`, `regex`, `json`, `sha256`, `path`, `flag` and `testing`. Only `os` differs between the platforms: one file for POSIX, one for ParticleMan.
 * **Then the tools, smallest first:** `pasm_lint`, `pasm`, `psim`, `pbuild` and `action build` together, the compiler, and last the language servers (optional).
 * **Every port is checked against the Dart tool.** The two must give the same output, byte for byte, on everything in the repository. The Dart tool stays the reference until the Action one passes, and then the compiler builds itself.
@@ -46,7 +46,7 @@ Three facts set the limits:
 
 * **Memory.** A ParticleMan worker in block RAM has 64 KiB; on the Pano G2's DDR2 it has 8 MB (since 18 December 2026; [boards.md](ParticleMan/boards.md)). `pasm_lint` and `pasm` may fit in 64 KiB; the compiler will not. In psim, a worker's memory is set per core in the cluster file, so the port can also be tested there.
 * **Speed of the code.** The Particle compiler loads and stores every variable around every operation (Archived/road_to_particleman.md, section 15). A compiler compiled by it will be slow on Particle. The optimising pass (PM-706) is its own road; this one does not wait for it, but it will show how much it matters.
-* **No floats or 64-bit integers on Particle.** The compiler's constant folding is exact (`BigInt` in Dart), and its LLVM back end folds `f64` constants. psim multiplies 32 by 32 into 64 bits. See section [4.7](#47-what-else-the-port-needs).
+* **No floats on Particle.** The compiler's constant folding is exact (`BigInt` in Dart), and its LLVM back end folds `f64` constants. psim multiplies 32 by 32 into 64 bits; `u64` and `s64` are there since 29 December 2026 (AT 3.5). See section [4.7](#47-what-else-the-port-needs).
 
 ---
 
@@ -209,7 +209,7 @@ As an alias, `Mode` is interchangeable with its integer type, as every alias is 
 
 ### 4.4 Generics
 
-As [road_to_generics.md](road_to_generics.md) proposes: **interfaces** over user-defined types, and **template functions** (`[T]`) that are instantiated by name, through a `type` alias or a binding on a type. That gives `sort`, `min`, `max`, `find` and the like.
+As [road_to_generics.md](Archived/road_to_generics.md) proposes: **interfaces** over user-defined types, and **template functions** (`[T]`) that are instantiated by name, through a `type` alias or a binding on a type. That gives `sort`, `min`, `max`, `find` and the like.
 
 It does not give **generic types**, and the tools need them: the compiler's source names a map or a set in about 230 places. Without generic types, each one is written by hand for each pair of types. **Decided** (AT-715): road_to_generics is extended in the same spirit, with types that are instantiated by name. **Built** (AT 3.2, 29 December 2026): the guide's [3.19](action-language-guide.md#319-generic-types).
 
@@ -690,7 +690,7 @@ Each phase ends with something that runs and is tested.
 | 1 | **Small language changes.** **Done** (27 December 2026): `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init` and `teardown`; `defer`; a type's own `destroy` (AT-738). In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
 | 2 | **`Err` and tuples.** **Done** (28 December 2026). Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 2b | **Debugging, part 1: LLDB** (8.3). **Done** (28 December 2026) | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
-| 3 | **Generics.** Template functions, then generic types, iterators, interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types and walked by `for`, on both targets |
+| 3 | **Generics.** **Done** (29 December 2026). Template functions, then generic types, iterators, interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types and walked by `for`, on both targets |
 | 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
 | 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
 | 6 | **The libraries, on ParticleMan.** The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
@@ -776,4 +776,8 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-762 | (29 December 2026) `x.as(T)` gives a value of an interface as its own type, and stops the program when it has another; given to a variable, it takes the value out of `x` |
 | AT-763 | (29 December 2026) Labels of a `switch` that stand together, `case 3: case 4:`, share the statements after them, as in C, Java and Dart; a case that does nothing is `case 3: break;` |
 
-No questions are open.
+**Open: AT-764.** Where do `action build` and `action run` do their work, from phase 4 until phase 9, when the `build` package is written in Action (7.4)?
+
+* **A.** In the Dart `action` itself. It compiles, lints, assembles and runs, for both targets, on Windows too; `pbuild` and `llbuild` stay as they are. (Recommended.)
+* **B.** `action build` and `action run` start `pbuild` and `llbuild`.
+* **C.** They wait for phase 9; phase 4 has only `test`, `fetch`, `vendor`, `verify`, `version` and `help`.

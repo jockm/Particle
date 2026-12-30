@@ -58,7 +58,7 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 2.5 References that come with an error (AT-746); tested on the Mac (28 Dec 2026).
     - [x] The documents' check at the end of phase 2 (PM-761; 28 Dec 2026).
   - [x] Phase 2b: debugging, part 1: everything LLDB needs from `action_llvm`, with a test (section 8.3; AT-742); tested on the Mac (28 Dec 2026).
-  - [ ] (ACTIVE.md) Phase 3: generics (road_to_generics.md; road_to_action_tools.md, 4.4 and 4.7).
+  - [x] Phase 3: generics (Archived/road_to_generics.md; road_to_action_tools.md, 4.4 and 4.7).
     - [x] AT 3.1 Template functions (AT-747, AT-748); tested on the Mac (29 Dec 2026).
     - [x] AT 3.1b Steps in `for` loops, and counting down (AT-749, AT-750); tested on the Mac (29 Dec 2026).
     - [x] AT 3.2 Generic types (AT-751, AT-752, AT-753); tested on the Mac (29 Dec 2026).
@@ -66,9 +66,9 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 3.3 Interfaces (AT-758, AT-759, AT-760); tested on the Mac (29 Dec 2026).
     - [x] AT 3.4 The type switch, on an interface's type and an `Err`'s kind (AT-716, AT-761, AT-762), and labels that stand together (AT-763); tested on the Mac (29 Dec 2026).
     - [x] AT 3.5 `u64` and `s64` on Particle (AT-717); tested on the Mac (29 Dec 2026).
-    - [ ] (ACTIVE.md) AT 3.6 Faults found on the way: methods on a string written in place, inline methods on Particle, and a global variable with the name of a function.
-    - [ ] The documents' check at the end of phase 3 (PM-761).
-  - [ ] Phase 4: `action`'s subcommands, `action test`.
+    - [x] AT 3.6 Faults found on the way: methods on a string written in place, inline methods on Particle, and a global variable with the name of a function; tested on the Mac (29 Dec 2026).
+    - [x] The documents' check at the end of phase 3 (PM-761; 29 Dec 2026).
+  - [ ] (ACTIVE.md) Phase 4: `action`'s subcommands, `action test` (road_to_action_tools.md, 8.1 and 8.2).
   - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.
   - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
   - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler.

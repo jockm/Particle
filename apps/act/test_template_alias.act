@@ -1,5 +1,5 @@
 // Template functions, and the functions made from them (AT 3.1;
-// Documentation/road_to_generics.md, section 4; the guide's 3.18)
+// Documentation/Archived/road_to_generics.md, section 4; the guide's 3.18)
 
 import "integer.act";
 

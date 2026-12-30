@@ -2,13 +2,13 @@
 
 **Document Identifier:** ACT-PROP-GENERICS
 
-**Status:** Agreed; started 28 December 2026. It is phase 3 of the [Road to Action Tools](road_to_action_tools.md#9-plan-of-action), after `Err` and tuples. Two things are added to it there: generic types, such as `Map` and `List` ([4.4](road_to_action_tools.md#44-generics), AT-715), and a `switch` on the type behind an interface ([4.7](road_to_action_tools.md#47-what-else-the-port-needs), AT-716).
+**Status:** Built, and archived (PM-766), 29 December 2026: phase 3 of the [Road to Action Tools](../road_to_action_tools.md#9-plan-of-action). The language guide says how it works now. Two things were added to it there: generic types, such as `Map` and `List` ([4.4](../road_to_action_tools.md#44-generics), AT-715), and a `switch` on the type behind an interface ([4.7](../road_to_action_tools.md#47-what-else-the-port-needs), AT-716).
 
 **Target Language:** Action (`action` for Particle RISC & `action_llvm` for LLVM IR)
 
 **Author:** Particle & Parcore
 
-**Built so far:** template functions (section 4), tested on the Mac 29 December 2026; the guide's [3.18](action-language-guide.md#318-templates). Generic types ([4.4](road_to_action_tools.md#44-generics) of the Road to Action Tools), tested on the Mac 29 December 2026; the guide's [3.19](action-language-guide.md#319-generic-types). Interfaces (section 3), tested on the Mac 29 December 2026; the guide's [3.21](action-language-guide.md#321-interfaces). Where a detail differs from the first text, it is corrected below: `pub`, `static` and `inline` come before the brackets (AT-747); `T` is never an array (AT-748); nothing in an interface is written `pub` (AT-760), and an interface can be made of others (AT-759).
+**Built:** template functions (section 4), tested on the Mac 29 December 2026; the guide's [3.18](../action-language-guide.md#318-templates). Generic types ([4.4](../road_to_action_tools.md#44-generics) of the Road to Action Tools), tested on the Mac 29 December 2026; the guide's [3.19](../action-language-guide.md#319-generic-types). Interfaces (section 3), tested on the Mac 29 December 2026; the guide's [3.21](../action-language-guide.md#321-interfaces). The type switch, tested on the Mac 29 December 2026; the guide's [3.22](../action-language-guide.md#322-the-type-switch). Where a detail differs from the first text, it is corrected below: `pub`, `static` and `inline` come before the brackets (AT-747); `T` is never an array (AT-748); nothing in an interface is written `pub` (AT-760), and an interface can be made of others (AT-759).
 
 ## 1. Executive Summary & Design Philosophy
 
@@ -252,7 +252,7 @@ void main() {
 | **Ownership & `ref` Tracking** | When a template is instantiated with a user-defined type (`T = Node`), the monomorphized body undergoes full affine move/borrow checking just like any hand-written function. |
 | **Inline Functions** | `[T]` templates may be marked `inline` (`inline [T] T max(T left, T right)`), expanding directly at call sites of the concrete alias with zero call overhead. |
 | **Compile-Time Evaluation** | Instantiations over constant expressions or `sizeof(T)` inside `[T]` bodies evaluate per concrete specialization. |
-| **Target Directives (`particle` / `llvm`)** | Instantiated templates compile identically across `action` (Particle assembly) and `action_llvm` (LLVM IR), including `u64`, `s64`, `f32`, and `f64` on LLVM. |
+| **Target Directives (`particle` / `llvm`)** | Instantiated templates compile identically across `action` (Particle assembly) and `action_llvm` (LLVM IR), including `u64` and `s64` on both, and `f32` and `f64` on LLVM. |
 
 ## 6. Compiler Implementation Roadmap
 

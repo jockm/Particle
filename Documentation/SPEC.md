@@ -26,7 +26,7 @@ Full reference: `Documentation/particle_spec.md`
 | Register | Role |
 | :--- | :--- |
 | `R0` | Hardwired zero (writes discarded). |
-| `R1`-`R4` | Caller-saved. Arg slots 1-4; return value (`R1`) or tuple return (`R1`-`R4`, the fifth and later on the caller's stack). |
+| `R1`-`R4` | Caller-saved. Arg slots 1-4; return value (`R1`; a 64-bit one `R1`-`R2`, low word first) or tuple return (`R1`-`R4`, the fifth and later on the caller's stack). |
 | `R5`-`R10` | Callee-saved (Action keeps locals and open-array ptr/len here). |
 | `R11`-`R13` | Caller-saved scratch (`R12` = library dispatch index; `R13` = compiler scratch). |
 | `R14` | Link register (`RCALL`/`RRET`), immediate accumulator, trap link, `FIFO.TRYR/TRYW` status. Clobbered by `LOAD16/24/32` and far `JUMP`. |
@@ -70,15 +70,21 @@ Full reference: `Documentation/action-language-guide.md`
 - **Types:** `u8/s8/u16/s16/u32/s32/u64/s64/bool/string/void`; plus `f32/f64` and `extern` C calls (LLVM only). No `struct` keyword (use `type`).
 - **Precedence Gotcha:** Bitwise `& | ^` bind tighter than `== != < <= > >=` (opposite of C).
 - **Control Flow:**
-  - `for (T i : start..end)` counts up by 1, exclusive upper bound evaluated once.
-  - `switch` cases have **implicit break**; use `continue;` for explicit fallthrough.
+  - `for (T i : start..end)` counts up by 1, exclusive upper bound evaluated once; `start..end: 3` in steps, `high..low: -3` down (the low end is in, the high end never is). It never wraps.
+  - `for (T x : a)` and `for (K k, T x : a)` walk an array, slice or string, or a type with `iterBegin()`, `iterNext(at)`, `iterValue(at)` (and `iterKey(at)`). `x` can't be given another value.
+  - `switch` cases have **implicit break**; use `continue;` for explicit fallthrough. Labels with nothing between them, `case 3: case 4:`, share the statements after them.
+- **Templates:** `[T] T max(T a, T b) { ... }` makes no code and can't be called; `type maxU = [T = u32] T max(T, T);` makes a function of it, `P.get = [Self, K = u16] K pick(Self, K);` a method, `static P.f = ...` a static function.
+- **Generic types:** `[T] type List { ref T items[]; u32 count; }`, `[T] void List.add(T v) { ... }`, `static [T] List List.of(u32 n)`, then `type Words = [T = string] List;`. Write what is right for a user-defined type (`ref T`); it is right for numbers too. Compare and hash with `a.equals(b)` and `a.hash()`: built in for numbers, bools and enums. Only the methods that are used are checked and made.
+- **Interfaces:** `interface Shape { Named; u32 id; u32 area(); }` (another interface, a field, a method; never `pub` inside). Any type with the members fits, without saying so. Its values are references: a record on the stack can only be given to a parameter. No numbers or strings.
+- **Type switch:** `switch (x.kind) { case Square s: ... default: ... }` on an interface or an `Err`, `default` required; `s` borrows the value. `x.kind == T`; `x.as(T)` stops the program when it is another type.
+- **64 bits:** an operation is 64-bit when an operand is; `u64(a) * b` for a whole product of two `u32`s. Two registers, low word first, and two argument slots.
 - **Zero Page:** `fast` globals (scalars/refs only) live in zero page (`0x0004`-`0x00FF` bare; `0x0028`-`0x00F3` ParticleMan workers).
 - **Packages & Targets:** `package main;` + `action.json` module name enables package imports (`pub` visibility). `//act:build particle|llvm|macos|linux|windows` filters whole files; `COMPILER_TARGET_*` / `COMPILER_OS_*` constants filter branches.
 - **Tasks (`protokernel`):** `task f(State t)` where `State`'s first field is `u16 lc;`. Locals do not survive `yield`/`waitUntil`.
 - **Order of evaluation:** left to right, the left side of an assignment first; a compound operator reads the old value before its right side. An array element is found last, after its indices and the right side; a field's record is found first.
 - **Enums:** `enum Mode : u8 { A, B }` declares global constants and `Mode`, an alias of the integer type (`u32` without `:`); `Mode.A` (needed when two enums share a member's name); `Mode.name(v)` gives a string, `""` for no member; a `switch` on a `Mode` with missing members and no `default` warns.
 - **`Err`:** a function that can fail returns an `Err` last. `error K { u32 line; const string TEXT = "..."; }` declares a kind (at most 12 bytes of numbers, bools and enums; may embed kinds). `K.make(line: 3)`, `Err.none`, `e.failed()`, `e.ok()`, `e.is(K)`, `e.as(K).line`, `e.kind == K`, `e.message(out)`. A plain value: no heap, copied by `=`, its fields never change. A call that returns one can't be a statement of its own; `_ = f();` drops it.
-- **`defer stmt`:** runs when its `{ }` block (or case) is left, by its end, `return`, `break` or `continue`, last one first; after a `return`'s values are worked out; not on `trap`, faults or `exit()`. No `return`/`break`/`continue` out of it, no nested `defer`, no pause while one is pending. Checked at each way out. `onerror` is reserved.
+- **`defer stmt`:** runs when its `{ }` block (or case) is left, by its end, `return`, `break` or `continue`, last one first; after a `return`'s values are worked out; not on `trap`, faults or `exit()`. No `return`/`break`/`continue` out of it, no nested `defer`, no pause while one is pending. Checked at each way out.
 - **`onerror stmt`:** a `defer` that only a `return` with a failed `Err` as its last value runs; only in a function whose last result is an `Err`. A reference it destroys is returned empty.
 - **`void init()` / `void teardown()`:** at most one each per package, no parameters, not `pub`, never called by the program. `init` runs before `main` (a library: at its first call), after global strings are made and after those of the packages it imports; `teardown` runs in the opposite order before a library is freed and when `ModuleMain` returns. A library's may not call the OS or another library.
 - **Strings' starting values:** `const string K = NAME;`, `string buf[16] = NAME;`; heap strings `string s[] = "text";` and `ref string w[3] = {"a", NAME};`, also global (literals and string constants only), made before `main`. A string that isn't on the heap is copied when a heap string is given it; a heap array given an array that isn't on the heap is an error.
@@ -95,6 +101,12 @@ top         ::= "pub" top                          (* visible outside the packag
               | "verify" "(" expr "," STRING ")" ";"        (* compile-time check *)
               | "type" IDENT "{" { [ "pub" ] ( field | "const" type IDENT "=" expr [ ";" ] ) } "}" [ ";" ]
               | "type" IDENT "=" type [ ";" ]                (* alias *)
+              | "interface" IDENT "{" { IDENT ";" | field | rettype IDENT "(" params ")" ";" } "}" [ ";" ]
+              | [ "static" ] [ "inline" ] tparams funcdecl   (* template; with T.m, a generic type's method *)
+              | tparams "type" IDENT "{" { [ "pub" ] field } "}" [ ";" ]             (* generic type *)
+              | "type" IDENT "=" bindings IDENT ";"          (* a type made from a generic type *)
+              | "type" IDENT "=" bindings rettype fname "(" [ type { "," type } ] ")" ";"   (* a function from a template *)
+              | [ "static" ] IDENT "." IDENT "=" bindings rettype fname "(" [ type { "," type } ] ")" ";"
               | "error" IDENT ( ";" | "{" { IDENT ";" | type IDENT ";" | "const" "string" "TEXT" "=" expr ";" } "}" [ ";" ] )
                                                              (* a kind of error; IDENT ";" embeds a kind *)
               | "type" IDENT "=" "fn" "(" [ type { "," type } ] ")" [ "->" type ] [ ";" ]
@@ -111,6 +123,8 @@ top         ::= "pub" top                          (* visible outside the packag
                                     | "core" expr ":" IDENT "(" [ args ] ")" ";" } "}"
               | "ref" type IDENT [ "[" [ constexpr ] "]" ] ";"  (* ref global / ref array *)
               | [ "volatile" ] [ "inline" ] ( funcdecl | vardecl ) ;
+tparams     ::= "[" IDENT { "," IDENT } "]" ;
+bindings    ::= "[" IDENT [ "=" type ] { "," IDENT [ "=" type ] } "]" ;   (* no "=": Self, of a method *)
 field       ::= [ "ref" ] type IDENT { "[" constexpr "]" } [ "[" "]" ] [ ";" ] ;
 funcproto   ::= rettype fname "(" params ")" ";" ;
 funcdecl    ::= rettype fname "(" params ")" ( ";" | block ) ;
@@ -132,9 +146,10 @@ block       ::= "{" { stmt } "}" ;
 stmt        ::= block | ";"
               | "if" "(" expr ")" stmt [ "else" stmt ]        (* braces optional *)
               | "while" "(" expr ")" stmt
-              | "for" "(" type IDENT ":" expr ".." expr ")" stmt   (* the only for: up by 1, end excluded *)
+              | "for" "(" type IDENT ":" expr ".." expr [ ":" [ "-" ] expr ] ")" stmt   (* high end excluded *)
+              | "for" "(" [ type IDENT "," ] type IDENT ":" expr ")" stmt   (* walks an array, string or type *)
               | "switch" "(" expr ")" stmt                    (* body holds case labels *)
-              | "case" expr ":" | "default" ":"               (* no fallthrough; continue falls *)
+              | "case" expr ":" | "case" type [ IDENT ] ":" | "default" ":"   (* no fallthrough; continue falls *)
               | "select" "{" { "case" ( IDENT "@=" expr | [ ( type IDENT | expr ) "=" ] "@" IDENT )
                                [ "if" "(" expr ")" ] ":" { stmt } }
                          [ "default" ":" { stmt } ] "}"
@@ -172,7 +187,7 @@ primary     ::= INT | HEX | BIN | FLOAT | CHAR | STRING | "true" | "false"
               | "(" expr ")" ;
 ```
 
-**Notes:** numbers allow `_` between digits (`0x`, `0b`, decimal; floats with `.` or `e`). Comments are `//` and `/* */`; a file's `//act:build` line selects targets. Built-in methods: `T.create(field: v, ...)`, `T.createArray(n)`, `string.create(n)`, `x.destroy()`, `x.resize(n)`, `x.exists()`, `x.unset()`, `x.sameAs(y)`, `x.copyFrom(y)`, and on channel ends `tryRecv`, `trySend`, `ready`, `count`. Compound assignment, `++` and `--` are for numbers only; on a `bool`, only `&=`, `|=` and `^=` work. The left side of an assignment is a variable, a field or an element, never `.len` or `.capacity`. `process`, `network`, `task`, `select`, `spawn`, `chan`, `core`, `trap` and `mbox` are identifiers, keywords only in these places. There is no `struct` (use `type`) and no pointer syntax.
+**Notes:** numbers allow `_` between digits (`0x`, `0b`, decimal; floats with `.` or `e`). Comments are `//` and `/* */`; a file's `//act:build` line selects targets. Built-in methods: `T.create(field: v, ...)`, `T.createArray(n)`, `string.create(n)`, `x.destroy()`, `x.resize(n)`, `x.exists()`, `x.unset()`, `x.sameAs(y)`, `x.copyFrom(y)`, `a.equals(b)`, `a.hash()`, and on channel ends `tryRecv`, `trySend`, `ready`, `count`. Compound assignment, `++` and `--` are for numbers only; on a `bool`, only `&=`, `|=` and `^=` work. The left side of an assignment is a variable, a field or an element, never `.len` or `.capacity`. `process`, `network`, `task`, `select`, `spawn`, `chan`, `core`, `trap` and `mbox` are identifiers, keywords only in these places. There is no `struct` (use `type`) and no pointer syntax.
 
 ---
 

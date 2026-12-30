@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------
-// Templates and generic types (road_to_generics.md, section 4;
+// Templates and generic types (Archived/road_to_generics.md, section 4;
 // road_to_action_tools.md, 4.4; the guide's 3.18 and 3.19)
 // ------------------------------------------------------------------------------
 //
