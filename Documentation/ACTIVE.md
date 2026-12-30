@@ -1,10 +1,10 @@
-# Active Step: AT 5.5, `scan` and `regex`
+# Active Step: AT 5.6, `json` and `sha256`
 
 Phase 5 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5; AT-721).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`lib/std/scan` (a character scanner) and `lib/std/regex` (regular expressions, run as a Pike machine), on both targets.
+`lib/std/json` (reading and writing JSON) and `lib/std/sha256` (SHA-256 of bytes and files), on both targets.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,10 +15,12 @@ The other steps are in ROADMAP.md.
 - Questions: the Road to Action Tools' continue at AT-768, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `scan` and its tests
-- [x] `regex`, checked against Dart's RegExp with the tools' patterns and random ones, and its tests
+- [x] `sha256` and its tests
+- [x] `json`, checked against Dart's with random texts, right and wrong, and its tests
+- [x] Found on the way: `\xHH` in a string didn't work on Particle, and text that isn't ASCII was wrong on both targets
 - [x] The guide (2.14)
 - [ ] The tests on the Mac
+- [ ] After them: the documents' check at the end of phase 5 (PM-761)
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

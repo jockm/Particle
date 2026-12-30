@@ -1,0 +1,271 @@
+package json;
+
+// Reading and writing JSON (road_to_action_tools.md, 5.1; the guide's 2.14).
+//
+//   (json.Value root, Err e) = json.parse(text);
+//   if (e.failed()) return e;
+//   io.out.line(root.get("action").get("target").asString());
+//   root.destroy();
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// A text that is not JSON, and where: line and column are counted from 1.
+pub error BadJson { u32 line; u32 column; const string TEXT = "not JSON"; }
+
+/// A value is not of the kind that was asked for.
+pub error WrongKind { const string TEXT = "another kind of value"; }
+
+pub enum Kind { NULL, BOOL, NUMBER, STRING, LIST, MAP }
+
+pub type Values = [T = Value] collections.List;
+pub type Members = [K = string, V = Value] collections.Map;
+
+/// Any JSON value. A list and a map own what is in them.
+pub type Value {
+    pub Kind kind;
+    bool yes;
+    string text[];              // of a string, and of a number as it was written
+    ref Values items;
+    ref Members members;
+}
+
+pub void Value.destroy() {
+    if (this.text.exists()) this.text.destroy();
+    if (this.items.exists()) this.items.destroy();
+    if (this.members.exists()) this.members.destroy();
+}
+
+// ------------------------------------------------------------------- making
+
+pub Value newNull() { return Value.create(kind: Kind.NULL); }
+
+pub Value newBool(bool yes) { return Value.create(kind: Kind.BOOL, yes: yes); }
+
+pub Value newString(string text) {
+    Value v = Value.create(kind: Kind.STRING);
+    v.text = text;
+    return v;
+}
+
+pub Value newNumber(s64 n) {
+    strings.Builder b;
+    b.put(n);
+    Value v = Value.create(kind: Kind.NUMBER);
+    v.text = b.take();
+    return v;
+}
+
+pub Value newList() {
+    Value v = Value.create(kind: Kind.LIST);
+    v.items = Values.create();
+    return v;
+}
+
+pub Value newMap() {
+    Value v = Value.create(kind: Kind.MAP);
+    v.members = Members.create();
+    return v;
+}
+
+void Value.must(Kind kind) {
+    if (this.kind != kind) trap(15);
+}
+
+/// Adds a value to a list, whose it is then. On another kind of value it stops
+/// the program, as put does on what is no map.
+pub void Value.add(Value v) {
+    this.must(Kind.LIST);
+    this.items.add(v);
+}
+pub void Value.add(string text) { this.add(newString(text)); }
+pub void Value.add(bool yes) { this.add(newBool(yes)); }
+pub void Value.add(u32 n) { this.add(newNumber(n)); }
+pub void Value.add(s32 n) { this.add(newNumber(n)); }
+pub void Value.add(s64 n) { this.add(newNumber(n)); }
+
+/// Gives a key of a map a value, which is the map's then. A value that it had
+/// is destroyed.
+pub void Value.put(string key, Value v) {
+    this.must(Kind.MAP);
+    this.members.put(key, v);
+}
+pub void Value.put(string key, string text) { this.put(key, newString(text)); }
+pub void Value.put(string key, bool yes) { this.put(key, newBool(yes)); }
+pub void Value.put(string key, u32 n) { this.put(key, newNumber(n)); }
+pub void Value.put(string key, s32 n) { this.put(key, newNumber(n)); }
+pub void Value.put(string key, s64 n) { this.put(key, newNumber(n)); }
+
+// ------------------------------------------------------------------- asking
+
+// What get and at give when there is nothing: one null for the whole program,
+// made at the first need.
+ref Value nothing;
+
+Value none() {
+    if (!nothing.exists()) {
+        nothing = Value.create(kind: Kind.NULL);
+        nothing.text = "";
+    }
+    ref Value v = nothing;
+    while (!v.exists()) trap(15);
+    return v;
+}
+
+pub bool Value.isNull() { return this.kind == Kind.NULL; }
+
+/// How many values a list or a map has; 0 for any other kind.
+pub u32 Value.count() {
+    if (this.kind == Kind.LIST) return this.items.count;
+    if (this.kind == Kind.MAP) return this.members.count;
+    return 0;
+}
+
+pub bool Value.has(string key) { return this.kind == Kind.MAP && this.members.has(key); }
+
+/// The value of a key. Without it, or when this is no map, it is a null, so
+/// that calls can follow each other: v.get("a").get("b"). It stays the map's.
+pub Value Value.get(string key) {
+    if (this.has(key)) {
+        Value v = this.members.get(key);
+        if (v.exists()) return v;
+    }
+    return none();
+}
+
+/// The value at place i of a list, or a null. It stays the list's.
+pub Value Value.at(u32 i) {
+    if (this.kind != Kind.LIST || i >= this.items.count) return none();
+    return this.items.get(i);
+}
+
+// The text of a string or a number, or that of none, which is "".
+string[] Value.textOr(bool own) {
+    string text[] = none().text;
+    if (own) text = this.text;
+    while (!text.exists()) trap(15);
+    return text;
+}
+
+/// The text of a string, and "" for any other kind. It stays the value's.
+pub string[] Value.asString() { return this.textOr(this.kind == Kind.STRING); }
+
+/// true for true, and false for anything else.
+pub bool Value.asBool() { return this.kind == Kind.BOOL && this.yes; }
+
+/// A whole number. The error is a WrongKind when this is no number, a
+/// strings.BadNumber when it has a fraction or an exponent, and a
+/// strings.OutOfRange when it is too large.
+pub (s64, Err) Value.asS64() {
+    if (this.kind != Kind.NUMBER) return (0, WrongKind.make());
+    (s64 n, Err e) = strings.toS64(this.text);
+    return (n, e);
+}
+
+pub (u32, Err) Value.asU32() {
+    (s64 n, Err e) = this.asS64();
+    if (e.failed()) return (0, e);
+    if (n < 0 || n > 0xFFFFFFFF) return (0, strings.OutOfRange.make());
+    return (u32(n), Err.none);
+}
+
+/// A number as it is written, "1.5e3"; for any other kind as asString.
+pub string[] Value.asWritten() { return this.textOr(this.kind == Kind.STRING || this.kind == Kind.NUMBER); }
+
+// for (json.Value v : list), and for (string key, json.Value v : map) in the
+// order of the text. The key of a list's value is "".
+pub (u32, bool) Value.iterBegin() {
+    if (this.kind == Kind.LIST) return (0, this.items.count > 0);
+    if (this.kind != Kind.MAP) return (0, false);
+    (u32 at, bool more) = this.members.iterBegin();
+    return (at, more);
+}
+pub (u32, bool) Value.iterNext(u32 at) {
+    if (this.kind == Kind.LIST) return (at + 1, at + 1 < this.items.count);
+    (at, bool more) = this.members.iterNext(at);
+    return (at, more);
+}
+pub Value Value.iterValue(u32 at) {
+    if (this.kind == Kind.LIST) return this.items.get(at);
+    return this.members.iterValue(at);
+}
+pub string[] Value.iterKey(u32 at) {
+    if (this.kind == Kind.LIST) return none().asString();
+    return this.members.iterKey(at);
+}
+
+// ------------------------------------------------------------------ writing
+
+/// Writes a text as a JSON string, with its quotes.
+pub void quote(io.Writer to, string text) {
+    u32 kept = 0;               // what is written as it is goes in one piece
+    u32 n = text.len;
+    fmt.putByte(to, '"');
+    for (u32 i : 0..n) {
+        u8 c = text[i];
+        if (c >= ' ' && c != '"' && c != '\\') continue;
+        if (i > kept) _ = io.writeAll(to, text[kept..i]);
+        kept = i + 1;
+        fmt.putByte(to, '\\');
+        if (c == '\n') fmt.putByte(to, 'n');
+        else if (c == '\r') fmt.putByte(to, 'r');
+        else if (c == '\t') fmt.putByte(to, 't');
+        else if (c == 8) fmt.putByte(to, 'b');
+        else if (c == 12) fmt.putByte(to, 'f');
+        else if (c >= ' ') fmt.putByte(to, c);
+        else {
+            fmt.putByte(to, 'u');
+            fmt.hexLower(to, c, 4);
+        }
+    }
+    if (n > kept) _ = io.writeAll(to, text[kept..n]);
+    fmt.putByte(to, '"');
+}
+
+/// Writes the value on one line, without spaces.
+pub void Value.write(io.Writer to) { this.writeAt(to, "", 0); }
+
+/// Writes the value over several lines, each level indented by indent.
+pub void Value.writeIndented(io.Writer to, string indent) { this.writeAt(to, indent, 1); }
+
+void newLine(io.Writer to, string indent, u32 level) {
+    if (indent[0] == 0) return;
+    fmt.putByte(to, '\n');
+    for (u32 i : 0..level) fmt.put(to, indent);
+}
+
+void Value.writeAt(io.Writer to, string indent, u32 level) {
+    switch (this.kind) {
+        case Kind.NULL: fmt.put(to, "null");
+        case Kind.BOOL: fmt.put(to, this.yes);
+        case Kind.NUMBER: fmt.put(to, this.text);
+        case Kind.STRING: quote(to, this.text);
+        case Kind.LIST: {
+            fmt.putByte(to, '[');
+            for (u32 i, Value v : this.items) {
+                if (i > 0) fmt.putByte(to, ',');
+                newLine(to, indent, level);
+                v.writeAt(to, indent, level + 1);
+            }
+            if (this.items.count > 0) newLine(to, indent, level - 1);
+            fmt.putByte(to, ']');
+        }
+        case Kind.MAP: {
+            fmt.putByte(to, '{');
+            bool first = true;
+            for (string key, Value v : this.members) {
+                if (!first) fmt.putByte(to, ',');
+                first = false;
+                newLine(to, indent, level);
+                quote(to, key);
+                fmt.putByte(to, ':');
+                if (indent[0] != 0) fmt.putByte(to, ' ');
+                v.writeAt(to, indent, level + 1);
+            }
+            if (this.members.count > 0) newLine(to, indent, level - 1);
+            fmt.putByte(to, '}');
+        }
+    }
+}

@@ -1,0 +1,253 @@
+package json;
+
+import "github.com/jockm/Particle/lib/std/scan";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// Lists and maps in each other, at most: each one takes stack.
+pub const u32 Deepest = 200;
+
+type Parser {
+    scan.Scanner in;
+    strings.Builder text;       // the string that is being read
+    u32 depth;
+    bool failed;
+    scan.Place wrong;
+}
+
+/// Reads one JSON value, which is all that text may have. The caller destroys
+/// it.
+pub (Value, Err) parse(string text) {
+    ref Value none;
+    Parser p;
+    p.in.start(text);
+    Value v = p.value();
+    p.in.skipSpace();
+    if (!p.failed && !p.in.atEnd()) p.fail();
+    p.in.destroy();
+    p.text.destroy();
+    if (p.failed) {
+        v.destroy();
+        return (none, BadJson.make(line: p.wrong.line, column: p.wrong.column));
+    }
+    return (v, Err.none);
+}
+
+// The first mistake counts.
+void Parser.fail() {
+    if (this.failed) return;
+    this.failed = true;
+    this.in.mark(this.wrong);
+}
+
+// Goes past the spaces that JSON has, and gives the character after them.
+u8 Parser.token() {
+    while (true) {
+        u8 c = this.in.peek();
+        if (c != ' ' && c != '\n' && c != '\r' && c != '\t') return c;
+        _ = this.in.next();
+    }
+    return 0;
+}
+
+// After a mistake it gives a value too, to be destroyed.
+Value Parser.value() {
+    u8 c = this.token();
+    if (c == '{') return this.map();
+    if (c == '[') return this.list();
+    if (c == '"') {
+        this.quoted();
+        this.text.put("");
+        return newString(this.text.text);
+    }
+    if (c == '-' || strings.isDigit(c)) return this.number();
+    if (this.word("true")) return newBool(true);
+    if (this.word("false")) return newBool(false);
+    if (!this.word("null")) this.fail();
+    return newNull();
+}
+
+bool Parser.word(string word) {
+    if (!this.in.isNext(word) || scan.isIdentPart(this.in.ahead(word.len))) return false;
+    return this.in.accept(word);
+}
+
+bool Parser.enter() {
+    if (this.depth == Deepest) this.fail();
+    this.depth += 1;
+    _ = this.in.next();
+    return !this.failed;
+}
+
+// After an item: whether another one comes.
+bool Parser.another(u8 end) {
+    if (this.failed) return false;
+    u8 c = this.token();
+    if (c != ',' && c != end) this.fail();
+    else _ = this.in.next();
+    return c == ',';
+}
+
+Value Parser.list() {
+    Value list = newList();
+    if (this.enter()) {
+        if (this.token() == ']') {
+            _ = this.in.next();
+        } else {
+            bool more = true;
+            while (more) {
+                list.add(this.value());
+                more = this.another(']');
+            }
+        }
+    }
+    this.depth -= 1;
+    return list;
+}
+
+Value Parser.map() {
+    Value map = newMap();
+    if (this.enter()) {
+        if (this.token() == '}') {
+            _ = this.in.next();
+        } else {
+            bool more = true;
+            while (more) {
+                if (this.token() != '"') {
+                    this.fail();
+                    break;
+                }
+                this.quoted();
+                string key[] = this.text.take();
+                if (this.token() != ':') this.fail();
+                else _ = this.in.next();
+                if (!this.failed) map.put(key, this.value());
+                key.destroy();
+                more = this.another('}');
+            }
+        }
+    }
+    this.depth -= 1;
+    return map;
+}
+
+bool Parser.digits() {
+    if (!strings.isDigit(this.in.peek())) {
+        this.fail();
+        return false;
+    }
+    while (strings.isDigit(this.in.peek())) _ = this.in.next();
+    return true;
+}
+
+Value Parser.number() {
+    u32 from = this.in.at;
+    _ = this.in.accept("-");
+    if (!this.in.accept("0")) _ = this.digits();
+    if (this.in.accept(".")) _ = this.digits();
+    if (this.in.accept("e") || this.in.accept("E")) {
+        if (!this.in.accept("-")) _ = this.in.accept("+");
+        _ = this.digits();
+    }
+    Value v = Value.create(kind: Kind.NUMBER);
+    v.text = this.in.since(from);
+    return v;
+}
+
+// The text of a string, into this.text.
+void Parser.quoted() {
+    this.text.clear();
+    _ = this.in.next();
+    while (true) {
+        u8 c = this.in.peek();
+        if (c < ' ') {                  // the end of the text too
+            this.fail();
+            return;
+        }
+        if (c == '\\') {
+            this.escape();
+            if (this.failed) return;
+            continue;
+        }
+        _ = this.in.next();
+        if (c == '"') return;
+        this.text.putByte(c);
+    }
+}
+
+void Parser.escape() {
+    u8 c = this.in.ahead(1);
+    u8 plain = 0;
+    switch (c) {
+        case '"': plain = '"';
+        case '\\': plain = '\\';
+        case '/': plain = '/';
+        case 'b': plain = 8;
+        case 'f': plain = 12;
+        case 'n': plain = '\n';
+        case 'r': plain = '\r';
+        case 't': plain = '\t';
+        case 'u': {
+            this.unicode();
+            return;
+        }
+        default: {
+            this.fail();
+            return;
+        }
+    }
+    _ = this.in.next();
+    _ = this.in.next();
+    this.text.putByte(plain);
+}
+
+// The four digits after a \u, which comes next.
+u32 Parser.unit() {
+    u32 v = 0;
+    for (u32 i : 2..6) {
+        u32 digit = strings.digitOf(this.in.ahead(i));
+        if (digit > 15) {
+            this.fail();
+            return 0;
+        }
+        v = v * 16 + digit;
+    }
+    for (u32 i : 0..6) _ = this.in.next();
+    return v;
+}
+
+// \u00E9, and two of them for a character above 0xFFFF, as UTF-8.
+void Parser.unicode() {
+    scan.Place place;
+    this.in.mark(place);
+    u32 c = this.unit();
+    if (this.failed) return;
+    if (c == 0) {                       // a string of Action ends at a 0
+        this.in.back(place);
+        this.fail();
+        return;
+    }
+    if (c >= 0xD800 && c < 0xDC00 && this.in.isNext("\\u")) {
+        this.in.mark(place);
+        u32 low = this.unit();
+        if (this.failed) return;
+        if (low >= 0xDC00 && low < 0xE000) c = 0x10000 + ((c - 0xD800) << 10) + (low - 0xDC00);
+        else this.in.back(place);
+    }
+    if (c >= 0xD800 && c < 0xE000) c = 0xFFFD;          // half of a pair
+    if (c < 0x80) {
+        this.text.putByte(u8(c));
+        return;
+    }
+    if (c < 0x800) {
+        this.text.putByte(u8(0xC0 | (c >> 6)));
+    } else {
+        if (c < 0x10000) {
+            this.text.putByte(u8(0xE0 | (c >> 12)));
+        } else {
+            this.text.putByte(u8(0xF0 | (c >> 18)));
+            this.text.putByte(u8(0x80 | ((c >> 12) & 63)));
+        }
+        this.text.putByte(u8(0x80 | ((c >> 6) & 63)));
+    }
+    this.text.putByte(u8(0x80 | (c & 63)));
+}

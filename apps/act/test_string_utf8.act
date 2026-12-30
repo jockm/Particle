@@ -1,0 +1,27 @@
+// A string is bytes: \xHH in a string is one byte, whatever it is, and a
+// character that isn't ASCII is its bytes in UTF-8.
+
+const string Global = "é\x01\x7fA";
+
+void check(string got, u8 wanted[]) {
+    if (got.len != wanted.len) trap(15);
+    for (u32 i, u8 c : wanted) {
+        if (got[i] != c) trap(15);
+    }
+}
+
+void main() {
+    u8 b1[8] = {0xC3, 0xA9, 1, 'A', 27, '[', '0', 'm'};
+    check("\xC3\xA9\x01\x41\x1b[0m", b1);
+    u8 b2[4] = {10, 'b', 0xFF, '1'};
+    check("\x0Ab\xfF1", b2);
+    u8 b3[9] = {0xC3, 0xA9, 0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80};
+    check("é€😀", b3);
+    u8 b4[5] = {0xC3, 0xA9, 1, 0x7F, 'A'};
+    check(Global, b4);
+    string local[8] = "\xe9€";
+    u8 b5[4] = {0xE9, 0xE2, 0x82, 0xAC};
+    check(local, b5);
+    if ("é".len != 2 || "\xe9".len != 1) trap(15);
+    trap(0);
+}
