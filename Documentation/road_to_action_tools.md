@@ -46,7 +46,7 @@ Three facts set the limits:
 
 * **Memory.** A ParticleMan worker in block RAM has 64 KiB; on the Pano G2's DDR2 it has 8 MB (since 18 December 2026; [boards.md](ParticleMan/boards.md)). `pasm_lint` and `pasm` may fit in 64 KiB; the compiler will not. In psim, a worker's memory is set per core in the cluster file, so the port can also be tested there.
 * **Speed of the code.** The Particle compiler loads and stores every variable around every operation (Archived/road_to_particleman.md, section 15). A compiler compiled by it will be slow on Particle. The optimising pass (PM-706) is its own road; this one does not wait for it, but it will show how much it matters.
-* **No floats on Particle.** The compiler's constant folding is exact (`BigInt` in Dart), and its LLVM back end folds `f64` constants. psim multiplies 32 by 32 into 64 bits; `u64` and `s64` are there since 29 December 2026 (AT 3.5). See section [4.7](#47-what-else-the-port-needs).
+* **Floats on Particle:** `f32` since 30 December 2026 (AT 6.2b), no `f64`. The compiler's constant folding is exact (`BigInt` in Dart), and its LLVM back end folds `f64` constants. psim multiplies 32 by 32 into 64 bits; `u64` and `s64` are there since 29 December 2026 (AT 3.5). See section [4.7](#47-what-else-the-port-needs).
 
 ---
 
@@ -704,7 +704,7 @@ Each phase ends with something that runs and is tested.
 | 3 | **Generics.** **Done** (29 December 2026). Template functions, then generic types, iterators, interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types and walked by `for`, on both targets |
 | 4 | **The command and the tests.** **Done** (29 December 2026). Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
 | 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
-| 6 | **The libraries, on ParticleMan.** The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
+| 6 | **The libraries, on ParticleMan.** **Done** (30 December 2026). The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
 | 6b | **Debugging, parts 2 and 3** (8.3): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
 | 7 | **`pasm_lint`, then `pasm`.** | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
 | 8 | **`psim`.** | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |

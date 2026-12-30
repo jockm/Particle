@@ -80,13 +80,18 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 5.5 `scan` and `regex` (AT-721); tested on the Mac (30 Dec 2026).
     - [x] AT 5.6 `json` and `sha256`; tested on the Mac (30 Dec 2026).
     - [x] The documents' check at the end of phase 5 (PM-761; 30 Dec 2026).
-  - [ ] (ACTIVE.md) Phase 6: the libraries, on ParticleMan.
+  - [x] Phase 6: the libraries, on ParticleMan.
     - [x] AT 6.1 `os` on ParticleMan, and the libraries' tests there (AT-769); tested on the Mac (30 Dec 2026).
     - [x] AT 6.2 The `particleman` package gives an `Err` (AT-770), in every program that calls it; tested on the Mac (30 Dec 2026).
     - [x] AT 6.2b `particleman` up to date with `main`, and its `f32` in the tools and the libraries; tested on the Mac (30 Dec 2026).
-    - [ ] (ACTIVE.md) AT 6.3 The kernel: the time a file was written, emptying a file and writing at its end, and a program's messages apart from its output, with `err>` in the shell (AT-768).
-    - [ ] The documents' check at the end of phase 6 (PM-761).
-  - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
+    - [x] AT 6.3 The kernel: the time a file was written, emptying a file and writing at its end, and a program's messages apart from its output, with `err>` in the shell (AT-768); tested on the Mac (30 Dec 2026).
+    - [x] The documents' check at the end of phase 6 (PM-761; 30 Dec 2026).
+  - [ ] (ACTIVE.md) Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
+    - [ ] (ACTIVE.md) AT 6b.1 Lines: the compiler writes which address belongs to which line, `pasm` and the image packer put it in the program's debug section, and p4db stops at a line, steps by line, and shows the source and the calls.
+    - [ ] AT 6b.2 Variables: where each is, with its type, and p4db shows them.
+    - [ ] AT 6b.3 The worker stub and the kernel: a program stopped, looked at and let go on; first, whether a worker sees a changed instruction at once on each board.
+    - [ ] AT 6b.4 `debug`, the debugger program in ParticleMan, in psim and then on the Pano.
+    - [ ] The documents' check at the end of phase 6b (PM-761).
   - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
   - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also make a plan together for **formatted strings**, with the shortest text of an `f32`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).

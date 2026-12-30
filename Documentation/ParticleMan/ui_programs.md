@@ -54,7 +54,7 @@ u32 main() {
     ui.button(Click, "Click me");
     ui.button(Quit, "Quit");
     if (ui.show() != 0) {
-        particleman.print("clicks: no window (it needs ThinServer)\n");
+        particleman.message("clicks: no window (it needs ThinServer)\n");
         return 1;
     }
 
@@ -275,7 +275,7 @@ u32 main() {
     ui.button(Reset, "Reset");
     ui.button(Quit, "Quit");
     if (ui.show() != 0) {
-        particleman.print("parts: no window (it needs ThinServer)\n");
+        particleman.message("parts: no window (it needs ThinServer)\n");
         return 1;
     }
     ui.setText(Level, "level");
