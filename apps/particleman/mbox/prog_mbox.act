@@ -11,6 +11,7 @@ package main;
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/lib/particleman/text";
+import "github.com/jockm/Particle/lib/std/os";
 
 const u32 Values = 5;                   // Vectors: to the child, back, and its trap
 const u32 Ready = 6;
@@ -44,8 +45,8 @@ mbox(Ready) OnReady(u32 value, u32 source) {
 
 // An OS call here has the program's registers in the shadow ones meanwhile
 trap(Hello) OnHello() {
-    (u32 n, u32 e) = particleman.getDir(dir2);
-    if (e == abi.DeviceErrNone && n > 0 && dir2[0] == 47) trapped = trapped + 1;
+    (u32 n, Err e) = particleman.getDir(dir2);
+    if (e.ok() && n > 0 && dir2[0] == 47) trapped = trapped + 1;
 }
 
 u32 mix(u32 seed) {
@@ -59,13 +60,13 @@ u32 mix(u32 seed) {
 u32 child() {
     while (from == 0) {
     }
-    if (particleman.sendMbox(from, Ready, 1) != abi.DeviceErrNone) return 1;
+    if (particleman.sendMbox(from, Ready, 1).failed()) return 1;
     u32 a = 0x1234;
     u32 b = mix(a);
     u32 rounds = 0;
     while (got < Sent) {
-        (u32 n, u32 e) = particleman.getDir(dir);
-        if (e != abi.DeviceErrNone || dir[0] != 47) return 2;
+        (u32 n, Err e) = particleman.getDir(dir);
+        if (e.failed() || dir[0] != 47) return 2;
         u32 before = trapped;
         trap(Hello);
         if (trapped != before + 1) return 3;
@@ -84,8 +85,8 @@ void say(string s) {
 
 // Starts `command` in the background: its process id, or 0
 u32 launch(string command) {
-    (u32 pid, u32 e) = particleman.run(command, abi.PmRunBackground);
-    if (e != abi.DeviceErrNone) return 0;
+    (u32 pid, Err e) = particleman.run(command, abi.PmRunBackground);
+    if (e.failed()) return 0;
     return pid;
 }
 
@@ -96,21 +97,21 @@ bool talk() {
     if (pid == 0) return false;
     // Each of these is dropped until the child has its handlers
     while (ready == 0) {
-        particleman.sendMbox(pid, Values, 0);
+        _ = particleman.sendMbox(pid, Values, 0);
         mix(1);
     }
     if (from != pid) return false;
     for (u32 v : 1..Sent + 1) {
-        particleman.sendMbox(pid, Values, v);
+        _ = particleman.sendMbox(pid, Values, v);
         for (u32 i : 0..(v & 3)) {
             mix(v);
         }
     }
-    (u32 status, u32 e) = particleman.wait(pid);
-    if (e != abi.DeviceErrNone || status != Good) return false;
+    (u32 status, Err e) = particleman.wait(pid);
+    if (e.failed() || status != Good) return false;
     // Nobody is there now: the stub drops them
     for (u32 v : 0..20) {
-        particleman.sendMbox(pid, abi.PmVectorFirstFree + v % 9, v);
+        _ = particleman.sendMbox(pid, abi.PmVectorFirstFree + v % 9, v);
     }
     return true;
 }
@@ -135,11 +136,11 @@ u32 main() {
     // A program with no handlers never knows
     u32 pid = launch("sleep 300");
     for (u32 v : 0..200) {
-        particleman.sendMbox(pid, abi.PmVectorFirstFree + v % 9, v);
+        _ = particleman.sendMbox(pid, abi.PmVectorFirstFree + v % 9, v);
         mix(v);
     }
-    (u32 status, u32 e) = particleman.wait(pid);
-    if (e != abi.DeviceErrNone || status != 0) {
+    (u32 status, Err e) = particleman.wait(pid);
+    if (e.failed() || status != 0) {
         say("mbox: BAD sleep\n");
         return 2;
     }
@@ -147,26 +148,26 @@ u32 main() {
     // A trap with no handler still ends a program that has others
     pid = launch("/boot/test/prog_mbox.prg trap");
     (status, e) = particleman.wait(pid);
-    if (e != abi.DeviceErrNone || status != (abi.PmExitTrapBase | 9)) {
+    if (e.failed() || status != (abi.PmExitTrapBase | 9)) {
         say("mbox: BAD trap\n");
         return 3;
     }
     // And a stop still comes through
     pid = launch("/boot/test/prog_mbox.prg spin");
     for (u32 v : 0..300) {
-        particleman.sendMbox(pid, Values, v);
+        _ = particleman.sendMbox(pid, Values, v);
         mix(v);
     }
-    particleman.kill(pid, 0);
+    _ = particleman.kill(pid, 0);
     (status, e) = particleman.wait(pid);
-    if (e != abi.DeviceErrNone || status != abi.PmExitStopped) {
+    if (e.failed() || status != abi.PmExitStopped) {
         say("mbox: BAD stop\n");
         return 4;
     }
     // Where no handler can be, sendMbox says so
-    if (particleman.sendMbox(0, Values, 1) != abi.PmErrBadArgument ||
-        particleman.sendMbox(16, Values, 1) != abi.PmErrBadArgument ||
-        particleman.sendMbox(3, 3, 1) != abi.PmErrBadArgument) {
+    if (!particleman.sendMbox(0, Values, 1).is(os.BadArgument) ||
+        !particleman.sendMbox(16, Values, 1).is(os.BadArgument) ||
+        !particleman.sendMbox(3, 3, 1).is(os.BadArgument)) {
         say("mbox: BAD argument\n");
         return 5;
     }

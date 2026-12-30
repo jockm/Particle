@@ -30,7 +30,7 @@ u32 conn = 0;
 u8 buf[2048];
 u32 at = 0;
 u32 have = 0;
-u32 readError = 0;
+Err readError;
 
 string line[1024];
 string moved[512];              // A redirect's Location
@@ -49,7 +49,7 @@ u32 failed(string why) {
     return 1;
 }
 
-u32 failedWith(string what, u32 e) {
+u32 failedWith(string what, Err e) {
     term.fail("fetch", what, e);
     return 1;
 }
@@ -116,18 +116,18 @@ u32 addNum(string to[], u32 n, u32 v) {
 }
 
 // Connects, and asks for the file: the error
-u32 ask() {
+Err ask() {
     string request[1024];
     u32 n = add(request, 0, "/device/thinsrv/net/tcp/");
     n = add(request, n, host);
     n = add(request, n, "/");
     addNum(request, n, port);
-    (u32 h, u32 e) = particleman.open(request, 0);
-    if (e != abi.DeviceErrNone) return e;
+    (u32 h, Err e) = particleman.open(request, 0);
+    if (e.failed()) return e;
     conn = h;
     at = 0;
     have = 0;
-    readError = abi.DeviceErrNone;
+    readError = Err.none;
 
     n = add(request, 0, "GET ");
     if (pathAt == url.len || url[pathAt] != '/') n = add(request, n, "/");
@@ -145,17 +145,17 @@ u32 ask() {
         n = addNum(request, n, port);
     }
     n = add(request, n, "\r\nUser-Agent: ParticleMan\r\nAccept: */*\r\nConnection: close\r\n\r\n");
-    (_, u32 we) = particleman.writeFile(conn, request, n);
+    (_, Err we) = particleman.writeFile(conn, request, n);
     return we;
 }
 
 // More of what comes, into buf: false at the end, or on an error (readError)
 bool more() {
-    (u32 n, u32 e) = particleman.readFile(conn, buf);
+    (u32 n, Err e) = particleman.readFile(conn, buf);
     at = 0;
     have = n;
     readError = e;
-    return n > 0 && e == abi.DeviceErrNone;
+    return n > 0 && e.ok();
 }
 
 // The next line of the answer's head into line, without its CR and LF (one
@@ -187,7 +187,7 @@ u32 valueAt(u32 after) {
 // Reads the answer's head: 0, or 1 having said what is wrong with it
 u32 head(string reason[]) {
     if (!headLine()) {
-        if (readError != abi.DeviceErrNone) return failedWith(url, readError);
+        if (readError.failed()) return failedWith(url, readError);
         return failed("the server closed the connection without an answer");
     }
     if (!startsWith(line, "HTTP/")) return failed("the answer isn't a web server's");
@@ -253,17 +253,17 @@ u32 body(string file) {
     u32 to = 0;
     if (file.len > 0) {
         u8 info[512];
-        (_, u32 me) = particleman.meta(file, info);
-        if (me == abi.DeviceErrNone) {
-            u32 de = particleman.delete(file);
-            if (de != abi.DeviceErrNone) return failedWith(file, de);
+        (_, Err me) = particleman.meta(file, info);
+        if (me.ok()) {
+            Err de = particleman.delete(file);
+            if (de.failed()) return failedWith(file, de);
         }
-        (u32 h, u32 e) = particleman.open(file, abi.PmOpenCreate);
-        if (e != abi.DeviceErrNone) return failedWith(file, e);
+        (u32 h, Err e) = particleman.open(file, abi.PmOpenCreate);
+        if (e.failed()) return failedWith(file, e);
         to = h;
     }
     u32 done = 0;
-    u32 err = abi.DeviceErrNone;
+    Err err = Err.none;
     while (!sized || done < size) {
         if (at == have && !more()) break;
         u32 n = have - at;
@@ -273,17 +273,17 @@ u32 body(string file) {
         } else {
             (_, err) = particleman.write(buf[at..at + n], n);
         }
-        if (err != abi.DeviceErrNone) break;
+        if (err.failed()) break;
         at += n;
         done += n;
     }
     if (to != 0) {
-        u32 ce = particleman.close(to);
-        if (err == abi.DeviceErrNone) err = ce;
-        if (err != abi.DeviceErrNone) return failedWith(file, err);
+        Err ce = particleman.close(to);
+        if (err.ok()) err = ce;
+        if (err.failed()) return failedWith(file, err);
     }
-    if (err != abi.DeviceErrNone) return 1;             // Nothing reads it
-    if (readError != abi.DeviceErrNone) return failedWith(url, readError);
+    if (err.failed()) return 1;             // Nothing reads it
+    if (readError.failed()) return failedWith(url, readError);
     if (sized && done < size) {
         term.puts("fetch: the connection ended early: ");
         term.putNum(done, 0);
@@ -317,15 +317,15 @@ u32 main() {
             return failed("https can't be used: ThinServer's proxy has no encryption");
         }
         if (!parse()) return failed("not a web address (http://HOST[:PORT]/PATH)");
-        u32 e = ask();
-        if (e != abi.DeviceErrNone) return failedWith(url, e);
+        Err e = ask();
+        if (e.failed()) return failedWith(url, e);
         u32 bad = head(reason);
         if (bad != 0) return bad;
         if (status >= 200 && status < 300) {
             if (n == 3) return body(args[2]);
             return body("");
         }
-        particleman.close(conn);
+        _ = particleman.close(conn);
         if (status < 300 || status >= 400 || !move()) return failed(reason);
     }
     return failed("too many redirects");

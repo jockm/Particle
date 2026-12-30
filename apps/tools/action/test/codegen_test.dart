@@ -637,6 +637,29 @@ void main() {
       expect(asm.indexOf('    EI'), greaterThan(asm.indexOf('_start:')));
     });
 
+    test('with the FPU, an mbox handler keeps the registers that f32 uses', () {
+      const src = 'volatile f32 g = 1.5;\nmbox(2) h(u32 v, u32 s) { g = g * 2.0; }\nvoid main() { }';
+      String entry(String asm) {
+        final from = asm.indexOf('_mbox_entry_2:');
+        return asm.substring(from, asm.indexOf('    RETI', from));
+      }
+
+      final hard = entry(compileSource(src, hardFloat: true));
+      for (final f in [1, 2]) {
+        expect(hard, contains('FMV.X.W R1, F$f'));
+        expect(hard, contains('FMV.W.X F$f, R1'));
+      }
+      expect(entry(compileSource(src)), isNot(contains('FMV')));
+    });
+
+    test('an f32 constant is worked out as when the program runs', () {
+      // 16777217.0 / 2.5 is 6710886.5 as an f32, and nearer to 6710887.0 as an f64
+      final asm = compileSource('const f32 C = 2.5;\nf32 g = 16777217.0 / C;\n'
+          'f32 f() { return 16777217.0 / C; }\nvoid main() { g = f(); }');
+      expect(asm.toUpperCase(), contains('0X4ACCCCCD'));
+      expect(asm, isNot(contains('__fdiv32')));
+    });
+
     test('without an mbox handler nothing changes', () {
       final asm = compileSource('trap(2) h() { }\nvoid main() { }');
       expect(asm, isNot(contains('_mbox_entry')));

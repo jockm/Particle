@@ -563,6 +563,10 @@ extension _Expressions on CodeGen {
   }
 
   void genExpr(AstNode expr, [int targetReg = 1]) {
+    if (expr.asFloat case final v?) {
+      _emitF32Lit(v, targetReg);
+      return;
+    }
     final kept = heldAt[expr];
     if (kept != null) {
       emitImmediate(targetReg, stackOffset - kept);
@@ -1468,7 +1472,10 @@ extension _Expressions on CodeGen {
         } else if (right is VarAccessNode && regLocals.containsKey(right.name)) {
           src = regLocals[right.name]!;
         } else {
-          emitImmediateKeepR14(1, right is IntLitNode ? right.val : constants[(right as VarAccessNode).name]!);
+          final f = right.asFloat;
+          emitImmediateKeepR14(1, f != null
+              ? _f32Bits(f)
+              : right is IntLitNode ? right.val : constants[(right as VarAccessNode).name]!);
         }
         _emitStoreTyped(14, src, tName, false);
         if (src != 1 && !unused) emit('LD      R1, R$src', 'The value of the assignment');

@@ -67,7 +67,7 @@ particle/
 │   ├── int64.asm                      # 64-bit division and shifts
 │   ├── integer.act, string.act        # The Action prelude: Integer and string methods
 │   ├── std/                           # Action's standard library (so far: os, io, strings, fmt, collections, path,
-│   │                                  # flag, glob, scan, regex, json, sha256, testing)
+│   │                                  # flag, glob, scan, regex, json, sha256, math, testing)
 │   ├── protokernel/                   # The protokernel package
 │   ├── particleman/                   # The packages ParticleMan's programs use
 │   └── *.act                          # Other Action libraries
@@ -167,7 +167,7 @@ make llvm-tests                        # run the Action test programs natively
 `llbuild` accepts several `.act` files, C sources and libraries (`-l`), and
 optimization levels (`-O0` to `-O3`); the programs carry debug information for
 `lldb`/`gdb` (`make lldb-tests` checks it). The language is the same, with additions only the LLVM compiler
-has so far (`f32`/`f64`, and `extern` C functions such as
+has so far (`f64`, and `extern` C functions such as
 `printf`); Particle hardware features (inline assembly, FIFOs, trap handlers)
 are not available. See section 2.10 of the
 [Action language guide](Documentation/action-language-guide.md).

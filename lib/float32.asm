@@ -297,6 +297,17 @@ _fmax_done:
 ;   Output:
 ;     R1 = packed IEEE 754 binary32
 ; ------------------------------------------------------------------------------
+; __f32_pack_scaled is the same for a product or a quotient, whose significand
+; always has its top bit set. With exponent 0 that is a subnormal which isn't
+; in its place yet: one more to the right (with an exponent below 0 the
+; routine below does it).
+__f32_pack_scaled:
+    LD      R11, R2
+    JUMP.NZ R11, __f32_pack_rne
+    LD      R11, R3
+    AND     R11, 1              ; what goes out stays as sticky
+    SHIFTR  R3, 1
+    OR      R3, R11
 __f32_pack_rne:
     PUSH32  R14
     ; If R3 == 0 -> return signed zero
@@ -741,7 +752,7 @@ _fmul_pack:
     LD      R1, R7
     LD      R2, R8
     LD      R3, R12
-    RCALL   __f32_pack_rne
+    RCALL   __f32_pack_scaled
     JUMP    _fmul_done
 _fmul_ret_zero:
     LD      R1, R7
@@ -888,7 +899,7 @@ _fdiv_pack:
     LD      R1, R7
     LD      R2, R8
     LD      R3, R12
-    RCALL   __f32_pack_rne
+    RCALL   __f32_pack_scaled
     JUMP    _fdiv_done
 _fdiv_ret_zero:
     LD      R1, R7

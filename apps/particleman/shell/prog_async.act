@@ -42,22 +42,22 @@ bool same(u32 n) {
 // Its pipe and its directory: what came back is what went in
 bool checks(u32 r, u32 w, u32 seed) {
     fill(PipeBytes, seed);
-    (u32 out, u32 e1) = particleman.writeFile(w, buf, PipeBytes);
-    if (e1 != abi.DeviceErrNone || out != PipeBytes) return false;
+    (u32 out, Err e1) = particleman.writeFile(w, buf, PipeBytes);
+    if (e1.failed() || out != PipeBytes) return false;
     u32 got = 0;
     while (got < PipeBytes) {
-        (u32 n, u32 e2) = particleman.readFileWithin(r, back[got..PipeBytes], 1000);
-        if (e2 != abi.DeviceErrNone || n == 0) return false;
+        (u32 n, Err e2) = particleman.readFileWithin(r, back[got..PipeBytes], 1000);
+        if (e2.failed() || n == 0) return false;
         got = got + n;
     }
     if (!same(PipeBytes)) return false;
-    (u32 len, u32 e3) = particleman.getDir(back);
-    return e3 == abi.DeviceErrNone && len > 1 && back[0] == 47;
+    (u32 len, Err e3) = particleman.getDir(back);
+    return e3.ok() && len > 1 && back[0] == 47;
 }
 
 u32 beat() {
-    (u32 r, u32 w, u32 e) = particleman.pipe();
-    if (e != abi.DeviceErrNone) return 1;
+    (u32 r, u32 w, Err e) = particleman.pipe();
+    if (e.failed()) return 1;
     term.raw();
     u32 n = 0;
     while (true) {
@@ -104,27 +104,27 @@ void setPath(string name, string end) {
 // One round with NAME.dat: 0, or the step that failed
 u32 once(string name, u32 seed) {
     setPath(name, ".dat");
-    (u32 h, u32 e) = particleman.open(path, abi.PmOpenCreate);
-    if (e != abi.DeviceErrNone) return 1;
+    (u32 h, Err e) = particleman.open(path, abi.PmOpenCreate);
+    if (e.failed()) return 1;
     fill(FileBytes, seed);
     u32 done = 0;
     while (done < FileBytes) {
-        (u32 n, u32 we) = particleman.writeFile(h, buf[done..FileBytes], FileBytes - done);
-        if (we != abi.DeviceErrNone || n == 0) return 2;
+        (u32 n, Err we) = particleman.writeFile(h, buf[done..FileBytes], FileBytes - done);
+        if (we.failed() || n == 0) return 2;
         done = done + n;
     }
-    if (particleman.close(h) != abi.DeviceErrNone) return 3;
+    if (particleman.close(h).failed()) return 3;
     (h, e) = particleman.open(path, 0);
-    if (e != abi.DeviceErrNone) return 4;
+    if (e.failed()) return 4;
     done = 0;
     while (done < FileBytes) {
-        (u32 n, u32 re) = particleman.readFile(h, back[done..FileBytes]);
-        if (re != abi.DeviceErrNone || n == 0) return 5;
+        (u32 n, Err re) = particleman.readFile(h, back[done..FileBytes]);
+        if (re.failed() || n == 0) return 5;
         done = done + n;
     }
     if (!same(FileBytes)) return 6;
-    if (particleman.close(h) != abi.DeviceErrNone) return 7;
-    if (particleman.delete(path) != abi.DeviceErrNone) return 8;
+    if (particleman.close(h).failed()) return 7;
+    if (particleman.delete(path).failed()) return 8;
     return 0;
 }
 
@@ -134,23 +134,23 @@ const u32 BigWrites = 8;
 
 u32 onceBig(string name, u32 seed) {
     setPath(name, ".dat");
-    (u32 h, u32 e) = particleman.open(path, abi.PmOpenCreate);
-    if (e != abi.DeviceErrNone) return 1;
+    (u32 h, Err e) = particleman.open(path, abi.PmOpenCreate);
+    if (e.failed()) return 1;
     fill(BigBytes, seed);
     for (u32 i : 0..BigWrites) {
-        (u32 n, u32 we) = particleman.writeFile(h, buf[0..BigBytes], BigBytes);
-        if (we != abi.DeviceErrNone || n != BigBytes) return 2;
+        (u32 n, Err we) = particleman.writeFile(h, buf[0..BigBytes], BigBytes);
+        if (we.failed() || n != BigBytes) return 2;
     }
-    if (particleman.close(h) != abi.DeviceErrNone) return 3;
+    if (particleman.close(h).failed()) return 3;
     (h, e) = particleman.open(path, 0);
-    if (e != abi.DeviceErrNone) return 4;
-    (u32 got, u32 re) = particleman.readFile(h, back[0..BigBytes]);
-    if (re != abi.DeviceErrNone || got == 0 || got > BigBytes) return 5;
+    if (e.failed()) return 4;
+    (u32 got, Err re) = particleman.readFile(h, back[0..BigBytes]);
+    if (re.failed() || got == 0 || got > BigBytes) return 5;
     for (u32 i : 0..got) {
         if (buf[i] != back[i]) return 6;
     }
-    if (particleman.close(h) != abi.DeviceErrNone) return 7;
-    if (particleman.delete(path) != abi.DeviceErrNone) return 8;
+    if (particleman.close(h).failed()) return 7;
+    if (particleman.delete(path).failed()) return 8;
     return 0;
 }
 
@@ -160,8 +160,8 @@ u32 slow(string name, bool big) {
     u32 at = 0;
     u32 seed = 1;
     while (at == 0) {
-        (_, u32 e) = particleman.meta("/boot/test/end", back);
-        if (e == abi.DeviceErrNone) break;
+        (_, Err e) = particleman.meta("/boot/test/end", back);
+        if (e.ok()) break;
         if (big) {
             at = onceBig(name, seed);
         } else {
@@ -170,8 +170,8 @@ u32 slow(string name, bool big) {
         seed = seed + 1;
     }
     setPath(name, ".txt");
-    (u32 h, u32 oe) = particleman.open(path, abi.PmOpenCreate);
-    if (oe != abi.DeviceErrNone) return 9;
+    (u32 h, Err oe) = particleman.open(path, abi.PmOpenCreate);
+    if (oe.failed()) return 9;
     u32 n = good.len;
     for (u32 i : 0..good.len) {
         buf[i] = good[i];
@@ -183,8 +183,8 @@ u32 slow(string name, bool big) {
         }
         buf[bad.len - 2] = 48 + at;
     }
-    particleman.writeFile(h, buf, n);
-    particleman.close(h);
+    _ = particleman.writeFile(h, buf, n);
+    _ = particleman.close(h);
     return at;
 }
 

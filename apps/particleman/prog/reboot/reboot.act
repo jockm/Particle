@@ -18,6 +18,7 @@ import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/lib/particleman/term";
 import "github.com/jockm/Particle/lib/particleman/text";
+import "github.com/jockm/Particle/lib/std/os";
 
 string args[8][32];
 u8 procs[1024];
@@ -38,8 +39,8 @@ void nameOf(u32 at, string name[]) {
 
 // The workers' programs still running, but reboot itself: "  worker 3  spin"
 void listRunning() {
-    (u32 n, u32 e) = particleman.processes(procs);
-    if (e != abi.DeviceErrNone) return;
+    (u32 n, Err e) = particleman.processes(procs);
+    if (e.failed()) return;
     u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
     u32 at = 0;
     while (at + each <= n) {
@@ -80,20 +81,20 @@ u32 main() {
         return 2;
     }
     particleman.print("reboot: asking every program to stop\n");
-    u32 e = particleman.reboot(flags, seconds * 1000);
+    Err e = particleman.reboot(flags, seconds * 1000);
     // Back here only when it didn't reboot
-    if (e == abi.PmErrTimedOut) {
+    if (e.is(os.TimedOut)) {
         term.puts("reboot: these programs were still running after ");
         term.putNum(seconds);
         term.puts(" s, so nothing was restarted (reboot -f resets them):");
         term.newline();
         listRunning();
-    } else if (e == abi.PmErrInterrupted) {
+    } else if (e.is(os.Interrupted)) {
         term.puts("reboot: stopped, so nothing was restarted");
         term.newline();
     } else {
         term.puts("reboot: the kernel refused (error ");
-        term.putNum(e);
+        term.putNum(os.codeOf(e));
         term.puts("), so nothing was restarted");
         term.newline();
     }

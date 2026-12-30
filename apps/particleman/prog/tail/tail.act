@@ -17,10 +17,10 @@ string args[64][256];
 
 // The lines of `path` (a last line without a newline counts too); the
 // error
-(u32, u32) lineCount(string path) {
+(u32, Err) lineCount(string path) {
     text.Reader r;
-    u32 e = r.open(path);
-    if (e != 0) return (0, e);
+    Err e = r.open(path);
+    if (e.failed()) return (0, e);
     u32 lines = 0;
     u32 last = 10;
     while (true) {
@@ -31,18 +31,18 @@ string args[64][256];
     }
     r.close();
     if (last != 10) lines += 1;
-    return (lines, 0);
+    return (lines, Err.none);
 }
 
 u32 tail(string path, u32 count) {
-    (u32 lines, u32 e) = lineCount(path);
-    if (e != 0) {
+    (u32 lines, Err e) = lineCount(path);
+    if (e.failed()) {
         term.fail("tail", path, e);
         return 1;
     }
     text.Reader r;
     e = r.open(path);
-    if (e != 0) {
+    if (e.failed()) {
         term.fail("tail", path, e);
         return 1;
     }

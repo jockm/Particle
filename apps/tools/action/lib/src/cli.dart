@@ -30,7 +30,7 @@ const String usageLine =
     'usage: $toolName [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR] [-fbounds-check]\n'
     '              [-fno-bounds-check] [-freference-check] [-fno-reference-check]\n'
     '              [--stack-top ADDR] [--type KIND] [--core N] [--cluster FILE]\n'
-    '              [--process NAME]\n'
+    '              [--process NAME] [--float soft|hard]\n'
     '              sources [sources ...]\n'
     '       $toolName --fetch | --vendor | --verify\n'
     '       $toolName <command> [arguments]   (see $toolName help)';
@@ -68,6 +68,8 @@ options:
                         interface (lib/particleman/device/driver); or os,
                         PARTICLE.OS for StubOS, at 0x2000 with an image
                         header and no vector table
+  --float soft|hard     f32 with the routines of lib/float32.asm (soft, the
+                        default), or with the core's FPU (hard)
   --core N              For a program with a network: build core N's image,
                         its process and its channel ends
   --cluster FILE        For a program with a network: write the psim cluster

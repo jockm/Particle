@@ -13,6 +13,7 @@ package term;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/os";
 
 // ---------------------------------------------------------------------------
 // Output
@@ -24,7 +25,7 @@ u32 outN = 0;
 // Sends what has been put so far
 pub void flush() {
     if (outN > 0) {
-        particleman.write(out, outN);
+        _ = particleman.write(out, outN);
         outN = 0;
     }
 }
@@ -103,29 +104,28 @@ pub void putHex(u32 v, u32 digits) {
     }
 }
 
-// What a file call's error means, as the shell says it
-pub void putError(u32 e) {
-    switch (e) {
-        case abi.DeviceErrExists:      puts("already there");
-        case abi.DeviceErrNotFound:    puts("not found");
-        case abi.DeviceErrContainer:   puts("a directory");
-        case abi.DeviceErrReadOnly:    puts("read-only");
-        case abi.DeviceErrForbidden:   puts("not allowed");
-        case abi.DeviceErrUnsupported: puts("not supported there");
-        case abi.DeviceErrInUse:       puts("in use");
-        case abi.DeviceErrNotEmpty:    puts("not empty");
-        case abi.DeviceErrHWError:     puts("the device didn't answer");
-        case abi.DeviceErrFull:        puts("the device is full");
-        case abi.PmErrNoConnection:    puts("no connection");
-        case abi.PmErrInterrupted:     puts("stopped");
-        default:
+// What an error means, as the shell says it
+pub void putError(Err e) {
+    switch (e.kind) {
+        case os.Exists: puts("already there");
+        case os.Unsupported: puts("not supported there");
+        case os.NotEmpty: puts("not empty");
+        case os.NoSpace: puts("the device is full");
+        case os.Interrupted: puts("stopped");
+        case os.NotFound: case os.IsDirectory: case os.ReadOnly: case os.Denied: case os.InUse: case os.NoAnswer: case os.NoConnection: {
+            string why[60];
+            e.message(why);
+            puts(why);
+        }
+        default: {
             puts("error ");
-            putNum(e);
+            putNum(os.codeOf(e));
+        }
     }
 }
 
 // "<program>: <what>: <why>" and a newline, flushed
-pub void fail(string program, string what, u32 e) {
+pub void fail(string program, string what, Err e) {
     puts(program);
     puts(": ");
     puts(what);
@@ -239,8 +239,8 @@ pub (u32, u32) size() {
 
 u32 envNumber(string name, u32 otherwise) {
     u8 buf[16];
-    (u32 n, u32 e) = particleman.getEnv(name, buf);
-    if (e != abi.DeviceErrNone || n == 0) return otherwise;
+    (u32 n, Err e) = particleman.getEnv(name, buf);
+    if (e.failed() || n == 0) return otherwise;
     u32 v = 0;
     for (u32 i : 0..n) {
         if (buf[i] < '0' || buf[i] > '9') return otherwise;
@@ -270,7 +270,7 @@ pub void raw() {
 pub void cooked() {
     if (isRaw) {
         flush();
-        particleman.consoleMode(savedMode);
+        _ = particleman.consoleMode(savedMode);
         isRaw = false;
     }
 }

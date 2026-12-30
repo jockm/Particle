@@ -9,6 +9,7 @@ package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/os";
 
 u8 buf[256];
 u8 out[160];
@@ -20,7 +21,7 @@ void sayChar(u32 c) {
         outLen = outLen + 1;
     }
     if (c == 10) {
-        particleman.write(out, outLen);
+        _ = particleman.write(out, outLen);
         outLen = 0;
     }
 }
@@ -55,23 +56,23 @@ void ls(string path) {
     say("ls ");
     say(path);
     say(":");
-    (u32 h, u32 e) = particleman.open(path, abi.PmOpenContainer);
-    if (e != abi.DeviceErrNone) {
+    (u32 h, Err e) = particleman.open(path, abi.PmOpenContainer);
+    if (e.failed()) {
         say(" error ");
-        sayDec(e);
+        sayDec(os.codeOf(e));
         say("\n");
         return;
     }
     while (true) {
-        (u32 n, u32 err) = particleman.readEntry(h, buf);
-        if (n == 0 || err != abi.DeviceErrNone) break;
+        (u32 n, Err err) = particleman.readEntry(h, buf);
+        if (n == 0 || err.failed()) break;
         say(" ");
         sayBuf(abi.PmEntryBytes);
         u32 kind = word(abi.PmEntryTypeOffset);
         if (kind == abi.DeviceEntryContainer) sayChar(47);
         if (kind == abi.DeviceEntryOther1) sayChar(42);
     }
-    particleman.close(h);
+    _ = particleman.close(h);
     say("\n");
 }
 
@@ -82,16 +83,16 @@ void pwd() {
     say("\n");
 }
 
-void result(string what, u32 e) {
+void result(string what, Err e) {
     say(what);
     say(": ");
-    sayDec(e);
+    sayDec(os.codeOf(e));
     say("\n");
 }
 
 // "flags <path>: n", n its PmMeta flags (1 can read, 2 can write)
 void metaFlags(string path) {
-    particleman.meta(path, buf);
+    _ = particleman.meta(path, buf);
     say("flags ");
     say(path);
     say(": ");
@@ -106,12 +107,12 @@ u32 main() {
     ls("/device/thinsrv");
 
     // The clock, as text and as numbers
-    (u32 h, u32 e) = particleman.open("/device/thinsrv/clock", 0);
+    (u32 h, Err e) = particleman.open("/device/thinsrv/clock", 0);
     (u32 n, _) = particleman.readFile(h, buf);
-    particleman.close(h);
-    (u32 secs, u32 ms, u32 zone, u32 te) = particleman.time();
+    _ = particleman.close(h);
+    (u32 secs, u32 ms, u32 zone, Err te) = particleman.time();
     say("clock: ");
-    if (n > 12 && buf[n - 1] == 10 && secs > 1700000000 && te == 0) {
+    if (n > 12 && buf[n - 1] == 10 && secs > 1700000000 && te.ok()) {
         say("text and time agree to within a day: ");
         u32 textSecs = 0;
         u32 i = 0;
@@ -133,15 +134,15 @@ u32 main() {
     result("mkdir tree again", particleman.makeDir("tree"));
     result("cd tree", particleman.changeDir("tree"));
     pwd();
-    (u32 f, u32 fe) = particleman.open("one.txt", abi.PmOpenCreate);
+    (u32 f, Err fe) = particleman.open("one.txt", abi.PmOpenCreate);
     for (u32 i : 0..5) {
         buf[i] = 97 + i;
     }
-    particleman.writeFile(f, buf, 5);
-    particleman.close(f);
+    _ = particleman.writeFile(f, buf, 5);
+    _ = particleman.close(f);
     result("rename one.txt two.txt", particleman.rename("one.txt", "two.txt"));
     result("rename to /device", particleman.rename("two.txt", "/device/two.txt"));
-    (u32 m, u32 me) = particleman.meta("/boot/tree/two.txt", buf);
+    (u32 m, Err me) = particleman.meta("/boot/tree/two.txt", buf);
     say("meta two.txt: size ");
     sayDec(word(abi.PmMetaInfoSizeOffset));
     say(", type ");
@@ -164,7 +165,7 @@ u32 main() {
     result("cd /device", particleman.changeDir("/device"));
     pwd();
     result("rm /device/serial", particleman.delete("serial"));
-    (_, u32 oe) = particleman.open("thinsrv", 0);
+    (_, Err oe) = particleman.open("thinsrv", 0);
     result("open thinsrv", oe);
     return 0x600D;
 }

@@ -56,6 +56,27 @@ void testWidth(testing.T t) {
     check(t, w, "  abcd  efghi");
 }
 
+void testFixed(testing.T t) {
+    Slow w;
+    fixed(w, 3.14159, 2); put(w, " "); fixed(w, -0.5, 1); put(w, " "); fixed(w, 0.0, 3);
+    check(t, w, "3.14 -0.5 0.000");
+    fixed(w, 9.996, 2); put(w, " "); fixed(w, 0.5, 0); put(w, " "); fixed(w, 1.996, 2);
+    check(t, w, "10.00 1 2.00");
+    fixed(w, 0.125, 2); put(w, " "); fixed(w, 0.1, 10); put(w, " "); fixed(w, 0.75, 14);
+    check(t, w, "0.13 0.1000000015 0.75000000000000");
+    fixed(w, 4294967040.0, 1); put(w, " "); fixed(w, 1e10, 2); put(w, " "); fixed(w, 1e20, 0);
+    check(t, w, "4294967040.0 10000000000.00 100000002004087734272");
+    fixed(w, 3.4028235e38, 1);
+    check(t, w, "340282346638528859811704183484516925440.0");
+    f32 zero = 0.0;
+    fixed(w, zero / zero, 2); put(w, " "); fixed(w, 1.0 / zero, 2); put(w, " "); fixed(w, -1.0 / zero, 2);
+    put(w, " "); fixed(w, -zero, 1);
+    check(t, w, "nan inf -inf -0.0");
+    f32 v = 1.5;
+    put(w, v * 2.0); put(w, " "); put(w, 0.1);
+    check(t, w, "3.000000 0.100000");
+}
+
 void testHex(testing.T t) {
     Slow w;
     hex(w, 0, 0); put(w, " "); hex(w, 0xBEEF, 0); put(w, " "); hex(w, 0xBEEF, 8);

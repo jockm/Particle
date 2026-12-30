@@ -207,7 +207,7 @@ u32 main() {
         if (e.kind != 0) continue;              // another event may wait
         n = (n + 1) % 21;
         ui.setValue(Bar, n);
-        if (particleman.sleep(200) != 0) break; // Ctrl-C ends the wait
+        if (particleman.sleep(200).failed()) break; // Ctrl-C ends the wait
     }
     return 0;
 }

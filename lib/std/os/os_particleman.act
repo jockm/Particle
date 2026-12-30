@@ -13,6 +13,9 @@ import "github.com/jockm/Particle/lib/particleman/abi";
 /// Every worker is busy, or core 0 has no room for another mini program.
 pub error NoWorker { Failed; const string TEXT = "no worker is free"; }
 
+/// The device, or the server behind it, didn't answer.
+pub error NoAnswer { Failed; const string TEXT = "the device didn't answer"; }
+
 /// The file is no program, or one that this system can't run.
 pub error BadProgram { Failed; const string TEXT = "not a program for this system"; }
 
@@ -35,12 +38,15 @@ pub Err fromCode(u32 code) {
     switch (code) {
         case abi.DeviceErrExists: return Exists.make(code: code);
         case abi.DeviceErrNotFound: return NotFound.make(code: code);
-        case abi.DeviceErrReadOnly: case abi.DeviceErrForbidden: return Denied.make(code: code);
+        case abi.DeviceErrContainer: return IsDirectory.make(code: code);
+        case abi.DeviceErrReadOnly: return ReadOnly.make(code: code);
+        case abi.DeviceErrForbidden: return Denied.make(code: code);
         case abi.DeviceErrUnsupported: case abi.PmErrBadCall: return Unsupported.make(code: code);
         case abi.DeviceErrInUse: return InUse.make(code: code);
         case abi.DeviceErrNotEmpty: return NotEmpty.make(code: code);
         case abi.DeviceErrFull: return NoSpace.make(code: code);
-        case abi.DeviceErrContainer: case abi.PmErrBadHandle: case abi.PmErrBadArgument:
+        case abi.DeviceErrHWError: return NoAnswer.make(code: code);
+        case abi.PmErrBadHandle: case abi.PmErrBadArgument:
             return BadArgument.make(code: code);
         case abi.PmErrNoFreeCore: return NoWorker.make(code: code);
         case abi.PmErrNoMemory: return NoMemory.make(code: code);
@@ -53,6 +59,12 @@ pub Err fromCode(u32 code) {
         case abi.PmErrNoConnection: return NoConnection.make(code: code);
         default: return Failed.make(code: code);
     }
+}
+
+/// The number that fromCode got: 0 for no error, or for one that isn't of os.
+pub u32 codeOf(Err e) {
+    if (!e.is(OsErr)) return 0;
+    return e.as(OsErr).code;
 }
 
 // What a call needs or answers besides the caller's own buffers: two paths,

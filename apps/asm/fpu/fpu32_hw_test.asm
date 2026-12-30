@@ -26,7 +26,7 @@ _f_vals:
     SEQ     R12, R13
     JUMP.NZ R12, _ok_%id
     LDI     R1, %id
-    TRAP    0
+    TRAP    15
 _ok_%id:
 .endmacro
 

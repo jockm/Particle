@@ -1,7 +1,7 @@
 ; ==============================================================================
 ; File: apps/asm/fpu/float32_soft_test.asm
 ; Description: Test suite for lib/float32.asm on standard Particle (no FPU).
-;              Ends with TRAP 0 and R1 = 0 on pass, or R1 = failing test ID.
+;              Ends with TRAP 0, or TRAP 15 with the failing test in R1.
 ; ==============================================================================
 .org 0x0100
     JUMP    _start
@@ -16,7 +16,7 @@
     SEQ     R12, R13
     JUMP.NZ R12, _sok_%id
     LDI     R1, %id
-    TRAP    0
+    TRAP    15
 _sok_%id:
 .endmacro
 

@@ -211,3 +211,43 @@ void testSigned(testing.T t) {
     (w, e) = toS64("9223372036854775808");
     t.expect(e.is(OutOfRange), "one more than the largest");
 }
+
+void f32Is(testing.T t, string text, f32 wanted) {
+    (f32 v, Err e) = toF32(text);
+    t.expect(!e.failed() && v == wanted, text);
+}
+
+void testF32(testing.T t) {
+    f32Is(t, "0", 0.0);
+    f32Is(t, "-2.5", -2.5);
+    f32Is(t, "+.5", 0.5);
+    f32Is(t, "7.", 7.0);
+    f32Is(t, "0.1", 0.1);
+    f32Is(t, "1.25e3", 1250.0);
+    f32Is(t, "1E-3", 0.001);
+    // The nearest one, and the even one of two as near
+    f32Is(t, "16777217", 16777216.0);
+    f32Is(t, "16777217.0001", 16777218.0);
+    f32Is(t, "16777219", 16777220.0);
+    f32Is(t, "0.333333343267440795898", 0.33333334);
+    f32Is(t, "340282346638528859811704183484516925440", 3.4028235e38);
+    f32Is(t, "1.17549435e-38", 1.17549435e-38);
+    f32Is(t, "1e-45", 1.4e-45);
+    f32Is(t, "1e-99999999999", 0.0);
+    f32Is(t, "0e99999999999", 0.0);
+    (f32 v, Err e) = toF32("-inf");
+    f32 zero = 0.0;
+    t.expect(!e.failed() && v == -1.0 / zero, "-inf");
+    (v, e) = toF32("nan");
+    t.expect(!e.failed() && v != v, "nan");
+    (v, e) = toF32("1e39");
+    t.expect(e.is(OutOfRange), "1e39 is too large");
+    (v, e) = toF32("");
+    t.expect(e.is(BadNumber), "no text");
+    (v, e) = toF32("1.5x");
+    t.expect(e.is(BadNumber) && e.as(BadNumber).at == 3, "1.5x");
+    (v, e) = toF32("1e");
+    t.expect(e.is(BadNumber) && e.as(BadNumber).at == 2, "1e");
+    (v, e) = toF32("1.2.3");
+    t.expect(e.is(BadNumber) && e.as(BadNumber).at == 3, "1.2.3");
+}

@@ -11,6 +11,7 @@ package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/os";
 
 const u32 LogMost = 65536;
 const u32 GatherMs = 1000;              // Between writes: what comes meanwhile goes in the next
@@ -48,8 +49,8 @@ void stampChar(u32 c) {
 // "2026-12-22 14:15:01 ", the server's local time; empty without a clock
 void makeStamp() {
     stampLen = 0;
-    (u32 secs, _, u32 zone, u32 err) = particleman.time();
-    if (err != abi.DeviceErrNone) return;
+    (u32 secs, _, u32 zone, Err err) = particleman.time();
+    if (err.failed()) return;
     // The zone is minutes from UTC as two's complement: the sum wraps right
     u32 local = secs + zone * 60;
     u32 days = local / 86400;
@@ -83,28 +84,28 @@ void makeStamp() {
 }
 
 // Writes out's bytes at the end of the file, made if it isn't there: the error
-u32 writeOut() {
-    (u32 h, u32 e) = particleman.open("/boot/os/kernel.log", abi.PmOpenCreate);
-    if (e != abi.DeviceErrNone) return e;
-    (_, u32 me) = particleman.meta("/boot/os/kernel.log", info);
-    if (me == abi.DeviceErrNone) {
-        particleman.relocate(h, infoWord(abi.PmMetaInfoSizeOffset));
-        (_, u32 we) = particleman.writeFile(h, out, outLen);
+Err writeOut() {
+    (u32 h, Err e) = particleman.open("/boot/os/kernel.log", abi.PmOpenCreate);
+    if (e.failed()) return e;
+    (_, Err me) = particleman.meta("/boot/os/kernel.log", info);
+    if (me.ok()) {
+        _ = particleman.relocate(h, infoWord(abi.PmMetaInfoSizeOffset));
+        (_, Err we) = particleman.writeFile(h, out, outLen);
         me = we;
     }
-    particleman.close(h);
+    _ = particleman.close(h);
     return me;
 }
 
 void flush() {
     if (outLen == 0) return;
     // What can't be written now is kept for the next time, while it fits
-    u32 e = writeOut();
-    if (e == abi.DeviceErrNone || outLen == out.len) outLen = 0;
-    if (e != abi.DeviceErrNone && !failed) {
+    Err e = writeOut();
+    if (e.ok() || outLen == out.len) outLen = 0;
+    if (e.failed() && !failed) {
         particleman.print("log: can't write /boot/os/kernel.log\n");
     }
-    failed = e != abi.DeviceErrNone;
+    failed = e.failed();
 }
 
 void put(u32 c) {
@@ -115,17 +116,17 @@ void put(u32 c) {
 
 // The log of the boots before, set aside when it has grown long
 void setAside() {
-    (_, u32 e) = particleman.meta("/boot/os/kernel.log", info);
-    if (e != abi.DeviceErrNone || infoWord(abi.PmMetaInfoSizeOffset) < LogMost) return;
-    particleman.delete("/boot/os/kernel.old.log");
-    particleman.rename("/boot/os/kernel.log", "/boot/os/kernel.old.log");
+    (_, Err e) = particleman.meta("/boot/os/kernel.log", info);
+    if (e.failed() || infoWord(abi.PmMetaInfoSizeOffset) < LogMost) return;
+    _ = particleman.delete("/boot/os/kernel.old.log");
+    _ = particleman.rename("/boot/os/kernel.log", "/boot/os/kernel.old.log");
 }
 
 u32 ModuleMain() {
     setAside();
     while (true) {
-        (u32 n, u32 e) = particleman.readLog(got, abi.PmLogWait);
-        if (e != abi.DeviceErrNone) return e;
+        (u32 n, Err e) = particleman.readLog(got, abi.PmLogWait);
+        if (e.failed()) return os.codeOf(e);
         makeStamp();
         for (u32 i : 0..n) {
             if (lineStart && got[i] != 10) {
@@ -137,7 +138,7 @@ u32 ModuleMain() {
             lineStart = got[i] == 10;
         }
         flush();
-        particleman.sleep(GatherMs);
+        _ = particleman.sleep(GatherMs);
     }
     return 0;
 }

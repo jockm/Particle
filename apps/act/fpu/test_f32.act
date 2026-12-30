@@ -14,7 +14,8 @@ f32 dot(Vec2 a, Vec2 b) {
     return a.x * b.x + a.y * b.y;
 }
 
-u32 main() {
+// 0, or the number of the check that failed
+u32 check() {
     f32 a = 1.5;
     f32 b = 2.25;
     f32 c = addPair(a, b);
@@ -79,4 +80,9 @@ u32 main() {
     if (arr[0] + arr[1] != 4.0) { return 21; }
 
     return 0;
+}
+
+void main() {
+    if (check() != 0) { trap(15); }
+    trap(0);
 }

@@ -45,28 +45,28 @@ u32 main() {
         fail("usage: prog_cat <from> <to>");
         return 0;
     }
-    (u32 in, u32 e) = particleman.open(from, 0);
-    if (e != abi.DeviceErrNone) {
+    (u32 in, Err e) = particleman.open(from, 0);
+    if (e.failed()) {
         fail("can't open the first");
         return 0;
     }
-    (u32 out, u32 oe) = particleman.open(to, abi.PmOpenCreate);
-    if (oe != abi.DeviceErrNone) {
+    (u32 out, Err oe) = particleman.open(to, abi.PmOpenCreate);
+    if (oe.failed()) {
         fail("can't make the second");
-        particleman.close(in);
+        _ = particleman.close(in);
         return 0;
     }
     u32 total = 0;
     while (true) {
-        (u32 got, u32 re) = particleman.readFile(in, data);
+        (u32 got, Err re) = particleman.readFile(in, data);
         if (got > 0) {
-            (u32 wrote, u32 we) = particleman.writeFile(out, data, got);
+            (u32 wrote, Err we) = particleman.writeFile(out, data, got);
             total = total + wrote;
-            if (we != abi.DeviceErrNone) break;
+            if (we.failed()) break;
         }
-        if (re != abi.DeviceErrNone || got < data.len) break;
+        if (re.failed() || got < data.len) break;
     }
-    particleman.close(out);
-    particleman.close(in);
+    _ = particleman.close(out);
+    _ = particleman.close(in);
     return total;
 }

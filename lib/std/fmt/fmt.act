@@ -77,53 +77,117 @@ pub void put(io.Writer to, s16 v) { number(to, v < 0, size(v), 0); }
 pub void put(io.Writer to, s32 v) { number(to, v < 0, size(v), 0); }
 pub void put(io.Writer to, s64 v) { number(to, v < 0, size(v), 0); }
 
-/// Writes an f32 with `places` digits after the decimal point (handling
-/// nan, inf, -inf, and negative zero).
+// A number from 0 up to 1, exact: m / 2^down.
+type Fraction {
+    u64 m;
+    u32 down;
+}
+
+// Takes its next digit after the decimal point.
+u32 Fraction.next() {
+    while (this.m >= 0x800000000000000) {   // room for the multiplication
+        this.m = (this.m >> 1) | (this.m & 1);
+        this.down -= 1;
+    }
+    this.m = (this.m << 3) + (this.m << 1);
+    if (this.down >= 64) return 0;
+    u32 digit = u32(this.m >> this.down);
+    this.m -= u64(digit) << this.down;
+    return digit;
+}
+
+// Whether what is left is a half or more.
+bool Fraction.half() { return this.m != 0 && this.down <= 64 && (this.m >> (this.down - 1)) != 0; }
+
+void Fraction.set(f32 v) {
+    this.m = 0;
+    this.down = 24;
+    if (v == 0.0) return;
+    while (v < 0.5) {
+        v = v * 2.0;
+        this.down += 1;
+    }
+    this.m = u64(u32(v * 16777216.0));
+}
+
+// A whole number from 2^32 on.
+void large(io.Writer to, f32 v) {
+    u32 up = 0;
+    while (v >= 16777216.0) {
+        v = v / 2.0;
+        up += 1;
+    }
+    u16 part[9];                                // 16 bits each, the lowest first
+    for (u32 i : 0..9) part[i] = 0;
+    u64 m = u64(u32(v)) << (up % 16);
+    for (u32 i : 0..3) {
+        if (up / 16 + i < 9) part[up / 16 + i] = u16(m >> (i * 16));
+    }
+    u8 digits[40];
+    u32 at = 40;
+    while (at > 0) {
+        u32 rest = 0;                           // the last four digits
+        u32 i = 9;
+        while (i > 0) {
+            i -= 1;
+            rest = (rest << 16) | u32(part[i]);
+            part[i] = u16(rest / 10000);
+            rest = rest % 10000;
+        }
+        for (u32 k : 0..4) {
+            at -= 1;
+            digits[at] = u8('0' + rest % 10);
+            rest = rest / 10;
+        }
+    }
+    while (digits[at] == '0') at += 1;
+    _ = io.writeAll(to, digits[at..]);
+}
+
+/// Writes an f32 with `places` digits after the decimal point: its exact
+/// value to 17 digits that count, rounded (a half goes up). Also nan, inf,
+/// -inf and -0.
 pub void fixed(io.Writer to, f32 v, u32 places) {
     if (v != v) {
         put(to, "nan");
         return;
     }
     f32 zero = 0.0;
-    f32 posInf = 1.0 / zero;
-    f32 negInf = -1.0 / zero;
-    bool neg = v < 0.0 || (v == 0.0 && (1.0 / v) < 0.0);
-    if (v == posInf) {
-        put(to, "inf");
-        return;
-    }
-    if (v == negInf) {
-        put(to, "-inf");
-        return;
-    }
-    if (neg) {
+    if (v < 0.0 || (v == 0.0 && 1.0 / v < 0.0)) {
         putByte(to, '-');
         v = -v;
     }
-    u32 ipart = u32(v);
-    f32 frac = v - f32(ipart);
-    if (places == 0) {
-        if (frac >= 0.5) ipart += 1;
-        put(to, ipart);
+    if (v == 1.0 / zero) {
+        put(to, "inf");
         return;
     }
-    u32 scale = 1;
-    for (u32 i : 0..places) scale = scale * 10;
-    u32 fpart = u32(frac * f32(scale) + 0.5);
-    if (fpart >= scale) {
-        fpart -= scale;
-        ipart += 1;
+    u32 whole = 0;
+    f32 part = 0.0;
+    bool isLarge = v >= 4294967296.0;
+    if (!isLarge) {
+        whole = u32(v);
+        part = v - f32(whole);
     }
-    put(to, ipart);
+    // Rounding up changes the last digit that isn't a 9, and those after it
+    Fraction f;
+    f.set(part);
+    u32 last = 0;                               // its place, from 1; 0: the whole number
+    for (u32 i : 1..places + 1) {
+        if (f.next() != 9) last = i;
+    }
+    bool up = f.half();
+    if (up && last == 0) whole += 1;
+    if (isLarge) large(to, v);
+    else put(to, whole);
+    if (places == 0) return;
     putByte(to, '.');
-    u8 digits[12];
-    u32 d = places;
-    while (d > 0) {
-        d -= 1;
-        digits[d] = u8('0' + fpart % 10);
-        fpart = fpart / 10;
+    f.set(part);
+    for (u32 i : 1..places + 1) {
+        u32 digit = f.next();
+        if (up && i == last) digit += 1;
+        if (up && i > last) digit = 0;
+        putByte(to, u8('0' + digit));
     }
-    _ = io.writeAll(to, digits[..places]);
 }
 
 /// Writes an f32 with 6 digits after the decimal point.

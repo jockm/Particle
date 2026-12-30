@@ -111,13 +111,15 @@ class NetworkPlan {
 
   /// The psim cluster file: each core's image is `<stem>.core<N>.bin`, in
   /// the cluster file's folder.
-  String clusterJson(String stem) {
+  /// With [fpu], for images made with --float=hard, the cores have an FPU.
+  String clusterJson(String stem, {bool fpu = false}) {
     final images = [
       for (final c in cores)
         {
           'id': c.core,
           'name': c.process,
           'binary': '$stem.core${c.core}.bin',
+          if (fpu) 'fpu32': true,
           'fifo_connections': {
             'tx': [
               for (final r in routes.where((r) => r.fromCore == c.core))

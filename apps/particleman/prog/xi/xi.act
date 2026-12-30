@@ -32,6 +32,7 @@ import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/lib/particleman/term";
 import "github.com/jockm/Particle/lib/particleman/text";
+import "github.com/jockm/Particle/lib/std/os";
 
 // ---------------------------------------------------------------------------
 // The text: a gap buffer. Positions count bytes of the text, the gap left
@@ -340,12 +341,12 @@ void load() {
         return;
     }
     text.Reader r;
-    u32 e = r.open(fileName);
-    if (e == abi.DeviceErrNotFound) {
+    Err e = r.open(fileName);
+    if (e.is(os.NotFound)) {
         say("A new file");
         return;
     }
-    if (e != abi.DeviceErrNone) {
+    if (e.failed()) {
         say("Can't read the file");
         return;
     }
@@ -362,13 +363,13 @@ void load() {
 
 // Writes the text to `path`: through `path~`, so a failed save leaves the
 // file as it was. The error.
-u32 save(string path) {
+Err save(string path) {
     string temp[520];
     temp = path;
     temp.concat("~");
-    particleman.delete(temp);
-    (u32 h, u32 e) = particleman.open(temp, abi.PmOpenCreate);
-    if (e != abi.DeviceErrNone) return e;
+    _ = particleman.delete(temp);
+    (u32 h, Err e) = particleman.open(temp, abi.PmOpenCreate);
+    if (e.failed()) return e;
     u32 n = size();
     moveGap(n);
     if (n > 0 && buf[n - 1] != 10) {
@@ -378,16 +379,18 @@ u32 save(string path) {
     u32 done = 0;
     while (done < n) {
         u32 chunk = Integer.min(n - done, 512);
-        (u32 wrote, u32 we) = particleman.writeFile(h, buf[done..done + chunk], chunk);
-        if (we != abi.DeviceErrNone || wrote == 0) {
-            particleman.close(h);
+        (u32 wrote, Err we) = particleman.writeFile(h, buf[done..done + chunk], chunk);
+        if (we.failed() || wrote == 0) {
+            _ = particleman.close(h);
+            // Nothing written and no error: the device is full
+            if (we.ok()) we = os.NoSpace.make();
             return we;
         }
         done += wrote;
     }
-    particleman.close(h);
-    u32 de = particleman.delete(path);
-    if (de != abi.DeviceErrNone && de != abi.DeviceErrNotFound) return de;
+    _ = particleman.close(h);
+    Err de = particleman.delete(path);
+    if (de.failed() && !de.is(os.NotFound)) return de;
     return particleman.rename(temp, path);
 }
 
@@ -396,10 +399,10 @@ bool write(string path) {
         say("No file name (:w name)");
         return false;
     }
-    u32 e = save(path);
-    if (e != abi.DeviceErrNone) {
+    Err e = save(path);
+    if (e.failed()) {
         message = "Can't save: error ";
-        u32 v = e;
+        u32 v = os.codeOf(e);
         string digits[12];
         u32 k = 0;
         while (true) {

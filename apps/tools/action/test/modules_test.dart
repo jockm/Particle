@@ -158,6 +158,38 @@ void main() { u32 v = console.twice(console.VERSION); }
     expect(build(), contains('Imm4 load (2)'));
   });
 
+  test('the functions of a package that nothing uses are left out', () {
+    appModule({}, '''
+package main;
+import "example.com/me/app/util";
+u32 mine() { return 1; }
+type Hook = fn(u32) -> u32;
+Hook hook = util.byGlobal;
+void main() { util.Box b; u32 v = util.used(b);  }
+''');
+    Directory('$app/util').createSync();
+    write('$app/util/util.act', '''
+package util;
+pub type Box { pub u32 n; }
+pub u32 used(Box b) { return b.size() + inner(3); }
+u32 inner(u32 n) { return n; }
+pub u32 byGlobal(u32 n) { return n; }
+pub u32 Box.size() { return this.n; }
+pub u32 Box.other() { return lost(2); }
+pub u32 lost(u32 n) { if (n == 0) return 0; return lost(n - 1); }
+pub void says(u8 out[]) { string s[20] = "only for says"; out[0] = s[0]; }
+''');
+    final asm = build();
+    bool has(String name) => RegExp('^_[\\w.]*$name:', multiLine: true).hasMatch(asm);
+    for (final kept in ['mine', 'main', 'used', 'inner', 'byGlobal', 'Box.size']) {
+      expect(has(kept), isTrue, reason: kept);
+    }
+    for (final gone in ['Box.other', 'lost', 'says']) {
+      expect(has(gone), isFalse, reason: gone);
+    }
+    expect(asm, isNot(contains('only for says')));
+  });
+
   test('two major versions of one module are an error', () {
     repo('plib', 'example.com/me/plib', {
       'v1.0.0': {'console/console.act': pkg('console', 1)},

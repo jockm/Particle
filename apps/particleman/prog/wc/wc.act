@@ -84,8 +84,8 @@ u32 main() {
     Counts total;
     u32 status = 0;
     for (u32 i : first..n) {
-        u32 e = r.open(args[i]);
-        if (e != 0) {
+        Err e = r.open(args[i]);
+        if (e.failed()) {
             term.fail("wc", args[i], e);
             status = 1;
             continue;

@@ -36,7 +36,7 @@ void printLine(string before, u32 v) {
         n = n + 1;
     }
     out[n] = 10;
-    particleman.write(out, n + 1);
+    _ = particleman.write(out, n + 1);
 }
 
 process squarer(@u32 jobs, u32@ answers) {

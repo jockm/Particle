@@ -14,6 +14,10 @@ abstract class AstNode {
   /// messages. Null for nodes the compiler makes itself.
   String? loc;
 
+  /// For an integer constant that is given to an `f32` (`f32 x = 7;`): its
+  /// value there. The checker sets it.
+  double? asFloat;
+
   /// `pub` in front of a top-level declaration: visible outside its package.
   bool isPub = false;
 

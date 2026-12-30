@@ -470,11 +470,14 @@ class CodeGen extends Checker {
     }
 
     final functionStarts = <int>[];
+    // Where a function of an imported package starts, and its label
+    final imported = <int, String>{};
     // An inline method has code of its own when a table has its address
     final inTables = {for (final t in _tables.values) for (final (f, _) in t.methods) f};
     void make(FuncDeclNode f) {
       final from = asm.length;
       functionStarts.add(from);
+      if (f.name.contains(packageMark) && !_isOwnSource(f.loc)) imported[from] = '_${f.name}'.replaceAll(internalNameMark, '.');
       genFunc(f);
       if (_pic) _routeAllocation(f.name, from);
     }
@@ -493,7 +496,7 @@ class CodeGen extends Checker {
     // So has one that is used as a function value, or that calls itself: the
     // code of some other function, or of a global, names it
     bool isNamed(FuncDeclNode f) {
-      final label = RegExp('(?<![\\w.])${RegExp.escape('_${f.name}')}(?![\\w.])');
+      final label = RegExp('(?<![\\w.])${RegExp.escape('_${f.name}'.replaceAll(internalNameMark, '.'))}(?![\\w.])');
       return dataDecls.any((d) => d.initExpr is VarAccessNode && (d.initExpr as VarAccessNode).name == f.name) ||
           asm.any((l) => label.hasMatch(l.split(';').first));
     }
@@ -503,6 +506,8 @@ class CodeGen extends Checker {
       make(inline.removeAt(i));
       i = -1;
     }
+    final functionsEnd = asm.length;
+    var moved = 0; // How far the lines before the code have moved it since
     if (_exportsHost) {
       exports
         ..clear()
@@ -607,6 +612,8 @@ class CodeGen extends Checker {
             emit('.word   0x${(v >> 32).toRadixString(16).padLeft(8, '0').toUpperCase()}', 'The high word');
           } else if (fnTypes.containsKey(cleanT) && !d.isPtr && init is VarAccessNode) {
             emit('.word   _${init.name}', "Function '${sourceName(init.name)}'");
+          } else if (_f32Init(d) case final bits?) {
+            emit('.word   0x${bits.toRadixString(16).padLeft(8, '0').toUpperCase()}', 'An f32');
           } else if (init is IntLitNode) {
             emit('.word   ${init.val}');
           } else if (init != null) {
@@ -647,21 +654,26 @@ class CodeGen extends Checker {
       lines.add('.define __bss_bytes $off');
       lines.add('');
       asm.insertAll(bssDefinesAt, lines);
+      moved = lines.length;
     }
     if (_libraryMode || _exportsHost) _emitExportTable();
     if (dynamicLibraries.isNotEmpty || _usesHost) _emitImportTable();
+    final dropped = _dropUnused(functionStarts, imported, functionsEnd, moved);
     // A module's code reaches its data with LEA, 32 KiB either way. In a big
     // one the data goes in the middle of the code, so both ends reach it.
-    if (_moduleMode && dataStart > _bigModuleLines) {
+    final codeEnd = dataStart - dropped;
+    if (_moduleMode && codeEnd > _bigModuleLines) {
       emit('.align  4', 'The rest of the code');
-      final data = asm.sublist(dataStart);
-      asm.removeRange(dataStart, asm.length);
-      asm.insertAll(functionStarts.lastWhere((at) => at <= dataStart ~/ 2), data);
+      final data = asm.sublist(codeEnd);
+      asm.removeRange(codeEnd, asm.length);
+      asm.insertAll(functionStarts.lastWhere((at) => at <= codeEnd ~/ 2), data);
     }
-    if (_uses64Routines) {
+    // What only a function that was left out calls is left out too
+    bool called(String routine) => dropped == 0 || asm.any((l) => l.startsWith('    RCALL   $routine'));
+    if (_uses64Routines && called('_i64_')) {
       asm.add('.include "lib/int64.asm"\n');
     }
-    if (_usesFloat32Routines) {
+    if (_usesFloat32Routines && called('__f')) {
       asm.add('.include "lib/float32.asm"\n');
     }
     if (!_pic) {
@@ -842,7 +854,7 @@ class CodeGen extends Checker {
       final v = _constExact(init).value;
       return v == BigInt.zero ? null : v;
     }
-    final v = init is IntLitNode ? init.val : _evalConstExpr(init);
+    final v = _f32Init(d) ?? (init is IntLitNode ? init.val : _evalConstExpr(init));
     return v == 0 ? null : v;
   }
 
@@ -1810,6 +1822,13 @@ class CodeGen extends Checker {
       for (final r in kept) {
         emit('PUSH32  R$r');
       }
+      if (hardFloat) {
+        // An f32 operation of the interrupted code may be half done
+        for (final f in _floatScratch) {
+          emit('FMV.X.W R1, F$f');
+          emit('PUSH32  R1');
+        }
+      }
       emit('LDIS    R1, NI_MBOX_VALUE');
       emit('LD32    R1, (R1)', 'The value');
       emit('LDIS    R2, NI_MBOX_SOURCE');
@@ -1817,6 +1836,12 @@ class CodeGen extends Checker {
       emit('LDI     R3, 0xFF');
       emit('AND     R2, R3', 'The core that sent it');
       emit('RCALL   _$handler');
+      if (hardFloat) {
+        for (final f in _floatScratch.reversed) {
+          emit('POP32   R1');
+          emit('FMV.W.X F$f, R1');
+        }
+      }
       for (final r in kept.reversed) {
         emit('POP32   R$r');
       }

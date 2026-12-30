@@ -78,11 +78,13 @@ extension _Floats on Checker {
       if (l == null || r == null) return null;
       if (l.$2 == 'int' && r.$2 == 'int') return null;
       final t = l.$2 != 'float' && l.$2 != 'int' ? l.$2 : (r.$2 != 'int' ? r.$2 : 'float');
+      // Each operand is of type t first, as when the program runs
+      final (a, b) = (_round(l.$1, t), _round(r.$1, t));
       final v = switch (e.op) {
-        '+' => l.$1 + r.$1,
-        '-' => l.$1 - r.$1,
-        '*' => l.$1 * r.$1,
-        _ => l.$1 / r.$1,
+        '+' => a + b,
+        '-' => a - b,
+        '*' => a * b,
+        _ => a / b,
       };
       return (_round(v, t), t);
     }
@@ -167,7 +169,10 @@ extension _Floats on Checker {
     if (tf) {
       if (vf == null) {
         final c = _tryConst(v);
-        if (c != null && c.type == null) return;
+        if (c != null && c.type == null) {
+          v.asFloat = c.value.toDouble();
+          return;
+        }
         final (vt, _) = _getExprType(v);
         throw CompileError("$what is ${_an(ct)}; convert the ${cleanName(vt)} value with $ct(x)");
       }

@@ -612,9 +612,44 @@ void main() {
   });
 
   group('floating point on Particle', () {
-    test('f32 and f64 are for the LLVM compiler', () {
-      expect(checkErrorOf('void main() { f32 x = 1.5; }'),
-          contains("floating-point type 'f32' is not supported by target backend 'particle' yet"));
+    test('f32 is there, and f64 is for the LLVM compiler', () {
+      expect(checkErrorOf('void main() { f32 x = 1.5; f32 y = x * 2 + 0.5; }'), isNull);
+      expect(checkErrorOf('void main() { f64 x = 1.5; }'),
+          contains("floating-point type 'f64' is not supported by target backend 'particle' yet"));
+    });
+
+    test('a constant fits an f32 version, and an f64 version better', () {
+      const put = 'void put(u32 v) { }\nvoid put(f32 v) { }\n';
+      expect(checkErrorOf('${put}void main() { put(1.5); put(-2.0 * 3); put(7); }'), isNull);
+      expect(checkErrorOf('void put(u32 v) { }\nvoid put(string v) { }\nvoid main() { put(1.5); }'),
+          contains("no version of 'put'"));
+    });
+
+    test('arithmetic on f32 values is an f32 for the choice of a version', () {
+      const put = 'void put(u32 v) { }\nvoid put(f32 v) { }\n';
+      expect(checkErrorOf('${put}void main() { f32 x = 1.5; put(x * 2.0); put(-x); put(x + 1); }'), isNull);
+      expect(checkErrorOf('void put(bool v) { }\nvoid put(string v) { }\n'
+              'void main() { f32 x = 1.5; put(x * 2.0); }'),
+          contains("no version of 'put' takes (f32)"));
+    });
+
+    test('a negative constant with an f32 is an f32', () {
+      expect(checkErrorOf('void main() { f32 x = 1.5; f32 y = -2 * (x + x); y = (x - y) - -3; }'), isNull);
+      expect(checkErrorOf('void main() { u32 x = 1; u32 y = -2 * (x + x); }'), contains('does not fit in u32'));
+    });
+  });
+
+  group('a variable named like a function', () {
+    test('is the variable where it is in scope', () {
+      expect(checkErrorOf('type P { u32 x; }\nu32 out(u32 a) { return a; }\n'
+          'u32 f(P out) { return out.x; }\n'
+          'void main() { P out = {x: 4}; u32 v = f(out) + out.x; }'), isNull);
+    });
+
+    test('in the code that errors bring', () {
+      expect(checkErrorOf('error Bad { u32 at; }\nu32 out(u32 a) { return a; }\nu32 e(u32 a) { return a; }\n'
+          'Err f() { return Bad.make(at: 3); }\n'
+          'void main() { Err x = f(); if (x.is(Bad)) { u32 v = x.as(Bad).at + out(1) + e(1); } }'), isNull);
     });
   });
 

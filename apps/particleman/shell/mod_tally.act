@@ -37,7 +37,7 @@ u32 use(u32 n) {
     string shown[] = tally.text();
     u8 label[16];
     u32 len = tally.name(label);
-    particleman.write(label, len);
+    _ = particleman.write(label, len);
     if (shown.exists()) {
         particleman.print(shown);
         shown.destroy();
@@ -45,7 +45,7 @@ u32 use(u32 n) {
     particleman.print(lineEnd);
     lineEnd.destroy();
     if (i + 1 < n && args[i + 1] == 104) {
-        while (true) particleman.sleep(100);
+        while (true) _ = particleman.sleep(100);
     }
     if (i + 1 < n && args[i + 1] == 102) return tally.fault();
     return now;

@@ -47,8 +47,8 @@ void leave(u32 was) {
 
 // The entries of the directory at path, then each subdirectory's
 void walk(u32 depth) {
-    (u32 h, u32 e) = particleman.open(path, abi.PmOpenContainer);
-    if (e != abi.DeviceErrNone) {
+    (u32 h, Err e) = particleman.open(path, abi.PmOpenContainer);
+    if (e.failed()) {
         term.fail("find", path, e);
         status = 1;
         return;
@@ -58,8 +58,8 @@ void walk(u32 depth) {
     u8 dirs[] = u8.createArray(0);
     u32 count = 0;
     while (true) {
-        (u32 got, u32 re) = particleman.readEntry(h, entry);
-        if (re != abi.DeviceErrNone || got <= abi.PmEntryBytes) break;
+        (u32 got, Err re) = particleman.readEntry(h, entry);
+        if (re.failed() || got <= abi.PmEntryBytes) break;
         names.resize(count + 1);
         dirs.resize(count + 1);
         string name[256];
@@ -75,7 +75,7 @@ void walk(u32 depth) {
         dirs[count] = entry[abi.PmEntryTypeOffset] == abi.DeviceEntryContainer;
         count += 1;
     }
-    particleman.close(h);
+    _ = particleman.close(h);
 
     for (u32 i : 0..count) {
         u32 was = enter(names[i]);

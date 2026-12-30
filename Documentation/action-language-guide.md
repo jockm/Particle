@@ -160,7 +160,7 @@ bool bad = 2;           // error: the constant 2 does not fit in bool
 
 Numbers are written in decimal, hexadecimal (`0xFF`) or binary (`0b1010`), with `_` allowed between digits: `1_000_000`, `0b1010_0101`. A value is converted to another type with **`T(x)`**: `u8(x)` keeps the low byte, `s32(x)` reads the same bits as signed, and `bool(x)` is 1 when `x` is non-zero. A constant must fit the type it is converted to, so `u8(300)` is an error.
 
-With the LLVM compiler there is also floating point (`f32`, `f64`); see [2.10](#210-building-for-your-computer-llvm).
+There is also floating point: `f32`, and with the LLVM compiler `f64`; see [2.10](#210-building-for-your-computer-llvm).
 
 Arithmetic is done in 32 bits, or in 64 when one of the operands is a `u64` or an `s64`. Narrow values are zero-extended (unsigned) or sign-extended (signed) when loaded, and truncated when stored. Division, remainder, right shift and comparisons are **signed** when an operand has a signed type (see [3.5](#35-expressions-and-operators)).
 
@@ -1323,7 +1323,7 @@ Every error is printed as `action: error: …`. A message about the program star
 | `lambda … cannot use '…', a variable of the function it is written in` | Lambdas capture nothing: pass the value as a parameter. |
 | `a lambda is a value; give it to a variable, field or parameter` | A lambda was written as a statement on its own. |
 | `an array of N dimensions is expected here; '…' has M` | An argument for an open array parameter of more dimensions. |
-| `an f32 value and a u32 value do not mix` / `f32 and f64 values do not mix` | Mixed floating-point and integer (or f32 and f64) operands; convert one (LLVM). |
+| `an f32 value and a u32 value do not mix` / `f32 and f64 values do not mix` | Mixed floating-point and integer (or f32 and f64) operands; convert one. |
 | `'…' was moved to another variable or field and can no longer be used` | A reference was used after it was assigned to another variable or stored in a field (`may have been moved` if on some paths only). |
 | `argument N of '…' is 0` | `0` was passed for a parameter of a user-defined type. |
 | `variable '…': the constant N does not fit in T` | An untyped constant does not fit the type it is used as. Assignments, arguments, return values, `case` labels and operands give the same message with their own description. |
@@ -1503,7 +1503,11 @@ The language is the same, with these differences:
   - `const f64 PI = 3.14159;` is worked out in double precision at compile time.
   - After `...` in a C call, an `f32` is passed as a `double`, as C does, so `printf("%f", x)` works for both.
 
-  On Particle, `f32` is supported with `--float=soft` (default, using `lib/float32.asm`) or `--float=hard` (native `XTRA` FPU32 instructions). `f64` remains LLVM-only. The standard library provides `lib/std/math` (`PI`, `E`, `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `exp`, `log`, `pow`, rounding, and classification), `strings.toF32`, and `fmt.fixed`/`fmt.put(f32)`.
+  On Particle there is `f32`, and no `f64`. `--float soft`, the default, uses the routines of `lib/float32.asm`, and `--float hard` the FPU of a core that has one. The results are the same, to the last bit, and the same as on this computer.
+  - `action build`, `action run` and `action test` take the option. `run` and `test` then use a psim with an FPU, and a network's cores get one too.
+  - A program made with `--float hard` stops with a fault on a core without an FPU. No board has one yet.
+  - `lib/std/math` has `PI`, `E`, `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `exp`, `log`, `pow`, rounding, and tests for infinity and `nan`. `sin`, `cos` and `tan` lose digits as the angle grows: keep it between -TAU and TAU.
+  - `strings.toF32` reads a number, and `fmt.put` and `fmt.fixed` write one. `make test-f32` tests all of this.
 - **References are 8 bytes**, so types with references are larger: use `sizeof`, not fixed numbers.
 - **Arithmetic is the same as on Particle:** overflow wraps; dividing by zero gives all ones (the remainder: the dividend); a shift count is masked to 5 bits (6 for a 64-bit value).
 - **`trap(N)`** exits the program with status N, so `trap(0)` is success. `main` may return a `u32`, its exit status, and may take the command line as `ref string args[]` (see [3.7](#37-functions)).
@@ -1910,6 +1914,7 @@ The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<na
 | `regex` | Regular expressions |
 | `json` | Reading and writing JSON |
 | `sha256` | The SHA-256 of bytes and of files |
+| `math` | Calculating with `f32` (see [2.10](#210-building-for-your-computer-llvm)) |
 | `testing` | Tests (see [2.13](#213-tests)) |
 
 ```c
@@ -1955,10 +1960,10 @@ void main() {
 | `os.run(program, args)` | `(u32, Err)`: runs a program, waits, and gives its exit status. `os.runWith(program, args, in, out, errors)` gives it other files. |
 | `os.now()`, `os.exit(status)` | `(u32, u32)`: seconds since 1970 and milliseconds. Ends the program. |
 
-- **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
+- **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `IsDirectory` (a `BadArgument`), `ReadOnly` (a `Denied`), `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
 - **Sizes and positions are `u32`**: files up to 4 GB.
 - **On bare Particle** (without an operating system) only the console works: `StdIn`, `StdOut` and `StdErr` are FIFO 0. Everything else gives `os.Unsupported`, so a program that uses these packages compiles there, and `now` is 0.
-- **On ParticleMan** `run` takes a path, or a name without a `/`, which is `/boot/prog/<name>.prg`. More kinds of errors, each a `Failed`, are there only: `NoWorker`, `BadProgram`, `NotRunning`, `NoChannel`, `PipeClosed` and `NoConnection`; `os.fromCode(code)` makes the error for a number of the kernel or of a driver.
+- **On ParticleMan** `run` takes a path, or a name without a `/`, which is `/boot/prog/<name>.prg`. More kinds of errors, each a `Failed`, are there only: `NoAnswer`, `NoWorker`, `BadProgram`, `NotRunning`, `NoChannel`, `PipeClosed` and `NoConnection`; `os.fromCode(code)` makes the error for a number of the kernel or of a driver, and `os.codeOf(e)` gives the number.
 - Not on ParticleMan yet: `modified` is 0, `os.Truncate` deletes the file and makes it again, the messages (`StdErr`) go where the output goes, and `runWith` can't give the messages a file. `runWith` closes the files that it gives to the program.
 - Windows is not there yet.
 
@@ -2003,6 +2008,7 @@ b.destroy();
 | `split(text, separator)`, `words(text)` | The parts, as `ref string[]`, an array of heap strings. To free it: `strings.destroyEach(parts); parts.destroyArray();` |
 | `copy(text, from, to)` | A part of a text, as a heap string. |
 | `toU32`, `toS32`, `toU64`, `toS64` `(text)` | The number and an `Err`: `123`, `-5`, `0xFF`, `0b1010`, `1_000_000`. The error is a `strings.BadNumber`, with the place `at`, or a `strings.OutOfRange`. |
+| `toF32(text)` | The same for an `f32`: `1.5`, `-2`, `6.02e23`, `inf`, `nan`. It is the nearest `f32` to the first 19 digits. One that is too large gives `strings.OutOfRange`. |
 | `isSpace`, `isDigit`, `isLetter`, `lower`, `upper`, `digitOf` `(c)` | One character. |
 
 - `b.text` is there after the first `put`, also of `""`. Read it, and don't change it. It is another string after the next `put` that makes it grow, so don't keep it.
@@ -2013,7 +2019,8 @@ These write to any `io.Writer`: `io.out`, a file, an `io.BufWriter`, a `strings.
 
 | Call | Does |
 |---|---|
-| `fmt.put(to, v)` | A number of any integer type in decimal, a text, or `true` or `false`. |
+| `fmt.put(to, v)` | A number of any integer type in decimal, an `f32` with 6 places, a text, or `true` or `false`. |
+| `fmt.fixed(to, v, places)` | An `f32` with that many places after the point, rounded (a half goes up). Its first 17 digits that count are exact. |
 | `fmt.right(to, v, width)`, `fmt.left(to, text, width)` | At the right or the left of `width` places, filled with spaces. What is longer is written whole. |
 | `fmt.hex(to, v, width)`, `fmt.hexLower(to, v, width)` | In hexadecimal, with zeros before it up to `width` digits. |
 | `fmt.putByte(to, c)` | One character. |
@@ -2286,6 +2293,8 @@ import "lib/string.act";
 
 Each file is loaded once, however many times it is imported, so circular imports are harmless. A path that does not end in `.act` imports a **package**, a folder of files (see [2.12](#212-packages)): `import "github.com/jockm/Particle/apps/act/packages/geometry";`, optionally followed by `as name`. For ParticleMan, `dynamic` after the path (and the name) imports the package as a library that is loaded beside the program and called through its dispatcher, rather than compiled in (Documentation/ParticleMan/modules.md, 7.5; `--type program`, `module` or `library` only). Package imports are allowed only in files that start with a `package` line. There is no preprocessor: no `#define`, `#include`, `#if` or predefined names such as `__LINE__`. A file can be limited to some targets with a build directive; an imported file that is left out adds nothing (see [2.11](#211-code-for-both-targets)).
 
+**What isn't used is left out.** On Particle, a function of an imported package is in the program only when something in the program uses it, so a large package costs a small program little. The functions of the program itself always stay, and so do those of the package that is being built or tested. A function that only inline assembly names is kept too.
+
 ## 3.3 Types
 
 ### Scalar types
@@ -2489,7 +2498,7 @@ A `const` declared at the top level of a file is **global**. One declared inside
 
 **Constant tables and string constants** do have storage: they are arrays that cannot be changed. A table is given all its values in braces (as above, and they must be constants); a string constant is sized to fit its text, and its `.len` and `.capacity` are constants (`u8 buf[GREETING.len + 1];` works). Writing to one is an error, and so is passing one to a parameter the function writes through (see [3.7](#37-functions)). On Particle they are kept with the program's data; with LLVM, in read-only memory. Declared inside a function, they follow the scope rules of locals but are stored with the globals.
 
-`const f32` (Particle and LLVM) and `const f64` (LLVM only) constants hold floating-point values, worked out in double precision.
+`const f32` (Particle and LLVM) and `const f64` (LLVM only) constants hold floating-point values. Arithmetic with an `f32` in it is worked out as when the program runs, each step rounded to an `f32`; arithmetic on untyped constants alone, such as `1.0 / 3.0`, in double precision.
 
 ```c
 void f() {

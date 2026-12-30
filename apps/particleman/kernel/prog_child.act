@@ -28,12 +28,12 @@ u32 main() {
     if (second + 4 < n && buf[second] == 114 && buf[second + 1] == 101) {      // "re"ad
         (u32 got, _) = particleman.read(buf);
         particleman.print("prog_child: read ");
-        particleman.write(buf, got);
+        _ = particleman.write(buf, got);
         return 5;
     }
     particleman.print("prog_child: ");
     digit[0] = 48 + count;
-    particleman.write(digit, 1);
+    _ = particleman.write(digit, 1);
     particleman.print(" arguments\n");
     return count;
 }

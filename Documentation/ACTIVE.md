@@ -1,20 +1,33 @@
-# Active Step: Road to FPU — Complete (Phases 0–4 Done)
+# Active Step: AT 6.2b, `f32` from `main`
 
-Phases 0 through 4 of [road_to_fpu.md](Archived/road_to_fpu.md) are complete and verified.
+Phase 6 of the Road to Action Tools (asked for on 30 December 2026). What `main` did is in Archived/road_to_fpu.md.
+The other steps are in ROADMAP.md.
 
-## Summary
-- [x] Phase 0: `Archived/road_to_fpu.md`, `decisions.md` (FPU-1..FPU-5), `particle_spec.md` (4.10-4.11)
-- [x] Phase 1: `lib/common.inc`, `psim` (`--fpu32`, `--fpu32-fma`), `pasm`/`pasm_lint`, `lib/float32.asm`, 148/148 IEEE 754 checks
-- [x] Phase 2: Action `f32` on Particle (`--float=soft|hard`, `test_f32.act` 21/21 both modes, `bench-action` pass)
-- [x] Phase 3: `CpuConfig` flags (default `false`), `hdl/particle/lib/fpu32.dart`, `cpu_core.dart` integration, `fpu32_hw_test.dart` (29/29), `test-particle-isa` (174/174), Parcore SV byte-identical
-- [x] Phase 4: `lib/std/math` (`math.act`, `math_test.act`), `strings.toF32`, `fmt.fixed`/`fmt.put(f32)`, `test_math.act` (34/34 both modes)
+## Goal
+`particleman` has all of `main`, and `f32` works in the tools, the libraries and ParticleMan as the integer types do.
 
-## Follow-ups (when desired)
-- Measure Pano G2 LUT/DSP/timing before enabling `enableFpu32` or `enableFpu32Fma` on board builds.
-- Phase 5 (reserved): `fam=001` FP64, `fam=010` Vector/SIMD, `fam=011` Matrix, `INT64`, `f16`/`bf16`.
+## Constraints
+- Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
+- `action file.act`, `--fetch`, `--vendor` and `--verify`, and `pasm`, `pasm_lint`, `psim`, `pbuild` and `llbuild`, keep working as they do.
+- Pure ASCII, but for the guide's own signs.
+- Never run anything on the user's machines: give commands.
+- A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
+- Questions: the Road to Action Tools' continue at AT-771, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+
+## Tasks
+- [x] Merge `main`
+- [x] `--float soft|hard` for `action build`, `run` and `test`, and for networks
+- [x] The faults found: very small results in `lib/float32.asm`, integer constants given to an `f32`, constants worked out differently on the two targets, `fmt.fixed` and `strings.toF32`
+- [x] A program pays for `lib/float32.asm` and `lib/int64.asm` only when it uses them
+- [x] `make test-f32`, and unit tests
+- [ ] The tests on the Mac
 
 ## Current State / Blockers
-- Previous active step AT 5.6 (`json` and `sha256`): code and guide done; Mac tests and end-of-phase-5 docs check (PM-761) still pending.
+- The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
-- Questions: FPU continues at FPU-6, Road to Action Tools at AT-768, ParticleMan at PM-767 (PM-713 open; decisions.md).
+- To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.
+- To do some time: in `cat <connection> | wc`, the first Ctrl-C stops `wc`, but the shell's `cat` needs a second one.
+- To watch: on Particle, a `regex` match with groups takes about 4,500 cycles a character (`matches` 600). It matters when `pasm_lint` is ported (phase 7).
+- To do some time: on bare Particle, a heap that grows into the stack isn't noticed.
+- Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
 - Blockers: none.

@@ -10,6 +10,7 @@ package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/os";
 
 u8 buf[256];
 u8 line[16];
@@ -17,7 +18,7 @@ u8 line[16];
 void sayDec(u32 v) {
     if (v >= 10) sayDec(v / 10);
     line[0] = 48 + v % 10;
-    particleman.write(line, 1);
+    _ = particleman.write(line, 1);
 }
 
 void sayHex(u32 v) {
@@ -30,7 +31,7 @@ void sayHex(u32 v) {
             line[i] = 55 + d;
         }
     }
-    particleman.write(line, 8);
+    _ = particleman.write(line, 8);
 }
 
 u32 word(u32 at) {
@@ -39,7 +40,7 @@ u32 word(u32 at) {
 
 // Prints the processes: "ps: core state flags name"
 void ps() {
-    (u32 n, u32 err) = particleman.processes(buf);
+    (u32 n, Err err) = particleman.processes(buf);
     u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
     u32 at = 0;
     while (at + each <= n) {
@@ -55,7 +56,7 @@ void ps() {
         for (u32 i : 0..k) {
             line[i] = buf[at + abi.PmProcEntryBytes + i];
         }
-        particleman.write(line, k);
+        _ = particleman.write(line, k);
         particleman.print("\n");
         at = at + each;
     }
@@ -68,33 +69,33 @@ u32 main() {
         if (buf[i] == 0) buf[i] = 32;
     }
     particleman.print("prog_run: args ");
-    particleman.write(buf, n);
+    _ = particleman.write(buf, n);
     particleman.print("\n");
-    (u32 v, u32 verr) = particleman.getEnv("bootdev", buf);
+    (u32 v, Err verr) = particleman.getEnv("bootdev", buf);
     particleman.print("prog_run: bootdev=");
-    particleman.write(buf, v);
+    _ = particleman.write(buf, v);
     particleman.print("\n");
 
     // In the foreground, waited for
-    (u32 c, u32 err) = particleman.run("prog_child one two", 0);
+    (u32 c, Err err) = particleman.run("prog_child one two", 0);
     particleman.print("prog_run: child on ");
     sayDec(c);
     particleman.print("\n");
-    (u32 status, u32 werr) = particleman.wait(c);
+    (u32 status, Err werr) = particleman.wait(c);
     particleman.print("prog_run: child ended, ");
     sayHex(status);
     particleman.print("\n");
 
     // In the background: ps, then kill
-    (u32 b, u32 berr) = particleman.run("prog_child spin", abi.PmRunBackground);
-    (u32 b2, u32 b2err) = particleman.run("prog_child spin", abi.PmRunBackground);
-    (u32 none, u32 nerr) = particleman.run("prog_child spin", abi.PmRunBackground);
+    (u32 b, Err berr) = particleman.run("prog_child spin", abi.PmRunBackground);
+    (u32 b2, Err b2err) = particleman.run("prog_child spin", abi.PmRunBackground);
+    (u32 none, Err nerr) = particleman.run("prog_child spin", abi.PmRunBackground);
     particleman.print("prog_run: a third, error ");
-    sayDec(nerr);
+    sayDec(os.codeOf(nerr));
     particleman.print("\n");
     ps();
-    particleman.kill(b, 0);
-    particleman.kill(b2, abi.PmKillForce);
+    _ = particleman.kill(b, 0);
+    _ = particleman.kill(b2, abi.PmKillForce);
     (status, werr) = particleman.wait(b);
     particleman.print("prog_run: killed, ");
     sayHex(status);
@@ -107,7 +108,7 @@ u32 main() {
     // Not there
     (c, err) = particleman.run("no_such_program", 0);
     particleman.print("prog_run: no_such_program, error ");
-    sayDec(err);
+    sayDec(os.codeOf(err));
     particleman.print("\n");
 
     // fg: a background child given the console reads a line, and the console
@@ -118,7 +119,7 @@ u32 main() {
     particleman.print("prog_run: giving the console to ");
     sayDec(c);
     particleman.print("\n");
-    (u32 was, u32 ferr) = particleman.foreground(c);
+    (u32 was, Err ferr) = particleman.foreground(c);
     particleman.print("prog_run: muted, not shown\n");
     (status, werr) = particleman.wait(c);
     particleman.print("prog_run: the reader ended, ");
@@ -128,18 +129,18 @@ u32 main() {
     particleman.print("\n");
 
     // A file, written and read back
-    (u32 h, u32 oerr) = particleman.open("/boot/run.txt", abi.PmOpenCreate);
+    (u32 h, Err oerr) = particleman.open("/boot/run.txt", abi.PmOpenCreate);
     for (u32 i : 0..10) {
         buf[i] = 48 + i;
     }
-    (u32 w, u32 wrerr) = particleman.writeFile(h, buf, 10);
-    particleman.relocate(h, 3);
-    (u32 r, u32 rerr) = particleman.readFile(h, buf);
-    particleman.close(h);
+    (u32 w, Err wrerr) = particleman.writeFile(h, buf, 10);
+    _ = particleman.relocate(h, 3);
+    (u32 r, Err rerr) = particleman.readFile(h, buf);
+    _ = particleman.close(h);
     particleman.print("prog_run: file ");
     sayDec(w);
     particleman.print(" written, from 3: ");
-    particleman.write(buf, r);
+    _ = particleman.write(buf, r);
     particleman.print("\n");
     return 0x600D;
 }

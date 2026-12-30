@@ -81,18 +81,20 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 5.6 `json` and `sha256`; tested on the Mac (30 Dec 2026).
     - [x] The documents' check at the end of phase 5 (PM-761; 30 Dec 2026).
   - [ ] (ACTIVE.md) Phase 6: the libraries, on ParticleMan.
-    - [ ] (ACTIVE.md) AT 6.1 `os` on ParticleMan, and the libraries' tests there (AT-769).
-    - [ ] AT 6.2 The `particleman` package gives an `Err` (AT-770), in every program that calls it.
+    - [x] AT 6.1 `os` on ParticleMan, and the libraries' tests there (AT-769); tested on the Mac (30 Dec 2026).
+    - [x] AT 6.2 The `particleman` package gives an `Err` (AT-770), in every program that calls it; tested on the Mac (30 Dec 2026).
+    - [ ] (ACTIVE.md) AT 6.2b Bring `particleman` up to date with `main`, which has an `f32` coprocessor now, with new code and support in the tools: read what was done, merge it, and add what it needs here.
     - [ ] AT 6.3 The kernel: the time a file was written, emptying a file and writing at its end, and a program's messages apart from its output, with `err>` in the shell (AT-768).
     - [ ] The documents' check at the end of phase 6 (PM-761).
   - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
-  - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler.
+  - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
-  - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also make a plan together for **formatted strings**.
+  - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also make a plan together for **formatted strings**, with the shortest text of an `f32`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).
 
 ## Phase 12 backlog: hardware, after the software
 - [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715). In the same bitstream: credits from a core that is no longer the route are ignored (PM-760; boards.md 4.5).
 - [ ] Per-core timer (410), then preemption, which needs it.
+- [ ] The FPU on a board (Archived/road_to_fpu.md): measure the LUTs, DSPs and timing on the Pano G2 before `enableFpu32` or `enableFpu32Fma` is on in a build. Reserved for later: `f64`, vectors, matrices, and `f16`/`bf16`.
 - [ ] An MMU in each core, as an option (boot_and_memory.md 5.4). It replaces the software MMU, dropped 23 Dec 2026.
 - [ ] SD card controller and `sd.mod` (FAT32) on the ULX3S, and ParticleMan booting to the shell there, once hardware is there (PM-689).
 - [ ] NoC folded mesh, in the HDL and in psim (PM-631); a duplicate-MBOX sequence bit (412).

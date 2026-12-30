@@ -151,6 +151,10 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; the tools' 87 patterns give the same matches as Dart's RegExp.
 - **AT 5.6 - `json` and `sha256` (30 Dec 2026):** a value that is asked step by step and written again, checked against Dart's JSON with 100,000 random texts; the guide's 2.14. The documents' check at the end of phase 5 (PM-761).
   Key results: all tests PASS on the Mac. Found on the way: `\xHH` in a string didn't work on Particle (`edit` and `xi` have such strings), and text that isn't ASCII was wrong on both targets.
+- **AT 6.1 - `os` on ParticleMan (30 Dec 2026):** `os_particleman.act`, the build OS `particleman`, and `action test --exec` with `exec_program.py`, which runs a program on ParticleMan in psim (AT-769).
+  Key results: all tests PASS on the Mac; the 72 library tests that a ParticleMan program can run pass there too.
+- **AT 6.2 - The `particleman` package gives `Err` (30 Dec 2026):** every call that can fail gives an `Err` of the `os` package's kinds (AT-770), in the programs, the shell and `log`; the compiler leaves out the functions of imported packages that nothing uses.
+  Key results: all tests PASS on the Mac; `edit` and `xi` no longer say "saved" when nothing was written.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

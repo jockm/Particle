@@ -4,7 +4,6 @@
 
 package main;
 
-import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/lib/particleman/text";
 
@@ -16,8 +15,8 @@ u32 main() {
         particleman.print("usage: sleep milliseconds\n");
         return 1;
     }
-    u32 e = particleman.sleep(text.number(args[1], 0));
-    if (e != abi.DeviceErrNone) {
+    Err e = particleman.sleep(text.number(args[1], 0));
+    if (e.failed()) {
         particleman.print("sleep: the system has no clock\n");
         return 1;
     }
