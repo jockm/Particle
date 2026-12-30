@@ -244,6 +244,8 @@ Always run from the repository root.
 
 ### 7.1 Standalone builds: always use `./pbuild` (Particle) and `./llbuild` (host)
 
+`build/tools/action build` and `action run` do the same work, for both targets (`--target particle|llvm`), from any folder (AT-719, AT-764; the guide's 2.1).
+
 Use these instead of calling `action`, `pasm` or `psim` directly.
 
 ```

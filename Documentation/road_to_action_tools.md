@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-765. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-763 are answered (section [11](#11-decisions-and-open-questions)). AT-764 is open. Phases 1 (27 December 2026), 2 and 2b (28 December 2026) and 3 (29 December 2026) are done; phase 4 is next. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-764 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) and 3 (29 December 2026) are done; phase 4 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -593,7 +593,7 @@ The compiler stops at the first error today, by throwing. In Action, each step r
 
 **Today** `action` compiles one program, and has three modes as options: `--fetch`, `--vendor` and `--verify` ([2.12 in the language guide](action-language-guide.md#modules-and-versions)). `pbuild` and `llbuild` are scripts, and `pasm`, `pasm_lint` and `psim` are separate programs.
 
-**Decided** (AT-719): subcommands, as `go`, `dart` and `cargo` have:
+**Decided** (AT-719): subcommands, as `go`, `dart` and `cargo` have. **Built** (AT 4.1), not tested on the Mac yet, but for `action test`: the guide's [2.1](action-language-guide.md#one-command).
 
 | Command | Does | Today |
 |---|---|---|
@@ -775,9 +775,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-761 | (29 December 2026) The name in `case Binary b:` borrows the value: it can be used and changed, but not destroyed, kept or returned, and the value stays where it is in that case |
 | AT-762 | (29 December 2026) `x.as(T)` gives a value of an interface as its own type, and stops the program when it has another; given to a variable, it takes the value out of `x` |
 | AT-763 | (29 December 2026) Labels of a `switch` that stand together, `case 3: case 4:`, share the statements after them, as in C, Java and Dart; a case that does nothing is `case 3: break;` |
+| AT-764 | (29 December 2026) Until phase 9, `action build` and `action run` do their work in the Dart `action` itself, for both targets; `pbuild` and `llbuild` stay as they are |
 
-**Open: AT-764.** Where do `action build` and `action run` do their work, from phase 4 until phase 9, when the `build` package is written in Action (7.4)?
-
-* **A.** In the Dart `action` itself. It compiles, lints, assembles and runs, for both targets, on Windows too; `pbuild` and `llbuild` stay as they are. (Recommended.)
-* **B.** `action build` and `action run` start `pbuild` and `llbuild`.
-* **C.** They wait for phase 9; phase 4 has only `test`, `fetch`, `vendor`, `verify`, `version` and `help`.
+No questions are open.
