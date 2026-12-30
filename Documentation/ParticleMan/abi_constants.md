@@ -587,7 +587,15 @@ The debug section starts with this (contracts.md, The debug section). Its offset
 | `PmDebugFunctionsAtOffset` | `32` | Where they are: PmDebugFunction entries, in order of address. (4 bytes) |
 | `PmDebugLinesOffset` | `36` | How many lines. (4 bytes) |
 | `PmDebugLinesAtOffset` | `40` | Where they are: PmDebugLine entries, in order of address. (4 bytes) |
-| `PmDebugBytes` | `44` | Bytes in all. |
+| `PmDebugTypesOffset` | `44` | How many types. This and what follows are there when HeaderBytes says so (AT 6b.2). (4 bytes) |
+| `PmDebugTypesAtOffset` | `48` | Where they are: PmDebugType entries, numbered from 0. (4 bytes) |
+| `PmDebugFieldsOffset` | `52` | How many fields, of all the types. (4 bytes) |
+| `PmDebugFieldsAtOffset` | `56` | Where they are: PmDebugField entries. (4 bytes) |
+| `PmDebugVariablesOffset` | `60` | How many variables. (4 bytes) |
+| `PmDebugVariablesAtOffset` | `64` | Where they are: PmDebugVariable entries, a function's in the order they are declared. (4 bytes) |
+| `PmDebugKindsOffset` | `68` | How many kinds. (4 bytes) |
+| `PmDebugKindsAtOffset` | `72` | Where they are: PmDebugKindOf entries, in order of address. (4 bytes) |
+| `PmDebugBytes` | `76` | Bytes in all. |
 
 ## DebugFunction
 
@@ -616,6 +624,57 @@ One entry of the lines: the code from At up to the next entry is of this line. O
 | `PmDebugLineLineOffset` | `6` | Its line; 65535 for one past that. (2 bytes) |
 | `PmDebugLineBytes` | `8` | Bytes in all. |
 
+## DebugType
+
+One type of the debug section. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugTypeKindOffset` | `0` | A PmDebugKind... value. (2 bytes) |
+| `PmDebugTypeOfOffset` | `2` | The type it is made of: an array's items, what a reference is to, an enum's numbers; PmDebugNoType: none. (2 bytes) |
+| `PmDebugTypeBytesOffset` | `4` | Its size. (4 bytes) |
+| `PmDebugTypeCountOffset` | `8` | The items of an array in place; the dimensions of an open array; the fields of a record, an Err or an enum. (4 bytes) |
+| `PmDebugTypeFirstOffset` | `12` | The first of its fields. (4 bytes) |
+| `PmDebugTypeNameOffset` | `16` | The offset of its name, as the source writes it; empty for an array and a reference. (4 bytes) |
+| `PmDebugTypeBytes` | `20` | Bytes in all. |
+
+## DebugField
+
+One field of a record, or member of an enum. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugFieldValueOffset` | `0` | Bytes from the record's start; or the member's value. (4 bytes) |
+| `PmDebugFieldTypeOffset` | `4` | Its type; PmDebugNoType for a member. (2 bytes) |
+| `PmDebugFieldPadOffset` | `6` | 0. (2 bytes) |
+| `PmDebugFieldNameOffset` | `8` | The offset of its name. (4 bytes) |
+| `PmDebugFieldBytes` | `12` | Bytes in all. |
+
+## DebugVariable
+
+One variable, for the code where it can be seen. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugVariableFromOffset` | `0` | The first address of that code. (4 bytes) |
+| `PmDebugVariableUntilOffset` | `4` | Just past it; PmDebugEverywhere for a global. (4 bytes) |
+| `PmDebugVariableAtOffset` | `8` | Where it is, as Place says. (4 bytes) |
+| `PmDebugVariableTypeOffset` | `12` | Its type. (2 bytes) |
+| `PmDebugVariablePlaceOffset` | `14` | A PmDebugPlace... value, with PmDebugHidden. (2 bytes) |
+| `PmDebugVariableNameOffset` | `16` | The offset of its name. (4 bytes) |
+| `PmDebugVariableBytes` | `20` | Bytes in all. |
+
+## DebugKindOf
+
+What type has an address in the first word of an Err, or in the table of a value of an interface. Offsets are bytes.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmDebugKindOfAtOffset` | `0` | The address. (4 bytes) |
+| `PmDebugKindOfTypeOffset` | `4` | The type. (2 bytes) |
+| `PmDebugKindOfPadOffset` | `6` | 0. (2 bytes) |
+| `PmDebugKindOfBytes` | `8` | Bytes in all. |
+
 ## DebugValues
 
 Values of the debug section.
@@ -626,6 +685,28 @@ Values of the debug section.
 | `PmDebugVersion` | `1` | The version of these layouts. |
 | `PmDebugLineAgain` | `0x8000` | In PmDebugLine File: the line goes on here (a loop's step, or after an inline function), so a breakpoint isn't put here. |
 | `PmDebugLineInline` | `0x4000` | In PmDebugLine File: the line is an inline function's, whose code is in place of its call. |
+| `PmDebugNoType` | `65535` | No type. |
+| `PmDebugEverywhere` | `0xFFFFFFFF` | In PmDebugVariableUntil: the variable is a global. |
+| `PmDebugPlaceFrame` | `0` | At: from where R10 points (signed). |
+| `PmDebugPlaceProgram` | `1` | At: an address, from Base. |
+| `PmDebugPlaceFixed` | `2` | At: an address as it is (`fast`, `@`). |
+| `PmDebugPlaceInline` | `3` | No variable: the code of the inline function Name, which sees only the variables after this one. |
+| `PmDebugHidden` | `32768` | In Place: a word that goes with another variable: `a.len`, `a.len1`, `s.table`. |
+| `PmDebugKindUnsigned` | `1` | A type's kind. A number. |
+| `PmDebugKindSigned` | `2` | A type's kind. A number with a sign. |
+| `PmDebugKindBool` | `3` | A type's kind. false is 0. |
+| `PmDebugKindFloat` | `4` | A type's kind. An f32 or f64. |
+| `PmDebugKindEnum` | `5` | A type's kind. One of its fields' values. |
+| `PmDebugKindString` | `6` | A type's kind. The address of a text that ends in a NUL; 0: empty. |
+| `PmDebugKindText` | `7` | A type's kind. A text in place, of up to Bytes. |
+| `PmDebugKindRecord` | `8` | A type's kind. Its fields. |
+| `PmDebugKindError` | `9` | A type's kind. An Err: its first word says its kind (PmDebugKindOf), and 0 is no error. |
+| `PmDebugKindReference` | `10` | A type's kind. The address of its Of; 0: empty. |
+| `PmDebugKindArray` | `11` | A type's kind. Count of Of, in place. |
+| `PmDebugKindHeap` | `12` | A type's kind. The address of an array; its length is in the word before it. |
+| `PmDebugKindOpen` | `13` | A type's kind. An array parameter: its address, with its lengths in hidden variables. |
+| `PmDebugKindInterface` | `14` | A type's kind. The address of a value, whose table is in the next word or in a hidden variable. |
+| `PmDebugKindFunction` | `15` | A type's kind. The address of a function. |
 
 ## NamesSection
 

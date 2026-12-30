@@ -5,7 +5,7 @@ part of '../compiler.dart';
 // make no code: pasm puts them in the program's debug file (--debug-info),
 // with their addresses (contracts.md, "The debug section").
 //
-//   .debug file 1 "apps/x.act"        file 1, before its first use
+//   .debug file 1 "apps/x.act"        file 1 (all of them come after the program)
 //   .debug function 1 12 "main"       a function starts, declared at 1:12
 //   .debug body                       its frame is set up: R10 points to it
 //   .debug line 1 13                  a statement of line 13 starts here
@@ -33,19 +33,29 @@ extension _DebugLines on CodeGen {
     var path = m[1]!;
     final here = '${Directory.current.path}/';
     if (path.startsWith(here)) path = path.substring(here.length);
-    var n = _debugFiles[path];
-    if (n == null) {
-      n = _debugFiles[path] = _debugFiles.length + 1;
-      asm.add('    .debug  file $n "$path"');
-    }
-    return (n, int.parse(m[2]!));
+    return (_debugFiles.putIfAbsent(path, () => _debugFiles.length + 1), int.parse(m[2]!));
   }
 
   String get _debugInline => inlineReturnStack.isEmpty ? '' : ' inline';
 
+  /// Whether [s] sets the second word of a value of an interface, which goes
+  /// with the statement before it: a debugger doesn't stop between the two.
+  bool _setsTable(AstNode s) {
+    final to = s is VarDeclNode
+        ? s.name
+        : s is ExprStmtNode && s.expr is BinaryOpNode && (s.expr as BinaryOpNode).op == '='
+            ? switch ((s.expr as BinaryOpNode).left) {
+                VarAccessNode(:final name) => name,
+                MemberAccessNode(:final member) => member,
+                _ => '',
+              }
+            : '';
+    return to.endsWith(_tableMark);
+  }
+
   /// Statement [s] starts here.
   void _debugLine(AstNode s) {
-    if (!debug || s is BlockNode || s is CaseLabelNode || s is DefaultLabelNode) return;
+    if (!debug || s is BlockNode || s is CaseLabelNode || s is DefaultLabelNode || _setsTable(s)) return;
     final at = _debugPlace(s.loc);
     if (at == null) return;
     _debugAt = at;

@@ -1,10 +1,10 @@
-# Active Step: AT 6b.1, lines in p4db
+# Active Step: AT 6b.2, variables in p4db
 
 Phase 6b of the Road to Action Tools (AT-742, AT-743; its section 8.3).
 The other steps are in ROADMAP.md.
 
 ## Goal
-In psim's debugger p4db, a program is stopped at a line of its Action source, stepped by line, and shows its source and its calls.
+In psim's debugger p4db, `print` and `locals` show an Action program's variables, with their types, as Action writes them.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,10 +15,9 @@ In psim's debugger p4db, a program is stopped at a line of its Action source, st
 - Questions: the Road to Action Tools' continue at AT-776, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] AT-773 to AT-775 answered
-- [x] The compiler writes the lines; `pasm` and `pm_image.py` keep them in a debug section
-- [x] p4db: a breakpoint at a line or a function, a step by line, into and out of a function, the source, the calls
-- [x] `make test-p4db`; programs without debug information are unchanged
+- [x] The compiler writes each variable's place and type; `pasm` and `pm_image.py` keep them in the debug section
+- [x] p4db: `print` and `locals`; `calls N` for a caller's variables
+- [x] `make test-p4db` has a program with every kind of variable; programs without debug information are unchanged
 - [x] The guide, the simulator's and pasm's documents, contracts.md
 - [ ] The tests on the Mac
 

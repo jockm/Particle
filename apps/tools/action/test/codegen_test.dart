@@ -659,18 +659,52 @@ void main() {
       final asm = compileSource(src, debug: true);
       final notes = [
         for (final l in asm.split('\n'))
-          if (l.trim().startsWith('.debug')) l.trim().substring(6).trim().replaceAll(RegExp(r'"[^"]*main.act"'), 'main.act')
+          // What it says of variables is in the next test
+          if (l.trim().startsWith('.debug') && !RegExp('open|close|variable|type|inline "').hasMatch(l)) l.trim().substring(6).trim().replaceAll(RegExp(r'"[^"]*main.act"'), 'main.act')
       ];
       expect(notes, [
-        'file 1 main.act',
         'function 1 4 "f"', 'body', 'line 1 5', 'line 1 6', 'line 1 2 inline', 'line 1 6 again', 'line 1 5 again',
         'line 1 8', 'leave', 'end',
         'function 1 10 "main"', 'body', 'line 1 11', 'end',
+        'file 1 main.act',
       ]);
       // Each function's frame is where R10 points
       expect(functionBody(asm, 'f'), contains('PUSH32  R10'));
       expect(compileSource(src), isNot(contains('.debug')));
       expect(compileSource(src, optimize: false), isNot(contains('R10')));
+    });
+
+    test('a debug build says where each variable is, and its type', () {
+      const src = 'enum Mode : u8 { IDLE, RUN }\n'
+          'type Point { s32 x; Mode mode; ref Point next; }\n'
+          'Point origin;\nfast u32 quick;\n'
+          'inline u32 two(u8 by) {\n    return by;\n}\n'
+          'u32 f(u32 list[], Point p) {\n    for (u32 i : 0..2) list[i] = two(3);\n    { string s[4]; }\n    return p.x;\n}\n'
+          'void main() {\n    u32 a = f(u32.createArray(2), origin);\n}\n';
+      final notes = [
+        for (final l in compileSource(src, debug: true).split('\n'))
+          if (RegExp(r'^\s*\.debug\s+(open|close|variable|type|field|global|inline "|function)').hasMatch(l))
+            l.trim().substring(6).trim()
+      ];
+      expect(notes, [
+        'function 1 8 "f"',
+        'variable frame -4 2 "list"', 'variable frame -8 1 "list.len" hidden', 'variable frame -12 7 "p"',
+        'open',
+        'open', 'variable frame -16 1 "i"', 'inline "two"', 'variable frame -24 6 "by"', 'open', 'close', 'close', 'close',
+        'open', 'variable frame -16 8 "s"', 'close',
+        'close',
+        'function 1 13 "main"', 'open', 'variable frame -4 1 "a"', 'close',
+        'type 1 unsigned 4 0 0 "u32"',
+        'type 2 open 4 1 1 ""',
+        'type 4 signed 4 0 0 "s32"',
+        'type 6 unsigned 1 0 0 "u8"',
+        'type 5 enum 1 6 0 "Mode"', 'field 0 0 "IDLE"', 'field 1 0 "RUN"',
+        'type 7 reference 4 3 0 ""',
+        // A record that has a reference to itself
+        'type 3 record 12 0 0 "Point"', 'field 0 4 "x"', 'field 4 5 "mode"', 'field 8 7 "next"',
+        'type 8 text 4 0 0 "string"',
+        'global _origin 3 "origin"', 'variable at 4 1 "quick"',
+      ]);
     });
 
     test('an f32 constant is worked out as when the program runs', () {

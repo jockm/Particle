@@ -174,7 +174,7 @@ void main(List<String> args) {
   if (debugPath != null) {
     File(debugPath)
       ..parent.createSync(recursive: true)
-      ..writeAsBytesSync(asm.debugInfo.bytes(outBytes, startAddr));
+      ..writeAsBytesSync(asm.debugInfo.bytes(outBytes, startAddr, asm.symbols));
   }
 
   // Automatically emit .lst listing file alongside the binary

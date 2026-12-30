@@ -1238,6 +1238,25 @@ quicksort at apps/bench/qsort.act:9
   1  main at apps/bench/qsort.act:35
 ```
 
+`locals` shows the function's variables, and `print` one of them, or a part of it. After `calls 1` they are about the function that called this one:
+
+```
+(p4db) break 12
+Breakpoint 2 at apps/bench/qsort.act:12
+(p4db) continue
+Breakpoint 2
+quicksort at apps/bench/qsort.act:12
+   12      s32 j = hi;
+(p4db) locals
+u32 a[] = length 120: {4310654, 9862832, 2589156, 12872603, 16337887, 9829236, 14279350, 1028804 ...
+s32 lo = 0
+s32 hi = 119
+u32 pivot = 8886554
+s32 i = 0
+(p4db) print a[lo]
+u32 a[0] = 4310654
+```
+
 - `step` goes into a function, `next` over it, and `out` leaves it. `list` shows the source. The [simulator's document](particle_simulator_documentation.md#4-interactive-debugger-p4db) has every command.
 - **A debug build** (`--debug`) has no optimisations, so it is larger and slower: for the `qsort` benchmark, 23% more code and 1.8 times as many cycles. It does the same as a normal build. Each function keeps its frame's address in `R10`, so inline assembly in it shouldn't change `R10`.
 - Its debug information is in `NAME.dbg` beside `NAME.bin`. A normal build has none, and isn't changed by any of this.

@@ -1620,6 +1620,46 @@
           "name": "LinesAt",
           "bytes": 4,
           "doc": "Where they are: PmDebugLine entries, in order of address."
+        },
+        {
+          "name": "Types",
+          "bytes": 4,
+          "doc": "How many types. This and what follows are there when HeaderBytes says so (AT 6b.2)."
+        },
+        {
+          "name": "TypesAt",
+          "bytes": 4,
+          "doc": "Where they are: PmDebugType entries, numbered from 0."
+        },
+        {
+          "name": "Fields",
+          "bytes": 4,
+          "doc": "How many fields, of all the types."
+        },
+        {
+          "name": "FieldsAt",
+          "bytes": 4,
+          "doc": "Where they are: PmDebugField entries."
+        },
+        {
+          "name": "Variables",
+          "bytes": 4,
+          "doc": "How many variables."
+        },
+        {
+          "name": "VariablesAt",
+          "bytes": 4,
+          "doc": "Where they are: PmDebugVariable entries, a function's in the order they are declared."
+        },
+        {
+          "name": "Kinds",
+          "bytes": 4,
+          "doc": "How many kinds."
+        },
+        {
+          "name": "KindsAt",
+          "bytes": 4,
+          "doc": "Where they are: PmDebugKindOf entries, in order of address."
         }
       ]
     },
@@ -1697,6 +1737,137 @@
       ]
     },
     {
+      "name": "DebugType",
+      "doc": "One type of the debug section. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebugType",
+      "size_name": "PmDebugTypeBytes",
+      "fields": [
+        {
+          "name": "Kind",
+          "bytes": 2,
+          "doc": "A PmDebugKind... value."
+        },
+        {
+          "name": "Of",
+          "bytes": 2,
+          "doc": "The type it is made of: an array's items, what a reference is to, an enum's numbers; PmDebugNoType: none."
+        },
+        {
+          "name": "Bytes",
+          "bytes": 4,
+          "doc": "Its size."
+        },
+        {
+          "name": "Count",
+          "bytes": 4,
+          "doc": "The items of an array in place; the dimensions of an open array; the fields of a record, an Err or an enum."
+        },
+        {
+          "name": "First",
+          "bytes": 4,
+          "doc": "The first of its fields."
+        },
+        {
+          "name": "Name",
+          "bytes": 4,
+          "doc": "The offset of its name, as the source writes it; empty for an array and a reference."
+        }
+      ]
+    },
+    {
+      "name": "DebugField",
+      "doc": "One field of a record, or member of an enum. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebugField",
+      "size_name": "PmDebugFieldBytes",
+      "fields": [
+        {
+          "name": "Value",
+          "bytes": 4,
+          "doc": "Bytes from the record's start; or the member's value."
+        },
+        {
+          "name": "Type",
+          "bytes": 2,
+          "doc": "Its type; PmDebugNoType for a member."
+        },
+        {
+          "name": "Pad",
+          "bytes": 2,
+          "doc": "0."
+        },
+        {
+          "name": "Name",
+          "bytes": 4,
+          "doc": "The offset of its name."
+        }
+      ]
+    },
+    {
+      "name": "DebugVariable",
+      "doc": "One variable, for the code where it can be seen. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebugVariable",
+      "size_name": "PmDebugVariableBytes",
+      "fields": [
+        {
+          "name": "From",
+          "bytes": 4,
+          "doc": "The first address of that code."
+        },
+        {
+          "name": "Until",
+          "bytes": 4,
+          "doc": "Just past it; PmDebugEverywhere for a global."
+        },
+        {
+          "name": "At",
+          "bytes": 4,
+          "doc": "Where it is, as Place says."
+        },
+        {
+          "name": "Type",
+          "bytes": 2,
+          "doc": "Its type."
+        },
+        {
+          "name": "Place",
+          "bytes": 2,
+          "doc": "A PmDebugPlace... value, with PmDebugHidden."
+        },
+        {
+          "name": "Name",
+          "bytes": 4,
+          "doc": "The offset of its name."
+        }
+      ]
+    },
+    {
+      "name": "DebugKindOf",
+      "doc": "What type has an address in the first word of an Err, or in the table of a value of an interface. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebugKindOf",
+      "size_name": "PmDebugKindOfBytes",
+      "fields": [
+        {
+          "name": "At",
+          "bytes": 4,
+          "doc": "The address."
+        },
+        {
+          "name": "Type",
+          "bytes": 2,
+          "doc": "The type."
+        },
+        {
+          "name": "Pad",
+          "bytes": 2,
+          "doc": "0."
+        }
+      ]
+    },
+    {
       "name": "DebugValues",
       "doc": "Values of the debug section.",
       "kind": "constants",
@@ -1720,6 +1891,116 @@
           "name": "PmDebugLineInline",
           "value": "0x4000",
           "doc": "In PmDebugLine File: the line is an inline function's, whose code is in place of its call."
+        },
+        {
+          "name": "PmDebugNoType",
+          "value": 65535,
+          "doc": "No type."
+        },
+        {
+          "name": "PmDebugEverywhere",
+          "value": "0xFFFFFFFF",
+          "doc": "In PmDebugVariableUntil: the variable is a global."
+        },
+        {
+          "name": "PmDebugPlaceFrame",
+          "value": 0,
+          "doc": "At: from where R10 points (signed)."
+        },
+        {
+          "name": "PmDebugPlaceProgram",
+          "value": 1,
+          "doc": "At: an address, from Base."
+        },
+        {
+          "name": "PmDebugPlaceFixed",
+          "value": 2,
+          "doc": "At: an address as it is (`fast`, `@`)."
+        },
+        {
+          "name": "PmDebugPlaceInline",
+          "value": 3,
+          "doc": "No variable: the code of the inline function Name, which sees only the variables after this one."
+        },
+        {
+          "name": "PmDebugHidden",
+          "value": 32768,
+          "doc": "In Place: a word that goes with another variable: `a.len`, `a.len1`, `s.table`."
+        },
+        {
+          "name": "PmDebugKindUnsigned",
+          "value": 1,
+          "doc": "A type's kind. A number."
+        },
+        {
+          "name": "PmDebugKindSigned",
+          "value": 2,
+          "doc": "A type's kind. A number with a sign."
+        },
+        {
+          "name": "PmDebugKindBool",
+          "value": 3,
+          "doc": "A type's kind. false is 0."
+        },
+        {
+          "name": "PmDebugKindFloat",
+          "value": 4,
+          "doc": "A type's kind. An f32 or f64."
+        },
+        {
+          "name": "PmDebugKindEnum",
+          "value": 5,
+          "doc": "A type's kind. One of its fields' values."
+        },
+        {
+          "name": "PmDebugKindString",
+          "value": 6,
+          "doc": "A type's kind. The address of a text that ends in a NUL; 0: empty."
+        },
+        {
+          "name": "PmDebugKindText",
+          "value": 7,
+          "doc": "A type's kind. A text in place, of up to Bytes."
+        },
+        {
+          "name": "PmDebugKindRecord",
+          "value": 8,
+          "doc": "A type's kind. Its fields."
+        },
+        {
+          "name": "PmDebugKindError",
+          "value": 9,
+          "doc": "A type's kind. An Err: its first word says its kind (PmDebugKindOf), and 0 is no error."
+        },
+        {
+          "name": "PmDebugKindReference",
+          "value": 10,
+          "doc": "A type's kind. The address of its Of; 0: empty."
+        },
+        {
+          "name": "PmDebugKindArray",
+          "value": 11,
+          "doc": "A type's kind. Count of Of, in place."
+        },
+        {
+          "name": "PmDebugKindHeap",
+          "value": 12,
+          "doc": "A type's kind. The address of an array; its length is in the word before it."
+        },
+        {
+          "name": "PmDebugKindOpen",
+          "value": 13,
+          "doc": "A type's kind. An array parameter: its address, with its lengths in hidden variables."
+        },
+        {
+          "name": "PmDebugKindInterface",
+          "value": 14,
+          "doc": "A type's kind. The address of a value, whose table is in the next word or in a hidden variable."
+        },
+        {
+          "name": "PmDebugKindFunction",
+          "value": 15,
+          "doc": "A type's kind. The address of a function."
         }
       ]
     },

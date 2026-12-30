@@ -366,7 +366,15 @@
 .define PmDebugFunctionsAtOffset 32    ; Where they are: PmDebugFunction entries, in order of address. (4 bytes)
 .define PmDebugLinesOffset       36    ; How many lines. (4 bytes)
 .define PmDebugLinesAtOffset     40    ; Where they are: PmDebugLine entries, in order of address. (4 bytes)
-.define PmDebugBytes             44    ; Bytes in all.
+.define PmDebugTypesOffset       44    ; How many types. This and what follows are there when HeaderBytes says so (AT 6b.2). (4 bytes)
+.define PmDebugTypesAtOffset     48    ; Where they are: PmDebugType entries, numbered from 0. (4 bytes)
+.define PmDebugFieldsOffset      52    ; How many fields, of all the types. (4 bytes)
+.define PmDebugFieldsAtOffset    56    ; Where they are: PmDebugField entries. (4 bytes)
+.define PmDebugVariablesOffset   60    ; How many variables. (4 bytes)
+.define PmDebugVariablesAtOffset 64    ; Where they are: PmDebugVariable entries, a function's in the order they are declared. (4 bytes)
+.define PmDebugKindsOffset       68    ; How many kinds. (4 bytes)
+.define PmDebugKindsAtOffset     72    ; Where they are: PmDebugKindOf entries, in order of address. (4 bytes)
+.define PmDebugBytes             76    ; Bytes in all.
 
 ; DebugFunction: One function of the debug section. Offsets are bytes.
 .define PmDebugFunctionAtOffset    0    ; Its first instruction. (4 bytes)
@@ -385,11 +393,64 @@
 .define PmDebugLineLineOffset 6    ; Its line; 65535 for one past that. (2 bytes)
 .define PmDebugLineBytes      8    ; Bytes in all.
 
+; DebugType: One type of the debug section. Offsets are bytes.
+.define PmDebugTypeKindOffset  0    ; A PmDebugKind... value. (2 bytes)
+.define PmDebugTypeOfOffset    2    ; The type it is made of: an array's items, what a reference is to, an enum's numbers; PmDebugNoType: none. (2 bytes)
+.define PmDebugTypeBytesOffset 4    ; Its size. (4 bytes)
+.define PmDebugTypeCountOffset 8    ; The items of an array in place; the dimensions of an open array; the fields of a record, an Err or an enum. (4 bytes)
+.define PmDebugTypeFirstOffset 12    ; The first of its fields. (4 bytes)
+.define PmDebugTypeNameOffset  16    ; The offset of its name, as the source writes it; empty for an array and a reference. (4 bytes)
+.define PmDebugTypeBytes       20    ; Bytes in all.
+
+; DebugField: One field of a record, or member of an enum. Offsets are bytes.
+.define PmDebugFieldValueOffset 0    ; Bytes from the record's start; or the member's value. (4 bytes)
+.define PmDebugFieldTypeOffset  4    ; Its type; PmDebugNoType for a member. (2 bytes)
+.define PmDebugFieldPadOffset   6    ; 0. (2 bytes)
+.define PmDebugFieldNameOffset  8    ; The offset of its name. (4 bytes)
+.define PmDebugFieldBytes       12    ; Bytes in all.
+
+; DebugVariable: One variable, for the code where it can be seen. Offsets are bytes.
+.define PmDebugVariableFromOffset  0    ; The first address of that code. (4 bytes)
+.define PmDebugVariableUntilOffset 4    ; Just past it; PmDebugEverywhere for a global. (4 bytes)
+.define PmDebugVariableAtOffset    8    ; Where it is, as Place says. (4 bytes)
+.define PmDebugVariableTypeOffset  12    ; Its type. (2 bytes)
+.define PmDebugVariablePlaceOffset 14    ; A PmDebugPlace... value, with PmDebugHidden. (2 bytes)
+.define PmDebugVariableNameOffset  16    ; The offset of its name. (4 bytes)
+.define PmDebugVariableBytes       20    ; Bytes in all.
+
+; DebugKindOf: What type has an address in the first word of an Err, or in the table of a value of an interface. Offsets are bytes.
+.define PmDebugKindOfAtOffset   0    ; The address. (4 bytes)
+.define PmDebugKindOfTypeOffset 4    ; The type. (2 bytes)
+.define PmDebugKindOfPadOffset  6    ; 0. (2 bytes)
+.define PmDebugKindOfBytes      8    ; Bytes in all.
+
 ; DebugValues: Values of the debug section.
-.define PmDebugMagic      0x62446D50    ; The bytes PmDb.
-.define PmDebugVersion    1    ; The version of these layouts.
-.define PmDebugLineAgain  0x8000    ; In PmDebugLine File: the line goes on here (a loop's step, or after an inline function), so a breakpoint isn't put here.
-.define PmDebugLineInline 0x4000    ; In PmDebugLine File: the line is an inline function's, whose code is in place of its call.
+.define PmDebugMagic         0x62446D50    ; The bytes PmDb.
+.define PmDebugVersion       1    ; The version of these layouts.
+.define PmDebugLineAgain     0x8000    ; In PmDebugLine File: the line goes on here (a loop's step, or after an inline function), so a breakpoint isn't put here.
+.define PmDebugLineInline    0x4000    ; In PmDebugLine File: the line is an inline function's, whose code is in place of its call.
+.define PmDebugNoType        65535    ; No type.
+.define PmDebugEverywhere    0xFFFFFFFF    ; In PmDebugVariableUntil: the variable is a global.
+.define PmDebugPlaceFrame    0    ; At: from where R10 points (signed).
+.define PmDebugPlaceProgram  1    ; At: an address, from Base.
+.define PmDebugPlaceFixed    2    ; At: an address as it is (`fast`, `@`).
+.define PmDebugPlaceInline   3    ; No variable: the code of the inline function Name, which sees only the variables after this one.
+.define PmDebugHidden        32768    ; In Place: a word that goes with another variable: `a.len`, `a.len1`, `s.table`.
+.define PmDebugKindUnsigned  1    ; A type's kind. A number.
+.define PmDebugKindSigned    2    ; A type's kind. A number with a sign.
+.define PmDebugKindBool      3    ; A type's kind. false is 0.
+.define PmDebugKindFloat     4    ; A type's kind. An f32 or f64.
+.define PmDebugKindEnum      5    ; A type's kind. One of its fields' values.
+.define PmDebugKindString    6    ; A type's kind. The address of a text that ends in a NUL; 0: empty.
+.define PmDebugKindText      7    ; A type's kind. A text in place, of up to Bytes.
+.define PmDebugKindRecord    8    ; A type's kind. Its fields.
+.define PmDebugKindError     9    ; A type's kind. An Err: its first word says its kind (PmDebugKindOf), and 0 is no error.
+.define PmDebugKindReference 10    ; A type's kind. The address of its Of; 0: empty.
+.define PmDebugKindArray     11    ; A type's kind. Count of Of, in place.
+.define PmDebugKindHeap      12    ; A type's kind. The address of an array; its length is in the word before it.
+.define PmDebugKindOpen      13    ; A type's kind. An array parameter: its address, with its lengths in hidden variables.
+.define PmDebugKindInterface 14    ; A type's kind. The address of a value, whose table is in the next word or in a hidden variable.
+.define PmDebugKindFunction  15    ; A type's kind. The address of a function.
 
 ; NamesSection: Start of a PmSectionKindNames section; Count entries (PmName) follow, in order of address, then the texts.
 .define PmNamesCountOffset 0    ; Number of entries. (4 bytes)

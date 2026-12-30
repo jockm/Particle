@@ -91,7 +91,7 @@ class SourceView {
         back = word(r10 + 4);
       }
       // The line of the call, not of what comes after it
-      out.add(Frame(f, lineAt(innermost ? pc : pc - 1), frame, back, callers));
+      out.add(Frame(f, lineAt(innermost ? pc : pc - 1), frame, back, callers, innermost ? pc : pc - 1));
       innermost = false;
       if (back == 0 || (frame != 0 && callers <= frame)) break;
       pc = back;

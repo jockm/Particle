@@ -13,6 +13,7 @@ import "../lib/debug_info.dart";
 import "../lib/fpu32.dart";
 import "../lib/line_reader.dart";
 import "../lib/source_debug.dart";
+import "../lib/values.dart";
 
 int? parseNum(String s) {
   final clean = s.trim();
@@ -156,6 +157,7 @@ class Debugger {
   /// Runs until [done] says so for the selected core, a breakpoint, or the
   /// end; says what stopped it. True when it was [done].
   bool _runUntil(bool Function() done) {
+    _call = 0;
     // The first instruction runs even at a breakpoint, so it moves on
     var first = true;
     while (!_allHalted && _cycles < maxCycles) {
@@ -294,13 +296,74 @@ class Debugger {
     if (shown == 0) stdout.writeln("That was the end of $file.");
   }
 
+  /// The call that `print`, `locals` and `list` are about, from the innermost
+  /// out (`calls N`); 0 again when the program goes on.
+  int _call = 0;
+
+  void _selectCall(String which) {
+    final n = int.tryParse(which);
+    final calls = view.calls();
+    if (n == null || n < 0 || n >= calls.length) {
+      stdout.writeln("There is no call $which: calls lists them.");
+      return;
+    }
+    _call = n;
+    final l = calls[n].line;
+    stdout.writeln("${calls[n].function.name}${l == null ? ", at its start" : " at ${l.file ?? "?"}:${l.line}"}");
+    if (l == null) return;
+    final text = SourceView.sourceLine(l.file, l.line);
+    if (text != null) stdout.writeln("${l.line.toString().padLeft(5)}  $text".trimRight());
+    _listFile = l.file;
+    _listNext = l.line > 5 ? l.line - 5 : 1;
+  }
+
+  Frame? get _frame {
+    final calls = view.calls();
+    return _call < calls.length ? calls[_call] : null;
+  }
+
+  void _print(String what) {
+    if (!_hasVariables()) return;
+    try {
+      final values = Values(view);
+      stdout.writeln(values.line(values.find(what, _frame), whole: true));
+    } on NoValue catch (e) {
+      stdout.writeln(e.message);
+    }
+  }
+
+  void _locals() {
+    if (!_hasVariables()) return;
+    final f = _frame;
+    if (f == null) {
+      stdout.writeln("The core is in code without debug information.");
+      return;
+    }
+    try {
+      final values = Values(view);
+      final all = values.locals(f);
+      if (all.isEmpty) stdout.writeln("There are no variables here.");
+      for (final v in all) {
+        stdout.writeln(values.line(v));
+      }
+    } on NoValue catch (e) {
+      stdout.writeln(e.message);
+    }
+  }
+
+  bool _hasVariables() {
+    if (view.programs.any((p) => p.types.isNotEmpty)) return true;
+    stdout.writeln("The debug information of this program has no variables: build it again.");
+    return false;
+  }
+
   void _calls() {
     final calls = view.calls();
     if (calls.isEmpty) stdout.writeln("The core is at ${view.describe(core.pc)}.");
     if (calls.isNotEmpty && view.functionAt(core.pc) == null) stdout.writeln("     0x${_hex(core.pc)}, in assembly, called by");
     for (var i = 0; i < calls.length; i++) {
       final f = calls[i];
-      stdout.writeln("${i.toString().padLeft(3)}  ${f.function.name} at ${f.line == null ? "its start" : "${f.line!.file ?? "?"}:${f.line!.line}"}");
+      stdout.writeln("${i == _call && _call > 0 ? ">" : " "}${i.toString().padLeft(2)}  ${f.function.name} at ${f.line == null ? "its start" : "${f.line!.file ?? "?"}:${f.line!.line}"}");
     }
   }
 
@@ -341,7 +404,11 @@ class Debugger {
       case "list" || "l":
         _list(args.isEmpty ? null : args[0]);
       case "calls":
-        _calls();
+        args.isEmpty ? _calls() : _selectCall(args[0]);
+      case "print" || "p":
+        args.isEmpty ? stdout.writeln("Print what? print x, print p.y, print a[2]; locals shows them all") : _print(args.join(" "));
+      case "locals":
+        _locals();
       default:
         return false;
     }
@@ -356,7 +423,9 @@ class Debugger {
     'break': "break, b <where>   Stop at FILE.act:LINE, LINE, FUNCTION or 0xADDRESS; alone: list them",
     'delete': "delete [n]         Forget breakpoint n, or all of them",
     'list': "list, l [where]    Show the source here, there, or further on",
-    'calls': "calls              The calls that led here",
+    'calls': "calls [n]          The calls that led here; n: look at that one's variables and source",
+    'print': "print, p <what>    Show a variable or a part of it: x, p.y, a[2], a.len",
+    'locals': "locals             Show this function's variables",
     'stepi': "stepi, si [count]  Step one instruction",
   };
 
@@ -424,6 +493,7 @@ class Debugger {
       } else if (cmd == "r") {
         dumpRegisters();
       } else if (cmd == "s" || cmd == "stepi" || cmd == "si") {
+        _call = 0;
         final count = (args.isNotEmpty) ? (parseNum(args[0]) ?? 1) : 1;
         for (var i = 0; i < count; i++) {
           final oldPcs = [for (final c in cores) c.pc];
@@ -477,6 +547,7 @@ class Debugger {
           stdout.writeln("Usage: switch <id> (0..${cores.length - 1}); 'cores' lists them");
         } else {
           focus = n;
+          _call = 0;
           stdout.writeln("Selected ${names[n]}.");
         }
       } else if (cmd == "fifo") {

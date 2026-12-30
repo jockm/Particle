@@ -1,0 +1,176 @@
+// The variables that p4db shows of an Action program (make test-p4db):
+// vars.txt has the commands and their answers. A change here moves lines: run
+// debug_test.py --update and read what changed.
+package main;
+
+import "github.com/jockm/Particle/lib/std/collections";
+
+enum Mode : u8 { IDLE, RUN, STOP = 7 }
+enum Level : s32 { LOW = -5, HIGH = 100 }
+
+type Point {
+    s32 x;
+    s32 y;
+    Mode mode;
+}
+
+type Bag {
+    Point items[];
+    u32 used;
+    u8 raw[4];
+    string names[3][8];
+    ref Point two[2];
+    ref Point more[];
+    string note[];
+    Mode modes[2];
+    f32 weight;
+}
+
+type Op = fn(u32) -> u32;
+
+type Numbers = [T = u32] collections.List;
+type Ages = [K = string, V = u16] collections.Map;
+type Seen = [T = u32] collections.Set;
+
+interface Shape {
+    u32 area();
+}
+type Square {
+    u32 side;
+    ref Shape inner;
+}
+u32 Square.area() { return this.side * this.side; }
+
+error NotFound {
+    u32 line;
+    Mode mode;
+}
+error Lost;
+
+Point origin = {x: 1, y: -2};
+Mode gMode = RUN;
+u32 table[3] = {1, 2, 3};
+u32 gHeap[];
+ref Shape gShape;
+fast u32 quick = 77;
+volatile u32 reg @ 0x0000F0F0;
+s64 big = -5000000000;
+
+u32 twice(u32 x) {
+    return x * 2;
+}
+
+Op handler = twice;
+
+inline u32 scaled(u32 x, u32 by) {
+    u32 total = x * by;
+    return total;
+}
+
+(u32, Err) find(u32 k) {
+    if (k == 0) return (0, NotFound.make(line: 12, mode: STOP));
+    return (k, Err.none);
+}
+
+Err lose() {
+    return Lost.make();
+}
+
+// More words than registers for them, and a 64-bit value across the end
+u32 rows(u32 grid[][], string names[][], ref Point points[], s8 few, u64 wide, bool yes) {
+    return grid.len + names.len;
+}
+
+u32 areas(ref Shape shapes[], Shape first) {
+    u32 sum = first.area();
+    return sum + shapes.len;
+}
+
+void Point.move(s32 dx) {
+    this.x = this.x + dx;
+}
+
+u32 blocks(u32 n) {
+    u32 sum = 0;
+    for (u32 i : 0..n) sum += i;
+    if (n > 2) {
+        u32 inner = sum;
+        sum += inner;
+    } else {
+        u32 other = 1;
+        sum += other;
+    }
+    switch (n) {
+        case 3:
+            u32 three = 33;
+            sum += three;
+        default:
+            u8 rest = 44;
+            sum += rest;
+    }
+    u32 x = 5;
+    sum += scaled(sum, x);
+    return sum;
+}
+
+void main() {
+    u32 nums[] = u32.createArray(5);
+    for (u32 i : 0..5) {
+        nums[i] = i * 10;
+    }
+    gHeap = u32.createArray(120);
+    gHeap[11] = 1;
+    Level level = LOW;
+    u32 v;
+    Err e;
+    Err fine = Err.none;
+    (v, e) = find(0);
+    Err lost = lose();
+    f32 half = 0.1;
+    u64 far = 0xFFFFFFFFFFFFFFFF;
+    bool on = true;
+    u8 small = 200;
+    s16 less = -300;
+
+    Bag b;
+    b.items = Point.createArray(3);
+    b.items[1].x = -4;
+    b.names[1] = "two";
+    b.raw[2] = 200;
+    b.two[1] = Point.create(x: 9, mode: RUN);
+    b.more = Point.createArray(2);
+    b.note = "a \"note\"\n";
+    b.modes[1] = STOP;
+    b.weight = 2.5;
+    b.two[1].move(3);
+
+    u32 grid[2][3];
+    grid[1][2] = 6;
+    string words[2][6];
+    words[0] = "one";
+    string word[12] = "in place";
+    string said[] = "elsewhere";
+    v = rows(grid, words, b.more, -7, 1 << 40, true);
+
+    Square sq = {side: 3};
+    Square outer = {side: 4};
+    outer.inner = Square.create(side: 5);
+    gShape = Square.create(side: 6);
+    ref Shape shapes[2];
+    shapes[1] = Square.create(side: 7);
+    v = areas(shapes, sq);
+
+    Numbers list;
+    list.add(4);
+    list.add(5);
+    Ages ages;
+    ages.put("ann", 30);
+    ages.put("bob", 41);
+    _ = ages.remove("ann");
+    Seen seen;
+    _ = seen.add(8);
+    v = blocks(3);
+    Op op = twice;
+    v = op(v);
+    trap(0);
+}

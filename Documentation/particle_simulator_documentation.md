@@ -202,13 +202,19 @@ A program built with `action build --debug` (or `pbuild --debug`) has its debug 
 | `break`, `b` `<where>` | A breakpoint at `FILE.act:LINE`, a `LINE` of the file shown, a `FUNCTION` (`strings.toU32`) or `0xADDRESS`. A file is named by its path or the end of it. A line without code gives the next one with code. Alone: the breakpoints. |
 | `delete` `[n]` | Forget breakpoint `n`, or all of them. |
 | `list`, `l` `[where]` | Ten lines of the source: around here, around a place, or further on. |
-| `calls` | The calls that led here, the innermost first. |
+| `calls` `[n]` | The calls that led here, the innermost first. With a number: `print`, `locals` and `list` are about that call, until the program goes on. |
+| `print`, `p` `<what>` | A variable, or a part of it: `x`, `p.y`, `a[2]`, `a[i].name`, `ages["Ann"]`, `a.len`. A global of a package is `package.name`. |
+| `locals` | The function's parameters and variables, each in one line. |
 | `stepi`, `si` `[count]` | One instruction. |
 
 * Enter alone repeats a step or a `list`.
 * A stop shows the function, the file and the line. The source is read from the folder where psim was started.
 * An `inline` function's code is in place of its call. `step` shows its lines, `next` goes over them, and `calls` doesn't list it.
 * A line whose loop is on it too, such as `while (a < b) a += 1;`, is one step.
+* A variable is shown as Action writes it: `Point p = {x: 1, y: -2}`, `u32 a[] = length 3: {1, 2, 3}`, `Mode mode = RUN`, `Err e = NotFound {line: 12}` or `none`. A reference shows what it refers to, or `empty`; a value of an interface, its own type and fields; a `List`, a `Map` and a `Set`, what is in them.
+* `print` shows a long value over several lines, with at most 100 items of an array. `locals` cuts it.
+* A variable is there from its declaration to the end of its block. In an `inline` function's code, only that function's own are.
+* `print` of a variable at a fixed address (`@`) reads psim's memory, not a device's register. p4db doesn't change variables (`w` writes memory) and doesn't calculate.
 * A cluster with a `udp_device`, a `frame_device` or `console_input` can't be run in p4db, so ParticleMan can't.
 
 `make test-p4db` types the sessions in `apps/tools/psim/test/debug` and compares the answers.

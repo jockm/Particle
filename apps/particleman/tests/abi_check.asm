@@ -829,7 +829,31 @@
 .if (PmDebugLinesAtOffset) ^ (40)
     TRAP    15
 .endif
-.if (PmDebugBytes) ^ (44)
+.if (PmDebugTypesOffset) ^ (44)
+    TRAP    15
+.endif
+.if (PmDebugTypesAtOffset) ^ (48)
+    TRAP    15
+.endif
+.if (PmDebugFieldsOffset) ^ (52)
+    TRAP    15
+.endif
+.if (PmDebugFieldsAtOffset) ^ (56)
+    TRAP    15
+.endif
+.if (PmDebugVariablesOffset) ^ (60)
+    TRAP    15
+.endif
+.if (PmDebugVariablesAtOffset) ^ (64)
+    TRAP    15
+.endif
+.if (PmDebugKindsOffset) ^ (68)
+    TRAP    15
+.endif
+.if (PmDebugKindsAtOffset) ^ (72)
+    TRAP    15
+.endif
+.if (PmDebugBytes) ^ (76)
     TRAP    15
 .endif
 .if (PmDebugFunctionAtOffset) ^ (0)
@@ -871,6 +895,75 @@
 .if (PmDebugLineBytes) ^ (8)
     TRAP    15
 .endif
+.if (PmDebugTypeKindOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugTypeOfOffset) ^ (2)
+    TRAP    15
+.endif
+.if (PmDebugTypeBytesOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugTypeCountOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugTypeFirstOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmDebugTypeNameOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmDebugTypeBytes) ^ (20)
+    TRAP    15
+.endif
+.if (PmDebugFieldValueOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugFieldTypeOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugFieldPadOffset) ^ (6)
+    TRAP    15
+.endif
+.if (PmDebugFieldNameOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugFieldBytes) ^ (12)
+    TRAP    15
+.endif
+.if (PmDebugVariableFromOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugVariableUntilOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugVariableAtOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugVariableTypeOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmDebugVariablePlaceOffset) ^ (14)
+    TRAP    15
+.endif
+.if (PmDebugVariableNameOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmDebugVariableBytes) ^ (20)
+    TRAP    15
+.endif
+.if (PmDebugKindOfAtOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugKindOfTypeOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugKindOfPadOffset) ^ (6)
+    TRAP    15
+.endif
+.if (PmDebugKindOfBytes) ^ (8)
+    TRAP    15
+.endif
 .if (PmDebugMagic) ^ (1648651600)
     TRAP    15
 .endif
@@ -881,6 +974,72 @@
     TRAP    15
 .endif
 .if (PmDebugLineInline) ^ (16384)
+    TRAP    15
+.endif
+.if (PmDebugNoType) ^ (65535)
+    TRAP    15
+.endif
+.if (PmDebugEverywhere) ^ (4294967295)
+    TRAP    15
+.endif
+.if (PmDebugPlaceFrame) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugPlaceProgram) ^ (1)
+    TRAP    15
+.endif
+.if (PmDebugPlaceFixed) ^ (2)
+    TRAP    15
+.endif
+.if (PmDebugPlaceInline) ^ (3)
+    TRAP    15
+.endif
+.if (PmDebugHidden) ^ (32768)
+    TRAP    15
+.endif
+.if (PmDebugKindUnsigned) ^ (1)
+    TRAP    15
+.endif
+.if (PmDebugKindSigned) ^ (2)
+    TRAP    15
+.endif
+.if (PmDebugKindBool) ^ (3)
+    TRAP    15
+.endif
+.if (PmDebugKindFloat) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugKindEnum) ^ (5)
+    TRAP    15
+.endif
+.if (PmDebugKindString) ^ (6)
+    TRAP    15
+.endif
+.if (PmDebugKindText) ^ (7)
+    TRAP    15
+.endif
+.if (PmDebugKindRecord) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugKindError) ^ (9)
+    TRAP    15
+.endif
+.if (PmDebugKindReference) ^ (10)
+    TRAP    15
+.endif
+.if (PmDebugKindArray) ^ (11)
+    TRAP    15
+.endif
+.if (PmDebugKindHeap) ^ (12)
+    TRAP    15
+.endif
+.if (PmDebugKindOpen) ^ (13)
+    TRAP    15
+.endif
+.if (PmDebugKindInterface) ^ (14)
+    TRAP    15
+.endif
+.if (PmDebugKindFunction) ^ (15)
     TRAP    15
 .endif
 .if (PmNamesCountOffset) ^ (0)

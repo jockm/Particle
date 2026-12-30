@@ -94,7 +94,7 @@ The 2-word branches take a target either way, up to 32K halfwords off (`branch-r
 * `.org <expr>`: Sets the program emission counter to `<expr>`. Used to locate code at vector slots (e.g., `.org 0x00000100`).
 * `.align <boundary>`: Pads emission with zero bytes until the current address is aligned to an integer multiple of `<boundary>` bytes. The boundary must be positive; it need not be a power of two.
 * `.define <symbol> <expression>`: Defines a compile-time numeric constant or label alias. A symbol can be defined only once, and a register name (`R0`–`R15`, `SP`) cannot be defined.
-* `.debug ...`: What the code after it belongs to, written by `action --debug`: a file, a function, its frame, a line (`apps/tools/action/lib/src/particle/debug_lines.dart` lists the forms). It makes no code, and matters only with `--debug-info`.
+* `.debug ...`: What the code after it belongs to, written by `action --debug`: a file, a function, its frame, a line, a variable, a type (`debug_lines.dart` and `debug_vars.dart` in `apps/tools/action/lib/src/particle` list the forms). It makes no code, and matters only with `--debug-info`.
 * `.global <symbol>` and `.data`: Accepted and ignored (every label is visible to every file already). Any other unknown directive is an error.
 
 Labels must be unique, and cannot be register names. Instructions must be at even addresses, and bytes cannot be emitted twice at the same address (an `.org` back over earlier code is an error).
