@@ -113,6 +113,10 @@ options:
   --target TARGET       particle (in psim), or llvm: this computer. Without it,
                         as for action build
   --update              write what t.golden compares with: testdata/NAME
+  --exec "COMMAND"      run each test program with this command, which gets the
+                        program's name as its last argument. It passes on what
+                        the program writes
+  --type KIND           program: tests for ParticleMan, which --exec runs
   -I, -D, -O0, -O1, -O2, -O3, -Os, -fno-bounds-check, -fno-reference-check,
   -l, -L, -g0, -v
                         as for action build
@@ -122,7 +126,8 @@ options:
                         in psim has 1 MB)
   -h, --help            show this
 
-The programs are build/test/NAME.bin and build/test/llvm/NAME.''';
+The programs are build/test/NAME.bin, build/test/program/NAME.bin and
+build/test/llvm/NAME.''';
 
 const _moduleHelp = {
   'fetch': 'usage: action fetch\n\nFinds the nearest action.json that names a module, in this folder or above it,\n'
@@ -277,9 +282,9 @@ const _llvmOnly = {'-O1', '-O2', '-O3', '-Os', '-l', '-L', '-g', '-g0', '--emit-
 /// Where the stack of a test program starts on Particle: 1 MB of memory.
 const testStackTop = 0x100000;
 
-const _testOnly = {'--update'};
+const _testOnly = {'--update', '--exec'};
 const _notForTest = {
-  '-o', '--output', '--format', '--type', '--process', '--symbols', '--base', '--no-exit-on-reset', '--emit-llvm',
+  '-o', '--output', '--format', '--process', '--symbols', '--base', '--no-exit-on-reset', '--emit-llvm',
   '--debug',
 };
 const _runOnly = {'--debug', '--base', '--max-cycles', '--no-exit-on-reset'};
@@ -299,6 +304,10 @@ class _Build {
 
   /// The options given, as they are written in [_particleOnly] and the others.
   final given = <String>{};
+  /// `action test --exec`: the command that runs a test program, whose name
+  /// comes after it.
+  List<String>? exec;
+
   String? target, output, format, type, process, symbols, base, maxCycles;
   int? stackTop;
   var optimise = '-O0';
@@ -323,6 +332,12 @@ class _Build {
     final wrong = given.where(forTests ? _notForTest.contains : _testOnly.contains);
     if (wrong.isNotEmpty) throw UsageError("${wrong.first} is ${forTests ? 'not ' : ''}for 'action test'");
     if (forTests) {
+      if (type != null && type != 'bare' && type != 'program') {
+        throw UsageError("the tests of a package can't be a $type: --type is bare or program");
+      }
+      if (type == 'program' && exec == null) {
+        throw UsageError('--type program needs --exec, the command that runs a program on ParticleMan');
+      }
       if (programArgs.isNotEmpty) throw UsageError('tests take no arguments');
       folders.addAll(names);
       return;
@@ -409,6 +424,9 @@ class _Build {
           symbols = value();
         case '--base':
           base = value();
+        case '--exec':
+          exec = value().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+          if (exec!.isEmpty) throw UsageError('--exec needs a command');
         case '--max-cycles':
           maxCycles = value();
           if ((int.tryParse(maxCycles!) ?? 0) < 1) throw UsageError("--max-cycles is a number of cycles, not '$maxCycles'");
@@ -472,12 +490,16 @@ class _Build {
 
   /// The constants that say which compiler and operating system this is.
   /// They come after the user's -D, which can't change them.
-  List<String> _targetDefines(String? os) => [
+  List<String> _targetDefines(String? os) {
+    if (target == 'particle' && forParticleMan(type ?? outputTypes.first)) os = 'particleman';
+    return [
         'COMPILER_TARGET_PARTICLE=${target == 'particle' ? 1 : 0}',
         'COMPILER_TARGET_LLVM=${target == 'llvm' ? 1 : 0}',
         'COMPILER_OS_NONE=${os == null ? 1 : 0}',
-        for (final o in const ['macos', 'linux', 'windows']) 'COMPILER_OS_${o.toUpperCase()}=${o == os ? 1 : 0}',
+        for (final o in const ['particleman', 'macos', 'linux', 'windows'])
+          'COMPILER_OS_${o.toUpperCase()}=${o == os ? 1 : 0}',
       ];
+  }
 
   CompileOptions _compileOptions({int? core, String? os}) => CompileOptions(
       includeDirs: _allIncludes,
@@ -739,12 +761,13 @@ extension on _Build {
     tests = found;
     overlays = {main: found.mainText(importPath)};
 
-    // Tests with what they test are larger than most programs
-    stackTop ??= testStackTop;
+    // Tests with what they test are larger than most programs. A ParticleMan
+    // program has all of its core's memory
+    if (type != 'program') stackTop ??= testStackTop;
 
     final stem = p.basename(folder);
-    final String program;
-    final List<String> args;
+    String program;
+    List<String> args;
     if (target == 'llvm') {
       final clang = _clang();
       program = p.absolute(p.join('build', 'test', 'llvm/$stem$_exe'));
@@ -754,13 +777,18 @@ extension on _Build {
       args = const [];
     } else {
       program = _tool('psim', 'psim');
-      final image = p.join('build', 'test', '$stem.bin');
-      _asWritten(() => _particleImage(p.join('build', 'test', '$stem.asm'), image));
+      final made = type == null || type == 'bare' ? stem : '$type/$stem';
+      final image = p.join('build', 'test', '$made.bin');
+      _asWritten(() => _particleImage(p.join('build', 'test', '$made.asm'), image));
       var memory = 0x20000;
-      while (memory < stackTop!) {
+      while (memory < (stackTop ?? 0)) {
         memory *= 2;
       }
       args = [image, '--mem-size', '$memory', '--max-cycles', maxCycles ?? '100000000'];
+    }
+    if (exec case final command?) {
+      args = [...command.skip(1), target == 'llvm' ? program : args.first];
+      program = command.first;
     }
     final report = TestReport(found, stdout.write,
         update: given.contains('--update'), dropReturns: Platform.isWindows && target == 'llvm');

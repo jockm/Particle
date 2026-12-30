@@ -1,0 +1,71 @@
+//act:build particle && particleman
+
+package os;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/std/testing";
+
+// make test-std-particleman runs this program as "program x", with the
+// standard programs in /boot/prog. The files are those of files_test.act.
+
+void testCodes(testing.T t) {
+    t.expect(fromCode(abi.DeviceErrNone).ok(), "no error");
+    for (u32 code : 1..14) t.equal(fromCode(code).as(OsErr).code, code, "a driver's code");
+    for (u32 code : 32..44) t.equal(fromCode(code).as(OsErr).code, code, "a kernel's code");
+    string text[60];
+    fromCode(abi.PmErrNoFreeCore).message(text);
+    t.equal(text, "no worker is free", "text");
+    fromCode(abi.DeviceErrHWError).message(text);
+    t.equal(text, "the system reported error 8", "text with the number");
+    t.expect(fromCode(abi.PmErrPipeClosed).is(Failed), "a kind of ParticleMan is a Failed");
+}
+
+void testEnvironment(testing.T t) {
+    string value[600];
+    (bool found, Err e) = getEnv("bootdev", value);
+    t.expect(found && e.ok(), "bootdev");
+    t.equal(value, "thinsrv", "bootdev");
+    (found, e) = getEnv("not_set", value);
+    t.expect(!found && e.ok(), "not set");
+    string small[2];
+    (found, e) = getEnv("bootdev", small);
+    t.expect(e.is(TooLong), "too long");
+    t.equal(argCount(), 2, "argCount");
+    t.expect(arg(0, value).ok(), "its own name");
+    t.equal(value, "program", "its own name");
+    _ = arg(1, value);
+    t.equal(value, "x", "argument 1");
+    t.expect(arg(2, value).is(BadArgument), "no more");
+}
+
+void testRun(testing.T t) {
+    start();
+    t.expect(hello(One, Write + Create).ok(), "one");
+    ref string args[2] = {"hello", "build/test/os_test/one.txt"};
+    (u32 status, Err e) = run("grep", args);
+    t.expect(e.ok(), "run");
+    t.equal(status, 0, "found");
+    args[0] = "two words";
+    (status, e) = run("grep", args);
+    t.equal(status, 1, "not found");
+    (status, e) = run("no_such_program", args);
+    t.expect(e.is(NotFound), "no such program");
+
+    // Its input and its output are files
+    (File input, Err e2) = open(One, Read);
+    if (e2.failed()) t.stop("input");
+    (File output, Err e3) = open(Two, Write + Create);
+    if (e3.failed()) t.stop("output");
+    File errors = {handle: StdErr};
+    ref string what[1] = {"hello"};
+    (status, e) = runWith("grep", what, input, output, errors);
+    t.expect(e.ok() && status == 0, "runWith");
+    t.expect(output.close().ok(), "it is closed");
+    input.destroy();
+    output.destroy();
+    Info info;
+    _ = stat(Two, info);
+    t.equal(info.size, 6, "output");
+    start();
+    _ = remove(Top);
+}

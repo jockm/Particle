@@ -54,9 +54,10 @@ void main() {
       final d = read('// header\n\n//act:build llvm && (macos || linux)\nvoid main() { }\n')!;
       expect(d.line, 3);
       expect(d.builds, [('llvm', 'macos'), ('llvm', 'linux')]);
-      expect(read('//act:build !llvm\n')!.builds, [('particle', 'none')]);
+      expect(read('//act:build !llvm\n')!.builds, [('particle', 'none'), ('particle', 'particleman')]);
+      expect(read('//act:build particle && particleman\n')!.builds, [('particle', 'particleman')]);
       expect(read('//act:build particle || llvm && !linux\n')!.builds,
-          [('particle', 'none'), ('llvm', 'macos'), ('llvm', 'windows')]);
+          [('particle', 'none'), ('particle', 'particleman'), ('llvm', 'macos'), ('llvm', 'windows')]);
       expect(read('/* a\n   b */\n//act:build linux\n')!.builds, [('llvm', 'linux')]);
       expect(read('//act:build windows\n')!.builds, [('llvm', 'windows')]);
       expect(read('//act:build llvm && !windows\n')!.builds, [('llvm', 'macos'), ('llvm', 'linux')]);
@@ -78,7 +79,7 @@ void main() {
       expect(errorOf('//act:build llvm)\n'), contains("unexpected ')'"));
       expect(errorOf('//act:build particle && macos\n'), contains('can never be true'));
       expect(errorOf('//act:build particle && windows\n'), contains('can never be true'));
-      expect(errorOf('//act:build llmv\n'), contains('none, macos, linux and windows'));
+      expect(errorOf('//act:build llmv\n'), contains('none, particleman, macos, linux and windows'));
     });
 
     test('a file left out is not parsed; an import of one adds nothing', () {

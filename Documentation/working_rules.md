@@ -58,6 +58,9 @@ Each line numbers its own questions. The speed line uses plain numbers, continui
 - When a road's work is done, archive it (PM-766): move its live parts out first (decisions still added to, work that is left, reference that is still used), then move it to `Documentation/Archived` and update every link to it. A link is never a reason to keep a road, and neither are a few items left for later: they go in `Documentation/ROADMAP.md`.
 - A proposal that is built moves from `Documentation/Proposals/InProgress` to `Documentation/Proposals/Completed`, with its status line updated.
 
+## Names
+- ParticleMan and its tools are inspired by Unix, not a copy of it. Where a name can be clearer than Unix's, it is: `err>`, not `2>` (30 December 2026).
+
 ## Conversation rules
 - Numbered questions; stop and ask only for a real decision, otherwise keep going. A number is only ever given to a question the user must answer, written as a question, with its options and a recommendation. A plan, a choice already made, or news is never numbered: it goes in the hand-back's prose.
 - Every hand-back ends with the sections in `AGENTS.md`, "Handing work back": Install, Add and commit, Run locally, Send back from local runs, Run on the remote system, Send back from remote runs. Commands in fenced blocks. "None." for an empty section. The user has dyslexia: be consistent.

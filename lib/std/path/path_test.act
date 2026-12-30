@@ -94,7 +94,7 @@ void testAbsolute(testing.T t) {
     if (e.failed()) t.stop("an absolute path");
     t.equal(s, "/b", "an absolute path");
     s.destroy();
-    if (!COMPILER_TARGET_PARTICLE) {
+    if (!COMPILER_OS_NONE) {
         string here[1024];
         _ = os.currentDir(here);
         (string all[], e) = absolute("x/..");

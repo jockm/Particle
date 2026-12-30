@@ -57,25 +57,13 @@
     - Update tablegen support
     - Scripts for compiling
 - Action
+  - fmt.format("string", ...)
+  - universal .asString()
+  - Universal container type? Value
   - General
-    - for loops that count down
-    - iterators/generators
     - Better way to deal with:
         - xxx.interface.act 
         - *.exports
-<<<<<<< HEAD
-
-- Particleman
-    - we need a way to exit a program with a status code
-    - define types! none of this returning naked u32s!!!    
-    - we need a sys library that wrapes particleman calls for portability
-    - we need types library
-    - open needs more flags
-    - we need non-blocking console i/o
-    - we need getc
-
-- Particle 
-=======
     - Generics (see [Road To Generics](road_to_generics.md))
     - LLVM
         - CSP and missing fatures (see [Road To CSP](road_to_csp.md))
@@ -86,7 +74,17 @@
             - Posix
             - Particleman
 
->>>>>>> particleman
+- Particleman
+    - we need a way to exit a program with a status code
+    - define types! none of this returning naked u32s!!!    
+    - we need a sys library that wrapes particleman calls for portability
+    - we need types library
+    - open needs more flags
+    - we need non-blocking console i/o
+    - we need getc
+- Particle 
+  - Floating Point
+  - 64 bit
 - Parcore
     - RISC-V Extensions to Add:
         - 32 Bit

@@ -131,7 +131,7 @@ pub void T.end() {
 pub void finish() {
     message("done ", 0, "");
     endLine("");
-    trap(0);
+    leave();
 }
 
 // ------------------------------------------------------------- the output

@@ -1629,7 +1629,7 @@ void main() {
 
 The rules:
 
-- A build is a target and an operating system. The targets are `particle` and `llvm`. The operating systems are `none` (Particle runs without one), and `macos`, `linux` and `windows` for LLVM, which builds for the computer it runs on. So the builds are `particle` with `none`, and `llvm` with `macos`, `linux` or `windows`.
+- A build is a target and an operating system. The targets are `particle` and `llvm`. The operating systems are `none` and `particleman` for Particle, and `macos`, `linux` and `windows` for LLVM, which builds for the computer it runs on. So the builds are `particle` with `none` or `particleman`, and `llvm` with `macos`, `linux` or `windows`. A Particle build is for `particleman` when `--type` says so (`program`, `module`, `monitor`, `library` or `driver`), and otherwise for `none`.
 - The directive is an expression of those names with `!`, `&&`, `||` and parentheses. `!` binds tightest, then `&&`, then `||`: `//act:build llvm && (macos || linux)`, `//act:build !particle`.
 - It is written `//act:build`, with no space after `//`: `// act:build` is an ordinary comment. Only comments and blank lines may come before it, and a file has at most one.
 - A file whose directive is false for the build is **left out entirely**. It is read only as far as the directive: it is not parsed or checked, and its declarations do not exist for that build. Importing it adds nothing.
@@ -1642,14 +1642,15 @@ By convention a file for one target or operating system says so in its name, aft
 
 `pbuild` and `llbuild` define these constants (with `-D`) for every build:
 
-| Constant | `pbuild` | `llbuild` on macOS | `llbuild` on Linux | `llbuild` on Windows |
-|----------|----------|--------------------|--------------------|----------------------|
-| `COMPILER_TARGET_PARTICLE` | 1 | 0 | 0 | 0 |
-| `COMPILER_TARGET_LLVM` | 0 | 1 | 1 | 1 |
-| `COMPILER_OS_NONE` | 1 | 0 | 0 | 0 |
-| `COMPILER_OS_MACOS` | 0 | 1 | 0 | 0 |
-| `COMPILER_OS_LINUX` | 0 | 0 | 1 | 0 |
-| `COMPILER_OS_WINDOWS` | 0 | 0 | 0 | 1 |
+| Constant | `pbuild` | `pbuild` for ParticleMan | `llbuild` on macOS | `llbuild` on Linux | `llbuild` on Windows |
+|----------|----------|--------------------------|--------------------|----------------------|----------------------|
+| `COMPILER_TARGET_PARTICLE` | 1 | 1 | 0 | 0 | 0 |
+| `COMPILER_TARGET_LLVM` | 0 | 0 | 1 | 1 | 1 |
+| `COMPILER_OS_NONE` | 1 | 0 | 0 | 0 | 0 |
+| `COMPILER_OS_PARTICLEMAN` | 0 | 1 | 0 | 0 | 0 |
+| `COMPILER_OS_MACOS` | 0 | 0 | 1 | 0 | 0 |
+| `COMPILER_OS_LINUX` | 0 | 0 | 0 | 1 | 0 |
+| `COMPILER_OS_WINDOWS` | 0 | 0 | 0 | 0 | 1 |
 
 They come after any `-D` of your own, so they cannot be overridden. A constant condition decides at compile time, and the branch that is not taken is not checked, so it may use what only the other target has:
 
@@ -1887,11 +1888,13 @@ testTrim ...
 - **A program** (`package main;`) can have tests too: its own `main` isn't run.
 - What the package prints is shown with the test that was running.
 - In psim, a test program has 1 MB of memory (`--stack-top` changes that) and stops after 100,000,000 cycles (`--max-cycles N`).
-- `action help test` lists the options. The tests run on bare Particle and on your computer, not yet as a ParticleMan program.
+- **`--exec "COMMAND"`** runs each test program with a command of yours, which gets the program's name as its last argument and passes on what the program writes.
+- **On ParticleMan:** `--type program --exec "COMMAND"` builds the tests as ParticleMan programs. `apps/particleman/kernel/exec_program.py` is such a command: it runs a program on ParticleMan in psim. `make test-std-particleman THINSRV=<path to thinsrv>` tests the standard library so.
+- `action help test` lists the options.
 
 ## 2.14 The standard library
 
-The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<name>`. `make test-std` runs their tests.
+The packages in `lib/std` are imported as `github.com/jockm/Particle/lib/std/<name>`. `make test-std` runs their tests on bare Particle and on your computer, and `make test-std-particleman` on ParticleMan.
 
 | Package | What |
 |---|---|
@@ -1955,7 +1958,9 @@ void main() {
 - **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
 - **Sizes and positions are `u32`**: files up to 4 GB.
 - **On bare Particle** (without an operating system) only the console works: `StdIn`, `StdOut` and `StdErr` are FIFO 0. Everything else gives `os.Unsupported`, so a program that uses these packages compiles there, and `now` is 0.
-- macOS and Linux are there. Windows is not yet, nor is a ParticleMan program.
+- **On ParticleMan** `run` takes a path, or a name without a `/`, which is `/boot/prog/<name>.prg`. More kinds of errors, each a `Failed`, are there only: `NoWorker`, `BadProgram`, `NotRunning`, `NoChannel`, `PipeClosed` and `NoConnection`; `os.fromCode(code)` makes the error for a number of the kernel or of a driver.
+- Not on ParticleMan yet: `modified` is 0, `os.Truncate` deletes the file and makes it again, the messages (`StdErr`) go where the output goes, and `runWith` can't give the messages a file. `runWith` closes the files that it gives to the program.
+- Windows is not there yet.
 
 ### `io`
 

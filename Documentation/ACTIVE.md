@@ -1,10 +1,10 @@
-# Active Step: AT 5.6, `json` and `sha256`
+# Active Step: AT 6.1, `os` on ParticleMan
 
-Phase 5 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5; AT-721).
+Phase 6 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5.3; AT-769).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`lib/std/json` (reading and writing JSON) and `lib/std/sha256` (SHA-256 of bytes and files), on both targets.
+`lib/std/os` works in a ParticleMan program, and every package of `lib/std` passes its tests there, in psim.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -12,15 +12,14 @@ The other steps are in ROADMAP.md.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-768, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-771, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `sha256` and its tests
-- [x] `json`, checked against Dart's with random texts, right and wrong, and its tests
-- [x] Found on the way: `\xHH` in a string didn't work on Particle, and text that isn't ASCII was wrong on both targets
-- [x] The guide (2.14)
+- [x] The build OS `particleman` (`COMPILER_OS_PARTICLEMAN`)
+- [x] `os_particleman.act`, and the output of `testing`
+- [x] `action test --exec`, `exec_program.py` and `make test-std-particleman`
+- [x] The guide (2.11, 2.13, 2.14)
 - [ ] The tests on the Mac
-- [ ] After them: the documents' check at the end of phase 5 (PM-761)
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

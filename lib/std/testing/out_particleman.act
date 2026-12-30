@@ -1,0 +1,31 @@
+//act:build particle && particleman
+
+package testing;
+
+// The output on ParticleMan: the console, a line at a time.
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+u8 line[256];
+u32 used = 0;
+
+void send() {
+    osCall(abi.PmCallConsoleWrite, 0, line, used);
+    used = 0;
+}
+
+void putByte(u8 c) {
+    line[used] = c;
+    used += 1;
+    if (used == line.len) send();
+}
+
+void flush() { if (used > 0) send(); }
+
+// The program's exit status is what is in R1 at TRAP 0
+void exitWith(u32 status) { asm("TRAP    0"); }
+
+void leave() {
+    flush();
+    exitWith(0);
+}

@@ -1,4 +1,4 @@
-//act:build particle
+//act:build particle && none
 
 package os;
 

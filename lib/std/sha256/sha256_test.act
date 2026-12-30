@@ -53,7 +53,7 @@ void testAgain(testing.T t) {
 }
 
 void testFile(testing.T t) {
-    if (COMPILER_TARGET_PARTICLE) return;
+    if (COMPILER_OS_NONE) return;
     (string none[], Err e) = file("no/such/file");
     t.expect(e.is(os.NotFound), "no file");
     if (io.writeText("build/test/sha256_test.txt", "abc").failed()) t.stop("writeText");

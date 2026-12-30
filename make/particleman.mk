@@ -1471,7 +1471,7 @@ test-particleman-hdl-unit:
 # Action's standard library: the tests of the packages in lib/std
 # ------------------------------------------------------------------------------
 
-.PHONY: test-std
+.PHONY: test-std test-std-particleman
 test-std: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
 	@echo "==> Testing lib/std on Particle (psim)..."
 	@$(ACTION_BIN) test --target particle './lib/std/...'
@@ -1479,3 +1479,22 @@ test-std: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
 	@$(ACTION_BIN) test --target llvm './lib/std/...'
 	@$(DOT_CLEAN_CMD)
 	@echo "==> [PASS] The tests of lib/std passed on Particle and on this computer."
+
+# The same tests on ParticleMan (AT-769): each package's tests are a ParticleMan
+# program, which exec_program.py runs in psim, with a thinsrv for its files.
+# Without THINSRV it is skipped, and passes.
+PM_STD_BUILD_DIR := $(PM_BUILD_DIR)/std
+
+test-std-particleman: test-particleman-kernel particleman-programs
+	@mkdir -p $(PM_STD_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
+	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
+	@echo "----------------------------------------------------------------"
+	@echo "Testing lib/std on ParticleMan (psim)..."
+	@if [ -n "$(THINSRV)" ]; then \
+		$(ACTION_BIN) test --target particle --type program --exec "$(PYTHON) $(PM_KERNEL_TEST_DIR)/exec_program.py \
+			--programs $(PM_PROG_BUILD) $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+			$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_STD_BUILD_DIR) $(THINSRV)" './lib/std/...' \
+			|| { echo "[FAIL] The tests of lib/std on ParticleMan"; exit 1; }; \
+		echo "[PASS] The tests of lib/std passed on ParticleMan"; \
+	else echo "[SKIP] lib/std on ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
