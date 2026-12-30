@@ -18,6 +18,7 @@ import 'packages.dart';
 import 'parser.dart';
 import 'paths.dart' as p;
 import 'templates.dart';
+import 'tests.dart';
 
 /// Options controlling one compilation.
 class CompileOptions {
@@ -87,7 +88,12 @@ class CompileOptions {
       this.type = 'bare',
       this.core,
       this.cluster,
-      this.process});
+      this.process,
+      this.tests});
+
+  /// The package whose tests the program runs (`action test`): its test files
+  /// are part of the build.
+  final TestBuild? tests;
 
   /// `--process NAME` (CSP layer 5): build the image `spawn` starts for
   /// process NAME: its ends on channels 2 and 3, and no main of the
@@ -120,7 +126,8 @@ class CompileOptions {
       type: type,
       core: core,
       cluster: cluster,
-      process: process);
+      process: process,
+      tests: tests);
 }
 
 /// The stack pointer set at startup when `--stack-top` is not given.
@@ -477,7 +484,8 @@ ProgramNode _loadOnce(
         read: readSource,
         aliases: aliases,
         enumTypes: enumTypes,
-        predefined: parseDefines(options.defines).keys.toSet());
+        predefined: parseDefines(options.defines).keys.toSet(),
+        tests: options.tests);
     // A library made of a package's files is loaded as the package itself
     if (options.asPackage || isLibraryType(options.type)) {
       loader.loadPackage(builtSources);
@@ -574,6 +582,10 @@ ProgramNode _loadOnce(
   }
   return ProgramNode(allDecls);
 }
+
+/// Whether the file [path] is part of a build with [options].
+bool builtFor(String path, CompileOptions options) =>
+    readBuildDirective(File(path).readAsStringSync(), path)?.matches(options.target, options.buildOs) ?? true;
 
 /// Parses `-D` arguments into integer constants. `NAME` alone is 1;
 /// `NAME=VALUE` takes a decimal or `0x` hexadecimal integer.

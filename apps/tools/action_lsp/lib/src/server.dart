@@ -293,7 +293,7 @@ class ActionLanguageServer {
   _ProgramState _programOf(String path) {
     final folder = _packageFolderFiles(path);
     final st = folder != null
-        ? _ProgramState(folder, asPackage: true)
+        ? _ProgramState(folder, asPackage: _packageLine(path)!.$1 != 'main')
         : _ProgramState(_project.programFor(path));
     return _programs.putIfAbsent(st.key, () => st);
   }
@@ -309,11 +309,12 @@ class ActionLanguageServer {
     }
   }
 
-  /// When [path] is a file of a package other than `main`, the .act files
-  /// of its folder: they are checked together, as that package.
+  /// When [path] is a file of a package other than `main`, or a test of a
+  /// program (`_test.act`), the .act files of its folder: they are checked
+  /// together, as that package or program.
   List<String>? _packageFolderFiles(String path) {
     final pkg = _packageLine(path);
-    if (pkg == null || pkg.$1 == 'main') return null;
+    if (pkg == null || pkg.$1 == 'main' && !path.endsWith('_test.act')) return null;
     final dir = File(path).parent;
     final files = <String>{path};
     try {

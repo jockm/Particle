@@ -1,10 +1,10 @@
-# Active Step: AT 4.1, one command
+# Active Step: AT 4.2, tests
 
 Phase 4 of the Road to Action Tools (PM-755; road_to_action_tools.md, 8.1 and 8.2; AT-719, AT-720).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`action build`, `action run` and the other subcommands, for both targets. `action test` is the next step, AT 4.2.
+`action test` builds and runs a package's tests, on this computer and in psim. The documents' check at the end of phase 4 is next.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,9 +15,10 @@ The other steps are in ROADMAP.md.
 - Questions: the Road to Action Tools' continue at AT-765, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] AT-764: `action build` and `action run` do their work in the Dart `action`
-- [x] The subcommands (apps/tools/action/lib/src/commands.dart); the same files as `pbuild` and `llbuild`
-- [x] Tests; the guide (2.1)
+- [x] The package `testing` (lib/std/testing)
+- [x] `action test` (apps/tools/action/lib/src: tests.dart, test_report.dart, commands.dart); a normal build leaves test files out
+- [x] The language server checks a test file with its folder
+- [x] Tests; the guide (2.13)
 - [ ] The tests on the Mac
 
 ## Current State / Blockers
