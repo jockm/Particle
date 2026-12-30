@@ -767,7 +767,8 @@ class ForRangeNode extends AstNode {
   /// When it was a loop over an array: the variable for the items.
   String? walks;
   VarDeclNode? itemDecl;
-  late final VarDeclNode loopStep = VarDeclNode('u32', false, loopStepName(varName))..loc = loc;
+  late final VarDeclNode loopStep =
+      VarDeclNode(const {'u64', 's64'}.contains(varType) ? 'u64' : 'u32', false, loopStepName(varName))..loc = loc;
   ForRangeNode(
       this.varType, this.varName, this.startExpr, this.endExpr, this.body);
 }
@@ -1065,7 +1066,13 @@ class FloatLitNode extends AstNode {
 
 class IntLitNode extends AstNode {
   final int val;
-  IntLitNode(this.val);
+
+  /// The number, when [val] can't hold it: 2^63 and up.
+  final BigInt? big;
+  BigInt get exact => big ?? BigInt.from(val);
+  IntLitNode(this.val, [this.big]);
+  factory IntLitNode.of(BigInt v) =>
+      IntLitNode(v.toSigned(64).toInt(), v.bitLength < 64 ? null : v);
 }
 
 class HeapAllocNode extends AstNode {

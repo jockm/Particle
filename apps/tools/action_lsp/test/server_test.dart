@@ -171,9 +171,9 @@ void main() {
     });
 
     test('the target decides what is allowed', () async {
-      const src = 'void main() { u64 big = 1; }\n';
+      const src = 'void main() { f64 big = 1.0; }\n';
       final p = await TestClient.start({'main.act': src});
-      expect(asMap((await p.open('main.act')).first)['message'] as String, contains("'u64'"));
+      expect(asMap((await p.open('main.act')).first)['message'] as String, contains("'f64'"));
       await p.close();
       final l = await TestClient.start({
         'action.json': '{ "action": { "target": "llvm" } }',

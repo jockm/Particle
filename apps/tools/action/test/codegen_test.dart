@@ -2466,4 +2466,67 @@ void main() {
           error('no version line'));
     });
   });
+
+  group('64-bit integers (AT 3.5)', () {
+    Matcher error(String text) =>
+        throwsA(isA<CompileError>().having((e) => e.message, 'message', contains(text)));
+
+    test('lib/int64.asm is in a program only when something calls it', () {
+      final add = compileSource('u64 g; void main() { g += 5; g = g * g << 3; trap(0); }');
+      expect(add, isNot(contains('int64.asm')));
+      final div = compileSource('u64 g; void main() { g /= 5; trap(0); }');
+      expect(div, contains('RCALL   _i64_div'));
+      expect('.include "lib/int64.asm"'.allMatches(div).length, 1);
+      expect(compileSource('u32 g; void main() { g /= 5; trap(0); }'), isNot(contains('_i64_')));
+    });
+
+    test('two slots for an argument, the low word first, and a result in R1 and R2', () {
+      final asm = compileSource('u64 f(u32 a, u64 b, u32 c) { return b; }\n'
+          'void main() { u64 x = f(1, 0x200000003, 4); trap(0); }');
+      expect(asm, matches(RegExp(r'LD      R1, 1 .*\n\s+LD      R2, 3 .*\n\s+LD      R3, 2 .*\n\s+LD      R4, 4 ')));
+    });
+
+    test('a global is two words, the low one first', () {
+      final asm = compileSource('u64 g = 0x100000002; u64 z; u64 t[2] = {3, 0x400000005};\n'
+          'void main() { g = z + t[0]; trap(0); }');
+      String data(String name) => asm
+          .substring(asm.indexOf('\n_$name:'))
+          .split('\n')
+          .skip(2)
+          .takeWhile((l) => l.contains('.word'))
+          .map((l) => l.split('0x')[1].substring(0, 8))
+          .join(' ');
+      expect(data('g'), '00000002 00000001');
+      expect(data('z'), '00000000 00000000');
+      expect(data('t'), '00000003 00000000 00000005 00000004');
+    });
+
+    test('an index past 32 bits is stopped by the check of its bounds', () {
+      const source = 'u32 a[4]; void main() { u64 i = 1; a[i] = 1; a[0x100000001] = 1; trap(0); }';
+      final checks = '; Past the end of any array'.allMatches(compileSource(source)).length;
+      expect(checks, 2);
+    });
+
+    test('numbers up to the largest u64', () {
+      expect(compileSource('const u64 M = 0xFFFFFFFFFFFFFFFF; u64 g; void main() { g = M; trap(0); }'),
+          matches(RegExp(r'LD      R1, -1 .*\n\s+LD      R2, -1 ')));
+      expect(() => compileSource('void main() { u64 x = 0x10000000000000000; }'), error('does not fit in 64 bits'));
+      expect(() => compileSource('void main() { u32 x = 0x100000000; }'), error('does not fit in u32'));
+      expect(() => compileSource('void main() { u64 x; switch (x + 1) { case -1: x = 0; } }'),
+          error('case label: the constant -1 does not fit in u64'));
+    });
+
+    test('what is 32 bits only', () {
+      expect(() => compileSource('void main() { u64 x; tryReadFifo(1, x); }'), error("can't be a u64"));
+      expect(() => compileSource('void f(@u64 b) { u64 x = @b; } void main() { }'), error('a channel of u64'));
+    });
+
+    test('~ keeps the sign of its operand, as with LLVM', () {
+      expect(compileSource('s32 g; void main() { g = ~g / 3; trap(0); }'), contains('SDIV'));
+    });
+
+    test('exists() is not for an error', () {
+      expect(() => compileSource('Err e; void main() { if (e.exists()) trap(1); }'), error('use e.failed()'));
+    });
+  });
 }

@@ -794,7 +794,7 @@ class _InterfaceLowering {
       case VarAccessNode():
         return VarAccessNode(e.name)..loc = e.loc;
       case IntLitNode():
-        return IntLitNode(e.val)..loc = e.loc;
+        return IntLitNode(e.val, e.big)..loc = e.loc;
       case MemberAccessNode():
         return MemberAccessNode(_again(e.expr), e.member)..loc = e.loc;
       case ArrayAccessNode():

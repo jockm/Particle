@@ -126,6 +126,8 @@ Action has six integer types, `bool`, a string type and `void`:
 | `s16` | 2 bytes | −32 768 … 32 767 |
 | `u32` | 4 bytes | 0 … 4 294 967 295 |
 | `s32` | 4 bytes | −2 147 483 648 … 2 147 483 647 |
+| `u64` | 8 bytes | 0 … 18 446 744 073 709 551 615 |
+| `s64` | 8 bytes | −9 223 372 036 854 775 808 … 9 223 372 036 854 775 807 |
 | `bool` | 1 byte  | 0 (`false`) or 1 (`true`) |
 | `string` | 1 byte per character | null-terminated character buffer |
 
@@ -156,9 +158,9 @@ bool bad = 2;           // error: the constant 2 does not fit in bool
 
 Numbers are written in decimal, hexadecimal (`0xFF`) or binary (`0b1010`), with `_` allowed between digits: `1_000_000`, `0b1010_0101`. A value is converted to another type with **`T(x)`**: `u8(x)` keeps the low byte, `s32(x)` reads the same bits as signed, and `bool(x)` is 1 when `x` is non-zero. A constant must fit the type it is converted to, so `u8(300)` is an error.
 
-With the LLVM compiler there are also 64-bit integers (`u64`, `s64`) and floating point (`f32`, `f64`); see [2.10](#210-building-for-your-computer-llvm).
+With the LLVM compiler there is also floating point (`f32`, `f64`); see [2.10](#210-building-for-your-computer-llvm).
 
-All arithmetic is done in 32-bit registers. Narrow values are zero-extended (unsigned) or sign-extended (signed) when loaded, and truncated when stored. Division, remainder, right shift and comparisons are **signed** when an operand has a signed type (see [3.5](#35-expressions-and-operators)).
+Arithmetic is done in 32 bits, or in 64 when one of the operands is a `u64` or an `s64`. Narrow values are zero-extended (unsigned) or sign-extended (signed) when loaded, and truncated when stored. Division, remainder, right shift and comparisons are **signed** when an operand has a signed type (see [3.5](#35-expressions-and-operators)).
 
 A local variable declared without a value starts at **zero**. Locals are **block-scoped**, as in Go: a variable can be used from its declaration to the end of the `{ }` block that declares it, and a variable in an inner block may reuse a name from outside, which it hides until the block ends:
 
@@ -1048,6 +1050,7 @@ project/
 ├── lib/
 │   ├── common.inc      (assembler support, see 2.5)
 │   ├── alloc.asm       (heap allocator, see 2.5)
+│   ├── int64.asm       (64-bit integers, see 2.5)
 │   ├── protokernel/    (task support: a package)
 │   ├── string.act      (string methods)
 │   ├── integer.act     (Integer: limits and functions)
@@ -1116,7 +1119,7 @@ The generated assembly is organized as follows:
 3. One block per function, with label `_name`. Methods and static functions use the label `_Type.method`, and lambdas `_outer.name` (such as `_main.pow`). A function with more than one version (see [3.7](#37-functions)) adds `..` and its parameter types: `_Integer.min..u8.u8`, `_twice..u32`, and `..void` for a version without parameters.
 4. **Global variable section**: one label `_name` per global, each a whole number of words. `fast` globals are not here: they are in the zero page and have no label (see [3.4](#34-declarations)).
 5. **String literal table**: `.asciz` entries.
-6. `.include "lib/alloc.asm"` for the heap runtime.
+6. `.include "lib/int64.asm"` when something divides or shifts 64-bit integers, and `.include "lib/alloc.asm"` for the heap runtime.
 
 Unconditional jumps are written `JUMP label`, a `pasm` instruction that assembles to a one-halfword `FBRA`/`BBRA` when the target is close enough and to a longer jump through R14 when it is not, so a function of any size assembles.
 
@@ -1124,7 +1127,7 @@ Inline functions and prototypes produce no code of their own. `const` and `enum`
 
 ## 2.5 The runtime support files
 
-The output refers to two files that you provide to the **assembler**:
+The output refers to files that you provide to the **assembler**:
 
 - **`lib/common.inc`**: assembler macros and definitions that the generated code relies on (for example `FAST_ENTER_TRAP` / `FAST_EXIT_TRAP`, `LOAD32`, `RCALL`).
 - **`lib/alloc.asm`**: the heap allocator. It provides:
@@ -1134,6 +1137,8 @@ The output refers to two files that you provide to the **assembler**:
 | `_rt_alloc`   | R1 = size in bytes | R1 = pointer to block |
 | `_rt_free`    | R1 = pointer to block | — |
 | `_rt_realloc` | R1 = pointer to block, R2 = new size in bytes | R1 = pointer to (possibly moved) block |
+
+- **`lib/int64.asm`**: dividing 64-bit integers, and shifting them by a variable. It is position-independent, and is in a module or a library too. The left side is in R1 and R2, the right side in R3 and R4 (the count of a shift in R3), and the result in R1 and R2: `_i64_div`, `_i64_mod`, `_i64_sdiv`, `_i64_smod` (signed), `_i64_shl`, `_i64_shr` and `_i64_sar` (signed).
 
 The heap starts at `__image_end`, a symbol that `pasm` defines as the first free byte after **everything** it assembled (rounded up to 4), and grows up toward the stack. Build with the Dart `pasm`, which defines it.
 
@@ -1152,7 +1157,7 @@ You need this when you write `asm(...)` blocks or link to hand-written assembly.
 | Register | Role |
 |----------|------|
 | R0 | always zero |
-| R1–R4 | argument slots 1–4, in order. R1 holds the return value. R1–R4 hold the first four values of a tuple. |
+| R1–R4 | argument slots 1–4, in order. R1 holds the return value (R1 and R2 a 64-bit one, the low word in R1). R1–R4 hold the first four words of a tuple. |
 | R5–R10 | preserved (callee-saved, as in the Particle specification): compiled code keeps some locals here, and an open-array parameter's address and length, saving those it uses on entry and restoring them on return ([Road to fast Action](Archived/road_to_fast_action.md), steps 1 and 1b) |
 | R13 | compiler scratch |
 | R14 | link register (return address) and compiler scratch. The `LOAD16`/`LOAD24`/`LOAD32` and `RCALL` macros and long `JUMP`s overwrite it. |
@@ -1160,9 +1165,9 @@ You need this when you write `asm(...)` blocks or link to hand-written assembly.
 
 - Calls use `RCALL _name`, and returns use `RRET`. The callee pushes R14 on entry and restores it before returning.
 - Indirect calls through function values use `JMP Rn, R14`.
-- Scalars are passed by value. Instances of user-defined types are passed by **address**. An open array takes **two** slots: data address, then length. A method's receiver (`this`) takes the first slot.
+- Scalars are passed by value. Instances of user-defined types are passed by **address**. An open array takes **two** slots: data address, then length. A `u64` or `s64` takes two as well: the low word, then the high one. A method's receiver (`this`) takes the first slot.
 - **Slots 1–4** go in R1–R4. **Slots 5 and up** go on the stack: before evaluating the arguments, the caller reserves 4 bytes per extra slot below its stack pointer, with slot 5 at the lowest address, and releases the area after the call. The callee finds slot 5 just above its saved return address.
-- **Return values 1–4** come back in R1–R4. **Values 5 and up** come back on the stack: the caller reserves 4 bytes for each, just above the area of the argument slots, with value 5 at the lowest address. The callee writes them there, and the caller releases the area when it has taken the values.
+- **Return values 1–4** come back in R1–R4. A `u64` or `s64` counts as two values, the low word first. **Values 5 and up** come back on the stack: the caller reserves 4 bytes for each, just above the area of the argument slots, with value 5 at the lowest address. The callee writes them there, and the caller releases the area when it has taken the values.
 - **R5–R10 are preserved across calls**: a function that keeps a local in one saves it first and restores it before returning. Assembly routines must preserve them too. A function whose inline assembly names one of R5–R10 (or uses `XCHG`) keeps all its locals in its frame, so its `asm(...)` blocks may use them freely. Assume R1–R4 and R11–R14 are clobbered.
 - Labels: functions and globals are `_name`. Methods and static functions are `_Type.method` and lambdas `_outer.name`. A name in Action cannot contain `.`, so these never collide with a function's own name: a function may be called `Point_move` alongside the method `Point.move`. The versions of an overloaded function add `..` and their parameter types (`_twice..u8`).
 - **Trap handlers** are jumped to from their vector after `FAST_ENTER_TRAP` swaps R1–R14 with the shadow registers, so the interrupted code's registers are untouched. A handler keeps no return address of its own: it ends with `FAST_EXIT_TRAP`, which swaps the registers back and returns to the interrupted code.
@@ -1461,7 +1466,6 @@ On Windows, run `llbuild` in the shell `pdev.cmd` opens, with the LLVM installed
 
 The language is the same, with these differences:
 
-- **64-bit integers:** `u64` and `s64` can be used. An operation is done in 64 bits when an operand is 64-bit, and is signed when an operand is signed.
 - **Floating point:** `f32` and `f64` (IEEE 754 single and double precision) can be used, with literals such as `1.5`, `2.0`, `1e-3` and `6.02e23` (a digit on both sides of the point). The rules:
   - A floating-point literal is an untyped constant that takes the type it is used with, and an untyped integer constant can be used where a float is expected (`x * 2`).
   - Otherwise integers and floats do not mix, and neither do `f32` and `f64`: convert one with `f64(n)`, `s32(x)` and so on. Converting a float to an integer goes toward zero.
@@ -1872,12 +1876,35 @@ Each file is loaded once, however many times it is imported, so circular imports
 | `u32` | 4 | no  | — | — |
 | `s32` | 4 | yes | — | — |
 | `bool` | 1 | no | zero-extend | 0 or 1 (non-zero becomes 1) |
-| `u64` | 8 | no | — | — (LLVM only) |
-| `s64` | 8 | yes | — | — (LLVM only) |
+| `u64` | 8 | no | — | — |
+| `s64` | 8 | yes | — | — |
 | `f32` | 4 | — | — | — (LLVM only) |
 | `f64` | 8 | — | — | — (LLVM only) |
 
-Expressions are evaluated at 32 bits, or at 64 when an operand is `u64` or `s64` (LLVM only, see [2.10](#210-building-for-your-computer-llvm)). `f32` and `f64` are IEEE 754 floating point; they do not mix with integers or with each other without a conversion (see [3.5](#35-expressions-and-operators)). Constants take the type they are used with (see [3.13](#313-compile-time-evaluation)). `true` and `false` are the constants 1 and 0.
+Expressions are evaluated at 32 bits, or at 64 when an operand is `u64` or `s64`. `f32` and `f64` are IEEE 754 floating point; they do not mix with integers or with each other without a conversion (see [3.5](#35-expressions-and-operators)). Constants take the type they are used with (see [3.13](#313-compile-time-evaluation)). `true` and `false` are the constants 1 and 0.
+
+### 64-bit integers
+
+`u64` and `s64` are numbers like the others, with both compilers (AT-717). They can be variables, fields, elements, parameters, results, constants, the types of generic types, and the variable of a `for` loop or the value of a `switch`.
+
+```c
+void main() {
+    u64 total = 0x1_0000_0000;
+    s64 change = -5;
+    u32 n = 3;
+    total += n;                     // n is made 64 bits first
+    total = total << 4 | 1;
+    u32 low = total;                // keeps the low 32 bits
+    u32 high = u32(total >> 32);    // 16
+    if (total) change++;            // true: a bit of either half counts
+}
+```
+
+- **An operation is done in 64 bits when an operand is 64-bit,** and else in 32. So `u64 x = a * b;` with two `u32`s keeps only 32 bits of the product: write `u64(a) * b`. An operand of 32 bits is made longer by its own signedness: an `s32` keeps its sign, a `u32` doesn't have one.
+- **An index of 64 bits** is checked with all its bits. The number of elements of `createArray` and `resize`, and the ends of a slice, are cut to 32.
+- **Not 64-bit:** an enum's type, a field of an `error`, the messages of a channel, and what `tryReadFifo`, `peek32` and `poke32` read or write.
+
+**What it costs on Particle.** A 64-bit value is two registers, or two words of memory with the low word first. Adding, subtracting, the bitwise operators, comparing, multiplying and shifting by a constant are a few instructions in place. Dividing, `%` and shifting by a variable call a routine of `lib/int64.asm`, which is in the program only when something uses it. Dividing takes fewer than 50 instructions when both numbers fit in 32 bits, and about 1000 when they don't. A 64-bit local is never kept in a register (see [2.6](#26-calling-convention-and-inline-assembly)), so count in a `u32` where 32 bits are enough.
 
 ### `string`
 
@@ -1967,7 +1994,7 @@ fast Type name = constant;
 `fast` before a global puts it in the **zero page**, the first 256 bytes of memory below the vector table, where its address loads in one instruction (`LD R14, address`) instead of a `LOAD32`. Use it for the few globals a program touches most.
 
 - Only globals holding a single value can be `fast`: numbers, `bool`, function values and references. An array, string, tuple or record stored in place, a constant, and a variable with an `@` address are errors, and so is `fast` inside a function.
-- Each `fast` global takes one word, from `0x0004` up to `0x00FF` (63 of them), in declaration order. The first word is left unused, so a null reference never points at a variable.
+- Each `fast` global takes one word (a `u64` or `s64` two), from `0x0004` up to `0x00FF` (63 of them), in declaration order. The first word is left unused, so a null reference never points at a variable.
 - When the zero page is full, the remaining `fast` globals are placed in ordinary memory, with a warning.
 - The zero page is not part of the program image, so the startup code stores the starting values (`fast u32 n = 5;`). One with no value, or `0`, starts zero. A program without `main` has no startup code, so a `fast` global with a starting value is placed in ordinary memory there, with a warning.
 - A `fast` global has no label in the assembly.
@@ -2246,6 +2273,7 @@ A call gives exactly one argument per parameter (a C function with `...` takes m
 - **Counting down:** a `-` before the step says so, and only that `-` does. A range has its low end and never its high end, in both directions. So the step is taken *before* each pass, and the loop goes on while a whole step fits: `15..4: -3` is 12, 9, 6, and `n..0: -4` is the first index of each block of 4, from the last block to the first (when `n` is a multiple of 4).
 - **After the `-` comes one value:** `-amount`, `-a.len`, `-(a + b)`. `-a + b` is an error.
 - **The step is more than 0.** A constant that isn't, is an error. A variable is checked before the loop starts, and one that is 0 or negative stops the program as a failed bounds check does (`TRAP 15`, and not with `-fno-bounds-check`).
+- **A loop with a 64-bit variable** has 64-bit ends and may have a 64-bit step.
 - **A loop never wraps.** `for (u8 i : 0..250: 100)` is 0, 100, 200. A range of a small variable (`u8`, `s8`, `u16`, `s16`) is cut to the numbers its type holds: with `n` 300, `for (u8 i : 0..n)` is 0 to 255. A constant past them is an error; `0..256` is all of a `u8`.
 - With a step, a range of constants in the wrong direction, such as `0..10: -1`, is an error, because the loop would never run.
 
@@ -2327,6 +2355,7 @@ mbox(N) name(u32 value, u32 source) { body }   // mbox handler, see 3.12
 | Parameter form | Passed as | Slots |
 |----------------|-----------|-------|
 | `u32 x` (any scalar) | value | 1 |
+| `u64 x`, `s64 x` | value, the low word first | 2 |
 | `Point p` (user-defined type) | address of the caller's instance | 1 |
 | `T a[]` (open array) | data address + length | 2 |
 | `T m[][]`, `T m[][][]` (open array of 2 or 3 dimensions) | data address + one length per dimension | 3, 4 |
@@ -2401,7 +2430,7 @@ type Name {
 ```
 
 - Field semicolons are optional, and so is the `;` after the closing brace.
-- **Layout:** fields are placed in declaration order, each at the next offset that is a multiple of its **alignment**: 1 for `u8`/`s8`/`bool`/`string`, 2 for `u16`/`s16`, 4 for `u32`/`s32`/`f32`, references and function values (8 with LLVM, as for `u64`/`s64`/`f64`), and for a nested or embedded type, that type's alignment. A type aligns to its most-aligned field, and its size is padded to a multiple of that, so arrays of it stay aligned. Use `verify(sizeof(Name) == N, "...")` to pin a layout.
+- **Layout:** fields are placed in declaration order, each at the next offset that is a multiple of its **alignment**: 1 for `u8`/`s8`/`bool`/`string`, 2 for `u16`/`s16`, 4 for `u32`/`s32`/`f32`, references and function values (8 with LLVM), 8 for `u64`/`s64`/`f64`, and for a nested or embedded type, that type's alignment. A type aligns to its most-aligned field, and its size is padded to a multiple of that, so arrays of it stay aligned. Use `verify(sizeof(Name) == N, "...")` to pin a layout.
 - Types may be declared in any order. Types that contain each other by value are an error.
 - Embedding a scalar type (`u32;`) is not allowed.
 - A `string` field has a size, `string name[32];`, or is a heap string, `string name[];`. `string name;` is an error.

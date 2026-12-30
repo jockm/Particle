@@ -41,7 +41,7 @@ extension _RegLocals on CodeGen {
     // return address: the saved registers would move them (not worth it)
     var slots = 0;
     for (final p in func.params) {
-      slots += p.isOpenArr ? 1 + p.openRank : 1;
+      slots += p.isOpenArr ? 1 + p.openRank : _isWide(p.type, p.isPtr) ? 2 : 1;
     }
     if (slots > 4) return {};
 

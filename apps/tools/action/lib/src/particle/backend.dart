@@ -31,7 +31,7 @@ abstract class Backend implements Target {
   bool get isHosted => false;
 
   @override
-  int get registerBits => 32;
+  int get registerBits => 64;
 
   void emit(String line, [String comment = '']) {
     if (comment.isNotEmpty) {

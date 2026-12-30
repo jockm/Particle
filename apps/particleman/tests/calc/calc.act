@@ -116,3 +116,13 @@ pub u32 run(Counter c, u32 times) {
 pub Counter ticks(u32 from) {
     return Ticks.create(step: 10, at: from);
 }
+
+// Exports 14 and 15: 64-bit numbers, whose dividing and shifting is code that
+// the library brings along (AT 3.5)
+pub u64 ratio(u32 left, u64 a, u64 by) {
+    return (a / by) << left;
+}
+
+pub (s64, u64) divided(s64 v, s64 by) {
+    return (v / by, u64(v % by));
+}

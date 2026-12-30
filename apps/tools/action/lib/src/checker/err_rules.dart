@@ -592,6 +592,8 @@ class _ErrLowering {
         throw CompileError('${c._calledName(n)} returns ${r.all.length} values, which only ($names) = ... takes');
       }
       n.args.add(_temp(r.all.first.$1));
+    } else if (n is ExistsNode && _isErr(n.expr)) {
+      throw CompileError('an error is always there, and may be no error: use e.failed() or e.ok(), not e.exists()');
     } else if (n is BinaryOpNode && n.op == '=') {
       _rejectFieldChange(n.left);
       if (_isErr(n.left)) throw CompileError('an error is given to a variable in a statement of its own');

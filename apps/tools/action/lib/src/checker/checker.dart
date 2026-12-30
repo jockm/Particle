@@ -73,8 +73,12 @@ class ParamSig {
   const ParamSig(this.type, this.isPtr, this.isOpen, [this.isRefArray = false, this.openRank = 1]);
 
   /// The call slots the argument takes: an open array's address and one
-  /// length per dimension.
-  int get slots => isOpen ? 1 + openRank : 1;
+  /// length per dimension; two for a 64-bit number, the low word first.
+  int get slots => isOpen
+      ? 1 + openRank
+      : !isPtr && (type == 'u64' || type == 's64')
+          ? 2
+          : 1;
 }
 
 /// Function signature: return type (a name or a tuple list), whether it
@@ -956,7 +960,7 @@ class Checker {
             }
             final fAlign = structs.containsKey(fType) && !fPtr && !f.isRefArray
                 ? structs[fType]!.align
-                : target.alignOf(math.min(elemSz, 8));
+                : target.alignOf(math.min(elemSz, fPtr || f.isRefArray ? target.pointerSize : 8));
             if (fAlign > recordAlign) recordAlign = fAlign;
             offset = alignUp(offset, fAlign);
             // A field of an interface is where the table says, and its

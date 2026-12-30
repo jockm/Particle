@@ -98,7 +98,7 @@ extension _ExprRules on Checker {
       return true;
     }
     if (arg is UnaryOpNode && (arg.op == '-' || arg.op == '~')) {
-      return _isLeafArg(arg.operand);
+      return !_is64Operand(arg) && _isLeafArg(arg.operand);
     }
     return false;
   }
@@ -116,7 +116,7 @@ extension _ExprRules on Checker {
         const ['+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>'].contains(expr.op)) {
       return _isSignedOperand(expr.left) || _isSignedOperand(expr.right);
     }
-    if (expr is UnaryOpNode && expr.op == '-') {
+    if (expr is UnaryOpNode && (expr.op == '-' || expr.op == '~')) {
       return _isSignedOperand(expr.operand);
     }
     final (t, _) = _getExprType(expr);

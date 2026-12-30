@@ -702,9 +702,12 @@ extension _LlvmFunctions on LlvmGen {
   }
 
   /// With bounds checks on: exits with 15 unless [idx] < [len] (unsigned).
-  void _boundsCheck(_V idx, _V len, String what) {
+  /// [wide]: the index is a 64-bit number, and one past 32 bits is taken as
+  /// the largest that fits, which is past the end of every array.
+  void _boundsCheck(_V idx, _V len, String what, {bool wide = false}) {
     if (!boundsCheck) return;
-    final i = _conv(idx, 'i32');
+    var i = _conv(idx, 'i32');
+    if (wide) i = _V(_val('select i1 ${_val('icmp ugt i64 ${idx.v}, 4294967295')}, i32 -1, i32 ${i.v}'), 'i32');
     final l = _conv(len, 'i32');
     final ok = _val('icmp ult i32 ${i.v}, ${l.v}');
     _failUnless(ok, 'index',

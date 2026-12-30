@@ -67,6 +67,12 @@ class CodeGen extends Checker {
   /// stack are left there, on top, for it to take (AT-723).
   bool _keepStackResults = false;
 
+  /// Whether anything calls lib/int64.asm (int64.dart).
+  bool _uses64Routines = false;
+
+  /// The exact value of each case, by its label.
+  final Map<String, BigInt> _caseValues = {};
+
   /// The values kept by [_hold]: the stack offset of each.
   final Map<AstNode, int> heldAt = Map.identity();
   List<int> savedRegs = [];
@@ -543,6 +549,8 @@ class CodeGen extends Checker {
               ? 1
               : (['u16', 's16'].contains(gT)
                   ? 2
+                  : _isWide(gT, d.isPtr)
+                  ? 8
                   : (structs.containsKey(gT) && !d.isPtr ? structs[gT]!.size : 4));
           var totalElems = 1;
           for (final dm in dims) {
@@ -563,7 +571,11 @@ class CodeGen extends Checker {
             }
             continue;
           }
-          if (fnTypes.containsKey(cleanT) && !d.isPtr && init is VarAccessNode) {
+          if (_isWide(cleanT, d.isPtr)) {
+            final v = (init == null ? BigInt.zero : _constExact(init).value).toUnsigned(64);
+            emit('.word   0x${(v & _mask32).toRadixString(16).padLeft(8, '0').toUpperCase()}', 'The low word');
+            emit('.word   0x${(v >> 32).toRadixString(16).padLeft(8, '0').toUpperCase()}', 'The high word');
+          } else if (fnTypes.containsKey(cleanT) && !d.isPtr && init is VarAccessNode) {
             emit('.word   _${init.name}', "Function '${sourceName(init.name)}'");
           } else if (init is IntLitNode) {
             emit('.word   ${init.val}');
@@ -615,6 +627,9 @@ class CodeGen extends Checker {
       final data = asm.sublist(dataStart);
       asm.removeRange(dataStart, asm.length);
       asm.insertAll(functionStarts.lastWhere((at) => at <= dataStart ~/ 2), data);
+    }
+    if (_uses64Routines) {
+      asm.add('.include "lib/int64.asm"\n');
     }
     if (!_pic) {
       asm.add(
@@ -768,7 +783,8 @@ class CodeGen extends Checker {
             d);
         continue;
       }
-      if (next + 4 > _fastEnd) {
+      final bytes = _isWide(d.typeName, d.isPtr) ? 8 : 4;
+      if (next + bytes > _fastEnd) {
         note(
             NoteSeverity.warning,
             "fast global '$shown' is placed in ordinary memory: the zero page "
@@ -777,7 +793,7 @@ class CodeGen extends Checker {
         continue;
       }
       fastAddrs[d.name] = next;
-      next += 4;
+      next += bytes;
     }
   }
 
@@ -788,6 +804,10 @@ class CodeGen extends Checker {
     if (init == null) return null;
     if (fnTypes.containsKey(cleanName(d.typeName)) && !d.isPtr && init is VarAccessNode) {
       return init.name;
+    }
+    if (_isWide(d.typeName, d.isPtr)) {
+      final v = _constExact(init).value;
+      return v == BigInt.zero ? null : v;
     }
     final v = init is IntLitNode ? init.val : _evalConstExpr(init);
     return v == 0 ? null : v;
@@ -800,6 +820,14 @@ class CodeGen extends Checker {
       if (at == null) continue;
       final v = _fastStartingValue(d);
       if (v == null) continue;
+      if (v is BigInt) {
+        _const64(v, 1, 2);
+        emitImmediate(14, at);
+        emit('ST32    (R14), R1', "fast '${sourceName(d.name)}' starts at $v");
+        emit('ADD     R14, 4');
+        emit('ST32    (R14), R2');
+        continue;
+      }
       if (v is String) {
         emit('LOAD32  R1, _$v', "Function '${sourceName(v)}'");
       } else {
@@ -1038,6 +1066,8 @@ class CodeGen extends Checker {
           ? 1
           : (['u16', 's16'].contains(cleanT)
               ? 2
+              : _isWide(cleanT, d.isPtr)
+              ? 8
               : (structs.containsKey(cleanT) && !d.isPtr ? structs[cleanT]!.size : 4));
       var total = elemSz;
       for (final dm in dims) {
@@ -1048,7 +1078,7 @@ class CodeGen extends Checker {
     if (structs.containsKey(cleanT) && !d.isPtr && !_globalRefs.contains(d.name)) {
       return init == null ? (structs[cleanT]!.size + 3) ~/ 4 : null;
     }
-    if (init == null || (init is IntLitNode && init.val == 0)) return 1;
+    if (init == null || (init is IntLitNode && init.val == 0)) return _isWide(cleanT, d.isPtr) ? 2 : 1;
     return null;
   }
 
@@ -1865,6 +1895,9 @@ class CodeGen extends Checker {
       } else if (regLocals.containsKey(pName)) {
         emit('LD      R${regLocals[pName]}, R$rIdx', "Param '$pName' in R${regLocals[pName]}");
         rIdx++;
+      } else if (_isWide(pType, pPtr)) {
+        _bindParam64(rIdx, pName);
+        rIdx += 2;
       } else {
         _bindParamSlot(rIdx, pName, "Spill param '$pName'");
         rIdx++;
@@ -1989,7 +2022,8 @@ class CodeGen extends Checker {
       } else {
         node.val = _evalConstExpr(e);
       }
-      node.label = newLabel('case_${node.val}');
+      node.label = newLabel('case_${node.val! < 0 ? _bits32(BigInt.from(node.val!)) : node.val}');
+      _caseValues[node.label!] = _constExact(e).value;
       cases.add((node.val!, node.label!));
       ordered.add(node.label!);
     } else if (node is DefaultLabelNode) {

@@ -50,7 +50,7 @@ extension _LlvmExpressions on LlvmGen {
       }
     }
     if (expr is ConvertNode) return _genConvert(expr);
-    if (expr is IntLitNode) return _const(BigInt.from(expr.val));
+    if (expr is IntLitNode) return _const(expr.exact);
     if (expr is CallNode && expr.name == copyFromName) return _genCopyFrom(expr);
     if (expr is HeapAllocNode) {
       final p = _calloc('i64 ${structSize(cleanName(expr.typeName))}');
@@ -274,17 +274,18 @@ extension _LlvmExpressions on LlvmGen {
     for (var d = 0; d < idxList.length; d++) {
       final iv = _expr(idxList[d]);
       final i64 = _conv(iv.isPtr ? _conv(iv, 'i64') : iv, 'i64').v;
+      final wide = !iv.isPtr && iv.ty == 'i64';
       final what = baseName ?? (baseNode is MemberAccessNode ? baseNode.member : 'array');
       if (d == 0 && (isOpen || heap)) {
         _V len = isOpen
             ? _load(_slots[lenName(baseName)]!, 'u32', false)
             : _headerLen(base);
         if (isWrite && isString && !isOpen && !refElems) len = _V(_val('sub i32 ${len.v}, 1'), 'i32');
-        _boundsCheck(_V(i64, 'i64'), _conv(len, 'i64'), what);
+        _boundsCheck(_V(i64, 'i64'), _conv(len, 'i64'), what, wide: wide);
       } else if (d < dims.length) {
         var bnd = dims[d];
         if (isWrite && isString && !refElems && d == idxList.length - 1) bnd = bnd - 1 > 0 ? bnd - 1 : 0;
-        _boundsCheck(_V(i64, 'i64'), _V('$bnd', 'i64'), what);
+        _boundsCheck(_V(i64, 'i64'), _V('$bnd', 'i64'), what, wide: wide);
       }
       if (flat == null) {
         flat = i64;
@@ -325,7 +326,7 @@ extension _LlvmExpressions on LlvmGen {
       final i64 = _conv(iv.isPtr ? _conv(iv, 'i64') : iv, 'i64').v;
       var len = _openLen(name, d);
       if (isWrite && isString && d == rank - 1) len = _V(_val('sub i32 ${len.v}, 1'), 'i32');
-      _boundsCheck(_V(i64, 'i64'), _conv(len, 'i64'), name);
+      _boundsCheck(_V(i64, 'i64'), _conv(len, 'i64'), name, wide: !iv.isPtr && iv.ty == 'i64');
       if (flat == null) {
         flat = i64;
       } else {
@@ -1189,8 +1190,8 @@ extension _LlvmExpressions on LlvmGen {
     }
     if (_isFixedStringField(arg)) return ['ptr ${_lvalue(arg).$1}'];
     final ty = _regTy(p.type, p.isPtr);
-    var v = _conv(_expr(arg), ty);
-    if (cleanName(p.type) == 'bool' && !p.isPtr) v = _fromBool(_truth(v));
+    final raw = _expr(arg);
+    final v = cleanName(p.type) == 'bool' && !p.isPtr ? _fromBool(_truth(raw)) : _conv(raw, ty);
     return ['$ty ${v.v}'];
   }
 
