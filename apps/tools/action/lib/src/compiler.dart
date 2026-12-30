@@ -51,6 +51,7 @@
 //     llvm_expr.dart     expressions
 //     llvm_debug.dart    DWARF debug information
 
+import 'dart:io' show Directory;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -99,6 +100,7 @@ part 'particle/expressions.dart';
 part 'particle/int64.dart';
 part 'particle/float32.dart';
 part 'particle/const_emit.dart';
+part 'particle/debug_lines.dart';
 part 'particle/ref_traps.dart';
 part 'particle/reg_locals.dart';
 part 'particle/bounds_facts.dart';

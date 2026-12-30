@@ -493,6 +493,7 @@ extension _Int64 on CodeGen {
   /// rules are those of [_genSteppedFor]: a pass follows only when the whole
   /// step fits before the end, so the variable never wraps.
   void _genFor64(ForRangeNode stmt, String lblEnd) {
+    final loopLine = _debugAt;
     final v = VarAccessNode(stmt.varName)..loc = stmt.loc;
     final end = VarAccessNode(loopEndName(stmt.varName))..loc = stmt.loc;
     void set(VarAccessNode to, AstNode value) {
@@ -533,6 +534,7 @@ extension _Int64 on CodeGen {
       emit('JUMP    $lblNext', 'The test and the step are below the body');
       body();
       emitLabel(lblNext);
+      _debugGoOn(loopLine);
       _genCondJump(BinaryOpNode('>=', v, end), lblEnd);
       _genCondJump(BinaryOpNode('>=', left(v, end), step), lblEnd);
       move();
@@ -542,6 +544,7 @@ extension _Int64 on CodeGen {
       emit('JUMP    $lblTest', 'The test is below the body');
       body();
       emitLabel(lblNext);
+      _debugGoOn(loopLine);
       move();
       emitLabel(lblTest);
       _genCondJumpTrue(BinaryOpNode('<', v, end), lblBody);
@@ -549,6 +552,7 @@ extension _Int64 on CodeGen {
       _genCondJump(BinaryOpNode('<', v, end), lblEnd);
       body();
       emitLabel(lblNext);
+      _debugGoOn(loopLine);
       if (_writes(stmt.body, stmt.varName)) _genCondJump(BinaryOpNode('<', v, end), lblEnd);
       _genCondJump(BinaryOpNode('>', left(end, v), step), lblEnd);
       move();

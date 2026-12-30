@@ -56,6 +56,7 @@ particleman-help:
 	@echo "  make test-std               - The tests of lib/std, on bare Particle and on this computer"
 	@echo "  make test-std-particleman   - The same tests as ParticleMan programs in psim (THINSRV=...)"
 	@echo "  make test-f32               - f32 with the routines of lib/float32.asm and with the FPU"
+	@echo "  make test-p4db              - p4db on Action source: breakpoints and steps by line, the calls, the source"
 	@echo "  make test-particleman-abi   - Check the ABI constants: generator tests, files current, Action and pasm values"
 	@echo "  make test-particleman-stub  - Phase 2: the image packer, the worker stub, and programs built with --type program"
 	@echo "  make test-particleman-modules - Phase 3: mini programs built with --type module, linked and run at two addresses"
@@ -1478,7 +1479,7 @@ test-particleman-hdl-unit:
 # Action's standard library: the tests of the packages in lib/std
 # ------------------------------------------------------------------------------
 
-.PHONY: test-std test-std-particleman test-f32
+.PHONY: test-std test-std-particleman test-f32 test-p4db
 test-std: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
 	@echo "==> Testing lib/std on Particle (psim)..."
 	@$(ACTION_BIN) test --target particle './lib/std/...'
@@ -1512,6 +1513,17 @@ test-f32: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
 	@$(ACTION_BIN) test --target particle --float hard './lib/std/...'
 	@$(DOT_CLEAN_CMD)
 	@echo "[PASS] f32 with the routines and with the FPU"
+
+# p4db, psim's debugger, on Action source (AT 6b.1): what it answers in the
+# sessions beside debug_test.py
+P4DB_TEST_DIR := apps/tools/psim/test/debug
+
+test-p4db: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM)
+	@echo "==> Debugging Action programs in p4db..."
+	@$(PYTHON) $(P4DB_TEST_DIR)/debug_test.py $(ACTION_BIN) $(PSIM) $(BUILD_DIR)/p4db \
+		|| { echo "[FAIL] p4db"; exit 1; }
+	@$(DOT_CLEAN_CMD)
+	@echo "[PASS] p4db shows Action programs as it must"
 
 # The same tests on ParticleMan (AT-769): each package's tests are a ParticleMan
 # program, which exec_program.py runs in psim, with a thinsrv for its files.

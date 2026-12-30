@@ -97,6 +97,10 @@ const int mboxBroadcast = 0xFF;
 
 class ParticleCore {
   final int memSize;
+
+  /// The file of its program and where it was loaded, in a cluster (p4db
+  /// finds the debug information beside it).
+  (String, int)? loadedFrom;
   late final Uint8List mem;
   final ByteData byteData;
 

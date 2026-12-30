@@ -15,11 +15,12 @@ In psim's debugger p4db, a program is stopped at a line of its Action source, st
 - Questions: the Road to Action Tools' continue at AT-776, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [ ] AT-773 to AT-775 answered
-- [ ] The compiler writes the lines; `pasm` and `pm_image.py` keep them in a debug section
-- [ ] p4db: a breakpoint at a line or a function, a step by line, into and out of a function, the source, the calls
-- [ ] A test like `make lldb-tests`; programs without debug information are unchanged
-- [ ] The guide and the simulator's document
+- [x] AT-773 to AT-775 answered
+- [x] The compiler writes the lines; `pasm` and `pm_image.py` keep them in a debug section
+- [x] p4db: a breakpoint at a line or a function, a step by line, into and out of a function, the source, the calls
+- [x] `make test-p4db`; programs without debug information are unchanged
+- [x] The guide, the simulator's and pasm's documents, contracts.md
+- [ ] The tests on the Mac
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

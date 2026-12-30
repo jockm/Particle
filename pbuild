@@ -73,7 +73,9 @@ Options:
                          library checked against the driver interface) or os
                          (PARTICLE.OS for StubOS, at 0x2000)
       --sim              Run psim simulator after successful build
-      --debug            Pass --debug to psim when running with --sim
+      --debug            A debug build of an Action program: with debug information
+                         (<output>.dbg) and without optimisations. With --sim,
+                         in psim's debugger, p4db
       --base <addr>      Pass --base <addr> to psim when running with --sim
       --no-exit-on-reset Pass --no-exit-on-reset to psim when running with --sim
       --symbols <file>   Write the assembler's symbols to <file> (pasm --symbols)
@@ -96,6 +98,7 @@ SOURCES=()
 OUTPUT=""
 FORMAT="bin"
 SYMBOLS=()
+DEBUG_INFO=()
 VERBOSE=0
 RUN_SIM=0
 SIM_DEBUG=0
@@ -205,6 +208,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --debug)
             SIM_DEBUG=1
+            ACT16_FLAGS+=("--debug")
             shift
             ;;
         --no-exit-on-reset)
@@ -282,6 +286,11 @@ if [ -z "$OUTPUT" ]; then
     OUTPUT="build/${STEM}.${FORMAT}"
 fi
 
+# pasm writes the debug information that the compiler gives it (--debug)
+if [ "$SIM_DEBUG" -eq 1 ] && [ "${#ACT_INPUTS[@]}" -gt 0 ]; then
+    DEBUG_INFO=("--debug-info" "${OUTPUT%.*}.dbg")
+fi
+
 OUTPUT_DIR="$(dirname "$OUTPUT")"
 if [ -n "$OUTPUT_DIR" ]; then
     mkdir -p "$OUTPUT_DIR"
@@ -335,15 +344,22 @@ if [ "${#ACT_INPUTS[@]}" -gt 0 ] && grep -qE '^[[:space:]]*network[[:space:]]+[A
         CORE_OUT="${NET_STEM}.core${core}.${FORMAT}"
         run_step "Compiling Action: ${ACT_INPUTS[*]}, core $core -> $CORE_ASM" "$ACTION" "${ACT_INPUTS[@]}" --core "$core" -o "$CORE_ASM" ${INCLUDES[@]+"${INCLUDES[@]}"} ${ACT16_FLAGS[@]+"${ACT16_FLAGS[@]}"} ${DEFINES[@]+"${DEFINES[@]}"} "${TARGET_DEFINES[@]}"
         run_step "Linting: $CORE_ASM" "${CMD_PASM_LINT[@]}" "$CORE_ASM" ${INCLUDES[@]+"${INCLUDES[@]}"}
-        run_step "Assembling: $CORE_ASM -> $CORE_OUT" "${CMD_PASM[@]}" "$CORE_ASM" ${INCLUDES[@]+"${INCLUDES[@]}"} -o "$CORE_OUT" --format "$FORMAT" ${DEFINES[@]+"${DEFINES[@]}"}
+        if [ "$SIM_DEBUG" -eq 1 ]; then
+            DEBUG_INFO=("--debug-info" "${CORE_OUT%.*}.dbg")
+        fi
+        run_step "Assembling: $CORE_ASM -> $CORE_OUT" "${CMD_PASM[@]}" "$CORE_ASM" ${INCLUDES[@]+"${INCLUDES[@]}"} -o "$CORE_OUT" --format "$FORMAT" ${DEFINES[@]+"${DEFINES[@]}"} ${DEBUG_INFO[@]+"${DEBUG_INFO[@]}"}
     done
     if [ "$VERBOSE" -eq 1 ]; then
         echo "==> [pbuild] Built cores ${NET_CORES[*]} and $CLUSTER"
     fi
     if [ "$RUN_SIM" -eq 1 ]; then
         sim_status=0
+        NET_ARGS=()
+        if [ "$SIM_DEBUG" -eq 1 ]; then
+            NET_ARGS=("--debug")
+        fi
         PSIM_ABS="$(cd "$(dirname "${PSIM_CMD[0]}")" && pwd)/$(basename "${PSIM_CMD[0]}")"
-        (cd "$(dirname "$CLUSTER")" && "$PSIM_ABS" -C "$(basename "$CLUSTER")") || sim_status=$?
+        (cd "$(dirname "$CLUSTER")" && "$PSIM_ABS" -C "$(basename "$CLUSTER")" ${NET_ARGS[@]+"${NET_ARGS[@]}"}) || sim_status=$?
         exit "$sim_status"
     fi
     exit 0
@@ -374,7 +390,7 @@ for src in "${ASM_SOURCES[@]}"; do
 done
 
 # 3. Assemble step (pass all ASM sources to pasm)
-run_step "Assembling: ${ASM_SOURCES[*]} -> $OUTPUT" "${CMD_PASM[@]}" "${ASM_SOURCES[@]}" ${INCLUDES[@]+"${INCLUDES[@]}"} -o "$OUTPUT" --format "$FORMAT" ${DEFINES[@]+"${DEFINES[@]}"} ${SYMBOLS[@]+"${SYMBOLS[@]}"}
+run_step "Assembling: ${ASM_SOURCES[*]} -> $OUTPUT" "${CMD_PASM[@]}" "${ASM_SOURCES[@]}" ${INCLUDES[@]+"${INCLUDES[@]}"} -o "$OUTPUT" --format "$FORMAT" ${DEFINES[@]+"${DEFINES[@]}"} ${SYMBOLS[@]+"${SYMBOLS[@]}"} ${DEBUG_INFO[@]+"${DEBUG_INFO[@]}"}
 
 
 if [ "$VERBOSE" -eq 1 ]; then

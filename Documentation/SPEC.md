@@ -264,7 +264,8 @@ Use these instead of calling `action`, `pasm` or `psim` directly.
 | `--no-bounds-check`, `--no-reference-check` | Drop Action's checks (on by default) |
 | `--stack-top <addr>` | Initial SP for an Action program (default `0x00010000`) |
 | `--symbols <file>` | Write pasm's symbols |
-| `--sim` (`--debug`, `--base <addr>`, `--no-exit-on-reset`) | Run psim after the build |
+| `--sim` (`--base <addr>`, `--no-exit-on-reset`) | Run psim after the build |
+| `--debug` | A debug build: `NAME.dbg` for p4db, and no optimisations; with `--sim`, in p4db |
 
 ```
 ./llbuild [options] <files...> [-O0..-O3|-Os] [-g|-g0] [--emit-llvm] [--run | --debug] [-- args]
@@ -288,7 +289,7 @@ A package's tests in Action are `void testName(testing.T t)` in its `_test.act` 
 - **Main `local.mk` variables:** `THINSRV`, `PM_BOOT_FILES`; tools `DART`, `PYTHON`, `VERILATOR`, `YOSYS`, `ECPPACK`, `OPENFPGALOADER`, `SV2V`; the Pano G2 `PANO_HOST`, `PANO_ISE`, `PANO_DIR`, `PANO_PORT`, `PANO_JTAG_POS`; Parcore's console `PMON_PORT`.
 - **Make targets:**
   - **Tools:** `make tools`, `make llvm-tools`, `make pmon`.
-  - **Particle and Parcore:** `make test-particle`, `make test-particle-isa`, `make test-parcore`, `make test-sim`, `make compiler-tests`, `make llvm-tests`, `make lldb-tests`, `make bench-action`, `make test-csp`, `make test-std` (the tests of `lib/std`; `make test-f32` those of `f32`, soft and hard; `make test-std-particleman THINSRV=...` runs them on ParticleMan).
+  - **Particle and Parcore:** `make test-particle`, `make test-particle-isa`, `make test-parcore`, `make test-sim`, `make compiler-tests`, `make llvm-tests`, `make lldb-tests`, `make bench-action`, `make test-csp`, `make test-std` (the tests of `lib/std`; `make test-f32` those of `f32`, soft and hard; `make test-p4db` p4db on Action source; `make test-std-particleman THINSRV=...` runs them on ParticleMan).
   - **ParticleMan software:** `make test-particleman`, `make test-particleman-shell`, `make test-particleman-prog-run`, `make test-particleman-kernel`, `make particleman-abi`.
   - **ParticleMan hardware:** `make test-particleman-hdl-unit` (ROHD tests), `make test-particleman-hdl` and `make test-particleman-hdl-ddr` (the kernel test in Verilator: on block RAM with 3 workers, and the full system on DDR2 with 8), `make test-particleman-hdl-shell` (that system booting the shell over its Ethernet, with answers lost, in Verilator), `make particleman-cache-synth` (sizes, XST in the VM).
   - **Pano G2:** `make particleman-mig` (MIG's controllers), `make particleman-pano` (`PM_PANO_DDR=1` for DDR2, `PM_PANO_WORKERS=8` for the full system, `PM_PANO_TRACE=1` for the bring-up traces), `make particleman-pano-tree` (the board's boot tree, `build/panog2/boot_tree`, for `thinsrv_lan.toml`), `make pano-prog`, `make pano-term`, `make pano-vm-check`. A failed build brings its reports back to `build/panog2`.

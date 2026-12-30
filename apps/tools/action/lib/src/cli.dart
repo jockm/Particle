@@ -30,7 +30,7 @@ const String usageLine =
     'usage: $toolName [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR] [-fbounds-check]\n'
     '              [-fno-bounds-check] [-freference-check] [-fno-reference-check]\n'
     '              [--stack-top ADDR] [--type KIND] [--core N] [--cluster FILE]\n'
-    '              [--process NAME] [--float soft|hard]\n'
+    '              [--process NAME] [--float soft|hard] [--debug]\n'
     '              sources [sources ...]\n'
     '       $toolName --fetch | --vendor | --verify\n'
     '       $toolName <command> [arguments]   (see $toolName help)';
@@ -70,6 +70,8 @@ options:
                         header and no vector table
   --float soft|hard     f32 with the routines of lib/float32.asm (soft, the
                         default), or with the core's FPU (hard)
+  --debug               Debug information (.debug lines, for pasm --debug-info),
+                        and no optimisations
   --core N              For a program with a network: build core N's image,
                         its process and its channel ends
   --cluster FILE        For a program with a network: write the psim cluster
@@ -152,6 +154,9 @@ class CliArgs {
 
   /// --float=soft|hard (default: soft)
   bool hardFloat = false;
+
+  /// --debug: debug information, and no optimisations
+  bool debug = false;
 
   /// `--fetch`, `--vendor` or `--verify`, when given: work on the modules
   /// instead of compiling
@@ -258,6 +263,8 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
       a.optimize = false;
     } else if (arg == '-O' || arg == '-O1') {
       a.optimize = true;
+    } else if (!llvm && arg == '--debug') {
+      a.debug = true;
     } else if (arg == '-freference-check') {
       a.referenceCheck = true;
     } else if (arg == '-fno-reference-check') {
@@ -373,7 +380,8 @@ int runCli(List<String> argv, {bool llvm = false}) {
       type: args.type ?? outputTypes.first,
       core: args.core,
       process: args.process,
-      hardFloat: args.hardFloat);
+      hardFloat: args.hardFloat,
+      debug: args.debug);
   try {
     final code = llvm
         ? compileLlvm(args.sources, notes: notes, options: options, debugInfo: args.debugInfo)

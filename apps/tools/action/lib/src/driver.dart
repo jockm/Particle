@@ -90,10 +90,15 @@ class CompileOptions {
       this.cluster,
       this.process,
       this.hardFloat = false,
+      this.debug = false,
       this.tests});
 
   /// Emit XTRA FPU32 instructions instead of lib/float32.asm calls.
   final bool hardFloat;
+
+  /// `--debug`: with debug information (the debug build of AT-773), and
+  /// without optimisations.
+  final bool debug;
 
   /// The package whose tests the program runs (`action test`): its test files
   /// are part of the build.
@@ -131,6 +136,8 @@ class CompileOptions {
       core: core,
       cluster: cluster,
       process: process,
+      hardFloat: hardFloat,
+      debug: debug,
       tests: tests);
 }
 
@@ -685,7 +692,8 @@ String compile(List<String> sources,
       stackTop: options.stackTop,
       type: options.type,
       imageName: imageName)
-    ..optimize = options.optimize
+    ..optimize = options.optimize && !options.debug
+    ..debug = options.debug
     ..hardFloat = options.hardFloat;
   if (exportsPath != null) {
     cg.previousExports = exportsFile?.names;

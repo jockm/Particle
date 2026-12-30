@@ -9,8 +9,10 @@ import "dart:typed_data";
 import "../lib/cluster.dart";
 import "../lib/console_input.dart";
 import "../lib/core.dart";
+import "../lib/debug_info.dart";
 import "../lib/fpu32.dart";
 import "../lib/line_reader.dart";
+import "../lib/source_debug.dart";
 
 int? parseNum(String s) {
   final clean = s.trim();
@@ -39,6 +41,19 @@ class Debugger {
   late final List<Set<int>> breakpointsOf = [for (final _ in cores) <int>{}];
   Set<int> get breakpoints => breakpointsOf[focus];
   final LineReader reader = LineReader();
+
+  /// Each core as Action source, where a program has debug information
+  /// (action --debug).
+  late final List<SourceView> views = [for (final c in cores) SourceView(c)];
+  SourceView get view => views[focus];
+
+  /// The breakpoints with a number, those set by `break`.
+  final _numbered = <int, ({int core, String shown, List<int> at})>{};
+  var _nextNumber = 1;
+
+  /// Where `list` goes on.
+  String? _listFile;
+  int _listNext = 1;
 
   Debugger(ParticleCore core, {this.maxCycles = 10000000})
       : cores = [core],
@@ -127,16 +142,236 @@ class Debugger {
     }
   }
 
+  /// Says where the selected core is, and shows the line.
+  void showPlace() {
+    final l = view.lineAt(core.pc);
+    stdout.writeln("${cluster == null ? "" : "${names[focus]}: "}${view.describe(core.pc)}");
+    if (l == null) return;
+    final text = SourceView.sourceLine(l.file, l.line);
+    if (text != null) stdout.writeln("${l.line.toString().padLeft(5)}  $text".trimRight());
+    _listFile = l.file;
+    _listNext = l.line > 5 ? l.line - 5 : 1;
+  }
+
+  /// Runs until [done] says so for the selected core, a breakpoint, or the
+  /// end; says what stopped it. True when it was [done].
+  bool _runUntil(bool Function() done) {
+    // The first instruction runs even at a breakpoint, so it moves on
+    var first = true;
+    while (!_allHalted && _cycles < maxCycles) {
+      if (!first) {
+        final at = _atBreakpoint();
+        if (at != null) {
+          focus = at;
+          if (!view.hasSource || view.lineAt(core.pc) == null) {
+            stdout.writeln("Breakpoint hit at 0x${_hex(core.pc)}${cluster == null ? "" : " on ${names[at]}"}");
+          } else {
+            final n = _numbered.entries.where((e) => e.value.core == at && e.value.at.contains(core.pc)).map((e) => e.key);
+            stdout.writeln("Breakpoint${n.isEmpty ? "" : " ${n.first}"}");
+            showPlace();
+          }
+          return false;
+        }
+        if (done()) {
+          showPlace();
+          return true;
+        }
+      }
+      first = false;
+      _stepOnce();
+      if (cluster != null && cluster!.deadlocked) {
+        stdout.writeln("Deadlock: every running core is waiting on an empty FIFO:");
+        for (final w in cluster!.waiting) {
+          stdout.writeln("  $w");
+        }
+        return false;
+      }
+      if (cluster != null && core.halted && !_allHalted) {
+        // The selected core has ended; `continue` goes on with the others
+        if (!identical(done, _never)) {
+          stdout.writeln("${names[focus]} has ended, at 0x${_hex(core.pc)}.");
+          return false;
+        }
+      }
+    }
+    if (_allHalted) {
+      stdout.writeln("Program terminated cleanly at PC: 0x${_hex(core.pc)} in $_cycles cycles.");
+    } else {
+      stdout.writeln("Halted at 0x${_hex(core.pc)} after $_cycles cycles.");
+    }
+    return false;
+  }
+
+  static bool _never() => false;
+
+  void _step(StepKind kind, int count) {
+    if (core.halted) stdout.writeln("The program has ended.");
+    for (var i = 0; i < count && !core.halted; i++) {
+      final start = view.start();
+      if (kind == StepKind.out && start.returnTo == 0 && !start.inline) {
+        stdout.writeln("Nothing called ${view.functionAt(core.pc)?.name ?? "this code"}.");
+        return;
+      }
+      if (!_runUntil(() => view.ends(kind, start))) return;
+    }
+  }
+
+  /// `break FILE:LINE`, `break LINE`, `break FUNCTION` or `break 0xADDRESS`
+  void _break(String what) {
+    final (at, shown) = _places(what);
+    if (at.isEmpty) {
+      stdout.writeln(shown);
+      return;
+    }
+    final n = _nextNumber++;
+    _numbered[n] = (core: focus, shown: shown, at: at);
+    breakpoints.addAll(at);
+    stdout.writeln("Breakpoint $n at $shown");
+  }
+
+  /// The addresses that [what] means and how to show them, or none and why.
+  (List<int>, String) _places(String what) {
+    if (what.startsWith("0x") || what.startsWith("0X")) {
+      final a = parseNum(what);
+      return a == null ? (const [], "'$what' is not an address.") : ([a], "0x${_hex(a)} (${view.describe(a)})");
+    }
+    final colon = what.lastIndexOf(":");
+    final line = int.tryParse(what.substring(colon + 1));
+    if (line != null) {
+      final file = colon < 0 ? view.lineAt(core.pc)?.file ?? _listFile ?? view.mainFile : what.substring(0, colon);
+      if (file == null) return (const [], "Which file? Write FILE.act:$line, or go to a line first.");
+      final files = {for (final p in view.programs) ...p.filesNamed(file)};
+      if (files.isEmpty) return (const [], "No file of this program is named '$file'.");
+      if (files.length > 1) return (const [], "'$file' is ${files.join(" or ")}: write more of the path.");
+      final at = <int>[];
+      var found = line;
+      for (final p in view.programs) {
+        final (a, l) = p.placesOf(files.single, line);
+        if (a.isNotEmpty) found = l;
+        at.addAll(a);
+      }
+      if (at.isEmpty) return (const [], "There is no code at or after line $line of ${files.single}.");
+      return (at, "${files.single}:$found${found == line ? "" : " (line $line has no code)"}${at.length == 1 ? "" : ", in ${at.length} places"}");
+    }
+    final at = [for (final p in view.programs) ...p.placesOfFunction(what)];
+    if (at.isEmpty) return (const [], "There is no function '$what' in this program.");
+    final l = view.lineAt(at.first);
+    return (at, "$what${l == null ? "" : ", ${l.file}:${l.line}"}");
+  }
+
+  /// `list`, `list LINE`, `list FILE:LINE` or `list FUNCTION`: ten lines
+  void _list(String? what) {
+    _listFile ??= view.mainFile;
+    if (what != null) {
+      final (at, why) = _places(what);
+      final l = at.isEmpty ? null : view.lineAt(at.first);
+      if (l == null) {
+        stdout.writeln(why);
+        return;
+      }
+      _listFile = l.file;
+      _listNext = l.line > 5 ? l.line - 5 : 1;
+    }
+    final file = _listFile;
+    if (file == null) {
+      stdout.writeln("Which file? Write list FILE.act:LINE or list FUNCTION, or go to a line first.");
+      return;
+    }
+    if (SourceView.sourceLine(file, 1) == null) {
+      stdout.writeln("$file can't be read from this folder.");
+      return;
+    }
+    final here = view.lineAt(core.pc);
+    var shown = 0;
+    while (shown < 10) {
+      final text = SourceView.sourceLine(file, _listNext);
+      if (text == null) break;
+      final mark = here != null && here.file == file && here.line == _listNext ? ">" : " ";
+      stdout.writeln("$mark${_listNext.toString().padLeft(4)}  $text".trimRight());
+      _listNext++;
+      shown++;
+    }
+    if (shown == 0) stdout.writeln("That was the end of $file.");
+  }
+
+  void _calls() {
+    final calls = view.calls();
+    if (calls.isEmpty) stdout.writeln("The core is at ${view.describe(core.pc)}.");
+    if (calls.isNotEmpty && view.functionAt(core.pc) == null) stdout.writeln("     0x${_hex(core.pc)}, in assembly, called by");
+    for (var i = 0; i < calls.length; i++) {
+      final f = calls[i];
+      stdout.writeln("${i.toString().padLeft(3)}  ${f.function.name} at ${f.line == null ? "its start" : "${f.line!.file ?? "?"}:${f.line!.line}"}");
+    }
+  }
+
+  /// The commands for a program with debug information (AT-774); false when
+  /// [cmd] is none of them.
+  bool _sourceCommand(String cmd, List<String> args) {
+    int count() => args.isEmpty ? 1 : int.tryParse(args[0]) ?? 1;
+    switch (cmd) {
+      case "step" || "s":
+        _step(StepKind.step, count());
+      case "next" || "n":
+        _step(StepKind.next, count());
+      case "out" || "o":
+        _step(StepKind.out, 1);
+      case "continue" || "c":
+        _runUntil(_never);
+      case "break" || "b":
+        if (args.isEmpty) {
+          if (_numbered.isEmpty) stdout.writeln("There are no breakpoints: break FILE.act:LINE, break FUNCTION");
+          for (final e in _numbered.entries) {
+            stdout.writeln("${e.key.toString().padLeft(3)}  ${cluster == null ? "" : "${names[e.value.core]}: "}${e.value.shown}");
+          }
+        } else {
+          _break(args[0]);
+        }
+      case "delete":
+        final which = args.isEmpty ? _numbered.keys.toList() : [int.tryParse(args[0]) ?? 0];
+        for (final n in which) {
+          final gone = _numbered.remove(n);
+          if (gone == null) {
+            stdout.writeln("There is no breakpoint $n.");
+            continue;
+          }
+          for (final a in gone.at) {
+            if (!_numbered.values.any((b) => b.core == gone.core && b.at.contains(a))) breakpointsOf[gone.core].remove(a);
+          }
+        }
+      case "list" || "l":
+        _list(args.isEmpty ? null : args[0]);
+      case "calls":
+        _calls();
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  static const _sourceHelp = {
+    'step': "step, s [count]    To the next line, into a function that is called",
+    'next': "next, n [count]    To the next line, over the functions that are called",
+    'out': "out, o             Out of this function, to where it was called",
+    'continue': "continue, c        On to a breakpoint or the end",
+    'break': "break, b <where>   Stop at FILE.act:LINE, LINE, FUNCTION or 0xADDRESS; alone: list them",
+    'delete': "delete [n]         Forget breakpoint n, or all of them",
+    'list': "list, l [where]    Show the source here, there, or further on",
+    'calls': "calls              The calls that led here",
+    'stepi': "stepi, si [count]  Step one instruction",
+  };
+
   void printHelp([String? topic]) {
     final commands = {
+      if (view.hasSource) ..._sourceHelp else ...{
       'c': "c                  Continue execution until breakpoint, halt, or Ctrl+C",
       's': "s [count]          Step one instruction (or [count] instructions)",
+      },
       'r': "r                  Display PC, cycles, the 16 registers and their 16 shadows",
       'm': "m <addr> [n]       Dump memory at <addr> (hex or decimal) for [n] bytes",
       'w': "w <addr> <v1> ...  Write 32-bit word(s) to memory (e.g. w 0x180 0xCAFE)",
       'wh': "wh <addr> <h1> ... Write 16-bit halfword(s) to memory (e.g. wh 0x180 0xCAFE)",
       'wb': "wb <addr> <b1> ... Write raw byte(s) to memory (e.g. wb 0x180 0xFE 0xCA)",
-      'b': "b <addr>           Set breakpoint at <addr> (on the selected core)",
+      if (!view.hasSource) 'b': "b <addr>           Set breakpoint at <addr> (on the selected core)",
       'cores': "cores              List the cores, their PCs, cycles and state",
       'switch': "switch <id>        Select the core that r, m, w, b and fifo work on",
       'fifo': "fifo               Show the selected core's FIFO channels",
@@ -144,8 +379,13 @@ class Debugger {
       'help': "help [cmd]         Display help for all commands or a specific command",
     };
 
-    if (topic != null && commands.containsKey(topic.toLowerCase())) {
-      stdout.writeln("  ${commands[topic.toLowerCase()]}");
+    // A short form's command too: `help n`
+    final known = topic == null
+        ? null
+        : commands[topic.toLowerCase()] ??
+            commands.values.where((d) => d.split(RegExp(r"[\s,]+")).take(2).contains(topic.toLowerCase())).firstOrNull;
+    if (known != null) {
+      stdout.writeln("  $known");
     } else {
       stdout.writeln("\nParticle Debugger (p4db) Commands:");
       for (final desc in commands.values) {
@@ -157,10 +397,19 @@ class Debugger {
 
   void cmdloop() {
     stdout.writeln("Particle Debugger (p4db) ready. Type 'help' or '?' for commands.");
+    if (views.any((v) => v.hasSource)) {
+      stdout.writeln("The program has debug information: 'break main', then 'continue'.");
+    }
+    var last = "";
     while (true) {
-      final line = reader.readLine("(p4db) ");
+      var line = reader.readLine("(p4db) ");
       if (line == null) break;
+      // Enter alone: a step or a list again
+      if (line.isEmpty && view.hasSource) line = last;
       if (line.isEmpty) continue;
+      last = const {"step", "s", "next", "n", "stepi", "si", "list", "l"}.contains(line.split(RegExp(r"\s+")).first.toLowerCase())
+          ? line
+          : "";
 
       final parts = line.split(RegExp(r"\s+"));
       final cmd = parts[0].toLowerCase();
@@ -170,9 +419,11 @@ class Debugger {
         break;
       } else if (cmd == "help" || cmd == "?") {
         printHelp(args.isNotEmpty ? args[0] : null);
+      } else if (view.hasSource && _sourceCommand(cmd, args)) {
+        // Done
       } else if (cmd == "r") {
         dumpRegisters();
-      } else if (cmd == "s") {
+      } else if (cmd == "s" || cmd == "stepi" || cmd == "si") {
         final count = (args.isNotEmpty) ? (parseNum(args[0]) ?? 1) : 1;
         for (var i = 0; i < count; i++) {
           final oldPcs = [for (final c in cores) c.pc];
@@ -323,6 +574,8 @@ class Debugger {
           core.write8(target, val);
           stdout.writeln("  [0x${target.toRadixString(16).toUpperCase().padLeft(8, '0')}] <= 0x${val.toRadixString(16).toUpperCase().padLeft(2, '0')}");
         }
+      } else if (_sourceHelp.containsKey(cmd)) {
+        stdout.writeln("'$cmd' needs debug information: build the program with action build --debug.");
       } else {
         stdout.writeln("Unknown command: $cmd. Type 'help' for available commands.");
       }
@@ -549,6 +802,13 @@ Future<void> main(List<String> args) async {
   core.immBextr = !leftOut.contains("imm_bextr");
   core.waitHalt = !leftOut.contains("wait_halt");
 
+  // The programs' debug information, for p4db
+  final programs = <DebugInfo>[];
+  void debugInfo(String path, Uint8List bytes, int at) {
+    final info = DebugInfo.beside(path, bytes, at, (m) => stderr.writeln("[WARNING] $m"));
+    if (info != null) programs.add(info);
+  }
+
   if (binary != null) {
     final file = File(binary);
     if (!file.existsSync()) {
@@ -560,6 +820,7 @@ Future<void> main(List<String> args) async {
     for (var i = 0; i < bytes.length; i++) {
       core.write8(baseAddr + i, bytes[i]);
     }
+    if (debug) debugInfo(binary, bytes, baseAddr);
     stdout.writeln("Loaded ${bytes.length} bytes at 0x${baseAddr.toRadixString(16).toUpperCase().padLeft(8, '0')}. Particle Debugger (p4db) ready.");
   }
   for (final (path, addr) in extraLoads) {
@@ -573,6 +834,7 @@ Future<void> main(List<String> args) async {
     for (var i = 0; i < bytes.length; i++) {
       core.write8(addr + i, bytes[i]);
     }
+    if (debug) debugInfo(path, bytes, addr);
     stdout.writeln("Loaded ${bytes.length} bytes at 0x${addr.toRadixString(16).toUpperCase().padLeft(8, '0')} from $path.");
   }
 
@@ -582,7 +844,9 @@ Future<void> main(List<String> args) async {
     return;
   }
   if (debug || binary == null) {
-    Debugger(core, maxCycles: maxCycles).cmdloop();
+    final p4db = Debugger(core, maxCycles: maxCycles);
+    p4db.views[0].programs.addAll(programs);
+    p4db.cmdloop();
   } else if (consoleIn) {
     // The host's input into channel 0: run with Dart's event loop, and wait
     // for input when the core waits for it
@@ -701,7 +965,15 @@ Future<void> runCluster(String path,
       exitCode = exitPsimError;
       return;
     }
-    Debugger.cluster(cluster, maxCycles: maxCycles).cmdloop();
+    final p4db = Debugger.cluster(cluster, maxCycles: maxCycles);
+    for (var i = 0; i < cluster.cores.length; i++) {
+      final from = cluster.cores[i].loadedFrom;
+      if (from == null) continue;
+      final info = DebugInfo.beside(
+          from.$1, File(from.$1).readAsBytesSync(), from.$2, (m) => stderr.writeln("[WARNING] $m"));
+      if (info != null) p4db.views[i].programs.add(info);
+    }
+    p4db.cmdloop();
     return;
   }
   if (cluster.hasHostInput) {

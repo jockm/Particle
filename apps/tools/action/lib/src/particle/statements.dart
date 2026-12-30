@@ -26,6 +26,7 @@ extension _Statements on CodeGen {
   }
 
   void genStmt(AstNode stmt) {
+    _debugLine(stmt);
     if (stmt is BlockNode) {
       genBlock(stmt);
       return;
@@ -406,6 +407,7 @@ extension _Statements on CodeGen {
       emitLabel(lblEnd);
       breakStack.removeLast();
     } else if (stmt is ForRangeNode) {
+      final loopLine = _debugAt;
       final lblLoop = newLabel('for_start');
       final lblBody = newLabel('for_body');
       final lblEnd = newLabel('for_end');
@@ -469,6 +471,7 @@ extension _Statements on CodeGen {
       if (loopCtx.continueLabel != null) {
         emitLabel(loopCtx.continueLabel!);
       }
+      _debugGoOn(loopLine);
       final stepReg = regLocals[stmt.varName];
       if (stepReg != null) {
         emit('ADD     R$stepReg, 1', "Step '${stmt.varName}' +1");
@@ -712,6 +715,7 @@ extension _Statements on CodeGen {
   ///   down: i >= end and i - end >= step, before every pass, as the high end
   ///         isn't one of its numbers (AT-749)
   void _genSteppedFor(ForRangeNode stmt, String endVarName, String lblEnd) {
+    final loopLine = _debugAt;
     final v = stmt.varName;
     final less = _isSignedName(cleanName(stmt.varType)) ? 'SSLT   ' : 'SLT    ';
     final signed = less.startsWith('SS');
@@ -827,6 +831,7 @@ extension _Statements on CodeGen {
     _withFact(bound == null ? null : _IdxFact(v, bound.$1, bound.$2), stmt.body, whole: true);
     flowStack.removeLast();
     emitLabel(lblNext);
+    _debugGoOn(loopLine);
     next(lblBody);
     emitLabel(lblEnd);
   }

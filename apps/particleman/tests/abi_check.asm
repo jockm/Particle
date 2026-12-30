@@ -790,6 +790,99 @@
 .if (PmSectionKindNames) ^ (2)
     TRAP    15
 .endif
+.if (PmSectionKindDebug) ^ (3)
+    TRAP    15
+.endif
+.if (PmDebugMagicOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugVersionOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugHeaderBytesOffset) ^ (6)
+    TRAP    15
+.endif
+.if (PmDebugBaseOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugCodeBytesOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmDebugCodeSumOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmDebugFilesOffset) ^ (20)
+    TRAP    15
+.endif
+.if (PmDebugFilesAtOffset) ^ (24)
+    TRAP    15
+.endif
+.if (PmDebugFunctionsOffset) ^ (28)
+    TRAP    15
+.endif
+.if (PmDebugFunctionsAtOffset) ^ (32)
+    TRAP    15
+.endif
+.if (PmDebugLinesOffset) ^ (36)
+    TRAP    15
+.endif
+.if (PmDebugLinesAtOffset) ^ (40)
+    TRAP    15
+.endif
+.if (PmDebugBytes) ^ (44)
+    TRAP    15
+.endif
+.if (PmDebugFunctionAtOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugFunctionBodyOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugFunctionLeaveOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugFunctionEndOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmDebugFunctionNameOffset) ^ (16)
+    TRAP    15
+.endif
+.if (PmDebugFunctionFileOffset) ^ (20)
+    TRAP    15
+.endif
+.if (PmDebugFunctionFlagsOffset) ^ (22)
+    TRAP    15
+.endif
+.if (PmDebugFunctionLineOffset) ^ (24)
+    TRAP    15
+.endif
+.if (PmDebugFunctionBytes) ^ (28)
+    TRAP    15
+.endif
+.if (PmDebugLineAtOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugLineFileOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugLineLineOffset) ^ (6)
+    TRAP    15
+.endif
+.if (PmDebugLineBytes) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugMagic) ^ (1648651600)
+    TRAP    15
+.endif
+.if (PmDebugVersion) ^ (1)
+    TRAP    15
+.endif
+.if (PmDebugLineAgain) ^ (32768)
+    TRAP    15
+.endif
+.if (PmDebugLineInline) ^ (16384)
+    TRAP    15
+.endif
 .if (PmNamesCountOffset) ^ (0)
     TRAP    15
 .endif

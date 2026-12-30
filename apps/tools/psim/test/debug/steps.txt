@@ -1,0 +1,168 @@
+program apps/tools/psim/test/debug/steps.act
+(p4db) list
+    1  // What p4db shows of an Action program (make test-p4db): steps.txt has the
+    2  // commands and their answers. A change here moves lines: run
+    3  // debug_test.py --update and read what changed.
+    4  package main;
+    5
+    6  import "github.com/jockm/Particle/lib/std/strings";
+    7
+    8  type Counter { u32 n; }
+    9
+   10  void Counter.add(u32 by) {
+(p4db) list 24
+   21      return n * factorial(n - 1);
+   22  }
+   23
+   24  // More arguments than registers for them
+   25  u32 sum(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) {
+   26      return a + b + c + d + e + f;
+   27  }
+   28
+   29  (u32, u32) both(u32 a) {
+   30      defer last += 1;
+(p4db) break 1000
+There is no code at or after line 1000 of apps/tools/psim/test/debug/steps.act.
+(p4db) break nothing
+There is no function 'nothing' in this program.
+(p4db) break other.act:3
+No file of this program is named 'other.act'.
+(p4db) break main
+Breakpoint 1 at main, apps/tools/psim/test/debug/steps.act:42
+(p4db) break 43
+Breakpoint 2 at apps/tools/psim/test/debug/steps.act:44 (line 43 has no code)
+(p4db) break
+  1  main, apps/tools/psim/test/debug/steps.act:42
+  2  apps/tools/psim/test/debug/steps.act:44 (line 43 has no code)
+(p4db) continue
+Breakpoint 1
+main at apps/tools/psim/test/debug/steps.act:42
+   42      for (u32 i : 0..3) c.add(i);
+(p4db) next
+Breakpoint 2
+main at apps/tools/psim/test/debug/steps.act:44
+   44      u32 t = twice(c.n) + twice(1);
+(p4db) step
+main, in an inline function, at apps/tools/psim/test/debug/steps.act:15
+   15      u32 y = x * 2;
+(p4db) calls
+  0  main at apps/tools/psim/test/debug/steps.act:15
+(p4db) out
+main at apps/tools/psim/test/debug/steps.act:44
+   44      u32 t = twice(c.n) + twice(1);
+(p4db) step 5
+main, in an inline function, at apps/tools/psim/test/debug/steps.act:15
+   15      u32 y = x * 2;
+main, in an inline function, at apps/tools/psim/test/debug/steps.act:16
+   16      return y;
+main at apps/tools/psim/test/debug/steps.act:44
+   44      u32 t = twice(c.n) + twice(1);
+main at apps/tools/psim/test/debug/steps.act:45
+   45      t = factorial(4);
+factorial at apps/tools/psim/test/debug/steps.act:20
+   20      if (n < 2) return 1;
+(p4db) calls
+  0  factorial at apps/tools/psim/test/debug/steps.act:20
+  1  main at apps/tools/psim/test/debug/steps.act:45
+(p4db) delete 1
+(p4db) delete 7
+There is no breakpoint 7.
+(p4db) break
+  2  apps/tools/psim/test/debug/steps.act:44 (line 43 has no code)
+(p4db) delete
+(p4db) step
+factorial at apps/tools/psim/test/debug/steps.act:21
+   21      return n * factorial(n - 1);
+(p4db) out
+main at apps/tools/psim/test/debug/steps.act:45
+   45      t = factorial(4);
+(p4db) calls
+  0  main at apps/tools/psim/test/debug/steps.act:45
+(p4db) out
+Nothing called main.
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:46
+   46      t = sum(1, 2, 3, 4, 5,
+(p4db) step
+sum at apps/tools/psim/test/debug/steps.act:26
+   26      return a + b + c + d + e + f;
+(p4db) calls
+  0  sum at apps/tools/psim/test/debug/steps.act:26
+  1  main at apps/tools/psim/test/debug/steps.act:46
+(p4db) next 2
+main at apps/tools/psim/test/debug/steps.act:48
+   48      (u32 a, u32 b) = both(t);
+main at apps/tools/psim/test/debug/steps.act:49
+   49      (u32 v, Err e) = strings.toU32("42");
+(p4db) break strings.toU32
+Breakpoint 3 at strings.toU32, lib/std/strings/numbers.act:59
+(p4db) continue
+Breakpoint 3
+strings.toU32 at lib/std/strings/numbers.act:59
+   59      (u64 v, Err e) = read(text, 0);
+(p4db) calls
+  0  strings.toU32 at lib/std/strings/numbers.act:59
+  1  main at apps/tools/psim/test/debug/steps.act:49
+(p4db) list
+   54      if (minus) v = 0 - v;
+   55      return (s64(v), Err.none);
+   56  }
+   57
+   58  pub (u32, Err) toU32(string text) {
+>  59      (u64 v, Err e) = read(text, 0);
+   60      if (e.failed()) return (0, e);
+   61      if (v > 0x........) return (0, OutOfRange.make());
+   62      return (u32(v), Err.none);
+   63  }
+(p4db) out
+main at apps/tools/psim/test/debug/steps.act:49
+   49      (u32 v, Err e) = strings.toU32("42");
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:50
+   50      trap(3);
+(p4db) step
+onThree at apps/tools/psim/test/debug/steps.act:37
+   37      last = 3;
+(p4db) calls
+  0  onThree at apps/tools/psim/test/debug/steps.act:37
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:51
+   51      u32 left = 4;
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:52
+   52      while (left > 0) {
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:53
+   53          left -= 1;
+(p4db) 
+main at apps/tools/psim/test/debug/steps.act:54
+   54          if (left == 1) break;
+(p4db) 
+main at apps/tools/psim/test/debug/steps.act:52
+   52      while (left > 0) {
+(p4db) 
+main at apps/tools/psim/test/debug/steps.act:53
+   53          left -= 1;
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:54
+   54          if (left == 1) break;
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:52
+   52      while (left > 0) {
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:53
+   53          left -= 1;
+(p4db) next
+main at apps/tools/psim/test/debug/steps.act:54
+   54          if (left == 1) break;
+(p4db) calls
+  0  main at apps/tools/psim/test/debug/steps.act:54
+(p4db) continue
+
+[SIM] Reset Trap 0 triggered at PC: 0x........ (R1=0x........, Cycles=...)
+Program terminated cleanly at PC: 0x........ in ... cycles.
+(p4db) step
+The program has ended.
+(p4db) help n
+  next, n [count]    To the next line, over the functions that are called
+(p4db) q

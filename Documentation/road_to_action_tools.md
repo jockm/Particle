@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-773. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-776. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-767 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -663,7 +663,7 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 | Where | What works | What is missing |
 |---|---|---|
 | `action_llvm` with LLDB | everything of part 1, below | the values of a function that returns several, at `finish` |
-| psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster | Action lines, names and variables: the compiler gives the assembler no line or variable information |
+| psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster; lines, functions and calls of a program built with `--debug` (AT 6b.1) | variables (AT 6b.2) |
 | ParticleMan | a fault report names the function (phase 12, step 8) | everything else |
 | VS Code | a program built with `llbuild`, with the extension CodeLLDB (not tried yet) | programs on Particle |
 
@@ -674,7 +674,7 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 * `llbuild --debug` builds a program and opens it in LLDB, with the script.
 * `make lldb-tests` runs LLDB on two programs and compares what it shows. From now on, a step that changes the language also brings its debug information and a line in that test (`apps/tools/action/test/lldb`).
 
-**Part 2: source on Particle.** The compiler writes which address belongs to which line, and where each variable is (a register, the stack, a fixed address) with its type; `pasm` turns that into a **debug section** of the program file, beside the names section of phase 12, or a file of its own for a bare program. p4db then takes `b file.act:12`, steps by line, shows the call stack, and prints variables. This comes before `pasm` and `psim` are ported (phases 7 and 8), so the ports have it from the start.
+**Part 2: source on Particle** (lines: done 30 December 2026, AT 6b.1; variables: AT 6b.2). The compiler writes which address belongs to which line, and where each variable is (a register, the stack, a fixed address) with its type; `pasm` turns that into a **debug section** of the program file, beside the names section of phase 12, or a file of its own for a bare program. p4db then takes `b file.act:12`, steps by line, shows the call stack, and prints variables. This comes before `pasm` and `psim` are ported (phases 7 and 8), so the ports have it from the start.
 
 **Part 3: the debugger program in ParticleMan** (AT-743). A program of its own, `debug`, for resident development: writing, building and debugging a program in ParticleMan itself, with no debugger on another computer. It is written in Action, on the libraries of phases 5 and 6.
 
@@ -795,5 +795,8 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-770 | (30 December 2026) The `particleman` package gives an `Err`, not a number, and every program that calls it changes now. The kinds are `os`'s, so `os` comes to ParticleMan first |
 | AT-771 | (30 December 2026) `all> file`, `all>> file` and `a all\| b` in the shell send a command's output and its messages to the same place. Unix writes `> file 2>&1` |
 | AT-772 | (30 December 2026) What a program run by another prints goes where the other's goes, output and messages, unless it gets files of its own. When the other ends first, the rest goes to the console |
+| AT-773 | (30 December 2026) A program that can be debugged by line is built with `--debug`: with debug information and without optimisations, so each variable has one place. Normal builds don't change |
+| AT-774 | (30 December 2026) The commands of p4db and of `debug` are words with short forms: `step`, `next`, `out`, `continue`, `break qsort.act:12`, `print x`, `locals`, `calls`, `list`. One instruction is `stepi`. Without debug information p4db stays as it was |
+| AT-775 | (30 December 2026) In ParticleMan, a program that is debugged prints and reads its keys in a window of its own when ThinServer has one. Else, and with `debug --console`, it has the console while it runs, and the debugger while it is stopped |
 
 No questions are open.

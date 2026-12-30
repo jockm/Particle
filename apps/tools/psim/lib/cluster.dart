@@ -159,6 +159,7 @@ class Cluster {
         for (var i = 0; i < bytes.length; i++) {
           core.write8(base + i, bytes[i]);
         }
+        core.loadedFrom = (path, base);
         bootBytes = bytes;
         bootBase = base;
       }

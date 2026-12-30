@@ -118,7 +118,7 @@ void main() {
           contains('--float is for --target particle'));
       expect(action(['build', '--float', 'x', 'a.act']).$2, contains("invalid choice: 'x'"));
       expect(action(['build', '-O2', 'a.act']).$2, contains('-O2 is for --target llvm'));
-      expect(action(['build', '--debug', 'a.act']).$2, contains("--debug is for 'action run'"));
+      expect(action(['build', '--base', '0x200', 'a.act']).$2, contains("--base is for 'action run'"));
       expect(action(['run', 'a.act', '--', 'x']).$2, contains('takes no arguments'));
       expect(action(['build', '--target', 'arm', 'a.act']).$1, 2);
       expect(action(['build', '--type', 'x', 'a.act']).$2, contains("invalid choice: 'x'"));

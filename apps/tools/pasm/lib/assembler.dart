@@ -10,6 +10,7 @@
 // =============================================================================
 
 import 'dart:typed_data';
+import 'debug_info.dart';
 import 'isa.dart';
 import 'preprocessor.dart';
 
@@ -19,6 +20,9 @@ class ParticleAssembler {
 
   /// Global symbol table mapping labels to absolute byte addresses.
   final Map<String, int> symbols = {};
+
+  /// What the `.debug` lines say (action --debug), for pasm --debug-info.
+  final DebugInfo debugInfo = DebugInfo();
 
   /// Current Program Counter tracking byte address (defaults to 0x00000100).
   int pc = 0;
@@ -328,6 +332,10 @@ class ParticleAssembler {
 
           if (d == '.reserve') {
             // Room after the image (pass 1 gave its labels their addresses)
+          } else if (d == '.debug') {
+            if (!debugInfo.add(arg, pc)) {
+              throw AssemblerError("'.debug $arg' is not debug information", fname, lno, 'syntax');
+            }
           } else if (d == '.org') {
             pc = prep.parseExpr(arg, symbols);
           } else if (d == '.align') {
@@ -758,7 +766,7 @@ class ParticleAssembler {
 
   /// Directives accepted and ignored: `.global` names a symbol other files
   /// use (every label is visible already), `.data` marks where data starts.
-  static const ignoredDirectives = {'.global', '.data'};
+  static const ignoredDirectives = {'.global', '.data', '.debug'};
 
   /// The number of operands of each instruction (LDI, LDIS and JUMP are
   /// checked where they are encoded).
