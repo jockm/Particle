@@ -593,7 +593,7 @@ The compiler stops at the first error today, by throwing. In Action, each step r
 
 **Today** `action` compiles one program, and has three modes as options: `--fetch`, `--vendor` and `--verify` ([2.12 in the language guide](action-language-guide.md#modules-and-versions)). `pbuild` and `llbuild` are scripts, and `pasm`, `pasm_lint` and `psim` are separate programs.
 
-**Decided** (AT-719): subcommands, as `go`, `dart` and `cargo` have. **Built** (AT 4.1), not tested on the Mac yet, but for `action test`: the guide's [2.1](action-language-guide.md#one-command).
+**Decided** (AT-719): subcommands, as `go`, `dart` and `cargo` have. **Built** (AT 4.1, 29 December 2026): the guide's [2.1](action-language-guide.md#one-command).
 
 | Command | Does | Today |
 |---|---|---|
@@ -618,7 +618,7 @@ On ParticleMan, `action` is one program whose subcommands run the others with `o
 
 **Today** a compiler test is a program in `apps/act` that ends with `trap(0)` when it passes and `trap(15)` when it fails, run in psim by the Makefile, and the Dart tools have Dart tests.
 
-**Decided** (AT-720), as Go does it:
+**Decided** (AT-720), as Go does it. **Built** (AT 4.2), not tested on the Mac yet: the guide's [2.13](action-language-guide.md#213-tests). Not built: running the tests as a ParticleMan program, which waits for phase 6.
 
 * Tests are in files ending `_test.act`, in the package they test. A normal build leaves them out.
 * A test is a function whose name starts with `test`, taking a `testing.T`:
@@ -635,10 +635,11 @@ On ParticleMan, `action` is one program whose subcommands run the others with `o
   }
   ```
 
-* `t.expect(cond, what)`, `t.equal(a, b, what)` (overloaded for the integers and `string`), `t.fail(what)` and `t.log(what)`. A failure records the file and line and goes on to the end of the test; `t.stop(what)` ends it at once.
+* `t.expect(cond, what)`, `t.equal(a, b, what)` (overloaded for the integers and `string`), `t.fail(what)` and `t.log(what)`. A failure records the file and line and goes on to the end of the test; `t.stop(what)` ends it at once, and is only for the test function itself.
 * `action test` finds the test functions, writes a `main` that runs each in turn and prints its name and result, builds it, and runs it: on the host, in psim, or on ParticleMan. The exit status is the number of failed tests (0 when all pass).
 * A test that faults (a failed bounds check, trap 15) ends the run, but the name printed before it says which test it was.
 * `action test --target llvm` and `--target particle` run the same tests on each, so every library is tested on both platforms.
+* The program says what happens in marked lines of its output, and `action test` shows the results. It puts the place of each call into the test files before they are compiled (`t.expect(...)` becomes `t.expectAt(17, ...)`), and compares the golden files itself, so the tests need no files on either platform.
 * **Golden files**: `t.golden(name, text)` compares text with `testdata/<name>`, and `action test --update` rewrites the files. The ports' comparisons with the Dart tools (section 3) are golden tests.
 
 Benchmarks (`bench` functions, run with `action test --bench`, counting cycles in psim) can come later.

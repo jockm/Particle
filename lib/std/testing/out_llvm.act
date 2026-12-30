@@ -1,0 +1,13 @@
+//act:build llvm
+
+package testing;
+
+// The output on this computer: the C library. Each line is written out at
+// once, so that nothing is lost when a test stops the program.
+
+extern s32 putchar(s32 c);
+extern s32 fflush(u64 file);        // a pointer: 0 is every file
+
+void putByte(u8 c) { putchar(s32(c)); }
+
+void flush() { fflush(0); }

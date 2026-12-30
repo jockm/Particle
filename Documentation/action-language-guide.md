@@ -41,6 +41,7 @@ This document has three parts:
   - [2.10 Building for your computer (LLVM)](#210-building-for-your-computer-llvm)
   - [2.11 Code for both targets](#211-code-for-both-targets)
   - [2.12 Packages](#212-packages)
+  - [2.13 Tests](#213-tests)
 - [Part 3: Reference](#part-3-reference)
   - [3.1 Lexical structure](#31-lexical-structure)
   - [3.2 Modules and imports](#32-modules-and-imports)
@@ -994,6 +995,7 @@ build/tools/action build myprogram                       # a folder: all its fil
 |---|---|
 | `action build [files or folder]` | Compiles, lints and assembles, to `build/NAME.bin`. With `--target llvm`, compiles and links a program for this computer, `build/llvm/NAME`. |
 | `action run [files or folder] [-- arguments]` | Builds, runs the program in psim or on this computer, and exits with its status. |
+| `action test [folders]` | Builds and runs the tests of a package (see [2.13](#213-tests)). |
 | `action fetch`, `action vendor`, `action verify` | Work on the modules, as `--fetch`, `--vendor` and `--verify` (see [Modules and versions](#modules-and-versions)). |
 | `action asm`, `action lint`, `action sim`, `action lsp` | Are `pasm`, `pasm_lint`, `psim` and `action_lsp`, with their own options. |
 | `action version`, `action help [command]` | Say which version this is, and what a command takes. |
@@ -1834,6 +1836,55 @@ main.act:2:8: module github.com/jockm/plib v1.4.0 is not fetched; run 'action --
 A module that is imported but not listed in `requires` gets a message saying to add it there and then fetch. A library module must have an `action.json` that names it, and what other modules use from it must be packages: a file import (`import "x.act"`) names a file, not a module path, so it does not import from another module.
 
 In this repository, `make deps-tests` tests fetching, vendoring and building with modules, using git repositories it creates in a temporary folder.
+
+## 2.13 Tests
+
+A **test** is a function in a file whose name ends `_test.act`, in the package it tests, so it sees that package's names that aren't `pub` too:
+
+```c
+package strings;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testTwice(testing.T t) {
+    t.equal(twice(4), 8, "twice(4)");
+    t.expect(twice(0) == 0, "twice(0) is 0");
+}
+```
+
+Its name is `test`, alone or with a capital letter, a digit or `_` after it, and it takes a `testing.T`. A normal build leaves the test files out. `action test` builds a program of the package and its tests, and runs it:
+
+```sh
+build/tools/action test lib/strings                   # the package in that folder
+build/tools/action test --target llvm lib/strings     # the same tests, on your computer
+build/tools/action test ./...                         # every package with tests, here and below
+```
+
+```
+testTwice ... ok
+testTrim ... 
+  lib/strings/trim_test.act:12: trim: got ' hi', wanted 'hi'
+  FAILED
+2 tests: 1 ok, 1 failed
+```
+
+| Method | Does |
+|---|---|
+| `t.expect(cond, what)` | Fails when `cond` is false. `what` says what was expected. |
+| `t.equal(got, wanted, what)` | Fails when the two are not the same, and shows both. For the integer types and `string`. Both have the same type; convert one when they don't (`u32(x)`). |
+| `t.fail(what)` | Fails. |
+| `t.stop(what)` | Fails, and ends the test. Only in the test function itself: another function uses `t.fail`, and returns. |
+| `t.log(what)` | Shows a text. |
+| `t.golden(name, text)` | Fails when `text` is not the same as the file `testdata/<name>` in the package's folder. `action test --update` writes the file. |
+
+- After a failure the test goes on, except with `t.stop`. `t.failed` says whether anything in it has failed.
+- A failure is shown with the file and line of the call. A function that a test calls with its `t` shows the line in that function.
+- **A test that ends the program**, by a failed run-time check for example, has failed. The tests after it don't run, and the last line counts them.
+- **The exit status** is the number of tests that failed, at most 100. It is 1 when the tests don't compile.
+- **A program** (`package main;`) can have tests too: its own `main` isn't run.
+- What the package prints is shown with the test that was running.
+- In psim, a program stops after 100,000,000 cycles; `--max-cycles N` changes that.
+- `action help test` lists the options. The tests run on bare Particle and on your computer, not yet as a ParticleMan program.
 
 ---
 

@@ -624,6 +624,17 @@ void main() {
       await c.close();
     });
 
+    test('a test file is checked with the files of its folder', () async {
+      final c = await start({
+        'geo/geo_test.act': 'package geo;\nvoid check() { Point p; p.x = 1; p.sum(); }\n',
+        'prog/main.act': 'package main;\nu32 three() { return 3; }\nvoid main() { }\n',
+        'prog/main_test.act': 'package main;\nu32 four() { return three() + 1; }\n',
+      });
+      expect(await c.open('geo/geo_test.act'), isEmpty);
+      expect(await c.open('prog/main_test.act'), isEmpty);
+      await c.close();
+    });
+
     test('an unused import and a folder named differently are warnings', () async {
       final c = await start({
         'shapes2/s.act': 'package shapes;\npub u32 one() { return 1; }\n',

@@ -69,8 +69,8 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 3.6 Faults found on the way: methods on a string written in place, inline methods on Particle, and a global variable with the name of a function; tested on the Mac (29 Dec 2026).
     - [x] The documents' check at the end of phase 3 (PM-761; 29 Dec 2026).
   - [ ] (ACTIVE.md) Phase 4: one command and its tests (road_to_action_tools.md, 8.1 and 8.2).
-    - [ ] (ACTIVE.md) AT 4.1 `action`'s subcommands (AT-719, AT-764).
-    - [ ] AT 4.2 The `testing` package and `action test` (AT-720).
+    - [x] AT 4.1 `action`'s subcommands (AT-719, AT-764); tested on the Mac (29 Dec 2026).
+    - [ ] (ACTIVE.md) AT 4.2 The `testing` package and `action test` (AT-720).
     - [ ] The documents' check at the end of phase 4 (PM-761).
   - [ ] Phases 5 and 6: the libraries, on POSIX, then on ParticleMan.
   - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).

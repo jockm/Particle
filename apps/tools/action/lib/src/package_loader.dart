@@ -20,6 +20,7 @@ import 'packages.dart';
 import 'parser.dart';
 import 'paths.dart' as p;
 import 'scope_resolve.dart';
+import 'tests.dart';
 
 /// One file of a package being loaded: its tokens and its imports.
 class _UnitFile {
@@ -38,6 +39,9 @@ class PackageLoader {
   final Map<String, String> aliases;
   final Map<String, String> enumTypes;
   final Set<String> predefined;
+
+  /// The package whose tests are part of the build (`action test`).
+  final TestBuild? tests;
 
   final List<AstNode> decls = [];
   final List<(String, String?)> warnings = [];
@@ -97,9 +101,13 @@ class PackageLoader {
       required this.read,
       required this.aliases,
       this.enumTypes = const {},
-      required this.predefined});
+      required this.predefined,
+      this.tests});
 
-  List<Token> _tokens(String path) => tokenize(read(path), fname: path);
+  List<Token> _tokens(String path) {
+    final tokens = tokenize(read(path), fname: path);
+    return tests?.change(path, tokens) ?? tokens;
+  }
 
   /// Loads the program whose own files are [sources] (`package main;`).
   void loadProgram(List<String> sources) {
@@ -222,7 +230,7 @@ class PackageLoader {
         .listSync()
         .whereType<File>()
         .map((f) => p.realPath(f.path))
-        .where((f) => f.endsWith('.act'))
+        .where((f) => f.endsWith('.act') && (!f.endsWith(testSuffix) || folder == tests?.folder))
         .toList()
       ..sort();
     final interfaces = all.where((f) => f.endsWith(interfaceSuffix)).toList();

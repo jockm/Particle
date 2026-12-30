@@ -137,6 +137,7 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; about 900 random programs gave the same results with both compilers; no program that compiled before gives other code. Fixed on the way, with LLVM: the check of a 64-bit index, a 64-bit value given as a `bool`, and a `switch` on 64 bits.
 - **AT 3.6 - Faults found on the way (29 Dec 2026):** methods, `.len` and `.capacity` of a string written in place; an `inline` method is put in place of its call on Particle; a global variable with the name of a function, a constant or another one is an error of the compiler.
   Key results: all tests PASS on the Mac; of the programs that compiled before, only `test_interface.act` gives other code. The documents' check at the end of phase 3 (PM-761) archived `road_to_generics.md` (PM-766).
+- **AT 4.1 - One command (29 Dec 2026):** `action build` and `action run` compile, lint, assemble and run, for both targets and from any folder (AT-719, AT-764); `fetch`, `vendor`, `verify`, `asm`, `lint`, `sim`, `lsp`, `version`, `help`; the guide's 2.1.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

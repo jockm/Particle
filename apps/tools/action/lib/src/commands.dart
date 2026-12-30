@@ -2,8 +2,8 @@
 // The subcommands of `action` (AT-719; road_to_action_tools.md, 8.1)
 // ------------------------------------------------------------------------------
 //
-//   action build | run | fetch | vendor | verify | asm | lint | sim | lsp
-//          | version | help
+//   action build | run | test | fetch | vendor | verify | asm | lint | sim
+//          | lsp | version | help
 //
 // `action build` and `action run` do what pbuild and llbuild do, for the
 // target that --target names. The compiler is this program; the assembler, the
@@ -18,13 +18,17 @@ import 'driver.dart';
 import 'errors.dart';
 import 'interface.dart' show interfaceSuffix;
 import 'modules.dart' show moduleCommand;
+import 'packages.dart' show findModule;
 import 'paths.dart' as p;
+import 'test_report.dart';
+import 'tests.dart';
 
 const String actionVersion = '1.0.0';
 
 const _commands = {
   'build': 'build a program: for Particle, or for this computer with --target llvm',
   'run': 'build a program, then run it: in psim, or on this computer',
+  'test': "build and run the tests of a package",
   'fetch': 'fetch the module versions that action.json requires',
   'vendor': 'copy the module versions the build uses into vendor/',
   'verify': 'check the cache and vendor/ against action.sum',
@@ -83,6 +87,7 @@ for Particle:
   --symbols FILE        write the assembler's symbols to FILE
   --debug               run: in psim's debugger
   --base ADDR           run: psim --base
+  --max-cycles N        run: psim --max-cycles, which stops the program
   --no-exit-on-reset    run: psim --no-exit-on-reset
 
 for this computer (--target llvm):
@@ -94,6 +99,28 @@ for this computer (--target llvm):
 
 A program with a network is one image for each core, NAME.core<N>.bin, and a
 cluster file for psim, NAME.json.''';
+
+const _testHelp = '''
+usage: action test [options] [folders]
+
+Runs the tests of a package: the functions 'void testName(testing.T t)' in its
+files that end _test.act. Each folder is a package; FOLDER/... is every package
+with tests in it and below it. Without a folder, it is the current one.
+
+The exit status is the number of tests that failed (at most 100).
+
+options:
+  --target TARGET       particle (in psim), or llvm: this computer. Without it,
+                        as for action build
+  --update              write what t.golden compares with: testdata/NAME
+  -I, -D, -O0, -O1, -O2, -O3, -Os, -fno-bounds-check, -fno-reference-check,
+  --stack-top, -l, -L, -g0, -v
+                        as for action build
+  --max-cycles N        stop a program in psim after N cycles (default
+                        100000000)
+  -h, --help            show this
+
+The programs are build/test/NAME.bin and build/test/llvm/NAME.''';
 
 const _moduleHelp = {
   'fetch': 'usage: action fetch\n\nFinds the nearest action.json that names a module, in this folder or above it,\n'
@@ -123,6 +150,7 @@ Future<int> runCommand(List<String> argv) async {
     if (program != null) return await _start(_tool(program.$1, program.$2), rest);
     if (name == 'help') return await _help(rest);
     if (name == 'build' || name == 'run') return await _Build(name == 'run', rest).go();
+    if (name == 'test') return await _test(rest);
     if (rest.contains('-h') || rest.contains('--help')) return await _help([name]);
     if (rest.isNotEmpty) throw UsageError("'$name' takes no arguments, and was given '${rest.first}'");
     if (name == 'version') {
@@ -157,6 +185,7 @@ Future<int> _help(List<String> of) async {
   if (program != null) return _start(_tool(program.$1, program.$2), ['--help']);
   stdout.writeln(switch (name) {
     'build' || 'run' => _buildHelp,
+    'test' => _testHelp,
     'help' => _overview(),
     _ => _moduleHelp[name]!,
   });
@@ -212,7 +241,7 @@ Future<int> _start(String program, List<String> args, {String? folder}) async {
 
 /// Whether [path] is part of a normal build of its folder: not a test, and not
 /// a library's interface.
-bool isProgramFile(String path) => !path.endsWith('_test.act') && !path.endsWith(interfaceSuffix);
+bool isProgramFile(String path) => !path.endsWith(testSuffix) && !path.endsWith(interfaceSuffix);
 
 /// The one target that the nearest action.json above [path] names, if it does.
 String? projectTarget(String path) {
@@ -240,16 +269,32 @@ final _networkLine = RegExp(r'^\s*network\s+[A-Za-z_][A-Za-z0-9_]*\s*\{', multiL
 
 const _particleOnly = {
   '--format', '--type', '--stack-top', '--process', '--symbols', '--base', '--no-exit-on-reset',
+  '--max-cycles',
 };
 const _llvmOnly = {'-O1', '-O2', '-O3', '-Os', '-l', '-L', '-g', '-g0', '--emit-llvm'};
-const _runOnly = {'--debug', '--base', '--no-exit-on-reset'};
+const _testOnly = {'--update'};
+const _notForTest = {
+  '-o', '--output', '--format', '--type', '--process', '--symbols', '--base', '--no-exit-on-reset', '--emit-llvm',
+  '--debug',
+};
+const _runOnly = {'--debug', '--base', '--max-cycles', '--no-exit-on-reset'};
 
 class _Build {
   final bool run;
 
+  /// For `action test`: the names are folders, which [_test] takes one at a
+  /// time ([tests], and the program's text in [overlays]).
+  final bool forTests;
+  final folders = <String>[];
+  TestBuild? tests;
+  Map<String, String> overlays = const {};
+
+  /// A second attempt, whose warnings have been shown.
+  bool _again = false;
+
   /// The options given, as they are written in [_particleOnly] and the others.
   final given = <String>{};
-  String? target, output, format, type, process, symbols, base;
+  String? target, output, format, type, process, symbols, base, maxCycles;
   int? stackTop;
   var optimise = '-O0';
   final includes = <String>[], defines = <String>[], link = <String>[], programArgs = <String>[];
@@ -260,7 +305,7 @@ class _Build {
   /// The folder that was given, which names the program.
   String? _folder;
 
-  _Build(this.run, List<String> argv) {
+  _Build(this.run, List<String> argv, {this.forTests = false}) {
     final names = _options(argv);
     if (help) return;
     if (names.isEmpty) names.add('.');
@@ -269,6 +314,13 @@ class _Build {
       for (final o in given) (o, _particleOnly.contains(o) ? 'particle' : _llvmOnly.contains(o) ? 'llvm' : target!)
     ]) {
       if (wanted != target) throw UsageError('$option is for --target $wanted');
+    }
+    final wrong = given.where(forTests ? _notForTest.contains : _testOnly.contains);
+    if (wrong.isNotEmpty) throw UsageError("${wrong.first} is ${forTests ? 'not ' : ''}for 'action test'");
+    if (forTests) {
+      if (programArgs.isNotEmpty) throw UsageError('tests take no arguments');
+      folders.addAll(names);
+      return;
     }
     if (!run) {
       final only = given.where(_runOnly.contains);
@@ -352,16 +404,19 @@ class _Build {
           symbols = value();
         case '--base':
           base = value();
+        case '--max-cycles':
+          maxCycles = value();
+          if ((int.tryParse(maxCycles!) ?? 0) < 1) throw UsageError("--max-cycles is a number of cycles, not '$maxCycles'");
         case '-l' || '-L':
           link.add('$word${value()}');
         case '-g':
           debugInfo = true;
         case '-g0':
           debugInfo = false;
-        case '--debug' || '--no-exit-on-reset' || '--emit-llvm':
+        case '--debug' || '--no-exit-on-reset' || '--emit-llvm' || '--update':
           break;
         default:
-          throw UsageError("there is no option '$word' (see action help ${run ? 'run' : 'build'})");
+          throw UsageError("there is no option '$word' (see action help ${forTests ? 'test' : run ? 'run' : 'build'})");
       }
       if (inline != null && word.startsWith('--') && !_takesValue.contains(word)) {
         throw UsageError('$word takes no value');
@@ -373,7 +428,7 @@ class _Build {
 
   static const _takesValue = {
     '--target', '--output', '--include', '--include-dir', '--define', '--format', '--type', '--stack-top',
-    '--process', '--symbols', '--base',
+    '--process', '--symbols', '--base', '--max-cycles',
   };
 
   void _input(String name) {
@@ -428,7 +483,9 @@ class _Build {
       stackTop: stackTop ?? defaultStackTop,
       type: type ?? outputTypes.first,
       core: core,
-      process: process);
+      process: process,
+      tests: tests,
+      overlays: overlays);
 
   late final List<String> _allIncludes = [
     if (File(p.join(_root, 'lib', 'common.inc')).existsSync()) p.join(_root, 'lib'),
@@ -442,7 +499,7 @@ class _Build {
       _folderOf(path);
       File(path).writeAsStringSync(text);
     } finally {
-      printNotes(notes, toolName);
+      if (!_again) printNotes(notes, toolName);
     }
   }
 
@@ -495,23 +552,27 @@ class _Build {
     final to = output ?? p.join('build', '$stem.${format ?? 'bin'}');
     if (act.any((f) => _networkLine.hasMatch(File(f).readAsStringSync()))) return _network(to);
 
-    final sources = [...asm];
-    if (act.isNotEmpty) {
-      final text = p.join('build', '$stem.asm');
-      _say('Compiling: ${act.join(' ')} -> $text');
-      _write(text, (notes) => compile(act, notes: notes, options: _compileOptions()));
-      sources.insert(0, text);
-    }
-    _assemble(sources, to);
+    _particleImage(p.join('build', '$stem.asm'), to);
     if (!run) return 0;
     final args = [
       to,
       if (given.contains('--debug')) '--debug',
       if (base != null) ...['--base', base!],
+      if (maxCycles != null) ...['--max-cycles', maxCycles!],
       if (given.contains('--no-exit-on-reset')) '--no-exit-on-reset',
     ];
     _say('Running: psim ${args.join(' ')}');
     return _start(_tool('psim', 'psim'), args);
+  }
+
+  void _particleImage(String text, String to) {
+    final sources = [...asm];
+    if (act.isNotEmpty) {
+      _say('Compiling: ${act.join(' ')} -> $text');
+      _write(text, (notes) => compile(act, notes: notes, options: _compileOptions()));
+      sources.insert(0, text);
+    }
+    _assemble(sources, to);
   }
 
   /// A network (CSP layer 4): an image for each core, and the cluster file.
@@ -551,23 +612,28 @@ class _Build {
     return clang;
   }
 
+  void _llvmText(String text) {
+    _say('Compiling: ${act.join(' ')} -> $text');
+    _write(
+        text,
+        (notes) => compileLlvm(act,
+            notes: notes, options: _compileOptions(os: Platform.operatingSystem), debugInfo: debugInfo));
+  }
+
+  /// The .ll file names no machine: clang compiles it for this computer.
+  void _linkLlvm(String clang, String text, String to) => _step('Linking: $to', clang,
+      ['-Wno-override-module', optimise, if (debugInfo) '-g', text, ...objects, ...link, '-o', to]);
+
   Future<int> _llvm() async {
-    final os = Platform.operatingSystem;
     final only = given.contains('--emit-llvm'), debug = given.contains('--debug');
     if (debug && !debugInfo) throw UsageError("--debug can't be used with -g0");
     final clang = only ? '' : _clang();
     var to = output ?? p.join('build', 'llvm', stem);
     final text = only && to.endsWith('.ll') ? to : '$to.ll';
     if (Platform.isWindows && !p.basename(to).contains('.')) to = '$to.exe';
-    _say('Compiling: ${act.join(' ')} -> $text');
-    _write(
-        text,
-        (notes) => compileLlvm(act,
-            notes: notes, options: _compileOptions(os: os), debugInfo: debugInfo));
+    _llvmText(text);
     if (only) return 0;
-    // The .ll file names no machine: clang compiles it for this computer
-    _step('Linking: $to', clang,
-        ['-Wno-override-module', optimise, if (debugInfo) '-g', text, ...objects, ...link, '-o', to]);
+    _linkLlvm(clang, text, to);
     if (!run) return 0;
     final program = File(to).absolute.path;
     if (debug) {
@@ -577,5 +643,146 @@ class _Build {
     }
     _say('Running: $to ${programArgs.join(' ')}');
     return _start(program, programArgs);
+  }
+}
+
+// ------------------------------------------------------------------- tests
+
+Future<int> _test(List<String> argv) async {
+  final build = _Build(true, argv, forTests: true);
+  if (build.help) {
+    stdout.writeln(_testHelp);
+    return 0;
+  }
+  final folders = <String>{};
+  for (final name in build.folders) {
+    final all = name == '...' || name.endsWith('/...');
+    final folder = !all ? name : name == '...' ? '.' : name.substring(0, name.length - 4);
+    if (!Directory(folder).existsSync()) throw UsageError("there is no folder '$folder': action test takes folders");
+    if (all) {
+      folders.addAll(_foldersWithTests(folder));
+    } else {
+      folders.add(p.normalize(folder));
+    }
+  }
+  if (folders.isEmpty) throw _Failed('there are no tests in ${build.folders.join(', ')}');
+
+  var ok = 0, failed = 0, notRun = 0;
+  for (final folder in folders) {
+    if (folders.length > 1) stdout.writeln('$folder:');
+    final report = await build._testFolder(folder);
+    ok += report.ok;
+    failed += report.failed;
+    notRun += report.notRun;
+  }
+  final run = ok + failed;
+  stdout.writeln('$run ${run == 1 ? 'test' : 'tests'}: $ok ok, $failed failed${notRun == 0 ? '' : ', $notRun not run'}');
+  // A program that ends before its first test has failed too
+  final status = failed == 0 && notRun > 0 ? 1 : failed;
+  return status > 100 ? 100 : status;
+}
+
+/// [folder] and the folders below it that have test files.
+List<String> _foldersWithTests(String folder) {
+  final found = <String>[];
+  void look(String at) {
+    final here = Directory(at).listSync(followLinks: false);
+    if (here.any((e) => e is File && _isTestFile(e.path))) found.add(p.normalize(at));
+    for (final d in here.whereType<Directory>()) {
+      final name = p.basename(d.path);
+      if (name.startsWith('.') || const {'build', 'vendor', 'testdata'}.contains(name)) continue;
+      look(p.join(at, name));
+    }
+  }
+
+  look(folder);
+  return found..sort();
+}
+
+bool _isTestFile(String path) => path.endsWith(testSuffix) && !p.basename(path).startsWith('._');
+
+extension on _Build {
+  /// Builds the tests of the package in [name], and runs them.
+  Future<TestReport> _testFolder(String name) async {
+    final folder = p.realPath(name);
+    final files = [
+      for (final f in Directory(folder).listSync().whereType<File>())
+        if (!p.basename(f.path).startsWith('._')) p.join(folder, p.basename(f.path))
+    ]..sort();
+    if (!files.any(_isTestFile)) throw _Failed("there are no tests in '$name': no file ends $testSuffix");
+    final module = findModule(folder);
+    if (module == null || !folder.startsWith('${module.root}/')) {
+      throw _Failed("'$name' is not a package's folder: an action.json above it must name the module "
+          '("module": { "name": "..." })');
+    }
+    final importPath = '${module.name}/${folder.substring(module.root.length + 1)}';
+    final main = p.join(folder, testMainFile);
+    act
+      ..clear()
+      ..add(main);
+    asm
+      ..clear()
+      ..addAll([if (target == 'particle') ...files.where((f) => f.endsWith('.asm'))]);
+
+    // The tests are found by reading the package's files; then main can call them
+    final found = TestBuild(folder);
+    final options = _compileOptions().forTarget(target!, target == 'llvm' ? Platform.operatingSystem : null);
+    for (final f in files.where(_isTestFile)) {
+      if (builtFor(f, options)) found.read(f);
+    }
+    if (found.tests.isEmpty) throw _Failed("there are no tests for $target in '$name'");
+    tests = found;
+    overlays = {main: found.mainText(importPath)};
+
+    final stem = p.basename(folder);
+    final String program;
+    final List<String> args;
+    if (target == 'llvm') {
+      final clang = _clang();
+      program = p.absolute(p.join('build', 'test', 'llvm/$stem$_exe'));
+      final text = p.join('build', 'test', 'llvm/$stem.ll');
+      _asWritten(() => _llvmText(text));
+      _linkLlvm(clang, text, program);
+      args = const [];
+    } else {
+      program = _tool('psim', 'psim');
+      final image = p.join('build', 'test', '$stem.bin');
+      _asWritten(() => _particleImage(p.join('build', 'test', '$stem.asm'), image));
+      args = [image, '--max-cycles', maxCycles ?? '100000000'];
+    }
+    final report = TestReport(found, stdout.write,
+        update: given.contains('--update'), dropReturns: Platform.isWindows && target == 'llvm');
+    report.end(await _listen(program, args, report.add));
+    return report;
+  }
+
+  /// Compiles with [compile]. A mistake in a call of the tests' T is reported
+  /// as the test has it, without the place that was added.
+  void _asWritten(void Function() compile) {
+    try {
+      compile();
+    } on CompileError {
+      final placed = tests;
+      tests = TestBuild(placed!.folder, withPlaces: false);
+      _again = true;
+      compile();
+      rethrow;
+    }
+  }
+}
+
+/// Runs [program], and gives what it writes to [output].
+Future<int> _listen(String program, List<String> args, void Function(List<int>) output) async {
+  final signals = ProcessSignal.sigint.watch().listen((_) {});
+  try {
+    final run = await Process.start(program, args);
+    await run.stdin.close();
+    await Future.wait([run.stdout.forEach(output), run.stderr.forEach(output)]);
+    final status = await run.exitCode;
+    return status < 0 ? 128 - status : status;
+  } on ProcessException catch (e) {
+    throw _Failed("can't run '$program': ${e.message}");
+  } finally {
+    await signals.cancel();
   }
 }

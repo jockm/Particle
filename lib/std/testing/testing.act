@@ -1,0 +1,194 @@
+package testing;
+
+// Tests, run by `action test` (road_to_action_tools.md, 8.2; the guide's 2.13).
+//
+// A test is a function in a file ending _test.act, in the package it tests:
+//
+//   void testTrim(testing.T t) {
+//       t.equal(trim("  hi  "), "hi", "trim");
+//   }
+//
+// `action test` gives every call of a T's method its place, a number that
+// stands for the file and the line: it calls expectAt(place, ...) where the
+// test says expect(...). Called without `action test`, the place is 0, unknown.
+//
+// What happens in a test is told on the output, in lines that start with Mark
+// and that `action test` reads. A golden text isn't one line, so its length
+// comes first. The formats are in apps/tools/action/lib/src/test_report.dart.
+
+const u8 Mark = 1;
+
+/// What a test is given: it says what must be so, and what went wrong.
+pub type T {
+    pub bool failed;        // whether anything in this test has failed
+};
+
+// ------------------------------------------------------- what a test calls
+
+/// cond must be true; what says what was expected.
+pub void T.expect(bool cond, string what) { this.expectAt(0, cond, what); }
+
+/// got must be the same as wanted; what says what they are.
+pub void T.equal(u8 got, u8 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(s8 got, s8 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(u16 got, u16 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(s16 got, s16 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(u32 got, u32 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(s32 got, s32 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(u64 got, u64 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(s64 got, s64 wanted, string what) { this.equalAt(0, got, wanted, what); }
+pub void T.equal(string got, string wanted, string what) { this.equalAt(0, got, wanted, what); }
+
+/// The test has failed; it goes on.
+pub void T.fail(string what) { this.failAt(0, what); }
+
+/// Says something; the test hasn't failed.
+pub void T.log(string what) { this.logAt(0, what); }
+
+/// The test has failed, and ends here. Only in the test function itself.
+pub void T.stop(string what) { this.stopAt(0, what); }
+
+/// text must be the same as the file testdata/<name> in the package's folder.
+/// `action test --update` writes the file.
+pub void T.golden(string name, string text) { this.goldenAt(0, name, text); }
+
+// -------------------------------------- the same, with the place of the call
+
+pub void T.expectAt(u32 place, bool cond, string what) {
+    if (!cond) this.failAt(place, what);
+}
+
+pub void T.equalAt(u32 place, u8 got, u8 wanted, string what) { this.equalAt(place, u32(got), u32(wanted), what); }
+pub void T.equalAt(u32 place, s8 got, s8 wanted, string what) { this.equalAt(place, s32(got), s32(wanted), what); }
+pub void T.equalAt(u32 place, u16 got, u16 wanted, string what) { this.equalAt(place, u32(got), u32(wanted), what); }
+pub void T.equalAt(u32 place, s16 got, s16 wanted, string what) { this.equalAt(place, s32(got), s32(wanted), what); }
+
+pub void T.equalAt(u32 place, u32 got, u32 wanted, string what) {
+    if (got != wanted) this.differ(place, what, false, got, false, wanted);
+}
+
+pub void T.equalAt(u32 place, s32 got, s32 wanted, string what) {
+    if (got != wanted) this.differ(place, what, got < 0, size(got), wanted < 0, size(wanted));
+}
+
+pub void T.equalAt(u32 place, u64 got, u64 wanted, string what) {
+    if (got != wanted) this.differ(place, what, false, got, false, wanted);
+}
+
+pub void T.equalAt(u32 place, s64 got, s64 wanted, string what) {
+    if (got != wanted) this.differ(place, what, got < 0, size(got), wanted < 0, size(wanted));
+}
+
+pub void T.equalAt(u32 place, string got, string wanted, string what) {
+    if (string.compare(got, wanted) == 0) return;
+    this.failed = true;
+    message("fail ", place, what);
+    put(": got '");
+    putText(got);
+    put("', wanted '");
+    putText(wanted);
+    endLine("'");
+}
+
+pub void T.failAt(u32 place, string what) {
+    this.failed = true;
+    message("fail ", place, what);
+    endLine("");
+}
+
+pub void T.logAt(u32 place, string what) {
+    message("log ", place, what);
+    endLine("");
+}
+
+pub void T.stopAt(u32 place, string what) { this.failAt(place, what); }
+
+pub void T.goldenAt(u32 place, string name, string text) {
+    message("golden ", place, name);
+    putByte(' ');
+    putNumber(length(text));
+    putByte('\n');
+    put(text);
+    endLine("");
+}
+
+// ------------------------------------------- what `action test`'s main calls
+
+/// The test name starts.
+pub void T.begin(string name) {
+    this.failed = false;
+    message("test ", 0, name);
+    endLine("");
+}
+
+/// The test ends.
+pub void T.end() {
+    message("end ", 0, "");
+    endLine("");
+}
+
+/// All tests have run.
+pub void finish() {
+    message("done ", 0, "");
+    endLine("");
+    trap(0);
+}
+
+// ------------------------------------------------------------- the output
+
+void T.differ(u32 place, string what, bool gotMinus, u64 got, bool wantedMinus, u64 wanted) {
+    this.failed = true;
+    message("fail ", place, what);
+    put(": got ");
+    if (gotMinus) putByte('-');
+    putNumber(got);
+    put(", wanted ");
+    if (wantedMinus) putByte('-');
+    putNumber(wanted);
+    endLine("");
+}
+
+// A line for `action test`: the mark, the kind, the place, the text.
+void message(string kind, u32 place, string what) {
+    putByte('\n');
+    putByte(Mark);
+    put(kind);
+    putNumber(place);
+    putByte(' ');
+    putText(what);
+}
+
+void endLine(string s) {
+    put(s);
+    putByte('\n');
+    flush();
+}
+
+u32 length(string s) {
+    u32 n = 0;
+    while (s[n] != 0) n += 1;
+    return n;
+}
+
+void put(string s) {
+    for (u32 i : 0..length(s)) putByte(s[i]);
+}
+
+// A text inside a line: a new line in it would end the line.
+void putText(string s) {
+    for (u32 i : 0..length(s)) {
+        if (s[i] == '\n') put("\\n");
+        else if (s[i] == Mark) put("\\x01");
+        else putByte(s[i]);
+    }
+}
+
+void putNumber(u64 v) {
+    if (v >= 10) putNumber(v / 10);
+    putByte(u8('0' + v % 10));
+}
+
+u64 size(s64 v) {
+    if (v < 0) return 0 - u64(v);
+    return u64(v);
+}

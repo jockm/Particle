@@ -1,0 +1,9 @@
+//act:build particle
+
+package testing;
+
+// The output on bare Particle: FIFO 0, the console, which psim shows.
+
+void putByte(u8 c) { writeFifo(0, c); }
+
+void flush() { }

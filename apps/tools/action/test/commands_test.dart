@@ -131,4 +131,130 @@ void main() {
       expect(exists('b.ll'), isTrue);
     });
   });
+
+  group('action test', () {
+    // A module of its own that has the testing package, as this repository
+    void module() {
+      write('action.json', '{ "action": { "module": { "name": "github.com/jockm/Particle" } } }');
+      for (final f in Directory('../../../lib/std/testing').listSync().whereType<File>()) {
+        final name = f.uri.pathSegments.last;
+        if (!name.startsWith('._')) write('lib/std/testing/$name', f.readAsStringSync());
+      }
+    }
+
+    void package(String tests, {String name = 'pack'}) {
+      write('$name/$name.act', 'package $name;\nu32 twice(u32 x) { return x * 2; }\n');
+      write('$name/${name}_test.act', 'package $name;\nimport "github.com/jockm/Particle/lib/std/testing";\n$tests\n');
+    }
+
+    final targets = ['particle', if (_haveClang) 'llvm'];
+
+    test('what passes and what fails, with its place, on both targets', () {
+      if (!_built) return;
+      module();
+      package("""
+void testRight(testing.T t) { t.equal(twice(2), 4, "twice"); }
+void check(testing.T t, u32 x) {
+    if (x > 2) t.fail("too big");
+}
+void testWrong(testing.T t) {
+    t.log("a log");
+    t.expect(twice(1) == 3, "twice(1) is 3");
+    t.equal("a", "b", "letters");
+    s64 far = -9000000000;
+    t.equal(far, 1, "far");
+    u8 small = 200;
+    t.equal(small, 7, "small");
+    check(t, 3);
+    if (small == 200) t.stop("enough"); else t.log("not this");
+    t.fail("not reached");
+}
+void testLast(testing.T t) { }""");
+      for (final target in targets) {
+        final (code, said) = action(['test', '--target', target, 'pack']);
+        expect(code, 1);
+        expect(said, """
+testRight ... ok
+testWrong ... 
+  pack/pack_test.act:8: a log
+  pack/pack_test.act:9: twice(1) is 3
+  pack/pack_test.act:10: letters: got 'a', wanted 'b'
+  pack/pack_test.act:12: far: got -9000000000, wanted 1
+  pack/pack_test.act:14: small: got 200, wanted 7
+  pack/pack_test.act:5: too big
+  pack/pack_test.act:16: enough
+  FAILED
+testLast ... ok
+3 tests: 2 ok, 1 failed
+""");
+      }
+    });
+
+    test('a test that ends the program', () {
+      if (!_built) return;
+      module();
+      package("""
+void testBounds(testing.T t) { u32 a[2]; u32 i = twice(2); a[i] = 1; }
+void testNever(testing.T t) { }""");
+      for (final target in targets) {
+        final (code, said) = action(['test', '--target', target, 'pack']);
+        expect(code, 1);
+        expect(said, contains('FAILED: the program ended in this test (status 15)'));
+        expect(said, endsWith('1 test: 0 ok, 1 failed, 1 not run\n'));
+      }
+    });
+
+    test('golden files', () {
+      if (!_built) return;
+      module();
+      package('void testTable(testing.T t) { t.golden("a/table.txt", "1\\n2\\n"); }');
+      for (final target in targets) {
+        final data = Directory('${dir.path}/pack/testdata');
+        if (data.existsSync()) data.deleteSync(recursive: true);
+        final run = ['test', '--target', target, 'pack'];
+        expect(action(run).$2, contains('there is no testdata/a/table.txt'));
+        expect(action([...run, '--update']).$1, 0);
+        expect(File('${dir.path}/pack/testdata/a/table.txt').readAsStringSync(), '1\n2\n');
+        expect(action(run).$1, 0);
+        write('pack/testdata/a/table.txt', '1\n3\n');
+        final (code, said) = action(run);
+        expect(code, 1);
+        expect(said, contains("testdata/a/table.txt, line 2: got '2', wanted '3'"));
+      }
+    });
+
+    test('a program has tests too, and every package below a folder', () {
+      if (!_built) return;
+      module();
+      package('void testA(testing.T t) { t.equal(twice(1), 2, "x"); }');
+      write('prog/main.act', 'package main;\nu32 three() { return 3; }\nvoid main() { }');
+      write('prog/main_test.act', 'package main;\nimport "github.com/jockm/Particle/lib/std/testing" as te;\n'
+          'void testThree(te.T x) { x.equal(three(), 4, "three"); }');
+      final (code, said) = action(['test', './...']);
+      expect(code, 1);
+      expect(said, contains('pack:\ntestA ... ok\nprog:\ntestThree ... \n'));
+      expect(said, contains('2 tests: 1 ok, 1 failed'));
+      expect(action(['build', 'prog']).$1, 0);
+    });
+
+    test('mistakes are told as the test is written', () {
+      if (!_built) return;
+      module();
+      String said(String tests) {
+        package(tests);
+        final (code, text) = action(['test', 'pack']);
+        expect(code, 1);
+        return text;
+      }
+
+      expect(said('void testA(testing.T t) { t.equal(1); }'), contains("'testing.T.equal' takes (constant 1)"));
+      expect(said('u32 testA() { return 1; }'), contains("must be a test: 'void testA(testing.T t)'"));
+      expect(said('void h(testing.T t) { t.stop("x"); }\nvoid testA(testing.T t) { h(t); }'),
+          contains("'t.stop' ends the test"));
+      expect(said(''), contains('there are no tests'));
+      expect(action(['test', '-o', 'x', 'pack']).$2, contains("-o is not for 'action test'"));
+      expect(action(['test', 'none']).$2, contains("there is no folder 'none'"));
+      expect(action(['build', '--update', 'pack']).$2, contains("--update is for 'action test'"));
+    });
+  });
 }
