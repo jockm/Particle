@@ -502,6 +502,7 @@ u32 main() {
     if (n > 1) {
         u32 d = text.number(args[1], 0);
         if (d < 1 || d > 10) {
+            term.message();
             term.puts("usage: checkers [depth 1 to 10]\n");
             term.flush();
             return 2;

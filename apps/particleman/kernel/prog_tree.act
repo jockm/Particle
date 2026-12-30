@@ -142,6 +142,16 @@ u32 main() {
     _ = particleman.close(f);
     result("rename one.txt two.txt", particleman.rename("one.txt", "two.txt"));
     result("rename to /device", particleman.rename("two.txt", "/device/two.txt"));
+    // A file replaced, a file onto itself, and one whose case differs
+    (f, fe) = particleman.open("three.txt", abi.PmOpenCreate);
+    _ = particleman.writeFile(f, buf, 3);
+    _ = particleman.close(f);
+    result("rename three.txt two.txt", particleman.rename("three.txt", "two.txt"));
+    result("replace two.txt with itself", particleman.replace("two.txt", "two.txt"));
+    result("replace none.txt with itself", particleman.replace("none.txt", "none.txt"));
+    result("replace TWO.txt with none", particleman.replace("none.txt", "TWO.txt"));
+    result("replace three.txt with two.txt", particleman.replace("two.txt", "three.txt"));
+    result("replace two.txt with three.txt", particleman.replace("three.txt", "two.txt"));
     (u32 m, Err me) = particleman.meta("/boot/tree/two.txt", buf);
     say("meta two.txt: size ");
     sayDec(word(abi.PmMetaInfoSizeOffset));

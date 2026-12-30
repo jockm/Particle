@@ -19,6 +19,7 @@ at the shell:
   run --window .../prog_child.prg spin  ps shows [WIN]; Ctrl-C in its window
   run --window .../prog_child.prg spin  its window closed: it is stopped
   run --window prog/mod/greet.mod Ada   a task's window, session 18
+  run --window .../prog_share.prg ...   what it runs prints in its window
   counter                               widgets (phase 8, step 5): its display
                                         list, then clicks, a toggle, a slider
                                         and a name typed in, each answered
@@ -202,7 +203,10 @@ def main(argv):
             ("worker 2: stopped", f"run --window {child} spin\n", None),
             ("[2]", "", lambda: typed.append(relay.close_window(3))),
             ("worker 2: stopped", "run --window prog/mod/greet.mod Ada\n", None),
-            ("task 17: exit 0x00000000", "counter\n", None),
+            # What a program with a window runs prints there too (AT-772)
+            ("task 17: exit 0x00000000",
+             "run --window /boot/test/prog_share.prg run /boot/prog/mod/greet.mod Bea\n", None),
+            ("worker 2: exit 0x00000000", "counter\n", None),
             ("worker 2: started", "", lambda: use_counter()),
             ("worker 2: exit 0x00000003", "uimand\n", None),
             ("worker 2: started", "", lambda: use_uimand()),
@@ -349,6 +353,8 @@ def main(argv):
                 "timed: and key 98\r\n", "[ended: exit 0x00000000]",
                 "^C\r\n", "[ended: exit 0x0000FF03]"]),
             ("task 17's window", win18, ["greetings, Ada\r\n", "[ended: exit 0x00000000]"]),
+            ("the window of a program that runs another", win3, [
+                "before\r\n", "share: a message\r\n", "greetings, Bea\r\n", "after\r\n"]),
             ("counter's terminal", win3, ["counter: in its window", "counter: quit"]),
             ("counter's widgets", "\n".join(relay.updates(3)), [
                 "count: 1", "count: 2", "steps of 5", "count: 7", "count: 3", "hello, Ada"]),
@@ -377,7 +383,7 @@ def main(argv):
                     ok = False
                     break
                 pos = at + len(w)
-        for w in ("hello from a worker", "greetings, Ada", "prog_child: read"):
+        for w in ("hello from a worker", "greetings, Ada", "greetings, Bea", "prog_child: read"):
             if w in serial:
                 print(f"[FAIL] the console should not say {w!r}: it went to a window")
                 ok = False

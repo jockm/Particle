@@ -52,7 +52,7 @@ u32 main() {
     (u32@ toA, @u32 aJobs) = chan.create();
     (u32@ aAnswers, @u32 fromA) = chan.create();
     if (!spawn squarer(aJobs, aAnswers)) {
-        particleman.print("farm: no worker free\n");
+        particleman.message("farm: no worker free\n");
         return 1;
     }
     u32 sum = 0;

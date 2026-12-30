@@ -136,16 +136,16 @@ As built in phase 6, step 3 (the classes of the table above):
 
 | Call | Class | R2 | R3, R4 | R1 |
 |---|---|---|---|---|
-| `PmCallOpen` | Out | `PmOpen` flags: `PmOpenCreate`, `PmOpenContainer` | the path | the process's handle (1 to 8) |
+| `PmCallOpen` | Out | `PmOpen` flags: `PmOpenCreate`, `PmOpenContainer`, `PmOpenTruncate` (the file is empty once it is open) and `PmOpenAppend` (the first write goes to its end, as it is when it is opened) | the path | the process's handle (1 to 8) |
 | `PmCallClose` | Scalar | the handle | | 0 |
 | `PmCallRead` | In | the handle | the buffer, its room | bytes read: all the room asked for, fewer at the end of the file (no cap; phase 6, step 3d); a pipe or a connection can have a time limit (below) |
 | `PmCallWrite` | Out | the handle | the bytes | bytes written |
 | `PmCallPosition` | Scalar | the handle | | the position |
 | `PmCallRelocate` | Scalar | the handle | R3: the new position | the position |
 | `PmCallReadEntry` | In | the handle of a container | the buffer, its room | the `PmEntry` layout, the name and a NUL; 0 at the end |
-| `PmCallMeta` | In-out | the path's bytes | the path, then the `PmMetaInfo` layout comes back (size, flags, and its `DeviceEntryType`, phase 8) | its bytes |
+| `PmCallMeta` | In-out | the path's bytes | the path, then the `PmMetaInfo` layout comes back (size, flags, its `DeviceEntryType`, phase 8, and when it was last written, in seconds since 1970; 0 when that is not known, AT 6.3) | its bytes |
 | `PmCallDelete` | Out | | the path | 0; a container must be empty (`DeviceErrNotEmpty`) and no process's current directory (`DeviceErrInUse`) |
-| `PmCallRename` | Out | | the two paths, each ending in a NUL | 0; both on the same device (else `DeviceErrUnsupported`), the second not there (`DeviceErrExists`) |
+| `PmCallRename` | Out | `PmRenameReplace` or 0 | the two paths, each ending in a NUL | 0; both on the same device (else `DeviceErrUnsupported`), the second not there (`DeviceErrExists`). With `PmRenameReplace` a file that has the second name is replaced, unless the two names differ only in upper and lower case: a server that takes those for the same name would delete the file |
 | `PmCallSetMeta` | Out | | the `PmMetaInfo` layout (only its flags used), then the path | 0; without `PmMetaCanWrite` the file is read-only; `PmMetaCanRead` can't be cleared |
 | `PmCallChangeDir` | Out | | the path | 0; it must be a container (else `DeviceErrNotFound`) |
 | `PmCallGetDir` | In | | the buffer, its room | the current directory, absolute, and a NUL |
@@ -195,7 +195,9 @@ What the modes do to Ctrl-C and Ctrl-\, and how a program takes a stop itself, i
 * `PmCallConsoleRead` gives 0 bytes at the end of the file, or once the pipe is empty and its other end is closed. With `PmReadKeys` in R2 it reads the keys all the same.
 * **A read with a time limit** (phase 12, step 11; PM-753): `PmCallConsoleRead` and `PmCallRead` take one in R2, `PmReadTimed` and the milliseconds in bits 31:8 (with `PmCallRead`'s handle in bits 6:0). It is for reads that wait: the console's or a window's keys, a pipe, a connection. When nothing has come in time the answer is 0 bytes and `PmErrTimedOut`, which tells it from the end (0 bytes and no error). 0 ms answers at once. A longer limit takes at least that long, and up to two of the kernel's 50 ms ticks more; without ticks it is `DeviceErrHWError`. A file never waits, so its limit does nothing.
 * `PmCallConsoleWrite` to a pipe nothing reads any more gives `PmErrPipeClosed`, and the program is asked to stop. To a file that can't be written, the same, and the kernel says why.
-* `PmCallConsoleMode` with `PmConsoleAsk` changes nothing, and says which of the two it has (`PmConsoleGivenIn`, `PmConsoleGivenOut`).
+* `PmCallConsoleMode` with `PmConsoleAsk` changes nothing, and says which of them it has (`PmConsoleGivenIn`, `PmConsoleGivenOut`, `PmConsoleGivenMessages`).
+* **Messages** (AT-768): `PmCallConsoleWrite` with `PmWriteMessage` in R2 writes what is for the person rather than the output. It goes to the console or the program's window, whatever the output goes to. `PmRunMessageShift` (bits 31:24) gives the program a handle for its messages, and `PmRunAll` sends them where its output goes (AT-771).
+* **What a program runs** prints where the program prints, output and messages, unless it was given files of its own (AT-772). When the program ends first, what comes later goes where the program that ran it prints: the console, for one run at the shell.
 * What a `spawn`ed process prints goes where its parent's lines go.
 
 **A pipe** is a buffer in core 0's heap. A write is always taken whole; its answer waits while more than 4,096 bytes are in the pipe, so a fast writer waits for a slow reader. There are at most 16 pipes.

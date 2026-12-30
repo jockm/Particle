@@ -1,10 +1,10 @@
-# Active Step: AT 6.2b, `f32` from `main`
+# Active Step: AT 6.3, the kernel's files and messages
 
-Phase 6 of the Road to Action Tools (asked for on 30 December 2026). What `main` did is in Archived/road_to_fpu.md.
+Phase 6 of the Road to Action Tools (AT-768, AT-771, AT-772; ParticleMan/missing.md).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`particleman` has all of `main`, and `f32` works in the tools, the libraries and ParticleMan as the integer types do.
+ParticleMan gives the time a file was written, empties and appends to files, and keeps a program's messages apart from its output, so `os` needs no work-arounds there.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -12,15 +12,15 @@ The other steps are in ROADMAP.md.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-771, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-773, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] Merge `main`
-- [x] `--float soft|hard` for `action build`, `run` and `test`, and for networks
-- [x] The faults found: very small results in `lib/float32.asm`, integer constants given to an `f32`, constants worked out differently on the two targets, `fmt.fixed` and `strings.toF32`
-- [x] A program pays for `lib/float32.asm` and `lib/int64.asm` only when it uses them
-- [x] `make test-f32`, and unit tests
+- [x] The kernel and the drivers: file times, `PmOpenTruncate`, `PmOpenAppend`, `PmRenameReplace`
+- [x] Messages: `PmWriteMessage`; `err>`, `err>>`, `all>`, `all>>` and `all|` in the shell; the programs' errors
+- [x] What a program runs prints where the program prints
+- [x] `os` without its work-arounds, `os.runWith` with a file for the messages
 - [ ] The tests on the Mac
+- [ ] After this step: the documents' check at the end of phase 6 (PM-761)
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

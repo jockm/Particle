@@ -12,12 +12,12 @@ string args[4][64];
 u32 main() {
     u32 n = text.args(args);
     if (n != 2 || text.number(args[1], 0) == 0) {
-        particleman.print("usage: sleep milliseconds\n");
+        particleman.message("usage: sleep milliseconds\n");
         return 1;
     }
     Err e = particleman.sleep(text.number(args[1], 0));
     if (e.failed()) {
-        particleman.print("sleep: the system has no clock\n");
+        particleman.message("sleep: the system has no clock\n");
         return 1;
     }
     return 0;

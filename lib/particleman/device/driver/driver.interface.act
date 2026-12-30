@@ -11,9 +11,11 @@ import "github.com/jockm/Particle/lib/particleman/device";
 // 0: fills in d
 pub u32 describe(device.DeviceDescription d);
 
-// 1: a handle to the entry name; create makes it, of type entryType (an
-// abi.DeviceEntryType value)
-pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType);
+// 1: a handle to the entry name, of type entryType (an abi.DeviceEntryType
+// value). flags are abi.PmOpen values: PmOpenCreate makes it when it isn't
+// there, PmOpenTruncate empties a file, and PmOpenAppend starts at its end.
+// now is the time, in seconds since 1970 (0: not known), for a new entry.
+pub (device.DeviceHandle, u32) open(string name, u32 flags, u32 entryType, u32 now);
 
 // 2
 pub u32 close(device.DeviceHandle h);
@@ -21,8 +23,8 @@ pub u32 close(device.DeviceHandle h);
 // 3: bytes read into buffer, up to its length
 pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]);
 
-// 4: bytes written from buffer
-pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]);
+// 4: bytes written from buffer, at the time now
+pub (u32, u32) write(device.DeviceHandle h, u8 buffer[], u32 now);
 
 // 5: the position
 pub (u32, u32) position(device.DeviceHandle h);
@@ -36,8 +38,8 @@ pub (u32, u32) readEntry(device.DeviceHandle h, device.DeviceContainerEntry entr
 // 8
 pub u32 delete(string name);
 
-// 9
-pub u32 rename(string name, string newName);
+// 9: with replace, a file named newName is replaced
+pub u32 rename(string name, string newName, bool replace);
 
 // 10: fills in m for the entry name
 pub u32 meta(string name, device.DeviceMetadata m);

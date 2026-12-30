@@ -72,27 +72,30 @@ u32 main() {
             seconds = text.number(args[i + 1], 0);
             i += 2;
         } else {
-            particleman.print("usage: reboot [-f] [-t seconds]\n");
+            particleman.message("usage: reboot [-f] [-t seconds]\n");
             return 2;
         }
     }
     if (seconds < 1 || seconds > 60) {
-        particleman.print("reboot: -t takes 1 to 60 seconds\n");
+        particleman.message("reboot: -t takes 1 to 60 seconds\n");
         return 2;
     }
-    particleman.print("reboot: asking every program to stop\n");
+    particleman.message("reboot: asking every program to stop\n");
     Err e = particleman.reboot(flags, seconds * 1000);
     // Back here only when it didn't reboot
     if (e.is(os.TimedOut)) {
+        term.message();
         term.puts("reboot: these programs were still running after ");
         term.putNum(seconds);
         term.puts(" s, so nothing was restarted (reboot -f resets them):");
         term.newline();
         listRunning();
     } else if (e.is(os.Interrupted)) {
+        term.message();
         term.puts("reboot: stopped, so nothing was restarted");
         term.newline();
     } else {
+        term.message();
         term.puts("reboot: the kernel refused (error ");
         term.putNum(os.codeOf(e));
         term.puts("), so nothing was restarted");

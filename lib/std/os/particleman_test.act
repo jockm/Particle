@@ -70,6 +70,27 @@ void testRun(testing.T t) {
     Info info;
     _ = stat(Two, info);
     t.equal(info.size, 6, "output");
+
+    // Its messages, apart from its output and with it
+    ref string wrong[2] = {"x", "build/test/os_test/none.txt"};
+    File stdIn = {handle: StdIn};
+    File stdOut = {handle: StdOut};
+    (File messages, Err e4) = open(Two, Write + Create + Truncate);
+    if (e4.failed()) t.stop("messages");
+    (status, e) = runWith("grep", wrong, stdIn, stdOut, messages);
+    t.expect(e.ok() && status != 0, "runWith errors");
+    t.expect(messages.close().ok(), "it is closed");
+    messages.destroy();
+    _ = stat(Two, info);
+    t.expect(info.size > 20, "messages");
+    u32 apart = info.size;
+    (File all, Err e5) = open(Two, Write + Truncate);
+    if (e5.failed()) t.stop("all");
+    (status, e) = runWith("grep", wrong, stdIn, all, all);
+    t.expect(e.ok() && status != 0, "runWith the same file");
+    all.destroy();
+    _ = stat(Two, info);
+    t.equal(info.size, apart, "messages with the output");
     start();
     _ = remove(Top);
 }

@@ -439,6 +439,9 @@
 .if (PmConsoleGivenOut) ^ (512)
     TRAP    15
 .endif
+.if (PmConsoleGivenMessages) ^ (1024)
+    TRAP    15
+.endif
 .if (PmRunBackground) ^ (1)
     TRAP    15
 .endif
@@ -461,6 +464,12 @@
     TRAP    15
 .endif
 .if (PmRunOutShift) ^ (16)
+    TRAP    15
+.endif
+.if (PmRunMessageShift) ^ (24)
+    TRAP    15
+.endif
+.if (PmRunAll) ^ (128)
     TRAP    15
 .endif
 .if (PmUiWait) ^ (4)
@@ -526,10 +535,22 @@
 .if (PmDriverUnload) ^ (2)
     TRAP    15
 .endif
+.if (PmWriteMessage) ^ (1)
+    TRAP    15
+.endif
+.if (PmRenameReplace) ^ (1)
+    TRAP    15
+.endif
 .if (PmOpenCreate) ^ (1)
     TRAP    15
 .endif
 .if (PmOpenContainer) ^ (2)
+    TRAP    15
+.endif
+.if (PmOpenTruncate) ^ (4)
+    TRAP    15
+.endif
+.if (PmOpenAppend) ^ (8)
     TRAP    15
 .endif
 .if (PmEntryTypeOffset) ^ (0)
@@ -553,7 +574,10 @@
 .if (PmMetaInfoTypeOffset) ^ (8)
     TRAP    15
 .endif
-.if (PmMetaInfoBytes) ^ (12)
+.if (PmMetaInfoModifiedOffset) ^ (12)
+    TRAP    15
+.endif
+.if (PmMetaInfoBytes) ^ (16)
     TRAP    15
 .endif
 .if (PmTimeSecondsOffset) ^ (0)
@@ -878,6 +902,9 @@
     TRAP    15
 .endif
 .if (PmDrvCount) ^ (15)
+    TRAP    15
+.endif
+.if (PmDrvVersion) ^ (2)
     TRAP    15
 .endif
 .if (DeviceErrNone) ^ (0)

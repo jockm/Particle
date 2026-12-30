@@ -110,6 +110,8 @@ const u32 TsFlagEof = 8;
 const u32 TsOpenRead = 1;
 const u32 TsOpenWrite = 2;
 const u32 TsOpenCreate = 4;
+const u32 TsOpenTruncate = 8;
+const u32 TsRenameReplace = 1;
 const u32 TsEntryDir = 2;
 const u32 TsAttrReadOnly = 1;
 const u32 TsListLongNames = 4;
@@ -1120,7 +1122,11 @@ u32 statOf(u32 h) {
     return statPath(hPath[h * PathBytes..(h + 1) * PathBytes]);
 }
 
-pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
+// flags: abi.PmOpen values. ThinServer keeps the times of its files itself.
+pub (device.DeviceHandle, u32) open(string name, u32 openFlags, u32 entryType) {
+    bool create = (openFlags & abi.PmOpenCreate) != 0;
+    bool truncate = (openFlags & abi.PmOpenTruncate) != 0;
+    bool append = (openFlags & abi.PmOpenAppend) != 0;
     if (!up) return (0, abi.DeviceErrHWError);
     u32 h = MaxHandles;
     for (u32 i : 0..MaxHandles) {
@@ -1158,19 +1164,26 @@ pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) {
     // For reading and writing, or for reading only where writing is denied
     u32 flags = TsOpenRead | TsOpenWrite;
     if (create) flags = flags | TsOpenCreate;
+    if (truncate) flags = flags | TsOpenTruncate;
     u32 n = putPath(4, hPath[h * PathBytes..(h + 1) * PathBytes]);
     put16(0, flags);
     put16(2, n);
     u32 status = transact(TsFileOpen, 4 + ((n + 1) & 0xFFFE));
     hWritable[h] = true;
-    if (status == TsErrAccessDenied && !create) {
+    if (status == TsErrAccessDenied && !create && !truncate && !append) {
         put16(0, TsOpenRead);
         status = transact(TsFileOpen, 4 + ((n + 1) & 0xFFFE));
         hWritable[h] = false;
     }
-    if (status != 0) return (0, deviceErr(status));
+    if (status != 0) {
+        // Whether it is a directory, only its STAT tells
+        if (create && status != TsErrNotFound && status != TsNoAnswer &&
+            statOf(h) == 0 && rx16(0) == TsEntryDir) return (0, abi.DeviceErrContainer);
+        return (0, deviceErr(status));
+    }
     hServer[h] = rx16(0);
     hSize[h] = rx32(4);
+    if (append) hPos[h] = hSize[h];
     hUsed[h] = true;
     return (handleOf(h), abi.DeviceErrNone);
 }
@@ -1530,14 +1543,16 @@ pub u32 delete(string name) {
 }
 
 // FILE_RENAME, without replacing: newName mustn't exist
-pub u32 rename(string name, string newName) {
+pub u32 rename(string name, string newName, bool replace) {
     if (!up) return abi.DeviceErrHWError;
     pathInto(name, pathA);
     pathInto(newName, pathB);
     u32 a = putPath(8, pathA);
     u32 at = 8 + ((a + 1) & 0xFFFE);
     u32 b = putPath(at, pathB);
-    put16(0, 0);
+    u32 how = 0;
+    if (replace) how = TsRenameReplace;
+    put16(0, how);
     put16(2, a);
     put16(4, b);
     put16(6, 0);
@@ -1554,6 +1569,7 @@ pub u32 meta(string name, device.DeviceMetadata m) {
     m.canWrite = (rx16(2) & TsAttrReadOnly) == 0;
     m.entryType = abi.DeviceEntryRegular;
     if (rx16(0) == TsEntryDir) m.entryType = abi.DeviceEntryContainer;
+    m.modified = rx32(8);
     return abi.DeviceErrNone;
 }
 
@@ -1567,6 +1583,7 @@ pub u32 metaOf(device.DeviceHandle dh, device.DeviceMetadata m) {
     m.canWrite = hWritable[h];
     m.entryType = abi.DeviceEntryRegular;
     if (rx16(0) == TsEntryDir) m.entryType = abi.DeviceEntryContainer;
+    m.modified = rx32(8);
     return abi.DeviceErrNone;
 }
 

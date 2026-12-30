@@ -367,8 +367,7 @@ Err save(string path) {
     string temp[520];
     temp = path;
     temp.concat("~");
-    _ = particleman.delete(temp);
-    (u32 h, Err e) = particleman.open(temp, abi.PmOpenCreate);
+    (u32 h, Err e) = particleman.open(temp, abi.PmOpenCreate | abi.PmOpenTruncate);
     if (e.failed()) return e;
     u32 n = size();
     moveGap(n);
@@ -389,9 +388,7 @@ Err save(string path) {
         done += wrote;
     }
     _ = particleman.close(h);
-    Err de = particleman.delete(path);
-    if (de.failed() && !de.is(os.NotFound)) return de;
-    return particleman.rename(temp, path);
+    return particleman.replace(temp, path);
 }
 
 bool write(string path) {
@@ -1229,6 +1226,7 @@ string args[4][512];
 u32 main() {
     u32 n = text.args(args);
     if (n > 2) {
+        term.message();
         term.puts("usage: xi [file]\n");
         term.flush();
         return 2;

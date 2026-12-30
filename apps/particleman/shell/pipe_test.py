@@ -79,6 +79,40 @@ COMMANDS = [
     ("tail -n 1 /device/ram/p.txt", [lines(2)]),
     ("write html.txt <b> | </b>", []),
     ("cat html.txt", ["<b> | </b>\n"]),
+    # Messages (AT-768): not in the output, unless all> says so (AT-771)
+    ("grep fox nosuch.txt > c.txt", ["grep: nosuch.txt: not found\n"]),
+    ("wc -c < c.txt", ["       0\n"]),
+    ("grep fox poem.txt nosuch.txt err> e.txt", ["poem.txt:fox and dog\n"]),
+    ("cat e.txt", ["grep: nosuch.txt: not found\n"]),
+    ("grep fox nosuch.txt err>> e.txt | wc -l", [lines(0)]),
+    ("wc -l < e.txt", [lines(2)]),
+    ("grep fox poem.txt nosuch.txt all> e.txt", []),
+    ("cat e.txt", ["poem.txt:the quick brown fox\npoem.txt:fox and dog\ngrep: nosuch.txt: not found\n"]),
+    ("grep fox nosuch.txt all>>e.txt", []),
+    ("wc -l < e.txt", [lines(4)]),
+    ("grep fox nosuch.txt all| wc -l", [lines(1)]),
+    ("grep fox nosuch.txt err> 1.txt | grep x nosuch2.txt err> 2.txt", []),
+    ("cat 1.txt", ["grep: nosuch.txt: not found\n"]),
+    ("cat 2.txt", ["grep: nosuch2.txt: not found\n"]),
+    ("cat nosuch.txt err> e.txt", []),
+    ("cat e.txt", ["cat: nosuch.txt: not found\n"]),
+    ("cat nosuch.txt all| wc -l", [lines(1)]),
+    ("cat nosuch.txt all> /device/ram/e.txt", []),
+    ("cat /device/ram/e.txt", ["cat: nosuch.txt: not found\n"]),
+    ("echo one err > c.txt", []),
+    ("cat c.txt", ["one err\n"]),
+    ("grep x poem.txt err> /boot/work", ["err>: /boot/work: a directory\n"]),
+    ("grep x poem.txt all> c.txt err> e.txt", ["pipeline: a command has one err> or all>\n"]),
+    ("grep x poem.txt err> c.txt all> e.txt", ["pipeline: a command has err> or all>, not both\n"]),
+    # What a program runs prints where it does, while it runs (AT-772)
+    ("/boot/test/prog_share.prg run /boot/prog/mod/greet.mod Ada > s.txt", ["share: a message\n"]),
+    ("cat s.txt", ["before\ngreetings, Ada\nafter\n"]),
+    ("/boot/test/prog_share.prg run wc nosuch.txt all> s.txt", []),
+    ("cat s.txt", ["before\nshare: a message\nwc: nosuch.txt: not found\n", "after\n"]),
+    # When a file was written, on ThinServer and on the RAM disk
+    ("stat a.txt", ["a.txt: file, 14 bytes, read-write, written 20", " UTC\n"]),
+    ("stat /device/ram/p.txt", [" bytes, read-write, written 20", " UTC\n"]),
+    ("stat /device/ram", ["/device/ram: directory, read-write\n"]),
     # A mini program, several workers in one program, the manual, a clock
     ("/boot/prog/mod/greet.mod Ada | wc -l", [lines(1)]),
     ("mandel -w 2 | tail -n 1", ["mandel: "]),
@@ -105,6 +139,12 @@ def steps_of(commands):
     for command, _ in commands:
         steps.append(("> ", command + "\n"))
     return steps + [
+        # A program that ends before one it runs: what comes later goes to the
+        # console, which the shell then has again
+        ("> ", "/boot/test/prog_share.prg leave /boot/test/prog_share.prg late > s.txt\n"),
+        ("late message", ""),
+        ("worker 3: exit 0x00000000", "\n"),
+        ("> ", "cat s.txt\n"),
         # Typed input goes to the program that reads it, whichever it is
         ("> ", "grep -n o | tail -n 1\n"),
         ("worker 3: started", "one\ntwo\nsix\n" + CTRL_D),
@@ -127,6 +167,8 @@ def steps_of(commands):
 
 
 WANT_AFTER = [
+    "late > s.txt\n", "share: a message\n", "late output\n", "late message\n",
+    "> cat s.txt\n", "before\nafter\n",
     "> grep -n o | tail -n 1\n", "2:two\n",
     "> grep x | wc\n", "^C\n", "worker 2: stopped, exit 0x0000FF03",
     "worker 3: stopped, exit 0x0000FF03",

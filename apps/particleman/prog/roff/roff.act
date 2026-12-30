@@ -45,6 +45,7 @@ u32 main() {
             width = text.number(args[first + 1], 0);
             first += 2;
         } else {
+            term.message();
             term.puts("usage: roff [-w width] [-n] [file ...]\n");
             term.flush();
             return 2;

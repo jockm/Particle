@@ -1,0 +1,45 @@
+// apps/particleman/shell/prog_share.act
+// A program that runs another (AT 6.3; make test-particleman-pipe): what the
+// other prints goes where this one's goes (AT-772).
+//
+//   prog_share run PROGRAM [ARG]   runs it, and waits
+//   prog_share leave PROGRAM [ARG] runs it, and ends first
+//   prog_share late                prints after half a second
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+
+u32 main() {
+    string how[16];
+    string program[64];
+    string word[64];
+    string line[140];
+    _ = os.arg(1, how);
+    _ = os.arg(2, program);
+    _ = os.arg(3, word);
+    if (how.equals("late") == 1) {
+        _ = particleman.sleep(500);
+        io.out.line("late output");
+        io.err.line("late message");
+        return 0;
+    }
+    io.out.line("before");
+    io.err.line("share: a message");
+    u32 status = 0;
+    if (how.equals("leave") == 1) {
+        line = program;
+        line.concat(" ");
+        line.concat(word);
+        (_, Err e) = particleman.run(line, 0);
+        if (e.failed()) status = 1;
+    } else {
+        ref string args[1] = {word};
+        (status, _) = os.run(program, args);
+    }
+    io.out.line("after");
+    return status;
+}

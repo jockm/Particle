@@ -21,19 +21,32 @@ import "github.com/jockm/Particle/lib/std/os";
 
 u8 out[256];
 u32 outN = 0;
+bool isMessage = false;                 // What is put is a message (message())
 
 // Sends what has been put so far
 pub void flush() {
     if (outN > 0) {
-        _ = particleman.write(out, outN);
+        if (isMessage) _ = particleman.writeMessage(out, outN);
+        else _ = particleman.write(out, outN);
         outN = 0;
     }
+}
+
+// What is put from here to the end of the line is a message, such as an
+// error, not the program's output (AT-768; particleman.message)
+pub void message() {
+    flush();
+    isMessage = true;
 }
 
 pub void put(u8 c) {
     if (outN == out.len) flush();
     out[outN] = c;
     outN += 1;
+    if (isMessage && c == 10) {
+        flush();
+        isMessage = false;
+    }
 }
 
 pub void puts(string s) {
@@ -124,15 +137,15 @@ pub void putError(Err e) {
     }
 }
 
-// "<program>: <what>: <why>" and a newline, flushed
+// "<program>: <what>: <why>" and a newline, as a message
 pub void fail(string program, string what, Err e) {
+    message();
     puts(program);
     puts(": ");
     puts(what);
     puts(": ");
     putError(e);
     newline();
-    flush();
 }
 
 // ---------------------------------------------------------------------------

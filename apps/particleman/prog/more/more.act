@@ -190,6 +190,7 @@ u32 main() {
     u32 n = text.args(args);
     bool plain = particleman.outputGiven();
     if (n < 2 && !particleman.inputGiven()) {
+        term.message();
         term.puts("usage: more [file ...]\n");
         term.flush();
         return 2;

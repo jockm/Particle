@@ -55,14 +55,20 @@ u32 words = 0;
 
 // Where the shell's own command prints when it isn't the console: a handle
 // of a file or a pipe (0: the console), the error that ended it, and whether
-// the line being printed is a failure's, which goes to the console anyway
+// the line being printed is a failure's: a message, which goes to the
+// console, to errTo (err>), or with the output (all>)
 u32 outTo = 0;
 Err outError;
-bool toConsole = false;
+u32 errTo = 0;
+bool errWithOut = false;
+bool isMessage = false;
 
 // `n` bytes of `b`, to where the command prints
 void emit(u8 b[], u32 n) {
-    if (outTo == 0 || toConsole) {
+    if (isMessage && !errWithOut) {
+        if (errTo == 0) _ = particleman.writeMessage(b, n);
+        else _ = particleman.writeFile(errTo, b, n);
+    } else if (outTo == 0) {
         _ = particleman.write(b, n);
     } else if (outError.ok()) {
         (u32 wrote, Err e) = particleman.writeFile(outTo, b, n);
@@ -82,7 +88,7 @@ void sayChar(u32 c) {
     outLen = outLen + 1;
     if (c == 10) {
         flush();
-        toConsole = false;
+        isMessage = false;
     }
 }
 
@@ -142,10 +148,10 @@ void sayError(Err e) {
 
 
 // A command has failed: its message follows, after where it was when
-// a script is running. It goes to the console, up to the end of its line.
+// a script is running. It is a message, up to the end of its line.
 void fail() {
     flush();
-    toConsole = true;
+    isMessage = true;
     status = StatusFailed;
     if (scripts > 0) {
         u32 f = scripts - 1;
@@ -571,6 +577,7 @@ void help() {
     say("  &<program> [args]        runs it in the background\n");
     say("  <command> | <program>    the program reads what the command prints\n");
     say("  <command> > <file>       prints into the file; >> adds to its end\n");
+    say("  <command> err> <file>    its messages into the file; all> takes both\n");
     say("  <program> < <file>       the program reads the file, not the keys\n");
     say("  <script> [args]          runs a script (prog/<name>.do, or a path)\n");
     say("  $name, \"...\", '...'      a variable's value; quotes (man shell)\n");
@@ -1102,7 +1109,50 @@ void ls() {
     _ = particleman.close(h);
 }
 
-// stat <path>: what it is, its size, and whether it can be written
+void sayTwo(u32 v) {
+    sayChar(48 + v / 10 % 10);
+    sayChar(48 + v % 10);
+}
+
+// A time in seconds since 1970, in UTC: 2026-12-30 09:05:07 UTC
+void sayTime(u32 seconds) {
+    u32 days = seconds / 86400;
+    u32 rest = seconds % 86400;
+    u32 year = 1970;
+    while (true) {
+        u32 n = 365;
+        if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) n = 366;
+        if (days < n) break;
+        days = days - n;
+        year = year + 1;
+    }
+    u32 month = 1;
+    while (true) {
+        u32 n = 31;
+        if (month == 4 || month == 6 || month == 9 || month == 11) n = 30;
+        if (month == 2) {
+            n = 28;
+            if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) n = 29;
+        }
+        if (days < n) break;
+        days = days - n;
+        month = month + 1;
+    }
+    sayDec(year);
+    say("-");
+    sayTwo(month);
+    say("-");
+    sayTwo(days + 1);
+    say(" ");
+    sayTwo(rest / 3600);
+    say(":");
+    sayTwo(rest / 60 % 60);
+    say(":");
+    sayTwo(rest % 60);
+    say(" UTC");
+}
+
+// stat <path>: what it is, its size, whether it can be written, and when it was
 void statCmd() {
     if (words != 2 || !wordPath(1, pathA)) {
         usage("stat <path>");
@@ -1123,11 +1173,17 @@ void statCmd() {
     } else {
         say(": device");
     }
+    u32 modified = infoWord(abi.PmMetaInfoModifiedOffset);
     if ((infoWord(abi.PmMetaInfoFlagsOffset) & abi.PmMetaCanWrite) != 0) {
-        say(", read-write\n");
+        say(", read-write");
     } else {
-        say(", read-only\n");
+        say(", read-only");
     }
+    if (modified != 0) {
+        say(", written ");
+        sayTime(modified);
+    }
+    say("\n");
 }
 
 void mkdir() {
@@ -1262,28 +1318,10 @@ void writeCmd(bool append) {
     }
     string cmd[8] = "write";
     if (append) cmd = "append";
-    if (!append) {
-        (u32 kind, Err te) = typeOf(pathA);
-        if (te.ok() && kind == abi.DeviceEntryContainer) {
-            fileFailed(cmd, pathA, os.IsDirectory.make());
-            return;
-        }
-        if (te.ok() && kind == abi.DeviceEntryRegular) {
-            Err de = particleman.delete(pathA);
-            if (de.failed()) {
-                fileFailed(cmd, pathA, de);
-                return;
-            }
-        }
-    }
-    (u32 h, Err e) = particleman.open(pathA, abi.PmOpenCreate);
+    (u32 h, Err e) = openToWrite(pathA, append);
     if (e.failed()) {
         fileFailed(cmd, pathA, e);
         return;
-    }
-    if (append) {
-        (u32 kind, Err me) = typeOf(pathA);
-        _ = particleman.relocate(h, infoWord(abi.PmMetaInfoSizeOffset));
     }
     (u32 at, u32 n) = rest(2);
     for (u32 i : 0..n) {
@@ -1295,19 +1333,20 @@ void writeCmd(bool append) {
     if (we.failed()) fileFailed(cmd, pathA, we);
 }
 
+// Opens the file `p` to write, made if it isn't there: at its end with
+// `adds`, else empty
+(u32, Err) openToWrite(string p, bool adds) {
+    u32 how = abi.PmOpenCreate | abi.PmOpenTruncate;
+    if (adds) how = abi.PmOpenCreate | abi.PmOpenAppend;
+    (u32 h, Err e) = particleman.open(p, how);
+    return (h, e);
+}
+
 // Copies pathA to pathB (a file to a file): the error
 Err copyFile() {
     (u32 from, Err e) = particleman.open(pathA, 0);
     if (e.failed()) return e;
-    (u32 kind, Err te) = typeOf(pathB);
-    if (te.ok() && kind == abi.DeviceEntryRegular) {
-        Err de = particleman.delete(pathB);
-        if (de.failed()) {
-            _ = particleman.close(from);
-            return de;
-        }
-    }
-    (u32 to, Err oe) = particleman.open(pathB, abi.PmOpenCreate);
+    (u32 to, Err oe) = openToWrite(pathB, false);
     if (oe.failed()) {
         _ = particleman.close(from);
         return oe;
@@ -1415,7 +1454,9 @@ void consoleCmd() {
 // Pipelines, and output to and input from files (phase 12, step 2; PM-725 to
 // PM-727): a | b | c, with < file for the first and > or >> file for the
 // last. The programs run at once, each on a worker (or a task), as one job.
-// One of the shell's own commands can be the first.
+// One of the shell's own commands can be the first. Any of them can have its
+// messages in a file, with err> or err>> (AT-768), and all>, all>> and all|
+// take its messages along with its output (AT-771).
 // ---------------------------------------------------------------------------
 
 const u32 MaxStages = 8;
@@ -1425,6 +1466,10 @@ u32 stages = 0;
 bool hasIn = false;
 bool hasOut = false;
 bool outAdds = false;                   // >>
+bool stageAll[8];                       // all>, all>> or all|
+bool stageErr[8];                       // err> or err>>,
+bool stageErrAdds[8];                   // which of them,
+string pathErr[8][256];                 // and its file
 string pathIn[256];
 string pathOut[256];
 u32 pids[8];
@@ -1492,6 +1537,21 @@ u32 takeFile(u32 from, string p) {
     return i;
 }
 
+// Whether the three characters of `word` stand just before typed[i], as a
+// word of its own in the command being read: then they are blanked
+bool takeWord(u32 i, string word) {
+    u32 from = stageAt[stages - 1];
+    if (i < from + 3) return false;
+    for (u32 k : 0..3) {
+        if (typed[i - 3 + k] != word[k]) return false;
+    }
+    if (i > from + 3 && typed[i - 4] != ' ') return false;
+    for (u32 k : 0..3) {
+        typed[i - 3 + k] = ' ';
+    }
+    return true;
+}
+
 // The line into its commands and files; false (said why) when it isn't right
 bool parse() {
     stages = 1;
@@ -1499,13 +1559,40 @@ bool parse() {
     hasIn = false;
     hasOut = false;
     outAdds = false;
+    for (u32 s : 0..MaxStages) {
+        stageAll[s] = false;
+        stageErr[s] = false;
+        stageErrAdds[s] = false;
+    }
     u32 i = 0;
     while (true) {
         i = nextOperator(i);
         if (i == typedLen) break;
         u32 c = typed[i];
         typed[i] = ' ';
-        if (c == '|') {
+        // err or all just before it, as a word of its own
+        bool err = c == '>' && takeWord(i, "err");
+        if (c != '<' && takeWord(i, "all")) {
+            if (stageErr[stages - 1]) {
+                pipeFailed("a command has err> or all>, not both");
+                return false;
+            }
+            stageAll[stages - 1] = true;
+        }
+        if (err) {
+            if (stageErr[stages - 1] || stageAll[stages - 1]) {
+                pipeFailed("a command has one err> or all>");
+                return false;
+            }
+            i = i + 1;
+            if (i < typedLen && typed[i] == '>') {
+                stageErrAdds[stages - 1] = true;
+                typed[i] = ' ';
+                i = i + 1;
+            }
+            i = takeFile(i, pathErr[stages - 1]);
+            stageErr[stages - 1] = true;
+        } else if (c == '|') {
             if (hasOut) {
                 pipeFailed("only the last command can have a > file");
                 return false;
@@ -1592,31 +1679,19 @@ u32 freeWorkers() {
     return count;
 }
 
-// Opens the > or >> file: its handle and the error
-(u32, Err) openOut() {
-    (u32 kind, Err te) = typeOf(pathOut);
-    u32 size = infoWord(abi.PmMetaInfoSizeOffset);
-    if (te.ok() && kind == abi.DeviceEntryContainer) return (0, os.IsDirectory.make());
-    if (te.ok() && kind == abi.DeviceEntryRegular && !outAdds) {
-        Err de = particleman.delete(pathOut);
-        if (de.failed()) return (0, de);
-    }
-    (u32 h, Err e) = particleman.open(pathOut, abi.PmOpenCreate);
-    if (e.ok() && te.ok() && outAdds) _ = particleman.relocate(h, size);
-    return (h, e);
-}
-
 void closeIf(u32 h) {
     if (h != 0) _ = particleman.close(h);
 }
 
 // Runs the line, which is one program: false (said why) when it can't. The
-// program takes the handles `give` (what it reads) and `take` (where it
-// prints); 0 is the console.
-bool runStage(u32 give, u32 take, bool background) {
+// program takes the handles `give` (what it reads), `take` (where it prints)
+// and `said` (where its messages go); 0 is the console. With `all`, its
+// messages go where it prints.
+bool runStage(u32 give, u32 take, u32 said, bool all, bool background) {
     u32 w = 0;
     if (wordIs(0, "run") && words > 1) w = 1;
-    u32 flags = (give << abi.PmRunInShift) | (take << abi.PmRunOutShift);
+    u32 flags = (give << abi.PmRunInShift) | (take << abi.PmRunOutShift) | (said << abi.PmRunMessageShift);
+    if (all) flags = flags | abi.PmRunAll;
     if (background) flags = flags | abi.PmRunBackground;
     if (stages > 1) {
         if (pidCount == 0) {
@@ -1692,7 +1767,7 @@ void pipeline(bool background) {
     }
     u32 last = 0;
     if (hasOut) {
-        (u32 h, Err e) = openOut();
+        (u32 h, Err e) = openToWrite(pathOut, outAdds);
         if (e.failed()) {
             fileFailed(">", pathOut, e);
             closeIf(give);
@@ -1704,6 +1779,7 @@ void pipeline(bool background) {
     // The programs, in order, each reading the pipe the one before writes
     pidCount = 0;
     u32 ownOut = 0;
+    u32 ownErr = 0;
     bool ok = true;
     for (u32 s : 0..stages) {
         u32 take = last;
@@ -1721,13 +1797,26 @@ void pipeline(bool background) {
         } else {
             last = 0;                                   // The program has it
         }
+        // Its err> file: false (said why) when it can't be opened
+        u32 said = 0;
+        bool ready = true;
+        if (stageErr[s]) {
+            (u32 h, Err e) = openToWrite(pathErr[s], stageErrAdds[s]);
+            if (e.failed()) {
+                fileFailed("err>", pathErr[s], e);
+                ready = false;
+            }
+            said = h;
+        }
         useStage(s);
-        if (s == 0 && ownFirst) {
+        if (ready && s == 0 && ownFirst) {
             ownOut = take;
-        } else if (!runStage(give, take, background)) {
+            ownErr = said;
+        } else if (!ready || !runStage(give, take, said, stageAll[s], background)) {
             ok = false;
             closeIf(give);
             closeIf(take);
+            closeIf(said);
             closeIf(next);
             break;
         }
@@ -1736,6 +1825,7 @@ void pipeline(bool background) {
     if (!ok) {
         closeIf(last);
         closeIf(ownOut);
+        closeIf(ownErr);
         for (u32 i : 0..pidCount) {
             _ = particleman.kill(pids[i], 0);
         }
@@ -1744,12 +1834,17 @@ void pipeline(bool background) {
         flush();
         status = 0;
         outTo = ownOut;
+        errTo = ownErr;
+        errWithOut = stageAll[0];
         outError = Err.none;
         dispatch();
         flush();
         outTo = 0;
-        toConsole = false;
-        _ = particleman.close(ownOut);
+        isMessage = false;
+        errWithOut = false;
+        errTo = 0;
+        closeIf(ownErr);
+        closeIf(ownOut);
         // A program that has stopped reading isn't a failure
         if (outError.failed() && !outError.is(os.PipeClosed)) fileFailed(">", pathOut, outError);
         outError = Err.none;
@@ -1792,7 +1887,7 @@ void command() {
         }
     }
     flush();
-    toConsole = false;
+    isMessage = false;
 }
 
 // The line's command: one of the shell's own, or a program

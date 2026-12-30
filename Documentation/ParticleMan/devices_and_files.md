@@ -15,20 +15,22 @@ A driver is a library that exports this table, at these indices, in this order. 
 | Index | Call | Returns |
 |---|---|---|
 | 0 | `describe(device.DeviceDescription d)`: fills in `d` | `u32` error |
-| 1 | `open(string name, bool create, u32 entryType)`: `entryType` is an `abi.DeviceEntryType` value | `(device.DeviceHandle, u32)` |
+| 1 | `open(string name, u32 flags, u32 entryType, u32 now)`: `flags` are `abi.PmOpen` values, `entryType` is an `abi.DeviceEntryType` value, and `now` is the time | `(device.DeviceHandle, u32)` |
 | 2 | `close(device.DeviceHandle h)` | `u32` error |
 | 3 | `read(device.DeviceHandle h, u8 buffer[])` | `(u32 read, u32)` |
-| 4 | `write(device.DeviceHandle h, u8 buffer[])` | `(u32 written, u32)` |
+| 4 | `write(device.DeviceHandle h, u8 buffer[], u32 now)` | `(u32 written, u32)` |
 | 5 | `position(device.DeviceHandle h)` | `(u32 pos, u32)` |
 | 6 | `relocate(device.DeviceHandle h, u32 to)` | `(u32 pos, u32)` |
 | 7 | `readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry)`: fills in `entry` | `(u32 read, u32)` |
 | 8 | `delete(string name)` | `u32` error |
-| 9 | `rename(string name, string newName)` | `u32` error |
+| 9 | `rename(string name, string newName, bool replace)`: with `replace`, a file named `newName` is replaced | `u32` error |
 | 10 | `meta(string name, device.DeviceMetadata m)`: fills in `m` | `u32` error |
 | 11 | `metaOf(device.DeviceHandle h, device.DeviceMetadata m)`: fills in `m` | `u32` error |
 | 12 | `setMeta(string name, device.DeviceMetadata m)` | `u32` error |
 | 13 | `special(device.DeviceSpecialArgs args)` | `(u32 len, u32)` |
 | 14 | `unload()` (phase 12, step 10; PM-751): the driver is about to be unloaded | `u32` error |
+
+**Version 2 of the calls (AT 6.3).** `open` takes flags (`PmOpenCreate`, `PmOpenTruncate`, `PmOpenAppend`) where it had `create`, `rename` can replace a file, and `open` and `write` are given the time, in seconds since 1970, as a driver has no clock: 0 when the kernel doesn't know it. A driver gives `abi.PmDrvVersion` in `DeviceDescription.version`; the kernel doesn't load one that was built for other calls (`it was made for other driver calls: build it again`).
 
 Changes from the notes (607, 623, agreed):
 
@@ -37,7 +39,7 @@ Changes from the notes (607, 623, agreed):
 * The second `meta`, on an open handle, is `metaOf`: as an overload its export would be named after its parameter types (623).
 * A record a call returns (`describe`, `readEntry`, `meta`, `metaOf`) is passed in by the caller and filled in (623): it needs no heap that way, which a record returned in a tuple would.
 * A handle is `device.DeviceHandle`, a type alias, `u32` for now, so its width can change in one place (623).
-* `mkdir` is `open` with `create` and a container type; `rmdir` is `delete` on a container.
+* `mkdir` is `open` with `PmOpenCreate` and a container type; `rmdir` is `delete` on a container.
 * A call the device can't do returns `DeviceErrUnsupported` (new), so the table is always full; `describe`'s `can...` flags say in advance.
 
 **Built in, then replaced (633).** The kernel needs some devices before it can load any module, ThinServer first. Such a driver is written as an ordinary driver package and compiled into the kernel; when a driver module of the same name is loaded later (phase 7), it takes the built-in one's place in the device tree. The ThinServer driver (`lib/particleman/thinsrv`) is the first, from phase 6, step 3. As built: open, close, read (several blocks in flight), write, position, relocate, read entry, meta and metaOf; delete, rename, setMeta, making a container and special answer `DeviceErrUnsupported` for now. Its calls are synchronous (638); while one waits, the kernel serves what doesn't need ThinServer (PM-752). It uses the kernel's session (639). Phase 8, step 1: delete (a container with `THINS_DELETE_DIR`), rename (not replacing), making a container (`DIR_CREATE`), setMeta (the read-only attribute) and the time (`TIME_GET`) too; only special answers `DeviceErrUnsupported`.
@@ -63,7 +65,7 @@ A driver is unloaded only when nothing uses it (PM-750): no program has a file o
 
 **Errors (PM-659).** A call's error goes back to the program that made it, and the shell says it in words. A driver that can't be loaded is reported, as above. When a loaded driver answers `DeviceErrFailed`, `DeviceErrHWError` or `DeviceErrIntError`, or a value that isn't a `DeviceErr`, the kernel also says so on the console (`device ram: write: an internal error`), so a failure inside a driver is seen even when the program ignores it; a value that isn't a `DeviceErr` reaches the program as `DeviceErrFailed`. A fault in a driver halts core 0, as one in a task does. `DeviceErrFull` (13, new) is for a device with no room left.
 
-**The RAM disk (`firmware/particleman/drivers/ram`, `ram.mod`).** The first loaded driver (PM-658): files and directories in core 0's memory, at `/device/ram`, empty at every boot. It has 64 entries (names of up to 31 bytes), 16 open handles, and 256 KiB of 512-byte blocks chained like a FAT, which it takes from the kernel's heap through `host` when the kernel first asks it to describe itself (a module's code and data are at most 64 KiB, modules.md 7.3). Every call but `special` works: making, reading, writing, listing, renaming (within the disk; `mv` to another device copies, then removes), deleting, and the read-only flag. Programs and modules are loaded only from ThinServer for now. `make test-particleman-shell THINSRV=...` uses it from the shell, and from a program on a worker (`prog_cat`).
+**The RAM disk (`firmware/particleman/drivers/ram`, `ram.mod`).** The first loaded driver (PM-658): files and directories in core 0's memory, at `/device/ram`, empty at every boot. It has 64 entries (names of up to 31 bytes), 16 open handles, and 256 KiB of 512-byte blocks chained like a FAT, which it takes from the kernel's heap through `host` when the kernel first asks it to describe itself (a module's code and data are at most 64 KiB, modules.md 7.3). Every call but `special` works: making, reading, writing, listing, renaming (within the disk; `mv` to another device copies, then removes), deleting, the read-only flag, and the time a file was written. Programs and modules are loaded only from ThinServer for now. `make test-particleman-shell THINSRV=...` uses it from the shell, and from a program on a worker (`prog_cat`).
 
 ### 8.2 Data structures
 
@@ -108,6 +110,7 @@ type DeviceDescription {
     bool canRenameContainers;
     bool canGetMeta;
     bool canSetMeta;
+    u32  version;             // abi.PmDrvVersion (AT 6.3)
 };
 
 type DeviceSpecialArgs {
@@ -120,13 +123,15 @@ type DeviceSpecialArgs {
 };
 ```
 
-`DeviceMetadata` starts small and grows as better filesystems are supported (phase 8, step 1 added `entryType` at its end, so `meta` says whether a name is a container):
+`DeviceMetadata` starts small and grows as better filesystems are supported (phase 8, step 1 added `entryType` at its end, so `meta` says whether a name is a container; AT 6.3 `modified`):
 
 ```c
 type DeviceMetadata {
     u32  size;      // read only
     bool canRead;   // read and write (setMeta)
     bool canWrite;  // read and write (setMeta)
+    u32  entryType; // read only: an abi.DeviceEntryType value
+    u32  modified;  // read only: when it was last written, in seconds since 1970 (0: not known)
 };
 
 type DeviceContainerEntry {

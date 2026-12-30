@@ -35,6 +35,22 @@ pub (u32, Err) write(u8 buf[], u32 n) {
     return (r, os.fromCode(e));
 }
 
+// Writes `s` as a message: what is for the person rather than the program's
+// output, such as an error (AT-768). It goes to the console or the program's
+// window, also when the output goes to a file or a pipe, or where the program
+// was told to write its messages (`err>` in the shell): the bytes written.
+pub u32 message(string s) {
+    (u32 n, _) = osCall(abi.PmCallConsoleWrite, abi.PmWriteMessage, s, s.len);
+    return n;
+}
+
+// The same for the first `n` bytes of `buf`
+pub (u32, Err) writeMessage(u8 buf[], u32 n) {
+    if (n > buf.len) n = buf.len;
+    (u32 r, u32 e) = osCall(abi.PmCallConsoleWrite, abi.PmWriteMessage, buf, n);
+    return (r, os.fromCode(e));
+}
+
 // Reads from the console into `buf`: waits for at least one byte
 pub (u32, Err) read(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallConsoleRead, 0, buf, buf.len);
@@ -220,6 +236,16 @@ pub Err rename(string from, string to) {
     if (from.len + to.len + 2 > scratch.len) return badArgument();
     u32 n = putScratch(putScratch(0, from), to);
     (_, u32 e) = osCall(abi.PmCallRename, 0, scratch, n);
+    return os.fromCode(e);
+}
+
+// Renames `from` to `to` (on the same device). A file named `to` is replaced
+// in one step, so there is always the old one or the new one. When only the
+// case of the letters differs, nothing is replaced.
+pub Err replace(string from, string to) {
+    if (from.len + to.len + 2 > scratch.len) return badArgument();
+    u32 n = putScratch(putScratch(0, from), to);
+    (_, u32 e) = osCall(abi.PmCallRename, abi.PmRenameReplace, scratch, n);
     return os.fromCode(e);
 }
 

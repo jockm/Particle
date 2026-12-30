@@ -124,6 +124,7 @@ u32 main() {
         if (e.failed()) {
             pager.close();
             if (e.is(os.NotFound)) {
+                term.message();
                 term.puts("man: no page for ");
                 term.puts(args[i]);
                 term.puts(" (man alone lists them)\n");

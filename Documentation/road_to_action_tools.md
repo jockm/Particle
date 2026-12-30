@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-768. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-773. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-767 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -521,10 +521,10 @@ Mapping `os` (5.2) onto the `particleman` package shows what ParticleMan doesn't
 
 | Gap | Needed by | Proposal |
 |---|---|---|
-| **No file times.** `PmMetaInfo` has a size, flags and a type, but no time. | `pbuild` and `action build`, to skip what is up to date; the language servers | Add the time last written (seconds since 1970) to `PmMetaInfo` and `PmEntry`, from ThinServer's listing and FAT32's entries. A new field at the end, so an ABI minor version. |
-| **No truncation.** `PmOpen` has `Create` and `Container`; nothing says what happens to an existing file opened to write, and nothing shortens one. | every tool that writes its output over an older, longer file | `PmOpenTruncate` and `PmOpenAppend` flags, and ThinServer's truncate (a request to that team, as section 10.4 of network.md did before). |
-| **No standard error.** A program has one console. | every tool: its messages must not mix with its output when that is redirected | A second output stream, `PmCallWriteErr`, which goes to the console too until the shell can redirect it. |
-| **Redirection and pipes:** done (phase 12, step 2): `|`, `<`, `>` and `>>`. Still no `err>` (AT-768), which needs the row above. | `pbuild` running tools; tests that compare output | - |
+| **File times:** done (AT 6.3). `PmMetaInfo` has the time last written. A listing has none, as ThinServer's has none. | every tool | - |
+| **Truncation:** done (AT 6.3). `PmOpenTruncate`, `PmOpenAppend`, and `PmRenameReplace` for a rename onto a file. | every tool | - |
+| **Standard error:** done (AT 6.3). `PmWriteMessage` in `PmCallConsoleWrite`, with `err>` and `all>` in the shell. | every tool | - |
+| **Redirection and pipes:** done (phase 12, step 2): `|`, `<`, `>` and `>>`; `err>` and `all>` (AT 6.3). | `pbuild` running tools; tests that compare output | - |
 | **8 handles a process.** | the compiler, which reads every file of a program | Enough if each file is read whole and closed at once, as the compiler does. To be watched, not changed. |
 | **Arguments with spaces:** done (phase 12, step 3): quotes in the shell, and `PmRunWords` for a program that runs another. | any path with a space | - |
 | **512 bytes of environment**, StubOS's (PM-648). | `ACTION_CACHE` and paths in variables | Enough for now; to be watched. |
@@ -793,5 +793,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-768 | (30 December 2026) A program has a second output, for its messages: they go to the console or the program's window even when its output goes to a file or a pipe. In the shell, `err>` sends them to a file (not `2>`: ParticleMan is inspired by Unix, not a copy, and a name is clear where it can be), and `os.runWith` can give a child a file for them |
 | AT-769 | (30 December 2026) `action test --exec <command>` runs each test program with a command. For ParticleMan, a script of this repository boots it in psim and runs the program; `action` itself knows nothing of ParticleMan's set-up |
 | AT-770 | (30 December 2026) The `particleman` package gives an `Err`, not a number, and every program that calls it changes now. The kinds are `os`'s, so `os` comes to ParticleMan first |
+| AT-771 | (30 December 2026) `all> file`, `all>> file` and `a all\| b` in the shell send a command's output and its messages to the same place. Unix writes `> file 2>&1` |
+| AT-772 | (30 December 2026) What a program run by another prints goes where the other's goes, output and messages, unless it gets files of its own. When the other ends first, the rest goes to the console |
 
 No questions are open.

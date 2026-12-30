@@ -83,8 +83,8 @@ Documentation/road_to_ghz.md, and are not copied here.
   - [ ] (ACTIVE.md) Phase 6: the libraries, on ParticleMan.
     - [x] AT 6.1 `os` on ParticleMan, and the libraries' tests there (AT-769); tested on the Mac (30 Dec 2026).
     - [x] AT 6.2 The `particleman` package gives an `Err` (AT-770), in every program that calls it; tested on the Mac (30 Dec 2026).
-    - [ ] (ACTIVE.md) AT 6.2b Bring `particleman` up to date with `main`, which has an `f32` coprocessor now, with new code and support in the tools: read what was done, merge it, and add what it needs here.
-    - [ ] AT 6.3 The kernel: the time a file was written, emptying a file and writing at its end, and a program's messages apart from its output, with `err>` in the shell (AT-768).
+    - [x] AT 6.2b `particleman` up to date with `main`, and its `f32` in the tools and the libraries; tested on the Mac (30 Dec 2026).
+    - [ ] (ACTIVE.md) AT 6.3 The kernel: the time a file was written, emptying a file and writing at its end, and a program's messages apart from its output, with `err>` in the shell (AT-768).
     - [ ] The documents' check at the end of phase 6 (PM-761).
   - [ ] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
   - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).

@@ -179,7 +179,7 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallGetArgs` | `0x202` | Copy the program's arguments into a buffer (in): each argument ends in a NUL; R1 = bytes. |
 | `PmCallGetEnv` | `0x303` | Look up an environment variable (in-out): the buffer holds the name (R2 bytes) and gets its value; R1 = the value's bytes. |
 | `PmCallSpawn` | `0x104` | Start a process of the caller's program on a free worker (out: the process's name; R2: a PmSpawn word, its ends; phase 9, step 5; PM-677, PM-681 to 686): its image, <program>.<name>.prg beside the program's own, gets the ends on its worker's channels 2 and 3, in order, and the kernel routes each to the caller's channel it names. R1 = the child's core; PmErrNoFreeCore when no worker is free (the ends given are then closed). The child writes where the caller writes, and is stopped when the caller ends. Action's spawn makes this call. |
-| `PmCallConsoleWrite` | `0x108` | Write bytes to the console (out): R1 = bytes written (a muted process's too). |
+| `PmCallConsoleWrite` | `0x108` | Write bytes to the console (out; R2: PmWriteMessage for a message, not output): R1 = bytes written (a muted process's too). |
 | `PmCallConsoleRead` | `0x209` | Read bytes from the console (in; R2: PmReadKeys, and a time limit, PmReadTimed): waits for at least one; R1 = bytes read. PmErrTimedOut when none came in time. |
 | `PmCallOpen` | `0x110` | Open a file or directory (out: the path; driver call open). |
 | `PmCallClose` | `0x11` | Close a handle. |
@@ -189,7 +189,7 @@ OS call numbers: R1 at TRAP 1, and the Call field of a message (kernel.md 6.3). 
 | `PmCallRelocate` | `0x15` | Set a handle's position. |
 | `PmCallReadEntry` | `0x216` | Read the next entry of an open directory (R2) (in). |
 | `PmCallDelete` | `0x117` | Delete a file or empty directory (out: the path). |
-| `PmCallRename` | `0x118` | Rename or move (out: the two paths, each ending in a NUL). |
+| `PmCallRename` | `0x118` | Rename or move (out: the two paths, each ending in a NUL; R2: PmRenameReplace). |
 | `PmCallMeta` | `0x319` | Get a name's metadata (in-out: the path, then the metadata). |
 | `PmCallSetMeta` | `0x11A` | Set a name's metadata (out: a PmMetaInfo layout, only its Flags used, then the path). |
 | `PmCallChangeDir` | `0x11B` | Change the process's current directory (out: the path; phase 8, step 1). A process starts in its parent's; the shell, in /boot. |
@@ -296,6 +296,7 @@ PmCallConsoleMode's R2 (PM-640).
 | `PmConsoleTakeStop` | `3` | Changes no mode: R1 = 1 when a Ctrl-C has been typed to the caller, which has the console, and not read; it is taken out, with what was typed before it. Else 0 (a shell script, which reads no keys between its lines; phase 12, step 3). |
 | `PmConsoleGivenIn` | `256` | The program's input is a file or a pipe, not the keys (phase 12, step 2). |
 | `PmConsoleGivenOut` | `512` | The program's output goes to a file or a pipe, not the console. |
+| `PmConsoleGivenMessages` | `1024` | The program's messages go to a file or a pipe, not the console (AT 6.3). |
 
 ## RunFlags
 
@@ -311,6 +312,8 @@ PmCallRun's R2.
 | `PmRunQuiet` | `64` | The kernel doesn't print that the program isn't there: the caller deals with it (the shell looks for a script; phase 12, step 3). |
 | `PmRunInShift` | `8` | Bits 15:8 of R2: the caller's handle of a file or a pipe that the program's console reads read instead of the keys (0: none). The program has it from then on, and the caller no longer does. |
 | `PmRunOutShift` | `16` | Bits 23:16 of R2: the caller's handle that the program's console writes go to, the same way (0: none). |
+| `PmRunMessageShift` | `24` | Bits 31:24 of R2: the caller's handle that the program's messages go to, the same way (0: none; AT-768). |
+| `PmRunAll` | `128` | The program's messages go where its output goes (all> in the shell; AT-771). |
 | `PmUiWait` | `4` | PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll). |
 
 ## ProcStates
@@ -361,6 +364,22 @@ PmCallDriver's R2.
 | `PmDriverLoad` | `1` | Load the driver in the file, and add it to /device. |
 | `PmDriverUnload` | `2` | Unload the driver, unless its device is in use. |
 
+## WriteFlags
+
+PmCallConsoleWrite's R2.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmWriteMessage` | `1` | A message to the person, not the program's output (AT-768): it goes to the console or the program's window, or where PmRunMessageShift says. |
+
+## RenameFlags
+
+PmCallRename's R2.
+
+| Name | Value | Meaning |
+|---|---|---|
+| `PmRenameReplace` | `1` | A file that has the new name is replaced, in one step (AT 6.3). |
+
 ## OpenFlags
 
 PmCallOpen's R2.
@@ -369,6 +388,8 @@ PmCallOpen's R2.
 |---|---|---|
 | `PmOpenCreate` | `1` | Make the entry if it isn't there. |
 | `PmOpenContainer` | `2` | The entry is a container (a directory). |
+| `PmOpenTruncate` | `4` | The file is empty once it is open (AT 6.3). |
+| `PmOpenAppend` | `8` | The first write goes to the end of the file, as it is when it is opened (AT 6.3). |
 
 ## EntryInfo
 
@@ -390,7 +411,8 @@ PmCallMeta's answer. Offsets are bytes.
 | `PmMetaInfoSizeOffset` | `0` | Bytes. (4 bytes) |
 | `PmMetaInfoFlagsOffset` | `4` | PmMeta flags. (4 bytes) |
 | `PmMetaInfoTypeOffset` | `8` | A DeviceEntryType value (phase 8, step 1). (4 bytes) |
-| `PmMetaInfoBytes` | `12` | Bytes in all. |
+| `PmMetaInfoModifiedOffset` | `12` | When it was last written: seconds since 1 January 1970, UTC; 0 when that is not known (AT 6.3). (4 bytes) |
+| `PmMetaInfoBytes` | `16` | Bytes in all. |
 
 ## Time
 
@@ -639,6 +661,7 @@ Indices of the driver table: the export index of each driver call (devices_and_f
 | `PmDrvSpecial` | `13` | special |
 | `PmDrvUnload` | `14` | unload |
 | `PmDrvCount` | `15` | Number of driver calls: a driver exports exactly these. |
+| `PmDrvVersion` | `2` | The version of the driver calls, which a driver gives in DeviceDescription.version. 2: open's flags, the time in open and write, and rename's replace (AT 6.3). |
 
 ## DeviceErr
 

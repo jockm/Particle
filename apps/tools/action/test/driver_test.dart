@@ -597,15 +597,15 @@ pub u32 Point.sum() {
     late Directory dir;
     final calls = <String, String>{
       'describe': 'pub u32 describe(device.DeviceDescription d) { d.isPublic = true; return abi.DeviceErrNone; }',
-      'open': 'pub (device.DeviceHandle, u32) open(string name, bool create, u32 entryType) { return (0, abi.DeviceErrUnsupported); }',
+      'open': 'pub (device.DeviceHandle, u32) open(string name, u32 flags, u32 entryType, u32 now) { return (0, abi.DeviceErrUnsupported); }',
       'close': 'pub u32 close(device.DeviceHandle h) { return abi.DeviceErrUnsupported; }',
       'read': 'pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]) { return (0, abi.DeviceErrUnsupported); }',
-      'write': 'pub (u32, u32) write(device.DeviceHandle h, u8 buffer[]) { return (0, abi.DeviceErrUnsupported); }',
+      'write': 'pub (u32, u32) write(device.DeviceHandle h, u8 buffer[], u32 now) { return (0, abi.DeviceErrUnsupported); }',
       'position': 'pub (u32, u32) position(device.DeviceHandle h) { return (0, abi.DeviceErrUnsupported); }',
       'relocate': 'pub (u32, u32) relocate(device.DeviceHandle h, u32 to) { return (0, abi.DeviceErrUnsupported); }',
       'readEntry': 'pub (u32, u32) readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry) { return (0, abi.DeviceErrUnsupported); }',
       'delete': 'pub u32 delete(string name) { return abi.DeviceErrUnsupported; }',
-      'rename': 'pub u32 rename(string name, string newName) { return abi.DeviceErrUnsupported; }',
+      'rename': 'pub u32 rename(string name, string newName, bool replace) { return abi.DeviceErrUnsupported; }',
       'meta': 'pub u32 meta(string name, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',
       'metaOf': 'pub u32 metaOf(device.DeviceHandle h, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',
       'setMeta': 'pub u32 setMeta(string name, device.DeviceMetadata m) { return abi.DeviceErrUnsupported; }',

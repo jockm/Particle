@@ -725,6 +725,10 @@ particleman-shell: $(ACTION_BIN) $(PASM_BIN)
 	@$(PYTHON) $(PM_IMAGE) extract $(PM_SHELL_BUILD_DIR)/prog_cat.bin --base $(PM_PROGRAM_BASE) \
 		-o $(PM_SHELL_BUILD_DIR)/prog_cat.prg > /dev/null
 	@$(PYTHON) $(PM_IMAGE) seal $(PM_SHELL_BUILD_DIR)/prog_cat.prg > /dev/null
+	@$(PBUILD) --type program $(PM_SHELL_TEST_DIR)/prog_share.act -o $(PM_SHELL_BUILD_DIR)/prog_share.bin > /dev/null
+	@$(PYTHON) $(PM_IMAGE) extract $(PM_SHELL_BUILD_DIR)/prog_share.bin --base $(PM_PROGRAM_BASE) \
+		-o $(PM_SHELL_BUILD_DIR)/prog_share.prg > /dev/null
+	@$(PYTHON) $(PM_IMAGE) seal $(PM_SHELL_BUILD_DIR)/prog_share.prg > /dev/null
 	@for p in "" talker; do \
 		n=prog_spawn$${p:+.$$p}; \
 		$(PBUILD) --type program $${p:+--process $$p} $(PM_SHELL_TEST_DIR)/prog_spawn.act \
@@ -887,7 +891,7 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@for f in $(PM_PROG_BUILD)/lib/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/lib/; done; true
 	@mkdir -p $(PM_TREE_DIR)/doc
 	@for f in $(PM_DOC_SRC)/*.rof; do case "$$f" in */._*) ;; *) [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/doc/;; esac; done; true
-	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_TREE_DIR)/test/
+	@cp $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_SHELL_BUILD_DIR)/prog_cat.prg $(PM_SHELL_BUILD_DIR)/prog_share.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_SHELL_BUILD_DIR)/prog_spawn.prg $(PM_SHELL_BUILD_DIR)/prog_spawn.talker.prg $(PM_TREE_DIR)/test/
 	@cp $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod $(PM_TREE_DIR)/test/
 	@cp $(PM_SHARED_BUILD_DIR)/*.mod $(PM_SHARED_BUILD_DIR)/prog_tally.prg $(PM_TREE_DIR)/test/

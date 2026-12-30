@@ -205,7 +205,7 @@ u32 main() {
     ui.toggle(Auto, "Auto", false);
     ui.button(Quit, "Quit");
     if (ui.show() != 0) {
-        particleman.print("uimon: no window (it needs ThinServer)\n");
+        particleman.message("uimon: no window (it needs ThinServer)\n");
         return 1;
     }
     rowsShown = MaxRows;

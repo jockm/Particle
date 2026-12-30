@@ -40,6 +40,7 @@ bool sized = false;             // It said how many bytes come
 u32 size = 0;
 
 u32 failed(string why) {
+    term.message();
     term.puts("fetch: ");
     term.puts(url);
     term.puts(": ");
@@ -285,6 +286,7 @@ u32 body(string file) {
     if (err.failed()) return 1;             // Nothing reads it
     if (readError.failed()) return failedWith(url, readError);
     if (sized && done < size) {
+        term.message();
         term.puts("fetch: the connection ended early: ");
         term.putNum(done, 0);
         term.puts(" of ");
@@ -306,6 +308,7 @@ u32 body(string file) {
 u32 main() {
     u32 n = text.args(args);
     if (n < 2 || n > 3 || text.isOption(args[1])) {
+        term.message();
         term.puts("usage: fetch URL [FILE]\n");
         term.flush();
         return 2;
