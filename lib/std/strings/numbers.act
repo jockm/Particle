@@ -76,3 +76,81 @@ pub (s64, Err) toS64(string text) {
     (s64 v, Err e) = readSigned(text, 0x7FFFFFFFFFFFFFFF);
     return (v, e);
 }
+
+// Multiply or divide v by 10^|e| for decimal exponent parsing.
+f32 scalePow10(f32 v, s32 e) {
+    while (e > 0) {
+        v = v * 10.0;
+        e -= 1;
+    }
+    while (e < 0) {
+        v = v / 10.0;
+        e += 1;
+    }
+    return v;
+}
+
+/// Parses an f32 from decimal text, supporting sign, fractional part,
+/// scientific notation (e/E with optional +/-), "nan", "inf", and "-inf".
+pub (f32, Err) toF32(string text) {
+    u32 at = 0;
+    if (text[at] == 0) return (0.0, BadNumber.make(at: 0));
+    bool minus = false;
+    if (text[at] == '-') {
+        minus = true;
+        at += 1;
+    } else if (text[at] == '+') {
+        at += 1;
+    }
+    // Special values: nan, inf
+    if (lower(text[at]) == 'n' && lower(text[at + 1]) == 'a' && lower(text[at + 2]) == 'n' && text[at + 3] == 0) {
+        f32 z = 0.0;
+        return (z / z, Err.none);
+    }
+    if (lower(text[at]) == 'i' && lower(text[at + 1]) == 'n' && lower(text[at + 2]) == 'f' && text[at + 3] == 0) {
+        f32 z = 0.0;
+        f32 v = 1.0 / z;
+        if (minus) v = -v;
+        return (v, Err.none);
+    }
+    f32 v = 0.0;
+    bool hasDigit = false;
+    while (isDigit(text[at])) {
+        v = v * 10.0 + f32(u32(text[at] - '0'));
+        hasDigit = true;
+        at += 1;
+    }
+    s32 exp10 = 0;
+    if (text[at] == '.') {
+        at += 1;
+        while (isDigit(text[at])) {
+            v = v * 10.0 + f32(u32(text[at] - '0'));
+            exp10 -= 1;
+            hasDigit = true;
+            at += 1;
+        }
+    }
+    if (!hasDigit) return (0.0, BadNumber.make(at: at));
+    if (lower(text[at]) == 'e') {
+        at += 1;
+        bool expNeg = false;
+        if (text[at] == '-') {
+            expNeg = true;
+            at += 1;
+        } else if (text[at] == '+') {
+            at += 1;
+        }
+        if (!isDigit(text[at])) return (0.0, BadNumber.make(at: at));
+        s32 e = 0;
+        while (isDigit(text[at])) {
+            e = e * 10 + s32(u32(text[at] - '0'));
+            at += 1;
+        }
+        if (expNeg) exp10 -= e;
+        else exp10 += e;
+    }
+    if (text[at] != 0) return (0.0, BadNumber.make(at: at));
+    v = scalePow10(v, exp10);
+    if (minus) v = -v;
+    return (v, Err.none);
+}

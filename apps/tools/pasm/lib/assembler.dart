@@ -9,6 +9,7 @@
 //   - Encoding: Full coverage of loads, stores, math, bit ops, branches, and FIFOs
 // =============================================================================
 
+import 'dart:typed_data';
 import 'isa.dart';
 import 'preprocessor.dart';
 
@@ -38,6 +39,24 @@ class ParticleAssembler {
 
   /// Whether the 2-word PC-relative instructions may be used.
   bool get longBranches => !prep.defines.containsKey(noLongBranchesSymbol);
+
+  /// Defined by pasm's --no-fpu32 (or -D) when targeting cores without XTRA
+  /// FPU32 and F0-F15.
+  static const noFpu32Symbol = '__NO_FPU32';
+
+  /// Whether XTRA FPU32 instructions and F0-F15 registers may be used.
+  bool get fpu32 => !prep.defines.containsKey(noFpu32Symbol);
+
+  /// FPU32 mnemonics (XTRA primary opcode 0xF0, fam=000; all 4 bytes).
+  static const fpu32Mnemonics = {
+    'FADD.S', 'FSUB.S', 'FMUL.S', 'FDIV.S', 'FSQRT.S',
+    'FMIN.S', 'FMAX.S', 'FMADD.S', 'FMSUB.S',
+    'FNEG.S', 'FABS.S', 'FSGNJ.S',
+    'FEQ.S', 'FLT.S', 'FLE.S', 'FCLASS.S',
+    'FCVT.S.W', 'FCVT.S.WU', 'FCVT.W.S', 'FCVT.WU.S',
+    'FRDCSR', 'FWRCSR', 'FMV.W.X', 'FMV.X.W',
+    'FLW', 'FSW',
+  };
 
   /// The 2-word instructions with a fixed size.
   static const twoWordMnemonics = {
@@ -71,6 +90,7 @@ class ParticleAssembler {
     final tokens = line.split(RegExp(r'\s+'));
     final mnem = tokens[0].toUpperCase();
     if (twoWordMnemonics.contains(mnem)) return 4;
+    if (fpu32Mnemonics.contains(mnem)) return 4;
     // BEXTR Rr, Rl is 1 word; BEXTR Rr, Rl, pos, len and SBEXTR are 2
     if (mnem == 'SBEXTR') return 4;
     if (mnem == 'BEXTR') {
@@ -91,6 +111,15 @@ class ParticleAssembler {
       return regMap[t]!;
     }
     throw AssemblerError("Unknown register '$token'", fname, lno, 'register');
+  }
+
+  /// Resolves an FP register token ("F0".."F15") to its 4-bit index.
+  int parseFpReg(String token, String fname, int lno) {
+    final t = token.trim().toLowerCase();
+    if (fpRegMap.containsKey(t)) {
+      return fpRegMap[t]!;
+    }
+    throw AssemblerError("Unknown FP register '$token'", fname, lno, 'register');
   }
 
   /// Parses memory operands enclosed in parentheses: `(Rr)`
@@ -327,6 +356,29 @@ class ParticleAssembler {
                 emit((v >> (i * 8)) & 0xFF);
               }
             }
+          } else if (d == '.float') {
+            final bd = ByteData(4);
+            for (final item in arg.split(',')) {
+              final s = item.trim().toLowerCase();
+              final double v;
+              if (s == 'nan') {
+                bd.setUint32(0, 0x7FC00000, Endian.little);
+              } else if (s == 'inf' || s == '+inf' || s == 'infinity' || s == '+infinity') {
+                bd.setUint32(0, 0x7F800000, Endian.little);
+              } else if (s == '-inf' || s == '-infinity') {
+                bd.setUint32(0, 0xFF800000, Endian.little);
+              } else {
+                final parsed = double.tryParse(s);
+                if (parsed == null) {
+                  throw AssemblerError("invalid .float literal '${item.trim()}'", fname, lno, 'range');
+                }
+                v = parsed;
+                bd.setFloat32(0, v, Endian.little);
+              }
+              for (int i = 0; i < 4; i++) {
+                emit(bd.getUint8(i));
+              }
+            }
           } else if (d == '.asciz' || d == '.string') {
             final m = RegExp(r'"(.*)"').firstMatch(arg);
             final rawStr = m != null ? m.group(1)! : '';
@@ -387,7 +439,7 @@ class ParticleAssembler {
       final arg = parts.length > 1 ? line.substring(parts[0].length).trim() : '';
       if (d == '.byte') return arg.split(',').length;
       if (d == '.half') return arg.split(',').length * 2;
-      if (d == '.word') return arg.split(',').length * 4;
+      if (d == '.word' || d == '.float') return arg.split(',').length * 4;
       if (d == '.asciz' || d == '.string') {
         final m = RegExp(r'"(.*)"').firstMatch(arg);
         return _unescapeAsciz(m != null ? m.group(1)! : '').length + 1;
@@ -429,7 +481,8 @@ class ParticleAssembler {
                 entry.$1,
                 entry.$2, 'reserved-name');
           }
-          if (regMap.containsKey(labelPart.toLowerCase())) {
+          if (regMap.containsKey(labelPart.toLowerCase()) ||
+              (fpu32 && fpRegMap.containsKey(labelPart.toLowerCase()))) {
             throw AssemblerError(
                 "'$labelPart' is a register name and cannot be used as a label",
                 entry.$1, entry.$2, 'reserved-name');
@@ -477,7 +530,7 @@ class ParticleAssembler {
           pc += arg.split(',').length;
         } else if (d == '.half') {
           pc += arg.split(',').length * 2;
-        } else if (d == '.word') {
+        } else if (d == '.word' || d == '.float') {
           pc += arg.split(',').length * 4;
         } else if (d == '.asciz' || d == '.string') {
           final m = RegExp(r'"(.*)"').firstMatch(arg);
@@ -774,7 +827,163 @@ class ParticleAssembler {
     if (mnem == 'SBEXTR' || (mnem == 'BEXTR' && _instBytes(line) == 4)) {
       return _encodeBextrImm(line, mnem, fname, lno);
     }
+    if (fpu32Mnemonics.contains(mnem)) {
+      return _encodeFpu32(line, mnem, fname, lno);
+    }
     return [encodeInstruction(line, curPc, fname, lno)];
+  }
+
+  /// Encodes an XTRA fam=000 (FPU32) instruction into two 16-bit little-endian
+  /// words (Documentation/particle_spec.md, 4.11).
+  List<int> _encodeFpu32(String line, String mnem, String fname, int lno) {
+    if (!fpu32) {
+      throw AssemblerError(
+          '$mnem needs a core with FPU32 (this is assembled with --no-fpu32)',
+          fname, lno, 'fpu32');
+    }
+    final tok0 = line.split(RegExp(r'\s+'))[0];
+    final opStr = line.length > tok0.length ? line.substring(tok0.length).trim() : '';
+    final ops = opStr.isEmpty ? <String>[] : opStr.split(',').map((o) => o.trim()).toList();
+    if (ops.any((o) => o.isEmpty)) {
+      throw AssemblerError('$mnem has an empty operand', fname, lno);
+    }
+
+    int pack(int sub, int rd, int rs1, int rs2, int rmOrRs3) =>
+        (0 << 13) | ((sub & 0x1F) << 8) | ((rs2 & 0xF) << 4) | (rmOrRs3 & 0xF);
+    List<int> words(int sub, int rd, int rs1, int rs2, int rmOrRs3) =>
+        [(0xF0 << 8) | ((rd & 0xF) << 4) | (rs1 & 0xF), pack(sub, rd, rs1, rs2, rmOrRs3)];
+
+    int parseRm(String tok) {
+      final code = fpRoundingModes[tok.trim().toLowerCase()];
+      if (code == null) {
+        throw AssemblerError("Unknown rounding mode '$tok' (expected RNE, RTZ, RDN, RUP, or RMM)", fname, lno, 'syntax');
+      }
+      return code;
+    }
+
+    // FLW Fd, disp(Rs1) / FSW Fd, disp(Rs1)
+    if (mnem == 'FLW' || mnem == 'FSW') {
+      if (ops.length != 2) {
+        throw AssemblerError('$mnem expects 2 operands: $mnem Fd, offset(Rs1)', fname, lno);
+      }
+      final fd = parseFpReg(ops[0], fname, lno);
+      final m = RegExp(r'^([^(]*)\(([^)]+)\)$').firstMatch(ops[1]);
+      if (m == null) {
+        throw AssemblerError('$mnem expects offset(Rs1) addressing: ${ops[1]}', fname, lno);
+      }
+      final offStr = m.group(1)!.trim();
+      final rs1 = parseReg(m.group(2)!.trim(), fname, lno);
+      final offset = offStr.isEmpty ? 0 : prep.parseExpr(offStr, symbols);
+      if ((offset & 3) != 0) {
+        throw AssemblerError('$mnem offset $offset must be a multiple of 4 bytes', fname, lno, 'range');
+      }
+      if (offset < -512 || offset > 508) {
+        throw AssemblerError('$mnem offset $offset out of range (-512..508 bytes)', fname, lno, 'range');
+      }
+      final disp8 = (offset ~/ 4) & 0xFF;
+      final sub = mnem == 'FLW' ? 0x18 : 0x19;
+      return [(0xF0 << 8) | (fd << 4) | rs1, (sub << 8) | disp8];
+    }
+
+    // FMADD.S / FMSUB.S: Fd, Fs1, Fs2, Fs3
+    if (mnem == 'FMADD.S' || mnem == 'FMSUB.S') {
+      if (ops.length != 4) {
+        throw AssemblerError('$mnem expects 4 operands: $mnem Fd, Fs1, Fs2, Fs3', fname, lno);
+      }
+      final sub = mnem == 'FMADD.S' ? 0x07 : 0x08;
+      return words(sub, parseFpReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno),
+          parseFpReg(ops[2], fname, lno), parseFpReg(ops[3], fname, lno));
+    }
+
+    // FRDCSR Rd
+    if (mnem == 'FRDCSR') {
+      if (ops.length != 1) throw AssemblerError('FRDCSR expects 1 operand: FRDCSR Rd', fname, lno);
+      return words(0x14, parseReg(ops[0], fname, lno), 0, 0, 0);
+    }
+
+    // FWRCSR Rd, Rs1
+    if (mnem == 'FWRCSR') {
+      if (ops.length != 2) throw AssemblerError('FWRCSR expects 2 operands: FWRCSR Rd, Rs1', fname, lno);
+      return words(0x15, parseReg(ops[0], fname, lno), parseReg(ops[1], fname, lno), 0, 0);
+    }
+
+    // FMV.W.X Fd, Rs1 / FMV.X.W Rd, Fs1
+    if (mnem == 'FMV.W.X') {
+      if (ops.length != 2) throw AssemblerError('FMV.W.X expects 2 operands: FMV.W.X Fd, Rs1', fname, lno);
+      return words(0x16, parseFpReg(ops[0], fname, lno), parseReg(ops[1], fname, lno), 0, 0);
+    }
+    if (mnem == 'FMV.X.W') {
+      if (ops.length != 2) throw AssemblerError('FMV.X.W expects 2 operands: FMV.X.W Rd, Fs1', fname, lno);
+      return words(0x17, parseReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno), 0, 0);
+    }
+
+    // FCLASS.S Rd, Fs1
+    if (mnem == 'FCLASS.S') {
+      if (ops.length != 2) throw AssemblerError('FCLASS.S expects 2 operands: FCLASS.S Rd, Fs1', fname, lno);
+      return words(0x0F, parseReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno), 0, 0);
+    }
+
+    // FNEG.S / FABS.S: Fd, Fs1
+    if (mnem == 'FNEG.S' || mnem == 'FABS.S') {
+      if (ops.length != 2) throw AssemblerError('$mnem expects 2 operands: $mnem Fd, Fs1', fname, lno);
+      return words(mnem == 'FNEG.S' ? 0x09 : 0x0A, parseFpReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno), 0, 0);
+    }
+
+    // FSGNJ.S / FMIN.S / FMAX.S: Fd, Fs1, Fs2
+    const fffNoRm = {'FMIN.S': 0x05, 'FMAX.S': 0x06, 'FSGNJ.S': 0x0B};
+    if (fffNoRm.containsKey(mnem)) {
+      if (ops.length != 3) throw AssemblerError('$mnem expects 3 operands: $mnem Fd, Fs1, Fs2', fname, lno);
+      return words(fffNoRm[mnem]!, parseFpReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno),
+          parseFpReg(ops[2], fname, lno), 0);
+    }
+
+    // FEQ.S / FLT.S / FLE.S: Rd, Fs1, Fs2
+    const cmpOps = {'FEQ.S': 0x0C, 'FLT.S': 0x0D, 'FLE.S': 0x0E};
+    if (cmpOps.containsKey(mnem)) {
+      if (ops.length != 3) throw AssemblerError('$mnem expects 3 operands: $mnem Rd, Fs1, Fs2', fname, lno);
+      return words(cmpOps[mnem]!, parseReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno),
+          parseFpReg(ops[2], fname, lno), 0);
+    }
+
+    // FSQRT.S: Fd, Fs1 [, rm]
+    if (mnem == 'FSQRT.S') {
+      if (ops.length != 2 && ops.length != 3) {
+        throw AssemblerError('FSQRT.S expects 2 or 3 operands: FSQRT.S Fd, Fs1 [, rm]', fname, lno);
+      }
+      final rm = ops.length == 3 ? parseRm(ops[2]) : 0;
+      return words(0x04, parseFpReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno), 0, rm);
+    }
+
+    // FADD.S / FSUB.S / FMUL.S / FDIV.S: Fd, Fs1, Fs2 [, rm]
+    const fffRm = {'FADD.S': 0x00, 'FSUB.S': 0x01, 'FMUL.S': 0x02, 'FDIV.S': 0x03};
+    if (fffRm.containsKey(mnem)) {
+      if (ops.length != 3 && ops.length != 4) {
+        throw AssemblerError('$mnem expects 3 or 4 operands: $mnem Fd, Fs1, Fs2 [, rm]', fname, lno);
+      }
+      final rm = ops.length == 4 ? parseRm(ops[3]) : 0;
+      return words(fffRm[mnem]!, parseFpReg(ops[0], fname, lno), parseFpReg(ops[1], fname, lno),
+          parseFpReg(ops[2], fname, lno), rm);
+    }
+
+    // Conversions with optional rm
+    if (mnem == 'FCVT.S.W' || mnem == 'FCVT.S.WU') {
+      if (ops.length != 2 && ops.length != 3) {
+        throw AssemblerError('$mnem expects 2 or 3 operands: $mnem Fd, Rs1 [, rm]', fname, lno);
+      }
+      final rm = ops.length == 3 ? parseRm(ops[2]) : 0;
+      return words(mnem == 'FCVT.S.W' ? 0x10 : 0x11, parseFpReg(ops[0], fname, lno),
+          parseReg(ops[1], fname, lno), 0, rm);
+    }
+    if (mnem == 'FCVT.W.S' || mnem == 'FCVT.WU.S') {
+      if (ops.length != 2 && ops.length != 3) {
+        throw AssemblerError('$mnem expects 2 or 3 operands: $mnem Rd, Fs1 [, rm]', fname, lno);
+      }
+      final rm = ops.length == 3 ? parseRm(ops[2]) : 0;
+      return words(mnem == 'FCVT.W.S' ? 0x12 : 0x13, parseReg(ops[0], fname, lno),
+          parseFpReg(ops[1], fname, lno), 0, rm);
+    }
+
+    throw AssemblerError("Unimplemented FPU32 mnemonic '$mnem'", fname, lno);
   }
 
   /// Encodes `BEXTR Rr, Rl, pos, len` and `SBEXTR Rr, Rl, pos, len`

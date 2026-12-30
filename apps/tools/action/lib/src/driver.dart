@@ -89,7 +89,11 @@ class CompileOptions {
       this.core,
       this.cluster,
       this.process,
+      this.hardFloat = false,
       this.tests});
+
+  /// Emit XTRA FPU32 instructions instead of lib/float32.asm calls.
+  final bool hardFloat;
 
   /// The package whose tests the program runs (`action test`): its test files
   /// are part of the build.
@@ -681,7 +685,8 @@ String compile(List<String> sources,
       stackTop: options.stackTop,
       type: options.type,
       imageName: imageName)
-    ..optimize = options.optimize;
+    ..optimize = options.optimize
+    ..hardFloat = options.hardFloat;
   if (exportsPath != null) {
     cg.previousExports = exportsFile?.names;
     cg.libraryVersion = exportsFile?.version ?? (1, 0);

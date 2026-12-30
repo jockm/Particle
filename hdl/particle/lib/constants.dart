@@ -465,6 +465,40 @@ abstract class ParticleOpcodes {
     haltOp,
     cpuinfo,
   ];
+
+  /// XTRA 2-word (32-bit) escape prefix (Documentation/particle_spec.md, 4.11).
+  /// Kept outside [all] so cores without enableXtra stay byte-identical.
+  static const int xtra = 0xF0;
+}
+
+/// FPU32 sub-opcodes for XTRA fam = 000 (Documentation/particle_spec.md, 4.11).
+abstract class Fpu32SubOps {
+  static const int fadd = 0x00;
+  static const int fsub = 0x01;
+  static const int fmul = 0x02;
+  static const int fdiv = 0x03;
+  static const int fsqrt = 0x04;
+  static const int fmin = 0x05;
+  static const int fmax = 0x06;
+  static const int fmadd = 0x07;
+  static const int fmsub = 0x08;
+  static const int fneg = 0x09;
+  static const int fabs = 0x0A;
+  static const int fsgnj = 0x0B;
+  static const int feq = 0x0C;
+  static const int flt = 0x0D;
+  static const int fle = 0x0E;
+  static const int fclass = 0x0F;
+  static const int fcvtSW = 0x10;
+  static const int fcvtSWu = 0x11;
+  static const int fcvtWS = 0x12;
+  static const int fcvtWuS = 0x13;
+  static const int frdcsr = 0x14;
+  static const int fwrcsr = 0x15;
+  static const int fmvWX = 0x16;
+  static const int fmvXW = 0x17;
+  static const int flw = 0x18;
+  static const int fsw = 0x19;
 }
 
 /// CPUINFO's items (Documentation/particle_spec.md, 4.10; `CPUINFO_*` in

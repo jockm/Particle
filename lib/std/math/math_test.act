@@ -1,0 +1,56 @@
+package math;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void near(testing.T t, f32 got, f32 want, f32 tol, string name) {
+    t.expect(abs(got - want) <= tol, name);
+}
+
+void testSpecial(testing.T t) {
+    t.expect(isNaN(nan()), "nan is NaN");
+    t.expect(!isFinite(nan()), "nan not finite");
+    t.expect(isInf(inf()), "inf is Inf");
+    t.expect(isInf(negInf()), "negInf is Inf");
+    t.expect(!isFinite(inf()), "inf not finite");
+    t.expect(isFinite(1.5), "1.5 is finite");
+    t.expect(signBit(-1.0), "signBit(-1)");
+    t.expect(!signBit(1.0), "signBit(1)");
+    f32 nz = -0.0;
+    t.expect(signBit(nz), "signBit(-0.0)");
+    t.expect(!signBit(0.0), "signBit(+0.0)");
+}
+
+void testBasicAndRounding(testing.T t) {
+    t.expect(abs(-3.5) == 3.5, "abs");
+    t.expect(copySign(2.5, -1.0) == -2.5, "copySign neg");
+    t.expect(min(1.5, 2.5) == 1.5, "min");
+    t.expect(max(1.5, 2.5) == 2.5, "max");
+    t.expect(clamp(5.0, 0.0, 3.0) == 3.0, "clamp");
+    t.expect(floor(2.7) == 2.0, "floor pos");
+    t.expect(floor(-2.3) == -3.0, "floor neg");
+    t.expect(ceil(2.3) == 3.0, "ceil pos");
+    t.expect(ceil(-2.7) == -2.0, "ceil neg");
+    t.expect(trunc(-2.7) == -2.0, "trunc neg");
+    t.expect(round(2.5) == 3.0, "round 2.5");
+    t.expect(round(-2.5) == -3.0, "round -2.5");
+}
+
+void testSqrtAndTranscendentals(testing.T t) {
+    near(t, sqrt(9.0), 3.0, 0.0001, "sqrt(9)");
+    near(t, sqrt(2.0), 1.41421356, 0.0001, "sqrt(2)");
+    t.expect(isNaN(sqrt(-1.0)), "sqrt(-1)");
+    near(t, sin(0.0), 0.0, 0.0001, "sin(0)");
+    near(t, sin(HALF_PI), 1.0, 0.0001, "sin(pi/2)");
+    near(t, cos(0.0), 1.0, 0.0001, "cos(0)");
+    near(t, cos(PI), -1.0, 0.0001, "cos(pi)");
+    near(t, tan(0.78539816), 1.0, 0.001, "tan(pi/4)");
+    near(t, atan(1.0), 0.78539816, 0.0001, "atan(1)");
+    near(t, atan2(1.0, -1.0), 2.35619449, 0.0001, "atan2(1,-1)");
+    near(t, exp(0.0), 1.0, 0.0001, "exp(0)");
+    near(t, exp(1.0), E, 0.0001, "exp(1)");
+    near(t, log(1.0), 0.0, 0.0001, "log(1)");
+    near(t, log(E), 1.0, 0.0001, "log(e)");
+    near(t, pow(2.0, 10.0), 1024.0, 0.01, "pow(2,10)");
+    near(t, pow(-2.0, 3.0), -8.0, 0.001, "pow(-2,3)");
+    t.expect(isNaN(pow(-2.0, 0.5)), "pow(-2,0.5)");
+}

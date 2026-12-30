@@ -291,13 +291,60 @@ FIFO channels are 256 entries deep. A channel number is taken modulo the number 
   | 3 | `TCM_BYTES` | The core's local memory, in bytes |
   | 4 | `CLOCK_KHZ` | The clock the core was built for, in kHz: also the number of cycles in 1 ms |
   | 5 | `COUNTS` | Bits 7:0 the number of FIFO channels; bits 15:8 log2 of the FIFO depth (8 for 256 entries); bits 23:16 the number of cores in the system, counted up to the highest core number (0: not said, as on every core built before December 2026); the rest 0 |
-  | 6 | `CAPS0` | One bit per optional feature, 1 when the core has it: bit 0 the multiplier, 1 the divider, 2 the pointer modes, 3 byte and halfword loads and stores, 4 the shadow bank, 5 the 2-word PC-relative instructions, 6 the immediate `BEXTR`, 7 `WAIT`/`HALT`, 8 taking `MBOX` traps, 9 load overlap (a timing feature: the instruction after a load may run while the load's data is written), 10 wide fetch (a timing feature: the 2-word instructions take one cycle). Bits 11–31 are 0, reserved |
+  | 6 | `CAPS0` | One bit per optional feature, 1 when the core has it: bit 0 the multiplier, 1 the divider, 2 the pointer modes, 3 byte and halfword loads and stores, 4 the shadow bank, 5 the 2-word PC-relative instructions, 6 the immediate `BEXTR`, 7 `WAIT`/`HALT`, 8 taking `MBOX` traps, 9 load overlap (a timing feature: the instruction after a load may run while the load's data is written), 10 wide fetch (a timing feature: the 2-word instructions take one cycle), 11 `XTRA` escape prefix (`0xF0`), 12 full IEEE 754 FPU32 (`fam=000`, `F0`-`F15`), 13 FPU32 FMA (`FMADD.S`/`FMSUB.S`). Bits 14-18 are reserved (14 `FTZ` reserved/0, 15 `FPU64`, 16 `VEC`, 17 `MAT`, 18 `INT64`). Bits 19-31 are 0, reserved |
   | 7 | `CAPS1` | 0, reserved for more features |
   | 8–15 | — | 0, reserved |
 
   An item that isn't defined gives 0, so software can ask for one a core may not have.
 - `0xE6`: `FIFO.TRYR Rr, Rl` — Non-blocking read from channel `Rl`: if data, $Rr \leftarrow$ data and $R14 \leftarrow 1$; else $R14 \leftarrow 0$ ($Rr$ unchanged)
 - `0xE7`: `FIFO.TRYW Rr, Rl` — Non-blocking write of `Rr` to channel `Rl`: $R14 \leftarrow 1$ if accepted, $0$ if full
+
+### 4.11 Extended Instructions: `XTRA` (`0xF0`) & FPU32 (`fam = 000`)
+
+Full roadmap and rationale: `Documentation/Archived/road_to_fpu.md` (decisions FPU-1 through FPU-5). Cores without `XTRA` (or without the requested family/sub-opcode) raise Vector 15.
+
+`0xF0`: `XTRA` is a 32-bit (2-word, little-endian) escape instruction at an even PC (`PC + 4` when done):
+- Word 0 (`PC + 0`): `[15:8]` `0xF0`, `[7:4]` `Rd`/`Fd`, `[3:0]` `Rs1`/`Fs1`.
+- Word 1 (`PC + 2`): `[15:13]` `fam` (3 bits), `[12:8]` `sub` (5 bits), `[7:4]` `Rs2`/`Fs2`, `[3:0]` `rm`/`Rs3`/`Fs3`.
+
+Families (`fam`): `000` = FPU32 (IEEE 754 binary32), `001` = FPU64 (reserved), `010` = Vector/SIMD (reserved), `011` = Matrix (reserved), `100` = 64-bit integer helpers (reserved), `101` = custom/vendor (reserved), `110`-`111` = reserved.
+
+Rounding modes (`rm` field): `0000` = dynamic (`FPCSR.rm`), `0001` = `RNE`, `0010` = `RTZ`, `0011` = `RDN`, `0100` = `RUP`, `0101` = `RMM`, `0110`-`1111` = reserved (Vector 15). For `FMADD.S`/`FMSUB.S`, `[3:0]` encodes `Fs3` and the rounding mode comes from `FPCSR.rm`. For `FLW`/`FSW`, `[7:0]` is a signed 8-bit word offset (`sext(disp8) * 4`, `-512` to `+508` bytes).
+
+- **FP registers**: Dedicated `F0`-`F15` (16 x 32-bit, all writable; `F0` is not hardwired to zero). Calling convention: `F1`-`F4` args/return (`F1`), `F5`-`F10` callee-saved, `F0` and `F11`-`F15` caller-saved scratch.
+- **`FPCSR`** (32-bit, reset `0`): bits `2:0` rounding mode (`000` = `RNE`, `001` = `RTZ`, `010` = `RDN`, `011` = `RUP`, `100` = `RMM`); bits `7:3` sticky flags (`3`=`NX`, `4`=`UF`, `5`=`OF`, `6`=`DZ`, `7`=`NV`); bits `31:8` reserved (`0`). Full IEEE 754 subnormals are always active; no FP traps in v1. Canonical qNaN: `0x7FC00000`.
+
+#### FPU32 Sub-Opcodes (`fam = 000`)
+
+| `sub` | Mnemonic | Semantics |
+|---|---|---|
+| `0x00` | `FADD.S Fd, Fs1, Fs2` | `Fd = Fs1 + Fs2` (full IEEE 754 binary32) |
+| `0x01` | `FSUB.S Fd, Fs1, Fs2` | `Fd = Fs1 - Fs2` |
+| `0x02` | `FMUL.S Fd, Fs1, Fs2` | `Fd = Fs1 * Fs2` |
+| `0x03` | `FDIV.S Fd, Fs1, Fs2` | `Fd = Fs1 / Fs2` |
+| `0x04` | `FSQRT.S Fd, Fs1` | `Fd = sqrt(Fs1)` |
+| `0x05` | `FMIN.S Fd, Fs1, Fs2` | `Fd = minNum(Fs1, Fs2)` |
+| `0x06` | `FMAX.S Fd, Fs1, Fs2` | `Fd = maxNum(Fs1, Fs2)` |
+| `0x07` | `FMADD.S Fd, Fs1, Fs2, Fs3` | `Fd = fma(Fs1, Fs2, Fs3)` (`HAS_FPU32_FMA`; `psim` now, hardware deferred) |
+| `0x08` | `FMSUB.S Fd, Fs1, Fs2, Fs3` | `Fd = fma(Fs1, Fs2, -Fs3)` (`HAS_FPU32_FMA`; `psim` now, hardware deferred) |
+| `0x09` | `FNEG.S Fd, Fs1` | `Fd = Fs1 ^ 0x80000000` |
+| `0x0A` | `FABS.S Fd, Fs1` | `Fd = Fs1 & 0x7FFFFFFF` |
+| `0x0B` | `FSGNJ.S Fd, Fs1, Fs2` | `Fd = (Fs1 & 0x7FFFFFFF) | (Fs2 & 0x80000000)` |
+| `0x0C` | `FEQ.S Rd, Fs1, Fs2` | GPR `Rd = (Fs1 == Fs2) ? 1 : 0` (quiet; `-0.0 == +0.0`) |
+| `0x0D` | `FLT.S Rd, Fs1, Fs2` | GPR `Rd = (Fs1 < Fs2) ? 1 : 0` (signaling) |
+| `0x0E` | `FLE.S Rd, Fs1, Fs2` | GPR `Rd = (Fs1 <= Fs2) ? 1 : 0` (signaling) |
+| `0x0F` | `FCLASS.S Rd, Fs1` | GPR `Rd = 10-bit class mask` (RISC-V layout) |
+| `0x10` | `FCVT.S.W Fd, Rs1` | `f32` from signed `s32` |
+| `0x11` | `FCVT.S.WU Fd, Rs1` | `f32` from unsigned `u32` |
+| `0x12` | `FCVT.W.S Rd, Fs1` | signed `s32` from `f32` (saturating) |
+| `0x13` | `FCVT.WU.S Rd, Fs1` | unsigned `u32` from `f32` (saturating) |
+| `0x14` | `FRDCSR Rd` | GPR `Rd = FPCSR` |
+| `0x15` | `FWRCSR Rd, Rs1` | GPR `Rd = old; FPCSR = Rs1` |
+| `0x16` | `FMV.W.X Fd, Rs1` | `Fd = bits(Rs1)` |
+| `0x17` | `FMV.X.W Rd, Fs1` | `Rd = bits(Fs1)` |
+| `0x18` | `FLW Fd, disp8(Rs1)` | `Fd = Mem32[Rs1 + sext(disp8)*4]` (4-byte aligned, Vector 14 on misalign) |
+| `0x19` | `FSW Fd, disp8(Rs1)` | `Mem32[Rs1 + sext(disp8)*4] = Fd` (4-byte aligned, Vector 14 on misalign) |
+| `0x1A`-`0x1F` | Reserved | Vector 15 |
 
 ---
 
@@ -339,6 +386,10 @@ Added `CPUINFO` (item 21 of Road to GHz, 511–518):
 - §4.10: `CPUINFO Rr, Imm4` (`0xEC`), which every core has: the core's ID, version, number, local memory, clock and features.
 - §4.10: `CAPS0` bit 10, wide fetch (row 26 of Road to GHz, 520–522).
 - §4.10: `COUNTS` bits 23:16, the system's cores (ParticleMan's PM-739).
+
+Added `XTRA` (`0xF0`) and FPU32 (`fam = 000`, `Documentation/Archived/road_to_fpu.md`, FPU-1 through FPU-5):
+- §4.10: `CAPS0` bits 11-13 (`XTRA`, `FPU32`, `FPU32_FMA`) and reserved bits 14-18 (`FTZ`, `FPU64`, `VEC`, `MAT`, `INT64`).
+- §4.11: 32-bit `XTRA` escape encoding, dedicated `F0`-`F15` register bank, `FPCSR`, and FPU32 sub-opcodes `0x00`-`0x19`.
 
 Removed `RBASE` (register windowing):
 - §2: 16 registers and 16 shadow registers; `XCHGALL` swaps `R1`–`R15`.

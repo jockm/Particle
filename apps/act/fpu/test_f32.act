@@ -1,0 +1,82 @@
+// Test f32 support on Particle (--float=soft and --float=hard)
+const f32 PI_APPROX = 3.25;
+
+type Vec2 {
+    f32 x;
+    f32 y;
+}
+
+f32 addPair(f32 a, f32 b) {
+    return a + b;
+}
+
+f32 dot(Vec2 a, Vec2 b) {
+    return a.x * b.x + a.y * b.y;
+}
+
+u32 main() {
+    f32 a = 1.5;
+    f32 b = 2.25;
+    f32 c = addPair(a, b);
+    if (c != 3.75) { return 1; }
+
+    f32 d = a - b;
+    if (d != -0.75) { return 2; }
+
+    f32 e = a * -3.5;
+    if (e != -5.25) { return 3; }
+
+    f32 f = b / a;
+    if (f != 1.5) { return 4; }
+
+    // Unary negate and untyped int constant
+    f32 g = -a;
+    if (g != -1.5) { return 5; }
+    f32 h = a * 2;
+    if (h != 3.0) { return 6; }
+
+    // Compound assignment
+    f32 acc = 1.0;
+    acc += 2.5;
+    if (acc != 3.5) { return 7; }
+    acc -= 0.5;
+    if (acc != 3.0) { return 8; }
+    acc *= 2.0;
+    if (acc != 6.0) { return 9; }
+    acc /= 4.0;
+    if (acc != 1.5) { return 10; }
+
+    // Comparisons
+    if (!(a < b)) { return 11; }
+    if (!(a <= a)) { return 12; }
+    if (!(b > a)) { return 13; }
+    if (!(b >= b)) { return 14; }
+    if (a == b) { return 15; }
+
+    // Conversions
+    s32 si = 42;
+    f32 sf = f32(si);
+    if (sf != 42.0) { return 16; }
+    s32 back = s32(-3.5);
+    if (back != -3) { return 17; }
+    u32 uback = u32(12.75);
+    if (uback != 12) { return 18; }
+
+    // Struct fields & constant
+    Vec2 v1;
+    v1.x = 1.5;
+    v1.y = 2.0;
+    Vec2 v2;
+    v2.x = 4.0;
+    v2.y = 0.5;
+    if (dot(v1, v2) != 7.0) { return 19; }
+    if (PI_APPROX != 3.25) { return 20; }
+
+    // Fixed array
+    f32 arr[4];
+    arr[0] = 1.25;
+    arr[1] = 2.75;
+    if (arr[0] + arr[1] != 4.0) { return 21; }
+
+    return 0;
+}

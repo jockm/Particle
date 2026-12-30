@@ -77,6 +77,58 @@ pub void put(io.Writer to, s16 v) { number(to, v < 0, size(v), 0); }
 pub void put(io.Writer to, s32 v) { number(to, v < 0, size(v), 0); }
 pub void put(io.Writer to, s64 v) { number(to, v < 0, size(v), 0); }
 
+/// Writes an f32 with `places` digits after the decimal point (handling
+/// nan, inf, -inf, and negative zero).
+pub void fixed(io.Writer to, f32 v, u32 places) {
+    if (v != v) {
+        put(to, "nan");
+        return;
+    }
+    f32 zero = 0.0;
+    f32 posInf = 1.0 / zero;
+    f32 negInf = -1.0 / zero;
+    bool neg = v < 0.0 || (v == 0.0 && (1.0 / v) < 0.0);
+    if (v == posInf) {
+        put(to, "inf");
+        return;
+    }
+    if (v == negInf) {
+        put(to, "-inf");
+        return;
+    }
+    if (neg) {
+        putByte(to, '-');
+        v = -v;
+    }
+    u32 ipart = u32(v);
+    f32 frac = v - f32(ipart);
+    if (places == 0) {
+        if (frac >= 0.5) ipart += 1;
+        put(to, ipart);
+        return;
+    }
+    u32 scale = 1;
+    for (u32 i : 0..places) scale = scale * 10;
+    u32 fpart = u32(frac * f32(scale) + 0.5);
+    if (fpart >= scale) {
+        fpart -= scale;
+        ipart += 1;
+    }
+    put(to, ipart);
+    putByte(to, '.');
+    u8 digits[12];
+    u32 d = places;
+    while (d > 0) {
+        d -= 1;
+        digits[d] = u8('0' + fpart % 10);
+        fpart = fpart / 10;
+    }
+    _ = io.writeAll(to, digits[..places]);
+}
+
+/// Writes an f32 with 6 digits after the decimal point.
+pub void put(io.Writer to, f32 v) { fixed(to, v, 6); }
+
 pub void putByte(io.Writer to, u8 c) {
     u8 one[1];
     one[0] = c;

@@ -51,6 +51,9 @@ Rules for commands:
   one go in their own blocks, labelled with the repository's name, without
   `cd`.
 * Explanations and results come before these sections, never mixed into them.
+* When the user must tell another team something (ThinServer's, for example),
+  say so plainly, and give the message ready to copy. Say who does each thing
+  that is left: the user, the other team, or the agent.
 
 Install, for a zip `X.zip`:
 

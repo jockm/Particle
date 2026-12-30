@@ -38,6 +38,17 @@ const Set<String> validRegisters = {
   "R8", "R9", "R10", "R11", "R12", "R13", "R14", "R15", "SP"
 };
 
+/// Valid IEEE 754 binary32 register identifiers (F0..F15).
+const Set<String> validFpRegisters = {
+  "F0", "F1", "F2", "F3", "F4", "F5", "F6", "F7",
+  "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15",
+};
+
+/// Valid static rounding mode keywords for XTRA FPU32 instructions.
+const Set<String> validFpRoundingModes = {
+  "RNE", "RTZ", "RDN", "RUP", "RMM",
+};
+
 /// Forward conditional and unconditional branches.
 /// The target label must be located at a higher line number than the branch.
 const Set<String> branchForward = {
@@ -164,7 +175,16 @@ const Set<String> allValidMnemonics = {
   // Bit Manipulation & System Registers
   "REV32", "NEG", "NOT", "NEZ", "CLZ", "JTBL", "BEXTR", "SBEXTR",
   "BSET", "BCLR", "BINV", "BGET",
-  "SEXT8", "SEXT16", "XCHG", "XCHGALL", "XCHGMOST"
+  "SEXT8", "SEXT16", "XCHG", "XCHGALL", "XCHGMOST",
+
+  // XTRA FPU32 (IEEE 754 binary32, F0-F15)
+  "FADD.S", "FSUB.S", "FMUL.S", "FDIV.S", "FSQRT.S",
+  "FMIN.S", "FMAX.S", "FMADD.S", "FMSUB.S",
+  "FNEG.S", "FABS.S", "FSGNJ.S",
+  "FEQ.S", "FLT.S", "FLE.S", "FCLASS.S",
+  "FCVT.S.W", "FCVT.S.WU", "FCVT.W.S", "FCVT.WU.S",
+  "FRDCSR", "FWRCSR", "FMV.W.X", "FMV.X.W",
+  "FLW", "FSW",
 };
 
 // -----------------------------------------------------------------------------
@@ -1151,7 +1171,7 @@ void checkAlignment(List<ParsedLine> lines, List<LintMessage> warnings) {
       } else if (d == ".space" || d == ".skip" || d == ".zero") {
         final v = parseNumeric(pl.directiveArgs.split(",").first);
         bytes = v;
-      } else if (d == ".half" || d == ".word") {
+      } else if (d == ".half" || d == ".word" || d == ".float") {
         final need = d == ".half" ? 2 : 4;
         final p = pending;
         if (p != null && (p < 0 || p % need != 0)) {

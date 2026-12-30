@@ -132,6 +132,13 @@ class Cluster {
       final wide = entry["wide_fetch"] ?? false;
       if (wide is! bool) throw ClusterConfigError("wide_fetch of core $id must be true or false");
       core.wideFetch = wide;
+      final fpu32 = entry["fpu32"] ?? false;
+      if (fpu32 is! bool) throw ClusterConfigError("fpu32 of core $id must be true or false");
+      final fpu32Fma = entry["fpu32_fma"] ?? false;
+      if (fpu32Fma is! bool) throw ClusterConfigError("fpu32_fma of core $id must be true or false");
+      core.fpu32 = fpu32 || fpu32Fma;
+      core.xtra = core.fpu32;
+      core.fpu32Fma = fpu32Fma;
       core.clockKhz = _int(entry["clock_khz"] ?? 25000, "clock_khz of core $id");
       final name = (entry["name"] as String?) ?? "core$id";
       core.label = name;

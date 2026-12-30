@@ -537,6 +537,7 @@ extension _Statements on CodeGen {
 
     if (condExpr is BinaryOpNode &&
         !_compares64(condExpr) &&
+        !_comparesF32(condExpr) &&
         ['==', '!=', '<=', '>=', '<', '>'].contains(condExpr.op)) {
       if (optimize && _isLoadOnly(condExpr.right)) {
         // No push: the right side is only a load (step 2)
@@ -863,6 +864,11 @@ extension _Statements on CodeGen {
   void _genCompareBranch(BinaryOpNode c, String target, bool whenTrue) {
     if (_compares64(c)) {
       _genCompare64(c);
+      emit('${whenTrue ? 'JUMP.NZ' : 'JUMP.Z '} R1, $target');
+      return;
+    }
+    if (_comparesF32(c)) {
+      _genF32Binary(c, 1);
       emit('${whenTrue ? 'JUMP.NZ' : 'JUMP.Z '} R1, $target');
       return;
     }

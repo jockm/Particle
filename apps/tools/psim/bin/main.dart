@@ -9,6 +9,7 @@ import "dart:typed_data";
 import "../lib/cluster.dart";
 import "../lib/console_input.dart";
 import "../lib/core.dart";
+import "../lib/fpu32.dart";
 import "../lib/line_reader.dart";
 
 int? parseNum(String s) {
@@ -92,7 +93,38 @@ class Debugger {
 
     bank("Registers (R0..R15)", "R", core.r.raw);
     bank("Shadow Registers (S0..S15)", "S", core.shadowR);
+    if (core.fpu32) {
+      dumpFpRegisters();
+    }
     stdout.writeln();
+  }
+
+  void dumpFpRegisters() {
+    stdout.writeln();
+    const rmNames = ["RNE", "RTZ", "RDN", "RUP", "RMM"];
+    final rm = core.fpcsr & 7;
+    final rmStr = rm <= 4 ? rmNames[rm] : "RES($rm)";
+    final flags = <String>[
+      if ((core.fpcsr & fpuFlagNV) != 0) "NV",
+      if ((core.fpcsr & fpuFlagDZ) != 0) "DZ",
+      if ((core.fpcsr & fpuFlagOF) != 0) "OF",
+      if ((core.fpcsr & fpuFlagUF) != 0) "UF",
+      if ((core.fpcsr & fpuFlagNX) != 0) "NX",
+    ];
+    final csrHex = core.fpcsr.toRadixString(16).toUpperCase().padLeft(8, "0");
+    stdout.writeln("  [FP Registers (F0..F15)]  FPCSR: 0x$csrHex (rm=$rmStr, flags=${flags.isEmpty ? "none" : flags.join(",")})");
+    for (var row = 0; row < 4; row++) {
+      final line = StringBuffer("  ");
+      for (var col = 0; col < 4; col++) {
+        final idx = (row * 4) + col;
+        final bits = core.f[idx];
+        final hex = bits.toRadixString(16).toUpperCase().padLeft(8, "0");
+        final val = fpuBitsToDouble(bits);
+        final valStr = val.isNaN ? "NaN" : val.isInfinite ? (val.isNegative ? "-Inf" : "+Inf") : val.toStringAsPrecision(6);
+        line.write("F${idx.toString().padLeft(2, '0')}: 0x$hex (${valStr.padRight(10)})  ");
+      }
+      stdout.writeln(line.toString());
+    }
   }
 
   void printHelp([String? topic]) {
@@ -325,6 +357,8 @@ Future<void> main(List<String> args) async {
   var coreId = 0;
   var loadOverlap = false;
   var wideFetch = false;
+  var fpu32 = false;
+  var fpu32Fma = false;
   var consoleIn = false;
   var coreOptions = false;
   // --load FILE@ADDR: more binaries for a single core (a ParticleMan worker's
@@ -435,6 +469,13 @@ Future<void> main(List<String> args) async {
     } else if (arg == "--wide-fetch") {
       wideFetch = true;
       coreOptions = true;
+    } else if (arg == "--fpu32") {
+      fpu32 = true;
+      coreOptions = true;
+    } else if (arg == "--fpu32-fma") {
+      fpu32 = true;
+      fpu32Fma = true;
+      coreOptions = true;
     } else if (arg == "--console-input") {
       consoleIn = true;
       coreOptions = true;
@@ -495,6 +536,9 @@ Future<void> main(List<String> args) async {
   core.id = coreId;
   core.loadOverlap = loadOverlap;
   core.wideFetch = wideFetch;
+  core.fpu32 = fpu32;
+  core.xtra = fpu32;
+  core.fpu32Fma = fpu32Fma;
   core.multiplier = !leftOut.contains("multiplier");
   core.divider = !leftOut.contains("divider");
   core.pointerModes = !leftOut.contains("pointer_modes");
