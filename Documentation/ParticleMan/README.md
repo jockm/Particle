@@ -23,6 +23,7 @@ The design is in these documents; sections are numbered across all of them, so a
 | [Standard Programs](programs.md) | — | The programs that come with ParticleMan, where their sources go, how to add one, and how to add files to the boot tree. |
 | [Writing UI Programs](ui_programs.md) | — | How to write a program with a window: its elements, its events, and examples. |
 | [Changes to Action and the Tools](toolchain.md) | 13 | Naming, the new compiler outputs and modes, the image packer, and how the changes are checked. |
+| [What is Missing](missing.md) | — | What the OS can't do yet, or does poorly: the list for the next roadmap. |
 | [Contracts](contracts.md) | — | The binary contracts (phase 1): memory, vectors, how a worker talks to core 0, loading, the image format, the I/O core's messages, throughput targets. |
 | [ABI Constants](abi_constants.md) | — | Every number of the contracts, generated from `firmware/particleman/abi/particleman_abi.json`. |
 

@@ -28,7 +28,8 @@ uint32_t action_os_error(void) { return (uint32_t)errno; }
 
 /* Problem in os.act */
 enum { NONE, NOT_FOUND, EXISTS, NOT_EMPTY, DENIED, NO_SPACE, NO_MEMORY, IN_USE,
-       UNSUPPORTED, INTERRUPTED, TIMED_OUT, BAD_ARGUMENT, TOO_LONG, FAILED };
+       UNSUPPORTED, INTERRUPTED, TIMED_OUT, BAD_ARGUMENT, TOO_LONG, FAILED,
+       IS_DIRECTORY, READ_ONLY };
 
 uint32_t action_os_problem(uint32_t code) {
     if (code == ENOTEMPTY) return NOT_EMPTY;
@@ -37,14 +38,16 @@ uint32_t action_os_problem(uint32_t code) {
         case 0: return NONE;
         case ENOENT: return NOT_FOUND;
         case EEXIST: return EXISTS;
-        case EACCES: case EPERM: case EROFS: return DENIED;
+        case EACCES: case EPERM: return DENIED;
+        case EROFS: return READ_ONLY;
         case ENOSPC: case EDQUOT: return NO_SPACE;
         case ENOMEM: return NO_MEMORY;
         case EBUSY: case ETXTBSY: return IN_USE;
         case ENOSYS: return UNSUPPORTED;
         case EINTR: return INTERRUPTED;
         case ETIMEDOUT: return TIMED_OUT;
-        case EINVAL: case EBADF: case ENOTDIR: case EISDIR: case ESPIPE: return BAD_ARGUMENT;
+        case EINVAL: case EBADF: case ENOTDIR: case ESPIPE: return BAD_ARGUMENT;
+        case EISDIR: return IS_DIRECTORY;
         case ENAMETOOLONG: case E2BIG: case ERANGE: return TOO_LONG;
         default: return FAILED;
     }

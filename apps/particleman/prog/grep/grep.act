@@ -108,8 +108,8 @@ u32 main() {
     } else {
         bool named = n - first > 1 || namesOnly;
         for (u32 i : first..n) {
-            u32 e = r.open(args[i]);
-            if (e != 0) {
+            Err e = r.open(args[i]);
+            if (e.failed()) {
                 term.fail("grep", args[i], e);
                 return 2;
             }

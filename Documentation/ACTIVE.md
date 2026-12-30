@@ -1,10 +1,10 @@
-# Active Step: AT 6.1, `os` on ParticleMan
+# Active Step: AT 6.2, `particleman` gives `Err`
 
-Phase 6 of the Road to Action Tools (PM-755; road_to_action_tools.md, 5.3; AT-769).
+Phase 6 of the Road to Action Tools (PM-755; road_to_action_tools.md, 4.2; AT-770).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`lib/std/os` works in a ParticleMan program, and every package of `lib/std` passes its tests there, in psim.
+Every call of the `particleman` package that can fail gives an `Err` of the `os` package's kinds, and every program, the shell and the `log` monitor use it.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,10 +15,10 @@ The other steps are in ROADMAP.md.
 - Questions: the Road to Action Tools' continue at AT-771, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] The build OS `particleman` (`COMPILER_OS_PARTICLEMAN`)
-- [x] `os_particleman.act`, and the output of `testing`
-- [x] `action test --exec`, `exec_program.py` and `make test-std-particleman`
-- [x] The guide (2.11, 2.13, 2.14)
+- [x] The package, `text`, `term`, the shell, `log`, the programs and the test programs
+- [x] New kinds: `os.IsDirectory`, `os.ReadOnly` (everywhere), `os.NoAnswer` (ParticleMan)
+- [x] The compiler leaves out the functions of imported packages that nothing uses
+- [x] What ParticleMan lacks: ParticleMan/missing.md. Add to it when something turns up
 - [ ] The tests on the Mac
 
 ## Current State / Blockers

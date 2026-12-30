@@ -24,6 +24,7 @@ package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/os";
 
 const u32 LineBytes = 256;              // As typed, or in a script
 const u32 FilledBytes = 512;            // With its variables filled in
@@ -56,16 +57,16 @@ u32 words = 0;
 // of a file or a pipe (0: the console), the error that ended it, and whether
 // the line being printed is a failure's, which goes to the console anyway
 u32 outTo = 0;
-u32 outError = 0;
+Err outError;
 bool toConsole = false;
 
 // `n` bytes of `b`, to where the command prints
 void emit(u8 b[], u32 n) {
     if (outTo == 0 || toConsole) {
-        particleman.write(b, n);
-    } else if (outError == abi.DeviceErrNone) {
-        (u32 wrote, u32 e) = particleman.writeFile(outTo, b, n);
-        if (e == abi.DeviceErrNone && wrote < n) e = abi.DeviceErrFull;
+        _ = particleman.write(b, n);
+    } else if (outError.ok()) {
+        (u32 wrote, Err e) = particleman.writeFile(outTo, b, n);
+        if (e.ok() && wrote < n) e = os.NoSpace.make();
         outError = e;
     }
 }
@@ -120,22 +121,18 @@ void sayHex(u32 v) {
 }
 
 // What an error means, for the user
-void sayError(u32 e) {
-    if (e == abi.DeviceErrNotFound) {
-        say("not found");
-    } else if (e == abi.PmErrNoFreeCore) {
-        say("no free core or task");
-    } else if (e == abi.PmErrNoMemory) {
-        say("no room for it");
-    } else if (e == abi.PmErrBadImage) {
-        say("not a program");
-    } else if (e == abi.PmErrBadArgument) {
-        say("not a process");
-    } else if (e == abi.PmErrNotRunning) {
-        say("not running");
-    } else {
-        say("error ");
-        sayDec(e);
+void sayError(Err e) {
+    switch (e.kind) {
+        case os.NotFound: say("not found");
+        case os.NoWorker: say("no free core or task");
+        case os.NoMemory: say("no room for it");
+        case os.BadProgram: say("not a program");
+        case os.BadArgument: say("not a process");
+        case os.NotRunning: say("not running");
+        default: {
+            say("error ");
+            sayDec(os.codeOf(e));
+        }
     }
 }
 
@@ -174,8 +171,8 @@ bool readLine() {
     typedLen = 0;
     while (true) {
         if (keysAt == keysLen) {
-            (u32 n, u32 err) = particleman.read(keys);
-            if (err != abi.DeviceErrNone) {
+            (u32 n, Err err) = particleman.read(keys);
+            if (err.failed()) {
                 stopped = true;
                 return false;
             }
@@ -192,13 +189,13 @@ bool readLine() {
                 // The LF of a CR LF: the line has ended already
             } else if (c == 13 || c == 10) {
                 echo[e] = 10;
-                particleman.write(echo, e + 1);
+                _ = particleman.write(echo, e + 1);
                 return true;
             } else if (c == 3) {
                 echo[e] = 94;                           // ^C
                 echo[e + 1] = 67;
                 echo[e + 2] = 10;
-                particleman.write(echo, e + 3);
+                _ = particleman.write(echo, e + 3);
                 typedLen = 0;
                 return false;
             } else if (c == 8 || c == 127) {
@@ -212,7 +209,7 @@ bool readLine() {
             } else if (c == 21) {                       // Ctrl-U
                 while (typedLen > 0) {
                     if (e + 3 > echo.len) {
-                        particleman.write(echo, e);
+                        _ = particleman.write(echo, e);
                         e = 0;
                     }
                     typedLen = typedLen - 1;
@@ -228,11 +225,11 @@ bool readLine() {
                 e = e + 1;
             }
             if (e + 3 > echo.len) {
-                particleman.write(echo, e);
+                _ = particleman.write(echo, e);
                 e = 0;
             }
         }
-        if (e > 0) particleman.write(echo, e);
+        if (e > 0) _ = particleman.write(echo, e);
     }
     return false;
 }
@@ -285,9 +282,8 @@ const u32 StatusFailed = 1;
 u32 status = 0;
 u32 lastStatus = 0;
 
-// The shell's own errors beside the kernel's
-const u32 TooLong = 0x1000;
-const u32 NoProgram = 0x1001;
+// The shell's own error beside the kernel's: neither a program nor a script
+error NoProgram { const string TEXT = "not found"; }
 
 string varName[66];
 u8 varValue[256];
@@ -344,8 +340,8 @@ u32 putVariable(u32 from, u32 to) {
     } else if (varName.equals("status")) {
         putDecFilled(lastStatus);
     } else {
-        (u32 got, u32 e) = particleman.getEnv(varName, varValue);
-        if (e == abi.DeviceErrNone) {
+        (u32 got, Err e) = particleman.getEnv(varName, varValue);
+        if (e.ok()) {
             for (u32 j : 0..got) {
                 putFilled(varValue[j]);
             }
@@ -585,8 +581,8 @@ u32 word32(u32 at) {
 }
 
 void ps() {
-    (u32 n, u32 err) = particleman.processes(buf);
-    if (err != abi.DeviceErrNone) {
+    (u32 n, Err err) = particleman.processes(buf);
+    if (err.failed()) {
         fail();
         say("ps: ");
         sayError(err);
@@ -594,8 +590,8 @@ void ps() {
         return;
     }
     // The system (PmCallSystem): its cores, then the processes
-    (u32 got, u32 serr) = particleman.system(info);
-    if (serr == abi.DeviceErrNone && got >= abi.PmSystemBytes) {
+    (u32 got, Err serr) = particleman.system(info);
+    if (serr.ok() && got >= abi.PmSystemBytes) {
         sayDec(infoWord(abi.PmSystemCoresOffset));
         say(" cores: 0 the kernel, 1 the I/O core, workers ");
         sayDec(infoWord(abi.PmSystemFirstWorkerOffset));
@@ -654,8 +650,8 @@ void ps() {
     return (pid, true);
 }
 
-void sayResult(string cmd, u32 pid, u32 err) {
-    if (err == abi.DeviceErrNone) return;
+void sayResult(string cmd, u32 pid, Err err) {
+    if (err.ok()) return;
     fail();
     say(cmd);
     say(": ");
@@ -675,12 +671,12 @@ void fg() {
         sayResult("fg", pid, particleman.output(pid));
         return;
     }
-    (_, u32 err) = particleman.foreground(pid);
+    (_, Err err) = particleman.foreground(pid);
     sayResult("fg", pid, err);
-    if (err != abi.DeviceErrNone) return;
+    if (err.failed()) return;
     // The console is pid's until it ends: wait for it, as for a program run
     // in the foreground
-    particleman.wait(pid);
+    _ = particleman.wait(pid);
 }
 
 void bg() {
@@ -756,11 +752,11 @@ void set() {
     for (u32 i : 0..valLen) {
         buf[nameLen + i] = line[valAt + i];
     }
-    u32 err = particleman.setEnv(buf, nameLen, nameLen + valLen);
-    if (err == abi.PmErrNoMemory) {
+    Err err = particleman.setEnv(buf, nameLen, nameLen + valLen);
+    if (err.is(os.NoMemory)) {
         fail();
         say("set: no room for it\n");
-    } else if (err != abi.DeviceErrNone) {
+    } else if (err.failed()) {
         fail();
         say("set: ");
         sayError(err);
@@ -802,10 +798,10 @@ void env() {
 
 // Runs the program that word `w` names, with the words after it: its
 // process, and the error (said by failedRun)
-(u32, u32) launch(u32 w, u32 flags) {
+(u32, Err) launch(u32 w, u32 flags) {
     u32 n = 0;
     for (u32 k : w..words) {
-        if (n + wordLen[k] + 1 > CommandBytes) return (0, TooLong);
+        if (n + wordLen[k] + 1 > CommandBytes) return (0, os.TooLong.make());
         for (u32 i : 0..wordLen[k]) {
             buf[n] = line[wordAt[k] + i];
             n = n + 1;
@@ -813,19 +809,19 @@ void env() {
         buf[n] = 0;
         n = n + 1;
     }
-    (u32 pid, u32 err) = particleman.runLine(buf, n, flags | abi.PmRunWords | abi.PmRunQuiet);
+    (u32 pid, Err err) = particleman.runLine(buf, n, flags | abi.PmRunWords | abi.PmRunQuiet);
     // Not there, and no script either: again, and the kernel says where it looked
-    if (err == abi.DeviceErrNotFound && !findScript(w)) {
+    if (err.is(os.NotFound) && !findScript(w)) {
         (pid, err) = particleman.runLine(buf, n, flags | abi.PmRunWords);
-        if (err == abi.DeviceErrNotFound) err = NoProgram;
+        if (err.is(os.NotFound)) err = NoProgram.make();
     }
     return (pid, err);
 }
 
 // Why the program that word `w` names didn't run. DeviceErrNotFound is a
 // script's here, where only a program can be.
-void failedRun(u32 w, u32 err) {
-    if (err == TooLong) {
+void failedRun(u32 w, Err err) {
+    if (err.is(os.TooLong)) {
         fail();
         say("a program and its arguments are at most 128 bytes\n");
         return;
@@ -833,9 +829,9 @@ void failedRun(u32 w, u32 err) {
     fail();
     sayWord(w);
     say(": ");
-    if (err == NoProgram) {
+    if (err.is(NoProgram)) {
         say("not found");
-    } else if (err == abi.DeviceErrNotFound) {
+    } else if (err.is(os.NotFound)) {
         say("a script, which can't be in a pipeline or in the background, or have a < or > file");
     } else {
         sayError(err);
@@ -845,8 +841,8 @@ void failedRun(u32 w, u32 err) {
 
 // Waits for `pid`: how it ended is the command's status
 void waitFor(u32 pid) {
-    (u32 how, u32 err) = particleman.wait(pid);
-    if (err == abi.DeviceErrNone) {
+    (u32 how, Err err) = particleman.wait(pid);
+    if (err.ok()) {
         status = how;
     } else {
         status = StatusFailed;
@@ -867,16 +863,16 @@ void run(u32 w, bool background, bool window) {
         if (findScript(w)) {
             startScript(w);
         } else {
-            failedRun(w, NoProgram);
+            failedRun(w, NoProgram.make());
         }
         return;
     }
-    (u32 pid, u32 err) = launch(w, flags);
-    if (err == abi.DeviceErrNotFound && !background) {
+    (u32 pid, Err err) = launch(w, flags);
+    if (err.is(os.NotFound) && !background) {
         startScript(w);
         return;
     }
-    if (err != abi.DeviceErrNone) {
+    if (err.failed()) {
         failedRun(w, err);
         return;
     }
@@ -932,7 +928,7 @@ void sayPath(string p) {
 }
 
 // "<cmd>: <path>: <why>", a failure
-void fileFailed(string cmd, string p, u32 err) {
+void fileFailed(string cmd, string p, Err err) {
     fail();
     say(cmd);
     say(": ");
@@ -940,39 +936,30 @@ void fileFailed(string cmd, string p, u32 err) {
     say(": ");
     sayFileError(err);
     say("\n");
-    if (err == abi.PmErrInterrupted) status = abi.PmExitStopped;    // Ends a script too
+    if (err.is(os.Interrupted)) status = abi.PmExitStopped;    // Ends a script too
 }
 
-void sayFileError(u32 e) {
-    if (e == abi.DeviceErrExists) {
-        say("already there");
-    } else if (e == abi.DeviceErrNotFound) {
-        say("not found");
-    } else if (e == abi.DeviceErrContainer) {
-        say("a directory");
-    } else if (e == abi.DeviceErrReadOnly) {
-        say("read-only");
-    } else if (e == abi.DeviceErrForbidden) {
-        say("not allowed");
-    } else if (e == abi.DeviceErrUnsupported) {
-        say("not supported there");
-    } else if (e == abi.DeviceErrInUse) {
-        say("in use");
-    } else if (e == abi.DeviceErrNotEmpty) {
-        say("not empty");
-    } else if (e == abi.DeviceErrHWError) {
-        say("the device didn't answer");
-    } else if (e == abi.DeviceErrFailed) {
-        say("the device failed (error 7)");
-    } else if (e == abi.DeviceErrFull) {
-        say("the device is full");
-    } else if (e == abi.PmErrNoConnection) {
-        say("no connection");
-    } else if (e == abi.PmErrInterrupted) {
-        say("stopped");
-    } else {
-        say("error ");
-        sayDec(e);
+void sayFileError(Err e) {
+    switch (e.kind) {
+        case os.Exists: say("already there");
+        case os.NotFound: say("not found");
+        case os.IsDirectory: say("a directory");
+        case os.ReadOnly: say("read-only");
+        case os.Denied: say("not allowed");
+        case os.Unsupported: say("not supported there");
+        case os.InUse: say("in use");
+        case os.NotEmpty: say("not empty");
+        case os.NoAnswer: say("the device didn't answer");
+        case os.NoSpace: say("the device is full");
+        case os.NoConnection: say("no connection");
+        case os.Interrupted: say("stopped");
+        default: {
+            u32 code = os.codeOf(e);
+            if (code == abi.DeviceErrFailed) say("the device failed (");
+            say("error ");
+            sayDec(code);
+            if (code == abi.DeviceErrFailed) say(")");
+        }
     }
 }
 
@@ -989,9 +976,9 @@ u32 infoWord(u32 at) {
 
 // The metadata of `p` into info: its type (an abi.DeviceEntryType value),
 // and the error
-(u32, u32) typeOf(string p) {
-    (_, u32 e) = particleman.meta(p, info);
-    if (e != abi.DeviceErrNone) return (0, e);
+(u32, Err) typeOf(string p) {
+    (_, Err e) = particleman.meta(p, info);
+    if (e.failed()) return (0, e);
     return (infoWord(abi.PmMetaInfoTypeOffset), e);
 }
 
@@ -1016,7 +1003,7 @@ bool into(string dir, string from) {
 }
 
 void pwd() {
-    (u32 n, u32 e) = particleman.getDir(buf);
+    (u32 n, Err e) = particleman.getDir(buf);
     for (u32 i : 0..n) {
         if (buf[i] != 0) sayChar(buf[i]);
     }
@@ -1035,15 +1022,15 @@ void cd() {
         usage("cd [dir]");
         return;
     }
-    (u32 kind, u32 e) = typeOf(pathA);
-    if (e == abi.DeviceErrNone && kind != abi.DeviceEntryContainer) e = abi.DeviceErrContainer;
-    if (e == abi.DeviceErrNone) e = particleman.changeDir(pathA);
-    if (e == abi.DeviceErrContainer) {
+    (u32 kind, Err e) = typeOf(pathA);
+    if (e.ok() && kind != abi.DeviceEntryContainer) e = os.IsDirectory.make();
+    if (e.ok()) e = particleman.changeDir(pathA);
+    if (e.is(os.IsDirectory)) {
         fail();
         say("cd: ");
         sayPath(pathA);
         say(": not a directory\n");
-    } else if (e != abi.DeviceErrNone) {
+    } else if (e.failed()) {
         fileFailed("cd", pathA, e);
     }
 }
@@ -1074,11 +1061,11 @@ void ls() {
         usage("ls [dir]");
         return;
     }
-    (u32 h, u32 e) = particleman.open(pathA, abi.PmOpenContainer);
-    if (e != abi.DeviceErrNone) {
+    (u32 h, Err e) = particleman.open(pathA, abi.PmOpenContainer);
+    if (e.failed()) {
         // A file: as stat shows it, on one line
-        (u32 kind, u32 me) = typeOf(pathA);
-        if (me == abi.DeviceErrNone && kind != abi.DeviceEntryContainer) {
+        (u32 kind, Err me) = typeOf(pathA);
+        if (me.ok() && kind != abi.DeviceEntryContainer) {
             sayDecIn(infoWord(abi.PmMetaInfoSizeOffset), 9);
             say("  ");
             sayPath(pathA);
@@ -1089,12 +1076,12 @@ void ls() {
         return;
     }
     while (true) {
-        (u32 n, u32 err) = particleman.readEntry(h, buf);
-        if (err != abi.DeviceErrNone) {
+        (u32 n, Err err) = particleman.readEntry(h, buf);
+        if (err.failed()) {
             fileFailed("ls", pathA, err);
             break;
         }
-        if (n == 0 || outError != abi.DeviceErrNone) break;
+        if (n == 0 || outError.failed()) break;
         u32 kind = word32(abi.PmEntryTypeOffset);
         if (kind == abi.DeviceEntryContainer) {
             say("    <dir>");
@@ -1112,7 +1099,7 @@ void ls() {
         if (kind == abi.DeviceEntryContainer) sayChar(47);
         say("\n");
     }
-    particleman.close(h);
+    _ = particleman.close(h);
 }
 
 // stat <path>: what it is, its size, and whether it can be written
@@ -1121,8 +1108,8 @@ void statCmd() {
         usage("stat <path>");
         return;
     }
-    (u32 kind, u32 e) = typeOf(pathA);
-    if (e != abi.DeviceErrNone) {
+    (u32 kind, Err e) = typeOf(pathA);
+    if (e.failed()) {
         fileFailed("stat", pathA, e);
         return;
     }
@@ -1148,8 +1135,8 @@ void mkdir() {
         usage("mkdir <dir>");
         return;
     }
-    u32 e = particleman.makeDir(pathA);
-    if (e != abi.DeviceErrNone) fileFailed("mkdir", pathA, e);
+    Err e = particleman.makeDir(pathA);
+    if (e.failed()) fileFailed("mkdir", pathA, e);
 }
 
 // rmdir <dir>: an empty directory, which is nobody's current directory
@@ -1158,16 +1145,16 @@ void rmdir() {
         usage("rmdir <dir>");
         return;
     }
-    (u32 kind, u32 e) = typeOf(pathA);
-    if (e == abi.DeviceErrNone && kind != abi.DeviceEntryContainer) {
+    (u32 kind, Err e) = typeOf(pathA);
+    if (e.ok() && kind != abi.DeviceEntryContainer) {
         fail();
         say("rmdir: ");
         sayPath(pathA);
         say(": not a directory\n");
         return;
     }
-    if (e == abi.DeviceErrNone) e = particleman.delete(pathA);
-    if (e != abi.DeviceErrNone) fileFailed("rmdir", pathA, e);
+    if (e.ok()) e = particleman.delete(pathA);
+    if (e.failed()) fileFailed("rmdir", pathA, e);
 }
 
 // rm <file>: not a directory (rmdir is for those)
@@ -1176,16 +1163,16 @@ void rm() {
         usage("rm <file>");
         return;
     }
-    (u32 kind, u32 e) = typeOf(pathA);
-    if (e == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) {
+    (u32 kind, Err e) = typeOf(pathA);
+    if (e.ok() && kind == abi.DeviceEntryContainer) {
         fail();
         say("rm: ");
         sayPath(pathA);
         say(": a directory (rmdir removes one)\n");
         return;
     }
-    if (e == abi.DeviceErrNone) e = particleman.delete(pathA);
-    if (e != abi.DeviceErrNone) fileFailed("rm", pathA, e);
+    if (e.ok()) e = particleman.delete(pathA);
+    if (e.failed()) fileFailed("rm", pathA, e);
 }
 
 // "3 files", "1 file"
@@ -1205,16 +1192,16 @@ void driverCmd() {
     }
     flush();
     if (wordIs(1, "load")) {
-        if (particleman.loadDriver(pathA) != abi.DeviceErrNone) status = StatusFailed;
+        if (particleman.loadDriver(pathA).failed()) status = StatusFailed;
         return;
     }
-    (u32 used, u32 e) = particleman.unloadDriver(pathA);
-    if (e == abi.DeviceErrNone) return;
+    (u32 used, Err e) = particleman.unloadDriver(pathA);
+    if (e.ok()) return;
     fail();
     say("driver unload: ");
     sayPath(pathA);
     say(": ");
-    if (e == abi.DeviceErrInUse && used != 0) {
+    if (e.is(os.InUse) && used != 0) {
         say("in use: ");
         u32 files = used & 0xFFFF;
         u32 dirs = used >> 16;
@@ -1226,9 +1213,9 @@ void driverCmd() {
             say("the current directory of ");
             sayCount(dirs, "program");
         }
-    } else if (e == abi.DeviceErrNotFound) {
+    } else if (e.is(os.NotFound)) {
         say("no such driver is loaded");
-    } else if (e == abi.DeviceErrUnsupported) {
+    } else if (e.is(os.Unsupported)) {
         say("built into the kernel");
     } else {
         sayFileError(e);
@@ -1242,24 +1229,24 @@ void cat() {
         usage("cat <file>");
         return;
     }
-    (u32 h, u32 e) = particleman.open(pathA, 0);
-    if (e != abi.DeviceErrNone) {
+    (u32 h, Err e) = particleman.open(pathA, 0);
+    if (e.failed()) {
         fileFailed("cat", pathA, e);
         return;
     }
     flush();
     u8 data[] = u8.createArray(DataBytes);
     while (true) {
-        (u32 n, u32 err) = particleman.readFile(h, data);
+        (u32 n, Err err) = particleman.readFile(h, data);
         if (n > 0) emit(data, n);
-        if (err != abi.DeviceErrNone) {
+        if (err.failed()) {
             fileFailed("cat", pathA, err);
             break;
         }
-        if (n == 0 || outError != abi.DeviceErrNone) break;
+        if (n == 0 || outError.failed()) break;
     }
     data.destroyArray();
-    particleman.close(h);
+    _ = particleman.close(h);
 }
 
 // write <file> <text> (it replaces the file), append <file> <text>: the
@@ -1276,69 +1263,69 @@ void writeCmd(bool append) {
     string cmd[8] = "write";
     if (append) cmd = "append";
     if (!append) {
-        (u32 kind, u32 te) = typeOf(pathA);
-        if (te == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) {
-            fileFailed(cmd, pathA, abi.DeviceErrContainer);
+        (u32 kind, Err te) = typeOf(pathA);
+        if (te.ok() && kind == abi.DeviceEntryContainer) {
+            fileFailed(cmd, pathA, os.IsDirectory.make());
             return;
         }
-        if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
-            u32 de = particleman.delete(pathA);
-            if (de != abi.DeviceErrNone) {
+        if (te.ok() && kind == abi.DeviceEntryRegular) {
+            Err de = particleman.delete(pathA);
+            if (de.failed()) {
                 fileFailed(cmd, pathA, de);
                 return;
             }
         }
     }
-    (u32 h, u32 e) = particleman.open(pathA, abi.PmOpenCreate);
-    if (e != abi.DeviceErrNone) {
+    (u32 h, Err e) = particleman.open(pathA, abi.PmOpenCreate);
+    if (e.failed()) {
         fileFailed(cmd, pathA, e);
         return;
     }
     if (append) {
-        (u32 kind, u32 me) = typeOf(pathA);
-        particleman.relocate(h, infoWord(abi.PmMetaInfoSizeOffset));
+        (u32 kind, Err me) = typeOf(pathA);
+        _ = particleman.relocate(h, infoWord(abi.PmMetaInfoSizeOffset));
     }
     (u32 at, u32 n) = rest(2);
     for (u32 i : 0..n) {
         buf[i] = line[at + i];
     }
     buf[n] = 10;
-    (u32 wrote, u32 we) = particleman.writeFile(h, buf, n + 1);
-    particleman.close(h);
-    if (we != abi.DeviceErrNone) fileFailed(cmd, pathA, we);
+    (u32 wrote, Err we) = particleman.writeFile(h, buf, n + 1);
+    _ = particleman.close(h);
+    if (we.failed()) fileFailed(cmd, pathA, we);
 }
 
 // Copies pathA to pathB (a file to a file): the error
-u32 copyFile() {
-    (u32 from, u32 e) = particleman.open(pathA, 0);
-    if (e != abi.DeviceErrNone) return e;
-    (u32 kind, u32 te) = typeOf(pathB);
-    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
-        u32 de = particleman.delete(pathB);
-        if (de != abi.DeviceErrNone) {
-            particleman.close(from);
+Err copyFile() {
+    (u32 from, Err e) = particleman.open(pathA, 0);
+    if (e.failed()) return e;
+    (u32 kind, Err te) = typeOf(pathB);
+    if (te.ok() && kind == abi.DeviceEntryRegular) {
+        Err de = particleman.delete(pathB);
+        if (de.failed()) {
+            _ = particleman.close(from);
             return de;
         }
     }
-    (u32 to, u32 oe) = particleman.open(pathB, abi.PmOpenCreate);
-    if (oe != abi.DeviceErrNone) {
-        particleman.close(from);
+    (u32 to, Err oe) = particleman.open(pathB, abi.PmOpenCreate);
+    if (oe.failed()) {
+        _ = particleman.close(from);
         return oe;
     }
     u8 data[] = u8.createArray(DataBytes);
-    u32 err = abi.DeviceErrNone;
-    while (err == abi.DeviceErrNone) {
-        (u32 n, u32 re) = particleman.readFile(from, data);
+    Err err = Err.none;
+    while (err.ok()) {
+        (u32 n, Err re) = particleman.readFile(from, data);
         err = re;
-        if (n > 0 && err == abi.DeviceErrNone) {
-            (u32 w, u32 we) = particleman.writeFile(to, data, n);
+        if (n > 0 && err.ok()) {
+            (u32 w, Err we) = particleman.writeFile(to, data, n);
             err = we;
         }
         if (n == 0) break;
     }
     data.destroyArray();
-    particleman.close(to);
-    particleman.close(from);
+    _ = particleman.close(to);
+    _ = particleman.close(from);
     return err;
 }
 
@@ -1352,9 +1339,9 @@ bool twoPaths(string cmd) {
         say(" <from> <to>\n");
         return false;
     }
-    (u32 kind, u32 e) = typeOf(pathB);
-    if (e == abi.DeviceErrNone && kind == abi.DeviceEntryContainer && !into(pathB, pathA)) {
-        fileFailed(cmd, pathB, abi.PmErrBadArgument);
+    (u32 kind, Err e) = typeOf(pathB);
+    if (e.ok() && kind == abi.DeviceEntryContainer && !into(pathB, pathA)) {
+        fileFailed(cmd, pathB, os.BadArgument.make(code: abi.PmErrBadArgument));
         return false;
     }
     return true;
@@ -1364,28 +1351,28 @@ bool twoPaths(string cmd) {
 // a connection, or to one
 void cp() {
     if (!twoPaths("cp")) return;
-    (u32 kind, u32 e) = typeOf(pathA);
-    if (e == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) e = abi.DeviceErrContainer;
-    if (e != abi.DeviceErrNone) {
+    (u32 kind, Err e) = typeOf(pathA);
+    if (e.ok() && kind == abi.DeviceEntryContainer) e = os.IsDirectory.make();
+    if (e.failed()) {
         fileFailed("cp", pathA, e);
         return;
     }
     e = copyFile();
-    if (e != abi.DeviceErrNone) fileFailed("cp", pathB, e);
+    if (e.failed()) fileFailed("cp", pathB, e);
 }
 
 // mv <from> <to>: a rename; across devices, a file is copied, then removed
 void mv() {
     if (!twoPaths("mv")) return;
-    u32 e = particleman.rename(pathA, pathB);
-    if (e == abi.DeviceErrUnsupported) {
-        (u32 kind, u32 te) = typeOf(pathA);
-        if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular) {
+    Err e = particleman.rename(pathA, pathB);
+    if (e.is(os.Unsupported)) {
+        (u32 kind, Err te) = typeOf(pathA);
+        if (te.ok() && kind == abi.DeviceEntryRegular) {
             e = copyFile();
-            if (e == abi.DeviceErrNone) e = particleman.delete(pathA);
+            if (e.ok()) e = particleman.delete(pathA);
         }
     }
-    if (e != abi.DeviceErrNone) fileFailed("mv", pathA, e);
+    if (e.failed()) fileFailed("mv", pathA, e);
 }
 
 // console [device]: the primary console, or move it to a device (serial,
@@ -1412,8 +1399,8 @@ void consoleCmd() {
             pathA = pathB;
         }
     }
-    (u32 n, u32 e) = particleman.console(pathA, buf);
-    if (e != abi.DeviceErrNone && words == 2) {
+    (u32 n, Err e) = particleman.console(pathA, buf);
+    if (e.failed() && words == 2) {
         fileFailed("console", pathA, e);
         return;
     }
@@ -1592,8 +1579,8 @@ bool own() {
 
 // The workers nothing runs on
 u32 freeWorkers() {
-    (_, u32 e) = particleman.system(info);
-    if (e != abi.DeviceErrNone) return 0;
+    (_, Err e) = particleman.system(info);
+    if (e.failed()) return 0;
     u32 count = infoWord(abi.PmSystemLastWorkerOffset) + 1 - infoWord(abi.PmSystemFirstWorkerOffset);
     (u32 n, _) = particleman.processes(buf);
     u32 each = abi.PmProcEntryBytes + abi.PmProcNameBytes;
@@ -1606,21 +1593,21 @@ u32 freeWorkers() {
 }
 
 // Opens the > or >> file: its handle and the error
-(u32, u32) openOut() {
-    (u32 kind, u32 te) = typeOf(pathOut);
+(u32, Err) openOut() {
+    (u32 kind, Err te) = typeOf(pathOut);
     u32 size = infoWord(abi.PmMetaInfoSizeOffset);
-    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryContainer) return (0, abi.DeviceErrContainer);
-    if (te == abi.DeviceErrNone && kind == abi.DeviceEntryRegular && !outAdds) {
-        u32 de = particleman.delete(pathOut);
-        if (de != abi.DeviceErrNone) return (0, de);
+    if (te.ok() && kind == abi.DeviceEntryContainer) return (0, os.IsDirectory.make());
+    if (te.ok() && kind == abi.DeviceEntryRegular && !outAdds) {
+        Err de = particleman.delete(pathOut);
+        if (de.failed()) return (0, de);
     }
-    (u32 h, u32 e) = particleman.open(pathOut, abi.PmOpenCreate);
-    if (e == abi.DeviceErrNone && te == abi.DeviceErrNone && outAdds) particleman.relocate(h, size);
+    (u32 h, Err e) = particleman.open(pathOut, abi.PmOpenCreate);
+    if (e.ok() && te.ok() && outAdds) _ = particleman.relocate(h, size);
     return (h, e);
 }
 
 void closeIf(u32 h) {
-    if (h != 0) particleman.close(h);
+    if (h != 0) _ = particleman.close(h);
 }
 
 // Runs the line, which is one program: false (said why) when it can't. The
@@ -1638,8 +1625,8 @@ bool runStage(u32 give, u32 take, bool background) {
             flags = flags | abi.PmRunJobJoin;
         }
     }
-    (u32 pid, u32 err) = launch(w, flags);
-    if (err != abi.DeviceErrNone) {
+    (u32 pid, Err err) = launch(w, flags);
+    if (err.failed()) {
         failedRun(w, err);
         return false;
     }
@@ -1696,8 +1683,8 @@ void pipeline(bool background) {
 
     u32 give = 0;
     if (hasIn) {
-        (u32 h, u32 e) = particleman.open(pathIn, 0);
-        if (e != abi.DeviceErrNone) {
+        (u32 h, Err e) = particleman.open(pathIn, 0);
+        if (e.failed()) {
             fileFailed("<", pathIn, e);
             return;
         }
@@ -1705,8 +1692,8 @@ void pipeline(bool background) {
     }
     u32 last = 0;
     if (hasOut) {
-        (u32 h, u32 e) = openOut();
-        if (e != abi.DeviceErrNone) {
+        (u32 h, Err e) = openOut();
+        if (e.failed()) {
             fileFailed(">", pathOut, e);
             closeIf(give);
             return;
@@ -1722,8 +1709,8 @@ void pipeline(bool background) {
         u32 take = last;
         u32 next = 0;
         if (s + 1 < stages) {
-            (u32 r, u32 w, u32 e) = particleman.pipe();
-            if (e != abi.DeviceErrNone) {
+            (u32 r, u32 w, Err e) = particleman.pipe();
+            if (e.failed()) {
                 pipeFailed("no room for a pipe");
                 ok = false;
                 closeIf(give);
@@ -1750,22 +1737,22 @@ void pipeline(bool background) {
         closeIf(last);
         closeIf(ownOut);
         for (u32 i : 0..pidCount) {
-            particleman.kill(pids[i], 0);
+            _ = particleman.kill(pids[i], 0);
         }
     } else if (ownFirst) {
         useStage(0);
         flush();
         status = 0;
         outTo = ownOut;
-        outError = abi.DeviceErrNone;
+        outError = Err.none;
         dispatch();
         flush();
         outTo = 0;
         toConsole = false;
-        particleman.close(ownOut);
+        _ = particleman.close(ownOut);
         // A program that has stopped reading isn't a failure
-        if (outError != abi.DeviceErrNone && outError != abi.PmErrPipeClosed) fileFailed(">", pathOut, outError);
-        outError = abi.DeviceErrNone;
+        if (outError.failed() && !outError.is(os.PipeClosed)) fileFailed(">", pathOut, outError);
+        outError = Err.none;
     }
     if (background && ok) {
         for (u32 i : 0..pidCount) {
@@ -1948,8 +1935,8 @@ bool findScript(u32 w) {
         n = n + 3;
     }
     scriptPath[n] = 0;
-    (u32 kind, u32 e) = typeOf(scriptPath);
-    return e == abi.DeviceErrNone && kind == abi.DeviceEntryRegular;
+    (u32 kind, Err e) = typeOf(scriptPath);
+    return e.ok() && kind == abi.DeviceEntryRegular;
 }
 
 // Room for `n` bytes more in texts: false when there is none
@@ -1970,15 +1957,15 @@ void startScript(u32 w) {
         say("more than 8 scripts, one in another\n");
         return;
     }
-    (u32 kind, u32 me) = typeOf(scriptPath);
+    (u32 kind, Err me) = typeOf(scriptPath);
     u32 bytes = infoWord(abi.PmMetaInfoSizeOffset);
-    (u32 h, u32 e) = particleman.open(scriptPath, 0);
-    if (e != abi.DeviceErrNone) {
+    (u32 h, Err e) = particleman.open(scriptPath, 0);
+    if (e.failed()) {
         fileFailed("script", scriptPath, e);
         return;
     }
     if (bytes > ScriptMost || !textRoom(scriptPath.len + lineLen + bytes)) {
-        particleman.close(h);
+        _ = particleman.close(h);
         fail();
         sayPath(scriptPath);
         say(": longer than 32 KiB, or no room for it\n");
@@ -2009,9 +1996,9 @@ void startScript(u32 w) {
             textsUsed = textsUsed + 1;
         }
     }
-    (u32 n, u32 re) = particleman.readFile(h, texts[textsUsed..textsUsed + bytes]);
-    particleman.close(h);
-    if (re != abi.DeviceErrNone) {
+    (u32 n, Err re) = particleman.readFile(h, texts[textsUsed..textsUsed + bytes]);
+    _ = particleman.close(h);
+    if (re.failed()) {
         textsUsed = scriptBase[f];
         fileFailed("script", scriptPath, re);
         return;
@@ -2170,8 +2157,8 @@ void test(u32 from) {
             scriptWrong("exists is given one path");
             return;
         }
-        (_, u32 e) = typeOf(pathA);
-        tested((e == abi.DeviceErrNone) == is);
+        (_, Err e) = typeOf(pathA);
+        tested((e.ok()) == is);
         return;
     }
     // A command: the line without the test's own words
@@ -2315,8 +2302,8 @@ void runScripts() {
 // when there is none
 void bootDo() {
     scriptPath = "/boot/os/boot.do";
-    (_, u32 e) = typeOf(scriptPath);
-    if (e != abi.DeviceErrNone) return;
+    (_, Err e) = typeOf(scriptPath);
+    if (e.failed()) return;
     lineLen = 0;
     words = 0;
     startScript(0);
@@ -2338,7 +2325,7 @@ bool restarted() {
 }
 
 u32 ModuleMain() {
-    particleman.consoleMode(abi.PmConsoleRaw);
+    _ = particleman.consoleMode(abi.PmConsoleRaw);
     say("ParticleMan shell: type help for the commands\n");
     if (!restarted()) bootDo();
     while (true) {

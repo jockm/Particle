@@ -464,11 +464,14 @@ class CodeGen extends Checker {
     }
 
     final functionStarts = <int>[];
+    // Where a function of an imported package starts, and its label
+    final imported = <int, String>{};
     // An inline method has code of its own when a table has its address
     final inTables = {for (final t in _tables.values) for (final (f, _) in t.methods) f};
     void make(FuncDeclNode f) {
       final from = asm.length;
       functionStarts.add(from);
+      if (f.name.contains(packageMark) && !_isOwnSource(f.loc)) imported[from] = '_${f.name}'.replaceAll(internalNameMark, '.');
       genFunc(f);
       if (_pic) _routeAllocation(f.name, from);
     }
@@ -487,7 +490,7 @@ class CodeGen extends Checker {
     // So has one that is used as a function value, or that calls itself: the
     // code of some other function, or of a global, names it
     bool isNamed(FuncDeclNode f) {
-      final label = RegExp('(?<![\\w.])${RegExp.escape('_${f.name}')}(?![\\w.])');
+      final label = RegExp('(?<![\\w.])${RegExp.escape('_${f.name}'.replaceAll(internalNameMark, '.'))}(?![\\w.])');
       return dataDecls.any((d) => d.initExpr is VarAccessNode && (d.initExpr as VarAccessNode).name == f.name) ||
           asm.any((l) => label.hasMatch(l.split(';').first));
     }
@@ -497,6 +500,8 @@ class CodeGen extends Checker {
       make(inline.removeAt(i));
       i = -1;
     }
+    final functionsEnd = asm.length;
+    var moved = 0; // How far the lines before the code have moved it since
     if (_exportsHost) {
       exports
         ..clear()
@@ -641,16 +646,19 @@ class CodeGen extends Checker {
       lines.add('.define __bss_bytes $off');
       lines.add('');
       asm.insertAll(bssDefinesAt, lines);
+      moved = lines.length;
     }
     if (_libraryMode || _exportsHost) _emitExportTable();
     if (dynamicLibraries.isNotEmpty || _usesHost) _emitImportTable();
+    final dropped = _dropUnused(functionStarts, imported, functionsEnd, moved);
     // A module's code reaches its data with LEA, 32 KiB either way. In a big
     // one the data goes in the middle of the code, so both ends reach it.
-    if (_moduleMode && dataStart > _bigModuleLines) {
+    final codeEnd = dataStart - dropped;
+    if (_moduleMode && codeEnd > _bigModuleLines) {
       emit('.align  4', 'The rest of the code');
-      final data = asm.sublist(dataStart);
-      asm.removeRange(dataStart, asm.length);
-      asm.insertAll(functionStarts.lastWhere((at) => at <= dataStart ~/ 2), data);
+      final data = asm.sublist(codeEnd);
+      asm.removeRange(codeEnd, asm.length);
+      asm.insertAll(functionStarts.lastWhere((at) => at <= codeEnd ~/ 2), data);
     }
     if (_uses64Routines) {
       asm.add('.include "lib/int64.asm"\n');

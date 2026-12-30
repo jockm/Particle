@@ -8,7 +8,6 @@
 
 package text;
 
-import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
 
 // ---------------------------------------------------------------------------
@@ -72,12 +71,12 @@ pub type Reader {
     pub u32 bytes;          // Read so far
 }
 
-// Reads the file at `path`: the error (abi.DeviceErrNone when it opened)
-pub u32 Reader.open(string path) {
-    (u32 h, u32 e) = particleman.open(path, 0);
+// Reads the file at `path`: its error
+pub Err Reader.open(string path) {
+    (u32 h, Err e) = particleman.open(path, 0);
     this.handle = h;
     this.fromConsole = false;
-    this.ended = e != abi.DeviceErrNone;
+    this.ended = e.failed();
     this.at = 0;
     this.n = 0;
     this.bytes = 0;
@@ -97,7 +96,7 @@ pub void Reader.console() {
 
 pub void Reader.close() {
     if (!this.fromConsole && this.handle != 0) {
-        particleman.close(this.handle);
+        _ = particleman.close(this.handle);
         this.handle = 0;
     }
     this.ended = true;

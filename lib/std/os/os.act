@@ -16,8 +16,10 @@ pub error OsErr { u32 code; }
 
 pub error NotFound { OsErr; const string TEXT = "not found"; }
 pub error Exists { OsErr; const string TEXT = "it exists already"; }
+pub error IsDirectory { BadArgument; const string TEXT = "a directory"; }
 pub error NotEmpty { OsErr; const string TEXT = "the directory is not empty"; }
 pub error Denied { OsErr; const string TEXT = "not allowed"; }
+pub error ReadOnly { Denied; const string TEXT = "read-only"; }
 pub error NoSpace { OsErr; const string TEXT = "no space is left"; }
 pub error NoMemory { OsErr; const string TEXT = "no memory is left"; }
 pub error InUse { OsErr; const string TEXT = "in use"; }
@@ -54,7 +56,8 @@ pub void OsErr.message(string out[]) {
 // What a platform's error is. os_posix.c has the same numbers.
 enum Problem {
     NONE, NOT_FOUND, EXISTS, NOT_EMPTY, DENIED, NO_SPACE, NO_MEMORY, IN_USE,
-    UNSUPPORTED, INTERRUPTED, TIMED_OUT, BAD_ARGUMENT, TOO_LONG, FAILED
+    UNSUPPORTED, INTERRUPTED, TIMED_OUT, BAD_ARGUMENT, TOO_LONG, FAILED,
+    IS_DIRECTORY, READ_ONLY
 }
 
 Err errorOf(u32 problem, u32 code) {
@@ -71,6 +74,8 @@ Err errorOf(u32 problem, u32 code) {
         case INTERRUPTED: return Interrupted.make(code: code);
         case TIMED_OUT: return TimedOut.make(code: code);
         case BAD_ARGUMENT: return BadArgument.make(code: code);
+        case IS_DIRECTORY: return IsDirectory.make(code: code);
+        case READ_ONLY: return ReadOnly.make(code: code);
         case TOO_LONG: return TooLong.make(code: code);
         default: return Failed.make(code: code);
     }

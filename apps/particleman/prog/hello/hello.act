@@ -22,7 +22,7 @@ u32 main() {
     for (u32 i : 0..flag.len) {
         if (window && args[first + i] != flag[i]) window = false;
     }
-    if (window && particleman.window("hello") != 0) {
+    if (window && particleman.window("hello").failed()) {
         particleman.print("hello: no window here\n");
     }
     particleman.print("hello from a worker\n");
@@ -32,7 +32,7 @@ u32 main() {
     for (u32 i : 0..n) {
         if (args[i] == 0) {
             if (count > 1 || (count == 1 && !window)) {
-                particleman.write(args[start..i], i - start);
+                _ = particleman.write(args[start..i], i - start);
                 particleman.print("\n");
             }
             count = count + 1;

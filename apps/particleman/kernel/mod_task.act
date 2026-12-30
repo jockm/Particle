@@ -13,6 +13,7 @@ package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/os";
 
 type BinOp = fn(u32, u32) -> u32;
 
@@ -39,7 +40,7 @@ void sayChar(u32 c) {
         outLen = outLen + 1;
     }
     if (c == 10) {
-        particleman.write(out, outLen);
+        _ = particleman.write(out, outLen);
         outLen = 0;
     }
 }
@@ -126,11 +127,11 @@ u32 ModuleMain() {
     say("\n");
 
     // A second task, in the background, and a program on a worker, waited for
-    (u32 child, u32 err) = particleman.run("prog/mod/mod_child.mod quiet", abi.PmRunBackground);
+    (u32 child, Err err) = particleman.run("prog/mod/mod_child.mod quiet", abi.PmRunBackground);
     say("mod_task: mod_child is ");
     sayDec(child);
     say("\n");
-    (u32 c, u32 perr) = particleman.run("prog_child one two", 0);
+    (u32 c, Err perr) = particleman.run("prog_child one two", 0);
     (u32 st, _) = particleman.wait(c);
     say("mod_task: prog_child ended, ");
     sayHex(st);
@@ -144,12 +145,12 @@ u32 ModuleMain() {
     (u32 spin, _) = particleman.run("prog/mod/mod_child.mod spin", abi.PmRunBackground);
     (u32 spin2, _) = particleman.run("prog/mod/mod_child.mod spin", abi.PmRunBackground);
     ps();
-    particleman.kill(spin, 0);
+    _ = particleman.kill(spin, 0);
     (u32 kst, _) = particleman.wait(spin);
     say("mod_task: stopped, ");
     sayHex(kst);
     say("\n");
-    particleman.kill(spin2, abi.PmKillForce);
+    _ = particleman.kill(spin2, abi.PmKillForce);
     (u32 fst, _) = particleman.wait(spin2);
     say("mod_task: ended, ");
     sayHex(fst);
@@ -170,23 +171,23 @@ u32 ModuleMain() {
     say("\n");
 
     // A file, written and read back
-    (u32 h, u32 oerr) = particleman.open("mod_task.txt", abi.PmOpenCreate);
+    (u32 h, Err oerr) = particleman.open("mod_task.txt", abi.PmOpenCreate);
     for (u32 i : 0..5) {
         buf[i] = 97 + i;
     }
-    particleman.writeFile(h, buf, 5);
-    particleman.close(h);
+    _ = particleman.writeFile(h, buf, 5);
+    _ = particleman.close(h);
     (u32 h2, _) = particleman.open("mod_task.txt", 0);
-    (u32 got2, u32 ferr) = particleman.readFile(h2, buf);
-    particleman.close(h2);
+    (u32 got2, Err ferr) = particleman.readFile(h2, buf);
+    _ = particleman.close(h2);
     say("mod_task: file ");
     sayBytes(buf, got2);
     say("\n");
 
     // A module that isn't there
-    (_, u32 nerr) = particleman.run("prog/mod/no_such.mod", 0);
+    (_, Err nerr) = particleman.run("prog/mod/no_such.mod", 0);
     say("mod_task: no_such.mod, error ");
-    sayDec(nerr);
+    sayDec(os.codeOf(nerr));
     say("\n");
     return 0x600D;
 }

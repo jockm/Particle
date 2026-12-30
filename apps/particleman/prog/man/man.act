@@ -19,6 +19,7 @@ import "github.com/jockm/Particle/lib/particleman/particleman";
 import "github.com/jockm/Particle/lib/particleman/roff";
 import "github.com/jockm/Particle/lib/particleman/term";
 import "github.com/jockm/Particle/lib/particleman/text";
+import "github.com/jockm/Particle/lib/std/os";
 
 const string Dir = "/boot/doc";
 
@@ -48,8 +49,8 @@ void freeLines() {
 
 // The pages in /boot/doc, their names without ".rof", a few to a line
 u32 list() {
-    (u32 h, u32 e) = particleman.open(Dir, abi.PmOpenContainer);
-    if (e != abi.DeviceErrNone) {
+    (u32 h, Err e) = particleman.open(Dir, abi.PmOpenContainer);
+    if (e.failed()) {
         term.fail("man", Dir, e);
         return 1;
     }
@@ -59,8 +60,8 @@ u32 list() {
     u32 onLine = 0;
     term.puts("The manual's pages (man <page>):\n");
     while (true) {
-        (u32 got, u32 re) = particleman.readEntry(h, entry);
-        if (re != abi.DeviceErrNone || got <= abi.PmEntryBytes) break;
+        (u32 got, Err re) = particleman.readEntry(h, entry);
+        if (re.failed() || got <= abi.PmEntryBytes) break;
         u32 end = abi.PmEntryBytes;
         while (end < got && entry[end] != 0) {
             end += 1;
@@ -86,27 +87,27 @@ u32 list() {
         }
     }
     if (onLine > 0) term.newline();
-    particleman.close(h);
+    _ = particleman.close(h);
     term.flush();
     return 0;
 }
 
 // Formats the page for `topic` into lines: the error
-u32 format(string topic, u32 width, bool bold) {
+Err format(string topic, u32 width, bool bold) {
     path = Dir;
     path.concat("/");
     path.concat(topic);
     path.concat(".rof");
     text.Reader r;
-    u32 e = r.open(path);
-    if (e != 0) return e;
+    Err e = r.open(path);
+    if (e.failed()) return e;
     f.start(width, bold, keepLine);
     while (r.line(source)) {
         f.feed(source);
     }
     f.finish();
     r.close();
-    return 0;
+    return Err.none;
 }
 
 u32 main() {
@@ -119,10 +120,10 @@ u32 main() {
     u32 status = 0;
     bool plain = particleman.outputGiven();
     for (u32 i : 1..n) {
-        u32 e = format(args[i], width, !plain);
-        if (e != 0) {
+        Err e = format(args[i], width, !plain);
+        if (e.failed()) {
             pager.close();
-            if (e == abi.DeviceErrNotFound) {
+            if (e.is(os.NotFound)) {
                 term.puts("man: no page for ");
                 term.puts(args[i]);
                 term.puts(" (man alone lists them)\n");

@@ -1,0 +1,37 @@
+# What ParticleMan is Missing
+
+What the operating system can't do yet, or does poorly, as found while building on it. It is a list to add to, not a plan. At the end of the Road to Action Tools we go through it together and make a roadmap from it (asked for on 30 December 2026).
+
+Each row says what is missing, who met it, and whether a step already covers it.
+
+## Files
+
+| Missing | Met in | Covered by |
+|---|---|---|
+| The time a file was written: `os.Info.modified` is 0. | `os` (AT 6.1) | AT 6.3 |
+| Emptying a file as it opens, and writing at its end. `os` deletes the file and makes it again, and appends at the size the file had when it was opened. | `os` (AT 6.1), the shell's `>` and `>>` | AT 6.3 |
+| A rename that replaces a file. The target has to be deleted first, so for a moment there is neither. `edit`, `xi` and `os.rename` all do it. | `os` (AT 6.1) | - |
+| Room left on a device: nothing tells how much there is. | `os` (AT 6.1) | - |
+| `/boot/temp` isn't emptied at boot, and nothing gives a program a file name of its own there. | Road to Action Tools, section 6 | - |
+| At most 8 open files a process. | Road to Action Tools, section 6 | - |
+
+## Programs
+
+| Missing | Met in | Covered by |
+|---|---|---|
+| A second output for messages. | `os` (AT 6.1) | AT 6.3 (AT-768) |
+| A child has its parent's output only when the parent gives it a file. The output of `prog > file` gets what `prog` writes, but what a program run by `prog` writes goes to the console. | `os.run` (AT 6.1) | - |
+| A second handle for the same file. A file given to a child is gone for the parent, so `os.runWith` closes it. | `os.runWith` (AT 6.1) | - |
+| Arguments of more than 128 bytes, all together. | `os.run` (AT 6.1) | - |
+| An environment for each program. There is one for the whole system, of 512 bytes. | `os.getEnv` (AT 6.1) | - |
+| Flags for `os.run`: to run in the background, or in a window. | the user (29 December 2026) | the end of the Road to Action Tools |
+| More programs than workers: each needs a core of its own. | the tests of `os.run` (AT 6.1) | - |
+| Protection between programs, and preemption. | boot_and_memory.md 5.4 | ROADMAP, the phase 12 backlog |
+
+## Time and the network
+
+| Missing | Met in | Covered by |
+|---|---|---|
+| A clock without ThinServer: `os.now` gives 0, and `sleep` fails. | `os` (AT 6.1) | - |
+| Short waits: a wait can take up to 100 ms longer than asked. | contracts.md, `PmCallSleep` | ROADMAP, the per-core timer (410) |
+| `https`. | `fetch` (programs.md) | - |

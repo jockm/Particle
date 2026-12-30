@@ -4,16 +4,21 @@
 // 1, which the worker stub sends to core 0, and which in core 0 the kernel
 // serves itself (PM-646): so programs and modules use the same code.
 //
-// A call that can fail gives its error after its result: abi.DeviceErr
-// values (0 is success, under 32) and the abi.PmErr ones. A buffer is an
-// array: its address and its length go to the call (kernel.md 6.3; PM-636).
+// A call that can fail gives an Err after its result (AT-770), of the kinds of
+// the os package: os.NotFound, os.NoWorker, os.TimedOut and so on. Its field
+// `code` has the kernel's own number (abi.DeviceErr and abi.PmErr values):
+// `e.as(os.OsErr).code`. A buffer is an array: its address and its length go
+// to the call (kernel.md 6.3; PM-636).
 
 package particleman;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/std/os";
+
+Err badArgument() { return os.BadArgument.make(code: abi.PmErrBadArgument); }
 
 // ---------------------------------------------------------------------------
-// The console (kernel.md 6.5)
+
 // ---------------------------------------------------------------------------
 
 // Writes `s` to the console (up to its NUL): the bytes written. A
@@ -24,23 +29,23 @@ pub u32 print(string s) {
 }
 
 // Writes the first `n` bytes of `buf` to the console
-pub (u32, u32) write(u8 buf[], u32 n) {
+pub (u32, Err) write(u8 buf[], u32 n) {
     if (n > buf.len) n = buf.len;
     (u32 r, u32 e) = osCall(abi.PmCallConsoleWrite, 0, buf, n);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Reads from the console into `buf`: waits for at least one byte
-pub (u32, u32) read(u8 buf[]) {
+pub (u32, Err) read(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallConsoleRead, 0, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Reads the keys, as read does, even when this program's input is a file or
 // a pipe (`a | more`: more's keys; phase 12, step 2)
-pub (u32, u32) readKeys(u8 buf[]) {
+pub (u32, Err) readKeys(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallConsoleRead, abi.PmReadKeys, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // The time limit `ms` for a read, as the OS calls take it (PM-753)
@@ -50,22 +55,22 @@ u32 within(u32 ms) {
 }
 
 // Reads that wait at most `ms` milliseconds, or not at all with 0 (phase 12,
-// step 11): abi.PmErrTimedOut when nothing came, and up to 100 ms late. As
+// step 11): os.TimedOut when nothing came, and up to 100 ms late. As
 // read, readKeys and readFile; readFileWithin is for a pipe or a connection
 // (a file never waits).
-pub (u32, u32) readWithin(u8 buf[], u32 ms) {
+pub (u32, Err) readWithin(u8 buf[], u32 ms) {
     (u32 r, u32 e) = osCall(abi.PmCallConsoleRead, within(ms), buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
-pub (u32, u32) readKeysWithin(u8 buf[], u32 ms) {
+pub (u32, Err) readKeysWithin(u8 buf[], u32 ms) {
     (u32 r, u32 e) = osCall(abi.PmCallConsoleRead, abi.PmReadKeys | within(ms), buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
-pub (u32, u32) readFileWithin(u32 h, u8 buf[], u32 ms) {
+pub (u32, Err) readFileWithin(u32 h, u8 buf[], u32 ms) {
     (u32 r, u32 e) = osCall(abi.PmCallRead, (h & (abi.PmReadTimed - 1)) | within(ms), buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Whether this program's input is a file or a pipe (`a | b`, `b < file`)
@@ -89,9 +94,9 @@ pub bool stopTyped() {
 
 // The console's mode for this process (abi.PmConsoleNormal or
 // abi.PmConsoleRaw, PM-640): the mode it had
-pub (u32, u32) consoleMode(u32 mode) {
+pub (u32, Err) consoleMode(u32 mode) {
     (u32 r, u32 e) = osCall(abi.PmCallConsoleMode, mode, 0, 0);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // ---------------------------------------------------------------------------
@@ -100,37 +105,37 @@ pub (u32, u32) consoleMode(u32 mode) {
 
 // The program's arguments into `buf`, each ending in a NUL (the first is its
 // name): the bytes
-pub (u32, u32) args(u8 buf[]) {
+pub (u32, Err) args(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallGetArgs, 0, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // The value of environment variable `name` into `buf` (no NUL): its bytes.
 // `buf` holds the name on the way there, so it must be at least as long.
-pub (u32, u32) getEnv(string name, u8 buf[]) {
+pub (u32, Err) getEnv(string name, u8 buf[]) {
     u32 n = name.len;
-    if (n > buf.len) return (0, abi.PmErrBadArgument);
+    if (n > buf.len) return (0, badArgument());
     for (u32 i : 0..n) {
         buf[i] = name[i];
     }
     (u32 r, u32 e) = osCall(abi.PmCallGetEnv, n, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Sets an environment variable, one for the whole system (phase 7, step 3;
 // PM-648): `buf` holds its name (`nameLen` bytes) then its value, `n` bytes
 // in all. An empty value removes it.
-pub u32 setEnv(u8 buf[], u32 nameLen, u32 n) {
-    if (n > buf.len || nameLen > n) return abi.PmErrBadArgument;
+pub Err setEnv(u8 buf[], u32 nameLen, u32 n) {
+    if (n > buf.len || nameLen > n) return badArgument();
     (_, u32 e) = osCall(abi.PmCallSetEnv, nameLen, buf, n);
-    return e;
+    return os.fromCode(e);
 }
 
 // Every environment variable into `buf`, `name=value` strings each ending in
 // a NUL: the bytes
-pub (u32, u32) envList(u8 buf[]) {
+pub (u32, Err) envList(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallEnvList, 0, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // ---------------------------------------------------------------------------
@@ -138,56 +143,56 @@ pub (u32, u32) envList(u8 buf[]) {
 // ---------------------------------------------------------------------------
 
 // Opens `path` (abi.PmOpen flags): the process's handle
-pub (u32, u32) open(string path, u32 flags) {
+pub (u32, Err) open(string path, u32 flags) {
     (u32 r, u32 e) = osCall(abi.PmCallOpen, flags, path, path.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
-pub u32 close(u32 h) {
+pub Err close(u32 h) {
     (_, u32 err) = osCall(abi.PmCallClose, h, 0, 0);
-    return err;
+    return os.fromCode(err);
 }
 
 // Reads from handle `h` into `buf`: the bytes read, fewer at the end
-pub (u32, u32) readFile(u32 h, u8 buf[]) {
+pub (u32, Err) readFile(u32 h, u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallRead, h, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Writes the first `n` bytes of `buf` to handle `h`
-pub (u32, u32) writeFile(u32 h, u8 buf[], u32 n) {
+pub (u32, Err) writeFile(u32 h, u8 buf[], u32 n) {
     if (n > buf.len) n = buf.len;
     (u32 r, u32 e) = osCall(abi.PmCallWrite, h, buf, n);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
-pub (u32, u32) position(u32 h) {
+pub (u32, Err) position(u32 h) {
     (u32 r, u32 e) = osCall(abi.PmCallPosition, h, 0, 0);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
-pub (u32, u32) relocate(u32 h, u32 to) {
+pub (u32, Err) relocate(u32 h, u32 to) {
     (u32 r, u32 e) = osCall(abi.PmCallRelocate, h, to, 0);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // The next entry of the open container `h` into `buf`: the abi.PmEntry
 // layout, then its name and a NUL; 0 bytes at the end
-pub (u32, u32) readEntry(u32 h, u8 buf[]) {
+pub (u32, Err) readEntry(u32 h, u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallReadEntry, h, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // The metadata of `path` into `buf` (the abi.PmMetaInfo layout). `buf`
 // holds the path on the way there, so it must be at least as long.
-pub (u32, u32) meta(string path, u8 buf[]) {
+pub (u32, Err) meta(string path, u8 buf[]) {
     u32 n = path.len;
-    if (n > buf.len) return (0, abi.PmErrBadArgument);
+    if (n > buf.len) return (0, badArgument());
     for (u32 i : 0..n) {
         buf[i] = path[i];
     }
     (u32 r, u32 e) = osCall(abi.PmCallMeta, n, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Phase 8, step 1: the rest of the file calls, the current directory and the
@@ -205,94 +210,94 @@ u32 putScratch(u32 at, string s) {
 }
 
 // Deletes a file, or an empty directory
-pub u32 delete(string path) {
+pub Err delete(string path) {
     (_, u32 e) = osCall(abi.PmCallDelete, 0, path, path.len);
-    return e;
+    return os.fromCode(e);
 }
 
 // Renames or moves `from` to `to` (on the same device; `to` mustn't exist)
-pub u32 rename(string from, string to) {
-    if (from.len + to.len + 2 > scratch.len) return abi.PmErrBadArgument;
+pub Err rename(string from, string to) {
+    if (from.len + to.len + 2 > scratch.len) return badArgument();
     u32 n = putScratch(putScratch(0, from), to);
     (_, u32 e) = osCall(abi.PmCallRename, 0, scratch, n);
-    return e;
+    return os.fromCode(e);
 }
 
 // Makes a directory
-pub u32 makeDir(string path) {
+pub Err makeDir(string path) {
     (u32 h, u32 e) = osCall(abi.PmCallOpen, abi.PmOpenCreate | abi.PmOpenContainer, path, path.len);
-    if (e != abi.DeviceErrNone) return e;
+    if (e != abi.DeviceErrNone) return os.fromCode(e);
     return close(h);
 }
 
 // Loads the driver in the file `path` (on ThinServer), or unloads the driver
 // `name` of /device (abi.PmCallDriver): what the kernel answered, for
-// DeviceErrInUse, and the error
-pub u32 loadDriver(string path) {
+// os.InUse, and the error
+pub Err loadDriver(string path) {
     (_, u32 e) = osCall(abi.PmCallDriver, abi.PmDriverLoad, path, path.len);
-    return e;
+    return os.fromCode(e);
 }
 
-pub (u32, u32) unloadDriver(string name) {
+pub (u32, Err) unloadDriver(string name) {
     (u32 r, u32 e) = osCall(abi.PmCallDriver, abi.PmDriverUnload, name, name.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Sets `path`'s metadata flags (abi.PmMetaCanRead, abi.PmMetaCanWrite):
 // without PmMetaCanWrite it is read-only
-pub u32 setMeta(string path, u32 flags) {
-    if (abi.PmMetaInfoBytes + path.len + 1 > scratch.len) return abi.PmErrBadArgument;
+pub Err setMeta(string path, u32 flags) {
+    if (abi.PmMetaInfoBytes + path.len + 1 > scratch.len) return badArgument();
     for (u32 i : 0..abi.PmMetaInfoBytes) {
         scratch[i] = 0;
     }
     scratch[abi.PmMetaInfoFlagsOffset] = flags;
     u32 n = putScratch(abi.PmMetaInfoBytes, path);
     (_, u32 e) = osCall(abi.PmCallSetMeta, 0, scratch, n);
-    return e;
+    return os.fromCode(e);
 }
 
 // Changes the process's current directory
-pub u32 changeDir(string path) {
+pub Err changeDir(string path) {
     (_, u32 e) = osCall(abi.PmCallChangeDir, 0, path, path.len);
-    return e;
+    return os.fromCode(e);
 }
 
 // The process's current directory into `buf`, ending in a NUL: the bytes
-pub (u32, u32) getDir(u8 buf[]) {
+pub (u32, Err) getDir(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallGetDir, 0, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // The time of day: seconds since 1970 (UTC), milliseconds, and the host's
 // offset from UTC in minutes (east positive, as two's complement)
-pub (u32, u32, u32, u32) time() {
+pub (u32, u32, u32, Err) time() {
     (_, u32 e) = osCall(abi.PmCallGetTime, 0, scratch, abi.PmTimeBytes);
-    if (e != abi.DeviceErrNone) return (0, 0, 0, e);
+    if (e != abi.DeviceErrNone) return (0, 0, 0, os.fromCode(e));
     return (word(abi.PmTimeSecondsOffset), word(abi.PmTimeMillisOffset),
-            word(abi.PmTimeZoneMinutesOffset), e);
+            word(abi.PmTimeZoneMinutesOffset), Err.none);
 }
 
 // Shows the primary console, or with a device's path (`path` not empty:
 // /device/serial or /device/thinsrv/console) moves it there (phase 8, step
 // 2): its path into `buf`, ending in a NUL; the bytes. `buf` holds the path
 // on the way there, so it must be at least as long.
-pub (u32, u32) console(string path, u8 buf[]) {
+pub (u32, Err) console(string path, u8 buf[]) {
     u32 n = path.len;
-    if (n >= buf.len) return (0, abi.PmErrBadArgument);
+    if (n >= buf.len) return (0, badArgument());
     for (u32 i : 0..n) {
         buf[i] = path[i];
     }
     (u32 r, u32 e) = osCall(abi.PmCallConsole, n, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Gives the caller a window of its own on ThinServer, titled `title` (phase
 // 8, step 4; PM-663, PM-664): a terminal, where print and read go from then
 // on, with its own Ctrl-C. It stays open after the program ends. The error:
-// abi.DeviceErrUnsupported when the server has no terminal.
-pub u32 window(string title) {
+// os.Unsupported when the server has no terminal.
+pub Err window(string title) {
     (_, u32 e) = osCall(abi.PmCallWindow, 0, title, title.len);
-    return e;
+    return os.fromCode(e);
 }
 
 u32 word(u32 at) {
@@ -305,67 +310,67 @@ u32 word(u32 at) {
 // ---------------------------------------------------------------------------
 
 // Runs the command line in `buf`'s first `n` bytes, as run does (the shell)
-pub (u32, u32) runLine(u8 buf[], u32 n, u32 flags) {
-    if (n > buf.len) return (0, abi.PmErrBadArgument);
+pub (u32, Err) runLine(u8 buf[], u32 n, u32 flags) {
+    if (n > buf.len) return (0, badArgument());
     (u32 r, u32 e) = osCall(abi.PmCallRun, flags, buf, n);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Runs `command` ("name args"; a name with no '/' is /boot/prog/<name>.prg)
 // on a free worker, or a mini program (a .mod, named by its path) as a task
 // in core 0, in the foreground unless `flags` has abi.PmRunBackground: its
 // process id
-pub (u32, u32) run(string command, u32 flags) {
+pub (u32, Err) run(string command, u32 flags) {
     (u32 r, u32 e) = osCall(abi.PmCallRun, flags, command, command.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // What the system has, into `buf` (at least abi.PmSystemBytes): the PmSystem
 // layout (its cores, the workers' first and last, core 0's task slots)
-pub (u32, u32) system(u8 buf[]) {
+pub (u32, Err) system(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallSystem, 0, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Waits for process `core` to end: its exit status
-pub (u32, u32) wait(u32 core) {
+pub (u32, Err) wait(u32 core) {
     (u32 r, u32 e) = osCall(abi.PmCallWait, core, 0, 0);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // The processes into `buf`: an abi.PmProcEntry layout and its name
 // (abi.PmProcNameBytes) for each; the bytes
-pub (u32, u32) processes(u8 buf[]) {
+pub (u32, Err) processes(u8 buf[]) {
     (u32 r, u32 e) = osCall(abi.PmCallProcesses, 0, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Gives the console to process `core` (fg): its keyboard, and the only
 // output; this process's own id takes it back: the process that had it
-pub (u32, u32) foreground(u32 core) {
+pub (u32, Err) foreground(u32 core) {
     (u32 r, u32 e) = osCall(abi.PmCallForeground, core, 0, 0);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Lets process `core` print while another has the console (fg --fgoutput;
 // phase 7, step 3), without taking the keyboard or muting the others
-pub u32 output(u32 core) {
+pub Err output(u32 core) {
     (_, u32 e) = osCall(abi.PmCallForeground, core, abi.PmFgOutput, 0);
-    return e;
+    return os.fromCode(e);
 }
 
 // Mutes process `core` (bg); if it has the console, this process takes it
 // back
-pub u32 mute(u32 core) {
+pub Err mute(u32 core) {
     (_, u32 e) = osCall(abi.PmCallForeground, core, abi.PmFgMute, 0);
-    return e;
+    return os.fromCode(e);
 }
 
 // Stops process `core` (kill; abi.PmKillForce resets a worker's core, or
 // ends a task at once)
-pub u32 kill(u32 core, u32 flags) {
+pub Err kill(u32 core, u32 flags) {
     (_, u32 err) = osCall(abi.PmCallKill, core, flags, 0);
-    return err;
+    return os.fromCode(err);
 }
 
 // Process ids from FirstWorker are workers' cores; from FirstTask, tasks in
@@ -382,24 +387,24 @@ void sendRaw(u32 value, u32 to) {
 // or an mbox handler's `source`), which takes it in its mbox(vector)
 // handler, if it has one; a program without one never knows. `vector` is
 // abi.PmVectorFirstFree to abi.PmVectorLastFree. It waits while the other
-// core has 4 messages it hasn't taken. The error: abi.PmErrBadArgument for
+// core has 4 messages it hasn't taken. The error: os.BadArgument for
 // another vector, or a process that isn't on a worker.
-pub u32 sendMbox(u32 core, u32 vector, u32 value) {
-    if (vector < abi.PmVectorFirstFree || vector > abi.PmVectorLastFree) return abi.PmErrBadArgument;
-    if (core < FirstWorker || core >= FirstTask) return abi.PmErrBadArgument;
+pub Err sendMbox(u32 core, u32 vector, u32 value) {
+    if (vector < abi.PmVectorFirstFree || vector > abi.PmVectorLastFree) return badArgument();
+    if (core < FirstWorker || core >= FirstTask) return badArgument();
     sendRaw(value, core | (vector << 8));
-    return abi.DeviceErrNone;
+    return Err.none;
 }
 
 // Starts the whole system again, from StubOS (PM-704): every other program
 // is asked to stop; once they have ended, the kernel resets the workers and
 // goes back to StubOS, which boots as at power on. It waits `ms` for them;
 // with abi.PmRebootForce, those still running then are reset. It returns
-// only when it doesn't reboot: abi.PmErrTimedOut (programs still run, and
-// go on), abi.PmErrInterrupted (the caller was stopped), or another error.
-pub u32 reboot(u32 flags, u32 ms) {
+// only when it doesn't reboot: os.TimedOut (programs still run, and
+// go on), os.Interrupted (the caller was stopped), or another error.
+pub Err reboot(u32 flags, u32 ms) {
     (_, u32 err) = osCall(abi.PmCallReboot, flags, ms, 0);
-    return err;
+    return os.fromCode(err);
 }
 
 // A task in core 0 gives way to the others and to the kernel, then carries
@@ -411,24 +416,24 @@ pub void yield() {
 
 // Waits `ms` milliseconds (phase 12, step 1; PM-724), in a program on a
 // worker or a task in core 0: at least that long, up to 100 ms more. The
-// error: abi.PmErrInterrupted when a stop cut it short, or
-// abi.DeviceErrHWError when the kernel has no clock (no ThinServer).
-pub u32 sleep(u32 ms) {
+// error: os.Interrupted when a stop cut it short, or
+// os.Failed when the kernel has no clock (no ThinServer).
+pub Err sleep(u32 ms) {
     (_, u32 e) = osCall(abi.PmCallSleep, ms, 0, 0);
-    return e;
+    return os.fromCode(e);
 }
 
 // The kernel's own reports since the last read, as text, into `buf` (at
 // least 64 bytes); with abi.PmLogWait in `flags`, waits for some: the bytes
-pub (u32, u32) readLog(u8 buf[], u32 flags) {
+pub (u32, Err) readLog(u8 buf[], u32 flags) {
     (u32 r, u32 e) = osCall(abi.PmCallLogRead, flags, buf, buf.len);
-    return (r, e);
+    return (r, os.fromCode(e));
 }
 
 // Makes a pipe (phase 12, step 2): the handle of the end to read, the handle
 // of the end to write, and the error. runLine's flags give an end to a
 // program (abi.PmRunInShift, abi.PmRunOutShift).
-pub (u32, u32, u32) pipe() {
+pub (u32, u32, Err) pipe() {
     (u32 r, u32 e) = osCall(abi.PmCallPipe, 0, 0, 0);
-    return (r & 0xFF, (r >> 8) & 0xFF, e);
+    return (r & 0xFF, (r >> 8) & 0xFF, os.fromCode(e));
 }

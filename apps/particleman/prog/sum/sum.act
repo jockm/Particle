@@ -36,7 +36,7 @@ u32 main() {
     }
     particleman.print(" (");
     u32 k = numbers.format(numbers.used(), out);
-    particleman.write(out, k);
+    _ = particleman.write(out, k);
     particleman.print(" calls to numbers)\n");
     return total;
 }

@@ -19,7 +19,7 @@ u32 ModuleMain() {
     while (end < n && args[end] != 0) end = end + 1;
     particleman.print("greetings, ");
     if (end > i) {
-        particleman.write(args[i..end], end - i);
+        _ = particleman.write(args[i..end], end - i);
     } else {
         particleman.print("world");
     }

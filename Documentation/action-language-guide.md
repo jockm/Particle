@@ -1955,10 +1955,10 @@ void main() {
 | `os.run(program, args)` | `(u32, Err)`: runs a program, waits, and gives its exit status. `os.runWith(program, args, in, out, errors)` gives it other files. |
 | `os.now()`, `os.exit(status)` | `(u32, u32)`: seconds since 1970 and milliseconds. Ends the program. |
 
-- **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
+- **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `IsDirectory` (a `BadArgument`), `ReadOnly` (a `Denied`), `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
 - **Sizes and positions are `u32`**: files up to 4 GB.
 - **On bare Particle** (without an operating system) only the console works: `StdIn`, `StdOut` and `StdErr` are FIFO 0. Everything else gives `os.Unsupported`, so a program that uses these packages compiles there, and `now` is 0.
-- **On ParticleMan** `run` takes a path, or a name without a `/`, which is `/boot/prog/<name>.prg`. More kinds of errors, each a `Failed`, are there only: `NoWorker`, `BadProgram`, `NotRunning`, `NoChannel`, `PipeClosed` and `NoConnection`; `os.fromCode(code)` makes the error for a number of the kernel or of a driver.
+- **On ParticleMan** `run` takes a path, or a name without a `/`, which is `/boot/prog/<name>.prg`. More kinds of errors, each a `Failed`, are there only: `NoAnswer`, `NoWorker`, `BadProgram`, `NotRunning`, `NoChannel`, `PipeClosed` and `NoConnection`; `os.fromCode(code)` makes the error for a number of the kernel or of a driver, and `os.codeOf(e)` gives the number.
 - Not on ParticleMan yet: `modified` is 0, `os.Truncate` deletes the file and makes it again, the messages (`StdErr`) go where the output goes, and `runWith` can't give the messages a file. `runWith` closes the files that it gives to the program.
 - Windows is not there yet.
 
@@ -2285,6 +2285,8 @@ import "lib/string.act";
 5. the current directory
 
 Each file is loaded once, however many times it is imported, so circular imports are harmless. A path that does not end in `.act` imports a **package**, a folder of files (see [2.12](#212-packages)): `import "github.com/jockm/Particle/apps/act/packages/geometry";`, optionally followed by `as name`. For ParticleMan, `dynamic` after the path (and the name) imports the package as a library that is loaded beside the program and called through its dispatcher, rather than compiled in (Documentation/ParticleMan/modules.md, 7.5; `--type program`, `module` or `library` only). Package imports are allowed only in files that start with a `package` line. There is no preprocessor: no `#define`, `#include`, `#if` or predefined names such as `__LINE__`. A file can be limited to some targets with a build directive; an imported file that is left out adds nothing (see [2.11](#211-code-for-both-targets)).
+
+**What isn't used is left out.** On Particle, a function of an imported package is in the program only when something in the program uses it, so a large package costs a small program little. The functions of the program itself always stay, and so do those of the package that is being built or tested. A function that only inline assembly names is kept too.
 
 ## 3.3 Types
 

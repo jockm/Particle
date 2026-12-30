@@ -15,9 +15,13 @@ void testCodes(testing.T t) {
     string text[60];
     fromCode(abi.PmErrNoFreeCore).message(text);
     t.equal(text, "no worker is free", "text");
-    fromCode(abi.DeviceErrHWError).message(text);
-    t.equal(text, "the system reported error 8", "text with the number");
+    fromCode(abi.DeviceErrFailed).message(text);
+    t.equal(text, "the system reported error 7", "text with the number");
     t.expect(fromCode(abi.PmErrPipeClosed).is(Failed), "a kind of ParticleMan is a Failed");
+    t.expect(fromCode(abi.DeviceErrContainer).is(BadArgument), "a directory is a bad argument");
+    t.expect(fromCode(abi.DeviceErrReadOnly).is(Denied), "read-only is not allowed");
+    t.equal(codeOf(Err.none), 0, "no error's code");
+    t.equal(codeOf(TooLong.make(code: 5)), 5, "codeOf");
 }
 
 void testEnvironment(testing.T t) {

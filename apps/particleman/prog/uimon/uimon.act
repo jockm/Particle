@@ -113,8 +113,8 @@ void describe(u32 core, u32 n, bool task) {
 }
 
 void refresh() {
-    (u32 n, u32 e) = particleman.processes(procs);
-    if (e != abi.DeviceErrNone) n = 0;
+    (u32 n, Err e) = particleman.processes(procs);
+    if (e.failed()) n = 0;
     u32 row = 0;
     u32 busy = 0;
     for (u32 core : firstWorker..lastWorker + 1) {
@@ -181,8 +181,8 @@ bool waitFor(ui.Event e, u32 ms) {
 }
 
 u32 main() {
-    (_, u32 se) = particleman.system(sys);
-    if (se != abi.DeviceErrNone) return 1;
+    (_, Err se) = particleman.system(sys);
+    if (se.failed()) return 1;
     cores = word(sys, abi.PmSystemCoresOffset);
     firstWorker = word(sys, abi.PmSystemFirstWorkerOffset);
     lastWorker = word(sys, abi.PmSystemLastWorkerOffset);
