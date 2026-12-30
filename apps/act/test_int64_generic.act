@@ -1,0 +1,29 @@
+// 64-bit integers as the types of generic types and of their methods, and their hash (AT 3.5)
+
+import "string.act";
+[T] type Pair { T a; T b; }
+[T] T Pair.sum() { return this.a + this.b; }
+[T, U] type Table { T keys[4]; U vals[4]; u32 n; }
+[T, U] void Table.put(T k, U v) { for (u32 i : 0..this.n) { if (this.keys[i].equals(k)) { this.vals[i] = v; return; } } this.keys[this.n] = k; this.vals[this.n] = v; this.n++; }
+[T, U] (U, bool) Table.get(T k) { for (u32 i : 0..this.n) { if (this.keys[i].equals(k)) return (this.vals[i], true); } return (0, false); }
+type Pair64 = [T = u64] Pair;
+type Names = [T = u64, U = s64] Table;
+type Small = [T = u32, U = u64] Table;
+void main() {
+    Pair64 p = {a: 0xFFFFFFFF, b: 1};
+    if (p.sum() != 0x100000000) trap(15);
+    Names n;
+    n.put(0x100000001, -5); n.put(1, 0x500000000); n.put(0x100000001, -6);
+    (s64 v, bool ok) = n.get(0x100000001);
+    if (!ok || v != -6 || n.n != 2) trap(15);
+    (v, ok) = n.get(1);
+    if (!ok || v != 0x500000000) trap(15);
+    (_, ok) = n.get(0x200000001);
+    if (ok) trap(15);
+    Small s; s.put(3, 0x300000003);
+    (u64 w, ok) = s.get(3);
+    if (!ok || w != 0x300000003) trap(15);
+    u64 a = 0x100000001; u64 b = 1;
+    if (a.hash() == b.hash() || a.hash() != p.a.hash() + (a.hash() - p.a.hash())) trap(15);
+    trap(0);
+}
