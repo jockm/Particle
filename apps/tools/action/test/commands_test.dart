@@ -140,6 +140,7 @@ void main() {
         final name = f.uri.pathSegments.last;
         if (!name.startsWith('._')) write('lib/std/testing/$name', f.readAsStringSync());
       }
+      write('lib/particleman/abi/abi.act', File('../../../lib/particleman/abi/abi.act').readAsStringSync());
     }
 
     void package(String tests, {String name = 'pack'}) {
@@ -202,6 +203,28 @@ void testNever(testing.T t) { }""");
         expect(said, contains('FAILED: the program ended in this test (status 15)'));
         expect(said, endsWith('1 test: 0 ok, 1 failed, 1 not run\n'));
       }
+    });
+
+    test('--exec runs the tests, and --type program builds them for ParticleMan', () {
+      if (!_built) return;
+      module();
+      package('void testA(testing.T t) { t.equal(twice(1), 2, "x"); }');
+      if (!Platform.isWindows) {
+        write('sim.sh', 'exec "$_tools/psim$_exe" "\$1" --mem-size 2097152\n');
+        final (code, said) = action(['test', '--exec', 'sh sim.sh', 'pack']);
+        expect(said, 'testA ... ok\n1 test: 1 ok, 0 failed\n');
+        expect(code, 0);
+        if (_haveClang) {
+          write('here.sh', 'exec "\$1"\n');
+          expect(action(['test', '--target', 'llvm', '--exec', 'sh here.sh', 'pack']).$2, endsWith('1 ok, 0 failed\n'));
+        }
+        final (failed, shown) = action(['test', '--type', 'program', '--exec', 'echo', 'pack']);
+        expect(failed, 1);
+        expect(shown, contains('build/test/program/pack.bin\n'));
+        expect(shown, contains('The program ended before the first test (status 0).'));
+      }
+      expect(action(['test', '--type', 'program', 'pack']).$2, contains('--type program needs --exec'));
+      expect(action(['test', '--type', 'module', '--exec', 'x', 'pack']).$2, contains("can't be a module"));
     });
 
     test('golden files', () {

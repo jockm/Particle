@@ -11,3 +11,5 @@ extern s32 fflush(u64 file);        // a pointer: 0 is every file
 void putByte(u8 c) { putchar(s32(c)); }
 
 void flush() { fflush(0); }
+
+void leave() { trap(0); }

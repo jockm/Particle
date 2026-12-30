@@ -20,13 +20,14 @@ import 'errors.dart';
 const buildTargets = ['particle', 'llvm'];
 
 /// The operating systems a file can be built for. Particle programs run
-/// without one (`none`); LLVM programs run on the computer they are built
-/// on.
-const buildOses = ['none', 'macos', 'linux', 'windows'];
+/// without one (`none`) or on ParticleMan; LLVM programs run on the computer
+/// they are built on.
+const buildOses = ['none', 'particleman', 'macos', 'linux', 'windows'];
 
 /// Every target with each operating system it can have.
 const validBuilds = [
   ('particle', 'none'),
+  ('particle', 'particleman'),
   ('llvm', 'macos'),
   ('llvm', 'linux'),
   ('llvm', 'windows'),

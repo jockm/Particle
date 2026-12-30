@@ -1,0 +1,347 @@
+//act:build particle && particleman
+
+package os;
+
+// ParticleMan (road_to_action_tools.md, 5.3): the kernel's calls, through the
+// built-in osCall. The same functions as in os_posix.act. Another process has
+// its own files, its own current directory, and one environment with all.
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// ---------------------------------------------------- errors of ParticleMan
+
+/// Every worker is busy, or core 0 has no room for another mini program.
+pub error NoWorker { Failed; const string TEXT = "no worker is free"; }
+
+/// The file is no program, or one that this system can't run.
+pub error BadProgram { Failed; const string TEXT = "not a program for this system"; }
+
+/// No program has this process id.
+pub error NotRunning { Failed; const string TEXT = "it isn't running"; }
+
+/// The program has no channel left to give to a child.
+pub error NoChannel { Failed; const string TEXT = "no channel is free"; }
+
+/// Nothing reads the other end of the pipe any more.
+pub error PipeClosed { Failed; const string TEXT = "the pipe is closed"; }
+
+/// A connection couldn't be made, or was lost.
+pub error NoConnection { Failed; const string TEXT = "no connection"; }
+
+/// The Err for a number that the kernel or a driver gives: an abi.DeviceErr or
+/// abi.PmErr value.
+pub Err fromCode(u32 code) {
+    if (code == abi.DeviceErrNone) return Err.none;
+    switch (code) {
+        case abi.DeviceErrExists: return Exists.make(code: code);
+        case abi.DeviceErrNotFound: return NotFound.make(code: code);
+        case abi.DeviceErrReadOnly: case abi.DeviceErrForbidden: return Denied.make(code: code);
+        case abi.DeviceErrUnsupported: case abi.PmErrBadCall: return Unsupported.make(code: code);
+        case abi.DeviceErrInUse: return InUse.make(code: code);
+        case abi.DeviceErrNotEmpty: return NotEmpty.make(code: code);
+        case abi.DeviceErrFull: return NoSpace.make(code: code);
+        case abi.DeviceErrContainer: case abi.PmErrBadHandle: case abi.PmErrBadArgument:
+            return BadArgument.make(code: code);
+        case abi.PmErrNoFreeCore: return NoWorker.make(code: code);
+        case abi.PmErrNoMemory: return NoMemory.make(code: code);
+        case abi.PmErrBadImage: return BadProgram.make(code: code);
+        case abi.PmErrInterrupted: return Interrupted.make(code: code);
+        case abi.PmErrNotRunning: return NotRunning.make(code: code);
+        case abi.PmErrNoChannel: return NoChannel.make(code: code);
+        case abi.PmErrTimedOut: return TimedOut.make(code: code);
+        case abi.PmErrPipeClosed: return PipeClosed.make(code: code);
+        case abi.PmErrNoConnection: return NoConnection.make(code: code);
+        default: return Failed.make(code: code);
+    }
+}
+
+// What a call needs or answers besides the caller's own buffers: two paths,
+// or all of the environment.
+u8 scratch[640];
+
+u32 word(u32 at) {
+    return scratch[at] | (u32(scratch[at + 1]) << 8) | (u32(scratch[at + 2]) << 16) | (u32(scratch[at + 3]) << 24);
+}
+
+// Puts a text and a NUL in scratch from at on: where it ends. 0: no room.
+u32 toScratch(u32 at, string text) {
+    if (at + text.len + 1 > scratch.len) return 0;
+    for (u32 i : 0..text.len) scratch[at + i] = text[i];
+    scratch[at + text.len] = 0;
+    return at + text.len + 1;
+}
+
+// The text at a place in scratch, n bytes of it, into out.
+Err fromScratch(u32 at, u32 n, string out[]) {
+    if (n >= out.capacity) return TooLong.make();
+    for (u32 i : 0..n) out[i] = scratch[at + i];
+    out[n] = 0;
+    return Err.none;
+}
+
+// The length of the text that is at a place in scratch
+u32 lengthAt(u32 at) {
+    u32 n = 0;
+    while (at + n < scratch.len && scratch[at + n] != 0) n += 1;
+    return n;
+}
+
+// A call with a path, and no answer but its error
+Err withPath(u32 call, string path) {
+    (_, u32 e) = osCall(call, 0, path, path.len);
+    return fromCode(e);
+}
+
+// ---------------------------------------------------------------- the files
+
+// A File's handle: 0 to 2 are the program's own files. For another it is the
+// kernel's plus First, and what the file wasn't opened for.
+const u32 First = 3;
+const u32 NotToRead = 0x100;
+const u32 NotToWrite = 0x200;
+
+u32 kernelHandle(u32 handle) { return (handle & 0xFF) - First; }
+
+/// Opens a file. flags says what for: Read, Write, or both, with Create,
+/// Truncate or Append.
+pub (File, Err) open(string path, u32 flags) {
+    ref File none;
+    Info info;
+    bool there = false;
+    if ((flags & (Truncate | Append)) != 0) {
+        Err e = stat(path, info);
+        if (e.failed() && !e.is(NotFound)) return (none, e);
+        there = e.ok();
+        // The kernel can't empty a file yet: it is made again
+        if (there && (flags & Truncate) != 0) {
+            if (info.kind != Kind.FILE) return (none, BadArgument.make());
+            e = withPath(abi.PmCallDelete, path);
+            if (e.failed()) return (none, e);
+            flags |= Create;
+            info.size = 0;
+        }
+    }
+    u32 how = 0;
+    if ((flags & Create) != 0) how = abi.PmOpenCreate;
+    (u32 h, u32 code) = osCall(abi.PmCallOpen, how, path, path.len);
+    if (code != abi.DeviceErrNone) {
+        Err e = fromCode(code);
+        if (e.ok()) e = Failed.make();      // so that it surely is an error
+        return (none, e);
+    }
+    if ((flags & Append) != 0 && there) osCall(abi.PmCallRelocate, h, info.size, 0);
+    u32 handle = h + First;
+    if ((flags & (Write | Append)) == 0) handle |= NotToWrite;
+    else if ((flags & Read) == 0) handle |= NotToRead;
+    return (File.create(handle: handle), Err.none);
+}
+
+/// Reads at most buf.len bytes, and gives how many it read: 0 at the end.
+pub (u32, Err) File.read(u8 buf[]) {
+    u32 h = this.handle;
+    if (h == NoHandle || h == StdOut || h == StdErr || (h & NotToRead) != 0) return (0, BadArgument.make());
+    if (buf.len == 0) return (0, Err.none);
+    if (h == StdIn) {
+        (u32 n, u32 e) = osCall(abi.PmCallConsoleRead, 0, buf, buf.len);
+        return (n, fromCode(e));
+    }
+    (u32 n, u32 e) = osCall(abi.PmCallRead, kernelHandle(h), buf, buf.len);
+    return (n, fromCode(e));
+}
+
+/// Writes at most buf.len bytes, and gives how many it wrote. io.writeAll
+/// writes them all.
+pub (u32, Err) File.write(u8 buf[]) {
+    u32 h = this.handle;
+    if (h == NoHandle || h == StdIn || (h & NotToWrite) != 0) return (0, BadArgument.make());
+    if (buf.len == 0) return (0, Err.none);
+    if (h <= StdErr) {
+        (u32 n, u32 e) = osCall(abi.PmCallConsoleWrite, 0, buf, buf.len);
+        return (n, fromCode(e));
+    }
+    (u32 n, u32 e) = osCall(abi.PmCallWrite, kernelHandle(h), buf, buf.len);
+    return (n, fromCode(e));
+}
+
+/// Goes on at position, counted from the start of the file.
+pub (u32, Err) File.seek(u32 position) {
+    if (this.handle == NoHandle || this.handle <= StdErr) return (0, BadArgument.make());
+    (u32 at, u32 e) = osCall(abi.PmCallRelocate, kernelHandle(this.handle), position, 0);
+    return (at, fromCode(e));
+}
+
+Err closeHandle(u32 handle) {
+    (_, u32 e) = osCall(abi.PmCallClose, kernelHandle(handle), 0, 0);
+    return fromCode(e);
+}
+
+// The kernel can't tell when a file was last written yet: modified is 0
+pub Err stat(string path, Info info) {
+    if (toScratch(0, path) == 0) return TooLong.make();
+    (_, u32 e) = osCall(abi.PmCallMeta, path.len, scratch, scratch.len);
+    if (e != abi.DeviceErrNone) return fromCode(e);
+    info.size = word(abi.PmMetaInfoSizeOffset);
+    info.modified = 0;
+    u32 kind = word(abi.PmMetaInfoTypeOffset);
+    if (kind == abi.DeviceEntryRegular) info.kind = Kind.FILE;
+    else if (kind == abi.DeviceEntryContainer) info.kind = Kind.DIR;
+    else info.kind = Kind.DEVICE;
+    return Err.none;
+}
+
+/// Deletes a file, or an empty directory.
+pub Err remove(string path) { return withPath(abi.PmCallDelete, path); }
+
+/// Gives a file or a directory another name. A file of that name is replaced.
+pub Err rename(string from, string to) {
+    Info info;
+    if (stat(to, info).ok() && info.kind == Kind.FILE) {
+        // Not when from isn't there: to would be lost
+        Err e = stat(from, info);
+        if (e.failed()) return e;
+        e = remove(to);
+        if (e.failed()) return e;
+    }
+    u32 n = toScratch(0, from);
+    if (n > 0) n = toScratch(n, to);
+    if (n == 0) return TooLong.make();
+    (_, u32 e) = osCall(abi.PmCallRename, 0, scratch, n);
+    return fromCode(e);
+}
+
+// ---------------------------------------------------------- the directories
+
+/// An open directory, from openDir. destroy closes it.
+pub type Dir { u32 handle; }
+
+pub (Dir, Err) openDir(string path) {
+    ref Dir none;
+    (u32 h, u32 code) = osCall(abi.PmCallOpen, abi.PmOpenContainer, path, path.len);
+    if (code != abi.DeviceErrNone) {
+        Err e = fromCode(code);
+        Info info;
+        if (stat(path, info).ok() && info.kind != Kind.DIR) e = BadArgument.make();
+        if (e.ok()) e = Failed.make();
+        return (none, e);
+    }
+    return (Dir.create(handle: h), Err.none);
+}
+
+/// Puts the name of the next entry in name, in no order; false at the end.
+/// "." and ".." are left out.
+pub (bool, Err) Dir.next(string name[]) {
+    if (this.handle == 0) return (false, BadArgument.make());
+    (u32 n, u32 e) = osCall(abi.PmCallReadEntry, this.handle, scratch, scratch.len);
+    if (e != abi.DeviceErrNone) return (false, fromCode(e));
+    if (n == 0) return (false, Err.none);
+    return (true, fromScratch(abi.PmEntryBytes, lengthAt(abi.PmEntryBytes), name));
+}
+
+pub Err Dir.close() {
+    u32 h = this.handle;
+    this.handle = 0;
+    if (h == 0) return Err.none;
+    (_, u32 e) = osCall(abi.PmCallClose, h, 0, 0);
+    return fromCode(e);
+}
+
+pub void Dir.destroy() { _ = this.close(); }
+
+pub Err makeDir(string path) {
+    (u32 h, u32 e) = osCall(abi.PmCallOpen, abi.PmOpenCreate | abi.PmOpenContainer, path, path.len);
+    if (e != abi.DeviceErrNone) return fromCode(e);
+    (_, e) = osCall(abi.PmCallClose, h, 0, 0);
+    return fromCode(e);
+}
+
+pub Err changeDir(string path) { return withPath(abi.PmCallChangeDir, path); }
+
+pub Err currentDir(string out[]) {
+    (_, u32 e) = osCall(abi.PmCallGetDir, 0, scratch, scratch.len);
+    if (e != abi.DeviceErrNone) return fromCode(e);
+    return fromScratch(0, lengthAt(0), out);
+}
+
+// ------------------------------------------- the environment, the arguments
+
+// The program's arguments into scratch, each with a NUL: the bytes
+u32 readArgs() {
+    (u32 n, u32 e) = osCall(abi.PmCallGetArgs, 0, scratch, scratch.len);
+    if (e != abi.DeviceErrNone) return 0;
+    if (n > scratch.len) return scratch.len;
+    return n;
+}
+
+/// How many arguments the program was given. The first, 0, is its own name.
+pub u32 argCount() {
+    u32 n = readArgs();
+    u32 count = 0;
+    for (u32 i : 0..n) if (scratch[i] == 0) count += 1;
+    return count;
+}
+
+pub Err arg(u32 i, string out[]) {
+    u32 n = readArgs();
+    u32 at = 0;
+    while (at < n) {
+        u32 length = lengthAt(at);
+        if (i == 0) return fromScratch(at, length, out);
+        i -= 1;
+        at += length + 1;
+    }
+    return BadArgument.make();
+}
+
+/// Puts the value of an environment variable in out; false when it isn't set.
+pub (bool, Err) getEnv(string name, string out[]) {
+    if (toScratch(0, name) == 0) return (false, TooLong.make());
+    (u32 n, u32 e) = osCall(abi.PmCallGetEnv, name.len, scratch, scratch.len);
+    if (e == abi.DeviceErrNotFound) return (false, Err.none);
+    if (e != abi.DeviceErrNone) return (false, fromCode(e));
+    return (true, fromScratch(0, n, out));
+}
+
+// ----------------------------------------------- this program, and others
+
+/// Ends the program: the status is in R1 at TRAP 0.
+pub void exit(u32 status) { asm("TRAP    0"); }
+
+/// Runs a program, waits for it, and gives its exit status: 0xFF00 and more
+/// when a fault or a stop ended it. program is a path, or a name without a
+/// '/', which is /boot/prog/<name>.prg.
+pub (u32, Err) run(string program, ref string args[]) {
+    File input = {handle: StdIn};
+    File output = {handle: StdOut};
+    File errors = {handle: StdErr};
+    (u32 status, Err e) = runWith(program, args, input, output, errors);
+    return (status, e);
+}
+
+/// The same, with other files for its input and its output. A file is the
+/// program's from then on, and closed here. Its messages can't have a file yet.
+pub (u32, Err) runWith(string program, ref string args[], File input, File output, File errors) {
+    if (errors.handle != StdErr) return (0, Unsupported.make());
+    if (input.handle == NoHandle || output.handle == NoHandle) return (0, BadArgument.make());
+    u32 how = abi.PmRunWords | abi.PmRunQuiet;
+    if (input.handle > StdErr) how |= kernelHandle(input.handle) << abi.PmRunInShift;
+    if (output.handle > StdErr) how |= kernelHandle(output.handle) << abi.PmRunOutShift;
+    u32 n = toScratch(0, program);
+    for (string word : args) {
+        if (n > 0) n = toScratch(n, word);
+    }
+    if (n == 0) return (0, TooLong.make());
+    (u32 process, u32 e) = osCall(abi.PmCallRun, how, scratch, n);
+    if (e != abi.DeviceErrNone) return (0, fromCode(e));
+    if (input.handle > StdErr) input.handle = NoHandle;
+    if (output.handle > StdErr) output.handle = NoHandle;
+    (u32 status, e) = osCall(abi.PmCallWait, process, 0, 0);
+    return (status, fromCode(e));
+}
+
+/// The time: seconds since 1970, and the milliseconds of the second; 0 when
+/// the system has no clock.
+pub (u32, u32) now() {
+    (_, u32 e) = osCall(abi.PmCallGetTime, 0, scratch, scratch.len);
+    if (e != abi.DeviceErrNone) return (0, 0);
+    return (word(abi.PmTimeSecondsOffset), word(abi.PmTimeMillisOffset));
+}

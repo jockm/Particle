@@ -1,4 +1,4 @@
-//act:build particle
+//act:build particle && none
 
 package testing;
 
@@ -7,3 +7,5 @@ package testing;
 void putByte(u8 c) { writeFifo(0, c); }
 
 void flush() { }
+
+void leave() { trap(0); }

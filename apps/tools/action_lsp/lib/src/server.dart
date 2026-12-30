@@ -537,7 +537,10 @@ class ActionLanguageServer {
     }
     if (d.builds.every(fits)) return null;
     String show((String, String) b) => b.$2 == 'none' ? b.$1 : '${b.$1} on ${b.$2}';
-    final others = d.builds.where((b) => !fits(b)).map(show).join(', ');
+    // "particle" says it for ParticleMan too
+    final wrong = d.builds.where((b) => !fits(b)).toList();
+    if (wrong.contains(('particle', 'none'))) wrong.remove(('particle', 'particleman'));
+    final others = wrong.map(show).join(', ');
     return Diagnostic(path, d.line, 0,
         "'$file' is named for $expected, but '$buildDirectiveMark ${d.text}' "
         "builds it ${d.builds.any(fits) ? 'also ' : ''}for $others",

@@ -1,4 +1,4 @@
-//act:build llvm
+//act:build !none
 
 package io;
 

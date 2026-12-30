@@ -149,6 +149,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Found on the way: an element of a `ref string` array lost the string that a function gave it.
 - **AT 5.5 - `scan` and `regex` (30 Dec 2026):** going through a text a character at a time, and regular expressions as a Pike machine, never slow on some text (AT-721); the guide's 2.14.
   Key results: all tests PASS on the Mac; the tools' 87 patterns give the same matches as Dart's RegExp.
+- **AT 5.6 - `json` and `sha256` (30 Dec 2026):** a value that is asked step by step and written again, checked against Dart's JSON with 100,000 random texts; the guide's 2.14. The documents' check at the end of phase 5 (PM-761).
+  Key results: all tests PASS on the Mac. Found on the way: `\xHH` in a string didn't work on Particle (`edit` and `xi` have such strings), and text that isn't ASCII was wrong on both targets.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

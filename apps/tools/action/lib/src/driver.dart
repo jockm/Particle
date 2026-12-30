@@ -109,7 +109,7 @@ class CompileOptions {
   final ClusterSize? cluster;
 
   /// The operating system this build is for.
-  String? get buildOs => os ?? defaultOs(target);
+  String? get buildOs => os ?? (target == 'particle' && forParticleMan(type) ? 'particleman' : defaultOs(target));
 
   /// These options for [target] (and [os], or its usual one).
   CompileOptions forTarget(String target, [String? os]) => CompileOptions(
@@ -129,6 +129,10 @@ class CompileOptions {
       process: process,
       tests: tests);
 }
+
+/// Whether what `--type` [type] makes runs on ParticleMan. A bare program and
+/// the system itself (`os`) run without a system.
+bool forParticleMan(String type) => type != 'bare' && type != 'os';
 
 /// The stack pointer set at startup when `--stack-top` is not given.
 const defaultStackTop = 0x00010000;

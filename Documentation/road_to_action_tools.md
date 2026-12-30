@@ -417,7 +417,7 @@ The guide's [3.16](action-language-guide.md#316-channels) has all of it.
 
 ### 5.1 The packages
 
-A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io`, `strings`, `fmt`, `collections`, `path`, `flag`, `glob`, `scan`, `regex` (tested on the Mac), `json` and `sha256` (AT 5.6, not tested on the Mac yet); the guide's [2.14](action-language-guide.md#214-the-standard-library).
+A standard library in `lib/std/<name>`, imported as `github.com/jockm/Particle/lib/std/<name>`. Today's prelude (`lib/string.act`, `lib/integer.act`) stays as it is. **Built** so far: `testing`, `os`, `io`, `strings`, `fmt`, `collections`, `path`, `flag`, `glob`, `scan`, `regex`, `json`, `sha256` (all tested on the Mac), and `os` on ParticleMan (AT 6.1, not tested on the Mac yet); the guide's [2.14](action-language-guide.md#214-the-standard-library).
 
 | Package | What | Needed by |
 |---|---|---|
@@ -499,13 +499,13 @@ pub void exit(u32 status);
 ```
 lib/std/os/
 ├── os.act                      the types, the error kinds, what is shared
-├── os_bare.act                 //act:build particle: only the console (AT-765)
+├── os_bare.act                 //act:build particle && none: only the console (AT-765)
 ├── os_particleman.act          //act:build particle && particleman (phase 6)
 ├── os_posix.act                //act:build llvm && (macos || linux)
 └── os_posix.c                  what differs between macOS and Linux (AT-718)
 ```
 
-**ParticleMan**: each call is one or two calls of the `particleman` package (`open`, `readFile`, `writeFile`, `relocate`, `readEntry`, `meta`, `delete`, `rename`, `makeDir`, `changeDir`, `getDir`, `time`, `run`, `wait`, `args`, `getEnv`). The error codes map onto `os`'s kinds (4.2).
+**ParticleMan**: each call is one or two calls of the kernel, through `osCall` and not through the `particleman` package, because that package gives `os`'s errors (AT-770), and two packages can't import each other. The calls are those behind the package's (`open`, `readFile`, `writeFile`, `relocate`, `readEntry`, `meta`, `delete`, `rename`, `makeDir`, `changeDir`, `getDir`, `time`, `run`, `wait`, `args`, `getEnv`). The error codes map onto `os`'s kinds (4.2).
 
 **POSIX**: the C library, through `extern`: `open`, `read`, `write`, `lseek`, `close`, `mkdir`, `unlink`, `rmdir`, `rename`, `chdir`, `getcwd`, `getenv`, `clock_gettime`, `posix_spawnp` and `waitpid`, and `errno`. The two calls that return a C structure, `stat` and `readdir`, are the problem: their layouts differ between macOS and Linux. **Decided** (AT-718): a C file of a few lines, `os_posix.c`, copies the fields Action needs into a layout of its own, since the C library's own headers know the layouts. `action build --target llvm` (and `llbuild`) compiles and links it with the package. It became the place for everything that differs between the two, such as the numbers of the flags and the errors, and for the simple calls too, so that a program can have a function named `close` of its own.
 
@@ -522,7 +522,7 @@ Mapping `os` (5.2) onto the `particleman` package shows what ParticleMan doesn't
 | **No file times.** `PmMetaInfo` has a size, flags and a type, but no time. | `pbuild` and `action build`, to skip what is up to date; the language servers | Add the time last written (seconds since 1970) to `PmMetaInfo` and `PmEntry`, from ThinServer's listing and FAT32's entries. A new field at the end, so an ABI minor version. |
 | **No truncation.** `PmOpen` has `Create` and `Container`; nothing says what happens to an existing file opened to write, and nothing shortens one. | every tool that writes its output over an older, longer file | `PmOpenTruncate` and `PmOpenAppend` flags, and ThinServer's truncate (a request to that team, as section 10.4 of network.md did before). |
 | **No standard error.** A program has one console. | every tool: its messages must not mix with its output when that is redirected | A second output stream, `PmCallWriteErr`, which goes to the console too until the shell can redirect it. |
-| **Redirection and pipes:** done (phase 12, step 2): `|`, `<`, `>` and `>>`. Still no `2>`, which needs the row above. | `pbuild` running tools; tests that compare output | - |
+| **Redirection and pipes:** done (phase 12, step 2): `|`, `<`, `>` and `>>`. Still no `err>` (AT-768), which needs the row above. | `pbuild` running tools; tests that compare output | - |
 | **8 handles a process.** | the compiler, which reads every file of a program | Enough if each file is read whole and closed at once, as the compiler does. To be watched, not changed. |
 | **Arguments with spaces:** done (phase 12, step 3): quotes in the shell, and `PmRunWords` for a program that runs another. | any path with a space | - |
 | **512 bytes of environment**, StubOS's (PM-648). | `ACTION_CACHE` and paths in variables | Enough for now; to be watched. |
@@ -626,7 +626,7 @@ On ParticleMan, `action` is one program whose subcommands run the others with `o
 
 **Today** a compiler test is a program in `apps/act` that ends with `trap(0)` when it passes and `trap(15)` when it fails, run in psim by the Makefile, and the Dart tools have Dart tests.
 
-**Decided** (AT-720), as Go does it. **Built** (AT 4.2, 29 December 2026): the guide's [2.13](action-language-guide.md#213-tests). Not built: running the tests as a ParticleMan program, which waits for phase 6.
+**Decided** (AT-720), as Go does it. **Built** (AT 4.2, 29 December 2026): the guide's [2.13](action-language-guide.md#213-tests). On ParticleMan with `--type program --exec` (AT-769; AT 6.1, 30 December 2026).
 
 * Tests are in files ending `_test.act`, in the package they test. A normal build leaves them out.
 * A test is a function whose name starts with `test`, taking a `testing.T`:
@@ -697,7 +697,7 @@ Each phase ends with something that runs and is tested.
 |---|---|---|
 | 0 | **Agree.** **Done** (17 December 2026): AT-709 to AT-723 answered | No open question blocks phase 1 |
 | 1 | **Small language changes.** **Done** (27 December 2026): `++` and `--`; a lighter syntax for channels (4.9); enums that name a type; global strings; package `init` and `teardown`; `defer`; a type's own `destroy` (AT-738). In both compilers, the language server and the guide | Tests for each in `apps/act`, passing in both `make compiler-tests` and `make llvm-tests`; `apps/bench`'s assembly unchanged |
-| 2 | **`Err` and tuples.** **Done** (28 December 2026). Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
+| 2 | **`Err` and tuples.** **Done** (28 December 2026). Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 6: AT-770) |
 | 2b | **Debugging, part 1: LLDB** (8.3). **Done** (28 December 2026) | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
 | 3 | **Generics.** **Done** (29 December 2026). Template functions, then generic types, iterators, interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types and walked by `for`, on both targets |
 | 4 | **The command and the tests.** **Done** (29 December 2026). Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
@@ -788,5 +788,8 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-765 | (29 December 2026) The libraries work on bare Particle too: `os_bare.act` has the console, and everything else gives `os.Unsupported`, so every package compiles there and its tests that need no files run in psim |
 | AT-766 | (29 December 2026) `os.open` gives a `File` on the heap, and so does `os.openDir` a `Dir`: `destroy` closes and frees it, and a buffered reader or writer can keep it |
 | AT-767 | (29 December 2026) A list sorts in two ways: `sort()` by the items' own `compare`, which is built in for numbers as `equals` and `hash` are, and `sortBy(before)` with a function. For that, a template and a generic type's method can have a parameter of a function type with `T` in it |
+| AT-768 | (30 December 2026) A program has a second output, for its messages: they go to the console or the program's window even when its output goes to a file or a pipe. In the shell, `err>` sends them to a file (not `2>`: ParticleMan is inspired by Unix, not a copy, and a name is clear where it can be), and `os.runWith` can give a child a file for them |
+| AT-769 | (30 December 2026) `action test --exec <command>` runs each test program with a command. For ParticleMan, a script of this repository boots it in psim and runs the program; `action` itself knows nothing of ParticleMan's set-up |
+| AT-770 | (30 December 2026) The `particleman` package gives an `Err`, not a number, and every program that calls it changes now. The kinds are `os`'s, so `os` comes to ParticleMan first |
 
 No questions are open.
