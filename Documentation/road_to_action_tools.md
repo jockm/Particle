@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-765. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-766. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-764 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026) and 3 (29 December 2026) are done; phase 4 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-764 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 is next, with AT-765 open. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -618,7 +618,7 @@ On ParticleMan, `action` is one program whose subcommands run the others with `o
 
 **Today** a compiler test is a program in `apps/act` that ends with `trap(0)` when it passes and `trap(15)` when it fails, run in psim by the Makefile, and the Dart tools have Dart tests.
 
-**Decided** (AT-720), as Go does it. **Built** (AT 4.2), not tested on the Mac yet: the guide's [2.13](action-language-guide.md#213-tests). Not built: running the tests as a ParticleMan program, which waits for phase 6.
+**Decided** (AT-720), as Go does it. **Built** (AT 4.2, 29 December 2026): the guide's [2.13](action-language-guide.md#213-tests). Not built: running the tests as a ParticleMan program, which waits for phase 6.
 
 * Tests are in files ending `_test.act`, in the package they test. A normal build leaves them out.
 * A test is a function whose name starts with `test`, taking a `testing.T`:
@@ -692,7 +692,7 @@ Each phase ends with something that runs and is tested.
 | 2 | **`Err` and tuples.** **Done** (28 December 2026). Tuples of any size (4.8); `onerror` (4.5); the type, kinds and subtypes, their fields, the descriptors, both back ends | Tests for each rule; the `particleman` package unchanged (it moves to `Err` in phase 5) |
 | 2b | **Debugging, part 1: LLDB** (8.3). **Done** (28 December 2026) | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
 | 3 | **Generics.** **Done** (29 December 2026). Template functions, then generic types, iterators, interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types and walked by `for`, on both targets |
-| 4 | **The command and the tests.** Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
+| 4 | **The command and the tests.** **Done** (29 December 2026). Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
 | 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
 | 6 | **The libraries, on ParticleMan.** The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
 | 6b | **Debugging, parts 2 and 3** (8.3): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
@@ -778,4 +778,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-763 | (29 December 2026) Labels of a `switch` that stand together, `case 3: case 4:`, share the statements after them, as in C, Java and Dart; a case that does nothing is `case 3: break;` |
 | AT-764 | (29 December 2026) Until phase 9, `action build` and `action run` do their work in the Dart `action` itself, for both targets; `pbuild` and `llbuild` stay as they are |
 
-No questions are open.
+**Open: AT-765.** What do the libraries do on bare Particle, without an operating system (psim, or a program that owns the board)? `os` has a file for POSIX and one for ParticleMan (5.3). `io` and `fmt` build on it, so without a third one they can't be used, or tested with `action test`, on Particle until phase 6.
+
+* **A.** A small third file, `os_bare.act`: the console works (`io.out` and `io.err` go to FIFO 0), and files, directories and programs give an `Err`, "not supported here". Every package then compiles on bare Particle, and its tests that need no files run in psim from phase 5 on. (Recommended.)
+* **B.** No `os` on bare Particle. Only the packages that don't use `os` or `io` are tested there; the others wait for phase 6.

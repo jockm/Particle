@@ -279,6 +279,8 @@ Use these instead of calling `action`, `pasm` or `psim` directly.
 ./runtest compiler-tests llvm-tests bench-action test-particleman THINSRV=/path/to/thinsrv
 ```
 
+A package's tests in Action are `void testName(testing.T t)` in its `_test.act` files: `build/tools/action test [--target particle|llvm] FOLDER` runs them (the guide's 2.13).
+
 ### 7.3 `Makefile` and `local.mk`
 
 - **Per-checkout settings:** copy `local.mk.example` to `local.mk` (git-ignored; each worktree reads its own). Precedence: **command line (`make VAR=value`) > `local.mk` > Makefile defaults**.

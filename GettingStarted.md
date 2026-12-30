@@ -516,6 +516,18 @@ Action compiler test programs. Test programs with the line `//act:build llvm`,
 such as the floating-point test, use what only the LLVM compiler has and are
 skipped.
 
+### Tests of an Action package
+
+Tests written in Action are in a package's files ending `_test.act`. Run them
+in psim, or on your computer:
+
+```sh
+build/tools/action test path/to/package
+build/tools/action test --target llvm path/to/package
+```
+
+See [2.13 of the language guide](Documentation/action-language-guide.md#213-tests).
+
 ### Assembly linter tests
 
 ```sh
