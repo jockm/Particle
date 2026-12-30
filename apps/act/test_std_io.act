@@ -1,0 +1,23 @@
+// test_std_io.act - a program that uses lib/std/os and lib/std/io, built by
+// pbuild and by llbuild (which links the C file of the package os). The
+// packages have tests of their own: make test-std.
+
+package main;
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+
+void main() {
+    io.out.line("test_std_io");
+    (io.BufReader r, Err e) = io.open("no/such/file");
+    if (e.ok()) trap(15);
+    if (COMPILER_TARGET_PARTICLE) {
+        if (!e.is(os.Unsupported)) trap(15);
+    } else {
+        if (!e.is(os.NotFound)) trap(15);
+    }
+    string why[32];
+    e.message(why);
+    io.err.line(why);
+    trap(0);
+}

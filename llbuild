@@ -206,6 +206,11 @@ if [ $EMIT_ONLY -eq 1 ]; then
     exit 0
 fi
 
+# The C files of the packages it uses, which the first lines of the .ll name
+while IFS= read -r c_file; do
+    LINK_INPUTS+=("$c_file")
+done < <(sed -n -e '/^[^;]/q' -e 's/^; C file: //p' "$LL")
+
 # -Wno-override-module: the .ll has no target triple; clang compiles it for
 # this computer
 run_step "$CLANG" -Wno-override-module "$OPT" ${GFLAG[@]+"${GFLAG[@]}"} "$LL" \

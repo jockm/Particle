@@ -1,0 +1,14 @@
+//act:build particle
+
+package os;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testUnsupported(testing.T t) {
+    (File f, Err e) = open("a", Read);
+    t.expect(e.is(Unsupported), "open");
+    (Dir d, e) = openDir("a");
+    t.expect(e.is(Unsupported), "openDir");
+    t.expect(remove("a").is(Unsupported), "remove");
+    t.equal(argCount(), 0, "argCount");
+}

@@ -622,7 +622,7 @@ class _Build {
 
   /// The .ll file names no machine: clang compiles it for this computer.
   void _linkLlvm(String clang, String text, String to) => _step('Linking: $to', clang,
-      ['-Wno-override-module', optimise, if (debugInfo) '-g', text, ...objects, ...link, '-o', to]);
+      ['-Wno-override-module', optimise, if (debugInfo) '-g', text, ...cFilesOf(File(text).readAsStringSync()), ...objects, ...link, '-o', to]);
 
   Future<int> _llvm() async {
     final only = given.contains('--emit-llvm'), debug = given.contains('--debug');

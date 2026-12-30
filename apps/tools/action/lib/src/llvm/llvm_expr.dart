@@ -1205,6 +1205,27 @@ extension _LlvmExpressions on LlvmGen {
   /// [toString] is true for a `string s[]` parameter, which takes a
   /// string's capacity; a byte array parameter takes its length.
   (String, _V) _openArg(AstNode arg, {bool toString = false}) {
+    if (_isHeldString(arg, toString)) {
+      final slice = arg is SliceNode ? arg : null;
+      final base = slice?.base ?? arg, start = slice?.startExpr, end = slice?.endExpr;
+      final p = _isFixedStringField(base) ? _lvalue(base).$1 : _conv(_expr(base), 'ptr').v;
+      if (_refField(base)?.isArrayRef == true) {
+        _nullCheck(p, "field '${(base as MemberAccessNode).member}'");
+      } else if (_isRefElement(base)) {
+        _nullCheck(p, _storedRefName(base)!);
+      } else {
+        _globalRefCheck(base, p);
+      }
+      final from = start == null ? null : _conv(_expr(start), 'i32');
+      final to = end == null ? _strlen(p) : _conv(_expr(end), 'i32');
+      if (from == null) return (p, to);
+      final d = _val('sub i32 ${to.v}, ${from.v}');
+      final neg = _val('icmp slt i32 $d, 0');
+      return (
+        _val('getelementptr inbounds i8, ptr $p, i64 ${_val('zext i32 ${from.v} to i64')}'),
+        _V(_val('select i1 $neg, i32 0, i32 $d'), 'i32')
+      );
+    }
     if (arg is SliceNode) {
       final baseExpr = arg.base;
       final baseName = baseExpr.nodeName;

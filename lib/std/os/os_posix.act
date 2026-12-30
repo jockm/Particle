@@ -1,0 +1,195 @@
+//act:build llvm && (macos || linux)
+
+package os;
+
+// The operating system on macOS and Linux: the C library, and os_posix.c for
+// what isn't the same in both.
+
+extern u32 action_os_error();
+extern u32 action_os_problem(u32 code);
+extern s32 action_os_open(string path, u32 flags);
+extern s64 action_os_read(u32 file, string to, u64 size);
+extern s64 action_os_write(u32 file, string from, u64 size);
+extern s64 action_os_seek(u32 file, u64 to);
+extern s32 action_os_stat(string path, Info to);
+extern u64 action_os_openDir(string path);
+extern s32 action_os_closeDir(u64 dir);
+extern s32 action_os_nextEntry(u64 dir, string out, u32 capacity);
+extern s32 action_os_currentDir(string out, u32 capacity);
+extern s32 action_os_getEnv(string name, string out, u32 capacity);
+extern u32 action_os_argCount();
+extern s32 action_os_arg(u32 i, string out, u32 capacity);
+extern s32 action_os_addArg(string arg);
+extern s32 action_os_run(u32 input, u32 output, u32 errors);
+extern void action_os_forgetArgs();
+extern u64 action_os_now();
+
+extern s32 action_os_close(u32 file);
+extern s32 action_os_makeDir(string path);
+extern s32 action_os_removeDir(string path);
+extern s32 action_os_remove(string path);
+extern s32 action_os_rename(string from, string to);
+extern s32 action_os_changeDir(string path);
+extern void action_os_exit(u32 status);
+
+// What the C library's last error was.
+Err lastError() {
+    u32 code = action_os_error();
+    return errorOf(action_os_problem(code), code);
+}
+
+// The error of a call that gives -1 when it fails.
+Err check(s32 result) {
+    if (result < 0) return lastError();
+    return Err.none;
+}
+
+// ---------------------------------------------------------------- the files
+
+/// Opens a file. flags says what for: Read, Write, or both, with Create,
+/// Truncate or Append.
+pub (File, Err) open(string path, u32 flags) {
+    ref File none;
+    s32 handle = action_os_open(path, flags);
+    if (handle < 0) {
+        Err e = lastError();
+        if (e.ok()) e = Failed.make();      // so that it surely is an error
+        return (none, e);
+    }
+    return (File.create(handle: u32(handle)), Err.none);
+}
+
+/// Reads at most buf.len bytes, and gives how many it read: 0 at the end.
+pub (u32, Err) File.read(u8 buf[]) {
+    s64 n = action_os_read(this.handle, buf, buf.len);
+    if (n < 0) return (0, lastError());
+    return (u32(n), Err.none);
+}
+
+/// Writes at most buf.len bytes, and gives how many it wrote. io.writeAll
+/// writes them all.
+pub (u32, Err) File.write(u8 buf[]) {
+    s64 n = action_os_write(this.handle, buf, buf.len);
+    if (n < 0) return (0, lastError());
+    return (u32(n), Err.none);
+}
+
+/// Goes on at position, counted from the start of the file.
+pub (u32, Err) File.seek(u32 position) {
+    s64 at = action_os_seek(this.handle, position);
+    if (at < 0) return (0, lastError());
+    return (u32(at), Err.none);
+}
+
+Err closeHandle(u32 handle) { return check(action_os_close(handle)); }
+
+pub Err stat(string path, Info info) { return check(action_os_stat(path, info)); }
+
+/// Deletes a file, or an empty directory.
+pub Err remove(string path) {
+    Info info;
+    // A link that leads nowhere has no info, and can be deleted
+    if (action_os_stat(path, info) == 0 && info.kind == Kind.DIR) {
+        if (action_os_removeDir(path) == 0) return Err.none;
+        // A link to a directory is a file
+        Err e = lastError();
+        if (!e.is(BadArgument)) return e;
+    }
+    return check(action_os_remove(path));
+}
+
+/// Gives a file or a directory another name. A file of that name is replaced.
+pub Err rename(string from, string to) { return check(action_os_rename(from, to)); }
+
+// ---------------------------------------------------------- the directories
+
+/// An open directory, from openDir. destroy closes it.
+pub type Dir { u64 handle; }
+
+pub (Dir, Err) openDir(string path) {
+    ref Dir none;
+    u64 handle = action_os_openDir(path);
+    if (handle == 0) {
+        Err e = lastError();
+        if (e.ok()) e = Failed.make();
+        return (none, e);
+    }
+    return (Dir.create(handle: handle), Err.none);
+}
+
+/// Puts the name of the next entry in name, in no order; false at the end.
+/// "." and ".." are left out.
+pub (bool, Err) Dir.next(string name[]) {
+    if (this.handle == 0) return (false, BadArgument.make());
+    s32 more = action_os_nextEntry(this.handle, name, name.capacity);
+    if (more < 0) return (false, lastError());
+    return (more == 1, Err.none);
+}
+
+pub Err Dir.close() {
+    u64 h = this.handle;
+    this.handle = 0;
+    if (h == 0) return Err.none;
+    return check(action_os_closeDir(h));
+}
+
+pub void Dir.destroy() { _ = this.close(); }
+
+pub Err makeDir(string path) { return check(action_os_makeDir(path)); }
+
+pub Err changeDir(string path) { return check(action_os_changeDir(path)); }
+
+pub Err currentDir(string out[]) { return check(action_os_currentDir(out, out.capacity)); }
+
+// ------------------------------------------- the environment, the arguments
+
+/// How many arguments the program was given. The first, 0, is its own name.
+pub u32 argCount() { return action_os_argCount(); }
+
+pub Err arg(u32 i, string out[]) {
+    if (i >= action_os_argCount()) return BadArgument.make();
+    return check(action_os_arg(i, out, out.capacity));
+}
+
+/// Puts the value of an environment variable in out; false when it isn't set.
+pub (bool, Err) getEnv(string name, string out[]) {
+    s32 found = action_os_getEnv(name, out, out.capacity);
+    if (found < 0) return (false, lastError());
+    return (found == 1, Err.none);
+}
+
+// ----------------------------------------------- this program, and others
+
+/// Ends the program.
+pub void exit(u32 status) { action_os_exit(status); }
+
+/// Runs a program, waits for it, and gives its exit status: 128 and the
+/// signal when one ended it. program is a path, or a name that PATH finds.
+pub (u32, Err) run(string program, ref string args[]) {
+    File input = {handle: StdIn};
+    File output = {handle: StdOut};
+    File errors = {handle: StdErr};
+    (u32 status, Err e) = runWith(program, args, input, output, errors);
+    return (status, e);
+}
+
+/// The same, with other files for its input, its output and its messages.
+pub (u32, Err) runWith(string program, ref string args[], File input, File output, File errors) {
+    if (action_os_addArg(program) < 0) return (0, lastError());
+    for (u32 i : 0..args.len) {
+        if (action_os_addArg(args[i]) < 0) {
+            Err e = lastError();
+            action_os_forgetArgs();
+            return (0, e);
+        }
+    }
+    s32 status = action_os_run(input.handle, output.handle, errors.handle);
+    if (status < 0) return (0, lastError());
+    return (u32(status), Err.none);
+}
+
+/// The time: seconds since 1970, and the milliseconds of the second.
+pub (u32, u32) now() {
+    u64 ms = action_os_now();
+    return (u32(ms / 1000), u32(ms % 1000));
+}

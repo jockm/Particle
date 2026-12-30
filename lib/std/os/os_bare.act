@@ -1,0 +1,103 @@
+//act:build particle
+
+package os;
+
+// Particle without an operating system (AT-765): the console is FIFO 0. There
+// are no files, no directories, no environment and no other programs: those
+// calls give Unsupported. The same functions as in os_posix.act.
+
+const u32 Console = 0;
+
+Err unsupported() { return Unsupported.make(); }
+
+/// Opens a file. flags says what for: Read, Write, or both, with Create,
+/// Truncate or Append.
+pub (File, Err) open(string path, u32 flags) {
+    ref File none;
+    return (none, Unsupported.make());
+}
+
+/// Reads at most buf.len bytes, and gives how many it read. It waits for the
+/// first one: the console has no end.
+pub (u32, Err) File.read(u8 buf[]) {
+    if (this.handle != StdIn) return (0, BadArgument.make());
+    if (buf.len == 0) return (0, Err.none);
+    buf[0] = u8(readFifo(Console));
+    u32 n = 1;
+    u32 next = 0;
+    while (n < buf.len && tryReadFifo(Console, next) == 1) {
+        buf[n] = u8(next);
+        n += 1;
+    }
+    return (n, Err.none);
+}
+
+/// Writes at most buf.len bytes, and gives how many it wrote. io.writeAll
+/// writes them all.
+pub (u32, Err) File.write(u8 buf[]) {
+    if (this.handle != StdOut && this.handle != StdErr) return (0, BadArgument.make());
+    for (u8 c : buf) writeFifo(Console, c);
+    return (buf.len, Err.none);
+}
+
+/// Goes on at position, counted from the start of the file.
+pub (u32, Err) File.seek(u32 position) { return (0, unsupported()); }
+
+Err closeHandle(u32 handle) { return Err.none; }
+
+pub Err stat(string path, Info info) { return unsupported(); }
+
+/// Deletes a file, or an empty directory.
+pub Err remove(string path) { return unsupported(); }
+
+/// Gives a file or a directory another name. A file of that name is replaced.
+pub Err rename(string from, string to) { return unsupported(); }
+
+/// An open directory, from openDir. destroy closes it.
+pub type Dir { u32 handle; }
+
+pub (Dir, Err) openDir(string path) {
+    ref Dir none;
+    return (none, Unsupported.make());
+}
+
+/// Puts the name of the next entry in name, in no order; false at the end.
+/// "." and ".." are left out.
+pub (bool, Err) Dir.next(string name[]) { return (false, unsupported()); }
+
+pub Err Dir.close() { return Err.none; }
+
+pub void Dir.destroy() { }
+
+pub Err makeDir(string path) { return unsupported(); }
+
+pub Err changeDir(string path) { return unsupported(); }
+
+pub Err currentDir(string out[]) { return unsupported(); }
+
+/// How many arguments the program was given. The first, 0, is its own name.
+pub u32 argCount() { return 0; }
+
+pub Err arg(u32 i, string out[]) { return BadArgument.make(); }
+
+/// Puts the value of an environment variable in out; false when it isn't set.
+pub (bool, Err) getEnv(string name, string out[]) { return (false, Err.none); }
+
+/// Ends the program: trap(0), or trap(15) for a status that isn't 0.
+pub void exit(u32 status) {
+    if (status != 0) trap(15);
+    trap(0);
+}
+
+/// Runs a program, waits for it, and gives its exit status: 128 and the
+/// signal when one ended it. program is a path, or a name that PATH finds.
+pub (u32, Err) run(string program, ref string args[]) { return (0, unsupported()); }
+
+/// The same, with other files for its input, its output and its messages.
+pub (u32, Err) runWith(string program, ref string args[], File input, File output, File errors) {
+    return (0, unsupported());
+}
+
+/// The time: seconds since 1970, and the milliseconds of the second. There is
+/// no clock here, so it is always 0.
+pub (u32, u32) now() { return (0, 0); }

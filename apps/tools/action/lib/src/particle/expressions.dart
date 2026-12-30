@@ -2191,6 +2191,17 @@ extension _Expressions on CodeGen {
     final pIsPtr = pSig.isPtr;
     final pOpen = pSig.isOpen;
     if (pOpen) {
+      if (_isHeldString(arg, cleanName(pType) == 'string')) {
+        final hold = _partsToHold(arg, const [], effects: true);
+        if (hold.isNotEmpty) {
+          _hold(hold);
+          _emitArgValue(arg, pSig, curReg);
+          _release(hold);
+        } else {
+          _emitHeldString(arg, curReg);
+        }
+        return;
+      }
       if (arg is SliceNode) {
         // Its start is used twice, and its end before it
         final hold = _partsToHold(arg, const [], effects: true);
@@ -2381,6 +2392,36 @@ extension _Expressions on CodeGen {
       _genFor(pIsPtr ? null : pType, arg, curReg);
       if (!pIsPtr) _normalizeBool(pType, arg, curReg);
     }
+  }
+
+  /// The address of a string, or of a slice of one, into [curReg], and the
+  /// number of its characters into the next register ([_isHeldString]).
+  void _emitHeldString(AstNode arg, int curReg) {
+    final lenReg = curReg + 1;
+    final slice = arg is SliceNode ? arg : null;
+    final base = slice?.base ?? arg, start = slice?.startExpr, end = slice?.endExpr;
+    if (_isFixedStringField(base)) {
+      _emitLvalueAddr(base, curReg);
+    } else {
+      genExpr(base, curReg);
+    }
+    if (_refField(base)?.isArrayRef == true) {
+      _checkFieldRef((base as MemberAccessNode).member, curReg);
+    } else if (_isRefElement(base)) {
+      _checkStoredRef(base, curReg);
+    } else {
+      _checkGlobalRef(base, curReg);
+    }
+    if (end == null) {
+      emit('LD      R14, R$curReg');
+      _emitStringScanAt14(base.nodeName, lenReg);
+    } else {
+      _genExprKeeping(end, lenReg, [curReg]);
+    }
+    if (start == null || start is IntLitNode && start.val == 0) return;
+    _genExprKeeping(start, 14, [curReg, lenReg]);
+    emit('ADD     R$curReg, R14', 'Add slice start offset');
+    emit('SUB     R$lenReg, R14', 'Slice length = end - start');
   }
 
   /// Emits `rDst = rDst op rSrc` for a compound assignment. [signed] selects

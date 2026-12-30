@@ -1,0 +1,126 @@
+package io;
+
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/testing";
+
+// A reader of a text that gives at most `most` bytes at a time, and an error
+// at its end when it is told to.
+type Pieces { string text[64]; u32 at; u32 most; bool breaks; bool gone; }
+
+(u32, Err) Pieces.read(u8 buf[]) {
+    u32 n = 0;
+    if (this.at == this.text.len && this.breaks) return (0, os.Interrupted.make());
+    while (n < buf.len && n < this.most && this.at < this.text.len) {
+        buf[n] = this.text[this.at];
+        this.at += 1;
+        n += 1;
+    }
+    return (n, Err.none);
+}
+
+// A writer that takes at most 3 bytes at a time, and fails when it is full.
+type Small { string text[]; u32 used; u32 calls; }
+
+(u32, Err) Small.write(u8 buf[]) {
+    u32 n = 0;
+    this.calls += 1;
+    if (this.used + 1 >= this.text.capacity) return (0, os.NoSpace.make());
+    while (n < 3 && n < buf.len && this.used + 1 < this.text.capacity) {
+        this.text[this.used] = buf[n];
+        this.used += 1;
+        n += 1;
+    }
+    return (n, Err.none);
+}
+
+void checkLine(testing.T t, BufReader r, string wanted) {
+    string line[8];
+    (bool more, Err e) = r.readLine(line);
+    t.expect(more, "a line is left");
+    t.expect(e.ok(), "it fits");
+    t.equal(line, wanted, "line");
+}
+
+void testLines(testing.T t) {
+    u32 sizes[3] = {1, 3, 64};
+    for (u32 most : sizes) {
+        Pieces p = Pieces.create(text: "one\n\ntwo\r\na\rb\nlast", most: most);
+        BufReader r = BufReader.create(from: p);
+        checkLine(t, r, "one");
+        checkLine(t, r, "");
+        checkLine(t, r, "two");
+        checkLine(t, r, "a\rb");
+        checkLine(t, r, "last");
+        string line[8];
+        (bool more, Err e) = r.readLine(line);
+        t.expect(!more && e.ok(), "the end");
+        r.destroy();
+    }
+}
+
+void testLongLine(testing.T t) {
+    Pieces p = Pieces.create(text: "1234567\n12345678\nok\n\r", most: 5);
+    BufReader r = BufReader.create(from: p);
+    checkLine(t, r, "1234567");
+    string line[8];
+    (bool more, Err e) = r.readLine(line);
+    t.expect(more && e.is(os.TooLong), "too long");
+    t.equal(line, "1234567", "its start");
+    checkLine(t, r, "ok");
+    checkLine(t, r, "\r");
+    r.destroy();
+}
+
+void testReadError(testing.T t) {
+    Pieces p = Pieces.create(text: "ab", most: 9, breaks: true);
+    BufReader r = BufReader.create(from: p);
+    (u8 c, bool more, Err e) = r.next();
+    t.expect(more && c == 'a', "a");
+    (c, more, e) = r.next();
+    t.expect(more && c == 'b', "b");
+    (c, more, e) = r.next();
+    t.expect(!more && e.is(os.Interrupted), "the error comes through");
+    r.destroy();
+    Pieces q = {text: "ab", most: 1, breaks: true};
+    (u8 all[], Err e2) = readAll(q);
+    t.expect(e2.failed(), "readAll gives the error");
+}
+
+void testReadAll(testing.T t) {
+    Pieces p = {text: "all of it", most: 4};
+    (u8 all[], Err e) = readAll(p);
+    if (e.failed()) t.stop("readAll");
+    t.equal(all.len, 9, "length");
+    t.equal(all[8], 't', "the last");
+    all.destroyArray();
+}
+
+void testWriteAll(testing.T t) {
+    Small w;
+    w.text = string.create(12);
+    t.expect(put(w, "0123456").ok(), "it fits");
+    t.equal(w.calls, 3, "calls");
+    t.expect(put(w, "789abc").is(os.NoSpace), "it doesn't fit");
+    t.equal(w.text, "0123456789a", "text");
+    w.text.destroy();
+}
+
+void testBufWriter(testing.T t) {
+    Small s = Small.create();
+    s.text = string.create(8);
+    BufWriter w = BufWriter.create(to: s);
+    w.put("abc");
+    w.putByte('d');
+    Err e = w.flush();
+    t.expect(e.ok(), "flush");
+    w.put("efgh");
+    t.expect(w.flush().is(os.NoSpace), "the error is kept for flush");
+    w.put("x");
+    t.expect(w.flush().is(os.NoSpace), "and stays");
+    w.destroy();
+}
+
+void testOutput(testing.T t) {
+    out.line("a line of the program");
+    err.put("");
+}

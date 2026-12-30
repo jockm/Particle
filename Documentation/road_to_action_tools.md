@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-766. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-767. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-764 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 is next, with AT-765 open. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-766 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -444,7 +444,14 @@ ParticleMan's own packages (`term`, `text`, `pager`, `roff`) stay where they are
 * **`os`**: what the platform does, and nothing more: a file is a handle with `read`, `write`, `seek` and `close`; a directory is listed by entries.
 * **`io`**: what is built on it, the same on every platform: buffering, readers and writers, lines, whole files.
 
-A first sketch of `os`:
+**Built** (AT 5.1), not tested on the Mac yet: the guide's [2.14](action-language-guide.md#214-the-standard-library) has the calls. It differs from this first sketch:
+
+* A `File` and a `Dir` are on the heap (AT-766), since a function can't return a record that is on the stack.
+* `run` has no `flags`, and waits. `runWith` also takes the files for the program's input, output and messages. **To come:** flags for `run`, and more in other places of the API (the user's wish, 29 December 2026; the last line of the road in ROADMAP.md).
+* `Dir.next` gives the name only; `stat` gives the rest.
+* The console mode waits for the first tool that needs it (`psim`, phase 8).
+
+The sketch of `os`:
 
 ```c
 package os;
@@ -485,21 +492,22 @@ pub (u32, Err) run(string program, ref string args[], u32 flags); // runs and wa
 pub void exit(u32 status);
 ```
 
-`File` and `Dir` are records on the stack, holding a handle, so they need no heap. `File.close()` is what `defer` (4.5) is for.
+`File.close()` is what `defer` (4.5) is for.
 
 ### 5.3 The two implementations
 
 ```
 lib/std/os/
 ├── os.act                      the types, the error kinds, what is shared
-├── os_particleman.act          //act:build particle && particleman
+├── os_bare.act                 //act:build particle: only the console (AT-765)
+├── os_particleman.act          //act:build particle && particleman (phase 6)
 ├── os_posix.act                //act:build llvm && (macos || linux)
-└── os_posix.c                  stat and readdir, in a layout of Action's own (AT-718)
+└── os_posix.c                  what differs between macOS and Linux (AT-718)
 ```
 
 **ParticleMan**: each call is one or two calls of the `particleman` package (`open`, `readFile`, `writeFile`, `relocate`, `readEntry`, `meta`, `delete`, `rename`, `makeDir`, `changeDir`, `getDir`, `time`, `run`, `wait`, `args`, `getEnv`). The error codes map onto `os`'s kinds (4.2).
 
-**POSIX**: the C library, through `extern`: `open`, `read`, `write`, `lseek`, `close`, `mkdir`, `unlink`, `rmdir`, `rename`, `chdir`, `getcwd`, `getenv`, `clock_gettime`, `posix_spawnp` and `waitpid`, and `errno`. The two calls that return a C structure, `stat` and `readdir`, are the problem: their layouts differ between macOS and Linux. **Decided** (AT-718): a C file of a few lines, `os_posix.c`, copies the fields Action needs into a layout of its own, since the C library's own headers know the layouts. `action build --target llvm` (and `llbuild`) compiles and links it with the package.
+**POSIX**: the C library, through `extern`: `open`, `read`, `write`, `lseek`, `close`, `mkdir`, `unlink`, `rmdir`, `rename`, `chdir`, `getcwd`, `getenv`, `clock_gettime`, `posix_spawnp` and `waitpid`, and `errno`. The two calls that return a C structure, `stat` and `readdir`, are the problem: their layouts differ between macOS and Linux. **Decided** (AT-718): a C file of a few lines, `os_posix.c`, copies the fields Action needs into a layout of its own, since the C library's own headers know the layouts. `action build --target llvm` (and `llbuild`) compiles and links it with the package. It became the place for everything that differs between the two, such as the numbers of the flags and the errors, and for the simple calls too, so that a program can have a function named `close` of its own.
 
 **Windows** comes later. The LLVM compiler builds there, with Microsoft's C library, and `os_windows.act` would be a third file; nothing in the tools needs to know.
 
@@ -777,8 +785,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-762 | (29 December 2026) `x.as(T)` gives a value of an interface as its own type, and stops the program when it has another; given to a variable, it takes the value out of `x` |
 | AT-763 | (29 December 2026) Labels of a `switch` that stand together, `case 3: case 4:`, share the statements after them, as in C, Java and Dart; a case that does nothing is `case 3: break;` |
 | AT-764 | (29 December 2026) Until phase 9, `action build` and `action run` do their work in the Dart `action` itself, for both targets; `pbuild` and `llbuild` stay as they are |
+| AT-765 | (29 December 2026) The libraries work on bare Particle too: `os_bare.act` has the console, and everything else gives `os.Unsupported`, so every package compiles there and its tests that need no files run in psim |
+| AT-766 | (29 December 2026) `os.open` gives a `File` on the heap, and so does `os.openDir` a `Dir`: `destroy` closes and frees it, and a buffered reader or writer can keep it |
 
-**Open: AT-765.** What do the libraries do on bare Particle, without an operating system (psim, or a program that owns the board)? `os` has a file for POSIX and one for ParticleMan (5.3). `io` and `fmt` build on it, so without a third one they can't be used, or tested with `action test`, on Particle until phase 6.
-
-* **A.** A small third file, `os_bare.act`: the console works (`io.out` and `io.err` go to FIFO 0), and files, directories and programs give an `Err`, "not supported here". Every package then compiles on bare Particle, and its tests that need no files run in psim from phase 5 on. (Recommended.)
-* **B.** No `os` on bare Particle. Only the packages that don't use `os` or `io` are tested there; the others wait for phase 6.
+No questions are open.

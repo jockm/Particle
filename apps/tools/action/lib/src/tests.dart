@@ -121,8 +121,7 @@ class TestBuild {
         }
       }
       final method = at(i + 2);
-      if (withPlaces &&
-          t.type == 'IDENT' &&
+      if (t.type == 'IDENT' &&
           ts.contains(t.val) &&
           at(i + 1) == '.' &&
           _placed.contains(method) &&
@@ -144,10 +143,12 @@ class TestBuild {
         out
           ..add(t)
           ..add(tokens[i + 1])
-          ..add(like(name, 'IDENT', '${method}At'))
-          ..add(tokens[i + 3])
-          ..add(like(name, 'INT', '${_place(t)}'));
-        if (at(i + 4) != ')') out.add(like(name, 'PUNCT', ','));
+          ..add(withPlaces ? like(name, 'IDENT', '${method}At') : name)
+          ..add(tokens[i + 3]);
+        if (withPlaces) {
+          out.add(like(name, 'INT', '${_place(t)}'));
+          if (at(i + 4) != ')') out.add(like(name, 'PUNCT', ','));
+        }
         i += 3;
         continue;
       }
