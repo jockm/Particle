@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-789. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-788 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), and 7 (31 December 2026) are done; phase 7b, texts with values, is next, and then `psim`. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-788 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), 7 and 7b (31 December 2026) are done. Phase 8, `psim`, is being built. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -579,7 +579,23 @@ Before it was built, this section said: 2,145 lines: the preprocessor (macros, `
 
 ### 7.3 `psim`
 
-3,631 lines. The core (decode, execute, traps, FIFOs, MBOX, `CONFIG`) is plain integer work, and the port is direct, with `u64` (4.7) for the high halves of products. The rest is the platform:
+It is built in four steps, as the Dart one has 6,001 lines now, with the FPU and the debugger's Action source:
+
+| Step | What |
+|---|---|
+| AT 8.1 | One core: every instruction, the FPU, and the options for one program. **Built** (31 December 2026) |
+| AT 8.2 | Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats`, `--core-idle` |
+| AT 8.3 | The computer's side: raw keys, the UDP and frame devices. Then the ParticleMan tests can run in it |
+| AT 8.4 | The debugger, p4db |
+
+**AT 8.1:**
+
+* **Where it is:** the program is `apps/action_tools/psim`, the simulator the package `lib/tools/psim`: `core.act` has the instructions, `fpu.act` the FPU's arithmetic in whole numbers of 64 bits. `-C`, `--console-input` and `-d` say that they aren't there yet.
+* **Checked:** `make test-port-psim` compares what both say, their exit status, the cycles, and the cycles at each instruction. It does so for what the compiler makes of `apps/act`, `apps/act/test` and `apps/bench`, the core's ISA tests, and 1,650 made-up programs, which write all that the core holds at their end. All is the same: 321 million cycles. While it was built, 12,000 programs of random instructions and 900,000 results of the FPU were compared as well. `make test-port-psim-particleman` runs it under ParticleMan, itself in psim, on 41 programs.
+* **One difference, on purpose:** the Dart one writes a console byte from 128 on as two bytes (UTF-8), so a text in UTF-8 comes out wrong. The Action one writes the byte.
+* **Speed:** on the computer that built it, 310 million instructions a second; the Dart one does 28 million. The program must be built with `-O2` for that: `llbuild` alone doesn't optimise, and gives 48 million. On ParticleMan the program is 78 KB.
+
+The plan, before it was built: 3,631 lines. The core (decode, execute, traps, FIFOs, MBOX, `CONFIG`) is plain integer work, and the port is direct, with `u64` (4.7) for the high halves of products. The rest is the platform:
 
 | Part | POSIX | ParticleMan |
 |---|---|---|
@@ -754,8 +770,8 @@ Each phase ends with something that runs and is tested.
 | 6 | **The libraries, on ParticleMan.** **Done** (30 December 2026). The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
 | 6b | **Debugging, parts 2 and 3** (8.3). **Done** (30 December 2026): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
 | 7 | **`pasm_lint`, then `pasm`.** **Done** (31 December 2026) | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
-| 7b | **Texts with values** (7.7): the chain `fmt.to(w).put(...)` and `$"x={x:8}"` (AT-785 to AT-788). It comes before `psim` and the compiler, which print a lot. | Their tests pass on both targets; every other program compiles to the same code |
-| 8 | **`psim`.** | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
+| 7b | **Texts with values** (7.7). **Done** (31 December 2026): the chain `fmt.to(w).put(...)` and `$"x={x:8}"` (AT-785 to AT-788). It comes before `psim` and the compiler, which print a lot. | Their tests pass on both targets; every other program compiles to the same code |
+| 8 | **`psim`,** in four steps (7.3): one core (AT 8.1), clusters (8.2), the computer's side (8.3), the debugger (8.4) | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
 | 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm`. **Dynamic libraries in `action_llvm`** (`import "path" dynamic;` on macOS and Linux), with the start and the end of 4.6 | Every make target gives the same files through both; a program and a library built on the Mac, the library starting at its first call |
 | 10 | **The compiler.** Front end, Particle back end, modules; the bootstrap | `make test-port-action` passes, and the compiler builds itself on the host and under ParticleMan (psim, with large workers) |
 | 11 | **Later, one at a time.** The LLVM back end in Action (then the Dart tools can retire); the language servers; `action fmt` and `action doc`; the tools on the board | By need |

@@ -1,0 +1,368 @@
+package psim;
+
+// The arithmetic of the FPU32 extension (particle_spec.md, 4.11): binary32, exact,
+// with the five ways of rounding and the flags that stay set. It works on the
+// bits, and uses no f32. The Dart one (apps/tools/psim/lib/fpu32.dart) has
+// integers of any size; here 64 bits are enough, because a number whose lowest
+// bits are pushed out keeps its last bit set for them (jam).
+
+// The ways of rounding, as FPCSR has them (bits 2:0)
+const u32 ToEven = 0;
+const u32 ToZero = 1;
+const u32 Down = 2;
+const u32 Up = 3;
+const u32 FromZero = 4;                 // To the nearest, a half away from zero
+const u32 BadMode = 0xFF;
+
+// FPCSR's flags
+const u32 Inexact = 0x08;
+const u32 Underflow = 0x10;
+const u32 Overflow = 0x20;
+const u32 DivideByZero = 0x40;
+const u32 Invalid = 0x80;
+
+const u32 Sign = 0x80000000;
+const u32 Infinity = 0x7F800000;
+const u32 LargestFinite = 0x7F7FFFFF;
+const u32 NotANumber = 0x7FC00000;      // The one that every operation gives
+
+const u32 Top = 62;                     // Bits of a number that is made as long as it can be
+
+bool isNan(u32 a) { return a << 1 > 0xFF000000; }
+bool isSignaling(u32 a) { return isNan(a) && (a & 0x400000) == 0; }
+bool isInfinite(u32 a) { return a << 1 == 0xFF000000; }
+bool isZero(u32 a) { return a << 1 == 0; }
+
+// The way of rounding: the instruction's own (1 to 5), or FPCSR's (0).
+u32 roundingMode(u32 field, u32 csr) {
+    u32 mode = csr & 7;
+    if (field != 0) mode = field - 1;
+    if (mode > FromZero) return BadMode;
+    return mode;
+}
+
+/// The FPU32's registers, and the arithmetic on them.
+pub type Fpu {
+    pub u32 f[16];
+    pub u32 csr;                        // The way of rounding (bits 2:0), and the flags
+}
+
+// A result, and the flags that it sets.
+u32 Fpu.give(u32 value, u32 flags) {
+    this.csr |= flags;
+    return value;
+}
+
+// value when yes is true, and otherwise 0: a flag, most often.
+u32 when(bool yes, u32 value) {
+    if (yes) return value;
+    return 0;
+}
+
+// The zero that a sum gives when nothing is left.
+u32 zeroOf(u32 mode) { return when(mode == Down, Sign); }
+
+// How many bits v has, without the zeros in front.
+u32 bitLength(u32 v) {
+    u32 n = 0;
+    u32 step = 16;
+    while (step != 0) {
+        if (v >> step != 0) {
+            n += step;
+            v >>= step;
+        }
+        step >>= 1;
+    }
+    return n + v;
+}
+
+u32 bitLength(u64 v) {
+    u32 high = v >> 32;
+    if (high != 0) return 32 + bitLength(high);
+    return bitLength(u32(v));
+}
+
+// A number that isn't zero, infinite or a NaN, as significand * 2^exponent.
+(u64, s32) parts(u32 a) {
+    u32 e = a >> 23 & 0xFF;
+    u32 fraction = a & 0x7FFFFF;
+    if (e == 0) return (fraction, -149);
+    return (fraction | 0x800000, s32(e) - 150);
+}
+
+// The same, made Top bits long.
+(u64, s32) longParts(u64 significand, s32 exponent) {
+    u32 by = Top - bitLength(significand);
+    return (significand << by, exponent - s32(by));
+}
+
+// v >> by, with the last bit set when a set bit was pushed out.
+u64 jam(u64 v, u32 by) {
+    if (by == 0) return v;
+    if (by >= 64) return u64(v != 0);
+    u64 q = v >> by;
+    if (q << by != v) q |= 1;
+    return q;
+}
+
+bool roundsUp(u32 sign, bool odd, bool half, bool rest, u32 mode) {
+    if (!half && !rest) return false;
+    switch (mode) {
+        case ToEven: return half && (rest || odd);
+        case Down: return sign != 0;
+        case Up: return sign == 0;
+        case FromZero: return half;
+    }
+    return false;
+}
+
+// v >> by, rounded; and whether something was lost.
+(u64, bool) roundedShift(u64 v, u32 by, u32 sign, u32 mode) {
+    if (by == 0) return (v, false);
+    if (by > 64) return (u64(roundsUp(sign, false, false, v != 0, mode)), v != 0);
+    u64 q = 0;
+    if (by < 64) q = v >> by;
+    u64 rest = v << (64 - by);
+    bool half = rest >> 63 != 0;
+    bool more = rest << 1 != 0;
+    if (roundsUp(sign, (q & 1) != 0, half, more, mode)) q++;
+    return (q, half || more);
+}
+
+// significand * 2^exponent as a binary32, rounded. A
+// small number is one that is still small when it is rounded (as the hardware).
+u32 Fpu.rounded(u32 sign, u64 significand, s32 exponent, u32 mode) {
+    if (significand == 0) return sign;
+    u32 bits = bitLength(significand);
+    s32 e = exponent + s32(bits) - 1;
+    bool small = e < -126;
+    s32 lowest = e - 23;
+    if (small) lowest = -149;
+    s32 by = lowest - exponent;
+    u64 q = 0;
+    bool lost = false;
+    if (by <= 0) q = significand << u32(-by);
+    else (q, lost) = roundedShift(significand, u32(by), sign, mode);
+    u32 flags = when(lost, Inexact);
+    if (small) {
+        bool tiny = e < -127;
+        if (lost && !tiny && bits > 24) {
+            (u64 full, bool _lost) = roundedShift(significand, bits - 24, sign, mode);
+            tiny = full >> 24 == 0;
+        } else tiny = true;
+        if (lost && tiny) flags |= Underflow;
+        return this.give(sign | u32(q), flags);     // 2^23 is the smallest normal number
+    }
+    if (q >> 24 != 0) {
+        q >>= 1;
+        e++;
+    }
+    if (e > 127) {
+        bool infinite = mode == ToEven || mode == FromZero || mode == Down && sign != 0 || mode == Up && sign == 0;
+        u32 most = LargestFinite;
+        if (infinite) most = Infinity;
+        return this.give(sign | most, flags | Overflow | Inexact);
+    }
+    return this.give(sign | u32(e + 127) << 23 | (u32(q) & 0x7FFFFF), flags);
+}
+
+// The NaN that comes of a NaN among the operands.
+u32 Fpu.ofNan(bool signaling) { return this.give(NotANumber, when(signaling, Invalid)); }
+
+// a + b, of numbers that aren't zero, each with its sign.
+u32 Fpu.sum(u32 signA, u64 a, s32 ea, u32 signB, u64 b, s32 eb, u32 mode) {
+    (u64 x, s32 ex) = longParts(a, ea);
+    (u64 y, s32 ey) = longParts(b, eb);
+    if (ex >= ey) y = jam(y, u32(ex - ey));
+    else {
+        x = jam(x, u32(ey - ex));
+        ex = ey;
+    }
+    if (signA == signB) return this.rounded(signA, x + y, ex, mode);
+    if (x == y) return zeroOf(mode);
+    if (x > y) return this.rounded(signA, x - y, ex, mode);
+    return this.rounded(signB, y - x, ex, mode);
+}
+
+u32 Fpu.add(u32 a, u32 b, u32 mode) {
+    if (isNan(a) || isNan(b)) return this.ofNan(isSignaling(a) || isSignaling(b));
+    if (isInfinite(a)) {
+        if (isInfinite(b) && a != b) return this.give(NotANumber, Invalid);
+        return a;
+    }
+    if (isInfinite(b)) return b;
+    if (isZero(a)) {
+        if (!isZero(b)) return b;
+        if (a == b) return a;
+        return zeroOf(mode);
+    }
+    if (isZero(b)) return a;
+    (u64 x, s32 ex) = parts(a);
+    (u64 y, s32 ey) = parts(b);
+    return this.sum(a & Sign, x, ex, b & Sign, y, ey, mode);
+}
+
+u32 Fpu.multiply(u32 a, u32 b, u32 mode) {
+    if (isNan(a) || isNan(b)) return this.ofNan(isSignaling(a) || isSignaling(b));
+    u32 sign = (a ^ b) & Sign;
+    if (isInfinite(a) || isInfinite(b)) {
+        if (isZero(a) || isZero(b)) return this.give(NotANumber, Invalid);
+        return sign | Infinity;
+    }
+    if (isZero(a) || isZero(b)) return sign;
+    (u64 x, s32 ex) = parts(a);
+    (u64 y, s32 ey) = parts(b);
+    return this.rounded(sign, x * y, ex + ey, mode);
+}
+
+// a * b + c, rounded once.
+u32 Fpu.multiplyAdd(u32 a, u32 b, u32 c, u32 mode) {
+    if (isSignaling(a) || isSignaling(b) || isSignaling(c)) return this.give(NotANumber, Invalid);
+    bool none = isZero(a) || isZero(b);
+    bool infinite = isInfinite(a) || isInfinite(b);
+    if (isInfinite(a) && isZero(b) || isZero(a) && isInfinite(b)) return this.give(NotANumber, Invalid);
+    if (isNan(a) || isNan(b) || isNan(c)) return NotANumber;
+    u32 sign = (a ^ b) & Sign;
+    if (infinite) {
+        if (isInfinite(c) && sign != (c & Sign)) return this.give(NotANumber, Invalid);
+        return sign | Infinity;
+    }
+    if (isInfinite(c)) return c;
+    if (none) {
+        if (!isZero(c)) return c;
+        if (sign == c) return sign;
+        return zeroOf(mode);
+    }
+    (u64 x, s32 ex) = parts(a);
+    (u64 y, s32 ey) = parts(b);
+    if (isZero(c)) return this.rounded(sign, x * y, ex + ey, mode);
+    (u64 z, s32 ez) = parts(c);
+    return this.sum(sign, x * y, ex + ey, c & Sign, z, ez, mode);
+}
+
+u32 Fpu.divide(u32 a, u32 b, u32 mode) {
+    if (isNan(a) || isNan(b)) return this.ofNan(isSignaling(a) || isSignaling(b));
+    u32 sign = (a ^ b) & Sign;
+    if (isInfinite(a) && isInfinite(b) || isZero(a) && isZero(b)) return this.give(NotANumber, Invalid);
+    if (isZero(b)) return this.give(sign | Infinity, DivideByZero);
+    if (isInfinite(a)) return sign | Infinity;
+    if (isZero(a) || isInfinite(b)) return sign;
+    (u64 x, s32 ex) = parts(a);
+    (u64 y, s32 ey) = parts(b);
+    (x, ex) = longParts(x, ex);
+    u64 q = x / y;
+    u64 sticky = u64(q * y != x);
+    return this.rounded(sign, q << 1 | sticky, ex - ey - 1, mode);
+}
+
+u32 Fpu.squareRoot(u32 a, u32 mode) {
+    if (isSignaling(a)) return this.give(NotANumber, Invalid);
+    if (isNan(a)) return NotANumber;
+    if (isZero(a)) return a;
+    if ((a & Sign) != 0) return this.give(NotANumber, Invalid);
+    if (isInfinite(a)) return a;
+    (u64 x, s32 e) = parts(a);
+    (x, e) = longParts(x, e);
+    if ((e & 1) != 0) {                 // An even exponent has a whole half
+        x >>= 1;
+        e++;
+    }
+    // The whole root of x, bit by bit from the highest
+    u64 root = 0;
+    u64 rest = x;
+    u64 bit = u64(1) << 60;
+    while (bit != 0) {
+        if (rest >= root + bit) {
+            rest -= root + bit;
+            root = (root >> 1) + bit;
+        } else root >>= 1;
+        bit >>= 2;
+    }
+    return this.rounded(0, root << 1 | u64(rest != 0), e / 2 - 1, mode);
+}
+
+// a < b, of numbers that aren't NaN. Both zeros are the same.
+bool isLess(u32 a, u32 b) {
+    if (isZero(a) && isZero(b)) return false;
+    if ((a ^ b) & Sign != 0) return a & Sign != 0;
+    if (a & Sign != 0) return a > b;
+    return a < b;
+}
+
+u32 Fpu.smaller(u32 a, u32 b) {
+    u32 flags = when(isSignaling(a) || isSignaling(b), Invalid);
+    if (isNan(a) && isNan(b)) return this.give(NotANumber, flags);
+    if (isNan(a)) return this.give(b, flags);
+    if (isNan(b)) return this.give(a, flags);
+    if (isZero(a) && isZero(b)) return (a | b) & Sign;
+    if (isLess(a, b)) return a;
+    return b;
+}
+
+u32 Fpu.larger(u32 a, u32 b) {
+    u32 flags = when(isSignaling(a) || isSignaling(b), Invalid);
+    if (isNan(a) && isNan(b)) return this.give(NotANumber, flags);
+    if (isNan(a)) return this.give(b, flags);
+    if (isNan(b)) return this.give(a, flags);
+    if (isZero(a) && isZero(b)) return a & b & Sign;
+    if (isLess(b, a)) return a;
+    return b;
+}
+
+u32 Fpu.equal(u32 a, u32 b) {
+    if (isNan(a) || isNan(b)) return this.give(0, when(isSignaling(a) || isSignaling(b), Invalid));
+    return u32(a == b || isZero(a) && isZero(b));
+}
+
+u32 Fpu.less(u32 a, u32 b) {
+    if (isNan(a) || isNan(b)) return this.give(0, Invalid);
+    return u32(isLess(a, b));
+}
+
+u32 Fpu.lessOrEqual(u32 a, u32 b) {
+    if (isNan(a) || isNan(b)) return this.give(0, Invalid);
+    return u32(!isLess(b, a));
+}
+
+// What kind of number a is, one bit of ten, as FCLASS.S gives it.
+u32 classOf(u32 a) {
+    if (isSignaling(a)) return 1 << 8;
+    if (isNan(a)) return 1 << 9;
+    u32 kind = 1;                       // Normal, small, zero; infinite is 0
+    if (isInfinite(a)) kind = 0;
+    else if (isZero(a)) kind = 3;
+    else if (a & Infinity == 0) kind = 2;
+    if (a & Sign == 0) kind = 7 - kind;
+    return 1 << kind;
+}
+
+u32 Fpu.ofSigned(u32 n, u32 mode) {
+    if (n & Sign != 0) return this.rounded(Sign, 0 - n, 0, mode);
+    return this.rounded(0, n, 0, mode);
+}
+
+u32 Fpu.ofUnsigned(u32 n, u32 mode) { return this.rounded(0, n, 0, mode); }
+
+// A whole number of a; one that doesn't fit gives the nearest that does.
+u32 Fpu.toWhole(u32 a, bool signed, u32 mode) {
+    bool negative = (a & Sign) != 0;
+    u32 lowest = when(signed, 0x80000000);      // And of a negative number, without its sign
+    u32 highest = ~lowest;
+    if (isNan(a)) return this.give(highest, Invalid);
+    u32 limit = highest;
+    if (negative) limit = lowest;
+    if (isInfinite(a)) return this.give(limit, Invalid);
+    if (isZero(a)) return 0;
+    (u64 x, s32 e) = parts(a);
+    if (e > 32) return this.give(limit, Invalid);
+    bool lost = false;
+    if (e >= 0) x <<= u32(e);
+    else (x, lost) = roundedShift(x, u32(-e), a & Sign, mode);
+    u32 flags = when(lost, Inexact);
+    if (negative) {
+        if (x > lowest) return this.give(lowest, Invalid);
+        return this.give(0 - u32(x), flags);
+    }
+    if (x > highest) return this.give(highest, Invalid);
+    return this.give(x, flags);
+}

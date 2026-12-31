@@ -1,0 +1,90 @@
+package psim;
+
+// Particle's simulator (Road to Action Tools, 7.3). It works as the Dart one,
+// apps/tools/psim, and says the same; make test-port-psim compares them.
+//
+//   psim.Machine m = psim.Machine.create();
+//   psim.Core core = m.add(0x20000, psim.Standard);
+//   core.load(bytes, 0x100);
+//   core.run(10000000);
+//   m.destroy();
+//
+// core.act has what the instructions do, and fpu.act the arithmetic of the
+// FPU32.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+/// The cores that run together, and what they write.
+pub type Machine {
+    /// The console and psim's own messages. Nothing is shown before a flush.
+    pub ref io.BufWriter out;
+    ref Core cores[];
+}
+
+pub void Machine.destroy() {
+    if (this.cores.exists()) {
+        for (u32 i : 0..this.cores.len) this.cores[i].destroy();
+        this.cores.destroyArray();
+    }
+    if (this.out.exists()) this.out.destroy();
+}
+
+/// A new core with memorySize bytes, a power of two, and what is in has.
+pub Core Machine.add(u32 memorySize, u32 has) {
+    if (!this.out.exists()) this.out = io.BufWriter.create(to: os.std(os.StdOut));
+    if (!this.cores.exists()) this.cores = Core.createArray(0);
+    u32 n = this.cores.len;
+    this.cores.resize(n + 1);
+    this.cores[n] = Core.create(clockKhz: 25000, exitOnReset: true);
+    this.cores[n].out = this.out;
+    this.cores[n].start(memorySize, has);
+    return this.cores[n];
+}
+
+/// Writes how many cycles the core spent at each instruction, one a line:
+/// "0x00000100 1234".
+pub void Core.writeProfile(io.BufWriter to) {
+    if (!this.profile.exists()) return;
+    for (u32 i, u32 n : this.profile) {
+        if (n != 0) to.put($"0x{i * 2:X8} {n}\n");
+    }
+}
+
+// What can be left out, by the name that it has in an option (with - for _)
+// and in a cluster file.
+const u32 Names = 9;
+const string NAMES[Names][16] = {
+    "multiplier", "divider", "pointer_modes", "subword", "shadow_bank", "long_branches", "imm_bextr", "wait_halt", "mbox_receive",
+};
+
+/// What an option --no-NAME leaves out, or 0 when it isn't one.
+pub u32 leftOutBy(string option) {
+    if (!strings.startsWith(option, "--no-")) return 0;
+    string name[] = strings.copy(option, 5, option.len);
+    defer name.destroy();
+    for (u32 i : 0..name.len) {
+        if (name[i] == '_') return 0;
+        if (name[i] == '-') name[i] = '_';
+    }
+    for (u32 i : 0..Names) {
+        if (name.equals(NAMES[i])) return 1 << i;
+    }
+    return 0;
+}
+
+/// The number that text is: decimal, 0x or 0b. False when it isn't one.
+pub (s64, bool) number(string text) {
+    (u32 from, u32 to) = asmtext.trimmed(text[..]);
+    // -0x10 isn't one here
+    if (from + 1 < to && !strings.isDigit(text[from]) && text[from + 1] == '0') {
+        for (u32 i : from + 1..to) {
+            if (!strings.isDigit(text[i])) return (0, false);
+        }
+    }
+    (s64 n, bool ok) = asmtext.number(text[from..to]);
+    return (n, ok);
+}

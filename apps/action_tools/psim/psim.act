@@ -1,0 +1,249 @@
+// psim: Particle's simulator, in Action (Road to Action Tools, 7.3). The work
+// is in lib/tools/psim.
+//
+//   psim [options] PROGRAM.bin
+//
+// It runs the program until it stops, and its exit status says how: the number
+// of the TRAP that ended it (0 or 15), 16 for a mistake in how psim was called,
+// 17 when it ran too long, 18 when it ran out of its memory.
+//
+// Not here yet: clusters (-C), the console's input (--console-input) and the
+// debugger (-d, or no program).
+package main;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/psim";
+
+const u32 WrongCall = 16;
+const u32 RanTooLong = 17;
+
+// What the command line asks for
+string program[1024];
+bool given;                             // There is a program, "" too
+string profile[1024];
+u32 base = 0x100;
+u32 memorySize = 0x20000;
+u32 clockKhz = 25000;
+u32 coreId;
+u64 limit = 10000000;
+u32 has = psim.Standard;
+bool exitOnReset = true;
+bool showRegisters;
+string extraFiles[16][1024];            // --load FILE@ADDRESS
+u32 extraAt[16];
+u32 extras;
+
+string option[1024];
+string value[1024];
+u32 at = 1;                             // The next argument
+
+void fail(string what) { io.err.put($"[ERROR] {what}\n"); }
+
+// The next argument, as this option's value; "" when there is none.
+void takeValue() {
+    value = "";
+    if (at < os.argCount()) _ = os.arg(at, value);
+    at++;
+}
+
+// A number after the last mark in value, which is cut off there. False when it
+// isn't there, or nothing is before it.
+(u32, bool) numberAfter(string mark) {
+    s32 i = strings.lastIndexOf(value, mark);
+    if (i <= 0) return (0, false);
+    string rest[] = strings.copy(value, i + 1, value.len);
+    (s64 n, bool ok) = psim.number(rest);
+    rest.destroy();
+    value[i] = 0;
+    return (n, ok);
+}
+
+// An option with a number, or false and a message.
+(u64, bool) numberOption(s64 lowest, string what) {
+    takeValue();
+    (s64 n, bool ok) = psim.number(value);
+    if (ok && n >= lowest) return (n, true);
+    io.err.put($"[ERROR] {option} needs {what}\n");
+    return (0, false);
+}
+
+// Reads the options. False, and a message, when one is wrong.
+bool readArguments() {
+    while (at < os.argCount()) {
+        _ = os.arg(at, option);
+        at++;
+        u32 without = psim.leftOutBy(option);
+        if (without != 0) has &= ~without;
+        else if (option.equals("-b") || option.equals("--base")) {
+            (u64 n, bool ok) = numberOption(-0x7FFFFFFF, "an address");
+            if (!ok) return false;
+            base = n;
+        } else if (option.equals("--mem-size")) {
+            (u64 n, bool ok) = numberOption(0, "a number");
+            if (!ok) return false;
+            if (n == 0 || n & n - 1 != 0 || n > 0x80000000) {
+                fail("--mem-size must be a power of two");
+                return false;
+            }
+            memorySize = n;
+        } else if (option.equals("--clock-khz") || option.equals("--core-id")) {
+            (u64 n, bool ok) = numberOption(0, "a number");
+            if (!ok) return false;
+            if (option.equals("--core-id")) coreId = n;
+            else clockKhz = n;
+        } else if (option.equals("--max-cycles")) {
+            (u64 n, bool ok) = numberOption(1, "a positive number");
+            if (!ok) return false;
+            limit = n;
+        } else if (option.equals("--profile")) {
+            takeValue();
+            if (value.len == 0) {
+                fail("--profile needs [CORE:]FILE");
+                return false;
+            }
+            profile = value;
+        } else if (option.equals("--core-stats") || option.equals("--core-idle")) {
+            if (!checkCoreOption()) return false;
+        } else if (option.equals("--load")) {
+            if (!readLoad()) return false;
+        } else if (option.equals("--no-exit-on-reset")) exitOnReset = false;
+        else if (option.equals("--registers")) showRegisters = true;
+        else if (option.equals("--load-overlap")) has |= psim.LoadOverlap;
+        else if (option.equals("--wide-fetch")) has |= psim.WideFetch;
+        else if (option.equals("--fpu32")) has |= psim.Xtra | psim.Fpu32;
+        else if (option.equals("--fpu32-fma")) has |= psim.Xtra | psim.Fpu32 | psim.Fpu32Fma;
+        else if (option.equals("--console-keys")) continue;     // For --console-input only
+        else if (option.equals("-d") || option.equals("--debug") || option.equals("-C") || option.equals("--cluster")
+                 || option.equals("--console-input")) {
+            io.err.put($"[ERROR] {option} isn't in this psim yet: use build/tools/psim\n");
+            return false;
+        } else if (option[0] == '-') {
+            io.err.put($"[ERROR] Unknown option: {option}\n");
+            return false;
+        } else {
+            program = option;
+            given = true;
+        }
+    }
+    return true;
+}
+
+// --core-stats CORE:ADDRESS and --core-idle CORE:START-END are for a cluster:
+// here they are only checked.
+bool checkCoreOption() {
+    takeValue();
+    bool ok = true;
+    bool idle = option.equals("--core-idle");
+    if (idle) (_, ok) = numberAfter("-");
+    if (ok) (_, ok) = numberAfter(":");
+    if (ok) return true;
+    if (idle) fail("--core-idle needs CORE:START-END");
+    else fail("--core-stats needs CORE:ADDRESS");
+    return false;
+}
+
+bool readLoad() {
+    takeValue();
+    (u32 to, bool ok) = numberAfter("@");
+    if (!ok) {
+        fail("--load needs FILE@ADDRESS, such as build/hello.prg@0x1000");
+        return false;
+    }
+    if (extras == extraAt.len) {
+        fail("too many --load");
+        return false;
+    }
+    extraFiles[extras] = value;
+    extraAt[extras] = to;
+    extras++;
+    return true;
+}
+
+// Puts a file into the core's memory: how many bytes, or false and a message.
+(u32, bool) load(psim.Core core, string file, u32 address) {
+    os.Info info;
+    Err e = os.stat(file, info);
+    if (e.failed() || info.kind == os.Kind.DIR) {
+        io.err.put($"[ERROR] Binary file not found: {file}\n");
+        return (0, false);
+    }
+    (u8 bytes[], Err why) = io.readFile(file);
+    if (why.failed()) {
+        io.err.put($"[ERROR] Can't read {file}: {why}\n");
+        return (0, false);
+    }
+    defer bytes.destroyArray();
+    core.load(bytes, address);
+    return (bytes.len, true);
+}
+
+bool loadAll(psim.Core core, io.BufWriter out) {
+    (u32 size, bool ok) = load(core, program, base);
+    if (!ok) return false;
+    out.put($"Loaded {size} bytes at 0x{base:X8}. Particle Debugger (p4db) ready.\n");
+    for (u32 i : 0..extras) {
+        (size, ok) = load(core, extraFiles[i], extraAt[i]);
+        if (!ok) return false;
+        out.put($"Loaded {size} bytes at 0x{extraAt[i]:X8} from {extraFiles[i]}.\n");
+    }
+    return true;
+}
+
+// Runs the core to its end, or to the limit. What it writes is shown now and
+// then, not only at the end.
+void run(psim.Core core, io.BufWriter out) {
+    const u64 PIECE = 4000000;
+    while (!core.halted && core.cycles < limit) {
+        u64 until = core.cycles + PIECE;
+        if (until > limit) until = limit;
+        core.run(until);
+        _ = out.flush();
+    }
+}
+
+bool writeProfile(psim.Core core) {
+    (io.BufWriter to, Err e) = io.create(profile);
+    if (e.ok()) {
+        core.writeProfile(to);
+        e = to.flush();
+        to.destroy();
+    }
+    if (e.failed()) io.err.put($"[ERROR] Can't write {profile}: {e}\n");
+    return e.ok();
+}
+
+u32 report(psim.Core core, io.BufWriter out) {
+    if (showRegisters) {
+        for (u32 i : 1..5) out.put($"[SIM] R{i} = 0x{core.r[i]:X8}\n");
+    }
+    out.put($"Simulation completed in {core.cycles} cycles. PC = 0x{core.pc:X8}\n");
+    if (!core.halted) {
+        out.put($"[SIM] Cycle limit ({limit}) reached\n");
+        return RanTooLong;
+    }
+    if (core.code == psim.PcOutOfMemory) out.put("[SIM] PC ran past the end of memory without a trap\n");
+    return core.code;
+}
+
+u32 main() {
+    if (!readArguments()) return WrongCall;
+    if (!given) {
+        fail("the debugger isn't in this psim yet: give a program, or use build/tools/psim");
+        return WrongCall;
+    }
+    psim.Machine m = psim.Machine.create();
+    defer m.destroy();
+    psim.Core core = m.add(memorySize, has);
+    if (!core.exists()) return WrongCall;
+    core.exitOnReset = exitOnReset;
+    core.clockKhz = clockKhz;
+    core.id = coreId;
+    if (profile[0] != 0) core.startProfile();
+    if (!loadAll(core, m.out)) return WrongCall;
+    run(core, m.out);
+    if (profile[0] != 0 && !writeProfile(core)) return WrongCall;
+    return report(core, m.out);
+}

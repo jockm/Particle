@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Compares psim in Action with the Dart one (Road to Action Tools, 7.3).
+
+  port_test.py DART ACTION COMPILER PASM WORK_DIR
+  port_test.py --particleman DART PROGRAM.prg COMPILER PASM WORK_DIR CLUSTER_JSON BOOT_TREE THINSRV
+
+Both must say the same, with the same exit status, the same count of cycles
+and the same profile (the cycles spent at each instruction), for the compiler's
+test programs, the benchmarks, the core's ISA tests, and made-up programs
+(made_up.py), which write all that the core holds. The first form runs both on
+this computer (make test-port-psim). The second runs the Action one under
+ParticleMan, itself in the Dart psim, on fewer programs
+(make test-port-psim-particleman).
+
+One thing is different, and right in the Action one: a byte from 128 on that a
+program writes to the console. The Dart one writes it as UTF-8, in two bytes.
+
+Run it in the project's folder. Standard library only. Exit status 0 when all
+is the same.
+"""
+
+import re
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+import made_up  # noqa: E402
+import porting  # noqa: E402
+from porting import compiled, difference, report  # noqa: E402
+
+PROGRAMS = 1500                 # Made up, of all instructions
+ARITHMETIC = 150                # And of the FPU's: 300 in each
+CYCLES = "3000000"              # A program that needs more is stopped there, by both
+WORKER_CYCLES = 60000           # Under ParticleMan, which is a psim in a psim
+ISA_TESTS = Path("hdl/particle/test/isa")
+FPU_TEST = Path("apps/asm/fpu/fpu32_hw_test.asm")
+
+
+def assembled(pasm, sources, folder):
+    """Assembles the files: the programs, without those that aren't right."""
+    folder.mkdir(parents=True)
+
+    def one(source):
+        out = folder / (source.stem + ".bin")
+        r = subprocess.run([pasm, str(source), "-I", str(source.parent), "-I", ".", "-I", "lib", "-o", str(out)],
+                           capture_output=True, check=False)
+        return out if r.returncode == 0 else None
+
+    with ThreadPoolExecutor() as pool:
+        return [p for p in pool.map(one, sources) if p]
+
+
+def options_of(source):
+    """What an ISA test's core has, from its line `; config: no-divider`."""
+    found = re.search(r"^; config: (.*)", source.read_text(encoding="utf-8"), re.M)
+    known = [o[2:] for o in made_up.ALL_OPTIONS]
+    return ["--" + w for w in found[1].split() if w in known] if found else []
+
+
+def isa_calls(pasm, folder):
+    sources = sorted(p for p in ISA_TESTS.glob("*.asm") if not p.name.startswith("._"))
+    options = {p.stem: options_of(p) for p in sources}
+    calls = [[str(p), *options[p.stem]] for p in assembled(pasm, sources, folder)]
+    if len(calls) < 15:
+        print(f"[FAIL] only {len(calls)} of the ISA tests could be assembled")
+        return None
+    return calls
+
+
+def made(folder, programs, arithmetic):
+    folder.mkdir(parents=True)
+    calls = []
+    for kind, numbers in ((made_up.instructions, programs), (made_up.arithmetic, arithmetic)):
+        for n in numbers:
+            data, options = kind(n)
+            file = folder / f"{kind.__name__}{n}.bin"
+            file.write_bytes(data)
+            calls.append([str(file), *options, "--registers", "--max-cycles", "20000"])
+    return calls
+
+
+def right_bytes(out):
+    """The Dart one's output, with the console's bytes as they were."""
+    try:
+        return out.decode("utf-8").encode("latin-1")
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        return out
+
+
+def run(tool, args, profile, dart):
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([tool, *args, "--profile", str(profile)], capture_output=True, check=False, stdin=subprocess.DEVNULL)
+    got = {"status": b"%d" % r.returncode, "says": right_bytes(r.stdout) if dart else r.stdout, "errors": r.stderr}
+    if profile.is_file():
+        got["profile"] = profile.read_bytes()
+        profile.unlink()
+    return got
+
+
+def compare(want, got):
+    """What differs, as text; empty when nothing does."""
+    return "\n".join(f"{what}:\n{difference(want.get(what, b''), got.get(what, b''))}"
+                     for what in ("status", "errors", "says", "profile") if want.get(what) != got.get(what))
+
+
+def ways(one, two):
+    """Ways to call it, right and wrong."""
+    return [["nowhere.bin"], ["apps"], ["--other", one], ["-x"], [one, two], [two, one], ["-b", "0x200", one], [one, "-b"],
+            [one, "--base", "x"], [one, "-b", "0b1000"], [one, "--max-cycles"], [one, "--max-cycles", "0"],
+            [one, "--max-cycles", "-5"], [one, "--max-cycles", "1"], [one, "--max-cycles", " 0x100 "], [one, "--mem-size", "5000"],
+            [one, "--mem-size", "0"], [one, "--mem-size", "0x400"], [one, "--mem-size", "-1"], [one, "--clock-khz", "many"],
+            [one, "--core-id", "0x"], [one, "--core-id", "3"], [one, "--load"], [one, "--load", two], [one, "--load", two + "@here"],
+            [one, "--load", two + "@0x1000"], [one, "--load", "nowhere.bin@0x1000"], [one, "--load", two + "@4096", "--load", one + "@0x2000"],
+            [one, "--core-stats", "io"], [one, "--core-stats", "io:0x100"], [one, "--core-idle", "io:0x100"],
+            [one, "--core-idle", "io:0x100-0x200"], [one, "--registers"], [one, "--console-keys"], [one, "--no-exit-on-reset"],
+            [one, "--no-pointer_modes"], [one, "--no-"], [one, "--no-dividers"], [""]]
+
+
+def on_this_computer(dart, action, compiler, pasm, work):
+    work = Path(work)
+    shutil.rmtree(work, ignore_errors=True)
+    ours = assembled(pasm, compiled(compiler, work / "compiled") + sorted(Path("apps/bench").glob("[!.]*.asm")), work / "programs")
+    isa = isa_calls(pasm, work / "isa")
+    fpu = assembled(pasm, [FPU_TEST], work / "fpu")
+    if isa is None or len(ours) < 150 or not fpu:
+        print(f"[FAIL] only {len(ours)} programs from the compiler, or an ISA or FPU test is missing")
+        return 1
+    calls = [[str(p), "--registers", "--max-cycles", CYCLES] for p in ours]
+    calls += isa + [[str(fpu[0]), "--fpu32"], [str(fpu[0]), "--fpu32-fma"], [str(fpu[0])]]
+    others = made(work / "made_up", range(PROGRAMS), range(ARITHMETIC))
+    calls += others + ways(str(ours[0]), str(ours[1]))
+    took = [0.0, 0.0]
+
+    def both(job):
+        n, args = job
+        t = time.time()
+        want = run(dart, args, work / "dart" / str(n), True)
+        middle = time.time()
+        got = run(action, args, work / "action" / str(n), False)
+        took[0] += middle - t
+        took[1] += time.time() - middle
+        return args, want, got
+
+    different = []
+    cycles = 0
+    with ThreadPoolExecutor() as pool:
+        for args, want, got in pool.map(both, enumerate(calls)):
+            found = re.search(rb"completed in (\d+) cycles", want["says"])
+            cycles += int(found[1]) if found else 0
+            text = compare(want, got)
+            if text:
+                different.append((" ".join(args), text))
+    status = report(f"{len(ours)} programs from the compiler and the benchmarks, {len(isa)} ISA tests, {len(others)} made up",
+                    different, cycles, "cycles")
+    print(f"The Dart one took {took[0]:.0f} s, the Action one {took[1]:.0f} s")
+    return status
+
+
+def under_particleman(dart, program, compiler, pasm, work, cluster, tree, thinsrv):
+    found = porting.find_thinsrv(thinsrv, "psim")
+    if not isinstance(found, str):
+        return found
+    work = Path(work)
+    shutil.rmtree(work, ignore_errors=True)
+    programs = assembled(pasm, compiled(compiler, work / "compiled"), work / "programs")
+    isa = isa_calls(pasm, work / "isa")
+    if isa is None:
+        return 1
+    # The ISA tests don't end: they stay in a loop
+    calls = [[*c, "--max-cycles", "20000"] for c in isa[::4]] + made(work / "made_up", range(0, 40, 4), range(1))
+    # The compiler's tests that end soon enough
+    for p in programs[::8]:
+        r = subprocess.run([dart, str(p), "--max-cycles", str(WORKER_CYCLES)], capture_output=True, check=False)
+        if r.returncode in (0, 15) and b"[SIM]" in r.stdout:
+            calls.append([str(p), "--registers"])
+    root = porting.particleman_folder(work, tree, [])
+    shutil.copy(program, root / "prog" / "psim.prg")
+    # A command has at most 128 bytes there, so the files get short names
+    (root / "o").mkdir()
+    for n, args in enumerate(calls):
+        shutil.copy(args[0], root / "o" / f"{n}.bin")
+        args[0] = f"o/{n}.bin"
+    commands = [" ".join(["psim", *args, "--profile", f"o/{n}.pro", ">", f"o/{n}.txt", "err>", f"o/{n}.err"])
+                for n, args in enumerate(calls)]
+    calls = [args for args, c in zip(calls, commands) if len(c) < 128]
+    commands = [c for c in commands if len(c) < 128]
+    took = porting.run_under_particleman(work, root, commands, dart, cluster, found)
+    if took is None:
+        return 1
+    different = []
+    cycles = 0
+    tool = str(Path(dart).resolve())
+    for args in calls:
+        out = root / args[0]
+        got = {"says": out.with_suffix(".txt").read_bytes(), "errors": out.with_suffix(".err").read_bytes(),
+               "profile": out.with_suffix(".pro").read_bytes()}
+        r = subprocess.run([tool, *args, "--profile", "o/d.pro"], cwd=root, capture_output=True, check=False)
+        want = {"says": right_bytes(r.stdout), "errors": r.stderr, "profile": (root / "o" / "d.pro").read_bytes()}
+        found = re.search(rb"completed in (\d+) cycles", want["says"])
+        cycles += int(found[1]) if found else 0
+        text = compare(want, got)
+        if text:
+            different.append((" ".join(args), text))
+    return report(f"{len(calls)} programs under ParticleMan, in {took:.0f} s", different, cycles, "cycles")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--particleman"]:
+        sys.exit(under_particleman(*sys.argv[2:]))
+    sys.exit(on_this_computer(*sys.argv[1:]))
