@@ -667,15 +667,16 @@ extension ParticleDeepBuild on ParticleGhzCore {
       fRetHw = (fetchPc.getRange(1, winBits) | fPredSlot.zeroExtend(hwBits)) +
           Const(1, width: hwBits);
       final eTarget = btbPick(btbTarget, idx);
-      // The speculative return stack as it is this cycle: the committed one
-      // in a redirect's cycle (reloaded a cycle after the redirect is
-      // decided, off its path)
+      // Read cRas and ras in parallel so rValid never sits in front of the
+      // 8:1 return-stack mux tree.
+      final cRasPick = btbPick(cRas, cRasTop).named('cRasPick');
+      final sRasPick = btbPick(ras, rasTop).named('sRasPick');
       rasBase = [
         for (var i = 0; i < rasN; i++)
           mux<Logic>(rValid, cRas[i], ras[i]).named('rasBase$i'),
       ];
       rasBaseTop = mux<Logic>(rValid, cRasTop, rasTop).named('rasBaseTop');
-      fPredHw = mux<Logic>(eRet, btbPick(rasBase, rasBaseTop), eTarget)
+      fPredHw = mux<Logic>(eRet, mux<Logic>(rValid, cRasPick, sRasPick), eTarget)
           .named('fPredHw');
       fPredict = (fetchIssue &
               eValid &
@@ -1619,6 +1620,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
       name: 'exFaPtr_reg',
     ).q;
     final valAPtr = pick(exFaPtr, exA).named('valAPtr');
+    // Dedicated kept-hierarchy mirror of exFa for branch condition checks
+    // (isZero/isNeg/isEq -> condMet -> brTaken -> redirectTarget).
+    final exFaBr = ParticleKeepReg(
+      clk, reset, Const(1), exFaPtrD,
+      name: 'exFaBr_reg',
+    ).q;
+    final valABr = pick(exFaBr, exA).named('valABr');
     exFaPtrD <= mux<Logic>(hold, Const(1 << 2, width: 3), srcA.sel);
     final valB = pick(exFb, exB).named('valB');
 
@@ -1795,9 +1803,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
     ].concat();
     final relTarget = [exConstSum, exPc[0]].concat();
     final leaAddr = [exConstSum, exImm16[0]].concat();
-    final isZero = valA.eq(0);
-    final isNeg = valA[31];
-    final isEq = (valA ^ valB).eq(0);
+    final isZero = valABr.eq(0);
+    final isNeg = valABr[31];
+    final isEq = (valABr ^ valB).eq(0);
     final condMet = (exBrCond[0] |
             (exBrCond[1] & isZero) |
             (exBrCond[2] & isNeg) |
@@ -2321,12 +2329,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
           mux<Logic>(cPush & cTopUp.eq(Const(i, width: 3)),
               exLink.getRange(1, winBits), cRas[i]),
       ];
-      // The speculative one: fetch pushes a predicted call's return address
-      // and pops for a predicted return, on the stack as it is this cycle
-      // (rasBase: the committed one when a redirect takes effect)
+      // The speculative one: on rValid, reload cleanly from cRas (no
+      // rValid mux in front of the +1/-1 adders or eq compares); otherwise
+      // push/pop using rasTop directly.
       final sPush = (fPredict & fPredCall).named('rasPush');
       final sPop = (fPredict & fPredRet).named('rasPop');
-      final rasNext = (rasBaseTop + Const(1, width: 3)).named('rasNext');
+      final sTopUp = (rasTop + Const(1, width: 3)).named('rasTopUp');
+      final sTopDn = (rasTop - Const(1, width: 3)).named('rasTopDn');
+      final cTopDn = (cRasTop - Const(1, width: 3)).named('cRasTopDn');
       btbSeq.addAll([
         for (var i = 0; i < btbN; i++)
           If(btbClear, then: [
@@ -2348,11 +2358,15 @@ extension ParticleDeepBuild on ParticleGhzCore {
           ]),
         cRasTop < cTopNext,
         for (var i = 0; i < rasN; i++) cRas[i] < cRasNext[i],
-        rasTop < mux<Logic>(sPush, rasNext,
-            mux<Logic>(sPop, rasBaseTop - Const(1, width: 3), rasBaseTop)),
+        rasTop < mux<Logic>(
+            rValid,
+            mux<Logic>(sPush, cTopUp, mux<Logic>(sPop, cTopDn, cRasTop)),
+            mux<Logic>(sPush, sTopUp, mux<Logic>(sPop, sTopDn, rasTop))),
         for (var i = 0; i < rasN; i++)
           ras[i] < mux<Logic>(
-              sPush & rasNext.eq(Const(i, width: 3)), fRetHw, rasBase[i]),
+              rValid,
+              mux<Logic>(sPush & cTopUp.eq(Const(i, width: 3)), fRetHw, cRas[i]),
+              mux<Logic>(sPush & sTopUp.eq(Const(i, width: 3)), fRetHw, ras[i])),
       ]);
     }
 
