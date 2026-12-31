@@ -88,49 +88,76 @@ char *strncpy(char *dst, const char *src, size_t n) {
     return dst;
 }
 
-/* First-fit free-list allocator with adjacent-block coalescing. */
-#ifndef PARTICLE_HEAP_BYTES
-#define PARTICLE_HEAP_BYTES 16384
-#endif
-
+/* First-fit free-list allocator with adjacent-block coalescing.
+ * On ParticleMan (--type program, compiled with -DPARTICLE_PM_HEAP),
+ * spans from pm_heap_start() up to (pm_tcm_bytes() - 65536). */
 typedef struct HeapBlock {
     size_t size;              /* usable payload bytes (multiple of 4) */
     int free;                 /* 1 if free, 0 if allocated */
     struct HeapBlock *next;   /* next block in heap order */
+    struct HeapBlock *prev;   /* previous block in heap order */
 } HeapBlock;
 
+#ifdef PARTICLE_PM_HEAP
+extern unsigned int pm_heap_start(void);
+extern unsigned int pm_tcm_bytes(void);
+#else
+#ifndef PARTICLE_HEAP_BYTES
+#define PARTICLE_HEAP_BYTES 16384
+#endif
 static unsigned char g_heap[PARTICLE_HEAP_BYTES];
+#endif
+
 static HeapBlock *g_heap_head = NULL;
+static HeapBlock *g_heap_rover = NULL;
 
 static void heap_init(void) {
     if (g_heap_head != NULL) return;
+#ifdef PARTICLE_PM_HEAP
+    unsigned int start = (pm_heap_start() + 3u) & ~3u;
+    unsigned int total = pm_tcm_bytes();
+    unsigned int limit = (total > 65536u) ? (total - 65536u) : total;
+    if (limit <= start + sizeof(HeapBlock) + 16u) return;
+    g_heap_head = (HeapBlock *)start;
+    g_heap_head->size = (limit - start) - sizeof(HeapBlock);
+#else
     g_heap_head = (HeapBlock *)g_heap;
     g_heap_head->size = PARTICLE_HEAP_BYTES - sizeof(HeapBlock);
+#endif
     g_heap_head->free = 1;
     g_heap_head->next = NULL;
+    g_heap_head->prev = NULL;
+    g_heap_rover = g_heap_head;
 }
 
 void *malloc(size_t size) {
     heap_init();
+    if (g_heap_head == NULL) return NULL;
     size_t aligned = (size + 3u) & ~3u;
     if (aligned == 0) aligned = 4;
 
-    HeapBlock *cur = g_heap_head;
-    while (cur != NULL) {
+    HeapBlock *start = g_heap_rover ? g_heap_rover : g_heap_head;
+    HeapBlock *cur = start;
+    do {
         if (cur->free && cur->size >= aligned) {
             if (cur->size >= aligned + sizeof(HeapBlock) + 8u) {
                 HeapBlock *rest = (HeapBlock *)((unsigned char *)cur + sizeof(HeapBlock) + aligned);
                 rest->size = cur->size - aligned - sizeof(HeapBlock);
                 rest->free = 1;
                 rest->next = cur->next;
+                rest->prev = cur;
+                if (rest->next != NULL) rest->next->prev = rest;
                 cur->size = aligned;
                 cur->next = rest;
+                g_heap_rover = rest;
+            } else {
+                g_heap_rover = cur->next ? cur->next : g_heap_head;
             }
             cur->free = 0;
             return (void *)((unsigned char *)cur + sizeof(HeapBlock));
         }
-        cur = cur->next;
-    }
+        cur = cur->next ? cur->next : g_heap_head;
+    } while (cur != start);
     return NULL;
 }
 
@@ -138,16 +165,23 @@ void free(void *ptr) {
     if (ptr == NULL) return;
     HeapBlock *blk = (HeapBlock *)((unsigned char *)ptr - sizeof(HeapBlock));
     blk->free = 1;
-    /* Coalesce adjacent free blocks */
-    HeapBlock *cur = g_heap_head;
-    while (cur != NULL && cur->next != NULL) {
-        if (cur->free && cur->next->free) {
-            cur->size += sizeof(HeapBlock) + cur->next->size;
-            cur->next = cur->next->next;
-        } else {
-            cur = cur->next;
-        }
+    /* O(1) coalesce with next and prev neighbors. */
+    if (blk->next != NULL && blk->next->free) {
+        HeapBlock *nxt = blk->next;
+        if (g_heap_rover == nxt) g_heap_rover = blk;
+        blk->size += sizeof(HeapBlock) + nxt->size;
+        blk->next = nxt->next;
+        if (blk->next != NULL) blk->next->prev = blk;
     }
+    if (blk->prev != NULL && blk->prev->free) {
+        HeapBlock *prv = blk->prev;
+        if (g_heap_rover == blk) g_heap_rover = prv;
+        prv->size += sizeof(HeapBlock) + blk->size;
+        prv->next = blk->next;
+        if (prv->next != NULL) prv->next->prev = prv;
+        blk = prv;
+    }
+    if (g_heap_rover == NULL) g_heap_rover = blk;
 }
 
 void *calloc(size_t count, size_t size) {

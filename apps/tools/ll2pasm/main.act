@@ -297,8 +297,10 @@ u32 findStruct(string name) {
         if (s[at] == ']') at++;
         return (count * elemSize, at);
     }
-    if (s[at] == '{') {
-        at++;
+    if (s[at] == '{' || (s[at] == '<' && s[at + 1] == '{')) {
+        bool packed = (s[at] == '<');
+        if (packed) at += 2;
+        else at += 1;
         u32 total = 0;
         u32 maxAlign = 1;
         while (s[at] != 0 && s[at] != '}') {
@@ -306,19 +308,26 @@ u32 findStruct(string name) {
             at = skipSpaces(s, at);
             if (s[at] == '}') break;
             (u32 fsize, u32 nextAt) = readTypeSize(s, at);
-            u32 fa = fsize;
-            if (fa > 4) fa = 4;
-            if (fa == 3) fa = 4;
-            if (fa == 0) fa = 1;
-            if (fa > maxAlign) maxAlign = fa;
-            total = (total + fa - 1) & (0xFFFFFFFF - (fa - 1));
-            total += fsize;
+            if (packed) {
+                total += fsize;
+            } else {
+                u32 fa = fsize;
+                if (fa > 4) fa = 4;
+                if (fa == 3) fa = 4;
+                if (fa == 0) fa = 1;
+                if (fa > maxAlign) maxAlign = fa;
+                total = (total + fa - 1) & (0xFFFFFFFF - (fa - 1));
+                total += fsize;
+            }
             at = skipSpaces(s, nextAt);
             if (s[at] == ',') at++;
             if (at == prev) at++;
         }
         if (s[at] == '}') at++;
-        total = (total + maxAlign - 1) & (0xFFFFFFFF - (maxAlign - 1));
+        if (packed && s[at] == '>') at++;
+        if (!packed) {
+            total = (total + maxAlign - 1) & (0xFFFFFFFF - (maxAlign - 1));
+        }
         if (total == 0) total = 4;
         return (total, at);
     }
@@ -350,8 +359,10 @@ void parseStructDef(string line) {
     at = readToken(line, at, kw);
     if (kw.equals("type") != 1) return;
     at = skipSpaces(line, at);
-    if (line[at] != '{') return;
-    at++;
+    bool packed = (line[at] == '<' && line[at + 1] == '{');
+    if (line[at] != '{' && !packed) return;
+    if (packed) at += 2;
+    else at += 1;
 
     u32 idx = gStructCount;
     gStructCount++;
@@ -365,12 +376,14 @@ void parseStructDef(string line) {
         at = skipSpaces(line, at);
         if (line[at] == '}') break;
         (u32 fsize, u32 nextAt) = readTypeSize(line, at);
-        u32 fa = fsize;
-        if (fa > 4) fa = 4;
-        if (fa == 3) fa = 4;
-        if (fa == 0) fa = 1;
-        if (fa > maxAlign) maxAlign = fa;
-        offset = (offset + fa - 1) & (0xFFFFFFFF - (fa - 1));
+        if (!packed) {
+            u32 fa = fsize;
+            if (fa > 4) fa = 4;
+            if (fa == 3) fa = 4;
+            if (fa == 0) fa = 1;
+            if (fa > maxAlign) maxAlign = fa;
+            offset = (offset + fa - 1) & (0xFFFFFFFF - (fa - 1));
+        }
         u32 fi = gStructs[idx].fieldCount;
         gStructs[idx].fieldOffsets[fi] = offset;
         gStructs[idx].fieldSizes[fi] = fsize;
@@ -380,7 +393,9 @@ void parseStructDef(string line) {
         if (line[at] == ',') at++;
         if (at == prev) at++;
     }
-    offset = (offset + maxAlign - 1) & (0xFFFFFFFF - (maxAlign - 1));
+    if (!packed) {
+        offset = (offset + maxAlign - 1) & (0xFFFFFFFF - (maxAlign - 1));
+    }
     if (offset == 0) offset = 4;
     gStructs[idx].totalSize = offset;
 }
@@ -400,12 +415,13 @@ u32 skipTypeAndAttrs(string s, u32 at, u32 outSize[]) {
         if (tok.equals("noundef") == 1 || tok.equals("nonnull") == 1 ||
             tok.equals("signext") == 1 || tok.equals("zeroext") == 1 ||
             tok.equals("nocapture") == 1 || tok.equals("readonly") == 1 ||
-            tok.equals("writeonly") == 1 || tok.equals("inbounds") == 1 ||
+            tok.equals("writeonly") == 1 || tok.equals("readnone") == 1 ||
+            tok.equals("inbounds") == 1 || tok.equals("writable") == 1 ||
             tok.equals("nuw") == 1 || tok.equals("nsw") == 1 ||
             tok.equals("exact") == 1 || tok.equals("volatile") == 1 ||
             tok.equals("nofpclass") == 1 || tok.equals("noalias") == 1 ||
             tok.equals("returned") == 1 || tok.equals("unnamed_addr") == 1 ||
-            tok.equals("local_unnamed_addr") == 1) {
+            tok.equals("local_unnamed_addr") == 1 || tok.equals("immarg") == 1) {
             at = afterTok;
             continue;
         }
@@ -414,8 +430,9 @@ u32 skipTypeAndAttrs(string s, u32 at, u32 outSize[]) {
             at = readToken(s, afterTok, num);
             continue;
         }
-        if (tok.equals("dereferenceable") == 1 || tok.equals("range") == 1 ||
-            tok.equals("captures") == 1 || tok.equals("nofpclass") == 1 ||
+        if (tok.equals("dereferenceable") == 1 || tok.equals("dereferenceable_or_null") == 1 ||
+            tok.equals("range") == 1 || tok.equals("captures") == 1 ||
+            tok.equals("initializes") == 1 || tok.equals("nofpclass") == 1 ||
             tok.equals("sret") == 1 || tok.equals("byval") == 1) {
             at = skipSpaces(s, afterTok);
             if (s[at] == '(') {
@@ -1158,14 +1175,36 @@ void emitBlockLabel(strings.Builder b, string funcName, string blockName) {
     b.put(bl);
 }
 
-// Emits phi moves for edge curBlock -> targetBlock.
+// Emits phi moves for edge curBlock -> targetBlock safely (parallel copy semantics).
 void emitPhiMoves(FuncCtx ctx, string targetBlock) {
+    u32 matches[MaxPhis];
+    u32 count = 0;
     for (u32 i : 0..ctx.phiCount) {
         if (ctx.phis[i].block.equals(targetBlock) == 1 &&
             ctx.phis[i].pred.equals(ctx.curBlock) == 1) {
-            emitLoadOperand(ctx, "R11", ctx.phis[i].val);
-            emitStoreSlot(ctx, ctx.phis[i].dst, "R11");
+            if (count < MaxPhis) {
+                matches[count] = i;
+                count++;
+            }
         }
+    }
+    if (count == 0) return;
+    if (count == 1) {
+        u32 idx = matches[0];
+        emitLoadOperand(ctx, "R11", ctx.phis[idx].val);
+        emitStoreSlot(ctx, ctx.phis[idx].dst, "R11");
+        return;
+    }
+    // Buffer all source values on the stack first so swap/chain phis never clobber sources.
+    for (u32 k : 0..count) {
+        u32 idx = matches[k];
+        emitLoadOperand(ctx, "R11", ctx.phis[idx].val);
+        ctx.body.put("    ST32    (--R15), R11\n");
+    }
+    for (u32 k : 0..count) {
+        u32 idx = matches[count - 1 - k];
+        ctx.body.put("    LD32    R11, (R15++)\n");
+        emitStoreSlot(ctx, ctx.phis[idx].dst, "R11");
     }
 }
 
@@ -1251,7 +1290,7 @@ void parseGlobal(string line) {
         return;
     }
     if (line[at] == '[') {
-        // Array initializer: [ptr @.str, ptr null, ...] or [i32 1, i32 2, ...]
+        // Array initializer: [ptr @.str, ptr null, ...], [i32 1, ...], or [%struct.T { ... }, ...]
         globals[gidx].isRawArray = true;
         string lbl[MaxName];
         sanitizeLabel(lbl, globals[gidx].name);
@@ -1267,6 +1306,77 @@ void parseGlobal(string line) {
             at = skipTypeAndAttrs(line, at, eszArr);
             u32 esz = eszArr[0];
             if (esz == 0) esz = 4;
+            at = skipSpaces(line, at);
+            if (line[at] == 'c' && line[at + 1] == '"') {
+                // String element inside array (e.g. [20 x [20 x i8]] [ [20 x i8] c"..." ])
+                at += 2;
+                while (line[at] != 0 && line[at] != '"') {
+                    u8 ch = line[at];
+                    if (ch == '\\') {
+                        u8 hb[1];
+                        if (parseHexByte(line, at + 1, hb)) {
+                            ch = hb[0];
+                            at += 3;
+                        } else {
+                            at++;
+                        }
+                    } else {
+                        at++;
+                    }
+                    gRawInit.put("    .byte ");
+                    putU32(gRawInit, u32(ch));
+                    gRawInit.put("\n");
+                }
+                if (line[at] == '"') at++;
+                at = skipSpaces(line, at);
+                if (line[at] == ',') at++;
+                if (at == prev) at++;
+                continue;
+            }
+            if (line[at] == '{') {
+                // Struct element inside array: { ptr @name, ptr @fn, ... }
+                at++;
+                while (line[at] != 0 && line[at] != '}') {
+                    u32 fprev = at;
+                    at = skipSpaces(line, at);
+                    if (line[at] == '}') break;
+                    u32 fszArr[1];
+                    at = skipTypeAndAttrs(line, at, fszArr);
+                    u32 fsz = fszArr[0];
+                    if (fsz == 0) fsz = 4;
+                    string fvTok[MaxName];
+                    at = readOperand(line, at, fvTok);
+                    if (fsz == 1) gRawInit.put("    .byte ");
+                    else if (fsz == 2) gRawInit.put("    .half ");
+                    else gRawInit.put("    .word ");
+                    if (fvTok[0] == '@') {
+                        string tname[MaxName];
+                        copyFrom(tname, fvTok, 1);
+                        string tlbl[MaxName];
+                        sanitizeLabel(tlbl, tname);
+                        if (tname[0] == '.' || isGlobal(tname)) {
+                            gRawInit.put("_g_");
+                        }
+                        gRawInit.put(tlbl);
+                        gRawInit.put("\n");
+                    } else if (fvTok.equals("null") == 1 || fvTok.equals("zeroinitializer") == 1) {
+                        gRawInit.put("0\n");
+                    } else {
+                        s32 vArr[1];
+                        _ = parseS32(fvTok, vArr);
+                        putU32(gRawInit, u32(vArr[0]));
+                        gRawInit.put("\n");
+                    }
+                    at = skipSpaces(line, at);
+                    if (line[at] == ',') at++;
+                    if (at == fprev) at++;
+                }
+                if (line[at] == '}') at++;
+                at = skipSpaces(line, at);
+                if (line[at] == ',') at++;
+                if (at == prev) at++;
+                continue;
+            }
             string vTok[MaxName];
             at = readOperand(line, at, vTok);
             if (esz == 1) gRawInit.put("    .byte ");
@@ -1315,6 +1425,98 @@ void parseGlobal(string line) {
             at++;
         }
         globals[gidx].strLen = n;
+        return;
+    }
+    if (line[at] == '<' && line[at + 1] == '{') {
+        // Packed struct constant initializer: <{ i32 2, %union.anon { i32 1 }, i8 0, ... }>
+        globals[gidx].isRawArray = true;
+        string lbl[MaxName];
+        sanitizeLabel(lbl, globals[gidx].name);
+        gRawInit.put(".align 4\n_g_");
+        gRawInit.put(lbl);
+        gRawInit.put(":\n");
+        at += 2;
+        while (line[at] != 0 && !(line[at] == '}' && line[at + 1] == '>')) {
+            u32 prev = at;
+            at = skipSpaces(line, at);
+            if (line[at] == '}') break;
+            u32 fszArr[1];
+            at = skipTypeAndAttrs(line, at, fszArr);
+            u32 fsz = fszArr[0];
+            if (fsz == 0) fsz = 4;
+            at = skipSpaces(line, at);
+            if (line[at] == '{') {
+                // Nested union/struct literal, e.g. %union.anon { i32 1 }
+                at++;
+                while (line[at] != 0 && line[at] != '}') {
+                    u32 nprev = at;
+                    at = skipSpaces(line, at);
+                    if (line[at] == '}') break;
+                    u32 nszArr[1];
+                    at = skipTypeAndAttrs(line, at, nszArr);
+                    u32 nsz = nszArr[0];
+                    if (nsz == 0) nsz = 4;
+                    string nvTok[MaxName];
+                    at = readOperand(line, at, nvTok);
+                    if (nsz == 1) gRawInit.put("    .byte ");
+                    else if (nsz == 2) gRawInit.put("    .half ");
+                    else gRawInit.put("    .word ");
+                    if (nvTok[0] == '@') {
+                        string tname[MaxName];
+                        copyFrom(tname, nvTok, 1);
+                        string tlbl[MaxName];
+                        sanitizeLabel(tlbl, tname);
+                        if (tname[0] == '.' || isGlobal(tname)) gRawInit.put("_g_");
+                        gRawInit.put(tlbl);
+                        gRawInit.put("\n");
+                    } else if (nvTok.equals("null") == 1 || nvTok.equals("zeroinitializer") == 1) {
+                        gRawInit.put("0\n");
+                    } else {
+                        s32 vArr[1];
+                        _ = parseS32(nvTok, vArr);
+                        putU32(gRawInit, u32(vArr[0]));
+                        gRawInit.put("\n");
+                    }
+                    at = skipSpaces(line, at);
+                    if (line[at] == ',') at++;
+                    if (at == nprev) at++;
+                }
+                if (line[at] == '}') at++;
+                at = skipSpaces(line, at);
+                if (line[at] == ',') at++;
+                if (at == prev) at++;
+                continue;
+            }
+            string fvTok[MaxName];
+            at = readOperand(line, at, fvTok);
+            if (fvTok.equals("zeroinitializer") == 1) {
+                for (u32 z : 0..fsz) {
+                    gRawInit.put("    .byte 0\n");
+                }
+            } else if (fvTok[0] == '@') {
+                gRawInit.put("    .word ");
+                string tname[MaxName];
+                copyFrom(tname, fvTok, 1);
+                string tlbl[MaxName];
+                sanitizeLabel(tlbl, tname);
+                if (tname[0] == '.' || isGlobal(tname)) gRawInit.put("_g_");
+                gRawInit.put(tlbl);
+                gRawInit.put("\n");
+            } else if (fvTok.equals("null") == 1) {
+                gRawInit.put("    .word 0\n");
+            } else {
+                if (fsz == 1) gRawInit.put("    .byte ");
+                else if (fsz == 2) gRawInit.put("    .half ");
+                else gRawInit.put("    .word ");
+                s32 vArr[1];
+                _ = parseS32(fvTok, vArr);
+                putU32(gRawInit, u32(vArr[0]));
+                gRawInit.put("\n");
+            }
+            at = skipSpaces(line, at);
+            if (line[at] == ',') at++;
+            if (at == prev) at++;
+        }
         return;
     }
     if (line[at] == '{') {
@@ -1422,8 +1624,60 @@ void emitIcmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
 
 void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
     u32 szArr[1];
-    // Skip optional tail/musttail/notail already consumed, skip ret type + attrs
+    // Skip optional calling conventions and return attributes before return type
+    while (true) {
+        u32 saved = at;
+        at = skipSpaces(line, at);
+        string ptok[64];
+        u32 afterTok = readToken(line, at, ptok);
+        if (ptok.equals("fastcc") == 1 || ptok.equals("ccc") == 1 ||
+            ptok.equals("coldcc") == 1 || ptok.equals("tailcc") == 1 ||
+            ptok.equals("swiftcc") == 1 || ptok.equals("zeroext") == 1 ||
+            ptok.equals("signext") == 1 || ptok.equals("noundef") == 1 ||
+            ptok.equals("nonnull") == 1 || ptok.equals("noalias") == 1 ||
+            ptok.equals("inreg") == 1) {
+            at = afterTok;
+            continue;
+        }
+        if (ptok.equals("range") == 1 || ptok.equals("dereferenceable") == 1 ||
+            ptok.equals("nofpclass") == 1) {
+            at = skipSpaces(line, afterTok);
+            if (line[at] == '(') {
+                u32 depth = 0;
+                while (line[at] != 0) {
+                    if (line[at] == '(') depth++;
+                    else if (line[at] == ')') {
+                        depth--;
+                        at++;
+                        if (depth == 0) break;
+                        continue;
+                    }
+                    at++;
+                }
+            }
+            continue;
+        }
+        at = saved;
+        break;
+    }
+    // Skip ret type + attrs
     at = skipTypeAndAttrs(line, at, szArr);
+    // Skip optional vararg function type signature, e.g. i32 (ptr, ptr, ...)
+    at = skipSpaces(line, at);
+    if (line[at] == '(') {
+        u32 depth = 0;
+        while (line[at] != 0) {
+            if (line[at] == '(') depth++;
+            else if (line[at] == ')') {
+                depth--;
+                at++;
+                if (depth == 0) break;
+                continue;
+            }
+            at++;
+        }
+        at = skipSpaces(line, at);
+    }
     string callee[MaxName];
     at = readOperand(line, at, callee);
     at = skipSpaces(line, at);
@@ -2013,6 +2267,9 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
 
     if ((op.equals("zext") == 1 || op.equals("sext") == 1 || op.equals("trunc") == 1 ||
          op.equals("bitcast") == 1 || op.equals("ptrtoint") == 1 || op.equals("inttoptr") == 1) && hasDst) {
+        u32 typeAt = skipSpaces(line, at);
+        bool fromIsI1 = (line[typeAt] == 'i' && line[typeAt + 1] == '1' &&
+                         (line[typeAt + 2] == ' ' || line[typeAt + 2] == '\t'));
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
         u32 fromWidth = szArr[0];
@@ -2027,7 +2284,8 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         if (toWidth == 8 && fromWidth != 8) {
             emitLoadOperand(ctx, "R1", valOp);
             if (op.equals("sext") == 1) {
-                if (fromWidth == 1) ctx.body.put("    SEXT8   R1\n");
+                if (fromIsI1) ctx.body.put("    NEG     R1\n");
+                else if (fromWidth == 1) ctx.body.put("    SEXT8   R1\n");
                 else if (fromWidth == 2) ctx.body.put("    SEXT16  R1\n");
                 ctx.body.put("    LD      R2, R1\n    ASHIFTR R2, 15\n    ASHIFTR R2, 15\n    ASHIFTR R2, 1\n");
             } else {
@@ -2050,7 +2308,8 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         }
         emitLoadOperand(ctx, "R11", valOp);
         if (op.equals("sext") == 1) {
-            if (fromWidth == 1) ctx.body.put("    SEXT8   R11\n");
+            if (fromIsI1) ctx.body.put("    NEG     R11\n");
+            else if (fromWidth == 1) ctx.body.put("    SEXT8   R11\n");
             else if (fromWidth == 2) ctx.body.put("    SEXT16  R11\n");
         } else if (op.equals("trunc") == 1) {
             if (toWidth == 1) {

@@ -19,15 +19,31 @@ int main(void) {
         "print \"SUM=\"; s\n";
 
     int rc = mb_load_string(bas, prog, true);
-    if (rc != MB_FUNC_OK && rc != MB_FUNC_IGNORE) {
-        return 100 + rc;
+    if (rc != MB_FUNC_OK) {
+        int pos = 0;
+        unsigned short row = 0, col = 0;
+        mb_error_e err = mb_get_last_error(bas, 0, &pos, &row, &col);
+        return (rc << 16) | ((int)err << 8) | (pos & 0xFF);
     }
     rc = mb_run(bas, false);
-    if (rc != MB_FUNC_OK && rc != MB_FUNC_IGNORE) {
-        return 200 + rc;
+    if (rc != MB_FUNC_OK) {
+        int pos = 0;
+        unsigned short row = 0, col = 0;
+        mb_error_e err = mb_get_last_error(bas, 0, &pos, &row, &col);
+        return 0x80000000 | (rc << 16) | ((int)err << 8) | (pos & 0xFF);
     }
+
+    mb_value_t val;
+    val.type = MB_DT_NIL;
+    val.value.integer = 0;
+    if (mb_get_value_by_name(bas, NULL, "S", &val) != MB_FUNC_OK) {
+        return 0x70000001;
+    }
+    int got = (val.type == MB_DT_INT) ? (int)val.value.integer
+            : (val.type == MB_DT_REAL) ? (int)val.value.float_point
+            : -999;
 
     mb_close(&bas);
     mb_dispose();
-    return 0;
+    return (got == 55) ? 0 : (0x60000000 | (val.type << 16) | (got & 0xFFFF));
 }

@@ -251,13 +251,13 @@ test-cross-heap: ll2pasm pasm psim
 
 test-cross-basic: ll2pasm pasm psim
 	@mkdir -p $(CROSS_BUILD_DIR) $(PM_BUILD_DIR)
-	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fsigned-char -fno-builtin -O1 -DMB_DISABLE_LOAD_FILE -I third_party/my_basic/core -I lib/c -I lib/c/include -S -emit-llvm third_party/my_basic/core/my_basic.c -o $(CROSS_BUILD_DIR)/my_basic.ll
-	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fsigned-char -O1 -I third_party/my_basic/core -I lib/c -I lib/c/include -S -emit-llvm apps/particleman/prog/basic/main.c -o $(CROSS_BUILD_DIR)/basic_main.ll
-	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/libc.c -o $(CROSS_BUILD_DIR)/basic_libc.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fsigned-char -fno-builtin -O1 -DMB_DISABLE_LOAD_FILE -Dmb_mem_tag_t="unsigned int" -I third_party/my_basic/core -I lib/c -I lib/c/include -S -emit-llvm third_party/my_basic/core/my_basic.c -o $(CROSS_BUILD_DIR)/my_basic.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fsigned-char -O1 -Dmb_mem_tag_t="unsigned int" -I third_party/my_basic/core -I lib/c -I lib/c/include -S -emit-llvm apps/particleman/prog/basic/main.c -o $(CROSS_BUILD_DIR)/basic_main.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -DPARTICLE_PM_HEAP -I lib/c -I lib/c/include -S -emit-llvm lib/c/libc.c -o $(CROSS_BUILD_DIR)/basic_libc.ll
 	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/libm_f32.c -o $(CROSS_BUILD_DIR)/basic_libm.ll
 	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/stdio_pm.c -o $(CROSS_BUILD_DIR)/basic_stdio.ll
 	@sed 's/@\.str/@.bm_str/g; s/@__const\./@.bm_c_/g' $(CROSS_BUILD_DIR)/basic_main.ll > $(CROSS_BUILD_DIR)/basic_combined.ll
-	@sed 's/@\.str/@.mb_str/g; s/@__const\./@.mb_c_/g' $(CROSS_BUILD_DIR)/my_basic.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
+	@sed -e 's/@\.str/@.mb_str/g; s/@__const\./@.mb_c_/g' -e '/load /s/, align [24]/, align 1/g' -e '/store /s/, align [24]/, align 1/g' $(CROSS_BUILD_DIR)/my_basic.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
 	@sed 's/@\.str/@.bl_str/g; s/@__const\./@.bl_c_/g' $(CROSS_BUILD_DIR)/basic_libc.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
 	@sed 's/@\.str/@.bf_str/g; s/@__const\./@.bf_c_/g' $(CROSS_BUILD_DIR)/basic_libm.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
 	@sed 's/@\.str/@.bs_str/g; s/@__const\./@.bs_c_/g' $(CROSS_BUILD_DIR)/basic_stdio.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
@@ -266,5 +266,11 @@ test-cross-basic: ll2pasm pasm psim
 	@$(PYTHON) $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/basic.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/basic.prg
 	@$(PYTHON) $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/basic.prg
 	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/basic.prg
-	@echo "==> [PASS] MY-BASIC (basic.prg) compiled, assembled, sealed, and checked!"
+	@out=$$($(PSIM) --no-exit-on-reset --mem-size 8388608 --load $(CROSS_BUILD_DIR)/basic.prg@$(PM_PROGRAM_BASE) $(PM_STUB_BIN) --max-cycles 20000000 2>&1); rc=$$?; \
+	if [ $$rc -eq 0 ] && echo "$$out" | grep -q "exit 0x00000000"; then \
+		echo "  [PASS] basic.prg ran SUM=55 program (exit 0x00000000)"; \
+	else \
+		echo "  [FAIL] basic.prg run (rc=$$rc)"; echo "$$out" | tail -10; exit 1; \
+	fi
+	@echo "==> [PASS] MY-BASIC (basic.prg) compiled, ran SUM=55, and passed!"
 	@$(DOT_CLEAN_CMD)
