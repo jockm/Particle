@@ -71,7 +71,7 @@ extension _DestroyRules on Checker {
       throw CompileError('cannot destroy the ${_kindWords(k, e)}: only values on the heap are destroyed');
     }
     final placed = k == _Kind.string
-        ? e is StringLitNode || _fixedStringCap(e) != null || _openRow(e) != null
+        ? e is StringLitNode || (e is CallNode || e is VarAccessNode) && _staysForGood(e) || _fixedStringCap(e) != null || _openRow(e) != null
         : k == _Kind.array && !_isHeapValue(e);
     if (placed) {
       throw CompileError("cannot destroy '${_shownPath(e)}': it is not on the heap, so there is nothing to free");

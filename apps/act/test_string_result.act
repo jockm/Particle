@@ -1,0 +1,77 @@
+// A function gives a string that isn't on the heap (AT-783): a literal, a
+// string constant, a row of a table of them, or what another one gives. It
+// stays for as long as the program runs, and nobody can change it.
+package main;
+
+const string NAME = "name";
+const string CODES[3][8] = {"ab", "cde", ""};
+enum Mode { IDLE, RUNNING }
+
+type Code { u32 number; }
+
+string Code.text() { return CODES[this.number]; }
+
+string pick(u32 i) {
+    if (i == 0) return NAME;
+    if (i == 1) return "literal";
+    if (i == 5) return Mode.name(Mode.RUNNING);
+    return CODES[i - 2];
+}
+
+string again(u32 i) { return pick(i); }
+
+inline string small(bool yes) {
+    if (yes) return "yes";
+    return "no";
+}
+
+type Pick = fn(u32) -> string;
+interface Named { string title(); }
+type Dog { u32 age; }
+string Dog.title() { return "dog"; }
+
+u32 lengthOf(string s) { return s.len; }
+u32 bytesOf(u8 b[]) { return b.len; }
+u32 openOf(string s[]) { return s.len; }
+string titleOf(Named n) { return n.title(); }
+
+type Holder { string text[]; ref string parts[2]; }
+
+void main() {
+    if (lengthOf(pick(0)) != 4 || pick(0)[1] != 'a') trap(15);
+    if (pick(1).len != 7 || bytesOf(pick(1)) != 7 || openOf(pick(1)) != 7) trap(15);
+    if (pick(3).len != 3 || pick(3)[2] != 'e') trap(15);
+    if (lengthOf(pick(4)) != 0) trap(15);
+    if (pick(5).len != 7) trap(15);
+    if (again(2)[1] != 'b') trap(15);
+    if (small(true).len != 3 || small(false).len != 2) trap(15);
+    Code c = {number: 1};
+    string copy[8] = c.text();
+    if (copy.len != 3 || copy[0] != 'c') trap(15);
+    copy[0] = 'x';
+    copy = pick(2);
+    if (copy.len != 2 || c.text()[0] != 'c') trap(15);
+    if (bytesOf(c.text()[1..]) != 2) trap(15);
+    Dog d = {age: 3};
+    if (titleOf(d).len != 3) trap(15);
+    Pick f = pick;
+    if (f(3).len != 3) trap(15);
+
+    // A heap string given it has a copy
+    string heap[] = pick(1);
+    heap[0] = 'L';
+    if (pick(1)[0] != 'l' || heap.len != 7) trap(15);
+    heap.destroy();
+    heap = c.text();
+    if (heap.len != 3) trap(15);
+    Holder h = Holder.create(text: again(0));
+    h.text[0] = 'N';
+    h.parts[1] = pick(2);
+    h.parts[1][0] = 'A';
+    if (h.text.len != 4 || NAME[0] != 'n' || CODES[0][0] != 'a') trap(15);
+    h.text.destroy();
+    h.parts[1].destroy();
+    h.destroy();
+    heap.destroy();
+    trap(0);
+}

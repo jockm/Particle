@@ -1058,6 +1058,10 @@ extension _Expressions on CodeGen {
       }
       _genFor(slot.isRef ? null : slot.type, v, 1);
       if (!slot.isRef) _normalizeBool(slot.type, v, 1);
+      if (_copiesIntoSlot(slot, v)) {
+        _checkStoredRef(v, 1);
+        _emitHeapStringCopy();
+      }
       addressInR14(slot.offset);
       _emitStoreTyped(14, 1, slot.type, slot.isRef);
     }
@@ -2061,7 +2065,8 @@ extension _Expressions on CodeGen {
             !arrayDims.containsKey(baseName) &&
             !arrayLens.containsKey(baseName) &&
             (locals.containsKey(baseName) || globals.contains(baseName))) ||
-        _refField(baseExpr)?.isArrayRef == true) {
+        _refField(baseExpr)?.isArrayRef == true ||
+        _isHeapArrayCall(baseExpr)) {
       // A heap array: its length is in the header just below it
       genExpr(baseExpr, targetReg);
       emit('SUB     R$targetReg, 4', 'Point to prefix header');
@@ -2270,6 +2275,9 @@ extension _Expressions on CodeGen {
       if (arg is SliceNode) {
         // Its start is used twice, and its end before it
         final hold = _partsToHold(arg, const [], effects: true);
+        if (_isHeapArrayCall(arg.base) && !heldNodes.contains(arg.base) && !hold.contains(arg.base)) {
+          hold.insert(0, arg.base);
+        }
         if (hold.isNotEmpty) {
           _hold(hold);
           _emitArgValue(arg, pSig, curReg);
@@ -2298,6 +2306,8 @@ extension _Expressions on CodeGen {
           // A heap array held in a field
           genExpr(baseExpr, curReg);
           _checkFieldRef((baseExpr as MemberAccessNode).member, curReg);
+        } else if (_isHeapArrayCall(baseExpr)) {
+          genExpr(baseExpr, curReg);
         } else {
           _emitLvalueAddr(baseExpr, curReg);
         }
@@ -2381,6 +2391,11 @@ extension _Expressions on CodeGen {
           emit('SUB     R${curReg + 1}, 4', 'Point to prefix header');
           emit('LD32    R${curReg + 1}, (R${curReg + 1})',
               "Heap array length for '$argName'");
+        } else if (_isHeapArrayCall(arg)) {
+          genExpr(arg, curReg);
+          emit('LD      R${curReg + 1}, R$curReg');
+          emit('SUB     R${curReg + 1}, 4', 'Point to prefix header');
+          emit('LD32    R${curReg + 1}, (R${curReg + 1})', 'Heap array length');
         } else if (_refField(arg)?.isArrayRef == true) {
           // A heap array held in a field: its address, and the count from
           // the heap header just below it

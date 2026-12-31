@@ -509,7 +509,8 @@ extension _LlvmExpressions on LlvmGen {
             !arrayDims.containsKey(baseName) &&
             !arrayLens.containsKey(baseName) &&
             (locals.containsKey(baseName) || globals.contains(baseName))) ||
-        _refField(baseExpr)?.isArrayRef == true) {
+        _refField(baseExpr)?.isArrayRef == true ||
+        _isHeapArrayCall(baseExpr)) {
       // A heap array: its length is in its header
       final p = _conv(_expr(baseExpr), 'ptr').v;
       return _headerLen(p);
@@ -1090,6 +1091,11 @@ extension _LlvmExpressions on LlvmGen {
       }
       var val = _expr(v);
       if (cleanName(slot.type) == 'bool' && !slot.isRef) val = _fromBool(_truth(val));
+      if (_copiesIntoSlot(slot, v)) {
+        final what = _storedRefName(v);
+        if (what != null) _nullCheck(_conv(val, 'ptr').v, what);
+        val = _V(_heapStringCopy(_conv(val, 'ptr').v), 'ptr');
+      }
       _store(at, val, slot.type, slot.isRef);
     }
   }
@@ -1233,6 +1239,13 @@ extension _LlvmExpressions on LlvmGen {
     }
     if (arg is SliceNode) {
       final baseExpr = arg.base;
+      if (_isHeapArrayCall(baseExpr) && !heldNodes.contains(baseExpr)) {
+        // What a function gives is worked out once
+        _hold([baseExpr]);
+        final v = _openArg(arg, toString: toString);
+        _release([baseExpr]);
+        return v;
+      }
       final baseName = baseExpr.nodeName;
       final (elemT, _) = _getExprType(baseExpr);
       final es = _getElemSize(elemT, false);
@@ -1252,6 +1265,8 @@ extension _LlvmExpressions on LlvmGen {
         // A heap array held in a field
         ptr = _val('load ptr, ptr ${_lvalue(baseExpr).$1}');
         _nullCheck(ptr, "field '${(baseExpr as MemberAccessNode).member}'");
+      } else if (_isHeapArrayCall(baseExpr)) {
+        ptr = _conv(_expr(baseExpr), 'ptr').v;
       } else {
         ptr = _lvalue(baseExpr).$1;
       }
@@ -1292,6 +1307,10 @@ extension _LlvmExpressions on LlvmGen {
         (locals.containsKey(argName) || globals.contains(argName))) {
       final p = _conv(_expr(arg), 'ptr').v;
       _globalRefCheck(arg, p);
+      return (p, _headerLen(p));
+    }
+    if (_isHeapArrayCall(arg)) {
+      final p = _conv(_expr(arg), 'ptr').v;
       return (p, _headerLen(p));
     }
     if (_refField(arg)?.isArrayRef == true) {

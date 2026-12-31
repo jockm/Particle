@@ -21,7 +21,7 @@ void add(strings.Builder to, Messages list) {
     for (Message m : list) {
         to.put(m.line);
         to.put(" ");
-        m.putCode(to);
+        to.put(m.name());
         to.put(": ");
         to.put(m.text);
         to.put("\n");

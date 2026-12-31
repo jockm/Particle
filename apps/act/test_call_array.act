@@ -1,0 +1,60 @@
+// The heap string or array that a function gives, passed on as an open array or
+// a part of one: the function is called once.
+package main;
+
+u32 calls = 0;
+
+type Point { u32 x; u32 y; }
+type Maker { u32 size; }
+
+string[] word() {
+    calls++;
+    string s[] = "abc";
+    return s;
+}
+
+string[] Maker.word() {
+    calls++;
+    string s[] = "abcd";
+    return s;
+}
+
+u32[] numbers() {
+    calls++;
+    u32 a[] = u32.createArray(3);
+    a[2] = 7;
+    return a;
+}
+
+u32[] Maker.numbers() {
+    calls++;
+    return u32.createArray(this.size);
+}
+
+Point[] points() {
+    Point a[] = Point.createArray(2);
+    a[1].y = 5;
+    return a;
+}
+
+ref Point[] references() {
+    ref Point a[] = Point.createArray(4);
+    return a;
+}
+
+u32 bytes(u8 b[]) { return b.len; }
+u32 characters(string s[]) { return s.len; }
+u32 last(u32 a[]) { return a.len * 100 + a[a.len - 1]; }
+u32 second(Point a[]) { return a.len * 100 + a[1].y; }
+u32 count(ref Point a[]) { return a.len; }
+
+void main() {
+    Maker m = {size: 5};
+    if (bytes(word()) != 3 || characters(word()) != 3 || bytes(m.word()) != 4) trap(15);
+    if (bytes(word()[1..]) != 2 || bytes(m.word()[1..3]) != 2) trap(15);
+    if (last(numbers()) != 307 || last(m.numbers()) != 500) trap(15);
+    if (last(numbers()[1..]) != 207 || last(numbers()[2..3]) != 107) trap(15);
+    if (calls != 9) trap(15);
+    if (second(points()) != 205 || count(references()) != 4) trap(15);
+    trap(0);
+}

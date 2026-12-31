@@ -617,7 +617,9 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     if (e is HeapAllocNode || e is HeapArrayAllocNode || e is HeapStringAllocNode) {
       return (_refValid, _ev(e, s));
     }
-    if (e is StringLitNode || _isBuffer(e)) return (_refValid, _ev(e, s));
+    if (e is StringLitNode || _isBuffer(e) || g._kindOf(e) == _Kind.string && g._staysForGood(e)) {
+      return (_refValid, _ev(e, s));
+    }
     if (e is VarAccessNode) {
       if (tracked.contains(e.name)) {
         _valueUse(e.name, s);

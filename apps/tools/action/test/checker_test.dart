@@ -725,6 +725,39 @@ void main() {
         expect(inMain(body), isNull, reason: body);
       }
     });
+    test('a function gives a string that stays: a literal, a constant, a row of a table (AT-783)', () {
+      const names = 'const string A = "ab"; const string T[2][4] = {"x", "y"}; string g[4];\n';
+      expect(checkErrorOf('$names string f(u32 i) { if (i == 0) return A; if (i == 1) return "c"; return T[i]; }\n'
+          'string h() { return f(1); } void main() { string s[] = h(); s.destroy(); }'), isNull);
+      for (final (body, message) in [
+        ('string f() { return g; }', "not the string 'g'"),
+        ('string f(string s) { return s; }', "not the string 's'"),
+        ('string f() { string b[4] = "q"; return b; }', "not the string 'b'"),
+        ('string f() { return 5; }', "the result of 'f' is a string, not the number 5"),
+        ('string f() { return A; } void h() { f()[0] = 1; }', "the string that 'f' gives can't be changed"),
+        ('string f() { return A; } void h() { f().destroy(); }', "the string that 'f' gives can't be changed"),
+        ('string f() { return A; } void h() { string s = f(); s[0] = 1; }', "'s' names a string that can't be changed"),
+        ('void h() { string s = T[1]; s[0] = 1; }', "'s' names a string that can't be changed"),
+        ('(string, u32) f() { return (A, 1); }', "one of several results is a heap string"),
+      ]) {
+        expect(checkErrorOf('$names$body void main() { }'), contains(message), reason: body);
+      }
+    });
+
+    test('create() takes heap strings and heap arrays (AT-784)', () {
+      const type = 'type M { string text[]; u32 xs[]; ref string w[2]; }\n';
+      expect(checkErrorOf('$type void main() { string s[] = "a"; M m = M.create(text: s, xs: u32.createArray(2), w: {"b"}); }'), isNull);
+      for (final (value, message) in [
+        ('text: 5', "'text' is a heap string, not the number 5"),
+        ('xs: u8.createArray(3)', "'xs' is a heap array of 'u32', not an array of 'u8'"),
+        ('xs: "abc"', "'xs' is a heap array of 'u32', not the string"),
+        ('xs: c', "not on the heap"),
+      ]) {
+        expect(checkErrorOf('$type void main() { u32 c[2]; M m = M.create($value); }'), contains(message), reason: value);
+      }
+      expect(checkErrorOf('$type void main() { string s[] = "a"; M m = M.create(text: s); s[0] = 1; }'), contains("'s' was moved"));
+    });
+
     test('a global has its own type where another function has a parameter of its name', () {
       const src = 'type B { u32 n; }\nstring[] B.take() { return string.create(4); }\n'
           'B out;\nvoid fill(string out[]) { out[0] = 0; }\n'

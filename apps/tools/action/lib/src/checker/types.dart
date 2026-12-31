@@ -87,9 +87,9 @@ extension _TypeRules on Checker {
     if (e is CallNode) {
       final (t, isPtr) = _getExprType(e);
       final ct = _ctName(t);
-      if (ct == 'string' && isPtr) return _callResult(e)?.retRefArray ?? false ? _Kind.array : _Kind.string;
-      if (structs.containsKey(ct)) return _Kind.reference;
+      if (ct == 'string') return isPtr && (_callResult(e)?.retRefArray ?? false) ? _Kind.array : _Kind.string;
       if (isPtr) return _Kind.array;
+      if (structs.containsKey(ct)) return _Kind.reference;
       return _kindOfType(ct, false);
     }
     return _Kind.scalar;
@@ -115,7 +115,9 @@ extension _TypeRules on Checker {
   /// string in a buffer of a fixed size needs neither.)
   bool _isHeldString(AstNode arg, bool toString) {
     final base = arg is SliceNode ? arg.base : arg;
-    if (base is CallNode || base is StringLitNode || _kindOf(base) != _Kind.string) return false;
+    if (base is StringLitNode || _kindOf(base) != _Kind.string) return false;
+    // What a function gives is worked out once
+    if (base is CallNode) return true;
     var held = false, fixed = false;
     if (base is VarAccessNode) {
       final n = base.name;
@@ -467,13 +469,18 @@ extension _TypeRules on Checker {
 
   /// True when [e] (a variable or a field) is an array of references.
   bool _isRefArray(AstNode e) =>
-      (e is VarAccessNode && typeOf(e.name).refElems) || _refArrayField(e) != null;
+      (e is VarAccessNode && typeOf(e.name).refElems) ||
+      _refArrayField(e) != null ||
+      e is CallNode && (_callResult(e)?.retRefArray ?? false);
+
+  /// Whether [e] calls a function that gives a heap array.
+  bool _isHeapArrayCall(AstNode e) => e is CallNode && _kindOf(e) == _Kind.array;
 
   /// Size of one element of the array [base] (a variable, field or other
   /// expression) of element type [elemType].
   int _elemSizeOfBase(AstNode base, Object elemType) {
     if (base is VarAccessNode) return _varElemSize(base.name);
-    if (_refArrayField(base) != null) return target.pointerSize;
+    if (_refArrayField(base) != null || base is CallNode && _isRefArray(base)) return target.pointerSize;
     return _getElemSize(elemType, false);
   }
 
@@ -548,6 +555,15 @@ extension _TypeRules on Checker {
     return _holdsHeapString(left) && _isPlacedString(right);
   }
 
+  /// Whether a value given to [slot], a field in `T.create(...)`, is copied
+  /// into a new heap string, as [_copiesIntoHeapString] says for `=`.
+  bool _copiesIntoSlot(_FieldSlot slot, AstNode right) {
+    if (!slot.isHeapString || right is HeapStringAllocNode) return false;
+    if (!slot.isElement) return _isPlacedString(right);
+    if (right is CallNode && _getExprType(right).$2) return false;
+    return !(right is VarAccessNode && _isHeapArrayRef(right.name) && !typeOf(right.name).refElems);
+  }
+
   /// Whether [e] is a variable or a field that holds a heap string.
   bool _holdsHeapString(AstNode e) {
     if (e is MemberAccessNode) {
@@ -566,6 +582,8 @@ extension _TypeRules on Checker {
   /// Whether [e] is a string that is not on the heap, or is a caller's.
   bool _isPlacedString(AstNode e) {
     if (e is StringLitNode) return true;
+    // What a function that gives a `string` gives (AT-783)
+    if (e is CallNode) return _kindOf(e) == _Kind.string && !_getExprType(e).$2;
     if (e is VarAccessNode) {
       return cleanName(typeOf(e.name).name) == 'string' && !typeOf(e.name).refElems && !_holdsHeapString(e);
     }

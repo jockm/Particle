@@ -510,7 +510,7 @@ extension _Interfaces on Checker {
         } else if (n is HeapAllocNode) {
           for (var i = 0; i < n.args.length; i++) {
             final slot = _fieldSlotOrNull(cleanName(n.typeName), n.fieldPaths[i]);
-            if (slot != null && slot.isRef) n.args[i] = keep(n.args[i], slot.type, 'assign');
+            if (slot != null && slot.isRef && !slot.isArray) n.args[i] = keep(n.args[i], slot.type, 'assign');
           }
         }
         return n;
@@ -867,7 +867,7 @@ class _InterfaceLowering {
     if (n is HeapAllocNode) {
       for (var i = n.args.length - 1; i >= 0; i--) {
         final slot = c._fieldSlotOrNull(c.cleanName(n.typeName), n.fieldPaths[i]);
-        if (slot == null || !slot.isRef || !c._isInterface(slot.type)) continue;
+        if (slot == null || !slot.isRef || slot.isArray || !c._isInterface(slot.type)) continue;
         final v = n.args[i];
         final path = n.fieldPaths[i];
         final table = _tableOf(v);

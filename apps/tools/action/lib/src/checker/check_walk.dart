@@ -33,6 +33,7 @@ extension _CheckWalk on Checker {
   void _checkFuncInner(FuncDeclNode func) {
     _globalScope?.restore(this);
     currentFuncName = func.name;
+    _namesConstant.clear();
     _readOnly
       ..clear()
       ..addAll([if (func.name == 'main') for (final p in func.params) p.name]);
@@ -186,6 +187,10 @@ extension _CheckWalk on Checker {
         final (Object? rtName, bool rtPtr) = rt is (Object?, bool) ? rt : (rt, false);
         _rejectZeroReference(rtName, rtPtr, stmt.exprs[i],
             _zeroResultMessage("result ${i + 1} of ${_shownFunc(currentFuncName)}", rtName, rtPtr));
+        if (cleanName(rtName) == 'string' && !rtPtr) {
+          throw CompileError("result ${i + 1} of ${_shownFunc(currentFuncName)} is a string that isn't on the heap; "
+              "one of several results is a heap string, 'string[]'");
+        }
         _checkResultKind(stmt.exprs[i], rtName, rtPtr, "result ${i + 1} of ${_shownFunc(currentFuncName)}");
         _checkConstFits(stmt.exprs[i], rtName, rtPtr,
             "return value ${i + 1} of ${_shownFunc(currentFuncName)}");
@@ -356,6 +361,7 @@ extension _CheckWalk on Checker {
       _checkExpr(init);
       return;
     }
+    _nameConstant(stmt.name, init);
     if (stmt.dimExprs.isEmpty) {
       _checkConstFits(init, cleanName(stmt.typeName), stmt.isPtr, "variable '${stmt.name}'");
     }
@@ -500,6 +506,9 @@ extension _CheckWalk on Checker {
     final ct = cleanName(t);
     final k = _kindOf(v);
     final c = _tryConst(v);
+    if (ct == 'string' && !isPtr && k != _Kind.string && k != _Kind.array) {
+      throw CompileError('$what is a string, not the ${_kindWords(k, v)}');
+    }
     if (c != null) return;
     if (isPtr) {
       final wantString = ct == 'string' && !refArray;
@@ -521,6 +530,16 @@ extension _CheckWalk on Checker {
         throw CompileError("$what is a heap array of '$ct', not of '$vt'");
       }
       return;
+    }
+    if (ct == 'string') {
+      // (A variable that names one could name another by now)
+      if (k == _Kind.string && v is! VarAccessNode && _staysForGood(v)) return;
+      if (v is VarAccessNode && !locals.containsKey(v.name) && _staysForGood(v)) return;
+      if (k == _Kind.string || k == _Kind.array) {
+        throw CompileError("$what is a string that isn't on the heap, so it has to stay when the function returns: "
+            "a literal, a string constant or a row of a table of them, not the ${_kindWords(k, v)}. "
+            "For a heap string, write the result 'string[]'");
+      }
     }
     if (k == _Kind.array || k == _Kind.string) {
       throw CompileError("$what is a $ct, not the ${_kindWords(k, v)}");
@@ -581,6 +600,31 @@ extension _CheckWalk on Checker {
     if (!isPtr && !structs.containsKey(cleanName(t))) return;
     final c = _tryConst(value);
     if (c != null && c.value == BigInt.zero) throw CompileError(message);
+  }
+
+  /// Whether string [e] is there for as long as the program runs, and never
+  /// changes: a literal, a string constant, a row of a constant table, or what
+  /// a function that gives a `string` gives (AT-783).
+  bool _staysForGood(AstNode e) {
+    if (e is StringLitNode || e is ArrayAccessNode && isEnumTable(e.base.nodeName)) return true;
+    if (e is CallNode) return !_getExprType(e).$2;
+    var t = e;
+    while (t is ArrayAccessNode || t is MemberAccessNode) {
+      t = t is ArrayAccessNode ? t.base : (t as MemberAccessNode).expr;
+    }
+    if (t is VarAccessNode && _namesConstant.contains(t.name)) return true;
+    return t is VarAccessNode &&
+        _readOnlyGlobals.contains(t.name) &&
+        !locals.containsKey(t.name) &&
+        !boundAddrs.containsKey(t.name);
+  }
+
+  /// Notes that variable [name] is given [value]: a string without a size or
+  /// brackets then names the same string.
+  void _nameConstant(String name, AstNode value) {
+    final t = typeOf(name);
+    if (cleanName(t.name) != 'string' || t.isPtr || t.refElems || _kindOf(value) != _Kind.string) return;
+    if (locals.containsKey(name) && _staysForGood(value)) _namesConstant.add(name);
   }
 
   /// How [k] is described in messages.
@@ -1164,6 +1208,7 @@ extension _CheckWalk on Checker {
       _checkArrayElem(left, isWrite: true);
     } else if (left is VarAccessNode) {
       final name = left.name;
+      _nameConstant(name, right);
       _checkArrayKinds(typeOf(name).refElems, right, name);
       if (right is HeapAllocNode || right is HeapArrayAllocNode || right is HeapStringAllocNode) {
         affineState[name] = 'VALID';
@@ -1668,11 +1713,18 @@ extension _CheckWalk on Checker {
       t = t is ArrayAccessNode ? t.base : (t as MemberAccessNode).expr;
     }
     if (t is StringLitNode) throw CompileError("a string written in place can't be changed");
+    if (t is CallNode && _kindOf(t) == _Kind.string && _staysForGood(t)) {
+      throw CompileError("the string that ${_shownFunc(_calleeName(t) ?? t.name)} gives can't be changed");
+    }
     if (t is VarAccessNode &&
         _readOnlyGlobals.contains(t.name) &&
         !locals.containsKey(t.name) &&
         !boundAddrs.containsKey(t.name)) {
       throw CompileError("'${t.name}' is a constant; its values cannot be changed");
+    }
+    if (t is VarAccessNode && _namesConstant.contains(t.name)) {
+      throw CompileError("'${sourceName(t.name)}' names a string that can't be changed; for a copy, write "
+          "'string ${sourceName(t.name)}[] = ...' or give it a size");
     }
     if (t is VarAccessNode && _readOnly.contains(t.name) && locals.containsKey(t.name)) {
       throw CompileError(

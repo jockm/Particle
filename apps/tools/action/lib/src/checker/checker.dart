@@ -278,6 +278,10 @@ class Checker {
   /// Variables that cannot be written: `main`'s command line.
   final Set<String> _readOnly = {};
 
+  /// The string variables of this function without a size or brackets
+  /// (`string s = CODES[i];`) that name a string that can't be changed.
+  final Set<String> _namesConstant = {};
+
   /// The parameters (by index) each function writes through (see
   /// readonly.dart).
   final Map<String, Set<int>> _writtenParams = {};
