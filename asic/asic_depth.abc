@@ -3,6 +3,7 @@ strash
 ifraig
 dch -f
 map -D 100
+cleanup
 buffer
 upsize -D 100
 dnsize -D 100
