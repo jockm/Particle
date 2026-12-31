@@ -244,12 +244,13 @@ void main() {
       expect(top.output('hitValid').value.toInt(), equals(0));
       expect(top.output('missAddr').value.toInt(), equals(5));
 
-      // 2. Refill addr 5 with 0xDEADBEEF.
+      // 2. Refill addr 5 with 0xDEADBEEF (+1 cycle for rfBankOhQ register).
       fv.put(1);
       fa.put(5);
       fd.put(0xDEADBEEF);
       await _step(clk);
       fv.put(0);
+      await _step(clk);
 
       // 3. Read addr 5 -> hit in 3 cycles.
       rv.put(1);

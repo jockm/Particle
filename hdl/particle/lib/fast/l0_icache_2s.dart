@@ -106,6 +106,17 @@ class L0Icache2s extends Module {
     final subIdx = s0Idx.getRange(0, subBits);
     final bankSel = s0Idx.getRange(subBits, idxBits);
 
+    // Registered refill pipeline (4-way one-hot bank select cuts refillAddr
+    // fanout across 2,048 L0 data FF enables by 4x: fixes the -0.23 ns path
+    // on IHP SG13G2 601.79 MHz post-P&R).
+    final rfValidQ = Logic(name: 'rfValidQ');
+    final rfBankOhQ = [for (var b = 0; b < 4; b++) Logic(name: 'rfBankOhQ$b')];
+    final rfSubIdxQ = Logic(name: 'rfSubIdxQ', width: subBits);
+    final rfTagQ = Logic(name: 'rfTagQ', width: tagBits);
+    final rfDataQ = Logic(name: 'rfDataQ', width: 32);
+    final rfBankSel = rfIdx.getRange(subBits, idxBits);
+    final rfSubSel = rfIdx.getRange(0, subBits);
+
     // Stage 1a: per-bank lookup (registered!) -> 4-to-1 final select in Stage 1b
     final bValidQ = [for (var b = 0; b < 4; b++) Logic(name: 'bValidQ$b')];
     final bTagEqQ = [for (var b = 0; b < 4; b++) Logic(name: 'bTagEqQ$b')];
@@ -165,6 +176,14 @@ class L0Icache2s extends Module {
         bDataQ[b] < bData[b],
       ],
 
+      // Registered refill stage (4-way one-hot bank select).
+      rfValidQ < refillValid,
+      for (var b = 0; b < 4; b++)
+        rfBankOhQ[b] < (refillValid & rfBankSel.eq(Const(b, width: 2))),
+      rfSubIdxQ < rfSubSel,
+      rfTagQ < rfTag,
+      rfDataQ < refillData,
+
       // Stage 1b outputs
       hitValidQ < isHit,
       hitDataQ < entryData,
@@ -175,10 +194,13 @@ class L0Icache2s extends Module {
       missWMaskQ < s1WMaskQ,
     ];
 
-    // Coherent invalidation on write request (from registered s0*) and refill.
+    // Coherent invalidation on write request (from registered s0*) and refill
+    // (gated by per-bank rfBankOhQ[b] so fanout stays shallow).
     for (var i = 0; i < words; i++) {
+      final b = i ~/ bankWords;
+      final slot = i % bankWords;
       final invMatch = (s0ValidQ & s0WeQ & s0Idx.eq(Const(i, width: idxBits)));
-      final fillMatch = (refillValid & rfIdx.eq(Const(i, width: idxBits)));
+      final fillMatch = (rfValidQ & rfBankOhQ[b] & rfSubIdxQ.eq(Const(slot, width: subBits)));
       seq.add(
         If(invMatch, then: [
           validArr[i] < Const(0),
@@ -187,8 +209,8 @@ class L0Icache2s extends Module {
       seq.add(
         If(fillMatch, then: [
           validArr[i] < Const(1),
-          tagArr[i] < rfTag,
-          dataArr[i] < refillData,
+          tagArr[i] < rfTagQ,
+          dataArr[i] < rfDataQ,
         ]),
       );
     }
@@ -208,6 +230,11 @@ class L0Icache2s extends Module {
       for (var b = 0; b < 4; b++) bValidQ[b]: Const(0),
       for (var b = 0; b < 4; b++) bTagEqQ[b]: Const(0),
       for (var b = 0; b < 4; b++) bDataQ[b]: Const(0, width: 32),
+      rfValidQ: Const(0),
+      for (var b = 0; b < 4; b++) rfBankOhQ[b]: Const(0),
+      rfSubIdxQ: Const(0, width: subBits),
+      rfTagQ: Const(0, width: tagBits),
+      rfDataQ: Const(0, width: 32),
       hitValidQ: Const(0),
       hitDataQ: Const(0, width: 32),
       missValidQ: Const(0),

@@ -96,3 +96,9 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **+84.8% faster** than `ParticleDeepCore` (`325.59 MHz`) and **+102.5% (2.02×)** faster than `ParticleGhzCore` (`297.24 MHz`), with **−12.7% smaller area** than `ParticleDeepCore`.
 * **Worst setup path (`−0.23 ns`):** `pendingRefillAddrQ[2] -> l0_icache/d41[8]` (6-bit refill address fanout across 2,048 L0 data FF enables; runtime `973 s` ≈ 16 min).
 * *Caveat:* still missing `JMP`/`RJUMP`/`JTBL`, bit ops, divider, and FIFO/MBOX/traps — adding those under the same `≤ 1.0 ns` gate is next.
+
+### R8 update (+`rfBankOhQ` mirror, `JMP`/`RJUMP`, `SEXT8/16`, `REV32`, bit ops)
+* **`l0_icache_2s.dart`:** added registered 4-way one-hot `rfBankOhQ[3:0]` + `rfSubIdxQ`/`rfTagQ`/`rfDataQ` refill stage (cuts `pendingRefillAddrQ[2]` fanout by 4× to clear the `−0.23 ns` post-P&R path from the `601.79 MHz` build).
+* **`particle_fast_core.dart`:** added `JMP`, `RJUMP`, `SEXT8`, `SEXT16`, `REV32`, `BSET`/`BCLR`/`BINV`/`BGET` (+ `.I4`).
+* **All 12/12 tests passed in 2.0 s** (`fast_blocks_test`, `fast_blocks2_test`, `fast_d1_test`, `fast_core_smoke/isa/mem/ctrl`, `fast_top_test`).
+* **Full-chip `asic-depth` (IHP SG13G2):** **`1.250 ns`** (~520 MHz rough); zero L0/SRAM/misc/mul/shift/KS paths in top 10 — all 10/10 are `opQ[0] -> rawBQ[22..30]`.

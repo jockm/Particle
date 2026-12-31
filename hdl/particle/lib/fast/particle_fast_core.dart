@@ -193,6 +193,23 @@ class ParticleFastCore extends Module {
       Const(2, width: 2),
       mux<Logic>(isLd16 | isSt16, Const(1, width: 2), Const(0, width: 2)),
     );
+    final isJmp = opQ.eq(Const(ParticleOpcodes.jmp, width: 8));
+    final isRjump = opQ.eq(Const(ParticleOpcodes.rjump, width: 8));
+    final isJmpAny = isJmp | isRjump;
+    final isSext8 = opQ.eq(Const(ParticleOpcodes.sext8, width: 8));
+    final isSext16 = opQ.eq(Const(ParticleOpcodes.sext16, width: 8));
+    final isRev32 = opQ.eq(Const(ParticleOpcodes.rev32, width: 8));
+    final isBset = opQ.eq(Const(ParticleOpcodes.bset, width: 8));
+    final isBclr = opQ.eq(Const(ParticleOpcodes.bclr, width: 8));
+    final isBinv = opQ.eq(Const(ParticleOpcodes.binv, width: 8));
+    final isBget = opQ.eq(Const(ParticleOpcodes.bget, width: 8));
+    final isBsetI4 = opQ.eq(Const(ParticleOpcodes.bsetImm4, width: 8));
+    final isBclrI4 = opQ.eq(Const(ParticleOpcodes.bclrImm4, width: 8));
+    final isBinvI4 = opQ.eq(Const(ParticleOpcodes.binvImm4, width: 8));
+    final isBgetI4 = opQ.eq(Const(ParticleOpcodes.bgetImm4, width: 8));
+    final isBitImm4 = isBsetI4 | isBclrI4 | isBinvI4 | isBgetI4;
+    final isBitAny = isBset | isBclr | isBinv | isBget | isBitImm4;
+    final isMiscUnary = isSext8 | isSext16 | isRev32 | isBitAny | isRjump;
     final isHalt = opQ.eq(Const(ParticleOpcodes.haltOp, width: 8));
 
     final imm4Z = rlQ.zeroExtend(32);
@@ -227,6 +244,13 @@ class ParticleFastCore extends Module {
     final cmpOpQ = Logic(name: 'cmpOpQ', width: 3); // 0=LTU,1=LTS,2=EQ,3=NE,4=LEU,5=LES
     final isCmpQ = Logic(name: 'isCmpQ');
     final isTwoWordQ = Logic(name: 'isTwoWordQ');
+    final isJmpQ = Logic(name: 'isJmpQ');
+    final isMiscQ = Logic(name: 'isMiscQ');
+    final miscResQ = Logic(name: 'miscResQ', width: 32);
+    final miscValQ = Logic(name: 'miscValQ', width: 32);
+    final miscSelQ = Logic(name: 'miscSelQ', width: 3); // 0=SEXT8,1=SEXT16,2=REV32,3=BIT,4=LINK
+    final bitIdxQ = Logic(name: 'bitIdxQ', width: 5);
+    final bitOpQ = Logic(name: 'bitOpQ', width: 2); // 0=SET,1=CLR,2=INV,3=GET
     final cmpSignedDiffQ = Logic(name: 'cmpSignedDiffQ');
     final cmpASignQ = Logic(name: 'cmpASignQ');
     // Pure-FF data memory request state.
@@ -371,7 +395,6 @@ class ParticleFastCore extends Module {
       [imm8Q, Const(0)].concat().zeroExtend(pcWidth),
     );
     final brBNext = mux<Logic>(isBrBack, ~brOff, brOff);
-    final pcPlus2 = pcQ + Const(2, width: pcWidth);
     final pcPlus4 = pcQ + Const(4, width: pcWidth);
     final brAdd = KsSplit32Pipe(
       clk: clk,
@@ -410,11 +433,53 @@ class ParticleFastCore extends Module {
     cmpOpNext = mux<Logic>(isSle, Const(4, width: 3), cmpOpNext);
     cmpOpNext = mux<Logic>(isSsle, Const(5, width: 3), cmpOpNext);
 
-    // Write destination register: R14 for imm8/negImm8, else rrQ.
+    // Byte-reverse helper for REV32.
+    final rev32Val = [
+      miscValQ.getRange(0, 8),
+      miscValQ.getRange(8, 16),
+      miscValQ.getRange(16, 24),
+      miscValQ.getRange(24, 32),
+    ].concat();
+    final bitMask = [
+      for (var i = 31; i >= 0; i--) bitIdxQ.eq(Const(i, width: 5)),
+    ].concat();
+    final bitGot = (miscValQ & bitMask).or().zeroExtend(32);
+    final bitOut = mux<Logic>(
+      bitOpQ[1],
+      mux<Logic>(bitOpQ[0], bitGot, miscValQ ^ bitMask),
+      mux<Logic>(bitOpQ[0], miscValQ & ~bitMask, miscValQ | bitMask),
+    );
+    final sext8Val = miscValQ.getRange(0, 8).signExtend(32);
+    final sext16Val = miscValQ.getRange(0, 16).signExtend(32);
+    final pcPlus2 = pcQ + Const(2, width: pcWidth);
+    final miscOut = mux<Logic>(
+      miscSelQ[2],
+      pcPlus2,
+      mux<Logic>(
+        miscSelQ[1],
+        mux<Logic>(miscSelQ[0], bitOut, rev32Val),
+        mux<Logic>(miscSelQ[0], sext16Val, sext8Val),
+      ),
+    );
+    Logic miscSelNext = Const(0, width: 3);
+    miscSelNext = mux<Logic>(isSext16, Const(1, width: 3), miscSelNext);
+    miscSelNext = mux<Logic>(isRev32, Const(2, width: 3), miscSelNext);
+    miscSelNext = mux<Logic>(isBitAny, Const(3, width: 3), miscSelNext);
+    miscSelNext = mux<Logic>(isRjump, Const(4, width: 3), miscSelNext);
+    Logic bitOpNext = Const(0, width: 2);
+    bitOpNext = mux<Logic>(isBclr | isBclrI4, Const(1, width: 2), bitOpNext);
+    bitOpNext = mux<Logic>(isBinv | isBinvI4, Const(2, width: 2), bitOpNext);
+    bitOpNext = mux<Logic>(isBget | isBgetI4, Const(3, width: 2), bitOpNext);
+
+    // Write destination register: R14 for imm8/negImm8, rlQ for RJUMP link, else rrQ.
     final dstReg = mux<Logic>(
-      isImm8 | isNegImm8,
-      Const(14, width: 4),
-      rrQ,
+      isRjump,
+      rlQ,
+      mux<Logic>(
+        isImm8 | isNegImm8,
+        Const(14, width: 4),
+        rrQ,
+      ),
     );
 
     // Subword store align + mask (computed in EXEC from registered regBQ/memSizeQ).
@@ -500,6 +565,13 @@ class ParticleFastCore extends Module {
       cmpOpQ: Const(0, width: 3),
       isCmpQ: Const(0),
       isTwoWordQ: Const(0),
+      isJmpQ: Const(0),
+      isMiscQ: Const(0),
+      miscResQ: Const(0, width: 32),
+      miscValQ: Const(0, width: 32),
+      miscSelQ: Const(0, width: 3),
+      bitIdxQ: Const(0, width: 5),
+      bitOpQ: Const(0, width: 2),
       cmpSignedDiffQ: Const(0),
       cmpASignQ: Const(0),
       shOpQ: Const(0, width: 3),
@@ -581,6 +653,12 @@ class ParticleFastCore extends Module {
             cmpOpQ < cmpOpNext,
             isCmpQ < isCmpAny,
             isTwoWordQ < isTwoWordOp,
+            isJmpQ < isJmpAny,
+            isMiscQ < isMiscUnary,
+            miscValQ < mux<Logic>(isBitAny & ~isBitImm4, rf.rDataA, rf.rDataB),
+            miscSelQ < miscSelNext,
+            bitIdxQ < mux<Logic>(isBitImm4, [Const(0), rlQ].concat(), rf.rDataB.getRange(0, 5)),
+            bitOpQ < bitOpNext,
             cmpSignedDiffQ < (rf.rDataB[31] ^ mux<Logic>(useImm4B, Const(0), rf.rDataA[31])),
             cmpASignQ < rf.rDataB[31],
             shOpQ < shOp,
@@ -612,7 +690,7 @@ class ParticleFastCore extends Module {
             isMemLdQ < isMemLd,
             isMemStQ < isMemSt,
             memSizeQ < memSize,
-            writesAnyQ < (useKs | isShiftAny | isMulAny | isCmpAny | isMemLd | simpleWrites),
+            writesAnyQ < (useKs | isShiftAny | isMulAny | isCmpAny | isMemLd | isMiscUnary | simpleWrites),
             dstRegQ < dstReg,
             isHaltQ < isHalt,
             stateQ < Const(5, width: 3),
@@ -624,7 +702,8 @@ class ParticleFastCore extends Module {
             opBQ < execOpB,
             cinQ < execCin,
             resQ < simpleRes,
-            nextPcQ < mux<Logic>(isTwoWordQ, pcPlus4, pcPlus2),
+            miscResQ < miscOut,
+            nextPcQ < mux<Logic>(isJmpQ, regBQ, mux<Logic>(isTwoWordQ, pcPlus4, pcPlus2)),
             mulWaitQ < isMulQ,
             memWaitQ < isMemQ,
             memIssuedQ < isMemQ,
@@ -677,15 +756,19 @@ class ParticleFastCore extends Module {
                 wbEnQ < Const(1),
                 wbAddrQ < dstRegQ,
                 wbDataQ < mux<Logic>(
-                  isMemLdQ,
-                  memDataQ,
+                  isMiscQ,
+                  miscResQ,
                   mux<Logic>(
-                    isCmpQ,
-                    cmpBit.zeroExtend(32),
+                    isMemLdQ,
+                    memDataQ,
                     mux<Logic>(
-                      useKsQ,
-                      ks.sum,
-                      mux<Logic>(isShiftQ, sh.result, resQ),
+                      isCmpQ,
+                      cmpBit.zeroExtend(32),
+                      mux<Logic>(
+                        useKsQ,
+                        ks.sum,
+                        mux<Logic>(isShiftQ, sh.result, resQ),
+                      ),
                     ),
                   ),
                 ),
