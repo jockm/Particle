@@ -274,3 +274,21 @@ test-cross-basic: ll2pasm pasm psim
 	fi
 	@echo "==> [PASS] MY-BASIC (basic.prg) compiled, ran SUM=55, and passed!"
 	@$(DOT_CLEAN_CMD)
+
+test-cross-f64: ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -S -emit-llvm tests/cross/f64_test.c -o $(CROSS_BUILD_DIR)/f64_test.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -S -emit-llvm lib/c/f64_soft.c -o $(CROSS_BUILD_DIR)/f64_soft.ll
+	@cat $(CROSS_BUILD_DIR)/f64_test.ll $(CROSS_BUILD_DIR)/f64_soft.ll > $(CROSS_BUILD_DIR)/f64_combined.ll
+	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/f64_combined.ll -o $(CROSS_BUILD_DIR)/f64_test.asm --type bare --f64
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/f64_test.asm -I . -o $(CROSS_BUILD_DIR)/f64_test.bin
+	@out=$$($(PSIM) $(CROSS_BUILD_DIR)/f64_test.bin --max-cycles 2000000 2>&1); rc=$$?; \
+	r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
+	got=$$((r1)); \
+	if [ $$rc -eq 0 ] && [ "$$got" -eq 0 ]; then \
+		echo "  [PASS] f64_test (R1=0)"; \
+	else \
+		echo "  [FAIL] f64_test (rc=$$rc, R1=$$r1)"; echo "$$out" | tail -10; exit 1; \
+	fi
+	@echo "==> [PASS] IEEE-754 f64 soft-float test passed."
+	@$(DOT_CLEAN_CMD)

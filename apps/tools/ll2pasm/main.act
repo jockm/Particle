@@ -91,6 +91,7 @@ const u32 FloatHard = 1;
 u32 gFloatMode = FloatSoft;
 bool gUsesFloat = false;
 bool gUsesI64Rt = false;
+bool gUseF64 = false;
 
 // ------------------------------------------------------------------ helpers
 
@@ -436,8 +437,17 @@ u32 skipTypeAndAttrs(string s, u32 at, u32 outSize[]) {
             tok.equals("sret") == 1 || tok.equals("byval") == 1) {
             at = skipSpaces(s, afterTok);
             if (s[at] == '(') {
-                while (s[at] != 0 && s[at] != ')') at++;
-                if (s[at] == ')') at++;
+                u32 depth = 0;
+                while (s[at] != 0) {
+                    if (s[at] == '(') depth++;
+                    else if (s[at] == ')') {
+                        depth--;
+                        at++;
+                        if (depth == 0) break;
+                        continue;
+                    }
+                    at++;
+                }
             }
             continue;
         }
@@ -486,6 +496,7 @@ type FuncCtx {
     PhiEntry phis[MaxPhis];
     u32 phiCount;
     string paramNames[MaxArgs][MaxName];
+    u32 paramSizes[MaxArgs];
     u32 paramCount;
     bool isLargeFunc;
     bool isVararg;
@@ -1064,6 +1075,138 @@ void emitLoadFloatOperand(FuncCtx ctx, string dst, string op) {
     emitLoadOperand(ctx, dst, op);
 }
 
+bool parseDoubleLiteral(string op, u32 outLo[], u32 outHi[]) {
+    if (op.equals("0.000000e+00") == 1 || op.equals("0.0") == 1 || op.equals("0") == 1) {
+        outLo[0] = 0; outHi[0] = 0; return true;
+    }
+    if (op.equals("-0.000000e+00") == 1 || op.equals("-0.0") == 1) {
+        outLo[0] = 0; outHi[0] = 0x80000000; return true;
+    }
+    if (op.equals("1.000000e+00") == 1 || op.equals("1.0") == 1) {
+        outLo[0] = 0; outHi[0] = 0x3FF00000; return true;
+    }
+    if (op.equals("-1.000000e+00") == 1 || op.equals("-1.0") == 1) {
+        outLo[0] = 0; outHi[0] = 0xBFF00000; return true;
+    }
+    if (op.equals("2.000000e+00") == 1 || op.equals("2.0") == 1) {
+        outLo[0] = 0; outHi[0] = 0x40000000; return true;
+    }
+    if (op.equals("5.000000e-01") == 1 || op.equals("0.5") == 1) {
+        outLo[0] = 0; outHi[0] = 0x3FE00000; return true;
+    }
+    if (op.equals("1.000000e+01") == 1 || op.equals("10.0") == 1) {
+        outLo[0] = 0; outHi[0] = 0x40240000; return true;
+    }
+    if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) {
+        u64 val = 0;
+        u32 i = 2;
+        while (op[i] != 0) {
+            u8 c = op[i];
+            u64 d = 0;
+            if (c >= '0' && c <= '9') d = u64(c - '0');
+            else if (c >= 'a' && c <= 'f') d = u64(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') d = u64(c - 'A' + 10);
+            else break;
+            val = (val << 4) | d;
+            i++;
+        }
+        outLo[0] = u32(val & 0xFFFFFFFF);
+        outHi[0] = u32(val >> 32);
+        return true;
+    }
+    u32 fbits[1];
+    if ((strings.indexOf(op, ".") >= 0 || strings.indexOf(op, "e") >= 0 || strings.indexOf(op, "E") >= 0) &&
+        parseDecimalF32Bits(op, fbits)) {
+        // Widen f32 bits to IEEE-754 f64 bits
+        u32 sign = (fbits[0] >> 31) & 1;
+        u32 exp = (fbits[0] >> 23) & 0xFF;
+        u32 frac = fbits[0] & 0x7FFFFF;
+        if (exp == 0 && frac == 0) {
+            outLo[0] = 0; outHi[0] = sign << 31; return true;
+        }
+        if (exp == 0xFF) {
+            outLo[0] = 0;
+            outHi[0] = (sign << 31) | 0x7FF00000;
+            if (frac != 0) outHi[0] = outHi[0] | 0x00080000;
+            return true;
+        }
+        u32 e64 = (exp - 127) + 1023;
+        outHi[0] = (sign << 31) | (e64 << 20) | (frac >> 3);
+        outLo[0] = (frac & 7) << 29;
+        return true;
+    }
+    return false;
+}
+
+void emitLoadF64Operand(FuncCtx ctx, string loReg, string hiReg, string op) {
+    u32 lo[1];
+    u32 hi[1];
+    if (parseDoubleLiteral(op, lo, hi)) {
+        emitLoadImm(ctx.body, loReg, lo[0]);
+        emitLoadImm(ctx.body, hiReg, hi[0]);
+        return;
+    }
+    emitLoadOperand64(ctx, loReg, hiReg, op);
+}
+
+void emitF64BinOp(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
+    emitLoadF64Operand(ctx, "R1", "R2", lhs);
+    emitLoadF64Operand(ctx, "R3", "R4", rhs);
+    if (op.equals("fadd") == 1) ctx.body.put("    LOAD_R14_32 __f64_add\n");
+    else if (op.equals("fsub") == 1) ctx.body.put("    LOAD_R14_32 __f64_sub\n");
+    else if (op.equals("fmul") == 1) ctx.body.put("    LOAD_R14_32 __f64_mul\n");
+    else if (op.equals("fdiv") == 1) ctx.body.put("    LOAD_R14_32 __f64_div\n");
+    ctx.body.put("    JMP     R14, R14\n");
+    emitStoreSlot64(ctx, dst, "R1", "R2");
+}
+
+void emitF64Cmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+    if (pred.equals("true") == 1) {
+        emitLoadImm(ctx.body, "R11", 1);
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+    if (pred.equals("false") == 1) {
+        emitLoadImm(ctx.body, "R11", 0);
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+    emitLoadF64Operand(ctx, "R1", "R2", lhs);
+    emitLoadF64Operand(ctx, "R3", "R4", rhs);
+    ctx.body.put("    LOAD_R14_32 __f64_cmp\n    JMP     R14, R14\n");
+    // R1: -1 (<), 0 (==), 1 (>), 2 (unordered/NaN)
+    if (pred.equals("ord") == 1) {
+        ctx.body.put("    LD      R12, 2\n    SNE     R1, R12\n");
+    } else if (pred.equals("uno") == 1) {
+        ctx.body.put("    LD      R12, 2\n    SEQ     R1, R12\n");
+    } else if (pred.equals("oeq") == 1) {
+        ctx.body.put("    LD      R12, 0\n    SEQ     R1, R12\n");
+    } else if (pred.equals("ueq") == 1) {
+        ctx.body.put("    LD      R12, 0\n    LD      R13, R1\n    SEQ     R13, R12\n    LD      R12, 2\n    SEQ     R1, R12\n    OR      R1, R13\n");
+    } else if (pred.equals("one") == 1) {
+        ctx.body.put("    LD      R12, 0\n    LD      R13, R1\n    SNE     R13, R12\n    LD      R12, 2\n    SNE     R1, R12\n    AND     R1, R13\n");
+    } else if (pred.equals("une") == 1) {
+        ctx.body.put("    LD      R12, 0\n    SNE     R1, R12\n");
+    } else if (pred.equals("olt") == 1) {
+        ctx.body.put("    LD      R12, -1\n    SEQ     R1, R12\n");
+    } else if (pred.equals("ult") == 1) {
+        ctx.body.put("    LD      R12, -1\n    LD      R13, R1\n    SEQ     R13, R12\n    LD      R12, 2\n    SEQ     R1, R12\n    OR      R1, R13\n");
+    } else if (pred.equals("ole") == 1) {
+        ctx.body.put("    LD      R12, 1\n    SSLT    R1, R12\n");
+    } else if (pred.equals("ule") == 1) {
+        ctx.body.put("    LD      R12, 1\n    SNE     R1, R12\n");
+    } else if (pred.equals("ogt") == 1) {
+        ctx.body.put("    LD      R12, 1\n    SEQ     R1, R12\n");
+    } else if (pred.equals("ugt") == 1) {
+        ctx.body.put("    LD      R12, 1\n    LD      R13, R1\n    SEQ     R13, R12\n    LD      R12, 2\n    SEQ     R1, R12\n    OR      R1, R13\n");
+    } else if (pred.equals("oge") == 1) {
+        ctx.body.put("    LD      R12, 2\n    LD      R13, R1\n    SNE     R13, R12\n    LD      R12, -1\n    SNE     R1, R12\n    AND     R1, R13\n");
+    } else if (pred.equals("uge") == 1) {
+        ctx.body.put("    LD      R12, -1\n    SNE     R1, R12\n");
+    }
+    emitStoreSlot(ctx, dst, "R1");
+}
+
 void emitF32BinOp(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
     gUsesFloat = true;
     emitLoadFloatOperand(ctx, "R1", lhs);
@@ -1193,20 +1336,40 @@ void emitPhiMoves(FuncCtx ctx, string targetBlock) {
     if (count == 0) return;
     if (count == 1) {
         u32 idx = matches[0];
-        emitLoadOperand(ctx, "R11", ctx.phis[idx].val);
-        emitStoreSlot(ctx, ctx.phis[idx].dst, "R11");
+        u32 dstIdx = ctx.findSlot(ctx.phis[idx].dst);
+        if (dstIdx != 0xFFFFFFFF && ctx.slots[dstIdx].size == 8) {
+            if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", ctx.phis[idx].val);
+            else emitLoadOperand64(ctx, "R11", "R12", ctx.phis[idx].val);
+            emitStoreSlot64(ctx, ctx.phis[idx].dst, "R11", "R12");
+        } else {
+            emitLoadOperand(ctx, "R11", ctx.phis[idx].val);
+            emitStoreSlot(ctx, ctx.phis[idx].dst, "R11");
+        }
         return;
     }
     // Buffer all source values on the stack first so swap/chain phis never clobber sources.
     for (u32 k : 0..count) {
         u32 idx = matches[k];
-        emitLoadOperand(ctx, "R11", ctx.phis[idx].val);
-        ctx.body.put("    ST32    (--R15), R11\n");
+        u32 dstIdx = ctx.findSlot(ctx.phis[idx].dst);
+        if (dstIdx != 0xFFFFFFFF && ctx.slots[dstIdx].size == 8) {
+            if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", ctx.phis[idx].val);
+            else emitLoadOperand64(ctx, "R11", "R12", ctx.phis[idx].val);
+            ctx.body.put("    ST32    (--R15), R12\n    ST32    (--R15), R11\n");
+        } else {
+            emitLoadOperand(ctx, "R11", ctx.phis[idx].val);
+            ctx.body.put("    ST32    (--R15), R11\n");
+        }
     }
     for (u32 k : 0..count) {
         u32 idx = matches[count - 1 - k];
-        ctx.body.put("    LD32    R11, (R15++)\n");
-        emitStoreSlot(ctx, ctx.phis[idx].dst, "R11");
+        u32 dstIdx = ctx.findSlot(ctx.phis[idx].dst);
+        if (dstIdx != 0xFFFFFFFF && ctx.slots[dstIdx].size == 8) {
+            ctx.body.put("    LD32    R11, (R15++)\n    LD32    R12, (R15++)\n");
+            emitStoreSlot64(ctx, ctx.phis[idx].dst, "R11", "R12");
+        } else {
+            ctx.body.put("    LD32    R11, (R15++)\n");
+            emitStoreSlot(ctx, ctx.phis[idx].dst, "R11");
+        }
     }
 }
 
@@ -1667,6 +1830,7 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
     }
     // Skip ret type + attrs
     at = skipTypeAndAttrs(line, at, szArr);
+    u32 retSize = szArr[0];
     // Skip optional vararg function type signature, e.g. i32 (ptr, ptr, ...)
     at = skipSpaces(line, at);
     if (line[at] == '(') {
@@ -1691,12 +1855,14 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
 
     // Parse args with progress guard
     string argOps[MaxArgs][MaxName];
+    u32 argSizes[MaxArgs];
     u32 argCount = 0;
     while (line[at] != 0 && line[at] != ')') {
         u32 prev = at;
         at = skipSpaces(line, at);
         if (line[at] == ')') break;
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 asz = szArr[0];
         if (argCount < MaxArgs) {
             if (startsWithAt(line, at, "ptrtoint")) {
                 string pkw[32];
@@ -1705,11 +1871,13 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
                 if (line[at] == '(') at++;
                 at = skipTypeAndAttrs(line, at, szArr);
                 at = readOperand(line, at, argOps[argCount]);
+                asz = 4;
                 while (line[at] != 0 && line[at] != ')') at++;
                 if (line[at] == ')') at++;
             } else {
                 at = readOperand(line, at, argOps[argCount]);
             }
+            argSizes[argCount] = asz;
             argCount++;
         } else {
             string discard[MaxName];
@@ -1751,6 +1919,12 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
 
     // Lower @llvm.experimental.constrained.sitofp.*(val, rm, exc)
     if (startsWithAt(callee, 0, "@llvm.experimental.constrained.sitofp.") && argCount >= 1 && hasDst) {
+        if (gUseF64 && strings.indexOf(callee, ".f64.") >= 0) {
+            emitLoadOperand(ctx, "R1", argOps[0]);
+            ctx.body.put("    LOAD_R14_32 __f64_from_s32\n    JMP     R14, R14\n");
+            emitStoreSlot64(ctx, dst, "R1", "R2");
+            return;
+        }
         gUsesFloat = true;
         emitLoadOperand(ctx, "R1", argOps[0]);
         if (gFloatMode == FloatHard) {
@@ -1893,6 +2067,25 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         return;
     }
 
+    // Inline @llvm.fshl.i64(hi, lo, shift) -> (hi << shift) | (lo >> (64 - shift))
+    if (startsWithAt(callee, 0, "@llvm.fshl.i64") && argCount >= 3 && hasDst) {
+        gUsesI64Rt = true;
+        // Compute hi << shift
+        emitLoadOperand64(ctx, "R1", "R2", argOps[0]);
+        emitLoadOperand(ctx, "R3", argOps[2]);
+        ctx.body.put("    LOAD_R14_32 __ll_shl64\n    JMP     R14, R14\n");
+        ctx.body.put("    ST32    (--R15), R2\n    ST32    (--R15), R1\n");
+        // Compute lo >> (64 - shift)
+        emitLoadOperand64(ctx, "R1", "R2", argOps[1]);
+        emitLoadOperand(ctx, "R11", argOps[2]);
+        ctx.body.put("    LDI     R3, 64\n    SUB     R3, R11\n");
+        ctx.body.put("    LOAD_R14_32 __ll_lshr64\n    JMP     R14, R14\n");
+        ctx.body.put("    LD32    R11, (R15++)\n    LD32    R12, (R15++)\n");
+        ctx.body.put("    OR      R1, R11\n    OR      R2, R12\n");
+        emitStoreSlot64(ctx, dst, "R1", "R2");
+        return;
+    }
+
     // Inline @llvm.ctlz.i32(val, is_zero_poison)
     if (startsWithAt(callee, 0, "@llvm.ctlz.") && argCount >= 1 && hasDst) {
         emitLoadOperand(ctx, "R12", argOps[0]);
@@ -1930,25 +2123,53 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         return;
     }
 
-    // Push stack args (index >= 4) right-to-left
-    u32 stackArgs = 0;
-    if (argCount > 4) {
-        stackArgs = argCount - 4;
-        for (u32 k : 0..stackArgs) {
+    // Flatten args into word positions (64-bit args consume 2 consecutive words)
+    u32 wordPos[MaxArgs];
+    u32 totalWords = 0;
+    for (u32 i : 0..argCount) {
+        if (argSizes[i] == 8 && totalWords < 4 && totalWords + 2 > 4) {
+            totalWords = 4; // 64-bit arg doesn't split across reg/stack
+        }
+        wordPos[i] = totalWords;
+        if (argSizes[i] == 8) totalWords += 2;
+        else totalWords += 1;
+    }
+
+    // Push stack words right-to-left (wordPos >= 4)
+    u32 stackWords = 0;
+    if (totalWords > 4) {
+        stackWords = totalWords - 4;
+        for (u32 k : 0..argCount) {
             u32 idx = argCount - 1 - k;
-            emitLoadOperand(ctx, "R11", argOps[idx]);
-            ctx.body.put("    ST32    (--R15), R11\n");
+            if (wordPos[idx] < 4) continue;
+            if (argSizes[idx] == 8) {
+                if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", argOps[idx]);
+                else emitLoadOperand64(ctx, "R11", "R12", argOps[idx]);
+                ctx.body.put("    ST32    (--R15), R12\n    ST32    (--R15), R11\n");
+            } else {
+                emitLoadOperand(ctx, "R11", argOps[idx]);
+                ctx.body.put("    ST32    (--R15), R11\n");
+            }
         }
     }
 
-    // Load register args (0..3 -> R1..R4)
-    u32 regArgs = argCount;
-    if (regArgs > 4) regArgs = 4;
-    for (u32 i : 0..regArgs) {
-        emitLoadOperand(ctx, "R11", argOps[i]);
-        ctx.body.put("    LD      R");
-        putU32(ctx.body, i + 1);
-        ctx.body.put(", R11\n");
+    // Load register words (wordPos < 4 -> R1..R4)
+    for (u32 i : 0..argCount) {
+        if (wordPos[i] >= 4) continue;
+        if (argSizes[i] == 8) {
+            if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", argOps[i]);
+            else emitLoadOperand64(ctx, "R11", "R12", argOps[i]);
+            ctx.body.put("    LD      R");
+            putU32(ctx.body, wordPos[i] + 1);
+            ctx.body.put(", R11\n    LD      R");
+            putU32(ctx.body, wordPos[i] + 2);
+            ctx.body.put(", R12\n");
+        } else {
+            emitLoadOperand(ctx, "R11", argOps[i]);
+            ctx.body.put("    LD      R");
+            putU32(ctx.body, wordPos[i] + 1);
+            ctx.body.put(", R11\n");
+        }
     }
 
     if (callee[0] == '@') {
@@ -1970,12 +2191,13 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         ctx.body.put("    JMP     R14, R14\n");
     }
 
-    if (stackArgs > 0) {
-        emitAddImm(ctx.body, "R15", stackArgs * 4);
+    if (stackWords > 0) {
+        emitAddImm(ctx.body, "R15", stackWords * 4);
     }
 
     if (hasDst) {
-        emitStoreSlot(ctx, dst, "R1");
+        if (retSize == 8) emitStoreSlot64(ctx, dst, "R1", "R2");
+        else emitStoreSlot(ctx, dst, "R1");
     }
 }
 
@@ -2141,7 +2363,8 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
         if (width == 8) {
-            emitLoadOperand64(ctx, "R1", "R2", valOp);
+            if (gUseF64) emitLoadF64Operand(ctx, "R1", "R2", valOp);
+            else emitLoadOperand64(ctx, "R1", "R2", valOp);
             emitLoadPtrExpr(ctx, "R12", line, at);
             ctx.body.put("    ST32    (R12), R1\n    ADD     R12, 4\n    ST32    (R12), R2\n");
             return;
@@ -2182,7 +2405,8 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         string maybeMod[32];
         u32 saved = at;
         u32 afterMod = readToken(line, at, maybeMod);
-        while (maybeMod.equals("nuw") == 1 || maybeMod.equals("nsw") == 1 || maybeMod.equals("exact") == 1) {
+        while (maybeMod.equals("nuw") == 1 || maybeMod.equals("nsw") == 1 ||
+               maybeMod.equals("exact") == 1 || maybeMod.equals("disjoint") == 1) {
             at = afterMod;
             saved = at;
             afterMod = readToken(line, at, maybeMod);
@@ -2208,22 +2432,34 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         op.equals("fmul") == 1 || op.equals("fdiv") == 1) {
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 fsz = szArr[0];
         string lhs[MaxName];
         string rhs[MaxName];
         at = readOperand(line, at, lhs);
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         _ = readOperand(line, at, rhs);
-        if (hasDst) emitF32BinOp(ctx, dst, op, lhs, rhs);
+        if (hasDst) {
+            if (gUseF64 && fsz == 8) emitF64BinOp(ctx, dst, op, lhs, rhs);
+            else emitF32BinOp(ctx, dst, op, lhs, rhs);
+        }
         return;
     }
 
     if (op.equals("fneg") == 1 && hasDst) {
-        gUsesFloat = true;
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 fsz = szArr[0];
         string valOp[MaxName];
         _ = readOperand(line, at, valOp);
+        if (gUseF64 && fsz == 8) {
+            emitLoadF64Operand(ctx, "R1", "R2", valOp);
+            emitLoadImm(ctx.body, "R12", 0x80000000);
+            ctx.body.put("    XOR     R2, R12\n");
+            emitStoreSlot64(ctx, dst, "R1", "R2");
+            return;
+        }
+        gUsesFloat = true;
         emitLoadFloatOperand(ctx, "R1", valOp);
         if (gFloatMode == FloatHard) {
             ctx.body.put("    FMV.W.X F1, R1\n    FNEG.S  F1, F1\n    FMV.X.W R1, F1\n");
@@ -2239,23 +2475,52 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         at = readToken(line, at, pred);
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 fsz = szArr[0];
         string lhs[MaxName];
         string rhs[MaxName];
         at = readOperand(line, at, lhs);
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         _ = readOperand(line, at, rhs);
-        emitFcmp(ctx, dst, pred, lhs, rhs);
+        if (gUseF64 && fsz == 8) emitF64Cmp(ctx, dst, pred, lhs, rhs);
+        else emitFcmp(ctx, dst, pred, lhs, rhs);
         return;
     }
 
     if ((op.equals("sitofp") == 1 || op.equals("uitofp") == 1 ||
          op.equals("fptosi") == 1 || op.equals("fptoui") == 1) && hasDst) {
-        gUsesFloat = true;
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 fromSz = szArr[0];
         string valOp[MaxName];
         at = readOperand(line, at, valOp);
+        u32 toAt = skipSpaces(line, at);
+        string toKw[16];
+        toAt = readToken(line, toAt, toKw);
+        u32 toSzArr[1];
+        _ = skipTypeAndAttrs(line, toAt, toSzArr);
+        u32 toSz = toSzArr[0];
+        if (gUseF64 && (fromSz == 8 || toSz == 8)) {
+            if (op.equals("sitofp") == 1) {
+                emitLoadOperand(ctx, "R1", valOp);
+                ctx.body.put("    LOAD_R14_32 __f64_from_s32\n    JMP     R14, R14\n");
+                emitStoreSlot64(ctx, dst, "R1", "R2");
+            } else if (op.equals("uitofp") == 1) {
+                emitLoadOperand(ctx, "R1", valOp);
+                ctx.body.put("    LOAD_R14_32 __f64_from_u32\n    JMP     R14, R14\n");
+                emitStoreSlot64(ctx, dst, "R1", "R2");
+            } else if (op.equals("fptosi") == 1) {
+                emitLoadF64Operand(ctx, "R1", "R2", valOp);
+                ctx.body.put("    LOAD_R14_32 __f64_to_s32\n    JMP     R14, R14\n");
+                emitStoreSlot(ctx, dst, "R1");
+            } else {
+                emitLoadF64Operand(ctx, "R1", "R2", valOp);
+                ctx.body.put("    LOAD_R14_32 __f64_to_u32\n    JMP     R14, R14\n");
+                emitStoreSlot(ctx, dst, "R1");
+            }
+            return;
+        }
+        gUsesFloat = true;
         emitLoadFloatOperand(ctx, "R1", valOp);
         if (gFloatMode == FloatHard) {
             if (op.equals("sitofp") == 1) ctx.body.put("    FCVT.S.W F1, R1\n    FMV.X.W R1, F1\n");
@@ -2297,7 +2562,19 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
         string valOp[MaxName];
-        _ = readOperand(line, at, valOp);
+        at = readOperand(line, at, valOp);
+        if (gUseF64 && op.equals("fpext") == 1) {
+            emitLoadFloatOperand(ctx, "R1", valOp);
+            ctx.body.put("    LOAD_R14_32 __f64_from_f32\n    JMP     R14, R14\n");
+            emitStoreSlot64(ctx, dst, "R1", "R2");
+            return;
+        }
+        if (gUseF64 && op.equals("fptrunc") == 1) {
+            emitLoadF64Operand(ctx, "R1", "R2", valOp);
+            ctx.body.put("    LOAD_R14_32 __f64_to_f32\n    JMP     R14, R14\n");
+            emitStoreSlot(ctx, dst, "R1");
+            return;
+        }
         emitLoadOperand(ctx, "R11", valOp);
         emitStoreSlot(ctx, dst, "R11");
         return;
@@ -2305,6 +2582,18 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
 
     if ((op.equals("zext") == 1 || op.equals("sext") == 1 || op.equals("trunc") == 1 ||
          op.equals("bitcast") == 1 || op.equals("ptrtoint") == 1 || op.equals("inttoptr") == 1) && hasDst) {
+        // Skip optional nuw / nsw / nneg modifiers before source type
+        while (true) {
+            u32 mSaved = at;
+            string mTok[16];
+            u32 mAfter = readToken(line, at, mTok);
+            if (mTok.equals("nuw") == 1 || mTok.equals("nsw") == 1 || mTok.equals("nneg") == 1) {
+                at = mAfter;
+                continue;
+            }
+            at = mSaved;
+            break;
+        }
         u32 typeAt = skipSpaces(line, at);
         bool fromIsI1 = (line[typeAt] == 'i' && line[typeAt + 1] == '1' &&
                          (line[typeAt + 2] == ' ' || line[typeAt + 2] == '\t'));
@@ -2373,6 +2662,7 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         at = readOperand(line, at, trueOp);
         at = skipSpaces(line, at); if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 valWidth = szArr[0];
         string falseOp[MaxName];
         _ = readOperand(line, at, falseOp);
         u32 id = nextLabelId();
@@ -2380,17 +2670,28 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         ctx.body.put("    BRA.Z   R11, _sel_f_");
         putU32(ctx.body, id);
         ctx.body.put("\n");
-        emitLoadOperand(ctx, "R11", trueOp);
+        if (valWidth == 8) {
+            if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", trueOp);
+            else emitLoadOperand64(ctx, "R11", "R12", trueOp);
+        } else {
+            emitLoadOperand(ctx, "R11", trueOp);
+        }
         ctx.body.put("    BRA     _sel_d_");
         putU32(ctx.body, id);
         ctx.body.put("\n_sel_f_");
         putU32(ctx.body, id);
         ctx.body.put(":\n");
-        emitLoadOperand(ctx, "R11", falseOp);
+        if (valWidth == 8) {
+            if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", falseOp);
+            else emitLoadOperand64(ctx, "R11", "R12", falseOp);
+        } else {
+            emitLoadOperand(ctx, "R11", falseOp);
+        }
         ctx.body.put("_sel_d_");
         putU32(ctx.body, id);
         ctx.body.put(":\n");
-        emitStoreSlot(ctx, dst, "R11");
+        if (valWidth == 8) emitStoreSlot64(ctx, dst, "R11", "R12");
+        else emitStoreSlot(ctx, dst, "R11");
         return;
     }
 
@@ -2491,7 +2792,12 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
     if (op.equals("ret") == 1) {
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
-        if (szArr[0] != 0) {
+        if (szArr[0] == 8) {
+            string retOp[MaxName];
+            _ = readOperand(line, at, retOp);
+            if (gUseF64) emitLoadF64Operand(ctx, "R1", "R2", retOp);
+            else emitLoadOperand64(ctx, "R1", "R2", retOp);
+        } else if (szArr[0] != 0) {
             string retOp[MaxName];
             _ = readOperand(line, at, retOp);
             emitLoadOperand(ctx, "R1", retOp);
@@ -2646,6 +2952,9 @@ void collectPhis(FuncCtx ctx, u32 startLine, u32 endLine) {
         if (op.equals("phi") != 1) continue;
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
+        if (szArr[0] == 8) {
+            _ = ctx.getOrAddSlot(dst, 8, false);
+        }
         while (line[at] != 0) {
             while (line[at] != 0 && line[at] != '[') at++;
             if (line[at] != '[') break;
@@ -2814,8 +3123,11 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
             string pName[MaxName];
             at = readOperand(hdr, at, pName);
             if (ctx.paramCount < MaxArgs && pName[0] == '%') {
+                u32 psz = szArr[0];
+                if (psz < 4) psz = 4;
                 copyStr(ctx.paramNames[ctx.paramCount], pName);
-                _ = ctx.getOrAddSlot(pName, 4, false);
+                ctx.paramSizes[ctx.paramCount] = psz;
+                _ = ctx.getOrAddSlot(pName, align4(psz), false);
                 ctx.paramCount++;
             }
             at = skipSpaces(hdr, at);
@@ -2881,24 +3193,47 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
     out.put("    ST32    (R13), R10\n");
     out.put("    LD      R10, R15\n");
 
-    // Spill register params (0..3) and copy stack params (4+)
-    u32 regP = ctx.paramCount;
-    if (regP > 4) regP = 4;
-    for (u32 p : 0..regP) {
-        u32 idx = ctx.findSlot(ctx.paramNames[p]);
-        emitFrameAddr(out, "R13", ctx.slots[idx].offset);
-        out.put("    ST32    (R13), R");
-        putU32(out, p + 1);
-        out.put("\n");
-    }
+    // Spill register params (up to 4 word regs R1..R4; 64-bit params take 2 regs)
+    // and copy any overflow params from caller stack frame.
     u32 vaSave = 0;
     if (ctx.isVararg) vaSave = 16;
-    for (u32 p : 4..ctx.paramCount) {
+    u32 regIdx = 0;
+    u32 stkOff = 0;
+    for (u32 p : 0..ctx.paramCount) {
         u32 idx = ctx.findSlot(ctx.paramNames[p]);
-        emitFrameAddr(out, "R13", frameSize + vaSave + (p - 4) * 4);
-        out.put("    LD32    R11, (R13)\n");
-        emitFrameAddr(out, "R13", ctx.slots[idx].offset);
-        out.put("    ST32    (R13), R11\n");
+        u32 psz = ctx.paramSizes[p];
+        if (psz == 8) {
+            if (regIdx + 2 <= 4) {
+                emitFrameAddr(out, "R13", ctx.slots[idx].offset);
+                out.put("    ST32    (R13), R");
+                putU32(out, regIdx + 1);
+                out.put("\n    ADD     R13, 4\n    ST32    (R13), R");
+                putU32(out, regIdx + 2);
+                out.put("\n");
+                regIdx += 2;
+            } else {
+                emitFrameAddr(out, "R13", frameSize + vaSave + stkOff);
+                out.put("    LD32    R11, (R13)\n    ADD     R13, 4\n    LD32    R12, (R13)\n");
+                emitFrameAddr(out, "R13", ctx.slots[idx].offset);
+                out.put("    ST32    (R13), R11\n    ADD     R13, 4\n    ST32    (R13), R12\n");
+                stkOff += 8;
+                regIdx = 4;
+            }
+        } else {
+            if (regIdx < 4) {
+                emitFrameAddr(out, "R13", ctx.slots[idx].offset);
+                out.put("    ST32    (R13), R");
+                putU32(out, regIdx + 1);
+                out.put("\n");
+                regIdx += 1;
+            } else {
+                emitFrameAddr(out, "R13", frameSize + vaSave + stkOff);
+                out.put("    LD32    R11, (R13)\n");
+                emitFrameAddr(out, "R13", ctx.slots[idx].offset);
+                out.put("    ST32    (R13), R11\n");
+                stkOff += 4;
+            }
+        }
     }
 
     // Body (with redundant frame-reload peephole)
@@ -3026,6 +3361,7 @@ void printUsage() {
     io.out.line("  --type library       Target ParticleMan PIC library (.mod)");
     io.out.line("  --type driver        Target ParticleMan PIC driver (.mod)");
     io.out.line("  --float soft|hard    f32 mode: soft (lib/float32.asm) or hard (FPU32)");
+    io.out.line("  --f64                Enable IEEE-754 f64 (double) lowering via lib/c/f64_soft.c");
     io.out.line("  -h, --help           Show this help message and exit");
 }
 
@@ -3049,6 +3385,8 @@ void main() {
         } else if (argBuf.equals("-o") == 1 && i + 1 < argc) {
             i++;
             _ = os.arg(i, outPath);
+        } else if (argBuf.equals("--f64") == 1) {
+            gUseF64 = true;
         } else if (argBuf.equals("--float") == 1 && i + 1 < argc) {
             i++;
             string fbuf[32];
