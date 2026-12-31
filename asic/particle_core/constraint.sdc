@@ -107,9 +107,9 @@ if {[info exists ::env(PARTICLE_SRAM_DIV)] && $::env(PARTICLE_SRAM_DIV) >= 2} {
             -source [get_ports clk] \
             -divide_by $sram_div \
             $sram_clk_pin
-        set_multicycle_path -setup $sram_div -from [get_clocks sram_clk] -to [get_clocks core_clk]
-        set_multicycle_path -hold [expr {$sram_div - 1}] -from [get_clocks sram_clk] -to [get_clocks core_clk]
-        set_multicycle_path -setup $sram_div -from [get_clocks core_clk] -to [get_clocks sram_clk]
-        set_multicycle_path -hold [expr {$sram_div - 1}] -from [get_clocks core_clk] -to [get_clocks sram_clk]
+        set_multicycle_path -setup -end $sram_div -from [get_clocks sram_clk] -to [get_clocks core_clk]
+        set_multicycle_path -hold  -end [expr {$sram_div - 1}] -from [get_clocks sram_clk] -to [get_clocks core_clk]
+        set_multicycle_path -setup -start $sram_div -from [get_clocks core_clk] -to [get_clocks sram_clk]
+        set_multicycle_path -hold  -start [expr {$sram_div - 1}] -from [get_clocks core_clk] -to [get_clocks sram_clk]
     }
 }

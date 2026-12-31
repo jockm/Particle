@@ -223,16 +223,18 @@ class ParticleMulticycleSram extends Module {
       doneQ < Const(0),
       Case(stateQ, [
         CaseItem(Const(0, width: 2), [
+          // Always capture request payload in IDLE so reqAddrQ/reqWdQ/reqWMaskQ/
+          // reqWeQ have no combinational dependency on ce/hitNow/startMiss.
+          reqWeQ < we,
+          reqAddrQ < addr,
+          reqWdQ < wData,
+          reqWMaskQ < wMask,
           If(hitNow, then: [
             rdRegQ < hitWord,
             doneQ < Const(1),
           ], orElse: [
             If(startMiss, then: [
               reqCeQ < Const(1),
-              reqWeQ < we,
-              reqAddrQ < addr,
-              reqWdQ < wData,
-              reqWMaskQ < wMask,
               stateQ < Const(1, width: 2),
             ]),
           ]),
@@ -273,15 +275,19 @@ class ParticleMulticycleSram extends Module {
       for (var i = 0; i < l0Words; i++) {
         final matchIn = inIdx.eq(Const(i, width: idxBits));
         final matchReq = reqIdx.eq(Const(i, width: idxBits));
+        // startMiss (IDLE) and dataReady (WAIT_DATA) are mutually exclusive by
+        // stateQ; keeping them in separate If blocks cuts ce/startMiss off
+        // l0Tag[i] and l0Data[i].
         seqBody.add(
           If(startMiss & we & matchIn, then: [
             l0Valid[i] < Const(0),
-          ], orElse: [
-            If(dataReady & ~reqWeQ & matchReq, then: [
-              l0Valid[i] < Const(1),
-              l0Tag[i] < reqTag,
-              l0Data[i] < macroRData,
-            ]),
+          ]),
+        );
+        seqBody.add(
+          If(dataReady & ~reqWeQ & matchReq, then: [
+            l0Valid[i] < Const(1),
+            l0Tag[i] < reqTag,
+            l0Data[i] < macroRData,
           ]),
         );
       }
