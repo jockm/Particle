@@ -1,5 +1,5 @@
 // apps/particleman/prog/debug/debug.act
-// debug (AT 6b.4; AT-742, AT-743, AT-774 to AT-777): runs a program on another
+// debug (AT 6b.4; AT-742, AT-743, AT-774 to AT-776, AT-780): runs a program on another
 // worker, stops it at a line, and shows its source, its calls and its
 // variables. Its commands and what they say are p4db's.
 //
@@ -1409,6 +1409,7 @@ bool readLine() {
         } else if (k == term.ctrl('c')) {
             term.puts("^C");
             n = 0;
+            last[0] = 0;                // Nothing to do again
             break;
         } else if (k == term.ctrl('d')) {
             if (n > 0) continue;

@@ -165,6 +165,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; normal builds are unchanged.
 - **AT 6b.3 - Stopping a program in ParticleMan (30 Dec 2026):** a program on one worker stops, looks at, changes and steps through a program on another (`lib/particleman/debug`, `lib/particleman/step`, the kernel's `PmCallDebug`), with no change to the hardware or the stub.
   Key results: all tests PASS on the Mac; on the Pano, `test/debug.do` runs right with the bitstream of 25 Dec.
+- **AT 6b.4 - `debug`, the debugger program (30 Dec 2026):** `debug wc poem.txt` stops a program at a line, steps through it and shows its variables, with p4db's commands; the program has its own window or shares the console; `PM_DEBUG_PROGRAMS` builds standard programs for it. The compiler zeroes what `resize` adds on Particle too.
+  Key results: all tests PASS on the Mac; on the Pano, `wc` was stopped, stepped and shown, and Ctrl-C stopped it. The documents' check at the end of phase 6b (PM-761).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

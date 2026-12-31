@@ -113,7 +113,7 @@ The games seed the **`random`** package (`lib/particleman/random`, xorshift32) f
 * **The source** is looked for in the folder given with `--source`, beside the program, and in `/boot/source`: with its whole path, and by its name alone.
 * **The console** (AT-775): the program prints and reads its keys in a window of its own when ThinServer has one. Else, and with `debug --console`, it has the console while it runs, and `debug` has it while the program is stopped.
 * **Ctrl-C**, at the console or in the program's window, stops the program at its next line. While it waits for a key, that is after the key came. A second Ctrl-C ends it.
-* **A program that had a fault** is run again under `debug` (AT-777). It stops at the fault: a failed check of the compiler's (`trap 15`), a misaligned access, or an undefined instruction. It can be looked at there, but not go on.
+* **A program that had a fault** is run again under `debug` (AT-780). It stops at the fault: a failed check of the compiler's (`trap 15`), a misaligned access, or an undefined instruction. It can be looked at there, but not go on.
 * **What it can't do** is in [kernel.md, 6.7](kernel.md#67-debugging-a-program) and [missing.md](missing.md#debugging).
 * **Tests:** `make test-particleman-debugger` runs the sessions in `apps/particleman/shell/debugger`, most with p4db's own commands on the same programs.
 

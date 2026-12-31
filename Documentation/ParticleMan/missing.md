@@ -47,6 +47,6 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | A breakpoint at any address (`break 0xADDRESS`): only where a line starts, as it changes R14. | AT 6b.3 | - |
 | Debugging a program of more than 64 KiB of code, an `mbox` handler, or code with `DI`. | AT 6b.3 | - |
 | Debugging mini programs, drivers and the kernel: they run on core 0. | Road to Action Tools, 8.3 | - |
-| Looking at a program after it had a fault, without running it again. A fault that comes only now and then can't be caught. | AT-777 (AT 6b.4) | - |
+| Looking at a program after it had a fault, without running it again. A fault that comes only now and then can't be caught. | AT-780 (AT 6b.4) | - |
 | Debugging the processes that a debugged program spawns, and a program that runs already. | AT 6b.4 | - |
 | VS Code debugging a program on the board, through the same kernel calls. | Road to Action Tools, 8.3 | - |

@@ -86,13 +86,17 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 6.2b `particleman` up to date with `main`, and its `f32` in the tools and the libraries; tested on the Mac (30 Dec 2026).
     - [x] AT 6.3 The kernel: the time a file was written, emptying a file and writing at its end, and a program's messages apart from its output, with `err>` in the shell (AT-768); tested on the Mac (30 Dec 2026).
     - [x] The documents' check at the end of phase 6 (PM-761; 30 Dec 2026).
-  - [ ] (ACTIVE.md) Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
+  - [x] Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
     - [x] AT 6b.1 Lines: the compiler writes which address belongs to which line, `pasm` and the image packer put it in the program's debug section, and p4db stops at a line, steps by line, and shows the source and the calls; tested on the Mac (30 Dec 2026).
     - [x] AT 6b.2 Variables: where each is, with its type, and p4db shows them; tested on the Mac (30 Dec 2026).
     - [x] AT 6b.3 The worker and the kernel: a program stopped, looked at, stepped and let go on (kernel.md, 6.7); tested on the Mac and the Pano (30 Dec 2026).
-    - [ ] (ACTIVE.md) AT 6b.4 `debug`, the debugger program in ParticleMan, in psim and then on the Pano.
-    - [ ] The documents' check at the end of phase 6b (PM-761).
-  - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
+    - [x] AT 6b.4 `debug`, the debugger program in ParticleMan; tested on the Mac and the Pano (30 Dec 2026).
+    - [x] The documents' check at the end of phase 6b (PM-761; 30 Dec 2026).
+  - [ ] (ACTIVE.md) Phase 7: `pasm_lint`, then `pasm`.
+    - [ ] (ACTIVE.md) AT 7.1 `pasm_lint` in Action, checked against the Dart one.
+    - [ ] AT 7.2 `pasm` in Action, checked against the Dart one.
+    - [ ] The documents' check at the end of phase 7 (PM-761).
+  - [ ] Phases 8 to 10: `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
   - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also make a plan together for **formatted strings**, with the shortest text of an `f32`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).
 

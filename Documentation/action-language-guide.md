@@ -3264,7 +3264,7 @@ These come from the current compiler's behavior. Code around them until they cha
 
 ## 3.16 Channels
 
-Typed, one-way channels between cores, layer 1 of [Channels and Processes in Action](Proposals/Action/action_csp_proposal.md) (PM-674 to 676). Particle only for now: the LLVM compiler reports a program that uses them.
+Typed, one-way channels between cores, layer 1 of [Channels and Processes in Action](Proposals/Completed/action_csp_proposal.md) (PM-674 to 676). Particle only for now: the LLVM compiler reports a program that uses them.
 
 ```c
 type Job {

@@ -31,3 +31,11 @@ default_root_dir = "./build/panog2/boot_tree"
 default_read_only = false
 server_name = "ParticleMan (Pano G2)"
 # start_minimized = true                # Its window minimized; or: thinsrv --minimized
+
+# The board's console, in a window of thinsrv's: what `make pano-term` shows.
+# Only one of the two can have the port. Give your adapter's own name here
+# (ls /dev/tty.usbserial-*).
+[[serial_consoles]]
+name = "Pano G2 Console"
+device = "/dev/tty.usbserial-224340"
+baud_rate = 1000000

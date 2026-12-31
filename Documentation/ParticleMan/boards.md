@@ -220,6 +220,8 @@ make pano-prog PANO_BIT=build/panog2/particleman_panog2c_ddr_w8.bit
 make pano-term
 ```
 
+ThinServer can show the console itself, in a window: `thinsrv_lan.toml` has a `[[serial_consoles]]` part with the adapter's name (`device`) and 1000000 baud. Only one program can have the port, so use that window or `make pano-term`, not both. The window keeps only its 25 lines (its Copy button copies those), so `make pano-term` is the one for a long hand-back. For that, put a `#` before each of the part's lines.
+
 **6. Wait for the shell.** The board gets its address by DHCP, finds thinsrv and boots by itself, until `ParticleMan is up`. If it stops at `stubos>`, type `list` to see whether thinsrv answers, then `boot`.
 
 **7. Type the test's commands** at the shell, one at a time. A short check that the system is well:
