@@ -64,6 +64,7 @@ const u32 FloatHard = 1;
 
 u32 gFloatMode = FloatSoft;
 bool gUsesFloat = false;
+bool gUsesI64Rt = false;
 
 // ------------------------------------------------------------------ helpers
 
@@ -512,6 +513,18 @@ void emitLoadImm(strings.Builder b, string reg, u32 val) {
         b.put("\n");
         return;
     }
+    if (reg.equals("R14") == 1 && val <= 255) {
+        b.put("    LD      R14, ");
+        putU32(b, val);
+        b.put("\n");
+        return;
+    }
+    if (reg.equals("R14") == 1 && sv >= -255 && sv < 0) {
+        b.put("    LD      R14, ");
+        putS32(b, sv);
+        b.put("\n");
+        return;
+    }
     if (val <= 0xFFFF) {
         b.put("    LDI     ");
         b.put(reg);
@@ -534,9 +547,12 @@ void emitLoadImm(strings.Builder b, string reg, u32 val) {
     putHex32(b, (val >> 8) & 0xFF);
     b.put("\n    PUSH8   R14, ");
     putHex32(b, val & 0xFF);
-    b.put("\n    LD      ");
-    b.put(reg);
-    b.put(", R14\n");
+    b.put("\n");
+    if (reg.equals("R14") != 1) {
+        b.put("    LD      ");
+        b.put(reg);
+        b.put(", R14\n");
+    }
 }
 
 void emitAddImm(strings.Builder b, string reg, u32 amt) {
@@ -701,18 +717,25 @@ void emitBinOp64(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
     } else if (op.equals("xor") == 1) {
         ctx.body.put("    XOR     R1, R3\n    XOR     R2, R4\n");
     } else if (op.equals("shl") == 1) {
+        gUsesI64Rt = true;
         ctx.body.put("    LOAD_R14_32 __ll_shl64\n    JMP     R14, R14\n");
     } else if (op.equals("lshr") == 1) {
+        gUsesI64Rt = true;
         ctx.body.put("    LOAD_R14_32 __ll_lshr64\n    JMP     R14, R14\n");
     } else if (op.equals("ashr") == 1) {
+        gUsesI64Rt = true;
         ctx.body.put("    LOAD_R14_32 __ll_ashr64\n    JMP     R14, R14\n");
     } else if (op.equals("udiv") == 1) {
+        gUsesI64Rt = true;
         ctx.body.put("    LOAD_R14_32 __ll_udiv64\n    JMP     R14, R14\n");
     } else if (op.equals("urem") == 1) {
+        gUsesI64Rt = true;
         ctx.body.put("    LOAD_R14_32 __ll_urem64\n    JMP     R14, R14\n");
     } else if (op.equals("sdiv") == 1) {
+        gUsesI64Rt = true;
         ctx.body.put("    LOAD_R14_32 __ll_sdiv64\n    JMP     R14, R14\n");
     } else if (op.equals("srem") == 1) {
+        gUsesI64Rt = true;
         ctx.body.put("    LOAD_R14_32 __ll_srem64\n    JMP     R14, R14\n");
     }
     emitStoreSlot64(ctx, dst, "R1", "R2");
@@ -2097,6 +2120,107 @@ void collectPhis(FuncCtx ctx, u32 startLine, u32 endLine) {
     }
 }
 
+// Extracts the destination/source register name from a line like
+// "    ST32    (R13), R11" or "    LD32    R11, (R13)".
+void extractRegAfterComma(string line, string out[]) {
+    s32 comma = strings.indexOf(line, ",");
+    if (comma < 0) { out[0] = 0; return; }
+    _ = readToken(line, u32(comma + 1), out);
+}
+
+void extractRegBeforeComma(string line, string out[]) {
+    u32 at = skipSpaces(line, 0);
+    string mnem[16];
+    at = readToken(line, at, mnem);
+    _ = readToken(line, at, out);
+}
+
+void copySlice(string dst[], string src, u32 start, u32 end) {
+    u32 n = end - start;
+    if (n + 1 > dst.capacity) n = dst.capacity - 1;
+    for (u32 i : 0..n) dst[i] = src[start + i];
+    if (dst.capacity > 0) dst[n] = 0;
+}
+
+// Eliminates redundant reloads immediately after storing to the same frame slot:
+//   LD R13, R10; <off>; ST32 (R13), <src>
+//   LD R13, R10; <off>; LD32 <dst>, (R13)
+// becomes just the store (plus LD <dst>, <src> when <dst> != <src>).
+void emitPeepholedBody(strings.Builder out, string body) {
+    u32 starts[4096];
+    u32 ends[4096];
+    u32 nLines = 0;
+    u32 at = 0;
+    while (body[at] != 0 && nLines < 4096) {
+        starts[nLines] = at;
+        while (body[at] != 0 && body[at] != '\n') at++;
+        ends[nLines] = at;
+        nLines++;
+        if (body[at] == '\n') at++;
+    }
+
+    u32 i = 0;
+    while (i < nLines) {
+        if (i + 5 < nLines) {
+            string s0[128]; copySlice(s0, body, starts[i], ends[i]);
+            string s1[128]; copySlice(s1, body, starts[i + 1], ends[i + 1]);
+            string s2[128]; copySlice(s2, body, starts[i + 2], ends[i + 2]);
+            string s3[128]; copySlice(s3, body, starts[i + 3], ends[i + 3]);
+            string s4[128]; copySlice(s4, body, starts[i + 4], ends[i + 4]);
+            string s5[128]; copySlice(s5, body, starts[i + 5], ends[i + 5]);
+            if (s0.equals("    LD      R13, R10") == 1 &&
+                s3.equals("    LD      R13, R10") == 1 &&
+                s1.equals(s4) == 1 &&
+                startsWithAt(s1, 0, "    ADD     R13, ") &&
+                startsWithAt(s2, 0, "    ST32    (R13), ") &&
+                startsWithAt(s5, 0, "    LD32    ")) {
+                string srcReg[16]; extractRegAfterComma(s2, srcReg);
+                string dstReg[16]; extractRegBeforeComma(s5, dstReg);
+                out.put(s0); out.put("\n");
+                out.put(s1); out.put("\n");
+                out.put(s2); out.put("\n");
+                if (dstReg.equals(srcReg) != 1) {
+                    out.put("    LD      "); out.put(dstReg); out.put(", "); out.put(srcReg); out.put("\n");
+                }
+                i += 6;
+                continue;
+            }
+        }
+        if (i + 7 < nLines) {
+            string s0[128]; copySlice(s0, body, starts[i], ends[i]);
+            string s1[128]; copySlice(s1, body, starts[i + 1], ends[i + 1]);
+            string s2[128]; copySlice(s2, body, starts[i + 2], ends[i + 2]);
+            string s3[128]; copySlice(s3, body, starts[i + 3], ends[i + 3]);
+            string s4[128]; copySlice(s4, body, starts[i + 4], ends[i + 4]);
+            string s5[128]; copySlice(s5, body, starts[i + 5], ends[i + 5]);
+            string s6[128]; copySlice(s6, body, starts[i + 6], ends[i + 6]);
+            string s7[128]; copySlice(s7, body, starts[i + 7], ends[i + 7]);
+            if (s0.equals("    LD      R13, R10") == 1 &&
+                s4.equals("    LD      R13, R10") == 1 &&
+                s1.equals(s5) == 1 &&
+                s2.equals("    ADD     R13, R14") == 1 &&
+                s6.equals("    ADD     R13, R14") == 1 &&
+                startsWithAt(s3, 0, "    ST32    (R13), ") &&
+                startsWithAt(s7, 0, "    LD32    ")) {
+                string srcReg[16]; extractRegAfterComma(s3, srcReg);
+                string dstReg[16]; extractRegBeforeComma(s7, dstReg);
+                out.put(s0); out.put("\n");
+                out.put(s1); out.put("\n");
+                out.put(s2); out.put("\n");
+                out.put(s3); out.put("\n");
+                if (dstReg.equals(srcReg) != 1) {
+                    out.put("    LD      "); out.put(dstReg); out.put(", "); out.put(srcReg); out.put("\n");
+                }
+                i += 8;
+                continue;
+            }
+        }
+        for (u32 k : starts[i]..ends[i]) out.putByte(body[k]);
+        out.put("\n");
+        i++;
+    }
+}
+
 void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 endLine) {
     string hdr[MaxLineLen];
     copyStr(hdr, gLines[headerLine].text);
@@ -2192,8 +2316,8 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
         out.put("    ST32    (R13), R11\n");
     }
 
-    // Body
-    out.put(ctx.body.text);
+    // Body (with redundant frame-reload peephole)
+    emitPeepholedBody(out, ctx.body.text);
 
     // Epilogue
     out.put("_epi_");
@@ -2352,13 +2476,12 @@ void main() {
     reader.destroy();
 
     strings.Builder out;
-    out.put("; Generated by ll2pasm (Phase 3)\n");
+    out.put("; Generated by ll2pasm (Phase 5)\n");
     if (target == TargetBare) {
         out.put(".include \"lib/c/crt0_bare.asm\"\n");
     } else if (target == TargetProgram) {
         out.put(".include \"lib/c/crt0_pm.asm\"\n");
     }
-    out.put(".include \"lib/c/rt_i64.asm\"\n");
 
     // Zero pass: named struct type definitions
     for (u32 l : 0..gLineCount) {
@@ -2389,10 +2512,13 @@ void main() {
         l++;
     }
 
-    emitGlobals(out, target);
+    if (gUsesI64Rt) {
+        out.put("\n.include \"lib/c/rt_i64.asm\"\n");
+    }
     if (gUsesFloat && gFloatMode == FloatSoft) {
         out.put("\n.include \"lib/float32.asm\"\n");
     }
+    emitGlobals(out, target);
 
     (os.File outFile, Err wopenErr) = os.open(outPath, os.Write + os.Create + os.Truncate);
     if (wopenErr.failed()) {
