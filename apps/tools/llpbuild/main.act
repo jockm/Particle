@@ -1,0 +1,307 @@
+//act:build llvm
+
+package main;
+
+// Phase 2 llpbuild: native C cross-compile driver written in Action.
+// Orchestrates clang -> (llvm-link) -> ll2pasm -> pasm -> (pm_image.py)
+// directly via lib/std/os without bash.
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const string Version = "llpbuild 0.2.0 (Phase 2)";
+const string DefaultTriple = "riscv32-unknown-none-elf";
+const string DefaultLl2pasm = "build/tools/ll2pasm";
+const string DefaultPasm = "build/tools/pasm";
+const string DefaultPsim = "build/tools/psim";
+const string DefaultPython = "python3";
+const string PmImageTool = "firmware/particleman/image/pm_image.py";
+
+const u32 MaxInputs = 16;
+const u32 MaxFlags = 16;
+const u32 MaxPath = 256;
+
+void copyStr(string dst[], string src) {
+    u32 n = src.len;
+    if (n + 1 > dst.capacity) n = dst.capacity - 1;
+    for (u32 i : 0..n) dst[i] = src[i];
+    if (dst.capacity > 0) dst[n] = 0;
+}
+
+void printUsage() {
+    io.out.line("Usage: llpbuild [options] <file.c> [file2.c ...] -o <output>");
+    io.out.line("");
+    io.out.line("Native C cross-compiler driver for Particle and ParticleMan.");
+    io.out.line("");
+    io.out.line("Options:");
+    io.out.line("  -o <file>            Output file (.bin, .prg, or .ll with --emit-llvm)");
+    io.out.line("  --type bare          Build bare-metal Particle binary (default)");
+    io.out.line("  --type program       Build ParticleMan worker program (.prg)");
+    io.out.line("  -O0|-O1|-O2|-O3|-Os  Optimization level (default -O2)");
+    io.out.line("  -I <dir>             Add include directory (repeatable)");
+    io.out.line("  -D <sym>             Define preprocessor symbol (repeatable)");
+    io.out.line("  --emit-llvm          Stop after generating LLVM IR (.ll)");
+    io.out.line("  --sim                Run bare-metal output in psim after building");
+    io.out.line("  --check              Verify clang and pasm host tools and exit");
+    io.out.line("  -v, --verbose        Show commands before running them");
+    io.out.line("  --version            Print version and exit");
+    io.out.line("  -h, --help           Show this help message and exit");
+}
+
+bool runTool(string tool, ref string args[], bool verbose) {
+    if (verbose) {
+        io.out.put("+ ");
+        io.out.put(tool);
+        for (u32 i : 0..args.len) {
+            io.out.put(" ");
+            io.out.put(args[i]);
+        }
+        io.out.line("");
+    }
+    (u32 status, Err e) = os.run(tool, args);
+    if (e.failed()) {
+        string msg[128];
+        e.message(msg);
+        io.err.put("llpbuild: failed to run ");
+        io.err.put(tool);
+        io.err.put(": ");
+        io.err.line(msg);
+        return false;
+    }
+    if (status != 0) {
+        io.err.put("llpbuild: ");
+        io.err.put(tool);
+        io.err.line(" exited with non-zero status");
+        return false;
+    }
+    return true;
+}
+
+void main() {
+    bool verbose = false;
+    bool checkOnly = false;
+    bool emitLlvm = false;
+    bool runSim = false;
+    string targetType[16] = "bare";
+    string optFlag[8] = "-O2";
+    string outPath[MaxPath];
+    string inputs[MaxInputs][MaxPath];
+    u32 inputCount = 0;
+    string includes[MaxFlags][MaxPath];
+    u32 includeCount = 0;
+    string defines[MaxFlags][MaxPath];
+    u32 defineCount = 0;
+
+    string argBuf[MaxPath];
+    u32 argc = os.argCount();
+    u32 i = 1;
+    while (i < argc) {
+        Err e = os.arg(i, argBuf);
+        if (e.failed()) {
+            io.err.line("llpbuild: failed to read argument");
+            os.exit(2);
+            return;
+        }
+        if (argBuf.equals("-h") == 1 || argBuf.equals("--help") == 1) {
+            printUsage();
+            return;
+        } else if (argBuf.equals("--version") == 1) {
+            io.out.line(Version);
+            return;
+        } else if (argBuf.equals("-v") == 1 || argBuf.equals("--verbose") == 1) {
+            verbose = true;
+        } else if (argBuf.equals("--check") == 1) {
+            checkOnly = true;
+        } else if (argBuf.equals("--emit-llvm") == 1) {
+            emitLlvm = true;
+        } else if (argBuf.equals("--sim") == 1) {
+            runSim = true;
+        } else if (argBuf.equals("-o") == 1 && i + 1 < argc) {
+            i++;
+            _ = os.arg(i, outPath);
+        } else if (argBuf.equals("--type") == 1 && i + 1 < argc) {
+            i++;
+            _ = os.arg(i, targetType);
+            if (targetType.equals("bare") != 1 && targetType.equals("program") != 1) {
+                io.err.put("llpbuild: unsupported --type: ");
+                io.err.line(targetType);
+                os.exit(2);
+                return;
+            }
+        } else if (argBuf.equals("-I") == 1 && i + 1 < argc) {
+            i++;
+            if (includeCount < MaxFlags) {
+                _ = os.arg(i, includes[includeCount]);
+                includeCount++;
+            }
+        } else if (argBuf.equals("-D") == 1 && i + 1 < argc) {
+            i++;
+            if (defineCount < MaxFlags) {
+                _ = os.arg(i, defines[defineCount]);
+                defineCount++;
+            }
+        } else if (argBuf.equals("-O0") == 1 || argBuf.equals("-O1") == 1 ||
+                   argBuf.equals("-O2") == 1 || argBuf.equals("-O3") == 1 ||
+                   argBuf.equals("-Os") == 1) {
+            copyStr(optFlag, argBuf);
+        } else if (argBuf[0] == '-') {
+            io.err.put("llpbuild: unknown option: ");
+            io.err.line(argBuf);
+            os.exit(2);
+            return;
+        } else {
+            if (inputCount < MaxInputs) {
+                copyStr(inputs[inputCount], argBuf);
+                inputCount++;
+            }
+        }
+        i++;
+    }
+
+    string clangName[128] = "clang";
+    (bool hasClang, Err envErr) = os.getEnv("CLANG", clangName);
+    if (envErr.failed()) {
+        io.err.line("llpbuild: failed to read CLANG environment variable");
+        os.exit(1);
+        return;
+    }
+    if (!hasClang || clangName.len == 0) {
+        copyStr(clangName, "clang");
+    }
+
+    if (checkOnly || inputCount == 0) {
+        ref string clangArgs[1] = {"--version"};
+        if (!runTool(clangName, clangArgs, verbose)) os.exit(1);
+        ref string pasmArgs[1] = {"-h"};
+        if (!runTool(DefaultPasm, pasmArgs, verbose)) os.exit(1);
+        io.out.line("llpbuild: check OK");
+        return;
+    }
+
+    if (outPath.len == 0) {
+        io.err.line("llpbuild: -o <output> is required");
+        os.exit(2);
+        return;
+    }
+
+    // Derive intermediate paths next to output
+    strings.Builder llBuf;
+    llBuf.put(outPath);
+    llBuf.put(".ll");
+    string llPath[MaxPath];
+    copyStr(llPath, llBuf.text);
+    llBuf.destroy();
+    if (emitLlvm) {
+        copyStr(llPath, outPath);
+    }
+
+    strings.Builder asmBuf;
+    asmBuf.put(outPath);
+    asmBuf.put(".asm");
+    string asmPath[MaxPath];
+    copyStr(asmPath, asmBuf.text);
+    asmBuf.destroy();
+
+    strings.Builder rawBuf;
+    rawBuf.put(outPath);
+    rawBuf.put(".raw.bin");
+    string rawPath[MaxPath];
+    copyStr(rawPath, rawBuf.text);
+    rawBuf.destroy();
+
+    // Build clang argument list: support up to 16 extra -I/-D flags cleanly
+    // Step 1: compile each .c file to .ll
+    string partPaths[MaxInputs][MaxPath];
+    for (u32 k : 0..inputCount) {
+        string partLl[MaxPath];
+        if (inputCount == 1) {
+            copyStr(partLl, llPath);
+        } else {
+            strings.Builder pb;
+            pb.put(outPath);
+            pb.put(".part");
+            pb.putByte(u8('0' + (k % 10)));
+            pb.put(".ll");
+            copyStr(partLl, pb.text);
+            pb.destroy();
+        }
+        copyStr(partPaths[k], partLl);
+
+        // Construct clang args list (base 10 + extra -I/-D)
+        u32 extra = includeCount * 2 + defineCount * 2;
+        ref string cargs[] = string.createArray(10 + extra);
+        cargs[0] = "--target=riscv32-unknown-none-elf";
+        cargs[1] = "-ffreestanding";
+        cargs[2] = optFlag;
+        cargs[3] = "-S";
+        cargs[4] = "-emit-llvm";
+        cargs[5] = "-I";
+        cargs[6] = "lib/c";
+        u32 ai = 7;
+        for (u32 j : 0..includeCount) {
+            cargs[ai] = "-I";
+            cargs[ai + 1] = includes[j];
+            ai += 2;
+        }
+        for (u32 j : 0..defineCount) {
+            cargs[ai] = "-D";
+            cargs[ai + 1] = defines[j];
+            ai += 2;
+        }
+        cargs[ai] = inputs[k];
+        cargs[ai + 1] = "-o";
+        cargs[ai + 2] = partLl;
+        bool ok = runTool(clangName, cargs, verbose);
+        cargs.destroyArray();
+        if (!ok) os.exit(1);
+    }
+
+    // Step 2: link multiple .ll files via llvm-link
+    if (inputCount > 1) {
+        string llvmLink[128] = "llvm-link";
+        (bool hasLink, Err linkErr) = os.getEnv("LLVM_LINK", llvmLink);
+        if (linkErr.failed() || !hasLink || llvmLink.len == 0) {
+            copyStr(llvmLink, "llvm-link");
+        }
+        ref string largs[] = string.createArray(inputCount + 3);
+        for (u32 k : 0..inputCount) largs[k] = partPaths[k];
+        largs[inputCount] = "-S";
+        largs[inputCount + 1] = "-o";
+        largs[inputCount + 2] = llPath;
+        bool ok = runTool(llvmLink, largs, verbose);
+        largs.destroyArray();
+        if (!ok) os.exit(1);
+    }
+
+    if (emitLlvm) {
+        return;
+    }
+
+    // Step 3: ll2pasm
+    ref string l2pArgs[5] = {llPath, "-o", asmPath, "--type", targetType};
+    if (!runTool(DefaultLl2pasm, l2pArgs, verbose)) os.exit(1);
+
+    // Step 4: pasm
+    string binOut[MaxPath];
+    if (targetType.equals("program") == 1) copyStr(binOut, rawPath);
+    else copyStr(binOut, outPath);
+    ref string pasmArgs[5] = {asmPath, "-I", ".", "-o", binOut};
+    if (!runTool(DefaultPasm, pasmArgs, verbose)) os.exit(1);
+
+    // Step 5: pm_image.py extract + seal for --type program
+    if (targetType.equals("program") == 1) {
+        ref string extArgs[7] = {PmImageTool, "extract", rawPath, "--base", "0x1000", "-o", outPath};
+        if (!runTool(DefaultPython, extArgs, verbose)) os.exit(1);
+        ref string sealArgs[3] = {PmImageTool, "seal", outPath};
+        if (!runTool(DefaultPython, sealArgs, verbose)) os.exit(1);
+        ref string chkArgs[3] = {PmImageTool, "check", outPath};
+        if (!runTool(DefaultPython, chkArgs, verbose)) os.exit(1);
+    }
+
+    // Step 6: optional --sim for bare-metal output
+    if (runSim && targetType.equals("bare") == 1) {
+        ref string simArgs[3] = {outPath, "--max-cycles", "1000000"};
+        if (!runTool(DefaultPsim, simArgs, verbose)) os.exit(1);
+    }
+}

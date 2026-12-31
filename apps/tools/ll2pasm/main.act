@@ -1,0 +1,2642 @@
+//act:build llvm
+
+package main;
+
+// Phase 1 LLVM IR (.ll) to Particle assembly (pasm) backend.
+// Targets LLVM 15+ opaque pointer (`ptr`) text IR produced by:
+//   clang --target=riscv32-unknown-none-elf -ffreestanding -O2 -S -emit-llvm
+//
+// Uses a simple, bug-free stack-slot frame lowering:
+//   R10 = frame pointer (callee-saved)
+//   R14 = link register / immediate accumulator (saved in every prologue)
+//   R15 = stack pointer (full-descending, 4-byte aligned)
+//   R11, R12, R13 = scratch registers
+//   R1-R4 = args 1-4 / return value (R1); args 5+ on stack
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 MaxName = 96;
+const u32 MaxGlobals = 256;
+const u32 MaxSlots = 512;
+const u32 MaxBlocks = 256;
+const u32 MaxInsts = 1024;
+const u32 MaxPhis = 256;
+const u32 MaxArgs = 16;
+const u32 MaxSwitchCases = 64;
+const u32 MaxLines = 2048;
+const u32 MaxLineLen = 512;
+const u32 MaxStructs = 64;
+const u32 MaxFields = 32;
+
+type LineBuf {
+    string text[MaxLineLen];
+}
+
+type StructDef {
+    string name[MaxName];
+    u32 fieldCount;
+    u32 fieldOffsets[MaxFields];
+    u32 fieldSizes[MaxFields];
+    u32 totalSize;
+}
+
+LineBuf gLines[MaxLines];
+u32 gLineCount = 0;
+
+StructDef gStructs[MaxStructs];
+u32 gStructCount = 0;
+
+u32 gNextLabel = 0;
+
+u32 nextLabelId() {
+    u32 id = gNextLabel;
+    gNextLabel++;
+    return id;
+}
+
+const u32 TargetBare = 0;
+const u32 TargetProgram = 1;
+const u32 TargetModule = 2;
+const u32 TargetLibrary = 3;
+const u32 TargetDriver = 4;
+
+u32 gTarget = TargetBare;
+
+const u32 MaxExports = 64;
+string gExports[MaxExports][MaxName];
+u32 gExportCount = 0;
+
+bool isPicTarget() {
+    return gTarget == TargetModule || gTarget == TargetLibrary || gTarget == TargetDriver;
+}
+
+const u32 FloatSoft = 0;
+const u32 FloatHard = 1;
+
+u32 gFloatMode = FloatSoft;
+bool gUsesFloat = false;
+bool gUsesI64Rt = false;
+
+// ------------------------------------------------------------------ helpers
+
+void copyStr(string dst[], string src) {
+    u32 n = src.len;
+    if (n + 1 > dst.capacity) n = dst.capacity - 1;
+    for (u32 i : 0..n) dst[i] = src[i];
+    if (dst.capacity > 0) dst[n] = 0;
+}
+
+void copyFrom(string dst[], string src, u32 from) {
+    u32 n = 0;
+    u32 i = from;
+    while (src[i] != 0 && n + 1 < dst.capacity) {
+        dst[n] = src[i];
+        n++;
+        i++;
+    }
+    if (dst.capacity > 0) dst[n] = 0;
+}
+
+bool startsWithAt(string s, u32 at, string prefix) {
+    u32 i = 0;
+    while (prefix[i] != 0) {
+        if (s[at + i] != prefix[i]) return false;
+        i++;
+    }
+    return true;
+}
+
+void putU32(strings.Builder b, u32 v) {
+    if (v == 0) {
+        b.putByte('0');
+        return;
+    }
+    string tmp[16];
+    u32 n = 0;
+    u32 x = v;
+    while (x > 0) {
+        tmp[n] = u8('0' + (x % 10));
+        x = x / 10;
+        n++;
+    }
+    for (u32 i : 0..n) b.putByte(tmp[n - 1 - i]);
+}
+
+void putS32(strings.Builder b, s32 v) {
+    if (v < 0) {
+        b.putByte('-');
+        u32 mag = u32(0 - v);
+        putU32(b, mag);
+        return;
+    }
+    putU32(b, u32(v));
+}
+
+void putHex32(strings.Builder b, u32 v) {
+    string digits[17] = "0123456789ABCDEF";
+    b.put("0x");
+    for (u32 i : 0..8) {
+        u32 shift = (7 - i) * 4;
+        u32 d = (v >> shift) & 15;
+        b.putByte(digits[d]);
+    }
+}
+
+void sanitizeLabel(string dst[], string src) {
+    u32 at = 0;
+    u32 i = 0;
+    while (src[i] != 0 && at + 1 < dst.capacity) {
+        u8 c = src[i];
+        if (strings.isLetter(c) || strings.isDigit(c) || c == '_') {
+            dst[at] = c;
+        } else {
+            dst[at] = '_';
+        }
+        at++;
+        i++;
+    }
+    if (dst.capacity > 0) dst[at] = 0;
+}
+
+bool parseS32(string s, s32 out[]) {
+    u32 i = 0;
+    bool neg = false;
+    while (strings.isSpace(s[i])) i++;
+    if (s[i] == '-') {
+        neg = true;
+        i++;
+    } else if (s[i] == '+') {
+        i++;
+    }
+    if (!strings.isDigit(s[i])) return false;
+    u32 acc = 0;
+    while (strings.isDigit(s[i])) {
+        acc = acc * 10 + u32(s[i] - '0');
+        i++;
+    }
+    if (neg) {
+        out[0] = s32(0 - acc);
+    } else {
+        out[0] = s32(acc);
+    }
+    return true;
+}
+
+u32 align4(u32 n) {
+    return (n + 3) & 0xFFFFFFFC;
+}
+
+bool isIdentChar(u8 c) {
+    return strings.isLetter(c) || strings.isDigit(c) || c == '_' || c == '.' || c == '$';
+}
+
+u32 skipSpaces(string s, u32 at) {
+    while (s[at] != 0 && (s[at] == ' ' || s[at] == '\t' || s[at] == '\r')) at++;
+    return at;
+}
+
+// Reads an LLVM identifier or number starting at `at` (after optional % or @).
+u32 readToken(string s, u32 at, string out[]) {
+    at = skipSpaces(s, at);
+    u32 n = 0;
+    while (s[at] != 0 && isIdentChar(s[at])) {
+        if (n + 1 < out.capacity) {
+            out[n] = s[at];
+            n++;
+        }
+        at++;
+    }
+    if (out.capacity > 0) out[n] = 0;
+    return at;
+}
+
+// Reads a value operand: %name, @name, integer, true, false, null, undef, poison.
+u32 readOperand(string s, u32 at, string out[]) {
+    at = skipSpaces(s, at);
+    u32 n = 0;
+    if (s[at] == '%' || s[at] == '@') {
+        if (s[at + 1] == '"') {
+            if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
+            at += 2;
+            while (s[at] != 0 && s[at] != '"') {
+                if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
+                at++;
+            }
+            if (s[at] == '"') at++;
+            if (out.capacity > 0) out[n] = 0;
+            return at;
+        }
+        if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
+        at++;
+        while (s[at] != 0 && isIdentChar(s[at])) {
+            if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
+            at++;
+        }
+        if (out.capacity > 0) out[n] = 0;
+        return at;
+    }
+    if (s[at] == '-' || strings.isDigit(s[at])) {
+        if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
+        at++;
+        while (s[at] != 0 && (strings.isDigit(s[at]) || s[at] == '.' ||
+               s[at] == 'e' || s[at] == 'E' || s[at] == '+' || s[at] == '-' ||
+               s[at] == 'x' || s[at] == 'X' ||
+               (s[at] >= 'a' && s[at] <= 'f') || (s[at] >= 'A' && s[at] <= 'F'))) {
+            if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
+            at++;
+        }
+        if (out.capacity > 0) out[n] = 0;
+        return at;
+    }
+    while (s[at] != 0 && isIdentChar(s[at])) {
+        if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
+        at++;
+    }
+    if (out.capacity > 0) out[n] = 0;
+    return at;
+}
+
+// Returns the index of a named struct (%struct.Foo), or 0xFFFFFFFF if not found.
+u32 findStruct(string name) {
+    for (u32 i : 0..gStructCount) {
+        if (gStructs[i].name.equals(name) == 1) return i;
+    }
+    return 0xFFFFFFFF;
+}
+
+// Reads an LLVM type substring (handles [N x T], { ... }, and %struct.Name)
+// and returns its byte size and new cursor position.
+(u32, u32) readTypeSize(string s, u32 at) {
+    at = skipSpaces(s, at);
+    if (s[at] == '[') {
+        at++;
+        s32 countArr[1];
+        string numTok[32];
+        at = readToken(s, at, numTok);
+        _ = parseS32(numTok, countArr);
+        u32 count = u32(countArr[0]);
+        at = skipSpaces(s, at);
+        if (s[at] == 'x') at++;
+        (u32 elemSize, u32 nextAt) = readTypeSize(s, at);
+        at = skipSpaces(s, nextAt);
+        if (s[at] == ']') at++;
+        return (count * elemSize, at);
+    }
+    if (s[at] == '{') {
+        at++;
+        u32 total = 0;
+        u32 maxAlign = 1;
+        while (s[at] != 0 && s[at] != '}') {
+            u32 prev = at;
+            at = skipSpaces(s, at);
+            if (s[at] == '}') break;
+            (u32 fsize, u32 nextAt) = readTypeSize(s, at);
+            u32 fa = fsize;
+            if (fa > 4) fa = 4;
+            if (fa == 3) fa = 4;
+            if (fa == 0) fa = 1;
+            if (fa > maxAlign) maxAlign = fa;
+            total = (total + fa - 1) & (0xFFFFFFFF - (fa - 1));
+            total += fsize;
+            at = skipSpaces(s, nextAt);
+            if (s[at] == ',') at++;
+            if (at == prev) at++;
+        }
+        if (s[at] == '}') at++;
+        total = (total + maxAlign - 1) & (0xFFFFFFFF - (maxAlign - 1));
+        if (total == 0) total = 4;
+        return (total, at);
+    }
+    if (s[at] == '%') {
+        string sname[MaxName];
+        at = readOperand(s, at, sname);
+        u32 idx = findStruct(sname);
+        if (idx != 0xFFFFFFFF) return (gStructs[idx].totalSize, at);
+        return (4, at);
+    }
+    string tok[64];
+    at = readToken(s, at, tok);
+    if (tok.equals("i1") == 1 || tok.equals("i8") == 1) return (1, at);
+    if (tok.equals("i16") == 1) return (2, at);
+    if (tok.equals("i32") == 1 || tok.equals("ptr") == 1 || tok.equals("float") == 1) return (4, at);
+    if (tok.equals("i64") == 1 || tok.equals("double") == 1) return (8, at);
+    if (tok.equals("void") == 1) return (0, at);
+    return (4, at);
+}
+
+void parseStructDef(string line) {
+    if (gStructCount >= MaxStructs) return;
+    string sname[MaxName];
+    u32 at = readOperand(line, 0, sname);
+    at = skipSpaces(line, at);
+    if (line[at] != '=') return;
+    at = skipSpaces(line, at + 1);
+    string kw[32];
+    at = readToken(line, at, kw);
+    if (kw.equals("type") != 1) return;
+    at = skipSpaces(line, at);
+    if (line[at] != '{') return;
+    at++;
+
+    u32 idx = gStructCount;
+    gStructCount++;
+    copyStr(gStructs[idx].name, sname);
+    gStructs[idx].fieldCount = 0;
+
+    u32 offset = 0;
+    u32 maxAlign = 1;
+    while (line[at] != 0 && line[at] != '}' && gStructs[idx].fieldCount < MaxFields) {
+        u32 prev = at;
+        at = skipSpaces(line, at);
+        if (line[at] == '}') break;
+        (u32 fsize, u32 nextAt) = readTypeSize(line, at);
+        u32 fa = fsize;
+        if (fa > 4) fa = 4;
+        if (fa == 3) fa = 4;
+        if (fa == 0) fa = 1;
+        if (fa > maxAlign) maxAlign = fa;
+        offset = (offset + fa - 1) & (0xFFFFFFFF - (fa - 1));
+        u32 fi = gStructs[idx].fieldCount;
+        gStructs[idx].fieldOffsets[fi] = offset;
+        gStructs[idx].fieldSizes[fi] = fsize;
+        gStructs[idx].fieldCount++;
+        offset += fsize;
+        at = skipSpaces(line, nextAt);
+        if (line[at] == ',') at++;
+        if (at == prev) at++;
+    }
+    offset = (offset + maxAlign - 1) & (0xFFFFFFFF - (maxAlign - 1));
+    if (offset == 0) offset = 4;
+    gStructs[idx].totalSize = offset;
+}
+
+// Skips LLVM type + optional metadata/attributes like `noundef`, `nonnull`,
+// `align 4`, `dereferenceable(4)`, `signext`, `zeroext`.
+u32 skipTypeAndAttrs(string s, u32 at, u32 outSize[]) {
+    at = skipSpaces(s, at);
+    (u32 sz, u32 nextAt) = readTypeSize(s, at);
+    outSize[0] = sz;
+    at = nextAt;
+    while (true) {
+        u32 saved = at;
+        at = skipSpaces(s, at);
+        string tok[64];
+        u32 afterTok = readToken(s, at, tok);
+        if (tok.equals("noundef") == 1 || tok.equals("nonnull") == 1 ||
+            tok.equals("signext") == 1 || tok.equals("zeroext") == 1 ||
+            tok.equals("nocapture") == 1 || tok.equals("readonly") == 1 ||
+            tok.equals("writeonly") == 1 || tok.equals("inbounds") == 1 ||
+            tok.equals("nuw") == 1 || tok.equals("nsw") == 1 ||
+            tok.equals("exact") == 1 || tok.equals("volatile") == 1 ||
+            tok.equals("nofpclass") == 1 || tok.equals("noalias") == 1 ||
+            tok.equals("returned") == 1 || tok.equals("unnamed_addr") == 1 ||
+            tok.equals("local_unnamed_addr") == 1) {
+            at = afterTok;
+            continue;
+        }
+        if (tok.equals("align") == 1) {
+            string num[32];
+            at = readToken(s, afterTok, num);
+            continue;
+        }
+        if (tok.equals("dereferenceable") == 1 || tok.equals("range") == 1 ||
+            tok.equals("captures") == 1 || tok.equals("nofpclass") == 1 ||
+            tok.equals("sret") == 1 || tok.equals("byval") == 1) {
+            at = skipSpaces(s, afterTok);
+            if (s[at] == '(') {
+                while (s[at] != 0 && s[at] != ')') at++;
+                if (s[at] == ')') at++;
+            }
+            continue;
+        }
+        at = saved;
+        break;
+    }
+    return at;
+}
+
+// ------------------------------------------------------------------ IR data
+
+type Slot {
+    string name[MaxName];
+    u32 offset;     // byte offset from FP (R10)
+    u32 size;       // 1, 2, 4 or buffer size
+    bool isAlloca;  // true if slot holds the alloca'd storage directly
+}
+
+type PhiEntry {
+    string block[MaxName];
+    string dst[MaxName];
+    string pred[MaxName];
+    string val[MaxName];
+}
+
+type GlobalEntry {
+    string name[MaxName];
+    bool isBss;
+    u32 bssBytes;
+    u32 initWord;
+    u32 initWidth;  // 1, 2, or 4
+    bool isString;
+    string strBytes[256];
+    u32 strLen;
+}
+
+type FuncCtx {
+    string name[MaxName];
+    string curBlock[MaxName];
+    Slot slots[MaxSlots];
+    u32 slotCount;
+    u32 nextOffset;     // starts at 8 (0=saved R14, 4=saved R10)
+    PhiEntry phis[MaxPhis];
+    u32 phiCount;
+    string paramNames[MaxArgs][MaxName];
+    u32 paramCount;
+    strings.Builder body;
+}
+
+void FuncCtx.reset(string funcName) {
+    copyStr(this.name, funcName);
+    copyStr(this.curBlock, "entry");
+    this.slotCount = 0;
+    this.nextOffset = 8;
+    this.phiCount = 0;
+    this.paramCount = 0;
+    this.body.clear();
+}
+
+u32 FuncCtx.findSlot(string name) {
+    for (u32 i : 0..this.slotCount) {
+        if (this.slots[i].name.equals(name) == 1) return i;
+    }
+    return 0xFFFFFFFF;
+}
+
+u32 FuncCtx.getOrAddSlot(string name, u32 size, bool isAlloca) {
+    u32 idx = this.findSlot(name);
+    if (idx != 0xFFFFFFFF) return idx;
+    if (this.slotCount >= MaxSlots) {
+        io.err.line("ll2pasm: too many slots in function");
+        os.exit(1);
+    }
+    idx = this.slotCount;
+    this.slotCount++;
+    copyStr(this.slots[idx].name, name);
+    this.slots[idx].offset = this.nextOffset;
+    this.slots[idx].size = size;
+    this.slots[idx].isAlloca = isAlloca;
+    u32 alloc = size;
+    if (alloc < 4) alloc = 4;
+    this.nextOffset += align4(alloc);
+    return idx;
+}
+
+void FuncCtx.addPhi(string block, string dst, string pred, string val) {
+    if (this.phiCount >= MaxPhis) {
+        io.err.line("ll2pasm: too many phi nodes");
+        os.exit(1);
+    }
+    u32 idx = this.phiCount;
+    this.phiCount++;
+    copyStr(this.phis[idx].block, block);
+    copyStr(this.phis[idx].dst, dst);
+    copyStr(this.phis[idx].pred, pred);
+    copyStr(this.phis[idx].val, val);
+}
+
+// ------------------------------------------------------------------ codegen
+
+void emitLoadImm(strings.Builder b, string reg, u32 val) {
+    s32 sv = s32(val);
+    if (val <= 15) {
+        b.put("    LD      ");
+        b.put(reg);
+        b.put(", ");
+        putU32(b, val);
+        b.put("\n");
+        return;
+    }
+    if (sv >= -15 && sv < 0) {
+        b.put("    LD      ");
+        b.put(reg);
+        b.put(", ");
+        putS32(b, sv);
+        b.put("\n");
+        return;
+    }
+    if (reg.equals("R14") == 1 && val <= 255) {
+        b.put("    LD      R14, ");
+        putU32(b, val);
+        b.put("\n");
+        return;
+    }
+    if (reg.equals("R14") == 1 && sv >= -255 && sv < 0) {
+        b.put("    LD      R14, ");
+        putS32(b, sv);
+        b.put("\n");
+        return;
+    }
+    if (val <= 0xFFFF) {
+        b.put("    LDI     ");
+        b.put(reg);
+        b.put(", ");
+        putHex32(b, val);
+        b.put("\n");
+        return;
+    }
+    if (sv >= -32768 && sv < 0) {
+        b.put("    LDIS    ");
+        b.put(reg);
+        b.put(", ");
+        putS32(b, sv);
+        b.put("\n");
+        return;
+    }
+    b.put("    LDI     R14, ");
+    putHex32(b, (val >> 16) & 0xFFFF);
+    b.put("\n    PUSH8   R14, ");
+    putHex32(b, (val >> 8) & 0xFF);
+    b.put("\n    PUSH8   R14, ");
+    putHex32(b, val & 0xFF);
+    b.put("\n");
+    if (reg.equals("R14") != 1) {
+        b.put("    LD      ");
+        b.put(reg);
+        b.put(", R14\n");
+    }
+}
+
+void emitAddImm(strings.Builder b, string reg, u32 amt) {
+    if (amt == 0) return;
+    if (amt <= 15) {
+        b.put("    ADD     ");
+        b.put(reg);
+        b.put(", ");
+        putU32(b, amt);
+        b.put("\n");
+        return;
+    }
+    emitLoadImm(b, "R14", amt);
+    b.put("    ADD     ");
+    b.put(reg);
+    b.put(", R14\n");
+}
+
+void emitSubImm(strings.Builder b, string reg, u32 amt) {
+    if (amt == 0) return;
+    if (amt <= 15) {
+        b.put("    SUB     ");
+        b.put(reg);
+        b.put(", ");
+        putU32(b, amt);
+        b.put("\n");
+        return;
+    }
+    emitLoadImm(b, "R14", amt);
+    b.put("    SUB     ");
+    b.put(reg);
+    b.put(", R14\n");
+}
+
+void emitFrameAddr(strings.Builder b, string dst, u32 offset) {
+    b.put("    LD      ");
+    b.put(dst);
+    b.put(", R10\n");
+    emitAddImm(b, dst, offset);
+}
+
+bool isGlobal(string name) {
+    for (u32 i : 0..globalCount) {
+        if (globals[i].name.equals(name) == 1) return true;
+    }
+    return false;
+}
+
+void emitGlobalAddr(strings.Builder b, string dst, string gname) {
+    string lbl[MaxName];
+    sanitizeLabel(lbl, gname);
+    if (isPicTarget()) {
+        b.put("    LEA     ");
+        b.put(dst);
+        if (isGlobal(gname)) {
+            b.put(", _g_");
+        } else {
+            b.put(", ");
+        }
+        b.put(lbl);
+        b.put("\n");
+        return;
+    }
+    if (isGlobal(gname)) {
+        b.put("    LOAD_R14_32 _g_");
+    } else {
+        b.put("    LOAD_R14_32 ");
+    }
+    b.put(lbl);
+    b.put("\n    LD      ");
+    b.put(dst);
+    b.put(", R14\n");
+}
+
+void emitFuncAddr(strings.Builder b, string dst, string fname) {
+    string lbl[MaxName];
+    sanitizeLabel(lbl, fname);
+    b.put("    LOAD_R14_32 ");
+    b.put(lbl);
+    b.put("\n    LD      ");
+    b.put(dst);
+    b.put(", R14\n");
+}
+
+bool parseU64(string s, u32 outLo[], u32 outHi[]) {
+    u32 i = 0;
+    bool neg = false;
+    while (strings.isSpace(s[i])) i++;
+    if (s[i] == '-') {
+        neg = true;
+        i++;
+    } else if (s[i] == '+') {
+        i++;
+    }
+    if (!strings.isDigit(s[i])) return false;
+    u64 acc = 0;
+    while (strings.isDigit(s[i])) {
+        acc = acc * 10 + u64(s[i] - '0');
+        i++;
+    }
+    if (neg) acc = 0 - acc;
+    outLo[0] = u32(acc & 0xFFFFFFFF);
+    outHi[0] = u32((acc >> 32) & 0xFFFFFFFF);
+    return true;
+}
+
+void emitLoadOperand64(FuncCtx ctx, string loReg, string hiReg, string op) {
+    if (op.equals("true") == 1) {
+        emitLoadImm(ctx.body, loReg, 1);
+        emitLoadImm(ctx.body, hiReg, 0);
+        return;
+    }
+    if (op.equals("false") == 1 || op.equals("null") == 1 ||
+        op.equals("undef") == 1 || op.equals("poison") == 1 ||
+        op.equals("zeroinitializer") == 1) {
+        emitLoadImm(ctx.body, loReg, 0);
+        emitLoadImm(ctx.body, hiReg, 0);
+        return;
+    }
+    if (op[0] == '-' || strings.isDigit(op[0])) {
+        u32 lo[1];
+        u32 hi[1];
+        _ = parseU64(op, lo, hi);
+        emitLoadImm(ctx.body, loReg, lo[0]);
+        emitLoadImm(ctx.body, hiReg, hi[0]);
+        return;
+    }
+    if (op[0] == '%') {
+        u32 idx = ctx.getOrAddSlot(op, 8, false);
+        emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+        ctx.body.put("    LD32    ");
+        ctx.body.put(loReg);
+        ctx.body.put(", (R13)\n");
+        ctx.body.put("    ADD     R13, 4\n");
+        ctx.body.put("    LD32    ");
+        ctx.body.put(hiReg);
+        ctx.body.put(", (R13)\n");
+        return;
+    }
+    emitLoadImm(ctx.body, loReg, 0);
+    emitLoadImm(ctx.body, hiReg, 0);
+}
+
+void emitStoreSlot64(FuncCtx ctx, string name, string loReg, string hiReg) {
+    u32 idx = ctx.getOrAddSlot(name, 8, false);
+    emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+    ctx.body.put("    ST32    (R13), ");
+    ctx.body.put(loReg);
+    ctx.body.put("\n    ADD     R13, 4\n    ST32    (R13), ");
+    ctx.body.put(hiReg);
+    ctx.body.put("\n");
+}
+
+void emitBinOp64(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
+    emitLoadOperand64(ctx, "R1", "R2", lhs);
+    emitLoadOperand64(ctx, "R3", "R4", rhs);
+    if (op.equals("add") == 1) {
+        ctx.body.put("    LD      R11, R1\n    ADD     R11, R3\n");
+        ctx.body.put("    LD      R12, R11\n    SLT     R12, R1\n");
+        ctx.body.put("    ADD     R2, R4\n    ADD     R2, R12\n    LD      R1, R11\n");
+    } else if (op.equals("sub") == 1) {
+        ctx.body.put("    LD      R12, R1\n    SLT     R12, R3\n");
+        ctx.body.put("    SUB     R1, R3\n    SUB     R2, R4\n    SUB     R2, R12\n");
+    } else if (op.equals("mul") == 1) {
+        ctx.body.put("    LD      R11, R1\n    MULL    R11, R3\n");
+        ctx.body.put("    LD      R12, R1\n    MULH    R12, R3\n");
+        ctx.body.put("    MULL    R1, R4\n    ADD     R12, R1\n");
+        ctx.body.put("    MULL    R2, R3\n    ADD     R12, R2\n");
+        ctx.body.put("    LD      R1, R11\n    LD      R2, R12\n");
+    } else if (op.equals("and") == 1) {
+        ctx.body.put("    AND     R1, R3\n    AND     R2, R4\n");
+    } else if (op.equals("or") == 1) {
+        ctx.body.put("    OR      R1, R3\n    OR      R2, R4\n");
+    } else if (op.equals("xor") == 1) {
+        ctx.body.put("    XOR     R1, R3\n    XOR     R2, R4\n");
+    } else if (op.equals("shl") == 1) {
+        gUsesI64Rt = true;
+        ctx.body.put("    LOAD_R14_32 __ll_shl64\n    JMP     R14, R14\n");
+    } else if (op.equals("lshr") == 1) {
+        gUsesI64Rt = true;
+        ctx.body.put("    LOAD_R14_32 __ll_lshr64\n    JMP     R14, R14\n");
+    } else if (op.equals("ashr") == 1) {
+        gUsesI64Rt = true;
+        ctx.body.put("    LOAD_R14_32 __ll_ashr64\n    JMP     R14, R14\n");
+    } else if (op.equals("udiv") == 1) {
+        gUsesI64Rt = true;
+        ctx.body.put("    LOAD_R14_32 __ll_udiv64\n    JMP     R14, R14\n");
+    } else if (op.equals("urem") == 1) {
+        gUsesI64Rt = true;
+        ctx.body.put("    LOAD_R14_32 __ll_urem64\n    JMP     R14, R14\n");
+    } else if (op.equals("sdiv") == 1) {
+        gUsesI64Rt = true;
+        ctx.body.put("    LOAD_R14_32 __ll_sdiv64\n    JMP     R14, R14\n");
+    } else if (op.equals("srem") == 1) {
+        gUsesI64Rt = true;
+        ctx.body.put("    LOAD_R14_32 __ll_srem64\n    JMP     R14, R14\n");
+    }
+    emitStoreSlot64(ctx, dst, "R1", "R2");
+}
+
+void emitIcmp64(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+    emitLoadOperand64(ctx, "R1", "R2", lhs);
+    emitLoadOperand64(ctx, "R3", "R4", rhs);
+    if (pred.equals("eq") == 1) {
+        ctx.body.put("    SEQ     R1, R3\n    SEQ     R2, R4\n    AND     R1, R2\n");
+    } else if (pred.equals("ne") == 1) {
+        ctx.body.put("    SNE     R1, R3\n    SNE     R2, R4\n    OR      R1, R2\n");
+    } else if (pred.equals("ult") == 1 || pred.equals("slt") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R2\n    SEQ     R11, R4\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLT     R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("ult") == 1) ctx.body.put("    SLT     R2, R4\n");
+        else ctx.body.put("    SSLT    R2, R4\n");
+        ctx.body.put("    LD      R1, R2\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    } else if (pred.equals("ugt") == 1 || pred.equals("sgt") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R4\n    SEQ     R11, R2\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLT     R3, R1\n    LD      R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("ugt") == 1) ctx.body.put("    SLT     R4, R2\n");
+        else ctx.body.put("    SSLT    R4, R2\n");
+        ctx.body.put("    LD      R1, R4\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    } else if (pred.equals("ule") == 1 || pred.equals("sle") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R2\n    SEQ     R11, R4\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLE     R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("ule") == 1) ctx.body.put("    SLT     R2, R4\n");
+        else ctx.body.put("    SSLT    R2, R4\n");
+        ctx.body.put("    LD      R1, R2\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    } else if (pred.equals("uge") == 1 || pred.equals("sge") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R4\n    SEQ     R11, R2\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLE     R3, R1\n    LD      R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("uge") == 1) ctx.body.put("    SLT     R4, R2\n");
+        else ctx.body.put("    SSLT    R4, R2\n");
+        ctx.body.put("    LD      R1, R4\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    }
+    emitStoreSlot(ctx, dst, "R1");
+}
+
+void emitLoadSlot(FuncCtx ctx, string dst, string name) {
+    u32 idx = ctx.getOrAddSlot(name, 4, false);
+    emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+    if (ctx.slots[idx].isAlloca) {
+        ctx.body.put("    LD      ");
+        ctx.body.put(dst);
+        ctx.body.put(", R13\n");
+    } else {
+        ctx.body.put("    LD32    ");
+        ctx.body.put(dst);
+        ctx.body.put(", (R13)\n");
+    }
+}
+
+void emitStoreSlot(FuncCtx ctx, string name, string src) {
+    u32 idx = ctx.getOrAddSlot(name, 4, false);
+    emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+    ctx.body.put("    ST32    (R13), ");
+    ctx.body.put(src);
+    ctx.body.put("\n");
+}
+
+// Parses a hex string like "0x4008000000000000" into u64.
+bool parseHex64(string s, u64 out[]) {
+    u32 i = 0;
+    if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X')) return false;
+    i = 2;
+    u64 acc = 0;
+    bool any = false;
+    while (s[i] != 0) {
+        u8 c = s[i];
+        u64 d = 0;
+        if (c >= '0' && c <= '9') d = u64(c - '0');
+        else if (c >= 'a' && c <= 'f') d = u64(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = u64(c - 'A' + 10);
+        else break;
+        acc = (acc << 4) | d;
+        any = true;
+        i++;
+    }
+    if (!any) return false;
+    out[0] = acc;
+    return true;
+}
+
+// Converts an LLVM IEEE-754 binary64 hex literal (e.g. 0x4008000000000000 = 3.0)
+// into binary32 (f32) bits using pure integer bit manipulation (zero float UB).
+u32 doubleBitsToFloat32Bits(u64 d) {
+    u32 sign = u32((d >> 63) & 1);
+    s32 exp64 = s32((d >> 52) & 0x7FF);
+    u64 frac64 = d & 0x000FFFFFFFFFFFFF;
+    if (exp64 == 0 && frac64 == 0) return sign << 31;
+    if (exp64 == 0x7FF) {
+        if (frac64 != 0) return 0x7FC00000;
+        return (sign << 31) | 0x7F800000;
+    }
+    s32 exp32 = exp64 - 1023 + 127;
+    if (exp32 >= 255) return (sign << 31) | 0x7F800000;
+    if (exp32 <= 0) return sign << 31; // subnormal/underflow to 0 for now
+    u32 frac32 = u32(frac64 >> 29);
+    // Round-to-nearest-even using bit 28
+    u64 roundBit = (frac64 >> 28) & 1;
+    u64 sticky = frac64 & 0x0FFFFFFF;
+    if (roundBit == 1 && (sticky != 0 || (frac32 & 1) == 1)) {
+        frac32++;
+        if (frac32 == 0x00800000) {
+            frac32 = 0;
+            exp32++;
+            if (exp32 >= 255) return (sign << 31) | 0x7F800000;
+        }
+    }
+    return (sign << 31) | (u32(exp32) << 23) | frac32;
+}
+
+// Parses a float operand: hex double literal (0x...) or decimal (e.g. 3.500000e+00).
+bool parseDecimalF32Bits(string op, u32 outBits[]) {
+    u32 i = 0;
+    u32 sign = 0;
+    if (op[i] == '-') { sign = 1; i++; }
+    else if (op[i] == '+') { i++; }
+    if (!strings.isDigit(op[i])) return false;
+
+    bool hasDotOrExp = false;
+    u64 intPart = 0;
+    while (strings.isDigit(op[i])) {
+        intPart = intPart * 10 + u64(op[i] - '0');
+        i++;
+    }
+    u64 fracNum = 0;
+    u64 fracDen = 1;
+    if (op[i] == '.') {
+        hasDotOrExp = true;
+        i++;
+        while (strings.isDigit(op[i])) {
+            if (fracDen < 1000000000) {
+                fracNum = fracNum * 10 + u64(op[i] - '0');
+                fracDen = fracDen * 10;
+            }
+            i++;
+        }
+    }
+    s32 exp10 = 0;
+    if (op[i] == 'e' || op[i] == 'E') {
+        hasDotOrExp = true;
+        i++;
+        bool eneg = false;
+        if (op[i] == '-') { eneg = true; i++; }
+        else if (op[i] == '+') { i++; }
+        while (strings.isDigit(op[i])) {
+            exp10 = exp10 * 10 + s32(op[i] - '0');
+            i++;
+        }
+        if (eneg) exp10 = 0 - exp10;
+    }
+    if (!hasDotOrExp) return false;
+
+    // Combine into (sig / scale) * 10^exp10, then normalize to binary32.
+    u64 sig = intPart * fracDen + fracNum;
+    if (sig == 0) {
+        outBits[0] = sign << 31;
+        return true;
+    }
+    s32 e2 = 0;
+    u64 den = fracDen;
+    while (exp10 > 0) { sig = sig * 10; exp10--; }
+    while (exp10 < 0) { den = den * 10; exp10++; }
+
+    // Binary long division to extract 25 significant bits (1 hidden + 23 mant + 1 round).
+    while (sig >= den * 2) { den = den * 2; e2++; }
+    while (sig < den) { sig = sig * 2; e2--; }
+
+    u32 bits = 0;
+    for (u32 b : 0..25) {
+        bits = bits << 1;
+        if (sig >= den) {
+            bits = bits | 1;
+            sig -= den;
+        }
+        sig = sig * 2;
+    }
+    // Round-to-nearest-even using bit 0
+    u32 sticky = 0;
+    if (sig != 0) sticky = 1;
+    u32 roundBit = bits & 1;
+    u32 mant = bits >> 1;
+    if (roundBit == 1 && (sticky == 1 || (mant & 1) == 1)) {
+        mant++;
+        if (mant >= 0x02000000) {
+            mant = mant >> 1;
+            e2++;
+        }
+    }
+    s32 exp32 = e2 + 127;
+    if (exp32 >= 255) { outBits[0] = (sign << 31) | 0x7F800000; return true; }
+    if (exp32 <= 0) { outBits[0] = sign << 31; return true; }
+    outBits[0] = (sign << 31) | (u32(exp32) << 23) | (mant & 0x007FFFFF);
+    return true;
+}
+
+bool parseFloat32Bits(string op, u32 outBits[]) {
+    if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) {
+        u64 db[1];
+        if (parseHex64(op, db)) {
+            outBits[0] = doubleBitsToFloat32Bits(db[0]);
+            return true;
+        }
+    }
+    return parseDecimalF32Bits(op, outBits);
+}
+
+void emitLoadFloatOperand(FuncCtx ctx, string dst, string op) {
+    u32 fbits[1];
+    if (parseFloat32Bits(op, fbits)) {
+        emitLoadImm(ctx.body, dst, fbits[0]);
+        return;
+    }
+    emitLoadOperand(ctx, dst, op);
+}
+
+void emitF32BinOp(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
+    gUsesFloat = true;
+    emitLoadFloatOperand(ctx, "R1", lhs);
+    emitLoadFloatOperand(ctx, "R2", rhs);
+    if (gFloatMode == FloatHard) {
+        ctx.body.put("    FMV.W.X F1, R1\n    FMV.W.X F2, R2\n");
+        if (op.equals("fadd") == 1) ctx.body.put("    FADD.S  F1, F1, F2\n");
+        else if (op.equals("fsub") == 1) ctx.body.put("    FSUB.S  F1, F1, F2\n");
+        else if (op.equals("fmul") == 1) ctx.body.put("    FMUL.S  F1, F1, F2\n");
+        else if (op.equals("fdiv") == 1) ctx.body.put("    FDIV.S  F1, F1, F2\n");
+        ctx.body.put("    FMV.X.W R1, F1\n");
+    } else {
+        if (op.equals("fadd") == 1) ctx.body.put("    LOAD_R14_32 __fadd32\n");
+        else if (op.equals("fsub") == 1) ctx.body.put("    LOAD_R14_32 __fsub32\n");
+        else if (op.equals("fmul") == 1) ctx.body.put("    LOAD_R14_32 __fmul32\n");
+        else if (op.equals("fdiv") == 1) ctx.body.put("    LOAD_R14_32 __fdiv32\n");
+        ctx.body.put("    JMP     R14, R14\n");
+    }
+    emitStoreSlot(ctx, dst, "R1");
+}
+
+void emitFcmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+    gUsesFloat = true;
+    emitLoadFloatOperand(ctx, "R1", lhs);
+    emitLoadFloatOperand(ctx, "R2", rhs);
+    if (gFloatMode == FloatHard) {
+        ctx.body.put("    FMV.W.X F1, R1\n    FMV.W.X F2, R2\n");
+        if (pred.equals("oeq") == 1 || pred.equals("ueq") == 1) {
+            ctx.body.put("    FEQ.S   R1, F1, F2\n");
+        } else if (pred.equals("one") == 1 || pred.equals("une") == 1) {
+            ctx.body.put("    FEQ.S   R1, F1, F2\n    XOR     R1, 1\n");
+        } else if (pred.equals("olt") == 1 || pred.equals("ult") == 1) {
+            ctx.body.put("    FLT.S   R1, F1, F2\n");
+        } else if (pred.equals("ole") == 1 || pred.equals("ule") == 1) {
+            ctx.body.put("    FLE.S   R1, F1, F2\n");
+        } else if (pred.equals("ogt") == 1 || pred.equals("ugt") == 1) {
+            ctx.body.put("    FLT.S   R1, F2, F1\n");
+        } else if (pred.equals("oge") == 1 || pred.equals("uge") == 1) {
+            ctx.body.put("    FLE.S   R1, F2, F1\n");
+        }
+    } else {
+        if (pred.equals("oeq") == 1 || pred.equals("ueq") == 1) {
+            ctx.body.put("    LOAD_R14_32 __feq32\n    JMP     R14, R14\n");
+        } else if (pred.equals("one") == 1 || pred.equals("une") == 1) {
+            ctx.body.put("    LOAD_R14_32 __feq32\n    JMP     R14, R14\n    XOR     R1, 1\n");
+        } else if (pred.equals("olt") == 1 || pred.equals("ult") == 1) {
+            ctx.body.put("    LOAD_R14_32 __flt32\n    JMP     R14, R14\n");
+        } else if (pred.equals("ole") == 1 || pred.equals("ule") == 1) {
+            ctx.body.put("    LOAD_R14_32 __fle32\n    JMP     R14, R14\n");
+        } else if (pred.equals("ogt") == 1 || pred.equals("ugt") == 1) {
+            ctx.body.put("    LD      R11, R1\n    LD      R1, R2\n    LD      R2, R11\n");
+            ctx.body.put("    LOAD_R14_32 __flt32\n    JMP     R14, R14\n");
+        } else if (pred.equals("oge") == 1 || pred.equals("uge") == 1) {
+            ctx.body.put("    LD      R11, R1\n    LD      R1, R2\n    LD      R2, R11\n");
+            ctx.body.put("    LOAD_R14_32 __fle32\n    JMP     R14, R14\n");
+        }
+    }
+    emitStoreSlot(ctx, dst, "R1");
+}
+
+void emitLoadOperand(FuncCtx ctx, string dst, string op) {
+    if (op.equals("true") == 1) {
+        emitLoadImm(ctx.body, dst, 1);
+        return;
+    }
+    if (op.equals("false") == 1 || op.equals("null") == 1 ||
+        op.equals("undef") == 1 || op.equals("poison") == 1 ||
+        op.equals("zeroinitializer") == 1) {
+        emitLoadImm(ctx.body, dst, 0);
+        return;
+    }
+    if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) {
+        u32 fbits[1];
+        if (parseFloat32Bits(op, fbits)) {
+            emitLoadImm(ctx.body, dst, fbits[0]);
+            return;
+        }
+    }
+    if (op[0] == '-' || strings.isDigit(op[0])) {
+        u32 fbits[1];
+        if (parseFloat32Bits(op, fbits)) {
+            emitLoadImm(ctx.body, dst, fbits[0]);
+            return;
+        }
+        s32 vArr[1];
+        _ = parseS32(op, vArr);
+        emitLoadImm(ctx.body, dst, u32(vArr[0]));
+        return;
+    }
+    if (op[0] == '@') {
+        string gname[MaxName];
+        copyFrom(gname, op, 1);
+        emitGlobalAddr(ctx.body, dst, gname);
+        return;
+    }
+    if (op[0] == '%') {
+        emitLoadSlot(ctx, dst, op);
+        return;
+    }
+    emitLoadImm(ctx.body, dst, 0);
+}
+
+void emitBlockLabel(strings.Builder b, string funcName, string blockName) {
+    string fl[MaxName];
+    string bl[MaxName];
+    sanitizeLabel(fl, funcName);
+    sanitizeLabel(bl, blockName);
+    b.put("_bb_");
+    b.put(fl);
+    b.put("_");
+    b.put(bl);
+}
+
+// Emits phi moves for edge curBlock -> targetBlock.
+void emitPhiMoves(FuncCtx ctx, string targetBlock) {
+    for (u32 i : 0..ctx.phiCount) {
+        if (ctx.phis[i].block.equals(targetBlock) == 1 &&
+            ctx.phis[i].pred.equals(ctx.curBlock) == 1) {
+            emitLoadOperand(ctx, "R11", ctx.phis[i].val);
+            emitStoreSlot(ctx, ctx.phis[i].dst, "R11");
+        }
+    }
+}
+
+void emitBranch(FuncCtx ctx, string targetBlock) {
+    emitPhiMoves(ctx, targetBlock);
+    ctx.body.put("    BRA     ");
+    emitBlockLabel(ctx.body, ctx.name, targetBlock);
+    ctx.body.put("\n");
+}
+
+// ------------------------------------------------------------------ global parsing
+
+GlobalEntry globals[MaxGlobals];
+u32 globalCount = 0;
+
+bool parseHexByte(string s, u32 at, u8 out[]) {
+    u32 val = 0;
+    for (u32 k : 0..2) {
+        u8 c = s[at + k];
+        u32 d = 0;
+        if (c >= '0' && c <= '9') d = u32(c - '0');
+        else if (c >= 'a' && c <= 'f') d = u32(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = u32(c - 'A' + 10);
+        else return false;
+        val = (val << 4) | d;
+    }
+    out[0] = u8(val);
+    return true;
+}
+
+void parseGlobal(string line) {
+    if (globalCount >= MaxGlobals) {
+        io.err.line("ll2pasm: too many globals");
+        os.exit(1);
+    }
+    string gname[MaxName];
+    u32 at = readOperand(line, 0, gname);
+    at = skipSpaces(line, at);
+    if (line[at] != '=') return;
+    at++;
+    at = skipSpaces(line, at);
+
+    // Skip linkage / visibility / unnamed_addr until `global` or `constant`
+    string tok[64];
+    bool foundKind = false;
+    while (line[at] != 0) {
+        at = readToken(line, at, tok);
+        if (tok.equals("global") == 1 || tok.equals("constant") == 1) {
+            foundKind = true;
+            break;
+        }
+        if (tok[0] == 0) at++;
+    }
+    if (!foundKind) return;
+
+    u32 gidx = globalCount;
+    globalCount++;
+    copyFrom(globals[gidx].name, gname, 1);
+    globals[gidx].isBss = false;
+    globals[gidx].bssBytes = 0;
+    globals[gidx].initWord = 0;
+    globals[gidx].initWidth = 4;
+    globals[gidx].isString = false;
+    globals[gidx].strLen = 0;
+
+    u32 szArr[1];
+    at = skipTypeAndAttrs(line, at, szArr);
+    u32 sz = szArr[0];
+    at = skipSpaces(line, at);
+
+    if (startsWithAt(line, at, "zeroinitializer")) {
+        globals[gidx].isBss = true;
+        globals[gidx].bssBytes = sz;
+        return;
+    }
+    if (line[at] == 'c' && line[at + 1] == '"') {
+        globals[gidx].isString = true;
+        at += 2;
+        u32 n = 0;
+        while (line[at] != 0 && line[at] != '"' && n < 255) {
+            if (line[at] == '\\') {
+                u8 hb[1];
+                if (parseHexByte(line, at + 1, hb)) {
+                    globals[gidx].strBytes[n] = hb[0];
+                    n++;
+                    at += 3;
+                    continue;
+                }
+            }
+            globals[gidx].strBytes[n] = line[at];
+            n++;
+            at++;
+        }
+        globals[gidx].strLen = n;
+        return;
+    }
+    if (line[at] == '{') {
+        // Struct constant initializer: { i32 15, i32 27 }
+        globals[gidx].isString = true;
+        at++;
+        u32 n = 0;
+        while (line[at] != 0 && line[at] != '}' && n < 252) {
+            u32 prev = at;
+            at = skipSpaces(line, at);
+            if (line[at] == '}') break;
+            u32 fszArr[1];
+            at = skipTypeAndAttrs(line, at, fszArr);
+            u32 fsz = fszArr[0];
+            if (fsz == 0) fsz = 4;
+            u32 fa = fsz;
+            if (fa > 4) fa = 4;
+            if (fa == 3) fa = 4;
+            while ((n & (fa - 1)) != 0 && n < 255) {
+                globals[gidx].strBytes[n] = 0;
+                n++;
+            }
+            string vTok[32];
+            at = readOperand(line, at, vTok);
+            s32 vArr[1];
+            _ = parseS32(vTok, vArr);
+            u32 v = u32(vArr[0]);
+            for (u32 b : 0..fsz) {
+                if (n < 255) {
+                    globals[gidx].strBytes[n] = u8((v >> (b * 8)) & 0xFF);
+                    n++;
+                }
+            }
+            at = skipSpaces(line, at);
+            if (line[at] == ',') at++;
+            if (at == prev) at++;
+        }
+        while ((n & 3) != 0 && n < 255) {
+            globals[gidx].strBytes[n] = 0;
+            n++;
+        }
+        globals[gidx].strLen = n;
+        return;
+    }
+    if (line[at] == '-' || strings.isDigit(line[at])) {
+        string numTok[32];
+        _ = readToken(line, at, numTok);
+        s32 vArr[1];
+        _ = parseS32(numTok, vArr);
+        globals[gidx].initWord = u32(vArr[0]);
+        globals[gidx].initWidth = sz;
+        if (globals[gidx].initWidth == 0) globals[gidx].initWidth = 4;
+        return;
+    }
+    globals[gidx].isBss = true;
+    if (sz == 0) sz = 4;
+    globals[gidx].bssBytes = sz;
+}
+
+// ------------------------------------------------------------------ function parsing & lowering
+
+void emitBinOp(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
+    emitLoadOperand(ctx, "R11", lhs);
+    emitLoadOperand(ctx, "R12", rhs);
+    if (op.equals("add") == 1) ctx.body.put("    ADD     R11, R12\n");
+    else if (op.equals("sub") == 1) ctx.body.put("    SUB     R11, R12\n");
+    else if (op.equals("mul") == 1) ctx.body.put("    MULL    R11, R12\n");
+    else if (op.equals("udiv") == 1) ctx.body.put("    DIV     R11, R12\n");
+    else if (op.equals("sdiv") == 1) ctx.body.put("    SDIV    R11, R12\n");
+    else if (op.equals("urem") == 1) ctx.body.put("    MOD     R11, R12\n");
+    else if (op.equals("srem") == 1) ctx.body.put("    SMOD    R11, R12\n");
+    else if (op.equals("and") == 1) ctx.body.put("    AND     R11, R12\n");
+    else if (op.equals("or") == 1) ctx.body.put("    OR      R11, R12\n");
+    else if (op.equals("xor") == 1) ctx.body.put("    XOR     R11, R12\n");
+    else if (op.equals("shl") == 1) ctx.body.put("    SHIFTL  R11, R12\n");
+    else if (op.equals("lshr") == 1) ctx.body.put("    SHIFTR  R11, R12\n");
+    else if (op.equals("ashr") == 1) ctx.body.put("    ASHIFTR R11, R12\n");
+    emitStoreSlot(ctx, dst, "R11");
+}
+
+void emitIcmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+    emitLoadOperand(ctx, "R11", lhs);
+    emitLoadOperand(ctx, "R12", rhs);
+    if (pred.equals("eq") == 1) ctx.body.put("    SEQ     R11, R12\n");
+    else if (pred.equals("ne") == 1) ctx.body.put("    SNE     R11, R12\n");
+    else if (pred.equals("ult") == 1) ctx.body.put("    SLT     R11, R12\n");
+    else if (pred.equals("ule") == 1) ctx.body.put("    SLE     R11, R12\n");
+    else if (pred.equals("ugt") == 1) {
+        ctx.body.put("    SLT     R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
+    } else if (pred.equals("uge") == 1) {
+        ctx.body.put("    SLE     R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
+    } else if (pred.equals("slt") == 1) ctx.body.put("    SSLT    R11, R12\n");
+    else if (pred.equals("sle") == 1) ctx.body.put("    SSLE    R11, R12\n");
+    else if (pred.equals("sgt") == 1) {
+        ctx.body.put("    SSLT    R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
+    } else if (pred.equals("sge") == 1) {
+        ctx.body.put("    SSLE    R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
+    }
+    emitStoreSlot(ctx, dst, "R11");
+}
+
+void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
+    u32 szArr[1];
+    // Skip optional tail/musttail/notail already consumed, skip ret type + attrs
+    at = skipTypeAndAttrs(line, at, szArr);
+    string callee[MaxName];
+    at = readOperand(line, at, callee);
+    at = skipSpaces(line, at);
+    if (line[at] != '(') return;
+    at++;
+
+    // Parse args with progress guard
+    string argOps[MaxArgs][MaxName];
+    u32 argCount = 0;
+    while (line[at] != 0 && line[at] != ')') {
+        u32 prev = at;
+        at = skipSpaces(line, at);
+        if (line[at] == ')') break;
+        at = skipTypeAndAttrs(line, at, szArr);
+        if (argCount < MaxArgs) {
+            if (startsWithAt(line, at, "ptrtoint")) {
+                string pkw[32];
+                at = readToken(line, at, pkw); // ptrtoint
+                at = skipSpaces(line, at);
+                if (line[at] == '(') at++;
+                at = skipTypeAndAttrs(line, at, szArr);
+                at = readOperand(line, at, argOps[argCount]);
+                while (line[at] != 0 && line[at] != ')') at++;
+                if (line[at] == ')') at++;
+            } else {
+                at = readOperand(line, at, argOps[argCount]);
+            }
+            argCount++;
+        } else {
+            string discard[MaxName];
+            at = readOperand(line, at, discard);
+        }
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        if (at == prev) at++;
+    }
+
+    // Ignore no-op LLVM lifetime/debug/assume intrinsics
+    if (startsWithAt(callee, 0, "@llvm.lifetime.") ||
+        startsWithAt(callee, 0, "@llvm.dbg.") ||
+        startsWithAt(callee, 0, "@llvm.assume")) {
+        return;
+    }
+
+    // Inline @llvm.memcpy.p0.p0.i32(dst, src, len, isvolatile)
+    if (startsWithAt(callee, 0, "@llvm.memcpy.") && argCount >= 3) {
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R1", argOps[0]); // dst
+        emitLoadOperand(ctx, "R2", argOps[1]); // src
+        emitLoadOperand(ctx, "R3", argOps[2]); // len
+        ctx.body.put("_mc_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        ctx.body.put("    BRA.Z   R3, _mcd_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    LD8     R11, (R2++)\n");
+        ctx.body.put("    ST8     (R1++), R11\n");
+        ctx.body.put("    SUB     R3, 1\n");
+        ctx.body.put("    BRA     _mc_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_mcd_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        return;
+    }
+
+    // Inline @llvm.memset.p0.i32(dst, val, len, isvolatile)
+    if (startsWithAt(callee, 0, "@llvm.memset.") && argCount >= 3) {
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R1", argOps[0]); // dst
+        emitLoadOperand(ctx, "R2", argOps[1]); // val
+        emitLoadOperand(ctx, "R3", argOps[2]); // len
+        ctx.body.put("_ms_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        ctx.body.put("    BRA.Z   R3, _msd_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    ST8     (R1++), R2\n");
+        ctx.body.put("    SUB     R3, 1\n");
+        ctx.body.put("    BRA     _ms_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_msd_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        return;
+    }
+
+    // Inline @llvm.ctlz.i32(val, is_zero_poison)
+    if (startsWithAt(callee, 0, "@llvm.ctlz.") && argCount >= 1 && hasDst) {
+        emitLoadOperand(ctx, "R12", argOps[0]);
+        ctx.body.put("    CLZ     R11, R12\n");
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    // Inline @llvm.bswap.i32(val)
+    if (startsWithAt(callee, 0, "@llvm.bswap.") && argCount >= 1 && hasDst) {
+        emitLoadOperand(ctx, "R11", argOps[0]);
+        ctx.body.put("    REV32   R11\n");
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    // Inline @llvm.smax/smin/umax/umin.i32(a, b)
+    if ((startsWithAt(callee, 0, "@llvm.smax.") || startsWithAt(callee, 0, "@llvm.smin.") ||
+         startsWithAt(callee, 0, "@llvm.umax.") || startsWithAt(callee, 0, "@llvm.umin.")) &&
+        argCount >= 2 && hasDst) {
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R11", argOps[0]);
+        emitLoadOperand(ctx, "R12", argOps[1]);
+        ctx.body.put("    LD      R13, R11\n");
+        if (startsWithAt(callee, 0, "@llvm.smax.")) ctx.body.put("    SSLT    R13, R12\n");
+        else if (startsWithAt(callee, 0, "@llvm.smin.")) ctx.body.put("    SSLT    R12, R13\n    LD      R13, R12\n");
+        else if (startsWithAt(callee, 0, "@llvm.umax.")) ctx.body.put("    SLT     R13, R12\n");
+        else ctx.body.put("    SLT     R12, R13\n    LD      R13, R12\n");
+        ctx.body.put("    BRA.Z   R13, _mm_k_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    LD      R11, R12\n_mm_k_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    // Push stack args (index >= 4) right-to-left
+    u32 stackArgs = 0;
+    if (argCount > 4) {
+        stackArgs = argCount - 4;
+        for (u32 k : 0..stackArgs) {
+            u32 idx = argCount - 1 - k;
+            emitLoadOperand(ctx, "R11", argOps[idx]);
+            ctx.body.put("    ST32    (--R15), R11\n");
+        }
+    }
+
+    // Load register args (0..3 -> R1..R4)
+    u32 regArgs = argCount;
+    if (regArgs > 4) regArgs = 4;
+    for (u32 i : 0..regArgs) {
+        emitLoadOperand(ctx, "R11", argOps[i]);
+        ctx.body.put("    LD      R");
+        putU32(ctx.body, i + 1);
+        ctx.body.put(", R11\n");
+    }
+
+    if (callee[0] == '@') {
+        string cname[MaxName];
+        copyFrom(cname, callee, 1);
+        string flbl[MaxName];
+        sanitizeLabel(flbl, cname);
+        if (isPicTarget()) {
+            ctx.body.put("    RCALL   ");
+            ctx.body.put(flbl);
+            ctx.body.put("\n");
+        } else {
+            ctx.body.put("    LOAD_R14_32 ");
+            ctx.body.put(flbl);
+            ctx.body.put("\n    JMP     R14, R14\n");
+        }
+    } else {
+        emitLoadOperand(ctx, "R14", callee);
+        ctx.body.put("    JMP     R14, R14\n");
+    }
+
+    if (stackArgs > 0) {
+        emitAddImm(ctx.body, "R15", stackArgs * 4);
+    }
+
+    if (hasDst) {
+        emitStoreSlot(ctx, dst, "R1");
+    }
+}
+
+void emitLoadPtrExpr(FuncCtx ctx, string dst, string line, u32 at) {
+    at = skipSpaces(line, at);
+    if (startsWithAt(line, at, "getelementptr")) {
+        string kw[32];
+        at = readToken(line, at, kw); // getelementptr
+        u32 saved = at;
+        u32 nextAt = readToken(line, at, kw);
+        while (kw.equals("inbounds") == 1 || kw.equals("nuw") == 1 || kw.equals("nsw") == 1) {
+            at = nextAt;
+            saved = at;
+            nextAt = readToken(line, at, kw);
+        }
+        at = skipSpaces(line, saved);
+        if (line[at] == '(') at++;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 elemSz = szArr[0];
+        if (elemSz == 0) elemSz = 1;
+        at = skipSpaces(line, at); if (line[at] == ',') at++;
+        at = skipTypeAndAttrs(line, at, szArr);
+        string baseOp[MaxName];
+        at = readOperand(line, at, baseOp);
+        emitLoadOperand(ctx, dst, baseOp);
+        at = skipSpaces(line, at);
+        if (line[at] == ',') {
+            at++;
+            at = skipTypeAndAttrs(line, at, szArr);
+            string offTok[32];
+            _ = readOperand(line, at, offTok);
+            s32 ov[1];
+            _ = parseS32(offTok, ov);
+            s32 bytes = ov[0] * s32(elemSz);
+            if (bytes > 0) emitAddImm(ctx.body, dst, u32(bytes));
+            else if (bytes < 0) emitSubImm(ctx.body, dst, u32(0 - bytes));
+        }
+        return;
+    }
+    string ptrOp[MaxName];
+    _ = readOperand(line, at, ptrOp);
+    emitLoadOperand(ctx, dst, ptrOp);
+}
+
+void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
+    u32 at = skipSpaces(line, 0);
+    if (line[at] == 0 || line[at] == ';') return;
+
+    // Label line: `foo:`
+    u32 colon = at;
+    while (line[colon] != 0 && line[colon] != ':' && line[colon] != ' ' && line[colon] != '\t' && line[colon] != '=') colon++;
+    if (line[colon] == ':' && line[at] != '%') {
+        string lbl[MaxName];
+        u32 n = 0;
+        for (u32 i : at..colon) {
+            if (n + 1 < lbl.capacity) { lbl[n] = line[i]; n++; }
+        }
+        lbl[n] = 0;
+        copyStr(ctx.curBlock, lbl);
+        emitBlockLabel(ctx.body, ctx.name, lbl);
+        ctx.body.put(":\n");
+        return;
+    }
+
+    string dst[MaxName];
+    bool hasDst = false;
+    if (line[at] == '%') {
+        u32 afterName = readOperand(line, at, dst);
+        afterName = skipSpaces(line, afterName);
+        if (line[afterName] == '=') {
+            hasDst = true;
+            at = skipSpaces(line, afterName + 1);
+        }
+    }
+
+    string op[64];
+    at = readToken(line, at, op);
+    // Skip modifiers on binary ops / call
+    while (op.equals("nuw") == 1 || op.equals("nsw") == 1 || op.equals("exact") == 1 ||
+           op.equals("tail") == 1 || op.equals("musttail") == 1 || op.equals("notail") == 1) {
+        at = readToken(line, at, op);
+    }
+
+    if (op.equals("alloca") == 1 && hasDst) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 elemSize = szArr[0];
+        if (elemSize == 0) elemSize = 4;
+        _ = ctx.getOrAddSlot(dst, align4(elemSize), true);
+        return;
+    }
+
+    if (op.equals("load") == 1 && hasDst) {
+        string maybeVol[16];
+        u32 vs = at;
+        u32 va = readToken(line, at, maybeVol);
+        if (maybeVol.equals("volatile") == 1) at = va;
+        else at = vs;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 width = szArr[0];
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        at = skipTypeAndAttrs(line, at, szArr);
+        emitLoadPtrExpr(ctx, "R12", line, at);
+        if (width == 8) {
+            ctx.body.put("    LD32    R1, (R12)\n    ADD     R12, 4\n    LD32    R2, (R12)\n");
+            emitStoreSlot64(ctx, dst, "R1", "R2");
+            return;
+        }
+        if (width == 1) ctx.body.put("    LD8     R11, (R12)\n");
+        else if (width == 2) ctx.body.put("    LD16    R11, (R12)\n");
+        else ctx.body.put("    LD32    R11, (R12)\n");
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    if (op.equals("store") == 1) {
+        string maybeVol[16];
+        u32 vs = at;
+        u32 va = readToken(line, at, maybeVol);
+        if (maybeVol.equals("volatile") == 1) at = va;
+        else at = vs;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 width = szArr[0];
+        string valOp[MaxName];
+        if (startsWithAt(line, skipSpaces(line, at), "ptrtoint")) {
+            string pkw[32];
+            at = readToken(line, at, pkw);
+            at = skipSpaces(line, at);
+            if (line[at] == '(') at++;
+            u32 pszArr[1];
+            at = skipTypeAndAttrs(line, at, pszArr);
+            at = readOperand(line, at, valOp);
+            while (line[at] != 0 && line[at] != ')') at++;
+            if (line[at] == ')') at++;
+        } else {
+            at = readOperand(line, at, valOp);
+        }
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        at = skipTypeAndAttrs(line, at, szArr);
+        if (width == 8) {
+            emitLoadOperand64(ctx, "R1", "R2", valOp);
+            emitLoadPtrExpr(ctx, "R12", line, at);
+            ctx.body.put("    ST32    (R12), R1\n    ADD     R12, 4\n    ST32    (R12), R2\n");
+            return;
+        }
+        emitLoadOperand(ctx, "R11", valOp);
+        emitLoadPtrExpr(ctx, "R12", line, at);
+        if (width == 1) ctx.body.put("    ST8     (R12), R11\n");
+        else if (width == 2) ctx.body.put("    ST16    (R12), R11\n");
+        else ctx.body.put("    ST32    (R12), R11\n");
+        return;
+    }
+
+    if (op.equals("add") == 1 || op.equals("sub") == 1 || op.equals("mul") == 1 ||
+        op.equals("udiv") == 1 || op.equals("sdiv") == 1 || op.equals("urem") == 1 ||
+        op.equals("srem") == 1 || op.equals("and") == 1 || op.equals("or") == 1 ||
+        op.equals("xor") == 1 || op.equals("shl") == 1 || op.equals("lshr") == 1 ||
+        op.equals("ashr") == 1) {
+        // Skip optional nuw/nsw/exact
+        string maybeMod[32];
+        u32 saved = at;
+        u32 afterMod = readToken(line, at, maybeMod);
+        while (maybeMod.equals("nuw") == 1 || maybeMod.equals("nsw") == 1 || maybeMod.equals("exact") == 1) {
+            at = afterMod;
+            saved = at;
+            afterMod = readToken(line, at, maybeMod);
+        }
+        at = saved;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 width = szArr[0];
+        string lhs[MaxName];
+        string rhs[MaxName];
+        at = readOperand(line, at, lhs);
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        _ = readOperand(line, at, rhs);
+        if (hasDst) {
+            if (width == 8) emitBinOp64(ctx, dst, op, lhs, rhs);
+            else emitBinOp(ctx, dst, op, lhs, rhs);
+        }
+        return;
+    }
+
+    if (op.equals("fadd") == 1 || op.equals("fsub") == 1 ||
+        op.equals("fmul") == 1 || op.equals("fdiv") == 1) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string lhs[MaxName];
+        string rhs[MaxName];
+        at = readOperand(line, at, lhs);
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        _ = readOperand(line, at, rhs);
+        if (hasDst) emitF32BinOp(ctx, dst, op, lhs, rhs);
+        return;
+    }
+
+    if (op.equals("fneg") == 1 && hasDst) {
+        gUsesFloat = true;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string valOp[MaxName];
+        _ = readOperand(line, at, valOp);
+        emitLoadFloatOperand(ctx, "R1", valOp);
+        if (gFloatMode == FloatHard) {
+            ctx.body.put("    FMV.W.X F1, R1\n    FNEG.S  F1, F1\n    FMV.X.W R1, F1\n");
+        } else {
+            ctx.body.put("    LOAD_R14_32 __fneg32\n    JMP     R14, R14\n");
+        }
+        emitStoreSlot(ctx, dst, "R1");
+        return;
+    }
+
+    if (op.equals("fcmp") == 1 && hasDst) {
+        string pred[16];
+        at = readToken(line, at, pred);
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string lhs[MaxName];
+        string rhs[MaxName];
+        at = readOperand(line, at, lhs);
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        _ = readOperand(line, at, rhs);
+        emitFcmp(ctx, dst, pred, lhs, rhs);
+        return;
+    }
+
+    if ((op.equals("sitofp") == 1 || op.equals("uitofp") == 1 ||
+         op.equals("fptosi") == 1 || op.equals("fptoui") == 1) && hasDst) {
+        gUsesFloat = true;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string valOp[MaxName];
+        at = readOperand(line, at, valOp);
+        emitLoadFloatOperand(ctx, "R1", valOp);
+        if (gFloatMode == FloatHard) {
+            if (op.equals("sitofp") == 1) ctx.body.put("    FCVT.S.W F1, R1\n    FMV.X.W R1, F1\n");
+            else if (op.equals("uitofp") == 1) ctx.body.put("    FCVT.S.WU F1, R1\n    FMV.X.W R1, F1\n");
+            else if (op.equals("fptosi") == 1) ctx.body.put("    FMV.W.X F1, R1\n    FCVT.W.S R1, F1\n");
+            else ctx.body.put("    FMV.W.X F1, R1\n    FCVT.WU.S R1, F1\n");
+        } else {
+            if (op.equals("sitofp") == 1) ctx.body.put("    LOAD_R14_32 __fcvt_s_w\n");
+            else if (op.equals("uitofp") == 1) ctx.body.put("    LOAD_R14_32 __fcvt_s_wu\n");
+            else if (op.equals("fptosi") == 1) ctx.body.put("    LOAD_R14_32 __fcvt_w_s\n");
+            else ctx.body.put("    LOAD_R14_32 __fcvt_wu_s\n");
+            ctx.body.put("    JMP     R14, R14\n");
+        }
+        emitStoreSlot(ctx, dst, "R1");
+        return;
+    }
+
+    if (op.equals("icmp") == 1 && hasDst) {
+        string pred[16];
+        at = readToken(line, at, pred);
+        if (pred.equals("samesign") == 1) {
+            at = readToken(line, at, pred);
+        }
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 width = szArr[0];
+        string lhs[MaxName];
+        string rhs[MaxName];
+        at = readOperand(line, at, lhs);
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        _ = readOperand(line, at, rhs);
+        if (width == 8) emitIcmp64(ctx, dst, pred, lhs, rhs);
+        else emitIcmp(ctx, dst, pred, lhs, rhs);
+        return;
+    }
+
+    if (op.equals("freeze") == 1 && hasDst) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string valOp[MaxName];
+        _ = readOperand(line, at, valOp);
+        emitLoadOperand(ctx, "R11", valOp);
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    if ((op.equals("zext") == 1 || op.equals("sext") == 1 || op.equals("trunc") == 1 ||
+         op.equals("bitcast") == 1 || op.equals("ptrtoint") == 1 || op.equals("inttoptr") == 1) && hasDst) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 fromWidth = szArr[0];
+        string valOp[MaxName];
+        at = readOperand(line, at, valOp);
+        at = skipSpaces(line, at);
+        string toKw[16];
+        at = readToken(line, at, toKw);
+        u32 toSzArr[1];
+        _ = skipTypeAndAttrs(line, at, toSzArr);
+        u32 toWidth = toSzArr[0];
+        if (toWidth == 8 && fromWidth != 8) {
+            emitLoadOperand(ctx, "R1", valOp);
+            if (op.equals("sext") == 1) {
+                if (fromWidth == 1) ctx.body.put("    SEXT8   R1\n");
+                else if (fromWidth == 2) ctx.body.put("    SEXT16  R1\n");
+                ctx.body.put("    LD      R2, R1\n    ASHIFTR R2, 15\n    ASHIFTR R2, 15\n    ASHIFTR R2, 1\n");
+            } else {
+                ctx.body.put("    LD      R2, R0\n");
+            }
+            emitStoreSlot64(ctx, dst, "R1", "R2");
+            return;
+        }
+        if (fromWidth == 8 && toWidth != 8) {
+            emitLoadOperand64(ctx, "R11", "R12", valOp);
+            if (toWidth == 1) {
+                emitLoadImm(ctx.body, "R12", 0xFF);
+                ctx.body.put("    AND     R11, R12\n");
+            } else if (toWidth == 2) {
+                emitLoadImm(ctx.body, "R12", 0xFFFF);
+                ctx.body.put("    AND     R11, R12\n");
+            }
+            emitStoreSlot(ctx, dst, "R11");
+            return;
+        }
+        emitLoadOperand(ctx, "R11", valOp);
+        if (op.equals("sext") == 1) {
+            if (fromWidth == 1) ctx.body.put("    SEXT8   R11\n");
+            else if (fromWidth == 2) ctx.body.put("    SEXT16  R11\n");
+        } else if (op.equals("trunc") == 1) {
+            if (toWidth == 1) {
+                emitLoadImm(ctx.body, "R12", 0xFF);
+                ctx.body.put("    AND     R11, R12\n");
+            } else if (toWidth == 2) {
+                emitLoadImm(ctx.body, "R12", 0xFFFF);
+                ctx.body.put("    AND     R11, R12\n");
+            }
+        }
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    if (op.equals("select") == 1 && hasDst) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string condOp[MaxName];
+        at = readOperand(line, at, condOp);
+        at = skipSpaces(line, at); if (line[at] == ',') at++;
+        at = skipTypeAndAttrs(line, at, szArr);
+        string trueOp[MaxName];
+        at = readOperand(line, at, trueOp);
+        at = skipSpaces(line, at); if (line[at] == ',') at++;
+        at = skipTypeAndAttrs(line, at, szArr);
+        string falseOp[MaxName];
+        _ = readOperand(line, at, falseOp);
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R11", condOp);
+        ctx.body.put("    BRA.Z   R11, _sel_f_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n");
+        emitLoadOperand(ctx, "R11", trueOp);
+        ctx.body.put("    BRA     _sel_d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_sel_f_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitLoadOperand(ctx, "R11", falseOp);
+        ctx.body.put("_sel_d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    if (op.equals("getelementptr") == 1 && hasDst) {
+        string maybeMod[32];
+        u32 saved = at;
+        u32 afterMod = readToken(line, at, maybeMod);
+        while (maybeMod.equals("inbounds") == 1 || maybeMod.equals("nuw") == 1 || maybeMod.equals("nsw") == 1) {
+            at = afterMod;
+            saved = at;
+            afterMod = readToken(line, at, maybeMod);
+        }
+        at = saved;
+
+        // Capture the GEP base type start so we can step into [N x T] / %struct.Name.
+        u32 typeStart = skipSpaces(line, at);
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        u32 curElemSize = szArr[0];
+        if (curElemSize == 0) curElemSize = 1;
+        u32 curTypePos = typeStart;
+        at = skipSpaces(line, at); if (line[at] == ',') at++;
+        at = skipTypeAndAttrs(line, at, szArr);
+        string basePtr[MaxName];
+        at = readOperand(line, at, basePtr);
+        emitLoadOperand(ctx, "R11", basePtr);
+
+        // Apply index operands: first scales by curElemSize; subsequent step into
+        // [N x T] or %struct.Name.
+        bool firstIdx = true;
+        while (true) {
+            at = skipSpaces(line, at);
+            if (line[at] != ',') break;
+            at++;
+            at = skipTypeAndAttrs(line, at, szArr);
+            string idxOp[MaxName];
+            at = readOperand(line, at, idxOp);
+            if (!firstIdx) {
+                curTypePos = skipSpaces(line, curTypePos);
+                if (line[curTypePos] == '[') {
+                    // Step from [N x T] into T
+                    curTypePos++;
+                    string nTok[32];
+                    curTypePos = readToken(line, curTypePos, nTok);
+                    curTypePos = skipSpaces(line, curTypePos);
+                    if (line[curTypePos] == 'x') curTypePos++;
+                    curTypePos = skipSpaces(line, curTypePos);
+                    (u32 elemSz, u32 _) = readTypeSize(line, curTypePos);
+                    curElemSize = elemSz;
+                } else if (line[curTypePos] == '%') {
+                    string sname[MaxName];
+                    _ = readOperand(line, curTypePos, sname);
+                    u32 sidx = findStruct(sname);
+                    if (sidx != 0xFFFFFFFF && (idxOp[0] == '-' || strings.isDigit(idxOp[0]))) {
+                        s32 fiArr[1];
+                        _ = parseS32(idxOp, fiArr);
+                        u32 fi = u32(fiArr[0]);
+                        if (fi < gStructs[sidx].fieldCount) {
+                            emitAddImm(ctx.body, "R11", gStructs[sidx].fieldOffsets[fi]);
+                            curElemSize = gStructs[sidx].fieldSizes[fi];
+                        }
+                    }
+                    firstIdx = false;
+                    continue;
+                }
+            }
+            u32 scale = curElemSize;
+            firstIdx = false;
+            if (idxOp[0] == '-' || strings.isDigit(idxOp[0])) {
+                s32 iv[1];
+                _ = parseS32(idxOp, iv);
+                s32 byteOff = iv[0] * s32(scale);
+                if (byteOff > 0) emitAddImm(ctx.body, "R11", u32(byteOff));
+                else if (byteOff < 0) emitSubImm(ctx.body, "R11", u32(0 - byteOff));
+            } else {
+                emitLoadOperand(ctx, "R12", idxOp);
+                if (scale != 1) {
+                    emitLoadImm(ctx.body, "R13", scale);
+                    ctx.body.put("    MULL    R12, R13\n");
+                }
+                ctx.body.put("    ADD     R11, R12\n");
+            }
+        }
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    if (op.equals("phi") == 1 && hasDst) {
+        // Phi values were collected in pre-pass; nothing to emit here.
+        return;
+    }
+
+    if (op.equals("call") == 1) {
+        parseCall(ctx, dst, hasDst, line, at);
+        return;
+    }
+
+    if (op.equals("ret") == 1) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        if (szArr[0] != 0) {
+            string retOp[MaxName];
+            _ = readOperand(line, at, retOp);
+            emitLoadOperand(ctx, "R1", retOp);
+        }
+        string fl[MaxName];
+        sanitizeLabel(fl, ctx.name);
+        ctx.body.put("    BRA     _epi_");
+        ctx.body.put(fl);
+        ctx.body.put("\n");
+        return;
+    }
+
+    if (op.equals("br") == 1) {
+        string kw[16];
+        u32 saved = at;
+        at = readToken(line, at, kw);
+        if (kw.equals("label") == 1) {
+            string target[MaxName];
+            _ = readOperand(line, at, target);
+            if (target[0] == '%') {
+                string tname[MaxName];
+                copyFrom(tname, target, 1);
+                emitBranch(ctx, tname);
+            } else emitBranch(ctx, target);
+            return;
+        }
+        // Conditional branch: br i1 %cond, label %t, label %f
+        at = saved;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string condOp[MaxName];
+        at = readOperand(line, at, condOp);
+        at = skipSpaces(line, at); if (line[at] == ',') at++;
+        at = readToken(line, at, kw); // label
+        string trueLbl[MaxName];
+        at = readOperand(line, at, trueLbl);
+        at = skipSpaces(line, at); if (line[at] == ',') at++;
+        at = readToken(line, at, kw); // label
+        string falseLbl[MaxName];
+        _ = readOperand(line, at, falseLbl);
+        string tName[MaxName];
+        string fName[MaxName];
+        if (trueLbl[0] == '%') copyFrom(tName, trueLbl, 1);
+        else copyStr(tName, trueLbl);
+        if (falseLbl[0] == '%') copyFrom(fName, falseLbl, 1);
+        else copyStr(fName, falseLbl);
+
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R11", condOp);
+        ctx.body.put("    BRA.Z   R11, _br_f_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n");
+        emitBranch(ctx, tName);
+        ctx.body.put("_br_f_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitBranch(ctx, fName);
+        return;
+    }
+
+    if (op.equals("switch") == 1) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string valOp[MaxName];
+        at = readOperand(line, at, valOp);
+        at = skipSpaces(line, at); if (line[at] == ',') at++;
+        string kw[16];
+        at = readToken(line, at, kw); // label
+        string defLbl[MaxName];
+        at = readOperand(line, at, defLbl);
+        string defName[MaxName];
+        if (defLbl[0] == '%') copyFrom(defName, defLbl, 1);
+        else copyStr(defName, defLbl);
+
+        emitLoadOperand(ctx, "R11", valOp);
+        // Scan following lines until `]`
+        u32 k = lineIdx + 1;
+        while (k < totalLines) {
+            u32 ca = skipSpaces(gLines[k].text, 0);
+            if (gLines[k].text[ca] == ']') break;
+            ca = skipTypeAndAttrs(gLines[k].text, ca, szArr);
+            string cval[32];
+            ca = readOperand(gLines[k].text, ca, cval);
+            ca = skipSpaces(gLines[k].text, ca); if (gLines[k].text[ca] == ',') ca++;
+            ca = readToken(gLines[k].text, ca, kw); // label
+            string tLbl[MaxName];
+            _ = readOperand(gLines[k].text, ca, tLbl);
+            string tName[MaxName];
+            if (tLbl[0] == '%') copyFrom(tName, tLbl, 1);
+            else copyStr(tName, tLbl);
+            s32 cv[1];
+            _ = parseS32(cval, cv);
+            u32 id = nextLabelId();
+            emitLoadOperand(ctx, "R11", valOp);
+            emitLoadImm(ctx.body, "R12", u32(cv[0]));
+            ctx.body.put("    LD      R13, R11\n");
+            ctx.body.put("    SEQ     R13, R12\n");
+            ctx.body.put("    BRA.Z   R13, _sw_n_");
+            putU32(ctx.body, id);
+            ctx.body.put("\n");
+            emitBranch(ctx, tName);
+            ctx.body.put("_sw_n_");
+            putU32(ctx.body, id);
+            ctx.body.put(":\n");
+            k++;
+        }
+        emitBranch(ctx, defName);
+        return;
+    }
+
+    if (op.equals("unreachable") == 1) {
+        ctx.body.put("    TRAP    15\n");
+        return;
+    }
+}
+
+void collectPhis(FuncCtx ctx, u32 startLine, u32 endLine) {
+    string block[MaxName];
+    strings.Builder eb;
+    putU32(eb, ctx.paramCount);
+    copyStr(block, eb.text);
+    eb.destroy();
+    for (u32 i : startLine..endLine) {
+        string line[MaxLineLen];
+        copyStr(line, gLines[i].text);
+        u32 at = skipSpaces(line, 0);
+        if (line[at] == 0 || line[at] == ';') continue;
+        u32 colon = at;
+        while (line[colon] != 0 && line[colon] != ':' && line[colon] != ' ' && line[colon] != '\t' && line[colon] != '=') colon++;
+        if (line[colon] == ':' && line[at] != '%') {
+            u32 n = 0;
+            for (u32 j : at..colon) {
+                if (n + 1 < block.capacity) { block[n] = line[j]; n++; }
+            }
+            block[n] = 0;
+            continue;
+        }
+        if (line[at] != '%') continue;
+        string dst[MaxName];
+        u32 afterName = readOperand(line, at, dst);
+        afterName = skipSpaces(line, afterName);
+        if (line[afterName] != '=') continue;
+        at = skipSpaces(line, afterName + 1);
+        string op[32];
+        at = readToken(line, at, op);
+        if (op.equals("phi") != 1) continue;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        while (line[at] != 0) {
+            while (line[at] != 0 && line[at] != '[') at++;
+            if (line[at] != '[') break;
+            at++;
+            string valOp[MaxName];
+            at = readOperand(line, at, valOp);
+            at = skipSpaces(line, at);
+            if (line[at] == ',') at++;
+            string predOp[MaxName];
+            at = readOperand(line, at, predOp);
+            while (line[at] != 0 && line[at] != ']') at++;
+            if (line[at] == ']') at++;
+            if (predOp[0] == '%') {
+                string pname[MaxName];
+                copyFrom(pname, predOp, 1);
+                ctx.addPhi(block, dst, pname, valOp);
+            } else ctx.addPhi(block, dst, predOp, valOp);
+        }
+    }
+}
+
+// Extracts the destination/source register name from a line like
+// "    ST32    (R13), R11" or "    LD32    R11, (R13)".
+void extractRegAfterComma(string line, string out[]) {
+    s32 comma = strings.indexOf(line, ",");
+    if (comma < 0) { out[0] = 0; return; }
+    _ = readToken(line, u32(comma + 1), out);
+}
+
+void extractRegBeforeComma(string line, string out[]) {
+    u32 at = skipSpaces(line, 0);
+    string mnem[16];
+    at = readToken(line, at, mnem);
+    _ = readToken(line, at, out);
+}
+
+void copySlice(string dst[], string src, u32 start, u32 end) {
+    u32 n = end - start;
+    if (n + 1 > dst.capacity) n = dst.capacity - 1;
+    for (u32 i : 0..n) dst[i] = src[start + i];
+    if (dst.capacity > 0) dst[n] = 0;
+}
+
+// Eliminates redundant reloads immediately after storing to the same frame slot:
+//   LD R13, R10; <off>; ST32 (R13), <src>
+//   LD R13, R10; <off>; LD32 <dst>, (R13)
+// becomes just the store (plus LD <dst>, <src> when <dst> != <src>).
+void emitPeepholedBody(strings.Builder out, string body) {
+    u32 starts[4096];
+    u32 ends[4096];
+    u32 nLines = 0;
+    u32 at = 0;
+    while (body[at] != 0 && nLines < 4096) {
+        starts[nLines] = at;
+        while (body[at] != 0 && body[at] != '\n') at++;
+        ends[nLines] = at;
+        nLines++;
+        if (body[at] == '\n') at++;
+    }
+
+    u32 i = 0;
+    while (i < nLines) {
+        if (i + 5 < nLines) {
+            string s0[128]; copySlice(s0, body, starts[i], ends[i]);
+            string s1[128]; copySlice(s1, body, starts[i + 1], ends[i + 1]);
+            string s2[128]; copySlice(s2, body, starts[i + 2], ends[i + 2]);
+            string s3[128]; copySlice(s3, body, starts[i + 3], ends[i + 3]);
+            string s4[128]; copySlice(s4, body, starts[i + 4], ends[i + 4]);
+            string s5[128]; copySlice(s5, body, starts[i + 5], ends[i + 5]);
+            if (s0.equals("    LD      R13, R10") == 1 &&
+                s3.equals("    LD      R13, R10") == 1 &&
+                s1.equals(s4) == 1 &&
+                startsWithAt(s1, 0, "    ADD     R13, ") &&
+                startsWithAt(s2, 0, "    ST32    (R13), ") &&
+                startsWithAt(s5, 0, "    LD32    ")) {
+                string srcReg[16]; extractRegAfterComma(s2, srcReg);
+                string dstReg[16]; extractRegBeforeComma(s5, dstReg);
+                out.put(s0); out.put("\n");
+                out.put(s1); out.put("\n");
+                out.put(s2); out.put("\n");
+                if (dstReg.equals(srcReg) != 1) {
+                    out.put("    LD      "); out.put(dstReg); out.put(", "); out.put(srcReg); out.put("\n");
+                }
+                i += 6;
+                continue;
+            }
+        }
+        if (i + 7 < nLines) {
+            string s0[128]; copySlice(s0, body, starts[i], ends[i]);
+            string s1[128]; copySlice(s1, body, starts[i + 1], ends[i + 1]);
+            string s2[128]; copySlice(s2, body, starts[i + 2], ends[i + 2]);
+            string s3[128]; copySlice(s3, body, starts[i + 3], ends[i + 3]);
+            string s4[128]; copySlice(s4, body, starts[i + 4], ends[i + 4]);
+            string s5[128]; copySlice(s5, body, starts[i + 5], ends[i + 5]);
+            string s6[128]; copySlice(s6, body, starts[i + 6], ends[i + 6]);
+            string s7[128]; copySlice(s7, body, starts[i + 7], ends[i + 7]);
+            if (s0.equals("    LD      R13, R10") == 1 &&
+                s4.equals("    LD      R13, R10") == 1 &&
+                s1.equals(s5) == 1 &&
+                s2.equals("    ADD     R13, R14") == 1 &&
+                s6.equals("    ADD     R13, R14") == 1 &&
+                startsWithAt(s3, 0, "    ST32    (R13), ") &&
+                startsWithAt(s7, 0, "    LD32    ")) {
+                string srcReg[16]; extractRegAfterComma(s3, srcReg);
+                string dstReg[16]; extractRegBeforeComma(s7, dstReg);
+                out.put(s0); out.put("\n");
+                out.put(s1); out.put("\n");
+                out.put(s2); out.put("\n");
+                out.put(s3); out.put("\n");
+                if (dstReg.equals(srcReg) != 1) {
+                    out.put("    LD      "); out.put(dstReg); out.put(", "); out.put(srcReg); out.put("\n");
+                }
+                i += 8;
+                continue;
+            }
+        }
+        for (u32 k : starts[i]..ends[i]) out.putByte(body[k]);
+        out.put("\n");
+        i++;
+    }
+}
+
+void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 endLine) {
+    string hdr[MaxLineLen];
+    copyStr(hdr, gLines[headerLine].text);
+    // Find `@name(`
+    s32 atPos = strings.indexOf(hdr, "@");
+    if (atPos < 0) return;
+    string fname[MaxName];
+    u32 at = readOperand(hdr, u32(atPos), fname);
+    string fclean[MaxName];
+    copyFrom(fclean, fname, 1);
+    ctx.reset(fclean);
+
+    // Record non-internal/non-private functions as exports for library/driver.
+    if ((gTarget == TargetLibrary || gTarget == TargetDriver) && gExportCount < MaxExports) {
+        if (strings.indexOf(hdr, " internal ") < 0 && strings.indexOf(hdr, " private ") < 0) {
+            copyStr(gExports[gExportCount], ctx.name);
+            gExportCount++;
+        }
+    }
+
+    // Parse parameter list (with progress guard)
+    at = skipSpaces(hdr, at);
+    if (hdr[at] == '(') {
+        at++;
+        u32 szArr[1];
+        while (hdr[at] != 0 && hdr[at] != ')') {
+            u32 prev = at;
+            at = skipSpaces(hdr, at);
+            if (hdr[at] == ')') break;
+            at = skipTypeAndAttrs(hdr, at, szArr);
+            string pName[MaxName];
+            at = readOperand(hdr, at, pName);
+            if (ctx.paramCount < MaxArgs && pName[0] == '%') {
+                copyStr(ctx.paramNames[ctx.paramCount], pName);
+                _ = ctx.getOrAddSlot(pName, 4, false);
+                ctx.paramCount++;
+            }
+            at = skipSpaces(hdr, at);
+            if (hdr[at] == ',') at++;
+            if (at == prev) at++;
+        }
+    }
+
+    // Implicit entry block label is %<paramCount> in unnamed LLVM IR.
+    strings.Builder eb;
+    putU32(eb, ctx.paramCount);
+    copyStr(ctx.curBlock, eb.text);
+    eb.destroy();
+
+    collectPhis(ctx, headerLine + 1, endLine);
+
+    // Lower instructions in body
+    u32 i = headerLine + 1;
+    while (i < endLine) {
+        string line[MaxLineLen];
+        copyStr(line, gLines[i].text);
+        parseInst(ctx, line, i, endLine);
+        u32 ca = skipSpaces(line, 0);
+        if (startsWithAt(line, ca, "switch ")) {
+            while (i < endLine) {
+                u32 sa = skipSpaces(gLines[i].text, 0);
+                if (gLines[i].text[sa] == ']') break;
+                i++;
+            }
+        }
+        i++;
+    }
+
+    u32 frameSize = align4(ctx.nextOffset);
+    string flbl[MaxName];
+    sanitizeLabel(flbl, ctx.name);
+
+    out.put("\n");
+    out.put(flbl);
+    out.put(":\n");
+    // Prologue: allocate frame, save R14 and old R10, set R10 = FP
+    // Use R11 for frameSize math so R14 (return address) is preserved.
+    emitLoadImm(out, "R11", frameSize);
+    out.put("    SUB     R15, R11\n");
+    out.put("    ST32    (R15), R14\n");
+    out.put("    LD      R13, R15\n");
+    out.put("    ADD     R13, 4\n");
+    out.put("    ST32    (R13), R10\n");
+    out.put("    LD      R10, R15\n");
+
+    // Spill register params (0..3) and copy stack params (4+)
+    u32 regP = ctx.paramCount;
+    if (regP > 4) regP = 4;
+    for (u32 p : 0..regP) {
+        u32 idx = ctx.findSlot(ctx.paramNames[p]);
+        emitFrameAddr(out, "R13", ctx.slots[idx].offset);
+        out.put("    ST32    (R13), R");
+        putU32(out, p + 1);
+        out.put("\n");
+    }
+    for (u32 p : 4..ctx.paramCount) {
+        u32 idx = ctx.findSlot(ctx.paramNames[p]);
+        emitFrameAddr(out, "R13", frameSize + (p - 4) * 4);
+        out.put("    LD32    R11, (R13)\n");
+        emitFrameAddr(out, "R13", ctx.slots[idx].offset);
+        out.put("    ST32    (R13), R11\n");
+    }
+
+    // Body (with redundant frame-reload peephole)
+    emitPeepholedBody(out, ctx.body.text);
+
+    // Epilogue
+    out.put("_epi_");
+    out.put(flbl);
+    out.put(":\n");
+    out.put("    LD      R15, R10\n");
+    out.put("    LD32    R14, (R15)\n");
+    out.put("    LD      R13, R15\n");
+    out.put("    ADD     R13, 4\n");
+    out.put("    LD32    R10, (R13)\n");
+    emitLoadImm(out, "R11", frameSize);
+    out.put("    ADD     R15, R11\n");
+    out.put("    RRET\n");
+}
+
+void emitGlobals(strings.Builder out, u32 target) {
+    out.put("\n; ---- initialized data ----\n");
+    out.put(".align 4\n");
+    for (u32 i : 0..globalCount) {
+        if (globals[i].isBss) continue;
+        string lbl[MaxName];
+        sanitizeLabel(lbl, globals[i].name);
+        out.put(".align 4\n_g_");
+        out.put(lbl);
+        out.put(":\n");
+        if (globals[i].isString) {
+            out.put("    .byte ");
+            for (u32 b : 0..globals[i].strLen) {
+                if (b > 0) out.put(", ");
+                putU32(out, u32(globals[i].strBytes[b]));
+            }
+            out.put("\n");
+        } else {
+            if (globals[i].initWidth == 1) out.put("    .byte ");
+            else if (globals[i].initWidth == 2) out.put("    .half ");
+            else out.put("    .word ");
+            putU32(out, globals[i].initWord);
+            out.put("\n");
+        }
+    }
+
+    if (target == TargetProgram || target == TargetModule ||
+        target == TargetLibrary || target == TargetDriver) {
+        out.put(".align 4\n__pm_image_end:\n");
+    }
+
+    out.put("\n; ---- zero-initialized data (BSS) ----\n");
+    out.put(".align 4\n__bss_start:\n");
+    for (u32 i : 0..globalCount) {
+        if (!globals[i].isBss) continue;
+        string lbl[MaxName];
+        sanitizeLabel(lbl, globals[i].name);
+        out.put(".align 4\n_g_");
+        out.put(lbl);
+        out.put(":\n    .reserve ");
+        putU32(out, align4(globals[i].bssBytes));
+        out.put("\n");
+    }
+    out.put(".align 4\n__bss_end:\n");
+}
+
+// ------------------------------------------------------------------ main
+
+void emitExportTable(strings.Builder out) {
+    out.put("\n; ---- PIC export dispatcher & table (R12 = index) ----\n");
+    out.put(".align 4\n_pm_dispatch:\n");
+    for (u32 i : 0..gExportCount) {
+        string lbl[MaxName];
+        sanitizeLabel(lbl, gExports[i]);
+        out.put("    LDI     R13, ");
+        putU32(out, i);
+        out.put("\n    BNE     R12, R13, _pm_disp_n_");
+        putU32(out, i);
+        out.put("\n    BRA     ");
+        out.put(lbl);
+        out.put("\n_pm_disp_n_");
+        putU32(out, i);
+        out.put(":\n");
+    }
+    out.put("    LD      R1, R0\n");
+    out.put("    LDI     R2, PmErrBadCall\n");
+    out.put("    RRET\n");
+
+    out.put("\n.align 4\n_pm_exports:\n");
+    out.put("    .word ");
+    putU32(out, gExportCount);
+    out.put("\n    .word _pm_dispatch - PM_MOD_BASE\n");
+    for (u32 i : 0..gExportCount) {
+        out.put("    .word _pm_exp_name_");
+        putU32(out, i);
+        out.put(" - PM_MOD_BASE\n");
+    }
+    for (u32 i : 0..gExportCount) {
+        out.put(".align 4\n_pm_exp_name_");
+        putU32(out, i);
+        out.put(":\n    .byte ");
+        u32 j = 0;
+        while (gExports[i][j] != 0) {
+            putU32(out, u32(gExports[i][j]));
+            out.put(", ");
+            j++;
+        }
+        out.put("0\n");
+    }
+}
+
+void printUsage() {
+    io.out.line("Usage: ll2pasm [options] <input.ll> -o <output.asm>");
+    io.out.line("");
+    io.out.line("Phase 1 LLVM IR to Particle assembly (pasm) backend.");
+    io.out.line("");
+    io.out.line("Options:");
+    io.out.line("  --type bare          Target bare-metal Particle (default)");
+    io.out.line("  --type program       Target ParticleMan worker program");
+    io.out.line("  --type module        Target ParticleMan PIC module (.mod)");
+    io.out.line("  --type library       Target ParticleMan PIC library (.mod)");
+    io.out.line("  --type driver        Target ParticleMan PIC driver (.mod)");
+    io.out.line("  --float soft|hard    f32 mode: soft (lib/float32.asm) or hard (FPU32)");
+    io.out.line("  -h, --help           Show this help message and exit");
+}
+
+void main() {
+    string inPath[512];
+    string outPath[512];
+    u32 target = TargetBare;
+    string argBuf[512];
+    u32 argc = os.argCount();
+
+    u32 i = 1;
+    while (i < argc) {
+        Err e = os.arg(i, argBuf);
+        if (e.failed()) {
+            io.err.line("ll2pasm: failed to read argument");
+            os.exit(2);
+        }
+        if (argBuf.equals("-h") == 1 || argBuf.equals("--help") == 1) {
+            printUsage();
+            return;
+        } else if (argBuf.equals("-o") == 1 && i + 1 < argc) {
+            i++;
+            _ = os.arg(i, outPath);
+        } else if (argBuf.equals("--float") == 1 && i + 1 < argc) {
+            i++;
+            string fbuf[32];
+            _ = os.arg(i, fbuf);
+            if (fbuf.equals("soft") == 1) {
+                gFloatMode = FloatSoft;
+            } else if (fbuf.equals("hard") == 1) {
+                gFloatMode = FloatHard;
+            } else {
+                io.err.put("ll2pasm: unsupported --float: ");
+                io.err.line(fbuf);
+                os.exit(2);
+                return;
+            }
+        } else if (argBuf.equals("--type") == 1 && i + 1 < argc) {
+            i++;
+            string tbuf[32];
+            _ = os.arg(i, tbuf);
+            if (tbuf.equals("bare") == 1) {
+                target = TargetBare;
+            } else if (tbuf.equals("program") == 1) {
+                target = TargetProgram;
+            } else if (tbuf.equals("module") == 1) {
+                target = TargetModule;
+            } else if (tbuf.equals("library") == 1) {
+                target = TargetLibrary;
+            } else if (tbuf.equals("driver") == 1) {
+                target = TargetDriver;
+            } else {
+                io.err.put("ll2pasm: unsupported --type: ");
+                io.err.line(tbuf);
+                os.exit(2);
+                return;
+            }
+            gTarget = target;
+        } else if (argBuf[0] == '-') {
+            io.err.put("ll2pasm: unknown option: ");
+            io.err.line(argBuf);
+            os.exit(2);
+        } else {
+            copyStr(inPath, argBuf);
+        }
+        i++;
+    }
+
+    if (inPath.len == 0 || outPath.len == 0) {
+        printUsage();
+        os.exit(2);
+    }
+
+    (os.File inFile, Err openErr) = os.open(inPath, os.Read);
+    if (openErr.failed()) {
+        io.err.put("ll2pasm: cannot open input: ");
+        io.err.line(inPath);
+        os.exit(1);
+        return;
+    }
+    io.BufReader reader = io.BufReader.create(from: inFile);
+    gLineCount = 0;
+    while (gLineCount < MaxLines) {
+        (bool more, Err rerr) = reader.readLine(gLines[gLineCount].text);
+        if (rerr.failed() && !rerr.is(os.TooLong)) {
+            io.err.line("ll2pasm: read error");
+            os.exit(1);
+            return;
+        }
+        if (!more) break;
+        gLineCount++;
+    }
+    reader.destroy();
+
+    strings.Builder out;
+    out.put("; Generated by ll2pasm (Phase 6)\n");
+    if (target == TargetBare) {
+        out.put(".include \"lib/c/crt0_bare.asm\"\n");
+    } else if (target == TargetProgram) {
+        out.put(".include \"lib/c/crt0_pm.asm\"\n");
+    } else if (target == TargetModule) {
+        out.put(".include \"lib/c/crt0_mod.asm\"\n");
+    } else if (target == TargetLibrary) {
+        out.put(".define PM_LIB_KIND 6\n");
+        out.put(".include \"lib/c/crt0_lib.asm\"\n");
+    } else if (target == TargetDriver) {
+        out.put(".define PM_LIB_KIND 5\n");
+        out.put(".include \"lib/c/crt0_lib.asm\"\n");
+    }
+
+    // Zero pass: named struct type definitions
+    for (u32 l : 0..gLineCount) {
+        if (gLines[l].text[0] == '%') {
+            parseStructDef(gLines[l].text);
+        }
+    }
+
+    // First pass: globals
+    for (u32 l : 0..gLineCount) {
+        if (gLines[l].text[0] == '@') {
+            parseGlobal(gLines[l].text);
+        }
+    }
+
+    // Second pass: function definitions
+    FuncCtx ctx;
+    u32 l = 0;
+    while (l < gLineCount) {
+        if (strings.startsWith(gLines[l].text, "define ")) {
+            u32 start = l;
+            u32 end = l + 1;
+            while (end < gLineCount && gLines[end].text[0] != '}') end++;
+            translateFunction(out, ctx, start, end);
+            l = end + 1;
+            continue;
+        }
+        l++;
+    }
+
+    if (gUsesI64Rt) {
+        out.put("\n.include \"lib/c/rt_i64.asm\"\n");
+    }
+    if (gUsesFloat && gFloatMode == FloatSoft) {
+        out.put("\n.include \"lib/float32.asm\"\n");
+    }
+    if (target == TargetLibrary || target == TargetDriver) {
+        emitExportTable(out);
+    }
+    emitGlobals(out, target);
+
+    (os.File outFile, Err wopenErr) = os.open(outPath, os.Write + os.Create + os.Truncate);
+    if (wopenErr.failed()) {
+        io.err.put("ll2pasm: cannot open output: ");
+        io.err.line(outPath);
+        os.exit(1);
+        return;
+    }
+    Err werr = io.put(outFile, out.text);
+    outFile.destroy();
+    out.destroy();
+    if (werr.failed()) {
+        io.err.line("ll2pasm: write error");
+        os.exit(1);
+    }
+}

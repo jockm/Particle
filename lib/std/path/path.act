@@ -10,10 +10,30 @@ import "github.com/jockm/Particle/lib/std/strings";
 
 const u32 Longest = 4096;       // the longest name of the current directory
 
-pub bool isAbsolute(string path) { return path[0] == '/'; }
+bool isSep(u8 c) {
+    if (COMPILER_OS_WINDOWS == 1) return c == '/' || c == '\\';
+    return c == '/';
+}
 
-/// Where the last part starts: after the last `/`.
-u32 lastPart(string path) { return u32(strings.lastIndexOf(path, "/") + 1); }
+pub bool isAbsolute(string path) {
+    if (isSep(path[0])) return true;
+    if (COMPILER_OS_WINDOWS == 1 && path[0] != 0 && path[1] == ':' && isSep(path[2])) return true;
+    return false;
+}
+
+/// Where the last part starts: after the last separator (`/` or `\` on Windows).
+u32 lastPart(string path) {
+    if (COMPILER_OS_WINDOWS == 1) {
+        s32 found = -1;
+        u32 i = 0;
+        while (path[i] != 0) {
+            if (isSep(path[i])) found = s32(i);
+            i += 1;
+        }
+        return u32(found + 1);
+    }
+    return u32(strings.lastIndexOf(path, "/") + 1);
+}
 
 /// first and then second: "a" and "b" give "a/b". When second is absolute, it
 /// is second alone.
@@ -22,7 +42,7 @@ pub string[] join(string first, string second) {
     if (!isAbsolute(second)) {
         b.put(first);
         u32 n = first.len;
-        if (n > 0 && first[n - 1] != '/') b.putByte('/');
+        if (n > 0 && !isSep(first[n - 1])) b.putByte('/');
     }
     b.put(second);
     return b.take();
@@ -32,7 +52,7 @@ pub string[] join(string first, string second) {
 /// "b.act" gives "".
 pub string[] dir(string path) {
     u32 end = lastPart(path);
-    while (end > 1 && path[end - 1] == '/') end -= 1;
+    while (end > 1 && isSep(path[end - 1])) end -= 1;
     return strings.copy(path, 0, end);
 }
 
