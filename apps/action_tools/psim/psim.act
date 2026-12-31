@@ -2,13 +2,15 @@
 // is in lib/tools/psim.
 //
 //   psim [options] PROGRAM.bin
+//   psim [options] -C CLUSTER.json
 //
-// It runs the program until it stops, and its exit status says how: the number
-// of the TRAP that ended it (0 or 15), 16 for a mistake in how psim was called,
-// 17 when it ran too long, 18 when it ran out of its memory.
+// It runs the program, or all those of a cluster, until it stops. Its exit
+// status says how: the number of the TRAP that ended it (0 or 15), 16 for a
+// mistake in how psim was called, 17 when it ran too long, 18 when it ran out of
+// its memory, 19 when the cores of a cluster wait for each other.
 //
-// Not here yet: clusters (-C), the console's input (--console-input) and the
-// debugger (-d, or no program).
+// Not here yet: the console's input (--console-input), a cluster's UDP and
+// frame devices, and the debugger (-d, or no program).
 package main;
 
 import "github.com/jockm/Particle/lib/std/fmt";
@@ -19,22 +21,38 @@ import "github.com/jockm/Particle/lib/tools/psim";
 
 const u32 WrongCall = 16;
 const u32 RanTooLong = 17;
+const u32 Deadlock = 19;
+const u64 Piece = 20000000;             // Cycles; then what was written is shown
 
 // What the command line asks for
 string program[1024];
 bool given;                             // There is a program, "" too
 string profile[1024];
 u32 base = 0x100;
+string clusterFile[1024];
+bool hasCluster;
 u32 memorySize = 0x20000;
 u32 clockKhz = 25000;
 u32 coreId;
 u64 limit = 10000000;
 u32 has = psim.Standard;
+bool forOneCore;                        // There was an option that a cluster file sets for each core
 bool exitOnReset = true;
 bool showRegisters;
 string extraFiles[16][1024];            // --load FILE@ADDRESS
 u32 extraAt[16];
 u32 extras;
+
+// --core-stats CORE:ADDRESS, and --core-idle CORE:START-END
+type Watch {
+    string core[64];
+    u32 start;
+    u32 end;
+    bool idle;
+}
+
+Watch watches[16];
+u32 watchCount;
 
 string option[1024];
 string value[1024];
@@ -76,7 +94,10 @@ bool readArguments() {
         _ = os.arg(at, option);
         at++;
         u32 without = psim.leftOutBy(option);
-        if (without != 0) has &= ~without;
+        if (without != 0) {
+            has &= ~without;
+            forOneCore = true;
+        }
         else if (option.equals("-b") || option.equals("--base")) {
             (u64 n, bool ok) = numberOption(-0x7FFFFFFF, "an address");
             if (!ok) return false;
@@ -89,11 +110,13 @@ bool readArguments() {
                 return false;
             }
             memorySize = n;
+            forOneCore = true;
         } else if (option.equals("--clock-khz") || option.equals("--core-id")) {
             (u64 n, bool ok) = numberOption(0, "a number");
             if (!ok) return false;
             if (option.equals("--core-id")) coreId = n;
             else clockKhz = n;
+            forOneCore = true;
         } else if (option.equals("--max-cycles")) {
             (u64 n, bool ok) = numberOption(1, "a positive number");
             if (!ok) return false;
@@ -106,21 +129,25 @@ bool readArguments() {
             }
             profile = value;
         } else if (option.equals("--core-stats") || option.equals("--core-idle")) {
-            if (!checkCoreOption()) return false;
+            if (!readWatch()) return false;
         } else if (option.equals("--load")) {
             if (!readLoad()) return false;
         } else if (option.equals("--no-exit-on-reset")) exitOnReset = false;
         else if (option.equals("--registers")) showRegisters = true;
-        else if (option.equals("--load-overlap")) has |= psim.LoadOverlap;
-        else if (option.equals("--wide-fetch")) has |= psim.WideFetch;
-        else if (option.equals("--fpu32")) has |= psim.Xtra | psim.Fpu32;
-        else if (option.equals("--fpu32-fma")) has |= psim.Xtra | psim.Fpu32 | psim.Fpu32Fma;
         else if (option.equals("--console-keys")) continue;     // For --console-input only
-        else if (option.equals("-d") || option.equals("--debug") || option.equals("-C") || option.equals("--cluster")
-                 || option.equals("--console-input")) {
+        else if (option.equals("-C") || option.equals("--cluster")) {
+            if (at >= os.argCount()) {
+                io.err.put($"[ERROR] {option} needs a cluster file\n");
+                return false;
+            }
+            takeValue();
+            clusterFile = value;
+            hasCluster = true;
+        } else if (option.equals("-d") || option.equals("--debug") || option.equals("--console-input")) {
             io.err.put($"[ERROR] {option} isn't in this psim yet: use build/tools/psim\n");
             return false;
-        } else if (option[0] == '-') {
+        } else if (addsToCore()) forOneCore = true;
+        else if (option[0] == '-') {
             io.err.put($"[ERROR] Unknown option: {option}\n");
             return false;
         } else {
@@ -131,18 +158,40 @@ bool readArguments() {
     return true;
 }
 
-// --core-stats CORE:ADDRESS and --core-idle CORE:START-END are for a cluster:
-// here they are only checked.
-bool checkCoreOption() {
+// The options that add something to a core.
+bool addsToCore() {
+    if (option.equals("--load-overlap")) has |= psim.LoadOverlap;
+    else if (option.equals("--wide-fetch")) has |= psim.WideFetch;
+    else if (option.equals("--fpu32")) has |= psim.Xtra | psim.Fpu32;
+    else if (option.equals("--fpu32-fma")) has |= psim.Xtra | psim.Fpu32 | psim.Fpu32Fma;
+    else return false;
+    return true;
+}
+
+// For a program alone they are only checked.
+bool readWatch() {
     takeValue();
-    bool ok = true;
     bool idle = option.equals("--core-idle");
-    if (idle) (_, ok) = numberAfter("-");
-    if (ok) (_, ok) = numberAfter(":");
-    if (ok) return true;
-    if (idle) fail("--core-idle needs CORE:START-END");
-    else fail("--core-stats needs CORE:ADDRESS");
-    return false;
+    u32 start = 0;
+    u32 end = 0;
+    bool ok = true;
+    if (idle) (end, ok) = numberAfter("-");
+    if (ok) (start, ok) = numberAfter(":");
+    if (!ok) {
+        if (idle) fail("--core-idle needs CORE:START-END");
+        else fail("--core-stats needs CORE:ADDRESS");
+        return false;
+    }
+    if (watchCount == watches.len) {
+        fail("too many --core-stats and --core-idle");
+        return false;
+    }
+    watches[watchCount].core = value;
+    watches[watchCount].start = start;
+    watches[watchCount].end = end;
+    watches[watchCount].idle = idle;
+    watchCount++;
+    return true;
 }
 
 bool readLoad() {
@@ -192,16 +241,26 @@ bool loadAll(psim.Core core, io.BufWriter out) {
     return true;
 }
 
-// Runs the core to its end, or to the limit. What it writes is shown now and
-// then, not only at the end.
-void run(psim.Core core, io.BufWriter out) {
-    const u64 PIECE = 4000000;
-    while (!core.halted && core.cycles < limit) {
-        u64 until = core.cycles + PIECE;
-        if (until > limit) until = limit;
-        core.run(until);
-        _ = out.flush();
+// --profile [CORE:]FILE: the core that is counted, or false and a message. The
+// file is then in profile.
+(u32, bool) startProfile(psim.Machine m) {
+    s32 colon = strings.indexOf(profile, ":");
+    u32 i = 0;
+    bool ok = true;
+    if (hasCluster && colon > 0) {
+        string name[] = strings.copy(profile, 0, u32(colon));
+        defer name.destroy();
+        (i, ok) = m.find(name);
+        if (!ok) {
+            io.err.put($"[ERROR] --profile: no core named {name}\n");
+            return (0, false);
+        }
+        string file[] = strings.copy(profile, u32(colon) + 1, profile.len);
+        profile = file;
+        file.destroy();
     }
+    m.cores[i].startProfile();
+    return (i, true);
 }
 
 bool writeProfile(psim.Core core) {
@@ -213,6 +272,35 @@ bool writeProfile(psim.Core core) {
     }
     if (e.failed()) io.err.put($"[ERROR] Can't write {profile}: {e}\n");
     return e.ok();
+}
+
+// Runs the machine to its end, or to the limit; false when it can't go on. What
+// it writes is shown now and then, and the profile is written, so that they are
+// there when psim is stopped.
+bool run(psim.Machine m, u32 profiled) {
+    bool goes = true;
+    while (goes && !m.allHalted() && m.cycles < limit) {
+        u64 until = m.cycles + Piece;
+        if (until > limit) until = limit;
+        goes = m.run(until);
+        _ = m.out.flush();
+        if (profile[0] != 0 && !writeProfile(m.cores[profiled])) return false;
+    }
+    return goes;
+}
+
+// ----------------------------------------------------------- one program
+
+u32 runProgram(psim.Machine m) {
+    psim.Core core = m.add(memorySize, has);
+    if (!core.exists()) return WrongCall;
+    core.exitOnReset = exitOnReset;
+    core.clockKhz = clockKhz;
+    core.id = coreId;
+    if (profile[0] != 0) (_, _) = startProfile(m);
+    if (!loadAll(core, m.out)) return WrongCall;
+    _ = run(m, 0);
+    return report(core, m.out);
 }
 
 u32 report(psim.Core core, io.BufWriter out) {
@@ -228,22 +316,99 @@ u32 report(psim.Core core, io.BufWriter out) {
     return core.code;
 }
 
+// -------------------------------------------------------------- a cluster
+
+// Tells the cores where to count, from --core-stats and --core-idle.
+bool setWatches(psim.Machine m) {
+    bool some = false;
+    for (u32 i : 0..watchCount) {
+        if (!watches[i].idle) some = true;
+    }
+    if (!some) return true;
+    // First those of --core-stats, as the Dart one does
+    for (u32 pass : 0..2) {
+        for (u32 i : 0..watchCount) {
+            if (watches[i].idle != (pass == 1)) continue;
+            (u32 core, bool ok) = m.find(watches[i].core);
+            if (!ok) {
+                string what[] = "--core-stats";
+                if (watches[i].idle) {
+                    what.destroy();
+                    what = "--core-idle";
+                }
+                io.err.put($"[ERROR] {what}: no core named {watches[i].core}\n");
+                what.destroy();
+                return false;
+            }
+            if (watches[i].idle) m.cores[core].countIdle(watches[i].start, watches[i].end);
+            else m.cores[core].stopAt(watches[i].start);
+        }
+    }
+    return true;
+}
+
+bool checkClusterCall() {
+    if (given) fail("Give either a binary or -C <cluster file>, not both");
+    else if (extras != 0) fail("--load is for a single core; a cluster file gives each core's binary");
+    else if (forOneCore) {
+        fail("With -C, set multiplier, divider, pointer_modes, subword, shadow_bank, mbox_receive, long_branches, imm_bextr, wait_halt, load_overlap, wide_fetch, mem_size, clock_khz and console_input per core in the cluster file");
+    } else return true;
+    return false;
+}
+
+u32 runCluster(psim.Machine m) {
+    if (!checkClusterCall()) return WrongCall;
+    if (!m.readCluster(clusterFile)) {
+        fail(m.problem.text);
+        return WrongCall;
+    }
+    for (u32 i : 0..m.cores.len) m.cores[i].exitOnReset = exitOnReset;
+    if (!setWatches(m)) return WrongCall;
+    u32 profiled = 0;
+    if (profile[0] != 0) {
+        (profiled, bool ok) = startProfile(m);
+        if (!ok) return WrongCall;
+    }
+    m.out.put($"Loaded cluster of {m.cores.len} cores: ");
+    for (u32 i : 0..m.cores.len) {
+        if (i != 0) m.out.put(", ");
+        m.out.put(m.cores[i].name);
+    }
+    m.out.put(".\n");
+    if (!run(m, profiled)) {
+        if (m.problem.length() != 0) {
+            fail(m.problem.text);
+            return WrongCall;
+        }
+        m.out.put($"\n[SIM] Deadlock after {m.cycles} cycles: every running core is waiting on an empty FIFO:\n");
+        m.tellWaiting("[SIM]   ");
+        return Deadlock;
+    }
+    return reportCluster(m);
+}
+
+u32 reportCluster(psim.Machine m) {
+    m.out.put($"Simulation completed in {m.cycles} cycles.\n");
+    (u32 hops, bool ring) = m.hops();
+    if (ring) m.out.put($"  Ring: {hops} packet hops\n");
+    for (u32 i : 0..m.cores.len) {
+        m.out.put($"  {m.cores[i].name} (core {m.cores[i].id}): PC = 0x{m.cores[i].pc:X8}, ");
+        if (m.cores[i].halted) m.out.put($"halted (exit {m.cores[i].code})\n");
+        else m.out.put("running\n");
+    }
+    if (m.allHalted()) return m.exitStatus();
+    m.out.put($"[SIM] Cycle limit ({limit}) reached\n");
+    return RanTooLong;
+}
+
 u32 main() {
     if (!readArguments()) return WrongCall;
-    if (!given) {
+    if (!given && !hasCluster) {
         fail("the debugger isn't in this psim yet: give a program, or use build/tools/psim");
         return WrongCall;
     }
     psim.Machine m = psim.Machine.create();
     defer m.destroy();
-    psim.Core core = m.add(memorySize, has);
-    if (!core.exists()) return WrongCall;
-    core.exitOnReset = exitOnReset;
-    core.clockKhz = clockKhz;
-    core.id = coreId;
-    if (profile[0] != 0) core.startProfile();
-    if (!loadAll(core, m.out)) return WrongCall;
-    run(core, m.out);
-    if (profile[0] != 0 && !writeProfile(core)) return WrongCall;
-    return report(core, m.out);
+    if (hasCluster) return runCluster(m);
+    return runProgram(m);
 }

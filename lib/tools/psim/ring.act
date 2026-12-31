@@ -1,0 +1,349 @@
+package psim;
+
+// The network that the cores of a cluster can have ("topology": "ring"): the
+// Dart one's, apps/tools/psim/lib/ring.dart, which follows
+// Documentation/noc_design.md and mbox_design.md.
+//
+// Each core has a router, and the routers are in a ring, in the order of the
+// cluster file. A packet goes on by one router in a cycle, always the same way
+// round. A router puts a packet of its own core on the ring only when none
+// comes by.
+//
+//   * A word to a routed channel costs a credit, of which there are 256: the
+//     room at the receiver. Without one the word is lost. The receiver gives
+//     them back when its core has read words, 16 at a time, or sooner when it
+//     has nothing else to send.
+//   * An MBOX is answered with ACK, or NACK when the receiver has no room. It is
+//     sent again 8 cycles after a NACK, and the core's next one waits for the
+//     answer. One for all cores has no answer.
+//   * CONFIG sets an entry of a core: where a channel goes, who sends to one,
+//     or the target of its MBOXes. FLUSH empties a channel at its receiver.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+
+pub enum PacketKind { NONE, DATA, CREDIT, FLUSH, MBOX, ACK, NACK, CONFIG }
+
+pub type Packet {
+    PacketKind kind;
+    u32 to;                             // A router, or Everyone
+    u32 channel;                        // There; of an MBOX, its vector
+    u32 word;                           // Or how many credits
+    u32 from;                           // The router that sent it
+}
+
+void Packet.set(PacketKind kind, u32 to, u32 channel, u32 word, u32 from) {
+    this.kind = kind;
+    this.to = to;
+    this.channel = channel;
+    this.word = word;
+    this.from = from;
+}
+
+const u32 MaxWaiting = 8;               // Packets of a core; then FIFO.W waits
+const u32 CreditBatch = 16;
+const u32 RetryAfter = 8;
+
+/// Packets that wait, the first one first.
+pub type Packets {
+    Packet items[];
+    u32 count;
+}
+
+pub void Packets.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+}
+
+void Packets.add(PacketKind kind, u32 to, u32 channel, u32 word, u32 from) {
+    if (!this.items.exists()) this.items = Packet.createArray(MaxWaiting);
+    if (this.count == this.items.len) this.items.resize(this.count * 2);
+    this.items[this.count].set(kind, to, channel, word, from);
+    this.count++;
+}
+
+void Packets.takeInto(Packet p) {
+    p.copyFrom(this.items[0]);
+    this.count--;
+    for (u32 i : 0..this.count) this.items[i].copyFrom(this.items[i + 1]);
+}
+
+// Leaves out those to a router, but for a CONFIG.
+void Packets.dropTo(u32 router) {
+    u32 kept = 0;
+    for (u32 i : 0..this.count) {
+        if (this.items[i].to == router && this.items[i].kind != PacketKind.CONFIG) continue;
+        if (kept != i) this.items[kept].copyFrom(this.items[i]);
+        kept++;
+    }
+    this.count = kept;
+}
+
+/// A core's side of the ring.
+pub type Port {
+    u32 toCore[Channels];               // Where each channel goes, or Nothing
+    u32 toChannel[Channels];
+    u32 fromCore[Channels];             // Who sends to it, or Nothing
+    u32 fromChannel[Channels];
+    u32 credits[Channels];
+    u32 owed[Channels];                 // Credits to give back
+    bool owes;                          // There are some
+
+    Packets waiting;
+    Packets answers;                    // ACK and NACK, which go first
+    Packet mbox;                        // The one that has no answer yet, or NONE
+    bool refused;                       // It is sent again, when cycle is sendAt
+    u32 sendAt;
+}
+
+pub type Ring {
+    Port ports[];
+    Packet links[];                     // What leaves each router
+    pub u32 hops;
+    u32 cycle;
+    bool twoWay;                        // Words go both ways on a channel, as on ParticleMan's boards
+}
+
+pub void Ring.destroy() {
+    for (u32 i : 0..this.ports.len) {
+        this.ports[i].waiting.destroy();
+        this.ports[i].answers.destroy();
+    }
+    this.ports.destroyArray();
+    this.links.destroyArray();
+}
+
+void Ring.start(u32 count, bool twoWay) {
+    this.twoWay = twoWay;
+    this.links = Packet.createArray(count);
+    this.ports = Port.createArray(count);
+    for (u32 i : 0..count) {
+        for (u32 c : 0..Channels) {
+            this.ports[i].toCore[c] = Nothing;
+            this.ports[i].fromCore[c] = Nothing;
+            this.ports[i].credits[c] = QueueSize;
+        }
+    }
+}
+
+// Lets a channel of core from go to one of core to. Gives the core that sends
+// there already, which is a mistake when words go one way only, or Nothing.
+u32 Ring.route(u32 from, u32 channel, u32 to, u32 toChannel) {
+    u32 other = this.ports[to].fromCore[toChannel];
+    if (other != Nothing && !this.twoWay) return other;
+    this.ports[from].toCore[channel] = to;
+    this.ports[from].toChannel[channel] = toChannel;
+    if (other == Nothing) this.setSender(to, toChannel, from, channel);
+    return Nothing;
+}
+
+// The credits of core to's channel go back to a channel of core from.
+void Ring.setSender(u32 to, u32 toChannel, u32 from, u32 channel) {
+    this.ports[to].fromCore[toChannel] = from;
+    this.ports[to].fromChannel[toChannel] = channel;
+}
+
+// ----------------------------------------------------- what the cores ask for
+
+bool Ring.isRouted(u32 core, u32 channel) { return this.ports[core].toCore[channel] != Nothing; }
+
+bool Ring.mustWait(u32 core, u32 channel) {
+    return this.ports[core].credits[channel] != 0 && this.ports[core].waiting.count >= MaxWaiting;
+}
+
+bool Ring.send(u32 core, u32 channel, u32 word) {
+    if (this.ports[core].credits[channel] == 0 || this.ports[core].waiting.count >= MaxWaiting) return false;
+    this.ports[core].credits[channel]--;
+    this.ports[core].waiting.add(PacketKind.DATA, this.ports[core].toCore[channel], this.ports[core].toChannel[channel], word, core);
+    return true;
+}
+
+// FIFO.STAT: the words that a one-way channel holds are those without a credit.
+u32 Ring.status(u32 core, u32 channel, u32 came) {
+    u32 credits = this.ports[core].credits[channel];
+    u32 held = came;
+    if (!this.twoWay) held = QueueSize - credits;
+    return statusOf(held, credits == 0 || this.ports[core].waiting.count >= MaxWaiting);
+}
+
+void Ring.wasRead(u32 core, u32 channel) {
+    if (this.ports[core].fromCore[channel] == Nothing) return;
+    this.ports[core].owed[channel]++;
+    this.ports[core].owes = true;
+}
+
+void Ring.flush(u32 core, u32 channel) {
+    if (!this.isRouted(core, channel)) return;
+    this.ports[core].waiting.add(PacketKind.FLUSH, this.ports[core].toCore[channel], this.ports[core].toChannel[channel], 0, core);
+}
+
+// An MBOX to a router, or Everyone: false while the last one has no answer, or
+// too much waits.
+bool Ring.sendMbox(u32 core, u32 to, u32 vector, u32 value) {
+    if (this.ports[core].mbox.kind != PacketKind.NONE || this.ports[core].waiting.count >= MaxWaiting) return false;
+    this.ports[core].waiting.add(PacketKind.MBOX, to, vector & 15, value, core);
+    if (to != Everyone) this.ports[core].mbox.set(PacketKind.MBOX, to, vector & 15, value, core);
+    return true;
+}
+
+void Ring.configure(Machine m, u32 core, u32 word) {
+    u32 to = word >> 24;
+    if (to != Everyone) to = m.byId(to);
+    if (to != Nothing) this.ports[core].waiting.add(PacketKind.CONFIG, to, 0, word, core);
+}
+
+// ----------------------------------------------------------------- one cycle
+
+// Every router takes what comes to it, gives it to its core or lets it go on,
+// and sends something of its own when there is room.
+void Ring.step(Machine m) {
+    u32 n = this.links.len;
+    Packet comes;
+    Packet next;
+    comes.copyFrom(this.links[n - 1]);
+    for (u32 i : 0..n) {
+        next.copyFrom(this.links[i]);
+        if (comes.kind != PacketKind.NONE) {
+            bool ends = comes.to == i;
+            if (comes.to == Everyone) ends = comes.from == i;
+            if (ends && comes.to == i || !ends && comes.to == Everyone) this.deliver(m, i, comes);
+            if (ends) comes.kind = PacketKind.NONE;
+        }
+        if (comes.kind == PacketKind.NONE) this.nextOf(i, comes);
+        if (comes.kind != PacketKind.NONE) this.hops++;
+        this.links[i].copyFrom(comes);
+        comes.copyFrom(next);
+    }
+    this.cycle++;
+}
+
+// Puts what the core sends next into p, if there is something: an answer,
+// credits when there are many, an MBOX again, what waits, then any credits.
+void Ring.nextOf(u32 i, Packet p) {
+    if (this.ports[i].answers.count != 0) {
+        this.ports[i].answers.takeInto(p);
+        return;
+    }
+    if (this.ports[i].refused && this.cycle >= this.ports[i].sendAt) {
+        this.ports[i].refused = false;
+        p.copyFrom(this.ports[i].mbox);
+        return;
+    }
+    if (this.ports[i].owes && this.giveCredits(i, CreditBatch, p)) return;
+    if (this.ports[i].waiting.count != 0) this.ports[i].waiting.takeInto(p);
+    else if (this.ports[i].owes && !this.giveCredits(i, 1, p)) this.ports[i].owes = false;
+}
+
+// The credits of the first channel that owes at least so many.
+bool Ring.giveCredits(u32 i, u32 atLeast, Packet p) {
+    for (u32 c : 0..Channels) {
+        if (this.ports[i].owed[c] < atLeast) continue;
+        p.set(PacketKind.CREDIT, this.ports[i].fromCore[c], this.ports[i].fromChannel[c], this.ports[i].owed[c], i);
+        this.ports[i].owed[c] = 0;
+        return true;
+    }
+    return false;
+}
+
+void Ring.deliver(Machine m, u32 i, Packet p) {
+    u32 c = p.channel;
+    switch (p.kind) {
+        case PacketKind.DATA: {
+            if (m.cores[i].queues[c].count == QueueSize) {
+                m.problem.put($"ring: core {i}'s channel {c} overflowed (a credit was lost)");
+                return;
+            }
+            m.cores[i].queues[c].add(p.word);
+        }
+        case PacketKind.CREDIT: {
+            this.ports[i].credits[c] += p.word;
+            // On a two-way channel, credits from the core it went to before may
+            // come after a CONFIG. The hardware counts them, in 9 bits
+            if (this.twoWay) this.ports[i].credits[c] &= 0x1FF;
+            else if (this.ports[i].credits[c] > QueueSize) {
+                m.problem.put($"ring: core {i}'s channel {c} has more credits than buffer");
+            }
+        }
+        case PacketKind.FLUSH: {
+            this.ports[i].owed[c] += m.cores[i].queues[c].count;
+            this.ports[i].owes = true;
+            m.cores[i].queues[c].clear();
+        }
+        case PacketKind.MBOX: {
+            u32 source = m.cores[p.from].id;
+            if (p.to == Everyone) {
+                if (!m.cores[i].halted) m.cores[i].acceptBroadcast(c, p.word, source);
+                return;
+            }
+            PacketKind answer = PacketKind.NACK;
+            if (m.cores[i].halted || m.cores[i].accept(c, p.word, source)) answer = PacketKind.ACK;
+            this.ports[i].answers.add(answer, p.from, 0, 0, i);
+        }
+        case PacketKind.ACK: {
+            this.ports[i].mbox.kind = PacketKind.NONE;
+            this.ports[i].refused = false;
+        }
+        case PacketKind.NACK: {
+            this.ports[i].refused = this.ports[i].mbox.kind != PacketKind.NONE;
+            this.ports[i].sendAt = this.cycle + RetryAfter;
+        }
+        case PacketKind.CONFIG: this.applyConfig(m, i, p.word);
+        default: break;
+    }
+}
+
+// The fields of the word are Machine.configure's.
+void Ring.applyConfig(Machine m, u32 i, u32 word) {
+    u32 what = word >> 20 & 15;
+    u32 channel = word >> 16 & 3;
+    u32 number = word >> 8 & 0xFF;
+    if (what == 2) m.cores[i].mboxTarget = number;
+    u32 to = m.byId(number);
+    if (to == Nothing) return;
+    if (what == 0) {
+        this.ports[i].toCore[channel] = to;
+        this.ports[i].toChannel[channel] = word & 3;
+        this.ports[i].credits[channel] = QueueSize;
+    } else if (what == 1) this.setSender(i, channel, to, word & 3);
+}
+
+// Whether nothing is on its way.
+bool Ring.isIdle() {
+    for (u32 i : 0..this.links.len) {
+        if (this.links[i].kind != PacketKind.NONE || this.ports[i].waiting.count != 0 || this.ports[i].answers.count != 0
+            || this.ports[i].mbox.kind != PacketKind.NONE) return false;
+        for (u32 c : 0..Channels) {
+            if (this.ports[i].owed[c] != 0) return false;
+        }
+    }
+    return true;
+}
+
+// Core i was reset: what was on its way to it is lost, and its links start
+// again with the credits that they have room for.
+void Ring.resetCore(Machine m, u32 i) {
+    this.ports[i].waiting.count = 0;
+    this.ports[i].answers.count = 0;
+    this.ports[i].mbox.kind = PacketKind.NONE;
+    this.ports[i].refused = false;
+    for (u32 k : 0..this.ports.len) {
+        if (this.links[k].to == i) this.links[k].kind = PacketKind.NONE;
+        this.ports[k].waiting.dropTo(i);
+        this.ports[k].answers.dropTo(i);
+        if (this.ports[k].mbox.to == i) {
+            this.ports[k].mbox.kind = PacketKind.NONE;
+            this.ports[k].refused = false;
+        }
+        for (u32 c : 0..Channels) {
+            if (this.ports[k].toCore[c] == i) this.ports[k].credits[c] = QueueSize;
+            if (this.ports[k].fromCore[c] == i) this.ports[k].owed[c] = 0;
+        }
+    }
+    for (u32 c : 0..Channels) {
+        this.ports[i].owed[c] = 0;
+        u32 to = this.ports[i].toCore[c];
+        if (to == Nothing) continue;
+        u32 there = this.ports[i].toChannel[c];
+        u32 held = 0;
+        if (this.ports[to].fromCore[there] == i && this.ports[to].fromChannel[there] == c) held = m.cores[to].queues[there].count;
+        this.ports[i].credits[c] = QueueSize - held;
+    }
+}

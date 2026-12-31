@@ -1,0 +1,31 @@
+// A heap string that is copied into a string stored in place is still its
+// variable's: it can be used, moved and destroyed afterwards (AT 8.2).
+import "string.act";
+
+type Named { string name[8]; string own[]; }
+
+string global[16];
+
+void give(string out[]) {
+    string text[] = "four";
+    out = text;
+    text.destroy();
+}
+
+void main() {
+    string text[] = "abc";
+    string local[16];
+    Named n;
+    local = text;
+    global = text;
+    n.name = text;
+    if (!local.equals("abc") || !global.equals("abc") || !n.name.equals("abc")) trap(15);
+    text[0] = 'x';
+    if (!local.equals("abc")) trap(15);     // They are copies
+    n.own = text;                           // And this moves it
+    if (!n.own.equals("xbc")) trap(15);
+    n.own.destroy();
+    give(local);
+    if (!local.equals("four")) trap(15);
+    trap(0);
+}

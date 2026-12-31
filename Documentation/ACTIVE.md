@@ -1,10 +1,10 @@
-# Active Step: AT 8.1, psim in Action: one core
+# Active Step: AT 8.2, psim in Action: clusters
 
-Phase 8 of the Road to Action Tools (its section 7.3), the first of four steps.
+Phase 8 of the Road to Action Tools (its section 7.3), the second of four steps.
 The other steps are in ROADMAP.md.
 
 ## Goal
-`psim PROGRAM.bin` in Action runs a program on one core as the Dart one does: the same output, exit status, cycles and profile.
+`psim -C CLUSTER.json` in Action runs several cores as the Dart one does, with channels straight to each other or over the ring.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,12 +15,13 @@ The other steps are in ROADMAP.md.
 - Questions: the Road to Action Tools' continue at AT-789, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] The core, `lib/tools/psim/core.act`, and the FPU, `fpu.act`
-- [x] The command, `apps/action_tools/psim`
-- [x] `make test-port-psim` and `make test-port-psim-particleman`
+- [x] The machine, the ring, the flash device, and the cluster file
+- [x] `--core-stats` and `--core-idle`
+- [x] `make test-port-psim` compares clusters, made-up ones too
+- [x] The compiler: a heap string copied into a buffer isn't moved
 - [ ] The tests on the Mac
 
-Then AT 8.2, clusters.
+Then AT 8.3, the computer's side: raw keys (`os.consoleMode`), the UDP and frame devices.
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

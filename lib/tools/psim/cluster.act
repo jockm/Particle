@@ -1,0 +1,460 @@
+package psim;
+
+// Reads a cluster file: JSON that says which cores there are, what each has and
+// runs, and what their channels are connected to
+// (Documentation/particle_simulator_documentation.md). Files in it are looked
+// for from its own folder.
+//
+// The first mistake is kept in Machine.problem, and everything stops there.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/json";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 NoId = 0xFFFFFFFF;            // No core is meant
+
+/// Makes the cores of the cluster file. False when something in it is wrong,
+/// which is then in problem.
+pub bool Machine.readCluster(string path) {
+    os.Info info;
+    Err e = os.stat(path, info);
+    if (e.failed()) {
+        this.problem.put($"Cluster file not found: {path}");
+        return false;
+    }
+    (string text[], Err why) = io.readText(path);
+    if (why.failed()) {
+        this.problem.put($"Can't read {path}: {why}");
+        return false;
+    }
+    defer text.destroy();
+    (json.Value file, why) = json.parse(text);
+    if (why.failed() || !file.exists()) {
+        this.problem.put($"{path} is not valid JSON");
+        switch (why.kind) {
+            case json.BadJson bad: this.problem.put($": line {bad.line}, column {bad.column}");
+            default: break;
+        }
+        return false;
+    }
+    defer file.destroy();
+    if (file.kind != json.Kind.MAP) {
+        this.problem.put($"{path}: expected a JSON object");
+        return false;
+    }
+    string folder[] = folderOf(path);
+    defer folder.destroy();
+    this.isCluster = true;
+    return this.makeCores(file, folder) && this.connect(file) && this.addDevices(file, folder) && this.finish(file);
+}
+
+string[] folderOf(string path) {
+    s32 end = strings.lastIndexOf(path, "/");
+    if (end < 0) {
+        string here[] = ".";
+        return here;
+    }
+    if (end == 0) end = 1;
+    return strings.copy(path, 0, u32(end));
+}
+
+// A file's name in the cluster file, from here.
+string[] fromHere(string folder, string name) {
+    strings.Builder b;
+    if (name[0] != '/') b.put($"{folder}/");
+    b.put(name);
+    return b.take();
+}
+
+bool Machine.isWrong() { return this.problem.length() != 0; }
+
+// ------------------------------------------------------------------ values
+
+// The number v is, also when it is a text ("0x100"). When it isn't one, that is
+// the problem, and it gives 0.
+s64 Machine.numberOf(json.Value v, string what, u32 id) {
+    s64 n = 0;
+    bool ok = false;
+    if (v.kind == json.Kind.NUMBER) {
+        (n, Err e) = v.asS64();
+        ok = e.ok();
+    } else if (v.kind == json.Kind.STRING) (n, ok) = number(v.asString());
+    if (ok) return n;
+    if (this.isWrong()) return 0;
+    this.problem.put(what);
+    if (id != NoId) this.problem.put($" of core {id}");
+    this.problem.put(" must be a number, not '");
+    if (v.kind == json.Kind.STRING) this.problem.put(v.asString());
+    else v.write(this.problem);
+    this.problem.put("'");
+    return 0;
+}
+
+// The number at key, or other when there is none.
+s64 Machine.numberAt(json.Value map, string key, s64 other, string what, u32 id) {
+    if (map.get(key).isNull()) return other;
+    return this.numberOf(map.get(key), what, id);
+}
+
+// Whether key is true; other when it isn't there.
+bool Machine.flagAt(json.Value map, string key, bool other, u32 id) {
+    if (map.get(key).isNull()) return other;
+    if (map.get(key).kind != json.Kind.BOOL && !this.isWrong()) {
+        this.problem.put(key);
+        if (id != NoId) this.problem.put($" of core {id}");
+        this.problem.put(" must be true or false");
+    }
+    return map.get(key).asBool();
+}
+
+// The place of a core with this number, or false.
+(u32, bool) Machine.placeOf(s64 id) {
+    if (id < 0 || id >= NoId) return (0, false);
+    u32 i = this.byId(u32(id));
+    return (i, i != Nothing);
+}
+
+// --------------------------------------------------------------- the cores
+
+bool Machine.makeCores(json.Value file, string folder) {
+    if (!file.get("topology").isNull() && !this.hasRing(file) && !file.get("topology").asString().equals("point_to_point_fifo")) {
+        this.problem.put($"topology must be 'point_to_point_fifo' or 'ring', not '{file.get("topology").asWritten()}'");
+        return false;
+    }
+    if (file.get("cores").kind != json.Kind.LIST || file.get("cores").count() == 0) {
+        this.problem.put("'cores' must be a non-empty list");
+        return false;
+    }
+    u32 size = this.numberAt(file, "shared_memory_size", 0, "shared_memory_size", NoId);
+    u32 base = this.numberAt(file, "shared_memory_base", 0x80000000, "shared_memory_base", NoId);
+    if (this.isWrong()) return false;
+    if (size != 0) this.shared = u8.createArray(size);
+    json.Value list = file.get("cores");
+    for (json.Value core : list) {
+        if (core.kind != json.Kind.MAP) {
+            this.problem.put("each core must be a JSON object");
+            return false;
+        }
+        if (!this.makeCore(core, folder, base, size)) return false;
+    }
+    // With "report_cores" every core knows how many there are
+    if (this.flagAt(file, "report_cores", false, NoId)) {
+        u32 highest = 0;
+        for (u32 i : 0..this.cores.len) {
+            if (this.cores[i].id > highest) highest = this.cores[i].id;
+        }
+        for (u32 i : 0..this.cores.len) this.cores[i].systemCores = highest + 1;
+    }
+    return !this.isWrong();
+}
+
+bool Machine.makeCore(json.Value spec, string folder, u32 sharedBase, u32 sharedSize) {
+    u32 place = 0;
+    if (this.cores.exists()) place = this.cores.len;
+    u32 id = this.numberAt(spec, "id", place, "id", NoId);
+    if (this.isWrong()) return false;
+    if (place != 0 && this.byId(id) != Nothing) {
+        this.problem.put($"core id {id} is used twice");
+        return false;
+    }
+    s64 size = this.numberAt(spec, "mem_size", 0x20000, "mem_size", id);
+    if (this.isWrong()) return false;
+    if (size <= 0 || size & size - 1 != 0 || size > 0x80000000) {
+        this.problem.put($"mem_size of core {id} must be a power of two");
+        return false;
+    }
+    u32 has = 0;
+    for (u32 i : 0..Names) {
+        if (this.flagAt(spec, NAMES[i], true, id)) has |= 1 << i;
+    }
+    if (this.flagAt(spec, "load_overlap", false, id)) has |= LoadOverlap;
+    if (this.flagAt(spec, "wide_fetch", false, id)) has |= WideFetch;
+    if (this.flagAt(spec, "fpu32", false, id)) has |= Xtra | Fpu32;
+    if (this.flagAt(spec, "fpu32_fma", false, id)) has |= Xtra | Fpu32 | Fpu32Fma;
+    if (this.isWrong()) return false;
+    Core core = this.add(u32(size), has);
+    if (!core.exists()) return false;
+    core.id = id;
+    core.trap15ToVector = this.flagAt(spec, "trap_15_to_vector", false, id);
+    core.clockKhz = this.numberAt(spec, "clock_khz", 25000, "clock_khz", id);
+    if (this.isWrong()) return false;
+    core.setName(spec.get("name").asString());
+    if (sharedSize != 0) {
+        core.shared = this.shared;
+        core.share(sharedBase, sharedSize);
+    }
+    return this.loadProgram(core, spec, folder) && this.setRegisters(core, spec.get("initial_registers"));
+}
+
+void Core.setName(string name) {
+    this.name.destroy();
+    this.label.destroy();
+    if (name.len != 0) this.name = name;
+    else {
+        string own[] = $"core{this.id}";
+        this.name = own;
+    }
+    string label[] = $"{this.name}: ";
+    this.label = label;
+}
+
+// The file of a program or an image; false, and a problem, when it can't be read.
+(u8[], bool) Machine.bytesOf(string path) {
+    (u8 bytes[], Err e) = io.readFile(path);
+    if (e.failed()) {
+        this.problem.put($"Can't read {path}: {e}");
+        return (bytes, false);
+    }
+    return (bytes, true);
+}
+
+bool isFile(string path) {
+    os.Info info;
+    Err e = os.stat(path, info);
+    return e.ok() && info.kind != os.Kind.DIR;
+}
+
+bool Machine.loadProgram(Core core, json.Value spec, string folder) {
+    core.boot.address = TrapBase;
+    if (spec.get("binary").isNull()) return true;
+    string path[] = fromHere(folder, spec.get("binary").asString());
+    defer path.destroy();
+    if (!isFile(path)) {
+        this.problem.put($"binary of core {core.id} not found: {spec.get("binary").asString()}");
+        return false;
+    }
+    core.boot.address = this.numberAt(spec, "base_addr", TrapBase, "base_addr", core.id);
+    if (this.isWrong()) return false;
+    (u8 bytes[], bool ok) = this.bytesOf(path);
+    if (!ok || !bytes.exists()) return false;
+    core.load(bytes, core.boot.address);
+    core.boot.image = bytes;
+    return true;
+}
+
+bool Machine.setRegisters(Core core, json.Value registers) {
+    if (registers.kind != json.Kind.MAP) return true;
+    for (string name, json.Value v : registers) {
+        (u32 n, bool ok) = registerOf(name);
+        if (!ok) {
+            this.problem.put($"core {core.id}: unknown register '{name}'");
+            return false;
+        }
+        string what[] = $"register {name}";
+        u32 value = this.numberOf(v, what, core.id);
+        what.destroy();
+        if (this.isWrong()) return false;
+        if (n == 0) continue;
+        core.r[n] = value;
+        core.boot.r[n] = value;
+    }
+    return true;
+}
+
+// R0 to R15, or SP.
+(u32, bool) registerOf(string name) {
+    string s[8] = name;
+    strings.trim(s);
+    strings.toUpper(s);
+    if (s.equals("SP")) return (15, true);
+    if (s[0] != 'R') return (0, false);
+    string rest[] = strings.copy(s, 1, s.len);
+    defer rest.destroy();
+    (s64 n, bool ok) = number(rest);
+    return (u32(n), ok && n >= 0 && n <= 15);
+}
+
+// -------------------------------------------------------- the devices
+
+bool Machine.hasRing(json.Value file) { return file.get("topology").asString().equals("ring"); }
+
+// The ring, before the devices and the channels.
+bool Machine.connect(json.Value file) {
+    bool twoWay = this.flagAt(file, "two_way_channels", false, NoId);
+    if (this.isWrong()) return false;
+    if (twoWay && !this.hasRing(file)) {
+        this.problem.put("two_way_channels is for the ring topology");
+        return false;
+    }
+    if (!this.hasRing(file)) return true;
+    this.ring = Ring.create();
+    this.ring.start(this.cores.len, twoWay);
+    return true;
+}
+
+bool Machine.addDevices(json.Value file, string folder) {
+    // What needs the computer's side comes later
+    const string LATER[3][16] = {"udp_device", "frame_device", "console_input"};
+    for (u32 i : 0..this.cores.len) {
+        for (u32 k : 0..LATER.len) {
+            json.Value v = file.get("cores").at(i).get(LATER[k]);
+            if (v.isNull() || v.kind == json.Kind.BOOL && !v.asBool()) continue;
+            this.problem.put($"{LATER[k]} isn't in this psim yet: use build/tools/psim");
+            return false;
+        }
+    }
+    for (u32 i : 0..this.cores.len) {
+        if (!this.addFlash(i, file.get("cores").at(i), folder)) return false;
+    }
+    return true;
+}
+
+bool Machine.addFlash(u32 i, json.Value spec, string folder) {
+    json.Value flash = spec.get("spi_flash");
+    if (flash.isNull()) return true;
+    u32 id = this.cores[i].id;
+    if (flash.kind != json.Kind.MAP) {
+        this.problem.put($"spi_flash of core {id} must be a JSON object");
+        return false;
+    }
+    s64 channel = this.numberOf(flash.get("channel"), "spi_flash channel", id);
+    if (this.isWrong()) return false;
+    bool taken = channel < 1 || channel >= Channels;
+    if (!taken) taken = this.cores[i].device[u32(channel)] != 0;
+    json.Value routes = spec.get("fifo_connections").get("tx");
+    for (json.Value route : routes) {
+        (s64 other, bool _ok) = numberIn(route.get("channel"));
+        if (other == channel) taken = true;
+    }
+    if (taken) {
+        this.problem.put($"core {id}: spi_flash channel {channel} is out of range or taken");
+        return false;
+    }
+    Flash device = Flash.create(size: u32(this.numberAt(flash, "bytes", 8 * 1024 * 1024, "spi_flash bytes", id)));
+    bool ok = !this.isWrong() && this.loadFlash(device, flash, folder, id);
+    if (!ok) {
+        device.destroy();
+        return false;
+    }
+    u32 place = this.addDevice(device, 0);
+    this.cores[i].device[u32(channel)] = place;
+    this.cores[i].statusDevice[u32(channel)] = place;
+    return true;
+}
+
+// The number that v is, with no message.
+(s64, bool) numberIn(json.Value v) {
+    (s64 n, bool ok) = number(v.asWritten());
+    if (!ok) n = -1;
+    return (n, ok);
+}
+
+bool Machine.loadFlash(Flash device, json.Value spec, string folder, u32 id) {
+    json.Value image = spec.get("image");
+    if (image.isNull()) return true;
+    if (image.kind != json.Kind.STRING) {
+        this.problem.put($"spi_flash image of core {id} must be a path");
+        return false;
+    }
+    string path[] = fromHere(folder, image.asString());
+    defer path.destroy();
+    if (!isFile(path)) {
+        this.problem.put($"core {id}: spi_flash image {path} not found");
+        return false;
+    }
+    s64 start = this.numberAt(spec, "at", 0, "spi_flash at", id);
+    if (this.isWrong()) return false;
+    (u8 bytes[], bool ok) = this.bytesOf(path);
+    if (!ok || !bytes.exists()) return false;
+    if (start < 0 || start + bytes.len > device.size) {
+        this.problem.put($"core {id}: spi_flash image {image.asString()}: ");
+        this.problem.put($"{bytes.len} bytes at 0x{u64(start):x} don't fit a flash of {device.size} bytes");
+        bytes.destroyArray();
+        return false;
+    }
+    device.start = u32(start);
+    device.image = bytes;
+    return true;
+}
+
+// ----------------------------------------------- the channels and the MBOXes
+
+bool Machine.finish(json.Value file) {
+    for (u32 i : 0..this.cores.len) {
+        json.Value spec = file.get("cores").at(i);
+        u32 id = this.cores[i].id;
+        json.Value routes = spec.get("fifo_connections").get("tx");
+        json.Value senders = spec.get("fifo_connections").get("rx");
+        for (json.Value route : routes) {
+            if (!this.addRoute(i, route)) return false;
+        }
+        if (this.ring.exists() && this.ring.twoWay) {
+            for (json.Value sender : senders) {
+                if (!this.addSender(i, sender)) return false;
+            }
+        }
+        // The target of its MBOXes: named, or the other one of two
+        json.Value target = spec.get("mbox_target");
+        if (!target.isNull()) {
+            s64 n = this.numberOf(target, "mbox_target", id);
+            if (this.isWrong()) return false;
+            (u32 to, bool ok) = this.placeOf(n);
+            if (!ok) {
+                this.problem.put($"core {id}: mbox_target {target.asWritten()} does not exist");
+                return false;
+            }
+            this.cores[i].mboxTarget = this.cores[to].id;
+        } else if (this.cores.len == 2) this.cores[i].mboxTarget = this.cores[1 - i].id;
+    }
+    this.canReset = this.flagAt(file, "ni_reset", false, NoId);
+    if (this.isWrong()) return false;
+    if (this.canReset && this.byId(0) == Nothing) {
+        this.problem.put("ni_reset needs a core 0, which resets the others");
+        return false;
+    }
+    return true;
+}
+
+// A channel of core i that goes to one of another core.
+bool Machine.addRoute(u32 i, json.Value route) {
+    u32 id = this.cores[i].id;
+    s64 channel = this.numberOf(route.get("channel"), "channel", id);
+    s64 target = this.numberOf(route.get("target_core"), "target_core", id);
+    s64 there = this.numberAt(route, "target_channel", channel, "target_channel", id);
+    if (this.isWrong()) return false;
+    (u32 to, bool ok) = this.placeOf(target);
+    if (!ok) {
+        this.problem.put($"core {id}: target_core {target} does not exist");
+        return false;
+    }
+    if (channel < 0 || channel >= Channels) {
+        this.problem.put($"core {id}: channel {channel} is out of range (0..3)");
+        return false;
+    }
+    if (there < 0 || there >= Channels) {
+        this.problem.put($"core {id}: target_channel {there} is out of range (0..3)");
+        return false;
+    }
+    if (this.ring.exists()) {
+        u32 other = this.ring.route(i, u32(channel), to, u32(there));
+        if (other == Nothing) return true;
+        this.problem.put($"core {id}: channel {there} of core {to} already has a sender (core {other})");
+        return false;
+    }
+    this.cores[i].toCore[u32(channel)] = to;
+    this.cores[i].toChannel[u32(channel)] = u32(there);
+    return true;
+}
+
+// Who sends to a channel of core i at the start, on a ring with two-way
+// channels, when that core doesn't go there yet.
+bool Machine.addSender(u32 i, json.Value sender) {
+    u32 id = this.cores[i].id;
+    s64 channel = this.numberOf(sender.get("channel"), "rx channel", id);
+    s64 source = this.numberOf(sender.get("source_core"), "source_core", id);
+    s64 there = this.numberAt(sender, "source_channel", channel, "source_channel", id);
+    if (this.isWrong()) return false;
+    (u32 from, bool ok) = this.placeOf(source);
+    if (!ok) {
+        this.problem.put($"core {id}: source_core {source} does not exist");
+        return false;
+    }
+    if (channel < 0 || channel >= Channels || there < 0 || there >= Channels) {
+        this.problem.put($"core {id}: rx channel {channel} from channel {there} is out of range (0..3)");
+        return false;
+    }
+    this.ring.setSender(i, u32(channel), from, u32(there));
+    return true;
+}

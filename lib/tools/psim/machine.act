@@ -1,0 +1,325 @@
+package psim;
+
+// The cores that run together, and what goes between them: the words in the
+// channels, the MBOXes, and the network interface's registers. All cores run
+// one instruction, then all run the next.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// What can be on a channel of a core in place of another core. One device can
+/// have several places (ports), each on a channel of its own.
+pub interface Device {
+    /// A word that the core wrote.
+    void write(u32 port, u32 word);
+    /// What FIFO.STAT gives.
+    u32 status(u32 port);
+    void destroy();
+}
+
+/// A device, and which of its places this is.
+pub type Slot {
+    ref Device device;
+    u32 port;
+}
+
+pub type Machine {
+    /// The console and psim's own messages. Nothing is shown before a flush.
+    pub ref io.BufWriter out;
+    pub ref Core cores[];
+    /// The cycles that all have run together, and the resets by NI_RESET.
+    pub u64 cycles;
+    pub u32 resets;
+    /// What was wrong in the cluster file, or with the ring.
+    pub strings.Builder problem;
+
+    bool isCluster;
+    bool canReset;                      // Core 0 can reset the others
+    u8 shared[];
+    ref Ring ring;                      // Or the channels go straight to the cores
+    Slot slots[];
+    bool warned[];                      // By core: something was wrong with its MBOX
+}
+
+pub void Machine.destroy() {
+    if (this.cores.exists()) {
+        for (u32 i : 0..this.cores.len) this.cores[i].destroy();
+        this.cores.destroyArray();
+    }
+    if (this.slots.exists()) {
+        for (u32 i : 0..this.slots.len) this.slots[i].device.destroy();
+        this.slots.destroyArray();
+    }
+    if (this.shared.exists()) this.shared.destroyArray();
+    if (this.ring.exists()) this.ring.destroy();
+    if (this.warned.exists()) this.warned.destroyArray();
+    this.problem.destroy();
+    if (this.out.exists()) this.out.destroy();
+}
+
+/// A new core with memorySize bytes, a power of two, and what is in has.
+pub Core Machine.add(u32 memorySize, u32 has) {
+    if (!this.out.exists()) this.out = io.BufWriter.create(to: os.std(os.StdOut));
+    if (!this.cores.exists()) this.cores = Core.createArray(0);
+    if (!this.warned.exists()) this.warned = bool.createArray(0);
+    u32 n = this.cores.len;
+    this.cores.resize(n + 1);
+    this.warned.resize(n + 1);
+    this.cores[n] = Core.create(clockKhz: 25000, exitOnReset: true, index: n, label: "", name: "");
+    this.cores[n].start(memorySize, has);
+    return this.cores[n];
+}
+
+// The device goes to the machine; gives its place and 1, as Core.device has it.
+u32 Machine.addDevice(Device device, u32 port) {
+    if (!this.slots.exists()) this.slots = Slot.createArray(0);
+    u32 n = this.slots.len;
+    this.slots.resize(n + 1);
+    this.slots[n].device = device;
+    this.slots[n].port = port;
+    return n + 1;
+}
+
+/// The place of the core with this name, or false.
+pub (u32, bool) Machine.find(string name) {
+    for (u32 i : 0..this.cores.len) {
+        if (this.cores[i].name.equals(name)) return (i, true);
+    }
+    return (0, false);
+}
+
+// The place of the core with this number, or Nothing.
+u32 Machine.byId(u32 id) {
+    for (u32 i : 0..this.cores.len) {
+        if (this.cores[i].id == id) return i;
+    }
+    return Nothing;
+}
+
+// ----------------------------------------------------------------- running
+
+/// Runs until the cores have halted, or limit cycles are done. False when they
+/// can't go on: each waits for another, or the problem is in problem.
+pub bool Machine.run(u64 limit) {
+    if (!this.isCluster) {
+        this.cores[0].run(this, limit);
+        this.cycles = this.cores[0].cycles;
+        return true;
+    }
+    while (this.cycles < limit) {
+        if (this.allHalted()) return true;
+        this.step();
+        if (this.problem.length() != 0 || this.isDeadlocked()) return false;
+    }
+    return true;
+}
+
+/// Runs one instruction of every core.
+pub void Machine.step() {
+    for (u32 i : 0..this.cores.len) {
+        if (!this.cores[i].halted) this.cores[i].step(this);
+    }
+    if (this.ring.exists()) this.ring.step(this);
+    this.cycles++;
+}
+
+pub bool Machine.allHalted() {
+    for (u32 i : 0..this.cores.len) {
+        if (!this.cores[i].halted) return false;
+    }
+    return true;
+}
+
+// Every core that runs waits, and nothing is on its way.
+bool Machine.isDeadlocked() {
+    bool some = false;
+    for (u32 i : 0..this.cores.len) {
+        if (this.cores[i].halted) continue;
+        if (!this.cores[i].stalled || this.cores[i].takesMbox()) return false;
+        some = true;
+    }
+    return some && (!this.ring.exists() || this.ring.isIdle());
+}
+
+/// Writes which cores wait, and for what: a line for each, that starts with
+/// before.
+pub void Machine.tellWaiting(string before) {
+    for (u32 i : 0..this.cores.len) {
+        if (this.cores[i].halted || !this.cores[i].stalled) continue;
+        this.out.put($"{before}{this.cores[i].name} (core {this.cores[i].id}) ");
+        if (this.cores[i].waiting) this.out.put("waits for an MBOX (WAIT)");
+        else if (this.cores[i].waitsOn == Nothing) this.out.put("waits on channel null");
+        else this.out.put($"waits on channel {this.cores[i].waitsOn}");
+        this.out.put($" at PC 0x{this.cores[i].pc:X8}\n");
+    }
+}
+
+/// The exit status when all have halted: that of the first core, by its number,
+/// that didn't end with TRAP 0; or 0.
+pub u32 Machine.exitStatus() {
+    u32 best = Nothing;
+    for (u32 i : 0..this.cores.len) {
+        if (this.cores[i].code == 0) continue;
+        if (best == Nothing || this.cores[i].id < this.cores[best].id) best = i;
+    }
+    if (best == Nothing) return 0;
+    return this.cores[best].code;
+}
+
+/// How many times a packet went on to the next core of the ring; false without
+/// a ring.
+pub (u32, bool) Machine.hops() {
+    if (!this.ring.exists()) return (0, false);
+    return (this.ring.hops, true);
+}
+
+// Writes the cycles of all cores, when core at comes to one of its stops.
+void Machine.tellCycles(Core at) {
+    string between[4] = "";
+    this.out.put($"\n[SIM] stats at {at.name} 0x{at.pc:X8}: ");
+    for (u32 i : 0..this.cores.len) {
+        u64 busy = this.cores[i].cycles - this.cores[i].stalls - this.cores[i].idles;
+        this.out.put($"{between}{this.cores[i].name} cycles={this.cores[i].cycles} busy={busy}");
+        between = ", ";
+    }
+    this.out.put("\n");
+}
+
+// ---------------------------------------------------------------- channels
+
+inline bool Machine.isRouted(Core c, u32 channel) {
+    return this.ring.exists() && this.ring.isRouted(c.index, channel);
+}
+
+// Whether a word for the channel has to wait: the ring has too many already.
+bool Machine.isFull(Core c, u32 channel) {
+    return this.isRouted(c, channel) && this.ring.mustWait(c.index, channel);
+}
+
+// Whether what is written to channel 0 goes to the console.
+bool Machine.isConsole(Core c) {
+    return c.device[0] == 0 && c.toCore[0] == Nothing && !this.isRouted(c, 0);
+}
+
+// Sends a word: false when there is no room for it, and it is lost.
+bool Machine.send(Core c, u32 channel, u32 word) {
+    if (this.isRouted(c, channel)) return this.ring.send(c.index, channel, word);
+    u32 device = c.device[channel];
+    if (device != 0) {
+        this.slots[device - 1].device.write(this.slots[device - 1].port, word);
+        return true;
+    }
+    u32 to = c.toCore[channel];
+    u32 toChannel = c.toChannel[channel];
+    if (to == Nothing) {
+        to = c.index;
+        toChannel = channel;
+    }
+    if (this.cores[to].queues[toChannel].count == QueueSize) return false;
+    this.cores[to].queues[toChannel].add(word);
+    return true;
+}
+
+// Takes a word that is there.
+u32 Machine.receive(Core c, u32 channel) {
+    if (this.ring.exists()) this.ring.wasRead(c.index, channel);
+    return c.queues[channel].take();
+}
+
+// FIFO.STAT: how many words, whether it is full (2) and empty (1).
+u32 Machine.status(Core c, u32 channel) {
+    u32 device = c.statusDevice[channel];
+    if (device != 0) return this.slots[device - 1].device.status(this.slots[device - 1].port);
+    u32 count = c.queues[channel].count;
+    if (this.isRouted(c, channel)) return this.ring.status(c.index, channel, count);
+    return statusOf(count, count == QueueSize);
+}
+
+u32 statusOf(u32 count, bool full) { return count << 8 | u32(full) << 1 | u32(count == 0); }
+
+// -------------------------------------------------------------------- MBOX
+
+// Sends an MBOX to the core with number target. False when it can't be sent yet.
+bool Machine.sendMbox(Core c, u32 target, u32 vector, u32 value) {
+    if (!this.isCluster) return true;
+    if (target == Nothing) {
+        this.warn(c, "MBOX with no target (set 'mbox_target' for clusters of more than two cores)");
+        return true;
+    }
+    if (target == Everyone) {
+        if (this.ring.exists()) return this.ring.sendMbox(c.index, Everyone, vector, value);
+        for (u32 i : 0..this.cores.len) {
+            if (i != c.index && !this.cores[i].halted) this.cores[i].acceptBroadcast(vector, value, c.id);
+        }
+        return true;
+    }
+    u32 to = this.byId(target);
+    if (to == Nothing) {
+        string what[64] = $"MBOX to core {target}, which does not exist";
+        this.warn(c, what);
+        return true;
+    }
+    if (this.ring.exists()) return this.ring.sendMbox(c.index, to, vector, value);
+    return this.cores[to].halted || this.cores[to].accept(vector, value, c.id);
+}
+
+// Says it once for each core.
+void Machine.warn(Core c, string what) {
+    if (this.warned[c.index]) return;
+    this.warned[c.index] = true;
+    this.out.put($"\n[SIM] {c.name}: {what}\n");
+}
+
+// ------------------------------------------- the network interface's registers
+
+// A word written to one of them; false when the address isn't one here.
+bool Machine.writeRegister(Core c, u32 address, u32 word) {
+    if (address == NetworkFlush && this.ring.exists()) {
+        this.ring.flush(c.index, word & 3);
+        return true;
+    }
+    if (address == NetworkConfig) {
+        if (this.ring.exists()) this.ring.configure(this, c.index, word);
+        else if (this.isCluster) this.configure(word);
+        return true;
+    }
+    if (address == NetworkReset && this.canReset) {
+        if (c.id == 0) this.resetCores(word);
+        return true;
+    }
+    return false;
+}
+
+// CONFIG without a ring: it sets an entry of the cores at once. The word has
+// the core (0xFF: all), what is set (0 where a channel goes, 1 who sends to it,
+// which only a ring has, 2 the target of MBOX), the channel, and its new value:
+// a core and a channel.
+void Machine.configure(u32 word) {
+    u32 which = word >> 24;
+    u32 what = word >> 20 & 15;
+    u32 channel = word >> 16 & 3;
+    u32 number = word >> 8 & 0xFF;
+    u32 to = this.byId(number);
+    if (to == Nothing) return;
+    for (u32 i : 0..this.cores.len) {
+        if (which != Everyone && this.cores[i].id != which) continue;
+        if (what == 0) {
+            this.cores[i].toCore[channel] = to;
+            this.cores[i].toChannel[channel] = word & 3;
+        } else if (what == 2) this.cores[i].mboxTarget = number;
+    }
+}
+
+// Resets the cores whose bits are set, but for core 0.
+void Machine.resetCores(u32 bits) {
+    for (u32 id : 1..32) {
+        if (bits >> id & 1 == 0) continue;
+        u32 i = this.byId(id);
+        if (i == Nothing) continue;
+        this.cores[i].restart();
+        if (this.ring.exists()) this.ring.resetCore(this, i);
+        this.resets++;
+    }
+}

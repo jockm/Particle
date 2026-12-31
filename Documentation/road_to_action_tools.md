@@ -584,16 +584,24 @@ It is built in four steps, as the Dart one has 6,001 lines now, with the FPU and
 | Step | What |
 |---|---|
 | AT 8.1 | One core: every instruction, the FPU, and the options for one program. **Built** (31 December 2026) |
-| AT 8.2 | Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats`, `--core-idle` |
+| AT 8.2 | Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats`, `--core-idle`. **Built** (31 December 2026) |
 | AT 8.3 | The computer's side: raw keys, the UDP and frame devices. Then the ParticleMan tests can run in it |
 | AT 8.4 | The debugger, p4db |
 
 **AT 8.1:**
 
-* **Where it is:** the program is `apps/action_tools/psim`, the simulator the package `lib/tools/psim`: `core.act` has the instructions, `fpu.act` the FPU's arithmetic in whole numbers of 64 bits. `-C`, `--console-input` and `-d` say that they aren't there yet.
+* **Where it is:** the program is `apps/action_tools/psim`, the simulator the package `lib/tools/psim`: `core.act` has the instructions, `fpu.act` the FPU's arithmetic in whole numbers of 64 bits. `--console-input` and `-d` say that they aren't there yet.
 * **Checked:** `make test-port-psim` compares what both say, their exit status, the cycles, and the cycles at each instruction. It does so for what the compiler makes of `apps/act`, `apps/act/test` and `apps/bench`, the core's ISA tests, and 1,650 made-up programs, which write all that the core holds at their end. All is the same: 321 million cycles. While it was built, 12,000 programs of random instructions and 900,000 results of the FPU were compared as well. `make test-port-psim-particleman` runs it under ParticleMan, itself in psim, on 41 programs.
 * **One difference, on purpose:** the Dart one writes a console byte from 128 on as two bytes (UTF-8), so a text in UTF-8 comes out wrong. The Action one writes the byte.
 * **Speed:** on the computer that built it, 310 million instructions a second; the Dart one does 28 million. The program must be built with `-O2` for that: `llbuild` alone doesn't optimise, and gives 48 million. On ParticleMan the program is 78 KB.
+
+**AT 8.2:**
+
+* **Where it is:** `machine.act` has the cores together and what goes between them, `ring.act` the network, `cluster.act` reads the file, and `flash.act` is a device. A device is an interface, so the UDP and frame devices of AT 8.3 fit in the same place.
+* **Checked:** the test compares the 16 cluster files of `apps/asm/cluster` and `apps/act/csp` as well, 500 made-up clusters of 1 to 6 cores, and 48 files with a mistake in each. All is the same. While it was built, 3,000 made-up clusters were compared.
+* **One more difference:** when a ring loses a credit, which only a wrong `CONFIG` or a channel with two uses does, the Dart one ends with an exception (status 255). The Action one gives a message and status 16.
+* **Speed:** about 6 times as fast as the Dart one, with 5 cores.
+* **What it showed that was wrong in the compiler,** fixed in the same step: a heap string that was copied into a buffer (`string s[16]; s = text;`) counted as moved, so it couldn't be used or destroyed any more.
 
 The plan, before it was built: 3,631 lines. The core (decode, execute, traps, FIFOs, MBOX, `CONFIG`) is plain integer work, and the port is direct, with `u64` (4.7) for the high halves of products. The rest is the platform:
 
