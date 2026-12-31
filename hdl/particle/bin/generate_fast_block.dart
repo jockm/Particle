@@ -12,6 +12,7 @@ import 'package:particle_rohd/fast/ks_split32.dart';
 import 'package:particle_rohd/fast/l0_icache_2s.dart';
 import 'package:particle_rohd/fast/mesh_router.dart';
 import 'package:particle_rohd/fast/mul_split64.dart';
+import 'package:particle_rohd/fast/particle_fast_core.dart';
 import 'package:particle_rohd/fast/rf_flat.dart';
 import 'package:particle_rohd/fast/shift_split.dart';
 import 'package:rohd/rohd.dart';
@@ -110,6 +111,15 @@ Future<void> main(List<String> args) async {
         reset: p('reset'),
         validIn: p('validIn'),
         hw0: p('hw0', 16),
+      ),
+    ),
+    (
+      'particle_fast_core',
+      ParticleFastCore(
+        clk: p('clk'),
+        reset: p('reset'),
+        imemRData: p('imemRData', 16),
+        imemValid: p('imemValid'),
       ),
     ),
   ];

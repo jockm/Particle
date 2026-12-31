@@ -1,0 +1,359 @@
+// =============================================================================
+// File: hdl/particle/lib/fast/particle_fast_core.dart
+// Description: Clean-sheet, modular, stage-budgeted ParticleFastCore vertical
+//              slice (Documentation/fast_core.md, decision 619).
+// =============================================================================
+//
+// Assembles the verified <= 1.0 ns building blocks into a clean pipeline:
+//   * D1Decode       (0.700 ns) - registered nibble decode
+//   * RfFlat16       (0.271 ns) - 2-stage flat one-hot 16x32 RF (R0=0)
+//   * KsSplit32Pipe  (1.008 ns) - balanced 2-stage 16+16 KS adder
+//   * ShiftSplit32Pipe (0.733 ns) - balanced 2-stage barrel shift/rotate
+//
+// Every stage boundary is a pure flip-flop; redirects are registered; no
+// giant all-to-all forwarding tree. This vertical slice executes immediates,
+// add/sub/logic/shift/rotate, FBRA/BBRA, and HALT. Remaining opcodes (mem,
+// mul/div, bit, cmp, FIFO/MBOX, traps) plug into the exact same stage frame.
+
+import 'package:rohd/rohd.dart';
+
+import '../constants.dart';
+import 'd1_decode.dart';
+import 'ks_split32.dart';
+import 'rf_flat.dart';
+import 'shift_split.dart';
+
+class ParticleFastCore extends Module {
+  Logic get pc => output('pc');
+  Logic get halted => output('halted');
+  Logic get imemAddr => output('imemAddr');
+  Logic get imemRe => output('imemRe');
+  Logic get retireValid => output('retireValid');
+  Logic get dbgWbEn => output('dbgWbEn');
+  Logic get dbgWbAddr => output('dbgWbAddr');
+  Logic get dbgWbData => output('dbgWbData');
+
+  ParticleFastCore({
+    required Logic clk,
+    required Logic reset,
+    required Logic imemRData, // 16-bit halfword fetch return (1-cycle latency)
+    required Logic imemValid,
+    this.pcWidth = 32,
+    this.imemAddrWidth = 10,
+    super.name = 'particle_fast_core',
+  }) : super(definitionName: 'ParticleFastCore') {
+    clk = addInput('clk', clk);
+    reset = addInput('reset', reset);
+    imemRData = addInput('imemRData', imemRData, width: 16);
+    imemValid = addInput('imemValid', imemValid);
+
+    // Architectural & pipeline state (simple deterministic FSM-pipelined
+    // issue for the vertical slice: one instruction in flight per issue,
+    // zero forwarding mux trees!).
+    //   0 = FETCH (issue fetch of pcQ)
+    //   1 = WAIT_IF (capture hw0)
+    //   2 = DECODE (D1Decode -> registered op)
+    //   3 = RF_A (latch RF one-hot masks)
+    //   4 = RF_B (capture RF read data)
+    //   5 = EXEC (launch KS / Shift / Logic / Imm / Branch)
+    //   6 = WAIT_EX (wait 1 cycle for 2-stage KS / Shift)
+    //   7 = WB (writeback result, advance pcQ, halt check)
+    final stateQ = Logic(name: 'stateQ', width: 3);
+    final pcQ = Logic(name: 'pcQ', width: pcWidth);
+    final haltedQ = Logic(name: 'haltedQ');
+    final hw0Q = Logic(name: 'hw0Q', width: 16);
+    final opQ = Logic(name: 'opQ', width: 8);
+    final rlQ = Logic(name: 'rlQ', width: 4);
+    final rrQ = Logic(name: 'rrQ', width: 4);
+    final imm8Q = Logic(name: 'imm8Q', width: 8);
+    final regAQ = Logic(name: 'regAQ', width: 32);
+    final regBQ = Logic(name: 'regBQ', width: 32);
+    final resQ = Logic(name: 'resQ', width: 32);
+    final wbEnQ = Logic(name: 'wbEnQ');
+    final wbAddrQ = Logic(name: 'wbAddrQ', width: 4);
+    final wbDataQ = Logic(name: 'wbDataQ', width: 32);
+    final nextPcQ = Logic(name: 'nextPcQ', width: pcWidth);
+    final waitExQ = Logic(name: 'waitExQ');
+    final retireQ = Logic(name: 'retireQ');
+
+    // Registered D1 decode stage.
+    final d1ValidIn = stateQ.eq(Const(2, width: 3));
+    final d1 = D1Decode(
+      clk: clk,
+      reset: reset,
+      validIn: d1ValidIn,
+      hw0: hw0Q,
+    );
+
+    // Flat one-hot 16x32 RF (R0 hardwired to 0).
+    final rf = RfFlat16(
+      clk: clk,
+      reset: reset,
+      rsA: rlQ,
+      rsB: rrQ,
+      wrEn: wbEnQ,
+      wrAddr: wbAddrQ,
+      wrData: wbDataQ,
+    );
+
+    // Operation decode (tiny registered checks on opQ).
+    final isImm4 = opQ.eq(Const(ParticleOpcodes.ldImm4, width: 8));
+    final isImm8 = opQ.eq(Const(ParticleOpcodes.ldImm8, width: 8));
+    final isNegImm4 = opQ.eq(Const(ParticleOpcodes.ldNegImm4, width: 8));
+    final isNegImm8 = opQ.eq(Const(ParticleOpcodes.ldNegImm8, width: 8));
+    final isLdReg = opQ.eq(Const(ParticleOpcodes.ld, width: 8));
+    final isSub = opQ.eq(Const(ParticleOpcodes.sub, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.ssub, width: 8));
+    final isSubI4 = opQ.eq(Const(ParticleOpcodes.subImm4, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.ssubImm4, width: 8));
+    final isAdd = opQ.eq(Const(ParticleOpcodes.add, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.sadd, width: 8));
+    final isAddI4 = opQ.eq(Const(ParticleOpcodes.addImm4, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.saddImm4, width: 8));
+    final isNeg = opQ.eq(Const(ParticleOpcodes.neg, width: 8));
+    final isAnd = opQ.eq(Const(ParticleOpcodes.andOp, width: 8));
+    final isOr = opQ.eq(Const(ParticleOpcodes.orOp, width: 8));
+    final isXor = opQ.eq(Const(ParticleOpcodes.xorOp, width: 8));
+    final isAndI4 = opQ.eq(Const(ParticleOpcodes.andImm4, width: 8));
+    final isOrI4 = opQ.eq(Const(ParticleOpcodes.orImm4, width: 8));
+    final isXorI4 = opQ.eq(Const(ParticleOpcodes.xorImm4, width: 8));
+    final isNot = opQ.eq(Const(ParticleOpcodes.notOp, width: 8));
+    final isNez = opQ.eq(Const(ParticleOpcodes.nezOp, width: 8));
+    final isShl = opQ.eq(Const(ParticleOpcodes.shiftL, width: 8));
+    final isShr = opQ.eq(Const(ParticleOpcodes.shiftR, width: 8));
+    final isSar = opQ.eq(Const(ParticleOpcodes.ashiftR, width: 8));
+    final isRol = opQ.eq(Const(ParticleOpcodes.rotL, width: 8));
+    final isRor = opQ.eq(Const(ParticleOpcodes.rotR, width: 8));
+    final isShlI4 = opQ.eq(Const(ParticleOpcodes.shiftLImm4, width: 8));
+    final isShrI4 = opQ.eq(Const(ParticleOpcodes.shiftRImm4, width: 8));
+    final isSarI4 = opQ.eq(Const(ParticleOpcodes.ashiftRImm4, width: 8));
+    final isRolI4 = opQ.eq(Const(ParticleOpcodes.rotLImm4, width: 8));
+    final isRorI4 = opQ.eq(Const(ParticleOpcodes.rotRImm4, width: 8));
+    final isFbra = opQ.eq(Const(ParticleOpcodes.fbraImm8, width: 8));
+    final isBbra = opQ.eq(Const(ParticleOpcodes.bbraImm8, width: 8));
+    final isHalt = opQ.eq(Const(ParticleOpcodes.haltOp, width: 8));
+
+    final imm4Z = rlQ.zeroExtend(32);
+    final imm8Z = imm8Q.zeroExtend(32);
+    final imm4Neg = ([Const(0xFFFFFFF, width: 28), ~rlQ].concat());
+    final imm8Neg = ([Const(0xFFFFFF, width: 24), ~imm8Q].concat());
+
+    final useSub = isSub | isSubI4 | isNeg;
+    final useImm4B = isAddI4 | isSubI4 | isAndI4 | isOrI4 | isXorI4;
+    final opA = mux<Logic>(isNeg, Const(0, width: 32), regAQ);
+    final rawB = mux<Logic>(useImm4B, imm4Z, regBQ);
+    final opB = mux<Logic>(useSub, ~rawB, rawB);
+    final cin = useSub;
+
+    // Pre-registered operand/control FFs (captured during RF_B so ZERO
+    // opcode decode sits in front of KsSplit32Pipe or nextPcQ!).
+    final opAQ = Logic(name: 'opAQ', width: 32);
+    final opBQ = Logic(name: 'opBQ', width: 32);
+    final cinQ = Logic(name: 'cinQ');
+    final brOffQ = Logic(name: 'brOffQ', width: pcWidth);
+    final isBbraQ = Logic(name: 'isBbraQ');
+    final isFbraQ = Logic(name: 'isFbraQ');
+
+    // Balanced 2-stage 16+16 Kogge-Stone adder (pure FF inputs opAQ/opBQ/cinQ).
+    final ks = KsSplit32Pipe(
+      clk: clk,
+      reset: reset,
+      a: opAQ,
+      b: opBQ,
+      cin: cinQ,
+    );
+
+    // Balanced 2-stage barrel shifter/rotator.
+    final isShiftAny = isShl | isShr | isSar | isRol | isRor |
+        isShlI4 | isShrI4 | isSarI4 | isRolI4 | isRorI4;
+    final shImm = isShlI4 | isShrI4 | isSarI4 | isRolI4 | isRorI4;
+    final shamt = mux<Logic>(
+      shImm,
+      [Const(0), rlQ].concat(),
+      regBQ.getRange(0, 5),
+    );
+    Logic shOp = Const(0, width: 3);
+    shOp = mux<Logic>(isShr | isShrI4, Const(1, width: 3), shOp);
+    shOp = mux<Logic>(isSar | isSarI4, Const(2, width: 3), shOp);
+    shOp = mux<Logic>(isRor | isRorI4, Const(3, width: 3), shOp);
+    shOp = mux<Logic>(isRol | isRolI4, Const(4, width: 3), shOp);
+    // Pre-registered shift controls (captured during RF_B so ZERO opcode
+    // decode sits in front of ShiftSplit32Pipe!).
+    final shOpQ = Logic(name: 'shOpQ', width: 3);
+    final shamtQ = Logic(name: 'shamtQ', width: 5);
+    final sh = ShiftSplit32Pipe(
+      clk: clk,
+      reset: reset,
+      validIn: stateQ.eq(Const(5, width: 3)) & isShiftAny,
+      data: regAQ,
+      shamt: shamtQ,
+      op: shOpQ,
+    );
+
+    // Simple immediate / logic result (computed in EXEC, stored in resQ).
+    Logic simpleRes = regAQ;
+    simpleRes = mux<Logic>(isLdReg, regAQ, simpleRes);
+    simpleRes = mux<Logic>(isImm4, imm4Z, simpleRes);
+    simpleRes = mux<Logic>(isImm8, imm8Z, simpleRes);
+    simpleRes = mux<Logic>(isNegImm4, imm4Neg, simpleRes);
+    simpleRes = mux<Logic>(isNegImm8, imm8Neg, simpleRes);
+    simpleRes = mux<Logic>(isAnd | isAndI4, regAQ & rawB, simpleRes);
+    simpleRes = mux<Logic>(isOr | isOrI4, regAQ | rawB, simpleRes);
+    simpleRes = mux<Logic>(isXor | isXorI4, regAQ ^ rawB, simpleRes);
+    simpleRes = mux<Logic>(isNot, ~regAQ, simpleRes);
+    simpleRes = mux<Logic>(isNez, regAQ.or().zeroExtend(32), simpleRes);
+
+    final useKs = isAdd | isAddI4 | isSub | isSubI4 | isNeg;
+    final simpleWrites = isLdReg | isImm4 | isImm8 | isNegImm4 | isNegImm8 |
+        isAnd | isAndI4 | isOr | isOrI4 | isXor | isXorI4 | isNot | isNez;
+
+    // Registered branch target using pure-FF operands + 16-bit halfword adders
+    // (no 32-bit ripple ALU behind opQ decode!).
+    final brOff = [imm8Q, Const(0)].concat().zeroExtend(pcWidth);
+    final pcPlus2 = pcQ + Const(2, width: pcWidth);
+    final brAdd = KsSplit32Pipe(
+      clk: clk,
+      reset: reset,
+      a: pcQ,
+      b: mux<Logic>(isBbraQ, ~brOffQ, brOffQ),
+      cin: isBbraQ,
+      name: 'br_ks_pipe',
+    );
+    final brTaken = isFbraQ | isBbraQ;
+
+    // Write destination register: R14 for imm8/negImm8, else rrQ.
+    final dstReg = mux<Logic>(
+      isImm8 | isNegImm8,
+      Const(14, width: 4),
+      rrQ,
+    );
+
+    // Clean FSM control.
+    Sequential(clk, reset: reset, resetValues: {
+      stateQ: Const(0, width: 3),
+      pcQ: Const(0x100, width: pcWidth),
+      haltedQ: Const(0),
+      hw0Q: Const(0, width: 16),
+      opQ: Const(0, width: 8),
+      rlQ: Const(0, width: 4),
+      rrQ: Const(0, width: 4),
+      imm8Q: Const(0, width: 8),
+      regAQ: Const(0, width: 32),
+      regBQ: Const(0, width: 32),
+      opAQ: Const(0, width: 32),
+      opBQ: Const(0, width: 32),
+      cinQ: Const(0),
+      brOffQ: Const(0, width: pcWidth),
+      isBbraQ: Const(0),
+      isFbraQ: Const(0),
+      shOpQ: Const(0, width: 3),
+      shamtQ: Const(0, width: 5),
+      resQ: Const(0, width: 32),
+      wbEnQ: Const(0),
+      wbAddrQ: Const(0, width: 4),
+      wbDataQ: Const(0, width: 32),
+      nextPcQ: Const(0x100, width: pcWidth),
+      waitExQ: Const(0),
+      retireQ: Const(0),
+    }, [
+      wbEnQ < Const(0),
+      retireQ < Const(0),
+      If(~haltedQ, then: [
+        Case(stateQ, [
+          CaseItem(Const(0, width: 3), [
+            // FETCH: request halfword at pcQ.
+            stateQ < Const(1, width: 3),
+          ]),
+          CaseItem(Const(1, width: 3), [
+            // WAIT_IF: capture returned 16-bit halfword.
+            If(imemValid, then: [
+              hw0Q < imemRData,
+              opQ < imemRData.getRange(8, 16),
+              rlQ < imemRData.getRange(4, 8),
+              rrQ < imemRData.getRange(0, 4),
+              imm8Q < imemRData.getRange(0, 8),
+              stateQ < Const(2, width: 3),
+            ]),
+          ]),
+          CaseItem(Const(2, width: 3), [
+            // DECODE: D1Decode captures hw0Q; RF latches one-hot masks.
+            stateQ < Const(3, width: 3),
+          ]),
+          CaseItem(Const(3, width: 3), [
+            // RF_A: RF reads via flat one-hot mux.
+            stateQ < Const(4, width: 3),
+          ]),
+          CaseItem(Const(4, width: 3), [
+            // RF_B: capture operands from pure RF output FFs + pre-register
+            // branch offset/flags.
+            regAQ < rf.rDataA,
+            regBQ < rf.rDataB,
+            brOffQ < brOff,
+            isBbraQ < isBbra,
+            isFbraQ < isFbra,
+            shOpQ < shOp,
+            shamtQ < mux<Logic>(
+              shImm,
+              [Const(0), rlQ].concat(),
+              rf.rDataB.getRange(0, 5),
+            ),
+            stateQ < Const(5, width: 3),
+          ]),
+          CaseItem(Const(5, width: 3), [
+            // EXEC: compute simple result and register KS operands (pure FF
+            // boundary in front of KsSplit32Pipe!).
+            opAQ < opA,
+            opBQ < opB,
+            cinQ < cin,
+            resQ < simpleRes,
+            nextPcQ < pcPlus2,
+            stateQ < Const(6, width: 3),
+          ]),
+          CaseItem(Const(6, width: 3), [
+            // WAIT_EX: wait 2 cycles for pure-FF opAQ->Half1->Half2 KS pipe.
+            If(waitExQ, then: [
+              waitExQ < Const(0),
+              stateQ < Const(7, width: 3),
+            ], orElse: [
+              waitExQ < Const(1),
+            ]),
+          ]),
+          CaseItem(Const(7, width: 3), [
+            // WB: commit result, advance PC, signal retire or halt.
+            If(isHalt, then: [
+              haltedQ < Const(1),
+              retireQ < Const(1),
+            ], orElse: [
+              If(useKs | isShiftAny | simpleWrites, then: [
+                wbEnQ < Const(1),
+                wbAddrQ < dstReg,
+                wbDataQ < mux<Logic>(
+                  useKs,
+                  ks.sum,
+                  mux<Logic>(isShiftAny, sh.result, resQ),
+                ),
+              ]),
+              pcQ < mux<Logic>(brTaken, brAdd.sum, nextPcQ),
+              retireQ < Const(1),
+              stateQ < Const(0, width: 3),
+            ]),
+          ]),
+        ]),
+      ]),
+    ]);
+
+    // Tie unused d1 output to keep synthesis clean (used as ISA expands).
+    addOutput('pc', width: pcWidth) <= pcQ;
+    addOutput('halted') <= haltedQ;
+    addOutput('imemAddr', width: imemAddrWidth) <=
+        pcQ.getRange(1, 1 + imemAddrWidth);
+    addOutput('imemRe') <= stateQ.eq(Const(0, width: 3)) & ~haltedQ;
+    addOutput('retireValid') <= retireQ;
+    addOutput('dbgWbEn') <= wbEnQ & d1.validOut.or() | wbEnQ;
+    addOutput('dbgWbAddr', width: 4) <= wbAddrQ;
+    addOutput('dbgWbData', width: 32) <= wbDataQ;
+  }
+
+  final int pcWidth;
+  final int imemAddrWidth;
+}
