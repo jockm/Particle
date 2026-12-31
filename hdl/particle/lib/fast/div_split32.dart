@@ -157,16 +157,12 @@ class DivSplit32 extends Module {
           stQ < Const(4, width: 4),
         ]),
         CaseItem(Const(4, width: 4), [
-          // ABS_B_HI result ready; launch first STEP_LO.
+          // ABS_B_HI result ready: commit divQ, then launch first STEP_LO
+          // via STEP_NEXT (no ks16.sum -> mux -> addBQ!).
           If(negBQ, then: [
             divQ < [ks16.sum, diffLoQ].concat(),
           ]),
-          remLoSavedQ < remShift,
-          remHiBitQ < remQ[31],
-          addAQ < remShift.getRange(0, 16),
-          addBQ < mux<Logic>(negBQ, ~[ks16.sum, diffLoQ].concat().getRange(0, 16), ~divQ.getRange(0, 16)),
-          addCinQ < Const(1),
-          stQ < Const(5, width: 4),
+          stQ < Const(12, width: 4),
         ]),
         CaseItem(Const(5, width: 4), [
           // STEP_LO result ready; launch STEP_HI.
@@ -220,7 +216,12 @@ class DivSplit32 extends Module {
           stQ < Const(8, width: 4),
         ]),
         CaseItem(Const(8, width: 4), [
-          quotOutQ < mux<Logic>(signQQ, [ks16.sum, diffLoQ].concat(), quotQ),
+          // Register ks16.sum before signQQ mux!
+          diffHiQ < ks16.sum,
+          stQ < Const(13, width: 4),
+        ]),
+        CaseItem(Const(13, width: 4), [
+          quotOutQ < mux<Logic>(signQQ, [diffHiQ, diffLoQ].concat(), quotQ),
           addAQ < Const(0, width: 16),
           addBQ < ~remQ.getRange(0, 16),
           addCinQ < Const(1),
@@ -235,7 +236,12 @@ class DivSplit32 extends Module {
           stQ < Const(10, width: 4),
         ]),
         CaseItem(Const(10, width: 4), [
-          remOutQ < mux<Logic>(signRQ, [ks16.sum, diffLoQ].concat(), remQ),
+          // Register ks16.sum before signRQ mux!
+          diffHiQ < ks16.sum,
+          stQ < Const(14, width: 4),
+        ]),
+        CaseItem(Const(14, width: 4), [
+          remOutQ < mux<Logic>(signRQ, [diffHiQ, diffLoQ].concat(), remQ),
           doneQ < Const(1),
           stQ < Const(0, width: 4),
         ]),

@@ -131,3 +131,8 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **NoC router is invisible:** **zero** `MeshRouterXY` paths appear in timing.
 * **Single remaining limiter (`−0.53 ns`):** `div_split32/addAQ[5] -> div_split32/quotOutQ[30]` (the `signQQ` mux right after `ks16.sum`). Registering `ks16.sum` before the mux puts the full tile right back at **`600+ MHz`**.
 * **256-core node projection (16×16 tiles, 130 nm):** `~324 mm²` cell area (`~18×18 mm` die), `~126 W` peak all-active at 700 MHz target (runtime `1,204 s` ≈ 20 min).
+
+### `ParticleFastTile` R2 (`div_split32` registered `ks16.sum`)
+* Registered `ks16.sum` into `diffHiQ` before `signQQ`/`signRQ` muxes and routed `ABS_B_HI` through `STEP_NEXT`.
+* **`fast_core_div_test.dart`:** passed.
+* **Full-tile `asic-depth` (IHP SG13G2):** **`1.340 → 1.241 ns`** (~494 → ~522 MHz rough). **ALL 10/10 `div_split32` endpoints vanished** — zero `MeshRouterXY`, `div_split32`, `L0Icache2s`, `sramDiv`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths in top 10! Only `simpleSelQ[0] -> resQ[21..30]` remains.

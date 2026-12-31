@@ -30,8 +30,8 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] `fast_tile.dart` (`ParticleFastTile`): wraps `ParticleFastTop` (core + 64w 4-banked L0 + `sramDiv=4` + IHP SRAM macros + `MulSplit64` + `DivSplit32`) + **`MeshRouterXY`** (5-port turn-pruned pipelined 2D XY mesh NoC, registered hops, zero inter-tile comb paths).
   - [x] `fast_tile_test.dart` passed (concurrent `6*7=42` + W->E transit flit `0xBEEF`).
   - [x] **Real ORFS `ihp-sg13g2` build (`ParticleFastTile_x2_y3`, core + 64w L0 + `rfBankOhQ` + `sramDiv=4` + SRAM macros + `MulSplit64` + `DivSplit32` + `MeshRouterXY`, `1.43 ns` target, 0 DRC): `510.06 MHz` (`1.96 ns`), WNS `-0.53 ns`, TNS `-240.47 ns`**, **`1,265,585 um^2` (59%)**, **`492 mW`** (`asic-depth` predicted 494 MHz — within 3.2%!).
-  - [x] Worst path (`-0.53 ns`): `div_split32/addAQ[5] -> div_split32/quotOutQ[30]` (`rfBankOhQ` cleared the old `-0.23 ns` L0 path; **zero** NoC router/L0/SRAM/mul/shift/KS paths!).
-  - [ ] Next: register `ks16.sum` before `signQQ` mux in `div_split32.dart` (jumps full tile straight back to **600+ MHz**!), wire `FIFO`/`MBOX`/traps to local NoC port, and re-run **IHP / 45 nm / 7 nm** sweep.
+  - [x] **`div_split32.dart` R2:** registered `ks16.sum` before `signQQ`/`signRQ`/`ABS_B_HI` muxes — **`fast_core_div_test.dart` passed** and **ALL 10/10 `div_split32` endpoints vanished!** Full-tile IHP `asic-depth`: **`1.340 -> 1.241 ns`** (~522 MHz rough; zero NoC/div/L0/SRAM/mul/shift/KS paths!).
+  - [ ] Next: run **full-tile ORFS `ihp-sg13g2`** to confirm **600+ MHz** post-P&R on the full `ParticleFastTile`, then sweep **45 nm (`nangate45`)** and **7 nm (`asap7`)**!
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.
