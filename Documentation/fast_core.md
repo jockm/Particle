@@ -143,3 +143,13 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **Power: `492 mW`** (runtime `1,426 s` ≈ 24 min).
 * **Worst setup path (`−0.44 ns`):** `div_split32/addBQ[0] -> ks_add16 -> divQ[31]` (`ABS_B_HI` state 4). Zero `MeshRouterXY`, `L0Icache2s`, `sramDiv`, `MulSplit64`, or `ShiftSplit32Pipe` paths.
 * **`asic-depth` accuracy:** predicted **`522 MHz`** vs **`535.13 MHz` actual** (within **2.5%**!).
+
+### `ParticleFastTile` R3 (`DivSplit32` complete — multi-node `asic-depth`)
+* Registered `ks16.sum` into `diffHiQ` in `ABS_A_HI` and `ABS_B_HI` (`fast_core_div_test` + `fast_tile_test` passed).
+* **130 nm (`ihp-sg13g2`):** **`1.219 ns` (~529 MHz rough)** — **zero** `div_split32`, `MeshRouterXY`, `L0Icache2s`, `sramDiv`, `MulSplit64`, or `ShiftSplit32Pipe` paths in top 10.
+* **45 nm (`nangate45`):** **`0.518 ns` (~1,441 MHz / 1.44 GHz rough)** — every stage balanced within `22 ps`:
+  * `shift_split32_pipe`: `0.518 ns`
+  * `br_ks_pipe`: `0.506 ns`
+  * `writesAnyQ`: `0.502 ns`
+  * `div_split32`: `0.500 ns`
+  * `simpleSelQ -> resQ`: `0.496 ns`

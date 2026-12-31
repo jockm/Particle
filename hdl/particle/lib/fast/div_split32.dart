@@ -138,9 +138,13 @@ class DivSplit32 extends Module {
           stQ < Const(2, width: 4),
         ]),
         CaseItem(Const(2, width: 4), [
-          // ABS_A_HI result ready.
+          // ABS_A_HI result ready: register ks16.sum into diffHiQ first.
+          diffHiQ < ks16.sum,
+          stQ < Const(15, width: 4),
+        ]),
+        CaseItem(Const(15, width: 4), [
           If(negAQ, then: [
-            quotQ < [ks16.sum, diffLoQ].concat(),
+            quotQ < [diffHiQ, diffLoQ].concat(),
           ]),
           addAQ < Const(0, width: 16),
           addBQ < ~divQ.getRange(0, 16),
@@ -157,11 +161,8 @@ class DivSplit32 extends Module {
           stQ < Const(4, width: 4),
         ]),
         CaseItem(Const(4, width: 4), [
-          // ABS_B_HI result ready: commit divQ, then launch first STEP_LO
-          // via STEP_NEXT (no ks16.sum -> mux -> addBQ!).
-          If(negBQ, then: [
-            divQ < [ks16.sum, diffLoQ].concat(),
-          ]),
+          // ABS_B_HI result ready: register ks16.sum into diffHiQ first.
+          diffHiQ < ks16.sum,
           stQ < Const(12, width: 4),
         ]),
         CaseItem(Const(5, width: 4), [
@@ -199,13 +200,20 @@ class DivSplit32 extends Module {
           ]),
         ]),
         CaseItem(Const(12, width: 4), [
-          // STEP_NEXT: launch next STEP_LO from registered remQ/quotQ.
-          remLoSavedQ < remShift,
-          remHiBitQ < remQ[31],
-          addAQ < remShift.getRange(0, 16),
-          addBQ < ~divQ.getRange(0, 16),
-          addCinQ < Const(1),
-          stQ < Const(5, width: 4),
+          // Commit pending ABS_B if first iteration (cntQ == 0), then launch
+          // STEP_LO from registered remQ/quotQ/divQ.
+          If(negBQ & cntQ.eq(Const(0, width: 6)), then: [
+            divQ < [diffHiQ, diffLoQ].concat(),
+            negBQ < Const(0),
+            stQ < Const(12, width: 4),
+          ], orElse: [
+            remLoSavedQ < remShift,
+            remHiBitQ < remQ[31],
+            addAQ < remShift.getRange(0, 16),
+            addBQ < ~divQ.getRange(0, 16),
+            addCinQ < Const(1),
+            stQ < Const(5, width: 4),
+          ]),
         ]),
         CaseItem(Const(7, width: 4), [
           diffLoQ < ks16.sum,
