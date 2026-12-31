@@ -1,9 +1,9 @@
 #include "include/stdio.h"
 #include "particleman_os.h"
 
-static FILE g_stdin  = { 0, 0, 0 };
-static FILE g_stdout = { 1, 0, 0 };
-static FILE g_stderr = { 2, 0, 0 };
+static FILE g_stdin  = { 0, 0, 0, -1 };
+static FILE g_stdout = { 1, 0, 0, -1 };
+static FILE g_stderr = { 2, 0, 0, -1 };
 
 FILE *stdin  = &g_stdin;
 FILE *stdout = &g_stdout;
@@ -26,12 +26,21 @@ int fputc(int c, FILE *f) {
     return putchar(c);
 }
 
+int putc(int c, FILE *f) {
+    return fputc(c, f);
+}
+
 int fputs(const char *s, FILE *f) {
     (void)f;
     return pm_puts(s);
 }
 
 int fgetc(FILE *f) {
+    if (f != NULL && f->pushback >= 0) {
+        int c = f->pushback;
+        f->pushback = -1;
+        return c;
+    }
     char ch = 0;
     int n = pm_os_call(PM_CALL_CONSOLE_READ, 0, (int)&ch, 1);
     if (n <= 0) {
@@ -39,6 +48,94 @@ int fgetc(FILE *f) {
         return EOF;
     }
     return (int)(unsigned char)ch;
+}
+
+int getc(FILE *f) {
+    return fgetc(f);
+}
+
+int ungetc(int c, FILE *f) {
+    if (f == NULL || c == EOF) return EOF;
+    f->pushback = (unsigned char)c;
+    f->eof = 0;
+    return f->pushback;
+}
+
+int feof(FILE *f) {
+    return (f != NULL) ? f->eof : 1;
+}
+
+int ferror(FILE *f) {
+    return (f != NULL) ? f->err : 0;
+}
+
+void clearerr(FILE *f) {
+    if (f != NULL) { f->eof = 0; f->err = 0; }
+}
+
+int fflush(FILE *f) {
+    (void)f;
+    return 0;
+}
+
+int fileno(FILE *f) {
+    return (f != NULL) ? f->fd : -1;
+}
+
+FILE *fopen(const char *path, const char *mode) {
+    (void)path; (void)mode;
+    return NULL;
+}
+
+int fclose(FILE *f) {
+    (void)f;
+    return 0;
+}
+
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f) {
+    (void)ptr; (void)size; (void)nmemb; (void)f;
+    return 0;
+}
+
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f) {
+    (void)f;
+    size_t total = size * nmemb;
+    if (total > 0) pm_write((const char *)ptr, (int)total);
+    return nmemb;
+}
+
+FILE *popen(const char *cmd, const char *mode) {
+    (void)cmd; (void)mode;
+    return NULL;
+}
+
+int pclose(FILE *f) {
+    (void)f;
+    return -1;
+}
+
+FILE *freopen(const char *path, const char *mode, FILE *f) {
+    (void)path; (void)mode; (void)f;
+    return NULL;
+}
+
+int fseek(FILE *f, long offset, int whence) {
+    (void)f; (void)offset; (void)whence;
+    return -1;
+}
+
+long ftell(FILE *f) {
+    (void)f;
+    return -1;
+}
+
+void rewind(FILE *f) {
+    if (f != NULL) { f->eof = 0; f->err = 0; f->pushback = -1; }
+}
+
+int vfprintf(FILE *f, const char *fmt, va_list ap) {
+    (void)f;
+    return vprintf(fmt, ap);
 }
 
 char *fgets(char *buf, int size, FILE *f) {

@@ -1399,7 +1399,10 @@ void parseGlobal(string line) {
             } else {
                 s32 vArr[1];
                 _ = parseS32(vTok, vArr);
-                putU32(gRawInit, u32(vArr[0]));
+                u32 uv = u32(vArr[0]);
+                if (esz == 1) uv = uv & 0xFF;
+                else if (esz == 2) uv = uv & 0xFFFF;
+                putU32(gRawInit, uv);
                 gRawInit.put("\n");
             }
             at = skipSpaces(line, at);
@@ -1743,6 +1746,19 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         ctx.body.put("    LD32    R11, (R12)\n");
         emitLoadOperand(ctx, "R12", argOps[0]);
         ctx.body.put("    ST32    (R12), R11\n");
+        return;
+    }
+
+    // Lower @llvm.experimental.constrained.sitofp.*(val, rm, exc)
+    if (startsWithAt(callee, 0, "@llvm.experimental.constrained.sitofp.") && argCount >= 1 && hasDst) {
+        gUsesFloat = true;
+        emitLoadOperand(ctx, "R1", argOps[0]);
+        if (gFloatMode == FloatHard) {
+            ctx.body.put("    FCVT.S.W F1, R1\n    FMV.X.W R1, F1\n");
+        } else {
+            ctx.body.put("    LOAD_R14_32 __fcvt_s_w\n    JMP     R14, R14\n");
+        }
+        emitStoreSlot(ctx, dst, "R1");
         return;
     }
 
