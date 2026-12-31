@@ -473,54 +473,54 @@ void emitFuncAddr(strings.Builder b, string dst, string fname) {
     b.put(", R14\n");
 }
 
-void emitLoadSlot(FuncCtx fn, string dst, string name) {
-    u32 idx = fn.getOrAddSlot(name, 4, false);
-    emitFrameAddr(fn.body, "R13", fn.slots[idx].offset);
-    if (fn.slots[idx].isAlloca) {
-        fn.body.put("    LD      ");
-        fn.body.put(dst);
-        fn.body.put(", R13\n");
+void emitLoadSlot(FuncCtx ctx, string dst, string name) {
+    u32 idx = ctx.getOrAddSlot(name, 4, false);
+    emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+    if (ctx.slots[idx].isAlloca) {
+        ctx.body.put("    LD      ");
+        ctx.body.put(dst);
+        ctx.body.put(", R13\n");
     } else {
-        fn.body.put("    LD32    ");
-        fn.body.put(dst);
-        fn.body.put(", (R13)\n");
+        ctx.body.put("    LD32    ");
+        ctx.body.put(dst);
+        ctx.body.put(", (R13)\n");
     }
 }
 
-void emitStoreSlot(FuncCtx fn, string name, string src) {
-    u32 idx = fn.getOrAddSlot(name, 4, false);
-    emitFrameAddr(fn.body, "R13", fn.slots[idx].offset);
-    fn.body.put("    ST32    (R13), ");
-    fn.body.put(src);
-    fn.body.put("\n");
+void emitStoreSlot(FuncCtx ctx, string name, string src) {
+    u32 idx = ctx.getOrAddSlot(name, 4, false);
+    emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+    ctx.body.put("    ST32    (R13), ");
+    ctx.body.put(src);
+    ctx.body.put("\n");
 }
 
-void emitLoadOperand(FuncCtx fn, string dst, string op) {
+void emitLoadOperand(FuncCtx ctx, string dst, string op) {
     if (op.equals("true") == 1) {
-        emitLoadImm(fn.body, dst, 1);
+        emitLoadImm(ctx.body, dst, 1);
         return;
     }
     if (op.equals("false") == 1 || op.equals("null") == 1 ||
         op.equals("undef") == 1 || op.equals("poison") == 1 ||
         op.equals("zeroinitializer") == 1) {
-        emitLoadImm(fn.body, dst, 0);
+        emitLoadImm(ctx.body, dst, 0);
         return;
     }
     if (op[0] == '-' || strings.isDigit(op[0])) {
         s32 vArr[1];
         _ = parseS32(op, vArr);
-        emitLoadImm(fn.body, dst, u32(vArr[0]));
+        emitLoadImm(ctx.body, dst, u32(vArr[0]));
         return;
     }
     if (op[0] == '@') {
-        emitGlobalAddr(fn.body, dst, op[1..]);
+        emitGlobalAddr(ctx.body, dst, op[1..]);
         return;
     }
     if (op[0] == '%') {
-        emitLoadSlot(fn, dst, op);
+        emitLoadSlot(ctx, dst, op);
         return;
     }
-    emitLoadImm(fn.body, dst, 0);
+    emitLoadImm(ctx.body, dst, 0);
 }
 
 void emitBlockLabel(strings.Builder b, string funcName, string blockName) {
@@ -535,21 +535,21 @@ void emitBlockLabel(strings.Builder b, string funcName, string blockName) {
 }
 
 // Emits phi moves for edge curBlock -> targetBlock.
-void emitPhiMoves(FuncCtx fn, string targetBlock) {
-    for (u32 i : 0..fn.phiCount) {
-        if (fn.phis[i].block.equals(targetBlock) == 1 &&
-            fn.phis[i].pred.equals(fn.curBlock) == 1) {
-            emitLoadOperand(fn, "R11", fn.phis[i].val);
-            emitStoreSlot(fn, fn.phis[i].dst, "R11");
+void emitPhiMoves(FuncCtx ctx, string targetBlock) {
+    for (u32 i : 0..ctx.phiCount) {
+        if (ctx.phis[i].block.equals(targetBlock) == 1 &&
+            ctx.phis[i].pred.equals(ctx.curBlock) == 1) {
+            emitLoadOperand(ctx, "R11", ctx.phis[i].val);
+            emitStoreSlot(ctx, ctx.phis[i].dst, "R11");
         }
     }
 }
 
-void emitBranch(FuncCtx fn, string targetBlock) {
-    emitPhiMoves(fn, targetBlock);
-    fn.body.put("    BRA     ");
-    emitBlockLabel(fn.body, fn.name, targetBlock);
-    fn.body.put("\n");
+void emitBranch(FuncCtx ctx, string targetBlock) {
+    emitPhiMoves(ctx, targetBlock);
+    ctx.body.put("    BRA     ");
+    emitBlockLabel(ctx.body, ctx.name, targetBlock);
+    ctx.body.put("\n");
 }
 
 // ------------------------------------------------------------------ global parsing
@@ -655,51 +655,51 @@ void parseGlobal(string line) {
 
 // ------------------------------------------------------------------ function parsing & lowering
 
-void emitBinOp(FuncCtx fn, string dst, string op, string lhs, string rhs) {
-    emitLoadOperand(fn, "R11", lhs);
-    emitLoadOperand(fn, "R12", rhs);
-    if (op.equals("add") == 1) fn.body.put("    ADD     R11, R12\n");
-    else if (op.equals("sub") == 1) fn.body.put("    SUB     R11, R12\n");
-    else if (op.equals("mul") == 1) fn.body.put("    MULL    R11, R12\n");
-    else if (op.equals("udiv") == 1) fn.body.put("    DIV     R11, R12\n");
-    else if (op.equals("sdiv") == 1) fn.body.put("    SDIV    R11, R12\n");
-    else if (op.equals("urem") == 1) fn.body.put("    MOD     R11, R12\n");
-    else if (op.equals("srem") == 1) fn.body.put("    SMOD    R11, R12\n");
-    else if (op.equals("and") == 1) fn.body.put("    AND     R11, R12\n");
-    else if (op.equals("or") == 1) fn.body.put("    OR      R11, R12\n");
-    else if (op.equals("xor") == 1) fn.body.put("    XOR     R11, R12\n");
-    else if (op.equals("shl") == 1) fn.body.put("    SHIFTL  R11, R12\n");
-    else if (op.equals("lshr") == 1) fn.body.put("    SHIFTR  R11, R12\n");
-    else if (op.equals("ashr") == 1) fn.body.put("    ASHIFTR R11, R12\n");
-    emitStoreSlot(fn, dst, "R11");
+void emitBinOp(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
+    emitLoadOperand(ctx, "R11", lhs);
+    emitLoadOperand(ctx, "R12", rhs);
+    if (op.equals("add") == 1) ctx.body.put("    ADD     R11, R12\n");
+    else if (op.equals("sub") == 1) ctx.body.put("    SUB     R11, R12\n");
+    else if (op.equals("mul") == 1) ctx.body.put("    MULL    R11, R12\n");
+    else if (op.equals("udiv") == 1) ctx.body.put("    DIV     R11, R12\n");
+    else if (op.equals("sdiv") == 1) ctx.body.put("    SDIV    R11, R12\n");
+    else if (op.equals("urem") == 1) ctx.body.put("    MOD     R11, R12\n");
+    else if (op.equals("srem") == 1) ctx.body.put("    SMOD    R11, R12\n");
+    else if (op.equals("and") == 1) ctx.body.put("    AND     R11, R12\n");
+    else if (op.equals("or") == 1) ctx.body.put("    OR      R11, R12\n");
+    else if (op.equals("xor") == 1) ctx.body.put("    XOR     R11, R12\n");
+    else if (op.equals("shl") == 1) ctx.body.put("    SHIFTL  R11, R12\n");
+    else if (op.equals("lshr") == 1) ctx.body.put("    SHIFTR  R11, R12\n");
+    else if (op.equals("ashr") == 1) ctx.body.put("    ASHIFTR R11, R12\n");
+    emitStoreSlot(ctx, dst, "R11");
 }
 
-void emitIcmp(FuncCtx fn, string dst, string pred, string lhs, string rhs) {
-    emitLoadOperand(fn, "R11", lhs);
-    emitLoadOperand(fn, "R12", rhs);
-    if (pred.equals("eq") == 1) fn.body.put("    SEQ     R11, R12\n");
-    else if (pred.equals("ne") == 1) fn.body.put("    SNE     R11, R12\n");
-    else if (pred.equals("ult") == 1) fn.body.put("    SLT     R11, R12\n");
-    else if (pred.equals("ule") == 1) fn.body.put("    SLE     R11, R12\n");
+void emitIcmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+    emitLoadOperand(ctx, "R11", lhs);
+    emitLoadOperand(ctx, "R12", rhs);
+    if (pred.equals("eq") == 1) ctx.body.put("    SEQ     R11, R12\n");
+    else if (pred.equals("ne") == 1) ctx.body.put("    SNE     R11, R12\n");
+    else if (pred.equals("ult") == 1) ctx.body.put("    SLT     R11, R12\n");
+    else if (pred.equals("ule") == 1) ctx.body.put("    SLE     R11, R12\n");
     else if (pred.equals("ugt") == 1) {
-        fn.body.put("    SLT     R12, R11\n");
-        fn.body.put("    LD      R11, R12\n");
+        ctx.body.put("    SLT     R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
     } else if (pred.equals("uge") == 1) {
-        fn.body.put("    SLE     R12, R11\n");
-        fn.body.put("    LD      R11, R12\n");
-    } else if (pred.equals("slt") == 1) fn.body.put("    SSLT    R11, R12\n");
-    else if (pred.equals("sle") == 1) fn.body.put("    SSLE    R11, R12\n");
+        ctx.body.put("    SLE     R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
+    } else if (pred.equals("slt") == 1) ctx.body.put("    SSLT    R11, R12\n");
+    else if (pred.equals("sle") == 1) ctx.body.put("    SSLE    R11, R12\n");
     else if (pred.equals("sgt") == 1) {
-        fn.body.put("    SSLT    R12, R11\n");
-        fn.body.put("    LD      R11, R12\n");
+        ctx.body.put("    SSLT    R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
     } else if (pred.equals("sge") == 1) {
-        fn.body.put("    SSLE    R12, R11\n");
-        fn.body.put("    LD      R11, R12\n");
+        ctx.body.put("    SSLE    R12, R11\n");
+        ctx.body.put("    LD      R11, R12\n");
     }
-    emitStoreSlot(fn, dst, "R11");
+    emitStoreSlot(ctx, dst, "R11");
 }
 
-void parseCall(FuncCtx fn, string dst, bool hasDst, string line, u32 at) {
+void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
     u32 szArr[1];
     // Skip optional tail/musttail/notail already consumed, skip ret type + attrs
     at = skipTypeAndAttrs(line, at, szArr);
@@ -732,8 +732,8 @@ void parseCall(FuncCtx fn, string dst, bool hasDst, string line, u32 at) {
         stackArgs = argCount - 4;
         for (u32 k : 0..stackArgs) {
             u32 idx = argCount - 1 - k;
-            emitLoadOperand(fn, "R11", argOps[idx]);
-            fn.body.put("    ST32    (--R15), R11\n");
+            emitLoadOperand(ctx, "R11", argOps[idx]);
+            ctx.body.put("    ST32    (--R15), R11\n");
         }
     }
 
@@ -741,33 +741,33 @@ void parseCall(FuncCtx fn, string dst, bool hasDst, string line, u32 at) {
     u32 regArgs = argCount;
     if (regArgs > 4) regArgs = 4;
     for (u32 i : 0..regArgs) {
-        emitLoadOperand(fn, "R11", argOps[i]);
-        fn.body.put("    LD      R");
-        putU32(fn.body, i + 1);
-        fn.body.put(", R11\n");
+        emitLoadOperand(ctx, "R11", argOps[i]);
+        ctx.body.put("    LD      R");
+        putU32(ctx.body, i + 1);
+        ctx.body.put(", R11\n");
     }
 
     if (callee[0] == '@') {
         string flbl[MaxName];
         sanitizeLabel(flbl, callee[1..]);
-        fn.body.put("    LOAD_R14_32 ");
-        fn.body.put(flbl);
-        fn.body.put("\n    RCALL   R14\n");
+        ctx.body.put("    LOAD_R14_32 ");
+        ctx.body.put(flbl);
+        ctx.body.put("\n    RCALL   R14\n");
     } else {
-        emitLoadOperand(fn, "R14", callee);
-        fn.body.put("    RCALL   R14\n");
+        emitLoadOperand(ctx, "R14", callee);
+        ctx.body.put("    RCALL   R14\n");
     }
 
     if (stackArgs > 0) {
-        emitAddImm(fn.body, "R15", stackArgs * 4);
+        emitAddImm(ctx.body, "R15", stackArgs * 4);
     }
 
     if (hasDst) {
-        emitStoreSlot(fn, dst, "R1");
+        emitStoreSlot(ctx, dst, "R1");
     }
 }
 
-void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 totalLines) {
+void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 totalLines) {
     u32 at = skipSpaces(line, 0);
     if (line[at] == 0 || line[at] == ';') return;
 
@@ -781,9 +781,9 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
             if (n + 1 < lbl.capacity) { lbl[n] = line[i]; n++; }
         }
         lbl[n] = 0;
-        copyStr(fn.curBlock, lbl);
-        emitBlockLabel(fn.body, fn.name, lbl);
-        fn.body.put(":\n");
+        copyStr(ctx.curBlock, lbl);
+        emitBlockLabel(ctx.body, ctx.name, lbl);
+        ctx.body.put(":\n");
         return;
     }
 
@@ -811,7 +811,7 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         at = skipTypeAndAttrs(line, at, szArr);
         u32 elemSize = szArr[0];
         if (elemSize == 0) elemSize = 4;
-        _ = fn.getOrAddSlot(dst, align4(elemSize), true);
+        _ = ctx.getOrAddSlot(dst, align4(elemSize), true);
         return;
     }
 
@@ -824,11 +824,11 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         at = skipTypeAndAttrs(line, at, szArr);
         string ptrOp[MaxName];
         _ = readOperand(line, at, ptrOp);
-        emitLoadOperand(fn, "R12", ptrOp);
-        if (width == 1) fn.body.put("    LD8     R11, (R12)\n");
-        else if (width == 2) fn.body.put("    LD16    R11, (R12)\n");
-        else fn.body.put("    LD32    R11, (R12)\n");
-        emitStoreSlot(fn, dst, "R11");
+        emitLoadOperand(ctx, "R12", ptrOp);
+        if (width == 1) ctx.body.put("    LD8     R11, (R12)\n");
+        else if (width == 2) ctx.body.put("    LD16    R11, (R12)\n");
+        else ctx.body.put("    LD32    R11, (R12)\n");
+        emitStoreSlot(ctx, dst, "R11");
         return;
     }
 
@@ -843,11 +843,11 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         at = skipTypeAndAttrs(line, at, szArr);
         string ptrOp[MaxName];
         _ = readOperand(line, at, ptrOp);
-        emitLoadOperand(fn, "R11", valOp);
-        emitLoadOperand(fn, "R12", ptrOp);
-        if (width == 1) fn.body.put("    ST8     (R12), R11\n");
-        else if (width == 2) fn.body.put("    ST16    (R12), R11\n");
-        else fn.body.put("    ST32    (R12), R11\n");
+        emitLoadOperand(ctx, "R11", valOp);
+        emitLoadOperand(ctx, "R12", ptrOp);
+        if (width == 1) ctx.body.put("    ST8     (R12), R11\n");
+        else if (width == 2) ctx.body.put("    ST16    (R12), R11\n");
+        else ctx.body.put("    ST32    (R12), R11\n");
         return;
     }
 
@@ -874,7 +874,7 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         _ = readOperand(line, at, rhs);
-        if (hasDst) emitBinOp(fn, dst, op, lhs, rhs);
+        if (hasDst) emitBinOp(ctx, dst, op, lhs, rhs);
         return;
     }
 
@@ -889,7 +889,7 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         _ = readOperand(line, at, rhs);
-        emitIcmp(fn, dst, pred, lhs, rhs);
+        emitIcmp(ctx, dst, pred, lhs, rhs);
         return;
     }
 
@@ -906,20 +906,20 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         u32 toSzArr[1];
         _ = skipTypeAndAttrs(line, at, toSzArr);
         u32 toWidth = toSzArr[0];
-        emitLoadOperand(fn, "R11", valOp);
+        emitLoadOperand(ctx, "R11", valOp);
         if (op.equals("sext") == 1) {
-            if (fromWidth == 1) fn.body.put("    SEXT8   R11\n");
-            else if (fromWidth == 2) fn.body.put("    SEXT16  R11\n");
+            if (fromWidth == 1) ctx.body.put("    SEXT8   R11\n");
+            else if (fromWidth == 2) ctx.body.put("    SEXT16  R11\n");
         } else if (op.equals("trunc") == 1) {
             if (toWidth == 1) {
-                emitLoadImm(fn.body, "R12", 0xFF);
-                fn.body.put("    AND     R11, R12\n");
+                emitLoadImm(ctx.body, "R12", 0xFF);
+                ctx.body.put("    AND     R11, R12\n");
             } else if (toWidth == 2) {
-                emitLoadImm(fn.body, "R12", 0xFFFF);
-                fn.body.put("    AND     R11, R12\n");
+                emitLoadImm(ctx.body, "R12", 0xFFFF);
+                ctx.body.put("    AND     R11, R12\n");
             }
         }
-        emitStoreSlot(fn, dst, "R11");
+        emitStoreSlot(ctx, dst, "R11");
         return;
     }
 
@@ -936,22 +936,22 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         at = skipTypeAndAttrs(line, at, szArr);
         string falseOp[MaxName];
         _ = readOperand(line, at, falseOp);
-        u32 id = fn.body.length();
-        emitLoadOperand(fn, "R11", condOp);
-        fn.body.put("    BRA.Z   R11, _sel_f_");
-        putU32(fn.body, id);
-        fn.body.put("\n");
-        emitLoadOperand(fn, "R11", trueOp);
-        fn.body.put("    BRA     _sel_d_");
-        putU32(fn.body, id);
-        fn.body.put("\n_sel_f_");
-        putU32(fn.body, id);
-        fn.body.put(":\n");
-        emitLoadOperand(fn, "R11", falseOp);
-        fn.body.put("_sel_d_");
-        putU32(fn.body, id);
-        fn.body.put(":\n");
-        emitStoreSlot(fn, dst, "R11");
+        u32 id = ctx.body.length();
+        emitLoadOperand(ctx, "R11", condOp);
+        ctx.body.put("    BRA.Z   R11, _sel_f_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n");
+        emitLoadOperand(ctx, "R11", trueOp);
+        ctx.body.put("    BRA     _sel_d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_sel_f_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitLoadOperand(ctx, "R11", falseOp);
+        ctx.body.put("_sel_d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitStoreSlot(ctx, dst, "R11");
         return;
     }
 
@@ -969,7 +969,7 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         at = skipTypeAndAttrs(line, at, szArr);
         string basePtr[MaxName];
         at = readOperand(line, at, basePtr);
-        emitLoadOperand(fn, "R11", basePtr);
+        emitLoadOperand(ctx, "R11", basePtr);
 
         // Apply index operands: first scales by baseElemSize; subsequent assume byte/word stride
         bool firstIdx = true;
@@ -987,18 +987,18 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
                 s32 iv[1];
                 _ = parseS32(idxOp, iv);
                 s32 byteOff = iv[0] * s32(scale);
-                if (byteOff > 0) emitAddImm(fn.body, "R11", u32(byteOff));
-                else if (byteOff < 0) emitSubImm(fn.body, "R11", u32(0 - byteOff));
+                if (byteOff > 0) emitAddImm(ctx.body, "R11", u32(byteOff));
+                else if (byteOff < 0) emitSubImm(ctx.body, "R11", u32(0 - byteOff));
             } else {
-                emitLoadOperand(fn, "R12", idxOp);
+                emitLoadOperand(ctx, "R12", idxOp);
                 if (scale != 1) {
-                    emitLoadImm(fn.body, "R13", scale);
-                    fn.body.put("    MULL    R12, R13\n");
+                    emitLoadImm(ctx.body, "R13", scale);
+                    ctx.body.put("    MULL    R12, R13\n");
                 }
-                fn.body.put("    ADD     R11, R12\n");
+                ctx.body.put("    ADD     R11, R12\n");
             }
         }
-        emitStoreSlot(fn, dst, "R11");
+        emitStoreSlot(ctx, dst, "R11");
         return;
     }
 
@@ -1008,7 +1008,7 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
     }
 
     if (op.equals("call") == 1) {
-        parseCall(fn, dst, hasDst, line, at);
+        parseCall(ctx, dst, hasDst, line, at);
         return;
     }
 
@@ -1018,13 +1018,13 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         if (szArr[0] != 0) {
             string retOp[MaxName];
             _ = readOperand(line, at, retOp);
-            emitLoadOperand(fn, "R1", retOp);
+            emitLoadOperand(ctx, "R1", retOp);
         }
         string fl[MaxName];
-        sanitizeLabel(fl, fn.name);
-        fn.body.put("    BRA     _epi_");
-        fn.body.put(fl);
-        fn.body.put("\n");
+        sanitizeLabel(fl, ctx.name);
+        ctx.body.put("    BRA     _epi_");
+        ctx.body.put(fl);
+        ctx.body.put("\n");
         return;
     }
 
@@ -1035,8 +1035,8 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         if (kw.equals("label") == 1) {
             string target[MaxName];
             _ = readOperand(line, at, target);
-            if (target[0] == '%') emitBranch(fn, target[1..]);
-            else emitBranch(fn, target);
+            if (target[0] == '%') emitBranch(ctx, target[1..]);
+            else emitBranch(ctx, target);
             return;
         }
         // Conditional branch: br i1 %cond, label %t, label %f
@@ -1060,16 +1060,16 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         if (falseLbl[0] == '%') copyStr(fName, falseLbl[1..]);
         else copyStr(fName, falseLbl);
 
-        u32 id = fn.body.length();
-        emitLoadOperand(fn, "R11", condOp);
-        fn.body.put("    BRA.Z   R11, _br_f_");
-        putU32(fn.body, id);
-        fn.body.put("\n");
-        emitBranch(fn, tName);
-        fn.body.put("_br_f_");
-        putU32(fn.body, id);
-        fn.body.put(":\n");
-        emitBranch(fn, fName);
+        u32 id = ctx.body.length();
+        emitLoadOperand(ctx, "R11", condOp);
+        ctx.body.put("    BRA.Z   R11, _br_f_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n");
+        emitBranch(ctx, tName);
+        ctx.body.put("_br_f_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitBranch(ctx, fName);
         return;
     }
 
@@ -1087,7 +1087,7 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
         if (defLbl[0] == '%') copyStr(defName, defLbl[1..]);
         else copyStr(defName, defLbl);
 
-        emitLoadOperand(fn, "R11", valOp);
+        emitLoadOperand(ctx, "R11", valOp);
         // Scan following lines until `]`
         u32 k = lineIdx + 1;
         while (k < totalLines) {
@@ -1106,30 +1106,30 @@ void parseInst(FuncCtx fn, string line, string allLines[], u32 lineIdx, u32 tota
             else copyStr(tName, tLbl);
             s32 cv[1];
             _ = parseS32(cval, cv);
-            u32 id = fn.body.length();
-            emitLoadImm(fn.body, "R12", u32(cv[0]));
-            fn.body.put("    LD      R13, R11\n");
-            fn.body.put("    SEQ     R13, R12\n");
-            fn.body.put("    BRA.Z   R13, _sw_n_");
-            putU32(fn.body, id);
-            fn.body.put("\n");
-            emitBranch(fn, tName);
-            fn.body.put("_sw_n_");
-            putU32(fn.body, id);
-            fn.body.put(":\n");
+            u32 id = ctx.body.length();
+            emitLoadImm(ctx.body, "R12", u32(cv[0]));
+            ctx.body.put("    LD      R13, R11\n");
+            ctx.body.put("    SEQ     R13, R12\n");
+            ctx.body.put("    BRA.Z   R13, _sw_n_");
+            putU32(ctx.body, id);
+            ctx.body.put("\n");
+            emitBranch(ctx, tName);
+            ctx.body.put("_sw_n_");
+            putU32(ctx.body, id);
+            ctx.body.put(":\n");
             k++;
         }
-        emitBranch(fn, defName);
+        emitBranch(ctx, defName);
         return;
     }
 
     if (op.equals("unreachable") == 1) {
-        fn.body.put("    TRAP    15\n");
+        ctx.body.put("    TRAP    15\n");
         return;
     }
 }
 
-void collectPhis(FuncCtx fn, string allLines[], u32 startLine, u32 endLine) {
+void collectPhis(FuncCtx ctx, string allLines[], u32 startLine, u32 endLine) {
     string block[MaxName] = "entry";
     for (u32 i : startLine..endLine) {
         string line = allLines[i];
@@ -1168,20 +1168,20 @@ void collectPhis(FuncCtx fn, string allLines[], u32 startLine, u32 endLine) {
             at = readOperand(line, at, predOp);
             while (line[at] != 0 && line[at] != ']') at++;
             if (line[at] == ']') at++;
-            if (predOp[0] == '%') fn.addPhi(block, dst, predOp[1..], valOp);
-            else fn.addPhi(block, dst, predOp, valOp);
+            if (predOp[0] == '%') ctx.addPhi(block, dst, predOp[1..], valOp);
+            else ctx.addPhi(block, dst, predOp, valOp);
         }
     }
 }
 
-void translateFunction(strings.Builder out, FuncCtx fn, string allLines[], u32 headerLine, u32 endLine) {
+void translateFunction(strings.Builder out, FuncCtx ctx, string allLines[], u32 headerLine, u32 endLine) {
     string hdr = allLines[headerLine];
     // Find `@name(`
     s32 atPos = strings.indexOf(hdr, "@");
     if (atPos < 0) return;
     string fname[MaxName];
     u32 at = readOperand(hdr, u32(atPos), fname);
-    fn.reset(fname[1..]);
+    ctx.reset(fname[1..]);
 
     // Parse parameter list
     at = skipSpaces(hdr, at);
@@ -1194,23 +1194,23 @@ void translateFunction(strings.Builder out, FuncCtx fn, string allLines[], u32 h
             at = skipTypeAndAttrs(hdr, at, szArr);
             string pName[MaxName];
             at = readOperand(hdr, at, pName);
-            if (fn.paramCount < MaxArgs && pName[0] == '%') {
-                copyStr(fn.paramNames[fn.paramCount], pName);
-                _ = fn.getOrAddSlot(pName, 4, false);
-                fn.paramCount++;
+            if (ctx.paramCount < MaxArgs && pName[0] == '%') {
+                copyStr(ctx.paramNames[ctx.paramCount], pName);
+                _ = ctx.getOrAddSlot(pName, 4, false);
+                ctx.paramCount++;
             }
             at = skipSpaces(hdr, at);
             if (hdr[at] == ',') at++;
         }
     }
 
-    collectPhis(fn, allLines, headerLine + 1, endLine);
+    collectPhis(ctx, allLines, headerLine + 1, endLine);
 
     // Lower instructions in body
     u32 i = headerLine + 1;
     while (i < endLine) {
         string line = allLines[i];
-        parseInst(fn, line, allLines, i, endLine);
+        parseInst(ctx, line, allLines, i, endLine);
         u32 ca = skipSpaces(line, 0);
         if (strings.startsWith(line[ca..], "switch ")) {
             while (i < endLine) {
@@ -1222,9 +1222,9 @@ void translateFunction(strings.Builder out, FuncCtx fn, string allLines[], u32 h
         i++;
     }
 
-    u32 frameSize = align4(fn.nextOffset);
+    u32 frameSize = align4(ctx.nextOffset);
     string flbl[MaxName];
-    sanitizeLabel(flbl, fn.name);
+    sanitizeLabel(flbl, ctx.name);
 
     out.put("\n");
     out.put(flbl);
@@ -1238,25 +1238,25 @@ void translateFunction(strings.Builder out, FuncCtx fn, string allLines[], u32 h
     out.put("    LD      R10, R15\n");
 
     // Spill register params (0..3) and copy stack params (4+)
-    u32 regP = fn.paramCount;
+    u32 regP = ctx.paramCount;
     if (regP > 4) regP = 4;
     for (u32 p : 0..regP) {
-        u32 idx = fn.findSlot(fn.paramNames[p]);
-        emitFrameAddr(out, "R13", fn.slots[idx].offset);
+        u32 idx = ctx.findSlot(ctx.paramNames[p]);
+        emitFrameAddr(out, "R13", ctx.slots[idx].offset);
         out.put("    ST32    (R13), R");
         putU32(out, p + 1);
         out.put("\n");
     }
-    for (u32 p : 4..fn.paramCount) {
-        u32 idx = fn.findSlot(fn.paramNames[p]);
+    for (u32 p : 4..ctx.paramCount) {
+        u32 idx = ctx.findSlot(ctx.paramNames[p]);
         emitFrameAddr(out, "R13", frameSize + (p - 4) * 4);
         out.put("    LD32    R11, (R13)\n");
-        emitFrameAddr(out, "R13", fn.slots[idx].offset);
+        emitFrameAddr(out, "R13", ctx.slots[idx].offset);
         out.put("    ST32    (R13), R11\n");
     }
 
     // Body
-    out.put(fn.body.text);
+    out.put(ctx.body.text);
 
     // Epilogue
     out.put("_epi_");
@@ -1406,14 +1406,14 @@ void main() {
     }
 
     // Second pass: function definitions
-    FuncCtx fn;
+    FuncCtx ctx;
     u32 l = 0;
     while (l < lineCount) {
         if (strings.startsWith(lines[l], "define ")) {
             u32 start = l;
             u32 end = l + 1;
             while (end < lineCount && lines[end][0] != '}') end++;
-            translateFunction(out, fn, lines, start, end);
+            translateFunction(out, ctx, lines, start, end);
             l = end + 1;
             continue;
         }
