@@ -8,6 +8,7 @@
 import 'dart:io';
 
 import 'package:particle_rohd/fast/d1_decode.dart';
+import 'package:particle_rohd/fast/fast_tile.dart';
 import 'package:particle_rohd/fast/ks_split32.dart';
 import 'package:particle_rohd/fast/l0_icache_2s.dart';
 import 'package:particle_rohd/fast/mesh_router.dart';
@@ -133,6 +134,26 @@ Future<void> main(List<String> args) async {
         l0Words: 64,
         depthWords: 1024,
         addrBits: 10,
+        macro: ParticleSramMacro.forPlatform('ihp-sg13g2'),
+      ),
+    ),
+    (
+      'particle_fast_tile',
+      ParticleFastTile(
+        clk: p('clk'),
+        reset: p('reset'),
+        inNValid: p('inNValid'),
+        inNFlit: p('inNFlit', 64),
+        inSValid: p('inSValid'),
+        inSFlit: p('inSFlit', 64),
+        inEValid: p('inEValid'),
+        inEFlit: p('inEFlit', 64),
+        inWValid: p('inWValid'),
+        inWFlit: p('inWFlit', 64),
+        inLocalValid: p('inLocalValid'),
+        inLocalFlit: p('inLocalFlit', 64),
+        tileX: 2,
+        tileY: 3,
         macro: ParticleSramMacro.forPlatform('ihp-sg13g2'),
       ),
     ),

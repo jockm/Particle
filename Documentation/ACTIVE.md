@@ -26,7 +26,11 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] End-to-end tests: `fast_core_smoke/isa/mem` + **`fast_top_test.dart` (4/4 passed — verified L0 hits on loop + `ST32`/`LD32`)**.
   - [x] **Real ORFS `ihp-sg13g2` build (`d4w64`, real SRAM macros + 64-word L0 + `sramDiv=4`, `1.43 ns` target, 0 DRC): `601.79 MHz` (`1.66 ns`!!), WNS `-0.23 ns`, TNS `-236.57 ns`**, `1,100,255 um^2` (63%), `395 mW` (**+84.8% vs `ParticleDeepCore` 325.59 MHz, 2.02x vs `ParticleGhzCore` 297.24 MHz, -12.7% area!**).
   - [x] R10 update: replaced legacy `ParticleDivider` (539 KB SV, 1.530 ns) with clean-sheet 16+16 split **`DivSplit32`** (232 KB SV, **`1.329 ns`** ~497 MHz rough!). `fast_core_div_test.dart` passed (`100/7=14, 100%7=2, -100/s7=-14, -100%s7=-2`).
-  - [ ] Next: add final ISA items (`FIFO`/`MBOX`/traps) and re-run **full-chip ORFS `ihp-sg13g2`** to confirm **full-ISA 600+ MHz at 130 nm**, then integrate **`MeshRouterXY` (`0.855 ns`)** for Phase 4 multi-core tiles!
+- **Phase 4 (started — tile verified!):**
+  - [x] `fast_tile.dart` (`ParticleFastTile`): wraps `ParticleFastTop` (core + 64w 4-banked L0 + `sramDiv=4` + IHP SRAM macros + `MulSplit64` + `DivSplit32`) + **`MeshRouterXY`** (5-port turn-pruned pipelined 2D XY mesh NoC, registered hops, zero inter-tile comb paths).
+  - [x] `fast_tile_test.dart` passed (concurrent `6*7=42` + W->E transit flit `0xBEEF`).
+  - [x] Full-tile IHP `asic-depth`: **`1.340 ns`** (~494 MHz rough) — **zero** NoC router, L0, SRAM, mul, shift, or KS paths in top 10!
+  - [ ] Next: run **full-chip ORFS `ihp-sg13g2`** for `ParticleFastTop` / `ParticleFastTile` to lock in the post-P&R silicon number, and wire the remaining ISA ops (`FIFO`/`MBOX`/traps) to the local NoC port.
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

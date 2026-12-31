@@ -112,3 +112,8 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * Replaced legacy `ParticleDivider` (`539 KB` SV, `1.530 ns`) with **`DivSplit32`** (`232 KB` SV, pure 16-bit `KsAdder` slices + registered `diffHiQ`/`cHiQ` commit).
 * **`fast_core_div_test.dart`:** passed (`100/7=14`, `100%7=2`, `-100/s7=-14`, `-100%s7=-2`).
 * **Full-chip `asic-depth` (IHP SG13G2):** **`1.530 → 1.329 ns`** (`~448 → ~497 MHz` rough, **−0.20 ns**, **−57% SV size**).
+
+### Phase 4 Tile: `ParticleFastTile` (`ParticleFastTop` + `MeshRouterXY`)
+* **`fast_tile.dart`:** combines `ParticleFastTop` (`d4w64`, real IHP SRAM macros, `MulSplit64`, `DivSplit32`, `rfBankOhQ`) with `MeshRouterXY` (5-port turn-pruned pipelined 2D XY mesh, registered hops).
+* **`fast_tile_test.dart`:** passed (core computes `6 * 7 = 42` while router forwards W→E transit flit `0xBEEF` concurrently).
+* **Full-tile `asic-depth` (IHP SG13G2):** **`1.340 ns`** (~494 MHz rough) — **zero** NoC router paths in top 10 (`MeshRouterXY` stays completely invisible behind `div_split32`).
