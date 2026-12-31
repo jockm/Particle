@@ -158,6 +158,13 @@ List<Token> rewritePackageTokens(List<Token> tokens,
       out.add(t);
       continue;
     }
+    // `$"..."` is a chain of calls of the fmt package's (AT-785)
+    if (t.type == 'INTERP') {
+      final fmt = imports.entries.where((e) => e.value.path.endsWith('/lib/std/fmt')).firstOrNull;
+      if (fmt != null) used?.call(fmt.key);
+      out.add(Token(t.type, fmt?.value.internal('') ?? '', t.lineno, t.col, t.fname));
+      continue;
+    }
     if (t.type != 'IDENT' || (prev != null && prev.val == '.' && prev.type == 'PUNCT')) {
       out.add(t);
       continue;

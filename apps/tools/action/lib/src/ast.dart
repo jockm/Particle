@@ -926,6 +926,15 @@ const callValueName = '~callValue';
 /// the kinds of errors take them (err_types.dart).
 final callLabels = Expando<List<String>>('callLabels');
 
+/// `$"x={x}"`: the calls it stands for, each a method's name and its arguments,
+/// and the prefix of the fmt package's names. The parser puts them in its place
+/// where a text is written to, or made (AT-785).
+class InterpNode extends AstNode {
+  final String fmt;
+  final List<(String, List<AstNode>, String)> calls;
+  InterpNode(this.fmt, this.calls);
+}
+
 /// The name of the [CallNode] for `a.copyFrom(b)`.
 const copyFromName = '~copyFrom';
 
@@ -1196,6 +1205,10 @@ AstNode rewriteTree(AstNode node, AstNode Function(AstNode n) f, {bool intoLambd
   }
 
   switch (node) {
+    case InterpNode():
+      for (final (_, args, _) in node.calls) {
+        list(args);
+      }
     case ProgramNode():
       list(node.decls);
     case FuncDeclNode():

@@ -1220,6 +1220,9 @@ void main() {
         '${two}W k(F x) { return x; }\nvoid main() { M m; k(m).write(1); }',
         'interface Any { }\ntype A { u32 x; }\nvoid f(Any a) { }\nvoid main() { A a; f(a); }',
         'interface S { S next(); }\ntype A { ref S n; }\nS A.next() { return this.n; }\nvoid main() { S s = A.create(); }',
+        '${one}u32 S.w() { return this.v() + this.id; }\nvoid main() { A a; f(a); S s = A.create(); u32 x = s.w(); }',
+        '${two}u32 R.twice() { return this.read() * 2; }\nu32 g(F x) { return x.twice(); }\nvoid main() { }',
+        'interface S { u32 a(); }\ninterface T { u32 a(); }\nvoid f(T x) { }\nvoid g(S x) { f(x); }\nvoid main() { }',
         'u32 interface = 3;\nvoid main() { interface = interface + 1; }',
       ]) {
         expect(checkErrorOf(src), isNull, reason: src);
@@ -1245,7 +1248,12 @@ void main() {
         ('${one}void g(S s) { s.w(); }\nvoid main() { }', "method 'w' of 'S' is not declared"),
         ('${one}void main() { ref S s; f(s); }', "'s' is empty here"),
         ('${one}void main() { S s = A.create(); s.destroy(); f(s); }', "'s' is empty here"),
-        ('${one}u32 S.w() { return 1; }\nvoid main() { }', "'S' is an interface, so its methods are in 'interface S { ... }'"),
+        ('${one}u32 S.w();\nvoid main() { }', "'S' is an interface: a method without a body is in 'interface S { ... }'"),
+        ('${one}u32 S.v() { return 1; }\nvoid main() { }', "'S.v' is a method that each type has for itself, so it can't have a body here"),
+        ('${one}void S.id() { }\nvoid main() { }', "interface 'S' has a field 'id' already"),
+        ('${one}void S.destroy() { }\nvoid main() { }', 'an interface has no destroy of its own'),
+        ('interface S { u32 a(); u32 b(); }\ninterface T { u32 b(); u32 a(); }\nvoid f(T x) { }\nvoid g(S x) { f(x); }\nvoid main() { }',
+            'which has the same methods, but in another order'),
         ('${two}void g(R x) { both(x); }\nvoid main() { }', "a 'F' is expected here; 'R' is another interface, which is not made of it"),
         ('${one}type G = fn(S) -> u32;\nvoid main() { G g = S.v; }', "'S.v' is another function for each type, so it has no address"),
         ('${one}asm void p(S s);\nvoid main() { }', "'p' is written in assembly, which can't take or return an interface"),
@@ -1260,6 +1268,28 @@ void main() {
         ('interface S { u32 v; u32 v(); }\nvoid main() { }', "has both a field and a method named 'v'"),
       ]) {
         expect(checkErrorOf(src), contains(msg), reason: src);
+      }
+    });
+    test('what a method gives back, when that is the value it is called on', () {
+      const p = 'type A { u32 x; ref A n; }\nA A.add(u32 v) { this.x += v; return this; }\n'
+          'A A.twice(u32 v) { return this.add(v).add(v); }\nu32 get(A a) { return a.x; }\n';
+      for (final src in [
+        'void main() { A a; a.add(1).add(2); u32 x = a.add(1).x + get(a.twice(2)); }',
+        'void main() { A a = A.create().add(1).twice(2); a.destroy(); }',
+        'A A.three() { if (this.x > 3) return this.add(1); return this; }\nvoid main() { A a; a.three().add(1); }',
+        'A A.some() { if (this.x > 3) return A.create(); return this.add(1); }\nvoid main() { }',
+      ]) {
+        expect(checkErrorOf('$p$src'), isNull, reason: src);
+      }
+      for (final (src, msg) in [
+        ('void main() { A a = A.create(); A b = a.add(1); }', "cannot keep what 'A.add' gives: that is the value that it was called on, "
+            "which has an owner already; use it at once, or use 'a'"),
+        ('void main() { A a = A.create(); A b = A.create(); b.n = a.twice(1).add(2); }', "cannot keep what 'A.add' gives"),
+        ('void main() { A a = A.create(); A b = A.create(n: a.add(1)); }', "cannot keep what 'A.add' gives"),
+        ('void main() { A a = A.create(); a.add(1).destroy(); }', "cannot destroy what 'A.add' gives"),
+        ('A f() { A a = A.create(); return a.twice(1); }\nvoid main() { }', "cannot return what 'A.twice' gives"),
+      ]) {
+        expect(checkErrorOf('$p$src'), contains(msg), reason: src);
       }
     });
     test('references are followed inside a switch', () {

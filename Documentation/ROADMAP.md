@@ -92,14 +92,15 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 6b.3 The worker and the kernel: a program stopped, looked at, stepped and let go on (kernel.md, 6.7); tested on the Mac and the Pano (30 Dec 2026).
     - [x] AT 6b.4 `debug`, the debugger program in ParticleMan; tested on the Mac and the Pano (30 Dec 2026).
     - [x] The documents' check at the end of phase 6b (PM-761; 30 Dec 2026).
-  - [ ] (ACTIVE.md) Phase 7: `pasm_lint`, then `pasm`.
+  - [x] Phase 7: `pasm_lint`, then `pasm`.
     - [x] AT 7.1 `pasm_lint` in Action, checked against the Dart one; tested on the Mac and the Pano (31 Dec 2026).
     - [x] AT 7.1b What that port showed that Action didn't have: `string` results, heap values in `create()` (AT-783, AT-784); tested on the Mac (31 Dec 2026).
-    - [ ] (ACTIVE.md) AT 7.2 `pasm` in Action, checked against the Dart one; the test programs of `apps/act` in `apps/act/test`.
-    - [ ] The documents' check at the end of phase 7 (PM-761).
+    - [x] AT 7.2 `pasm` in Action, checked against the Dart one; the test programs of `apps/act` in `apps/act/test`; tested on the Mac (31 Dec 2026).
+    - [x] The documents' check at the end of phase 7 (PM-761; 31 Dec 2026).
+  - [ ] (ACTIVE.md) Phase 7b, AT 7.3: texts with values, `$"x={x:8}"`, and the chain `fmt.to(w).put(...)` (AT-785 to AT-788).
   - [ ] Phases 8 to 10: `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
-  - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also make a plan together for **formatted strings**, with the shortest text of an `f32`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).
+  - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also the shortest text of an `f32`, for `{f}`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).
 
 ## Phase 12 backlog: hardware, after the software
 - [ ] `NI_RESET` on the boards: a worker's reset, for `kill --force` and `reboot -f` (PM-715). In the same bitstream: credits from a core that is no longer the route are ignored (PM-760; boards.md 4.5).

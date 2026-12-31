@@ -171,6 +171,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: every message the same on 794 files here and 74 under ParticleMan; all tests PASS on the Mac; on the Pano it checks `lib/float32.asm` right (26 warnings).
 - **AT 7.1b - What the first port showed (31 Dec 2026):** a function gives a `string` that isn't on the heap (AT-783), and `T.create(...)` takes values for heap string and heap array fields (AT-784). `pasm_lint` uses both.
   Key results: fixed a call's array passed on at once, and a variable that could change a string constant; all tests PASS on the Mac.
+- **AT 7.2 - `pasm` in Action (31 Dec 2026):** `apps/action_tools/pasm`, on the packages `lib/tools/pasm` and `asmtext`; `make test-port-pasm` compares every file it makes with the Dart one's, also under ParticleMan. The Dart `pasm` got a real parser for expressions. `apps/act/test_*.act` moved to `apps/act/test`.
+  Key results: all the same on 1,162 files here and 64 under ParticleMan, about 12 times as fast here; fixed in the compiler: slices given to overloaded functions, and `~` in strings on Particle; all tests PASS on the Mac.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

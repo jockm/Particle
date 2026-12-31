@@ -1,0 +1,94 @@
+package fmt;
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/testing";
+
+type Point { s32 x; s32 y; }
+
+void Point.show(io.Writer w) { to(w).put("(").put(this.x).put(", ").put(this.y).put(")"); }
+
+error Lost { u32 at; const string TEXT = "lost"; }
+
+void equal(testing.T t, Text got, string wanted) {
+    string made[] = got.take();
+    t.equal(made, wanted, "text");
+    made.destroy();
+}
+
+void testChain(testing.T t) {
+    Text w;
+    u8 a = 200;
+    s8 b = -100;
+    u16 c = 60000;
+    s16 d = -30000;
+    u32 e = 4000000000;
+    s32 f = -2000000000;
+    u64 g = 18446744073709551615;
+    s64 h = -9223372036854775808;
+    to(w).put(a).put(" ").put(b).put(" ").put(c).put(" ").put(d).put(" ").put(e).put(" ").put(f);
+    equal(t, w, "200 -100 60000 -30000 4000000000 -2000000000");
+    to(w).put(g).put(" ").put(h).put(" ").put(true).put(false).put(" ").put("text").putByte('!');
+    equal(t, w, "18446744073709551615 -9223372036854775808 truefalse text!");
+    f32 v = -1.5;
+    Point p = {x: 3, y: -4};
+    to(w).put(v).put(" ").put(p).put(" ").put(Lost.make(at: 2)).put(" ").put(Err.none);
+    equal(t, w, "-1.500000 (3, -4) lost no error");
+}
+
+void testChainWidth(testing.T t) {
+    Text w;
+    s32 n = -42;
+    u32 u = 7;
+    f32 v = 2.5;
+    to(w).put(n, 6).put("|").put("ab", 4).put("|").put(u, 0).put("|").put("long text", 4).put("|").put(12345, 3);
+    equal(t, w, "   -42|ab  |7|long text|12345");
+    to(w).left(n, 6).put("|").left(u, 3).put("|").right("ab", 4).put("|").right(u, 3).put("|").put(v, 10);
+    equal(t, w, "-42   |7  |  ab|  7|  2.500000");
+}
+
+void testZeros(testing.T t) {
+    Text w;
+    s32 n = -42;
+    s8 small = -128;
+    u64 g = 12345678901;
+    f32 v = -2.5;
+    f32 zero = 0.0;
+    to(w).zeros(n, 8).put(" ").zeros(small, 2).put(" ").zeros(g, 14).put(" ").zeros(u8(5), 3).put(" ").zeros(0, 1);
+    equal(t, w, "-0000042 -128 00012345678901 005 0");
+    to(w).zeros(v, 8, 2).put(" ").zeros(v, 2, 1).put(" ").zeros(zero / zero, 5, 1).put(" ").zeros(zero, 4, 1);
+    equal(t, w, "-0002.50 -2.5   nan 00.0");
+}
+
+void testChainHex(testing.T t) {
+    Text w;
+    s8 a = -1;
+    s16 b = -2;
+    s32 c = -3;
+    s64 d = -4;
+    u32 e = 0xBEEF;
+    to(w).hex(a, 0).put(" ").hex(b, 0).put(" ").hex(c, 0).put(" ").hex(d, 0).put(" ").hex(e, 8).put(" ").hexLower(e, 2);
+    equal(t, w, "FF FFFE FFFFFFFD FFFFFFFFFFFFFFFC 0000BEEF beef");
+    to(w).hexLower(a, 4).put(" ").hexLower(b, 0).put(" ").hexLower(c, 0).put(" ").hexLower(d, 0);
+    equal(t, w, "00ff fffe fffffffd fffffffffffffffc");
+}
+
+void testChainFixed(testing.T t) {
+    Text w;
+    f32 v = 3.14159;
+    to(w).fixed(v, 2).put("|").fixed(v, 0).put("|").fixed(-v, 2, 7).put("|").fixed(v, 4, 2);
+    equal(t, w, "3.14|3|  -3.14|3.1416");
+}
+
+void testMadeText(testing.T t) {
+    Text w;
+    string empty[] = w.take();
+    t.equal(empty, "", "nothing written");
+    empty.destroy();
+    for (u32 i : 0..100) to(w).put(i % 10);
+    string long[] = w.take();
+    t.equal(long.len, 100, "it grows");
+    t.expect(long[0] == '0' && long[99] == '9', "its characters");
+    long.destroy();
+    to(w).put("again");
+    equal(t, w, "again");
+}

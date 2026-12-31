@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-785. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-789. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-784 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026) are done; phase 7, `pasm_lint` and `pasm`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-788 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), and 7 (31 December 2026) are done; phase 7b, texts with values, is next, and then `psim`. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -625,6 +625,18 @@ The compiler stops at the first error today, by throwing. In Action, each step r
 
 `action_lsp` (3,408 lines) and `pasm_lsp` (1,584) speak JSON-RPC over standard input and output to an editor. On the host, the ported servers replace the Dart ones for VS Code, using the ported compiler and assembler as packages. On ParticleMan there is no editor that speaks the protocol; the useful part there is the analysis itself, which `xi` could call directly (errors when a file is saved). They come last, and only if the rest has gone well.
 
+### 7.7 Texts with values
+
+**Built** (31 December 2026, AT 7.3), before `psim` (AT-786), so that `psim` and the compiler can use it.
+
+* **`$"x={x:x8}"`** (AT-785). The lexer takes it apart into texts, the tokens of each value, which keep their places in the file, and the formats. The parser makes the chain of it: `fmt.to(w).put("x=").hexLower(x, 8)`. The rest of the compiler sees ordinary calls, so every value is checked as any argument is.
+* **The chain** is in `lib/std/fmt/chain.act`: methods of the interface `fmt.Out`, a version of each for every type. What a program doesn't use isn't in it.
+* **An interface's methods with a body** (AT-787). `fmt.to(w)` gives an interface value, two words, so a chain needs no heap. `io.Writer` and `fmt.Out` have the same methods, so one is the other.
+* **What a method gives back** (AT-788) can't be kept or destroyed when it is `this`: before, `A d = c.add(2);` made two owners of one value.
+* **A type of the program's own** writes itself with a method `show(io.Writer to)`.
+* **The language server** finds and renames names inside the braces.
+* **Not done:** the shortest text of an `f32` (`{f}` has 6 places), and `f32` in `json`. They stay for the end of the road.
+
 ---
 
 ## 8. One command
@@ -741,7 +753,8 @@ Each phase ends with something that runs and is tested.
 | 5 | **The libraries, on POSIX.** **Done** (30 December 2026). `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
 | 6 | **The libraries, on ParticleMan.** **Done** (30 December 2026). The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
 | 6b | **Debugging, parts 2 and 3** (8.3). **Done** (30 December 2026): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
-| 7 | **`pasm_lint`, then `pasm`.** | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
+| 7 | **`pasm_lint`, then `pasm`.** **Done** (31 December 2026) | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
+| 7b | **Texts with values** (7.7): the chain `fmt.to(w).put(...)` and `$"x={x:8}"` (AT-785 to AT-788). It comes before `psim` and the compiler, which print a lot. | Their tests pass on both targets; every other program compiles to the same code |
 | 8 | **`psim`.** | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
 | 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm`. **Dynamic libraries in `action_llvm`** (`import "path" dynamic;` on macOS and Linux), with the start and the end of 4.6 | Every make target gives the same files through both; a program and a library built on the Mac, the library starting at its first call |
 | 10 | **The compiler.** Front end, Particle back end, modules; the bootstrap | `make test-port-action` passes, and the compiler builds itself on the host and under ParticleMan (psim, with large workers) |
@@ -839,5 +852,9 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-782 | (31 December 2026) `pasm_lint` and `pasm` match text with functions written by hand, in a package they share, not with `regex` |
 | AT-783 | (31 December 2026) A function can give a `string` that isn't on the heap, when it stays for as long as the program runs: a literal, a string constant, or a row of a table of them. The caller can read it, not change it |
 | AT-784 | (31 December 2026) `T.create(...)` takes a value for a heap string or heap array field. A heap value moves into the field, and a string that isn't on the heap is copied, as with `=` |
+| AT-785 | (31 December 2026) Text is written by a chain of calls, `fmt.to(w).put("x=").put(x)`, with one `put` for every type, and by `$"x={x:8}"`, which the compiler makes such a chain of. The `$` is needed. There is no `fmt.format(text, ...)`, and Action functions keep a fixed number of arguments (7.7) |
+| AT-786 | (31 December 2026) That is built after phase 7, before `psim` |
+| AT-787 | (31 December 2026) An interface can have methods with a body, written after it. Two interfaces with the same methods and fields can stand in for each other |
+| AT-788 | (31 December 2026) What a method gives back, when that is `this`, can be used at once, and not kept or destroyed |
 
 No questions are open.

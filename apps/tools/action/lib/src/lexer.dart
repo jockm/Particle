@@ -25,6 +25,8 @@ const List<(String, String)> tokenTypes = [
   ('FLOAT', r'\d(?:_?\d)*(?:\.\d(?:_?\d)*(?:[eE][+-]?\d+)?|[eE][+-]?\d+)(?![\w.])'),
   ('INT', r'\d\w*'),
   ('STRING', r'"(?:\\.|[^"\\])*"'),
+  // $"x={x}, \"{names["a"]:8}\"": in { } an expression, with strings of its own (AT-785)
+  ('INTERP', r'''\$"(?:\\.|\{\{|\{(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\{[^{}"]*\}|[^{}"'\n])*\}|[^"\\{])*"'''),
   ('CHAR', r"'(?:\\x[0-9a-fA-F]{2}|\\.|[^'\\])'"),
   ('KEYWORD',
       r'\b(?:ref|true|false|bool|string|u8|s8|u16|s16|u32|s32|u64|s64|f32|f64|void|const|if|else|while|for|return|break|continue|asm|switch|case|default|type|fn|inline|import|enum|verify|volatile|sizeof|extern|fast|package|pub|static|defer|onerror)\b'),
@@ -79,9 +81,7 @@ List<Token> tokenize(String sourceText, {String fname = '<stdin>'}) {
   for (final mo in _tokenRegex.allMatches(sourceText)) {
     if (mo.start > lastEnd) {
       // Characters between two tokens that start no token at all.
-      final bad = sourceText[lastEnd];
-      throw CompileError(
-          "$fname:$lineno:${lastEnd - lineStart}: Unexpected character '$bad'");
+      throw _badCharacter(sourceText, lastEnd, '$fname:$lineno:${lastEnd - lineStart}');
     }
     lastEnd = mo.end;
     String? kind;
@@ -106,15 +106,89 @@ List<Token> tokenize(String sourceText, {String fname = '<stdin>'}) {
       }
       continue;
     }
+    if (kind == 'INTERP') {
+      _addInterpolated(tokens, val, lineno, col, fname);
+      lineno += '\n'.allMatches(val).length;
+      if (val.contains('\n')) lineStart = mo.start + val.lastIndexOf('\n') + 1;
+      continue;
+    }
     tokens.add(Token(kind!, val, lineno, col, fname));
   }
   if (lastEnd < sourceText.length) {
-    final bad = sourceText[lastEnd];
-    throw CompileError(
-        "$fname:$lineno:${lastEnd - lineStart}: Unexpected character '$bad'");
+    throw _badCharacter(sourceText, lastEnd, '$fname:$lineno:${lastEnd - lineStart}');
   }
   tokens.add(Token('EOF', '', lineno, 0, fname));
   return tokens;
+}
+
+CompileError _badCharacter(String text, int at, String loc) => CompileError(text.startsWith(r'$"', at)
+    ? "$loc: this \$\"...\" isn't closed: each '{' needs its '}', and a plain '{' is written '{{'"
+    : "$loc: Unexpected character '${text[at]}'");
+
+/// Adds the tokens of `$"x={x:x8}"`: INTERP, then INTERP_TEXT for each part
+/// that is text (as it is written), and for each `{ }` INTERP_EXPR, the
+/// expression's own tokens, and INTERP_FORMAT with what is after its colon (or
+/// nothing); INTERP_END. (parser.dart makes a chain of calls of it.)
+void _addInterpolated(List<Token> tokens, String val, int lineno, int col, String fname) {
+  Token make(String type, String v, int at) => Token(type, v, lineno, col + at, fname);
+  tokens.add(make('INTERP', r'$', 0));
+  final text = StringBuffer();
+  var textAt = 2;
+  void endText() {
+    if (text.isNotEmpty) tokens.add(make('INTERP_TEXT', '$text', textAt));
+    text.clear();
+  }
+
+  var i = 2;
+  while (i < val.length - 1) {
+    final c = val[i];
+    if (text.isEmpty) textAt = i;
+    if (c == '\\') {
+      text.write(val.substring(i, i + 2));
+      i += 2;
+    } else if (c == '{' && val[i + 1] == '{' || c == '}' && val[i + 1] == '}') {
+      text.write(c);
+      i += 2;
+    } else if (c == '}') {
+      throw CompileError("${make('', '', i).loc}: a '}' without its '{'; a plain '}' is written '}}'");
+    } else if (c != '{') {
+      text.write(c);
+      i++;
+    } else {
+      endText();
+      // To the `}`; the format is after a colon outside all brackets
+      var depth = 0, colon = -1, k = i + 1;
+      while (depth > 0 || val[k] != '}') {
+        final d = val[k];
+        if (d == '"' || d == "'") {
+          k++;
+          while (val[k] != d) {
+            k += val[k] == '\\' ? 2 : 1;
+          }
+        } else if ('([{'.contains(d)) {
+          depth++;
+        } else if (')]}'.contains(d)) {
+          depth--;
+        } else if (d == ':' && depth == 0 && colon < 0) {
+          colon = k;
+        }
+        k++;
+      }
+      final end = colon < 0 ? k : colon;
+      final expr = val.substring(i + 1, end);
+      if (expr.trim().isEmpty) {
+        throw CompileError("${make('', '', i).loc}: '{}' has no value; a plain '{' is written '{{'");
+      }
+      tokens.add(make('INTERP_EXPR', '', i));
+      for (final t in tokenize(expr, fname: fname)) {
+        if (t.type != 'EOF') tokens.add(Token(t.type, t.val, lineno, col + i + 1 + t.col, fname));
+      }
+      tokens.add(make('INTERP_FORMAT', colon < 0 ? '' : val.substring(colon + 1, k), end));
+      i = k + 1;
+    }
+  }
+  endText();
+  tokens.add(make('INTERP_END', '', val.length - 1));
 }
 
 /// Equivalent of Python's `int(text, 0)`: decimal, `0x` hexadecimal or `0b`

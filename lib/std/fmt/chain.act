@@ -1,0 +1,233 @@
+package fmt;
+
+// A chain of what is written, one after the other (the guide's 2.14):
+//
+//   fmt.to(io.out).put("x=").put(x).put(", at ").hex(address, 8).put("\n");
+//
+// and what the compiler makes of $"x={x}, at {address:X8}\n". Nothing is put on
+// the heap, but for a text that is made.
+
+import "github.com/jockm/Particle/lib/std/io";
+
+/// Anything that can be written to, with the methods below. Each gives it back,
+/// for the next one.
+pub interface Out { (u32, Err) write(u8 buf[]); }
+
+/// Starts a chain that writes to a Writer: a strings.Builder, an io.BufWriter,
+/// io.out, an os.File.
+pub Out to(io.Writer w) { return w; }
+
+/// A value of a type of your own that can write itself: put(v) and {v} call its
+/// show.
+pub interface Shown { void show(io.Writer to); }
+
+// ------------------------------------------------------------ as it is
+
+/// Writes a text, a number in decimal, or true or false.
+pub Out Out.put(string text) { put(this, text); return this; }
+pub Out Out.put(bool v) { put(this, v); return this; }
+pub Out Out.put(u8 v) { put(this, v); return this; }
+pub Out Out.put(u16 v) { put(this, v); return this; }
+pub Out Out.put(u32 v) { put(this, v); return this; }
+pub Out Out.put(u64 v) { put(this, v); return this; }
+pub Out Out.put(s8 v) { put(this, v); return this; }
+pub Out Out.put(s16 v) { put(this, v); return this; }
+pub Out Out.put(s32 v) { put(this, v); return this; }
+pub Out Out.put(s64 v) { put(this, v); return this; }
+
+/// Writes an f32 with 6 digits after the decimal point.
+pub Out Out.put(f32 v) { put(this, v); return this; }
+
+/// Writes a value that can write itself.
+pub Out Out.put(Shown v) { v.show(this); return this; }
+
+/// Writes the text of an error.
+pub Out Out.put(Err e) {
+    string text[128];
+    e.message(text);
+    put(this, text);
+    return this;
+}
+
+/// Writes one character, given its code.
+pub Out Out.putByte(u8 c) { putByte(this, c); return this; }
+
+// ---------------------------------------------------------- with a width
+
+/// Writes a number at the right of width places, and a text at the left. One
+/// that is longer is written whole.
+pub Out Out.put(string text, u32 width) { left(this, text, width); return this; }
+pub Out Out.put(u8 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(u16 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(u32 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(u64 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(s8 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(s16 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(s32 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(s64 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.put(f32 v, u32 width) { return this.fixed(v, 6, width); }
+
+/// Writes a number or a text at the right of width places.
+pub Out Out.right(string text, u32 width) { right(this, text, width); return this; }
+pub Out Out.right(u8 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(u16 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(u32 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(u64 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(s8 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(s16 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(s32 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(s64 v, u32 width) { right(this, v, width); return this; }
+pub Out Out.right(f32 v, u32 width) { return this.fixed(v, 6, width); }
+
+/// Writes a number or a text at the left of width places.
+pub Out Out.left(string text, u32 width) { left(this, text, width); return this; }
+pub Out Out.left(u8 v, u32 width) { return atLeft(this, false, v, width); }
+pub Out Out.left(u16 v, u32 width) { return atLeft(this, false, v, width); }
+pub Out Out.left(u32 v, u32 width) { return atLeft(this, false, v, width); }
+pub Out Out.left(u64 v, u32 width) { return atLeft(this, false, v, width); }
+pub Out Out.left(s8 v, u32 width) { return atLeft(this, v < 0, size(v), width); }
+pub Out Out.left(s16 v, u32 width) { return atLeft(this, v < 0, size(v), width); }
+pub Out Out.left(s32 v, u32 width) { return atLeft(this, v < 0, size(v), width); }
+pub Out Out.left(s64 v, u32 width) { return atLeft(this, v < 0, size(v), width); }
+
+Out atLeft(Out to, bool minus, u64 v, u32 width) {
+    u8 buf[Digits + 1];
+    u32 at = decimal(buf, v);
+    if (minus) {
+        at -= 1;
+        buf[at] = '-';
+    }
+    _ = io.writeAll(to, buf[at..]);
+    spaces(to, buf.len - at, width);
+    return to;
+}
+
+/// Writes a number with 0s in front of its digits, up to width places. Its sign
+/// takes one of them.
+pub Out Out.zeros(u8 v, u32 width) { return withZeros(this, false, v, width); }
+pub Out Out.zeros(u16 v, u32 width) { return withZeros(this, false, v, width); }
+pub Out Out.zeros(u32 v, u32 width) { return withZeros(this, false, v, width); }
+pub Out Out.zeros(u64 v, u32 width) { return withZeros(this, false, v, width); }
+pub Out Out.zeros(s8 v, u32 width) { return withZeros(this, v < 0, size(v), width); }
+pub Out Out.zeros(s16 v, u32 width) { return withZeros(this, v < 0, size(v), width); }
+pub Out Out.zeros(s32 v, u32 width) { return withZeros(this, v < 0, size(v), width); }
+pub Out Out.zeros(s64 v, u32 width) { return withZeros(this, v < 0, size(v), width); }
+
+Out withZeros(Out to, bool minus, u64 v, u32 width) {
+    u8 buf[Digits];
+    u32 at = decimal(buf, v);
+    u32 used = buf.len - at + u32(minus);
+    if (minus) putByte(to, '-');
+    zeros(to, used, width);
+    _ = io.writeAll(to, buf[at..]);
+    return to;
+}
+
+void zeros(io.Writer to, u32 used, u32 width) {
+    while (used < width) {
+        putByte(to, '0');
+        used += 1;
+    }
+}
+
+// ----------------------------------------------------------- hexadecimal
+
+/// Writes a number in hexadecimal, with 0s in front of it up to width digits. A
+/// number below 0 is written as the bits of its type.
+pub Out Out.hex(u8 v, u32 width) { hex(this, v, width); return this; }
+pub Out Out.hex(u16 v, u32 width) { hex(this, v, width); return this; }
+pub Out Out.hex(u32 v, u32 width) { hex(this, v, width); return this; }
+pub Out Out.hex(u64 v, u32 width) { hex(this, v, width); return this; }
+pub Out Out.hex(s8 v, u32 width) { hex(this, u8(v), width); return this; }
+pub Out Out.hex(s16 v, u32 width) { hex(this, u16(v), width); return this; }
+pub Out Out.hex(s32 v, u32 width) { hex(this, u32(v), width); return this; }
+pub Out Out.hex(s64 v, u32 width) { hex(this, u64(v), width); return this; }
+
+/// The same, with small letters.
+pub Out Out.hexLower(u8 v, u32 width) { hexLower(this, v, width); return this; }
+pub Out Out.hexLower(u16 v, u32 width) { hexLower(this, v, width); return this; }
+pub Out Out.hexLower(u32 v, u32 width) { hexLower(this, v, width); return this; }
+pub Out Out.hexLower(u64 v, u32 width) { hexLower(this, v, width); return this; }
+pub Out Out.hexLower(s8 v, u32 width) { hexLower(this, u8(v), width); return this; }
+pub Out Out.hexLower(s16 v, u32 width) { hexLower(this, u16(v), width); return this; }
+pub Out Out.hexLower(s32 v, u32 width) { hexLower(this, u32(v), width); return this; }
+pub Out Out.hexLower(s64 v, u32 width) { hexLower(this, u64(v), width); return this; }
+
+// -------------------------------------------------------------- decimals
+
+/// Writes an f32 with places digits after the decimal point.
+pub Out Out.fixed(f32 v, u32 places) { fixed(this, v, places); return this; }
+
+/// The same, at the right of width places.
+pub Out Out.fixed(f32 v, u32 places, u32 width) {
+    Text t;
+    fixed(t, v, places);
+    spaces(this, t.used, width);
+    put(this, t.text);
+    t.destroy();
+    return this;
+}
+
+/// The same, with 0s in front of its digits. Its sign takes one of the places.
+pub Out Out.zeros(f32 v, u32 width, u32 places) {
+    Text t;
+    fixed(t, v, places);
+    u32 from = 0;
+    if (t.text[0] == '-') {
+        from = 1;
+        putByte(this, '-');
+    }
+    // nan and inf are no digits
+    if (t.text[from] <= '9') zeros(this, t.used, width);
+    else spaces(this, t.used, width);
+    _ = io.writeAll(this, t.text[from..t.used]);
+    t.destroy();
+    return this;
+}
+
+// ------------------------------------------------------- a text on the heap
+
+/// A text that is made: `string s[] = $"x={x}";` makes one, and takes it. It
+/// starts empty and needs nothing before its first use.
+pub type Text {
+    pub string text[];          // always ended by a 0
+    u32 used;
+}
+
+pub void Text.destroy() {
+    if (this.text.exists()) this.text.destroy();
+    this.used = 0;
+}
+
+/// Makes sure that there is a text, if an empty one: `string s[8] = $"{x}";`
+/// copies it.
+pub void Text.start() {
+    if (!this.text.exists()) this.text = string.create(32);
+}
+
+pub (u32, Err) Text.write(u8 buf[]) {
+    u32 need = this.used + buf.len + 1;
+    this.start();
+    if (need > this.text.capacity) {
+        u32 size = this.text.capacity * 2;
+        if (size < need) size = need;
+        this.text.resize(size);
+    }
+    u32 at = this.used;
+    for (u8 c : buf) {
+        this.text[at] = c;
+        at += 1;
+    }
+    this.used = at;
+    if (at + 1 < this.text.capacity) this.text[at] = 0;
+    return (buf.len, Err.none);
+}
+
+/// The text, which is the caller's then.
+pub string[] Text.take() {
+    string text[] = this.text;
+    this.text.unset();
+    this.used = 0;
+    if (!text.exists()) text = string.create(1);
+    return text;
+}

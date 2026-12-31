@@ -1,0 +1,83 @@
+// test_interpolation: $"x={x:x8}" as a chain of fmt's, written and as a text
+// (AT-785). Passes with trap(0); fails with trap(15).
+package main;
+
+import "github.com/jockm/Particle/lib/std/fmt" as text;
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/strings";
+
+type Point { s32 x; s32 y; }
+
+void Point.show(io.Writer to) { to.put($"<{this.x},{this.y}>"); }
+
+type Log { strings.Builder all; u32 lines; }
+
+(u32, Err) Log.write(u8 buf[]) {
+    (_, _) = this.all.write(buf);
+    this.lines += 1;
+    return (buf.len, Err.none);
+}
+
+u32 calls = 0;
+u32 next() { calls++; return calls; }
+
+// Any Writer, by its interface
+void report(io.Writer to, string name, u32 count) { to.put($"{name}: {count}"); }
+
+void check(Log log, string want) {
+    if (!log.all.text.equals(want)) trap(15);
+    log.all.clear();
+}
+
+void main() {
+    Log log;
+    u32 x = 0xBEEF;
+    s32 n = -7;
+    string name[8] = "ann";
+    f32 f = 2.5;
+    Point p = {x: 1, y: -2};
+    string rows[2][8] = {"a:b", "}"};
+
+    log.put($"x={x} {x:x8} {x:X} {n:06} {name:5}|{name:>5}|{n:<4}|{n:4}|{'A':c}");
+    check(log, "x=48879 0000beef BEEF -00007 ann  |  ann|-7  |  -7|A");
+    log.put($"{f:.1} {f:6.2} {f:07.2} {p} {x > 5} {{}} \"\t\x41\" caf\xC3\xA9");
+    check(log, "2.5   2.50 0002.50 <1,-2> true {} \"\t\x41\" caf\xC3\xA9");
+    log.put($"{rows[0]}{rows[1]}{rows[x % 2]:3}{"in:}"}{(x & 0xF) + 1}{name[1]:c}{name.len}");
+    check(log, "a:b}}  in:}16n3");
+    log.put($"");
+    log.put($"no value");
+    check(log, "no value");
+
+    // The values are worked out from left to right, once each
+    log.put($"{next()} {next()} {next()}");
+    check(log, "1 2 3");
+    if (calls != 3) trap(15);
+
+    log.line($"a line {x}");
+    text.put(log, $"and {n}");
+    check(log, "a line 48879\nand -7");
+    report(log, "count", 3);
+    check(log, "count: 3");
+    text.to(log).put($"in {x}").put(" a ").put($"chain{n}");
+    check(log, "in 48879 a chain-7");
+    log.all.destroy();
+
+    // As a text: on the heap, and in a buffer, where it is cut short
+    string made[] = $"{name}-{x}";
+    if (!made.equals("ann-48879")) trap(15);
+    made.destroy();
+    string buffer[8] = $"{name}-{x}";
+    if (!buffer.equals("ann-488")) trap(15);
+    string none[4] = $"";
+    if (none.len != 0) trap(15);
+    for (u32 i : 0..3) {
+        string each[8] = $"<{i}>";
+        if (each[1] != '0' + i) trap(15);
+    }
+    if (x > 1) {
+        string last[] = $"{x:x}";
+        if (last.len != 4) trap(15);
+        last.destroy();
+    }
+    trap(0);
+}

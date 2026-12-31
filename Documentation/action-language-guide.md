@@ -445,6 +445,27 @@ void main() {
 
 The literal must fit in the capacity, and the compiler checks this. Writes to a string are bounds-checked so that the final byte stays free for the null terminator.
 
+**A text with values in it** is written `$"..."`, with each value in braces:
+
+```c
+package main;
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+
+void main() {
+    u32 x = 48879;
+    string name[8] = "ann";
+    io.out.put($"x={x}, in hexadecimal {x:x8}, name={name:6}|\n");
+    // x=48879, in hexadecimal 0000beef, name=ann   |
+
+    string line[32] = $"{name}: {x + 1}";       // a buffer
+    string text[] = $"{name}: {x + 1}";         // on the heap: destroy it
+    text.destroy();
+}
+```
+
+What comes after the colon says how the value is written. [2.14](#fmt) has the list.
+
 Strings are not compared with `==`. `lib/string.act` gives the `string` type its methods: `s.copy(src)`, `s.concat(src)`, `s.compare(other)`, `s.equals(other)`, `s.find(ch)` and `s.hash()`. The comparisons are also static functions of `string`: `string.compare(a, b)` and `string.equals(a, b)`. Bring it in with `import "lib/string.act";` (a program made of packages has it already, see [2.12](#212-packages)).
 
 ## 1.6 User-defined types and methods
@@ -1301,6 +1322,11 @@ Every error is printed as `action: error: …`. A message about the program star
 | `'…' is a template; make a function of it first` | A template was called or used as a value. Give it a `type` line (see [3.18](#318-templates)); the message shows one. |
 | `'…' is the loop's name for the item, and can't be given another value` | In `for (T x : a)`, `x` stands for the item. To change an array's number, use its index (see [3.20](#320-loops-over-arrays-and-other-containers)). |
 | `'…' can't be destroyed inside the loop that walks it` (or resized, emptied, given another value) | Do it after the loop. |
+| `a $"..." can't be used here` | It is written with `to.put($"...")` or `to.line($"...")`, or makes a text in a declaration, `string s[] = $"...";` (see [`fmt`](#fmt)). |
+| `this $"..." isn't closed` | A `{` in it has no `}`. A plain `{` is written `{{`. |
+| `'…' isn't a format` | What is after the colon in `{x:8}` isn't one of the formats of [`fmt`](#fmt). |
+| `fmt can't write a '…'` | The value has a type of your own, or is an array. Give the type a method `pub void T.show(io.Writer to)`. |
+| `cannot keep what '…' gives` | The method gives back the value that it was called on, which has an owner (see [3.10](#310-heap-allocation-and-ownership), rule 10). |
 | `a switch on a kind needs a 'default'` | A value can have a type, or an error a kind, that no case is for (see [3.22](#322-the-type-switch)). |
 | `'…' is the case's name for the value of '…', so it can't be …` | The name in `case T name:` only borrows the value. To take it, use `x.as(T)` in a case without a name (see [3.22](#322-the-type-switch)). |
 | `'…' doesn't fit the interface '…': it doesn't have …` | The type needs every method and field of the interface, with the same types (see [3.21](#321-interfaces)). |
@@ -2060,17 +2086,57 @@ b.destroy();
 
 ### `fmt`
 
-These write to any `io.Writer`: `io.out`, a file, an `io.BufWriter`, a `strings.Builder`.
+It writes values as text to any `io.Writer`: `io.out`, a file, an `io.BufWriter`, a `strings.Builder`, or a type of your own. There are three ways, and they write the same.
 
-| Call | Does |
+**A text with values in it, `$"..."`.** The file needs `import "github.com/jockm/Particle/lib/std/fmt";`. In braces is any expression, and after a colon its format:
+
+```c
+io.out.put($"{name:10}{count:6}  at 0x{address:x8}\n");
+io.out.line($"{hours:02}:{minutes:02}, {celsius:.1} degrees");
+```
+
+| Format | Gives | In the chain |
+|---|---|---|
+| `{x}` | The value as it is: a number in decimal, an `f32` with 6 places, a text, `true` or `false` | `put(x)` |
+| `{x:8}` | 8 wide, filled with spaces: a number at the right, a text at the left | `put(x, 8)` |
+| `{x:<8}`, `{x:>8}` | 8 wide, at the left or at the right | `left(x, 8)`, `right(x, 8)` |
+| `{x:08}` | A number 8 wide, with zeros in front of its digits. Its sign counts too: `-0000042` | `zeros(x, 8)` |
+| `{x:x8}`, `{x:X8}` | In hexadecimal, with zeros up to 8 digits, in small or capital letters. `{x:x}` has no zeros. A negative number is written as the bits of its type: `{n:x}` of an `s8` with -1 is `ff` | `hexLower(x, 8)`, `hex(x, 8)` |
+| `{f:.2}`, `{f:8.2}`, `{f:08.2}` | An `f32` with 2 places, rounded (a half goes up); 8 wide; 8 wide with zeros | `fixed(f, 2)`, `fixed(f, 2, 8)`, `zeros(f, 8, 2)` |
+| `{c:c}` | The character with that code | `putByte(c)` |
+| `{{`, `}}` | A plain `{` and `}` | |
+
+What is longer than its width is written whole. Each value is checked when the program is compiled. The text is written in the program: for one that is made while it runs, use the chain.
+
+A `$"..."` can be in these places:
+
+| Written | Does |
 |---|---|
-| `fmt.put(to, v)` | A number of any integer type in decimal, an `f32` with 6 places, a text, or `true` or `false`. |
-| `fmt.fixed(to, v, places)` | An `f32` with that many places after the point, rounded (a half goes up). Its first 17 digits that count are exact. |
-| `fmt.right(to, v, width)`, `fmt.left(to, text, width)` | At the right or the left of `width` places, filled with spaces. What is longer is written whole. |
-| `fmt.hex(to, v, width)`, `fmt.hexLower(to, v, width)` | In hexadecimal, with zeros before it up to `width` digits. |
-| `fmt.putByte(to, c)` | One character. |
+| `to.put($"...")`, `to.line($"...")`, `fmt.put(to, $"...")` | Writes the parts straight to the Writer `to`, one after the other. Nothing is put on the heap, but for an `f32` with a width. `line` adds a `\n`. |
+| `string s[] = $"...";` | Makes a heap string, which you destroy. |
+| `string s[32] = $"...";` | Fills a buffer. What doesn't fit is cut off. The text is on the heap while it is made. |
 
-They give no error. A `Builder` has none, and an `io.BufWriter` keeps it for its `flush`: write to a file through one.
+Anywhere else it is an error, such as an argument of another function: give it a name first, with one of the last two. A global can't start with one.
+
+**The chain.** `fmt.to(w)` starts it, and each call gives the Writer back for the next one:
+
+```c
+fmt.to(w).put("x=").put(x).put(", at ").hex(address, 8).put("\n");
+```
+
+**A value of your own type** is written by its method `show`, in a `$"{p}"` and by `put(p)`:
+
+```c
+type Point { s32 x; s32 y; }
+
+pub void Point.show(io.Writer to) { to.put($"({this.x}, {this.y})"); }
+```
+
+An `Err` is written as its text.
+
+**Single functions** write one value each: `fmt.put(to, v)`, `fmt.fixed(to, v, places)`, `fmt.right(to, v, width)`, `fmt.left(to, text, width)`, `fmt.hex(to, v, width)`, `fmt.hexLower(to, v, width)` and `fmt.putByte(to, c)`.
+
+None of them gives an error. A `Builder` has none, and an `io.BufWriter` keeps it for its `flush`: write to a file through one. The first 17 digits of an `f32` that count are exact.
 
 ### `collections`
 
@@ -2307,6 +2373,8 @@ report.destroy();
 **Character literals:** a single character or escape in single quotes: `'A'`, `'\n'`, `'\0'`, `'\x41'`. The value is the character code.
 
 **String literals:** `"text"`, with escapes `\n \r \t \\ \" \0 \xNN`. A string is bytes: `\xNN` is one byte, and a character that isn't ASCII is its bytes in UTF-8, so `"é".len` is 2.
+
+**Texts with values:** `$"..."`, with the same escapes, and an expression in each `{ }`, with its format after a colon (see [`fmt`](#fmt)). An expression can have strings and brackets in it: `$"{names["ann"]:8}"`. A plain brace is written `{{` or `}}`.
 
 **Operators and punctuation:**
 
@@ -2890,7 +2958,8 @@ The caller doesn't own it, and can't change or destroy it. `string s = codeName(
 2. If one of them matches every argument's type exactly, it is used. An integer constant matches exactly any integer type it fits.
 3. When several match exactly, an integer constant counts as `s32` (or `u32`, when it is larger than `s32` can hold) to choose between them. So with versions for `u8`, `u32` and `s32`, `twice(10)` uses `twice(s32)`; with only `u8` and `u32`, it is ambiguous.
 4. When none matches exactly, the version is used that fits at least as well as every other one in each argument. So `put(Writer to, u8 v)` and not `put(Writer to, u32 v)` is called for a `Builder` and a `u8`: both take the `Builder` as a `Writer`, and only one takes the `u8` as it is.
-5. Anything else is an error that lists the versions; convert an argument (`u8(x)`) to say which.
+5. An array, or a slice of one, only fits an array parameter, and a number only one that is not an array.
+6. Anything else is an error that lists the versions; convert an argument (`u8(x)`) to say which.
 
 `true`, `false`, a comparison and what `&&`, `||` and `!` give are a `bool` here: they go to a version that takes one, when there is one.
 
@@ -3130,8 +3199,25 @@ These rules are checked at compile time, along every path through each function,
 5. Assigning, returning, comparing (`sameAs`) and testing (`exists()`) a reference only require that it has not been moved.
 6. Where paths meet (after an `if`, at the top of a loop), a reference that is valid on one path and empty or moved on another **may be** empty or moved, and must be tested before it is used.
 7. A function returns a valid reference when every `return` in it gives a definitely valid one, even when it calls itself. Otherwise a call's result may be empty. The same holds for each reference of a tuple result, position by position.
-8. Parameters are valid on entry and **borrowed**: they cannot be destroyed, returned, or moved into a variable that owns a reference.
+8. Parameters are valid on entry and **borrowed**: they cannot be destroyed, or moved into a variable that owns a reference.
 9. References in globals and fields are not followed. A variable given one may be empty. With reference checks on, using an empty reference held in a global or a field traps (see [2.3](#23-bounds-and-reference-checking)). Reading a field into a variable copies the reference; using one copy after the value was destroyed through the other is not caught.
+
+10. **What a method gives back:** a method whose every `return` gives `this` gives the value that it was called on, which has an owner already. The result can be used at once: another method called on it, a field read, given to a function. Keeping it in a variable or a field, returning it, or destroying it is an error. When the value has no other owner, it can be kept:
+
+```c
+type Path { u32 steps; }
+Path Path.go(u32 n) { this.steps += n; return this; }
+
+void main() {
+    Path a = Path.create();
+    a.go(1).go(2);                      // a chain
+    u32 n = a.go(3).steps;
+    // Path b = a.go(1);                // error: 'a' owns it
+    Path c = Path.create().go(1);       // c is its only owner
+    a.destroy();
+    c.destroy();
+}
+```
 
 Nothing frees memory automatically.
 
@@ -3809,7 +3895,7 @@ draw.act:21:11: 'Box' doesn't fit the interface 'Shape': it doesn't have the met
 
 The methods and fields of an embedded type count too. Only user-defined types fit an interface: numbers, enums, strings, arrays and an `Err` don't.
 
-**In an interface** are methods without a body, and fields. A field is read and changed as any field, `s.id = 5`. There is no `pub`, `static` or `inline` in it: whoever can use the interface can use everything in it. The name `interface` has a meaning only at the start of a declaration.
+**In the braces of an interface** are methods without a body, which each type has for itself, and fields. A field is read and changed as any field, `s.id = 5`. There is no `pub`, `static` or `inline` in it: whoever can use the interface can use everything in it. The name `interface` has a meaning only at the start of a declaration.
 
 **A value of an interface is always a reference**, so a field, an array or a variable that starts empty is written with `ref`:
 
@@ -3851,7 +3937,22 @@ void append(File from, File to) {
 }
 ```
 
-A value of an interface can be given to any interface that it is made of, and not to another one that it happens to fit.
+A value of an interface can be given to any interface that it is made of, and to one with the same methods and fields, in the same order. It can't be given to another one that its type happens to fit.
+
+**Methods of an interface with a body** are written after it, as a type's are. They work for every type that fits, and call what is in the braces:
+
+```c
+interface Shape { u32 area(); }
+
+bool Shape.isLarge() { return this.area() > 100; }
+u32 Shape.both(Shape other) { return this.area() + other.area(); }
+
+void show(Shape s) {
+    if (s.isLarge()) { }
+}
+```
+
+Such a method is one function, the same for every type: a type can't have another one in its place. It is called on a value of the interface (a parameter, a variable, a result), and not on one of a type that fits: give a `Square` to something that takes a `Shape` first. An interface that is made of others has their methods with a body too. In a package, they are declared in the interface's own package, and are `pub` for others to use. `destroy` can't be one: `s.destroy()` runs the one of the value's type.
 
 **Versions of a function:** when one version takes `Square` and another takes `Shape`, a `Square` goes to the first.
 
@@ -3859,7 +3960,7 @@ A value of an interface can be given to any interface that it is made of, and no
 
 **Loops:** an interface that has `iterBegin`, `iterNext` and `iterValue` can be walked (see [3.20](#320-loops-over-arrays-and-other-containers)).
 
-**Packages:** `pub interface` can be used by other packages. When code outside a type's package gives a value to an interface, the methods and fields it needs must be `pub`; inside the package they needn't be, so a package can hand out a value of a type that is private. A dynamic library can take and return values of its `pub` interfaces.
+**Packages:** `pub interface` can be used by other packages. When code outside a type's package gives a value to an interface, the methods and fields it needs must be `pub`; inside the package they needn't be, so a package can hand out a value of a type that is private. A dynamic library can take and return values of its `pub` interfaces. It can't export a method of an interface with a body.
 
 **What it costs.** A value of an interface is two words: the reference, and the address of a table with the type's methods. A call reads the method's address from the table and calls it, so it can't be put inline. There is one table for each type and interface that are used together. A type pays nothing for fitting an interface: its values have no extra word, and its own calls are as before.
 
