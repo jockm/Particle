@@ -30,8 +30,9 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] `fast_tile.dart` (`ParticleFastTile`): wraps `ParticleFastTop` (core + 64w 4-banked L0 + `sramDiv=4` + IHP SRAM macros + `MulSplit64` + `DivSplit32`) + **`MeshRouterXY`** (5-port turn-pruned pipelined 2D XY mesh NoC, registered hops, zero inter-tile comb paths).
   - [x] `fast_tile_test.dart` passed (concurrent `6*7=42` + W->E transit flit `0xBEEF`).
   - [x] **Real ORFS `ihp-sg13g2` build (`ParticleFastTile_x2_y3`, core + 64w L0 + `rfBankOhQ` + `sramDiv=4` + SRAM macros + `MulSplit64` + `DivSplit32` + `MeshRouterXY`, `1.43 ns` target, 0 DRC): `510.06 MHz` (`1.96 ns`), WNS `-0.53 ns`, TNS `-240.47 ns`**, **`1,265,585 um^2` (59%)**, **`492 mW`** (`asic-depth` predicted 494 MHz — within 3.2%!).
-  - [x] **`div_split32.dart` R2:** registered `ks16.sum` before `signQQ`/`signRQ`/`ABS_B_HI` muxes — **`fast_core_div_test.dart` passed** and **ALL 10/10 `div_split32` endpoints vanished!** Full-tile IHP `asic-depth`: **`1.340 -> 1.241 ns`** (~522 MHz rough; zero NoC/div/L0/SRAM/mul/shift/KS paths!).
-  - [ ] Next: run **full-tile ORFS `ihp-sg13g2`** to confirm **600+ MHz** post-P&R on the full `ParticleFastTile`, then sweep **45 nm (`nangate45`)** and **7 nm (`asap7`)**!
+  - [x] **Real ORFS `ihp-sg13g2` build (`d4w64r2`, `1.43 ns` target, 0 DRC): `535.13 MHz` (`1.87 ns`, +25.1 MHz vs R1!), WNS `-0.44 ns`, TNS `-214.57 ns`**, **`1,254,347 um^2` (58% — smaller than `ParticleDeepCore` even WITH the 5-port XY NoC router & 64w L0!)**, `492 mW`.
+  - [x] **+64.4% faster than `ParticleDeepCore` (325.59 MHz)** and **1.80x faster than `ParticleGhzCore` (297.24 MHz)**; zero NoC router/L0/SRAM/mul/shift paths in timing.
+  - [ ] Next: register `ks16.sum` into `diffHiQ` in `ABS_B_HI` (`divQ[31]` path), add remaining ISA (`FIFO`/`MBOX`/traps), and run **Phase 5 multi-node sweep** (`nangate45` 45 nm & `asap7` 7 nm).
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

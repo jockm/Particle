@@ -136,3 +136,10 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * Registered `ks16.sum` into `diffHiQ` before `signQQ`/`signRQ` muxes and routed `ABS_B_HI` through `STEP_NEXT`.
 * **`fast_core_div_test.dart`:** passed.
 * **Full-tile `asic-depth` (IHP SG13G2):** **`1.340 → 1.241 ns`** (~494 → ~522 MHz rough). **ALL 10/10 `div_split32` endpoints vanished** — zero `MeshRouterXY`, `div_split32`, `L0Icache2s`, `sramDiv`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths in top 10! Only `simpleSelQ[0] -> resQ[21..30]` remains.
+
+### Full-Tile ORFS Post-P&R R2: `ParticleFastTile_x2_y3` (`d4w64r2`, IHP SG13G2, `CLOCK_PERIOD=1.43`)
+* **fmax: `535.13 MHz` (`1.87 ns`, `+25.1 MHz` vs R1 `510.06 MHz`)**, WNS **`−0.44 ns`**, TNS **`−214.57 ns`**, **0 DRC**.
+* **Area: `1,254,347 µm²` (58%)** — **smaller than `ParticleDeepCore` (`1,259,744 µm²`)** while including a **5-port pipelined 2D XY mesh NoC router**, **4× larger 64-word L0**, **`MulSplit64`**, and **`DivSplit32`**.
+* **Power: `492 mW`** (runtime `1,426 s` ≈ 24 min).
+* **Worst setup path (`−0.44 ns`):** `div_split32/addBQ[0] -> ks_add16 -> divQ[31]` (`ABS_B_HI` state 4). Zero `MeshRouterXY`, `L0Icache2s`, `sramDiv`, `MulSplit64`, or `ShiftSplit32Pipe` paths.
+* **`asic-depth` accuracy:** predicted **`522 MHz`** vs **`535.13 MHz` actual** (within **2.5%**!).
