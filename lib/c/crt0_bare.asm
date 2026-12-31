@@ -41,7 +41,7 @@ _crt0_bss_done:
 
     ; Call C main() -> return value in R1
     LOAD_R14_32 main
-    RCALL   R14
+    JMP     R14, R14
 
     ; Halt cleanly with exit code 0 (psim prints R1)
     TRAP    0

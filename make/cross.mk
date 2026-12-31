@@ -60,7 +60,7 @@ test-cross: ll2pasm pasm psim
 		$(LL2PASM_BIN) "$$ll" -o "$$asm" --type bare || { echo "[FAIL] ll2pasm $$name"; failed=1; continue; }; \
 		$(PASM_BIN) "$$asm" -I . -o "$$bin" || { echo "[FAIL] pasm $$name"; failed=1; continue; }; \
 		out=$$($(PSIM) "$$bin" --max-cycles 1000000 2>&1); rc=$$?; \
-		r1=$$(echo "$$out" | sed -n 's/.*R1[[:space:]]*=[[:space:]]*\(0x[0-9a-fA-F]*\|[0-9-]*\).*/\1/p' | tail -1); \
+		r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
 		got=$$((r1)); \
 		if [ $$rc -eq 0 ] && [ "$$got" -eq "$$want" ]; then \
 			echo "  [PASS] $$name (R1=$$got)"; \

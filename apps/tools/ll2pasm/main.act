@@ -25,6 +25,15 @@ const u32 MaxInsts = 1024;
 const u32 MaxPhis = 256;
 const u32 MaxArgs = 16;
 const u32 MaxSwitchCases = 64;
+const u32 MaxLines = 2048;
+const u32 MaxLineLen = 512;
+
+type LineBuf {
+    string text[MaxLineLen];
+}
+
+LineBuf gLines[MaxLines];
+u32 gLineCount = 0;
 
 const u32 TargetBare = 0;
 
@@ -35,6 +44,26 @@ void copyStr(string dst[], string src) {
     if (n + 1 > dst.capacity) n = dst.capacity - 1;
     for (u32 i : 0..n) dst[i] = src[i];
     if (dst.capacity > 0) dst[n] = 0;
+}
+
+void copyFrom(string dst[], string src, u32 from) {
+    u32 n = 0;
+    u32 i = from;
+    while (src[i] != 0 && n + 1 < dst.capacity) {
+        dst[n] = src[i];
+        n++;
+        i++;
+    }
+    if (dst.capacity > 0) dst[n] = 0;
+}
+
+bool startsWithAt(string s, u32 at, string prefix) {
+    u32 i = 0;
+    while (prefix[i] != 0) {
+        if (s[at + i] != prefix[i]) return false;
+        i++;
+    }
+    return true;
 }
 
 void putU32(strings.Builder b, u32 v) {
@@ -453,10 +482,21 @@ void emitFrameAddr(strings.Builder b, string dst, u32 offset) {
     emitAddImm(b, dst, offset);
 }
 
+bool isGlobal(string name) {
+    for (u32 i : 0..globalCount) {
+        if (globals[i].name.equals(name) == 1) return true;
+    }
+    return false;
+}
+
 void emitGlobalAddr(strings.Builder b, string dst, string gname) {
     string lbl[MaxName];
     sanitizeLabel(lbl, gname);
-    b.put("    LOAD_R14_32 _g_");
+    if (isGlobal(gname)) {
+        b.put("    LOAD_R14_32 _g_");
+    } else {
+        b.put("    LOAD_R14_32 ");
+    }
     b.put(lbl);
     b.put("\n    LD      ");
     b.put(dst);
@@ -513,7 +553,9 @@ void emitLoadOperand(FuncCtx ctx, string dst, string op) {
         return;
     }
     if (op[0] == '@') {
-        emitGlobalAddr(ctx.body, dst, op[1..]);
+        string gname[MaxName];
+        copyFrom(gname, op, 1);
+        emitGlobalAddr(ctx.body, dst, gname);
         return;
     }
     if (op[0] == '%') {
@@ -599,7 +641,7 @@ void parseGlobal(string line) {
 
     u32 gidx = globalCount;
     globalCount++;
-    copyStr(globals[gidx].name, gname[1..]);
+    copyFrom(globals[gidx].name, gname, 1);
     globals[gidx].isBss = false;
     globals[gidx].bssBytes = 0;
     globals[gidx].initWord = 0;
@@ -612,7 +654,7 @@ void parseGlobal(string line) {
     u32 sz = szArr[0];
     at = skipSpaces(line, at);
 
-    if (strings.startsWith(line[at..], "zeroinitializer")) {
+    if (startsWithAt(line, at, "zeroinitializer")) {
         globals[gidx].isBss = true;
         globals[gidx].bssBytes = sz;
         return;
@@ -748,14 +790,16 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
     }
 
     if (callee[0] == '@') {
+        string cname[MaxName];
+        copyFrom(cname, callee, 1);
         string flbl[MaxName];
-        sanitizeLabel(flbl, callee[1..]);
+        sanitizeLabel(flbl, cname);
         ctx.body.put("    LOAD_R14_32 ");
         ctx.body.put(flbl);
-        ctx.body.put("\n    RCALL   R14\n");
+        ctx.body.put("\n    JMP     R14, R14\n");
     } else {
         emitLoadOperand(ctx, "R14", callee);
-        ctx.body.put("    RCALL   R14\n");
+        ctx.body.put("    JMP     R14, R14\n");
     }
 
     if (stackArgs > 0) {
@@ -767,7 +811,7 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
     }
 }
 
-void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 totalLines) {
+void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
     u32 at = skipSpaces(line, 0);
     if (line[at] == 0 || line[at] == ';') return;
 
@@ -961,17 +1005,22 @@ void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 tot
         u32 afterInb = readToken(line, at, maybeInb);
         if (maybeInb.equals("inbounds") == 1) at = afterInb;
         else at = saved;
+
+        // Capture the GEP base type start so we can step into [N x T] / { ... }.
+        u32 typeStart = skipSpaces(line, at);
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
-        u32 baseElemSize = szArr[0];
-        if (baseElemSize == 0) baseElemSize = 1;
+        u32 curElemSize = szArr[0];
+        if (curElemSize == 0) curElemSize = 1;
+        u32 curTypePos = typeStart;
         at = skipSpaces(line, at); if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
         string basePtr[MaxName];
         at = readOperand(line, at, basePtr);
         emitLoadOperand(ctx, "R11", basePtr);
 
-        // Apply index operands: first scales by baseElemSize; subsequent assume byte/word stride
+        // Apply index operands: first scales by curElemSize; each subsequent
+        // steps into [N x T] (scaling by sizeof(T)).
         bool firstIdx = true;
         while (true) {
             at = skipSpaces(line, at);
@@ -980,8 +1029,24 @@ void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 tot
             at = skipTypeAndAttrs(line, at, szArr);
             string idxOp[MaxName];
             at = readOperand(line, at, idxOp);
-            u32 scale = baseElemSize;
-            if (!firstIdx) scale = 1;
+            u32 scale = curElemSize;
+            if (!firstIdx) {
+                curTypePos = skipSpaces(line, curTypePos);
+                if (line[curTypePos] == '[') {
+                    // Step from [N x T] into T
+                    curTypePos++;
+                    string nTok[32];
+                    curTypePos = readToken(line, curTypePos, nTok);
+                    curTypePos = skipSpaces(line, curTypePos);
+                    if (line[curTypePos] == 'x') curTypePos++;
+                    curTypePos = skipSpaces(line, curTypePos);
+                    (u32 elemSz, u32 _) = readTypeSize(line, curTypePos);
+                    scale = elemSz;
+                    curElemSize = elemSz;
+                } else {
+                    scale = curElemSize;
+                }
+            }
             firstIdx = false;
             if (idxOp[0] == '-' || strings.isDigit(idxOp[0])) {
                 s32 iv[1];
@@ -1035,8 +1100,11 @@ void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 tot
         if (kw.equals("label") == 1) {
             string target[MaxName];
             _ = readOperand(line, at, target);
-            if (target[0] == '%') emitBranch(ctx, target[1..]);
-            else emitBranch(ctx, target);
+            if (target[0] == '%') {
+                string tname[MaxName];
+                copyFrom(tname, target, 1);
+                emitBranch(ctx, tname);
+            } else emitBranch(ctx, target);
             return;
         }
         // Conditional branch: br i1 %cond, label %t, label %f
@@ -1055,9 +1123,9 @@ void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 tot
         _ = readOperand(line, at, falseLbl);
         string tName[MaxName];
         string fName[MaxName];
-        if (trueLbl[0] == '%') copyStr(tName, trueLbl[1..]);
+        if (trueLbl[0] == '%') copyFrom(tName, trueLbl, 1);
         else copyStr(tName, trueLbl);
-        if (falseLbl[0] == '%') copyStr(fName, falseLbl[1..]);
+        if (falseLbl[0] == '%') copyFrom(fName, falseLbl, 1);
         else copyStr(fName, falseLbl);
 
         u32 id = ctx.body.length();
@@ -1084,26 +1152,24 @@ void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 tot
         string defLbl[MaxName];
         at = readOperand(line, at, defLbl);
         string defName[MaxName];
-        if (defLbl[0] == '%') copyStr(defName, defLbl[1..]);
+        if (defLbl[0] == '%') copyFrom(defName, defLbl, 1);
         else copyStr(defName, defLbl);
 
         emitLoadOperand(ctx, "R11", valOp);
         // Scan following lines until `]`
         u32 k = lineIdx + 1;
         while (k < totalLines) {
-            string cl = allLines[k];
-            if (!cl.exists()) break;
-            u32 ca = skipSpaces(cl, 0);
-            if (cl[ca] == ']') break;
-            ca = skipTypeAndAttrs(cl, ca, szArr);
+            u32 ca = skipSpaces(gLines[k].text, 0);
+            if (gLines[k].text[ca] == ']') break;
+            ca = skipTypeAndAttrs(gLines[k].text, ca, szArr);
             string cval[32];
-            ca = readOperand(cl, ca, cval);
-            ca = skipSpaces(cl, ca); if (cl[ca] == ',') ca++;
-            ca = readToken(cl, ca, kw); // label
+            ca = readOperand(gLines[k].text, ca, cval);
+            ca = skipSpaces(gLines[k].text, ca); if (gLines[k].text[ca] == ',') ca++;
+            ca = readToken(gLines[k].text, ca, kw); // label
             string tLbl[MaxName];
-            _ = readOperand(cl, ca, tLbl);
+            _ = readOperand(gLines[k].text, ca, tLbl);
             string tName[MaxName];
-            if (tLbl[0] == '%') copyStr(tName, tLbl[1..]);
+            if (tLbl[0] == '%') copyFrom(tName, tLbl, 1);
             else copyStr(tName, tLbl);
             s32 cv[1];
             _ = parseS32(cval, cv);
@@ -1130,11 +1196,11 @@ void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 tot
     }
 }
 
-void collectPhis(FuncCtx ctx, string allLines[], u32 startLine, u32 endLine) {
+void collectPhis(FuncCtx ctx, u32 startLine, u32 endLine) {
     string block[MaxName] = "entry";
     for (u32 i : startLine..endLine) {
-        string line = allLines[i];
-        if (!line.exists()) continue;
+        string line[MaxLineLen];
+        copyStr(line, gLines[i].text);
         u32 at = skipSpaces(line, 0);
         if (line[at] == 0 || line[at] == ';') continue;
         u32 colon = at;
@@ -1170,21 +1236,26 @@ void collectPhis(FuncCtx ctx, string allLines[], u32 startLine, u32 endLine) {
             at = readOperand(line, at, predOp);
             while (line[at] != 0 && line[at] != ']') at++;
             if (line[at] == ']') at++;
-            if (predOp[0] == '%') ctx.addPhi(block, dst, predOp[1..], valOp);
-            else ctx.addPhi(block, dst, predOp, valOp);
+            if (predOp[0] == '%') {
+                string pname[MaxName];
+                copyFrom(pname, predOp, 1);
+                ctx.addPhi(block, dst, pname, valOp);
+            } else ctx.addPhi(block, dst, predOp, valOp);
         }
     }
 }
 
-void translateFunction(strings.Builder out, FuncCtx ctx, string allLines[], u32 headerLine, u32 endLine) {
-    string hdr = allLines[headerLine];
-    if (!hdr.exists()) return;
+void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 endLine) {
+    string hdr[MaxLineLen];
+    copyStr(hdr, gLines[headerLine].text);
     // Find `@name(`
     s32 atPos = strings.indexOf(hdr, "@");
     if (atPos < 0) return;
     string fname[MaxName];
     u32 at = readOperand(hdr, u32(atPos), fname);
-    ctx.reset(fname[1..]);
+    string fclean[MaxName];
+    copyFrom(fclean, fname, 1);
+    ctx.reset(fclean);
 
     // Parse parameter list
     at = skipSpaces(hdr, at);
@@ -1207,24 +1278,19 @@ void translateFunction(strings.Builder out, FuncCtx ctx, string allLines[], u32 
         }
     }
 
-    collectPhis(ctx, allLines, headerLine + 1, endLine);
+    collectPhis(ctx, headerLine + 1, endLine);
 
     // Lower instructions in body
     u32 i = headerLine + 1;
     while (i < endLine) {
-        string line = allLines[i];
-        if (!line.exists()) {
-            i++;
-            continue;
-        }
-        parseInst(ctx, line, allLines, i, endLine);
+        string line[MaxLineLen];
+        copyStr(line, gLines[i].text);
+        parseInst(ctx, line, i, endLine);
         u32 ca = skipSpaces(line, 0);
-        if (strings.startsWith(line[ca..], "switch ")) {
+        if (startsWithAt(line, ca, "switch ")) {
             while (i < endLine) {
-                string sl = allLines[i];
-                if (!sl.exists()) break;
-                u32 sa = skipSpaces(sl, 0);
-                if (sl[sa] == ']') break;
+                u32 sa = skipSpaces(gLines[i].text, 0);
+                if (gLines[i].text[sa] == ']') break;
                 i++;
             }
         }
@@ -1239,7 +1305,9 @@ void translateFunction(strings.Builder out, FuncCtx ctx, string allLines[], u32 
     out.put(flbl);
     out.put(":\n");
     // Prologue: allocate frame, save R14 and old R10, set R10 = FP
-    emitSubImm(out, "R15", frameSize);
+    // Use R11 for frameSize math so R14 (return address) is preserved.
+    emitLoadImm(out, "R11", frameSize);
+    out.put("    SUB     R15, R11\n");
     out.put("    ST32    (R15), R14\n");
     out.put("    LD      R13, R15\n");
     out.put("    ADD     R13, 4\n");
@@ -1276,7 +1344,8 @@ void translateFunction(strings.Builder out, FuncCtx ctx, string allLines[], u32 
     out.put("    LD      R13, R15\n");
     out.put("    ADD     R13, 4\n");
     out.put("    LD32    R10, (R13)\n");
-    emitAddImm(out, "R15", frameSize);
+    emitLoadImm(out, "R11", frameSize);
+    out.put("    ADD     R15, R11\n");
     out.put("    RRET\n");
 }
 
@@ -1385,18 +1454,19 @@ void main() {
         io.err.put("ll2pasm: cannot open input: ");
         io.err.line(inPath);
         os.exit(1);
+        return;
     }
     io.BufReader reader = io.BufReader.create(from: inFile);
-    string lines[4096][512];
-    u32 lineCount = 0;
-    while (lineCount < 4096) {
-        (bool more, Err rerr) = reader.readLine(lines[lineCount]);
+    gLineCount = 0;
+    while (gLineCount < MaxLines) {
+        (bool more, Err rerr) = reader.readLine(gLines[gLineCount].text);
         if (rerr.failed() && !rerr.is(os.TooLong)) {
             io.err.line("ll2pasm: read error");
             os.exit(1);
+            return;
         }
         if (!more) break;
-        lineCount++;
+        gLineCount++;
     }
     reader.destroy();
 
@@ -1407,22 +1477,21 @@ void main() {
     }
 
     // First pass: globals
-    for (u32 l : 0..lineCount) {
-        string cur = lines[l];
-        if (cur.exists() && cur[0] == '@') {
-            parseGlobal(cur);
+    for (u32 l : 0..gLineCount) {
+        if (gLines[l].text[0] == '@') {
+            parseGlobal(gLines[l].text);
         }
     }
 
     // Second pass: function definitions
     FuncCtx ctx;
     u32 l = 0;
-    while (l < lineCount) {
-        if (strings.startsWith(lines[l], "define ")) {
+    while (l < gLineCount) {
+        if (strings.startsWith(gLines[l].text, "define ")) {
             u32 start = l;
             u32 end = l + 1;
-            while (end < lineCount && lines[end][0] != '}') end++;
-            translateFunction(out, ctx, lines, start, end);
+            while (end < gLineCount && gLines[end].text[0] != '}') end++;
+            translateFunction(out, ctx, start, end);
             l = end + 1;
             continue;
         }
@@ -1436,6 +1505,7 @@ void main() {
         io.err.put("ll2pasm: cannot open output: ");
         io.err.line(outPath);
         os.exit(1);
+        return;
     }
     Err werr = io.put(outFile, out.text);
     outFile.destroy();
