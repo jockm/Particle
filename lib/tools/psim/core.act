@@ -161,6 +161,7 @@ pub type Core {
     u32 device[Channels];
     u32 statusDevice[Channels];
 
+    bool hasInput;                      // The console's input goes into its channel 0
     u32 mboxTarget;                     // The core that MBOX goes to when it names none
     Mbox mboxes[MboxDepth];
     u32 mboxCount;
@@ -212,7 +213,7 @@ void Core.reset() {
     this.idles = 0;
     this.halted = false;
     this.code = NoCode;
-    this.stalled = false;
+    this.goOn();
     this.mboxCount = 0;
     this.hasBroadcast = false;
     this.mboxValue = 0;
@@ -454,7 +455,7 @@ void Core.takeMbox() {
         next.copyFrom(this.broadcast);
         this.hasBroadcast = false;
     }
-    this.stalled = false;
+    this.goOn();
     this.mboxValue = next.value;
     this.mboxSource = next.source;
     this.epc = this.pc;
@@ -488,6 +489,13 @@ void Core.wait(u32 channel) {
     this.waitsOn = channel;
     this.stalls++;
     this.cycles++;
+}
+
+// It waits no longer.
+void Core.goOn() {
+    this.stalled = false;
+    this.reading = false;
+    this.waiting = false;
 }
 
 // Whether what it waits for hasn't come, so that it needn't try again.
@@ -534,17 +542,17 @@ void Core.step(Machine m) {
             this.cycles++;
             return;
         }
+        this.goOn();
     } else if (this.watched) this.watch(m);
-    this.stalled = false;
-    this.reading = false;
-    this.waiting = false;
     if (pc & 1 != 0) {
         this.trap(Misaligned, pc);
         this.trapped = false;
         this.cycles++;
         return;
     }
-    u32 code = this.read16(pc);
+    u32 code = 0;
+    if (pc < this.special) code = this.memory[pc >> 2] >> (pc & 2) * 8 & 0xFFFF;
+    else code = this.read16(pc);
     u32 opcode = code >> 8;
     u32 a = code >> 4 & 15;             // Its registers, or a small number in place of b
     u32 b = code & 15;
@@ -785,8 +793,10 @@ void Core.step(Machine m) {
                 this.wait(channel);
                 return;
             }
-            if (channel == 0 && m.isConsole(this)) m.out.putByte(this.r[a]);
-            _ = m.send(this, channel, this.r[a]);
+            bool shown = channel == 0 && m.isConsole(this);
+            if (shown) m.out.putByte(this.r[a]);
+            // Without input, the core can read what it wrote
+            if (!shown || !this.hasInput) _ = m.send(this, channel, this.r[a]);
         }
         case 0xE4: this.r[a] = m.status(this, this.r[b] % Channels);
         case 0xE6: {

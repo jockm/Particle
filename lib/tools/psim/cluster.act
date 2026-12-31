@@ -285,20 +285,176 @@ bool Machine.connect(json.Value file) {
 }
 
 bool Machine.addDevices(json.Value file, string folder) {
-    // What needs the computer's side comes later
-    const string LATER[3][16] = {"udp_device", "frame_device", "console_input"};
     for (u32 i : 0..this.cores.len) {
-        for (u32 k : 0..LATER.len) {
-            json.Value v = file.get("cores").at(i).get(LATER[k]);
-            if (v.isNull() || v.kind == json.Kind.BOOL && !v.asBool()) continue;
-            this.problem.put($"{LATER[k]} isn't in this psim yet: use build/tools/psim");
-            return false;
-        }
+        if (!this.addUdp(i, file.get("cores").at(i), folder)) return false;
+    }
+    for (u32 i : 0..this.cores.len) {
+        if (!this.addFrames(i, file.get("cores").at(i), folder)) return false;
     }
     for (u32 i : 0..this.cores.len) {
         if (!this.addFlash(i, file.get("cores").at(i), folder)) return false;
     }
+    for (u32 i : 0..this.cores.len) {
+        json.Value on = file.get("cores").at(i).get("console_input");
+        if (on.isNull() || on.kind == json.Kind.BOOL && !on.asBool()) continue;
+        if (on.kind != json.Kind.BOOL) {
+            this.problem.put($"console_input of core {this.cores[i].id} must be true or false");
+            return false;
+        }
+        if (this.console.exists()) {
+            this.problem.put("console_input is on for more than one core");
+            return false;
+        }
+        this.takeInput(i, false);
+    }
     return true;
+}
+
+// The channel of a device that has a socket, or false and a problem.
+(u32, bool) Machine.channelFor(u32 i, json.Value core, json.Value device, string name) {
+    u32 id = this.cores[i].id;
+    if (device.kind != json.Kind.MAP) {
+        this.problem.put($"{name} of core {id} must be a JSON object");
+        return (0, false);
+    }
+    string what[32] = $"{name} channel";
+    s64 n = this.numberOf(device.get("channel"), what, id);
+    if (this.isWrong()) return (0, false);
+    if (n < 0 || n >= Channels) {
+        this.problem.put($"core {id}: {name} channel {n} is out of range (0..3)");
+        return (0, false);
+    }
+    if (this.cores[i].device[u32(n)] != 0) {
+        this.problem.put($"core {id}: channel {n} already has a device");
+        return (0, false);
+    }
+    // Channel 0 is the console, unless the device takes it
+    if (n == 0 && core.get("console_input").asBool()) {
+        this.problem.put($"core {id}: {name} on channel 0 and console_input can't be on the same core");
+        return (0, false);
+    }
+    if (!HasSockets) {
+        this.problem.put($"{name}: psim has no sockets on this system");
+        return (0, false);
+    }
+    return (u32(n), true);
+}
+
+// A number of a device, or other when it isn't there.
+u32 Machine.deviceNumber(json.Value device, string name, string key, s64 other, u32 id) {
+    string what[48] = $"{name} {key}";
+    return this.numberAt(device, key, other, what, id);
+}
+
+string[] portFileOf(json.Value device, string folder) {
+    if (device.get("port_file").isNull()) {
+        string none[] = "";
+        return none;
+    }
+    return fromHere(folder, device.get("port_file").asString());
+}
+
+bool Machine.addUdp(u32 i, json.Value core, string folder) {
+    json.Value spec = core.get("udp_device");
+    if (spec.isNull()) return true;
+    (u32 channel, bool ok) = this.channelFor(i, core, spec, "udp_device");
+    if (!ok) return false;
+    u32 id = this.cores[i].id;
+    UdpDevice d = UdpDevice.create(forCore: this.deviceNumber(spec, "udp_device", "dest_core", 0, id),
+        forChannel: this.deviceNumber(spec, "udp_device", "dest_channel", 1, id));
+    d.set(this.cores[i], channel, this.deviceNumber(spec, "udp_device", "port", 0, id), portFileOf(spec, folder));
+    if (this.isWrong()) {
+        d.destroy();
+        return false;
+    }
+    this.cores[i].device[channel] = this.addDevice(d, 0);
+    return true;
+}
+
+void Link.set(Core core, u32 channel, u32 port, string portFile[]) {
+    this.name = strings.copy(core.name, 0, core.name.len);
+    this.core = core.index;
+    this.channel = channel;
+    this.wantedPort = port;
+    this.portFile = portFile;
+    this.socket = Nothing;
+}
+
+// The numbers in a text, with a mark between them: "10.0.2.2". False when there
+// aren't as many as bytes, or one is no byte.
+bool bytesIn(string text, string mark, bool hex, u8 bytes[]) {
+    ref string words[] = strings.split(text, mark);
+    bool ok = words.len == bytes.len;
+    for (u32 i : 0..words.len) {
+        if (!ok) break;
+        string before[4] = "";
+        if (hex) before = "0x";
+        string word[32] = $"{before}{words[i]}";
+        (s64 n, bool isOne) = number(word);
+        ok = isOne && n >= 0 && n <= 255;
+        if (ok) bytes[i] = u8(n);
+    }
+    strings.destroyEach(words);
+    words.destroyArray();
+    return ok;
+}
+
+// An address in the cluster file, or that of other.
+bool Machine.readAddress(json.Value v, string other, bool isMac, u8 bytes[], u32 id) {
+    string text[64] = other;
+    if (!v.isNull()) text = v.asString();
+    if (isMac && bytesIn(text, ":", true, bytes) || !isMac && bytesIn(text, ".", false, bytes)) return true;
+    this.problem.put($"frame_device of core {id}: not ");
+    if (isMac) this.problem.put($"a MAC address: {text}");
+    else this.problem.put($"an IPv4 address: {text}");
+    return false;
+}
+
+bool Machine.addFrames(u32 i, json.Value core, string folder) {
+    json.Value spec = core.get("frame_device");
+    if (spec.isNull()) return true;
+    (u32 channel, bool ok) = this.channelFor(i, core, spec, "frame_device");
+    if (!ok) return false;
+    u32 id = this.cores[i].id;
+    FrameDevice d = FrameDevice.create();
+    d.start();
+    d.set(this.cores[i], channel, this.deviceNumber(spec, "frame_device", "port", 0, id), portFileOf(spec, folder));
+    if (!this.setFrames(d, spec, id)) {
+        d.destroy();
+        return false;
+    }
+    u32 slot = this.addDevice(d, 0);
+    this.cores[i].device[channel] = slot;
+    // The PHY's MDIO port, on another channel
+    if (spec.get("mdio_channel").isNull()) return true;
+    s64 mdio = this.numberOf(spec.get("mdio_channel"), "frame_device mdio_channel", id);
+    if (this.isWrong()) return false;
+    bool taken = mdio < 0 || mdio >= Channels;
+    if (!taken) taken = this.cores[i].device[u32(mdio)] != 0;
+    if (taken) {
+        this.problem.put($"core {id}: frame_device mdio_channel {mdio} is out of range or taken");
+        return false;
+    }
+    u32 port = this.addPort(slot, 1);
+    this.cores[i].device[u32(mdio)] = port;
+    this.cores[i].statusDevice[u32(mdio)] = port;
+    return true;
+}
+
+bool Machine.setFrames(FrameDevice d, json.Value spec, u32 id) {
+    if (!this.readAddress(spec.get("host_ip"), "10.0.2.2", false, d.ip, id)) return false;
+    if (!this.readAddress(spec.get("host_mac"), "02:00:00:00:00:02", true, d.mac, id)) return false;
+    d.pings = this.deviceNumber(spec, "frame_device", "pings", 0, id);
+    d.leaseTime = this.deviceNumber(spec, "frame_device", "dhcp_lease", 86400, id);
+    json.Value leases = spec.get("dhcp");
+    d.leases = Lease.createArray(leases.count());
+    for (u32 k : 0..leases.count()) {
+        if (!this.readAddress(leases.at(k), "", false, d.leases[k].address, id)) return false;
+    }
+    json.Value lost = spec.get("dhcp_lose");
+    d.lost = u32.createArray(lost.count());
+    for (u32 k : 0..lost.count()) d.lost[k] = this.numberOf(lost.at(k), "frame_device dhcp_lose", id);
+    return !this.isWrong();
 }
 
 bool Machine.addFlash(u32 i, json.Value spec, string folder) {

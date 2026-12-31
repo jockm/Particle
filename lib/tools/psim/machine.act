@@ -13,9 +13,19 @@ import "github.com/jockm/Particle/lib/std/strings";
 /// have several places (ports), each on a channel of its own.
 pub interface Device {
     /// A word that the core wrote.
-    void write(u32 port, u32 word);
+    void write(Machine m, u32 port, u32 word);
     /// What FIFO.STAT gives.
     u32 status(u32 port);
+    /// Makes it ready before the cores run. False, and a problem, when that
+    /// doesn't work.
+    bool open(Machine m);
+    /// The file on which something comes from outside, or Nothing.
+    u32 handle();
+    /// Takes what has come there.
+    void receive(Machine m);
+    /// Puts what waits into its channel, as far as there is room. True when
+    /// some is left.
+    bool deliver(Machine m);
     void destroy();
 }
 
@@ -23,6 +33,7 @@ pub interface Device {
 pub type Slot {
     ref Device device;
     u32 port;
+    bool again;                         // It is in a slot before this one too, which destroys it
 }
 
 pub type Machine {
@@ -40,6 +51,12 @@ pub type Machine {
     u8 shared[];
     ref Ring ring;                      // Or the channels go straight to the cores
     Slot slots[];
+    pub ref Console console;            // The input into a core's channel 0
+    bool arriving;                      // Something may wait for room in a channel
+    u32 sockets;                        // How many devices have one
+    u32 sinceLook;                      // Cycles since the last look at what has come
+    u64 paceCycles;                     // Where ahead() counts from, in cycles and ms
+    u64 paceTime;
     bool warned[];                      // By core: something was wrong with its MBOX
 }
 
@@ -49,8 +66,14 @@ pub void Machine.destroy() {
         this.cores.destroyArray();
     }
     if (this.slots.exists()) {
-        for (u32 i : 0..this.slots.len) this.slots[i].device.destroy();
+        for (u32 i : 0..this.slots.len) {
+            if (!this.slots[i].again) this.slots[i].device.destroy();
+        }
         this.slots.destroyArray();
+    }
+    if (this.console.exists()) {
+        this.console.close();
+        this.console.destroy();
     }
     if (this.shared.exists()) this.shared.destroyArray();
     if (this.ring.exists()) this.ring.destroy();
@@ -72,6 +95,27 @@ pub Core Machine.add(u32 memorySize, u32 has) {
     return this.cores[n];
 }
 
+/// Puts the console's input into a core's channel 0. With passKeys, Ctrl-C goes
+/// to the core too, and Ctrl-] stops psim.
+pub void Machine.takeInput(u32 core, bool passKeys) {
+    this.console = Console.create(core: core, passKeys: passKeys);
+    this.cores[core].hasInput = true;
+}
+
+/// Opens the devices and the console, before the cores run. False, and a
+/// problem, when that doesn't work.
+pub bool Machine.open() {
+    if (this.slots.exists()) {
+        for (u32 i : 0..this.slots.len) {
+            if (this.slots[i].again) continue;
+            if (!this.slots[i].device.open(this)) return false;
+            if (this.slots[i].device.handle() != Nothing) this.sockets++;
+        }
+    }
+    if (this.console.exists()) this.console.open();
+    return true;
+}
+
 // The device goes to the machine; gives its place and 1, as Core.device has it.
 u32 Machine.addDevice(Device device, u32 port) {
     if (!this.slots.exists()) this.slots = Slot.createArray(0);
@@ -79,6 +123,16 @@ u32 Machine.addDevice(Device device, u32 port) {
     this.slots.resize(n + 1);
     this.slots[n].device = device;
     this.slots[n].port = port;
+    return n + 1;
+}
+
+// Another place of the device at a slot.
+u32 Machine.addPort(u32 slot, u32 port) {
+    u32 n = this.slots.len;
+    this.slots.resize(n + 1);
+    this.slots[n].device = this.slots[slot - 1].device;
+    this.slots[n].port = port;
+    this.slots[n].again = true;
     return n + 1;
 }
 
@@ -100,10 +154,14 @@ u32 Machine.byId(u32 id) {
 
 // ----------------------------------------------------------------- running
 
+const u32 LookEvery = 20000;            // Cycles
+const u32 LookFor = 100;                // Milliseconds, when only something from outside can help
+
 /// Runs until the cores have halted, or limit cycles are done. False when they
-/// can't go on: each waits for another, or the problem is in problem.
+/// can't go on: each waits for another, the console's input was stopped by a
+/// key, or the problem is in problem.
 pub bool Machine.run(u64 limit) {
-    if (!this.isCluster) {
+    if (!this.isCluster && !this.console.exists()) {
         this.cores[0].run(this, limit);
         this.cycles = this.cores[0].cycles;
         return true;
@@ -111,13 +169,100 @@ pub bool Machine.run(u64 limit) {
     while (this.cycles < limit) {
         if (this.allHalted()) return true;
         this.step();
-        if (this.problem.length() != 0 || this.isDeadlocked()) return false;
+        if (this.problem.length() != 0) return false;
+        bool waits = this.allWait();
+        // Alone, a core that is at a WAIT isn't helped by a key
+        if (!this.isCluster && waits) waits = this.cores[0].reading && this.cores[0].waitsOn == 0;
+        if (!waits) {
+            if (this.sockets == 0 && !this.console.exists()) continue;
+            this.sinceLook++;
+            if (this.sinceLook < LookEvery) continue;
+        } else if (!this.canCome()) return false;
+        else if (this.arriving) continue;
+        if (waits) this.look(LookFor);
+        else this.look(0);
+        if (this.console.exists() && this.console.stopped) return false;
     }
     return true;
 }
 
+// Files on which something can come.
+type Files { u32 at[8]; }
+
+// Whether something from outside can still come.
+bool Machine.canCome() {
+    if (this.sockets != 0) return true;
+    return this.console.exists() && (!this.console.ended || this.console.hasPending());
+}
+
+const u64 MostAhead = 2;                // Milliseconds
+
+u64 timeNow() {
+    (u32 seconds, u32 ms) = os.now();
+    return u64(seconds) * 1000 + ms;
+}
+
+// How many ms the cores are ahead of the clock, by the first one's clock_khz;
+// 0 when it is next to nothing. What is outside has limits in real time, as the
+// cores' programs do, so the cores wait: they are never faster than a board.
+// When they are slower, that isn't made up for.
+u32 Machine.ahead() {
+    if (this.cores[0].clockKhz == 0) return 0;
+    u64 now = timeNow();
+    u64 done = (this.cycles - this.paceCycles) / this.cores[0].clockKhz;
+    u64 passed = now - this.paceTime;
+    if (now < this.paceTime || done <= passed || done - passed > 1000) {
+        this.paceCycles = this.cycles;
+        this.paceTime = now;
+        return 0;
+    }
+    if (done - passed < MostAhead) return 0;
+    return u32(done - passed);
+}
+
+// Takes what has come from outside, and waits for it so many milliseconds.
+void Machine.look(u32 milliseconds) {
+    this.sinceLook = 0;
+    _ = this.out.flush();
+    if (this.sockets != 0 && milliseconds == 0) milliseconds = this.ahead();
+    if (milliseconds != 0 && this.sockets != 0) {
+        Files files;
+        u32 count = 0;
+        if (this.console.exists() && !this.console.ended) count = 1;        // Its file is 0
+        for (u32 i : 0..this.slots.len) {
+            u32 file = this.slots[i].device.handle();
+            if (file == Nothing || this.slots[i].again || count == files.at.len) continue;
+            files.at[count] = file;
+            count++;
+        }
+        waitFor(files, count, milliseconds);
+        milliseconds = 0;
+    }
+    if (this.sockets != 0) {
+        for (u32 i : 0..this.slots.len) {
+            if (!this.slots[i].again) this.slots[i].device.receive(this);
+        }
+    }
+    if (this.console.exists()) this.console.look(milliseconds);
+    this.arriving = true;
+}
+
+// Puts what has come into the channels, as far as there is room.
+void Machine.deliver() {
+    this.arriving = false;
+    if (this.console.exists()) {
+        this.console.deliver(this);
+        this.arriving = this.console.hasPending();
+    }
+    if (!this.slots.exists()) return;
+    for (u32 i : 0..this.slots.len) {
+        if (!this.slots[i].again && this.slots[i].device.deliver(this)) this.arriving = true;
+    }
+}
+
 /// Runs one instruction of every core.
 pub void Machine.step() {
+    if (this.arriving) this.deliver();
     for (u32 i : 0..this.cores.len) {
         if (!this.cores[i].halted) this.cores[i].step(this);
     }
@@ -133,7 +278,7 @@ pub bool Machine.allHalted() {
 }
 
 // Every core that runs waits, and nothing is on its way.
-bool Machine.isDeadlocked() {
+bool Machine.allWait() {
     bool some = false;
     for (u32 i : 0..this.cores.len) {
         if (this.cores[i].halted) continue;
@@ -208,7 +353,7 @@ bool Machine.send(Core c, u32 channel, u32 word) {
     if (this.isRouted(c, channel)) return this.ring.send(c.index, channel, word);
     u32 device = c.device[channel];
     if (device != 0) {
-        this.slots[device - 1].device.write(this.slots[device - 1].port, word);
+        this.slots[device - 1].device.write(this, this.slots[device - 1].port, word);
         return true;
     }
     u32 to = c.toCore[channel];

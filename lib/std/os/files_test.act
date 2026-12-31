@@ -80,6 +80,21 @@ void testFile(testing.T t) {
     t.expect(remove(Top).ok(), "remove the directory");
 }
 
+void testReadWithin(testing.T t) {
+    start();
+    t.expect(hello(One, Write + Create).ok(), "Create");
+    (File f, Err e) = open(One, Read);
+    if (e.failed()) t.stop("open");
+    defer f.destroy();
+    u8 buf[8];
+    (u32 n, e) = f.readWithin(buf, 0);
+    t.expect(n == 5 && e.ok() && buf[4] == 'o', "a file never waits");
+    (n, e) = f.readWithin(buf, 20);
+    t.expect(n == 0 && e.ok(), "its end");
+    (_, e) = consoleMode(9);
+    t.expect(e.failed(), "no such mode");
+}
+
 void testDir(testing.T t) {
     start();
     t.expect(makeDir(Top).is(Exists), "makeDir again");

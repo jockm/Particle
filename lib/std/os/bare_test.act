@@ -11,4 +11,6 @@ void testUnsupported(testing.T t) {
     t.expect(e.is(Unsupported), "openDir");
     t.expect(remove("a").is(Unsupported), "remove");
     t.equal(argCount(), 0, "argCount");
+    (u32 had, e) = consoleMode(ConsoleRaw);
+    t.expect(had == ConsoleRaw && e.ok(), "keys come as they are typed");
 }

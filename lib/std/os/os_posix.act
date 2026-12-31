@@ -9,6 +9,8 @@ extern u32 action_os_error();
 extern u32 action_os_problem(u32 code);
 extern s32 action_os_open(string path, u32 flags);
 extern s64 action_os_read(u32 file, string to, u64 size);
+extern s64 action_os_readWithin(u32 file, string to, u64 size, u32 milliseconds);
+extern s32 action_os_consoleMode(u32 mode);
 extern s64 action_os_write(u32 file, string from, u64 size);
 extern s64 action_os_seek(u32 file, u64 to);
 extern s32 action_os_stat(string path, Info to);
@@ -64,6 +66,24 @@ pub (u32, Err) File.read(u8 buf[]) {
     s64 n = action_os_read(this.handle, buf, buf.len);
     if (n < 0) return (0, lastError());
     return (u32(n), Err.none);
+}
+
+/// As read, but it waits at most so many milliseconds, or not at all with 0:
+/// the error is a TimedOut when nothing came.
+pub (u32, Err) File.readWithin(u8 buf[], u32 milliseconds) {
+    s64 n = action_os_readWithin(this.handle, buf, buf.len, milliseconds);
+    if (n < 0) return (0, lastError());
+    return (u32(n), Err.none);
+}
+
+/// Changes how the console gives its keys: ConsoleNormal or ConsoleRaw. It
+/// gives how it was, to put it back; when the program ends, that happens by
+/// itself. The error is an Unsupported when the program's input is no console.
+/// In raw mode Ctrl-Z and Ctrl-\ are keys as well.
+pub (u32, Err) consoleMode(u32 mode) {
+    s32 had = action_os_consoleMode(mode);
+    if (had < 0) return (0, lastError());
+    return (u32(had), Err.none);
 }
 
 /// Writes at most buf.len bytes, and gives how many it wrote. io.writeAll

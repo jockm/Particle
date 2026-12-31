@@ -23,9 +23,15 @@ u32 Flash.byteAt(u32 address) {
     return 0xFF;
 }
 
-pub void Flash.write(u32 _port, u32 word) {
+pub void Flash.write(Machine _m, u32 _port, u32 word) {
     u32 at = word & 0xFFFFFF;
     this.last = this.byteAt(at) << 8 | this.byteAt(at + 1);
 }
 
 pub u32 Flash.status(u32 _port) { return 0x40000000 | this.last; }
+
+// Nothing comes to it by itself.
+pub bool Flash.open(Machine _m) { return true; }
+pub u32 Flash.handle() { return Nothing; }
+pub void Flash.receive(Machine _m) { }
+pub bool Flash.deliver(Machine _m) { return false; }

@@ -21,11 +21,16 @@ Run it in the project's folder. Standard library only. Exit status 0 when all
 is the same.
 """
 
+import fcntl
 import json
+import os
+import pty
 import re
+import select
 import shutil
 import subprocess
 import sys
+import termios
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -124,6 +129,55 @@ def made_clusters(folder, numbers):
     return calls
 
 
+def at_a_terminal(tool, args, keys):
+    """Runs tool with a terminal as its input, and types the keys, one after the
+    other as the program answers. What it says, its status, and whether the
+    terminal is as it was before."""
+    master, slave = pty.openpty()
+    before = termios.tcgetattr(slave)
+    p = subprocess.Popen([tool, *args], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))       # Its own /dev/tty
+    out = b""
+    until = time.time() + 20
+    left = list(keys)
+    raw = False
+    while time.time() < until:
+        if select.select([p.stdout], [], [], 0.1)[0]:
+            some = os.read(p.stdout.fileno(), 4096)
+            if not some:
+                break
+            out += some
+        # The keys wait until it has taken the terminal, which the Dart one
+        # does in two steps
+        if not raw and not termios.tcgetattr(slave)[3] & termios.ICANON:
+            raw = True
+            time.sleep(0.5)
+        if raw and left:
+            os.write(master, left.pop(0))
+    p.kill()
+    p.stdout.close()
+    status = p.wait()
+    after = termios.tcgetattr(slave)
+    os.close(master)
+    os.close(slave)
+    shown = re.sub(rb"(Cycles=|completed in )\d+", rb"\1N", out)
+    return {"status": b"%d" % status, "says": shown, "errors": b"" if before == after else b"the terminal isn't as it was"}
+
+
+def keys_test(dart, action, pasm, work):
+    """The console's keys, in both: how many differ."""
+    echo = assembled(pasm, [Path("apps/particleman/psim/console_echo.asm")], work / "keys")
+    one = ["--console-input", str(echo[0])]
+    different = []
+    tries = [([*one], [b"h", b"i!", b"\r"]), ([*one], [b"h", b"\x03"]), ([*one, "--console-keys"], [b"\x03", b"a", b"\x1c\x1d"]),
+             ([*one, "--console-keys"], [b"\x03\x1a\x1c", b"\r"])]
+    for args, keys in tries:
+        text = compare(at_a_terminal(dart, args, keys), at_a_terminal(action, args, keys))
+        if text:
+            different.append((" ".join(args) + f" {keys}", text))
+    return report(f"{len(tries)} times keys at a terminal", different, len(tries), "runs")
+
+
 def right_bytes(out):
     """The Dart one's output, with the console's bytes as they were."""
     try:
@@ -214,6 +268,7 @@ def on_this_computer(dart, action, compiler, pasm, work):
     status = report(f"{len(ours)} programs from the compiler and the benchmarks, {len(isa)} ISA tests, {len(here)} clusters, "
                     f"{len(others)} programs and {len(clusters)} clusters made up",
                     different, cycles, "cycles")
+    status |= keys_test(dart, action, pasm, work)
     print(f"The Dart one took {took[0]:.0f} s, the Action one {took[1]:.0f} s")
     return status
 

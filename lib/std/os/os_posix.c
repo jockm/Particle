@@ -10,14 +10,17 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/select.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <termios.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -43,7 +46,7 @@ uint32_t action_os_problem(uint32_t code) {
         case ENOSPC: case EDQUOT: return NO_SPACE;
         case ENOMEM: return NO_MEMORY;
         case EBUSY: case ETXTBSY: return IN_USE;
-        case ENOSYS: return UNSUPPORTED;
+        case ENOSYS: case ENOTTY: return UNSUPPORTED;
         case EINTR: return INTERRUPTED;
         case ETIMEDOUT: return TIMED_OUT;
         case EINVAL: case EBADF: case ENOTDIR: case ESPIPE: return BAD_ARGUMENT;
@@ -71,6 +74,33 @@ int64_t action_os_read(uint32_t fd, void *to, uint64_t size) {
     return n;
 }
 
+/* 1 when there is something to read, or the end; 0 when nothing came in time.
+ * select, as poll doesn't work for every terminal on macOS */
+static int comes(int fd, uint32_t milliseconds) {
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        errno = EBADF;
+        return -1;
+    }
+    for (;;) {
+        fd_set set;
+        FD_ZERO(&set);
+        FD_SET(fd, &set);
+        struct timeval time = {milliseconds / 1000, (int)(milliseconds % 1000) * 1000};
+        int n = select(fd + 1, &set, NULL, NULL, &time);
+        if (n >= 0 || errno != EINTR) return n;
+    }
+}
+
+int64_t action_os_readWithin(uint32_t fd, void *to, uint64_t size, uint32_t milliseconds) {
+    int n = comes((int)fd, milliseconds);
+    if (n < 0) return -1;
+    if (n == 0) {
+        errno = ETIMEDOUT;
+        return -1;
+    }
+    return action_os_read(fd, to, size);
+}
+
 int64_t action_os_write(uint32_t fd, const void *from, uint64_t size) {
     ssize_t n;
     do n = write((int)fd, from, size); while (n < 0 && errno == EINTR);
@@ -84,6 +114,62 @@ int32_t action_os_close(uint32_t fd) { return close((int)fd); }
 int32_t action_os_remove(const char *path) { return unlink(path); }
 
 int32_t action_os_rename(const char *from, const char *to) { return rename(from, to); }
+
+/* ------------------------------------------------------------ the console */
+
+/* How the terminal was before raw mode. It is put back when the program ends,
+ * also when a signal ends it. */
+static struct termios normal_mode;
+static volatile sig_atomic_t is_raw;
+
+static void put_back(void) {
+    if (!is_raw) return;
+    is_raw = 0;
+    tcsetattr(0, TCSADRAIN, &normal_mode);
+}
+
+static void put_back_and_end(int signal_number) {
+    put_back();
+    signal(signal_number, SIG_DFL);
+    raise(signal_number);
+}
+
+/* The mode it had, 1 for raw */
+int32_t action_os_consoleMode(uint32_t mode) {
+    static int ready;
+    int had = is_raw;
+    if (mode > 1) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (!isatty(0)) {
+        errno = ENOTTY;
+        return -1;
+    }
+    if (mode == 0) put_back();
+    if (mode == 0 || had) return had;
+    if (tcgetattr(0, &normal_mode) != 0) return -1;
+    if (!ready) {
+        ready = 1;
+        atexit(put_back);
+        int ends[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
+        for (unsigned i = 0; i < sizeof ends / sizeof *ends; i++) {
+            /* One that the program itself ignores or takes stays so */
+            struct sigaction now, ours = {0};
+            sigaction(ends[i], NULL, &now);
+            ours.sa_handler = put_back_and_end;
+            if (now.sa_handler == SIG_DFL) sigaction(ends[i], &ours, NULL);
+        }
+    }
+    struct termios raw = normal_mode;
+    raw.c_lflag &= ~(tcflag_t)(ICANON | ECHO | ISIG | IEXTEN);
+    raw.c_iflag &= ~(tcflag_t)IXON;
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+    if (tcsetattr(0, TCSADRAIN, &raw) != 0) return -1;
+    is_raw = 1;
+    return 0;
+}
 
 /* -------------------------------------------------------- the directories */
 

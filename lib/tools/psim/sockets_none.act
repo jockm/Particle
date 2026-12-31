@@ -1,0 +1,17 @@
+//act:build !(llvm && (macos || linux))
+
+package psim;
+
+// Where psim has no sockets: a cluster with a UDP or frame device doesn't run
+// there. The console's input does. The same functions as in sockets_posix.act.
+
+const bool HasSockets = false;
+
+u32 openSocket(u32 _port) { return Nothing; }
+void closeSocket(u32 _socket) { }
+u32 portOf(u32 _socket) { return 0; }
+void sendTo(u32 _socket, u32 _address, u32 _port, u8 _data[]) { }
+(u32, bool) receiveFrom(u32 _socket, u8 _data[], Sender _from) { return (0, false); }
+
+// The only thing to wait for is the console, which is asked again after this.
+void waitFor(Files _files, u32 _count, u32 _milliseconds) { }

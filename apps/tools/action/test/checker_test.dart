@@ -1390,6 +1390,16 @@ void main() {
       expect(checkErrorOf('void main() { string s[8]; s.capacity = 4; }'),
           contains("'.capacity' of an array or a string cannot be changed"));
     });
+    test('A method of another type with the same name changes nothing', () {
+      const types = 'type A { u32 n; }\nvoid A.put(string t) { this.n = t.len; }\n'
+          'type B { u32 n; }\nvoid B.put(string t[]) { t[0] = 65; }\n'
+          'type C { A a; }\nvoid C.pass(string t) { this.a.put(t); }\n';
+      expect(checkErrorOf('${types}void main() { C c; c.pass("x"); A a; a.put("x"); }'), isNull);
+      expect(checkErrorOf('${types}void main() { B b; b.put("x"); }'),
+          contains("a string literal cannot be passed to 'B.put'"));
+      expect(checkErrorOf('${types}type D { B b; }\nvoid D.pass(string t) { this.b.put(t); }\n'
+          'void main() { D d; d.pass("x"); }'), contains("a string literal cannot be passed to 'D.pass'"));
+    });
     test('A heap string copied into a string stored in place is not moved', () {
       const start = 'type P { string name[8]; string own[]; }\nstring g[8];\n';
       for (final to in ['g', 'l', 'p.name', 'out']) {

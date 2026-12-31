@@ -177,6 +177,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: 1,114 programs compile to the same code as before; all tests PASS on the Mac.
 - **AT 8.1 - `psim` in Action, one core (31 Dec 2026):** `apps/action_tools/psim`, on the package `lib/tools/psim`: every instruction, the FPU, the profile. `make test-port-psim` compares it with the Dart one, also under ParticleMan.
   Key results: the same output, status and cycles on 1,996 programs here and 41 under ParticleMan; about 11 times as fast here; all tests PASS on the Mac.
+- **AT 8.2 - `psim` in Action, clusters (31 Dec 2026):** `-C` and its file, channels, `MBOX`, the ring, `CONFIG`, `NI_RESET`, shared memory, the SPI flash, `--core-stats`, `--core-idle`. In the compiler: a heap string copied into a buffer isn't moved any more.
+  Key results: the same as the Dart one on the 16 cluster files here and 500 made-up clusters, also under ParticleMan; about 6 times as fast with 5 cores; all tests PASS on the Mac.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

@@ -1,0 +1,529 @@
+package psim;
+
+// ParticleMan's Ethernet device (PM-700): on a channel of a core, the I/O core,
+// it speaks the frames of the board's MAC
+// (hdl/particleman/lib/particleman_mii_mac.dart), and plays the network that
+// the board is on. That is one host: it answers ARP for every address but the
+// board's, answers ping, and carries UDP to and from a socket of this computer.
+// It can be a DHCP server too (PM-734). On another channel there can be the
+// MDIO port, with the registers of the PHY.
+//
+// A frame is a header word, then two bytes of nothing and the frame's bytes,
+// four in a word, the first in the high bits. To the MAC the header has the
+// length. From the MAC it has the length (bits 15:0) without the check at the
+// frame's end, and how many words follow (31:16). In a frame the high byte of a
+// number comes first.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+
+const u32 Shortest = 60;                // A frame from the network
+const u32 Longest = 1514;
+const u32 MostPayload = 1472;           // Of a datagram in one
+const u32 EtherSize = 14;
+const u32 IpSize = 20;
+const u32 PhyAddress = 1;
+
+const u32 TypeArp = 0x0806;
+const u32 TypeIp = 0x0800;
+const u32 ProtocolPing = 1;
+const u32 ProtocolUdp = 17;
+
+const u8 EVERYONE[6] = {255, 255, 255, 255, 255, 255};
+const u8 NO_ADDRESS[4] = {0, 0, 0, 0};
+
+/// Who a datagram goes back to: the board's port, and the address that it wrote
+/// to, for each port that it last wrote to.
+pub type Peer {
+    u32 port;
+    u32 boardPort;
+    u8 address[4];
+}
+
+/// An address that the DHCP server gives.
+pub type Lease { u8 address[4]; }
+
+pub type FrameDevice {
+    Link;
+    u8 mac[6];                          // The host's
+    u8 ip[4];
+    u32 pings;                          // To send to the board, once it has an address
+    u32 pingsSent;
+
+    Lease leases[];                     // One after the other; none: no DHCP
+    u32 leaseTime;                      // In seconds
+    u32 lost[];                         // Which messages of the board get lost, from 1
+    u32 leaseAt;
+    u32 renewed;                        // How often this one was
+    u32 seen;
+
+    u8 boardMac[6];
+    u8 boardIp[4];
+    bool hasMac;
+    bool hasIp;
+    Peer peers[];
+    u32 lastBoardPort;
+
+    u8 frame[1600];                     // The one that is made
+    u32 size;
+    u32 phy[32];                        // The PHY's registers
+    u32 phyRead;
+}
+
+pub void FrameDevice.destroy() {
+    if (this.leases.exists()) this.leases.destroyArray();
+    if (this.lost.exists()) this.lost.destroyArray();
+    if (this.peers.exists()) this.peers.destroyArray();
+    this.Link.destroy();
+}
+
+// A Marvell PHY with its link up.
+void FrameDevice.start() {
+    this.phy[0] = 0x1140;               // It finds the speed by itself, full duplex
+    this.phy[1] = 0x796D;               // The link is up
+    this.phy[2] = 0x0141;               // Whose it is
+    this.phy[3] = 0x0CC2;
+    this.phy[9] = 0x0300;               // It offers 1000BASE-T
+    this.peers = Peer.createArray(0);
+}
+
+pub bool FrameDevice.open(Machine m) {
+    if (!this.openSocket(m)) return false;
+    m.out.put($"[SIM] {this.name}: frame device on channel {this.channel}, the host ");
+    putAddress(m, this.ip);
+    m.out.put(" (");
+    putMac(m, this.mac);
+    m.out.put($"), 127.0.0.1:{this.port}\n");
+    return this.writePort(m);
+}
+
+pub u32 FrameDevice.handle() { return this.socket; }
+pub bool FrameDevice.deliver(Machine m) { return this.waiting.moveTo(m.cores[this.core].queues[this.channel]); }
+
+void putAddress(Machine m, u8 ip[]) {
+    for (u32 i : 0..ip.len) {
+        if (i != 0) m.out.put(".");
+        m.out.put($"{ip[i]}");
+    }
+}
+
+void putMac(Machine m, u8 mac[]) {
+    for (u32 i : 0..mac.len) {
+        if (i != 0) m.out.put(":");
+        m.out.put($"{mac[i]:x2}");
+    }
+}
+
+bool same(u8 a[], u8 b[]) {
+    if (a.len != b.len) return false;
+    for (u32 i : 0..a.len) {
+        if (a[i] != b[i]) return false;
+    }
+    return true;
+}
+
+void copy(u8 to[], u8 from[]) {
+    for (u32 i : 0..from.len) to[i] = from[i];
+}
+
+u32 half(u8 bytes[], u32 at) { return u32(bytes[at]) << 8 | bytes[at + 1]; }
+
+void putHalf(u8 bytes[], u32 at, u32 value) {
+    bytes[at] = value >> 8;
+    bytes[at + 1] = value;
+}
+
+// The sum that IP and ping have, over the bytes.
+u32 checksum(u8 bytes[]) {
+    u32 sum = 0;
+    for (u32 i : 0..bytes.len: 2) {
+        sum += u32(bytes[i]) << 8;
+        if (i + 1 < bytes.len) sum += bytes[i + 1];
+    }
+    while (sum > 0xFFFF) sum = (sum & 0xFFFF) + (sum >> 16);
+    return ~sum & 0xFFFF;
+}
+
+// Ethernet's check at the end of a frame.
+u32 crc32(u8 bytes[]) {
+    u32 c = 0xFFFFFFFF;
+    for (u8 b : bytes) {
+        c ^= b;
+        for (u32 _k : 0..8) {
+            u32 low = c & 1;
+            c >>= 1;
+            if (low != 0) c ^= 0xEDB88320;
+        }
+    }
+    return ~c;
+}
+
+// --------------------------------------------------------------- the PHY
+
+// A word to the MDIO port: what to do (bits 31:30: 1 writes, 2 reads), the PHY
+// (29:25), the register (24:20) and what to write. A PHY that isn't there reads
+// as 0xFFFF.
+void FrameDevice.command(Machine m, u32 word) {
+    u32 what = word >> 30;
+    u32 phy = word >> 25 & 31;
+    u32 register = word >> 20 & 31;
+    if (what == 2) {
+        this.phyRead = 0xFFFF;
+        if (phy == PhyAddress) this.phyRead = this.phy[register];
+    } else if (what == 1 && phy == PhyAddress) {
+        this.phy[register] = word & 0xFFFF;
+        if (register == 0) this.phy[0] &= 0x7FFF;       // A reset is done at once
+        m.out.put($"[SIM] {this.name}: MDIO write: PHY {phy}, register {register} = 0x{word & 0xFFFF:x4}\n");
+    }
+}
+
+pub u32 FrameDevice.status(u32 _port) { return this.phyRead; }
+
+// ------------------------------------------------- frames from the board
+
+// A word that the core writes: to the MDIO port (1), or of a frame, whose last
+// word sends it.
+pub void FrameDevice.write(Machine m, u32 port, u32 word) {
+    if (port == 1) {
+        this.command(m, word);
+        return;
+    }
+    this.out.add(word);
+    u32 size = this.out.items[0] & 0xFFFF;
+    if (this.out.end < 1 + (size + 5) / 4) return;
+    if (size < EtherSize || size > Longest) {
+        this.out.clear();
+        if (this.warns(m, 0)) m.out.put($"a frame of {size} bytes from the board (14 to 1,514 are sent); it was dropped\n");
+        return;
+    }
+    u8 frame[Longest];
+    for (u32 i : 2..size + 2) frame[i - 2] = this.out.items[1 + i / 4] >> 24 - i % 4 * 8;
+    this.out.clear();
+    u32 kind = half(frame, 12);
+    if (kind == TypeArp && size >= 42) this.takeArp(m, frame[..size]);
+    else if (kind == TypeIp && size >= 34) this.takeIp(m, frame[..size]);
+    m.arriving = true;
+}
+
+// Remembers the board's addresses, and says when its MAC address is a new one.
+void FrameDevice.learn(Machine m, u8 mac[], u8 ip[]) {
+    if (!this.hasMac || !same(this.boardMac, mac)) {
+        m.out.put($"[SIM] {this.name}: the board's MAC address is ");
+        putMac(m, mac);
+        m.out.put("\n");
+    }
+    copy(this.boardMac, mac);
+    this.hasMac = true;
+    bool first = !this.hasIp;
+    if (same(ip, NO_ADDRESS)) return;
+    copy(this.boardIp, ip);
+    this.hasIp = true;
+    if (first) this.ping(m);
+}
+
+// Every address but the board's own is the host.
+void FrameDevice.takeArp(Machine m, u8 f[]) {
+    this.learn(m, f[6..12], f[28..32]);
+    if (half(f, 20) != 1 || same(f[38..42], f[28..32])) return;
+    this.begin(f[6..12], TypeArp);
+    const u8 START[8] = {0, 1, 8, 0, 6, 4, 0, 2};
+    this.put(START);
+    this.put(this.mac);
+    this.put(f[38..42]);
+    this.put(f[6..12]);
+    this.put(f[28..32]);
+    this.send();
+}
+
+void FrameDevice.takeIp(Machine m, u8 f[]) {
+    u32 body = EtherSize + (f[14] & 15) * 4;
+    if (f[14] >> 4 != 4 || body < EtherSize + IpSize || f.len < body) return;
+    if (checksum(f[14..body]) != 0) {
+        if (this.warns(m, 1)) m.out.put("an IP header with a bad checksum from the board; it was dropped\n");
+        return;
+    }
+    if (!same(f[26..30], NO_ADDRESS)) this.learn(m, f[6..12], f[26..30]);
+    u32 end = EtherSize + half(f, 16);
+    if (end < body) end = body;
+    if (end > f.len) end = f.len;
+    if (end - body < 8) return;
+    if (f[23] == ProtocolUdp) this.takeUdp(m, f, body, end);
+    else if (f[23] == ProtocolPing) this.takePing(m, f, body, end);
+}
+
+void FrameDevice.takeUdp(Machine m, u8 f[], u32 at, u32 end) {
+    u32 from = half(f, at);
+    u32 to = half(f, at + 2);
+    u32 size = half(f, at + 4);
+    if (size < 8) size = 8;
+    if (at + size < end) end = at + size;
+    if (to == 67) {
+        if (this.leases.exists() && this.leases.len != 0) this.takeDhcp(m, f[at + 8..end], f[6..12]);
+        return;
+    }
+    this.lastBoardPort = from;
+    u32 i = this.peer(to);
+    if (i == Nothing) {
+        i = this.peers.len;
+        this.peers.resize(i + 1);
+        this.peers[i].port = to;
+    }
+    this.peers[i].boardPort = from;
+    // The host, and what is for all, is this computer; any other is itself
+    if (same(f[30..34], this.ip) || f[33] == 255) {
+        copy(this.peers[i].address, this.ip);
+        sendTo(this.socket, Loopback, to, f[at + 8..end]);
+        return;
+    }
+    copy(this.peers[i].address, f[30..34]);
+    sendTo(this.socket, f[30] | u32(f[31]) << 8 | u32(f[32]) << 16 | u32(f[33]) << 24, to, f[at + 8..end]);
+}
+
+// The place in peers of a port, or Nothing.
+u32 FrameDevice.peer(u32 port) {
+    for (u32 i : 0..this.peers.len) {
+        if (this.peers[i].port == port) return i;
+    }
+    return Nothing;
+}
+
+void FrameDevice.takePing(Machine m, u8 f[], u32 at, u32 end) {
+    if (f[at] == 8 && same(f[30..34], this.ip)) {
+        // It asks the host: the same back, as an answer
+        this.beginIp(f[6..12], this.ip, f[26..30], ProtocolPing);
+        u32 start = this.size;
+        this.put(f[at..end]);
+        this.frame[start] = 0;
+        this.sumAt(start + 2, start);
+        this.sendIp();
+    } else if (f[at] == 0) {
+        m.out.put($"[SIM] {this.name}: ping reply from ");
+        putAddress(m, f[26..30]);
+        m.out.put($", seq {half(f, at + 6)}\n");
+        this.ping(m);
+    }
+}
+
+// Asks the board, when there are pings left to send.
+void FrameDevice.ping(Machine m) {
+    if (!this.hasIp || this.pingsSent >= this.pings) return;
+    this.pingsSent++;
+    this.beginIp(this.boardMac, this.ip, this.boardIp, ProtocolPing);
+    u32 start = this.size;
+    u8 text[32] = {8, 0, 0, 0, 0x50, 0x4D};
+    putHalf(text, 6, this.pingsSent);
+    for (u32 i : 0..24) text[8 + i] = 0x40 + i;
+    this.put(text);
+    this.sumAt(start + 2, start);
+    this.sendIp();
+}
+
+// ------------------------------------------------------------------ DHCP
+
+// Where option wanted of a message is: its first byte and its length, or 0. When it is
+// there twice, the last one counts.
+(u32, u32) optionOf(u8 message[], u32 wanted) {
+    u32 at = 0;
+    u32 size = 0;
+    u32 i = 240;
+    while (i < message.len && message[i] != 255) {
+        if (message[i] == 0) {
+            i++;
+            continue;
+        }
+        if (i + 1 >= message.len || i + 2 + message[i + 1] > message.len) break;
+        if (message[i] == wanted) {
+            at = i + 2;
+            size = message[i + 1];
+        }
+        i += 2 + u32(message[i + 1]);
+    }
+    return (at, size);
+}
+
+// Starts a line about DHCP.
+void FrameDevice.tell(Machine m, string what) { m.out.put($"[SIM] {this.name}: DHCP: {what}"); }
+
+// A DISCOVER or a REQUEST. Each address is renewed once. Asked for the second
+// time, it is refused, and the next one offered; the last one is kept.
+void FrameDevice.takeDhcp(Machine m, u8 message[], u8 mac[]) {
+    if (message.len < 241 || message[0] != 1) return;
+    this.seen++;
+    if (this.lost.exists()) {
+        for (u32 n : this.lost) {
+            if (n != this.seen) continue;
+            this.tell(m, "message ");
+            m.out.put($"{n} lost\n");
+            return;
+        }
+    }
+    (u32 kindAt, u32 kindSize) = optionOf(message, 53);
+    if (kindSize == 0) return;
+    u32 kind = message[kindAt];
+    if (kind != 1 && kind != 3) return;
+    bool renewal = !same(message[12..16], NO_ADDRESS);
+    if (kind == 1) {
+        this.tell(m, "DISCOVER, ");
+        putAddress(m, this.leases[this.leaseAt].address);
+        m.out.put(" offered\n");
+        this.answerDhcp(message, mac, 2, this.leaseAt);
+        return;
+    }
+    (u32 at, u32 size) = optionOf(message, 50);
+    if (renewal) {
+        at = 12;
+        size = 4;
+    }
+    u32 given = this.leaseAt;
+    bool last = given == this.leases.len - 1;
+    bool refused = !same(message[at..at + size], this.leases[given].address) || renewal && this.renewed != 0 && !last;
+    this.tell(m, "REQUEST");
+    if (refused) {
+        if (!last) this.leaseAt++;
+        this.renewed = 0;
+        m.out.put(" for ");
+        putAddress(m, message[at..at + size]);
+        m.out.put(" refused\n");
+        this.answerDhcp(message, mac, 6, given);
+        return;
+    }
+    if (renewal) this.renewed++;
+    m.out.put(", ");
+    putAddress(m, this.leases[given].address);
+    if (renewal) m.out.put(" renewed");
+    else m.out.put(" given");
+    m.out.put($" for {this.leaseTime} s\n");
+    this.answerDhcp(message, mac, 5, given);
+}
+
+// The answer: an OFFER (2), an ACK (5), or a NAK (6), which is for all.
+void FrameDevice.answerDhcp(u8 message[], u8 mac[], u32 answer, u32 lease) {
+    u8 r[300] = {2, 1, 6, 0};
+    copy(r[4..8], message[4..8]);
+    if (answer == 5) copy(r[12..16], message[12..16]);
+    if (answer != 6) copy(r[16..20], this.leases[lease].address);
+    copy(r[20..24], this.ip);
+    copy(r[28..44], message[28..44]);
+    const u8 MAGIC[4] = {0x63, 0x82, 0x53, 0x63};
+    copy(r[236..240], MAGIC);
+    u8 options[42] = {53, 1, 0, 54, 4, 0, 0, 0, 0, 255};
+    u32 size = 10;
+    options[2] = answer;
+    copy(options[5..9], this.ip);
+    if (answer != 6) {
+        // The time, the mask, the router, and two name servers
+        const u8 MORE[28] = {51, 4, 0, 0, 0, 0, 1, 4, 255, 255, 255, 0, 3, 4, 0, 0, 0, 0, 6, 8, 0, 0, 0, 0, 8, 8, 8, 8};
+        copy(options[9..37], MORE);
+        for (u32 i : 0..4) options[11 + i] = this.leaseTime >> 24 - i * 8;
+        copy(options[23..27], this.ip);
+        copy(options[29..33], this.ip);
+        options[37] = 255;
+        size = 38;
+    }
+    copy(r[240..240 + size], options[..size]);
+    if (answer == 6) this.sendUdp(EVERYONE, this.ip, EVERYONE[..4], 67, 68, r);
+    else this.sendUdp(mac, this.ip, this.leases[lease].address, 67, 68, r);
+}
+
+// --------------------------------------------------- frames for the board
+
+// The datagrams that have come to the socket.
+pub void FrameDevice.receive(Machine m) {
+    u8 data[4096];
+    Sender from;
+    while (true) {
+        (u32 n, bool some) = receiveFrom(this.socket, data, from);
+        if (!some) return;
+        if (n > MostPayload) {
+            if (this.warns(m, 2)) {
+                m.out.put($"a datagram of {n} bytes from 127.0.0.1:{from.port} is longer than a frame holds; it was dropped\n");
+            }
+            continue;
+        }
+        u8 mac[6];
+        copy(mac, EVERYONE);
+        if (this.hasMac) copy(mac, this.boardMac);
+        u8 ip[4];
+        copy(ip, EVERYONE[..4]);
+        if (this.hasIp) copy(ip, this.boardIp);
+        u32 to = this.lastBoardPort;
+        if (to == 0) to = this.port;
+        u8 sender[4];
+        copy(sender, this.ip);
+        u32 i = this.peer(from.port);
+        if (i != Nothing) {
+            to = this.peers[i].boardPort;
+            copy(sender, this.peers[i].address);
+        }
+        this.sendUdp(mac, sender, ip, from.port, to, data[..n]);
+    }
+}
+
+void FrameDevice.put(u8 bytes[]) {
+    copy(this.frame[this.size..this.size + bytes.len], bytes);
+    this.size += bytes.len;
+}
+
+// Starts a frame for the board.
+void FrameDevice.begin(u8 mac[], u32 kind) {
+    this.size = 0;
+    this.put(mac);
+    this.put(this.mac);
+    putHalf(this.frame, 12, kind);
+    this.size = EtherSize;
+}
+
+// And one with an IP header; what it carries comes next, then sendIp.
+void FrameDevice.beginIp(u8 mac[], u8 from[], u8 to[], u32 protocol) {
+    this.begin(mac, TypeIp);
+    u8 header[12] = {0x45, 0, 0, 0, 0, 0, 0x40, 0, 64, 0, 0, 0};
+    header[9] = protocol;
+    this.put(header);
+    this.put(from);
+    this.put(to);
+}
+
+// Puts the sum of what is from start on at a place there.
+void FrameDevice.sumAt(u32 at, u32 start) {
+    putHalf(this.frame, at, 0);
+    putHalf(this.frame, at, checksum(this.frame[start..this.size]));
+}
+
+void FrameDevice.sendIp() {
+    putHalf(this.frame, EtherSize + 2, this.size - EtherSize);
+    putHalf(this.frame, EtherSize + 10, checksum(this.frame[EtherSize..EtherSize + IpSize]));
+    this.send();
+}
+
+void FrameDevice.sendUdp(u8 mac[], u8 from[], u8 to[], u32 fromPort, u32 toPort, u8 data[]) {
+    this.beginIp(mac, from, to, ProtocolUdp);
+    u8 header[8];
+    putHalf(header, 0, fromPort);
+    putHalf(header, 2, toPort);
+    putHalf(header, 4, 8 + data.len);
+    this.put(header);
+    this.put(data);
+    this.sendIp();
+}
+
+// Queues the frame, made as long as it must be, with its check at the end.
+void FrameDevice.send() {
+    while (this.size < Shortest) {
+        this.frame[this.size] = 0;
+        this.size++;
+    }
+    u32 check = crc32(this.frame[..this.size]);
+    u32 length = this.size;
+    for (u32 i : 0..4) this.frame[this.size + i] = check >> i * 8;
+    this.size += 4;
+    u32 words = (this.size + 2 + 3) / 4;
+    this.waiting.add(length | words << 16);
+    for (u32 w : 0..words) {
+        u32 word = 0;
+        for (u32 k : 0..4) {
+            u32 at = w * 4 + k;             // Two bytes of nothing come first
+            word <<= 8;
+            if (at >= 2 && at - 2 < this.size) word |= this.frame[at - 2];
+        }
+        this.waiting.add(word);
+    }
+}

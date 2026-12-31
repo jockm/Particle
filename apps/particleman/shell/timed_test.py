@@ -99,7 +99,9 @@ def main(argv):
         at = i + len(w)
     print(text[begin:at])
     for ms in re.findall(r"it took (\d+)", text):
-        if int(ms) < 500:                       # On the host's clock, so longer in psim
+        # On the host's clock: longer in a slow psim. The one in Action keeps to
+        # the cores' 25 MHz, but a wait can end with a tick that has begun
+        if int(ms) < 400:
             print(f"[FAIL] the wait of 500 ms took {ms}")
             return 1
     return 0

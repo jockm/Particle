@@ -1,0 +1,40 @@
+//act:build llvm && (macos || linux)
+
+package psim;
+
+// The UDP sockets of the devices, on macOS and Linux (sockets_posix.c).
+
+extern s32 action_psim_open(u32 port);
+extern void action_psim_close(u32 socket);
+extern u32 action_psim_port(u32 socket);
+extern void action_psim_send(u32 socket, u32 address, u32 port, string data, u32 size);
+extern s32 action_psim_receive(u32 socket, string data, u32 size, Sender from);
+extern void action_psim_wait(Files files, u32 count, u32 milliseconds);
+
+const bool HasSockets = true;
+
+// A socket on 127.0.0.1 and port, or any free one for 0; Nothing when that
+// doesn't work.
+u32 openSocket(u32 port) {
+    s32 s = action_psim_open(port);
+    if (s < 0) return Nothing;
+    return s;
+}
+
+void closeSocket(u32 socket) { action_psim_close(socket); }
+
+u32 portOf(u32 socket) { return action_psim_port(socket); }
+
+// Sends data to an address, whose first byte is its lowest.
+void sendTo(u32 socket, u32 address, u32 port, u8 data[]) { action_psim_send(socket, address, port, data, data.len); }
+
+// Puts a datagram that has come in data: its size, or false when there is none.
+// from gets the address and the port of its sender.
+(u32, bool) receiveFrom(u32 socket, u8 data[], Sender from) {
+    s32 n = action_psim_receive(socket, data, data.len, from);
+    if (n < 0) return (0, false);
+    return (n, true);
+}
+
+// Waits until something comes on one of the first count files, or for so long.
+void waitFor(Files files, u32 count, u32 milliseconds) { action_psim_wait(files, count, milliseconds); }

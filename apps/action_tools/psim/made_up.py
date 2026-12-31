@@ -417,4 +417,15 @@ def wrong_clusters(good):
              change(lambda f: (f.update({"topology": "ring"}), [c.update({"fifo_connections": {"tx": [
                  {"channel": 1, "target_core": 0}]}}) for c in f["cores"]])),
              change(lambda f: [c.update({"id": c["id"] + 3}) for c in f["cores"]] and f.update({"ni_reset": True}))]
+    udp = {"channel": 2}
+    for name in ("udp_device", "frame_device"):
+        files += [core(name, 1), core(name, {}), core(name, {"channel": 4}), core(name, {"channel": "x"}), core(name, udp | {"port": "x"}),
+                  change(lambda f, name=name: f["cores"][1].update({name: {"channel": 0}, "console_input": True}))]
+    files += [core("udp_device", udp | {"dest_core": "x"}), core("frame_device", udp | {"mdio_channel": 2}),
+              core("frame_device", udp | {"mdio_channel": 5}), core("frame_device", udp | {"pings": "x"}),
+              core("frame_device", udp | {"dhcp_lose": ["x"]}), core("frame_device", udp | {"host_ip": "1.2.3"}),
+              core("frame_device", udp | {"host_ip": "1.2.3.256"}), core("frame_device", udp | {"host_mac": "1:2:3"}),
+              change(lambda f: f["cores"][1].update({"udp_device": udp, "frame_device": udp})),
+              change(lambda f: f["cores"][1].update({"udp_device": udp, "spi_flash": udp})),
+              core("console_input", 1), change(lambda f: [c.update({"console_input": True}) for c in f["cores"]])]
     return files + [json.dumps(good)]

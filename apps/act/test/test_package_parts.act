@@ -1,0 +1,16 @@
+// test_package_parts: a part of a type, `this.Part`, in a package and outside
+// (AT 8.3). Passes with trap(0); fails with trap(15).
+package main;
+
+import "github.com/jockm/Particle/apps/act/packages/steps";
+import "github.com/jockm/Particle/apps/act/packages/tables";
+
+void main() {
+    tables.Row r = tables.Row.create(count: 2);
+    r.name = "seven";
+    if (r.letters() != 5 || r.Named.name.len != 5) trap(15);
+    u32 before = steps.count;
+    r.destroy();
+    if (steps.count != before + 1) trap(15);
+    trap(0);
+}

@@ -2019,6 +2019,7 @@ void main() {
 |---|---|
 | `(os.File f, Err e) = os.open(path, flags)` | Opens a file. `flags` is `os.Read`, `os.Write` or both, and with them `os.Create`, `os.Truncate` or `os.Append`, added together. |
 | `f.read(buf)`, `f.write(buf)` | `(u32, Err)`: how many bytes were read (0 at the end) or written, which may be fewer than there are. |
+| `f.readWithin(buf, milliseconds)` | As `read`, but it waits at most so long, or not at all with 0. The error is a `TimedOut` when nothing came. For the console, a pipe or a connection; a file never waits. |
 | `f.seek(position)` | `(u32, Err)`: goes on at a place in the file. |
 | `f.close()`, `f.destroy()` | `close` says whether it worked. `destroy` closes the file if it is open, and frees it. |
 | `os.std(os.StdOut)` | The program's own files: `StdIn`, `StdOut`, `StdErr`. |
@@ -2028,10 +2029,12 @@ void main() {
 | `os.currentDir(out)`, `os.changeDir(path)` | The current directory. |
 | `os.argCount()`, `os.arg(i, out)`, `os.getEnv(name, out)` | The arguments (0 is the program's name) and the environment. `getEnv` gives `(bool, Err)`: whether it is set. |
 | `os.run(program, args)` | `(u32, Err)`: runs a program, waits, and gives its exit status. `os.runWith(program, args, in, out, errors)` gives it other files for its input, its output and its messages. |
+| `os.consoleMode(mode)` | `(u32, Err)`: how the console gives its keys, and how it did before. `os.ConsoleNormal`: a line at a time, shown as it is typed. `os.ConsoleRaw`: each key as it is typed, not shown, Ctrl-C (3) among them. When the program ends, the console is as it was. |
 | `os.now()`, `os.exit(status)` | `(u32, u32)`: seconds since 1970 and milliseconds. Ends the program. |
 
 - **The errors** are kinds that embed `os.OsErr`, whose `code` is the system's own number: `NotFound`, `Exists`, `NotEmpty`, `Denied`, `NoSpace`, `NoMemory`, `InUse`, `Unsupported`, `Interrupted`, `TimedOut`, `BadArgument`, `IsDirectory` (a `BadArgument`), `ReadOnly` (a `Denied`), `TooLong` and `Failed`. A text that doesn't fit in the string it is for is a `TooLong`.
 - **Sizes and positions are `u32`**: files up to 4 GB.
+- **`consoleMode`** gives an `Unsupported` when the program's input is no terminal, on macOS and Linux. On ParticleMan, `Ctrl-\` stops the program in raw mode too, and a `readWithin` can take up to 100 ms longer than asked.
 - **On bare Particle** (without an operating system) only the console works: `StdIn`, `StdOut` and `StdErr` are FIFO 0. Everything else gives `os.Unsupported`, so a program that uses these packages compiles there, and `now` is 0.
 - **On ParticleMan** `run` takes a path, or a name without a `/`, which is `/boot/prog/<name>.prg`. More kinds of errors, each a `Failed`, are there only: `NoAnswer`, `NoWorker`, `BadProgram`, `NotRunning`, `NoChannel`, `PipeClosed` and `NoConnection`; `os.fromCode(code)` makes the error for a number of the kernel or of a driver, and `os.codeOf(e)` gives the number.
 - **`rename`** replaces a file that has the new name. On ParticleMan, not when the two names differ only in upper and lower case.

@@ -67,7 +67,10 @@ extension _ReadOnlyParams on Checker {
   bool _calleeWrites(CallNode call, int j) {
     final n = call.name;
     if (isMethodCall(n)) {
-      // The receiver's type is not known here: any method of that name
+      final known = _writtenParams[_methodCallees[call]];
+      if (known != null) return known.contains(j);
+      // An interface's, or one whose value's type isn't known here: any
+      // method of that name
       final m = methodOfCall(n);
       for (final e in _writtenParams.entries) {
         if (e.key.endsWith('.$m') && e.value.contains(j)) return true;

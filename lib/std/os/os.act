@@ -97,6 +97,12 @@ pub const u32 StdErr = 2;
 
 const u32 NoHandle = 0xFFFFFFFF;
 
+/// How the console gives its keys (consoleMode). Normal: a line at a time, and
+/// shown as it is typed. Raw: each key as it is typed, and not shown, Ctrl-C (3)
+/// among them.
+pub const u32 ConsoleNormal = 0;
+pub const u32 ConsoleRaw = 1;
+
 /// An open file, from open or std. destroy closes it.
 pub type File { u32 handle; }
 

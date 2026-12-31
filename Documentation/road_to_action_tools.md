@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-789. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-790. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-788 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), 7 and 7b (31 December 2026) are done. Phase 8, `psim`, is being built. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -449,7 +449,7 @@ ParticleMan's own packages (`term`, `text`, `pager`, `roff`) stay where they are
 * A `File` and a `Dir` are on the heap (AT-766), since a function can't return a record that is on the stack.
 * `run` has no `flags`, and waits. `runWith` also takes the files for the program's input, output and messages. **To come:** flags for `run`, and more in other places of the API (the user's wish, 29 December 2026; the last line of the road in ROADMAP.md).
 * `Dir.next` gives the name only; `stat` gives the rest.
-* The console mode waits for the first tool that needs it (`psim`, phase 8).
+* The console mode, `os.consoleMode`, and reads with a time limit, `File.readWithin`, came with the first tool that needed them (`psim`, AT 8.3). Their names are those of the `particleman` package. The Windows `os`, which is in `main` only, doesn't have them yet.
 
 The sketch of `os`:
 
@@ -585,12 +585,12 @@ It is built in four steps, as the Dart one has 6,001 lines now, with the FPU and
 |---|---|
 | AT 8.1 | One core: every instruction, the FPU, and the options for one program. **Built** (31 December 2026) |
 | AT 8.2 | Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats`, `--core-idle`. **Built** (31 December 2026) |
-| AT 8.3 | The computer's side: raw keys, the UDP and frame devices. Then the ParticleMan tests can run in it |
+| AT 8.3 | The computer's side: raw keys, the UDP and frame devices. Then the ParticleMan tests can run in it. **Built** (31 December 2026) |
 | AT 8.4 | The debugger, p4db |
 
 **AT 8.1:**
 
-* **Where it is:** the program is `apps/action_tools/psim`, the simulator the package `lib/tools/psim`: `core.act` has the instructions, `fpu.act` the FPU's arithmetic in whole numbers of 64 bits. `--console-input` and `-d` say that they aren't there yet.
+* **Where it is:** the program is `apps/action_tools/psim`, the simulator the package `lib/tools/psim`: `core.act` has the instructions, `fpu.act` the FPU's arithmetic in whole numbers of 64 bits. `-d` says that it isn't there yet.
 * **Checked:** `make test-port-psim` compares what both say, their exit status, the cycles, and the cycles at each instruction. It does so for what the compiler makes of `apps/act`, `apps/act/test` and `apps/bench`, the core's ISA tests, and 1,650 made-up programs, which write all that the core holds at their end. All is the same: 321 million cycles. While it was built, 12,000 programs of random instructions and 900,000 results of the FPU were compared as well. `make test-port-psim-particleman` runs it under ParticleMan, itself in psim, on 41 programs.
 * **One difference, on purpose:** the Dart one writes a console byte from 128 on as two bytes (UTF-8), so a text in UTF-8 comes out wrong. The Action one writes the byte.
 * **Speed:** on the computer that built it, 310 million instructions a second; the Dart one does 28 million. The program must be built with `-O2` for that: `llbuild` alone doesn't optimise, and gives 48 million. On ParticleMan the program is 78 KB.
@@ -602,6 +602,16 @@ It is built in four steps, as the Dart one has 6,001 lines now, with the FPU and
 * **One more difference:** when a ring loses a credit, which only a wrong `CONFIG` or a channel with two uses does, the Dart one ends with an exception (status 255). The Action one gives a message and status 16.
 * **Speed:** about 6 times as fast as the Dart one, with 5 cores.
 * **What it showed that was wrong in the compiler,** fixed in the same step: a heap string that was copied into a buffer (`string s[16]; s = text;`) counted as moved, so it couldn't be used or destroyed any more.
+
+**AT 8.3:**
+
+* **Where it is:** `console.act`, `udp.act` and `frames.act`, on `sockets_posix.act` and `sockets_posix.c` for macOS and Linux. Elsewhere, `sockets_none.act` says that there are no sockets, so on ParticleMan the devices aren't there, and the console's input is.
+* **Checked:** `make test-port-psim` runs ParticleMan's tests of the devices in the Action one (`test-particleman-psim`), compares both with keys at a terminal, and with 30 more mistakes in a cluster file. The whole of `test-particleman` passes in it.
+* **Any test can use it:** `make test-particleman PSIM=build/action_tools/psim`. The Dart one stays what the tests use otherwise.
+* **Speed:** 13 of ParticleMan's test targets take 895 s in it, and 1,741 s in the Dart one, on the computer that built it. Checking 99 files with `pasm_lint` under ParticleMan takes 42 s, and 219 s.
+* **It keeps to the clock:** with a UDP or frame device, the cores never run ahead of their `clock_khz` in real time. The Action one could: it does more than 25 MHz with ParticleMan's 5 cores. Then ThinServer's answers would come too late for the kernel, which counts in the cores' time. A cluster without such a device, and a program alone, run as fast as they can.
+* **Two tests changed** that counted on a psim slower than the board: `timed_test.py` and `async_test.py`.
+* **What it showed that was wrong in the compiler,** fixed in the same step: a method that changes its parameter made the compiler refuse a string literal in calls of other types' methods with the same name; and in a package, `this.Part.destroy()` for an embedded type `Part` was an error.
 
 The plan, before it was built: 3,631 lines. The core (decode, execute, traps, FIFOs, MBOX, `CONFIG`) is plain integer work, and the port is direct, with `u64` (4.7) for the high halves of products. The rest is the platform:
 
@@ -881,4 +891,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-787 | (31 December 2026) An interface can have methods with a body, written after it. Two interfaces with the same methods and fields can stand in for each other |
 | AT-788 | (31 December 2026) What a method gives back, when that is `this`, can be used at once, and not kept or destroyed |
 
-No questions are open.
+**Open:**
+
+* **AT-789:** which psim ParticleMan's tests use, when nothing else is said: the Dart one, as now, or the one in Action (7.3).
