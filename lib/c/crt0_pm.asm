@@ -50,7 +50,10 @@ _pm_entry:
 
 ; int pm_os_call(int call, int a2, int a3, int a4)
 ; Invokes TRAP 1 with R1=call, R2=a2, R3=a3, R4=a4; returns R1.
+; Saves R14 because TRAP 1 overwrites R14 with the trap return PC.
 .align 4
 pm_os_call:
+    ST32    (--R15), R14
     TRAP    1
+    LD32    R14, (R15++)
     RRET

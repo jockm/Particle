@@ -79,8 +79,14 @@ test-cross: ll2pasm pasm psim
 	echo "==> [PASS] All Phase 1 cross-compile tests passed."
 	@$(DOT_CLEAN_CMD)
 
-test-cross-pm: llpbuild ll2pasm pasm
-	@mkdir -p $(CROSS_BUILD_DIR)
+test-cross-pm: llpbuild ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR) $(PM_BUILD_DIR)
 	@$(LLPBUILD_BIN) -v --type program tests/cross/pm_hello.c -o $(CROSS_BUILD_DIR)/pm_hello.prg
-	@echo "==> [PASS] Phase 2 ParticleMan C image built and verified (pm_hello.prg)."
+	@$(PASM_BIN) $(PM_STUB_SRC) -I . -o $(PM_STUB_BIN)
+	@out=$$($(PSIM) --no-exit-on-reset --load "$(CROSS_BUILD_DIR)/pm_hello.prg@$(PM_PROGRAM_BASE)" $(PM_STUB_BIN) 2>&1); rc=$$?; \
+	echo "$$out"; \
+	if [ $$rc -ne 0 ]; then \
+		echo "[FAIL] pm_hello.prg exited with rc=$$rc"; exit 1; \
+	fi
+	@echo "==> [PASS] Phase 2 ParticleMan C program built, sealed, and ran in worker_stub."
 	@$(DOT_CLEAN_CMD)

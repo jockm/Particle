@@ -889,7 +889,18 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         if (line[at] == ')') break;
         at = skipTypeAndAttrs(line, at, szArr);
         if (argCount < MaxArgs) {
-            at = readOperand(line, at, argOps[argCount]);
+            if (startsWithAt(line, at, "ptrtoint")) {
+                string pkw[32];
+                at = readToken(line, at, pkw); // ptrtoint
+                at = skipSpaces(line, at);
+                if (line[at] == '(') at++;
+                at = skipTypeAndAttrs(line, at, szArr);
+                at = readOperand(line, at, argOps[argCount]);
+                while (line[at] != 0 && line[at] != ')') at++;
+                if (line[at] == ')') at++;
+            } else {
+                at = readOperand(line, at, argOps[argCount]);
+            }
             argCount++;
         } else {
             string discard[MaxName];
