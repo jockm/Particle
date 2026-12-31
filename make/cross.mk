@@ -17,7 +17,7 @@ LL2PASM_DIR      := apps/tools/ll2pasm
 LL2PASM_BIN      := $(TOOL_BIN_DIR)/ll2pasm$(EXEEXT)
 LL2PASM_SRCS     := $(filter-out %/._%,$(wildcard $(LL2PASM_DIR)/*.act))
 
-.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32 test-cross-printf test-cross-pic test-cross-lib
+.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32 test-cross-printf test-cross-pic test-cross-lib test-cross-heap test-cross-basic
 
 cross-help:
 	@echo "Cross-compiler targets (make/cross.mk):"
@@ -228,4 +228,49 @@ test-cross-lib: ll2pasm pasm psim
 		fi; \
 	done
 	@echo "==> [PASS] Phase 6 PIC library/driver dispatch table test passed."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-heap: ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -O1 -I lib/c/include -S -emit-llvm tests/cross/heap_table_test.c -o $(CROSS_BUILD_DIR)/heap_table_test.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c/include -S -emit-llvm lib/c/libc.c -o $(CROSS_BUILD_DIR)/libc_heap.ll
+	@sed 's/@\.str/@.ht_str/g' $(CROSS_BUILD_DIR)/heap_table_test.ll > $(CROSS_BUILD_DIR)/heap_combined.ll
+	@sed 's/@\.str/@.lh_str/g' $(CROSS_BUILD_DIR)/libc_heap.ll >> $(CROSS_BUILD_DIR)/heap_combined.ll
+	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/heap_combined.ll -o $(CROSS_BUILD_DIR)/heap_table_test.asm --type bare
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/heap_table_test.asm -I . -o $(CROSS_BUILD_DIR)/heap_table_test.bin
+	@out=$$($(PSIM) $(CROSS_BUILD_DIR)/heap_table_test.bin --max-cycles 2000000 2>&1); rc=$$?; \
+	r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
+	got=$$((r1)); \
+	if [ $$rc -eq 0 ] && [ "$$got" -eq 0 ]; then \
+		echo "  [PASS] heap_table_test (R1=0)"; \
+	else \
+		echo "  [FAIL] heap_table_test (rc=$$rc, R1=$$r1)"; echo "$$out" | tail -10; exit 1; \
+	fi
+	@echo "==> [PASS] Heap free-list, ctype.h, and global ptr table test passed."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-basic: ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR) $(PM_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fsigned-char -fno-builtin -O1 -DMB_DISABLE_LOAD_FILE -Dmb_mem_tag_t="unsigned int" -I third_party/my_basic/core -I lib/c -I lib/c/include -S -emit-llvm third_party/my_basic/core/my_basic.c -o $(CROSS_BUILD_DIR)/my_basic.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fsigned-char -O1 -Dmb_mem_tag_t="unsigned int" -I third_party/my_basic/core -I lib/c -I lib/c/include -S -emit-llvm apps/particleman/prog/basic/main.c -o $(CROSS_BUILD_DIR)/basic_main.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -DPARTICLE_PM_HEAP -I lib/c -I lib/c/include -S -emit-llvm lib/c/libc.c -o $(CROSS_BUILD_DIR)/basic_libc.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/libm_f32.c -o $(CROSS_BUILD_DIR)/basic_libm.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/stdio_pm.c -o $(CROSS_BUILD_DIR)/basic_stdio.ll
+	@sed 's/@\.str/@.bm_str/g; s/@__const\./@.bm_c_/g' $(CROSS_BUILD_DIR)/basic_main.ll > $(CROSS_BUILD_DIR)/basic_combined.ll
+	@sed -e 's/@\.str/@.mb_str/g; s/@__const\./@.mb_c_/g' -e '/load /s/, align [24]/, align 1/g' -e '/store /s/, align [24]/, align 1/g' $(CROSS_BUILD_DIR)/my_basic.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
+	@sed 's/@\.str/@.bl_str/g; s/@__const\./@.bl_c_/g' $(CROSS_BUILD_DIR)/basic_libc.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
+	@sed 's/@\.str/@.bf_str/g; s/@__const\./@.bf_c_/g' $(CROSS_BUILD_DIR)/basic_libm.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
+	@sed 's/@\.str/@.bs_str/g; s/@__const\./@.bs_c_/g' $(CROSS_BUILD_DIR)/basic_stdio.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
+	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/basic_combined.ll -o $(CROSS_BUILD_DIR)/basic.asm --type program
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/basic.asm -I . -I lib -o $(CROSS_BUILD_DIR)/basic.raw.bin
+	@$(PYTHON) $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/basic.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/basic.prg
+	@$(PYTHON) $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/basic.prg
+	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/basic.prg
+	@out=$$($(PSIM) --no-exit-on-reset --mem-size 8388608 --load $(CROSS_BUILD_DIR)/basic.prg@$(PM_PROGRAM_BASE) $(PM_STUB_BIN) --max-cycles 20000000 2>&1); rc=$$?; \
+	if [ $$rc -eq 0 ] && echo "$$out" | grep -q "exit 0x00000000"; then \
+		echo "  [PASS] basic.prg ran SUM=55 program (exit 0x00000000)"; \
+	else \
+		echo "  [FAIL] basic.prg run (rc=$$rc)"; echo "$$out" | tail -10; exit 1; \
+	fi
+	@echo "==> [PASS] MY-BASIC (basic.prg) compiled, ran SUM=55, and passed!"
 	@$(DOT_CLEAN_CMD)
