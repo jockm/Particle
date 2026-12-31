@@ -17,7 +17,7 @@ LL2PASM_DIR      := apps/tools/ll2pasm
 LL2PASM_BIN      := $(TOOL_BIN_DIR)/ll2pasm$(EXEEXT)
 LL2PASM_SRCS     := $(filter-out %/._%,$(wildcard $(LL2PASM_DIR)/*.act))
 
-.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32 test-cross-printf test-cross-pic
+.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32 test-cross-printf test-cross-pic test-cross-lib
 
 cross-help:
 	@echo "Cross-compiler targets (make/cross.mk):"
@@ -31,6 +31,7 @@ cross-help:
 	@echo "  make test-cross-f32    - Test Phase 4 f32 soft and hard float in psim"
 	@echo "  make test-cross-printf - Test ParticleMan stdio formatting (pm_vfmt/pm_print_fmt) in worker_stub"
 	@echo "  make test-cross-pic    - Test Phase 6 PIC module linked and run at 0x2000 and 0x7A40"
+	@echo "  make test-cross-lib    - Test Phase 6 PIC library/driver dispatch tables at 0x2000 and 0x7A40"
 
 llpbuild: $(LLPBUILD_BIN)
 	@$(DOT_CLEAN_CMD)
@@ -196,4 +197,35 @@ test-cross-pic: ll2pasm pasm psim
 		fi; \
 	done
 	@echo "==> [PASS] Phase 6 PIC module test passed at both addresses."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-lib: ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -O0 -S -emit-llvm tests/cross/lib_test.c -o $(CROSS_BUILD_DIR)/lib_test.ll
+	@for kind in library driver; do \
+		asm="$(CROSS_BUILD_DIR)/lib_test_$${kind}.asm"; \
+		ba="$(CROSS_BUILD_DIR)/lib_test_$${kind}.a.bin"; \
+		bb="$(CROSS_BUILD_DIR)/lib_test_$${kind}.b.bin"; \
+		mod="$(CROSS_BUILD_DIR)/lib_test_$${kind}.mod"; \
+		$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/lib_test.ll -o "$$asm" --type $$kind || exit 1; \
+		$(PASM_BIN) "$$asm" -I . -D PM_MOD_BASE=$(PM_PROGRAM_BASE) -o "$$ba" || exit 1; \
+		$(PASM_BIN) "$$asm" -I . -D PM_MOD_BASE=$(PM_MODULE_BASE_B) -o "$$bb" || exit 1; \
+		$(PYTHON) $(PM_IMAGE) link "$$ba" "$$bb" --bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o "$$mod" || exit 1; \
+		$(PYTHON) $(PM_IMAGE) check "$$mod" || exit 1; \
+	done
+	@for addr in $(PM_MODULE_AT); do \
+		placed="$(CROSS_BUILD_DIR)/lib_test_$$addr.bin"; \
+		host="$(CROSS_BUILD_DIR)/lib_host_$$addr.bin"; \
+		$(PYTHON) $(PM_IMAGE) place $(CROSS_BUILD_DIR)/lib_test_library.mod --at $$addr -o "$$placed" || exit 1; \
+		$(PASM_BIN) tests/cross/lib_host.asm -I . -D PmLibraryAt=$$addr -o "$$host" || exit 1; \
+		out=$$($(PSIM) --load "$$placed@$$addr" "$$host" --max-cycles 100000 2>&1); rc=$$?; \
+		r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
+		got=$$((r1)); \
+		if [ $$rc -eq 0 ] && [ "$$got" -eq 24589 ]; then \
+			echo "  [PASS] lib_test @ $$addr (R1=0x600D)"; \
+		else \
+			echo "  [FAIL] lib_test @ $$addr (rc=$$rc, R1=$$r1)"; echo "$$out" | tail -10; exit 1; \
+		fi; \
+	done
+	@echo "==> [PASS] Phase 6 PIC library/driver dispatch table test passed."
 	@$(DOT_CLEAN_CMD)

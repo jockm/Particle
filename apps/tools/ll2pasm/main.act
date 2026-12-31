@@ -59,8 +59,18 @@ u32 nextLabelId() {
 const u32 TargetBare = 0;
 const u32 TargetProgram = 1;
 const u32 TargetModule = 2;
+const u32 TargetLibrary = 3;
+const u32 TargetDriver = 4;
 
 u32 gTarget = TargetBare;
+
+const u32 MaxExports = 64;
+string gExports[MaxExports][MaxName];
+u32 gExportCount = 0;
+
+bool isPicTarget() {
+    return gTarget == TargetModule || gTarget == TargetLibrary || gTarget == TargetDriver;
+}
 
 const u32 FloatSoft = 0;
 const u32 FloatHard = 1;
@@ -607,7 +617,7 @@ bool isGlobal(string name) {
 void emitGlobalAddr(strings.Builder b, string dst, string gname) {
     string lbl[MaxName];
     sanitizeLabel(lbl, gname);
-    if (gTarget == TargetModule) {
+    if (isPicTarget()) {
         b.put("    LEA     ");
         b.put(dst);
         if (isGlobal(gname)) {
@@ -1480,7 +1490,7 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         copyFrom(cname, callee, 1);
         string flbl[MaxName];
         sanitizeLabel(flbl, cname);
-        if (gTarget == TargetModule) {
+        if (isPicTarget()) {
             ctx.body.put("    RCALL   ");
             ctx.body.put(flbl);
             ctx.body.put("\n");
@@ -2254,6 +2264,14 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
     copyFrom(fclean, fname, 1);
     ctx.reset(fclean);
 
+    // Record non-internal/non-private functions as exports for library/driver.
+    if ((gTarget == TargetLibrary || gTarget == TargetDriver) && gExportCount < MaxExports) {
+        if (strings.indexOf(hdr, " internal ") < 0 && strings.indexOf(hdr, " private ") < 0) {
+            copyStr(gExports[gExportCount], ctx.name);
+            gExportCount++;
+        }
+    }
+
     // Parse parameter list (with progress guard)
     at = skipSpaces(hdr, at);
     if (hdr[at] == '(') {
@@ -2380,7 +2398,8 @@ void emitGlobals(strings.Builder out, u32 target) {
         }
     }
 
-    if (target == TargetProgram || target == TargetModule) {
+    if (target == TargetProgram || target == TargetModule ||
+        target == TargetLibrary || target == TargetDriver) {
         out.put(".align 4\n__pm_image_end:\n");
     }
 
@@ -2401,6 +2420,49 @@ void emitGlobals(strings.Builder out, u32 target) {
 
 // ------------------------------------------------------------------ main
 
+void emitExportTable(strings.Builder out) {
+    out.put("\n; ---- PIC export dispatcher & table (R12 = index) ----\n");
+    out.put(".align 4\n_pm_dispatch:\n");
+    for (u32 i : 0..gExportCount) {
+        string lbl[MaxName];
+        sanitizeLabel(lbl, gExports[i]);
+        out.put("    LDI     R13, ");
+        putU32(out, i);
+        out.put("\n    BNE     R12, R13, _pm_disp_n_");
+        putU32(out, i);
+        out.put("\n    BRA     ");
+        out.put(lbl);
+        out.put("\n_pm_disp_n_");
+        putU32(out, i);
+        out.put(":\n");
+    }
+    out.put("    LD      R1, R0\n");
+    out.put("    LDI     R2, PmErrBadCall\n");
+    out.put("    RRET\n");
+
+    out.put("\n.align 4\n_pm_exports:\n");
+    out.put("    .word ");
+    putU32(out, gExportCount);
+    out.put("\n    .word _pm_dispatch - PM_MOD_BASE\n");
+    for (u32 i : 0..gExportCount) {
+        out.put("    .word _pm_exp_name_");
+        putU32(out, i);
+        out.put(" - PM_MOD_BASE\n");
+    }
+    for (u32 i : 0..gExportCount) {
+        out.put(".align 4\n_pm_exp_name_");
+        putU32(out, i);
+        out.put(":\n    .byte ");
+        u32 j = 0;
+        while (gExports[i][j] != 0) {
+            putU32(out, u32(gExports[i][j]));
+            out.put(", ");
+            j++;
+        }
+        out.put("0\n");
+    }
+}
+
 void printUsage() {
     io.out.line("Usage: ll2pasm [options] <input.ll> -o <output.asm>");
     io.out.line("");
@@ -2410,6 +2472,8 @@ void printUsage() {
     io.out.line("  --type bare          Target bare-metal Particle (default)");
     io.out.line("  --type program       Target ParticleMan worker program");
     io.out.line("  --type module        Target ParticleMan PIC module (.mod)");
+    io.out.line("  --type library       Target ParticleMan PIC library (.mod)");
+    io.out.line("  --type driver        Target ParticleMan PIC driver (.mod)");
     io.out.line("  --float soft|hard    f32 mode: soft (lib/float32.asm) or hard (FPU32)");
     io.out.line("  -h, --help           Show this help message and exit");
 }
@@ -2458,6 +2522,10 @@ void main() {
                 target = TargetProgram;
             } else if (tbuf.equals("module") == 1) {
                 target = TargetModule;
+            } else if (tbuf.equals("library") == 1) {
+                target = TargetLibrary;
+            } else if (tbuf.equals("driver") == 1) {
+                target = TargetDriver;
             } else {
                 io.err.put("ll2pasm: unsupported --type: ");
                 io.err.line(tbuf);
@@ -2509,6 +2577,12 @@ void main() {
         out.put(".include \"lib/c/crt0_pm.asm\"\n");
     } else if (target == TargetModule) {
         out.put(".include \"lib/c/crt0_mod.asm\"\n");
+    } else if (target == TargetLibrary) {
+        out.put(".define PM_LIB_KIND 6\n");
+        out.put(".include \"lib/c/crt0_lib.asm\"\n");
+    } else if (target == TargetDriver) {
+        out.put(".define PM_LIB_KIND 5\n");
+        out.put(".include \"lib/c/crt0_lib.asm\"\n");
     }
 
     // Zero pass: named struct type definitions
@@ -2545,6 +2619,9 @@ void main() {
     }
     if (gUsesFloat && gFloatMode == FloatSoft) {
         out.put("\n.include \"lib/float32.asm\"\n");
+    }
+    if (target == TargetLibrary || target == TargetDriver) {
+        emitExportTable(out);
     }
     emitGlobals(out, target);
 
