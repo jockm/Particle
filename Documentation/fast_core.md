@@ -153,3 +153,9 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
   * `writesAnyQ`: `0.502 ns`
   * `div_split32`: `0.500 ns`
   * `simpleSelQ -> resQ`: `0.496 ns`
+
+### Full-Tile ORFS Post-P&R R3: `ParticleFastTile_x2_y3` (`d4w64r3`, IHP SG13G2, `CLOCK_PERIOD=1.43`)
+* **fmax: `584.98 MHz` (`1.71 ns`, `+49.9 MHz` vs R2 `535.13 MHz`, `+74.9 MHz` vs R1 `510.06 MHz`)**, WNS **`−0.28 ns`**, TNS **`−236.92 ns`**, **0 DRC**.
+* **+79.7% faster** than `ParticleDeepCore` (`325.59 MHz`) and **1.97× faster** than `ParticleGhzCore` (`297.24 MHz`).
+* **Area: `1,263,972 µm²` (59%)**, **Power: `492 mW`** (runtime `1,206 s` ≈ 20 min).
+* **Worst setup path (`−0.28 ns`):** `fast_top/l0_icache/s0AddrQ[0] -> fast_top/l0_icache/bTagEqQ0` (16:1 bank tag mux + compare in 1 cycle). Zero `div_split32`, `MeshRouterXY`, `sramDiv`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths.

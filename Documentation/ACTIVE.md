@@ -30,11 +30,10 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] `fast_tile.dart` (`ParticleFastTile`): wraps `ParticleFastTop` (core + 64w 4-banked L0 + `sramDiv=4` + IHP SRAM macros + `MulSplit64` + `DivSplit32`) + **`MeshRouterXY`** (5-port turn-pruned pipelined 2D XY mesh NoC, registered hops, zero inter-tile comb paths).
   - [x] `fast_tile_test.dart` passed (concurrent `6*7=42` + W->E transit flit `0xBEEF`).
   - [x] **Real ORFS `ihp-sg13g2` build (`ParticleFastTile_x2_y3`, core + 64w L0 + `rfBankOhQ` + `sramDiv=4` + SRAM macros + `MulSplit64` + `DivSplit32` + `MeshRouterXY`, `1.43 ns` target, 0 DRC): `510.06 MHz` (`1.96 ns`), WNS `-0.53 ns`, TNS `-240.47 ns`**, **`1,265,585 um^2` (59%)**, **`492 mW`** (`asic-depth` predicted 494 MHz — within 3.2%!).
-  - [x] **`div_split32.dart` R3:** registered `ks16.sum` into `diffHiQ` in `ABS_A_HI` and `ABS_B_HI` (`fast_core_div_test` + `fast_tile_test` passed). **ZERO** `div_split32`, `MeshRouterXY`, `L0Icache2s`, `sramDiv`, `MulSplit64`, or `ShiftSplit32Pipe` paths in top 10 on IHP!
-  - [x] **Multi-node `asic-depth` (R3, full tile):**
-    - **130 nm (`ihp-sg13g2`):** **`1.219 ns` (~529 MHz rough)** (only `writesAnyQ` / `simpleSelQ -> resQ` left).
-    - **45 nm (`nangate45`):** **`0.518 ns` (~1,441 MHz / 1.44 GHz rough!!)** — all stages balanced within 22 ps (`0.496–0.518 ns`)!
-  - [ ] Next: run **real ORFS builds** on **`ihp-sg13g2` (R3)** and **`nangate45` (45 nm, ≥1.4 GHz)**, plus wire `FIFO`/`MBOX`/traps to local NoC port.
+  - [x] **Real ORFS `ihp-sg13g2` build (`d4w64r3`, `1.43 ns` target, 0 DRC): `584.98 MHz` (`1.71 ns`, +49.9 MHz vs R2!), WNS `-0.28 ns`, TNS `-236.92 ns`**, **`1,263,972 um^2` (59%)**, **`492 mW`** (**+79.7% vs `ParticleDeepCore` 325.59 MHz, 1.97x vs `ParticleGhzCore` 297.24 MHz!**).
+  - [x] **ZERO** `div_split32`, `MeshRouterXY`, `sramDiv`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths! Worst path (`-0.28 ns`): `l0_icache/s0AddrQ[0] -> l0_icache/bTagEqQ0` (tag mux + compare in 1 cycle).
+  - [x] **45 nm `asic-depth` (`nangate45`):** **`0.518 ns` (~1,441 MHz / 1.44 GHz rough!)**, balanced within 22 ps.
+  - [ ] Next: split `bTagQ` from `bTagEqQ` in `l0_icache_2s.dart` (pushes full tile past **650–700 MHz** at 130 nm!) and run real **`nangate45` (45 nm)** & **`asap7` (7 nm)** ORFS builds.
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.
