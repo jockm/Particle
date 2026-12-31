@@ -1,0 +1,46 @@
+// apps/particleman/kernel/prog_debugged.act
+// What prog_debug debugs (AT 6b.3), built with --debug: debug_test.py looks up
+// the addresses of the marked lines and of the globals. By its argument:
+// "sum": works something out and ends with it; "fault": reads a word at an odd
+// address; "loop": goes round until `leave` is set.
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+
+u32 factor = 1;
+u32 leave = 0;
+u32 rounds = 0;
+u8 text[64];
+
+u32 mix(u32 a, u32 b) {
+    u32 r = a * 31 + b;
+    if (r % 3 == 0) return r / 3;
+    return r;
+}
+
+u32 sum() {
+    u32 list[8];
+    for (u32 i : 0..8) list[i] = mix(i, i * i);
+    u32 total = 0;
+    u32 i = 0;
+    while (i < 8) {
+        total += list[i] * factor;          // mark: add
+        i++;
+    }
+    return total;
+}
+
+u32 main() {
+    (u32 n, _) = particleman.args(text);
+    u32 at = 0;
+    while (at < n && text[at] != 0) at++;
+    u8 what = text[at + 1];
+    if (what == 'f') {
+        u32 odd = 0x2001;
+        return peek32(odd);                 // mark: odd
+    }
+    while (what == 'l' && leave == 0) {
+        rounds++;                           // mark: round
+    }
+    return sum() + rounds * 0;
+}

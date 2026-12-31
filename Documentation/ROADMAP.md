@@ -88,8 +88,8 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] The documents' check at the end of phase 6 (PM-761; 30 Dec 2026).
   - [ ] (ACTIVE.md) Phase 6b: debugging, parts 2 and 3: Action lines and variables in psim's p4db, then `debug`, a debugger program that runs in ParticleMan, for resident development (section 8.3; AT-742, AT-743).
     - [x] AT 6b.1 Lines: the compiler writes which address belongs to which line, `pasm` and the image packer put it in the program's debug section, and p4db stops at a line, steps by line, and shows the source and the calls; tested on the Mac (30 Dec 2026).
-    - [ ] (ACTIVE.md) AT 6b.2 Variables: where each is, with its type, and p4db shows them.
-    - [ ] AT 6b.3 The worker stub and the kernel: a program stopped, looked at and let go on; first, whether a worker sees a changed instruction at once on each board.
+    - [x] AT 6b.2 Variables: where each is, with its type, and p4db shows them; tested on the Mac (30 Dec 2026).
+    - [ ] (ACTIVE.md) AT 6b.3 The worker and the kernel: a program stopped, looked at, stepped and let go on (kernel.md, 6.7), in psim and on the Pano.
     - [ ] AT 6b.4 `debug`, the debugger program in ParticleMan, in psim and then on the Pano.
     - [ ] The documents' check at the end of phase 6b (PM-761).
   - [ ] Phases 7 to 10: `pasm_lint` and `pasm`; `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).

@@ -1,0 +1,160 @@
+// apps/particleman/kernel/prog_debug.act
+// Debugs prog_debugged with lib/particleman/debug (AT 6b.3): run by
+// debug_test.py, with the addresses it needs as arguments: the lines marked
+// add, round and odd, then factor, leave and rounds, in hex. On a board, the
+// script test/debug.do of the boot tree has them. Its last line says whether
+// all was as it must be.
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/debug";
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/fmt";
+
+u8 text[128];
+u32 at[6];
+u32 wrong = 0;
+
+// `v` has to be `want`
+void must(string what, u32 v, u32 want) {
+    say(what, v);
+    if (v != want) wrong++;
+}
+
+void say(string what, u32 v) {
+    io.out.put("prog_debug: ");
+    io.out.put(what);
+    io.out.put(" ");
+    fmt.hex(io.out, v, 8);
+    io.out.put("\n");
+}
+
+bool bad(string what, Err e) {
+    if (e.ok()) return false;
+    string why[64];
+    e.message(why);
+    io.out.put("prog_debug: ");
+    io.out.put(what);
+    io.out.put(": ");
+    io.out.put(why);
+    io.out.put("\n");
+    return true;
+}
+
+void state(string what, debug.Program p) {
+    if (p.state == debug.ENDED) say("ended", p.status);
+    else if (p.why == debug.FAULT) say("fault at", p.pc);
+    else if (p.why == debug.BREAK) say("breakpoint at", p.pc);
+    else if (p.why == debug.STEP) say("stepped to", p.pc);
+    else say("at its start", p.pc);
+}
+
+u32 word(debug.Program p, u32 a) {
+    u8 b[4];
+    if (bad("read", p.read(a, b))) return 0;
+    return u32(b[0]) | u32(b[1]) << 8 | u32(b[2]) << 16 | u32(b[3]) << 24;
+}
+
+void set(debug.Program p, u32 a, u32 v) {
+    u8 b[4];
+    for (u32 i : 0..4) b[i] = u8(v >> (i * 8));
+    _ = bad("write", p.write(a, b));
+}
+
+// What prog_debugged's sum() gives when `factor` is 0 from its item `n` on
+u32 sumOf(u32 n) {
+    u32 total = 0;
+    for (u32 i : 0..n) {
+        u32 r = i * 31 + i * i;
+        if (r % 3 == 0) r /= 3;
+        total += r;
+    }
+    return total;
+}
+
+void ends(debug.Program p, u32 want) {
+    state("", p);
+    if (p.state != debug.ENDED || p.status != want) wrong++;
+}
+
+u32 main() {
+    (u32 n, _) = particleman.args(text);
+    u32 i = 0;
+    while (i < n && text[i] != 0) i++;
+    for (u32 k : 0..6) {
+        i++;
+        while (i < n && text[i] != 0) {
+            u32 c = text[i];
+            if (c <= '9') at[k] = at[k] << 4 | (c - '0');
+            else at[k] = at[k] << 4 | (c - 'A' + 10);
+            i++;
+        }
+    }
+    // Breakpoints: 8 times round, and a variable changed on the way
+    (debug.Program p, Err e) = debug.run("/boot/test/prog_debugged.prg sum", 1);
+    if (bad("run", e) || bad("wait", p.wait())) return 1;
+    state("start", p);
+    _ = p.addBreak(at[0]);
+    u32 times = 0;
+    while (true) {
+        if (bad("go", p.go()) || bad("wait", p.wait())) return 2;
+        if (p.state == debug.ENDED || p.why != debug.BREAK) break;
+        times++;
+        if (times == 1) state("", p);
+        if (times == 5) set(p, at[3], 0);
+        if (times == 6) must("factor", word(p, at[3]), 0);
+    }
+    must("times", times, 8);
+    ends(p, sumOf(4));
+
+    // One instruction at a time, from the first to the last
+    (debug.Program q, Err e2) = debug.run("/boot/test/prog_debugged.prg sum", 1);
+    if (bad("run", e2) || bad("wait", q.wait())) return 3;
+    u32 steps = 0;
+    while (q.state == debug.STOPPED && q.why != debug.FAULT) {
+        if (bad("step", q.step())) return 4;
+        steps++;
+    }
+    if (steps > 500) say("many steps", 1);
+    ends(q, sumOf(8));
+
+    // A fault is seen where it is, and the program can still be stopped
+    (debug.Program f, Err e3) = debug.run("/boot/test/prog_debugged.prg fault", 1);
+    if (bad("run", e3) || bad("wait", f.wait()) || bad("go", f.go()) || bad("wait", f.wait())) return 5;
+    state("", f);
+    if (f.why != debug.FAULT) wrong++;
+    if (bad("kill", f.kill()) || bad("wait", f.wait())) return 6;
+    ends(f, abi.PmExitStopped);
+
+    // A program that runs is stopped at its next line
+    (debug.Program r, Err e4) = debug.run("/boot/test/prog_debugged.prg loop", 1);
+    if (bad("run", e4) || bad("wait", r.wait())) return 7;
+    u32 was = word(r, at[1]);
+    if (bad("go", r.go())) return 8;
+    _ = particleman.sleep(100);
+    u32 where[1];
+    where[0] = at[1];
+    (bool there, Err e5) = r.breakRunning(where);
+    if (bad("break", e5) || bad("wait", r.wait())) return 9;
+    must("stopped past", r.pc, at[1] + 2);
+    r.pc -= 2;
+    set(r, at[1], was);
+    if (word(r, at[5]) > 10) say("it went round", 1);
+    set(r, at[4], 1);
+    if (bad("go", r.go()) || bad("wait", r.wait())) return 10;
+    ends(r, sumOf(8));
+
+    // A fault of a program that isn't debugged, on the same worker
+    (u32 id, Err e6) = particleman.run("/boot/test/prog_debugged.prg fault", 1);
+    if (bad("run", e6)) return 11;
+    (u32 status, _) = particleman.wait(id);
+    must("by itself", status, abi.PmExitTrapBase | abi.PmVectorMisaligned);
+
+    // One that is left stopped ends with this program
+    (debug.Program l, Err e7) = debug.run("/boot/test/prog_debugged.prg sum", 1);
+    if (bad("run", e7) || bad("wait", l.wait())) return 12;
+    if (wrong == 0) io.out.put("prog_debug: all is as it must be\n");
+    else say("wrong", wrong);
+    return wrong;
+}

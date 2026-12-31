@@ -161,6 +161,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; `os` has no work-arounds on ParticleMan. Found on the way: the shell never got the console back from a program that outlived the one that ran it.
 - **AT 6b.1 - Lines in p4db (30 Dec 2026):** `--debug` builds (AT-773), the debug section of a program (contracts.md), and p4db by line: `break`, `step`, `next`, `out`, `continue`, `list`, `calls` (AT-774).
   Key results: all tests PASS on the Mac; a debug build does the same as a normal one, and normal builds are unchanged. `make test-p4db` is new.
+- **AT 6b.2 - Variables in p4db (30 Dec 2026):** `print` and `locals` show an Action program's variables with their types, as Action writes them, and `calls N` a caller's; the debug section has the types and where each variable is.
+  Key results: all tests PASS on the Mac; normal builds are unchanged.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

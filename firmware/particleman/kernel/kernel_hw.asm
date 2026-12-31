@@ -57,6 +57,16 @@ _kNotifyTick:
     ST32    (R2), R1
     BRA     _kNotifyNews
 _kNotifyWorker:
+    LD      R4, PmNotifyKindPatched
+    BNE     R3, R4, _kNotifyCall
+    LD      R1, 1                       ; A bit for the core (HwPatched)
+    SHIFTL  R1, R2
+    LEA     R2, _kPatched
+    LD32    R3, (R2)
+    OR      R3, R1
+    ST32    (R2), R3
+    BRA     _kNotifyDone
+_kNotifyCall:
     LDI     R3, KMaxCores
     LD      R4, R2
     SLT     R4, R3
@@ -1090,3 +1100,5 @@ _kNews:
 ; The dispatcher of the loaded driver HwDrv<call> goes to (HwDrvUse)
 _kDrvNow:
     .word   0
+
+.include "firmware/particleman/kernel/debugger_part.inc"

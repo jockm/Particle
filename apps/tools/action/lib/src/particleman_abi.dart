@@ -55,6 +55,7 @@ const int PmVectorOsCall = 1; // TRAP 1: an OS call.
 const int PmVectorNotify = 2; // MBOX notification: a request, a grant, a reply or a load (PmNotify).
 const int PmVectorStop = 3; // MBOX from core 0 to a worker: stop the program cooperatively (kill).
 const int PmVectorTimer = 4; // The per-core timer, once it exists (item 410).
+const int PmVectorPatch = 4; // MBOX from core 0 to a worker whose program is debugged: put a PmDebugStop at the address in the value (AT 6b.3); bit 0 set: the last one, tell core 0 (PmNotifyKindPatched).
 const int PmVectorFirstFree = 5; // First vector free for programs (TRAP n), registered with the stub.
 const int PmVectorLastFree = 13; // Last vector free for programs.
 const int PmVectorMisaligned = 14; // Fault: misaligned access or odd PC (TRAP_ALIGN in lib/common.inc).
@@ -85,6 +86,7 @@ const int PmNotifyKindLoad = 4; // Core 0 to worker: an image follows on your ch
 const int PmNotifyKindExited = 5; // Worker to core 0: the program ended; an exit report follows when granted.
 const int PmNotifyKindDatagram = 6; // I/O core to core 0: a message is coming on PmChanCore0Io (the notify comes before its words).
 const int PmNotifyKindTick = 7; // I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637).
+const int PmNotifyKindPatched = 8; // Worker to core 0: the breakpoints sent on PmVectorPatch are there (AT 6b.3).
 
 // MessageHeader: First word of every message on a channel between a worker and core 0. The second word is a PmLen word: the payload's length and whether more messages follow.
 const int PmMsgCallShift = 0; // The OS call (PmCall values); a reply echoes it. Bit 0 up.
@@ -152,6 +154,8 @@ const int PmCallSleep = 0x33; // Wait R2 milliseconds (phase 12, step 1; PM-724)
 const int PmCallLogRead = 0x234; // Read the kernel's reports (in; phase 12, step 1; PM-721): what the kernel itself has printed on the console since the last read, as text, oldest first. Each byte is given once, to whoever reads it: the log monitor. R2: PmLogWait to wait for some. The kernel keeps the last 2,048 bytes; when older ones were lost, a line says how many. R1 = the bytes, 0 when there are none (without PmLogWait); PmErrBadArgument without room for 64 bytes, or while another process waits here; PmErrInterrupted when a stop ends the wait.
 const int PmCallPipe = 0x35; // Make a pipe (phase 12, step 2; PM-725): a buffer in core 0, what is written to one end is read from the other, in order. R1 = two of the caller's handles: the end to read in bits 7:0, the end to write in bits 15:8. PmCallRun gives an end to a program (PmRunInShift, PmRunOutShift). A read waits until there is something, and gives 0 bytes once it is empty and the end to write is closed; a write waits while the buffer is full. PmErrNoMemory when there is no room for it, DeviceErrFailed without two free handles.
 const int PmCallDriver = 0x136; // Load or unload a driver (phase 12, step 10; PM-660, PM-750, PM-751; out: R2 PmDriverLoad: its file's path, on ThinServer; PmDriverUnload: its name in /device). The kernel says on the console what it loaded or unloaded, or why a load failed. R1 = 0, or for DeviceErrInUse the files open on the device in bits 15:0 and the processes whose current directory is on it in bits 31:16. DeviceErrNotFound when no such driver is loaded, DeviceErrUnsupported for a device built into the kernel.
+const int PmCallDebugged = 0x337; // Internal: a program that is debugged has stopped, or has done what it was told (in-out; made by the debugger's part on its worker). Its reply is the next PmDebugCommand.
+const int PmCallDebug = 0x338; // Tell a program that the caller debugs what to do (in-out; R2 bytes: words, a PmDebugOp value, the process, and what the PmDebugOp value says).
 
 // Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
 const int PmSpawnEndBits = 4; // Bits of each end's channel: end i is bits 4i+3 to 4i.
@@ -195,6 +199,7 @@ const int PmConsoleGivenMessages = 1024; // The program's messages go to a file 
 // RunFlags: PmCallRun's R2.
 const int PmRunBackground = 1; // Leave the console where it is: the program runs muted (&program in the shell).
 const int PmRunWindow = 2; // Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664).
+const int PmRunDebugged = 4; // The caller debugs the program (AT 6b.3): it is stopped before its first instruction, and does what the caller says (PmCallDebug). Only a program on a worker.
 const int PmRunJobNew = 8; // The program starts a new job of the caller's: programs that run together, as a pipeline's do (phase 12, step 2). The foreground job's programs all may print and read the keys, and Ctrl-C stops them all.
 const int PmRunJobJoin = 16; // The program joins the caller's newest job.
 const int PmRunWords = 32; // The command line is words that each end in a NUL, not text to split at spaces, so an argument can hold a space (the shell's quotes; phase 12, step 3).
@@ -204,6 +209,41 @@ const int PmRunOutShift = 16; // Bits 23:16 of R2: the caller's handle that the 
 const int PmRunMessageShift = 24; // Bits 31:24 of R2: the caller's handle that the program's messages go to, the same way (0: none; AT-768).
 const int PmRunAll = 128; // The program's messages go where its output goes (all> in the shell; AT-771).
 const int PmUiWait = 4; // PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll).
+
+// DebugOps: The first word of PmCallDebug's buffer; the second is the process. The reply's bytes are said for each.
+const int PmDebugOpWait = 1; // Wait until the program is stopped or has ended. The reply: a PmDebugState layout. PmErrInterrupted when the caller is asked to stop meanwhile.
+const int PmDebugOpRead = 2; // Read the stopped program's memory: the address, the bytes (at most PmDebugDataBytes). The reply: the bytes.
+const int PmDebugOpWrite = 3; // Write its memory: the address, the bytes, then the bytes.
+const int PmDebugOpGo = 4; // Let it go on: the address. It has the registers of PmDebugRegs.
+const int PmDebugOpBreak = 5; // Put a PmDebugStop in the program while it runs: how many (at most PmDebugBreaks), then their addresses. R1 = how many; 0: the ones before aren't there yet, ask again.
+
+// DebugState: The reply of PmDebugOpWait. Offsets are bytes.
+const int PmDebugStateEndedOffset = 0; // 0: stopped. 1: ended; its worker is free for another program from now on. (4 bytes)
+const int PmDebugStateWhyOffset = 4; // Stopped: a PmDebugWhy value, or the vector of a fault. Ended: its exit status. (4 bytes)
+const int PmDebugStatePcOffset = 8; // Ended by a fault: where. A stopped program's is in its registers (step.act says which). (4 bytes)
+const int PmDebugStateBytes = 12; // Bytes in all.
+
+// DebugPart: The debugger's part on a worker (AT 6b.3): code that the kernel loads with a program that is debugged, between the stub and the program.
+const int PmStubTrapExitAt = 0x00000208; // The stub's code for a trap that nobody handles: R13 its vector, R14 where. The part goes there with one that isn't its own.
+const int PmDebugPartBase = 0x00000900; // Where its code is; it is also the entry of a program that is debugged.
+const int PmDebugRegs = 0x00000B00; // The stopped program's registers: 16 words, why it stopped (as PmDebugStateWhy), then R1 to R15.
+const int PmDebugEntryAt = 0x00000B40; // The program's own entry.
+const int PmDebugBuffer = 0x00000B80; // What it sends and gets.
+const int PmDebugDataBytes = 512; // The most bytes of memory in one command.
+const int PmDebugStackTop = 0x00000F00; // Its stack, down from here; the stub's is above it.
+const int PmDebugStepAt = 0x00000904; // Where a `JMP Rx, Rx` after an instruction that is stepped goes: Rx is this address before the instruction runs.
+const int PmDebugStop = 0xA30E; // A breakpoint: TRAP 14, in place of an instruction.
+const int PmDebugBreaks = 3; // The most breakpoints in one PmDebugOpBreak: they wait in the worker's MBOX queue.
+
+// DebugWhy: Why a program that is debugged has stopped; else the vector of a fault: 14 for a breakpoint too, 15.
+const int PmDebugWhyStart = 0; // It is loaded, and hasn't run.
+const int PmDebugWhyStep = 1; // The instruction after which there was a JMP Rx, Rx has run.
+
+// DebugCommands: The first word of PmCallDebugged's reply; then the address, the bytes, and for a write the bytes.
+const int PmDebugCommandFault = 0; // Nobody debugs the program: end it, as the stub does for a fault.
+const int PmDebugCommandGo = 1; // Go on at the address.
+const int PmDebugCommandRead = 2; // Send the bytes at the address.
+const int PmDebugCommandWrite = 3; // Write the bytes at the address.
 
 // ProcStates: A process's state (kernel.md 6.1), in PmProcEntry.
 const int PmProcFree = 0; // No program.

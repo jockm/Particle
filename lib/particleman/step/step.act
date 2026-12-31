@@ -1,0 +1,142 @@
+// One instruction at a time, for a debugger (AT 6b.3).
+//
+// A stopped program has every register known. For a jump or a branch, that is
+// enough to say where it goes without running it. Any other instruction runs,
+// with a stop after it: `JMP Rx, Rx` in place of the next instruction, two
+// bytes, where Rx is a register that the instruction has nothing to do with.
+// Before it runs, the debugger puts the address of its handler in Rx, and
+// afterwards Rx's own value back. So the program never sees a difference.
+//
+// This package is only the arithmetic: it reads and changes no memory.
+package step;
+
+pub enum How : u8 {
+    JUMP,           // The program is at `next` now; `link` is a register that got `linked`
+    RUN,            // Run it, with JMP Rx, Rx at `next`; Rx is `link`
+    TRAP,           // Run it: it is a TRAP; afterwards R14 is `linked`
+    CANNOT          // RETI, XCHGALL, XCHGMOST and HALT: they need what can't be known
+}
+
+pub type Step {
+    pub How how;
+    pub u32 next;
+    pub u32 link;   // 0: none
+    pub u32 linked;
+}
+
+// The bytes of the instruction that starts with the halfword `op`
+pub u32 bytesOf(u32 op) {
+    u32 code = op >> 8;
+    if (code >= 0x07 && code <= 0x09 || code == 0x8D || code == 0xF0) return 4;
+    if (code >= 0xBC && code <= 0xBF || code >= 0xCC && code <= 0xCF) return 4;
+    return 2;
+}
+
+// The halfword of `JMP Rx, Rx`
+pub u32 stopFor(u32 register) { return 0xA000 | register << 4 | register; }
+
+// Whether a branch of condition `c` (0: zero, 1: below 0, 2: above 0, 3: not
+// zero) is taken for `v`
+bool taken(u32 c, u32 v) {
+    if (c == 0) return v == 0;
+    if (c == 1) return s32(v) < 0;
+    if (c == 2) return s32(v) > 0;
+    return v != 0;
+}
+
+// What the instruction at `at` does next: its first halfword is `op`, the one
+// after it `word`, and the registers R0 to R15 are `regs`.
+pub void after(u32 at, u32 op, u32 word, u32 regs[], Step out) {
+    u32 code = op >> 8;
+    u32 r = (op >> 4) & 15;
+    u32 l = op & 15;
+    out.how = JUMP;
+    out.link = 0;
+    out.linked = 0;
+    out.next = at + bytesOf(op);
+
+    if (code == 0xA0 || code == 0xA1) {                 // JMP and RJUMP Rr, Rl
+        out.link = l;
+        out.linked = at + 2;
+        out.next = regs[r];
+        if (code == 0xA1) out.next = at + regs[r] * 2;
+        return;
+    }
+    if (code == 0xA2 || code == 0xA3) {
+        out.how = TRAP;
+        out.linked = at + 2;
+        return;
+    }
+    if (code == 0xA4) {                                 // BRANCH Rr
+        out.next = at + regs[r] * 2;
+        return;
+    }
+    if (code == 0x81) {                                 // JTBL Rr
+        out.next = at + 2 + (regs[r] << (1 + (l & 3)));
+        return;
+    }
+    if (code >= 0xB0 && code <= 0xCF) {
+        branch(at, op, word, regs, out);
+        return;
+    }
+    if (code == 0xD1 || code == 0xD2 || code == 0xE3 || code == 0xEB) {
+        out.how = CANNOT;
+        return;
+    }
+    // XTRA has two registers more in its second halfword, and the forms with 8
+    // bits use R14
+    u32 a = 0;
+    u32 b = 0;
+    if (code == 0xF0) {
+        a = (word >> 4) & 15;
+        b = word & 15;
+    }
+    out.how = RUN;
+    u32 x = 13;
+    while (x == r || x == l || x == a || x == b) x--;
+    out.link = x;
+}
+
+void branch(u32 at, u32 op, u32 word, u32 regs[], Step out) {
+    u32 code = op >> 8;
+    u32 r = (op >> 4) & 15;
+    if (bytesOf(op) == 4) {
+        u32 far = at + u32(s32(word << 16) >> 15);
+        bool go = true;
+        switch (code) {
+            case 0xBC: go = taken(0, regs[r]);
+            case 0xBD: go = taken(3, regs[r]);
+            case 0xBE: go = taken(1, regs[r]);
+            case 0xBF: go = taken(2, regs[r]);
+            case 0xCD:                                  // RJUMP disp16, Rl
+                out.link = op & 15;
+                out.linked = at + 4;
+            case 0xCE: go = regs[r] == regs[op & 15];
+            case 0xCF: go = regs[r] != regs[op & 15];
+        }
+        if (go) out.next = far;
+        return;
+    }
+    // FBRA from 0xB0, BBRA from 0xC0: always; Rr with Rl; Rr with 4 bits; R14
+    // with 8 bits; and not zero, both ways
+    u32 kind = code & 15;
+    u32 by = op & 0xFF;
+    bool go = true;
+    if (kind >= 1 && kind <= 3) {
+        by = regs[op & 15];
+        go = taken(kind - 1, regs[r]);
+    } else if (kind >= 4 && kind <= 6) {
+        by = op & 15;
+        go = taken(kind - 4, regs[r]);
+    } else if (kind >= 7 && kind <= 9) {
+        go = taken(kind - 7, regs[14]);
+    } else if (kind == 10) {
+        by = op & 15;
+        go = taken(3, regs[r]);
+    } else if (kind == 11) {
+        go = taken(3, regs[14]);
+    }
+    if (!go) return;
+    if (code < 0xC0) out.next = at + by * 2;
+    else out.next = at - by * 2;
+}

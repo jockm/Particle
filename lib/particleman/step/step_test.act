@@ -1,0 +1,59 @@
+package step;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+u32 regs[16];
+
+// What `op word` at 0x1000 does, with R1 = 0, R2 = 3, R3 = -3 and R14 = 0x2000
+Step does(u32 op, u32 word) {
+    for (u32 i : 0..16) regs[i] = 0;
+    regs[2] = 3;
+    regs[3] = 0xFFFFFFFD;
+    regs[14] = 0x2000;
+    Step s = Step.create();
+    after(0x1000, op, word, regs, s);
+    return s;
+}
+
+void jump(testing.T t, u32 op, u32 word, u32 next, string what) {
+    Step s = does(op, word);
+    t.expect(s.how == JUMP && s.next == next && s.link == 0, what);
+}
+
+void testJumps(testing.T t) {
+    Step s = does(0xA0EC, 0);
+    t.expect(s.how == JUMP && s.next == 0x2000 && s.link == 12 && s.linked == 0x1002, "JMP R14, R12");
+    s = does(0xA13E, 0);
+    t.expect(s.next == 0xFFA && s.link == 14 && s.linked == 0x1002, "RJUMP R3, R14");
+    s = does(0xCD0E, 0xFFFE);
+    t.expect(s.next == 0xFFC && s.link == 14 && s.linked == 0x1004, "RJUMP -4, R14");
+    jump(t, 0xA420, 0, 0x1006, "BRANCH R2");
+    jump(t, 0x8121, 0, 0x100E, "JTBL R2, 4");
+    jump(t, 0xB005, 0, 0x100A, "FBRA 5");
+    jump(t, 0xC005, 0, 0xFF6, "BBRA 5");
+    jump(t, 0xB112, 0, 0x1006, "FBRA.Z R1, R2");
+    jump(t, 0xB122, 0, 0x1002, "FBRA.Z R2, R2");
+    jump(t, 0xB534, 0, 0x1008, "FBRA.N R3, 4");
+    jump(t, 0xB634, 0, 0x1002, "FBRA.P R3, 4");
+    jump(t, 0xB624, 0, 0x1008, "FBRA.P R2, 4");
+    jump(t, 0xBB20, 0, 0x1040, "FBRA.NZ R14, 32");
+    jump(t, 0xCA24, 0, 0xFF8, "BBRA.NZ R2, 4");
+    jump(t, 0xC720, 0, 0x1002, "BBRA.Z R14, 32");
+    jump(t, 0xBC10, 0x4000, 0x9000, "BRA.Z R1, 0x4000");
+    jump(t, 0xBD10, 0x4000, 0x1004, "BRA.NZ R1, 0x4000");
+    jump(t, 0xBE30, 0x8000, 0xFFFF1000, "BRA.N R3, -0x8000");
+    jump(t, 0xCE12, 8, 0x1004, "BEQ R1, R2");
+    jump(t, 0xCF12, 8, 0x1010, "BNE R1, R2");
+}
+
+void testRuns(testing.T t) {
+    Step s = does(0x40DC, 0);
+    t.expect(s.how == RUN && s.next == 0x1002 && s.link == 11, "ADD R13, R12");
+    s = does(0x0701, 0x1234);
+    t.expect(s.how == RUN && s.next == 0x1004 && s.link == 13, "LDI R1, 0x1234");
+    s = does(0xF0DC, 0x00BA);
+    t.expect(s.how == RUN && s.next == 0x1004 && s.link == 9, "XTRA");
+    s = does(0xA301, 0);
+    t.expect(s.how == TRAP && s.next == 0x1002 && s.linked == 0x1002, "TRAP 1");
+    t.expect(does(0xE300, 0).how == CANNOT && does(0xD100, 0).how == CANNOT, "RETI, XCHGALL");
+}

@@ -236,6 +236,11 @@
           "doc": "The per-core timer, once it exists (item 410)."
         },
         {
+          "name": "PmVectorPatch",
+          "value": 4,
+          "doc": "MBOX from core 0 to a worker whose program is debugged: put a PmDebugStop at the address in the value (AT 6b.3); bit 0 set: the last one, tell core 0 (PmNotifyKindPatched)."
+        },
+        {
           "name": "PmVectorFirstFree",
           "value": 5,
           "doc": "First vector free for programs (TRAP n), registered with the stub."
@@ -364,6 +369,11 @@
           "name": "PmNotifyKindTick",
           "value": 7,
           "doc": "I/O core to core 0: TickMs have passed (PmNetConfig's TickMs; until the per-core timer, PM-637)."
+        },
+        {
+          "name": "PmNotifyKindPatched",
+          "value": 8,
+          "doc": "Worker to core 0: the breakpoints sent on PmVectorPatch are there (AT 6b.3)."
         }
       ]
     },
@@ -669,6 +679,16 @@
           "name": "PmCallDriver",
           "value": "0x136",
           "doc": "Load or unload a driver (phase 12, step 10; PM-660, PM-750, PM-751; out: R2 PmDriverLoad: its file's path, on ThinServer; PmDriverUnload: its name in /device). The kernel says on the console what it loaded or unloaded, or why a load failed. R1 = 0, or for DeviceErrInUse the files open on the device in bits 15:0 and the processes whose current directory is on it in bits 31:16. DeviceErrNotFound when no such driver is loaded, DeviceErrUnsupported for a device built into the kernel."
+        },
+        {
+          "name": "PmCallDebugged",
+          "value": "0x337",
+          "doc": "Internal: a program that is debugged has stopped, or has done what it was told (in-out; made by the debugger's part on its worker). Its reply is the next PmDebugCommand."
+        },
+        {
+          "name": "PmCallDebug",
+          "value": "0x338",
+          "doc": "Tell a program that the caller debugs what to do (in-out; R2 bytes: words, a PmDebugOp value, the process, and what the PmDebugOp value says)."
         }
       ]
     },
@@ -859,6 +879,11 @@
           "doc": "Give the program a window of its own before it starts, as PmCallWindow would (run --window in the shell; PM-664)."
         },
         {
+          "name": "PmRunDebugged",
+          "value": 4,
+          "doc": "The caller debugs the program (AT 6b.3): it is stopped before its first instruction, and does what the caller says (PmCallDebug). Only a program on a worker."
+        },
+        {
           "name": "PmRunJobNew",
           "value": 8,
           "doc": "The program starts a new job of the caller's: programs that run together, as a pipeline's do (phase 12, step 2). The foreground job's programs all may print and read the keys, and Ctrl-C stops them all."
@@ -902,6 +927,163 @@
           "name": "PmUiWait",
           "value": 4,
           "doc": "PmCallUiEvent's R2: wait for an event (ui.next) rather than answer at once (ui.poll)."
+        }
+      ]
+    },
+    {
+      "name": "DebugOps",
+      "doc": "The first word of PmCallDebug's buffer; the second is the process. The reply's bytes are said for each.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmDebugOpWait",
+          "value": 1,
+          "doc": "Wait until the program is stopped or has ended. The reply: a PmDebugState layout. PmErrInterrupted when the caller is asked to stop meanwhile."
+        },
+        {
+          "name": "PmDebugOpRead",
+          "value": 2,
+          "doc": "Read the stopped program's memory: the address, the bytes (at most PmDebugDataBytes). The reply: the bytes."
+        },
+        {
+          "name": "PmDebugOpWrite",
+          "value": 3,
+          "doc": "Write its memory: the address, the bytes, then the bytes."
+        },
+        {
+          "name": "PmDebugOpGo",
+          "value": 4,
+          "doc": "Let it go on: the address. It has the registers of PmDebugRegs."
+        },
+        {
+          "name": "PmDebugOpBreak",
+          "value": 5,
+          "doc": "Put a PmDebugStop in the program while it runs: how many (at most PmDebugBreaks), then their addresses. R1 = how many; 0: the ones before aren't there yet, ask again."
+        }
+      ]
+    },
+    {
+      "name": "DebugState",
+      "doc": "The reply of PmDebugOpWait. Offsets are bytes.",
+      "kind": "layout",
+      "prefix": "PmDebugState",
+      "size_name": "PmDebugStateBytes",
+      "fields": [
+        {
+          "name": "Ended",
+          "bytes": 4,
+          "doc": "0: stopped. 1: ended; its worker is free for another program from now on."
+        },
+        {
+          "name": "Why",
+          "bytes": 4,
+          "doc": "Stopped: a PmDebugWhy value, or the vector of a fault. Ended: its exit status."
+        },
+        {
+          "name": "Pc",
+          "bytes": 4,
+          "doc": "Ended by a fault: where. A stopped program's is in its registers (step.act says which)."
+        }
+      ]
+    },
+    {
+      "name": "DebugPart",
+      "doc": "The debugger's part on a worker (AT 6b.3): code that the kernel loads with a program that is debugged, between the stub and the program.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmStubTrapExitAt",
+          "value": "0x00000208",
+          "doc": "The stub's code for a trap that nobody handles: R13 its vector, R14 where. The part goes there with one that isn't its own."
+        },
+        {
+          "name": "PmDebugPartBase",
+          "value": "0x00000900",
+          "doc": "Where its code is; it is also the entry of a program that is debugged."
+        },
+        {
+          "name": "PmDebugRegs",
+          "value": "0x00000B00",
+          "doc": "The stopped program's registers: 16 words, why it stopped (as PmDebugStateWhy), then R1 to R15."
+        },
+        {
+          "name": "PmDebugEntryAt",
+          "value": "0x00000B40",
+          "doc": "The program's own entry."
+        },
+        {
+          "name": "PmDebugBuffer",
+          "value": "0x00000B80",
+          "doc": "What it sends and gets."
+        },
+        {
+          "name": "PmDebugDataBytes",
+          "value": 512,
+          "doc": "The most bytes of memory in one command."
+        },
+        {
+          "name": "PmDebugStackTop",
+          "value": "0x00000F00",
+          "doc": "Its stack, down from here; the stub's is above it."
+        },
+        {
+          "name": "PmDebugStepAt",
+          "value": "0x00000904",
+          "doc": "Where a `JMP Rx, Rx` after an instruction that is stepped goes: Rx is this address before the instruction runs."
+        },
+        {
+          "name": "PmDebugStop",
+          "value": "0xA30E",
+          "doc": "A breakpoint: TRAP 14, in place of an instruction."
+        },
+        {
+          "name": "PmDebugBreaks",
+          "value": 3,
+          "doc": "The most breakpoints in one PmDebugOpBreak: they wait in the worker's MBOX queue."
+        }
+      ]
+    },
+    {
+      "name": "DebugWhy",
+      "doc": "Why a program that is debugged has stopped; else the vector of a fault: 14 for a breakpoint too, 15.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmDebugWhyStart",
+          "value": 0,
+          "doc": "It is loaded, and hasn't run."
+        },
+        {
+          "name": "PmDebugWhyStep",
+          "value": 1,
+          "doc": "The instruction after which there was a JMP Rx, Rx has run."
+        }
+      ]
+    },
+    {
+      "name": "DebugCommands",
+      "doc": "The first word of PmCallDebugged's reply; then the address, the bytes, and for a write the bytes.",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmDebugCommandFault",
+          "value": 0,
+          "doc": "Nobody debugs the program: end it, as the stub does for a fault."
+        },
+        {
+          "name": "PmDebugCommandGo",
+          "value": 1,
+          "doc": "Go on at the address."
+        },
+        {
+          "name": "PmDebugCommandRead",
+          "value": 2,
+          "doc": "Send the bytes at the address."
+        },
+        {
+          "name": "PmDebugCommandWrite",
+          "value": 3,
+          "doc": "Write the bytes at the address."
         }
       ]
     },
