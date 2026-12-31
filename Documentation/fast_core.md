@@ -117,3 +117,17 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **`fast_tile.dart`:** combines `ParticleFastTop` (`d4w64`, real IHP SRAM macros, `MulSplit64`, `DivSplit32`, `rfBankOhQ`) with `MeshRouterXY` (5-port turn-pruned pipelined 2D XY mesh, registered hops).
 * **`fast_tile_test.dart`:** passed (core computes `6 * 7 = 42` while router forwards W→E transit flit `0xBEEF` concurrently).
 * **Full-tile `asic-depth` (IHP SG13G2):** **`1.340 ns`** (~494 MHz rough) — **zero** NoC router paths in top 10 (`MeshRouterXY` stays completely invisible behind `div_split32`).
+
+### Full-Tile ORFS Post-P&R Result: `ParticleFastTile_x2_y3` (IHP SG13G2, `CLOCK_PERIOD=1.43`)
+
+| Design (IHP SG13G2 130 nm, 0 DRC) | `asic-depth` | **ORFS post-P&R fmax** | WNS (target) | TNS | Area | Power |
+|---|---:|---:|---:|---:|---:|---:|
+| `ParticleDeepCore` (`9ec62b9`, `r3-s2-btb16`) | 308 MHz | 325.59 MHz | −1.07 ns (2.00) | −2,297.31 ns | 1,259,744 µm² (46%) | 260 mW |
+| `ParticleFastCore` R5 *(no SRAM/L0)* | 515 MHz | 531.51 MHz | −0.45 ns (1.43) | −8.32 ns | 405,999 µm² (57%) | 204 mW |
+| `ParticleFastTop` (`d4w64`, real SRAM + 64w L0) | 561 MHz | **`601.79 MHz`** | **−0.23 ns** (1.43) | −236.57 ns | 1,100,255 µm² (63%) | 395 mW |
+| **`ParticleFastTile` (`+DivSplit32 + MeshRouterXY`)** | 494 MHz | **`510.06 MHz`** | −0.53 ns (1.43) | −240.47 ns | **`1,265,585 µm²` (59%)** | `492 mW` |
+
+* **`rfBankOhQ` worked:** the old `−0.23 ns` `pendingRefillAddrQ -> l0_icache` path is **gone**.
+* **NoC router is invisible:** **zero** `MeshRouterXY` paths appear in timing.
+* **Single remaining limiter (`−0.53 ns`):** `div_split32/addAQ[5] -> div_split32/quotOutQ[30]` (the `signQQ` mux right after `ks16.sum`). Registering `ks16.sum` before the mux puts the full tile right back at **`600+ MHz`**.
+* **256-core node projection (16×16 tiles, 130 nm):** `~324 mm²` cell area (`~18×18 mm` die), `~126 W` peak all-active at 700 MHz target (runtime `1,204 s` ≈ 20 min).
