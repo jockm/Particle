@@ -31,6 +31,7 @@ Future<List<String>> compareGhz(File source, Directory workDir,
     int readCycles = 2,
     int btbEntries = 0,
     int sramCycles = 1,
+    int sramDiv = 1,
     bool deep = false,
     bool ks = false}) async {
   final text = source.readAsStringSync();
@@ -62,6 +63,7 @@ Future<List<String>> compareGhz(File source, Directory workDir,
           readCycles: readCycles,
           btbEntries: btbEntries,
           sramCycles: sramCycles,
+          sramDiv: sramDiv,
           deep: deep,
           ks: ks,
         )

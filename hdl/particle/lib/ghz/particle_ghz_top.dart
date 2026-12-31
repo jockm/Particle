@@ -16,6 +16,7 @@
 import 'package:rohd/rohd.dart';
 
 import '../cpu_config.dart';
+import 'multicycle_sram.dart';
 import 'particle_ghz_core.dart';
 import 'sram_1p.dart';
 
@@ -64,6 +65,9 @@ class ParticleGhzTop extends Module {
 
     final imemRData = Logic(name: 'imemRData', width: 32);
     final dmemRData = Logic(name: 'dmemRData', width: 32);
+    final useSramDiv = config.sramDiv >= 2;
+    final imemStall = useSramDiv ? Logic(name: 'imemStall') : null;
+    final dmemStall = useSramDiv ? Logic(name: 'dmemStall') : null;
     core = ParticleGhzCore(
       clk: clk,
       reset: reset,
@@ -78,34 +82,107 @@ class ParticleGhzTop extends Module {
       mboxDataIn: mData,
       mboxSourceIn: mSource,
       ioRData: io,
+      imemStall: imemStall,
+      dmemStall: dmemStall,
       config: config,
     );
-    imem = ParticleSram1p(
-      clk: clk,
-      ce: core.imemCe,
-      we: core.imemWe,
-      addr: core.imemAddr,
-      wData: core.imemWData,
-      wMask: core.imemWMask,
-      depthWords: config.imemBytes ~/ 4,
-      banked: config.sramCycles == 2,
-      macro: macro,
-      name: 'imem',
-    );
-    dmem = ParticleSram1p(
-      clk: clk,
-      ce: core.dmemCe,
-      we: core.dmemWe,
-      addr: core.dmemAddr,
-      wData: core.dmemWData,
-      wMask: core.dmemWMask,
-      depthWords: config.tcmSizeBytes ~/ 4,
-      banked: config.sramCycles == 2,
-      macro: macro,
-      name: 'dmem',
-    );
-    imemRData <= imem.rdOut;
-    dmemRData <= dmem.rdOut;
+    if (useSramDiv) {
+      final divClk = ParticleSramDivClock(
+        clk: clk,
+        reset: reset,
+        div: config.sramDiv,
+      );
+      final imemMacroRd = Logic(name: 'imemMacroRd', width: 32);
+      final dmemMacroRd = Logic(name: 'dmemMacroRd', width: 32);
+      final imemMc = ParticleMulticycleSram(
+        clk: clk,
+        reset: reset,
+        sramCapture: divClk.sramCapture,
+        ce: core.imemCe,
+        we: core.imemWe,
+        addr: core.imemAddr,
+        wData: core.imemWData,
+        wMask: core.imemWMask,
+        macroRData: imemMacroRd,
+        addrBits: core.imemAddrBits,
+        div: config.sramDiv,
+        enableL0: true,
+        l0Words: 16,
+        name: 'imem_mc',
+      );
+      final dmemMc = ParticleMulticycleSram(
+        clk: clk,
+        reset: reset,
+        sramCapture: divClk.sramCapture,
+        ce: core.dmemCe,
+        we: core.dmemWe,
+        addr: core.dmemAddr,
+        wData: core.dmemWData,
+        wMask: core.dmemWMask,
+        macroRData: dmemMacroRd,
+        addrBits: core.dmemAddrBits,
+        div: config.sramDiv,
+        enableL0: false,
+        name: 'dmem_mc',
+      );
+      imem = ParticleSram1p(
+        clk: divClk.sramClk,
+        ce: imemMc.sramCe,
+        we: imemMc.sramWe,
+        addr: imemMc.sramAddr,
+        wData: imemMc.sramWData,
+        wMask: imemMc.sramWMask,
+        depthWords: config.imemBytes ~/ 4,
+        banked: false,
+        macro: macro,
+        name: 'imem',
+      );
+      dmem = ParticleSram1p(
+        clk: divClk.sramClk,
+        ce: dmemMc.sramCe,
+        we: dmemMc.sramWe,
+        addr: dmemMc.sramAddr,
+        wData: dmemMc.sramWData,
+        wMask: dmemMc.sramWMask,
+        depthWords: config.tcmSizeBytes ~/ 4,
+        banked: false,
+        macro: macro,
+        name: 'dmem',
+      );
+      imemMacroRd <= imem.rdOut;
+      dmemMacroRd <= dmem.rdOut;
+      imemRData <= imemMc.rData;
+      dmemRData <= dmemMc.rData;
+      imemStall! <= imemMc.stall;
+      dmemStall! <= dmemMc.stall;
+    } else {
+      imem = ParticleSram1p(
+        clk: clk,
+        ce: core.imemCe,
+        we: core.imemWe,
+        addr: core.imemAddr,
+        wData: core.imemWData,
+        wMask: core.imemWMask,
+        depthWords: config.imemBytes ~/ 4,
+        banked: config.sramCycles == 2,
+        macro: macro,
+        name: 'imem',
+      );
+      dmem = ParticleSram1p(
+        clk: clk,
+        ce: core.dmemCe,
+        we: core.dmemWe,
+        addr: core.dmemAddr,
+        wData: core.dmemWData,
+        wMask: core.dmemWMask,
+        depthWords: config.tcmSizeBytes ~/ 4,
+        banked: config.sramCycles == 2,
+        macro: macro,
+        name: 'dmem',
+      );
+      imemRData <= imem.rdOut;
+      dmemRData <= dmem.rdOut;
+    }
 
     for (final (n, w) in [
       ('mboxStrobeOut', 1), ('mboxVectorOut', 4), ('mboxDataOut', 32),

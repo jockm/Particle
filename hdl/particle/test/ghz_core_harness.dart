@@ -13,6 +13,7 @@ import 'dart:async';
 
 import 'package:particle_rohd/cpu_config.dart';
 import 'package:particle_rohd/fifo_subsystem.dart';
+import 'package:particle_rohd/ghz/multicycle_sram.dart';
 import 'package:particle_rohd/ghz/particle_ghz_core.dart';
 import 'package:particle_rohd/ghz/sram_1p.dart';
 import 'package:rohd/rohd.dart';
@@ -66,6 +67,7 @@ CpuConfig ghzFullConfig({
   int readCycles = 2,
   int btbEntries = 0,
   int sramCycles = 1,
+  int sramDiv = 1,
   bool deep = false,
   bool ks = false,
 }) =>
@@ -73,6 +75,7 @@ CpuConfig ghzFullConfig({
       memReadCycles: readCycles,
       btbEntries: btbEntries,
       sramCycles: sramCycles,
+      sramDiv: sramDiv,
       deepCore: deep,
       ksAdders: ks,
       enableMultiplier: multiplier,
@@ -121,6 +124,9 @@ class _GhzHarnessTop extends Module {
     final fifoPopData = Logic(name: 'fifoPopData', width: 32);
     final fifoStatus = Logic(name: 'fifoStatus', width: 32);
     final ioRData = Logic(name: 'ioRData', width: 32);
+    final useSramDiv = config.sramDiv >= 2;
+    final imemStall = useSramDiv ? Logic(name: 'imemStall') : null;
+    final dmemStall = useSramDiv ? Logic(name: 'dmemStall') : null;
     core = ParticleGhzCore(
       clk: clk,
       reset: reset,
@@ -133,34 +139,107 @@ class _GhzHarnessTop extends Module {
       mboxSourceIn: mboxSource,
       fifoPopData: fifoPopData,
       fifoStatus: fifoStatus,
+      imemStall: imemStall,
+      dmemStall: dmemStall,
       config: config,
     );
-    imem = ParticleSram1p(
-      clk: clk,
-      ce: core.imemCe,
-      we: core.imemWe,
-      addr: core.imemAddr,
-      wData: core.imemWData,
-      wMask: core.imemWMask,
-      depthWords: config.imemBytes ~/ 4,
-      banked: config.sramCycles == 2,
-      initialWords: image(config.imemBytes),
-      name: 'imem',
-    );
-    dmem = ParticleSram1p(
-      clk: clk,
-      ce: core.dmemCe,
-      we: core.dmemWe,
-      addr: core.dmemAddr,
-      wData: core.dmemWData,
-      wMask: core.dmemWMask,
-      depthWords: config.tcmSizeBytes ~/ 4,
-      banked: config.sramCycles == 2,
-      initialWords: image(config.tcmSizeBytes),
-      name: 'dmem',
-    );
-    imemRData <= imem.rdOut;
-    dmemRData <= dmem.rdOut;
+    if (useSramDiv) {
+      final divClk = ParticleSramDivClock(
+        clk: clk,
+        reset: reset,
+        div: config.sramDiv,
+      );
+      final imemMacroRd = Logic(name: 'imemMacroRd', width: 32);
+      final dmemMacroRd = Logic(name: 'dmemMacroRd', width: 32);
+      final imemMc = ParticleMulticycleSram(
+        clk: clk,
+        reset: reset,
+        sramCapture: divClk.sramCapture,
+        ce: core.imemCe,
+        we: core.imemWe,
+        addr: core.imemAddr,
+        wData: core.imemWData,
+        wMask: core.imemWMask,
+        macroRData: imemMacroRd,
+        addrBits: core.imemAddrBits,
+        div: config.sramDiv,
+        enableL0: true,
+        l0Words: 16,
+        name: 'imem_mc',
+      );
+      final dmemMc = ParticleMulticycleSram(
+        clk: clk,
+        reset: reset,
+        sramCapture: divClk.sramCapture,
+        ce: core.dmemCe,
+        we: core.dmemWe,
+        addr: core.dmemAddr,
+        wData: core.dmemWData,
+        wMask: core.dmemWMask,
+        macroRData: dmemMacroRd,
+        addrBits: core.dmemAddrBits,
+        div: config.sramDiv,
+        enableL0: false,
+        name: 'dmem_mc',
+      );
+      imem = ParticleSram1p(
+        clk: divClk.sramClk,
+        ce: imemMc.sramCe,
+        we: imemMc.sramWe,
+        addr: imemMc.sramAddr,
+        wData: imemMc.sramWData,
+        wMask: imemMc.sramWMask,
+        depthWords: config.imemBytes ~/ 4,
+        banked: false,
+        initialWords: image(config.imemBytes),
+        name: 'imem',
+      );
+      dmem = ParticleSram1p(
+        clk: divClk.sramClk,
+        ce: dmemMc.sramCe,
+        we: dmemMc.sramWe,
+        addr: dmemMc.sramAddr,
+        wData: dmemMc.sramWData,
+        wMask: dmemMc.sramWMask,
+        depthWords: config.tcmSizeBytes ~/ 4,
+        banked: false,
+        initialWords: image(config.tcmSizeBytes),
+        name: 'dmem',
+      );
+      imemMacroRd <= imem.rdOut;
+      dmemMacroRd <= dmem.rdOut;
+      imemRData <= imemMc.rData;
+      dmemRData <= dmemMc.rData;
+      imemStall! <= imemMc.stall;
+      dmemStall! <= dmemMc.stall;
+    } else {
+      imem = ParticleSram1p(
+        clk: clk,
+        ce: core.imemCe,
+        we: core.imemWe,
+        addr: core.imemAddr,
+        wData: core.imemWData,
+        wMask: core.imemWMask,
+        depthWords: config.imemBytes ~/ 4,
+        banked: config.sramCycles == 2,
+        initialWords: image(config.imemBytes),
+        name: 'imem',
+      );
+      dmem = ParticleSram1p(
+        clk: clk,
+        ce: core.dmemCe,
+        we: core.dmemWe,
+        addr: core.dmemAddr,
+        wData: core.dmemWData,
+        wMask: core.dmemWMask,
+        depthWords: config.tcmSizeBytes ~/ 4,
+        banked: config.sramCycles == 2,
+        initialWords: image(config.tcmSizeBytes),
+        name: 'dmem',
+      );
+      imemRData <= imem.rdOut;
+      dmemRData <= dmem.rdOut;
+    }
     fifos = ParticleFifoSubsystem(
       clk: clk,
       reset: reset,

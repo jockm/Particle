@@ -69,6 +69,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
     if (mc && !r3) {
       throw ArgumentError('sramCycles 2 needs memReadCycles 3');
     }
+    // Decoupled SRAM clock divider (row 43): when sramDiv >= 2, freeze the
+    // pipeline on imemStall | dmemStall (pure FF Q outputs from
+    // ParticleMulticycleSram) while keeping mboxStrobeIn active.
+    final sdiv = config.sramDiv >= 2;
+    final sramWait = sdiv
+        ? (input('imemStall') | input('dmemStall')).named('sramWait')
+        : Const(0);
+    final coreRun = (~sramWait).named('coreRun');
     final btbN = config.btbEntries;
     if (btbN < 0 || (btbN & (btbN - 1)) != 0) {
       throw ArgumentError('btbEntries must be 0 or a power of two (got $btbN)');
@@ -1616,14 +1624,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // redirect paths so exFa buffering is cut in half (MR4 row 44).
     final exFaPtrD = Logic(name: 'exFaPtrD', width: 3);
     final exFaPtr = ParticleKeepReg(
-      clk, reset, Const(1), exFaPtrD,
+      clk, reset, sdiv ? coreRun : Const(1), exFaPtrD,
       name: 'exFaPtr_reg',
     ).q;
     final valAPtr = pick(exFaPtr, exA).named('valAPtr');
     // Dedicated kept-hierarchy mirror of exFa for branch condition checks
     // (isZero/isNeg/isEq -> condMet -> brTaken -> redirectTarget).
     final exFaBr = ParticleKeepReg(
-      clk, reset, Const(1), exFaPtrD,
+      clk, reset, sdiv ? coreRun : Const(1), exFaPtrD,
       name: 'exFaBr_reg',
     ).q;
     final valABr = pick(exFaBr, exA).named('valABr');
@@ -1848,7 +1856,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final vec15 = c32(trapBase + 15 * config.trapStrideBytes);
     final exFaultAny = (exFault | (misaligned & ~exFault)).named('exFaultAny');
     final exception = (exFaultAny | exTrap).named('exception');
-    m1FifoRHoldEn <= exFire | ~hold;
+    m1FifoRHoldEn <= (sdiv ? coreRun & (exFire | ~hold) : (exFire | ~hold));
     m1FifoRHoldD <= exFire & ~exception & exFifo[0];
     final exR14 = mux<Logic>(exTrap & ~exFaultAny, exLink, exPc); // TRAP: PC + 2
     final exVector = mux<Logic>(exFault,
@@ -1912,7 +1920,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // Two-cycle SRAM reads (585): MEM1's access waits for its bank
     final iM1Conf = mc ? iBusyV & iBusyB.eq(m1Addr[2]) : Const(0);
     final m1ImemGo = mc ? m1UsesImem & ~iM1Conf : m1UsesImem;
-    imemCe <= m1ImemGo | fetchIssue;
+    imemCe <= (sdiv ? coreRun & (m1ImemGo | fetchIssue) : (m1ImemGo | fetchIssue));
     imemWe <= m1ImemGo & m1Write;
     imemWData <= wData;
     imemWMask <= wMask;
@@ -1928,15 +1936,17 @@ extension ParticleDeepBuild on ParticleGhzCore {
       m1BankWait <= (m1UsesImem & iM1Conf) | (m1UsesDmem & dM1Conf);
     }
     final m1DmemGo = mc ? m1UsesDmem & ~dM1Conf : m1UsesDmem;
-    dmemCe <= m1DmemGo;
+    dmemCe <= (sdiv ? coreRun & m1DmemGo : m1DmemGo);
     dmemWe <= m1DmemGo & m1Write;
     dmemWData <= wData;
     dmemWMask <= wMask;
     ioAddr <= m1Addr;
     ioWData <= wData;
     ioWMask <= wMask;
-    ioWe <= m1Fire & m1Write & m1Io;
-    ioRe <= m1Fire & (m1Load | m1Tas) & m1Io & m1Ni.eq(0);
+    ioWe <= (sdiv ? coreRun & m1Fire & m1Write & m1Io : m1Fire & m1Write & m1Io);
+    ioRe <= (sdiv
+        ? coreRun & m1Fire & (m1Load | m1Tas) & m1Io & m1Ni.eq(0)
+        : m1Fire & (m1Load | m1Tas) & m1Io & m1Ni.eq(0));
 
     // A store into the window refetches what follows it when it hits code
     // already fetched (566): the instruction in EX, or the stream from the
@@ -1968,7 +1978,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
 
     // The divider (562): started as a divide reaches MEM1, which waits for it
     final divStart =
-        (m1Live & m1Div & ~m1DivStarted & ~mboxAbandon).named('divStart');
+        ((sdiv ? coreRun : Const(1)) & m1Live & m1Div & ~m1DivStarted & ~mboxAbandon)
+            .named('divStart');
     final divider = config.enableDivider
         ? ParticleDivider(
             clk: clk,
@@ -1998,10 +2009,11 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // FIFO and MBOX
     fifoChanSelect <= m1Chan;
     fifoPushData <= m1PushData;
-    fifoPushEn <= m1Live &
+    fifoPushEn <= (sdiv ? coreRun : Const(1)) &
+        m1Live &
         ((m1FifoW & ~fifoPushWait) | (m1TryW & ~fifoFull));
-    fifoPopEn <= m1Live & (m1FifoR | m1TryR) & ~fifoEmpty;
-    mboxStrobeOut <= m1Live & m1Mbox & ~mboxSendWait;
+    fifoPopEn <= (sdiv ? coreRun : Const(1)) & m1Live & (m1FifoR | m1TryR) & ~fifoEmpty;
+    mboxStrobeOut <= (sdiv ? coreRun : Const(1)) & m1Live & m1Mbox & ~mboxSendWait;
     mboxVectorOut <= m1MboxVec;
     mboxDataOut <= m1PushData;
     mboxTargetOut <= m1MboxTarget;
@@ -2118,7 +2130,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // (deep core: made in MEM1)
     final mulOut = c32(0);
 
-    retireValid = exFire & ~m1LateRedirect & ~m1Mispredict;
+    retireValid = (sdiv ? coreRun : Const(1)) & exFire & ~m1LateRedirect & ~m1Mispredict;
     retirePc = exPc;
 
     // =========================================================================
@@ -2458,6 +2470,14 @@ extension ParticleDeepBuild on ParticleGhzCore {
         for (var i = 1; i < 16; i++) shadow[i]: c32(0),
       for (var i = 1; i < 16; i++) regs[i]: c32(0),
     }, [
+      // Always capture incoming MBOX even while sramWait holds the pipeline.
+      If(sdiv ? mboxStrobeIn : Const(0), then: [
+        mboxPending < Const(1),
+        mboxPendingVec < mboxVectorIn,
+        mboxPendingData < mboxDataIn,
+        mboxPendingSrc < mboxSourceIn,
+      ]),
+      If(sdiv ? coreRun : Const(1), then: [
       // ---- Redirect ----
       rValid < (m1Redirect | exRedirectFire | idRedirect | alRedirect | mboxTake),
       rFromEx < Const(0),
@@ -2949,6 +2969,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
         mboxValueReg < mboxPendingData,
         mboxSourceReg < mboxPendingSrc,
       ]),
+      ]), // end If(coreRun)
     ]);
   }
 }

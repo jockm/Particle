@@ -169,6 +169,8 @@ class ParticleGhzCore extends Module {
     Logic? fifoPopData,
     Logic? fifoStatus,
     Logic? fifoPushWait,
+    Logic? imemStall,
+    Logic? dmemStall,
     required this.config,
     super.name = 'particle_ghz_core',
   }) : super(
@@ -198,6 +200,10 @@ class ParticleGhzCore extends Module {
     addInput('fifoPopData', fifoPopData ?? Const(0, width: 32), width: 32);
     addInput('fifoStatus', fifoStatus ?? Const(0, width: 32), width: 32);
     addInput('fifoPushWait', fifoPushWait ?? Const(0));
+    if (config.sramDiv >= 2) {
+      addInput('imemStall', imemStall ?? Const(0));
+      addInput('dmemStall', dmemStall ?? Const(0));
+    }
 
     addOutput('imemAddr', width: imemAddrBits);
     addOutput('imemCe');

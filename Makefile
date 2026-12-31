@@ -496,6 +496,7 @@ ASIC_CLOCK_PERIOD ?=
 # a read, each memory in two banks (step D1, 585; ihp-sg13g2 only, two
 # RM_IHPSG13_1P_256x64 a memory); it reads in three cycles (r3-s2)
 ASIC_SRAM_CYCLES  ?= 1
+ASIC_SRAM_DIV     ?= 1
 ASIC_READ_CYCLES  ?= $(if $(filter 2,$(ASIC_SRAM_CYCLES)),3,2)
 ASIC_BTB_ENTRIES  ?= 0
 # ASIC_KS_ADDERS=1: the GHz core's adders as Kogge-Stone modules synthesis
@@ -503,7 +504,7 @@ ASIC_BTB_ENTRIES  ?= 0
 ASIC_KS_ADDERS    ?= 0
 asic_empty :=
 asic_space := $(asic_empty) $(asic_empty)
-ASIC_VARIANT_PARTS = $(strip $(if $(filter 3,$(ASIC_READ_CYCLES)),r3) $(if $(filter 2,$(ASIC_SRAM_CYCLES)),s2) $(if $(filter-out 0,$(ASIC_BTB_ENTRIES)),btb$(ASIC_BTB_ENTRIES)) $(if $(filter 1,$(ASIC_KS_ADDERS)),ks))
+ASIC_VARIANT_PARTS = $(strip $(if $(filter 3,$(ASIC_READ_CYCLES)),r3) $(if $(filter 2,$(ASIC_SRAM_CYCLES)),s2) $(if $(filter-out 1,$(ASIC_SRAM_DIV)),d$(ASIC_SRAM_DIV)) $(if $(filter-out 0,$(ASIC_BTB_ENTRIES)),btb$(ASIC_BTB_ENTRIES)) $(if $(filter 1,$(ASIC_KS_ADDERS)),ks))
 ORFS_DOCKER_IMAGE ?= openroad/orfs:latest
 ORFS_TARGET       ?= finish
 # A run's own folder (ORFS's FLOW_VARIANT), so a run with another clock
@@ -520,7 +521,7 @@ SKY130_SRAM_NAME   := sky130_sram_2kbyte_1rw1r_32x512_8
 SKY130_SRAM_DIR    := $(ASIC_BLD)/macros/sky130
 SKY130_SRAM_URL    := https://raw.githubusercontent.com/VLSIDA/sky130_sram_macros/main/$(SKY130_SRAM_NAME)
 ASIC_ORFS_ARGS     = PARTICLE_ASIC_CORE=$(ASIC_CORE) PLATFORM=$(ASIC_PLATFORM) FLOW_VARIANT=$(ASIC_VARIANT) \
-                     PARTICLE_SRAM_CYCLES=$(ASIC_SRAM_CYCLES) PARTICLE_KS_ADDERS=$(ASIC_KS_ADDERS) \
+                     PARTICLE_SRAM_CYCLES=$(ASIC_SRAM_CYCLES) PARTICLE_SRAM_DIV=$(ASIC_SRAM_DIV) PARTICLE_KS_ADDERS=$(ASIC_KS_ADDERS) \
                      $(if $(ASIC_CLOCK_PERIOD),CLOCK_PERIOD=$(ASIC_CLOCK_PERIOD),) $(ASIC_ORFS_EXTRA)
 # docker run with the repository at /work/particle, then ORFS's make with
 # DESIGN_CONFIG and ASIC_ORFS_ARGS, then the arguments given
@@ -538,7 +539,7 @@ asic-preflight: setup
 	@mkdir -p $(ASIC_BLD)/$(ASIC_DESIGN)
 	@cd $(PARCORE_DIR) && $(DART) run bin/generate_asic_core.dart --config $(ASIC_CORE) \
 		--platform $(ASIC_PLATFORM) --read-cycles $(ASIC_READ_CYCLES) --btb $(ASIC_BTB_ENTRIES) \
-		--sram-cycles $(ASIC_SRAM_CYCLES) --ks-adders $(ASIC_KS_ADDERS) \
+		--sram-cycles $(ASIC_SRAM_CYCLES) --sram-div $(ASIC_SRAM_DIV) --ks-adders $(ASIC_KS_ADDERS) \
 		--out ../../$(ASIC_BLD)/$(ASIC_DESIGN)
 	@if grep -n -E '\$$readmemh|ram_style|EHXPLLL|PLL_BASE' $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; then \
 		echo "[FAIL] FPGA-only constructs in $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv"; exit 1; fi

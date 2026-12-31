@@ -65,7 +65,7 @@ export SYNTH_MEMORY_MAX_BITS ?= 4096
 # (and the GHz core's with ASIC_KS_ADDERS=1, 592c)
 export PARTICLE_KS_ADDERS ?= 0
 ifneq ($(filter deep,$(PARTICLE_ASIC_CORE))$(filter 1,$(PARTICLE_KS_ADDERS)),)
-  export SYNTH_KEEP_MODULES ?= ParticleKsAdd* ParticleKeepReg*
+  export SYNTH_KEEP_MODULES ?= ParticleKsAdd* ParticleKeepReg* ParticleSramDivClock* ParticleMulticycleSram*
 endif
 
 export PLACE_DENSITY_LB_ADDON ?= 0.15
