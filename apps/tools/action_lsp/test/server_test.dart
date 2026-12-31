@@ -1130,6 +1130,28 @@ void main() {
       await c.close();
     });
 
+    test('the values in a \$"..." are code: hover, definition and rename', () async {
+      const src = 'package main;\nimport "example.com/m/lib/std/fmt";\ntype W { u32 n; }\nvoid W.write(u32 x) { }\n'
+          'void main() {\n    W w;\n    u32 total = 3;\n    w.put(\$"total {{total}} {total + 1:x8} \\"{(total):4}\\"");\n}\n';
+      String prelude(String name) => File('${Directory.current.path}/../../../lib/$name').readAsStringSync();
+      final c = await TestClient.start({
+        'action.json': '{ "action": { "module": { "name": "example.com/m" } } }',
+        'lib/string.act': prelude('string.act'),
+        'lib/integer.act': prelude('integer.act'),
+        'lib/std/fmt/fmt.act': 'package fmt;\npub interface Out { void write(u32 x); }\npub Out to(Out w) { return w; }\n'
+            'pub Out Out.put(string s) { return this; }\npub Out Out.put(u32 v, u32 width) { return this; }\n'
+            'pub Out Out.hexLower(u32 v, u32 width) { return this; }\n',
+      });
+      await c.open('main.act', src);
+      final (l, ch) = find(src, 'total + 1');
+      final h = asMap(await c.result('textDocument/hover', c.at('main.act', l, ch)));
+      expect(asMap(h['contents'])['value'] as String, contains('u32 total'));
+      final r = asMap(await c.result('textDocument/rename', {...c.at('main.act', l, ch), 'newName': 'sum2'}));
+      final edits = asMap(r['changes'])[c.uri('main.act')] as List;
+      expect(edits.length, equals(3));
+      await c.close();
+    });
+
     test('rename replaces every reference; a bad name or nothing to rename is refused', () async {
       final c = await TestClient.start({});
       await c.open('main.act', prog);

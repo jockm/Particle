@@ -466,6 +466,10 @@ extension _NameRules on Checker {
       final r = _methodVersions(embedType, m);
       if (r.$2.isNotEmpty) return r;
     }
+    for (final part in _interfaces[sName]?.parts ?? const <String>[]) {
+      final own = _versionsOf(methodFuncName(part, m));
+      if (own.isNotEmpty) return (part, own);
+    }
     if (sName != _errType && _errKinds.contains(sName)) return _methodVersions(_errType, m);
     return (null, const []);
   }
@@ -569,12 +573,26 @@ extension _NameRules on Checker {
     final shown = sourceName(base);
     final given = args.map(_shownArgType).join(', ');
     if (taking.isEmpty) {
+      if (_packageOfName(base).endsWith('lib.std.fmt') && base.contains('..Out.')) _cannotWrite(base, args);
       throw CompileError("no version of '$shown' takes ($given); the versions are "
           '${versions.map(_shownVersion).join(', ')}');
     }
     final which = exact.length > 1 ? exact : taking;
     throw CompileError("the call of '$shown' with ($given) could be "
         '${which.map(_shownVersion).join(' or ')}; convert an argument, as in u8(x), to say which');
+  }
+
+  /// A value in `$"..."`, or in the chain that it stands for, that fmt has no
+  /// version for.
+  void _cannotWrite(String base, List<AstNode> args) {
+    if (args.isEmpty) return;
+    final given = _shownArgType(args.first);
+    if (base.endsWith('.fixed')) throw CompileError("decimals are for an f32, not for a '$given'");
+    if (_kindOf(args.first) == _Kind.record || _kindOf(args.first) == _Kind.reference) {
+      final how = args.length > 1 ? "a '$given' has no width" : "fmt can't write a '$given'";
+      throw CompileError("$how: give it a method 'pub void $given.show(io.Writer to)', which writes it, for '{v}' and put(v)");
+    }
+    if (args.length <= 2) throw CompileError("fmt can't write a '$given'${args.length > 1 ? ' this way' : ''}");
   }
 
   String _shownArgType(AstNode a) {
@@ -657,6 +675,7 @@ extension _NameRules on Checker {
     if (pt == 'f32' && at == 'f64' && _floatTypeOf(arg) == 'float') return (1, 0);
     if (pt == 'f32' || pt == 'f64') return (at == pt ? 2 : 0, 0);
     if (fnTypes.containsKey(pt)) return (at == pt ? 2 : (at.startsWith('fn_') || fnTypes.containsKey(at) ? 1 : 0), 0);
+    if (at != pt && pt == _errType && _errKinds.contains(at)) return (1, 0);
     if (at != pt && _isInterface(pt) && !p.isPtr && _fits(at, pt)) return (1, 0);
     return (at == pt ? 2 : 0, 0);
   }

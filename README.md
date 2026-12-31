@@ -73,7 +73,7 @@ particle/
 │   ├── tools/                         # What the tools in Action are made of
 │   └── *.act                          # Other Action libraries
 ├── apps/
-│   ├── action_tools/                  # The tools in Action (so far: pasm_lint)
+│   ├── action_tools/                  # The tools in Action (so far: pasm_lint, pasm)
 │   ├── asm/                           # Assembly validation suites
 │   ├── act/                           # Action programs and the compiler's test programs
 │   ├── bench/                         # Benchmarks

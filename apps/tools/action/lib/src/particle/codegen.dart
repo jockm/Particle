@@ -1293,6 +1293,12 @@ class CodeGen extends Checker {
         if (f.isPub && !f.ofInterface && !f.inPrelude && f.madeFor is! GenericUse && _isOwnSource(f.loc)) f
     ];
     for (final f in own) {
+      final on = (f.asWritten?.$3 ?? f.params).firstOrNull;
+      if (on != null && on.name == 'this' && _isInterface(on.type)) {
+        throw CompileError("--type $_picKind: '${sourceName(f.name)}' is a method of an interface with a body, which a "
+                'library can\'t export: leave out its pub, or write a function that takes one')
+            .at(f.loc);
+      }
       if (f.isInline) {
         throw CompileError("--type $_picKind: '${sourceName(f.name)}' is inline, and an export "
                 'is called through the dispatcher')

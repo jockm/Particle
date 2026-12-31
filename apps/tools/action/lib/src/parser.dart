@@ -109,6 +109,12 @@ class Parser {
       }
       final d = parseTopLevel();
       _noChanLeft();
+      for (final text in interpolated) {
+        if (_placed.contains(text)) continue;
+        throw CompileError("${text.loc}: a \$\"...\" can't be used here: write it, as in to.put(\$\"...\"), or make a text of "
+            'it, as in string s[] = \$"..."; or string s[64] = \$"...";');
+      }
+      interpolated.clear();
       decls.add(d);
       // The globals a select keeps its round robin in
       decls.addAll(_pendingGlobals);
@@ -1476,6 +1482,7 @@ class Parser {
         if (st is VarDeclNode && st.initList != null && !st.isReadOnly) {
           stmts.addAll(_expandInitializer(st));
         }
+        if (st is VarDeclNode && st.initExpr is InterpNode) _makeText(stmts, st);
       }
       final close = peek();
       stmts.addAll(_endCopies(close.loc));
@@ -2147,7 +2154,10 @@ class Parser {
             }
             node = BinaryOpNode('=', node, IntLitNode(0))..isUnset = true;
           } else {
-            node = CallNode(methodCallName(member), [node, ...args]);
+            final text = args.length == 1 ? args.single : null;
+            node = text is InterpNode && (member == 'put' || member == 'line')
+                ? _written(text, node, line: member == 'line')
+                : CallNode(methodCallName(member), [node, ...args]);
           }
         } else {
           node = MemberAccessNode(node, member);
@@ -2196,6 +2206,105 @@ class Parser {
       node.loc ??= postTok.loc;
     }
     return node;
+  }
+
+  // --------------------------------------------------- $"..." (AT-785)
+
+  /// The tokens that [tokenize] makes of `$"..."`, as the calls that write it.
+  AstNode _parseInterpolated() {
+    final start = consume('INTERP');
+    final calls = <(String, List<AstNode>, String)>[];
+    while (peek().type != 'INTERP_END') {
+      final t = consume();
+      if (t.type == 'INTERP_TEXT') {
+        final text = String.fromCharCodes(utf8.encode(t.val));
+        calls.add(('put', [StringLitNode(decodeEscapes(text))..loc = t.loc], t.loc));
+        continue;
+      }
+      final v = parseExpr();
+      if (peek().type != 'INTERP_FORMAT') {
+        throw CompileError("${peek().loc}: '${peek().val}' isn't part of the value in '{ }'");
+      }
+      final f = consume();
+      try {
+        final (method, more) = _formatOf(f.val.trim());
+        calls.add((method, [v, for (final n in more) IntLitNode(n)..loc = f.loc], t.loc));
+      } on CompileError catch (e) {
+        throw e.at(f.loc);
+      }
+    }
+    consume('INTERP_END');
+    if (calls.isEmpty) calls.add(('put', [StringLitNode('')..loc = start.loc], start.loc));
+    if (start.val.isEmpty || start.val == r'$') {
+      throw CompileError('${start.loc}: a \$"..." is written by the fmt package: '
+          'import ".../lib/std/fmt" in this file');
+    }
+    interpolated.add(InterpNode(start.val, calls)..loc = start.loc);
+    return interpolated.last;
+  }
+
+  /// The `$"..."` of the file, and those that a place for them was found for.
+  final List<InterpNode> interpolated = [];
+  final Set<InterpNode> _placed = Set.identity();
+
+  /// The method of the chain, and its arguments, for the format after a colon.
+  (String, List<int>) _formatOf(String format) {
+    if (format.isEmpty) return ('put', const []);
+    if (format == 'c') return ('putByte', const []);
+    final hex = RegExp(r'^([xX])(\d*)$').firstMatch(format);
+    if (hex != null) return (hex[1] == 'x' ? 'hexLower' : 'hex', [int.parse(hex[2]!.isEmpty ? '0' : hex[2]!)]);
+    final m = RegExp(r'^([<>]?)(0?)([1-9]\d*)?(?:\.(\d+))?$').firstMatch(format);
+    final width = m?[3] == null ? null : int.parse(m![3]!);
+    final places = m?[4] == null ? null : int.parse(m![4]!);
+    final side = m?[1] ?? '', zeros = m?[2] == '0';
+    final bad = m == null ||
+        width == null && (places == null || side.isNotEmpty || zeros) ||
+        side.isNotEmpty && zeros ||
+        side == '<' && places != null;
+    if (bad || (width ?? 0) > 255 || (places ?? 0) > 255) {
+      throw CompileError("'$format' isn't a format: use 8 (the width), <8 or >8 (at the left or the right), 08 (zeros "
+          'in front), x8 or X8 (hexadecimal), .2 or 8.2 or 08.2 (decimals), or c (a character)');
+    }
+    if (zeros) return ('zeros', [width!, if (places != null) places]);
+    if (places != null) return ('fixed', [places, if (width != null) width]);
+    return (side == '<' ? 'left' : side == '>' ? 'right' : 'put', [width!]);
+  }
+
+  /// The chain that writes [text] to [to].
+  AstNode _written(InterpNode text, AstNode to, {bool line = false}) {
+    _placed.add(text);
+    AstNode node = CallNode('${text.fmt}to', [to])..loc = text.loc;
+    for (final (method, args, loc) in text.calls) {
+      node = CallNode(methodCallName(method), [node, ...args])..loc = loc;
+    }
+    if (!line) return node;
+    return CallNode(methodCallName('put'), [node, StringLitNode('\n')..loc = text.loc])..loc = text.loc;
+  }
+
+  static int _textSerial = 0;
+
+  /// `string s[] = $"...";` and `string s[16] = $"...";`: the statements
+  /// before [d], the last of [stmts], that make its text, and one after it.
+  void _makeText(List<AstNode> stmts, VarDeclNode d) {
+    final text = d.initExpr as InterpNode;
+    if (d.typeName != 'string' || !d.isPtr && d.dimExprs.length != 1 || d.isRefArray) return;
+    _placed.add(text);
+    final name = '__text${++_textSerial}';
+    AstNode made() => VarAccessNode(name)..loc = text.loc;
+    stmts.removeLast();
+    stmts
+      ..add(VarDeclNode('${text.fmt}Text', false, name)..loc = text.loc)
+      ..add(ExprStmtNode(CallNode(methodCallName('start'), [made()])..loc = text.loc)..loc = text.loc)
+      ..add(ExprStmtNode(_written(text, made()))..loc = text.loc);
+    if (d.isPtr) {
+      d.initExpr = CallNode(methodCallName('take'), [made()])..loc = text.loc;
+      stmts.add(d);
+    } else {
+      d.initExpr = MemberAccessNode(made(), 'text')..loc = text.loc;
+      stmts
+        ..add(d)
+        ..add(ExprStmtNode(HeapFreeNode(made())..loc = text.loc)..loc = text.loc);
+    }
   }
 
   AstNode parsePrimary() {
@@ -2315,6 +2424,7 @@ class Parser {
       consume();
       return IntLitNode(tok.val == 'true' ? 1 : 0)..isBool = true;
     }
+    if (tok.type == 'INTERP') return _parseInterpolated();
     if (tok.type == 'STRING') {
       consume();
       // A string is bytes: one character each here, UTF-8 for what isn't ASCII
@@ -2394,6 +2504,9 @@ class Parser {
           }
           return TrapNode(n);
         }
+        // fmt.put(to, $"...")
+        final text = args.length == 2 ? args[1] : null;
+        if (text is InterpNode && name == '${text.fmt}put') return _written(text, args[0]);
         return CallNode(name, args);
       }
       return VarAccessNode(name);
@@ -2408,6 +2521,7 @@ class Parser {
       consume('PUNCT', ')');
       return node;
     }
+    if (tok.type == 'INTERP_FORMAT') throw CompileError("${tok.loc}: the value in '{ }' isn't complete");
     throw CompileError("${tok.loc}: Unexpected token '${tok.val}'");
   }
 }

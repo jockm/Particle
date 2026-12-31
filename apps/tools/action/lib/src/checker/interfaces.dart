@@ -169,9 +169,7 @@ extension _Interfaces on Checker {
       if (d is FuncDeclNode) {
         final on = d.params.firstOrNull;
         if (!d.ofInterface && !d.isStatic && on?.name == 'this' && _isInterface(on!.type) && d.name.contains('.')) {
-          throw CompileError("'${sourceName(on.type)}' is an interface, so its methods are in "
-                  "'interface ${sourceName(on.type)} { ... }', without a body; write a function that takes one")
-              .at(d.loc);
+          _checkOwnMethod(d, _interfaces[cleanName(on.type)]!);
         }
         final (ret, _, params) = d.asWritten ?? (d.retType, d.retPtr, d.params);
         final uses = [...params.map((p) => p.type), if (ret is List) ...ret.map((e) => (e as TupleElemType).$1) else ret];
@@ -202,6 +200,42 @@ extension _Interfaces on Checker {
         return n;
       }, intoLambdas: true);
     }
+  }
+
+  /// A method of an interface with a body (AT-787): it is the same function for
+  /// every type, and isn't in the tables.
+  void _checkOwnMethod(FuncDeclNode d, _Interface i) {
+    final name = d.name.substring(i.name.length + 1);
+    if (d.body == null) {
+      throw CompileError("'${sourceName(i.name)}' is an interface: a method without a body is in "
+              "'interface ${sourceName(i.name)} { ... }'")
+          .at(d.loc);
+    }
+    if (name == 'destroy') {
+      throw CompileError("an interface has no destroy of its own: x.destroy() runs the one of the value's type").at(d.loc);
+    }
+    if (i.fields.any((f) => f.name == name)) {
+      throw CompileError("interface '${sourceName(i.name)}' has a field '$name' already").at(d.loc);
+    }
+    final key = _paramTypes(d).join(',');
+    if (i.methods.any((m) => m.name == d.name && _paramTypes(m).join(',') == key)) {
+      throw CompileError("'${sourceName(i.name)}.$name' is a method that each type has for itself, so it can't have a body here")
+          .at(d.loc);
+    }
+  }
+
+  /// Whether two interfaces have the same methods and fields, so that a value
+  /// of one is a value of the other, with the same table (AT-787).
+  bool _alike(String a, String b) => _shapeOf(a) == _shapeOf(b);
+
+  String _shapeOf(String interface, {bool ordered = true}) {
+    final i = _interfaces[interface]!;
+    final all = [
+      for (final f in i.fields) _fieldText(f),
+      for (final m in i.methods) _methodText(m, m.declaredName.substring(interface.length + 1)),
+    ];
+    if (!ordered) all.sort();
+    return [if (ordered) ...i.parts, ...all].join(';');
   }
 
   static FieldDecl _copyField(FieldDecl f) => FieldDecl(f.type, f.isPtr, f.name, f.dimExprs, f.isEmbedded, isArrayRef: f.isArrayRef)
@@ -387,7 +421,7 @@ extension _Interfaces on Checker {
   /// Whether a value of type [from] can be given to the interface [to]: that
   /// decides between the versions of a function.
   bool _fits(String from, String to) {
-    if (_isInterface(from)) return _interfaces[from]!.parts.contains(to);
+    if (_isInterface(from)) return _interfaces[from]!.parts.contains(to) || _alike(from, to);
     if (!structs.containsKey(from) || _errKinds.contains(from)) return false;
     try {
       final i = _interfaces[to]!;
@@ -421,9 +455,11 @@ extension _Interfaces on Checker {
             'values of user-defined types fit an interface');
       }
       if (_isInterface(from)) {
-        if (!_interfaces[from]!.parts.contains(to)) {
-          throw CompileError("a '${sourceName(to)}' is expected here; '${sourceName(from)}' is another interface, "
-              'which is not made of it');
+        if (!_interfaces[from]!.parts.contains(to) && !_alike(from, to)) {
+          final order = _shapeOf(from, ordered: false) == _shapeOf(to, ordered: false)
+              ? 'which has the same methods, but in another order, or in an interface that it is made of'
+              : 'which is not made of it';
+          throw CompileError("a '${sourceName(to)}' is expected here; '${sourceName(from)}' is another interface, $order");
         }
       } else {
         _tableFor(from, to, _packageOfCode(owner), used);
@@ -463,8 +499,11 @@ extension _Interfaces on Checker {
               "it.${n.member}($names) ... }'");
         }
         if (n is CallNode) {
-          final (params, skip) = _paramsOf(n);
           final callee = _calleeOf(n);
+          // A method with a body, of an interface that this one is made of
+          final on = isMethodCall(n.name) ? _funcNamed(callee)?.params.firstOrNull : null;
+          if (on != null && on.name == 'this' && _isInterface(on.type)) n.args[0] = give(n.args[0], on.type);
+          final (params, skip) = _paramsOf(n);
           final sig = funcSignatures[callee];
           if (sig != null && !sig.isVariadic && params.any((p) => _isInterface(p.type)) ||
               sig != null && _funcNamed(callee)?.ofInterface == true) {
@@ -770,6 +809,7 @@ class _InterfaceLowering {
   AstNode _tableOf(AstNode v) {
     if (v is AsInterfaceNode) {
       if (!c._isInterface(v.from)) return _var('$_tablePrefix${v.from}~${v.to}', v.loc);
+      if (!c._interfaces[v.from]!.parts.contains(v.to)) return _tableOf(v.expr);
       final name = '$_tableIn${c._interfaces[v.from]!.partSlot(v.to)}';
       c.funcSignatures[name] ??=
           const FuncSig(_tableType, false, [ParamSig(_tableType, false, false)]);
@@ -908,6 +948,16 @@ class _InterfaceLowering {
     if (callee != null && c._interfaceSlots.containsKey(callee) && skip == 1) {
       thisTable = _tableOf(args.first);
       args[0] = _valueOf(args.first);
+    } else if (callee != null && skip == 1) {
+      // A method of an interface with a body: a function that takes one
+      final on = c.funcSignatures[callee]?.params.first;
+      if (on != null && c._isOneInterface(on.type, on.isPtr)) {
+        final table = _tableOf(args.first);
+        args
+          ..[0] = _valueOf(args.first)
+          ..add(table);
+        n.name = callee;
+      }
     }
     for (var i = skip; i < n.args.length; i++) {
       final v = n.args[i];

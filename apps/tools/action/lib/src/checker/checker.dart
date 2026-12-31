@@ -606,6 +606,7 @@ class Checker {
       }
     }
     _resolveNames(root, funcDecls);
+    _checkGivenBack(funcDecls);
     if (_errKinds.isNotEmpty) _lowerErrors(funcDecls);
     if (_interfaces.isNotEmpty) _lowerInterfaces(root, funcDecls);
     _checkPackageFuncs(root, funcDecls);
@@ -843,6 +844,10 @@ class Checker {
       if (subFunc != null) {
         return (subFunc, embedOffset + subOff);
       }
+    }
+    for (final part in _interfaces[structName]?.parts ?? const <String>[]) {
+      final own = methodFuncName(part, methodName);
+      if (funcSignatures.containsKey(own)) return (own, 0);
     }
     // A kind of error has the methods of an Err
     if (structName != _errType && _errKinds.contains(structName)) return _resolveMethod(_errType, methodName);

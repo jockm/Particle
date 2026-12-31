@@ -1,0 +1,63 @@
+// test_interface_methods: methods of an interface with a body, interfaces that
+// are alike (AT-787), and methods that give back what they are called on
+// (AT-788). Passes with trap(0); fails with trap(15).
+
+interface Shape { u32 area(); u32 id; }
+
+bool Shape.isLarge() { return this.area() > 100; }
+Shape Shape.number(u32 id) { this.id = id; return this; }
+Shape Shape.number(string text) { this.id = text.len; return this; }
+u32 Shape.both(Shape other) { return this.area() + other.area(); }
+
+type Square { u32 side; u32 id; }
+u32 Square.area() { return this.side * this.side; }
+Square Square.grow(u32 by) { this.side += by; return this; }
+
+type Box { u32 id; u32 wide; u32 high; }
+u32 Box.area() { return this.wide * this.high; }
+
+// Made of another one: it has its methods too
+interface Named { Shape; u32 name(); }
+u32 Named.twice() { return this.name() * 2 + u32(this.isLarge()); }
+u32 Square.name() { return 4; }
+
+// The same methods and fields as Shape
+interface Form { u32 area(); u32 id; }
+u32 Form.half() { return this.area() / 2; }
+
+Form asForm(Shape s) { return s; }
+u32 halfOf(Form f) { return f.half(); }
+u32 useNamed(Named n) { return n.number(9).both(n) + n.twice(); }
+Shape same(Shape s) { return s; }
+
+void want(u32 got, u32 wanted) { if (got != wanted) trap(15); }
+
+void main() {
+    Square s = {side: 11};
+    Box b = {wide: 3, high: 4};
+    want(u32(same(s).isLarge()), 1);
+    want(u32(same(b).isLarge()), 0);
+    same(s).number(5).number(6);
+    want(s.id, 6);
+    same(b).number("four").number("two");
+    want(b.id, 3);
+    want(same(b).number(1).both(s), 133);
+    want(asForm(b).half(), 6);
+    want(halfOf(s), 60);
+    want(useNamed(s), 242 + 9);
+    want(s.id, 9);
+
+    // Of a type: in place, and on the heap from the start
+    want(s.grow(1).grow(2).side, 14);
+    Square h = Square.create(side: 1).grow(2).grow(3);
+    want(h.grow(4).area(), 100);
+    ref Shape list[2];
+    list[0] = h;
+    list[1] = Box.create(wide: 2, high: 2);
+    u32 sum = 0;
+    for (Shape each : list) sum += each.number(7).area() + each.id;
+    want(sum, 118);
+    list[0].destroy();
+    list[1].destroy();
+    trap(0);
+}

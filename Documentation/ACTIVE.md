@@ -1,10 +1,10 @@
-# Active Step: AT 7.2, `pasm` in Action
+# Active Step: AT 7.3, texts with values
 
-Phase 7 of the Road to Action Tools (its section 7.2).
+Phase 7b of the Road to Action Tools (its section 7.7).
 The other steps are in ROADMAP.md.
 
 ## Goal
-The assembler in Action makes the same files as the Dart one, byte for byte, on this computer and under ParticleMan.
+`$"x={x:x8}"` and the chain `fmt.to(w).put("x=").hexLower(x, 8)` write values as text, checked by the compiler, on both targets.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -12,17 +12,17 @@ The assembler in Action makes the same files as the Dart one, byte for byte, on 
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on bare Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-785, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-789, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `lib/tools/pasm` and `apps/action_tools/pasm`
-- [x] `make test-port-pasm` and `make test-port-pasm-particleman`
-- [x] The Dart tool: a real parser for expressions, and small fixes
-- [x] The compiler: slices as arguments of overloaded functions; `~` in a string on Particle
-- [x] `apps/act/test_*.act` are in `apps/act/test`
+- [x] Interfaces: methods with a body, and two that are alike (AT-787)
+- [x] What a method gives back can't be kept or destroyed when it is `this` (AT-788)
+- [x] The chain, `lib/std/fmt/chain.act`
+- [x] `$"..."` in the lexer, the parser, the language server and VS Code
+- [x] The guide
 - [ ] The tests on the Mac
 
-Then the documents' check at the end of phase 7 (PM-761).
+Then phase 8, `psim`.
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

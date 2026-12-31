@@ -4,6 +4,7 @@
   "scopeName": "source.action",
   "patterns": [
     { "include": "#comments" },
+    { "include": "#interpolated" },
     { "include": "#strings" },
     { "include": "#characters" },
     { "include": "#numbers" },
@@ -23,6 +24,25 @@
           "captures": { "1": { "name": "keyword.control.directive.action" }, "2": { "name": "entity.name.function.preprocessor.action" } } },
         { "name": "comment.line.double-slash.action", "match": "//.*$" },
         { "name": "comment.block.action", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "interpolated": {
+      "name": "string.interpolated.action",
+      "begin": "\\$\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.action", "match": "\\\\.|\\{\\{|\\}\\}" },
+        {
+          "name": "meta.embedded.expression.action",
+          "begin": "\\{",
+          "end": "(?::([^}\"]*))?(\\})",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.action" } },
+          "endCaptures": {
+            "1": { "name": "constant.other.placeholder.action" },
+            "2": { "name": "punctuation.section.embedded.end.action" }
+          },
+          "patterns": [ { "include": "$self" } ]
+        }
       ]
     },
     "strings": {

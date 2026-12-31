@@ -22,13 +22,35 @@ const actionKeywords = {
 };
 
 /// The identifiers of [lines] outside comments, strings and character
-/// literals: (line, start, end).
+/// literals, and those of the values in a `$"...{x:8}..."`: (line, start, end).
 List<(int, int, int)> identifiersIn(List<String> lines) {
   final out = <(int, int, int)>[];
   var inBlock = false;
   for (var l = 0; l < lines.length; l++) {
     final s = lines[l];
     var i = 0;
+    // In the { } of a $"...": how many brackets are open in it, else -1
+    var inValue = -1;
+    // To the next value of a $"...", or past its end
+    void skipText() {
+      inValue = -1;
+      while (i < s.length && s[i] != '"') {
+        if (s[i] == '\\') {
+          i += 2;
+        } else if (s[i] == '{') {
+          i++;
+          if (i < s.length && s[i] != '{') {
+            inValue = 0;
+            return;
+          }
+          i++;
+        } else {
+          i++;
+        }
+      }
+      i++;
+    }
+
     while (i < s.length) {
       if (inBlock) {
         final e = s.indexOf('*/', i);
@@ -41,6 +63,28 @@ List<(int, int, int)> identifiersIn(List<String> lines) {
         continue;
       }
       final c = s[i];
+      if (s.startsWith(r'$"', i)) {
+        i += 2;
+        skipText();
+        continue;
+      }
+      if (inValue >= 0 && '([{}])'.contains(c) || inValue == 0 && c == ':') {
+        if ('([{'.contains(c)) {
+          inValue++;
+        } else if (inValue > 0) {
+          inValue--;
+        } else {
+          // The value's end, or its format
+          while (i < s.length && s[i] != '}') {
+            i++;
+          }
+          i++;
+          skipText();
+          continue;
+        }
+        i++;
+        continue;
+      }
       if (c == '/' && i + 1 < s.length && s[i + 1] == '/') break;
       if (c == '/' && i + 1 < s.length && s[i + 1] == '*') {
         inBlock = true;

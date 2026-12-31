@@ -39,6 +39,17 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | Short waits: a wait can take up to 100 ms longer than asked. | contracts.md, `PmCallSleep` | ROADMAP, the per-core timer (410) |
 | `https`. | `fetch` (programs.md) | - |
 
+## Networking
+
+Asked for by the user on 31 December 2026. Today a program reaches the network only through ThinServer's proxy, as files under `/device/thinsrv/net` ([network.md, 10.4](network.md#network-proxy)). The I/O core has Ethernet, ARP, IPv4, ICMP echo, UDP and DHCP, but core 0 uses its UDP for ThinServer alone.
+
+| Missing | Notes | Covered by |
+|---|---|---|
+| **A networking library for Action**: one API for TCP and UDP, for programs on ParticleMan and on the computer. | On ParticleMan it uses ThinServer's proxy, or the board's own network. On the computer it is for macOS, Linux and Windows. `os` is written for macOS and Linux only (`os_posix.act`), so Windows needs that too. | - |
+| **UDP and TCP of ParticleMan's own**, without ThinServer in between, on boards with a network: the Pano G2, and the Colorlight. | There is no TCP yet, and no way for a program to use the I/O core's UDP. ParticleMan doesn't run on the Colorlight yet. | - |
+| **A SLIP driver**, to reach ThinServer over a serial port, for boards without Ethernet. | ThinServer has its side: `[[serial_links]]` in its TOML. A frame is one ThinServer packet and its CRC-16, with no IP. So files, windows and the proxy work over it, but nothing else does. StubOS needs it too, to boot such a board. ThinServer takes a port for a link or for a console window, not both. So a board with one port has its console on ThinServer (`console=thinsrv`). | - |
+| **9P2000 in StubOS and ParticleMan**: booting from a 9P server, serving files, and mounting services in the tree. | ThinServer has a 9P2000 server, over TCP, turned off by default. So TCP comes first, unless 9P gets another way to travel. Mounting needs a place in the tree for a server's files; today a device's driver gives them. | - |
+
 ## Debugging
 
 | Missing | Met in | Covered by |
