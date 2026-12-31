@@ -1,10 +1,10 @@
-# Active Step: AT 7.1, `pasm_lint` in Action
+# Active Step: AT 7.1b, what the first port showed that Action didn't have
 
-Phase 7 of the Road to Action Tools (its sections 3 and 7.1).
+Phase 7 of the Road to Action Tools (its section 7.1).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`pasm_lint` written in Action gives the Dart tool's messages, in order, on every `.asm` file here and on the compiler's output, on the Mac and under ParticleMan.
+A function can give a string that isn't on the heap, and `T.create(...)` can fill in heap strings and heap arrays, on both targets.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -12,17 +12,17 @@ The other steps are in ROADMAP.md.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on bare Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-785 (AT-783 and AT-784 are open), ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-785, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] Where the ports live (AT-781), and how they match text (AT-782)
-- [x] The packages `lib/tools/asmtext` and `lib/tools/pasmlint`, with their tests, and the program `apps/action_tools/pasm_lint`
-- [x] `make test-port-pasm-lint`: both tools on every file
-- [x] `make test-port-pasm-lint-particleman`: the same under ParticleMan, in psim
+- [x] `string` results (AT-783): `test_string_result.act`
+- [x] Heap values in `create()` (AT-784): `test_create_heap.act`
+- [x] A call's heap array or string passed on at once: `test_call_array.act`
+- [x] A variable that names a constant string can't change it
+- [x] `pasm_lint` uses both
 - [ ] The tests on the Mac
-- [ ] `pasm_lint` on the Pano
 
-Then AT-783 and AT-784, and AT 7.2, `pasm`.
+Then AT 7.2, `pasm` in Action.
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

@@ -1,0 +1,64 @@
+// T.create(...) gives values to fields that are heap strings and heap arrays
+// (AT-784): a heap value moves into the field, and any other string is copied.
+package main;
+
+const string NAME = "constant";
+
+type Point { u32 x; }
+
+type Message {
+    u32 line;
+    string text[];
+    u32 numbers[];
+    Point points[];
+    ref Point more[];
+    ref string words[];
+    ref string two[2];
+    Inner inner;
+}
+
+type Inner { string note[]; }
+
+string[] made(u32 n) {
+    string s[] = string.create(n + 1);
+    for (u32 i : 0..n) s[i] = u8('a' + i);
+    return s;
+}
+
+Message make(string text) { return Message.create(line: 7, text: text); }
+
+void main() {
+    string own[] = made(3);
+    u32 numbers[] = u32.createArray(4);
+    numbers[3] = 9;
+    Message m = Message.create(line: 1, text: own, numbers: numbers, points: Point.createArray(2),
+        more: Point.createArray(3), words: string.createArray(2), two: {"one", NAME}, inner: {note: "note"});
+    if (m.line != 1 || m.text.len != 3 || m.text[2] != 'c' || m.text.capacity != 4) trap(15);
+    if (m.numbers.len != 4 || m.numbers[3] != 9 || m.points.len != 2 || m.more.len != 3 || m.words.len != 2) trap(15);
+    if (m.more[2].exists() || m.words[0].exists()) trap(15);
+    if (m.two[0].len != 3 || m.two[1].len != 8 || m.inner.note.len != 4) trap(15);
+    m.two[1][0] = 'C';
+    m.inner.note[0] = 'N';
+    if (NAME[0] != 'c') trap(15);
+    m.text.destroy();
+    m.numbers.destroyArray();
+    m.points.destroyArray();
+    m.more.destroyArray();
+    m.words.destroyArray();
+    m.two[0].destroy();
+    m.two[1].destroy();
+    m.inner.note.destroy();
+    m.destroy();
+
+    string buffer[16] = "in a buffer";
+    Message b = make(buffer);
+    buffer[0] = 'X';
+    if (b.line != 7 || b.text.len != 11 || b.text[0] != 'i' || b.numbers.exists()) trap(15);
+    b.text.destroy();
+    b.destroy();
+    Message c = Message.create(text: made(5), line: 2);
+    if (c.text.len != 5 || c.line != 2) trap(15);
+    c.text.destroy();
+    c.destroy();
+    trap(0);
+}

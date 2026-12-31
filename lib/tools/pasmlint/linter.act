@@ -43,8 +43,8 @@ pub void Message.destroy() {
     if (this.text.exists()) this.text.destroy();
 }
 
-/// Writes the code as it is shown: "undefined-symbol".
-pub void Message.putCode(io.Writer to) { _ = io.put(to, CODES[this.code]); }
+/// The code as it is shown: "undefined-symbol".
+pub string Message.name() { return CODES[this.code]; }
 
 pub type Messages = [T = Message] collections.List;
 pub type Folders = [T = string] collections.List;
@@ -373,9 +373,7 @@ void Linter.warn(Code code) { this.tell(this.warnings, code); }
 
 void Linter.tell(Messages list, Code code) {
     if ((this.hidden >> u32(code) & 1) == 0) {
-        Message m = Message.create(line: this.line, code: code);
-        m.text = strings.copy(this.say.text, 0, this.say.length());
-        list.add(m);
+        list.add(Message.create(line: this.line, code: code, text: this.say.take()));
     }
     this.say.clear();
 }

@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-785. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-782 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026) are done; phase 7, `pasm_lint` and `pasm`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-784 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026) are done; phase 7, `pasm_lint` and `pasm`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -547,10 +547,11 @@ Mapping `os` (5.2) onto the `particleman` package shows what ParticleMan doesn't
 * **The Dart tool changed in one place.** With more than 32 messages, two about the same line could change places. Now they stay in the order they were found in.
 * **On Particle** a line takes about 13,000 cycles. The program is 86 KB, so it needs a worker with more than 64 KiB, and the file and the names in it have to fit in its memory.
 
-What the port showed that Action doesn't have:
+What the port showed that Action didn't have, built on 31 December 2026 (AT 7.1b):
 
-* A function can't give a `string` that isn't on the heap, not even a literal (AT-783).
-* `T.create(...)` can't give a value to a field that is a heap string or a heap array. The field is set after it (AT-784).
+* A function gives a `string` that isn't on the heap: a literal, a string constant or a row of a table of them (AT-783).
+* `T.create(...)` gives values to fields that are heap strings and heap arrays (AT-784).
+* The array or string that a function gives can be passed on at once, `sum(numbers())`. That compiled before, and went wrong when the program ran.
 
 ### 7.2 `pasm`
 
@@ -818,5 +819,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-780 | (30 December 2026) A program that has already had a fault is run again under `debug`, and stops at the fault. Keeping faulted programs is on the list of missing features ([missing.md](ParticleMan/missing.md#debugging)) |
 | AT-781 | (31 December 2026) The tools in Action are programs in `apps/action_tools`, and their work is in packages in `lib/tools`. Host programs are built in `build/action_tools`, and on ParticleMan they are in `/boot/prog` |
 | AT-782 | (31 December 2026) `pasm_lint` and `pasm` match text with functions written by hand, in a package they share, not with `regex` |
+| AT-783 | (31 December 2026) A function can give a `string` that isn't on the heap, when it stays for as long as the program runs: a literal, a string constant, or a row of a table of them. The caller can read it, not change it |
+| AT-784 | (31 December 2026) `T.create(...)` takes a value for a heap string or heap array field. A heap value moves into the field, and a string that isn't on the heap is copied, as with `=` |
 
-Open: AT-783, whether a function may give a `string` that isn't on the heap, and AT-784, whether `create(...)` may give a value to a heap string or heap array field.
+No questions are open.

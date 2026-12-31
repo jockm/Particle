@@ -256,7 +256,19 @@ class _FieldSlot {
   final String type;
   final bool isRef;
   final int? stringCap;
-  const _FieldSlot(this.offset, this.type, this.isRef, this.stringCap);
+
+  /// A heap array field (`T name[]`), of references ([refElems]).
+  final bool isArray;
+  final bool refElems;
+
+  /// An element of an array of references.
+  final bool isElement;
+
+  const _FieldSlot(this.offset, this.type, this.isRef, this.stringCap,
+      {this.isArray = false, this.refElems = false, this.isElement = false});
+
+  /// A reference to a heap string: a field or an element.
+  bool get isHeapString => isRef && !isArray && type == 'string';
 }
 
 extension _CreateValues on Checker {
@@ -267,6 +279,8 @@ extension _CreateValues on Checker {
     var dims = <int>[];
     var refElems = false;
     var isPtr = false;
+    var isArray = false;
+    var isElement = false;
     var shown = '';
     for (final seg in path) {
       if (seg is String) {
@@ -294,11 +308,12 @@ extension _CreateValues on Checker {
         if (f.isArrayRef) {
           dims = [];
           isPtr = true;
+          isArray = f.refElems || type != 'string';
         }
         shown = shown.isEmpty ? seg : '$shown.$seg';
       } else {
         final i = seg as int;
-        final rows = type == 'string' ? dims.length - 1 : dims.length;
+        final rows = type == 'string' && !refElems ? dims.length - 1 : dims.length;
         if (rows <= 0) throw CompileError("'$shown' is not an array, so it has no element $i");
         if (i >= dims[0]) {
           throw CompileError("'$shown' has ${dims[0]} element${dims[0] == 1 ? '' : 's'}, "
@@ -311,10 +326,10 @@ extension _CreateValues on Checker {
         off += i * stride;
         dims = dims.sublist(1);
         shown = '$shown[$i]';
-        if (refElems && dims.isEmpty) isPtr = true;
+        if (refElems && dims.isEmpty) isPtr = isElement = true;
       }
     }
-    if (type == 'string' && dims.length == 1 && !isPtr) {
+    if (type == 'string' && dims.length == 1 && !isPtr && !refElems) {
       return _FieldSlot(off, type, false, dims[0]);
     }
     if (dims.isNotEmpty) {
@@ -324,7 +339,7 @@ extension _CreateValues on Checker {
     if (!isPtr && structs.containsKey(type)) {
       throw CompileError("'$shown' is a '$type', so its value is written {field: value, ...}");
     }
-    return _FieldSlot(off, type, isPtr, null);
+    return _FieldSlot(off, type, isPtr, null, isArray: isArray, refElems: isArray && refElems, isElement: isElement);
   }
 
   /// `T.create(field: value, ...)`: each value fits its field.
@@ -355,6 +370,22 @@ extension _CreateValues on Checker {
           if (c != null && c.value == BigInt.zero) {
             throw CompileError("'${path.join('.')}' is a reference, so it cannot be 0; "
                 'leave it out, and it starts empty');
+          }
+          if (slot.isHeapString) {
+            _checkHeapStringValue(v, "'${path.join('.')}'");
+            _checkExpr(v);
+            continue;
+          }
+          if (slot.isArray) {
+            _checkHeapArrayValue(v, "'${path.join('.')}'");
+            final have = v is HeapArrayAllocNode ? cleanName(v.typeName) : cleanName(_getExprType(v).$1);
+            if (k != _Kind.array || have != slot.type) {
+              throw CompileError("'${path.join('.')}' is a heap array of '${sourceName(slot.type)}', "
+                  "not ${k == _Kind.array ? "an array of '${sourceName(have)}'" : 'the ${_kindWords(k, v)}'}");
+            }
+            _checkArrayKinds(slot.refElems, v, path.join('.'));
+            _checkExpr(v);
+            continue;
           }
           if (k != _Kind.reference || cleanName(_getExprType(v).$1) != slot.type && !_asInterface.contains(v)) {
             throw CompileError("'${path.join('.')}' is a reference to a '${slot.type}', "

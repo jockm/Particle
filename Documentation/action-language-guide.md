@@ -1393,6 +1393,8 @@ Every error is printed as `action: error: …`. A message about the program star
 | `method '…' of '…' is not declared` | A method call on a type that has no such method (for a string, no string function of that name; see [1.5](#15-arrays-and-strings)). Arrays and numbers have no methods. |
 | `global array '…' is given its values in braces` | A global array was given something other than a brace initializer (or, for a string, a string literal or a string constant). |
 | `… is a heap array, and the array '…' is not on the heap` | A heap array is given only a reference to a heap array: make a new one with `createArray()`, and copy the elements. |
+| `… is a string that isn't on the heap, so it has to stay when the function returns …` | The function gives a parameter, a buffer or a variable. Give a literal or a constant, or make the result `string[]` and return a heap string (see [3.7](#37-functions)). |
+| `'…' names a string that can't be changed` | `string s = CODES[1];` is the constant itself. For a copy, write `string s[] = CODES[1];`, or give `s` a size. |
 | `…create(n) takes a size, a number, not the string` | `string.create("text")`: a heap string is given its text with `string s[] = "text";`. |
 | `… (in deferred code, run when its block is left at 5:13)` | The code of a `defer` is wrong for the way out at that line and column: usually a value it destroys is empty, moved or already destroyed there (see [3.6](#36-statements)). |
 | `'…' is returned here, but the 'defer' at … uses it after that` | The caller owns what is returned, so deferred code can't destroy or use it. |
@@ -2817,6 +2819,7 @@ extern ReturnType name(params);                // C function (LLVM only, see 2.1
 extern ReturnType name(params, ...);           // variadic C function
 (T1, T2, ...) name(params) { body }            // tuple return, any number of values
 T[] name(params) { body }                      // returns a heap array (string[]: a heap string)
+string name(params) { body }                   // returns a string that stays (a literal, a constant)
 ref T[] name(params) { body }                  // returns a heap array of references
 inline ReturnType name(params) { body }
 ReturnType TypeName.method(params) { body }    // method, see 3.8
@@ -2863,6 +2866,19 @@ A lambda is a function value, written where one is expected: given to a variable
 **Return values:** a scalar, reference or function value is returned in R1. A result of a small type (`u8`, `s8`, `u16`, `s16`) keeps its low bits, as a variable of the type does: `u8 low(u32 x) { return x; }` gives 0 for 256. The values of a tuple are returned in R1 to R4, and the fifth and later on the caller's stack (see [2.6](#26-calling-convention-and-inline-assembly)). In a tuple-returning function, every `return` must give the declared number of values. In a scalar function, `return (a, b)` is an error. An `inline` function has one result, or none. A function must not run off the end of its body without returning a value (see **Missing return** in [3.6](#36-statements)).
 
 **Returning heap arrays:** a function declared `T[] name(...)` returns a heap array of `T` (`string[]`: a heap string; `ref T[]`: a heap array of references), and a tuple element can be `T[]` too. Returning one moves it to the caller, which owns it. Only a heap array can be returned this way: an array stored in the function's frame, and an open array parameter (borrowed from the caller), are errors, and so is `return 0` (return an empty `T a[];` instead).
+
+**Returning a string that isn't on the heap:** a function declared `string name(...)` gives a string that stays for as long as the program runs: a string literal, a string constant, a row of a constant table of strings, a member's name (`Mode.name(m)`), or what another such function gives.
+
+```c
+const string CODES[3][8] = {"syntax", "range", "jump"};
+
+string codeName(u32 code) {
+    if (code >= CODES.len) return "unknown";
+    return CODES[code];
+}
+```
+
+The caller doesn't own it, and can't change or destroy it. `string s = codeName(1);` gives it a name; `string s[] = codeName(1);` and `string s[16] = codeName(1);` make a copy, which can be changed. Any other string is an error, since it may be gone or changed after the return: a parameter, a global or a local buffer. One of several results can't be such a string: use `string[]` there.
 
 **Inline functions** and inline methods are expanded at each call site, and may be declared before or after their callers. One that is used as a function value, or whose type is given to an interface, has code of its own as well. An inline method that calls itself is called as any other. An inline function that calls itself, directly or through other inline functions, is an error. They may declare locals, which live in their own frame for the duration of the expansion. The arguments are evaluated in the caller's scope; the body then has a scope of its own: the globals, its parameters, and its own locals and constants. Using a variable or constant of the function it is expanded into is an error; pass it as a parameter instead.
 
@@ -2943,7 +2959,7 @@ type Name {
 - assigning a variable stored in place, or a field or array element of a user-defined type, to a reference is an error
 - destroying a value stored in place (a variable, a field or an array element) is an error, unless its type has its own `destroy`, which then runs (see [3.10](#310-heap-allocation-and-ownership))
 
-**Starting values:** a value stored in place takes a brace initializer, `Point p = {x: 1, y: 2};`, and one on the heap takes the same values by name in `create`: `Point.create(x: 1, y: 2)`. Nested values and arrays take nested braces: `Shape.create(at: {x: 1}, marks: {4, 5})`. A string field takes a string literal, and a reference field a reference (which moves into it). Fields not given are zero (references empty). `create` takes no other arguments.
+**Starting values:** a value stored in place takes a brace initializer, `Point p = {x: 1, y: 2};`, and one on the heap takes the same values by name in `create`: `Point.create(x: 1, y: 2)`. Nested values and arrays take nested braces: `Shape.create(at: {x: 1}, marks: {4, 5})`. A string field takes a string literal, and a reference field a reference (which moves into it). A field that is a heap string takes any string: a heap string moves into it, and another one is copied. One that is a heap array takes a heap array, as in `Message.create(text: "hi", numbers: u32.createArray(4))`. Fields not given are zero (references empty). `create` takes no other arguments.
 
 **Copying:** `dst.copyFrom(src)` copies the bytes of `src` into `dst`. Both are values of the same user-defined type, each stored in place or a reference, and the type must not hold references (in `ref` fields, arrays of references, heap array fields, or a nested type that does), since the copy would be a second owner. It is a statement, and `dst` must not be a constant.
 

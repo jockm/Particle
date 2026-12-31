@@ -196,11 +196,13 @@ extension _ReadOnlyParams on Checker {
   String? _readOnlyValue(AstNode e) {
     if (e is StringLitNode) return 'a string literal';
     if (e is ArrayAccessNode && isEnumTable(e.base.nodeName)) return "a member's name";
+    if (e is CallNode && _kindOf(e) == _Kind.string && _staysForGood(e)) return 'the string that a function gives';
     final root = _valueRoot(e) ?? (e is VarAccessNode ? e.name : null);
     if (root == null) return null;
     if (_readOnlyGlobals.contains(root) && !locals.containsKey(root)) {
       return "constant '$root'";
     }
+    if (_namesConstant.contains(root)) return "'${sourceName(root)}', which names a string that can't be changed,";
     if (_readOnly.contains(root) && locals.containsKey(root)) return "the command line '$root'";
     return null;
   }

@@ -23,7 +23,7 @@ void show(io.BufWriter to, pasmlint.Messages messages, string kind) {
         to.put(": ");
         to.put(m.text);
         to.put(" [");
-        m.putCode(to);
+        to.put(m.name());
         to.put("]\n");
     }
 }
