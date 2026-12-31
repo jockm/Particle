@@ -171,3 +171,172 @@ void *realloc(void *ptr, size_t size) {
     free(ptr);
     return np;
 }
+
+/* ------------------------------------------------------ extra string/stdlib */
+
+#include "include/ctype.h"
+
+char *strcat(char *dst, const char *src) {
+    size_t d = strlen(dst);
+    strcpy(dst + d, src);
+    return dst;
+}
+
+char *strncat(char *dst, const char *src, size_t n) {
+    size_t d = strlen(dst);
+    size_t i = 0;
+    while (i < n && src[i] != 0) {
+        dst[d + i] = src[i];
+        i++;
+    }
+    dst[d + i] = 0;
+    return dst;
+}
+
+char *strchr(const char *s, int c) {
+    char ch = (char)c;
+    while (*s != 0) {
+        if (*s == ch) return (char *)s;
+        s++;
+    }
+    return ch == 0 ? (char *)s : NULL;
+}
+
+char *strrchr(const char *s, int c) {
+    char ch = (char)c;
+    const char *last = NULL;
+    while (*s != 0) {
+        if (*s == ch) last = s;
+        s++;
+    }
+    if (ch == 0) return (char *)s;
+    return (char *)last;
+}
+
+char *strstr(const char *haystack, const char *needle) {
+    if (*needle == 0) return (char *)haystack;
+    for (size_t i = 0; haystack[i] != 0; i++) {
+        size_t j = 0;
+        while (needle[j] != 0 && haystack[i + j] == needle[j]) j++;
+        if (needle[j] == 0) return (char *)(haystack + i);
+    }
+    return NULL;
+}
+
+int strcasecmp(const char *a, const char *b) {
+    size_t i = 0;
+    while (a[i] != 0 && tolower((unsigned char)a[i]) == tolower((unsigned char)b[i])) i++;
+    return tolower((unsigned char)a[i]) - tolower((unsigned char)b[i]);
+}
+
+int abs(int x) { return x < 0 ? -x : x; }
+
+static unsigned int g_rng_state = 1u;
+
+void srand(unsigned int seed) { g_rng_state = seed ? seed : 1u; }
+
+int rand(void) {
+    g_rng_state = g_rng_state * 1103515245u + 12345u;
+    return (int)((g_rng_state >> 1) & 0x7FFFFFFFu);
+}
+
+long strtol(const char *s, char **endptr, int base) {
+    const char *p = s;
+    while (isspace((unsigned char)*p)) p++;
+    int neg = 0;
+    if (*p == '-') { neg = 1; p++; }
+    else if (*p == '+') p++;
+    if (base == 0) {
+        if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
+        else if (p[0] == '0') { base = 8; p++; }
+        else base = 10;
+    } else if (base == 16 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        p += 2;
+    }
+    long val = 0;
+    const char *start = p;
+    while (*p != 0) {
+        int d = -1;
+        if (*p >= '0' && *p <= '9') d = *p - '0';
+        else if (*p >= 'a' && *p <= 'f') d = *p - 'a' + 10;
+        else if (*p >= 'A' && *p <= 'F') d = *p - 'A' + 10;
+        if (d < 0 || d >= base) break;
+        val = val * base + d;
+        p++;
+    }
+    if (endptr != NULL) *endptr = (char *)(p == start ? s : p);
+    return neg ? -val : val;
+}
+
+int atoi(const char *s) { return (int)strtol(s, NULL, 10); }
+
+double strtod(const char *s, char **endptr) {
+    const char *p = s;
+    while (isspace((unsigned char)*p)) p++;
+    int neg = 0;
+    if (*p == '-') { neg = 1; p++; }
+    else if (*p == '+') p++;
+    float val = 0.0f;
+    const char *start = p;
+    while (*p >= '0' && *p <= '9') {
+        val = val * 10.0f + (float)(*p - '0');
+        p++;
+    }
+    if (*p == '.') {
+        p++;
+        float frac = 0.1f;
+        while (*p >= '0' && *p <= '9') {
+            val += (float)(*p - '0') * frac;
+            frac *= 0.1f;
+            p++;
+        }
+    }
+    if (*p == 'e' || *p == 'E') {
+        p++;
+        int eneg = 0;
+        if (*p == '-') { eneg = 1; p++; }
+        else if (*p == '+') p++;
+        int exp10 = 0;
+        while (*p >= '0' && *p <= '9') {
+            exp10 = exp10 * 10 + (*p - '0');
+            p++;
+        }
+        float scale = 1.0f;
+        for (int i = 0; i < exp10 && i < 38; i++) scale *= 10.0f;
+        val = eneg ? (val / scale) : (val * scale);
+    }
+    if (endptr != NULL) *endptr = (char *)(p == start ? s : p);
+    return (double)(neg ? -val : val);
+}
+
+double atof(const char *s) { return strtod(s, NULL); }
+
+char *itoa(int value, char *str, int base) {
+    if (base < 2 || base > 16) base = 10;
+    char tmp[34];
+    int i = 0;
+    unsigned int mag;
+    int neg = 0;
+    if (value < 0 && base == 10) { neg = 1; mag = (unsigned int)(0 - value); }
+    else mag = (unsigned int)value;
+    if (mag == 0) tmp[i++] = '0';
+    else {
+        while (mag > 0) {
+            unsigned int d = mag % (unsigned int)base;
+            tmp[i++] = (char)(d < 10 ? ('0' + d) : ('a' + d - 10));
+            mag /= (unsigned int)base;
+        }
+    }
+    int pos = 0;
+    if (neg) str[pos++] = '-';
+    while (i > 0) str[pos++] = tmp[--i];
+    str[pos] = 0;
+    return str;
+}
+
+void exit(int status) {
+    (void)status;
+    for (;;) {}
+}
+
+void abort(void) { exit(1); }
