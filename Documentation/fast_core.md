@@ -49,7 +49,7 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 |---|---:|---:|---:|---:|
 | `l0_icache_2s` (64 words, 4-banked) | `1.680 ns` (16 words) | `1.201 ns` | **`0.867 ns` (PASS)** | **665 MHz** |
 | `ks_split32_pipe` (2×16 KS) | `~2.45 ns` (32b + fwd) | `1.249 ns` | **`1.008 ns`** (6 cells) | **603 MHz** |
-| `mul_split64` (Booth + 4×16 KS) | `3.120 ns` (64b `mulSum`) | `1.131 ns` | **`1.084 ns`** (adders `< 1.0 ns`) | **574 MHz** |
+| `mul_split64` (Booth + 4×16 KS) | `3.120 ns` (64b `mulSum`) | `1.131 ns` | **`0.993 ns` (PASS)** | **609 MHz** |
 | `rf_flat16` (16×32 flat one-hot RF) | — | **`0.271 ns` (PASS)** | — | **1,179 MHz** |
 | `shift_split32_pipe` (2-stage barrel) | — | **`0.733 ns` (PASS)** | — | **738 MHz** |
-| `mesh_router_xy` (5-port XY 64b NoC) | — | `1.364 ns` | *(split route/arb \| crossbar next)* | **488 MHz** |
+| `mesh_router_xy` (5-port XY 64b NoC) | — | `1.364 ns` | **`0.855 ns` (PASS)** | **671 MHz** |

@@ -231,11 +231,12 @@ void main() {
       await _step(clk);
       reset.put(0);
 
-      // Local -> (7, 8): must route E (X-first).
+      // Local -> (7, 8): must route E (X-first), 2-cycle pipelined hop.
       lv.put(1);
       lf.put(mkFlit(7, 8, 0x1111));
       await _step(clk);
       lv.put(0);
+      await _step(clk);
       expect(top.output('outEValid').value.toInt(), equals(1));
       expect(top.output('outSValid').value.toInt(), equals(0));
 
@@ -244,6 +245,7 @@ void main() {
       ef.put(mkFlit(5, 6, 0x2222));
       await _step(clk);
       ev.put(0);
+      await _step(clk);
       expect(top.output('outLocalValid').value.toInt(), equals(1));
       expect(top.output('outLocalFlit').value.toBigInt() & BigInt.from(0xFFFFFFFF),
           equals(BigInt.from(0x2222)));
@@ -253,6 +255,7 @@ void main() {
       nf.put(mkFlit(5, 9, 0x3333));
       await _step(clk);
       nv.put(0);
+      await _step(clk);
       expect(top.output('outSValid').value.toInt(), equals(1));
       await Simulator.endSimulation();
     }

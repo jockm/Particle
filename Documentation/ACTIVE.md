@@ -11,15 +11,15 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
 ## New Roadmap (Decision 619 — Scale: 256 cores/node, 256 nodes/cluster+)
 - **Phase 0 (done):** `make bench-ghz` with `deepd4` (`sramDiv=4`, 16-word L0): **`+113.1%` geomean cycles** (`crc32` `+23.7%`, `list_chase` `+132.1%`, `qsort` **`+321.7%` and wrong `R2`**, `particles` **`+425.0%`**). **Key insight:** 16-word L0 is too small and global `coreRun = ~sramWait` stalls everything; `ParticleFastCore` needs a larger banked L0 (64–128 words) and non-global miss handling.
 - **Phase 1 (done):** Added `--budget NS` gate to `asic/asic_depth.py` and `ASIC_DEPTH_BUDGET` to `Makefile` (`<= 1.0 ns` / `<= 6-7` cells per stage on IHP in `< 30 s`).
-- **Phase 2 (in progress):** Clean-sheet modular `ParticleFastCore` under `hdl/particle/lib/fast/`:
+- **Phase 2 (building blocks ALL PASS):** Clean-sheet modular `ParticleFastCore` under `hdl/particle/lib/fast/`:
   - [x] `rf_flat.dart`: **`0.271 ns` PASS** (~1,179 MHz rough, 3 cells!)
   - [x] `shift_split.dart`: **`0.733 ns` PASS** (~738 MHz rough)
-  - [x] `l0_icache_2s.dart` (64 words, 4-banked): **`0.867 ns` PASS** (~665 MHz rough)
-  - [x] `ks_split32.dart`: **`1.008 ns`** (6 cells, ~603 MHz rough)
-  - [x] `mul_split64.dart`: **`1.084 ns`** (~574 MHz rough; adders < 1.0 ns)
-  - [x] `mesh_router.dart` (Phase 4 XY 5-port 64b NoC): **`1.364 ns`** (~488 MHz; split route/arb -> crossbar for ~0.68 ns / ~770 MHz)
+  - [x] `mesh_router.dart` (Phase 4 XY 5-port 64b NoC): **`0.855 ns` PASS** (~671 MHz rough; down from 1.364 ns)
+  - [x] `l0_icache_2s.dart` (64 words, 4-banked): **`0.867 ns` PASS** (~665 MHz rough; down from 1.68 ns at 16 words)
+  - [x] `mul_split64.dart` (Booth + 4x16 KS): **`0.993 ns` PASS** (~609 MHz rough; down from 3.12 ns!)
+  - [x] `ks_split32.dart` (2x16 KS + XNOR): **`1.008 ns`** (6 cells, ~603 MHz rough)
   - [x] `fast_blocks_test.dart` (3/3) + `fast_blocks2_test.dart` (3/3) passed
-  - [ ] Next: split `mesh_router` (route/arb | crossbar) and `mul_split64` (Booth | CSA #1) to clear 1.0 ns on every block, then assemble `ParticleFastCore` (D1/D2/EX/M1/M2/WB + registered F0).
+  - [ ] Next: assemble `ParticleFastCore` (F0/F1/D1/D2/EX1/EX2/M1/M2/WB) from these 6 verified blocks and run `ghz_isa_diff_test.dart` against `psim`.
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

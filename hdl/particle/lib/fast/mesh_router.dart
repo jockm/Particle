@@ -106,24 +106,21 @@ class MeshRouterXY extends Module {
       reqPort[p][0] = inV[p] & eqX & eqY; // Local
     }
 
-    // Simple fixed-priority arbiter per output (transit ports ahead of Local).
-    // Output order priority: E/W/N/S transit first, Local last.
+    // Stage 0: fixed-priority arbiter per output (transit ports ahead of Local).
+    // Registered grantQ + inFQ split route/arbitration from the 64-bit crossbar
+    // mux so each stage fits comfortably within <= 1.0 ns on IHP SG13G2.
     const prio = [1, 2, 3, 4, 0];
     final grant = List.generate(5, (_) => List<Logic>.filled(5, Const(0)));
     final outVNext = List<Logic>.filled(5, Const(0));
-    final outFNext = List<Logic>.filled(5, Const(0, width: flitWidth));
 
     for (var outP = 0; outP < 5; outP++) {
       Logic taken = Const(0);
-      Logic flit = Const(0, width: flitWidth);
       for (final inP in prio) {
         final g = reqPort[inP][outP] & ~taken;
         grant[inP][outP] = g;
-        flit = mux<Logic>(g, inF[inP], flit);
         taken = taken | g;
       }
       outVNext[outP] = taken;
-      outFNext[outP] = flit;
     }
 
     // Ready signal back to each input: true if empty or granted.
@@ -137,18 +134,47 @@ class MeshRouterXY extends Module {
                 grant[inP][4]),
     ];
 
-    // Registered output hop (pure FFs — isolates tile-to-tile wires).
+    // Pipeline registers between route/arbitration (S0) and crossbar (S1).
+    final s0VQ = [for (var i = 0; i < 5; i++) Logic(name: 's0VQ$i')];
+    final s0FQ = [
+      for (var i = 0; i < 5; i++) Logic(name: 's0FQ$i', width: flitWidth)
+    ];
+    final s0GrantQ = [
+      for (var o = 0; o < 5; o++)
+        [for (var i = 0; i < 5; i++) Logic(name: 's0G${o}_$i')]
+    ];
+
+    // Stage 1: pure registered 64-bit crossbar mux -> registered output hop.
+    final outFNext = List<Logic>.filled(5, Const(0, width: flitWidth));
+    for (var outP = 0; outP < 5; outP++) {
+      Logic flit = Const(0, width: flitWidth);
+      for (final inP in prio) {
+        flit = mux<Logic>(s0GrantQ[outP][inP], s0FQ[inP], flit);
+      }
+      outFNext[outP] = flit;
+    }
+
     final outVQ = [for (var i = 0; i < 5; i++) Logic(name: 'outVQ$i')];
     final outFQ = [
       for (var i = 0; i < 5; i++) Logic(name: 'outFQ$i', width: flitWidth)
     ];
 
     Sequential(clk, reset: reset, resetValues: {
+      for (var i = 0; i < 5; i++) s0VQ[i]: Const(0),
+      for (var i = 0; i < 5; i++) s0FQ[i]: Const(0, width: flitWidth),
+      for (var o = 0; o < 5; o++)
+        for (var i = 0; i < 5; i++) s0GrantQ[o][i]: Const(0),
       for (var i = 0; i < 5; i++) outVQ[i]: Const(0),
       for (var i = 0; i < 5; i++) outFQ[i]: Const(0, width: flitWidth),
     }, [
       for (var i = 0; i < 5; i++) ...[
-        outVQ[i] < outVNext[i],
+        s0VQ[i] < outVNext[i],
+        s0FQ[i] < inF[i],
+      ],
+      for (var o = 0; o < 5; o++)
+        for (var i = 0; i < 5; i++) s0GrantQ[o][i] < grant[i][o],
+      for (var i = 0; i < 5; i++) ...[
+        outVQ[i] < s0VQ[i],
         outFQ[i] < outFNext[i],
       ],
     ]);

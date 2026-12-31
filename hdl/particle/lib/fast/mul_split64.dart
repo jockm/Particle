@@ -46,28 +46,32 @@ class MulSplit64 extends Module {
     b33 = addInput('b33', b33, width: 33);
     wantHigh = addInput('wantHigh', wantHigh);
 
-    // Valid & wantHigh shift pipeline (9 stages total from start).
-    final v = [for (var i = 0; i < 9; i++) Logic(name: 'v$i')];
-    final hi = [for (var i = 0; i < 9; i++) Logic(name: 'hi$i')];
+    // Valid & wantHigh shift pipeline (10 stages total from start).
+    final v = [for (var i = 0; i < 10; i++) Logic(name: 'v$i')];
+    final hi = [for (var i = 0; i < 10; i++) Logic(name: 'hi$i')];
 
-    // S0: Booth rows (18) + 1 CSA level -> 12 rows
-    final r0 = mulReduce(mulBoothRows(a33, b33), 1);
+    // S0: Booth partial products only (18 rows, registered before CSA #1).
+    final booth = mulBoothRows(a33, b33);
+    final boothQ = [for (var i = 0; i < 18; i++) Logic(name: 'boothQ$i', width: 66)];
+
+    // S1: 1 CSA level -> 12 rows
+    final r0 = mulReduce(boothQ, 1);
     final r0Q = [for (var i = 0; i < 12; i++) Logic(name: 'r0Q$i', width: 66)];
 
-    // S1: 2 CSA levels -> 6 rows
+    // S2: 2 CSA levels -> 6 rows
     final r1 = mulReduce(r0Q, 2);
     final r1Q = [for (var i = 0; i < 6; i++) Logic(name: 'r1Q$i', width: 66)];
 
-    // S2: 2 CSA levels -> 3 rows
+    // S3: 2 CSA levels -> 3 rows
     final r2 = mulReduce(r1Q, 2);
     final r2Q = [for (var i = 0; i < 3; i++) Logic(name: 'r2Q$i', width: 66)];
 
-    // S3: 1 CSA level -> 2 rows (64-bit operands for final add)
+    // S4: 1 CSA level -> 2 rows (64-bit operands for final add)
     final r3 = mulReduce(r2Q, 1);
     final addAQ = Logic(name: 'addAQ', width: 64);
     final addBQ = Logic(name: 'addBQ', width: 64);
 
-    // S4..S7: four 16-bit Kogge-Stone slices (ripple carry across FFs).
+    // S5..S8: four 16-bit Kogge-Stone slices (ripple carry across FFs).
     final p0 = KsAdder(addAQ.getRange(0, 16), addBQ.getRange(0, 16), Const(0));
     final s0Q = Logic(name: 's0Q', width: 16);
     final c0Q = Logic(name: 'c0Q');
@@ -92,15 +96,16 @@ class MulSplit64 extends Module {
     final fullProd = [p3.sum, s2Q].concat();
 
     Sequential(clk, reset: reset, resetValues: {
-      for (var i = 0; i < 9; i++) v[i]: Const(0),
-      for (var i = 0; i < 9; i++) hi[i]: Const(0),
+      for (var i = 0; i < 10; i++) v[i]: Const(0),
+      for (var i = 0; i < 10; i++) hi[i]: Const(0),
     }, [
       v[0] < start,
       hi[0] < wantHigh,
-      for (var i = 1; i < 9; i++) ...[
+      for (var i = 1; i < 10; i++) ...[
         v[i] < v[i - 1],
         hi[i] < hi[i - 1],
       ],
+      for (var i = 0; i < 18; i++) boothQ[i] < booth[i],
       for (var i = 0; i < 12; i++) r0Q[i] < r0[i],
       for (var i = 0; i < 6; i++) r1Q[i] < r1[i],
       for (var i = 0; i < 3; i++) r2Q[i] < r2[i],
@@ -122,9 +127,9 @@ class MulSplit64 extends Module {
     ]);
 
     // Select low/high 32 bits from registered prod64Q (never tacked onto p3 KS).
-    addOutput('done') <= v[8];
+    addOutput('done') <= v[9];
     addOutput('product', width: 32) <=
-        mux<Logic>(hi[8], prod64Q.getRange(32, 64), prod64Q.getRange(0, 32));
+        mux<Logic>(hi[9], prod64Q.getRange(32, 64), prod64Q.getRange(0, 32));
     addOutput('product64', width: 64) <= prod64Q;
   }
 }
