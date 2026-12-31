@@ -169,4 +169,15 @@ Branch prediction step 1 (596a, BTB-16, commit `5ce8bf3`) was measured on IHP SG
     2. `exFa[2..1]` → `redirectTarget[17..30]` (−0.94 to −0.97 ns), `m1StData` (−0.93 to −0.95), `m1R2` (−0.91 to −0.95), `m1Addr[19]` (−0.93).
   * Two-cycle SRAM bank path (`3b`): `imem_bank0/A_DOUT[52]` (3.186 ns) → `tasRawI[20]`, slack −0.255 ns at 4.0 ns (**469.9 MHz** ceiling).
 
-Next: rank and execute the next biggest win in [road_to_ghz.md](road_to_ghz.md) — return stack in `ParticleDeepCore`, `m1Fifo[0]`/`exFa` fanout isolation, D1 `buildSlotRegMask`, and decoupled `sramDiv` + coherent L0 buffer.
+* **Return stack (`d241abf`) + D1 `buildSlotRegMask` & `ParticleKeepReg` mirrors (`9ec62b9`, 2026-12-30, 0 DRC violations, 1,259,744 µm², 46% utilization, 260 mW):**
+  * Overall fmax: **325.59 MHz** (3.07 ns, WNS −1.07 ns, TNS −2,297.31 ns; up **+2.2%** from 318.60 MHz — new best overall).
+  * Register-to-register fmax (one cycle): **325.7 MHz** (slack −1.071 ns at 2.0 ns → 3.071 ns).
+  * `make bench-ghz`: **+27.5%** cycles vs GHz core (`fib` 151,849 → **115,525**, −23.9%; taken bubbles 37% → 17%) → overall work-done index **255.4** (+4.4% vs 244.7).
+  * Cleared from top 30 / `asic-depth`: all `m1Fifo[0]` → `hold`/`exFire`/`ioRe` paths, all D1 `sk0Hw0[10] → d2Wm/d2Lm/d2Sm` paths, and all `exFa → m1StData/m1R2/m1Addr` paths.
+  * `make asic-depth`: **2.451 ns** worst logic path, now `ringHead[0] → pq3/pqCount/pq0`.
+  * Remaining top 30 one-cycle reg-to-reg paths:
+    1. **25/30:** `redirectValid → rasBase → ras[2..7]` (−1.04 to −1.07 ns).
+    2. **5/30:** `exFa[2] → isZero/isEq → exRedirectTo → redirectTarget[4..22]` (−1.04 to −1.07 ns).
+  * Two-cycle SRAM bank path (`3b`): `dmem_bank1/A_DOUT[54]` (3.155 ns) → `tasRaw[22]`, slack −0.470 ns at 4.0 ns (**447 MHz** ceiling).
+
+Next: pull `redirectValid` out of `rasBase`'s 8:1 read (reload `ras` from `cRas` cleanly on `rValid`), mirror `exFa` for branch zero/eq → `redirectTarget`, and decouple `ringHead → pq`; then move to decoupled `sramDiv` + coherent L0 buffer (row 43) to break the 447 MHz SRAM cap.
