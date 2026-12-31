@@ -50,6 +50,15 @@ Each row says what is missing, who met it, and whether a step already covers it.
 |---|---|---|
 | Multiuser support: user/group identity, login flow, OS-only `/os/config/accounts` and `/os/config/groups` with PHC password hashes, file ownership/permissions, and clearing terminal buffers on logout. | road_to_multiuser.md | - |
 
+## UI and windows
+
+ThinServer serves both 32-bit ParticleMan and 16-bit MicroRISC4, so any ThinServer UI additions stay opt-in (proposals only; ThinServer belongs to its own team).
+
+| Missing | Notes | Covered by |
+|---|---|---|
+| **Advanced UI mode in ThinServer** (first): more controls, relaxed limits (above 32 elements / 1,024 bytes, 128-byte text, 4 queued events, and 65,535 slider/gauge cap), `ReadOnly`/`Highlight` states, boxes around `groupBegin`/`groupEnd`, and errors for bad element IDs or wrong active tab. | Gated behind a capability flag so 16-bit MicroRISC4 stays unaffected. | - |
+| **ParticleMan graphics + immediate-mode UI library** (next phase): egui-style Action library targeting ThinServer's framebuffer (with dirty-rect updates) and local FPGA display outputs. | Keeps one UI codebase across ThinServer windows and FPGA displays; immediate mode fits Action's single ownership. Optional 9P2000-mounted host services can handle clipboard or native dialogs later. | - |
+
 ## Time and the network
 
 | Missing | Met in | Covered by |
