@@ -22,7 +22,9 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] Unit tests: `fast_blocks_test.dart` (3/3), `fast_blocks2_test.dart` (3/3), `fast_d1_test.dart` (16/16 opcodes)
   - [x] `particle_fast_core.dart` (R5: D1 + RfFlat16 + KsSplit32Pipe + ShiftSplit32Pipe + `MulSplit64` + `simpleSelQ` + `useKsQ`/`isShiftQ`/`writesAnyQ`): **`fast_core_smoke_test.dart` passed**
   - [x] **Real ORFS `ihp-sg13g2` build (`r5`, `1.43 ns` target, 0 DRC): `531.51 MHz` (`1.88 ns`), TNS `-8.32 ns`**, `405,999 um^2` (57%), `204 mW` (vs `asic-depth` `1.266 ns` / `515 MHz` — **within 3.1%!**). Worst path: `isBbraQ -> xor2 -> br_ks_pipe/sumLoQ[15]` (`-0.45 ns`).
-  - [ ] Next: remove `xor2` in front of `br_ks_pipe` (pre-register `brBQ`), then expand ISA (mem/L0, div, cmp, bit, traps, FIFO/MBOX) and wire to `ghz_isa_diff_test.dart` — note vertical slice omits those units so final fmax will be re-measured after full ISA.
+  - [x] `particle_fast_core.dart` R6: added `brBQ` fix, `LDI`/`LDIS` (2-word), `SLT`/`SSLT`/`SEQ`/`SNE`/`SLE`/`SSLE`, `FBRA.Z/N/P` & `BBRA.Z/N/P` cond branches. **`fast_core_smoke_test.dart` + `fast_core_isa_test.dart` passed** (`4+3+2+1=10` loop).
+  - [x] R6 `asic-depth`: **`1.430 ns`** (~471 MHz rough); all 10/10 endpoints are `opQ[1] -> opBQ` (3-FF `useSubQ`/`useImm4BQ`/`swapForSubQ` fix cuts it straight back down).
+  - [ ] Next: pre-register `useSubQ`/`useImm4BQ`/`swapForSubQ`, then add memory loads/stores wired to `L0Icache2s` + `sramDiv=4`, plus bit/div/FIFO/MBOX/traps.
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

@@ -53,16 +53,18 @@ class ParticleFastCore extends Module {
     // zero forwarding mux trees!).
     //   0 = FETCH (issue fetch of pcQ)
     //   1 = WAIT_IF (capture hw0)
-    //   2 = DECODE (D1Decode -> registered op)
-    //   3 = RF_A (latch RF one-hot masks)
-    //   4 = RF_B (capture RF read data)
-    //   5 = EXEC (launch KS / Shift / Logic / Imm / Branch)
-    //   6 = WAIT_EX (wait 1 cycle for 2-stage KS / Shift)
+    //   2 = DECODE (D1Decode -> registered op; fetch hw1 if 2-word)
+    //   3 = RF_A (latch RF one-hot masks; capture hw1 if 2-word)
+    //   4 = RF_B (capture RF read data + pre-register stage controls)
+    //   5 = EXEC (launch KS / Shift / Mul / simpleRes)
+    //   6 = WAIT_EX (wait for 2-stage KS / Shift / Mul)
     //   7 = WB (writeback result, advance pcQ, halt check)
     final stateQ = Logic(name: 'stateQ', width: 3);
     final pcQ = Logic(name: 'pcQ', width: pcWidth);
     final haltedQ = Logic(name: 'haltedQ');
     final hw0Q = Logic(name: 'hw0Q', width: 16);
+    final hw1Q = Logic(name: 'hw1Q', width: 16);
+    final waitHw1Q = Logic(name: 'waitHw1Q');
     final opQ = Logic(name: 'opQ', width: 8);
     final rlQ = Logic(name: 'rlQ', width: 4);
     final rrQ = Logic(name: 'rrQ', width: 4);
@@ -146,6 +148,27 @@ class ParticleFastCore extends Module {
     final isMulBSigned = isSmulh | isSmulhI4;
     final isFbra = opQ.eq(Const(ParticleOpcodes.fbraImm8, width: 8));
     final isBbra = opQ.eq(Const(ParticleOpcodes.bbraImm8, width: 8));
+    final isFbraZR = opQ.eq(Const(ParticleOpcodes.fbraZR, width: 8));
+    final isFbraNR = opQ.eq(Const(ParticleOpcodes.fbraNR, width: 8));
+    final isFbraPR = opQ.eq(Const(ParticleOpcodes.fbraPR, width: 8));
+    final isBbraZR = opQ.eq(Const(ParticleOpcodes.bbraZR, width: 8));
+    final isBbraNR = opQ.eq(Const(ParticleOpcodes.bbraNR, width: 8));
+    final isBbraPR = opQ.eq(Const(ParticleOpcodes.bbraPR, width: 8));
+    final isCondBr = isFbraZR | isFbraNR | isFbraPR | isBbraZR | isBbraNR | isBbraPR;
+    final isBrBack = isBbra | isBbraZR | isBbraNR | isBbraPR;
+    final isBrAny = isFbra | isBbra | isCondBr;
+    final isLdi = opQ.eq(Const(ParticleOpcodes.ldi, width: 8));
+    final isLdis = opQ.eq(Const(ParticleOpcodes.ldis, width: 8));
+    final isTwoWordOp = isLdi | isLdis;
+    final isSlt = opQ.eq(Const(ParticleOpcodes.slt, width: 8));
+    final isSslt = opQ.eq(Const(ParticleOpcodes.sslt, width: 8));
+    final isSeq = opQ.eq(Const(ParticleOpcodes.seq, width: 8));
+    final isSne = opQ.eq(Const(ParticleOpcodes.sne, width: 8));
+    final isSle = opQ.eq(Const(ParticleOpcodes.sle, width: 8));
+    final isSsle = opQ.eq(Const(ParticleOpcodes.ssle, width: 8));
+    final isSltI4 = opQ.eq(Const(ParticleOpcodes.sltImm4, width: 8));
+    final isSsltI4 = opQ.eq(Const(ParticleOpcodes.ssltImm4, width: 8));
+    final isCmpAny = isSlt | isSslt | isSeq | isSne | isSle | isSsle | isSltI4 | isSsltI4;
     final isHalt = opQ.eq(Const(ParticleOpcodes.haltOp, width: 8));
 
     final imm4Z = rlQ.zeroExtend(32);
@@ -153,10 +176,14 @@ class ParticleFastCore extends Module {
     final imm4Neg = ([Const(0xFFFFFFF, width: 28), ~rlQ].concat());
     final imm8Neg = ([Const(0xFFFFFF, width: 24), ~imm8Q].concat());
 
-    final useSub = isSub | isSubI4 | isNeg;
-    final useImm4B = isAddI4 | isSubI4 | isAndI4 | isOrI4 | isXorI4;
-    final opA = mux<Logic>(isNeg, Const(0, width: 32), regAQ);
-    final rawB = mux<Logic>(useImm4B, imm4Z, regBQ);
+    final useSub = isSub | isSubI4 | isNeg | isCmpAny;
+    final useImm4B = isAddI4 | isSubI4 | isAndI4 | isOrI4 | isXorI4 | isSltI4 | isSsltI4;
+    // For *.I4 instructions, rl is the 4-bit immediate and rr is both the
+    // source register and the destination register. For SUB and comparisons,
+    // Particle computes Rr - Rl (so opA = rr, opB = rl).
+    final swapForSub = useImm4B | isSub | isCmpAny;
+    final opA = mux<Logic>(isNeg, Const(0, width: 32), mux<Logic>(swapForSub, regBQ, regAQ));
+    final rawB = mux<Logic>(useImm4B, imm4Z, mux<Logic>(isSub | isCmpAny, regAQ, regBQ));
     final opB = mux<Logic>(useSub, ~rawB, rawB);
     final cin = useSub;
 
@@ -165,9 +192,13 @@ class ParticleFastCore extends Module {
     final opAQ = Logic(name: 'opAQ', width: 32);
     final opBQ = Logic(name: 'opBQ', width: 32);
     final cinQ = Logic(name: 'cinQ');
-    final brOffQ = Logic(name: 'brOffQ', width: pcWidth);
+    final brBQ = Logic(name: 'brBQ', width: pcWidth);
+    final brTakenQ = Logic(name: 'brTakenQ');
     final isBbraQ = Logic(name: 'isBbraQ');
-    final isFbraQ = Logic(name: 'isFbraQ');
+    final cmpOpQ = Logic(name: 'cmpOpQ', width: 3); // 0=LTU,1=LTS,2=EQ,3=NE,4=LEU,5=LES
+    final isCmpQ = Logic(name: 'isCmpQ');
+    final cmpSignedDiffQ = Logic(name: 'cmpSignedDiffQ');
+    final cmpASignQ = Logic(name: 'cmpASignQ');
 
     // Balanced 2-stage 16+16 Kogge-Stone adder (pure FF inputs opAQ/opBQ/cinQ).
     final ks = KsSplit32Pipe(
@@ -208,13 +239,14 @@ class ParticleFastCore extends Module {
     // Pre-registered simpleRes selects & mul operands (captured in RF_B so
     // ZERO opcode decode sits in front of resQ or MulSplit64!).
     // simpleSelQ: 0=regA, 1=imm4Z, 2=imm8Z, 3=imm4Neg, 4=imm8Neg,
-    //             5=AND, 6=OR, 7=XOR, 8=NOT, 9=NEZ.
+    //             5=AND, 6=OR, 7=XOR, 8=NOT, 9=NEZ, 10=LDI/LDIS.
     final simpleSelQ = Logic(name: 'simpleSelQ', width: 4);
     final rawBQ = Logic(name: 'rawBQ', width: 32);
     final imm4ZQ = Logic(name: 'imm4ZQ', width: 32);
     final imm8ZQ = Logic(name: 'imm8ZQ', width: 32);
     final imm4NegQ = Logic(name: 'imm4NegQ', width: 32);
     final imm8NegQ = Logic(name: 'imm8NegQ', width: 32);
+    final ldiValQ = Logic(name: 'ldiValQ', width: 32);
     final mulAQ = Logic(name: 'mulAQ', width: 33);
     final mulBQ = Logic(name: 'mulBQ', width: 33);
     final mulHighQ = Logic(name: 'mulHighQ');
@@ -236,11 +268,16 @@ class ParticleFastCore extends Module {
     simpleSel = mux<Logic>(isXor | isXorI4, Const(7, width: 4), simpleSel);
     simpleSel = mux<Logic>(isNot, Const(8, width: 4), simpleSel);
     simpleSel = mux<Logic>(isNez, Const(9, width: 4), simpleSel);
+    simpleSel = mux<Logic>(isLdi | isLdis, Const(10, width: 4), simpleSel);
 
     // Flat 2-level select from registered simpleSelQ (zero opQ decode!).
     final simpleRes = mux<Logic>(
       simpleSelQ[3],
-      mux<Logic>(simpleSelQ[0], regAQ.or().zeroExtend(32), ~regAQ),
+      mux<Logic>(
+        simpleSelQ[1],
+        ldiValQ,
+        mux<Logic>(simpleSelQ[0], regAQ.or().zeroExtend(32), ~regAQ),
+      ),
       mux<Logic>(
         simpleSelQ[2],
         mux<Logic>(
@@ -271,21 +308,56 @@ class ParticleFastCore extends Module {
 
     final useKs = isAdd | isAddI4 | isSub | isSubI4 | isNeg;
     final simpleWrites = isLdReg | isImm4 | isImm8 | isNegImm4 | isNegImm8 |
+        isLdi | isLdis |
         isAnd | isAndI4 | isOr | isOrI4 | isXor | isXorI4 | isNot | isNez;
 
-    // Registered branch target using pure-FF operands + 16-bit halfword adders
-    // (no 32-bit ripple ALU behind opQ decode!).
-    final brOff = [imm8Q, Const(0)].concat().zeroExtend(pcWidth);
+    // Registered branch target: pure FF brBQ (no xor2 in front of KS Half1!).
+    // For register-cond branches, rlQ holds the nibble offset (<< 1), rrQ the
+    // tested register; for unconditional FBRA/BBRA, imm8Q holds offset (<< 1).
+    final brOff = mux<Logic>(
+      isCondBr,
+      [rlQ, Const(0)].concat().zeroExtend(pcWidth),
+      [imm8Q, Const(0)].concat().zeroExtend(pcWidth),
+    );
+    final brBNext = mux<Logic>(isBrBack, ~brOff, brOff);
     final pcPlus2 = pcQ + Const(2, width: pcWidth);
+    final pcPlus4 = pcQ + Const(4, width: pcWidth);
     final brAdd = KsSplit32Pipe(
       clk: clk,
       reset: reset,
       a: pcQ,
-      b: mux<Logic>(isBbraQ, ~brOffQ, brOffQ),
+      b: brBQ,
       cin: isBbraQ,
       name: 'br_ks_pipe',
     );
-    final brTaken = isFbraQ | isBbraQ;
+    // Condition evaluated cleanly off RF read data (rf.rDataB) in RF_B.
+    final rbZero = ~rf.rDataB.or();
+    final rbNeg = rf.rDataB[31];
+    final rbPos = ~rbZero & ~rbNeg;
+    final brCondHit = (isFbraZR | isBbraZR) & rbZero |
+        (isFbraNR | isBbraNR) & rbNeg |
+        (isFbraPR | isBbraPR) & rbPos;
+    final brTakenNext = isFbra | isBbra | brCondHit;
+
+    // Comparison result derived cleanly from registered KS outputs (pure FFs!).
+    final cmpLtu = ~ks.carry;
+    final cmpLts = mux<Logic>(cmpSignedDiffQ, cmpASignQ, cmpLtu);
+    final cmpEq = ks.zero;
+    final cmpNe = ~ks.zero;
+    final cmpLeu = cmpLtu | cmpEq;
+    final cmpLes = cmpLts | cmpEq;
+    Logic cmpBit = cmpLtu;
+    cmpBit = mux<Logic>(cmpOpQ.eq(Const(1, width: 3)), cmpLts, cmpBit);
+    cmpBit = mux<Logic>(cmpOpQ.eq(Const(2, width: 3)), cmpEq, cmpBit);
+    cmpBit = mux<Logic>(cmpOpQ.eq(Const(3, width: 3)), cmpNe, cmpBit);
+    cmpBit = mux<Logic>(cmpOpQ.eq(Const(4, width: 3)), cmpLeu, cmpBit);
+    cmpBit = mux<Logic>(cmpOpQ.eq(Const(5, width: 3)), cmpLes, cmpBit);
+    Logic cmpOpNext = Const(0, width: 3);
+    cmpOpNext = mux<Logic>(isSslt | isSsltI4, Const(1, width: 3), cmpOpNext);
+    cmpOpNext = mux<Logic>(isSeq, Const(2, width: 3), cmpOpNext);
+    cmpOpNext = mux<Logic>(isSne, Const(3, width: 3), cmpOpNext);
+    cmpOpNext = mux<Logic>(isSle, Const(4, width: 3), cmpOpNext);
+    cmpOpNext = mux<Logic>(isSsle, Const(5, width: 3), cmpOpNext);
 
     // Write destination register: R14 for imm8/negImm8, else rrQ.
     final dstReg = mux<Logic>(
@@ -300,6 +372,8 @@ class ParticleFastCore extends Module {
       pcQ: Const(0x100, width: pcWidth),
       haltedQ: Const(0),
       hw0Q: Const(0, width: 16),
+      hw1Q: Const(0, width: 16),
+      waitHw1Q: Const(0),
       opQ: Const(0, width: 8),
       rlQ: Const(0, width: 4),
       rrQ: Const(0, width: 4),
@@ -309,9 +383,13 @@ class ParticleFastCore extends Module {
       opAQ: Const(0, width: 32),
       opBQ: Const(0, width: 32),
       cinQ: Const(0),
-      brOffQ: Const(0, width: pcWidth),
+      brBQ: Const(0, width: pcWidth),
+      brTakenQ: Const(0),
       isBbraQ: Const(0),
-      isFbraQ: Const(0),
+      cmpOpQ: Const(0, width: 3),
+      isCmpQ: Const(0),
+      cmpSignedDiffQ: Const(0),
+      cmpASignQ: Const(0),
       shOpQ: Const(0, width: 3),
       shamtQ: Const(0, width: 5),
       simpleSelQ: Const(0, width: 4),
@@ -320,6 +398,7 @@ class ParticleFastCore extends Module {
       imm8ZQ: Const(0, width: 32),
       imm4NegQ: Const(0, width: 32),
       imm8NegQ: Const(0, width: 32),
+      ldiValQ: Const(0, width: 32),
       mulAQ: Const(0, width: 33),
       mulBQ: Const(0, width: 33),
       mulHighQ: Const(0),
@@ -347,19 +426,30 @@ class ParticleFastCore extends Module {
             stateQ < Const(1, width: 3),
           ]),
           CaseItem(Const(1, width: 3), [
-            // WAIT_IF: capture returned 16-bit halfword.
+            // WAIT_IF: capture returned 16-bit halfword (hw0, or hw1 for 2-word).
             If(imemValid, then: [
-              hw0Q < imemRData,
-              opQ < imemRData.getRange(8, 16),
-              rlQ < imemRData.getRange(4, 8),
-              rrQ < imemRData.getRange(0, 4),
-              imm8Q < imemRData.getRange(0, 8),
-              stateQ < Const(2, width: 3),
+              If(waitHw1Q, then: [
+                hw1Q < imemRData,
+                waitHw1Q < Const(0),
+                stateQ < Const(3, width: 3),
+              ], orElse: [
+                hw0Q < imemRData,
+                opQ < imemRData.getRange(8, 16),
+                rlQ < imemRData.getRange(4, 8),
+                rrQ < imemRData.getRange(0, 4),
+                imm8Q < imemRData.getRange(0, 8),
+                stateQ < Const(2, width: 3),
+              ]),
             ]),
           ]),
           CaseItem(Const(2, width: 3), [
-            // DECODE: D1Decode captures hw0Q; RF latches one-hot masks.
-            stateQ < Const(3, width: 3),
+            // DECODE: D1Decode captures hw0Q; if 2-word, fetch hw1 first.
+            If(isTwoWordOp, then: [
+              waitHw1Q < Const(1),
+              stateQ < Const(0, width: 3),
+            ], orElse: [
+              stateQ < Const(3, width: 3),
+            ]),
           ]),
           CaseItem(Const(3, width: 3), [
             // RF_A: RF reads via flat one-hot mux.
@@ -370,9 +460,13 @@ class ParticleFastCore extends Module {
             // branch offset/flags.
             regAQ < rf.rDataA,
             regBQ < rf.rDataB,
-            brOffQ < brOff,
-            isBbraQ < isBbra,
-            isFbraQ < isFbra,
+            brBQ < brBNext,
+            brTakenQ < brTakenNext,
+            isBbraQ < isBrBack,
+            cmpOpQ < cmpOpNext,
+            isCmpQ < isCmpAny,
+            cmpSignedDiffQ < (rf.rDataB[31] ^ mux<Logic>(useImm4B, Const(0), rf.rDataA[31])),
+            cmpASignQ < rf.rDataB[31],
             shOpQ < shOp,
             shamtQ < mux<Logic>(
               shImm,
@@ -385,13 +479,14 @@ class ParticleFastCore extends Module {
             imm8ZQ < imm8Z,
             imm4NegQ < imm4Neg,
             imm8NegQ < imm8Neg,
+            ldiValQ < mux<Logic>(isLdis, hw1Q.signExtend(32), hw1Q.zeroExtend(32)),
             mulAQ < mulA33,
             mulBQ < mulB33,
             mulHighQ < isMulHigh,
             isMulQ < isMulAny,
             useKsQ < useKs,
             isShiftQ < isShiftAny,
-            writesAnyQ < (useKs | isShiftAny | isMulAny | simpleWrites),
+            writesAnyQ < (useKs | isShiftAny | isMulAny | isCmpAny | simpleWrites),
             dstRegQ < dstReg,
             isHaltQ < isHalt,
             stateQ < Const(5, width: 3),
@@ -403,7 +498,7 @@ class ParticleFastCore extends Module {
             opBQ < opB,
             cinQ < cin,
             resQ < simpleRes,
-            nextPcQ < pcPlus2,
+            nextPcQ < mux<Logic>(isTwoWordOp, pcPlus4, pcPlus2),
             mulWaitQ < isMulQ,
             stateQ < Const(6, width: 3),
           ]),
@@ -435,12 +530,16 @@ class ParticleFastCore extends Module {
                 wbEnQ < Const(1),
                 wbAddrQ < dstRegQ,
                 wbDataQ < mux<Logic>(
-                  useKsQ,
-                  ks.sum,
-                  mux<Logic>(isShiftQ, sh.result, resQ),
+                  isCmpQ,
+                  cmpBit.zeroExtend(32),
+                  mux<Logic>(
+                    useKsQ,
+                    ks.sum,
+                    mux<Logic>(isShiftQ, sh.result, resQ),
+                  ),
                 ),
               ]),
-              pcQ < mux<Logic>(brTaken, brAdd.sum, nextPcQ),
+              pcQ < mux<Logic>(brTakenQ, brAdd.sum, nextPcQ),
               retireQ < Const(1),
               stateQ < Const(0, width: 3),
             ]),
@@ -453,7 +552,7 @@ class ParticleFastCore extends Module {
     addOutput('pc', width: pcWidth) <= pcQ;
     addOutput('halted') <= haltedQ;
     addOutput('imemAddr', width: imemAddrWidth) <=
-        pcQ.getRange(1, 1 + imemAddrWidth);
+        mux<Logic>(waitHw1Q, pcPlus2, pcQ).getRange(1, 1 + imemAddrWidth);
     addOutput('imemRe') <= stateQ.eq(Const(0, width: 3)) & ~haltedQ;
     addOutput('retireValid') <= retireQ;
     addOutput('dbgWbEn') <= wbEnQ & d1.validOut.or() | wbEnQ;

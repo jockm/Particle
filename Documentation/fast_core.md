@@ -66,3 +66,8 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **`asic-depth` vs real silicon:** `515 MHz` estimated vs **`531.51 MHz` actual** (within **3.1%**, slightly conservative!).
 * **Worst setup path (`−0.45 ns`):** `isBbraQ -> xor2 (mux ~brOffQ/brOffQ) -> br_ks_pipe/sumLoQ[15]`.
 * **Runtime:** `587 s` (~10 min) total ORFS `finish` run.
+
+### R6 update (+`LDI`/`LDIS`, cmp, cond branches, `brBQ` fix)
+* **`fast_core_smoke_test.dart` + `fast_core_isa_test.dart`:** passed (incl. `SSLT`/`SLT`, `LDI`/`LDIS`, `BBRA.PR` loop `4+3+2+1=10`).
+* **Caught & fixed:** `*.I4` instructions (`subImm4`, `addImm4`, etc.) use `rl` as imm4 and `rr` as source/dest; `SUB`/cmp compute `Rr - Rl`; signed `SSLT` uses `cmpASignQ` on sign mismatch.
+* **`asic-depth` (IHP SG13G2):** **`1.430 ns`** (~471 MHz rough); all 10/10 top endpoints are `opQ[1] -> opBQ` (live `opQ` decode for `useSub`/`useImm4B`/`swapForSub`).
