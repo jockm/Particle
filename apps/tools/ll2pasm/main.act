@@ -59,6 +59,12 @@ u32 nextLabelId() {
 const u32 TargetBare = 0;
 const u32 TargetProgram = 1;
 
+const u32 FloatSoft = 0;
+const u32 FloatHard = 1;
+
+u32 gFloatMode = FloatSoft;
+bool gUsesFloat = false;
+
 // ------------------------------------------------------------------ helpers
 
 void copyStr(string dst[], string src) {
@@ -220,7 +226,10 @@ u32 readOperand(string s, u32 at, string out[]) {
     if (s[at] == '-' || strings.isDigit(s[at])) {
         if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
         at++;
-        while (s[at] != 0 && strings.isDigit(s[at])) {
+        while (s[at] != 0 && (strings.isDigit(s[at]) || s[at] == '.' ||
+               s[at] == 'e' || s[at] == 'E' || s[at] == '+' || s[at] == '-' ||
+               s[at] == 'x' || s[at] == 'X' ||
+               (s[at] >= 'a' && s[at] <= 'f') || (s[at] >= 'A' && s[at] <= 'F'))) {
             if (n + 1 < out.capacity) { out[n] = s[at]; n++; }
             at++;
         }
@@ -691,6 +700,20 @@ void emitBinOp64(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
         ctx.body.put("    OR      R1, R3\n    OR      R2, R4\n");
     } else if (op.equals("xor") == 1) {
         ctx.body.put("    XOR     R1, R3\n    XOR     R2, R4\n");
+    } else if (op.equals("shl") == 1) {
+        ctx.body.put("    LOAD_R14_32 __ll_shl64\n    JMP     R14, R14\n");
+    } else if (op.equals("lshr") == 1) {
+        ctx.body.put("    LOAD_R14_32 __ll_lshr64\n    JMP     R14, R14\n");
+    } else if (op.equals("ashr") == 1) {
+        ctx.body.put("    LOAD_R14_32 __ll_ashr64\n    JMP     R14, R14\n");
+    } else if (op.equals("udiv") == 1) {
+        ctx.body.put("    LOAD_R14_32 __ll_udiv64\n    JMP     R14, R14\n");
+    } else if (op.equals("urem") == 1) {
+        ctx.body.put("    LOAD_R14_32 __ll_urem64\n    JMP     R14, R14\n");
+    } else if (op.equals("sdiv") == 1) {
+        ctx.body.put("    LOAD_R14_32 __ll_sdiv64\n    JMP     R14, R14\n");
+    } else if (op.equals("srem") == 1) {
+        ctx.body.put("    LOAD_R14_32 __ll_srem64\n    JMP     R14, R14\n");
     }
     emitStoreSlot64(ctx, dst, "R1", "R2");
 }
@@ -788,6 +811,223 @@ void emitStoreSlot(FuncCtx ctx, string name, string src) {
     ctx.body.put("\n");
 }
 
+// Parses a hex string like "0x4008000000000000" into u64.
+bool parseHex64(string s, u64 out[]) {
+    u32 i = 0;
+    if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X')) return false;
+    i = 2;
+    u64 acc = 0;
+    bool any = false;
+    while (s[i] != 0) {
+        u8 c = s[i];
+        u64 d = 0;
+        if (c >= '0' && c <= '9') d = u64(c - '0');
+        else if (c >= 'a' && c <= 'f') d = u64(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = u64(c - 'A' + 10);
+        else break;
+        acc = (acc << 4) | d;
+        any = true;
+        i++;
+    }
+    if (!any) return false;
+    out[0] = acc;
+    return true;
+}
+
+// Converts an LLVM IEEE-754 binary64 hex literal (e.g. 0x4008000000000000 = 3.0)
+// into binary32 (f32) bits using pure integer bit manipulation (zero float UB).
+u32 doubleBitsToFloat32Bits(u64 d) {
+    u32 sign = u32((d >> 63) & 1);
+    s32 exp64 = s32((d >> 52) & 0x7FF);
+    u64 frac64 = d & 0x000FFFFFFFFFFFFF;
+    if (exp64 == 0 && frac64 == 0) return sign << 31;
+    if (exp64 == 0x7FF) {
+        if (frac64 != 0) return 0x7FC00000;
+        return (sign << 31) | 0x7F800000;
+    }
+    s32 exp32 = exp64 - 1023 + 127;
+    if (exp32 >= 255) return (sign << 31) | 0x7F800000;
+    if (exp32 <= 0) return sign << 31; // subnormal/underflow to 0 for now
+    u32 frac32 = u32(frac64 >> 29);
+    // Round-to-nearest-even using bit 28
+    u64 roundBit = (frac64 >> 28) & 1;
+    u64 sticky = frac64 & 0x0FFFFFFF;
+    if (roundBit == 1 && (sticky != 0 || (frac32 & 1) == 1)) {
+        frac32++;
+        if (frac32 == 0x00800000) {
+            frac32 = 0;
+            exp32++;
+            if (exp32 >= 255) return (sign << 31) | 0x7F800000;
+        }
+    }
+    return (sign << 31) | (u32(exp32) << 23) | frac32;
+}
+
+// Parses a float operand: hex double literal (0x...) or decimal (e.g. 3.500000e+00).
+bool parseDecimalF32Bits(string op, u32 outBits[]) {
+    u32 i = 0;
+    u32 sign = 0;
+    if (op[i] == '-') { sign = 1; i++; }
+    else if (op[i] == '+') { i++; }
+    if (!strings.isDigit(op[i])) return false;
+
+    bool hasDotOrExp = false;
+    u64 intPart = 0;
+    while (strings.isDigit(op[i])) {
+        intPart = intPart * 10 + u64(op[i] - '0');
+        i++;
+    }
+    u64 fracNum = 0;
+    u64 fracDen = 1;
+    if (op[i] == '.') {
+        hasDotOrExp = true;
+        i++;
+        while (strings.isDigit(op[i])) {
+            if (fracDen < 1000000000) {
+                fracNum = fracNum * 10 + u64(op[i] - '0');
+                fracDen = fracDen * 10;
+            }
+            i++;
+        }
+    }
+    s32 exp10 = 0;
+    if (op[i] == 'e' || op[i] == 'E') {
+        hasDotOrExp = true;
+        i++;
+        bool eneg = false;
+        if (op[i] == '-') { eneg = true; i++; }
+        else if (op[i] == '+') { i++; }
+        while (strings.isDigit(op[i])) {
+            exp10 = exp10 * 10 + s32(op[i] - '0');
+            i++;
+        }
+        if (eneg) exp10 = 0 - exp10;
+    }
+    if (!hasDotOrExp) return false;
+
+    // Combine into (sig / scale) * 10^exp10, then normalize to binary32.
+    u64 sig = intPart * fracDen + fracNum;
+    if (sig == 0) {
+        outBits[0] = sign << 31;
+        return true;
+    }
+    s32 e2 = 0;
+    u64 den = fracDen;
+    while (exp10 > 0) { sig = sig * 10; exp10--; }
+    while (exp10 < 0) { den = den * 10; exp10++; }
+
+    // Binary long division to extract 25 significant bits (1 hidden + 23 mant + 1 round).
+    while (sig >= den * 2) { den = den * 2; e2++; }
+    while (sig < den) { sig = sig * 2; e2--; }
+
+    u32 bits = 0;
+    for (u32 b : 0..25) {
+        bits = bits << 1;
+        if (sig >= den) {
+            bits = bits | 1;
+            sig -= den;
+        }
+        sig = sig * 2;
+    }
+    // Round-to-nearest-even using bit 0
+    u32 sticky = 0;
+    if (sig != 0) sticky = 1;
+    u32 roundBit = bits & 1;
+    u32 mant = bits >> 1;
+    if (roundBit == 1 && (sticky == 1 || (mant & 1) == 1)) {
+        mant++;
+        if (mant >= 0x02000000) {
+            mant = mant >> 1;
+            e2++;
+        }
+    }
+    s32 exp32 = e2 + 127;
+    if (exp32 >= 255) { outBits[0] = (sign << 31) | 0x7F800000; return true; }
+    if (exp32 <= 0) { outBits[0] = sign << 31; return true; }
+    outBits[0] = (sign << 31) | (u32(exp32) << 23) | (mant & 0x007FFFFF);
+    return true;
+}
+
+bool parseFloat32Bits(string op, u32 outBits[]) {
+    if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) {
+        u64 db[1];
+        if (parseHex64(op, db)) {
+            outBits[0] = doubleBitsToFloat32Bits(db[0]);
+            return true;
+        }
+    }
+    return parseDecimalF32Bits(op, outBits);
+}
+
+void emitLoadFloatOperand(FuncCtx ctx, string dst, string op) {
+    u32 fbits[1];
+    if (parseFloat32Bits(op, fbits)) {
+        emitLoadImm(ctx.body, dst, fbits[0]);
+        return;
+    }
+    emitLoadOperand(ctx, dst, op);
+}
+
+void emitF32BinOp(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
+    gUsesFloat = true;
+    emitLoadFloatOperand(ctx, "R1", lhs);
+    emitLoadFloatOperand(ctx, "R2", rhs);
+    if (gFloatMode == FloatHard) {
+        ctx.body.put("    FMV.W.X F1, R1\n    FMV.W.X F2, R2\n");
+        if (op.equals("fadd") == 1) ctx.body.put("    FADD.S  F1, F1, F2\n");
+        else if (op.equals("fsub") == 1) ctx.body.put("    FSUB.S  F1, F1, F2\n");
+        else if (op.equals("fmul") == 1) ctx.body.put("    FMUL.S  F1, F1, F2\n");
+        else if (op.equals("fdiv") == 1) ctx.body.put("    FDIV.S  F1, F1, F2\n");
+        ctx.body.put("    FMV.X.W R1, F1\n");
+    } else {
+        if (op.equals("fadd") == 1) ctx.body.put("    LOAD_R14_32 __fadd32\n");
+        else if (op.equals("fsub") == 1) ctx.body.put("    LOAD_R14_32 __fsub32\n");
+        else if (op.equals("fmul") == 1) ctx.body.put("    LOAD_R14_32 __fmul32\n");
+        else if (op.equals("fdiv") == 1) ctx.body.put("    LOAD_R14_32 __fdiv32\n");
+        ctx.body.put("    JMP     R14, R14\n");
+    }
+    emitStoreSlot(ctx, dst, "R1");
+}
+
+void emitFcmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+    gUsesFloat = true;
+    emitLoadFloatOperand(ctx, "R1", lhs);
+    emitLoadFloatOperand(ctx, "R2", rhs);
+    if (gFloatMode == FloatHard) {
+        ctx.body.put("    FMV.W.X F1, R1\n    FMV.W.X F2, R2\n");
+        if (pred.equals("oeq") == 1 || pred.equals("ueq") == 1) {
+            ctx.body.put("    FEQ.S   R1, F1, F2\n");
+        } else if (pred.equals("one") == 1 || pred.equals("une") == 1) {
+            ctx.body.put("    FEQ.S   R1, F1, F2\n    XOR     R1, 1\n");
+        } else if (pred.equals("olt") == 1 || pred.equals("ult") == 1) {
+            ctx.body.put("    FLT.S   R1, F1, F2\n");
+        } else if (pred.equals("ole") == 1 || pred.equals("ule") == 1) {
+            ctx.body.put("    FLE.S   R1, F1, F2\n");
+        } else if (pred.equals("ogt") == 1 || pred.equals("ugt") == 1) {
+            ctx.body.put("    FLT.S   R1, F2, F1\n");
+        } else if (pred.equals("oge") == 1 || pred.equals("uge") == 1) {
+            ctx.body.put("    FLE.S   R1, F2, F1\n");
+        }
+    } else {
+        if (pred.equals("oeq") == 1 || pred.equals("ueq") == 1) {
+            ctx.body.put("    LOAD_R14_32 __feq32\n    JMP     R14, R14\n");
+        } else if (pred.equals("one") == 1 || pred.equals("une") == 1) {
+            ctx.body.put("    LOAD_R14_32 __feq32\n    JMP     R14, R14\n    XOR     R1, 1\n");
+        } else if (pred.equals("olt") == 1 || pred.equals("ult") == 1) {
+            ctx.body.put("    LOAD_R14_32 __flt32\n    JMP     R14, R14\n");
+        } else if (pred.equals("ole") == 1 || pred.equals("ule") == 1) {
+            ctx.body.put("    LOAD_R14_32 __fle32\n    JMP     R14, R14\n");
+        } else if (pred.equals("ogt") == 1 || pred.equals("ugt") == 1) {
+            ctx.body.put("    LD      R11, R1\n    LD      R1, R2\n    LD      R2, R11\n");
+            ctx.body.put("    LOAD_R14_32 __flt32\n    JMP     R14, R14\n");
+        } else if (pred.equals("oge") == 1 || pred.equals("uge") == 1) {
+            ctx.body.put("    LD      R11, R1\n    LD      R1, R2\n    LD      R2, R11\n");
+            ctx.body.put("    LOAD_R14_32 __fle32\n    JMP     R14, R14\n");
+        }
+    }
+    emitStoreSlot(ctx, dst, "R1");
+}
+
 void emitLoadOperand(FuncCtx ctx, string dst, string op) {
     if (op.equals("true") == 1) {
         emitLoadImm(ctx.body, dst, 1);
@@ -799,7 +1039,19 @@ void emitLoadOperand(FuncCtx ctx, string dst, string op) {
         emitLoadImm(ctx.body, dst, 0);
         return;
     }
+    if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) {
+        u32 fbits[1];
+        if (parseFloat32Bits(op, fbits)) {
+            emitLoadImm(ctx.body, dst, fbits[0]);
+            return;
+        }
+    }
     if (op[0] == '-' || strings.isDigit(op[0])) {
+        u32 fbits[1];
+        if (parseFloat32Bits(op, fbits)) {
+            emitLoadImm(ctx.body, dst, fbits[0]);
+            return;
+        }
         s32 vArr[1];
         _ = parseS32(op, vArr);
         emitLoadImm(ctx.body, dst, u32(vArr[0]));
@@ -1298,6 +1550,11 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
     }
 
     if (op.equals("load") == 1 && hasDst) {
+        string maybeVol[16];
+        u32 vs = at;
+        u32 va = readToken(line, at, maybeVol);
+        if (maybeVol.equals("volatile") == 1) at = va;
+        else at = vs;
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
         u32 width = szArr[0];
@@ -1318,6 +1575,11 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
     }
 
     if (op.equals("store") == 1) {
+        string maybeVol[16];
+        u32 vs = at;
+        u32 va = readToken(line, at, maybeVol);
+        if (maybeVol.equals("volatile") == 1) at = va;
+        else at = vs;
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
         u32 width = szArr[0];
@@ -1368,6 +1630,75 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
             if (width == 8) emitBinOp64(ctx, dst, op, lhs, rhs);
             else emitBinOp(ctx, dst, op, lhs, rhs);
         }
+        return;
+    }
+
+    if (op.equals("fadd") == 1 || op.equals("fsub") == 1 ||
+        op.equals("fmul") == 1 || op.equals("fdiv") == 1) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string lhs[MaxName];
+        string rhs[MaxName];
+        at = readOperand(line, at, lhs);
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        _ = readOperand(line, at, rhs);
+        if (hasDst) emitF32BinOp(ctx, dst, op, lhs, rhs);
+        return;
+    }
+
+    if (op.equals("fneg") == 1 && hasDst) {
+        gUsesFloat = true;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string valOp[MaxName];
+        _ = readOperand(line, at, valOp);
+        emitLoadFloatOperand(ctx, "R1", valOp);
+        if (gFloatMode == FloatHard) {
+            ctx.body.put("    FMV.W.X F1, R1\n    FNEG.S  F1, F1\n    FMV.X.W R1, F1\n");
+        } else {
+            ctx.body.put("    LOAD_R14_32 __fneg32\n    JMP     R14, R14\n");
+        }
+        emitStoreSlot(ctx, dst, "R1");
+        return;
+    }
+
+    if (op.equals("fcmp") == 1 && hasDst) {
+        string pred[16];
+        at = readToken(line, at, pred);
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string lhs[MaxName];
+        string rhs[MaxName];
+        at = readOperand(line, at, lhs);
+        at = skipSpaces(line, at);
+        if (line[at] == ',') at++;
+        _ = readOperand(line, at, rhs);
+        emitFcmp(ctx, dst, pred, lhs, rhs);
+        return;
+    }
+
+    if ((op.equals("sitofp") == 1 || op.equals("uitofp") == 1 ||
+         op.equals("fptosi") == 1 || op.equals("fptoui") == 1) && hasDst) {
+        gUsesFloat = true;
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string valOp[MaxName];
+        at = readOperand(line, at, valOp);
+        emitLoadFloatOperand(ctx, "R1", valOp);
+        if (gFloatMode == FloatHard) {
+            if (op.equals("sitofp") == 1) ctx.body.put("    FCVT.S.W F1, R1\n    FMV.X.W R1, F1\n");
+            else if (op.equals("uitofp") == 1) ctx.body.put("    FCVT.S.WU F1, R1\n    FMV.X.W R1, F1\n");
+            else if (op.equals("fptosi") == 1) ctx.body.put("    FMV.W.X F1, R1\n    FCVT.W.S R1, F1\n");
+            else ctx.body.put("    FMV.W.X F1, R1\n    FCVT.WU.S R1, F1\n");
+        } else {
+            if (op.equals("sitofp") == 1) ctx.body.put("    LOAD_R14_32 __fcvt_s_w\n");
+            else if (op.equals("uitofp") == 1) ctx.body.put("    LOAD_R14_32 __fcvt_s_wu\n");
+            else if (op.equals("fptosi") == 1) ctx.body.put("    LOAD_R14_32 __fcvt_w_s\n");
+            else ctx.body.put("    LOAD_R14_32 __fcvt_wu_s\n");
+            ctx.body.put("    JMP     R14, R14\n");
+        }
+        emitStoreSlot(ctx, dst, "R1");
         return;
     }
 
@@ -1908,10 +2239,10 @@ void printUsage() {
     io.out.line("Phase 1 LLVM IR to Particle assembly (pasm) backend.");
     io.out.line("");
     io.out.line("Options:");
-    io.out.line("  -o <file>          Output .asm file (required)");
-    io.out.line("  --type bare        Target bare-metal Particle (default)");
-    io.out.line("  --type program     Target ParticleMan worker program");
-    io.out.line("  -h, --help         Show this help message and exit");
+    io.out.line("  --type bare          Target bare-metal Particle (default)");
+    io.out.line("  --type program       Target ParticleMan worker program");
+    io.out.line("  --float soft|hard    f32 mode: soft (lib/float32.asm) or hard (FPU32)");
+    io.out.line("  -h, --help           Show this help message and exit");
 }
 
 void main() {
@@ -1934,6 +2265,20 @@ void main() {
         } else if (argBuf.equals("-o") == 1 && i + 1 < argc) {
             i++;
             _ = os.arg(i, outPath);
+        } else if (argBuf.equals("--float") == 1 && i + 1 < argc) {
+            i++;
+            string fbuf[32];
+            _ = os.arg(i, fbuf);
+            if (fbuf.equals("soft") == 1) {
+                gFloatMode = FloatSoft;
+            } else if (fbuf.equals("hard") == 1) {
+                gFloatMode = FloatHard;
+            } else {
+                io.err.put("ll2pasm: unsupported --float: ");
+                io.err.line(fbuf);
+                os.exit(2);
+                return;
+            }
         } else if (argBuf.equals("--type") == 1 && i + 1 < argc) {
             i++;
             string tbuf[32];
@@ -1984,12 +2329,13 @@ void main() {
     reader.destroy();
 
     strings.Builder out;
-    out.put("; Generated by ll2pasm (Phase 2)\n");
+    out.put("; Generated by ll2pasm (Phase 3)\n");
     if (target == TargetBare) {
         out.put(".include \"lib/c/crt0_bare.asm\"\n");
     } else if (target == TargetProgram) {
         out.put(".include \"lib/c/crt0_pm.asm\"\n");
     }
+    out.put(".include \"lib/c/rt_i64.asm\"\n");
 
     // Zero pass: named struct type definitions
     for (u32 l : 0..gLineCount) {
@@ -2021,6 +2367,9 @@ void main() {
     }
 
     emitGlobals(out, target);
+    if (gUsesFloat && gFloatMode == FloatSoft) {
+        out.put("\n.include \"lib/float32.asm\"\n");
+    }
 
     (os.File outFile, Err wopenErr) = os.open(outPath, os.Write + os.Create + os.Truncate);
     if (wopenErr.failed()) {

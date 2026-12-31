@@ -17,7 +17,7 @@ LL2PASM_DIR      := apps/tools/ll2pasm
 LL2PASM_BIN      := $(TOOL_BIN_DIR)/ll2pasm$(EXEEXT)
 LL2PASM_SRCS     := $(filter-out %/._%,$(wildcard $(LL2PASM_DIR)/*.act))
 
-.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64
+.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32
 
 cross-help:
 	@echo "Cross-compiler targets (make/cross.mk):"
@@ -27,7 +27,8 @@ cross-help:
 	@echo "  make test-cross      - Compile and run Phase 1 bare-metal C tests in psim (-O0, -O2)"
 	@echo "  make test-cross-pm   - Build and run Phase 2 ParticleMan C program (.prg) in worker_stub"
 	@echo "  make test-cross-libc - Test Phase 3 minimal libc (string/stdlib/CRC32) in psim"
-	@echo "  make test-cross-i64  - Test Phase 3 i64 arithmetic/comparisons in psim"
+	@echo "  make test-cross-i64  - Test Phase 3 i64 arithmetic/comparisons/shifts/div/mod in psim"
+	@echo "  make test-cross-f32  - Test Phase 4 f32 soft and hard float in psim"
 
 llpbuild: $(LLPBUILD_BIN)
 	@$(DOT_CLEAN_CMD)
@@ -125,4 +126,26 @@ test-cross-i64: ll2pasm pasm psim
 		echo "  [FAIL] i64_test (rc=$$rc, R1=$$r1)"; echo "$$out" | tail -10; exit 1; \
 	fi
 	@echo "==> [PASS] Phase 3 i64 test passed."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-f32: ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -O0 -S -emit-llvm tests/cross/f32_test.c -o $(CROSS_BUILD_DIR)/f32_test.ll
+	@for mode in soft hard; do \
+		asm="$(CROSS_BUILD_DIR)/f32_$${mode}.asm"; \
+		bin="$(CROSS_BUILD_DIR)/f32_$${mode}.bin"; \
+		pflags=""; \
+		if [ "$$mode" = "hard" ]; then pflags="--fpu32"; fi; \
+		$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/f32_test.ll -o "$$asm" --type bare --float $$mode || exit 1; \
+		$(PASM_BIN) "$$asm" -I . -I lib -o "$$bin" || exit 1; \
+		out=$$($(PSIM) $$pflags "$$bin" --max-cycles 1000000 2>&1); rc=$$?; \
+		r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
+		got=$$((r1)); \
+		if [ $$rc -eq 0 ] && [ "$$got" -eq 0 ]; then \
+			echo "  [PASS] f32_test --float $$mode (R1=0)"; \
+		else \
+			echo "  [FAIL] f32_test --float $$mode (rc=$$rc, R1=$$r1)"; echo "$$out" | tail -10; exit 1; \
+		fi; \
+	done
+	@echo "==> [PASS] Phase 4 f32 tests (soft and hard) passed."
 	@$(DOT_CLEAN_CMD)

@@ -24,5 +24,19 @@ int main(void) {
     unsigned int lo = (unsigned int)(a & 0xFFFFFFFFULL);
     if (lo != 0x9ABCDEF0u) return 8;
 
+    /* Shifts across the 32-bit boundary */
+    unsigned long long sh = 0x0000000000000001ULL;
+    if ((sh << 40) != 0x0000010000000000ULL) return 9;
+    if (((sh << 40) >> 36) != 0x10ULL) return 10;
+    long long sneg = -1024LL;
+    if ((sneg >> 4) != -64LL) return 11;
+
+    /* Unsigned and signed 64-bit div/mod */
+    unsigned long long big = 1000000000000ULL;
+    if ((big / 1000000ULL) != 1000000ULL) return 12;
+    if ((big % 97ULL) != (1000000000000ULL % 97ULL)) return 13;
+    if ((-25000000000LL / 5LL) != -5000000000LL) return 14;
+    if ((-25000000003LL % 5LL) != -3LL) return 15;
+
     return 0;
 }
