@@ -25,12 +25,11 @@ const u32 MaxInsts = 4096;
 const u32 MaxPhis = 2048;
 const u32 MaxArgs = 32;
 const u32 MaxSwitchCases = 512;
-const u32 MaxLineLen = 4096;
 const u32 MaxStructs = 512;
 const u32 MaxFields = 128;
 
 type LineBuf {
-    string text[MaxLineLen];
+    string text[];
 }
 
 type StructDef {
@@ -51,7 +50,8 @@ void growLines() {
     if (newCap == 0) newCap = 4096;
     LineBuf next[] = LineBuf.createArray(newCap);
     for (u32 i : 0..gLineCount) {
-        copyStr(next[i].text, gLines[i].text);
+        next[i].text = gLines[i].text;
+        gLines[i].text.unset();
     }
     if (gLines.exists()) gLines.destroyArray();
     gLines = next;
@@ -655,9 +655,15 @@ void emitFrameAddr(strings.Builder b, string dst, u32 offset) {
     emitAddImm(b, dst, offset);
 }
 
+string gKnownGlobals[MaxGlobals][MaxName];
+u32 gKnownGlobalCount = 0;
+
 bool isGlobal(string name) {
     for (u32 i : 0..globalCount) {
         if (globals[i].name.equals(name) == 1) return true;
+    }
+    for (u32 i : 0..gKnownGlobalCount) {
+        if (gKnownGlobals[i].equals(name) == 1) return true;
     }
     return false;
 }
@@ -1482,6 +1488,9 @@ void parseGlobal(string line) {
                         if (parseHexByte(line, at + 1, hb)) {
                             ch = hb[0];
                             at += 3;
+                        } else if (line[at + 1] == '\\') {
+                            ch = '\\';
+                            at += 2;
                         } else {
                             at++;
                         }
@@ -1575,24 +1584,39 @@ void parseGlobal(string line) {
         return;
     }
     if (line[at] == 'c' && line[at + 1] == '"') {
-        globals[gidx].isString = true;
+        // Stream string/byte-table constants directly to gRawInit (no 255-byte cap).
+        globals[gidx].isRawArray = true;
+        string lbl[MaxName];
+        sanitizeLabel(lbl, globals[gidx].name);
+        gRawInit.put(".align 4\n_g_");
+        gRawInit.put(lbl);
+        gRawInit.put(":\n    .byte ");
         at += 2;
         u32 n = 0;
-        while (line[at] != 0 && line[at] != '"' && n < 255) {
-            if (line[at] == '\\') {
+        while (line[at] != 0 && line[at] != '"') {
+            u8 ch = line[at];
+            if (ch == '\\') {
                 u8 hb[1];
                 if (parseHexByte(line, at + 1, hb)) {
-                    globals[gidx].strBytes[n] = hb[0];
-                    n++;
+                    ch = hb[0];
                     at += 3;
-                    continue;
+                } else if (line[at + 1] == '\\') {
+                    ch = '\\';
+                    at += 2;
+                } else {
+                    at++;
                 }
+            } else {
+                at++;
             }
-            globals[gidx].strBytes[n] = line[at];
+            if (n > 0) {
+                if ((n & 31) == 0) gRawInit.put("\n    .byte ");
+                else gRawInit.put(", ");
+            }
+            putU32(gRawInit, u32(ch));
             n++;
-            at++;
         }
-        globals[gidx].strLen = n;
+        gRawInit.put("\n");
         return;
     }
     if (line[at] == '<' && line[at + 1] == '{') {
@@ -1739,6 +1763,26 @@ void parseGlobal(string line) {
         if (globals[gidx].initWidth == 0) globals[gidx].initWidth = 4;
         return;
     }
+    if (line[at] == '@') {
+        string tname[MaxName];
+        copyFrom(tname, line, at + 1);
+        // Trim at comma/space
+        u32 ti = 0;
+        while (tname[ti] != 0 && tname[ti] != ',' && tname[ti] != ' ' && tname[ti] != '\t') ti++;
+        tname[ti] = 0;
+        globals[gidx].isRawArray = true;
+        string lbl[MaxName];
+        sanitizeLabel(lbl, globals[gidx].name);
+        string tlbl[MaxName];
+        sanitizeLabel(tlbl, tname);
+        gRawInit.put(".align 4\n_g_");
+        gRawInit.put(lbl);
+        gRawInit.put(":\n    .word ");
+        if (tname[0] == '.' || isGlobal(tname)) gRawInit.put("_g_");
+        gRawInit.put(tlbl);
+        gRawInit.put("\n");
+        return;
+    }
     globals[gidx].isBss = true;
     if (sz == 0) sz = 4;
     globals[gidx].bssBytes = sz;
@@ -1765,9 +1809,24 @@ void emitBinOp(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
     emitStoreSlot(ctx, dst, "R11");
 }
 
-void emitIcmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+void emitIcmp(FuncCtx ctx, string dst, string pred, string lhs, string rhs, u32 width) {
     emitLoadOperand(ctx, "R11", lhs);
     emitLoadOperand(ctx, "R12", rhs);
+    bool isSigned = pred.equals("slt") == 1 || pred.equals("sle") == 1 ||
+                    pred.equals("sgt") == 1 || pred.equals("sge") == 1;
+    if (isSigned) {
+        if (width == 1) {
+            ctx.body.put("    SEXT8   R11\n");
+            ctx.body.put("    SEXT8   R12\n");
+        } else if (width == 2) {
+            ctx.body.put("    SEXT16  R11\n");
+            ctx.body.put("    SEXT16  R12\n");
+        }
+    } else if (width == 1) {
+        ctx.body.put("    LDI     R13, 0xFF\n    AND     R11, R13\n    AND     R12, R13\n");
+    } else if (width == 2) {
+        ctx.body.put("    LDI     R13, 0xFFFF\n    AND     R11, R13\n    AND     R12, R13\n");
+    }
     if (pred.equals("eq") == 1) ctx.body.put("    SEQ     R11, R12\n");
     else if (pred.equals("ne") == 1) ctx.body.put("    SNE     R11, R12\n");
     else if (pred.equals("ult") == 1) ctx.body.put("    SLT     R11, R12\n");
@@ -2489,6 +2548,17 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
 
     if ((op.equals("sitofp") == 1 || op.equals("uitofp") == 1 ||
          op.equals("fptosi") == 1 || op.equals("fptoui") == 1) && hasDst) {
+        while (true) {
+            u32 saved = at;
+            string flag[16];
+            u32 afterFlag = readToken(line, at, flag);
+            if (flag.equals("nneg") == 1 || flag.equals("nuw") == 1 || flag.equals("nsw") == 1) {
+                at = afterFlag;
+                continue;
+            }
+            at = saved;
+            break;
+        }
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
         u32 fromSz = szArr[0];
@@ -2552,9 +2622,26 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         at = readOperand(line, at, lhs);
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
+        u32 rhsAt = skipSpaces(line, at);
+        if (width != 8 && startsWithAt(line, rhsAt, "getelementptr")) {
+            emitLoadOperand(ctx, "R11", lhs);
+            emitLoadPtrExpr(ctx, "R12", line, rhsAt);
+            if (pred.equals("eq") == 1) ctx.body.put("    SEQ     R11, R12\n");
+            else if (pred.equals("ne") == 1) ctx.body.put("    SNE     R11, R12\n");
+            else if (pred.equals("ult") == 1) ctx.body.put("    SLT     R11, R12\n");
+            else if (pred.equals("ule") == 1) ctx.body.put("    SLE     R11, R12\n");
+            else if (pred.equals("ugt") == 1) ctx.body.put("    SLT     R12, R11\n    LD      R11, R12\n");
+            else if (pred.equals("uge") == 1) ctx.body.put("    SLE     R12, R11\n    LD      R11, R12\n");
+            else if (pred.equals("slt") == 1) ctx.body.put("    SSLT    R11, R12\n");
+            else if (pred.equals("sle") == 1) ctx.body.put("    SSLE    R11, R12\n");
+            else if (pred.equals("sgt") == 1) ctx.body.put("    SSLT    R12, R11\n    LD      R11, R12\n");
+            else if (pred.equals("sge") == 1) ctx.body.put("    SSLE    R12, R11\n    LD      R11, R12\n");
+            emitStoreSlot(ctx, dst, "R11");
+            return;
+        }
         _ = readOperand(line, at, rhs);
         if (width == 8) emitIcmp64(ctx, dst, pred, lhs, rhs);
-        else emitIcmp(ctx, dst, pred, lhs, rhs);
+        else emitIcmp(ctx, dst, pred, lhs, rhs, width);
         return;
     }
 
@@ -2658,19 +2745,39 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         at = readOperand(line, at, condOp);
         at = skipSpaces(line, at); if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 trueAt = skipSpaces(line, at);
+        bool trueIsGep = startsWithAt(line, trueAt, "getelementptr");
         string trueOp[MaxName];
-        at = readOperand(line, at, trueOp);
+        if (trueIsGep) {
+            u32 depth = 0;
+            u32 k = trueAt;
+            while (line[k] != 0) {
+                if (line[k] == '(') depth++;
+                else if (line[k] == ')') {
+                    if (depth > 0) depth--;
+                    if (depth == 0) { k++; break; }
+                }
+                k++;
+            }
+            at = k;
+        } else {
+            at = readOperand(line, at, trueOp);
+        }
         at = skipSpaces(line, at); if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
         u32 valWidth = szArr[0];
+        u32 falseAt = skipSpaces(line, at);
+        bool falseIsGep = startsWithAt(line, falseAt, "getelementptr");
         string falseOp[MaxName];
-        _ = readOperand(line, at, falseOp);
+        if (!falseIsGep) _ = readOperand(line, at, falseOp);
         u32 id = nextLabelId();
         emitLoadOperand(ctx, "R11", condOp);
         ctx.body.put("    BRA.Z   R11, _sel_f_");
         putU32(ctx.body, id);
         ctx.body.put("\n");
-        if (valWidth == 8) {
+        if (trueIsGep) {
+            emitLoadPtrExpr(ctx, "R11", line, trueAt);
+        } else if (valWidth == 8) {
             if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", trueOp);
             else emitLoadOperand64(ctx, "R11", "R12", trueOp);
         } else {
@@ -2681,7 +2788,9 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         ctx.body.put("\n_sel_f_");
         putU32(ctx.body, id);
         ctx.body.put(":\n");
-        if (valWidth == 8) {
+        if (falseIsGep) {
+            emitLoadPtrExpr(ctx, "R11", line, falseAt);
+        } else if (valWidth == 8) {
             if (gUseF64) emitLoadF64Operand(ctx, "R11", "R12", falseOp);
             else emitLoadOperand64(ctx, "R11", "R12", falseOp);
         } else {
@@ -2927,46 +3036,44 @@ void collectPhis(FuncCtx ctx, u32 startLine, u32 endLine) {
     copyStr(block, eb.text);
     eb.destroy();
     for (u32 i : startLine..endLine) {
-        string line[MaxLineLen];
-        copyStr(line, gLines[i].text);
-        u32 at = skipSpaces(line, 0);
-        if (line[at] == 0 || line[at] == ';') continue;
+        u32 at = skipSpaces(gLines[i].text, 0);
+        if (gLines[i].text[at] == 0 || gLines[i].text[at] == ';') continue;
         u32 colon = at;
-        while (line[colon] != 0 && line[colon] != ':' && line[colon] != ' ' && line[colon] != '\t' && line[colon] != '=') colon++;
-        if (line[colon] == ':' && line[at] != '%') {
+        while (gLines[i].text[colon] != 0 && gLines[i].text[colon] != ':' && gLines[i].text[colon] != ' ' && gLines[i].text[colon] != '\t' && gLines[i].text[colon] != '=') colon++;
+        if (gLines[i].text[colon] == ':' && gLines[i].text[at] != '%') {
             u32 n = 0;
             for (u32 j : at..colon) {
-                if (n + 1 < block.capacity) { block[n] = line[j]; n++; }
+                if (n + 1 < block.capacity) { block[n] = gLines[i].text[j]; n++; }
             }
             block[n] = 0;
             continue;
         }
-        if (line[at] != '%') continue;
+        if (gLines[i].text[at] != '%') continue;
         string dst[MaxName];
-        u32 afterName = readOperand(line, at, dst);
-        afterName = skipSpaces(line, afterName);
-        if (line[afterName] != '=') continue;
-        at = skipSpaces(line, afterName + 1);
+        u32 afterName = readOperand(gLines[i].text, at, dst);
+        afterName = skipSpaces(gLines[i].text, afterName);
+        if (gLines[i].text[afterName] != '=') continue;
+        at = skipSpaces(gLines[i].text, afterName + 1);
         string op[32];
-        at = readToken(line, at, op);
+        at = readToken(gLines[i].text, at, op);
         if (op.equals("phi") != 1) continue;
         u32 szArr[1];
-        at = skipTypeAndAttrs(line, at, szArr);
+        at = skipTypeAndAttrs(gLines[i].text, at, szArr);
         if (szArr[0] == 8) {
             _ = ctx.getOrAddSlot(dst, 8, false);
         }
-        while (line[at] != 0) {
-            while (line[at] != 0 && line[at] != '[') at++;
-            if (line[at] != '[') break;
+        while (gLines[i].text[at] != 0) {
+            while (gLines[i].text[at] != 0 && gLines[i].text[at] != '[') at++;
+            if (gLines[i].text[at] != '[') break;
             at++;
             string valOp[MaxName];
-            at = readOperand(line, at, valOp);
-            at = skipSpaces(line, at);
-            if (line[at] == ',') at++;
+            at = readOperand(gLines[i].text, at, valOp);
+            at = skipSpaces(gLines[i].text, at);
+            if (gLines[i].text[at] == ',') at++;
             string predOp[MaxName];
-            at = readOperand(line, at, predOp);
-            while (line[at] != 0 && line[at] != ']') at++;
-            if (line[at] == ']') at++;
+            at = readOperand(gLines[i].text, at, predOp);
+            while (gLines[i].text[at] != 0 && gLines[i].text[at] != ']') at++;
+            if (gLines[i].text[at] == ']') at++;
             if (predOp[0] == '%') {
                 string pname[MaxName];
                 copyFrom(pname, predOp, 1);
@@ -3089,39 +3196,37 @@ void emitPeepholedBody(strings.Builder out, string body) {
 }
 
 void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 endLine) {
-    string hdr[MaxLineLen];
-    copyStr(hdr, gLines[headerLine].text);
     // Find `@name(`
-    s32 atPos = strings.indexOf(hdr, "@");
+    s32 atPos = strings.indexOf(gLines[headerLine].text, "@");
     if (atPos < 0) return;
     string fname[MaxName];
-    u32 at = readOperand(hdr, u32(atPos), fname);
+    u32 at = readOperand(gLines[headerLine].text, u32(atPos), fname);
     string fclean[MaxName];
     copyFrom(fclean, fname, 1);
     ctx.reset(fclean);
     ctx.isLargeFunc = (endLine - headerLine) > 400;
-    ctx.isVararg = strings.indexOf(hdr, "...") >= 0;
+    ctx.isVararg = strings.indexOf(gLines[headerLine].text, "...") >= 0;
 
     // Record non-internal/non-private functions as exports for library/driver.
     if ((gTarget == TargetLibrary || gTarget == TargetDriver) && gExportCount < MaxExports) {
-        if (strings.indexOf(hdr, " internal ") < 0 && strings.indexOf(hdr, " private ") < 0) {
+        if (strings.indexOf(gLines[headerLine].text, " internal ") < 0 && strings.indexOf(gLines[headerLine].text, " private ") < 0) {
             copyStr(gExports[gExportCount], ctx.name);
             gExportCount++;
         }
     }
 
     // Parse parameter list (with progress guard)
-    at = skipSpaces(hdr, at);
-    if (hdr[at] == '(') {
+    at = skipSpaces(gLines[headerLine].text, at);
+    if (gLines[headerLine].text[at] == '(') {
         at++;
         u32 szArr[1];
-        while (hdr[at] != 0 && hdr[at] != ')') {
+        while (gLines[headerLine].text[at] != 0 && gLines[headerLine].text[at] != ')') {
             u32 prev = at;
-            at = skipSpaces(hdr, at);
-            if (hdr[at] == ')') break;
-            at = skipTypeAndAttrs(hdr, at, szArr);
+            at = skipSpaces(gLines[headerLine].text, at);
+            if (gLines[headerLine].text[at] == ')') break;
+            at = skipTypeAndAttrs(gLines[headerLine].text, at, szArr);
             string pName[MaxName];
-            at = readOperand(hdr, at, pName);
+            at = readOperand(gLines[headerLine].text, at, pName);
             if (ctx.paramCount < MaxArgs && pName[0] == '%') {
                 u32 psz = szArr[0];
                 if (psz < 4) psz = 4;
@@ -3130,8 +3235,8 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
                 _ = ctx.getOrAddSlot(pName, align4(psz), false);
                 ctx.paramCount++;
             }
-            at = skipSpaces(hdr, at);
-            if (hdr[at] == ',') at++;
+            at = skipSpaces(gLines[headerLine].text, at);
+            if (gLines[headerLine].text[at] == ',') at++;
             if (at == prev) at++;
         }
     }
@@ -3147,11 +3252,9 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
     // Lower instructions in body
     u32 i = headerLine + 1;
     while (i < endLine) {
-        string line[MaxLineLen];
-        copyStr(line, gLines[i].text);
-        parseInst(ctx, line, i, endLine);
-        u32 ca = skipSpaces(line, 0);
-        if (startsWithAt(line, ca, "switch ")) {
+        parseInst(ctx, gLines[i].text, i, endLine);
+        u32 ca = skipSpaces(gLines[i].text, 0);
+        if (startsWithAt(gLines[i].text, ca, "switch ")) {
             while (i < endLine) {
                 u32 sa = skipSpaces(gLines[i].text, 0);
                 if (gLines[i].text[sa] == ']') break;
@@ -3446,17 +3549,47 @@ void main() {
     }
     io.BufReader reader = io.BufReader.create(from: inFile);
     gLineCount = 0;
+    strings.Builder lb;
     while (true) {
-        if (gLineCount >= gLineCap) growLines();
-        (bool more, Err rerr) = reader.readLine(gLines[gLineCount].text);
-        if (rerr.failed() && !rerr.is(os.TooLong)) {
+        lb.clear();
+        bool any = false;
+        bool returned = false;
+        bool eof = false;
+        Err rerr = Err.none;
+        while (true) {
+            (u8 c, bool more, Err e) = reader.next();
+            if (e.failed()) {
+                rerr = e;
+                break;
+            }
+            if (!more || c == '\n') {
+                if (returned && !more) lb.putByte('\r');
+                if (!more && !any) eof = true;
+                break;
+            }
+            any = true;
+            if (returned) {
+                lb.putByte('\r');
+                returned = false;
+            }
+            if (c == '\r') {
+                returned = true;
+            } else {
+                lb.putByte(c);
+            }
+        }
+        if (rerr.failed()) {
             io.err.line("ll2pasm: read error");
             os.exit(1);
             return;
         }
-        if (!more) break;
+        if (eof) break;
+        if (lb.length() == 0) continue;
+        if (gLineCount >= gLineCap) growLines();
+        gLines[gLineCount].text = lb.take();
         gLineCount++;
     }
+    lb.destroy();
     reader.destroy();
 
     strings.Builder out;
@@ -3479,6 +3612,22 @@ void main() {
     for (u32 l : 0..gLineCount) {
         if (gLines[l].text[0] == '%') {
             parseStructDef(gLines[l].text);
+        }
+    }
+
+    // Pre-pass: record all global/constant names so forward references resolve in parseGlobal.
+    for (u32 l : 0..gLineCount) {
+        if (gLines[l].text[0] == '@' && gKnownGlobalCount < MaxGlobals) {
+            if (strings.indexOf(gLines[l].text, " external ") < 0 &&
+                (strings.indexOf(gLines[l].text, " global ") >= 0 ||
+                 strings.indexOf(gLines[l].text, " constant ") >= 0)) {
+                string gn[MaxName];
+                _ = readOperand(gLines[l].text, 0, gn);
+                if (gn[0] == '@') {
+                    copyFrom(gKnownGlobals[gKnownGlobalCount], gn, 1);
+                    gKnownGlobalCount++;
+                }
+            }
         }
     }
 

@@ -292,3 +292,40 @@ test-cross-f64: ll2pasm pasm psim
 	fi
 	@echo "==> [PASS] IEEE-754 f64 soft-float test passed."
 	@$(DOT_CLEAN_CMD)
+
+AWK_GEN_DIR := $(CROSS_BUILD_DIR)/awk_gen
+AWK_SRCS    := third_party/awk/b.c third_party/awk/lex.c third_party/awk/lib.c \
+               third_party/awk/math.c third_party/awk/parse.c third_party/awk/run.c \
+               third_party/awk/tran.c
+
+test-cross-awk: ll2pasm pasm psim
+	@mkdir -p $(AWK_GEN_DIR) $(PM_BUILD_DIR)
+	@bison -d -o $(AWK_GEN_DIR)/awkgram.tab.c third_party/awk/awkgram.y 2>/dev/null
+	@cc -O2 -I $(AWK_GEN_DIR) third_party/awk/maketab.c -o $(AWK_GEN_DIR)/maketab
+	@$(AWK_GEN_DIR)/maketab $(AWK_GEN_DIR)/awkgram.tab.h > $(AWK_GEN_DIR)/proctab.c
+	@for f in $(AWK_GEN_DIR)/awkgram.tab.c $(AWK_GEN_DIR)/proctab.c $(AWK_SRCS); do \
+		b=$$(basename "$$f" .c); \
+		$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I $(AWK_GEN_DIR) -I third_party/awk -I lib/c -I lib/c/include -S -emit-llvm "$$f" -o "$(AWK_GEN_DIR)/$${b}.ll" || exit 1; \
+	done
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -Dmain=awk_main -I $(AWK_GEN_DIR) -I third_party/awk -I lib/c -I lib/c/include -S -emit-llvm third_party/awk/main.c -o $(AWK_GEN_DIR)/awk_main.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm apps/particleman/prog/awk/main.c -o $(AWK_GEN_DIR)/wrap_main.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -DPARTICLE_PM_HEAP -I lib/c -I lib/c/include -S -emit-llvm lib/c/libc.c -o $(AWK_GEN_DIR)/rt_libc.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/libc_awk.c -o $(AWK_GEN_DIR)/rt_libc_awk.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/f64_soft.c -o $(AWK_GEN_DIR)/rt_f64.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/libm_f32.c -o $(AWK_GEN_DIR)/rt_libm.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/stdio_pm.c -o $(AWK_GEN_DIR)/rt_stdio.ll
+	@rm -f $(AWK_GEN_DIR)/main.ll
+	@$(PYTHON) -c 'import glob; out = []; [out.append(open(p).read().replace("@.str", f"@.ak{i}_str").replace("@__const.", f"@.ak{i}_c_")) for i, p in enumerate(sorted(glob.glob("$(AWK_GEN_DIR)/*.ll")))]; open("$(CROSS_BUILD_DIR)/awk_combined.ll", "w").write("\n".join(out))'
+	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/awk_combined.ll -o $(CROSS_BUILD_DIR)/awk.asm --type program --f64
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/awk.asm -I . -I lib -o $(CROSS_BUILD_DIR)/awk.raw.bin
+	@$(PYTHON) $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/awk.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/awk.prg
+	@$(PYTHON) $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/awk.prg
+	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/awk.prg
+	@out=$$($(PSIM) --no-exit-on-reset --mem-size 8388608 --load $(CROSS_BUILD_DIR)/awk.prg@$(PM_PROGRAM_BASE) $(PM_STUB_BIN) --max-cycles 20000000 2>&1); rc=$$?; \
+	if [ $$rc -eq 0 ] && echo "$$out" | grep -q "exit 0x00000037"; then \
+		echo "  [PASS] awk.prg ran SUM=55 script (exit 0x00000037 = 55)"; \
+	else \
+		echo "  [FAIL] awk.prg run (rc=$$rc)"; echo "$$out" | tail -10; exit 1; \
+	fi
+	@echo "==> [PASS] onetrueawk (awk.prg) compiled with --f64, ran SUM=55, and passed!"
+	@$(DOT_CLEAN_CMD)

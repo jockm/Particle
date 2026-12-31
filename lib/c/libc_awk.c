@@ -12,15 +12,7 @@
 static char *g_empty_env[1] = { NULL };
 char **environ = g_empty_env;
 
-int setjmp(jmp_buf env) {
-    (void)env;
-    return 0;
-}
-
-void longjmp(jmp_buf env, int val) {
-    (void)env;
-    exit(val ? val : 1);
-}
+/* setjmp/longjmp are implemented in assembly in lib/c/crt0_pm.asm. */
 
 int errno = 0;
 

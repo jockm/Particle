@@ -79,3 +79,37 @@ _pm_hs_done:
 pm_tcm_bytes:
     CPUINFO R1, CPUINFO_TCM_BYTES
     RRET
+
+; void pm_exit(int status)
+; Exits worker process via Vector 0 with status in R1.
+.align 4
+pm_exit:
+    TRAP    0
+
+; int setjmp(jmp_buf env)
+; Saves R14 (return PC), R10 (FP), R15 (SP) into env (R1); returns 0.
+.align 4
+setjmp:
+    ST32    (R1), R14
+    ADD     R1, 4
+    ST32    (R1), R10
+    ADD     R1, 4
+    ST32    (R1), R15
+    LD      R1, R0
+    RRET
+
+; void longjmp(jmp_buf env, int val)
+; Restores R14, R10, R15 from env (R1) and returns val (or 1 if 0).
+.align 4
+longjmp:
+    LD      R11, R1
+    LD      R1, R2
+    BRA.NZ  R1, _pm_lj_ok
+    LD      R1, 1
+_pm_lj_ok:
+    LD32    R14, (R11)
+    ADD     R11, 4
+    LD32    R10, (R11)
+    ADD     R11, 4
+    LD32    R15, (R11)
+    RRET
