@@ -1,0 +1,107 @@
+//act:build llvm
+
+package main;
+
+// Phase 0 stub for llpbuild: native C cross-compile driver written in Action.
+// Verifies that llpbuild builds with action_llvm (llbuild) and can invoke
+// clang and pasm directly via lib/std/os without bash.
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+
+const string Version = "llpbuild 0.0.1 (Phase 0 stub)";
+const string DefaultPasm = "build/tools/pasm";
+
+void printUsage() {
+    io.out.line("Usage: llpbuild [options]");
+    io.out.line("");
+    io.out.line("Phase 0 stub driver for the Particle C cross-compiler.");
+    io.out.line("");
+    io.out.line("Options:");
+    io.out.line("  --check        Invoke clang and pasm directly to verify host tooling (default)");
+    io.out.line("  -v, --verbose  Show commands before running them");
+    io.out.line("  --version      Print version and exit");
+    io.out.line("  -h, --help     Show this help message and exit");
+}
+
+bool runTool(string tool, ref string args[], bool verbose) {
+    if (verbose) {
+        io.out.put("+ ");
+        io.out.put(tool);
+        for (u32 i : 0..args.len) {
+            io.out.put(" ");
+            io.out.put(args[i]);
+        }
+        io.out.line("");
+    }
+    (u32 status, Err e) = os.run(tool, args);
+    if (e.failed()) {
+        string msg[128];
+        e.message(msg);
+        io.err.put("llpbuild: failed to run ");
+        io.err.put(tool);
+        io.err.put(": ");
+        io.err.line(msg);
+        return false;
+    }
+    if (status != 0) {
+        io.err.put("llpbuild: ");
+        io.err.put(tool);
+        io.err.line(" exited with non-zero status");
+        return false;
+    }
+    return true;
+}
+
+void main() {
+    bool verbose = false;
+    string argBuf[256];
+    u32 count = os.argCount();
+
+    for (u32 i : 1..count) {
+        Err e = os.arg(i, argBuf);
+        if (e.failed()) {
+            io.err.line("llpbuild: failed to read argument");
+            os.exit(2);
+        }
+        if (argBuf.equals("-h") == 1 || argBuf.equals("--help") == 1) {
+            printUsage();
+            return;
+        } else if (argBuf.equals("--version") == 1) {
+            io.out.line(Version);
+            return;
+        } else if (argBuf.equals("-v") == 1 || argBuf.equals("--verbose") == 1) {
+            verbose = true;
+        } else if (argBuf.equals("--check") == 1) {
+            // Default action.
+        } else {
+            io.err.put("llpbuild: unknown option: ");
+            io.err.line(argBuf);
+            os.exit(2);
+        }
+    }
+
+    string clangName[128] = "clang";
+    (bool hasClang, Err envErr) = os.getEnv("CLANG", clangName);
+    if (envErr.failed()) {
+        io.err.line("llpbuild: failed to read CLANG environment variable");
+        os.exit(1);
+    }
+    if (!hasClang || clangName.len == 0) {
+        string fallback[6] = "clang";
+        for (u32 i : 0..fallback.len) clangName[i] = fallback[i];
+        clangName[fallback.len] = 0;
+    }
+
+    ref string clangArgs[1] = {"--version"};
+    if (!runTool(clangName, clangArgs, verbose)) {
+        os.exit(1);
+    }
+
+    ref string pasmArgs[1] = {"-h"};
+    if (!runTool(DefaultPasm, pasmArgs, verbose)) {
+        os.exit(1);
+    }
+
+    io.out.line("llpbuild: check OK");
+}
