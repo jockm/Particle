@@ -503,6 +503,9 @@ type FuncCtx {
     strings.Builder body;
 }
 
+// Global (not on stack) so Windows' 1 MB default thread stack does not overflow.
+FuncCtx gCtx;
+
 void FuncCtx.reset(string funcName) {
     copyStr(this.name, funcName);
     copyStr(this.curBlock, "entry");
@@ -3639,14 +3642,13 @@ void main() {
     }
 
     // Second pass: function definitions
-    FuncCtx ctx;
     u32 l = 0;
     while (l < gLineCount) {
         if (strings.startsWith(gLines[l].text, "define ")) {
             u32 start = l;
             u32 end = l + 1;
             while (end < gLineCount && gLines[end].text[0] != '}') end++;
-            translateFunction(out, ctx, start, end);
+            translateFunction(out, gCtx, start, end);
             l = end + 1;
             continue;
         }
