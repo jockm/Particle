@@ -55,7 +55,7 @@ After `r3-d4-btb16` (`76c7c83`) proved that `sramDiv=4` + fixed `-start`/`-end` 
 | **0** | Measure `make bench-ghz` on `r3-d4-btb16` (`sramDiv=4`) for real cycle/L0 cost | **`+113.1%` geomean cycles** (`crc32` +23.7%, `list_chase` +132.1%, `qsort` +321.7% & R2 mismatch, `particles` +425.0%): 16-word L0 is too small | **Done** |
 | **1** | Per-stage `asic/asic_depth.py --budget 1.0` gate (≤ 1.0 ns / ≤ 6–7 cells per stage on IHP) | `--budget NS` + `ASIC_DEPTH_BUDGET` added (`py_compile` clean) | **Done** |
 | **2** | Clean-sheet modular `ParticleFastCore` (`hdl/particle/lib/fast/`, one file per stage F0/F1/D1/D2/EX1/EX2/M1/M2/WB, pure-FF boundaries, registered redirect, 2-stage banked L0, 2×16 KS add, 2×32 mul add) | `ghz_isa_diff_test` **100% vs `psim`** + every stage `≤ 1.0 ns` in `asic-depth` | Planned |
-| **3** | First `ParticleFastCore` IHP SG13G2 ORFS run at `1.43 ns` (700 MHz target) | Post-P&R jump measured, 0 DRC | Planned |
+| **3** | First `ParticleFastCore` IHP SG13G2 ORFS run at `1.43 ns` (700 MHz target) | **`601.79 MHz` (`1.66 ns`, −0.23 ns WNS, 0 DRC, 1.10M µm²)** on `ParticleFastTop` (`d4w64`) with real SRAM macros + 64w L0! | **Done (partial ISA)** |
 | **4** | MR4-style pipelined 2D mesh NoC router stage (credit-based, XY turn-pruned, hierarchical tile → node → cluster addressing; replaces 1D ring for many cores) | Tile Verilator test + router stage `≤ 1.0 ns` + tile ORFS check | Planned |
 | **5** | Push **700+ MHz** at 130 nm (`ihp-sg13g2`, `sky130hd`), then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection | Best work-done across all 3 nodes | Planned |
 

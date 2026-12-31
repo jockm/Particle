@@ -82,3 +82,17 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **Full-chip `asic-depth` (IHP SG13G2):** **`1.121 ns` (~561 MHz rough!)**.
   * **Zero** `L0Icache2s`, `sramDiv`, `imem_mc`/`dmem_mc`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths in top 10.
   * All top 10 endpoints are `opQ[3] -> rawBQ[22..30]` (`1.121 ns`).
+
+### First Full-Chip ORFS Post-P&R Result: `ParticleFastTop` (`d4w64`, IHP SG13G2, `CLOCK_PERIOD=1.43`)
+
+| Design (IHP SG13G2 130 nm, 0 DRC) | **fmax** | WNS (target) | TNS | Area | Power |
+|---|---:|---:|---:|---:|---:|
+| `ParticleGhzCore` (`r3-s2-btb16-ks`) | 297.24 MHz | — | — | — | — |
+| `ParticleDeepCore` (`9ec62b9`, `r3-s2-btb16`) | 325.59 MHz | −1.07 ns (2.00) | −2,297.31 ns | 1,259,744 µm² (46%) | 260 mW |
+| `ParticleDeepCore` (`76c7c83`, `r3-d4-btb16`) | 315.89 MHz | −1.74 ns (1.43) | −6,086.55 ns | 1,341,570 µm² (49%) | 413 mW |
+| `ParticleFastCore` R5 *(no SRAM/L0)* | 531.51 MHz | −0.45 ns (1.43) | −8.32 ns | 405,999 µm² (57%) | 204 mW |
+| **`ParticleFastTop` (`d4w64`, real SRAM + 64w L0!)** | **`601.79 MHz` (`1.66 ns`)** | **`−0.23 ns` (1.43)** | **`−236.57 ns`** | **`1,100,255 µm²` (63%)** | **`395 mW`** |
+
+* **+84.8% faster** than `ParticleDeepCore` (`325.59 MHz`) and **+102.5% (2.02×)** faster than `ParticleGhzCore` (`297.24 MHz`), with **−12.7% smaller area** than `ParticleDeepCore`.
+* **Worst setup path (`−0.23 ns`):** `pendingRefillAddrQ[2] -> l0_icache/d41[8]` (6-bit refill address fanout across 2,048 L0 data FF enables; runtime `973 s` ≈ 16 min).
+* *Caveat:* still missing `JMP`/`RJUMP`/`JTBL`, bit ops, divider, and FIFO/MBOX/traps — adding those under the same `≤ 1.0 ns` gate is next.

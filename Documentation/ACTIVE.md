@@ -24,8 +24,9 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] **Real ORFS `ihp-sg13g2` build (`r5`, `1.43 ns` target, 0 DRC): `531.51 MHz` (`1.88 ns`), TNS `-8.32 ns`**, `405,999 um^2` (57%), `204 mW` (vs `asic-depth` `1.266 ns` / `515 MHz` — **within 3.1%!**). Worst path: `isBbraQ -> xor2 -> br_ks_pipe/sumLoQ[15]` (`-0.45 ns`).
   - [x] `particle_fast_top.dart`: wraps `ParticleFastCore` (R7 + `isTwoWordQ`) + **`L0Icache2s` (64-word, 4-banked)** + **`ParticleSramDivClock` (`sramDiv=4`)** + `ParticleMulticycleSram` + IHP `ParticleSram1p` macros.
   - [x] End-to-end tests: `fast_core_smoke/isa/mem` + **`fast_top_test.dart` (4/4 passed — verified L0 hits on loop + `ST32`/`LD32`)**.
-  - [x] **Full `ParticleFastTop` IHP `asic-depth`: `1.121 ns` (~561 MHz rough!)** — zero L0/SRAM/mul/shift/KS paths in top 10! Only `opQ[3] -> rawBQ`.
-  - [ ] Next: add remaining ISA groups (`JMP`/`RJUMP`/`JTBL`, bit ops, divider, FIFO/MBOX, traps), then run full ORFS `ihp-sg13g2` build for `ParticleFastTop` with real SRAM macros!
+  - [x] **Real ORFS `ihp-sg13g2` build (`d4w64`, real SRAM macros + 64-word L0 + `sramDiv=4`, `1.43 ns` target, 0 DRC): `601.79 MHz` (`1.66 ns`!!), WNS `-0.23 ns`, TNS `-236.57 ns`**, `1,100,255 um^2` (63%), `395 mW` (**+84.8% vs `ParticleDeepCore` 325.59 MHz, 2.02x vs `ParticleGhzCore` 297.24 MHz, -12.7% area!**).
+  - [x] Worst path (`-0.23 ns`): `pendingRefillAddrQ[2] -> l0_icache/d41[8]` (64-word refill fanout — 4-bit `refillBankOhQ` mirror will push straight toward 650-700+ MHz).
+  - [ ] Next: add remaining ISA groups (`JMP`/`RJUMP`/`JTBL`, bit ops, divider, FIFO/MBOX, traps) + `refillBankOhQ` fanout mirror, keeping every unit <= 1.0 ns, then re-run ORFS to verify full-ISA **600-700+ MHz** at 130 nm!
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.
