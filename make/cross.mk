@@ -17,7 +17,7 @@ LL2PASM_DIR      := apps/tools/ll2pasm
 LL2PASM_BIN      := $(TOOL_BIN_DIR)/ll2pasm$(EXEEXT)
 LL2PASM_SRCS     := $(filter-out %/._%,$(wildcard $(LL2PASM_DIR)/*.act))
 
-.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32 test-cross-printf
+.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32 test-cross-printf test-cross-pic
 
 cross-help:
 	@echo "Cross-compiler targets (make/cross.mk):"
@@ -30,6 +30,7 @@ cross-help:
 	@echo "  make test-cross-i64    - Test Phase 3 i64 arithmetic/comparisons/shifts/div/mod in psim"
 	@echo "  make test-cross-f32    - Test Phase 4 f32 soft and hard float in psim"
 	@echo "  make test-cross-printf - Test ParticleMan stdio formatting (pm_vfmt/pm_print_fmt) in worker_stub"
+	@echo "  make test-cross-pic    - Test Phase 6 PIC module linked and run at 0x2000 and 0x7A40"
 
 llpbuild: $(LLPBUILD_BIN)
 	@$(DOT_CLEAN_CMD)
@@ -170,4 +171,29 @@ test-cross-printf: ll2pasm pasm psim
 		echo "  [FAIL] printf_test (rc=$$rc)"; echo "$$out" | tail -10; exit 1; \
 	fi
 	@echo "==> [PASS] ParticleMan stdio formatting test passed (exit 0)."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-pic: ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -O0 -S -emit-llvm tests/cross/mod_test.c -o $(CROSS_BUILD_DIR)/mod_test.ll
+	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/mod_test.ll -o $(CROSS_BUILD_DIR)/mod_test.asm --type module
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/mod_test.asm -I . -D PM_MOD_BASE=$(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/mod_test.a.bin
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/mod_test.asm -I . -D PM_MOD_BASE=$(PM_MODULE_BASE_B) -o $(CROSS_BUILD_DIR)/mod_test.b.bin
+	@$(PYTHON) $(PM_IMAGE) link $(CROSS_BUILD_DIR)/mod_test.a.bin $(CROSS_BUILD_DIR)/mod_test.b.bin --bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(CROSS_BUILD_DIR)/mod_test.mod
+	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/mod_test.mod
+	@for addr in $(PM_MODULE_AT); do \
+		placed="$(CROSS_BUILD_DIR)/mod_test_$$addr.bin"; \
+		host="$(CROSS_BUILD_DIR)/mod_host_$$addr.bin"; \
+		$(PYTHON) $(PM_IMAGE) place $(CROSS_BUILD_DIR)/mod_test.mod --at $$addr -o "$$placed" || exit 1; \
+		$(PASM_BIN) $(PM_HOST_SRC) -I . -D PmModuleAt=$$addr -o "$$host" || exit 1; \
+		out=$$($(PSIM) --load "$$placed@$$addr" "$$host" --max-cycles 100000 2>&1); rc=$$?; \
+		r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
+		got=$$((r1)); \
+		if [ $$rc -eq 0 ] && [ "$$got" -eq 42 ]; then \
+			echo "  [PASS] mod_test @ $$addr (R1=$$got)"; \
+		else \
+			echo "  [FAIL] mod_test @ $$addr (rc=$$rc, R1=$$r1)"; echo "$$out" | tail -10; exit 1; \
+		fi; \
+	done
+	@echo "==> [PASS] Phase 6 PIC module test passed at both addresses."
 	@$(DOT_CLEAN_CMD)
