@@ -135,8 +135,8 @@ Suggested layout:
 
 ### Phase 0: Decisions, Worktree & Host Shims
 * Agree on open questions (section [11](#11-decisions)). *(Done: CC-1 through CC-5 agreed.)*
-* Create worktree, `make/cross.mk`, and minimal cross-platform `process`/`path`/`fs` helpers needed by `llpbuild` (Windows + POSIX).
-* Verify a stub `llpbuild` builds with `action_llvm` (`llbuild`) and can invoke `clang` and `pasm` directly without bash.
+* Create worktree, `make/cross.mk`, and minimal cross-platform `process`/`path`/`fs` helpers needed by `llpbuild` (Windows + POSIX). *(Done on macOS/POSIX; `os_windows.{act,c}` and Windows `path.act` still pending.)*
+* Verify a stub `llpbuild` builds with `action_llvm` (`llbuild`) and can invoke `clang` and `pasm` directly without bash. *(Done on macOS with Apple clang 21.0.0.)*
 
 ### Phase 1: LLVM IR Subset & Bare-Metal Hello / Compute (`i32`)
 * Parse the core LLVM IR text produced by `clang --target=riscv32-unknown-none-elf -ffreestanding -O2 -S -emit-llvm`:
