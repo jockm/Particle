@@ -15,6 +15,7 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | Room left on a device: nothing tells how much there is. | `os` (AT 6.1) | - |
 | `/boot/temp` isn't emptied at boot, and nothing gives a program a file name of its own there. | Road to Action Tools, section 6 | - |
 | At most 8 open files a process. | Road to Action Tools, section 6 | - |
+| General mount points in the file tree: files live only under `/device/<name>`. | missing.md (9P2000) | - |
 
 ## Programs
 
@@ -30,6 +31,24 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | A check that a program made with `--float hard` runs on a core with an FPU. Without one it stops with a fault. | `f32` (AT 6.2b) | - |
 | A program finds the FPU's flags and rounding (`FPCSR`) as the last program on the worker left them. The compiler's own code doesn't depend on the flags. | `f32` (AT 6.2b) | - |
 | Protection between programs, and preemption. | boot_and_memory.md 5.4 | ROADMAP, the phase 12 backlog |
+| Scripts (`.do` files) in pipelines, in the background, or with `<` / `>` redirection. | shell.md | - |
+| Shell line and script limits: 256-byte line, 32 KiB script, max 8 nested scripts, max 8 nested `if`/`while` blocks. | shell.md | - |
+| In `cat <connection> \| wc`, the first Ctrl-C stops `wc`, but the shell's `cat` needs a second one. | ACTIVE.md | - |
+| Terminal size reporting: the console can't report its rows and columns, so `term.size()` falls back to `LINES`/`COLUMNS` or 24x80. | programs.md | - |
+| Core 0 cooperative blocking: a mini program or driver that loops without an OS call freezes the whole system. | programs.md, modules.md | - |
+| At most 4 loadable drivers. | devices_and_files.md | - |
+| ThinServer's driver is still built into the kernel (26 calls vs. 14 in the driver table; calls 12 kernel routines), so it can't be loaded, replaced, or unloaded as a module. | devices_and_files.md | - |
+| Per-driver memory tracking: what a driver forgets to free during `unload` is lost until the next boot. | devices_and_files.md | - |
+| `NI_RESET` missing on the boards: `kill --force`, `reboot -f` on a program that ignores stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's reset button is pressed. | ACTIVE.md | - |
+| Heap-into-stack check on bare Particle: a growing heap can collide with the stack silently. | ACTIVE.md | - |
+| `regex` with capture groups is slow on Particle (~4,500 cycles/char; `matches` ~600 cycles/char). | ACTIVE.md | - |
+| Unexplained occasional dropped rows in `mandel` over `make pano-term` (seen once, 23 Dec 2026). | ACTIVE.md | - |
+
+## Multiuser and security
+
+| Missing | Met in | Covered by |
+|---|---|---|
+| Multiuser support: user/group identity, login flow, OS-only `/os/config/accounts` and `/os/config/groups` with PHC password hashes, file ownership/permissions, and clearing terminal buffers on logout. | road_to_multiuser.md | - |
 
 ## Time and the network
 
