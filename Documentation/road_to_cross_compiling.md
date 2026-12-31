@@ -9,7 +9,7 @@ This road also supports [Road to Action Tools](road_to_action_tools.md) in two d
 1. **Dogfooding `action_llvm` and growing `lib/std`.** Reusable pieces built for `ll2pasm` and `llpbuild` (containers, scanners, path/process/filesystem helpers) are broken out into Action libraries, improving both the compiler and the standard library.
 2. **Reducing bash/MSYS dependence on Windows.** `pbuild` and `llbuild` are currently bash scripts. Writing `llpbuild` in Action from the start moves toward native host drivers that run cleanly on macOS, Linux, and Windows without Git Bash or MSYS.
 
-**Status.** Phases 0–4 (bare-metal `-O0`/`-O2`, `llpbuild` driver, ParticleMan `--type program` + `worker_stub`, minimal `libc` + CRC32, `i64` arithmetic/shifts/div/mod, `f32` soft+hard float, ParticleMan `printf` formatting, and Windows `lib/std/os` + `path` shim) are implemented. Phases 0–4 are verified on macOS; the Windows shim awaits a Windows smoke test. Decisions CC-1 through CC-5 are agreed (section [11](#11-decisions)). Work happens in the `Particle-Cross` worktree on branch `cross-compile` (branched from `main` at AT 7.1).
+**Status.** Phases 0–4 (bare-metal `-O0`/`-O2`, `llpbuild` driver, ParticleMan `--type program` + `worker_stub`, minimal `libc` + CRC32, `i64` arithmetic/shifts/div/mod, `f32` soft+hard float, ParticleMan `printf` formatting, and Windows `lib/std/os` + `path` shim) are implemented and verified on macOS (all 6 `test-cross*` suites pass) and Windows (`llpbuild.exe -v --check` passed under LLVM-MinGW clang 23.1.4). Decisions CC-1 through CC-5 are agreed (section [11](#11-decisions)). Work happens in the `Particle-Cross` worktree on branch `cross-compile` (branched from `main` at AT 7.1).
 
 ---
 
