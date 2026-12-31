@@ -64,7 +64,7 @@ Never usage(String message) {
   stderr.writeln('generate_asic_core: $message');
   stderr.writeln('usage: dart run bin/generate_asic_core.dart --config '
       'single|conductor|core0|core1|core2|core3|ghz|ghzfull|deep --out <dir> [--clock-mhz <n>] '
-      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3] [--btb <entries>] [--sram-cycles 1|2] [--ks-adders 0|1]');
+      '[--platform nangate45|ihp-sg13g2|sky130hd|asap7] [--read-cycles 2|3] [--btb <entries>] [--sram-cycles 1|2] [--sram-div 1|2|3|4] [--ks-adders 0|1]');
   exit(2);
 }
 
@@ -100,12 +100,13 @@ Future<void> main(List<String> args) async {
     'read-cycles': '2',
     'btb': '0',
     'sram-cycles': '1',
+    'sram-div': '1',
     'ks-adders': '0',
   };
   for (var i = 0; i < args.length; i++) {
     final opt = args[i];
     if (!['--config', '--out', '--clock-mhz', '--platform', '--read-cycles', '--btb',
-          '--sram-cycles', '--ks-adders']
+          '--sram-cycles', '--sram-div', '--ks-adders']
         .contains(opt)) {
       usage('unknown option: $opt');
     }
@@ -129,6 +130,8 @@ Future<void> main(List<String> args) async {
   if (sramCycles == 2 && readCycles != 3) {
     usage('--sram-cycles 2 needs --read-cycles 3');
   }
+  final sramDiv = int.tryParse(opts['sram-div']!) ?? 0;
+  if (sramDiv < 1 || sramDiv > 4) usage('--sram-div is 1, 2, 3, or 4');
 
   final ksAdders = opts['ks-adders'];
   if (ksAdders != '0' && ksAdders != '1') usage('--ks-adders is 0 or 1');
@@ -148,6 +151,7 @@ Future<void> main(List<String> args) async {
         .withMemReadCycles(readCycles)
         .withBtbEntries(btbEntries)
         .withSramCycles(sramCycles)
+        .withSramDiv(sramDiv)
         .withKsAdders(ksAdders == '1');
     final top = ParticleGhzTop(
       clk: pin('clk'),

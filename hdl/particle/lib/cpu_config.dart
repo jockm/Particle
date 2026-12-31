@@ -136,6 +136,13 @@ class CpuConfig {
   /// 4.5). Default: 1.
   final int sramCycles;
 
+  /// ParticleGhzCore / ParticleGhzTop only (road_to_ghz.md row 43):
+  /// decoupled SRAM clock divider (1 = disabled, or 2, 3, 4). When >= 2,
+  /// ParticleSramDivClock drives SRAM macros on sram_clk_q = clk / sramDiv
+  /// behind ParticleMulticycleSram and a coherent 16-word flop L0 buffer
+  /// on imem. Default: 1.
+  final int sramDiv;
+
   /// ParticleGhzCore only: the deep core's pipeline instead (step D,
   /// 587c-589; Documentation/deep_core.md), the same ports and ISA, the
   /// stages laid out for about 1 ns of logic each at 130 nm. Default: false.
@@ -202,6 +209,7 @@ class CpuConfig {
     this.memReadCycles = 2,
     this.btbEntries = 0,
     this.sramCycles = 1,
+    this.sramDiv = 1,
     this.deepCore = false,
     this.ksAdders = false,
     this.mmioBaseAddr = 0xF0000000,
@@ -233,6 +241,9 @@ class CpuConfig {
   /// The same with ParticleGhzCore's SRAM reads given [cycles] (1 or 2).
   CpuConfig withSramCycles(int cycles) => _copy(sramCycles: cycles);
 
+  /// The same with decoupled SRAM clock divider [div] (1, 2, 3, or 4).
+  CpuConfig withSramDiv(int div) => _copy(sramDiv: div);
+
   /// The same with ParticleGhzCore's deep pipeline (or not).
   CpuConfig withDeepCore([bool deep = true]) => _copy(deepCore: deep);
 
@@ -249,6 +260,7 @@ class CpuConfig {
           int? memReadCycles,
           int? btbEntries,
           int? sramCycles,
+          int? sramDiv,
           bool? deepCore,
           bool? ksAdders,
           bool? enableMemWait}) =>
@@ -278,6 +290,7 @@ class CpuConfig {
         memReadCycles: memReadCycles ?? this.memReadCycles,
         btbEntries: btbEntries ?? this.btbEntries,
         sramCycles: sramCycles ?? this.sramCycles,
+        sramDiv: sramDiv ?? this.sramDiv,
         deepCore: deepCore ?? this.deepCore,
         ksAdders: ksAdders ?? this.ksAdders,
         mmioBaseAddr: mmioBaseAddr,

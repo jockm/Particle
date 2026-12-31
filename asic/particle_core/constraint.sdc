@@ -95,3 +95,21 @@ if {[info exists ::env(PARTICLE_SRAM_CYCLES)] && $::env(PARTICLE_SRAM_CYCLES) ==
         set_multicycle_path -hold 1 -from $sram_banks
     }
 }
+
+# Decoupled SRAM clock divider (PARTICLE_SRAM_DIV >= 2, row 43, MR4
+# multicycle_sram.dart): create_generated_clock attaches directly to the
+# sram_clk_q FF's /Q pin (no set_dont_touch so CTS/repair can size it).
+if {[info exists ::env(PARTICLE_SRAM_DIV)] && $::env(PARTICLE_SRAM_DIV) >= 2} {
+    set sram_div $::env(PARTICLE_SRAM_DIV)
+    set sram_clk_pin [get_pins -quiet -hierarchical "*sram_clk_q*/Q"]
+    if {[llength $sram_clk_pin] > 0} {
+        create_generated_clock -name sram_clk \
+            -source [get_ports clk] \
+            -divide_by $sram_div \
+            $sram_clk_pin
+        set_multicycle_path -setup $sram_div -from [get_clocks sram_clk] -to [get_clocks core_clk]
+        set_multicycle_path -hold [expr {$sram_div - 1}] -from [get_clocks sram_clk] -to [get_clocks core_clk]
+        set_multicycle_path -setup $sram_div -from [get_clocks core_clk] -to [get_clocks sram_clk]
+        set_multicycle_path -hold [expr {$sram_div - 1}] -from [get_clocks core_clk] -to [get_clocks sram_clk]
+    }
+}
