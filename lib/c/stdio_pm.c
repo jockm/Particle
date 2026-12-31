@@ -1,9 +1,9 @@
 #include "include/stdio.h"
 #include "particleman_os.h"
 
-static FILE g_stdin  = { 0, 0, 0 };
-static FILE g_stdout = { 1, 0, 0 };
-static FILE g_stderr = { 2, 0, 0 };
+static FILE g_stdin  = { 0, 0, 0, -1 };
+static FILE g_stdout = { 1, 0, 0, -1 };
+static FILE g_stderr = { 2, 0, 0, -1 };
 
 FILE *stdin  = &g_stdin;
 FILE *stdout = &g_stdout;
@@ -26,12 +26,21 @@ int fputc(int c, FILE *f) {
     return putchar(c);
 }
 
+int putc(int c, FILE *f) {
+    return fputc(c, f);
+}
+
 int fputs(const char *s, FILE *f) {
     (void)f;
     return pm_puts(s);
 }
 
 int fgetc(FILE *f) {
+    if (f != NULL && f->pushback >= 0) {
+        int c = f->pushback;
+        f->pushback = -1;
+        return c;
+    }
     char ch = 0;
     int n = pm_os_call(PM_CALL_CONSOLE_READ, 0, (int)&ch, 1);
     if (n <= 0) {
@@ -39,6 +48,94 @@ int fgetc(FILE *f) {
         return EOF;
     }
     return (int)(unsigned char)ch;
+}
+
+int getc(FILE *f) {
+    return fgetc(f);
+}
+
+int ungetc(int c, FILE *f) {
+    if (f == NULL || c == EOF) return EOF;
+    f->pushback = (unsigned char)c;
+    f->eof = 0;
+    return f->pushback;
+}
+
+int feof(FILE *f) {
+    return (f != NULL) ? f->eof : 1;
+}
+
+int ferror(FILE *f) {
+    return (f != NULL) ? f->err : 0;
+}
+
+void clearerr(FILE *f) {
+    if (f != NULL) { f->eof = 0; f->err = 0; }
+}
+
+int fflush(FILE *f) {
+    (void)f;
+    return 0;
+}
+
+int fileno(FILE *f) {
+    return (f != NULL) ? f->fd : -1;
+}
+
+FILE *fopen(const char *path, const char *mode) {
+    (void)path; (void)mode;
+    return NULL;
+}
+
+int fclose(FILE *f) {
+    (void)f;
+    return 0;
+}
+
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f) {
+    (void)ptr; (void)size; (void)nmemb; (void)f;
+    return 0;
+}
+
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f) {
+    (void)f;
+    size_t total = size * nmemb;
+    if (total > 0) pm_write((const char *)ptr, (int)total);
+    return nmemb;
+}
+
+FILE *popen(const char *cmd, const char *mode) {
+    (void)cmd; (void)mode;
+    return NULL;
+}
+
+int pclose(FILE *f) {
+    (void)f;
+    return -1;
+}
+
+FILE *freopen(const char *path, const char *mode, FILE *f) {
+    (void)path; (void)mode; (void)f;
+    return NULL;
+}
+
+int fseek(FILE *f, long offset, int whence) {
+    (void)f; (void)offset; (void)whence;
+    return -1;
+}
+
+long ftell(FILE *f) {
+    (void)f;
+    return -1;
+}
+
+void rewind(FILE *f) {
+    if (f != NULL) { f->eof = 0; f->err = 0; f->pushback = -1; }
+}
+
+int vfprintf(FILE *f, const char *fmt, va_list ap) {
+    (void)f;
+    return vprintf(fmt, ap);
 }
 
 char *fgets(char *buf, int size, FILE *f) {
@@ -57,32 +154,204 @@ char *fgets(char *buf, int size, FILE *f) {
     return buf;
 }
 
+static int pm_emit_ch(char *buf, size_t n, size_t pos, char ch) {
+    if (pos + 1 < n) buf[pos] = ch;
+    return 1;
+}
+
+static int pm_fmt_f32(char *out, size_t cap, float val, int prec) {
+    size_t pos = 0;
+    if (prec < 0) prec = 6;
+    if (prec > 6) prec = 6;
+    if (val < 0.0f) {
+        pos += (size_t)pm_emit_ch(out, cap, pos, '-');
+        val = -val;
+    }
+    unsigned int ipart = (unsigned int)val;
+    float frac = val - (float)ipart;
+    char num[16];
+    int in = pm_fmt_u32(num, sizeof(num), ipart, 10, 0);
+    for (int i = 0; i < in; i++) {
+        pos += (size_t)pm_emit_ch(out, cap, pos, num[i]);
+    }
+    if (prec > 0) {
+        pos += (size_t)pm_emit_ch(out, cap, pos, '.');
+        for (int i = 0; i < prec; i++) {
+            frac *= 10.0f;
+            int d = (int)frac;
+            if (d < 0) d = 0;
+            if (d > 9) d = 9;
+            pos += (size_t)pm_emit_ch(out, cap, pos, (char)('0' + d));
+            frac -= (float)d;
+        }
+    }
+    if (cap > 0) out[pos < cap - 1 ? pos : cap - 1] = 0;
+    return (int)pos;
+}
+
+int vsnprintf(char *buf, size_t n, const char *fmt, va_list ap) {
+    size_t pos = 0;
+    if (fmt == NULL) {
+        if (n > 0) buf[0] = 0;
+        return 0;
+    }
+    for (size_t i = 0; fmt[i] != 0; i++) {
+        if (fmt[i] != '%') {
+            pos += (size_t)pm_emit_ch(buf, n, pos, fmt[i]);
+            continue;
+        }
+        i++;
+        if (fmt[i] == 0) break;
+
+        /* Flags */
+        int left = 0, zero_pad = 0, plus = 0, space = 0;
+        while (fmt[i] == '-' || fmt[i] == '+' || fmt[i] == ' ' || fmt[i] == '#' || fmt[i] == '0') {
+            if (fmt[i] == '-') left = 1;
+            else if (fmt[i] == '+') plus = 1;
+            else if (fmt[i] == ' ') space = 1;
+            else if (fmt[i] == '0') zero_pad = 1;
+            i++;
+        }
+        if (left) zero_pad = 0;
+
+        /* Width */
+        int width = 0;
+        if (fmt[i] == '*') {
+            width = va_arg(ap, int);
+            if (width < 0) { left = 1; width = -width; zero_pad = 0; }
+            i++;
+        } else {
+            while (fmt[i] >= '0' && fmt[i] <= '9') {
+                width = width * 10 + (fmt[i] - '0');
+                i++;
+            }
+        }
+
+        /* Precision */
+        int prec = -1;
+        if (fmt[i] == '.') {
+            i++;
+            if (fmt[i] == '*') {
+                prec = va_arg(ap, int);
+                i++;
+            } else {
+                prec = 0;
+                while (fmt[i] >= '0' && fmt[i] <= '9') {
+                    prec = prec * 10 + (fmt[i] - '0');
+                    i++;
+                }
+            }
+        }
+
+        /* Length modifier */
+        int is_long = 0;
+        while (fmt[i] == 'l' || fmt[i] == 'h' || fmt[i] == 'z') {
+            if (fmt[i] == 'l') is_long++;
+            i++;
+        }
+        (void)is_long;
+
+        char spec = fmt[i];
+        if (spec == 0) break;
+
+        if (spec == '%') {
+            pos += (size_t)pm_emit_ch(buf, n, pos, '%');
+        } else if (spec == 'c') {
+            char ch = (char)va_arg(ap, int);
+            int pad = width - 1;
+            if (!left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+            pos += (size_t)pm_emit_ch(buf, n, pos, ch);
+            if (left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+        } else if (spec == 's') {
+            const char *s = va_arg(ap, const char *);
+            if (s == NULL) s = "(null)";
+            int slen = 0;
+            while (s[slen] != 0 && (prec < 0 || slen < prec)) slen++;
+            int pad = width - slen;
+            if (!left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+            for (int k = 0; k < slen; k++) pos += (size_t)pm_emit_ch(buf, n, pos, s[k]);
+            if (left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+        } else if (spec == 'd' || spec == 'i') {
+            int val = va_arg(ap, int);
+            char num[16];
+            int nlen = 0;
+            char sign = 0;
+            unsigned int mag;
+            if (val < 0) {
+                sign = '-';
+                mag = (unsigned int)(0 - val);
+            } else {
+                if (plus) sign = '+';
+                else if (space) sign = ' ';
+                mag = (unsigned int)val;
+            }
+            nlen = pm_fmt_u32(num, sizeof(num), mag, 10, 0);
+            int total = nlen + (sign ? 1 : 0);
+            int pad = width - total;
+            char pch = zero_pad ? '0' : ' ';
+            if (!left && !zero_pad) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+            if (sign) pos += (size_t)pm_emit_ch(buf, n, pos, sign);
+            if (!left && zero_pad) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, pch); }
+            for (int k = 0; k < nlen; k++) pos += (size_t)pm_emit_ch(buf, n, pos, num[k]);
+            if (left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+        } else if (spec == 'u' || spec == 'x' || spec == 'X' || spec == 'o' || spec == 'p') {
+            unsigned int val = va_arg(ap, unsigned int);
+            unsigned int base = (spec == 'u') ? 10u : (spec == 'o') ? 8u : 16u;
+            int upper = (spec == 'X') ? 1 : 0;
+            char num[16];
+            int nlen = pm_fmt_u32(num, sizeof(num), val, base, upper);
+            int prefix = (spec == 'p') ? 2 : 0;
+            int pad = width - (nlen + prefix);
+            char pch = zero_pad ? '0' : ' ';
+            if (!left && !zero_pad) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+            if (prefix) {
+                pos += (size_t)pm_emit_ch(buf, n, pos, '0');
+                pos += (size_t)pm_emit_ch(buf, n, pos, 'x');
+            }
+            if (!left && zero_pad) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, pch); }
+            for (int k = 0; k < nlen; k++) pos += (size_t)pm_emit_ch(buf, n, pos, num[k]);
+            if (left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+        } else if (spec == 'f' || spec == 'g' || spec == 'G' || spec == 'e' || spec == 'E') {
+            union { unsigned int u; float f; } cvt;
+            cvt.u = va_arg(ap, unsigned int);
+            char num[48];
+            int nlen = pm_fmt_f32(num, sizeof(num), cvt.f, prec);
+            int pad = width - nlen;
+            if (!left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+            for (int k = 0; k < nlen; k++) pos += (size_t)pm_emit_ch(buf, n, pos, num[k]);
+            if (left) { while (pad-- > 0) pos += (size_t)pm_emit_ch(buf, n, pos, ' '); }
+        }
+    }
+    if (n > 0) {
+        size_t end = pos < n - 1 ? pos : n - 1;
+        buf[end] = 0;
+    }
+    return (int)pos;
+}
+
 int vprintf(const char *fmt, va_list ap) {
-    (void)ap;
-    return pm_puts(fmt);
+    char buf[512];
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    int sent = n < 511 ? n : 511;
+    pm_write(buf, sent);
+    return n;
 }
 
 int printf(const char *fmt, ...) {
-    return pm_puts(fmt);
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vprintf(fmt, ap);
+    va_end(ap);
+    return r;
 }
 
 int fprintf(FILE *f, const char *fmt, ...) {
     (void)f;
-    return pm_puts(fmt);
-}
-
-int vsnprintf(char *buf, size_t n, const char *fmt, va_list ap) {
-    (void)ap;
-    size_t i = 0;
-    while (fmt[i] != 0) {
-        if (i + 1 < n) buf[i] = fmt[i];
-        i++;
-    }
-    if (n > 0) {
-        size_t end = i < n - 1 ? i : n - 1;
-        buf[end] = 0;
-    }
-    return (int)i;
+    va_list ap;
+    va_start(ap, fmt);
+    int r = vprintf(fmt, ap);
+    va_end(ap);
+    return r;
 }
 
 int snprintf(char *buf, size_t n, const char *fmt, ...) {

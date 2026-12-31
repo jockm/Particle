@@ -4,3 +4,6 @@
 [submodule "third_party/my_basic"]
 	path = third_party/my_basic
 	url = https://github.com/paladin-t/my_basic.git
+[submodule "third_party/awk"]
+	path = third_party/awk
+	url = https://github.com/onetrueawk/awk.git

@@ -368,7 +368,14 @@ char *itoa(int value, char *str, int base) {
     return str;
 }
 
+#ifdef PARTICLE_PM_HEAP
+extern void pm_exit(int status);
+#endif
+
 void exit(int status) {
+#ifdef PARTICLE_PM_HEAP
+    pm_exit(status);
+#endif
     (void)status;
     for (;;) {}
 }
