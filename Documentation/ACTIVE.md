@@ -22,10 +22,10 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] Unit tests: `fast_blocks_test.dart` (3/3), `fast_blocks2_test.dart` (3/3), `fast_d1_test.dart` (16/16 opcodes)
   - [x] `particle_fast_core.dart` (R5: D1 + RfFlat16 + KsSplit32Pipe + ShiftSplit32Pipe + `MulSplit64` + `simpleSelQ` + `useKsQ`/`isShiftQ`/`writesAnyQ`): **`fast_core_smoke_test.dart` passed**
   - [x] **Real ORFS `ihp-sg13g2` build (`r5`, `1.43 ns` target, 0 DRC): `531.51 MHz` (`1.88 ns`), TNS `-8.32 ns`**, `405,999 um^2` (57%), `204 mW` (vs `asic-depth` `1.266 ns` / `515 MHz` — **within 3.1%!**). Worst path: `isBbraQ -> xor2 -> br_ks_pipe/sumLoQ[15]` (`-0.45 ns`).
-  - [x] `particle_fast_core.dart` R7: added `useSubQ`/`useImm4BQ`/`swapForSubQ`/`isSubCmpQ`/`isNegQ` + full base `LD8`/`ST8`/`LD16`/`ST16`/`LD32`/`ST32` dmem interface + `shDataQ` fix.
-  - [x] Unit tests: **`fast_core_smoke_test.dart` + `fast_core_isa_test.dart` + `fast_core_mem_test.dart` (3/3 passed)** (merged word `0xABCD0A06`).
-  - [x] R7 `asic-depth`: **`1.347 ns`** (~492 MHz rough; down from 1.430 ns even WITH dmem LD/ST!). Zero dmem paths in top 10.
-  - [ ] Next: pre-register `isTwoWordQ` (1 FF) + wrap `ParticleFastCore` with `L0Icache2s` (`0.867 ns`) + `ParticleSramDivClock` (`sramDiv=4`), then add jumps (`JMP`/`RJUMP`/`JTBL`), bit ops, divider, and FIFO/MBOX/traps.
+  - [x] `particle_fast_top.dart`: wraps `ParticleFastCore` (R7 + `isTwoWordQ`) + **`L0Icache2s` (64-word, 4-banked)** + **`ParticleSramDivClock` (`sramDiv=4`)** + `ParticleMulticycleSram` + IHP `ParticleSram1p` macros.
+  - [x] End-to-end tests: `fast_core_smoke/isa/mem` + **`fast_top_test.dart` (4/4 passed — verified L0 hits on loop + `ST32`/`LD32`)**.
+  - [x] **Full `ParticleFastTop` IHP `asic-depth`: `1.121 ns` (~561 MHz rough!)** — zero L0/SRAM/mul/shift/KS paths in top 10! Only `opQ[3] -> rawBQ`.
+  - [ ] Next: add remaining ISA groups (`JMP`/`RJUMP`/`JTBL`, bit ops, divider, FIFO/MBOX, traps), then run full ORFS `ihp-sg13g2` build for `ParticleFastTop` with real SRAM macros!
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

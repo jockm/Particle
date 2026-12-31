@@ -76,3 +76,9 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **`fast_core_smoke_test` + `fast_core_isa_test` + `fast_core_mem_test`:** **3/3 passed** (merged subword word `0xABCD0A06`).
 * **Caught & fixed:** `shImm` instructions (`shiftLImm4`, etc.) now read `rr` (`rf.rDataB`) via `shDataQ` instead of `rl`.
 * **`asic-depth` (IHP SG13G2):** **`1.347 ns`** (~492 MHz rough, down from `1.430 ns`); all `opQ[1] -> opBQ` and all dmem paths are clear of the top 10.
+
+### `ParticleFastTop` (`d4`, 64-word 4-banked L0, real IHP SRAM macros)
+* **`fast_top_test.dart`:** **passed** (loop `4+3+2+1=10`, `LDI`, `ST32`/`LD32`, verified `dbgL0Hit > 0`).
+* **Full-chip `asic-depth` (IHP SG13G2):** **`1.121 ns` (~561 MHz rough!)**.
+  * **Zero** `L0Icache2s`, `sramDiv`, `imem_mc`/`dmem_mc`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths in top 10.
+  * All top 10 endpoints are `opQ[3] -> rawBQ[22..30]` (`1.121 ns`).

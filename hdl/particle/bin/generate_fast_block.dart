@@ -13,6 +13,8 @@ import 'package:particle_rohd/fast/l0_icache_2s.dart';
 import 'package:particle_rohd/fast/mesh_router.dart';
 import 'package:particle_rohd/fast/mul_split64.dart';
 import 'package:particle_rohd/fast/particle_fast_core.dart';
+import 'package:particle_rohd/fast/particle_fast_top.dart';
+import 'package:particle_rohd/ghz/sram_1p.dart';
 import 'package:particle_rohd/fast/rf_flat.dart';
 import 'package:particle_rohd/fast/shift_split.dart';
 import 'package:rohd/rohd.dart';
@@ -120,6 +122,18 @@ Future<void> main(List<String> args) async {
         reset: p('reset'),
         imemRData: p('imemRData', 16),
         imemValid: p('imemValid'),
+      ),
+    ),
+    (
+      'particle_fast_top',
+      ParticleFastTop(
+        clk: p('clk'),
+        reset: p('reset'),
+        sramDiv: 4,
+        l0Words: 64,
+        depthWords: 1024,
+        addrBits: 10,
+        macro: ParticleSramMacro.forPlatform('ihp-sg13g2'),
       ),
     ),
   ];

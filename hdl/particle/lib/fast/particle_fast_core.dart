@@ -226,6 +226,7 @@ class ParticleFastCore extends Module {
     final isBbraQ = Logic(name: 'isBbraQ');
     final cmpOpQ = Logic(name: 'cmpOpQ', width: 3); // 0=LTU,1=LTS,2=EQ,3=NE,4=LEU,5=LES
     final isCmpQ = Logic(name: 'isCmpQ');
+    final isTwoWordQ = Logic(name: 'isTwoWordQ');
     final cmpSignedDiffQ = Logic(name: 'cmpSignedDiffQ');
     final cmpASignQ = Logic(name: 'cmpASignQ');
     // Pure-FF data memory request state.
@@ -498,6 +499,7 @@ class ParticleFastCore extends Module {
       isBbraQ: Const(0),
       cmpOpQ: Const(0, width: 3),
       isCmpQ: Const(0),
+      isTwoWordQ: Const(0),
       cmpSignedDiffQ: Const(0),
       cmpASignQ: Const(0),
       shOpQ: Const(0, width: 3),
@@ -578,6 +580,7 @@ class ParticleFastCore extends Module {
             isBbraQ < isBrBack,
             cmpOpQ < cmpOpNext,
             isCmpQ < isCmpAny,
+            isTwoWordQ < isTwoWordOp,
             cmpSignedDiffQ < (rf.rDataB[31] ^ mux<Logic>(useImm4B, Const(0), rf.rDataA[31])),
             cmpASignQ < rf.rDataB[31],
             shOpQ < shOp,
@@ -621,7 +624,7 @@ class ParticleFastCore extends Module {
             opBQ < execOpB,
             cinQ < execCin,
             resQ < simpleRes,
-            nextPcQ < mux<Logic>(isTwoWordOp, pcPlus4, pcPlus2),
+            nextPcQ < mux<Logic>(isTwoWordQ, pcPlus4, pcPlus2),
             mulWaitQ < isMulQ,
             memWaitQ < isMemQ,
             memIssuedQ < isMemQ,
