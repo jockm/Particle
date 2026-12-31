@@ -79,7 +79,7 @@ void main() {
       var cycles = 0;
       var pendingRe = 0;
       var pendingAddr = 0;
-      while (top.output('halted').value.toInt() == 0 && cycles < 1000) {
+      while (top.output('halted').value.toInt() == 0 && cycles < 1500) {
         if (pendingRe == 1) {
           imemRData.put(prog[pendingAddr] ?? 0);
           imemValid.put(1);

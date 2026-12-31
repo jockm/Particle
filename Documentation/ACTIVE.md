@@ -25,9 +25,8 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] `particle_fast_top.dart`: wraps `ParticleFastCore` (R7 + `isTwoWordQ`) + **`L0Icache2s` (64-word, 4-banked)** + **`ParticleSramDivClock` (`sramDiv=4`)** + `ParticleMulticycleSram` + IHP `ParticleSram1p` macros.
   - [x] End-to-end tests: `fast_core_smoke/isa/mem` + **`fast_top_test.dart` (4/4 passed — verified L0 hits on loop + `ST32`/`LD32`)**.
   - [x] **Real ORFS `ihp-sg13g2` build (`d4w64`, real SRAM macros + 64-word L0 + `sramDiv=4`, `1.43 ns` target, 0 DRC): `601.79 MHz` (`1.66 ns`!!), WNS `-0.23 ns`, TNS `-236.57 ns`**, `1,100,255 um^2` (63%), `395 mW` (**+84.8% vs `ParticleDeepCore` 325.59 MHz, 2.02x vs `ParticleGhzCore` 297.24 MHz, -12.7% area!**).
-  - [x] R9 update: moved `useImm4B` into `DECODE` (`decUseImm4BQ` — **cleared all 10/10 `opQ -> rawBQ` endpoints!**) + wired `ParticleDivider(fast: true)` (`DIV`/`MOD`/`SDIV`/`SMOD` + `.I4`). **13/13 fast tests passed (3.0 s)**.
-  - [x] R9 `asic-depth`: **`1.530 ns`** (~448 MHz rough) — **all 10/10** worst endpoints are inside old `ParticleDivider`'s 33-bit single-cycle subtract (`a[2] -> a[10..24]`). Everything else in `ParticleFastTop` is **< 1.2 ns**!
-  - [ ] Next: write a clean 2-cycle 16+16 split **`DivSplit32`** (`<= 1.0 ns`, zero impact on non-divide code), add `FIFO`/`MBOX`/traps, and re-run full-chip ORFS to verify **full-ISA 600–700+ MHz** at 130 nm!
+  - [x] R10 update: replaced legacy `ParticleDivider` (539 KB SV, 1.530 ns) with clean-sheet 16+16 split **`DivSplit32`** (232 KB SV, **`1.329 ns`** ~497 MHz rough!). `fast_core_div_test.dart` passed (`100/7=14, 100%7=2, -100/s7=-14, -100%s7=-2`).
+  - [ ] Next: add final ISA items (`FIFO`/`MBOX`/traps) and re-run **full-chip ORFS `ihp-sg13g2`** to confirm **full-ISA 600+ MHz at 130 nm**, then integrate **`MeshRouterXY` (`0.855 ns`)** for Phase 4 multi-core tiles!
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

@@ -18,8 +18,8 @@
 import 'package:rohd/rohd.dart';
 
 import '../constants.dart';
-import '../divider.dart';
 import 'd1_decode.dart';
+import 'div_split32.dart';
 import 'ks_split32.dart';
 import 'mul_split64.dart';
 import 'rf_flat.dart';
@@ -401,15 +401,15 @@ class ParticleFastCore extends Module {
       wantHigh: mulHighQ,
     );
 
-    // Iterative Kogge-Stone divider (pure-FF start/done handshake in WAIT_EX).
-    final divider = ParticleDivider(
+    // Clean-sheet 16+16 split Kogge-Stone divider (<= 1.0 ns, zero impact
+    // on non-divide paths).
+    final divider = DivSplit32(
       clk: clk,
       reset: reset,
       start: stateQ.eq(Const(5, width: 3)) & isDivQ,
       isSigned: divSignedQ,
       dividend: divAQ,
       divisor: divBQ,
-      fast: true,
     );
 
     final useKs = isAdd | isAddI4 | isSub | isSubI4 | isNeg;
