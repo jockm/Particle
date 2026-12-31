@@ -71,3 +71,8 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **`fast_core_smoke_test.dart` + `fast_core_isa_test.dart`:** passed (incl. `SSLT`/`SLT`, `LDI`/`LDIS`, `BBRA.PR` loop `4+3+2+1=10`).
 * **Caught & fixed:** `*.I4` instructions (`subImm4`, `addImm4`, etc.) use `rl` as imm4 and `rr` as source/dest; `SUB`/cmp compute `Rr - Rl`; signed `SSLT` uses `cmpASignQ` on sign mismatch.
 * **`asic-depth` (IHP SG13G2):** **`1.430 ns`** (~471 MHz rough); all 10/10 top endpoints are `opQ[1] -> opBQ` (live `opQ` decode for `useSub`/`useImm4B`/`swapForSub`).
+
+### R7 update (+base `LD8`/`ST8`/`LD16`/`ST16`/`LD32`/`ST32`, `opBQ` fix)
+* **`fast_core_smoke_test` + `fast_core_isa_test` + `fast_core_mem_test`:** **3/3 passed** (merged subword word `0xABCD0A06`).
+* **Caught & fixed:** `shImm` instructions (`shiftLImm4`, etc.) now read `rr` (`rf.rDataB`) via `shDataQ` instead of `rl`.
+* **`asic-depth` (IHP SG13G2):** **`1.347 ns`** (~492 MHz rough, down from `1.430 ns`); all `opQ[1] -> opBQ` and all dmem paths are clear of the top 10.
