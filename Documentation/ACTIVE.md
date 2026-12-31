@@ -11,7 +11,12 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
 ## New Roadmap (Decision 619 — Scale: 256 cores/node, 256 nodes/cluster+)
 - **Phase 0 (done):** `make bench-ghz` with `deepd4` (`sramDiv=4`, 16-word L0): **`+113.1%` geomean cycles** (`crc32` `+23.7%`, `list_chase` `+132.1%`, `qsort` **`+321.7%` and wrong `R2`**, `particles` **`+425.0%`**). **Key insight:** 16-word L0 is too small and global `coreRun = ~sramWait` stalls everything; `ParticleFastCore` needs a larger banked L0 (64–128 words) and non-global miss handling.
 - **Phase 1 (done):** Added `--budget NS` gate to `asic/asic_depth.py` and `ASIC_DEPTH_BUDGET` to `Makefile` (`<= 1.0 ns` / `<= 6-7` cells per stage on IHP in `< 30 s`).
-- **Phase 2 (next):** Clean-sheet modular `ParticleFastCore` (`hdl/particle/lib/fast/`, one file per stage F0/F1/D1/D2/EX1/EX2/M1/M2/WB, pure-FF boundaries, registered redirect, 2-stage banked L0, 2x16 KS add, 2x32 mul add).
+- **Phase 2 (in progress):** Clean-sheet modular `ParticleFastCore` under `hdl/particle/lib/fast/`:
+  - [x] `ks_split32.dart` (balanced 2-stage 16+16 Kogge-Stone + XNOR `sumHiN`)
+  - [x] `mul_split64.dart` (33x33->64 Booth + 4x16-bit split final KS adder)
+  - [x] `l0_icache_2s.dart` (2-stage coherent 64-word flop L0 buffer, pure-FF request latch)
+  - [x] `fast_blocks_test.dart`: **3/3 passed** (0.4 s)
+  - [ ] Next: measure these 3 modules against `--budget 1.0` on IHP SG13G2 via `asic-depth`, then build D1/D2/EX/M1/M2/WB and wire `ParticleFastCore` to `ghz_isa_diff_test.dart`.
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.
