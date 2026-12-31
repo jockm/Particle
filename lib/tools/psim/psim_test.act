@@ -1,0 +1,88 @@
+package psim;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+// Runs a few instructions at 0x100, with 0xEB (HALT) after them.
+void runCode(Core core, u16 code[]) {
+    for (u32 i : 0..code.len) core.write16(TrapBase + 2 * i, code[i]);
+    core.write16(TrapBase + 2 * code.len, 0xEB00);
+    core.run(1000);
+}
+
+void testInstructions(testing.T t) {
+    Machine m = Machine.create();
+    defer m.destroy();
+    Core c = m.add(0x1000, Standard);
+    if (!c.exists()) return;
+    // R1 = 5; R2 = R1; R2 += 3; R2 *= R1; R3 = -1; R3 >>= 4; R14 = R3 clz
+    u16 code[7] = {0x0115, 0x0021, 0x4423, 0x7821, 0x0331, 0x6B34, 0x82E3};
+    runCode(c, code);
+    t.equal(c.r[2], 40, "(5 + 3) * 5");
+    t.equal(c.r[3], 0x0FFFFFFF, "a shift");
+    t.equal(c.r[14], 4, "zeros in front");
+    t.equal(c.code, 0, "HALT");
+    t.equal(u32(c.cycles), 8, "the cycles");
+}
+
+void testMemory(testing.T t) {
+    Machine m = Machine.create();
+    defer m.destroy();
+    Core c = m.add(0x1000, Standard);
+    if (!c.exists()) return;
+    c.write32(0x800, 0x12345678);
+    c.write8(0x801, 0xAB);
+    c.write16(0x802, 0xCDEF);
+    t.equal(c.read32(0x800), 0xCDEFAB78, "bytes and halves in a word");
+    t.equal(c.read8(0x1801), 0xAB, "it comes round again");
+    // R1 = 0x801; a word from there can't be read: vector 14, R14 = its address
+    u16 code[3] = {0x0701, 0x0801, 0x3021};
+    c.write16(TrapBase + Misaligned * TrapSize, 0xEB00);
+    runCode(c, code);
+    t.equal(c.r[14], 0x104, "misaligned");
+    t.equal(c.r[2], 0, "nothing is read");
+}
+
+void testLeftOut(testing.T t) {
+    t.equal(leftOutBy("--no-divider"), Divider, "--no-divider");
+    t.equal(leftOutBy("--no-mbox-receive"), MboxReceive, "--no-mbox-receive");
+    t.equal(leftOutBy("--no-mbox_receive"), 0, "with _");
+    t.equal(leftOutBy("--registers"), 0, "another option");
+    t.expect(isLeftOut(0x42, Standard & ~Divider) && !isLeftOut(0x42, Standard), "DIV");
+    t.expect(isLeftOut(0x31, Standard & ~PointerModes) && !isLeftOut(0x30, Standard & ~PointerModes), "loads");
+    t.expect(isLeftOut(0x15, Standard & ~Subword) && !isLeftOut(0x35, Standard & ~Subword), "bytes");
+}
+
+void testFpu(testing.T t) {
+    Fpu f;
+    t.equal(f.add(0x3F800000, 0x40000000, ToEven), 0x40400000, "1 + 2");
+    t.equal(f.csr, 0, "no flags");
+    t.equal(f.divide(0x3F800000, 0x40400000, ToEven), 0x3EAAAAAB, "1 / 3");
+    t.equal(f.divide(0x3F800000, 0x40400000, Down), 0x3EAAAAAA, "1 / 3, down");
+    t.equal(f.csr, Inexact, "not exact");
+    t.equal(f.squareRoot(0x40000000, ToEven), 0x3FB504F3, "the root of 2");
+    t.equal(f.multiplyAdd(0x3F800001, 0x3F800001, 0xBF800002, ToEven), 0x28800000, "a * a + c, rounded once");
+    f.csr = 0;
+    t.equal(f.multiply(0x00800000, 0x3F000000, ToEven), 0x00400000, "a small one, exact");
+    t.equal(f.csr, 0, "that is no underflow");
+    t.equal(f.multiply(0x7F7FFFFF, 0x40000000, ToZero), 0x7F7FFFFF, "too large, to zero");
+    t.equal(f.csr, Overflow | Inexact, "overflow");
+    f.csr = 0;
+    t.equal(f.divide(0, 0, ToEven), NotANumber, "0 / 0");
+    t.equal(f.csr, Invalid, "invalid");
+    t.equal(f.toWhole(0xBFC00000, true, ToEven), 0xFFFFFFFE, "-1.5 as a whole number");
+    t.equal(f.toWhole(0xBFC00000, false, ToEven), 0, "and without a sign");
+    t.equal(classOf(0x80000001), 1 << 2, "a small negative one");
+}
+
+void testNumber(testing.T t) {
+    (s64 n, bool ok) = number(" 0x1F ");
+    t.expect(ok && n == 31, "0x1F");
+    (n, ok) = number("0b101");
+    t.expect(ok && n == 5, "0b101");
+    (n, ok) = number("-12");
+    t.expect(ok && n == -12, "-12");
+    (n, ok) = number("-0x10");
+    t.expect(!ok, "-0x10");
+    (n, ok) = number("");
+    t.expect(!ok, "nothing");
+}

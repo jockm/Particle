@@ -84,6 +84,8 @@ particleman-help:
 	@echo "  make test-port-pasm-lint-particleman THINSRV=... - ...and under ParticleMan"
 	@echo "  make test-port-pasm                      - 7.2: pasm in Action makes the same files as the Dart one"
 	@echo "  make test-port-pasm-particleman THINSRV=... - ...and under ParticleMan"
+	@echo "  make test-port-psim                      - 7.3: psim in Action does what the Dart one does"
+	@echo "  make test-port-psim-particleman THINSRV=... - ...and under ParticleMan"
 	@echo "  make test-particleman-tasks THINSRV=... - Phase 7: mini programs (modules) loaded into core 0, run as tasks"
 	@echo "  make test-particleman-shell THINSRV=... - Phase 7: boot.cfg, and the shell's commands typed at its prompt"
 	@echo "  make test-particleman-tree THINSRV=... - Phase 8: the device tree, the current directory, and the file calls"
@@ -1048,6 +1050,37 @@ test-port-pasm-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tr
 		|| { echo "[FAIL] pasm under ParticleMan"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] pasm in Action, under ParticleMan"; \
 	else echo "[SKIP] pasm in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+# 7.3: psim, the same way: what it says, its exit status, the cycles, and those
+# at each instruction. It is built with -O2, as psim's speed is most of its use.
+PORT_PSIM := $(ACTION_TOOLS_SRC)/psim
+
+.PHONY: test-port-psim test-port-psim-particleman
+
+$(ACTION_TOOLS_BUILD)/psim$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_PSIM)/*.act lib/tools/*/*.act lib/std/*/*.act)
+	@mkdir -p $(ACTION_TOOLS_BUILD)
+	@$(LLBUILD) -O2 $(PORT_PSIM)/psim.act -o $@
+
+test-port-psim: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: psim in Action, and the package it is made of"
+	@for t in particle llvm; do \
+		$(ACTION_BIN) test --target $$t lib/tools/psim || { echo "[FAIL] The tests of lib/tools/psim, target $$t"; exit 1; }; \
+	done
+	@$(PYTHON) $(PORT_PSIM)/port_test.py $(PSIM) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) $(ACTION_BIN) $(PASM_BIN) \
+		$(ACTION_TOOLS_BUILD)/psim_files || { echo "[FAIL] psim in Action differs from the Dart one"; exit 1; }
+	@echo "[PASS] psim in Action does what the Dart one does"
+	@$(DOT_CLEAN_CMD)
+
+test-port-psim-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: psim in Action under ParticleMan"
+	@$(PYTHON) $(PORT_PSIM)/port_test.py --particleman $(PSIM) $(PM_PROG_BUILD)/psim.prg $(ACTION_BIN) $(PASM_BIN) \
+		$(ACTION_TOOLS_BUILD)/psim_particleman $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
+		|| { echo "[FAIL] psim under ParticleMan"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] psim in Action, under ParticleMan"; \
+	else echo "[SKIP] psim in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
 # Phase 12, step 1: monitors and sleep (PM-721 to 724). monitor_test.py boots

@@ -173,6 +173,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: fixed a call's array passed on at once, and a variable that could change a string constant; all tests PASS on the Mac.
 - **AT 7.2 - `pasm` in Action (31 Dec 2026):** `apps/action_tools/pasm`, on the packages `lib/tools/pasm` and `asmtext`; `make test-port-pasm` compares every file it makes with the Dart one's, also under ParticleMan. The Dart `pasm` got a real parser for expressions. `apps/act/test_*.act` moved to `apps/act/test`.
   Key results: all the same on 1,162 files here and 64 under ParticleMan, about 12 times as fast here; fixed in the compiler: slices given to overloaded functions, and `~` in strings on Particle; all tests PASS on the Mac.
+- **AT 7.3 - Texts with values (31 Dec 2026):** `$"x={x:x8}"` and the chain `fmt.to(w).put(...)`, checked by the compiler, on both targets, in the language server and VS Code. Interfaces have methods with a body, and what a method gives back can't be kept when it is `this` (AT-785 to AT-788).
+  Key results: 1,114 programs compile to the same code as before; all tests PASS on the Mac.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

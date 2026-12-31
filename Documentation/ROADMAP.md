@@ -97,8 +97,14 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 7.1b What that port showed that Action didn't have: `string` results, heap values in `create()` (AT-783, AT-784); tested on the Mac (31 Dec 2026).
     - [x] AT 7.2 `pasm` in Action, checked against the Dart one; the test programs of `apps/act` in `apps/act/test`; tested on the Mac (31 Dec 2026).
     - [x] The documents' check at the end of phase 7 (PM-761; 31 Dec 2026).
-  - [ ] (ACTIVE.md) Phase 7b, AT 7.3: texts with values, `$"x={x:8}"`, and the chain `fmt.to(w).put(...)` (AT-785 to AT-788).
-  - [ ] Phases 8 to 10: `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
+  - [x] Phase 7b, AT 7.3: texts with values, `$"x={x:8}"`, and the chain `fmt.to(w).put(...)` (AT-785 to AT-788); tested on the Mac (31 Dec 2026).
+  - [ ] Phase 8: `psim`, in four steps, each checked against the Dart one.
+    - [ ] (ACTIVE.md) AT 8.1 One core: every instruction, the FPU, and the command's options for one program.
+    - [ ] AT 8.2 Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats` and `--core-idle`.
+    - [ ] AT 8.3 The computer's side: raw keys (`os.consoleMode`), the UDP and frame devices. Then the ParticleMan tests run in it too.
+    - [ ] AT 8.4 The debugger, p4db.
+    - [ ] The documents' check at the end of phase 8 (PM-761).
+  - [ ] Phases 9 and 10: `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
   - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also the shortest text of an `f32`, for `{f}`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).
 
