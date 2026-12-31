@@ -18,6 +18,31 @@ import 'multiplier_stages.dart';
 import 'particle_ghz_core.dart';
 import '../ks_adder.dart';
 
+/// Kept-hierarchy register mirror so synthesis cannot merge dedicated
+/// fanout-isolation copies back onto a high-fanout driver net (MR4 row 44).
+class ParticleKeepReg extends Module {
+  Logic get q => output('q');
+  ParticleKeepReg(
+    Logic clk,
+    Logic reset,
+    Logic en,
+    Logic d, {
+    int resetValue = 0,
+    super.name = 'keep_reg',
+  }) : super(definitionName: 'ParticleKeepReg_w${d.width}') {
+    clk = addInput('clk', clk);
+    reset = addInput('reset', reset);
+    en = addInput('en', en);
+    d = addInput('d', d, width: d.width);
+    final qOut = addOutput('q', width: d.width);
+    Sequential(clk, reset: reset, resetValues: {
+      qOut: Const(resetValue, width: d.width),
+    }, [
+      If(en, then: [qOut < d]),
+    ]);
+  }
+}
+
 /// The deep core's pipeline (ParticleGhzCore with CpuConfig.deepCore).
 extension ParticleDeepBuild on ParticleGhzCore {
   void buildDeep() {
@@ -531,9 +556,17 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final fifoPushWait = input('fifoPushWait');
     final divDone = Logic(name: 'divDone');
     final mboxOn = config.enableMboxReceive ? mboxPending : Const(0);
+    // Dedicated kept-hierarchy mirror of m1Fifo[0] driving hold/exFire only
+    // (decouples the critical enable path from m1R1Out, fifoPopEn, blocked).
+    final m1FifoRHoldD = Logic(name: 'm1FifoRHoldD');
+    final m1FifoRHoldEn = Logic(name: 'm1FifoRHoldEn');
+    final m1FifoRHold = ParticleKeepReg(
+      clk, reset, m1FifoRHoldEn, m1FifoRHoldD,
+      name: 'm1FifoRHold_reg',
+    ).q;
     // What MEM1 waits on that an MBOX trap may abandon (564)
     final m1Stalled = (m1Live &
-            ((m1FifoR & fifoEmpty) |
+            ((m1FifoRHold & fifoEmpty) |
                 (m1FifoW & fifoPushWait) |
                 (m1Mbox & mboxSendWait) |
                 (m1Div & ~divDone) |
@@ -1186,14 +1219,27 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final xD2v = ((xD2Bits[0] & ~(xD2Bits[2] & xRr.eq(xRl))) | xD2Bits[3])
         .named('xD2v');
     final xD2late = xD2Bits[3];
-    // Never forward or wait on R0
-    final xD1vReal = xD1v & ~xD1.eq(0);
-    final xD2vReal = xD2v & ~xD2.eq(0);
-    // This instruction's writes as masks (R0 never set)
-    Logic oneHot(Logic r, Logic en) =>
-        (Const(1, width: 16) << r.zeroExtend(16)) & en.replicate(16);
-    final d1m = oneHot(xD1, xD1vReal & ~xFault);
-    final d2m = oneHot(xD2, xD2vReal & ~xFault);
+    // Precompute 16-bit one-hot masks for Rr/Rl directly from raw instruction
+    // fields in parallel with the opcode tables (MR4 buildSlotRegMask: removes
+    // opTable -> mux(xD1/xD2) -> eq(0) -> shift(1 << r) from D1's critical path).
+    Logic ohMask16(Logic r) =>
+        [for (var i = 0; i < 16; i++) i == 0 ? Const(0) : r.eq(c4(i))].rconcat();
+    final rrMask = ohMask16(xRr);
+    final rlMask = ohMask16(xRl);
+    final r14Mask = Const(1 << 14, width: 16);
+    final xNotFault = ~xFault;
+    final d1m = ((rrMask &
+                (xD1Kind.eq(Const(1, width: 2)) & xNotFault).replicate(16)) |
+            (r14Mask &
+                (xD1Kind.eq(Const(2, width: 2)) & xNotFault).replicate(16)) |
+            (rlMask &
+                (xD1Kind.eq(Const(3, width: 2)) & xNotFault).replicate(16)))
+        .named('d1m');
+    final d2PtrEn = xD2Bits[0] & ~(xD2Bits[2] & xRr.eq(xRl)) & xNotFault;
+    final d2m = ((r14Mask & (xD2Bits[3] & xNotFault).replicate(16)) |
+            (rrMask & (d2PtrEn & xD2Bits[1]).replicate(16)) |
+            (rlMask & (d2PtrEn & ~xD2Bits[1]).replicate(16)))
+        .named('d2m');
     final xWm = (d1m | d2m).named('xWriteMask');
     final xLm = ((d1m & xD1late.replicate(16)) | (d2m & xD2late.replicate(16)))
         .named('xLateMask');
@@ -1386,6 +1432,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final iD1late = d2(xD1late, 'D1late');
     final iD2 = d2(xD2, 'D2');
     final iD2late = d2(xD2late, 'D2late');
+    final xD1vReal = xD1v & ~xD1.eq(0);
+    final xD2vReal = xD2v & ~xD2.eq(0);
     final iD1vReal = d2(xD1vReal, 'D1vReal');
     final iD2vReal = d2(xD2vReal, 'D2vReal');
     final iWm = d2(xWm, 'Wm');
@@ -1563,6 +1611,15 @@ extension ParticleDeepBuild on ParticleGhzCore {
       return term(sel[0], m1R2) | term(sel[1], m1R1) | term(sel[2], reg);
     }
     final valA = pick(exFa, exA).named('valA');
+    // Dedicated kept-hierarchy mirror of exFa for pointer/address/bounds/
+    // redirect paths so exFa buffering is cut in half (MR4 row 44).
+    final exFaPtrD = Logic(name: 'exFaPtrD', width: 3);
+    final exFaPtr = ParticleKeepReg(
+      clk, reset, Const(1), exFaPtrD,
+      name: 'exFaPtr_reg',
+    ).q;
+    final valAPtr = pick(exFaPtr, exA).named('valAPtr');
+    exFaPtrD <= mux<Logic>(hold, Const(1 << 2, width: 3), srcA.sel);
     final valB = pick(exFb, exB).named('valB');
 
     // (591b) A pending operand's high half: MEM2 has it once its writer
@@ -1647,13 +1704,13 @@ extension ParticleDeepBuild on ParticleGhzCore {
     // (deep core) Six constant adds, picked by the step: each is a short
     // carry chain, not a 32-bit adder
     final ptrAdds = [
-      for (final step in [1, 2, 4, -1, -2, -4]) ksAddConst(valA, step),
+      for (final step in [1, 2, 4, -1, -2, -4]) ksAddConst(valAPtr, step),
     ];
     final newPtr = [
       for (var k = 0; k < 6; k++) ptrAdds[k] & exStepOH[k].replicate(32),
     ].reduce((a, b) => a | b).named('newPtr');
     // The address's window, I/O, and NI checks, computed directly from
-    // valA against constant-shifted bounds in parallel with ptrAdds (0 adder
+    // valAPtr against constant-shifted bounds in parallel with ptrAdds (0 adder
     // delay on m1InWin, m1Io, and m1NiR).
     const ptrSteps = [1, 2, 4, -1, -2, -4];
     Logic isIo(Logic a) => a.getRange(28, 32).eq(Const(0xF, width: 4));
@@ -1669,9 +1726,9 @@ extension ParticleDeepBuild on ParticleGhzCore {
             exPtr & exPre,
             [
               for (var k = 0; k < ptrSteps.length; k++)
-                shifted(valA, ptrSteps[k]) & exStepOH[k],
+                shifted(valAPtr, ptrSteps[k]) & exStepOH[k],
             ].reduce((a, b) => a | b),
-            base(valA));
+            base(valAPtr));
     Logic checkEqK(int k) => checkEffPre(
           (a) => a.eq(c32(k)),
           (a, step) => a.eq(c32((k - step) & 0xFFFFFFFF)),
@@ -1684,7 +1741,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
           isIo,
           (a, step) => inRangeShifted(a, 0xF0000000, 0xFFFFFFFF, step),
         );
-    final effAddr = mux<Logic>(exPtr & exPre, newPtr, valA).named('effAddr');
+    final effAddr = mux<Logic>(exPtr & exPre, newPtr, valAPtr).named('effAddr');
     // A store's lanes and mask (586a). A store through Rr == Rl stores the
     // new pointer (554f)
     final exLane = effAddr.slice(1, 0);
@@ -1709,7 +1766,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final memAccess = exLoad | exStore | exTas;
     // (deep core: from the address's low two bits alone, not the adder)
     final effLow = mux<Logic>(exPtr & exPre,
-        valA.slice(1, 0) + exPtrStep.slice(1, 0), valA.slice(1, 0));
+        valAPtr.slice(1, 0) + exPtrStep.slice(1, 0), valAPtr.slice(1, 0));
     final misaligned = (memAccess &
             ((exSize.eq(Const(1, width: 2)) & effLow[0]) |
                 (exSize.eq(Const(2, width: 2)) & ~effLow.eq(0))))
@@ -1752,7 +1809,7 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final brTaken = (exBranch & condMet).named('brTaken');
     // Only an absolute target (JMP, RETI) can be odd: a relative one keeps
     // the PC's bit 0, always 0 (555b)
-    final absTarget = mux<Logic>(exReti, epc, valA).named('absTarget');
+    final absTarget = mux<Logic>(exReti, epc, valAPtr).named('absTarget');
     final brTarget = mux<Logic>(exBrAbs, absTarget, relTarget).named('brTarget');
     final oddTarget = (brTaken & exBrAbs & absTarget[0]).named('oddTarget');
 
@@ -1783,6 +1840,8 @@ extension ParticleDeepBuild on ParticleGhzCore {
     final vec15 = c32(trapBase + 15 * config.trapStrideBytes);
     final exFaultAny = (exFault | (misaligned & ~exFault)).named('exFaultAny');
     final exception = (exFaultAny | exTrap).named('exception');
+    m1FifoRHoldEn <= exFire | ~hold;
+    m1FifoRHoldD <= exFire & ~exception & exFifo[0];
     final exR14 = mux<Logic>(exTrap & ~exFaultAny, exLink, exPc); // TRAP: PC + 2
     final exVector = mux<Logic>(exFault,
         mux<Logic>(exFaultVec14, vec14, vec15),
