@@ -141,3 +141,13 @@ psim models each step first. It already routes channels between cores from a JSO
 * **378:** a `FIFO.W` without a credit is dropped, as today.
 * **379:** the packet fields as above: 8 bits of core, 4 bits of channel, a 32-bit payload; 55 bits per link.
 * **380:** broadcast to destination core `0xFF`, for `MBOX` and `CONFIG` only.
+
+## Phase 4 (Decision 619): Pipelined 2D Mesh NoC for Many-Core Scale
+
+For scaling beyond small rings to **256 cores per die (a node)**, **256 nodes per package (a cluster)**, and beyond — or multiple **Parcore** RISC-V-emulating groups on a die — Phase 4 of [road_to_ghz.md](road_to_ghz.md) adds an MR4-style **pipelined 2D mesh NoC router**:
+
+* **Topology:** 5-port turn-pruned XY mesh router (N/S/E/W + local NI), deadlock-free without virtual channels.
+* **Pipeline stage per hop:** registered elastic skid buffers on every edge so tile-to-tile wires never enter `core_clk` combinational paths or limit core frequency.
+* **Addressing:** hierarchical `tile -> node -> cluster` addressing so the same tile works in a small Parcore group, a 256-core die, or a multi-node package.
+* **Timing gate:** the router stage passes `asic/asic_depth.py --budget 1.0` on IHP SG13G2 (`<= 6-7` cells/stage) and does not limit `ParticleFastCore`'s `core_clk` in tile ORFS runs.
+* `ParticleRingRouter` remains intact for small FPGA/Parcore builds.

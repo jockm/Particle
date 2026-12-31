@@ -1,0 +1,44 @@
+# Fast Core: Clean-Sheet High-Clock Particle Architecture
+
+Status: **design agreed (decision 619)** — Phase 2 of the rewritten [road_to_ghz.md](road_to_ghz.md) roadmap.
+
+## Purpose & Scale
+
+`ParticleFastCore` is a clean-sheet implementation of the **Particle ISA** built to meet:
+
+- **130 nm (`ihp-sg13g2`, `sky130hd`):** **700 MHz+** (`1.43 ns` period), replacing `ParticleDeepCore`'s ~315–326 MHz wall.
+- **45 nm (`nangate45`):** **≥ 1.5–2 GHz** target.
+- **7 nm (`asap7`):** **≥ 2.5–3 GHz** target.
+- **Scale without limit on core count:** each tile is small, identical, and connected through a **dedicated pipelined NoC router stage** ([noc_design.md](noc_design.md)), so it scales to **256 cores per die (a node)**, **256 nodes per package (a cluster)**, and beyond — or multiple **Parcore** RISC-V-emulating groups on a die.
+
+`ParticleGhzCore` and `ParticleDeepCore` stay untouched as reference baselines. `ghz_isa_diff_test.dart` against `psim` is the exact ISA oracle.
+
+## The Iron Rule
+
+On IHP SG13G2 (130 nm), a pipeline stage carries **~0.45 ns** fixed overhead (clock-to-Q, skew/uncertainty, setup) and **~0.15 ns** per standard cell:
+
+- **700 MHz (`1.43 ns`) = `≤ 0.95–1.0 ns` of logic = `≤ 6–7` standard cells between pure flip-flops.**
+
+Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~150–300 lines/file) and must pass `asic/asic_depth.py --budget 1.0` individually in **< 30 s** before any 30-minute ORFS run is started.
+
+## Planned Stage Breakdown
+
+| Stage | Responsibility | Key design rules (why it stays ≤ 6–7 cells) |
+|---|---|---|
+| **F0** | `pcQ` + BTB-16 / RAS index | Redirects are **registered** (`redirectValidQ`, `redirectTargetQ`); zero combinational fanout from EX/MEM into fetch or SRAM. |
+| **F1** | 2-stage banked flop L0 buffer + miss replay | Tag compare & data read in their own registered stage (never chained behind `imemCe`). Backed by `ParticleSramDivClock` (`sramDiv=4`, `+4.44 ns` SRAM slack) + `ParticleMulticycleSram`. |
+| **D1** | Pre-decode / tiny-op decode | Raw instruction word → compact fixed-width op & register-index FFs. Pre-decode on L0 refill where profitable. |
+| **D2** | Register file read + operand select | Flat one-hot read mux (`readRfFlat()`), no bounds checks, no redirect or FIFO stall logic mixed into D2. |
+| **EX1** | ALU half 1 / shift-low / mul row gen | Balanced **2-stage 16+16 Kogge-Stone** (`Half1`), barrel shift 1/2/4, Booth partial products + CSA. |
+| **EX2** | ALU half 2 / shift-high / mul final add | Kogge-Stone `Half2` with XNOR `~sum`, rotate 8/16 + mask, **2×32-bit split mul adder** (0 cost to non-mul code). Pure-FF branch/redirect resolution. |
+| **M1** | Data memory / I/O / bounds | Pre-registered address & controls; decoupled from `sramDiv` via pure-FF request registers. |
+| **M2** | Load align / FIFO / MBOX / trap | Clean muxing of registered memory/IO/FIFO results; no combinational loop back to EX/F0. |
+| **WB** | Register writeback + retire | Pure writeback + `retireValid` gated on `coreRun`. |
+| **NoC** | Pipelined 2D mesh router stage | Registered hop per tile (credit-based, XY turn-pruned, hierarchical tile → node → cluster addressing). Tile-to-tile wires never touch `core_clk` logic. |
+
+## Verification Gate
+
+1. **Per-stage depth:** `python3 asic/asic_depth.py ... --budget 1.0` returns `0` for every stage module.
+2. **ISA correctness:** `ghz_isa_diff_test.dart` passes **100% vs `psim`**.
+3. **Benchmarks:** `make bench-ghz` checks all 12 programs and tracks `cycles`, `CPI`, and `work-done` (`MHz / cycles`).
+4. **Silicon:** IHP SG13G2 ORFS run at `1.43 ns` target with 0 DRC violations, then `sky130hd`, `nangate45`, and `asap7`.

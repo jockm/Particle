@@ -46,18 +46,30 @@ Run with `make asic-baseline ASIC_CORE=ghz ASIC_PLATFORM=ihp-sg13g2` (or `sky130
 
 **Biggest wins first, then refine** (595): after every measurement and every improvement, rank the next wins by estimated gain and cost and do the biggest one; never pick the next task because it is the next path in a timing report. Cheap whole-design levers (flow settings, floorplan, synthesis options) run alongside the design work. Performance is work done: clock over cycles.
 
+### Rewritten roadmap (decision 619 — clean-sheet `ParticleFastCore` + pipelined NoC)
+
+After `r3-d4-btb16` (`76c7c83`) proved that `sramDiv=4` + fixed `-start`/`-end` SDC removes the 447 MHz SRAM ceiling (`sram_clk` **`+4.44 ns` MET**, `core_clk` **315.89 MHz**, `1,341,570 µm²` 49%, `413 mW`, 0 DRC), we stopped patching the 2,950-line `particle_deep_core.dart` monolith and switched to a clean-sheet, stage-budgeted design ([fast_core.md](fast_core.md)) targeting **256 cores/node, 256 nodes/cluster+** (and Parcore RISC-V-emulating groups):
+
+| Phase | Deliverable | Gate | State |
+|---|---|---|---|
+| **0** | Measure `make bench-ghz` on `r3-d4-btb16` (`sramDiv=4`) for real cycle/L0 cost | **`+113.1%` geomean cycles** (`crc32` +23.7%, `list_chase` +132.1%, `qsort` +321.7% & R2 mismatch, `particles` +425.0%): 16-word L0 is too small | **Done** |
+| **1** | Per-stage `asic/asic_depth.py --budget 1.0` gate (≤ 1.0 ns / ≤ 6–7 cells per stage on IHP) | `--budget NS` + `ASIC_DEPTH_BUDGET` added (`py_compile` clean) | **Done** |
+| **2** | Clean-sheet modular `ParticleFastCore` (`hdl/particle/lib/fast/`, one file per stage F0/F1/D1/D2/EX1/EX2/M1/M2/WB, pure-FF boundaries, registered redirect, 2-stage banked L0, 2×16 KS add, 2×32 mul add) | `ghz_isa_diff_test` **100% vs `psim`** + every stage `≤ 1.0 ns` in `asic-depth` | Planned |
+| **3** | First `ParticleFastCore` IHP SG13G2 ORFS run at `1.43 ns` (700 MHz target) | Post-P&R jump measured, 0 DRC | Planned |
+| **4** | MR4-style pipelined 2D mesh NoC router stage (credit-based, XY turn-pruned, hierarchical tile → node → cluster addressing; replaces 1D ring for many cores) | Tile Verilator test + router stage `≤ 1.0 ns` + tile ORFS check | Planned |
+| **5** | Push **700+ MHz** at 130 nm (`ihp-sg13g2`, `sky130hd`), then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection | Best work-done across all 3 nodes | Planned |
+
 ### Biggest wins (ranked; updated with every measurement)
 
-Where we are (IHP, two-cycle SRAM reads, BTB-16 + return stack): the GHz core 297.24 MHz at −5.1% cycles (about 313 at work done); the deep core **325.59 MHz overall** (325.7 MHz reg-to-reg, `9ec62b9`: **new best overall fmax**, 0 DRC) at **+27.5%** cycles (about **255.4** at work done; `fib` **−23.9%** from return stack; SRAM 2-cycle path `3b` caps at 447 MHz). On IHP a stage carries about 0.45 ns fixed and a cell about 0.15 ns: 700 MHz leaves 6 to 7 cells a stage, 500 MHz about 10; the SRAM reads in 3.16 ns; a 5-stage core tops out near 350 to 400 MHz.
+Where we are (IHP): the GHz core **297.24 MHz** at −5.1% cycles (313.2 work-done); the deep core `9ec62b9` (`r3-s2-btb16`) **325.59 MHz** overall (325.7 MHz reg-to-reg, 0 DRC) at +27.5% cycles (255.4 work-done; SRAM `3b` capped at 447 MHz); the deep core `76c7c83` (`r3-d4-btb16`, `1.43 ns` target) **315.89 MHz** `core_clk` with **`sram_clk` `+4.44 ns` MET** (SRAM ceiling removed; area 1,341,570 µm², 49%, 413 mW, 0 DRC). On IHP a stage carries about 0.45 ns fixed and a cell about 0.15 ns: 700 MHz leaves 6 to 7 cells a stage, 500 MHz about 10.
 
 | Rank | Win | Estimated gain | Cost | State |
 |---|---|---|---|---|
-| 1 | **A long-pipeline core for 700 MHz, branch prediction first** (595c, 596a): on the deep core. BTB-16 + pre-adder bounds (`96eab50`) + return stack & `buildSlotRegMask` & `ParticleKeepReg` mirrors (`9ec62b9`): cycles **+27.5%** (`fib` −23.9%), overall fmax **325.59 MHz** (all `m1Fifo[0]`/`ioRe`, D1 `sk0Hw0`, and `exFa → m1StData/m1R2/m1Addr` paths cleared). Remaining top 30: **25/30** are `redirectValid → ras[2..7]` (−1.07 ns) and **5/30** are `exFa[2] → redirectTarget` (−1.07 ns); `asic-depth` is `ringHead[0] → pq` (2.451 ns) | up to about 2x | weeks | **In progress** (`9ec62b9` measured on IHP) |
-| 2 | **Decoupled `sramDiv` + coherent L0 buffer** (MR4 `multicycle_sram.dart`): drive SRAM macros on a divided clock (`sram_clk_q`, `clk / sramDiv`) with `create_generated_clock` + multicycle constraints, behind a coherent flop L0 instruction/loop buffer with 2-stage banked data/tag lookup and pure-FF 1-cycle miss replay (`portAReplay`). Removes the SRAM wall on both 130 nm and 7 nm | breaks 3.2 ns SRAM cap (up to ~1.5–2x clock ceiling) | 1–2 weeks | Planned (next big swing after BTB + return stack) |
-| 3 | **Cycle-neutral fanout isolation & one-hot structures** (MR4 Phase 5 Q.1–Q.3): `KeepConstSyncReg` mirrors (`ram_pa_addr`, 3× BTB index mirrors), one-hot prefetch queue with thermometer count (`iqThermQ`), flat one-hot RF read (`readRfFlat()`), pre-decoded per-slot reg mask, non-reset wide datapath FFs, and `sum`/`~sum` XNOR outputs from Kogge-Stone | +10–25% clock at 0 extra cycles | days–1 week | Planned (apply alongside deep-core stages) |
-| 4 | **Multi-Vt ASAP7 (`RVT LVT SLVT`) & banked 2-stage boot ROM** (MR4 Q.3b / Q.1d) | large clock jump at 7 nm without blowing up leakage | days | Planned (Step G) |
-| 5 | **Proper 2D XY Mesh/Torus NoC + hierarchical hardening** (MR4 `Mr4MeshRouter` + `RegisteredNocHop` + `mr4_node256`): 5-port turn-pruned XY router (0 VCs, deadlock-free), elastic registered skid buffers on all edges (`pipelineRouter`), XY-tree boot broadcast wave, and tile → 4×4 supertile → chip macro hardening | flat Fmax scaling to 256+ cores; O(√N) hops & bisection bandwidth | weeks | Planned (Step F; replaces 1D ring for many cores) |
-| 6 | The GHz core's remaining paths (loads registered from the SRAM, EX's select, store data, I/O enable): all within 0.15 ns of each other | about 5 to 10%, some costing cycles | days | Parked: the 5-stage core's wall (297.24 MHz) |
+| 1 | **Clean-sheet `ParticleFastCore` (≤ 6–7 cells/stage, modular files, [fast_core.md](fast_core.md))** | breaks 316–326 MHz monolith wall toward 500–700+ MHz | 1–2 weeks | **Next (Phase 2 after Phases 0–1)** |
+| 2 | **Decoupled `sramDiv=4` + fixed `-start`/`-end` SDC** (`ParticleSramDivClock` + `ParticleMulticycleSram`, `76c7c83`) | removed 447 MHz SRAM wall (`+4.44 ns` slack on `sram_clk`) | done | **Done (reused by `ParticleFastCore`)** |
+| 3 | **MR4-style pipelined 2D mesh NoC router stage** ([noc_design.md](noc_design.md)) | flat Fmax scaling to 256 cores/node, 256 nodes/cluster+; O(√N) hops | 1–2 weeks | Planned (Phase 4) |
+| 4 | **Multi-Vt ASAP7 (`RVT LVT SLVT`) & banked 2-stage boot ROM** (MR4 Q.3b / Q.1d) | large clock jump at 7 nm without blowing up leakage | days | Planned (Phase 5) |
+| 5 | The GHz core (`ParticleGhzCore`) & deep core (`ParticleDeepCore`) | reference baselines | — | Parked |
 | — | The ORFS flow sweep | none: ORFS's defaults are best (252 to 283 MHz against 297) | — | Done |
 | — | The GHz core's fetch stage (594a) | +2.4% clock, +1.1% cycles | — | Done |
 

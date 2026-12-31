@@ -582,6 +582,9 @@ ASIC_DEPTH_TOP ?= 30
 # The levels over which asic-depth groups endpoints (a 32-bit Kogge-Stone
 # add is 13; about 20 is 1.3 ns of logic on IHP)
 ASIC_DEPTH_LEVELS ?= 20
+# Per-stage logic delay budget (ns) for asic-depth / asic-budget (619: 1.0 ns
+# on IHP SG13G2 leaves ~0.45 ns FF/clock/setup overhead for 700 MHz).
+ASIC_DEPTH_BUDGET ?=
 
 asic-depth: asic-preflight
 	@if [ -z "$(ASIC_DEPTH_LIB)" ]; then echo "[FAIL] asic-depth knows nangate45, ihp-sg13g2 and sky130hd"; exit 1; fi
@@ -596,6 +599,7 @@ asic-depth: asic-preflight
 		LIB=/OpenROAD-flow-scripts/flow/platforms/$(ASIC_PLATFORM)/$(ASIC_DEPTH_LIB) && \
 		yosys -q -l $(ASIC_BLD)/$(ASIC_DESIGN)/depth-yosys.log -p "$(ASIC_YOSYS_BB) read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -top $(ASIC_TOP); setattr -mod -unset keep_hierarchy; synth -top $(ASIC_TOP) -flatten -noabc; abc -liberty $$LIB -script asic/asic_depth.abc; opt_clean; write_json $(ASIC_BLD)/$(ASIC_DESIGN)/depth.json" > /dev/null && \
 		python3 asic/asic_depth.py $(ASIC_BLD)/$(ASIC_DESIGN)/depth.json $$LIB --top $(ASIC_DEPTH_TOP) \
+			$(if $(ASIC_DEPTH_BUDGET),--budget $(ASIC_DEPTH_BUDGET),) \
 			--title "$(ASIC_DESIGN) ($(ASIC_VARIANT)) on $(ASIC_PLATFORM)" && \
 		yosys -q -l $(ASIC_BLD)/$(ASIC_DESIGN)/levels-yosys.log -p "$(ASIC_YOSYS_BB) read_verilog -sv $(ASIC_BLD)/$(ASIC_DESIGN)/particle_core.sv; hierarchy -top $(ASIC_TOP); setattr -mod -unset keep_hierarchy; synth -top $(ASIC_TOP) -flatten -noabc -extra-map /OpenROAD-flow-scripts/flow/platforms/common/lcu_kogge_stone.v; abc -script +strash;balance; opt_clean; write_json $(ASIC_BLD)/$(ASIC_DESIGN)/levels.json" > /dev/null && \
 		python3 asic/asic_depth.py $(ASIC_BLD)/$(ASIC_DESIGN)/levels.json --levels --top $(ASIC_DEPTH_TOP) \

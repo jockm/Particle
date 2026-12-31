@@ -47,6 +47,7 @@ import 'package:particle_rohd/block_ram_tdp.dart';
 import 'package:particle_rohd/cpu_config.dart';
 import 'package:particle_rohd/cpu_core.dart';
 import 'package:particle_rohd/fifo_subsystem.dart';
+import 'package:particle_rohd/ghz/multicycle_sram.dart';
 import 'package:particle_rohd/ghz/particle_ghz_core.dart';
 import 'package:particle_rohd/ghz/sram_1p.dart';
 import 'package:particle_rohd/ghz/sram_2p.dart';
@@ -86,6 +87,9 @@ final _ghzCores = [
   ('deepb', 'DEEPB',
       _ghzConfig.withMemReadCycles(3).withSramCycles(2).withDeepCore().withBtbEntries(16),
       'the deep core with BTB-16 (596a)'),
+  ('deepd4', 'DEEPD4',
+      _ghzConfig.withMemReadCycles(3).withSramDiv(4).withDeepCore().withBtbEntries(16),
+      'the deep core with BTB-16 and sramDiv=4 (76c7c83)'),
 ];
 
 Never _usage(String m) {
@@ -166,6 +170,9 @@ class _BenchTop extends Module {
       String name, Logic zero32) {
     final imemRData = Logic(name: '${name}ImemRData', width: 32);
     final dmemRData = Logic(name: '${name}DmemRData', width: 32);
+    final sdiv = config.sramDiv >= 2;
+    final imemStall = sdiv ? Logic(name: '${name}ImemStall') : null;
+    final dmemStall = sdiv ? Logic(name: '${name}DmemStall') : null;
     final gPop = Logic(name: '${name}FifoPopData', width: 32);
     final gStatus = Logic(name: '${name}FifoStatus', width: 32);
     final ghz = ParticleGhzCore(
@@ -173,6 +180,8 @@ class _BenchTop extends Module {
       reset: reset,
       imemRData: imemRData,
       dmemRData: dmemRData,
+      imemStall: imemStall,
+      dmemStall: dmemStall,
       ioRData: zero32,
       mboxStrobeIn: Const(0),
       mboxVectorIn: Const(0, width: 4),
@@ -183,32 +192,104 @@ class _BenchTop extends Module {
       config: config,
       name: name,
     );
-    final imem = ParticleSram1p(
-      clk: clk,
-      ce: ghz.imemCe,
-      we: ghz.imemWe,
-      addr: ghz.imemAddr,
-      wData: ghz.imemWData,
-      wMask: ghz.imemWMask,
-      depthWords: config.imemBytes ~/ 4,
-      banked: config.sramCycles == 2,
-      initFile: '$work/ghz_imem.hex',
-      name: '${name}Imem',
-    );
-    final dmem = ParticleSram1p(
-      clk: clk,
-      ce: ghz.dmemCe,
-      we: ghz.dmemWe,
-      addr: ghz.dmemAddr,
-      wData: ghz.dmemWData,
-      wMask: ghz.dmemWMask,
-      depthWords: config.tcmSizeBytes ~/ 4,
-      banked: config.sramCycles == 2,
-      initFile: '$work/ghz_dmem.hex',
-      name: '${name}Dmem',
-    );
-    imemRData <= imem.rdOut;
-    dmemRData <= dmem.rdOut;
+    if (sdiv) {
+      final divClk = ParticleSramDivClock(
+        clk: clk,
+        reset: reset,
+        div: config.sramDiv,
+        name: '${name}SramDiv',
+      );
+      final imemMacroRd = Logic(name: '${name}ImemMacroRd', width: 32);
+      final dmemMacroRd = Logic(name: '${name}DmemMacroRd', width: 32);
+      final imemMc = ParticleMulticycleSram(
+        clk: clk,
+        reset: reset,
+        sramCapture: divClk.sramCapture,
+        ce: ghz.imemCe,
+        we: ghz.imemWe,
+        addr: ghz.imemAddr,
+        wData: ghz.imemWData,
+        wMask: ghz.imemWMask,
+        macroRData: imemMacroRd,
+        addrBits: ghz.imemAddrBits,
+        div: config.sramDiv,
+        enableL0: true,
+        l0Words: 16,
+        name: '${name}ImemMc',
+      );
+      final dmemMc = ParticleMulticycleSram(
+        clk: clk,
+        reset: reset,
+        sramCapture: divClk.sramCapture,
+        ce: ghz.dmemCe,
+        we: ghz.dmemWe,
+        addr: ghz.dmemAddr,
+        wData: ghz.dmemWData,
+        wMask: ghz.dmemWMask,
+        macroRData: dmemMacroRd,
+        addrBits: ghz.dmemAddrBits,
+        div: config.sramDiv,
+        enableL0: false,
+        name: '${name}DmemMc',
+      );
+      final imem = ParticleSram1p(
+        clk: divClk.sramClk,
+        ce: imemMc.sramCe,
+        we: imemMc.sramWe,
+        addr: imemMc.sramAddr,
+        wData: imemMc.sramWData,
+        wMask: imemMc.sramWMask,
+        depthWords: config.imemBytes ~/ 4,
+        banked: false,
+        initFile: '$work/ghz_imem.hex',
+        name: '${name}Imem',
+      );
+      final dmem = ParticleSram1p(
+        clk: divClk.sramClk,
+        ce: dmemMc.sramCe,
+        we: dmemMc.sramWe,
+        addr: dmemMc.sramAddr,
+        wData: dmemMc.sramWData,
+        wMask: dmemMc.sramWMask,
+        depthWords: config.tcmSizeBytes ~/ 4,
+        banked: false,
+        initFile: '$work/ghz_dmem.hex',
+        name: '${name}Dmem',
+      );
+      imemMacroRd <= imem.rdOut;
+      dmemMacroRd <= dmem.rdOut;
+      imemRData <= imemMc.rData;
+      dmemRData <= dmemMc.rData;
+      imemStall! <= imemMc.stall;
+      dmemStall! <= dmemMc.stall;
+    } else {
+      final imem = ParticleSram1p(
+        clk: clk,
+        ce: ghz.imemCe,
+        we: ghz.imemWe,
+        addr: ghz.imemAddr,
+        wData: ghz.imemWData,
+        wMask: ghz.imemWMask,
+        depthWords: config.imemBytes ~/ 4,
+        banked: config.sramCycles == 2,
+        initFile: '$work/ghz_imem.hex',
+        name: '${name}Imem',
+      );
+      final dmem = ParticleSram1p(
+        clk: clk,
+        ce: ghz.dmemCe,
+        we: ghz.dmemWe,
+        addr: ghz.dmemAddr,
+        wData: ghz.dmemWData,
+        wMask: ghz.dmemWMask,
+        depthWords: config.tcmSizeBytes ~/ 4,
+        banked: config.sramCycles == 2,
+        initFile: '$work/ghz_dmem.hex',
+        name: '${name}Dmem',
+      );
+      imemRData <= imem.rdOut;
+      dmemRData <= dmem.rdOut;
+    }
     final gFifos = ParticleFifoSubsystem(
       clk: clk,
       reset: reset,

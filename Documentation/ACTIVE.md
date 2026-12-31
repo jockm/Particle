@@ -1,23 +1,23 @@
-# Active Step: Speed Line - Big Swing 1 Complete (Measure on IHP)
+# Active Step: Speed Line — Clean-Sheet Roadmap (Phase 0 & Phase 1)
 
-Resuming the speed line ([road_to_ghz.md](road_to_ghz.md), [deep_core.md](deep_core.md)) in the `Particle-Speed` worktree.
+Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), [fast_core.md](fast_core.md), [noc_design.md](noc_design.md)).
 
-## Current Baseline (IHP SG13G2, 2-cycle SRAM reads)
-- **GHz core** (`ParticleGhzCore`, BTB-16, `r3-s2-btb16-ks`, IF4): **297.24 MHz** at `-5.1%` cycles (**313.2** work-done index). Parked.
-- **Deep core** (`9ec62b9`, BTB-16 + return stack + `buildSlotRegMask` + `ParticleKeepReg` mirrors):
-  - Overall fmax: **325.59 MHz**; reg-to-reg **325.7 MHz**; cycles **`+27.5%`** (`fib` **-23.9%**); work-done **`255.4`**; 0 DRC.
-  - SRAM 2-cycle bank path (`3b`): **447 MHz hard ceiling** (`dmem_bank1/A_DOUT[54]` 3.155 ns -> `tasRaw[22]`, `-0.470 ns`).
+## Current Baselines (IHP SG13G2)
+- **GHz core** (`ParticleGhzCore`, BTB-16, `r3-s2-btb16-ks`): **297.24 MHz** at `-5.1%` cycles (**313.2** work-done). Parked.
+- **Deep core** (`9ec62b9`, `r3-s2-btb16`): **325.59 MHz** overall (325.7 MHz reg-to-reg), `+27.5%` cycles (**255.4** work-done); SRAM `3b` capped at **447 MHz**.
+- **Deep core + `sramDiv=4`** (`76c7c83`, `r3-d4-btb16`, `1.43 ns` target): **`core_clk` 315.89 MHz** (`-1.74 ns`), **`sram_clk` `+4.44 ns` MET** (SRAM ceiling removed!), `1,341,570 um^2` (49%), `413 mW`, 0 DRC.
+  - Why we stopped patching `particle_deep_core.dart`: three `3.12-3.17 ns` walls remain (`redirectValid -> imem_mc/rdRegQ`, `m1R1 -> m1R2/m1StData`, `mulRowsB0 -> mulProd` 64-bit add) in a 2,950-line monolith.
 
-## Big Swing 1 (Row 43): Decoupled `sramDiv` + Coherent Flop L0 Buffer — BUILT & VERIFIED
-- [x] **Phase 1:** `ParticleSramDivClock` (`div = 2, 3, 4`) + `ParticleMulticycleSram` (pure-FF request/capture isolation + coherent 16-word direct-mapped flop L0 instruction buffer). `multicycle_sram_test.dart`: **4/4 passed**.
-- [x] **Phase 2:** Wired into `ParticleGhzTop`, `ParticleGhzCore`, `ParticleDeepCore` (`coreRun = ~sramWait`, `mboxStrobeIn` always active, `retireValid` gated), `constraint.sdc` (`create_generated_clock` + `set_multicycle_path`, no `set_dont_touch`), `config.mk` (`SYNTH_KEEP_MODULES`), `generate_asic_core.dart` (`--sram-div`), `Makefile` (`ASIC_SRAM_DIV`).
-  - `deep_sram_div_test.dart` (`sramDiv=4, BTB-16+RAS` vs `psim`): **7/7 passed** (`00_smoke`, `01_alu`, `04_mem_modes`, `05_branches`, `07_traps`, `09_fifo`, `20_pipeline`).
-- [ ] **Next:** Run `make asic-preflight` & `make asic-depth` (`ASIC_SRAM_DIV=4 ASIC_READ_CYCLES=3 ASIC_BTB_ENTRIES=16`) on Windows over SSH, then measure full IHP ORFS (`r3-d4-btb16`, `ASIC_CLOCK_PERIOD=1.43` -> 700 MHz target!).
-
-## Big Swing 2 (Row 44, next)
-- Balanced 2-stage Kogge-Stone split (`Half1`/`Half2`) + pure-FF EX2 resolution (removes staggered add's `+12%` cycle penalty).
+## New Roadmap (Decision 619 — Scale: 256 cores/node, 256 nodes/cluster+)
+- **Phase 0 (done):** `make bench-ghz` with `deepd4` (`sramDiv=4`, 16-word L0): **`+113.1%` geomean cycles** (`crc32` `+23.7%`, `list_chase` `+132.1%`, `qsort` **`+321.7%` and wrong `R2`**, `particles` **`+425.0%`**). **Key insight:** 16-word L0 is too small and global `coreRun = ~sramWait` stalls everything; `ParticleFastCore` needs a larger banked L0 (64–128 words) and non-global miss handling.
+- **Phase 1 (done):** Added `--budget NS` gate to `asic/asic_depth.py` and `ASIC_DEPTH_BUDGET` to `Makefile` (`<= 1.0 ns` / `<= 6-7` cells per stage on IHP in `< 30 s`).
+- **Phase 2 (next):** Clean-sheet modular `ParticleFastCore` (`hdl/particle/lib/fast/`, one file per stage F0/F1/D1/D2/EX1/EX2/M1/M2/WB, pure-FF boundaries, registered redirect, 2-stage banked L0, 2x16 KS add, 2x32 mul add).
+- **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
+- **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
+- **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.
 
 ## Guardrails & Notes
-- Goal: **700 MHz or more at 130 nm** (`ihp-sg13g2`), measured as work done (clock / cycles).
-- Question numbering: speed line uses plain numbers; next free is **618**.
+- Goal: **700 MHz+ at 130 nm** (`ihp-sg13g2`), measured as work done (`clock / cycles`), scalable to 256 cores/node and 256 nodes/cluster+.
+- Update docs at every phase (`road_to_ghz.md`, `fast_core.md`, `noc_design.md`, `decisions.md`, `ACTIVE.md`).
+- Question numbering: speed line uses plain numbers; next free is **620**.
 - Windows SSH (`jock@jock-zen.local`, `D:\Projects\Particle`): tasks <= 30 min allowed; longer tasks, ISE VM, and boards are command-only.

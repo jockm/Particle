@@ -201,3 +201,5 @@ Every decision of the ParticleMan line of work ([working_rules.md](working_rules
 | FPU-5 | The dedicated FP register bank has 16 writable registers (`F0`-`F15`, matching the 4-bit register fields in 32-bit `XTRA`). | A |
 
 Superseded from the proposal: the `list` command is now `ps`; `run` is replaced by naming the program (and `&` for the background); the SD card is no longer the only storage (ThinServer comes first on the Pano G2).
+| 618 | Big Swing 2 scope: 2x32-bit mul adder split, `imem_mc/rdRegQ` decoupling, and Row 44 balanced 2-stage EX Kogge-Stone split (superseded by clean-sheet `ParticleFastCore` in 619). | A |
+| 619 | Stop patching `particle_deep_core.dart`; rewrite the speed roadmap around a clean-sheet, modular, stage-budgeted `ParticleFastCore` (`<= 1.0 ns` / `<= 6-7` cells per stage on IHP, [fast_core.md](fast_core.md)), keeping `ParticleGhzCore` and `ParticleDeepCore` as baselines, and prioritize an MR4-style pipelined 2D mesh NoC router stage (scaling to 256 cores/node, 256 nodes/cluster+, and Parcore groups). Docs updated at every phase. | A |

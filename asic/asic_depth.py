@@ -409,6 +409,8 @@ def main():
     ap.add_argument("--title", default="")
     ap.add_argument("--groups", type=float, default=None,
                     help="also the endpoints over this, grouped by register")
+    ap.add_argument("--budget", type=float, default=None,
+                    help="fail (exit 1) if worst logic delay exceeds this (ns)")
     a = ap.parse_args()
     if a.levels:
         cells, tscale, unit_ff = gate_cells(), 1.0, 1.0
@@ -480,6 +482,13 @@ def main():
         for nm, ctype, at in steps:
             print(f"    {at:7.3f} {at - last:+6.3f}  {ctype:22s} {nm}")
             last = at
+    if a.budget is not None:
+        over = sum(1 for r in uniq if r[0] > a.budget)
+        if worst <= a.budget:
+            print(f"\n  BUDGET PASS: worst {worst:.3f} <= {a.budget:.3f} (0 endpoints over)")
+        else:
+            print(f"\n  BUDGET FAIL: worst {worst:.3f} > {a.budget:.3f} ({over} endpoints over)")
+            return 1
     return 0
 
 
