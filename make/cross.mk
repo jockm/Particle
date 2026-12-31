@@ -6,7 +6,8 @@ CROSS_BUILD_DIR  := $(BUILD_DIR)/cross
 CROSS_TRIPLE     := riscv32-unknown-none-elf
 CROSS_MIN_LLVM   := 15
 CROSS_CLANG      ?= $(or $(CLANG),clang)
-CROSS_TESTS      := ret42:42 arith:0 control:0 mem:0
+CROSS_TESTS      := ret42:42 arith:0 control:0 mem:0 structs:0
+CROSS_OPTS       := -O0 -O2
 
 LLPBUILD_DIR     := apps/tools/llpbuild
 LLPBUILD_BIN     := $(TOOL_BIN_DIR)/llpbuild$(EXEEXT)
@@ -50,25 +51,28 @@ cross-tools: llpbuild ll2pasm
 test-cross: ll2pasm pasm psim
 	@mkdir -p $(CROSS_BUILD_DIR)
 	@failed=0; \
-	for entry in $(CROSS_TESTS); do \
-		name=$${entry%%:*}; want=$${entry##*:}; \
-		src="tests/cross/$$name.c"; \
-		ll="$(CROSS_BUILD_DIR)/$$name.ll"; \
-		asm="$(CROSS_BUILD_DIR)/$$name.asm"; \
-		bin="$(CROSS_BUILD_DIR)/$$name.bin"; \
-		$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -O0 -S -emit-llvm "$$src" -o "$$ll" || { echo "[FAIL] clang $$name"; failed=1; continue; }; \
-		$(LL2PASM_BIN) "$$ll" -o "$$asm" --type bare || { echo "[FAIL] ll2pasm $$name"; failed=1; continue; }; \
-		$(PASM_BIN) "$$asm" -I . -o "$$bin" || { echo "[FAIL] pasm $$name"; failed=1; continue; }; \
-		out=$$($(PSIM) "$$bin" --max-cycles 1000000 2>&1); rc=$$?; \
-		r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
-		got=$$((r1)); \
-		if [ $$rc -eq 0 ] && [ "$$got" -eq "$$want" ]; then \
-			echo "  [PASS] $$name (R1=$$got)"; \
-		else \
-			echo "  [FAIL] $$name (rc=$$rc, R1=$$r1, want=$$want)"; \
-			echo "$$out" | tail -10; \
-			failed=1; \
-		fi; \
+	for opt in $(CROSS_OPTS); do \
+		tag=$$(echo "$$opt" | tr -d '-'); \
+		for entry in $(CROSS_TESTS); do \
+			name=$${entry%%:*}; want=$${entry##*:}; \
+			src="tests/cross/$$name.c"; \
+			ll="$(CROSS_BUILD_DIR)/$${name}_$${tag}.ll"; \
+			asm="$(CROSS_BUILD_DIR)/$${name}_$${tag}.asm"; \
+			bin="$(CROSS_BUILD_DIR)/$${name}_$${tag}.bin"; \
+			$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding $$opt -S -emit-llvm "$$src" -o "$$ll" || { echo "[FAIL] clang $$name $$opt"; failed=1; continue; }; \
+			$(LL2PASM_BIN) "$$ll" -o "$$asm" --type bare || { echo "[FAIL] ll2pasm $$name $$opt"; failed=1; continue; }; \
+			$(PASM_BIN) "$$asm" -I . -o "$$bin" || { echo "[FAIL] pasm $$name $$opt"; failed=1; continue; }; \
+			out=$$($(PSIM) "$$bin" --max-cycles 1000000 2>&1); rc=$$?; \
+			r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
+			got=$$((r1)); \
+			if [ $$rc -eq 0 ] && [ "$$got" -eq "$$want" ]; then \
+				echo "  [PASS] $$name $$opt (R1=$$got)"; \
+			else \
+				echo "  [FAIL] $$name $$opt (rc=$$rc, R1=$$r1, want=$$want)"; \
+				echo "$$out" | tail -10; \
+				failed=1; \
+			fi; \
+		done; \
 	done; \
 	if [ $$failed -ne 0 ]; then exit 1; fi; \
 	echo "==> [PASS] All Phase 1 cross-compile tests passed."
