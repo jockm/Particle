@@ -1,0 +1,240 @@
+package asmtext;
+
+// The text of an assembly source, as pasm and pasm_lint read it (Road to
+// Action Tools, 7.1 and 7.2): lines, comments, names, numbers and registers.
+// The functions take parts of the text (text[from..to]) and copy nothing.
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+pub const u32 NONE = 0xFFFFFFFF;
+
+// ------------------------------------------------------------------- lines
+
+/// Where the line that starts at from ends, and where the next one starts. A
+/// line ends with \n, \r\n or \r.
+pub (u32, u32) lineEnd(u8 text[], u32 from) {
+    u32 all = text.len;
+    u32 at = from;
+    while (at < all) {
+        u8 c = text[at];
+        if (c <= '\r' && (c == '\n' || c == '\r')) break;
+        at++;
+    }
+    if (at == all) return (at, at);
+    if (text[at] == '\r' && at + 1 < text.len && text[at + 1] == '\n') return (at, at + 2);
+    return (at, at + 1);
+}
+
+/// Where the line's comment starts (its `;`), or the line's length when it has
+/// none. A `;` inside a double-quoted string isn't a comment.
+pub u32 commentStart(u8 line[]) {
+    u32 all = line.len;
+    u32 at = 0;
+    while (at < all) {
+        u8 c = line[at];
+        if (c == ';') return at;
+        at++;
+        if (c != '"') continue;
+        // To the end of the string; a backslash goes with the character after it
+        while (at < all && line[at] != '"') {
+            if (line[at] == '\\') at++;
+            at++;
+        }
+        at++;
+    }
+    return all;
+}
+
+/// s without the spaces at its ends: where it starts and ends in s.
+pub (u32, u32) trimmed(u8 s[]) {
+    u32 to = s.len;
+    while (to > 0 && strings.isSpace(s[to - 1])) to--;
+    u32 from = 0;
+    while (from < to && strings.isSpace(s[from])) from++;
+    return (from, to);
+}
+
+/// The first place at from or after it that isn't a space.
+pub u32 skipSpaces(u8 s[], u32 from) {
+    u32 at = from;
+    while (at < s.len && strings.isSpace(s[at])) at++;
+    return at;
+}
+
+/// The first place at from or after it that is a space, or the end.
+pub u32 wordEnd(u8 s[], u32 from) {
+    u32 at = from;
+    while (at < s.len && !strings.isSpace(s[at])) at++;
+    return at;
+}
+
+/// The first c at from or after it, or the end.
+pub u32 find(u8 s[], u8 c, u32 from) {
+    u32 at = from;
+    while (at < s.len && s[at] != c) at++;
+    return at;
+}
+
+// ------------------------------------------------------------------- texts
+
+/// Whether s is text.
+pub bool same(u8 s[], string text) {
+    for (u32 i : 0..s.len) {
+        if (text[i] == 0 || s[i] != text[i]) return false;
+    }
+    return text[s.len] == 0;
+}
+
+/// Whether s is text, which has capitals only, in upper or lower case.
+pub bool sameName(u8 s[], string text) {
+    for (u32 i : 0..s.len) {
+        if (text[i] == 0 || strings.upper(s[i]) != text[i]) return false;
+    }
+    return text[s.len] == 0;
+}
+
+/// Whether s starts with text.
+pub bool startsWith(u8 s[], string text) {
+    u32 i = 0;
+    while (text[i] != 0) {
+        if (i == s.len || s[i] != text[i]) return false;
+        i++;
+    }
+    return true;
+}
+
+/// Whether s starts with text, which has small letters only, in upper or lower
+/// case.
+pub bool startsWithName(u8 s[], string text) {
+    u32 i = 0;
+    while (text[i] != 0) {
+        if (i == s.len || strings.lower(s[i]) != text[i]) return false;
+        i++;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------- names
+
+// 1 for each character of a name, by its code
+const u8 NAME_PARTS[128] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+    0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+};
+
+/// A character of a name: a letter, a digit, `_` or `.`.
+pub bool isNamePart(u8 c) { return c < 128 && NAME_PARTS[c] != 0; }
+
+/// Where the name that starts at from ends: from when there is none.
+pub u32 nameEnd(u8 s[], u32 from) {
+    u32 all = s.len;
+    u32 at = from;
+    while (at < all && s[at] < 128 && NAME_PARTS[s[at]] != 0) at++;
+    return at;
+}
+
+/// Whether s is a name (a label or a symbol), and not a number or an
+/// expression.
+pub bool isName(u8 s[]) {
+    return s.len > 0 && !strings.isDigit(s[0]) && nameEnd(s, 0) == s.len;
+}
+
+/// The length of the label that s starts with, without its colon, or 0.
+pub u32 labelAt(u8 s[]) {
+    u32 end = nameEnd(s, 0);
+    if (end < s.len && s[end] == ':') return end;
+    return 0;
+}
+
+/// The name after a directive, as in `.define NAME`: where it starts and ends
+/// in s. Both are 0 when s isn't that directive with a name.
+pub (u32, u32) nameAfter(u8 s[], string directive) {
+    if (!startsWithName(s, directive)) return (0, 0);
+    u32 n = directive.len;
+    u32 from = skipSpaces(s, n);
+    u32 to = nameEnd(s, from);
+    if (from == n || to == from) return (0, 0);
+    return (from, to);
+}
+
+/// The length of NAME in `NAME .equ`, or 0.
+pub u32 equName(u8 s[]) {
+    u32 end = nameEnd(s, 0);
+    u32 at = skipSpaces(s, end);
+    if (end == 0 || at == end || !startsWithName(s[at..], ".equ")) return 0;
+    return end;
+}
+
+/// The file that `.include` names, without its quotes: where it starts and
+/// ends in s. Both are 0 when s is something else.
+pub (u32, u32) includeTarget(u8 s[]) {
+    const string INCLUDE = ".include";
+    if (!startsWithName(s, INCLUDE)) return (0, 0);
+    u32 from = skipSpaces(s, INCLUDE.len);
+    if (from == INCLUDE.len || from == s.len) return (0, 0);
+    u8 quote = s[from];
+    if ((quote == '"' || quote == '\'') && s.len - from >= 2 && s[s.len - 1] == quote) return (from + 1, s.len - 1);
+    return (from, s.len);
+}
+
+// --------------------------------------------------------------- registers
+
+/// The number of register s (R0 to R15, or SP, which is R15), or NONE.
+pub u32 register(u8 s[]) {
+    if (s.len < 2 || s.len > 3) return NONE;
+    u8 first = strings.upper(s[0]);
+    if (s.len == 2) {
+        if (first == 'R' && strings.isDigit(s[1])) return s[1] - '0';
+        if (first == 'S' && strings.upper(s[1]) == 'P') return 15;
+        return NONE;
+    }
+    if (first != 'R' || s[1] != '1' || s[2] < '0' || s[2] > '5') return NONE;
+    return 10 + (s[2] - '0');
+}
+
+// ----------------------------------------------------------------- numbers
+
+/// The number s is: decimal, 0x or 0b, with a sign or not. False when it isn't
+/// one, or is too large for an s64.
+pub (s64, bool) number(u8 s[]) {
+    (u32 at, u32 to) = trimmed(s);
+    bool minus = false;
+    if (at < to && (s[at] == '-' || s[at] == '+')) {
+        minus = s[at] == '-';
+        at = skipSpaces(s[..to], at + 1);
+    }
+    u32 base = 10;
+    if (at + 1 < to && s[at] == '0') {
+        u8 mark = strings.lower(s[at + 1]);
+        if (mark == 'x') base = 16;
+        if (mark == 'b') base = 2;
+        if (base != 10) at = skipSpaces(s[..to], at + 2);
+    }
+    // Dart's int.tryParse, which pasm uses, takes a second sign
+    if (at < to && (s[at] == '-' || s[at] == '+')) {
+        if (s[at] == '-') minus = !minus;
+        at++;
+    }
+    if (at == to) return (0, false);
+    const u64 MOST = 0x7FFFFFFFFFFFFFFF;
+    u64 v = 0;
+    u32 small = 0;                      // While it fits a u32: faster
+    while (at < to) {
+        u32 d = strings.digitOf(s[at]);
+        if (d >= base) return (0, false);
+        if (small < 0x08000000) {
+            small = small * base + d;
+            v = small;
+        } else {
+            small = NONE;
+            if (v > (MOST - d) / base) return (0, false);
+            v = v * base + d;
+        }
+        at++;
+    }
+    s64 n = s64(v);
+    if (minus) n = -n;
+    return (n, true);
+}

@@ -1,0 +1,102 @@
+package asmtext;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testComment(testing.T t) {
+    t.equal(commentStart("    LD      R1, 2   ; two"), 20, "a comment starts at the first ;");
+    t.equal(commentStart("; a whole line"), 0, "a whole line");
+    t.equal(commentStart("    NOP"), 7, "the line's length without one");
+    t.equal(commentStart("x ; y"), 2, "x ; y");
+    t.equal(commentStart("    .asciz \"a;b\"   ; the string"), 19, "a ; in a string isn't one");
+    t.equal(commentStart("    .asciz \"a;b;c\""), 18, "two of them");
+    t.equal(commentStart("    .asciz \"say \\\"a;b\\\" ok\" ; c"), 28, "an escaped quote doesn't end the string");
+    t.equal(commentStart("    .asciz \"a\\\\\" ; c"), 17, "an escaped backslash");
+}
+
+void testLines(testing.T t) {
+    string text[16] = "a\nbc\r\n\rd";
+    (u32 end, u32 next) = lineEnd(text, 0);
+    t.expect(end == 1 && next == 2, "\\n");
+    (end, next) = lineEnd(text, next);
+    t.expect(end == 4 && next == 6, "\\r\\n");
+    (end, next) = lineEnd(text, next);
+    t.expect(end == 6 && next == 7, "\\r alone");
+    (end, next) = lineEnd(text, next);
+    t.expect(end == 8 && next == 8, "the end of the text");
+}
+
+void testNames(testing.T t) {
+    t.expect(isName("_main") && isName(".L1") && isName("a.b"), "names");
+    t.expect(!isName("") && !isName("1a") && !isName("a+1") && !isName("a b"), "not names");
+    t.equal(labelAt("start: NOP"), 5, "start:");
+    t.equal(labelAt("start : NOP"), 0, "start :");
+    t.equal(labelAt(":"), 0, ":");
+    t.equal(equName("SIZE  .EQU 4"), 4, "SIZE .EQU");
+    t.equal(equName("SIZE.equ 4"), 0, "SIZE.equ");
+    (u32 from, u32 to) = nameAfter(".Define  N 5", ".define");
+    t.expect(from == 9 && to == 10, ".define N");
+    (from, to) = nameAfter(".defined N", ".define");
+    t.equal(to, 0, ".defined N");
+    string line[32] = ".include \"a b.inc\"";
+    (from, to) = includeTarget(line);
+    t.expect(from == 10 && to == 17, ".include \"a b.inc\"");
+    (from, to) = includeTarget(".include x.inc");
+    t.expect(from == 9 && to == 14, ".include x.inc");
+    (from, to) = includeTarget(".include");
+    t.equal(to, 0, ".include alone");
+}
+
+void testRegister(testing.T t) {
+    t.equal(register("R0"), 0, "R0");
+    t.equal(register("r15"), 15, "r15");
+    t.equal(register("Sp"), 15, "Sp");
+    t.expect(register("R16") == NONE && register("R01") == NONE && register("R") == NONE && register("X1") == NONE, "others");
+}
+
+void checkNumber(testing.T t, string text, s64 want) {
+    (s64 n, bool isNumber) = number(text);
+    t.expect(isNumber, text);
+    t.equal(n, want, text);
+}
+
+void testNumber(testing.T t) {
+    checkNumber(t, "0", 0);
+    checkNumber(t, " 42 ", 42);
+    checkNumber(t, "- 7", -7);
+    checkNumber(t, "+0x1f", 31);
+    checkNumber(t, "0B101", 5);
+    checkNumber(t, "4294967296", 4294967296);
+    checkNumber(t, "9223372036854775807", 9223372036854775807);
+    checkNumber(t, "0x7FFFFFFFFFFFFFFF", 9223372036854775807);
+    string wrong[8][24] = {"", "-", "0x", "1 2", "12a", "0b2", "9223372036854775808", "label"};
+    for (u32 i : 0..wrong.len) {
+        (_, bool isNumber) = number(wrong[i]);
+        t.expect(!isNumber, wrong[i]);
+    }
+}
+
+void testSymbols(testing.T t) {
+    Symbols s;
+    t.expect(!s.has("a"), "empty");
+    t.equal(s.put("a", 1), 0, "the first place");
+    t.equal(s.put("bc", 2), 1, "the second place");
+    t.equal(s.put("a", 3), 0, "the same name has the same place");
+    t.equal(s.value(s.find("a")), 3, "its new number");
+    t.expect(!s.has("b") && !s.has("abc") && !s.has(""), "parts aren't names");
+    string name[8] = "n0000";
+    for (u32 i : 0..2000) {
+        name[1] = u8('0' + i / 1000);
+        name[2] = u8('0' + i / 100 % 10);
+        name[3] = u8('0' + i / 10 % 10);
+        name[4] = u8('0' + i % 10);
+        _ = s.put(name, i);
+    }
+    t.equal(s.count, 2002, "2000 more");
+    t.equal(s.value(s.find("n0000")), 0, "n0000");
+    t.equal(s.value(s.find("n1999")), 1999, "n1999");
+    s.destroy();
+    t.expect(s.count == 0 && !s.has("a"), "empty again");
+    _ = s.put("x", 9);
+    t.equal(s.value(s.find("x")), 9, "and it can be used again");
+    s.destroy();
+}

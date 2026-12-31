@@ -1,0 +1,32 @@
+.\" ParticleMan's manual: pasm_lint
+.bo 1
+.ce 1
+PASM_LINT - check an assembly file
+.sh USAGE
+.in 4
+.nf
+pasm_lint [-I FOLDER] FILE.asm
+.fi
+.sh DESCRIPTION
+.in 4
+Finds mistakes in Particle assembly without assembling it: wrong operands,
+numbers that are too large, branches to labels that aren't there, pushes
+without a pop, and more. It says nothing when all is well.
+
+Files named by .include are looked for in the folder of FILE, in the current
+folder, in lib, in the folder above the file's, and in each FOLDER.
+
+A comment in the file hides messages:
+.nf
+; pasm-disable-line        about this line
+; pasm-disable-next-line   about the next line
+; pasm-disable             from here to ; pasm-enable
+; pasm-disable-file        about the whole file
+.fi
+With codes after it, it hides only those: ; pasm-disable-line range.
+.sh NOTES
+.in 4
+Its messages can go to a file: pasm_lint x.asm err> x.txt
+.sh EXIT STATUS
+.in 4
+1 when there is an error, else 0. Warnings alone give 0.

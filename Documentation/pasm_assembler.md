@@ -164,6 +164,8 @@ The editor marks every use.
 
 Every error and warning, from `pasm` and from `pasm_lint`, ends with a code in brackets. The editor shows it with the message.
 
+`pasm_lint` is there twice: in Dart (`apps/tools/pasm_lint`), which the build uses, and in Action (`apps/action_tools/pasm_lint`), which also runs on ParticleMan. `make test-port-pasm-lint` checks that both say the same.
+
 | Code | Kind | What it covers |
 |------|------|----------------|
 | `syntax` | error | Unknown mnemonic or directive, wrong number of operands or macro arguments, a memory operand where none is allowed, a malformed operand, branch condition or string, an unmatched `.macro` or `.if` |

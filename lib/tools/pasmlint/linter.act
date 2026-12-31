@@ -1,0 +1,742 @@
+package pasmlint;
+
+// Checks an assembly file without assembling it (Road to Action Tools, 7.1):
+// instructions and their operands, directives, branches, and what follows from
+// line to line (flow.act). The Dart tool, apps/tools/pasm_lint, gives the same
+// messages in the same order; make test-port-pasm-lint compares them.
+//
+//   pasmlint.Linter l = pasmlint.Linter.create();
+//   l.addFolder("lib");
+//   l.check("main.asm", text);
+//   for (pasmlint.Message m : l.errors) ...
+//   l.destroy();
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+/// What a message is about. A comment hides messages by the code's name:
+/// `; pasm-disable-line range`.
+pub enum Code : u8 {
+    SYNTAX, REGISTER, RANGE, UNDEFINED_SYMBOL, EXPRESSION, BRANCH_RANGE, BRANCH_DIRECTION, JUMP, INCLUDE,
+    RESERVED_NAME, R0_WRITE, STACK_MISALIGNED, EXTERNAL_CALL, R14_CLOBBERED, MISALIGNED, STACK_BALANCE,
+    DUPLICATE_SYMBOL, OVERLAP
+}
+
+const string CODES[18][20] = {
+    "syntax", "register", "range", "undefined-symbol", "expression", "branch-range", "branch-direction", "jump", "include",
+    "reserved-name", "r0-write", "stack-misaligned", "external-call", "r14-clobbered", "misaligned", "stack-balance",
+    "duplicate-symbol", "overlap",
+};
+
+/// An error or a warning about a line, counted from 1.
+pub type Message {
+    pub u32 line;
+    pub Code code;
+    pub string text[];
+}
+
+pub void Message.destroy() {
+    if (this.text.exists()) this.text.destroy();
+}
+
+/// Writes the code as it is shown: "undefined-symbol".
+pub void Message.putCode(io.Writer to) { _ = io.put(to, CODES[this.code]); }
+
+pub type Messages = [T = Message] collections.List;
+pub type Folders = [T = string] collections.List;
+
+/// One use of the linter. It can check one file after the other.
+pub type Linter {
+    pub Messages errors;
+    pub Messages warnings;
+
+    Folders given;              // Where included files are too (-I)
+    Folders folders;            // Where they are looked for, in this order
+    Folders visited;            // The files that were read
+    asmtext.Symbols labels;         // Of the file, with the line of each
+    asmtext.Symbols defines;        // Its .define and .equ names
+    asmtext.Symbols macros;         // With the number of parameters; capitals
+    asmtext.Symbols included;       // The names that the included files define
+
+    // The line that is looked at
+    u32 line;
+    u32 hidden;                 // The codes that its comments hide: a bit each
+    u32 hiddenNext;             // ...on the next line
+    u32 hiddenBlock;            // ...until pasm-enable
+    u32 hiddenFile;             // ...in the whole file
+    u32 wordAt;                 // The instruction's word, places in the line
+    u32 wordEnd;
+    u32 op;                     // Its place in the tables, or asmtext.NONE
+    u32 operands;               // How many operands it has
+    u32 starts[];               // Where each starts and ends in the line
+    u32 ends[];
+
+    Flow flow;
+    strings.Builder say;        // The message that is made
+    strings.Builder name;       // A name in capitals
+}
+
+pub void Linter.destroy() {
+    this.errors.destroy();
+    this.warnings.destroy();
+    this.given.destroy();
+    this.folders.destroy();
+    this.visited.destroy();
+    this.labels.destroy();
+    this.defines.destroy();
+    this.macros.destroy();
+    this.included.destroy();
+    if (this.starts.exists()) this.starts.destroyArray();
+    if (this.ends.exists()) this.ends.destroyArray();
+    this.flow.depths.destroy();
+    this.say.destroy();
+    this.name.destroy();
+}
+
+/// A folder to look in for included files, after the file's own folder, this
+/// folder, lib, and the one above the file's.
+pub void Linter.addFolder(string folder) { this.given.add(folder); }
+
+/// Checks text, the text of the file at filePath, and leaves what it finds in
+/// errors and warnings. The file itself isn't read.
+pub void Linter.check(string filePath, u8 text[]) {
+    this.start(filePath);
+    this.collect(text);
+    u32 at = 0;
+    this.line = 0;
+    bool inMacro = false;
+    while (at < text.len) {
+        (u32 end, u32 next) = asmtext.lineEnd(text, at);
+        this.line++;
+        u32 comment = asmtext.commentStart(text[at..end]);
+        this.findHidden(text[at + comment..end]);
+        (u32 from, u32 to) = asmtext.trimmed(text[at..at + comment]);
+        if (to > from) inMacro = this.checkLine(text[at + from..at + to], inMacro);
+        at = next;
+    }
+    if (this.hiddenFile != 0) {
+        hide(this.errors, this.hiddenFile);
+        hide(this.warnings, this.hiddenFile);
+    }
+}
+
+// A line's code. A macro's lines aren't checked: their operands are its
+// parameters (%name), and the assembler checks what each call expands to.
+// Gives whether the next line is in a macro.
+bool Linter.checkLine(u8 code[], bool inMacro) {
+    if (code[0] == '.') {
+        if (asmtext.startsWithName(code, ".macro")) return true;
+        if (asmtext.startsWithName(code, ".endm")) return false;
+    }
+    if (inMacro) return true;
+    this.wordAt = asmtext.NONE;
+    this.checkStatement(code);
+    this.checkFlow(code);
+    return false;
+}
+
+void hide(Messages list, u32 codes) {
+    u32 i = 0;
+    while (i < list.count) {
+        if ((codes >> u32(list.get(i).code) & 1) != 0) list.remove(i);
+        else i++;
+    }
+}
+
+void Linter.start(string filePath) {
+    this.errors.clear();
+    this.warnings.clear();
+    this.visited.clear();
+    this.labels.destroy();
+    this.defines.destroy();
+    this.macros.destroy();
+    this.included.destroy();
+    if (!this.starts.exists()) {
+        this.starts = u32.createArray(16);
+        this.ends = u32.createArray(16);
+    }
+    this.hiddenNext = 0;
+    this.hiddenBlock = 0;
+    this.hiddenFile = 0;
+    this.flow.start();
+    this.folders.clear();
+    string own[] = parent(filePath);
+    string above[] = parent(own);
+    this.search(own);
+    this.search(".");
+    this.search("lib");
+    this.search(above);
+    for (string folder : this.given) this.search(folder);
+    above.destroy();
+    own.destroy();
+    this.visit(filePath);
+}
+
+void Linter.search(string folder) {
+    if (!this.folders.contains(folder)) this.folders.add(folder);
+}
+
+// The folder a file is in, as Dart gives it: `.` for a name alone.
+string[] parent(string filePath) {
+    u32 end = 0;
+    bool found = false;
+    for (u32 i : 1..filePath.len) {
+        if (filePath[i] == '/' && filePath[i - 1] != '/' && hasMore(filePath, i)) {
+            end = i;
+            found = true;
+        }
+    }
+    if (found) return strings.copy(filePath, 0, end);
+    if (filePath[0] == '/') return strings.copy("/", 0, 1);
+    return strings.copy(".", 0, 1);
+}
+
+bool hasMore(string filePath, u32 from) {
+    u32 at = from;
+    while (filePath[at] == '/') at++;
+    return filePath[at] != 0;
+}
+
+// False when the file was visited before.
+bool Linter.visit(string filePath) {
+    string clean[] = path.clean(filePath);
+    bool there = this.visited.contains(clean);
+    if (!there) this.visited.add(clean);
+    clean.destroy();
+    return !there;
+}
+
+// ------------------------------------------------------- names and includes
+
+// Finds the names that text defines, and those of the files it includes.
+void Linter.collect(u8 text[]) {
+    u32 at = 0;
+    u32 line = 0;
+    while (at < text.len) {
+        (u32 end, u32 next) = asmtext.lineEnd(text, at);
+        line++;
+        this.collectLine(text[at..end], line);
+        at = next;
+    }
+}
+
+// line is 0 in an included file.
+void Linter.collectLine(u8 whole[], u32 line) {
+    u32 from = asmtext.skipSpaces(whole, 0);
+    if (from == whole.len || !asmtext.isNamePart(whole[from])) return;
+    (_, u32 to) = asmtext.trimmed(whole[..asmtext.commentStart(whole)]);
+    if (to <= from) return;
+    this.collectCode(whole[from..to], line);
+}
+
+void Linter.collectCode(u8 code[], u32 line) {
+    u32 label = asmtext.labelAt(code);
+    if (label > 0) {
+        if (line > 0) _ = this.labels.put(code[..label], line);
+        else _ = this.included.put(code[..label], 0);
+    }
+    u32 equ = asmtext.equName(code);
+    if (equ > 0) this.define(code[..equ], line);
+    if (code[0] != '.') return;
+    (u32 from, u32 to) = asmtext.nameAfter(code, ".define");
+    if (to == 0 && line == 0) (from, to) = asmtext.nameAfter(code, ".equ");
+    if (to > 0) this.define(code[from..to], line);
+    (from, to) = asmtext.nameAfter(code, ".macro");
+    if (to > 0) {
+        this.capitals(code[from..to]);
+        _ = this.macros.put(this.name.text[..], countItems(code[to..]));
+        return;
+    }
+    (from, to) = asmtext.includeTarget(code);
+    if (to > 0) this.include(code[from..to]);
+}
+
+void Linter.define(u8 name[], u32 line) {
+    if (line > 0) _ = this.defines.put(name, 0);
+    else _ = this.included.put(name, 0);
+}
+
+void Linter.include(u8 target[]) {
+    for (u32 i : 0..this.folders.count) {
+        strings.Builder at;
+        at.put(this.folders.get(i));
+        at.putByte('/');
+        (_, _) = at.write(target);
+        os.Info info;
+        Err e = os.stat(at.text, info);
+        bool found = !e.failed() && info.kind == os.Kind.FILE;
+        if (found && this.visit(at.text)) {
+            (u8 text[], Err failed) = io.readFile(at.text);
+            if (!failed.failed()) {
+                u32 from = 0;
+                while (from < text.len) {
+                    (u32 end, u32 next) = asmtext.lineEnd(text, from);
+                    this.collectLine(text[from..end], 0);
+                    from = next;
+                }
+                text.destroyArray();
+            }
+        }
+        at.destroy();
+        if (found) return;
+    }
+}
+
+// How many of the items between commas aren't empty.
+u32 countItems(u8 list[]) {
+    u32 n = 0;
+    bool some = false;
+    for (u32 i : 0..list.len) {
+        if (list[i] == ',') some = false;
+        else if (!some && !strings.isSpace(list[i])) {
+            some = true;
+            n++;
+        }
+    }
+    return n;
+}
+
+void Linter.capitals(u8 name[]) {
+    this.name.clear();
+    this.name.put("");
+    for (u32 i : 0..name.len) this.name.putByte(strings.upper(name[i]));
+}
+
+// --------------------------------------------------------- hidden messages
+
+// What the line's comment hides:
+//   ; pasm-disable-line       this line
+//   ; pasm-disable-next-line  the next line
+//   ; pasm-disable ... ; pasm-enable  the lines between
+//   ; pasm-disable-file       the whole file
+// Each may name codes (; pasm-disable-line undefined-symbol, range); without
+// codes it hides every message.
+void Linter.findHidden(u8 comment[]) {
+    this.hidden = this.hiddenNext;
+    this.hiddenNext = 0;
+    bool enabled = false;
+    u32 at = 0;
+    while (at < comment.len) {
+        at = asmtext.find(comment, 'p', at);
+        if (at == comment.len) break;
+        const string PASM = "pasm-";
+        if ((at > 0 && isWordPart(comment[at - 1])) || !asmtext.startsWith(comment[at..], PASM)) {
+            at++;
+            continue;
+        }
+        u32 from = at + PASM.len;
+        u32 end = from;
+        while (end < comment.len && isWordPart(comment[end])) end++;
+        if (asmtext.same(comment[from..end], "enable")) enabled = true;
+        else if (asmtext.same(comment[from..end], "disable-line")) this.hidden |= codesIn(comment[end..]);
+        else if (asmtext.same(comment[from..end], "disable-next-line")) this.hiddenNext |= codesIn(comment[end..]);
+        else if (asmtext.same(comment[from..end], "disable-file")) this.hiddenFile |= codesIn(comment[end..]);
+        else if (asmtext.same(comment[from..end], "disable")) this.hiddenBlock |= codesIn(comment[end..]);
+        else end = at + 1;
+        at = end;
+    }
+    if (enabled) this.hiddenBlock = 0;
+    else this.hidden |= this.hiddenBlock;
+}
+
+bool isWordPart(u8 c) { return strings.isLetter(c) || strings.isDigit(c) || c == '_' || c == '-'; }
+
+// The codes at the start of rest, up to the first word that isn't one; all of
+// them when there is none.
+u32 codesIn(u8 rest[]) {
+    u32 codes = 0;
+    u32 at = 0;
+    while (true) {
+        while (at < rest.len && (rest[at] == ',' || strings.isSpace(rest[at]))) at++;
+        u32 end = at;
+        while (end < rest.len && rest[end] != ',' && !strings.isSpace(rest[end])) end++;
+        u32 code = 0;
+        while (code < CODES.len && !asmtext.same(rest[at..end], CODES[code])) code++;
+        if (end == at || code == CODES.len) break;
+        codes |= 1 << code;
+        at = end;
+    }
+    if (codes == 0) return 0xFFFFFFFF;
+    return codes;
+}
+
+// ---------------------------------------------------------------- messages
+
+// A message is made in say, then given a place with error or warn.
+void Linter.error(Code code) { this.tell(this.errors, code); }
+
+void Linter.warn(Code code) { this.tell(this.warnings, code); }
+
+void Linter.tell(Messages list, Code code) {
+    if ((this.hidden >> u32(code) & 1) == 0) {
+        Message m = Message.create(line: this.line, code: code);
+        m.text = strings.copy(this.say.text, 0, this.say.length());
+        list.add(m);
+    }
+    this.say.clear();
+}
+
+void Linter.part(u8 part[]) { (_, _) = this.say.write(part); }
+
+// The instruction's word in capitals.
+void Linter.instruction(u8 code[]) {
+    for (u32 i : this.wordAt..this.wordEnd) this.say.putByte(strings.upper(code[i]));
+}
+
+// ------------------------------------------------------------ instructions
+
+// Splits code from a place on into its first word and its operands, as the
+// assembler does: the word up to the first space, then the rest at commas.
+// `LDI R5, _main + 4` has the operands `R5` and `_main + 4`.
+void Linter.split(u8 code[], u32 from) {
+    if (this.wordAt == from) return;                // It has just been done
+    this.wordAt = from;
+    this.wordEnd = asmtext.wordEnd(code, from);
+    this.op = find(code[from..this.wordEnd]);
+    this.operands = 0;
+    u32 at = asmtext.skipSpaces(code, this.wordEnd);
+    if (at == code.len) return;
+    while (true) {
+        u32 comma = asmtext.find(code, ',', at);
+        (u32 start, u32 end) = asmtext.trimmed(code[at..comma]);
+        if (this.operands == this.starts.len) {
+            this.starts.resize(this.operands * 2);
+            this.ends.resize(this.operands * 2);
+        }
+        this.starts[this.operands] = at + start;
+        this.ends[this.operands] = at + end;
+        this.operands++;
+        if (comma == code.len) return;
+        at = comma + 1;
+    }
+}
+
+// Whether a line's code is a directive. A name that starts with `._` isn't.
+bool isDirective(u8 code[]) {
+    return code[0] == '.' && (code.len == 1 || code[1] != '_');
+}
+
+void Linter.checkStatement(u8 code[]) {
+    if (isDirective(code)) {
+        this.checkDirective(code);
+        return;
+    }
+    u32 from = 0;
+    u32 label = asmtext.labelAt(code);
+    if (label > 0) from = asmtext.skipSpaces(code, label + 1);
+    if (from == code.len || isDirective(code[from..])) return;
+    this.split(code, from);
+    u32 op = this.op;
+    u32 macro = asmtext.NONE;
+    if (this.macros.count > 0) {
+        this.capitals(code[from..this.wordEnd]);
+        macro = this.macros.find(this.name.text[..]);
+    }
+    if (macro != asmtext.NONE) {
+        this.checkMacroCall(code, this.macros.value(macro));
+        return;
+    }
+    if (op == asmtext.NONE || (FLAGS[op] & Unknown) != 0) {
+        this.say.put("Unrecognized mnemonic '");
+        this.instruction(code);
+        this.say.put("'.");
+        this.error(Code.SYNTAX);
+        return;
+    }
+    this.checkOperands(code, op);
+    if (this.operands > 0) this.checkUse(code, op);
+}
+
+void Linter.checkMacroCall(u8 code[], u32 want) {
+    u32 got = this.operands;
+    if (got == want) return;
+    this.say.put("macro ");
+    this.part(code[this.wordAt..this.wordEnd]);
+    this.say.put(" expects ");
+    this.say.put(want);
+    if (want == 1) this.say.put(" argument, got ");
+    else this.say.put(" arguments, got ");
+    this.say.put(got);
+    this.say.put(".");
+    this.error(Code.SYNTAX);
+}
+
+// The operands against the instruction's forms: how many, their kinds, and
+// the range of a plain number.
+void Linter.checkOperands(u8 code[], u32 op) {
+    if (FORMS[op][0] == '-') return;
+    u32 count = this.operands;
+    for (u32 i : 0..count) {
+        if (this.starts[i] == this.ends[i]) {
+            this.instruction(code);
+            this.say.put(" has an empty operand.");
+            this.error(Code.SYNTAX);
+            return;
+        }
+    }
+    Forms forms;
+    forms.read(FORMS[op]);
+    bool counted = false;
+    for (u32 f : 0..forms.count) {
+        if (forms.sizes[f] == count) counted = true;
+    }
+    if (!counted) {
+        this.wrongCount(code, forms);
+        return;
+    }
+    Kind kinds[MaxOperands];
+    for (u32 i : 0..count) {
+        kinds[i] = kindOf(code[this.starts[i]..this.ends[i]]);
+        if (kinds[i] == Kind.VALUE && this.hasRegister(code, code[this.starts[i]..this.ends[i]])) return;
+    }
+    for (u32 f : 0..forms.count) {
+        if (forms.sizes[f] != count) continue;
+        bool all = true;
+        for (u32 i : 0..count) {
+            if (all && !fits(forms.wants[f][i].kind, kinds[i], code[this.starts[i]..this.ends[i]])) all = false;
+        }
+        if (all) {
+            for (u32 i : 0..count) this.checkRange(code, op, forms, f, i);
+            return;
+        }
+    }
+    this.wrongKind(code, op, forms, kinds);
+}
+
+void Linter.wrongCount(u8 code[], Forms forms) {
+    this.instruction(code);
+    this.say.put(" expects ");
+    u32 told = 0;
+    u32 only = 0;
+    for (u32 n : 0..MaxOperands + 1) {
+        bool some = false;
+        for (u32 f : 0..forms.count) {
+            if (forms.sizes[f] == n) some = true;
+        }
+        if (!some) continue;
+        if (told > 0) this.say.put(" or ");
+        this.say.put(n);
+        told++;
+        only = n;
+    }
+    if (told == 1 && only == 1) this.say.put(" operand, but got ");
+    else this.say.put(" operands, but got ");
+    this.say.put(this.operands);
+    this.say.put(".");
+    this.error(Code.SYNTAX);
+}
+
+// Says so when a value has a register's name in it, which is an error.
+bool Linter.hasRegister(u8 code[], u8 value[]) {
+    (u32 from, u32 to) = registerIn(value);
+    if (to == 0) return false;
+    if (value[0] == '(') {
+        this.instruction(code);
+        this.say.put(" does not take a memory operand ('");
+        this.part(value);
+        this.say.put("').");
+        this.error(Code.SYNTAX);
+    } else {
+        this.say.put("'");
+        this.part(value[from..to]);
+        this.say.put("' is a register; a value is expected here.");
+        this.error(Code.REGISTER);
+    }
+    return true;
+}
+
+// Names the first operand that no form takes at its place.
+void Linter.wrongKind(u8 code[], u32 op, Forms forms, Kind kinds[]) {
+    u32 count = this.operands;
+    this.instruction(code);
+    for (u32 i : 0..count) {
+        Kind wants[MaxForms];
+        u32 n = 0;
+        bool takes = false;
+        bool register = false;
+        for (u32 f : 0..forms.count) {
+            if (forms.sizes[f] != count) continue;
+            Kind want = forms.wants[f][i].kind;
+            if (fits(want, kinds[i], code[this.starts[i]..this.ends[i]])) takes = true;
+            if (want == Kind.REGISTER || want == Kind.R14) register = true;
+            bool known = false;
+            for (u32 k : 0..n) {
+                if (wants[k] == want) known = true;
+            }
+            if (known) continue;
+            wants[n] = want;
+            n++;
+        }
+        if (takes) continue;
+        this.say.put(" operand ");
+        this.say.put(i + 1);
+        this.say.put(" ('");
+        this.part(code[this.starts[i]..this.ends[i]]);
+        this.say.put("') must be ");
+        for (u32 k : 0..n) {
+            if (k > 0) this.say.put(" or ");
+            this.say.put(WANTED[wants[k]]);
+        }
+        this.say.put(".");
+        if (register) this.error(Code.REGISTER);
+        else this.error(Code.SYNTAX);
+        return;
+    }
+    this.say.put(" operands do not match any of its forms: ");
+    for (u32 i : 0..FORMS[op].len) {
+        if (FORMS[op][i] == ';') this.say.put(" | ");
+        else this.say.putByte(FORMS[op][i]);
+    }
+    this.say.put(".");
+    this.error(Code.SYNTAX);
+}
+
+// The range of operand i, when it is a plain number, as form f gives it.
+void Linter.checkRange(u8 code[], u32 op, Forms forms, u32 f, u32 i) {
+    u32 at = forms.wants[f][i].range;
+    if (at == 0) return;
+    (s64 n, bool isNumber) = asmtext.number(code[this.starts[i]..this.ends[i]]);
+    if (!isNumber) return;
+    u32 from = at;
+    (s32 low, at) = formNumber(FORMS[op], at);
+    if (FORMS[op][at] == '|') {
+        // One of some numbers
+        bool allowed = n == s64(low);
+        while (FORMS[op][at] == '|') {
+            (low, at) = formNumber(FORMS[op], at + 1);
+            if (n == s64(low)) allowed = true;
+        }
+        if (allowed) return;
+        this.immediate(n);
+        this.say.put(" for ");
+        this.instruction(code);
+        this.say.put(" must be ");
+        for (u32 k : from..at) {
+            if (FORMS[op][k] == '|') this.say.put(", ");
+            else this.say.putByte(FORMS[op][k]);
+        }
+        this.say.put(".");
+        this.error(Code.RANGE);
+        return;
+    }
+    (s32 high, _) = formNumber(FORMS[op], at + 1);
+    if (n >= s64(low) && n <= s64(high)) return;
+    this.immediate(n);
+    this.say.put(" out of range (");
+    this.say.put(low);
+    this.say.put("..");
+    this.say.put(high);
+    this.say.put(") for ");
+    this.instruction(code);
+    if (forms.wants[f][0].kind == Kind.R14) this.say.put(" R14");
+    this.say.put(".");
+    this.error(Code.RANGE);
+}
+
+void Linter.immediate(s64 n) {
+    this.say.put("Immediate value ");
+    this.say.put(n);
+}
+
+// Writing R0, moving the stack pointer by a part of a word, and branches.
+void Linter.checkUse(u8 code[], u32 op) {
+    u32 flags = FLAGS[op];
+    u32 count = this.operands;
+    u32 first = asmtext.register(code[this.starts[0]..this.ends[0]]);
+    if (first == 0 && ((flags & Writes) != 0 || ((flags & Load) != 0 && count == 2))) {
+        this.instruction(code);
+        this.say.put(" writes R0, which is hardwired to zero; the result is lost.");
+        this.error(Code.R0_WRITE);
+    }
+    if (first == 15 && (flags & Adjusts) != 0 && count == 2) {
+        (s64 n, bool isNumber) = asmtext.number(code[this.starts[1]..this.ends[1]]);
+        if (isNumber && (n & 3) != 0) {
+            this.instruction(code);
+            this.say.put(" ");
+            this.part(code[this.starts[0]..this.ends[0]]);
+            this.say.put(", ");
+            this.say.put(n);
+            this.say.put(" leaves the stack pointer misaligned; adjust it by a multiple of 4.");
+            this.error(Code.STACK_MISALIGNED);
+        }
+    }
+    if ((flags & (Forward | Backward)) != 0 && count <= 2) this.checkBranch(code, flags, count - 1);
+    if ((flags & EitherWay) != 0) this.checkBranch(code, flags, count - 1);
+    if ((flags & JumpFar) != 0 && count == 2) this.checkBranch(code, flags, 0);
+}
+
+// The target of a branch, operand i: it must be there, and on the right side.
+void Linter.checkBranch(u8 code[], u32 flags, u32 i) {
+    u32 from = this.starts[i];
+    u32 to = this.ends[i];
+    if (asmtext.register(code[from..to]) != asmtext.NONE || !asmtext.isName(code[from..to])) return;
+    u32 label = this.labels.find(code[from..to]);
+    if (label == asmtext.NONE) {
+        if (this.defines.has(code[from..to])) return;
+        this.say.put("Branch target label '");
+        this.part(code[from..to]);
+        this.say.put("' is undefined in this module.");
+        this.error(Code.UNDEFINED_SYMBOL);
+        return;
+    }
+    u32 target = this.labels.value(label);
+    bool forward = (flags & Forward) != 0 && target < this.line;
+    bool backward = (flags & Backward) != 0 && target > this.line;
+    if (!forward && !backward) return;
+    if (forward) this.say.put("Forward branch '");
+    else this.say.put("Backward branch '");
+    this.instruction(code);
+    this.say.put(" ");
+    this.part(code[from..to]);
+    if (forward) this.say.put("' branches backward (target on line ");
+    else this.say.put("' branches forward (target on line ");
+    this.say.put(target);
+    if (forward) this.say.put("). Use BBRA/BBRA.* instead.");
+    else this.say.put("). Use FBRA/FBRA.* instead.");
+    this.error(Code.BRANCH_DIRECTION);
+}
+
+// -------------------------------------------------------------- directives
+
+void Linter.checkDirective(u8 code[]) {
+    if (asmtext.startsWith(code, ".ascii") || asmtext.startsWith(code, ".asciz") || asmtext.startsWith(code, ".string")) {
+        // The quotes that no backslash stands before
+        u32 quotes = 0;
+        bool escaped = false;
+        for (u32 i : 0..code.len) {
+            if (code[i] == '"' && !escaped) quotes++;
+            escaped = code[i] == '\\' && !escaped;
+        }
+        if (quotes < 2 || (quotes & 1) != 0) {
+            this.say.put("Unterminated or malformed string literal in directive.");
+            this.error(Code.SYNTAX);
+        }
+    }
+    u32 end = asmtext.wordEnd(code, 0);
+    bool bytes = asmtext.sameName(code[..end], ".BYTE");
+    if (!bytes && !asmtext.sameName(code[..end], ".HALF")) return;
+    // An expression isn't checked here: the assembler does
+    u32 at = end;
+    while (at < code.len) {
+        u32 comma = asmtext.find(code, ',', at);
+        (s64 n, bool isNumber) = asmtext.number(code[at..comma]);
+        at = comma + 1;
+        if (!isNumber) continue;
+        if (bytes && (n < -128 || n > 255)) {
+            this.say.put("Directive .byte value ");
+            this.say.put(n);
+            this.say.put(" out of 8-bit range (-128..255).");
+            this.error(Code.RANGE);
+        }
+        if (!bytes && (n < -32768 || n > 65535)) {
+            this.say.put("Directive .half value ");
+            this.say.put(n);
+            this.say.put(" out of 16-bit range (-32768..65535).");
+            this.error(Code.RANGE);
+        }
+    }
+}
