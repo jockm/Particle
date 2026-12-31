@@ -20,9 +20,9 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] `mul_split64.dart` (Booth + 4x16 KS): **`0.993 ns` PASS** (~609 MHz rough)
   - [x] `ks_split32.dart` (2x16 KS + XNOR): **`1.008 ns`** (6 cells, ~603 MHz rough)
   - [x] Unit tests: `fast_blocks_test.dart` (3/3), `fast_blocks2_test.dart` (3/3), `fast_d1_test.dart` (16/16 opcodes)
-  - [x] `particle_fast_core.dart` vertical slice (executes imm, ALU, shift, FBRA/BBRA, HALT using verified blocks): **`fast_core_smoke_test.dart` passed** (`R1=5, R2=48, R14=0xAB`)
-  - [x] Full assembled core IHP depth: **`2.278 -> 1.570 -> 1.315 ns` (~501 MHz rough, +53% in 3 rounds!)**; remaining 10/10 endpoints are `opQ[2] -> resQ` (ready for pre-registered select -> ~1.0 ns / ~600+ MHz)
-  - [ ] Next: pre-register `simpleSelQ` to hit ~1.0 ns on full `ParticleFastCore`, then expand opcodes (mem/L0, mul/div, cmp, bit, traps, FIFO/MBOX) and wire to `ghz_isa_diff_test.dart`.
+  - [x] `particle_fast_core.dart` (D1 + RfFlat16 + KsSplit32Pipe + ShiftSplit32Pipe + **`MulSplit64`** + `simpleSelQ`): **`fast_core_smoke_test.dart` passed** (`R1=5, R2=144, R14=0xAB`)
+  - [x] Full assembled core IHP depth: **`2.278 -> 1.570 -> 1.315 -> 1.300 ns` (~505 MHz rough, even WITH 64-bit multiplier!)**; remaining 10/10 endpoints are `opQ[0] -> wbDataQ` (2-FF `useKsQ`/`isShiftQ` fix drops to ~1.0 ns!)
+  - [ ] Next: pre-register `useKsQ`/`isShiftQ` to break 1.0 ns on full core, then add remaining opcodes (mem/L0, div, cmp, bit, traps, FIFO/MBOX) and wire to `ghz_isa_diff_test.dart`.
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

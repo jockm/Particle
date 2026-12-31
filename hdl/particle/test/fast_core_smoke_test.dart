@@ -60,8 +60,9 @@ void main() {
       0x81: _enc(ParticleOpcodes.ldImm4, 7, 2), // R2 = 7
       0x82: _enc(ParticleOpcodes.add, 1, 2), // R2 = 5 + 7 = 12
       0x83: _enc(ParticleOpcodes.shiftLImm4, 2, 2), // R2 = 12 << 2 = 48
-      0x84: _enc8(ParticleOpcodes.ldImm8, 0xAB), // R14 = 0xAB
-      0x85: _enc(ParticleOpcodes.haltOp, 0, 0), // HALT
+      0x84: _enc(ParticleOpcodes.mullImm4, 3, 2), // R2 = 48 * 3 = 144
+      0x85: _enc8(ParticleOpcodes.ldImm8, 0xAB), // R14 = 0xAB
+      0x86: _enc(ParticleOpcodes.haltOp, 0, 0), // HALT
     };
 
     final regs = List<int>.filled(16, 0);
@@ -97,7 +98,7 @@ void main() {
       expect(top.output('halted').value.toInt(), equals(1),
           reason: 'core did not halt in $cycles cycles');
       expect(regs[1], equals(5));
-      expect(regs[2], equals(48));
+      expect(regs[2], equals(144));
       expect(regs[14], equals(0xAB));
       await Simulator.endSimulation();
     }
