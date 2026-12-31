@@ -1,0 +1,83 @@
+// pasm_lint: checks an assembly file without assembling it, in Action (Road to
+// Action Tools, 7.1). The work is in lib/tools/pasmlint.
+//
+//   pasm_lint [-I FOLDER] FILE.asm
+//
+// It says nothing when all is well, and else gives the errors and the warnings
+// as messages. Its exit status is 1 when there is an error.
+package main;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/pasmlint";
+
+string source[1024];
+string word[1024];
+
+void show(io.BufWriter to, pasmlint.Messages messages, string kind) {
+    for (pasmlint.Message m : messages) {
+        to.put(kind);
+        fmt.right(to, m.line, 4);
+        to.put(": ");
+        to.put(m.text);
+        to.put(" [");
+        m.putCode(to);
+        to.put("]\n");
+    }
+}
+
+bool readArguments(pasmlint.Linter linter) {
+    u32 i = 1;
+    while (i < os.argCount()) {
+        if (os.arg(i, word).failed()) return false;
+        i++;
+        if (word.equals("-I") || word.equals("--include")) {
+            if (i == os.argCount()) continue;
+            if (os.arg(i, word).failed()) return false;
+            i++;
+            linter.addFolder(word);
+        } else if (strings.startsWith(word, "-I")) {
+            string folder[] = strings.copy(word, 2, word.len);
+            linter.addFolder(folder);
+            folder.destroy();
+        } else if (word[0] != '-') source = word;
+    }
+    return source[0] != 0;
+}
+
+u32 main() {
+    pasmlint.Linter linter = pasmlint.Linter.create();
+    defer linter.destroy();
+    if (!readArguments(linter)) {
+        io.err.line("Usage: pasm_lint [options] <source.asm>");
+        return 1;
+    }
+    (u8 text[], Err e) = io.readFile(source);
+    if (e.failed()) {
+        io.err.put("[ERROR] File not found: ");
+        io.err.line(source);
+        return 1;
+    }
+    linter.check(source, text);
+    text.destroyArray();
+    u32 errors = linter.errors.count;
+    u32 warnings = linter.warnings.count;
+    if (errors + warnings == 0) return 0;
+
+    io.BufWriter to = io.BufWriter.create(to: os.std(os.StdErr));
+    to.put("=== Particle Assembly Lint: ");
+    to.put(source);
+    to.put(" ===\n");
+    show(to, linter.errors, "[ERROR] Line ");
+    show(to, linter.warnings, "[WARN]  Line ");
+    to.put("\nResult: ");
+    fmt.put(to, errors);
+    to.put(" error(s), ");
+    fmt.put(to, warnings);
+    to.put(" warning(s).\n");
+    to.destroy();
+    if (errors > 0) return 1;
+    return 0;
+}

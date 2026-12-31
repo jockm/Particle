@@ -1,0 +1,368 @@
+package pasmlint;
+
+// The checks that follow the code from line to line: R14 after a macro that
+// uses it, data and code that isn't aligned, pushes and pops, and calls of
+// routines that are in no file here.
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+const s32 Unknowable = -1;              // An unknown number of bytes, or pushes
+const s32 Aligned = -2;                 // No byte-sized data since the last .align
+
+pub type Flow {
+    // R14
+    u32 clobbered;                      // The line that overwrote it, or 0
+    u32 clobberedBy;                    // ...and its instruction
+
+    // Alignment
+    s32 pending;                        // Bytes past an aligned address: 0 to 3, Unknowable or Aligned
+    u32 since;                          // The line where they start
+
+    // Pushes and pops, from a routine's label to its returns
+    bool inRoutine;
+    strings.Builder routine;            // Its name
+    u32 number;                         // Routines so far
+    s32 depth;                          // Pushes not popped, or Unknowable
+    bool reachable;
+    asmtext.Symbols depths;                 // The depth at each local label: the routine's number * 65536 + depth
+}
+
+void Flow.start() {
+    this.clobbered = 0;
+    this.pending = Aligned;
+    this.since = 0;
+    this.inRoutine = false;
+    this.number = 0;
+    this.depth = 0;
+    this.reachable = true;
+    this.depths.destroy();
+}
+
+// The depth at a local label of this routine, or Unknowable.
+s32 Flow.depthAt(u8 label[]) {
+    u32 place = this.depths.find(label);
+    if (place == asmtext.NONE || this.depths.value(place) >> 16 != (this.number & 0xFFFF)) return Unknowable;
+    return s32(this.depths.value(place) & 0xFFFF);
+}
+
+void Flow.setDepth(u8 label[]) {
+    _ = this.depths.put(label, this.number << 16 | (u32(this.depth) & 0xFFFF));
+}
+
+// The messages about one line come in this order: R14, alignment, pushes and
+// pops, calls.
+void Linter.checkFlow(u8 code[]) {
+    u32 from = this.skipLabels(code, false);
+    if (from > 0) this.flow.clobbered = 0;
+    if (from == code.len || isDirective(code[from..])) {
+        if (from < code.len) this.flowData(code[from..]);
+        if (from > 0) _ = this.skipLabels(code, true);
+        return;
+    }
+    this.split(code, from);
+    u32 op = this.op;
+    u32 flags = 0;
+    if (op != asmtext.NONE) flags = FLAGS[op];
+    bool macro = false;
+    if (this.macros.count > 0 && (op == asmtext.NONE || (flags & Unknown) != 0)) {
+        this.capitals(code[from..this.wordEnd]);
+        macro = this.macros.has(this.name.text[..]);
+    }
+    // A macro may do anything with R14
+    if (macro) this.flow.clobbered = 0;
+    else this.flowR14(code, op, flags);
+    this.flowCode();
+    if (from > 0) _ = this.skipLabels(code, true);
+    this.flowStack(code, flags);
+    if ((flags & Call) != 0) this.flowCall(code);
+}
+
+// Where the code after the labels starts. Each label is followed, or not.
+u32 Linter.skipLabels(u8 code[], bool follow) {
+    u32 from = 0;
+    while (from < code.len) {
+        u32 n = asmtext.labelAt(code[from..]);
+        if (n == 0) break;
+        if (follow) this.flowLabel(code[from..from + n]);
+        from = asmtext.skipSpaces(code, from + n + 1);
+    }
+    return from;
+}
+
+// --------------------------------------------------------------------- R14
+
+// R14 is read after a macro overwrote it, with no new value in between.
+// Followed in straight-line code: a label starts afresh.
+void Linter.flowR14(u8 code[], u32 op, u32 flags) {
+    bool reads = false;
+    bool writes = (flags & StatusInR14) != 0;
+    bool first = false;                 // It is the first operand
+    u32 count = this.operands;
+    for (u32 i : 0..count) {
+        u32 start = this.starts[i];
+        u32 end = this.ends[i];
+        if (isMemory(code[start..end])) {
+            if (baseRegister(code[start..end]) != 14) continue;
+            reads = true;
+            if (hasStep(code[start..end])) writes = true;
+            continue;
+        }
+        if (asmtext.register(code[start..end]) != 14) continue;
+        if (i == 0) first = true;
+        if (i == 1 && (flags & (Jump | JumpFar)) != 0) {
+            // The link register is only written
+            writes = true;
+            continue;
+        }
+        if (i == 0) {
+            bool only = (flags & OnlyWrites) != 0;
+            if ((flags & Extract) != 0 && count == 4) only = true;
+            if ((flags & Load) != 0 && count == 2) only = true;
+            if ((flags & Loads) != 0 && count == 2 && isMemory(code[this.starts[1]..this.ends[1]])) only = true;
+            if (only) {
+                writes = true;
+                continue;
+            }
+            if ((flags & Writes) != 0) writes = true;
+        }
+        reads = true;
+    }
+    if (reads && this.flow.clobbered != 0) {
+        this.say.put("R14 is read here, but ");
+        this.say.put(NAMES[this.flow.clobberedBy]);
+        this.say.put(" on line ");
+        this.say.put(this.flow.clobbered);
+        this.say.put(" overwrote it (LOAD16/24/32 and RCALL use R14).");
+        this.warn(Code.R14_CLOBBERED);
+        this.flow.clobbered = 0;
+    }
+    bool clobbers = (flags & ClobbersR14) != 0;
+    if (writes || (clobbers && (flags & Call) == 0 && first)) this.flow.clobbered = 0;
+    else if (clobbers) {
+        this.flow.clobbered = this.line;
+        this.flow.clobberedBy = op;
+    }
+    if ((flags & Leaves) != 0) this.flow.clobbered = 0;
+}
+
+// --------------------------------------------------------------- alignment
+
+// How many bytes the string in a directive takes, or Unknowable.
+s32 stringBytes(u8 rest[]) {
+    u32 at = asmtext.find(rest, '"', 0) + 1;
+    s32 n = 0;
+    while (at < rest.len) {
+        if (rest[at] == '"') return n;
+        if (rest[at] == '\\') {
+            at++;
+            if (at < rest.len && rest[at] == 'x') at += 2;
+            else {
+                // An octal escape has up to three digits
+                u32 digits = 0;
+                while (digits < 3 && at + digits < rest.len && rest[at + digits] >= '0' && rest[at + digits] <= '7') digits++;
+                if (digits > 0) at += digits - 1;
+            }
+        }
+        n++;
+        at++;
+    }
+    return Unknowable;
+}
+
+// .half and .word data, or code, after byte-sized data that leaves it
+// misaligned, with no .align in between.
+void Linter.flowData(u8 code[]) {
+    u32 end = asmtext.wordEnd(code, 0);
+    u32 rest = asmtext.skipSpaces(code, end);
+    if (is(code[..end], ".ALIGN") || is(code[..end], ".ORG") || is(code[..end], ".BALIGN") || is(code[..end], ".P2ALIGN")) {
+        this.flow.pending = Aligned;
+        return;
+    }
+    s32 need = 0;
+    if (is(code[..end], ".HALF")) need = 2;
+    if (is(code[..end], ".WORD") || is(code[..end], ".FLOAT")) need = 4;
+    if (need > 0) {
+        s32 past = this.flow.pending;
+        if (past == Aligned) return;
+        if (past == Unknowable || past % need != 0) {
+            for (u32 i : 0..end) this.say.putByte(strings.lower(code[i]));
+            this.say.put(" data follows");
+            this.sayPast();
+            this.say.put(" with no .align; it will be misaligned. Add '.align ");
+            this.say.put(need);
+            this.say.put("'.");
+            this.warn(Code.MISALIGNED);
+            this.flow.pending = Aligned;
+            return;
+        }
+        this.flow.pending = (past + need * s32(countItems(code[rest..]))) & 3;
+        return;
+    }
+    s32 bytes = Unknowable;
+    if (is(code[..end], ".BYTE")) bytes = s32(countItems(code[rest..]) & 3);
+    else if (is(code[..end], ".ASCII")) bytes = stringBytes(code[rest..]);
+    else if (is(code[..end], ".ASCIZ") || is(code[..end], ".STRING")) {
+        bytes = stringBytes(code[rest..]);
+        if (bytes != Unknowable) bytes++;
+    } else if (is(code[..end], ".SPACE") || is(code[..end], ".SKIP") || is(code[..end], ".ZERO")) {
+        (s64 n, bool isNumber) = asmtext.number(code[rest..asmtext.find(code, ',', rest)]);
+        if (isNumber) bytes = s32(n & 3);
+    } else return;
+    if (this.flow.pending == Aligned) {
+        this.flow.since = this.line;
+        this.flow.pending = 0;
+    }
+    if (bytes == Unknowable || this.flow.pending == Unknowable) this.flow.pending = Unknowable;
+    else this.flow.pending = (this.flow.pending + bytes) & 3;
+}
+
+bool is(u8 word[], string name) { return asmtext.sameName(word, name); }
+
+void Linter.sayPast() {
+    this.say.put(" byte-sized data from line ");
+    this.say.put(this.flow.since);
+    if (this.flow.pending == Unknowable) this.say.put(" (an unknown number of bytes)");
+    else {
+        this.say.put(" (");
+        this.say.put(this.flow.pending);
+        this.say.put(" byte(s) past an aligned address)");
+    }
+}
+
+void Linter.flowCode() {
+    s32 past = this.flow.pending;
+    this.flow.pending = Aligned;
+    if (past == Aligned || past != Unknowable && (past & 1) == 0) return;
+    this.flow.pending = past;
+    this.say.put("Code follows");
+    this.sayPast();
+    this.say.put(" with no .align; instructions must be on even addresses. Add '.align 2'.");
+    this.warn(Code.MISALIGNED);
+    this.flow.pending = Aligned;
+}
+
+// --------------------------------------------------------- pushes and pops
+
+// They balance on every path from a routine's label to its returns. A routine
+// starts at a label that doesn't begin with `.`; a local label is reached by
+// branches with the depth at the branch. A routine that changes R15 in another
+// way is skipped.
+void Linter.flowLabel(u8 label[]) {
+    if (label[0] != '.') {
+        this.flow.inRoutine = true;
+        this.flow.routine.clear();
+        (_, _) = this.flow.routine.write(label);
+        this.flow.number++;
+        this.flow.depth = 0;
+        this.flow.reachable = true;
+        return;
+    }
+    if (!this.flow.inRoutine) return;
+    s32 known = this.flow.depthAt(label);
+    if (!this.flow.reachable) this.flow.depth = known;
+    else if (known != Unknowable && this.flow.depth != Unknowable && known != this.flow.depth) {
+        this.sayRoutine();
+        this.say.put("the stack depth at '");
+        this.part(label);
+        this.say.put("' differs between paths (");
+        this.say.put(known);
+        this.say.put(" and ");
+        this.say.put(this.flow.depth);
+        this.say.put(" pushes).");
+        this.warn(Code.STACK_BALANCE);
+        this.flow.depth = Unknowable;
+    }
+    if (this.flow.depth != Unknowable) this.flow.setDepth(label);
+    this.flow.reachable = true;
+}
+
+void Linter.sayRoutine() {
+    this.say.put("In '");
+    this.say.put(this.flow.routine.text);
+    this.say.put("': ");
+}
+
+// Whether op is text, without its spaces and in upper or lower case.
+bool isPacked(u8 op[], string text) {
+    u32 n = 0;
+    for (u32 i : 0..op.len) {
+        if (op[i] == ' ') continue;
+        if (text[n] == 0 || strings.upper(op[i]) != text[n]) return false;
+        n++;
+    }
+    return text[n] == 0;
+}
+
+void Linter.flowStack(u8 code[], u32 flags) {
+    u32 count = this.operands;
+    if (this.flow.inRoutine && this.flow.depth != Unknowable) this.flowPushes(code, flags, count);
+    if ((flags & Leaves) != 0) this.flow.reachable = false;
+}
+
+void Linter.flowPushes(u8 code[], u32 flags, u32 count) {
+    bool pushes = (flags & Push32) != 0;
+    bool pops = (flags & Pop32) != 0;
+    if ((flags & Load32) != 0 && count == 2) {
+        pushes = isPacked(code[this.starts[0]..this.ends[0]], "(--R15)");
+        pops = isPacked(code[this.starts[1]..this.ends[1]], "(R15++)");
+    }
+    if (pushes) this.flow.depth++;
+    else if (pops) {
+        if (this.flow.depth == 0) {
+            this.sayRoutine();
+            this.say.put("more pops than pushes.");
+            this.warn(Code.STACK_BALANCE);
+            this.flow.depth = Unknowable;
+            return;
+        }
+        this.flow.depth--;
+    } else if (count > 0 && (flags & (Writes | Load)) != 0
+            && asmtext.register(code[this.starts[0]..this.ends[0]]) == 15) {
+        this.flow.depth = Unknowable;           // The routine manages the stack itself
+        return;
+    }
+    if ((flags & (Forward | Backward | EitherWay)) != 0 && count > 0) {
+        u32 from = this.starts[count - 1];
+        u32 to = this.ends[count - 1];
+        if (from < to && code[from] == '.') {
+            s32 known = this.flow.depthAt(code[from..to]);
+            if (known != Unknowable && known != this.flow.depth) {
+                this.sayRoutine();
+                this.say.put("branch to '");
+                this.part(code[from..to]);
+                this.say.put("' with ");
+                this.say.put(this.flow.depth);
+                this.say.put(" push(es) outstanding; it is reached elsewhere with ");
+                this.say.put(known);
+                this.say.put(".");
+                this.warn(Code.STACK_BALANCE);
+            }
+            this.flow.setDepth(code[from..to]);
+        }
+    }
+    bool returns = (flags & Returns) != 0;
+    if ((flags & Jump) != 0 && count == 2 && asmtext.register(code[this.starts[0]..this.ends[0]]) == 14
+            && asmtext.register(code[this.starts[1]..this.ends[1]]) == 0) returns = true;
+    if (returns && this.flow.depth != 0) {
+        this.sayRoutine();
+        this.say.put("returns with ");
+        this.say.put(this.flow.depth);
+        this.say.put(" push(es) not popped.");
+        this.warn(Code.STACK_BALANCE);
+    }
+}
+
+// ------------------------------------------------------------------- calls
+
+void Linter.flowCall(u8 code[]) {
+    if (this.operands != 1) return;
+    u32 from = this.starts[0];
+    u32 to = this.ends[0];
+    if (asmtext.register(code[from..to]) != asmtext.NONE || !asmtext.isName(code[from..to])) return;
+    if (this.labels.has(code[from..to]) || this.defines.has(code[from..to]) || this.included.has(code[from..to])) return;
+    this.say.put("RCALL target '");
+    this.part(code[from..to]);
+    this.say.put("' is not defined in this file or its includes; it must come from another file in the build.");
+    this.warn(Code.EXTERNAL_CALL);
+}

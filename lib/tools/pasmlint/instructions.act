@@ -1,0 +1,350 @@
+package pasmlint;
+
+// The instructions and pseudo-instructions that pasm_lint knows, in the order
+// of their names, which find() needs. FORMS are the operands that each can
+// have, as the spec gives them, with `;` between forms: R a register, R14 that
+// register only, M a memory operand such as (R1) or (R1++), (M) the plain (Rr)
+// only, and V a value (a number, label or expression). V:lo:hi gives the range
+// of a plain number, and V:a|b|c the numbers it may be. `-` is an instruction
+// whose operands aren't checked.
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+const u32 Unknown = 0x1;          // Not an instruction, but the flow checks know it
+const u32 Forward = 0x2;          // FBRA and its conditions
+const u32 Backward = 0x4;         // BBRA and its conditions
+const u32 EitherWay = 0x8;        // A branch that goes either way: its last operand is the target
+const u32 Writes = 0x10;          // Writes the register that is its first operand (and may read it)
+const u32 OnlyWrites = 0x20;      // ...and never reads it
+const u32 ClobbersR14 = 0x40;     // A macro that leaves something else in R14
+const u32 Leaves = 0x80;          // Never goes on with the next line
+const u32 Returns = 0x100;        // A return
+const u32 Adjusts = 0x200;        // Adds to or takes from its first operand
+const u32 Loads = 0x400;          // LD8, LD16 and LD32
+const u32 StatusInR14 = 0x800;    // Gives its status in R14
+const u32 Load = 0x1000;          // LD
+const u32 Load32 = 0x2000;        // LD32
+const u32 Push32 = 0x4000;        // PUSH32
+const u32 Pop32 = 0x8000;         // POP32
+const u32 Call = 0x10000;         // RCALL
+const u32 Jump = 0x20000;         // JMP
+const u32 JumpFar = 0x40000;      // RJUMP
+const u32 Extract = 0x80000;      // BEXTR
+
+const u32 Count = 132;
+
+const string NAMES[Count][16] = {
+    "ADD", "AND", "ASHIFTR", "BBRA", "BBRA.N", "BBRA.NZ", "BBRA.P", "BBRA.Z",
+    "BCLR", "BEQ", "BEXTR", "BGET", "BINV", "BNE", "BRA", "BRA.N", "BRA.NZ",
+    "BRA.P", "BRA.Z", "BRANCH", "BSET", "CLZ", "CPUINFO", "DI", "DIV", "EI",
+    "FABS.S", "FADD.S", "FAST_ENTER_TRAP", "FAST_EXIT_TRAP", "FBRA", "FBRA.N",
+    "FBRA.NZ", "FBRA.P", "FBRA.Z", "FCLASS.S", "FCVT.S.W", "FCVT.S.WU",
+    "FCVT.W.S", "FCVT.WU.S", "FDIV.S", "FEQ.S", "FIFO.R", "FIFO.STAT",
+    "FIFO.TRYR", "FIFO.TRYW", "FIFO.W", "FLE.S", "FLT.S", "FLW", "FMADD.S",
+    "FMAX.S", "FMIN.S", "FMSUB.S", "FMUL.S", "FMV.W.X", "FMV.X.W", "FNEG.S",
+    "FRDCSR", "FSGNJ.S", "FSQRT.S", "FSUB.S", "FSW", "FWRCSR", "HALT", "JMP",
+    "JTBL", "JUMP", "JUMP.N", "JUMP.NZ", "JUMP.P", "JUMP.Z", "LD", "LD16",
+    "LD32", "LD8", "LDI", "LDIS", "LEA", "LOAD16", "LOAD24", "LOAD32", "MBOX",
+    "MOD", "MULH", "MULHSU", "MULHU", "MULL", "NEG", "NEZ", "NOP", "NOT",
+    "OR", "POP32", "PUSH32", "PUSH4", "PUSH8", "RCALL", "RET", "RETI",
+    "REV32", "RJUMP", "ROTL", "ROTR", "RRET", "SADD", "SBEXTR", "SDIV", "SEQ",
+    "SEXT16", "SEXT8", "SHIFTL", "SHIFTR", "SLE", "SLT", "SMOD", "SMULH",
+    "SNE", "SSLE", "SSLT", "SSUB", "ST16", "ST32", "ST8", "SUB", "TAS",
+    "TRAP", "WAIT", "XCHG", "XCHGALL", "XCHGMOST", "XOR",
+};
+
+const u32 FLAGS[Count] = {
+    Writes | Adjusts,                       // ADD
+    Writes,                                 // AND
+    Writes,                                 // ASHIFTR
+    Backward | Leaves,                      // BBRA
+    Backward,                               // BBRA.N
+    Backward,                               // BBRA.NZ
+    Backward,                               // BBRA.P
+    Backward,                               // BBRA.Z
+    Writes,                                 // BCLR
+    EitherWay,                              // BEQ
+    Writes | Extract,                       // BEXTR
+    Writes,                                 // BGET
+    Writes,                                 // BINV
+    EitherWay,                              // BNE
+    EitherWay | Leaves,                     // BRA
+    EitherWay,                              // BRA.N
+    EitherWay,                              // BRA.NZ
+    EitherWay,                              // BRA.P
+    EitherWay,                              // BRA.Z
+    Leaves,                                 // BRANCH
+    Writes,                                 // BSET
+    Writes,                                 // CLZ
+    0,                                      // CPUINFO
+    0,                                      // DI
+    Writes,                                 // DIV
+    0,                                      // EI
+    0,                                      // FABS.S
+    0,                                      // FADD.S
+    0,                                      // FAST_ENTER_TRAP
+    Leaves | Returns,                       // FAST_EXIT_TRAP
+    Forward | Leaves,                       // FBRA
+    Forward,                                // FBRA.N
+    Forward,                                // FBRA.NZ
+    Forward,                                // FBRA.P
+    Forward,                                // FBRA.Z
+    0,                                      // FCLASS.S
+    0,                                      // FCVT.S.W
+    0,                                      // FCVT.S.WU
+    0,                                      // FCVT.W.S
+    0,                                      // FCVT.WU.S
+    0,                                      // FDIV.S
+    0,                                      // FEQ.S
+    Writes | OnlyWrites,                    // FIFO.R
+    0,                                      // FIFO.STAT
+    StatusInR14,                            // FIFO.TRYR
+    StatusInR14,                            // FIFO.TRYW
+    0,                                      // FIFO.W
+    0,                                      // FLE.S
+    0,                                      // FLT.S
+    0,                                      // FLW
+    0,                                      // FMADD.S
+    0,                                      // FMAX.S
+    0,                                      // FMIN.S
+    0,                                      // FMSUB.S
+    0,                                      // FMUL.S
+    0,                                      // FMV.W.X
+    0,                                      // FMV.X.W
+    0,                                      // FNEG.S
+    0,                                      // FRDCSR
+    0,                                      // FSGNJ.S
+    0,                                      // FSQRT.S
+    0,                                      // FSUB.S
+    0,                                      // FSW
+    0,                                      // FWRCSR
+    Leaves,                                 // HALT
+    Leaves | Jump,                          // JMP
+    0,                                      // JTBL
+    Leaves,                                 // JUMP
+    EitherWay,                              // JUMP.N
+    EitherWay,                              // JUMP.NZ
+    EitherWay,                              // JUMP.P
+    EitherWay,                              // JUMP.Z
+    Load,                                   // LD
+    Loads,                                  // LD16
+    Loads | Load32,                         // LD32
+    Loads,                                  // LD8
+    Writes | OnlyWrites,                    // LDI
+    Writes | OnlyWrites,                    // LDIS
+    Writes | OnlyWrites,                    // LEA
+    Writes | OnlyWrites | ClobbersR14,      // LOAD16
+    Writes | OnlyWrites | ClobbersR14,      // LOAD24
+    Writes | OnlyWrites | ClobbersR14,      // LOAD32
+    0,                                      // MBOX
+    Writes,                                 // MOD
+    Writes,                                 // MULH
+    Writes,                                 // MULHSU
+    Writes,                                 // MULHU
+    Writes,                                 // MULL
+    Writes,                                 // NEG
+    Writes,                                 // NEZ
+    0,                                      // NOP
+    Writes,                                 // NOT
+    Writes,                                 // OR
+    Writes | OnlyWrites | Pop32,            // POP32
+    Push32,                                 // PUSH32
+    0,                                      // PUSH4
+    0,                                      // PUSH8
+    ClobbersR14 | Call,                     // RCALL
+    Unknown | Leaves | Returns,             // RET
+    Leaves | Returns,                       // RETI
+    Writes,                                 // REV32
+    Leaves | JumpFar,                       // RJUMP
+    Writes,                                 // ROTL
+    Writes,                                 // ROTR
+    Leaves | Returns,                       // RRET
+    Writes | Adjusts,                       // SADD
+    Writes | OnlyWrites,                    // SBEXTR
+    Writes,                                 // SDIV
+    Writes,                                 // SEQ
+    Writes,                                 // SEXT16
+    Writes,                                 // SEXT8
+    Writes,                                 // SHIFTL
+    Writes,                                 // SHIFTR
+    Writes,                                 // SLE
+    Writes,                                 // SLT
+    Writes,                                 // SMOD
+    Writes,                                 // SMULH
+    Writes,                                 // SNE
+    Writes,                                 // SSLE
+    Writes,                                 // SSLT
+    Writes | Adjusts,                       // SSUB
+    0,                                      // ST16
+    0,                                      // ST32
+    0,                                      // ST8
+    Writes | Adjusts,                       // SUB
+    0,                                      // TAS
+    0,                                      // TRAP
+    0,                                      // WAIT
+    Writes,                                 // XCHG
+    0,                                      // XCHGALL
+    0,                                      // XCHGMOST
+    Writes,                                 // XOR
+};
+
+const string FORMS[Count][40] = {
+    "R,R;R,V:0:15",                         // ADD
+    "R,R;R,V:0:15",                         // AND
+    "R,R;R,V:0:15",                         // ASHIFTR
+    "V",                                    // BBRA
+    "R,R;R,V",                              // BBRA.N
+    "R,V",                                  // BBRA.NZ
+    "R,R;R,V",                              // BBRA.P
+    "R,R;R,V",                              // BBRA.Z
+    "R,R;R,V:0:15",                         // BCLR
+    "R,R,V",                                // BEQ
+    "R,R;R,R,V:0:31,V:0:31",                // BEXTR
+    "R,R;R,V:0:15",                         // BGET
+    "R,R;R,V:0:15",                         // BINV
+    "R,R,V",                                // BNE
+    "V",                                    // BRA
+    "R,V",                                  // BRA.N
+    "R,V",                                  // BRA.NZ
+    "R,V",                                  // BRA.P
+    "R,V",                                  // BRA.Z
+    "R",                                    // BRANCH
+    "R,R;R,V:0:15",                         // BSET
+    "R,R",                                  // CLZ
+    "R,V:0:15",                             // CPUINFO
+    "",                                     // DI
+    "R,R;R,V:0:15",                         // DIV
+    "",                                     // EI
+    "-",                                    // FABS.S
+    "-",                                    // FADD.S
+    "-",                                    // FAST_ENTER_TRAP
+    "-",                                    // FAST_EXIT_TRAP
+    "V",                                    // FBRA
+    "R,R;R,V",                              // FBRA.N
+    "R,V",                                  // FBRA.NZ
+    "R,R;R,V",                              // FBRA.P
+    "R,R;R,V",                              // FBRA.Z
+    "-",                                    // FCLASS.S
+    "-",                                    // FCVT.S.W
+    "-",                                    // FCVT.S.WU
+    "-",                                    // FCVT.W.S
+    "-",                                    // FCVT.WU.S
+    "-",                                    // FDIV.S
+    "-",                                    // FEQ.S
+    "R,R",                                  // FIFO.R
+    "R,R",                                  // FIFO.STAT
+    "R,R",                                  // FIFO.TRYR
+    "R,R",                                  // FIFO.TRYW
+    "R,R",                                  // FIFO.W
+    "-",                                    // FLE.S
+    "-",                                    // FLT.S
+    "-",                                    // FLW
+    "-",                                    // FMADD.S
+    "-",                                    // FMAX.S
+    "-",                                    // FMIN.S
+    "-",                                    // FMSUB.S
+    "-",                                    // FMUL.S
+    "-",                                    // FMV.W.X
+    "-",                                    // FMV.X.W
+    "-",                                    // FNEG.S
+    "-",                                    // FRDCSR
+    "-",                                    // FSGNJ.S
+    "-",                                    // FSQRT.S
+    "-",                                    // FSUB.S
+    "-",                                    // FSW
+    "-",                                    // FWRCSR
+    "",                                     // HALT
+    "R,R",                                  // JMP
+    "R;R,V:2|4|8|16",                       // JTBL
+    "V",                                    // JUMP
+    "R,V",                                  // JUMP.N
+    "R,V",                                  // JUMP.NZ
+    "R,V",                                  // JUMP.P
+    "R,V",                                  // JUMP.Z
+    "R,R;R14,V:-255:255;R,V:-15:15",        // LD
+    "R,M;M,R",                              // LD16
+    "R,M;M,R",                              // LD32
+    "R,M;M,R",                              // LD8
+    "R,V:0:65535",                          // LDI
+    "R,V:-32768:65535",                     // LDIS
+    "R,V",                                  // LEA
+    "-",                                    // LOAD16
+    "-",                                    // LOAD24
+    "-",                                    // LOAD32
+    "R,R;R,V:0:15",                         // MBOX
+    "R,R;R,V:0:15",                         // MOD
+    "R,R;R,V:0:15",                         // MULH
+    "R,R;R,V:0:15",                         // MULHSU
+    "-",                                    // MULHU
+    "R,R;R,V:0:15",                         // MULL
+    "R",                                    // NEG
+    "R",                                    // NEZ
+    "",                                     // NOP
+    "R",                                    // NOT
+    "R,R;R,V:0:15",                         // OR
+    "-",                                    // POP32
+    "-",                                    // PUSH32
+    "R,V:0:15",                             // PUSH4
+    "R14,V:0:255",                          // PUSH8
+    "-",                                    // RCALL
+    "-",                                    // RET
+    "",                                     // RETI
+    "R",                                    // REV32
+    "R,R;V,R",                              // RJUMP
+    "R,R;R,V:0:15",                         // ROTL
+    "R,R;R,V:0:15",                         // ROTR
+    "-",                                    // RRET
+    "R,R;R,V:-8:7",                         // SADD
+    "R,R,V:0:31,V:0:31",                    // SBEXTR
+    "R,R;R,V:-8:7",                         // SDIV
+    "R,R",                                  // SEQ
+    "R",                                    // SEXT16
+    "R",                                    // SEXT8
+    "R,R;R,V:0:15",                         // SHIFTL
+    "R,R;R,V:0:15",                         // SHIFTR
+    "R,R",                                  // SLE
+    "R,R;R14,V:-255:255;R,V:-15:15",        // SLT
+    "R,R;R,V:-8:7",                         // SMOD
+    "R,R;R,V:-8:7",                         // SMULH
+    "R,R",                                  // SNE
+    "R,R",                                  // SSLE
+    "R,R;R14,V:-255:127;R,V:-15:7",         // SSLT
+    "R,R;R,V:-8:7",                         // SSUB
+    "M,R",                                  // ST16
+    "M,R",                                  // ST32
+    "M,R",                                  // ST8
+    "R,R;R,V:0:15",                         // SUB
+    "(M),R",                                // TAS
+    "R;V:0:15",                             // TRAP
+    "",                                     // WAIT
+    "R",                                    // XCHG
+    "",                                     // XCHGALL
+    "",                                     // XCHGMOST
+    "R,R;R,V:0:15",                         // XOR
+};
+
+// The place of an instruction in the tables, in upper or lower case, or
+// asmtext.NONE.
+u32 find(u8 name[]) {
+    u32 from = 0;
+    u32 to = Count;
+    while (from < to) {
+        u32 middle = (from + to) / 2;
+        s32 order = compare(name, NAMES[middle]);
+        if (order == 0) return middle;
+        if (order < 0) to = middle;
+        else from = middle + 1;
+    }
+    return asmtext.NONE;
+}
+
+// Below 0 when name comes before known, 0 when they are the same.
+s32 compare(u8 name[], string known) {
+    for (u32 i : 0..name.len) {
+        s32 d = s32(strings.upper(name[i])) - s32(known[i]);
+        if (d != 0) return d;           // Also at known's end
+    }
+    if (known[name.len] == 0) return 0;
+    return -1;
+}

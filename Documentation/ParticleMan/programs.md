@@ -56,6 +56,7 @@ A tool given no file reads its input: what is typed, or the pipe or the file the
 |---|---|---|
 | `wc` | `wc [-l] [-w] [-c] [file ...]` | Lines, words and bytes, and a total for more than one file |
 | `grep` | `grep [-i] [-v] [-n] [-c] [-l] pattern [file ...]` | The lines that hold `pattern`; with `*` or `?` in it, the lines it matches whole. Ends with 0 when a line matched, 1 when none did |
+| `pasm_lint` | `pasm_lint [-I folder] file.asm` | The mistakes in an assembly file, as messages. Ends with 1 when there is an error. It is the same tool as on the Mac, in Action; its source is in `apps/action_tools/pasm_lint` ([Road to Action Tools, 7.1](../road_to_action_tools.md)) |
 | `tail` | `tail [-n count] [file ...]` | The last lines (10); reads a file twice, so it keeps nothing; without a file, its input (`ls \| tail`) |
 | `find` | `find [dir] [-name pattern] [-type f\|d]` | Walks the tree; reads each directory and closes it before going into its subdirectories, as a process has 8 handles |
 | `diff` | `diff file1 file2` | The classic format (`2c2`, `3a4`, `12d13`). Keeps a hash and an offset a line (as many as memory holds), finds the longest common subsequence with Hirschberg's method in two rows of scores, and reads the changed lines again to print them |

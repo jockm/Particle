@@ -1,0 +1,144 @@
+package pasmlint;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+// The kinds of operands, for an instruction's (what it is) and for a form's
+// (what it must be).
+enum Kind : u8 { VALUE, REGISTER, R14, MEMORY, PLAIN_MEMORY }
+
+const u32 MaxForms = 3;
+const u32 MaxOperands = 4;              // In a form
+
+// An operand of a form of an instruction.
+type Want {
+    Kind kind;
+    u8 range;                           // 0, or where its numbers are in the form
+}
+
+// The operand op as an instruction has it: REGISTER, MEMORY, PLAIN_MEMORY or
+// VALUE.
+Kind kindOf(u8 op[]) {
+    if (asmtext.register(op) != asmtext.NONE) return Kind.REGISTER;
+    if (op.len < 3 || op[0] != '(' || op[op.len - 1] != ')') return Kind.VALUE;
+    u32 from = 1;
+    u32 to = op.len - 1;
+    bool plain = true;
+    if (isStep(op, from)) {
+        plain = false;
+        from += 2;
+    }
+    if (to >= from + 2 && isStep(op, to - 2)) {
+        plain = false;
+        to -= 2;
+    }
+    (u32 start, u32 end) = asmtext.trimmed(op[from..to]);
+    if (asmtext.register(op[from + start..from + end]) == asmtext.NONE) return Kind.VALUE;
+    if (plain) return Kind.PLAIN_MEMORY;
+    return Kind.MEMORY;
+}
+
+// Whether op has ++ or -- at a place.
+bool isStep(u8 op[], u32 at) {
+    return at + 1 < op.len && op[at] == op[at + 1] && (op[at] == '+' || op[at] == '-');
+}
+
+bool hasStep(u8 op[]) {
+    for (u32 at : 0..op.len) {
+        if (isStep(op, at)) return true;
+    }
+    return false;
+}
+
+bool isMemory(u8 op[]) { return op.len >= 2 && op[0] == '(' && op[op.len - 1] == ')'; }
+
+// The register that a memory operand like (R1), (R2++) or (R3 + 4) goes
+// through, or asmtext.NONE.
+u32 baseRegister(u8 op[]) {
+    (u32 from, u32 to) = asmtext.trimmed(op[1..op.len - 1]);
+    from++;
+    to++;
+    while (to - from >= 2 && isStep(op, from)) from = asmtext.skipSpaces(op[..to], from + 2);
+    while (to - from >= 2 && isStep(op, to - 2)) {
+        to -= 2;
+        while (to > from && strings.isSpace(op[to - 1])) to--;
+    }
+    u32 end = from;
+    while (end < to && op[end] != '+' && op[end] != '-') end++;
+    while (end > from && strings.isSpace(op[end - 1])) end--;
+    return asmtext.register(op[from..end]);
+}
+
+bool fits(Kind want, Kind kind, u8 op[]) {
+    switch (want) {
+        case Kind.R14: return kind == Kind.REGISTER && asmtext.register(op) == 14;
+        case Kind.MEMORY: return kind == Kind.MEMORY || kind == Kind.PLAIN_MEMORY;
+        default: return kind == want;
+    }
+}
+
+// What a form wants, for a message. In the order of Kind.
+const string WANTED[5][40] = {
+    "a value", "a register", "R14", "a memory operand such as (Rr)", "the memory operand (Rr)",
+};
+
+// The name of the first register in an expression, as it is written there:
+// where it starts and ends in op. Both are 0 when there is none.
+(u32, u32) registerIn(u8 op[]) {
+    u32 at = 0;
+    while (at < op.len) {
+        u32 end = asmtext.nameEnd(op, at);
+        if (end > at && asmtext.register(op[at..end]) != asmtext.NONE) return (at, end);
+        at = end + 1;
+    }
+    return (0, 0);
+}
+
+// The number that starts at a place of a form, and the place after it.
+(s32, u32) formNumber(string form, u32 from) {
+    u32 at = from;
+    bool minus = form[at] == '-';
+    if (minus) at++;
+    s32 v = 0;
+    while (strings.isDigit(form[at])) {
+        v = v * 10 + s32(form[at]) - '0';
+        at++;
+    }
+    if (minus) v = -v;
+    return (v, at);
+}
+
+// The forms of one instruction, taken from its text in FORMS.
+type Forms {
+    u32 count;
+    u32 sizes[MaxForms];                // How many operands each has
+    Want wants[MaxForms][MaxOperands];
+}
+
+void Forms.read(string text) {
+    u32 at = 0;
+    this.count = 0;
+    while (true) {
+        u32 n = 0;
+        u32 form = this.count;
+        while (text[at] != 0 && text[at] != ';') {
+            Kind kind = Kind.VALUE;
+            if (text[at] == 'R') {
+                kind = Kind.REGISTER;
+                if (text[at + 1] == '1') kind = Kind.R14;
+            } else if (text[at] == 'M') kind = Kind.MEMORY;
+            else if (text[at] == '(') kind = Kind.PLAIN_MEMORY;
+            this.wants[form][n].kind = kind;
+            this.wants[form][n].range = 0;
+            while (text[at] != 0 && text[at] != ';' && text[at] != ',' && text[at] != ':') at++;
+            if (text[at] == ':') this.wants[form][n].range = u8(at + 1);
+            while (text[at] != 0 && text[at] != ';' && text[at] != ',') at++;
+            n++;
+            if (text[at] == ',') at++;
+        }
+        this.sizes[form] = n;
+        this.count++;
+        if (text[at] == 0) return;
+        at++;
+    }
+}

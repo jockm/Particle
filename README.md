@@ -70,8 +70,10 @@ particle/
 │   │                                  # flag, glob, scan, regex, json, sha256, math, testing)
 │   ├── protokernel/                   # The protokernel package
 │   ├── particleman/                   # The packages ParticleMan's programs use
+│   ├── tools/                         # What the tools in Action are made of
 │   └── *.act                          # Other Action libraries
 ├── apps/
+│   ├── action_tools/                  # The tools in Action (so far: pasm_lint)
 │   ├── asm/                           # Assembly validation suites
 │   ├── act/                           # Action programs and the compiler's test programs
 │   ├── bench/                         # Benchmarks

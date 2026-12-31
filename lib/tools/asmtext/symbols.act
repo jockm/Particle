@@ -1,0 +1,116 @@
+package asmtext;
+
+/// Names with a number each: the labels of a file, say. It keeps the names
+/// itself, one after the other, so a part of a text can be looked up without a
+/// string of its own. It starts empty and needs nothing before its first use.
+/// Each name has a place, in the order of adding: the first is 0.
+pub type Symbols {
+    /// How many names there are.
+    pub u32 count;
+    u8 text[];                  // The names
+    u32 used;                   // How much of text is in use
+    u32 starts[];               // Where the name of each place starts in text
+    u32 hashes[];
+    u32 values[];
+    u32 table[];                // Place + 1 by hash; 0 is free
+}
+
+pub void Symbols.destroy() {
+    if (this.count == 0) return;
+    this.text.destroyArray();
+    this.starts.destroyArray();
+    this.hashes.destroyArray();
+    this.values.destroyArray();
+    this.table.destroyArray();
+    this.count = 0;
+    this.used = 0;
+}
+
+u32 hashOf(u8 name[]) {
+    u32 h = 2166136261;
+    for (u32 i : 0..name.len) h = (h ^ name[i]) * 16777619;
+    return h ^ (h >> 15);
+}
+
+// Where name is in the table, or where it would be.
+u32 Symbols.slot(u8 name[], u32 hash) {
+    u32 mask = this.table.len - 1;
+    u32 at = hash & mask;
+    while (this.table[at] != 0) {
+        u32 place = this.table[at] - 1;
+        if (this.hashes[place] == hash && this.isAt(place, name)) return at;
+        at = (at + 1) & mask;
+    }
+    return at;
+}
+
+bool Symbols.isAt(u32 place, u8 name[]) {
+    u32 from = this.starts[place];
+    u32 to = this.used;
+    if (place + 1 < this.count) to = this.starts[place + 1];
+    if (to - from != name.len) return false;
+    for (u32 i : 0..name.len) {
+        if (this.text[from + i] != name[i]) return false;
+    }
+    return true;
+}
+
+/// The place of name, or NONE.
+pub u32 Symbols.find(u8 name[]) {
+    if (this.count == 0) return NONE;
+    return this.table[this.slot(name, hashOf(name))] - 1;
+}
+
+pub bool Symbols.has(u8 name[]) { return this.find(name) != NONE; }
+
+/// The number of the name at a place.
+pub u32 Symbols.value(u32 place) { return this.values[place]; }
+
+pub void Symbols.setValue(u32 place, u32 value) { this.values[place] = value; }
+
+/// Gives name a number, and adds it when it isn't there. Its place.
+pub u32 Symbols.put(u8 name[], u32 value) {
+    if (this.count == 0) {
+        this.text = u8.createArray(1024);
+        this.starts = u32.createArray(64);
+        this.hashes = u32.createArray(64);
+        this.values = u32.createArray(64);
+        this.table = u32.createArray(128);
+    }
+    u32 hash = hashOf(name);
+    u32 at = this.slot(name, hash);
+    if (this.table[at] != 0) {
+        u32 there = this.table[at] - 1;
+        this.values[there] = value;
+        return there;
+    }
+    if (this.count == this.starts.len) {
+        this.grow();
+        at = this.slot(name, hash);
+    }
+    u32 place = this.count;
+    this.table[at] = place + 1;
+    if (this.used + name.len > this.text.len) this.text.resize((this.used + name.len) * 2);
+    this.starts[place] = this.used;
+    this.hashes[place] = hash;
+    this.values[place] = value;
+    for (u32 i : 0..name.len) this.text[this.used + i] = name[i];
+    this.used += name.len;
+    this.count++;
+    return place;
+}
+
+void Symbols.grow() {
+    u32 room = this.starts.len * 2;
+    this.starts.resize(room);
+    this.hashes.resize(room);
+    this.values.resize(room);
+    this.table.destroyArray();
+    this.table = u32.createArray(room * 2);
+    u32 mask = room * 2 - 1;
+    for (u32 place : 0..this.count) {
+        u32 at = this.hashes[place] & mask;
+        while (this.table[at] != 0) at = (at + 1) & mask;
+        this.table[at] = place + 1;
+    }
+}

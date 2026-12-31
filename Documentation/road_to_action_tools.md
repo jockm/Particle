@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-781. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-785. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-780 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026) are done; phase 7, `pasm_lint` and `pasm`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-782 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026) are done; phase 7, `pasm_lint` and `pasm`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -52,7 +52,7 @@ Three facts set the limits:
 
 ## 3. The approach
 
-**A port, not a rewrite, and not a translation.** Each tool keeps its behaviour, its options and its messages, so it can be checked against the Dart one. Inside, it is written as idiomatic Action: where Dart throws, Action returns an `Err`; where Dart uses a regular expression, Action uses the `regex` package (AT-721), or a scanner where that is plainer.
+**A port, not a rewrite, and not a translation.** Each tool keeps its behaviour, its options and its messages, so it can be checked against the Dart one. Inside, it is written as idiomatic Action: where Dart throws, Action returns an `Err`; where Dart uses a regular expression, Action uses functions written by hand where speed counts (AT-782), and the `regex` package (AT-721) elsewhere.
 
 **Checked against the Dart tool.** For each tool there is a corpus and a comparison:
 
@@ -539,9 +539,18 @@ Mapping `os` (5.2) onto the `particleman` package shows what ParticleMan doesn't
 
 ### 7.1 `pasm_lint`
 
-The smallest, and the first proof. 1,304 lines; it reads assembly a line at a time and keeps sets of labels, registers and macros. Its 24 regular expressions use the `regex` package, so the port stays close to the Dart. Its Dart tests (343 lines) become `action test` tests. It should fit a 64 KiB worker.
+**Built** (31 December 2026, AT 7.1). The smallest, and the first proof.
 
-*Done when* its messages match the Dart tool's on the whole corpus (section 3), on the host and in psim under ParticleMan.
+* **Where it is** (AT-781): the program is `apps/action_tools/pasm_lint`, the linter the package `lib/tools/pasmlint`, and what reads assembly text the package `lib/tools/asmtext`, which `pasm` will use too. A package's folder has letters and digits only, so there is no `_` in its name.
+* **How it matches text** (AT-782): with functions written by hand, on parts of the file's text, without copying them. The `regex` package took about 20 times as long.
+* **Checked:** `make test-port-pasm-lint` compares it with the Dart tool on every `.asm` file here, what the compiler makes of `apps/act`, `apps/bench` and ParticleMan's programs, and 401 files that are made up: every instruction with every kind of operand, and random lines. Every message is the same. `make test-port-pasm-lint-particleman` does so under ParticleMan, on fewer files.
+* **The Dart tool changed in one place.** With more than 32 messages, two about the same line could change places. Now they stay in the order they were found in.
+* **On Particle** a line takes about 13,000 cycles. The program is 86 KB, so it needs a worker with more than 64 KiB, and the file and the names in it have to fit in its memory.
+
+What the port showed that Action doesn't have:
+
+* A function can't give a `string` that isn't on the heap, not even a literal (AT-783).
+* `T.create(...)` can't give a value to a field that is a heap string or a heap array. The field is set after it (AT-784).
 
 ### 7.2 `pasm`
 
@@ -807,5 +816,7 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-775 | (30 December 2026) In ParticleMan, a program that is debugged prints and reads its keys in a window of its own when ThinServer has one. Else, and with `debug --console`, it has the console while it runs, and the debugger while it is stopped |
 | AT-776 | Withdrawn (30 December 2026): whether `debug` can do without `stepi`. It has it, with no change to the hardware |
 | AT-780 | (30 December 2026) A program that has already had a fault is run again under `debug`, and stops at the fault. Keeping faulted programs is on the list of missing features ([missing.md](ParticleMan/missing.md#debugging)) |
+| AT-781 | (31 December 2026) The tools in Action are programs in `apps/action_tools`, and their work is in packages in `lib/tools`. Host programs are built in `build/action_tools`, and on ParticleMan they are in `/boot/prog` |
+| AT-782 | (31 December 2026) `pasm_lint` and `pasm` match text with functions written by hand, in a package they share, not with `regex` |
 
-No questions are open.
+Open: AT-783, whether a function may give a `string` that isn't on the heap, and AT-784, whether `create(...)` may give a value to a heap string or heap array field.

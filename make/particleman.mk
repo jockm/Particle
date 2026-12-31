@@ -80,6 +80,8 @@ particleman-help:
 	@echo "  make test-particleman-run THINSRV=... - Phase 7: the particleman package and the process calls"
 	@echo "  make test-particleman-debug THINSRV=... - AT 6b.3: a program stopped, looked at and stepped by another"
 	@echo "  make test-particleman-debugger THINSRV=... - AT 6b.4: debug at the shell: sessions, the shared console, a window"
+	@echo "  make test-port-pasm-lint                 - Road to Action Tools 7.1: pasm_lint in Action says what the Dart one says"
+	@echo "  make test-port-pasm-lint-particleman THINSRV=... - ...and under ParticleMan"
 	@echo "  make test-particleman-tasks THINSRV=... - Phase 7: mini programs (modules) loaded into core 0, run as tasks"
 	@echo "  make test-particleman-shell THINSRV=... - Phase 7: boot.cfg, and the shell's commands typed at its prompt"
 	@echo "  make test-particleman-tree THINSRV=... - Phase 8: the device tree, the current directory, and the file calls"
@@ -824,12 +826,16 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # from which the kernel names the function in a fault report (PM-744).
 # PM_DEBUG_PROGRAMS: the programs (or all) that are built with their debug
 # information, for `debug`; their source goes into the boot tree's source/.
+#
+# The tools in Action (Road to Action Tools, 7) are built the same way, from
+# apps/action_tools.
 PM_PROG_SRC   := apps/particleman/prog
+ACTION_TOOLS_SRC := apps/action_tools
 PM_LIB_SRC    := apps/particleman/lib
 PM_PROG_BUILD := $(PM_BUILD_DIR)/prog
 
 particleman-programs: $(ACTION_BIN) $(PASM_BIN)
-	@for n in $(PM_DEBUG_PROGRAMS); do [ "$$n" = all ] || [ -d "$(PM_PROG_SRC)/$$n" ] || { echo "PM_DEBUG_PROGRAMS: there is no program $$n in $(PM_PROG_SRC)"; exit 1; }; done
+	@for n in $(PM_DEBUG_PROGRAMS); do [ "$$n" = all ] || [ -d "$(PM_PROG_SRC)/$$n" ] || [ -d "$(ACTION_TOOLS_SRC)/$$n" ] || { echo "PM_DEBUG_PROGRAMS: there is no program $$n in $(PM_PROG_SRC)"; exit 1; }; done
 	@rm -rf $(PM_PROG_BUILD)
 	@mkdir -p $(PM_PROG_BUILD)/mod $(PM_PROG_BUILD)/lib
 	@for d in $(PM_LIB_SRC)/*/; do \
@@ -843,7 +849,7 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 			--bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) --symbols $(PM_PROG_BUILD)/lib/$$n.sym -o $(PM_PROG_BUILD)/lib/$$n.mod > /dev/null || exit 1; \
 		rm -f $(PM_PROG_BUILD)/lib/$$n.a.bin $(PM_PROG_BUILD)/lib/$$n.b.bin $(PM_PROG_BUILD)/lib/$$n.sym; \
 	done
-	@for d in $(PM_PROG_SRC)/*/; do \
+	@for d in $(PM_PROG_SRC)/*/ $(ACTION_TOOLS_SRC)/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); [ "$$n" = mod ] && continue; \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a program's folder needs $$n.act"; exit 1; fi; \
 		g=; case " $(PM_DEBUG_PROGRAMS) " in *" $$n "*|*" all "*) g=--debug;; esac; \
@@ -973,6 +979,43 @@ test-particleman-debugger: particleman-firmware particleman-boot-tree
 		|| { echo "[FAIL] ParticleMan's debugger"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan's debugger"; \
 	else echo "[SKIP] ParticleMan's debugger: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+# The tools in Action, each checked against the Dart one (Road to Action
+# Tools, 7). Host programs go to build/action_tools; on ParticleMan they are
+# programs like any other (particleman-programs).
+#
+# 7.1: pasm_lint. The first target tests its packages on both targets, then
+# compares both tools on this computer; it needs clang, as llvm-tests does. The
+# second compares them on fewer files, the Action one under ParticleMan.
+ACTION_TOOLS_BUILD := build/action_tools
+PORT_LINT := $(ACTION_TOOLS_SRC)/pasm_lint
+
+.PHONY: test-port-pasm-lint test-port-pasm-lint-particleman
+
+$(ACTION_TOOLS_BUILD)/pasm_lint$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_LINT)/*.act lib/tools/*/*.act lib/std/*/*.act)
+	@mkdir -p $(ACTION_TOOLS_BUILD)
+	@$(LLBUILD) $(PORT_LINT)/pasm_lint.act -o $@
+
+test-port-pasm-lint: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM) $(ACTION_TOOLS_BUILD)/pasm_lint$(EXEEXT)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: pasm_lint in Action, and the packages it is made of"
+	@for p in asmtext pasmlint; do for t in particle llvm; do \
+		$(ACTION_BIN) test --target $$t lib/tools/$$p || { echo "[FAIL] The tests of lib/tools/$$p, target $$t"; exit 1; }; \
+	done; done
+	@$(PYTHON) $(PORT_LINT)/port_test.py $(PASM_LINT_BIN) $(ACTION_TOOLS_BUILD)/pasm_lint$(EXEEXT) $(ACTION_BIN) \
+		$(ACTION_TOOLS_BUILD)/lint_files || { echo "[FAIL] pasm_lint in Action differs from the Dart one"; exit 1; }
+	@echo "[PASS] pasm_lint in Action says what the Dart one says"
+	@$(DOT_CLEAN_CMD)
+
+test-port-pasm-lint-particleman: $(PASM_LINT_BIN) particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: pasm_lint in Action under ParticleMan"
+	@$(PYTHON) $(PORT_LINT)/port_test.py --particleman $(PASM_LINT_BIN) $(PM_PROG_BUILD)/pasm_lint.prg $(ACTION_BIN) \
+		$(ACTION_TOOLS_BUILD)/lint_particleman $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
+		|| { echo "[FAIL] pasm_lint under ParticleMan"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] pasm_lint in Action, under ParticleMan"; \
+	else echo "[SKIP] pasm_lint in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
 # Phase 12, step 1: monitors and sleep (PM-721 to 724). monitor_test.py boots

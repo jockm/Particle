@@ -36,6 +36,7 @@ uimon    the system, live, in a window on ThinServer
 mandel   the Mandelbrot set, computed on several cores
 heat     heat spreading along a bar, on several cores
 .sp
+pasm_lint check an assembly file
 debug    stop a program, step through it and look at it
 sleep    wait a number of milliseconds
 reboot   start the whole system again, from StubOS

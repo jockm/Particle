@@ -832,14 +832,22 @@ LintResult lintLines(String filepath, List<String> lines, List<String> includeDi
     warnings.add((pl.lno, "external-call",
         "RCALL target '$target' is not defined in this file or its includes; it must come from another file in the build."));
   }
-  errors.sort((a, b) => a.$1.compareTo(b.$1));
-  warnings.sort((a, b) => a.$1.compareTo(b.$1));
+  _sortByLine(errors);
+  _sortByLine(warnings);
 
   final hidden = findSuppressions(lines);
   errors.removeWhere((d) => hidden.hides(d.$1, d.$2));
   warnings.removeWhere((d) => hidden.hides(d.$1, d.$2));
 
   return LintResult(errors, warnings);
+}
+
+/// Sorts [messages] by line. Those about one line stay in the order they were
+/// found in: List.sort may change it.
+void _sortByLine(List<LintMessage> messages) {
+  final found = [for (var i = 0; i < messages.length; i++) (i, messages[i])];
+  found.sort((a, b) => a.$2.$1 != b.$2.$1 ? a.$2.$1.compareTo(b.$2.$1) : a.$1.compareTo(b.$1));
+  messages.setAll(0, [for (final f in found) f.$2]);
 }
 
 /// The codes of the assembler's and the linter's diagnostics.
