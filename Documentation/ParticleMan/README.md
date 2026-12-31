@@ -20,7 +20,7 @@ The design is in these documents; sections are numbered across all of them, so a
 | [Drivers, Devices and Files](devices_and_files.md) | 8, 9 | The driver table, its data structures, the device tree, the file namespace, and the boot configuration. |
 | [ThinServer and the I/O Core](network.md) | 10, 11 | What ThinServer provides, how ParticleMan uses it, and the I/O core that carries its datagrams. |
 | [The Shell](shell.md) | 12 | The shell module and its built-in commands. |
-| [Standard Programs](programs.md) | — | The programs that come with ParticleMan, where their sources go, how to add one, and how to add files to the boot tree. |
+| [Standard Programs](programs.md) | — | The programs that come with ParticleMan, where their sources go, how to add one, how to debug one, and how to add files to the boot tree. |
 | [Writing UI Programs](ui_programs.md) | — | How to write a program with a window: its elements, its events, and examples. |
 | [Changes to Action and the Tools](toolchain.md) | 13 | Naming, the new compiler outputs and modes, the image packer, and how the changes are checked. |
 | [What is Missing](missing.md) | — | What the OS can't do yet, or does poorly: the list for the next roadmap. |

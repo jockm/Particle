@@ -1,10 +1,10 @@
-# Active Step: AT 6b.4, `debug`, the debugger program in ParticleMan
+# Active Step: AT 7.1, `pasm_lint` in Action
 
-Phase 6b of the Road to Action Tools (AT-742, AT-743; its section 8.3).
+Phase 7 of the Road to Action Tools (its sections 3 and 7.1).
 The other steps are in ROADMAP.md.
 
 ## Goal
-`debug wc poem.txt` in ParticleMan stops `wc` at a line, steps through it and shows its variables and source, in psim and on the Pano.
+`pasm_lint` written in Action gives the Dart tool's messages, in order, on every `.asm` file here and on the compiler's output, on the Mac and under ParticleMan.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -12,19 +12,15 @@ The other steps are in ROADMAP.md.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on bare Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-778, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-781, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `debug` (`apps/particleman/prog/debug`), with p4db's commands and answers
-- [x] The kernel: Ctrl-C goes to the debugger; the console says that a program ended before the debugger does
-- [x] psim: `trap_15_to_vector`, on for ParticleMan's workers, so a failed check is a fault there as on a board
-- [x] `PM_DEBUG_PROGRAMS`: standard programs with debug information, their source in `/boot/source`
-- [x] The compiler: `resize` gives new elements the value zero on Particle too; a global named as another function's parameter keeps its own type; a global of an interface type in a `--type program`
-- [x] `make test-particleman-debugger`; the manual page
-- [ ] The tests on the Mac
-- [ ] `debug wc` on the Pano, with the program in a window
-
-Then the documents' check at the end of phase 6b (PM-761).
+- [ ] Agree on where the ports live, and on how they match text
+- [ ] The linter as a package, and `pasm_lint` on it
+- [ ] Its Dart tests as `action test` tests
+- [ ] `make test-port-pasm-lint`: both tools on the whole corpus
+- [ ] The same under ParticleMan, in psim; how long it takes, and how much memory
+- [ ] The tests on the Mac, and `pasm_lint` on the Pano
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

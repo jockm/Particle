@@ -10,9 +10,9 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-778. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-781. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-767 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 has started. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-780 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026) are done; phase 7, `pasm_lint` and `pasm`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -567,6 +567,8 @@ Simulating Particle cores on a Particle core is slow, but it is the clearest pro
 
 ### 7.4 `pbuild` and `action build`
 
+What `action.json` can say about a build is planned in [road_to_build.md](Roadmaps/road_to_build.md).
+
 `pbuild` is 406 lines of bash that run the compiler, the linter, the assembler and psim, with options passed through. People use it for assembly alone as well (`pbuild boot.asm`), so it stays a tool of its own (AT-722), ported together with `action build`:
 
 * The work is one package, `build`: given sources and options, it runs the steps the sources need. A build of `.asm` files only lints and assembles; it doesn't need the compiler.
@@ -678,7 +680,7 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 
 **Part 3: the debugger program in ParticleMan** (AT-743; built 30 December 2026, AT 6b.3 and 6b.4; [programs.md](ParticleMan/programs.md#the-debugger)). A program of its own, `debug`, for resident development: writing, building and debugging a program in ParticleMan itself, with no debugger on another computer. It is written in Action, on the libraries of phases 5 and 6.
 
-* `debug <program> [args]` at the shell starts the program on one worker, while the debugger runs on another. A program that had a fault is run again under it (AT-777).
+* `debug <program> [args]` at the shell starts the program on one worker, while the debugger runs on another. A program that had a fault is run again under it (AT-780).
 * It shows the source, from the files beside the program or in `/boot/source`, and has p4db's commands: breakpoints at a line or a function, step by line, step into and out of a function, the call stack, variables, memory and registers.
 * The program keeps the console, or gets a window of its own, so its output and the debugger's don't mix.
 * The program's worker is looked at by a small part that the kernel loads with the program: it reads and writes memory and registers when the kernel asks. The package `lib/particleman/debug` has the kernel's calls for that.
@@ -708,9 +710,9 @@ Each phase ends with something that runs and is tested.
 | 2b | **Debugging, part 1: LLDB** (8.3). **Done** (28 December 2026) | A test that runs LLDB on a program passes; no gap of 8.3's first row is left |
 | 3 | **Generics.** **Done** (29 December 2026). Template functions, then generic types, iterators, interfaces and the type switch; `u64` and `s64` on Particle | road_to_generics' tests, plus `Map` and `List` instantiated for several types and walked by `for`, on both targets |
 | 4 | **The command and the tests.** **Done** (29 December 2026). Subcommands in the Dart `action` (8.1); `action test` and the `testing` package (8.2) | `action test` runs a package's tests on the host and in psim |
-| 5 | **The libraries, on POSIX.** `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
+| 5 | **The libraries, on POSIX.** **Done** (30 December 2026). `os` (POSIX) and `io`, then `strings`, `fmt`, `scan`, `regex`, `collections`, `path`, `flag`, `glob`, `json`, `sha256`, each with its tests | Every package's tests pass with `--target llvm` |
 | 6 | **The libraries, on ParticleMan.** **Done** (30 December 2026). The `particleman` build OS; `os_particleman.act`; the first weak areas fixed (file times, truncation, standard error, quotes) | Every package's tests pass in psim under ParticleMan |
-| 6b | **Debugging, parts 2 and 3** (8.3): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
+| 6b | **Debugging, parts 2 and 3** (8.3). **Done** (30 December 2026): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
 | 7 | **`pasm_lint`, then `pasm`.** | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
 | 8 | **`psim`.** | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
 | 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm`. **Dynamic libraries in `action_llvm`** (`import "path" dynamic;` on macOS and Linux), with the start and the end of 4.6 | Every make target gives the same files through both; a program and a library built on the Mac, the library starting at its first call |
@@ -804,6 +806,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-774 | (30 December 2026) The commands of p4db and of `debug` are words with short forms: `step`, `next`, `out`, `continue`, `break qsort.act:12`, `print x`, `locals`, `calls`, `list`. One instruction is `stepi`. Without debug information p4db stays as it was. (AT 6b.3: in `debug`, `break 0xADDRESS` is only for where a line starts) |
 | AT-775 | (30 December 2026) In ParticleMan, a program that is debugged prints and reads its keys in a window of its own when ThinServer has one. Else, and with `debug --console`, it has the console while it runs, and the debugger while it is stopped |
 | AT-776 | Withdrawn (30 December 2026): whether `debug` can do without `stepi`. It has it, with no change to the hardware |
-| AT-777 | (30 December 2026) A program that has already had a fault is run again under `debug`, and stops at the fault. Keeping faulted programs is on the list of missing features ([missing.md](ParticleMan/missing.md#debugging)) |
+| AT-780 | (30 December 2026) A program that has already had a fault is run again under `debug`, and stops at the fault. Keeping faulted programs is on the list of missing features ([missing.md](ParticleMan/missing.md#debugging)) |
 
 No questions are open.

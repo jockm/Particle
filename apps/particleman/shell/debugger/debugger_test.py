@@ -158,6 +158,12 @@ def shared_console(con):
     con.wait("\n" + DEBUG)
     con.ask("c", ["a b|", "c|", "name? Breakpoint 1", f"main at {path}:{asks}", line_of(path, "(line);")[1]])
     con.ask("delete 1", [])
+    # Ctrl-C at the prompt drops the line, and what Enter would do again
+    con.type("list 1\n")
+    con.wait("\n" + DEBUG)
+    con.type("abc" + CTRL_C)
+    con.wait("abc^C\n" + DEBUG)
+    con.ask("", [])
     con.type("c\n")
     con.wait("c\n")
     time.sleep(0.5)

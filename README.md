@@ -141,6 +141,9 @@ build/tools/pasm build/helloworld.asm -I lib -o build/helloworld.bin --format bi
 build/tools/psim build/helloworld.bin          # add -d for the p4db debugger
 ```
 
+A program built with `--debug` shows its Action lines and variables in p4db
+(`./pbuild apps/act/helloworld.act -o build/helloworld.bin --sim --debug`).
+
 ### 3. Run the Tests
 ```bash
 make compiler-tests                    # Action compiler, language server and test programs
@@ -192,7 +195,8 @@ The tests start ThinServer with its window minimized; `make particleman-sim` lea
 open, as programs with a window show it there.
 
 At the shell, `ls /boot/prog` lists the programs, `man intro` shows a manual page, and
-Ctrl-] stops the simulator. You can set `THINSRV` once in `local.mk` (see
+Ctrl-] stops the simulator. `debug wc FILE` runs a program under ParticleMan's own
+[debugger](Documentation/ParticleMan/programs.md#the-debugger). You can set `THINSRV` once in `local.mk` (see
 `local.mk.example`).
 
 To learn more, read [ParticleMan](Documentation/ParticleMan/README.md). To
