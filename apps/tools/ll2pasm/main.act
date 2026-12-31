@@ -1092,6 +1092,7 @@ void parseInst(FuncCtx ctx, string line, string allLines[], u32 lineIdx, u32 tot
         u32 k = lineIdx + 1;
         while (k < totalLines) {
             string cl = allLines[k];
+            if (!cl.exists()) break;
             u32 ca = skipSpaces(cl, 0);
             if (cl[ca] == ']') break;
             ca = skipTypeAndAttrs(cl, ca, szArr);
@@ -1133,6 +1134,7 @@ void collectPhis(FuncCtx ctx, string allLines[], u32 startLine, u32 endLine) {
     string block[MaxName] = "entry";
     for (u32 i : startLine..endLine) {
         string line = allLines[i];
+        if (!line.exists()) continue;
         u32 at = skipSpaces(line, 0);
         if (line[at] == 0 || line[at] == ';') continue;
         u32 colon = at;
@@ -1176,6 +1178,7 @@ void collectPhis(FuncCtx ctx, string allLines[], u32 startLine, u32 endLine) {
 
 void translateFunction(strings.Builder out, FuncCtx ctx, string allLines[], u32 headerLine, u32 endLine) {
     string hdr = allLines[headerLine];
+    if (!hdr.exists()) return;
     // Find `@name(`
     s32 atPos = strings.indexOf(hdr, "@");
     if (atPos < 0) return;
@@ -1210,12 +1213,18 @@ void translateFunction(strings.Builder out, FuncCtx ctx, string allLines[], u32 
     u32 i = headerLine + 1;
     while (i < endLine) {
         string line = allLines[i];
+        if (!line.exists()) {
+            i++;
+            continue;
+        }
         parseInst(ctx, line, allLines, i, endLine);
         u32 ca = skipSpaces(line, 0);
         if (strings.startsWith(line[ca..], "switch ")) {
             while (i < endLine) {
-                u32 sa = skipSpaces(allLines[i], 0);
-                if (allLines[i][sa] == ']') break;
+                string sl = allLines[i];
+                if (!sl.exists()) break;
+                u32 sa = skipSpaces(sl, 0);
+                if (sl[sa] == ']') break;
                 i++;
             }
         }
@@ -1400,7 +1409,7 @@ void main() {
     // First pass: globals
     for (u32 l : 0..lineCount) {
         string cur = lines[l];
-        if (cur[0] == '@') {
+        if (cur.exists() && cur[0] == '@') {
             parseGlobal(cur);
         }
     }
