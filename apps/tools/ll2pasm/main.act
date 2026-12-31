@@ -18,17 +18,17 @@ import "github.com/jockm/Particle/lib/std/os";
 import "github.com/jockm/Particle/lib/std/strings";
 
 const u32 MaxName = 96;
-const u32 MaxGlobals = 256;
-const u32 MaxSlots = 512;
-const u32 MaxBlocks = 256;
-const u32 MaxInsts = 1024;
-const u32 MaxPhis = 256;
+const u32 MaxGlobals = 1024;
+const u32 MaxSlots = 2048;
+const u32 MaxBlocks = 512;
+const u32 MaxInsts = 2048;
+const u32 MaxPhis = 1024;
 const u32 MaxArgs = 16;
-const u32 MaxSwitchCases = 64;
-const u32 MaxLines = 2048;
-const u32 MaxLineLen = 512;
-const u32 MaxStructs = 64;
-const u32 MaxFields = 32;
+const u32 MaxSwitchCases = 256;
+const u32 MaxLines = 16384;
+const u32 MaxLineLen = 1024;
+const u32 MaxStructs = 256;
+const u32 MaxFields = 64;
 
 type LineBuf {
     string text[MaxLineLen];
@@ -442,7 +442,10 @@ type GlobalEntry {
     bool isString;
     string strBytes[256];
     u32 strLen;
+    bool isRawArray;
 }
+
+strings.Builder gRawInit;
 
 type FuncCtx {
     string name[MaxName];
@@ -1201,6 +1204,7 @@ void parseGlobal(string line) {
     globals[gidx].initWidth = 4;
     globals[gidx].isString = false;
     globals[gidx].strLen = 0;
+    globals[gidx].isRawArray = false;
 
     u32 szArr[1];
     at = skipTypeAndAttrs(line, at, szArr);
@@ -1210,6 +1214,52 @@ void parseGlobal(string line) {
     if (startsWithAt(line, at, "zeroinitializer")) {
         globals[gidx].isBss = true;
         globals[gidx].bssBytes = sz;
+        return;
+    }
+    if (line[at] == '[') {
+        // Array initializer: [ptr @.str, ptr null, ...] or [i32 1, i32 2, ...]
+        globals[gidx].isRawArray = true;
+        string lbl[MaxName];
+        sanitizeLabel(lbl, globals[gidx].name);
+        gRawInit.put(".align 4\n_g_");
+        gRawInit.put(lbl);
+        gRawInit.put(":\n");
+        at++;
+        while (line[at] != 0 && line[at] != ']') {
+            u32 prev = at;
+            at = skipSpaces(line, at);
+            if (line[at] == ']') break;
+            u32 eszArr[1];
+            at = skipTypeAndAttrs(line, at, eszArr);
+            u32 esz = eszArr[0];
+            if (esz == 0) esz = 4;
+            string vTok[MaxName];
+            at = readOperand(line, at, vTok);
+            if (esz == 1) gRawInit.put("    .byte ");
+            else if (esz == 2) gRawInit.put("    .half ");
+            else gRawInit.put("    .word ");
+            if (vTok[0] == '@') {
+                string tname[MaxName];
+                copyFrom(tname, vTok, 1);
+                string tlbl[MaxName];
+                sanitizeLabel(tlbl, tname);
+                if (startsWithAt(tname, 0, ".str") || isGlobal(tname)) {
+                    gRawInit.put("_g_");
+                }
+                gRawInit.put(tlbl);
+                gRawInit.put("\n");
+            } else if (vTok.equals("null") == 1 || vTok.equals("zeroinitializer") == 1) {
+                gRawInit.put("0\n");
+            } else {
+                s32 vArr[1];
+                _ = parseS32(vTok, vArr);
+                putU32(gRawInit, u32(vArr[0]));
+                gRawInit.put("\n");
+            }
+            at = skipSpaces(line, at);
+            if (line[at] == ',') at++;
+            if (at == prev) at++;
+        }
         return;
     }
     if (line[at] == 'c' && line[at + 1] == '"') {
@@ -2178,11 +2228,12 @@ void copySlice(string dst[], string src, u32 start, u32 end) {
 //   LD R13, R10; <off>; LD32 <dst>, (R13)
 // becomes just the store (plus LD <dst>, <src> when <dst> != <src>).
 void emitPeepholedBody(strings.Builder out, string body) {
-    u32 starts[4096];
-    u32 ends[4096];
+    // Bump peephole line table to match MaxLines
+    u32 starts[16384];
+    u32 ends[16384];
     u32 nLines = 0;
     u32 at = 0;
-    while (body[at] != 0 && nLines < 4096) {
+    while (body[at] != 0 && nLines < 16384) {
         starts[nLines] = at;
         while (body[at] != 0 && body[at] != '\n') at++;
         ends[nLines] = at;
@@ -2376,7 +2427,7 @@ void emitGlobals(strings.Builder out, u32 target) {
     out.put("\n; ---- initialized data ----\n");
     out.put(".align 4\n");
     for (u32 i : 0..globalCount) {
-        if (globals[i].isBss) continue;
+        if (globals[i].isBss || globals[i].isRawArray) continue;
         string lbl[MaxName];
         sanitizeLabel(lbl, globals[i].name);
         out.put(".align 4\n_g_");
@@ -2397,6 +2448,9 @@ void emitGlobals(strings.Builder out, u32 target) {
             out.put("\n");
         }
     }
+    if (gRawInit.length() > 0) {
+        out.put(gRawInit.text);
+    }
 
     if (target == TargetProgram || target == TargetModule ||
         target == TargetLibrary || target == TargetDriver) {
@@ -2404,18 +2458,18 @@ void emitGlobals(strings.Builder out, u32 target) {
     }
 
     out.put("\n; ---- zero-initialized data (BSS) ----\n");
-    out.put(".align 4\n__bss_start:\n");
+    out.put(".align 4\n__bss_start: .reserve 0\n");
     for (u32 i : 0..globalCount) {
         if (!globals[i].isBss) continue;
         string lbl[MaxName];
         sanitizeLabel(lbl, globals[i].name);
-        out.put(".align 4\n_g_");
+        out.put("_g_");
         out.put(lbl);
-        out.put(":\n    .reserve ");
+        out.put(": .reserve ");
         putU32(out, align4(globals[i].bssBytes));
         out.put("\n");
     }
-    out.put(".align 4\n__bss_end:\n");
+    out.put("__bss_end: .reserve 0\n");
 }
 
 // ------------------------------------------------------------------ main

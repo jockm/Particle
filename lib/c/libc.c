@@ -88,23 +88,86 @@ char *strncpy(char *dst, const char *src, size_t n) {
     return dst;
 }
 
-/* Simple 4-byte-aligned bump allocator over a static 4 KiB arena. */
-#define PARTICLE_HEAP_BYTES 4096
+/* First-fit free-list allocator with adjacent-block coalescing. */
+#ifndef PARTICLE_HEAP_BYTES
+#define PARTICLE_HEAP_BYTES 16384
+#endif
+
+typedef struct HeapBlock {
+    size_t size;              /* usable payload bytes (multiple of 4) */
+    int free;                 /* 1 if free, 0 if allocated */
+    struct HeapBlock *next;   /* next block in heap order */
+} HeapBlock;
 
 static unsigned char g_heap[PARTICLE_HEAP_BYTES];
-static size_t g_heap_pos = 0;
+static HeapBlock *g_heap_head = NULL;
+
+static void heap_init(void) {
+    if (g_heap_head != NULL) return;
+    g_heap_head = (HeapBlock *)g_heap;
+    g_heap_head->size = PARTICLE_HEAP_BYTES - sizeof(HeapBlock);
+    g_heap_head->free = 1;
+    g_heap_head->next = NULL;
+}
 
 void *malloc(size_t size) {
+    heap_init();
     size_t aligned = (size + 3u) & ~3u;
     if (aligned == 0) aligned = 4;
-    if (g_heap_pos + aligned > PARTICLE_HEAP_BYTES) {
-        return NULL;
+
+    HeapBlock *cur = g_heap_head;
+    while (cur != NULL) {
+        if (cur->free && cur->size >= aligned) {
+            if (cur->size >= aligned + sizeof(HeapBlock) + 8u) {
+                HeapBlock *rest = (HeapBlock *)((unsigned char *)cur + sizeof(HeapBlock) + aligned);
+                rest->size = cur->size - aligned - sizeof(HeapBlock);
+                rest->free = 1;
+                rest->next = cur->next;
+                cur->size = aligned;
+                cur->next = rest;
+            }
+            cur->free = 0;
+            return (void *)((unsigned char *)cur + sizeof(HeapBlock));
+        }
+        cur = cur->next;
     }
-    void *p = (void *)&g_heap[g_heap_pos];
-    g_heap_pos += aligned;
-    return p;
+    return NULL;
 }
 
 void free(void *ptr) {
-    (void)ptr;
+    if (ptr == NULL) return;
+    HeapBlock *blk = (HeapBlock *)((unsigned char *)ptr - sizeof(HeapBlock));
+    blk->free = 1;
+    /* Coalesce adjacent free blocks */
+    HeapBlock *cur = g_heap_head;
+    while (cur != NULL && cur->next != NULL) {
+        if (cur->free && cur->next->free) {
+            cur->size += sizeof(HeapBlock) + cur->next->size;
+            cur->next = cur->next->next;
+        } else {
+            cur = cur->next;
+        }
+    }
+}
+
+void *calloc(size_t count, size_t size) {
+    size_t total = count * size;
+    void *p = malloc(total);
+    if (p != NULL) memset(p, 0, total);
+    return p;
+}
+
+void *realloc(void *ptr, size_t size) {
+    if (ptr == NULL) return malloc(size);
+    if (size == 0) {
+        free(ptr);
+        return NULL;
+    }
+    HeapBlock *blk = (HeapBlock *)((unsigned char *)ptr - sizeof(HeapBlock));
+    if (blk->size >= size) return ptr;
+    void *np = malloc(size);
+    if (np == NULL) return NULL;
+    memcpy(np, ptr, blk->size);
+    free(ptr);
+    return np;
 }
