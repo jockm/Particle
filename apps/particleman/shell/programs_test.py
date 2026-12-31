@@ -235,8 +235,9 @@ WANT = [
     "> mandel -w 1\n", "worker 2: started", MANDEL,
     "mandel: 32 iterations, 1 worker (rows: 22 here), ", exit_line(0),
     "> mandel\n", "worker 3: started", "worker 4: started", MANDEL,
-    "worker 3: exit 0x00000000", "worker 4: exit 0x00000000",
-    "mandel: 32 iterations, 3 workers (rows: ", exit_line(0),
+    # In any order: mandel doesn't wait for its workers' ends before it says so
+    ("worker 3: exit 0x00000000", "worker 4: exit 0x00000000", "mandel: 32 iterations, 3 workers (rows: "),
+    exit_line(0),
     "> heat -w 1 300\n", "; 1 worker\n", HEAT_LAST, "heat: 300 steps, ", exit_line(0),
     "> heat 300\n", "worker 3: started", "worker 4: started", "; 3 workers\n",
     "  step  <-------------------|-------------------|-------------------  middle\n",
@@ -316,12 +317,15 @@ def check(text, want):
         return False
     pos = 0
     for w in want:
-        at = plain.find(w, pos)
-        if at < 0:
-            print(f"[FAIL] the standard programs: expected, in order: {w!r}")
-            print(plain[pos - 2000 if pos > 2000 else 0:][:6000])
-            return False
-        pos = at + len(w)
+        end = pos
+        for each in w if isinstance(w, tuple) else (w,):    # A tuple's come in any order
+            at = plain.find(each, pos)
+            if at < 0:
+                print(f"[FAIL] the standard programs: expected, in order: {each!r}")
+                print(plain[pos - 2000 if pos > 2000 else 0:][:6000])
+                return False
+            end = max(end, at + len(each))
+        pos = end
     start = plain.find("ParticleMan is up")
     print(plain[start:pos].strip())
     return True

@@ -100,7 +100,9 @@ PmStubOsCall:
 PmStubDispatch:
     BRA     PmStubDispatchBody
 
-; A trap with no handler: R13 is its vector.
+; A trap with no handler: R13 is its vector. The debugger's part goes here too
+; (firmware/particleman/kernel/debugger_part.inc), so its place is fixed.
+.org PmStubTrapExitAt
 PmStubTrapExit:
     LDI     R12, _exitPc                ; The fault's PC (after a TRAP n: the
     ST32    (R12), R14                  ; instruction after it), for the report

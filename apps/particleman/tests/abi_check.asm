@@ -124,6 +124,9 @@
 .if (PmVectorTimer) ^ (4)
     TRAP    15
 .endif
+.if (PmVectorPatch) ^ (4)
+    TRAP    15
+.endif
 .if (PmVectorFirstFree) ^ (5)
     TRAP    15
 .endif
@@ -194,6 +197,9 @@
     TRAP    15
 .endif
 .if (PmNotifyKindTick) ^ (7)
+    TRAP    15
+.endif
+.if (PmNotifyKindPatched) ^ (8)
     TRAP    15
 .endif
 .if (PmMsgCallShift) ^ (0)
@@ -373,6 +379,12 @@
 .if (PmCallDriver) ^ (310)
     TRAP    15
 .endif
+.if (PmCallDebugged) ^ (823)
+    TRAP    15
+.endif
+.if (PmCallDebug) ^ (824)
+    TRAP    15
+.endif
 .if (PmSpawnEndBits) ^ (4)
     TRAP    15
 .endif
@@ -448,6 +460,9 @@
 .if (PmRunWindow) ^ (2)
     TRAP    15
 .endif
+.if (PmRunDebugged) ^ (4)
+    TRAP    15
+.endif
 .if (PmRunJobNew) ^ (8)
     TRAP    15
 .endif
@@ -473,6 +488,81 @@
     TRAP    15
 .endif
 .if (PmUiWait) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugOpWait) ^ (1)
+    TRAP    15
+.endif
+.if (PmDebugOpRead) ^ (2)
+    TRAP    15
+.endif
+.if (PmDebugOpWrite) ^ (3)
+    TRAP    15
+.endif
+.if (PmDebugOpGo) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugOpBreak) ^ (5)
+    TRAP    15
+.endif
+.if (PmDebugStateEndedOffset) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugStateWhyOffset) ^ (4)
+    TRAP    15
+.endif
+.if (PmDebugStatePcOffset) ^ (8)
+    TRAP    15
+.endif
+.if (PmDebugStateBytes) ^ (12)
+    TRAP    15
+.endif
+.if (PmStubTrapExitAt) ^ (520)
+    TRAP    15
+.endif
+.if (PmDebugPartBase) ^ (2304)
+    TRAP    15
+.endif
+.if (PmDebugRegs) ^ (2816)
+    TRAP    15
+.endif
+.if (PmDebugEntryAt) ^ (2880)
+    TRAP    15
+.endif
+.if (PmDebugBuffer) ^ (2944)
+    TRAP    15
+.endif
+.if (PmDebugDataBytes) ^ (512)
+    TRAP    15
+.endif
+.if (PmDebugStackTop) ^ (3840)
+    TRAP    15
+.endif
+.if (PmDebugStepAt) ^ (2308)
+    TRAP    15
+.endif
+.if (PmDebugStop) ^ (41742)
+    TRAP    15
+.endif
+.if (PmDebugBreaks) ^ (3)
+    TRAP    15
+.endif
+.if (PmDebugWhyStart) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugWhyStep) ^ (1)
+    TRAP    15
+.endif
+.if (PmDebugCommandFault) ^ (0)
+    TRAP    15
+.endif
+.if (PmDebugCommandGo) ^ (1)
+    TRAP    15
+.endif
+.if (PmDebugCommandRead) ^ (2)
+    TRAP    15
+.endif
+.if (PmDebugCommandWrite) ^ (3)
     TRAP    15
 .endif
 .if (PmProcFree) ^ (0)

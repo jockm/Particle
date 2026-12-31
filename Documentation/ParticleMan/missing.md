@@ -38,3 +38,12 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | A clock without ThinServer: `os.now` gives 0, and `sleep` fails. | `os` (AT 6.1) | - |
 | Short waits: a wait can take up to 100 ms longer than asked. | contracts.md, `PmCallSleep` | ROADMAP, the per-core timer (410) |
 | `https`. | `fetch` (programs.md) | - |
+
+## Debugging
+
+| Missing | Met in | Covered by |
+|---|---|---|
+| Stopping a program at once, wherever it is: Ctrl-C in `debug` stops it at its next line. An instruction that reads `EPC` would do it. | AT 6b.3 | - |
+| A breakpoint at any address (`break 0xADDRESS`): only where a line starts, as it changes R14. | AT 6b.3 | - |
+| Debugging a program of more than 64 KiB of code, an `mbox` handler, or code with `DI`. | AT 6b.3 | - |
+| Debugging mini programs, drivers and the kernel: they run on core 0. | Road to Action Tools, 8.3 | - |

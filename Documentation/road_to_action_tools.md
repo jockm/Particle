@@ -681,11 +681,16 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 * `debug <program> [args]` at the shell starts the program on one worker, while the debugger runs on another. It also opens a program that has faulted, to look at what is left.
 * It shows the source, from the files beside the program, and has p4db's commands: breakpoints at a line or a function, step by line, step into and out of a function, the call stack, variables, memory and registers.
 * The program keeps the console, or gets a window of its own, so its output and the debugger's don't mix.
-* The program's worker is looked at by its stub, which reads and writes memory and registers when the kernel asks; the kernel gives the debugger calls for that.
+* The program's worker is looked at by a small part that the kernel loads with the program: it reads and writes memory and registers when the kernel asks. The package `lib/particleman/debug` has the kernel's calls for that.
 * It needs two free workers. Mini programs, drivers and the kernel run on core 0, which the debugger needs to keep running, so they aren't debugged this way: psim is the place for them.
 * VS Code debugs a program on the board through the same kernel calls.
 
-**What the hardware allows.** `TRAP` puts its return address in R14, which holds a function's own return address, so a `TRAP` written over an instruction would damage the program it stops. `MBOX` traps keep it in `EPC`, and leave every register alone. So the plan is a breakpoint that is a branch to itself (`FBRA` with 0, two bytes, as short as any instruction): the core waits there, with nothing changed, until core 0's `MBOX` finds it by its `EPC`. It needs no new hardware. A step is a breakpoint on the next instructions. A stop is seen at core 0's next look, not at once, and code with `DI` can't be looked at. A `BREAK` instruction, or stepping and watching memory in hardware, would be better, and would need a new bitstream; the older proposal for Parcore (Proposals/Parcore/11) describes such hardware. To check first: that a worker sees the changed instruction at once on each board (on the Pano, a store drops the line from the instruction cache).
+**How a program is stopped** (AT 6b.3, built 30 December 2026; [kernel.md, 6.7](ParticleMan/kernel.md#67-debugging-a-program)). It needs no new hardware and no new bitstream.
+
+* **A breakpoint** is a `TRAP` in place of an instruction. It puts its address in R14, which holds a function's own return address. In a debug build, R14 isn't in use where a line starts, nor where a function returns to: tried with 170 programs, 400,000 times.
+* **One instruction** (`stepi`): the debugger knows every register of a stopped program. It works out jumps and branches by itself (`lib/particleman/step`). Any other instruction runs with a `JMP Rx, Rx` after it, where Rx is a register that the instruction has nothing to do with, and which gets its own value back. Checked against psim on 960,000 instructions.
+* **A program that runs** is stopped at its next line: breakpoints are put in while it runs.
+* The plan before was a branch to itself, found by its `EPC`. No instruction reads `EPC`, so that couldn't work.
 
 **To decide when each part starts:** the debug section's format; what an optimised program shows (the compiler keeps locals in registers, and moves small functions into their callers); the kernel's calls.
 
@@ -796,7 +801,8 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-771 | (30 December 2026) `all> file`, `all>> file` and `a all\| b` in the shell send a command's output and its messages to the same place. Unix writes `> file 2>&1` |
 | AT-772 | (30 December 2026) What a program run by another prints goes where the other's goes, output and messages, unless it gets files of its own. When the other ends first, the rest goes to the console |
 | AT-773 | (30 December 2026) A program that can be debugged by line is built with `--debug`: with debug information and without optimisations, so each variable has one place. Normal builds don't change |
-| AT-774 | (30 December 2026) The commands of p4db and of `debug` are words with short forms: `step`, `next`, `out`, `continue`, `break qsort.act:12`, `print x`, `locals`, `calls`, `list`. One instruction is `stepi`. Without debug information p4db stays as it was |
+| AT-774 | (30 December 2026) The commands of p4db and of `debug` are words with short forms: `step`, `next`, `out`, `continue`, `break qsort.act:12`, `print x`, `locals`, `calls`, `list`. One instruction is `stepi`. Without debug information p4db stays as it was. (AT 6b.3: in `debug`, `break 0xADDRESS` is only for where a line starts) |
 | AT-775 | (30 December 2026) In ParticleMan, a program that is debugged prints and reads its keys in a window of its own when ThinServer has one. Else, and with `debug --console`, it has the console while it runs, and the debugger while it is stopped |
+| AT-776 | Withdrawn (30 December 2026): whether `debug` can do without `stepi`. It has it, with no change to the hardware |
 
 No questions are open.

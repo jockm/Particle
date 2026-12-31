@@ -146,6 +146,8 @@ u8 cmdBuf[128];
 bool cmdWords = false;                  // It is words, each with its NUL (PmRunWords)
 bool cmdQuiet = false;                  // "not found" isn't printed (PmRunQuiet)
 
+bool cmdDebugged = false;               // Its caller debugs it (PmRunDebugged)
+
 // Each process's console mode (PmConsole values, PM-640): in raw mode
 // Ctrl-C reaches it as a byte
 u32 conMode[20];
@@ -1572,6 +1574,191 @@ void wakeForStop(u32 core) {
         logReader = 0;
         procState[core] = ProcRunning;
         reply(core, logReadHead, 0, abi.PmErrInterrupted, 0);
+    }
+    debugWake(core);
+}
+
+// ---------------------------------------------------------------------------
+// Debugging a program (AT 6b.3; kernel.md, 6.7). A program run with
+// PmRunDebugged has the debugger's part on its worker (debugger_part.inc),
+// and is stopped before its first instruction. While it is stopped, the
+// part's PmCallDebugged waits here for the next command; the process that
+// debugs it gives one with PmCallDebug.
+// ---------------------------------------------------------------------------
+
+asm u32 HwDebugPart();
+asm u32 HwDebugPartBytes();
+asm u32 HwPatched(u32 cores);
+
+u32 dbgBy[20];                          // The process that debugs this one; 0: none
+bool dbgStopped[20];                    // Its part waits for a command...
+u32 dbgHead[20];                        // ...this call of it
+bool dbgBusy[20];                       // It reads or writes its memory, for its debugger
+u32 dbgWhy[20];                         // Why it stopped
+bool dbgEnded[20];                      // It has ended, and its debugger hasn't been told
+u32 dbgPc[20];                          // Where it ended, after a fault
+u32 dbgSent = 0;                        // Those with breakpoints on the way, a bit each
+u32 askHead[20];                        // A process's PmCallDebug that waits
+u32 askOf[20];                          // ...for this program; 0: none
+bool askWait[20];                       // ...to stop or end (PmDebugOpWait)
+
+// The state of program `p`, for its debugger `d`
+void sayState(u32 d, u32 head, u32 p) {
+    for (u32 i : 0..abi.PmDebugStateBytes) replyBytes[i] = 0;
+    if (dbgEnded[p]) {
+        replyWord(abi.PmDebugStateEndedOffset, 1);
+        replyWord(abi.PmDebugStateWhyOffset, procExit[p]);
+        replyWord(abi.PmDebugStatePcOffset, dbgPc[p]);
+        dbgEnded[p] = false;
+        dbgBy[p] = 0;
+    } else {
+        replyWord(abi.PmDebugStateWhyOffset, dbgWhy[p]);
+    }
+    reply(d, head, abi.PmDebugStateBytes, 0, abi.PmDebugStateBytes);
+}
+
+// PmCallDebugged from the part on worker `core`: `bytes` of answer in reqWords
+void serveDebugged(u32 core, u32 head, u32 bytes) {
+    u32 d = dbgBy[core];
+    if (stopAsked[core] != 0) {
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+        return;
+    }
+    if (d == 0) {
+        // A fault of a program that nobody debugs (any more)
+        for (u32 i : 0..12) replyBytes[i] = 0;
+        reply(core, head, 12, 0, 12);
+        return;
+    }
+    procState[core] = ProcWaitingForOs;
+    dbgStopped[core] = true;
+    dbgHead[core] = head;
+    bool answers = dbgBusy[core];
+    dbgBusy[core] = false;
+    if (!answers) dbgWhy[core] = reqWords[0];
+    if (askOf[d] != core || askWait[d] == answers) return;
+    askOf[d] = 0;
+    procState[d] = ProcRunning;
+    if (!answers) {
+        sayState(d, askHead[d], core);
+        return;
+    }
+    if (bytes > abi.PmDebugDataBytes) bytes = abi.PmDebugDataBytes;
+    for (u32 i : 0..bytes) replyBytes[i] = reqByte(i);
+    reply(d, askHead[d], bytes, 0, bytes);
+}
+
+// PmCallDebug from process `d`: `bytes` in reqWords
+void serveDebug(u32 d, u32 head, u32 bytes) {
+    u32 op = reqWords[0];
+    u32 p = reqWords[1];
+    if (bytes < 8 || !isWorker(p) || dbgBy[p] != d) {
+        reply(d, head, 0, abi.PmErrBadArgument, 0);
+        return;
+    }
+    if (op == abi.PmDebugOpWait) {
+        if (dbgEnded[p] || (dbgStopped[p] && !dbgBusy[p])) {
+            sayState(d, head, p);
+        } else if (stopAsked[d] != 0) {
+            reply(d, head, 0, abi.PmErrInterrupted, 0);
+        } else {
+            ask(d, head, p, true);
+        }
+        return;
+    }
+    if (dbgEnded[p]) {
+        reply(d, head, 0, abi.PmErrNotRunning, 0);
+        return;
+    }
+    u32 n = reqWords[2];
+    if (op == abi.PmDebugOpBreak && !dbgStopped[p] && n > 0 && n <= abi.PmDebugBreaks && bytes >= 12 + n * 4) {
+        dbgSent = dbgSent & ~HwPatched(0xFFFFFFFF);
+        if ((dbgSent & (1 << p)) != 0) {
+            reply(d, head, 0, 0, 0);
+            return;
+        }
+        dbgSent = dbgSent | (1 << p);
+        for (u32 i : 0..n) {
+            u32 at = reqWords[3 + i] & 0xFFFFFFFE;
+            if (i + 1 == n) at = at | 1;
+            HwMbox(at, p | (abi.PmVectorPatch << 8));
+        }
+        reply(d, head, n, 0, 0);
+        return;
+    }
+    // A command for its part: the address, the bytes, and those to write
+    u32 command = 0;
+    u32 count = 0;
+    if (op == abi.PmDebugOpGo && bytes >= 12) {
+        command = abi.PmDebugCommandGo;
+    } else if (bytes >= 16) {
+        count = reqWords[3];
+        if (op == abi.PmDebugOpRead) command = abi.PmDebugCommandRead;
+        if (op == abi.PmDebugOpWrite && bytes >= 16 + count) command = abi.PmDebugCommandWrite;
+    }
+    if (command == 0 || count > abi.PmDebugDataBytes || !dbgStopped[p] || dbgBusy[p]) {
+        reply(d, head, 0, abi.PmErrBadArgument, 0);
+        return;
+    }
+    replyWord(0, command);
+    replyWord(4, n);
+    replyWord(8, count);
+    u32 size = 12;
+    if (command == abi.PmDebugCommandWrite) {
+        for (u32 i : 0..count) replyBytes[12 + i] = reqByte(16 + i);
+        size = 12 + count;
+    }
+    dbgStopped[p] = false;
+    dbgBusy[p] = command != abi.PmDebugCommandGo;
+    procState[p] = ProcRunning;
+    if (dbgBusy[p]) ask(d, head, p, false);
+    reply(p, dbgHead[p], size, 0, size);
+    if (command == abi.PmDebugCommandGo) reply(d, head, 0, 0, 0);
+}
+
+void ask(u32 d, u32 head, u32 p, bool wait) {
+    procState[d] = ProcWaitingForOs;
+    askHead[d] = head;
+    askOf[d] = p;
+    askWait[d] = wait;
+}
+
+// Process `core` is asked to stop: what it waits in for debugging ends, on
+// either side
+void debugWake(u32 core) {
+    if (askOf[core] != 0) {
+        askOf[core] = 0;
+        procState[core] = ProcRunning;
+        reply(core, askHead[core], 0, abi.PmErrInterrupted, 0);
+    }
+    if (dbgStopped[core]) {
+        dbgStopped[core] = false;
+        procState[core] = ProcRunning;
+        reply(core, dbgHead[core], 0, abi.PmErrInterrupted, 0);
+    }
+}
+
+// Process `core` has ended: its debugger is told, and what it debugs is
+// stopped
+void debugEnded(u32 core) {
+    askOf[core] = 0;
+    dbgStopped[core] = false;
+    dbgBusy[core] = false;
+    u32 d = dbgBy[core];
+    if (d != 0) {
+        dbgEnded[core] = true;
+        if (askOf[d] == core) {
+            askOf[d] = 0;
+            procState[d] = ProcRunning;
+            if (askWait[d]) sayState(d, askHead[d], core);
+            else reply(d, askHead[d], 0, abi.PmErrNotRunning, 0);
+        }
+    }
+    for (u32 p : FirstWorker..lastWorker + 1) {
+        if (dbgBy[p] != core) continue;
+        dbgBy[p] = 0;
+        if (dbgEnded[p]) dbgEnded[p] = false;
+        else kill(p, false);
     }
 }
 
@@ -3387,9 +3574,11 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         }
         cmdWords = (a2 & abi.PmRunWords) != 0;
         cmdQuiet = (a2 & abi.PmRunQuiet) != 0;
+        cmdDebugged = (a2 & abi.PmRunDebugged) != 0;
         (u32 target, u32 err) = runCommand(n, core, (a2 & abi.PmRunBackground) != 0 || win);
         cmdWords = false;
         cmdQuiet = false;
+        cmdDebugged = false;
         if (err == abi.DeviceErrNone) {
             if (give != 0) moveSlot(core, give, target, InSlot);
             if (take != 0) moveSlot(core, take, target, OutSlot);
@@ -3533,6 +3722,10 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             waitHeader[core] = head;
             waitTarget[core] = a2;
         }
+    } else if (call == abi.PmCallDebugged) {
+        serveDebugged(core, head, a2);
+    } else if (call == abi.PmCallDebug) {
+        serveDebug(core, head, a2);
     } else if (call == abi.PmCallPipe) {
         servePipe(core, head);
     } else if (call == abi.PmCallSleep) {
@@ -3853,6 +4046,7 @@ void ended(u32 core, u32 status) {
     uiWaiting[core] = false;
     sleepTicks[core] = 0;
     if (logReader == core) logReader = 0;
+    debugEnded(core);
     windowEnded(core, status);
     if (shellWanted && core == shellPid) shellEnded();
     monitorEnded(core);
@@ -3891,6 +4085,7 @@ void serveExit(u32 core, u32 notify) {
     if (isFault(status)) findFault(core, status & 15, pc);
     procState[core] = ProcFree;
     stopAsked[core] = 0;
+    dbgPc[core] = pc;
     ended(core, status);
     conMode[core] = abi.PmConsoleNormal;
     running = running - 1;
@@ -4375,7 +4570,8 @@ bool mapName(u32 n, u32 p) {
 // The first free worker, or 0
 u32 freeWorker() {
     for (u32 core : FirstWorker..lastWorker + 1) {
-        if (procState[core] == ProcFree) return core;
+        // One whose debugger hasn't seen its program's end waits for that
+        if (procState[core] == ProcFree && !dbgEnded[core]) return core;
     }
     return 0;
 }
@@ -5034,6 +5230,11 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
         loadFailed("not a program or a mini program");
         return (0, abi.PmErrBadImage);
     }
+    if (module && cmdDebugged) {
+        // Core 0's own programs can't be stopped: it must go on
+        thinsrv.close(dh);
+        return (0, abi.PmErrBadArgument);
+    }
     if (startingMonitor && kind != abi.PmKindMonitor) {
         thinsrv.close(dh);
         loadFailed("not a monitor");
@@ -5086,7 +5287,15 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
         thinsrv.close(dh);
         return (0, abi.PmErrBadImage);
     }
-    bool more = libs > 0 || progSlots > 0;
+    bool more = libs > 0 || progSlots > 0 || cmdDebugged;
+    dbgBy[core] = 0;
+    dbgPc[core] = 0;
+    u32 start = entry;
+    if (cmdDebugged) {
+        // The debugger's part is started, and has the program's entry
+        dbgBy[core] = parent;
+        start = abi.PmDebugPartBase;
+    }
 
     procState[core] = ProcLoading;
     configWorkers(0, core);
@@ -5127,17 +5336,22 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
     thinsrv.close(dh);
     keepLibs(core);
     if (more) {
-        // The libraries, the program's import slots, then the heap's start
+        // The debugger's part, the libraries, the program's import slots, then
+        // the heap's start
         u32 total = size;
+        if (cmdDebugged) {
+            sendSegment(core, head, abi.PmDebugPartBase, HwDebugPart(), HwDebugPartBytes(), 0, start, 0, true);
+            sendSegment(core, head, abi.PmDebugEntryAt, 0, 4, 0, start, entry, true);
+        }
         for (u32 i : 0..libs) {
-            sendSegment(core, head, libAt[i], libMem[i], libSize[i], libBss[i], entry, 0, true);
+            sendSegment(core, head, libAt[i], libMem[i], libSize[i], libBss[i], start, 0, true);
             total = total + libSize[i];
         }
         for (u32 i : 0..progSlots) {
-            sendSegment(core, head, progSlotAt[i], 0, 4, 0, entry, progSlotIs[i], true);
+            sendSegment(core, head, progSlotAt[i], 0, 4, 0, start, progSlotIs[i], true);
         }
         sendSegment(core, head, abi.PmStubZeroPageBase + abi.PmStubZpHeapStartOffset, 0, 4, 0,
-                    entry, libNext, false);
+                    start, libNext, false);
         freeLibs();
         started(core, total);
         return (core, abi.DeviceErrNone);
@@ -6365,7 +6579,8 @@ bool needsServer(u32 p, u32 call, u32 a2, u32 a3) {
              call == abi.PmCallGetDir || call == abi.PmCallSystem || call == abi.PmCallPipe ||
              call == abi.PmCallWait || call == abi.PmCallConsoleMode || call == abi.PmCallSleep ||
              call == abi.PmCallLogRead || call == abi.PmCallYield || call == abi.PmCallStopClear ||
-             call == abi.PmCallProcesses || call == abi.PmCallForeground);
+             call == abi.PmCallProcesses || call == abi.PmCallForeground ||
+             call == abi.PmCallDebugged || call == abi.PmCallDebug);
 }
 
 // Keeps worker `core`'s call for later; its `kept` words are in reqWords

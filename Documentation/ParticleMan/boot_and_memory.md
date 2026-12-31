@@ -87,7 +87,7 @@ Particle is byte-addressed; the vector table is at `0x0100` and the zero page be
 | `0x0028`–`0x00F3` | The program's zero page (`fast` globals) |
 | `0x00F4`–`0x00FF` | Trap words, as today |
 | `0x0100`–`0x01FF` | Vectors: owned by the stub |
-| `0x0200`–`0x0FFF` | The worker stub: loader, relocator, `trap 1` bridge, fault reporter, the program's trap-handler table |
+| `0x0200`–`0x0FFF` | The worker stub: loader, relocator, `trap 1` bridge, fault reporter, the program's trap-handler table. From `0x0900` to `0x0EFF`, when a program is debugged: the debugger's part, its registers, buffer and stack ([kernel.md, 6.7](kernel.md#67-debugging-a-program)) |
 | `0x1000` up | The program image, then its BSS, then the libraries it imports, then the heap |
 | top of memory, down | The stack |
 

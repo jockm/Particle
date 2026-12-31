@@ -1,0 +1,311 @@
+// lib/particleman/debug/debug.act
+// Debugging a program on another worker (AT 6b.3; kernel.md, 6.7): stop it,
+// look at it, change it and let it go on. The debugger program `debug` is made
+// of this.
+//
+//   (debug.Program p, Err e) = debug.run("qsort 100", 0);
+//   e = p.wait();                   it is stopped before its first instruction
+//   e = p.addBreak(0x1234);
+//   e = p.go();
+//   e = p.wait();                   at the breakpoint, or it has ended
+//
+// Its registers are in `regs` while it is stopped, and `pc` is where it is. A
+// change to them holds from the next go() or step().
+//
+// A breakpoint is a TRAP in place of an instruction, which puts its address in
+// R14. So it may only be where the program doesn't need its R14: in a program
+// built with --debug, where a line starts, and where a function returns to.
+package debug;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/step";
+import "github.com/jockm/Particle/lib/std/os";
+
+pub const u32 MaxBreaks = 32;
+
+pub enum State : u8 { RUNNING, STOPPED, ENDED }
+
+// Why it is stopped
+pub enum Why : u8 {
+    START,              // It hasn't run yet
+    BREAK,              // At a breakpoint
+    STEP,               // After a step
+    FAULT               // A fault: `vector`, 14 or 15
+}
+
+pub type Program {
+    pub u32 id;                 // Its process
+    pub State state;
+    pub Why why;
+    pub u32 vector;
+    pub u32 status;             // Once it has ended: its exit status
+    pub u32 pc;
+    pub u32 regs[16];
+    u32 breakAt[32];
+    u32 breakWas[32];           // The halfwords that are there
+    u32 breaks;
+    bool isIn;                  // The breakpoints are in the program
+    u32 ask[4];
+}
+
+(u32, Err) call(u8 buf[], u32 bytes) {
+    (u32 r, u32 e) = osCall(abi.PmCallDebug, bytes, buf, buf.len);
+    return (r, os.fromCode(e));
+}
+
+u32 wordAt(u8 b[], u32 at) {
+    return u32(b[at]) | u32(b[at + 1]) << 8 | u32(b[at + 2]) << 16 | u32(b[at + 3]) << 24;
+}
+
+void setWord(u8 b[], u32 at, u32 v) {
+    for (u32 i : 0..4) b[at + i] = u8(v >> (i * 8));
+}
+
+Err notStopped() { return os.BadArgument.make(code: abi.PmErrBadArgument); }
+
+// Runs `command` as particleman.run does, to be debugged: wait() says when it
+// is there, stopped before its first instruction
+pub (Program, Err) run(string command, u32 flags) {
+    Program p = Program.create();
+    (u32 id, u32 e) = osCall(abi.PmCallRun, flags | abi.PmRunDebugged, command, command.len);
+    p.id = id;
+    return (p, os.fromCode(e));
+}
+
+// Waits until the program stops or ends. os.Interrupted when this program is
+// asked to stop meanwhile: the other one runs on.
+pub Err Program.wait() {
+    if (this.state != RUNNING) return Err.none;
+    u8 b[64];
+    setWord(b, 0, abi.PmDebugOpWait);
+    setWord(b, 4, this.id);
+    (_, Err e) = call(b, 8);
+    if (e.failed()) return e;
+    u32 why = wordAt(b, abi.PmDebugStateWhyOffset);
+    if (wordAt(b, abi.PmDebugStateEndedOffset) != 0) {
+        this.state = ENDED;
+        this.status = why;
+        this.pc = wordAt(b, abi.PmDebugStatePcOffset);
+        return Err.none;
+    }
+    this.state = STOPPED;
+    e = this.read(abi.PmDebugRegs, b);
+    if (e.failed()) return e;
+    for (u32 i : 1..16) this.regs[i] = wordAt(b, i * 4);
+    this.regs[0] = 0;
+    this.why = FAULT;
+    this.vector = why;
+    this.pc = this.regs[14];
+    if (why == abi.PmDebugWhyStart) {
+        this.why = START;
+        e = this.read(abi.PmDebugEntryAt, b[..4]);
+        if (e.failed()) return e;
+        this.pc = wordAt(b, 0);
+    } else if (why == abi.PmDebugWhyStep) {
+        this.why = STEP;                        // step() knows where
+    } else if (why == abi.PmVectorMisaligned && this.isIn && this.breakNumber(this.pc - 2) < this.breaks) {
+        this.why = BREAK;
+        this.pc -= 2;
+    }
+    return this.breaksOut();
+}
+
+// Its memory from `at` on, into all of `to`. It has to be stopped.
+pub Err Program.read(u32 at, u8 to[]) {
+    if (this.state != STOPPED) return notStopped();
+    u8 b[512];
+    u32 done = 0;
+    while (done < to.len) {
+        u32 n = to.len - done;
+        if (n > abi.PmDebugDataBytes) n = abi.PmDebugDataBytes;
+        setWord(b, 0, abi.PmDebugOpRead);
+        setWord(b, 4, this.id);
+        setWord(b, 8, at + done);
+        setWord(b, 12, n);
+        (_, Err e) = call(b, 16);
+        if (e.failed()) return e;
+        for (u32 i : 0..n) to[done + i] = b[i];
+        done += n;
+    }
+    return Err.none;
+}
+
+// Writes all of `from` to its memory at `at`. It has to be stopped.
+pub Err Program.write(u32 at, u8 from[]) {
+    if (this.state != STOPPED) return notStopped();
+    u8 b[272];
+    u32 done = 0;
+    while (done < from.len) {
+        u32 n = from.len - done;
+        if (n > 256) n = 256;
+        setWord(b, 0, abi.PmDebugOpWrite);
+        setWord(b, 4, this.id);
+        setWord(b, 8, at + done);
+        setWord(b, 12, n);
+        for (u32 i : 0..n) b[16 + i] = from[done + i];
+        (_, Err e) = call(b, 16 + n);
+        if (e.failed()) return e;
+        done += n;
+    }
+    return Err.none;
+}
+
+(u32, Err) Program.half(u32 at) {
+    u8 b[2];
+    Err e = this.read(at, b);
+    return (u32(b[0]) | u32(b[1]) << 8, e);
+}
+
+Err Program.setHalf(u32 at, u32 v) {
+    u8 b[2];
+    b[0] = u8(v);
+    b[1] = u8(v >> 8);
+    return this.write(at, b);
+}
+
+// ------------------------------------------------------------ breakpoints
+
+u32 Program.breakNumber(u32 at) {
+    for (u32 i : 0..this.breaks) {
+        if (this.breakAt[i] == at) return i;
+    }
+    return this.breaks;
+}
+
+// A breakpoint at `at`, where R14 isn't needed (above)
+pub Err Program.addBreak(u32 at) {
+    if (this.breakNumber(at) < this.breaks) return Err.none;
+    if (this.breaks == MaxBreaks || at % 2 != 0) return notStopped();
+    this.breakAt[this.breaks] = at;
+    this.breaks++;
+    return Err.none;
+}
+
+pub void Program.removeBreak(u32 at) {
+    u32 i = this.breakNumber(at);
+    if (i == this.breaks) return;
+    this.breaks--;
+    this.breakAt[i] = this.breakAt[this.breaks];
+    this.breakWas[i] = this.breakWas[this.breaks];
+}
+
+// The breakpoints are in the program only while it runs, so its memory reads
+// as it was built
+Err Program.breaksIn() {
+    this.isIn = true;
+    for (u32 i : 0..this.breaks) {
+        (u32 was, Err e) = this.half(this.breakAt[i]);
+        if (e.ok()) e = this.setHalf(this.breakAt[i], abi.PmDebugStop);
+        if (e.failed()) return e;
+        this.breakWas[i] = was;
+    }
+    return Err.none;
+}
+
+Err Program.breaksOut() {
+    if (!this.isIn) return Err.none;
+    this.isIn = false;
+    for (u32 i : 0..this.breaks) {
+        Err e = this.setHalf(this.breakAt[i], this.breakWas[i]);
+        if (e.failed()) return e;
+    }
+    return Err.none;
+}
+
+// Puts breakpoints in the program while it runs, at the `at`s: true when they
+// are there, false when it has to be asked again. What was there is the
+// caller's to keep, and to put back (write).
+pub (bool, Err) Program.breakRunning(u32 at[]) {
+    if (this.state != RUNNING || at.len > abi.PmDebugBreaks) return (false, notStopped());
+    u8 b[24];
+    setWord(b, 0, abi.PmDebugOpBreak);
+    setWord(b, 4, this.id);
+    setWord(b, 8, at.len);
+    for (u32 i : 0..at.len) setWord(b, 12 + i * 4, at[i]);
+    (u32 n, Err e) = call(b, 12 + at.len * 4);
+    return (n != 0, e);
+}
+
+// ------------------------------------------------------------- going on
+
+// Lets it run from `pc`, with the registers in `regs`
+Err Program.release() {
+    // The part's last branch reaches 64 KiB
+    if (this.pc >= abi.PmDebugPartBase + 0x10000) return os.Unsupported.make(code: abi.PmErrBadArgument);
+    u8 b[60];
+    for (u32 i : 0..15) setWord(b, i * 4, this.regs[i + 1]);
+    Err e = this.write(abi.PmDebugRegs + 4, b);
+    if (e.failed()) return e;
+    setWord(b, 0, abi.PmDebugOpGo);
+    setWord(b, 4, this.id);
+    setWord(b, 8, this.pc);
+    (_, e) = call(b, 12);
+    if (e.ok()) this.state = RUNNING;
+    return e;
+}
+
+// Asks it to stop for good, as kill does; wait() sees its end
+pub Err Program.kill() {
+    if (this.state == ENDED) return Err.none;
+    (_, u32 e) = osCall(abi.PmCallKill, this.id, 0, 0);
+    if (e == 0) this.state = RUNNING;
+    return os.fromCode(e);
+}
+
+// Lets it go on, until a breakpoint, a fault or its end (wait)
+pub Err Program.go() {
+    if (this.state != STOPPED) return notStopped();
+    if (this.breakNumber(this.pc) < this.breaks) {
+        // Past the breakpoint it is at
+        Err e = this.step();
+        if (e.failed() || this.state == ENDED || this.why == FAULT) return e;
+    }
+    Err e = this.breaksIn();
+    if (e.failed()) return e;
+    return this.release();
+}
+
+// Runs one instruction, and waits for it. os.Unsupported for one that can't
+// be stepped (step.CANNOT).
+pub Err Program.step() {
+    if (this.state != STOPPED) return notStopped();
+    u8 b[4];
+    Err e = this.read(this.pc, b);
+    if (e.failed()) return e;
+    u32 word = wordAt(b, 0);
+    step.Step s;
+    step.after(this.pc, word & 0xFFFF, word >> 16, this.regs, s);
+    if (s.how == step.CANNOT) return os.Unsupported.make(code: abi.PmErrBadArgument);
+    if (s.how == step.JUMP) {
+        this.regs[s.link] = s.linked;
+        this.regs[0] = 0;
+        this.pc = s.next;
+        this.why = STEP;
+        return Err.none;
+    }
+    u32 r14 = this.regs[14];
+    u32 kept = this.regs[s.link];
+    (u32 was, Err e2) = this.half(s.next);
+    if (e2.failed()) return e2;
+    if (s.how == step.TRAP) {
+        e = this.setHalf(s.next, abi.PmDebugStop);
+    } else {
+        e = this.setHalf(s.next, step.stopFor(s.link));
+        this.regs[s.link] = abi.PmDebugStepAt;
+    }
+    if (e.ok()) e = this.release();
+    if (e.ok()) e = this.wait();
+    if (e.failed() || this.state == ENDED) return e;
+    e = this.setHalf(s.next, was);
+    if (s.how == step.RUN) {
+        this.regs[s.link] = kept;
+        // A fault puts its own address in R14, and the instruction hasn't run
+        if (this.why == FAULT) this.regs[14] = r14;
+        else this.pc = s.next;
+    } else if (this.why == FAULT && this.vector == abi.PmVectorMisaligned && this.pc == s.next + 2) {
+        this.why = STEP;
+        this.regs[14] = s.linked;
+        this.pc = s.next;
+    }
+    return e;
+}

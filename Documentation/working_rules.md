@@ -68,4 +68,5 @@ Each line numbers its own questions. The speed line uses plain numbers, continui
 - The merge into `main` is one line with its own message and the push: `git merge --no-ff particleman -m "Merge particleman: ..." && git push` (29 December 2026).
 - After handing over work with tests to run, write no new code, and nothing into the user's folder, until the user has reported the results of that run (29 December 2026). A run takes 20 minutes or more, and new files change what it tests. Answering questions and planning in the chat are fine.
 - A hand-back asks only for the tests that its change can affect: `test-particleman` when ParticleMan's own code, or what the compiler makes of it, has changed (29 December 2026).
+- Tests are given as one `./runtest TARGET TARGET ...` command, never as `make` commands joined with `&&`: it prints one line for each target that passes, and the whole output only of one that fails (30 December 2026).
 - The user runs a hand-back's commands in the order they are written: the commit comes before the tests. So anything that must wait for the tests, such as the merge into `main`, stands after them.
