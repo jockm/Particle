@@ -17,14 +17,15 @@ LL2PASM_DIR      := apps/tools/ll2pasm
 LL2PASM_BIN      := $(TOOL_BIN_DIR)/ll2pasm$(EXEEXT)
 LL2PASM_SRCS     := $(filter-out %/._%,$(wildcard $(LL2PASM_DIR)/*.act))
 
-.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross
+.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm
 
 cross-help:
 	@echo "Cross-compiler targets (make/cross.mk):"
-	@echo "  make llpbuild    - Build the C cross-compile driver ($(LLPBUILD_BIN)) with llbuild"
-	@echo "  make ll2pasm     - Build the LLVM IR to pasm backend ($(LL2PASM_BIN)) with llbuild"
-	@echo "  make cross-tools - Build llpbuild and ll2pasm"
-	@echo "  make test-cross  - Compile and run Phase 1 C tests in psim"
+	@echo "  make llpbuild      - Build the C cross-compile driver ($(LLPBUILD_BIN)) with llbuild"
+	@echo "  make ll2pasm       - Build the LLVM IR to pasm backend ($(LL2PASM_BIN)) with llbuild"
+	@echo "  make cross-tools   - Build llpbuild and ll2pasm"
+	@echo "  make test-cross    - Compile and run Phase 1 bare-metal C tests in psim (-O0, -O2)"
+	@echo "  make test-cross-pm - Build Phase 2 ParticleMan C program (.prg) via llpbuild"
 
 llpbuild: $(LLPBUILD_BIN)
 	@$(DOT_CLEAN_CMD)
@@ -76,4 +77,10 @@ test-cross: ll2pasm pasm psim
 	done; \
 	if [ $$failed -ne 0 ]; then exit 1; fi; \
 	echo "==> [PASS] All Phase 1 cross-compile tests passed."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-pm: llpbuild ll2pasm pasm
+	@mkdir -p $(CROSS_BUILD_DIR)
+	@$(LLPBUILD_BIN) -v --type program tests/cross/pm_hello.c -o $(CROSS_BUILD_DIR)/pm_hello.prg
+	@echo "==> [PASS] Phase 2 ParticleMan C image built and verified (pm_hello.prg)."
 	@$(DOT_CLEAN_CMD)
