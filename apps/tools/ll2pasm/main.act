@@ -1065,6 +1065,15 @@ bool parseDecimalF32Bits(string op, u32 outBits[]) {
 }
 
 bool parseFloat32Bits(string op, u32 outBits[]) {
+    if (op[0] == 'f' && op[1] == '0' && (op[2] == 'x' || op[2] == 'X')) {
+        string stripped[MaxName];
+        copyFrom(stripped, op, 1);
+        u64 db[1];
+        if (parseHex64(stripped, db)) {
+            outBits[0] = doubleBitsToFloat32Bits(db[0]);
+            return true;
+        }
+    }
     if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) {
         u64 db[1];
         if (parseHex64(op, db)) {
@@ -1106,9 +1115,12 @@ bool parseDoubleLiteral(string op, u32 outLo[], u32 outHi[]) {
     if (op.equals("1.000000e+01") == 1 || op.equals("10.0") == 1) {
         outLo[0] = 0; outHi[0] = 0x40240000; return true;
     }
-    if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) {
+    u32 hexStart = 0;
+    if (op[0] == 'f' && op[1] == '0' && (op[2] == 'x' || op[2] == 'X')) hexStart = 3;
+    else if (op[0] == '0' && (op[1] == 'x' || op[1] == 'X')) hexStart = 2;
+    if (hexStart != 0) {
         u64 val = 0;
-        u32 i = 2;
+        u32 i = hexStart;
         while (op[i] != 0) {
             u8 c = op[i];
             u64 d = 0;

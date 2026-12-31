@@ -163,9 +163,9 @@ test-cross-printf: ll2pasm pasm psim
 	@sed 's/@\.str/@.lc_str/g' $(CROSS_BUILD_DIR)/libc_pm.ll >> $(CROSS_BUILD_DIR)/printf_combined.ll
 	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/printf_combined.ll -o $(CROSS_BUILD_DIR)/printf_test.asm --type program
 	@$(PASM_BIN) $(CROSS_BUILD_DIR)/printf_test.asm -I . -o $(CROSS_BUILD_DIR)/printf_test.raw.bin
-	@$(PYTHON) $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/printf_test.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/printf_test.prg
-	@$(PYTHON) $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/printf_test.prg
-	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/printf_test.prg
+	@"$(PYTHON)" $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/printf_test.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/printf_test.prg
+	@"$(PYTHON)" $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/printf_test.prg
+	@"$(PYTHON)" $(PM_IMAGE) check $(CROSS_BUILD_DIR)/printf_test.prg
 	@$(PASM_BIN) $(PM_STUB_SRC) -I . -o $(PM_STUB_BIN)
 	@out=$$($(PSIM) --no-exit-on-reset --load "$(CROSS_BUILD_DIR)/printf_test.prg@$(PM_PROGRAM_BASE)" $(PM_STUB_BIN) 2>&1); rc=$$?; \
 	if [ $$rc -ne 0 ] || ! echo "$$out" | grep -q "exit 0x00000000"; then \
@@ -180,8 +180,8 @@ test-cross-pic: ll2pasm pasm psim
 	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/mod_test.ll -o $(CROSS_BUILD_DIR)/mod_test.asm --type module
 	@$(PASM_BIN) $(CROSS_BUILD_DIR)/mod_test.asm -I . -D PM_MOD_BASE=$(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/mod_test.a.bin
 	@$(PASM_BIN) $(CROSS_BUILD_DIR)/mod_test.asm -I . -D PM_MOD_BASE=$(PM_MODULE_BASE_B) -o $(CROSS_BUILD_DIR)/mod_test.b.bin
-	@$(PYTHON) $(PM_IMAGE) link $(CROSS_BUILD_DIR)/mod_test.a.bin $(CROSS_BUILD_DIR)/mod_test.b.bin --bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(CROSS_BUILD_DIR)/mod_test.mod
-	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/mod_test.mod
+	@"$(PYTHON)" $(PM_IMAGE) link $(CROSS_BUILD_DIR)/mod_test.a.bin $(CROSS_BUILD_DIR)/mod_test.b.bin --bases $(PM_PROGRAM_BASE) $(PM_MODULE_BASE_B) -o $(CROSS_BUILD_DIR)/mod_test.mod
+	@"$(PYTHON)" $(PM_IMAGE) check $(CROSS_BUILD_DIR)/mod_test.mod
 	@for addr in $(PM_MODULE_AT); do \
 		placed="$(CROSS_BUILD_DIR)/mod_test_$$addr.bin"; \
 		host="$(CROSS_BUILD_DIR)/mod_host_$$addr.bin"; \
@@ -263,9 +263,9 @@ test-cross-basic: ll2pasm pasm psim
 	@sed 's/@\.str/@.bs_str/g; s/@__const\./@.bs_c_/g' $(CROSS_BUILD_DIR)/basic_stdio.ll >> $(CROSS_BUILD_DIR)/basic_combined.ll
 	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/basic_combined.ll -o $(CROSS_BUILD_DIR)/basic.asm --type program
 	@$(PASM_BIN) $(CROSS_BUILD_DIR)/basic.asm -I . -I lib -o $(CROSS_BUILD_DIR)/basic.raw.bin
-	@$(PYTHON) $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/basic.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/basic.prg
-	@$(PYTHON) $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/basic.prg
-	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/basic.prg
+	@"$(PYTHON)" $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/basic.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/basic.prg
+	@"$(PYTHON)" $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/basic.prg
+	@"$(PYTHON)" $(PM_IMAGE) check $(CROSS_BUILD_DIR)/basic.prg
 	@out=$$($(PSIM) --no-exit-on-reset --mem-size 8388608 --load $(CROSS_BUILD_DIR)/basic.prg@$(PM_PROGRAM_BASE) $(PM_STUB_BIN) --max-cycles 20000000 2>&1); rc=$$?; \
 	if [ $$rc -eq 0 ] && echo "$$out" | grep -q "exit 0x00000000"; then \
 		echo "  [PASS] basic.prg ran SUM=55 program (exit 0x00000000)"; \
@@ -315,12 +315,12 @@ test-cross-awk: ll2pasm pasm psim
 	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/libm_f32.c -o $(AWK_GEN_DIR)/rt_libm.ll
 	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/stdio_pm.c -o $(AWK_GEN_DIR)/rt_stdio.ll
 	@rm -f $(AWK_GEN_DIR)/main.ll
-	@$(PYTHON) -c 'import glob; out = []; [out.append(open(p).read().replace("@.str", f"@.ak{i}_str").replace("@__const.", f"@.ak{i}_c_")) for i, p in enumerate(sorted(glob.glob("$(AWK_GEN_DIR)/*.ll")))]; open("$(CROSS_BUILD_DIR)/awk_combined.ll", "w").write("\n".join(out))'
+	@"$(PYTHON)" -c 'import glob; out = []; [out.append(open(p).read().replace("@.str", f"@.ak{i}_str").replace("@__const.", f"@.ak{i}_c_")) for i, p in enumerate(sorted(glob.glob("$(AWK_GEN_DIR)/*.ll")))]; open("$(CROSS_BUILD_DIR)/awk_combined.ll", "w").write("\n".join(out))'
 	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/awk_combined.ll -o $(CROSS_BUILD_DIR)/awk.asm --type program --f64
 	@$(PASM_BIN) $(CROSS_BUILD_DIR)/awk.asm -I . -I lib -o $(CROSS_BUILD_DIR)/awk.raw.bin
-	@$(PYTHON) $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/awk.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/awk.prg
-	@$(PYTHON) $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/awk.prg
-	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/awk.prg
+	@"$(PYTHON)" $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/awk.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/awk.prg
+	@"$(PYTHON)" $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/awk.prg
+	@"$(PYTHON)" $(PM_IMAGE) check $(CROSS_BUILD_DIR)/awk.prg
 	@out=$$($(PSIM) --no-exit-on-reset --mem-size 8388608 --load $(CROSS_BUILD_DIR)/awk.prg@$(PM_PROGRAM_BASE) $(PM_STUB_BIN) --max-cycles 20000000 2>&1); rc=$$?; \
 	if [ $$rc -eq 0 ] && echo "$$out" | grep -q "exit 0x00000037"; then \
 		echo "  [PASS] awk.prg ran SUM=55 script (exit 0x00000037 = 55)"; \
