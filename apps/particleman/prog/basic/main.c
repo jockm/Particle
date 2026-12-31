@@ -18,8 +18,14 @@ int main(void) {
         "next i\n"
         "print \"SUM=\"; s\n";
 
-    if (mb_load_string(bas, prog, true) != MB_FUNC_OK) return 2;
-    if (mb_run(bas, false) != MB_FUNC_OK) return 3;
+    int rc = mb_load_string(bas, prog, true);
+    if (rc != MB_FUNC_OK && rc != MB_FUNC_IGNORE) {
+        return 100 + rc;
+    }
+    rc = mb_run(bas, false);
+    if (rc != MB_FUNC_OK && rc != MB_FUNC_IGNORE) {
+        return 200 + rc;
+    }
 
     mb_close(&bas);
     mb_dispose();

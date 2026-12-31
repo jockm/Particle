@@ -470,6 +470,7 @@ type FuncCtx {
     u32 phiCount;
     string paramNames[MaxArgs][MaxName];
     u32 paramCount;
+    bool isLargeFunc;
     strings.Builder body;
 }
 
@@ -480,6 +481,7 @@ void FuncCtx.reset(string funcName) {
     this.nextOffset = 8;
     this.phiCount = 0;
     this.paramCount = 0;
+    this.isLargeFunc = false;
     this.body.clear();
 }
 
@@ -853,6 +855,17 @@ void emitIcmp64(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
     emitStoreSlot(ctx, dst, "R1");
 }
 
+// Scans from `at` for `, align N` and returns N (defaults to `defaultAlign`).
+u32 findAlign(string line, u32 at, u32 defaultAlign) {
+    s32 pos = strings.indexOf(line, ", align ", at);
+    if (pos < 0) return defaultAlign;
+    string num[16];
+    _ = readToken(line, u32(pos + 8), num);
+    s32 v[1];
+    if (!parseS32(num, v) || v[0] <= 0) return defaultAlign;
+    return u32(v[0]);
+}
+
 void emitLoadSlot(FuncCtx ctx, string dst, string name) {
     u32 idx = ctx.getOrAddSlot(name, 4, false);
     emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
@@ -1158,6 +1171,12 @@ void emitPhiMoves(FuncCtx ctx, string targetBlock) {
 
 void emitBranch(FuncCtx ctx, string targetBlock) {
     emitPhiMoves(ctx, targetBlock);
+    if (!isPicTarget() && ctx.isLargeFunc) {
+        ctx.body.put("    LOAD_R14_32 ");
+        emitBlockLabel(ctx.body, ctx.name, targetBlock);
+        ctx.body.put("\n    JMP     R14, R0\n");
+        return;
+    }
     ctx.body.put("    BRA     ");
     emitBlockLabel(ctx.body, ctx.name, targetBlock);
     ctx.body.put("\n");
@@ -1776,9 +1795,29 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
             emitStoreSlot64(ctx, dst, "R1", "R2");
             return;
         }
-        if (width == 1) ctx.body.put("    LD8     R11, (R12)\n");
-        else if (width == 2) ctx.body.put("    LD16    R11, (R12)\n");
-        else ctx.body.put("    LD32    R11, (R12)\n");
+        if (width == 1) {
+            ctx.body.put("    LD8     R11, (R12)\n");
+        } else if (width == 2) {
+            u32 al = findAlign(line, at, 2);
+            if (al < 2) {
+                ctx.body.put("    LD8     R11, (R12++)\n");
+                ctx.body.put("    LD8     R13, (R12)\n");
+                ctx.body.put("    SHIFTL  R13, 8\n");
+                ctx.body.put("    OR      R11, R13\n");
+            } else {
+                ctx.body.put("    LD16    R11, (R12)\n");
+            }
+        } else {
+            u32 al = findAlign(line, at, 4);
+            if (al < 4) {
+                ctx.body.put("    LD8     R11, (R12++)\n");
+                ctx.body.put("    LD8     R13, (R12++)\n    SHIFTL  R13, 8\n    OR      R11, R13\n");
+                ctx.body.put("    LD8     R13, (R12++)\n    SHIFTL  R13, 15\n    SHIFTL  R13, 1\n    OR      R11, R13\n");
+                ctx.body.put("    LD8     R13, (R12)\n    SHIFTL  R13, 15\n    SHIFTL  R13, 9\n    OR      R11, R13\n");
+            } else {
+                ctx.body.put("    LD32    R11, (R12)\n");
+            }
+        }
         emitStoreSlot(ctx, dst, "R11");
         return;
     }
@@ -1817,9 +1856,28 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         }
         emitLoadOperand(ctx, "R11", valOp);
         emitLoadPtrExpr(ctx, "R12", line, at);
-        if (width == 1) ctx.body.put("    ST8     (R12), R11\n");
-        else if (width == 2) ctx.body.put("    ST16    (R12), R11\n");
-        else ctx.body.put("    ST32    (R12), R11\n");
+        if (width == 1) {
+            ctx.body.put("    ST8     (R12), R11\n");
+        } else if (width == 2) {
+            u32 al = findAlign(line, at, 2);
+            if (al < 2) {
+                ctx.body.put("    ST8     (R12++), R11\n");
+                ctx.body.put("    SHIFTR  R11, 8\n");
+                ctx.body.put("    ST8     (R12), R11\n");
+            } else {
+                ctx.body.put("    ST16    (R12), R11\n");
+            }
+        } else {
+            u32 al = findAlign(line, at, 4);
+            if (al < 4) {
+                ctx.body.put("    ST8     (R12++), R11\n");
+                ctx.body.put("    SHIFTR  R11, 8\n    ST8     (R12++), R11\n");
+                ctx.body.put("    SHIFTR  R11, 8\n    ST8     (R12++), R11\n");
+                ctx.body.put("    SHIFTR  R11, 8\n    ST8     (R12), R11\n");
+            } else {
+                ctx.body.put("    ST32    (R12), R11\n");
+            }
+        }
         return;
     }
 
@@ -2143,9 +2201,15 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         }
         string fl[MaxName];
         sanitizeLabel(fl, ctx.name);
-        ctx.body.put("    BRA     _epi_");
-        ctx.body.put(fl);
-        ctx.body.put("\n");
+        if (!isPicTarget() && ctx.isLargeFunc) {
+            ctx.body.put("    LOAD_R14_32 _epi_");
+            ctx.body.put(fl);
+            ctx.body.put("\n    JMP     R14, R0\n");
+        } else {
+            ctx.body.put("    BRA     _epi_");
+            ctx.body.put(fl);
+            ctx.body.put("\n");
+        }
         return;
     }
 
@@ -2429,6 +2493,7 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
     string fclean[MaxName];
     copyFrom(fclean, fname, 1);
     ctx.reset(fclean);
+    ctx.isLargeFunc = (endLine - headerLine) > 400;
 
     // Record non-internal/non-private functions as exports for library/driver.
     if ((gTarget == TargetLibrary || gTarget == TargetDriver) && gExportCount < MaxExports) {
