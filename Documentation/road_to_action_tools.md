@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-776. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-778. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-767 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026) are done; phase 5 has started. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -663,8 +663,8 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 | Where | What works | What is missing |
 |---|---|---|
 | `action_llvm` with LLDB | everything of part 1, below | the values of a function that returns several, at `finish` |
-| psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster; lines, functions, calls and variables of a program built with `--debug` (AT 6b.1, 6b.2) | ParticleMan's own programs (part 3) |
-| ParticleMan | a fault report names the function (phase 12, step 8) | everything else |
+| psim (`-d`, p4db) | step, breakpoints by address, registers, memory, every core of a cluster; lines, functions, calls and variables of a program built with `--debug` (AT 6b.1, 6b.2) | ParticleMan's own programs: `debug` is for them |
+| ParticleMan | a fault report names the function (phase 12, step 8); `debug` stops, steps and shows a program on a worker (AT 6b.4) | what runs on core 0 |
 | VS Code | a program built with `llbuild`, with the extension CodeLLDB (not tried yet) | programs on Particle |
 
 **Part 1: LLDB** (done 28 December 2026; the guide's [2.10](action-language-guide.md#debugging-with-lldb)).
@@ -676,14 +676,14 @@ Added 28 December 2026. Three parts: LLDB for programs built with `action_llvm`;
 
 **Part 2: source on Particle** (done 30 December 2026: lines, AT 6b.1; variables, AT 6b.2). The compiler writes which address belongs to which line, and where each variable is (the stack or a fixed address; a debug build has none in registers) with its type; `pasm` turns that into a **debug section** of the program file, beside the names section of phase 12, or a file of its own for a bare program. p4db then takes `b file.act:12`, steps by line, shows the call stack, and prints variables. This comes before `pasm` and `psim` are ported (phases 7 and 8), so the ports have it from the start.
 
-**Part 3: the debugger program in ParticleMan** (AT-743). A program of its own, `debug`, for resident development: writing, building and debugging a program in ParticleMan itself, with no debugger on another computer. It is written in Action, on the libraries of phases 5 and 6.
+**Part 3: the debugger program in ParticleMan** (AT-743; built 30 December 2026, AT 6b.3 and 6b.4; [programs.md](ParticleMan/programs.md#the-debugger)). A program of its own, `debug`, for resident development: writing, building and debugging a program in ParticleMan itself, with no debugger on another computer. It is written in Action, on the libraries of phases 5 and 6.
 
-* `debug <program> [args]` at the shell starts the program on one worker, while the debugger runs on another. It also opens a program that has faulted, to look at what is left.
-* It shows the source, from the files beside the program, and has p4db's commands: breakpoints at a line or a function, step by line, step into and out of a function, the call stack, variables, memory and registers.
+* `debug <program> [args]` at the shell starts the program on one worker, while the debugger runs on another. A program that had a fault is run again under it (AT-777).
+* It shows the source, from the files beside the program or in `/boot/source`, and has p4db's commands: breakpoints at a line or a function, step by line, step into and out of a function, the call stack, variables, memory and registers.
 * The program keeps the console, or gets a window of its own, so its output and the debugger's don't mix.
 * The program's worker is looked at by a small part that the kernel loads with the program: it reads and writes memory and registers when the kernel asks. The package `lib/particleman/debug` has the kernel's calls for that.
 * It needs two free workers. Mini programs, drivers and the kernel run on core 0, which the debugger needs to keep running, so they aren't debugged this way: psim is the place for them.
-* VS Code debugs a program on the board through the same kernel calls.
+* Not built: VS Code debugging a program on the board through the same kernel calls ([missing.md](ParticleMan/missing.md#debugging)).
 
 **How a program is stopped** (AT 6b.3, built 30 December 2026; [kernel.md, 6.7](ParticleMan/kernel.md#67-debugging-a-program)). It needs no new hardware and no new bitstream.
 
@@ -804,5 +804,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-774 | (30 December 2026) The commands of p4db and of `debug` are words with short forms: `step`, `next`, `out`, `continue`, `break qsort.act:12`, `print x`, `locals`, `calls`, `list`. One instruction is `stepi`. Without debug information p4db stays as it was. (AT 6b.3: in `debug`, `break 0xADDRESS` is only for where a line starts) |
 | AT-775 | (30 December 2026) In ParticleMan, a program that is debugged prints and reads its keys in a window of its own when ThinServer has one. Else, and with `debug --console`, it has the console while it runs, and the debugger while it is stopped |
 | AT-776 | Withdrawn (30 December 2026): whether `debug` can do without `stepi`. It has it, with no change to the hardware |
+| AT-777 | (30 December 2026) A program that has already had a fault is run again under `debug`, and stops at the fault. Keeping faulted programs is on the list of missing features ([missing.md](ParticleMan/missing.md#debugging)) |
 
 No questions are open.

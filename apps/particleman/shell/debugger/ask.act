@@ -1,0 +1,29 @@
+// apps/particleman/shell/debugger/ask.act
+// make test-particleman-debugger: reads a line where its console is, then
+// takes an element that isn't there.
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/particleman";
+import "github.com/jockm/Particle/lib/particleman/text";
+
+string words[4][16];
+u8 line[32];
+u32 list[4] = {5, 6, 7, 8};
+
+u32 at(u32 i) {
+    return list[i];
+}
+
+u32 main() {
+    u32 n = text.args(words);
+    for (u32 i : 1..n) {
+        particleman.print(words[i]);
+        particleman.print("|\n");
+    }
+    particleman.print("name? ");
+    (u32 got, Err e) = particleman.read(line);
+    if (e.failed()) return 1;
+    u32 last = at(3);
+    if (line[0] == 'x') last = at(got + 2);
+    return last;
+}

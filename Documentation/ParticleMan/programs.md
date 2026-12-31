@@ -90,6 +90,33 @@ The games seed the **`random`** package (`lib/particleman/random`, xorshift32) f
 
 `make test-particleman-prog-run THINSRV=...` boots the boot tree in psim, runs each at the shell on files it makes, and checks what they print and how they end.
 
+## The debugger
+
+`debug` runs a program on another worker, stopped, and has the commands of psim's p4db (AT 6b.4; AT-743, AT-774). `man debug` lists them.
+
+```
+> debug wc work/poem.txt
+(debug) break count
+(debug) continue
+(debug) locals
+(debug) next
+(debug) quit
+```
+
+* **A program with lines and variables** is built with `--debug` (AT-773). For the standard programs, name them in `PM_DEBUG_PROGRAMS`, in `local.mk` or on the command line; `all` is every one. Their source goes into the boot tree too:
+
+  ```sh
+  make particleman-sim PM_DEBUG_PROGRAMS="wc grep"
+  ```
+
+  Without debug information, `debug` has `stepi`, `r`, `m`, `w` and `continue`.
+* **The source** is looked for in the folder given with `--source`, beside the program, and in `/boot/source`: with its whole path, and by its name alone.
+* **The console** (AT-775): the program prints and reads its keys in a window of its own when ThinServer has one. Else, and with `debug --console`, it has the console while it runs, and `debug` has it while the program is stopped.
+* **Ctrl-C**, at the console or in the program's window, stops the program at its next line. While it waits for a key, that is after the key came. A second Ctrl-C ends it.
+* **A program that had a fault** is run again under `debug` (AT-777). It stops at the fault: a failed check of the compiler's (`trap 15`), a misaligned access, or an undefined instruction. It can be looked at there, but not go on.
+* **What it can't do** is in [kernel.md, 6.7](kernel.md#67-debugging-a-program) and [missing.md](missing.md#debugging).
+* **Tests:** `make test-particleman-debugger` runs the sessions in `apps/particleman/shell/debugger`, most with p4db's own commands on the same programs.
+
 ## Processes
 
 A program can start its own `process`es on other workers with `spawn` (phase 9, step 5; the language guide's 3.16). Each process is its own image, `<name>.<process>.prg`, beside the program's: the make rule builds one for each `process` declared in the program's folder (`pbuild --type program --process <process>`), and the boot tree takes them with the program. `prog/farm` is the example; `prog/mandel` talks both ways with two processes at once, and `prog/heat` makes a chain, each process spawning the next with the program's own processes.
@@ -162,7 +189,7 @@ The boot tree is made again from nothing by each `make particleman-boot-tree`, a
 
    or on the command line, `make particleman-sim PM_BOOT_FILES=../my_boot`. Its files and folders are copied the same way: `../my_boot/notes/n.txt` becomes `/boot/notes/n.txt`, and `../my_boot/prog/x.prg` becomes `/boot/prog/x.prg` (run as `x`). A file there replaces the built one of the same path, so `../my_boot/os/boot.do` or `../my_boot/os/boot.cfg` is a way to try your own without changing the checked-in ones. Keep the folder outside the checkout (or in a folder git ignores).
 
-A program you are writing is better as a standard program (above): it is built for you, each time. A program built some other way (a `.prg` from `pbuild --type program` and `pm_image.py extract` and `seal`, as the rule does) can go in your own folder. With `pbuild --symbols FILE` and `pm_image.py seal --symbols FILE`, a fault report names the function.
+A program you are writing is better as a standard program (above): it is built for you, each time. A program built some other way (a `.prg` from `pbuild --type program` and `pm_image.py extract` and `seal`, as the rule does) can go in your own folder. With `pbuild --symbols FILE` and `pm_image.py seal --symbols FILE`, a fault report names the function. For `debug`, build it with `--debug` too, seal it with `--debug NAME.dbg`, and copy its source with `pm_image.py sources NAME.prg ../my_boot/source`.
 
 **What doesn't last.** `make particleman-sim` copies the boot tree to `build/particleman/sim_thinsrv/root` and serves that, starting afresh each run: what the shell writes there (`write`, `cp`, `mkdir`) is gone at the next run, and so is everything on the RAM disk. To keep a file, put it in one of the folders above.
 

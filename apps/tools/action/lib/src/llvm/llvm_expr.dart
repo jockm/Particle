@@ -905,6 +905,11 @@ extension _LlvmExpressions on LlvmGen {
     final len = _val('select i1 $grows, i64 $extra, i64 0');
     _declare('declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)');
     _ins('call void @llvm.memset.p0.i64(ptr align 1 $tail, i8 0, i64 $len, i1 false)');
+    if (cleanName(elemT) == 'string' && !refElems) {
+      // A string's last byte is its end
+      final last = _val('sub i64 $data, 1');
+      _ins('store i8 0, ptr ${_val('getelementptr inbounds i8, ptr $payload, i64 $last')}');
+    }
     if (targetVar != null && (locals.containsKey(targetVar) || globals.contains(targetVar))) {
       _ins('store ptr $payload, ptr ${_varAddr(targetVar)}');
     } else if (field != null) {

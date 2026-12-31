@@ -707,6 +707,15 @@ void main() {
       ]);
     });
 
+    test('a debug build has a local called err, and not the one made for an Err that is dropped', () {
+      const src = 'error Bad;\n(u32, Err) f() { return (1, Bad.make()); }\n'
+          'void main() {\n    { u32 err = 1; }\n    { u32 err = 2; }\n    (u32 n, _) = f();\n}\n';
+      final shown = [
+        for (final m in RegExp(r'\.debug\s+variable frame \S+ \d+ "([^"]*)"').allMatches(compileSource(src, debug: true))) m[1]
+      ];
+      expect(shown.sublist(0, 3), ['err', 'err', 'n']);        // The rest are the library's
+    });
+
     test('an f32 constant is worked out as when the program runs', () {
       // 16777217.0 / 2.5 is 6710886.5 as an f32, and nearer to 6710887.0 as an f64
       final asm = compileSource('const f32 C = 2.5;\nf32 g = 16777217.0 / C;\n'

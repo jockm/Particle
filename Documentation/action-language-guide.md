@@ -1260,6 +1260,7 @@ u32 a[0] = 4310654
 - `step` goes into a function, `next` over it, and `out` leaves it. `list` shows the source. The [simulator's document](particle_simulator_documentation.md#4-interactive-debugger-p4db) has every command.
 - **A debug build** (`--debug`) has no optimisations, so it is larger and slower: for the `qsort` benchmark, 23% more code and 1.8 times as many cycles. It does the same as a normal build. Each function keeps its frame's address in `R10`, so inline assembly in it shouldn't change `R10`.
 - Its debug information is in `NAME.dbg` beside `NAME.bin`. A normal build has none, and isn't changed by any of this.
+- In ParticleMan, the program `debug` has the same commands for a program on another worker: `debug wc poem.txt` ([programs.md](ParticleMan/programs.md#the-debugger)).
 
 `--no-exit-on-reset` makes `TRAP 0` jump to the reset vector instead of ending the run. Under `--debug`, `TRAP 0` and `TRAP 15` stop at the debugger prompt. `psim -C <file.json>` runs several programs as a multi-core cluster, with FIFO channels routed between the cores; see `particle_simulator_documentation.md`.
 
@@ -3062,7 +3063,7 @@ type Tree {
 | `string.create(cap)` | Allocates a string buffer of capacity `cap`, initially empty. |
 | `T.create()` | Allocates one `T`, zeroed, and returns a reference to it. |
 | `T.create(f: v, ...)` | The same, with fields given values by name (see [3.8](#38-user-defined-types)). |
-| `h.resize(n)` | Resizes heap array `h` to `n` elements and updates `h`. |
+| `h.resize(n)` | Resizes heap array `h` to `n` elements and updates `h`. New elements are zero. |
 | `h.destroyArray()` / `h.destroy()` | Frees `h` and leaves the reference empty. Runs the type's own `destroy` first, if it has one (see below). |
 | `h.exists()` | 1 if `h` has a value, 0 if it is empty. |
 | `h.unset()` | Empties the reference (a statement). |

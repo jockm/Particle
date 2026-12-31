@@ -139,6 +139,9 @@ class Cluster {
       core.fpu32 = fpu32 || fpu32Fma;
       core.xtra = core.fpu32;
       core.fpu32Fma = fpu32Fma;
+      final trap15 = entry["trap_15_to_vector"] ?? false;
+      if (trap15 is! bool) throw ClusterConfigError("trap_15_to_vector of core $id must be true or false");
+      core.trap15ToVector = trap15;
       core.clockKhz = _int(entry["clock_khz"] ?? 25000, "clock_khz of core $id");
       final name = (entry["name"] as String?) ?? "core$id";
       core.label = name;

@@ -176,7 +176,7 @@ As built (phase 6, step 3d): the OS `read` call moves the whole of what the prog
 
 ### 6.7 Debugging a program
 
-As built (AT 6b.3, 30 December 2026). One program debugs another on a worker of its own. `debug` (AT 6b.4) does it with the package `lib/particleman/debug`, which has these calls as functions. `make test-particleman-debug` tests it, and on a board, `test/debug.do` in the shell.
+As built (AT 6b.3 and 6b.4, 30 December 2026). One program debugs another on a worker of its own. [`debug`](programs.md#the-debugger) does it with the package `lib/particleman/debug`, which has these calls as functions. `make test-particleman-debug` tests it, and on a board, `test/debug.do` in the shell.
 
 **Starting.** `PmCallRun` with `PmRunDebugged` loads the program, and with it the **debugger's part** (`firmware/particleman/kernel/debugger_part.inc`, about 400 bytes, kept in the kernel's image): code at `PmDebugPartBase`, between the stub and the program. The part is what the stub starts. It puts itself in the worker's vectors 4, 14 and 15, and stops before the program's first instruction. The stub isn't changed: the boards' ROM for it is full.
 
@@ -191,6 +191,8 @@ As built (AT 6b.3, 30 December 2026). One program debugs another on a worker of 
 | A fault | Vectors 14 and 15. The program can be looked at where it is, but not go on |
 | A line of a program that runs | Core 0 sends an `MBOX` on vector 4 for each breakpoint, with its address, at most `PmDebugBreaks` at a time. The part puts it there, and says so after the last (`PmNotifyKindPatched`) |
 
-**The end.** When a program that is debugged ends, its debugger's next wait says so; until then no other program gets its worker. When the debugger ends first, the kernel stops what it debugs. The vectors stay the part's, also for the next program on that worker: at a fault it asks the kernel, hears that nobody debugs this program, and goes to the stub's own code (`PmStubTrapExitAt`).
+**Ctrl-C** typed for a program that is debugged, at the console or in its window, goes to its debugger: the debugger's wait ends with `PmErrInterrupted`.
+
+**The end.** When a program that is debugged ends, the console says so, and then its debugger's next wait does; until then no other program gets its worker. When the debugger ends first, the kernel stops what it debugs. The vectors stay the part's, also for the next program on that worker: at a fault it asks the kernel, hears that nobody debugs this program, and goes to the stub's own code (`PmStubTrapExitAt`).
 
 **What it can't do:** programs in core 0 (the kernel must go on); code past 64 KiB (the part's branch back doesn't reach); a stop in an `mbox` handler or in code with `DI`, as the part's OS call turns the `MBOX` traps on; and a step over `RETI`, `XCHGALL`, `XCHGMOST` and `HALT`.

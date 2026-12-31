@@ -1,0 +1,822 @@
+// apps/particleman/prog/debug/values.act
+// The program's variables, written as Action writes them: `print` and
+// `locals`. The same as p4db's (psim's lib/values.dart), and tested with the
+// same program.
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/debug";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 Wide = 96;
+const u32 Some = 8;
+const u32 All = 100;
+const u32 LongText = 200;
+
+// Something of type `ty` at `at`. An open array's lengths, or the table of a
+// value of an interface, are in hidden variables beside variable `owner`, of
+// the frame at `frame` (owner NONE: it is no variable). `isNumber`: it is only
+// the number `at`, a length.
+type Value {
+    u32 ty;
+    u32 at;
+    u32 owner;
+    u32 frame;
+    bool isNumber;
+}
+
+// -------------------------------------------------------- its memory
+
+const u32 PageBytes = 256;
+const u32 Pages = 16;
+u8 page[16][256];
+u32 pageAt[16];
+bool pageHeld[16];
+u32 pageNext = 0;
+u32 memoryEnd = 0;              // Where the worker's memory ends
+
+ref debug.Program prog;
+
+// Why a value can't be shown; empty when it can
+strings.Builder why;
+
+// What was read is old: the program has run, or was written to
+void forget() {
+    for (u32 i : 0..Pages) pageHeld[i] = false;
+}
+
+u32 readByte(u32 at) {
+    if (at >= memoryEnd) {
+        if (why.length() == 0) {
+            why.put("(0x");
+            why.hex(at, 8);
+            why.put(" is not in memory)");
+        }
+        return 0;
+    }
+    u32 from = at & ~(PageBytes - 1);
+    for (u32 i : 0..Pages) {
+        if (pageHeld[i] && pageAt[i] == from) return page[i][at - from];
+    }
+    u32 p = pageNext;
+    pageNext = (pageNext + 1) % Pages;
+    pageHeld[p] = false;
+    Err e = prog.read(from, page[p]);
+    if (e.failed()) {
+        if (why.length() == 0) why.put("(it can't be read)");
+        return 0;
+    }
+    pageAt[p] = from;
+    pageHeld[p] = true;
+    return page[p][at - from];
+}
+
+u32 read(u32 at, u32 bytes) {
+    u32 v = 0;
+    for (u32 i : 0..bytes) {
+        if (i < 4) v |= readByte(at + i) << (i * 8);
+    }
+    return v;
+}
+
+u32 readWord(u32 at) { return read(at, 4); }
+
+// ------------------------------------------------------------ the types
+
+// Types the program has none for by itself: a row of an array of more
+// dimensions. Their numbers are from MadeAt on; the first two are u8 and u32.
+const u32 MadeAt = 0x10000;
+u32 madeKind[64];
+u32 madeOf[64];
+u32 madeBytes[64];
+u32 madeCount[64];
+u32 made = 0;
+
+u32 make(u32 kind, u32 of, u32 bytes, u32 count) {
+    for (u32 i : 0..made) {
+        if (madeKind[i] == kind && madeOf[i] == of && madeBytes[i] == bytes && madeCount[i] == count) return MadeAt + i;
+    }
+    if (made == madeKind.len) made = 2;
+    madeKind[made] = kind;
+    madeOf[made] = of;
+    madeBytes[made] = bytes;
+    madeCount[made] = count;
+    made++;
+    return MadeAt + made - 1;
+}
+u32 byteType() { return make(abi.PmDebugKindUnsigned, NONE, 1, 0); }
+u32 wordType() { return make(abi.PmDebugKindUnsigned, NONE, 4, 0); }
+
+bool isMade(u32 t) { return t >= MadeAt; }
+u32 kindOf(u32 t) {
+    if (isMade(t)) return madeKind[t - MadeAt];
+    if (t >= typeCount()) return 0;
+    return secHalf(typeEntry(t) + abi.PmDebugTypeKindOffset);
+}
+u32 partOf(u32 t) {
+    if (isMade(t)) return madeOf[t - MadeAt];
+    return secHalf(typeEntry(t) + abi.PmDebugTypeOfOffset);
+}
+u32 bytesOf(u32 t) {
+    if (isMade(t)) return madeBytes[t - MadeAt];
+    if (t >= typeCount()) return 4;
+    return secWord(typeEntry(t) + abi.PmDebugTypeBytesOffset);
+}
+u32 countOf(u32 t) {
+    if (isMade(t)) return madeCount[t - MadeAt];
+    return secWord(typeEntry(t) + abi.PmDebugTypeCountOffset);
+}
+u32 firstField(u32 t) { return secWord(typeEntry(t) + abi.PmDebugTypeFirstOffset); }
+
+void putTypeName(strings.Builder b, u32 t) {
+    u32 k = kindOf(t);
+    if (isMade(t)) {
+        if (k == abi.PmDebugKindText) b.put("string");
+        else if (bytesOf(t) == 1) b.put("u8");
+        else b.put("u32");
+    } else if (k == 0) {
+        b.put("?");
+    } else {
+        putText(b, secWord(typeEntry(t) + abi.PmDebugTypeNameOffset));
+    }
+}
+
+bool isArray(u32 t) {
+    u32 k = kindOf(t);
+    return k == abi.PmDebugKindArray || k == abi.PmDebugKindHeap || k == abi.PmDebugKindOpen;
+}
+
+// Of `u32 a[3]`: what comes before the name, and what after it
+void putBefore(strings.Builder b, u32 t) {
+    if (kindOf(t) == abi.PmDebugKindReference) {
+        putBefore(b, partOf(t));
+        return;
+    }
+    if (isArray(t)) {
+        u32 of = kindOf(partOf(t));
+        if (of == abi.PmDebugKindReference || of == abi.PmDebugKindInterface) b.put("ref ");
+        putBefore(b, partOf(t));
+        return;
+    }
+    strings.Builder name;
+    putTypeName(name, t);
+    string n[] = name.take();
+    u32 end = n.len;
+    if (strings.endsWith(n, "[]")) end -= 2;
+    for (u32 i : 0..end) b.putByte(n[i]);
+    n.destroy();
+}
+
+void putAfter(strings.Builder b, u32 t) {
+    u32 k = kindOf(t);
+    if (k == abi.PmDebugKindReference) {
+        putAfter(b, partOf(t));
+    } else if (k == abi.PmDebugKindText) {
+        b.put("[");
+        b.put(bytesOf(t));
+        b.put("]");
+    } else if (k == abi.PmDebugKindArray) {
+        b.put("[");
+        b.put(countOf(t));
+        b.put("]");
+        putAfter(b, partOf(t));
+    } else if (isArray(t)) {
+        u32 n = countOf(t);
+        if (n == 0) n = 1;
+        for (u32 i : 0..n) b.put("[]");
+        putAfter(b, partOf(t));
+    } else if (k == abi.PmDebugKindString) {
+        strings.Builder name;
+        putTypeName(name, t);
+        string n[] = name.take();
+        if (strings.endsWith(n, "[]")) b.put("[]");
+        n.destroy();
+    }
+}
+
+// ------------------------------------------------------ parts of values
+
+void setValue(Value v, u32 ty, u32 at) {
+    v.ty = ty;
+    v.at = at;
+    v.owner = NONE;
+    v.isNumber = false;
+}
+
+// The address of variable `v` in the frame at `frame`
+u32 placeOf(u32 v, u32 frame) {
+    u32 place = variablePlace(v);
+    if (place == abi.PmDebugPlaceFrame) return frame + variableWhere(v);
+    if (place == abi.PmDebugPlaceProgram) return base + variableWhere(v);
+    return variableWhere(v);
+}
+
+// The word of hidden variable `NAME.part`, for `v` that is variable NAME: it
+// comes soon after it, and before another variable of the same name.
+(u32, bool) hiddenWord(Value v, string part) {
+    if (v.owner == NONE) return (0, false);
+    strings.Builder b;
+    putText(b, variableName(v.owner));
+    b.put(".");
+    b.put(part);
+    string want[] = b.take();
+    u32 found = NONE;
+    for (u32 i : v.owner + 1..variableCount()) {
+        if (variableHidden(i) && isGlobal(i) == isGlobal(v.owner) && textIs(variableName(i), want)) {
+            found = i;
+            break;
+        }
+        if (!isGlobal(i) && i > v.owner + 8) break;
+    }
+    want.destroy();
+    if (found == NONE) return (0, false);
+    return (readWord(placeOf(found, v.frame)), true);
+}
+
+// Makes `v` what it refers to: a record's address, a value of an interface, an
+// error. False when it is empty, or can't be known (`why`).
+bool toOwn(Value v) {
+    u32 k = kindOf(v.ty);
+    if (k == abi.PmDebugKindReference) {
+        u32 to = readWord(v.at);
+        if (to == 0) return false;
+        setValue(v, partOf(v.ty), to);
+        return toOwn(v);
+    }
+    if (k == abi.PmDebugKindInterface) {
+        u32 to = readWord(v.at);
+        if (to == 0) return false;
+        (u32 table, bool has) = hiddenWord(v, "table");
+        if (!has) table = readWord(v.at + 4);
+        if (table == 0) {
+            why.put("(being given its value)");
+            return false;
+        }
+        u32 t = kindAt(table);
+        if (t == NONE) {
+            why.put("a value at 0x");
+            why.hex(to, 8);
+            why.put(" of a type that is not known here");
+            return false;
+        }
+        setValue(v, t, to);
+        return true;
+    }
+    if (k == abi.PmDebugKindError) {
+        u32 kind = readWord(v.at);
+        if (kind == 0) return false;
+        u32 t = kindAt(kind);
+        if (t == NONE) {
+            why.put("an error of a kind that is not known here");
+            return false;
+        }
+        setValue(v, t, v.at);
+    }
+    return true;
+}
+
+// The length of array `v` in dimension `k`; false when it is empty
+(u32, bool) lengthOf(Value v, u32 k) {
+    if (kindOf(v.ty) == abi.PmDebugKindArray) return (countOf(v.ty), true);
+    u32 at = readWord(v.at);
+    if (at == 0) return (0, false);
+    if (kindOf(v.ty) == abi.PmDebugKindHeap) return (readWord(at - 4), true);
+    string part[6] = "len";
+    if (k > 0) {
+        part[3] = u8('0' + k);
+        part[4] = 0;
+    }
+    (u32 n, bool has) = hiddenWord(v, part);
+    return (n, has);
+}
+
+u32 rankOf(u32 t) {
+    if (kindOf(t) == abi.PmDebugKindOpen && countOf(t) > 1) return countOf(t);
+    return 1;
+}
+
+// The items of array `v`: their type, where the first is, and how many
+(u32, u32, u32) itemsOf(Value v) {
+    u32 of = partOf(v.ty);
+    if (kindOf(v.ty) == abi.PmDebugKindArray) return (of, v.at, countOf(v.ty));
+    (u32 n, bool has) = lengthOf(v, 0);
+    if (!has) return (of, 0, 0);
+    u32 rank = rankOf(v.ty);
+    // A row of an array of more dimensions is an array in place, and the last
+    // dimension of one of strings is each string's
+    bool texts = kindOf(of) == abi.PmDebugKindString;
+    u32 k = rank;
+    while (k > 1) {
+        k--;
+        (u32 m, _) = lengthOf(v, k);
+        if (texts) of = make(abi.PmDebugKindText, NONE, m, 0);
+        else of = make(abi.PmDebugKindArray, of, bytesOf(of) * m, m);
+        texts = false;
+    }
+    return (of, readWord(v.at), n);
+}
+
+// Field `name` of record type `t`; NONE
+u32 fieldNamed(u32 t, string name) {
+    if (isMade(t) || kindOf(t) != abi.PmDebugKindRecord) return NONE;
+    for (u32 f : firstField(t)..firstField(t) + countOf(t)) {
+        if (textIs(secWord(fieldEntry(f) + abi.PmDebugFieldNameOffset), name)) return f;
+    }
+    return NONE;
+}
+
+void setField(Value out, Value of, u32 f) {
+    setValue(out, secHalf(fieldEntry(f) + abi.PmDebugFieldTypeOffset),
+             of.at + secWord(fieldEntry(f) + abi.PmDebugFieldValueOffset));
+}
+
+// ------------------------------------------------------ List, Map, Set
+
+enum Collection : u8 { NOT, LIST, MAP, SET }
+
+// Whether record type `t` is one of lib/std/collections, by its fields
+Collection collectionOf(u32 t) {
+    if (isMade(t) || kindOf(t) != abi.PmDebugKindRecord) return NOT;
+    u32 n = countOf(t);
+    if (fieldNamed(t, "count") == NONE) return NOT;
+    bool slots = fieldNamed(t, "slots") != NONE;
+    if (n == 4 && slots && fieldNamed(t, "keys") != NONE && fieldNamed(t, "values") != NONE) return MAP;
+    if (n == 3 && slots && fieldNamed(t, "items") != NONE) return SET;
+    if (n == 2 && fieldNamed(t, "items") != NONE) return LIST;
+    return NOT;
+}
+
+// Goes through what is in a List, a Map or a Set
+type Walk {
+    Collection kind;
+    u32 count;
+    u32 itemType;
+    u32 items;
+    u32 keyType;
+    u32 keys;
+    u32 deadType;
+    u32 dead;
+    u32 used;
+    u32 next;           // The place of the next one
+}
+
+void walk(Walk w, Value v) {
+    w.kind = collectionOf(v.ty);
+    Value f;
+    setField(f, v, fieldNamed(v.ty, "count"));
+    w.count = readWord(f.at);
+    w.next = 0;
+    w.used = w.count;
+    if (w.kind == MAP) setField(f, v, fieldNamed(v.ty, "values"));
+    else setField(f, v, fieldNamed(v.ty, "items"));
+    (u32 of, u32 first, u32 room) = itemsOf(f);
+    w.itemType = of;
+    w.items = first;
+    if (w.kind == MAP) {
+        setField(f, v, fieldNamed(v.ty, "keys"));
+        (of, first, _) = itemsOf(f);
+        w.keyType = of;
+        w.keys = first;
+    }
+    if (w.kind != LIST) {
+        Value s;
+        setField(s, v, fieldNamed(v.ty, "slots"));
+        u32 dead = fieldNamed(s.ty, "dead");
+        u32 used = fieldNamed(s.ty, "used");
+        if (dead == NONE || used == NONE) {
+            w.used = 0;
+            return;
+        }
+        setField(f, s, used);
+        w.used = readWord(f.at);
+        setField(f, s, dead);
+        (u32 deadType, u32 dead0, u32 deads) = itemsOf(f);
+        w.deadType = deadType;
+        w.dead = dead0;
+        if (w.used > deads) w.used = deads;
+    }
+    if (w.used > room) w.used = room;
+    if (w.count > w.used) w.count = w.used;
+}
+
+// The next one's item, and its key in a Map; false after the last
+bool Walk.step(Value item, Value key) {
+    while (this.next < this.used) {
+        u32 i = this.next;
+        this.next++;
+        if (this.kind != LIST && read(this.dead + i * bytesOf(this.deadType), bytesOf(this.deadType)) != 0) continue;
+        setValue(item, this.itemType, this.items + i * bytesOf(this.itemType));
+        if (this.kind == MAP) setValue(key, this.keyType, this.keys + i * bytesOf(this.keyType));
+        return true;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------- writing
+
+// Why it can't be shown, in place of the value; true when it couldn't
+bool putWhy(strings.Builder b) {
+    if (why.length() == 0) return false;
+    string s[] = why.take();
+    b.put(s);
+    s.destroy();
+    return true;
+}
+
+// The text of string `v`, in quotes
+void putString(strings.Builder b, Value v) {
+    bool inPlace = kindOf(v.ty) == abi.PmDebugKindText;
+    u32 at = v.at;
+    if (!inPlace) at = readWord(v.at);
+    if (putWhy(b)) return;
+    if (at == 0) {
+        b.put("empty");
+        return;
+    }
+    strings.Builder t;
+    t.put("\"");
+    u32 n = 0;
+    bool cut = false;
+    while (!inPlace || n < bytesOf(v.ty)) {
+        if (n == LongText) {
+            cut = true;
+            break;
+        }
+        u32 c = readByte(at + n);
+        if (why.length() != 0) {
+            _ = putWhy(b);
+            return;
+        }
+        if (c == 0) break;
+        if (c == 9) t.put("\\t");
+        else if (c == 10) t.put("\\n");
+        else if (c == 13) t.put("\\r");
+        else if (c == '"') t.put("\\\"");
+        else if (c == '\\') t.put("\\\\");
+        else if (c < 32 || c == 127) {
+            t.put("\\x");
+            t.hexLower(c, 2);
+        } else t.putByte(u8(c));
+        n++;
+    }
+    t.put("\"");
+    if (cut) t.put("...");
+    string s[] = t.take();
+    b.put(s);
+    s.destroy();
+}
+
+// The f32 whose bits are `bits`, as the shortest number that is it again
+void putFloat(strings.Builder b, u32 bits) {
+    u32 e = (bits >> 23) & 0xFF;
+    u32 m = bits & 0x7FFFFF;
+    if (e == 0xFF) {
+        if (m != 0) b.put("NaN");
+        else if (bits >> 31 != 0) b.put("-Infinity");
+        else b.put("Infinity");
+        return;
+    }
+    if (e != 0) m |= 0x800000;
+    else e = 1;
+    f32 v = f32(m);
+    while (e > 150) {
+        v = v * 2.0;
+        e--;
+    }
+    while (e < 150) {
+        v = v * 0.5;
+        e++;
+    }
+    if (bits >> 31 != 0) b.put("-");
+    for (u32 places : 1..10) {
+        strings.Builder t;
+        fmt.fixed(t, v, places);
+        string s[] = t.take();
+        (f32 again, Err e) = strings.toF32(s);
+        if (e.ok() && again == v || places == 9) {
+            b.put(s);
+            s.destroy();
+            return;
+        }
+        s.destroy();
+    }
+}
+
+// Value `v` in one line, with at most `most` items of each array
+void show(strings.Builder b, Value v, u32 most, u32 depth) {
+    if (v.isNumber) {
+        b.put(v.at);
+        return;
+    }
+    u32 t = v.ty;
+    u32 k = kindOf(t);
+    if (k == abi.PmDebugKindString || k == abi.PmDebugKindText) {
+        putString(b, v);
+        return;
+    }
+    if (k == abi.PmDebugKindReference || k == abi.PmDebugKindInterface || k == abi.PmDebugKindError) {
+        Value own;
+        own.copyFrom(v);
+        bool is = toOwn(own);
+        if (putWhy(b)) return;
+        if (!is) {
+            if (k == abi.PmDebugKindError) b.put("none");
+            else b.put("empty");
+            return;
+        }
+        if (k != abi.PmDebugKindReference) {
+            putTypeName(b, own.ty);
+            if (countOf(own.ty) == 0) return;
+            b.put(" ");
+        }
+        show(b, own, most, depth);
+        return;
+    }
+    if (isArray(t)) {
+        if (k != abi.PmDebugKindArray) {
+            (_, bool has) = lengthOf(v, 0);
+            if (putWhy(b)) return;
+            if (!has) {
+                b.put("empty");
+                return;
+            }
+            b.put("length ");
+            for (u32 d : 0..rankOf(t)) {
+                (u32 n, _) = lengthOf(v, d);
+                if (d > 0) b.put(" x ");
+                b.put(n);
+            }
+            b.put(": ");
+        }
+        if (depth > 3) {
+            b.put("{...}");
+            return;
+        }
+        (u32 of, u32 at, u32 n) = itemsOf(v);
+        b.put("{");
+        Value item;
+        for (u32 i : 0..n) {
+            if (i > 0) b.put(", ");
+            if (i == most) {
+                b.put("...");
+                break;
+            }
+            setValue(item, of, at + i * bytesOf(of));
+            show(b, item, Some, depth + 1);
+        }
+        b.put("}");
+        return;
+    }
+    if (k == abi.PmDebugKindRecord) {
+        if (depth > 3) {
+            b.put("{...}");
+            return;
+        }
+        Value part;
+        if (collectionOf(t) != NOT) {
+            Walk w;
+            walk(w, v);
+            if (putWhy(b)) return;
+            b.put("count ");
+            b.put(w.count);
+            b.put(": {");
+            Value key;
+            u32 i = 0;
+            while (w.step(part, key)) {
+                if (i > 0) b.put(", ");
+                if (i == most) {
+                    b.put("...");
+                    break;
+                }
+                if (w.kind == MAP) {
+                    show(b, key, Some, depth + 1);
+                    b.put(": ");
+                }
+                show(b, part, Some, depth + 1);
+                i++;
+            }
+            b.put("}");
+            return;
+        }
+        b.put("{");
+        for (u32 f : firstField(t)..firstField(t) + countOf(t)) {
+            if (f > firstField(t)) b.put(", ");
+            putText(b, secWord(fieldEntry(f) + abi.PmDebugFieldNameOffset));
+            b.put(": ");
+            setField(part, v, f);
+            show(b, part, Some, depth + 1);
+        }
+        b.put("}");
+        return;
+    }
+    u32 bytes = bytesOf(t);
+    u32 n = read(v.at, bytes);
+    u32 high = 0;
+    if (bytes == 8) high = readWord(v.at + 4);
+    if (putWhy(b)) return;
+    u32 cut = 32 - bytes * 8;
+    if (bytes == 8) cut = 0;
+    if (k == abi.PmDebugKindUnsigned) {
+        if (bytes == 8) b.put(u64(high) << 32 | u64(n));
+        else b.put(n);
+    } else if (k == abi.PmDebugKindSigned) {
+        s64 long = s64(u64(high) << 32 | u64(n));
+        s32 small = s32(n << cut) >> cut;
+        if (bytes == 8) b.put(long);
+        else b.put(small);
+    } else if (k == abi.PmDebugKindBool) {
+        if ((n & 0xFF) == 0) b.put("false");
+        else b.put("true");
+    } else if (k == abi.PmDebugKindFloat && bytes == 4) {
+        putFloat(b, n);
+    } else if (k == abi.PmDebugKindEnum) {
+        bool signed = kindOf(partOf(t)) == abi.PmDebugKindSigned;
+        u32 value = n;
+        if (signed) value = u32(s32(n << cut) >> cut);
+        for (u32 f : firstField(t)..firstField(t) + countOf(t)) {
+            if (secWord(fieldEntry(f)) == value) {
+                putText(b, secWord(fieldEntry(f) + abi.PmDebugFieldNameOffset));
+                return;
+            }
+        }
+        if (signed) b.put(s32(value));
+        else b.put(value);
+        b.put(" (no ");
+        putTypeName(b, t);
+        b.put(")");
+    } else if (k == abi.PmDebugKindFunction) {
+        u32 f = functionAt(n);
+        if (n == 0) b.put("empty");
+        else if (f != NONE && functionStart(f) == n) putText(b, functionName(f));
+        else {
+            b.put("0x");
+            b.hex(n, 8);
+        }
+    } else {
+        b.put("(a type that debug doesn't know)");
+    }
+}
+
+// `u32 nums[] = length 3: {1, 2, 3}` for `v`, named `name`. `whole`: over
+// several lines when it is long, and more of it.
+void putLine(strings.Builder b, Value v, string name, bool whole) {
+    bool isPart = strings.contains(name, ".") || strings.endsWith(name, "]");
+    strings.Builder l;
+    putBefore(l, v.ty);
+    if (isPart) putAfter(l, v.ty);
+    l.put(" ");
+    l.put(name);
+    if (!isPart) putAfter(l, v.ty);
+    l.put(" = ");
+    u32 start = l.length();
+    u32 most = Some;
+    if (whole) most = All;
+    why.clear();
+    show(l, v, most, 0);
+    bool long = l.length() > Wide;
+    string s[] = l.take();
+    if (!long) {
+        b.put(s);
+    } else if (!whole) {
+        for (u32 i : 0..Wide) b.putByte(s[i]);
+        b.put(" ...");
+    } else {
+        for (u32 i : 0..start) b.putByte(s[i]);
+        if (!putLines(b, v)) {
+            for (u32 i : start..s.len) b.putByte(s[i]);
+        }
+    }
+    s.destroy();
+}
+
+// One line of putLines; short ones go side by side
+strings.Builder row;
+void addShort(strings.Builder b, string each, bool more) {
+    if (row.length() > 0 && row.length() + each.len + 2 > Wide - 4) flushRow(b);
+    if (row.length() > 0) row.put(" ");
+    row.put(each);
+    if (more) row.put(",");
+}
+void flushRow(strings.Builder b) {
+    if (row.length() == 0) return;
+    string s[] = row.take();
+    b.put("  ");
+    b.put(s);
+    b.put("\n");
+    s.destroy();
+}
+
+// Whether each item of an array is a short one: a number, not a record
+bool isShort(u32 t) {
+    u32 k = kindOf(t);
+    return k == abi.PmDebugKindUnsigned || k == abi.PmDebugKindSigned || k == abi.PmDebugKindBool ||
+           k == abi.PmDebugKindFloat || k == abi.PmDebugKindEnum;
+}
+
+// `v` over several lines: a line for each field, or for each item that is more
+// than a number. False when it has none.
+bool putLines(strings.Builder b, Value v) {
+    Value own;
+    own.copyFrom(v);
+    if (!isArray(v.ty)) {
+        if (!toOwn(own)) {
+            why.clear();
+            return false;
+        }
+        u32 k = kindOf(v.ty);
+        if (k == abi.PmDebugKindInterface || k == abi.PmDebugKindError) {
+            putTypeName(b, own.ty);
+            b.put(" ");
+        }
+    }
+    Value part;
+    if (isArray(own.ty)) {
+        (u32 of, u32 at, u32 n) = itemsOf(own);
+        if (n == 0) return false;
+        if (kindOf(own.ty) != abi.PmDebugKindArray) {
+            b.put("length ");
+            for (u32 d : 0..rankOf(own.ty)) {
+                (u32 m, _) = lengthOf(own, d);
+                if (d > 0) b.put(" x ");
+                b.put(m);
+            }
+            b.put(": ");
+        }
+        b.put("{\n");
+        for (u32 i : 0..n) {
+            if (i == All) break;
+            setValue(part, of, at + i * bytesOf(of));
+            if (isShort(of)) {
+                strings.Builder one;
+                show(one, part, Some, 0);
+                string s[] = one.take();
+                addShort(b, s, i + 1 < n);
+                s.destroy();
+                continue;
+            }
+            b.put("  [");
+            b.put(i);
+            b.put("] ");
+            show(b, part, Some, 0);
+            b.put("\n");
+        }
+        flushRow(b);
+        if (n > All) {
+            b.put("  ... and ");
+            b.put(n - All);
+            b.put(" more\n");
+        }
+        b.put("}");
+        return true;
+    }
+    if (kindOf(own.ty) != abi.PmDebugKindRecord) return false;
+    if (collectionOf(own.ty) != NOT) {
+        Walk w;
+        walk(w, own);
+        Value key;
+        b.put("count ");
+        b.put(w.count);
+        b.put(": {\n");
+        u32 i = 0;
+        while (i < All && w.step(part, key)) {
+            strings.Builder one;
+            if (w.kind == MAP) {
+                show(one, key, Some, 0);
+                one.put(": ");
+            }
+            show(one, part, Some, 0);
+            string s[] = one.take();
+            if (w.kind == MAP || isShort(w.itemType)) {
+                addShort(b, s, i + 1 < w.count);
+            } else {
+                b.put("  [");
+                b.put(i);
+                b.put("] ");
+                b.put(s);
+                b.put("\n");
+            }
+            s.destroy();
+            i++;
+        }
+        flushRow(b);
+        if (w.count > i) {
+            b.put("  ... and ");
+            b.put(w.count - i);
+            b.put(" more\n");
+        }
+        b.put("}");
+        return true;
+    }
+    b.put("{\n");
+    for (u32 f : firstField(own.ty)..firstField(own.ty) + countOf(own.ty)) {
+        b.put("  ");
+        putText(b, secWord(fieldEntry(f) + abi.PmDebugFieldNameOffset));
+        b.put(": ");
+        setField(part, own, f);
+        show(b, part, Some, 0);
+        b.put("\n");
+    }
+    b.put("}");
+    return true;
+}

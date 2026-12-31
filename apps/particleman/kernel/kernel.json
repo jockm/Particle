@@ -6,11 +6,11 @@
     { "id": 0, "name": "core0", "binary": "../../../build/particleman/kernel/core0.bin", "mem_size": 8388608,
       "console_input": true, "clock_khz": 1000,
       "fifo_connections": { "tx": [ { "channel": 2, "target_core": 2, "target_channel": 1 } ] } },
-    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608,
+    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608, "trap_15_to_vector": true,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
-    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608,
+    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608, "trap_15_to_vector": true,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } },
-    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608,
+    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608, "trap_15_to_vector": true,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ] } }
   ]
 }

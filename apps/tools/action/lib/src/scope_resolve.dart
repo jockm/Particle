@@ -47,6 +47,9 @@ final Map<String, String> packageDisplayNames = {};
 /// start with (checker/err_types.dart).
 const errorFuncMark = 'err~';
 
+/// That mark, and not a local called `err` with its serial (`err~3`).
+final _errorFunc = RegExp('$errorFuncMark(?!\\d)');
+
 /// The import path of each loaded package, by its prefix.
 final Map<String, String> packageImportPaths = {};
 
@@ -63,7 +66,7 @@ final _packagePrefix = RegExp(r'([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\.\.(?=[A-Za-
 /// source writes it: `x~2` is `x`, and `drivers.uart..init` is `uart.init`.
 String sourceName(String name) {
   var s = name.contains(internalNameMark)
-      ? name.replaceAll(errorFuncMark, '').replaceAll(_overloadSuffix, '').replaceAll(_internalSuffix, '')
+      ? name.replaceAll(_errorFunc, '').replaceAll(_overloadSuffix, '').replaceAll(_internalSuffix, '')
       : name;
   if (s.contains(packageMark) && packageDisplayNames.isNotEmpty) {
     s = s.replaceAllMapped(_packagePrefix, (m) {

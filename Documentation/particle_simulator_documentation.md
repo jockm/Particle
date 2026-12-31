@@ -68,7 +68,7 @@ In a cluster, the exit code is 0 when every core ended with `TRAP 0`; otherwise 
 These are specific to the simulator (see also §5 of `particle_spec.md`):
 
 * **Console**: Channel 0 is the console. `FIFO.W` to channel 0 prints `Rr[7:0]` to stdout (unless a cluster routes channel 0 to another core).
-* **Ending a run**: `TRAP 0` ends the run on that core, printing `R1` (unless `--no-exit-on-reset`). `TRAP 15` ends it as an out-of-bounds or sentinel trap. Every other trap, including a misaligned access (vector 14), goes to its vector as on hardware. A misaligned load, store or `TAS` changes no register and no memory (not even a pointer update) before taking vector 14, whose R14 is the faulting instruction's address.
+* **Ending a run**: `TRAP 0` ends the run on that core, printing `R1` (unless `--no-exit-on-reset`). `TRAP 15` ends it as an out-of-bounds or sentinel trap (in a cluster, a core with `trap_15_to_vector` goes on at vector 15 instead). Every other trap, including a misaligned access (vector 14), goes to its vector as on hardware. A misaligned load, store or `TAS` changes no register and no memory (not even a pointer update) before taking vector 14, whose R14 is the faulting instruction's address.
 * **FIFOs**: Each core has 4 channels of 256 entries; a channel number is taken modulo 4. `FIFO.R` on an empty channel stalls: the PC stays on the instruction, and the stalled cycles count. A write to a full channel is dropped (`FIFO.TRYW` reports it in `R14`).
 * **Memory**: 128 KiB per core by default; data addresses wrap within it.
 * **Unlisted opcodes** take vector 15 with R14 = their address, as on hardware.
@@ -133,6 +133,7 @@ These are specific to the simulator (see also §5 of `particle_spec.md`):
 | `load_overlap` | `false` | As `--load-overlap`: only what `CPUINFO CAPS0` reports. |
 | `wide_fetch` | `false` | As `--wide-fetch`: only what `CPUINFO CAPS0` reports. |
 | `clock_khz` | `25000` | As `--clock-khz`. (`CPUINFO CORE_ID` reports the core's `id`.) |
+| `trap_15_to_vector` | `false` | `TRAP 15`, a check of the compiler's that failed, goes to vector 15, as on hardware, instead of ending the run on this core. ParticleMan's workers have it: the stub there reports the fault. |
 | `udp_device` | none | ParticleMan's UDP device on one of the core's channels (below). |
 | `frame_device` | none | ParticleMan's Ethernet frame device on one of the core's channels (below). |
 | `spi_flash` | none | ParticleMan's SPI flash port on one of the core's channels (below). |

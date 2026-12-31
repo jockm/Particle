@@ -522,7 +522,8 @@ void pollWindows() {
                 } else {
                     winSay(p, "^\\\n");
                 }
-                if (procState[p] != ProcFree) kill(p, stopAsked[p] != 0);
+                u32 to = typedStopFor(p);
+                if (procState[to] != ProcFree) kill(to, stopAsked[to] != 0);
             } else if (winCount[p] < WinBufBytes) {
                 winBuf[p * WinBufBytes + (winHead[p] + winCount[p]) % WinBufBytes] = c;
                 winCount[p] = winCount[p] + 1;
@@ -682,7 +683,8 @@ u32 conGet() {
 // Ctrl-C or Ctrl-\ at the console (PM-640): the first asks process `owner`
 // to stop, a second while it is stopping resets its core. With no process
 // running, it is only shown.
-void consoleStop(u32 c, u32 owner) {
+void consoleStop(u32 c, u32 typedFor) {
+    u32 owner = typedStopFor(typedFor);
     if (c == 3) {
         puts("^C\n");
     } else {
@@ -1596,6 +1598,7 @@ u32 dbgHead[20];                        // ...this call of it
 bool dbgBusy[20];                       // It reads or writes its memory, for its debugger
 u32 dbgWhy[20];                         // Why it stopped
 bool dbgEnded[20];                      // It has ended, and its debugger hasn't been told
+bool dbgSaying[20];                     // ...because the console hasn't said so yet
 u32 dbgPc[20];                          // Where it ended, after a fault
 u32 dbgSent = 0;                        // Those with breakpoints on the way, a bit each
 u32 askHead[20];                        // A process's PmCallDebug that waits
@@ -1657,7 +1660,7 @@ void serveDebug(u32 d, u32 head, u32 bytes) {
         return;
     }
     if (op == abi.PmDebugOpWait) {
-        if (dbgEnded[p] || (dbgStopped[p] && !dbgBusy[p])) {
+        if ((dbgEnded[p] && !dbgSaying[p]) || (dbgStopped[p] && !dbgBusy[p])) {
             sayState(d, head, p);
         } else if (stopAsked[d] != 0) {
             reply(d, head, 0, abi.PmErrInterrupted, 0);
@@ -1716,6 +1719,13 @@ void serveDebug(u32 d, u32 head, u32 bytes) {
     if (command == abi.PmDebugCommandGo) reply(d, head, 0, 0, 0);
 }
 
+// Whose Ctrl-C is it that was typed for process `p`: its debugger's, when it
+// is debugged
+u32 typedStopFor(u32 p) {
+    if (isWorker(p) && dbgBy[p] != 0 && !dbgEnded[p]) return dbgBy[p];
+    return p;
+}
+
 void ask(u32 d, u32 head, u32 p, bool wait) {
     procState[d] = ProcWaitingForOs;
     askHead[d] = head;
@@ -1738,21 +1748,15 @@ void debugWake(u32 core) {
     }
 }
 
-// Process `core` has ended: its debugger is told, and what it debugs is
+// Process `core` has ended: its debugger can know, and what it debugs is
 // stopped
 void debugEnded(u32 core) {
     askOf[core] = 0;
     dbgStopped[core] = false;
     dbgBusy[core] = false;
-    u32 d = dbgBy[core];
-    if (d != 0) {
+    if (dbgBy[core] != 0) {
         dbgEnded[core] = true;
-        if (askOf[d] == core) {
-            askOf[d] = 0;
-            procState[d] = ProcRunning;
-            if (askWait[d]) sayState(d, askHead[d], core);
-            else reply(d, askHead[d], 0, abi.PmErrNotRunning, 0);
-        }
+        dbgSaying[core] = true;
     }
     for (u32 p : FirstWorker..lastWorker + 1) {
         if (dbgBy[p] != core) continue;
@@ -1760,6 +1764,19 @@ void debugEnded(u32 core) {
         if (dbgEnded[p]) dbgEnded[p] = false;
         else kill(p, false);
     }
+}
+
+// The debugger of `core`, which has ended, can know now, and is told if it
+// waits: once the console has said so, so that comes before what the debugger
+// shows
+void tellDebugger(u32 core) {
+    dbgSaying[core] = false;
+    u32 d = dbgBy[core];
+    if (d == 0 || askOf[d] != core) return;
+    askOf[d] = 0;
+    procState[d] = ProcRunning;
+    if (askWait[d]) sayState(d, askHead[d], core);
+    else reply(d, askHead[d], 0, abi.PmErrNotRunning, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -3852,6 +3869,7 @@ void kill(u32 core, bool force) {
         putProc(core);
         puts(": reset (kill --force)\n");
         sayHeld(core);
+        tellDebugger(core);
         return;
     }
     // A task stops at the end of the OS call it is in, or its next one
@@ -4090,6 +4108,7 @@ void serveExit(u32 core, u32 notify) {
     conMode[core] = abi.PmConsoleNormal;
     running = running - 1;
     sayExit(core, status, pc);
+    tellDebugger(core);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of pm_image.py. Run: python3 firmware/particleman/image/test_pm_image.py"""
 
+import os
 import struct
 import sys
 import tempfile
@@ -369,6 +370,20 @@ class Libraries(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<IIi", section, variables), (pm_image.HEADER + 2, pm_image.HEADER + 4, -4))
         self.assertEqual(struct.unpack_from("<III", section, variables + 20), (0, C["PmDebugEverywhere"], pm_image.HEADER + 8))
         self.assertEqual(struct.unpack_from("<I", section, kinds), (pm_image.HEADER + 12,))
+        # Its source, by the paths it has: one outside the folder by its name
+        image = bytearray(pm_image.add_sections(program_image(), [(C["PmSectionKindDebug"], section)]))
+        self.assertEqual(pm_image.source_paths(image), ["a.act"])
+        self.assertRaises(pm_image.ImageError, pm_image.source_paths, program_image())
+        here = os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            os.chdir(folder)
+            try:
+                self.assertEqual(pm_image.copy_sources(image, "out"), 0)
+                Path("a.act").write_text("package main;\n")
+                self.assertEqual(pm_image.copy_sources(image, "out/source"), 1)
+                self.assertEqual(Path("out/source/a.act").read_text(), "package main;\n")
+            finally:
+                os.chdir(here)
         old = section[:6] + struct.pack("<H", 44) + section[8:]
         self.assertIn("no variables", pm_image.debug_problems(old)[0])
         self.assertEqual(pm_image.debug_problems(section[:90]), ["the debug information's Functions run past its end"])

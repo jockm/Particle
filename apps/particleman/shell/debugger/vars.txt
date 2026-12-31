@@ -1,0 +1,278 @@
+program apps/tools/psim/test/debug/vars.act
+(debug) print gMode
+Mode gMode = RUN
+(debug) locals
+The program is in code without debug information.
+(debug) break 119
+Breakpoint 1 at apps/tools/psim/test/debug/vars.act:119
+(debug) break 175
+Breakpoint 2 at apps/tools/psim/test/debug/vars.act:175
+(debug) continue
+Breakpoint 1
+main at apps/tools/psim/test/debug/vars.act:119
+  119          nums[i] = i * 10;
+(debug) continue
+Breakpoint 1
+main at apps/tools/psim/test/debug/vars.act:119
+  119          nums[i] = i * 10;
+(debug) locals
+u32 nums[] = length 5: {0, 0, 0, 0, 0}
+u32 i = 1
+(debug) print nums[i]
+u32 nums[1] = 0
+(debug) delete 1
+(debug) break Point.move
+Breakpoint 3 at Point.move, apps/tools/psim/test/debug/vars.act:90
+(debug) break rows
+Breakpoint 4 at rows, apps/tools/psim/test/debug/vars.act:81
+(debug) break areas
+Breakpoint 5 at areas, apps/tools/psim/test/debug/vars.act:85
+(debug) continue
+Breakpoint 3
+Point.move at apps/tools/psim/test/debug/vars.act:90
+   90      this.x = this.x + dx;
+(debug) locals
+Point this = {x: 9, y: 0, mode: RUN}
+s32 dx = 3
+(debug) print this.mode
+Mode this.mode = RUN
+(debug) calls 1
+main at apps/tools/psim/test/debug/vars.act:145
+  145      b.two[1].move(3);
+(debug) locals
+u32 nums[] = length 5: {0, 10, 20, 30, 40}
+Level level = LOW
+u32 v = 0
+Err e = NotFound {line: 12, mode: STOP}
+Err fine = none
+Err lost = Lost
+f32 half = 0.1
+u64 far = 18446744073709551615
+bool on = true
+u8 small = 200
+s16 less = -300
+Bag b = {items: length 3: {{x: 0, y: 0, mode: IDLE}, {x: -4, y: 0, mode: IDLE}, {x: 0, y: 0, mod ...
+(debug) print b
+Bag b = {
+  items: length 3: {{x: 0, y: 0, mode: IDLE}, {x: -4, y: 0, mode: IDLE}, {x: 0, y: 0, mode: IDLE}}
+  used: 0
+  raw: {0, 0, 200, 0}
+  names: {"", "two", ""}
+  two: {empty, {x: 9, y: 0, mode: RUN}}
+  more: length 2: {empty, empty}
+  note: "a \"note\"\n"
+  modes: {IDLE, STOP}
+  weight: 2.5
+}
+(debug) print b.items[1].x
+s32 b.items[1].x = -4
+(debug) print b.names[1]
+string[8] b.names[1] = "two"
+(debug) print b.names[1][0]
+u8 b.names[1][0] = 116
+(debug) print b.two[1].mode
+Mode b.two[1].mode = RUN
+(debug) print b.note.len
+u32 b.note.len = 9
+(debug) print nums
+u32 nums[] = length 5: {0, 10, 20, 30, 40}
+(debug) print nums.len
+u32 nums.len = 5
+(debug) print e.line
+u32 e.line = 12
+(debug) print e
+Err e = NotFound {line: 12, mode: STOP}
+(debug) print gHeap
+u32 gHeap[] = length 120: {
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0,
+  ... and 20 more
+}
+(debug) print list
+There is no variable 'list' here yet.
+(debug) print nosuch
+There is no variable 'nosuch' here.
+(debug) list
+  140      b.two[1] = Point.create(x: 9, mode: RUN);
+  141      b.more = Point.createArray(2);
+  142      b.note = "a \"note\"\n";
+  143      b.modes[1] = STOP;
+  144      b.weight = 2.5;
+  145      b.two[1].move(3);
+  146
+  147      u32 grid[2][3];
+  148      grid[1][2] = 6;
+  149      string words[2][6];
+(debug) continue
+Breakpoint 4
+rows at apps/tools/psim/test/debug/vars.act:81
+   81      return grid.len + names.len;
+(debug) locals
+u32 grid[][] = length 2 x 3: {{0, 0, 0}, {0, 0, 6}}
+string names[][] = length 2 x 6: {"one", ""}
+ref Point points[] = length 2: {empty, empty}
+s8 few = -7
+u64 wide = 1099511627776
+bool yes = true
+(debug) print grid[1][2]
+u32 grid[1][2] = 6
+(debug) print grid[1]
+u32[3] grid[1] = {0, 0, 6}
+(debug) calls
+  0  rows at apps/tools/psim/test/debug/vars.act:81
+  1  main at apps/tools/psim/test/debug/vars.act:153
+(debug) continue
+Breakpoint 5
+areas at apps/tools/psim/test/debug/vars.act:85
+   85      u32 sum = first.area();
+(debug) locals
+ref Shape shapes[] = length 2: {empty, Square {side: 7, inner: empty}}
+Shape first = Square {side: 3, inner: empty}
+(debug) print shapes[1].side
+u32 shapes[1].side = 7
+(debug) break 98
+Breakpoint 6 at apps/tools/psim/test/debug/vars.act:98
+(debug) break 101
+Breakpoint 7 at apps/tools/psim/test/debug/vars.act:101
+(debug) break 95
+Breakpoint 8 at apps/tools/psim/test/debug/vars.act:95
+(debug) break 106
+Breakpoint 9 at apps/tools/psim/test/debug/vars.act:106
+(debug) break 109
+Breakpoint 10 at apps/tools/psim/test/debug/vars.act:109
+(debug) break 67
+Breakpoint 11 at apps/tools/psim/test/debug/vars.act:67
+(debug) break twice
+Breakpoint 12 at twice, apps/tools/psim/test/debug/vars.act:60
+(debug) continue
+Breakpoint 8
+blocks at apps/tools/psim/test/debug/vars.act:95
+   95      for (u32 i : 0..n) sum += i;
+(debug) step 3
+blocks at apps/tools/psim/test/debug/vars.act:96
+   96      if (n > 2) {
+blocks at apps/tools/psim/test/debug/vars.act:97
+   97          u32 inner = sum;
+Breakpoint 6
+blocks at apps/tools/psim/test/debug/vars.act:98
+   98          sum += inner;
+(debug) locals
+u32 n = 3
+u32 sum = 3
+u32 inner = 3
+(debug) print i
+There is no variable 'i' here.
+(debug) continue
+Breakpoint 9
+blocks at apps/tools/psim/test/debug/vars.act:106
+  106              sum += three;
+(debug) locals
+u32 n = 3
+u32 sum = 6
+u32 three = 33
+(debug) continue
+Breakpoint 11
+blocks, in an inline function, at apps/tools/psim/test/debug/vars.act:67
+   67      return total;
+(debug) locals
+u32 x = 39
+u32 by = 5
+u32 total = 195
+(debug) continue
+Breakpoint 12
+twice at apps/tools/psim/test/debug/vars.act:60
+   60      return x * 2;
+(debug) locals
+u32 x = 234
+(debug) print inner
+There is no variable 'inner' here.
+(debug) continue
+Breakpoint 2
+main at apps/tools/psim/test/debug/vars.act:175
+  175      trap(0);
+(debug) locals
+u32 nums[] = length 5: {0, 10, 20, 30, 40}
+Level level = LOW
+u32 v = 468
+Err e = NotFound {line: 12, mode: STOP}
+Err fine = none
+Err lost = Lost
+f32 half = 0.1
+u64 far = 18446744073709551615
+bool on = true
+u8 small = 200
+s16 less = -300
+Bag b = {items: length 3: {{x: 0, y: 0, mode: IDLE}, {x: -4, y: 0, mode: IDLE}, {x: 0, y: 0, mod ...
+u32 grid[2][3] = {{0, 0, 0}, {0, 0, 6}}
+string words[2][6] = {"one", ""}
+string word[12] = "in place"
+string said[] = "elsewhere"
+Square sq = {side: 3, inner: empty}
+Square outer = {side: 4, inner: Square {side: 5, inner: empty}}
+ref Shape shapes[2] = {empty, Square {side: 7, inner: empty}}
+Numbers list = count 2: {4, 5}
+Ages ages = count 1: {"bob": 41}
+Seen seen = count 1: {8}
+Op op = twice
+(debug) print n
+There is no variable 'n' here.
+(debug) print quick
+u32 quick = 77
+(debug) print x
+There is no variable 'x' here.
+(debug) calls 1
+There is no call 1: calls lists them.
+(debug) print ages["bob"]
+u16 ages["bob"] = 41
+(debug) print ages["ann"]
+ages has no key "ann".
+(debug) print ages
+Ages ages = count 1: {"bob": 41}
+(debug) print list[1]
+u32 list[1] = 5
+(debug) print list[2]
+list has 2 items.
+(debug) print outer.inner.side
+u32 outer.inner.side = 5
+(debug) print gShape
+Shape gShape = Square {side: 6, inner: empty}
+(debug) print handler
+Op handler = twice
+(debug) print big
+s64 big = -5000000000
+(debug) print origin
+Point origin = {x: 1, y: -2, mode: IDLE}
+(debug) print origin.y
+s32 origin.y = -2
+(debug) print origin.z
+origin is of type Point, which has no field 'z'.
+(debug) print origin.
+A field's name comes after the '.'.
+(debug) print table[2]
+u32 table[2] = 3
+(debug) print table[3]
+table has 3 items, from 0.
+(debug) print table[v]
+table has 3 items, from 0.
+(debug) print reg
+u32 reg = 0
+(debug) print v + 1
+print shows a variable, or a part of one, and not '+ 1'.
+(debug) print 3
+print shows a variable, or a part of one: print x, print p.y, print a[2]
+(debug) print
+Print what? print x, print p.y, print a[2]; locals shows them all
+(debug) p v
+u32 v = 468
+(debug) help print
+  print, p <what>    Show a variable or a part of it: x, p.y, a[2], a.len
+(debug) calls 7
+There is no call 7: calls lists them.
+(debug) continue
+worker 3: exit 0x........
+The program has ended, with 468 (0x........).
+(debug) print v
+The program has ended.
+(debug) q

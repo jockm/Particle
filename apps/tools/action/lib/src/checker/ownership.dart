@@ -212,6 +212,8 @@ extension _Ownership on Checker {
       final r = _errResults[k.split('#').first];
       if (r != null) summaries.addAll({for (final i in r.at) '$k!$i': true});
     }
+    // Each function starts from the globals' types: a parameter of another one
+    // may have a global's name
     final saved = Map<String, TypeInfo>.of(types);
     try {
       var changed = true;
@@ -220,6 +222,7 @@ extension _Ownership on Checker {
         for (final f in bodies) {
           bool of_(String k) => k == f.name || k.startsWith('${f.name}#') || k.startsWith('${f.name}!');
           if (!summaries.entries.any((e) => e.value && of_(e.key))) continue;
+          types = Map.of(saved);
           final a = _analyzeReferences(f, summaries);
           if (!a.returnsValid && summaries[f.name] == true) {
             summaries[f.name] = false;
@@ -235,6 +238,7 @@ extension _Ownership on Checker {
       }
       for (final f in bodies) {
         _atFunc = f;
+        types = Map.of(saved);
         final a = _analyzeReferences(f, summaries);
         if (a.errors.isNotEmpty) throw CompileError(a.errors.first);
       }
