@@ -3,7 +3,7 @@
 This document outlines the architecture, data structures, login/authentication flows, OS-level isolation, and optional host/ThinServer integration needed to add **multiuser support** to **ParticleMan OS** (32-bit CPUs now, scaling cleanly to 64-bit)—including interactive login with an **optional default (auto-)login** mode.
 
 > [!NOTE]
-> **Naming & Scope:** Identifiers and config keys use `camelCase`. This document was drafted outside the ParticleMan OS repository, so kernel struct names, syscall signatures, and exact on-disk paths should be reconciled with the ParticleMan codebase. ThinServer (`thinsrv`) integration is kept optional and confined to Section 6.
+> **Design Principle, Naming & Scope:** ParticleMan OS is inspired by Unix, Linux, Windows, and others, without slavishly copying any one of them. Identifiers and config keys use `camelCase`. This document was drafted outside the ParticleMan OS repository, so kernel struct names, syscall signatures, and exact on-disk paths should be reconciled with the ParticleMan codebase. ThinServer (`thinsrv`) integration is kept optional and confined to Section 6.
 
 ---
 
@@ -45,45 +45,23 @@ Use standard 32-bit unsigned IDs (forward-compatible with 64-bit architectures):
 | `flags` | `uint32` | Bitmask: `userDisabled` (`1 << 0`), `userNoPassword` (`1 << 1`), `userAdmin` (`1 << 2`), `userAutologinOk` (`1 << 3`) |
 | `lastLoginAt` | `uint64` | Unix timestamp (seconds) of last successful login |
 
-### Suggested On-Disk User Files
-Store account databases as TOML files under `/os/config/` (not Unix colon-delimited files):
-- `/os/config/users.toml` — world-readable user records (**no** password hashes):
-  ```toml
-  [users.admin]
-  userId = 0
-  groupId = 0
-  homeDir = "/admin"
-  shell = "/os/shell.mod"
-  flags = ["userAdmin"]
+### On-Disk Account Store & OS API
+Normal programs **do not** open the account or group files directly. Only the OS reads and writes them, and programs talk to a small, well-defined OS API. Because the OS mediates access, there is no need for a separate `shadow` file: each user's public metadata and credential hash live together in one record, and the API never returns secret fields to callers.
 
-  [users.alice]
-  userId = 1000
-  groupId = 1000
-  homeDir = "/home/alice"
-  shell = "/os/shell.mod"
-  flags = ["userAutologinOk"]
+- `/os/config/accounts` — OS-only (`0600`, `admin:admin`), one tab-separated record per line (`#` comments allowed), using a standard **PHC string** for password hashes (self-describing algorithm, parameters, salt, and digest):
+  ```text
+  # userId	groupId	userName	homeDir	shell	flags	lastLoginAt	lastChangedAt	credential
+  0	0	admin	/admin	/os/shell.mod	userAdmin	0	0	-
+  1000	1000	alice	/home/alice	/os/shell.mod	userAutologinOk	1735689600	1735689600	$argon2id$v=19$m=65536,t=3,p=1$<salt>$<hash>
   ```
-- `/os/config/group.toml` — world-readable group records:
-  ```toml
-  [groups.admin]
-  groupId = 0
-  members = ["admin"]
-
-  [groups.video]
-  groupId = 10
-  members = ["alice"]
+  Updates write a temporary file and rename it into place atomically.
+- `/os/config/groups` — OS-only (`0600`, `admin:admin`), using the same tab-separated line format (one tiny parser handles both files):
+  ```text
+  # groupId	groupName	members
+  0	admin	admin
+  10	video	alice
   ```
-- `/os/config/shadow.toml` — `admin`-only readable credential records (never exposed to normal users):
-  ```toml
-  [shadow.alice]
-  algorithm = "argon2id"
-  params = "..."
-  saltHex = "..."
-  hashHex = "..."
-  flags = []
-  lastChangedAt = 0
-  ```
-- `/os/config/login.toml`:
+- `/os/config/login.toml` — small, hand-edited boot and login policy file (matching `thinsrv.toml`):
   ```toml
   requireLogin = true
   defaultUser = "" # optional; empty disables auto-login
@@ -94,6 +72,19 @@ Store account databases as TOML files under `/os/config/` (not Unix colon-delimi
   respawnAutoLoginOnLogout = false
   ```
 
+#### Account & Auth OS API
+- **Public read-only (any process; never returns credentials):**
+  - `userById(userId)` / `userByName(userName)` → `userId`, `groupId`, `userName`, `homeDir`, `shell`, `flags`, `lastLoginAt`
+  - `listUsers()` → public records only (may be restricted by policy)
+  - `groupById(groupId)` / `groupByName(groupName)` → `groupId`, `groupName`, `members`
+  - `groupsForUser(userId)` → `uint32[]`
+- **Authentication & self-service:**
+  - `verifyLogin(userName, password)` → ok/fail with generic error and rate limiting (wipes password buffer immediately)
+  - `changePassword(currentPassword, newPassword)` → updates caller's own credential
+- **Admin-only:**
+  - `createUser(...)`, `updateUser(...)`, `removeUser(userId)`, `resetPassword(userId, newPassword)`
+  - `createGroup(...)`, `updateGroup(...)`, `removeGroup(groupId)`
+
 ---
 
 ## 3. Login Flow & Optional Default Login
@@ -101,7 +92,7 @@ Store account databases as TOML files under `/os/config/` (not Unix colon-delimi
 ```mermaid
 stateDiagram-v2
     [*] --> Boot
-    Boot --> CheckConfig: Load /os/config/login.toml & /os/config/users.toml
+    Boot --> CheckConfig: Load /os/config/login.toml & /os/config/accounts (OS-only)
     CheckConfig --> AutoLogin: requireLogin == false OR defaultUser set
     CheckConfig --> LoginPrompt: requireLogin == true AND no defaultUser
     AutoLogin --> SessionActive: Set userId/groupId/homeDir/userName (audit log)
@@ -116,7 +107,7 @@ stateDiagram-v2
 ```
 
 ### Modes of Operation
-1. **Single-user / Legacy mode** (`requireLogin = false`, no `/os/config/users.toml`):
+1. **Single-user / Legacy mode** (`requireLogin = false`, no `/os/config/accounts`):
    - Boots directly as `defaultUser` (or `admin` / `userId = 0` for legacy compatibility).
    - Zero behavioral change for existing ParticleMan OS workflows.
 2. **Default login (auto-login) with multiuser enabled** (`defaultUser = "alice"`):
@@ -140,8 +131,12 @@ stateDiagram-v2
 - `become [userName]` — authenticates target user (skips password when invoked by `admin`) and spawns a shell with target `userId`/`groupId`.
 - `admin <cmd>` (later phase) — allowlisted privilege escalation with audit logging instead of handing out full `admin` shells.
 - `whoami` / `id` — prints current `userName`, `userId`, `groupId`, and supplementary `groups`.
-- `password` — lets a user change their own password (requiring current password) and lets `admin` reset any user's password.
-- `useradd` / `usermod` / `userdel` — basic account management utilities (creating/removing `/home/<userName>`, updating `/os/config/users.toml`, `/os/config/group.toml`, `/os/config/shadow.toml`).
+- `user` — account and password management command:
+  - `user add <userName>` — creates account and `/home/<userName>`
+  - `user edit <userName>` — updates home directory, shell, flags, or groups
+  - `user remove <userName>` — removes account (optionally its home directory)
+  - `user password [userName]` — changes caller's own password (requiring current password), or lets `admin` reset any user's password
+  - `user list` — lists public account records via the OS API
 
 ---
 
@@ -151,7 +146,7 @@ stateDiagram-v2
 On 32-bit (and later 64-bit) CPUs, choose a strong, standard KDF scaled to available RAM:
 - **Preferred (sufficient RAM):** **Argon2id** (or **scrypt**) with a per-user random salt (at least 16 bytes) and tuned memory/time parameters.
 - **Fallback (lower-RAM 32-bit targets):** **PBKDF2-HMAC-SHA256** with a high iteration count tuned to ~100–300 ms on target hardware.
-- Always store `algorithm` and `params` in `/os/config/shadow.toml` so deployments can transparently upgrade hashes at next login.
+- Always store the algorithm and parameters inside the PHC credential string in `/os/config/accounts` so deployments can transparently upgrade hashes at next login.
 - Always use a **constant-time byte comparison** when verifying digests.
 
 ### Anti-Replay, Rate Limiting & Hygiene
@@ -185,7 +180,7 @@ Adding users is meaningful only when the OS enforces identity boundaries across 
   - `mkdir`, `setMeta` (only owner or `admin` may `chown`/`chmod`)
 - Standard directory permissions:
   - `/home/<userName>` — `0700` (or `0750`; existing `work` directory becomes `home`)
-  - `/os/config/shadow.toml` — `0600` (`admin:admin`)
+  - `/os/config/accounts` and `/os/config/groups` — `0600` (`admin:admin`, OS-only)
   - `/temp` — `1777` (sticky bit)
 - Reject `..` traversal escapes and validate symlinks against permissions.
 
@@ -216,19 +211,19 @@ If ParticleMan OS connects to ThinServer for remote UI, files, consoles, or host
 ## 7. Phased Implementation Roadmap
 
 ### Phase 0: Design & Schema Lock
-- Reconcile `userId`/`groupId` ranges, `userName` rules, and `/os/config/users.toml`, `/os/config/group.toml`, `/os/config/shadow.toml`, `/os/config/login.toml` formats with the ParticleMan OS repository.
+- Reconcile `userId`/`groupId` ranges, `userName` rules, the OS account/auth API, and `/os/config/accounts`, `/os/config/groups`, and `/os/config/login.toml` formats with the ParticleMan OS repository.
 - Choose default KDF parameters (`Argon2id` / `scrypt` vs. `PBKDF2-HMAC-SHA256`) for target 32-bit hardware.
 - Decide default login and logout behavior (`defaultUser`, `respawnAutoLoginOnLogout`).
 
 ### Phase 1: Identity Scaffolding & Optional Default Login (Non-Breaking)
 - Add `userId`, `groupId`, `effectiveUserId`, `effectiveGroupId`, and `supplementaryGroups` to ParticleMan OS process structs.
-- Implement user/group database parser and `whoami` / `id`.
+- Implement the OS account/group store parser and read-only lookup API (`userById`, `userByName`, `listUsers`, `groupById`, `groupByName`, `groupsForUser`), plus `whoami` / `id`.
 - Add `/os/config/login.toml` with `requireLogin` and `defaultUser` auto-login support.
 - Initialize `USER`, `HOME`, `SHELL`, and `cwd` on session start.
 
 ### Phase 2: Password Auth & Interactive Login
 - Implement password hashing, per-user random salt, and constant-time comparison.
-- Build `login` (echo disabled during password entry), `password`, `logout`, `become`, and account tools (`useradd`, `usermod`, `userdel`).
+- Build `login` (echo disabled during password entry), `logout`, `become`, and the `user` command (`user add`, `user edit`, `user remove`, `user password`, `user list`).
 - Add failed-attempt exponential backoff/lockout and audit logging (no secrets logged).
 
 ### Phase 3: OS-Level Permissions & Isolation
@@ -257,7 +252,7 @@ If ParticleMan OS connects to ThinServer for remote UI, files, consoles, or host
 | Bad Credentials | Unknown user and wrong password return identical generic error; repeated failures trigger backoff/lockout |
 | Secret Hygiene | Password echo is suppressed on console/GUI; logs and debug outputs contain no plaintext passwords, salts, or hashes |
 | Replay Protection | Reusing a network login challenge nonce fails |
-| File Isolation | User `alice` cannot read/write/delete `bob`'s `0700` home directory or `/os/config/shadow.toml`; `admin` can |
+| File Isolation | User `alice` cannot read/write/delete `bob`'s `0700` home directory or `/os/config/accounts` and `/os/config/groups`; `admin` can |
 | Process Isolation | User `alice` cannot `kill` or inspect a process owned by `bob` |
 | Logout Reset | After `logout`, prior user's console scrollback, open file handles, and env vars are cleared |
 | Session Takeover | User `bob` cannot hijack `alice`'s active session or terminal |
@@ -272,4 +267,4 @@ If ParticleMan OS connects to ThinServer for remote UI, files, consoles, or host
 3. **KDF choice:** Confirm whether target 32-bit hardware has enough RAM for `Argon2id`/`scrypt` or should start with `PBKDF2-HMAC-SHA256`.
 4. **Logout behavior in auto-login mode:** Drop to a `login:` prompt (recommended) or immediately re-login `defaultUser` (`respawnAutoLoginOnLogout = true`)?
 5. **Group-based hardware access:** Which device classes need dedicated groups (`video`, `audio`, `net`, `storage`, `admin`)?
-6. **64-bit transition:** Ensure on-disk serialization uses fixed-width integers (`uint32` / `uint64`) so user/shadow databases and IPC structs remain binary-compatible across 32-bit and 64-bit builds.
+6. **64-bit transition:** Ensure on-disk serialization and IPC structs use fixed-width integers (`uint32` / `uint64`) so account/group records remain compatible across 32-bit and 64-bit builds.
