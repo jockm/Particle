@@ -72,7 +72,7 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
 * Leave `Documentation/Notes/` alone.
 * Never run anything on the ISE VM or the boards: give the commands instead.
   Editing files and running tests on the local Mac is allowed. On the Windows
-  machine (`jock-zen.local`, `D:\Projects\Particle`, via `pdev.cmd`), running
+  machine (`jock@jock-zen.local`, `D:\Projects\Particle`, via `pdev.cmd`), running
   tasks expected to finish in 30 minutes or less is allowed over SSH; for
   anything longer, give the commands instead.
 * The user has dyslexia: use the same names and wording every time.
