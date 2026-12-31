@@ -91,7 +91,7 @@ class L0Icache2s extends Module {
       return level.first;
     }
 
-    // Stage 1: tag/data lookup on registered s0AddrQ (never touches reqAddr/reqValid!).
+    // Stage 1: lookup in 4 banks of words/4 so each mux tree is shallow.
     final s0Idx = s0AddrQ.getRange(0, idxBits);
     final s0Tag = addrBits > idxBits
         ? s0AddrQ.getRange(idxBits, addrBits)
@@ -101,15 +101,41 @@ class L0Icache2s extends Module {
         ? refillAddr.getRange(idxBits, addrBits)
         : Const(0, width: 1);
 
-    final entryValid = pickList(validArr, s0Idx);
-    final entryTag = pickList(tagArr, s0Idx);
-    final entryData = pickList(dataArr, s0Idx);
+    final bankWords = words ~/ 4;
+    final subBits = idxBits - 2;
+    final subIdx = s0Idx.getRange(0, subBits);
+    final bankSel = s0Idx.getRange(subBits, idxBits);
 
-    final isHit = (s0ValidQ & ~s0WeQ & entryValid & entryTag.eq(s0Tag))
-        .named('isHit');
-    final isMiss = (s0ValidQ & ~isHit).named('isMiss');
+    // Stage 1a: per-bank lookup (registered!) -> 4-to-1 final select in Stage 1b
+    final bValidQ = [for (var b = 0; b < 4; b++) Logic(name: 'bValidQ$b')];
+    final bTagEqQ = [for (var b = 0; b < 4; b++) Logic(name: 'bTagEqQ$b')];
+    final bDataQ = [for (var b = 0; b < 4; b++) Logic(name: 'bDataQ$b', width: 32)];
+    final s1ValidQ = Logic(name: 's1ValidQ');
+    final s1WeQ = Logic(name: 's1WeQ');
+    final s1AddrQ = Logic(name: 's1AddrQ', width: addrBits);
+    final s1WDataQ = Logic(name: 's1WDataQ', width: 32);
+    final s1WMaskQ = Logic(name: 's1WMaskQ', width: 32);
+    final s1BankQ = Logic(name: 's1BankQ', width: 2);
 
-    // Stage 1 output registers (pure FFs).
+    final bValid = <Logic>[];
+    final bTagEq = <Logic>[];
+    final bData = <Logic>[];
+    for (var b = 0; b < 4; b++) {
+      final start = b * bankWords;
+      final end = start + bankWords;
+      bValid.add(pickList(validArr.sublist(start, end), subIdx));
+      bTagEq.add(pickList(tagArr.sublist(start, end), subIdx).eq(s0Tag));
+      bData.add(pickList(dataArr.sublist(start, end), subIdx));
+    }
+
+    // Stage 1b: tiny 4:1 select from registered bank results -> pure FFs.
+    final entryValid = pickList(bValidQ, s1BankQ);
+    final entryTagEq = pickList(bTagEqQ, s1BankQ);
+    final entryData = pickList(bDataQ, s1BankQ);
+    final isHit = (s1ValidQ & ~s1WeQ & entryValid & entryTagEq).named('isHit');
+    final isMiss = (s1ValidQ & ~isHit).named('isMiss');
+
+    // Output registers (pure FFs).
     final hitValidQ = Logic(name: 'hitValidQ');
     final hitDataQ = Logic(name: 'hitDataQ', width: 32);
     final missValidQ = Logic(name: 'missValidQ');
@@ -126,14 +152,27 @@ class L0Icache2s extends Module {
       s0WDataQ < reqWData,
       s0WMaskQ < reqWMask,
 
-      // Stage 1 outputs
+      // Stage 1a capture
+      s1ValidQ < s0ValidQ,
+      s1WeQ < s0WeQ,
+      s1AddrQ < s0AddrQ,
+      s1WDataQ < s0WDataQ,
+      s1WMaskQ < s0WMaskQ,
+      s1BankQ < bankSel,
+      for (var b = 0; b < 4; b++) ...[
+        bValidQ[b] < bValid[b],
+        bTagEqQ[b] < bTagEq[b],
+        bDataQ[b] < bData[b],
+      ],
+
+      // Stage 1b outputs
       hitValidQ < isHit,
       hitDataQ < entryData,
       missValidQ < isMiss,
-      missAddrQ < s0AddrQ,
-      missWeQ < s0WeQ,
-      missWDataQ < s0WDataQ,
-      missWMaskQ < s0WMaskQ,
+      missAddrQ < s1AddrQ,
+      missWeQ < s1WeQ,
+      missWDataQ < s1WDataQ,
+      missWMaskQ < s1WMaskQ,
     ];
 
     // Coherent invalidation on write request (from registered s0*) and refill.
@@ -160,6 +199,15 @@ class L0Icache2s extends Module {
       s0AddrQ: Const(0, width: addrBits),
       s0WDataQ: Const(0, width: 32),
       s0WMaskQ: Const(0, width: 32),
+      s1ValidQ: Const(0),
+      s1WeQ: Const(0),
+      s1AddrQ: Const(0, width: addrBits),
+      s1WDataQ: Const(0, width: 32),
+      s1WMaskQ: Const(0, width: 32),
+      s1BankQ: Const(0, width: 2),
+      for (var b = 0; b < 4; b++) bValidQ[b]: Const(0),
+      for (var b = 0; b < 4; b++) bTagEqQ[b]: Const(0),
+      for (var b = 0; b < 4; b++) bDataQ[b]: Const(0, width: 32),
       hitValidQ: Const(0),
       hitDataQ: Const(0, width: 32),
       missValidQ: Const(0),

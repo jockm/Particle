@@ -232,12 +232,13 @@ void main() {
       await _step(clk);
       reset.put(0);
 
-      // 1. Cold read to addr 5 -> miss in 2 cycles.
+      // 1. Cold read to addr 5 -> miss in 3 cycles (S0 -> S1a -> S1b).
       rv.put(1);
       rw.put(0);
       ra.put(5);
       await _step(clk);
       rv.put(0);
+      await _step(clk);
       await _step(clk);
       expect(top.output('missValid').value.toInt(), equals(1));
       expect(top.output('hitValid').value.toInt(), equals(0));
@@ -250,12 +251,13 @@ void main() {
       await _step(clk);
       fv.put(0);
 
-      // 3. Read addr 5 -> hit in 2 cycles.
+      // 3. Read addr 5 -> hit in 3 cycles.
       rv.put(1);
       rw.put(0);
       ra.put(5);
       await _step(clk);
       rv.put(0);
+      await _step(clk);
       await _step(clk);
       expect(top.output('hitValid').value.toInt(), equals(1));
       expect(top.output('missValid').value.toInt(), equals(0));
@@ -266,6 +268,7 @@ void main() {
       ra.put(69);
       await _step(clk);
       rv.put(0);
+      await _step(clk);
       await _step(clk);
       expect(top.output('missValid').value.toInt(), equals(1));
       expect(top.output('hitValid').value.toInt(), equals(0));
@@ -278,6 +281,7 @@ void main() {
       rv.put(0);
       rw.put(0);
       await _step(clk);
+      await _step(clk);
       expect(top.output('missValid').value.toInt(), equals(1));
 
       // 6. Read addr 5 again -> miss (coherent invalidation worked).
@@ -286,6 +290,7 @@ void main() {
       ra.put(5);
       await _step(clk);
       rv.put(0);
+      await _step(clk);
       await _step(clk);
       expect(top.output('missValid').value.toInt(), equals(1));
       expect(top.output('hitValid').value.toInt(), equals(0));

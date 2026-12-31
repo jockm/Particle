@@ -16,7 +16,6 @@ import '../ks_adder.dart';
 class KsSplit32Half1 extends Module {
   Logic get sumLo => output('sumLo');
   Logic get carryLo => output('carryLo');
-  Logic get zeroLo => output('zeroLo');
 
   KsSplit32Half1(Logic aLo, Logic bLo, Logic cin, {super.name = 'ks_split_h1'})
       : super(definitionName: 'ParticleKsSplit32Half1') {
@@ -27,8 +26,6 @@ class KsSplit32Half1 extends Module {
     final ks = KsAdder(aLo, bLo, cin);
     addOutput('sumLo', width: 16) <= ks.sum;
     addOutput('carryLo') <= ks.carry;
-    // Fast zero check on low half (can be paired with Half2 zero check).
-    addOutput('zeroLo') <= ~ks.sum.or();
   }
 }
 
@@ -37,7 +34,6 @@ class KsSplit32Half2 extends Module {
   Logic get sumHi => output('sumHi');
   Logic get sumHiN => output('sumHiN');
   Logic get carryHi => output('carryHi');
-  Logic get zeroHi => output('zeroHi');
 
   KsSplit32Half2(Logic aHi, Logic bHi, Logic cin, {super.name = 'ks_split_h2'})
       : super(definitionName: 'ParticleKsSplit32Half2') {
@@ -45,16 +41,17 @@ class KsSplit32Half2 extends Module {
     bHi = addInput('bHi', bHi, width: 16);
     cin = addInput('cin', cin);
 
-    final ks = KsAdder(aHi, bHi, cin);
+    final ks = KsAdder(aHi, bLoOrHi(bHi), cin);
     addOutput('sumHi', width: 16) <= ks.sum;
     addOutput('sumHiN', width: 16) <= ~ks.sum;
     addOutput('carryHi') <= ks.carry;
-    addOutput('zeroHi') <= ~ks.sum.or();
   }
+
+  static Logic bLoOrHi(Logic x) => x;
 }
 
 /// Pipelined 2-stage 32-bit adder (pure-FF boundary between Half1 and Half2).
-/// Total latency: 2 cycles (or 1 cycle to low-half result + 1 cycle to full).
+/// Zero/neg flags are derived from registered sums (never tacked onto KS).
 class KsSplit32Pipe extends Module {
   Logic get sum => output('sum');
   Logic get carry => output('carry');
@@ -79,20 +76,17 @@ class KsSplit32Pipe extends Module {
 
     final sumLoQ = Logic(name: 'sumLoQ', width: 16);
     final carryLoQ = Logic(name: 'carryLoQ');
-    final zeroLoQ = Logic(name: 'zeroLoQ');
     final aHiQ = Logic(name: 'aHiQ', width: 16);
     final bHiQ = Logic(name: 'bHiQ', width: 16);
 
     Sequential(clk, reset: reset, resetValues: {
       sumLoQ: Const(0, width: 16),
       carryLoQ: Const(0),
-      zeroLoQ: Const(0),
       aHiQ: Const(0, width: 16),
       bHiQ: Const(0, width: 16),
     }, [
       sumLoQ < h1.sumLo,
       carryLoQ < h1.carryLo,
-      zeroLoQ < h1.zeroLo,
       aHiQ < a.getRange(16, 32),
       bHiQ < b.getRange(16, 32),
     ]);
@@ -101,24 +95,18 @@ class KsSplit32Pipe extends Module {
 
     final sumQ = Logic(name: 'sumQ', width: 32);
     final carryQ = Logic(name: 'carryQ');
-    final zeroQ = Logic(name: 'zeroQ');
-    final negQ = Logic(name: 'negQ');
 
     Sequential(clk, reset: reset, resetValues: {
       sumQ: Const(0, width: 32),
       carryQ: Const(0),
-      zeroQ: Const(0),
-      negQ: Const(0),
     }, [
       sumQ < [h2.sumHi, sumLoQ].concat(),
       carryQ < h2.carryHi,
-      zeroQ < (zeroLoQ & h2.zeroHi),
-      negQ < h2.sumHi[15],
     ]);
 
     addOutput('sum', width: 32) <= sumQ;
     addOutput('carry') <= carryQ;
-    addOutput('zero') <= zeroQ;
-    addOutput('neg') <= negQ;
+    addOutput('zero') <= ~sumQ.or();
+    addOutput('neg') <= sumQ[31];
   }
 }

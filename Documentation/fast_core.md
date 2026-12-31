@@ -42,3 +42,11 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 2. **ISA correctness:** `ghz_isa_diff_test.dart` passes **100% vs `psim`**.
 3. **Benchmarks:** `make bench-ghz` checks all 12 programs and tracks `cycles`, `CPI`, and `work-done` (`MHz / cycles`).
 4. **Silicon:** IHP SG13G2 ORFS run at `1.43 ns` target with 0 DRC violations, then `sky130hd`, `nangate45`, and `asap7`.
+
+## Measured Building Blocks (IHP SG13G2 `asic-depth`, 18 s per batch)
+
+| Module | Old monolith (`particle_deep_core.dart`) | Round 1 | Round 2 (current) | Est. clock (rough) |
+|---|---:|---:|---:|---:|
+| `l0_icache_2s` (64 words, 4-banked) | `1.680 ns` (16 words) | `1.201 ns` | **`0.867 ns` (PASS)** | **665 MHz** |
+| `ks_split32_pipe` (2×16 KS) | `~2.45 ns` (32b + fwd) | `1.249 ns` | **`1.008 ns`** (6 cells) | **603 MHz** |
+| `mul_split64` (Booth + 4×16 KS) | `3.120 ns` (64b `mulSum`) | `1.131 ns` | **`1.084 ns`** (adders `< 1.0 ns`) | **574 MHz** |

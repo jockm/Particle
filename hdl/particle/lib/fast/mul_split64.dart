@@ -88,7 +88,6 @@ class MulSplit64 extends Module {
 
     final p3 = KsAdder(a3Q, b3Q, c2Q);
     final prod64Q = Logic(name: 'prod64Q', width: 64);
-    final prod32Q = Logic(name: 'prod32Q', width: 32);
 
     final fullProd = [p3.sum, s2Q].concat();
 
@@ -120,11 +119,12 @@ class MulSplit64 extends Module {
       a3Q < a2Q.getRange(16, 32),
       b3Q < b2Q.getRange(16, 32),
       prod64Q < fullProd,
-      prod32Q < mux<Logic>(hi[7], fullProd.getRange(32, 64), fullProd.getRange(0, 32)),
     ]);
 
+    // Select low/high 32 bits from registered prod64Q (never tacked onto p3 KS).
     addOutput('done') <= v[8];
-    addOutput('product', width: 32) <= prod32Q;
+    addOutput('product', width: 32) <=
+        mux<Logic>(hi[8], prod64Q.getRange(32, 64), prod64Q.getRange(0, 32));
     addOutput('product64', width: 64) <= prod64Q;
   }
 }
