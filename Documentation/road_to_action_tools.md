@@ -61,7 +61,7 @@ Three facts set the limits:
 | `pasm_lint` | every `.asm` file in the repository, and the compiler's output for `apps/` and `firmware/` | every message, in order |
 | `pasm` | the same | every `.bin`, `.hex` and listing, byte for byte |
 | `psim` | the compiler tests, `apps/bench`, the ParticleMan tests | exit status, console output, `--core-stats` counts |
-| `action` | `apps/act` (196 programs), `apps/bench`, `apps/particleman`, `firmware/particleman` | every `.asm` (and later `.ll`), byte for byte, and every error message |
+| `action` | `apps/act` and `apps/act/test` (250 programs), `apps/bench`, `apps/particleman`, `firmware/particleman` | every `.asm` (and later `.ll`), byte for byte, and every error message |
 | `pbuild` | the make targets that use it | the files it writes, and its exit status |
 
 A make target for each, `make test-port-<tool>`, runs both and compares.
@@ -555,7 +555,25 @@ What the port showed that Action didn't have, built on 31 December 2026 (AT 7.1b
 
 ### 7.2 `pasm`
 
-2,145 lines: the preprocessor (macros, `.include`, conditionals), the instruction set table, two passes, long branches, listings, `.bin` and `.hex`. The instruction table becomes a constant table of records, searched by a map built in `init` (4.7). Its regular expressions use `regex`; expressions in operands are a small parser over `scan`.
+**Built** (31 December 2026, AT 7.2).
+
+* **Where it is:** the program is `apps/action_tools/pasm`, the assembler the package `lib/tools/pasm`, on `lib/tools/asmtext` as `pasm_lint` is. Texts are matched by hand-written functions (AT-782). The instructions are a constant table of records, found by name through `asmtext.Symbols`.
+* **Checked:** `make test-port-pasm` compares every file that both make (the program, the listing, the symbols, the debug information), what they say and their exit status. It does so for every `.asm` file here, what the compiler makes of `apps/act`, `apps/act/test`, `apps/bench` and ParticleMan's programs, 300 programs that are made up, and 600 files with mistakes. All is the same. `make test-port-pasm-particleman` does so under ParticleMan, on fewer files.
+* **Speed:** on the computer that built it, 62,000 lines take 0.14 s; the Dart one takes 1.7 s. On Particle a line takes about 18,000 cycles. The program is 158 KB.
+
+The Dart tool changed too. Everything that it assembled before comes out the same.
+
+* **Expressions** have a real parser. It put the values into the text before, so `5 + -3`, a number plus a negative symbol, and `ADD R1, (5)` were errors.
+* A macro that calls itself, and an `.org` below 0 or above `0xFFFFFFFF`, are errors with a message.
+* With `-o ./name`, a name without an extension, the listing is `./name.lst`. It was `.lst`.
+* With characters in an `.asciz` that aren't ASCII, the `.hex` file and the debug information's checksum have the bytes that are in the program.
+
+What the port showed that was wrong in the compiler, fixed in the same step:
+
+* In the call of an overloaded function, a slice (`a[1..3]`) counted as a `u32`, and so did an array. The wrong version could be called.
+* On Particle, a `~` in a string literal became a `.`.
+
+Before it was built, this section said: 2,145 lines: the preprocessor (macros, `.include`, conditionals), the instruction set table, two passes, long branches, listings, `.bin` and `.hex`. The instruction table becomes a constant table of records, searched by a map built in `init` (4.7). Its regular expressions use `regex`; expressions in operands are a small parser over `scan`.
 
 *Done when* every `.bin`, `.hex` and listing in the corpus is the same, byte for byte.
 
@@ -638,7 +656,7 @@ On ParticleMan, `action` is one program whose subcommands run the others with `o
 
 ### 8.2 Testing
 
-**Today** a compiler test is a program in `apps/act` that ends with `trap(0)` when it passes and `trap(15)` when it fails, run in psim by the Makefile, and the Dart tools have Dart tests.
+**Today** a compiler test is a program in `apps/act/test` that ends with `trap(0)` when it passes and `trap(15)` when it fails, run in psim by the Makefile, and the Dart tools have Dart tests.
 
 **Decided** (AT-720), as Go does it. **Built** (AT 4.2, 29 December 2026): the guide's [2.13](action-language-guide.md#213-tests). On ParticleMan with `--type program --exec` (AT-769; AT 6.1, 30 December 2026).
 

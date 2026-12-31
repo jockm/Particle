@@ -57,7 +57,7 @@ A load names the register first (`LD32 R1, (R2)`); a store names the memory oper
 Where an instruction or directive takes a value, it may be a number, a label, a `.define`d symbol, or an expression of them:
 
 * **Numbers**: decimal (`42`, `-3`), hexadecimal (`0x2A`) or binary (`0b101010`).
-* **Operators**, from the highest precedence to the lowest: parentheses; unary `~` and `-`; `*`, `/`, `%`; `+`, `-`; `<<`, `>>`; `&`; `^`; `|`. Arithmetic is on whole numbers.
+* **Operators**, from the highest precedence to the lowest: parentheses; unary `~`, `-` and `+`; `*`, `/`, `%`; `+`, `-`; `<<`, `>>`; `&`; `^`; `|`. Operators of one level work from left to right. Arithmetic is on whole numbers of 64 bits; `%` never gives less than 0. A sign can follow an operator (`5 + -3`), and a symbol can be negative.
 * **Labels** are the address of the line they mark. The assembler also defines `__image_end`, the address just past the last byte of the image (the allocator in `lib/alloc.asm` starts the heap there).
 
 Register names cannot appear in a value. Each instruction's range of values is checked (see *Errors*).
@@ -91,7 +91,7 @@ The 2-word branches take a target either way, up to 32K halfwords off (`branch-r
 ## Directives Reference
 
 ### Symbol & Origin Control
-* `.org <expr>`: Sets the program emission counter to `<expr>`. Used to locate code at vector slots (e.g., `.org 0x00000100`).
+* `.org <expr>`: Sets the program emission counter to `<expr>`. Used to locate code at vector slots (e.g., `.org 0x00000100`). An address is from 0 to `0xFFFFFFFF`.
 * `.align <boundary>`: Pads emission with zero bytes until the current address is aligned to an integer multiple of `<boundary>` bytes. The boundary must be positive; it need not be a power of two.
 * `.define <symbol> <expression>`: Defines a compile-time numeric constant or label alias. A symbol can be defined only once, and a register name (`R0`–`R15`, `SP`) cannot be defined.
 * `.debug ...`: What the code after it belongs to, written by `action --debug`: a file, a function, its frame, a line, a variable, a type (`debug_lines.dart` and `debug_vars.dart` in `apps/tools/action/lib/src/particle` list the forms). It makes no code, and matters only with `--debug-info`.
@@ -118,7 +118,7 @@ Conditionals may be nested:
 * `.if <expression>` ... `.else` ... `.endif`
 
 ### Macro Engine
-Macros support parameter substitution via `%parameter` syntax and unique local label generation using `._label_%`. A macro must be called with exactly as many arguments as it has parameters, and every `.macro` needs its `.endmacro` (and every `.if`, `.ifdef` and `.ifndef` its `.endif`):
+`pasm` allows 100 macro calls inside each other; one that calls itself is an error. Macros support parameter substitution via `%parameter` syntax and unique local label generation using `._label_%`. A macro must be called with exactly as many arguments as it has parameters, and every `.macro` needs its `.endmacro` (and every `.if`, `.ifdef` and `.ifndef` its `.endif`):
 ```assembly
 .macro LOAD16 reg, value
     LD      R14, ((%value) >> 8) & 0xFF
@@ -164,7 +164,7 @@ The editor marks every use.
 
 Every error and warning, from `pasm` and from `pasm_lint`, ends with a code in brackets. The editor shows it with the message.
 
-`pasm_lint` is there twice: in Dart (`apps/tools/pasm_lint`), which the build uses, and in Action (`apps/action_tools/pasm_lint`), which also runs on ParticleMan. `make test-port-pasm-lint` checks that both say the same.
+`pasm_lint` is there twice: in Dart (`apps/tools/pasm_lint`), which the build uses, and in Action (`apps/action_tools/pasm_lint`), which also runs on ParticleMan. `make test-port-pasm-lint` checks that both say the same. So is `pasm` (`apps/tools/pasm` and `apps/action_tools/pasm`), and `make test-port-pasm` checks that both make the same files.
 
 | Code | Kind | What it covers |
 |------|------|----------------|

@@ -1,0 +1,113 @@
+package pasm;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+// An assembler that has read text, as if it were a file, and did pass 1.
+Assembler prepared(string text) {
+    Assembler a = Assembler.create();
+    a.files.add("/work/test.asm");
+    for (u32 i : 0..Count) _ = a.ops.put(OPS[i].name[..], i);
+    a.longBranches = true;
+    a.fpu32 = true;
+    Level level = {call: NONE};
+    u32 at = 0;
+    u32 line = 0;
+    while (text[at] != 0 && !a.failed) {
+        u32 end = at;
+        while (text[end] != '\n') end++;
+        line++;
+        a.takeLine(text[at..end], line, level);
+        at = end + 1;
+    }
+    a.endLevel(level);
+    if (!a.failed) a.firstPass();
+    return a;
+}
+
+// What text is assembled to, in words of 4 digits from START, or the problems.
+void check(testing.T t, string text, string want, string what) { check(t, text, want, what, false); }
+
+// Or only the start of it.
+void check(testing.T t, string text, string want, string what, bool start) {
+    Assembler a = prepared(text);
+    strings.Builder got;
+    got.put("");
+    if (a.failed) {
+        a.atOnce = true;
+        _ = a.record();
+    } else a.secondPass();
+    if (a.problems.count > 0) a.report(got);
+    else {
+        if (start) a.end = START + 100;                 // The rest isn't looked at
+        a.writeHex(got);
+        for (u32 i : 0..got.length()) {
+            if (got.text[i] == '\n') got.text[i] = ' ';
+        }
+    }
+    if (start) t.expect(strings.startsWith(got.text, want), what);
+    else t.equal(got.text, want, what);
+    got.destroy();
+    a.destroy();
+}
+
+void checkValue(testing.T t, string expression, s64 want) {
+    Assembler a = Assembler.create();
+    a.define("Four", 4);
+    a.define("Minus", -4);
+    s64 v = a.evaluate(expression);
+    t.expect(!a.failed && v == want, expression);
+    a.destroy();
+}
+
+void testExpressions(testing.T t) {
+    checkValue(t, "0x10 + 0b11", 19);
+    checkValue(t, "2 + 3 * 4", 14);
+    checkValue(t, "10 - 3 - 2", 5);
+    checkValue(t, "1 | 6 & 3 ^ 8", 11);
+    checkValue(t, "1 << 2 + 1", 8);
+    checkValue(t, "-(2) * -~3", -8);
+    checkValue(t, "Four + Minus", 0);
+    checkValue(t, "Minus / 3", -1);
+    checkValue(t, "Minus % 3", 2);
+    checkValue(t, "5 - -3", 8);
+    checkValue(t, "Minus >> 70", -1);
+    checkValue(t, "( ( Four ) )", 4);
+}
+
+void testInstructions(testing.T t) {
+    check(t, "ADD R1, R2\nadd sp, 15\nLD R14, -200\nLD32 (R1++), R2\nFMADD.S F1, F2, F3, F4\n",
+        "4012 44FF 04C8 3712 F012 0734 ", "instructions");
+    check(t, "BEXTR R6, R5, 7, 5\nSBEXTR R2, R3, 20, 12\nBEXTR R6, R5\nJTBL R3, 16\n",
+        "8D65 00A7 8D23 8194 8065 8133 ", "fields of bits");
+    check(t, "a: FBRA b\nNOP\nb: BBRA.NZ R14, a\nRJUMP a, R3\nBEQ R1, R2, b\n",
+        "B002 0000 CAE2 CD03 FFFD CE12 FFFD ", "branches");
+}
+
+void testJumps(testing.T t) {
+    check(t, "JUMP b\nRJUMP b, R14\nJUMP.Z R2, b\nJUMP.N R1, a\n.org 0x10180\nb: NOP\n.org 0x9000\na: NOP\n",
+        "070E 0001 0601 0680 A0E0 070E 0001 0601 0680 A0EE BA26 070E 0001 0601 0680 A0E0 BE10 4770 ", "far ones", true);
+    check(t, "JUMP b\nJUMP.Z R1, b\nJUMP.Z R14, b\n.org 0x200\nb: NOP\n", "B080 BC10 007F B77D ", "near ones", true);
+}
+
+void testMacros(testing.T t) {
+    check(t, ".define PICK_3\n.macro SLOT n\n.ifdef PICK_%n\nLD R1, 1\n.else\nLD R1, %n\n.endif\n.endmacro\nSLOT 2\nSLOT 3\n",
+        "0112 0111 ", "a condition in a macro");
+    check(t, ".macro WAIT_FOR r\n.%loop: SUB %r, 1 ; until 0\nBBRA.NZ %r, .%loop\n.endmacro\nWAIT_FOR R1\nWAIT_FOR R2\n",
+        "4511 CA11 4521 CA21 ", "labels of its own");
+}
+
+void testData(testing.T t) {
+    check(t, ".byte 1, -1\n.half 0x1234\n.word a\n.align 8\na: .asciz \"A;\\n\"\n.float 1.5, -0, 1e39, .1\n",
+        "FF01 1234 0108 0000 3B41 000A 0000 3FC0 0000 8000 0000 7F80 CCCD 3DCC ", "data");
+    check(t, ".word end, room\nend:\nroom: .reserve 5\n", "0108 0000 0108 0000 ", "room after the program");
+}
+
+void testProblems(testing.T t) {
+    check(t, "NOP\nLD R1, x\nADD R1, 16\nLD R2, x\n", "\n[ERROR] /work/test.asm:2: error: undefined symbol 'x' (also used on line 4) [undefined-symbol]\n[ERROR] /work/test.asm:3: error: Immediate value 16 out of range (0..15) for ADD [range]\n2 errors\n\n", "all of them");
+    check(t, ".macro A\nFOO\n.endmacro\n.macro B\nNOP\nA\n.endmacro\nB\n", "\n[ERROR] /work/test.asm:8: error: Unimplemented instruction mnemonic 'FOO' (in macro A, test.asm:2, from macro B, test.asm:6) [syntax]\n1 error\n\n",
+        "in macros");
+    check(t, "a:\na:\n", "\n[ERROR] /work/test.asm:2: error: label 'a' is already defined at test.asm:1 [duplicate-symbol]\n\n",
+        "before pass 2");
+    check(t, ".macro A\nA\n.endmacro\nA\n", "\n[ERROR] /work/test.asm:4: error: macro A calls itself", "a macro that never ends", true);
+}

@@ -585,6 +585,8 @@ extension _NameRules on Checker {
     } on CompileError {
       // Not a constant
     }
+    final items = _itemsOf(a);
+    if (items != null) return '${sourceName(items)}[]';
     final f = a is BinaryOpNode || a is UnaryOpNode ? _floatTypeOf(a) : null;
     if (f != null) return f == 'float' ? 'f64' : f;
     final t = _typeOrNull(a);
@@ -598,6 +600,16 @@ extension _NameRules on Checker {
       e is UnaryOpNode && e.op == '!' ||
       e is BinaryOpNode && const {'==', '!=', '<', '>', '<=', '>=', '&&', '||'}.contains(e.op);
 
+  /// What an array, or a slice of an array or a string, is made of; null for
+  /// anything else.
+  String? _itemsOf(AstNode arg) {
+    if (arg is! SliceNode && _kindOf(arg) != _Kind.array) return null;
+    final base = arg is SliceNode ? arg.base : arg;
+    if (arg is SliceNode && _kindOf(base) == _Kind.string) return 'u8';
+    final t = _typeOrNull(base);
+    return t is String ? t : null;
+  }
+
   /// How well [arg] fits parameter [p]: 0 not at all, 1 with a conversion,
   /// 2 exactly; and 1 when it is an integer constant whose type (s32, or
   /// u32 when larger) is the parameter's, or 2 for true or false and a bool.
@@ -608,6 +620,8 @@ extension _NameRules on Checker {
       return (fnTypes.containsKey(pt) ? 1 : 0, 0);
     }
     if (pt == 'bool' && _isTruth(arg)) return (2, 2);
+    final items = _itemsOf(arg);
+    if (arg is SliceNode) return (p.isOpen && items == pt ? 2 : 0, 0);
     String? constType;
     if (!p.isOpen) {
       try {
@@ -629,6 +643,9 @@ extension _NameRules on Checker {
     final ft = constType == null && (arg is BinaryOpNode || arg is UnaryOpNode) ? _floatTypeOf(arg) : null;
     final at = constType ?? (ft == 'float' ? 'f64' : ft) ?? _typeOrNull(arg);
     if (at is! String || at.isEmpty) return (1, 0);
+    // An array isn't a number, nor a number an array
+    final number = _intTypes.contains(at) || at == 'f32' || at == 'f64';
+    if (number && p.isOpen != (items != null)) return (0, 0);
     if (p.isOpen) {
       return (at == pt || (pt == 'u8' && at == 'string') ? 2 : 0, 0);
     }

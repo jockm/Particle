@@ -185,10 +185,10 @@ class DebugInfo {
       for (final (label, type, name, hidden) in globals)
         if (symbols[label] case final at?) DebugVariable(placeProgram, at, type, name, hidden, 0, 0xFFFFFFFF)
     ];
-    final found = [
+    final found = _sorted([
       for (final (label, type) in ofLabels)
         if (symbols[label] case final at?) (at, type)
-    ]..sort((a, b) => a.$1 - b.$1);
+    ], (f) => f.$1);
     // The types these have, and the types they are made of: from 0, in order
     final typeOf = <int, int>{};
     final used = <DebugType>[];
@@ -257,8 +257,7 @@ class DebugInfo {
     }
     // Lines and functions in no file (0) are of the file after the last
     int fileOf(int n) => number[n] ?? names.length;
-    functions.sort((a, b) => a.at - b.at);
-    for (final f in functions) {
+    for (final f in _sorted(functions, (f) => f.at)) {
       final end = f.end ?? f.at;
       u32(f.at - base);
       u32((f.body ?? f.at) - base);
@@ -269,8 +268,7 @@ class DebugInfo {
       u16(0);
       u32(f.line);
     }
-    lines.sort((a, b) => a.$1 - b.$1);
-    for (final (at, file, line, flags) in lines) {
+    for (final (at, file, line, flags) in _sorted(lines, (l) => l.$1)) {
       u32(at - base);
       u16(fileOf(file) | flags);
       u16(line > 0xFFFF ? 0xFFFF : line);
@@ -311,6 +309,17 @@ class DebugInfo {
       out.addByte(0);
     }
     return out.toBytes();
+  }
+
+  /// [list] in the order of [addressOf]; those with the same address stay in
+  /// the order they were in (List.sort doesn't promise that).
+  static List<T> _sorted<T>(List<T> list, int Function(T) addressOf) {
+    final places = [for (var i = 0; i < list.length; i++) i];
+    places.sort((a, b) {
+      final d = addressOf(list[a]) - addressOf(list[b]);
+      return d != 0 ? d : a - b;
+    });
+    return [for (final i in places) list[i]];
   }
 
   /// The sum of [code]'s words (little-endian, the last filled with zeros).

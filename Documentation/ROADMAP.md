@@ -94,8 +94,8 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] The documents' check at the end of phase 6b (PM-761; 30 Dec 2026).
   - [ ] (ACTIVE.md) Phase 7: `pasm_lint`, then `pasm`.
     - [x] AT 7.1 `pasm_lint` in Action, checked against the Dart one; tested on the Mac and the Pano (31 Dec 2026).
-    - [ ] (ACTIVE.md) AT 7.1b What that port showed that Action didn't have: `string` results, heap values in `create()` (AT-783, AT-784).
-    - [ ] AT 7.2 `pasm` in Action, checked against the Dart one.
+    - [x] AT 7.1b What that port showed that Action didn't have: `string` results, heap values in `create()` (AT-783, AT-784); tested on the Mac (31 Dec 2026).
+    - [ ] (ACTIVE.md) AT 7.2 `pasm` in Action, checked against the Dart one; the test programs of `apps/act` in `apps/act/test`.
     - [ ] The documents' check at the end of phase 7 (PM-761).
   - [ ] Phases 8 to 10: `psim`; `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.

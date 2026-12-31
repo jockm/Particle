@@ -1,0 +1,645 @@
+package pasm;
+
+// The assembler (Road to Action Tools, 7.2). It works as the Dart one,
+// apps/tools/pasm, and makes the same files; make test-port-pasm compares them.
+//
+//   pasm.Assembler a = pasm.Assembler.create();
+//   a.addFolder("lib");
+//   a.addSource("main.asm");
+//   if (a.assemble()) ... else a.report(io.err);
+//   a.destroy();
+//
+// source.act reads the files into rows: a row is a line that is left when the
+// macros, the conditions and the included files are worked out. Then come the
+// two passes. The first gives each row an address and each label a value, over
+// again while a jump needs more bytes to reach its label. The second makes the
+// bytes (encode.act). output.act writes the files.
+//
+// A mistake is told with fault(). It keeps the first one only, so what follows
+// a mistake can go on with whatever values there are, up to the end of the row.
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+/// Where every program starts.
+pub const u32 START = 0x100;
+
+const u32 NONE = asmtext.NONE;
+const u32 MaxOperands = 8;              // That are kept; more are only counted
+const u32 MaxProblems = 20;             // Then pass 2 stops
+
+/// What a problem is about; name() gives it as it is shown.
+pub enum Code : u8 {
+    SYNTAX, REGISTER, RANGE, UNDEFINED_SYMBOL, EXPRESSION, INCLUDE, RESERVED_NAME, DUPLICATE_SYMBOL, OVERLAP, MISALIGNED,
+    JUMP, LONG_BRANCH, BRANCH_RANGE, FPU32
+}
+
+const string CODES[14][20] = {
+    "syntax", "register", "range", "undefined-symbol", "expression", "include", "reserved-name", "duplicate-symbol", "overlap",
+    "misaligned", "jump", "long-branch", "branch-range", "fpu32",
+};
+
+/// Where a row comes from: its file and its line there. A row that a macro made
+/// has the line of the macro's call, and the call (its place in calls) with the
+/// line in the macro.
+pub type Place {
+    u32 file;
+    u32 line;
+    u32 call;
+    u32 body;
+}
+
+/// A mistake in the program.
+pub type Problem {
+    pub Code code;
+    pub string text[];
+    Place place;
+    string symbol[];                    // Of an undefined symbol
+}
+
+pub void Problem.destroy() {
+    if (this.text.exists()) this.text.destroy();
+    if (this.symbol.exists()) this.symbol.destroy();
+}
+
+/// The code as it is shown: "undefined-symbol".
+pub string Problem.name() { return CODES[this.code]; }
+
+pub type Problems = [T = Problem] collections.List;
+pub type Strings = [T = string] collections.List;
+
+// What there is about each row, Width numbers: where its text starts and ends,
+// where its code does (after its labels), how many labels it has, what it is
+// (a directive, or FirstOp + an instruction's place in OPS), its size in bytes,
+// its address, and its place.
+const u32 Text = 0;
+const u32 TextEnd = 1;
+const u32 CodeAt = 2;
+const u32 Labels = 3;
+const u32 What = 4;
+const u32 Size = 5;                     // After pass 2: how many bytes it made
+const u32 Address = 6;
+const u32 File = 7;
+const u32 Line = 8;
+const u32 Call = 9;
+const u32 Body = 10;
+const u32 Width = 11;
+
+/// Assembles the files of one program.
+pub type Assembler {
+    /// What went wrong, when assemble() gave false.
+    pub Problems problems;
+    /// There were too many problems, and the rest of the program wasn't looked at.
+    pub bool stopped;
+    bool atOnce;                        // The problem came before pass 2
+
+    Strings folders;                    // Where included files are looked for
+    /// The files of the program.
+    pub Strings sources;
+    Strings files;                      // The full names of the files, by their number
+
+    // Names with values: the labels (and __image_end), and the defines, whose
+    // values can have 64 bits
+    asmtext.Symbols labels;
+    Numbers labelRows;                  // Where each label is
+    asmtext.Symbols defines;
+    s64 defined[];
+    bool digitNames;                    // One of them starts with a digit
+
+    // Reading the files (source.act)
+    Macros macros;
+    asmtext.Symbols macroNames;
+    Bytes bodies;                       // The macros' lines
+    Numbers visited;
+    Numbers conditions;                 // The open .if: 1 while its lines count
+    Numbers conditionLines;
+    bool defining;                      // In a .macro, the last of macros
+    u32 suffix;                         // Of the names that a macro's call makes
+    u32 depth;                          // Of calls in calls
+    Frames frames;
+    Numbers calls;                      // Each call: its macro, the call it is in, the line there
+
+    // The rows
+    Bytes text;
+    u32 rows[];
+    u32 rowCount;
+    Numbers rowLabels;                  // The labels of the rows, one after the other
+    Numbers jumps;                      // The rows whose size depends on the distance
+    Numbers reserves;                   // The .reserve rows, and where their labels are in rowLabels
+
+    // The row that is looked at
+    Place place;
+    u32 op;                             // Its instruction's place in OPS
+    u32 operands;
+    bool emptyOperand;
+    u32 starts[MaxOperands];
+    u32 ends[MaxOperands];
+    u32 words[8];                       // What it is encoded as
+    u32 wordCount;
+
+    // The fault that wasn't recorded yet
+    bool failed;
+    Code code;
+    strings.Builder say;
+    strings.Builder symbol;
+    u32 cursor;                         // In an expression
+
+    asmtext.Symbols ops;                // OPS by name
+    bool longBranches;
+    bool fpu32;
+
+    // The program
+    u8 image[];                         // From address 0
+    u32 pc;
+    u32 top;                            // The end of the highest byte
+    u32 end;                            // The highest pc
+    u32 partStart;                      // Bytes in a row, of which pc is the end
+    u32 partEnd;
+    Numbers parts;                      // The parts before: starts and ends
+
+    DebugInfo debugInfo;
+}
+
+pub void Assembler.destroy() {
+    this.problems.destroy();
+    this.folders.destroy();
+    this.sources.destroy();
+    this.files.destroy();
+    this.labels.destroy();
+    this.labelRows.destroy();
+    this.defines.destroy();
+    if (this.defined.exists()) this.defined.destroyArray();
+    this.macros.destroy();
+    this.macroNames.destroy();
+    this.bodies.destroy();
+    this.visited.destroy();
+    this.conditions.destroy();
+    this.conditionLines.destroy();
+    this.frames.destroy();
+    this.calls.destroy();
+    this.text.destroy();
+    if (this.rows.exists()) this.rows.destroyArray();
+    this.rowLabels.destroy();
+    this.jumps.destroy();
+    this.reserves.destroy();
+    this.say.destroy();
+    this.symbol.destroy();
+    this.ops.destroy();
+    if (this.image.exists()) this.image.destroyArray();
+    this.parts.destroy();
+    this.debugInfo.destroy();
+}
+
+/// A folder to look in for included files, after the file's own folder and this
+/// one.
+pub void Assembler.addFolder(string folder) { this.folders.add(folder); }
+
+/// A file of the program.
+pub void Assembler.addSource(string file) { this.sources.add(file); }
+
+/// As `.define name value` at the start does. The same name again changes it.
+pub void Assembler.define(u8 name[], s64 value) {
+    u32 place = this.defines.put(name, 0);
+    if (!this.defined.exists()) this.defined = s64.createArray(32);
+    if (place >= this.defined.len) this.defined.resize(this.defined.len * 2);
+    this.defined[place] = value;
+    if (name.len > 0 && strings.isDigit(name[0])) this.digitNames = true;
+}
+
+/// Assembles the sources. False when there are problems.
+pub bool Assembler.assemble() {
+    for (u32 i : 0..Count) _ = this.ops.put(OPS[i].name[..], i);
+    this.read();
+    this.longBranches = !this.defines.has("__NO_LONG_BRANCHES");
+    this.fpu32 = !this.defines.has("__NO_FPU32");
+    if (!this.failed) this.firstPass();
+    if (this.failed) {
+        this.atOnce = true;
+        _ = this.record();
+        return false;
+    }
+    this.secondPass();
+    return this.problems.count == 0;
+}
+
+// ---------------------------------------------------------------- problems
+
+// Tells a mistake in the row, or in the line that is read. In text, `%` is the
+// instruction, `#` a number and `@` a part of the program.
+void Assembler.fault(Code code, string text) { this.fault(code, text, 0, ""); }
+
+void Assembler.fault(Code code, string text, s64 number) { this.fault(code, text, number, ""); }
+
+void Assembler.fault(Code code, string text, u8 part[]) { this.fault(code, text, 0, part); }
+
+void Assembler.fault(Code code, string text, s64 number, u8 part[]) {
+    if (this.failed) return;
+    this.failed = true;
+    this.code = code;
+    for (u32 i : 0..text.len) {
+        u8 c = text[i];
+        if (c == '%') this.say.put(OPS[this.op].name);
+        else if (c == '#') this.say.put(number);
+        else if (c == '@') (_, _) = this.say.write(part);
+        else this.say.putByte(c);
+    }
+}
+
+// Makes the fault a problem. False when that was one too many. An undefined
+// symbol counts once.
+bool Assembler.record() {
+    Problem p = Problem.create(code: this.code, text: this.say.take());
+    p.place.copyFrom(this.place);
+    this.failed = false;
+    bool again = false;
+    if (this.code == Code.UNDEFINED_SYMBOL) {
+        p.symbol = this.symbol.take();
+        for (Problem other : this.problems) again = again || sameSymbol(other, p);
+    }
+    this.problems.add(p);
+    if (again) return true;
+    u32 n = 0;
+    for (u32 i : 0..this.problems.count) {
+        if (this.isFirst(i)) n++;
+    }
+    if (n < MaxProblems) return true;
+    this.stopped = true;
+    return false;
+}
+
+bool sameSymbol(Problem a, Problem b) {
+    return a.symbol.exists() && b.symbol.exists() && a.symbol.equals(b.symbol);
+}
+
+// Whether no problem before number i is about the same undefined symbol.
+bool Assembler.isFirst(u32 i) {
+    Problem p = this.problems.get(i);
+    if (!p.symbol.exists()) return true;
+    for (u32 k : 0..i) {
+        if (sameSymbol(this.problems.get(k), p)) return false;
+    }
+    return true;
+}
+
+// -------------------------------------------------------------------- rows
+
+inline u32 Assembler.row(u32 i, u32 field) { return this.rows[i * Width + field]; }
+
+inline void Assembler.setRow(u32 i, u32 field, u32 v) { this.rows[i * Width + field] = v; }
+
+// Adds a line's code as a row, from this.place.
+void Assembler.addRow(u8 code[]) {
+    if (!this.rows.exists()) this.rows = u32.createArray(Width * 256);
+    u32 at = this.rowCount * Width;
+    if (at == this.rows.len) this.rows.resize(at * 2);
+    this.rows[at + Text] = this.text.count;
+    this.text.add(code);
+    this.rows[at + TextEnd] = this.text.count;
+    this.rows[at + File] = this.place.file;
+    this.rows[at + Line] = this.place.line;
+    this.rows[at + Call] = this.place.call;
+    this.rows[at + Body] = this.place.body;
+    this.rowCount++;
+}
+
+void Assembler.goToRow(u32 i) {
+    this.place.file = this.row(i, File);
+    this.place.line = this.row(i, Line);
+    this.place.call = this.row(i, Call);
+    this.place.body = this.row(i, Body);
+}
+
+// Where the label that s starts with ends (its colon), or NONE. A colon in
+// quotes doesn't count.
+u32 colon(u8 s[]) {
+    u32 first = asmtext.find(s, ':', 0);
+    if (first == s.len) return NONE;
+    u8 quote = 0;
+    for (u32 i : 0..s.len) {
+        u8 c = s[i];
+        if (c == '"' || c == '\'') {
+            if (quote == 0) quote = c;
+            else if (c == quote && s[i - 1] != '\\') quote = 0;
+        } else if (c == ':' && quote == 0) return i;
+    }
+    return NONE;
+}
+
+// ------------------------------------------------------------------ pass 1
+
+// Gives the rows their addresses and the labels their values. A JUMP's size
+// depends on how far its label is, and the addresses on the sizes. So the jumps
+// start at their shortest and only ever grow, until none needs to.
+void Assembler.firstPass() {
+    u32 end = this.layOut(true);
+    while (!this.failed && this.growJumps()) end = this.layOut(false);
+    if (!this.failed) _ = this.labels.put("__image_end", words(end));
+}
+
+// One run: the end of the program.
+u32 Assembler.layOut(bool first) {
+    u32 pc = START;
+    u32 end = START;
+    u32 label = 0;                      // In rowLabels
+    for (u32 i : 0..this.rowCount) {
+        if (first) {
+            this.goToRow(i);
+            this.prepare(i, pc);
+            if (this.failed) return end;
+        }
+        u32 labels = this.row(i, Labels);
+        while (labels > 0) {
+            this.labels.setValue(this.rowLabels.get(label), pc);
+            label++;
+            labels--;
+        }
+        this.setRow(i, Address, pc);
+        u32 what = this.row(i, What);
+        if (what <= Align) {
+            pc = this.layOutSpecial(i, what, pc, first, label);
+            if (this.failed) return end;
+        } else pc += this.row(i, Size);
+        if (pc > end) end = pc;
+    }
+    // The reserved room, in order, after the program's last word
+    u32 at = words(end);
+    u32 r = 0;
+    while (r < this.reserves.count) {
+        u32 row = this.reserves.get(r);
+        u32 last = this.reserves.get(r + 1);
+        for (u32 l : last - this.row(row, Labels)..last) this.labels.setValue(this.rowLabels.get(l), at);
+        at += words(this.row(row, Size));
+        r += 2;
+    }
+    return end;
+}
+
+// A row that has no size of its own: the pc after it.
+u32 Assembler.layOutSpecial(u32 i, u32 what, u32 pc, bool first, u32 label) {
+    if (what == Empty) return pc;
+    if (!first) this.goToRow(i);
+    s64 v = this.argument(i);
+    if (this.failed) return pc;
+    if (what == Reserve) {
+        if (v < 0) this.fault(Code.RANGE, ".reserve needs a size of 0 or more, not #", v);
+        this.setRow(i, Size, u32(v));
+        if (first) {
+            this.reserves.add(i);
+            this.reserves.add(label);
+        }
+        return pc;
+    }
+    if (what == Org) {
+        if (v < 0 || v > 0xFFFFFFFF) this.fault(Code.RANGE, ".org address # out of range (0..4294967295)", v);
+        return u32(v);
+    }
+    if (v < 1) this.fault(Code.RANGE, ".align needs a positive boundary, not #", v);
+    if (v > 0x7FFFFFFF) this.fault(Code.RANGE, ".align boundary # out of range (1..2147483647)", v);
+    if (this.failed) return pc;
+    return aligned(pc, u32(v));
+}
+
+// n, up to a whole word.
+u32 words(u32 n) { return (n + 3) & 0xFFFFFFFC; }
+
+u32 aligned(u32 pc, u32 boundary) {
+    u32 over = pc % boundary;
+    if (over == 0) return pc;
+    return pc + boundary - over;
+}
+
+// The value after a row's directive.
+s64 Assembler.argument(u32 i) {
+    (u32 from, u32 to) = this.rest(i);
+    return this.evaluate(this.text.items[from..to]);
+}
+
+// What comes after the first word of a row's code: where it starts and ends in
+// this.text.
+(u32, u32) Assembler.rest(u32 i) {
+    u32 end = this.row(i, TextEnd);
+    u32 at = asmtext.wordEnd(this.text.items[..end], this.row(i, CodeAt));
+    return (asmtext.skipSpaces(this.text.items[..end], at), end);
+}
+
+// Finds a row's labels, what it is and its size, the first time.
+void Assembler.prepare(u32 i, u32 pc) {
+    u32 from = this.row(i, Text);
+    u32 end = this.row(i, TextEnd);
+    u32 labels = 0;
+    while (true) {
+        u32 at = colon(this.text.items[from..end]);
+        if (at == NONE) break;
+        (u32 a, u32 b) = asmtext.trimmed(this.text.items[from..from + at]);
+        if (b > a) {
+            this.addLabel(this.text.items[from + a..from + b], i, pc);
+            if (this.failed) return;
+            labels++;
+        }
+        from = asmtext.skipSpaces(this.text.items[..end], from + at + 1);
+    }
+    this.setRow(i, Labels, labels);
+    this.setRow(i, CodeAt, from);
+    this.classify(i, this.text.items[from..end]);
+}
+
+void Assembler.addLabel(u8 name[], u32 row, u32 pc) {
+    if (asmtext.same(name, "__image_end")) {
+        this.fault(Code.RESERVED_NAME, "'__image_end' is defined by the assembler and cannot be used as a label");
+    } else if (asmtext.register(name) != NONE || (this.fpu32 && fpRegister(name) != NONE)) {
+        this.fault(Code.RESERVED_NAME, "'@' is a register name and cannot be used as a label", name);
+    } else {
+        u32 there = this.labels.find(name);
+        if (there != NONE) {
+            this.failed = true;
+            this.code = Code.DUPLICATE_SYMBOL;
+            this.say.put("label '");
+            (_, _) = this.say.write(name);
+            this.say.put("' is already defined at ");
+            u32 earlier = this.labelRows.get(there);
+            this.sayFile(this.say, this.row(earlier, File));
+            this.say.put(":");
+            this.say.put(this.row(earlier, Line));
+            return;
+        }
+        this.rowLabels.add(this.labels.put(name, pc));
+        this.labelRows.add(row);
+        if (strings.isDigit(name[0])) this.digitNames = true;
+    }
+}
+
+// Sets What and Size of a row whose code is code.
+void Assembler.classify(u32 i, u8 code[]) {
+    if (code.len == 0) {
+        this.setRow(i, What, Empty);
+        return;
+    }
+    u32 word = asmtext.wordEnd(code, 0);
+    u32 at = asmtext.skipSpaces(code, word);
+    if (code[0] == '.') {
+        u32 what = directive(code[..word]);
+        if (what == Unknown) this.fault(Code.SYNTAX, "unknown directive '@'", code[..word]);
+        this.setRow(i, What, what);
+        this.setRow(i, Size, dataSize(what, code[at..]));
+        return;
+    }
+    u32 op = this.findOp(code[..word]);
+    if (op == NONE) {
+        this.setRow(i, What, FirstOp + UnknownOp);
+        this.setRow(i, Size, 2);
+        return;
+    }
+    // Some instructions have two forms
+    How how = OPS[op].how;
+    if (how == How.BITS && commas(code[word..]) > 1) op = LongBextr;
+    if (how == How.RJUMP) {
+        this.split(code);
+        if (this.operands == 0 || this.register(code, 0) == NONE) op = LongRjump;
+        if (op == LongRjump && this.operands == 2 && asmtext.sameName(code[this.starts[1]..this.ends[1]], "R14")) op = FarCall;
+    }
+    how = OPS[op].how;
+    if (how == How.JUMP || how == How.CALL) this.jumps.add(i);
+    this.setRow(i, What, FirstOp + op);
+    this.setRow(i, Size, OPS[op].size);
+}
+
+// The place in OPS of an instruction, in upper or lower case, or NONE.
+u32 Assembler.findOp(u8 word[]) {
+    u32 op = this.ops.find(word);
+    if (op != NONE || word.len > 12) return op;
+    u8 capitals[12];
+    for (u32 i : 0..word.len) capitals[i] = strings.upper(word[i]);
+    return this.ops.find(capitals[..word.len]);
+}
+
+u32 commas(u8 s[]) {
+    u32 n = 0;
+    for (u8 c : s) {
+        if (c == ',') n++;
+    }
+    return n;
+}
+
+// Gives the jumps that don't reach their labels a longer form. Whether there
+// were any.
+bool Assembler.growJumps() {
+    bool grew = false;
+    for (u32 j : 0..this.jumps.count) {
+        u32 i = this.jumps.get(j);
+        u32 op = this.row(i, What) - FirstOp;
+        u32 end = this.row(i, TextEnd);
+        u32 need = this.jumpSize(this.text.items[this.row(i, CodeAt)..end], op, this.row(i, Address));
+        // A mistake in it is told in pass 2
+        if (this.failed) this.forget();
+        else if (need > this.row(i, Size)) {
+            this.setRow(i, Size, need);
+            grew = true;
+        }
+    }
+    return grew;
+}
+
+void Assembler.forget() {
+    this.failed = false;
+    this.say.clear();
+    this.symbol.clear();
+}
+
+// ------------------------------------------------------------------ pass 2
+
+void Assembler.secondPass() {
+    this.pc = START;
+    this.end = START;
+    this.partStart = START;
+    this.partEnd = START;
+    for (u32 i : 0..this.rowCount) {
+        u32 what = this.row(i, What);
+        u32 start = this.pc;
+        this.setRow(i, Address, start);
+        if (what == Empty) {
+            this.setRow(i, Size, 0);
+            continue;
+        }
+        this.goToRow(i);
+        this.assembleRow(i, what);
+        if (this.failed) {
+            // The rows after it keep their addresses
+            this.pc = start;
+            if (what > Align) this.pc += this.row(i, Size);
+            if (!this.record()) return;
+        }
+        if (this.pc > this.end) this.end = this.pc;
+        if (what == Org) this.setRow(i, Size, 0);
+        else this.setRow(i, Size, this.pc - start);
+    }
+}
+
+void Assembler.assembleRow(u32 i, u32 what) {
+    if (what >= FirstOp) {
+        u32 size = this.row(i, Size);
+        this.encode(this.text.items[this.row(i, CodeAt)..this.row(i, TextEnd)], what - FirstOp, size);
+        if (this.failed) return;
+        for (u32 w : 0..this.wordCount) {
+            this.put(this.words[w]);
+            this.put(this.words[w] >> 8);
+        }
+        return;
+    }
+    switch (what) {
+        case Reserve: case Nothing: return;
+        case Org: this.pc = u32(this.argument(i));
+        case Align: {
+            u32 to = aligned(this.pc, u32(this.argument(i)));
+            while (this.pc < to && !this.failed) this.put(0);
+        }
+        default: {
+            (u32 from, u32 end) = this.rest(i);
+            if (what == Debug) {
+                if (!this.debugInfo.add(this.text.items[..end], from, this.pc)) {
+                    this.fault(Code.SYNTAX, "'.debug @' is not debug information", this.text.items[from..end]);
+                }
+            } else if (what == Asciz) this.putText(this.text.items[from..end]);
+            else this.putData(what, this.text.items[from..end]);
+        }
+    }
+}
+
+// Puts a byte at the pc.
+void Assembler.put(u32 b) {
+    if (this.failed) return;
+    u32 at = this.pc;
+    if (at < this.top && this.isUsed(at)) {
+        this.failed = true;
+        this.code = Code.OVERLAP;
+        this.say.put("overlaps bytes already emitted at 0x");
+        this.say.hex(at, 8);
+        return;
+    }
+    if (at != this.partEnd) {
+        this.parts.add(this.partStart);
+        this.parts.add(this.partEnd);
+        this.partStart = at;
+    }
+    if (!this.image.exists()) this.image = u8.createArray(4096);
+    if (at >= this.image.len) {
+        u32 room = this.image.len * 2;
+        if (room <= at) room = at + 4096;
+        this.image.resize(room);
+    }
+    this.image[at] = u8(b);
+    at++;
+    this.pc = at;
+    this.partEnd = at;
+    if (at > this.top) this.top = at;
+}
+
+bool Assembler.isUsed(u32 at) {
+    if (at >= this.partStart && at < this.partEnd) return true;
+    u32 i = 0;
+    while (i < this.parts.count) {
+        if (at >= this.parts.get(i) && at < this.parts.get(i + 1)) return true;
+        i += 2;
+    }
+    return false;
+}

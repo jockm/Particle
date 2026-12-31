@@ -1,4 +1,4 @@
-// apps/act/test_type_method.act
+// apps/act/test/test_type_method.act
 
 type Point {
     u16 x;

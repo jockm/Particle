@@ -1,10 +1,10 @@
-# Active Step: AT 7.1b, what the first port showed that Action didn't have
+# Active Step: AT 7.2, `pasm` in Action
 
-Phase 7 of the Road to Action Tools (its section 7.1).
+Phase 7 of the Road to Action Tools (its section 7.2).
 The other steps are in ROADMAP.md.
 
 ## Goal
-A function can give a string that isn't on the heap, and `T.create(...)` can fill in heap strings and heap arrays, on both targets.
+The assembler in Action makes the same files as the Dart one, byte for byte, on this computer and under ParticleMan.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,14 +15,14 @@ A function can give a string that isn't on the heap, and `T.create(...)` can fil
 - Questions: the Road to Action Tools' continue at AT-785, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `string` results (AT-783): `test_string_result.act`
-- [x] Heap values in `create()` (AT-784): `test_create_heap.act`
-- [x] A call's heap array or string passed on at once: `test_call_array.act`
-- [x] A variable that names a constant string can't change it
-- [x] `pasm_lint` uses both
+- [x] `lib/tools/pasm` and `apps/action_tools/pasm`
+- [x] `make test-port-pasm` and `make test-port-pasm-particleman`
+- [x] The Dart tool: a real parser for expressions, and small fixes
+- [x] The compiler: slices as arguments of overloaded functions; `~` in a string on Particle
+- [x] `apps/act/test_*.act` are in `apps/act/test`
 - [ ] The tests on the Mac
 
-Then AT 7.2, `pasm` in Action.
+Then the documents' check at the end of phase 7 (PM-761).
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.
@@ -32,4 +32,5 @@ Then AT 7.2, `pasm` in Action.
 - To watch: on Particle, a `regex` match with groups takes about 4,500 cycles a character (`matches` 600). The compiler's port uses 31 of them.
 - To do some time: on bare Particle, a heap that grows into the stack isn't noticed.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
+- To do some time: passing a string literal to a method can be refused because another type has a method of the same name that changes its argument (`readLine`).
 - Blockers: none.

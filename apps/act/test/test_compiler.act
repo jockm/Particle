@@ -1,4 +1,4 @@
-// apps/act/test_compiler.act
+// apps/act/test/test_compiler.act
 //act:build particle
 // Particle only: FIFOs
 

@@ -1,0 +1,304 @@
+package pasm;
+
+// What the assembler gives: the program, the listing, the symbols, and the
+// problems as text.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+
+/// The program's size in bytes, from START.
+pub u32 Assembler.size() { return this.end - START; }
+
+// Makes the image as long as the program, also when nothing is at its end.
+void Assembler.fill() {
+    if (!this.image.exists()) this.image = u8.createArray(4096);
+    if (this.image.len < this.end) this.image.resize(this.end);
+}
+
+/// Writes the program's bytes.
+pub void Assembler.writeProgram(io.Writer to) {
+    this.fill();
+    _ = io.writeAll(to, this.image[START..this.end]);
+}
+
+/// Writes the program as 16-bit words, each a line of 4 hexadecimal digits.
+pub void Assembler.writeHex(io.Writer to) {
+    this.fill();
+    u32 at = START;
+    while (at < this.end) {
+        u32 high = 0;
+        if (at + 1 < this.end) high = this.image[at + 1];
+        fmt.hex(to, high << 8 | this.image[at], 4);
+        fmt.put(to, "\n");
+        at += 2;
+    }
+}
+
+// ----------------------------------------------------------------- listing
+
+/// Writes the program's lines with the addresses and up to four bytes of each,
+/// and the symbols. title is what it is a listing of.
+pub void Assembler.writeListing(io.BufWriter to, string title) {
+    to.put("; Listing for: ");
+    to.put(title);
+    to.put("\n; Total Emitted: ");
+    fmt.put(to, this.size());
+    to.put(" bytes [");
+    this.writeRange(to);
+    to.put("]\n\n");
+    this.fill();
+    u32 label = 0;
+    for (u32 i : 0..this.rowCount) {
+        for (u32 n : 0..this.row(i, Labels)) {
+            u32 place = this.rowLabels.get(label);
+            hex8(to, this.labels.value(place));
+            to.put("         ");
+            this.labels.write(place, to);
+            to.put(":\n");
+            label++;
+        }
+        if (this.row(i, What) != Empty) this.writeRow(to, i);
+    }
+    to.put("\n; ------------------------------------------------------------------------------\n; SYMBOL TABLE\n");
+    to.put("; ------------------------------------------------------------------------------\n");
+    u32 order[] = this.sortedLabels(false);
+    for (u32 place : order) {
+        to.put("; ");
+        this.labels.write(place, to);
+        spaces(to, this.labels.length(place), 32);
+        to.put(" = 0x");
+        hex8(to, this.labels.value(place));
+        to.put("\n");
+    }
+    order.destroyArray();
+}
+
+/// Where the program starts and ends, as `00000100..00000234`.
+pub void Assembler.writeRange(io.Writer to) {
+    fmt.hex(to, START, 8);
+    fmt.put(to, "..");
+    fmt.hex(to, this.end, 8);
+}
+
+void Assembler.writeRow(io.BufWriter to, u32 i) {
+    u32 at = this.row(i, Address);
+    u32 bytes = this.row(i, Size);
+    if (bytes > 4) bytes = 4;
+    hex8(to, at);
+    to.put("  ");
+    u32 from = this.row(i, Text);
+    u32 end = this.row(i, TextEnd);
+    if (this.row(i, What) == Asciz) spaces(to, this.writeCharacters(to, i, bytes), 12);
+    else {
+        for (u32 b : 0..bytes) hex2(to, this.image[at + b]);
+        spaces(to, bytes * 2, 12);
+    }
+    to.put(" ");
+    fmt.put(to, this.row(i, Line));
+    u32 line = this.row(i, Line);
+    u32 digits = 1;
+    while (line >= 10) {
+        line = line / 10;
+        digits++;
+    }
+    spaces(to, digits, 5);
+    to.put(" ");
+    (_, _) = to.write(this.text.items[from..end]);
+    to.put("\n");
+}
+
+// The codes of the first characters of an .asciz: those that aren't ASCII can
+// have more than two digits. How many digits were written.
+u32 Assembler.writeCharacters(io.BufWriter to, u32 i, u32 most) {
+    (u32 from, u32 end) = this.rest(i);
+    (u32 a, u32 b) = quoted(this.text.items[from..end]);
+    a += from;
+    b += from;
+    u32 done = 0;
+    u32 digits = 0;
+    while (a < b && done < most) {
+        (u32 c, u32 made, u32 next) = character(this.text.items[..b], a);
+        a = next;
+        digits += codeDigits(to, c & 0xFFFF);
+        done++;
+        if (made == 2 && done < most) {
+            digits += codeDigits(to, c >> 16);
+            done++;
+        }
+    }
+    if (done < most) digits += codeDigits(to, 0);
+    return digits;
+}
+
+u32 codeDigits(io.BufWriter to, u32 c) {
+    fmt.hex(to, c, 2);
+    if (c > 0xFFF) return 4;
+    if (c > 0xFF) return 3;
+    return 2;
+}
+
+const string DIGITS = "0123456789ABCDEF";
+
+void hex2(io.BufWriter to, u32 v) {
+    to.putByte(DIGITS[v >> 4 & 15]);
+    to.putByte(DIGITS[v & 15]);
+}
+
+void hex8(io.BufWriter to, u32 v) {
+    u8 digits[8];
+    u32 at = 8;
+    while (at > 0) {
+        at--;
+        digits[at] = DIGITS[v & 15];
+        v = v >> 4;
+    }
+    (_, _) = to.write(digits);
+}
+
+void spaces(io.BufWriter to, u32 used, u32 width) {
+    const string SPACES = "                                ";       // 32, the widest
+    if (used < width) (_, _) = to.write(SPACES[..width - used]);
+}
+
+// ----------------------------------------------------------------- symbols
+
+/// Writes each symbol and its value, a line each, in the order of the values.
+pub void Assembler.writeSymbols(io.BufWriter to) {
+    u32 order[] = this.sortedLabels(true);
+    for (u32 place : order) {
+        to.put("0x");
+        hex8(to, this.labels.value(place));
+        to.put(" ");
+        this.labels.write(place, to);
+        to.put("\n");
+    }
+    order.destroyArray();
+}
+
+// The places of the labels in the order of their names, or first of their
+// values.
+u32[] Assembler.sortedLabels(bool byValue) {
+    u32 n = this.labels.count;
+    u32 order[] = u32.createArray(n);
+    u32 other[] = u32.createArray(n);
+    for (u32 i : 0..n) order[i] = i;
+    u32 size = 1;
+    while (size < n) {
+        u32 low = 0;
+        while (low < n) {
+            u32 middle = low + size;
+            if (middle > n) middle = n;
+            u32 end = middle + size;
+            if (end > n) end = n;
+            u32 a = low;
+            u32 b = middle;
+            for (u32 to : low..end) {
+                if (b < end && (a == middle || this.isBefore(order[b], order[a], byValue))) {
+                    other[to] = order[b];
+                    b++;
+                } else {
+                    other[to] = order[a];
+                    a++;
+                }
+            }
+            low = end;
+        }
+        for (u32 i : 0..n) order[i] = other[i];
+        size = size * 2;
+    }
+    other.destroyArray();
+    return order;
+}
+
+bool Assembler.isBefore(u32 a, u32 b, bool byValue) {
+    if (byValue && this.labels.value(a) != this.labels.value(b)) return this.labels.value(a) < this.labels.value(b);
+    return this.labels.compare(a, b) < 0;
+}
+
+// ---------------------------------------------------------------- problems
+
+// The last part of a file's name.
+void Assembler.sayFile(io.Writer to, u32 file) {
+    string full = this.files.get(file);
+    u32 from = full.len;
+    while (from > 0 && full[from - 1] != '/') from--;
+    _ = io.writeAll(to, full[from..]);
+}
+
+void Assembler.writePlace(io.Writer to, Place p) {
+    fmt.put(to, this.files.get(p.file));
+    fmt.put(to, ":");
+    fmt.put(to, p.line);
+}
+
+// Where a problem in a macro is there: ` (in macro A, a.inc:3, from macro B,
+// b.inc:7)`.
+void Assembler.writeCalls(io.Writer to, Place p) {
+    u32 call = p.call;
+    u32 line = p.body;
+    if (call == NONE) return;
+    fmt.put(to, " (in macro ");
+    while (true) {
+        Macro m = this.macros.get(this.calls.get(call * 3));
+        fmt.put(to, m.name);
+        fmt.put(to, ", ");
+        this.sayFile(to, m.file);
+        fmt.put(to, ":");
+        fmt.put(to, line);
+        line = this.calls.get(call * 3 + 2);
+        call = this.calls.get(call * 3 + 1);
+        if (call == NONE) break;
+        fmt.put(to, ", from macro ");
+    }
+    fmt.put(to, ")");
+}
+
+/// Writes the problems, a line each, and how many there are. An undefined
+/// symbol is one problem, with the lines that use it.
+pub void Assembler.report(io.Writer to) {
+    fmt.put(to, "\n");
+    u32 n = 0;
+    for (u32 i : 0..this.problems.count) {
+        if (!this.isFirst(i)) continue;
+        Problem p = this.problems.get(i);
+        n++;
+        fmt.put(to, "[ERROR] ");
+        this.writePlace(to, p.place);
+        fmt.put(to, ": error: ");
+        fmt.put(to, p.text);
+        if (p.symbol.exists()) this.writeOthers(to, i);
+        this.writeCalls(to, p.place);
+        fmt.put(to, " [");
+        fmt.put(to, p.name());
+        fmt.put(to, "]\n");
+    }
+    if (!this.atOnce) {
+        fmt.put(to, n);
+        if (this.stopped) fmt.put(to, " errors; too many errors, stopped\n");
+        else if (n == 1) fmt.put(to, " error\n");
+        else fmt.put(to, " errors\n");
+    }
+    fmt.put(to, "\n");
+}
+
+// The other lines that use the undefined symbol of problem i.
+void Assembler.writeOthers(io.Writer to, u32 i) {
+    Problem p = this.problems.get(i);
+    u32 others = 0;
+    for (u32 k : i + 1..this.problems.count) {
+        if (sameSymbol(p, this.problems.get(k))) others++;
+    }
+    if (others == 0) return;
+    fmt.put(to, " (also used on line");
+    if (others > 1) fmt.put(to, "s");
+    string between[4] = " ";
+    for (u32 k : i + 1..this.problems.count) {
+        Problem other = this.problems.get(k);
+        if (!sameSymbol(p, other)) continue;
+        fmt.put(to, between);
+        between = ", ";
+        if (other.place.file == p.place.file) fmt.put(to, other.place.line);
+        else this.writePlace(to, other.place);
+    }
+    fmt.put(to, ")");
+}

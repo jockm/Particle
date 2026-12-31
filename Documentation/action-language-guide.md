@@ -1818,7 +1818,7 @@ void teardown() {                   // runs when a library or a mini program end
 
 The program's own declarations keep their names. A package's declarations are given **internal names** made of the package's folder path inside the module, `..`, and the name: the function `init` of `apps/act/packages/geometry` is the label `_apps.act.packages.geometry..init` in Particle assembly, and `@"act.apps.act.packages.geometry..init"` in LLVM IR. A package of another module uses its full import path instead, with `/` written `.`, `.` written `_` and `-` written `__`: `print` in `github.com/jockm/plib/console` is `_github_com.jockm.plib.console..print`. Assembly code calls a package's function by that label. `asm` and `extern` prototypes keep their plain names, because they name a label or a C function. Error messages and the editor show these names as the source writes them, `geometry.init`.
 
-In this repository the test packages are in `apps/act/packages/`, and `apps/act/test_packages.act` uses them.
+In this repository the test packages are in `apps/act/packages/`, and `apps/act/test/test_packages.act` uses them.
 
 ### Modules and versions
 

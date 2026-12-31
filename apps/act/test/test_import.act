@@ -1,8 +1,8 @@
 // test_import: import loads a module once; repeated and circular imports are ignored
 // Passes with trap(0); fails with trap(15).
 
-import "modules/import_helper.act";
-import "modules/import_helper.act";
+import "../modules/import_helper.act";
+import "../modules/import_helper.act";
 
 void main() {
     u32 ok = 1;

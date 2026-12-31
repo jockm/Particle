@@ -1,0 +1,238 @@
+package pasm;
+
+// The instructions and the directives. The spec (Documentation/particle_spec.md)
+// has what each does.
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+/// How an instruction is encoded (encode.act). Those from LDI on look at how many
+/// operands there are themselves.
+enum How : u8 {
+    ALONE, ONE, TWO, MATH, SIGNED_MATH, MULTIPLY, SIGNED_MULTIPLY, BIT, BITS, LESS, LOAD, STORE, LD, PUSH4,
+    PUSH8, TAS, TRAP, JTBL, FIFO, MBOX, CPUINFO, BRANCH, RJUMP, LDI, LONG_BITS, JUMP, CALL, FAR, LEA, FPU,
+    FPU_MEMORY
+}
+
+const u8 Any = 255;
+
+type Op {
+    string name[12];
+    How how;
+    u8 operands;                // How many it has. Any: the encoding looks at that
+    u8 code;                    // The first word's high byte
+    u8 second;                  // Another code, or what else its encoding needs
+    u8 size;                    // In bytes; a jump's is the smallest one
+}
+
+const u32 Count = 122;
+const u32 LongBextr = Count;            // BEXTR Rr, Rl, pos, len
+const u32 LongRjump = Count + 1;        // RJUMP label, Rl
+const u32 FarCall = Count + 2;          // RJUMP label, R14: as far as it needs to
+const u32 UnknownOp = Count + 3;        // Not in OPS
+
+// Those with a name of their own, then the other forms of some.
+const Op OPS[Count + 3] = {
+    {name: "NOP", how: How.ALONE, operands: 0, code: 0x00, size: 2},
+    {name: "XCHGALL", how: How.ALONE, operands: 0, code: 0xD1, size: 2},
+    {name: "XCHGMOST", how: How.ALONE, operands: 0, code: 0xD2, size: 2},
+    {name: "RETI", how: How.ALONE, operands: 0, code: 0xE3, size: 2},
+    {name: "EI", how: How.ALONE, operands: 0, code: 0xE8, size: 2},
+    {name: "DI", how: How.ALONE, operands: 0, code: 0xE9, size: 2},
+    {name: "WAIT", how: How.ALONE, operands: 0, code: 0xEA, size: 2},
+    {name: "HALT", how: How.ALONE, operands: 0, code: 0xEB, size: 2},
+    {name: "NOT", how: How.ONE, operands: 1, code: 0x72, size: 2},
+    {name: "NEZ", how: How.ONE, operands: 1, code: 0x73, size: 2},
+    {name: "SEXT8", how: How.ONE, operands: 1, code: 0x61, size: 2},
+    {name: "SEXT16", how: How.ONE, operands: 1, code: 0x6A, size: 2},
+    {name: "NEG", how: How.ONE, operands: 1, code: 0x48, size: 2},
+    {name: "REV32", how: How.ONE, operands: 1, code: 0x8C, size: 2},
+    {name: "XCHG", how: How.ONE, operands: 1, code: 0xD0, size: 2},
+    {name: "BRANCH", how: How.ONE, operands: 1, code: 0xA4, size: 2},
+    {name: "SEQ", how: How.TWO, operands: 2, code: 0x9A, size: 2},
+    {name: "SNE", how: How.TWO, operands: 2, code: 0x9B, size: 2},
+    {name: "SLE", how: How.TWO, operands: 2, code: 0x9C, size: 2},
+    {name: "SSLE", how: How.TWO, operands: 2, code: 0x9D, size: 2},
+    {name: "CLZ", how: How.TWO, operands: 2, code: 0x82, size: 2},
+    {name: "JMP", how: How.TWO, operands: 2, code: 0xA0, size: 2},
+    {name: "ADD", how: How.MATH, operands: 2, code: 0x40, second: 0x44, size: 2},
+    {name: "SUB", how: How.MATH, operands: 2, code: 0x41, second: 0x45, size: 2},
+    {name: "DIV", how: How.MATH, operands: 2, code: 0x42, second: 0x46, size: 2},
+    {name: "MOD", how: How.MATH, operands: 2, code: 0x43, second: 0x47, size: 2},
+    {name: "AND", how: How.MATH, operands: 2, code: 0x66, second: 0x6F, size: 2},
+    {name: "OR", how: How.MATH, operands: 2, code: 0x67, second: 0x70, size: 2},
+    {name: "XOR", how: How.MATH, operands: 2, code: 0x68, second: 0x71, size: 2},
+    {name: "SHIFTL", how: How.MATH, operands: 2, code: 0x60, second: 0x69, size: 2},
+    {name: "SHIFTR", how: How.MATH, operands: 2, code: 0x62, second: 0x6B, size: 2},
+    {name: "ASHIFTR", how: How.MATH, operands: 2, code: 0x63, second: 0x6C, size: 2},
+    {name: "ROTL", how: How.MATH, operands: 2, code: 0x64, second: 0x6D, size: 2},
+    {name: "ROTR", how: How.MATH, operands: 2, code: 0x65, second: 0x6E, size: 2},
+    {name: "SADD", how: How.SIGNED_MATH, operands: 2, code: 0x50, second: 0x54, size: 2},
+    {name: "SSUB", how: How.SIGNED_MATH, operands: 2, code: 0x51, second: 0x55, size: 2},
+    {name: "SDIV", how: How.SIGNED_MATH, operands: 2, code: 0x52, second: 0x56, size: 2},
+    {name: "SMOD", how: How.SIGNED_MATH, operands: 2, code: 0x53, second: 0x57, size: 2},
+    {name: "MULL", how: How.MULTIPLY, operands: 2, code: 0x78, second: 0x7C, size: 2},
+    {name: "MULH", how: How.MULTIPLY, operands: 2, code: 0x79, second: 0x7D, size: 2},
+    {name: "MULHU", how: How.MULTIPLY, operands: 2, code: 0x79, second: 0x7D, size: 2},
+    {name: "MULHSU", how: How.MULTIPLY, operands: 2, code: 0x7B, second: 0x7F, size: 2},
+    {name: "SMULH", how: How.SIGNED_MULTIPLY, operands: 2, code: 0x7A, second: 0x7E, size: 2},
+    {name: "BSET", how: How.BIT, operands: 2, code: 0x83, second: 0x84, size: 2},
+    {name: "BCLR", how: How.BIT, operands: 2, code: 0x85, second: 0x86, size: 2},
+    {name: "BINV", how: How.BIT, operands: 2, code: 0x87, second: 0x88, size: 2},
+    {name: "BGET", how: How.BIT, operands: 2, code: 0x89, second: 0x8A, size: 2},
+    {name: "BEXTR", how: How.BITS, operands: 2, code: 0x80, size: 2},
+    {name: "SBEXTR", how: How.LONG_BITS, operands: Any, code: 0x8D, second: 0x80, size: 4},
+    {name: "SLT", how: How.LESS, operands: 2, code: 0x90, second: 15, size: 2},
+    {name: "SSLT", how: How.LESS, operands: 2, code: 0x95, second: 7, size: 2},
+    {name: "LD8", how: How.LOAD, operands: 2, code: 0x10, size: 2},
+    {name: "ST8", how: How.STORE, operands: 2, code: 0x15, size: 2},
+    {name: "LD16", how: How.LOAD, operands: 2, code: 0x20, size: 2},
+    {name: "ST16", how: How.STORE, operands: 2, code: 0x25, size: 2},
+    {name: "LD32", how: How.LOAD, operands: 2, code: 0x30, size: 2},
+    {name: "ST32", how: How.STORE, operands: 2, code: 0x35, size: 2},
+    {name: "LD", how: How.LD, operands: 2, code: 0x00, size: 2},
+    {name: "PUSH4", how: How.PUSH4, operands: 2, code: 0x05, size: 2},
+    {name: "PUSH8", how: How.PUSH8, operands: 2, code: 0x06, size: 2},
+    {name: "LDI", how: How.LDI, operands: Any, code: 0x07, size: 4},
+    {name: "LDIS", how: How.LDI, operands: Any, code: 0x08, second: 1, size: 4},
+    {name: "TAS", how: How.TAS, operands: 2, code: 0x8B, size: 2},
+    {name: "TRAP", how: How.TRAP, operands: 1, code: 0xA2, size: 2},
+    {name: "JTBL", how: How.JTBL, operands: Any, code: 0x81, size: 2},
+    {name: "FIFO.R", how: How.FIFO, operands: 2, code: 0xE0, size: 2},
+    {name: "FIFO.W", how: How.FIFO, operands: 2, code: 0xE1, size: 2},
+    {name: "FIFO.STAT", how: How.FIFO, operands: 2, code: 0xE4, size: 2},
+    {name: "FIFO.TRYR", how: How.FIFO, operands: 2, code: 0xE6, size: 2},
+    {name: "FIFO.TRYW", how: How.FIFO, operands: 2, code: 0xE7, size: 2},
+    {name: "MBOX", how: How.MBOX, operands: 2, code: 0xE2, size: 2},
+    {name: "CPUINFO", how: How.CPUINFO, operands: 2, code: 0xEC, size: 2},
+    {name: "FBRA", how: How.BRANCH, operands: 1, code: 0xB0, size: 2},
+    {name: "FBRA.Z", how: How.BRANCH, operands: 2, code: 0xB0, second: 1, size: 2},
+    {name: "FBRA.N", how: How.BRANCH, operands: 2, code: 0xB0, second: 2, size: 2},
+    {name: "FBRA.P", how: How.BRANCH, operands: 2, code: 0xB0, second: 3, size: 2},
+    {name: "FBRA.NZ", how: How.BRANCH, operands: 2, code: 0xB0, second: 4, size: 2},
+    {name: "BBRA", how: How.BRANCH, operands: 1, code: 0xC0, size: 2},
+    {name: "BBRA.Z", how: How.BRANCH, operands: 2, code: 0xC0, second: 1, size: 2},
+    {name: "BBRA.N", how: How.BRANCH, operands: 2, code: 0xC0, second: 2, size: 2},
+    {name: "BBRA.P", how: How.BRANCH, operands: 2, code: 0xC0, second: 3, size: 2},
+    {name: "BBRA.NZ", how: How.BRANCH, operands: 2, code: 0xC0, second: 4, size: 2},
+    {name: "JUMP", how: How.JUMP, operands: 1, code: 0x00, size: 2},
+    {name: "JUMP.Z", how: How.JUMP, operands: 2, code: 0x00, second: 1, size: 2},
+    {name: "JUMP.N", how: How.JUMP, operands: 2, code: 0x00, second: 2, size: 2},
+    {name: "JUMP.P", how: How.JUMP, operands: 2, code: 0x00, second: 3, size: 2},
+    {name: "JUMP.NZ", how: How.JUMP, operands: 2, code: 0x00, second: 4, size: 2},
+    {name: "RJUMP", how: How.RJUMP, operands: 2, code: 0xA1, size: 2},
+    {name: "BRA", how: How.FAR, operands: 1, code: 0xCC, size: 4},
+    {name: "BRA.Z", how: How.FAR, operands: 2, code: 0xBC, second: 1, size: 4},
+    {name: "BRA.NZ", how: How.FAR, operands: 2, code: 0xBD, second: 1, size: 4},
+    {name: "BRA.N", how: How.FAR, operands: 2, code: 0xBE, second: 1, size: 4},
+    {name: "BRA.P", how: How.FAR, operands: 2, code: 0xBF, second: 1, size: 4},
+    {name: "BEQ", how: How.FAR, operands: 3, code: 0xCE, second: 2, size: 4},
+    {name: "BNE", how: How.FAR, operands: 3, code: 0xCF, second: 2, size: 4},
+    {name: "LEA", how: How.LEA, operands: 2, code: 0x09, second: 3, size: 4},
+    {name: "FADD.S", how: How.FPU, operands: Any, code: 0x00, size: 4},
+    {name: "FSUB.S", how: How.FPU, operands: Any, code: 0x01, size: 4},
+    {name: "FMUL.S", how: How.FPU, operands: Any, code: 0x02, size: 4},
+    {name: "FDIV.S", how: How.FPU, operands: Any, code: 0x03, size: 4},
+    {name: "FSQRT.S", how: How.FPU, operands: Any, code: 0x04, second: 1, size: 4},
+    {name: "FMIN.S", how: How.FPU, operands: Any, code: 0x05, second: 2, size: 4},
+    {name: "FMAX.S", how: How.FPU, operands: Any, code: 0x06, second: 2, size: 4},
+    {name: "FMADD.S", how: How.FPU, operands: Any, code: 0x07, second: 3, size: 4},
+    {name: "FMSUB.S", how: How.FPU, operands: Any, code: 0x08, second: 3, size: 4},
+    {name: "FNEG.S", how: How.FPU, operands: Any, code: 0x09, second: 4, size: 4},
+    {name: "FABS.S", how: How.FPU, operands: Any, code: 0x0A, second: 4, size: 4},
+    {name: "FSGNJ.S", how: How.FPU, operands: Any, code: 0x0B, second: 2, size: 4},
+    {name: "FEQ.S", how: How.FPU, operands: Any, code: 0x0C, second: 5, size: 4},
+    {name: "FLT.S", how: How.FPU, operands: Any, code: 0x0D, second: 5, size: 4},
+    {name: "FLE.S", how: How.FPU, operands: Any, code: 0x0E, second: 5, size: 4},
+    {name: "FCLASS.S", how: How.FPU, operands: Any, code: 0x0F, second: 6, size: 4},
+    {name: "FCVT.S.W", how: How.FPU, operands: Any, code: 0x10, second: 7, size: 4},
+    {name: "FCVT.S.WU", how: How.FPU, operands: Any, code: 0x11, second: 7, size: 4},
+    {name: "FCVT.W.S", how: How.FPU, operands: Any, code: 0x12, second: 8, size: 4},
+    {name: "FCVT.WU.S", how: How.FPU, operands: Any, code: 0x13, second: 8, size: 4},
+    {name: "FRDCSR", how: How.FPU, operands: Any, code: 0x14, second: 9, size: 4},
+    {name: "FWRCSR", how: How.FPU, operands: Any, code: 0x15, second: 10, size: 4},
+    {name: "FMV.W.X", how: How.FPU, operands: Any, code: 0x16, second: 11, size: 4},
+    {name: "FMV.X.W", how: How.FPU, operands: Any, code: 0x17, second: 6, size: 4},
+    {name: "FLW", how: How.FPU_MEMORY, operands: Any, code: 0x18, size: 4},
+    {name: "FSW", how: How.FPU_MEMORY, operands: Any, code: 0x19, size: 4},
+    {name: "BEXTR", how: How.LONG_BITS, operands: Any, code: 0x8D, size: 4},
+    {name: "RJUMP", how: How.FAR, operands: 2, code: 0xCD, second: 4, size: 4},
+    {name: "RJUMP", how: How.CALL, operands: 2, code: 0xCD, second: 4, size: 4},
+};
+
+// ----------------------------------------------------------------- operands
+
+/// The number of register s (F0 to F15), or NONE.
+u32 fpRegister(u8 s[]) {
+    if (s.len < 2 || s.len > 3 || strings.upper(s[0]) != 'F' || !strings.isDigit(s[1])) return NONE;
+    if (s.len == 2) return s[1] - '0';
+    if (s[1] != '1' || s[2] < '0' || s[2] > '5') return NONE;
+    return 10 + (s[2] - '0');
+}
+
+// A rounding mode's number, or 0.
+u32 roundingMode(u8 s[]) {
+    const string MODES[5][4] = {"RNE", "RTZ", "RDN", "RUP", "RMM"};
+    for (u32 i : 0..MODES.len) {
+        if (asmtext.sameName(s, MODES[i])) return i + 1;
+    }
+    return 0;
+}
+
+// --------------------------------------------------------------- directives
+
+// What a row is. Those up to Align get their address or size in pass 1.
+const u32 Empty = 0;
+const u32 Reserve = 1;
+const u32 Org = 2;
+const u32 Align = 3;
+const u32 Debug = 4;
+const u32 Nothing = 5;                  // .global and .data
+const u32 Byte = 6;
+const u32 Half = 7;
+const u32 Word = 8;
+const u32 Float = 9;
+const u32 Asciz = 10;
+const u32 Unknown = 11;
+const u32 FirstOp = 16;
+
+// The directive that word is, in upper or lower case, or Unknown.
+u32 directive(u8 word[]) {
+    const string NAMES[12][12] = {
+        ".DEBUG", ".WORD", ".ASCIZ", ".ALIGN", ".BYTE", ".HALF", ".ORG", ".GLOBAL", ".RESERVE", ".FLOAT", ".STRING", ".DATA",
+    };
+    const u8 WHAT[12] = {Debug, Word, Asciz, Align, Byte, Half, Org, Nothing, Reserve, Float, Asciz, Nothing};
+    for (u32 i : 0..NAMES.len) {
+        if (asmtext.sameName(word, NAMES[i])) return WHAT[i];
+    }
+    return Unknown;
+}
+
+// The bytes that a directive makes of its data.
+u32 dataSize(u32 what, u8 data[]) {
+    switch (what) {
+        case Byte: return commas(data) + 1;
+        case Half: return (commas(data) + 1) * 2;
+        case Word: case Float: return (commas(data) + 1) * 4;
+        case Asciz: {
+            (u32 at, u32 end) = quoted(data);
+            u32 n = 1;
+            while (at < end) {
+                (_, u32 made, u32 next) = character(data[..end], at);
+                n += made;
+                at = next;
+            }
+            return n;
+        }
+        default: return 0;
+    }
+}
+
+// What is between the first quote and the last: where it starts and ends in s.
+(u32, u32) quoted(u8 s[]) {
+    u32 from = asmtext.find(s, '"', 0);
+    u32 to = s.len;
+    while (to > from && s[to - 1] != '"') to--;
+    if (to <= from + 1) return (0, 0);
+    return (from + 1, to - 1);
+}

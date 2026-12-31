@@ -39,10 +39,10 @@ void main() {
     test('an absolute path is not joined to the current folder', () {
       // What 'make build' hit: the resolved path came back absolute with
       // backslashes and was taken for a relative one
-      const resolved = r'C:\Users\jock\Projects\Particle\apps\act\test_coroutine.act';
-      expect(p.absolute(resolved), equals('C:/Users/jock/Projects/Particle/apps/act/test_coroutine.act'));
+      const resolved = r'C:\Users\jock\Projects\Particle\apps\act\test\test_coroutine.act';
+      expect(p.absolute(resolved), equals('C:/Users/jock/Projects/Particle/apps/act/test/test_coroutine.act'));
       expect(p.realPath(p.realPath(resolved)),
-          equals('C:/Users/jock/Projects/Particle/apps/act/test_coroutine.act'));
+          equals('C:/Users/jock/Projects/Particle/apps/act/test/test_coroutine.act'));
     });
 
     test('dirname stops at the drive', () {

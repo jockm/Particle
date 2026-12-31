@@ -185,14 +185,30 @@ pub void BufWriter.putByte(u8 c) {
     this.used += 1;
 }
 
-pub void BufWriter.put(string text) {
-    for (u32 i : 0..text.len) this.putByte(text[i]);
-}
+pub void BufWriter.put(string text) { this.add(text[..]); }
 
 pub (u32, Err) BufWriter.write(u8 buf[]) {
-    for (u8 c : buf) this.putByte(c);
+    this.add(buf);
     if (this.problem.failed()) return (0, this.problem);
     return (buf.len, Err.none);
+}
+
+void BufWriter.add(u8 buf[]) {
+    if (!this.data.exists()) this.data = u8.createArray(BufferSize);
+    u32 done = 0;
+    while (done < buf.len) {
+        if (this.used == this.data.len) _ = this.flush();
+        u32 n = this.data.len - this.used;
+        if (n > buf.len - done) n = buf.len - done;
+        copy(this.data[this.used..this.used + n], buf[done..done + n]);
+        this.used += n;
+        done += n;
+    }
+}
+
+// Both are as long.
+void copy(u8 to[], u8 from[]) {
+    for (u32 i : 0..from.len) to[i] = from[i];
 }
 
 // --------------------------------------------------------------- whole files

@@ -97,6 +97,13 @@ void main(List<String> args) {
     exit(1);
   }
 
+  for (final source in sources) {
+    if (!File(source).existsSync()) {
+      stderr.writeln("\n[ERROR] File not found: $source\n");
+      exit(1);
+    }
+  }
+
   // Initialize preprocessor and assembler
   final prep = Preprocessor(includeDirs: [".", ...includes], defines: defines);
   final asm = ParticleAssembler(prep);
@@ -132,7 +139,7 @@ void main(List<String> args) {
     stderr.writeln("");
     exit(1);
   } on FileSystemException catch (e) {
-    stderr.writeln("\n[ERROR] File not found: ${e.message}\n");
+    stderr.writeln("\n[ERROR] ${e.message}: ${e.path}\n");
     exit(1);
   } catch (e) {
     stderr.writeln("\n[INTERNAL ERROR] $e\n");
@@ -148,7 +155,8 @@ void main(List<String> args) {
     final addr = entry.key;
     final val = entry.value;
     if (addr >= startAddr && (addr - startAddr) < size) {
-      outBytes[addr - startAddr] = val;
+      // A character of an .asciz that isn't ASCII has more than 8 bits
+      outBytes[addr - startAddr] = val & 0xFF;
     }
   }
 
@@ -178,7 +186,8 @@ void main(List<String> args) {
   }
 
   // Automatically emit .lst listing file alongside the binary
-  final baseName = output.contains(".") ? output.substring(0, output.lastIndexOf(".")) : output;
+  final dot = output.lastIndexOf(".");
+  final baseName = dot > output.lastIndexOf("/") ? output.substring(0, dot) : output;
   final lstPath = "$baseName.lst";
   final lstFile = File(lstPath);
   final lstBuf = StringBuffer();

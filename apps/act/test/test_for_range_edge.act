@@ -1,4 +1,4 @@
-// apps/act/test_for_range_edge.act
+// apps/act/test/test_for_range_edge.act
 // Verification suite for Action numeric range edge-case boundaries
 
 void test_empty_range() {

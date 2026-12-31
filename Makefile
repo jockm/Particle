@@ -73,8 +73,8 @@ APP_ASM_SRCS  := $(filter-out apps/asm/._%,$(wildcard apps/asm/*.asm))
 APP_ASM_BINS  := $(patsubst apps/asm/%.asm,$(BUILD_DIR)/%.bin,$(APP_ASM_SRCS))
 
 # Files with the line "//act:build llvm" are for the LLVM compiler only
-APP_ACT_SRCS  := $(filter-out apps/act/._%,$(shell grep -L '^//act:build llvm$$' apps/act/*.act))
-APP_ACT_BINS  := $(patsubst apps/act/%.act,$(BUILD_DIR)/%.bin,$(APP_ACT_SRCS))
+APP_ACT_SRCS  := $(filter-out apps/act/._% apps/act/test/._%,$(shell grep -L '^//act:build llvm$$' apps/act/*.act apps/act/test/*.act))
+APP_ACT_BINS  := $(patsubst %.act,$(BUILD_DIR)/%.bin,$(notdir $(APP_ACT_SRCS)))
 
 # Multi-file programs: each folder in apps/act/multi is one program. Every
 # .act and .asm file in it is built together into build/<folder>.bin, and a
@@ -944,17 +944,17 @@ test-csp: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # with trap 15 at one of the compiler's checks: by default a bounds check;
 # a test whose source has a line "// Must stop at: <text>" must stop at the
 # check whose .asm line contains <text>.
-ACT_TRAP_TESTS := apps/act/test_dyn_bounds_fail.act \
-                  apps/act/test_fixed_bounds_fail.act \
-                  apps/act/test_open_bounds_fail.act \
-                  apps/act/test_open_regs_bounds_fail.act \
-                  apps/act/test_bounds_proven_fail.act \
-                  apps/act/test_inline_small_fail.act \
-                  apps/act/test_null_global_fail.act \
-                  apps/act/test_global_heap_bounds_fail.act \
-                  apps/act/test_field_bounds_fail.act \
-                  apps/act/test_field_null_fail.act
-ACT_TEST_SRCS := $(filter-out $(ACT_TRAP_TESTS) apps/act/._%,$(wildcard apps/act/test_*.act))
+ACT_TRAP_TESTS := apps/act/test/test_dyn_bounds_fail.act \
+                  apps/act/test/test_fixed_bounds_fail.act \
+                  apps/act/test/test_open_bounds_fail.act \
+                  apps/act/test/test_open_regs_bounds_fail.act \
+                  apps/act/test/test_bounds_proven_fail.act \
+                  apps/act/test/test_inline_small_fail.act \
+                  apps/act/test/test_null_global_fail.act \
+                  apps/act/test/test_global_heap_bounds_fail.act \
+                  apps/act/test/test_field_bounds_fail.act \
+                  apps/act/test/test_field_null_fail.act
+ACT_TEST_SRCS := $(filter-out $(ACT_TRAP_TESTS) apps/act/test/._%,$(wildcard apps/act/test/test_*.act))
 # A test with the line "//act:build llvm" uses what only the LLVM compiler
 # has (such as f32 and f64), and is skipped here. The test programs use only
 # the plain forms "//act:build llvm" and "//act:build particle".
@@ -1165,6 +1165,10 @@ $(BUILD_DIR)/%.bin: apps/asm/%.asm $(PASM_BIN) $(PASM_LINT_BIN)
 	@$(PBUILD) "$<" -o "$@"
 
 $(BUILD_DIR)/%.bin: apps/act/%.act $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN)
+	@mkdir -p $(BUILD_DIR)
+	@$(PBUILD) "$<" -o "$@"
+
+$(BUILD_DIR)/%.bin: apps/act/test/%.act $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN)
 	@mkdir -p $(BUILD_DIR)
 	@$(PBUILD) "$<" -o "$@"
 

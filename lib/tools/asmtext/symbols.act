@@ -1,5 +1,7 @@
 package asmtext;
 
+import "github.com/jockm/Particle/lib/std/io";
+
 /// Names with a number each: the labels of a file, say. It keeps the names
 /// itself, one after the other, so a part of a text can be looked up without a
 /// string of its own. It starts empty and needs nothing before its first use.
@@ -113,4 +115,30 @@ void Symbols.grow() {
         while (this.table[at] != 0) at = (at + 1) & mask;
         this.table[at] = place + 1;
     }
+}
+
+/// How long the name at a place is.
+pub u32 Symbols.length(u32 place) {
+    if (place + 1 < this.count) return this.starts[place + 1] - this.starts[place];
+    return this.used - this.starts[place];
+}
+
+/// Writes the name at a place.
+pub void Symbols.write(u32 place, io.Writer to) {
+    u32 from = this.starts[place];
+    _ = io.writeAll(to, this.text[from..from + this.length(place)]);
+}
+
+/// Below 0 when the name at place a comes before the one at place b, by the
+/// codes of the characters, 0 when it is the same place, or above 0.
+pub s32 Symbols.compare(u32 a, u32 b) {
+    u32 first = this.starts[a];
+    u32 second = this.starts[b];
+    u32 most = this.length(a);
+    if (this.length(b) < most) most = this.length(b);
+    for (u32 i : 0..most) {
+        s32 d = s32(this.text[first + i]) - s32(this.text[second + i]);
+        if (d != 0) return d;
+    }
+    return s32(this.length(a)) - s32(this.length(b));
 }

@@ -23,7 +23,7 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | The keys in a program's window reach only that program. One that it runs prints in the window, but reads the console's keys. | `os.run` (AT 6.3) | - |
 | The shell's prompt again, when a program that was left behind gives the console back: it needs an Enter. | AT 6.3 | - |
 | A second handle for the same file. A file given to a child is gone for the parent, so `os.runWith` closes it. | `os.runWith` (AT 6.1) | - |
-| Arguments of more than 128 bytes, all together. | `os.run` (AT 6.1) | - |
+| A command of more than 128 bytes with its arguments. `pasm` with a few options is longer than that. | `os.run` (AT 6.1), `pasm` (AT 7.2) | - |
 | An environment for each program. There is one for the whole system, of 512 bytes. | `os.getEnv` (AT 6.1) | - |
 | Flags for `os.run`: to run in the background, or in a window. | the user (29 December 2026) | the end of the Road to Action Tools |
 | More programs than workers: each needs a core of its own. | the tests of `os.run` (AT 6.1) | - |

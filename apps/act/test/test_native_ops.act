@@ -1,4 +1,4 @@
-// apps/act/test_native_ops.act
+// apps/act/test/test_native_ops.act
 
 void main() {
     u32 a = 100;
