@@ -353,9 +353,6 @@ int32_t action_os_getEnv(const char *name, char *out, uint32_t capacity) {
     return 1;
 }
 
-extern int __argc;
-extern char **__argv;
-
 uint32_t action_os_argCount(void) { return (uint32_t)__argc; }
 
 int32_t action_os_arg(uint32_t i, char *out, uint32_t capacity) {
