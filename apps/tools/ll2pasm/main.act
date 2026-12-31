@@ -600,6 +600,172 @@ void emitFuncAddr(strings.Builder b, string dst, string fname) {
     b.put(", R14\n");
 }
 
+bool parseU64(string s, u32 outLo[], u32 outHi[]) {
+    u32 i = 0;
+    bool neg = false;
+    while (strings.isSpace(s[i])) i++;
+    if (s[i] == '-') {
+        neg = true;
+        i++;
+    } else if (s[i] == '+') {
+        i++;
+    }
+    if (!strings.isDigit(s[i])) return false;
+    u64 acc = 0;
+    while (strings.isDigit(s[i])) {
+        acc = acc * 10 + u64(s[i] - '0');
+        i++;
+    }
+    if (neg) acc = 0 - acc;
+    outLo[0] = u32(acc & 0xFFFFFFFF);
+    outHi[0] = u32((acc >> 32) & 0xFFFFFFFF);
+    return true;
+}
+
+void emitLoadOperand64(FuncCtx ctx, string loReg, string hiReg, string op) {
+    if (op.equals("true") == 1) {
+        emitLoadImm(ctx.body, loReg, 1);
+        emitLoadImm(ctx.body, hiReg, 0);
+        return;
+    }
+    if (op.equals("false") == 1 || op.equals("null") == 1 ||
+        op.equals("undef") == 1 || op.equals("poison") == 1 ||
+        op.equals("zeroinitializer") == 1) {
+        emitLoadImm(ctx.body, loReg, 0);
+        emitLoadImm(ctx.body, hiReg, 0);
+        return;
+    }
+    if (op[0] == '-' || strings.isDigit(op[0])) {
+        u32 lo[1];
+        u32 hi[1];
+        _ = parseU64(op, lo, hi);
+        emitLoadImm(ctx.body, loReg, lo[0]);
+        emitLoadImm(ctx.body, hiReg, hi[0]);
+        return;
+    }
+    if (op[0] == '%') {
+        u32 idx = ctx.getOrAddSlot(op, 8, false);
+        emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+        ctx.body.put("    LD32    ");
+        ctx.body.put(loReg);
+        ctx.body.put(", (R13)\n");
+        ctx.body.put("    ADD     R13, 4\n");
+        ctx.body.put("    LD32    ");
+        ctx.body.put(hiReg);
+        ctx.body.put(", (R13)\n");
+        return;
+    }
+    emitLoadImm(ctx.body, loReg, 0);
+    emitLoadImm(ctx.body, hiReg, 0);
+}
+
+void emitStoreSlot64(FuncCtx ctx, string name, string loReg, string hiReg) {
+    u32 idx = ctx.getOrAddSlot(name, 8, false);
+    emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
+    ctx.body.put("    ST32    (R13), ");
+    ctx.body.put(loReg);
+    ctx.body.put("\n    ADD     R13, 4\n    ST32    (R13), ");
+    ctx.body.put(hiReg);
+    ctx.body.put("\n");
+}
+
+void emitBinOp64(FuncCtx ctx, string dst, string op, string lhs, string rhs) {
+    emitLoadOperand64(ctx, "R1", "R2", lhs);
+    emitLoadOperand64(ctx, "R3", "R4", rhs);
+    if (op.equals("add") == 1) {
+        ctx.body.put("    LD      R11, R1\n    ADD     R11, R3\n");
+        ctx.body.put("    LD      R12, R11\n    SLT     R12, R1\n");
+        ctx.body.put("    ADD     R2, R4\n    ADD     R2, R12\n    LD      R1, R11\n");
+    } else if (op.equals("sub") == 1) {
+        ctx.body.put("    LD      R12, R1\n    SLT     R12, R3\n");
+        ctx.body.put("    SUB     R1, R3\n    SUB     R2, R4\n    SUB     R2, R12\n");
+    } else if (op.equals("mul") == 1) {
+        ctx.body.put("    LD      R11, R1\n    MULL    R11, R3\n");
+        ctx.body.put("    LD      R12, R1\n    MULH    R12, R3\n");
+        ctx.body.put("    MULL    R1, R4\n    ADD     R12, R1\n");
+        ctx.body.put("    MULL    R2, R3\n    ADD     R12, R2\n");
+        ctx.body.put("    LD      R1, R11\n    LD      R2, R12\n");
+    } else if (op.equals("and") == 1) {
+        ctx.body.put("    AND     R1, R3\n    AND     R2, R4\n");
+    } else if (op.equals("or") == 1) {
+        ctx.body.put("    OR      R1, R3\n    OR      R2, R4\n");
+    } else if (op.equals("xor") == 1) {
+        ctx.body.put("    XOR     R1, R3\n    XOR     R2, R4\n");
+    }
+    emitStoreSlot64(ctx, dst, "R1", "R2");
+}
+
+void emitIcmp64(FuncCtx ctx, string dst, string pred, string lhs, string rhs) {
+    emitLoadOperand64(ctx, "R1", "R2", lhs);
+    emitLoadOperand64(ctx, "R3", "R4", rhs);
+    if (pred.equals("eq") == 1) {
+        ctx.body.put("    SEQ     R1, R3\n    SEQ     R2, R4\n    AND     R1, R2\n");
+    } else if (pred.equals("ne") == 1) {
+        ctx.body.put("    SNE     R1, R3\n    SNE     R2, R4\n    OR      R1, R2\n");
+    } else if (pred.equals("ult") == 1 || pred.equals("slt") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R2\n    SEQ     R11, R4\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLT     R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("ult") == 1) ctx.body.put("    SLT     R2, R4\n");
+        else ctx.body.put("    SSLT    R2, R4\n");
+        ctx.body.put("    LD      R1, R2\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    } else if (pred.equals("ugt") == 1 || pred.equals("sgt") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R4\n    SEQ     R11, R2\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLT     R3, R1\n    LD      R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("ugt") == 1) ctx.body.put("    SLT     R4, R2\n");
+        else ctx.body.put("    SSLT    R4, R2\n");
+        ctx.body.put("    LD      R1, R4\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    } else if (pred.equals("ule") == 1 || pred.equals("sle") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R2\n    SEQ     R11, R4\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLE     R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("ule") == 1) ctx.body.put("    SLT     R2, R4\n");
+        else ctx.body.put("    SSLT    R2, R4\n");
+        ctx.body.put("    LD      R1, R2\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    } else if (pred.equals("uge") == 1 || pred.equals("sge") == 1) {
+        u32 id = nextLabelId();
+        ctx.body.put("    LD      R11, R4\n    SEQ     R11, R2\n");
+        ctx.body.put("    BRA.Z   R11, _c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SLE     R3, R1\n    LD      R1, R3\n    BRA     _c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_c64h_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        if (pred.equals("uge") == 1) ctx.body.put("    SLT     R4, R2\n");
+        else ctx.body.put("    SSLT    R4, R2\n");
+        ctx.body.put("    LD      R1, R4\n_c64d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+    }
+    emitStoreSlot(ctx, dst, "R1");
+}
+
 void emitLoadSlot(FuncCtx ctx, string dst, string name) {
     u32 idx = ctx.getOrAddSlot(name, 4, false);
     emitFrameAddr(ctx.body, "R13", ctx.slots[idx].offset);
@@ -1139,6 +1305,11 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
         emitLoadPtrExpr(ctx, "R12", line, at);
+        if (width == 8) {
+            ctx.body.put("    LD32    R1, (R12)\n    ADD     R12, 4\n    LD32    R2, (R12)\n");
+            emitStoreSlot64(ctx, dst, "R1", "R2");
+            return;
+        }
         if (width == 1) ctx.body.put("    LD8     R11, (R12)\n");
         else if (width == 2) ctx.body.put("    LD16    R11, (R12)\n");
         else ctx.body.put("    LD32    R11, (R12)\n");
@@ -1155,6 +1326,12 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
+        if (width == 8) {
+            emitLoadOperand64(ctx, "R1", "R2", valOp);
+            emitLoadPtrExpr(ctx, "R12", line, at);
+            ctx.body.put("    ST32    (R12), R1\n    ADD     R12, 4\n    ST32    (R12), R2\n");
+            return;
+        }
         emitLoadOperand(ctx, "R11", valOp);
         emitLoadPtrExpr(ctx, "R12", line, at);
         if (width == 1) ctx.body.put("    ST8     (R12), R11\n");
@@ -1180,13 +1357,17 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         at = saved;
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 width = szArr[0];
         string lhs[MaxName];
         string rhs[MaxName];
         at = readOperand(line, at, lhs);
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         _ = readOperand(line, at, rhs);
-        if (hasDst) emitBinOp(ctx, dst, op, lhs, rhs);
+        if (hasDst) {
+            if (width == 8) emitBinOp64(ctx, dst, op, lhs, rhs);
+            else emitBinOp(ctx, dst, op, lhs, rhs);
+        }
         return;
     }
 
@@ -1198,13 +1379,15 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         }
         u32 szArr[1];
         at = skipTypeAndAttrs(line, at, szArr);
+        u32 width = szArr[0];
         string lhs[MaxName];
         string rhs[MaxName];
         at = readOperand(line, at, lhs);
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         _ = readOperand(line, at, rhs);
-        emitIcmp(ctx, dst, pred, lhs, rhs);
+        if (width == 8) emitIcmp64(ctx, dst, pred, lhs, rhs);
+        else emitIcmp(ctx, dst, pred, lhs, rhs);
         return;
     }
 
@@ -1221,6 +1404,30 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         u32 toSzArr[1];
         _ = skipTypeAndAttrs(line, at, toSzArr);
         u32 toWidth = toSzArr[0];
+        if (toWidth == 8 && fromWidth != 8) {
+            emitLoadOperand(ctx, "R1", valOp);
+            if (op.equals("sext") == 1) {
+                if (fromWidth == 1) ctx.body.put("    SEXT8   R1\n");
+                else if (fromWidth == 2) ctx.body.put("    SEXT16  R1\n");
+                ctx.body.put("    LD      R2, R1\n    ASHIFTR R2, 15\n    ASHIFTR R2, 15\n    ASHIFTR R2, 1\n");
+            } else {
+                ctx.body.put("    LD      R2, R0\n");
+            }
+            emitStoreSlot64(ctx, dst, "R1", "R2");
+            return;
+        }
+        if (fromWidth == 8 && toWidth != 8) {
+            emitLoadOperand64(ctx, "R11", "R12", valOp);
+            if (toWidth == 1) {
+                emitLoadImm(ctx.body, "R12", 0xFF);
+                ctx.body.put("    AND     R11, R12\n");
+            } else if (toWidth == 2) {
+                emitLoadImm(ctx.body, "R12", 0xFFFF);
+                ctx.body.put("    AND     R11, R12\n");
+            }
+            emitStoreSlot(ctx, dst, "R11");
+            return;
+        }
         emitLoadOperand(ctx, "R11", valOp);
         if (op.equals("sext") == 1) {
             if (fromWidth == 1) ctx.body.put("    SEXT8   R11\n");

@@ -9,7 +9,7 @@ This road also supports [Road to Action Tools](road_to_action_tools.md) in two d
 1. **Dogfooding `action_llvm` and growing `lib/std`.** Reusable pieces built for `ll2pasm` and `llpbuild` (containers, scanners, path/process/filesystem helpers) are broken out into Action libraries, improving both the compiler and the standard library.
 2. **Reducing bash/MSYS dependence on Windows.** `pbuild` and `llbuild` are currently bash scripts. Writing `llpbuild` in Action from the start moves toward native host drivers that run cleanly on macOS, Linux, and Windows without Git Bash or MSYS.
 
-**Status.** Phase 1 (bare-metal `-O0`/`-O2`), Phase 2 (`llpbuild` driver + ParticleMan `--type program` running in `worker_stub`), and Phase 3a (minimal repo-owned `libc` + intrinsics + CRC32) are complete and passing. Decisions CC-1 through CC-5 are agreed (section [11](#11-decisions)). Work happens in the `Particle-Cross` worktree on branch `cross-compile` (branched from `main` at AT 7.1).
+**Status.** Phase 1 (bare-metal `-O0`/`-O2`), Phase 2 (`llpbuild` driver + ParticleMan `--type program` running in `worker_stub`), and Phase 3a/3b (minimal repo-owned `libc`, LLVM intrinsics, CRC32, and `i64` arithmetic/comparisons) are complete and passing. Decisions CC-1 through CC-5 are agreed (section [11](#11-decisions)). Work happens in the `Particle-Cross` worktree on branch `cross-compile` (branched from `main` at AT 7.1).
 
 ---
 
