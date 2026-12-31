@@ -911,6 +911,13 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         if (at == prev) at++;
     }
 
+    // Ignore no-op LLVM lifetime/debug/assume intrinsics
+    if (startsWithAt(callee, 0, "@llvm.lifetime.") ||
+        startsWithAt(callee, 0, "@llvm.dbg.") ||
+        startsWithAt(callee, 0, "@llvm.assume")) {
+        return;
+    }
+
     // Inline @llvm.memcpy.p0.p0.i32(dst, src, len, isvolatile)
     if (startsWithAt(callee, 0, "@llvm.memcpy.") && argCount >= 3) {
         u32 id = nextLabelId();
@@ -930,6 +937,64 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         ctx.body.put("\n_mcd_");
         putU32(ctx.body, id);
         ctx.body.put(":\n");
+        return;
+    }
+
+    // Inline @llvm.memset.p0.i32(dst, val, len, isvolatile)
+    if (startsWithAt(callee, 0, "@llvm.memset.") && argCount >= 3) {
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R1", argOps[0]); // dst
+        emitLoadOperand(ctx, "R2", argOps[1]); // val
+        emitLoadOperand(ctx, "R3", argOps[2]); // len
+        ctx.body.put("_ms_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        ctx.body.put("    BRA.Z   R3, _msd_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    ST8     (R1++), R2\n");
+        ctx.body.put("    SUB     R3, 1\n");
+        ctx.body.put("    BRA     _ms_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_msd_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        return;
+    }
+
+    // Inline @llvm.ctlz.i32(val, is_zero_poison)
+    if (startsWithAt(callee, 0, "@llvm.ctlz.") && argCount >= 1 && hasDst) {
+        emitLoadOperand(ctx, "R12", argOps[0]);
+        ctx.body.put("    CLZ     R11, R12\n");
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    // Inline @llvm.bswap.i32(val)
+    if (startsWithAt(callee, 0, "@llvm.bswap.") && argCount >= 1 && hasDst) {
+        emitLoadOperand(ctx, "R11", argOps[0]);
+        ctx.body.put("    REV32   R11\n");
+        emitStoreSlot(ctx, dst, "R11");
+        return;
+    }
+
+    // Inline @llvm.smax/smin/umax/umin.i32(a, b)
+    if ((startsWithAt(callee, 0, "@llvm.smax.") || startsWithAt(callee, 0, "@llvm.smin.") ||
+         startsWithAt(callee, 0, "@llvm.umax.") || startsWithAt(callee, 0, "@llvm.umin.")) &&
+        argCount >= 2 && hasDst) {
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R11", argOps[0]);
+        emitLoadOperand(ctx, "R12", argOps[1]);
+        ctx.body.put("    LD      R13, R11\n");
+        if (startsWithAt(callee, 0, "@llvm.smax.")) ctx.body.put("    SSLT    R13, R12\n");
+        else if (startsWithAt(callee, 0, "@llvm.smin.")) ctx.body.put("    SSLT    R12, R13\n    LD      R13, R12\n");
+        else if (startsWithAt(callee, 0, "@llvm.umax.")) ctx.body.put("    SLT     R13, R12\n");
+        else ctx.body.put("    SLT     R12, R13\n    LD      R13, R12\n");
+        ctx.body.put("    BRA.Z   R13, _mm_k_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    LD      R11, R12\n_mm_k_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitStoreSlot(ctx, dst, "R11");
         return;
     }
 

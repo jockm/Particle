@@ -17,15 +17,16 @@ LL2PASM_DIR      := apps/tools/ll2pasm
 LL2PASM_BIN      := $(TOOL_BIN_DIR)/ll2pasm$(EXEEXT)
 LL2PASM_SRCS     := $(filter-out %/._%,$(wildcard $(LL2PASM_DIR)/*.act))
 
-.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm
+.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc
 
 cross-help:
 	@echo "Cross-compiler targets (make/cross.mk):"
-	@echo "  make llpbuild      - Build the C cross-compile driver ($(LLPBUILD_BIN)) with llbuild"
-	@echo "  make ll2pasm       - Build the LLVM IR to pasm backend ($(LL2PASM_BIN)) with llbuild"
-	@echo "  make cross-tools   - Build llpbuild and ll2pasm"
-	@echo "  make test-cross    - Compile and run Phase 1 bare-metal C tests in psim (-O0, -O2)"
-	@echo "  make test-cross-pm - Build Phase 2 ParticleMan C program (.prg) via llpbuild"
+	@echo "  make llpbuild        - Build the C cross-compile driver ($(LLPBUILD_BIN)) with llbuild"
+	@echo "  make ll2pasm         - Build the LLVM IR to pasm backend ($(LL2PASM_BIN)) with llbuild"
+	@echo "  make cross-tools     - Build llpbuild and ll2pasm"
+	@echo "  make test-cross      - Compile and run Phase 1 bare-metal C tests in psim (-O0, -O2)"
+	@echo "  make test-cross-pm   - Build and run Phase 2 ParticleMan C program (.prg) in worker_stub"
+	@echo "  make test-cross-libc - Test Phase 3 minimal libc (string/stdlib/CRC32) in psim"
 
 llpbuild: $(LLPBUILD_BIN)
 	@$(DOT_CLEAN_CMD)
@@ -89,4 +90,22 @@ test-cross-pm: llpbuild ll2pasm pasm psim
 		echo "[FAIL] pm_hello.prg exited with rc=$$rc"; exit 1; \
 	fi
 	@echo "==> [PASS] Phase 2 ParticleMan C program built, sealed, and ran in worker_stub."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-libc: llpbuild ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -O1 -I lib/c/include -S -emit-llvm tests/cross/libc_test.c -o $(CROSS_BUILD_DIR)/libc_test.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c/include -S -emit-llvm lib/c/libc.c -o $(CROSS_BUILD_DIR)/libc.ll
+	@cat $(CROSS_BUILD_DIR)/libc_test.ll $(CROSS_BUILD_DIR)/libc.ll > $(CROSS_BUILD_DIR)/libc_combined.ll
+	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/libc_combined.ll -o $(CROSS_BUILD_DIR)/libc_test.asm --type bare
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/libc_test.asm -I . -o $(CROSS_BUILD_DIR)/libc_test.bin
+	@out=$$($(PSIM) $(CROSS_BUILD_DIR)/libc_test.bin --max-cycles 2000000 2>&1); rc=$$?; \
+	r1=$$(echo "$$out" | sed -nE 's/.*R1=(0x[0-9a-fA-F]+|-?[0-9]+).*/\1/p' | tail -1); \
+	got=$$((r1)); \
+	if [ $$rc -eq 0 ] && [ "$$got" -eq 0 ]; then \
+		echo "  [PASS] libc_test (R1=0, CRC32=0xCBF43926 OK)"; \
+	else \
+		echo "  [FAIL] libc_test (rc=$$rc, R1=$$r1)"; echo "$$out" | tail -10; exit 1; \
+	fi
+	@echo "==> [PASS] Phase 3 minimal libc test passed."
 	@$(DOT_CLEAN_CMD)
