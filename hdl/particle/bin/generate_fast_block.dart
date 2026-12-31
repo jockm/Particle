@@ -7,6 +7,7 @@
 
 import 'dart:io';
 
+import 'package:particle_rohd/fast/d1_decode.dart';
 import 'package:particle_rohd/fast/ks_split32.dart';
 import 'package:particle_rohd/fast/l0_icache_2s.dart';
 import 'package:particle_rohd/fast/mesh_router.dart';
@@ -100,6 +101,15 @@ Future<void> main(List<String> args) async {
         inWFlit: p('inWFlit', 64),
         tileX: 5,
         tileY: 6,
+      ),
+    ),
+    (
+      'd1_decode',
+      D1Decode(
+        clk: p('clk'),
+        reset: p('reset'),
+        validIn: p('validIn'),
+        hw0: p('hw0', 16),
       ),
     ),
   ];

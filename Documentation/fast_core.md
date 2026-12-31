@@ -53,3 +53,4 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 | `rf_flat16` (16×32 flat one-hot RF) | — | **`0.271 ns` (PASS)** | — | **1,179 MHz** |
 | `shift_split32_pipe` (2-stage barrel) | — | **`0.733 ns` (PASS)** | — | **738 MHz** |
 | `mesh_router_xy` (5-port XY 64b NoC) | — | `1.364 ns` | **`0.855 ns` (PASS)** | **671 MHz** |
+| `d1_decode` (registered D1 decode) | — | **`0.700 ns` (PASS)** | — | **757 MHz** |
