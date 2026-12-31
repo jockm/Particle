@@ -9,7 +9,7 @@ This road also supports [Road to Action Tools](road_to_action_tools.md) in two d
 1. **Dogfooding `action_llvm` and growing `lib/std`.** Reusable pieces built for `ll2pasm` and `llpbuild` (containers, scanners, path/process/filesystem helpers) are broken out into Action libraries, improving both the compiler and the standard library.
 2. **Reducing bash/MSYS dependence on Windows.** `pbuild` and `llbuild` are currently bash scripts. Writing `llpbuild` in Action from the start moves toward native host drivers that run cleanly on macOS, Linux, and Windows without Git Bash or MSYS.
 
-**Status.** Draft proposal for discussion. Open questions are listed in section [11](#11-open-questions). No implementation work has started yet.
+**Status.** Phase 0 in progress. Decisions CC-1 through CC-5 are agreed (section [11](#11-decisions)). Work happens in the `Particle-Cross` worktree on branch `cross-compile` (branched from `main` at AT 7.1).
 
 ---
 
@@ -134,7 +134,7 @@ Suggested layout:
 ## 7. Phases & Milestones
 
 ### Phase 0: Decisions, Worktree & Host Shims
-* Agree on open questions (section [11](#11-open-questions)).
+* Agree on open questions (section [11](#11-decisions)). *(Done: CC-1 through CC-5 agreed.)*
 * Create worktree, `make/cross.mk`, and minimal cross-platform `process`/`path`/`fs` helpers needed by `llpbuild` (Windows + POSIX).
 * Verify a stub `llpbuild` builds with `action_llvm` (`llbuild`) and can invoke `clang` and `pasm` directly without bash.
 
@@ -209,12 +209,12 @@ Suggested layout:
 
 ---
 
-## 11. Open Questions
+## 11. Decisions
 
-To be agreed before Phase 0 starts:
+All Phase 0 questions are agreed:
 
-* **CC-1. Base branch for the new worktree:** Branch from `particleman` (gets the latest `action_llvm` and AT 3.3 interfaces work) or from `main`? *(Recommendation: `particleman`, or `main` right after AT 3.3 merges.)*
-* **CC-2. Target triple for `clang -emit-llvm`:** Use `riscv32-unknown-none-elf` as the initial 32-bit little-endian triple, or another? *(Recommendation: `riscv32-unknown-none-elf`.)*
-* **CC-3. Host `libc` choice for ParticleMan C programs:** Start with a tiny repo-owned `libc` shim (`string.h`, `stdlib.h`, basic `stdio.h` over `TRAP 1`), or integrate `picolibc` directly? *(Recommendation: tiny repo-owned `libc` first to unblock Phase 2/3 quickly; evaluate `picolibc` once full C works.)*
-* **CC-4. `ll2pasm` and `llpbuild` minimum LLVM version:** Keep `MIN_LLVM=15` (same as `llbuild`, opaque `ptr` pointers)? *(Recommendation: yes.)*
-* **CC-5. Windows process shim location:** Put the cross-platform `process`/`path`/`fs` host code directly in `lib/std` under `//act:build` directives so `pbuild`/`llbuild` ports can reuse it immediately? *(Recommendation: yes.)*
+* **CC-1. Base branch for the new worktree:** Decided — branched from `main` (at AT 7.1, branch `cross-compile` in the `Particle-Cross` worktree).
+* **CC-2. Target triple for `clang -emit-llvm`:** Decided — `riscv32-unknown-none-elf`.
+* **CC-3. Host `libc` choice for ParticleMan C programs:** Decided — tiny repo-owned `libc` shim first (`string.h`, `stdlib.h`, basic `stdio.h` over `TRAP 1`); evaluate `picolibc` later once full C works.
+* **CC-4. `ll2pasm` and `llpbuild` minimum LLVM version:** Decided — `MIN_LLVM=15` (opaque `ptr` pointers, matching `llbuild`).
+* **CC-5. Windows process shim location:** Decided — cross-platform `process`/`path`/`fs` host code in `lib/std/` under `//act:build` directives so `pbuild`/`llbuild` ports can reuse it directly.
