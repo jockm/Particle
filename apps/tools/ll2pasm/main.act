@@ -1584,7 +1584,19 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         at = skipTypeAndAttrs(line, at, szArr);
         u32 width = szArr[0];
         string valOp[MaxName];
-        at = readOperand(line, at, valOp);
+        if (startsWithAt(line, skipSpaces(line, at), "ptrtoint")) {
+            string pkw[32];
+            at = readToken(line, at, pkw);
+            at = skipSpaces(line, at);
+            if (line[at] == '(') at++;
+            u32 pszArr[1];
+            at = skipTypeAndAttrs(line, at, pszArr);
+            at = readOperand(line, at, valOp);
+            while (line[at] != 0 && line[at] != ')') at++;
+            if (line[at] == ')') at++;
+        } else {
+            at = readOperand(line, at, valOp);
+        }
         at = skipSpaces(line, at);
         if (line[at] == ',') at++;
         at = skipTypeAndAttrs(line, at, szArr);
@@ -1719,6 +1731,16 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
         _ = readOperand(line, at, rhs);
         if (width == 8) emitIcmp64(ctx, dst, pred, lhs, rhs);
         else emitIcmp(ctx, dst, pred, lhs, rhs);
+        return;
+    }
+
+    if (op.equals("freeze") == 1 && hasDst) {
+        u32 szArr[1];
+        at = skipTypeAndAttrs(line, at, szArr);
+        string valOp[MaxName];
+        _ = readOperand(line, at, valOp);
+        emitLoadOperand(ctx, "R11", valOp);
+        emitStoreSlot(ctx, dst, "R11");
         return;
     }
 
@@ -1999,6 +2021,7 @@ void parseInst(FuncCtx ctx, string line, u32 lineIdx, u32 totalLines) {
             s32 cv[1];
             _ = parseS32(cval, cv);
             u32 id = nextLabelId();
+            emitLoadOperand(ctx, "R11", valOp);
             emitLoadImm(ctx.body, "R12", u32(cv[0]));
             ctx.body.put("    LD      R13, R11\n");
             ctx.body.put("    SEQ     R13, R12\n");

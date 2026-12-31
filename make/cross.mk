@@ -17,18 +17,19 @@ LL2PASM_DIR      := apps/tools/ll2pasm
 LL2PASM_BIN      := $(TOOL_BIN_DIR)/ll2pasm$(EXEEXT)
 LL2PASM_SRCS     := $(filter-out %/._%,$(wildcard $(LL2PASM_DIR)/*.act))
 
-.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32
+.PHONY: cross-help llpbuild ll2pasm cross-tools test-cross test-cross-pm test-cross-libc test-cross-i64 test-cross-f32 test-cross-printf
 
 cross-help:
 	@echo "Cross-compiler targets (make/cross.mk):"
-	@echo "  make llpbuild        - Build the C cross-compile driver ($(LLPBUILD_BIN)) with llbuild"
-	@echo "  make ll2pasm         - Build the LLVM IR to pasm backend ($(LL2PASM_BIN)) with llbuild"
-	@echo "  make cross-tools     - Build llpbuild and ll2pasm"
-	@echo "  make test-cross      - Compile and run Phase 1 bare-metal C tests in psim (-O0, -O2)"
-	@echo "  make test-cross-pm   - Build and run Phase 2 ParticleMan C program (.prg) in worker_stub"
-	@echo "  make test-cross-libc - Test Phase 3 minimal libc (string/stdlib/CRC32) in psim"
-	@echo "  make test-cross-i64  - Test Phase 3 i64 arithmetic/comparisons/shifts/div/mod in psim"
-	@echo "  make test-cross-f32  - Test Phase 4 f32 soft and hard float in psim"
+	@echo "  make llpbuild          - Build the C cross-compile driver ($(LLPBUILD_BIN)) with llbuild"
+	@echo "  make ll2pasm           - Build the LLVM IR to pasm backend ($(LL2PASM_BIN)) with llbuild"
+	@echo "  make cross-tools       - Build llpbuild and ll2pasm"
+	@echo "  make test-cross        - Compile and run Phase 1 bare-metal C tests in psim (-O0, -O2)"
+	@echo "  make test-cross-pm     - Build and run Phase 2 ParticleMan C program (.prg) in worker_stub"
+	@echo "  make test-cross-libc   - Test Phase 3 minimal libc (string/stdlib/CRC32) in psim"
+	@echo "  make test-cross-i64    - Test Phase 3 i64 arithmetic/comparisons/shifts/div/mod in psim"
+	@echo "  make test-cross-f32    - Test Phase 4 f32 soft and hard float in psim"
+	@echo "  make test-cross-printf - Test ParticleMan stdio formatting (pm_vfmt/pm_print_fmt) in worker_stub"
 
 llpbuild: $(LLPBUILD_BIN)
 	@$(DOT_CLEAN_CMD)
@@ -148,4 +149,25 @@ test-cross-f32: ll2pasm pasm psim
 		fi; \
 	done
 	@echo "==> [PASS] Phase 4 f32 tests (soft and hard) passed."
+	@$(DOT_CLEAN_CMD)
+
+test-cross-printf: ll2pasm pasm psim
+	@mkdir -p $(CROSS_BUILD_DIR) $(PM_BUILD_DIR)
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -O1 -I lib/c -I lib/c/include -S -emit-llvm tests/cross/printf_test.c -o $(CROSS_BUILD_DIR)/printf_test.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/stdio_pm.c -o $(CROSS_BUILD_DIR)/stdio_pm.ll
+	@$(CROSS_CLANG) --target=$(CROSS_TRIPLE) -ffreestanding -fno-builtin -O1 -I lib/c -I lib/c/include -S -emit-llvm lib/c/libc.c -o $(CROSS_BUILD_DIR)/libc_pm.ll
+	@sed 's/@\.str/@.pt_str/g' $(CROSS_BUILD_DIR)/printf_test.ll > $(CROSS_BUILD_DIR)/printf_combined.ll
+	@sed 's/@\.str/@.sp_str/g' $(CROSS_BUILD_DIR)/stdio_pm.ll >> $(CROSS_BUILD_DIR)/printf_combined.ll
+	@sed 's/@\.str/@.lc_str/g' $(CROSS_BUILD_DIR)/libc_pm.ll >> $(CROSS_BUILD_DIR)/printf_combined.ll
+	@$(LL2PASM_BIN) $(CROSS_BUILD_DIR)/printf_combined.ll -o $(CROSS_BUILD_DIR)/printf_test.asm --type program
+	@$(PASM_BIN) $(CROSS_BUILD_DIR)/printf_test.asm -I . -o $(CROSS_BUILD_DIR)/printf_test.raw.bin
+	@$(PYTHON) $(PM_IMAGE) extract $(CROSS_BUILD_DIR)/printf_test.raw.bin --base $(PM_PROGRAM_BASE) -o $(CROSS_BUILD_DIR)/printf_test.prg
+	@$(PYTHON) $(PM_IMAGE) seal $(CROSS_BUILD_DIR)/printf_test.prg
+	@$(PYTHON) $(PM_IMAGE) check $(CROSS_BUILD_DIR)/printf_test.prg
+	@$(PASM_BIN) $(PM_STUB_SRC) -I . -o $(PM_STUB_BIN)
+	@out=$$($(PSIM) --no-exit-on-reset --load "$(CROSS_BUILD_DIR)/printf_test.prg@$(PM_PROGRAM_BASE)" $(PM_STUB_BIN) 2>&1); rc=$$?; \
+	if [ $$rc -ne 0 ] || ! echo "$$out" | grep -q "exit 0x00000000"; then \
+		echo "  [FAIL] printf_test (rc=$$rc)"; echo "$$out" | tail -10; exit 1; \
+	fi
+	@echo "==> [PASS] ParticleMan stdio formatting test passed (exit 0)."
 	@$(DOT_CLEAN_CMD)
