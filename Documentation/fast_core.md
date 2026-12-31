@@ -55,3 +55,14 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 | `mesh_router_xy` (5-port XY 64b NoC) | — | `1.364 ns` | **`0.855 ns` (PASS)** | **671 MHz** |
 | `d1_decode` (registered D1 decode) | — | **`0.700 ns` (PASS)** | — | **757 MHz** |
 | `particle_fast_core` (vertical slice + `MulSplit64`) | `2.45–2.53 ns` (`deep_core`) | `2.278` (R1) → `1.570` (R2) → `1.315` (R3) | **`1.300 ns` (R4)** | **505 MHz** |
+
+## First Real ORFS Post-P&R Result (IHP SG13G2, `CLOCK_PERIOD=1.43`)
+
+| Design | `asic-depth` estimate | **ORFS post-P&R fmax** | TNS | Area | Power | DRC |
+|---|---:|---:|---:|---:|---:|---:|
+| `particle_deep_core` (`9ec62b9`, full ISA + SRAM) | 308 MHz | 325.59 MHz | −2,297.31 ns | 1,259,744 µm² (46%) | 260 mW | 0 |
+| **`ParticleFastCore` R5** *(vertical slice, no mem/div/FIFO/MBOX yet)* | `1.266 ns` (**515 MHz**) | **`531.51 MHz` (`1.88 ns`)** | **`−8.32 ns`** | `405,999 µm²` (57%) | `204 mW` | **0** |
+
+* **`asic-depth` vs real silicon:** `515 MHz` estimated vs **`531.51 MHz` actual** (within **3.1%**, slightly conservative!).
+* **Worst setup path (`−0.45 ns`):** `isBbraQ -> xor2 (mux ~brOffQ/brOffQ) -> br_ks_pipe/sumLoQ[15]`.
+* **Runtime:** `587 s` (~10 min) total ORFS `finish` run.

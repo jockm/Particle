@@ -220,6 +220,11 @@ class ParticleFastCore extends Module {
     final mulHighQ = Logic(name: 'mulHighQ');
     final isMulQ = Logic(name: 'isMulQ');
     final mulWaitQ = Logic(name: 'mulWaitQ');
+    final useKsQ = Logic(name: 'useKsQ');
+    final isShiftQ = Logic(name: 'isShiftQ');
+    final writesAnyQ = Logic(name: 'writesAnyQ');
+    final dstRegQ = Logic(name: 'dstRegQ', width: 4);
+    final isHaltQ = Logic(name: 'isHaltQ');
 
     Logic simpleSel = Const(0, width: 4);
     simpleSel = mux<Logic>(isImm4, Const(1, width: 4), simpleSel);
@@ -320,6 +325,11 @@ class ParticleFastCore extends Module {
       mulHighQ: Const(0),
       isMulQ: Const(0),
       mulWaitQ: Const(0),
+      useKsQ: Const(0),
+      isShiftQ: Const(0),
+      writesAnyQ: Const(0),
+      dstRegQ: Const(0, width: 4),
+      isHaltQ: Const(0),
       resQ: Const(0, width: 32),
       wbEnQ: Const(0),
       wbAddrQ: Const(0, width: 4),
@@ -379,6 +389,11 @@ class ParticleFastCore extends Module {
             mulBQ < mulB33,
             mulHighQ < isMulHigh,
             isMulQ < isMulAny,
+            useKsQ < useKs,
+            isShiftQ < isShiftAny,
+            writesAnyQ < (useKs | isShiftAny | isMulAny | simpleWrites),
+            dstRegQ < dstReg,
+            isHaltQ < isHalt,
             stateQ < Const(5, width: 3),
           ]),
           CaseItem(Const(5, width: 3), [
@@ -410,18 +425,19 @@ class ParticleFastCore extends Module {
             ]),
           ]),
           CaseItem(Const(7, width: 3), [
-            // WB: commit result, advance PC, signal retire or halt.
-            If(isHalt, then: [
+            // WB: commit result, advance PC, signal retire or halt (all selects
+            // pure FFs!).
+            If(isHaltQ, then: [
               haltedQ < Const(1),
               retireQ < Const(1),
             ], orElse: [
-              If(useKs | isShiftAny | isMulQ | simpleWrites, then: [
+              If(writesAnyQ, then: [
                 wbEnQ < Const(1),
-                wbAddrQ < dstReg,
+                wbAddrQ < dstRegQ,
                 wbDataQ < mux<Logic>(
-                  useKs,
+                  useKsQ,
                   ks.sum,
-                  mux<Logic>(isShiftAny, sh.result, resQ),
+                  mux<Logic>(isShiftQ, sh.result, resQ),
                 ),
               ]),
               pcQ < mux<Logic>(brTaken, brAdd.sum, nextPcQ),
