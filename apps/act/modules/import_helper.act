@@ -1,6 +1,6 @@
 // Helper module for test_import.act. Not a test on its own.
 // Imports the test that imports it, to check that circular imports are harmless.
-import "../test_import.act";
+import "../test/test_import.act";
 import "import_helper.act";
 
 const u32 HELPER_CONST = 77;

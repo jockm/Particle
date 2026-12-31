@@ -1,4 +1,4 @@
-// apps/act/test_string.act
+// apps/act/test/test_string.act
 // Hardware verification suite for Action string types
 
 string vram[8] @ 0x00008000;

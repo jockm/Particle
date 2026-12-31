@@ -20,6 +20,16 @@ void one(bool v) { called = 1; }
 void two(u32 a, u8 b) { called = 8; }
 void two(u32 a, u32 b) { called = 32; }
 
+// An array and a number of the same type are not the same
+u32 sum(u8 v) { called = 8; return v; }
+u32 sum(u32 v) { called = 32; return v; }
+u32 sum(u8 items[]) { called = 108; return items.len; }
+u32 sum(u32 items[]) { called = 132; return items.len; }
+u32 sum(string text, u32 v) { called = 2; return v; }
+u32 sum(string text, u8 items[]) { called = 102; return items.len; }
+
+u32 pass(u8 items[]) { return sum("a", items) + sum(items[1..3]); }
+
 void want(u32 n) {
     if (called != n) trap(15);
     called = 0;
@@ -49,5 +59,27 @@ void main() {
     one(On); want(1);
     two(small, small); want(8);
     two(other, word); want(32);
+
+    u8 bytes[4] = {1, 2, 3, 4};
+    u32 words[3] = {1, 2, 3};
+    string text[8] = "hello";
+    if (sum(bytes) != 4) trap(15);
+    want(108);
+    if (sum(bytes[1]) != 2) trap(15);
+    want(8);
+    if (sum(words) != 3) trap(15);
+    want(132);
+    if (sum(words[1..]) != 2) trap(15);
+    want(132);
+    if (sum(words[1]) != 2) trap(15);
+    want(32);
+    if (sum(text[1..4]) != 3) trap(15);
+    want(108);
+    if (sum(text, bytes[..2]) != 2) trap(15);
+    want(102);
+    if (sum(text, 9) != 9) trap(15);
+    want(2);
+    if (pass(bytes) != 6) trap(15);
+    want(108);
     trap(0);
 }

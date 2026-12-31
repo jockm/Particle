@@ -1,0 +1,223 @@
+// pasm: Particle's macro assembler, in Action (Road to Action Tools, 7.2). The
+// work is in lib/tools/pasm.
+//
+//   pasm [-I FOLDER] [-D NAME=VALUE] [-o FILE] FILE.asm...
+//
+// It writes the program, and a listing beside it. Its exit status is 1 when
+// there is an error.
+package main;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+import "github.com/jockm/Particle/lib/tools/pasm";
+
+const string USAGE =
+    "usage: pasm [-h] [-I INCLUDE] [-o OUTPUT] [-D DEFINE] [--format {bin,hex}] [--no-long-branches] [--symbols FILE] [--debug-info FILE] source [source ...]\n\nParticle Two-Pass Macro Assembler\n\npositional arguments:\n  source                One or more source assembly files (.asm)\n\noptional arguments:\n  -h, --help            show this help message and exit\n  -I INCLUDE, --include INCLUDE\n                        Include directory search paths\n  -o OUTPUT, --output OUTPUT\n                        Output binary file (default: a.out)\n  -D DEFINE, --define DEFINE\n                        Define symbol (NAME or NAME=VAL)\n  --format {bin,hex}    Output format (default: bin)\n  --no-long-branches    For a core without the 2-word branches, RJUMP label and LEA\n  --no-fpu32            For a core without XTRA FPU32 and F0-F15 registers\n  --symbols FILE        Also write each symbol and its value to FILE, a line each\n                        (0x0000ABCD name), in order of value\n  --debug-info FILE     Also write the program's debug information, from the .debug\n                        lines of action --debug, to FILE (for psim -d)\n";
+
+// What the command line asks for
+string output[1024] = "a.out";
+string symbols[1024];
+string debugInfo[1024];
+bool hex;
+bool help;
+strings.Builder title;                  // The sources, with commas between
+
+bool isOption(string word, string short, string long) { return word.equals(short) || word.equals(long); }
+
+// NAME or NAME=VALUE. A value that isn't a number counts as 1.
+void define(pasm.Assembler a, string text) {
+    u32 end = asmtext.find(text[..], '=', 0);
+    (u32 from, u32 to) = asmtext.trimmed(text[..end]);
+    s64 value = 1;
+    if (end < text.len) {
+        u32 last = asmtext.find(text[..], '=', end + 1);
+        (u32 at, u32 stop) = asmtext.trimmed(text[end + 1..last]);
+        at += end + 1;
+        stop += end + 1;
+        // 0b1 isn't a number here, nor is one with two signs
+        u32 digits = at;
+        if (digits < stop && (text[digits] == '-' || text[digits] == '+')) digits++;
+        bool plain = digits < stop && strings.isDigit(text[digits])
+            && (digits + 1 == stop || strings.lower(text[digits + 1]) != 'b');
+        (s64 v, bool ok) = asmtext.number(text[at..stop]);
+        if (plain && ok) value = v;
+    }
+    a.define(text[from..to], value);
+}
+
+void readArguments(pasm.Assembler a) {
+    string word[1024];
+    string value[1024];
+    u32 i = 1;
+    while (i < os.argCount() && !help) {
+        _ = os.arg(i, word);
+        i++;
+        bool more = i < os.argCount();
+        value = "";
+        if (more) _ = os.arg(i, value);
+        bool takes = true;
+        if (isOption(word, "-h", "--help")) help = true;
+        else if (isOption(word, "-o", "--output")) { if (more) output = value; }
+        else if (isOption(word, "-I", "--include")) { if (more) a.addFolder(value); }
+        else if (isOption(word, "-D", "--define")) { if (more) define(a, value); }
+        else if (word.equals("--format")) { if (more) hex = value.equals("hex"); }
+        else if (word.equals("--symbols")) symbols = value;
+        else if (word.equals("--debug-info")) debugInfo = value;
+        else {
+            takes = false;
+            if (word.equals("--no-long-branches")) a.define("__NO_LONG_BRANCHES", 1);
+            else if (word.equals("--no-fpu32")) a.define("__NO_FPU32", 1);
+            else if (strings.startsWith(word, "-I")) addPart(a, word, false);
+            else if (strings.startsWith(word, "-D")) addPart(a, word, true);
+            else if (word[0] != '-') {
+                a.addSource(word);
+                if (title.length() > 0) title.put(", ");
+                title.put(word);
+            }
+        }
+        if (takes) i++;
+    }
+}
+
+// -Ifolder or -Dname=value.
+void addPart(pasm.Assembler a, string word, bool isDefine) {
+    string rest[] = strings.copy(word, 2, word.len);
+    if (isDefine) define(a, rest);
+    else a.addFolder(rest);
+    rest.destroy();
+}
+
+// ------------------------------------------------------------------- files
+
+// Makes the folder that a file goes into, and those around it.
+void makeFolders(string file) {
+    string folder[] = path.dir(file);
+    os.Info info;
+    if (folder.len > 0) {
+        Err e = os.stat(folder, info);
+        if (e.failed()) {
+            makeFolders(folder);
+            _ = os.makeDir(folder);
+        }
+    }
+    folder.destroy();
+}
+
+void say(string text, string file, Err e) {
+    io.err.put("\n[ERROR] ");
+    io.err.put(text);
+    io.err.put(file);
+    string why[80];
+    e.message(why);
+    io.err.put(": ");
+    io.err.put(why);
+    io.err.put("\n\n");
+}
+
+// Opens a file to write it, and makes its folder. False, and a message, when
+// that doesn't work.
+(io.BufWriter, bool) make(string file) {
+    makeFolders(file);
+    (io.BufWriter to, Err e) = io.create(file);
+    if (e.failed()) say("Can't write ", file, e);
+    return (to, e.ok());
+}
+
+// Writes what is left. False, and a message, when not all could be written.
+bool finish(io.BufWriter to, string file) {
+    Err e = to.flush();
+    if (e.failed()) say("Can't write ", file, e);
+    return e.ok();
+}
+
+bool writeSymbols(pasm.Assembler a) {
+    (io.BufWriter to, bool ok) = make(symbols);
+    if (!ok || !to.exists()) return false;
+    defer to.destroy();
+    a.writeSymbols(to);
+    return finish(to, symbols);
+}
+
+bool writeProgram(pasm.Assembler a) {
+    (io.BufWriter to, bool ok) = make(output);
+    if (!ok || !to.exists()) return false;
+    defer to.destroy();
+    if (hex) a.writeHex(to);
+    else a.writeProgram(to);
+    return finish(to, output);
+}
+
+bool writeDebugInfo(pasm.Assembler a) {
+    u8 all[] = a.debugFile();
+    makeFolders(debugInfo);
+    Err e = io.writeFile(debugInfo, all);
+    all.destroyArray();
+    if (e.failed()) say("Can't write ", debugInfo, e);
+    return e.ok();
+}
+
+bool writeListing(pasm.Assembler a, string file) {
+    (io.BufWriter to, bool ok) = make(file);
+    if (!ok || !to.exists()) return false;
+    defer to.destroy();
+    a.writeListing(to, title.text);
+    return finish(to, file);
+}
+
+// The first source that isn't there gives a message.
+bool sourcesExist(pasm.Assembler a) {
+    for (string source : a.sources) {
+        os.Info info;
+        Err e = os.stat(source, info);
+        if (e.failed() || info.kind != os.Kind.FILE) {
+            io.err.put("\n[ERROR] File not found: ");
+            io.err.put(source);
+            io.err.put("\n\n");
+            return false;
+        }
+    }
+    return true;
+}
+
+u32 main() {
+    pasm.Assembler a = pasm.Assembler.create();
+    defer a.destroy();
+    defer title.destroy();
+    readArguments(a);
+    if (help || a.sources.count == 0) {
+        io.out.put(USAGE);
+        return u32(!help);
+    }
+    if (!sourcesExist(a)) return 1;
+    if (!a.assemble()) {
+        io.BufWriter to = io.BufWriter.create(to: os.std(os.StdErr));
+        a.report(to);
+        to.destroy();
+        return 1;
+    }
+    if (symbols[0] != 0 && !writeSymbols(a)) return 1;
+    if (!writeProgram(a)) return 1;
+    if (debugInfo[0] != 0 && !writeDebugInfo(a)) return 1;
+    string base[] = path.withoutExt(output);
+    strings.Builder listing;
+    listing.put(base);
+    listing.put(".lst");
+    base.destroy();
+    defer listing.destroy();
+    if (!writeListing(a, listing.text)) return 1;
+
+    io.BufWriter to = io.BufWriter.create(to: os.std(os.StdOut));
+    to.put("Assembly succeeded: ");
+    fmt.put(to, a.size());
+    to.put(" bytes emitted [");
+    a.writeRange(to);
+    to.put("]. Listing emitted to: ");
+    to.put(listing.text);
+    to.put("\n");
+    to.destroy();
+    return 0;
+}

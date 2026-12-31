@@ -1,0 +1,609 @@
+package pasm;
+
+// The program's debug information, from the .debug lines that the compiler
+// writes (action --debug): which addresses belong to which line, function and
+// variable. The layout is ParticleMan's debug section
+// (Documentation/ParticleMan/contracts.md, "The debug section"; the numbers are
+// the PmDebug... values of firmware/particleman/abi/particleman_abi.json).
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+const u32 Everywhere = 0xFFFFFFFF;
+const u32 Hidden = 0x8000;
+const u32 PlaceFrame = 0;
+const u32 PlaceProgram = 1;
+const u32 PlaceFixed = 2;
+const u32 PlaceInline = 3;
+const u32 LineAgain = 0x8000;
+const u32 LineInline = 0x4000;
+
+// How many numbers each entry has, in its Numbers. A name is two of them: where
+// it starts and ends in the program's text.
+const u32 FunctionWidth = 8;    // file, line, name, name, at, body, leave, end
+const u32 LineWidth = 4;        // at, file, line, flags
+const u32 TypeWidth = 8;        // kind, bytes, of, count, name, name, first field, fields
+const u32 FieldWidth = 4;       // value, type, name, name
+const u32 VariableWidth = 7;    // place and hidden, at, type, name, name, from, until
+const u32 GlobalWidth = 6;      // label, label, type, name, name, hidden
+const u32 KindWidth = 3;        // label, label, type
+
+pub type DebugInfo {
+    Numbers fileNames;          // By the number of the file: its name, Everywhere when there is none
+    Numbers functions;
+    Numbers lines;
+    Numbers types;
+    Numbers typeAt;             // By the number of the type: its place in types + 1
+    Numbers fields;             // Of the types, in order
+    Numbers variables;
+    Numbers globals;
+    Numbers kinds;
+    Numbers open;               // The variables of the blocks that haven't ended
+    Numbers blocks;             // Where each block starts in open
+
+    // While a line is read
+    u32 at;
+    bool wrong;
+}
+
+pub void DebugInfo.destroy() {
+    this.fileNames.destroy();
+    this.functions.destroy();
+    this.lines.destroy();
+    this.types.destroy();
+    this.typeAt.destroy();
+    this.fields.destroy();
+    this.variables.destroy();
+    this.globals.destroy();
+    this.kinds.destroy();
+    this.open.destroy();
+    this.blocks.destroy();
+}
+
+// ------------------------------------------------------------ a line's parts
+
+// The next number.
+u32 DebugInfo.number(u8 s[]) {
+    bool minus = this.at < s.len && s[this.at] == '-';
+    u32 at = this.at;
+    if (minus) at++;
+    u32 v = 0;
+    u32 from = at;
+    while (at < s.len && strings.isDigit(s[at])) {
+        v = v * 10 + s[at] - '0';
+        at++;
+    }
+    if (at == from || (at < s.len && !strings.isSpace(s[at]))) this.wrong = true;
+    this.at = asmtext.skipSpaces(s, at);
+    if (minus) return 0 - v;
+    return v;
+}
+
+// The next word: where it starts and ends.
+(u32, u32) DebugInfo.word(u8 s[]) {
+    u32 from = this.at;
+    u32 to = asmtext.wordEnd(s, from);
+    if (from == to) this.wrong = true;
+    this.at = asmtext.skipSpaces(s, to);
+    return (from, to);
+}
+
+// The name in quotes, up to the last quote of the line.
+(u32, u32) DebugInfo.quoted(u8 s[]) {
+    u32 from = this.at;
+    u32 to = s.len;
+    while (to > from && s[to - 1] != '"') to--;
+    if (from == s.len || s[from] != '"' || to < from + 2) {
+        this.wrong = true;
+        return (0, 0);
+    }
+    this.at = to;
+    return (from + 1, to - 1);
+}
+
+// Whether a word comes next, after a space.
+bool DebugInfo.takes(u8 s[], string word) {
+    u32 from = asmtext.skipSpaces(s, this.at);
+    u32 to = asmtext.wordEnd(s, from);
+    if (from == this.at && from > 0 && !strings.isSpace(s[from - 1]) || !asmtext.same(s[from..to], word)) return false;
+    this.at = to;
+    return true;
+}
+
+// Whether all went well, up to the line's end.
+bool DebugInfo.done(u8 s[]) { return !this.wrong && this.at == s.len; }
+
+// Takes what comes after .debug in s, from a place on, at address pc. False
+// when it isn't one of the known forms; then nothing is changed.
+bool DebugInfo.add(u8 s[], u32 from, u32 pc) {
+    if (this.blocks.count == 0) this.blocks.add(0);
+    this.wrong = false;
+    u32 end = from;
+    while (end < s.len && strings.isLetter(s[end])) end++;
+    this.at = asmtext.skipSpaces(s, end);
+    if (end < s.len && !strings.isSpace(s[end]) && s[end] != '"' && s[end] != '-') return false;
+    if (asmtext.same(s[from..end], "line")) return this.addLine(s, pc);
+    if (asmtext.same(s[from..end], "variable")) return this.addVariable(s, pc);
+    if (asmtext.same(s[from..end], "function")) {
+        u32 file = this.number(s);
+        u32 line = this.number(s);
+        (u32 a, u32 b) = this.quoted(s);
+        if (!this.done(s)) return false;
+        this.functions.add(file);
+        this.functions.add(line);
+        this.functions.add(a);
+        this.functions.add(b);
+        this.functions.add(pc);
+        for (u32 i : 0..3) this.functions.add(Everywhere);
+        return true;
+    }
+    if (asmtext.same(s[from..end], "type")) return this.addType(s);
+    if (asmtext.same(s[from..end], "field")) {
+        u32 value = this.number(s);
+        u32 t = this.number(s);
+        (u32 a, u32 b) = this.quoted(s);
+        if (!this.done(s) || this.types.count == 0) return false;
+        this.fields.add(value);
+        this.fields.add(t);
+        this.fields.add(a);
+        this.fields.add(b);
+        u32 last = this.types.count - 1;
+        this.types.set(last, this.types.get(last) + 1);
+        return true;
+    }
+    if (asmtext.same(s[from..end], "global")) {
+        (u32 a, u32 b) = this.word(s);
+        u32 t = this.number(s);
+        (u32 c, u32 d) = this.quoted(s);
+        bool hidden = this.takes(s, "hidden");
+        if (!this.done(s)) return false;
+        this.globals.add(a);
+        this.globals.add(b);
+        this.globals.add(t);
+        this.globals.add(c);
+        this.globals.add(d);
+        this.globals.add(u32(hidden));
+        return true;
+    }
+    if (asmtext.same(s[from..end], "kind")) {
+        (u32 a, u32 b) = this.word(s);
+        u32 t = this.number(s);
+        if (!this.done(s)) return false;
+        this.kinds.add(a);
+        this.kinds.add(b);
+        this.kinds.add(t);
+        return true;
+    }
+    if (asmtext.same(s[from..end], "file")) {
+        u32 file = this.number(s);
+        (u32 a, u32 b) = this.quoted(s);
+        if (!this.done(s) || file > 0xFFFF) return false;
+        while (this.fileNames.count < file * 2 + 2) this.fileNames.add(Everywhere);
+        this.fileNames.set(file * 2, a);
+        this.fileNames.set(file * 2 + 1, b);
+        return true;
+    }
+    if (asmtext.same(s[from..end], "inline")) {
+        u32 a = this.at;
+        if (s.len < a + 2 || s[a] != '"' || s[s.len - 1] != '"') return false;
+        this.blocks.add(this.open.count);
+        this.declare(PlaceInline, 0, 0, a + 1, s.len - 1, pc);
+        return true;
+    }
+    if (this.at < s.len) return false;
+    if (asmtext.same(s[from..end], "open")) {
+        this.blocks.add(this.open.count);
+        return true;
+    }
+    if (asmtext.same(s[from..end], "close")) {
+        if (this.blocks.count < 2) return false;
+        this.close(pc);
+        return true;
+    }
+    return this.addPlace(s[from..end], pc);
+}
+
+// The body, leave or end of the last function.
+bool DebugInfo.addPlace(u8 what[], u32 pc) {
+    if (this.functions.count == 0) return false;
+    u32 last = this.functions.count - FunctionWidth;
+    if (asmtext.same(what, "body")) this.functions.set(last + 5, pc);
+    else if (asmtext.same(what, "leave")) this.functions.set(last + 6, pc);
+    else if (asmtext.same(what, "end")) {
+        this.functions.set(last + 7, pc);
+        while (this.blocks.count > 0) this.close(pc);
+        this.blocks.add(0);
+    } else return false;
+    return true;
+}
+
+bool DebugInfo.addLine(u8 s[], u32 pc) {
+    u32 file = this.number(s);
+    u32 line = this.number(s);
+    u32 flags = 0;
+    if (this.takes(s, "inline")) flags = LineInline;
+    if (this.takes(s, "again")) flags |= LineAgain;
+    if (!this.done(s)) return false;
+    // A statement that made no code: the next one starts there instead
+    if (this.lines.count > 0 && this.lines.get(this.lines.count - LineWidth) == pc) this.lines.count -= LineWidth;
+    this.lines.add(pc);
+    this.lines.add(file);
+    this.lines.add(line);
+    this.lines.add(flags);
+    return true;
+}
+
+// The kinds of a type, from 1.
+u32 kindOf(u8 name[]) {
+    const string KINDS[15][12] = {
+        "unsigned", "signed", "bool", "float", "enum", "string", "text", "record", "error", "reference", "array", "heap", "open",
+        "interface", "function",
+    };
+    for (u32 i : 0..KINDS.len) {
+        if (asmtext.same(name, KINDS[i])) return i + 1;
+    }
+    return 0;
+}
+
+bool DebugInfo.addType(u8 s[]) {
+    u32 number = this.number(s);
+    (u32 a, u32 b) = this.word(s);
+    u32 kind = kindOf(s[a..b]);
+    u32 bytes = this.number(s);
+    u32 of = this.number(s);
+    u32 count = this.number(s);
+    (a, b) = this.quoted(s);
+    if (!this.done(s) || kind == 0 || number > 0xFFFFF) return false;
+    while (this.typeAt.count <= number) this.typeAt.add(0);
+    this.types.add(kind);
+    this.types.add(bytes);
+    this.types.add(of);
+    this.types.add(count);
+    this.types.add(a);
+    this.types.add(b);
+    this.types.add(this.fields.count / FieldWidth);
+    this.types.add(0);
+    this.typeAt.set(number, this.types.count / TypeWidth);
+    return true;
+}
+
+bool DebugInfo.addVariable(u8 s[], u32 pc) {
+    u32 place = PlaceFrame;
+    (u32 a, u32 b) = this.word(s);
+    if (asmtext.same(s[a..b], "at")) place = PlaceFixed;
+    else if (!asmtext.same(s[a..b], "frame")) return false;
+    u32 at = this.number(s);
+    u32 t = this.number(s);
+    (a, b) = this.quoted(s);
+    if (this.takes(s, "hidden")) place |= Hidden;
+    if (!this.done(s)) return false;
+    // One outside all functions is there from anywhere
+    bool inside = this.functions.count > 0 && this.functions.last() == Everywhere;
+    if (!inside) pc = 0;
+    this.declare(place, at, t, a, b, pc);
+    return true;
+}
+
+void DebugInfo.declare(u32 place, u32 at, u32 t, u32 a, u32 b, u32 from) {
+    if (from != 0) this.open.add(this.variables.count);
+    this.variables.add(place);
+    this.variables.add(at);
+    this.variables.add(t);
+    this.variables.add(a);
+    this.variables.add(b);
+    this.variables.add(from);
+    this.variables.add(Everywhere);
+}
+
+// Ends the last block.
+void DebugInfo.close(u32 pc) {
+    u32 from = this.blocks.last();
+    for (u32 i : from..this.open.count) this.variables.set(this.open.get(i) + 6, pc);
+    this.open.count = from;
+    this.blocks.count--;
+}
+
+// ---------------------------------------------------------------- the file
+
+// Makes the file. It has each name once.
+type DebugWriter {
+    Bytes out;
+    Bytes texts;
+    asmtext.Symbols known;
+    u32 textsAt;
+    Numbers used;                       // The types that something has, their places in types
+    Numbers order;                      // By a type's place in types: its place in used + 1
+}
+
+void DebugWriter.half(u32 v) {
+    this.out.addByte(u8(v));
+    this.out.addByte(u8(v >> 8));
+}
+
+void DebugWriter.word(u32 v) {
+    this.half(v);
+    this.half(v >> 16);
+}
+
+// Where a name is in the file.
+void DebugWriter.name(u8 s[]) {
+    u32 place = this.known.find(s);
+    if (place == NONE) {
+        place = this.known.put(s, this.textsAt + this.texts.count);
+        this.texts.add(s);
+        this.texts.addByte(0);
+    }
+    this.word(this.known.value(place));
+}
+
+// The place in types of the type with a number, or NONE.
+u32 DebugInfo.typeOf(u32 number) {
+    if (number >= this.typeAt.count || this.typeAt.get(number) == 0) return NONE;
+    return this.typeAt.get(number) - 1;
+}
+
+// Puts a type and those it is made of among the used ones.
+void DebugWriter.use(DebugInfo info, u32 number) {
+    u32 place = info.typeOf(number);
+    if (place == NONE) return;
+    while (this.order.count <= place) this.order.add(0);
+    if (this.order.get(place) != 0) return;
+    this.used.add(place);
+    this.order.set(place, this.used.count);
+    u32 t = place * TypeWidth;
+    this.use(info, info.types.get(t + 2));
+    u32 first = info.types.get(t + 6);
+    for (u32 f : first..first + info.types.get(t + 7)) this.use(info, info.fields.get(f * FieldWidth + 1));
+}
+
+void DebugWriter.typeNumber(DebugInfo info, u32 number) {
+    u32 place = info.typeOf(number);
+    if (place == NONE) this.half(0xFFFF);
+    else this.half(this.order.get(place) - 1);
+}
+
+// The places of the entries of list, in the order of the number at `at` in
+// each. Those with the same one stay in their order.
+void sorted(Numbers list, u32 width, u32 at, Numbers order) {
+    for (u32 i : 0..list.count / width) order.add(i * width);
+    Numbers other;
+    for (u32 i : 0..order.count) other.add(0);
+    u32 size = 1;
+    while (size < order.count) {
+        u32 low = 0;
+        while (low < order.count) {
+            u32 middle = low + size;
+            if (middle > order.count) middle = order.count;
+            u32 end = middle + size;
+            if (end > order.count) end = order.count;
+            u32 a = low;
+            u32 b = middle;
+            for (u32 to : low..end) {
+                if (b < end && (a == middle || list.get(order.get(b) + at) < list.get(order.get(a) + at))) {
+                    other.set(to, order.get(b));
+                    b++;
+                } else {
+                    other.set(to, order.get(a));
+                    a++;
+                }
+            }
+            low = end;
+        }
+        for (u32 i : 0..order.count) order.set(i, other.get(i));
+        size = size * 2;
+    }
+    other.destroy();
+}
+
+// The sum of the words of code, the last one filled with zeros.
+u32 sumOf(u8 code[]) {
+    u32 sum = 0;
+    for (u32 i : 0..code.len) sum += u32(code[i]) << (8 * (i & 3));
+    return sum;
+}
+
+/// The debug file of the program, as a heap array.
+pub u8[] Assembler.debugFile() { return this.makeDebugFile(this.debugInfo); }
+
+u8[] Assembler.makeDebugFile(DebugInfo d) {
+    DebugWriter w;
+
+    // The numbers of the files that have names
+    Numbers files;
+    Numbers fileNumbers;
+    for (u32 i : 0..d.fileNames.count / 2) {
+        fileNumbers.add(files.count);
+        if (d.fileNames.get(i * 2) != Everywhere) files.add(i);
+        else fileNumbers.set(i, NONE);
+    }
+    // The variables and globals that are in the program, as in d.variables
+    Numbers places;
+    u32 v = 0;
+    while (v < d.variables.count) {
+        if (d.variables.get(v + 5) != d.variables.get(v + 6)) {
+            for (u32 i : 0..VariableWidth) places.add(d.variables.get(v + i));
+        }
+        v += VariableWidth;
+    }
+    v = 0;
+    while (v < d.globals.count) {
+        u32 label = this.labels.find(this.text.items[d.globals.get(v)..d.globals.get(v + 1)]);
+        if (label != NONE) {
+            places.add(PlaceProgram | (d.globals.get(v + 5) * Hidden));
+            places.add(this.labels.value(label) - START);
+            for (u32 i : 2..5) places.add(d.globals.get(v + i));
+            places.add(0);
+            places.add(Everywhere);
+        }
+        v += GlobalWidth;
+    }
+    // What a value of an interface or an Err has the address of
+    Numbers found;
+    v = 0;
+    while (v < d.kinds.count) {
+        u32 label = this.labels.find(this.text.items[d.kinds.get(v)..d.kinds.get(v + 1)]);
+        if (label != NONE) {
+            found.add(this.labels.value(label));
+            found.add(d.kinds.get(v + 2));
+        }
+        v += KindWidth;
+    }
+    Numbers foundOrder;
+    sorted(found, 2, 0, foundOrder);
+
+    // The types these have, and the types they are made of
+    v = 0;
+    while (v < places.count) {
+        w.use(d, places.get(v + 2));
+        v += VariableWidth;
+    }
+    for (u32 i : 0..foundOrder.count) w.use(d, found.get(foundOrder.get(i) + 1));
+    u32 fields = 0;
+    for (u32 i : 0..w.used.count) fields += d.types.get(w.used.get(i) * TypeWidth + 7);
+
+    this.writeHeader(w, d, files.count, fields, places.count / VariableWidth, foundOrder.count);
+    for (u32 i : 0..files.count) {
+        u32 f = files.get(i) * 2;
+        w.name(this.text.items[d.fileNames.get(f)..d.fileNames.get(f + 1)]);
+    }
+    this.writeFunctions(w, d, fileNumbers, files.count);
+    this.writeLines(w, d, fileNumbers, files.count);
+    this.writeTypes(w, d);
+    this.writeVariables(w, d, places);
+    for (u32 i : 0..foundOrder.count) {
+        u32 at = foundOrder.get(i);
+        w.word(found.get(at) - START);
+        w.typeNumber(d, found.get(at + 1));
+        w.half(0);
+    }
+    if (w.texts.count > 0) w.out.add(w.texts.items[..w.texts.count]);
+    while (w.out.count % 4 != 0) w.out.addByte(0);
+
+    files.destroy();
+    fileNumbers.destroy();
+    places.destroy();
+    found.destroy();
+    foundOrder.destroy();
+    w.texts.destroy();
+    w.known.destroy();
+    w.used.destroy();
+    w.order.destroy();
+    u8 all[] = u8.createArray(w.out.count);
+    for (u32 i : 0..all.len) all[i] = w.out.items[i];
+    w.out.destroy();
+    return all;
+}
+
+void Assembler.writeHeader(DebugWriter w, DebugInfo d, u32 files, u32 fields, u32 variables, u32 kinds) {
+    const u32 Header = 76;
+    u32 size = this.size();
+    u32 counts[7] = {
+        files, d.functions.count / FunctionWidth, d.lines.count / LineWidth, w.used.count, fields, variables, kinds
+    };
+    const u32 SIZES[7] = {4, 28, 8, 20, 12, 20, 8};
+    w.word(0x62446D50);                 // "PmDb"
+    w.half(1);
+    w.half(Header);
+    w.word(START);
+    w.word(size);
+    if (size > 0) w.word(sumOf(this.image[START..START + size]));
+    else w.word(0);
+    u32 at = Header;
+    for (u32 i : 0..counts.len) {
+        w.word(counts[i]);
+        w.word(at);
+        at += counts[i] * SIZES[i];
+    }
+    w.textsAt = at;
+}
+
+// The number of a file in the debug file. What is in no file is in the one
+// after the last.
+u32 fileNumber(Numbers numbers, u32 file, u32 files) {
+    if (file >= numbers.count || numbers.get(file) == NONE) return files;
+    return numbers.get(file);
+}
+
+void Assembler.writeFunctions(DebugWriter w, DebugInfo d, Numbers numbers, u32 files) {
+    Numbers order;
+    sorted(d.functions, FunctionWidth, 4, order);
+    for (u32 i : 0..order.count) {
+        u32 f = order.get(i);
+        u32 at = d.functions.get(f + 4);
+        u32 body = d.functions.get(f + 5);
+        u32 leave = d.functions.get(f + 6);
+        u32 end = d.functions.get(f + 7);
+        if (body == Everywhere) body = at;
+        if (end == Everywhere) end = at;
+        if (leave == Everywhere) leave = end;
+        w.word(at - START);
+        w.word(body - START);
+        w.word(leave - START);
+        w.word(end - START);
+        w.name(this.text.items[d.functions.get(f + 2)..d.functions.get(f + 3)]);
+        w.half(fileNumber(numbers, d.functions.get(f), files));
+        w.half(0);
+        w.word(d.functions.get(f + 1));
+    }
+    order.destroy();
+}
+
+void Assembler.writeLines(DebugWriter w, DebugInfo d, Numbers numbers, u32 files) {
+    Numbers order;
+    sorted(d.lines, LineWidth, 0, order);
+    for (u32 i : 0..order.count) {
+        u32 l = order.get(i);
+        u32 line = d.lines.get(l + 2);
+        if (line > 0xFFFF) line = 0xFFFF;
+        w.word(d.lines.get(l) - START);
+        w.half(fileNumber(numbers, d.lines.get(l + 1), files) | d.lines.get(l + 3));
+        w.half(line);
+    }
+    order.destroy();
+}
+
+void Assembler.writeTypes(DebugWriter w, DebugInfo d) {
+    u32 first = 0;
+    for (u32 i : 0..w.used.count) {
+        u32 t = w.used.get(i) * TypeWidth;
+        u32 fields = d.types.get(t + 7);
+        w.half(d.types.get(t));
+        w.typeNumber(d, d.types.get(t + 2));
+        w.word(d.types.get(t + 1));
+        if (fields == 0) w.word(d.types.get(t + 3));
+        else w.word(fields);
+        w.word(first);
+        w.name(this.text.items[d.types.get(t + 4)..d.types.get(t + 5)]);
+        first += fields;
+    }
+    for (u32 i : 0..w.used.count) {
+        u32 t = w.used.get(i) * TypeWidth;
+        u32 from = d.types.get(t + 6);
+        for (u32 k : from..from + d.types.get(t + 7)) {
+            u32 f = k * FieldWidth;
+            w.word(d.fields.get(f));
+            w.typeNumber(d, d.fields.get(f + 1));
+            w.half(0);
+            w.name(this.text.items[d.fields.get(f + 2)..d.fields.get(f + 3)]);
+        }
+    }
+}
+
+void Assembler.writeVariables(DebugWriter w, DebugInfo d, Numbers places) {
+    u32 v = 0;
+    while (v < places.count) {
+        u32 until = places.get(v + 6);
+        if (until == Everywhere) {
+            w.word(0);
+            w.word(Everywhere);
+        } else {
+            w.word(places.get(v + 5) - START);
+            w.word(until - START);
+        }
+        w.word(places.get(v + 1));
+        w.typeNumber(d, places.get(v + 2));
+        w.half(places.get(v));
+        w.name(this.text.items[places.get(v + 3)..places.get(v + 4)]);
+        v += VariableWidth;
+    }
+}

@@ -1,0 +1,106 @@
+package pasm;
+
+// Lists that the assembler is made of: numbers, bytes, and texts one after the
+// other in one piece of memory. Each starts empty and needs nothing before its
+// first use.
+
+/// Numbers in a row.
+pub type Numbers {
+    u32 items[];
+    u32 count;
+}
+
+pub void Numbers.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+    this.count = 0;
+}
+
+void Numbers.add(u32 v) {
+    if (!this.items.exists()) this.items = u32.createArray(64);
+    if (this.count == this.items.len) this.items.resize(this.count * 2);
+    this.items[this.count] = v;
+    this.count++;
+}
+
+inline u32 Numbers.get(u32 i) { return this.items[i]; }
+
+inline void Numbers.set(u32 i, u32 v) { this.items[i] = v; }
+
+u32 Numbers.last() { return this.items[this.count - 1]; }
+
+bool Numbers.has(u32 v) {
+    for (u32 i : 0..this.count) {
+        if (this.items[i] == v) return true;
+    }
+    return false;
+}
+
+/// Bytes in a row.
+pub type Bytes {
+    u8 items[];
+    u32 count;
+}
+
+pub void Bytes.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+    this.count = 0;
+}
+
+void Bytes.room(u32 more) {
+    u32 need = this.count + more;
+    if (!this.items.exists()) {
+        u32 first = 64;
+        if (need > first) first = need;
+        this.items = u8.createArray(first);
+        return;
+    }
+    if (need <= this.items.len) return;
+    u32 size = this.items.len * 2;
+    if (size < need) size = need;
+    this.items.resize(size);
+}
+
+void Bytes.add(u8 s[]) {
+    this.room(s.len);
+    copy(this.items[this.count..this.count + s.len], s);
+    this.count += s.len;
+}
+
+// Both are as long.
+void copy(u8 to[], u8 from[]) {
+    for (u32 i : 0..from.len) to[i] = from[i];
+}
+
+void Bytes.addByte(u8 c) {
+    this.room(1);
+    this.items[this.count] = c;
+    this.count++;
+}
+
+/// Texts, by their place: text i is texts.all.items[texts.start(i)..texts.end(i)].
+pub type Texts {
+    Bytes all;
+    Numbers ends;
+}
+
+pub void Texts.destroy() {
+    this.all.destroy();
+    this.ends.destroy();
+}
+
+void Texts.clear() {
+    this.all.count = 0;
+    this.ends.count = 0;
+}
+
+void Texts.add(u8 s[]) {
+    this.all.add(s);
+    this.ends.add(this.all.count);
+}
+
+u32 Texts.start(u32 i) {
+    if (i == 0) return 0;
+    return this.ends.get(i - 1);
+}
+
+u32 Texts.end(u32 i) { return this.ends.get(i); }

@@ -159,6 +159,18 @@ class ParticleAssembler {
     return (r, mode);
   }
 
+  /// Whether [op] is a memory operand: `(R1)`, `(R1++)`, but not `(5)`.
+  static bool _isMemOperand(String op) {
+    if (!op.startsWith('(') || !op.endsWith(')')) return false;
+    var inner = op.substring(1, op.length - 1).trim();
+    if (inner.startsWith('++') || inner.startsWith('--')) {
+      inner = inner.substring(2).trim();
+    } else if (inner.endsWith('++') || inner.endsWith('--')) {
+      inner = inner.substring(0, inner.length - 2).trim();
+    }
+    return regMap.containsKey(inner.toLowerCase());
+  }
+
   /// Main two-pass assembly routine.
   /// Returns a tuple containing:
   ///   - Sparse memory map of emitted byte addresses to byte values
@@ -524,11 +536,18 @@ class ParticleAssembler {
             parts.length > 1 ? line.substring(parts[0].length).trim() : '';
 
         if (d == '.org') {
-          pc = prep.parseExpr(arg, symbols);
+          final at = prep.parseExpr(arg, symbols);
+          if (at < 0 || at > 0xFFFFFFFF) {
+            throw AssemblerError('.org address $at out of range (0..4294967295)', entry.$1, entry.$2, 'range');
+          }
+          pc = at;
         } else if (d == '.align') {
           final boundary = prep.parseExpr(arg, symbols);
           if (boundary < 1) {
             throw AssemblerError('.align needs a positive boundary, not $boundary', entry.$1, entry.$2, 'range');
+          }
+          if (boundary > 0x7FFFFFFF) {
+            throw AssemblerError('.align boundary $boundary out of range (1..2147483647)', entry.$1, entry.$2, 'range');
           }
           final rem = pc % boundary;
           if (rem != 0) {
@@ -1098,7 +1117,7 @@ class ParticleAssembler {
       if (idx >= ops.length)
         throw AssemblerError(
             'Missing immediate or label operand ${idx + 1}', fname, lno);
-      if (ops[idx].startsWith('(') && parseMemOperand(ops[idx], fname, lno) != null) {
+      if (_isMemOperand(ops[idx])) {
         throw AssemblerError(
             "$mnem does not take a memory operand ('${ops[idx]}')", fname, lno);
       }

@@ -1,0 +1,853 @@
+package pasm;
+
+// Pass 2's work on one row: an instruction as 16-bit words, and data as bytes.
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+// ---------------------------------------------------------------- operands
+
+// Finds the operands of an instruction: what is between the commas after its
+// first word, without the spaces.
+void Assembler.split(u8 code[]) {
+    this.operands = 0;
+    this.emptyOperand = false;
+    u32 at = asmtext.skipSpaces(code, asmtext.wordEnd(code, 0));
+    if (at == code.len) return;
+    while (true) {
+        u32 comma = asmtext.find(code, ',', at);
+        u32 from = asmtext.skipSpaces(code[..comma], at);
+        u32 to = comma;
+        while (to > from && strings.isSpace(code[to - 1])) to--;
+        if (from == to) this.emptyOperand = true;
+        if (this.operands < MaxOperands) {
+            this.starts[this.operands] = from;
+            this.ends[this.operands] = to;
+        }
+        this.operands++;
+        if (comma == code.len) return;
+        at = comma + 1;
+    }
+}
+
+// The number of the register that operand i is, or NONE.
+u32 Assembler.register(u8 code[], u32 i) { return asmtext.register(code[this.starts[i]..this.ends[i]]); }
+
+// The same, and a fault when it isn't one.
+u32 Assembler.needRegister(u8 code[], u32 i) {
+    u32 r = this.register(code, i);
+    if (r != NONE) return r;
+    this.fault(Code.REGISTER, "Unknown register '@'", code[this.starts[i]..this.ends[i]]);
+    return 0;
+}
+
+u32 Assembler.needFpRegister(u8 code[], u32 i) {
+    u32 r = fpRegister(code[this.starts[i]..this.ends[i]]);
+    if (r != NONE) return r;
+    this.fault(Code.REGISTER, "Unknown FP register '@'", code[this.starts[i]..this.ends[i]]);
+    return 0;
+}
+
+s64 Assembler.value(u8 code[], u32 i) { return this.evaluate(code[this.starts[i]..this.ends[i]]); }
+
+// Operand i as a number or a label.
+s64 Assembler.plainValue(u8 code[], u32 i) {
+    if (code[this.starts[i]] == '(' && isMemory(code[this.starts[i]..this.ends[i]])) {
+        this.fault(Code.SYNTAX, "% does not take a memory operand ('@')", code[this.starts[i]..this.ends[i]]);
+    }
+    return this.value(code, i);
+}
+
+// Operand i as a number from low to high.
+u32 Assembler.immediate(u8 code[], u32 i, s32 low, s32 high) {
+    return this.immediate(code, i, low, high, "Immediate value");
+}
+
+u32 Assembler.immediate(u8 code[], u32 i, s32 low, s32 high, string what) {
+    s64 v = this.plainValue(code, i);
+    if (!this.failed && (v < low || v > high)) this.outOfRange(what, v, low, high, " for ", OPS[this.op].name);
+    return u32(v);
+}
+
+void Assembler.outOfRange(string what, s64 v, s64 low, s64 high, string last, string name) {
+    if (this.failed) return;
+    this.failed = true;
+    this.code = Code.RANGE;
+    this.say.put(what);
+    this.say.put(" ");
+    this.say.put(v);
+    this.say.put(" out of range (");
+    this.say.put(low);
+    this.say.put("..");
+    this.say.put(high);
+    this.say.put(")");
+    this.say.put(last);
+    this.say.put(name);
+}
+
+// How a memory operand changes its register, in the order of the codes.
+const u32 Plain = 0;
+const u32 PreAdd = 1;
+const u32 PostAdd = 2;
+const u32 PreSub = 3;
+const u32 PostSub = 4;
+
+// Takes a memory operand such as (R1) or (--R1) apart: where the register is
+// in s, and how it changes. NONE when s isn't in parentheses.
+(u32, u32, u32) memoryParts(u8 s[]) {
+    if (s.len < 2 || s[0] != '(' || s[s.len - 1] != ')') return (0, 0, NONE);
+    (u32 from, u32 to) = asmtext.trimmed(s[1..s.len - 1]);
+    from++;
+    to++;
+    u32 mode = Plain;
+    if (to >= from + 2) {
+        if (s[from] == '+' && s[from + 1] == '+') mode = PreAdd;
+        else if (s[from] == '-' && s[from + 1] == '-') mode = PreSub;
+        else if (s[to - 1] == '+' && s[to - 2] == '+') mode = PostAdd;
+        else if (s[to - 1] == '-' && s[to - 2] == '-') mode = PostSub;
+    }
+    if (mode == PreAdd || mode == PreSub) from += 2;
+    if (mode == PostAdd || mode == PostSub) to -= 2;
+    (u32 a, u32 b) = asmtext.trimmed(s[from..to]);
+    return (from + a, from + b, mode);
+}
+
+// Whether s is a memory operand: (R1), and not (5).
+bool isMemory(u8 s[]) {
+    (u32 from, u32 to, u32 mode) = memoryParts(s);
+    return mode != NONE && asmtext.register(s[from..to]) != NONE;
+}
+
+// Operand i as a memory operand: its register and how it changes. That is NONE
+// when it has no parentheses.
+(u32, u32) Assembler.memory(u8 code[], u32 i) {
+    u32 start = this.starts[i];
+    (u32 from, u32 to, u32 mode) = memoryParts(code[start..this.ends[i]]);
+    if (mode == NONE) return (0, NONE);
+    u32 r = asmtext.register(code[start + from..start + to]);
+    if (r == NONE) this.fault(Code.REGISTER, "Unknown register '@'", code[start + from..start + to]);
+    return (r, mode);
+}
+
+// ------------------------------------------------------------ instructions
+
+inline void Assembler.word(u32 w) {
+    this.words[this.wordCount] = w;
+    this.wordCount++;
+}
+
+inline u32 pair(u32 code, u32 first, u32 second) { return code << 8 | (first << 4) | second; }
+
+// "% expects 2 operands: ", and the form.
+void Assembler.expects(string many, string form) {
+    if (this.failed) return;
+    this.fault(Code.SYNTAX, "% expects ");
+    this.say.put(many);
+    this.say.put(" operand");
+    if (!many.equals("1")) this.say.put("s");
+    if (form[0] == 0) return;
+    this.say.put(": ");
+    this.say.put(OPS[this.op].name);
+    this.say.put(" ");
+    this.say.put(form);
+}
+
+// Makes the words of an instruction, op in OPS, that is at the pc. size is
+// what pass 1 gave it.
+void Assembler.encode(u8 code[], u32 op, u32 size) {
+    this.wordCount = 0;
+    if (this.pc % 2 != 0) {
+        this.failed = true;
+        this.code = Code.MISALIGNED;
+        this.say.put("instruction at odd address 0x");
+        this.say.hex(this.pc, 8);
+        return;
+    }
+    this.split(code);
+    if (op == UnknownOp) this.unknown(code);
+    else {
+        this.op = op;
+        this.encodeOp(code, op, size);
+    }
+}
+
+void Assembler.encodeOp(u8 code[], u32 op, u32 size) {
+    u32 first = OPS[op].code;
+    How how = OPS[op].how;
+    if (how >= How.LDI) {                       // These look at their operands themselves
+        switch (how) {
+            case How.LDI: this.encodeLdi(code, first, OPS[op].second != 0);
+            case How.LONG_BITS: this.encodeBits(code, first, OPS[op].second);
+            case How.JUMP: this.encodeJump(code, OPS[op].second, size);
+            case How.CALL: {
+                if (size > 4) this.encodeFarCall(code);
+                else this.encodeFar(code, first, OPS[op].second);
+            }
+            case How.FAR: case How.LEA: this.encodeFar(code, first, OPS[op].second);
+            case How.FPU: this.encodeFpu(code, first, OPS[op].second);
+            default: this.encodeFpuMemory(code, first);
+        }
+        return;
+    }
+    if (this.emptyOperand) this.fault(Code.SYNTAX, "% has an empty operand");
+    u32 want = OPS[op].operands;
+    if (want != Any && want != this.operands) {
+        string digit[2];
+        digit[0] = u8('0' + want);
+        this.expects(digit, "");
+    }
+    if (this.failed) return;
+    u32 r = 0;
+    if (this.operands > 0) r = this.register(code, 0);
+    u32 l = NONE;
+    if (this.operands > 1) l = this.register(code, 1);
+    switch (how) {
+        case How.ALONE: this.word(first << 8);
+        case How.ONE: this.word(pair(first, this.needRegister(code, 0), 0));
+        case How.TWO: case How.BITS: case How.RJUMP: {
+            r = this.needRegister(code, 0);
+            this.word(pair(first, r, this.needRegister(code, 1)));
+        }
+        case How.MATH: case How.SIGNED_MATH: case How.MULTIPLY: case How.SIGNED_MULTIPLY: case How.BIT: {
+            this.encodeMath(code, op, how, l);
+        }
+        case How.LESS: this.encodeLess(code, first, OPS[op].second, l);
+        case How.LOAD: case How.STORE: this.encodeMemory(code, first, how == How.LOAD);
+        case How.LD: this.encodeLd(code, l);
+        case How.PUSH4: {
+            r = this.needRegister(code, 0);
+            this.word(pair(first, r, this.immediate(code, 1, 0, 15)));
+        }
+        case How.PUSH8: {
+            if (this.needRegister(code, 0) != 14) this.fault(Code.REGISTER, "PUSH8 works on R14: PUSH8 R14, <imm8>");
+            this.word(first << 8 | this.immediate(code, 1, 0, 255));
+        }
+        case How.TAS: {
+            (u32 target, u32 mode) = this.memory(code, 0);
+            if (mode != Plain) this.fault(Code.SYNTAX, "TAS operand 1 must be (Rr)");
+            this.word(pair(first, target, this.needRegister(code, 1)));
+        }
+        case How.TRAP: {
+            if (r != NONE) this.word(pair(first, r, 0));
+            else this.word(first + 1 << 8 | this.immediate(code, 0, 0, 15, "Trap number"));
+        }
+        case How.JTBL: this.encodeJtbl(code, first);
+        case How.FIFO: {
+            if (l == NONE) this.fault(Code.REGISTER, "% takes the channel in a register: % Rr, Rl");
+            this.word(pair(first, this.needRegister(code, 0), l));
+        }
+        case How.MBOX: {
+            // The target core and the vector in Rl, or the vector on the core's
+            // default target
+            r = this.needRegister(code, 0);
+            if (l != NONE) this.word(pair(first, r, l));
+            else this.word(pair(0xE5, r, this.immediate(code, 1, 0, 15, "Vector")));
+        }
+        case How.CPUINFO: {
+            r = this.needRegister(code, 0);
+            this.word(pair(first, r, this.immediate(code, 1, 0, 15, "CPUINFO item")));
+        }
+        default: this.encodeBranch(code, first, OPS[op].second);
+    }
+}
+
+// A first word that isn't in OPS.
+void Assembler.unknown(u8 code[]) {
+    u32 end = asmtext.wordEnd(code, 0);
+    strings.Builder name;
+    for (u32 i : 0..end) name.putByte(strings.upper(code[i]));
+    if (this.emptyOperand) this.fault(Code.SYNTAX, "@ has an empty operand", name.text[..]);
+    else if (strings.startsWith(name.text, "FBRA.") || strings.startsWith(name.text, "BBRA.")) {
+        this.fault(Code.SYNTAX, "Invalid branch condition: @", name.text[4..name.length()]);
+    } else this.fault(Code.SYNTAX, "Unimplemented instruction mnemonic '@'", name.text[..]);
+    name.destroy();
+}
+
+// Rr, Rl or Rr, number. l is Rl or NONE.
+void Assembler.encodeMath(u8 code[], u32 op, How how, u32 l) {
+    u32 r = this.needRegister(code, 0);
+    if (l != NONE) {
+        this.word(pair(OPS[op].code, r, l));
+        return;
+    }
+    u32 v = 0;
+    switch (how) {
+        case How.MATH: v = this.immediate(code, 1, 0, 15);
+        case How.SIGNED_MATH: v = this.immediate(code, 1, -8, 7);
+        case How.MULTIPLY: v = this.immediate(code, 1, 0, 15, "Immediate multiplier");
+        case How.SIGNED_MULTIPLY: v = this.immediate(code, 1, -8, 7, "Immediate multiplier");
+        default: {
+            s64 bit = this.plainValue(code, 1);
+            if (bit < 0 || bit > 15) this.fault(Code.RANGE, "Bit index # out of 4-bit immediate range (0-15)", bit);
+            v = u32(bit);
+        }
+    }
+    this.word(pair(OPS[op].second, r, v & 15));
+}
+
+// SLT and SSLT. The numbers of SSLT that aren't negative are signed fields, so
+// they go to 7, and to 127 with R14.
+void Assembler.encodeLess(u8 code[], u32 first, u32 most, u32 l) {
+    u32 r = this.needRegister(code, 0);
+    if (l != NONE) {
+        this.word(pair(first, r, l));
+        return;
+    }
+    s64 v = this.plainValue(code, 1);
+    if (this.failed) return;
+    if (r == 14) {
+        most = most * 16 + 15;
+        if (v >= 0 && v <= most) this.word(first + 3 << 8 | u32(v));
+        else if (v >= -255 && v < 0) this.word(first + 4 << 8 | u32(-v));
+        else this.outOfRange("Immediate value", v, -255, most, " for ", OPS[this.op].name);
+        if (this.failed) this.say.put(" R14");
+        return;
+    }
+    if (v >= 0 && v <= most) this.word(pair(first + 1, r, u32(v)));
+    else if (v >= -15 && v < 0) this.word(pair(first + 2, r, u32(-v)));
+    else this.outOfRange("Immediate value", v, -15, most, " for ", OPS[this.op].name);
+}
+
+void Assembler.encodeMemory(u8 code[], u32 first, bool load) {
+    (u32 left, u32 leftMode) = this.memory(code, 0);
+    (u32 right, u32 rightMode) = this.memory(code, 1);
+    if (this.failed) return;
+    if (rightMode != NONE) {
+        if (!load) this.fault(Code.SYNTAX, "% stores a register to memory: % (Rr), Rl");
+        this.word(pair(first + rightMode, this.needRegister(code, 0), right));
+    } else if (leftMode != NONE) {
+        // LD8 (Rr), Rl is ST8
+        if (load) first += 5;
+        this.word(pair(first + leftMode, left, this.needRegister(code, 1)));
+    } else this.fault(Code.SYNTAX, "Memory access syntax requires parentheses: @", code);
+}
+
+void Assembler.encodeLd(u8 code[], u32 l) {
+    u32 r = this.needRegister(code, 0);
+    if (l != NONE) {
+        this.word(pair(0, r, l));
+        return;
+    }
+    s64 v = this.plainValue(code, 1);
+    if (this.failed) return;
+    if (r == 14 && v >= 0 && v <= 255) this.word(0x0200 | u32(v));
+    else if (r == 14 && v >= -255 && v < 0) this.word(0x0400 | u32(-v));
+    else if (v >= 0 && v <= 15) this.word(pair(1, r, u32(v)));
+    else if (v >= -15 && v < 0) this.word(pair(3, r, u32(-v)));
+    else this.fault(Code.RANGE, "Immediate value # out of range for LD", v);
+}
+
+void Assembler.encodeJtbl(u8 code[], u32 first) {
+    if (this.operands == 0 || this.operands > 2) {
+        this.fault(Code.SYNTAX, "JTBL expects 1 or 2 operands: JTBL Rr or JTBL Rr, <entry bytes>");
+        return;
+    }
+    u32 r = this.needRegister(code, 0);
+    u32 entry = 0;
+    if (this.operands == 2) {
+        s64 size = this.plainValue(code, 1);
+        if (size == 4) entry = 1;
+        else if (size == 8) entry = 2;
+        else if (size == 16) entry = 3;
+        else if (size != 2) this.fault(Code.RANGE, "JTBL entry size # must be 2, 4, 8 or 16 bytes", size);
+    }
+    this.word(pair(first, r, entry));
+}
+
+void Assembler.encodeLdi(u8 code[], u32 first, bool signed) {
+    if (this.operands != 2) {
+        this.expects("2", "Rl, <imm16>");
+        return;
+    }
+    u32 r = this.needRegister(code, 0);
+    s64 v = this.value(code, 1);
+    if (signed && v < -32768 || !signed && v < 0 || v > 0xFFFF) {
+        if (signed) this.fault(Code.RANGE, "Immediate value # out of 16-bit signed range (-32768..32767) for LDIS", v);
+        else this.fault(Code.RANGE, "Immediate value # out of 16-bit unsigned range (0..65535) for LDI", v);
+    }
+    this.word(first << 8 | r);
+    this.word(u32(v) & 0xFFFF);
+}
+
+// BEXTR and SBEXTR with the position and the length as numbers.
+void Assembler.encodeBits(u8 code[], u32 first, u32 sign) {
+    if (this.operands != 4 || this.emptyOperand) {
+        this.expects("4", "Rr, Rl, <pos>, <len>");
+        return;
+    }
+    u32 r = this.needRegister(code, 0);
+    u32 l = this.needRegister(code, 1);
+    u32 position = this.bitValue(code, 2, "position");
+    u32 length = this.bitValue(code, 3, "length");
+    this.word(pair(first, r, l));
+    this.word(sign << 8 | (length << 5) | position);
+}
+
+u32 Assembler.bitValue(u8 code[], u32 i, string what) {
+    if (this.register(code, i) != NONE) this.fault(Code.REGISTER, "%'s @ is a number, not a register", what);
+    s64 v = this.value(code, i);
+    if (!this.failed && (v < 0 || v > 31)) {
+        this.say.put(OPS[this.op].name);
+        this.say.put(" ");
+        this.outOfRange(what, v, 0, 31, "", "");
+    }
+    return u32(v);
+}
+
+// ---------------------------------------------------------------- branches
+
+// Half of a distance in bytes, toward 0.
+s64 half(s64 bytes) {
+    if (bytes < 0) return -(-bytes >> 1);
+    return bytes >> 1;
+}
+
+// FBRA and BBRA (first is 0xB0 or 0xC0), with their conditions: 1 Z, 2 N, 3 P,
+// 4 NZ.
+void Assembler.encodeBranch(u8 code[], u32 first, u32 condition) {
+    u32 r = 0;
+    u32 last = 0;
+    if (condition != 0) {
+        last = 1;
+        r = this.needRegister(code, 0);
+        if (condition != 4) {
+            u32 l = this.register(code, 1);
+            if (l != NONE) {                    // The distance is in Rl
+                this.word(pair(first + condition, r, l));
+                return;
+            }
+        }
+    }
+    s64 to = this.plainValue(code, last);
+    if (this.failed) return;
+    s64 distance = to - this.pc;
+    if (first == 0xC0) distance = -distance;
+    distance = half(distance);
+    if (condition == 0) {
+        if (distance < 0 || distance > 255) {
+            this.fault(Code.BRANCH_RANGE, "Branch out of 8-bit unsigned range (#)", distance);
+        }
+        this.word(first << 8 | u32(distance));
+    } else if (r == 14 && distance > 15) {
+        if (distance > 255) this.fault(Code.BRANCH_RANGE, "Branch out of 8-bit immediate range (#)", distance);
+        this.word(first + shortCode(condition, true) << 8 | u32(distance));
+    } else {
+        if (distance < 0 || distance > 15) {
+            this.fault(Code.BRANCH_RANGE, "Branch out of 4-bit immediate range (#)", distance);
+        }
+        this.word(pair(first + shortCode(condition, false), r, u32(distance) & 15));
+    }
+}
+
+// What a condition adds to 0xB0 or 0xC0, with a distance of 4 bits, or of 8
+// bits on R14.
+u32 shortCode(u32 condition, bool wide) {
+    u32 n = 3 + condition;
+    if (condition == 4) n = 10;
+    if (!wide) return n;
+    if (condition == 4) return 11;
+    return n + 3;
+}
+
+// The words of a jump to a far place: LDI R14 and JMP, with two PUSH8 between
+// for an address of more than 16 bits. link is R14 for a call.
+void Assembler.farWords(u32 to, u32 link) {
+    this.word(0x070E);
+    if (to > 0xFFFF) {
+        this.word(to >> 16);
+        this.word(0x0600 | (to >> 8 & 0xFF));
+        this.word(0x0600 | (to & 0xFF));
+    } else this.word(to);
+    this.word(pair(0xA0, 14, link));
+}
+
+u32 farBytes(s64 to) {
+    if (to >= 0 && to <= 0xFFFF) return 6;
+    return 10;
+}
+
+// The bytes that a jump or a call at from needs to reach its label. JUMP: 2 for
+// FBRA or BBRA, 4 for BRA, or the far form. With a condition: 2 for the short
+// branch, 4 for BRA.cc, or a short branch around the far form. (Z and NZ change
+// places for that; N and P have no opposite, so they branch over an FBRA.)
+u32 Assembler.jumpSize(u8 code[], u32 op, u32 from) {
+    this.split(code);
+    bool call = OPS[op].how == How.CALL;
+    u32 condition = 0;
+    if (!call) condition = OPS[op].second;
+    u32 last = 0;
+    u32 reach = 255;
+    if (condition != 0) {
+        u32 r = NONE;
+        if (this.operands == 2) r = this.register(code, 0);
+        if (r == NONE) return 0;
+        if (r != 14) reach = 15;
+        last = 1;
+    }
+    if (this.operands == 0) return 0;
+    s64 to = this.value(code, last);
+    s64 distance = half(to - from);
+    bool near = distance >= -32768 && distance <= 32767;
+    if (call) {
+        if (near) return 4;
+        return farBytes(to);
+    }
+    if (near) {
+        s32 d = s32(distance);
+        if (d < 0) d = -d;
+        if (d <= s32(reach)) return 2;
+        if (this.longBranches) return 4;
+    }
+    if (condition == 0) return farBytes(to);
+    if (condition == 1 || condition == 4) return 2 + farBytes(to);
+    return 4 + farBytes(to);
+}
+
+void Assembler.encodeFarCall(u8 code[]) {
+    u32 to = this.target(code, 0);
+    if (!this.failed) this.farWords(to, 14);
+}
+
+// The address of the label that operand i is.
+u32 Assembler.target(u8 code[], u32 i) {
+    u32 to = u32(this.value(code, i));
+    if (to % 2 != 0) this.notEven(to);
+    return to;
+}
+
+void Assembler.notEven(u32 to) {
+    if (this.failed) return;
+    this.failed = true;
+    this.code = Code.JUMP;
+    this.say.put(OPS[this.op].name);
+    this.say.put(" target 0x");
+    this.say.hexLower(to, 0);
+    this.say.put(" is not even");
+}
+
+void Assembler.encodeJump(u8 code[], u32 condition, u32 size) {
+    u32 r = 0;
+    if (condition == 0) {
+        if (this.operands != 1) this.expects("1", "<label>");
+    } else if (this.operands != 2) this.expects("2", "Rr, <label>");
+    if (this.failed) return;
+    if (condition != 0) r = this.needRegister(code, 0);
+    u32 to = this.target(code, this.operands - 1);
+    if (this.failed) return;
+    u32 first = 0xB0;
+    u32 distance = to - this.pc;
+    if (to < this.pc) {
+        first = 0xC0;
+        distance = this.pc - to;
+    }
+    distance = distance / 2;
+    u32 far = u32(half(s64(to) - this.pc)) & 0xFFFF;
+    if (condition == 0) {
+        if (size == 2) this.word(first << 8 | distance);
+        else if (size == 4) {
+            this.word(0xCC00);
+            this.word(far);
+        } else this.farWords(to, 0);
+        return;
+    }
+    if (size == 2) this.shortBranch(condition, first, r, distance);
+    else if (size == 4) {
+        // Z, NZ, N, P are 0xBC to 0xBF
+        u32 op = 0xBC + condition;
+        if (condition == 1) op = 0xBC;
+        if (condition == 4) op = 0xBD;
+        this.word(pair(op, r, 0));
+        this.word(far);
+    } else if (condition == 1 || condition == 4) {
+        this.shortBranch(5 - condition, 0xB0, r, size / 2);
+        this.farWords(to, 0);
+    } else {
+        this.shortBranch(condition, 0xB0, r, 2);
+        this.word(0xB000 | (size / 2 - 1));
+        this.farWords(to, 0);
+    }
+}
+
+void Assembler.shortBranch(u32 condition, u32 first, u32 r, u32 distance) {
+    if (r == 14 && distance > 15) this.word(first + shortCode(condition, true) << 8 | distance);
+    else this.word(first + shortCode(condition, false) << 8 | (r << 4) | distance);
+}
+
+// The instructions of two words that reach 32K halfwords, and LEA (32K bytes).
+void Assembler.encodeFar(u8 code[], u32 first, u32 form) {
+    const string FORMS[5][20] = {"<label>", "Rr, <label>", "Rr, Rl, <label>", "Rl, <label>", "<label>, Rl"};
+    u32 want = OPS[this.op].operands;
+    if (this.operands != want || this.emptyOperand) {
+        string many[2];
+        many[0] = u8('0' + want);
+        this.expects(many, FORMS[form]);
+        return;
+    }
+    if (!this.longBranches) {
+        this.fault(Code.LONG_BRANCH, "% needs a core with the 2-word branches (this is assembled with --no-long-branches)");
+        return;
+    }
+    bool rjump = form == 4;
+    bool lea = form == 3;
+    u32 last = want - 1;
+    if (rjump) last = 0;
+    if (this.register(code, last) != NONE) {
+        this.fault(Code.SYNTAX, "% takes a label or address, not a register: % ");
+        this.say.put(FORMS[form]);
+        return;
+    }
+    s64 to = this.value(code, last);
+    if (this.failed) return;
+    s64 distance = to - this.pc;
+    if (lea) {
+        if (distance < -32768 || distance > 32767) {
+            this.fault(Code.BRANCH_RANGE, "LEA target out of range (# bytes; -32768..32767)", distance);
+        }
+        this.word(first << 8 | this.needRegister(code, 0));
+        this.word(u32(distance) & 0xFFFF);
+        return;
+    }
+    if (to % 2 != 0) this.notEven(u32(to));
+    distance = half(distance);
+    if (distance < -32768 || distance > 32767) {
+        this.fault(Code.BRANCH_RANGE, "% target out of range (# halfwords; -32768..32767)", distance);
+    }
+    u32 low = 0;
+    if (rjump) low = this.needRegister(code, 1);
+    if (form == 1 || form == 2) low = this.needRegister(code, 0) << 4;
+    if (form == 2) low |= this.needRegister(code, 1);
+    this.word(first << 8 | low);
+    this.word(u32(distance) & 0xFFFF);
+}
+
+// --------------------------------------------------------------------- FPU
+
+// The operands of an FPU32 instruction: F and R for the registers, in the
+// order Rd, Rs1, Rs2, Rs3, and whether a rounding mode may follow.
+type Shape {
+    string kinds[8];
+    bool rounds;
+    string many[8];
+    string form[28];
+}
+
+const Shape SHAPES[12] = {
+    {kinds: "FFF", rounds: true, many: "3 or 4", form: "Fd, Fs1, Fs2 [, rm]"},
+    {kinds: "FF", rounds: true, many: "2 or 3", form: "Fd, Fs1 [, rm]"},
+    {kinds: "FFF", many: "3", form: "Fd, Fs1, Fs2"},
+    {kinds: "FFFF", many: "4", form: "Fd, Fs1, Fs2, Fs3"},
+    {kinds: "FF", many: "2", form: "Fd, Fs1"},
+    {kinds: "RFF", many: "3", form: "Rd, Fs1, Fs2"},
+    {kinds: "RF", many: "2", form: "Rd, Fs1"},
+    {kinds: "FR", rounds: true, many: "2 or 3", form: "Fd, Rs1 [, rm]"},
+    {kinds: "RF", rounds: true, many: "2 or 3", form: "Rd, Fs1 [, rm]"},
+    {kinds: "R", many: "1", form: "Rd"},
+    {kinds: "RR", many: "2", form: "Rd, Rs1"},
+    {kinds: "FR", many: "2", form: "Fd, Rs1"},
+};
+
+// False when this program has no FPU32 or an operand is empty.
+bool Assembler.fpuAllowed() {
+    if (!this.fpu32) this.fault(Code.FPU32, "% needs a core with FPU32 (this is assembled with --no-fpu32)");
+    if (this.emptyOperand) this.fault(Code.SYNTAX, "% has an empty operand");
+    return !this.failed;
+}
+
+void Assembler.encodeFpu(u8 code[], u32 sub, u32 shape) {
+    if (!this.fpuAllowed()) return;
+    u32 want = SHAPES[shape].kinds.len;
+    bool rounds = this.operands == want + 1 && SHAPES[shape].rounds;
+    if (this.operands != want && !rounds) {
+        this.expects(SHAPES[shape].many, SHAPES[shape].form);
+        return;
+    }
+    u32 r[4] = {0, 0, 0, 0};
+    if (rounds) {
+        r[3] = roundingMode(code[this.starts[want]..this.ends[want]]);
+        if (r[3] == 0) {
+            this.fault(Code.SYNTAX, "Unknown rounding mode '@' (expected RNE, RTZ, RDN, RUP, or RMM)",
+                code[this.starts[want]..this.ends[want]]);
+        }
+    }
+    for (u32 i : 0..want) {
+        if (SHAPES[shape].kinds[i] == 'F') r[i] = this.needFpRegister(code, i);
+        else r[i] = this.needRegister(code, i);
+    }
+    this.word(pair(0xF0, r[0], r[1]));
+    this.word(sub << 8 | (r[2] << 4) | r[3]);
+}
+
+// FLW and FSW: Fd, offset(Rs1).
+void Assembler.encodeFpuMemory(u8 code[], u32 sub) {
+    if (!this.fpuAllowed()) return;
+    if (this.operands != 2) {
+        this.expects("2", "Fd, offset(Rs1)");
+        return;
+    }
+    u32 fd = this.needFpRegister(code, 0);
+    u32 from = this.starts[1];
+    u32 to = this.ends[1] - 1;                  // The `)`
+    u32 open = asmtext.find(code[..to + 1], '(', from);
+    if (code[to] != ')' || open + 1 >= to || asmtext.find(code[..to], ')', open) != to) {
+        this.fault(Code.SYNTAX, "% expects offset(Rs1) addressing: @", code[from..to + 1]);
+        return;
+    }
+    (u32 a, u32 b) = asmtext.trimmed(code[open + 1..to]);
+    u32 r = asmtext.register(code[open + 1 + a..open + 1 + b]);
+    if (r == NONE) this.fault(Code.REGISTER, "Unknown register '@'", code[open + 1 + a..open + 1 + b]);
+    (a, b) = asmtext.trimmed(code[from..open]);
+    s64 offset = 0;
+    if (b > a) offset = this.evaluate(code[from + a..from + b]);
+    if (this.failed) return;
+    if ((offset & 3) != 0) this.fault(Code.RANGE, "% offset # must be a multiple of 4 bytes", offset);
+    if (offset < -512 || offset > 508) this.fault(Code.RANGE, "% offset # out of range (-512..508 bytes)", offset);
+    this.word(pair(0xF0, fd, r));
+    this.word(sub << 8 | (u32(offset) >> 2 & 0xFF));
+}
+
+// -------------------------------------------------------------------- data
+
+// Puts the items of .byte, .half, .word or .float.
+void Assembler.putData(u32 what, u8 data[]) {
+    u32 at = 0;
+    while (!this.failed) {
+        u32 comma = asmtext.find(data, ',', at);
+        switch (what) {
+            case Byte: this.put(this.dataValue(data[at..comma], -128, 255, ".byte value"));
+            case Half: {
+                u32 v = this.dataValue(data[at..comma], -32768, 65535, ".half value");
+                this.put(v);
+                this.put(v >> 8);
+            }
+            case Word: this.putWord(this.dataValue(data[at..comma], -0x80000000, 0xFFFFFFFF, ".word value"));
+            default: this.putWord(this.floatValue(data[at..comma]));
+        }
+        if (comma == data.len) return;
+        at = comma + 1;
+    }
+}
+
+void Assembler.putWord(u32 v) {
+    this.put(v);
+    this.put(v >> 8);
+    this.put(v >> 16);
+    this.put(v >> 24);
+}
+
+u32 Assembler.dataValue(u8 expr[], s64 low, s64 high, string what) {
+    s64 v = this.evaluate(expr);
+    if (v < low || v > high) this.outOfRange(what, v, low, high, "", "");
+    return u32(v);
+}
+
+// The bits of a .float item.
+u32 Assembler.floatValue(u8 item[]) {
+    (u32 from, u32 to) = asmtext.trimmed(item);
+    u32 at = from;
+    u32 sign = 0;
+    if (at < to && (item[at] == '-' || item[at] == '+')) {
+        if (item[at] == '-') sign = 0x80000000;
+        at++;
+    }
+    if (asmtext.sameName(item[from..to], "NAN")) return 0x7FC00000;
+    if (asmtext.sameName(item[at..to], "INF") || asmtext.sameName(item[at..to], "INFINITY")) return sign | 0x7F800000;
+    if (isDecimal(item[at..to])) {
+        // toF32 wants digits on both sides of a point
+        strings.Builder text;
+        for (u32 i : at..to) {
+            bool point = item[i] == '.';
+            if (point && i == at) text.putByte('0');
+            text.putByte(item[i]);
+            if (point && (i + 1 == to || !strings.isDigit(item[i + 1]))) text.putByte('0');
+        }
+        (f32 v, Err e) = strings.toF32(text.text);
+        text.destroy();
+        if (e.failed()) return sign | 0x7F800000;       // Too large
+        return sign | bitsOf(v);
+    }
+    this.fault(Code.RANGE, "invalid .float literal '@'", item[from..to]);
+    return 0;
+}
+
+// Whether s is a number like 12, 1.5, .5, 1. or 1e-5.
+bool isDecimal(u8 s[]) {
+    u32 at = 0;
+    u32 digits = 0;
+    while (at < s.len && strings.isDigit(s[at])) { at++; digits++; }
+    if (at < s.len && s[at] == '.') {
+        at++;
+        while (at < s.len && strings.isDigit(s[at])) { at++; digits++; }
+    }
+    if (digits == 0) return false;
+    if (at == s.len) return true;
+    if (strings.lower(s[at]) != 'e') return false;
+    at++;
+    if (at < s.len && (s[at] == '-' || s[at] == '+')) at++;
+    if (at == s.len) return false;
+    while (at < s.len && strings.isDigit(s[at])) at++;
+    return at == s.len;
+}
+
+// The bits of v, which is 0 or more.
+u32 bitsOf(f32 v) {
+    if (v == 0.0) return 0;
+    s32 power = 0;
+    while (v < 8388608.0 && power > -149) { v = v * 2.0; power--; }
+    while (v >= 16777216.0) {
+        v = v / 2.0;
+        power++;
+        if (power > 104) return 0x7F800000;
+    }
+    u32 digits = u32(v);
+    if (digits < 0x800000) return digits;               // Too small for all 24 bits
+    return (u32(power + 150) << 23) + (digits - 0x800000);
+}
+
+// Puts the text of .asciz, and a 0.
+void Assembler.putText(u8 data[]) {
+    (u32 at, u32 end) = quoted(data);
+    while (at < end) {
+        (u32 c, u32 made, u32 next) = character(data[..end], at);
+        this.put(c);
+        if (made == 2) this.put(c >> 16);
+        at = next;
+    }
+    this.put(0);
+}
+
+// The character at a place of a text, an escape as one: its code, how many
+// characters it makes, and the place after it. One that isn't ASCII is as in
+// Dart, whose characters have 16 bits: one from 0x10000 on makes two, the
+// second in the high half. (Only the low byte of each gets into the program.)
+(u32, u32, u32) character(u8 s[], u32 at) {
+    u32 c = s[at];
+    if (c == '\\' && at + 1 < s.len) {
+        at++;
+        c = s[at];
+        switch (c) {
+            case 'n': c = '\n';
+            case 'r': c = '\r';
+            case 't': c = '\t';
+            case '0': c = 0;
+            case 'x': {
+                if (at + 2 < s.len) {
+                    u32 high = strings.digitOf(s[at + 1]);
+                    u32 low = strings.digitOf(s[at + 2]);
+                    if (high < 16 && low < 16) return (high * 16 + low, 1, at + 3);
+                }
+            }
+            default: break;
+        }
+    }
+    if (c < 0xC0) return (c, 1, at + 1);
+    u32 more = 1;
+    if (c >= 0xE0) more = 2;
+    if (c >= 0xF0) more = 3;
+    if (at + more >= s.len) return (c, 1, at + 1);
+    c = c & (0x3F >> more);
+    for (u32 i : 1..more + 1) c = c << 6 | (s[at + i] & 0x3F);
+    at += more + 1;
+    if (c < 0x10000) return (c, 1, at);
+    c -= 0x10000;
+    return (0xD800 + (c >> 10) | (0xDC00 + (c & 0x3FF) << 16), 2, at);
+}

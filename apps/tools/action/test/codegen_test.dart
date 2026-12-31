@@ -1,5 +1,5 @@
 // Code generation checks for the changes made in the port. Behaviour is
-// tested end to end by the apps/act/*_test.act programs; these tests pin
+// tested end to end by the apps/act/test/test_*.act programs; these tests pin
 // the generated instructions and the compile-time errors.
 
 import 'dart:io';

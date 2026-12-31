@@ -1,4 +1,4 @@
-// apps/act/test_slice.act
+// apps/act/test/test_slice.act
 // Test suite for Action open array slices (arr[start..end])
 
 u32 sum_slice(u32 buf[]) {

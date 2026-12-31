@@ -377,9 +377,10 @@ class CodeGen extends Checker {
         out.write('\\t');
       } else if (code == 0) {
         out.write('\\0');
-      } else if (32 <= code && code <= 126) {
+      } else if (32 <= code && code < 126) {
         out.write(ch);
       } else {
+        // `~` too: in a label it becomes a `.` (see _label)
         out.write('\\x${code.toRadixString(16).padLeft(2, '0')}');
       }
     }

@@ -1,5 +1,6 @@
 package asmtext;
 
+import "github.com/jockm/Particle/lib/std/strings";
 import "github.com/jockm/Particle/lib/std/testing";
 
 void testComment(testing.T t) {
@@ -83,6 +84,12 @@ void testSymbols(testing.T t) {
     t.equal(s.put("a", 3), 0, "the same name has the same place");
     t.equal(s.value(s.find("a")), 3, "its new number");
     t.expect(!s.has("b") && !s.has("abc") && !s.has(""), "parts aren't names");
+    t.expect(s.compare(0, 1) < 0 && s.compare(1, 0) > 0 && s.compare(1, 1) == 0, "their order");
+    t.expect(s.length(0) == 1 && s.length(1) == 2, "how long they are");
+    strings.Builder written;
+    s.write(1, written);
+    t.equal(written.text, "bc", "written");
+    written.destroy();
     string name[8] = "n0000";
     for (u32 i : 0..2000) {
         name[1] = u8('0' + i / 1000);

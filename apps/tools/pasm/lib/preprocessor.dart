@@ -45,6 +45,11 @@ class Preprocessor {
   /// Macro registry mapping uppercase macro names to their definitions.
   final Map<String, Macro> macros = {};
 
+  /// How many macro calls inside each other are too many: one that calls
+  /// itself would never end.
+  static const maxMacroDepth = 100;
+  int _macroDepth = 0;
+
   /// Monotonically increasing counter for unique macro-local label generation (.%).
   int macroCounter = 0;
 
@@ -102,143 +107,40 @@ class Preprocessor {
   /// Parses and evaluates an arithmetic expression supporting symbols, defines,
   /// register aliases, bitwise operations, shifts, and standard precedence.
   int parseExpr(String exprStr, Map<String, int> symbols) {
-    var expr = exprStr.trim();
+    final expr = exprStr.trim();
     if (expr.isEmpty) throw AssemblerError("Empty expression", null, null, "expression");
 
-    // Replace symbol and register tokens with literal decimal strings
-    final tokenPattern = RegExp(r"([A-Za-z0-9_\.]+)");
+    // A register anywhere is reported first, then the first symbol that isn't
+    // defined, then a mistake in the form
     String? undefined;
-    expr = expr.replaceAllMapped(tokenPattern, (match) {
-      final tok = match.group(1)!;
+    for (final m in _token.allMatches(expr)) {
+      final tok = m[0]!;
       if (regMap.containsKey(tok.toLowerCase())) {
         throw AssemblerError("'$tok' is a register; a value is expected here", null, null, "register");
       }
-      if (symbols.containsKey(tok)) return "${symbols[tok]}";
-      if (defines.containsKey(tok)) return "${defines[tok]}";
-      if (_parseLiteral(tok) == null) undefined ??= tok;
-      return tok;
-    });
+      if (_valueOf(tok, symbols) == null) undefined ??= tok;
+    }
     if (undefined != null) {
       throw AssemblerError("undefined symbol '$undefined'", null, null, "undefined-symbol", const [], undefined);
     }
 
     try {
-      return _evaluateExpression(expr);
+      return _Expression(expr, (tok) => _valueOf(tok, symbols)!).value();
     } catch (e) {
-      throw AssemblerError("Invalid expression '$exprStr'", null, null, "expression");
+      throw AssemblerError("Invalid expression '$expr'", null, null, "expression");
     }
   }
 
-  /// Recursive descent expression evaluator supporting standard C operator precedence:
-  /// ( ) -> ~ - (unary) -> * / % -> + - -> << >> -> & -> ^ -> |
-  int _evaluateExpression(String expr) {
-    var clean = expr.replaceAll(" ", "");
+  static final _token = RegExp(r"[A-Za-z0-9_\.]+");
 
-    // Unwrap redundant outer enclosing parentheses
-    while (clean.startsWith("(") && clean.endsWith(")")) {
-      int depth = 0;
-      bool matched = true;
-      for (int i = 0; i < clean.length - 1; i++) {
-        if (clean[i] == "(") depth++;
-        if (clean[i] == ")") depth--;
-        if (depth == 0) {
-          matched = false;
-          break;
-        }
-      }
-      if (matched) {
-        clean = clean.substring(1, clean.length - 1);
-      } else {
-        break;
-      }
-    }
-
-    // Direct literal evaluation (Hex, Bin, Dec)
-    final directNum = _parseLiteral(clean);
-    if (directNum != null) return directNum;
-
-    // Bitwise OR (|) - lowest precedence
-    int idx = _findOp(clean, ["|"]);
-    if (idx != -1) {
-      return _evaluateExpression(clean.substring(0, idx)) |
-             _evaluateExpression(clean.substring(idx + 1));
-    }
-
-    // Bitwise XOR (^)
-    idx = _findOp(clean, ["^"]);
-    if (idx != -1) {
-      return _evaluateExpression(clean.substring(0, idx)) ^
-             _evaluateExpression(clean.substring(idx + 1));
-    }
-
-    // Bitwise AND (&)
-    idx = _findOp(clean, ["&"]);
-    if (idx != -1) {
-      return _evaluateExpression(clean.substring(0, idx)) &
-             _evaluateExpression(clean.substring(idx + 1));
-    }
-
-    // Shifts (<<, >>)
-    idx = _findOp(clean, [">>", "<<"]);
-    if (idx != -1) {
-      final op = clean.substring(idx, idx + 2);
-      final left = _evaluateExpression(clean.substring(0, idx));
-      final right = _evaluateExpression(clean.substring(idx + 2));
-      return (op == ">>") ? (left >> right) : (left << right);
-    }
-
-    // Addition / Subtraction (+, -)
-    idx = _findOp(clean, ["+", "-"]);
-    if (idx > 0) {
-      final op = clean[idx];
-      return (op == "+")
-          ? _evaluateExpression(clean.substring(0, idx)) + _evaluateExpression(clean.substring(idx + 1))
-          : _evaluateExpression(clean.substring(0, idx)) - _evaluateExpression(clean.substring(idx + 1));
-    }
-
-    // Multiplication / Division / Modulo (*, /, %)
-    idx = _findOp(clean, ["*", "/", "%"]);
-    if (idx != -1) {
-      final op = clean[idx];
-      final l = _evaluateExpression(clean.substring(0, idx));
-      final r = _evaluateExpression(clean.substring(idx + 1));
-      if (op == "*") return l * r;
-      if (op == "/") return l ~/ r;
-      if (op == "%") return l % r;
-    }
-
-    // Unary Negation (-) or Bitwise NOT (~)
-    if (clean.startsWith("-")) return -_evaluateExpression(clean.substring(1));
-    if (clean.startsWith("~")) return ~_evaluateExpression(clean.substring(1));
-
-    throw FormatException("Cannot evaluate '$clean'");
-  }
+  /// The value of a name or a number, or null.
+  int? _valueOf(String tok, Map<String, int> symbols) => symbols[tok] ?? defines[tok] ?? _parseLiteral(tok);
 
   /// Parses a single token integer literal (0x hex, 0b binary, decimal).
   int? _parseLiteral(String s) {
     if (s.startsWith("0x") || s.startsWith("0X")) return int.tryParse(s.substring(2), radix: 16);
     if (s.startsWith("0b") || s.startsWith("0B")) return int.tryParse(s.substring(2), radix: 2);
     return int.tryParse(s);
-  }
-
-  /// Finds the right-most operator outside parenthesized subexpressions.
-  int _findOp(String s, List<String> ops) {
-    int depth = 0;
-    for (int i = s.length - 1; i >= 0; i--) {
-      if (s[i] == ")") depth++;
-      if (s[i] == "(") depth--;
-      if (depth == 0) {
-        for (final op in ops) {
-          if (op.length == 1 && s[i] == op && i > 0 &&
-              s[i - 1] != "*" && s[i - 1] != "/" && s[i - 1] != "<" && s[i - 1] != ">") {
-            return i;
-          } else if (op.length == 2 && i >= 1 && s.substring(i - 1, i + 1) == op) {
-            return i - 1;
-          }
-        }
-      }
-    }
-    return -1;
   }
 
   /// Runs [f], giving an error that has no place the place [file]:[lno].
@@ -397,6 +299,9 @@ class Preprocessor {
           final want = m.params.length == 1 ? "1 argument" : "${m.params.length} arguments";
           throw AssemblerError("macro ${m.name} expects $want, got ${args.length}", absPath, lno);
         }
+        if (_macroDepth == maxMacroDepth) {
+          throw AssemblerError("macro ${m.name} calls itself, or macros are more than $maxMacroDepth deep", absPath, lno);
+        }
         macroCounter++;
         final uniqueSuffix = "_$macroCounter";
 
@@ -419,6 +324,7 @@ class Preprocessor {
               bodyLine >= 1 && bodyLine <= m.lineNumbers.length ? m.lineNumbers[bodyLine - 1] : m.lineno
             );
         final List<SourceLine> inner;
+        _macroDepth++;
         try {
           inner = process(absPath, mLines, visited);
         } on AssemblerError catch (e) {
@@ -426,6 +332,8 @@ class Preprocessor {
             throw e.at(absPath, lno, [...e.trace, frame(e.lineno ?? 0)]);
           }
           rethrow;
+        } finally {
+          _macroDepth--;
         }
         for (final x in inner) {
           expanded.add(x.$1 == absPath ? (absPath, lno, x.$3, [...x.$4, frame(x.$2)]) : x);
@@ -444,5 +352,89 @@ class Preprocessor {
       throw AssemblerError("this conditional has no '.endif'", absPath, condLines.last);
     }
     return expanded;
+  }
+}
+
+/// Works out an expression, with C's precedence and its operators from left to
+/// right: `( )`, then unary `-` `+` `~`, `* / %`, `+ -`, `<< >>`, `&`, `^`, `|`.
+class _Expression {
+  final String _text;
+  final int Function(String token) _valueOf;
+  int _at = 0;
+
+  _Expression(this._text, this._valueOf);
+
+  int value() {
+    final v = _binary(0);
+    if (_at < _text.length) throw FormatException("Unexpected '${_text[_at]}'");
+    return v;
+  }
+
+  static const _levels = [
+    ["|"], ["^"], ["&"], ["<<", ">>"], ["+", "-"], ["*", "/", "%"], //
+  ];
+
+  /// The operator of [level] that comes next, taken, or null.
+  String? _operator(int level) {
+    _skipSpaces();
+    for (final op in _levels[level]) {
+      if (_text.startsWith(op, _at)) {
+        _at += op.length;
+        return op;
+      }
+    }
+    return null;
+  }
+
+  int _binary(int level) {
+    if (level == _levels.length) return _unary();
+    var v = _binary(level + 1);
+    for (var op = _operator(level); op != null; op = _operator(level)) {
+      final right = _binary(level + 1);
+      v = switch (op) {
+        "|" => v | right,
+        "^" => v ^ right,
+        "&" => v & right,
+        "<<" => v << right,
+        ">>" => v >> right,
+        "+" => v + right,
+        "-" => v - right,
+        "*" => v * right,
+        "/" => v ~/ right,
+        _ => v % right,
+      };
+    }
+    return v;
+  }
+
+  int _unary() {
+    _skipSpaces();
+    final m = Preprocessor._token.matchAsPrefix(_text, _at);
+    if (m != null) {
+      _at = m.end;
+      return _valueOf(m[0]!);
+    }
+    final c = _at < _text.length ? _text[_at++] : "";
+    switch (c) {
+      case "-":
+        return -_unary();
+      case "+":
+        return _unary();
+      case "~":
+        return ~_unary();
+      case "(":
+        final v = _binary(0);
+        _skipSpaces();
+        if (_at == _text.length || _text[_at] != ")") throw FormatException("No ')'");
+        _at++;
+        return v;
+    }
+    throw FormatException("Unexpected '$c'");
+  }
+
+  void _skipSpaces() {
+    while (_at < _text.length && _text[_at].trim().isEmpty) {
+      _at++;
+    }
   }
 }

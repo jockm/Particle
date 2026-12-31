@@ -82,6 +82,8 @@ particleman-help:
 	@echo "  make test-particleman-debugger THINSRV=... - AT 6b.4: debug at the shell: sessions, the shared console, a window"
 	@echo "  make test-port-pasm-lint                 - Road to Action Tools 7.1: pasm_lint in Action says what the Dart one says"
 	@echo "  make test-port-pasm-lint-particleman THINSRV=... - ...and under ParticleMan"
+	@echo "  make test-port-pasm                      - 7.2: pasm in Action makes the same files as the Dart one"
+	@echo "  make test-port-pasm-particleman THINSRV=... - ...and under ParticleMan"
 	@echo "  make test-particleman-tasks THINSRV=... - Phase 7: mini programs (modules) loaded into core 0, run as tasks"
 	@echo "  make test-particleman-shell THINSRV=... - Phase 7: boot.cfg, and the shell's commands typed at its prompt"
 	@echo "  make test-particleman-tree THINSRV=... - Phase 8: the device tree, the current directory, and the file calls"
@@ -850,7 +852,7 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 		rm -f $(PM_PROG_BUILD)/lib/$$n.a.bin $(PM_PROG_BUILD)/lib/$$n.b.bin $(PM_PROG_BUILD)/lib/$$n.sym; \
 	done
 	@for d in $(PM_PROG_SRC)/*/ $(ACTION_TOOLS_SRC)/*/; do \
-		[ -d "$$d" ] || continue; n=$$(basename "$$d"); [ "$$n" = mod ] && continue; \
+		[ -d "$$d" ] || continue; n=$$(basename "$$d"); case "$$n" in mod|__pycache__) continue;; esac; \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a program's folder needs $$n.act"; exit 1; fi; \
 		g=; case " $(PM_DEBUG_PROGRAMS) " in *" $$n "*|*" all "*) g=--debug;; esac; \
 		$(PBUILD) --type program $$g "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
@@ -1016,6 +1018,36 @@ test-port-pasm-lint-particleman: $(PASM_LINT_BIN) particleman-firmware particlem
 		|| { echo "[FAIL] pasm_lint under ParticleMan"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] pasm_lint in Action, under ParticleMan"; \
 	else echo "[SKIP] pasm_lint in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
+
+# 7.2: pasm, the same way: every file that it makes, and what it says.
+PORT_PASM := $(ACTION_TOOLS_SRC)/pasm
+
+.PHONY: test-port-pasm test-port-pasm-particleman
+
+$(ACTION_TOOLS_BUILD)/pasm$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_PASM)/*.act lib/tools/*/*.act lib/std/*/*.act)
+	@mkdir -p $(ACTION_TOOLS_BUILD)
+	@$(LLBUILD) $(PORT_PASM)/pasm.act -o $@
+
+test-port-pasm: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM) $(ACTION_TOOLS_BUILD)/pasm$(EXEEXT)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: pasm in Action, and the packages it is made of"
+	@for p in asmtext pasm; do for t in particle llvm; do \
+		$(ACTION_BIN) test --target $$t lib/tools/$$p || { echo "[FAIL] The tests of lib/tools/$$p, target $$t"; exit 1; }; \
+	done; done
+	@$(PYTHON) $(PORT_PASM)/port_test.py $(PASM_BIN) $(ACTION_TOOLS_BUILD)/pasm$(EXEEXT) $(ACTION_BIN) \
+		$(ACTION_TOOLS_BUILD)/pasm_files || { echo "[FAIL] pasm in Action differs from the Dart one"; exit 1; }
+	@echo "[PASS] pasm in Action makes the same files as the Dart one"
+	@$(DOT_CLEAN_CMD)
+
+test-port-pasm-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: pasm in Action under ParticleMan"
+	@$(PYTHON) $(PORT_PASM)/port_test.py --particleman $(PASM_BIN) $(PM_PROG_BUILD)/pasm.prg $(ACTION_BIN) \
+		$(ACTION_TOOLS_BUILD)/pasm_particleman $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
+		|| { echo "[FAIL] pasm under ParticleMan"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] pasm in Action, under ParticleMan"; \
+	else echo "[SKIP] pasm in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
 # Phase 12, step 1: monitors and sleep (PM-721 to 724). monitor_test.py boots

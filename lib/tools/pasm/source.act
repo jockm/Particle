@@ -1,0 +1,407 @@
+package pasm;
+
+// Reads the files into rows: includes, conditions, defines and macros.
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+const u32 MaxDepth = 100;               // Of macro calls in each other: one that calls itself never ends
+
+pub type Macro {
+    string name[];
+    u32 file;
+    u32 line;                           // Of its .macro
+    Texts parameters;                   // Each with its %
+    Numbers starts;                     // Its lines, in bodies
+    Numbers ends;
+    Numbers lines;                      // ...and in its file
+}
+
+pub void Macro.destroy() {
+    if (this.name.exists()) this.name.destroy();
+    this.parameters.destroy();
+    this.starts.destroy();
+    this.ends.destroy();
+    this.lines.destroy();
+}
+
+pub type Macros = [T = Macro] collections.List;
+
+// What a call of a macro needs while its lines are read. There is one for each
+// depth, used again by the next call.
+pub type Frame {
+    Texts arguments;
+    Bytes text[2];                      // The line that is made, and room to make it
+    u32 made;                           // Which of the two it is in
+}
+
+pub void Frame.destroy() {
+    this.arguments.destroy();
+    this.text[0].destroy();
+    this.text[1].destroy();
+}
+
+pub type Frames = [T = Frame] collections.List;
+
+// A file or a macro's call that is being read.
+type Level {
+    u32 file;
+    u32 call;                           // The macro's call, or NONE
+    u32 line;                           // ...and the line of it, or of the first call around it
+    u32 conditions;                     // How many are open outside
+    u32 hiding;                         // How many of its own open conditions hide its lines
+}
+
+void Assembler.read() {
+    this.folders.insert(0, ".");
+    for (u32 i : 0..this.sources.count) {
+        this.visited.count = 0;
+        string full[] = fullName(this.sources.get(i));
+        this.readFile(full);
+        full.destroy();
+        if (this.failed) return;
+    }
+}
+
+string[] fullName(string name) {
+    (string full[], Err e) = path.absolute(name);
+    if (e.failed()) return strings.copy(name, 0, name.len);
+    return full;
+}
+
+// Reads a file, by its full name.
+void Assembler.readFile(string full) {
+    s32 known = this.files.indexOf(full);
+    if (known < 0) {
+        known = s32(this.files.count);
+        this.files.add(full);
+    }
+    u32 file = u32(known);
+    if (this.visited.has(file)) return;
+    this.visited.add(file);
+    (u8 text[], Err e) = io.readFile(full);
+    if (e.failed()) {
+        this.place.file = file;
+        this.place.line = 1;
+        this.place.call = NONE;
+        this.fault(Code.INCLUDE, "the file can't be read");
+        return;
+    }
+    Level level = {file: file, call: NONE, conditions: this.conditions.count};
+    u32 at = 0;
+    u32 line = 0;
+    while (at < text.len && !this.failed) {
+        (u32 end, u32 next) = asmtext.lineEnd(text, at);
+        line++;
+        this.takeLine(text[at..end], line, level);
+        at = next;
+    }
+    text.destroyArray();
+    this.endLevel(level);
+}
+
+// Makes this.place that of a line of a level: of the file, or of the macro.
+void Assembler.goTo(Level level, u32 line) {
+    this.place.file = level.file;
+    this.place.call = level.call;
+    if (level.call == NONE) {
+        this.place.line = line;
+        this.place.body = 0;
+    } else {
+        this.place.line = level.line;
+        this.place.body = line;
+    }
+}
+
+void Assembler.endLevel(Level level) {
+    if (this.failed) return;
+    if (this.defining) {
+        Macro m = this.macros.last();
+        this.goTo(level, m.line);
+        this.fault(Code.SYNTAX, "'.macro @' has no '.endmacro'", m.name[..]);
+    } else if (this.conditions.count > level.conditions) {
+        this.goTo(level, this.conditionLines.last());
+        this.fault(Code.SYNTAX, "this conditional has no '.endif'");
+    }
+}
+
+void Assembler.takeLine(u8 raw[], u32 line, Level level) {
+    (u32 from, u32 to) = asmtext.trimmed(raw[..asmtext.commentStart(raw)]);
+    if (from < to) this.takeCode(raw, from, to, line, level);
+}
+
+// code is raw[from..to], the line without its comment.
+void Assembler.takeCode(u8 raw[], u32 from, u32 to, u32 line, Level level) {
+    u32 word = asmtext.wordEnd(raw[..to], from);
+    if (this.defining && !asmtext.sameName(raw[from..word], ".ENDMACRO")) {
+        // A macro's lines are kept as they are: their conditions and defines
+        // work each time it is called
+        Macro m = this.macros.last();
+        m.starts.add(this.bodies.count);
+        this.bodies.add(raw);
+        m.ends.add(this.bodies.count);
+        m.lines.add(line);
+        return;
+    }
+    this.goTo(level, line);
+    if (raw[from] == '.' && this.takeDirective(raw[from..to], word - from, level, line)) return;
+    if (level.hiding > 0) return;
+    u32 macro = this.macroNames.find(raw[from..word]);
+    if (macro == NONE) this.addRow(raw[from..to]);
+    else this.callMacro(this.macroNames.value(macro), raw[word..to], line, level);
+}
+
+// Whether the code is one of the directives that are worked out here.
+bool Assembler.takeDirective(u8 code[], u32 word, Level level, u32 line) {
+    u32 at = asmtext.skipSpaces(code, word);
+    if (asmtext.sameName(code[..word], ".IFDEF")) {
+        this.openCondition(level, this.defines.has(code[at..]), line);
+    } else if (asmtext.sameName(code[..word], ".IFNDEF")) {
+        this.openCondition(level, !this.defines.has(code[at..]), line);
+    } else if (asmtext.sameName(code[..word], ".IF")) {
+        s64 v = this.evaluate(code[at..]);
+        this.openCondition(level, v != 0, line);
+    } else if (asmtext.sameName(code[..word], ".ELSE")) {
+        if (this.conditions.count == level.conditions) this.fault(Code.SYNTAX, "'.else' without '.if'");
+        else {
+            u32 last = this.conditions.count - 1;
+            if (this.conditions.get(last) != 0) level.hiding++;
+            else level.hiding--;
+            this.conditions.set(last, 1 - this.conditions.get(last));
+        }
+    } else if (asmtext.sameName(code[..word], ".ENDIF")) {
+        if (this.conditions.count == level.conditions) this.fault(Code.SYNTAX, "'.endif' without '.if'");
+        else {
+            if (this.conditions.last() == 0) level.hiding--;
+            this.conditions.count--;
+            this.conditionLines.count--;
+        }
+    } else if (level.hiding > 0) return true;
+    else if (asmtext.sameName(code[..word], ".MACRO")) this.startMacro(code[at..], line, level);
+    else if (asmtext.sameName(code[..word], ".ENDMACRO")) this.endMacro();
+    else if (asmtext.sameName(code[..word], ".INCLUDE")) this.include(code[at..]);
+    else if (asmtext.sameName(code[..word], ".DEFINE")) this.readDefine(code[at..]);
+    else return false;
+    return true;
+}
+
+void Assembler.openCondition(Level level, bool counts, u32 line) {
+    this.conditions.add(u32(counts));
+    this.conditionLines.add(line);
+    if (!counts) level.hiding++;
+}
+
+void Assembler.readDefine(u8 rest[]) {
+    u32 end = asmtext.wordEnd(rest, 0);
+    if (asmtext.register(rest[..end]) != NONE) {
+        this.fault(Code.RESERVED_NAME, "'@' is a register name and cannot be defined", rest[..end]);
+    } else if (this.defines.has(rest[..end])) {
+        this.fault(Code.DUPLICATE_SYMBOL, "'@' is already defined", rest[..end]);
+    } else {
+        s64 v = 1;
+        if (end < rest.len) v = this.evaluate(rest[end..]);
+        if (!this.failed) this.define(rest[..end], v);
+    }
+}
+
+// ---------------------------------------------------------------- includes
+
+void Assembler.include(u8 name[]) {
+    u32 from = 0;
+    u32 to = name.len;
+    if (to > 0 && (name[0] == '"' || name[0] == '\'')) {
+        if (to < 2 || name[to - 1] != name[0]) {
+            this.fault(Code.SYNTAX, ".include file name has no closing quote: @", name);
+            return;
+        }
+        from++;
+        to--;
+    }
+    string found[] = this.findIncluded(name[from..to]);
+    if (found.len == 0) this.fault(Code.INCLUDE, "Include file not found: @", name[from..to]);
+    else this.readFile(found);
+    found.destroy();
+}
+
+// The full name of an included file, or an empty text. It is looked for in the
+// folder of the file that includes it, here, and in the other folders, there
+// also without the folder that its name gives.
+string[] Assembler.findIncluded(u8 name[]) {
+    string folder[] = path.dir(this.files.get(this.place.file));
+    string found[] = existing(folder, name);
+    folder.destroy();
+    if (found.len > 0) return found;
+    found.destroy();
+    found = existing("", name);
+    if (found.len > 0) return found;
+    u32 last = name.len;
+    while (last > 0 && name[last - 1] != '/') last--;
+    for (string other : this.folders) {
+        found.destroy();
+        found = existing(other, name);
+        if (found.len > 0) return found;
+        found.destroy();
+        found = existing(other, name[last..]);
+        if (found.len > 0) return found;
+    }
+    return found;
+}
+
+// The full name of a file in a folder, or an empty text when it isn't there.
+string[] existing(string folder, u8 name[]) {
+    strings.Builder at;
+    at.put(folder);
+    if (folder[0] != 0) at.putByte('/');
+    (_, _) = at.write(name);
+    os.Info info;
+    Err e = os.stat(at.text, info);
+    if (e.failed() || info.kind != os.Kind.FILE) {
+        at.clear();
+        return at.take();
+    }
+    string full[] = fullName(at.text);
+    at.destroy();
+    return full;
+}
+
+// ------------------------------------------------------------------ macros
+
+void Assembler.startMacro(u8 rest[], u32 line, Level level) {
+    u32 end = asmtext.wordEnd(rest, 0);
+    Macro m = Macro.create(file: level.file, line: line);
+    m.name = textOf(rest[..end]);
+    u32 at = end;
+    while (at < rest.len) {
+        u32 comma = asmtext.find(rest, ',', at);
+        (u32 a, u32 b) = asmtext.trimmed(rest[at..comma]);
+        if (b > a) {
+            m.parameters.all.addByte('%');
+            m.parameters.add(rest[at + a..at + b]);
+        }
+        at = comma + 1;
+    }
+    this.macros.add(m);
+    this.defining = true;
+}
+
+string[] textOf(u8 s[]) {
+    string text[] = string.create(s.len + 1);
+    for (u32 i : 0..s.len) text[i] = s[i];
+    return text;
+}
+
+void Assembler.endMacro() {
+    if (!this.defining) {
+        this.fault(Code.SYNTAX, "'.endmacro' without '.macro'");
+        return;
+    }
+    this.defining = false;
+    _ = this.macroNames.put(this.macros.last().name[..], this.macros.count - 1);
+}
+
+// Reads what a macro makes of its lines. rest is the call's line after the
+// name.
+void Assembler.callMacro(u32 which, u8 rest[], u32 line, Level level) {
+    if (this.depth == this.frames.count) this.frames.add(Frame.create());
+    Frame f = this.frames.get(this.depth);
+    f.setArguments(rest);
+    Macro m = this.macros.get(which);
+    u32 want = m.parameters.ends.count;
+    u32 got = f.arguments.ends.count;
+    if (got != want) {
+        this.fault(Code.SYNTAX, "macro @ expects ", m.name[..]);
+        this.say.put(want);
+        this.say.put(" argument");
+        if (want != 1) this.say.put("s");
+        this.say.put(", got ");
+        this.say.put(got);
+        return;
+    }
+    if (this.depth == MaxDepth) {
+        this.fault(Code.SYNTAX, "macro @ calls itself, or macros are more than 100 deep", m.name[..]);
+        return;
+    }
+    this.suffix++;
+    u32 suffix = this.suffix;
+    Level inner = {file: level.file, call: this.calls.count / 3, line: this.place.line, conditions: this.conditions.count};
+    this.calls.add(which);
+    this.calls.add(level.call);
+    this.calls.add(line);
+    this.depth++;
+    for (u32 i : 0..m.lines.count) {
+        f.make(this.bodies.items[m.starts.get(i)..m.ends.get(i)], m, suffix);
+        this.takeLine(f.text[f.made].items[..f.text[f.made].count], m.lines.get(i), inner);
+        if (this.failed) break;
+    }
+    this.depth--;
+    this.endLevel(inner);
+}
+
+void Frame.setArguments(u8 rest[]) {
+    this.arguments.clear();
+    u32 at = asmtext.skipSpaces(rest, 0);
+    if (at == rest.len) return;
+    while (true) {
+        u32 comma = asmtext.find(rest, ',', at);
+        (u32 a, u32 b) = asmtext.trimmed(rest[at..comma]);
+        this.arguments.add(rest[at + a..at + b]);
+        if (comma == rest.len) return;
+        at = comma + 1;
+    }
+}
+
+// Makes a line of a macro's call: each parameter, in their order, is replaced
+// by what the call gives, and `.%` by the suffix of the call.
+void Frame.make(u8 line[], Macro m, u32 suffix) {
+    this.made = 0;
+    this.text[0].count = 0;
+    this.text[0].add(line);
+    if (asmtext.find(line, '%', 0) == line.len) return;
+    for (u32 p : 0..m.parameters.ends.count) {
+        this.replace(m.parameters.all.items[m.parameters.start(p)..m.parameters.end(p)],
+            this.arguments.all.items[this.arguments.start(p)..this.arguments.end(p)]);
+    }
+    strings.Builder own;
+    own.put("_");
+    own.put(suffix);
+    this.replace(".%", own.text[..]);
+    own.destroy();
+}
+
+// Replaces old everywhere in the line.
+void Frame.replace(u8 old[], u8 with[]) {
+    u32 from = this.made;
+    u32 all = this.text[from].count;
+    u32 at = find(this.text[from].items[..all], old, 0);
+    if (at == NONE) return;
+    u32 to = 1 - from;
+    this.text[to].count = 0;
+    u32 done = 0;
+    while (at != NONE) {
+        this.text[to].add(this.text[from].items[done..at]);
+        this.text[to].add(with);
+        done = at + old.len;
+        at = find(this.text[from].items[..all], old, done);
+    }
+    this.text[to].add(this.text[from].items[done..all]);
+    this.made = to;
+}
+
+// The first place of part in s from a place on, or NONE.
+u32 find(u8 s[], u8 part[], u32 from) {
+    u8 first = part[0];
+    u32 at = from;
+    while (at + part.len <= s.len) {
+        if (s[at] == first) {
+            u32 i = 1;
+            while (i < part.len && s[at + i] == part[i]) i++;
+            if (i == part.len) return at;
+        }
+        at++;
+    }
+    return NONE;
+}

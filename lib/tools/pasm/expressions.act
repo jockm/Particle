@@ -1,0 +1,169 @@
+package pasm;
+
+// Expressions, with C's precedence and the operators of a level from left to
+// right: ( ), then unary - + ~, * / %, + -, << >>, &, ^, |. The values have 64
+// bits.
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/asmtext";
+
+// The value of an expression; a fault when it has none.
+s64 Assembler.evaluate(u8 expr[]) {
+    (u32 from, u32 to) = asmtext.trimmed(expr);
+    if (from == to) {
+        this.fault(Code.EXPRESSION, "Empty expression");
+        return 0;
+    }
+    s64 v = 0;
+    bool ok = true;
+    u32 end = asmtext.nameEnd(expr[..to], from);
+    if (end == to) (v, ok) = this.tokenValue(expr[from..to]);       // One name or number: most are
+    else {
+        this.cursor = from;
+        (v, ok) = this.binary(expr[..to], 0);
+        if (this.cursor < to) ok = false;
+    }
+    if (ok) return v;
+    this.explain(expr[from..to]);
+    return 0;
+}
+
+// The value of a name or a number.
+(s64, bool) Assembler.tokenValue(u8 token[]) {
+    if (asmtext.register(token) != NONE) return (0, false);
+    bool digit = strings.isDigit(token[0]);
+    if (!digit || this.digitNames) {
+        u32 place = this.labels.find(token);
+        if (place != NONE) return (s64(this.labels.value(place)), true);
+        place = this.defines.find(token);
+        if (place != NONE) return (this.defined[place], true);
+    }
+    if (!digit) return (0, false);
+    (s64 v, bool ok) = asmtext.number(token);
+    return (v, ok);
+}
+
+// How tightly the operator at a place binds, from 1, or 0 when there is none.
+u32 levelAt(u8 e[], u32 at) {
+    if (at == e.len) return 0;
+    u8 c = e[at];
+    switch (c) {
+        case '|': return 1;
+        case '^': return 2;
+        case '&': return 3;
+        case '<': case '>': {
+            if (at + 1 < e.len && e[at + 1] == c) return 4;
+            return 0;
+        }
+        case '+': case '-': return 5;
+        case '*': case '/': case '%': return 6;
+        default: return 0;
+    }
+}
+
+// The value from the cursor on, up to an operator that binds less tightly than
+// one of level.
+(s64, bool) Assembler.binary(u8 e[], u32 level) {
+    (s64 v, bool ok) = this.unary(e);
+    while (ok) {
+        this.cursor = asmtext.skipSpaces(e, this.cursor);
+        u32 next = levelAt(e, this.cursor);
+        if (next == 0 || next < level) break;
+        u8 operator = e[this.cursor];
+        this.cursor++;
+        if (next == 4) this.cursor++;
+        (s64 right, bool fine) = this.binary(e, next + 1);
+        if (!fine) return (0, false);
+        (v, ok) = worked(operator, v, right);
+    }
+    return (v, ok);
+}
+
+(s64, bool) worked(u8 operator, s64 a, s64 b) {
+    switch (operator) {
+        case '|': return (a | b, true);
+        case '^': return (a ^ b, true);
+        case '&': return (a & b, true);
+        case '+': return (a + b, true);
+        case '-': return (a - b, true);
+        case '*': return (a * b, true);
+        case '<': {
+            if (b < 0) return (0, false);
+            if (b > 63) return (0, true);
+            return (a << u32(b), true);
+        }
+        case '>': {
+            if (b < 0) return (0, false);
+            if (b > 63) b = 63;
+            return (a >> u32(b), true);
+        }
+        default: {
+            if (b == 0) return (0, false);
+            if (operator == '/') return (a / b, true);
+            // What is left is never below 0, as in Dart
+            s64 left = a % b;
+            if (left < 0) {
+                if (b < 0) left -= b;
+                else left += b;
+            }
+            return (left, true);
+        }
+    }
+}
+
+(s64, bool) Assembler.unary(u8 e[]) {
+    u32 at = asmtext.skipSpaces(e, this.cursor);
+    if (at == e.len) return (0, false);
+    u32 end = asmtext.nameEnd(e, at);
+    if (end > at) {
+        this.cursor = end;
+        (s64 named, bool known) = this.tokenValue(e[at..end]);
+        return (named, known);
+    }
+    this.cursor = at + 1;
+    if (e[at] == '(') {
+        (s64 v, bool ok) = this.binary(e, 0);
+        this.cursor = asmtext.skipSpaces(e, this.cursor);
+        if (!ok || this.cursor == e.len || e[this.cursor] != ')') return (0, false);
+        this.cursor++;
+        return (v, true);
+    }
+    if (e[at] != '-' && e[at] != '+' && e[at] != '~') return (0, false);
+    (s64 v, bool ok) = this.unary(e);
+    if (e[at] == '-') v = -v;
+    if (e[at] == '~') v = ~v;
+    return (v, ok);
+}
+
+// Says what is wrong in an expression: a register first, then the first name
+// that isn't defined, then its form.
+void Assembler.explain(u8 expr[]) {
+    u32 at = 0;
+    u32 from = NONE;                    // The undefined name
+    u32 to = 0;
+    while (at < expr.len) {
+        u32 end = asmtext.nameEnd(expr, at);
+        if (end == at) {
+            at++;
+            continue;
+        }
+        if (asmtext.register(expr[at..end]) != NONE) {
+            this.fault(Code.REGISTER, "'@' is a register; a value is expected here", expr[at..end]);
+            return;
+        }
+        (_, bool known) = this.tokenValue(expr[at..end]);
+        if (!known && from == NONE) {
+            from = at;
+            to = end;
+        }
+        at = end;
+    }
+    if (from == NONE) this.fault(Code.EXPRESSION, "Invalid expression '@'", expr);
+    else {
+        if (!this.failed) {
+            this.symbol.clear();
+            (_, _) = this.symbol.write(expr[from..to]);
+        }
+        this.fault(Code.UNDEFINED_SYMBOL, "undefined symbol '@'", expr[from..to]);
+    }
+}

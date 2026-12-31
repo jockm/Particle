@@ -109,6 +109,15 @@ void main() {
           contains("no version of 'f' takes (string, string); the versions are f(u8, u8), f(u16, u16)"));
     });
 
+    test('an array or a slice goes to an array parameter, and a number to one that is not', () {
+      const f = 'u32 f(u8 x) { return 1; }\nu32 f(u32 x) { return 2; }\nu32 f(u8 a[]) { return a.len; }\n';
+      final asm = build('${f}u32 g(u8 a[]) { return f(a[1..2]); }\nvoid main() { u8 a[4]; u32 r = g(a); }\n');
+      expect(asm, contains('RCALL   _f..u8_a'));
+      expect(errorOf('u32 f(u8 x) { return 1; }\nu32 f(u32 x) { return 2; }\n'
+              'void main() { u8 a[4]; u32 r = f(a[1..2]); }\n'),
+          contains("no version of 'f' takes (u8[]); the versions are f(u8), f(u32)"));
+    });
+
     test('a function type picks the version a function value is', () {
       final asm = build('${twice}type Op = fn(u8) -> u32;\nu32 run(Op o) { return o(2); }\n'
           'void main() { Op g = twice; u32 r = g(1) + run(twice); }\n');
