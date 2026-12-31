@@ -70,9 +70,9 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
 * No code until we agree on everything; stop and ask on a real question,
   otherwise keep going.
 * Leave `Documentation/Notes/` alone.
-* Never run anything on the user's machines (the Mac, the Windows machine, the
-  ISE VM, the boards): give the commands instead. Editing files in the
-  repository is fine.
+* Never run anything on the Windows machine, the ISE VM, or the boards: give
+  the commands instead. Editing files and running tests on the local Mac is
+  allowed.
 * The user has dyslexia: use the same names and wording every time.
 * When asking for output back from any run (local or remote), never use vague
   phrases like "the summary lines" or "the top worst paths". Always give a

@@ -158,4 +158,15 @@ Branch prediction step 1 (596a, BTB-16, commit `5ce8bf3`) was measured on IHP SG
   3. `m1Fifo[0]` → `d2LateSel[6]` (−0.99 ns).
 * **Two-cycle SRAM bank path (`3b`):** `imem_bank0/A_DOUT[2]` (3.148 ns) → `mux4_1` → `w2ImemWord[2]`, slack −0.204 ns at 4.0 ns (4.204 ns over 2 cycles → **475.7 MHz** ceiling). Breaking past ~476 MHz requires 3-cycle SRAM reads or decoupled `sramDiv` + coherent L0 buffer (road_to_ghz.md row 43).
 
-Next: rank and execute the next biggest win in [road_to_ghz.md](road_to_ghz.md) — cutting EX's `exFa` → `ks_add32c_8/9` → `m1Ni`/`m1Io`/`m1StData`/`m1R2` path + `redirectValid` fanout, then the return stack and decoupled `sramDiv` + coherent L0 buffer.
+* **Pre-adder EX bounds checks & `pq` redirect fix (`96eab50`, 2026-12-30, 0 DRC violations, 1,210,950 µm², 45% utilization, 242 mW):**
+  * Overall fmax (incl. `ioRe`): **318.60 MHz** (3.14 ns, WNS −1.14 ns, TNS −1,956.13 ns; up **+4.6%** from 304.53 MHz).
+  * Register-to-register fmax (one cycle): **334.3 MHz** (slack −0.991 ns at 2.0 ns → 2.991 ns; up **+2.9%** from 324.8 MHz — new best).
+  * `make bench-ghz`: **+30.2%** cycles vs GHz core → work-done index **256.8** (+5.2% vs 244.2, +38% vs 186.2 without BTB-16).
+  * Cleared from top 30: `m1Ni[0..1]`, `m1Io`, `m1ShFill`, and all 14 `redirectValid → pq1/pq2` endpoints.
+  * `make asic-depth`: **2.402 ns** worst logic path (down from 2.478 ns), all 30 worst in D1 (`sk0Hw0[10] → d2Wm/d2Lm/d2Sm`).
+  * New worst one-cycle reg-to-reg paths:
+    1. `m1Fifo[0]` → `hold`/`exFire` → `m1MulA[5]` (−0.991 ns) and `btb*6` (−0.91 to −0.93 ns).
+    2. `exFa[2..1]` → `redirectTarget[17..30]` (−0.94 to −0.97 ns), `m1StData` (−0.93 to −0.95), `m1R2` (−0.91 to −0.95), `m1Addr[19]` (−0.93).
+  * Two-cycle SRAM bank path (`3b`): `imem_bank0/A_DOUT[52]` (3.186 ns) → `tasRawI[20]`, slack −0.255 ns at 4.0 ns (**469.9 MHz** ceiling).
+
+Next: rank and execute the next biggest win in [road_to_ghz.md](road_to_ghz.md) — return stack in `ParticleDeepCore`, `m1Fifo[0]`/`exFa` fanout isolation, D1 `buildSlotRegMask`, and decoupled `sramDiv` + coherent L0 buffer.
