@@ -17,18 +17,17 @@ import "github.com/jockm/Particle/lib/std/io";
 import "github.com/jockm/Particle/lib/std/os";
 import "github.com/jockm/Particle/lib/std/strings";
 
-const u32 MaxName = 96;
-const u32 MaxGlobals = 1024;
-const u32 MaxSlots = 2048;
-const u32 MaxBlocks = 512;
-const u32 MaxInsts = 2048;
-const u32 MaxPhis = 1024;
-const u32 MaxArgs = 16;
-const u32 MaxSwitchCases = 256;
-const u32 MaxLines = 16384;
-const u32 MaxLineLen = 1024;
-const u32 MaxStructs = 256;
-const u32 MaxFields = 64;
+const u32 MaxName = 128;
+const u32 MaxGlobals = 4096;
+const u32 MaxSlots = 4096;
+const u32 MaxBlocks = 1024;
+const u32 MaxInsts = 4096;
+const u32 MaxPhis = 2048;
+const u32 MaxArgs = 32;
+const u32 MaxSwitchCases = 512;
+const u32 MaxLineLen = 4096;
+const u32 MaxStructs = 512;
+const u32 MaxFields = 128;
 
 type LineBuf {
     string text[MaxLineLen];
@@ -42,8 +41,22 @@ type StructDef {
     u32 totalSize;
 }
 
-LineBuf gLines[MaxLines];
+// Dynamically grown input line buffer (no artificial line cap).
+LineBuf gLines[];
+u32 gLineCap = 0;
 u32 gLineCount = 0;
+
+void growLines() {
+    u32 newCap = gLineCap * 2;
+    if (newCap == 0) newCap = 4096;
+    LineBuf next[] = LineBuf.createArray(newCap);
+    for (u32 i : 0..gLineCount) {
+        copyStr(next[i].text, gLines[i].text);
+    }
+    if (gLines.exists()) gLines.destroyArray();
+    gLines = next;
+    gLineCap = newCap;
+}
 
 StructDef gStructs[MaxStructs];
 u32 gStructCount = 0;
@@ -2228,16 +2241,24 @@ void copySlice(string dst[], string src, u32 start, u32 end) {
 //   LD R13, R10; <off>; LD32 <dst>, (R13)
 // becomes just the store (plus LD <dst>, <src> when <dst> != <src>).
 void emitPeepholedBody(strings.Builder out, string body) {
-    // Bump peephole line table to match MaxLines
-    u32 starts[16384];
-    u32 ends[16384];
+    // Count lines first, then allocate exact dynamic index arrays (no cap).
     u32 nLines = 0;
     u32 at = 0;
-    while (body[at] != 0 && nLines < 16384) {
-        starts[nLines] = at;
+    while (body[at] != 0) {
         while (body[at] != 0 && body[at] != '\n') at++;
-        ends[nLines] = at;
         nLines++;
+        if (body[at] == '\n') at++;
+    }
+    if (nLines == 0) return;
+    u32 starts[] = u32.createArray(nLines);
+    u32 ends[] = u32.createArray(nLines);
+    u32 li = 0;
+    at = 0;
+    while (body[at] != 0 && li < nLines) {
+        starts[li] = at;
+        while (body[at] != 0 && body[at] != '\n') at++;
+        ends[li] = at;
+        li++;
         if (body[at] == '\n') at++;
     }
 
@@ -2301,6 +2322,8 @@ void emitPeepholedBody(strings.Builder out, string body) {
         out.put("\n");
         i++;
     }
+    starts.destroyArray();
+    ends.destroyArray();
 }
 
 void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 endLine) {
@@ -2611,7 +2634,8 @@ void main() {
     }
     io.BufReader reader = io.BufReader.create(from: inFile);
     gLineCount = 0;
-    while (gLineCount < MaxLines) {
+    while (true) {
+        if (gLineCount >= gLineCap) growLines();
         (bool more, Err rerr) = reader.readLine(gLines[gLineCount].text);
         if (rerr.failed() && !rerr.is(os.TooLong)) {
             io.err.line("ll2pasm: read error");

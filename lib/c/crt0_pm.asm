@@ -57,3 +57,23 @@ pm_os_call:
     TRAP    1
     LD32    R14, (R15++)
     RRET
+
+; unsigned int pm_heap_start(void)
+; Returns the loader-provided HeapStart (PmStubZpHeapStartOffset) if non-zero,
+; otherwise the 4-byte-aligned address immediately after __bss_end.
+.align 4
+pm_heap_start:
+    LD      R14, PmStubZeroPageBase + PmStubZpHeapStartOffset
+    LD32    R1, (R14)
+    BRA.NZ  R1, _pm_hs_done
+    LOAD_R14_32 __bss_end
+    LD      R1, R14
+_pm_hs_done:
+    RRET
+
+; unsigned int pm_tcm_bytes(void)
+; Returns this core's total memory size from CPUINFO_TCM_BYTES.
+.align 4
+pm_tcm_bytes:
+    CPUINFO R1, CPUINFO_TCM_BYTES
+    RRET
