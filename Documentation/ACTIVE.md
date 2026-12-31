@@ -25,8 +25,9 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] `particle_fast_top.dart`: wraps `ParticleFastCore` (R7 + `isTwoWordQ`) + **`L0Icache2s` (64-word, 4-banked)** + **`ParticleSramDivClock` (`sramDiv=4`)** + `ParticleMulticycleSram` + IHP `ParticleSram1p` macros.
   - [x] End-to-end tests: `fast_core_smoke/isa/mem` + **`fast_top_test.dart` (4/4 passed — verified L0 hits on loop + `ST32`/`LD32`)**.
   - [x] **Real ORFS `ihp-sg13g2` build (`d4w64`, real SRAM macros + 64-word L0 + `sramDiv=4`, `1.43 ns` target, 0 DRC): `601.79 MHz` (`1.66 ns`!!), WNS `-0.23 ns`, TNS `-236.57 ns`**, `1,100,255 um^2` (63%), `395 mW` (**+84.8% vs `ParticleDeepCore` 325.59 MHz, 2.02x vs `ParticleGhzCore` 297.24 MHz, -12.7% area!**).
-  - [x] R8 update: added **`rfBankOhQ`** 4-way one-hot refill mirror in `L0Icache2s` (fixes the `-0.23 ns` post-P&R path) + **`JMP`/`RJUMP`/`SEXT8`/`SEXT16`/`REV32`/`BSET`/`BCLR`/`BINV`/`BGET`** (+ `.I4`). **12/12 fast tests passed (2.0 s)**; `asic-depth` **`1.250 ns`** (~520 MHz rough; zero L0/SRAM/misc/mul/shift/KS paths in top 10 — only `opQ -> rawBQ`).
-  - [ ] Next: pre-register `useImm4B` in `DECODE` + add remaining ISA groups (`DIV`/`MOD`/`SDIV`/`SMOD`, `CLZ`, `FIFO`/`MBOX`, traps), then re-run ORFS to verify **full-ISA 600–700+ MHz** at 130 nm!
+  - [x] R9 update: moved `useImm4B` into `DECODE` (`decUseImm4BQ` — **cleared all 10/10 `opQ -> rawBQ` endpoints!**) + wired `ParticleDivider(fast: true)` (`DIV`/`MOD`/`SDIV`/`SMOD` + `.I4`). **13/13 fast tests passed (3.0 s)**.
+  - [x] R9 `asic-depth`: **`1.530 ns`** (~448 MHz rough) — **all 10/10** worst endpoints are inside old `ParticleDivider`'s 33-bit single-cycle subtract (`a[2] -> a[10..24]`). Everything else in `ParticleFastTop` is **< 1.2 ns**!
+  - [ ] Next: write a clean 2-cycle 16+16 split **`DivSplit32`** (`<= 1.0 ns`, zero impact on non-divide code), add `FIFO`/`MBOX`/traps, and re-run full-chip ORFS to verify **full-ISA 600–700+ MHz** at 130 nm!
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

@@ -102,3 +102,8 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **`particle_fast_core.dart`:** added `JMP`, `RJUMP`, `SEXT8`, `SEXT16`, `REV32`, `BSET`/`BCLR`/`BINV`/`BGET` (+ `.I4`).
 * **All 12/12 tests passed in 2.0 s** (`fast_blocks_test`, `fast_blocks2_test`, `fast_d1_test`, `fast_core_smoke/isa/mem/ctrl`, `fast_top_test`).
 * **Full-chip `asic-depth` (IHP SG13G2):** **`1.250 ns`** (~520 MHz rough); zero L0/SRAM/misc/mul/shift/KS paths in top 10 — all 10/10 are `opQ[0] -> rawBQ[22..30]`.
+
+### R9 update (+`ParticleDivider`, `decUseImm4BQ`)
+* **`decUseImm4BQ`** cleared **all 10/10** `opQ[0] -> rawBQ` endpoints from R8.
+* Added **`DIV`/`MOD`/`SDIV`/`SMOD` (+ `.I4`)** via `ParticleDivider(fast: true)`. **13/13 tests passed in 3.0 s** (`fast_core_div_test.dart`: `100/7=14`, `100%7=2`, `-100/s7=-14`, `-100%s7=-2`).
+* **Full-chip `asic-depth` (IHP SG13G2):** **`1.530 ns`** (~448 MHz rough) — **all 10/10** worst endpoints are inside `ParticleDivider`'s 33-bit single-cycle subtract (`a[2] -> a[10..24]`). A 2-cycle 16+16 split `DivSplit32` removes it cleanly.

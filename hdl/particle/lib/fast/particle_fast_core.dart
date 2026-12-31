@@ -18,6 +18,7 @@
 import 'package:rohd/rohd.dart';
 
 import '../constants.dart';
+import '../divider.dart';
 import 'd1_decode.dart';
 import 'ks_split32.dart';
 import 'mul_split64.dart';
@@ -156,6 +157,18 @@ class ParticleFastCore extends Module {
     final isMulHigh = isMulh | isSmulh | isMulhsu | isMulhI4 | isSmulhI4 | isMulhsuI4;
     final isMulASigned = isSmulh | isMulhsu | isSmulhI4 | isMulhsuI4;
     final isMulBSigned = isSmulh | isSmulhI4;
+    final isDiv = opQ.eq(Const(ParticleOpcodes.div, width: 8));
+    final isMod = opQ.eq(Const(ParticleOpcodes.mod, width: 8));
+    final isSdiv = opQ.eq(Const(ParticleOpcodes.sdiv, width: 8));
+    final isSmod = opQ.eq(Const(ParticleOpcodes.smod, width: 8));
+    final isDivI4 = opQ.eq(Const(ParticleOpcodes.divImm4, width: 8));
+    final isModI4 = opQ.eq(Const(ParticleOpcodes.modImm4, width: 8));
+    final isSdivI4 = opQ.eq(Const(ParticleOpcodes.sdivImm4, width: 8));
+    final isSmodI4 = opQ.eq(Const(ParticleOpcodes.smodImm4, width: 8));
+    final isDivAny = isDiv | isMod | isSdiv | isSmod | isDivI4 | isModI4 | isSdivI4 | isSmodI4;
+    final isDivImm4 = isDivI4 | isModI4 | isSdivI4 | isSmodI4;
+    final isDivSigned = isSdiv | isSmod | isSdivI4 | isSmodI4;
+    final isDivRem = isMod | isSmod | isModI4 | isSmodI4;
     final isFbra = opQ.eq(Const(ParticleOpcodes.fbraImm8, width: 8));
     final isBbra = opQ.eq(Const(ParticleOpcodes.bbraImm8, width: 8));
     final isFbraZR = opQ.eq(Const(ParticleOpcodes.fbraZR, width: 8));
@@ -228,8 +241,9 @@ class ParticleFastCore extends Module {
     final opB = mux<Logic>(useSub, ~rawB, rawB);
     final cin = useSub;
 
-    // Pre-registered operand/control FFs (captured during RF_B so ZERO
-    // opcode decode sits in front of opAQ/opBQ, KsSplit32Pipe, or nextPcQ!).
+    // Pre-registered operand/control FFs (captured during DECODE/RF_B so ZERO
+    // opcode decode sits in front of rawBQ, opAQ/opBQ, KsSplit32Pipe, or nextPcQ!).
+    final decUseImm4BQ = Logic(name: 'decUseImm4BQ');
     final useSubQ = Logic(name: 'useSubQ');
     final useImm4BQ = Logic(name: 'useImm4BQ');
     final swapForSubQ = Logic(name: 'swapForSubQ');
@@ -327,6 +341,12 @@ class ParticleFastCore extends Module {
     final mulHighQ = Logic(name: 'mulHighQ');
     final isMulQ = Logic(name: 'isMulQ');
     final mulWaitQ = Logic(name: 'mulWaitQ');
+    final divAQ = Logic(name: 'divAQ', width: 32);
+    final divBQ = Logic(name: 'divBQ', width: 32);
+    final divSignedQ = Logic(name: 'divSignedQ');
+    final divRemQ = Logic(name: 'divRemQ');
+    final isDivQ = Logic(name: 'isDivQ');
+    final divWaitQ = Logic(name: 'divWaitQ');
     final useKsQ = Logic(name: 'useKsQ');
     final isShiftQ = Logic(name: 'isShiftQ');
     final writesAnyQ = Logic(name: 'writesAnyQ');
@@ -379,6 +399,17 @@ class ParticleFastCore extends Module {
       a33: mulAQ,
       b33: mulBQ,
       wantHigh: mulHighQ,
+    );
+
+    // Iterative Kogge-Stone divider (pure-FF start/done handshake in WAIT_EX).
+    final divider = ParticleDivider(
+      clk: clk,
+      reset: reset,
+      start: stateQ.eq(Const(5, width: 3)) & isDivQ,
+      isSigned: divSignedQ,
+      dividend: divAQ,
+      divisor: divBQ,
+      fast: true,
     );
 
     final useKs = isAdd | isAddI4 | isSub | isSubI4 | isNeg;
@@ -541,6 +572,7 @@ class ParticleFastCore extends Module {
       opAQ: Const(0, width: 32),
       opBQ: Const(0, width: 32),
       cinQ: Const(0),
+      decUseImm4BQ: Const(0),
       useSubQ: Const(0),
       useImm4BQ: Const(0),
       swapForSubQ: Const(0),
@@ -589,6 +621,12 @@ class ParticleFastCore extends Module {
       mulHighQ: Const(0),
       isMulQ: Const(0),
       mulWaitQ: Const(0),
+      divAQ: Const(0, width: 32),
+      divBQ: Const(0, width: 32),
+      divSignedQ: Const(0),
+      divRemQ: Const(0),
+      isDivQ: Const(0),
+      divWaitQ: Const(0),
       useKsQ: Const(0),
       isShiftQ: Const(0),
       writesAnyQ: Const(0),
@@ -630,7 +668,9 @@ class ParticleFastCore extends Module {
             ]),
           ]),
           CaseItem(Const(2, width: 3), [
-            // DECODE: D1Decode captures hw0Q; if 2-word, fetch hw1 first.
+            // DECODE: D1Decode captures hw0Q; pre-register decUseImm4BQ to cut
+            // opQ off rawBQ; if 2-word, fetch hw1 first.
+            decUseImm4BQ < useImm4B,
             If(isTwoWordOp, then: [
               waitHw1Q < Const(1),
               stateQ < Const(0, width: 3),
@@ -669,7 +709,7 @@ class ParticleFastCore extends Module {
             ),
             shDataQ < mux<Logic>(shImm, rf.rDataB, rf.rDataA),
             simpleSelQ < simpleSel,
-            rawBQ < mux<Logic>(useImm4B, imm4Z, rf.rDataB),
+            rawBQ < mux<Logic>(decUseImm4BQ, imm4Z, rf.rDataB),
             imm4ZQ < imm4Z,
             imm8ZQ < imm8Z,
             imm4NegQ < imm4Neg,
@@ -679,6 +719,12 @@ class ParticleFastCore extends Module {
             mulBQ < mulB33,
             mulHighQ < isMulHigh,
             isMulQ < isMulAny,
+            // Particle divider: Rr / Rl (or Rr / imm4 for *.I4).
+            divAQ < rf.rDataB,
+            divBQ < mux<Logic>(isDivImm4, imm4Z, rf.rDataA),
+            divSignedQ < isDivSigned,
+            divRemQ < isDivRem,
+            isDivQ < isDivAny,
             useKsQ < useKs,
             isShiftQ < isShiftAny,
             useSubQ < useSub,
@@ -690,7 +736,7 @@ class ParticleFastCore extends Module {
             isMemLdQ < isMemLd,
             isMemStQ < isMemSt,
             memSizeQ < memSize,
-            writesAnyQ < (useKs | isShiftAny | isMulAny | isCmpAny | isMemLd | isMiscUnary | simpleWrites),
+            writesAnyQ < (useKs | isShiftAny | isMulAny | isDivAny | isCmpAny | isMemLd | isMiscUnary | simpleWrites),
             dstRegQ < dstReg,
             isHaltQ < isHalt,
             stateQ < Const(5, width: 3),
@@ -705,6 +751,7 @@ class ParticleFastCore extends Module {
             miscResQ < miscOut,
             nextPcQ < mux<Logic>(isJmpQ, regBQ, mux<Logic>(isTwoWordQ, pcPlus4, pcPlus2)),
             mulWaitQ < isMulQ,
+            divWaitQ < isDivQ,
             memWaitQ < isMemQ,
             memIssuedQ < isMemQ,
             If(isMemQ, then: [
@@ -718,7 +765,7 @@ class ParticleFastCore extends Module {
             stateQ < Const(6, width: 3),
           ]),
           CaseItem(Const(6, width: 3), [
-            // WAIT_EX: wait for MulSplit64, dmem return, or 2-cycle KS/Shift.
+            // WAIT_EX: wait for MulSplit64, ParticleDivider, dmem, or 2-cycle KS/Shift.
             If(mulWaitQ, then: [
               If(mul.done, then: [
                 mulWaitQ < Const(0),
@@ -726,21 +773,29 @@ class ParticleFastCore extends Module {
                 stateQ < Const(7, width: 3),
               ]),
             ], orElse: [
-              If(memWaitQ, then: [
-                If(isMemStQ | dValid, then: [
-                  memWaitQ < Const(0),
-                  memIssuedQ < Const(0),
-                  If(isMemLdQ, then: [
-                    memDataQ < ldExtracted,
-                  ]),
+              If(divWaitQ, then: [
+                If(divider.done, then: [
+                  divWaitQ < Const(0),
+                  resQ < mux<Logic>(divRemQ, divider.remainder, divider.quotient),
                   stateQ < Const(7, width: 3),
                 ]),
               ], orElse: [
-                If(waitExQ, then: [
-                  waitExQ < Const(0),
-                  stateQ < Const(7, width: 3),
+                If(memWaitQ, then: [
+                  If(isMemStQ | dValid, then: [
+                    memWaitQ < Const(0),
+                    memIssuedQ < Const(0),
+                    If(isMemLdQ, then: [
+                      memDataQ < ldExtracted,
+                    ]),
+                    stateQ < Const(7, width: 3),
+                  ]),
                 ], orElse: [
-                  waitExQ < Const(1),
+                  If(waitExQ, then: [
+                    waitExQ < Const(0),
+                    stateQ < Const(7, width: 3),
+                  ], orElse: [
+                    waitExQ < Const(1),
+                  ]),
                 ]),
               ]),
             ]),
