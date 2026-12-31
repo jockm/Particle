@@ -32,3 +32,22 @@ void teardown() {
     steps.add(9);
     squares.destroyArray();
 }
+
+// A type that is part of another one, by its name without the package's
+// (test_package_parts)
+pub type Named {
+    pub string name[];
+}
+
+pub void Named.destroy() {
+    if (this.name.exists()) this.name.destroy();
+    steps.add(3);
+}
+
+pub type Row {
+    pub u32 count;
+    Named;
+}
+
+pub void Row.destroy() { this.Named.destroy(); }
+pub u32 Row.letters() { return this.Named.name.len; }

@@ -99,9 +99,9 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] The documents' check at the end of phase 7 (PM-761; 31 Dec 2026).
   - [x] Phase 7b, AT 7.3: texts with values, `$"x={x:8}"`, and the chain `fmt.to(w).put(...)` (AT-785 to AT-788); tested on the Mac (31 Dec 2026).
   - [ ] Phase 8: `psim`, in four steps, each checked against the Dart one.
-    - [ ] (ACTIVE.md) AT 8.1 One core: every instruction, the FPU, and the command's options for one program.
-    - [ ] AT 8.2 Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats` and `--core-idle`.
-    - [ ] AT 8.3 The computer's side: raw keys (`os.consoleMode`), the UDP and frame devices. Then the ParticleMan tests run in it too.
+    - [x] AT 8.1 One core: every instruction, the FPU, and the command's options for one program; tested on the Mac (31 Dec 2026).
+    - [x] AT 8.2 Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats` and `--core-idle`; tested on the Mac (31 Dec 2026).
+    - [ ] (ACTIVE.md) AT 8.3 The computer's side: raw keys (`os.consoleMode`), the UDP and frame devices. Then the ParticleMan tests run in it too.
     - [ ] AT 8.4 The debugger, p4db.
     - [ ] The documents' check at the end of phase 8 (PM-761).
   - [ ] Phases 9 and 10: `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).

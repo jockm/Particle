@@ -758,8 +758,8 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
       if (!identical(_asSource(right), right)) cur = _ev(right, cur);
       _valueUse(name, cur);
       // A whole variable (a global), a reference field or an element of an
-      // array of references takes it over
-      if (left is VarAccessNode || g._refField(left) != null || g._isRefElement(left)) {
+      // array of references takes it over. A string stored in place only gets a copy
+      if (!_copiesInto(left) && (left is VarAccessNode || g._refField(left) != null || g._isRefElement(left))) {
         cur = cur.withState(name, _refMoved);
       }
     } else {
@@ -767,6 +767,12 @@ class _RefAnalysis extends FlowAnalysis<_RefFacts> {
     }
     return _lvalue(left, cur);
   }
+
+  /// Whether a string given to [target] is copied: a buffer, or a
+  /// `string out[]` parameter, which is the caller's.
+  bool _copiesInto(AstNode target) =>
+      _isBuffer(target) ||
+      target is VarAccessNode && params.contains(target.name) && g._kindOf(target) == _Kind.string;
 
   /// The parts of an assignment target that are evaluated: the record whose
   /// field is written and the array and index of an element.

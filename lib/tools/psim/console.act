@@ -1,0 +1,65 @@
+package psim;
+
+// The console's input: what is typed, or comes from a file or a pipe, goes into
+// channel 0 of one core. From a terminal each key goes in as it is typed, and
+// isn't shown: the core writes what it wants shown. Enter is a new line (10).
+// Ctrl-C stops psim. With passKeys it goes to the core like the other keys,
+// Ctrl-\ and Ctrl-Z, and Ctrl-] stops psim.
+
+import "github.com/jockm/Particle/lib/std/os";
+
+const u32 StopKey = 3;                  // Ctrl-C
+const u32 OtherStopKey = 29;            // Ctrl-]
+
+pub type Console {
+    u32 core;                           // The place of the core that gets it
+    pub bool passKeys;
+    bool isTerminal;
+    bool ended;                         // Nothing comes any more
+    pub bool stopped;                       // By a key
+    u8 bytes[1024];                     // What has come and isn't in the channel yet
+    u32 at;
+    u32 end;
+}
+
+void Console.open() {
+    (_, Err e) = os.consoleMode(os.ConsoleRaw);
+    this.isTerminal = e.ok();
+}
+
+void Console.close() {
+    if (this.isTerminal) (_, _) = os.consoleMode(os.ConsoleNormal);
+    this.isTerminal = false;
+}
+
+bool Console.hasPending() { return this.at != this.end; }
+
+// Takes what has come, and waits for it at most so many milliseconds.
+void Console.look(u32 milliseconds) {
+    if (this.ended || this.hasPending()) return;
+    os.File input = os.std(os.StdIn);
+    (u32 n, Err e) = input.readWithin(this.bytes, milliseconds);
+    input.destroy();
+    if (e.is(os.TimedOut)) return;
+    this.at = 0;
+    this.end = 0;
+    if (e.failed() || n == 0) {
+        this.ended = true;
+        return;
+    }
+    if (this.isTerminal) {
+        for (u32 i : 0..n) {
+            if (this.bytes[i] == StopKey && !this.passKeys || this.bytes[i] == OtherStopKey && this.passKeys) this.stopped = true;
+            if (this.bytes[i] == 13) this.bytes[i] = 10;
+        }
+    }
+    this.end = n;
+}
+
+// Puts what has come into the channel, as far as there is room.
+void Console.deliver(Machine m) {
+    while (this.at != this.end && m.cores[this.core].queues[0].count < QueueSize) {
+        m.cores[this.core].queues[0].add(this.bytes[this.at]);
+        this.at++;
+    }
+}

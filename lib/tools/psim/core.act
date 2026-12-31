@@ -6,10 +6,11 @@ package psim;
 //
 // Each step runs one instruction, or one cycle of an instruction that waits.
 // R0 is an ordinary element of r that is made 0 again after every instruction.
-// Memory is an array of words, and what is outside it comes round again.
+// Memory is an array of words, and what is outside it comes round again. What
+// goes out of the core, to other cores and devices, goes through the machine
+// (machine.act).
 
 import "github.com/jockm/Particle/lib/std/fmt";
-import "github.com/jockm/Particle/lib/std/io";
 
 const u32 TrapBase = 0x100;             // Where the traps go: 16 bytes for each
 const u32 TrapSize = 16;
@@ -19,9 +20,11 @@ const u32 Link = 14;                    // The register that a trap leaves its a
 
 // The network interface's registers, in memory
 const u32 Registers = 0xFFFFFF00;
+const u32 NetworkFlush = 0xFFFFFF00;
 const u32 MboxValue = 0xFFFFFF04;
 const u32 MboxSource = 0xFFFFFF08;
 const u32 NetworkConfig = 0xFFFFFF0C;
+const u32 NetworkReset = 0xFFFFFF10;
 
 // CPUINFO
 const u32 Magic = 0x54524150;           // "PART", the P in the low byte
@@ -53,6 +56,12 @@ const u32 NoCode = 0xFFFFFFFF;
 pub const u32 Channels = 4;
 const u32 QueueSize = 256;
 
+// The MBOXes that wait for a core, and the core number that means all of them
+const u32 MboxDepth = 4;
+pub const u32 Everyone = 0xFF;
+
+const u32 Nothing = 0xFFFFFFFF;         // No core, or no channel
+
 /// The words in a channel, in the order they came.
 pub type Queue {
     u32 words[QueueSize];
@@ -65,11 +74,36 @@ void Queue.add(u32 word) {
     this.count++;
 }
 
+void Queue.clear() {
+    this.first = 0;
+    this.count = 0;
+}
+
 u32 Queue.take() {
     u32 word = this.words[this.first];
     this.first = (this.first + 1) % QueueSize;
     this.count--;
     return word;
+}
+
+/// An MBOX on its way to be taken.
+pub type Mbox {
+    u32 vector;
+    u32 value;
+    u32 source;
+}
+
+/// What a core started from, for a reset.
+pub type Boot {
+    u8 image[];
+    u32 address;
+    u32 r[16];
+}
+
+/// The instructions from start up to end, which count as idle.
+pub type Range {
+    u32 start;
+    u32 end;
 }
 
 pub type Core {
@@ -81,16 +115,32 @@ pub type Core {
     u32 epc;                            // Where RETI returns
     bool masked;                        // No MBOX is taken
 
+    pub string name[];
+    string label[];                     // What its messages start with: "name: ", or "" for a core alone
+    u32 index;                          // Its place in the machine
+    Boot boot;
+
     u32 memory[];
     pub u32 memorySize;                 // In bytes, a power of two
     u32 mask;
     bool gone[256];                     // The instructions of what is left out
+    u8 shared[];                        // Memory of all the cores, at sharedBase; not the core's own
+    u32 sharedBase;
+    u32 sharedSize;
+    u32 special;                        // From here on an address may not be in memory
 
     pub u64 cycles;
     pub u64 stalls;                     // Those spent waiting
+    pub u64 idles;                      // And those in the ranges of idle
+    Range idle[];
+    u32 stops[];                        // Where the machine tells about its cores' cycles
+    bool watched;                       // There are some of either
     pub bool halted;
     pub u32 code;                       // Why it halted, as an exit status
     bool stalled;
+    bool reading;                       // It waits for a word in the channel waitsOn
+    bool waiting;                       // It is at a WAIT
+    u32 waitsOn;                        // Nothing when it waits for no channel
     bool trapped;                       // The instruction took a trap, which gave the next pc
 
     /// What it has (Multiplier + ...), and what CPUINFO says of it.
@@ -103,13 +153,34 @@ pub type Core {
     pub bool trap15ToVector;
 
     Queue queues[Channels];
-    ref io.BufWriter out;               // The console and what psim says; not the core's own
+    // Where each channel's words go: into a channel of a core (Nothing: its own)
+    u32 toCore[Channels];
+    u32 toChannel[Channels];
+    // The device that takes them, and the one that FIFO.STAT asks: its place in
+    // the machine's devices and 1, or 0
+    u32 device[Channels];
+    u32 statusDevice[Channels];
+
+    bool hasInput;                      // The console's input goes into its channel 0
+    u32 mboxTarget;                     // The core that MBOX goes to when it names none
+    Mbox mboxes[MboxDepth];
+    u32 mboxCount;
+    Mbox broadcast;                     // One more, that went to every core
+    bool hasBroadcast;
+    u32 mboxValue;                      // Of the last that was taken
+    u32 mboxSource;
+
     u32 profile[];                      // The cycles at each halfword, when they are asked for
 }
 
 pub void Core.destroy() {
     if (this.memory.exists()) this.memory.destroyArray();
     if (this.profile.exists()) this.profile.destroyArray();
+    if (this.name.exists()) this.name.destroy();
+    if (this.label.exists()) this.label.destroy();
+    if (this.boot.image.exists()) this.boot.image.destroyArray();
+    if (this.idle.exists()) this.idle.destroyArray();
+    if (this.stops.exists()) this.stops.destroyArray();
 }
 
 /// Makes it ready to be loaded: its memory, and what it lacks.
@@ -118,9 +189,68 @@ void Core.start(u32 memorySize, u32 has) {
     this.memorySize = memorySize;
     this.mask = memorySize - 1;
     this.has = has;
-    this.pc = TrapBase;
+    this.special = Registers;
     this.code = NoCode;
+    this.mboxTarget = Nothing;
+    for (u32 i : 0..Channels) this.toCore[i] = Nothing;
+    this.reset();
     for (u32 opcode : 0..256) this.gone[opcode] = isLeftOut(opcode, has);
+}
+
+// Everything but its memory and where its channels go, as at the start.
+void Core.reset() {
+    for (u32 i : 0..16) {
+        this.r[i] = 0;
+        this.shadow[i] = 0;
+        this.fpu.f[i] = 0;
+    }
+    this.fpu.csr = 0;
+    this.pc = TrapBase;
+    this.epc = 0;
+    this.masked = false;
+    this.cycles = 0;
+    this.stalls = 0;
+    this.idles = 0;
+    this.halted = false;
+    this.code = NoCode;
+    this.goOn();
+    this.mboxCount = 0;
+    this.hasBroadcast = false;
+    this.mboxValue = 0;
+    this.mboxSource = 0;
+    for (u32 i : 0..Channels) this.queues[i].clear();
+}
+
+// Loads its program again and starts it.
+void Core.restart() {
+    for (u32 i : 0..this.memory.len) this.memory[i] = 0;
+    if (this.boot.image.exists()) this.load(this.boot.image, this.boot.address);
+    this.reset();
+    for (u32 i : 0..16) this.r[i] = this.boot.r[i];
+}
+
+// Memory that it shares with the other cores, as they all see it.
+void Core.share(u32 base, u32 size) {
+    this.sharedBase = base;
+    this.sharedSize = size;
+    if (base < this.special) this.special = base;
+}
+
+/// Tells about all cores' cycles whenever this one comes to an address.
+pub void Core.stopAt(u32 address) {
+    if (!this.stops.exists()) this.stops = u32.createArray(0);
+    this.stops.resize(this.stops.len + 1);
+    this.stops[this.stops.len - 1] = address;
+    this.watched = true;
+}
+
+/// Counts the instructions from start up to end as idle.
+pub void Core.countIdle(u32 start, u32 end) {
+    if (!this.idle.exists()) this.idle = Range.createArray(0);
+    this.idle.resize(this.idle.len + 1);
+    this.idle[this.idle.len - 1].start = start;
+    this.idle[this.idle.len - 1].end = end;
+    this.watched = true;
 }
 
 /// Counts the cycles spent at each instruction from now on.
@@ -150,33 +280,59 @@ bool isLeftOut(u32 opcode, u32 has) {
 
 inline u32 Core.word(u32 address) { return this.memory[(address & this.mask) >> 2]; }
 
-pub u32 Core.read8(u32 address) { return this.word(address) >> (address & 3) * 8 & 0xFF; }
+// Whether the address is in the memory that the cores share.
+inline bool Core.isShared(u32 address) { return address - this.sharedBase < this.sharedSize; }
+
+pub u32 Core.read8(u32 address) {
+    if (address >= this.special && this.isShared(address)) return this.shared[address - this.sharedBase];
+    return this.word(address) >> (address & 3) * 8 & 0xFF;
+}
 
 // The two below are for an even address, and one of a whole word.
-u32 Core.read16(u32 address) { return this.word(address) >> (address & 2) * 8 & 0xFFFF; }
+u32 Core.read16(u32 address) {
+    if (address >= this.special && this.isShared(address)) return this.read8(address) | this.read8(address + 1) << 8;
+    return this.word(address) >> (address & 2) * 8 & 0xFFFF;
+}
 
 u32 Core.read32(u32 address) {
-    if (address >= Registers) {
-        // An MBOX's value and its sender: none came
-        if (address == MboxValue || address == MboxSource) return 0;
+    if (address >= this.special) {
+        if (address == MboxValue) return this.mboxValue;
+        if (address == MboxSource) return this.mboxSource;
+        if (this.isShared(address)) return this.read16(address) | this.read16(address + 2) << 16;
     }
     return this.word(address);
 }
 
 pub void Core.write8(u32 address, u32 value) {
+    if (address >= this.special && this.isShared(address)) {
+        this.shared[address - this.sharedBase] = value;
+        return;
+    }
     u32 at = (address & this.mask) >> 2;
     u32 shift = (address & 3) * 8;
     this.memory[at] = this.memory[at] & ~(0xFF << shift) | (value & 0xFF) << shift;
 }
 
 void Core.write16(u32 address, u32 value) {
+    if (address >= this.special && this.isShared(address)) {
+        this.write8(address, value);
+        this.write8(address + 1, value >> 8);
+        return;
+    }
     u32 at = (address & this.mask) >> 2;
     u32 shift = (address & 2) * 8;
     this.memory[at] = this.memory[at] & ~(0xFFFF << shift) | (value & 0xFFFF) << shift;
 }
 
-void Core.write32(u32 address, u32 value) {
-    if (address == NetworkConfig) return;       // It has no network
+void Core.write32(Machine m, u32 address, u32 value) {
+    if (address >= this.special) {
+        if (m.writeRegister(this, address, value)) return;
+        if (this.isShared(address)) {
+            this.write16(address, value);
+            this.write16(address + 2, value >> 16);
+            return;
+        }
+    }
     this.memory[(address & this.mask) >> 2] = value;
 }
 
@@ -196,13 +352,13 @@ void Core.trap(u32 number, u32 back) {
 }
 
 // The instruction TRAP: 0 and 15 end the run, unless they are asked not to.
-void Core.trapInstruction(u32 number, u32 back) {
+void Core.trapInstruction(Machine m, u32 number, u32 back) {
     if (number == 0 && this.exitOnReset) {
         this.r[Link] = back;
-        this.out.put($"\n[SIM] Reset Trap 0 triggered at PC: 0x{back:X8} (R1=0x{this.r[1]:X8}, Cycles={this.cycles})\n");
+        m.out.put($"\n[SIM] {this.label}Reset Trap 0 triggered at PC: 0x{back:X8} (R1=0x{this.r[1]:X8}, Cycles={this.cycles})\n");
     } else if (number == 15 && !this.trap15ToVector) {
         this.r[Link] = back;
-        this.out.put($"\n[SIM] Out-of-Bounds / Sentinel Trap 15 triggered at PC: 0x{back:X8} (Cycles={this.cycles})\n");
+        m.out.put($"\n[SIM] {this.label}Out-of-Bounds / Sentinel Trap 15 triggered at PC: 0x{back:X8} (Cycles={this.cycles})\n");
     } else {
         this.trap(number, back);
         return;
@@ -263,31 +419,112 @@ inline s32 signed16(u32 v) { return s32(v << 16) >> 16; }
 
 inline u32 highHalf(u64 product) { return u32(product >> 32); }
 
-// Runs the core until it halts, or has done limit cycles.
-pub void Core.run(u64 limit) {
+// Whether an MBOX waits, and whether it is taken now.
+inline bool Core.hasMbox() { return this.mboxCount != 0 || this.hasBroadcast; }
+bool Core.takesMbox() { return this.hasMbox() && !this.masked; }
+
+// An MBOX comes: false when there is no room, and the sender tries again.
+bool Core.accept(u32 vector, u32 value, u32 source) {
+    if (this.has & MboxReceive == 0) return true;
+    if (this.mboxCount == MboxDepth) return false;
+    this.mboxes[this.mboxCount].vector = vector & 15;
+    this.mboxes[this.mboxCount].value = value;
+    this.mboxes[this.mboxCount].source = source;
+    this.mboxCount++;
+    return true;
+}
+
+// One for every core comes. When the last one is still there, it is lost.
+void Core.acceptBroadcast(u32 vector, u32 value, u32 source) {
+    if (this.has & MboxReceive == 0 || this.hasBroadcast) return;
+    this.broadcast.vector = vector & 15;
+    this.broadcast.value = value;
+    this.broadcast.source = source;
+    this.hasBroadcast = true;
+}
+
+// Takes the trap of the next MBOX: an instruction that waits is left, and runs
+// again after RETI. But a WAIT is done.
+void Core.takeMbox() {
+    Mbox next;
+    if (this.mboxCount != 0) {
+        next.copyFrom(this.mboxes[0]);
+        this.mboxCount--;
+        for (u32 i : 0..this.mboxCount) this.mboxes[i].copyFrom(this.mboxes[i + 1]);
+    } else {
+        next.copyFrom(this.broadcast);
+        this.hasBroadcast = false;
+    }
+    this.goOn();
+    this.mboxValue = next.value;
+    this.mboxSource = next.source;
+    this.epc = this.pc;
+    if (this.pc & 1 != 0) {
+        // The misaligned pc comes first
+        this.r[Link] = this.pc;
+        this.epc = TrapBase + Misaligned * TrapSize;
+    } else if (this.has & WaitHalt != 0 && this.read16(this.pc) >> 8 == 0xEA) this.epc += 2;
+    this.masked = true;
+    this.pc = TrapBase + next.vector * TrapSize;
+    this.cycles++;
+}
+
+// Runs a core that is alone, until it halts or has done limit cycles.
+void Core.run(Machine m, u64 limit) {
     while (!this.halted && this.cycles < limit) {
-        this.step();
-        if (this.stalled) this.waitOn(limit);
+        this.step(m);
+        if (this.stalled) {
+            // Nothing can come that it waits for
+            u64 left = limit - this.cycles;
+            this.cycles = limit;
+            this.stalls += left;
+            if (this.profile.exists()) this.profile[this.pc >> 1] += u32(left);
+        }
     }
 }
 
-// Alone, a core that waits waits for ever: nothing can come.
-void Core.waitOn(u64 limit) {
-    u64 left = limit - this.cycles;
-    this.cycles = limit;
-    this.stalls += left;
-    if (this.profile.exists()) this.profile[this.pc >> 1] += u32(left);
-}
-
 // Notes a cycle in which the instruction couldn't go on.
-void Core.wait() {
+void Core.wait(u32 channel) {
     this.stalled = true;
+    this.waitsOn = channel;
     this.stalls++;
     this.cycles++;
 }
 
+// It waits no longer.
+void Core.goOn() {
+    this.stalled = false;
+    this.reading = false;
+    this.waiting = false;
+}
+
+// Whether what it waits for hasn't come, so that it needn't try again.
+bool Core.stillWaits() {
+    if (this.reading) return this.queues[this.waitsOn].count == 0;
+    return this.waiting && !this.hasMbox();
+}
+
+// Counts an idle instruction, and tells about the cycles at a stop.
+void Core.watch(Machine m) {
+    if (this.stops.exists()) {
+        for (u32 at : this.stops) {
+            if (at == this.pc) {
+                m.tellCycles(this);
+                break;
+            }
+        }
+    }
+    if (!this.idle.exists()) return;
+    for (u32 i : 0..this.idle.len) {
+        if (this.pc >= this.idle[i].start && this.pc < this.idle[i].end) {
+            this.idles++;
+            return;
+        }
+    }
+}
+
 /// Runs one instruction.
-pub void Core.step() {
+void Core.step(Machine m) {
     u32 pc = this.pc;
     if (pc >= this.memorySize) {
         this.halted = true;
@@ -295,14 +532,27 @@ pub void Core.step() {
         return;
     }
     if (this.profile.exists()) this.profile[pc >> 1]++;
-    this.stalled = false;
+    if (this.takesMbox()) {
+        this.takeMbox();
+        return;
+    }
+    if (this.stalled) {
+        if (this.stillWaits()) {
+            this.stalls++;
+            this.cycles++;
+            return;
+        }
+        this.goOn();
+    } else if (this.watched) this.watch(m);
     if (pc & 1 != 0) {
         this.trap(Misaligned, pc);
         this.trapped = false;
         this.cycles++;
         return;
     }
-    u32 code = this.read16(pc);
+    u32 code = 0;
+    if (pc < this.special) code = this.memory[pc >> 2] >> (pc & 2) * 8 & 0xFFFF;
+    else code = this.read16(pc);
     u32 opcode = code >> 8;
     u32 a = code >> 4 & 15;             // Its registers, or a small number in place of b
     u32 b = code & 15;
@@ -355,7 +605,7 @@ pub void Core.step() {
         case 0x35: {
             u32 at = this.r[a];
             if (at & 3 != 0) this.trap(Misaligned, pc);
-            else this.write32(at, this.r[b]);
+            else this.write32(m, at, this.r[b]);
         }
         case 0x31: case 0x32: case 0x33: case 0x34: {
             if (this.r[b] & 3 != 0) this.trap(Misaligned, pc);
@@ -365,7 +615,7 @@ pub void Core.step() {
             if (this.r[a] & 3 != 0) this.trap(Misaligned, pc);
             else {
                 u32 at = this.pointer(a, (opcode & 15) - 5, 4);
-                this.write32(at, this.r[b]);
+                this.write32(m, at, this.r[b]);
             }
         }
 
@@ -435,7 +685,7 @@ pub void Core.step() {
             if (at & 3 != 0) this.trap(Misaligned, pc);
             else {
                 u32 old = this.read32(at);
-                this.write32(at, this.r[b]);
+                this.write32(m, at, this.r[b]);
                 this.r[b] = old;
             }
         }
@@ -479,8 +729,8 @@ pub void Core.step() {
             this.r[b] = next;
             next = to;
         }
-        case 0xA2: this.trapInstruction(this.r[a] & 15, next);
-        case 0xA3: this.trapInstruction(b, next);
+        case 0xA2: this.trapInstruction(m, this.r[a] & 15, next);
+        case 0xA3: this.trapInstruction(m, b, next);
         case 0xA4: next = pc + this.r[a] * 2;
 
         // Branches, forward and back: when a register is 0, negative, or
@@ -531,30 +781,45 @@ pub void Core.step() {
         case 0xE0: {
             u32 channel = this.r[b] % Channels;
             if (this.queues[channel].count == 0) {
-                this.wait();
+                this.reading = true;
+                this.wait(channel);
                 return;
             }
-            this.r[a] = this.queues[channel].take();
+            this.r[a] = m.receive(this, channel);
         }
         case 0xE1: {
             u32 channel = this.r[b] % Channels;
-            if (channel == 0) this.out.putByte(this.r[a]);
-            _ = this.send(channel, this.r[a]);
+            if (m.isFull(this, channel)) {
+                this.wait(channel);
+                return;
+            }
+            bool shown = channel == 0 && m.isConsole(this);
+            if (shown) m.out.putByte(this.r[a]);
+            // Without input, the core can read what it wrote
+            if (!shown || !this.hasInput) _ = m.send(this, channel, this.r[a]);
         }
-        case 0xE4: {
-            u32 count = this.queues[this.r[b] % Channels].count;
-            this.r[a] = count << 8 | u32(count == QueueSize) << 1 | u32(count == 0);
-        }
+        case 0xE4: this.r[a] = m.status(this, this.r[b] % Channels);
         case 0xE6: {
             u32 channel = this.r[b] % Channels;
             bool some = this.queues[channel].count != 0;
-            if (some) this.r[a] = this.queues[channel].take();
+            if (some) this.r[a] = m.receive(this, channel);
             this.r[14] = u32(some);
         }
-        case 0xE7: this.r[14] = u32(this.send(this.r[b] % Channels, this.r[a]));
+        case 0xE7: this.r[14] = u32(m.send(this, this.r[b] % Channels, this.r[a]));
 
-        // MBOX: alone, there is no core that takes one
-        case 0xE2: case 0xE5: break;
+        // MBOX: to the target of this core, or to the one in a register
+        case 0xE2: case 0xE5: {
+            u32 target = this.mboxTarget;
+            u32 vector = b;
+            if (opcode == 0xE2) {
+                target = this.r[b] & 0xFF;
+                vector = this.r[b] >> 8 & 15;
+            }
+            if (!m.sendMbox(this, target, vector, this.r[a])) {
+                this.wait(Nothing);
+                return;
+            }
+        }
         case 0xE3: {
             next = this.epc;
             this.masked = false;
@@ -562,11 +827,14 @@ pub void Core.step() {
         case 0xE8: this.masked = false;
         case 0xE9: this.masked = true;
         case 0xEA: {
-            this.wait();
-            return;
+            if (!this.hasMbox()) {
+                this.waiting = true;
+                this.wait(Nothing);
+                return;
+            }
         }
         case 0xEB: {
-            this.out.put($"\n[SIM] HALT at PC: 0x{pc:X8} (Cycles={this.cycles})\n");
+            m.out.put($"\n[SIM] {this.label}HALT at PC: 0x{pc:X8} (Cycles={this.cycles})\n");
             this.halted = true;
             this.code = 0;
             this.cycles++;
@@ -579,7 +847,7 @@ pub void Core.step() {
             next += 2;
             // Its extensions; there is one, the FPU32
             if (how >> 13 != 0 || this.has & Fpu32 == 0) this.trap(Undefined, pc);
-            else this.runFpu(how, a, b, pc);
+            else this.runFpu(m, how, a, b, pc);
         }
         default: this.trap(Undefined, pc);
     }
@@ -627,17 +895,10 @@ void Core.exchange(u32 from, u32 to) {
     }
 }
 
-// Puts a word into a channel; false when it is full, and the word is lost.
-bool Core.send(u32 channel, u32 word) {
-    if (this.queues[channel].count == QueueSize) return false;
-    this.queues[channel].add(word);
-    return true;
-}
-
 // ----------------------------------------------------------------- the FPU
 
 // Runs an instruction of the FPU32: how is its second word.
-void Core.runFpu(u32 how, u32 d, u32 s, u32 pc) {
+void Core.runFpu(Machine m, u32 how, u32 d, u32 s, u32 pc) {
     u32 what = how >> 8 & 31;
     u32 t = how >> 4 & 15;
     u32 a = this.fpu.f[s];
@@ -648,7 +909,7 @@ void Core.runFpu(u32 how, u32 d, u32 s, u32 pc) {
         u32 at = this.r[s] + u32(signed8(how)) * 4;
         if (at & 3 != 0) this.trap(Misaligned, pc);
         else if (what == 0x18) this.fpu.f[d] = this.read32(at);
-        else this.write32(at, this.fpu.f[d]);
+        else this.write32(m, at, this.fpu.f[d]);
         return;
     }
     u32 field = how & 15;

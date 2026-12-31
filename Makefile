@@ -29,7 +29,10 @@ LLBUILD      := ./llbuild
 # Simulator Selection
 # ------------------------------------------------------------------------------
 # Compiled Dart simulator (build it with 'make psim')
-PSIM         := build/tools/psim$(EXEEXT)
+PSIM_DART    := build/tools/psim$(EXEEXT)
+# The simulator that the tests use. The one in Action does the same, faster:
+#   make test-particleman PSIM=build/action_tools/psim
+PSIM         := $(PSIM_DART)
 
 ROHD_DIR     := hdl/particle
 PARCORE_DIR  := hdl/parcore
@@ -1333,10 +1336,10 @@ clean:
 	@rm -rf $(PARCORE_DIR)/.dart_tool $(PARCORE_DIR)/parcore_top.sv $(PARCORE_DIR)/*.synth.json $(PARCORE_DIR)/*.bit
 	@$(DOT_CLEAN_CMD)
 
-psim: $(PSIM)
+psim: $(PSIM_DART)
 	@$(DOT_CLEAN_CMD)
 
-$(PSIM): apps/tools/psim/bin/main.dart $(wildcard apps/tools/psim/lib/*.dart) | $(TOOL_BIN_DIR)
+$(PSIM_DART): apps/tools/psim/bin/main.dart $(wildcard apps/tools/psim/lib/*.dart) | $(TOOL_BIN_DIR)
 	@echo "==> Compiling psim..."
 	@$(DART) compile exe apps/tools/psim/bin/main.dart -o $@
 

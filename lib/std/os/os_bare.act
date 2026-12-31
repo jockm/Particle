@@ -32,6 +32,26 @@ pub (u32, Err) File.read(u8 buf[]) {
     return (n, Err.none);
 }
 
+/// As read, but without waiting: the error is a TimedOut when nothing is there.
+/// There is no clock here, so milliseconds changes nothing.
+pub (u32, Err) File.readWithin(u8 buf[], u32 milliseconds) {
+    if (this.handle != StdIn) return (0, BadArgument.make());
+    u32 n = 0;
+    u32 next = 0;
+    while (n < buf.len && tryReadFifo(Console, next) == 1) {
+        buf[n] = u8(next);
+        n += 1;
+    }
+    if (n == 0 && buf.len != 0) return (0, TimedOut.make());
+    return (n, Err.none);
+}
+
+/// How the console gives its keys: here always as they come.
+pub (u32, Err) consoleMode(u32 mode) {
+    if (mode == ConsoleRaw) return (ConsoleRaw, Err.none);
+    return (0, unsupported());
+}
+
 /// Writes at most buf.len bytes, and gives how many it wrote. io.writeAll
 /// writes them all.
 pub (u32, Err) File.write(u8 buf[]) {

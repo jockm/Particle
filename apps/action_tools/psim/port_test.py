@@ -6,23 +6,31 @@
 
 Both must say the same, with the same exit status, the same count of cycles
 and the same profile (the cycles spent at each instruction), for the compiler's
-test programs, the benchmarks, the core's ISA tests, and made-up programs
-(made_up.py), which write all that the core holds. The first form runs both on
+test programs, the benchmarks, the core's ISA tests, the cluster files here, and
+made-up programs and clusters (made_up.py), which write all that a core holds. The first form runs both on
 this computer (make test-port-psim). The second runs the Action one under
 ParticleMan, itself in the Dart psim, on fewer programs
 (make test-port-psim-particleman).
 
-One thing is different, and right in the Action one: a byte from 128 on that a
-program writes to the console. The Dart one writes it as UTF-8, in two bytes.
+Three things are different: a byte from 128 on that a program writes to the
+console, which the Dart one writes as UTF-8, in two bytes; the reason why a file
+isn't JSON; and a ring that lost a credit, where the Dart one ends with an
+exception, and the Action one with a message and status 16.
 
 Run it in the project's folder. Standard library only. Exit status 0 when all
 is the same.
 """
 
+import fcntl
+import json
+import os
+import pty
 import re
+import select
 import shutil
 import subprocess
 import sys
+import termios
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -35,6 +43,8 @@ from porting import compiled, difference, report  # noqa: E402
 
 PROGRAMS = 1500                 # Made up, of all instructions
 ARITHMETIC = 150                # And of the FPU's: 300 in each
+CLUSTERS = 500
+CRASHED = b"255"                # The Dart one's status after an exception
 CYCLES = "3000000"              # A program that needs more is stopped there, by both
 WORKER_CYCLES = 60000           # Under ParticleMan, which is a psim in a psim
 ISA_TESTS = Path("hdl/particle/test/isa")
@@ -84,6 +94,90 @@ def made(folder, programs, arithmetic):
     return calls
 
 
+def cluster_calls(pasm, compiler, work):
+    """The cluster files here, with programs from work, and those made up."""
+    programs = work / "cluster_programs"
+    sources = sorted(p for p in Path("apps/asm/cluster").glob("*.asm") if not p.name.startswith("._"))
+    acts = work / "csp"
+    acts.mkdir(parents=True)
+    for p in sorted(Path("apps/act/csp").glob("[!.]*.act")):
+        subprocess.run([compiler, str(p), "-o", str(acts / f"{p.stem}.asm")], capture_output=True, check=False)
+        sources.append(acts / f"{p.stem}.asm")
+    assembled(pasm, sources, programs)
+    calls = []
+    for p in sorted([*Path("apps/asm/cluster").glob("[!.]*.json"), *Path("apps/act/csp").glob("[!.]*.json")]):
+        file = json.loads(p.read_text())
+        for core in file["cores"]:
+            core["binary"] = Path(core["binary"]).name
+        (programs / p.name).write_text(json.dumps(file))
+        calls.append(["-C", str(programs / p.name), "--max-cycles", "1000000"])
+    if len(calls) < 16:
+        print(f"[FAIL] only {len(calls)} cluster files")
+        return None
+    return calls
+
+
+def made_clusters(folder, numbers):
+    """Made-up clusters, each with a core whose cycles are counted, and files
+    with mistakes."""
+    folder.mkdir(parents=True)
+    calls = [[*options, "--profile", core] for _, options, core in (made_up.cluster(n, folder) for n in numbers)]
+    good = {"cores": [{"id": 0, "binary": "c1_0.bin"}, {"id": 1, "binary": "c1_0.bin"}]}
+    for n, text in enumerate(made_up.wrong_clusters(good)):
+        (folder / f"w{n}.json").write_text(text)
+        calls.append(["-C", str(folder / f"w{n}.json"), "--max-cycles", "1000"])
+    return calls
+
+
+def at_a_terminal(tool, args, keys):
+    """Runs tool with a terminal as its input, and types the keys, one after the
+    other as the program answers. What it says, its status, and whether the
+    terminal is as it was before."""
+    master, slave = pty.openpty()
+    before = termios.tcgetattr(slave)
+    p = subprocess.Popen([tool, *args], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))       # Its own /dev/tty
+    out = b""
+    until = time.time() + 20
+    left = list(keys)
+    raw = False
+    while time.time() < until:
+        if select.select([p.stdout], [], [], 0.1)[0]:
+            some = os.read(p.stdout.fileno(), 4096)
+            if not some:
+                break
+            out += some
+        # The keys wait until it has taken the terminal, which the Dart one
+        # does in two steps
+        if not raw and not termios.tcgetattr(slave)[3] & termios.ICANON:
+            raw = True
+            time.sleep(0.5)
+        if raw and left:
+            os.write(master, left.pop(0))
+    p.kill()
+    p.stdout.close()
+    status = p.wait()
+    after = termios.tcgetattr(slave)
+    os.close(master)
+    os.close(slave)
+    shown = re.sub(rb"(Cycles=|completed in )\d+", rb"\1N", out)
+    return {"status": b"%d" % status, "says": shown, "errors": b"" if before == after else b"the terminal isn't as it was"}
+
+
+def keys_test(dart, action, pasm, work):
+    """The console's keys, in both: how many differ."""
+    echo = assembled(pasm, [Path("apps/particleman/psim/console_echo.asm")], work / "keys")
+    one = ["--console-input", str(echo[0])]
+    different = []
+    tries = [([*one], [b"h", b"i!", b"\r"]), ([*one], [b"h", b"\x03"]), ([*one, "--console-keys"], [b"\x03", b"a", b"\x1c\x1d"]),
+             ([*one, "--console-keys"], [b"\x03\x1a\x1c", b"\r"])]
+    for args, keys in tries:
+        text = compare(at_a_terminal(dart, args, keys), at_a_terminal(action, args, keys))
+        if text:
+            different.append((" ".join(args) + f" {keys}", text))
+    return report(f"{len(tries)} times keys at a terminal", different, len(tries), "runs")
+
+
 def right_bytes(out):
     """The Dart one's output, with the console's bytes as they were."""
     try:
@@ -94,7 +188,11 @@ def right_bytes(out):
 
 def run(tool, args, profile, dart):
     profile.parent.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([tool, *args, "--profile", str(profile)], capture_output=True, check=False, stdin=subprocess.DEVNULL)
+    if "--profile" in args[-2:]:
+        args = [*args[:-1], f"{args[-1]}:{profile}"]
+    else:
+        args = [*args, "--profile", str(profile)]
+    r = subprocess.run([tool, *args], capture_output=True, check=False, stdin=subprocess.DEVNULL)
     got = {"status": b"%d" % r.returncode, "says": right_bytes(r.stdout) if dart else r.stdout, "errors": r.stderr}
     if profile.is_file():
         got["profile"] = profile.read_bytes()
@@ -104,13 +202,21 @@ def run(tool, args, profile, dart):
 
 def compare(want, got):
     """What differs, as text; empty when nothing does."""
+    if want.get("status") == CRASHED and b"ring: core" in got["errors"] and b"ring: core" in want["errors"]:
+        return ""
+    for one in (want, got):
+        one["errors"] = re.sub(rb"(is not valid JSON).*", rb"\1", one["errors"], flags=re.S).rstrip()
     return "\n".join(f"{what}:\n{difference(want.get(what, b''), got.get(what, b''))}"
                      for what in ("status", "errors", "says", "profile") if want.get(what) != got.get(what))
 
 
-def ways(one, two):
+def ways(one, two, cluster):
     """Ways to call it, right and wrong."""
-    return [["nowhere.bin"], ["apps"], ["--other", one], ["-x"], [one, two], [two, one], ["-b", "0x200", one], [one, "-b"],
+    c = ["-C", cluster]
+    return [["-C"], [one, "--cluster"], ["-C", "nowhere.json"], [*c, one], [*c, "--load", one + "@0x1000"], [*c, "--no-divider"],
+            [*c, "--mem-size", "0x1000"], [*c, "--core-id", "3"], [*c, "--fpu32"], [*c, "--registers", "-b", "0x200"],
+            [*c, "--core-stats", "nobody:0x100"], [*c, "--core-idle", "nobody:0x100-0x200"], [*c, "--no-exit-on-reset", "--max-cycles", "500"],
+            ["nowhere.bin"], ["apps"], ["--other", one], ["-x"], [one, two], [two, one], ["-b", "0x200", one], [one, "-b"],
             [one, "--base", "x"], [one, "-b", "0b1000"], [one, "--max-cycles"], [one, "--max-cycles", "0"],
             [one, "--max-cycles", "-5"], [one, "--max-cycles", "1"], [one, "--max-cycles", " 0x100 "], [one, "--mem-size", "5000"],
             [one, "--mem-size", "0"], [one, "--mem-size", "0x400"], [one, "--mem-size", "-1"], [one, "--clock-khz", "many"],
@@ -133,7 +239,11 @@ def on_this_computer(dart, action, compiler, pasm, work):
     calls = [[str(p), "--registers", "--max-cycles", CYCLES] for p in ours]
     calls += isa + [[str(fpu[0]), "--fpu32"], [str(fpu[0]), "--fpu32-fma"], [str(fpu[0])]]
     others = made(work / "made_up", range(PROGRAMS), range(ARITHMETIC))
-    calls += others + ways(str(ours[0]), str(ours[1]))
+    here = cluster_calls(pasm, compiler, work)
+    if here is None:
+        return 1
+    clusters = made_clusters(work / "made_up_clusters", range(CLUSTERS))
+    calls += others + here + clusters + ways(str(ours[0]), str(ours[1]), here[0][1])
     took = [0.0, 0.0]
 
     def both(job):
@@ -155,8 +265,10 @@ def on_this_computer(dart, action, compiler, pasm, work):
             text = compare(want, got)
             if text:
                 different.append((" ".join(args), text))
-    status = report(f"{len(ours)} programs from the compiler and the benchmarks, {len(isa)} ISA tests, {len(others)} made up",
+    status = report(f"{len(ours)} programs from the compiler and the benchmarks, {len(isa)} ISA tests, {len(here)} clusters, "
+                    f"{len(others)} programs and {len(clusters)} clusters made up",
                     different, cycles, "cycles")
+    status |= keys_test(dart, action, pasm, work)
     print(f"The Dart one took {took[0]:.0f} s, the Action one {took[1]:.0f} s")
     return status
 
@@ -178,6 +290,8 @@ def under_particleman(dart, program, compiler, pasm, work, cluster, tree, thinsr
         r = subprocess.run([dart, str(p), "--max-cycles", str(WORKER_CYCLES)], capture_output=True, check=False)
         if r.returncode in (0, 15) and b"[SIM]" in r.stdout:
             calls.append([str(p), "--registers"])
+    folder = work / "clusters"
+    clusters = [c[:-2] for c in made_clusters(folder, range(8)) if "--core-stats" not in c][:8]
     root = porting.particleman_folder(work, tree, [])
     shutil.copy(program, root / "prog" / "psim.prg")
     # A command has at most 128 bytes there, so the files get short names
@@ -185,9 +299,12 @@ def under_particleman(dart, program, compiler, pasm, work, cluster, tree, thinsr
     for n, args in enumerate(calls):
         shutil.copy(args[0], root / "o" / f"{n}.bin")
         args[0] = f"o/{n}.bin"
+    for f in folder.iterdir():
+        shutil.copy(f, root / "o" / f.name)
+    calls += [["-C", f"o/{Path(c[1]).name}", "--max-cycles", "3000"] for c in clusters]
     commands = [" ".join(["psim", *args, "--profile", f"o/{n}.pro", ">", f"o/{n}.txt", "err>", f"o/{n}.err"])
                 for n, args in enumerate(calls)]
-    calls = [args for args, c in zip(calls, commands) if len(c) < 128]
+    numbered = [(n, args) for n, (args, c) in enumerate(zip(calls, commands)) if len(c) < 128]
     commands = [c for c in commands if len(c) < 128]
     took = porting.run_under_particleman(work, root, commands, dart, cluster, found)
     if took is None:
@@ -195,18 +312,23 @@ def under_particleman(dart, program, compiler, pasm, work, cluster, tree, thinsr
     different = []
     cycles = 0
     tool = str(Path(dart).resolve())
-    for args in calls:
-        out = root / args[0]
-        got = {"says": out.with_suffix(".txt").read_bytes(), "errors": out.with_suffix(".err").read_bytes(),
-               "profile": out.with_suffix(".pro").read_bytes()}
+    for n, args in numbered:
+        out = root / "o" / f"{n}.bin"
+        got = {"says": out.with_suffix(".txt").read_bytes(), "errors": out.with_suffix(".err").read_bytes()}
         r = subprocess.run([tool, *args, "--profile", "o/d.pro"], cwd=root, capture_output=True, check=False)
-        want = {"says": right_bytes(r.stdout), "errors": r.stderr, "profile": (root / "o" / "d.pro").read_bytes()}
+        want = {"says": right_bytes(r.stdout), "errors": r.stderr}
+        want["status"] = got["status"] = b"%d" % r.returncode       # ParticleMan's shell doesn't tell it here
+        # A wrong call makes no profile
+        for made_one, file in ((want, root / "o" / "d.pro"), (got, out.with_suffix(".pro"))):
+            if file.is_file():
+                made_one["profile"] = file.read_bytes()
+                file.unlink()
         found = re.search(rb"completed in (\d+) cycles", want["says"])
         cycles += int(found[1]) if found else 0
         text = compare(want, got)
         if text:
             different.append((" ".join(args), text))
-    return report(f"{len(calls)} programs under ParticleMan, in {took:.0f} s", different, cycles, "cycles")
+    return report(f"{len(numbered)} programs and clusters under ParticleMan, in {took:.0f} s", different, cycles, "cycles")
 
 
 if __name__ == "__main__":

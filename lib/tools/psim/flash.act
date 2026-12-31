@@ -1,0 +1,37 @@
+package psim;
+
+// The SPI flash that a cluster file can put on a channel of a core
+// (ParticleMan's board has one: hdl/particleman/lib/particleman_spi_flash.dart).
+// A word written to it is an address, and FIFO.STAT gives the two bytes there,
+// the first one in bits 15:8, with bit 30 set: the flash is there. It is never
+// busy (bit 31). It is erased (0xFF) but for the image of a file.
+
+pub type Flash {
+    u32 size;
+    u8 image[];
+    u32 start;                          // Where the image is
+    u32 last;
+}
+
+pub void Flash.destroy() {
+    if (this.image.exists()) this.image.destroyArray();
+}
+
+u32 Flash.byteAt(u32 address) {
+    u32 at = address % this.size - this.start;
+    if (this.image.exists() && at < this.image.len) return this.image[at];
+    return 0xFF;
+}
+
+pub void Flash.write(Machine _m, u32 _port, u32 word) {
+    u32 at = word & 0xFFFFFF;
+    this.last = this.byteAt(at) << 8 | this.byteAt(at + 1);
+}
+
+pub u32 Flash.status(u32 _port) { return 0x40000000 | this.last; }
+
+// Nothing comes to it by itself.
+pub bool Flash.open(Machine _m) { return true; }
+pub u32 Flash.handle() { return Nothing; }
+pub void Flash.receive(Machine _m) { }
+pub bool Flash.deliver(Machine _m) { return false; }

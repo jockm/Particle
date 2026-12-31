@@ -3,6 +3,7 @@ code of instructions picked at random, which at its end writes all that the core
 holds to the console, byte by byte: the registers and their shadows, the FPU's,
 and a piece of memory. The same number always gives the same program."""
 
+import json
 import random
 import struct
 
@@ -237,3 +238,194 @@ def arithmetic(n, count=300):
     assert p.at <= TRAPPED
     p.words(OPERANDS, values + [number(r)])
     return p.bytes(), ["--fpu32-fma"]
+
+
+# -------------------------------------------------------------- clusters
+
+HANDLER = 0x2800                # Takes an MBOX
+SHARED = 0x80000000
+
+
+def talker(r, cores, ring, resets):
+    """A program for a core of a cluster: a loop of random instructions, most
+    of which send or take something."""
+    p = Program()
+    p.traps(SHOW)
+    for n in range(1, 14):
+        p.at = START + 16 * n
+        p.branch(HANDLER)
+    show(p, False, False)
+    p.at = HANDLER
+    p.op(0x08, 0, 13)           # R13 = the register with the MBOX's value
+    p.half(0xFF04)
+    p.op(0x30, 12, 13)
+    p.op(0x40, 11, 12)
+    p.op(0x44, 13, 4)
+    p.op(0x30, 12, 13)          # And its sender
+    p.op(0x40, 10, 12)
+    p.op(0xE3)
+    p.words(VALUES, [number(r) for _ in range(64)])
+    p.words(DATA, [number(r) for _ in range(DATA_SIZE // 4)])
+    p.at = CODE
+    p.number(15, VALUES)
+    for i in range(1, 15):
+        p.op(0x30, i, 15)
+        p.op(0x44, 15, 4)
+    p.number(9, r.choice([5, 20, 60, 300]))             # How many times round
+    loop = p.at
+    words = 0
+    # On a ring, another way for a channel often loses a credit, which stops psim
+    entries = [0, 1, 2, 2, 2] if not ring or r.randrange(12) == 0 else [2]
+    for _ in range(r.randrange(5, 40)):
+        kind = r.randrange(12)
+        if kind < 6:                                    # A channel
+            p.op(0x01, 8, r.randrange(4))
+            p.op(0xE0 if r.randrange(40) == 0 else r.choice([0xE1, 0xE1, 0xE4, 0xE6, 0xE6, 0xE7]), r.randrange(1, 8), 8)
+        elif kind < 8:                                  # An MBOX
+            if r.randrange(2):
+                p.op(0xE5, r.randrange(8), r.randrange(1, 14))
+            else:
+                p.number(8, r.randrange(1, 14) << 8 | r.choice([*cores, *cores, 0xFF, 77]))
+                p.op(0xE2, r.randrange(8), 8)
+        elif kind == 8:
+            p.op(0xEA if r.randrange(12) == 0 else r.choice([0xE8, 0xE8, 0xE9, 0xEC]), r.randrange(1, 8), r.randrange(8))
+        elif kind == 9:                                 # The memory they share
+            p.op(0x01, 8, 8)
+            p.op(0x69, 8, 14)
+            p.op(0x69, 8, 14)
+            p.op(0x44, 8, r.randrange(16))
+            p.op(r.choice([0x10, 0x10, 0x15, 0x15, 0x32, 0x37]), *r.choice([(8, 8), (3, 8), (8, 3)]))
+        elif kind == 10 and r.randrange(3) == 0:        # The network interface's registers
+            what = r.choice([0, 0x0C, 0x0C, 0x10 if resets else 0x0C])
+            word = r.randrange(4)
+            if what == 0x0C:
+                word = r.choice([*cores, 0xFF, 99]) << 24 | r.choice(entries) << 20 | r.randrange(4) << 16 \
+                    | r.choice([*cores, 99]) << 8 | r.randrange(4)
+            elif what == 0x10:
+                word = 1 << r.choice(cores) if r.randrange(4) == 0 else 0
+            p.words(FPU_VALUES + 4 * words, [word])
+            p.number(8, FPU_VALUES + 4 * words)
+            p.op(0x30, 7, 8)
+            p.op(0x08, 0, 8)
+            p.half(0xFF00 | what)
+            p.op(0x35, 8, 7)
+            words += 1
+        else:
+            code = r.choice([0x40, 0x41, 0x68, 0x78, 0x64, 0x44, 0x9A])
+            p.op(code, r.randrange(1, 8), r.randrange(8))
+    p.op(0x45, 9, 1)
+    p.op(0x00, 14, 9)
+    p.op(0xBD, 14, 0)
+    p.half((loop - (p.at - 2)) // 2)
+    p.branch(SHOW)
+    return p.bytes()
+
+
+def cluster(n, folder):
+    """Cluster number n, written into folder: (its file, options)."""
+    r = random.Random(f"cluster {n}")
+    count = r.choice([1, 2, 2, 3, 3, 4, 5, 6])
+    ids = list(range(count)) if n % 4 else r.sample(range(0, 31), count)
+    ring = n % 2 == 1
+    file = {"cores": []}
+    if ring:
+        file["topology"] = "ring"
+        if n % 3 == 0:
+            file["two_way_channels"] = True
+    elif n % 3 == 0:
+        file["topology"] = "point_to_point_fifo"
+    resets = n % 5 == 0 and 0 in ids
+    if resets:
+        file["ni_reset"] = True
+    if n % 7 == 0:
+        file["report_cores"] = True
+    if n % 3 != 1:
+        file["shared_memory_size"] = r.choice([64, "0x100", 4096])
+    if n % 9 == 0:
+        file["shared_memory_base"] = r.choice(["0x80000000", 0x20000000, "0x4900"])
+    taken = set()
+    for i in range(count):
+        name = f"c{n}_{i}.bin"
+        (folder / name).write_bytes(talker(r, ids, ring, resets))
+        core = {"id": ids[i], "binary": name}
+        if r.randrange(3):
+            core["name"] = f"core-{'abcdef'[i]}"
+        if r.randrange(4) == 0:
+            core["mem_size"] = r.choice(["0x8000", 32768, 262144])
+        if r.randrange(5) == 0:
+            core["initial_registers"] = {"R9": "0x10", "SP": 64, "r3": -1}
+        for feature in ("mbox_receive", "wait_halt", "divider"):
+            if r.randrange(12) == 0:
+                core[feature] = False
+        if r.randrange(4) == 0:
+            core["clock_khz"] = 31250
+        if r.randrange(3) == 0 and count > 1:
+            core["mbox_target"] = r.choice(ids)
+        routes = []
+        for ch in range(4):
+            to = (r.randrange(count), r.randrange(4))
+            if r.randrange(4) == 0 or (ring and "two_way_channels" not in file and to in taken):
+                continue
+            taken.add(to)
+            routes.append({"channel": ch, "target_core": ids[to[0]], "target_channel": to[1]})
+        core["fifo_connections"] = {"tx": routes}
+        if r.randrange(8) == 0:
+            free = [c for c in (1, 2, 3) if c not in [t["channel"] for t in routes]]
+            if free:
+                core["spi_flash"] = {"channel": free[0], "bytes": "0x10000", "image": f"c{n}_0.bin", "at": 64}
+        file["cores"].append(core)
+    file["cores"][0]["fpu32"] = n % 11 == 0
+    path = folder / f"c{n}.json"
+    path.write_text(json.dumps(file, indent=1))
+    options = ["-C", str(path), "--max-cycles", str(r.choice([500, 3000, 20000]))]
+    names = [c.get("name", f"core{c['id']}") for c in file["cores"]]
+    if n % 6 == 0:
+        options += ["--core-stats", f"{r.choice(names)}:{hex(CODE + 2 * r.randrange(40, 60))}",
+                    "--core-idle", f"{r.choice(names)}:{hex(CODE + 80)}-{hex(CODE + 120)}"]
+    if n % 8 == 0:
+        options += ["--no-exit-on-reset"]
+    return path, options, r.choice(names)
+
+
+def wrong_clusters(good):
+    """Cluster files (their text) with one mistake each, from a right one."""
+    def change(what):
+        file = json.loads(json.dumps(good))
+        what(file)
+        return json.dumps(file)
+
+    def core(key, value):
+        return change(lambda f: f["cores"][1].update({key: value}))
+
+    def top(key, value):
+        return change(lambda f: f.update({key: value}))
+
+    def route(**fields):
+        return core("fifo_connections", {"tx": [{"channel": 1, "target_core": 0, "target_channel": 1} | fields]})
+
+    flash = {"channel": 2, "image": "none.bin"}
+    files = ["", "[]", "{", '{"cores": [}', "7", "{}", top("cores", []), top("cores", {}), top("cores", [1]), top("topology", "star"),
+             top("shared_memory_size", "many"), top("shared_memory_base", True), top("report_cores", 1), top("two_way_channels", True),
+             top("two_way_channels", 0), top("ni_reset", "yes"), core("id", 0), core("id", "x"), core("mem_size", 3000), core("mem_size", 0),
+             core("mem_size", "0x"), core("divider", 1), core("fpu32", "on"), core("trap_15_to_vector", 2), core("clock_khz", 2.5),
+             core("binary", "none.bin"), core("binary", "/none/at/all"), core("base_addr", "here"), core("initial_registers", {"R16": 1}),
+             core("initial_registers", {"X": 1}), core("initial_registers", {"R1": "x"}), core("mbox_target", 9), core("mbox_target", "a"),
+             route(channel=4), route(channel="z"), route(target_core=9), route(target_channel=-1), route(target_core=None),
+             core("spi_flash", 1), core("spi_flash", {}), core("spi_flash", {"channel": 0}), core("spi_flash", {"channel": 1}),
+             core("spi_flash", flash), core("spi_flash", flash | {"image": 3}),
+             core("spi_flash", {"channel": 2, "image": good["cores"][0]["binary"], "at": "0x7FFFFF"}),
+             change(lambda f: (f.update({"topology": "ring"}), [c.update({"fifo_connections": {"tx": [
+                 {"channel": 1, "target_core": 0}]}}) for c in f["cores"]])),
+             change(lambda f: [c.update({"id": c["id"] + 3}) for c in f["cores"]] and f.update({"ni_reset": True}))]
+    udp = {"channel": 2}
+    for name in ("udp_device", "frame_device"):
+        files += [core(name, 1), core(name, {}), core(name, {"channel": 4}), core(name, {"channel": "x"}), core(name, udp | {"port": "x"}),
+                  change(lambda f, name=name: f["cores"][1].update({name: {"channel": 0}, "console_input": True}))]
+    files += [core("udp_device", udp | {"dest_core": "x"}), core("frame_device", udp | {"mdio_channel": 2}),
+              core("frame_device", udp | {"mdio_channel": 5}), core("frame_device", udp | {"pings": "x"}),
+              core("frame_device", udp | {"dhcp_lose": ["x"]}), core("frame_device", udp | {"host_ip": "1.2.3"}),
+              core("frame_device", udp | {"host_ip": "1.2.3.256"}), core("frame_device", udp | {"host_mac": "1:2:3"}),
+              change(lambda f: f["cores"][1].update({"udp_device": udp, "frame_device": udp})),
+              change(lambda f: f["cores"][1].update({"udp_device": udp, "spi_flash": udp})),
+              core("console_input", 1), change(lambda f: [c.update({"console_input": True}) for c in f["cores"]])]
+    return files + [json.dumps(good)]

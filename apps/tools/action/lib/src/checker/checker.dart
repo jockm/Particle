@@ -923,7 +923,9 @@ class Checker {
               offset = alignUp(offset, embedAlign);
               final embedBaseOff = offset;
               embeddedList.add((fType, embedBaseOff));
-              fields[fName] = FieldInfo(embedBaseOff, fType, false, null);
+              // The part as a whole goes by its type's name, without its
+              // package: `this.Part` in the package and outside
+              fields[fName.substring(fName.lastIndexOf('.') + 1)] = FieldInfo(embedBaseOff, fType, false, null);
               for (final sub in structs[fType]!.fields.entries) {
                 if (sub.key.contains('~') && !sub.key.endsWith(_tableMark)) continue;
                 final sv = sub.value;

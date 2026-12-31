@@ -4,46 +4,20 @@ package psim;
 // apps/tools/psim, and says the same; make test-port-psim compares them.
 //
 //   psim.Machine m = psim.Machine.create();
-//   psim.Core core = m.add(0x20000, psim.Standard);
+//   psim.Core core = m.add(0x20000, psim.Standard);    // Or m.readCluster(file)
 //   core.load(bytes, 0x100);
-//   core.run(10000000);
+//   m.run(10000000);
 //   m.destroy();
 //
-// core.act has what the instructions do, and fpu.act the arithmetic of the
-// FPU32.
+// machine.act has the cores together, and what goes between them; core.act what
+// the instructions do, and fpu.act the arithmetic of the FPU32. ring.act is the
+// network that cores can have, flash.act a device, and cluster.act reads a
+// cluster file.
 
 import "github.com/jockm/Particle/lib/std/fmt";
 import "github.com/jockm/Particle/lib/std/io";
-import "github.com/jockm/Particle/lib/std/os";
 import "github.com/jockm/Particle/lib/std/strings";
 import "github.com/jockm/Particle/lib/tools/asmtext";
-
-/// The cores that run together, and what they write.
-pub type Machine {
-    /// The console and psim's own messages. Nothing is shown before a flush.
-    pub ref io.BufWriter out;
-    ref Core cores[];
-}
-
-pub void Machine.destroy() {
-    if (this.cores.exists()) {
-        for (u32 i : 0..this.cores.len) this.cores[i].destroy();
-        this.cores.destroyArray();
-    }
-    if (this.out.exists()) this.out.destroy();
-}
-
-/// A new core with memorySize bytes, a power of two, and what is in has.
-pub Core Machine.add(u32 memorySize, u32 has) {
-    if (!this.out.exists()) this.out = io.BufWriter.create(to: os.std(os.StdOut));
-    if (!this.cores.exists()) this.cores = Core.createArray(0);
-    u32 n = this.cores.len;
-    this.cores.resize(n + 1);
-    this.cores[n] = Core.create(clockKhz: 25000, exitOnReset: true);
-    this.cores[n].out = this.out;
-    this.cores[n].start(memorySize, has);
-    return this.cores[n];
-}
 
 /// Writes how many cycles the core spent at each instruction, one a line:
 /// "0x00000100 1234".

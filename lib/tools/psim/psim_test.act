@@ -3,10 +3,10 @@ package psim;
 import "github.com/jockm/Particle/lib/std/testing";
 
 // Runs a few instructions at 0x100, with 0xEB (HALT) after them.
-void runCode(Core core, u16 code[]) {
+void runCode(Machine m, Core core, u16 code[]) {
     for (u32 i : 0..code.len) core.write16(TrapBase + 2 * i, code[i]);
     core.write16(TrapBase + 2 * code.len, 0xEB00);
-    core.run(1000);
+    core.run(m, 1000);
 }
 
 void testInstructions(testing.T t) {
@@ -16,7 +16,7 @@ void testInstructions(testing.T t) {
     if (!c.exists()) return;
     // R1 = 5; R2 = R1; R2 += 3; R2 *= R1; R3 = -1; R3 >>= 4; R14 = R3 clz
     u16 code[7] = {0x0115, 0x0021, 0x4423, 0x7821, 0x0331, 0x6B34, 0x82E3};
-    runCode(c, code);
+    runCode(m, c, code);
     t.equal(c.r[2], 40, "(5 + 3) * 5");
     t.equal(c.r[3], 0x0FFFFFFF, "a shift");
     t.equal(c.r[14], 4, "zeros in front");
@@ -29,7 +29,7 @@ void testMemory(testing.T t) {
     defer m.destroy();
     Core c = m.add(0x1000, Standard);
     if (!c.exists()) return;
-    c.write32(0x800, 0x12345678);
+    c.write32(m, 0x800, 0x12345678);
     c.write8(0x801, 0xAB);
     c.write16(0x802, 0xCDEF);
     t.equal(c.read32(0x800), 0xCDEFAB78, "bytes and halves in a word");
@@ -37,7 +37,7 @@ void testMemory(testing.T t) {
     // R1 = 0x801; a word from there can't be read: vector 14, R14 = its address
     u16 code[3] = {0x0701, 0x0801, 0x3021};
     c.write16(TrapBase + Misaligned * TrapSize, 0xEB00);
-    runCode(c, code);
+    runCode(m, c, code);
     t.equal(c.r[14], 0x104, "misaligned");
     t.equal(c.r[2], 0, "nothing is read");
 }
@@ -85,4 +85,60 @@ void testNumber(testing.T t) {
     t.expect(!ok, "-0x10");
     (n, ok) = number("");
     t.expect(!ok, "nothing");
+}
+
+// Two cores: the first sends R1 on channel 1 and an MBOX, the second waits for
+// both.
+void testTogether(testing.T t) {
+    for (u32 ring : 0..2) {
+        Machine m = Machine.create();
+        defer m.destroy();
+        m.isCluster = true;
+        for (u32 id : 0..2) {
+            Core c = m.add(0x1000, Standard);
+            if (!c.exists()) return;
+            c.id = id;
+            c.mboxTarget = 1 - id;
+        }
+        if (ring != 0) {
+            m.ring = Ring.create();
+            m.ring.start(2, false);
+            t.equal(m.ring.route(0, 1, 1, 2), Nothing, "a route");
+            t.equal(m.ring.route(1, 1, 1, 2), 0, "a second sender");
+        } else {
+            m.cores[0].toCore[1] = 1;
+            m.cores[0].toChannel[1] = 2;
+        }
+        // R1 = 1; R2 = 7; R2 to channel R1; MBOX R2, 3
+        u16 sends[4] = {0x0111, 0x0127, 0xE121, 0xE523};
+        // R1 = 2; R3 = channel R1; WAIT, and the trap 3 is a HALT
+        u16 takes[3] = {0x0112, 0xE031, 0xEA00};
+        for (u32 i : 0..sends.len) m.cores[0].write16(TrapBase + 2 * i, sends[i]);
+        for (u32 i : 0..takes.len) m.cores[1].write16(TrapBase + 2 * i, takes[i]);
+        m.cores[0].write16(TrapBase + 8, 0xEB00);
+        m.cores[1].write16(TrapBase + 3 * TrapSize, 0xEB00);
+        t.expect(m.run(100), "they go on");
+        t.expect(m.allHalted(), "and halt");
+        t.equal(m.cores[1].r[3], 7, "the word");
+        t.equal(m.cores[1].read32(MboxValue), 7, "the MBOX");
+        t.equal(m.exitStatus(), 0, "the exit status");
+    }
+}
+
+void testNames(testing.T t) {
+    (u32 n, bool ok) = registerOf(" r12 ");
+    t.expect(ok && n == 12, "r12");
+    (n, ok) = registerOf("SP");
+    t.expect(ok && n == 15, "SP");
+    (n, ok) = registerOf("R16");
+    t.expect(!ok, "R16");
+    string a[] = folderOf("one/two.json");
+    t.equal(a, "one", "a folder");
+    a.destroy();
+    a = folderOf("two.json");
+    t.equal(a, ".", "no folder");
+    a.destroy();
+    a = fromHere("one", "/two");
+    t.equal(a, "/two", "a full name");
+    a.destroy();
 }

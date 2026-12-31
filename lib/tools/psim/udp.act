@@ -1,0 +1,173 @@
+package psim;
+
+// ParticleMan's UDP device (Documentation/ParticleMan/network.md, 11.2): on a
+// channel of a core, the I/O core, it sends the datagrams that the core writes
+// there through a socket of this computer, and puts those that come into the
+// channel. A message is a header word, the address, a word with both ports, and
+// the bytes, four in a word, the first in the low bits.
+//
+// The header has how many bytes there are (bits 11:0), the kind (15:12), and
+// the core (23:16) and its channel (27:24) that it is for.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+
+const u32 MostBytes = 0xFFF;
+const u32 DatagramKind = 1;
+const u32 HeaderWords = 3;
+const u32 Loopback = 0x0100007F;        // 127.0.0.1, the first byte lowest
+
+// Who sent a datagram: the address, its first byte lowest, and the port.
+type Sender {
+    u32 address;
+    u32 port;
+}
+
+/// Words that wait for something, in the order they came.
+pub type Words {
+    u32 items[];
+    u32 first;
+    u32 end;
+}
+
+pub void Words.destroy() {
+    if (this.items.exists()) this.items.destroyArray();
+}
+
+void Words.add(u32 word) {
+    if (!this.items.exists()) this.items = u32.createArray(1024);
+    if (this.end == this.items.len) this.items.resize(this.end * 2);
+    this.items[this.end] = word;
+    this.end++;
+}
+
+bool Words.isEmpty() { return this.first == this.end; }
+
+void Words.clear() {
+    this.first = 0;
+    this.end = 0;
+}
+
+// Puts them into a core's channel, as far as there is room. True when some are
+// left.
+bool Words.moveTo(Queue channel) {
+    while (this.first != this.end) {
+        if (channel.count == QueueSize) return true;
+        channel.add(this.items[this.first]);
+        this.first++;
+    }
+    this.clear();
+    return false;
+}
+
+/// What the devices with a socket share.
+pub type Link {
+    string name[];                      // Of the core
+    u32 core;                           // Its place, and the channel
+    u32 channel;
+    u32 wantedPort;                     // Or 0, for any free one
+    string portFile[];                  // Gets the port, for a test; or ""
+    u32 socket;
+    u32 port;
+    Words out;                          // What the core writes, up to a whole message
+    Words waiting;                      // For room in the channel
+    bool warned[4];                     // By kind of warning
+}
+
+pub void Link.destroy() {
+    if (this.name.exists()) this.name.destroy();
+    if (this.portFile.exists()) this.portFile.destroy();
+    if (this.socket != Nothing) closeSocket(this.socket);
+    this.out.destroy();
+    this.waiting.destroy();
+}
+
+// Opens the socket. False, and a problem, when that doesn't work.
+bool Link.openSocket(Machine m) {
+    this.socket = openSocket(this.wantedPort);
+    if (this.socket == Nothing) {
+        m.problem.put($"udp_device or frame_device: can't open 127.0.0.1:{this.wantedPort}");
+        return false;
+    }
+    this.port = portOf(this.socket);
+    return true;
+}
+
+bool Link.writePort(Machine m) {
+    if (this.portFile.len == 0) return true;
+    string text[16] = $"{this.port}\n";
+    Err e = io.writeText(this.portFile, text);
+    if (e.failed()) m.problem.put($"Can't write {this.portFile}: {e}");
+    return e.ok();
+}
+
+// Whether a warning of this kind comes for the first time: it starts the line.
+bool Link.warns(Machine m, u32 kind) {
+    if (this.warned[kind]) return false;
+    this.warned[kind] = true;
+    m.out.put($"\n[SIM] {this.name}: ");
+    return true;
+}
+
+pub type UdpDevice {
+    Link;
+    u32 forCore;                        // What the header of one that comes says
+    u32 forChannel;
+}
+
+pub void UdpDevice.destroy() { this.Link.destroy(); }
+
+pub bool UdpDevice.open(Machine m) {
+    if (!this.openSocket(m)) return false;
+    m.out.put($"[SIM] {this.name}: UDP device on channel {this.channel}, 127.0.0.1:{this.port}\n");
+    return this.writePort(m);
+}
+
+pub u32 UdpDevice.handle() { return this.socket; }
+pub u32 UdpDevice.status(u32 _port) { return 0; }
+pub bool UdpDevice.deliver(Machine m) { return this.waiting.moveTo(m.cores[this.core].queues[this.channel]); }
+
+// A word that the core writes: the last one of a message sends it.
+pub void UdpDevice.write(Machine m, u32 _port, u32 word) {
+    this.out.add(word);
+    u32 size = this.out.items[0] & MostBytes;
+    if (this.out.end < HeaderWords + (size + 3) / 4) return;
+    u32 kind = this.out.items[0] >> 12 & 15;
+    u32 address = this.out.items[1];
+    u32 ports = this.out.items[2];
+    u8 data[MostBytes + 1];
+    for (u32 i : 0..size) data[i] = this.out.items[HeaderWords + i / 4] >> i % 4 * 8;
+    this.out.clear();
+    if (kind != DatagramKind) {
+        if (this.warns(m, 0)) {
+            m.out.put($"a message of kind {kind} on the UDP device's channel: only datagrams (kind {DatagramKind}) are sent; it was dropped\n");
+        }
+        return;
+    }
+    // This computer is the whole network, so what is for all goes to it
+    if (address == 0xFFFFFFFF) address = Loopback;
+    sendTo(this.socket, address, ports & 0xFFFF, data[..size]);
+}
+
+pub void UdpDevice.receive(Machine m) {
+    u8 data[MostBytes + 1];
+    Sender from;
+    while (true) {
+        (u32 n, bool some) = receiveFrom(this.socket, data, from);
+        if (!some) return;
+        if (n > MostBytes) {
+            if (this.warns(m, 1)) m.out.put($"a datagram is longer than a message can say ({MostBytes}); it was dropped\n");
+            continue;
+        }
+        this.waiting.add(n | DatagramKind << 12 | this.forCore << 16 | this.forChannel << 24);
+        this.waiting.add(from.address);
+        this.waiting.add(from.port | this.port << 16);
+        for (u32 i : 0..n: 4) {
+            u32 word = data[i];
+            for (u32 k : 1..4) {
+                if (i + k < n) word |= u32(data[i + k]) << k * 8;
+            }
+            this.waiting.add(word);
+        }
+    }
+}

@@ -1054,29 +1054,32 @@ test-port-pasm-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tr
 
 # 7.3: psim, the same way: what it says, its exit status, the cycles, and those
 # at each instruction. It is built with -O2, as psim's speed is most of its use.
+# Then its devices and the console's input, with ParticleMan's tests of them.
 PORT_PSIM := $(ACTION_TOOLS_SRC)/psim
 
 .PHONY: test-port-psim test-port-psim-particleman
 
-$(ACTION_TOOLS_BUILD)/psim$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_PSIM)/*.act lib/tools/*/*.act lib/std/*/*.act)
+$(ACTION_TOOLS_BUILD)/psim$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_PSIM)/*.act lib/tools/*/*.act lib/std/*/*.act \
+		lib/tools/*/*.c lib/std/*/*.c)
 	@mkdir -p $(ACTION_TOOLS_BUILD)
 	@$(LLBUILD) -O2 $(PORT_PSIM)/psim.act -o $@
 
-test-port-psim: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT)
+test-port-psim: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM_DART) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT)
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: psim in Action, and the package it is made of"
 	@for t in particle llvm; do \
 		$(ACTION_BIN) test --target $$t lib/tools/psim || { echo "[FAIL] The tests of lib/tools/psim, target $$t"; exit 1; }; \
 	done
-	@$(PYTHON) $(PORT_PSIM)/port_test.py $(PSIM) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) $(ACTION_BIN) $(PASM_BIN) \
+	@$(PYTHON) $(PORT_PSIM)/port_test.py $(PSIM_DART) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) $(ACTION_BIN) $(PASM_BIN) \
 		$(ACTION_TOOLS_BUILD)/psim_files || { echo "[FAIL] psim in Action differs from the Dart one"; exit 1; }
+	@$(MAKE) --no-print-directory PSIM=$(ACTION_TOOLS_BUILD)/psim$(EXEEXT) test-particleman-psim
 	@echo "[PASS] psim in Action does what the Dart one does"
 	@$(DOT_CLEAN_CMD)
 
 test-port-psim-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: psim in Action under ParticleMan"
-	@$(PYTHON) $(PORT_PSIM)/port_test.py --particleman $(PSIM) $(PM_PROG_BUILD)/psim.prg $(ACTION_BIN) $(PASM_BIN) \
+	@$(PYTHON) $(PORT_PSIM)/port_test.py --particleman $(PSIM_DART) $(PM_PROG_BUILD)/psim.prg $(ACTION_BIN) $(PASM_BIN) \
 		$(ACTION_TOOLS_BUILD)/psim_particleman $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
 		|| { echo "[FAIL] psim under ParticleMan"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] psim in Action, under ParticleMan"; \

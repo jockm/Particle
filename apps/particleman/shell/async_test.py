@@ -33,8 +33,11 @@ TIMEOUT = 240.0
 BEATS = 2               # Within 500 ms: the driver then asks again
 HOLD_LIMIT = 8.0
 LATE = 0.15             # Seconds; and one answer in LOST is lost
-SLOW = 0.5              # Longer than a tick, always
-LATER = 0.8             # The read is then nearly always waiting for one
+# Longer than a tick (50 ms of the cores' time), also in a psim at a quarter of
+# their speed; and shorter than the 500 ms after which the driver asks again,
+# also in one at full speed (psim in Action)
+SLOW = 0.3
+LATER = 0.4             # The read is then nearly always waiting for one
 LOST = 9
 HELD = 12               # Answers to hold in each case
 PROG = "/boot/test/prog_async.prg"
