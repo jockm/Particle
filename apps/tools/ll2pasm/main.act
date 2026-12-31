@@ -488,6 +488,7 @@ type FuncCtx {
     string paramNames[MaxArgs][MaxName];
     u32 paramCount;
     bool isLargeFunc;
+    bool isVararg;
     strings.Builder body;
 }
 
@@ -499,6 +500,7 @@ void FuncCtx.reset(string funcName) {
     this.phiCount = 0;
     this.paramCount = 0;
     this.isLargeFunc = false;
+    this.isVararg = false;
     this.body.clear();
 }
 
@@ -1715,12 +1717,32 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         if (at == prev) at++;
     }
 
-    // Ignore no-op LLVM lifetime/debug/assume/va intrinsics
+    // Ignore no-op LLVM lifetime/debug/assume/va_end intrinsics
     if (startsWithAt(callee, 0, "@llvm.lifetime.") ||
         startsWithAt(callee, 0, "@llvm.dbg.") ||
         startsWithAt(callee, 0, "@llvm.assume") ||
-        startsWithAt(callee, 0, "@llvm.va_start.") ||
         startsWithAt(callee, 0, "@llvm.va_end.")) {
+        return;
+    }
+
+    // Lower @llvm.va_start.p0(ptr %ap): store R10 + _va_off_<func> into *%ap
+    if (startsWithAt(callee, 0, "@llvm.va_start.") && argCount >= 1) {
+        string flbl[MaxName];
+        sanitizeLabel(flbl, ctx.name);
+        emitLoadOperand(ctx, "R12", argOps[0]);
+        ctx.body.put("    LDI     R11, _va_off_");
+        ctx.body.put(flbl);
+        ctx.body.put("\n    ADD     R11, R10\n");
+        ctx.body.put("    ST32    (R12), R11\n");
+        return;
+    }
+
+    // Lower @llvm.va_copy.p0(ptr %dst, ptr %src): *%dst = *%src
+    if (startsWithAt(callee, 0, "@llvm.va_copy.") && argCount >= 2) {
+        emitLoadOperand(ctx, "R12", argOps[1]);
+        ctx.body.put("    LD32    R11, (R12)\n");
+        emitLoadOperand(ctx, "R12", argOps[0]);
+        ctx.body.put("    ST32    (R12), R11\n");
         return;
     }
 
@@ -2753,6 +2775,7 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
     copyFrom(fclean, fname, 1);
     ctx.reset(fclean);
     ctx.isLargeFunc = (endLine - headerLine) > 400;
+    ctx.isVararg = strings.indexOf(hdr, "...") >= 0;
 
     // Record non-internal/non-private functions as exports for library/driver.
     if ((gTarget == TargetLibrary || gTarget == TargetDriver) && gExportCount < MaxExports) {
@@ -2815,8 +2838,23 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
     sanitizeLabel(flbl, ctx.name);
 
     out.put("\n");
+    if (ctx.isVararg) {
+        out.put(".define _va_off_");
+        out.put(flbl);
+        out.put(" ");
+        putU32(out, frameSize + ctx.paramCount * 4);
+        out.put("\n");
+    }
     out.put(flbl);
     out.put(":\n");
+    // For vararg functions, save R1..R4 contiguously below caller stack args
+    // so ap += 4 walks seamlessly across register and stack arguments.
+    if (ctx.isVararg) {
+        out.put("    ST32    (--R15), R4\n");
+        out.put("    ST32    (--R15), R3\n");
+        out.put("    ST32    (--R15), R2\n");
+        out.put("    ST32    (--R15), R1\n");
+    }
     // Prologue: allocate frame, save R14 and old R10, set R10 = FP
     // Use R11 for frameSize math so R14 (return address) is preserved.
     emitLoadImm(out, "R11", frameSize);
@@ -2837,9 +2875,11 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
         putU32(out, p + 1);
         out.put("\n");
     }
+    u32 vaSave = 0;
+    if (ctx.isVararg) vaSave = 16;
     for (u32 p : 4..ctx.paramCount) {
         u32 idx = ctx.findSlot(ctx.paramNames[p]);
-        emitFrameAddr(out, "R13", frameSize + (p - 4) * 4);
+        emitFrameAddr(out, "R13", frameSize + vaSave + (p - 4) * 4);
         out.put("    LD32    R11, (R13)\n");
         emitFrameAddr(out, "R13", ctx.slots[idx].offset);
         out.put("    ST32    (R13), R11\n");
@@ -2857,7 +2897,9 @@ void translateFunction(strings.Builder out, FuncCtx ctx, u32 headerLine, u32 end
     out.put("    LD      R13, R15\n");
     out.put("    ADD     R13, 4\n");
     out.put("    LD32    R10, (R13)\n");
-    emitLoadImm(out, "R11", frameSize);
+    u32 totalFrame = frameSize;
+    if (ctx.isVararg) totalFrame += 16;
+    emitLoadImm(out, "R11", totalFrame);
     out.put("    ADD     R15, R11\n");
     out.put("    RRET\n");
 }
