@@ -725,6 +725,12 @@ void main() {
         expect(inMain(body), isNull, reason: body);
       }
     });
+    test('a global has its own type where another function has a parameter of its name', () {
+      const src = 'type B { u32 n; }\nstring[] B.take() { return string.create(4); }\n'
+          'B out;\nvoid fill(string out[]) { out[0] = 0; }\n'
+          'void main() { string s[] = out.take(); s[0] = 65; s.destroy(); string t[4]; fill(t); }\n';
+      expect(compileSource(src), contains('_main'));
+    });
     test('and may be empty otherwise', () {
       expect(inMain('(P p, Err e) = mk(1); p.x = 1;'),
           contains("'p' may be empty here; test the error that came with it first, as in 'if (e.ok())"));

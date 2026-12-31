@@ -1,0 +1,53 @@
+.\" ParticleMan's manual: debug
+.bo 1
+.ce 1
+DEBUG - stop a program, step through it and look at it
+.sh USAGE
+.in 4
+.nf
+debug [--console] [--source FOLDER] PROGRAM [ARGUMENTS]
+.fi
+.sh DESCRIPTION
+.in 4
+Starts PROGRAM on a worker of its own, stopped before its first line, and
+asks what to do. PROGRAM is found as the shell finds it. A program built
+with --debug has its lines and variables; any other can be run, stepped one
+instruction at a time, and looked at in memory.
+
+The program prints and reads its keys in a window of its own when
+ThinServer has one. Otherwise, or with --console, it has the console while
+it runs, and debug while it is stopped.
+
+Ctrl-C stops the program at its next line. A second Ctrl-C ends it.
+
+The source is looked for in FOLDER, beside the program, and in
+/boot/source.
+.sh COMMANDS
+.in 4
+.nf
+step, s [count]    to the next line, into a function that is called
+next, n [count]    to the next line, over the functions that are called
+out, o             out of this function, to where it was called
+continue, c        on to a breakpoint or the end
+break, b <where>   stop at FILE.act:LINE, LINE or FUNCTION; alone: list
+delete [n]         forget breakpoint n, or all of them
+list, l [where]    show the source here, there, or further on
+calls [n]          the calls that led here; n: look at that one
+print, p <what>    show a variable or a part of it: x, p.y, a[2], a.len
+locals             show this function's variables
+stepi, si [count]  step one instruction
+r                  show the registers
+m <addr> [n]       show n bytes of memory
+w <addr> <value>   write a word to memory
+help [command]     show all of these, or one
+q, quit            end the program and debug
+.fi
+Enter alone does the last step or list again.
+.sh NOTES
+.in 4
+A program that has a fault, or a check that failed, can be looked at where
+it is, but it can't go on. debug needs two free workers. Mini programs run
+on core 0, and can't be debugged.
+.sh EXIT STATUS
+.in 4
+0, or 1 when the program couldn't be started.

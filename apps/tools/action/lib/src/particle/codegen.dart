@@ -702,7 +702,7 @@ class CodeGen extends Checker {
       asm.add('');
       asm.add('; The BSS: zeroed globals, after the image (__image_end), not in it');
       for (final (name, words) in bss) {
-        asm.add('_$name: .reserve ${words * 4}');
+        asm.add('_${name.replaceAll(internalNameMark, '.')}: .reserve ${words * 4}');
       }
     }
     _debugProgram([for (final d in dataDecls) if (!d.isConst) d]);

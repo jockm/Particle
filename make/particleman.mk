@@ -39,7 +39,7 @@ PM_BOARD     ?= panog2c
 PM_BOARD_DEFINES_panog2c := -D PmFlashFactoryA=0x6B0000 -D PmFlashFactoryB=0x6C0000
 PM_STUBOS_DEFINES = $(PM_BOARD_DEFINES_$(PM_BOARD))
 
-.PHONY: test-particleman-debug particleman-debug-programs test-particleman-ring test-particleman-mbox-program particleman-mbox-programs test-particleman-mbox test-particleman-async particleman-async-programs test-particleman-timed particleman-timed-programs test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-debug test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
+.PHONY: test-particleman-debugger test-particleman-debug particleman-debug-programs test-particleman-ring test-particleman-mbox-program particleman-mbox-programs test-particleman-mbox test-particleman-async particleman-async-programs test-particleman-timed particleman-timed-programs test-particleman-driver-load test-particleman-shared particleman-shared-programs test-particleman-net test-particleman-dhcp test-particleman-lost test-particleman-script test-particleman-pipe test-particleman-monitor test-particleman-prog-run test-particleman-factory-mac particleman-files-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-debug test-particleman-tasks test-particleman-tree particleman-tasks-programs particleman-shell test-particleman-shell particleman-firmware particleman-boot-tree particleman-pano-tree particleman-sim particleman-help particleman-abi test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-boot test-particleman-kernel particleman-thinsrv-root test-particleman particleman-bench-asm particleman-programs test-particleman-programs test-particleman-window particleman-pano test-particleman-hdl test-particleman-hdl-ddr test-particleman-hdl-shell test-particleman-hdl-unit particleman-mig particleman-ddr-test particleman-cache-synth
 
 particleman-help:
 	@echo "ParticleMan targets (make/particleman.mk):"
@@ -79,6 +79,7 @@ particleman-help:
 	@echo "  make test-particleman-kill THINSRV=... - Phase 6: kill, kill --force, the console keys, fault reports"
 	@echo "  make test-particleman-run THINSRV=... - Phase 7: the particleman package and the process calls"
 	@echo "  make test-particleman-debug THINSRV=... - AT 6b.3: a program stopped, looked at and stepped by another"
+	@echo "  make test-particleman-debugger THINSRV=... - AT 6b.4: debug at the shell: sessions, the shared console, a window"
 	@echo "  make test-particleman-tasks THINSRV=... - Phase 7: mini programs (modules) loaded into core 0, run as tasks"
 	@echo "  make test-particleman-shell THINSRV=... - Phase 7: boot.cfg, and the shell's commands typed at its prompt"
 	@echo "  make test-particleman-tree THINSRV=... - Phase 8: the device tree, the current directory, and the file calls"
@@ -90,7 +91,7 @@ particleman-help:
 	@echo "  make test-particleman-pipe THINSRV=... - Phase 12: pipelines, and output to and input from files, at the shell"
 	@echo "  make test-particleman-script THINSRV=... - Phase 12: scripts, variables and quotes at the shell"
 	@echo "  make test-particleman-lost THINSRV=... - Phase 12: the console on thinsrv from the shell, and a thinsrv that goes away and comes back"
-	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it"
+	@echo "  make particleman-boot-tree  - The boot tree thinsrv serves: PARTICLE.OS, os/, prog/, test/, and boot/files and PM_BOOT_FILES copied over it (PM_DEBUG_PROGRAMS=\"wc\": wc for debug)"
 	@echo "  make particleman-pano-tree - The boot tree for the Pano G2"
 	@echo "                              (thinsrv serves it on the LAN with apps/particleman/thinsrv/thinsrv_lan.toml)"
 	@echo "                              (the eight tests above are skipped without THINSRV, given on the"
@@ -821,11 +822,14 @@ particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 #
 # Each program's and library's file gets a names section (seal --symbols; phase 12, step 8),
 # from which the kernel names the function in a fault report (PM-744).
+# PM_DEBUG_PROGRAMS: the programs (or all) that are built with their debug
+# information, for `debug`; their source goes into the boot tree's source/.
 PM_PROG_SRC   := apps/particleman/prog
 PM_LIB_SRC    := apps/particleman/lib
 PM_PROG_BUILD := $(PM_BUILD_DIR)/prog
 
 particleman-programs: $(ACTION_BIN) $(PASM_BIN)
+	@for n in $(PM_DEBUG_PROGRAMS); do [ "$$n" = all ] || [ -d "$(PM_PROG_SRC)/$$n" ] || { echo "PM_DEBUG_PROGRAMS: there is no program $$n in $(PM_PROG_SRC)"; exit 1; }; done
 	@rm -rf $(PM_PROG_BUILD)
 	@mkdir -p $(PM_PROG_BUILD)/mod $(PM_PROG_BUILD)/lib
 	@for d in $(PM_LIB_SRC)/*/; do \
@@ -842,18 +846,21 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 	@for d in $(PM_PROG_SRC)/*/; do \
 		[ -d "$$d" ] || continue; n=$$(basename "$$d"); [ "$$n" = mod ] && continue; \
 		if [ ! -f "$$d$$n.act" ]; then echo "[FAIL] $$d: a program's folder needs $$n.act"; exit 1; fi; \
-		$(PBUILD) --type program "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
+		g=; case " $(PM_DEBUG_PROGRAMS) " in *" $$n "*|*" all "*) g=--debug;; esac; \
+		$(PBUILD) --type program $$g "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
 			-o $(PM_PROG_BUILD)/$$n.bin --symbols $(PM_PROG_BUILD)/$$n.sym > /dev/null || { echo "[FAIL] program $$n doesn't build"; exit 1; }; \
 		$(PYTHON) $(PM_IMAGE) extract $(PM_PROG_BUILD)/$$n.bin --base $(PM_PROGRAM_BASE) \
 			-o $(PM_PROG_BUILD)/$$n.prg > /dev/null || exit 1; \
-		$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.prg --symbols $(PM_PROG_BUILD)/$$n.sym > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.prg --symbols $(PM_PROG_BUILD)/$$n.sym $${g:+--debug $(PM_PROG_BUILD)/$$n.dbg} > /dev/null || exit 1; \
+		[ -z "$$g" ] || $(PYTHON) $(PM_IMAGE) sources $(PM_PROG_BUILD)/$$n.prg $(PM_PROG_BUILD)/source > /dev/null || exit 1; \
 		rm -f $(PM_PROG_BUILD)/$$n.bin $(PM_PROG_BUILD)/$$n.sym; \
 		for p in $$(sed -nE 's/^[[:space:]]*process[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*\(.*/\1/p' $$(ls "$$d"*.act | grep -v "/\._")); do \
-			$(PBUILD) --type program --process $$p "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
+			$(PBUILD) --type program $$g --process $$p "$$d$$n.act" $$(ls "$$d"*.act | grep -v "/$$n.act$$" | grep -v "/\._") \
 				-o $(PM_PROG_BUILD)/$$n.$$p.bin --symbols $(PM_PROG_BUILD)/$$n.$$p.sym > /dev/null || { echo "[FAIL] program $$n, process $$p, doesn't build"; exit 1; }; \
 			$(PYTHON) $(PM_IMAGE) extract $(PM_PROG_BUILD)/$$n.$$p.bin --base $(PM_PROGRAM_BASE) \
 				-o $(PM_PROG_BUILD)/$$n.$$p.prg > /dev/null || exit 1; \
-			$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.$$p.prg --symbols $(PM_PROG_BUILD)/$$n.$$p.sym > /dev/null || exit 1; \
+			$(PYTHON) $(PM_IMAGE) seal $(PM_PROG_BUILD)/$$n.$$p.prg --symbols $(PM_PROG_BUILD)/$$n.$$p.sym $${g:+--debug $(PM_PROG_BUILD)/$$n.$$p.dbg} > /dev/null || exit 1; \
+			[ -z "$$g" ] || $(PYTHON) $(PM_IMAGE) sources $(PM_PROG_BUILD)/$$n.$$p.prg $(PM_PROG_BUILD)/source > /dev/null || exit 1; \
 			rm -f $(PM_PROG_BUILD)/$$n.$$p.bin $(PM_PROG_BUILD)/$$n.$$p.sym; \
 		done; \
 	done
@@ -921,6 +928,7 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 	@cp $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_SHELL_BUILD_DIR)/log.mod $(PM_TREE_DIR)/os/
 	@cp firmware/particleman/boot/boot.cfg firmware/particleman/boot/boot.do $(PM_TREE_DIR)/os/
 	@for f in $(PM_PROG_BUILD)/*.prg; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/; done; true
+	@if [ -d $(PM_PROG_BUILD)/source ]; then cp -R $(PM_PROG_BUILD)/source $(PM_TREE_DIR)/; fi
 	@for f in $(PM_PROG_BUILD)/mod/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/prog/mod/; done; true
 	@mkdir -p $(PM_TREE_DIR)/lib
 	@for f in $(PM_PROG_BUILD)/lib/*.mod; do [ -f "$$f" ] && cp "$$f" $(PM_TREE_DIR)/lib/; done; true
@@ -941,6 +949,31 @@ particleman-boot-tree: particleman-shell particleman-tasks-programs particleman-
 		echo "Your files: $(PM_BOOT_FILES), copied into the boot tree"; \
 	fi
 	@echo "The boot tree: $(PM_TREE_DIR)"
+
+# AT 6b.4: debug, the debugger program, at the shell (debugger_test.py): the
+# sessions in apps/particleman/shell/debugger, the shared console, and a window
+# of the program's own. Without THINSRV it is skipped, and passes.
+# UPDATE=1 writes the sessions' answers again.
+PM_DEBUGGER_DIR := $(PM_SHELL_TEST_DIR)/debugger
+PM_DEBUGGER_BUILD := $(PM_BUILD_DIR)/debugger
+
+test-particleman-debugger: particleman-firmware particleman-boot-tree
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: debug at the shell (expect: each session's answers)"
+	@rm -rf $(PM_DEBUGGER_BUILD)/programs; mkdir -p $(PM_DEBUGGER_BUILD)/programs
+	@for f in apps/tools/psim/test/debug/vars.act $(PM_DEBUGGER_DIR)/steps.act $(PM_DEBUGGER_DIR)/ask.act $(PM_KERNEL_TEST_DIR)/prog_debugged.act; do \
+		p=$(PM_DEBUGGER_BUILD)/programs/$$(basename $$f .act); \
+		$(PBUILD) --type program --debug $$f -o $$p.bin > /dev/null || { echo "[FAIL] $$f doesn't build"; exit 1; }; \
+		$(PYTHON) $(PM_IMAGE) extract $$p.bin --base $(PM_PROGRAM_BASE) -o $$p.prg > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) seal $$p.prg --debug $$p.dbg > /dev/null || exit 1; \
+		$(PYTHON) $(PM_IMAGE) sources $$p.prg $(PM_DEBUGGER_BUILD)/programs/source > /dev/null || exit 1; \
+	done
+	@$(PYTHON) $(PM_DEBUGGER_DIR)/debugger_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+		$(PM_TREE_DIR) $(PM_DEBUGGER_BUILD)/programs $(PM_DEBUGGER_BUILD)/thinsrv "$(THINSRV)" $(if $(UPDATE),--update) \
+		|| { echo "[FAIL] ParticleMan's debugger"; exit 1; }
+	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan's debugger"; \
+	else echo "[SKIP] ParticleMan's debugger: give THINSRV=<path to thinsrv> to run it"; fi
+	@$(DOT_CLEAN_CMD)
 
 # Phase 12, step 1: monitors and sleep (PM-721 to 724). monitor_test.py boots
 # a copy of the boot tree whose boot.cfg lists the log monitor, one that ends
@@ -1200,7 +1233,7 @@ test-particleman-driver-load: particleman-firmware particleman-boot-tree
 	else echo "[SKIP] ParticleMan driver load: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
-test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load test-particleman-timed test-particleman-mbox test-particleman-mbox-program test-particleman-async test-particleman-ring
+test-particleman: test-particleman-abi test-particleman-stub test-particleman-modules test-particleman-libraries test-particleman-imports test-particleman-drivers test-particleman-psim test-particleman-os test-particleman-stubos test-particleman-factory-mac test-particleman-dhcp test-particleman-boot test-particleman-kernel test-particleman-files test-particleman-console test-particleman-load test-particleman-kill test-particleman-run test-particleman-tasks test-particleman-tree test-particleman-shell test-particleman-programs test-particleman-prog-run test-particleman-window test-particleman-monitor test-particleman-pipe test-particleman-script test-particleman-lost test-particleman-net test-particleman-shared test-particleman-driver-load test-particleman-timed test-particleman-mbox test-particleman-mbox-program test-particleman-async test-particleman-ring test-particleman-debug test-particleman-debugger
 
 # The assembly the compiler writes for apps/bench, by default (no --type): run it
 # before and after a compiler change and compare the two folders with diff -r,

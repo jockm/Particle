@@ -156,7 +156,7 @@ class _ErrLowering {
 
   /// A new variable of type [type] that the program can't name.
   VarAccessNode _temp(String type, [bool isPtr = false]) {
-    final d = VarDeclNode(type, isPtr, 'err${internalNameMark}${900000 + ++_serial}')..loc = f.loc;
+    final d = VarDeclNode(type, isPtr, '__err${internalNameMark}${900000 + ++_serial}')..loc = f.loc;
     c.types[d.name] = TypeInfo(type, isPtr);
     c.locals[d.name] = 0;
     _hidden.add(d);

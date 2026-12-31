@@ -163,6 +163,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac; a debug build does the same as a normal one, and normal builds are unchanged. `make test-p4db` is new.
 - **AT 6b.2 - Variables in p4db (30 Dec 2026):** `print` and `locals` show an Action program's variables with their types, as Action writes them, and `calls N` a caller's; the debug section has the types and where each variable is.
   Key results: all tests PASS on the Mac; normal builds are unchanged.
+- **AT 6b.3 - Stopping a program in ParticleMan (30 Dec 2026):** a program on one worker stops, looks at, changes and steps through a program on another (`lib/particleman/debug`, `lib/particleman/step`, the kernel's `PmCallDebug`), with no change to the hardware or the stub.
+  Key results: all tests PASS on the Mac; on the Pano, `test/debug.do` runs right with the bitstream of 25 Dec.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

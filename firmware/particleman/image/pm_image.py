@@ -22,6 +22,10 @@ finishes the image:
         kernel reads them for a fault report, and never loads them. With --debug,
         pasm's debug information of the same build (pasm --debug-info; a program
         built with action --debug), it gets a section with that too
+  pm_image.py sources IMAGE FOLDER
+        copies the source that a program's debug section names into FOLDER, under
+        the paths it has there (from the folder this runs in), for ParticleMan's
+        debug: a file outside this folder goes in by its name alone
   pm_image.py check IMAGE   check the header and both checksums
   pm_image.py dump  IMAGE   print the header
   pm_image.py place IMAGE --at ADDR -o OUT
@@ -47,6 +51,7 @@ Standard library only, Python 3.8 or later. Exit status 0 on success, 1 otherwis
 """
 
 import argparse
+import shutil
 import struct
 import sys
 from pathlib import Path
@@ -674,6 +679,32 @@ def dump(data):
     return "\n".join(lines)
 
 
+def source_paths(data):
+    """The paths of the source files in an image's debug section."""
+    for kind, at, length, _ in sections_of(data):
+        if kind == C["PmSectionKindDebug"]:
+            sec = data[at:at + length]
+            paths = u32(sec, C["PmDebugFilesAtOffset"])
+            starts = [u32(sec, paths + 4 * i) for i in range(u32(sec, C["PmDebugFilesOffset"]))]
+            return [bytes(sec[s:sec.index(0, s)]).decode() for s in starts]
+    raise ImageError(["it has no debug information: build it with --debug, and seal it with --debug"])
+
+
+def copy_sources(data, folder):
+    """Copies them into `folder`; how many there were."""
+    copied = 0
+    for name in source_paths(data):
+        source = Path(name)
+        if not source.is_file():
+            continue
+        inside = not source.is_absolute() and ".." not in source.parts
+        to = Path(folder) / (source if inside else source.name)
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, to)
+        copied += 1
+    return copied
+
+
 def embed(data, name):
     """The Action source of a const u32 array NAME holding the image's words."""
     problems = validate(data) + checksum_problems(data)
@@ -705,6 +736,9 @@ def main(argv):
     p.add_argument("raw")
     p.add_argument("--base", type=number, required=True)
     p.add_argument("-o", "--output", required=True)
+    p = sub.add_parser("sources")
+    p.add_argument("image")
+    p.add_argument("folder")
     p = sub.add_parser("link")
     p.add_argument("raw_a")
     p.add_argument("raw_b")
@@ -733,6 +767,9 @@ def main(argv):
         elif args.action == "check":
             data = check(args.image)
             print(f"pm_image: {args.image} is a good image ({name_of(data)}, {len(data)} bytes)")
+        elif args.action == "sources":
+            n = copy_sources(check(args.image), args.folder)
+            print(f"pm_image: {args.folder}: {n} source files of {args.image}")
         elif args.action == "dump":
             print(dump(Path(args.image).read_bytes()))
         elif args.action == "extract":

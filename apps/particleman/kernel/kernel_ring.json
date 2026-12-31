@@ -13,13 +13,13 @@
       "wait_halt": false, "long_branches": false, "imm_bextr": false, "mem_size": 8192,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 1 } ] },
       "udp_device": { "channel": 0, "port": 0 } },
-    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608,
+    { "id": 2, "name": "worker2", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608, "trap_15_to_vector": true,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ],
                             "rx": [ { "channel": 1, "source_core": 0, "source_channel": 2 } ] } },
-    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608,
+    { "id": 3, "name": "worker3", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608, "trap_15_to_vector": true,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ],
                             "rx": [ { "channel": 1, "source_core": 0, "source_channel": 2 } ] } },
-    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608,
+    { "id": 4, "name": "worker4", "binary": "../../../build/particleman/worker_stub.bin", "mem_size": 8388608, "trap_15_to_vector": true,
       "fifo_connections": { "tx": [ { "channel": 1, "target_core": 0, "target_channel": 2 } ],
                             "rx": [ { "channel": 1, "source_core": 0, "source_channel": 2 } ] } }
   ]

@@ -286,7 +286,7 @@ A package's tests in Action are `void testName(testing.T t)` in its `_test.act` 
 ### 7.3 `Makefile` and `local.mk`
 
 - **Per-checkout settings:** copy `local.mk.example` to `local.mk` (git-ignored; each worktree reads its own). Precedence: **command line (`make VAR=value`) > `local.mk` > Makefile defaults**.
-- **Main `local.mk` variables:** `THINSRV`, `PM_BOOT_FILES`; tools `DART`, `PYTHON`, `VERILATOR`, `YOSYS`, `ECPPACK`, `OPENFPGALOADER`, `SV2V`; the Pano G2 `PANO_HOST`, `PANO_ISE`, `PANO_DIR`, `PANO_PORT`, `PANO_JTAG_POS`; Parcore's console `PMON_PORT`.
+- **Main `local.mk` variables:** `THINSRV`, `PM_BOOT_FILES`, `PM_DEBUG_PROGRAMS`; tools `DART`, `PYTHON`, `VERILATOR`, `YOSYS`, `ECPPACK`, `OPENFPGALOADER`, `SV2V`; the Pano G2 `PANO_HOST`, `PANO_ISE`, `PANO_DIR`, `PANO_PORT`, `PANO_JTAG_POS`; Parcore's console `PMON_PORT`.
 - **Make targets:**
   - **Tools:** `make tools`, `make llvm-tools`, `make pmon`.
   - **Particle and Parcore:** `make test-particle`, `make test-particle-isa`, `make test-parcore`, `make test-sim`, `make compiler-tests`, `make llvm-tests`, `make lldb-tests`, `make bench-action`, `make test-csp`, `make test-std` (the tests of `lib/std`; `make test-f32` those of `f32`, soft and hard; `make test-p4db` p4db on Action source; `make test-std-particleman THINSRV=...` runs them on ParticleMan).

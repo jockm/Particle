@@ -1,27 +1,30 @@
-# Active Step: AT 6b.3, stopping a program in ParticleMan
+# Active Step: AT 6b.4, `debug`, the debugger program in ParticleMan
 
 Phase 6b of the Road to Action Tools (AT-742, AT-743; its section 8.3).
 The other steps are in ROADMAP.md.
 
 ## Goal
-A program on one worker stops, looks at, changes and steps through a program on another, in psim and on the Pano.
+`debug wc poem.txt` in ParticleMan stops `wc` at a line, steps through it and shows its variables and source, in psim and on the Pano.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 - `action file.act`, `--fetch`, `--vendor` and `--verify`, and `pasm`, `pasm_lint`, `psim`, `pbuild` and `llbuild`, keep working as they do.
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
-- A test on Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-777, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- A test on bare Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
+- Questions: the Road to Action Tools' continue at AT-778, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] How a program is stopped, tried in psim: a `TRAP` where a line starts, `JMP Rx, Rx` for one instruction (no change to the hardware)
-- [x] The debugger's part on the worker, and the kernel's calls (kernel.md, 6.7)
-- [x] The packages `lib/particleman/debug` and `lib/particleman/step`; `make test-particleman-debug`
+- [x] `debug` (`apps/particleman/prog/debug`), with p4db's commands and answers
+- [x] The kernel: Ctrl-C goes to the debugger; the console says that a program ended before the debugger does
+- [x] psim: `trap_15_to_vector`, on for ParticleMan's workers, so a failed check is a fault there as on a board
+- [x] `PM_DEBUG_PROGRAMS`: standard programs with debug information, their source in `/boot/source`
+- [x] The compiler: `resize` gives new elements the value zero on Particle too; a global named as another function's parameter keeps its own type; a global of an interface type in a `--type program`
+- [x] `make test-particleman-debugger`; the manual page
 - [ ] The tests on the Mac
-- [ ] `test/debug.do` on the Pano: its caches see a changed instruction at once
+- [ ] `debug wc` on the Pano, with the program in a window
 
-For AT 6b.4: Ctrl-C goes to the debugger, not to the program; in psim, `trap(15)` ends the run instead of going to its vector, so a failed check can't be looked at there; the lines of a running program are put in 3 at a time.
+Then the documents' check at the end of phase 6b (PM-761).
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

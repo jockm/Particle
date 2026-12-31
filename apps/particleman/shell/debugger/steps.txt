@@ -1,0 +1,167 @@
+program apps/particleman/shell/debugger/steps.act
+(debug) list
+    1  // p4db's steps.act for debug (make test-particleman-debugger): steps.txt has the
+    2  // commands and their answers. A change here moves lines: run
+    3  // it with UPDATE=1 and read what changed. Vector 3 is ParticleMan's, so 5 here.
+    4  package main;
+    5
+    6  import "github.com/jockm/Particle/lib/std/strings";
+    7
+    8  type Counter { u32 n; }
+    9
+   10  void Counter.add(u32 by) {
+(debug) list 24
+   21      return n * factorial(n - 1);
+   22  }
+   23
+   24  // More arguments than registers for them
+   25  u32 sum(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f) {
+   26      return a + b + c + d + e + f;
+   27  }
+   28
+   29  (u32, u32) both(u32 a) {
+   30      defer last += 1;
+(debug) break 1000
+There is no code at or after line 1000 of apps/particleman/shell/debugger/steps.act.
+(debug) break nothing
+There is no function 'nothing' in this program.
+(debug) break other.act:3
+No file of this program is named 'other.act'.
+(debug) break main
+Breakpoint 1 at main, apps/particleman/shell/debugger/steps.act:42
+(debug) break 43
+Breakpoint 2 at apps/particleman/shell/debugger/steps.act:44 (line 43 has no code)
+(debug) break
+  1  main, apps/particleman/shell/debugger/steps.act:42
+  2  apps/particleman/shell/debugger/steps.act:44 (line 43 has no code)
+(debug) continue
+Breakpoint 1
+main at apps/particleman/shell/debugger/steps.act:42
+   42      for (u32 i : 0..3) c.add(i);
+(debug) next
+Breakpoint 2
+main at apps/particleman/shell/debugger/steps.act:44
+   44      u32 t = twice(c.n) + twice(1);
+(debug) step
+main, in an inline function, at apps/particleman/shell/debugger/steps.act:15
+   15      u32 y = x * 2;
+(debug) calls
+  0  main at apps/particleman/shell/debugger/steps.act:15
+(debug) out
+main at apps/particleman/shell/debugger/steps.act:44
+   44      u32 t = twice(c.n) + twice(1);
+(debug) step 5
+main, in an inline function, at apps/particleman/shell/debugger/steps.act:15
+   15      u32 y = x * 2;
+main, in an inline function, at apps/particleman/shell/debugger/steps.act:16
+   16      return y;
+main at apps/particleman/shell/debugger/steps.act:44
+   44      u32 t = twice(c.n) + twice(1);
+main at apps/particleman/shell/debugger/steps.act:45
+   45      t = factorial(4);
+factorial at apps/particleman/shell/debugger/steps.act:20
+   20      if (n < 2) return 1;
+(debug) calls
+  0  factorial at apps/particleman/shell/debugger/steps.act:20
+  1  main at apps/particleman/shell/debugger/steps.act:45
+(debug) delete 1
+(debug) delete 7
+There is no breakpoint 7.
+(debug) break
+  2  apps/particleman/shell/debugger/steps.act:44 (line 43 has no code)
+(debug) delete
+(debug) step
+factorial at apps/particleman/shell/debugger/steps.act:21
+   21      return n * factorial(n - 1);
+(debug) out
+main at apps/particleman/shell/debugger/steps.act:45
+   45      t = factorial(4);
+(debug) calls
+  0  main at apps/particleman/shell/debugger/steps.act:45
+(debug) out
+Nothing called main.
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:46
+   46      t = sum(1, 2, 3, 4, 5,
+(debug) step
+sum at apps/particleman/shell/debugger/steps.act:26
+   26      return a + b + c + d + e + f;
+(debug) calls
+  0  sum at apps/particleman/shell/debugger/steps.act:26
+  1  main at apps/particleman/shell/debugger/steps.act:46
+(debug) next 2
+main at apps/particleman/shell/debugger/steps.act:48
+   48      (u32 a, u32 b) = both(t);
+main at apps/particleman/shell/debugger/steps.act:49
+   49      (u32 v, Err e) = strings.toU32("42");
+(debug) break strings.toU32
+Breakpoint 3 at strings.toU32, lib/std/strings/numbers.act:59
+(debug) continue
+Breakpoint 3
+strings.toU32 at lib/std/strings/numbers.act:59
+   59      (u64 v, Err e) = read(text, 0);
+(debug) calls
+  0  strings.toU32 at lib/std/strings/numbers.act:59
+  1  main at apps/particleman/shell/debugger/steps.act:49
+(debug) list
+   54      if (minus) v = 0 - v;
+   55      return (s64(v), Err.none);
+   56  }
+   57
+   58  pub (u32, Err) toU32(string text) {
+>  59      (u64 v, Err e) = read(text, 0);
+   60      if (e.failed()) return (0, e);
+   61      if (v > 0x........) return (0, OutOfRange.make());
+   62      return (u32(v), Err.none);
+   63  }
+(debug) out
+main at apps/particleman/shell/debugger/steps.act:49
+   49      (u32 v, Err e) = strings.toU32("42");
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:50
+   50      trap(5);
+(debug) step
+main at apps/particleman/shell/debugger/steps.act:51
+   51      u32 left = 4;
+(debug) calls
+  0  main at apps/particleman/shell/debugger/steps.act:51
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:52
+   52      while (left > 0) {
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:53
+   53          left -= 1;
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:54
+   54          if (left == 1) break;
+(debug) 
+main at apps/particleman/shell/debugger/steps.act:52
+   52      while (left > 0) {
+(debug) 
+main at apps/particleman/shell/debugger/steps.act:53
+   53          left -= 1;
+(debug) 
+main at apps/particleman/shell/debugger/steps.act:54
+   54          if (left == 1) break;
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:52
+   52      while (left > 0) {
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:53
+   53          left -= 1;
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:54
+   54          if (left == 1) break;
+(debug) next
+main at apps/particleman/shell/debugger/steps.act:56
+   56      switch (left) {
+(debug) calls
+  0  main at apps/particleman/shell/debugger/steps.act:56
+(debug) continue
+worker 3: exit 0x........
+The program has ended, with 1.
+(debug) step
+The program has ended.
+(debug) help n
+  next, n [count]    To the next line, over the functions that are called
+(debug) q

@@ -22,6 +22,11 @@
 # a folder git ignores. (Documentation/ParticleMan/programs.md)
 # PM_BOOT_FILES = ../my_boot
 
+# The standard programs that are built with their debug information, for
+# ParticleMan's debugger (debug wc): names, or all. Their source goes into the
+# boot tree too, as /boot/source.
+# PM_DEBUG_PROGRAMS = wc grep
+
 # --- Tools --------------------------------------------------------------------
 
 # DART      = dart

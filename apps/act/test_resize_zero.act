@@ -1,0 +1,43 @@
+// test_resize_zero.act - what resize adds is zero, whatever was in the memory
+// before, and a string keeps its end, longer or shorter.
+
+type Point { u32 x; u16 y; }
+
+// Memory that has been used, for the heap to give again
+void dirty() {
+    u8 a[] = u8.createArray(400);
+    for (u32 i : 0..400) a[i] = 0xAA;
+    a.destroy();
+}
+
+void main() {
+    dirty();
+    u8 b[] = u8.createArray(4);
+    b.resize(60);
+    for (u32 i : 0..60) if (b[i] != 0) trap(15);
+    b.destroy();
+    dirty();
+    u16 h[] = u16.createArray(3);
+    h[2] = 7;
+    h.resize(30);
+    if (h[2] != 7) trap(15);
+    for (u32 i : 3..30) if (h[i] != 0) trap(15);
+    h.destroy();
+    dirty();
+    Point p[] = Point.createArray(2);
+    p[1].y = 9;
+    p.resize(20);
+    if (p[1].y != 9) trap(15);
+    for (u32 i : 2..20) if (p[i].x != 0 || p[i].y != 0) trap(15);
+    p.destroy();
+    dirty();
+    string s[] = string.create(8);
+    for (u32 i : 0..7) s[i] = 'a';
+    s.resize(20);
+    for (u32 i : 7..19) s[i] = 'b';
+    if (s.len != 19) trap(15);
+    s.resize(12);
+    if (s.len != 11) trap(15);
+    s.destroy();
+    trap(0);
+}

@@ -150,6 +150,10 @@ class ParticleCore {
   /// code 0. When false it jumps to the reset vector like any other trap.
   bool exitOnReset = true;
 
+  /// Whether a TRAP 15 instruction (a check of the compiler's that failed)
+  /// goes to vector 15, as in the hardware; off, it ends the run.
+  bool trap15ToVector = false;
+
   /// Exit code: the PC ran past the end of memory without a trap.
   static const int exitPcOutOfMemory = 18;
 
@@ -404,8 +408,9 @@ class ParticleCore {
   }
 
   /// Takes trap [trapIdx]. Only a TRAP instruction ([fromInstruction])
-  /// numbered 0 (unless [exitOnReset] is off) or 15 ends the run; every
-  /// other trap, and every fault raised by the core, goes to its vector.
+  /// numbered 0 (unless [exitOnReset] is off) or 15 (unless
+  /// [trap15ToVector]) ends the run; every other trap, and every fault
+  /// raised by the core, goes to its vector.
   void triggerTrap(int trapIdx, [int? returnPc, bool fromInstruction = false]) {
     final ret = returnPc ?? ((pc + 2) & mask32);
     r[14] = ret;
@@ -419,7 +424,7 @@ class ParticleCore {
       return;
     }
 
-    if (fromInstruction && trapIdx == 15) {
+    if (fromInstruction && trapIdx == 15 && !trap15ToVector) {
       final pcHex = ret.toRadixString(16).toUpperCase().padLeft(8, "0");
       stdout.writeln("\n[SIM] ${label == null ? "" : "$label: "}Out-of-Bounds / Sentinel Trap 15 triggered at PC: 0x$pcHex (Cycles=$cycleCount)");
       halted = true;

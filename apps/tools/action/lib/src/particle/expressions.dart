@@ -729,31 +729,38 @@ extension _Expressions on CodeGen {
       }
 
       // 4. Invoke backend resize (returns updated payload in R1)
-      if (refElems) {
-        emit('LD      R3, R1');
-        emit('SUB     R3, 4', 'Point to prefix header');
-        emit('LD32    R3, (R3)', 'Old length');
-        emit('PUSH32  R3', 'Keep old length');
-        stackOffset += 4;
-      }
+      emit('LD      R3, R1');
+      emit('SUB     R3, 4', 'Point to prefix header');
+      emit('LD32    R3, (R3)', 'Old length');
+      emit('PUSH32  R3', 'Keep old length');
+      stackOffset += 4;
       backend.genArrayResize(1, 1, elemSize, 2);
-      if (refElems) {
-        // New references start null: clear elements old length .. new length
-        emit('POP32   R3', 'Old length');
-        stackOffset -= 4;
-        final lblLoop = newLabel('ref_clr');
-        final lblDone = newLabel('ref_clr_done');
-        emitLabel(lblLoop);
-        emit('LD      R13, R3');
-        emit('SLT     R13, R2', 'Element below the new length?');
-        emit('FBRA.Z  R13, $lblDone');
-        emit('LD      R14, R3');
-        emit('SHIFTL  R14, 2', 'Element offset');
-        emit('ADD     R14, R1');
-        emit('ST32    (R14), R0', 'Null reference');
-        emit('ADD     R3, 1');
-        emit('JUMP    $lblLoop');
-        emitLabel(lblDone);
+      // New elements start at zero, as allocated ones do
+      emit('POP32   R3', 'Old length');
+      stackOffset -= 4;
+      if (elemSize > 1) {
+        emitImmediate(14, elemSize);
+        emit('MULL    R3, R14', 'In bytes');
+        emit('MULL    R2, R14');
+      }
+      final (step, store) = elemSize % 4 == 0 ? (4, 'ST32') : elemSize % 2 == 0 ? (2, 'ST16') : (1, 'ST8 ');
+      final lblLoop = newLabel('new_clr');
+      final lblDone = newLabel('new_clr_done');
+      emitLabel(lblLoop);
+      emit('LD      R13, R3');
+      emit('SLT     R13, R2', 'Below the new end?');
+      emit('FBRA.Z  R13, $lblDone');
+      emit('LD      R14, R3');
+      emit('ADD     R14, R1');
+      emit('$store    (R14), R0', 'Zero');
+      emit('ADD     R3, $step');
+      emit('JUMP    $lblLoop');
+      emitLabel(lblDone);
+      if (cleanName(elemT) == 'string' && !refElems) {
+        emit('LD      R14, R1');
+        emit('ADD     R14, R2');
+        emit('SUB     R14, 1');
+        emit('ST8     (R14), R0', "A string's last byte is its end");
       }
 
       // 5. Rebind local variable stack slot to new pointer

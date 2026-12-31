@@ -139,6 +139,7 @@ u32 main() {
     if (bad("break", e5) || bad("wait", r.wait())) return 9;
     must("stopped past", r.pc, at[1] + 2);
     r.pc -= 2;
+    r.why = debug.BREAK;                // No fault: it can go on
     set(r, at[1], was);
     if (word(r, at[5]) > 10) say("it went round", 1);
     set(r, at[4], 1);
