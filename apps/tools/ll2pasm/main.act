@@ -2060,6 +2060,46 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         return;
     }
 
+    // Inline @llvm.ctpop.i32(x) -> popcount via x &= x - 1
+    if (startsWithAt(callee, 0, "@llvm.ctpop.i32") && argCount >= 1 && hasDst) {
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R11", argOps[0]);
+        ctx.body.put("    LD      R12, R0\n_ctpop_l_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n    BRA.Z   R11, _ctpop_d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    LD      R13, R11\n    SUB     R13, 1\n    AND     R11, R13\n    ADD     R12, 1\n    BRA     _ctpop_l_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_ctpop_d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitStoreSlot(ctx, dst, "R12");
+        return;
+    }
+
+    // Inline @llvm.cttz.i32(x, is_zero_poison) -> trailing zero count (32 for 0)
+    if (startsWithAt(callee, 0, "@llvm.cttz.i32") && argCount >= 1 && hasDst) {
+        u32 id = nextLabelId();
+        emitLoadOperand(ctx, "R11", argOps[0]);
+        ctx.body.put("    BRA.NZ  R11, _cttz_go_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    LDI     R12, 32\n    BRA     _cttz_d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_cttz_go_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n    LD      R12, R0\n    LDI     R14, 1\n_cttz_l_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n    LD      R13, R11\n    AND     R13, R14\n    BRA.NZ  R13, _cttz_d_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n    SHIFTR  R11, 1\n    ADD     R12, 1\n    BRA     _cttz_l_");
+        putU32(ctx.body, id);
+        ctx.body.put("\n_cttz_d_");
+        putU32(ctx.body, id);
+        ctx.body.put(":\n");
+        emitStoreSlot(ctx, dst, "R12");
+        return;
+    }
+
     // Inline @llvm.usub.sat.i32(a, b) -> (a > b) ? (a - b) : 0
     if (startsWithAt(callee, 0, "@llvm.usub.sat.") && argCount >= 2 && hasDst) {
         u32 id = nextLabelId();
