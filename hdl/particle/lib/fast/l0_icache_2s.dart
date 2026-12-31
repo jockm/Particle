@@ -117,33 +117,36 @@ class L0Icache2s extends Module {
     final rfBankSel = rfIdx.getRange(subBits, idxBits);
     final rfSubSel = rfIdx.getRange(0, subBits);
 
-    // Stage 1a: per-bank lookup (registered!) -> 4-to-1 final select in Stage 1b
+    // Stage 1a: per-bank mux ONLY (registered bValidQ/bTagQ/bDataQ — cuts tag
+    // compare out of Stage 1a to clear the -0.28 ns path on 584.98 MHz R3!).
     final bValidQ = [for (var b = 0; b < 4; b++) Logic(name: 'bValidQ$b')];
-    final bTagEqQ = [for (var b = 0; b < 4; b++) Logic(name: 'bTagEqQ$b')];
+    final bTagQ = [for (var b = 0; b < 4; b++) Logic(name: 'bTagQ$b', width: tagBits)];
     final bDataQ = [for (var b = 0; b < 4; b++) Logic(name: 'bDataQ$b', width: 32)];
     final s1ValidQ = Logic(name: 's1ValidQ');
     final s1WeQ = Logic(name: 's1WeQ');
     final s1AddrQ = Logic(name: 's1AddrQ', width: addrBits);
+    final s1TagQ = Logic(name: 's1TagQ', width: tagBits);
     final s1WDataQ = Logic(name: 's1WDataQ', width: 32);
     final s1WMaskQ = Logic(name: 's1WMaskQ', width: 32);
     final s1BankQ = Logic(name: 's1BankQ', width: 2);
 
     final bValid = <Logic>[];
-    final bTagEq = <Logic>[];
+    final bTag = <Logic>[];
     final bData = <Logic>[];
     for (var b = 0; b < 4; b++) {
       final start = b * bankWords;
       final end = start + bankWords;
       bValid.add(pickList(validArr.sublist(start, end), subIdx));
-      bTagEq.add(pickList(tagArr.sublist(start, end), subIdx).eq(s0Tag));
+      bTag.add(pickList(tagArr.sublist(start, end), subIdx));
       bData.add(pickList(dataArr.sublist(start, end), subIdx));
     }
 
-    // Stage 1b: tiny 4:1 select from registered bank results -> pure FFs.
+    // Stage 1b: 4:1 select from registered bank results, then 1 tag compare ->
+    // pure output FFs.
     final entryValid = pickList(bValidQ, s1BankQ);
-    final entryTagEq = pickList(bTagEqQ, s1BankQ);
+    final entryTag = pickList(bTagQ, s1BankQ);
     final entryData = pickList(bDataQ, s1BankQ);
-    final isHit = (s1ValidQ & ~s1WeQ & entryValid & entryTagEq).named('isHit');
+    final isHit = (s1ValidQ & ~s1WeQ & entryValid & entryTag.eq(s1TagQ)).named('isHit');
     final isMiss = (s1ValidQ & ~isHit).named('isMiss');
 
     // Output registers (pure FFs).
@@ -167,12 +170,13 @@ class L0Icache2s extends Module {
       s1ValidQ < s0ValidQ,
       s1WeQ < s0WeQ,
       s1AddrQ < s0AddrQ,
+      s1TagQ < s0Tag,
       s1WDataQ < s0WDataQ,
       s1WMaskQ < s0WMaskQ,
       s1BankQ < bankSel,
       for (var b = 0; b < 4; b++) ...[
         bValidQ[b] < bValid[b],
-        bTagEqQ[b] < bTagEq[b],
+        bTagQ[b] < bTag[b],
         bDataQ[b] < bData[b],
       ],
 
@@ -224,11 +228,12 @@ class L0Icache2s extends Module {
       s1ValidQ: Const(0),
       s1WeQ: Const(0),
       s1AddrQ: Const(0, width: addrBits),
+      s1TagQ: Const(0, width: tagBits),
       s1WDataQ: Const(0, width: 32),
       s1WMaskQ: Const(0, width: 32),
       s1BankQ: Const(0, width: 2),
       for (var b = 0; b < 4; b++) bValidQ[b]: Const(0),
-      for (var b = 0; b < 4; b++) bTagEqQ[b]: Const(0),
+      for (var b = 0; b < 4; b++) bTagQ[b]: Const(0, width: tagBits),
       for (var b = 0; b < 4; b++) bDataQ[b]: Const(0, width: 32),
       rfValidQ: Const(0),
       for (var b = 0; b < 4; b++) rfBankOhQ[b]: Const(0),

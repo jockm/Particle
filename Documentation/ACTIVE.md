@@ -33,7 +33,8 @@ Rewritten roadmap agreed in decision **619** ([road_to_ghz.md](road_to_ghz.md), 
   - [x] **Real ORFS `ihp-sg13g2` build (`d4w64r3`, `1.43 ns` target, 0 DRC): `584.98 MHz` (`1.71 ns`, +49.9 MHz vs R2!), WNS `-0.28 ns`, TNS `-236.92 ns`**, **`1,263,972 um^2` (59%)**, **`492 mW`** (**+79.7% vs `ParticleDeepCore` 325.59 MHz, 1.97x vs `ParticleGhzCore` 297.24 MHz!**).
   - [x] **ZERO** `div_split32`, `MeshRouterXY`, `sramDiv`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths! Worst path (`-0.28 ns`): `l0_icache/s0AddrQ[0] -> l0_icache/bTagEqQ0` (tag mux + compare in 1 cycle).
   - [x] **45 nm `asic-depth` (`nangate45`):** **`0.518 ns` (~1,441 MHz / 1.44 GHz rough!)**, balanced within 22 ps.
-  - [ ] Next: split `bTagQ` from `bTagEqQ` in `l0_icache_2s.dart` (pushes full tile past **650–700 MHz** at 130 nm!) and run real **`nangate45` (45 nm)** & **`asap7` (7 nm)** ORFS builds.
+  - [x] **R4 `l0_icache_2s.dart`:** split `bTagQ` from tag compare (zero extra cycles; **5/5** L0/top/tile tests passed) — **`0.759 ns` (`722 MHz` rough!)**, down from `0.867 ns` (clears the `-0.28 ns` path on `584.98 MHz` R3!).
+  - [ ] Next: run **real ORFS builds** on **`ihp-sg13g2` (`d4w64r4`, pushing 620–700 MHz!)** and **`nangate45` (45 nm, ≥ 1.4 GHz)**, plus wire `FIFO`/`MBOX`/traps to local NoC port.
 - **Phase 3:** First `ParticleFastCore` ORFS run at `1.43 ns` on IHP SG13G2.
 - **Phase 4:** MR4-style pipelined 2D mesh NoC router stage (replaces 1D ring for many-core nodes & Parcore groups).
 - **Phase 5:** Push **700+ MHz** at 130 nm, then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection.

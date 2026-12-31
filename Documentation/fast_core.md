@@ -159,3 +159,8 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **+79.7% faster** than `ParticleDeepCore` (`325.59 MHz`) and **1.97× faster** than `ParticleGhzCore` (`297.24 MHz`).
 * **Area: `1,263,972 µm²` (59%)**, **Power: `492 mW`** (runtime `1,206 s` ≈ 20 min).
 * **Worst setup path (`−0.28 ns`):** `fast_top/l0_icache/s0AddrQ[0] -> fast_top/l0_icache/bTagEqQ0` (16:1 bank tag mux + compare in 1 cycle). Zero `div_split32`, `MeshRouterXY`, `sramDiv`, `MulSplit64`, `ShiftSplit32Pipe`, or `KsSplit32Pipe` paths.
+
+### `L0Icache2s` R4 (`bTagQ` split, zero extra cycles)
+* Moved 4-bit tag compare from Stage 1a into Stage 1b (`bTagQ[b]` registered before `entryTag.eq(s1TagQ)`).
+* **`fast_blocks_test` + `fast_top_test` + `fast_tile_test`:** **5/5 passed** with zero extra cycle latency.
+* **IHP SG13G2 `asic-depth`:** **`0.867 → 0.759 ns` (`722 MHz` rough!)** — clears the `−0.28 ns` worst path from the `584.98 MHz` full-tile R3 build.
