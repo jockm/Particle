@@ -26,11 +26,20 @@ type LoopLabels {
 
 type LoopLabelList = [T = LoopLabels] collections.List;
 
+type DeferEntry {
+    u32 blockDepth;
+    ref Stmt body;
+}
+
+type DeferList = [T = DeferEntry] collections.List;
+
 type CodeGen {
     strings.Builder out;
     strings.Builder data;
     ref LocalSlotList locals;
     ref LoopLabelList loops;
+    ref DeferList defers;
+    u32 blockDepth;
     s32 nextLocal;
     u32 labelCount;
     string curFunc[];
@@ -41,6 +50,8 @@ type CodeGen {
 void CodeGen.start(Diagnostics diag) {
     this.locals = LocalSlotList.create();
     this.loops = LoopLabelList.create();
+    this.defers = DeferList.create();
+    this.blockDepth = 0;
     this.nextLocal = -4;
     this.labelCount = 0;
     this.curFunc = strings.copy("", 0, 0);
@@ -53,6 +64,7 @@ void CodeGen.destroy() {
     this.data.destroy();
     if (this.locals.exists()) this.locals.destroy();
     if (this.loops.exists()) this.loops.destroy();
+    if (this.defers.exists()) this.defers.destroy();
     if (this.curFunc.exists()) this.curFunc.destroy();
 }
 
@@ -174,6 +186,24 @@ Err CodeGen.genExpr(Expr e) {
             u32 v = u32(mag);
             if (neg) v = 0 - v;
             this.emitLoadInt(v, "R1");
+            return Err.none;
+        }
+        case CharLitExpr ch: {
+            if (!ch.raw.exists() || ch.raw.len < 2) {
+                this.emitCopy("R1", "R0");
+                return Err.none;
+            }
+            string inner[] = strings.copy(ch.raw, 1, ch.raw.len - 1);
+            if (!this.diag.exists()) trap(15);
+            (string dec[], Err de) = decodeEscapes(inner, this.diag);
+            inner.destroy();
+            if (de.failed()) return de;
+            u32 code = 0;
+            if (dec.exists()) {
+                if (dec.len > 0) code = u32(dec[0]);
+                dec.destroy();
+            }
+            this.emitLoadInt(code, "R1");
             return Err.none;
         }
         case BoolLitExpr b: {
@@ -443,20 +473,56 @@ Err CodeGen.genExpr(Expr e) {
 
 // ------------------------------------------------------------- statements
 
+Err CodeGen.emitDefersFrom(u32 minDepth, bool pop) {
+    if (!this.defers.exists() || this.defers.count == 0) return Err.none;
+    u32 i = this.defers.count;
+    while (i > 0) {
+        i--;
+        DeferEntry de = this.defers.get(i);
+        if (!de.exists() || de.blockDepth < minDepth) break;
+        if (de.body.exists()) {
+            Err e = this.genStmt(de.body);
+            if (e.failed()) return e;
+        }
+    }
+    if (pop) {
+        while (this.defers.count > 0) {
+            DeferEntry de = this.defers.get(this.defers.count - 1);
+            if (!de.exists() || de.blockDepth < minDepth) break;
+            this.defers.count--;
+        }
+    }
+    return Err.none;
+}
+
 Err CodeGen.genStmt(Stmt s) {
     switch (s.kind) {
         case EmptyStmt: return Err.none;
+        case DeferStmt df: {
+            if (!df.isOnError && df.body.exists()) {
+                if (!this.defers.exists()) this.defers = DeferList.create();
+                this.defers.add(DeferEntry.create(blockDepth: this.blockDepth, body: df.body));
+            }
+            return Err.none;
+        }
         case BlockStmt blk: {
+            this.blockDepth++;
+            u32 myDepth = this.blockDepth;
             if (blk.stmts.exists()) {
                 for (u32 i : 0..blk.stmts.count) {
                     Stmt st = blk.stmts.get(i);
                     if (st.exists()) {
                         Err e = this.genStmt(st);
-                        if (e.failed()) return e;
+                        if (e.failed()) {
+                            this.blockDepth--;
+                            return e;
+                        }
                     }
                 }
             }
-            return Err.none;
+            Err de = this.emitDefersFrom(myDepth, true);
+            this.blockDepth--;
+            return de;
         }
         case VarDeclStmt vd: {
             if (vd.name.exists()) {
@@ -492,12 +558,19 @@ Err CodeGen.genStmt(Stmt s) {
             return Err.none;
         }
         case ReturnStmt rs: {
-            if (rs.values.exists() && rs.values.count > 0) {
+            bool hasVal = rs.values.exists() && rs.values.count > 0;
+            if (hasVal) {
                 Expr v = rs.values.get(0);
                 if (v.exists()) {
                     Err ve = this.genExpr(v);
                     if (ve.failed()) return ve;
                 }
+            }
+            if (this.defers.exists() && this.defers.count > 0) {
+                if (hasVal) this.emit("PUSH32  R1");
+                Err de = this.emitDefersFrom(1, false);
+                if (de.failed()) return de;
+                if (hasVal) this.emit("POP32   R1");
             }
             string jl[] = $"JUMP    L_ret_{this.curFunc}";
             this.emit(jl);
