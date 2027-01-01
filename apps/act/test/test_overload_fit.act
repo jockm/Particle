@@ -54,6 +54,13 @@ void main() {
     put(o, word == 1); want(1);
     put(o, On); want(1);
     put(o, !(word == 1) || small > 2); want(1);
+    // Arithmetic has the sign that it is worked out with
+    put(o, signed - 1); want(33);
+    put(o, -signed); want(33);
+    put(o, word + signed); want(33);
+    put(o, signed >> 1); want(33);
+    put(o, word - 1); want(32);
+    put(o, small + 1); want(32);
     one(false); want(1);
     one(1); want(33);
     one(On); want(1);

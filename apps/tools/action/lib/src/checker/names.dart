@@ -388,7 +388,10 @@ extension _NameRules on Checker {
   Object? _typeOrNull(AstNode e) {
     if (e is StringLitNode) return 'string';
     try {
-      return cleanType(_getExprType(e).$1);
+      final t = cleanType(_getExprType(e).$1);
+      // _getExprType gives u32 for all arithmetic in 32 bits
+      final counts = e is BinaryOpNode && _TypeRules._operators64.contains(e.op) || e is UnaryOpNode && e.op != '!';
+      return t == 'u32' && counts && _isSignedOperand(e) ? 's32' : t;
     } on CompileError {
       return null;
     }

@@ -219,3 +219,7 @@ A program built with `action build --debug` (or `pbuild --debug`) has its debug 
 * A cluster with a `udp_device`, a `frame_device` or `console_input` can't be run in p4db, so ParticleMan can't.
 
 `make test-p4db` types the sessions in `apps/tools/psim/test/debug` and compares the answers.
+
+## 5. The version in Action
+
+There is a second psim, written in Action: `make test-port-psim` builds it as `build/action_tools/psim`, and checks that it does the same as this one. It takes the same options, has the same debugger, and is 6 to 11 times as fast. ParticleMan's tests and `make particleman-sim` use it; `PSIM=build/tools/psim` gives them this one. On ParticleMan it is the program `psim`. Where the two differ is in [road_to_action_tools.md](road_to_action_tools.md), 7.3.

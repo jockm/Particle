@@ -123,3 +123,11 @@ def find_thinsrv(thinsrv, tool):
         print(f"[FAIL] no thinsrv at {thinsrv}")
         return 1
     return found
+
+
+def right_bytes(out):
+    """The output of a psim in Dart, with the console's bytes as they were."""
+    try:
+        return out.decode("utf-8").encode("latin-1")
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        return out

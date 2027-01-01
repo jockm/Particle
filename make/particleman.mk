@@ -28,6 +28,9 @@ PM_CALC_AT       := 0x6000
 # HeapStart word, as the loader will write it
 PM_HEAP_START    := 0x7000
 PM_HEAP_START_AT = $(shell awk '$$1 == ".define" && $$2 == "PmStubZpHeapStartOffset" { printf "0x%X", $$3 }' lib/particleman/abi/abi.inc)
+# The psim that runs ParticleMan: the one in Action, which is faster (AT-789).
+# With PSIM=... the one that is given: PSIM=build/tools/psim is the Dart one.
+PM_PSIM := $(if $(filter command line,$(origin PSIM)),$(PSIM),build/action_tools/psim$(EXEEXT))
 # Where particleman-bench-asm writes the benchmarks' assembly
 PM_BENCH_OUT ?= $(PM_BUILD_DIR)/bench_asm
 # The board (PM-699): its file, hdl/particleman/lib/particleman_board.dart,
@@ -113,7 +116,7 @@ particleman-help:
 particleman-abi:
 	@$(PYTHON) $(PM_ABI_GEN)
 
-test-particleman-abi: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-abi: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@echo "==> ParticleMan ABI: generator tests..."
 	@$(PYTHON) $(PM_ABI_DIR)/test_gen_abi.py
 	@echo "==> ParticleMan ABI: generated files are current..."
@@ -121,13 +124,13 @@ test-particleman-abi: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "==> ParticleMan ABI: the pasm include has every value..."
 	@$(PBUILD) $(PM_TEST_DIR)/abi_check.asm -o $(PM_BUILD_DIR)/abi_check_asm.bin
-	@$(PSIM) $(PM_BUILD_DIR)/abi_check_asm.bin || { echo "[FAIL] abi.inc has a wrong value (see the TRAP 15's address in $(PM_BUILD_DIR)/abi_check_asm.lst)"; exit 1; }
+	@$(PM_PSIM) $(PM_BUILD_DIR)/abi_check_asm.bin || { echo "[FAIL] abi.inc has a wrong value (see the TRAP 15's address in $(PM_BUILD_DIR)/abi_check_asm.lst)"; exit 1; }
 	@echo "==> ParticleMan ABI: the Action package has every value..."
 	@$(PBUILD) $(PM_TEST_DIR)/abi_check.act -o $(PM_BUILD_DIR)/abi_check_act.bin
-	@$(PSIM) $(PM_BUILD_DIR)/abi_check_act.bin || { echo "[FAIL] abi_check_act.bin failed in psim"; exit 1; }
+	@$(PM_PSIM) $(PM_BUILD_DIR)/abi_check_act.bin || { echo "[FAIL] abi_check_act.bin failed in psim"; exit 1; }
 	@echo "==> ParticleMan ABI: pasm's .reserve puts its labels after the image..."
 	@$(PBUILD) $(PM_TEST_DIR)/reserve_check.asm -o $(PM_BUILD_DIR)/reserve_check.bin
-	@$(PSIM) $(PM_BUILD_DIR)/reserve_check.bin > /dev/null || { echo "[FAIL] .reserve gave a wrong address (see the TRAP 15 in $(PM_BUILD_DIR)/reserve_check.lst)"; exit 1; }
+	@$(PM_PSIM) $(PM_BUILD_DIR)/reserve_check.bin > /dev/null || { echo "[FAIL] .reserve gave a wrong address (see the TRAP 15 in $(PM_BUILD_DIR)/reserve_check.lst)"; exit 1; }
 	@echo "[PASS] ParticleMan ABI"
 	@$(DOT_CLEAN_CMD)
 
@@ -135,7 +138,7 @@ test-particleman-abi: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # sealed and checked by the packer, and run by the worker stub in psim; its
 # "// expect:" line is what the stub must print. Then the stub alone, with no
 # program in memory, must wait for core 0 (phase 6) until the cycle limit.
-test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-stub: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "==> ParticleMan: the image packer's tests..."
 	@$(PYTHON) firmware/particleman/image/test_pm_image.py
@@ -152,14 +155,14 @@ test-particleman-stub: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		$(PYTHON) $(PM_IMAGE) extract "$(PM_BUILD_DIR)/$$base.bin" --base $(PM_PROGRAM_BASE) -o "$$prg" || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) seal "$$prg" || { echo "[FAIL] $$prg is not a good image"; failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) check "$$prg" > /dev/null || { failed=1; continue; }; \
-		out=$$($(PSIM) --no-exit-on-reset --load "$$prg@$(PM_PROGRAM_BASE)" $(PM_STUB_BIN)); code=$$?; \
+		out=$$($(PM_PSIM) --no-exit-on-reset --load "$$prg@$(PM_PROGRAM_BASE)" $(PM_STUB_BIN)); code=$$?; \
 		echo "$$out"; \
 		if [ $$code -ne 0 ]; then echo "[FAIL] psim ended with exit $$code"; failed=1; \
 		elif ! echo "$$out" | grep -qF "$$want"; then echo "[FAIL] expected '$$want'"; failed=1; fi; \
 	done; \
 	echo "----------------------------------------------------------------"; \
 	echo "Testing: the stub with no program (expect: it waits for core 0, until the cycle limit, exit 17)"; \
-	out=$$($(PSIM) --no-exit-on-reset --max-cycles 100000 $(PM_STUB_BIN)); code=$$?; \
+	out=$$($(PM_PSIM) --no-exit-on-reset --max-cycles 100000 $(PM_STUB_BIN)); code=$$?; \
 	echo "$$out"; \
 	if [ $$code -ne 17 ] || echo "$$out" | grep -qF "Trap"; then \
 		echo "[FAIL] expected the stub to wait (exit 17, no trap), got exit $$code"; failed=1; fi; \
@@ -196,7 +199,7 @@ define pm_pic_test
 		for at in $(PM_MODULE_AT); do \
 			placed="$(PM_BUILD_DIR)/$$base.at_$$at.bin"; \
 			$(PYTHON) $(PM_IMAGE) place "$$mod" --at $$at -o "$$placed" > /dev/null || { failed=1; continue; }; \
-			out=$$($(PSIM) --load "$$placed@$$at" "$(PM_BUILD_DIR)/$(1)_host_$$at.bin"); code=$$?; \
+			out=$$($(PM_PSIM) --load "$$placed@$$at" "$(PM_BUILD_DIR)/$(1)_host_$$at.bin"); code=$$?; \
 			echo "At $$at: $$(echo "$$out" | grep -F 'Trap' || echo "$$out" | tail -3)"; \
 			if [ $$code -ne 0 ]; then echo "[FAIL] psim ended with exit $$code at $$at"; failed=1; \
 			elif ! echo "$$out" | grep -qF "$$want"; then echo "[FAIL] expected '$$want' at $$at"; failed=1; fi; \
@@ -208,13 +211,13 @@ define pm_pic_test
 endef
 
 # Mini programs (apps/particleman/tests/mod_*.act), called once by the module host
-test-particleman-modules: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-modules: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	$(call pm_pic_test,module,mod_,$(PM_HOST_SRC),PmModuleAt)
 
 # Libraries (apps/particleman/tests/lib_*.act), each export called through the
 # dispatcher by the library host: on a failure, psim's TRAP 15 shows the check's
 # number in R1
-test-particleman-libraries: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-libraries: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	$(call pm_pic_test,library,lib_,$(PM_LIB_HOST_SRC),PmLibraryAt)
 
 # Phase 3: the calc library (a package) is built twice, linked, and placed at
@@ -224,7 +227,7 @@ test-particleman-libraries: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # library beside it. The program is calc's host too: calc's allocations go to
 # the program's allocator (PM-619), whose heap starts at PM_HEAP_START, past
 # calc (PM-620). The test's "// expect:" line is what the stub must print.
-test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-imports: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "==> ParticleMan: the calc library..."
 	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN)
@@ -248,7 +251,7 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 		$(PYTHON) $(PM_IMAGE) bind "$$prg" --library "$(PM_BUILD_DIR)/calc.mod@$(PM_CALC_AT)" -o "$$prg.bound" || { failed=1; continue; }; \
 		$(PYTHON) $(PM_IMAGE) bind "$(PM_BUILD_DIR)/calc.placed.bin" --host "$$prg@$(PM_PROGRAM_BASE)" \
 			-o "$(PM_BUILD_DIR)/calc.$$base.bin" || { failed=1; continue; }; \
-		out=$$($(PSIM) --no-exit-on-reset --load "$$prg.bound@$(PM_PROGRAM_BASE)" \
+		out=$$($(PM_PSIM) --no-exit-on-reset --load "$$prg.bound@$(PM_PROGRAM_BASE)" \
 			--load "$(PM_BUILD_DIR)/calc.$$base.bin@$(PM_CALC_AT)" \
 			--load "$(PM_BUILD_DIR)/heap_start.bin@$(PM_HEAP_START_AT)" $(PM_STUB_BIN)); code=$$?; \
 		echo "$$out" | grep -F 'exit 0x' || echo "$$out" | tail -3; \
@@ -262,7 +265,7 @@ test-particleman-imports: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 # Phase 3: the nulldev driver is built with --type driver, which checks it against
 # the driver interface (lib/particleman/device/driver), then linked and checked:
 # a Driver image whose 15 exports are the driver calls in the PmDrv... order.
-test-particleman-drivers: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-drivers: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_TEST_DIR)/nulldev (expect: a Driver, its 15 calls in order)"
@@ -296,7 +299,7 @@ PM_IO_NET_BIN     := $(BUILD_DIR)/particleman/io_net.bin
 # counted in turns (PM-754). make test-particleman-hdl-shell checks it (sleep).
 PM_IO_NET_HW_IDLE := 15
 PM_PSIM_BUILD_DIR := $(PM_BUILD_DIR)/psim
-test-particleman-psim: $(PSIM) $(PASM_BIN)
+test-particleman-psim: $(PM_PSIM) $(PASM_BIN)
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
 	@for f in $(PM_PSIM_DIR)/*.asm; do \
 		$(PASM_BIN) "$$f" -I . -o $(PM_PSIM_BUILD_DIR)/$$(basename "$${f%.asm}").bin > /dev/null || exit 1; \
@@ -305,41 +308,41 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_net.bin > /dev/null
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/echo.json (expect: the datagram back, unchanged)"
-	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port || \
+	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PM_PSIM) $(PM_PSIM_DIR)/echo.json $(PM_PSIM_BUILD_DIR)/echo.port || \
 		{ echo "[FAIL] ParticleMan psim tests"; exit 1; }
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/frame.json (expect: the frame device's ARP answer, then the datagram back in frames)"
-	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/frame.json $(PM_PSIM_BUILD_DIR)/frame.port || \
+	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PM_PSIM) $(PM_PSIM_DIR)/frame.json $(PM_PSIM_BUILD_DIR)/frame.port || \
 		{ echo "[FAIL] ParticleMan psim tests: the frame device"; exit 1; }
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/io_net.json (expect: io_net.asm on frames: the PHY set up, the Status, 3 pings answered, the datagram back)"
-	@out=$$($(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/io_net.json $(PM_PSIM_BUILD_DIR)/io_net.port --until core0); code=$$?; \
+	@out=$$($(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PM_PSIM) $(PM_PSIM_DIR)/io_net.json $(PM_PSIM_BUILD_DIR)/io_net.port --until core0); code=$$?; \
 	echo "$$out"; \
 	if [ $$code -ne 0 ] || ! echo "$$out" | grep -qF "ping reply from 192.168.1.2, seq 3" || \
 		! echo "$$out" | grep -qF "PHY 1, register 9 = 0x0000"; then \
 		echo "[FAIL] ParticleMan psim tests: the I/O service on frames"; exit 1; fi
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/io_service.json (expect: the Status core 0 asked for, then the datagram back)"
-	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PSIM) $(PM_PSIM_DIR)/io_service.json $(PM_PSIM_BUILD_DIR)/io_service.port --until core0 || \
+	@$(PYTHON) $(PM_PSIM_DIR)/echo_test.py $(PM_PSIM) $(PM_PSIM_DIR)/io_service.json $(PM_PSIM_BUILD_DIR)/io_service.port --until core0 || \
 		{ echo "[FAIL] ParticleMan psim tests: the I/O service"; exit 1; }
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: console input (expect: hello echoed, R1=0x00000006; then input that ends early, exit 19)"
-	@out=$$(printf 'hello\n' | $(PSIM) --console-input $(PM_PSIM_BUILD_DIR)/console_echo.bin); code=$$?; \
+	@out=$$(printf 'hello\n' | $(PM_PSIM) --console-input $(PM_PSIM_BUILD_DIR)/console_echo.bin); code=$$?; \
 	echo "$$out" | grep -E "^hello|Trap 0"; \
 	if [ $$code -ne 0 ] || ! echo "$$out" | grep -q "^hello" || ! echo "$$out" | grep -qF "R1=0x00000006"; then \
 		echo "[FAIL] ParticleMan psim tests: console input"; exit 1; fi
-	@out=$$(printf 'hi' | $(PSIM) --console-input $(PM_PSIM_BUILD_DIR)/console_echo.bin); code=$$?; \
+	@out=$$(printf 'hi' | $(PM_PSIM) --console-input $(PM_PSIM_BUILD_DIR)/console_echo.bin); code=$$?; \
 	echo "$$out" | grep -F "console input ended"; \
 	if [ $$code -ne 19 ]; then echo "[FAIL] ParticleMan psim tests: ended input gave exit $$code, not 19"; exit 1; fi
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/reset.json (expect: core 0 resets worker 3 through NI_RESET, which boots again)"
-	@out=$$($(PSIM) -C $(PM_PSIM_DIR)/reset.json --max-cycles 1000000); code=$$?; \
+	@out=$$($(PM_PSIM) -C $(PM_PSIM_DIR)/reset.json --max-cycles 1000000); code=$$?; \
 	echo "$$out" | grep -E "Trap|HALT|completed"; \
 	if [ $$code -ne 0 ] || [ $$(echo "$$out" | grep -c "worker3: HALT") -ne 2 ]; then \
 		echo "[FAIL] ParticleMan psim tests: reset (exit $$code)"; exit 1; fi
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/io_tick.json (expect: 3 ticks of 2 ms at 25 MHz, about 150,000 cycles, within 10%)"
-	@out=$$($(PSIM) -C $(PM_PSIM_DIR)/io_tick.json --max-cycles 1000000); \
+	@out=$$($(PM_PSIM) -C $(PM_PSIM_DIR)/io_tick.json --max-cycles 1000000); \
 	line=$$(echo "$$out" | grep "core0: Reset Trap 0"); echo "$$line"; \
 	cycles=$$(echo "$$line" | sed -n 's/.*Cycles=\([0-9]*\).*/\1/p'); \
 	if ! echo "$$line" | grep -qF "R1=0x0000600D" || [ -z "$$cycles" ] || \
@@ -347,7 +350,7 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 		echo "[FAIL] ParticleMan psim tests: the I/O core's ticks (cycles: $$cycles)"; exit 1; fi
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_PSIM_DIR)/io_net_tick.json (expect: the same ticks from io_net.asm on frames)"
-	@out=$$($(PSIM) -C $(PM_PSIM_DIR)/io_net_tick.json --max-cycles 1000000); \
+	@out=$$($(PM_PSIM) -C $(PM_PSIM_DIR)/io_net_tick.json --max-cycles 1000000); \
 	line=$$(echo "$$out" | grep "core0: Reset Trap 0"); echo "$$line"; \
 	cycles=$$(echo "$$line" | sed -n 's/.*Cycles=\([0-9]*\).*/\1/p'); \
 	if ! echo "$$line" | grep -qF "R1=0x0000600D" || [ -z "$$cycles" ] || \
@@ -363,7 +366,7 @@ test-particleman-psim: $(PSIM) $(PASM_BIN)
 PM_OS_DIR   := apps/particleman/os
 PM_BOOT_POINT := 0x2000
 PM_TEST_OS  := $(PM_BUILD_DIR)/PARTICLE.OS
-test-particleman-os: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-os: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR)
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: $(PM_OS_DIR)/test_os.act (expect: R1=0x0000600D)"
@@ -372,7 +375,7 @@ test-particleman-os: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@$(PYTHON) $(PM_IMAGE) seal $(PM_TEST_OS)
 	@$(PYTHON) $(PM_IMAGE) check $(PM_TEST_OS) > /dev/null
 	@$(PASM_BIN) $(PM_OS_DIR)/boot_host.asm -I . -o $(PM_BUILD_DIR)/boot_host.bin > /dev/null
-	@out=$$($(PSIM) --load $(PM_TEST_OS)@$(PM_BOOT_POINT) $(PM_BUILD_DIR)/boot_host.bin); code=$$?; \
+	@out=$$($(PM_PSIM) --load $(PM_TEST_OS)@$(PM_BOOT_POINT) $(PM_BUILD_DIR)/boot_host.bin); code=$$?; \
 	echo "$$out" | grep -E "test OS|Trap"; \
 	if [ $$code -ne 0 ] || ! echo "$$out" | grep -qF "R1=0x0000600D"; then \
 		echo "[FAIL] ParticleMan OS test"; exit 1; fi
@@ -388,7 +391,7 @@ test-particleman-stubos: test-particleman-os
 	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -o $(PM_BUILD_DIR)/stubos.bin > /dev/null
 	@$(PASM_BIN) $(PM_STUBOS_SRC) -I . $(PM_STUBOS_DEFINES) -D StubOsBootdevMem -o $(PM_BUILD_DIR)/stubos_bootmem.bin > /dev/null
 	@echo "----------------------------------------------------------------"
-	@$(PYTHON) apps/particleman/stubos/stubos_test.py $(PSIM) $(PM_BUILD_DIR)/stubos.bin \
+	@$(PYTHON) apps/particleman/stubos/stubos_test.py $(PM_PSIM) $(PM_BUILD_DIR)/stubos.bin \
 		$(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_TEST_OS) || { echo "[FAIL] ParticleMan StubOS tests"; exit 1; }
 	@echo "[PASS] ParticleMan StubOS tests"
 	@$(DOT_CLEAN_CMD)
@@ -400,7 +403,7 @@ test-particleman-factory-mac: test-particleman-stubos
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
 	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_net.bin > /dev/null
 	@echo "----------------------------------------------------------------"
-	@$(PYTHON) apps/particleman/stubos/factory_mac_test.py $(PSIM) apps/particleman/stubos/factory_mac.json \
+	@$(PYTHON) apps/particleman/stubos/factory_mac_test.py $(PM_PSIM) apps/particleman/stubos/factory_mac.json \
 		$(PM_BUILD_DIR)/factory_block.bin || { echo "[FAIL] ParticleMan factory MAC address"; exit 1; }
 	@echo "[PASS] ParticleMan factory MAC address"
 	@$(DOT_CLEAN_CMD)
@@ -412,7 +415,7 @@ test-particleman-dhcp: test-particleman-stubos
 	@mkdir -p $(PM_PSIM_BUILD_DIR)
 	@$(PASM_BIN) $(PM_IO_NET_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_net.bin > /dev/null
 	@echo "----------------------------------------------------------------"
-	@$(PYTHON) apps/particleman/stubos/dhcp_test.py $(PSIM) apps/particleman/stubos/dhcp.json \
+	@$(PYTHON) apps/particleman/stubos/dhcp_test.py $(PM_PSIM) apps/particleman/stubos/dhcp.json \
 		apps/particleman/stubos/dhcp_none.json || { echo "[FAIL] ParticleMan DHCP"; exit 1; }
 	@echo "[PASS] ParticleMan DHCP"
 	@$(DOT_CLEAN_CMD)
@@ -431,11 +434,11 @@ test-particleman-boot: test-particleman-stubos
 	@if [ -z "$(THINSRV)" ]; then \
 		echo "[SKIP] ParticleMan boot from thinsrv: give THINSRV=<path to thinsrv> to run it"; \
 	else \
-		$(PYTHON) apps/particleman/stubos/boot_test.py $(PSIM) apps/particleman/stubos/boot.json \
+		$(PYTHON) apps/particleman/stubos/boot_test.py $(PM_PSIM) apps/particleman/stubos/boot.json \
 			$(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan boot from thinsrv"; exit 1; }; \
 		echo "[PASS] ParticleMan boot from thinsrv"; \
 		echo "----------------------------------------------------------------"; \
-		$(PYTHON) apps/particleman/stubos/boot_test.py $(PSIM) apps/particleman/stubos/boot_frames.json \
+		$(PYTHON) apps/particleman/stubos/boot_test.py $(PM_PSIM) apps/particleman/stubos/boot_frames.json \
 			$(PM_TEST_OS) $(PM_BUILD_DIR)/thinsrv_frames "$(THINSRV)" --found 10.0.2.2 || \
 			{ echo "[FAIL] ParticleMan boot from thinsrv, in frames"; exit 1; }; \
 		echo "[PASS] ParticleMan boot from thinsrv, in frames (io_net.asm, psim's frame device)"; \
@@ -488,7 +491,7 @@ test-particleman-kernel: test-particleman-stub test-particleman-stubos
 		-o $(PM_KERNEL_BUILD_DIR)/KERNEL.OS > /dev/null
 	@$(PYTHON) $(PM_IMAGE) seal $(PM_KERNEL_BUILD_DIR)/KERNEL.OS
 	@cat $(PM_BUILD_DIR)/stubos_bootmem.bin $(PM_KERNEL_BUILD_DIR)/KERNEL.OS > $(PM_KERNEL_BUILD_DIR)/core0.bin
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kernel_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kernel_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel.json \
 		--input-after "type a line" 'typed by hand\n' --absent "background line" \
 		$(PM_KERNEL_ANYWHERE) $(PM_KERNEL_LINES) || { echo "[FAIL] ParticleMan kernel tests"; exit 1; }
 	@echo "[PASS] ParticleMan kernel tests"
@@ -530,7 +533,7 @@ particleman-files-kernel: test-particleman-kernel
 test-particleman-files: particleman-files-kernel
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the kernel from thinsrv; prog_files reads, writes and lists files there (expect: the console lines)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/files_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/files_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_FILES_BUILD_DIR)/PARTICLE.OS $(PM_FILES_BUILD_DIR)/thinsrv "$(THINSRV)" \
 		$(PM_FILES_ANYWHERE) $(PM_FILES_LINES) || { echo "[FAIL] ParticleMan kernel with thinsrv"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan kernel with thinsrv"; \
@@ -547,7 +550,7 @@ test-particleman-console: test-particleman-kernel
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the kernel's console on thinsrv (expect: the program's lines in its console window, a line typed there)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/console_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/console_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_KERNEL_BUILD_DIR)/thinsrv "$(THINSRV)" \
 		|| { echo "[FAIL] ParticleMan console on thinsrv"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan console on thinsrv"; \
@@ -584,7 +587,7 @@ test-particleman-load: test-particleman-kernel
 	done
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the kernel loads programs from thinsrv, and a program reads 256 KiB (expect: each program's lines, then the throughput tables)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/load_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/load_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_LOAD_BUILD_DIR)/prog_big.prg $(PM_LOAD_BUILD_DIR)/prog_small.prg \
 		$(PM_LOAD_BUILD_DIR)/prog_read.prg $(PM_LOAD_BUILD_DIR)/prog_read.sym $(PM_LOAD_BUILD_DIR)/io_core.sym \
 		$(PM_LOAD_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan loading from thinsrv"; exit 1; }
@@ -614,7 +617,7 @@ test-particleman-kill: test-particleman-kernel $(PM_KILL_BUILD_DIR)/prog_kill.pr
 	@$(PASM_BIN) $(PM_IO_SRC) --no-long-branches -I . -o $(PM_PSIM_BUILD_DIR)/io_core.bin > /dev/null
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: kill, kill --force, the console keys and fault reports (expect: each case's lines)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kill_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/kill_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_KILL_BUILD_DIR)/prog_kill.sym \
 		$(PM_KILL_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan kill and faults"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan kill and faults"; \
@@ -638,7 +641,7 @@ test-particleman-run: test-particleman-kernel
 	done
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the particleman package and the process calls (expect: prog_run's lines)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/run_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/run_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_RUN_BUILD_DIR)/prog_run.prg $(PM_RUN_BUILD_DIR)/prog_child.prg \
 		$(PM_RUN_BUILD_DIR)/thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan processes"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan processes"; \
@@ -658,7 +661,7 @@ test-particleman-tree: test-particleman-kernel particleman-firmware
 	@$(PYTHON) $(PM_IMAGE) seal $(PM_TREE_TEST_DIR)/prog_tree.prg > /dev/null
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the device tree and the file calls (expect: prog_tree's lines)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/tree_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/tree_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_TREE_TEST_DIR)/prog_tree.prg $(PM_TREE_TEST_DIR)/thinsrv \
 		"$(THINSRV)" || { echo "[FAIL] ParticleMan device tree"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan device tree"; \
@@ -683,11 +686,11 @@ particleman-debug-programs: $(ACTION_BIN) $(PASM_BIN) $(PM_IMAGE)
 	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/debug_test.py --script $(PM_DEBUG_BUILD_DIR)/prog_debugged.dbg \
 		> $(PM_DEBUG_BUILD_DIR)/debug.do
 
-test-particleman-debug: test-particleman-kernel particleman-firmware particleman-debug-programs
+test-particleman-debug: test-particleman-kernel particleman-firmware particleman-debug-programs $(PSIM_DART)
 	@$(ACTION_BIN) test --target particle ./lib/particleman/step || { echo "[FAIL] the step rule"; exit 1; }
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: debugging a program on another worker (expect: prog_debug's lines)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/debug_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/debug_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_DEBUG_BUILD_DIR)/prog_debug.prg $(PM_DEBUG_BUILD_DIR)/prog_debugged.prg \
 		$(PM_DEBUG_BUILD_DIR)/prog_debugged.dbg $(PM_DEBUG_BUILD_DIR)/thinsrv "$(THINSRV)" \
 		|| { echo "[FAIL] ParticleMan debugging"; exit 1; }
@@ -720,7 +723,7 @@ particleman-tasks-programs: $(ACTION_BIN) $(PASM_BIN)
 test-particleman-tasks: test-particleman-kernel particleman-tasks-programs
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: mini programs as tasks in core 0 (expect: mod_task's lines)"
-	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/tasks_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_KERNEL_TEST_DIR)/tasks_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_TASKS_BUILD_DIR)/mod_task.mod $(PM_TASKS_BUILD_DIR)/mod_child.mod \
 		$(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_TASKS_BUILD_DIR)/thinsrv "$(THINSRV)" \
 		|| { echo "[FAIL] ParticleMan tasks"; exit 1; }
@@ -783,7 +786,7 @@ particleman-shell: $(ACTION_BIN) $(PASM_BIN)
 test-particleman-shell: particleman-firmware particleman-shell particleman-tasks-programs particleman-programs
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the kernel boots to the shell from boot.cfg (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/shell_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/shell_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_SHELL_TEST_DIR)/boot.cfg $(PM_SHELL_TEST_DIR)/boot.do \
 		$(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_TASKS_BUILD_DIR)/mod_child.mod \
 		$(PM_SHELL_BUILD_DIR)/thinsrv "$(THINSRV)" $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_SHELL_BUILD_DIR)/prog_cat.prg \
@@ -804,7 +807,7 @@ PM_TREE_DIR := $(PM_BUILD_DIR)/boot_tree
 
 # What psim runs besides PARTICLE.OS, built without the tests: the worker
 # stub, StubOS and the I/O core's firmware
-particleman-firmware: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+particleman-firmware: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@mkdir -p $(PM_BUILD_DIR) $(PM_PSIM_BUILD_DIR)
 	@$(PBUILD) $(PM_STUB_SRC) -o $(PM_STUB_BIN) > /dev/null
 	@$(PBUILD) $(PM_STUB_SRC) -D PmStubNoStandalone -o $(PM_STUB_BOARD_BIN) > /dev/null
@@ -893,7 +896,7 @@ particleman-programs: $(ACTION_BIN) $(PASM_BIN)
 test-particleman-window: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: each process's window on thinsrv (expect: each window's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/window_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/window_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/window "$(THINSRV)" \
 		|| { echo "[FAIL] ParticleMan windows"; exit 1; }
 	@$(DOT_CLEAN_CMD)
@@ -916,7 +919,7 @@ test-particleman-programs: particleman-programs
 test-particleman-prog-run: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the standard programs at the shell (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/programs_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/programs_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/prog_run "$(THINSRV)" || { echo "[FAIL] ParticleMan standard programs at the shell"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan standard programs at the shell"; \
 	else echo "[SKIP] ParticleMan standard programs at the shell: give THINSRV=<path to thinsrv> to run it"; fi
@@ -978,7 +981,7 @@ test-particleman-debugger: particleman-firmware particleman-boot-tree
 		$(PYTHON) $(PM_IMAGE) seal $$p.prg --debug $$p.dbg > /dev/null || exit 1; \
 		$(PYTHON) $(PM_IMAGE) sources $$p.prg $(PM_DEBUGGER_BUILD)/programs/source > /dev/null || exit 1; \
 	done
-	@$(PYTHON) $(PM_DEBUGGER_DIR)/debugger_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_DEBUGGER_DIR)/debugger_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_DEBUGGER_BUILD)/programs $(PM_DEBUGGER_BUILD)/thinsrv "$(THINSRV)" $(if $(UPDATE),--update) \
 		|| { echo "[FAIL] ParticleMan's debugger"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan's debugger"; \
@@ -1016,7 +1019,7 @@ test-port-pasm-lint-particleman: $(PASM_LINT_BIN) particleman-firmware particlem
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: pasm_lint in Action under ParticleMan"
 	@$(PYTHON) $(PORT_LINT)/port_test.py --particleman $(PASM_LINT_BIN) $(PM_PROG_BUILD)/pasm_lint.prg $(ACTION_BIN) \
-		$(ACTION_TOOLS_BUILD)/lint_particleman $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
+		$(ACTION_TOOLS_BUILD)/lint_particleman $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
 		|| { echo "[FAIL] pasm_lint under ParticleMan"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] pasm_lint in Action, under ParticleMan"; \
 	else echo "[SKIP] pasm_lint in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1046,7 +1049,7 @@ test-port-pasm-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tr
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: pasm in Action under ParticleMan"
 	@$(PYTHON) $(PORT_PASM)/port_test.py --particleman $(PASM_BIN) $(PM_PROG_BUILD)/pasm.prg $(ACTION_BIN) \
-		$(ACTION_TOOLS_BUILD)/pasm_particleman $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
+		$(ACTION_TOOLS_BUILD)/pasm_particleman $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
 		|| { echo "[FAIL] pasm under ParticleMan"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] pasm in Action, under ParticleMan"; \
 	else echo "[SKIP] pasm in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1066,12 +1069,14 @@ $(ACTION_TOOLS_BUILD)/psim$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_PSIM)/
 
 test-port-psim: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM_DART) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT)
 	@echo "----------------------------------------------------------------"
-	@echo "Testing: psim in Action, and the package it is made of"
-	@for t in particle llvm; do \
-		$(ACTION_BIN) test --target $$t lib/tools/psim || { echo "[FAIL] The tests of lib/tools/psim, target $$t"; exit 1; }; \
-	done
+	@echo "Testing: psim in Action, and the packages it is made of"
+	@for p in inspect psim; do for t in particle llvm; do \
+		$(ACTION_BIN) test --target $$t lib/tools/$$p || { echo "[FAIL] The tests of lib/tools/$$p, target $$t"; exit 1; }; \
+	done; done
 	@$(PYTHON) $(PORT_PSIM)/port_test.py $(PSIM_DART) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) $(ACTION_BIN) $(PASM_BIN) \
 		$(ACTION_TOOLS_BUILD)/psim_files || { echo "[FAIL] psim in Action differs from the Dart one"; exit 1; }
+	@$(PYTHON) $(P4DB_TEST_DIR)/debug_test.py $(ACTION_BIN) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) $(ACTION_TOOLS_BUILD)/p4db \
+		|| { echo "[FAIL] p4db in Action"; exit 1; }
 	@$(MAKE) --no-print-directory PSIM=$(ACTION_TOOLS_BUILD)/psim$(EXEEXT) test-particleman-psim
 	@echo "[PASS] psim in Action does what the Dart one does"
 	@$(DOT_CLEAN_CMD)
@@ -1079,7 +1084,7 @@ test-port-psim: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM_DART) $(ACTION
 test-port-psim-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: psim in Action under ParticleMan"
-	@$(PYTHON) $(PORT_PSIM)/port_test.py --particleman $(PSIM_DART) $(PM_PROG_BUILD)/psim.prg $(ACTION_BIN) $(PASM_BIN) \
+	@$(PYTHON) $(PORT_PSIM)/port_test.py --particleman $(PSIM_DART) $(PM_PSIM) $(PM_PROG_BUILD)/psim.prg $(ACTION_BIN) $(PASM_BIN) \
 		$(ACTION_TOOLS_BUILD)/psim_particleman $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json $(PM_TREE_DIR) "$(THINSRV)" \
 		|| { echo "[FAIL] psim under ParticleMan"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] psim in Action, under ParticleMan"; \
@@ -1093,7 +1098,7 @@ test-port-psim-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tr
 test-particleman-monitor: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: monitors, the log and sleep (expect: each command's lines, and the log's)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/monitor_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/monitor_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_SHELL_BUILD_DIR)/mon_ends.mod $(PM_BUILD_DIR)/monitor "$(THINSRV)" \
 		|| { echo "[FAIL] ParticleMan monitors"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan monitors"; \
@@ -1106,7 +1111,7 @@ test-particleman-monitor: particleman-firmware particleman-boot-tree
 test-particleman-pipe: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: pipelines, and output to and input from files (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/pipe_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/pipe_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/pipe "$(THINSRV)" || { echo "[FAIL] ParticleMan pipelines"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan pipelines"; \
 	else echo "[SKIP] ParticleMan pipelines: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1118,7 +1123,7 @@ test-particleman-pipe: particleman-firmware particleman-boot-tree
 test-particleman-script: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: scripts, variables and quotes (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/script_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/script_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/script "$(THINSRV)" || { echo "[FAIL] ParticleMan scripts"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan scripts"; \
 	else echo "[SKIP] ParticleMan scripts: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1130,7 +1135,7 @@ test-particleman-script: particleman-firmware particleman-boot-tree
 test-particleman-lost: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: the console on thinsrv from the shell, and a lost thinsrv (expect: the shell's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/lost_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/lost_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/lost "$(THINSRV)" || { echo "[FAIL] ParticleMan lost thinsrv"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan lost thinsrv"; \
 	else echo "[SKIP] ParticleMan lost thinsrv: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1142,7 +1147,7 @@ test-particleman-lost: particleman-firmware particleman-boot-tree
 test-particleman-net: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: connections, and fetch (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/net_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/net_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/net "$(THINSRV)" || { echo "[FAIL] ParticleMan connections"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan connections"; \
 	else echo "[SKIP] ParticleMan connections: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1154,7 +1159,7 @@ test-particleman-net: particleman-firmware particleman-boot-tree
 # psim). STUBOS="set console=thinsrv" adds commands typed before the boot.
 particleman-sim: particleman-firmware particleman-boot-tree
 	@if [ -z "$(THINSRV)" ]; then echo "Give THINSRV=<path to thinsrv>, or set it in local.mk"; exit 1; fi
-	@PM_PSIM_ARGS="$(PM_PSIM_ARGS)" $(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@PM_PSIM_ARGS="$(PM_PSIM_ARGS)" $(PYTHON) $(PM_SHELL_TEST_DIR)/sim.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/sim_thinsrv "$(THINSRV)" $(if $(STUBOS),"$(STUBOS)")
 
 # Phase 12, step 9: libraries in core 0, shared by the modules that import
@@ -1192,7 +1197,7 @@ particleman-shared-programs: particleman-programs
 test-particleman-shared: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: libraries shared in core 0 (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/shared_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/shared_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/shared_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan shared libraries"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan shared libraries"; \
 	else echo "[SKIP] ParticleMan shared libraries: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1218,7 +1223,7 @@ particleman-timed-programs: $(ACTION_BIN) $(PASM_BIN)
 test-particleman-timed: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: reads with a time limit (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/timed_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/timed_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/timed_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan timed reads"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan timed reads"; \
 	else echo "[SKIP] ParticleMan timed reads: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1245,12 +1250,12 @@ test-particleman-ring: particleman-firmware particleman-shell particleman-tasks-
 		if $(PYTHON) "$$@" > $$log 2>&1; then echo "on the ring: $$name passed"; \
 		else cat $$log; echo "[FAIL] ParticleMan on the ring: $$name"; exit 1; fi; \
 	}; \
-	run boot apps/particleman/stubos/boot_test.py $(PSIM) apps/particleman/stubos/boot_ring.json \
+	run boot apps/particleman/stubos/boot_test.py $(PM_PSIM) apps/particleman/stubos/boot_ring.json \
 		$(PM_TEST_OS) $(PM_RING_BUILD_DIR)/boot "$(THINSRV)" --found 10.0.2.2 && \
-	run kill $(PM_KERNEL_TEST_DIR)/kill_test.py $(PSIM) $(PM_RING_JSON) \
+	run kill $(PM_KERNEL_TEST_DIR)/kill_test.py $(PM_PSIM) $(PM_RING_JSON) \
 		$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_KILL_BUILD_DIR)/prog_kill.prg $(PM_KILL_BUILD_DIR)/prog_kill.sym \
 		$(PM_RING_BUILD_DIR)/kill "$(THINSRV)" && \
-	run shell $(PM_SHELL_TEST_DIR)/shell_test.py $(PSIM) $(PM_RING_JSON) \
+	run shell $(PM_SHELL_TEST_DIR)/shell_test.py $(PM_PSIM) $(PM_RING_JSON) \
 		$(PM_SHELL_BUILD_DIR)/PARTICLE.OS $(PM_SHELL_BUILD_DIR)/shell.mod $(PM_SHELL_TEST_DIR)/boot.cfg $(PM_SHELL_TEST_DIR)/boot.do \
 		$(PM_TASKS_BUILD_DIR)/prog_child.prg $(PM_TASKS_BUILD_DIR)/mod_child.mod \
 		$(PM_RING_BUILD_DIR)/shell "$(THINSRV)" $(PM_SHELL_BUILD_DIR)/ram.mod $(PM_SHELL_BUILD_DIR)/prog_cat.prg \
@@ -1258,9 +1263,9 @@ test-particleman-ring: particleman-firmware particleman-shell particleman-tasks-
 		$(PM_PROG_BUILD)/sum.prg $(PM_PROG_BUILD)/lib/numbers.mod \
 		$(PM_PROG_BUILD)/farm.prg $(PM_PROG_BUILD)/farm.squarer.prg \
 		$(PM_SHELL_BUILD_DIR)/prog_spawn.prg $(PM_SHELL_BUILD_DIR)/prog_spawn.talker.prg && \
-	run pipes $(PM_SHELL_TEST_DIR)/pipe_test.py $(PSIM) $(PM_RING_JSON) \
+	run pipes $(PM_SHELL_TEST_DIR)/pipe_test.py $(PM_PSIM) $(PM_RING_JSON) \
 		$(PM_TREE_DIR) $(PM_RING_BUILD_DIR)/pipe "$(THINSRV)" && \
-	run mbox $(PM_MBOX_DIR)/mbox_test.py $(PSIM) $(PM_RING_JSON) \
+	run mbox $(PM_MBOX_DIR)/mbox_test.py $(PM_PSIM) $(PM_RING_JSON) \
 		$(PM_TREE_DIR) $(PM_RING_BUILD_DIR)/mbox "$(THINSRV)" && \
 	echo "[PASS] ParticleMan on the ring"
 	@$(DOT_CLEAN_CMD)
@@ -1271,14 +1276,14 @@ test-particleman-ring: particleman-firmware particleman-shell particleman-tasks-
 PM_MBOX_DIR       := apps/particleman/mbox
 PM_MBOX_BUILD_DIR := $(PM_BUILD_DIR)/mbox
 
-test-particleman-mbox: $(PSIM) $(PASM_BIN) $(ACTION_BIN)
+test-particleman-mbox: $(PM_PSIM) $(PASM_BIN) $(ACTION_BIN)
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: MBOX handlers in Action (expect: exit 0, optimised and not)"
 	@mkdir -p $(PM_MBOX_BUILD_DIR)
 	@$(PBUILD) $(PM_MBOX_DIR)/mbox_sender.asm -o $(PM_MBOX_BUILD_DIR)/sender.bin > /dev/null
 	@for o in "" "-O0"; do \
 		$(PBUILD) $$o $(PM_MBOX_DIR)/mbox_receiver.act -o $(PM_MBOX_BUILD_DIR)/receiver.bin > /dev/null || exit 1; \
-		out=$$($(PSIM) -C $(PM_MBOX_DIR)/mbox_test.json --max-cycles 100000000); got=$$?; \
+		out=$$($(PM_PSIM) -C $(PM_MBOX_DIR)/mbox_test.json --max-cycles 100000000); got=$$?; \
 		if [ $$got -ne 0 ]; then echo "$$out" | tail -8; echo "[FAIL] ParticleMan mbox $$o: exit $$got"; exit 1; fi; \
 	done
 	@echo "[PASS] ParticleMan mbox"
@@ -1298,7 +1303,7 @@ particleman-mbox-programs: $(ACTION_BIN) $(PASM_BIN)
 test-particleman-mbox-program: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: MBOX and trap handlers in programs (expect: mbox: all right, twice)"
-	@$(PYTHON) $(PM_MBOX_DIR)/mbox_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_MBOX_DIR)/mbox_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/mbox_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan mbox program"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan mbox program"; \
 	else echo "[SKIP] ParticleMan mbox program: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1326,7 +1331,7 @@ particleman-async-programs: $(ACTION_BIN) $(PASM_BIN)
 test-particleman-async: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: programs that go on while ThinServer is slow (expect: beats in every case)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/async_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/async_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/async_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan async"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan async"; \
 	else echo "[SKIP] ParticleMan async: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1338,7 +1343,7 @@ test-particleman-async: particleman-firmware particleman-boot-tree
 test-particleman-driver-load: particleman-firmware particleman-boot-tree
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: driver load and driver unload (expect: each command's lines)"
-	@$(PYTHON) $(PM_SHELL_TEST_DIR)/driver_test.py $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+	@$(PYTHON) $(PM_SHELL_TEST_DIR)/driver_test.py $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 		$(PM_TREE_DIR) $(PM_BUILD_DIR)/driver_thinsrv "$(THINSRV)" || { echo "[FAIL] ParticleMan driver load"; exit 1; }
 	@if [ -n "$(THINSRV)" ]; then echo "[PASS] ParticleMan driver load"; \
 	else echo "[SKIP] ParticleMan driver load: give THINSRV=<path to thinsrv> to run it"; fi
@@ -1713,7 +1718,7 @@ test-std-particleman: test-particleman-kernel particleman-programs
 	@echo "Testing lib/std on ParticleMan (psim)..."
 	@if [ -n "$(THINSRV)" ]; then \
 		$(ACTION_BIN) test --target particle --type program --exec "$(PYTHON) $(PM_KERNEL_TEST_DIR)/exec_program.py \
-			--programs $(PM_PROG_BUILD) $(PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
+			--programs $(PM_PROG_BUILD) $(PM_PSIM) $(PM_KERNEL_TEST_DIR)/kernel_thinsrv.json \
 			$(PM_KERNEL_BUILD_DIR)/KERNEL.OS $(PM_STD_BUILD_DIR) $(THINSRV)" './lib/std/...' \
 			|| { echo "[FAIL] The tests of lib/std on ParticleMan"; exit 1; }; \
 		echo "[PASS] The tests of lib/std passed on ParticleMan"; \

@@ -579,14 +579,15 @@ Before it was built, this section said: 2,145 lines: the preprocessor (macros, `
 
 ### 7.3 `psim`
 
-It is built in four steps, as the Dart one has 6,001 lines now, with the FPU and the debugger's Action source:
+It is built in five steps, as the Dart one has 6,001 lines now, with the FPU and the debugger's Action source:
 
 | Step | What |
 |---|---|
 | AT 8.1 | One core: every instruction, the FPU, and the options for one program. **Built** (31 December 2026) |
 | AT 8.2 | Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats`, `--core-idle`. **Built** (31 December 2026) |
 | AT 8.3 | The computer's side: raw keys, the UDP and frame devices. Then the ParticleMan tests can run in it. **Built** (31 December 2026) |
-| AT 8.4 | The debugger, p4db |
+| AT 8.4 | The debugger, p4db. **Built** (31 December 2026) |
+| AT 8.5 | ParticleMan's `debug` on `lib/tools/inspect`, so that both debuggers read a program with the same code |
 
 **AT 8.1:**
 
@@ -607,11 +608,30 @@ It is built in four steps, as the Dart one has 6,001 lines now, with the FPU and
 
 * **Where it is:** `console.act`, `udp.act` and `frames.act`, on `sockets_posix.act` and `sockets_posix.c` for macOS and Linux. Elsewhere, `sockets_none.act` says that there are no sockets, so on ParticleMan the devices aren't there, and the console's input is.
 * **Checked:** `make test-port-psim` runs ParticleMan's tests of the devices in the Action one (`test-particleman-psim`), compares both with keys at a terminal, and with 30 more mistakes in a cluster file. The whole of `test-particleman` passes in it.
-* **Any test can use it:** `make test-particleman PSIM=build/action_tools/psim`. The Dart one stays what the tests use otherwise.
+* **Any test can use it:** `make test-particleman PSIM=build/action_tools/psim`. From AT 8.4 on, ParticleMan's tests use the Action one by themselves (AT-789).
 * **Speed:** 13 of ParticleMan's test targets take 895 s in it, and 1,741 s in the Dart one, on the computer that built it. Checking 99 files with `pasm_lint` under ParticleMan takes 42 s, and 219 s.
 * **It keeps to the clock:** with a UDP or frame device, the cores never run ahead of their `clock_khz` in real time. The Action one could: it does more than 25 MHz with ParticleMan's 5 cores. Then ThinServer's answers would come too late for the kernel, which counts in the cores' time. A cluster without such a device, and a program alone, run as fast as they can.
 * **Two tests changed** that counted on a psim slower than the board: `timed_test.py` and `async_test.py`.
 * **What it showed that was wrong in the compiler,** fixed in the same step: a method that changes its parameter made the compiler refuse a string literal in calls of other types' methods with the same name; and in a package, `this.Part.destroy()` for an embedded type `Part` was an error.
+
+**AT 8.4:**
+
+* **Where it is:** the package `lib/tools/inspect` reads a program's debug information (`program.act`), finds its lines and calls (`view.act`) and shows its variables (`names.act`, `values.act`, `shortest.act` for an `f32`). It knows nothing of psim: what it looks at is an interface, `Target`. In `lib/tools/psim`, `debugger.act` has the commands, and `lineedit.act` the line that is typed.
+* **Checked:** `make test-port-psim` runs the three sessions of `make test-p4db` in the Action one, compares both in 2,000 made-up sessions (programs with and without debug information, and clusters), and types at a terminal. While it was built, 170,000 commands were compared. Under ParticleMan, 20 sessions are compared.
+* **Differences, on purpose:** in the Dart one, `w` and `wh` to an address that isn't even or isn't in memory let the program itself take a trap; the Action one writes the bytes that are in memory. The Dart one also shows numbers that 32 bits can't hold, and takes a command with a space before it for none.
+* **On ParticleMan,** p4db with its commands from a file shows each line that it reads, as a program can't ask there whether its input is the console ([missing.md](ParticleMan/missing.md)).
+* **ParticleMan's tests use the Action psim** (AT-789), and so does `make particleman-sim`. `PSIM=build/tools/psim` gives them the Dart one. The compiler's and the hardware's tests stay on the Dart one.
+* **What it showed that was wrong in the compilers,** fixed in the same step: a fixed string in a record, copied into another string (`string s[16] = e.name;`), was read as if the field held an address; and arithmetic with a signed number (`n - 1`) picked the `u32` version of an overloaded function.
+
+**When a Dart tool can go** (wanted, 31 December 2026: once the Action version is proven, the Dart one is removed). No tool has a Python version any more. Nothing is removed until it is asked for, tool by tool:
+
+| Dart tool | What must come first |
+|---|---|
+| `psim` | Nothing more is missing (AT 8.4). First all tests use the Action one for a while, the hardware's too |
+| `pasm_lint`, `pasm` | `pasm_lsp` is built on them: it gets a version in Action, or its own copy |
+| `action`, `action_llvm` | Phases 10 and 11, and `action_lsp` |
+
+Two things hold for each. The port tests compare with the Dart tool, so before it goes, its answers are saved as files. And the first build on a new computer needs a compiler that is already built.
 
 The plan, before it was built: 3,631 lines. The core (decode, execute, traps, FIFOs, MBOX, `CONFIG`) is plain integer work, and the port is direct, with `u64` (4.7) for the high halves of products. The rest is the platform:
 
@@ -789,7 +809,7 @@ Each phase ends with something that runs and is tested.
 | 6b | **Debugging, parts 2 and 3** (8.3). **Done** (30 December 2026): Action source in p4db; then `debug`, the debugger program in ParticleMan. | A program is stopped at a line, stepped, and its variables shown, in psim and on the Pano; programs without debug information unchanged |
 | 7 | **`pasm_lint`, then `pasm`.** **Done** (31 December 2026) | `make test-port-pasm-lint` and `make test-port-pasm` pass, on the host and under ParticleMan |
 | 7b | **Texts with values** (7.7). **Done** (31 December 2026): the chain `fmt.to(w).put(...)` and `$"x={x:8}"` (AT-785 to AT-788). It comes before `psim` and the compiler, which print a lot. | Their tests pass on both targets; every other program compiles to the same code |
-| 8 | **`psim`,** in four steps (7.3): one core (AT 8.1), clusters (8.2), the computer's side (8.3), the debugger (8.4) | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
+| 8 | **`psim`,** in five steps (7.3): one core (AT 8.1), clusters (8.2), the computer's side (8.3), the debugger (8.4), `debug` with the same code (8.5) | `make test-port-psim` passes on the host; the compiler tests run in psim under ParticleMan |
 | 9 | **`pbuild` and `action build`.** The `build` package, `pbuild` as an Action program on it, `action build`; `llbuild` calls `action build --target llvm`. **Dynamic libraries in `action_llvm`** (`import "path" dynamic;` on macOS and Linux), with the start and the end of 4.6 | Every make target gives the same files through both; a program and a library built on the Mac, the library starting at its first call |
 | 10 | **The compiler.** Front end, Particle back end, modules; the bootstrap | `make test-port-action` passes, and the compiler builds itself on the host and under ParticleMan (psim, with large workers) |
 | 11 | **Later, one at a time.** The LLVM back end in Action (then the Dart tools can retire); the language servers; `action fmt` and `action doc`; the tools on the board | By need |
@@ -890,7 +910,4 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-786 | (31 December 2026) That is built after phase 7, before `psim` |
 | AT-787 | (31 December 2026) An interface can have methods with a body, written after it. Two interfaces with the same methods and fields can stand in for each other |
 | AT-788 | (31 December 2026) What a method gives back, when that is `this`, can be used at once, and not kept or destroyed |
-
-**Open:**
-
-* **AT-789:** which psim ParticleMan's tests use, when nothing else is said: the Dart one, as now, or the one in Action (7.3).
+| AT-789 | (31 December 2026) ParticleMan's tests use the psim in Action when nothing else is said; the compiler's and the hardware's tests stay on the Dart one (7.3) |

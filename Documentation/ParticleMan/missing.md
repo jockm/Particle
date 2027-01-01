@@ -43,6 +43,7 @@ Each row says what is missing, who met it, and whether a step already covers it.
 | Heap-into-stack check on bare Particle: a growing heap can collide with the stack silently. | ACTIVE.md | - |
 | `regex` with capture groups is slow on Particle (~4,500 cycles/char; `matches` ~600 cycles/char). | ACTIVE.md | - |
 | Unexplained occasional dropped rows in `mandel` over `make pano-term` (seen once, 23 Dec 2026). | ACTIVE.md | - |
+| A program asking whether its input or output is the console, a file or a pipe. `psim` with its debugger's commands from a file shows each line as if it was typed. | AT 8.4 | - |
 
 ## Multiuser and security
 

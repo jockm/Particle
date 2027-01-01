@@ -1,0 +1,418 @@
+package inspect;
+
+// A stopped Action program, looked at from outside: where it is as source, the
+// calls that led there, and its variables as Action writes them. psim's debugger
+// (p4db) uses it. What it reads is the debug information that action --debug
+// and pasm make (Documentation/ParticleMan/contracts.md, "The debug section").
+//
+//   inspect.View v = inspect.View.create();
+//   v.target = ...;                         // Where the memory and the registers are
+//   v.addProgram("main.bin", code, 0x100, warnings);
+//   v.findCalls();
+//   v.describe(out, pc);
+//
+// program.act reads the information, view.act has the place, the calls and the
+// steps, values.act the variables, names.act what `print` is given, and
+// shortest.act an f32's text.
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// No function, line, type or variable.
+pub const u32 None = 0xFFFFFFFF;
+
+/// A type that the program has no number for: a row of an array of more
+/// dimensions, say. Its number is its place in Program.made and MadeAt.
+pub type Made {
+    u32 kind;
+    u32 of;
+    u32 bytes;
+    u32 count;
+}
+
+const u32 MadeAt = 0x10000;
+
+/// The debug information of one program. Its functions, lines, types, fields
+/// and variables go by their number there.
+pub type Program {
+    u8 data[];
+    u32 base;                           // Where the program is in memory
+    Made made[];
+}
+
+pub void Program.destroy() {
+    if (this.data.exists()) this.data.destroyArray();
+    if (this.made.exists()) this.made.destroyArray();
+}
+
+u32 Program.half(u32 at) { return u32(this.data[at]) | u32(this.data[at + 1]) << 8; }
+u32 Program.word(u32 at) { return this.half(at) | this.half(at + 2) << 16; }
+
+// Whether count entries of some bytes at the place that a word of the header
+// says are all there.
+bool Program.holds(u32 countAt, u32 placeAt, u32 bytes) {
+    u64 end = u64(this.word(countAt)) * bytes + this.word(placeAt);
+    return end <= this.data.len;
+}
+
+// Whether it can be read without going past its end. A text at its end has its 0.
+bool Program.isWhole() {
+    if (this.data[this.data.len - 1] != 0) return false;
+    if (!this.holds(abi.PmDebugFilesOffset, abi.PmDebugFilesAtOffset, 4)) return false;
+    if (!this.holds(abi.PmDebugFunctionsOffset, abi.PmDebugFunctionsAtOffset, abi.PmDebugFunctionBytes)) return false;
+    if (!this.holds(abi.PmDebugLinesOffset, abi.PmDebugLinesAtOffset, abi.PmDebugLineBytes)) return false;
+    if (!this.hasTypes()) return true;
+    return this.holds(abi.PmDebugTypesOffset, abi.PmDebugTypesAtOffset, abi.PmDebugTypeBytes)
+        && this.holds(abi.PmDebugVariablesOffset, abi.PmDebugVariablesAtOffset, abi.PmDebugVariableBytes)
+        && this.holds(abi.PmDebugKindsOffset, abi.PmDebugKindsAtOffset, abi.PmDebugKindOfBytes);
+}
+
+// One of before AT 6b.2 has lines only.
+bool Program.hasTypes() { return this.half(abi.PmDebugHeaderBytesOffset) >= abi.PmDebugBytes; }
+
+u32 sumOf(u8 code[]) {
+    u32 sum = 0;
+    for (u32 i : 0..code.len) sum += u32(code[i]) << (i & 3) * 8;
+    return sum;
+}
+
+/// The debug file beside a program (NAME.dbg for NAME.bin), loaded at an
+/// address: false when there is none, or it is no good, which a line in warning
+/// then says. code is the program, whose sum is that of the same build.
+pub bool Program.readBeside(string path, u8 code[], u32 at, strings.Builder warning) {
+    s32 dot = strings.lastIndexOf(path, ".");
+    u32 end = path.len;
+    if (dot > strings.lastIndexOf(path, "/")) end = u32(dot);
+    string name[] = strings.copy(path, 0, end);
+    defer name.destroy();
+    string file[1024] = $"{name}.dbg";
+    os.Info info;
+    if (os.stat(file, info).failed()) return false;
+    (u8 data[], Err e) = io.readFile(file);
+    if (e.failed()) return false;
+    this.data = data;
+    this.base = at;
+    this.made = Made.createArray(0);
+    if (this.data.len < 44 || this.word(0) != abi.PmDebugMagic) {
+        warning.put($"{file}: it is no debug information");
+        return false;
+    }
+    u32 version = this.half(abi.PmDebugVersionOffset);
+    if (version != abi.PmDebugVersion) {
+        warning.put($"{file}: it is of version {version}, and p4db knows {abi.PmDebugVersion}: build the program again");
+        return false;
+    }
+    if (!this.isWhole()) {
+        warning.put($"{file} is damaged");
+        return false;
+    }
+    if (this.word(12) != code.len || this.word(16) != sumOf(code)) {
+        warning.put($"{file} is of another build of {path}, so it is not used");
+        return false;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------- texts
+
+/// Writes the text at a place of the information.
+pub void Program.putText(strings.Builder to, u32 at) {
+    while (at < this.data.len && this.data[at] != 0) {
+        to.putByte(this.data[at]);
+        at++;
+    }
+}
+
+pub bool Program.textIs(u32 at, string s) {
+    u32 n = s.len;
+    for (u32 i : 0..n) {
+        if (this.data[at + i] != s[i]) return false;
+    }
+    return this.data[at + n] == 0;
+}
+
+// -------------------------------------------------- files, functions, lines
+
+pub u32 Program.functionCount() { return this.word(abi.PmDebugFunctionsOffset); }
+pub u32 Program.lineCount() { return this.word(abi.PmDebugLinesOffset); }
+pub u32 Program.fileCount() { return this.word(abi.PmDebugFilesOffset); }
+
+/// The name of a file, for putText.
+pub u32 Program.fileName(u32 n) { return this.word(this.word(abi.PmDebugFilesAtOffset) + 4 * n); }
+
+u32 Program.functionWord(u32 f, u32 what) {
+    return this.word(this.word(abi.PmDebugFunctionsAtOffset) + f * abi.PmDebugFunctionBytes + what);
+}
+
+/// Where a function starts and ends. From its body to its leave, R10 points to
+/// its frame.
+pub u32 Program.functionStart(u32 f) { return this.base + this.functionWord(f, abi.PmDebugFunctionAtOffset); }
+pub u32 Program.functionBody(u32 f) { return this.base + this.functionWord(f, abi.PmDebugFunctionBodyOffset); }
+pub u32 Program.functionLeave(u32 f) { return this.base + this.functionWord(f, abi.PmDebugFunctionLeaveOffset); }
+pub u32 Program.functionEnd(u32 f) { return this.base + this.functionWord(f, abi.PmDebugFunctionEndOffset); }
+pub u32 Program.functionName(u32 f) { return this.functionWord(f, abi.PmDebugFunctionNameOffset); }
+pub u32 Program.functionLine(u32 f) { return this.functionWord(f, abi.PmDebugFunctionLineOffset); }
+
+/// The file that it is in, or None.
+pub u32 Program.functionFile(u32 f) { return this.fileOr(this.functionWord(f, abi.PmDebugFunctionFileOffset) & 0xFFFF); }
+
+u32 Program.fileOr(u32 n) {
+    if (n < this.fileCount()) return n;
+    return None;
+}
+
+u32 Program.lineEntry(u32 l) { return this.word(abi.PmDebugLinesAtOffset) + l * abi.PmDebugLineBytes; }
+
+/// Line entry l: code from its address on is of a line of a file (or None).
+pub u32 Program.lineAt(u32 l) { return this.base + this.word(this.lineEntry(l)); }
+pub u32 Program.lineFile(u32 l) { return this.fileOr(this.half(this.lineEntry(l) + abi.PmDebugLineFileOffset) & 0x3FFF); }
+pub u32 Program.lineNumber(u32 l) { return this.half(this.lineEntry(l) + abi.PmDebugLineLineOffset); }
+/// The line only goes on there.
+pub bool Program.lineAgain(u32 l) { return this.half(this.lineEntry(l) + abi.PmDebugLineFileOffset) & abi.PmDebugLineAgain != 0; }
+/// It is an inline function's, in place of its call.
+pub bool Program.lineInline(u32 l) { return this.half(this.lineEntry(l) + abi.PmDebugLineFileOffset) & abi.PmDebugLineInline != 0; }
+
+/// The function that has the code at pc, or None.
+pub u32 Program.functionAt(u32 pc) {
+    u32 low = 0;
+    u32 high = this.functionCount();
+    while (low < high) {
+        u32 middle = (low + high) / 2;
+        if (this.functionStart(middle) <= pc) low = middle + 1;
+        else high = middle;
+    }
+    if (low != 0 && pc < this.functionEnd(low - 1)) return low - 1;
+    return None;
+}
+
+// The first line entry after pc.
+u32 Program.lineAfter(u32 pc) {
+    u32 low = 0;
+    u32 high = this.lineCount();
+    while (low < high) {
+        u32 middle = (low + high) / 2;
+        if (this.lineAt(middle) <= pc) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+
+/// The line entry that pc is in, in the same function, or None.
+pub u32 Program.lineOf(u32 pc) {
+    u32 f = this.functionAt(pc);
+    if (f == None) return None;
+    u32 l = this.lineAfter(pc);
+    if (l != 0 && this.lineAt(l - 1) >= this.functionStart(f)) return l - 1;
+    return None;
+}
+
+/// The line entry that starts at exactly pc, or None.
+pub u32 Program.lineStart(u32 pc) {
+    u32 l = this.lineAfter(pc);
+    if (l != 0 && this.lineAt(l - 1) == pc) return l - 1;
+    return None;
+}
+
+/// Whether name means file n: its path, or the end of it from a '/' on.
+pub bool Program.namesFile(u32 n, string name) {
+    u32 at = this.fileName(n);
+    u32 end = at;
+    while (this.data[end] != 0) end++;
+    if (name.len > end - at) return false;
+    u32 from = end - name.len;
+    return this.textIs(from, name) && (from == at || this.data[from - 1] == '/');
+}
+
+/// The line where a breakpoint at line of a file goes: the next one with code
+/// when it has none; or None.
+pub u32 Program.lineWithCode(u32 file, u32 line) {
+    u32 found = None;
+    for (u32 l : 0..this.lineCount()) {
+        if (this.lineFile(l) != file || this.lineAgain(l)) continue;
+        u32 n = this.lineNumber(l);
+        if (n >= line && n < found) found = n;
+    }
+    return found;
+}
+
+/// Whether line entry l is a place for a breakpoint at line of a file: of
+/// several statements in one line only the first is.
+pub bool Program.isPlaceOf(u32 l, u32 file, u32 line) {
+    if (this.lineFile(l) != file || this.lineNumber(l) != line || this.lineAgain(l)) return false;
+    return l == 0 || this.lineFile(l - 1) != file || this.lineNumber(l - 1) != line
+        || this.functionAt(this.lineAt(l - 1)) != this.functionAt(this.lineAt(l));
+}
+
+/// Where a breakpoint at a function goes: its first statement.
+pub u32 Program.placeOfFunction(u32 f) {
+    u32 l = this.lineAfter(this.functionBody(f) - 1);
+    if (l < this.lineCount() && this.lineAt(l) < this.functionEnd(f)) return this.lineAt(l);
+    return this.functionBody(f);
+}
+
+// ------------------------------------------------------------------- types
+
+u32 Program.typeCount() {
+    if (!this.hasTypes()) return 0;
+    return this.word(abi.PmDebugTypesOffset);
+}
+
+u32 Program.typeEntry(u32 t) { return this.word(abi.PmDebugTypesAtOffset) + t * abi.PmDebugTypeBytes; }
+
+// The number of a type that is made here.
+u32 Program.make(u32 kind, u32 of, u32 bytes, u32 count) {
+    for (u32 i : 0..this.made.len) {
+        if (this.made[i].kind == kind && this.made[i].of == of && this.made[i].bytes == bytes && this.made[i].count == count) return MadeAt + i;
+    }
+    u32 n = this.made.len;
+    this.made.resize(n + 1);
+    this.made[n].kind = kind;
+    this.made[n].of = of;
+    this.made[n].bytes = bytes;
+    this.made[n].count = count;
+    return MadeAt + n;
+}
+
+/// What a type is: an abi.PmDebugKind... value, or 0.
+pub u32 Program.kindOf(u32 t) {
+    if (t >= MadeAt && t != None) return this.made[t - MadeAt].kind;
+    if (t >= this.typeCount()) return 0;
+    return this.half(this.typeEntry(t) + abi.PmDebugTypeKindOffset);
+}
+
+// The type that it is made of.
+u32 Program.partOf(u32 t) {
+    if (t >= MadeAt) return this.made[t - MadeAt].of;
+    return this.half(this.typeEntry(t) + abi.PmDebugTypeOfOffset);
+}
+
+u32 Program.bytesOf(u32 t) {
+    if (t >= MadeAt) return this.made[t - MadeAt].bytes;
+    if (t >= this.typeCount()) return 4;
+    return this.word(this.typeEntry(t) + abi.PmDebugTypeBytesOffset);
+}
+
+// How many items, dimensions or fields.
+u32 Program.countOf(u32 t) {
+    if (t >= MadeAt) return this.made[t - MadeAt].count;
+    return this.word(this.typeEntry(t) + abi.PmDebugTypeCountOffset);
+}
+
+u32 Program.firstField(u32 t) { return this.word(this.typeEntry(t) + abi.PmDebugTypeFirstOffset); }
+u32 Program.fieldEntry(u32 f) { return this.word(abi.PmDebugFieldsAtOffset) + f * abi.PmDebugFieldBytes; }
+// Where a field is in its record; or the value of a member of an enum.
+u32 Program.fieldValue(u32 f) { return this.word(this.fieldEntry(f) + abi.PmDebugFieldValueOffset); }
+u32 Program.fieldType(u32 f) { return this.half(this.fieldEntry(f) + abi.PmDebugFieldTypeOffset); }
+u32 Program.fieldName(u32 f) { return this.word(this.fieldEntry(f) + abi.PmDebugFieldNameOffset); }
+
+// The field of a record with this name, or None.
+u32 Program.fieldNamed(u32 t, string name) {
+    if (this.kindOf(t) != abi.PmDebugKindRecord) return None;
+    u32 first = this.firstField(t);
+    for (u32 f : first..first + this.countOf(t)) {
+        if (this.textIs(this.fieldName(f), name)) return f;
+    }
+    return None;
+}
+
+bool Program.isArray(u32 t) {
+    u32 k = this.kindOf(t);
+    return k == abi.PmDebugKindArray || k == abi.PmDebugKindHeap || k == abi.PmDebugKindOpen;
+}
+
+// Whether its name ends with "[]": an array of characters, or a heap string.
+bool Program.isOpenText(u32 t) {
+    if (t >= MadeAt || t >= this.typeCount()) return false;
+    u32 at = this.word(this.typeEntry(t) + abi.PmDebugTypeNameOffset);
+    u32 end = at;
+    while (this.data[end] != 0) end++;
+    return end - at >= 2 && this.data[end - 2] == '[' && this.data[end - 1] == ']';
+}
+
+void Program.putTypeName(strings.Builder to, u32 t) {
+    if (t >= MadeAt) {
+        if (this.kindOf(t) == abi.PmDebugKindText) to.put("string");
+        else if (this.bytesOf(t) == 1) to.put("u8");
+        else to.put("u32");
+    } else if (t >= this.typeCount()) to.put("?");
+    else this.putText(to, this.word(this.typeEntry(t) + abi.PmDebugTypeNameOffset));
+}
+
+// Of `u32 a[3]`: what comes before the name, and what after it.
+void Program.putBefore(strings.Builder to, u32 t) {
+    if (this.kindOf(t) == abi.PmDebugKindReference) {
+        this.putBefore(to, this.partOf(t));
+        return;
+    }
+    if (this.isArray(t)) {
+        u32 of = this.kindOf(this.partOf(t));
+        if (of == abi.PmDebugKindReference || of == abi.PmDebugKindInterface) to.put("ref ");
+        this.putBefore(to, this.partOf(t));
+        return;
+    }
+    if (!this.isOpenText(t)) {
+        this.putTypeName(to, t);
+        return;
+    }
+    u32 at = this.word(this.typeEntry(t) + abi.PmDebugTypeNameOffset);
+    while (this.data[at + 2] != 0) {
+        to.putByte(this.data[at]);
+        at++;
+    }
+}
+
+void Program.putAfter(strings.Builder to, u32 t) {
+    u32 k = this.kindOf(t);
+    if (k == abi.PmDebugKindReference) {
+        this.putAfter(to, this.partOf(t));
+        return;
+    }
+    if (this.isOpenText(t)) to.put("[]");
+    else if (k == abi.PmDebugKindText) to.put($"[{this.bytesOf(t)}]");
+    else if (this.isArray(t)) {
+        if (k == abi.PmDebugKindArray) to.put($"[{this.countOf(t)}]");
+        else {
+            to.put("[]");
+            for (u32 _i : 1..this.countOf(t)) to.put("[]");
+        }
+        this.putAfter(to, this.partOf(t));
+    }
+}
+
+// --------------------------------------------------------------- variables
+
+pub u32 Program.variableCount() {
+    if (!this.hasTypes()) return 0;
+    return this.word(abi.PmDebugVariablesOffset);
+}
+
+u32 Program.variableEntry(u32 v) { return this.word(abi.PmDebugVariablesAtOffset) + v * abi.PmDebugVariableBytes; }
+pub u32 Program.variableName(u32 v) { return this.word(this.variableEntry(v) + abi.PmDebugVariableNameOffset); }
+u32 Program.variableType(u32 v) { return this.half(this.variableEntry(v) + abi.PmDebugVariableTypeOffset); }
+u32 Program.variableWhere(u32 v) { return this.word(this.variableEntry(v) + abi.PmDebugVariableAtOffset); }
+u32 Program.variableFlags(u32 v) { return this.half(this.variableEntry(v) + abi.PmDebugVariablePlaceOffset); }
+u32 Program.variablePlace(u32 v) { return this.variableFlags(v) & 0xFF; }
+bool Program.isHidden(u32 v) { return this.variableFlags(v) & abi.PmDebugHidden != 0; }
+bool Program.isGlobal(u32 v) { return this.word(this.variableEntry(v) + abi.PmDebugVariableUntilOffset) == abi.PmDebugEverywhere; }
+u32 Program.variableFrom(u32 v) { return this.base + this.word(this.variableEntry(v) + abi.PmDebugVariableFromOffset); }
+
+// Whether the code at pc sees a variable that is no global.
+bool Program.seenAt(u32 v, u32 pc) {
+    return !this.isGlobal(v) && pc >= this.variableFrom(v)
+        && pc < this.base + this.word(this.variableEntry(v) + abi.PmDebugVariableUntilOffset);
+}
+
+// The type of what has this address as its kind (an Err) or its table (a value
+// of an interface), or None.
+u32 Program.typeAt(u32 address) {
+    if (!this.hasTypes()) return None;
+    u32 first = this.word(abi.PmDebugKindsAtOffset);
+    for (u32 k : 0..this.word(abi.PmDebugKindsOffset)) {
+        u32 entry = first + k * abi.PmDebugKindOfBytes;
+        if (this.base + this.word(entry) == address) return this.half(entry + abi.PmDebugKindOfTypeOffset);
+    }
+    return None;
+}

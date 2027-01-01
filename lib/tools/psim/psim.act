@@ -12,7 +12,8 @@ package psim;
 // machine.act has the cores together, and what goes between them; core.act what
 // the instructions do, and fpu.act the arithmetic of the FPU32. ring.act is the
 // network that cores can have, flash.act a device, and cluster.act reads a
-// cluster file.
+// cluster file. debugger.act is p4db, which shows the programs with
+// lib/tools/inspect.
 
 import "github.com/jockm/Particle/lib/std/fmt";
 import "github.com/jockm/Particle/lib/std/io";

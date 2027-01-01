@@ -1,0 +1,1034 @@
+package psim;
+
+// p4db, the debugger: it runs the machine's cores up to a place, and shows their
+// registers, their memory, and, of a program that was built with --debug, its
+// lines, its calls and its variables (lib/tools/inspect). It says what the Dart
+// one says (apps/tools/psim/bin/main.dart).
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/inspect";
+
+// What a View asks a core
+pub bool Core.hasMemory(u32 at) { return at < this.memorySize || this.isShared(at); }
+pub u32 Core.registerAt(u32 n) { return this.r[n]; }
+pub u32 Core.pcNow() { return this.pc; }
+
+/// A breakpoint that `break` set. It can have several places.
+pub type Break {
+    u32 number;
+    u32 core;
+    string shown[];
+    u32 places[];
+}
+
+/// The addresses where one core stops.
+pub type Places { u32 items[]; }
+
+pub type Debugger {
+    u64 limit;
+    u32 focus;                          // The core that the commands are about
+    ref inspect.View views[];
+    Places stops[];                     // By core
+    Break breaks[];
+    u32 lastNumber;
+    u32 call;                           // That print, locals and list are about: 0, or what `calls N` chose
+
+    // Where list goes on: a file of a program, or None
+    u32 listProgram;
+    u32 listFile;
+    u32 listNext;
+
+    Commands commands;
+    string last[LongestLine];           // For Enter alone: a step or a list again
+
+    // What places() found
+    u32 found[];
+    u32 foundCount;
+    strings.Builder shown;              // How to show it, or why there is none
+}
+
+pub void Debugger.destroy() {
+    for (u32 i : 0..this.views.len) this.views[i].destroy();
+    this.views.destroyArray();
+    for (u32 i : 0..this.stops.len) this.stops[i].items.destroyArray();
+    this.stops.destroyArray();
+    for (u32 i : 0..this.breaks.len) {
+        this.breaks[i].shown.destroy();
+        this.breaks[i].places.destroyArray();
+    }
+    this.breaks.destroyArray();
+    this.found.destroyArray();
+    this.commands.destroy();
+    this.shown.destroy();
+}
+
+/// Makes it ready for the machine's cores. limit is how many cycles `continue`
+/// may come to.
+pub void Debugger.start(Machine m, u64 limit) {
+    u32 n = m.cores.len;
+    this.limit = limit;
+    this.views = inspect.View.createArray(n);
+    this.stops = Places.createArray(n);
+    for (u32 i : 0..n) {
+        this.views[i] = inspect.View.create();
+        this.views[i].start();
+        this.views[i].target = m.cores[i];
+        this.stops[i].items = u32.createArray(0);
+    }
+    this.breaks = Break.createArray(0);
+    this.found = u32.createArray(8);
+    this.listFile = inspect.None;
+    this.listNext = 1;
+}
+
+/// Takes the debug information beside a program that a core has at an address,
+/// when there is some. What is wrong with it is put in warning.
+pub void Debugger.addProgram(u32 core, string path, u8 code[], u32 at, strings.Builder warning) {
+    this.views[core].addProgram(path, code, at, warning);
+}
+
+// --------------------------------------------------------------- running
+
+u64 Debugger.cyclesOf(Machine m) {
+    if (m.isCluster) return m.cycles;
+    return m.cores[0].cycles;
+}
+
+bool Debugger.isStop(u32 core, u32 pc) {
+    for (u32 at : this.stops[core].items) {
+        if (at == pc) return true;
+    }
+    return false;
+}
+
+// The core that is at one of its breakpoints, or None.
+u32 Debugger.stoppedCore(Machine m) {
+    for (u32 i : 0..m.cores.len) {
+        if (this.stops[i].items.len != 0 && !m.cores[i].halted && this.isStop(i, m.cores[i].pc)) return i;
+    }
+    return inspect.None;
+}
+
+// "core0: ", in a cluster.
+void Debugger.putCore(Machine m) {
+    if (m.isCluster) m.out.put($"{m.cores[this.focus].name}: ");
+}
+
+// Says where the core is, and shows the line.
+void Debugger.showPlace(Machine m) {
+    u32 pc = m.cores[this.focus].pc;
+    this.putCore(m);
+    strings.Builder b;
+    this.views[this.focus].describe(b, pc);
+    m.out.put($"{b.text}\n");
+    b.destroy();
+    u32 p = this.views[this.focus].programAt(pc);
+    if (p != inspect.None) this.showLine(m, p, this.views[this.focus].programs[p].lineOf(pc));
+}
+
+// Shows the source of a line entry, and lets list go on around it.
+void Debugger.showLine(Machine m, u32 program, u32 line) {
+    if (line == inspect.None) return;
+    u32 file = this.views[this.focus].programs[program].lineFile(line);
+    u32 n = this.views[this.focus].programs[program].lineNumber(line);
+    strings.Builder b;
+    b.put("");
+    if (this.views[this.focus].putSource(b, program, file, n)) {
+        m.out.put($"{n:5}");
+        if (b.length() != 0) m.out.put($"  {b.text}");
+        m.out.put("\n");
+    }
+    b.destroy();
+    this.listFrom(program, file, n);
+}
+
+// List goes on a little before a line.
+void Debugger.listFrom(u32 program, u32 file, u32 line) {
+    this.listProgram = program;
+    this.listFile = file;
+    this.listNext = 1;
+    if (line > 5) this.listNext = line - 5;
+}
+
+// Runs until the step that was started ends, a breakpoint, or the end, and says
+// what stopped it. True when the step ended. Without a step, `continue`.
+bool Debugger.runUntil(Machine m, bool isStep, inspect.Step step) {
+    this.call = 0;
+    // The first instruction runs even at a breakpoint, so that it moves on
+    bool first = true;
+    while (!m.allHalted() && this.cyclesOf(m) < this.limit) {
+        if (!first) {
+            u32 at = this.stoppedCore(m);
+            if (at != inspect.None) {
+                this.focus = at;
+                this.tellBreak(m);
+                return false;
+            }
+            if (isStep && this.views[this.focus].stepEnds(step)) {
+                this.showPlace(m);
+                return true;
+            }
+        }
+        first = false;
+        m.step();
+        if (m.isCluster) {
+            if (this.tellDeadlock(m)) return false;
+            if (isStep && m.cores[this.focus].halted && !m.allHalted()) {
+                // The core has ended; `continue` goes on with the others
+                m.out.put($"{m.cores[this.focus].name} has ended, at 0x{m.cores[this.focus].pc:X8}.\n");
+                return false;
+            }
+        }
+    }
+    this.tellEnd(m);
+    return false;
+}
+
+// Says which breakpoint a core is at.
+void Debugger.tellBreak(Machine m) {
+    u32 pc = m.cores[this.focus].pc;
+    u32 p = this.views[this.focus].programAt(pc);
+    if (p == inspect.None || this.views[this.focus].programs[p].lineOf(pc) == inspect.None) {
+        m.out.put($"Breakpoint hit at 0x{pc:X8}");
+        if (m.isCluster) m.out.put($" on {m.cores[this.focus].name}");
+        m.out.put("\n");
+        return;
+    }
+    m.out.put("Breakpoint");
+    for (u32 i : 0..this.breaks.len) {
+        if (this.breaks[i].core == this.focus && this.hasPlace(i, pc)) {
+            m.out.put($" {this.breaks[i].number}");
+            break;
+        }
+    }
+    m.out.put("\n");
+    this.showPlace(m);
+}
+
+bool Debugger.hasPlace(u32 i, u32 at) {
+    for (u32 place : this.breaks[i].places) {
+        if (place == at) return true;
+    }
+    return false;
+}
+
+bool Debugger.tellDeadlock(Machine m) {
+    if (!m.allWait()) return false;
+    m.out.put("Deadlock: every running core is waiting on an empty FIFO:\n");
+    m.tellWaiting("  ");
+    return true;
+}
+
+void Debugger.tellEnd(Machine m) {
+    u32 pc = m.cores[this.focus].pc;
+    if (m.allHalted()) m.out.put($"Program terminated cleanly at PC: 0x{pc:X8} in {this.cyclesOf(m)} cycles.\n");
+    else m.out.put($"Halted at 0x{pc:X8} after {this.cyclesOf(m)} cycles.\n");
+}
+
+// A step of some kind, count times.
+void Debugger.step(Machine m, inspect.Step step, u32 count) {
+    if (m.cores[this.focus].halted) m.out.put("The program has ended.\n");
+    for (u32 _i : 0..count) {
+        if (m.cores[this.focus].halted) return;
+        this.views[this.focus].startStep();
+        if (step == inspect.Step.OUT && !this.views[this.focus].hasCaller()) {
+            u32 pc = m.cores[this.focus].pc;
+            u32 p = this.views[this.focus].programAt(pc);
+            strings.Builder b;
+            if (p == inspect.None) b.put("this code");
+            else this.views[this.focus].programs[p].putText(b, this.views[this.focus].programs[p].functionName(this.views[this.focus].programs[p].functionAt(pc)));
+            m.out.put($"Nothing called {b.text}.\n");
+            b.destroy();
+            return;
+        }
+        if (!this.runUntil(m, true, step)) return;
+    }
+}
+
+// Runs single instructions, and shows each.
+void Debugger.stepInstructions(Machine m, u32 count) {
+    this.call = 0;
+    u32 before[] = u32.createArray(m.cores.len);
+    defer before.destroyArray();
+    for (u32 _i : 0..count) {
+        for (u32 k : 0..before.len) before[k] = m.cores[k].pc;
+        bool wasHalted = m.cores[0].halted;
+        m.step();
+        if (!m.isCluster) {
+            m.out.put($"Stepped [0x{before[0]:X8}] -> PC: 0x{m.cores[0].pc:X8}\n");
+            // After a TRAP that ends the run there is one more
+            bool byTrap = !wasHalted && m.cores[0].code != PcOutOfMemory && m.cores[0].read16(before[0]) >> 8 != 0xEB;
+            if (m.cores[0].halted && !byTrap) {
+                m.out.put("Core halted.\n");
+                return;
+            }
+            continue;
+        }
+        for (u32 k : 0..before.len) {
+            if (k == this.focus) m.out.put("* ");
+            else m.out.put("  ");
+            m.out.put($"{m.cores[k].name}: [0x{before[k]:X8}] -> PC: 0x{m.cores[k].pc:X8}");
+            if (m.cores[k].halted) m.out.put(" (halted)");
+            else if (m.cores[k].stalled) m.out.put(" (stalled)");
+            m.out.put("\n");
+        }
+        if (m.allHalted()) {
+            m.out.put("All cores halted.\n");
+            return;
+        }
+    }
+}
+
+// `c` for a program without debug information.
+void Debugger.goOn(Machine m) {
+    bool first = true;
+    while (!m.allHalted() && this.cyclesOf(m) < this.limit) {
+        u32 at = inspect.None;
+        if (!first) at = this.stoppedCore(m);
+        first = false;
+        if (at != inspect.None) {
+            this.focus = at;
+            m.out.put($"Breakpoint hit at 0x{m.cores[at].pc:X8}");
+            if (m.isCluster) m.out.put($" on {m.cores[at].name}");
+            m.out.put("\n");
+            return;
+        }
+        m.step();
+        if (m.isCluster && this.tellDeadlock(m)) return;
+    }
+    this.tellEnd(m);
+}
+
+// ------------------------------------------------------------ breakpoints
+
+void Debugger.addFound(u32 at) {
+    if (this.foundCount == this.found.len) this.found.resize(this.foundCount * 2);
+    this.found[this.foundCount] = at;
+    this.foundCount++;
+}
+
+// The addresses that what means (FILE.act:LINE, LINE, FUNCTION or 0xADDRESS), in
+// found, and in shown how to show them; none, and why.
+void Debugger.places(Machine m, string what) {
+    this.foundCount = 0;
+    this.shown.clear();
+    if (strings.startsWith(what, "0x") || strings.startsWith(what, "0X")) {
+        (s64 at, bool ok) = number(what);
+        if (!ok) {
+            this.shown.put($"'{what}' is not an address.");
+            return;
+        }
+        this.addFound(u32(at));
+        this.shown.put($"0x{u32(at):X8} (");
+        this.views[this.focus].describe(this.shown, u32(at));
+        this.shown.put(")");
+        return;
+    }
+    u32 colon = u32(strings.lastIndexOf(what, ":") + 1);
+    string after[] = strings.copy(what, colon, what.len);
+    (s64 line, bool isLine) = number(after);
+    after.destroy();
+    if (!isLine) {
+        this.placesOfFunction(what);
+        return;
+    }
+    string file[] = strings.copy(what, 0, colon);
+    if (colon != 0) file[colon - 1] = 0;
+    else {
+        file.destroy();
+        file = this.fileHere(m);
+    }
+    defer file.destroy();
+    if (file.len == 0 && colon == 0) this.shown.put($"Which file? Write FILE.act:{line}, or go to a line first.");
+    else this.placesOfLine(file, u32(line));
+}
+
+// The name of the file that the core is in, or that was listed, or that main is
+// in; "" when there is none.
+string[] Debugger.fileHere(Machine m) {
+    strings.Builder b;
+    b.put("");
+    u32 pc = m.cores[this.focus].pc;
+    u32 p = this.views[this.focus].programAt(pc);
+    u32 file = inspect.None;
+    if (p != inspect.None) {
+        u32 l = this.views[this.focus].programs[p].lineOf(pc);
+        if (l != inspect.None) file = this.views[this.focus].programs[p].lineFile(l);
+    }
+    if (file == inspect.None && this.listFile != inspect.None) {
+        p = this.listProgram;
+        file = this.listFile;
+    }
+    if (file == inspect.None) (p, file) = this.mainFile();
+    if (file != inspect.None) this.views[this.focus].programs[p].putText(b, this.views[this.focus].programs[p].fileName(file));
+    string name[] = b.take();
+    return name;
+}
+
+// The file that main is in: its program and its number, or None.
+(u32, u32) Debugger.mainFile() {
+    for (u32 p : 0..this.views[this.focus].programs.len) {
+        for (u32 f : 0..this.views[this.focus].programs[p].functionCount()) {
+            if (!this.views[this.focus].programs[p].textIs(this.views[this.focus].programs[p].functionName(f), "main")) continue;
+            return (p, this.views[this.focus].programs[p].functionFile(f));
+        }
+    }
+    return (0, inspect.None);
+}
+
+void Debugger.placesOfFunction(string name) {
+    for (u32 p : 0..this.views[this.focus].programs.len) {
+        for (u32 f : 0..this.views[this.focus].programs[p].functionCount()) {
+            if (!this.views[this.focus].programs[p].textIs(this.views[this.focus].programs[p].functionName(f), name)) continue;
+            this.addFound(this.views[this.focus].programs[p].placeOfFunction(f));
+        }
+    }
+    if (this.foundCount == 0) {
+        this.shown.put($"There is no function '{name}' in this program.");
+        return;
+    }
+    this.shown.put(name);
+    u32 p = this.views[this.focus].programAt(this.found[0]);
+    if (p == inspect.None) return;
+    u32 l = this.views[this.focus].programs[p].lineOf(this.found[0]);
+    if (l == inspect.None) return;
+    this.shown.put(", ");
+    this.views[this.focus].putLinePlace(this.shown, p, l);
+}
+
+void Debugger.placesOfLine(string name, u32 line) {
+    strings.Builder file;
+    defer file.destroy();
+    strings.Builder each;
+    defer each.destroy();
+    u32 files = 0;
+    for (u32 p : 0..this.views[this.focus].programs.len) {
+        u32 count = this.views[this.focus].programs[p].fileCount();
+        bool exact = false;
+        for (u32 n : 0..count) {
+            if (this.views[this.focus].programs[p].textIs(this.views[this.focus].programs[p].fileName(n), name)) exact = true;
+        }
+        for (u32 n : 0..count) {
+            if (!this.views[this.focus].programs[p].namesFile(n, name)) continue;
+            if (exact && !this.views[this.focus].programs[p].textIs(this.views[this.focus].programs[p].fileName(n), name)) continue;
+            each.clear();
+            this.views[this.focus].programs[p].putText(each, this.views[this.focus].programs[p].fileName(n));
+            if (files != 0 && each.text.equals(file.text)) continue;
+            if (files == 0) file.put(each.text);
+            if (files == 1) this.shown.put($"'{name}' is {file.text}");
+            if (files != 0) this.shown.put($" or {each.text}");
+            files++;
+        }
+    }
+    if (files == 0) this.shown.put($"No file of this program is named '{name}'.");
+    if (files > 1) this.shown.put(": write more of the path.");
+    if (files != 1) return;
+    u32 real = line;
+    for (u32 p : 0..this.views[this.focus].programs.len) {
+        for (u32 n : 0..this.views[this.focus].programs[p].fileCount()) {
+            if (!this.views[this.focus].programs[p].textIs(this.views[this.focus].programs[p].fileName(n), file.text)) continue;
+            u32 with = this.views[this.focus].programs[p].lineWithCode(n, line);
+            if (with == inspect.None) continue;
+            real = with;
+            for (u32 l : 0..this.views[this.focus].programs[p].lineCount()) {
+                if (this.views[this.focus].programs[p].isPlaceOf(l, n, with)) this.addFound(this.views[this.focus].programs[p].lineAt(l));
+            }
+        }
+    }
+    if (this.foundCount == 0) {
+        this.shown.put($"There is no code at or after line {line} of {file.text}.");
+        return;
+    }
+    this.shown.put($"{file.text}:{real}");
+    if (real != line) this.shown.put($" (line {line} has no code)");
+    if (this.foundCount != 1) this.shown.put($", in {this.foundCount} places");
+}
+
+// Lets a core stop at an address.
+void Places.add(u32 at) {
+    for (u32 have : this.items) {
+        if (have == at) return;
+    }
+    u32 n = this.items.len;
+    this.items.resize(n + 1);
+    this.items[n] = at;
+}
+
+void Places.remove(u32 at) {
+    u32 kept = 0;
+    for (u32 i : 0..this.items.len) {
+        if (this.items[i] == at) continue;
+        this.items[kept] = this.items[i];
+        kept++;
+    }
+    this.items.resize(kept);
+}
+
+// `break`, and with nothing after it the list of them.
+void Debugger.breakCommand(Machine m, string what) {
+    if (what.len == 0) {
+        if (this.breaks.len == 0) m.out.put("There are no breakpoints: break FILE.act:LINE, break FUNCTION\n");
+        for (u32 i : 0..this.breaks.len) {
+            m.out.put($"{this.breaks[i].number:3}  ");
+            if (m.isCluster) m.out.put($"{m.cores[this.breaks[i].core].name}: ");
+            m.out.put($"{this.breaks[i].shown}\n");
+        }
+        return;
+    }
+    this.places(m, what);
+    if (this.foundCount == 0) {
+        m.out.put($"{this.shown.text}\n");
+        return;
+    }
+    u32 n = this.breaks.len;
+    this.breaks.resize(n + 1);
+    this.lastNumber++;
+    this.breaks[n].number = this.lastNumber;
+    this.breaks[n].core = this.focus;
+    this.breaks[n].shown = strings.copy(this.shown.text, 0, this.shown.length());
+    this.breaks[n].places = u32.createArray(this.foundCount);
+    for (u32 i : 0..this.foundCount) {
+        this.breaks[n].places[i] = this.found[i];
+        this.stops[this.focus].add(this.found[i]);
+    }
+    m.out.put($"Breakpoint {this.lastNumber} at {this.shown.text}\n");
+}
+
+void Debugger.deleteCommand(Machine m, string which) {
+    if (which.len == 0) {
+        while (this.breaks.len != 0) this.deleteBreak(0);
+        return;
+    }
+    (s64 n, bool ok) = number(which);
+    if (!ok) n = 0;
+    for (u32 i : 0..this.breaks.len) {
+        if (this.breaks[i].number == n) {
+            this.deleteBreak(i);
+            return;
+        }
+    }
+    m.out.put($"There is no breakpoint {n}.\n");
+}
+
+void Debugger.deleteBreak(u32 i) {
+    u32 core = this.breaks[i].core;
+    for (u32 at : this.breaks[i].places) {
+        bool used = false;              // By another one
+        for (u32 k : 0..this.breaks.len) {
+            if (k != i && this.breaks[k].core == core && this.hasPlace(k, at)) used = true;
+        }
+        if (!used) this.stops[core].remove(at);
+    }
+    this.breaks[i].shown.destroy();
+    this.breaks[i].places.destroyArray();
+    for (u32 k : i + 1..this.breaks.len) {
+        this.breaks[k - 1].number = this.breaks[k].number;
+        this.breaks[k - 1].core = this.breaks[k].core;
+        this.breaks[k - 1].shown = this.breaks[k].shown;
+        this.breaks[k - 1].places = this.breaks[k].places;
+    }
+    this.breaks.resize(this.breaks.len - 1);
+}
+
+// ---------------------------------------------- source, calls, variables
+
+// `list`, `list LINE`, `list FILE:LINE`, `list FUNCTION`: ten lines.
+void Debugger.listCommand(Machine m, string what) {
+    if (this.listFile == inspect.None) {
+        (u32 p, u32 file) = this.mainFile();
+        this.listProgram = p;
+        this.listFile = file;
+    }
+    if (what.len != 0) {
+        this.places(m, what);
+        u32 p = inspect.None;
+        u32 l = inspect.None;
+        if (this.foundCount != 0) p = this.views[this.focus].programAt(this.found[0]);
+        if (p != inspect.None) l = this.views[this.focus].programs[p].lineOf(this.found[0]);
+        if (l == inspect.None) {
+            m.out.put($"{this.shown.text}\n");
+            return;
+        }
+        this.listFrom(p, this.views[this.focus].programs[p].lineFile(l), this.views[this.focus].programs[p].lineNumber(l));
+    }
+    if (this.listFile == inspect.None) {
+        m.out.put("Which file? Write list FILE.act:LINE or list FUNCTION, or go to a line first.\n");
+        return;
+    }
+    strings.Builder name;
+    defer name.destroy();
+    this.views[this.focus].programs[this.listProgram].putText(name, this.views[this.focus].programs[this.listProgram].fileName(this.listFile));
+    if (!this.views[this.focus].canRead(this.listProgram, this.listFile)) {
+        m.out.put($"{name.text} can't be read from this folder.\n");
+        return;
+    }
+    u32 here = 0;
+    u32 pc = m.cores[this.focus].pc;
+    if (this.views[this.focus].programs[this.listProgram].functionAt(pc) != inspect.None) {
+        u32 l = this.views[this.focus].programs[this.listProgram].lineOf(pc);
+        if (l != inspect.None && this.views[this.focus].programs[this.listProgram].lineFile(l) == this.listFile) {
+            here = this.views[this.focus].programs[this.listProgram].lineNumber(l);
+        }
+    }
+    u32 shown = 0;
+    strings.Builder text;
+    defer text.destroy();
+    while (shown < 10) {
+        text.clear();
+        text.put("");
+        if (!this.views[this.focus].putSource(text, this.listProgram, this.listFile, this.listNext)) break;
+        if (here == this.listNext) m.out.put(">");
+        else m.out.put(" ");
+        m.out.put($"{this.listNext:4}");
+        if (text.length() != 0) m.out.put($"  {text.text}");
+        m.out.put("\n");
+        this.listNext++;
+        shown++;
+    }
+    if (shown == 0) m.out.put($"That was the end of {name.text}.\n");
+}
+
+void Debugger.putCall(Machine m, u32 i, string start, string place) {
+    u32 p = this.views[this.focus].calls[i].program;
+    u32 l = this.views[this.focus].calls[i].line;
+    strings.Builder b;
+    this.views[this.focus].programs[p].putText(b, this.views[this.focus].programs[p].functionName(this.views[this.focus].calls[i].function));
+    if (l == inspect.None) b.put(start);
+    else {
+        b.put(place);
+        this.views[this.focus].putLinePlace(b, p, l);
+    }
+    m.out.put($"{b.text}\n");
+    b.destroy();
+}
+
+// `calls`: where the core is, and who called it; `calls N` looks at one.
+void Debugger.callsCommand(Machine m, string which) {
+    this.views[this.focus].findCalls();
+    u32 count = this.views[this.focus].callCount;
+    u32 pc = m.cores[this.focus].pc;
+    if (which.len != 0) {
+        (s64 n, bool ok) = number(which);
+        if (!ok || n < 0 || n >= count) {
+            m.out.put($"There is no call {which}: calls lists them.\n");
+            return;
+        }
+        this.call = u32(n);
+        this.putCall(m, this.call, ", at its start", " at ");
+        this.showLine(m, this.views[this.focus].calls[this.call].program, this.views[this.focus].calls[this.call].line);
+        return;
+    }
+    if (count == 0) {
+        strings.Builder b;
+        this.views[this.focus].describe(b, pc);
+        m.out.put($"The core is at {b.text}.\n");
+        b.destroy();
+    } else if (this.views[this.focus].programAt(pc) == inspect.None) m.out.put($"     0x{pc:X8}, in assembly, called by\n");
+    for (u32 i : 0..count) {
+        if (i == this.call && this.call != 0) m.out.put(">");
+        else m.out.put(" ");
+        m.out.put($"{i:2}  ");
+        this.putCall(m, i, " at its start", " at ");
+    }
+}
+
+// The call that print and locals look at, or None.
+u32 Debugger.callNow() {
+    this.views[this.focus].findCalls();
+    if (this.call < this.views[this.focus].callCount) return this.call;
+    return inspect.None;
+}
+
+bool Debugger.hasVariables(Machine m) {
+    for (u32 p : 0..this.views[this.focus].programs.len) {
+        if (this.views[this.focus].programs[p].variableCount() != 0) return true;
+    }
+    m.out.put("The debug information of this program has no variables: build it again.\n");
+    return false;
+}
+
+// Says why there is nothing to show; false when there is.
+bool Debugger.tellWhy(Machine m) {
+    if (this.views[this.focus].why.length() == 0) return false;
+    m.out.put($"{this.views[this.focus].why.text}\n");
+    this.views[this.focus].why.clear();
+    return true;
+}
+
+void Debugger.printCommand(Machine m, string what) {
+    if (!this.hasVariables(m)) return;
+    inspect.Value v;
+    strings.Builder name;
+    if (this.views[this.focus].find(v, name, what, this.callNow())) {
+        strings.Builder b;
+        this.views[this.focus].putLine(b, v, name.text, true);
+        m.out.put($"{b.text}\n");
+        b.destroy();
+    } else _ = this.tellWhy(m);
+    name.destroy();
+}
+
+void Debugger.localsCommand(Machine m) {
+    if (!this.hasVariables(m)) return;
+    u32 call = this.callNow();
+    if (call == inspect.None) {
+        m.out.put("The core is in code without debug information.\n");
+        return;
+    }
+    strings.Builder b;
+    u32 shown = this.views[this.focus].putLocals(b, call);
+    if (!this.tellWhy(m)) {
+        if (shown == 0) m.out.put("There are no variables here.\n");
+        else m.out.put(b.text);
+    }
+    b.destroy();
+}
+
+// --------------------------------------------- registers and memory
+
+void Debugger.bank(Machine m, string title, string letter, u32 values[]) {
+    m.out.put($"\n  [{title}]\n");
+    for (u32 i : 0..16) {
+        if (i % 4 == 0) m.out.put("  ");
+        m.out.put($"{letter}{i:02}: 0x{values[i]:X8}  ");
+        if (i % 4 == 3) m.out.put("\n");
+    }
+}
+
+void Debugger.registersCommand(Machine m) {
+    m.out.put($"  PC: 0x{m.cores[this.focus].pc:X8}  Cycles: {m.cores[this.focus].cycles}\n");
+    this.bank(m, "Registers (R0..R15)", "R", m.cores[this.focus].r);
+    this.bank(m, "Shadow Registers (S0..S15)", "S", m.cores[this.focus].shadow);
+    if (m.cores[this.focus].has & Fpu32 != 0) this.fpuRegisters(m);
+    m.out.put("\n");
+}
+
+void Debugger.fpuRegisters(Machine m) {
+    const string MODES[5][4] = {"RNE", "RTZ", "RDN", "RUP", "RMM"};
+    const string FLAGS[5][4] = {"NV", "DZ", "OF", "UF", "NX"};
+    u32 csr = m.cores[this.focus].fpu.csr;
+    m.out.put($"\n  [FP Registers (F0..F15)]  FPCSR: 0x{csr:X8} (rm=");
+    if (csr & 7 < 5) m.out.put(MODES[csr & 7]);
+    else m.out.put($"RES({csr & 7})");
+    m.out.put(", flags=");
+    bool some = false;
+    for (u32 i : 0..5) {
+        if (csr << i & 0x80 == 0) continue;
+        if (some) m.out.put(",");
+        m.out.put(FLAGS[i]);
+        some = true;
+    }
+    if (!some) m.out.put("none");
+    m.out.put(")\n");
+    strings.Builder b;
+    for (u32 i : 0..16) {
+        u32 bits = m.cores[this.focus].fpu.f[i];
+        b.clear();
+        if (bits == Infinity) b.put("+");
+        inspect.putSixDigits(b, bits);
+        if (i % 4 == 0) m.out.put("  ");
+        m.out.put($"F{i:02}: 0x{bits:X8} ({b.text:<10})  ");
+        if (i % 4 == 3) m.out.put("\n");
+    }
+    b.destroy();
+}
+
+void Debugger.memoryCommand(Machine m, ref string words[]) {
+    if (words.len < 2) {
+        m.out.put("Usage: m <addr> [count]\n");
+        return;
+    }
+    (s64 at, bool ok) = number(words[1]);
+    s64 count = 16;
+    if (words.len > 2) {
+        (s64 n, bool isOne) = number(words[2]);
+        if (isOne) count = n;
+    }
+    if (!ok) {
+        m.out.put("Invalid address or count\n");
+        return;
+    }
+    s64 row = at & ~s64(15);
+    while (row < at + count) {
+        m.out.put($"0x{u32(row):X8}:  ");
+        for (u32 i : 0..16) {
+            if (i != 0) m.out.put(" ");
+            m.out.put($"{m.cores[this.focus].read8(u32(row) + i):X2}");
+        }
+        m.out.put("   |");
+        for (u32 i : 0..16) {
+            u32 c = m.cores[this.focus].read8(u32(row) + i);
+            if (c >= 32 && c <= 126) m.out.putByte(c);
+            else m.out.put(".");
+        }
+        m.out.put("|\n");
+        row += 16;
+    }
+}
+
+// `w`, `wh` and `wb`: numbers of 4, 2 or 1 bytes into memory.
+void Debugger.writeCommand(Machine m, ref string words[], u32 size) {
+    if (words.len < 3) {
+        if (size == 4) m.out.put("Usage: w <addr> <val1> [val2 ...]\n");
+        else if (size == 2) m.out.put("Usage: wh <addr> <val1> [val2 ...]\n");
+        else m.out.put("Usage: wb <addr> <byte1> [byte2 ...]\n");
+        return;
+    }
+    (s64 first, bool ok) = number(words[1]);
+    if (size == 2 && (!ok || first & 1 != 0)) {
+        m.out.put("Alignment error or invalid address.\n");
+        return;
+    }
+    if (!ok) {
+        m.out.put("Invalid address\n");
+        return;
+    }
+    for (u32 i : 2..words.len) {
+        (s64 value, bool isOne) = number(words[i]);
+        if (!isOne) continue;
+        u32 at = u32(first) + (i - 2) * size;
+        u32 v = u32(value);
+        if (size == 4 && at & 3 == 0) m.cores[this.focus].write32(m, at, v);
+        else {
+            for (u32 k : 0..size) m.cores[this.focus].write8(at + k, v >> k * 8);
+        }
+        m.out.put($"  [0x{at:X8}] <= 0x");
+        if (size == 4) m.out.put($"{v:X8}\n");
+        else if (size == 2) m.out.put($"{v:X4}\n");
+        else m.out.put($"{v:X2}\n");
+    }
+}
+
+void Debugger.coresCommand(Machine m) {
+    for (u32 i : 0..m.cores.len) {
+        if (i == this.focus) m.out.put("*");
+        else m.out.put(" ");
+        string name[64] = "core0";
+        if (m.isCluster) name = m.cores[i].name;
+        m.out.put($" [{i}] {name:<16} PC: 0x{m.cores[i].pc:X8}  Cycles: {m.cores[i].cycles}  ");
+        if (m.cores[i].halted) m.out.put("HALTED\n");
+        else if (!m.cores[i].stalled) m.out.put("RUNNING\n");
+        else if (m.cores[i].waitsOn == Nothing) m.out.put("STALLED (channel null)\n");
+        else m.out.put($"STALLED (channel {m.cores[i].waitsOn})\n");
+    }
+}
+
+void Debugger.fifoCommand(Machine m) {
+    for (u32 c : 0..Channels) {
+        u32 count = m.cores[this.focus].queues[c].count;
+        m.out.put($"  ch{c}: {count:3} entries  head: ");
+        if (count == 0) m.out.put("-  EMPTY");
+        else m.out.put($"0x{m.cores[this.focus].queues[c].words[m.cores[this.focus].queues[c].first]:X8}  ");
+        if (count == QueueSize) m.out.put("FULL");
+        u32 to = m.cores[this.focus].toCore[c];
+        if (to != Nothing) m.out.put($"  writes go to {m.cores[to].name} channel {m.cores[this.focus].toChannel[c]}");
+        m.out.put("\n");
+    }
+}
+
+void Debugger.switchCommand(Machine m, string which) {
+    (s64 n, bool ok) = number(which);
+    if (!ok || n < 0 || n >= m.cores.len) {
+        m.out.put($"Usage: switch <id> (0..{m.cores.len - 1}); 'cores' lists them\n");
+        return;
+    }
+    this.focus = u32(n);
+    this.call = 0;
+    string name[64] = "core0";
+    if (m.isCluster) name = m.cores[this.focus].name;
+    m.out.put($"Selected {name}.\n");
+}
+
+// -------------------------------------------------------------- the help
+
+const u32 SourceCommands = 11;
+const string SOURCE_NAMES[SourceCommands][12] = {
+    "step", "next", "out", "continue", "break", "delete", "list", "calls", "print", "locals", "stepi",
+};
+const string SOURCE_HELP[SourceCommands][100] = {
+    "step, s [count]    To the next line, into a function that is called",
+    "next, n [count]    To the next line, over the functions that are called",
+    "out, o             Out of this function, to where it was called",
+    "continue, c        On to a breakpoint or the end",
+    "break, b <where>   Stop at FILE.act:LINE, LINE, FUNCTION or 0xADDRESS; alone: list them",
+    "delete [n]         Forget breakpoint n, or all of them",
+    "list, l [where]    Show the source here, there, or further on",
+    "calls [n]          The calls that led here; n: look at that one's variables and source",
+    "print, p <what>    Show a variable or a part of it: x, p.y, a[2], a.len",
+    "locals             Show this function's variables",
+    "stepi, si [count]  Step one instruction",
+};
+const u32 PlainCommands = 13;
+const string PLAIN_NAMES[PlainCommands][8] = {"c", "s", "r", "m", "w", "wh", "wb", "b", "cores", "switch", "fifo", "q", "help"};
+const string PLAIN_HELP[PlainCommands][100] = {
+    "c                  Continue execution until breakpoint, halt, or Ctrl+C",
+    "s [count]          Step one instruction (or [count] instructions)",
+    "r                  Display PC, cycles, the 16 registers and their 16 shadows",
+    "m <addr> [n]       Dump memory at <addr> (hex or decimal) for [n] bytes",
+    "w <addr> <v1> ...  Write 32-bit word(s) to memory (e.g. w 0x180 0xCAFE)",
+    "wh <addr> <h1> ... Write 16-bit halfword(s) to memory (e.g. wh 0x180 0xCAFE)",
+    "wb <addr> <b1> ... Write raw byte(s) to memory (e.g. wb 0x180 0xFE 0xCA)",
+    "b <addr>           Set breakpoint at <addr> (on the selected core)",
+    "cores              List the cores, their PCs, cycles and state",
+    "switch <id>        Select the core that r, m, w, b and fifo work on",
+    "fifo               Show the selected core's FIFO channels",
+    "q / quit           Exit the debugger",
+    "help [cmd]         Display help for all commands or a specific command",
+};
+
+// Whether a plain command is there with debug information too.
+bool isCommon(u32 i) { return i >= 2 && i != 7; }
+
+// Whether name is the short form in a line of help: "next, n [count]".
+bool isShortFor(string help, string name) {
+    s32 comma = strings.indexOf(help, ", ");
+    if (comma < 0 || u32(comma) + 2 + name.len >= help.len) return false;
+    for (u32 i : 0..name.len) {
+        if (help[u32(comma) + 2 + i] != name[i]) return false;
+    }
+    return help[u32(comma) + 2 + name.len] == ' ';
+}
+
+void Debugger.helpCommand(Machine m, string topic) {
+    bool source = this.views[this.focus].hasSource();
+    if (topic.len != 0) {
+        for (u32 i : 0..SourceCommands) {
+            if (source && (topic.equals(SOURCE_NAMES[i]) || isShortFor(SOURCE_HELP[i], topic))) {
+                m.out.put($"  {SOURCE_HELP[i]}\n");
+                return;
+            }
+        }
+        for (u32 i : 0..PlainCommands) {
+            if ((!source || isCommon(i)) && topic.equals(PLAIN_NAMES[i])) {
+                m.out.put($"  {PLAIN_HELP[i]}\n");
+                return;
+            }
+        }
+    }
+    m.out.put("\nParticle Debugger (p4db) Commands:\n");
+    for (u32 i : 0..SourceCommands) {
+        if (source) m.out.put($"  {SOURCE_HELP[i]}\n");
+    }
+    for (u32 i : 0..PlainCommands) {
+        if (!source || isCommon(i)) m.out.put($"  {PLAIN_HELP[i]}\n");
+    }
+    m.out.put("\n");
+}
+
+// ---------------------------------------------------------- the commands
+
+u32 countIn(ref string words[]) {
+    if (words.len < 2) return 1;
+    (s64 n, bool ok) = number(words[1]);
+    if (!ok) return 1;
+    if (n < 0) return 0;
+    return u32(n);
+}
+
+bool isEither(string word, string short, string long) { return word.equals(short) || word.equals(long); }
+
+// A command for a program with debug information; false when it is none.
+bool Debugger.sourceCommand(Machine m, ref string words[]) {
+    string command[32] = words[0];
+    string what[LongestLine] = "";
+    if (words.len > 1) what = words[1];
+    if (isEither(command, "s", "step")) this.step(m, inspect.Step.INTO, countIn(words));
+    else if (isEither(command, "n", "next")) this.step(m, inspect.Step.OVER, countIn(words));
+    else if (isEither(command, "o", "out")) this.step(m, inspect.Step.OUT, 1);
+    else if (isEither(command, "c", "continue")) _ = this.runUntil(m, false, inspect.Step.INTO);
+    else if (isEither(command, "b", "break")) this.breakCommand(m, what);
+    else if (command.equals("delete")) this.deleteCommand(m, what);
+    else if (isEither(command, "l", "list")) this.listCommand(m, what);
+    else if (command.equals("calls")) this.callsCommand(m, what);
+    else if (command.equals("locals")) this.localsCommand(m);
+    else if (isEither(command, "p", "print")) {
+        if (words.len < 2) m.out.put("Print what? print x, print p.y, print a[2]; locals shows them all\n");
+        else {
+            strings.Builder all;
+            for (u32 i : 1..words.len) {
+                if (i != 1) all.put(" ");
+                all.put(words[i]);
+            }
+            this.printCommand(m, all.text);
+            all.destroy();
+        }
+    } else return false;
+    return true;
+}
+
+// Does a command; false to end.
+bool Debugger.run(Machine m, ref string words[]) {
+    string command[32] = words[0];
+    strings.toLower(command);
+    words[0].destroy();
+    words[0] = command;
+    string what[LongestLine] = "";
+    if (words.len > 1) what = words[1];
+    if (isEither(command, "q", "quit") || command.equals("exit")) return false;
+    if (isEither(command, "?", "help")) {
+        strings.toLower(what);
+        this.helpCommand(m, what);
+    } else if (this.views[this.focus].hasSource() && this.sourceCommand(m, words)) return true;
+    else if (command.equals("r")) this.registersCommand(m);
+    else if (command.equals("s") || isEither(command, "si", "stepi")) this.stepInstructions(m, countIn(words));
+    else if (command.equals("c")) this.goOn(m);
+    else if (command.equals("cores")) this.coresCommand(m);
+    else if (command.equals("switch")) this.switchCommand(m, what);
+    else if (command.equals("fifo")) this.fifoCommand(m);
+    else if (command.equals("m")) this.memoryCommand(m, words);
+    else if (isEither(command, "w", "set")) this.writeCommand(m, words, 4);
+    else if (command.equals("wh")) this.writeCommand(m, words, 2);
+    else if (command.equals("wb")) this.writeCommand(m, words, 1);
+    else if (command.equals("b")) {
+        (s64 at, bool ok) = number(what);
+        if (words.len < 2) m.out.put("Usage: b <addr>\n");
+        else if (!ok) m.out.put("Invalid breakpoint address.\n");
+        else {
+            this.stops[this.focus].add(u32(at));
+            m.out.put($"Breakpoint set at 0x{u32(at):X8}\n");
+        }
+    } else {
+        for (u32 i : 0..SourceCommands) {
+            if (command.equals(SOURCE_NAMES[i])) {
+                m.out.put($"'{command}' needs debug information: build the program with action build --debug.\n");
+                return true;
+            }
+        }
+        m.out.put($"Unknown command: {command}. Type 'help' for available commands.\n");
+    }
+    return true;
+}
+
+// Whether Enter alone does a command again.
+bool isRepeated(string command) {
+    const string AGAIN[8][8] = {"step", "s", "next", "n", "stepi", "si", "list", "l"};
+    for (u32 i : 0..AGAIN.len) {
+        if (command.equals(AGAIN[i])) return true;
+    }
+    return false;
+}
+
+/// Reads commands and does them, up to `quit` or the end.
+pub void Debugger.loop(Machine m) {
+    m.out.put("Particle Debugger (p4db) ready. Type 'help' or '?' for commands.\n");
+    bool some = false;
+    for (u32 i : 0..this.views.len) {
+        if (this.views[i].hasSource()) some = true;
+    }
+    if (some) m.out.put("The program has debug information: 'break main', then 'continue'.\n");
+    while (this.commands.read(m.out, "(p4db) ")) {
+        if (this.commands.line.len == 0 && this.views[this.focus].hasSource()) this.commands.line = this.last;
+        ref string words[] = strings.words(this.commands.line);
+        bool goes = true;
+        if (words.len != 0) {
+            string line[LongestLine] = this.commands.line;
+            goes = this.run(m, words);
+            if (isRepeated(words[0])) this.last = line;
+            else this.last = "";
+        }
+        strings.destroyEach(words);
+        words.destroyArray();
+        if (!goes) return;
+    }
+}

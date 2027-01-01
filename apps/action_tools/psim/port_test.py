@@ -2,14 +2,14 @@
 """Compares psim in Action with the Dart one (Road to Action Tools, 7.3).
 
   port_test.py DART ACTION COMPILER PASM WORK_DIR
-  port_test.py --particleman DART PROGRAM.prg COMPILER PASM WORK_DIR CLUSTER_JSON BOOT_TREE THINSRV
+  port_test.py --particleman DART RUNS_IT PROGRAM.prg COMPILER PASM WORK_DIR CLUSTER_JSON BOOT_TREE THINSRV
 
 Both must say the same, with the same exit status, the same count of cycles
 and the same profile (the cycles spent at each instruction), for the compiler's
 test programs, the benchmarks, the core's ISA tests, the cluster files here, and
 made-up programs and clusters (made_up.py), which write all that a core holds. The first form runs both on
 this computer (make test-port-psim). The second runs the Action one under
-ParticleMan, itself in the Dart psim, on fewer programs
+ParticleMan, itself in the psim RUNS_IT, on fewer programs
 (make test-port-psim-particleman).
 
 Three things are different: a byte from 128 on that a program writes to the
@@ -28,6 +28,7 @@ import pty
 import re
 import select
 import shutil
+import struct
 import subprocess
 import sys
 import termios
@@ -39,11 +40,13 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import made_up  # noqa: E402
 import porting  # noqa: E402
-from porting import compiled, difference, report  # noqa: E402
+import sessions  # noqa: E402
+from porting import compiled, difference, report, right_bytes  # noqa: E402
 
 PROGRAMS = 1500                 # Made up, of all instructions
 ARITHMETIC = 150                # And of the FPU's: 300 in each
 CLUSTERS = 500
+SESSIONS = 2000                 # Of the debugger
 CRASHED = b"255"                # The Dart one's status after an exception
 CYCLES = "3000000"              # A program that needs more is stopped there, by both
 WORKER_CYCLES = 60000           # Under ParticleMan, which is a psim in a psim
@@ -164,6 +167,32 @@ def at_a_terminal(tool, args, keys):
     return {"status": b"%d" % status, "says": shown, "errors": b"" if before == after else b"the terminal isn't as it was"}
 
 
+def typed_at_a_terminal(tool, args, keys):
+    """Runs tool with a terminal as its input and output, and types the keys
+    when it asks for a command. What the terminal gets, and the status."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 200, 0, 0))    # Without a size it is no terminal to Dart
+    before = termios.tcgetattr(slave)
+    p = subprocess.Popen([tool, *args], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    out = b""
+    left = list(keys)
+    until = time.time() + 20
+    while time.time() < until:
+        if select.select([master], [], [], 0.15)[0]:
+            out += os.read(master, 4096)
+        elif p.poll() is not None:
+            break
+        elif left and not termios.tcgetattr(slave)[3] & termios.ICANON:
+            os.write(master, left.pop(0))
+    p.kill()
+    status = p.wait()
+    after = termios.tcgetattr(slave)
+    os.close(master)
+    os.close(slave)
+    return {"status": b"%d" % status, "says": out, "errors": b"" if before == after else b"the terminal isn't as it was"}
+
+
 def keys_test(dart, action, pasm, work):
     """The console's keys, in both: how many differ."""
     echo = assembled(pasm, [Path("apps/particleman/psim/console_echo.asm")], work / "keys")
@@ -175,15 +204,18 @@ def keys_test(dart, action, pasm, work):
         text = compare(at_a_terminal(dart, args, keys), at_a_terminal(action, args, keys))
         if text:
             different.append((" ".join(args) + f" {keys}", text))
+    # The debugger's line: letters, the four arrows, Backspace, Enter, Ctrl-D
+    up, down, right, left = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
+    lines = [[b"s\r", b"r\r", up, up, b" 2\r", up, down, down, b"q\r"],
+             [b"cres", left, left, b"o", left, left, right, right, right, right, right, b"\r", b"\r", b"\x04"],
+             [b"sx", b"\x7f", b" 3", b"\x08\x08\x08\x08", b"fifo", left + left + b"\x7f", b"i\r", b"half", up, up, down, down, down, b"\x7f\r", b"  quit \r"],
+             [down, up, left, right, b"\x1bx", b"\x09", b"help s\n", up + b"\r", up + up + b"\r", b"\x04"]]
+    for keys in lines:
+        text = compare(*(typed_at_a_terminal(tool, ["-d", str(echo[0])], keys) for tool in (dart, action)))
+        if text:
+            different.append((f"-d {echo[0]} {keys}", text))
+    tries += lines
     return report(f"{len(tries)} times keys at a terminal", different, len(tries), "runs")
-
-
-def right_bytes(out):
-    """The Dart one's output, with the console's bytes as they were."""
-    try:
-        return out.decode("utf-8").encode("latin-1")
-    except (UnicodeDecodeError, UnicodeEncodeError):
-        return out
 
 
 def run(tool, args, profile, dart):
@@ -269,11 +301,12 @@ def on_this_computer(dart, action, compiler, pasm, work):
                     f"{len(others)} programs and {len(clusters)} clusters made up",
                     different, cycles, "cycles")
     status |= keys_test(dart, action, pasm, work)
+    status |= sessions.both_say(dart, action, compiler, work / "sessions", range(SESSIONS))
     print(f"The Dart one took {took[0]:.0f} s, the Action one {took[1]:.0f} s")
     return status
 
 
-def under_particleman(dart, program, compiler, pasm, work, cluster, tree, thinsrv):
+def under_particleman(dart, runs_it, program, compiler, pasm, work, cluster, tree, thinsrv):
     found = porting.find_thinsrv(thinsrv, "psim")
     if not isinstance(found, str):
         return found
@@ -302,11 +335,21 @@ def under_particleman(dart, program, compiler, pasm, work, cluster, tree, thinsr
     for f in folder.iterdir():
         shutil.copy(f, root / "o" / f.name)
     calls += [["-C", f"o/{Path(c[1]).name}", "--max-cycles", "3000"] for c in clusters]
+    # Sessions of the debugger: what is typed comes from a file
+    for n, (args, typed) in enumerate(sessions.sessions(compiler, work / "sessions", range(3, 23)), len(calls)):
+        file = Path(args[1] if args[0] == "-C" else args[0])
+        if not file.is_file():
+            continue
+        for f in file.parent.glob(f"{file.stem}.*" if args[0] != "-C" else "*"):
+            shutil.copy(f, root / "o" / f.name)
+        args[args.index(str(file))] = f"o/{file.name}"
+        (root / "o" / f"{n}.typed").write_text(typed)
+        calls.append([*args, "<", f"o/{n}.typed"])
     commands = [" ".join(["psim", *args, "--profile", f"o/{n}.pro", ">", f"o/{n}.txt", "err>", f"o/{n}.err"])
                 for n, args in enumerate(calls)]
     numbered = [(n, args) for n, (args, c) in enumerate(zip(calls, commands)) if len(c) < 128]
     commands = [c for c in commands if len(c) < 128]
-    took = porting.run_under_particleman(work, root, commands, dart, cluster, found)
+    took = porting.run_under_particleman(work, root, commands, runs_it, cluster, found)
     if took is None:
         return 1
     different = []
@@ -315,7 +358,13 @@ def under_particleman(dart, program, compiler, pasm, work, cluster, tree, thinsr
     for n, args in numbered:
         out = root / "o" / f"{n}.bin"
         got = {"says": out.with_suffix(".txt").read_bytes(), "errors": out.with_suffix(".err").read_bytes()}
-        r = subprocess.run([tool, *args, "--profile", "o/d.pro"], cwd=root, capture_output=True, check=False)
+        typed = None
+        if "<" in args:
+            typed = (root / args[-1]).read_bytes()
+            args = args[:-2]
+            # There it can't tell a file from the console, and shows the line that it reads
+            got["says"] = re.sub(rb"(\(p4db\) )(?:\r\x1b\[K\(p4db\) [^\r\n]*)*\n", rb"\1", got["says"])
+        r = subprocess.run([tool, *args, "--profile", "o/d.pro"], cwd=root, capture_output=True, check=False, input=typed)
         want = {"says": right_bytes(r.stdout), "errors": r.stderr}
         want["status"] = got["status"] = b"%d" % r.returncode       # ParticleMan's shell doesn't tell it here
         # A wrong call makes no profile

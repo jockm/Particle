@@ -1,0 +1,403 @@
+package inspect;
+
+// What `print` and `locals` are given: x, p.y, list[2].name, a[i], a.len.
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 MostWords = 64;
+
+// The words of what was given: names, numbers, texts in quotes, and signs.
+type Words {
+    string text[];
+    u32 starts[MostWords];
+    u32 ends[MostWords];
+    u32 count;
+    u32 at;                             // The next one
+}
+
+bool isNameStart(u8 c) { return strings.isLetter(c) || c == '_'; }
+bool isNamePart(u8 c) { return isNameStart(c) || strings.isDigit(c); }
+
+bool isHex(u8 c) { return strings.digitOf(c) < 16; }
+
+// Where the word that starts at a place ends.
+u32 wordEnd(string s, u32 at) {
+    u32 i = at + 1;
+    if (isNameStart(s[at])) {
+        while (isNamePart(s[i])) i++;
+    } else if (s[at] == '0' && (s[i] == 'x' || s[i] == 'X') && isHex(s[i + 1])) {
+        i++;
+        while (isHex(s[i])) i++;
+    } else if (strings.isDigit(s[at]) || s[at] == '-' && strings.isDigit(s[i])) {
+        while (strings.isDigit(s[i])) i++;
+    } else if (s[at] == '"') {
+        while (s[i] != 0 && s[i] != '"') {
+            if (s[i] == '\\' && s[i + 1] != 0) i++;
+            i++;
+        }
+        if (s[i] == 0) return at + 1;
+        i++;
+    }
+    return i;
+}
+
+void Words.split(string text) {
+    this.text = strings.copy(text, 0, text.len);
+    this.count = 0;
+    this.at = 0;
+    u32 i = 0;
+    while (this.count < MostWords) {
+        while (strings.isSpace(this.text[i])) i++;
+        if (this.text[i] == 0) break;
+        this.starts[this.count] = i;
+        i = wordEnd(this.text, i);
+        this.ends[this.count] = i;
+        this.count++;
+    }
+}
+
+// The first letter of a word from here on, or 0 when there are no more.
+u8 Words.first(u32 ahead) {
+    if (this.at + ahead >= this.count) return 0;
+    return this.text[this.starts[this.at + ahead]];
+}
+
+bool Words.isSign(u8 c) { return this.first(0) == c; }
+
+// Writes the next word, and goes past it.
+void Words.take(strings.Builder to) {
+    for (u32 i : this.starts[this.at]..this.ends[this.at]) to.putByte(this.text[i]);
+    this.at++;
+}
+
+// ------------------------------------------------------------ variables
+
+// Makes v the variable with this name that a call (or None) sees: the last one
+// that was declared, or else a global, first of the function's own package.
+bool View.named(Value v, string name, u32 call) {
+    if (call != None) {
+        u32 p = this.calls[call].program;
+        u32 found = None;
+        for (u32 i : this.firstSeen(call)..this.programs[p].variableCount()) {
+            if (this.sees(call, i) && !this.programs[p].isHidden(i) && this.programs[p].textIs(this.programs[p].variableName(i), name)) found = i;
+        }
+        if (found != None) {
+            this.setVariable(v, p, found, call);
+            return true;
+        }
+    }
+    strings.Builder own;
+    if (call != None) {
+        // The package's own globals are named without it in its functions
+        u32 p = this.calls[call].program;
+        this.programs[p].putText(own, this.programs[p].functionName(this.calls[call].function));
+        s32 dot = strings.indexOf(own.text, ".");
+        string first[] = strings.copy(own.text, 0, own.length());
+        own.clear();
+        for (u32 i : 0..first.len) {
+            if (dot >= 0 && i >= u32(dot)) break;
+            own.putByte(first[i]);
+        }
+        first.destroy();
+        own.put(".");
+    }
+    own.put(name);
+    bool is = false;
+    for (u32 p : 0..this.programs.len) {
+        if (!is) is = this.global(v, p, own.text);
+        if (!is) is = this.global(v, p, name);
+    }
+    own.destroy();
+    return is;
+}
+
+bool View.global(Value v, u32 p, string name) {
+    for (u32 i : 0..this.programs[p].variableCount()) {
+        if (!this.programs[p].isGlobal(i) || this.programs[p].isHidden(i)) continue;
+        if (!this.programs[p].textIs(this.programs[p].variableName(i), name)) continue;
+        this.setVariable(v, p, i, None);
+        return true;
+    }
+    return false;
+}
+
+// Whether a name is a variable of the call's function that isn't there yet.
+bool View.comesLater(string name, u32 call) {
+    if (call == None) return false;
+    u32 p = this.calls[call].program;
+    u32 end = this.programs[p].functionEnd(this.calls[call].function);
+    for (u32 i : 0..this.programs[p].variableCount()) {
+        if (this.programs[p].isGlobal(i) || !this.programs[p].textIs(this.programs[p].variableName(i), name)) continue;
+        u32 from = this.programs[p].variableFrom(i);
+        if (from > this.calls[call].pc && from < end) return true;
+    }
+    return false;
+}
+
+/// Makes v what text names, seen from a call, or None; and puts in name how it
+/// was asked for. False when there is no such thing, and why says why.
+pub bool View.find(Value v, strings.Builder name, string text, u32 call) {
+    Words w;
+    w.split(text);
+    bool ok = this.findPath(w, v, name, call);
+    if (ok && w.at < w.count) {
+        ok = false;
+        this.why.put("print shows a variable, or a part of one, and not '");
+        u32 first = w.at;
+        while (w.at < w.count) {
+            if (w.at != first) this.why.put(" ");
+            w.take(this.why);
+        }
+        this.why.put("'.");
+    }
+    w.text.destroy();
+    return ok && !this.failed();
+}
+
+bool View.findPath(Words w, Value v, strings.Builder name, u32 call) {
+    if (!isNameStart(w.first(0))) {
+        this.why.put("print shows a variable, or a part of one: print x, print p.y, print a[2]");
+        return false;
+    }
+    strings.Builder first;
+    w.take(first);
+    name.put(first.text);
+    bool is = this.named(v, name.text, call);
+    while (!is && w.isSign('.') && w.first(1) != 0) {
+        // package.global
+        name.put(".");
+        w.at++;
+        w.take(name);
+        is = this.named(v, name.text, call);
+    }
+    if (!is) {
+        this.why.put($"There is no variable '{first.text}' here");
+        if (this.comesLater(first.text, call)) this.why.put(" yet");
+        this.why.put(".");
+    }
+    first.destroy();
+    while (is && !this.failed() && (w.isSign('.') || w.isSign('['))) {
+        if (w.isSign('.')) {
+            w.at++;
+            if (!isNameStart(w.first(0))) {
+                this.why.put("A field's name comes after the '.'.");
+                return false;
+            }
+            strings.Builder part;
+            w.take(part);
+            is = this.toField(v, name, part.text);
+            part.destroy();
+        } else is = this.toItem(w, v, name, call);
+    }
+    return is && !this.failed();
+}
+
+void View.say(strings.Builder name, string text) {
+    if (!this.failed()) this.why.put($"{name.text}{text}");
+}
+
+// Makes v its length or its room, when it has one.
+bool View.toLength(Value v, string part) {
+    u32 k = this.kindOf(v);
+    bool length = part.equals("len");
+    u32 n = 0;
+    if (!length && !part.equals("capacity")) return false;
+    if (this.programs[v.program].isArray(v.what)) {
+        (n, bool some) = this.lengthOf(v, 0);
+        if (!some) return false;
+    } else if (length && (k == abi.PmDebugKindString || k == abi.PmDebugKindText)) {
+        strings.Builder text;
+        (_, _) = this.readText(v, text);
+        n = text.length();
+        text.destroy();
+    } else if (k == abi.PmDebugKindText) n = this.programs[v.program].bytesOf(v.what);
+    else if (k == abi.PmDebugKindString && this.programs[v.program].isOpenText(v.what)) {
+        u32 at = this.readWord(v.at);
+        if (at == 0) return false;
+        // An array of characters that a function was given has its length beside it
+        (n, bool has) = this.hiddenWord(v, "len");
+        if (!has) n = this.readWord(at - 4);
+    } else return false;
+    v.set(v.program, this.programs[v.program].make(abi.PmDebugKindUnsigned, None, 4, 0), n);
+    v.isNumber = true;
+    return true;
+}
+
+// Makes v its field part.
+bool View.toField(Value v, strings.Builder name, string part) {
+    if (this.toLength(v, part)) {
+        name.put($".{part}");
+        return true;
+    }
+    Value own;
+    own.copyFrom(v);
+    if (!this.toOwn(own)) {
+        this.say(name, " is empty.");
+        return false;
+    }
+    u32 f = this.programs[own.program].fieldNamed(own.what, part);
+    if (f == None) {
+        this.why.put($"{name.text} is of type ");
+        this.putTypeOf(this.why, v);
+        this.why.put($", which has no field '{part}'.");
+        return false;
+    }
+    this.setField(v, own, f);
+    name.put($".{part}");
+    return true;
+}
+
+// The type of a value as Action writes it: u32, Point, string[].
+void View.putTypeOf(strings.Builder to, Value v) {
+    this.programs[v.program].putBefore(to, v.what);
+    this.programs[v.program].putAfter(to, v.what);
+}
+
+// Makes v the item that the words [ ... ] say.
+bool View.toItem(Words w, Value v, strings.Builder name, u32 call) {
+    w.at++;
+    if (w.first(0) == 0) {
+        this.why.put("What is in the [ ]?");
+        return false;
+    }
+    strings.Builder index;              // As it is shown, and as a number
+    defer index.destroy();
+    s64 n = 0;
+    bool isNumber = false;
+    if (w.isSign('"')) w.take(index);
+    else if (strings.isDigit(w.first(0)) || w.isSign('-')) {
+        w.take(index);
+        bool minus = index.text[0] == '-';
+        string digits[] = strings.copy(index.text, u32(minus), index.length());
+        (u32 value, Err e) = strings.toU32(digits);
+        digits.destroy();
+        n = value;
+        if (minus) n = -n;
+        isNumber = e.ok();
+        index.clear();
+        index.put(n);
+    } else {
+        Value by;
+        strings.Builder other;
+        bool is = this.findPath(w, by, other, call);
+        other.destroy();
+        if (!is) return false;
+        u32 k = this.kindOf(by);
+        this.show(index, by, Some, 0);
+        if (this.failed()) return false;
+        isNumber = k == abi.PmDebugKindUnsigned || k == abi.PmDebugKindSigned;
+        if (isNumber) (n, _) = strings.toS64(index.text);
+    }
+    if (!w.isSign(']')) {
+        this.why.put("There is a '[' without its ']'.");
+        return false;
+    }
+    w.at++;
+    if (!this.toIndex(v, name, index.text, n, isNumber)) return false;
+    name.put($"[{index.text}]");
+    return true;
+}
+
+bool View.toIndex(Value v, strings.Builder name, string index, s64 n, bool isNumber) {
+    Value own;
+    own.copyFrom(v);
+    if (this.kindOf(v) == abi.PmDebugKindReference && !this.toOwn(own)) {
+        this.say(name, " is empty.");
+        return false;
+    }
+    Entries e;
+    if (this.openEntries(e, own)) return this.toEntry(e, v, name, index, n, isNumber);
+    this.why.clear();
+    if (!isNumber) {
+        this.why.put($"{name.text} is not indexed by {index}.");
+        return false;
+    }
+    u32 k = this.kindOf(own);
+    if (k == abi.PmDebugKindString || k == abi.PmDebugKindText) {
+        strings.Builder text;
+        (u32 at, _) = this.readText(own, text);
+        u32 length = text.length();
+        text.destroy();
+        if (this.failed()) return false;
+        if (n < 0 || n > length) {
+            this.why.put($"{name.text} has {length} characters.");
+            return false;
+        }
+        v.set(own.program, this.programs[own.program].make(abi.PmDebugKindUnsigned, None, 1, 0), at + u32(n));
+        return true;
+    }
+    if (!this.programs[own.program].isArray(own.what)) {
+        this.why.put($"{name.text} is of type ");
+        this.putTypeOf(this.why, v);
+        this.why.put(", which has no items.");
+        return false;
+    }
+    (u32 of, u32 first, u32 count) = this.itemsOf(own);
+    if (this.failed()) return false;
+    if (n < 0 || n >= count) {
+        this.why.put($"{name.text} has {count} items, from 0.");
+        return false;
+    }
+    this.setItem(v, own.program, of, first, u32(n));
+    return true;
+}
+
+// The entry of a collection with a key, or at a place.
+bool View.toEntry(Entries e, Value v, strings.Builder name, string index, s64 n, bool isNumber) {
+    Value item;
+    Value key;
+    strings.Builder shown;
+    defer shown.destroy();
+    u32 i = 0;
+    while (this.nextEntry(e, item, key)) {
+        bool is = isNumber && n == i;
+        if (e.keys != None) {
+            shown.clear();
+            this.show(shown, key, Some, 0);
+            if (this.failed()) return false;
+            is = shown.text.equals(index);
+        }
+        if (is) {
+            v.copyFrom(item);
+            return true;
+        }
+        i++;
+    }
+    if (e.keys != None) this.why.put($"{name.text} has no key {index}.");
+    else this.why.put($"{name.text} has {i} items.");
+    return false;
+}
+
+/// Writes the variables that a call sees and that are its own, each on a line,
+/// the first declared first: how many there are, or why not.
+pub u32 View.putLocals(strings.Builder to, u32 call) {
+    u32 p = this.calls[call].program;
+    u32 first = this.firstSeen(call);
+    u32 count = this.programs[p].variableCount();
+    // All of them must be there, before one is shown
+    for (u32 i : first..count) {
+        if (this.sees(call, i) && !this.programs[p].isHidden(i)) _ = this.placeOf(p, i, call);
+    }
+    if (this.failed()) return 0;
+    u32 shown = 0;
+    for (u32 i : first..count) {
+        if (!this.sees(call, i) || this.programs[p].isHidden(i)) continue;
+        strings.Builder name;
+        this.programs[p].putText(name, this.programs[p].variableName(i));
+        bool hides = false;             // A later one has the same name
+        for (u32 k : i + 1..count) {
+            if (this.sees(call, k) && this.programs[p].textIs(this.programs[p].variableName(k), name.text)) hides = true;
+        }
+        if (!hides) {
+            Value v;
+            this.setVariable(v, p, i, call);
+            this.putLine(to, v, name.text, false);
+            to.put("\n");
+            shown++;
+        }
+        name.destroy();
+    }
+    return shown;
+}

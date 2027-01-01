@@ -1302,6 +1302,11 @@ extension _Expressions on CodeGen {
     final sName = cleanName(tName);
     final f = fieldOf(sName, member);
     _emitLvalueAddr(expr, 14);
+    if (_fixedStringCap(expr) != null) {
+      // The characters are in the record itself: their address
+      if (targetReg != 14) emit('LD      R$targetReg, R14', 'Address of the string');
+      return;
+    }
     _emitLoadTyped(targetReg, 14, f.type, f.isPtr);
   }
 
