@@ -670,6 +670,50 @@ void Parser.skipArrayBounds() {
         if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
         return (VerifyStmt.create(loc: {line: this.curLine(), col: this.curCol()}, cond: cond, message: msg), this.expect(";"));
     }
+    // Tuple unpacking: (u32 a, u32 b) = call(); or (a, _) = call();
+    if (this.isText(0, "(") && (this.isText(1, "_") || isTypeStart(this) || this.isKind(1, TokenKind.KEYWORD) || (this.isKind(1, TokenKind.IDENT) && (this.isText(2, ",") || this.isKind(2, TokenKind.IDENT))))) {
+        u32 saved = this.pos;
+        _ = this.advance();
+        TupleTargetList targets = TupleTargetList.create();
+        bool ok = true;
+        while (!this.atEnd() && !this.isText(0, ")")) {
+            TupleTarget tg = TupleTarget.create();
+            if (this.isText(0, "_")) {
+                tg.isDiscard = true;
+                _ = this.advance();
+            } else if (isTypeStart(this) || (this.isKind(0, TokenKind.IDENT) && this.isKind(1, TokenKind.IDENT))) {
+                (TypeRef tty, Err tte) = this.parseType();
+                if (tte.failed()) { ok = false; break; }
+                tg.hasType = true;
+                tg.ty = tty;
+                Token nt = this.cur();
+                if (!nt.exists() || nt.kind != TokenKind.IDENT || !nt.val.exists()) { ok = false; break; }
+                tg.name = strings.copy(nt.val, 0, nt.val.len);
+                _ = this.advance();
+                this.skipArrayBounds();
+            } else if (this.isKind(0, TokenKind.IDENT)) {
+                Token nt = this.cur();
+                if (!nt.exists() || !nt.val.exists()) { ok = false; break; }
+                tg.name = strings.copy(nt.val, 0, nt.val.len);
+                _ = this.advance();
+            } else {
+                ok = false;
+                break;
+            }
+            targets.add(tg);
+            if (this.isText(0, ",")) _ = this.advance();
+            else break;
+        }
+        if (ok && targets.count >= 2 && this.isText(0, ")") && this.isText(1, "=")) {
+            _ = this.advance();
+            _ = this.advance();
+            (Expr rhs, Err re) = this.parseExpr();
+            if (re.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), re);
+            Err se = this.expect(";");
+            return (TupleAssignStmt.create(loc: {line: this.curLine(), col: this.curCol()}, targets: targets, value: rhs), se);
+        }
+        this.pos = saved;
+    }
     // Local variable declaration (scalar, ref, channel, or user-defined type)
     bool userTypeVar = this.isKind(0, TokenKind.IDENT) && this.isKind(1, TokenKind.IDENT);
     if (this.isText(0, "const") || this.isText(0, "volatile") || isTypeStart(this) || userTypeVar) {
@@ -914,9 +958,25 @@ void Parser.skipArrayBounds() {
         return (node, e);
     }
 
-    // Function or global variable declaration
-    (TypeRef retTy, Err te) = this.parseType();
-    if (te.failed() || !retTy.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), te);
+    // Function or global variable declaration (including tuple return type: (T1, T2) name(...))
+    ref TypeRef retTy;
+    if (this.isText(0, "(")) {
+        _ = this.advance();
+        (TypeRef firstTy, Err fte) = this.parseType();
+        if (fte.failed() || !firstTy.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), fte);
+        retTy = firstTy;
+        while (this.isText(0, ",")) {
+            _ = this.advance();
+            (TypeRef _, Err nte) = this.parseType();
+            if (nte.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), nte);
+        }
+        Err ce = this.expect(")");
+        if (ce.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), ce);
+    } else {
+        (TypeRef parsedRet, Err te) = this.parseType();
+        if (te.failed() || !parsedRet.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), te);
+        retTy = parsedRet;
+    }
     Token first = this.cur();
     if (!first.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected declaration name"));
     if ((first.kind != TokenKind.IDENT && first.kind != TokenKind.KEYWORD) || !first.val.exists()) {

@@ -115,7 +115,7 @@ pub type VarDeclStmt {
     pub u32 arrayLen;
     pub ref Expr init;
 }
-pub type TupleTarget { pub bool isDiscard; pub bool hasType; pub TypeRef ty; pub string name[]; }
+pub type TupleTarget { pub bool isDiscard; pub bool hasType; pub ref TypeRef ty; pub string name[]; }
 pub type TupleTargetList = [T = TupleTarget] collections.List;
 pub type TupleAssignStmt { pub Loc loc; pub ref TupleTargetList targets; pub ref Expr value; }
 

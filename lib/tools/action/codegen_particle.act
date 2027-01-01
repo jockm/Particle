@@ -855,9 +855,58 @@ Err CodeGen.genStmt(Stmt s) {
             }
             return Err.none;
         }
+        case TupleAssignStmt ta: {
+            if (ta.value.exists()) {
+                Err ve = this.genExpr(ta.value);
+                if (ve.failed()) return ve;
+            }
+            if (ta.targets.exists()) {
+                for (u32 i : 0..ta.targets.count) {
+                    TupleTarget tg = ta.targets.get(i);
+                    if (!tg.exists() || tg.isDiscard || !tg.name.exists()) continue;
+                    s32 off = 0;
+                    if (tg.hasType) {
+                        string tn[64] = "u32";
+                        if (tg.ty.exists() && tg.ty.name.exists()) tn = tg.ty.name;
+                        off = this.addLocalTyped(tg.name, tn, 0);
+                    } else {
+                        (s32 existing, bool found) = this.findLocal(tg.name);
+                        if (!found) continue;
+                        off = existing;
+                    }
+                    if (i < 4) {
+                        string reg[] = $"R{i + 1}";
+                        this.emitStoreLocal(off, reg);
+                        reg.destroy();
+                    }
+                }
+            }
+            return Err.none;
+        }
         case ReturnStmt rs: {
-            bool hasVal = rs.values.exists() && rs.values.count > 0;
-            if (hasVal) {
+            u32 rc = 0;
+            if (rs.values.exists()) rc = rs.values.count;
+            if (rc > 1) {
+                for (u32 i : 0..rc) {
+                    Expr v = rs.values.get(i);
+                    if (v.exists()) {
+                        Err ve = this.genExpr(v);
+                        if (ve.failed()) return ve;
+                        this.emit("PUSH32  R1");
+                    }
+                }
+                u32 k = rc;
+                while (k > 0) {
+                    k--;
+                    if (k < 4) {
+                        string line[] = $"POP32   R{k + 1}";
+                        this.emit(line);
+                        line.destroy();
+                    } else {
+                        this.emitAddSp(4);
+                    }
+                }
+            } else if (rc == 1) {
                 Expr v = rs.values.get(0);
                 if (v.exists()) {
                     Err ve = this.genExpr(v);
@@ -865,10 +914,10 @@ Err CodeGen.genStmt(Stmt s) {
                 }
             }
             if (this.defers.exists() && this.defers.count > 0) {
-                if (hasVal) this.emit("PUSH32  R1");
+                if (rc > 0) this.emit("PUSH32  R1");
                 Err de = this.emitDefersFrom(1, false);
                 if (de.failed()) return de;
-                if (hasVal) this.emit("POP32   R1");
+                if (rc > 0) this.emit("POP32   R1");
             }
             string jl[] = $"JUMP    L_ret_{this.curFunc}";
             this.emit(jl);
@@ -1114,6 +1163,14 @@ void CodeGen.countLocals(Stmt s, u32 countRef[]) {
             if (elemWords == 0) elemWords = 1;
             if (vd.arrayLen > 0) countRef[0] += elemWords * vd.arrayLen;
             else countRef[0] += elemWords;
+        }
+        case TupleAssignStmt ta: {
+            if (ta.targets.exists()) {
+                for (u32 i : 0..ta.targets.count) {
+                    TupleTarget tg = ta.targets.get(i);
+                    if (tg.exists() && tg.hasType && !tg.isDiscard) countRef[0]++;
+                }
+            }
         }
         case IfStmt ifs: {
             if (ifs.thenBody.exists()) this.countLocals(ifs.thenBody, countRef);
