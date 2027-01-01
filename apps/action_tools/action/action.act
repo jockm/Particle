@@ -106,11 +106,17 @@ u32 main() {
         _ = os.arg(i, a);
         i++;
         if (a.equals("-h") || a.equals("--help")) {
-            _ = io.out.write("usage: action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] FILE.act [FILE2.act ...]\n");
+            _ = io.out.write("usage: action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] [--float soft|hard] FILE.act [FILE2.act ...]\n");
             return 0;
         } else if ((a.equals("-o") || a.equals("--output")) && i < argc) {
             _ = os.arg(i, output);
             i++;
+        } else if (a.equals("--float") && i < argc) {
+            // `--float soft` (the routines of lib/float32.asm) or `--float hard` (the FPU)
+            string mode[64] = "";
+            _ = os.arg(i, mode);
+            i++;
+            if (mode.equals("hard")) action.hardFloat = true;
         } else if ((a.equals("-I") || a.equals("--include-dir")) && i < argc) {
             string d[1024] = "";
             _ = os.arg(i, d);

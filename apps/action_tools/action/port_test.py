@@ -44,6 +44,23 @@ CASES = [
     ("method_compound", "type Counter { u32 n; }\nvoid Counter.addTwo(u32 a, u32 b) { this.n += a * b; }\nu32 main() { Counter c; c.n = 6; c.addTwo(3, 12); return c.n; }\n", 42),
     ("method_result", "type Counter { u32 n; }\nu32 Counter.get() { return this.n; }\nu32 twice(u32 v) { return v * 2; }\nu32 main() { Counter c; c.n = 21; return twice(c.get()); }\n", 42),
     ("method_heap", "type Counter { u32 n; }\nvoid Counter.add(u32 d) { this.n += d; }\nu32 Counter.get() { return this.n; }\nu32 main() { Counter c = Counter.create(); c.n = 30; c.add(12); return c.get(); }\n", 42),
+    ("u64_add", "u32 main() { u64 a = 0x1_0000_0000; u64 b = 0x2_0000_0000; u64 c = a + b; u32 high = u32(c >> 32); return high + u32(c) + 39; }\n", 42),
+    ("u64_mul", "u32 main() { u32 a = 0x10000; u32 b = 5; u64 p = u64(a) * b; u64 q = p >> 16; return u32(q) + 37; }\n", 42),
+    ("u64_div", "u32 main() { u64 n = 100; u32 q = u32(n / 7); u32 r = u32(n % 7); return q + r + 26; }\n", 42),
+    ("u64_shift_var", "u32 main() { u32 k = 4; u64 v = u64(1) << k; return u32(v) + 26; }\n", 42),
+    ("u64_truth", "u32 main() { u64 a = 0x1_0000_0000; u64 z = 0; if (a) { if (z == 0) return 42; } return 1; }\n", 42),
+    ("s64_neg", "u32 main() { s64 change = -5; u32 n = 3; change += n; if (change < 0) return 42; return 1; }\n", 42),
+    ("u64_func", "u64 twice(u64 v) { return v * 2; }\nu32 main() { u64 r = twice(u64(21)); return u32(r); }\n", 42),
+    ("u64_inc", "u32 main() { u64 t = 0xFFFFFFFF; t++; u64 u = t >> 32; return u32(u) + 41; }\n", 42),
+    ("u64_widen", "u64 add(u64 a, u32 b) { return a + b; }\nu32 main() { u32 x = 40; return u32(add(2, x)); }\n", 42),
+    ("f32_arith", "u32 main() { f32 a = 1.5; f32 b = 2.0; f32 c = a * b; return u32(c) + 39; }\n", 42),
+    ("f32_div", "u32 main() { f32 h = f32(6) / 4.0; f32 w = h * 2.0; return u32(w) + 39; }\n", 42),
+    ("f32_cmp", "u32 main() { f32 c = 3.0; if (c > 2.0 && c == 3.0) return 42; return 1; }\n", 42),
+    ("f32_compound", "u32 main() { f32 x = 2.0; x *= 3.0; x += 1.0; return u32(x) + 35; }\n", 42),
+    ("init_runs", "u32 g = 0;\nvoid init() { g = 42; }\nu32 main() { return g; }\n", 42),
+    ("string_const", "const string NAME = \"particle\";\nu32 use(string s) { return 42; }\nu32 main() { string buf[16] = NAME; return use(buf); }\n", 42),
+    ("string_heap", "string g[] = \"hello\";\nu32 use(string s) { return 42; }\nu32 main() { string t[] = \"hi\"; return use(g); }\n", 42),
+    ("string_fixed", "u32 use(string s) { return 42; }\nu32 main() { string m[8] = \"hi\"; return use(m); }\n", 42),
 ]
 
 
@@ -162,6 +179,25 @@ def main():
             ok = False
         else:
             print("  ok  define_flag (R1=42)")
+    # --float hard: the FPU of the core, so psim needs one too
+    hf_file = os.path.join(work, "hardfloat_main.act")
+    hf_asm = os.path.join(work, "hardfloat.asm")
+    hf_bin = os.path.join(work, "hardfloat.bin")
+    with open(hf_file, "w", encoding="ascii") as f:
+        f.write("u32 main() { f32 a = 1.5; f32 b = 2.0; f32 c = a * b; return u32(c) + 39; }\n")
+    r = run([act_bin, "--float", "hard", hf_file, "-o", hf_asm])
+    if r.returncode != 0:
+        print(f"FAIL [float_hard]: action compile failed:\n{r.stderr}")
+        ok = False
+    else:
+        r = run([pasm_bin, hf_asm, "-o", hf_bin])
+        r2 = run([psim_bin, "--fpu32", hf_bin, "--registers"]) if r.returncode == 0 else r
+        m = re.search(r"\[SIM\] R1 = 0x([0-9A-Fa-f]+)", r2.stdout)
+        if r2.returncode != 0 or not m or int(m.group(1), 16) != 42:
+            print(f"FAIL [float_hard]: unexpected result:\n{r2.stdout}{r2.stderr}")
+            ok = False
+        else:
+            print("  ok  float_hard (R1=42)")
     return 0 if ok else 1
 
 

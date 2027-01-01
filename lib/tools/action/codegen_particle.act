@@ -23,32 +23,64 @@ void LocalSlot.destroy() {
 
 type LocalSlotList = [T = LocalSlot] collections.List;
 
+/// Where a field of a user-defined type is: in the type `structName`, the
+/// field `fieldName` of the type `typeName` is at `offset` bytes.
 type FieldOffset {
     string structName[];
     string fieldName[];
+    string typeName[];
     u32 offset;
 }
 
 void FieldOffset.destroy() {
     if (this.structName.exists()) this.structName.destroy();
     if (this.fieldName.exists()) this.fieldName.destroy();
+    if (this.typeName.exists()) this.typeName.destroy();
 }
 
 type FieldOffsetList = [T = FieldOffset] collections.List;
 
-/// A method of a user-defined type, `T m(...)`, which is made as `fn_T__m` and
-/// takes the value's address as its first parameter (`this`, in R1).
-type MethodName {
+/// A function and what it gives back. A method of a user-defined type,
+/// `T m(...)`, is made as `fn_T__m` and takes the value's address as its first
+/// parameter (`this`, in R1); for a method, `owner` is its type, and for an
+/// ordinary function `owner` is empty. In `wideArgs`, bit n says that parameter
+/// n is a 64-bit integer, which takes two argument slots.
+type FuncInfo {
     string owner[];
     string name[];
+    string ret[];
+    u32 wideArgs;
 }
 
-void MethodName.destroy() {
+void FuncInfo.destroy() {
     if (this.owner.exists()) this.owner.destroy();
+    if (this.name.exists()) this.name.destroy();
+    if (this.ret.exists()) this.ret.destroy();
+}
+
+type FuncInfoList = [T = FuncInfo] collections.List;
+
+/// A string constant: `NAME` is the text of the literal number `lit`.
+type StrConst {
+    string name[];
+    u32 lit;
+}
+
+void StrConst.destroy() {
     if (this.name.exists()) this.name.destroy();
 }
 
-type MethodNameList = [T = MethodName] collections.List;
+type StrConstList = [T = StrConst] collections.List;
+
+/// Whether `name` is a 64-bit integer type.
+bool isWideName(string name) {
+    return name.equals("u64") || name.equals("s64");
+}
+
+/// Whether `name` is a signed integer type.
+bool isSignedName(string name) {
+    return name.equals("s8") || name.equals("s16") || name.equals("s32") || name.equals("s64");
+}
 
 type StructSize {
     string name[];
@@ -93,7 +125,8 @@ type CodeGen {
     ref LoopLabelList loops;
     ref DeferList defers;
     ref FieldOffsetList fields;
-    ref MethodNameList methods;
+    ref FuncInfoList funcs;
+    ref StrConstList strConsts;
     ref StructSizeList structs;
     ref ConstList consts;
     u32 blockDepth;
@@ -101,17 +134,28 @@ type CodeGen {
     u32 labelCount;
     u32 strCount;
     bool usesHeap;
+    bool uses64;
+    bool usesFloat;
+    bool usesStrDup;
+    bool usesStrCopy;
+    u32 runCount;
     string curFunc[];
+    string curRet[];
     u32 stackTop;
     ref Diagnostics diag;
 }
+
+/// Whether f32 arithmetic uses the FPU of the core (`--float hard`) and not the
+/// routines of lib/float32.asm, which is the default (`--float soft`).
+pub bool hardFloat = false;
 
 void CodeGen.start(Diagnostics diag) {
     this.locals = LocalSlotList.create();
     this.loops = LoopLabelList.create();
     this.defers = DeferList.create();
     this.fields = FieldOffsetList.create();
-    this.methods = MethodNameList.create();
+    this.funcs = FuncInfoList.create();
+    this.strConsts = StrConstList.create();
     this.structs = StructSizeList.create();
     this.consts = ConstList.create();
     this.blockDepth = 0;
@@ -119,7 +163,13 @@ void CodeGen.start(Diagnostics diag) {
     this.labelCount = 0;
     this.strCount = 0;
     this.usesHeap = false;
+    this.uses64 = false;
+    this.usesFloat = false;
+    this.usesStrDup = false;
+    this.usesStrCopy = false;
+    this.runCount = 0;
     this.curFunc = strings.copy("", 0, 0);
+    this.curRet = strings.copy("void", 0, 4);
     this.stackTop = 0x00010000;
     this.diag = diag;
 }
@@ -131,10 +181,12 @@ void CodeGen.destroy() {
     if (this.loops.exists()) this.loops.destroy();
     if (this.defers.exists()) this.defers.destroy();
     if (this.fields.exists()) this.fields.destroy();
-    if (this.methods.exists()) this.methods.destroy();
+    if (this.funcs.exists()) this.funcs.destroy();
+    if (this.strConsts.exists()) this.strConsts.destroy();
     if (this.structs.exists()) this.structs.destroy();
     if (this.consts.exists()) this.consts.destroy();
     if (this.curFunc.exists()) this.curFunc.destroy();
+    if (this.curRet.exists()) this.curRet.destroy();
 }
 
 (u32, bool) CodeGen.findConst(string name) {
@@ -175,14 +227,53 @@ u32 CodeGen.structBytes(string name) {
     return (0, false);
 }
 
-/// Whether the user-defined type `owner` declares the method `name`.
-bool CodeGen.hasMethod(string owner, string name) {
-    if (!this.methods.exists()) return false;
-    for (u32 i : 0..this.methods.count) {
-        MethodName mn = this.methods.get(i);
-        if (mn.exists() && mn.owner.exists() && mn.name.exists() && mn.owner.equals(owner) && mn.name.equals(name)) return true;
+/// What the function `name` gives back: the name of its type. For a method,
+/// `owner` is its type; for an ordinary function, `owner` is empty.
+(string[], bool) CodeGen.funcRet(string owner, string name) {
+    if (!this.funcs.exists()) return (strings.copy("", 0, 0), false);
+    for (u32 i : 0..this.funcs.count) {
+        FuncInfo fi = this.funcs.get(i);
+        if (!fi.exists() || !fi.name.exists() || !fi.name.equals(name)) continue;
+        if (fi.owner.exists() && fi.owner.len > 0) {
+            if (owner.len == 0 || !fi.owner.equals(owner)) continue;
+        } else if (owner.len > 0) continue;
+        if (!fi.ret.exists()) return (strings.copy("", 0, 0), false);
+        return (strings.copy(fi.ret, 0, fi.ret.len), true);
     }
-    return false;
+    return (strings.copy("", 0, 0), false);
+}
+
+/// The type of the field `name` of the user-defined type `owner`: the name of
+/// its type when there is one, and false with an empty text when there is not.
+(string[], bool) CodeGen.fieldType(string owner, string name) {
+    if (!this.fields.exists()) return (strings.copy("", 0, 0), false);
+    for (u32 i : 0..this.fields.count) {
+        FieldOffset fo = this.fields.get(i);
+        if (fo.exists() && fo.structName.exists() && fo.fieldName.exists() &&
+            fo.structName.equals(owner) && fo.fieldName.equals(name)) {
+            if (!fo.typeName.exists()) break;
+            return (strings.copy(fo.typeName, 0, fo.typeName.len), true);
+        }
+    }
+    return (strings.copy("", 0, 0), false);
+}
+
+/// Whether the literal number `lit` is one of the program's string constants.
+(u32, bool) CodeGen.findStrConst(string name) {
+    if (!this.strConsts.exists()) return (0, false);
+    for (u32 i : 0..this.strConsts.count) {
+        StrConst sc = this.strConsts.get(i);
+        if (sc.exists() && sc.name.exists() && sc.name.equals(name)) return (sc.lit, true);
+    }
+    return (0, false);
+}
+
+/// Puts the text of a string literal in the data, and gives its number.
+u32 CodeGen.addStringLit(string raw) {
+    u32 sid = this.strCount;
+    this.strCount++;
+    this.data.put($"s_{sid}:\n    .asciz {raw}\n");
+    return sid;
 }
 
 u32 CodeGen.newLabel() {
@@ -203,8 +294,12 @@ void CodeGen.emitLabel(string label) {
 }
 
 s32 CodeGen.addLocalTypedPtr(string name, string typeName, u32 arrayLen, bool isPtr) {
+    // Every value takes whole words; a 64-bit integer takes two
     u32 elemBytes = 4;
-    if (!isPtr) elemBytes = this.structBytes(typeName);
+    if (!isPtr) {
+        elemBytes = this.structBytes(typeName);
+        if (isWideName(typeName)) elemBytes = 8;
+    }
     u32 totalBytes = elemBytes;
     if (arrayLen > 0) totalBytes = elemBytes * arrayLen;
     if (totalBytes == 0) totalBytes = 4;
@@ -340,8 +435,866 @@ void CodeGen.emitCompound(string op) {
     else this.emitCopy("R1", "R2");
 }
 
+// ------------------------------------------- 64-bit integers and f32 (AT 10.15)
+// A `u64` or `s64` is two registers, the low word in the first (R1 and R2), and
+// two words of memory, the low word at the lower address. It takes two argument
+// slots. An operation is done in 64 bits when an operand is 64-bit; an operand
+// of 32 bits is made longer as its own type says (a signed one keeps its sign).
+// An `f32` is its 32 bits as IEEE 754 has them, in one register and one word.
+
+/// What kind of value an expression is, from its type. TC_NONE when it doesn't say.
+const u32 TC_NONE = 0;
+const u32 TC_U64 = 1;
+const u32 TC_S64 = 2;
+const u32 TC_F32 = 3;
+const u32 TC_S32 = 4;
+const u32 TC_U32 = 5;
+const u32 TC_OTHER = 6;
+
+/// The kind of value a variable of the type `name` holds.
+u32 typeClassOf(string name) {
+    if (name.equals("u64")) return TC_U64;
+    if (name.equals("s64")) return TC_S64;
+    if (name.equals("f32")) return TC_F32;
+    if (isSignedName(name)) return TC_S32;
+    if (name.equals("u8") || name.equals("u16") || name.equals("u32")) return TC_U32;
+    return TC_OTHER;
+}
+
+/// Whether an expression of this kind is a literal number.
+bool isLiteralKind(ExprKind kind) {
+    return kind == IntLitExpr || kind == CharLitExpr;
+}
+
+/// The bits of the f32 value `v`, which is 0 or more, finite and not NaN.
+u32 bitsOfFloat(f32 v) {
+    if (v == 0.0) return 0;
+    s32 power = 0;
+    while (v < 8388608.0 && power > -149) {
+        v = v * 2.0;
+        power--;
+    }
+    while (v >= 16777216.0) {
+        v = v / 2.0;
+        power++;
+        if (power > 104) return 0x7F800000;
+    }
+    u32 digits = u32(v);
+    if (digits < 0x800000) return digits;
+    return (u32(power + 150) << 23) + (digits - 0x800000);
+}
+
+/// The 32 bits of the f32 value `v`, as IEEE 754 has them.
+u32 floatBits(f32 v) {
+    f32 zero = 0.0;
+    if (v < zero) return bitsOfFloat(zero - v) | 0x80000000;
+    return bitsOfFloat(v);
+}
+
+/// Whether the user-defined type `owner` declares the method `name`.
+bool CodeGen.hasMethod(string owner, string name) {
+    if (!this.funcs.exists()) return false;
+    for (u32 i : 0..this.funcs.count) {
+        FuncInfo fi = this.funcs.get(i);
+        if (!fi.exists() || !fi.name.exists() || !fi.name.equals(name)) continue;
+        if (fi.owner.exists() && fi.owner.len > 0 && fi.owner.equals(owner)) return true;
+    }
+    return false;
+}
+
+/// Which parameters of the function `name` are 64-bit integers: bit n is set
+/// for parameter n. For a method, `owner` is its type; for an ordinary
+/// function, `owner` is empty.
+u32 CodeGen.funcWideArgs(string owner, string name) {
+    if (!this.funcs.exists()) return 0;
+    for (u32 i : 0..this.funcs.count) {
+        FuncInfo fi = this.funcs.get(i);
+        if (!fi.exists() || !fi.name.exists() || !fi.name.equals(name)) continue;
+        if (fi.owner.exists() && fi.owner.len > 0) {
+            if (owner.len == 0 || !fi.owner.equals(owner)) continue;
+        } else if (owner.len > 0) continue;
+        return fi.wideArgs;
+    }
+    return 0;
+}
+
+/// What the call `c` gives back: the name of its type, when the function is known.
+(string[], bool) CodeGen.callType(CallExpr c) {
+    string none[] = strings.copy("", 0, 0);
+    if (!c.callee.exists()) return (none, false);
+    if (c.callee.kind == FieldExpr) {
+        FieldExpr fe = c.callee.as(FieldExpr);
+        if (!fe.base.exists() || !fe.field.exists() || fe.base.kind != IdentExpr) return (none, false);
+        IdentExpr id = fe.base.as(IdentExpr);
+        if (!id.name.exists()) return (none, false);
+        (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+        if (!found || !slot.exists() || !slot.typeName.exists()) return (none, false);
+        none.destroy();
+        return this.funcRet(slot.typeName, fe.field);
+    }
+    if (c.callee.kind == IdentExpr) {
+        IdentExpr id = c.callee.as(IdentExpr);
+        if (!id.name.exists()) return (none, false);
+        none.destroy();
+        return this.funcRet("", id.name);
+    }
+    return (none, false);
+}
+
+/// What kind of value `e` is: a literal, a variable, a field, a conversion, a
+/// call, or arithmetic with an operand that says it. A literal alone is an
+/// unsigned 32-bit number; a comparison is not a number (TC_OTHER).
+u32 CodeGen.typeClass(Expr e) {
+    if (!e.exists()) return TC_NONE;
+    switch (e.kind) {
+        case FloatLitExpr: return TC_F32;
+        case IntLitExpr: return TC_U32;
+        case CharLitExpr: return TC_U32;
+        case BoolLitExpr: return TC_OTHER;
+        case StringLitExpr: return TC_OTHER;
+        case IdentExpr id: {
+            if (!id.name.exists()) return TC_NONE;
+            (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+            if (!found || !slot.exists() || !slot.typeName.exists()) return TC_NONE;
+            return typeClassOf(slot.typeName);
+        }
+        case FieldExpr fe: {
+            if (!fe.base.exists() || !fe.field.exists() || fe.base.kind != IdentExpr) return TC_NONE;
+            IdentExpr id = fe.base.as(IdentExpr);
+            if (!id.name.exists()) return TC_NONE;
+            (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+            if (!found || !slot.exists() || !slot.typeName.exists()) return TC_NONE;
+            (string ft[], bool hasField) = this.fieldType(slot.typeName, fe.field);
+            u32 cls = TC_NONE;
+            if (hasField) cls = typeClassOf(ft);
+            ft.destroy();
+            return cls;
+        }
+        case CastExpr cast: {
+            if (cast.tyName.exists()) return typeClassOf(cast.tyName);
+            if (cast.operand.exists()) return this.typeClass(cast.operand);
+            return TC_NONE;
+        }
+        case UnaryExpr u: {
+            if (u.operand.exists()) return this.typeClass(u.operand);
+            return TC_NONE;
+        }
+        case AssignExpr a: {
+            if (a.target.exists()) return this.typeClass(a.target);
+            return TC_NONE;
+        }
+        case CallExpr c: {
+            (string rt[], bool found) = this.callType(c);
+            u32 cls = TC_NONE;
+            if (found) cls = typeClassOf(rt);
+            rt.destroy();
+            return cls;
+        }
+        case BinaryExpr b: {
+            if (!b.op.exists() || !b.left.exists() || !b.right.exists()) return TC_NONE;
+            if (b.op.equals("<<") || b.op.equals(">>")) return this.typeClass(b.left);
+            bool isArith = b.op.equals("+") || b.op.equals("-") || b.op.equals("*") || b.op.equals("/") ||
+                           b.op.equals("%") || b.op.equals("&") || b.op.equals("|") || b.op.equals("^");
+            if (!isArith) return TC_OTHER;
+            bool litL = isLiteralKind(b.left.kind);
+            bool litR = isLiteralKind(b.right.kind);
+            if (litL && litR) return TC_U32;
+            u32 cl = TC_NONE;
+            u32 cr = TC_NONE;
+            if (!litL) cl = this.typeClass(b.left);
+            if (!litR) cr = this.typeClass(b.right);
+            // The wider kind wins, and signed wins over unsigned
+            if (cl == TC_S64 || cr == TC_S64) return TC_S64;
+            if (cl == TC_U64 || cr == TC_U64) return TC_U64;
+            if (cl == TC_F32 || cr == TC_F32) return TC_F32;
+            if (cl == TC_S32 || cr == TC_S32) return TC_S32;
+            if (cl == TC_U32 || cr == TC_U32) return TC_U32;
+            return TC_NONE;
+        }
+        default: return TC_NONE;
+    }
+}
+
+/// Whether `e` is a value worked out in 64 bits.
+bool CodeGen.is64(Expr e) {
+    u32 cls = this.typeClass(e);
+    return cls == TC_U64 || cls == TC_S64;
+}
+
+/// Whether `e` is an f32 value.
+bool CodeGen.isFloat(Expr e) {
+    return this.typeClass(e) == TC_F32;
+}
+
+/// Whether the 32 bits of `e` are signed.
+bool CodeGen.isSignedExpr(Expr e) {
+    u32 cls = this.typeClass(e);
+    return cls == TC_S64 || cls == TC_S32;
+}
+
+/// The value of `e` when it is a literal number, with a minus, a plus or a `~`
+/// in front of it or a conversion around it. The second value says whether it is.
+(u64, bool) CodeGen.constValue(Expr e) {
+    if (!e.exists()) return (0, false);
+    if (e.kind == IntLitExpr) {
+        IntLitExpr lit = e.as(IntLitExpr);
+        if (!lit.raw.exists() || !this.diag.exists()) return (0, false);
+        (u64 mag, bool neg, Err pe) = parseU64Auto(lit.raw, this.diag);
+        if (pe.failed()) return (0, false);
+        if (neg) return (0 - mag, true);
+        return (mag, true);
+    }
+    if (e.kind == UnaryExpr) {
+        UnaryExpr u = e.as(UnaryExpr);
+        if (!u.op.exists() || !u.operand.exists()) return (0, false);
+        (u64 v, bool isConst) = this.constValue(u.operand);
+        if (!isConst) return (0, false);
+        if (u.op.equals("-")) return (0 - v, true);
+        if (u.op.equals("+")) return (v, true);
+        if (u.op.equals("~")) return (~v, true);
+        return (0, false);
+    }
+    if (e.kind == CastExpr) {
+        CastExpr cast = e.as(CastExpr);
+        if (!cast.operand.exists()) return (0, false);
+        return this.constValue(cast.operand);
+    }
+    return (0, false);
+}
+
+/// R2 becomes the high word of the 32 bits in R1, made 64 bits.
+void CodeGen.emitExtend64(bool signed) {
+    if (!signed) {
+        this.emit("LD      R2, 0");
+        return;
+    }
+    this.emitCopy("R2", "R1");
+    this.emit("SSLT    R2, 0");
+    this.emit("NEG     R2");
+}
+
+/// The 64-bit value in R1 and R2 goes onto the stack, the low word first.
+void CodeGen.emitPush64() {
+    this.emit("PUSH32  R2");
+    this.emit("PUSH32  R1");
+}
+
+/// A 64-bit value comes off the stack into register `lo` (the low word) and the
+/// register after it, `hi`.
+void CodeGen.emitPop64(string lo, string hi) {
+    string l1[] = $"POP32   {lo}";
+    this.emit(l1);
+    l1.destroy();
+    string l2[] = $"POP32   {hi}";
+    this.emit(l2);
+    l2.destroy();
+}
+
+/// The 64-bit value in R1 and R2 is stored at `off` in the frame.
+void CodeGen.emitStoreLocal64(s32 off) {
+    this.emitLocalAddr(off);
+    this.emit("ST32    (R13), R1");
+    this.emit("ADD     R13, 4");
+    this.emit("ST32    (R13), R2");
+}
+
+/// The 64-bit value at `off` in the frame is loaded into R1 and R2.
+void CodeGen.emitLoadLocal64(s32 off) {
+    this.emitLocalAddr(off);
+    this.emit("LD32    R1, (R13)");
+    this.emit("ADD     R13, 4");
+    this.emit("LD32    R2, (R13)");
+}
+
+/// Shifts register `reg` by `by` bits with the instruction `ins` (SHIFTL,
+/// SHIFTR or ASHIFTR), whose immediate is at most 15.
+void CodeGen.emitShiftImm(string ins, string reg, u32 by) {
+    u32 left = by;
+    while (left > 0) {
+        u32 step = left;
+        if (step > 15) step = 15;
+        this.out.put($"    {ins} {reg}, {step}\n");
+        left -= step;
+    }
+}
+
+/// Calls the routine `name` of lib/int64.asm: the left side is in R1:R2, and
+/// the right side in R3:R4, or in R3 for a shift. The result is in R1:R2.
+void CodeGen.emitCall64(string name) {
+    this.uses64 = true;
+    string line[] = $"RJUMP   _i64_{name}, R14";
+    this.emit(line);
+    line.destroy();
+}
+
+/// R1:R2 = R1:R2 [op] R3:R4, for + - * / % & | ^. `op` may end in `=`
+/// (`+=`), as it comes from a compound assignment.
+void CodeGen.emitCalc64(string op, bool signed) {
+    string o[4] = "";
+    if (op.equals("+") || op.equals("+=")) o = "+";
+    else if (op.equals("-") || op.equals("-=")) o = "-";
+    else if (op.equals("*") || op.equals("*=")) o = "*";
+    else if (op.equals("/") || op.equals("/=")) o = "/";
+    else if (op.equals("%") || op.equals("%=")) o = "%";
+    else if (op.equals("&") || op.equals("&=")) o = "&";
+    else if (op.equals("|") || op.equals("|=")) o = "|";
+    else if (op.equals("^") || op.equals("^=")) o = "^";
+    if (o.equals("+")) {
+        this.emit("ADD     R1, R3");
+        this.emitCopy("R13", "R1");
+        this.emit("SLT     R13, R3");
+        this.emit("ADD     R2, R4");
+        this.emit("ADD     R2, R13");
+    } else if (o.equals("-")) {
+        this.emitCopy("R13", "R1");
+        this.emit("SLT     R13, R3");
+        this.emit("SUB     R1, R3");
+        this.emit("SUB     R2, R4");
+        this.emit("SUB     R2, R13");
+    } else if (o.equals("*")) {
+        this.emitCopy("R13", "R1");
+        this.emit("MULH    R13, R3");
+        this.emit("MULL    R2, R3");
+        this.emit("MULL    R4, R1");
+        this.emit("MULL    R1, R3");
+        this.emit("ADD     R2, R4");
+        this.emit("ADD     R2, R13");
+    } else if (o.equals("/")) {
+        if (signed) {
+            this.emitCall64("sdiv");
+        } else {
+            this.emitCall64("div");
+        }
+    } else if (o.equals("%")) {
+        if (signed) {
+            this.emitCall64("smod");
+        } else {
+            this.emitCall64("mod");
+        }
+    } else if (o.equals("&")) {
+        this.emit("AND     R1, R3");
+        this.emit("AND     R2, R4");
+    } else if (o.equals("|")) {
+        this.emit("OR      R1, R3");
+        this.emit("OR      R2, R4");
+    } else if (o.equals("^")) {
+        this.emit("XOR     R1, R3");
+        this.emit("XOR     R2, R4");
+    }
+}
+
+/// `left op right` in 64 bits (R1:R2 and R3:R4) gives 0 or 1 in R1.
+void CodeGen.emitCompare64(string op, bool signed) {
+    if (op.equals("==") || op.equals("!=")) {
+        this.emit("XOR     R1, R3");
+        this.emit("XOR     R2, R4");
+        this.emit("OR      R1, R2");
+        this.emit("NEZ     R1");
+        if (op.equals("==")) this.emit("XOR     R1, 1");
+        return;
+    }
+    // a < b: the high words say so, or they are the same and the low ones do.
+    // a > b and a <= b are looked at the other way round.
+    bool swap = op.equals(">") || op.equals("<=");
+    string al[4] = "R1";
+    string ah[4] = "R2";
+    string bl[4] = "R3";
+    string bh[4] = "R4";
+    if (swap) {
+        al = "R3";
+        ah = "R4";
+        bl = "R1";
+        bh = "R2";
+    }
+    string less[6] = "SLT";
+    if (signed) less = "SSLT";
+    this.out.put($"    {less} {al}, {bl}\n");
+    this.out.put($"    LD      R13, {ah}\n");
+    this.out.put($"    SEQ     R13, {bh}\n");
+    this.out.put($"    AND     {al}, R13\n");
+    this.out.put($"    {less} {ah}, {bh}\n");
+    this.out.put($"    OR      {al}, {ah}\n");
+    if (swap) this.out.put("    LD      R1, R3\n");
+    if (op.equals("<=") || op.equals(">=")) this.out.put("    XOR     R1, 1\n");
+}
+
+/// R1:R2 shifted by `n` bits (0 to 63), to the left with `<<`.
+void CodeGen.emitShiftConst64(string op, u32 n, bool signed) {
+    if (n == 0) return;
+    string right[8] = "SHIFTR";
+    if (signed) right = "ASHIFTR";
+    if (n >= 32) {
+        if (op.equals("<<")) {
+            this.emitCopy("R2", "R1");
+            this.emit("LD      R1, 0");
+            this.emitShiftImm("SHIFTL", "R2", n - 32);
+        } else {
+            this.emitCopy("R1", "R2");
+            if (signed) {
+                this.emit("SSLT    R2, 0");
+                this.emit("NEG     R2");
+            } else {
+                this.emit("LD      R2, 0");
+            }
+            this.emitShiftImm(right, "R1", n - 32);
+        }
+        return;
+    }
+    if (op.equals("<<")) {
+        this.emitCopy("R3", "R1");
+        this.emitShiftImm("SHIFTR", "R3", 32 - n);
+        this.emitShiftImm("SHIFTL", "R1", n);
+        this.emitShiftImm("SHIFTL", "R2", n);
+        this.emit("OR      R2, R3");
+        return;
+    }
+    this.emitCopy("R3", "R2");
+    this.emitShiftImm("SHIFTL", "R3", 32 - n);
+    this.emitShiftImm("SHIFTR", "R1", n);
+    this.emitShiftImm(right, "R2", n);
+    this.emit("OR      R1, R3");
+}
+
+/// `left op right` in 64 bits. The left side is in R1:R2 and the right side in
+/// R3:R4.
+Err CodeGen.genOperands64(Expr left, Expr right) {
+    Err le = this.genExpr64(left);
+    if (le.failed()) return le;
+    (u64 cv, bool isConst) = this.constValue(right);
+    if (isConst) {
+        this.emitLoadInt(u32(cv), "R3");
+        this.emitLoadInt(u32(cv >> 32), "R4");
+        return Err.none;
+    }
+    this.emitPush64();
+    Err re = this.genExpr64(right);
+    if (re.failed()) return re;
+    this.emitCopy("R3", "R1");
+    this.emitCopy("R4", "R2");
+    this.emitPop64("R1", "R2");
+    return Err.none;
+}
+
+/// `left` shifted by `by`: the result is in R1:R2. Dividing and shifting by a
+/// variable call a routine of lib/int64.asm.
+Err CodeGen.genShift64(string op, Expr left, Expr by, bool signed) {
+    Err le = this.genExpr64(left);
+    if (le.failed()) return le;
+    (u64 cv, bool isConst) = this.constValue(by);
+    if (isConst) {
+        this.emitShiftConst64(op, u32(cv) & 63, signed);
+        return Err.none;
+    }
+    this.emitPush64();
+    Err be = this.genExpr(by);
+    if (be.failed()) return be;
+    this.emitCopy("R3", "R1");
+    this.emitPop64("R1", "R2");
+    string routine[4] = "shr";
+    if (op.equals("<<")) {
+        routine = "shl";
+    } else if (signed) {
+        routine = "sar";
+    }
+    this.emitCall64(routine);
+    return Err.none;
+}
+
+/// The value of `e` in 64 bits: the low word in R1 and the high word in R2.
+/// A value of 32 bits is made longer as its own type says.
+Err CodeGen.genExpr64(Expr e) {
+    if (!e.exists()) {
+        this.emitCopy("R1", "R0");
+        this.emitCopy("R2", "R0");
+        return Err.none;
+    }
+    (u64 cv, bool isConst) = this.constValue(e);
+    if (isConst) {
+        this.emitLoadInt(u32(cv), "R1");
+        this.emitLoadInt(u32(cv >> 32), "R2");
+        return Err.none;
+    }
+    Err ge = this.genExpr(e);
+    if (ge.failed()) return ge;
+    if (!this.is64(e)) this.emitExtend64(this.isSignedExpr(e));
+    return Err.none;
+}
+
+/// R13 becomes the address of a value that is `off` in the frame, or, through a
+/// reference kept at `off`, `foff` bytes further on.
+void CodeGen.emitTargetAddr(bool viaPtr, s32 off, u32 foff) {
+    if (viaPtr) {
+        this.emitLoadLocal(off, "R13");
+        if (foff > 0) {
+            this.emitLoadInt(foff, "R14");
+            this.emit("ADD     R13, R14");
+        }
+        return;
+    }
+    this.emitLocalAddr(off + s32(foff));
+}
+
+/// `target = value`, or `target op= value`, where the left side is a 64-bit
+/// variable or field. The value is left in R1 and R2. For a compound operator
+/// the old value is read first: the left side comes first (AT-739).
+Err CodeGen.genAssign64(AssignExpr a) {
+    if (!a.target.exists() || !a.value.exists()) return Err.none;
+    bool viaPtr = false;
+    s32 off = 0;
+    u32 foff = 0;
+    if (a.target.kind == IdentExpr) {
+        IdentExpr id = a.target.as(IdentExpr);
+        if (!id.name.exists()) return Err.none;
+        (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+        if (!found || !slot.exists()) return this.genExpr64(a.value);
+        off = slot.offset;
+    } else if (a.target.kind == FieldExpr) {
+        FieldExpr fe = a.target.as(FieldExpr);
+        if (!fe.base.exists() || !fe.field.exists() || fe.base.kind != IdentExpr) return this.genExpr64(a.value);
+        IdentExpr id = fe.base.as(IdentExpr);
+        if (!id.name.exists()) return this.genExpr64(a.value);
+        (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+        if (!found || !slot.exists() || !slot.typeName.exists()) return this.genExpr64(a.value);
+        (u32 fo, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
+        if (!hasField) return this.genExpr64(a.value);
+        viaPtr = slot.isPtr;
+        foff = fo;
+        off = slot.offset;
+    } else {
+        return this.genExpr64(a.value);
+    }
+    bool isCompound = a.op.exists() && !a.op.equals("=");
+    bool signed = this.isSignedExpr(a.target);
+    if (isCompound && a.op.exists()) {
+        this.emitTargetAddr(viaPtr, off, foff);
+        this.emit("LD32    R1, (R13)");
+        this.emit("ADD     R13, 4");
+        this.emit("LD32    R2, (R13)");
+        bool isShift = a.op.equals("<<=") || a.op.equals(">>=");
+        (u64 cv, bool isConst) = this.constValue(a.value);
+        if (isShift) {
+            // A shift takes its count from the right side only
+            if (isConst) {
+                string sop[3] = "<<";
+                if (a.op.equals(">>=")) sop = ">>";
+                this.emitShiftConst64(sop, u32(cv) & 63, signed);
+            } else {
+                this.emitPush64();
+                Err be = this.genExpr(a.value);
+                if (be.failed()) return be;
+                this.emitCopy("R3", "R1");
+                this.emitPop64("R1", "R2");
+                string routine[4] = "shr";
+                if (a.op.equals("<<=")) {
+                    routine = "shl";
+                } else if (signed) {
+                    routine = "sar";
+                }
+                this.emitCall64(routine);
+            }
+        } else {
+            if (!isConst) signed = signed || this.isSignedExpr(a.value);
+            this.emitPush64();
+            Err ve = this.genExpr64(a.value);
+            if (ve.failed()) return ve;
+            this.emitCopy("R3", "R1");
+            this.emitCopy("R4", "R2");
+            this.emitPop64("R1", "R2");
+            this.emitCalc64(a.op, signed);
+        }
+    } else {
+        Err ve = this.genExpr64(a.value);
+        if (ve.failed()) return ve;
+    }
+    this.emitTargetAddr(viaPtr, off, foff);
+    this.emit("ST32    (R13), R1");
+    this.emit("ADD     R13, 4");
+    this.emit("ST32    (R13), R2");
+    return Err.none;
+}
+
+/// `x op= v` on an f32 variable or field: the old value is read first, then `v`
+/// is made an f32, and the result is stored.
+Err CodeGen.genFloatCompound(AssignExpr a) {
+    if (!a.target.exists() || !a.value.exists()) return Err.none;
+    Err oe = this.genExpr(a.target);
+    if (oe.failed()) return oe;
+    this.emit("PUSH32  R1");
+    Err ve = this.genFloatOperand(a.value);
+    if (ve.failed()) return ve;
+    this.emitCopy("R2", "R1");
+    this.emit("POP32   R1");
+    if (a.op.exists()) this.emitFloatCalc(a.op);
+    if (a.target.kind == IdentExpr) {
+        IdentExpr id = a.target.as(IdentExpr);
+        if (id.name.exists()) {
+            (s32 off, bool isLocal) = this.findLocal(id.name);
+            if (isLocal) {
+                this.emitStoreLocal(off, "R1");
+            } else {
+                string l1[] = $"LOAD32  R13, g_{id.name}";
+                this.emit(l1);
+                l1.destroy();
+                this.emit("ST32    (R13), R1");
+            }
+        }
+    } else if (a.target.kind == FieldExpr) {
+        FieldExpr fe = a.target.as(FieldExpr);
+        if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
+            IdentExpr id = fe.base.as(IdentExpr);
+            if (id.name.exists()) {
+                (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+                if (found && slot.exists() && slot.typeName.exists()) {
+                    (u32 foff, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
+                    if (hasField) {
+                        if (slot.isPtr) {
+                            this.emit("PUSH32  R1");
+                            this.emitTargetAddr(true, slot.offset, foff);
+                            this.emit("POP32   R1");
+                            this.emit("ST32    (R13), R1");
+                        } else {
+                            this.emitStoreLocal(slot.offset + s32(foff), "R1");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return Err.none;
+}
+
+/// Which parameters of the function that `c` calls are 64-bit integers (bit n
+/// for parameter n): none, when the function is not known.
+u32 CodeGen.callWideArgs(CallExpr c) {
+    if (!c.callee.exists()) return 0;
+    if (c.callee.kind == FieldExpr) {
+        FieldExpr fe = c.callee.as(FieldExpr);
+        if (!fe.base.exists() || !fe.field.exists() || fe.base.kind != IdentExpr) return 0;
+        IdentExpr id = fe.base.as(IdentExpr);
+        if (!id.name.exists()) return 0;
+        (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+        if (!found || !slot.exists() || !slot.typeName.exists()) return 0;
+        return this.funcWideArgs(slot.typeName, fe.field);
+    }
+    if (c.callee.kind == IdentExpr) {
+        IdentExpr id = c.callee.as(IdentExpr);
+        if (!id.name.exists()) return 0;
+        return this.funcWideArgs("", id.name);
+    }
+    return 0;
+}
+
+/// Whether argument `n` of a call takes two slots: it is a 64-bit value, or
+/// the parameter it is given to is a 64-bit integer (bit n of `wideMask`).
+bool CodeGen.argIsWide(Expr arg, u32 n, u32 wideMask) {
+    if (this.is64(arg)) return true;
+    u32 bit = (wideMask >> n) & 1;
+    return bit == 1;
+}
+
+/// Works out the arguments of a call from left to right and puts each on the
+/// stack. A 64-bit argument is two words, the low word on top; one of 32 bits
+/// is made longer when the parameter it is given to is 64-bit.
+Err CodeGen.emitArgs(ExprList args, u32 wideMask) {
+    if (!args.exists()) return Err.none;
+    for (u32 i : 0..args.count) {
+        Expr arg = args.get(i);
+        if (!arg.exists()) continue;
+        Err ae = Err.none;
+        if (this.is64(arg)) {
+            ae = this.genExpr(arg);
+        } else if (this.argIsWide(arg, i, wideMask)) {
+            ae = this.genExpr64(arg);
+        } else {
+            ae = this.genExpr(arg);
+        }
+        if (ae.failed()) return ae;
+        if (this.argIsWide(arg, i, wideMask)) this.emitPush64();
+        else this.emit("PUSH32  R1");
+    }
+    return Err.none;
+}
+
+/// Takes the arguments off the stack into R1 to R4. Slot `firstSlot` is taken
+/// already (by `this`, in a call of a method); an argument that is past the
+/// fourth slot is dropped, as the port does not pass it.
+void CodeGen.emitPopArgs(ExprList args, u32 firstSlot, u32 wideMask) {
+    if (!args.exists()) return;
+    u32 slots = firstSlot;
+    for (u32 i : 0..args.count) {
+        if (this.argIsWide(args.get(i), i, wideMask)) slots += 2;
+        else slots += 1;
+    }
+    // The last argument was put on last, so it comes off first
+    u32 i = args.count;
+    while (i > 0) {
+        i--;
+        u32 width = 1;
+        if (this.argIsWide(args.get(i), i, wideMask)) width = 2;
+        u32 at = slots - width;      // the slot of the low word
+        u32 w = 0;
+        while (w < width) {
+            if (at + w < 4) {
+                this.out.put($"    POP32   {regName(at + w + 1)}\n");
+            } else {
+                this.emitAddSp(4);
+            }
+            w++;
+        }
+        slots = at;
+    }
+}
+
+/// The name of register number `r`, 1 to 4.
+string regName(u32 r) {
+    if (r == 1) return "R1";
+    if (r == 2) return "R2";
+    if (r == 3) return "R3";
+    return "R4";
+}
+
+/// Puts the bits of the floating-point literal `raw` in R1.
+Err CodeGen.emitFloatLit(string raw) {
+    if (!this.diag.exists()) trap(15);
+    (f32 v, Err fe) = strings.toF32(raw);
+    if (fe.failed()) {
+        string msg[] = $"'{raw}' is not a number";
+        Err err = this.diag.fail(msg);
+        msg.destroy();
+        return err;
+    }
+    this.emitLoadInt(floatBits(v), "R1");
+    return Err.none;
+}
+
+/// Puts an operand of f32 arithmetic in R1: an f32 value as it is, and a
+/// literal number as the f32 of the same value.
+Err CodeGen.genFloatOperand(Expr e) {
+    if (this.isFloat(e)) return this.genExpr(e);
+    (u64 cv, bool isConst) = this.constValue(e);
+    if (isConst) {
+        this.emitLoadInt(floatBits(f32(cv)), "R1");
+        return Err.none;
+    }
+    Err ge = this.genExpr(e);
+    if (ge.failed()) return ge;
+    // A number that is worked out when the program runs: the f32 of its value
+    return this.emitFloatConvert("f32", this.isSignedExpr(e));
+}
+
+/// With `to` is `f32`: the integer in R1 becomes an f32, and a signed one keeps
+/// its count (`srcSigned`). With another type: the f32 in R1 becomes a number
+/// of that type, and the conversion goes toward zero.
+Err CodeGen.emitFloatConvert(string to, bool srcSigned) {
+    this.usesFloat = true;
+    bool toFloat = to.equals("f32");
+    bool signed = isSignedName(to);
+    if (hardFloat) {
+        if (toFloat) {
+            if (srcSigned) {
+                this.emit("FCVT.S.W F1, R1");
+            } else {
+                this.emit("FCVT.S.WU F1, R1");
+            }
+            this.emit("FMV.X.W R1, F1");
+        } else {
+            this.emit("FMV.W.X F1, R1");
+            if (signed) this.emit("FCVT.W.S R1, F1, RTZ");
+            else this.emit("FCVT.WU.S R1, F1, RTZ");
+        }
+    } else if (toFloat) {
+        string routine[16] = "__fcvt_s_wu";
+        if (srcSigned) routine = "__fcvt_s_w";
+        string line[] = $"RJUMP   {routine}, R14";
+        this.emit(line);
+        line.destroy();
+    } else {
+        string routine[16] = "__fcvt_wu_s";
+        if (signed) routine = "__fcvt_w_s";
+        string line[] = $"RJUMP   {routine}, R14";
+        this.emit(line);
+        line.destroy();
+    }
+    if (to.equals("u8")) {
+        this.emitLoadInt(0xFF, "R14");
+        this.emit("AND     R1, R14");
+    } else if (to.equals("u16")) {
+        this.emitLoadInt(0xFFFF, "R14");
+        this.emit("AND     R1, R14");
+    } else if (to.equals("s8")) {
+        this.emit("SEXT8   R1");
+    } else if (to.equals("s16")) {
+        this.emit("SEXT16  R1");
+    }
+    return Err.none;
+}
+
+/// R1 op R2 gives R1, for two f32 values and + - * / == != < <= > >=.
+void CodeGen.emitFloatCalc(string op) {
+    if (hardFloat) {
+        this.emit("FMV.W.X F1, R1");
+        this.emit("FMV.W.X F2, R2");
+        if (op.equals("+") || op.equals("+=")) {
+            this.emit("FADD.S  F1, F1, F2");
+            this.emit("FMV.X.W R1, F1");
+        } else if (op.equals("-") || op.equals("-=")) {
+            this.emit("FSUB.S  F1, F1, F2");
+            this.emit("FMV.X.W R1, F1");
+        } else if (op.equals("*") || op.equals("*=")) {
+            this.emit("FMUL.S  F1, F1, F2");
+            this.emit("FMV.X.W R1, F1");
+        } else if (op.equals("/") || op.equals("/=")) {
+            this.emit("FDIV.S  F1, F1, F2");
+            this.emit("FMV.X.W R1, F1");
+        } else if (op.equals("==")) {
+            this.emit("FEQ.S   R1, F1, F2");
+        } else if (op.equals("!=")) {
+            this.emit("FEQ.S   R1, F1, F2");
+            this.emit("SEQ     R1, R0");
+        } else if (op.equals("<")) {
+            this.emit("FLT.S   R1, F1, F2");
+        } else if (op.equals("<=")) {
+            this.emit("FLE.S   R1, F1, F2");
+        } else if (op.equals(">")) {
+            this.emit("FLT.S   R1, F2, F1");
+        } else if (op.equals(">=")) {
+            this.emit("FLE.S   R1, F2, F1");
+        }
+        return;
+    }
+    // The routines of lib/float32.asm: a in R1, b in R2, and the result in R1
+    this.usesFloat = true;
+    string routine[16] = "__fadd32";
+    bool swap = false;
+    if (op.equals("-") || op.equals("-=")) routine = "__fsub32";
+    else if (op.equals("*") || op.equals("*=")) routine = "__fmul32";
+    else if (op.equals("/") || op.equals("/=")) routine = "__fdiv32";
+    else if (op.equals("==") || op.equals("!=")) routine = "__feq32";
+    else if (op.equals("<")) routine = "__flt32";
+    else if (op.equals("<=")) routine = "__fle32";
+    else if (op.equals(">")) {
+        // a > b is b < a
+        swap = true;
+        routine = "__flt32";
+    } else if (op.equals(">=")) {
+        // a >= b is b <= a
+        swap = true;
+        routine = "__fle32";
+    }
+    if (swap) {
+        this.emitCopy("R3", "R1");
+        this.emitCopy("R1", "R2");
+        this.emitCopy("R2", "R3");
+    }
+    string line[] = $"RJUMP   {routine}, R14";
+    this.emit(line);
+    line.destroy();
+    if (op.equals("!=")) this.emit("SEQ     R1, R0");
+}
+
 // ------------------------------------------------------------ expressions
-// Evaluates expr, leaving its result in R1.
+// Evaluates expr, leaving its result in R1. A 64-bit value is in R1 and R2,
+// the low word first.
 Err CodeGen.genExpr(Expr e) {
     switch (e.kind) {
         case IntLitExpr lit: {
@@ -358,15 +1311,20 @@ Err CodeGen.genExpr(Expr e) {
             return Err.none;
         }
         case StringLitExpr sl: {
-            u32 sid = this.strCount;
-            this.strCount++;
             string raw[1024] = "\"\"";
             if (sl.raw.exists()) raw = sl.raw;
-            this.data.put($"s_{sid}:\n    .asciz {raw}\n");
+            u32 sid = this.addStringLit(raw);
             string l1[] = $"LOAD32  R1, s_{sid}";
             this.emit(l1);
             l1.destroy();
             return Err.none;
+        }
+        case FloatLitExpr fl: {
+            if (!fl.raw.exists()) {
+                this.emitCopy("R1", "R0");
+                return Err.none;
+            }
+            return this.emitFloatLit(fl.raw);
         }
         case IndexExpr ix: {
             if (!ix.base.exists() || !ix.index.exists()) return Err.none;
@@ -417,6 +1375,10 @@ Err CodeGen.genExpr(Expr e) {
                         if (slot.typeName.exists()) {
                             (u32 foff, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
                             if (hasField) {
+                                // A 64-bit field is two words: R1 and R2, the low word first
+                                (string ft[], bool hasType) = this.fieldType(slot.typeName, fe.field);
+                                bool wide = hasType && isWideName(ft);
+                                ft.destroy();
                                 if (slot.isPtr) {
                                     this.emitLoadLocal(slot.offset, "R13");
                                     if (foff > 0) {
@@ -424,6 +1386,12 @@ Err CodeGen.genExpr(Expr e) {
                                         this.emit("ADD     R13, R14");
                                     }
                                     this.emit("LD32    R1, (R13)");
+                                    if (wide) {
+                                        this.emit("ADD     R13, 4");
+                                        this.emit("LD32    R2, (R13)");
+                                    }
+                                } else if (wide) {
+                                    this.emitLoadLocal64(slot.offset + s32(foff));
                                 } else {
                                     this.emitLoadLocal(slot.offset + s32(foff), "R1");
                                 }
@@ -469,14 +1437,27 @@ Err CodeGen.genExpr(Expr e) {
         }
         case IdentExpr id: {
             if (!id.name.exists()) return Err.none;
-            (s32 off, bool isLocal) = this.findLocal(id.name);
-            if (isLocal) {
-                this.emitLoadLocal(off, "R1");
+            (LocalSlot idSlot, bool idFound) = this.findLocalSlot(id.name);
+            if (idFound && idSlot.exists()) {
+                // A 64-bit variable is two words: R1 and R2, the low word first
+                if (idSlot.typeName.exists() && isWideName(idSlot.typeName)) {
+                    this.emitLoadLocal64(idSlot.offset);
+                } else {
+                    this.emitLoadLocal(idSlot.offset, "R1");
+                }
                 return Err.none;
             }
             (u32 cv, bool isConst) = this.findConst(id.name);
             if (isConst) {
                 this.emitLoadInt(cv, "R1");
+                return Err.none;
+            }
+            // A string constant is the text of its literal
+            (u32 lit, bool isStr) = this.findStrConst(id.name);
+            if (isStr) {
+                string sl[] = $"LOAD32  R1, s_{lit}";
+                this.emit(sl);
+                sl.destroy();
                 return Err.none;
             }
             string l1[] = $"LOAD32  R13, g_{id.name}";
@@ -495,7 +1476,21 @@ Err CodeGen.genExpr(Expr e) {
             if (!u.operand.exists()) return Err.none;
             Err oe = this.genExpr(u.operand);
             if (oe.failed()) return oe;
-            if (u.op.exists()) {
+            if (u.op.exists() && u.op.equals("-") && this.isFloat(u.operand)) {
+                // The minus of an f32 turns its sign bit over
+                this.emitLoadInt(0x80000000, "R14");
+                this.emit("XOR     R1, R14");
+            } else if (u.op.exists() && this.is64(u.operand) && (u.op.equals("-") || u.op.equals("~"))) {
+                // In 64 bits both words count; the minus is the two's complement
+                this.emit("NOT     R2");
+                this.emit("NOT     R1");
+                if (u.op.equals("-")) {
+                    this.emit("ADD     R1, 1");
+                    this.emitCopy("R13", "R1");
+                    this.emit("SEQ     R13, R0");
+                    this.emit("ADD     R2, R13");
+                }
+            } else if (u.op.exists()) {
                 if (u.op.equals("-")) {
                     this.emitCopy("R13", "R1");
                     this.emitCopy("R1", "R0");
@@ -524,7 +1519,36 @@ Err CodeGen.genExpr(Expr e) {
             return Err.none;
         }
         case BinaryExpr b: {
-            if (!b.left.exists() || !b.right.exists()) return Err.none;
+            if (!b.left.exists() || !b.right.exists() || !b.op.exists()) return Err.none;
+            bool isShift = b.op.equals("<<") || b.op.equals(">>");
+            bool isCmp = b.op.equals("==") || b.op.equals("!=") || b.op.equals("<") || b.op.equals("<=") ||
+                          b.op.equals(">") || b.op.equals(">=");
+            bool isLogic = b.op.equals("&&") || b.op.equals("||");
+            bool isBits = b.op.equals("%") || b.op.equals("&") || b.op.equals("|") || b.op.equals("^");
+            // f32 arithmetic and comparisons: both sides are f32 values
+            bool anyFloat = this.isFloat(b.left) || this.isFloat(b.right);
+            if (anyFloat && !isLogic && !isShift && !isBits) {
+                Err fe = this.genFloatOperand(b.left);
+                if (fe.failed()) return fe;
+                this.emit("PUSH32  R1");
+                Err ge = this.genFloatOperand(b.right);
+                if (ge.failed()) return ge;
+                this.emitCopy("R2", "R1");
+                this.emit("POP32   R1");
+                this.emitFloatCalc(b.op);
+                return Err.none;
+            }
+            // 64 bits: a shift by its left side, and the rest by either side
+            bool wide = this.is64(b.left) || (!isShift && this.is64(b.right));
+            bool signed = this.isSignedExpr(b.left) || (!isShift && this.isSignedExpr(b.right));
+            if (wide && isShift) return this.genShift64(b.op, b.left, b.right, this.isSignedExpr(b.left));
+            if (wide && !isLogic) {
+                Err oe = this.genOperands64(b.left, b.right);
+                if (oe.failed()) return oe;
+                if (isCmp) this.emitCompare64(b.op, signed);
+                else this.emitCalc64(b.op, signed);
+                return Err.none;
+            }
             Err le = this.genExpr(b.left);
             if (le.failed()) return le;
             this.emit("PUSH32  R1");
@@ -628,6 +1652,10 @@ Err CodeGen.genExpr(Expr e) {
         case AssignExpr a: {
             if (!a.target.exists() || !a.value.exists()) return Err.none;
             bool isCompound = a.op.exists() && !a.op.equals("=");
+            // A 64-bit variable or field is given both words
+            if (this.is64(a.target)) return this.genAssign64(a);
+            // `x op= v` on an f32 variable or field
+            if (isCompound && this.isFloat(a.target)) return this.genFloatCompound(a);
             if (isCompound && a.target.kind == IdentExpr) {
                 IdentExpr id = a.target.as(IdentExpr);
                 if (id.name.exists()) {
@@ -795,28 +1823,11 @@ Err CodeGen.genExpr(Expr e) {
                             }
                             // The receiver is kept on the stack while the arguments are worked out
                             this.emit("PUSH32  R1");
-                            u32 argc = 0;
-                            if (c.args.exists()) argc = c.args.count;
-                            for (u32 ai : 0..argc) {
-                                Expr arg = c.args.get(ai);
-                                if (arg.exists()) {
-                                    Err ae = this.genExpr(arg);
-                                    if (ae.failed()) return ae;
-                                    this.emit("PUSH32  R1");
-                                }
-                            }
-                            u32 total = argc + 1;
-                            u32 k = total;
-                            while (k > 0) {
-                                k--;
-                                if (k < 4) {
-                                    string line[] = $"POP32   R{k + 1}";
-                                    this.emit(line);
-                                    line.destroy();
-                                } else {
-                                    this.emitAddSp(4);
-                                }
-                            }
+                            Err mae = this.emitArgs(c.args, this.callWideArgs(c));
+                            if (mae.failed()) return mae;
+                            this.emitPopArgs(c.args, 1, this.callWideArgs(c));
+                            // Then the receiver, which waited below the arguments
+                            this.emit("POP32   R1");
                             string cl[] = $"RJUMP   fn_{rslot.typeName}__{fe.field}, R14";
                             this.emit(cl);
                             cl.destroy();
@@ -852,32 +1863,49 @@ Err CodeGen.genExpr(Expr e) {
                     this.emit("TRAP    0");
                     return Err.none;
                 }
-                u32 argc = 0;
-                if (c.args.exists()) argc = c.args.count;
-                for (u32 i : 0..argc) {
-                    Expr arg = c.args.get(i);
-                    if (arg.exists()) {
-                        Err ae = this.genExpr(arg);
-                        if (ae.failed()) return ae;
-                        this.emit("PUSH32  R1");
-                    }
-                }
-                u32 k = argc;
-                while (k > 0) {
-                    k--;
-                    if (k < 4) {
-                        string line[] = $"POP32   R{k + 1}";
-                        this.emit(line);
-                        line.destroy();
-                    } else {
-                        this.emitAddSp(4);
-                    }
-                }
+                Err cae = this.emitArgs(c.args, this.callWideArgs(c));
+                if (cae.failed()) return cae;
+                this.emitPopArgs(c.args, 0, this.callWideArgs(c));
                 if (id.name.exists()) {
                     string cl[] = $"RJUMP   fn_{id.name}, R14";
                     this.emit(cl);
                     cl.destroy();
                 }
+            }
+            return Err.none;
+        }
+        case CastExpr cast: {
+            if (!cast.operand.exists() || !cast.tyName.exists()) return Err.none;
+            // To 64 bits: made longer as its own type says
+            if (isWideName(cast.tyName)) return this.genExpr64(cast.operand);
+            // To an f32: a literal by its bits, an integer through a conversion
+            if (cast.tyName.equals("f32")) {
+                if (this.isFloat(cast.operand)) return this.genExpr(cast.operand);
+                (u64 cv, bool isConst) = this.constValue(cast.operand);
+                if (isConst) {
+                    this.emitLoadInt(floatBits(f32(cv)), "R1");
+                    return Err.none;
+                }
+                Err ie = this.genExpr(cast.operand);
+                if (ie.failed()) return ie;
+                return this.emitFloatConvert("f32", this.isSignedExpr(cast.operand));
+            }
+            Err oe = this.genExpr(cast.operand);
+            if (oe.failed()) return oe;
+            // An f32 to an integer: toward zero
+            if (this.isFloat(cast.operand)) return this.emitFloatConvert(cast.tyName, false);
+            // An integer of fewer bits keeps its low bits, with its sign for a signed type
+            if (cast.tyName.equals("u8") || cast.tyName.equals("u16") || cast.tyName.equals("u32") || cast.tyName.equals("s32")) {
+                if (!cast.tyName.equals("u32") && !cast.tyName.equals("s32")) {
+                    u32 mask = 0xFF;
+                    if (cast.tyName.equals("u16")) mask = 0xFFFF;
+                    this.emitLoadInt(mask, "R14");
+                    this.emit("AND     R1, R14");
+                }
+            } else if (cast.tyName.equals("s8")) {
+                this.emit("SEXT8   R1");
+            } else if (cast.tyName.equals("s16")) {
+                this.emit("SEXT16  R1");
             }
             return Err.none;
         }
@@ -973,17 +2001,44 @@ Err CodeGen.genStmt(Stmt s) {
                         }
                     }
                 }
+                // A heap string (`string s[] = "text"`) holds the address of a copy
+                // of the text that is made when the program starts
+                bool heapStr = tname.equals("string") && vd.ty.exists() && vd.ty.isHeapArray;
+                if (heapStr) asRef = true;
                 // A reference takes one word, for the address; a value stored in
                 // place takes its own words
                 s32 off = 0;
                 if (asRef && vd.arrayLen == 0) off = this.addLocalTypedPtr(vd.name, tname, 0, true);
                 else off = this.addLocalTyped(vd.name, tname, vd.arrayLen);
+                bool wideVar = !asRef && vd.arrayLen == 0 && isWideName(tname);
                 if (vd.init.exists()) {
-                    Err ie = this.genExpr(vd.init);
-                    if (ie.failed()) return ie;
-                    this.emitStoreLocal(off, "R1");
+                    if (heapStr) {
+                        this.usesStrDup = true;
+                        this.usesHeap = true;
+                        Err se = this.genExpr(vd.init);
+                        if (se.failed()) return se;
+                        this.emit("RJUMP   __str_dup, R14");
+                        this.emitStoreLocal(off, "R1");
+                    } else if (vd.arrayLen > 0 && tname.equals("string")) {
+                        // A fixed string is filled from the text, its end included
+                        this.usesStrCopy = true;
+                        Err se = this.genExpr(vd.init);
+                        if (se.failed()) return se;
+                        this.emitLocalAddr(off);
+                        this.emitCopy("R2", "R13");
+                        this.emit("RJUMP   __str_copy, R14");
+                    } else if (wideVar) {
+                        Err ie = this.genExpr64(vd.init);
+                        if (ie.failed()) return ie;
+                        this.emitStoreLocal64(off);
+                    } else {
+                        Err ie = this.genExpr(vd.init);
+                        if (ie.failed()) return ie;
+                        this.emitStoreLocal(off, "R1");
+                    }
                 } else if (vd.arrayLen == 0) {
                     this.emitStoreLocal(off, "R0");
+                    if (wideVar) this.emitStoreLocal(off + 4, "R0");
                 }
             }
             return Err.none;
@@ -998,6 +2053,24 @@ Err CodeGen.genStmt(Stmt s) {
                 if (id.name.exists()) {
                     (s32 off, bool isLocal) = this.findLocal(id.name);
                     if (isLocal) {
+                        // A 64-bit variable counts in both words
+                        (LocalSlot stSlot, bool stFound) = this.findLocalSlot(id.name);
+                        if (stFound && stSlot.exists() && stSlot.typeName.exists() && isWideName(stSlot.typeName)) {
+                            this.emitLoadLocal64(off);
+                            if (st.isInc) {
+                                this.emit("ADD     R1, 1");
+                                this.emitCopy("R13", "R1");
+                                this.emit("SEQ     R13, R0");
+                                this.emit("ADD     R2, R13");
+                            } else {
+                                this.emitCopy("R13", "R1");
+                                this.emit("SEQ     R13, R0");
+                                this.emit("SUB     R1, 1");
+                                this.emit("SUB     R2, R13");
+                            }
+                            this.emitStoreLocal64(off);
+                            return Err.none;
+                        }
                         this.emitLoadLocal(off, "R1");
                         this.emit("LD      R14, 1");
                         if (st.isInc) this.emit("ADD     R1, R14");
@@ -1039,6 +2112,7 @@ Err CodeGen.genStmt(Stmt s) {
         case ReturnStmt rs: {
             u32 rc = 0;
             if (rs.values.exists()) rc = rs.values.count;
+            bool retWide = this.curRet.exists() && isWideName(this.curRet);
             if (rc > 1) {
                 for (u32 i : 0..rc) {
                     Expr v = rs.values.get(i);
@@ -1062,15 +2136,30 @@ Err CodeGen.genStmt(Stmt s) {
             } else if (rc == 1) {
                 Expr v = rs.values.get(0);
                 if (v.exists()) {
-                    Err ve = this.genExpr(v);
-                    if (ve.failed()) return ve;
+                    // A function that gives back 64 bits leaves both words
+                    if (retWide) {
+                        Err we = this.genExpr64(v);
+                        if (we.failed()) return we;
+                    } else {
+                        Err ve = this.genExpr(v);
+                        if (ve.failed()) return ve;
+                    }
                 }
             }
             if (this.defers.exists() && this.defers.count > 0) {
-                if (rc > 0) this.emit("PUSH32  R1");
+                // The value waits on the stack while the deferred code runs
+                if (rc > 0 && retWide) {
+                    this.emitPush64();
+                } else if (rc > 0) {
+                    this.emit("PUSH32  R1");
+                }
                 Err de = this.emitDefersFrom(1, false);
                 if (de.failed()) return de;
-                if (rc > 0) this.emit("POP32   R1");
+                if (rc > 0 && retWide) {
+                    this.emitPop64("R1", "R2");
+                } else if (rc > 0) {
+                    this.emit("POP32   R1");
+                }
             }
             string jl[] = $"JUMP    L_ret_{this.curFunc}";
             this.emit(jl);
@@ -1083,6 +2172,8 @@ Err CodeGen.genStmt(Stmt s) {
             if (ifs.cond.exists()) {
                 Err ce = this.genExpr(ifs.cond);
                 if (ce.failed()) return ce;
+                // A 64-bit value is true when either word is not 0
+                if (this.is64(ifs.cond)) this.emit("OR      R1, R2");
             }
             string jz[] = $"JUMP.Z  R1, L_else_{lblElse}";
             this.emit(jz);
@@ -1143,6 +2234,8 @@ Err CodeGen.genStmt(Stmt s) {
             if (ws.cond.exists()) {
                 Err ce = this.genExpr(ws.cond);
                 if (ce.failed()) return ce;
+                // A 64-bit value is true when either word is not 0
+                if (this.is64(ws.cond)) this.emit("OR      R1, R2");
             }
             string jz[] = $"JUMP.Z  R1, L_lbrk_{lblEnd}";
             this.emit(jz);
@@ -1313,6 +2406,7 @@ void CodeGen.countLocals(Stmt s, u32 countRef[]) {
             string tname[64] = "u32";
             if (vd.ty.exists() && vd.ty.name.exists()) tname = vd.ty.name;
             u32 elemWords = this.structBytes(tname) / 4;
+            if (isWideName(tname)) elemWords = 2;
             if (elemWords == 0) elemWords = 1;
             if (vd.arrayLen > 0) countRef[0] += elemWords * vd.arrayLen;
             else countRef[0] += elemWords;
@@ -1354,6 +2448,23 @@ Err CodeGen.genFunc(FuncDecl func) {
     if (this.locals.exists()) this.locals.destroy();
     this.locals = LocalSlotList.create();
     this.nextLocal = -4;
+    // Each `init` and `teardown` has a label with a number of its own, as
+    // more than one file can declare one
+    bool isRun = !hasRecv && (!func.params.exists() || func.params.count == 0) &&
+                 (func.name.equals("init") || func.name.equals("teardown"));
+    if (isRun) {
+        string numbered[] = $"{this.curFunc}_{this.runCount}";
+        this.runCount++;
+        this.curFunc.destroy();
+        this.curFunc = numbered;
+    }
+    // What the function gives back: a 64-bit value is left in R1 and R2
+    if (this.curRet.exists()) this.curRet.destroy();
+    this.curRet = strings.copy("void", 0, 4);
+    if (func.retTy.exists() && func.retTy.name.exists()) {
+        this.curRet.destroy();
+        this.curRet = strings.copy(func.retTy.name, 0, func.retTy.name.len);
+    }
 
     u32 paramCount = 0;
     if (func.params.exists()) paramCount = func.params.count;
@@ -1361,6 +2472,11 @@ Err CodeGen.genFunc(FuncDecl func) {
     if (hasRecv) recvSlot = 1;
     u32 localCount[1] = {0};
     this.countLocals(func.body, localCount);
+    // Each parameter takes a word, and a 64-bit one two
+    for (u32 i : 0..paramCount) {
+        Param pm = func.params.get(i);
+        if (pm.exists() && pm.ty.exists() && pm.ty.name.exists() && isWideName(pm.ty.name)) localCount[0]++;
+    }
     s32 frameBytes = s32((recvSlot + paramCount + localCount[0]) * 4);
 
     string fl[] = $"fn_{this.curFunc}";
@@ -1376,18 +2492,28 @@ Err CodeGen.genFunc(FuncDecl func) {
         s32 toff = this.addLocalTypedPtr("this", func.receiver, 0, true);
         this.emitStoreLocal(toff, "R1");
     }
-    // Store register arguments R1-R4 into local slots
+    // Store the arguments R1-R4 into local slots. An argument takes one slot, a
+    // 64-bit integer two, the low word in the first (AT 10.15).
+    u32 slot = recvSlot;
     for (u32 i : 0..paramCount) {
         Param pm = func.params.get(i);
-        if (pm.exists() && pm.name.exists()) {
-            s32 off = this.addLocal(pm.name);
-            u32 regIdx = i + recvSlot;
-            if (regIdx < 4) {
-                string reg[] = $"R{regIdx + 1}";
-                this.emitStoreLocal(off, reg);
-                reg.destroy();
-            }
+        if (!pm.exists() || !pm.name.exists()) continue;
+        string ptype[64] = "u32";
+        if (pm.ty.exists() && pm.ty.name.exists()) ptype = pm.ty.name;
+        bool pmWide = isWideName(ptype);
+        s32 off = this.addLocalTyped(pm.name, ptype, 0);
+        if (slot < 4) {
+            string reg[] = $"R{slot + 1}";
+            this.emitStoreLocal(off, reg);
+            reg.destroy();
         }
+        if (pmWide && slot + 1 < 4) {
+            string reg[] = $"R{slot + 2}";
+            this.emitStoreLocal(off + 4, reg);
+            reg.destroy();
+        }
+        if (pmWide) slot += 2;
+        else slot += 1;
     }
     Err be = this.genStmt(func.body);
     if (be.failed()) return be;
@@ -1418,11 +2544,6 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
     cg.out.put("; Generated by action (in Action, AT 10.4)\n");
     cg.out.put(".include \"lib/common.inc\"\n");
     cg.out.put(".org 0x0100\n");
-    cg.out.put("_start:\n");
-    cg.emitLoadInt(cg.stackTop, "R15");
-    cg.emit("RJUMP   fn_main, R14");
-    cg.emit("TRAP    0");
-    cg.out.put("\n");
 
     // Pass 1: collect struct layouts, enum members, and const globals
     if (prog.decls.exists()) {
@@ -1437,12 +2558,22 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
                     for (u32 fi : 0..td.fields.count) {
                         FieldDecl fd = td.fields.get(fi);
                         if (!fd.exists() || !fd.name.exists() || fd.isConst) continue;
+                        // Every field takes whole words; a 64-bit integer takes two,
+                        // at an offset that is a multiple of 8
+                        string ftype[64] = "u32";
+                        if (fd.ty.exists() && fd.ty.name.exists()) ftype = fd.ty.name;
+                        u32 bytes = 4;
+                        if (isWideName(ftype)) {
+                            bytes = 8;
+                            off = (off + 7) / 8 * 8;
+                        }
                         cg.fields.add(FieldOffset.create(
                             structName: strings.copy(td.name, 0, td.name.len),
                             fieldName: strings.copy(fd.name, 0, fd.name.len),
+                            typeName: strings.copy(ftype, 0, ftype.len),
                             offset: off
                         ));
-                        off += 4;
+                        off += bytes;
                     }
                 }
                 if (off == 0) off = 4;
@@ -1470,16 +2601,47 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
                     nextVal++;
                 }
             } else if (d.kind == FuncDecl) {
-                // The methods, so that a call `x.m()` knows whether T has `m`
+                // The functions and the methods, with what they give back and
+                // which of their parameters are 64-bit, so that a call knows both
                 FuncDecl mf = d.as(FuncDecl);
-                if (mf.name.exists() && mf.receiver.exists() && mf.receiver.len > 0) {
-                    cg.methods.add(MethodName.create(
-                        owner: strings.copy(mf.receiver, 0, mf.receiver.len),
-                        name: strings.copy(mf.name, 0, mf.name.len)
+                if (mf.name.exists()) {
+                    bool isMethod = mf.receiver.exists() && mf.receiver.len > 0;
+                    u32 wideMask = 0;
+                    if (mf.params.exists()) {
+                        for (u32 pi : 0..mf.params.count) {
+                            Param mp = mf.params.get(pi);
+                            if (mp.exists() && mp.ty.exists() && mp.ty.name.exists() && isWideName(mp.ty.name)) {
+                                wideMask = wideMask | (1 << pi);
+                            }
+                        }
+                    }
+                    string fret[64] = "void";
+                    if (mf.retTy.exists() && mf.retTy.name.exists()) fret = mf.retTy.name;
+                    string owner[] = strings.copy("", 0, 0);
+                    if (isMethod) {
+                        owner.destroy();
+                        owner = strings.copy(mf.receiver, 0, mf.receiver.len);
+                    }
+                    cg.funcs.add(FuncInfo.create(
+                        owner: owner,
+                        name: strings.copy(mf.name, 0, mf.name.len),
+                        ret: strings.copy(fret, 0, fret.len),
+                        wideArgs: wideMask
                     ));
                 }
             } else if (d.kind == GlobalVarDecl) {
                 GlobalVarDecl gv = d.as(GlobalVarDecl);
+                // A string constant is the text of its literal
+                if (gv.isConst && gv.name.exists() && gv.ty.exists() && gv.ty.name.exists() &&
+                    gv.ty.name.equals("string") && gv.init.exists() && gv.init.kind == StringLitExpr) {
+                    StringLitExpr gs = gv.init.as(StringLitExpr);
+                    string raw[1024] = "\"\"";
+                    if (gs.raw.exists()) raw = gs.raw;
+                    cg.strConsts.add(StrConst.create(
+                        name: strings.copy(gv.name, 0, gv.name.len),
+                        lit: cg.addStringLit(raw)
+                    ));
+                }
                 if (gv.isConst && gv.name.exists() && gv.init.exists() && gv.init.kind == IntLitExpr) {
                     IntLitExpr il = gv.init.as(IntLitExpr);
                     if (il.raw.exists()) {
@@ -1494,6 +2656,68 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
             }
         }
     }
+
+    // The start of the program: the global heap strings get their starting
+    // values, then each `init` runs in the order of the declarations, then `main`
+    cg.out.put("_start:\n");
+    cg.emitLoadInt(cg.stackTop, "R15");
+    if (prog.decls.exists()) {
+        for (u32 i : 0..prog.decls.count) {
+            Decl d = prog.decls.get(i);
+            if (!d.exists() || d.kind != GlobalVarDecl) continue;
+            GlobalVarDecl gv = d.as(GlobalVarDecl);
+            if (gv.isConst || !gv.name.exists() || !gv.ty.exists() || !gv.ty.isHeapArray) continue;
+            if (!gv.ty.name.exists() || !gv.ty.name.equals("string") || !gv.init.exists()) continue;
+            if (gv.init.kind != StringLitExpr && gv.init.kind != IdentExpr) continue;
+            u32 lit = 0;
+            if (gv.init.kind == StringLitExpr) {
+                string raw[1024] = "\"\"";
+                StringLitExpr gs = gv.init.as(StringLitExpr);
+                if (gs.raw.exists()) raw = gs.raw;
+                lit = cg.addStringLit(raw);
+            } else {
+                IdentExpr gi = gv.init.as(IdentExpr);
+                if (!gi.name.exists()) continue;
+                (u32 cl, bool isStr) = cg.findStrConst(gi.name);
+                if (!isStr) continue;
+                lit = cl;
+            }
+            cg.usesHeap = true;
+            cg.usesStrDup = true;
+            string loadLit[] = $"LOAD32  R1, s_{lit}";
+            cg.emit(loadLit);
+            loadLit.destroy();
+            cg.emit("RJUMP   __str_dup, R14");
+            string addr[] = $"LOAD32  R13, g_{gv.name}";
+            cg.emit(addr);
+            addr.destroy();
+            cg.emit("ST32    (R13), R1");
+        }
+    }
+    u32 runIndex = 0;
+    if (prog.decls.exists()) {
+        for (u32 i : 0..prog.decls.count) {
+            Decl d = prog.decls.get(i);
+            if (!d.exists() || d.kind != FuncDecl) continue;
+            FuncDecl rf = d.as(FuncDecl);
+            if (!rf.name.exists()) continue;
+            if (rf.receiver.exists() && rf.receiver.len > 0) continue;
+            if (rf.params.exists() && rf.params.count > 0) continue;
+            if (!rf.body.exists()) continue;
+            if (!rf.name.equals("init") && !rf.name.equals("teardown")) continue;
+            // Only `init` runs: the memory of an ordinary program goes with it,
+            // so its `teardown` never runs
+            if (rf.name.equals("init")) {
+                string call[] = $"RJUMP   fn_init_{runIndex}, R14";
+                cg.emit(call);
+                call.destroy();
+            }
+            runIndex++;
+        }
+    }
+    cg.emit("RJUMP   fn_main, R14");
+    cg.emit("TRAP    0");
+    cg.out.put("\n");
 
     if (prog.decls.exists()) {
         for (u32 i : 0..prog.decls.count) {
@@ -1536,6 +2760,66 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
         cg.out.put("    RRET\n\n");
         cg.data.put("__heap_ptr:\n    .word 0x00008000\n");
     }
+    if (cg.usesStrDup) {
+        // __str_dup: R1 is a text; R1 becomes a new copy of it on the heap,
+        // its end included. Changes R11 to R14.
+        cg.out.put("__str_dup:\n");
+        cg.out.put("    PUSH32  R14\n");
+        cg.out.put("    LD      R12, R1\n");
+        cg.out.put("    LD      R2, 0\n");
+        cg.out.put("__str_dup_len:\n");
+        cg.out.put("    LD      R13, 0\n");
+        cg.out.put("    ADD     R13, R12\n");
+        cg.out.put("    ADD     R13, R2\n");
+        cg.out.put("    LD8     R14, (R13)\n");
+        cg.out.put("    JUMP.NZ R14, __str_dup_more\n");
+        cg.out.put("    JUMP    __str_dup_have\n");
+        cg.out.put("__str_dup_more:\n");
+        cg.out.put("    ADD     R2, 1\n");
+        cg.out.put("    JUMP    __str_dup_len\n");
+        cg.out.put("__str_dup_have:\n");
+        cg.out.put("    ADD     R2, 1\n");
+        cg.out.put("    PUSH32  R2\n");
+        cg.out.put("    LD      R1, R2\n");
+        cg.out.put("    RJUMP   __alloc_zero, R14\n");
+        cg.out.put("    POP32   R2\n");
+        cg.out.put("    LD      R11, R1\n");
+        cg.out.put("    LD      R3, 0\n");
+        cg.out.put("__str_dup_copy:\n");
+        cg.out.put("    LD      R13, 0\n");
+        cg.out.put("    ADD     R13, R12\n");
+        cg.out.put("    ADD     R13, R3\n");
+        cg.out.put("    LD8     R14, (R13)\n");
+        cg.out.put("    LD      R13, 0\n");
+        cg.out.put("    ADD     R13, R11\n");
+        cg.out.put("    ADD     R13, R3\n");
+        cg.out.put("    ST8     (R13), R14\n");
+        cg.out.put("    ADD     R3, 1\n");
+        cg.out.put("    LD      R13, R3\n");
+        cg.out.put("    SLT     R13, R2\n");
+        cg.out.put("    JUMP.NZ R13, __str_dup_copy\n");
+        cg.out.put("    LD      R1, R11\n");
+        cg.out.put("    POP32   R14\n");
+        cg.out.put("    RRET\n\n");
+    }
+    if (cg.usesStrCopy) {
+        // __str_copy: copies the text in R1, its end included, to R2
+        cg.out.put("__str_copy:\n");
+        cg.out.put("    PUSH32  R14\n");
+        cg.out.put("__str_copy_next:\n");
+        cg.out.put("    LD8     R14, (R1)\n");
+        cg.out.put("    ST8     (R2), R14\n");
+        cg.out.put("    JUMP.Z  R14, __str_copy_done\n");
+        cg.out.put("    ADD     R1, 1\n");
+        cg.out.put("    ADD     R2, 1\n");
+        cg.out.put("    JUMP    __str_copy_next\n");
+        cg.out.put("__str_copy_done:\n");
+        cg.out.put("    POP32   R14\n");
+        cg.out.put("    RRET\n\n");
+    }
+    // The routines a program needs only when it uses them
+    if (cg.uses64) cg.out.put(".include \"lib/int64.asm\"\n");
+    if (cg.usesFloat && !hardFloat) cg.out.put(".include \"lib/float32.asm\"\n");
 
     if (cg.data.length() > 0) {
         cg.out.put(".align 4\n");

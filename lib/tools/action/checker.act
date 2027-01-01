@@ -10,7 +10,7 @@ import "github.com/jockm/Particle/lib/std/fmt";
 import "github.com/jockm/Particle/lib/std/strings";
 
 pub enum SymKind : u8 {
-    VAR, PARAM, CONST, FUNC, TYPE, ENUM, ENUM_MEMBER, ERROR, INTERFACE
+    VAR, PARAM, CONST, FUNC, TYPE, ENUM, ENUM_MEMBER, ERROR, INTERFACE, RUN
 }
 
 pub type Symbol {
@@ -329,6 +329,22 @@ bool isCompatible(string expected, string actual) {
                                 }
                             }
                         }
+                    }
+                }
+            }
+            // `init()` and `teardown()` are run for the program: a call of one is an error
+            if (c.callee.kind == IdentExpr) {
+                IdentExpr cid = c.callee.as(IdentExpr);
+                if (cid.name.exists() && (cid.name.equals("init") || cid.name.equals("teardown"))) {
+                    (Symbol rsym, bool rfound) = this.lookup(cid.name);
+                    if (rfound && rsym.exists() && rsym.kind == SymKind.RUN) {
+                        rt.destroy();
+                        string when[64] = "when its program or library starts";
+                        if (cid.name.equals("teardown")) when = "when a library or a mini program ends";
+                        string msg[] = $"a package's 'void {cid.name}()' is run for it, once, {when}, and cannot be called; give a function you call another name";
+                        Err err = this.fail(c.loc, msg);
+                        msg.destroy();
+                        return (strings.copy("void", 0, 4), err);
                     }
                 }
             }
@@ -674,7 +690,21 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
                         mname.destroy();
                         if (e.failed()) return e;
                     } else {
-                        Err e = c.define(func.loc, SymKind.FUNC, func.name, rt, func.isPub, false, pc);
+                        // `void init()` and `void teardown()` are run for the program,
+                        // and nothing calls them: they are not ordinary functions
+                        bool isRun = rt.equals("void") && pc == 0 &&
+                                     (func.name.equals("init") || func.name.equals("teardown"));
+                        if (isRun && func.isPub) {
+                            string when[64] = "when its program or library starts";
+                            if (func.name.equals("teardown")) when = "when a library or a mini program ends";
+                            string msg[] = $"a package's '{func.name}' is run for it, {when}, and nothing calls it: it cannot be 'pub'";
+                            Err e = c.fail(func.loc, msg);
+                            msg.destroy();
+                            return e;
+                        }
+                        SymKind kind = SymKind.FUNC;
+                        if (isRun) kind = SymKind.RUN;
+                        Err e = c.define(func.loc, kind, func.name, rt, func.isPub, false, pc);
                         if (e.failed()) return e;
                     }
                 }

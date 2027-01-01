@@ -741,6 +741,8 @@ void Parser.skipArrayBounds() {
             _ = this.advance();
             _ = this.expect("]");
         }
+        // `T x[]` is a heap array, or a heap string for `string x[]`
+        if (this.isText(0, "[") && this.isText(1, "]")) ty.isHeapArray = true;
         this.skipArrayBounds();
         bool isRef = ty.isRef;
         VarDeclStmt node = VarDeclStmt.create(
@@ -1013,6 +1015,8 @@ void Parser.skipArrayBounds() {
     }
 
     receiver.destroy();
+    // `T x[]` is a heap array, or a heap string for `string x[]`
+    if (this.isText(0, "[") && this.isText(1, "]")) retTy.isHeapArray = true;
     this.skipArrayBounds();
     bool retIsRef = retTy.isRef;
     GlobalVarDecl gv = GlobalVarDecl.create(
