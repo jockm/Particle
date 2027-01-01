@@ -1,0 +1,17 @@
+//act:build particle && particleman
+package build;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+string[] findTool(string name, bool _preferAction) {
+    strings.Builder pm;
+    pm.put($"/boot/prog/{name}.prg");
+    return pm.take();
+}
+
+string[] tempOutputPath() {
+    strings.Builder b;
+    b.put("/boot/temp/pbuild.out");
+    return b.take();
+}

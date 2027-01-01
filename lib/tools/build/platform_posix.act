@@ -1,0 +1,26 @@
+//act:build llvm
+package build;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+// Finds a tool path. On POSIX, prefer build/action_tools/<name> over
+// build/tools/<name> for pasm_lint, pasm, and psim (AT-792).
+string[] findTool(string name, bool preferAction) {
+    if (preferAction) {
+        strings.Builder act;
+        act.put($"build/action_tools/{name}");
+        if (fileExists(act.text)) return act.take();
+        act.destroy();
+    }
+    strings.Builder dart;
+    dart.put($"build/tools/{name}");
+    return dart.take();
+}
+
+string[] tempOutputPath() {
+    strings.Builder b;
+    b.put("build/.pbuild_step.out");
+    return b.take();
+}
