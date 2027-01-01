@@ -1,7 +1,7 @@
 # Native UI (`fbui`): Phase 1 ABI, Transport, and Renderer Design
 
 **Status:** Phase 1 draft (PM-767 to PM-770). No code yet.
-**Road:** [Road to a Native UI for Action](../Roadmaps/road_to_native_ui.md)
+**Road:** [Road to a Native UI for Action](../Archived/road_to_native_ui.md)
 **ThinServer protocol:** `ThinServer/docs/ARCHITECTURE_AND_PROTOCOL.md` v0.3.0, section 3.10 (`THINS_CAP_FB = 1 << 12`, messages `0x60..=0x67`).
 **Companion proposal:** [ThinServer Framebuffer Accessibility and Text Input](../Proposals/InProgress/ThinServerFbAccessibility.md).
 
