@@ -1,29 +1,23 @@
-# Active Step: AT 8.5, ParticleMan's `debug` on `lib/tools/inspect`
+# Active Step: Phase 8 documents' check (PM-761)
 
-Phase 8 of the Road to Action Tools (its section 7.3), the last of five steps.
+End of phase 8 of the Road to Action Tools (its section 7.3).
 The other steps are in ROADMAP.md.
 
 ## Goal
-ParticleMan's `debug` and p4db read a program's debug information, and show its lines, calls and variables, with the same code. `debug` says what it says now.
+Check that the documents say what is true now after phase 8 (`psim` in Action, p4db and ParticleMan's `debug` on `lib/tools/inspect`).
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
-- `action file.act`, `--fetch`, `--vendor` and `--verify`, and `pasm`, `pasm_lint`, `psim`, `pbuild` and `llbuild`, keep working as they do.
 - Pure ASCII, but for the guide's own signs.
-- Never run anything on the user's machines: give commands.
-- A test on bare Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-790, ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-791, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [ ] `apps/particleman/prog/debug` (`debug.act`, `info.act`, `view.act`, `values.act`) uses `lib/tools/inspect`: the stopped worker is its `Target`
-- [ ] What it had of its own for that is removed; its size and its speed are compared with before
-- [ ] `make test-particleman-debug test-particleman-debugger` give the same answers
-- [ ] The documents' check at the end of phase 8 (PM-761)
-- [ ] The tests on the Mac
-
-Then phase 9: `pbuild` and `action build` in Action, and dynamic libraries in `action_llvm`.
+- [ ] Check `Documentation/road_to_action_tools.md` (status line, phase 8 table, AT 8.5 note, AT-790)
+- [ ] Check `Documentation/ParticleMan/programs.md` (`debug` section) and `Documentation/particle_simulator_documentation.md`
+- [ ] Then move `ACTIVE.md` to Phase 9: `pbuild` and `action build` in Action, and dynamic libraries in `action_llvm`
 
 ## Current State / Blockers
+- AT 8.5 is done and merged (1 Jan 2027): `test-port-psim`, `test-particleman-debug` and `test-particleman-debugger` passed.
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.
 - `ghz_core_test.dart` fails when its whole file runs, and passes alone (known since 17 Dec 2026, boards.md 4.4): the speed line's. So `test-particle` fails on the Mac; `test-particle-isa` is the check for ParticleMan.
 - To watch: once (23 Dec 2026) about two rows of `mandel`'s picture were missing in `make pano-term`; every run since was complete.

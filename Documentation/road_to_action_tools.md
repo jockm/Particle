@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-790. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-791. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-788 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), 7 and 7b (31 December 2026) are done. Phase 8, `psim`, is being built. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -587,7 +587,7 @@ It is built in five steps, as the Dart one has 6,001 lines now, with the FPU and
 | AT 8.2 | Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats`, `--core-idle`. **Built** (31 December 2026) |
 | AT 8.3 | The computer's side: raw keys, the UDP and frame devices. Then the ParticleMan tests can run in it. **Built** (31 December 2026) |
 | AT 8.4 | The debugger, p4db. **Built** (31 December 2026) |
-| AT 8.5 | ParticleMan's `debug` on `lib/tools/inspect`, so that both debuggers read a program with the same code |
+| AT 8.5 | ParticleMan's `debug` on `lib/tools/inspect`, so that both debuggers read a program with the same code. **Built** (1 January 2027) |
 
 **AT 8.1:**
 
@@ -911,3 +911,4 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-787 | (31 December 2026) An interface can have methods with a body, written after it. Two interfaces with the same methods and fields can stand in for each other |
 | AT-788 | (31 December 2026) What a method gives back, when that is `this`, can be used at once, and not kept or destroyed |
 | AT-789 | (31 December 2026) ParticleMan's tests use the psim in Action when nothing else is said; the compiler's and the hardware's tests stay on the Dart one (7.3) |
+| AT-790 | (1 January 2027) `inspect.View` takes an optional `SourceReader` interface so `debug` supplies its `--source`, program directory, and `/boot/source` search order while `p4db` reads paths directly (7.3) |
