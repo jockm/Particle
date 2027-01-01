@@ -27,6 +27,10 @@ CASES = [
     ("array_len", "u32 main() { u32 a[7]; return a.len; }\n", 7),
     ("struct_rw", "type Point { u32 x; u32 y; }\nu32 main() { Point p; p.x = 19; p.y = 23; return p.x + p.y; }\n", 42),
     ("string_lit", "u32 useStr(string s) { return 42; }\nu32 main() { return useStr(\"hi\"); }\n", 42),
+    ("enum_vals", "enum Mode { IDLE, RUN = 5, STOP }\nu32 main() { return IDLE + RUN + STOP; }\n", 11),
+    ("const_fold", "const u32 BASE = 40;\nu32 main() { return BASE + 2; }\n", 42),
+    ("sizeof_type", "type Vec { u32 x; u32 y; u32 z; }\nu32 main() { return sizeof(Vec) + sizeof(u16); }\n", 14),
+    ("inline_asm", "u32 main() { u32 r = 0; asm(\"LD R1, 9\"); asm(\"TRAP 0\"); return r; }\n", 9),
 ]
 
 

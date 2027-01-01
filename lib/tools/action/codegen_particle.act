@@ -60,6 +60,17 @@ type DeferEntry {
 
 type DeferList = [T = DeferEntry] collections.List;
 
+type ConstEntry {
+    string name[];
+    u32 value;
+}
+
+void ConstEntry.destroy() {
+    if (this.name.exists()) this.name.destroy();
+}
+
+type ConstList = [T = ConstEntry] collections.List;
+
 type CodeGen {
     strings.Builder out;
     strings.Builder data;
@@ -68,6 +79,7 @@ type CodeGen {
     ref DeferList defers;
     ref FieldOffsetList fields;
     ref StructSizeList structs;
+    ref ConstList consts;
     u32 blockDepth;
     s32 nextLocal;
     u32 labelCount;
@@ -83,6 +95,7 @@ void CodeGen.start(Diagnostics diag) {
     this.defers = DeferList.create();
     this.fields = FieldOffsetList.create();
     this.structs = StructSizeList.create();
+    this.consts = ConstList.create();
     this.blockDepth = 0;
     this.nextLocal = -4;
     this.labelCount = 0;
@@ -100,7 +113,25 @@ void CodeGen.destroy() {
     if (this.defers.exists()) this.defers.destroy();
     if (this.fields.exists()) this.fields.destroy();
     if (this.structs.exists()) this.structs.destroy();
+    if (this.consts.exists()) this.consts.destroy();
     if (this.curFunc.exists()) this.curFunc.destroy();
+}
+
+(u32, bool) CodeGen.findConst(string name) {
+    if (!this.consts.exists()) return (0, false);
+    for (u32 i : 0..this.consts.count) {
+        ConstEntry ce = this.consts.get(i);
+        if (ce.exists() && ce.name.exists() && ce.name.equals(name)) return (ce.value, true);
+    }
+    return (0, false);
+}
+
+u32 CodeGen.typeBytes(string name) {
+    if (name.equals("u8") || name.equals("s8") || name.equals("bool")) return 1;
+    if (name.equals("u16") || name.equals("s16")) return 2;
+    if (name.equals("u32") || name.equals("s32") || name.equals("f32")) return 4;
+    if (name.equals("u64") || name.equals("s64") || name.equals("f64")) return 8;
+    return this.structBytes(name);
 }
 
 u32 CodeGen.structBytes(string name) {
@@ -315,6 +346,14 @@ Err CodeGen.genExpr(Expr e) {
                                 return Err.none;
                             }
                         }
+                    } else {
+                        string qual[] = $"{id.name}.{fe.field}";
+                        (u32 cv, bool isConst) = this.findConst(qual);
+                        qual.destroy();
+                        if (isConst) {
+                            this.emitLoadInt(cv, "R1");
+                            return Err.none;
+                        }
                     }
                 }
             }
@@ -351,10 +390,21 @@ Err CodeGen.genExpr(Expr e) {
                 this.emitLoadLocal(off, "R1");
                 return Err.none;
             }
+            (u32 cv, bool isConst) = this.findConst(id.name);
+            if (isConst) {
+                this.emitLoadInt(cv, "R1");
+                return Err.none;
+            }
             string l1[] = $"LOAD32  R13, g_{id.name}";
             this.emit(l1);
             l1.destroy();
             this.emit("LD32    R1, (R13)");
+            return Err.none;
+        }
+        case SizeofExpr sz: {
+            u32 bytes = 4;
+            if (sz.tyName.exists()) bytes = this.typeBytes(sz.tyName);
+            this.emitLoadInt(bytes, "R1");
             return Err.none;
         }
         case UnaryExpr u: {
@@ -667,6 +717,20 @@ Err CodeGen.emitDefersFrom(u32 minDepth, bool pop) {
 
 Err CodeGen.genStmt(Stmt s) {
     switch (s.kind) {
+        case AsmStmt asmSt: {
+            if (asmSt.code.exists() && asmSt.code.len >= 2) {
+                string inner[] = strings.copy(asmSt.code, 1, asmSt.code.len - 1);
+                if (!this.diag.exists()) trap(15);
+                (string dec[], Err de) = decodeEscapes(inner, this.diag);
+                inner.destroy();
+                if (de.failed()) return de;
+                if (dec.exists()) {
+                    this.emit(dec);
+                    dec.destroy();
+                }
+            }
+            return Err.none;
+        }
         case EmptyStmt: return Err.none;
         case DeferStmt df: {
             if (!df.isOnError && df.body.exists()) {
@@ -1067,28 +1131,65 @@ pub (string[], Err) generateParticle(Program prog, Diagnostics diag) {
     cg.emit("TRAP    0");
     cg.out.put("\n");
 
-    // Pass 1: collect struct layouts (4 bytes per field)
+    // Pass 1: collect struct layouts, enum members, and const globals
     if (prog.decls.exists()) {
         for (u32 i : 0..prog.decls.count) {
             Decl d = prog.decls.get(i);
-            if (!d.exists() || d.kind != TypeDecl) continue;
-            TypeDecl td = d.as(TypeDecl);
-            if (!td.name.exists()) continue;
-            u32 off = 0;
-            if (td.fields.exists()) {
-                for (u32 fi : 0..td.fields.count) {
-                    FieldDecl fd = td.fields.get(fi);
-                    if (!fd.exists() || !fd.name.exists() || fd.isConst) continue;
-                    cg.fields.add(FieldOffset.create(
-                        structName: strings.copy(td.name, 0, td.name.len),
-                        fieldName: strings.copy(fd.name, 0, fd.name.len),
-                        offset: off
-                    ));
-                    off += 4;
+            if (!d.exists()) continue;
+            if (d.kind == TypeDecl) {
+                TypeDecl td = d.as(TypeDecl);
+                if (!td.name.exists()) continue;
+                u32 off = 0;
+                if (td.fields.exists()) {
+                    for (u32 fi : 0..td.fields.count) {
+                        FieldDecl fd = td.fields.get(fi);
+                        if (!fd.exists() || !fd.name.exists() || fd.isConst) continue;
+                        cg.fields.add(FieldOffset.create(
+                            structName: strings.copy(td.name, 0, td.name.len),
+                            fieldName: strings.copy(fd.name, 0, fd.name.len),
+                            offset: off
+                        ));
+                        off += 4;
+                    }
+                }
+                if (off == 0) off = 4;
+                cg.structs.add(StructSize.create(name: strings.copy(td.name, 0, td.name.len), bytes: off));
+            } else if (d.kind == EnumDecl) {
+                EnumDecl ed = d.as(EnumDecl);
+                if (!ed.name.exists() || !ed.members.exists()) continue;
+                u32 nextVal = 0;
+                for (u32 mi : 0..ed.members.count) {
+                    EnumMember mem = ed.members.get(mi);
+                    if (!mem.exists() || !mem.name.exists()) continue;
+                    if (mem.value.exists() && mem.value.kind == IntLitExpr) {
+                        IntLitExpr il = mem.value.as(IntLitExpr);
+                        if (il.raw.exists()) {
+                            (u64 mag, bool neg, Err pe) = parseU64Auto(il.raw, diag);
+                            if (pe.ok()) {
+                                nextVal = u32(mag);
+                                if (neg) nextVal = 0 - nextVal;
+                            }
+                        }
+                    }
+                    cg.consts.add(ConstEntry.create(name: strings.copy(mem.name, 0, mem.name.len), value: nextVal));
+                    string qual[] = $"{ed.name}.{mem.name}";
+                    cg.consts.add(ConstEntry.create(name: qual, value: nextVal));
+                    nextVal++;
+                }
+            } else if (d.kind == GlobalVarDecl) {
+                GlobalVarDecl gv = d.as(GlobalVarDecl);
+                if (gv.isConst && gv.name.exists() && gv.init.exists() && gv.init.kind == IntLitExpr) {
+                    IntLitExpr il = gv.init.as(IntLitExpr);
+                    if (il.raw.exists()) {
+                        (u64 mag, bool neg, Err pe) = parseU64Auto(il.raw, diag);
+                        if (pe.ok()) {
+                            u32 v = u32(mag);
+                            if (neg) v = 0 - v;
+                            cg.consts.add(ConstEntry.create(name: strings.copy(gv.name, 0, gv.name.len), value: v));
+                        }
+                    }
                 }
             }
-            if (off == 0) off = 4;
-            cg.structs.add(StructSize.create(name: strings.copy(td.name, 0, td.name.len), bytes: off));
         }
     }
 
@@ -1102,7 +1203,7 @@ pub (string[], Err) generateParticle(Program prog, Diagnostics diag) {
                 cg.out.put("\n");
             } else if (d.kind == GlobalVarDecl) {
                 GlobalVarDecl gv = d.as(GlobalVarDecl);
-                if (gv.name.exists()) {
+                if (!gv.isConst && gv.name.exists()) {
                     u32 initVal = 0;
                     if (gv.init.exists() && gv.init.kind == IntLitExpr) {
                         IntLitExpr il = gv.init.as(IntLitExpr);
