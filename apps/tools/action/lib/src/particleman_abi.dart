@@ -156,6 +156,28 @@ const int PmCallPipe = 0x35; // Make a pipe (phase 12, step 2; PM-725): a buffer
 const int PmCallDriver = 0x136; // Load or unload a driver (phase 12, step 10; PM-660, PM-750, PM-751; out: R2 PmDriverLoad: its file's path, on ThinServer; PmDriverUnload: its name in /device). The kernel says on the console what it loaded or unloaded, or why a load failed. R1 = 0, or for DeviceErrInUse the files open on the device in bits 15:0 and the processes whose current directory is on it in bits 31:16. DeviceErrNotFound when no such driver is loaded, DeviceErrUnsupported for a device built into the kernel.
 const int PmCallDebugged = 0x337; // Internal: a program that is debugged has stopped, or has done what it was told (in-out; made by the debugger's part on its worker). Its reply is the next PmDebugCommand.
 const int PmCallDebug = 0x338; // Tell a program that the caller debugs what to do (in-out; R2 bytes: words, a PmDebugOp value, the process, and what the PmDebugOp value says).
+const int PmCallFbOpen = 0x339; // Open or reconfigure a framebuffer on the caller's ThinServer session (in-out; native UI phase 2, PM-768): the buffer holds ThinServer's 12-byte FB_OPEN payload (R2 bytes) and receives the 12-byte FB_OPEN_RESP payload. Opens the caller's window first if it has none. R1 = 12; DeviceErrUnsupported without THINS_CAP_FB, DeviceErrHWError without a server, PmErrBadArgument for bad dimensions/format/sizes.
+const int PmCallFb = 0x13A; // Send a framebuffer message on the caller's ThinServer session (out; native UI phase 2, PM-768): R2 bits 7:0 are the message type (0x62 FB_CLOSE, 0x63 FB_RECT, 0x64 FB_FILL, 0x65 FB_PALETTE, 0x66 FB_FLIP), bit 16 (PmFbFlagMore) sets THINS_FLAG_MORE. Payload is at most 1,016 bytes for FB_RECT. R1 = 0; PmErrBadArgument for another type or bad size, DeviceErrNotFound when no framebuffer is open, DeviceErrHWError without a server, DeviceErrFailed if refused.
+const int PmCallFbEvent = 0x23B; // The caller's oldest framebuffer input event (in; native UI phase 2, PM-768): ThinServer's 16-byte FB_INPUT payload. R2: PmFbWait to wait for one (Ctrl-C or a stop ends the wait with PmErrInterrupted). R1 = 16, or 0 when none waits without PmFbWait.
+
+// FbFlags: Constants for PmCallFbOpen, PmCallFb, and PmCallFbEvent (native UI phase 2, PM-768, PM-769).
+const int PmFbWait = 4; // PmCallFbEvent's R2: wait for an event rather than answer at once.
+const int PmFbFlagMore = 65536; // PmCallFb's R2 bit 16: sets THINS_FLAG_MORE on the ThinServer packet header.
+const int PmFbOpenMsg = 0x60; // THINS_MSG_FB_OPEN.
+const int PmFbCloseMsg = 0x62; // THINS_MSG_FB_CLOSE.
+const int PmFbRectMsg = 0x63; // THINS_MSG_FB_RECT.
+const int PmFbFillMsg = 0x64; // THINS_MSG_FB_FILL.
+const int PmFbPaletteMsg = 0x65; // THINS_MSG_FB_PALETTE.
+const int PmFbFlipMsg = 0x66; // THINS_MSG_FB_FLIP.
+const int PmFbInputMsg = 0x67; // THINS_MSG_FB_INPUT.
+const int PmFbMaxWidth = 1280; // ThinServer framebuffer maximum width.
+const int PmFbMaxHeight = 1024; // ThinServer framebuffer maximum height.
+const int PmFbMaxChunkBytes = 1000; // Maximum pixel data bytes in one FB_RECT payload.
+const int PmFbOpenBytes = 12; // Size of FB_OPEN and FB_OPEN_RESP payloads.
+const int PmFbInputBytes = 16; // Size of an FB_INPUT payload.
+const int PmFbFormatRgb565 = 1; // RGB565 pixel format (2 bytes per pixel LE).
+const int PmFbFormatRgba8888 = 2; // RGBA8888 pixel format (4 bytes per pixel).
+const int PmFbFormatIndexed8 = 3; // INDEXED8 pixel format (1 byte per pixel + 256-entry palette).
 
 // Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
 const int PmSpawnEndBits = 4; // Bits of each end's channel: end i is bits 4i+3 to 4i.

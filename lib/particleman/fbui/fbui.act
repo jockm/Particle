@@ -1,0 +1,933 @@
+// lib/particleman/fbui/fbui.act
+// Bounded RGB565 software renderer for ThinServer framebuffers (native UI
+// phase 3; PM-768, PM-769).
+//
+// Designs for up to 1280x1024 with NO full-screen local shadow buffer:
+//   - Reusable 1,016-byte FB_RECT packet buffer (16 B header + <= 1,000 B pixels)
+//   - 16-deep clipping stack clamped to the negotiated framebuffer bounds
+//   - 32-entry dirty-rectangle list (coalesces to bounding box on overflow)
+//   - Solid regions emit 16-byte FB_FILL messages
+//   - Built-in 5x7 ASCII bitmap font with UTF-8-safe stepping (zero RAM table)
+//
+// All OS calls go through PmCallFbOpen (0x339), PmCallFb (0x13A), and
+// PmCallFbEvent (0x23B) on the caller's existing ThinServer session (p + 1).
+// lib/particleman/ui is untouched.
+
+package fbui;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// Pixel formats (matching ThinServer v0.3.0 section 3.10)
+pub const u32 FormatRgb565 = 1;
+pub const u32 FormatRgba8888 = 2;
+pub const u32 FormatIndexed8 = 3;
+
+// FB_OPEN flags
+pub const u32 OpenClear = 1;
+pub const u32 OpenShowWindow = 2;
+
+// FB_INPUT event kinds
+pub const u32 EvtKeyDown = 1;
+pub const u32 EvtKeyUp = 2;
+pub const u32 EvtPtrMove = 3;
+pub const u32 EvtPtrDown = 4;
+pub const u32 EvtPtrUp = 5;
+pub const u32 EvtScroll = 6;
+pub const u32 EvtClose = 7;
+
+// FB_INPUT modifier bits (matching THINS_MSG_KEYS_SET + repeat)
+pub const u32 ModPrimary = 1;
+pub const u32 ModShift = 2;
+pub const u32 ModAlt = 4;
+pub const u32 ModCtrl = 8;
+pub const u32 ModRepeat = 16;
+
+// FB_INPUT key codes (matching ThinServer src/ui/framebuffer.rs)
+pub const u32 KeyF1 = 257;
+pub const u32 KeyF2 = 258;
+pub const u32 KeyF3 = 259;
+pub const u32 KeyF4 = 260;
+pub const u32 KeyF5 = 261;
+pub const u32 KeyF6 = 262;
+pub const u32 KeyF7 = 263;
+pub const u32 KeyF8 = 264;
+pub const u32 KeyF9 = 265;
+pub const u32 KeyF10 = 266;
+pub const u32 KeyF11 = 267;
+pub const u32 KeyF12 = 268;
+pub const u32 KeyEscape = 269;
+pub const u32 KeyEnter = 270;
+pub const u32 KeyTab = 271;
+pub const u32 KeyBackspace = 272;
+pub const u32 KeyDelete = 273;
+pub const u32 KeyLeft = 274;
+pub const u32 KeyRight = 275;
+pub const u32 KeyUp = 276;
+pub const u32 KeyDown = 277;
+pub const u32 KeyHome = 278;
+pub const u32 KeyEnd = 279;
+pub const u32 KeyPageUp = 280;
+pub const u32 KeyPageDown = 281;
+
+// Limits
+const u32 RectHeaderBytes = 16;
+const u32 MaxClipDepth = 16;
+const u32 MaxDirtyRects = 32;
+const u32 EncodingRaw = 0;
+
+// Built-in 5x7 font cell metrics (at scale = 1)
+pub const u32 FontGlyphW = 5;
+pub const u32 FontGlyphH = 7;
+pub const u32 FontCellW = 6;
+pub const u32 FontCellH = 8;
+
+// Decoded FB_INPUT record.
+// Note: ch is BMP-only (u16) in ThinServer v0.3.0; full UTF-8 IME input
+// waits for ThinServer's agreed FB_TEXT extension.
+pub type InputEvent {
+    pub u32 kind;
+    pub u32 modifiers;
+    pub u32 x;
+    pub u32 y;
+    pub u32 code;
+    pub u32 ch;
+    pub u32 buttons;
+    pub u32 extra;
+};
+
+// Framebuffer session state
+bool fbOpen = false;
+u32 fbWidth = 0;
+u32 fbHeight = 0;
+u32 fbFormat = 0;
+u32 fbMaxChunk = 1000;
+u32 fbId = 0;
+u32 fbFrameNo = 0;
+u32 fbStatsBytes = 0;
+u32 fbStatsMsgs = 0;
+
+// Reusable packet & local strip rasterizer buffers (zero heap allocation).
+// 16 KiB strip buffer holds up to 8,192 RGB565 pixels (e.g. a 1024x8 text line
+// or 512x16 scaled heading) so strings stream in a few FB_RECT packets instead
+// of hundreds of per-glyph-run FB_FILL round-trips (PM-771).
+const u32 StripBufBytes = 16384;
+u8 openBuf[12];
+u8 msgBuf[1016];
+u8 evBuf[16];
+u8 stripBuf[16384];
+
+// Clipping stack (current top is clipDepth - 1)
+u32 clipX[16];
+u32 clipY[16];
+u32 clipW[16];
+u32 clipH[16];
+u32 clipDepth = 0;
+
+// Bounded dirty-rectangle tracker
+u32 dirtyX[32];
+u32 dirtyY[32];
+u32 dirtyW[32];
+u32 dirtyH[32];
+u32 dirtyCount = 0;
+bool dirtyAll = false;
+
+// Clipped-rectangle scratch outputs (avoids multi-return churn in hot loops)
+u32 outX = 0;
+u32 outY = 0;
+u32 outW = 0;
+u32 outH = 0;
+
+// ---------------------------------------------------------------------------
+// Wire helpers
+// ---------------------------------------------------------------------------
+
+void put16(u8 b[], u32 at, u32 v) {
+    b[at] = v & 0xFF;
+    b[at + 1] = (v >> 8) & 0xFF;
+}
+
+void put32(u8 b[], u32 at, u32 v) {
+    put16(b, at, v & 0xFFFF);
+    put16(b, at + 2, v >> 16);
+}
+
+u32 get16(u8 b[], u32 at) {
+    return b[at] | (b[at + 1] << 8);
+}
+
+u32 sendFb(u32 msgType, bool more, u8 b[], u32 n) {
+    u32 r2 = msgType & 0xFF;
+    if (more) r2 = r2 | abi.PmFbFlagMore;
+    fbStatsBytes = fbStatsBytes + n;
+    fbStatsMsgs = fbStatsMsgs + 1;
+    (_, u32 err) = osCall(abi.PmCallFb, r2, b, n);
+    if (err == abi.DeviceErrHWError || err == abi.DeviceErrNotFound) {
+        fbOpen = false;
+    }
+    return err;
+}
+
+// Converts 8-bit RGB to little-endian RGB565 value (in low 16 bits)
+pub u32 rgb565(u32 r, u32 g, u32 b) {
+    u32 rr = (r >> 3) & 0x1F;
+    u32 gg = (g >> 2) & 0x3F;
+    u32 bb = (b >> 3) & 0x1F;
+    return (rr << 11) | (gg << 5) | bb;
+}
+
+// ---------------------------------------------------------------------------
+// Open, close, and state queries
+// ---------------------------------------------------------------------------
+
+// Opens or reconfigures a framebuffer with explicit dimensions and format.
+// Checks that FB_OPEN_RESP grants the exact requested dimensions and format.
+pub u32 open(u32 width, u32 height, u32 format, u32 flags, u32 scale) {
+    if (width == 0 || height == 0 || width > abi.PmFbMaxWidth || height > abi.PmFbMaxHeight) {
+        return abi.PmErrBadArgument;
+    }
+    if (format < FormatRgb565 || format > FormatIndexed8) {
+        return abi.PmErrBadArgument;
+    }
+    if (scale > 8) {
+        return abi.PmErrBadArgument;
+    }
+    put16(openBuf, 0, width);
+    put16(openBuf, 2, height);
+    put16(openBuf, 4, format);
+    put16(openBuf, 6, flags);
+    put16(openBuf, 8, scale);
+    put16(openBuf, 10, 0);
+    (u32 got, u32 err) = osCall(abi.PmCallFbOpen, abi.PmFbOpenBytes, openBuf, abi.PmFbOpenBytes);
+    if (err != 0) return err;
+    if (got < abi.PmFbOpenBytes) return abi.DeviceErrFailed;
+    u32 rw = get16(openBuf, 0);
+    u32 rh = get16(openBuf, 2);
+    u32 rf = get16(openBuf, 4);
+    u32 rc = get16(openBuf, 6);
+    u32 rid = get16(openBuf, 8);
+    if (rw != width || rh != height || rf != format) {
+        // Server did not grant what was requested: close it and report error
+        sendFb(abi.PmFbCloseMsg, false, msgBuf, 0);
+        fbOpen = false;
+        return abi.PmErrBadArgument;
+    }
+    if (rc == 0 || rc > abi.PmFbMaxChunkBytes) rc = abi.PmFbMaxChunkBytes;
+    if ((rc & 1) != 0) rc = rc - 1;
+    fbOpen = true;
+    fbWidth = rw;
+    fbHeight = rh;
+    fbFormat = rf;
+    fbMaxChunk = rc;
+    fbId = rid;
+    fbFrameNo = 0;
+    clipReset();
+    dirtyCount = 0;
+    dirtyAll = true;
+    return 0;
+}
+
+// Convenience helper for RGB565 with clear + show window at 1x scale.
+pub u32 openRgb565(u32 width, u32 height) {
+    return open(width, height, FormatRgb565, OpenClear | OpenShowWindow, 0);
+}
+
+// Closes the framebuffer on the caller's session.
+pub u32 close() {
+    if (!fbOpen) return 0;
+    u32 err = sendFb(abi.PmFbCloseMsg, false, msgBuf, 0);
+    fbOpen = false;
+    fbWidth = 0;
+    fbHeight = 0;
+    fbFormat = 0;
+    fbId = 0;
+    clipDepth = 0;
+    dirtyCount = 0;
+    dirtyAll = false;
+    return err;
+}
+
+pub bool isOpen() { return fbOpen; }
+pub u32 width() { return fbWidth; }
+pub u32 height() { return fbHeight; }
+pub u32 format() { return fbFormat; }
+pub u32 maxChunkBytes() { return fbMaxChunk; }
+pub u32 fbIdValue() { return fbId; }
+pub u32 frameNo() { return fbFrameNo; }
+pub u32 frameUpdateBytes() { return fbStatsBytes; }
+pub u32 frameMsgCount() { return fbStatsMsgs; }
+pub void resetFrameStats() {
+    fbStatsBytes = 0;
+    fbStatsMsgs = 0;
+}
+
+// ---------------------------------------------------------------------------
+// Clipping stack
+// ---------------------------------------------------------------------------
+
+// Resets the clip stack to the full negotiated framebuffer bounds.
+pub void clipReset() {
+    clipDepth = 1;
+    clipX[0] = 0;
+    clipY[0] = 0;
+    clipW[0] = fbWidth;
+    clipH[0] = fbHeight;
+}
+
+// Intersects (x, y, w, h) with the current top clip rect into outX/outY/outW/outH.
+// Returns false when the intersection is empty.
+bool intersectClip(u32 x, u32 y, u32 w, u32 h) {
+    if (clipDepth == 0 || w == 0 || h == 0) return false;
+    u32 top = clipDepth - 1;
+    u32 cx0 = clipX[top];
+    u32 cy0 = clipY[top];
+    u32 cx1 = cx0 + clipW[top];
+    u32 cy1 = cy0 + clipH[top];
+    u32 x0 = x;
+    u32 y0 = y;
+    u32 x1 = x + w;
+    u32 y1 = y + h;
+    if (x0 < cx0) x0 = cx0;
+    if (y0 < cy0) y0 = cy0;
+    if (x1 > cx1) x1 = cx1;
+    if (y1 > cy1) y1 = cy1;
+    if (x0 >= x1 || y0 >= y1) return false;
+    outX = x0;
+    outY = y0;
+    outW = x1 - x0;
+    outH = y1 - y0;
+    return true;
+}
+
+// Pushes a new clip rectangle intersected with the current top.
+// Returns false if the stack is full.
+pub bool clipPush(u32 x, u32 y, u32 w, u32 h) {
+    if (clipDepth >= MaxClipDepth) return false;
+    if (!intersectClip(x, y, w, h)) {
+        clipX[clipDepth] = 0;
+        clipY[clipDepth] = 0;
+        clipW[clipDepth] = 0;
+        clipH[clipDepth] = 0;
+    } else {
+        clipX[clipDepth] = outX;
+        clipY[clipDepth] = outY;
+        clipW[clipDepth] = outW;
+        clipH[clipDepth] = outH;
+    }
+    clipDepth = clipDepth + 1;
+    return true;
+}
+
+pub void clipPop() {
+    if (clipDepth > 1) clipDepth = clipDepth - 1;
+}
+
+// ---------------------------------------------------------------------------
+// Dirty rectangle tracking
+// ---------------------------------------------------------------------------
+
+pub void invalidateAll() {
+    dirtyCount = 0;
+    dirtyAll = true;
+}
+
+pub u32 dirtyRectCount() {
+    if (dirtyAll) return 1;
+    return dirtyCount;
+}
+
+pub bool isDirtyAll() {
+    return dirtyAll;
+}
+
+pub void clearDirty() {
+    dirtyCount = 0;
+    dirtyAll = false;
+}
+
+// Marks (x, y, w, h) dirty, merging with an overlapping entry or coalescing
+// to the bounding box when the 32-entry table is full.
+pub void markDirty(u32 x, u32 y, u32 w, u32 h) {
+    if (dirtyAll || w == 0 || h == 0) return;
+    if (x >= fbWidth || y >= fbHeight) return;
+    u32 x1 = x + w;
+    u32 y1 = y + h;
+    if (x1 > fbWidth) x1 = fbWidth;
+    if (y1 > fbHeight) y1 = fbHeight;
+    u32 rw = x1 - x;
+    u32 rh = y1 - y;
+    for (u32 i : 0..dirtyCount) {
+        u32 dx0 = dirtyX[i];
+        u32 dy0 = dirtyY[i];
+        u32 dx1 = dx0 + dirtyW[i];
+        u32 dy1 = dy0 + dirtyH[i];
+        // Merge if overlapping or touching
+        if (x <= dx1 && x1 >= dx0 && y <= dy1 && y1 >= dy0) {
+            if (x < dx0) dx0 = x;
+            if (y < dy0) dy0 = y;
+            if (x1 > dx1) dx1 = x1;
+            if (y1 > dy1) dy1 = y1;
+            dirtyX[i] = dx0;
+            dirtyY[i] = dy0;
+            dirtyW[i] = dx1 - dx0;
+            dirtyH[i] = dy1 - dy0;
+            return;
+        }
+    }
+    if (dirtyCount < MaxDirtyRects) {
+        dirtyX[dirtyCount] = x;
+        dirtyY[dirtyCount] = y;
+        dirtyW[dirtyCount] = rw;
+        dirtyH[dirtyCount] = rh;
+        dirtyCount = dirtyCount + 1;
+        return;
+    }
+    // Overflow: coalesce into entry 0's bounding box
+    u32 bx0 = x;
+    u32 by0 = y;
+    u32 bx1 = x1;
+    u32 by1 = y1;
+    for (u32 i : 0..dirtyCount) {
+        if (dirtyX[i] < bx0) bx0 = dirtyX[i];
+        if (dirtyY[i] < by0) by0 = dirtyY[i];
+        u32 ex = dirtyX[i] + dirtyW[i];
+        u32 ey = dirtyY[i] + dirtyH[i];
+        if (ex > bx1) bx1 = ex;
+        if (ey > by1) by1 = ey;
+    }
+    dirtyX[0] = bx0;
+    dirtyY[0] = by0;
+    dirtyW[0] = bx1 - bx0;
+    dirtyH[0] = by1 - by0;
+    dirtyCount = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Drawing primitives (clipped, chunked, zero shadow buffer)
+// ---------------------------------------------------------------------------
+
+// Sends a clipped solid rectangle fill via FB_FILL (16 bytes).
+pub u32 fillRect(u32 x, u32 y, u32 w, u32 h, u32 color) {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    if (!intersectClip(x, y, w, h)) return 0;
+    put16(msgBuf, 0, outX);
+    put16(msgBuf, 2, outY);
+    put16(msgBuf, 4, outW);
+    put16(msgBuf, 6, outH);
+    put32(msgBuf, 8, color);
+    put16(msgBuf, 12, 0);
+    put16(msgBuf, 14, 0);
+    markDirty(outX, outY, outW, outH);
+    return sendFb(abi.PmFbFillMsg, false, msgBuf, 16);
+}
+
+// Sends a single raw FB_RECT chunk (data bytes already placed at msgBuf[16..]).
+u32 sendRectChunk(u32 x, u32 y, u32 w, u32 h, u32 offset, u32 dataLen, bool more) {
+    put16(msgBuf, 0, x);
+    put16(msgBuf, 2, y);
+    put16(msgBuf, 4, w);
+    put16(msgBuf, 6, h);
+    put32(msgBuf, 8, offset);
+    put16(msgBuf, 12, dataLen);
+    put16(msgBuf, 14, EncodingRaw);
+    return sendFb(abi.PmFbRectMsg, more, msgBuf, RectHeaderBytes + dataLen);
+}
+
+// Blits an RGB565 pixel array at (x, y, w, h), clipped to the active clip
+// rect and chunked to <= maxChunkBytes per FB_RECT packet.
+pub u32 blitRgb565(u32 x, u32 y, u32 w, u32 h, u8 pixels[]) {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    if (fbFormat != FormatRgb565) return abi.PmErrBadArgument;
+    if (!intersectClip(x, y, w, h)) return 0;
+    u32 cx = outX;
+    u32 cy = outY;
+    u32 cw = outW;
+    u32 ch = outH;
+    u32 need = w * h * 2;
+    if (pixels.len < need) return abi.PmErrBadArgument;
+    u32 maxData = fbMaxChunk;
+    if (maxData > abi.PmFbMaxChunkBytes) maxData = abi.PmFbMaxChunkBytes;
+    if ((maxData & 1) != 0) maxData = maxData - 1;
+    if (maxData < 2) return abi.PmErrBadArgument;
+
+    u32 sx = cx - x;
+    u32 sy = cy - y;
+    markDirty(cx, cy, cw, ch);
+
+    if (cw == w && sx == 0) {
+        // Contiguous rows: stream directly with byte offset
+        u32 start = sy * w * 2;
+        u32 total = ch * w * 2;
+        u32 off = 0;
+        while (off < total) {
+            u32 chunk = total - off;
+            if (chunk > maxData) chunk = maxData;
+            for (u32 i : 0..chunk) {
+                msgBuf[RectHeaderBytes + i] = pixels[start + off + i];
+            }
+            bool more = (off + chunk) < total;
+            u32 err = sendRectChunk(cx, cy, cw, ch, off, chunk, more);
+            if (err != 0) return err;
+            off = off + chunk;
+        }
+        return 0;
+    }
+
+    // Horizontally clipped: stream row by row
+    for (u32 ry : 0..ch) {
+        u32 rowStart = ((sy + ry) * w + sx) * 2;
+        u32 rowBytes = cw * 2;
+        u32 off = 0;
+        while (off < rowBytes) {
+            u32 chunk = rowBytes - off;
+            if (chunk > maxData) chunk = maxData;
+            for (u32 i : 0..chunk) {
+                msgBuf[RectHeaderBytes + i] = pixels[rowStart + off + i];
+            }
+            bool more = (off + chunk) < rowBytes || (ry + 1) < ch;
+            u32 err = sendRectChunk(cx, cy + ry, cw, 1, off, chunk, more);
+            if (err != 0) return err;
+            off = off + chunk;
+        }
+    }
+    return 0;
+}
+
+pub u32 drawHLine(u32 x, u32 y, u32 len, u32 color) {
+    return fillRect(x, y, len, 1, color);
+}
+
+pub u32 drawVLine(u32 x, u32 y, u32 len, u32 color) {
+    return fillRect(x, y, 1, len, color);
+}
+
+pub u32 strokeRect(u32 x, u32 y, u32 w, u32 h, u32 thickness, u32 color) {
+    if (thickness == 0 || w == 0 || h == 0) return 0;
+    u32 t = thickness;
+    if (t * 2 >= w || t * 2 >= h) {
+        return fillRect(x, y, w, h, color);
+    }
+    u32 err = fillRect(x, y, w, t, color);
+    if (err != 0) return err;
+    err = fillRect(x, y + h - t, w, t, color);
+    if (err != 0) return err;
+    err = fillRect(x, y + t, t, h - t * 2, color);
+    if (err != 0) return err;
+    return fillRect(x + w - t, y + t, t, h - t * 2, color);
+}
+
+// Integer Bresenham line between (x0, y0) and (x1, y1), clipped per span.
+pub u32 drawLine(u32 x0, u32 y0, u32 x1, u32 y1, u32 color) {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    if (y0 == y1) {
+        if (x0 <= x1) return fillRect(x0, y0, x1 - x0 + 1, 1, color);
+        return fillRect(x1, y0, x0 - x1 + 1, 1, color);
+    }
+    if (x0 == x1) {
+        if (y0 <= y1) return fillRect(x0, y0, 1, y1 - y0 + 1, color);
+        return fillRect(x0, y1, 1, y0 - y1 + 1, color);
+    }
+    s32 ix0 = x0;
+    s32 iy0 = y0;
+    s32 ix1 = x1;
+    s32 iy1 = y1;
+    s32 dx = ix1 - ix0;
+    if (dx < 0) dx = 0 - dx;
+    s32 sx = 1;
+    if (ix0 > ix1) sx = 0 - 1;
+    s32 dy = iy1 - iy0;
+    if (dy > 0) dy = 0 - dy;
+    s32 sy = 1;
+    if (iy0 > iy1) sy = 0 - 1;
+    s32 errAcc = dx + dy;
+    while (true) {
+        if (ix0 >= 0 && iy0 >= 0) {
+            u32 e = fillRect(ix0, iy0, 1, 1, color);
+            if (e != 0) return e;
+        }
+        if (ix0 == ix1 && iy0 == iy1) break;
+        s32 e2 = errAcc * 2;
+        if (e2 >= dy) {
+            errAcc = errAcc + dy;
+            ix0 = ix0 + sx;
+        }
+        if (e2 <= dx) {
+            errAcc = errAcc + dx;
+            iy0 = iy0 + sy;
+        }
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Built-in 5x7 ASCII bitmap font (printable 32..126)
+// Packed as 7 rows of 5 bits (bit 4 = leftmost pixel of row):
+//   lo = rows 0..5 (row r at shift r * 5)
+//   hi = row 6 (bits 4..0)
+// Zero RAM table, zero heap allocation.
+// ---------------------------------------------------------------------------
+
+u32 gLo = 0;
+u32 gHi = 0;
+
+void setRows(u32 r0, u32 r1, u32 r2, u32 r3, u32 r4, u32 r5, u32 r6) {
+    gLo = r0 | (r1 << 5) | (r2 << 10) | (r3 << 15) | (r4 << 20) | (r5 << 25);
+    gHi = r6;
+}
+
+void loadGlyph5x7(u32 cp) {
+    switch (cp) {
+        case 32: setRows(0, 0, 0, 0, 0, 0, 0);
+        case 33: setRows(0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04); // !
+        case 34: setRows(0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00); // "
+        case 35: setRows(0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A); // #
+        case 36: setRows(0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04); // $
+        case 37: setRows(0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03); // %
+        case 38: setRows(0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D); // &
+        case 39: setRows(0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00); // '
+        case 40: setRows(0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02); // (
+        case 41: setRows(0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08); // )
+        case 42: setRows(0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00); // *
+        case 43: setRows(0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00); // +
+        case 44: setRows(0x00, 0x00, 0x00, 0x00, 0x04, 0x04, 0x08); // ,
+        case 45: setRows(0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00); // -
+        case 46: setRows(0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C); // .
+        case 47: setRows(0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x00); // /
+        case 48: setRows(0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E); // 0
+        case 49: setRows(0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E); // 1
+        case 50: setRows(0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F); // 2
+        case 51: setRows(0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E); // 3
+        case 52: setRows(0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02); // 4
+        case 53: setRows(0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E); // 5
+        case 54: setRows(0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E); // 6
+        case 55: setRows(0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08); // 7
+        case 56: setRows(0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E); // 8
+        case 57: setRows(0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C); // 9
+        case 58: setRows(0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00); // :
+        case 59: setRows(0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08); // ;
+        case 60: setRows(0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02); // <
+        case 61: setRows(0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00); // =
+        case 62: setRows(0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08); // >
+        case 63: setRows(0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04); // ?
+        case 64: setRows(0x0E, 0x11, 0x01, 0x0D, 0x15, 0x15, 0x0E); // @
+        case 65: setRows(0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11); // A
+        case 66: setRows(0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E); // B
+        case 67: setRows(0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E); // C
+        case 68: setRows(0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C); // D
+        case 69: setRows(0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F); // E
+        case 70: setRows(0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10); // F
+        case 71: setRows(0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F); // G
+        case 72: setRows(0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11); // H
+        case 73: setRows(0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E); // I
+        case 74: setRows(0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C); // J
+        case 75: setRows(0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11); // K
+        case 76: setRows(0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F); // L
+        case 77: setRows(0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11); // M
+        case 78: setRows(0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11); // N
+        case 79: setRows(0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E); // O
+        case 80: setRows(0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10); // P
+        case 81: setRows(0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D); // Q
+        case 82: setRows(0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11); // R
+        case 83: setRows(0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E); // S
+        case 84: setRows(0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04); // T
+        case 85: setRows(0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E); // U
+        case 86: setRows(0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04); // V
+        case 87: setRows(0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A); // W
+        case 88: setRows(0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11); // X
+        case 89: setRows(0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04); // Y
+        case 90: setRows(0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F); // Z
+        case 91: setRows(0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E); // [
+        case 92: setRows(0x00, 0x10, 0x08, 0x04, 0x02, 0x01, 0x00); // backslash
+        case 93: setRows(0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E); // ]
+        case 94: setRows(0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00); // ^
+        case 95: setRows(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F); // _
+        case 96: setRows(0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00); // `
+        case 97: setRows(0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F); // a
+        case 98: setRows(0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E); // b
+        case 99: setRows(0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E); // c
+        case 100: setRows(0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F); // d
+        case 101: setRows(0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E); // e
+        case 102: setRows(0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08); // f
+        case 103: setRows(0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x0E); // g
+        case 104: setRows(0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11); // h
+        case 105: setRows(0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E); // i
+        case 106: setRows(0x02, 0x00, 0x06, 0x02, 0x02, 0x12, 0x0C); // j
+        case 107: setRows(0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12); // k
+        case 108: setRows(0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E); // l
+        case 109: setRows(0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11); // m
+        case 110: setRows(0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11); // n
+        case 111: setRows(0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E); // o
+        case 112: setRows(0x00, 0x00, 0x1E, 0x11, 0x1E, 0x10, 0x10); // p
+        case 113: setRows(0x00, 0x00, 0x0D, 0x13, 0x0F, 0x01, 0x01); // q
+        case 114: setRows(0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10); // r
+        case 115: setRows(0x00, 0x00, 0x0E, 0x10, 0x0E, 0x01, 0x1E); // s
+        case 116: setRows(0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06); // t
+        case 117: setRows(0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D); // u
+        case 118: setRows(0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04); // v
+        case 119: setRows(0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A); // w
+        case 120: setRows(0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11); // x
+        case 121: setRows(0x00, 0x00, 0x11, 0x11, 0x0F, 0x01, 0x0E); // y
+        case 122: setRows(0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F); // z
+        case 123: setRows(0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02); // {
+        case 124: setRows(0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04); // |
+        case 125: setRows(0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08); // }
+        case 126: setRows(0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00); // ~
+        default:  setRows(0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F); // replacement box
+    }
+}
+
+u32 glyphRow(u32 row) {
+    if (row < 6) return (gLo >> (row * 5)) & 0x1F;
+    return gHi & 0x1F;
+}
+
+// Advances past one UTF-8 sequence starting at `at`, returning (codepoint, nextAt).
+// Never splits a multi-byte UTF-8 sequence.
+(u32, u32) nextUtf8(string s, u32 at) {
+    u32 b0 = s[at];
+    if (b0 < 0x80) return (b0, at + 1);
+    if ((b0 & 0xE0) == 0xC0 && at + 1 < s.len) {
+        u32 cp = ((b0 & 0x1F) << 6) | (s[at + 1] & 0x3F);
+        return (cp, at + 2);
+    }
+    if ((b0 & 0xF0) == 0xE0 && at + 2 < s.len) {
+        u32 cp = ((b0 & 0x0F) << 12) | ((s[at + 1] & 0x3F) << 6) | (s[at + 2] & 0x3F);
+        return (cp, at + 3);
+    }
+    if ((b0 & 0xF8) == 0xF0 && at + 3 < s.len) {
+        u32 cp = ((b0 & 0x07) << 18) | ((s[at + 1] & 0x3F) << 12) |
+                 ((s[at + 2] & 0x3F) << 6) | (s[at + 3] & 0x3F);
+        return (cp, at + 4);
+    }
+    return (0xFFFD, at + 1);
+}
+
+pub u32 measureTextWidth(string text, u32 scale) {
+    u32 s = scale;
+    if (s == 0) s = 1;
+    u32 count = 0;
+    u32 i = 0;
+    while (i < text.len && text[i] != 0) {
+        (_, u32 next) = nextUtf8(text, i);
+        i = next;
+        count = count + 1;
+    }
+    return count * FontCellW * s;
+}
+
+pub u32 measureTextHeight(u32 scale) {
+    u32 s = scale;
+    if (s == 0) s = 1;
+    return FontCellH * s;
+}
+
+// Draws a single glyph at (x, y) using the reusable msgBuf (opaque RGB565
+// fast path when unclipped and small enough) or clipped fillRect spans.
+u32 drawGlyph(u32 x, u32 y, u32 cp, u32 fg, u32 bg, bool opaqueBg, u32 s) {
+    loadGlyph5x7(cp);
+    u32 gw = FontCellW * s;
+    u32 gh = FontCellH * s;
+    if (!intersectClip(x, y, gw, gh)) return 0;
+    bool unclipped = (outX == x && outY == y && outW == gw && outH == gh);
+    if (opaqueBg && unclipped && fbFormat == FormatRgb565 && gw * gh * 2 <= fbMaxChunk) {
+        u32 at = RectHeaderBytes;
+        for (u32 gy : 0..gh) {
+            u32 row = gy / s;
+            u32 bits = 0;
+            if (row < FontGlyphH) bits = glyphRow(row);
+            for (u32 gx : 0..gw) {
+                u32 col = gx / s;
+                u32 px = bg;
+                if (col < FontGlyphW && ((bits >> (4 - col)) & 1) != 0) px = fg;
+                put16(msgBuf, at, px);
+                at = at + 2;
+            }
+        }
+        markDirty(x, y, gw, gh);
+        return sendRectChunk(x, y, gw, gh, 0, gw * gh * 2, false);
+    }
+    if (opaqueBg) {
+        u32 berr = fillRect(x, y, gw, gh, bg);
+        if (berr != 0) return berr;
+    }
+    for (u32 row : 0..FontGlyphH) {
+        u32 bits = glyphRow(row);
+        if (bits == 0) continue;
+        u32 col = 0;
+        while (col < FontGlyphW) {
+            while (col < FontGlyphW && ((bits >> (4 - col)) & 1) == 0) col = col + 1;
+            if (col >= FontGlyphW) break;
+            u32 start = col;
+            while (col < FontGlyphW && ((bits >> (4 - col)) & 1) != 0) col = col + 1;
+            u32 e = fillRect(x + start * s, y + row * s, (col - start) * s, s, fg);
+            if (e != 0) return e;
+        }
+    }
+    return 0;
+}
+
+// Draws UTF-8 text at (x, y) with integer scale (>= 1).
+// For opaque RGB565 text, rasterizes locally into stripBuf in bounded chunks
+// and streams FB_RECT packets instead of per-glyph-run FB_FILL round-trips
+// (roughly 60x fewer UDP round-trips; PM-771).
+pub u32 drawText(u32 x, u32 y, string text, u32 fg, u32 bg, bool opaqueBg, u32 scale) {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    u32 s = scale;
+    if (s == 0) s = 1;
+    if (opaqueBg && fbFormat == FormatRgb565) {
+        u32 gh = FontCellH * s;
+        u32 gw = FontCellW * s;
+        u32 rowBytes = gw * 2;
+        if (gh > 0 && rowBytes > 0 && gh * rowBytes <= StripBufBytes) {
+            u32 maxChars = StripBufBytes / (gh * rowBytes);
+            if (maxChars == 0) maxChars = 1;
+            u32 cx = x;
+            u32 i = 0;
+            while (i < text.len && text[i] != 0) {
+                // Measure one chunk that fits in stripBuf
+                u32 chunkStart = i;
+                u32 chars = 0;
+                while (i < text.len && text[i] != 0 && chars < maxChars) {
+                    (_, u32 next) = nextUtf8(text, i);
+                    i = next;
+                    chars = chars + 1;
+                }
+                u32 cw = chars * gw;
+                // Fill background in stripBuf
+                u32 totalPx = cw * gh;
+                u32 bgLo = bg & 0xFF;
+                u32 bgHi = (bg >> 8) & 0xFF;
+                for (u32 p : 0..totalPx) {
+                    stripBuf[p * 2] = bgLo;
+                    stripBuf[p * 2 + 1] = bgHi;
+                }
+                // Rasterize each glyph in the chunk into stripBuf
+                u32 fgLo = fg & 0xFF;
+                u32 fgHi = (fg >> 8) & 0xFF;
+                u32 gi = chunkStart;
+                for (u32 c : 0..chars) {
+                    (u32 cp, u32 next) = nextUtf8(text, gi);
+                    gi = next;
+                    loadGlyph5x7(cp);
+                    u32 gxBase = c * gw;
+                    for (u32 row : 0..FontGlyphH) {
+                        u32 bits = glyphRow(row);
+                        if (bits == 0) continue;
+                        for (u32 col : 0..FontGlyphW) {
+                            if (((bits >> (4 - col)) & 1) == 0) continue;
+                            for (u32 sy : 0..s) {
+                                u32 py = row * s + sy;
+                                u32 rowAt = py * cw;
+                                for (u32 sx : 0..s) {
+                                    u32 px = gxBase + col * s + sx;
+                                    u32 off = (rowAt + px) * 2;
+                                    stripBuf[off] = fgLo;
+                                    stripBuf[off + 1] = fgHi;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Stream the whole chunk as bounded FB_RECT packets (clipped)
+                u32 err = blitRgb565(cx, y, cw, gh, stripBuf[..totalPx * 2]);
+                if (err != 0) return err;
+                cx = cx + cw;
+            }
+            return 0;
+        }
+    }
+    u32 cx = x;
+    u32 i = 0;
+    while (i < text.len && text[i] != 0) {
+        (u32 cp, u32 next) = nextUtf8(text, i);
+        i = next;
+        u32 err = drawGlyph(cx, y, cp, fg, bg, opaqueBg, s);
+        if (err != 0) return err;
+        cx = cx + FontCellW * s;
+    }
+    return 0;
+}
+
+// Flushes only the tracked dirty rectangles from a caller-owned RGB565 shadow
+// buffer (PM-771 opt-in path for smaller surfaces), then calls flip().
+pub u32 flushDirtyShadow(u8 shadow[]) {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    if (fbFormat != FormatRgb565) return abi.PmErrBadArgument;
+    u32 need = fbWidth * fbHeight * 2;
+    if (shadow.len < need) return abi.PmErrBadArgument;
+    if (dirtyAll) {
+        u32 err = blitRgb565(0, 0, fbWidth, fbHeight, shadow[..need]);
+        if (err != 0) return err;
+        return flip();
+    }
+    for (u32 i : 0..dirtyCount) {
+        u32 dx = dirtyX[i];
+        u32 dy = dirtyY[i];
+        u32 dw = dirtyW[i];
+        u32 dh = dirtyH[i];
+        for (u32 ry : 0..dh) {
+            u32 srcAt = ((dy + ry) * fbWidth + dx) * 2;
+            u32 rowBytes = dw * 2;
+            u32 off = 0;
+            while (off < rowBytes) {
+                u32 chunk = rowBytes - off;
+                if (chunk > fbMaxChunk) chunk = fbMaxChunk;
+                for (u32 j : 0..chunk) {
+                    msgBuf[RectHeaderBytes + j] = shadow[srcAt + off + j];
+                }
+                bool more = (off + chunk) < rowBytes || (ry + 1) < dh;
+                u32 err = sendRectChunk(dx, dy + ry, dw, 1, off, chunk, more);
+                if (err != 0) return err;
+                off = off + chunk;
+            }
+        }
+    }
+    return flip();
+}
+
+// ---------------------------------------------------------------------------
+// Frame flip & input events
+// ---------------------------------------------------------------------------
+
+// Commits pending framebuffer updates for the current frame and clears dirty list.
+pub u32 flip() {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    put32(msgBuf, 0, fbFrameNo);
+    u32 err = sendFb(abi.PmFbFlipMsg, false, msgBuf, 4);
+    if (err == 0) {
+        fbFrameNo = fbFrameNo + 1;
+        clearDirty();
+    }
+    return err;
+}
+
+u32 readEvent(InputEvent e, u32 flags) {
+    (u32 n, u32 err) = osCall(abi.PmCallFbEvent, flags, evBuf, abi.PmFbInputBytes);
+    e.kind = 0;
+    e.modifiers = 0;
+    e.x = 0;
+    e.y = 0;
+    e.code = 0;
+    e.ch = 0;
+    e.buttons = 0;
+    e.extra = 0;
+    if (err != 0 || n < abi.PmFbInputBytes) return err;
+    e.kind = get16(evBuf, 0);
+    e.modifiers = get16(evBuf, 2);
+    e.x = get16(evBuf, 4);
+    e.y = get16(evBuf, 6);
+    e.code = get16(evBuf, 8);
+    e.ch = get16(evBuf, 10);
+    e.buttons = get16(evBuf, 12);
+    e.extra = get16(evBuf, 14);
+    return 0;
+}
+
+// Non-blocking event poll (e.kind == 0 if none waiting).
+pub u32 pollEvent(InputEvent e) {
+    return readEvent(e, 0);
+}
+
+// Blocking event wait (interruptible by Ctrl-C / stop with PmErrInterrupted).
+pub u32 waitEvent(InputEvent e) {
+    return readEvent(e, abi.PmFbWait);
+}

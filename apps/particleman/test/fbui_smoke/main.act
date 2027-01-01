@@ -1,0 +1,60 @@
+// apps/particleman/test/fbui_smoke/main.act
+// Compile and smoke check for lib/particleman/fbui (phases 3, 4, and 5).
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/fbui";
+
+u8 textBuf[32];
+
+u32 main() {
+    u32 err = fbui.openRgb565(320, 240);
+    if (err != 0) return err;
+
+    fbui.useHighContrastTheme();
+    fbui.setTextScale(1);
+    fbui.setDebugOverlay(false);
+    fbui.resetFrameStats();
+
+    bool enabled = true;
+    u32 mode = 0;
+    u32 level = 50;
+    textBuf[0] = 0;
+
+    fbui.beginFrame();
+    fbui.heading(1, "Native UI Demo");
+    fbui.separator(2);
+    fbui.rowBegin(3);
+    if (fbui.button(4, "Run")) level = level + 1;
+    enabled = fbui.toggle(5, "Enabled", enabled, fbui.FlagNone);
+    fbui.rowEnd();
+
+    fbui.scrollBegin(20, 96, 180);
+    fbui.gridBegin(21, 3, 64, 18);
+    fbui.gridCell(22, "Col A", false, true);
+    fbui.gridCell(23, "Col B", false, true);
+    fbui.gridCell(24, "Col C", false, true);
+    fbui.gridCell(25, "10", true, false);
+    fbui.gridCell(26, "20", false, false);
+    fbui.gridCell(27, "30", false, false);
+    fbui.gridEnd();
+    fbui.textLine(28, "Document line 1", 200, false);
+    fbui.textLine(29, "Document line 2", 200, true);
+    fbui.scrollEnd();
+
+    fbui.groupBegin(6, "Options");
+    mode = fbui.choice(7, "Compact", 0, mode, fbui.FlagNone);
+    mode = fbui.choice(8, "Large", 1, mode, fbui.FlagNone);
+    level = fbui.slider(9, 0, 100, level, 160, fbui.FlagNone);
+    fbui.progress(10, 0, 100, level, 160);
+    fbui.textInput(11, textBuf, 30, 180, fbui.FlagNone);
+    fbui.value(12, "Bytes:", fbui.frameUpdateBytes());
+    fbui.value(13, "Msgs:", fbui.frameMsgCount());
+    fbui.groupEnd();
+    fbui.endFrame();
+
+    bool a11y = fbui.a11yAvailable();
+    if (a11y) level = level + 1;
+
+    fbui.close();
+    return fbui.lastError();
+}
