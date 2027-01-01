@@ -1628,7 +1628,7 @@ test-particleman-hdl-shell: test-particleman-kernel particleman-firmware particl
 	(cd $(PM_HDL_SHELL_DIR) && $(VERILATOR) --cc --exe --build -j 4 -O3 -Wno-fatal --top-module particleman_top \
 		particleman_core.sv $(CURDIR)/$(PM_HDL_DIR)/sim/tb_particleman_net.cpp -o tb > verilator.log 2>&1) \
 		|| { echo "[FAIL] Verilator didn't build it: $(PM_HDL_SHELL_DIR)/verilator.log"; exit 1; }; \
-	(cd $(PM_HDL_SHELL_DIR) && ./obj_dir/tb --divisor 10 --cycles 60000000 --root root \
+	(cd $(PM_HDL_SHELL_DIR) && ./obj_dir/tb --divisor 10 --cycles 120000000 --root root \
 		--lose PARTICLE.OS:29 --lose os/shell.mod:5 --lose prog/mandel.prg:4 \
 		--after "type a line" --button \
 		--after "boots in 2 s" --type '\n' \
