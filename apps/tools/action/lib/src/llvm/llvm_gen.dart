@@ -84,6 +84,16 @@ class LlvmGen extends Checker {
   /// Emit debug information.
   final bool debugInfo;
 
+  /// True when building a dynamic library (--type library).
+  final bool isLibrary;
+
+  /// Prefixes of packages imported with `dynamic`.
+  Set<String> _dynamicPrefixes = const {};
+
+  @override
+  bool _inDynamicLibrary(String name) =>
+      _dynamicPrefixes.any((prefix) => name.startsWith('$prefix$packageMark'));
+
   /// The operating system the program runs on (one of [buildOses]), or
   /// null when it is not known. Only Windows changes the code: its C
   /// library has no `dprintf`.
@@ -94,6 +104,7 @@ class LlvmGen extends Checker {
       this.boundsCheck = true,
       this.referenceCheck = true,
       this.debugInfo = true,
+      this.isLibrary = false,
       Map<String, int> predefinedConstants = const {}})
       : super(LlvmTarget(), predefinedConstants: predefinedConstants);
 
@@ -142,18 +153,25 @@ class LlvmGen extends Checker {
   /// The values kept by [_hold].
   final Map<AstNode, _V> _heldValues = Map.identity();
 
-  /// No startup code of the compiler's runs before `main`, so `main` calls
-  /// the start (start_values.dart).
   @override
-  String? get startCodeCaller => 'main';
+  bool get makesLibrary => isLibrary;
+
+  /// No startup code of the compiler's runs before `main`, so `main` calls
+  /// the start (start_values.dart). For a library, each exported function
+  /// calls act.lib.start_once() instead (AT-733).
+  @override
+  String? get startCodeCaller => isLibrary ? null : 'main';
 
   /// Generates the LLVM module for [root], after checking it.
   String generate(ProgramNode root, {String sourceName = 'main.act'}) {
+    _dynamicPrefixes = root.dynamicPackages;
     _prepareProgram(root);
     final scope = _ScopeSnapshot(this);
     _checkProgramBody();
     scope.restore(this);
-    if (_hasStartCode && !_funcDecls.any((f) => f.name == 'main')) throw CompileError(_noStartMessage);
+    if (_hasStartCode && !isLibrary && !_funcDecls.any((f) => f.name == 'main')) {
+      throw CompileError(_noStartMessage);
+    }
 
     final mainFile = _locFile(root.decls.isEmpty ? null : root.decls.first.loc) ?? sourceName;
     _di = _DebugInfo(this, mainFile);
@@ -162,12 +180,17 @@ class LlvmGen extends Checker {
       if (d.isConst || d.boundAddr != null) continue;
       _genGlobal(d);
     }
+    if (isLibrary && _hasStartCode) {
+      _genLibraryStartEnd();
+    }
     for (final f in _funcDecls) {
       if (f.inPrelude && unusedPrelude.contains(f.name)) continue;
       if (f.isExtern) {
         _declareExtern(f);
       } else if (f.body != null) {
         _genFunction(f);
+      } else if (f.isPub && !f.isAsm) {
+        _declareDynamic(f);
       }
     }
     _genInterfaceTables();

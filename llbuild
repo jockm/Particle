@@ -94,6 +94,7 @@ EMIT_ONLY=0
 RUN=0
 RUN_DEBUGGER=0
 VERBOSE=0
+LIB_TYPE=""
 RUN_ARGS=()
 
 while [ $# -gt 0 ]; do
@@ -116,6 +117,7 @@ while [ $# -gt 0 ]; do
         --reference-check|-freference-check) ACT_FLAGS+=("-freference-check"); shift ;;
         --no-reference-check|-fno-reference-check) ACT_FLAGS+=("-fno-reference-check"); shift ;;
         --emit-llvm) EMIT_ONLY=1; shift ;;
+        --type) LIB_TYPE="${2:?missing value for $1}"; shift 2 ;;
         --run) RUN=1; shift ;;
         --debug) RUN_DEBUGGER=1; shift ;;
         -v|--verbose) VERBOSE=1; shift ;;
@@ -166,7 +168,15 @@ esac
 
 if [ -z "$OUTPUT" ]; then
     base="$(basename "${ACT_INPUTS[0]}" .act)"
-    OUTPUT="${PROJECT_ROOT}/build/llvm/${base}"
+    if [ "$LIB_TYPE" = "library" ]; then
+        if [ "$HOST_OS" = "macos" ]; then
+            OUTPUT="${PROJECT_ROOT}/build/llvm/lib${base}.dylib"
+        else
+            OUTPUT="${PROJECT_ROOT}/build/llvm/lib${base}.so"
+        fi
+    else
+        OUTPUT="${PROJECT_ROOT}/build/llvm/${base}"
+    fi
 fi
 mkdir -p "$(dirname "$OUTPUT")"
 # The .ll file goes next to the program (with --emit-llvm, -o names it)
@@ -190,6 +200,11 @@ run_step() {
 
 GFLAG=()
 [ $DEBUG -eq 1 ] && GFLAG=("-g") || ACT_FLAGS+=("-g0")
+SHARED_FLAGS=()
+if [ "$LIB_TYPE" = "library" ]; then
+    ACT_FLAGS+=("--type" "library")
+    SHARED_FLAGS+=("-shared" "-fPIC")
+fi
 
 # Which compiler and operating system this is (this computer's); after the
 # user's -D, so it cannot be overridden
@@ -213,7 +228,7 @@ done < <(sed -n -e '/^[^;]/q' -e 's/^; C file: //p' "$LL")
 
 # -Wno-override-module: the .ll has no target triple; clang compiles it for
 # this computer
-run_step "$CLANG" -Wno-override-module "$OPT" ${GFLAG[@]+"${GFLAG[@]}"} "$LL" \
+run_step "$CLANG" -Wno-override-module "$OPT" ${GFLAG[@]+"${GFLAG[@]}"} ${SHARED_FLAGS[@]+"${SHARED_FLAGS[@]}"} "$LL" \
     ${LINK_INPUTS[@]+"${LINK_INPUTS[@]}"} ${LINK_FLAGS[@]+"${LINK_FLAGS[@]}"} -o "$OUTPUT"
 
 if [ $RUN_DEBUGGER -eq 1 ]; then
