@@ -1,0 +1,21 @@
+// apps/particleman/test/fbui_smoke/main.act
+// Compile and smoke check for lib/particleman/fbui (native UI phase 3).
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/fbui";
+
+u32 main() {
+    u32 fg = fbui.rgb565(255, 255, 255);
+    u32 bg = fbui.rgb565(16, 24, 32);
+    u32 err = fbui.openRgb565(320, 240);
+    if (err != 0) return err;
+    fbui.fillRect(0, 0, 320, 240, bg);
+    fbui.strokeRect(8, 8, 304, 224, 2, fg);
+    fbui.drawText(16, 16, "Native UI ready", fg, bg, true, 1);
+    fbui.drawLine(16, 32, 200, 32, fg);
+    fbui.InputEvent e;
+    fbui.pollEvent(e);
+    fbui.flip();
+    fbui.close();
+    return 0;
+}
