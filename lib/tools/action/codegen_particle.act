@@ -272,7 +272,7 @@ u32 CodeGen.structBytes(string name) {
 u32 CodeGen.addStringLit(string raw) {
     u32 sid = this.strCount;
     this.strCount++;
-    this.data.put($"s_{sid}:\n    .asciz {raw}\n");
+    this.data.put($"s_{sid}:\n    .asciz {raw}\n    .align 4\n");
     return sid;
 }
 
@@ -531,13 +531,15 @@ u32 CodeGen.funcWideArgs(string owner, string name) {
         (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
         if (!found || !slot.exists() || !slot.typeName.exists()) return (none, false);
         none.destroy();
-        return this.funcRet(slot.typeName, fe.field);
+        (string rt[], bool ok) = this.funcRet(slot.typeName, fe.field);
+        return (rt, ok);
     }
     if (c.callee.kind == IdentExpr) {
         IdentExpr id = c.callee.as(IdentExpr);
         if (!id.name.exists()) return (none, false);
         none.destroy();
-        return this.funcRet("", id.name);
+        (string rt2[], bool ok2) = this.funcRet("", id.name);
+        return (rt2, ok2);
     }
     return (none, false);
 }
@@ -658,7 +660,8 @@ bool CodeGen.isSignedExpr(Expr e) {
     if (e.kind == CastExpr) {
         CastExpr cast = e.as(CastExpr);
         if (!cast.operand.exists()) return (0, false);
-        return this.constValue(cast.operand);
+        (u64 cv, bool constOk) = this.constValue(cast.operand);
+        return (cv, constOk);
     }
     return (0, false);
 }

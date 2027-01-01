@@ -219,6 +219,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `./runtest test-port-action` PASS (25s; 34/34 end-to-end programs).
 - **AT 10.14 - Methods and `this` (1 Jan 2027):** added `T m(...)` declarations, made as `fn_T__m` with the value's address in `R1` as `this`; `this.f` and `x.f` reads and writes, `x.f += d`, and `x.m(args)` calls, on a value stored in place and on a value on the heap. The checker registers methods, gives a method call and a field their declared types, and reports a method that is not declared.
   Key results: `./runtest test-port-action` PASS (26s; 14/14 unit tests on both targets, 39/39 end-to-end programs). Not done: a method on a struct that is a parameter or a global, `this.n++`, and a method with more than three parameters.
+- **AT 10.15 - 64-bit integers, `f32`, `init` and global strings (1 Jan 2027):** added `u64`/`s64` (two words, low first; add, subtract, multiply, compare and shifts in place; divide and a shift by a variable through `lib/int64.asm`), `f32` with `--float soft` (`lib/float32.asm`) and `--float hard` (the FPU), `void init()` run once before `main`, and global strings (constants, heap strings, fixed strings) to `lib/tools/action`.
+  Key results: `./runtest test-port-action` PASS (29s; 16/16 unit tests on both targets, 57/57 end-to-end programs). Not done: a 64-bit value in a global, an array, a tuple or a `switch`; a package-based order for `init` (it runs in file order). `teardown` is checked but not run, as in the Dart compiler: an ordinary program ends without it.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

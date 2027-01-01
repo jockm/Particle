@@ -22,8 +22,10 @@ them, or when I ask.
 
 THE RULES THAT MATTER MOST
 - I have dyslexia: use the same names and wording every time. Plain and short.
-- Never run anything on my machines. Edit files or give me a patch, and give me
-  the commands. The ISE VM and the boards are driven from my Mac by make.
+- Run nothing on my machines, with one exception: you may run
+  "./runtest TARGET TARGET ..." on my Mac. You do not commit or push. For the
+  rest, edit files or give me a patch, and give me the commands. The ISE VM and
+  the boards are driven from my Mac by make, by me.
 - Before writing into my folder, check that my files match what you expect
   (md5). Check again after writing. Other sessions work there too.
 - Tests are always one "./runtest TARGET TARGET ..." command (it takes
