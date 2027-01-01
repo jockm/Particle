@@ -15,6 +15,10 @@ CASES = [
     ("while_loop", "u32 main() { u32 i = 0; u32 s = 0; while (i <= 5) { s = s + i; i++; } return s; }\n", 15),
     ("logic_cmp", "u32 main() { u32 a = 5; u32 b = 10; if (a >= 5 && b <= 10) return 7; return 1; }\n", 7),
     ("logic_or", "u32 main() { u32 a = 1; if (a == 2 || a == 1) return 9; return 0; }\n", 9),
+    ("compound_assign", "u32 main() { u32 x = 10; x += 5; x *= 2; x -= 3; return x; }\n", 27),
+    ("switch_basic", "u32 main() { u32 x = 2; u32 r = 0; switch (x) { case 1: r = 10; case 2: r = 22; default: r = 99; } return r; }\n", 22),
+    ("switch_stacked", "u32 main() { u32 x = 3; u32 r = 0; switch (x) { case 2: case 3: r = 33; default: r = 99; } return r; }\n", 33),
+    ("global_init", "u32 base = 40;\nu32 main() { base += 2; return base; }\n", 42),
 ]
 
 

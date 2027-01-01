@@ -330,6 +330,43 @@ Err CodeGen.genExpr(Expr e) {
         }
         case AssignExpr a: {
             if (!a.target.exists() || !a.value.exists()) return Err.none;
+            bool isCompound = a.op.exists() && !a.op.equals("=");
+            if (isCompound && a.target.kind == IdentExpr) {
+                IdentExpr id = a.target.as(IdentExpr);
+                if (id.name.exists()) {
+                    (s32 off, bool isLocal) = this.findLocal(id.name);
+                    if (isLocal) this.emitLoadLocal(off, "R1");
+                    else {
+                        string l1[] = $"LOAD32  R13, g_{id.name}";
+                        this.emit(l1);
+                        l1.destroy();
+                        this.emit("LD32    R1, (R13)");
+                    }
+                    this.emit("PUSH32  R1");
+                    Err ve = this.genExpr(a.value);
+                    if (ve.failed()) return ve;
+                    this.emitCopy("R2", "R1");
+                    this.emit("POP32   R1");
+                    if (a.op.equals("+=")) this.emit("ADD     R1, R2");
+                    else if (a.op.equals("-=")) this.emit("SUB     R1, R2");
+                    else if (a.op.equals("*=")) this.emit("MULL    R1, R2");
+                    else if (a.op.equals("/=")) this.emit("DIV     R1, R2");
+                    else if (a.op.equals("%=")) this.emit("MOD     R1, R2");
+                    else if (a.op.equals("&=")) this.emit("AND     R1, R2");
+                    else if (a.op.equals("|=")) this.emit("OR      R1, R2");
+                    else if (a.op.equals("^=")) this.emit("XOR     R1, R2");
+                    else if (a.op.equals("<<=")) this.emit("LSL     R1, R2");
+                    else if (a.op.equals(">>=")) this.emit("LSR     R1, R2");
+                    if (isLocal) this.emitStoreLocal(off, "R1");
+                    else {
+                        string l1[] = $"LOAD32  R13, g_{id.name}";
+                        this.emit(l1);
+                        l1.destroy();
+                        this.emit("ST32    (R13), R1");
+                    }
+                }
+                return Err.none;
+            }
             Err ve = this.genExpr(a.value);
             if (ve.failed()) return ve;
             if (a.target.kind == IdentExpr) {
@@ -613,6 +650,78 @@ Err CodeGen.genStmt(Stmt s) {
             this.loops.count--;
             return Err.none;
         }
+        case SwitchStmt sw: {
+            if (!sw.subject.exists() || !sw.body.exists() || sw.body.kind != BlockStmt) return Err.none;
+            BlockStmt blk = sw.body.as(BlockStmt);
+            if (!blk.stmts.exists()) return Err.none;
+            u32 n = blk.stmts.count;
+            u32 lblEnd = this.newLabel();
+            u32 lblDefault = lblEnd;
+            bool hasDefault = false;
+            // Assign a label to each case statement
+            u32 caseLbls[] = u32.createArray(n);
+            defer caseLbls.destroyArray();
+            Err se = this.genExpr(sw.subject);
+            if (se.failed()) return se;
+            this.emit("PUSH32  R1");
+            // Dispatch table
+            for (u32 i : 0..n) {
+                caseLbls[i] = this.newLabel();
+                Stmt st = blk.stmts.get(i);
+                if (!st.exists() || st.kind != CaseLabelStmt) continue;
+                CaseLabelStmt cl = st.as(CaseLabelStmt);
+                if (cl.isDefault) {
+                    lblDefault = caseLbls[i];
+                    hasDefault = true;
+                } else if (cl.value.exists()) {
+                    Err ve = this.genExpr(cl.value);
+                    if (ve.failed()) return ve;
+                    this.emitCopy("R2", "R1");
+                    this.emit("LD32    R1, (R15)");
+                    this.emit("SUB     R1, R2");
+                    string jm[] = $"JUMP.Z  R1, L_case_{caseLbls[i]}";
+                    this.emit(jm);
+                    jm.destroy();
+                }
+            }
+            if (hasDefault) {
+                string jd[] = $"JUMP    L_case_{lblDefault}";
+                this.emit(jd);
+                jd.destroy();
+            } else {
+                string je[] = $"JUMP    L_swend_{lblEnd}";
+                this.emit(je);
+                je.destroy();
+            }
+            // Emit case bodies (implicit break before next case label)
+            bool inCase = false;
+            for (u32 i : 0..n) {
+                Stmt st = blk.stmts.get(i);
+                if (!st.exists()) continue;
+                if (st.kind == CaseLabelStmt) {
+                    if (inCase) {
+                        bool prevIsCase = i > 0 && blk.stmts.get(i - 1).exists() && blk.stmts.get(i - 1).kind == CaseLabelStmt;
+                        if (!prevIsCase) {
+                            string jb[] = $"JUMP    L_swend_{lblEnd}";
+                            this.emit(jb);
+                            jb.destroy();
+                        }
+                    }
+                    string lc[] = $"L_case_{caseLbls[i]}";
+                    this.emitLabel(lc);
+                    lc.destroy();
+                    inCase = true;
+                } else {
+                    Err be = this.genStmt(st);
+                    if (be.failed()) return be;
+                }
+            }
+            string lend[] = $"L_swend_{lblEnd}";
+            this.emitLabel(lend);
+            lend.destroy();
+            this.emitAddSp(4);
+            return Err.none;
+        }
         default: return Err.none;
     }
 }
@@ -717,7 +826,18 @@ pub (string[], Err) generateParticle(Program prog, Diagnostics diag) {
             } else if (d.kind == GlobalVarDecl) {
                 GlobalVarDecl gv = d.as(GlobalVarDecl);
                 if (gv.name.exists()) {
-                    cg.data.put($"g_{gv.name}:\n    .word 0\n");
+                    u32 initVal = 0;
+                    if (gv.init.exists() && gv.init.kind == IntLitExpr) {
+                        IntLitExpr il = gv.init.as(IntLitExpr);
+                        if (il.raw.exists()) {
+                            (u64 mag, bool neg, Err pe) = parseU64Auto(il.raw, diag);
+                            if (pe.ok()) {
+                                initVal = u32(mag);
+                                if (neg) initVal = 0 - initVal;
+                            }
+                        }
+                    }
+                    cg.data.put($"g_{gv.name}:\n    .word 0x{initVal:X8}\n");
                 }
             }
         }
