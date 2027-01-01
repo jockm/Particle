@@ -103,6 +103,8 @@ u32 fbFormat = 0;
 u32 fbMaxChunk = 1000;
 u32 fbId = 0;
 u32 fbFrameNo = 0;
+u32 fbStatsBytes = 0;
+u32 fbStatsMsgs = 0;
 
 // Reusable packet buffers (zero heap allocation)
 u8 openBuf[12];
@@ -151,6 +153,8 @@ u32 get16(u8 b[], u32 at) {
 u32 sendFb(u32 msgType, bool more, u8 b[], u32 n) {
     u32 r2 = msgType & 0xFF;
     if (more) r2 = r2 | abi.PmFbFlagMore;
+    fbStatsBytes = fbStatsBytes + n;
+    fbStatsMsgs = fbStatsMsgs + 1;
     (_, u32 err) = osCall(abi.PmCallFb, r2, b, n);
     if (err == abi.DeviceErrHWError || err == abi.DeviceErrNotFound) {
         fbOpen = false;
@@ -244,6 +248,12 @@ pub u32 format() { return fbFormat; }
 pub u32 maxChunkBytes() { return fbMaxChunk; }
 pub u32 fbIdValue() { return fbId; }
 pub u32 frameNo() { return fbFrameNo; }
+pub u32 frameUpdateBytes() { return fbStatsBytes; }
+pub u32 frameMsgCount() { return fbStatsMsgs; }
+pub void resetFrameStats() {
+    fbStatsBytes = 0;
+    fbStatsMsgs = 0;
+}
 
 // ---------------------------------------------------------------------------
 // Clipping stack

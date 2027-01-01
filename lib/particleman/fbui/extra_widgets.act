@@ -1,0 +1,272 @@
+// lib/particleman/fbui/extra_widgets.act
+// Phase 5 additions for lib/particleman/fbui:
+//   - Scrollable viewport with scrollbar (bounded state, clipped)
+//   - Spreadsheet/data grid helpers (solid FB_FILL headers/selection,
+//     redundant border/symbol cues, zero per-cell heap allocation)
+//   - Bounded multiline text view (clipped slice for document apps)
+//   - Semantic accessibility role constants & availability query
+//     (returns false until ThinServer implements THINS_CAP_FB_A11Y)
+
+package fbui;
+
+// Accessibility roles (matching Documentation/Proposals/InProgress/
+// ThinServerFbAccessibility.md; wired once ThinServer adds THINS_CAP_FB_A11Y).
+pub const u32 RoleWindow = 1;
+pub const u32 RoleGroup = 2;
+pub const u32 RoleHeading = 3;
+pub const u32 RoleLabel = 4;
+pub const u32 RoleButton = 5;
+pub const u32 RoleToggle = 6;
+pub const u32 RoleChoice = 7;
+pub const u32 RoleSlider = 8;
+pub const u32 RoleTextInput = 9;
+pub const u32 RoleTextArea = 10;
+pub const u32 RoleTable = 11;
+pub const u32 RoleRow = 12;
+pub const u32 RoleCell = 13;
+pub const u32 RoleScrollArea = 14;
+pub const u32 RoleProgress = 15;
+pub const u32 RoleSeparator = 16;
+
+// Screen-reader bridge is unavailable until ThinServer implements
+// THINS_CAP_FB_A11Y (1 << 14) and opcodes 0x68..=0x6D.
+pub bool a11yAvailable() {
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+// Retained scroll positions (bounded, keyed by widget ID)
+// ---------------------------------------------------------------------------
+
+const u32 MaxScrolls = 32;
+u32 scrId[32];
+u32 scrY[32];
+u32 scrCount = 0;
+
+// Active scroll viewport context
+bool scrActive = false;
+u32 scrBoxX = 0;
+u32 scrBoxY = 0;
+u32 scrBoxW = 0;
+u32 scrBoxH = 0;
+u32 scrContentH = 0;
+u32 scrCurY = 0;
+
+u32 scrollSlot(u32 id) {
+    for (u32 i : 0..scrCount) {
+        if (scrId[i] == id) return i;
+    }
+    if (scrCount >= MaxScrolls) return MaxScrolls;
+    u32 idx = scrCount;
+    scrId[idx] = id;
+    scrY[idx] = 0;
+    scrCount = scrCount + 1;
+    return idx;
+}
+
+pub u32 getScrollY(u32 id) {
+    u32 slot = scrollSlot(id);
+    if (slot >= MaxScrolls) return 0;
+    return scrY[slot];
+}
+
+pub void setScrollY(u32 id, u32 y) {
+    u32 slot = scrollSlot(id);
+    if (slot < MaxScrolls) scrY[slot] = y;
+}
+
+// Opens a clipped vertical scroll viewport. Returns the current clamped scrollY.
+pub u32 scrollBegin(u32 id, u32 heightPx, u32 contentH) {
+    if (!claimId(id)) return 0;
+    if (!themeReady) useDefaultTheme();
+    u32 top = layDepth - 1;
+    u32 x = layCurX[top];
+    u32 y = layCurY[top];
+    u32 w = layW[top];
+    u32 h = heightPx;
+    if (h < 24) h = 24;
+
+    u32 slot = scrollSlot(id);
+    u32 maxScroll = 0;
+    if (contentH > h) maxScroll = contentH - h;
+    u32 sy = 0;
+    if (slot < MaxScrolls) {
+        sy = scrY[slot];
+        if (sy > maxScroll) sy = maxScroll;
+        scrY[slot] = sy;
+    }
+
+    // Reserve viewport box in parent layout
+    fillRect(x, y, w, h, curTheme.panelBg);
+    strokeRect(x, y, w, h, 1, curTheme.border);
+
+    scrActive = true;
+    scrBoxX = x;
+    scrBoxY = y;
+    scrBoxW = w;
+    scrBoxH = h;
+    scrContentH = contentH;
+    scrCurY = sy;
+
+    u32 innerW = w;
+    if (contentH > h && innerW > 12) innerW = innerW - 10;
+    if (innerW > curTheme.pad * 2) innerW = innerW - curTheme.pad * 2;
+    clipPush(x + 1, y + 1, w - 2, h - 2);
+    u32 startY = y + curTheme.pad;
+    if (startY > sy) {
+        startY = startY - sy;
+    } else {
+        startY = 0;
+    }
+    pushLayout(LayoutCol, x + curTheme.pad, startY, innerW);
+    return sy;
+}
+
+pub void scrollEnd() {
+    if (!scrActive) return;
+    if (layDepth > 1) layDepth = layDepth - 1;
+    clipPop();
+
+    // Draw scrollbar when content exceeds viewport height
+    if (scrContentH > scrBoxH && scrBoxW > 12) {
+        u32 barX = scrBoxX + scrBoxW - 9;
+        u32 barY = scrBoxY + 2;
+        u32 barH = scrBoxH - 4;
+        fillRect(barX, barY, 7, barH, curTheme.bg);
+        u32 thumbH = (barH * scrBoxH) / scrContentH;
+        if (thumbH < 12) thumbH = 12;
+        if (thumbH > barH) thumbH = barH;
+        u32 maxScroll = scrContentH - scrBoxH;
+        u32 thumbY = barY;
+        if (maxScroll > 0 && barH > thumbH) {
+            thumbY = barY + (scrCurY * (barH - thumbH)) / maxScroll;
+        }
+        fillRect(barX + 1, thumbY, 5, thumbH, curTheme.accent);
+    }
+
+    // Advance parent layout cursor past the viewport box
+    if (layDepth > 0) {
+        u32 par = layDepth - 1;
+        layCurY[par] = scrBoxY + scrBoxH + curTheme.gap;
+        layRowH[par] = 0;
+    }
+    scrActive = false;
+}
+
+// ---------------------------------------------------------------------------
+// Spreadsheet / data grid helpers (zero per-cell heap allocation)
+// ---------------------------------------------------------------------------
+
+bool gridActive = false;
+u32 gridStartX = 0;
+u32 gridCurX = 0;
+u32 gridCurY = 0;
+u32 gridColW = 64;
+u32 gridRowH = 18;
+u32 gridCols = 1;
+u32 gridColIdx = 0;
+u32 gridStartY = 0;
+
+pub void gridBegin(u32 id, u32 cols, u32 colW, u32 rowH) {
+    if (!claimId(id)) return;
+    if (!themeReady) useDefaultTheme();
+    u32 top = layDepth - 1;
+    gridActive = true;
+    gridStartX = layCurX[top];
+    gridStartY = layCurY[top];
+    gridCurX = gridStartX;
+    gridCurY = gridStartY;
+    gridCols = cols;
+    if (gridCols == 0) gridCols = 1;
+    gridColW = colW;
+    if (gridColW < 16) gridColW = 16;
+    gridRowH = rowH;
+    if (gridRowH < 12) gridRowH = 12;
+    gridColIdx = 0;
+}
+
+// Draws one grid cell and returns true if clicked.
+// Selected cells show a double-thickness accent border (not color alone).
+pub bool gridCell(u32 id, string text, bool selected, bool header) {
+    if (!gridActive || !claimId(id)) return false;
+    u32 x = gridCurX;
+    u32 y = gridCurY;
+    u32 w = gridColW;
+    u32 h = gridRowH;
+    u32 bg = curTheme.bg;
+    u32 fg = curTheme.fg;
+    u32 borderCol = curTheme.border;
+    if (header) {
+        bg = curTheme.panelBg;
+    } else if (selected) {
+        bg = curTheme.controlHover;
+        borderCol = curTheme.accent;
+    }
+
+    bool clicked = false;
+    if (!header) {
+        bool hover = pointInBox(ptrX, ptrY, x, y, w, h);
+        if (hover && ptrPressed) {
+            activeId = id;
+            focusedId = id;
+        }
+        if (activeId == id && ptrReleased && hover) clicked = true;
+    }
+
+    fillRect(x, y, w, h, bg);
+    if (selected && !header) {
+        strokeRect(x, y, w, h, 2, borderCol);
+    } else {
+        strokeRect(x, y, w, h, 1, borderCol);
+    }
+    clipPush(x + 2, y + 1, w - 4, h - 2);
+    u32 s = curTheme.textScale;
+    u32 ty = y + 2;
+    if (h > measureTextHeight(s)) ty = y + (h - measureTextHeight(s)) / 2;
+    drawText(x + 3, ty, text, fg, bg, false, s);
+    clipPop();
+
+    gridCurX = gridCurX + w;
+    gridColIdx = gridColIdx + 1;
+    if (gridColIdx >= gridCols) gridRowNext();
+    return clicked;
+}
+
+pub void gridRowNext() {
+    if (!gridActive) return;
+    if (gridColIdx > 0) {
+        gridCurX = gridStartX;
+        gridCurY = gridCurY + gridRowH;
+        gridColIdx = 0;
+    }
+}
+
+pub void gridEnd() {
+    if (!gridActive) return;
+    gridRowNext();
+    if (layDepth > 0) {
+        u32 par = layDepth - 1;
+        layCurY[par] = gridCurY + curTheme.gap;
+        layRowH[par] = 0;
+    }
+    gridActive = false;
+}
+
+// ---------------------------------------------------------------------------
+// Bounded multiline text view (for word-processor / log viewports)
+// ---------------------------------------------------------------------------
+
+// Draws a single text line inside a bordered panel slice (caller loops over
+// visible lines using getScrollY/lineHeight).
+pub void textLine(u32 id, string text, u32 widthPx, bool highlight) {
+    if (!claimId(id)) return;
+    u32 s = curTheme.textScale;
+    u32 h = measureTextHeight(s) + 4;
+    placeWidget(widthPx, h);
+    u32 bg = curTheme.bg;
+    if (highlight) bg = curTheme.panelBg;
+    fillRect(wBoxX, wBoxY, wBoxW, wBoxH, bg);
+    clipPush(wBoxX + 1, wBoxY, wBoxW - 2, wBoxH);
+    drawText(wBoxX + 3, wBoxY + 2, text, curTheme.fg, bg, false, s);
+    clipPop();
+}
