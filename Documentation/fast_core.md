@@ -209,6 +209,11 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **Cleared `pcQ[4] -> pcPlus2Pre -> br_ks_pipe/ks_add16` completely** by pre-registering `brBaseAQ` in `RF_B`.
 * **New worst setup path (`−0.41 ns`, `2.43 ns` arrival):** `fast_top/particle_fast_core/rlQ[0] -> epcQ[23]` (control/enable fanout only — zero arithmetic, NoC, L0, SRAM, mul, div, or KS paths!).
 
+### Overlapped Pipeline Phase 1: `ParticleFastPipe` (`fast_pipe_diff_test.dart`: **12/12 = 100% PASS in 7 s!**)
+* Clean-sheet overlapped pipeline in [particle_fast_pipe.dart](../hdl/particle/lib/fast/particle_fast_pipe.dart): 4-entry fetch queue (`F0/F1`) + `D1` 2-word assembler + pure-FF 16-bit `busyQ` scoreboard + `RfFlat16` (with shadow bank) + `KsSplit32Pipe`/`ShiftSplit32Pipe`/`MulSplit64`/`DivSplit32`.
+* **Verified `12/12` bit-for-bit vs `psim`** (`00_smoke` CPI `6.22`, `01_alu` `5.80`, `02_shift_bit` `5.54`, `03_muldiv` `26.43`, `04_mem_modes` `7.45`, `05_branches` `6.44`, `06_imm` `5.03`, `08_regs` `4.89`, `14_long_branches` `6.96`, `16_bextr_jtbl` `6.77`, `17_halt` `5.88`, `19_cpuinfo` `6.53`).
+* **Next (Phase 2 CPI crush):** overlap `D2 || EX || WB` + fuse `d2ValidQ` dispatch + registered `wb` bypass to drop CPI toward **`~1.5–2.2`** while keeping `≤ 6–7` cells/stage.
+
 ### Full-ISA `psim`-Verified ORFS Post-P&R: `ParticleFastTile_x2_y3` (`d4w64psim`, IHP SG13G2 130 nm, `CLOCK_PERIOD=1.43`, **0 DRC!**)
 * **fmax: `491.30 MHz` (`2.04 ns`, `+50.9%` vs `ParticleDeepCore` `325.59 MHz`, `+65.3%` vs `ParticleGhzCore` `297.24 MHz`)**, WNS **`−0.61 ns`**, TNS **`−398.93 ns`**, `sram_clk` MET (`period_min = 0.00`).
 * **Area: `1,388,282 µm²` (64%, `157,673` cells)**, **Power: `528 mW`** (`447 mW` int, `81.4 mW` sw, `0.057 mW` leak), **0 DRC violations!**
