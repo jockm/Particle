@@ -374,9 +374,14 @@ class ParticleFastPipe extends Module {
     final exDstQ = Logic(name: 'exDstQ', width: 4);
     final exWritesQ = Logic(name: 'exWritesQ');
     final exIsTwoWordQ = Logic(name: 'exIsTwoWordQ');
+    final exPhaseQ = Logic(name: 'exPhaseQ', width: 2); // 0=idle, 1=exec, 2=wait
+    final rfA = rf.rDataA;
+    final rfB = rf.rDataB;
     final exRegAQ = Logic(name: 'exRegAQ', width: 32);
     final exRegBQ = Logic(name: 'exRegBQ', width: 32);
-    final exPhaseQ = Logic(name: 'exPhaseQ', width: 2); // 0=idle, 1=exec, 2=wait
+    // In EX Phase 1, read live RF FF outputs (rfA/rfB); in Phase 2, read latched exRegAQ/exRegBQ!
+    final curA = mux<Logic>(exPhaseQ.eq(Const(1, width: 2)), rfA, exRegAQ);
+    final curB = mux<Logic>(exPhaseQ.eq(Const(1, width: 2)), rfB, exRegBQ);
 
     // Execution op decode on exOpQ.
     final opQ = exOpQ;
@@ -643,11 +648,11 @@ class ParticleFastPipe extends Module {
       mux<Logic>(isCmpNegImm, imm8Neg, imm8Z),
       mux<Logic>(isCmpNegImm, imm4Neg, imm4Z),
     );
-    final aluA = mux<Logic>(isNeg, Const(0, width: 32), mux<Logic>(swapForSub, exRegBQ, exRegAQ));
+    final aluA = mux<Logic>(isNeg, Const(0, width: 32), mux<Logic>(swapForSub, curB, curA));
     final aluRawB = mux<Logic>(
       useImm4B | isSltNegI4 | isSsltNegI4 | isCmpR14,
       cmpImm,
-      mux<Logic>(isSub | isCmpAny, exRegAQ, exRegBQ),
+      mux<Logic>(isSub | isCmpAny, curA, curB),
     );
     final aluB = mux<Logic>(useSub, ~aluRawB, aluRawB);
 
@@ -657,7 +662,7 @@ class ParticleFastPipe extends Module {
       Const(4, width: 32),
       mux<Logic>(memSizeVal.eq(Const(1, width: 2)), Const(2, width: 32), Const(1, width: 32)),
     );
-    final memBase = mux<Logic>(isMemSt | isTas, exRegBQ, exRegAQ);
+    final memBase = mux<Logic>(isMemSt | isTas, curB, curA);
     final memStepB = mux<Logic>(isMemDec, ~memStep, memStep);
 
     final shiftOpVal = mux<Logic>(
@@ -673,62 +678,62 @@ class ParticleFastPipe extends Module {
         ),
       ),
     );
-    final shiftAmtVal = mux<Logic>(isShImm, [Const(0), rlQ].concat(), exRegBQ.getRange(0, 5));
-    final shiftDataVal = mux<Logic>(isShImm, exRegBQ, exRegAQ);
+    final shiftAmtVal = mux<Logic>(isShImm, [Const(0), rlQ].concat(), curB.getRange(0, 5));
+    final shiftDataVal = mux<Logic>(isShImm, curB, curA);
 
-    final mulAVal = mux<Logic>(isMulImm4, exRegBQ, exRegAQ);
-    final mulBVal = mux<Logic>(isMulImm4, imm4Z, exRegBQ);
+    final mulAVal = mux<Logic>(isMulImm4, curB, curA);
+    final mulBVal = mux<Logic>(isMulImm4, imm4Z, curB);
     final mulA33 = [mux<Logic>(isMulASigned, mulAVal[31], Const(0)), mulAVal].concat();
     final mulB33 = [mux<Logic>(isMulBSigned, mulBVal[31], Const(0)), mulBVal].concat();
 
     // Simple 1-cycle result mux.
-    final rawSimpleB = mux<Logic>(useImm4B, imm4Z, exRegBQ);
-    Logic simpleOut = exRegAQ;
+    final rawSimpleB = mux<Logic>(useImm4B, imm4Z, curB);
+    Logic simpleOut = curA;
     simpleOut = mux<Logic>(isImm4, imm4Z, simpleOut);
     simpleOut = mux<Logic>(isImm8, imm8Z, simpleOut);
     simpleOut = mux<Logic>(isNegImm4, imm4Neg, simpleOut);
     simpleOut = mux<Logic>(isNegImm8, imm8Neg, simpleOut);
     simpleOut = mux<Logic>(isLdi, hw1Q.zeroExtend(32), simpleOut);
     simpleOut = mux<Logic>(isLdis, hw1Q.signExtend(32), simpleOut);
-    simpleOut = mux<Logic>(isAnd | isAndI4, exRegAQ & rawSimpleB, simpleOut);
-    simpleOut = mux<Logic>(isOr | isOrI4, exRegAQ | rawSimpleB, simpleOut);
-    simpleOut = mux<Logic>(isXor | isXorI4, exRegAQ ^ rawSimpleB, simpleOut);
-    simpleOut = mux<Logic>(isNot, ~exRegAQ, simpleOut);
-    simpleOut = mux<Logic>(isNez, exRegAQ.or().zeroExtend(32), simpleOut);
-    simpleOut = mux<Logic>(isPush4, [exRegBQ.getRange(0, 28), rlQ].concat(), simpleOut);
-    simpleOut = mux<Logic>(isPush8, [exRegAQ.getRange(0, 24), imm8Q].concat(), simpleOut);
-    simpleOut = mux<Logic>(isSext8, exRegBQ.getRange(0, 8).signExtend(32), simpleOut);
-    simpleOut = mux<Logic>(isSext16, exRegBQ.getRange(0, 16).signExtend(32), simpleOut);
+    simpleOut = mux<Logic>(isAnd | isAndI4, curA & rawSimpleB, simpleOut);
+    simpleOut = mux<Logic>(isOr | isOrI4, curA | rawSimpleB, simpleOut);
+    simpleOut = mux<Logic>(isXor | isXorI4, curA ^ rawSimpleB, simpleOut);
+    simpleOut = mux<Logic>(isNot, ~curA, simpleOut);
+    simpleOut = mux<Logic>(isNez, curA.or().zeroExtend(32), simpleOut);
+    simpleOut = mux<Logic>(isPush4, [curB.getRange(0, 28), rlQ].concat(), simpleOut);
+    simpleOut = mux<Logic>(isPush8, [curA.getRange(0, 24), imm8Q].concat(), simpleOut);
+    simpleOut = mux<Logic>(isSext8, curB.getRange(0, 8).signExtend(32), simpleOut);
+    simpleOut = mux<Logic>(isSext16, curB.getRange(0, 16).signExtend(32), simpleOut);
     simpleOut = mux<Logic>(
       isRev32,
-      [exRegBQ.getRange(0, 8), exRegBQ.getRange(8, 16), exRegBQ.getRange(16, 24), exRegBQ.getRange(24, 32)].concat(),
+      [curB.getRange(0, 8), curB.getRange(8, 16), curB.getRange(16, 24), curB.getRange(24, 32)].concat(),
       simpleOut,
     );
     simpleOut = mux<Logic>(isJmp | isRjump, exPcQ + Const(2, width: pcWidth), simpleOut);
     simpleOut = mux<Logic>(isRjumpDisp16, exPcQ + Const(4, width: pcWidth), simpleOut);
     simpleOut = mux<Logic>(isLea, exPcQ + hw1Q.signExtend(pcWidth), simpleOut);
     // Bit ops.
-    final bitIdx = mux<Logic>(isBitImm4, [Const(0), rlQ].concat(), exRegAQ.getRange(0, 5));
+    final bitIdx = mux<Logic>(isBitImm4, [Const(0), rlQ].concat(), curA.getRange(0, 5));
     final bitMask = [for (var i = 31; i >= 0; i--) bitIdx.eq(Const(i, width: 5))].concat();
     final bitOut = mux<Logic>(
       isBget | isBgetI4,
-      (exRegBQ & bitMask).or().zeroExtend(32),
+      (curB & bitMask).or().zeroExtend(32),
       mux<Logic>(
         isBinv | isBinvI4,
-        exRegBQ ^ bitMask,
-        mux<Logic>(isBclr | isBclrI4, exRegBQ & ~bitMask, exRegBQ | bitMask),
+        curB ^ bitMask,
+        mux<Logic>(isBclr | isBclrI4, curB & ~bitMask, curB | bitMask),
       ),
     );
     simpleOut = mux<Logic>(isBitAny, bitOut, simpleOut);
     // CLZ.
     Logic clzOut = Const(32, width: 32);
     for (var i = 0; i < 32; i++) {
-      clzOut = mux<Logic>(exRegAQ[i], Const(31 - i, width: 32), clzOut);
+      clzOut = mux<Logic>(curA[i], Const(31 - i, width: 32), clzOut);
     }
     simpleOut = mux<Logic>(isClz, clzOut, simpleOut);
     // BEXTR / BEXTR.I (1-step inside simple? For Phase 1 pipeline keep clean).
-    final bxVal = mux<Logic>(isBextrImm, exRegAQ, exRegBQ);
-    final bxAux = mux<Logic>(isBextrImm, hw1Q.zeroExtend(32), exRegAQ);
+    final bxVal = mux<Logic>(isBextrImm, curA, curB);
+    final bxAux = mux<Logic>(isBextrImm, hw1Q.zeroExtend(32), curA);
     final bxPos = bxAux.getRange(0, 5);
     final bxLen = bxAux.getRange(5, 10);
     final bxSgn = bxAux[15];
@@ -772,11 +777,11 @@ class ParticleFastPipe extends Module {
     simpleOut = mux<Logic>(isCpuinfo, cpuinfoOut, simpleOut);
 
     // Branch evaluation.
-    final condVal = mux<Logic>(isCondBrI8, exRegAQ, exRegBQ);
+    final condVal = mux<Logic>(isCondBrI8, curA, curB);
     final cvZ = ~condVal.or();
     final cvN = condVal[31];
     final cvP = ~cvZ & ~cvN;
-    final cvEq = exRegAQ.eq(exRegBQ);
+    final cvEq = curA.eq(curB);
     final brCond = (isFbraZR | isBbraZR | isFbraZI4 | isBbraZI4 | isFbraZI8 | isBbraZI8 | isBraZDisp16) & cvZ |
         (isFbraNR | isBbraNR | isFbraNI4 | isBbraNI4 | isFbraNI8 | isBbraNI8 | isBraNDisp16) & cvN |
         (isFbraPR | isBbraPR | isFbraPI4 | isBbraPI4 | isFbraPI8 | isBbraPI8 | isBraPDisp16) & cvP |
@@ -788,13 +793,13 @@ class ParticleFastPipe extends Module {
       rlQ[1],
       mux<Logic>(
         rlQ[0],
-        [exRegBQ.getRange(0, pcWidth - 4), Const(0, width: 4)].concat(),
-        [exRegBQ.getRange(0, pcWidth - 3), Const(0, width: 3)].concat(),
+        [curB.getRange(0, pcWidth - 4), Const(0, width: 4)].concat(),
+        [curB.getRange(0, pcWidth - 3), Const(0, width: 3)].concat(),
       ),
       mux<Logic>(
         rlQ[0],
-        [exRegBQ.getRange(0, pcWidth - 2), Const(0, width: 2)].concat(),
-        [exRegBQ.getRange(0, pcWidth - 1), Const(0)].concat(),
+        [curB.getRange(0, pcWidth - 2), Const(0, width: 2)].concat(),
+        [curB.getRange(0, pcWidth - 1), Const(0)].concat(),
       ),
     );
     final disp16Bytes = [hw1Q.signExtend(pcWidth).getRange(0, pcWidth - 1), Const(0)].concat();
@@ -803,10 +808,10 @@ class ParticleFastPipe extends Module {
       jtblSh,
       mux<Logic>(
         isCondBrR,
-        [exRegAQ.getRange(0, pcWidth - 1), Const(0)].concat(),
+        [curA.getRange(0, pcWidth - 1), Const(0)].concat(),
         mux<Logic>(
           isRjump | isBranchReg,
-          [exRegBQ.getRange(0, pcWidth - 1), Const(0)].concat(),
+          [curB.getRange(0, pcWidth - 1), Const(0)].concat(),
           mux<Logic>(
             isDisp16Br,
             disp16Bytes,
@@ -821,7 +826,7 @@ class ParticleFastPipe extends Module {
     );
     final brTarget = mux<Logic>(
       isJmp,
-      exRegBQ,
+      curB,
       mux<Logic>(
         isJtbl,
         exPcQ + Const(2, width: pcWidth) + brOff,
@@ -830,14 +835,14 @@ class ParticleFastPipe extends Module {
     );
 
     // Compare result off KS outputs.
-    final cmpAVal = mux<Logic>(isCmpR14, exRegAQ, exRegBQ);
+    final cmpAVal = mux<Logic>(isCmpR14, curA, curB);
     final cmpBVal = mux<Logic>(
       isCmpR14,
       mux<Logic>(isCmpNegImm, imm8Neg, imm8Z),
       mux<Logic>(
         isSltI4 | isSsltI4,
         imm4Z,
-        mux<Logic>(isSltNegI4 | isSsltNegI4, imm4Neg, exRegAQ),
+        mux<Logic>(isSltNegI4 | isSsltNegI4, imm4Neg, curA),
       ),
     );
     final cmpSignedDiff = cmpAVal[31] ^ cmpBVal[31];
@@ -1038,17 +1043,13 @@ class ParticleFastPipe extends Module {
       ]),
       If(rfStageQ, then: [
         rfStageQ < Const(0),
-        d2ValidQ < Const(1),
-      ]),
-      If(d2ValidQ, then: [
-        d2ValidQ < Const(0),
-        exRegAQ < rf.rDataA,
-        exRegBQ < rf.rDataB,
         exPhaseQ < Const(1, width: 2),
       ]),
 
       // EX Phase 1: launch unit or complete 1-cycle op!
       If(exPhaseQ.eq(Const(1, width: 2)), then: [
+        exRegAQ < rfA,
+        exRegBQ < rfB,
         If(isHalt, then: [
           haltedQ < Const(1),
           retireQ < Const(1),
@@ -1080,8 +1081,8 @@ class ParticleFastPipe extends Module {
               mulBQ < mulB33,
               mulHighQ < isMulHigh,
               divStartQ < isDivAny,
-              divAQ < exRegBQ,
-              divBQ < mux<Logic>(isDivImm4, mux<Logic>(isDivSigned, rlQ.signExtend(32), imm4Z), exRegAQ),
+              divAQ < curB,
+              divBQ < mux<Logic>(isDivImm4, mux<Logic>(isDivSigned, rlQ.signExtend(32), imm4Z), curA),
               divSignedQ < isDivSigned,
               memWaitQ < (isMemAny | isTas),
               memKsCntQ < Const(0, width: 2),
@@ -1093,8 +1094,8 @@ class ParticleFastPipe extends Module {
                 dmemWeQ < isMemSt,
                 dmemWDataQ < mux<Logic>(
                   memSizeVal.eq(Const(2, width: 2)),
-                  exRegAQ,
-                  mux<Logic>(memSizeVal.eq(Const(1, width: 2)), exRegAQ.getRange(0, 16).replicate(2), exRegAQ.getRange(0, 8).replicate(4)),
+                  curA,
+                  mux<Logic>(memSizeVal.eq(Const(1, width: 2)), curA.getRange(0, 16).replicate(2), curA.getRange(0, 8).replicate(4)),
                 ),
                 dmemWMaskQ < mux<Logic>(
                   memSizeVal.eq(Const(2, width: 2)),
