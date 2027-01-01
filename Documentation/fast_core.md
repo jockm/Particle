@@ -192,6 +192,17 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **Worst setup path (`−0.05 ns`, `0.95 ns` arrival):** external input port `inWFlit[46] -> noc_router.s0VQ0` (20% `input_delay` constraint — zero internal reg-to-reg bottleneck worse than 50 ps across the entire full-ISA tile!).
 * **256-core node projection (16×16 tiles, 45 nm, full ISA, 0 DRC):** **`~31.1 mm²`** (`~5.6 × 5.6 mm` die) with 256 pipelined 2D XY mesh NoC routers and 2 MiB SRAM, `~38.9 W` peak all-active at `1.43 GHz`.
 
+### Differential ISA Equivalence vs `psim` (`fast_isa_diff_test.dart`: **12/12 = 100% PASS!**)
+* Verified bit-for-bit registers (`R1..R15`) and checked memory bytes on: `00_smoke`, `01_alu`, `02_shift_bit`, `03_muldiv`, `04_mem_modes`, `05_branches`, `06_imm`, `08_regs`, `14_long_branches`, `16_bextr_jtbl`, `17_halt`, `19_cpuinfo`.
+* Real ISA bugs caught & fixed in `ParticleFastCore`:
+  * `[7:4] = Rr`, `[3:0] = Rl` encoding swap matching `cpu_core.dart` / `pasm`.
+  * `LDI`/`LDIS` write `rlQ`; `TAS` is atomic **swap** (`ptr = rr`, `data/dst = rl`).
+  * `ldNegImm4`/`ldNegImm8` two's complement (`0 - imm`); signed `SDIV.I4`/`SMOD.I4` sign-extend `imm4`.
+  * `BEXTR` uses logical shift `>>>`, `len == 0` returns `0`, and `CLZ` counts `rl` (`rf.rDataA`).
+  * `ST (ptr++), ptr` uses fresh `ks.sum` for both data & byte-lane mask; `LD (ptr++)` skips ptr WB when `dst == ptr`.
+  * `FBRA`/`BBRA`/`RJUMP`/`disp16`/`LEA` use `PC +/- offset`; `JTBL` uses `PC + 2 + offset`; reg-cond branches use `rf.rDataA << 1` and test `rf.rDataB`.
+  * `CPUINFO` exposes `clockKhz`, `counts`, `caps0`, and configurable `tcmBytes`.
+
 ### Full-ISA ORFS Post-P&R: `ParticleFastTile_x2_y3` (`d4w64full`, Nangate45 45 nm, `CLOCK_PERIOD=0.65`, **0 DRC!**)
 * **fmax: `1,337.68 MHz` (`1.34 GHz`, `0.75 ns`)**, WNS **`−0.10 ns`**, TNS **`−3.28 ns`**, `sram_clk` MET (`period_min = 0.00`).
 * **Area: `122,769 µm²` (58%, `106,802` cells)** on `480 × 480 µm` die (**`0` DRC violations!**).
