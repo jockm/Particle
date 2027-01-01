@@ -58,6 +58,18 @@ pub type Theme {
 Theme curTheme;
 bool themeReady = false;
 bool debugOverlay = false;
+bool autoA11y = false;
+bool autoA11yActive = false;
+u32 a11yOrder = 0;
+
+// Pending UTF-8 commit text from ThinServer FB_TEXT (0x68)
+u8 extCommitBuf[128];
+u32 extCommitLen = 0;
+ExtEvent tmpExt;
+
+pub void setAutoA11y(bool on) {
+    autoA11y = on;
+}
 
 pub void useDefaultTheme() {
     curTheme.bg = rgb565(20, 24, 30);
@@ -312,7 +324,7 @@ pub void handleEvent(InputEvent e) {
     }
 }
 
-// Drains all queued FB_INPUT events into the widget state machine.
+// Drains all queued FB_INPUT and extended FB_TEXT events into widget state.
 pub void processPendingEvents() {
     InputEvent e;
     while (true) {
@@ -320,6 +332,24 @@ pub void processPendingEvents() {
         if (err != 0 || e.kind == 0) break;
         handleEvent(e);
     }
+    while (true) {
+        u32 xerr = pollExtEvent(tmpExt);
+        if (xerr != 0 || tmpExt.msgType == 0) break;
+        if (tmpExt.msgType == abi.PmFbTextMsg && tmpExt.phase == TextCommit) {
+            u32 i = 0;
+            while (i < tmpExt.text.len && tmpExt.text[i] != 0 && extCommitLen < 127) {
+                extCommitBuf[extCommitLen] = tmpExt.text[i];
+                extCommitLen = extCommitLen + 1;
+                i = i + 1;
+            }
+        }
+    }
+}
+
+void emitA11y(u32 id, u32 role, u32 flags, string name) {
+    if (!autoA11yActive) return;
+    a11yNode(id, 0, a11yOrder, role, flags, wBoxX, wBoxY, wBoxW, wBoxH, name, "", "");
+    a11yOrder = a11yOrder + 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +425,10 @@ pub void beginFrame() {
     keyCode = 0;
     keyCh = 0;
     keyMod = 0;
+    extCommitLen = 0;
+    a11yOrder = 0;
+    autoA11yActive = autoA11y && a11yAvailable();
+    if (autoA11yActive) a11yBegin();
     layDepth = 0;
     clipReset();
     u32 pad = curTheme.pad;
@@ -420,6 +454,10 @@ pub u32 endFrame() {
         if (!still) focusedId = focusList[0];
     } else {
         focusedId = 0;
+    }
+    if (autoA11yActive) {
+        a11yCommit();
+        autoA11yActive = false;
     }
     return flip();
 }
@@ -504,6 +542,7 @@ pub void heading(u32 id, string text) {
     placeWidget(measureTextWidth(text, s) + 4, h);
     drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, true, s);
     drawHLine(wBoxX, wBoxY + h - 1, wBoxW, curTheme.border);
+    emitA11y(id, RoleHeading, 0, text);
 }
 
 pub void label(u32 id, string text) {
@@ -512,6 +551,7 @@ pub void label(u32 id, string text) {
     u32 h = measureTextHeight(s) + 4;
     placeWidget(measureTextWidth(text, s) + 4, h);
     drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, true, s);
+    emitA11y(id, RoleLabel, 0, text);
 }
 
 // Formats an unsigned integer into ASCII digits and draws label + value.
@@ -596,6 +636,10 @@ pub bool buttonEx(u32 id, string text, u32 flags) {
     u32 ty = wBoxY + (wBoxH - th) / 2;
     drawText(tx, ty, text, textCol, fill, true, s);
     drawFocusAndDebug(id);
+    u32 af = A11yFocusable;
+    if (disabled) af = A11yDisabled;
+    if (focusedId == id) af = af | A11yFocused;
+    emitA11y(id, RoleButton, af, text);
     return clicked;
 }
 
@@ -646,6 +690,12 @@ pub bool toggle(u32 id, string text, bool on, u32 flags) {
     }
     drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, true, s);
     drawFocusAndDebug(id);
+    u32 af = A11yFocusable;
+    if (disabled) af = A11yDisabled;
+    if (readOnly) af = af | A11yReadOnly;
+    if (nextOn) af = af | A11yChecked;
+    if (focusedId == id) af = af | A11yFocused;
+    emitA11y(id, RoleToggle, af, text);
     return nextOn;
 }
 
@@ -692,6 +742,12 @@ pub u32 choice(u32 id, string text, u32 index, u32 selected, u32 flags) {
     }
     drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, true, s);
     drawFocusAndDebug(id);
+    u32 af = A11yFocusable;
+    if (disabled) af = A11yDisabled;
+    if (readOnly) af = af | A11yReadOnly;
+    if (outSel == index) af = af | A11ySelected;
+    if (focusedId == id) af = af | A11yFocused;
+    emitA11y(id, RoleChoice, af, text);
     return outSel;
 }
 
@@ -854,6 +910,22 @@ pub bool textInput(u32 id, u8 buf[], u32 maxLen, u32 widthPx, u32 flags) {
         }
     }
     if (slot < MaxWidgets) stCursor[slot] = cur;
+    if (interactive && focusedId == id && extCommitLen > 0) {
+        for (u32 ci : 0..extCommitLen) {
+            if (len + 1 >= buf.len || len >= maxLen) break;
+            u32 j = len;
+            while (j > cur) {
+                buf[j] = buf[j - 1];
+                j = j - 1;
+            }
+            buf[cur] = extCommitBuf[ci];
+            len = len + 1;
+            cur = cur + 1;
+            buf[len] = 0;
+        }
+        extCommitLen = 0;
+        if (slot < MaxWidgets) stCursor[slot] = cur;
+    }
 
     u32 bg = curTheme.controlBg;
     u32 borderCol = curTheme.border;
