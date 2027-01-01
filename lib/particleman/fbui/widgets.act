@@ -1,0 +1,883 @@
+// lib/particleman/fbui/widgets.act
+// Immediate-mode layout, stable-ID widgets, theme, focus, keyboard
+// navigation, and pointer capture for lib/particleman/fbui (native UI phase 4;
+// PM-768, PM-769).
+//
+// Builds directly on fbui.act's bounded RGB565 renderer with zero per-widget
+// heap allocation and zero recursion.
+
+package fbui;
+
+// Error codes returned by lastError()
+pub const u32 ErrNone = 0;
+pub const u32 ErrZeroId = 1;
+pub const u32 ErrDuplicateId = 2;
+pub const u32 ErrWidgetOverflow = 3;
+pub const u32 ErrLayoutOverflow = 4;
+pub const u32 ErrStateOverflow = 5;
+
+// Widget flags (redundant visual cues drawn as well as color)
+pub const u32 FlagNone = 0;
+pub const u32 FlagDisabled = 1;
+pub const u32 FlagReadOnly = 2;
+pub const u32 FlagInvalid = 4;
+pub const u32 FlagRequired = 8;
+
+// Layout modes
+const u32 LayoutCol = 0;
+const u32 LayoutRow = 1;
+const u32 LayoutGroup = 2;
+
+// Bounds (matching Documentation/ParticleMan/native_ui_abi.md)
+const u32 MaxWidgets = 256;
+const u32 MaxLayoutDepth = 16;
+const u32 StateTtlFrames = 8;
+
+// Theme (supports default and high-contrast, integer text scaling, spacing)
+pub type Theme {
+    pub u32 bg;
+    pub u32 panelBg;
+    pub u32 controlBg;
+    pub u32 controlHover;
+    pub u32 controlActive;
+    pub u32 fg;
+    pub u32 mutedFg;
+    pub u32 accent;
+    pub u32 accentFg;
+    pub u32 border;
+    pub u32 focusRing;
+    pub u32 danger;
+    pub u32 textScale;
+    pub u32 minControlH;
+    pub u32 pad;
+    pub u32 gap;
+    pub bool highContrast;
+    pub bool reducedMotion;
+};
+
+Theme curTheme;
+bool themeReady = false;
+bool debugOverlay = false;
+
+pub void useDefaultTheme() {
+    curTheme.bg = rgb565(20, 24, 30);
+    curTheme.panelBg = rgb565(30, 36, 46);
+    curTheme.controlBg = rgb565(46, 54, 68);
+    curTheme.controlHover = rgb565(62, 74, 92);
+    curTheme.controlActive = rgb565(78, 96, 120);
+    curTheme.fg = rgb565(235, 240, 246);
+    curTheme.mutedFg = rgb565(150, 162, 178);
+    curTheme.accent = rgb565(56, 132, 224);
+    curTheme.accentFg = rgb565(255, 255, 255);
+    curTheme.border = rgb565(92, 106, 126);
+    curTheme.focusRing = rgb565(255, 210, 64);
+    curTheme.danger = rgb565(220, 72, 72);
+    curTheme.textScale = 1;
+    curTheme.minControlH = 18;
+    curTheme.pad = 6;
+    curTheme.gap = 4;
+    curTheme.highContrast = false;
+    curTheme.reducedMotion = false;
+    themeReady = true;
+    invalidateAll();
+}
+
+pub void useHighContrastTheme() {
+    curTheme.bg = rgb565(0, 0, 0);
+    curTheme.panelBg = rgb565(0, 0, 0);
+    curTheme.controlBg = rgb565(0, 0, 0);
+    curTheme.controlHover = rgb565(40, 40, 40);
+    curTheme.controlActive = rgb565(255, 255, 255);
+    curTheme.fg = rgb565(255, 255, 255);
+    curTheme.mutedFg = rgb565(220, 220, 220);
+    curTheme.accent = rgb565(255, 255, 0);
+    curTheme.accentFg = rgb565(0, 0, 0);
+    curTheme.border = rgb565(255, 255, 255);
+    curTheme.focusRing = rgb565(0, 255, 255);
+    curTheme.danger = rgb565(255, 96, 96);
+    curTheme.textScale = 1;
+    curTheme.minControlH = 22;
+    curTheme.pad = 8;
+    curTheme.gap = 6;
+    curTheme.highContrast = true;
+    curTheme.reducedMotion = true;
+    themeReady = true;
+    invalidateAll();
+}
+
+pub void setTextScale(u32 scale) {
+    if (!themeReady) useDefaultTheme();
+    u32 s = scale;
+    if (s == 0) s = 1;
+    if (s > 4) s = 4;
+    curTheme.textScale = s;
+    u32 minH = FontCellH * s + 10;
+    if (curTheme.minControlH < minH) curTheme.minControlH = minH;
+    invalidateAll();
+}
+
+pub void setDebugOverlay(bool on) {
+    debugOverlay = on;
+    invalidateAll();
+}
+
+// ---------------------------------------------------------------------------
+// Frame state, stable IDs, focus, and input state
+// ---------------------------------------------------------------------------
+
+u32 uiFrame = 0;
+u32 uiError = 0;
+
+// Current-frame seen IDs (detect duplicates in O(n), bounded at 256)
+u32 seenId[256];
+u32 seenCount = 0;
+
+// Focusable widgets in visual order for Tab / Shift-Tab
+u32 focusList[256];
+u32 focusCount = 0;
+u32 focusedId = 0;
+
+// Pointer state
+u32 ptrX = 0;
+u32 ptrY = 0;
+bool ptrDown = false;
+bool ptrPressed = false;
+bool ptrReleased = false;
+u32 hotId = 0;
+u32 activeId = 0;
+bool closeReq = false;
+
+// One-shot keyboard state consumed by the focused widget
+u32 keyCode = 0;
+u32 keyCh = 0;
+u32 keyMod = 0;
+bool keyDown = false;
+
+// Retained per-widget interaction state (evicted after StateTtlFrames)
+u32 stId[256];
+u32 stSeen[256];
+u32 stCursor[256];
+u32 stCount = 0;
+
+// Layout stack (zero recursion)
+u32 layMode[16];
+u32 layX[16];
+u32 layY[16];
+u32 layW[16];
+u32 layCurX[16];
+u32 layCurY[16];
+u32 layRowH[16];
+u32 layDepth = 0;
+
+// Computed widget box (written by placeWidget)
+u32 wBoxX = 0;
+u32 wBoxY = 0;
+u32 wBoxW = 0;
+u32 wBoxH = 0;
+
+pub u32 lastError() { return uiError; }
+pub u32 focusedWidgetId() { return focusedId; }
+pub bool closeRequested() { return closeReq; }
+pub void clearCloseRequest() { closeReq = false; }
+
+// Registers a nonzero unique ID for the current frame.
+bool claimId(u32 id) {
+    if (id == 0) {
+        uiError = ErrZeroId;
+        return false;
+    }
+    for (u32 i : 0..seenCount) {
+        if (seenId[i] == id) {
+            uiError = ErrDuplicateId;
+            return false;
+        }
+    }
+    if (seenCount >= MaxWidgets) {
+        uiError = ErrWidgetOverflow;
+        return false;
+    }
+    seenId[seenCount] = id;
+    seenCount = seenCount + 1;
+    return true;
+}
+
+// Finds or creates retained state slot for `id`. Returns MaxWidgets on overflow.
+u32 stateSlot(u32 id) {
+    for (u32 i : 0..stCount) {
+        if (stId[i] == id) {
+            stSeen[i] = uiFrame;
+            return i;
+        }
+    }
+    if (stCount >= MaxWidgets) {
+        uiError = ErrStateOverflow;
+        return MaxWidgets;
+    }
+    u32 idx = stCount;
+    stId[idx] = id;
+    stSeen[idx] = uiFrame;
+    stCursor[idx] = 0;
+    stCount = stCount + 1;
+    return idx;
+}
+
+void pruneState() {
+    u32 out = 0;
+    for (u32 i : 0..stCount) {
+        if (uiFrame - stSeen[i] <= StateTtlFrames) {
+            if (out != i) {
+                stId[out] = stId[i];
+                stSeen[out] = stSeen[i];
+                stCursor[out] = stCursor[i];
+            }
+            out = out + 1;
+        }
+    }
+    stCount = out;
+}
+
+void registerFocusable(u32 id, bool enabled) {
+    if (!enabled) return;
+    if (focusCount < MaxWidgets) {
+        focusList[focusCount] = id;
+        focusCount = focusCount + 1;
+    }
+    if (focusedId == 0) focusedId = id;
+}
+
+void moveFocus(bool backwards) {
+    if (focusCount == 0) {
+        focusedId = 0;
+        return;
+    }
+    u32 cur = 0;
+    bool found = false;
+    for (u32 i : 0..focusCount) {
+        if (focusList[i] == focusedId) {
+            cur = i;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        focusedId = focusList[0];
+        return;
+    }
+    if (backwards) {
+        if (cur == 0) {
+            focusedId = focusList[focusCount - 1];
+        } else {
+            focusedId = focusList[cur - 1];
+        }
+    } else {
+        focusedId = focusList[(cur + 1) % focusCount];
+    }
+}
+
+bool pointInBox(u32 px, u32 py, u32 bx, u32 by, u32 bw, u32 bh) {
+    return px >= bx && px < bx + bw && py >= by && py < by + bh;
+}
+
+// Handles one decoded FB_INPUT event.
+pub void handleEvent(InputEvent e) {
+    if (e.kind == EvtClose) {
+        closeReq = true;
+        return;
+    }
+    if (e.kind == EvtPtrMove || e.kind == EvtPtrDown || e.kind == EvtPtrUp) {
+        u32 cx = e.x;
+        u32 cy = e.y;
+        if (fbWidth > 0 && cx >= fbWidth) cx = fbWidth - 1;
+        if (fbHeight > 0 && cy >= fbHeight) cy = fbHeight - 1;
+        ptrX = cx;
+        ptrY = cy;
+        if (e.kind == EvtPtrDown) {
+            if (!ptrDown) ptrPressed = true;
+            ptrDown = true;
+        } else if (e.kind == EvtPtrUp) {
+            if (ptrDown) ptrReleased = true;
+            ptrDown = false;
+        }
+        return;
+    }
+    if (e.kind == EvtKeyDown) {
+        keyCode = e.code;
+        keyCh = e.ch;
+        keyMod = e.modifiers;
+        keyDown = true;
+        if (e.code == KeyTab) {
+            moveFocus((e.modifiers & ModShift) != 0);
+            keyDown = false;
+        }
+    }
+}
+
+// Drains all queued FB_INPUT events into the widget state machine.
+pub void processPendingEvents() {
+    InputEvent e;
+    while (true) {
+        u32 err = pollEvent(e);
+        if (err != 0 || e.kind == 0) break;
+        handleEvent(e);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frame begin / end and layout scopes
+// ---------------------------------------------------------------------------
+
+void pushLayout(u32 mode, u32 x, u32 y, u32 w) {
+    if (layDepth >= MaxLayoutDepth) {
+        uiError = ErrLayoutOverflow;
+        return;
+    }
+    layMode[layDepth] = mode;
+    layX[layDepth] = x;
+    layY[layDepth] = y;
+    layW[layDepth] = w;
+    layCurX[layDepth] = x;
+    layCurY[layDepth] = y;
+    layRowH[layDepth] = 0;
+    layDepth = layDepth + 1;
+}
+
+void popLayout() {
+    if (layDepth <= 1) return;
+    u32 child = layDepth - 1;
+    u32 endY = layCurY[child] + layRowH[child];
+    layDepth = layDepth - 1;
+    u32 par = layDepth - 1;
+    if (layMode[par] == LayoutRow) {
+        layCurX[par] = layCurX[par] + layW[child] + curTheme.gap;
+        if (endY > layCurY[par] + layRowH[par]) {
+            layRowH[par] = endY - layCurY[par];
+        }
+    } else {
+        if (endY > layCurY[par]) layCurY[par] = endY + curTheme.gap;
+    }
+}
+
+// Places a widget of desired width/height into the current layout scope.
+void placeWidget(u32 wantW, u32 wantH) {
+    if (layDepth == 0) {
+        wBoxX = 0;
+        wBoxY = 0;
+        wBoxW = wantW;
+        wBoxH = wantH;
+        return;
+    }
+    u32 top = layDepth - 1;
+    u32 mode = layMode[top];
+    wBoxX = layCurX[top];
+    wBoxY = layCurY[top];
+    wBoxW = wantW;
+    wBoxH = wantH;
+    if (mode == LayoutRow) {
+        layCurX[top] = layCurX[top] + wantW + curTheme.gap;
+        if (wantH > layRowH[top]) layRowH[top] = wantH;
+    } else {
+        if (wantW == 0 || wantW > layW[top]) wBoxW = layW[top];
+        layCurY[top] = layCurY[top] + wantH + curTheme.gap;
+        layRowH[top] = 0;
+    }
+}
+
+pub void beginFrame() {
+    if (!themeReady) useDefaultTheme();
+    uiFrame = uiFrame + 1;
+    uiError = ErrNone;
+    seenCount = 0;
+    focusCount = 0;
+    hotId = 0;
+    ptrPressed = false;
+    ptrReleased = false;
+    keyDown = false;
+    keyCode = 0;
+    keyCh = 0;
+    keyMod = 0;
+    layDepth = 0;
+    clipReset();
+    u32 pad = curTheme.pad;
+    u32 availW = fbWidth;
+    if (availW > pad * 2) availW = availW - pad * 2;
+    pushLayout(LayoutCol, pad, pad, availW);
+    fillRect(0, 0, fbWidth, fbHeight, curTheme.bg);
+    processPendingEvents();
+}
+
+pub u32 endFrame() {
+    if (ptrReleased) activeId = 0;
+    pruneState();
+    // Ensure focusedId still exists in this frame
+    if (focusCount > 0) {
+        bool still = false;
+        for (u32 i : 0..focusCount) {
+            if (focusList[i] == focusedId) {
+                still = true;
+                break;
+            }
+        }
+        if (!still) focusedId = focusList[0];
+    } else {
+        focusedId = 0;
+    }
+    return flip();
+}
+
+pub void rowBegin(u32 id) {
+    if (!claimId(id)) return;
+    u32 top = layDepth - 1;
+    pushLayout(LayoutRow, layCurX[top], layCurY[top], layW[top]);
+}
+
+pub void rowEnd() {
+    popLayout();
+}
+
+pub void colBegin(u32 id) {
+    if (!claimId(id)) return;
+    u32 top = layDepth - 1;
+    pushLayout(LayoutCol, layCurX[top], layCurY[top], layW[top]);
+}
+
+pub void colEnd() {
+    popLayout();
+}
+
+pub void groupBegin(u32 id, string title) {
+    if (!claimId(id)) return;
+    u32 top = layDepth - 1;
+    u32 x = layCurX[top];
+    u32 y = layCurY[top];
+    u32 w = layW[top];
+    u32 hdrH = measureTextHeight(curTheme.textScale) + 6;
+    fillRect(x, y, w, hdrH, curTheme.panelBg);
+    strokeRect(x, y, w, hdrH, 1, curTheme.border);
+    drawText(x + curTheme.pad, y + 3, title, curTheme.fg, curTheme.panelBg, false, curTheme.textScale);
+    u32 innerW = w;
+    if (innerW > curTheme.pad * 2) innerW = innerW - curTheme.pad * 2;
+    pushLayout(LayoutGroup, x + curTheme.pad, y + hdrH + curTheme.gap, innerW);
+}
+
+pub void groupEnd() {
+    popLayout();
+}
+
+pub void spacing(u32 px) {
+    if (layDepth == 0) return;
+    u32 top = layDepth - 1;
+    if (layMode[top] == LayoutRow) {
+        layCurX[top] = layCurX[top] + px;
+    } else {
+        layCurY[top] = layCurY[top] + px;
+    }
+}
+
+pub void separator(u32 id) {
+    if (!claimId(id)) return;
+    placeWidget(0, 3);
+    drawHLine(wBoxX, wBoxY + 1, wBoxW, curTheme.border);
+}
+
+// ---------------------------------------------------------------------------
+// Visual helpers
+// ---------------------------------------------------------------------------
+
+void drawFocusAndDebug(u32 id) {
+    if (focusedId == id) {
+        strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 2, curTheme.focusRing);
+    }
+    if (debugOverlay) {
+        strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.danger);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------
+
+pub void heading(u32 id, string text) {
+    if (!claimId(id)) return;
+    u32 s = curTheme.textScale + 1;
+    if (s > 4) s = 4;
+    u32 h = measureTextHeight(s) + 4;
+    placeWidget(measureTextWidth(text, s) + 4, h);
+    drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, false, s);
+    drawHLine(wBoxX, wBoxY + h - 1, wBoxW, curTheme.border);
+}
+
+pub void label(u32 id, string text) {
+    if (!claimId(id)) return;
+    u32 s = curTheme.textScale;
+    u32 h = measureTextHeight(s) + 4;
+    placeWidget(measureTextWidth(text, s) + 4, h);
+    drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, false, s);
+}
+
+// Formats an unsigned integer into ASCII digits and draws label + value.
+pub void value(u32 id, string labelText, u32 val) {
+    if (!claimId(id)) return;
+    string digits[12];
+    u32 n = 0;
+    u32 v = val;
+    if (v == 0) {
+        digits[0] = 48;
+        n = 1;
+    } else {
+        while (v > 0 && n < 11) {
+            digits[n] = 48 + (v % 10);
+            v = v / 10;
+            n = n + 1;
+        }
+        // Reverse digits in place
+        u32 a = 0;
+        u32 b = n - 1;
+        while (a < b) {
+            u32 tmp = digits[a];
+            digits[a] = digits[b];
+            digits[b] = tmp;
+            a = a + 1;
+            b = b - 1;
+        }
+    }
+    digits[n] = 0;
+    u32 s = curTheme.textScale;
+    u32 lw = measureTextWidth(labelText, s);
+    u32 vw = n * FontCellW * s;
+    u32 h = measureTextHeight(s) + 4;
+    placeWidget(lw + vw + 12, h);
+    drawText(wBoxX, wBoxY + 2, labelText, curTheme.mutedFg, curTheme.bg, false, s);
+    drawText(wBoxX + lw + 8, wBoxY + 2, digits, curTheme.fg, curTheme.bg, false, s);
+}
+
+pub bool buttonEx(u32 id, string text, u32 flags) {
+    if (!claimId(id)) return false;
+    bool disabled = (flags & FlagDisabled) != 0;
+    registerFocusable(id, !disabled);
+    u32 s = curTheme.textScale;
+    u32 tw = measureTextWidth(text, s);
+    u32 th = measureTextHeight(s);
+    u32 w = tw + curTheme.pad * 2 + 4;
+    u32 h = th + 8;
+    if (h < curTheme.minControlH) h = curTheme.minControlH;
+    placeWidget(w, h);
+    stateSlot(id);
+
+    bool hover = !disabled && pointInBox(ptrX, ptrY, wBoxX, wBoxY, wBoxW, wBoxH);
+    bool clicked = false;
+    if (hover) {
+        hotId = id;
+        if (ptrPressed) {
+            activeId = id;
+            focusedId = id;
+        }
+    }
+    if (!disabled && activeId == id && ptrReleased && hover) {
+        clicked = true;
+    }
+    if (!disabled && focusedId == id && keyDown && (keyCode == KeyEnter || keyCh == 32)) {
+        clicked = true;
+        keyDown = false;
+    }
+
+    u32 fill = curTheme.controlBg;
+    u32 textCol = curTheme.fg;
+    if (disabled) {
+        fill = curTheme.panelBg;
+        textCol = curTheme.mutedFg;
+    } else if (activeId == id && hover) {
+        fill = curTheme.controlActive;
+    } else if (hover) {
+        fill = curTheme.controlHover;
+    }
+    fillRect(wBoxX, wBoxY, wBoxW, wBoxH, fill);
+    strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
+    u32 tx = wBoxX + (wBoxW - tw) / 2;
+    u32 ty = wBoxY + (wBoxH - th) / 2;
+    drawText(tx, ty, text, textCol, fill, false, s);
+    drawFocusAndDebug(id);
+    return clicked;
+}
+
+pub bool button(u32 id, string text) {
+    return buttonEx(id, text, FlagNone);
+}
+
+// Toggle with redundant "[X]" / "[ ]" text cue (not color alone).
+pub bool toggle(u32 id, string text, bool on, u32 flags) {
+    if (!claimId(id)) return on;
+    bool disabled = (flags & FlagDisabled) != 0;
+    bool readOnly = (flags & FlagReadOnly) != 0;
+    bool interactive = !disabled && !readOnly;
+    registerFocusable(id, !disabled);
+    u32 s = curTheme.textScale;
+    u32 boxW = measureTextWidth("[X] ", s);
+    u32 tw = measureTextWidth(text, s);
+    u32 th = measureTextHeight(s);
+    u32 h = th + 8;
+    if (h < curTheme.minControlH) h = curTheme.minControlH;
+    placeWidget(boxW + tw + curTheme.pad * 2, h);
+    stateSlot(id);
+
+    bool hover = interactive && pointInBox(ptrX, ptrY, wBoxX, wBoxY, wBoxW, wBoxH);
+    bool nextOn = on;
+    if (hover && ptrPressed) {
+        activeId = id;
+        focusedId = id;
+    }
+    if (interactive && activeId == id && ptrReleased && hover) {
+        nextOn = !on;
+    }
+    if (interactive && focusedId == id && keyDown && (keyCode == KeyEnter || keyCh == 32)) {
+        nextOn = !on;
+        keyDown = false;
+    }
+
+    u32 bg = curTheme.controlBg;
+    u32 fg = curTheme.fg;
+    if (disabled) fg = curTheme.mutedFg;
+    fillRect(wBoxX, wBoxY, wBoxW, wBoxH, bg);
+    strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
+    u32 ty = wBoxY + (wBoxH - th) / 2;
+    if (nextOn) {
+        drawText(wBoxX + curTheme.pad, ty, "[X]", curTheme.accent, bg, false, s);
+    } else {
+        drawText(wBoxX + curTheme.pad, ty, "[ ]", fg, bg, false, s);
+    }
+    drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, false, s);
+    drawFocusAndDebug(id);
+    return nextOn;
+}
+
+// Choice option with redundant "(*)" / "( )" cue.
+pub u32 choice(u32 id, string text, u32 index, u32 selected, u32 flags) {
+    if (!claimId(id)) return selected;
+    bool disabled = (flags & FlagDisabled) != 0;
+    bool readOnly = (flags & FlagReadOnly) != 0;
+    bool interactive = !disabled && !readOnly;
+    registerFocusable(id, !disabled);
+    u32 s = curTheme.textScale;
+    u32 boxW = measureTextWidth("(*) ", s);
+    u32 tw = measureTextWidth(text, s);
+    u32 th = measureTextHeight(s);
+    u32 h = th + 8;
+    if (h < curTheme.minControlH) h = curTheme.minControlH;
+    placeWidget(boxW + tw + curTheme.pad * 2, h);
+    stateSlot(id);
+
+    bool hover = interactive && pointInBox(ptrX, ptrY, wBoxX, wBoxY, wBoxW, wBoxH);
+    u32 outSel = selected;
+    if (hover && ptrPressed) {
+        activeId = id;
+        focusedId = id;
+    }
+    if (interactive && activeId == id && ptrReleased && hover) {
+        outSel = index;
+    }
+    if (interactive && focusedId == id && keyDown && (keyCode == KeyEnter || keyCh == 32)) {
+        outSel = index;
+        keyDown = false;
+    }
+
+    u32 bg = curTheme.controlBg;
+    u32 fg = curTheme.fg;
+    if (disabled) fg = curTheme.mutedFg;
+    fillRect(wBoxX, wBoxY, wBoxW, wBoxH, bg);
+    strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
+    u32 ty = wBoxY + (wBoxH - th) / 2;
+    if (outSel == index) {
+        drawText(wBoxX + curTheme.pad, ty, "(*)", curTheme.accent, bg, false, s);
+    } else {
+        drawText(wBoxX + curTheme.pad, ty, "( )", fg, bg, false, s);
+    }
+    drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, false, s);
+    drawFocusAndDebug(id);
+    return outSel;
+}
+
+// Horizontal slider with pointer drag capture and Left/Right keyboard control.
+pub u32 slider(u32 id, u32 minVal, u32 maxVal, u32 val, u32 widthPx, u32 flags) {
+    if (!claimId(id)) return val;
+    bool disabled = (flags & FlagDisabled) != 0;
+    bool readOnly = (flags & FlagReadOnly) != 0;
+    bool interactive = !disabled && !readOnly;
+    registerFocusable(id, !disabled);
+    u32 h = curTheme.minControlH;
+    u32 w = widthPx;
+    if (w < 40) w = 40;
+    placeWidget(w, h);
+    stateSlot(id);
+
+    u32 outVal = val;
+    if (outVal < minVal) outVal = minVal;
+    if (outVal > maxVal) outVal = maxVal;
+    u32 span = 0;
+    if (maxVal > minVal) span = maxVal - minVal;
+
+    bool hover = interactive && pointInBox(ptrX, ptrY, wBoxX, wBoxY, wBoxW, wBoxH);
+    if (hover && ptrPressed) {
+        activeId = id;
+        focusedId = id;
+    }
+    if (interactive && activeId == id && ptrDown && span > 0) {
+        u32 rel = 0;
+        if (ptrX > wBoxX) rel = ptrX - wBoxX;
+        if (rel > wBoxW) rel = wBoxW;
+        outVal = minVal + (rel * span) / wBoxW;
+    }
+    if (interactive && focusedId == id && keyDown && span > 0) {
+        if (keyCode == KeyLeft && outVal > minVal) {
+            outVal = outVal - 1;
+            keyDown = false;
+        } else if (keyCode == KeyRight && outVal < maxVal) {
+            outVal = outVal + 1;
+            keyDown = false;
+        }
+    }
+
+    fillRect(wBoxX, wBoxY, wBoxW, wBoxH, curTheme.panelBg);
+    strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
+    u32 trackY = wBoxY + wBoxH / 2 - 1;
+    fillRect(wBoxX + 4, trackY, wBoxW - 8, 3, curTheme.border);
+    u32 thumbX = wBoxX + 4;
+    if (span > 0) {
+        thumbX = wBoxX + 4 + ((outVal - minVal) * (wBoxW - 14)) / span;
+    }
+    u32 thumbCol = curTheme.accent;
+    if (disabled) thumbCol = curTheme.mutedFg;
+    fillRect(thumbX, wBoxY + 2, 6, wBoxH - 4, thumbCol);
+    drawFocusAndDebug(id);
+    return outVal;
+}
+
+pub void progress(u32 id, u32 minVal, u32 maxVal, u32 val, u32 widthPx) {
+    if (!claimId(id)) return;
+    u32 h = curTheme.minControlH;
+    u32 w = widthPx;
+    if (w < 40) w = 40;
+    placeWidget(w, h);
+    u32 clamped = val;
+    if (clamped < minVal) clamped = minVal;
+    if (clamped > maxVal) clamped = maxVal;
+    u32 fillW = 0;
+    if (maxVal > minVal) {
+        fillW = ((clamped - minVal) * (wBoxW - 4)) / (maxVal - minVal);
+    }
+    fillRect(wBoxX, wBoxY, wBoxW, wBoxH, curTheme.panelBg);
+    strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
+    if (fillW > 0) {
+        fillRect(wBoxX + 2, wBoxY + 2, fillW, wBoxH - 4, curTheme.accent);
+    }
+}
+
+// Single-line text input with cursor, Backspace, Left/Right/Home/End, Enter
+// submit (returns true), and Escape cancel. Honors disabled/readonly/invalid.
+pub bool textInput(u32 id, u8 buf[], u32 maxLen, u32 widthPx, u32 flags) {
+    if (!claimId(id)) return false;
+    bool disabled = (flags & FlagDisabled) != 0;
+    bool readOnly = (flags & FlagReadOnly) != 0;
+    bool invalid = (flags & FlagInvalid) != 0;
+    bool interactive = !disabled && !readOnly;
+    registerFocusable(id, !disabled);
+    u32 s = curTheme.textScale;
+    u32 th = measureTextHeight(s);
+    u32 h = th + 8;
+    if (h < curTheme.minControlH) h = curTheme.minControlH;
+    u32 w = widthPx;
+    if (w < 60) w = 60;
+    placeWidget(w, h);
+    u32 slot = stateSlot(id);
+
+    // Measure current NUL-terminated length
+    u32 len = 0;
+    while (len < buf.len && len < maxLen && buf[len] != 0) len = len + 1;
+    u32 cur = len;
+    if (slot < MaxWidgets) {
+        if (stCursor[slot] <= len) cur = stCursor[slot];
+    }
+
+    bool hover = !disabled && pointInBox(ptrX, ptrY, wBoxX, wBoxY, wBoxW, wBoxH);
+    if (hover && ptrPressed) {
+        focusedId = id;
+        activeId = id;
+    }
+
+    bool submitted = false;
+    if (interactive && focusedId == id && keyDown) {
+        if (keyCode == KeyEnter) {
+            submitted = true;
+            keyDown = false;
+        } else if (keyCode == KeyEscape) {
+            keyDown = false;
+        } else if (keyCode == KeyLeft) {
+            if (cur > 0) cur = cur - 1;
+            keyDown = false;
+        } else if (keyCode == KeyRight) {
+            if (cur < len) cur = cur + 1;
+            keyDown = false;
+        } else if (keyCode == KeyHome) {
+            cur = 0;
+            keyDown = false;
+        } else if (keyCode == KeyEnd) {
+            cur = len;
+            keyDown = false;
+        } else if (keyCode == KeyBackspace) {
+            if (cur > 0 && len > 0) {
+                for (u32 i : cur..len) {
+                    buf[i - 1] = buf[i];
+                }
+                len = len - 1;
+                cur = cur - 1;
+                buf[len] = 0;
+            }
+            keyDown = false;
+        } else if (keyCode == KeyDelete) {
+            if (cur < len) {
+                for (u32 i : cur + 1..len) {
+                    buf[i - 1] = buf[i];
+                }
+                len = len - 1;
+                buf[len] = 0;
+            }
+            keyDown = false;
+        } else if (keyCh >= 32 && keyCh <= 126 && len + 1 < buf.len && len < maxLen) {
+            u32 i = len;
+            while (i > cur) {
+                buf[i] = buf[i - 1];
+                i = i - 1;
+            }
+            buf[cur] = keyCh;
+            len = len + 1;
+            cur = cur + 1;
+            buf[len] = 0;
+            keyDown = false;
+        }
+    }
+    if (slot < MaxWidgets) stCursor[slot] = cur;
+
+    u32 bg = curTheme.controlBg;
+    u32 borderCol = curTheme.border;
+    u32 fg = curTheme.fg;
+    if (disabled) {
+        bg = curTheme.panelBg;
+        fg = curTheme.mutedFg;
+    } else if (invalid) {
+        borderCol = curTheme.danger;
+    }
+    fillRect(wBoxX, wBoxY, wBoxW, wBoxH, bg);
+    strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, borderCol);
+
+    clipPush(wBoxX + 2, wBoxY + 2, wBoxW - 4, wBoxH - 4);
+    u32 ty = wBoxY + (wBoxH - th) / 2;
+    drawText(wBoxX + curTheme.pad, ty, buf, fg, bg, false, s);
+    if (interactive && focusedId == id) {
+        u32 cx = wBoxX + curTheme.pad + cur * FontCellW * s;
+        drawVLine(cx, wBoxY + 3, wBoxH - 6, curTheme.focusRing);
+    }
+    if (invalid) {
+        drawText(wBoxX + wBoxW - FontCellW * s * 3 - 4, ty, "[!]", curTheme.danger, bg, false, s);
+    }
+    clipPop();
+    drawFocusAndDebug(id);
+    return submitted;
+}
