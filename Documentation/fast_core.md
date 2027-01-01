@@ -183,3 +183,11 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 ### Full Particle ISA Complete (`Batch A + Batch B`, **9/9** `fast_*` tests PASS in 3 s)
 * **Batch A (`fast_core_isa2_test.dart`):** `PUSH4`/`PUSH8`, `LEA`, all 24 pre/post inc/dec memory modes (`memPtrWbQ` 2nd WB cycle), `BEXTR`/`BEXTR.I` (+sign-extend), `CLZ`, `JTBL`, `BRANCH`, `RJUMP.D16`, `BEQ.D16`/`BNE.D16`/`BRA*Disp16`, `FBRA*/BBRA* Imm4/Imm8`, `sltNegImm4`/`sltR14*`/`sslt*`, fixed `JMP` link & PC-relative `RJUMP`.
 * **Batch B (`fast_core_sys_test.dart`):** `EI`/`DI`/`WAIT`/`RETI`/`TRAP R`/`TRAP imm4` (pure-FF `ieQ`/`epcQ`/`waitingQ`/`mboxPendQ`), `CPUINFO`, atomic `TAS`, `XCHG`/`XCHG.ALL`/`XCHG.MOST` (optional shadow bank inside `RfFlat16`, zero read-path depth added), and `FIFO.R`/`FIFO.W`/`FIFO.TRYR`/`FIFO.TRYW`/`FIFO.STAT`/`MBOX`/`MBOX.R` pure-FF handshake ports.
+* **Timing cleanups:** split `BEXTR` across `EXEC -> WAIT_EX`, replaced `JTBL` barrel shift with 4:1 mux, routed `LEA` through `brAdd`, and pre-registered `brOffSelQ`/`brBackDecQ` in `DECODE`.
+
+### Full-ISA ORFS Post-P&R: `ParticleFastTile_x2_y3` (`d4w64full`, Nangate45 45 nm, `CLOCK_PERIOD=0.65`, **0 DRC!**)
+* **fmax: `1,337.68 MHz` (`1.34 GHz`, `0.75 ns`)**, WNS **`−0.10 ns`**, TNS **`−3.28 ns`**, `sram_clk` MET (`period_min = 0.00`).
+* **Area: `122,769 µm²` (58%, `106,802` cells)** on `480 × 480 µm` die (**`0` DRC violations!**).
+* **Power: `151 mW`** (`115 mW` internal, `32.8 mW` switching, `3.51 mW` leakage).
+* **Worst setup path (`−0.10 ns`, `0.98 ns` arrival):** `fast_top/particle_fast_core/memSizeQ[2] -> memPtrNextQ[30]` (32-bit ripple-carry `regAQ +/- memStep`). Zero `opQ`, `brBQ`, `LEA`, `JTBL`, `BEXTR`, `L0Icache2s`, `div_split32`, `mul_split64`, `MeshRouterXY`, `sramDiv`, `XCHG*`, `FIFO`, `MBOX`, or trap paths!
+* **256-core node projection (16×16 tiles, 45 nm, full ISA):** **`~31.4 mm²`** (`~5.6 × 5.6 mm` die), `~38.7 W` peak all-active at `1.34 GHz`.
