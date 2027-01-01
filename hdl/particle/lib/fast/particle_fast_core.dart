@@ -609,12 +609,26 @@ class ParticleFastCore extends Module {
         isLdi | isLdis |
         isAnd | isAndI4 | isOr | isOrI4 | isXor | isXorI4 | isNot | isNez;
 
-    // Registered branch target: pure FF brBQ (no xor2 in front of KS Half1!).
+    // Registered branch target: pure FF brBQ (no xor2 or opQ in front of KS Half1!).
+    // JTBL shifts only by 0, 1, 2, or 3 (a tiny 4:1 mux, NOT a 32-bit barrel shift!).
+    final jtblShift = mux<Logic>(
+      rlQ[1],
+      mux<Logic>(
+        rlQ[0],
+        [rf.rDataA.getRange(0, pcWidth - 4), Const(0, width: 4)].concat(),
+        [rf.rDataA.getRange(0, pcWidth - 3), Const(0, width: 3)].concat(),
+      ),
+      mux<Logic>(
+        rlQ[0],
+        [rf.rDataA.getRange(0, pcWidth - 2), Const(0, width: 2)].concat(),
+        [rf.rDataA.getRange(0, pcWidth - 1), Const(0)].concat(),
+      ),
+    );
     final disp16Hw = hw1Q.signExtend(pcWidth);
     final disp16Bytes = [disp16Hw.getRange(0, pcWidth - 1), Const(0)].concat();
     final brOff = mux<Logic>(
       isJtbl,
-      (((rf.rDataA << rlQ.getRange(0, 2).zeroExtend(32)) << Const(1, width: 32)) + Const(2, width: 32)).getRange(0, pcWidth),
+      jtblShift + Const(2, width: pcWidth),
       mux<Logic>(
         isRjump | isBranchReg,
         [rf.rDataB.getRange(0, pcWidth - 1), Const(0)].concat(),
@@ -697,18 +711,28 @@ class ParticleFastCore extends Module {
     final push4Val = [miscValQ.getRange(0, 28), imm4ZQ.getRange(0, 4)].concat();
     final push8Val = [miscValQ.getRange(0, 24), imm8ZQ.getRange(0, 8)].concat();
     final leaVal = pcQ + hw1Q.signExtend(pcWidth);
-    // BEXTR / BEXTR.I: pos = aux[4:0], len = aux[9:5], sgn = aux[15].
+    // BEXTR / BEXTR.I split across EXEC -> WAIT_EX (zero extra cycles!):
+    //   Stage 1 (EXEC): shift right by pos, compute len mask & top-bit index.
+    //   Stage 2 (WAIT_EX): apply mask & optional sign-extend into miscResQ.
+    final bxShiftedQ = Logic(name: 'bxShiftedQ', width: 32);
+    final bxMaskQ = Logic(name: 'bxMaskQ', width: 32);
+    final bxFullQ = Logic(name: 'bxFullQ');
+    final bxSgnQ = Logic(name: 'bxSgnQ');
+    final bxTopIdxQ = Logic(name: 'bxTopIdxQ', width: 5);
+    final isBextrQ = Logic(name: 'isBextrQ');
+
     final bxPos = miscAuxQ.getRange(0, 5);
     final bxLen = miscAuxQ.getRange(5, 10);
     final bxSgn = miscAuxQ[15];
     final bxShifted = miscValQ >> bxPos;
     final bxMask = (Const(1, width: 32) << bxLen) - Const(1, width: 32);
     final bxFull = bxLen.eq(Const(0, width: 5));
-    final bxMasked = mux<Logic>(bxFull, bxShifted, bxShifted & bxMask);
     final bxTopIdx = mux<Logic>(bxFull, Const(31, width: 5), bxLen - Const(1, width: 5));
-    final bxSignBit = (bxShifted >> bxTopIdx)[0];
-    final bxNegFill = mux<Logic>(bxFull, Const(0, width: 32), ~bxMask);
-    final bextrVal = mux<Logic>(bxSgn & bxSignBit, bxMasked | bxNegFill, bxMasked);
+    // Stage 2 (runs in WAIT_EX on pure FFs!).
+    final bxMasked = mux<Logic>(bxFullQ, bxShiftedQ, bxShiftedQ & bxMaskQ);
+    final bxSignBit = (bxShiftedQ >> bxTopIdxQ)[0];
+    final bxNegFill = mux<Logic>(bxFullQ, Const(0, width: 32), ~bxMaskQ);
+    final bextrStage2 = mux<Logic>(bxSgnQ & bxSignBit, bxMasked | bxNegFill, bxMasked);
     // CLZ (32-bit leading zero count).
     Logic clzVal = Const(32, width: 32);
     for (var i = 0; i < 32; i++) {
@@ -723,7 +747,6 @@ class ParticleFastCore extends Module {
     miscOut = mux<Logic>(miscSelQ.eq(Const(6, width: 4)), push4Val, miscOut);
     miscOut = mux<Logic>(miscSelQ.eq(Const(7, width: 4)), push8Val, miscOut);
     miscOut = mux<Logic>(miscSelQ.eq(Const(8, width: 4)), leaVal, miscOut);
-    miscOut = mux<Logic>(miscSelQ.eq(Const(9, width: 4)), bextrVal, miscOut);
     miscOut = mux<Logic>(miscSelQ.eq(Const(10, width: 4)), clzVal, miscOut);
     Logic miscSelNext = Const(0, width: 4);
     miscSelNext = mux<Logic>(isSext16, Const(1, width: 4), miscSelNext);
@@ -914,6 +937,12 @@ class ParticleFastCore extends Module {
       miscValQ: Const(0, width: 32),
       miscAuxQ: Const(0, width: 32),
       miscSelQ: Const(0, width: 4),
+      bxShiftedQ: Const(0, width: 32),
+      bxMaskQ: Const(0, width: 32),
+      bxFullQ: Const(0),
+      bxSgnQ: Const(0),
+      bxTopIdxQ: Const(0, width: 5),
+      isBextrQ: Const(0),
       bitIdxQ: Const(0, width: 5),
       bitOpQ: Const(0, width: 2),
       cmpSignedDiffQ: Const(0),
@@ -1047,6 +1076,7 @@ class ParticleFastCore extends Module {
             ),
             miscAuxQ < mux<Logic>(isBextrImm, hw1Q.zeroExtend(32), rf.rDataB),
             miscSelQ < miscSelNext,
+            isBextrQ < (isBextr | isBextrImm),
             bitIdxQ < mux<Logic>(isBitImm4, [Const(0), rlQ].concat(), rf.rDataB.getRange(0, 5)),
             bitOpQ < bitOpNext,
             cmpSignedDiffQ < (
@@ -1133,6 +1163,11 @@ class ParticleFastCore extends Module {
             cinQ < execCin,
             resQ < simpleRes,
             miscResQ < miscOut,
+            bxShiftedQ < bxShifted,
+            bxMaskQ < bxMask,
+            bxFullQ < bxFull,
+            bxSgnQ < bxSgn,
+            bxTopIdxQ < bxTopIdx,
             nextPcQ < mux<Logic>(isJmpAbsQ, regBQ, mux<Logic>(isTwoWordQ, pcPlus4, pcPlus2)),
             mulWaitQ < isMulQ,
             divWaitQ < isDivQ,
@@ -1225,6 +1260,9 @@ class ParticleFastCore extends Module {
                       waitExQ < Const(0),
                       stateQ < Const(7, width: 3),
                     ], orElse: [
+                      If(isBextrQ, then: [
+                        miscResQ < bextrStage2,
+                      ]),
                       waitExQ < Const(1),
                     ]),
                   ]),
