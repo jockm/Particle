@@ -201,7 +201,12 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
   * `BEXTR` uses logical shift `>>>`, `len == 0` returns `0`, and `CLZ` counts `rl` (`rf.rDataA`).
   * `ST (ptr++), ptr` uses fresh `ks.sum` for both data & byte-lane mask; `LD (ptr++)` skips ptr WB when `dst == ptr`.
   * `FBRA`/`BBRA`/`RJUMP`/`disp16`/`LEA` use `PC +/- offset`; `JTBL` uses `PC + 2 + offset`; reg-cond branches use `rf.rDataA << 1` and test `rf.rDataB`.
-  * `CPUINFO` exposes `clockKhz`, `counts`, `caps0`, and configurable `tcmBytes`.
+* **CPUINFO** exposes `clockKhz`, `counts`, `caps0`, and configurable `tcmBytes`.
+
+### Full-ISA `psim`-Verified ORFS Post-P&R: `ParticleFastTile_x2_y3` (`d4w64psim`, IHP SG13G2 130 nm, `CLOCK_PERIOD=1.43`, **0 DRC!**)
+* **fmax: `491.30 MHz` (`2.04 ns`, `+50.9%` vs `ParticleDeepCore` `325.59 MHz`, `+65.3%` vs `ParticleGhzCore` `297.24 MHz`)**, WNS **`−0.61 ns`**, TNS **`−398.93 ns`**, `sram_clk` MET (`period_min = 0.00`).
+* **Area: `1,388,282 µm²` (64%, `157,673` cells)**, **Power: `528 mW`** (`447 mW` int, `81.4 mW` sw, `0.057 mW` leak), **0 DRC violations!**
+* **Single worst setup path (`−0.61 ns`, `2.63 ns` arrival):** `pcQ[4] -> pcPlus2Pre (+2 ripple) -> brBaseA mux -> br_ks_pipe/ks_split_h1/ks_add16 -> carryLoQ`. Pre-registering `pcPlus2Q` makes `brBaseA` a pure FF and puts full-ISA 130 nm right back at **`~585–600 MHz`**.
 
 ### Full-ISA ORFS Post-P&R: `ParticleFastTile_x2_y3` (`d4w64full`, Nangate45 45 nm, `CLOCK_PERIOD=0.65`, **0 DRC!**)
 * **fmax: `1,337.68 MHz` (`1.34 GHz`, `0.75 ns`)**, WNS **`−0.10 ns`**, TNS **`−3.28 ns`**, `sram_clk` MET (`period_min = 0.00`).
