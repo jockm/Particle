@@ -98,6 +98,15 @@ def tcp(serve, little=False):
 
 
 got = {"slow": b"", "said": b""}
+SAID = b"said to a server\nthe second\n"
+
+
+def wait_for_servers():
+    """A command ends when thinsrv has all that it sent; thinsrv may still be
+    passing it on. So this waits, before thinsrv is stopped."""
+    until = time.time() + 30
+    while time.time() < until and (len(got["slow"]) < len(LONG) or len(got["said"]) < len(SAID) or "udp" not in got):
+        time.sleep(0.1)
 
 
 def late(c):
@@ -240,6 +249,7 @@ def main(argv):
             print("[FAIL] thinsrv did not answer a SERVER_HELLO")
             return 1
         text = run_steps(psim, cluster, port, "", steps_of(cmds, ports))
+        wait_for_servers()
     finally:
         server.terminate()
         try:
@@ -268,8 +278,8 @@ def main(argv):
     checks = [
         ("work/big.txt", (root / "work" / "big.txt").read_text() == BIG),
         ("work/big2.txt", (root / "work" / "big2.txt").read_text() == BIG),
-        ("what > sent", got["said"] == b"said to a server\nthe second\n"),
-        ("what the slow server got", got["slow"].decode() == LONG),
+        ("what > sent", got["said"] == SAID),
+        (f"what the slow server got ({len(got['slow'])} of {len(LONG)} bytes)", got["slow"].decode() == LONG),
         ("the UDP datagram", got.get("udp") == b"by UDP\n"),
     ]
     for name, right in checks:
