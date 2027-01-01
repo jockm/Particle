@@ -753,10 +753,23 @@ String compileLlvm(List<String> sources,
       boundsCheck: options.boundsCheck,
       referenceCheck: options.referenceCheck,
       debugInfo: debugInfo,
+      isLibrary: options.type == 'library',
       predefinedConstants: predefined);
   notes?.addAll(loadNotes(mergedAst));
   try {
     final text = gen.generate(mergedAst);
+    final ownPackage = options.type == 'library' && sources.isNotEmpty
+        ? _packageIn(mergedAst, p.dirname(p.realPath(sources.first)))
+        : null;
+    if (ownPackage != null && options.type == 'library') {
+      final path = p.join(ownPackage.folder, '${ownPackage.name}$interfaceSuffix');
+      final iface = libraryInterface(ownPackage.name, const (1, 0), [
+        for (final s in sources)
+          if (!s.endsWith(interfaceSuffix)) p.realPath(s)
+      ]);
+      final file = File(path);
+      if (!file.existsSync() || file.readAsStringSync() != iface) file.writeAsStringSync(iface);
+    }
     if (mergedAst.cFiles.isEmpty) return text;
     // For the program that links it: the first line, then the C files
     final first = text.indexOf('\n') + 1;

@@ -187,6 +187,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **Phase 8 documents' check (PM-761; 1 Jan 2027):** updated `road_to_action_tools.md` status line, `ParticleMan/programs.md` (`debug`), `particle_simulator_documentation.md` (Action `psim`), and moved `ACTIVE.md` to Phase 9.
 - **AT 9.1 - `lib/tools/build` and Action `pbuild` (1 Jan 2027):** ported today's bash `pbuild` flags, checks, quiet/verbose runner, and CSP network builds to `lib/tools/build` and `apps/action_tools/pbuild`, preferring `build/action_tools/` over `build/tools/` (AT-791 to AT-793).
   Key results: `test-port-pbuild` PASS on the Mac; compiles cleanly for ParticleMan.
+- **AT 9.2 - `action.json` builds in `lib/tools/build` (1 Jan 2027):** added `project.act` and `project_test.act` implementing `build`, `configs`, `tasks`, and `targets` (AT-777, AT-778) with validation, cycle detection, merge precedence, and shell task runners.
+  Key results: 5/5 tests PASS on both `llvm` and `particle`; `test-port-pbuild` PASS.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

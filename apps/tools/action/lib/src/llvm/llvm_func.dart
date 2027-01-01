@@ -253,6 +253,62 @@ extension _LlvmFunctions on LlvmGen {
     _declare('declare ${_cType(f.retType, f.retPtr)} @${f.name}(${params.join(', ')})');
   }
 
+  /// Declares an exported function from a dynamic library imported with
+  /// `import "path" dynamic;`.
+  void _declareDynamic(FuncDeclNode f) {
+    final ret = _retType(f.retType, f.retPtr);
+    final sigParams = <String>[];
+    for (final p in f.params) {
+      final cleanPt = cleanName(p.type);
+      final isRef = (structs.containsKey(cleanPt) && !p.isPtr) || p.isOpenArr;
+      if (p.isOpenArr) {
+        sigParams.add('ptr');
+        for (var k = 0; k < p.openRank; k++) {
+          sigParams.add('i32');
+        }
+      } else {
+        sigParams.add(isRef ? 'ptr' : _regTy(p.type, p.isPtr));
+      }
+    }
+    _declare('declare $ret ${_fnName(f.name)}(${sigParams.join(', ')})');
+  }
+
+  /// Emits the one-time start guard (AT-733) and unload destructor (AT-734)
+  /// for a dynamic library built with action_llvm.
+  void _genLibraryStartEnd() {
+    _declare('declare i32 @atexit(ptr)');
+    _globalIr.add('@"act.lib.started" = internal global i1 false');
+    _globalIr.add(
+        '@llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"act.lib.end_once", ptr null }]');
+    _funcIr.addAll([
+      'define internal void @"act.lib.start_once"() #0 {',
+      'entry:',
+      '  %done = load i1, ptr @"act.lib.started"',
+      '  br i1 %done, label %ret, label %run',
+      'run:',
+      '  store i1 true, ptr @"act.lib.started"',
+      '  %ax = call i32 @atexit(ptr @"act.lib.end_once")',
+      '  call void ${_fnName(_startFunc)}()',
+      '  br label %ret',
+      'ret:',
+      '  ret void',
+      '}',
+      '',
+      'define internal void @"act.lib.end_once"() #0 {',
+      'entry:',
+      '  %done = load i1, ptr @"act.lib.started"',
+      '  br i1 %done, label %run, label %ret',
+      'run:',
+      '  store i1 false, ptr @"act.lib.started"',
+      '  call void ${_fnName(_endFunc)}()',
+      '  br label %ret',
+      'ret:',
+      '  ret void',
+      '}',
+      '',
+    ]);
+  }
+
   // --------------------------------------------------------- functions
 
   /// The LLVM result type of a function returning [retType].
@@ -377,13 +433,16 @@ extension _LlvmFunctions on LlvmGen {
     }
     if (!_terminated) _terminator(_defaultReturn());
 
-    final linkage = isMain ? '' : 'internal ';
+    final linkage = (isMain || (isLibrary && func.isPub)) ? '' : 'internal ';
     final attrs = func.isInline ? '#1' : '#0';
     final dbg = _subprogram != null ? ' !dbg !$_subprogram' : '';
     _funcIr.add('; Function: ${_displayName(func)}');
     _funcIr.add('define $linkage$ret ${_fnName(func.name)}(${sigParams.join(', ')}) $attrs$dbg {');
     _funcIr.add('entry:');
     _funcIr.addAll(_allocas);
+    if (isLibrary && func.isPub && _hasStartCode) {
+      _funcIr.add('  call void @"act.lib.start_once"()');
+    }
     _funcIr.addAll(_body);
     _funcIr.add('}');
     _funcIr.add('');

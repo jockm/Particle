@@ -187,7 +187,7 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
 
   final valueOpts = {
     if (!llvm) '--stack-top': 'stack',
-    if (!llvm) '--type': 'type',
+    '--type': 'type',
     if (!llvm) '--core': 'core',
     if (!llvm) '--cluster': 'cluster',
     if (!llvm) '--process': 'process',
@@ -307,6 +307,9 @@ CliArgs parseArgs(List<String> argv, {bool llvm = false}) {
   }
   if (a.sources.isEmpty) {
     throw UsageError('the following arguments are required: sources');
+  }
+  if (llvm && a.type != null && a.type != 'library') {
+    throw UsageError('argument --type: action_llvm supports only --type library');
   }
   if (a.type != null && a.type != 'bare' && a.stackTop != null) {
     throw UsageError('argument --stack-top: not allowed with --type ${a.type} '
