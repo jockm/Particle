@@ -1,4 +1,4 @@
-# C cross-compiler toolchain targets (Documentation/road_to_cross_compiling.md).
+# C cross-compiler toolchain targets (Documentation/Archived/road_to_cross_compiling.md).
 # Included from the Makefile by one -include line, so this worktree stays
 # isolated from ongoing particleman work.
 
