@@ -39,6 +39,15 @@ class ParticleFastCore extends Module {
   Logic get dbgWbEn => output('dbgWbEn');
   Logic get dbgWbAddr => output('dbgWbAddr');
   Logic get dbgWbData => output('dbgWbData');
+  // Pure-FF FIFO / MBOX / NoC bridge ports.
+  Logic get fifoWrEn => output('fifoWrEn');
+  Logic get fifoWrChan => output('fifoWrChan');
+  Logic get fifoWrData => output('fifoWrData');
+  Logic get fifoRdEn => output('fifoRdEn');
+  Logic get fifoRdChan => output('fifoRdChan');
+  Logic get mboxStrobeOut => output('mboxStrobeOut');
+  Logic get mboxTargetOut => output('mboxTargetOut');
+  Logic get mboxVecOut => output('mboxVecOut');
 
   ParticleFastCore({
     required Logic clk,
@@ -47,9 +56,19 @@ class ParticleFastCore extends Module {
     required Logic imemValid,
     Logic? dmemRData, // 32-bit word data return (optional for fetch-only tests)
     Logic? dmemValid,
+    Logic? fifoRdData,
+    Logic? fifoEmpty,
+    Logic? fifoFull,
+    Logic? fifoStatus,
+    Logic? mboxInValid,
+    Logic? mboxInVec,
     this.pcWidth = 32,
     this.imemAddrWidth = 10,
     this.dmemAddrWidth = 10,
+    this.coreId = 0,
+    this.trapBase = 0,
+    this.trapStrideBytes = 4,
+    this.enableShadowBank = true,
     super.name = 'particle_fast_core',
   }) : super(definitionName: 'ParticleFastCore') {
     clk = addInput('clk', clk);
@@ -58,6 +77,12 @@ class ParticleFastCore extends Module {
     imemValid = addInput('imemValid', imemValid);
     final dRData = addInput('dmemRData', dmemRData ?? Const(0, width: 32), width: 32);
     final dValid = addInput('dmemValid', dmemValid ?? Const(1));
+    final fRdData = addInput('fifoRdData', fifoRdData ?? Const(0, width: 32), width: 32);
+    final fEmpty = addInput('fifoEmpty', fifoEmpty ?? Const(0));
+    final fFull = addInput('fifoFull', fifoFull ?? Const(0));
+    final fStatus = addInput('fifoStatus', fifoStatus ?? Const(0, width: 32), width: 32);
+    final mInValid = addInput('mboxInValid', mboxInValid ?? Const(0));
+    final mInVec = addInput('mboxInVec', mboxInVec ?? Const(0, width: 4), width: 4);
 
     // Architectural & pipeline state (simple deterministic FSM-pipelined
     // issue for the vertical slice: one instruction in flight per issue,
@@ -116,7 +141,29 @@ class ParticleFastCore extends Module {
     final useR14RsA = isPush8Pre | isSltR14Pre | isBrImm8CondPre;
     final rfRsA = mux<Logic>(useR14RsA, Const(14, width: 4), rlQ);
 
-    // Flat one-hot 16x32 RF (R0 hardwired to 0).
+    // System, trap, FIFO/MBOX, and shadow-bank state (pure FFs).
+    final ieQ = Logic(name: 'ieQ');
+    final epcQ = Logic(name: 'epcQ', width: pcWidth);
+    final waitingQ = Logic(name: 'waitingQ');
+    final xchgEnQ = Logic(name: 'xchgEnQ');
+    final xchgAllQ = Logic(name: 'xchgAllQ');
+    final xchgMostQ = Logic(name: 'xchgMostQ');
+    final xchgIdxQ = Logic(name: 'xchgIdxQ', width: 4);
+    final fifoWrEnQ = Logic(name: 'fifoWrEnQ');
+    final fifoWrChanQ = Logic(name: 'fifoWrChanQ', width: 2);
+    final fifoWrDataQ = Logic(name: 'fifoWrDataQ', width: 32);
+    final fifoRdEnQ = Logic(name: 'fifoRdEnQ');
+    final fifoRdChanQ = Logic(name: 'fifoRdChanQ', width: 2);
+    final mboxStrobeQ = Logic(name: 'mboxStrobeQ');
+    final mboxTargetQ = Logic(name: 'mboxTargetQ', width: 8);
+    final mboxVecQ = Logic(name: 'mboxVecQ', width: 4);
+    final mboxPendQ = Logic(name: 'mboxPendQ');
+    final mboxPendVecQ = Logic(name: 'mboxPendVecQ', width: 4);
+    final tryrWb2Q = Logic(name: 'tryrWb2Q');
+    final tryrHitQ = Logic(name: 'tryrHitQ');
+    final sysWaitQ = Logic(name: 'sysWaitQ');
+
+    // Flat one-hot 16x32 RF (R0 hardwired to 0, optional shadow bank).
     final rf = RfFlat16(
       clk: clk,
       reset: reset,
@@ -125,6 +172,11 @@ class ParticleFastCore extends Module {
       wrEn: wbEnQ,
       wrAddr: wbAddrQ,
       wrData: wbDataQ,
+      enableShadowBank: enableShadowBank,
+      xchgEn: xchgEnQ,
+      xchgAllEn: xchgAllQ,
+      xchgMostEn: xchgMostQ,
+      xchgRegIdx: xchgIdxQ,
     );
 
     // Operation decode (tiny registered checks on opQ).
@@ -299,6 +351,26 @@ class ParticleFastCore extends Module {
     final isMiscUnary = isSext8 | isSext16 | isRev32 | isBitAny | isLinkOp |
         isPush4 | isPush8 | isLea | isBextr | isBextrImm | isClz;
     final isHalt = opQ.eq(Const(ParticleOpcodes.haltOp, width: 8));
+    final isEi = opQ.eq(Const(ParticleOpcodes.ei, width: 8));
+    final isDi = opQ.eq(Const(ParticleOpcodes.di, width: 8));
+    final isWait = opQ.eq(Const(ParticleOpcodes.waitOp, width: 8));
+    final isReti = opQ.eq(Const(ParticleOpcodes.reti, width: 8));
+    final isTrapR = opQ.eq(Const(ParticleOpcodes.trapR, width: 8));
+    final isTrapI4 = opQ.eq(Const(ParticleOpcodes.trapImm4, width: 8));
+    final isTrapAny = isTrapR | isTrapI4;
+    final isCpuinfo = opQ.eq(Const(ParticleOpcodes.cpuinfo, width: 8));
+    final isTas = opQ.eq(Const(ParticleOpcodes.tas, width: 8));
+    final isXchg = opQ.eq(Const(ParticleOpcodes.xchg, width: 8));
+    final isXchgAll = opQ.eq(Const(ParticleOpcodes.xchgAll, width: 8));
+    final isXchgMost = opQ.eq(Const(ParticleOpcodes.xchgMost, width: 8));
+    final isFifoR = opQ.eq(Const(ParticleOpcodes.fifoR, width: 8));
+    final isFifoW = opQ.eq(Const(ParticleOpcodes.fifoW, width: 8));
+    final isFifoStat = opQ.eq(Const(ParticleOpcodes.fifoStat, width: 8));
+    final isFifoTryR = opQ.eq(Const(ParticleOpcodes.fifoTryR, width: 8));
+    final isFifoTryW = opQ.eq(Const(ParticleOpcodes.fifoTryW, width: 8));
+    final isMbox = opQ.eq(Const(ParticleOpcodes.mbox, width: 8));
+    final isMboxR = opQ.eq(Const(ParticleOpcodes.mboxR, width: 8));
+    final isMboxAny = isMbox | isMboxR;
 
     final imm4Z = rlQ.zeroExtend(32);
     final imm8Z = imm8Q.zeroExtend(32);
@@ -359,6 +431,24 @@ class ParticleFastCore extends Module {
     final isMemQ = Logic(name: 'isMemQ');
     final isMemLdQ = Logic(name: 'isMemLdQ');
     final isMemStQ = Logic(name: 'isMemStQ');
+    final isTasQ = Logic(name: 'isTasQ');
+    final isEiQ = Logic(name: 'isEiQ');
+    final isDiQ = Logic(name: 'isDiQ');
+    final isWaitQ = Logic(name: 'isWaitQ');
+    final isRetiQ = Logic(name: 'isRetiQ');
+    final isTrapQ = Logic(name: 'isTrapQ');
+    final trapVecQ = Logic(name: 'trapVecQ', width: 4);
+    final isFifoRQ = Logic(name: 'isFifoRQ');
+    final isFifoWQ = Logic(name: 'isFifoWQ');
+    final isFifoTryRQ = Logic(name: 'isFifoTryRQ');
+    final isFifoTryWQ = Logic(name: 'isFifoTryWQ');
+    final isFifoStatQ = Logic(name: 'isFifoStatQ');
+    final isMboxQ = Logic(name: 'isMboxQ');
+    final isCpuinfoQ = Logic(name: 'isCpuinfoQ');
+    final cpuinfoResQ = Logic(name: 'cpuinfoResQ', width: 32);
+    final isXchgOpQ = Logic(name: 'isXchgOpQ');
+    final isXchgAllOpQ = Logic(name: 'isXchgAllOpQ');
+    final isXchgMostOpQ = Logic(name: 'isXchgMostOpQ');
     final isMemPreQ = Logic(name: 'isMemPreQ');
     final isMemDecQ = Logic(name: 'isMemDecQ');
     final isMemModPtrQ = Logic(name: 'isMemModPtrQ');
@@ -651,13 +741,34 @@ class ParticleFastCore extends Module {
     bitOpNext = mux<Logic>(isBinv | isBinvI4, Const(2, width: 2), bitOpNext);
     bitOpNext = mux<Logic>(isBget | isBgetI4, Const(3, width: 2), bitOpNext);
 
-    // Write destination register: R14 for imm8/negImm8/push8/sltR14*,
+    // CPUINFO Rr, Imm4 constant lookup.
+    final cpuinfoVal = mux<Logic>(
+      rlQ.eq(Const(ParticleCpuInfo.id, width: 4)),
+      Const(ParticleCpuInfo.idValue, width: 32),
+      mux<Logic>(
+        rlQ.eq(Const(ParticleCpuInfo.version, width: 4)),
+        Const(ParticleCpuInfo.versionValue, width: 32),
+        mux<Logic>(
+          rlQ.eq(Const(ParticleCpuInfo.coreId, width: 4)),
+          Const(coreId, width: 32),
+          mux<Logic>(
+            rlQ.eq(Const(ParticleCpuInfo.tcmBytes, width: 4)),
+            Const(4096, width: 32),
+            Const(0, width: 32),
+          ),
+        ),
+      ),
+    );
+    final trapTarget = Const(trapBase, width: pcWidth) +
+        (trapVecQ.zeroExtend(pcWidth) * Const(trapStrideBytes, width: pcWidth));
+
+    // Write destination register: R14 for imm8/negImm8/push8/sltR14*/fifoTryW,
     // rlQ for link/LEA, else rrQ.
     final dstReg = mux<Logic>(
       isLinkOp | isLea,
       rlQ,
       mux<Logic>(
-        isImm8 | isNegImm8 | isPush8 | isCmpR14,
+        isImm8 | isNegImm8 | isPush8 | isCmpR14 | isFifoTryW,
         Const(14, width: 4),
         rrQ,
       ),
@@ -738,6 +849,44 @@ class ParticleFastCore extends Module {
       isMemQ: Const(0),
       isMemLdQ: Const(0),
       isMemStQ: Const(0),
+      isTasQ: Const(0),
+      isEiQ: Const(0),
+      isDiQ: Const(0),
+      isWaitQ: Const(0),
+      isRetiQ: Const(0),
+      isTrapQ: Const(0),
+      trapVecQ: Const(0, width: 4),
+      isFifoRQ: Const(0),
+      isFifoWQ: Const(0),
+      isFifoTryRQ: Const(0),
+      isFifoTryWQ: Const(0),
+      isFifoStatQ: Const(0),
+      isMboxQ: Const(0),
+      isCpuinfoQ: Const(0),
+      cpuinfoResQ: Const(0, width: 32),
+      isXchgOpQ: Const(0),
+      isXchgAllOpQ: Const(0),
+      isXchgMostOpQ: Const(0),
+      ieQ: Const(0),
+      epcQ: Const(0, width: pcWidth),
+      waitingQ: Const(0),
+      xchgEnQ: Const(0),
+      xchgAllQ: Const(0),
+      xchgMostQ: Const(0),
+      xchgIdxQ: Const(0, width: 4),
+      fifoWrEnQ: Const(0),
+      fifoWrChanQ: Const(0, width: 2),
+      fifoWrDataQ: Const(0, width: 32),
+      fifoRdEnQ: Const(0),
+      fifoRdChanQ: Const(0, width: 2),
+      mboxStrobeQ: Const(0),
+      mboxTargetQ: Const(0, width: 8),
+      mboxVecQ: Const(0, width: 4),
+      mboxPendQ: Const(0),
+      mboxPendVecQ: Const(0, width: 4),
+      tryrWb2Q: Const(0),
+      tryrHitQ: Const(0),
+      sysWaitQ: Const(0),
       isMemPreQ: Const(0),
       isMemDecQ: Const(0),
       isMemModPtrQ: Const(0),
@@ -808,11 +957,43 @@ class ParticleFastCore extends Module {
       retireQ < Const(0),
       dmemReQ < Const(0),
       dmemWeQ < Const(0),
+      xchgEnQ < Const(0),
+      xchgAllQ < Const(0),
+      xchgMostQ < Const(0),
+      fifoWrEnQ < Const(0),
+      fifoRdEnQ < Const(0),
+      mboxStrobeQ < Const(0),
+      // Latch incoming MBOX strobe until accepted by FETCH/WAIT.
+      If(mInValid, then: [
+        mboxPendQ < Const(1),
+        mboxPendVecQ < mInVec,
+      ]),
       If(~haltedQ, then: [
         Case(stateQ, [
           CaseItem(Const(0, width: 3), [
-            // FETCH: request halfword at pcQ.
-            stateQ < Const(1, width: 3),
+            // FETCH: honor WAIT sleep or take pending enabled MBOX trap.
+            If(waitingQ, then: [
+              If(mboxPendQ, then: [
+                waitingQ < Const(0),
+                If(ieQ, then: [
+                  epcQ < pcQ,
+                  ieQ < Const(0),
+                  mboxPendQ < Const(0),
+                  pcQ < Const(trapBase, width: pcWidth) +
+                      (mboxPendVecQ.zeroExtend(pcWidth) * Const(trapStrideBytes, width: pcWidth)),
+                ]),
+              ]),
+            ], orElse: [
+              If(ieQ & mboxPendQ, then: [
+                epcQ < pcQ,
+                ieQ < Const(0),
+                mboxPendQ < Const(0),
+                pcQ < Const(trapBase, width: pcWidth) +
+                    (mboxPendVecQ.zeroExtend(pcWidth) * Const(trapStrideBytes, width: pcWidth)),
+              ], orElse: [
+                stateQ < Const(1, width: 3),
+              ]),
+            ]),
           ]),
           CaseItem(Const(1, width: 3), [
             // WAIT_IF: capture returned 16-bit halfword (hw0, or hw1 for 2-word).
@@ -913,14 +1094,33 @@ class ParticleFastCore extends Module {
             swapForSubQ < swapForSub,
             isSubCmpQ < (isSub | isCmpAny),
             isNegQ < isNeg,
-            isMemQ < isMemAny,
-            isMemLdQ < isMemLd,
+            isMemQ < (isMemAny | isTas),
+            isMemLdQ < (isMemLd | isTas),
             isMemStQ < isMemSt,
+            isTasQ < isTas,
+            isEiQ < isEi,
+            isDiQ < isDi,
+            isWaitQ < isWait,
+            isRetiQ < isReti,
+            isTrapQ < isTrapAny,
+            trapVecQ < mux<Logic>(isTrapR, rf.rDataA.getRange(0, 4), rlQ),
+            isFifoRQ < isFifoR,
+            isFifoWQ < isFifoW,
+            isFifoTryRQ < isFifoTryR,
+            isFifoTryWQ < isFifoTryW,
+            isFifoStatQ < isFifoStat,
+            isMboxQ < isMboxAny,
+            isCpuinfoQ < isCpuinfo,
+            cpuinfoResQ < cpuinfoVal,
+            isXchgOpQ < isXchg,
+            isXchgAllOpQ < isXchgAll,
+            isXchgMostOpQ < isXchgMost,
             isMemPreQ < isMemPre,
             isMemDecQ < isMemDec,
             isMemModPtrQ < isMemModPtr,
-            memSizeQ < memSize,
-            writesAnyQ < (useKs | isShiftAny | isMulAny | isDivAny | isCmpAny | isMemLd | isMiscUnary | simpleWrites),
+            memSizeQ < mux<Logic>(isTas, Const(2, width: 2), memSize),
+            writesAnyQ < (useKs | isShiftAny | isMulAny | isDivAny | isCmpAny | isMemLd | isTas |
+                isMiscUnary | simpleWrites | isCpuinfo | isFifoStat | isFifoTryW),
             dstRegQ < dstReg,
             isHaltQ < isHalt,
             stateQ < Const(5, width: 3),
@@ -947,6 +1147,7 @@ class ParticleFastCore extends Module {
               dmemWDataQ < stDataAligned,
               dmemWMaskQ < stMaskAligned,
             ]),
+            sysWaitQ < (isFifoRQ | isFifoWQ | isFifoTryRQ | isMboxQ),
             stateQ < Const(6, width: 3),
           ]),
           CaseItem(Const(6, width: 3), [
@@ -972,14 +1173,60 @@ class ParticleFastCore extends Module {
                     If(isMemLdQ, then: [
                       memDataQ < ldExtracted,
                     ]),
+                    If(isTasQ, then: [
+                      // Atomic TAS: write 1 back to the word after reading old value.
+                      dmemWeQ < Const(1),
+                      dmemWDataQ < Const(1, width: 32),
+                      dmemWMaskQ < Const(0xFFFFFFFF, width: 32),
+                    ]),
                     stateQ < Const(7, width: 3),
                   ]),
                 ], orElse: [
-                  If(waitExQ, then: [
-                    waitExQ < Const(0),
-                    stateQ < Const(7, width: 3),
+                  If(sysWaitQ, then: [
+                    If(isFifoRQ, then: [
+                      If(~fEmpty, then: [
+                        fifoRdEnQ < Const(1),
+                        fifoRdChanQ < rlQ.getRange(0, 2),
+                        resQ < fRdData,
+                        sysWaitQ < Const(0),
+                        stateQ < Const(7, width: 3),
+                      ]),
+                    ], orElse: [
+                      If(isFifoWQ, then: [
+                        If(~fFull, then: [
+                          fifoWrEnQ < Const(1),
+                          fifoWrChanQ < rlQ.getRange(0, 2),
+                          fifoWrDataQ < regBQ,
+                          sysWaitQ < Const(0),
+                          stateQ < Const(7, width: 3),
+                        ]),
+                      ], orElse: [
+                        If(isFifoTryRQ, then: [
+                          tryrHitQ < ~fEmpty,
+                          If(~fEmpty, then: [
+                            fifoRdEnQ < Const(1),
+                            fifoRdChanQ < rlQ.getRange(0, 2),
+                            resQ < fRdData,
+                          ]),
+                          sysWaitQ < Const(0),
+                          stateQ < Const(7, width: 3),
+                        ], orElse: [
+                          // MBOX / MBOX.R
+                          mboxStrobeQ < Const(1),
+                          mboxTargetQ < regAQ.getRange(0, 8),
+                          mboxVecQ < regAQ.getRange(8, 12),
+                          sysWaitQ < Const(0),
+                          stateQ < Const(7, width: 3),
+                        ]),
+                      ]),
+                    ]),
                   ], orElse: [
-                    waitExQ < Const(1),
+                    If(waitExQ, then: [
+                      waitExQ < Const(0),
+                      stateQ < Const(7, width: 3),
+                    ], orElse: [
+                      waitExQ < Const(1),
+                    ]),
                   ]),
                 ]),
               ]),
@@ -993,6 +1240,15 @@ class ParticleFastCore extends Module {
               haltedQ < Const(1),
               retireQ < Const(1),
             ], orElse: [
+              If(tryrWb2Q, then: [
+                wbEnQ < Const(1),
+                wbAddrQ < Const(14, width: 4),
+                wbDataQ < tryrHitQ.zeroExtend(32),
+                tryrWb2Q < Const(0),
+                pcQ < nextPcQ,
+                retireQ < Const(1),
+                stateQ < Const(0, width: 3),
+              ], orElse: [
               If(memPtrWbQ, then: [
                 wbEnQ < Const(1),
                 wbAddrQ < rlQ,
@@ -1002,34 +1258,77 @@ class ParticleFastCore extends Module {
                 retireQ < Const(1),
                 stateQ < Const(0, width: 3),
               ], orElse: [
-                If(writesAnyQ, then: [
+                If(isXchgOpQ | isXchgAllOpQ | isXchgMostOpQ, then: [
+                  xchgEnQ < isXchgOpQ,
+                  xchgAllQ < isXchgAllOpQ,
+                  xchgMostQ < isXchgMostOpQ,
+                  xchgIdxQ < rrQ,
+                ]),
+                If(isEiQ, then: [ieQ < Const(1)]),
+                If(isDiQ, then: [ieQ < Const(0)]),
+                If(isWaitQ, then: [waitingQ < Const(1)]),
+                If(isFifoRQ | (isFifoTryRQ & tryrHitQ), then: [
                   wbEnQ < Const(1),
-                  wbAddrQ < dstRegQ,
-                  wbDataQ < mux<Logic>(
-                    isMiscQ,
-                    miscResQ,
-                    mux<Logic>(
-                      isMemLdQ,
-                      memDataQ,
+                  wbAddrQ < rrQ,
+                  wbDataQ < resQ,
+                ], orElse: [
+                  If(writesAnyQ, then: [
+                    wbEnQ < Const(1),
+                    wbAddrQ < dstRegQ,
+                    wbDataQ < mux<Logic>(
+                      isCpuinfoQ,
+                      cpuinfoResQ,
                       mux<Logic>(
-                        isCmpQ,
-                        cmpBit.zeroExtend(32),
+                        isFifoStatQ,
+                        fStatus,
                         mux<Logic>(
-                          useKsQ,
-                          ks.sum,
-                          mux<Logic>(isShiftQ, sh.result, resQ),
+                          isFifoTryWQ,
+                          (~fFull).zeroExtend(32),
+                          mux<Logic>(
+                            isMiscQ,
+                            miscResQ,
+                            mux<Logic>(
+                              isMemLdQ,
+                              memDataQ,
+                              mux<Logic>(
+                                isCmpQ,
+                                cmpBit.zeroExtend(32),
+                                mux<Logic>(
+                                  useKsQ,
+                                  ks.sum,
+                                  mux<Logic>(isShiftQ, sh.result, resQ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ]),
                 ]),
-                If(isMemModPtrQ, then: [
-                  memPtrWbQ < Const(1),
+                If(isFifoTryRQ, then: [
+                  tryrWb2Q < Const(1),
                 ], orElse: [
-                  pcQ < mux<Logic>(brTakenQ, brAdd.sum, nextPcQ),
-                  retireQ < Const(1),
-                  stateQ < Const(0, width: 3),
+                  If(isMemModPtrQ, then: [
+                    memPtrWbQ < Const(1),
+                  ], orElse: [
+                    If(isTrapQ, then: [
+                      epcQ < nextPcQ,
+                      ieQ < Const(0),
+                      pcQ < trapTarget,
+                    ], orElse: [
+                      If(isRetiQ, then: [
+                        ieQ < Const(1),
+                        pcQ < epcQ,
+                      ], orElse: [
+                        pcQ < mux<Logic>(brTakenQ, brAdd.sum, nextPcQ),
+                      ]),
+                    ]),
+                    retireQ < Const(1),
+                    stateQ < Const(0, width: 3),
+                  ]),
                 ]),
+              ]),
               ]),
             ]),
           ]),
@@ -1042,7 +1341,7 @@ class ParticleFastCore extends Module {
     addOutput('halted') <= haltedQ;
     addOutput('imemAddr', width: imemAddrWidth) <=
         mux<Logic>(waitHw1Q, pcPlus2, pcQ).getRange(1, 1 + imemAddrWidth);
-    addOutput('imemRe') <= stateQ.eq(Const(0, width: 3)) & ~haltedQ;
+    addOutput('imemRe') <= stateQ.eq(Const(0, width: 3)) & ~haltedQ & ~waitingQ;
     addOutput('dmemAddr', width: dmemAddrWidth) <= dmemAddrQ;
     addOutput('dmemRe') <= dmemReQ;
     addOutput('dmemWe') <= dmemWeQ;
@@ -1052,9 +1351,21 @@ class ParticleFastCore extends Module {
     addOutput('dbgWbEn') <= wbEnQ & d1.validOut.or() | wbEnQ;
     addOutput('dbgWbAddr', width: 4) <= wbAddrQ;
     addOutput('dbgWbData', width: 32) <= wbDataQ;
+    addOutput('fifoWrEn') <= fifoWrEnQ;
+    addOutput('fifoWrChan', width: 2) <= fifoWrChanQ;
+    addOutput('fifoWrData', width: 32) <= fifoWrDataQ;
+    addOutput('fifoRdEn') <= fifoRdEnQ;
+    addOutput('fifoRdChan', width: 2) <= fifoRdChanQ;
+    addOutput('mboxStrobeOut') <= mboxStrobeQ;
+    addOutput('mboxTargetOut', width: 8) <= mboxTargetQ;
+    addOutput('mboxVecOut', width: 4) <= mboxVecQ;
   }
 
   final int pcWidth;
   final int imemAddrWidth;
   final int dmemAddrWidth;
+  final int coreId;
+  final int trapBase;
+  final int trapStrideBytes;
+  final bool enableShadowBank;
 }

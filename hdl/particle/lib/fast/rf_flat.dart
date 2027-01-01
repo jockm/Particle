@@ -22,6 +22,11 @@ class RfFlat16 extends Module {
     required Logic wrEn,
     required Logic wrAddr,
     required Logic wrData,
+    Logic? xchgEn,
+    Logic? xchgAllEn,
+    Logic? xchgMostEn,
+    Logic? xchgRegIdx,
+    this.enableShadowBank = false,
     super.name = 'rf_flat16',
   }) : super(definitionName: 'ParticleRfFlat16') {
     clk = addInput('clk', clk);
@@ -31,12 +36,22 @@ class RfFlat16 extends Module {
     wrEn = addInput('wrEn', wrEn);
     wrAddr = addInput('wrAddr', wrAddr, width: 4);
     wrData = addInput('wrData', wrData, width: 32);
+    final xEn = enableShadowBank ? addInput('xchgEn', xchgEn ?? Const(0)) : Const(0);
+    final xAll = enableShadowBank ? addInput('xchgAllEn', xchgAllEn ?? Const(0)) : Const(0);
+    final xMost = enableShadowBank ? addInput('xchgMostEn', xchgMostEn ?? Const(0)) : Const(0);
+    final xIdx = enableShadowBank ? addInput('xchgRegIdx', xchgRegIdx ?? Const(0, width: 4), width: 4) : Const(0, width: 4);
 
     // 15 writable registers (R0 is always 0).
     final regs = [
       Const(0, width: 32),
       for (var i = 1; i < 16; i++) Logic(name: 'r$i', width: 32),
     ];
+    final shadows = enableShadowBank
+        ? [
+            Const(0, width: 32),
+            for (var i = 1; i < 16; i++) Logic(name: 's$i', width: 32),
+          ]
+        : const <Logic>[];
 
     Logic oneHot16(Logic idx) => [
           for (var i = 15; i >= 0; i--) idx.eq(Const(i, width: 4)),
@@ -72,11 +87,27 @@ class RfFlat16 extends Module {
     ];
 
     for (var i = 1; i < 16; i++) {
-      seq.add(
-        If(wrEn & wrAddr.eq(Const(i, width: 4)), then: [
-          regs[i] < wrData,
-        ]),
-      );
+      if (enableShadowBank) {
+        final doSwap = xAll |
+            (i != 15 ? xMost : Const(0)) |
+            (xEn & xIdx.eq(Const(i, width: 4)));
+        seq.add(
+          If(doSwap, then: [
+            regs[i] < shadows[i],
+            shadows[i] < regs[i],
+          ], orElse: [
+            If(wrEn & wrAddr.eq(Const(i, width: 4)), then: [
+              regs[i] < wrData,
+            ]),
+          ]),
+        );
+      } else {
+        seq.add(
+          If(wrEn & wrAddr.eq(Const(i, width: 4)), then: [
+            regs[i] < wrData,
+          ]),
+        );
+      }
     }
 
     Sequential(clk, reset: reset, resetValues: {
@@ -85,9 +116,13 @@ class RfFlat16 extends Module {
       dataAQ: Const(0, width: 32),
       dataBQ: Const(0, width: 32),
       for (var i = 1; i < 16; i++) regs[i]: Const(0, width: 32),
+      if (enableShadowBank)
+        for (var i = 1; i < 16; i++) shadows[i]: Const(0, width: 32),
     }, seq);
 
     addOutput('rDataA', width: 32) <= dataAQ;
     addOutput('rDataB', width: 32) <= dataBQ;
   }
+
+  final bool enableShadowBank;
 }

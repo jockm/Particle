@@ -179,3 +179,7 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **DRC: `3` minor violations** (at 54% util; runtime `519 s` stages, `11m13s` wall).
 * **Worst setup path (`−0.04 ns`, `0.94 ns` arrival):** external input port `inLocalFlit[46] -> noc_router.s0G2_0` (20% `input_delay` constraint — zero internal reg-to-reg bottleneck worse than 40 ps!).
 * **256-core node projection (16×16 tiles, 45 nm):** **`~28.9 mm²`** cell/tile footprint (`~5.4 × 5.4 mm` die) with 256 pipelined 2D XY mesh NoC routers and 2 MiB SRAM, `~35.6 W` peak all-active at `1.44 GHz`.
+
+### Full Particle ISA Complete (`Batch A + Batch B`, **9/9** `fast_*` tests PASS in 3 s)
+* **Batch A (`fast_core_isa2_test.dart`):** `PUSH4`/`PUSH8`, `LEA`, all 24 pre/post inc/dec memory modes (`memPtrWbQ` 2nd WB cycle), `BEXTR`/`BEXTR.I` (+sign-extend), `CLZ`, `JTBL`, `BRANCH`, `RJUMP.D16`, `BEQ.D16`/`BNE.D16`/`BRA*Disp16`, `FBRA*/BBRA* Imm4/Imm8`, `sltNegImm4`/`sltR14*`/`sslt*`, fixed `JMP` link & PC-relative `RJUMP`.
+* **Batch B (`fast_core_sys_test.dart`):** `EI`/`DI`/`WAIT`/`RETI`/`TRAP R`/`TRAP imm4` (pure-FF `ieQ`/`epcQ`/`waitingQ`/`mboxPendQ`), `CPUINFO`, atomic `TAS`, `XCHG`/`XCHG.ALL`/`XCHG.MOST` (optional shadow bank inside `RfFlat16`, zero read-path depth added), and `FIFO.R`/`FIFO.W`/`FIFO.TRYR`/`FIFO.TRYW`/`FIFO.STAT`/`MBOX`/`MBOX.R` pure-FF handshake ports.
