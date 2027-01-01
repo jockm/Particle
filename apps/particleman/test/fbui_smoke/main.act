@@ -53,7 +53,14 @@ u32 main() {
     fbui.endFrame();
 
     bool a11y = fbui.a11yAvailable();
-    if (a11y) level = level + 1;
+    if (a11y) {
+        fbui.a11yBegin();
+        fbui.a11yNode(1, 0, 0, fbui.RoleHeading, 0, 8, 8, 200, 20, "Native UI Demo", "", "");
+        fbui.a11yCommit();
+        fbui.a11yAnnounce(fbui.A11yPolite, "Ready");
+    }
+    fbui.ExtEvent ext;
+    fbui.pollExtEvent(ext);
 
     fbui.close();
     return fbui.lastError();

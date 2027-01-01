@@ -1,0 +1,272 @@
+// lib/particleman/fbui/a11y.act
+// ThinServer THINS_CAP_FB_A11Y (0x69..=0x6E) and UTF-8 FB_TEXT (0x68) support
+// matching ThinServer/src/ui/framebuffer.rs and src/proto/constants.rs.
+
+package fbui;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+
+// Accessibility roles (matching ThinServer THINS_A11Y_ROLE_*)
+pub const u32 RoleWindow = 1;
+pub const u32 RoleGroup = 2;
+pub const u32 RoleHeading = 3;
+pub const u32 RoleLabel = 4;
+pub const u32 RoleButton = 5;
+pub const u32 RoleToggle = 6;
+pub const u32 RoleCheckbox = 7;
+pub const u32 RoleChoice = 8;
+pub const u32 RoleSlider = 9;
+pub const u32 RoleTextInput = 10;
+pub const u32 RoleTextArea = 11;
+pub const u32 RoleTable = 12;
+pub const u32 RoleRow = 13;
+pub const u32 RoleCell = 14;
+pub const u32 RoleList = 15;
+pub const u32 RoleListItem = 16;
+pub const u32 RoleScrollArea = 17;
+pub const u32 RoleProgress = 18;
+pub const u32 RoleSeparator = 19;
+pub const u32 RoleCustom = 20;
+
+// Accessibility node flags (THINS_A11Y_FLAG_*)
+pub const u32 A11yFocused = 1;
+pub const u32 A11yFocusable = 2;
+pub const u32 A11yDisabled = 4;
+pub const u32 A11yReadOnly = 8;
+pub const u32 A11ySelected = 16;
+pub const u32 A11yChecked = 32;
+pub const u32 A11yExpanded = 64;
+pub const u32 A11yRequired = 128;
+pub const u32 A11yInvalid = 256;
+pub const u32 A11yMultiline = 512;
+pub const u32 A11yPassword = 1024;
+
+// Announcement politeness
+pub const u32 A11yPolite = 0;
+pub const u32 A11yAssertive = 1;
+
+// Accessibility actions (THINS_A11Y_ACT_*)
+pub const u32 ActFocus = 1;
+pub const u32 ActActivate = 2;
+pub const u32 ActIncrement = 3;
+pub const u32 ActDecrement = 4;
+pub const u32 ActSetValue = 5;
+pub const u32 ActSetText = 6;
+pub const u32 ActScrollIntoView = 7;
+pub const u32 ActExpand = 8;
+pub const u32 ActCollapse = 9;
+
+// UTF-8 text / IME phases (THINS_FB_TEXT_*)
+pub const u32 TextCommit = 1;
+pub const u32 TextPreeditStart = 2;
+pub const u32 TextPreeditUpdate = 3;
+pub const u32 TextPreeditCancel = 4;
+
+// Decoded extended event (0x68 FB_TEXT or 0x6E FB_A11Y_ACTION)
+pub type ExtEvent {
+    pub u32 msgType;
+    pub u32 phase;
+    pub u32 modifiers;
+    pub u32 cursorStart;
+    pub u32 cursorEnd;
+    pub u32 treeVersion;
+    pub u32 nodeId;
+    pub u32 action;
+    pub bool hasNum;
+    pub u32 valueNum;
+    pub string text[260];
+};
+
+u32 a11yVersion = 0;
+u32 a11yBatchCount = 0;
+u32 a11yBatchLen = 8;
+u8 a11yBuf[1024];
+u8 extBuf[296];
+
+pub bool a11yAvailable() {
+    return fbOpen && fbA11yOn;
+}
+
+pub u32 a11yMaxNodes() { return fbA11yMaxNodes; }
+pub u32 a11yMaxNameBytes() { return fbA11yMaxNameBytes; }
+pub u32 a11yMaxUpdateHz() { return fbA11yMaxUpdateHz; }
+pub u32 a11yTreeVersion() { return a11yVersion; }
+
+u32 putStrPad(u8 b[], u32 at, string s, u32 maxLen) {
+    u32 n = 0;
+    while (n < s.len && n < maxLen && s[n] != 0) {
+        b[at + n] = s[n];
+        n = n + 1;
+    }
+    if ((n & 1) != 0) {
+        b[at + n] = 0;
+        n = n + 1;
+    }
+    return at + n;
+}
+
+u32 strLenCapped(string s, u32 maxLen) {
+    u32 n = 0;
+    while (n < s.len && n < maxLen && s[n] != 0) n = n + 1;
+    return n;
+}
+
+u32 flushA11yNodes() {
+    if (a11yBatchCount == 0) return 0;
+    put32(a11yBuf, 0, a11yVersion);
+    put16(a11yBuf, 4, a11yBatchCount);
+    put16(a11yBuf, 6, 0);
+    u32 len = a11yBatchLen;
+    a11yBatchCount = 0;
+    a11yBatchLen = 8;
+    return sendFb(abi.PmFbA11yNodesMsg, true, a11yBuf, len);
+}
+
+// Starts a new atomic accessibility tree version on ThinServer.
+pub u32 a11yBegin() {
+    if (!a11yAvailable()) return abi.DeviceErrUnsupported;
+    a11yVersion = a11yVersion + 1;
+    a11yBatchCount = 0;
+    a11yBatchLen = 8;
+    put32(a11yBuf, 0, a11yVersion);
+    put16(a11yBuf, 4, 0);
+    put16(a11yBuf, 6, 0);
+    return sendFb(abi.PmFbA11yBeginMsg, false, a11yBuf, 8);
+}
+
+// Appends one semantic node to the staged tree (flushing automatically at 1,024 B).
+pub u32 a11yNode(
+    u32 nodeId,
+    u32 parentId,
+    u32 order,
+    u32 role,
+    u32 flags,
+    u32 x,
+    u32 y,
+    u32 w,
+    u32 h,
+    string name,
+    string desc,
+    string valueText
+) {
+    if (!a11yAvailable()) return abi.DeviceErrUnsupported;
+    if (nodeId == 0 || role == 0 || role > RoleCustom) return abi.PmErrBadArgument;
+    u32 nameLen = strLenCapped(name, 128);
+    u32 descLen = strLenCapped(desc, 256);
+    u32 valLen = strLenCapped(valueText, 256);
+    u32 paddedName = (nameLen + 1) & 0xFFFE;
+    u32 paddedDesc = (descLen + 1) & 0xFFFE;
+    u32 paddedVal = (valLen + 1) & 0xFFFE;
+    // Fixed header per node in ThinServer encode_fb_a11y_nodes = 50 bytes
+    u32 need = 50 + paddedName + paddedDesc + paddedVal;
+    if (8 + need > 1024) return abi.PmErrBadArgument;
+    if (a11yBatchLen + need > 1024) {
+        u32 ferr = flushA11yNodes();
+        if (ferr != 0) return ferr;
+    }
+    u32 at = a11yBatchLen;
+    put32(a11yBuf, at + 0, nodeId);
+    put32(a11yBuf, at + 4, parentId);
+    put16(a11yBuf, at + 8, order);
+    put16(a11yBuf, at + 10, role);
+    put32(a11yBuf, at + 12, flags);
+    put16(a11yBuf, at + 16, x);
+    put16(a11yBuf, at + 18, y);
+    put16(a11yBuf, at + 20, w);
+    put16(a11yBuf, at + 22, h);
+    put16(a11yBuf, at + 24, 0);          // has_num
+    put32(a11yBuf, at + 26, 0);          // value_num
+    put32(a11yBuf, at + 30, 0);          // min_num
+    put32(a11yBuf, at + 34, 0);          // max_num
+    put32(a11yBuf, at + 38, 0);          // step_num
+    put16(a11yBuf, at + 42, nameLen);
+    put16(a11yBuf, at + 44, descLen);
+    put16(a11yBuf, at + 46, valLen);
+    put16(a11yBuf, at + 48, 0);          // reserved
+    u32 p = at + 50;
+    p = putStrPad(a11yBuf, p, name, nameLen);
+    p = putStrPad(a11yBuf, p, desc, descLen);
+    p = putStrPad(a11yBuf, p, valueText, valLen);
+    a11yBatchLen = p;
+    a11yBatchCount = a11yBatchCount + 1;
+    return 0;
+}
+
+// Flushes pending nodes and commits the staged tree version atomically.
+pub u32 a11yCommit() {
+    if (!a11yAvailable()) return abi.DeviceErrUnsupported;
+    u32 ferr = flushA11yNodes();
+    if (ferr != 0) return ferr;
+    put32(a11yBuf, 0, a11yVersion);
+    put16(a11yBuf, 4, 0);
+    put16(a11yBuf, 6, 0);
+    return sendFb(abi.PmFbA11yCommitMsg, false, a11yBuf, 8);
+}
+
+pub u32 a11yClear() {
+    if (!a11yAvailable()) return abi.DeviceErrUnsupported;
+    a11yBatchCount = 0;
+    a11yBatchLen = 8;
+    put32(a11yBuf, 0, a11yVersion);
+    return sendFb(abi.PmFbA11yClearMsg, false, a11yBuf, 4);
+}
+
+pub u32 a11yAnnounce(u32 politeness, string text) {
+    if (!a11yAvailable()) return abi.DeviceErrUnsupported;
+    u32 n = strLenCapped(text, 512);
+    put16(a11yBuf, 0, politeness);
+    put16(a11yBuf, 2, n);
+    u32 end = putStrPad(a11yBuf, 4, text, n);
+    return sendFb(abi.PmFbA11yAnnounceMsg, false, a11yBuf, end);
+}
+
+u32 get32(u8 b[], u32 at) {
+    return get16(b, at) | (get16(b, at + 2) << 16);
+}
+
+// Polls the oldest extended event (0x68 FB_TEXT or 0x6E FB_A11Y_ACTION).
+// Returns 0 with ev.msgType == 0 if none waits.
+pub u32 pollExtEvent(ExtEvent ev) {
+    (u32 n, u32 err) = osCall(abi.PmCallFbExtEvent, 0, extBuf, extBuf.len);
+    ev.msgType = 0;
+    ev.phase = 0;
+    ev.modifiers = 0;
+    ev.cursorStart = 0;
+    ev.cursorEnd = 0;
+    ev.treeVersion = 0;
+    ev.nodeId = 0;
+    ev.action = 0;
+    ev.hasNum = false;
+    ev.valueNum = 0;
+    ev.text[0] = 0;
+    if (err != 0 || n < 2) return err;
+    u32 mt = get16(extBuf, 0);
+    ev.msgType = mt;
+    if (mt == abi.PmFbTextMsg && n >= 18) {
+        ev.phase = get16(extBuf, 2);
+        ev.modifiers = get16(extBuf, 4);
+        ev.cursorStart = get16(extBuf, 6);
+        ev.cursorEnd = get16(extBuf, 8);
+        u32 tlen = get16(extBuf, 16);
+        if (tlen > n - 18) tlen = n - 18;
+        if (tlen > 259) tlen = 259;
+        for (u32 i : 0..tlen) ev.text[i] = extBuf[18 + i];
+        ev.text[tlen] = 0;
+        return 0;
+    }
+    if (mt == abi.PmFbA11yActionMsg && n >= 22) {
+        ev.treeVersion = get32(extBuf, 2);
+        ev.nodeId = get32(extBuf, 6);
+        ev.action = get16(extBuf, 10);
+        u32 fl = get16(extBuf, 12);
+        ev.hasNum = (fl & 1) != 0;
+        ev.valueNum = get32(extBuf, 14);
+        u32 tlen = get16(extBuf, 18);
+        if (tlen > n - 22) tlen = n - 22;
+        if (tlen > 259) tlen = 259;
+        for (u32 i : 0..tlen) ev.text[i] = extBuf[22 + i];
+        ev.text[tlen] = 0;
+        return 0;
+    }
+    return 0;
+}

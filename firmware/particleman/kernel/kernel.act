@@ -3754,10 +3754,12 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
         for (u32 i : 0..abi.PmFbOpenBytes) {
             echoBuf[i] = reqByte(i);
         }
-        (u32 got, u32 ferr) = thinsrv.windowFbOpen(core + 1, echoBuf[..abi.PmFbOpenBytes], replyBytes[..abi.PmFbOpenBytes]);
+        u32 respRoom = abi.PmFbOpenBytes;
+        if (room >= abi.PmFbOpenRespA11yBytes) respRoom = abi.PmFbOpenRespA11yBytes;
+        (u32 got, u32 ferr) = thinsrv.windowFbOpen(core + 1, echoBuf[..abi.PmFbOpenBytes], replyBytes[..respRoom]);
         reply(core, head, got, ferr, got);
     } else if (call == abi.PmCallFb) {
-        // Send a framebuffer message (0x62..=0x66) on the caller's session (PM-768)
+        // Send a framebuffer or accessibility message (0x62..=0x66, 0x69..=0x6D)
         u32 msgType = a2 & 0xFF;
         bool more = (a2 & abi.PmFbFlagMore) != 0;
         u32 n = a4;
@@ -3772,6 +3774,14 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             badSize = n != 0 && n != 4;
         } else if (msgType == abi.PmFbPaletteMsg) {
             badSize = badSize || n < 4;
+        } else if (msgType == abi.PmFbA11yBeginMsg || msgType == abi.PmFbA11yCommitMsg) {
+            badSize = n != 8;
+        } else if (msgType == abi.PmFbA11yNodesMsg) {
+            badSize = badSize || n < 8;
+        } else if (msgType == abi.PmFbA11yClearMsg) {
+            badSize = n != 0 && n != 4;
+        } else if (msgType == abi.PmFbA11yAnnounceMsg) {
+            badSize = badSize || n < 4 || n > 516;
         } else {
             badSize = true;
         }
@@ -3815,6 +3825,17 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             fbWaiting[core] = true;
             fbWaitHead[core] = head;
             fbRoom[core] = abi.PmFbInputBytes;
+        }
+    } else if (call == abi.PmCallFbExtEvent) {
+        u32 room = a4;
+        if (room > DataBytes) room = DataBytes;
+        if (room < 2) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+        } else if (!procWin[core]) {
+            reply(core, head, 0, abi.DeviceErrNotFound, 0);
+        } else {
+            u32 n = thinsrv.windowFbExtEvent(core + 1, replyBytes[..room]);
+            reply(core, head, n, 0, n);
         }
     } else if (call == abi.PmCallWindow) {
         u32 n = a4;

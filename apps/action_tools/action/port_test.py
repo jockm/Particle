@@ -19,6 +19,10 @@ CASES = [
     ("switch_basic", "u32 main() { u32 x = 2; u32 r = 0; switch (x) { case 1: r = 10; case 2: r = 22; default: r = 99; } return r; }\n", 22),
     ("switch_stacked", "u32 main() { u32 x = 3; u32 r = 0; switch (x) { case 2: case 3: r = 33; default: r = 99; } return r; }\n", 33),
     ("global_init", "u32 base = 40;\nu32 main() { base += 2; return base; }\n", 42),
+    ("defer_lifo", "u32 g = 0;\nu32 main() { defer g = g * 10 + 1; defer g = g * 10 + 2; g = 3; return g; }\n", 3),
+    ("defer_global", "u32 g = 0;\nvoid work() { defer g = g * 10 + 1; defer g = g * 10 + 2; g = 3; }\nu32 main() { work(); return g; }\n", 321),
+    ("char_lit", "u32 main() { return 'A' + '\\n'; }\n", 75),
+    ("unary_ops", "u32 main() { u32 x = 5; bool y = !false; if (y) return x + 1; return 0; }\n", 6),
 ]
 
 

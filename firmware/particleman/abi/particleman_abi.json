@@ -704,6 +704,11 @@
           "name": "PmCallFbEvent",
           "value": "0x23B",
           "doc": "The caller's oldest framebuffer input event (in; native UI phase 2, PM-768): ThinServer's 16-byte FB_INPUT payload. R2: PmFbWait to wait for one (Ctrl-C or a stop ends the wait with PmErrInterrupted). R1 = 16, or 0 when none waits without PmFbWait."
+        },
+        {
+          "name": "PmCallFbExtEvent",
+          "value": "0x23C",
+          "doc": "The caller's oldest extended framebuffer event (in; THINS_CAP_FB_A11Y): a 2-byte message type (0x68 FB_TEXT or 0x6E FB_A11Y_ACTION) followed by the raw ThinServer payload. R1 = bytes written, or 0 when none waits."
         }
       ]
     },
@@ -756,6 +761,51 @@
           "name": "PmFbInputMsg",
           "value": "0x67",
           "doc": "THINS_MSG_FB_INPUT."
+        },
+        {
+          "name": "PmFbTextMsg",
+          "value": "0x68",
+          "doc": "THINS_MSG_FB_TEXT."
+        },
+        {
+          "name": "PmFbA11yBeginMsg",
+          "value": "0x69",
+          "doc": "THINS_MSG_FB_A11Y_BEGIN."
+        },
+        {
+          "name": "PmFbA11yNodesMsg",
+          "value": "0x6A",
+          "doc": "THINS_MSG_FB_A11Y_NODES."
+        },
+        {
+          "name": "PmFbA11yCommitMsg",
+          "value": "0x6B",
+          "doc": "THINS_MSG_FB_A11Y_COMMIT."
+        },
+        {
+          "name": "PmFbA11yClearMsg",
+          "value": "0x6C",
+          "doc": "THINS_MSG_FB_A11Y_CLEAR."
+        },
+        {
+          "name": "PmFbA11yAnnounceMsg",
+          "value": "0x6D",
+          "doc": "THINS_MSG_FB_A11Y_ANNOUNCE."
+        },
+        {
+          "name": "PmFbA11yActionMsg",
+          "value": "0x6E",
+          "doc": "THINS_MSG_FB_A11Y_ACTION."
+        },
+        {
+          "name": "PmFbOpenRespA11yBytes",
+          "value": 22,
+          "doc": "Size of FB_OPEN_RESP including trailing a11y caps."
+        },
+        {
+          "name": "PmFbFlagA11y",
+          "value": 4,
+          "doc": "THINS_FB_FLAG_A11Y in FB_OPEN.flags."
         },
         {
           "name": "PmFbMaxWidth",
