@@ -4,12 +4,12 @@ This road adds a C cross-compiler toolchain targeting both **bare-metal Particle
 
 The design pairs **stock, unmodified `clang -emit-llvm`** (for standards-compliant C11/C17/C23 preprocessing, parsing, diagnostics, and LLVM mid-end optimizations) with a new **LLVM IR to `pasm` backend (`ll2pasm`)** and a new build driver (**`llpbuild`**), both written in **Action** and compiled with `action_llvm`.
 
-This road also supports [Road to Action Tools](road_to_action_tools.md) in two direct ways:
+This road also supports [Road to Action Tools](../road_to_action_tools.md) in two direct ways:
 
 1. **Dogfooding `action_llvm` and growing `lib/std`.** Reusable pieces built for `ll2pasm` and `llpbuild` (containers, scanners, path/process/filesystem helpers) are broken out into Action libraries, improving both the compiler and the standard library.
 2. **Reducing bash/MSYS dependence on Windows.** `pbuild` and `llbuild` are currently bash scripts. Writing `llpbuild` in Action from the start moves toward native host drivers that run cleanly on macOS, Linux, and Windows without Git Bash or MSYS.
 
-**Status.** Complete (Phases 0–6 implemented and verified). All 7 `test-cross*` suites pass on macOS (bare-metal `-O0`/`-O2`, ParticleMan `--type program` + `worker_stub`, minimal `libc` + CRC32, `i64` full ops, `f32` soft+hard float, ParticleMan `printf` formatting, Phase 5 size/cycle optimizations, and Phase 6 PIC `--type module` linked and executed at `0x2000` and `0x7A40`). Windows `llpbuild.exe -v --check` passed under LLVM-MinGW clang 23.1.4. Decisions CC-1 through CC-5 are agreed (section [11](#11-decisions)). Work happens in the `Particle-Cross` worktree on branch `cross-compile` (branched from `main` at AT 7.1).
+**Status.** Complete and archived (Phases 0–6 implemented and verified; `my_basic` and `onetrueawk` ported). All 12 `test-cross*` suites pass on macOS (Apple Clang 21) and 11/11 non-`bison` suites pass on Windows (LLVM-MinGW Clang 23.1.4). For usage instructions, see [cross_compiling.md](../cross_compiling.md). Decisions CC-1 through CC-5 are agreed (section [11](#11-decisions)).
 
 ---
 
@@ -77,7 +77,7 @@ To reduce reliance on bash and MSYS on Windows:
 
 ## 4. Particle ISA & ABI Constraints
 
-Every codegen pass in `ll2pasm` must respect Particle's rules ([SPEC.md](SPEC.md) §2, [particle_spec.md](particle_spec.md)):
+Every codegen pass in `ll2pasm` must respect Particle's rules ([SPEC.md](../SPEC.md) §2, [particle_spec.md](../particle_spec.md)):
 
 | Constraint | Impact on `ll2pasm` |
 | :--- | :--- |
