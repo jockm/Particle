@@ -99,11 +99,28 @@ class ParticleFastCore extends Module {
       hw0: hw0Q,
     );
 
+    // Tiny R14 selector for R14-implicit instructions (push8, sltR14*, fbra*Imm8, bbra*Imm8).
+    final isPush8Pre = opQ.eq(Const(ParticleOpcodes.push8, width: 8));
+    final isSltR14Pre = opQ.eq(Const(ParticleOpcodes.sltR14Imm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.sltR14NegImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.ssltR14Imm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.ssltR14NegImm8, width: 8));
+    final isBrImm8CondPre = opQ.eq(Const(ParticleOpcodes.fbraZImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.fbraNImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.fbraPImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.fbraNZImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.bbraZImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.bbraNImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.bbraPImm8, width: 8)) |
+        opQ.eq(Const(ParticleOpcodes.bbraNZImm8, width: 8));
+    final useR14RsA = isPush8Pre | isSltR14Pre | isBrImm8CondPre;
+    final rfRsA = mux<Logic>(useR14RsA, Const(14, width: 4), rlQ);
+
     // Flat one-hot 16x32 RF (R0 hardwired to 0).
     final rf = RfFlat16(
       clk: clk,
       reset: reset,
-      rsA: rlQ,
+      rsA: rfRsA,
       rsB: rrQ,
       wrEn: wbEnQ,
       wrAddr: wbAddrQ,
@@ -115,6 +132,9 @@ class ParticleFastCore extends Module {
     final isImm8 = opQ.eq(Const(ParticleOpcodes.ldImm8, width: 8));
     final isNegImm4 = opQ.eq(Const(ParticleOpcodes.ldNegImm4, width: 8));
     final isNegImm8 = opQ.eq(Const(ParticleOpcodes.ldNegImm8, width: 8));
+    final isPush4 = opQ.eq(Const(ParticleOpcodes.push4, width: 8));
+    final isPush8 = isPush8Pre;
+    final isLea = opQ.eq(Const(ParticleOpcodes.lea, width: 8));
     final isLdReg = opQ.eq(Const(ParticleOpcodes.ld, width: 8));
     final isSub = opQ.eq(Const(ParticleOpcodes.sub, width: 8)) |
         opQ.eq(Const(ParticleOpcodes.ssub, width: 8));
@@ -177,12 +197,46 @@ class ParticleFastCore extends Module {
     final isBbraZR = opQ.eq(Const(ParticleOpcodes.bbraZR, width: 8));
     final isBbraNR = opQ.eq(Const(ParticleOpcodes.bbraNR, width: 8));
     final isBbraPR = opQ.eq(Const(ParticleOpcodes.bbraPR, width: 8));
-    final isCondBr = isFbraZR | isFbraNR | isFbraPR | isBbraZR | isBbraNR | isBbraPR;
-    final isBrBack = isBbra | isBbraZR | isBbraNR | isBbraPR;
-    final isBrAny = isFbra | isBbra | isCondBr;
+    final isFbraZI4 = opQ.eq(Const(ParticleOpcodes.fbraZImm4, width: 8));
+    final isFbraNI4 = opQ.eq(Const(ParticleOpcodes.fbraNImm4, width: 8));
+    final isFbraPI4 = opQ.eq(Const(ParticleOpcodes.fbraPImm4, width: 8));
+    final isFbraNZI4 = opQ.eq(Const(ParticleOpcodes.fbraNZImm4, width: 8));
+    final isFbraZI8 = opQ.eq(Const(ParticleOpcodes.fbraZImm8, width: 8));
+    final isFbraNI8 = opQ.eq(Const(ParticleOpcodes.fbraNImm8, width: 8));
+    final isFbraPI8 = opQ.eq(Const(ParticleOpcodes.fbraPImm8, width: 8));
+    final isFbraNZI8 = opQ.eq(Const(ParticleOpcodes.fbraNZImm8, width: 8));
+    final isBbraZI4 = opQ.eq(Const(ParticleOpcodes.bbraZImm4, width: 8));
+    final isBbraNI4 = opQ.eq(Const(ParticleOpcodes.bbraNImm4, width: 8));
+    final isBbraPI4 = opQ.eq(Const(ParticleOpcodes.bbraPImm4, width: 8));
+    final isBbraNZI4 = opQ.eq(Const(ParticleOpcodes.bbraNZImm4, width: 8));
+    final isBbraZI8 = opQ.eq(Const(ParticleOpcodes.bbraZImm8, width: 8));
+    final isBbraNI8 = opQ.eq(Const(ParticleOpcodes.bbraNImm8, width: 8));
+    final isBbraPI8 = opQ.eq(Const(ParticleOpcodes.bbraPImm8, width: 8));
+    final isBbraNZI8 = opQ.eq(Const(ParticleOpcodes.bbraNZImm8, width: 8));
+    final isBraZDisp16 = opQ.eq(Const(ParticleOpcodes.braZDisp16, width: 8));
+    final isBraNZDisp16 = opQ.eq(Const(ParticleOpcodes.braNZDisp16, width: 8));
+    final isBraNDisp16 = opQ.eq(Const(ParticleOpcodes.braNDisp16, width: 8));
+    final isBraPDisp16 = opQ.eq(Const(ParticleOpcodes.braPDisp16, width: 8));
+    final isBraDisp16 = opQ.eq(Const(ParticleOpcodes.braDisp16, width: 8));
+    final isRjumpDisp16 = opQ.eq(Const(ParticleOpcodes.rjumpDisp16, width: 8));
+    final isBeqDisp16 = opQ.eq(Const(ParticleOpcodes.beqDisp16, width: 8));
+    final isBneDisp16 = opQ.eq(Const(ParticleOpcodes.bneDisp16, width: 8));
+    final isBranchReg = opQ.eq(Const(ParticleOpcodes.branch, width: 8));
+    final isJtbl = opQ.eq(Const(ParticleOpcodes.jtbl, width: 8));
+    final isCondBrR = isFbraZR | isFbraNR | isFbraPR | isBbraZR | isBbraNR | isBbraPR;
+    final isCondBrI4 = isFbraZI4 | isFbraNI4 | isFbraPI4 | isFbraNZI4 |
+        isBbraZI4 | isBbraNI4 | isBbraPI4 | isBbraNZI4;
+    final isCondBrI8 = isFbraZI8 | isFbraNI8 | isFbraPI8 | isFbraNZI8 |
+        isBbraZI8 | isBbraNI8 | isBbraPI8 | isBbraNZI8;
+    final isDisp16Br = isBraDisp16 | isRjumpDisp16 | isBraZDisp16 | isBraNZDisp16 |
+        isBraNDisp16 | isBraPDisp16 | isBeqDisp16 | isBneDisp16;
+    final isBrBack = isBbra | isBbraZR | isBbraNR | isBbraPR |
+        isBbraZI4 | isBbraNI4 | isBbraPI4 | isBbraNZI4 |
+        isBbraZI8 | isBbraNI8 | isBbraPI8 | isBbraNZI8;
     final isLdi = opQ.eq(Const(ParticleOpcodes.ldi, width: 8));
     final isLdis = opQ.eq(Const(ParticleOpcodes.ldis, width: 8));
-    final isTwoWordOp = isLdi | isLdis;
+    final isBextrImm = opQ.eq(Const(ParticleOpcodes.bextrImm, width: 8));
+    final isTwoWordOp = isLdi | isLdis | isLea | isBextrImm | isDisp16Br;
     final isSlt = opQ.eq(Const(ParticleOpcodes.slt, width: 8));
     final isSslt = opQ.eq(Const(ParticleOpcodes.sslt, width: 8));
     final isSeq = opQ.eq(Const(ParticleOpcodes.seq, width: 8));
@@ -191,27 +245,46 @@ class ParticleFastCore extends Module {
     final isSsle = opQ.eq(Const(ParticleOpcodes.ssle, width: 8));
     final isSltI4 = opQ.eq(Const(ParticleOpcodes.sltImm4, width: 8));
     final isSsltI4 = opQ.eq(Const(ParticleOpcodes.ssltImm4, width: 8));
-    final isCmpAny = isSlt | isSslt | isSeq | isSne | isSle | isSsle | isSltI4 | isSsltI4;
-    final isLd8 = opQ.eq(Const(ParticleOpcodes.ld8, width: 8));
-    final isSt8 = opQ.eq(Const(ParticleOpcodes.st8, width: 8));
-    final isLd16 = opQ.eq(Const(ParticleOpcodes.ld16, width: 8));
-    final isSt16 = opQ.eq(Const(ParticleOpcodes.st16, width: 8));
-    final isLd32 = opQ.eq(Const(ParticleOpcodes.ld32, width: 8));
-    final isSt32 = opQ.eq(Const(ParticleOpcodes.st32, width: 8));
-    final isMemLd = isLd8 | isLd16 | isLd32;
-    final isMemSt = isSt8 | isSt16 | isSt32;
+    final isSltNegI4 = opQ.eq(Const(ParticleOpcodes.sltNegImm4, width: 8));
+    final isSsltNegI4 = opQ.eq(Const(ParticleOpcodes.ssltNegImm4, width: 8));
+    final isSltR14I8 = opQ.eq(Const(ParticleOpcodes.sltR14Imm8, width: 8));
+    final isSsltR14I8 = opQ.eq(Const(ParticleOpcodes.ssltR14Imm8, width: 8));
+    final isSltR14NegI8 = opQ.eq(Const(ParticleOpcodes.sltR14NegImm8, width: 8));
+    final isSsltR14NegI8 = opQ.eq(Const(ParticleOpcodes.ssltR14NegImm8, width: 8));
+    final isCmpR14 = isSltR14I8 | isSsltR14I8 | isSltR14NegI8 | isSsltR14NegI8;
+    final isCmpNegImm = isSltNegI4 | isSsltNegI4 | isSltR14NegI8 | isSsltR14NegI8;
+    final isCmpAny = isSlt | isSslt | isSeq | isSne | isSle | isSsle |
+        isSltI4 | isSsltI4 | isSltNegI4 | isSsltNegI4 | isCmpR14;
+    // Memory opcodes: base + pre/post inc/dec for 8/16/32-bit loads & stores.
+    final opHi = opQ.getRange(4, 8);
+    final opLo = opQ.getRange(0, 4);
+    final isMem8 = opHi.eq(Const(0x1, width: 4));
+    final isMem16 = opHi.eq(Const(0x2, width: 4));
+    final isMem32 = opHi.eq(Const(0x3, width: 4));
+    final isMemRange = isMem8 | isMem16 | isMem32;
+    final isMemLd = isMemRange & opLo.lt(Const(5, width: 4));
+    final isMemSt = isMemRange & opLo.gte(Const(5, width: 4)) & opLo.lte(Const(9, width: 4));
     final isMemAny = isMemLd | isMemSt;
+    final isMemPreInc = isMemRange & (opLo.eq(Const(1, width: 4)) | opLo.eq(Const(6, width: 4)));
+    final isMemPostInc = isMemRange & (opLo.eq(Const(2, width: 4)) | opLo.eq(Const(7, width: 4)));
+    final isMemPreDec = isMemRange & (opLo.eq(Const(3, width: 4)) | opLo.eq(Const(8, width: 4)));
+    final isMemPostDec = isMemRange & (opLo.eq(Const(4, width: 4)) | opLo.eq(Const(9, width: 4)));
+    final isMemPre = isMemPreInc | isMemPreDec;
+    final isMemDec = isMemPreDec | isMemPostDec;
+    final isMemModPtr = isMemPreInc | isMemPostInc | isMemPreDec | isMemPostDec;
     final memSize = mux<Logic>(
-      isLd32 | isSt32,
+      isMem32,
       Const(2, width: 2),
-      mux<Logic>(isLd16 | isSt16, Const(1, width: 2), Const(0, width: 2)),
+      mux<Logic>(isMem16, Const(1, width: 2), Const(0, width: 2)),
     );
     final isJmp = opQ.eq(Const(ParticleOpcodes.jmp, width: 8));
     final isRjump = opQ.eq(Const(ParticleOpcodes.rjump, width: 8));
-    final isJmpAny = isJmp | isRjump;
+    final isJmpAny = isJmp | isRjump | isRjumpDisp16 | isBranchReg | isJtbl;
     final isSext8 = opQ.eq(Const(ParticleOpcodes.sext8, width: 8));
     final isSext16 = opQ.eq(Const(ParticleOpcodes.sext16, width: 8));
     final isRev32 = opQ.eq(Const(ParticleOpcodes.rev32, width: 8));
+    final isBextr = opQ.eq(Const(ParticleOpcodes.bextr, width: 8));
+    final isClz = opQ.eq(Const(ParticleOpcodes.clz, width: 8));
     final isBset = opQ.eq(Const(ParticleOpcodes.bset, width: 8));
     final isBclr = opQ.eq(Const(ParticleOpcodes.bclr, width: 8));
     final isBinv = opQ.eq(Const(ParticleOpcodes.binv, width: 8));
@@ -222,7 +295,9 @@ class ParticleFastCore extends Module {
     final isBgetI4 = opQ.eq(Const(ParticleOpcodes.bgetImm4, width: 8));
     final isBitImm4 = isBsetI4 | isBclrI4 | isBinvI4 | isBgetI4;
     final isBitAny = isBset | isBclr | isBinv | isBget | isBitImm4;
-    final isMiscUnary = isSext8 | isSext16 | isRev32 | isBitAny | isRjump;
+    final isLinkOp = isJmp | isRjump | isRjumpDisp16;
+    final isMiscUnary = isSext8 | isSext16 | isRev32 | isBitAny | isLinkOp |
+        isPush4 | isPush8 | isLea | isBextr | isBextrImm | isClz;
     final isHalt = opQ.eq(Const(ParticleOpcodes.haltOp, width: 8));
 
     final imm4Z = rlQ.zeroExtend(32);
@@ -235,9 +310,20 @@ class ParticleFastCore extends Module {
     // For *.I4 instructions, rl is the 4-bit immediate and rr is both the
     // source register and the destination register. For SUB and comparisons,
     // Particle computes Rr - Rl (so opA = rr, opB = rl).
-    final swapForSub = useImm4B | isSub | isCmpAny;
+    // For sltNegImm4/ssltNegImm4/sltR14*/ssltR14*, operand B is the imm4/imm8
+    // (or negative imm) and operand A is rr (or R14 for R14 forms).
+    final swapForSub = useImm4B | isSltNegI4 | isSsltNegI4 | isSub | (isCmpAny & ~isCmpR14);
     final opA = mux<Logic>(isNeg, Const(0, width: 32), mux<Logic>(swapForSub, regBQ, regAQ));
-    final rawB = mux<Logic>(useImm4B, imm4Z, mux<Logic>(isSub | isCmpAny, regAQ, regBQ));
+    final cmpImmVal = mux<Logic>(
+      isCmpR14,
+      mux<Logic>(isCmpNegImm, imm8Neg, imm8Z),
+      mux<Logic>(isCmpNegImm, imm4Neg, imm4Z),
+    );
+    final rawB = mux<Logic>(
+      useImm4B | isSltNegI4 | isSsltNegI4 | isCmpR14,
+      cmpImmVal,
+      mux<Logic>(isSub | isCmpAny, regAQ, regBQ),
+    );
     final opB = mux<Logic>(useSub, ~rawB, rawB);
     final cin = useSub;
 
@@ -258,19 +344,26 @@ class ParticleFastCore extends Module {
     final cmpOpQ = Logic(name: 'cmpOpQ', width: 3); // 0=LTU,1=LTS,2=EQ,3=NE,4=LEU,5=LES
     final isCmpQ = Logic(name: 'isCmpQ');
     final isTwoWordQ = Logic(name: 'isTwoWordQ');
-    final isJmpQ = Logic(name: 'isJmpQ');
+    final isJmpAbsQ = Logic(name: 'isJmpAbsQ');
     final isMiscQ = Logic(name: 'isMiscQ');
     final miscResQ = Logic(name: 'miscResQ', width: 32);
     final miscValQ = Logic(name: 'miscValQ', width: 32);
-    final miscSelQ = Logic(name: 'miscSelQ', width: 3); // 0=SEXT8,1=SEXT16,2=REV32,3=BIT,4=LINK
+    final miscAuxQ = Logic(name: 'miscAuxQ', width: 32);
+    final miscSelQ = Logic(name: 'miscSelQ', width: 4); // 0=SEXT8,1=SEXT16,2=REV32,3=BIT,4=LINK2,5=LINK4,6=PUSH4,7=PUSH8,8=LEA,9=BEXTR,10=CLZ
     final bitIdxQ = Logic(name: 'bitIdxQ', width: 5);
     final bitOpQ = Logic(name: 'bitOpQ', width: 2); // 0=SET,1=CLR,2=INV,3=GET
     final cmpSignedDiffQ = Logic(name: 'cmpSignedDiffQ');
     final cmpASignQ = Logic(name: 'cmpASignQ');
+    final cmpImmKindQ = Logic(name: 'cmpImmKindQ', width: 2); // 0=reg,1=imm4Neg,2=imm8Z,3=imm8Neg
     // Pure-FF data memory request state.
     final isMemQ = Logic(name: 'isMemQ');
     final isMemLdQ = Logic(name: 'isMemLdQ');
     final isMemStQ = Logic(name: 'isMemStQ');
+    final isMemPreQ = Logic(name: 'isMemPreQ');
+    final isMemDecQ = Logic(name: 'isMemDecQ');
+    final isMemModPtrQ = Logic(name: 'isMemModPtrQ');
+    final memPtrNextQ = Logic(name: 'memPtrNextQ', width: 32);
+    final memPtrWbQ = Logic(name: 'memPtrWbQ');
     final memSizeQ = Logic(name: 'memSizeQ', width: 2);
     final memWaitQ = Logic(name: 'memWaitQ');
     final memIssuedQ = Logic(name: 'memIssuedQ');
@@ -283,9 +376,21 @@ class ParticleFastCore extends Module {
     final memByteOffQ = Logic(name: 'memByteOffQ', width: 2);
 
     final imm4ZQ = Logic(name: 'imm4ZQ', width: 32);
+    final imm8ZQ = Logic(name: 'imm8ZQ', width: 32);
+    final imm4NegQ = Logic(name: 'imm4NegQ', width: 32);
+    final imm8NegQ = Logic(name: 'imm8NegQ', width: 32);
     // Pure-FF ALU operand muxes (zero opQ decode!).
     final execOpA = mux<Logic>(isNegQ, Const(0, width: 32), mux<Logic>(swapForSubQ, regBQ, regAQ));
-    final execRawB = mux<Logic>(useImm4BQ, imm4ZQ, mux<Logic>(isSubCmpQ, regAQ, regBQ));
+    final execCmpImm = mux<Logic>(
+      cmpImmKindQ[1],
+      mux<Logic>(cmpImmKindQ[0], imm8NegQ, imm8ZQ),
+      mux<Logic>(cmpImmKindQ[0], imm4NegQ, imm4ZQ),
+    );
+    final execRawB = mux<Logic>(
+      useImm4BQ | cmpImmKindQ.or(),
+      execCmpImm,
+      mux<Logic>(isSubCmpQ, regAQ, regBQ),
+    );
     final execOpB = mux<Logic>(useSubQ, ~execRawB, execRawB);
     final execCin = useSubQ;
 
@@ -332,9 +437,6 @@ class ParticleFastCore extends Module {
     //             5=AND, 6=OR, 7=XOR, 8=NOT, 9=NEZ, 10=LDI/LDIS.
     final simpleSelQ = Logic(name: 'simpleSelQ', width: 4);
     final rawBQ = Logic(name: 'rawBQ', width: 32);
-    final imm8ZQ = Logic(name: 'imm8ZQ', width: 32);
-    final imm4NegQ = Logic(name: 'imm4NegQ', width: 32);
-    final imm8NegQ = Logic(name: 'imm8NegQ', width: 32);
     final ldiValQ = Logic(name: 'ldiValQ', width: 32);
     final mulAQ = Logic(name: 'mulAQ', width: 33);
     final mulBQ = Logic(name: 'mulBQ', width: 33);
@@ -418,12 +520,24 @@ class ParticleFastCore extends Module {
         isAnd | isAndI4 | isOr | isOrI4 | isXor | isXorI4 | isNot | isNez;
 
     // Registered branch target: pure FF brBQ (no xor2 in front of KS Half1!).
-    // For register-cond branches, rlQ holds the nibble offset (<< 1), rrQ the
-    // tested register; for unconditional FBRA/BBRA, imm8Q holds offset (<< 1).
+    final disp16Hw = hw1Q.signExtend(pcWidth);
+    final disp16Bytes = [disp16Hw.getRange(0, pcWidth - 1), Const(0)].concat();
     final brOff = mux<Logic>(
-      isCondBr,
-      [rlQ, Const(0)].concat().zeroExtend(pcWidth),
-      [imm8Q, Const(0)].concat().zeroExtend(pcWidth),
+      isJtbl,
+      (((rf.rDataA << rlQ.getRange(0, 2).zeroExtend(32)) << Const(1, width: 32)) + Const(2, width: 32)).getRange(0, pcWidth),
+      mux<Logic>(
+        isRjump | isBranchReg,
+        [rf.rDataB.getRange(0, pcWidth - 1), Const(0)].concat(),
+        mux<Logic>(
+          isDisp16Br,
+          disp16Bytes,
+          mux<Logic>(
+            isCondBrR | isCondBrI4,
+            [rlQ, Const(0)].concat().zeroExtend(pcWidth),
+            [imm8Q, Const(0)].concat().zeroExtend(pcWidth),
+          ),
+        ),
+      ),
     );
     final brBNext = mux<Logic>(isBrBack, ~brOff, brOff);
     final pcPlus4 = pcQ + Const(4, width: pcWidth);
@@ -435,14 +549,21 @@ class ParticleFastCore extends Module {
       cin: isBbraQ,
       name: 'br_ks_pipe',
     );
-    // Condition evaluated cleanly off RF read data (rf.rDataB) in RF_B.
-    final rbZero = ~rf.rDataB.or();
-    final rbNeg = rf.rDataB[31];
-    final rbPos = ~rbZero & ~rbNeg;
-    final brCondHit = (isFbraZR | isBbraZR) & rbZero |
-        (isFbraNR | isBbraNR) & rbNeg |
-        (isFbraPR | isBbraPR) & rbPos;
-    final brTakenNext = isFbra | isBbra | brCondHit;
+    // Condition evaluated cleanly off RF read data in RF_B:
+    //   reg-cond branches test rf.rDataB (rr)
+    //   imm4/imm8/disp16 cond branches test rf.rDataA (rl, or R14 for imm8)
+    final condVal = mux<Logic>(isCondBrR, rf.rDataB, rf.rDataA);
+    final cvZero = ~condVal.or();
+    final cvNeg = condVal[31];
+    final cvPos = ~cvZero & ~cvNeg;
+    final cvEq = rf.rDataA.eq(rf.rDataB);
+    final brCondHit = (isFbraZR | isBbraZR | isFbraZI4 | isBbraZI4 | isFbraZI8 | isBbraZI8 | isBraZDisp16) & cvZero |
+        (isFbraNR | isBbraNR | isFbraNI4 | isBbraNI4 | isFbraNI8 | isBbraNI8 | isBraNDisp16) & cvNeg |
+        (isFbraPR | isBbraPR | isFbraPI4 | isBbraPI4 | isFbraPI8 | isBbraPI8 | isBraPDisp16) & cvPos |
+        (isFbraNZI4 | isBbraNZI4 | isFbraNZI8 | isBbraNZI8 | isBraNZDisp16) & ~cvZero |
+        isBeqDisp16 & cvEq |
+        isBneDisp16 & ~cvEq;
+    final brTakenNext = isFbra | isBbra | isBraDisp16 | isRjump | isRjumpDisp16 | isBranchReg | isJtbl | brCondHit;
 
     // Comparison result derived cleanly from registered KS outputs (pure FFs!).
     final cmpLtu = ~ks.carry;
@@ -464,7 +585,7 @@ class ParticleFastCore extends Module {
     cmpOpNext = mux<Logic>(isSle, Const(4, width: 3), cmpOpNext);
     cmpOpNext = mux<Logic>(isSsle, Const(5, width: 3), cmpOpNext);
 
-    // Byte-reverse helper for REV32.
+    // Byte-reverse, bit ops, PUSH4/8, LEA, BEXTR/BEXTR.I, and CLZ.
     final rev32Val = [
       miscValQ.getRange(0, 8),
       miscValQ.getRange(8, 16),
@@ -483,38 +604,74 @@ class ParticleFastCore extends Module {
     final sext8Val = miscValQ.getRange(0, 8).signExtend(32);
     final sext16Val = miscValQ.getRange(0, 16).signExtend(32);
     final pcPlus2 = pcQ + Const(2, width: pcWidth);
-    final miscOut = mux<Logic>(
-      miscSelQ[2],
-      pcPlus2,
-      mux<Logic>(
-        miscSelQ[1],
-        mux<Logic>(miscSelQ[0], bitOut, rev32Val),
-        mux<Logic>(miscSelQ[0], sext16Val, sext8Val),
-      ),
-    );
-    Logic miscSelNext = Const(0, width: 3);
-    miscSelNext = mux<Logic>(isSext16, Const(1, width: 3), miscSelNext);
-    miscSelNext = mux<Logic>(isRev32, Const(2, width: 3), miscSelNext);
-    miscSelNext = mux<Logic>(isBitAny, Const(3, width: 3), miscSelNext);
-    miscSelNext = mux<Logic>(isRjump, Const(4, width: 3), miscSelNext);
+    final push4Val = [miscValQ.getRange(0, 28), imm4ZQ.getRange(0, 4)].concat();
+    final push8Val = [miscValQ.getRange(0, 24), imm8ZQ.getRange(0, 8)].concat();
+    final leaVal = pcQ + hw1Q.signExtend(pcWidth);
+    // BEXTR / BEXTR.I: pos = aux[4:0], len = aux[9:5], sgn = aux[15].
+    final bxPos = miscAuxQ.getRange(0, 5);
+    final bxLen = miscAuxQ.getRange(5, 10);
+    final bxSgn = miscAuxQ[15];
+    final bxShifted = miscValQ >> bxPos;
+    final bxMask = (Const(1, width: 32) << bxLen) - Const(1, width: 32);
+    final bxFull = bxLen.eq(Const(0, width: 5));
+    final bxMasked = mux<Logic>(bxFull, bxShifted, bxShifted & bxMask);
+    final bxTopIdx = mux<Logic>(bxFull, Const(31, width: 5), bxLen - Const(1, width: 5));
+    final bxSignBit = (bxShifted >> bxTopIdx)[0];
+    final bxNegFill = mux<Logic>(bxFull, Const(0, width: 32), ~bxMask);
+    final bextrVal = mux<Logic>(bxSgn & bxSignBit, bxMasked | bxNegFill, bxMasked);
+    // CLZ (32-bit leading zero count).
+    Logic clzVal = Const(32, width: 32);
+    for (var i = 0; i < 32; i++) {
+      clzVal = mux<Logic>(miscValQ[i], Const(31 - i, width: 32), clzVal);
+    }
+    Logic miscOut = sext8Val;
+    miscOut = mux<Logic>(miscSelQ.eq(Const(1, width: 4)), sext16Val, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(2, width: 4)), rev32Val, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(3, width: 4)), bitOut, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(4, width: 4)), pcPlus2, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(5, width: 4)), pcPlus4, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(6, width: 4)), push4Val, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(7, width: 4)), push8Val, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(8, width: 4)), leaVal, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(9, width: 4)), bextrVal, miscOut);
+    miscOut = mux<Logic>(miscSelQ.eq(Const(10, width: 4)), clzVal, miscOut);
+    Logic miscSelNext = Const(0, width: 4);
+    miscSelNext = mux<Logic>(isSext16, Const(1, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isRev32, Const(2, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isBitAny, Const(3, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isJmp | isRjump, Const(4, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isRjumpDisp16, Const(5, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isPush4, Const(6, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isPush8, Const(7, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isLea, Const(8, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isBextr | isBextrImm, Const(9, width: 4), miscSelNext);
+    miscSelNext = mux<Logic>(isClz, Const(10, width: 4), miscSelNext);
     Logic bitOpNext = Const(0, width: 2);
     bitOpNext = mux<Logic>(isBclr | isBclrI4, Const(1, width: 2), bitOpNext);
     bitOpNext = mux<Logic>(isBinv | isBinvI4, Const(2, width: 2), bitOpNext);
     bitOpNext = mux<Logic>(isBget | isBgetI4, Const(3, width: 2), bitOpNext);
 
-    // Write destination register: R14 for imm8/negImm8, rlQ for RJUMP link, else rrQ.
+    // Write destination register: R14 for imm8/negImm8/push8/sltR14*,
+    // rlQ for link/LEA, else rrQ.
     final dstReg = mux<Logic>(
-      isRjump,
+      isLinkOp | isLea,
       rlQ,
       mux<Logic>(
-        isImm8 | isNegImm8,
+        isImm8 | isNegImm8 | isPush8 | isCmpR14,
         Const(14, width: 4),
         rrQ,
       ),
     );
 
-    // Subword store align + mask (computed in EXEC from registered regBQ/memSizeQ).
-    final byteLane = regAQ.getRange(0, 2);
+    // Memory effective address & updated pointer for pre/post inc/dec modes.
+    final memStep = mux<Logic>(
+      memSizeQ.eq(Const(2, width: 2)),
+      Const(4, width: 32),
+      mux<Logic>(memSizeQ.eq(Const(1, width: 2)), Const(2, width: 32), Const(1, width: 32)),
+    );
+    final memPtrUpd = mux<Logic>(isMemDecQ, regAQ - memStep, regAQ + memStep);
+    final memEffAddr = mux<Logic>(isMemPreQ, memPtrUpd, regAQ);
+    final byteLane = memEffAddr.getRange(0, 2);
     final stDataByte = regBQ.getRange(0, 8).replicate(4);
     final stDataHalf = regBQ.getRange(0, 16).replicate(2);
     final stDataAligned = mux<Logic>(
@@ -581,6 +738,11 @@ class ParticleFastCore extends Module {
       isMemQ: Const(0),
       isMemLdQ: Const(0),
       isMemStQ: Const(0),
+      isMemPreQ: Const(0),
+      isMemDecQ: Const(0),
+      isMemModPtrQ: Const(0),
+      memPtrNextQ: Const(0, width: 32),
+      memPtrWbQ: Const(0),
       memSizeQ: Const(0, width: 2),
       memWaitQ: Const(0),
       memIssuedQ: Const(0),
@@ -597,15 +759,17 @@ class ParticleFastCore extends Module {
       cmpOpQ: Const(0, width: 3),
       isCmpQ: Const(0),
       isTwoWordQ: Const(0),
-      isJmpQ: Const(0),
+      isJmpAbsQ: Const(0),
       isMiscQ: Const(0),
       miscResQ: Const(0, width: 32),
       miscValQ: Const(0, width: 32),
-      miscSelQ: Const(0, width: 3),
+      miscAuxQ: Const(0, width: 32),
+      miscSelQ: Const(0, width: 4),
       bitIdxQ: Const(0, width: 5),
       bitOpQ: Const(0, width: 2),
       cmpSignedDiffQ: Const(0),
       cmpASignQ: Const(0),
+      cmpImmKindQ: Const(0, width: 2),
       shOpQ: Const(0, width: 3),
       shamtQ: Const(0, width: 5),
       shDataQ: Const(0, width: 32),
@@ -693,14 +857,31 @@ class ParticleFastCore extends Module {
             cmpOpQ < cmpOpNext,
             isCmpQ < isCmpAny,
             isTwoWordQ < isTwoWordOp,
-            isJmpQ < isJmpAny,
+            isJmpAbsQ < isJmp,
             isMiscQ < isMiscUnary,
-            miscValQ < mux<Logic>(isBitAny & ~isBitImm4, rf.rDataA, rf.rDataB),
+            miscValQ < mux<Logic>(
+              isPush8 | isBextr | isBextrImm,
+              rf.rDataA,
+              mux<Logic>(isBitAny & ~isBitImm4, rf.rDataA, rf.rDataB),
+            ),
+            miscAuxQ < mux<Logic>(isBextrImm, hw1Q.zeroExtend(32), rf.rDataB),
             miscSelQ < miscSelNext,
             bitIdxQ < mux<Logic>(isBitImm4, [Const(0), rlQ].concat(), rf.rDataB.getRange(0, 5)),
             bitOpQ < bitOpNext,
-            cmpSignedDiffQ < (rf.rDataB[31] ^ mux<Logic>(useImm4B, Const(0), rf.rDataA[31])),
-            cmpASignQ < rf.rDataB[31],
+            cmpSignedDiffQ < (
+              mux<Logic>(isCmpR14, rf.rDataA[31], rf.rDataB[31]) ^
+              mux<Logic>(
+                isCmpNegImm,
+                Const(1),
+                mux<Logic>(useImm4B | isCmpR14, Const(0), rf.rDataA[31]),
+              )
+            ),
+            cmpASignQ < mux<Logic>(isCmpR14, rf.rDataA[31], rf.rDataB[31]),
+            cmpImmKindQ < mux<Logic>(
+              isCmpR14,
+              mux<Logic>(isCmpNegImm, Const(3, width: 2), Const(2, width: 2)),
+              mux<Logic>(isCmpNegImm, Const(1, width: 2), Const(0, width: 2)),
+            ),
             shOpQ < shOp,
             shamtQ < mux<Logic>(
               shImm,
@@ -735,6 +916,9 @@ class ParticleFastCore extends Module {
             isMemQ < isMemAny,
             isMemLdQ < isMemLd,
             isMemStQ < isMemSt,
+            isMemPreQ < isMemPre,
+            isMemDecQ < isMemDec,
+            isMemModPtrQ < isMemModPtr,
             memSizeQ < memSize,
             writesAnyQ < (useKs | isShiftAny | isMulAny | isDivAny | isCmpAny | isMemLd | isMiscUnary | simpleWrites),
             dstRegQ < dstReg,
@@ -749,14 +933,15 @@ class ParticleFastCore extends Module {
             cinQ < execCin,
             resQ < simpleRes,
             miscResQ < miscOut,
-            nextPcQ < mux<Logic>(isJmpQ, regBQ, mux<Logic>(isTwoWordQ, pcPlus4, pcPlus2)),
+            nextPcQ < mux<Logic>(isJmpAbsQ, regBQ, mux<Logic>(isTwoWordQ, pcPlus4, pcPlus2)),
             mulWaitQ < isMulQ,
             divWaitQ < isDivQ,
             memWaitQ < isMemQ,
             memIssuedQ < isMemQ,
             If(isMemQ, then: [
-              dmemAddrQ < regAQ.getRange(2, 2 + dmemAddrWidth),
+              dmemAddrQ < memEffAddr.getRange(2, 2 + dmemAddrWidth),
               memByteOffQ < byteLane,
+              memPtrNextQ < memPtrUpd,
               dmemReQ < isMemLdQ,
               dmemWeQ < isMemStQ,
               dmemWDataQ < stDataAligned,
@@ -802,35 +987,50 @@ class ParticleFastCore extends Module {
           ]),
           CaseItem(Const(7, width: 3), [
             // WB: commit result, advance PC, signal retire or halt (all selects
-            // pure FFs!).
+            // pure FFs!). For pre/post inc/dec memory ops, commit the updated
+            // pointer on a second WB cycle (zero extra RF write ports!).
             If(isHaltQ, then: [
               haltedQ < Const(1),
               retireQ < Const(1),
             ], orElse: [
-              If(writesAnyQ, then: [
+              If(memPtrWbQ, then: [
                 wbEnQ < Const(1),
-                wbAddrQ < dstRegQ,
-                wbDataQ < mux<Logic>(
-                  isMiscQ,
-                  miscResQ,
-                  mux<Logic>(
-                    isMemLdQ,
-                    memDataQ,
+                wbAddrQ < rlQ,
+                wbDataQ < memPtrNextQ,
+                memPtrWbQ < Const(0),
+                pcQ < nextPcQ,
+                retireQ < Const(1),
+                stateQ < Const(0, width: 3),
+              ], orElse: [
+                If(writesAnyQ, then: [
+                  wbEnQ < Const(1),
+                  wbAddrQ < dstRegQ,
+                  wbDataQ < mux<Logic>(
+                    isMiscQ,
+                    miscResQ,
                     mux<Logic>(
-                      isCmpQ,
-                      cmpBit.zeroExtend(32),
+                      isMemLdQ,
+                      memDataQ,
                       mux<Logic>(
-                        useKsQ,
-                        ks.sum,
-                        mux<Logic>(isShiftQ, sh.result, resQ),
+                        isCmpQ,
+                        cmpBit.zeroExtend(32),
+                        mux<Logic>(
+                          useKsQ,
+                          ks.sum,
+                          mux<Logic>(isShiftQ, sh.result, resQ),
+                        ),
                       ),
                     ),
                   ),
-                ),
+                ]),
+                If(isMemModPtrQ, then: [
+                  memPtrWbQ < Const(1),
+                ], orElse: [
+                  pcQ < mux<Logic>(brTakenQ, brAdd.sum, nextPcQ),
+                  retireQ < Const(1),
+                  stateQ < Const(0, width: 3),
+                ]),
               ]),
-              pcQ < mux<Logic>(brTakenQ, brAdd.sum, nextPcQ),
-              retireQ < Const(1),
-              stateQ < Const(0, width: 3),
             ]),
           ]),
         ]),

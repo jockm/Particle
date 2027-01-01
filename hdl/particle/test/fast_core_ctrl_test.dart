@@ -53,9 +53,9 @@ void main() {
 
     // Halfword program starting at byte 0x100 (halfword 0x80).
     final prog = <int, int>{
-      0x80: _enc(ParticleOpcodes.ldi, 0, 1), // R1 = 0x0080 (byte addr 0x120)
-      0x81: 0x0120,
-      0x82: _enc(ParticleOpcodes.rjump, 14, 1), // R14 = 0x106, PC = 0x120 (0x90)
+      0x80: _enc(ParticleOpcodes.ldi, 0, 1), // R1 = 0x000E halfwords (+0x1C bytes from 0x104 -> 0x120)
+      0x81: 0x000E,
+      0x82: _enc(ParticleOpcodes.rjump, 14, 1), // R14 = 0x106, PC = 0x104 + 0x1C = 0x120 (0x90)
       0x83: _enc(ParticleOpcodes.ldImm4, 9, 9), // skipped!
       // Subroutine at byte 0x120 (halfword 0x90)
       0x90: _enc(ParticleOpcodes.ldi, 0, 2), // R2 = 0x0080
