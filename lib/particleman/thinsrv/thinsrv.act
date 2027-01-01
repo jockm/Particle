@@ -77,9 +77,17 @@ const u32 TsFbFill = 0x64;
 const u32 TsFbPalette = 0x65;
 const u32 TsFbFlip = 0x66;
 const u32 TsFbInput = 0x67;
+const u32 TsFbText = 0x68;
+const u32 TsFbA11yBegin = 0x69;
+const u32 TsFbA11yNodes = 0x6A;
+const u32 TsFbA11yCommit = 0x6B;
+const u32 TsFbA11yClear = 0x6C;
+const u32 TsFbA11yAnnounce = 0x6D;
+const u32 TsFbA11yAction = 0x6E;
 const u32 TsFbEvtPtrMove = 3;
 const u32 TsFbEvtClose = 7;
 const u32 TsCapFb = 0x1000;
+const u32 TsCapFbA11y = 0x4000;
 const u32 TsFlagMore = 4;
 const u32 TsSessionPing = 0x13;
 const u32 TsSessionPong = 0x14;
@@ -243,6 +251,15 @@ u8 fbEvBuf[5376];                       // MaxSessions * FbEventSlots * FbEventB
 u32 fbEvHead[21];
 u32 fbEvCount[21];
 u32 fbEvDropped[21];
+
+// Extended framebuffer events (0x68 FB_TEXT, 0x6E FB_A11Y_ACTION):
+// stored as [msgTypeLo, msgTypeHi, payload...] per slot.
+const u32 FbExtSlots = 4;
+const u32 FbExtBytes = 288;
+u8 fbExtBuf[24192];                     // MaxSessions * FbExtSlots * FbExtBytes
+u32 fbExtLen[84];                       // MaxSessions * FbExtSlots
+u32 fbExtHead[21];
+u32 fbExtCount[21];
 
 // Console input come and not yet taken (a ring), and the session and
 // sequence number of the last CONSOLE_RXs, to drop one sent again
@@ -496,6 +513,33 @@ bool incoming() {
             fbEvBuf[at + i] = rxByte(i);
         }
         fbEvCount[session] = fbEvCount[session] + 1;
+        return true;
+    }
+    if (rxType() == TsFbText || rxType() == TsFbA11yAction) {
+        finishRx();
+        u32 session = rxSession();
+        if ((rxFlags() & TsFlagAckReq) != 0) {
+            u32 was = txFlags;
+            txFlags = 0;
+            sendOn(session, TsAck, rxSeq(), 0);
+            txFlags = was;
+        }
+        if (session == Session || session >= MaxSessions) return true;
+        u32 n = rx[5] & 0xFFFF;
+        if (n + 2 > FbExtBytes) n = FbExtBytes - 2;
+        if (fbExtCount[session] == FbExtSlots) {
+            fbExtHead[session] = (fbExtHead[session] + 1) % FbExtSlots;
+            fbExtCount[session] = fbExtCount[session] - 1;
+        }
+        u32 slot = (fbExtHead[session] + fbExtCount[session]) % FbExtSlots;
+        u32 at = (session * FbExtSlots + slot) * FbExtBytes;
+        fbExtBuf[at] = rxType() & 0xFF;
+        fbExtBuf[at + 1] = 0;
+        for (u32 i : 0..n) {
+            fbExtBuf[at + 2 + i] = rxByte(i);
+        }
+        fbExtLen[session * FbExtSlots + slot] = n + 2;
+        fbExtCount[session] = fbExtCount[session] + 1;
         return true;
     }
     return false;
@@ -969,13 +1013,18 @@ pub bool hasFb() {
     return up && (caps & TsCapFb) != 0;
 }
 
+// Whether the server advertises THINS_CAP_FB_A11Y
+pub bool hasFbA11y() {
+    return up && (caps & TsCapFbA11y) != 0;
+}
+
 // Whether window `w` has an open framebuffer
 pub bool fbIsOn(u32 w) {
     return w < MaxSessions && fbOn[w];
 }
 
 // Opens or reconfigures a framebuffer on window `w` (12-byte FB_OPEN in `req`,
-// 12-byte FB_OPEN_RESP written into `resp`): bytes written and DeviceErr.
+// 12- or 22-byte FB_OPEN_RESP written into `resp`): bytes written and DeviceErr.
 pub (u32, u32) windowFbOpen(u32 w, u8 req[], u8 resp[]) {
     if (!up) return (0, abi.DeviceErrHWError);
     if ((caps & TsCapFb) == 0) return (0, abi.DeviceErrUnsupported);
@@ -995,14 +1044,19 @@ pub (u32, u32) windowFbOpen(u32 w, u8 req[], u8 resp[]) {
     }
     if (status != 0) return (0, deviceErr(status));
     if (rxType() != TsFbOpenResp) return (0, abi.DeviceErrFailed);
-    for (u32 i : 0..12) {
+    u32 plen = rx[5] & 0xFFFF;
+    u32 copyLen = 12;
+    if (plen >= 22 && resp.len >= 22) copyLen = 22;
+    for (u32 i : 0..copyLen) {
         resp[i] = rxByte(i);
     }
     fbOn[w] = true;
     fbEvHead[w] = 0;
     fbEvCount[w] = 0;
     fbEvDropped[w] = 0;
-    return (12, abi.DeviceErrNone);
+    fbExtHead[w] = 0;
+    fbExtCount[w] = 0;
+    return (copyLen, abi.DeviceErrNone);
 }
 
 // Sends a framebuffer message (0x62..=0x66) on window `w`.
@@ -1063,6 +1117,27 @@ pub u32 windowFbDropped(u32 w) {
     u32 d = fbEvDropped[w];
     fbEvDropped[w] = 0;
     return d;
+}
+
+// Window `w`'s oldest extended FB event (0x68 FB_TEXT or 0x6E FB_A11Y_ACTION)
+// into `buf` as [msgTypeLo, msgTypeHi, payload...]: bytes written, or 0.
+pub u32 windowFbExtEvent(u32 w, u8 buf[]) {
+    if (w >= MaxSessions || fbExtCount[w] == 0 || buf.len < 2) return 0;
+    u32 slot = fbExtHead[w];
+    u32 n = fbExtLen[w * FbExtSlots + slot];
+    if (n > buf.len) n = buf.len;
+    u32 at = (w * FbExtSlots + slot) * FbExtBytes;
+    for (u32 i : 0..n) {
+        buf[i] = fbExtBuf[at + i];
+    }
+    fbExtHead[w] = (slot + 1) % FbExtSlots;
+    fbExtCount[w] = fbExtCount[w] - 1;
+    return n;
+}
+
+pub u32 windowFbExtEvents(u32 w) {
+    if (w >= MaxSessions) return 0;
+    return fbExtCount[w];
 }
 
 // Input typed in window `w` waiting to be taken: its bytes

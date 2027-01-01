@@ -9,30 +9,7 @@
 
 package fbui;
 
-// Accessibility roles (matching Documentation/Proposals/InProgress/
-// ThinServerFbAccessibility.md; wired once ThinServer adds THINS_CAP_FB_A11Y).
-pub const u32 RoleWindow = 1;
-pub const u32 RoleGroup = 2;
-pub const u32 RoleHeading = 3;
-pub const u32 RoleLabel = 4;
-pub const u32 RoleButton = 5;
-pub const u32 RoleToggle = 6;
-pub const u32 RoleChoice = 7;
-pub const u32 RoleSlider = 8;
-pub const u32 RoleTextInput = 9;
-pub const u32 RoleTextArea = 10;
-pub const u32 RoleTable = 11;
-pub const u32 RoleRow = 12;
-pub const u32 RoleCell = 13;
-pub const u32 RoleScrollArea = 14;
-pub const u32 RoleProgress = 15;
-pub const u32 RoleSeparator = 16;
-
-// Screen-reader bridge is unavailable until ThinServer implements
-// THINS_CAP_FB_A11Y (1 << 14) and opcodes 0x68..=0x6D.
-pub bool a11yAvailable() {
-    return false;
-}
+// Accessibility roles, flags, actions, and publishing live in a11y.act.
 
 // ---------------------------------------------------------------------------
 // Retained scroll positions (bounded, keyed by widget ID)
