@@ -33,6 +33,9 @@ CASES = [
     ("inline_asm", "u32 main() { u32 r = 0; asm(\"LD R1, 9\"); asm(\"TRAP 0\"); return r; }\n", 9),
     ("recursive_fib", "u32 fib(u32 n) { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); }\nu32 main() { return fib(8); }\n", 21),
     ("nested_calls", "u32 dbl(u32 x) { return x * 2; }\nu32 inc(u32 x) { return x + 1; }\nu32 main() { return inc(dbl(inc(10))); }\n", 23),
+    ("heap_create", "type Box { u32 v; }\nu32 main() { Box b = Box.create(); if (b.exists()) return 42; return 0; }\n", 42),
+    ("ref_unset", "type Box { u32 v; }\nu32 main() { Box b = Box.create(); b.unset(); if (b.exists()) return 1; return 42; }\n", 42),
+    ("array_bounds_ok", "u32 main() { u32 a[3]; a[2] = 42; return a[2]; }\n", 42),
 ]
 
 

@@ -247,6 +247,23 @@ bool isCompatible(string expected, string actual) {
         }
         case CallExpr c: {
             if (!c.callee.exists()) return (strings.copy("void", 0, 4), Err.none);
+            if (c.callee.kind == FieldExpr) {
+                FieldExpr fe = c.callee.as(FieldExpr);
+                if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
+                    IdentExpr id = fe.base.as(IdentExpr);
+                    if (id.name.exists()) {
+                        if (fe.field.equals("create")) {
+                            return (strings.copy(id.name, 0, id.name.len), Err.none);
+                        }
+                        if (fe.field.equals("exists")) {
+                            return (strings.copy("bool", 0, 4), Err.none);
+                        }
+                        if (fe.field.equals("unset") || fe.field.equals("destroy")) {
+                            return (strings.copy("void", 0, 4), Err.none);
+                        }
+                    }
+                }
+            }
             (string ct[], Err ce) = this.checkExpr(c.callee);
             if (ce.failed()) return (ct, ce);
             if (c.args.exists()) {
