@@ -1005,9 +1005,10 @@ pub (u32, u32) windowFbOpen(u32 w, u8 req[], u8 resp[]) {
     return (12, abi.DeviceErrNone);
 }
 
-// Sends a framebuffer message (0x62..=0x66) on window `w` with ACK_REQ and
-// optional THINS_FLAG_MORE: ThinServer's status (0 when acknowledged), or
-// TsNoAnswer.
+// Sends a framebuffer message (0x62..=0x66) on window `w`.
+// Intermediate draw ops (FB_RECT, FB_FILL, FB_PALETTE) stream without waiting
+// for a per-packet ACK round-trip; FB_FLIP and FB_CLOSE wait for ACK_REQ so
+// frame commits and teardown remain reliable.
 pub u32 windowFb(u32 w, u32 msgType, bool more, u8 data[]) {
     if (!windowOn(w)) return TsErrNoSession;
     u32 n = data.len;
@@ -1016,10 +1017,19 @@ pub u32 windowFb(u32 w, u32 msgType, bool more, u8 data[]) {
         tx[i] = data[i];
     }
     if (n % 2 == 1) tx[n] = 0;
+    u32 bytes = (n + 1) & 0xFFFE;
     curSession = w;
+    if (msgType == TsFbRect || msgType == TsFbFill || msgType == TsFbPalette) {
+        txFlags = 0;
+        if (more) txFlags = TsFlagMore;
+        send(msgType, nextSeq(), bytes);
+        txFlags = 0;
+        curSession = Session;
+        return 0;
+    }
     txFlags = TsFlagAckReq;
     if (more) txFlags = txFlags | TsFlagMore;
-    u32 status = transact(msgType, (n + 1) & 0xFFFE);
+    u32 status = transact(msgType, bytes);
     txFlags = 0;
     curSession = Session;
     if (msgType == TsFbClose) fbOn[w] = false;
