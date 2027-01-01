@@ -626,28 +626,26 @@ class ParticleFastCore extends Module {
     );
     final disp16Hw = hw1Q.signExtend(pcWidth);
     final disp16Bytes = [disp16Hw.getRange(0, pcWidth - 1), Const(0)].concat();
+    // Pre-registered branch-offset selector (captured in DECODE to cut opQ off brBQ!).
+    final brOffSelQ = Logic(name: 'brOffSelQ', width: 3); // 0=imm8,1=rl4,2=disp16,3=rB<<1,4=lea,5=jtbl
+    final brBackDecQ = Logic(name: 'brBackDecQ');
+    Logic brOffSelNext = Const(0, width: 3);
+    brOffSelNext = mux<Logic>(isCondBrR | isCondBrI4, Const(1, width: 3), brOffSelNext);
+    brOffSelNext = mux<Logic>(isDisp16Br, Const(2, width: 3), brOffSelNext);
+    brOffSelNext = mux<Logic>(isRjump | isBranchReg, Const(3, width: 3), brOffSelNext);
+    brOffSelNext = mux<Logic>(isLea, Const(4, width: 3), brOffSelNext);
+    brOffSelNext = mux<Logic>(isJtbl, Const(5, width: 3), brOffSelNext);
+
     final brOff = mux<Logic>(
-      isJtbl,
-      jtblShift,
+      brOffSelQ[2],
+      mux<Logic>(brOffSelQ[0], jtblShift, hw1Q.signExtend(pcWidth)),
       mux<Logic>(
-        isLea,
-        hw1Q.signExtend(pcWidth),
-        mux<Logic>(
-          isRjump | isBranchReg,
-          [rf.rDataB.getRange(0, pcWidth - 1), Const(0)].concat(),
-          mux<Logic>(
-            isDisp16Br,
-            disp16Bytes,
-            mux<Logic>(
-              isCondBrR | isCondBrI4,
-              [rlQ, Const(0)].concat().zeroExtend(pcWidth),
-              [imm8Q, Const(0)].concat().zeroExtend(pcWidth),
-            ),
-          ),
-        ),
+        brOffSelQ[1],
+        mux<Logic>(brOffSelQ[0], [rf.rDataB.getRange(0, pcWidth - 1), Const(0)].concat(), disp16Bytes),
+        mux<Logic>(brOffSelQ[0], [rlQ, Const(0)].concat().zeroExtend(pcWidth), [imm8Q, Const(0)].concat().zeroExtend(pcWidth)),
       ),
     );
-    final brBNext = mux<Logic>(isBrBack, ~brOff, brOff);
+    final brBNext = mux<Logic>(brBackDecQ, ~brOff, brOff);
     final pcPlus2Pre = pcQ + Const(2, width: pcWidth);
     final pcPlus4 = pcQ + Const(4, width: pcWidth);
     final isJtblQ = Logic(name: 'isJtblQ');
@@ -869,6 +867,8 @@ class ParticleFastCore extends Module {
       opBQ: Const(0, width: 32),
       cinQ: Const(0),
       decUseImm4BQ: Const(0),
+      brOffSelQ: Const(0, width: 3),
+      brBackDecQ: Const(0),
       useSubQ: Const(0),
       useImm4BQ: Const(0),
       swapForSubQ: Const(0),
@@ -1052,6 +1052,8 @@ class ParticleFastCore extends Module {
             // DECODE: D1Decode captures hw0Q; pre-register decUseImm4BQ to cut
             // opQ off rawBQ; if 2-word, fetch hw1 first.
             decUseImm4BQ < useImm4B,
+            brOffSelQ < brOffSelNext,
+            brBackDecQ < isBrBack,
             If(isTwoWordOp, then: [
               waitHw1Q < Const(1),
               stateQ < Const(0, width: 3),
