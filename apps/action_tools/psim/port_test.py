@@ -21,17 +21,11 @@ Run it in the project's folder. Standard library only. Exit status 0 when all
 is the same.
 """
 
-import fcntl
 import json
-import os
-import pty
 import re
-import select
 import shutil
-import struct
 import subprocess
 import sys
-import termios
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -41,6 +35,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 import made_up  # noqa: E402
 import porting  # noqa: E402
 import sessions  # noqa: E402
+import terminal  # noqa: E402
 from porting import compiled, difference, report, right_bytes  # noqa: E402
 
 PROGRAMS = 1500                 # Made up, of all instructions
@@ -133,64 +128,21 @@ def made_clusters(folder, numbers):
 
 
 def at_a_terminal(tool, args, keys):
-    """Runs tool with a terminal as its input, and types the keys, one after the
-    other as the program answers. What it says, its status, and whether the
-    terminal is as it was before."""
-    master, slave = pty.openpty()
-    before = termios.tcgetattr(slave)
-    p = subprocess.Popen([tool, *args], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
-                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))       # Its own /dev/tty
-    out = b""
-    until = time.time() + 20
-    left = list(keys)
-    raw = False
-    while time.time() < until:
-        if select.select([p.stdout], [], [], 0.1)[0]:
-            some = os.read(p.stdout.fileno(), 4096)
-            if not some:
-                break
-            out += some
-        # The keys wait until it has taken the terminal, which the Dart one
-        # does in two steps
-        if not raw and not termios.tcgetattr(slave)[3] & termios.ICANON:
-            raw = True
-            time.sleep(0.5)
-        if raw and left:
-            os.write(master, left.pop(0))
-    p.kill()
-    p.stdout.close()
-    status = p.wait()
-    after = termios.tcgetattr(slave)
-    os.close(master)
-    os.close(slave)
-    shown = re.sub(rb"(Cycles=|completed in )\d+", rb"\1N", out)
-    return {"status": b"%d" % status, "says": shown, "errors": b"" if before == after else b"the terminal isn't as it was"}
+    """The program with a terminal as its input only."""
+    got = terminal.run_at([tool, *args], keys, False, 0.1)
+    got["says"] = re.sub(rb"(Cycles=|completed in )\d+", rb"\1N", got["says"])
+    return got
 
 
 def typed_at_a_terminal(tool, args, keys):
-    """Runs tool with a terminal as its input and output, and types the keys
-    when it asks for a command. What the terminal gets, and the status."""
-    master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 200, 0, 0))    # Without a size it is no terminal to Dart
-    before = termios.tcgetattr(slave)
-    p = subprocess.Popen([tool, *args], stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
-                         preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
-    out = b""
-    left = list(keys)
-    until = time.time() + 20
-    while time.time() < until:
-        if select.select([master], [], [], 0.15)[0]:
-            out += os.read(master, 4096)
-        elif p.poll() is not None:
-            break
-        elif left and not termios.tcgetattr(slave)[3] & termios.ICANON:
-            os.write(master, left.pop(0))
-    p.kill()
-    status = p.wait()
-    after = termios.tcgetattr(slave)
-    os.close(master)
-    os.close(slave)
-    return {"status": b"%d" % status, "says": out, "errors": b"" if before == after else b"the terminal isn't as it was"}
+    """The program with a terminal as its input and output."""
+    return terminal.run_at([tool, *args], keys, True, 0.15)
+
+
+def compare_keys(want, got):
+    """What differs; and both must end, with the terminal as it was."""
+    wrong = [f"{name}: {one['errors'].decode()}" for name, one in (("Dart", want), ("Action", got)) if one["errors"]]
+    return "\n".join([*wrong, *filter(None, [compare(want, got)])])
 
 
 def keys_test(dart, action, pasm, work):
@@ -201,7 +153,7 @@ def keys_test(dart, action, pasm, work):
     tries = [([*one], [b"h", b"i!", b"\r"]), ([*one], [b"h", b"\x03"]), ([*one, "--console-keys"], [b"\x03", b"a", b"\x1c\x1d"]),
              ([*one, "--console-keys"], [b"\x03\x1a\x1c", b"\r"])]
     for args, keys in tries:
-        text = compare(at_a_terminal(dart, args, keys), at_a_terminal(action, args, keys))
+        text = compare_keys(at_a_terminal(dart, args, keys), at_a_terminal(action, args, keys))
         if text:
             different.append((" ".join(args) + f" {keys}", text))
     # The debugger's line: letters, the four arrows, Backspace, Enter, Ctrl-D
@@ -211,7 +163,7 @@ def keys_test(dart, action, pasm, work):
              [b"sx", b"\x7f", b" 3", b"\x08\x08\x08\x08", b"fifo", left + left + b"\x7f", b"i\r", b"half", up, up, down, down, down, b"\x7f\r", b"  quit \r"],
              [down, up, left, right, b"\x1bx", b"\x09", b"help s\n", up + b"\r", up + up + b"\r", b"\x04"]]
     for keys in lines:
-        text = compare(*(typed_at_a_terminal(tool, ["-d", str(echo[0])], keys) for tool in (dart, action)))
+        text = compare_keys(*(typed_at_a_terminal(tool, ["-d", str(echo[0])], keys) for tool in (dart, action)))
         if text:
             different.append((f"-d {echo[0]} {keys}", text))
     tries += lines
