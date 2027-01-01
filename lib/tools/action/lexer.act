@@ -1,0 +1,693 @@
+// lib/tools/action/lexer.act
+// Action lexer and tokenizer in Action (Road to Action Tools, 7.5; AT 10.1).
+// Hand-written scanner matching apps/tools/action/lib/src/lexer.dart token for
+// token, including $"..." interpolated strings (AT-785), parseU64Auto, and
+// decodeEscapes.
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+pub enum TokenKind : u8 {
+    HEX, BIN, FLOAT, INT, STRING,
+    INTERP, INTERP_TEXT, INTERP_EXPR, INTERP_FORMAT, INTERP_END,
+    CHAR, KEYWORD, IDENT,
+    OP_ARROW, OP_EQ, OP_NE, OP_LE, OP_GE,
+    COMPOUND_ASSIGN, CHAN_SEND,
+    OP_SHL, OP_SHR, OP_AND, OP_OR,
+    OP_ELLIPSIS, OP_RANGE,
+    OP, PUNCT, EOF
+}
+
+pub type Token {
+    pub TokenKind kind;
+    pub string val[];
+    pub u32 lineno;
+    pub u32 col;
+    pub string fname[];
+}
+
+pub void Token.destroy() {
+    if (this.val.exists()) this.val.destroy();
+    if (this.fname.exists()) this.fname.destroy();
+}
+
+pub void Token.formatLoc(strings.Builder to) {
+    if (this.fname.exists()) to.put(this.fname);
+    to.put($":{this.lineno}:{this.col}");
+}
+
+/// A growing list of tokens produced by tokenize.
+pub type TokenList {
+    pub Token items[];
+    pub u32 count;
+}
+
+pub void TokenList.destroy() {
+    if (this.items.exists()) {
+        for (u32 i : 0..this.count) this.items[i].destroy();
+        this.items.destroyArray();
+    }
+    this.count = 0;
+}
+
+void TokenList.add(TokenKind kind, string val, u32 lineno, u32 col, string fname) {
+    if (!this.items.exists()) this.items = Token.createArray(32);
+    if (this.count == this.items.len) {
+        u32 next = this.items.len * 2;
+        if (next == 0) next = 32;
+        this.items.resize(next);
+    }
+    this.items[this.count].kind = kind;
+    this.items[this.count].val = strings.copy(val, 0, val.len);
+    this.items[this.count].lineno = lineno;
+    this.items[this.count].col = col;
+    this.items[this.count].fname = strings.copy(fname, 0, fname.len);
+    this.count++;
+}
+
+// ------------------------------------------------------- character helpers
+
+bool isWordChar(u8 c) { return strings.isLetter(c) || strings.isDigit(c) || c == '_'; }
+bool isIdentStart(u8 c) { return strings.isLetter(c) || c == '_'; }
+bool isHexDigit(u8 c) {
+    return strings.isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+bool isOctDigit(u8 c) { return c >= '0' && c <= '7'; }
+
+bool isKeyword(string s) {
+    return s.equals("ref") || s.equals("true") || s.equals("false") ||
+           s.equals("bool") || s.equals("string") ||
+           s.equals("u8") || s.equals("s8") || s.equals("u16") || s.equals("s16") ||
+           s.equals("u32") || s.equals("s32") || s.equals("u64") || s.equals("s64") ||
+           s.equals("f32") || s.equals("f64") || s.equals("void") || s.equals("const") ||
+           s.equals("if") || s.equals("else") || s.equals("while") || s.equals("for") ||
+           s.equals("return") || s.equals("break") || s.equals("continue") ||
+           s.equals("asm") || s.equals("switch") || s.equals("case") || s.equals("default") ||
+           s.equals("type") || s.equals("fn") || s.equals("inline") || s.equals("import") ||
+           s.equals("enum") || s.equals("verify") || s.equals("volatile") ||
+           s.equals("sizeof") || s.equals("extern") || s.equals("fast") ||
+           s.equals("package") || s.equals("pub") || s.equals("static") ||
+           s.equals("defer") || s.equals("onerror");
+}
+
+bool isSingleOp(u8 c) {
+    return c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+           c == '&' || c == '|' || c == '^' || c == '~' || c == '<' ||
+           c == '>' || c == '=' || c == '!';
+}
+
+bool isPunct(u8 c) {
+    return c == ':' || c == ';' || c == ',' || c == '(' || c == ')' ||
+           c == '{' || c == '}' || c == '[' || c == ']' || c == '@' || c == '.';
+}
+
+// ------------------------------------------------------------ interpolation
+
+// Scans an INTERP literal starting at `at` ($"). Returns its end index or 0 if
+// unclosed.
+u32 scanInterp(string src, u32 at) {
+    u32 n = src.len;
+    u32 i = at + 2;
+    while (i < n) {
+        u8 c = src[i];
+        if (c == '"') return i + 1;
+        if (c == '\\') {
+            if (i + 1 >= n) return 0;
+            i += 2;
+        } else if (c == '{') {
+            if (i + 1 < n && src[i + 1] == '{') {
+                i += 2;
+            } else {
+                u32 depth = 1;
+                i++;
+                while (i < n && depth > 0) {
+                    u8 d = src[i];
+                    if (d == '"' || d == '\'') {
+                        i++;
+                        while (i < n && src[i] != d) {
+                            if (src[i] == '\\' && i + 1 < n) i += 2;
+                            else i++;
+                        }
+                        if (i >= n) return 0;
+                        i++;
+                    } else if (d == '{') {
+                        depth++;
+                        i++;
+                    } else if (d == '}') {
+                        depth--;
+                        i++;
+                    } else if (d == 10) {
+                        return 0;
+                    } else {
+                        i++;
+                    }
+                }
+                if (depth != 0) return 0;
+            }
+        } else {
+            i++;
+        }
+    }
+    return 0;
+}
+
+Err addInterpolated(TokenList out, string val, u32 lineno, u32 col, string fname, Diagnostics diag) {
+    out.add(TokenKind.INTERP, "$", lineno, col, fname);
+    strings.Builder text;
+    defer text.destroy();
+    u32 textAt = 2;
+    u32 i = 2;
+    u32 end = val.len - 1;
+    while (i < end) {
+        u8 c = val[i];
+        if (text.length() == 0) textAt = i;
+        if (c == '\\' && i + 1 < end) {
+            text.putByte(val[i]);
+            text.putByte(val[i + 1]);
+            i += 2;
+        } else if ((c == '{' && i + 1 < end && val[i + 1] == '{') ||
+                   (c == '}' && i + 1 < end && val[i + 1] == '}')) {
+            text.putByte(c);
+            i += 2;
+        } else if (c == '}') {
+            string msg[] = $"{fname}:{lineno}:{col + i}: a '}}' without its '{{'; a plain '}}' is written '}}}}'";
+            Err e = diag.fail(msg);
+            msg.destroy();
+            return e;
+        } else if (c != '{') {
+            text.putByte(c);
+            i++;
+        } else {
+            if (text.length() > 0) {
+                out.add(TokenKind.INTERP_TEXT, text.text, lineno, col + textAt, fname);
+                text.clear();
+            }
+            u32 depth = 0;
+            s32 colon = -1;
+            u32 k = i + 1;
+            while (k < end && (depth > 0 || val[k] != '}')) {
+                u8 d = val[k];
+                if (d == '"' || d == '\'') {
+                    k++;
+                    while (k < end && val[k] != d) {
+                        if (val[k] == '\\' && k + 1 < end) k += 2;
+                        else k++;
+                    }
+                } else if (d == '(' || d == '[' || d == '{') {
+                    depth++;
+                } else if (d == ')' || d == ']' || d == '}') {
+                    depth--;
+                } else if (d == ':' && depth == 0 && colon < 0) {
+                    colon = s32(k);
+                }
+                k++;
+            }
+            u32 exprEnd = k;
+            if (colon >= 0) exprEnd = u32(colon);
+            bool onlySpace = true;
+            for (u32 m : i + 1..exprEnd) {
+                if (!strings.isSpace(val[m])) onlySpace = false;
+            }
+            if (onlySpace) {
+                string msg[] = $"{fname}:{lineno}:{col + i}: '{{}}' has no value; a plain '{{' is written '{{{{'";
+                Err e = diag.fail(msg);
+                msg.destroy();
+                return e;
+            }
+            out.add(TokenKind.INTERP_EXPR, "", lineno, col + i, fname);
+            string expr[] = strings.copy(val, i + 1, exprEnd);
+            TokenList sub;
+            Err se = tokenize(expr, fname, sub, diag);
+            expr.destroy();
+            if (se.failed()) {
+                sub.destroy();
+                return se;
+            }
+            for (u32 si : 0..sub.count) {
+                if (sub.items[si].kind == TokenKind.EOF) continue;
+                if (sub.items[si].val.exists()) {
+                    out.add(sub.items[si].kind, sub.items[si].val, lineno, col + i + 1 + sub.items[si].col, fname);
+                }
+            }
+            sub.destroy();
+            if (colon < 0) {
+                out.add(TokenKind.INTERP_FORMAT, "", lineno, col + exprEnd, fname);
+            } else {
+                string fmtText[] = strings.copy(val, u32(colon + 1), k);
+                out.add(TokenKind.INTERP_FORMAT, fmtText, lineno, col + exprEnd, fname);
+                fmtText.destroy();
+            }
+            i = k + 1;
+        }
+    }
+    if (text.length() > 0) {
+        out.add(TokenKind.INTERP_TEXT, text.text, lineno, col + textAt, fname);
+    }
+    out.add(TokenKind.INTERP_END, "", lineno, col + val.len - 1, fname);
+    return Err.none;
+}
+
+// ---------------------------------------------------------------- tokenize
+
+Err badChar(string src, u32 at, u32 lineno, u32 col, string fname, Diagnostics diag) {
+    if (at + 1 < src.len && src[at] == '$' && src[at + 1] == '"') {
+        string msg[] = $"{fname}:{lineno}:{col}: this $\"...\" isn't closed: each '{{' needs its '}}', and a plain '{{' is written '{{{{'";
+        Err e = diag.fail(msg);
+        msg.destroy();
+        return e;
+    }
+    strings.Builder one;
+    one.putByte(src[at]);
+    string msg[] = $"{fname}:{lineno}:{col}: Unexpected character '{one.text}'";
+    one.destroy();
+    Err e = diag.fail(msg);
+    msg.destroy();
+    return e;
+}
+
+// Tries to match a FLOAT starting at `at`. Returns end index, or 0.
+u32 matchFloat(string src, u32 at) {
+    u32 n = src.len;
+    if (at >= n || !strings.isDigit(src[at])) return 0;
+    u32 i = at + 1;
+    while (i < n) {
+        if (strings.isDigit(src[i])) i++;
+        else if (src[i] == '_' && i + 1 < n && strings.isDigit(src[i + 1])) i += 2;
+        else break;
+    }
+    bool ok = false;
+    if (i + 1 < n && src[i] == '.' && strings.isDigit(src[i + 1])) {
+        ok = true;
+        i += 2;
+        while (i < n) {
+            if (strings.isDigit(src[i])) i++;
+            else if (src[i] == '_' && i + 1 < n && strings.isDigit(src[i + 1])) i += 2;
+            else break;
+        }
+        if (i < n && (src[i] == 'e' || src[i] == 'E')) {
+            u32 j = i + 1;
+            if (j < n && (src[j] == '+' || src[j] == '-')) j++;
+            if (j < n && strings.isDigit(src[j])) {
+                i = j + 1;
+                while (i < n && strings.isDigit(src[i])) i++;
+            }
+        }
+    } else if (i < n && (src[i] == 'e' || src[i] == 'E')) {
+        u32 j = i + 1;
+        if (j < n && (src[j] == '+' || src[j] == '-')) j++;
+        if (j < n && strings.isDigit(src[j])) {
+            ok = true;
+            i = j + 1;
+            while (i < n && strings.isDigit(src[i])) i++;
+        }
+    }
+    if (!ok) return 0;
+    if (i < n && (isWordChar(src[i]) || src[i] == '.')) return 0;
+    return i;
+}
+
+/// Splits sourceText into tokens, dropping whitespace and comments and
+/// appending a final EOF token.
+pub Err tokenize(string src, string fname, TokenList out, Diagnostics diag) {
+    u32 n = src.len;
+    u32 i = 0;
+    u32 lineno = 1;
+    u32 lineStart = 0;
+
+    while (i < n) {
+        u8 c = src[i];
+        u32 col = i - lineStart;
+
+        // Whitespace
+        if (strings.isSpace(c)) {
+            if (c == 10) {
+                lineno++;
+                lineStart = i + 1;
+            }
+            i++;
+            continue;
+        }
+
+        // Line comment
+        if (c == '/' && i + 1 < n && src[i + 1] == '/') {
+            i += 2;
+            while (i < n && src[i] != 10) i++;
+            continue;
+        }
+
+        // Block comment
+        if (c == '/' && i + 1 < n && src[i + 1] == '*') {
+            u32 j = i + 2;
+            bool closed = false;
+            while (j + 1 < n) {
+                if (src[j] == '*' && src[j + 1] == '/') {
+                    closed = true;
+                    break;
+                }
+                j++;
+            }
+            if (closed) {
+                for (u32 k : i..j + 2) {
+                    if (src[k] == 10) {
+                        lineno++;
+                        lineStart = k + 1;
+                    }
+                }
+                i = j + 2;
+                continue;
+            }
+            // Unclosed block comment falls through to OP '/'
+        }
+
+        // HEX / BIN
+        if (c == '0' && i + 1 < n && src[i + 1] == 'x') {
+            u32 j = i + 2;
+            while (j < n && isWordChar(src[j])) j++;
+            string val[] = strings.copy(src, i, j);
+            out.add(TokenKind.HEX, val, lineno, col, fname);
+            val.destroy();
+            i = j;
+            continue;
+        }
+        if (c == '0' && i + 1 < n && src[i + 1] == 'b') {
+            u32 j = i + 2;
+            while (j < n && isWordChar(src[j])) j++;
+            string val[] = strings.copy(src, i, j);
+            out.add(TokenKind.BIN, val, lineno, col, fname);
+            val.destroy();
+            i = j;
+            continue;
+        }
+
+        // FLOAT / INT
+        if (strings.isDigit(c)) {
+            u32 fend = matchFloat(src, i);
+            if (fend > 0) {
+                string val[] = strings.copy(src, i, fend);
+                out.add(TokenKind.FLOAT, val, lineno, col, fname);
+                val.destroy();
+                i = fend;
+                continue;
+            }
+            u32 j = i + 1;
+            while (j < n && isWordChar(src[j])) j++;
+            string val[] = strings.copy(src, i, j);
+            out.add(TokenKind.INT, val, lineno, col, fname);
+            val.destroy();
+            i = j;
+            continue;
+        }
+
+        // STRING
+        if (c == '"') {
+            u32 j = i + 1;
+            while (j < n && src[j] != '"') {
+                if (src[j] == '\\' && j + 1 < n) j += 2;
+                else j++;
+            }
+            if (j < n && src[j] == '"') {
+                string val[] = strings.copy(src, i, j + 1);
+                out.add(TokenKind.STRING, val, lineno, col, fname);
+                val.destroy();
+                i = j + 1;
+                continue;
+            }
+            return badChar(src, i, lineno, col, fname, diag);
+        }
+
+        // INTERP $"..."
+        if (c == '$' && i + 1 < n && src[i + 1] == '"') {
+            u32 iend = scanInterp(src, i);
+            if (iend == 0) return badChar(src, i, lineno, col, fname, diag);
+            string val[] = strings.copy(src, i, iend);
+            Err ie = addInterpolated(out, val, lineno, col, fname, diag);
+            val.destroy();
+            if (ie.failed()) return ie;
+            i = iend;
+            continue;
+        }
+
+        // CHAR
+        if (c == '\'') {
+            u32 j = i + 1;
+            if (j < n && src[j] == '\\') {
+                if (j + 1 < n && src[j + 1] == 'x' && j + 4 < n &&
+                    isHexDigit(src[j + 2]) && isHexDigit(src[j + 3]) && src[j + 4] == '\'') {
+                    j = j + 5;
+                } else if (j + 2 < n && src[j + 2] == '\'') {
+                    j = j + 3;
+                } else {
+                    return badChar(src, i, lineno, col, fname, diag);
+                }
+            } else if (j + 1 < n && src[j] != '\'' && src[j + 1] == '\'') {
+                j = j + 2;
+            } else {
+                return badChar(src, i, lineno, col, fname, diag);
+            }
+            string val[] = strings.copy(src, i, j);
+            out.add(TokenKind.CHAR, val, lineno, col, fname);
+            val.destroy();
+            i = j;
+            continue;
+        }
+
+        // KEYWORD / IDENT
+        if (isIdentStart(c)) {
+            u32 j = i + 1;
+            while (j < n && isWordChar(src[j])) j++;
+            string val[] = strings.copy(src, i, j);
+            if (isKeyword(val)) out.add(TokenKind.KEYWORD, val, lineno, col, fname);
+            else out.add(TokenKind.IDENT, val, lineno, col, fname);
+            val.destroy();
+            i = j;
+            continue;
+        }
+
+        // Multi-character operators and punctuation
+        if (i + 2 < n) {
+            if (c == '<' && src[i + 1] == '<' && src[i + 2] == '=') {
+                out.add(TokenKind.COMPOUND_ASSIGN, "<<=", lineno, col, fname);
+                i += 3;
+                continue;
+            }
+            if (c == '>' && src[i + 1] == '>' && src[i + 2] == '=') {
+                out.add(TokenKind.COMPOUND_ASSIGN, ">>=", lineno, col, fname);
+                i += 3;
+                continue;
+            }
+            if (c == '.' && src[i + 1] == '.' && src[i + 2] == '.') {
+                out.add(TokenKind.OP_ELLIPSIS, "...", lineno, col, fname);
+                i += 3;
+                continue;
+            }
+        }
+        if (i + 1 < n) {
+            u8 c2 = src[i + 1];
+            if (c == '-' && c2 == '>') { out.add(TokenKind.OP_ARROW, "->", lineno, col, fname); i += 2; continue; }
+            if (c == '=' && c2 == '=') { out.add(TokenKind.OP_EQ, "==", lineno, col, fname); i += 2; continue; }
+            if (c == '!' && c2 == '=') { out.add(TokenKind.OP_NE, "!=", lineno, col, fname); i += 2; continue; }
+            if (c == '<' && c2 == '=') { out.add(TokenKind.OP_LE, "<=", lineno, col, fname); i += 2; continue; }
+            if (c == '>' && c2 == '=') { out.add(TokenKind.OP_GE, ">=", lineno, col, fname); i += 2; continue; }
+            if (c == '@' && c2 == '=') { out.add(TokenKind.CHAN_SEND, "@=", lineno, col, fname); i += 2; continue; }
+            if (c == '<' && c2 == '<') { out.add(TokenKind.OP_SHL, "<<", lineno, col, fname); i += 2; continue; }
+            if (c == '>' && c2 == '>') { out.add(TokenKind.OP_SHR, ">>", lineno, col, fname); i += 2; continue; }
+            if (c == '&' && c2 == '&') { out.add(TokenKind.OP_AND, "&&", lineno, col, fname); i += 2; continue; }
+            if (c == '|' && c2 == '|') { out.add(TokenKind.OP_OR, "||", lineno, col, fname); i += 2; continue; }
+            if (c == '.' && c2 == '.') { out.add(TokenKind.OP_RANGE, "..", lineno, col, fname); i += 2; continue; }
+            if (c2 == '=' && (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '&' || c == '|' || c == '^')) {
+                strings.Builder b;
+                b.putByte(c);
+                b.putByte('=');
+                out.add(TokenKind.COMPOUND_ASSIGN, b.text, lineno, col, fname);
+                b.destroy();
+                i += 2;
+                continue;
+            }
+        }
+
+        if (isSingleOp(c)) {
+            strings.Builder b;
+            b.putByte(c);
+            out.add(TokenKind.OP, b.text, lineno, col, fname);
+            b.destroy();
+            i++;
+            continue;
+        }
+        if (isPunct(c)) {
+            strings.Builder b;
+            b.putByte(c);
+            out.add(TokenKind.PUNCT, b.text, lineno, col, fname);
+            b.destroy();
+            i++;
+            continue;
+        }
+
+        return badChar(src, i, lineno, col, fname, diag);
+    }
+
+    out.add(TokenKind.EOF, "", lineno, 0, fname);
+    return Err.none;
+}
+
+// --------------------------------------------------------- number parsing
+
+/// Parses decimal, 0x hex, or 0b binary (with '_' between digits and optional
+/// sign) up to u64. Returns (magnitude, negative, err).
+pub (u64, bool, Err) parseU64Auto(string text, Diagnostics diag) {
+    u32 start = 0;
+    u32 end = text.len;
+    while (start < end && strings.isSpace(text[start])) start++;
+    while (end > start && strings.isSpace(text[end - 1])) end--;
+    string t[] = strings.copy(text, start, end);
+    defer t.destroy();
+
+    u32 i = 0;
+    bool neg = false;
+    if (i < t.len && (t[i] == '+' || t[i] == '-')) {
+        neg = t[i] == '-';
+        i++;
+    }
+    u32 radix = 10;
+    if (i + 1 < t.len && t[i] == '0' && t[i + 1] == 'x') {
+        radix = 16;
+        i += 2;
+    } else if (i + 1 < t.len && t[i] == '0' && t[i + 1] == 'b') {
+        radix = 2;
+        i += 2;
+    }
+
+    if (i >= t.len) {
+        string why[64] = "a number has the digits 0-9";
+        if (radix == 16) why = "a hexadecimal number has the digits 0-9 and a-f";
+        else if (radix == 2) why = "a binary number has the digits 0 and 1";
+        string msg[] = $"invalid number '{t}': {why}, and '_' may only be put between two digits";
+        Err e = diag.fail(msg);
+        msg.destroy();
+        return (0, false, e);
+    }
+
+    u64 value = 0;
+    bool prevUnderscore = true;
+    bool hasNonZero = false;
+    bool leadingZero = radix == 10 && t[i] == '0' && i + 1 < t.len;
+    while (i < t.len) {
+        u8 c = t[i];
+        if (c == '_') {
+            if (prevUnderscore || i + 1 >= t.len) {
+                string msg[] = $"invalid number '{t}': '_' may only be put between two digits";
+                Err e = diag.fail(msg);
+                msg.destroy();
+                return (0, false, e);
+            }
+            prevUnderscore = true;
+            i++;
+            continue;
+        }
+        prevUnderscore = false;
+        u32 d = strings.digitOf(c);
+        if (d >= radix) {
+            string why[64] = "a number has the digits 0-9";
+            if (radix == 16) why = "a hexadecimal number has the digits 0-9 and a-f";
+            else if (radix == 2) why = "a binary number has the digits 0 and 1";
+            string msg[] = $"invalid number '{t}': {why}, and '_' may only be put between two digits";
+            Err e = diag.fail(msg);
+            msg.destroy();
+            return (0, false, e);
+        }
+        if (d != 0) hasNonZero = true;
+        u64 maxBefore = u64(0xFFFFFFFFFFFFFFFF) / u64(radix);
+        if (value > maxBefore || (value == maxBefore && u64(d) > u64(0xFFFFFFFFFFFFFFFF) % u64(radix))) {
+            string msg[] = $"the number '{t}' does not fit in 64 bits";
+            Err e = diag.fail(msg);
+            msg.destroy();
+            return (0, false, e);
+        }
+        value = value * u64(radix) + u64(d);
+        i++;
+    }
+    if (leadingZero && hasNonZero) {
+        string msg[] = $"invalid literal for int() with base 0: '{t}'";
+        Err e = diag.fail(msg);
+        msg.destroy();
+        return (0, false, e);
+    }
+    return (value, neg, Err.none);
+}
+
+// -------------------------------------------------------- escape decoding
+
+/// Decodes backslash escapes in string/char literals.
+pub (string[], Err) decodeEscapes(string s, Diagnostics diag) {
+    strings.Builder out;
+    defer out.destroy();
+    u32 i = 0;
+    u32 n = s.len;
+    while (i < n) {
+        u8 ch = s[i];
+        if (ch != '\\' || i + 1 >= n) {
+            out.putByte(ch);
+            i++;
+            continue;
+        }
+        u8 nxt = s[i + 1];
+        if (nxt == 10) {
+            i += 2;
+        } else if (nxt == '\\') {
+            out.putByte('\\');
+            i += 2;
+        } else if (nxt == '\'') {
+            out.putByte('\'');
+            i += 2;
+        } else if (nxt == '"') {
+            out.putByte('"');
+            i += 2;
+        } else if (nxt == 'a') {
+            out.putByte(7);
+            i += 2;
+        } else if (nxt == 'b') {
+            out.putByte(8);
+            i += 2;
+        } else if (nxt == 'f') {
+            out.putByte(12);
+            i += 2;
+        } else if (nxt == 'n') {
+            out.putByte(10);
+            i += 2;
+        } else if (nxt == 'r') {
+            out.putByte(13);
+            i += 2;
+        } else if (nxt == 't') {
+            out.putByte(9);
+            i += 2;
+        } else if (nxt == 'v') {
+            out.putByte(11);
+            i += 2;
+        } else if (nxt == 'x') {
+            if (i + 3 >= n || !isHexDigit(s[i + 2]) || !isHexDigit(s[i + 3])) {
+                return (string.create(0), diag.fail("(unicode error) 'unicodeescape' codec can't decode bytes: truncated \\xXX escape"));
+            }
+            u32 v = strings.digitOf(s[i + 2]) * 16 + strings.digitOf(s[i + 3]);
+            out.putByte(u8(v));
+            i += 4;
+        } else if (isOctDigit(nxt)) {
+            u32 v = u32(nxt - '0');
+            u32 step = 2;
+            if (i + 2 < n && isOctDigit(s[i + 2])) {
+                v = v * 8 + u32(s[i + 2] - '0');
+                step = 3;
+                if (i + 3 < n && isOctDigit(s[i + 3])) {
+                    v = v * 8 + u32(s[i + 3] - '0');
+                    step = 4;
+                }
+            }
+            out.putByte(u8(v & 0xFF));
+            i += step;
+        } else {
+            out.putByte('\\');
+            out.putByte(nxt);
+            i += 2;
+        }
+    }
+    return (out.take(), Err.none);
+}
