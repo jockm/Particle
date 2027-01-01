@@ -40,6 +40,7 @@ u32 main() {
     fbui.useDefaultTheme();
     fbui.setTextScale(textScale);
     fbui.setDebugOverlay(showDebug);
+    fbui.setAutoA11y(true);
 
     fbui.InputEvent ev;
     bool firstFrame = true;
