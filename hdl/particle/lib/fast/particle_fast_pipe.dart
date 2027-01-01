@@ -319,9 +319,29 @@ class ParticleFastPipe extends Module {
     // =========================================================================
     // Pure-FF Scoreboard (1 bit per register; R0 always 0) + Single RF Write Port
     // =========================================================================
+    final d1IsMultiCycle = d1UseKs | d1IsCmpAny | d1IsMulAny | d1IsDivAny |
+        d1IsShiftAny | d1IsMemAny | d1IsTas;
+    final d1IsSerialize = d1IsAnyCtl | d1IsHalt | d1IsXchgAny;
+    // Also serialize on `r1` being a multi-cycle op? No: r1 moves into EX while D1 waits only if EX stalls.
+    // 1-deep RF1 stage register between D1 and EX (matches RfFlat16's 2-cycle read!).
+    final r1ValidQ = Logic(name: 'r1ValidQ');
+    final r1OpQ = Logic(name: 'r1OpQ', width: 8);
+    final r1PcQ = Logic(name: 'r1PcQ', width: pcWidth);
+    final r1RrQ = Logic(name: 'r1RrQ', width: 4);
+    final r1RlQ = Logic(name: 'r1RlQ', width: 4);
+    final r1Imm8Q = Logic(name: 'r1Imm8Q', width: 8);
+    final r1Hw1Q = Logic(name: 'r1Hw1Q', width: 16);
+    final r1DstQ = Logic(name: 'r1DstQ', width: 4);
+    final r1WritesQ = Logic(name: 'r1WritesQ');
+    final r1IsTwoWordQ = Logic(name: 'r1IsTwoWordQ');
+    final r1IsMultiQ = Logic(name: 'r1IsMultiQ');
+    final r1IsSerQ = Logic(name: 'r1IsSerQ');
+    final exIsMultiQ = Logic(name: 'exIsMultiQ');
+    final exIsSerQ = Logic(name: 'exIsSerQ');
+
     final busyQ = Logic(name: 'busyQ', width: 16);
-    final exBusyQ = Logic(name: 'exBusyQ'); // single in-flight EX/MEM/MUL/DIV unit
-    final rfStageQ = Logic(name: 'rfStageQ'); // 1 while RfFlat16 ohAQ/ohBQ -> dataAQ/dataBQ runs
+    final exBusyQ = Logic(name: 'exBusyQ'); // 1 when exPhaseQ != 0
+    final rfStageQ = Logic(name: 'rfStageQ'); // kept for minimal diff
     final d2ValidQ = Logic(name: 'd2ValidQ');
 
     // Check hazards against pure-FF busyQ (zero 32-bit bypass mux!).
@@ -333,12 +353,25 @@ class ParticleFastPipe extends Module {
       return acc;
     }
 
+    final exPhaseQ = Logic(name: 'exPhaseQ', width: 2); // 0=idle, 1=exec, 2=wait
+    final r1SrcAQ = Logic(name: 'r1SrcAQ', width: 4);
+    final r1SrcBQ = Logic(name: 'r1SrcBQ', width: 4);
+    final exHold = exPhaseQ.eq(Const(2, width: 2)) |
+        (exPhaseQ.eq(Const(1, width: 2)) & exIsMultiQ);
+    final serInFlight = (r1ValidQ & r1IsSerQ) | (exPhaseQ.gt(Const(0, width: 2)) & exIsSerQ);
+    final r1ReadyToAdvance = r1ValidQ & ~exHold;
     final d1SrcHazard = (d1ReadsA & busyAt(d1SrcA)) | (d1ReadsB & busyAt(d1SrcB)) |
-        (d1IsXchgAny & busyQ.or());
-    final d1CanIssue = d1IsReady & ~d1SrcHazard & ~d2ValidQ & ~rfStageQ & ~exBusyQ &
-        ~redirectEn & ~haltedQ;
+        (d1WritesRd & busyAt(d1Dst)) |
+        (d1IsXchgAny & (busyQ.or() | r1ValidQ | exBusyQ));
+    // True overlapped D1 -> RF1 -> EX issue!
+    final d1CanIssue = d1IsReady & ~d1SrcHazard & ~serInFlight &
+        ~(r1ValidQ & exHold) & ~exHold & ~redirectEn & ~haltedQ;
 
     // Flat one-hot 16x32 RF (with shadow bank).
+    // Keep refreshing r1's registers while r1 waits on exHold so dataAQ/dataBQ
+    // are always 100% aligned when r1 enters EX!
+    final rfRsA = mux<Logic>(r1ValidQ & exHold, r1SrcAQ, d1SrcA);
+    final rfRsB = mux<Logic>(r1ValidQ & exHold, r1SrcBQ, d1SrcB);
     final wbEnQ = Logic(name: 'wbEnQ');
     final wbAddrQ = Logic(name: 'wbAddrQ', width: 4);
     final wbDataQ = Logic(name: 'wbDataQ', width: 32);
@@ -350,8 +383,8 @@ class ParticleFastPipe extends Module {
     final rf = RfFlat16(
       clk: clk,
       reset: reset,
-      rsA: d1SrcA,
-      rsB: d1SrcB,
+      rsA: rfRsA,
+      rsB: rfRsB,
       wrEn: wbEnQ,
       wrAddr: wbAddrQ,
       wrData: wbDataQ,
@@ -374,7 +407,6 @@ class ParticleFastPipe extends Module {
     final exDstQ = Logic(name: 'exDstQ', width: 4);
     final exWritesQ = Logic(name: 'exWritesQ');
     final exIsTwoWordQ = Logic(name: 'exIsTwoWordQ');
-    final exPhaseQ = Logic(name: 'exPhaseQ', width: 2); // 0=idle, 1=exec, 2=wait
     final rfA = rf.rDataA;
     final rfB = rf.rDataB;
     final exRegAQ = Logic(name: 'exRegAQ', width: 32);
@@ -913,6 +945,22 @@ class ParticleFastPipe extends Module {
       exBusyQ: Const(0),
       rfStageQ: Const(0),
       d2ValidQ: Const(0),
+      r1ValidQ: Const(0),
+      r1SrcAQ: Const(0, width: 4),
+      r1SrcBQ: Const(0, width: 4),
+      r1OpQ: Const(0, width: 8),
+      r1PcQ: Const(0, width: pcWidth),
+      r1RrQ: Const(0, width: 4),
+      r1RlQ: Const(0, width: 4),
+      r1Imm8Q: Const(0, width: 8),
+      r1Hw1Q: Const(0, width: 16),
+      r1DstQ: Const(0, width: 4),
+      r1WritesQ: Const(0),
+      r1IsTwoWordQ: Const(0),
+      r1IsMultiQ: Const(0),
+      r1IsSerQ: Const(0),
+      exIsMultiQ: Const(0),
+      exIsSerQ: Const(0),
       exOpQ: Const(0, width: 8),
       exPcQ: Const(0, width: pcWidth),
       exRrQ: Const(0, width: 4),
@@ -1027,23 +1075,27 @@ class ParticleFastPipe extends Module {
         fqCountQ < fqNextCnt,
       ]),
 
-      // D2: issue D1 -> RfFlat16 (2-cycle flat one-hot read).
+      // Overlapped D1 -> RF1 -> EX: record RF1 fill (advance to EX runs AFTER
+      // EX Phase 1 below so back-to-back 1-cycle ops overwrite exPhaseQ <= 1!).
       If(d1CanIssue, then: [
-        rfStageQ < Const(1),
-        exOpQ < d1Op,
-        exPcQ < d1PcQ,
-        exRrQ < d1Rr,
-        exRlQ < d1Rl,
-        exImm8Q < d1Imm8,
-        exHw1Q < d1Hw1Q,
-        exDstQ < d1Dst,
-        exWritesQ < d1WritesRd,
-        exIsTwoWordQ < isTwoWordOpCode(d1Op),
-        exBusyQ < Const(1),
-      ]),
-      If(rfStageQ, then: [
-        rfStageQ < Const(0),
-        exPhaseQ < Const(1, width: 2),
+        r1ValidQ < Const(1),
+        r1SrcAQ < d1SrcA,
+        r1SrcBQ < d1SrcB,
+        r1OpQ < d1Op,
+        r1PcQ < d1PcQ,
+        r1RrQ < d1Rr,
+        r1RlQ < d1Rl,
+        r1Imm8Q < d1Imm8,
+        r1Hw1Q < d1Hw1Q,
+        r1DstQ < d1Dst,
+        r1WritesQ < d1WritesRd,
+        r1IsTwoWordQ < isTwoWordOpCode(d1Op),
+        r1IsMultiQ < d1IsMultiCycle,
+        r1IsSerQ < d1IsSerialize,
+      ], orElse: [
+        If(r1ReadyToAdvance, then: [
+          r1ValidQ < Const(0),
+        ]),
       ]),
 
       // EX Phase 1: launch unit or complete 1-cycle op!
@@ -1253,6 +1305,22 @@ class ParticleFastPipe extends Module {
             ]),
           ]),
         ]),
+      ]),
+      // Advance RF1 -> EX last so back-to-back 1-cycle ops stream at 1.0 CPI!
+      If(r1ReadyToAdvance & ~redirectEn, then: [
+        exOpQ < r1OpQ,
+        exPcQ < r1PcQ,
+        exRrQ < r1RrQ,
+        exRlQ < r1RlQ,
+        exImm8Q < r1Imm8Q,
+        exHw1Q < r1Hw1Q,
+        exDstQ < r1DstQ,
+        exWritesQ < r1WritesQ,
+        exIsTwoWordQ < r1IsTwoWordQ,
+        exIsMultiQ < r1IsMultiQ,
+        exIsSerQ < r1IsSerQ,
+        exPhaseQ < Const(1, width: 2),
+        exBusyQ < Const(1),
       ]),
     ]);
 
