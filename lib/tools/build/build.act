@@ -1,0 +1,723 @@
+// lib/tools/build/build.act
+// Unified Particle build driver (Road to Action Tools, 7.4; AT 9.1).
+// Used by apps/action_tools/pbuild (and later by action build).
+// Matches today's bash pbuild flags, output messages, and exit codes.
+package build;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// A growing list of heap strings.
+pub type TextList {
+    pub ref string items[];
+    pub u32 count;
+}
+
+pub void TextList.destroy() {
+    if (this.items.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.items[i].exists()) this.items[i].destroy();
+        }
+        this.items.destroyArray();
+    }
+    this.count = 0;
+}
+
+pub void TextList.add(string s) {
+    if (!this.items.exists()) this.items = string.createArray(8);
+    if (this.count == this.items.len) {
+        u32 next = this.items.len * 2;
+        if (next == 0) next = 8;
+        this.items.resize(next);
+    }
+    this.items[this.count] = strings.copy(s, 0, s.len);
+    this.count++;
+}
+
+pub void TextList.addOwned(string s[]) {
+    if (!this.items.exists()) this.items = string.createArray(8);
+    if (this.count == this.items.len) {
+        u32 next = this.items.len * 2;
+        if (next == 0) next = 8;
+        this.items.resize(next);
+    }
+    this.items[this.count] = s;
+    this.count++;
+}
+
+/// Options parsed from the command line (or later from action.json).
+pub type Options {
+    pub TextList sources;
+    pub TextList includes;
+    pub TextList defines;
+    pub TextList actFlags;
+    pub string output[1024];
+    pub string format[16];
+    pub string symbols[1024];
+    pub string simBase[128];
+    pub bool verbose;
+    pub bool runSim;
+    pub bool debug;
+    pub bool simNoExitOnReset;
+    pub bool help;
+}
+
+pub void Options.start() {
+    this.output = "";
+    this.format = "bin";
+    this.symbols = "";
+    this.simBase = "";
+    this.verbose = false;
+    this.runSim = false;
+    this.debug = false;
+    this.simNoExitOnReset = false;
+    this.help = false;
+}
+
+pub void Options.destroy() {
+    this.sources.destroy();
+    this.includes.destroy();
+    this.defines.destroy();
+    this.actFlags.destroy();
+}
+
+pub const string Usage = "Usage: pbuild [options] <source-file> [source-files...]\n\nA unified build driver for Particle RISC (.asm) and Action (.act) programs.\n\nPositional Arguments:\n  source-file            One or more source files (.act and/or .asm)\n\nOptions:\n  -o, --output <file>    Output binary path (default: build/<name>.<format>)\n  -I, --include <dir>    Additional include search directory (repeatable)\n  -D, --define <sym>     Predefine symbol: an Action const and a pasm define\n                         (NAME or NAME=VALUE; repeatable)\n      --format <fmt>     Output format: bin or hex (default: bin)\n      --bounds-check, -fbounds-check\n                         Enable array bounds checking (default)\n      --no-bounds-check, -fno-bounds-check\n                         Disable array bounds checking\n      -O0                No optimisations (Road to fast Action: they are on\n                         by default)\n      --reference-check, -freference-check\n                         Enable null reference checking (default)\n      --no-reference-check, -fno-reference-check\n                         Disable null reference checking\n      --stack-top <addr> Initial stack pointer set by the startup code of an\n                         Action program (default 0x00010000)\n      --type <kind>      What the Action compiler makes: bare (default),\n                         program (a ParticleMan program for the worker stub),\n                         module (a ParticleMan mini program, position-independent),\n                         monitor (a module the kernel starts from boot.cfg),\n                         library (a ParticleMan library, position-independent,\n                         its exports kept in <source>.exports), driver (a\n                         library checked against the driver interface) or os\n                         (PARTICLE.OS for StubOS, at 0x2000)\n      --sim              Run psim simulator after successful build\n      --debug            A debug build of an Action program: with debug information\n                         (<output>.dbg) and without optimisations. With --sim,\n                         in psim's debugger, p4db\n      --base <addr>      Pass --base <addr> to psim when running with --sim\n      --no-exit-on-reset Pass --no-exit-on-reset to psim when running with --sim\n      --symbols <file>   Write the assembler's symbols to <file> (pasm --symbols)\n  -v, --verbose          Verbose output\n  -h, --help             Show this help message and exit\n\nWorkflow:\n  - If input is .act: Compiles to .asm, runs pasm_lint, then assembles to binary.\n  - If input is .asm: Runs pasm_lint, then assembles to binary.\n  - If --sim is specified: Runs psim on the built binary.\n  - If the Action program declares a network (CSP layer 4): builds one image\n    for each core it uses, <output>.core<N>.<format>, and the psim cluster\n    file that joins them, <output>.json; --sim runs that cluster.\n";
+
+void errLine(string msg) {
+    _ = io.err.write(msg);
+    _ = io.err.write("\n");
+}
+
+void outLine(string msg) {
+    _ = io.out.write(msg);
+    _ = io.out.write("\n");
+}
+
+bool needsArg(string opt, u32 i, u32 count, string next) {
+    if (i >= count || next.len == 0 || next[0] == '-') {
+        strings.Builder b;
+        b.put($"Error: Option {opt} requires an argument.");
+        errLine(b.text);
+        b.destroy();
+        return false;
+    }
+    return true;
+}
+
+/// Parses command-line arguments into opts. Returns 0 on success, 1 on error.
+/// When opts.help is true, the caller prints Usage and exits 0.
+pub u32 parseArgs(Options opts, ref string argv[], u32 argc) {
+    opts.start();
+    u32 i = 1;
+    while (i < argc) {
+        string a = argv[i];
+        i++;
+        if (!a.exists()) continue;
+        string next[1024] = "";
+        if (i < argc && argv[i].exists()) next = argv[i];
+        if (a.equals("-h") || a.equals("--help")) {
+            opts.help = true;
+            return 0;
+        } else if (a.equals("-v") || a.equals("--verbose")) {
+            opts.verbose = true;
+        } else if (a.equals("-o") || a.equals("--output")) {
+            if (!needsArg(a, i, argc, next)) return 1;
+            opts.output = next;
+            i++;
+        } else if (a.equals("-I") || a.equals("--include")) {
+            if (!needsArg(a, i, argc, next)) return 1;
+            opts.includes.add("-I");
+            opts.includes.add(next);
+            i++;
+        } else if (a.equals("-D") || a.equals("--define")) {
+            if (!needsArg(a, i, argc, next)) return 1;
+            opts.defines.add("-D");
+            opts.defines.add(next);
+            i++;
+        } else if (a.equals("--format")) {
+            if (!needsArg("--format", i, argc, next)) return 1;
+            if (!next.equals("bin") && !next.equals("hex")) {
+                string msg[] = $"Error: Invalid format '{next}'. Allowed choices are 'bin' or 'hex'.";
+                errLine(msg);
+                msg.destroy();
+                return 1;
+            }
+            opts.format = next;
+            i++;
+        } else if (a.equals("--bounds-check") || a.equals("-fbounds-check")) {
+            opts.actFlags.add("-fbounds-check");
+        } else if (a.equals("-O0")) {
+            opts.actFlags.add("-O0");
+        } else if (a.equals("--no-bounds-check") || a.equals("-fno-bounds-check")) {
+            opts.actFlags.add("-fno-bounds-check");
+        } else if (a.equals("--reference-check") || a.equals("-freference-check")) {
+            opts.actFlags.add("-freference-check");
+        } else if (a.equals("--no-reference-check") || a.equals("-fno-reference-check")) {
+            opts.actFlags.add("-fno-reference-check");
+        } else if (a.equals("--stack-top")) {
+            if (!needsArg("--stack-top", i, argc, next)) return 1;
+            opts.actFlags.add("--stack-top");
+            opts.actFlags.add(next);
+            i++;
+        } else if (a.equals("--type")) {
+            if (!needsArg("--type", i, argc, next)) return 1;
+            opts.actFlags.add("--type");
+            opts.actFlags.add(next);
+            i++;
+        } else if (a.equals("--process")) {
+            if (!needsArg("--process", i, argc, next)) return 1;
+            opts.actFlags.add("--process");
+            opts.actFlags.add(next);
+            i++;
+        } else if (a.equals("--float")) {
+            if (!needsArg("--float", i, argc, next)) return 1;
+            opts.actFlags.add("--float");
+            opts.actFlags.add(next);
+            i++;
+        } else if (a.equals("--sim")) {
+            opts.runSim = true;
+        } else if (a.equals("--debug")) {
+            opts.debug = true;
+            opts.actFlags.add("--debug");
+        } else if (a.equals("--no-exit-on-reset")) {
+            opts.simNoExitOnReset = true;
+        } else if (a.equals("--symbols")) {
+            if (!needsArg("--symbols", i, argc, next)) return 1;
+            opts.symbols = next;
+            i++;
+        } else if (a.equals("--base")) {
+            if (!needsArg("--base", i, argc, next)) return 1;
+            opts.simBase = next;
+            i++;
+        } else if (a.len > 0 && a[0] == '-') {
+            string msg[] = $"Error: Unrecognized option '{a}'.";
+            errLine(msg);
+            msg.destroy();
+            errLine("Run 'pbuild --help' for usage.");
+            return 1;
+        } else {
+            opts.sources.add(a);
+        }
+    }
+    return 0;
+}
+
+// ------------------------------------------------------------ tool lookup
+
+bool fileExists(string p) {
+    os.Info info;
+    Err e = os.stat(p, info);
+    return e.ok() && info.kind == os.Kind.FILE;
+}
+
+bool dirExists(string p) {
+    os.Info info;
+    Err e = os.stat(p, info);
+    return e.ok() && info.kind == os.Kind.DIR;
+}
+
+// Ensures every parent directory of `p` exists.
+void makeParents(string p) {
+    string d[] = path.dir(p);
+    defer d.destroy();
+    if (d.len == 0 || d.equals(".") || d.equals("/")) return;
+    if (dirExists(d)) return;
+    makeParents(d);
+    _ = os.makeDir(d);
+}
+
+bool requireTool(string name, string toolPath, string target) {
+    if (!fileExists(toolPath)) {
+        string msg[] = $"Error: {name} not found at '{toolPath}'. Build it with 'make {target}'.";
+        errLine(msg);
+        msg.destroy();
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------- running steps
+
+bool hasWarningOrInfo(string text) {
+    string lower[] = strings.copy(text, 0, text.len);
+    defer lower.destroy();
+    strings.toLower(lower);
+    return strings.contains(lower, "warning") || strings.contains(lower, "info:");
+}
+
+u32 runStep(string label, string tool, TextList args, bool verbose) {
+    ref string pass[] = string.createArray(args.count);
+    for (u32 i : 0..args.count) {
+        if (args.items[i].exists()) pass[i] = strings.copy(args.items[i], 0, args.items[i].len);
+        else pass[i] = "";
+    }
+    defer {
+        for (u32 i : 0..pass.len) pass[i].destroy();
+        pass.destroyArray();
+    }
+    if (verbose) {
+        string msg[] = $"==> [pbuild] {label}";
+        outLine(msg);
+        msg.destroy();
+        (u32 status, Err e) = os.run(tool, pass);
+        if (e.failed()) {
+            string fmsg[] = $"==> [pbuild] FAILED: {label}";
+            errLine(fmsg);
+            fmsg.destroy();
+            return 1;
+        }
+        return status;
+    }
+    string tmpPath[] = tempOutputPath();
+    defer tmpPath.destroy();
+    makeParents(tmpPath);
+    (os.File tmp, Err oe) = os.open(tmpPath, os.Write + os.Create + os.Truncate);
+    if (oe.failed()) {
+        (u32 status, Err e) = os.run(tool, pass);
+        if (e.failed()) return 1;
+        return status;
+    }
+    (u32 status, Err re) = os.runWith(tool, pass, os.std(os.StdIn), tmp, tmp);
+    _ = tmp.close();
+    if (re.failed()) {
+        _ = os.remove(tmpPath);
+        string fmsg[] = $"==> [pbuild] FAILED: {label}";
+        errLine(fmsg);
+        fmsg.destroy();
+        return 1;
+    }
+    (string text[], Err readErr) = io.readText(tmpPath);
+    _ = os.remove(tmpPath);
+    if (status != 0) {
+        string fmsg[] = $"==> [pbuild] FAILED: {label}";
+        errLine(fmsg);
+        fmsg.destroy();
+        if (readErr.ok() && text.exists()) {
+            _ = io.err.write(text);
+            text.destroy();
+        }
+        return status;
+    }
+    if (readErr.ok() && text.exists()) {
+        if (hasWarningOrInfo(text)) _ = io.out.write(text);
+        text.destroy();
+    }
+    return 0;
+}
+
+// ------------------------------------------------------------ text helpers
+
+bool hasExtension(string p, string ext) {
+    string e[] = path.ext(p);
+    defer e.destroy();
+    return e.equals(ext);
+}
+
+string[] stripExtension(string p) {
+    s32 dot = strings.lastIndexOf(p, ".");
+    s32 slash = strings.lastIndexOf(p, "/");
+    if (dot > slash) return strings.copy(p, 0, u32(dot));
+    return strings.copy(p, 0, p.len);
+}
+
+string[] stemOf(string p) {
+    string b[] = path.base(p);
+    defer b.destroy();
+    return stripExtension(b);
+}
+
+// Joins the items of a TextList with spaces.
+string[] joinSpaces(TextList list) {
+    strings.Builder b;
+    for (u32 i : 0..list.count) {
+        if (i != 0) b.put(" ");
+        if (list.items[i].exists()) b.put(list.items[i]);
+    }
+    return b.take();
+}
+
+void appendList(TextList dst, TextList src) {
+    for (u32 i : 0..src.count) {
+        if (src.items[i].exists()) dst.add(src.items[i]);
+    }
+}
+
+void addTargetDefines(TextList args) {
+    args.add("-D"); args.add("COMPILER_TARGET_PARTICLE=1");
+    args.add("-D"); args.add("COMPILER_TARGET_LLVM=0");
+    args.add("-D"); args.add("COMPILER_OS_NONE=1");
+    args.add("-D"); args.add("COMPILER_OS_MACOS=0");
+    args.add("-D"); args.add("COMPILER_OS_LINUX=0");
+    args.add("-D"); args.add("COMPILER_OS_WINDOWS=0");
+}
+
+bool isIdentStart(u8 c) { return strings.isLetter(c) || c == '_'; }
+bool isIdentPart(u8 c) { return isIdentStart(c) || strings.isDigit(c); }
+
+bool fileDeclaresNetwork(string p) {
+    (string text[], Err e) = io.readText(p);
+    if (e.failed() || !text.exists()) return false;
+    defer text.destroy();
+    u32 i = 0;
+    u32 n = text.len;
+    while (i < n) {
+        while (i < n && (text[i] == ' ' || text[i] == 9)) i++;
+        if (i + 8 < n && text[i] == 'n' && text[i + 1] == 'e' && text[i + 2] == 't'
+            && text[i + 3] == 'w' && text[i + 4] == 'o' && text[i + 5] == 'r'
+            && text[i + 6] == 'k' && (text[i + 7] == ' ' || text[i + 7] == 9)) {
+            u32 k = i + 8;
+            while (k < n && (text[k] == ' ' || text[k] == 9)) k++;
+            if (k < n && isIdentStart(text[k])) {
+                while (k < n && isIdentPart(text[k])) k++;
+                while (k < n && (text[k] == ' ' || text[k] == 9)) k++;
+                if (k < n && text[k] == '{') return true;
+            }
+        }
+        while (i < n && text[i] != 10) i++;
+        if (i < n) i++;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------ build
+
+u32 runNetwork(Options opts, TextList actInputs, TextList includes, string stem,
+               string output, string actionTool, string lintTool, string pasmTool,
+               string psimTool) {
+    string netStem[] = stripExtension(output);
+    defer netStem.destroy();
+    string cluster[] = $"{netStem}.json";
+    defer cluster.destroy();
+    string actNames[] = joinSpaces(actInputs);
+    defer actNames.destroy();
+
+    TextList checkArgs;
+    defer checkArgs.destroy();
+    appendList(checkArgs, actInputs);
+    checkArgs.add("--cluster");
+    checkArgs.add(cluster);
+    appendList(checkArgs, includes);
+    appendList(checkArgs, opts.defines);
+    addTargetDefines(checkArgs);
+
+    string coresPath[] = tempOutputPath();
+    defer coresPath.destroy();
+    makeParents(coresPath);
+    (os.File cf, Err coe) = os.open(coresPath, os.Write + os.Create + os.Truncate);
+    if (coe.failed()) return 1;
+    ref string pass[] = string.createArray(checkArgs.count);
+    for (u32 i : 0..checkArgs.count) {
+        if (checkArgs.items[i].exists()) pass[i] = strings.copy(checkArgs.items[i], 0, checkArgs.items[i].len);
+        else pass[i] = "";
+    }
+    (u32 checkStatus, Err cre) = os.runWith(actionTool, pass, os.std(os.StdIn), cf, cf);
+    _ = cf.close();
+    for (u32 i : 0..pass.len) pass[i].destroy();
+    pass.destroyArray();
+    if (cre.failed() || checkStatus != 0) {
+        string fmsg[] = $"==> [pbuild] FAILED: Checking the network: {actNames} -> {cluster}";
+        errLine(fmsg);
+        fmsg.destroy();
+        (string errText[], Err re) = io.readText(coresPath);
+        _ = os.remove(coresPath);
+        if (re.ok() && errText.exists()) {
+            _ = io.err.write(errText);
+            errText.destroy();
+        }
+        if (checkStatus != 0) return checkStatus;
+        return 1;
+    }
+    (string coresText[], Err rce) = io.readText(coresPath);
+    _ = os.remove(coresPath);
+    if (rce.failed() || !coresText.exists()) return 1;
+    defer coresText.destroy();
+
+    TextList cores;
+    defer cores.destroy();
+    u32 pos = 0;
+    while (pos < coresText.len) {
+        while (pos < coresText.len && strings.isSpace(coresText[pos])) pos++;
+        u32 start = pos;
+        while (pos < coresText.len && !strings.isSpace(coresText[pos])) pos++;
+        if (pos > start) cores.addOwned(strings.copy(coresText, start, pos));
+    }
+
+    for (u32 ci : 0..cores.count) {
+        string core[64] = "";
+        if (!cores.items[ci].exists()) continue;
+        core = cores.items[ci];
+        string coreAsm[] = $"build/{stem}.core{core}.asm";
+        defer coreAsm.destroy();
+        string coreOut[] = $"{netStem}.core{core}.{opts.format}";
+        defer coreOut.destroy();
+
+        TextList cArgs;
+        defer cArgs.destroy();
+        appendList(cArgs, actInputs);
+        cArgs.add("--core");
+        cArgs.add(core);
+        cArgs.add("-o");
+        cArgs.add(coreAsm);
+        appendList(cArgs, includes);
+        appendList(cArgs, opts.actFlags);
+        appendList(cArgs, opts.defines);
+        addTargetDefines(cArgs);
+        string cLabel[] = $"Compiling Action: {actNames}, core {core} -> {coreAsm}";
+        u32 st = runStep(cLabel, actionTool, cArgs, opts.verbose);
+        cLabel.destroy();
+        if (st != 0) return st;
+
+        TextList lArgs;
+        defer lArgs.destroy();
+        lArgs.add(coreAsm);
+        appendList(lArgs, includes);
+        string lLabel[] = $"Linting: {coreAsm}";
+        st = runStep(lLabel, lintTool, lArgs, opts.verbose);
+        lLabel.destroy();
+        if (st != 0) return st;
+
+        TextList aArgs;
+        defer aArgs.destroy();
+        aArgs.add(coreAsm);
+        appendList(aArgs, includes);
+        aArgs.add("-o");
+        aArgs.add(coreOut);
+        aArgs.add("--format");
+        aArgs.add(opts.format);
+        appendList(aArgs, opts.defines);
+        if (opts.debug) {
+            string dbgOut[] = $"{netStem}.core{core}.dbg";
+            defer dbgOut.destroy();
+            aArgs.add("--debug-info");
+            aArgs.add(dbgOut);
+        }
+        string aLabel[] = $"Assembling: {coreAsm} -> {coreOut}";
+        st = runStep(aLabel, pasmTool, aArgs, opts.verbose);
+        aLabel.destroy();
+        if (st != 0) return st;
+    }
+
+    if (opts.verbose) {
+        string coreList[] = joinSpaces(cores);
+        string bMsg[] = $"==> [pbuild] Built cores {coreList} and {cluster}";
+        outLine(bMsg);
+        bMsg.destroy();
+        coreList.destroy();
+    }
+    if (opts.runSim) {
+        TextList sArgs;
+        defer sArgs.destroy();
+        sArgs.add("-C");
+        sArgs.add(cluster);
+        if (opts.debug) sArgs.add("--debug");
+        ref string sp[] = string.createArray(sArgs.count);
+        for (u32 i : 0..sArgs.count) {
+            if (sArgs.items[i].exists()) sp[i] = strings.copy(sArgs.items[i], 0, sArgs.items[i].len);
+            else sp[i] = "";
+        }
+        (u32 status, Err se) = os.run(psimTool, sp);
+        for (u32 i : 0..sp.len) sp[i].destroy();
+        sp.destroyArray();
+        if (se.failed()) return 1;
+        return status;
+    }
+    return 0;
+}
+
+/// Runs the build described by opts. Returns the exit status.
+pub u32 run(Options opts) {
+    if (opts.help) {
+        _ = io.out.write(Usage);
+        return 0;
+    }
+    if (opts.sources.count == 0) {
+        errLine("Error: No source file specified.");
+        _ = io.err.write(Usage);
+        return 1;
+    }
+
+    TextList actInputs;
+    TextList asmInputs;
+    defer actInputs.destroy();
+    defer asmInputs.destroy();
+
+    for (u32 i : 0..opts.sources.count) {
+        string s[1024] = "";
+        if (!opts.sources.items[i].exists()) continue;
+        s = opts.sources.items[i];
+        if (!fileExists(s)) {
+            string msg[] = $"Error: Source file not found: '{s}'";
+            errLine(msg);
+            msg.destroy();
+            return 1;
+        }
+        if (hasExtension(s, ".act")) actInputs.add(s);
+        else if (hasExtension(s, ".asm")) asmInputs.add(s);
+        else {
+            string ext[] = path.ext(s);
+            string msg[] = $"Error: Unsupported file type '{ext}' for '{s}'. pbuild expects .act or .asm files.";
+            errLine(msg);
+            msg.destroy();
+            ext.destroy();
+            return 1;
+        }
+    }
+
+    string actionTool[] = findTool("action", false);
+    string lintTool[] = findTool("pasm_lint", true);
+    string pasmTool[] = findTool("pasm", true);
+    string psimTool[] = findTool("psim", true);
+    defer actionTool.destroy();
+    defer lintTool.destroy();
+    defer pasmTool.destroy();
+    defer psimTool.destroy();
+
+    if (actInputs.count > 0 && !requireTool("action", actionTool, "action")) return 1;
+    if (!requireTool("pasm_lint", lintTool, "pasm-lint")) return 1;
+    if (!requireTool("pasm", pasmTool, "pasm")) return 1;
+    if (opts.runSim && !requireTool("psim", psimTool, "psim")) return 1;
+
+    TextList includes;
+    defer includes.destroy();
+    if (dirExists("lib")) {
+        includes.add("-I");
+        includes.add("lib");
+    }
+    appendList(includes, opts.includes);
+
+    string firstSrc[1024] = "";
+    if (opts.sources.items[0].exists()) firstSrc = opts.sources.items[0];
+    string stem[] = stemOf(firstSrc);
+    defer stem.destroy();
+    strings.Builder outBuf;
+    if (opts.output.len == 0) outBuf.put($"build/{stem}.{opts.format}");
+    else outBuf.put(opts.output);
+    string output[] = outBuf.take();
+    defer output.destroy();
+    makeParents(output);
+
+    // Network build (CSP layer 4)
+    bool isNet = false;
+    for (u32 i : 0..actInputs.count) {
+        if (actInputs.items[i].exists() && fileDeclaresNetwork(actInputs.items[i])) isNet = true;
+    }
+    if (isNet) {
+        if (asmInputs.count > 0) {
+            errLine("Error: a network is built from .act files only.");
+            return 1;
+        }
+        return runNetwork(opts, actInputs, includes, stem, output, actionTool, lintTool, pasmTool, psimTool);
+    }
+
+    TextList asmSources;
+    defer asmSources.destroy();
+
+    // 1. Action compilation step
+    if (actInputs.count > 0) {
+        string actAsm[] = $"build/{stem}.asm";
+        defer actAsm.destroy();
+        makeParents(actAsm);
+        TextList cArgs;
+        defer cArgs.destroy();
+        appendList(cArgs, actInputs);
+        cArgs.add("-o");
+        cArgs.add(actAsm);
+        appendList(cArgs, includes);
+        appendList(cArgs, opts.actFlags);
+        appendList(cArgs, opts.defines);
+        addTargetDefines(cArgs);
+        string actNames[] = joinSpaces(actInputs);
+        string cLabel[] = $"Compiling Action: {actNames} -> {actAsm}";
+        u32 st = runStep(cLabel, actionTool, cArgs, opts.verbose);
+        cLabel.destroy();
+        actNames.destroy();
+        if (st != 0) return st;
+        asmSources.add(actAsm);
+    }
+
+    appendList(asmSources, asmInputs);
+
+    // 2. Lint step
+    for (u32 i : 0..asmSources.count) {
+        string src[1024] = "";
+        if (!asmSources.items[i].exists()) continue;
+        src = asmSources.items[i];
+        TextList lArgs;
+        defer lArgs.destroy();
+        lArgs.add(src);
+        appendList(lArgs, includes);
+        string lLabel[] = $"Linting: {src}";
+        u32 st = runStep(lLabel, lintTool, lArgs, opts.verbose);
+        lLabel.destroy();
+        if (st != 0) return st;
+    }
+
+    // 3. Assemble step
+    TextList aArgs;
+    defer aArgs.destroy();
+    appendList(aArgs, asmSources);
+    appendList(aArgs, includes);
+    aArgs.add("-o");
+    aArgs.add(output);
+    aArgs.add("--format");
+    aArgs.add(opts.format);
+    appendList(aArgs, opts.defines);
+    if (opts.symbols.len > 0) {
+        aArgs.add("--symbols");
+        aArgs.add(opts.symbols);
+    }
+    if (opts.debug && actInputs.count > 0) {
+        string outNoExt[] = stripExtension(output);
+        string dbgOut[] = $"{outNoExt}.dbg";
+        outNoExt.destroy();
+        defer dbgOut.destroy();
+        aArgs.add("--debug-info");
+        aArgs.add(dbgOut);
+    }
+    string asmNames[] = joinSpaces(asmSources);
+    string aLabel[] = $"Assembling: {asmNames} -> {output}";
+    u32 st = runStep(aLabel, pasmTool, aArgs, opts.verbose);
+    aLabel.destroy();
+    asmNames.destroy();
+    if (st != 0) return st;
+
+    if (opts.verbose) {
+        string sMsg[] = $"==> [pbuild] Successfully built {output}";
+        outLine(sMsg);
+        sMsg.destroy();
+    }
+
+    // 4. Simulator invocation
+    if (opts.runSim) {
+        TextList sArgs;
+        defer sArgs.destroy();
+        sArgs.add(output);
+        if (opts.debug) sArgs.add("--debug");
+        if (opts.simBase.len > 0) {
+            sArgs.add("--base");
+            sArgs.add(opts.simBase);
+        }
+        if (opts.simNoExitOnReset) sArgs.add("--no-exit-on-reset");
+        if (opts.verbose) {
+            string simStr[] = joinSpaces(sArgs);
+            string sMsg[] = $"==> [pbuild] Running simulator: {psimTool} {simStr}";
+            outLine(sMsg);
+            sMsg.destroy();
+            simStr.destroy();
+        }
+        ref string sp[] = string.createArray(sArgs.count);
+        for (u32 i : 0..sArgs.count) {
+            if (sArgs.items[i].exists()) sp[i] = strings.copy(sArgs.items[i], 0, sArgs.items[i].len);
+            else sp[i] = "";
+        }
+        (u32 status, Err se) = os.run(psimTool, sp);
+        for (u32 i : 0..sp.len) sp[i].destroy();
+        sp.destroyArray();
+        if (se.failed()) return 1;
+        return status;
+    }
+    return 0;
+}

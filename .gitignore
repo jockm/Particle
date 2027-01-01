@@ -59,6 +59,7 @@ node_modules/
 # Build & compilation outputs
 dist/
 build/
+!lib/tools/build/
 .next/
 .nuxt/
 out/

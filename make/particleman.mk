@@ -1091,6 +1091,23 @@ test-port-psim-particleman: $(PASM_BIN) particleman-firmware particleman-boot-tr
 	else echo "[SKIP] psim in Action, under ParticleMan: give THINSRV=<path to thinsrv> to run it"; fi
 	@$(DOT_CLEAN_CMD)
 
+# 9.1: pbuild in Action, on lib/tools/build, compared with ./pbuild.
+PORT_PBUILD := $(ACTION_TOOLS_SRC)/pbuild
+
+.PHONY: test-port-pbuild
+
+$(ACTION_TOOLS_BUILD)/pbuild$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_PBUILD)/*.act lib/tools/build/*.act lib/std/*/*.act lib/std/*/*.c)
+	@mkdir -p $(ACTION_TOOLS_BUILD)
+	@$(LLBUILD) $(PORT_PBUILD)/pbuild.act -o $@
+
+test-port-pbuild: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM) $(ACTION_TOOLS_BUILD)/pbuild$(EXEEXT)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: pbuild in Action"
+	@$(PYTHON) $(PORT_PBUILD)/port_test.py $(PBUILD) $(ACTION_TOOLS_BUILD)/pbuild$(EXEEXT) \
+		$(ACTION_TOOLS_BUILD)/pbuild_files || { echo "[FAIL] pbuild in Action differs from ./pbuild"; exit 1; }
+	@echo "[PASS] pbuild in Action matches ./pbuild"
+	@$(DOT_CLEAN_CMD)
+
 # Phase 12, step 1: monitors and sleep (PM-721 to 724). monitor_test.py boots
 # a copy of the boot tree whose boot.cfg lists the log monitor, one that ends
 # at once and two entries that can't start, and reads the log afterwards.
