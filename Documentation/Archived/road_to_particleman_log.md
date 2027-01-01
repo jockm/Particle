@@ -184,6 +184,7 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: all tests PASS on the Mac, `test-particleman-hdl-shell` too. The faster `psim` showed a mistake in the kernel: with every answer from ThinServer later than 0.5 s, no file could be read; now a late answer to an earlier try counts.
 - **AT 8.5 - ParticleMan's `debug` on `lib/tools/inspect` (1 Jan 2027):** added `Program.readSection`, `View.addSection`, `View.lineCountOf`, and an optional `SourceReader` interface to `lib/tools/inspect` (AT-790 A). Replaced `debug`'s duplicated `info`/`view`/`values` code with `target.act` (`WorkerTarget` + `DebugSources`) and a slim `info.act`.
   Key results: `test-port-psim`, `test-particleman-debug` and `test-particleman-debugger` PASS on the Mac.
+- **Phase 8 documents' check (PM-761; 1 Jan 2027):** updated `road_to_action_tools.md` status line, `ParticleMan/programs.md` (`debug`), `particle_simulator_documentation.md` (Action `psim`), and moved `ACTIVE.md` to Phase 9.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

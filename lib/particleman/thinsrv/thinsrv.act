@@ -69,6 +69,18 @@ const u32 TsSessionOpenResp = 0x11;
 const u32 TsSessionClose = 0x12;
 const u32 TsUiEvt = 0x30;
 const u32 TsEvtWindowClose = 5;
+const u32 TsFbOpen = 0x60;
+const u32 TsFbOpenResp = 0x61;
+const u32 TsFbClose = 0x62;
+const u32 TsFbRect = 0x63;
+const u32 TsFbFill = 0x64;
+const u32 TsFbPalette = 0x65;
+const u32 TsFbFlip = 0x66;
+const u32 TsFbInput = 0x67;
+const u32 TsFbEvtPtrMove = 3;
+const u32 TsFbEvtClose = 7;
+const u32 TsCapFb = 0x1000;
+const u32 TsFlagMore = 4;
 const u32 TsSessionPing = 0x13;
 const u32 TsSessionPong = 0x14;
 const u32 TsAck = 0x15;
@@ -219,6 +231,18 @@ u8 evBuf[12096];                        // MaxSessions * EventSlots * EventBytes
 u32 evLen[84];                          // MaxSessions * EventSlots
 u32 evHead[21];
 u32 evCount[21];
+
+// Each window's framebuffer state and FB_INPUT ring (native UI phase 2,
+// PM-768): separate from UI_EVT so display-list and framebuffer events never
+// mix. Consecutive ptr move events coalesce when the ring is full, and close
+// events are never dropped.
+const u32 FbEventSlots = 16;
+const u32 FbEventBytes = 16;
+bool fbOn[21];
+u8 fbEvBuf[5376];                       // MaxSessions * FbEventSlots * FbEventBytes
+u32 fbEvHead[21];
+u32 fbEvCount[21];
+u32 fbEvDropped[21];
 
 // Console input come and not yet taken (a ring), and the session and
 // sequence number of the last CONSOLE_RXs, to drop one sent again
@@ -410,6 +434,68 @@ bool incoming() {
         }
         evLen[session * EventSlots + slot] = n;
         evCount[session] = evCount[session] + 1;
+        return true;
+    }
+    if (rxType() == TsFbInput) {
+        finishRx();
+        u32 session = rxSession();
+        if ((rxFlags() & TsFlagAckReq) != 0) {
+            u32 was = txFlags;
+            txFlags = 0;
+            sendOn(session, TsAck, rxSeq(), 0);
+            txFlags = was;
+        }
+        if (session == Session || session >= MaxSessions) return true;
+        if ((rxFlags() & TsFlagAckReq) != 0) {
+            u32 key = (session << 16) | rxSeq();
+            for (u32 i : 0..8) {
+                if (rxSeen[i] == key + 1) return true;
+            }
+            rxSeen[rxSeenNext] = key + 1;
+            rxSeenNext = (rxSeenNext + 1) % 8;
+        }
+        u32 n = rx[5] & 0xFFFF;                 // payload_len
+        if (n < FbEventBytes) return true;
+        u32 kind = rx16(0);
+        // Coalesce consecutive pointer moves when the ring is non-empty
+        if (kind == TsFbEvtPtrMove && fbEvCount[session] > 0) {
+            u32 last = (fbEvHead[session] + fbEvCount[session] - 1) % FbEventSlots;
+            u32 lat = (session * FbEventSlots + last) * FbEventBytes;
+            if ((fbEvBuf[lat] | (fbEvBuf[lat + 1] << 8)) == TsFbEvtPtrMove) {
+                for (u32 i : 0..FbEventBytes) {
+                    fbEvBuf[lat + i] = rxByte(i);
+                }
+                return true;
+            }
+        }
+        if (fbEvCount[session] == FbEventSlots) {
+            // Never drop a close event: overwrite the oldest non-close event
+            if (kind == TsFbEvtClose) {
+                u32 victim = fbEvHead[session];
+                for (u32 i : 0..FbEventSlots) {
+                    u32 sidx = (fbEvHead[session] + i) % FbEventSlots;
+                    u32 sat = (session * FbEventSlots + sidx) * FbEventBytes;
+                    if ((fbEvBuf[sat] | (fbEvBuf[sat + 1] << 8)) != TsFbEvtClose) {
+                        victim = sidx;
+                        break;
+                    }
+                }
+                u32 vat = (session * FbEventSlots + victim) * FbEventBytes;
+                for (u32 i : 0..FbEventBytes) {
+                    fbEvBuf[vat + i] = rxByte(i);
+                }
+                fbEvDropped[session] = fbEvDropped[session] + 1;
+                return true;
+            }
+            fbEvDropped[session] = fbEvDropped[session] + 1;
+            return true;
+        }
+        u32 slot = (fbEvHead[session] + fbEvCount[session]) % FbEventSlots;
+        u32 at = (session * FbEventSlots + slot) * FbEventBytes;
+        for (u32 i : 0..FbEventBytes) {
+            fbEvBuf[at + i] = rxByte(i);
+        }
+        fbEvCount[session] = fbEvCount[session] + 1;
         return true;
     }
     return false;
@@ -631,6 +717,10 @@ pub bool start(u32 ip, u32 port) {
     for (u32 w : 0..MaxSessions) {
         winOn[w] = false;
         winClosed[w] = false;
+        fbOn[w] = false;
+        fbEvHead[w] = 0;
+        fbEvCount[w] = 0;
+        fbEvDropped[w] = 0;
     }
     for (u32 i : 0..MaxHandles) {
         hUsed[i] = false;
@@ -669,7 +759,10 @@ void loseServer() {
     up = false;
     consoleOn = false;
     for (u32 w : 0..MaxSessions) {
-        if (winOn[w]) winClosed[w] = true;
+        if (winOn[w]) {
+            winClosed[w] = true;
+            fbOn[w] = false;
+        }
     }
     lost = true;
     timesLost = timesLost + 1;
@@ -744,6 +837,10 @@ pub u32 windowOpen(u32 w, string title) {
     winTail[w] = 0;
     evHead[w] = 0;
     evCount[w] = 0;
+    fbOn[w] = false;
+    fbEvHead[w] = 0;
+    fbEvCount[w] = 0;
+    fbEvDropped[w] = 0;
     curSession = w;
     u32 n = title.len;
     if (n > 64) n = 64;
@@ -778,6 +875,10 @@ pub void windowClose(u32 w) {
     }
     winOn[w] = false;
     winClosed[w] = false;
+    fbOn[w] = false;
+    fbEvHead[w] = 0;
+    fbEvCount[w] = 0;
+    fbEvDropped[w] = 0;
 }
 
 // Whether window `w` is open
@@ -857,6 +958,111 @@ pub u32 windowEvent(u32 w, u8 buf[]) {
 pub u32 windowEvents(u32 w) {
     if (w >= MaxSessions) return 0;
     return evCount[w];
+}
+
+// ---------------------------------------------------------------------------
+// Framebuffers on a process's window session (native UI phase 2, PM-768)
+// ---------------------------------------------------------------------------
+
+// Whether the server advertises THINS_CAP_FB
+pub bool hasFb() {
+    return up && (caps & TsCapFb) != 0;
+}
+
+// Whether window `w` has an open framebuffer
+pub bool fbIsOn(u32 w) {
+    return w < MaxSessions && fbOn[w];
+}
+
+// Opens or reconfigures a framebuffer on window `w` (12-byte FB_OPEN in `req`,
+// 12-byte FB_OPEN_RESP written into `resp`): bytes written and DeviceErr.
+pub (u32, u32) windowFbOpen(u32 w, u8 req[], u8 resp[]) {
+    if (!up) return (0, abi.DeviceErrHWError);
+    if ((caps & TsCapFb) == 0) return (0, abi.DeviceErrUnsupported);
+    if (!windowOn(w)) return (0, abi.DeviceErrNotFound);
+    if (req.len < 12 || resp.len < 12) return (0, abi.PmErrBadArgument);
+    for (u32 i : 0..12) {
+        tx[i] = req[i];
+    }
+    curSession = w;
+    txFlags = 0;
+    u32 status = transact(TsFbOpen, 12);
+    curSession = Session;
+    if (status == TsNoAnswer || status == TsErrNoSession) {
+        winClosed[w] = true;
+        fbOn[w] = false;
+        return (0, abi.DeviceErrHWError);
+    }
+    if (status != 0) return (0, deviceErr(status));
+    if (rxType() != TsFbOpenResp) return (0, abi.DeviceErrFailed);
+    for (u32 i : 0..12) {
+        resp[i] = rxByte(i);
+    }
+    fbOn[w] = true;
+    fbEvHead[w] = 0;
+    fbEvCount[w] = 0;
+    fbEvDropped[w] = 0;
+    return (12, abi.DeviceErrNone);
+}
+
+// Sends a framebuffer message (0x62..=0x66) on window `w`.
+// Intermediate draw ops (FB_RECT, FB_FILL, FB_PALETTE) stream without waiting
+// for a per-packet ACK round-trip; FB_FLIP and FB_CLOSE wait for ACK_REQ so
+// frame commits and teardown remain reliable.
+pub u32 windowFb(u32 w, u32 msgType, bool more, u8 data[]) {
+    if (!windowOn(w)) return TsErrNoSession;
+    u32 n = data.len;
+    if (n > 1024) return TsErrBadPacket;
+    for (u32 i : 0..n) {
+        tx[i] = data[i];
+    }
+    if (n % 2 == 1) tx[n] = 0;
+    u32 bytes = (n + 1) & 0xFFFE;
+    curSession = w;
+    if (msgType == TsFbRect || msgType == TsFbFill || msgType == TsFbPalette) {
+        txFlags = 0;
+        if (more) txFlags = TsFlagMore;
+        send(msgType, nextSeq(), bytes);
+        txFlags = 0;
+        curSession = Session;
+        return 0;
+    }
+    txFlags = TsFlagAckReq;
+    if (more) txFlags = txFlags | TsFlagMore;
+    u32 status = transact(msgType, bytes);
+    txFlags = 0;
+    curSession = Session;
+    if (msgType == TsFbClose) fbOn[w] = false;
+    if (status == TsNoAnswer || status == TsErrNoSession) {
+        winClosed[w] = true;
+        fbOn[w] = false;
+    }
+    return status;
+}
+
+// Window `w`'s oldest FB_INPUT event into `buf` (16 bytes): bytes written, or 0
+pub u32 windowFbEvent(u32 w, u8 buf[]) {
+    if (w >= MaxSessions || fbEvCount[w] == 0 || buf.len < FbEventBytes) return 0;
+    u32 slot = fbEvHead[w];
+    u32 at = (w * FbEventSlots + slot) * FbEventBytes;
+    for (u32 i : 0..FbEventBytes) {
+        buf[i] = fbEvBuf[at + i];
+    }
+    fbEvHead[w] = (slot + 1) % FbEventSlots;
+    fbEvCount[w] = fbEvCount[w] - 1;
+    return FbEventBytes;
+}
+
+pub u32 windowFbEvents(u32 w) {
+    if (w >= MaxSessions) return 0;
+    return fbEvCount[w];
+}
+
+pub u32 windowFbDropped(u32 w) {
+    if (w >= MaxSessions) return 0;
+    u32 d = fbEvDropped[w];
+    fbEvDropped[w] = 0;
+    return d;
 }
 
 // Input typed in window `w` waiting to be taken: its bytes

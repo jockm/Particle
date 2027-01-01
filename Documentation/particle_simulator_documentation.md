@@ -1,6 +1,6 @@
 # Particle Instruction Simulator & Debugger (`psim`)
 
-`psim` is an instruction-accurate, cycle-counting simulator and interactive debugger (`p4db`) for the Particle processor architecture, written in Dart (`apps/tools/psim`, built into `build/tools/psim` by `make tools`). It models the 32-bit datapath, the register file with its shadow bank, byte-addressed memory, the streaming FIFO channels, and the direct stride trap vectors.
+`psim` is an instruction-accurate, cycle-counting simulator and interactive debugger (`p4db`) for the Particle processor architecture, written in Dart (`apps/tools/psim`, built into `build/tools/psim` by `make tools`). An Action port (`apps/action_tools/psim`, built into `build/action_tools/psim`) matches it, with `p4db` on `lib/tools/inspect`; ParticleMan's tests and `make particleman-sim` use the Action one by default (`PSIM=build/tools/psim` runs the Dart one; AT-789). It models the 32-bit datapath, the register file with its shadow bank, byte-addressed memory, the streaming FIFO channels, and the direct stride trap vectors.
 
 It runs a single core from a binary image, or several cores together (a *cluster*) described by a JSON file: their FIFO channels routed between cores, a shared memory window, and `MBOX` traps from one core to another.
 

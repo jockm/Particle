@@ -689,6 +689,113 @@
           "name": "PmCallDebug",
           "value": "0x338",
           "doc": "Tell a program that the caller debugs what to do (in-out; R2 bytes: words, a PmDebugOp value, the process, and what the PmDebugOp value says)."
+        },
+        {
+          "name": "PmCallFbOpen",
+          "value": "0x339",
+          "doc": "Open or reconfigure a framebuffer on the caller's ThinServer session (in-out; native UI phase 2, PM-768): the buffer holds ThinServer's 12-byte FB_OPEN payload (R2 bytes) and receives the 12-byte FB_OPEN_RESP payload. Opens the caller's window first if it has none. R1 = 12; DeviceErrUnsupported without THINS_CAP_FB, DeviceErrHWError without a server, PmErrBadArgument for bad dimensions/format/sizes."
+        },
+        {
+          "name": "PmCallFb",
+          "value": "0x13A",
+          "doc": "Send a framebuffer message on the caller's ThinServer session (out; native UI phase 2, PM-768): R2 bits 7:0 are the message type (0x62 FB_CLOSE, 0x63 FB_RECT, 0x64 FB_FILL, 0x65 FB_PALETTE, 0x66 FB_FLIP), bit 16 (PmFbFlagMore) sets THINS_FLAG_MORE. Payload is at most 1,016 bytes for FB_RECT. R1 = 0; PmErrBadArgument for another type or bad size, DeviceErrNotFound when no framebuffer is open, DeviceErrHWError without a server, DeviceErrFailed if refused."
+        },
+        {
+          "name": "PmCallFbEvent",
+          "value": "0x23B",
+          "doc": "The caller's oldest framebuffer input event (in; native UI phase 2, PM-768): ThinServer's 16-byte FB_INPUT payload. R2: PmFbWait to wait for one (Ctrl-C or a stop ends the wait with PmErrInterrupted). R1 = 16, or 0 when none waits without PmFbWait."
+        }
+      ]
+    },
+    {
+      "name": "FbFlags",
+      "doc": "Constants for PmCallFbOpen, PmCallFb, and PmCallFbEvent (native UI phase 2, PM-768, PM-769).",
+      "kind": "constants",
+      "constants": [
+        {
+          "name": "PmFbWait",
+          "value": 4,
+          "doc": "PmCallFbEvent's R2: wait for an event rather than answer at once."
+        },
+        {
+          "name": "PmFbFlagMore",
+          "value": 65536,
+          "doc": "PmCallFb's R2 bit 16: sets THINS_FLAG_MORE on the ThinServer packet header."
+        },
+        {
+          "name": "PmFbOpenMsg",
+          "value": "0x60",
+          "doc": "THINS_MSG_FB_OPEN."
+        },
+        {
+          "name": "PmFbCloseMsg",
+          "value": "0x62",
+          "doc": "THINS_MSG_FB_CLOSE."
+        },
+        {
+          "name": "PmFbRectMsg",
+          "value": "0x63",
+          "doc": "THINS_MSG_FB_RECT."
+        },
+        {
+          "name": "PmFbFillMsg",
+          "value": "0x64",
+          "doc": "THINS_MSG_FB_FILL."
+        },
+        {
+          "name": "PmFbPaletteMsg",
+          "value": "0x65",
+          "doc": "THINS_MSG_FB_PALETTE."
+        },
+        {
+          "name": "PmFbFlipMsg",
+          "value": "0x66",
+          "doc": "THINS_MSG_FB_FLIP."
+        },
+        {
+          "name": "PmFbInputMsg",
+          "value": "0x67",
+          "doc": "THINS_MSG_FB_INPUT."
+        },
+        {
+          "name": "PmFbMaxWidth",
+          "value": 1280,
+          "doc": "ThinServer framebuffer maximum width."
+        },
+        {
+          "name": "PmFbMaxHeight",
+          "value": 1024,
+          "doc": "ThinServer framebuffer maximum height."
+        },
+        {
+          "name": "PmFbMaxChunkBytes",
+          "value": 1000,
+          "doc": "Maximum pixel data bytes in one FB_RECT payload."
+        },
+        {
+          "name": "PmFbOpenBytes",
+          "value": 12,
+          "doc": "Size of FB_OPEN and FB_OPEN_RESP payloads."
+        },
+        {
+          "name": "PmFbInputBytes",
+          "value": 16,
+          "doc": "Size of an FB_INPUT payload."
+        },
+        {
+          "name": "PmFbFormatRgb565",
+          "value": 1,
+          "doc": "RGB565 pixel format (2 bytes per pixel LE)."
+        },
+        {
+          "name": "PmFbFormatRgba8888",
+          "value": 2,
+          "doc": "RGBA8888 pixel format (4 bytes per pixel)."
+        },
+        {
+          "name": "PmFbFormatIndexed8",
+          "value": 3,
+          "doc": "INDEXED8 pixel format (1 byte per pixel + 256-entry palette)."
         }
       ]
     },
