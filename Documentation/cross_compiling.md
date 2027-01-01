@@ -48,7 +48,7 @@ make cross-help
 
 ## 3. Using `llpbuild` (Quick Start)
 
-`llpbuild` currently supports bare-metal binaries (`--type bare`) and ParticleMan worker programs (`--type program`):
+`llpbuild` supports all 5 target types (`bare`, `program`, `module`, `library`, `driver`) and floating-point flags (`--float soft|hard`, `--f64`):
 
 ```
 Usage: llpbuild [options] <file.c> [file2.c ...] -o <output>
@@ -57,6 +57,11 @@ Options:
   -o <file>            Output file (.bin, .prg, or .ll with --emit-llvm)
   --type bare          Build bare-metal Particle binary (default)
   --type program       Build ParticleMan worker program (.prg)
+  --type module        Build ParticleMan PIC module (.mod piece)
+  --type library       Build ParticleMan PIC library (.mod piece)
+  --type driver        Build ParticleMan PIC driver (.mod piece)
+  --float soft|hard    f32 mode: soft (default) or hard (FPU32)
+  --f64                Enable IEEE-754 f64 (double) lowering
   -O0|-O1|-O2|-O3|-Os  Optimization level (default -O2)
   -I <dir>             Add include directory (repeatable)
   -D <sym>             Define preprocessor symbol (repeatable)
@@ -137,13 +142,13 @@ Pass `-I lib/c -I lib/c/include` when compiling C files that use the repo-owned 
 
 | File | Purpose |
 | :--- | :--- |
-| `lib/c/libc.c` | `memcpy`, `memmove`, `memset`, `memcmp`, string ops, `strtol`/`strtod`, doubly-linked coalescing `malloc`/`free`/`calloc`/`realloc`, `exit`/`abort`. Compile with `-DPARTICLE_PM_HEAP` for ParticleMan programs (uses `pm_heap_start()`..`pm_tcm_bytes() - 65536` and `pm_exit()`). |
+| `lib/c/libc.c` | `memcpy`, `memmove`, `memset`, `memcmp`, string ops, `strtol`, full-`double` `strtod`, doubly-linked coalescing `malloc`/`free`/`calloc`/`realloc`, `exit`/`abort`. Compile with `-DPARTICLE_PM_HEAP` for ParticleMan programs (uses `pm_heap_start()`..`pm_tcm_bytes() - 65536` and `pm_exit()`). |
 | `lib/c/libc_awk.c` | Additional C99/POSIX shims (`environ`, `errno`, `strerror`, `strncasecmp`, `strdup`, `strtoul`, `bsearch`, `qsort`, `setlocale`, `signal`, `getenv`, `system`, `mbtowc`/`wctomb`, `random`/`srandom`, `time`, `modf`, `atan2`, `frexp`, `ldexp`). |
-| `lib/c/stdio_pm.c` | `vsnprintf`/`snprintf`/`sprintf`, `printf`/`vprintf`/`fprintf`/`vfprintf`, `putchar`/`puts`/`fputc`/`fputs` via ParticleMan `TRAP 1` (`PM_CALL_CONSOLE_WRITE`), `fgetc`/`getc`/`ungetc`, and file stubs. |
+| `lib/c/stdio_pm.c` | `vsnprintf`/`snprintf`/`sprintf`, `printf`/`vprintf`/`fprintf`/`vfprintf`, console I/O (`PM_CALL_CONSOLE_WRITE`/`READ`), and real ParticleMan file I/O (`fopen`/`fclose`/`fread`/`fwrite`/`fgetc`/`fputc`/`fputs`/`fseek`/`ftell`/`rewind`/`freopen`) via `PmCallOpen`/`Close`/`Read`/`Write`/`Position`/`Relocate`. |
 | `lib/c/f64_soft.c` | Pure-C IEEE-754 binary64 soft-float (`__f64_add/sub/mul/div/cmp/from_s32/from_u32/to_s32/to_u32/from_f32/to_f32`). |
 | `lib/c/libm_f32.c` | Basic math helpers. |
 | `lib/c/rt_i64.asm` | Automatically included by `ll2pasm` for 64-bit integer multiply/divide/modulo/shift helpers. |
-| `lib/c/particleman_os.h` | `pm_os_call`, `pm_write`, `pm_puts`, and `PM_CALL_*` constants. |
+| `lib/c/particleman_os.h` | `pm_os_call`, `pm_os_call_err`, `pm_write`, `pm_puts`, `PM_CALL_*`, and `PM_OPEN_*` constants. |
 
 ### Headers (`lib/c/include/`)
 

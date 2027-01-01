@@ -58,6 +58,22 @@ pm_os_call:
     LD32    R14, (R15++)
     RRET
 
+; int pm_os_call_err(int call, int a2, int a3, int a4, int *err_out)
+; Invokes TRAP 1 with R1=call, R2=a2, R3=a3, R4=a4.
+; Writes kernel error code (R2) to *err_out if non-NULL; returns R1.
+.align 4
+pm_os_call_err:
+    LD32    R11, (R15)
+    ST32    (--R15), R14
+    ST32    (--R15), R11
+    TRAP    1
+    LD32    R11, (R15++)
+    BRA.Z   R11, _pm_oce_no_err
+    ST32    (R11), R2
+_pm_oce_no_err:
+    LD32    R14, (R15++)
+    RRET
+
 ; unsigned int pm_heap_start(void)
 ; Returns the loader-provided HeapStart (PmStubZpHeapStartOffset) if non-zero,
 ; otherwise the 4-byte-aligned address immediately after __bss_end.

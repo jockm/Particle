@@ -38,6 +38,11 @@ void printUsage() {
     io.out.line("  -o <file>            Output file (.bin, .prg, or .ll with --emit-llvm)");
     io.out.line("  --type bare          Build bare-metal Particle binary (default)");
     io.out.line("  --type program       Build ParticleMan worker program (.prg)");
+    io.out.line("  --type module        Build ParticleMan PIC module (.mod piece)");
+    io.out.line("  --type library       Build ParticleMan PIC library (.mod piece)");
+    io.out.line("  --type driver        Build ParticleMan PIC driver (.mod piece)");
+    io.out.line("  --float soft|hard    f32 mode: soft (default) or hard (FPU32)");
+    io.out.line("  --f64                Enable IEEE-754 f64 (double) lowering");
     io.out.line("  -O0|-O1|-O2|-O3|-Os  Optimization level (default -O2)");
     io.out.line("  -I <dir>             Add include directory (repeatable)");
     io.out.line("  -D <sym>             Define preprocessor symbol (repeatable)");
@@ -83,6 +88,8 @@ void main() {
     bool checkOnly = false;
     bool emitLlvm = false;
     bool runSim = false;
+    bool useF64 = false;
+    string floatMode[8];
     string targetType[16] = "bare";
     string optFlag[8] = "-O2";
     string outPath[MaxPath];
@@ -117,13 +124,26 @@ void main() {
             emitLlvm = true;
         } else if (argBuf.equals("--sim") == 1) {
             runSim = true;
+        } else if (argBuf.equals("--f64") == 1) {
+            useF64 = true;
+        } else if (argBuf.equals("--float") == 1 && i + 1 < argc) {
+            i++;
+            _ = os.arg(i, floatMode);
+            if (floatMode.equals("soft") != 1 && floatMode.equals("hard") != 1) {
+                io.err.put("llpbuild: unsupported --float mode: ");
+                io.err.line(floatMode);
+                os.exit(2);
+                return;
+            }
         } else if (argBuf.equals("-o") == 1 && i + 1 < argc) {
             i++;
             _ = os.arg(i, outPath);
         } else if (argBuf.equals("--type") == 1 && i + 1 < argc) {
             i++;
             _ = os.arg(i, targetType);
-            if (targetType.equals("bare") != 1 && targetType.equals("program") != 1) {
+            if (targetType.equals("bare") != 1 && targetType.equals("program") != 1 &&
+                targetType.equals("module") != 1 && targetType.equals("library") != 1 &&
+                targetType.equals("driver") != 1) {
                 io.err.put("llpbuild: unsupported --type: ");
                 io.err.line(targetType);
                 os.exit(2);
@@ -279,8 +299,27 @@ void main() {
     }
 
     // Step 3: ll2pasm
-    ref string l2pArgs[5] = {llPath, "-o", asmPath, "--type", targetType};
-    if (!runTool(DefaultLl2pasm, l2pArgs, verbose)) os.exit(1);
+    u32 l2pCount = 5;
+    if (floatMode.len > 0) l2pCount += 2;
+    if (useF64) l2pCount += 1;
+    ref string l2pArgs[] = string.createArray(l2pCount);
+    l2pArgs[0] = llPath;
+    l2pArgs[1] = "-o";
+    l2pArgs[2] = asmPath;
+    l2pArgs[3] = "--type";
+    l2pArgs[4] = targetType;
+    u32 li = 5;
+    if (floatMode.len > 0) {
+        l2pArgs[li] = "--float";
+        l2pArgs[li + 1] = floatMode;
+        li += 2;
+    }
+    if (useF64) {
+        l2pArgs[li] = "--f64";
+    }
+    bool l2pOk = runTool(DefaultLl2pasm, l2pArgs, verbose);
+    l2pArgs.destroyArray();
+    if (!l2pOk) os.exit(1);
 
     // Step 4: pasm
     string binOut[MaxPath];

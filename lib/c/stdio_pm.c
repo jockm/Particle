@@ -9,6 +9,32 @@ FILE *stdin  = &g_stdin;
 FILE *stdout = &g_stdout;
 FILE *stderr = &g_stderr;
 
+#define PM_MAX_FILES FOPEN_MAX
+static FILE g_files[PM_MAX_FILES];
+static int  g_file_used[PM_MAX_FILES];
+
+static int pm_is_console(FILE *f) {
+    return f == NULL || f == stdin || f == stdout || f == stderr;
+}
+
+static int pm_write_file(FILE *f, const char *buf, int len) {
+    if (len <= 0) return 0;
+    if (pm_is_console(f)) return pm_write(buf, len);
+    int err = 0;
+    int n = pm_os_call_err(PM_CALL_WRITE, f->fd, (int)buf, len, &err);
+    if (err != 0) {
+        f->err = 1;
+        return 0;
+    }
+    return n;
+}
+
+static int pm_puts_file(FILE *f, const char *s) {
+    int n = 0;
+    while (s[n] != 0) n++;
+    return pm_write_file(f, s, n);
+}
+
 int putchar(int c) {
     char ch = (char)c;
     pm_write(&ch, 1);
@@ -22,8 +48,10 @@ int puts(const char *s) {
 }
 
 int fputc(int c, FILE *f) {
-    (void)f;
-    return putchar(c);
+    char ch = (char)c;
+    int n = pm_write_file(f, &ch, 1);
+    if (n <= 0) return EOF;
+    return (int)(unsigned char)ch;
 }
 
 int putc(int c, FILE *f) {
@@ -31,8 +59,7 @@ int putc(int c, FILE *f) {
 }
 
 int fputs(const char *s, FILE *f) {
-    (void)f;
-    return pm_puts(s);
+    return pm_puts_file(f, s);
 }
 
 int fgetc(FILE *f) {
@@ -42,7 +69,17 @@ int fgetc(FILE *f) {
         return c;
     }
     char ch = 0;
-    int n = pm_os_call(PM_CALL_CONSOLE_READ, 0, (int)&ch, 1);
+    int err = 0;
+    int n;
+    if (pm_is_console(f)) {
+        n = pm_os_call_err(PM_CALL_CONSOLE_READ, 0, (int)&ch, 1, &err);
+    } else {
+        n = pm_os_call_err(PM_CALL_READ, f->fd, (int)&ch, 1, &err);
+    }
+    if (err != 0) {
+        if (f != NULL) f->err = 1;
+        return EOF;
+    }
     if (n <= 0) {
         if (f != NULL) f->eof = 1;
         return EOF;
@@ -82,26 +119,80 @@ int fileno(FILE *f) {
     return (f != NULL) ? f->fd : -1;
 }
 
+static int pm_open_flags(const char *mode) {
+    int flags = 0;
+    if (mode == NULL) return 0;
+    if (mode[0] == 'w') flags = PM_OPEN_CREATE | PM_OPEN_TRUNCATE;
+    else if (mode[0] == 'a') flags = PM_OPEN_CREATE | PM_OPEN_APPEND;
+    return flags;
+}
+
 FILE *fopen(const char *path, const char *mode) {
-    (void)path; (void)mode;
-    return NULL;
+    if (path == NULL || path[0] == 0) return NULL;
+    int slot = -1;
+    for (int i = 0; i < PM_MAX_FILES; i++) {
+        if (!g_file_used[i]) { slot = i; break; }
+    }
+    if (slot < 0) return NULL;
+    int len = 0;
+    while (path[len] != 0) len++;
+    int err = 0;
+    int h = pm_os_call_err(PM_CALL_OPEN, pm_open_flags(mode), (int)path, len, &err);
+    if (err != 0 || h < 0) return NULL;
+    g_file_used[slot] = 1;
+    g_files[slot].fd = h;
+    g_files[slot].eof = 0;
+    g_files[slot].err = 0;
+    g_files[slot].pushback = -1;
+    return &g_files[slot];
 }
 
 int fclose(FILE *f) {
-    (void)f;
-    return 0;
+    if (pm_is_console(f)) return 0;
+    int err = 0;
+    (void)pm_os_call_err(PM_CALL_CLOSE, f->fd, 0, 0, &err);
+    for (int i = 0; i < PM_MAX_FILES; i++) {
+        if (&g_files[i] == f) {
+            g_file_used[i] = 0;
+            break;
+        }
+    }
+    f->fd = -1;
+    return (err != 0) ? EOF : 0;
 }
 
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *f) {
-    (void)ptr; (void)size; (void)nmemb; (void)f;
-    return 0;
+    if (ptr == NULL || size == 0 || nmemb == 0 || f == NULL) return 0;
+    size_t want = size * nmemb;
+    size_t got = 0;
+    unsigned char *dst = (unsigned char *)ptr;
+    if (f->pushback >= 0 && want > 0) {
+        dst[got++] = (unsigned char)f->pushback;
+        f->pushback = -1;
+    }
+    while (got < want) {
+        int err = 0;
+        int n;
+        int rem = (int)(want - got);
+        if (pm_is_console(f)) {
+            n = pm_os_call_err(PM_CALL_CONSOLE_READ, 0, (int)(dst + got), rem, &err);
+        } else {
+            n = pm_os_call_err(PM_CALL_READ, f->fd, (int)(dst + got), rem, &err);
+        }
+        if (err != 0) { f->err = 1; break; }
+        if (n <= 0) { f->eof = 1; break; }
+        got += (size_t)n;
+        if (pm_is_console(f)) break;
+    }
+    return got / size;
 }
 
 size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *f) {
-    (void)f;
+    if (ptr == NULL || size == 0 || nmemb == 0) return 0;
     size_t total = size * nmemb;
-    if (total > 0) pm_write((const char *)ptr, (int)total);
-    return nmemb;
+    int n = pm_write_file(f, (const char *)ptr, (int)total);
+    if (n <= 0) return 0;
+    return (size_t)n / size;
 }
 
 FILE *popen(const char *cmd, const char *mode) {
@@ -115,27 +206,50 @@ int pclose(FILE *f) {
 }
 
 FILE *freopen(const char *path, const char *mode, FILE *f) {
-    (void)path; (void)mode; (void)f;
-    return NULL;
+    if (f != NULL && !pm_is_console(f)) fclose(f);
+    return fopen(path, mode);
 }
 
 int fseek(FILE *f, long offset, int whence) {
-    (void)f; (void)offset; (void)whence;
-    return -1;
+    if (pm_is_console(f)) return -1;
+    int target = (int)offset;
+    if (whence == SEEK_CUR) {
+        long cur = ftell(f);
+        if (cur < 0) return -1;
+        target = (int)(cur + offset);
+    } else if (whence == SEEK_END) {
+        return -1;
+    }
+    int err = 0;
+    (void)pm_os_call_err(PM_CALL_RELOCATE, f->fd, target, 0, &err);
+    if (err != 0) { f->err = 1; return -1; }
+    f->eof = 0;
+    f->pushback = -1;
+    return 0;
 }
 
 long ftell(FILE *f) {
-    (void)f;
-    return -1;
+    if (pm_is_console(f)) return -1;
+    int err = 0;
+    int pos = pm_os_call_err(PM_CALL_POSITION, f->fd, 0, 0, &err);
+    if (err != 0) { f->err = 1; return -1; }
+    return (long)pos;
 }
 
 void rewind(FILE *f) {
-    if (f != NULL) { f->eof = 0; f->err = 0; f->pushback = -1; }
+    if (f == NULL) return;
+    if (!pm_is_console(f)) (void)fseek(f, 0, SEEK_SET);
+    f->eof = 0;
+    f->err = 0;
+    f->pushback = -1;
 }
 
 int vfprintf(FILE *f, const char *fmt, va_list ap) {
-    (void)f;
-    return vprintf(fmt, ap);
+    char buf[512];
+    int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+    int sent = n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1;
+    pm_write_file(f, buf, sent);
+    return n;
 }
 
 char *fgets(char *buf, int size, FILE *f) {
