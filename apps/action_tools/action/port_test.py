@@ -36,6 +36,9 @@ CASES = [
     ("heap_create", "type Box { u32 v; }\nu32 main() { Box b = Box.create(); if (b.exists()) return 42; return 0; }\n", 42),
     ("ref_unset", "type Box { u32 v; }\nu32 main() { Box b = Box.create(); b.unset(); if (b.exists()) return 1; return 42; }\n", 42),
     ("array_bounds_ok", "u32 main() { u32 a[3]; a[2] = 42; return a[2]; }\n", 42),
+    ("tuple_return", "(u32, u32) pair() { return (19, 23); }\nu32 main() { (u32 a, u32 b) = pair(); return a + b; }\n", 42),
+    ("tuple_discard", "(u32, u32) pair() { return (42, 99); }\nu32 main() { (u32 a, _) = pair(); return a; }\n", 42),
+    ("tuple_3", "(u32, u32, u32) triple() { return (10, 20, 12); }\nu32 main() { (u32 a, u32 b, u32 c) = triple(); return a + b + c; }\n", 42),
 ]
 
 

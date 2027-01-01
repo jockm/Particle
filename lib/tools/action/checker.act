@@ -465,6 +465,24 @@ Err Checker.checkStmt(Stmt s) {
             this.popScope();
             return be;
         }
+        case TupleAssignStmt ta: {
+            if (ta.value.exists()) {
+                (string vt[], Err ve) = this.checkExpr(ta.value);
+                vt.destroy();
+                if (ve.failed()) return ve;
+            }
+            if (ta.targets.exists()) {
+                for (u32 i : 0..ta.targets.count) {
+                    TupleTarget tg = ta.targets.get(i);
+                    if (!tg.exists() || tg.isDiscard || !tg.hasType || !tg.name.exists()) continue;
+                    string tn[64] = "u32";
+                    if (tg.ty.exists() && tg.ty.name.exists()) tn = tg.ty.name;
+                    Err de = this.define(ta.loc, SymKind.VAR, tg.name, tn, false, false, 0);
+                    if (de.failed()) return de;
+                }
+            }
+            return Err.none;
+        }
         case DeferStmt df: {
             if (df.body.exists()) return this.checkStmt(df.body);
             return Err.none;
