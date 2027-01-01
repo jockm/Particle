@@ -385,6 +385,66 @@
 .if (PmCallDebug) ^ (824)
     TRAP    15
 .endif
+.if (PmCallFbOpen) ^ (825)
+    TRAP    15
+.endif
+.if (PmCallFb) ^ (314)
+    TRAP    15
+.endif
+.if (PmCallFbEvent) ^ (571)
+    TRAP    15
+.endif
+.if (PmFbWait) ^ (4)
+    TRAP    15
+.endif
+.if (PmFbFlagMore) ^ (65536)
+    TRAP    15
+.endif
+.if (PmFbOpenMsg) ^ (96)
+    TRAP    15
+.endif
+.if (PmFbCloseMsg) ^ (98)
+    TRAP    15
+.endif
+.if (PmFbRectMsg) ^ (99)
+    TRAP    15
+.endif
+.if (PmFbFillMsg) ^ (100)
+    TRAP    15
+.endif
+.if (PmFbPaletteMsg) ^ (101)
+    TRAP    15
+.endif
+.if (PmFbFlipMsg) ^ (102)
+    TRAP    15
+.endif
+.if (PmFbInputMsg) ^ (103)
+    TRAP    15
+.endif
+.if (PmFbMaxWidth) ^ (1280)
+    TRAP    15
+.endif
+.if (PmFbMaxHeight) ^ (1024)
+    TRAP    15
+.endif
+.if (PmFbMaxChunkBytes) ^ (1000)
+    TRAP    15
+.endif
+.if (PmFbOpenBytes) ^ (12)
+    TRAP    15
+.endif
+.if (PmFbInputBytes) ^ (16)
+    TRAP    15
+.endif
+.if (PmFbFormatRgb565) ^ (1)
+    TRAP    15
+.endif
+.if (PmFbFormatRgba8888) ^ (2)
+    TRAP    15
+.endif
+.if (PmFbFormatIndexed8) ^ (3)
+    TRAP    15
+.endif
 .if (PmSpawnEndBits) ^ (4)
     TRAP    15
 .endif
