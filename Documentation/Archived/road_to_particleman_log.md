@@ -195,6 +195,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: 4/4 tests PASS on both `llvm` and `particle`.
 - **AT 10.2 - Action compiler AST and parser (1 Jan 2027):** added `ast.act`, `parser.act`, and `parser_test.act` in `lib/tools/action` using interfaces and the type switch (AT-716), matching `SPEC.md` §3.1 precedence, statements, and top-level declarations.
   Key results: 6/6 tests PASS on both `llvm` and `particle`.
+- **AT 10.3 - Action compiler core checker (1 Jan 2027):** added `checker.act` and `checker_test.act` in `lib/tools/action` implementing scopes, symbols, declaration registration, and expression/statement type checking using the AT-716 type switch.
+  Key results: 10/10 tests PASS on both `llvm` and `particle`.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

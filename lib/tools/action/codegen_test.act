@@ -1,0 +1,25 @@
+package action;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testGenerateSimpleProgram(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 add(u32 a, u32 b) { return a + b; }\nu32 main() { u32 r = add(20, 22); return r; }\n";
+    t.expect(tokenize(src, "cg.act", toks, diag).ok(), "lex succeeds");
+    t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
+    t.expect(checkProgram(prog, diag).ok(), "check succeeds");
+    (string asmText[], Err ge) = generateParticle(prog, diag);
+    t.expect(ge.ok() && asmText.exists(), "codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, "fn_add:"), "emits fn_add");
+        t.expect(strings.contains(asmText, "fn_main:"), "emits fn_main");
+        t.expect(strings.contains(asmText, "RJUMP   fn_add, R14"), "emits RJUMP fn_add");
+        t.expect(strings.contains(asmText, "TRAP    0"), "emits TRAP 0");
+        asmText.destroy();
+    }
+}
