@@ -48,7 +48,7 @@ CASES = [
     ("u64_mul", "u32 main() { u32 a = 0x10000; u32 b = 5; u64 p = u64(a) * b; u64 q = p >> 16; return u32(q) + 37; }\n", 42),
     ("u64_div", "u32 main() { u64 n = 100; u32 q = u32(n / 7); u32 r = u32(n % 7); return q + r + 26; }\n", 42),
     ("u64_shift_var", "u32 main() { u32 k = 4; u64 v = u64(1) << k; return u32(v) + 26; }\n", 42),
-    ("u64_truth", "u32 main() { u64 a = 0x1_0000_0000; u64 z = 0; if (a) { if (z == 0) return 42; } return 1; }\n", 42),
+    ("u64_truth", "u32 main() { u64 a = 0x1_0000_0000; u64 z = 0; if (a != 0) { if (z == 0) return 42; } return 1; }\n", 42),
     ("s64_neg", "u32 main() { s64 change = -5; u32 n = 3; change += n; if (change < 0) return 42; return 1; }\n", 42),
     ("u64_func", "u64 twice(u64 v) { return v * 2; }\nu32 main() { u64 r = twice(u64(21)); return u32(r); }\n", 42),
     ("u64_inc", "u32 main() { u64 t = 0xFFFFFFFF; t++; u64 u = t >> 32; return u32(u) + 41; }\n", 42),

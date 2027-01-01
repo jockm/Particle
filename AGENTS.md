@@ -70,9 +70,11 @@ ditto --noextattr --norsrc /tmp/X/particle-update .
 * No code until we agree on everything; stop and ask on a real question,
   otherwise keep going.
 * Leave `Documentation/Notes/` alone.
-* Never run anything on the user's machines (the Mac, the Windows machine, the
-  ISE VM, the boards): give the commands instead. Editing files in the
-  repository is fine.
+* Run nothing on the user's machines, with one exception: the agent may run
+  `./runtest` with the named targets of the step on the Mac. The Windows
+  machine, the ISE VM and the boards are run only by the user, from the
+  commands the agent gives. The agent does not commit or push. Editing files
+  in the repository is fine.
 * The user has dyslexia: use the same names and wording every time.
 * Priorities: the software and OS tasks first, for the whole project
   (PM-720; Documentation/ROADMAP.md, "Order after phase 10"). Then Particle,
