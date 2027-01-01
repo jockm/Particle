@@ -211,6 +211,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `./runtest test-port-action` PASS (24s; 23/23 end-to-end programs).
 - **AT 10.10 - Multi-file compilation and recursion (1 Jan 2027):** updated `apps/action_tools/action/action.act` to merge multiple `.act` input files into one `Program` and added `recursive_fib`, `nested_calls`, and `multi_file` tests.
   Key results: `./runtest test-port-action` PASS (15s; 26/26 end-to-end programs).
+- **AT 10.11 - `-D` defines, `-I` includes, and file imports (1 Jan 2027):** added `checkProgramWithDefines`, `generateParticleWithDefines`, `-D NAME[=VALUE]`, `-I DIR`, and recursive `import "file.act";` loading with dedup/cycle tracking.
+  Key results: `./runtest test-port-action` PASS (25s; 28/28 end-to-end programs).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
