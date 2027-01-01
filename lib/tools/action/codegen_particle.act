@@ -84,6 +84,7 @@ type CodeGen {
     s32 nextLocal;
     u32 labelCount;
     u32 strCount;
+    bool usesHeap;
     string curFunc[];
     u32 stackTop;
     ref Diagnostics diag;
@@ -100,6 +101,7 @@ void CodeGen.start(Diagnostics diag) {
     this.nextLocal = -4;
     this.labelCount = 0;
     this.strCount = 0;
+    this.usesHeap = false;
     this.curFunc = strings.copy("", 0, 0);
     this.stackTop = 0x00010000;
     this.diag = diag;
@@ -312,13 +314,27 @@ Err CodeGen.genExpr(Expr e) {
             if (ix.base.kind == IdentExpr) {
                 IdentExpr id = ix.base.as(IdentExpr);
                 if (id.name.exists()) {
-                    (s32 off, bool isLocal) = this.findLocal(id.name);
-                    if (isLocal) {
+                    (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+                    if (found && slot.exists()) {
                         Err ie = this.genExpr(ix.index);
                         if (ie.failed()) return ie;
+                        if (slot.arrayLen > 0) {
+                            u32 lblOk = this.newLabel();
+                            this.emit("PUSH32  R1");
+                            this.emitLoadInt(slot.arrayLen, "R2");
+                            this.emit("SUB     R1, R2");
+                            string jok[] = $"JUMP.N  R1, L_bok_{lblOk}";
+                            this.emit(jok);
+                            jok.destroy();
+                            this.emit("TRAP    15");
+                            string lok[] = $"L_bok_{lblOk}";
+                            this.emitLabel(lok);
+                            lok.destroy();
+                            this.emit("POP32   R1");
+                        }
                         this.emit("ADD     R1, R1");
                         this.emit("ADD     R1, R1");
-                        this.emitLocalAddr(off);
+                        this.emitLocalAddr(slot.offset);
                         this.emit("ADD     R13, R1");
                         this.emit("LD32    R1, (R13)");
                         return Err.none;
@@ -637,6 +653,52 @@ Err CodeGen.genExpr(Expr e) {
         }
         case CallExpr c: {
             if (!c.callee.exists()) return Err.none;
+            if (c.callee.kind == FieldExpr) {
+                FieldExpr fe = c.callee.as(FieldExpr);
+                if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
+                    IdentExpr id = fe.base.as(IdentExpr);
+                    if (id.name.exists()) {
+                        if (fe.field.equals("create")) {
+                            this.usesHeap = true;
+                            u32 bytes = this.structBytes(id.name);
+                            this.emitLoadInt(bytes, "R1");
+                            this.emit("RJUMP   __alloc_zero, R14");
+                            return Err.none;
+                        }
+                        if (fe.field.equals("exists")) {
+                            (s32 off, bool isLocal) = this.findLocal(id.name);
+                            if (isLocal) {
+                                u32 lblZ = this.newLabel();
+                                u32 lblE = this.newLabel();
+                                this.emitLoadLocal(off, "R1");
+                                string jz[] = $"JUMP.Z  R1, L_exz_{lblZ}";
+                                this.emit(jz);
+                                jz.destroy();
+                                this.emit("LD      R1, 1");
+                                string je[] = $"JUMP    L_exe_{lblE}";
+                                this.emit(je);
+                                je.destroy();
+                                string lz[] = $"L_exz_{lblZ}";
+                                this.emitLabel(lz);
+                                lz.destroy();
+                                this.emitCopy("R1", "R0");
+                                string le[] = $"L_exe_{lblE}";
+                                this.emitLabel(le);
+                                le.destroy();
+                                return Err.none;
+                            }
+                        }
+                        if (fe.field.equals("unset") || fe.field.equals("destroy")) {
+                            (s32 off, bool isLocal) = this.findLocal(id.name);
+                            if (isLocal) {
+                                this.emitStoreLocal(off, "R0");
+                                this.emitCopy("R1", "R0");
+                                return Err.none;
+                            }
+                        }
+                    }
+                }
+            }
             if (c.callee.kind == IdentExpr) {
                 IdentExpr id = c.callee.as(IdentExpr);
                 if (id.name.exists() && id.name.equals("trap")) {
@@ -1225,6 +1287,20 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
                 }
             }
         }
+    }
+
+    if (cg.usesHeap) {
+        cg.out.put("__alloc_zero:\n");
+        cg.out.put("    PUSH32  R14\n");
+        cg.out.put("    LOAD32  R13, __heap_ptr\n");
+        cg.out.put("    LD32    R2, (R13)\n");
+        cg.out.put("    ADD     R1, R2\n");
+        cg.out.put("    ST32    (R13), R1\n");
+        cg.out.put("    LD      R1, 0\n");
+        cg.out.put("    ADD     R1, R2\n");
+        cg.out.put("    POP32   R14\n");
+        cg.out.put("    RRET\n\n");
+        cg.data.put("__heap_ptr:\n    .word 0x00008000\n");
     }
 
     if (cg.data.length() > 0) {

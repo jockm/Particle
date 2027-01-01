@@ -1,13 +1,12 @@
-# Active Step: AT 10.11, `-D` defines, `-I` includes, and file imports
+# Active Step: AT 10.12, Heap memory, dynamic arrays, and bounds/null checks
 
 Phase 10 of the Road to Action Tools (sections 7.5 and 9).
 The other steps are in ROADMAP.md.
 
 ## Goal
-Support `-D NAME[=VALUE]` predefined constants, `-I DIR` include search paths, and `import "file.act";` (with cycle/dedup tracking) in `apps/action_tools/action/action.act` and `lib/tools/action/codegen_particle.act`, verified by `test-port-action`.
+Add heap allocation (`lib/alloc.asm` or bump allocator), `T.create()` / `T.createArray(n)` / `string.create(n)`, `.exists()`, `.unset()`, `.destroy()`, and runtime bounds checks (`TRAP 15`) to `lib/tools/action`.
 
 ## Remaining Phase 10 stages (estimate)
-- AT 10.11: `-D` defines, `-I` includes, and `import "file.act"`
 - AT 10.12: Heap memory, dynamic arrays/strings, bounds/null checks
 - AT 10.13: Tuples, multiple returns, `Err`, and `onerror`
 - AT 10.14: Methods, generics, iterators, interfaces, and type switch
@@ -17,11 +16,11 @@ Support `-D NAME[=VALUE]` predefined constants, `-I DIR` include search paths, a
 - AT 10.18: Full corpus check and self-hosting bootstrap
 
 ## Tasks
-- [ ] Add `predefinedConsts` support to `codegen_particle.act`
-- [ ] Add `-D`, `-I`, and recursive `import "file.act"` loading to `apps/action_tools/action/action.act`
-- [ ] Add `define_flag` and `import_file` tests to `port_test.py`
-- [ ] Run `./runtest test-port-action`
+- [ ] Emit simple heap allocator helper (`__alloc_zero`, `__free_noop`) in `codegen_particle.act`
+- [ ] Support `T.create()`, `T.createArray(n)`, `string.create(n)`, `.exists()`, `.unset()`, `.destroy()`
+- [ ] Add runtime bounds check (`TRAP 15`) for fixed-size array indexing
+- [ ] Add tests to `port_test.py` and run `./runtest test-port-action`
 
 ## Current State / Blockers
-- AT 10.1–10.10 are done (1 Jan 2027; `test-port-action` PASS, 26/26).
+- AT 10.1–10.11 are done and merged (1 Jan 2027; `test-port-action` PASS, 28/28).
 - Blockers: none.
