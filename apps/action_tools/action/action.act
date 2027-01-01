@@ -1,20 +1,104 @@
 // apps/action_tools/action/action.act
 // Action compiler CLI entry point, in Action (Road to Action Tools, 7.5;
-// AT 10.4, AT 10.10). Supports one or more .act input files merged into one
-// program.
+// AT 10.4, AT 10.10, AT 10.11). Supports multiple .act files, -D NAME[=VALUE],
+// -I DIR, and import "file.act"; with duplicate/cycle tracking.
 //
-//   action [-o OUTPUT.asm] FILE.act [FILE2.act ...]
+//   action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] FILE.act [FILE2.act ...]
 package main;
 
 import "github.com/jockm/Particle/lib/std/io";
 import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
 import "github.com/jockm/Particle/lib/std/strings";
 import "github.com/jockm/Particle/lib/tools/action";
+
+bool fileExists(string p) {
+    os.Info info;
+    Err e = os.stat(p, info);
+    return e.ok() && info.kind == os.Kind.FILE;
+}
+
+bool hasLoaded(ref string loaded[], u32 count, string p) {
+    for (u32 i : 0..count) {
+        if (loaded[i].exists() && loaded[i].equals(p)) return true;
+    }
+    return false;
+}
+
+string[] resolveImport(string rawQuoted, string fromFile, ref string incDirs[], u32 incCount) {
+    string rel[] = rawQuoted;
+    if (rawQuoted.len >= 2 && rawQuoted[0] == '"' && rawQuoted[rawQuoted.len - 1] == '"') {
+        rel = strings.copy(rawQuoted, 1, rawQuoted.len - 1);
+    } else {
+        rel = strings.copy(rawQuoted, 0, rawQuoted.len);
+    }
+    defer rel.destroy();
+    if (fileExists(rel)) return strings.copy(rel, 0, rel.len);
+    string fromDir[] = path.dir(fromFile);
+    string local[] = path.join(fromDir, rel);
+    fromDir.destroy();
+    if (fileExists(local)) return local;
+    local.destroy();
+    for (u32 i : 0..incCount) {
+        if (!incDirs[i].exists()) continue;
+        string cand[] = path.join(incDirs[i], rel);
+        if (fileExists(cand)) return cand;
+        cand.destroy();
+    }
+    return strings.copy(rel, 0, rel.len);
+}
+
+Err loadFile(string filePath, ref string loaded[], u32 loadedCount[], ref string incDirs[], u32 incCount,
+             action.Program merged, action.Diagnostics diag) {
+    if (hasLoaded(loaded, loadedCount[0], filePath)) return Err.none;
+    if (loadedCount[0] == loaded.len) loaded.resize(loaded.len * 2);
+    loaded[loadedCount[0]] = strings.copy(filePath, 0, filePath.len);
+    loadedCount[0]++;
+
+    (string src[], Err re) = io.readText(filePath);
+    if (re.failed()) return diag.fail("cannot read input file");
+    if (!src.exists()) return diag.fail("cannot read input file");
+    action.TokenList toks;
+    action.Program part;
+    Err e = action.tokenize(src, filePath, toks, diag);
+    src.destroy();
+    if (e.ok()) e = action.parse(toks, part, diag);
+    toks.destroy();
+    if (e.failed()) return e;
+
+    if (!merged.packageName.exists() && part.packageName.exists()) {
+        merged.packageName = strings.copy(part.packageName, 0, part.packageName.len);
+    }
+    if (part.decls.exists()) {
+        for (u32 di : 0..part.decls.count) {
+            action.Decl d = part.decls.get(di);
+            if (!d.exists()) continue;
+            if (d.kind == action.ImportDecl) {
+                action.ImportDecl imp = d.as(action.ImportDecl);
+                if (imp.path.exists() && strings.endsWith(imp.path, ".act\"")) {
+                    string resolved[] = resolveImport(imp.path, filePath, incDirs, incCount);
+                    Err ie = loadFile(resolved, loaded, loadedCount, incDirs, incCount, merged, diag);
+                    resolved.destroy();
+                    if (ie.failed()) return ie;
+                }
+            } else {
+                merged.decls.add(d);
+            }
+        }
+    }
+    return Err.none;
+}
 
 u32 main() {
     ref string inputs[] = string.createArray(8);
     u32 inputCount = 0;
+    ref string incDirs[] = string.createArray(8);
+    u32 incCount = 0;
+    ref string defNames[] = string.createArray(8);
+    u32 defVals[] = u32.createArray(8);
+    u32 defCount = 0;
     string output[1024] = "";
+
     u32 argc = os.argCount();
     u32 i = 1;
     while (i < argc) {
@@ -22,13 +106,39 @@ u32 main() {
         _ = os.arg(i, a);
         i++;
         if (a.equals("-h") || a.equals("--help")) {
-            _ = io.out.write("usage: action [-o OUTPUT.asm] FILE.act [FILE2.act ...]\n");
-            for (u32 k : 0..inputCount) inputs[k].destroy();
-            inputs.destroyArray();
+            _ = io.out.write("usage: action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] FILE.act [FILE2.act ...]\n");
             return 0;
         } else if ((a.equals("-o") || a.equals("--output")) && i < argc) {
             _ = os.arg(i, output);
             i++;
+        } else if ((a.equals("-I") || a.equals("--include-dir")) && i < argc) {
+            string d[1024] = "";
+            _ = os.arg(i, d);
+            i++;
+            if (incCount == incDirs.len) incDirs.resize(incDirs.len * 2);
+            incDirs[incCount] = strings.copy(d, 0, d.len);
+            incCount++;
+        } else if ((a.equals("-D") || a.equals("--define")) && i < argc) {
+            string def[1024] = "";
+            _ = os.arg(i, def);
+            i++;
+            s32 eq = strings.indexOf(def, "=");
+            if (defCount == defNames.len) {
+                defNames.resize(defNames.len * 2);
+                defVals.resize(defVals.len * 2);
+            }
+            if (eq >= 0) {
+                defNames[defCount] = strings.copy(def, 0, u32(eq));
+                string vs[] = strings.copy(def, u32(eq + 1), def.len);
+                (u32 v, Err pe) = strings.toU32(vs);
+                vs.destroy();
+                if (pe.ok()) defVals[defCount] = v;
+                else defVals[defCount] = 1;
+            } else {
+                defNames[defCount] = strings.copy(def, 0, def.len);
+                defVals[defCount] = 1;
+            }
+            defCount++;
         } else {
             if (inputCount == inputs.len) inputs.resize(inputs.len * 2);
             inputs[inputCount] = strings.copy(a, 0, a.len);
@@ -37,7 +147,6 @@ u32 main() {
     }
     if (inputCount == 0) {
         _ = io.err.write("action: error: no input file\n");
-        inputs.destroyArray();
         return 1;
     }
     if (output.len == 0) output = "a.asm";
@@ -45,47 +154,25 @@ u32 main() {
     action.Diagnostics diag;
     action.Program merged;
     merged.init();
+    ref string loaded[] = string.createArray(16);
+    u32 loadedCount[1] = {0};
     defer diag.destroy();
-    defer {
-        for (u32 k : 0..inputCount) inputs[k].destroy();
-        inputs.destroyArray();
-    }
 
     for (u32 fi : 0..inputCount) {
         if (!inputs[fi].exists()) continue;
-        string path[1024] = inputs[fi];
-        (string src[], Err re) = io.readText(path);
-        if (re.failed()) {
-            _ = io.err.write("action: error: cannot read input file\n");
-            return 1;
-        }
-        if (!src.exists()) return 1;
-        action.TokenList toks;
-        action.Program part;
-        Err e = action.tokenize(src, path, toks, diag);
-        src.destroy();
-        if (e.ok()) e = action.parse(toks, part, diag);
-        toks.destroy();
-        if (e.failed()) {
-            string msg[] = diag.message(e);
+        string p[1024] = inputs[fi];
+        Err le = loadFile(p, loaded, loadedCount, incDirs, incCount, merged, diag);
+        if (le.failed()) {
+            string msg[] = diag.message(le);
             _ = io.err.write("action: error: ");
             _ = io.err.write(msg);
             _ = io.err.write("\n");
             msg.destroy();
             return 1;
         }
-        if (merged.packageName.exists() == false && part.packageName.exists()) {
-            merged.packageName = strings.copy(part.packageName, 0, part.packageName.len);
-        }
-        if (part.decls.exists()) {
-            for (u32 di : 0..part.decls.count) {
-                action.Decl d = part.decls.get(di);
-                if (d.exists()) merged.decls.add(d);
-            }
-        }
     }
 
-    Err ce = action.checkProgram(merged, diag);
+    Err ce = action.checkProgramWithDefines(merged, defNames, defCount, diag);
     if (ce.failed()) {
         string msg[] = diag.message(ce);
         _ = io.err.write("action: error: ");
@@ -95,7 +182,7 @@ u32 main() {
         return 1;
     }
 
-    (string asmText[], Err ge) = action.generateParticle(merged, diag);
+    (string asmText[], Err ge) = action.generateParticleWithDefines(merged, defNames, defVals, defCount, diag);
     if (ge.failed()) {
         string msg[] = diag.message(ge);
         _ = io.err.write("action: error: ");

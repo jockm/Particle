@@ -456,12 +456,18 @@ Err Checker.checkStmt(Stmt s) {
     }
 }
 
-/// Checks a parsed Program: registers all top-level declarations first, then
-/// checks global initializers and function bodies.
-pub Err checkProgram(Program prog, Diagnostics diag) {
+/// Checks a parsed Program with predefined -D constants.
+pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCount, Diagnostics diag) {
     Checker c;
     c.start(diag);
     defer c.destroy();
+    for (u32 di : 0..defCount) {
+        if (defNames[di].exists()) {
+            Loc zeroLoc = Loc.create(line: 0, col: 0);
+            Err de = c.define(zeroLoc, SymKind.CONST, defNames[di], "u32", false, true, 0);
+            if (de.failed()) return de;
+        }
+    }
     if (!prog.decls.exists()) return Err.none;
 
     // Pass 1: register top-level declarations
@@ -566,4 +572,13 @@ pub Err checkProgram(Program prog, Diagnostics diag) {
         }
     }
     return Err.none;
+}
+
+/// Checks a parsed Program: registers all top-level declarations first, then
+/// checks global initializers and function bodies.
+pub Err checkProgram(Program prog, Diagnostics diag) {
+    ref string noNames[] = string.createArray(0);
+    Err e = checkProgramWithDefines(prog, noNames, 0, diag);
+    noNames.destroyArray();
+    return e;
 }
