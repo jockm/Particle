@@ -1,0 +1,255 @@
+// lib/tools/action/ast.act
+// Action compiler AST nodes in Action (Road to Action Tools, 4.7, 7.5; AT 10.2).
+// Uses interfaces and the type switch (AT-716) for expressions, statements, and
+// top-level declarations.
+package action;
+
+import "github.com/jockm/Particle/lib/std/collections";
+
+/// Source location carried by every AST node.
+pub type Loc {
+    pub u32 line;
+    pub u32 col;
+}
+
+pub interface Expr { Loc loc; }
+pub interface Stmt { Loc loc; }
+pub interface Decl { Loc loc; }
+
+pub type ExprList = [T = Expr] collections.List;
+pub type StmtList = [T = Stmt] collections.List;
+pub type DeclList = [T = Decl] collections.List;
+pub type TextList = [T = string] collections.List;
+
+// ------------------------------------------------------------------ types
+
+pub type TypeRef {
+    pub string name[];
+    pub bool isRef;
+    pub bool isHeapArray;
+    pub u32 openRank;
+    pub bool isChanRecv;
+    pub bool isChanSend;
+}
+
+pub void TypeRef.destroy() {
+    if (this.name.exists()) this.name.destroy();
+}
+
+pub type Param {
+    pub Loc loc;
+    pub ref TypeRef ty;
+    pub string name[];
+}
+
+pub void Param.destroy() {
+    if (this.ty.exists()) this.ty.destroy();
+    if (this.name.exists()) this.name.destroy();
+}
+
+pub type ParamList = [T = Param] collections.List;
+
+// ------------------------------------------------------------ expressions
+
+pub type IntLitExpr { pub Loc loc; pub string raw[]; pub bool isHex; pub bool isBin; }
+pub type FloatLitExpr { pub Loc loc; pub string raw[]; }
+pub type StringLitExpr { pub Loc loc; pub string raw[]; }
+pub type CharLitExpr { pub Loc loc; pub string raw[]; }
+pub type BoolLitExpr { pub Loc loc; pub bool value; }
+pub type IdentExpr { pub Loc loc; pub string name[]; }
+pub type UnaryExpr { pub Loc loc; pub string op[]; pub ref Expr operand; }
+pub type BinaryExpr { pub Loc loc; pub string op[]; pub ref Expr left; pub ref Expr right; }
+pub type AssignExpr { pub Loc loc; pub string op[]; pub ref Expr target; pub ref Expr value; }
+pub type FieldExpr { pub Loc loc; pub ref Expr base; pub string field[]; }
+pub type IndexExpr { pub Loc loc; pub ref Expr base; pub ref Expr index; }
+pub type SliceExpr { pub Loc loc; pub ref Expr base; pub ref Expr start; pub ref Expr end; }
+pub type CallExpr { pub Loc loc; pub ref Expr callee; pub ref ExprList args; }
+pub type CastExpr { pub Loc loc; pub string tyName[]; pub ref Expr operand; }
+pub type SizeofExpr { pub Loc loc; pub string tyName[]; pub ref Expr operand; }
+pub type ChanRecvExpr { pub Loc loc; pub ref Expr chan; }
+
+// ------------------------------------------------------------- statements
+
+pub type BlockStmt { pub Loc loc; pub ref StmtList stmts; }
+pub type EmptyStmt { pub Loc loc; }
+pub type ExprStmt { pub Loc loc; pub ref Expr expr; }
+pub type StepStmt { pub Loc loc; pub ref Expr target; pub bool isInc; }
+pub type ChanSendStmt { pub Loc loc; pub ref Expr chan; pub ref Expr value; }
+pub type IfStmt { pub Loc loc; pub ref Expr cond; pub ref Stmt thenBody; pub ref Stmt elseBody; }
+pub type WhileStmt { pub Loc loc; pub ref Expr cond; pub ref Stmt body; }
+pub type ForRangeStmt {
+    pub Loc loc;
+    pub TypeRef varTy;
+    pub string varName[];
+    pub ref Expr start;
+    pub ref Expr end;
+    pub ref Expr step;
+    pub bool stepNeg;
+    pub ref Stmt body;
+}
+pub type ForEachStmt {
+    pub Loc loc;
+    pub bool hasKey;
+    pub TypeRef keyTy;
+    pub string keyName[];
+    pub TypeRef valTy;
+    pub string valName[];
+    pub ref Expr iter;
+    pub ref Stmt body;
+}
+pub type SwitchStmt { pub Loc loc; pub ref Expr subject; pub ref Stmt body; }
+pub type CaseLabelStmt { pub Loc loc; pub ref Expr value; pub bool isDefault; pub string typeName[]; pub string bindName[]; }
+pub type ReturnStmt { pub Loc loc; pub ref ExprList values; }
+pub type BreakStmt { pub Loc loc; }
+pub type ContinueStmt { pub Loc loc; }
+pub type DeferStmt { pub Loc loc; pub bool isOnError; pub ref Stmt body; }
+pub type AsmStmt { pub Loc loc; pub string code[]; }
+pub type VerifyStmt { pub Loc loc; pub ref Expr cond; pub string message[]; }
+pub type VarDeclStmt {
+    pub Loc loc;
+    pub bool isConst;
+    pub bool isVolatile;
+    pub bool isRef;
+    pub ref TypeRef ty;
+    pub string name[];
+    pub ref Expr init;
+}
+pub type TupleTarget { pub bool isDiscard; pub bool hasType; pub TypeRef ty; pub string name[]; }
+pub type TupleTargetList = [T = TupleTarget] collections.List;
+pub type TupleAssignStmt { pub Loc loc; pub ref TupleTargetList targets; pub ref Expr value; }
+
+// ------------------------------------------------- top-level declarations
+
+pub type PackageDecl { pub Loc loc; pub string name[]; }
+pub type ImportDecl {
+    pub Loc loc;
+    pub string path[];
+    pub string alias[];
+    pub bool isDynamic;
+}
+pub type EnumMember { pub Loc loc; pub string name[]; pub ref Expr value; }
+pub type EnumMemberList = [T = EnumMember] collections.List;
+pub type EnumDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub string name[];
+    pub string baseType[];
+    pub ref EnumMemberList members;
+}
+pub type FieldDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub bool isConst;
+    pub ref TypeRef ty;
+    pub string name[];
+    pub ref Expr init;
+}
+pub type FieldList = [T = FieldDecl] collections.List;
+pub type TypeDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub string name[];
+    pub ref FieldList fields;
+}
+pub type TypeAliasDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub string name[];
+    pub ref TypeRef target;
+}
+pub type ErrorDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub string name[];
+    pub ref TextList embeds;
+    pub ref FieldList fields;
+    pub string text[];
+}
+pub type MethodSig {
+    pub Loc loc;
+    pub ref TypeRef retTy;
+    pub string name[];
+    pub ref ParamList params;
+}
+pub type MethodSigList = [T = MethodSig] collections.List;
+pub type InterfaceDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub string name[];
+    pub ref TextList embeds;
+    pub ref FieldList fields;
+    pub ref MethodSigList methods;
+}
+pub type FuncDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub bool isStatic;
+    pub bool isInline;
+    pub bool isExtern;
+    pub bool isAsm;
+    pub ref TypeRef retTy;
+    pub string name[];
+    pub string receiver[];
+    pub ref ParamList params;
+    pub ref Stmt body;
+}
+pub type GlobalVarDecl {
+    pub Loc loc;
+    pub bool isPub;
+    pub bool isConst;
+    pub bool isFast;
+    pub bool isVolatile;
+    pub bool isRef;
+    pub ref TypeRef ty;
+    pub string name[];
+    pub ref Expr init;
+}
+
+/// Parsed program: optional package name and top-level declarations.
+pub type Program {
+    pub string packageName[];
+    pub ref DeclList decls;
+}
+
+pub void Program.init() {
+    this.decls = DeclList.create();
+}
+
+/// Simple AST summary helper for tests and debugging.
+pub u32 exprDepth(Expr e) {
+    switch (e.kind) {
+        case IntLitExpr: return 1;
+        case FloatLitExpr: return 1;
+        case StringLitExpr: return 1;
+        case CharLitExpr: return 1;
+        case BoolLitExpr: return 1;
+        case IdentExpr: return 1;
+        case UnaryExpr u: {
+            if (u.operand.exists()) return 1 + exprDepth(u.operand);
+            return 1;
+        }
+        case BinaryExpr b: {
+            u32 l = 0;
+            u32 r = 0;
+            if (b.left.exists()) l = exprDepth(b.left);
+            if (b.right.exists()) r = exprDepth(b.right);
+            if (l > r) return l + 1;
+            return r + 1;
+        }
+        case CallExpr c: {
+            u32 d = 0;
+            if (c.callee.exists()) d = exprDepth(c.callee);
+            if (c.args.exists()) {
+                for (u32 i : 0..c.args.count) {
+                    Expr a = c.args.get(i);
+                    if (a.exists()) {
+                        u32 ad = exprDepth(a);
+                        if (ad > d) d = ad;
+                    }
+                }
+            }
+            return d + 1;
+        }
+        default: return 1;
+    }
+}

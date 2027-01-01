@@ -1,0 +1,60 @@
+package action;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testParseFunctionAndPrecedence(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "package demo;\npub u32 add(u32 a, u32 b) { return a + b & 1 == 0; }\n";
+    Err le = tokenize(src, "demo.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    t.expect(prog.packageName.equals("demo"), "package name is demo");
+    t.equal(prog.decls.count, 1, "one top-level declaration");
+    Decl d = prog.decls.get(0);
+    t.expect(d.kind == FuncDecl, "decl is FuncDecl");
+    if (d.kind == FuncDecl) {
+        FuncDecl func = d.as(FuncDecl);
+        t.expect(func.isPub, "function is pub");
+        t.expect(func.name.equals("add"), "function name is add");
+        t.equal(func.params.count, 2, "two parameters");
+        // Verify bitwise & binds tighter than ==:
+        // ((a + b) & 1) == 0 -> top-level operator is "=="
+        if (func.body.kind == BlockStmt) {
+            BlockStmt blk = func.body.as(BlockStmt);
+            t.equal(blk.stmts.count, 1, "one statement");
+            Stmt s = blk.stmts.get(0);
+            t.expect(s.kind == ReturnStmt, "statement is return");
+            if (s.kind == ReturnStmt) {
+                ReturnStmt rs = s.as(ReturnStmt);
+                Expr ex = rs.values.get(0);
+                t.expect(ex.kind == BinaryExpr, "return expr is binary");
+                if (ex.kind == BinaryExpr) {
+                    BinaryExpr be = ex.as(BinaryExpr);
+                    t.expect(be.op.equals("=="), "top-level op is == (& binds tighter)");
+                }
+            }
+        }
+    }
+}
+
+void testParseTypeEnumAndImport(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "import \"lib/foo\" as foo dynamic;\nenum Mode : u8 { IDLE = 0, RUN }\npub type Point { u32 x; u32 y; }\n";
+    Err le = tokenize(src, "t.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    t.equal(prog.decls.count, 3, "import, enum, type");
+    t.expect(prog.decls.get(0).kind == ImportDecl, "first is import");
+    t.expect(prog.decls.get(1).kind == EnumDecl, "second is enum");
+    t.expect(prog.decls.get(2).kind == TypeDecl, "third is type");
+}
