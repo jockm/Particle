@@ -609,8 +609,8 @@ class ParticleFastCore extends Module {
         isLdi | isLdis |
         isAnd | isAndI4 | isOr | isOrI4 | isXor | isXorI4 | isNot | isNez;
 
-    // Registered branch target: pure FF brBQ (no xor2 or opQ in front of KS Half1!).
-    // JTBL shifts only by 0, 1, 2, or 3 (a tiny 4:1 mux, NOT a 32-bit barrel shift!).
+    // Registered branch target: pure FF brBQ (no xor2, opQ, or adder in front!).
+    // JTBL shifts only by 0, 1, 2, or 3 (a tiny 4:1 mux; +2 is handled on brAdd.a!).
     final jtblShift = mux<Logic>(
       rlQ[1],
       mux<Logic>(
@@ -628,27 +628,33 @@ class ParticleFastCore extends Module {
     final disp16Bytes = [disp16Hw.getRange(0, pcWidth - 1), Const(0)].concat();
     final brOff = mux<Logic>(
       isJtbl,
-      jtblShift + Const(2, width: pcWidth),
+      jtblShift,
       mux<Logic>(
-        isRjump | isBranchReg,
-        [rf.rDataB.getRange(0, pcWidth - 1), Const(0)].concat(),
+        isLea,
+        hw1Q.signExtend(pcWidth),
         mux<Logic>(
-          isDisp16Br,
-          disp16Bytes,
+          isRjump | isBranchReg,
+          [rf.rDataB.getRange(0, pcWidth - 1), Const(0)].concat(),
           mux<Logic>(
-            isCondBrR | isCondBrI4,
-            [rlQ, Const(0)].concat().zeroExtend(pcWidth),
-            [imm8Q, Const(0)].concat().zeroExtend(pcWidth),
+            isDisp16Br,
+            disp16Bytes,
+            mux<Logic>(
+              isCondBrR | isCondBrI4,
+              [rlQ, Const(0)].concat().zeroExtend(pcWidth),
+              [imm8Q, Const(0)].concat().zeroExtend(pcWidth),
+            ),
           ),
         ),
       ),
     );
     final brBNext = mux<Logic>(isBrBack, ~brOff, brOff);
+    final pcPlus2Pre = pcQ + Const(2, width: pcWidth);
     final pcPlus4 = pcQ + Const(4, width: pcWidth);
+    final isJtblQ = Logic(name: 'isJtblQ');
     final brAdd = KsSplit32Pipe(
       clk: clk,
       reset: reset,
-      a: pcQ,
+      a: mux<Logic>(isJtblQ, pcPlus2Pre, pcQ),
       b: brBQ,
       cin: isBbraQ,
       name: 'br_ks_pipe',
@@ -710,7 +716,7 @@ class ParticleFastCore extends Module {
     final pcPlus2 = pcQ + Const(2, width: pcWidth);
     final push4Val = [miscValQ.getRange(0, 28), imm4ZQ.getRange(0, 4)].concat();
     final push8Val = [miscValQ.getRange(0, 24), imm8ZQ.getRange(0, 8)].concat();
-    final leaVal = pcQ + hw1Q.signExtend(pcWidth);
+    final isLeaQ = Logic(name: 'isLeaQ');
     // BEXTR / BEXTR.I split across EXEC -> WAIT_EX (zero extra cycles!):
     //   Stage 1 (EXEC): shift right by pos, compute len mask & top-bit index.
     //   Stage 2 (WAIT_EX): apply mask & optional sign-extend into miscResQ.
@@ -746,7 +752,6 @@ class ParticleFastCore extends Module {
     miscOut = mux<Logic>(miscSelQ.eq(Const(5, width: 4)), pcPlus4, miscOut);
     miscOut = mux<Logic>(miscSelQ.eq(Const(6, width: 4)), push4Val, miscOut);
     miscOut = mux<Logic>(miscSelQ.eq(Const(7, width: 4)), push8Val, miscOut);
-    miscOut = mux<Logic>(miscSelQ.eq(Const(8, width: 4)), leaVal, miscOut);
     miscOut = mux<Logic>(miscSelQ.eq(Const(10, width: 4)), clzVal, miscOut);
     Logic miscSelNext = Const(0, width: 4);
     miscSelNext = mux<Logic>(isSext16, Const(1, width: 4), miscSelNext);
@@ -943,6 +948,8 @@ class ParticleFastCore extends Module {
       bxSgnQ: Const(0),
       bxTopIdxQ: Const(0, width: 5),
       isBextrQ: Const(0),
+      isJtblQ: Const(0),
+      isLeaQ: Const(0),
       bitIdxQ: Const(0, width: 5),
       bitOpQ: Const(0, width: 2),
       cmpSignedDiffQ: Const(0),
@@ -1077,6 +1084,8 @@ class ParticleFastCore extends Module {
             miscAuxQ < mux<Logic>(isBextrImm, hw1Q.zeroExtend(32), rf.rDataB),
             miscSelQ < miscSelNext,
             isBextrQ < (isBextr | isBextrImm),
+            isJtblQ < isJtbl,
+            isLeaQ < isLea,
             bitIdxQ < mux<Logic>(isBitImm4, [Const(0), rlQ].concat(), rf.rDataB.getRange(0, 5)),
             bitOpQ < bitOpNext,
             cmpSignedDiffQ < (
@@ -1323,8 +1332,11 @@ class ParticleFastCore extends Module {
                           isFifoTryWQ,
                           (~fFull).zeroExtend(32),
                           mux<Logic>(
-                            isMiscQ,
-                            miscResQ,
+                            isLeaQ,
+                            brAdd.sum,
+                            mux<Logic>(
+                              isMiscQ,
+                              miscResQ,
                             mux<Logic>(
                               isMemLdQ,
                               memDataQ,
@@ -1337,6 +1349,7 @@ class ParticleFastCore extends Module {
                                   mux<Logic>(isShiftQ, sh.result, resQ),
                                 ),
                               ),
+                            ),
                             ),
                           ),
                         ),
