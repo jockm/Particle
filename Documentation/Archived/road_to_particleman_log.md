@@ -213,6 +213,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `./runtest test-port-action` PASS (15s; 26/26 end-to-end programs).
 - **AT 10.11 - `-D` defines, `-I` includes, and file imports (1 Jan 2027):** added `checkProgramWithDefines`, `generateParticleWithDefines`, `-D NAME[=VALUE]`, `-I DIR`, and recursive `import "file.act";` loading with dedup/cycle tracking.
   Key results: `./runtest test-port-action` PASS (25s; 28/28 end-to-end programs).
+- **AT 10.12 - Heap allocator and bounds checks (1 Jan 2027):** emitted `__alloc_zero` / `__heap_ptr` on demand, added `T.create()`, `.exists()`, `.unset()`, `.destroy()`, and runtime `TRAP 15` bounds checks on fixed-size local array reads.
+  Key results: `./runtest test-port-action` PASS (25s; 11/11 unit tests on both targets, 31/31 end-to-end programs).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
