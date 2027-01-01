@@ -215,6 +215,10 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `./runtest test-port-action` PASS (25s; 28/28 end-to-end programs).
 - **AT 10.12 - Heap allocator and bounds checks (1 Jan 2027):** emitted `__alloc_zero` / `__heap_ptr` on demand, added `T.create()`, `.exists()`, `.unset()`, `.destroy()`, and runtime `TRAP 15` bounds checks on fixed-size local array reads.
   Key results: `./runtest test-port-action` PASS (25s; 11/11 unit tests on both targets, 31/31 end-to-end programs).
+- **AT 10.13 - Tuples and multi-value returns (1 Jan 2027):** added `(T1, T2) func()` return types and `(T1 a, _) = func()` unpacking in `R1`–`R4`. Fixed `TupleTarget.ty` to be `ref TypeRef`.
+  Key results: `./runtest test-port-action` PASS (25s; 34/34 end-to-end programs).
+- **AT 10.14 - Methods and `this` (1 Jan 2027):** added `T m(...)` declarations, made as `fn_T__m` with the value's address in `R1` as `this`; `this.f` and `x.f` reads and writes, `x.f += d`, and `x.m(args)` calls, on a value stored in place and on a value on the heap. The checker registers methods, gives a method call and a field their declared types, and reports a method that is not declared.
+  Key results: `./runtest test-port-action` PASS (26s; 14/14 unit tests on both targets, 39/39 end-to-end programs). Not done: a method on a struct that is a parameter or a global, `this.n++`, and a method with more than three parameters.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

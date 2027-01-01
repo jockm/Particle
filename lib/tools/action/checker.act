@@ -31,8 +31,24 @@ pub void Symbol.destroy() {
 
 pub type SymbolList = [T = Symbol] collections.List;
 
+/// A field of a user-defined type: in `T`, the field `f` has the type `ty`.
+pub type FieldType {
+    pub string owner[];
+    pub string name[];
+    pub string ty[];
+}
+
+pub void FieldType.destroy() {
+    if (this.owner.exists()) this.owner.destroy();
+    if (this.name.exists()) this.name.destroy();
+    if (this.ty.exists()) this.ty.destroy();
+}
+
+pub type FieldTypeList = [T = FieldType] collections.List;
+
 pub type Checker {
     pub ref SymbolList symbols;
+    pub ref FieldTypeList fields;
     pub u32 depth;
     pub string curRetType[];
     pub ref Diagnostics diag;
@@ -41,6 +57,7 @@ pub type Checker {
 
 pub void Checker.start(Diagnostics diag) {
     this.symbols = SymbolList.create();
+    this.fields = FieldTypeList.create();
     this.depth = 0;
     this.curRetType = strings.copy("void", 0, 4);
     this.diag = diag;
@@ -49,6 +66,7 @@ pub void Checker.start(Diagnostics diag) {
 
 pub void Checker.destroy() {
     if (this.symbols.exists()) this.symbols.destroy();
+    if (this.fields.exists()) this.fields.destroy();
     if (this.curRetType.exists()) this.curRetType.destroy();
 }
 
@@ -120,6 +138,20 @@ Err Checker.define(Loc loc, SymKind kind, string name, string typeName, bool isP
     );
     this.symbols.add(sym);
     return Err.none;
+}
+
+/// The type of the field `name` of the user-defined type `owner`: a copy of
+/// its type name when there is one, and false with an empty text when there is not.
+(string[], bool) Checker.fieldType(string owner, string name) {
+    if (!this.fields.exists()) return (strings.copy("", 0, 0), false);
+    for (u32 i : 0..this.fields.count) {
+        FieldType ft = this.fields.get(i);
+        if (ft.exists() && ft.owner.exists() && ft.name.exists() && ft.owner.equals(owner) && ft.name.equals(name)) {
+            if (!ft.ty.exists()) break;
+            return (strings.copy(ft.ty, 0, ft.ty.len), true);
+        }
+    }
+    return (strings.copy("", 0, 0), false);
 }
 
 // ------------------------------------------------------------ type helpers
@@ -247,25 +279,68 @@ bool isCompatible(string expected, string actual) {
         }
         case CallExpr c: {
             if (!c.callee.exists()) return (strings.copy("void", 0, 4), Err.none);
+            // The type of the call, once its callee is known
+            string rt[] = strings.copy("void", 0, 4);
+            bool known = false;
             if (c.callee.kind == FieldExpr) {
                 FieldExpr fe = c.callee.as(FieldExpr);
                 if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
                     IdentExpr id = fe.base.as(IdentExpr);
                     if (id.name.exists()) {
                         if (fe.field.equals("create")) {
+                            rt.destroy();
                             return (strings.copy(id.name, 0, id.name.len), Err.none);
                         }
                         if (fe.field.equals("exists")) {
+                            rt.destroy();
                             return (strings.copy("bool", 0, 4), Err.none);
                         }
                         if (fe.field.equals("unset") || fe.field.equals("destroy")) {
+                            rt.destroy();
                             return (strings.copy("void", 0, 4), Err.none);
+                        }
+                        // A method call, `x.m(args)`: x is a variable of a user-defined
+                        // type T and `T m(...)` is declared (a method is registered under
+                        // the name `T.m`). Its type is the method's.
+                        (Symbol vsym, bool vfound) = this.lookup(id.name);
+                        if (vfound && vsym.exists() && vsym.typeName.exists() &&
+                            (vsym.kind == SymKind.VAR || vsym.kind == SymKind.PARAM)) {
+                            string mname[] = $"{vsym.typeName}.{fe.field}";
+                            (Symbol msym, bool mfound) = this.lookup(mname);
+                            mname.destroy();
+                            if (mfound && msym.exists() && msym.typeName.exists()) {
+                                rt.destroy();
+                                rt = strings.copy(msym.typeName, 0, msym.typeName.len);
+                                known = true;
+                            } else {
+                                // x is of a type declared in the program, which has no such method
+                                // (a field of that name is left alone: it may hold a function)
+                                (string ftt[], bool hasField) = this.fieldType(vsym.typeName, fe.field);
+                                ftt.destroy();
+                                if (!hasField) {
+                                    (Symbol tsym, bool tfound) = this.lookup(vsym.typeName);
+                                    if (tfound && tsym.exists() && tsym.kind == SymKind.TYPE) {
+                                        rt.destroy();
+                                        string msg[] = $"method '{fe.field}' of '{vsym.typeName}' is not declared";
+                                        Err err = this.fail(c.loc, msg);
+                                        msg.destroy();
+                                        return (strings.copy("void", 0, 4), err);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            (string ct[], Err ce) = this.checkExpr(c.callee);
-            if (ce.failed()) return (ct, ce);
+            if (!known) {
+                (string ct[], Err ce) = this.checkExpr(c.callee);
+                rt.destroy();
+                if (ce.failed()) {
+                    ct.destroy();
+                    return (strings.copy("void", 0, 4), ce);
+                }
+                rt = ct;
+            }
             if (c.args.exists()) {
                 for (u32 i : 0..c.args.count) {
                     Expr arg = c.args.get(i);
@@ -273,13 +348,13 @@ bool isCompatible(string expected, string actual) {
                         (string at[], Err ae) = this.checkExpr(arg);
                         at.destroy();
                         if (ae.failed()) {
-                            ct.destroy();
+                            rt.destroy();
                             return (strings.copy("void", 0, 4), ae);
                         }
                     }
                 }
             }
-            return (ct, Err.none);
+            return (rt, Err.none);
         }
         case CastExpr cast: {
             if (cast.operand.exists()) {
@@ -306,6 +381,18 @@ bool isCompatible(string expected, string actual) {
             return (strings.copy("u32", 0, 3), Err.none);
         }
         case FieldExpr fe: {
+            if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
+                IdentExpr id = fe.base.as(IdentExpr);
+                if (id.name.exists()) {
+                    // The field of a variable of a user-defined type has its declared type
+                    (Symbol vsym, bool vfound) = this.lookup(id.name);
+                    if (vfound && vsym.exists() && vsym.typeName.exists()) {
+                        (string ft[], bool hasField) = this.fieldType(vsym.typeName, fe.field);
+                        if (hasField) return (ft, Err.none);
+                        ft.destroy();
+                    }
+                }
+            }
             if (fe.base.exists()) {
                 (string bt[], Err be) = this.checkExpr(fe.base);
                 bt.destroy();
@@ -514,6 +601,20 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
                 if (td.name.exists()) {
                     Err e = c.define(td.loc, SymKind.TYPE, td.name, td.name, td.isPub, false, 0);
                     if (e.failed()) return e;
+                    // The types of its fields, for `x.f` and `this.f`
+                    if (td.fields.exists()) {
+                        for (u32 fi : 0..td.fields.count) {
+                            FieldDecl fd = td.fields.get(fi);
+                            if (!fd.exists() || fd.isConst || !fd.name.exists()) continue;
+                            string ft[64] = "u32";
+                            if (fd.ty.exists() && fd.ty.name.exists()) ft = fd.ty.name;
+                            c.fields.add(FieldType.create(
+                                owner: strings.copy(td.name, 0, td.name.len),
+                                name: strings.copy(fd.name, 0, fd.name.len),
+                                ty: strings.copy(ft, 0, ft.len)
+                            ));
+                        }
+                    }
                 }
             }
             case TypeAliasDecl ta: {
@@ -567,8 +668,15 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
                     if (func.retTy.exists() && func.retTy.name.exists()) rt = func.retTy.name;
                     u32 pc = 0;
                     if (func.params.exists()) pc = func.params.count;
-                    Err e = c.define(func.loc, SymKind.FUNC, func.name, rt, func.isPub, false, pc);
-                    if (e.failed()) return e;
+                    if (func.receiver.exists() && func.receiver.len > 0) {
+                        string mname[] = $"{func.receiver}.{func.name}";
+                        Err e = c.define(func.loc, SymKind.FUNC, mname, rt, func.isPub, false, pc + 1);
+                        mname.destroy();
+                        if (e.failed()) return e;
+                    } else {
+                        Err e = c.define(func.loc, SymKind.FUNC, func.name, rt, func.isPub, false, pc);
+                        if (e.failed()) return e;
+                    }
                 }
             }
             default: break;
@@ -587,6 +695,13 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
             if (c.curRetType.exists()) c.curRetType.destroy();
             c.curRetType = strings.copy(rt, 0, rt.len);
             c.pushScope();
+            if (func.receiver.exists() && func.receiver.len > 0) {
+                Err te = c.define(func.loc, SymKind.PARAM, "this", func.receiver, false, false, 0);
+                if (te.failed()) {
+                    c.popScope();
+                    return te;
+                }
+            }
             if (func.params.exists()) {
                 for (u32 pi : 0..func.params.count) {
                     Param pm = func.params.get(pi);

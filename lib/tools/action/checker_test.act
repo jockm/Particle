@@ -61,3 +61,48 @@ void testCheckDuplicateDecl(testing.T t) {
     Err ce = checkProgram(prog, diag);
     t.expect(ce.failed(), "duplicate function fails checker");
 }
+
+void testCheckMethods(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "type Counter { u32 n; }\nu32 Counter.get() { return this.n; }\nvoid Counter.add(u32 d) { this.n += d; }\nu32 main() { Counter c; c.n = 1; c.add(2); return c.get(); }\n";
+    Err le = tokenize(src, "methods.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.ok(), "methods and this pass the checker");
+}
+
+void testCheckMissingMethod(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "type Counter { u32 n; }\nu32 main() { Counter c; return c.missing(); }\n";
+    Err le = tokenize(src, "nomethod.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "a method that is not declared fails the checker");
+}
+
+void testCheckFieldType(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "type Counter { u32 n; }\nu32 bad() { Counter c; string s = c.n; return 1; }\n";
+    Err le = tokenize(src, "fieldtype.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "a field used as a value of another type fails the checker");
+}
