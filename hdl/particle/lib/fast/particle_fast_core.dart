@@ -800,15 +800,16 @@ class ParticleFastCore extends Module {
       ),
     );
 
-    // Memory effective address & updated pointer for pre/post inc/dec modes.
-    final memStep = mux<Logic>(
-      memSizeQ.eq(Const(2, width: 2)),
+    // Memory step pre-computation (fed straight into idle KsSplit32Pipe for
+    // pre/post inc/dec — ZERO ripple-carry adder in ParticleFastCore!).
+    final memStepRf = mux<Logic>(
+      memSize.eq(Const(2, width: 2)),
       Const(4, width: 32),
-      mux<Logic>(memSizeQ.eq(Const(1, width: 2)), Const(2, width: 32), Const(1, width: 32)),
+      mux<Logic>(memSize.eq(Const(1, width: 2)), Const(2, width: 32), Const(1, width: 32)),
     );
-    final memPtrUpd = mux<Logic>(isMemDecQ, regAQ - memStep, regAQ + memStep);
-    final memEffAddr = mux<Logic>(isMemPreQ, memPtrUpd, regAQ);
-    final byteLane = memEffAddr.getRange(0, 2);
+    final memStepBRf = mux<Logic>(isMemDec, ~memStepRf, memStepRf);
+    final memKsCntQ = Logic(name: 'memKsCntQ', width: 2);
+    final byteLane = mux<Logic>(isMemPreQ, memPtrNextQ, regAQ).getRange(0, 2);
     final stDataByte = regBQ.getRange(0, 8).replicate(4);
     final stDataHalf = regBQ.getRange(0, 16).replicate(2);
     final stDataAligned = mux<Logic>(
@@ -923,6 +924,7 @@ class ParticleFastCore extends Module {
       memSizeQ: Const(0, width: 2),
       memWaitQ: Const(0),
       memIssuedQ: Const(0),
+      memKsCntQ: Const(0, width: 2),
       memDataQ: Const(0, width: 32),
       dmemReQ: Const(0),
       dmemWeQ: Const(0),
@@ -1160,6 +1162,12 @@ class ParticleFastCore extends Module {
             isMemDecQ < isMemDec,
             isMemModPtrQ < isMemModPtr,
             memSizeQ < mux<Logic>(isTas, Const(2, width: 2), memSize),
+            // Preload KsSplit32Pipe operands for pre/post inc/dec pointer math.
+            If(isMemModPtr, then: [
+              opAQ < rf.rDataA,
+              opBQ < memStepBRf,
+              cinQ < isMemDec,
+            ]),
             writesAnyQ < (useKs | isShiftAny | isMulAny | isDivAny | isCmpAny | isMemLd | isTas |
                 isMiscUnary | simpleWrites | isCpuinfo | isFifoStat | isFifoTryW),
             dstRegQ < dstReg,
@@ -1168,10 +1176,13 @@ class ParticleFastCore extends Module {
           ]),
           CaseItem(Const(5, width: 3), [
             // EXEC: compute simple result and register KS / dmem operands
-            // (all pure-FF boundaries!).
-            opAQ < execOpA,
-            opBQ < execOpB,
-            cinQ < execCin,
+            // (all pure-FF boundaries!). For pre/post inc/dec memory ops,
+            // KsSplit32Pipe is already running on opAQ/opBQ/cinQ from RF_B.
+            If(~isMemModPtrQ, then: [
+              opAQ < execOpA,
+              opBQ < execOpB,
+              cinQ < execCin,
+            ]),
             resQ < simpleRes,
             miscResQ < miscOut,
             bxShiftedQ < bxShifted,
@@ -1183,11 +1194,11 @@ class ParticleFastCore extends Module {
             mulWaitQ < isMulQ,
             divWaitQ < isDivQ,
             memWaitQ < isMemQ,
-            memIssuedQ < isMemQ,
-            If(isMemQ, then: [
-              dmemAddrQ < memEffAddr.getRange(2, 2 + dmemAddrWidth),
-              memByteOffQ < byteLane,
-              memPtrNextQ < memPtrUpd,
+            memKsCntQ < Const(0, width: 2),
+            memIssuedQ < (isMemQ & ~isMemModPtrQ),
+            If(isMemQ & ~isMemModPtrQ, then: [
+              dmemAddrQ < regAQ.getRange(2, 2 + dmemAddrWidth),
+              memByteOffQ < regAQ.getRange(0, 2),
               dmemReQ < isMemLdQ,
               dmemWeQ < isMemStQ,
               dmemWDataQ < stDataAligned,
@@ -1213,19 +1224,38 @@ class ParticleFastCore extends Module {
                 ]),
               ], orElse: [
                 If(memWaitQ, then: [
-                  If(isMemStQ | dValid, then: [
-                    memWaitQ < Const(0),
-                    memIssuedQ < Const(0),
-                    If(isMemLdQ, then: [
-                      memDataQ < ldExtracted,
+                  If(isMemModPtrQ & memKsCntQ.eq(Const(0, width: 2)), then: [
+                    // Cycle 0 of WAIT_EX: KsSplit32Pipe finishes sumLoQ -> sum.
+                    memKsCntQ < Const(1, width: 2),
+                  ], orElse: [
+                    If(isMemModPtrQ & memKsCntQ.eq(Const(1, width: 2)), then: [
+                      // Cycle 1: capture ks.sum into memPtrNextQ and issue dmem (pre uses ks.sum, post uses regAQ).
+                      memPtrNextQ < ks.sum,
+                      memKsCntQ < Const(2, width: 2),
+                      dmemAddrQ < mux<Logic>(isMemPreQ, ks.sum, regAQ).getRange(2, 2 + dmemAddrWidth),
+                      memByteOffQ < mux<Logic>(isMemPreQ, ks.sum, regAQ).getRange(0, 2),
+                      dmemReQ < isMemLdQ,
+                      dmemWeQ < isMemStQ,
+                      dmemWDataQ < stDataAligned,
+                      dmemWMaskQ < stMaskAligned,
+                      memIssuedQ < Const(1),
+                    ], orElse: [
+                      If(memIssuedQ & (isMemStQ | dValid), then: [
+                        memWaitQ < Const(0),
+                        memIssuedQ < Const(0),
+                        memKsCntQ < Const(0, width: 2),
+                        If(isMemLdQ, then: [
+                          memDataQ < ldExtracted,
+                        ]),
+                        If(isTasQ, then: [
+                          // Atomic TAS: write 1 back to the word after reading old value.
+                          dmemWeQ < Const(1),
+                          dmemWDataQ < Const(1, width: 32),
+                          dmemWMaskQ < Const(0xFFFFFFFF, width: 32),
+                        ]),
+                        stateQ < Const(7, width: 3),
+                      ]),
                     ]),
-                    If(isTasQ, then: [
-                      // Atomic TAS: write 1 back to the word after reading old value.
-                      dmemWeQ < Const(1),
-                      dmemWDataQ < Const(1, width: 32),
-                      dmemWMaskQ < Const(0xFFFFFFFF, width: 32),
-                    ]),
-                    stateQ < Const(7, width: 3),
                   ]),
                 ], orElse: [
                   If(sysWaitQ, then: [
