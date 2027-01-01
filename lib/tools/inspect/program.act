@@ -116,6 +116,30 @@ pub bool Program.readBeside(string path, u8 code[], u32 at, strings.Builder warn
     return true;
 }
 
+/// Reads debug information directly from a slice of memory (for example, a
+/// debug section inside a .prg file). Returns false when it is invalid, and
+/// puts the reason in warning.
+pub bool Program.readSection(u8 data[], u32 from, u32 bytes, u32 at, strings.Builder warning) {
+    this.data = u8.createArray(bytes);
+    for (u32 i : 0..bytes) this.data[i] = data[from + i];
+    this.base = at;
+    this.made = Made.createArray(0);
+    if (bytes < abi.PmDebugBytes || this.word(0) != abi.PmDebugMagic) {
+        warning.put("the debug section is not valid debug information");
+        return false;
+    }
+    u32 version = this.half(abi.PmDebugVersionOffset);
+    if (version != abi.PmDebugVersion) {
+        warning.put($"the debug section is of version {version}, and this debugger knows {abi.PmDebugVersion}: build the program again");
+        return false;
+    }
+    if (!this.isWhole()) {
+        warning.put("the debug section is damaged");
+        return false;
+    }
+    return true;
+}
+
 // ------------------------------------------------------------------- texts
 
 /// Writes the text at a place of the information.
@@ -188,8 +212,8 @@ pub u32 Program.functionAt(u32 pc) {
     return None;
 }
 
-// The first line entry after pc.
-u32 Program.lineAfter(u32 pc) {
+/// The first line entry after pc.
+pub u32 Program.lineAfter(u32 pc) {
     u32 low = 0;
     u32 high = this.lineCount();
     while (low < high) {

@@ -1,28 +1,23 @@
 // apps/particleman/prog/debug/info.act
-// The program's file: its code, and its debug information (contracts.md, "The
-// debug section"), read whole into memory. What psim's lib/debug_info.dart is
-// for p4db.
+// The program's file: its code, and loading its debug section into
+// inspect.View (contracts.md, "The debug section").
 package main;
 
 import "github.com/jockm/Particle/lib/particleman/abi";
 import "github.com/jockm/Particle/lib/std/os";
 import "github.com/jockm/Particle/lib/std/strings";
-
-const u32 NONE = 0xFFFFFFFF;
+import "github.com/jockm/Particle/lib/tools/inspect";
 
 u8 file[];                      // The .prg
 u32 codeAt;                     // Where its image goes in the worker
 u32 codeBytes;
-u32 sec = 0;                    // Where the debug section is in it; 0: none
-u32 base;                       // The address its addresses count from
 
 u32 fileHalf(u32 at) { return u32(file[at]) | u32(file[at + 1]) << 8; }
 u32 fileWord(u32 at) { return fileHalf(at) | fileHalf(at + 2) << 16; }
-u32 secWord(u32 at) { return fileWord(sec + at); }
-u32 secHalf(u32 at) { return fileHalf(sec + at); }
 
-// Reads the program `path`: false when it is no program
-(bool, Err) readProgram(string path) {
+// Reads the program `path` and loads its debug section into `view` if it has
+// one: false when it is no program.
+(bool, Err) readProgram(string path, inspect.View view) {
     os.Info i;
     Err e = os.stat(path, i);
     if (e.failed()) return (false, e);
@@ -49,147 +44,15 @@ u32 secHalf(u32 at) { return fileHalf(sec + at); }
         if (at + abi.PmSectionEntryBytes > size) break;
         if (fileHalf(at) != abi.PmSectionKindDebug) continue;
         u32 where = fileWord(at + abi.PmSectionAtOffset);
-        if (where + abi.PmDebugBytes > size || fileWord(where) != abi.PmDebugMagic ||
+        u32 bytes = fileWord(at + abi.PmSectionBytesOffset);
+        if (where + abi.PmDebugBytes > size || bytes < abi.PmDebugBytes || where + bytes > size) continue;
+        if (fileWord(where) != abi.PmDebugMagic ||
             fileHalf(where + abi.PmDebugVersionOffset) != abi.PmDebugVersion ||
             fileHalf(where + abi.PmDebugHeaderBytesOffset) < abi.PmDebugBytes) continue;
-        sec = where;
-        base = secWord(abi.PmDebugBaseOffset);
+        u32 base = fileWord(where + abi.PmDebugBaseOffset);
+        strings.Builder warn;
+        _ = view.addSection(file, where, bytes, base, warn);
+        warn.destroy();
     }
     return (true, Err.none);
-}
-
-// The halfword of its code at `at`, as it was built
-u32 builtHalf(u32 at) { return fileHalf(at - codeAt); }
-
-// ---------------------------------------------------------------- texts
-
-// The text at `at` of the section, into `b`
-void putText(strings.Builder b, u32 at) {
-    u32 i = sec + at;
-    while (i < file.len && file[i] != 0) {
-        b.putByte(file[i]);
-        i++;
-    }
-}
-
-bool textIs(u32 at, string s) {
-    u32 i = 0;
-    while (i < s.len) {
-        if (file[sec + at + i] != s[i]) return false;
-        i++;
-    }
-    return file[sec + at + i] == 0;
-}
-
-// ----------------------------------------------------- functions and lines
-
-u32 functionCount() {
-    if (sec == 0) return 0;
-    return secWord(abi.PmDebugFunctionsOffset);
-}
-u32 lineCount() {
-    if (sec == 0) return 0;
-    return secWord(abi.PmDebugLinesOffset);
-}
-u32 fileCount() {
-    if (sec == 0) return 0;
-    return secWord(abi.PmDebugFilesOffset);
-}
-
-u32 functionEntry(u32 f) { return secWord(abi.PmDebugFunctionsAtOffset) + f * abi.PmDebugFunctionBytes; }
-u32 functionStart(u32 f) { return base + secWord(functionEntry(f) + abi.PmDebugFunctionAtOffset); }
-u32 functionBody(u32 f) { return base + secWord(functionEntry(f) + abi.PmDebugFunctionBodyOffset); }
-u32 functionLeave(u32 f) { return base + secWord(functionEntry(f) + abi.PmDebugFunctionLeaveOffset); }
-u32 functionEnd(u32 f) { return base + secWord(functionEntry(f) + abi.PmDebugFunctionEndOffset); }
-u32 functionName(u32 f) { return secWord(functionEntry(f) + abi.PmDebugFunctionNameOffset); }
-u32 functionFile(u32 f) { return secHalf(functionEntry(f) + abi.PmDebugFunctionFileOffset); }
-u32 functionLine(u32 f) { return secWord(functionEntry(f) + abi.PmDebugFunctionLineOffset); }
-
-u32 lineEntry(u32 l) { return secWord(abi.PmDebugLinesAtOffset) + l * abi.PmDebugLineBytes; }
-u32 lineAt(u32 l) { return base + secWord(lineEntry(l)); }
-u32 lineFlags(u32 l) { return secHalf(lineEntry(l) + abi.PmDebugLineFileOffset); }
-u32 lineFile(u32 l) { return lineFlags(l) & 0x3FFF; }
-u32 lineNumber(u32 l) { return secHalf(lineEntry(l) + abi.PmDebugLineLineOffset); }
-bool lineAgain(u32 l) { return (lineFlags(l) & abi.PmDebugLineAgain) != 0; }
-bool lineInline(u32 l) { return (lineFlags(l) & abi.PmDebugLineInline) != 0; }
-
-// The offset of file `n`'s path
-u32 filePath(u32 n) { return secWord(secWord(abi.PmDebugFilesAtOffset) + 4 * n); }
-
-// The function that has `pc`; NONE
-u32 functionAt(u32 pc) {
-    u32 low = 0;
-    u32 high = functionCount();
-    while (low < high) {
-        u32 mid = (low + high) / 2;
-        if (functionStart(mid) <= pc) low = mid + 1;
-        else high = mid;
-    }
-    if (low > 0 && pc < functionEnd(low - 1)) return low - 1;
-    return NONE;
-}
-
-// The first line entry after `pc`
-u32 lineAfter(u32 pc) {
-    u32 low = 0;
-    u32 high = lineCount();
-    while (low < high) {
-        u32 mid = (low + high) / 2;
-        if (lineAt(mid) <= pc) low = mid + 1;
-        else high = mid;
-    }
-    return low;
-}
-
-// The line entry that `pc` is in, in the same function; NONE
-u32 lineOf(u32 pc) {
-    u32 f = functionAt(pc);
-    if (f == NONE) return NONE;
-    u32 l = lineAfter(pc);
-    if (l > 0 && lineAt(l - 1) >= functionStart(f)) return l - 1;
-    return NONE;
-}
-
-// The entry that starts at exactly `pc`; NONE
-u32 lineStart(u32 pc) {
-    u32 l = lineAfter(pc);
-    if (l > 0 && lineAt(l - 1) == pc) return l - 1;
-    return NONE;
-}
-
-// ---------------------------------------------------- types and variables
-
-u32 typeCount() {
-    if (sec == 0) return 0;
-    return secWord(abi.PmDebugTypesOffset);
-}
-u32 typeEntry(u32 t) { return secWord(abi.PmDebugTypesAtOffset) + t * abi.PmDebugTypeBytes; }
-u32 fieldEntry(u32 f) { return secWord(abi.PmDebugFieldsAtOffset) + f * abi.PmDebugFieldBytes; }
-
-u32 variableCount() {
-    if (sec == 0) return 0;
-    return secWord(abi.PmDebugVariablesOffset);
-}
-u32 variableEntry(u32 v) { return secWord(abi.PmDebugVariablesAtOffset) + v * abi.PmDebugVariableBytes; }
-u32 variableName(u32 v) { return secWord(variableEntry(v) + abi.PmDebugVariableNameOffset); }
-u32 variableType(u32 v) { return secHalf(variableEntry(v) + abi.PmDebugVariableTypeOffset); }
-u32 variableWhere(u32 v) { return secWord(variableEntry(v) + abi.PmDebugVariableAtOffset); }
-u32 variablePlace(u32 v) { return secHalf(variableEntry(v) + abi.PmDebugVariablePlaceOffset) & 0xFF; }
-bool variableHidden(u32 v) {
-    return (secHalf(variableEntry(v) + abi.PmDebugVariablePlaceOffset) & abi.PmDebugHidden) != 0;
-}
-bool isGlobal(u32 v) { return secWord(variableEntry(v) + abi.PmDebugVariableUntilOffset) == abi.PmDebugEverywhere; }
-bool seenAt(u32 v, u32 pc) {
-    return !isGlobal(v) && pc >= base + secWord(variableEntry(v) + abi.PmDebugVariableFromOffset) &&
-           pc < base + secWord(variableEntry(v) + abi.PmDebugVariableUntilOffset);
-}
-
-// The type of what has the address `at` in its first word, or as its table
-u32 kindAt(u32 at) {
-    if (sec == 0) return NONE;
-    for (u32 k : 0..secWord(abi.PmDebugKindsOffset)) {
-        u32 e = secWord(abi.PmDebugKindsAtOffset) + k * abi.PmDebugKindOfBytes;
-        if (base + secWord(e) == at) return secHalf(e + abi.PmDebugKindOfTypeOffset);
-    }
-    return NONE;
 }

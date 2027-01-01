@@ -15,6 +15,11 @@ pub interface Target {
     u32 pcNow();
 }
 
+/// Reads a source file by the name stored in the debug information.
+pub interface SourceReader {
+    (string[], Err) readSource(string name);
+}
+
 /// One call. Its line entry can be None.
 pub type Call {
     pub u32 program;                    // Its place in View.programs
@@ -38,6 +43,7 @@ pub type Source {
 
 pub type View {
     pub ref Target target;              // Not its own
+    pub ref SourceReader sourceReader;  // Optional; when unset, reads path directly
     pub ref Program programs[];
     /// The calls that findCalls found, the innermost first.
     pub Call calls[];
@@ -91,6 +97,19 @@ pub void View.addProgram(string path, u8 code[], u32 at, strings.Builder warning
     u32 n = this.programs.len;
     this.programs.resize(n + 1);
     this.programs[n] = p;
+}
+
+/// Takes a debug section from memory (for example, inside a .prg file).
+pub bool View.addSection(u8 data[], u32 from, u32 bytes, u32 at, strings.Builder warning) {
+    Program p = Program.create();
+    if (!p.readSection(data, from, bytes, at, warning)) {
+        p.destroy();
+        return false;
+    }
+    u32 n = this.programs.len;
+    this.programs.resize(n + 1);
+    this.programs[n] = p;
+    return true;
 }
 
 pub bool View.hasSource() { return this.programs.len != 0; }
@@ -265,8 +284,13 @@ u32 View.sourceOf(u32 program, u32 file) {
     u32 n = this.sources.len;
     this.sources.resize(n + 1);
     this.sources[n].name = b.take();
-    (string text[], Err e) = io.readText(this.sources[n].name);
-    if (e.ok()) this.sources[n].take(text);
+    if (this.sourceReader.exists()) {
+        (string text[], Err e) = this.sourceReader.readSource(this.sources[n].name);
+        if (e.ok()) this.sources[n].take(text);
+    } else {
+        (string text[], Err e) = io.readText(this.sources[n].name);
+        if (e.ok()) this.sources[n].take(text);
+    }
     return n;
 }
 
@@ -292,6 +316,12 @@ void Source.take(string text[]) {
 
 /// Whether the source of a file can be read.
 pub bool View.canRead(u32 program, u32 file) { return this.sources[this.sourceOf(program, file)].count != 0; }
+
+/// How many lines a source file has, or 0 when it can't be read.
+pub u32 View.lineCountOf(u32 program, u32 file) {
+    if (file == None) return 0;
+    return this.sources[this.sourceOf(program, file)].count;
+}
 
 /// Writes a line of a file, without the spaces at its end; false when there is
 /// none.

@@ -1,10 +1,10 @@
-# Active Step: AT 8.4, psim in Action: the debugger
+# Active Step: AT 8.5, ParticleMan's `debug` on `lib/tools/inspect`
 
-Phase 8 of the Road to Action Tools (its section 7.3), the fourth of five steps.
+Phase 8 of the Road to Action Tools (its section 7.3), the last of five steps.
 The other steps are in ROADMAP.md.
 
 ## Goal
-p4db in the Action `psim` answers as the Dart one does, and ParticleMan's tests use the Action `psim`.
+ParticleMan's `debug` and p4db read a program's debug information, and show its lines, calls and variables, with the same code. `debug` says what it says now.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -15,14 +15,13 @@ p4db in the Action `psim` answers as the Dart one does, and ParticleMan's tests 
 - Questions: the Road to Action Tools' continue at AT-790, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `lib/tools/inspect`: a program's debug information, lines, calls and variables
-- [x] The debugger: its commands, the line that is typed, clusters
-- [x] `make test-port-psim`: its sessions, also made up, and under ParticleMan
-- [x] ParticleMan's targets use the Action `psim` (AT-789)
-- [x] The compilers: a fixed string in a record; arithmetic with a signed number
+- [ ] `apps/particleman/prog/debug` (`debug.act`, `info.act`, `view.act`, `values.act`) uses `lib/tools/inspect`: the stopped worker is its `Target`
+- [ ] What it had of its own for that is removed; its size and its speed are compared with before
+- [ ] `make test-particleman-debug test-particleman-debugger` give the same answers
+- [ ] The documents' check at the end of phase 8 (PM-761)
 - [ ] The tests on the Mac
 
-Then AT 8.5, ParticleMan's `debug` on `lib/tools/inspect`.
+Then phase 9: `pbuild` and `action build` in Action, and dynamic libraries in `action_llvm`.
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.

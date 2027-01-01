@@ -179,8 +179,9 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: the same output, status and cycles on 1,996 programs here and 41 under ParticleMan; about 11 times as fast here; all tests PASS on the Mac.
 - **AT 8.2 - `psim` in Action, clusters (31 Dec 2026):** `-C` and its file, channels, `MBOX`, the ring, `CONFIG`, `NI_RESET`, shared memory, the SPI flash, `--core-stats`, `--core-idle`. In the compiler: a heap string copied into a buffer isn't moved any more.
   Key results: the same as the Dart one on the 16 cluster files here and 500 made-up clusters, also under ParticleMan; about 6 times as fast with 5 cores; all tests PASS on the Mac.
-
 - **AT 8.3 - `psim` in Action, the computer's side (31 Dec 2026):** the console's keys, the UDP and frame devices, so that ParticleMan runs in it, in about half the time; any test takes `PSIM=build/action_tools/psim`. `os.consoleMode` and `File.readWithin`. In the compiler: methods of the same name that change their parameter, and an embedded type's `destroy` in a package.
+- **AT 8.4 - `psim` in Action, the debugger (1 Jan 2027):** p4db on the package `lib/tools/inspect`, compared with the Dart one in made-up sessions, at a terminal and under ParticleMan. ParticleMan's tests use the Action `psim` (AT-789). In the compilers: a fixed string in a record copied into another string, and arithmetic with a signed number given to an overloaded function.
+  Key results: all tests PASS on the Mac, `test-particleman-hdl-shell` too. The faster `psim` showed a mistake in the kernel: with every answer from ThinServer later than 0.5 s, no file could be read; now a late answer to an earlier try counts.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

@@ -1,0 +1,117 @@
+// apps/particleman/prog/debug/target.act
+// What lib/tools/inspect looks at: the stopped worker's memory (with a 16-page
+// cache) and registers, and where to find source files on ParticleMan.
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/debug";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 PageBytes = 256;
+const u32 Pages = 16;
+u8 page[16][256];
+u32 pageAt[16];
+bool pageHeld[16];
+u32 pageNext = 0;
+u32 memoryEnd = 0;              // Where the worker's memory ends
+
+ref debug.Program prog;
+
+// Why a memory read failed; empty when it succeeded.
+strings.Builder why;
+
+// What was read is old: the program has run, or was written to.
+void forget() {
+    for (u32 i : 0..Pages) pageHeld[i] = false;
+}
+
+u32 readByte(u32 at) {
+    if (at >= memoryEnd) {
+        if (why.length() == 0) {
+            why.put("(0x");
+            why.hex(at, 8);
+            why.put(" is not in memory)");
+        }
+        return 0;
+    }
+    u32 from = at & ~(PageBytes - 1);
+    for (u32 i : 0..Pages) {
+        if (pageHeld[i] && pageAt[i] == from) return page[i][at - from];
+    }
+    u32 p = pageNext;
+    pageNext = (pageNext + 1) % Pages;
+    pageHeld[p] = false;
+    Err e = prog.read(from, page[p]);
+    if (e.failed()) {
+        if (why.length() == 0) why.put("(it can't be read)");
+        return 0;
+    }
+    pageAt[p] = from;
+    pageHeld[p] = true;
+    return page[p][at - from];
+}
+
+u32 read(u32 at, u32 bytes) {
+    u32 v = 0;
+    for (u32 i : 0..bytes) {
+        if (i < 4) v |= readByte(at + i) << (i * 8);
+    }
+    return v;
+}
+
+bool putWhy(strings.Builder b) {
+    if (why.length() == 0) return false;
+    string s[] = why.take();
+    b.put(s);
+    s.destroy();
+    return true;
+}
+
+// Implements inspect.Target for the stopped worker.
+type WorkerTarget {
+    u32 unused;
+}
+
+bool WorkerTarget.hasMemory(u32 at) { return at < memoryEnd; }
+u32 WorkerTarget.read8(u32 at) { return readByte(at); }
+u32 WorkerTarget.registerAt(u32 n) {
+    if (n == 0) return 0;
+    return prog.regs[n];
+}
+u32 WorkerTarget.pcNow() { return prog.pc; }
+
+// Where to look for source files: --source, beside the program, then the boot
+// tree's /boot/source.
+const string TreeSource = "/boot/source";
+
+string sourceDir[256];
+string programDir[256];
+
+(string[], Err) tryReadSource(string dir, string name) {
+    string p[] = path.join(dir, name);
+    (string text[], Err e) = io.readText(p);
+    p.destroy();
+    return (text, e);
+}
+
+// Implements inspect.SourceReader for ParticleMan.
+type DebugSources {
+    u32 unused;
+}
+
+(string[], Err) DebugSources.readSource(string whole) {
+    string name[] = path.base(whole);
+    defer name.destroy();
+    if (sourceDir[0] != 0) {
+        (string t1[], Err e1) = tryReadSource(sourceDir, whole);
+        if (e1.ok()) return (t1, e1);
+        (string t2[], Err e2) = tryReadSource(sourceDir, name);
+        if (e2.ok()) return (t2, e2);
+    }
+    (string t3[], Err e3) = tryReadSource(programDir, name);
+    if (e3.ok()) return (t3, e3);
+    (string t4[], Err e4) = tryReadSource(TreeSource, whole);
+    if (e4.ok()) return (t4, e4);
+    return tryReadSource(TreeSource, name);
+}

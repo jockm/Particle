@@ -1,7 +1,8 @@
 // apps/particleman/prog/debug/debug.act
-// debug (AT 6b.4; AT-742, AT-743, AT-774 to AT-776, AT-780): runs a program on another
-// worker, stops it at a line, and shows its source, its calls and its
-// variables. Its commands and what they say are p4db's.
+// debug (AT 6b.4, AT 8.5; AT-742, AT-743, AT-774 to AT-776, AT-780): runs a
+// program on another worker, stops it at a line, and shows its source, its
+// calls and its variables using lib/tools/inspect. Its commands and what they
+// say are p4db's.
 //
 //   debug [--console] [--source FOLDER] PROGRAM [ARGUMENTS]
 //
@@ -21,6 +22,7 @@ import "github.com/jockm/Particle/lib/particleman/text";
 import "github.com/jockm/Particle/lib/std/os";
 import "github.com/jockm/Particle/lib/std/path";
 import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/tools/inspect";
 
 string args[32][128];
 bool onConsole = false;         // The program shares the console
@@ -28,6 +30,12 @@ u32 self = 0;                   // This process, for the console
 
 text.Reader typed;              // Commands from a file or a pipe
 bool isGiven = false;
+
+ref inspect.View view;
+ref WorkerTarget worker;
+ref DebugSources sourceReader;
+
+const u32 MaxCalls = 1000;
 
 // ------------------------------------------------------------- saying
 
@@ -68,7 +76,7 @@ u32 breakAt(u32 pc) {
             if (breaks[i].at[k] == pc) return i;
         }
     }
-    return NONE;
+    return inspect.None;
 }
 
 void addPlace(u32 at) {
@@ -86,18 +94,16 @@ bool isNumber(string s) {
     return true;
 }
 
-// Whether `name` means file `n`: its path, or the end of it from a '/' on
-bool namesFile(u32 n, string name) {
-    strings.Builder b;
-    putText(b, filePath(n));
-    string p[] = b.take();
-    bool is = strings.endsWith(p, name) && (p.len == name.len || p[p.len - name.len - 1] == '/');
-    p.destroy();
-    return is;
-}
-
-u32 listFile = NONE;
+u32 listFile = inspect.None;
 u32 listNext = 1;
+
+u32 mainFile() {
+    inspect.Program p = view.programs[0];
+    for (u32 f : 0..p.functionCount()) {
+        if (p.textIs(p.functionName(f), "main") && p.functionFile(f) < p.fileCount()) return p.functionFile(f);
+    }
+    return inspect.None;
+}
 
 // The addresses that `what` means, in placeAt, and how to show them in `out`;
 // none, and why
@@ -112,7 +118,7 @@ void places(string what) {
             return;
         }
         // A breakpoint changes R14, which is free only where a line starts
-        if (lineStart(a) == NONE) {
+        if (!view.hasSource() || view.programs[0].lineStart(a) == inspect.None) {
             out.put("No line starts at 0x");
             out.hex(a, 8);
             out.put(": a breakpoint can only be where one does. Stop at the line, then use stepi.");
@@ -122,40 +128,41 @@ void places(string what) {
         out.put("0x");
         out.hex(a, 8);
         out.put(" (");
-        describe(out, a);
+        view.describe(out, a);
         out.put(")");
         return;
     }
-    if (sec == 0) {
+    if (!view.hasSource()) {
         out.put("The program has no debug information: build it with --debug.");
         return;
     }
+    inspect.Program p = view.programs[0];
     s32 colon = strings.lastIndexOf(what, ":");
     string number[] = strings.copy(what, u32(colon + 1), what.len);
     bool isLine = isNumber(number);
     (u32 line, _) = strings.toU32(number);
     number.destroy();
     if (isLine) {
-        u32 of = NONE;
+        u32 of = inspect.None;
         if (colon < 0) {
-            u32 l = lineOf(prog.pc);
-            if (l != NONE) of = lineFile(l);
-            else if (listFile != NONE) of = listFile;
+            u32 l = p.lineOf(prog.pc);
+            if (l != inspect.None) of = p.lineFile(l);
+            else if (listFile != inspect.None) of = listFile;
             else of = mainFile();
         } else {
             string name[] = strings.copy(what, 0, u32(colon));
             u32 found = 0;
-            for (u32 n : 0..fileCount()) {
-                if (!namesFile(n, name)) continue;
+            for (u32 n : 0..p.fileCount()) {
+                if (!p.namesFile(n, name)) continue;
                 if (found > 0) {
                     if (found == 1) {
                         out.put("'");
                         out.put(name);
                         out.put("' is ");
-                        putText(out, filePath(of));
+                        p.putText(out, p.fileName(of));
                     }
                     out.put(" or ");
-                    putText(out, filePath(n));
+                    p.putText(out, p.fileName(n));
                 }
                 of = n;
                 found++;
@@ -169,33 +176,26 @@ void places(string what) {
             if (found > 1) out.put(": write more of the path.");
             if (found != 1) return;
         }
-        if (of == NONE) {
+        if (of == inspect.None) {
             out.put("Which file? Write FILE.act:");
             out.put(line);
             out.put(", or go to a line first.");
             return;
         }
         // The line, or the next one with code
-        u32 next = NONE;
-        for (u32 l : 0..lineCount()) {
-            if (lineFile(l) == of && !lineAgain(l) && lineNumber(l) >= line && lineNumber(l) < next) next = lineNumber(l);
-        }
-        if (next == NONE) {
+        u32 next = p.lineWithCode(of, line);
+        if (next == inspect.None) {
             out.put("There is no code at or after line ");
             out.put(line);
             out.put(" of ");
-            putText(out, filePath(of));
+            p.putText(out, p.fileName(of));
             out.put(".");
             return;
         }
-        for (u32 l : 0..lineCount()) {
-            if (lineFile(l) != of || lineNumber(l) != next || lineAgain(l)) continue;
-            // Several statements in one line: only the first
-            if (l > 0 && lineFile(l - 1) == of && lineNumber(l - 1) == next &&
-                functionAt(lineAt(l - 1)) == functionAt(lineAt(l))) continue;
-            addPlace(lineAt(l));
+        for (u32 l : 0..p.lineCount()) {
+            if (p.isPlaceOf(l, of, next)) addPlace(p.lineAt(l));
         }
-        putText(out, filePath(of));
+        p.putText(out, p.fileName(of));
         out.put(":");
         out.put(next);
         if (next != line) {
@@ -210,11 +210,9 @@ void places(string what) {
         }
         return;
     }
-    for (u32 f : 0..functionCount()) {
-        if (!textIs(functionName(f), what)) continue;
-        // Its first statement
-        u32 l = lineAfter(functionBody(f) - 1);
-        if (l < lineCount() && lineAt(l) < functionEnd(f)) addPlace(lineAt(l));
+    for (u32 f : 0..p.functionCount()) {
+        if (!p.textIs(p.functionName(f), what)) continue;
+        addPlace(p.placeOfFunction(f));
     }
     if (placeCount == 0) {
         out.put("There is no function '");
@@ -223,18 +221,11 @@ void places(string what) {
         return;
     }
     out.put(what);
-    u32 l = lineOf(placeAt[0]);
-    if (l != NONE) {
+    u32 l = p.lineOf(placeAt[0]);
+    if (l != inspect.None) {
         out.put(", ");
-        putLinePlace(out, l);
+        view.putLinePlace(out, 0, l);
     }
-}
-
-u32 mainFile() {
-    for (u32 f : 0..functionCount()) {
-        if (textIs(functionName(f), "main") && functionFile(f) < fileCount()) return functionFile(f);
-    }
-    return NONE;
 }
 
 void breakCommand(string what) {
@@ -242,12 +233,12 @@ void breakCommand(string what) {
         u32 shown = 0;
         while (true) {
             // The one after `shown`: a place is used again after delete
-            u32 next = NONE;
+            u32 next = inspect.None;
             for (u32 i : 0..MaxNumbered) {
                 if (!breaks[i].used || breaks[i].number <= shown) continue;
-                if (next == NONE || breaks[i].number < breaks[next].number) next = i;
+                if (next == inspect.None || breaks[i].number < breaks[next].number) next = i;
             }
-            if (next == NONE) break;
+            if (next == inspect.None) break;
             shown = breaks[next].number;
             out.right(shown, 3);
             out.put("  ");
@@ -311,55 +302,64 @@ void deleteCommand(string which) {
 
 // Says where the program is, and shows the line
 void showPlace() {
-    describe(out, prog.pc);
+    view.describe(out, prog.pc);
     say();
-    showLine(lineOf(prog.pc));
+    if (view.hasSource()) showLine(view.programs[0].lineOf(prog.pc));
 }
 
 void showLine(u32 l) {
-    if (l == NONE) return;
-    out.right(lineNumber(l), 5);
+    if (l == inspect.None || !view.hasSource()) return;
+    inspect.Program p = view.programs[0];
+    u32 num = p.lineNumber(l);
+    u32 fileIdx = p.lineFile(l);
+    out.right(num, 5);
     out.put("  ");
-    if (putSource(out, lineFile(l), lineNumber(l))) say();
+    if (view.putSource(out, 0, fileIdx, num)) say();
     else out.clear();
-    listFile = lineFile(l);
+    listFile = fileIdx;
     listNext = 1;
-    if (lineNumber(l) > 5) listNext = lineNumber(l) - 5;
+    if (num > 5) listNext = num - 5;
 }
 
 void listCommand(string what) {
-    if (listFile == NONE) listFile = mainFile();
+    if (!view.hasSource()) {
+        say("Which file? Write list FILE.act:LINE or list FUNCTION, or go to a line first.");
+        return;
+    }
+    inspect.Program p = view.programs[0];
+    if (listFile == inspect.None) listFile = mainFile();
     if (what.len != 0) {
         places(what);
-        u32 l = NONE;
-        if (placeCount > 0) l = lineOf(placeAt[0]);
-        if (l == NONE) {
+        u32 l = inspect.None;
+        if (placeCount > 0) l = p.lineOf(placeAt[0]);
+        if (l == inspect.None) {
             say();
             return;
         }
         out.clear();
-        listFile = lineFile(l);
+        listFile = p.lineFile(l);
         listNext = 1;
-        if (lineNumber(l) > 5) listNext = lineNumber(l) - 5;
+        if (p.lineNumber(l) > 5) listNext = p.lineNumber(l) - 5;
     }
-    if (listFile == NONE) {
+    if (listFile == inspect.None) {
         say("Which file? Write list FILE.act:LINE or list FUNCTION, or go to a line first.");
         return;
     }
-    if (!hasSource(listFile)) {
-        putText(out, filePath(listFile));
+    if (!view.canRead(0, listFile)) {
+        p.putText(out, p.fileName(listFile));
         out.put(" isn't beside the program: give its folder with --source.");
         say();
         return;
     }
-    u32 here = lineOf(prog.pc);
+    u32 count = view.lineCountOf(0, listFile);
+    u32 here = p.lineOf(prog.pc);
     u32 shown = 0;
-    while (shown < 10 && listNext <= sources[listFile].count) {
-        if (here != NONE && lineFile(here) == listFile && lineNumber(here) == listNext) out.put(">");
+    while (shown < 10 && listNext <= count) {
+        if (here != inspect.None && p.lineFile(here) == listFile && p.lineNumber(here) == listNext) out.put(">");
         else out.put(" ");
         out.right(listNext, 4);
         strings.Builder b;
-        _ = putSource(b, listFile, listNext);
+        _ = view.putSource(b, 0, listFile, listNext);
         string s[] = b.take();
         if (s.len > 0) {
             out.put("  ");
@@ -372,15 +372,13 @@ void listCommand(string what) {
     }
     if (shown == 0) {
         out.put("That was the end of ");
-        putText(out, filePath(listFile));
+        p.putText(out, p.fileName(listFile));
         out.put(".");
         say();
     }
 }
 
 // ------------------------------------------------------------ going on
-
-enum StepKind : u8 { STEP, NEXT, OUT }
 
 bool ended() { return prog.state == debug.ENDED; }
 
@@ -407,12 +405,13 @@ void console(bool toProgram) {
 // Every line of the program gets a breakpoint, while it runs, so it stops at
 // its next one
 bool stopAtNextLine() {
+    inspect.Program p = view.programs[0];
     u32 some[3];
     u32 n = 0;
-    for (u32 l : 0..lineCount()) {
-        some[n] = lineAt(l);
+    for (u32 l : 0..p.lineCount()) {
+        some[n] = p.lineAt(l);
         n++;
-        if (n < some.len && l + 1 < lineCount()) continue;
+        if (n < some.len && l + 1 < p.lineCount()) continue;
         while (true) {
             (bool there, Err e) = prog.breakRunning(some[..n]);
             if (e.failed()) return false;           // It has ended meanwhile, say
@@ -425,10 +424,11 @@ bool stopAtNextLine() {
 
 // The code at the lines as it was built
 void takeLinesOut() {
-    u32 from = NONE;
+    inspect.Program p = view.programs[0];
+    u32 from = inspect.None;
     u32 to = 0;
-    for (u32 l : 0..lineCount()) {
-        u32 at = lineAt(l);
+    for (u32 l : 0..p.lineCount()) {
+        u32 at = p.lineAt(l);
         if (at < from) from = at;
         if (at > to) to = at;
     }
@@ -445,7 +445,7 @@ bool waitFor() {
         if (e.ok()) break;
         if (!e.is(os.Interrupted)) return !failed(e);
         stop.clear();
-        if (sec == 0 || asked) {
+        if (!view.hasSource() || asked) {
             say("The program is stopped for good.");
             if (failed(prog.kill())) return false;
             continue;
@@ -460,7 +460,8 @@ bool waitFor() {
     forget();
     if (asked && !ended()) {
         takeLinesOut();
-        if (prog.why == debug.FAULT && prog.vector == abi.PmVectorMisaligned && lineStart(prog.pc - 2) != NONE) {
+        if (prog.why == debug.FAULT && prog.vector == abi.PmVectorMisaligned &&
+            view.programs[0].lineStart(prog.pc - 2) != inspect.None) {
             prog.pc -= 2;
             prog.why = debug.STEP;
         }
@@ -514,7 +515,7 @@ void sayStop() {
         return;
     }
     u32 n = breakAt(prog.pc);
-    if (n != NONE) {
+    if (n != inspect.None) {
         out.put("Breakpoint ");
         out.put(breaks[n].number);
         say();
@@ -542,45 +543,30 @@ void continueCommand() {
     if (runOn()) sayStop();
 }
 
-// Where a step started
-u32 startFrame;
-u32 startLine;
+// Where a step started (for runToALine)
+u32 startLineNum;
 u32 startFile;
 bool startInline;
 
 void startStep() {
-    findCalls();
-    startFrame = 0;
-    startLine = 0;
-    startFile = NONE;
+    view.startStep();
+    startLineNum = 0;
+    startFile = inspect.None;
     startInline = false;
-    if (calls == 0 || functionAt(prog.pc) == NONE) return;
-    startFrame = callFrame[0];
-    u32 l = callLine[0];
-    if (l == NONE) return;
-    startLine = lineNumber(l);
-    startFile = lineFile(l);
-    startInline = lineInline(l);
-}
-
-// Whether a step of `kind` ends where the program is now
-bool stepEnds(StepKind kind) {
-    u32 l = lineStart(prog.pc);
-    if (l == NONE) return false;
-    u32 r10 = prog.regs[10];
-    bool same = r10 == startFrame;
-    // The stack grows down: a frame below the start's is of a call from it
-    if (kind != STEP && startFrame != 0 && r10 < startFrame) return false;
-    if (kind == OUT) return !lineInline(l) || !same;
-    if (kind == NEXT && lineInline(l) && !startInline && same) return false;
-    return !same || lineNumber(l) != startLine || lineFile(l) != startFile;
+    if (view.callCount == 0 || view.programAt(prog.pc) == inspect.None) return;
+    u32 l = view.calls[0].line;
+    if (l == inspect.None) return;
+    inspect.Program p = view.programs[0];
+    startLineNum = p.lineNumber(l);
+    startFile = p.lineFile(l);
+    startInline = p.lineInline(l);
 }
 
 const u32 FewSteps = 400;       // More instructions than this in one line: a loop
 
 // Runs one instruction, or a whole function that is called when it is not to
 // be stepped into; false when the step is over for another reason
-bool stepOnce(StepKind kind, u32 done) {
+bool stepOnce(inspect.Step kind, u32 done) {
     u32 pc = prog.pc;
     why.clear();
     u32 op = read(pc, 2);
@@ -590,13 +576,14 @@ bool stepOnce(StepKind kind, u32 done) {
         isCall = true;
         back = pc + 2;
     }
-    if (isCall && functionAt(pc) != NONE) {
+    inspect.Program p = view.programs[0];
+    if (isCall && p.functionAt(pc) != inspect.None) {
         u32 to = pc + u32(s32(read(pc + 2, 2) << 16) >> 15);
         if (op >> 8 == 0xA0) to = prog.regs[(op >> 4) & 15];
         // Into it only when it has lines
-        if (kind != STEP || functionAt(to) == NONE) return runTo(back, prog.regs[10]);
+        if (kind != inspect.Step.INTO || p.functionAt(to) == inspect.None) return runTo(back, prog.regs[10]);
     }
-    if (done >= FewSteps && functionAt(pc) != NONE) return runToALine(kind);
+    if (done >= FewSteps && p.functionAt(pc) != inspect.None) return runToALine(kind);
     if (failed(prog.step())) return false;
     forget();
     return !ended() && prog.why != debug.FAULT;
@@ -608,53 +595,55 @@ bool runTo(u32 at, u32 frame) {
         if (prog.addBreak(at).failed()) return false;
         if (!runOn()) return false;
         if (ended() || prog.why != debug.BREAK) return false;
-        if (prog.pc == at && prog.regs[10] == frame) return breakAt(at) == NONE;
+        if (prog.pc == at && prog.regs[10] == frame) return breakAt(at) == inspect.None;
         if (prog.pc != at) return false;            // A breakpoint of the user's
-        if (breakAt(at) != NONE) return false;
+        if (breakAt(at) != inspect.None) return false;
     }
     return false;
 }
 
 // Out of a long loop: runs on until any other line of this function, or the
 // function it returns to
-bool runToALine(StepKind kind) {
-    u32 f = functionAt(prog.pc);
-    findCalls();
+bool runToALine(inspect.Step kind) {
+    inspect.Program p = view.programs[0];
+    u32 f = p.functionAt(prog.pc);
+    view.findCalls();
     u32 frame = prog.regs[10];
-    if (calls > 0 && callBack[0] != 0) _ = prog.addBreak(callBack[0]);
-    for (u32 l : lineAfter(functionStart(f) - 1)..lineCount()) {
-        if (lineAt(l) >= functionEnd(f)) break;
-        if (lineNumber(l) != startLine || lineFile(l) != startFile) _ = prog.addBreak(lineAt(l));
+    if (view.callCount > 0 && view.calls[0].back != 0) _ = prog.addBreak(view.calls[0].back);
+    for (u32 l : p.lineAfter(p.functionStart(f) - 1)..p.lineCount()) {
+        if (p.lineAt(l) >= p.functionEnd(f)) break;
+        if (p.lineNumber(l) != startLineNum || p.lineFile(l) != startFile) _ = prog.addBreak(p.lineAt(l));
     }
     if (!runOn()) return false;
     if (ended() || prog.why != debug.BREAK) return false;
-    if (breakAt(prog.pc) != NONE && prog.regs[10] != frame) return false;
-    return breakAt(prog.pc) == NONE || stepEnds(kind);
+    if (breakAt(prog.pc) != inspect.None && prog.regs[10] != frame) return false;
+    return breakAt(prog.pc) == inspect.None || view.stepEnds(kind);
 }
 
-void stepCommand(StepKind kind, string times) {
+void stepCommand(inspect.Step kind, string times) {
     if (!canGo()) return;
-    if (sec == 0) {
+    if (!view.hasSource()) {
         say("The program has no debug information, so no lines: use stepi.");
         return;
     }
+    inspect.Program p = view.programs[0];
     u32 n = 1;
     if (isNumber(times)) (n, _) = strings.toU32(times);
     selected = 0;
     for (u32 i : 0..n) {
         startStep();
-        if (kind == OUT && !startInline) {
+        if (kind == inspect.Step.OUT && !startInline) {
             // main is called by the program's start, which has no lines
-            if (calls == 0 || callBack[0] == 0 || functionAt(callBack[0] - 1) == NONE) {
+            if (view.callCount == 0 || view.calls[0].back == 0 || p.functionAt(view.calls[0].back - 1) == inspect.None) {
                 out.put("Nothing called ");
-                u32 f = functionAt(prog.pc);
-                if (f != NONE) putText(out, functionName(f));
+                u32 f = p.functionAt(prog.pc);
+                if (f != inspect.None) p.putText(out, p.functionName(f));
                 else out.put("this code");
                 out.put(".");
                 say();
                 return;
             }
-            bool there = runTo(callBack[0], callOuter[0]);
+            bool there = runTo(view.calls[0].back, view.calls[0].outer);
             if (!there) {
                 sayStop();
                 return;
@@ -670,13 +659,13 @@ void stepCommand(StepKind kind, string times) {
                 return;
             }
             done++;
-            over = stepEnds(kind);
-            if (!over && breakAt(prog.pc) != NONE) {
+            over = view.stepEnds(kind);
+            if (!over && breakAt(prog.pc) != inspect.None) {
                 sayStop();
                 return;
             }
         }
-        if (breakAt(prog.pc) != NONE) {
+        if (breakAt(prog.pc) != inspect.None) {
             sayStop();
             return;
         }
@@ -712,69 +701,52 @@ void callsCommand(string which) {
         say("The program has ended.");
         return;
     }
-    findCalls();
+    view.findCalls();
     if (which.len != 0) {
         (u32 n, Err e) = strings.toU32(which);
-        if (e.failed() || n >= calls) {
+        if (e.failed() || n >= view.callCount) {
             out.put("There is no call ");
             out.put(which);
             out.put(": calls lists them.");
             say();
             return;
         }
+        inspect.Program p = view.programs[0];
         selected = n;
-        putText(out, functionName(callFunction[n]));
-        if (callLine[n] == NONE) out.put(", at its start");
+        p.putText(out, p.functionName(view.calls[n].function));
+        if (view.calls[n].line == inspect.None) out.put(", at its start");
         else {
             out.put(" at ");
-            putLinePlace(out, callLine[n]);
+            view.putLinePlace(out, 0, view.calls[n].line);
         }
         say();
-        showLine(callLine[n]);
+        showLine(view.calls[n].line);
         return;
     }
-    if (calls == 0 || functionAt(prog.pc) == NONE) {
+    if (view.callCount == 0 || view.programAt(prog.pc) == inspect.None) {
         out.put("The program is at ");
-        describe(out, prog.pc);
-        if (calls > 0) out.put(", called by");
+        view.describe(out, prog.pc);
+        if (view.callCount > 0) out.put(", called by");
         else out.put(".");
         say();
     }
-    for (u32 i : 0..calls) {
+    for (u32 i : 0..view.callCount) {
+        inspect.Program p = view.programs[0];
         if (i == selected && selected > 0) out.put(">");
         else out.put(" ");
         out.right(i, 2);
         out.put("  ");
-        putText(out, functionName(callFunction[i]));
+        p.putText(out, p.functionName(view.calls[i].function));
         out.put(" at ");
-        if (callLine[i] == NONE) out.put("its start");
-        else putLinePlace(out, callLine[i]);
+        if (view.calls[i].line == inspect.None) out.put("its start");
+        else view.putLinePlace(out, 0, view.calls[i].line);
         say();
     }
-    if (calls == MaxCalls) say("     ... and more");
-}
-
-// The first variable that the code of call `n` sees: in an inline function's
-// code, only that function's
-u32 firstSeen(u32 n) {
-    u32 first = 0;
-    for (u32 v : 0..variableCount()) {
-        if (variablePlace(v) == abi.PmDebugPlaceInline && seenAt(v, callPc[n])) first = v + 1;
-    }
-    return first;
-}
-
-bool variableIs(u32 v, u32 other) {
-    strings.Builder b;
-    putText(b, variableName(other));
-    string s[] = b.take();
-    bool is = textIs(variableName(v), s);
-    s.destroy();
-    return is;
+    if (view.callCount == MaxCalls) say("     ... and more");
 }
 
 void localsCommand() {
-    if (sec == 0) {
+    if (!view.hasSource()) {
         say("The program has no debug information: build it with --debug.");
         return;
     }
@@ -782,397 +754,28 @@ void localsCommand() {
         say("The program has ended.");
         return;
     }
-    findCalls();
-    if (selected >= calls) {
+    view.findCalls();
+    if (selected >= view.callCount) {
         say("The program is in code without debug information.");
         return;
     }
-    if (callFrame[selected] == 0) {
-        sayNoFrame();
+    view.why.clear();
+    u32 shown = view.putLocals(out, selected);
+    if (view.why.length() != 0) {
+        out.clear();
+        out.put(view.why.text);
+        view.why.clear();
+        say();
         return;
     }
-    bool any = false;
-    u32 first = firstSeen(selected);
-    for (u32 v : first..variableCount()) {
-        if (!seenAt(v, callPc[selected]) || variableHidden(v) || variablePlace(v) == abi.PmDebugPlaceInline) continue;
-        // One that a later one of the same name hides
-        bool hides = false;
-        for (u32 o : v + 1..variableCount()) {
-            if (seenAt(o, callPc[selected]) && !variableHidden(o) && variableIs(o, v)) hides = true;
-        }
-        if (hides) continue;
-        any = true;
-        Value x;
-        setValue(x, variableType(v), placeOf(v, callFrame[selected]));
-        x.owner = v;
-        x.frame = callFrame[selected];
-        strings.Builder b;
-        putText(b, variableName(v));
-        string name[] = b.take();
-        putLine(out, x, name, false);
-        name.destroy();
-        say();
+    if (shown == 0) {
+        out.clear();
+        say("There are no variables here.");
+        return;
     }
-    if (!any) say("There are no variables here.");
-}
-
-void sayNoFrame() {
-    putText(out, functionName(callFunction[selected]));
-    out.put(" has no variables here: it is just starting or ending");
-    say();
-}
-
-// ---------------------------------------------------------------- print
-
-string expr[256];               // What print was given, and how far it is read
-u32 exprAt;
-u32 exprEnd;
-
-void skipSpace() {
-    while (exprAt < exprEnd && expr[exprAt] == ' ') exprAt++;
-}
-u32 peekChar() {
-    skipSpace();
-    if (exprAt >= exprEnd) return 0;
-    return expr[exprAt];
-}
-
-string[] word() {
-    skipSpace();
-    u32 from = exprAt;
-    while (exprAt < exprEnd && (strings.isLetter(expr[exprAt]) || strings.isDigit(expr[exprAt]) || expr[exprAt] == '_')) exprAt++;
-    return strings.copy(expr, from, exprAt);
-}
-
-// Variable `name` as call `selected` sees it; else a global
-bool findVariable(Value out2, string name) {
-    if (selected < calls) {
-        u32 found = NONE;
-        u32 first = firstSeen(selected);
-        for (u32 v : first..variableCount()) {
-            if (seenAt(v, callPc[selected]) && !variableHidden(v) && textIs(variableName(v), name)) found = v;
-        }
-        if (found != NONE) {
-            if (callFrame[selected] == 0 && variablePlace(found) == abi.PmDebugPlaceFrame) {
-                putText(why, functionName(callFunction[selected]));
-                why.put(" has no variables here: it is just starting or ending");
-                return false;
-            }
-            setValue(out2, variableType(found), placeOf(found, callFrame[selected]));
-            out2.owner = found;
-            out2.frame = callFrame[selected];
-            return true;
-        }
-    }
-    // The package's own globals are named without it in its functions
-    string own[] = strings.copy(name, 0, name.len);
-    if (selected < calls) {
-        strings.Builder b;
-        putText(b, functionName(callFunction[selected]));
-        string f[] = b.take();
-        s32 dot = strings.indexOf(f, ".");
-        if (dot > 0) {
-            for (u32 i : 0..u32(dot) + 1) b.putByte(f[i]);
-            b.put(name);
-            own.destroy();
-            own = b.take();
-        }
-        f.destroy();
-    }
-    u32 found = NONE;
-    for (u32 v : 0..variableCount()) {
-        if (!isGlobal(v) || variableHidden(v)) continue;
-        if (textIs(variableName(v), own)) {
-            found = v;
-            break;
-        }
-        if (found == NONE && textIs(variableName(v), name)) found = v;
-    }
-    own.destroy();
-    if (found == NONE) return false;
-    setValue(out2, variableType(found), placeOf(found, 0));
-    out2.owner = found;
-    return true;
-}
-
-void putTypeOf(strings.Builder b, u32 t) {
-    putBefore(b, t);
-    putAfter(b, t);
-}
-
-// The text of a string's length
-u32 textLength(Value v) {
-    u32 at = v.at;
-    if (kindOf(v.ty) == abi.PmDebugKindString) at = readWord(v.at);
-    if (at == 0) return 0;
-    u32 n = 0;
-    while (kindOf(v.ty) != abi.PmDebugKindText || n < bytesOf(v.ty)) {
-        if (readByte(at + n) == 0 || why.length() != 0) break;
-        n++;
-    }
-    return n;
-}
-
-// Makes `v`, named `name`, its field `part`
-bool toField(Value v, string name, string part) {
-    u32 k = kindOf(v.ty);
-    bool isText = k == abi.PmDebugKindString || k == abi.PmDebugKindText;
-    if (part.equals("len") || part.equals("capacity")) {
-        u32 n = NONE;
-        if (isText && part.equals("len")) n = textLength(v);
-        else if (k == abi.PmDebugKindText) n = bytesOf(v.ty);
-        else if (k == abi.PmDebugKindString) {
-            (u32 room, bool has) = hiddenWord(v, "len");
-            if (has) n = room;
-            else if (readWord(v.at) != 0) n = readWord(readWord(v.at) - 4);
-        } else if (isArray(v.ty)) {
-            (u32 room, bool has) = lengthOf(v, 0);
-            if (has) n = room;
-        }
-        if (n != NONE) {
-            setValue(v, wordType(), n);
-            v.isNumber = true;
-            return why.length() == 0;
-        }
-    }
-    u32 was = v.ty;
-    if (!toOwn(v)) {
-        if (why.length() == 0) {
-            why.put(name);
-            why.put(" is empty.");
-        }
-        return false;
-    }
-    u32 f = fieldNamed(v.ty, part);
-    if (f == NONE) {
-        why.put(name);
-        why.put(" is of type ");
-        putTypeOf(why, was);
-        why.put(", which has no field '");
-        why.put(part);
-        why.put("'.");
-        return false;
-    }
-    Value of;
-    of.copyFrom(v);
-    setField(v, of, f);
-    return why.length() == 0;
-}
-
-void whyHas(string name, u32 n, string what) {
-    why.put(name);
-    why.put(" has ");
-    why.put(n);
-    why.put(what);
-}
-
-// Makes `v`, named `name`, its item `index` (for a Map: the key as show writes
-// it, `key`)
-bool toItem(Value v, string name, s32 index, string key, bool isIndex) {
-    u32 was = v.ty;
-    if (kindOf(v.ty) == abi.PmDebugKindReference && !toOwn(v)) {
-        if (why.length() == 0) {
-            why.put(name);
-            why.put(" is empty.");
-        }
-        return false;
-    }
-    if (collectionOf(v.ty) != NOT) {
-        Walk w;
-        walk(w, v);
-        Value item;
-        Value k;
-        u32 i = 0;
-        while (w.step(item, k)) {
-            bool is = isIndex && s32(i) == index;
-            if (w.kind == MAP) {
-                strings.Builder b;
-                show(b, k, Some, 0);
-                string s[] = b.take();
-                is = s.equals(key);
-                s.destroy();
-            }
-            if (is) {
-                v.copyFrom(item);
-                return true;
-            }
-            i++;
-        }
-        if (w.kind == MAP) {
-            why.put(name);
-            why.put(" has no key ");
-            why.put(key);
-            why.put(".");
-        } else whyHas(name, w.count, " items.");
-        return false;
-    }
-    if (!isIndex) {
-        why.put(name);
-        why.put(" is not indexed by ");
-        why.put(key);
-        why.put(".");
-        return false;
-    }
-    u32 k = kindOf(v.ty);
-    if (k == abi.PmDebugKindString || k == abi.PmDebugKindText) {
-        u32 n = textLength(v);
-        if (index < 0 || u32(index) > n) {
-            whyHas(name, n, " characters.");
-            return false;
-        }
-        u32 at = v.at;
-        if (k == abi.PmDebugKindString) at = readWord(v.at);
-        setValue(v, byteType(), at + u32(index));
-        return true;
-    }
-    if (!isArray(v.ty)) {
-        why.put(name);
-        why.put(" is of type ");
-        putTypeOf(why, was);
-        why.put(", which has no items.");
-        return false;
-    }
-    (u32 of, u32 at, u32 n) = itemsOf(v);
-    if (why.length() != 0) return false;
-    if (index < 0 || u32(index) >= n) {
-        whyHas(name, n, " items, from 0.");
-        return false;
-    }
-    setValue(v, of, at + u32(index) * bytesOf(of));
-    return true;
-}
-
-// Whether `name` is a variable further on in the function
-bool seenLater(string name) {
-    if (selected >= calls) return false;
-    u32 f = callFunction[selected];
-    for (u32 v : 0..variableCount()) {
-        if (isGlobal(v) || !textIs(variableName(v), name)) continue;
-        u32 from = base + secWord(variableEntry(v) + abi.PmDebugVariableFromOffset);
-        if (from > callPc[selected] && from < functionEnd(f)) return true;
-    }
-    return false;
-}
-
-// Reads a path from expr: `x`, `p.y`, `list[2].name`, `a[i]`. Its name goes
-// into `name`.
-bool readPath(Value v, strings.Builder name) {
-    u32 c = peekChar();
-    if (!strings.isLetter(u8(c)) && c != '_') {
-        why.put("print shows a variable, or a part of one: print x, print p.y, print a[2]");
-        return false;
-    }
-    string first[] = word();
-    string whole[] = strings.copy(first, 0, first.len);
-    bool found = findVariable(v, whole);
-    while (!found && why.length() == 0 && peekChar() == '.') {
-        // `package.global`
-        u32 back = exprAt;
-        exprAt++;
-        string part[] = word();
-        if (part.len == 0) {
-            part.destroy();
-            exprAt = back;
-            break;
-        }
-        strings.Builder b;
-        b.put(whole);
-        b.put(".");
-        b.put(part);
-        part.destroy();
-        whole.destroy();
-        whole = b.take();
-        found = findVariable(v, whole);
-    }
-    if (!found) {
-        if (why.length() == 0) {
-            why.put("There is no variable '");
-            why.put(first);
-            why.put("' here");
-            if (seenLater(first)) why.put(" yet");
-            why.put(".");
-        }
-        first.destroy();
-        whole.destroy();
-        return false;
-    }
-    name.put(whole);
-    first.destroy();
-    whole.destroy();
-    while (peekChar() == '.' || peekChar() == '[') {
-        string so[] = name.take();
-        name.put(so);
-        bool isField = peekChar() == '.';
-        exprAt++;
-        if (isField) {
-            string part[] = word();
-            bool ok = part.len > 0 && !strings.isDigit(part[0]);
-            if (!ok) why.put("A field's name comes after the '.'.");
-            else ok = toField(v, so, part);
-            name.put(".");
-            name.put(part);
-            part.destroy();
-            so.destroy();
-            if (!ok) return false;
-            continue;
-        }
-        strings.Builder key;
-        s32 index = 0;
-        bool isIndex = true;
-        c = peekChar();
-        if (c == 0) {
-            why.put("What is in the [ ]?");
-        } else if (c == '"') {
-            isIndex = false;
-            key.putByte('"');
-            exprAt++;
-            while (exprAt < exprEnd) {
-                u8 ch = expr[exprAt];
-                key.putByte(ch);
-                exprAt++;
-                if (ch == '\\' && exprAt < exprEnd) {
-                    key.putByte(expr[exprAt]);
-                    exprAt++;
-                } else if (ch == '"') break;
-            }
-        } else if (strings.isDigit(u8(c)) || c == '-') {
-            bool minus = c == '-';
-            if (minus) exprAt++;
-            string n[] = word();
-            (u32 a, Err e) = strings.toU32(n);
-            if (e.failed()) why.put("What is in the [ ]?");
-            n.destroy();
-            index = s32(a);
-            if (minus) index = -index;
-            key.put(index);
-        } else {
-            Value i;
-            strings.Builder inner;
-            if (readPath(i, inner)) {
-                u32 k = kindOf(i.ty);
-                show(key, i, Some, 0);
-                if (i.isNumber) index = s32(i.at);
-                else if (k == abi.PmDebugKindUnsigned || k == abi.PmDebugKindSigned) {
-                    u32 cut = 32 - bytesOf(i.ty) * 8;
-                    if (bytesOf(i.ty) == 8) cut = 0;
-                    index = s32(read(i.at, bytesOf(i.ty)));
-                    if (k == abi.PmDebugKindSigned) index = s32(u32(index) << cut) >> cut;
-                } else isIndex = false;
-            }
-        }
-        if (why.length() == 0 && peekChar() != ']') why.put("There is a '[' without its ']'.");
-        exprAt++;
-        string by[] = key.take();
-        bool ok = why.length() == 0;
-        if (ok) ok = toItem(v, so, index, by, isIndex);
-        name.put("[");
-        name.put(by);
-        name.put("]");
-        by.destroy();
-        so.destroy();
-        if (!ok) return false;
-    }
-    return true;
+    string s[] = out.take();
+    term.puts(s);
+    s.destroy();
 }
 
 void printCommand(string what) {
@@ -1180,7 +783,7 @@ void printCommand(string what) {
         say("Print what? print x, print p.y, print a[2]; locals shows them all");
         return;
     }
-    if (sec == 0) {
+    if (!view.hasSource()) {
         say("The program has no debug information: build it with --debug.");
         return;
     }
@@ -1188,28 +791,18 @@ void printCommand(string what) {
         say("The program has ended.");
         return;
     }
-    findCalls();
-    exprEnd = what.len;
-    if (exprEnd > expr.capacity - 1) exprEnd = expr.capacity - 1;
-    for (u32 i : 0..exprEnd) expr[i] = what[i];
-    expr[exprEnd] = 0;
-    exprAt = 0;
-    why.clear();
-    Value v;
-    strings.Builder b;
-    bool ok = readPath(v, b);
-    if (ok && peekChar() != 0) {
-        ok = false;
-        why.put("print shows a variable, or a part of one, and not '");
-        while (exprAt < exprEnd) {
-            why.putByte(expr[exprAt]);
-            exprAt++;
-        }
-        why.put("'.");
+    view.findCalls();
+    u32 call = inspect.None;
+    if (selected < view.callCount) call = selected;
+    view.why.clear();
+    inspect.Value v;
+    strings.Builder name;
+    bool ok = view.find(v, name, what, call);
+    if (ok) view.putLine(out, v, name.text, true);
+    else {
+        out.put(view.why.text);
+        view.why.clear();
     }
-    string name[] = b.take();
-    if (ok) putLine(out, v, name, true);
-    else _ = putWhy(out);
     name.destroy();
     say();
 }
@@ -1436,9 +1029,9 @@ bool command() {
     splitLine();
     strings.toLower(part[0]);
     if (isCommand("q", "quit") || part[0].equals("exit")) return false;
-    if (isCommand("step", "s")) stepCommand(STEP, part[1]);
-    else if (isCommand("next", "n")) stepCommand(NEXT, part[1]);
-    else if (isCommand("out", "o")) stepCommand(OUT, part[1]);
+    if (isCommand("step", "s")) stepCommand(inspect.Step.INTO, part[1]);
+    else if (isCommand("next", "n")) stepCommand(inspect.Step.OVER, part[1]);
+    else if (isCommand("out", "o")) stepCommand(inspect.Step.OUT, part[1]);
     else if (isCommand("stepi", "si")) stepiCommand(part[1]);
     else if (isCommand("continue", "c")) continueCommand();
     else if (isCommand("break", "b")) breakCommand(part[1]);
@@ -1495,11 +1088,17 @@ u32 main() {
         i++;
     }
     if (i >= n) return usage();
+    view = inspect.View.create();
+    view.start();
+    worker = WorkerTarget.create();
+    sourceReader = DebugSources.create();
+    view.target = worker;
+    view.sourceReader = sourceReader;
     string programPath[] = pathOf(args[i]);
     string dir[] = path.dir(programPath);
     copyText(programDir, dir);
     dir.destroy();
-    (bool ok, Err e) = readProgram(programPath);
+    (bool ok, Err e) = readProgram(programPath, view);
     programPath.destroy();
     if (e.failed()) {
         term.fail("debug", args[i], e);
@@ -1514,8 +1113,6 @@ u32 main() {
         term.flush();
         return 1;
     }
-    _ = byteType();
-    _ = wordType();
 
     // Its words, each with its NUL, so an argument can have a space
     u8 words[128];
@@ -1545,7 +1142,7 @@ u32 main() {
     }
     if (failed(prog.wait())) return 1;
     memoryEnd = prog.regs[15];
-    if (sec != 0) say("The program has debug information: 'break main', then 'continue'.");
+    if (view.hasSource()) say("The program has debug information: 'break main', then 'continue'.");
     else say("The program has no debug information (build it with --debug): only stepi, r, m, w and continue.");
     while (readLine()) {
         if (line[0] == 0) copyText(line, last);
