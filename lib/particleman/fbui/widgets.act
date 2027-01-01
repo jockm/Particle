@@ -8,6 +8,8 @@
 
 package fbui;
 
+import "github.com/jockm/Particle/lib/particleman/abi";
+
 // Error codes returned by lastError()
 pub const u32 ErrNone = 0;
 pub const u32 ErrZeroId = 1;
