@@ -99,6 +99,13 @@ void main() {
       expect(asm, isNot(contains('RCALL   _f..u8')));
     });
 
+    test('arithmetic with a signed number is signed, and picks the signed version', () {
+      const f = 'u32 f(u32 x) { return 1; }\nu32 f(s32 x) { return 2; }\n';
+      final asm = build('${f}void main() { s32 a = 1; s8 b = 2; u32 r = f(a - 1) + f(b * 2); }\n');
+      expect(asm, isNot(contains('RCALL   _f..u32')));
+      expect(build('${f}void main() { u8 a = 1; u32 r = f(a - 1); }\n'), isNot(contains('RCALL   _f..s32')));
+    });
+
     test('ambiguous calls and calls no version takes are errors that list the versions', () {
       const f = 'u8 f(u8 x, u8 y) { return 1; }\nu16 f(u16 x, u16 y) { return 2; }\n';
       expect(errorOf('${f}void main() { u8 a = 1; u16 b = 2; u32 r = f(a, b); }\n'),

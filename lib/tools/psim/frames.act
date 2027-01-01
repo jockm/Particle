@@ -96,6 +96,7 @@ pub bool FrameDevice.open(Machine m) {
     return this.writePort(m);
 }
 
+pub bool FrameDevice.hasSocket() { return true; }
 pub u32 FrameDevice.handle() { return this.socket; }
 pub bool FrameDevice.deliver(Machine m) { return this.waiting.moveTo(m.cores[this.core].queues[this.channel]); }
 

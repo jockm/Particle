@@ -1,0 +1,307 @@
+package inspect;
+
+// Where the program is, as source: its function and line, the calls that led
+// there, the steps from line to line, and the text of the source.
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// What a View looks at: a core that stands still.
+pub interface Target {
+    bool hasMemory(u32 at);
+    u32 read8(u32 at);
+    u32 registerAt(u32 n);
+    u32 pcNow();
+}
+
+/// One call. Its line entry can be None.
+pub type Call {
+    pub u32 program;                    // Its place in View.programs
+    pub u32 function;
+    pub u32 line;
+    pub u32 frame;                      // What R10 points to in it; 0 when it has none yet
+    pub u32 back;                       // Where it returns to
+    pub u32 outer;                      // The frame of its caller
+    pub u32 pc;                         // In the code that it is at: for a caller, in its call
+}
+
+const u32 MostCalls = 1000;
+
+/// A file of source, kept once it was read.
+pub type Source {
+    string name[];
+    string text[];                      // Empty when it can't be read
+    u32 starts[];                       // Where each line starts, and after them the end
+    u32 count;
+}
+
+pub type View {
+    pub ref Target target;              // Not its own
+    pub ref Program programs[];
+    /// The calls that findCalls found, the innermost first.
+    pub Call calls[];
+    pub u32 callCount;
+    Source sources[];
+
+    // Of the step that goes on (startStep)
+    u32 startFrame;
+    u32 startProgram;
+    u32 startLine;                      // Its entry, or None
+    u32 startBack;
+    u32 startOuter;
+    bool startInline;
+
+    /// Why there is nothing to show; empty when there is.
+    pub strings.Builder why;
+}
+
+pub void View.destroy() {
+    if (this.programs.exists()) {
+        for (u32 i : 0..this.programs.len) this.programs[i].destroy();
+        this.programs.destroyArray();
+    }
+    if (this.calls.exists()) this.calls.destroyArray();
+    if (this.sources.exists()) {
+        for (u32 i : 0..this.sources.len) {
+            this.sources[i].name.destroy();
+            if (this.sources[i].text.exists()) this.sources[i].text.destroy();
+            if (this.sources[i].starts.exists()) this.sources[i].starts.destroyArray();
+        }
+        this.sources.destroyArray();
+    }
+    this.why.destroy();
+}
+
+/// Makes it ready for use.
+pub void View.start() {
+    this.programs = Program.createArray(0);
+    this.calls = Call.createArray(16);
+    this.sources = Source.createArray(0);
+}
+
+/// Takes the debug information beside a program, when there is some
+/// (Program.readBeside).
+pub void View.addProgram(string path, u8 code[], u32 at, strings.Builder warning) {
+    Program p = Program.create();
+    if (!p.readBeside(path, code, at, warning)) {
+        p.destroy();
+        return;
+    }
+    u32 n = this.programs.len;
+    this.programs.resize(n + 1);
+    this.programs[n] = p;
+}
+
+pub bool View.hasSource() { return this.programs.len != 0; }
+
+// The word at an address, or 0 when it isn't in memory.
+u32 View.wordAt(u32 at) {
+    if (at & 3 != 0 || !this.target.hasMemory(at) || !this.target.hasMemory(at + 3)) return 0;
+    return this.target.read8(at) | this.target.read8(at + 1) << 8 | this.target.read8(at + 2) << 16 | this.target.read8(at + 3) << 24;
+}
+
+/// The program that has the code at pc in a function, or None.
+pub u32 View.programAt(u32 pc) {
+    for (u32 i : 0..this.programs.len) {
+        if (this.programs[i].functionAt(pc) != None) return i;
+    }
+    return None;
+}
+
+// --------------------------------------------------------------- the calls
+
+/// Finds the calls that led to where the program is. There are none where it is
+/// in code without debug information that wasn't called from code with it.
+pub void View.findCalls() {
+    this.callCount = 0;
+    u32 now = this.target.pcNow();
+    u32 pc = now;
+    u32 r10 = this.target.registerAt(10);
+    u32 p = this.programAt(pc);
+    if (p == None) {
+        // A routine in assembly: R14 is often where it was called from
+        pc = this.target.registerAt(14);
+        p = this.programAt(pc);
+        if (p == None) return;
+        u32 f = this.programs[p].functionAt(pc);
+        if (pc < this.programs[p].functionBody(f) || pc > this.programs[p].functionLeave(f)) return;
+    }
+    bool innermost = pc == now;
+    while (p != None && this.callCount < MostCalls) {
+        u32 f = this.programs[p].functionAt(pc - u32(!innermost));
+        u32 leave = this.programs[p].functionLeave(f);
+        u32 frame = 0;
+        u32 back = 0;
+        u32 outer = r10;
+        if (innermost && (pc < this.programs[p].functionBody(f) || pc > leave)) {
+            // Before its frame is set up, or after it is gone
+            back = this.target.registerAt(14);
+        } else if (innermost && pc == leave && leave != this.programs[p].functionEnd(f)) {
+            back = this.wordAt(this.target.registerAt(15));
+        } else {
+            frame = r10;
+            outer = this.wordAt(r10);
+            back = this.wordAt(r10 + 4);
+        }
+        // The line of the call, not of what comes after it
+        u32 at = pc;
+        if (!innermost) at--;
+        u32 n = this.callCount;
+        if (n == this.calls.len) this.calls.resize(n * 2);
+        this.calls[n].program = p;
+        this.calls[n].function = f;
+        this.calls[n].line = this.programs[p].lineOf(at);
+        this.calls[n].frame = frame;
+        this.calls[n].back = back;
+        this.calls[n].outer = outer;
+        this.calls[n].pc = at;
+        this.callCount++;
+        innermost = false;
+        if (back == 0 || frame != 0 && outer <= frame) break;
+        pc = back;
+        r10 = outer;
+        p = this.programAt(pc - 1);
+    }
+}
+
+// ------------------------------------------------------------- the place
+
+/// Writes "apps/bench/qsort.act:14" for a line entry.
+pub void View.putLinePlace(strings.Builder to, u32 program, u32 line) {
+    u32 file = this.programs[program].lineFile(line);
+    if (file == None) to.put("?");
+    else this.programs[program].putText(to, this.programs[program].fileName(file));
+    to.put($":{this.programs[program].lineNumber(line)}");
+}
+
+/// Writes "quicksort at apps/bench/qsort.act:14", or the address.
+pub void View.describe(strings.Builder to, u32 pc) {
+    u32 i = this.programAt(pc);
+    if (i == None) {
+        to.put($"0x{pc:X8}, in code without debug information");
+        return;
+    }
+    u32 f = this.programs[i].functionAt(pc);
+    this.programs[i].putText(to, this.programs[i].functionName(f));
+    u32 l = this.programs[i].lineOf(pc);
+    if (l == None) {
+        to.put(", at its start");
+        u32 file = this.programs[i].functionFile(f);
+        if (file == None) return;
+        to.put(" (");
+        this.programs[i].putText(to, this.programs[i].fileName(file));
+        to.put($":{this.programs[i].functionLine(f)})");
+        return;
+    }
+    if (this.programs[i].lineInline(l)) to.put(", in an inline function,");
+    to.put(" at ");
+    this.putLinePlace(to, i, l);
+}
+
+// --------------------------------------------------------------- the steps
+
+/// How far a step goes: to the next line, into a function that is called; over
+/// those; or out of this one.
+pub enum Step : u8 { INTO, OVER, OUT }
+
+/// Notes where a step starts.
+pub void View.startStep() {
+    this.findCalls();
+    this.startFrame = 0;
+    this.startProgram = None;
+    this.startLine = None;
+    this.startBack = 0;
+    this.startOuter = 0;
+    this.startInline = false;
+    if (this.callCount == 0 || this.programAt(this.target.pcNow()) == None) return;
+    this.startFrame = this.calls[0].frame;
+    this.startProgram = this.calls[0].program;
+    this.startLine = this.calls[0].line;
+    this.startBack = this.calls[0].back;
+    this.startOuter = this.calls[0].outer;
+    if (this.startLine != None) this.startInline = this.programs[this.startProgram].lineInline(this.startLine);
+}
+
+/// Whether there is something that a step OUT can go to.
+pub bool View.hasCaller() { return this.startBack != 0 || this.startInline; }
+
+/// Whether the step ends where the program is now, at an instruction that it
+/// hasn't run.
+pub bool View.stepEnds(Step step) {
+    u32 pc = this.target.pcNow();
+    u32 r10 = this.target.registerAt(10);
+    if (step == Step.OUT && !this.startInline) return pc == this.startBack && r10 == this.startOuter;
+    u32 p = 0;
+    u32 l = None;
+    while (p < this.programs.len) {
+        l = this.programs[p].lineStart(pc);
+        if (l != None) break;
+        p++;
+    }
+    if (l == None) return false;
+    // The stack grows down: a frame below the start's is of a call from it
+    if (step != Step.INTO && this.startFrame != 0 && r10 < this.startFrame) return false;
+    bool inline_ = this.programs[p].lineInline(l);
+    bool same = r10 == this.startFrame;
+    // Out of an inline function: to its caller, or further
+    if (step == Step.OUT) return !inline_ || !same;
+    if (step == Step.OVER && inline_ && !this.startInline && same) return false;
+    if (!same || this.startLine == None || p != this.startProgram) return true;
+    return this.programs[p].lineNumber(l) != this.programs[p].lineNumber(this.startLine)
+        || this.programs[p].lineFile(l) != this.programs[p].lineFile(this.startLine);
+}
+
+// -------------------------------------------------------------- the source
+
+// Where a file of a program is in sources, which reads it the first time.
+u32 View.sourceOf(u32 program, u32 file) {
+    u32 name = this.programs[program].fileName(file);
+    for (u32 i : 0..this.sources.len) {
+        if (this.programs[program].textIs(name, this.sources[i].name)) return i;
+    }
+    strings.Builder b;
+    this.programs[program].putText(b, name);
+    u32 n = this.sources.len;
+    this.sources.resize(n + 1);
+    this.sources[n].name = b.take();
+    (string text[], Err e) = io.readText(this.sources[n].name);
+    if (e.ok()) this.sources[n].take(text);
+    return n;
+}
+
+// Finds the lines of a text, which is then its own.
+void Source.take(string text[]) {
+    u32 size = text.len;
+    u32 n = 1;
+    for (u32 i : 0..size) n += u32(text[i] == 10);
+    u32 starts[] = u32.createArray(n + 1);
+    n = 1;
+    for (u32 i : 0..size) {
+        if (text[i] != 10) continue;
+        starts[n] = i + 1;
+        n++;
+    }
+    // What follows the last line's end is no line
+    if (starts[n - 1] == size) n--;
+    else starts[n] = size + 1;
+    this.count = n;
+    this.starts = starts;
+    this.text = text;
+}
+
+/// Whether the source of a file can be read.
+pub bool View.canRead(u32 program, u32 file) { return this.sources[this.sourceOf(program, file)].count != 0; }
+
+/// Writes a line of a file, without the spaces at its end; false when there is
+/// none.
+pub bool View.putSource(strings.Builder to, u32 program, u32 file, u32 line) {
+    if (file == None) return false;
+    u32 s = this.sourceOf(program, file);
+    if (line == 0 || line > this.sources[s].count) return false;
+    u32 from = this.sources[s].starts[line - 1];
+    u32 end = this.sources[s].starts[line] - 1;
+    while (end > from && strings.isSpace(this.sources[s].text[end - 1])) end--;
+    for (u32 i : from..end) to.putByte(this.sources[s].text[i]);
+    return true;
+}

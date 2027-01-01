@@ -19,6 +19,7 @@ pub interface Device {
     /// Makes it ready before the cores run. False, and a problem, when that
     /// doesn't work.
     bool open(Machine m);
+    bool hasSocket();
     /// The file on which something comes from outside, or Nothing.
     u32 handle();
     /// Takes what has come there.
@@ -188,6 +189,16 @@ pub bool Machine.run(u64 limit) {
 
 // Files on which something can come.
 type Files { u32 at[8]; }
+
+/// Whether it has a device with a socket, or the console's input.
+pub bool Machine.takesFromOutside() {
+    if (this.console.exists()) return true;
+    if (!this.slots.exists()) return false;
+    for (u32 i : 0..this.slots.len) {
+        if (this.slots[i].device.hasSocket()) return true;
+    }
+    return false;
+}
 
 // Whether something from outside can still come.
 bool Machine.canCome() {

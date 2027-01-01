@@ -1,0 +1,684 @@
+package inspect;
+
+// A program's variables in memory, written as Action writes them:
+//
+//   u32 nums[] = length 3: {1, 2, 3}
+//
+// When something can't be shown, why says why not, and it stands in the place
+// of the part that it is about: each part is shown on its own.
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 Wide = 96;                    // Characters in a line
+const u32 Some = 8;                     // Items of an array
+const u32 All = 100;
+const u32 LongText = 200;
+const u32 Deepest = 3;                  // Records in records: references can go round
+
+/// Something of a type at an address.
+pub type Value {
+    u32 program;
+    u32 what;                           // Its type
+    u32 at;
+    // The variable that it is, or None, and the call that it is of, or None for
+    // a global. The lengths of an array that a function was given, and the table
+    // of a value of an interface, are in hidden variables beside it
+    u32 variable;
+    u32 call;
+    bool isNumber;                      // It is only the number at, a length
+}
+
+void Value.set(u32 program, u32 what, u32 at) {
+    this.program = program;
+    this.what = what;
+    this.at = at;
+    this.variable = None;
+    this.call = None;
+    this.isNumber = false;
+}
+
+// -------------------------------------------------------------- memory
+
+// The bytes at an address as a number, at most 4 of them.
+u32 View.read(u32 at, u32 bytes) {
+    if (!this.target.hasMemory(at) || !this.target.hasMemory(at + bytes - 1)) {
+        if (this.why.length() == 0) this.why.put($"(0x{at:X8} is not in memory)");
+        return 0;
+    }
+    if (bytes > 4) bytes = 4;
+    u32 v = 0;
+    for (u32 i : 0..bytes) v |= this.target.read8(at + i) << i * 8;
+    return v;
+}
+
+u32 View.readWord(u32 at) { return this.read(at, 4); }
+
+bool View.failed() { return this.why.length() != 0; }
+
+// Writes why, in place of a value, and forgets it. True when there was a why.
+bool View.putWhy(strings.Builder to) {
+    if (!this.failed()) return false;
+    to.put(this.why.text);
+    this.why.clear();
+    return true;
+}
+
+// ------------------------------------------------------------ variables
+
+// The first variable that the code of a call sees and that is its own: in an
+// inline function's code, only that function's.
+u32 View.firstSeen(u32 call) {
+    u32 p = this.calls[call].program;
+    u32 first = 0;
+    for (u32 v : 0..this.programs[p].variableCount()) {
+        if (this.programs[p].variablePlace(v) == abi.PmDebugPlaceInline && this.programs[p].seenAt(v, this.calls[call].pc)) first = v + 1;
+    }
+    return first;
+}
+
+bool View.sees(u32 call, u32 variable) {
+    return this.programs[this.calls[call].program].seenAt(variable, this.calls[call].pc);
+}
+
+// Where a variable is: of a call, or a global for None.
+u32 View.placeOf(u32 program, u32 variable, u32 call) {
+    u32 where = this.programs[program].variableWhere(variable);
+    u32 place = this.programs[program].variablePlace(variable);
+    if (place == abi.PmDebugPlaceProgram) return this.programs[program].base + where;
+    if (place != abi.PmDebugPlaceFrame) return where;
+    if (call == None || this.calls[call].frame == 0) {
+        if (this.failed()) return 0;
+        if (call == None) this.why.put("this function");
+        else this.programs[program].putText(this.why, this.programs[program].functionName(this.calls[call].function));
+        this.why.put(" has no variables here: it is just starting or ending");
+        return 0;
+    }
+    return this.calls[call].frame + where;
+}
+
+void View.setVariable(Value v, u32 program, u32 variable, u32 call) {
+    v.set(program, this.programs[program].variableType(variable), this.placeOf(program, variable, call));
+    v.variable = variable;
+    v.call = call;
+}
+
+// The word of the hidden variable NAME.part, for the variable NAME that v is;
+// false when there is none.
+(u32, bool) View.hiddenWord(Value v, string part) {
+    if (v.variable == None) return (0, false);
+    strings.Builder name;
+    this.programs[v.program].putText(name, this.programs[v.program].variableName(v.variable));
+    name.put(".");
+    name.put(part);
+    u32 first = 0;
+    if (v.call != None) first = this.firstSeen(v.call);
+    u32 found = None;
+    for (u32 i : first..this.programs[v.program].variableCount()) {
+        if (!this.programs[v.program].isHidden(i)) continue;
+        if (v.call == None) {
+            if (!this.programs[v.program].isGlobal(i)) continue;
+        } else if (!this.sees(v.call, i)) continue;
+        if (this.programs[v.program].textIs(this.programs[v.program].variableName(i), name.text)) found = i;
+    }
+    name.destroy();
+    if (found == None) return (0, false);
+    return (this.readWord(this.placeOf(v.program, found, v.call)), true);
+}
+
+// ------------------------------------------------------ parts of values
+
+u32 View.kindOf(Value v) { return this.programs[v.program].kindOf(v.what); }
+
+// Makes v what it refers to: a record, or the value of an interface or of an
+// error. False when it is empty, or isn't known (why).
+bool View.toOwn(Value v) {
+    while (this.kindOf(v) == abi.PmDebugKindReference) {
+        u32 to = this.readWord(v.at);
+        if (to == 0 || this.failed()) return false;
+        v.set(v.program, this.programs[v.program].partOf(v.what), to);
+    }
+    u32 k = this.kindOf(v);
+    if (k != abi.PmDebugKindInterface && k != abi.PmDebugKindError) return true;
+    u32 to = this.readWord(v.at);
+    if (to == 0 || this.failed()) return false;
+    u32 key = to;
+    if (k == abi.PmDebugKindInterface) {
+        (key, bool has) = this.hiddenWord(v, "table");
+        if (!has) key = this.readWord(v.at + 4);
+        if (this.failed()) return false;
+        // The table is set after the value
+        if (key == 0) {
+            this.why.put("(being given its value)");
+            return false;
+        }
+    } else to = v.at;
+    for (u32 p : 0..this.programs.len) {
+        u32 t = this.programs[p].typeAt(key);
+        if (t == None) continue;
+        v.set(p, t, to);
+        return true;
+    }
+    if (k == abi.PmDebugKindError) this.why.put("an error of a kind that is not known here");
+    else this.why.put($"a value at 0x{to:X8} of a type that is not known here");
+    return false;
+}
+
+// How many dimensions an array that isn't in place has.
+u32 View.rankOf(Value v) {
+    u32 n = this.programs[v.program].countOf(v.what);
+    if (this.kindOf(v) == abi.PmDebugKindOpen && n > 1) return n;
+    return 1;
+}
+
+// The length of an array in one dimension; false when it is empty.
+(u32, bool) View.lengthOf(Value v, u32 dimension) {
+    if (this.kindOf(v) == abi.PmDebugKindArray) return (this.programs[v.program].countOf(v.what), true);
+    u32 at = this.readWord(v.at);
+    if (at == 0 || this.failed()) return (0, false);
+    if (this.kindOf(v) == abi.PmDebugKindHeap) return (this.readWord(at - 4), true);
+    string part[8] = "len";
+    if (dimension != 0) part[3] = '0' + dimension;      // len1, len2
+    (u32 n, _) = this.hiddenWord(v, part);
+    return (n, true);
+}
+
+// Writes "length 2 x 3: " for an array that isn't in place.
+void View.putLengths(strings.Builder to, Value v) {
+    if (this.kindOf(v) == abi.PmDebugKindArray) return;
+    to.put("length ");
+    for (u32 d : 0..this.rankOf(v)) {
+        (u32 n, _) = this.lengthOf(v, d);
+        if (d != 0) to.put(" x ");
+        to.put(n);
+    }
+    to.put(": ");
+}
+
+// The items of an array: their type, where the first is, and how many.
+(u32, u32, u32) View.itemsOf(Value v) {
+    u32 p = v.program;
+    u32 of = this.programs[p].partOf(v.what);
+    if (this.kindOf(v) == abi.PmDebugKindArray) return (of, v.at, this.programs[p].countOf(v.what));
+    (u32 count, bool some) = this.lengthOf(v, 0);
+    if (!some) return (of, 0, 0);
+    // A row of an array of more dimensions is an array in place, and the last
+    // dimension of one of strings is each string's
+    u32 d = this.rankOf(v);
+    bool texts = this.programs[p].kindOf(of) == abi.PmDebugKindString;
+    while (d > 1) {
+        d--;
+        (u32 n, _) = this.lengthOf(v, d);
+        if (texts) of = this.programs[p].make(abi.PmDebugKindText, None, n, 0);
+        else of = this.programs[p].make(abi.PmDebugKindArray, of, this.programs[p].bytesOf(of) * n, n);
+        texts = false;
+    }
+    return (of, this.readWord(v.at), count);
+}
+
+// Makes part item i of the items that start at an address.
+void View.setItem(Value part, u32 program, u32 of, u32 first, u32 i) {
+    part.set(program, of, first + i * this.programs[program].bytesOf(of));
+}
+
+// Makes part field f of record v.
+void View.setField(Value part, Value v, u32 f) {
+    part.set(v.program, this.programs[v.program].fieldType(f), v.at + this.programs[v.program].fieldValue(f));
+}
+
+// The bytes of a string, up to its 0, in text; whether there are more; and
+// where they are, 0 when the string is empty.
+(u32, bool) View.readText(Value v, strings.Builder text) {
+    bool inPlace = this.kindOf(v) == abi.PmDebugKindText;
+    u32 at = v.at;
+    if (!inPlace) at = this.readWord(at);
+    if (at == 0 || this.failed()) return (0, false);
+    u32 n = 0;
+    while (!inPlace || n < this.programs[v.program].bytesOf(v.what)) {
+        if (n == LongText) return (at, true);
+        u32 c = this.read(at + n, 1);
+        if (c == 0 || this.failed()) break;
+        text.putByte(c);
+        n++;
+    }
+    return (at, false);
+}
+
+// ------------------------------------------------------ List, Map, Set
+
+/// What is in a List, a Map or a Set of lib/std/collections. They are known by
+/// their fields.
+pub type Entries {
+    u32 program;
+    u32 items;                          // Their type, and where they are
+    u32 itemsAt;
+    u32 keys;                           // None when there are no keys
+    u32 keysAt;
+    u32 dead;                           // By place: whether it was taken out; None: none was
+    u32 deadAt;
+    u32 places;
+    u32 next;
+}
+
+// Finds the entries of a record; false when it is no collection.
+bool View.openEntries(Entries e, Value v) {
+    u32 p = v.program;
+    u32 t = v.what;
+    if (this.programs[p].kindOf(t) != abi.PmDebugKindRecord) return false;
+    u32 fields = this.programs[p].countOf(t);
+    u32 count = this.programs[p].fieldNamed(t, "count");
+    u32 slots = this.programs[p].fieldNamed(t, "slots");
+    u32 items = this.programs[p].fieldNamed(t, "items");
+    u32 keys = this.programs[p].fieldNamed(t, "keys");
+    bool isMap = fields == 4 && keys != None && slots != None && this.programs[p].fieldNamed(t, "values") != None;
+    if (count == None || !isMap && (items == None || fields != 2 + u32(slots != None))) return false;
+    if (isMap) items = this.programs[p].fieldNamed(t, "values");
+    Value part;
+    this.setField(part, v, count);
+    e.places = this.readWord(part.at);
+    e.program = p;
+    e.next = 0;
+    e.keys = None;
+    e.dead = None;
+    this.setField(part, v, items);
+    (u32 of, u32 first, u32 room) = this.itemsOf(part);
+    e.items = of;
+    e.itemsAt = first;
+    if (isMap) {
+        this.setField(part, v, keys);
+        (of, first, _) = this.itemsOf(part);
+        e.keys = of;
+        e.keysAt = first;
+    }
+    if (slots != None) {
+        this.setField(part, v, slots);
+        u32 dead = this.programs[p].fieldNamed(part.what, "dead");
+        u32 used = this.programs[p].fieldNamed(part.what, "used");
+        if (dead == None || used == None) return false;
+        Value inner;
+        this.setField(inner, part, used);
+        e.places = this.readWord(inner.at);
+        this.setField(inner, part, dead);
+        (of, first, u32 most) = this.itemsOf(inner);
+        e.dead = of;
+        e.deadAt = first;
+        if (e.places > most) e.places = most;
+    }
+    if (e.places > room) e.places = room;
+    return true;
+}
+
+// The next entry: its item, and its key when there are keys. False at the end.
+bool View.nextEntry(Entries e, Value item, Value key) {
+    while (e.next < e.places) {
+        u32 i = e.next;
+        e.next++;
+        if (e.dead != None) {
+            u32 size = this.programs[e.program].bytesOf(e.dead);
+            if (this.read(e.deadAt + i * size, size) != 0) continue;
+        }
+        this.setItem(item, e.program, e.items, e.itemsAt, i);
+        if (e.keys != None) this.setItem(key, e.program, e.keys, e.keysAt, i);
+        return true;
+    }
+    return false;
+}
+
+// How many there are. It starts again from the first then.
+u32 View.countEntries(Entries e) {
+    Value item;
+    Value key;
+    u32 n = 0;
+    e.next = 0;
+    while (this.nextEntry(e, item, key)) n++;
+    e.next = 0;
+    return n;
+}
+
+// -------------------------------------------------------------- writing
+
+// Whether all of the text is right UTF-8.
+bool isUtf8(string s) {
+    u32 i = 0;
+    u32 n = s.len;
+    while (i < n) {
+        u32 c = s[i];
+        u32 more = 0;
+        if (c >= 0xF0 && c < 0xF5) more = 3;
+        else if (c >= 0xE0 && c < 0xF0) more = 2;
+        else if (c >= 0xC2 && c < 0xE0) more = 1;
+        else if (c >= 0x80) return false;
+        for (u32 k : 1..more + 1) {
+            if (i + k >= n || s[i + k] & 0xC0 != 0x80) return false;
+        }
+        if (c == 0xE0 && s[i + 1] < 0xA0 || c == 0xED && s[i + 1] >= 0xA0 || c == 0xF0 && s[i + 1] < 0x90 || c == 0xF4 && s[i + 1] >= 0x90) {
+            return false;
+        }
+        i += 1 + more;
+    }
+    return true;
+}
+
+// Writes a string in quotes, as it is written in a program.
+void putQuoted(strings.Builder to, string s) {
+    bool plain = isUtf8(s);
+    to.put("\"");
+    for (u32 i : 0..s.len) {
+        u8 c = s[i];
+        switch (c) {
+            case 9: to.put("\\t");
+            case 10: to.put("\\n");
+            case 13: to.put("\\r");
+            case '"': to.put("\\\"");
+            case '\\': to.put("\\\\");
+            default: {
+                if (c < 32 || c == 127 || c > 127 && !plain) to.put($"\\x{c:x2}");
+                else to.putByte(c);
+            }
+        }
+    }
+    to.put("\"");
+}
+
+// A part, and why not when it can't be shown.
+void View.putPart(strings.Builder to, Value v, u32 depth) {
+    strings.Builder own;
+    this.show(own, v, Some, depth);
+    if (!this.putWhy(to) && own.length() != 0) to.put(own.text);
+    own.destroy();
+}
+
+// Writes a value in one line, with at most some items of each array.
+void View.show(strings.Builder to, Value v, u32 most, u32 depth) {
+    if (v.isNumber) {
+        to.put(v.at);
+        return;
+    }
+    u32 p = v.program;
+    u32 k = this.kindOf(v);
+    switch (k) {
+        case abi.PmDebugKindString: case abi.PmDebugKindText: {
+            strings.Builder text;
+            (u32 at, bool cut) = this.readText(v, text);
+            if (at == 0 && k == abi.PmDebugKindString) to.put("empty");
+            else {
+                text.put("");
+                putQuoted(to, text.text);
+                if (cut) to.put("...");
+            }
+            text.destroy();
+        }
+        case abi.PmDebugKindReference: case abi.PmDebugKindInterface: case abi.PmDebugKindError: {
+            Value own;
+            own.copyFrom(v);
+            if (!this.toOwn(own)) {
+                if (k == abi.PmDebugKindError) to.put("none");
+                else to.put("empty");
+                return;
+            }
+            if (k != abi.PmDebugKindReference) {
+                this.programs[own.program].putTypeName(to, own.what);
+                if (this.programs[own.program].countOf(own.what) == 0) return;
+                to.put(" ");
+            }
+            this.show(to, own, most, depth);
+        }
+        case abi.PmDebugKindArray: case abi.PmDebugKindHeap: case abi.PmDebugKindOpen: {
+            (_, bool some) = this.lengthOf(v, 0);
+            if (!some) {
+                to.put("empty");
+                return;
+            }
+            this.putLengths(to, v);
+            if (depth > Deepest) {
+                to.put("{...}");
+                return;
+            }
+            (u32 of, u32 first, u32 count) = this.itemsOf(v);
+            if (this.failed()) return;
+            to.put("{");
+            Value part;
+            for (u32 i : 0..count) {
+                if (i != 0) to.put(", ");
+                if (i == most) {
+                    to.put("...");
+                    break;
+                }
+                this.setItem(part, p, of, first, i);
+                this.putPart(to, part, depth + 1);
+            }
+            to.put("}");
+        }
+        case abi.PmDebugKindRecord: this.showRecord(to, v, most, depth);
+        default: this.showNumber(to, v);
+    }
+}
+
+void View.showRecord(strings.Builder to, Value v, u32 most, u32 depth) {
+    if (depth > Deepest) {
+        to.put("{...}");
+        return;
+    }
+    Entries e;
+    Value part;
+    if (this.openEntries(e, v)) {
+        to.put($"count {this.countEntries(e)}: {{");
+        if (this.failed()) return;
+        Value key;
+        u32 i = 0;
+        while (this.nextEntry(e, part, key)) {
+            if (i != 0) to.put(", ");
+            if (i == most) {
+                to.put("...");
+                break;
+            }
+            if (e.keys != None) {
+                this.putPart(to, key, depth + 1);
+                to.put(": ");
+            }
+            this.putPart(to, part, depth + 1);
+            i++;
+        }
+        to.put("}");
+        return;
+    }
+    this.why.clear();
+    u32 p = v.program;
+    u32 first = this.programs[p].firstField(v.what);
+    to.put("{");
+    for (u32 f : first..first + this.programs[p].countOf(v.what)) {
+        if (f != first) to.put(", ");
+        this.programs[p].putText(to, this.programs[p].fieldName(f));
+        to.put(": ");
+        this.setField(part, v, f);
+        this.putPart(to, part, depth + 1);
+    }
+    to.put("}");
+}
+
+// A number with a sign, of so many bytes.
+s32 signedOf(u32 n, u32 bytes) {
+    if (bytes >= 4) return n;
+    u32 cut = 32 - bytes * 8;
+    return s32(n << cut) >> cut;
+}
+
+void View.showNumber(strings.Builder to, Value v) {
+    u32 p = v.program;
+    u32 bytes = this.programs[p].bytesOf(v.what);
+    u32 k = this.kindOf(v);
+    u32 n = 0;
+    if (k != 0) n = this.read(v.at, bytes);
+    u64 whole = n;
+    if (bytes == 8) whole |= u64(this.readWord(v.at + 4)) << 32;
+    if (this.failed()) return;
+    switch (k) {
+        case abi.PmDebugKindUnsigned: to.put(whole);
+        case abi.PmDebugKindSigned: {
+            if (bytes == 8) to.put(s64(whole));
+            else to.put(signedOf(n, bytes));
+        }
+        case abi.PmDebugKindBool: to.put(n & 0xFF != 0);
+        case abi.PmDebugKindFloat: putShortest(to, n);
+        case abi.PmDebugKindEnum: {
+            bool signed = this.programs[p].kindOf(this.programs[p].partOf(v.what)) == abi.PmDebugKindSigned;
+            if (signed) n = signedOf(n, bytes);
+            u32 first = this.programs[p].firstField(v.what);
+            for (u32 f : first..first + this.programs[p].countOf(v.what)) {
+                if (this.programs[p].fieldValue(f) != n) continue;
+                this.programs[p].putText(to, this.programs[p].fieldName(f));
+                return;
+            }
+            if (signed) to.put(s32(n));
+            else to.put(n);
+            to.put(" (no ");
+            this.programs[p].putTypeName(to, v.what);
+            to.put(")");
+        }
+        case abi.PmDebugKindFunction: {
+            u32 i = this.programAt(n);
+            if (n == 0) to.put("empty");
+            else if (i != None && this.programs[i].functionStart(this.programs[i].functionAt(n)) == n) {
+                this.programs[i].putText(to, this.programs[i].functionName(this.programs[i].functionAt(n)));
+            } else to.put($"0x{n:X8}");
+        }
+        default: to.put("(a type that p4db doesn't know)");
+    }
+}
+
+/// Writes `u32 nums[] = length 3: {1, 2, 3}` for a value with a name: whole,
+/// over several lines when it is long, and more of it.
+pub void View.putLine(strings.Builder to, Value v, string name, bool whole) {
+    // Of a part, its whole type first: a[1][3] would look like an item of a[1]
+    bool isPart = strings.contains(name, ".") || strings.endsWith(name, "]");
+    strings.Builder line;
+    this.programs[v.program].putBefore(line, v.what);
+    if (isPart) this.programs[v.program].putAfter(line, v.what);
+    line.put($" {name}");
+    if (!isPart) this.programs[v.program].putAfter(line, v.what);
+    line.put(" = ");
+    to.put(line.text);
+    u32 start = line.length();
+    line.clear();
+    u32 most = Some;
+    if (whole) most = All;
+    this.show(line, v, most, 0);
+    if (this.failed()) {
+        _ = this.putWhy(to);
+    } else if (start + line.length() <= Wide) to.put(line.text);
+    else if (!whole) {
+        for (u32 i : 0..line.length()) {
+            if (start + i >= Wide) break;
+            to.putByte(line.text[i]);
+        }
+        to.put(" ...");
+    } else if (!this.putLines(to, v)) {
+        this.why.clear();
+        to.put(line.text);
+    }
+    line.destroy();
+}
+
+// Writes a value over several lines: one for each field, or for each item that
+// is more than a number. False when it has none.
+bool View.putLines(strings.Builder to, Value v) {
+    Value own;
+    own.copyFrom(v);
+    if (!this.programs[v.program].isArray(v.what)) {
+        if (!this.toOwn(own)) return false;
+        u32 k = this.kindOf(v);
+        if (this.kindOf(own) == abi.PmDebugKindRecord && (k == abi.PmDebugKindInterface || k == abi.PmDebugKindError)) {
+            this.programs[own.program].putTypeName(to, own.what);
+            to.put(" ");
+        }
+    }
+    u32 p = own.program;
+    Entries e;
+    bool entries = this.openEntries(e, own);
+    if (!entries) this.why.clear();
+    if (entries || this.programs[p].isArray(own.what)) {
+        if (!entries) {
+            e.program = p;
+            (u32 of, u32 first, u32 places) = this.itemsOf(own);
+            e.items = of;
+            e.itemsAt = first;
+            e.places = places;
+            e.keys = None;
+            e.dead = None;
+            e.next = 0;
+        }
+        u32 n = this.countEntries(e);
+        if (n == 0) return false;
+        if (entries) to.put($"count {n}: ");
+        else this.putLengths(to, own);
+        to.put("{\n");
+        this.putEach(to, e, n);
+        to.put("}");
+        return true;
+    }
+    if (this.kindOf(own) != abi.PmDebugKindRecord || this.programs[p].countOf(own.what) == 0) return false;
+    to.put("{\n");
+    Value part;
+    u32 first = this.programs[p].firstField(own.what);
+    for (u32 f : first..first + this.programs[p].countOf(own.what)) {
+        to.put("  ");
+        this.programs[p].putText(to, this.programs[p].fieldName(f));
+        to.put(": ");
+        this.setField(part, own, f);
+        this.putPart(to, part, 0);
+        to.put("\n");
+    }
+    to.put("}");
+    return true;
+}
+
+// One entry as it is shown: its item, after its key when it has one.
+void View.putEntry(strings.Builder to, Entries e, Value item, Value key) {
+    if (e.keys != None) {
+        this.putPart(to, key, 0);
+        to.put(": ");
+    }
+    this.putPart(to, item, 0);
+}
+
+// The entries of an array or a collection: side by side when all are short,
+// and otherwise each on a line.
+void View.putEach(strings.Builder to, Entries e, u32 count) {
+    const u32 Short = 20;
+    Value item;
+    Value key;
+    strings.Builder one;
+    bool short_ = true;
+    u32 i = 0;
+    while (short_ && i < All && this.nextEntry(e, item, key)) {
+        one.clear();
+        this.putEntry(one, e, item, key);
+        short_ = one.length() <= Short;
+        i++;
+    }
+    e.next = 0;
+    i = 0;
+    u32 row = 0;                        // The length of the line that is being written
+    while (i < All && this.nextEntry(e, item, key)) {
+        one.clear();
+        this.putEntry(one, e, item, key);
+        if (short_) {
+            if (i + 1 < count) one.put(",");
+            if (row != 0 && row + one.length() > Wide - 4) {
+                to.put("\n");
+                row = 0;
+            }
+            if (row == 0) to.put("  ");
+            else to.put(" ");
+            row += one.length() + u32(row != 0);
+        } else if (e.keys != None) to.put("  ");
+        else to.put($"  [{i}] ");
+        to.put(one.text);
+        if (!short_) to.put("\n");
+        i++;
+    }
+    if (short_ && i != 0) to.put("\n");
+    if (count > i) to.put($"  ... and {count - i} more\n");
+    one.destroy();
+}

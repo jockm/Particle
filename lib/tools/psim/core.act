@@ -95,8 +95,8 @@ pub type Mbox {
 
 /// What a core started from, for a reset.
 pub type Boot {
-    u8 image[];
-    u32 address;
+    pub u8 image[];
+    pub u32 address;
     u32 r[16];
 }
 
@@ -118,7 +118,8 @@ pub type Core {
     pub string name[];
     string label[];                     // What its messages start with: "name: ", or "" for a core alone
     u32 index;                          // Its place in the machine
-    Boot boot;
+    pub string file[];                  // Its program's, in a cluster, which is loaded at boot.address
+    pub Boot boot;
 
     u32 memory[];
     pub u32 memorySize;                 // In bytes, a power of two
@@ -178,6 +179,7 @@ pub void Core.destroy() {
     if (this.profile.exists()) this.profile.destroyArray();
     if (this.name.exists()) this.name.destroy();
     if (this.label.exists()) this.label.destroy();
+    if (this.file.exists()) this.file.destroy();
     if (this.boot.image.exists()) this.boot.image.destroyArray();
     if (this.idle.exists()) this.idle.destroyArray();
     if (this.stops.exists()) this.stops.destroyArray();

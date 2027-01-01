@@ -231,6 +231,7 @@ bool Machine.loadProgram(Core core, json.Value spec, string folder) {
     if (!ok || !bytes.exists()) return false;
     core.load(bytes, core.boot.address);
     core.boot.image = bytes;
+    core.file = strings.copy(path, 0, path.len);
     return true;
 }
 

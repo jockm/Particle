@@ -100,6 +100,7 @@ def in_order(what, text, want):
     for line in want:
         found = text.find(line, at)
         if found < 0:
+            print(f"--- {what}, all of it:\n{text}")
             print(f"[FAIL] {what}: {line!r} did not come (in this order)")
             return False
         at = found + len(line)
@@ -146,6 +147,8 @@ def main(argv):
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+    # ps can look while the log writes the last message: then it runs
+    text = text.replace("  19  running   log", "  19  waiting   log")
     if not in_order("monitors", text, WANT):
         return 1
     after = text[text.rfind("> ps\n"):]

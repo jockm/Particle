@@ -1,0 +1,203 @@
+package inspect;
+
+// The shortest text of an f32: the fewest digits that give the same number
+// again. It is worked out exactly, in decimal: the number, and the two halfway
+// to its neighbours, have at most some 160 digits.
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 MostDigits = 200;
+
+// A number: its digits, the first one the highest, and how many come before
+// its point (which can be fewer than none).
+type Decimal {
+    u8 digits[MostDigits];
+    u32 count;
+    s32 point;
+}
+
+// n * 2^exponent.
+void Decimal.set(u32 n, s32 exponent) {
+    this.count = 10;
+    u32 i = 10;
+    while (i != 0) {
+        i--;
+        this.digits[i] = n % 10;
+        n /= 10;
+    }
+    this.point = 10;
+    s32 left = exponent;
+    while (left > 0) {
+        this.times(2);
+        left--;
+    }
+    // Half of a number is five times it, and the point one place further
+    while (left < 0) {
+        this.times(5);
+        this.point--;
+        left++;
+    }
+    u32 zeros = 0;
+    while (zeros + 1 < this.count && this.digits[zeros] == 0) zeros++;
+    for (u32 k : zeros..this.count) this.digits[k - zeros] = this.digits[k];
+    this.count -= zeros;
+    this.point -= s32(zeros);
+    while (this.count > 1 && this.digits[this.count - 1] == 0) this.count--;
+}
+
+void Decimal.times(u32 by) {
+    u32 carry = 0;
+    u32 i = this.count;
+    while (i != 0) {
+        i--;
+        u32 v = this.digits[i] * by + carry;
+        this.digits[i] = v % 10;
+        carry = v / 10;
+    }
+    if (carry == 0) return;
+    i = this.count;
+    while (i != 0) {
+        this.digits[i] = this.digits[i - 1];
+        i--;
+    }
+    this.digits[0] = carry;
+    this.count++;
+    this.point++;
+}
+
+u32 Decimal.digit(s32 i) {
+    if (i < 0 || i >= s32(this.count)) return 0;
+    return this.digits[u32(i)];
+}
+
+// Less than 0, 0 or more, as this is less than, the same as, or more than other.
+s32 Decimal.compare(Decimal other) {
+    if (this.point != other.point) return this.point - other.point;
+    for (s32 i : 0..s32(MostDigits)) {
+        u32 a = this.digit(i);
+        u32 b = other.digit(i);
+        if (a != b) return s32(a) - s32(b);
+    }
+    return 0;
+}
+
+// This one with n digits, rounded, a half up.
+void Decimal.round(u32 n, Decimal out) {
+    out.point = this.point;
+    out.count = n;
+    for (u32 i : 0..n) out.digits[i] = this.digit(s32(i));
+    if (this.digit(s32(n)) < 5) return;
+    u32 i = n;
+    while (i != 0) {
+        i--;
+        if (out.digits[i] != 9) {
+            out.digits[i]++;
+            return;
+        }
+        out.digits[i] = 0;
+    }
+    out.digits[0] = 1;
+    out.point++;
+}
+
+// The number with these bits, which isn't 0, infinite or NaN, without its sign.
+void decimalOf(u32 bits, Decimal out) {
+    u32 e = bits >> 23 & 0xFF;
+    u32 m = bits & 0x7FFFFF;
+    if (e != 0) m |= 0x800000;
+    else e = 1;
+    out.set(m, s32(e) - 150);
+}
+
+// The fewest digits that are the same number again.
+void shortestOf(u32 bits, Decimal out) {
+    Decimal exact;
+    Decimal low;
+    Decimal high;
+    decimalOf(bits, exact);
+    u32 e = bits >> 23 & 0xFF;
+    u32 m = bits & 0x7FFFFF;
+    if (e != 0) m |= 0x800000;
+    else e = 1;
+    s32 half = s32(e) - 151;
+    high.set(m * 2 + 1, half);
+    // The neighbour below a power of two is half as far
+    if (m == 0x800000 && e > 1) low.set(m * 4 - 1, half - 1);
+    else low.set(m * 2 - 1, half);
+    bool even = m & 1 == 0;             // Then what is halfway is rounded to it
+    for (u32 n : 1..10) {
+        exact.round(n, out);
+        s32 down = out.compare(low);
+        s32 up = out.compare(high);
+        if ((down > 0 || down == 0 && even) && (up < 0 || up == 0 && even)) break;
+    }
+    while (out.count > 1 && out.digits[out.count - 1] == 0) out.count--;
+}
+
+void Decimal.putDigits(strings.Builder to, s32 from, s32 end) {
+    for (s32 i : from..end) to.putByte('0' + this.digit(i));
+}
+
+// d.ddde-7: the point after the first digit, and at least so many digits.
+void Decimal.putLong(strings.Builder to, s32 digits) {
+    this.putDigits(to, 0, 1);
+    if (digits > 1) {
+        to.put(".");
+        this.putDigits(to, 1, digits);
+    }
+    to.put("e");
+    if (this.point > 0) to.put("+");
+    to.put(this.point - 1);
+}
+
+// Without an e, with so many digits after the point.
+void Decimal.putPlain(strings.Builder to, s32 places) {
+    if (this.point <= 0) to.put("0");
+    else this.putDigits(to, 0, this.point);
+    if (places <= 0) return;
+    to.put(".");
+    for (s32 i : 0..places) {
+        if (this.point + i < 0) to.put("0");
+        else this.putDigits(to, this.point + i, this.point + i + 1);
+    }
+}
+
+// NaN, an infinity or a zero, or only the sign of another number: true when
+// that is all.
+bool putSpecial(strings.Builder to, u32 bits, string infinity, string zero) {
+    if (bits << 1 > 0xFF000000) {
+        to.put("NaN");
+        return true;
+    }
+    if (bits >> 31 != 0) to.put("-");
+    if (bits << 1 == 0xFF000000) to.put(infinity);
+    else if (bits << 1 == 0) to.put(zero);
+    else return false;
+    return true;
+}
+
+/// The f32 with these bits as the shortest text that is the same number again:
+/// 0.1, 2.0, 1e-7, 3.4028235e+38.
+pub void putShortest(strings.Builder to, u32 bits) {
+    if (putSpecial(to, bits, "Infinity", "0.0")) return;
+    Decimal d;
+    shortestOf(bits, d);
+    if (d.point > 21 || d.point < -5) {
+        d.putLong(to, s32(d.count));
+        return;
+    }
+    s32 places = s32(d.count) - d.point;
+    if (places < 1) places = 1;
+    d.putPlain(to, places);
+}
+
+/// The same with 6 digits that count: 0.100000, 1.00000e+10.
+pub void putSixDigits(strings.Builder to, u32 bits) {
+    if (putSpecial(to, bits, "Inf", "0.00000")) return;
+    Decimal exact;
+    Decimal d;
+    decimalOf(bits, exact);
+    exact.round(6, d);
+    if (d.point > 6 || d.point < -5) d.putLong(to, 6);
+    else d.putPlain(to, 6 - d.point);
+}

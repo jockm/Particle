@@ -1,10 +1,10 @@
-# Active Step: AT 8.3, psim in Action: the computer's side
+# Active Step: AT 8.4, psim in Action: the debugger
 
-Phase 8 of the Road to Action Tools (its section 7.3), the third of four steps.
+Phase 8 of the Road to Action Tools (its section 7.3), the fourth of five steps.
 The other steps are in ROADMAP.md.
 
 ## Goal
-ParticleMan runs in the Action `psim`, with ThinServer, the console and the network, and its tests pass there.
+p4db in the Action `psim` answers as the Dart one does, and ParticleMan's tests use the Action `psim`.
 
 ## Constraints
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
@@ -12,16 +12,17 @@ ParticleMan runs in the Action `psim`, with ThinServer, the console and the netw
 - Pure ASCII, but for the guide's own signs.
 - Never run anything on the user's machines: give commands.
 - A test on bare Particle stops with `trap(15)`: psim goes on after `trap(1)` to `trap(14)`.
-- Questions: the Road to Action Tools' continue at AT-790 (AT-789 open), ParticleMan's at PM-767 (PM-713 open; decisions.md).
+- Questions: the Road to Action Tools' continue at AT-790, ParticleMan's at PM-767 (PM-713 open; decisions.md).
 
 ## Tasks
-- [x] `os.consoleMode` and `File.readWithin`, on every platform of `os` here
-- [x] The console's input, the UDP device and the frame device
-- [x] `PSIM=build/action_tools/psim` for any test
-- [x] The compiler: methods of the same name; an embedded type's `destroy` in a package
+- [x] `lib/tools/inspect`: a program's debug information, lines, calls and variables
+- [x] The debugger: its commands, the line that is typed, clusters
+- [x] `make test-port-psim`: its sessions, also made up, and under ParticleMan
+- [x] ParticleMan's targets use the Action `psim` (AT-789)
+- [x] The compilers: a fixed string in a record; arithmetic with a signed number
 - [ ] The tests on the Mac
 
-Then AT 8.4, the debugger.
+Then AT 8.5, ParticleMan's `debug` on `lib/tools/inspect`.
 
 ## Current State / Blockers
 - The proposal to the ThinServer team (PM-764; Proposals/Completed/ThinServerWindowLayout.md) is done in ThinServer 0.2.0.
@@ -33,4 +34,5 @@ Then AT 8.4, the debugger.
 - Without `NI_RESET` on the boards, `kill --force`, `reboot -f` on a program that ignores the stop, and Ctrl-C in `mandel` or `heat` lose workers until the board's button is pressed.
 - In `main`, `os_windows.act` needs `consoleMode` and `readWithin`, for psim on Windows (AT 8.3).
 - The Dart psim writes a console byte from 128 on as UTF-8, in two bytes (found in AT 8.1; not changed).
+- Once the Action version of a tool is proven, the Dart one goes, when it is asked for (road_to_action_tools.md, 7.3).
 - Blockers: none.

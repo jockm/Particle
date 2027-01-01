@@ -1,0 +1,42 @@
+package inspect;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void check(testing.T t, u32 bits, string shortest, string six) {
+    strings.Builder b;
+    putShortest(b, bits);
+    t.equal(b.text, shortest, "the shortest");
+    b.clear();
+    putSixDigits(b, bits);
+    t.equal(b.text, six, "six digits");
+    b.destroy();
+}
+
+void testFloats(testing.T t) {
+    check(t, 0x3F800000, "1.0", "1.00000");
+    check(t, 0x3DCCCCCD, "0.1", "0.100000");
+    check(t, 0x40490FDB, "3.1415927", "3.14159");
+    check(t, 0xC2F6E979, "-123.456", "-123.456");
+    check(t, 0x7F7FFFFF, "3.4028235e+38", "3.40282e+38");
+    check(t, 0x00000001, "1e-45", "1.40130e-45");
+    check(t, 0x33D6BF95, "1e-7", "1.00000e-7");
+    check(t, 0x358637BD, "0.000001", "0.00000100000");
+    check(t, 0x4B800000, "16777216.0", "1.67772e+7");
+    check(t, 0x60AD78EC, "100000000000000000000.0", "1.00000e+20");
+    check(t, 0x80000000, "-0.0", "-0.00000");
+    check(t, 0x7F800000, "Infinity", "Inf");
+    check(t, 0x7FC00000, "NaN", "NaN");
+}
+
+void testQuoted(testing.T t) {
+    strings.Builder b;
+    putQuoted(b, "a\t\"b\"\n");
+    t.equal(b.text, "\"a\\t\\\"b\\\"\\n\"", "signs");
+    b.clear();
+    string bytes[8] = "ab";
+    bytes[1] = 0xFF;
+    putQuoted(b, bytes);
+    t.equal(b.text, "\"a\\xff\"", "a byte that is no text");
+    b.destroy();
+}

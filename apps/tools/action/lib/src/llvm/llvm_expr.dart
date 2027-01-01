@@ -477,6 +477,8 @@ extension _LlvmExpressions on LlvmGen {
     final (tName, _) = _getExprType(baseExpr);
     final f = fieldOf(cleanName(tName), member);
     final (addr, vol) = _lvalue(expr);
+    // The characters of a fixed string are in the record itself
+    if (_fixedStringCap(expr) != null) return _V(addr, 'ptr');
     return _load(addr, f.type, f.isPtr, volatile: vol);
   }
 

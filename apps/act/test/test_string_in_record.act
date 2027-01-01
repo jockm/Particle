@@ -1,0 +1,32 @@
+// test_string_in_record: a fixed string in a record, copied into another one: into a variable, a field, an element
+// Passes with trap(0); fails with trap(15).
+
+type E { string s[8]; }
+type B { E e; E many[2]; string names[2][8]; }
+void isIt(string s) {
+    if (s.len != 3 || s[1] != 'b') trap(15);
+}
+
+void main() {
+    E e;
+    e.s = "abc";
+    isIt(e.s);
+    string l[8];
+    l = e.s;
+    isIt(l);
+    E f;
+    f.s = e.s;
+    isIt(f.s);
+    string m[8] = f.s;
+    isIt(m);
+    B b;
+    b.e.s = f.s;
+    isIt(b.e.s);
+    b.many[1].s = b.e.s;
+    isIt(b.many[1].s);
+    b.names[1] = b.many[1].s;
+    isIt(b.names[1]);
+    l = b.names[1];
+    isIt(l);
+    trap(0);
+}

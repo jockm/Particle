@@ -12,7 +12,8 @@
 // With --console-input what is typed goes to the program, and Ctrl-C stops psim;
 // with --console-keys Ctrl-C goes there too, and Ctrl-] stops it.
 //
-// Not here yet: the debugger (-d, or no program).
+// With -d, or without a program, it is the debugger, p4db: `help` there shows
+// its commands.
 package main;
 
 import "github.com/jockm/Particle/lib/std/fmt";
@@ -44,6 +45,8 @@ bool exitOnReset = true;
 bool showRegisters;
 bool takesInput;
 bool passKeys;
+bool debugging;
+ref psim.Debugger debugger;
 string extraFiles[16][1024];            // --load FILE@ADDRESS
 u32 extraAt[16];
 u32 extras;
@@ -152,10 +155,8 @@ bool readArguments() {
             takeValue();
             clusterFile = value;
             hasCluster = true;
-        } else if (option.equals("-d") || option.equals("--debug")) {
-            io.err.put($"[ERROR] {option} isn't in this psim yet: use build/tools/psim\n");
-            return false;
-        } else if (addsToCore()) forOneCore = true;
+        } else if (option.equals("-d") || option.equals("--debug")) debugging = true;
+        else if (addsToCore()) forOneCore = true;
         else if (option[0] == '-') {
             io.err.put($"[ERROR] Unknown option: {option}\n");
             return false;
@@ -235,13 +236,40 @@ bool readLoad() {
     }
     defer bytes.destroyArray();
     core.load(bytes, address);
+    if (debugging) readDebugInfo(0, file, bytes, address);
     return (bytes.len, true);
 }
 
+// Gives the debugger what is beside a program, and says what is wrong with it.
+void readDebugInfo(u32 core, string file, u8 bytes[], u32 address) {
+    if (!debugger.exists()) return;
+    strings.Builder warning;
+    debugger.addProgram(core, file, bytes, address, warning);
+    if (warning.length() != 0) io.err.put($"[WARNING] {warning.text}\n");
+    warning.destroy();
+}
+
+void startDebugger(psim.Machine m) {
+    psim.Debugger d = psim.Debugger.create();
+    d.start(m, limit);
+    debugger = d;
+}
+
+u32 debug(psim.Machine m) {
+    if (!debugger.exists()) return WrongCall;
+    debugger.loop(m);
+    debugger.destroy();
+    return 0;
+}
+
 bool loadAll(psim.Core core, io.BufWriter out) {
-    (u32 size, bool ok) = load(core, program, base);
-    if (!ok) return false;
-    out.put($"Loaded {size} bytes at 0x{base:X8}. Particle Debugger (p4db) ready.\n");
+    u32 size = 0;
+    bool ok = true;
+    if (given) {
+        (size, ok) = load(core, program, base);
+        if (!ok) return false;
+        out.put($"Loaded {size} bytes at 0x{base:X8}. Particle Debugger (p4db) ready.\n");
+    }
     for (u32 i : 0..extras) {
         (size, ok) = load(core, extraFiles[i], extraAt[i]);
         if (!ok) return false;
@@ -307,7 +335,13 @@ u32 runProgram(psim.Machine m) {
     core.clockKhz = clockKhz;
     core.id = coreId;
     if (profile[0] != 0) (_, _) = startProfile(m);
+    if (debugging) startDebugger(m);
     if (!loadAll(core, m.out)) return WrongCall;
+    if (debugging && takesInput) {
+        fail("--console-input can't be used in the debugger yet");
+        return WrongCall;
+    }
+    if (debugging) return debug(m);
     if (takesInput) m.takeInput(0, passKeys);
     if (!m.open()) return WrongCall;
     if (!run(m, 0)) {
@@ -398,6 +432,7 @@ u32 runCluster(psim.Machine m) {
         m.out.put(m.cores[i].name);
     }
     m.out.put(".\n");
+    if (debugging) return debugCluster(m);
     if (m.console.exists()) m.console.passKeys = passKeys;
     if (!m.open()) {
         fail(m.problem.text);
@@ -416,6 +451,19 @@ u32 runCluster(psim.Machine m) {
     return reportCluster(m);
 }
 
+u32 debugCluster(psim.Machine m) {
+    if (m.takesFromOutside()) {
+        _ = m.out.flush();
+        fail("A cluster with a udp_device, frame_device or console_input can't be run in the debugger yet");
+        return WrongCall;
+    }
+    startDebugger(m);
+    for (u32 i : 0..m.cores.len) {
+        if (m.cores[i].file.exists()) readDebugInfo(i, m.cores[i].file, m.cores[i].boot.image, m.cores[i].boot.address);
+    }
+    return debug(m);
+}
+
 u32 reportCluster(psim.Machine m) {
     m.out.put($"Simulation completed in {m.cycles} cycles.\n");
     (u32 hops, bool ring) = m.hops();
@@ -432,10 +480,7 @@ u32 reportCluster(psim.Machine m) {
 
 u32 main() {
     if (!readArguments()) return WrongCall;
-    if (!given && !hasCluster) {
-        fail("the debugger isn't in this psim yet: give a program, or use build/tools/psim");
-        return WrongCall;
-    }
+    if (!given && !hasCluster) debugging = true;
     psim.Machine m = psim.Machine.create();
     defer m.destroy();
     if (hasCluster) return runCluster(m);

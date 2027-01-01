@@ -1,0 +1,120 @@
+package psim;
+
+// Reads the debugger's commands. At a terminal a line can be changed with the
+// arrow keys and Backspace, and the arrows up and down give the lines from
+// before; from a file or a pipe they come as they are.
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u32 LongestLine = 512;
+
+pub type Lines = [T = string] collections.List;
+
+/// Where commands come from.
+pub type Commands {
+    ref io.BufReader from;
+    Lines before;
+    string line[LongestLine];
+    u32 cursor;
+}
+
+pub void Commands.destroy() {
+    if (this.from.exists()) this.from.destroy();
+    this.before.destroy();
+}
+
+// The next line in this.line; false at the end, and after Ctrl-C and Ctrl-D.
+bool Commands.read(io.BufWriter out, string prompt) {
+    (_, Err e) = os.consoleMode(os.ConsoleRaw);
+    out.put(prompt);
+    _ = out.flush();
+    if (e.failed()) {
+        if (!this.from.exists()) this.from = io.BufReader.create(from: os.std(os.StdIn));
+        (bool more, Err e2) = this.from.readLine(this.line);
+        return more && e2.ok();
+    }
+    bool ok = this.edit(out, prompt);
+    (_, _) = os.consoleMode(os.ConsoleNormal);
+    return ok;
+}
+
+// The next key, or 0 at the end.
+u32 nextKey() {
+    u8 key[1];
+    os.File input = os.std(os.StdIn);
+    (u32 n, Err e) = input.read(key);
+    input.destroy();
+    if (e.failed() || n == 0) return 0;
+    return key[0];
+}
+
+void Commands.show(io.BufWriter out, string prompt) {
+    out.put($"\r\x1b[K{prompt}{this.line}");
+    if (this.cursor < this.line.len) out.put($"\x1b[{this.line.len - this.cursor}D");
+}
+
+void Commands.set(string text) {
+    this.line = text;
+    this.cursor = this.line.len;
+}
+
+bool Commands.edit(io.BufWriter out, string prompt) {
+    string kept[LongestLine];           // What was typed, while older lines are looked at
+    u32 at = this.before.count;
+    this.set("");
+    while (true) {
+        _ = out.flush();
+        u32 key = nextKey();
+        if (key == 0) return false;
+        if (key == 10 || key == 13) {
+            out.put("\n");
+            strings.trim(this.line);
+            u32 n = this.before.count;
+            if (this.line.len != 0 && (n == 0 || !this.before.get(n - 1).equals(this.line))) this.before.add(this.line);
+            return true;
+        }
+        if (key == 3 || key == 4) {
+            out.put("\n");
+            return false;
+        }
+        if (key == 8 || key == 127) {
+            if (this.cursor == 0) continue;
+            this.cursor--;
+            for (u32 i : this.cursor..this.line.len) this.line[i] = this.line[i + 1];
+            this.show(out, prompt);
+        } else if (key == 27) {
+            if (nextKey() != '[') continue;
+            key = nextKey();
+            if (key == 'A' && at != 0) {
+                if (at == this.before.count) kept = this.line;
+                at--;
+                this.set(this.before.get(at));
+                this.show(out, prompt);
+            } else if (key == 'B' && at < this.before.count) {
+                at++;
+                if (at < this.before.count) this.set(this.before.get(at));
+                else this.set(kept);
+                this.show(out, prompt);
+            } else if (key == 'C' && this.cursor < this.line.len) {
+                this.cursor++;
+                out.put("\x1b[1C");
+            } else if (key == 'D' && this.cursor != 0) {
+                this.cursor--;
+                out.put("\x1b[1D");
+            }
+        } else if (key >= 32 && key <= 126 && this.line.len + 2 < LongestLine) {
+            u32 i = this.line.len + 1;
+            while (i > this.cursor) {
+                this.line[i] = this.line[i - 1];
+                i--;
+            }
+            this.line[this.cursor] = key;
+            this.cursor++;
+            this.show(out, prompt);
+        }
+    }
+}

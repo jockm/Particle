@@ -123,6 +123,7 @@ pub bool UdpDevice.open(Machine m) {
     return this.writePort(m);
 }
 
+pub bool UdpDevice.hasSocket() { return true; }
 pub u32 UdpDevice.handle() { return this.socket; }
 pub u32 UdpDevice.status(u32 _port) { return 0; }
 pub bool UdpDevice.deliver(Machine m) { return this.waiting.moveTo(m.cores[this.core].queues[this.channel]); }
