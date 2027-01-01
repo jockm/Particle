@@ -35,4 +35,5 @@ Then AT 8.5, ParticleMan's `debug` on `lib/tools/inspect`.
 - In `main`, `os_windows.act` needs `consoleMode` and `readWithin`, for psim on Windows (AT 8.3).
 - The Dart psim writes a console byte from 128 on as UTF-8, in two bytes (found in AT 8.1; not changed).
 - Once the Action version of a tool is proven, the Dart one goes, when it is asked for (road_to_action_tools.md, 7.3).
+- To do with the next board build: StubOS's `_ReadFile` (thinsrv_client.inc) drops a late answer to an earlier try, so it can't load a kernel when every answer takes more than its time limit. The kernel did the same, and now accepts it (thinsrv.act, `read` and `readTo`; 31 Dec 2026).
 - Blockers: none.

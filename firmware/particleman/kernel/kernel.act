@@ -5246,6 +5246,10 @@ void sendSegment(u32 core, u32 head, u32 at, u32 mem, u32 size, u32 bss, u32 ent
         headWord(0) != abi.PmImageMagic || (kind != abi.PmKindProgram && !module) ||
         size < abi.PmImageHeaderBytes || size % 4 != 0) {
         thinsrv.close(dh);
+        if (rerr != abi.DeviceErrNone) {
+            loadFailed("it can't be read");
+            return (0, rerr);
+        }
         loadFailed("not a program or a mini program");
         return (0, abi.PmErrBadImage);
     }

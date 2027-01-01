@@ -38,6 +38,7 @@ LATE = 0.15             # Seconds; and one answer in LOST is lost
 # also in one at full speed (psim in Action)
 SLOW = 0.3
 LATER = 0.4             # The read is then nearly always waiting for one
+LATEST = 0.7            # More than the kernel's time limit, 0.5 s: it asks again
 LOST = 9
 HELD = 12               # Answers to hold in each case
 PROG = "/boot/test/prog_async.prg"
@@ -98,7 +99,7 @@ class Relay:
         self.port = self.front.getsockname()[1]
         self.client = None
         self.sim = None
-        self.mode = ""          # "", "beats", or "late" (and some answers lost), "slow", "later"
+        self.mode = ""          # "", "beats", or "late" (and some answers lost), "slow", "later", "latest"
         self.count = 0
         self.held = 0           # Answers let go after their beats
         self.stuck = 0          # Answers let go without them
@@ -134,8 +135,8 @@ class Relay:
                     else:
                         keep.append((d, came, beats))
                         continue
-                elif self.mode in ("late", "slow", "later"):
-                    if time.time() - came < {"late": LATE, "slow": SLOW, "later": LATER}[self.mode]:
+                elif self.mode in ("late", "slow", "later", "latest"):
+                    if time.time() - came < {"late": LATE, "slow": SLOW, "later": LATER, "latest": LATEST}[self.mode]:
                         keep.append((d, came, beats))
                         continue
                     self.count += 1
@@ -235,6 +236,17 @@ def busy_task(sim, relay, root):
     sim.expect("> ")
 
 
+def loads_late(sim, relay):
+    """A program loads though every answer comes after the time limit: the
+    late answer to an earlier try counts"""
+    print("--- a program loads, with every answer after the time limit")
+    relay.mode = "latest"
+    sim.type("/boot/prog/hello.prg late\n")
+    sim.expect("hello from a worker\nlate\n", 60)
+    sim.expect("> ", 60)
+    relay.mode = ""
+
+
 def dribble(c):
     """LINES lines, with time between them for reads that end with nothing"""
     for i in range(LINES):
@@ -290,6 +302,7 @@ def run(psim, cluster, port, root):
              [PROG, MOD, PROG], PROG, "big", 30)
         stops(sim, relay, root)
         busy_task(sim, relay, root)
+        loads_late(sim, relay)
         conn = f"/device/thinsrv/net/tcp/127.0.0.1/{tcp(dribble)}"
         for who in ("/boot/test/prog_timed.prg", "/boot/test/mod_timed.mod"):
             limits(sim, relay, who, conn)

@@ -1213,6 +1213,21 @@ void sendRead(u32 h, u32 k, u32 want) {
     send(TsFileRead, slotSeq[k], 8);
 }
 
+// A read that gets no answer in time is asked for again as a new request (a
+// server may answer a repeated one with less: boards.md, 22 December 2026).
+// The answer to an earlier try is as good, and may only be late: without it a
+// server that always takes longer than the time limit would never be heard.
+// The numbers of every try of each slot, for read:
+u32 trySeq[ReadsInFlight * Tries];
+
+// Whether the message in rx answers one of slot k's first `tries` tries
+bool answers(u32 k, u32 tries) {
+    for (u32 t : 0..tries) {
+        if (trySeq[t * ReadsInFlight + k] == rxSeq()) return true;
+    }
+    return false;
+}
+
 pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
     u32 h = slot(dh);
     if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);
@@ -1224,6 +1239,7 @@ pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
         u32 blocks = 0;
         while (blocks < ReadsInFlight && done + blocks * BlockBytes < total) {
             slotSeq[blocks] = nextSeq();
+            trySeq[blocks] = slotSeq[blocks];
             slotOff[blocks] = hPos[h] + done + blocks * BlockBytes;
             slotGot[blocks] = NotYet;
             blocks = blocks + 1;
@@ -1243,6 +1259,7 @@ pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
                 for (u32 k : 0..blocks) {
                     if (slotGot[k] == NotYet) {
                         slotSeq[k] = nextSeq();
+                        trySeq[(tries - 1) * ReadsInFlight + k] = slotSeq[k];
                         u32 want = total - done - k * BlockBytes;
                         if (want > BlockBytes) want = BlockBytes;
                         sendRead(h, k, want);
@@ -1252,7 +1269,7 @@ pub (u32, u32) read(device.DeviceHandle dh, u8 buffer[]) {
                 continue;
             }
             for (u32 k : 0..blocks) {
-                if (slotSeq[k] == rxSeq() && slotGot[k] == NotYet) {
+                if (slotGot[k] == NotYet && answers(k, tries)) {
                     if (rxStatus() != 0) return (done, deviceErr(rxStatus()));
                     if (rxType() != TsFileReadResp) continue;
                     u32 n = rx16(2);
@@ -1307,12 +1324,31 @@ u32 blockWant(u32 b) {
     return want;
 }
 
+// The earlier tries of readTo's blocks: the block, and its answer's rx[4]. As
+// for read, a late answer to one of them counts.
+const u32 EarlierMax = ReadsInFlight * Tries;
+u32 earlierBlock[EarlierMax];
+u32 earlierSeq[EarlierMax];
+u32 earlierCount = 0;
+
+bool answersEarlier(u32 b) {
+    u32 n = earlierCount;
+    if (n > EarlierMax) n = EarlierMax;
+    for (u32 i : 0..n) {
+        if (earlierBlock[i] == b && earlierSeq[i] == rx[4]) return true;
+    }
+    return false;
+}
+
 // The FILE_READ of block `b` again, as a new request
 void readAgain(u32 b) {
     u32 k = b % ReadsInFlight;
     put16(0, st[StHandle]);
     put16(2, blockWant(b));
     put32(4, st[StBase] + b * BlockBytes);
+    earlierBlock[earlierCount % EarlierMax] = b;
+    earlierSeq[earlierCount % EarlierMax] = st[StSlotSeq + k];
+    earlierCount = earlierCount + 1;
     u32 s = nextSeq();
     st[StSlotSeq + k] = (s << 16) | Session;
     send(TsFileRead, s, 8);
@@ -1350,7 +1386,7 @@ u32 streamOther() {
     }
     for (u32 b : st[StSendOn]..st[StSendNext]) {
         u32 k = b % ReadsInFlight;
-        if (st[StSlotSeq + k] == rx[4] && st[StSlotGot + k] == NotYet) {
+        if (st[StSlotGot + k] == NotYet && (st[StSlotSeq + k] == rx[4] || answersEarlier(b))) {
             if (rxStatus() != 0) {
                 dropRest();
                 return deviceErr(rxStatus());
@@ -1382,6 +1418,7 @@ u32 streamOther() {
 pub (u32, u32) readTo(device.DeviceHandle dh, u32 total, u32 chan, u32 head) {
     u32 h = slot(dh);
     if (h == MaxHandles || hDir[h]) return (0, abi.DeviceErrIntError);
+    earlierCount = 0;
     st[StSendNext] = 0;
     st[StSendOn] = 0;
     st[StBlocks] = (total + BlockBytes - 1) / BlockBytes;
