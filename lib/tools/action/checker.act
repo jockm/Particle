@@ -390,6 +390,41 @@ Err Checker.checkStmt(Stmt s) {
             if (ws.body.exists()) return this.checkStmt(ws.body);
             return Err.none;
         }
+        case ForRangeStmt fr: {
+            if (fr.start.exists()) {
+                (string st[], Err se) = this.checkExpr(fr.start);
+                bool ok = isIntTypeName(st);
+                st.destroy();
+                if (se.failed()) return se;
+                if (!ok) return this.fail(fr.loc, "for range start must be an integer");
+            }
+            if (fr.end.exists()) {
+                (string et[], Err ee) = this.checkExpr(fr.end);
+                bool ok = isIntTypeName(et);
+                et.destroy();
+                if (ee.failed()) return ee;
+                if (!ok) return this.fail(fr.loc, "for range end must be an integer");
+            }
+            if (fr.step.exists()) {
+                (string pt[], Err pe) = this.checkExpr(fr.step);
+                bool ok = isIntTypeName(pt);
+                pt.destroy();
+                if (pe.failed()) return pe;
+                if (!ok) return this.fail(fr.loc, "for range step must be an integer");
+            }
+            this.pushScope();
+            if (fr.varName.exists()) {
+                Err ve = this.define(fr.loc, SymKind.VAR, fr.varName, "u32", false, false, 0);
+                if (ve.failed()) {
+                    this.popScope();
+                    return ve;
+                }
+            }
+            Err be = Err.none;
+            if (fr.body.exists()) be = this.checkStmt(fr.body);
+            this.popScope();
+            return be;
+        }
         case DeferStmt df: {
             if (df.body.exists()) return this.checkStmt(df.body);
             return Err.none;

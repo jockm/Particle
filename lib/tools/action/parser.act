@@ -281,6 +281,8 @@ void Parser.skipArrayBounds() {
     (Expr lhs, Err e) = this.parseMul();
     if (e.failed()) return (lhs, e);
     while (this.isText(0, "+") || this.isText(0, "-")) {
+        if (this.isText(0, "+") && this.isText(1, "+")) break;
+        if (this.isText(0, "-") && this.isText(1, "-")) break;
         Token opTok = this.advance();
         if (!opTok.exists() || !opTok.val.exists()) return (lhs, this.diag.fail("expected operator"));
         string op[] = strings.copy(opTok.val, 0, opTok.val.len);
@@ -523,6 +525,52 @@ void Parser.skipArrayBounds() {
         if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
         (Stmt body, Err be) = this.parseStmt();
         return (WhileStmt.create(loc: {line: this.curLine(), col: this.curCol()}, cond: cond, body: body), be);
+    }
+    if (this.isText(0, "for")) {
+        _ = this.advance();
+        Err e = this.expect("(");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (TypeRef vty, Err te) = this.parseType();
+        if (te.failed() || !vty.exists()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), te);
+        Token vnt = this.cur();
+        if (!vnt.exists() || vnt.kind != TokenKind.IDENT || !vnt.val.exists()) {
+            return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected loop variable name"));
+        }
+        string vname[] = strings.copy(vnt.val, 0, vnt.val.len);
+        _ = this.advance();
+        e = this.expect(":");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Expr startExpr, Err se) = this.parseExpr();
+        if (se.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), se);
+        e = this.expect("..");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Expr endExpr, Err ee) = this.parseExpr();
+        if (ee.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ee);
+        bool stepNeg = false;
+        ref Expr stepExpr;
+        if (this.isText(0, ":")) {
+            _ = this.advance();
+            if (this.isText(0, "-")) {
+                stepNeg = true;
+                _ = this.advance();
+            }
+            (Expr stExpr, Err ste) = this.parseExpr();
+            if (ste.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ste);
+            stepExpr = stExpr;
+        }
+        e = this.expect(")");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Stmt body, Err be) = this.parseStmt();
+        ForRangeStmt node = ForRangeStmt.create(
+            loc: {line: this.curLine(), col: this.curCol()},
+            varName: vname,
+            start: startExpr,
+            end: endExpr,
+            stepNeg: stepNeg,
+            body: body
+        );
+        if (stepExpr.exists()) node.step = stepExpr;
+        return (node, be);
     }
     if (this.isText(0, "return")) {
         _ = this.advance();

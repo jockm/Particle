@@ -1108,6 +1108,28 @@ test-port-pbuild: $(ACTION_BIN) $(PASM_BIN) $(PASM_LINT_BIN) $(PSIM) $(ACTION_TO
 	@echo "[PASS] pbuild in Action matches ./pbuild"
 	@$(DOT_CLEAN_CMD)
 
+# 10: the action compiler in Action, on lib/tools/action, run end-to-end
+# through Action pasm and Action psim.
+PORT_ACTION := $(ACTION_TOOLS_SRC)/action
+
+.PHONY: test-port-action
+
+$(ACTION_TOOLS_BUILD)/action$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_ACTION)/*.act lib/tools/action/*.act lib/std/*/*.act lib/std/*/*.c)
+	@mkdir -p $(ACTION_TOOLS_BUILD)
+	@$(LLBUILD) -O2 $(PORT_ACTION)/action.act -o $@
+
+test-port-action: $(ACTION_BIN) $(ACTION_TOOLS_BUILD)/action$(EXEEXT) $(ACTION_TOOLS_BUILD)/pasm$(EXEEXT) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT)
+	@echo "----------------------------------------------------------------"
+	@echo "Testing: action compiler in Action, and lib/tools/action"
+	@for t in particle llvm; do \
+		$(ACTION_BIN) test --target $$t lib/tools/action || { echo "[FAIL] The tests of lib/tools/action, target $$t"; exit 1; }; \
+	done
+	@$(PYTHON) $(PORT_ACTION)/port_test.py $(ACTION_TOOLS_BUILD)/action$(EXEEXT) \
+		$(ACTION_TOOLS_BUILD)/pasm$(EXEEXT) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) \
+		$(ACTION_TOOLS_BUILD)/action_files || { echo "[FAIL] action compiler in Action"; exit 1; }
+	@echo "[PASS] action compiler in Action"
+	@$(DOT_CLEAN_CMD)
+
 # Phase 12, step 1: monitors and sleep (PM-721 to 724). monitor_test.py boots
 # a copy of the boot tree whose boot.cfg lists the log monitor, one that ends
 # at once and two entries that can't start, and reads the log afterwards.
