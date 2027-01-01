@@ -164,3 +164,9 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * Moved 4-bit tag compare from Stage 1a into Stage 1b (`bTagQ[b]` registered before `entryTag.eq(s1TagQ)`).
 * **`fast_blocks_test` + `fast_top_test` + `fast_tile_test`:** **5/5 passed** with zero extra cycle latency.
 * **IHP SG13G2 `asic-depth`:** **`0.867 → 0.759 ns` (`722 MHz` rough!)** — clears the `−0.28 ns` worst path from the `584.98 MHz` full-tile R3 build.
+
+### Full-Tile ORFS Post-P&R R4: `ParticleFastTile_x2_y3` (`d4w64r4`, IHP SG13G2, `CLOCK_PERIOD=1.43`)
+* **fmax: `562.96 MHz` (`1.78 ns`)**, WNS **`−0.35 ns`**, **TNS `−168.17 ns` (`−29%` vs R3's `−236.92 ns`, best tile TNS yet!)**, **0 DRC**.
+* **Area: `1,270,123 µm²` (59%, `154,126` cells)**, **Power: `493 mW`** (runtime `1,253 s` ≈ 21 min).
+* **Cleared R3 worst path:** `l0_icache/s0AddrQ[0] -> bTagEqQ0` is gone from the worst path.
+* **New worst setup path (`−0.35 ns`, `2.36 ns` arrival):** `fast_top/particle_fast_core/opAQ[3]$_SDFFE_PP0P_ -> fast_top/particle_fast_core/ks_split32_pipe/ks_split_h1/ks_add16 -> sumLoQ[15]$_SDFF_PP0_` (zero `L0Icache2s`, `div_split32`, `MeshRouterXY`, `sramDiv`, `MulSplit64`, or `ShiftSplit32Pipe` paths).

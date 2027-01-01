@@ -56,7 +56,7 @@ After `r3-d4-btb16` (`76c7c83`) proved that `sramDiv=4` + fixed `-start`/`-end` 
 | **1** | Per-stage `asic/asic_depth.py --budget 1.0` gate (≤ 1.0 ns / ≤ 6–7 cells per stage on IHP) | `--budget NS` + `ASIC_DEPTH_BUDGET` added (`py_compile` clean) | **Done** |
 | **2** | Clean-sheet modular `ParticleFastCore` (`hdl/particle/lib/fast/`, one file per stage F0/F1/D1/D2/EX1/EX2/M1/M2/WB, pure-FF boundaries, registered redirect, 2-stage banked L0, 2×16 KS add, 2×32 mul add) | `ghz_isa_diff_test` **100% vs `psim`** + every stage `≤ 1.0 ns` in `asic-depth` | Planned |
 | **3** | First `ParticleFastCore` IHP SG13G2 ORFS run at `1.43 ns` (700 MHz target) | **`601.79 MHz` (`1.66 ns`, −0.23 ns WNS, 0 DRC, 1.10M µm²)** on `ParticleFastTop` (`d4w64`) with real SRAM macros + 64w L0! | **Done (partial ISA)** |
-| **4** | MR4-style pipelined 2D mesh NoC router stage (credit-based, XY turn-pruned, hierarchical tile → node → cluster addressing; replaces 1D ring for many cores) | **`ParticleFastTile` R3: `584.98 MHz` (`1.71 ns`, −0.28 ns WNS, 0 DRC, `1.264 mm²`); zero NoC/div paths!** | **Done (`bTagQ` split next)** |
+| **4** | MR4-style pipelined 2D mesh NoC router stage (credit-based, XY turn-pruned, hierarchical tile → node → cluster addressing; replaces 1D ring for many cores) | **`ParticleFastTile` R3: `584.98 MHz` (TNS `−236.92 ns`); R4 (`bTagQ` split): `562.96 MHz` (TNS `−168.17 ns`, −29%, 0 DRC, `1.270 mm²`); zero NoC/div/L0 paths!** | **Done (`nangate45` + ISA next)** |
 | **5** | Push **700+ MHz** at 130 nm (`ihp-sg13g2`, `sky130hd`), then sweep 45 nm (`nangate45`) & 7 nm (`asap7`) + 256-core node projection | Best work-done across all 3 nodes | Planned |
 
 ### Biggest wins (ranked; updated with every measurement)
