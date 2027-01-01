@@ -286,7 +286,7 @@ u32 View.sourceOf(u32 program, u32 file) {
     this.sources[n].name = b.take();
     if (this.sourceReader.exists()) {
         (string text[], Err e) = this.sourceReader.readSource(this.sources[n].name);
-        if (e.ok()) this.sources[n].take(text);
+        if (e.ok() && text.exists()) this.sources[n].take(text);
     } else {
         (string text[], Err e) = io.readText(this.sources[n].name);
         if (e.ok()) this.sources[n].take(text);
