@@ -170,3 +170,12 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **Area: `1,270,123 µm²` (59%, `154,126` cells)**, **Power: `493 mW`** (runtime `1,253 s` ≈ 21 min).
 * **Cleared R3 worst path:** `l0_icache/s0AddrQ[0] -> bTagEqQ0` is gone from the worst path.
 * **New worst setup path (`−0.35 ns`, `2.36 ns` arrival):** `fast_top/particle_fast_core/opAQ[3]$_SDFFE_PP0P_ -> fast_top/particle_fast_core/ks_split32_pipe/ks_split_h1/ks_add16 -> sumLoQ[15]$_SDFF_PP0_` (zero `L0Icache2s`, `div_split32`, `MeshRouterXY`, `sramDiv`, `MulSplit64`, or `ShiftSplit32Pipe` paths).
+
+### Full-Tile ORFS Post-P&R R4: `ParticleFastTile_x2_y3` (`d4w64r4`, Nangate45 45 nm, `CLOCK_PERIOD=0.65`)
+* **fmax: `1,439.20 MHz` (`1.44 GHz`, `0.69 ns`!!)** — **`asic-depth` predicted `1,441 MHz` (within `0.12%`!)**.
+* **WNS `−0.04 ns` (40 ps)**, **TNS `−0.17 ns`**, `sram_clk` MET (`period_min = 0.00`).
+* **Area: `112,837 µm²` (54%, `98,024` cells)** on a `480 × 480 µm` die with two `fakeram45_1024x32` macros (`420 × 420 µm` hit GRT congestion).
+* **Power: `139 mW`** (`106 mW` internal, `29.7 mW` switching, `3.29 mW` leakage).
+* **DRC: `3` minor violations** (at 54% util; runtime `519 s` stages, `11m13s` wall).
+* **Worst setup path (`−0.04 ns`, `0.94 ns` arrival):** external input port `inLocalFlit[46] -> noc_router.s0G2_0` (20% `input_delay` constraint — zero internal reg-to-reg bottleneck worse than 40 ps!).
+* **256-core node projection (16×16 tiles, 45 nm):** **`~28.9 mm²`** cell/tile footprint (`~5.4 × 5.4 mm` die) with 256 pipelined 2D XY mesh NoC routers and 2 MiB SRAM, `~35.6 W` peak all-active at `1.44 GHz`.

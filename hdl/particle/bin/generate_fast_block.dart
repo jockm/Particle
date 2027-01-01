@@ -157,6 +157,26 @@ Future<void> main(List<String> args) async {
         macro: ParticleSramMacro.forPlatform('ihp-sg13g2'),
       ),
     ),
+    (
+      'particle_fast_tile_nangate45',
+      ParticleFastTile(
+        clk: p('clk'),
+        reset: p('reset'),
+        inNValid: p('inNValid'),
+        inNFlit: p('inNFlit', 64),
+        inSValid: p('inSValid'),
+        inSFlit: p('inSFlit', 64),
+        inEValid: p('inEValid'),
+        inEFlit: p('inEFlit', 64),
+        inWValid: p('inWValid'),
+        inWFlit: p('inWFlit', 64),
+        inLocalValid: p('inLocalValid'),
+        inLocalFlit: p('inLocalFlit', 64),
+        tileX: 2,
+        tileY: 3,
+        macro: ParticleSramMacro.forPlatform('nangate45'),
+      ),
+    ),
   ];
 
   for (final (name, mod) in blocks) {
