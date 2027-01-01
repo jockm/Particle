@@ -426,7 +426,7 @@ int main(int argc, char** argv) {
         }
     }
     if (passed) printf("\n[tb] every step done, %ld cycles\n", cycle);
-    else printf("\n[tb] stopped at %ld cycles, waiting for \"%s\"\n", cycle,
+    else printf("\n[tb] stopped at %ld cycles, %ld after the step before, waiting for \"%s\"\n", cycle, cycle - stepAt,
                 step < steps.size() ? steps[step].after.c_str() : "");
     top->final();
     delete top;
