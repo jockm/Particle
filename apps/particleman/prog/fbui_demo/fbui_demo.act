@@ -1,0 +1,144 @@
+// apps/particleman/prog/fbui_demo/fbui_demo.act
+// Interactive live demo for lib/particleman/fbui on ThinServer (native UI).
+// Opens a 640x480 RGB565 framebuffer window and exercises themes, text scale,
+// debug overlay, scroll area, selectable spreadsheet grid, slider/progress,
+// toggle, choices, text input, and per-frame wire byte/message counters.
+//
+//   fbui_demo
+
+package main;
+
+import "github.com/jockm/Particle/lib/particleman/abi";
+import "github.com/jockm/Particle/lib/particleman/fbui";
+
+u8 noteBuf[48];
+
+void initNote() {
+    const string initial = "Hello Native UI";
+    for (u32 i : 0..initial.len) {
+        noteBuf[i] = initial[i];
+    }
+    noteBuf[initial.len] = 0;
+}
+
+u32 main() {
+    u32 err = fbui.openRgb565(640, 480);
+    if (err != 0) return err;
+
+    bool highContrast = false;
+    bool showDebug = false;
+    u32 textScale = 1;
+    u32 selRow = 1;
+    u32 qty = 42;
+    bool autoCalc = true;
+    u32 viewMode = 0;
+    u32 lastBytes = 0;
+    u32 lastMsgs = 0;
+    bool running = true;
+
+    initNote();
+    fbui.useDefaultTheme();
+    fbui.setTextScale(textScale);
+    fbui.setDebugOverlay(showDebug);
+
+    fbui.InputEvent ev;
+    bool firstFrame = true;
+
+    while (running) {
+        if (!firstFrame) {
+            u32 werr = fbui.waitEvent(ev);
+            if (werr == abi.PmErrInterrupted) break;
+            if (werr != 0) break;
+            if (ev.kind == fbui.EvtClose) break;
+            if (ev.kind == fbui.EvtKeyDown && ev.code == fbui.KeyEscape) break;
+        }
+        fbui.resetFrameStats();
+        fbui.beginFrame();
+        if (!firstFrame) fbui.handleEvent(ev);
+        firstFrame = false;
+        fbui.heading(1, "ParticleMan Native UI Demo");
+        fbui.separator(2);
+
+        fbui.rowBegin(3);
+        if (fbui.button(4, "Theme")) {
+            highContrast = !highContrast;
+            if (highContrast) {
+                fbui.useHighContrastTheme();
+            } else {
+                fbui.useDefaultTheme();
+            }
+            fbui.setTextScale(textScale);
+        }
+        if (fbui.button(5, "Debug")) {
+            showDebug = !showDebug;
+            fbui.setDebugOverlay(showDebug);
+        }
+        if (fbui.button(6, "Scale")) {
+            if (textScale == 1) {
+                textScale = 2;
+            } else {
+                textScale = 1;
+            }
+            fbui.setTextScale(textScale);
+        }
+        if (fbui.button(7, "Quit")) {
+            running = false;
+        }
+        fbui.rowEnd();
+
+        fbui.scrollBegin(20, 128, 160);
+        fbui.gridBegin(21, 4, 120, 20);
+        fbui.gridCell(22, "Item", false, true);
+        fbui.gridCell(23, "Qty", false, true);
+        fbui.gridCell(24, "Unit", false, true);
+        fbui.gridCell(25, "Status", false, true);
+
+        if (fbui.gridCell(26, "Pano G2", selRow == 1, false)) selRow = 1;
+        if (fbui.gridCell(27, "4", selRow == 1, false)) selRow = 1;
+        if (fbui.gridCell(28, "FPGA", selRow == 1, false)) selRow = 1;
+        if (fbui.gridCell(29, "Ready", selRow == 1, false)) selRow = 1;
+
+        if (fbui.gridCell(30, "Particle", selRow == 2, false)) selRow = 2;
+        if (fbui.gridCell(31, "10", selRow == 2, false)) selRow = 2;
+        if (fbui.gridCell(32, "Cores", selRow == 2, false)) selRow = 2;
+        if (fbui.gridCell(33, "Active", selRow == 2, false)) selRow = 2;
+
+        if (fbui.gridCell(34, "ThinSrv", selRow == 3, false)) selRow = 3;
+        if (fbui.gridCell(35, "1", selRow == 3, false)) selRow = 3;
+        if (fbui.gridCell(36, "v0.3.0", selRow == 3, false)) selRow = 3;
+        if (fbui.gridCell(37, "Live", selRow == 3, false)) selRow = 3;
+        fbui.gridEnd();
+        fbui.textLine(38, "Use Tab/Shift-Tab to move focus; click a row to select.", 480, false);
+        fbui.textLine(39, "Rendered with zero full-screen local shadow buffer.", 480, true);
+        fbui.scrollEnd();
+
+        fbui.groupBegin(40, "Inspector");
+        fbui.rowBegin(41);
+        autoCalc = fbui.toggle(42, "Auto", autoCalc, fbui.FlagNone);
+        viewMode = fbui.choice(43, "Compact", 0, viewMode, fbui.FlagNone);
+        viewMode = fbui.choice(44, "Wide", 1, viewMode, fbui.FlagNone);
+        fbui.rowEnd();
+
+        qty = fbui.slider(45, 0, 100, qty, 220, fbui.FlagNone);
+        fbui.progress(46, 0, 100, qty, 220);
+        fbui.textInput(47, noteBuf, 44, 280, fbui.FlagNone);
+
+        fbui.rowBegin(48);
+        fbui.value(49, "Row:", selRow);
+        fbui.value(50, "Qty:", qty);
+        fbui.value(51, "Bytes:", lastBytes);
+        fbui.value(52, "Msgs:", lastMsgs);
+        fbui.rowEnd();
+        fbui.groupEnd();
+
+        fbui.endFrame();
+        lastBytes = fbui.frameUpdateBytes();
+        lastMsgs = fbui.frameMsgCount();
+
+        if (!running || fbui.closeRequested()) break;
+    }
+
+    fbui.close();
+    osCall(abi.PmCallWindowClose, 0, 0, 0);
+    return 0;
+}
