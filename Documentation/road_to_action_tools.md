@@ -12,7 +12,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 
 This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-794. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
-**Status.** Agreed: AT-709 to AT-790 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), 7 and 7b (31 December 2026), and 8 (1 January 2027) are done. Phase 9, `pbuild` and `action build`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
+**Status.** Agreed: AT-709 to AT-793 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), 7 and 7b (31 December 2026), 8 and 9 (1 January 2027) are done. Phase 10, the `action` compiler in Action, is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
 ---
 
