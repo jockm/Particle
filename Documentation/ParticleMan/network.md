@@ -56,7 +56,7 @@ A session is a window and a set of file handles. Session `1 + core number`: the 
 
 ThinServer belongs to another team, so what ParticleMan needed was written as a proposal for them: [ThinServer Additions for ParticleMan](../Proposals/Completed/ThinServerForParticleMan.md). They built steps 1–8 (ThinServer `8fe939b`, 4 December 2026). At their request, the Particle side then made three further changes in ThinServer:
 
-* **Reliability fixes** (`d45e3e9`): a retried request gets its original reply again; `SESSION_OPEN` starts a new sequence space, so a board that resets isn't taken for a retransmit; reopening a session closes the files it had open.
+* **Reliability fixes** (`d45e3e9`): a retried request gets its original reply again; `SESSION_OPEN` starts a new sequence space, so a board that resets isn't taken for a retransmit; reopening a session closes the files it had open. The kernel asks for a lost file block as a new request, and accepts a late answer to any of its tries.
 * **A network thread** (PM-612): datagrams are answered as they arrive, not once per window frame ([10.5](#105-limits-to-remember)).
 * **Tests** of the error paths, read-only mode, long-name paging, duplicates, and the network thread over loopback.
 
