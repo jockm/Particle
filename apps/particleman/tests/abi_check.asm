@@ -394,6 +394,9 @@
 .if (PmCallFbEvent) ^ (571)
     TRAP    15
 .endif
+.if (PmCallFbExtEvent) ^ (572)
+    TRAP    15
+.endif
 .if (PmFbWait) ^ (4)
     TRAP    15
 .endif
@@ -419,6 +422,33 @@
     TRAP    15
 .endif
 .if (PmFbInputMsg) ^ (103)
+    TRAP    15
+.endif
+.if (PmFbTextMsg) ^ (104)
+    TRAP    15
+.endif
+.if (PmFbA11yBeginMsg) ^ (105)
+    TRAP    15
+.endif
+.if (PmFbA11yNodesMsg) ^ (106)
+    TRAP    15
+.endif
+.if (PmFbA11yCommitMsg) ^ (107)
+    TRAP    15
+.endif
+.if (PmFbA11yClearMsg) ^ (108)
+    TRAP    15
+.endif
+.if (PmFbA11yAnnounceMsg) ^ (109)
+    TRAP    15
+.endif
+.if (PmFbA11yActionMsg) ^ (110)
+    TRAP    15
+.endif
+.if (PmFbOpenRespA11yBytes) ^ (22)
+    TRAP    15
+.endif
+.if (PmFbFlagA11y) ^ (4)
     TRAP    15
 .endif
 .if (PmFbMaxWidth) ^ (1280)

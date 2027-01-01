@@ -74,6 +74,7 @@ const u32 RectHeaderBytes = 16;
 const u32 MaxClipDepth = 16;
 const u32 MaxDirtyRects = 32;
 const u32 EncodingRaw = 0;
+const u32 EncodingRle = 1;
 
 // Built-in 5x7 font cell metrics (at scale = 1)
 pub const u32 FontGlyphW = 5;
@@ -106,12 +107,20 @@ u32 fbFrameNo = 0;
 u32 fbStatsBytes = 0;
 u32 fbStatsMsgs = 0;
 
+// Negotiated accessibility capabilities from FB_OPEN_RESP (when THINS_FB_FLAG_A11Y)
+bool fbA11yOn = false;
+u32 fbA11yMaxNodes = 0;
+u32 fbA11yMaxNameBytes = 0;
+u32 fbA11yMaxDescBytes = 0;
+u32 fbA11yMaxValueBytes = 0;
+u32 fbA11yMaxUpdateHz = 0;
+
 // Reusable packet & local strip rasterizer buffers (zero heap allocation).
 // 16 KiB strip buffer holds up to 8,192 RGB565 pixels (e.g. a 1024x8 text line
 // or 512x16 scaled heading) so strings stream in a few FB_RECT packets instead
 // of hundreds of per-glyph-run FB_FILL round-trips (PM-771).
 const u32 StripBufBytes = 16384;
-u8 openBuf[12];
+u8 openBuf[22];
 u8 msgBuf[1016];
 u8 evBuf[16];
 u8 stripBuf[16384];
@@ -197,7 +206,7 @@ pub u32 open(u32 width, u32 height, u32 format, u32 flags, u32 scale) {
     put16(openBuf, 6, flags);
     put16(openBuf, 8, scale);
     put16(openBuf, 10, 0);
-    (u32 got, u32 err) = osCall(abi.PmCallFbOpen, abi.PmFbOpenBytes, openBuf, abi.PmFbOpenBytes);
+    (u32 got, u32 err) = osCall(abi.PmCallFbOpen, abi.PmFbOpenBytes, openBuf, abi.PmFbOpenRespA11yBytes);
     if (err != 0) return err;
     if (got < abi.PmFbOpenBytes) return abi.DeviceErrFailed;
     u32 rw = get16(openBuf, 0);
@@ -209,6 +218,7 @@ pub u32 open(u32 width, u32 height, u32 format, u32 flags, u32 scale) {
         // Server did not grant what was requested: close it and report error
         sendFb(abi.PmFbCloseMsg, false, msgBuf, 0);
         fbOpen = false;
+        fbA11yOn = false;
         return abi.PmErrBadArgument;
     }
     if (rc == 0 || rc > abi.PmFbMaxChunkBytes) rc = abi.PmFbMaxChunkBytes;
@@ -220,6 +230,21 @@ pub u32 open(u32 width, u32 height, u32 format, u32 flags, u32 scale) {
     fbMaxChunk = rc;
     fbId = rid;
     fbFrameNo = 0;
+    if (got >= abi.PmFbOpenRespA11yBytes) {
+        fbA11yOn = true;
+        fbA11yMaxNodes = get16(openBuf, 12);
+        fbA11yMaxNameBytes = get16(openBuf, 14);
+        fbA11yMaxDescBytes = get16(openBuf, 16);
+        fbA11yMaxValueBytes = get16(openBuf, 18);
+        fbA11yMaxUpdateHz = get16(openBuf, 20);
+    } else {
+        fbA11yOn = false;
+        fbA11yMaxNodes = 0;
+        fbA11yMaxNameBytes = 0;
+        fbA11yMaxDescBytes = 0;
+        fbA11yMaxValueBytes = 0;
+        fbA11yMaxUpdateHz = 0;
+    }
     clipReset();
     dirtyCount = 0;
     dirtyAll = true;
@@ -231,11 +256,17 @@ pub u32 openRgb565(u32 width, u32 height) {
     return open(width, height, FormatRgb565, OpenClear | OpenShowWindow, 0);
 }
 
+// Convenience helper for RGB565 opting in to THINS_CAP_FB_A11Y when present.
+pub u32 openRgb565A11y(u32 width, u32 height) {
+    return open(width, height, FormatRgb565, OpenClear | OpenShowWindow | abi.PmFbFlagA11y, 0);
+}
+
 // Closes the framebuffer on the caller's session.
 pub u32 close() {
     if (!fbOpen) return 0;
     u32 err = sendFb(abi.PmFbCloseMsg, false, msgBuf, 0);
     fbOpen = false;
+    fbA11yOn = false;
     fbWidth = 0;
     fbHeight = 0;
     fbFormat = 0;
@@ -420,16 +451,20 @@ pub u32 fillRect(u32 x, u32 y, u32 w, u32 h, u32 color) {
     return sendFb(abi.PmFbFillMsg, false, msgBuf, 16);
 }
 
-// Sends a single raw FB_RECT chunk (data bytes already placed at msgBuf[16..]).
-u32 sendRectChunk(u32 x, u32 y, u32 w, u32 h, u32 offset, u32 dataLen, bool more) {
+// Sends a single FB_RECT chunk (encoding 0 RAW or 1 RLE; data already at msgBuf[16..]).
+u32 sendRectChunkEnc(u32 x, u32 y, u32 w, u32 h, u32 offset, u32 dataLen, u32 encoding, bool more) {
     put16(msgBuf, 0, x);
     put16(msgBuf, 2, y);
     put16(msgBuf, 4, w);
     put16(msgBuf, 6, h);
     put32(msgBuf, 8, offset);
     put16(msgBuf, 12, dataLen);
-    put16(msgBuf, 14, EncodingRaw);
+    put16(msgBuf, 14, encoding);
     return sendFb(abi.PmFbRectMsg, more, msgBuf, RectHeaderBytes + dataLen);
+}
+
+u32 sendRectChunk(u32 x, u32 y, u32 w, u32 h, u32 offset, u32 dataLen, bool more) {
+    return sendRectChunkEnc(x, y, w, h, offset, dataLen, EncodingRaw, more);
 }
 
 // Blits an RGB565 pixel array at (x, y, w, h), clipped to the active clip
@@ -490,6 +525,67 @@ pub u32 blitRgb565(u32 x, u32 y, u32 w, u32 h, u8 pixels[]) {
         }
     }
     return 0;
+}
+
+// Blits an RGB565 rectangle using RLE (encoding 1, pixel-offset addressed,
+// [count: u16 LE, rgb565: u16 LE] runs) when unclipped and contiguous, falling
+// back to RAW blitRgb565 when clipped or when RLE is larger than RAW.
+pub u32 blitRgb565Auto(u32 x, u32 y, u32 w, u32 h, u8 pixels[]) {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    if (fbFormat != FormatRgb565) return abi.PmErrBadArgument;
+    if (!intersectClip(x, y, w, h)) return 0;
+    u32 totalPx = w * h;
+    u32 need = totalPx * 2;
+    if (pixels.len < need) return abi.PmErrBadArgument;
+    // Use RLE fast path for unclipped rects with at least 64 pixels
+    if (outX == x && outY == y && outW == w && outH == h && totalPx >= 64) {
+        u32 maxData = fbMaxChunk;
+        if (maxData > abi.PmFbMaxChunkBytes) maxData = abi.PmFbMaxChunkBytes;
+        maxData = maxData & 0xFFFC; // whole 4-byte [count, color] runs
+        if (maxData >= 4) {
+            // Quick run-count check: only use RLE if runs * 4 < raw bytes
+            u32 runs = 0;
+            u32 idx = 0;
+            u32 maxRuns = need / 4;
+            while (idx < totalPx && runs < maxRuns) {
+                u32 c0 = pixels[idx * 2] | (pixels[idx * 2 + 1] << 8);
+                u32 run = 1;
+                while (idx + run < totalPx && run < 65535) {
+                    u32 ci = pixels[(idx + run) * 2] | (pixels[(idx + run) * 2 + 1] << 8);
+                    if (ci != c0) break;
+                    run = run + 1;
+                }
+                runs = runs + 1;
+                idx = idx + run;
+            }
+            if (idx == totalPx && runs * 4 < need) {
+                markDirty(x, y, w, h);
+                u32 pxOff = 0;
+                while (pxOff < totalPx) {
+                    u32 chunkStart = pxOff;
+                    u32 outBytes = 0;
+                    while (pxOff < totalPx && outBytes + 4 <= maxData) {
+                        u32 c0 = pixels[pxOff * 2] | (pixels[pxOff * 2 + 1] << 8);
+                        u32 run = 1;
+                        while (pxOff + run < totalPx && run < 65535) {
+                            u32 ci = pixels[(pxOff + run) * 2] | (pixels[(pxOff + run) * 2 + 1] << 8);
+                            if (ci != c0) break;
+                            run = run + 1;
+                        }
+                        put16(msgBuf, RectHeaderBytes + outBytes, run);
+                        put16(msgBuf, RectHeaderBytes + outBytes + 2, c0);
+                        outBytes = outBytes + 4;
+                        pxOff = pxOff + run;
+                    }
+                    bool more = pxOff < totalPx;
+                    u32 err = sendRectChunkEnc(x, y, w, h, chunkStart, outBytes, EncodingRle, more);
+                    if (err != 0) return err;
+                }
+                return 0;
+            }
+        }
+    }
+    return blitRgb565(x, y, w, h, pixels);
 }
 
 pub u32 drawHLine(u32 x, u32 y, u32 len, u32 color) {
@@ -827,8 +923,8 @@ pub u32 drawText(u32 x, u32 y, string text, u32 fg, u32 bg, bool opaqueBg, u32 s
                         }
                     }
                 }
-                // Stream the whole chunk as bounded FB_RECT packets (clipped)
-                u32 err = blitRgb565(cx, y, cw, gh, stripBuf[..totalPx * 2]);
+                // Stream the whole chunk using RLE when smaller than RAW
+                u32 err = blitRgb565Auto(cx, y, cw, gh, stripBuf[..totalPx * 2]);
                 if (err != 0) return err;
                 cx = cx + cw;
             }

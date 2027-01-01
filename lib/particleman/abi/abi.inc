@@ -159,25 +159,35 @@
 .define PmCallFbOpen       0x339    ; Open or reconfigure a framebuffer on the caller's ThinServer session (in-out; native UI phase 2, PM-768): the buffer holds ThinServer's 12-byte FB_OPEN payload (R2 bytes) and receives the 12-byte FB_OPEN_RESP payload. Opens the caller's window first if it has none. R1 = 12; DeviceErrUnsupported without THINS_CAP_FB, DeviceErrHWError without a server, PmErrBadArgument for bad dimensions/format/sizes.
 .define PmCallFb           0x13A    ; Send a framebuffer message on the caller's ThinServer session (out; native UI phase 2, PM-768): R2 bits 7:0 are the message type (0x62 FB_CLOSE, 0x63 FB_RECT, 0x64 FB_FILL, 0x65 FB_PALETTE, 0x66 FB_FLIP), bit 16 (PmFbFlagMore) sets THINS_FLAG_MORE. Payload is at most 1,016 bytes for FB_RECT. R1 = 0; PmErrBadArgument for another type or bad size, DeviceErrNotFound when no framebuffer is open, DeviceErrHWError without a server, DeviceErrFailed if refused.
 .define PmCallFbEvent      0x23B    ; The caller's oldest framebuffer input event (in; native UI phase 2, PM-768): ThinServer's 16-byte FB_INPUT payload. R2: PmFbWait to wait for one (Ctrl-C or a stop ends the wait with PmErrInterrupted). R1 = 16, or 0 when none waits without PmFbWait.
+.define PmCallFbExtEvent   0x23C    ; The caller's oldest extended framebuffer event (in; THINS_CAP_FB_A11Y): a 2-byte message type (0x68 FB_TEXT or 0x6E FB_A11Y_ACTION) followed by the raw ThinServer payload. R1 = bytes written, or 0 when none waits.
 
 ; FbFlags: Constants for PmCallFbOpen, PmCallFb, and PmCallFbEvent (native UI phase 2, PM-768, PM-769).
-.define PmFbWait           4    ; PmCallFbEvent's R2: wait for an event rather than answer at once.
-.define PmFbFlagMore       65536    ; PmCallFb's R2 bit 16: sets THINS_FLAG_MORE on the ThinServer packet header.
-.define PmFbOpenMsg        0x60    ; THINS_MSG_FB_OPEN.
-.define PmFbCloseMsg       0x62    ; THINS_MSG_FB_CLOSE.
-.define PmFbRectMsg        0x63    ; THINS_MSG_FB_RECT.
-.define PmFbFillMsg        0x64    ; THINS_MSG_FB_FILL.
-.define PmFbPaletteMsg     0x65    ; THINS_MSG_FB_PALETTE.
-.define PmFbFlipMsg        0x66    ; THINS_MSG_FB_FLIP.
-.define PmFbInputMsg       0x67    ; THINS_MSG_FB_INPUT.
-.define PmFbMaxWidth       1280    ; ThinServer framebuffer maximum width.
-.define PmFbMaxHeight      1024    ; ThinServer framebuffer maximum height.
-.define PmFbMaxChunkBytes  1000    ; Maximum pixel data bytes in one FB_RECT payload.
-.define PmFbOpenBytes      12    ; Size of FB_OPEN and FB_OPEN_RESP payloads.
-.define PmFbInputBytes     16    ; Size of an FB_INPUT payload.
-.define PmFbFormatRgb565   1    ; RGB565 pixel format (2 bytes per pixel LE).
-.define PmFbFormatRgba8888 2    ; RGBA8888 pixel format (4 bytes per pixel).
-.define PmFbFormatIndexed8 3    ; INDEXED8 pixel format (1 byte per pixel + 256-entry palette).
+.define PmFbWait              4    ; PmCallFbEvent's R2: wait for an event rather than answer at once.
+.define PmFbFlagMore          65536    ; PmCallFb's R2 bit 16: sets THINS_FLAG_MORE on the ThinServer packet header.
+.define PmFbOpenMsg           0x60    ; THINS_MSG_FB_OPEN.
+.define PmFbCloseMsg          0x62    ; THINS_MSG_FB_CLOSE.
+.define PmFbRectMsg           0x63    ; THINS_MSG_FB_RECT.
+.define PmFbFillMsg           0x64    ; THINS_MSG_FB_FILL.
+.define PmFbPaletteMsg        0x65    ; THINS_MSG_FB_PALETTE.
+.define PmFbFlipMsg           0x66    ; THINS_MSG_FB_FLIP.
+.define PmFbInputMsg          0x67    ; THINS_MSG_FB_INPUT.
+.define PmFbTextMsg           0x68    ; THINS_MSG_FB_TEXT.
+.define PmFbA11yBeginMsg      0x69    ; THINS_MSG_FB_A11Y_BEGIN.
+.define PmFbA11yNodesMsg      0x6A    ; THINS_MSG_FB_A11Y_NODES.
+.define PmFbA11yCommitMsg     0x6B    ; THINS_MSG_FB_A11Y_COMMIT.
+.define PmFbA11yClearMsg      0x6C    ; THINS_MSG_FB_A11Y_CLEAR.
+.define PmFbA11yAnnounceMsg   0x6D    ; THINS_MSG_FB_A11Y_ANNOUNCE.
+.define PmFbA11yActionMsg     0x6E    ; THINS_MSG_FB_A11Y_ACTION.
+.define PmFbOpenRespA11yBytes 22    ; Size of FB_OPEN_RESP including trailing a11y caps.
+.define PmFbFlagA11y          4    ; THINS_FB_FLAG_A11Y in FB_OPEN.flags.
+.define PmFbMaxWidth          1280    ; ThinServer framebuffer maximum width.
+.define PmFbMaxHeight         1024    ; ThinServer framebuffer maximum height.
+.define PmFbMaxChunkBytes     1000    ; Maximum pixel data bytes in one FB_RECT payload.
+.define PmFbOpenBytes         12    ; Size of FB_OPEN and FB_OPEN_RESP payloads.
+.define PmFbInputBytes        16    ; Size of an FB_INPUT payload.
+.define PmFbFormatRgb565      1    ; RGB565 pixel format (2 bytes per pixel LE).
+.define PmFbFormatRgba8888    2    ; RGBA8888 pixel format (4 bytes per pixel).
+.define PmFbFormatIndexed8    3    ; INDEXED8 pixel format (1 byte per pixel + 256-entry palette).
 
 ; Spawn: PmCallSpawn's R2 (phase 9, step 5): each end's channel in the caller (4 bits each, the first end lowest), how many ends, and which the child receives on.
 .define PmSpawnEndBits      4    ; Bits of each end's channel: end i is bits 4i+3 to 4i.
