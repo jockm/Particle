@@ -209,6 +209,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `./runtest test-port-action` PASS (23s; 11/11 unit tests on both targets, 19/19 end-to-end programs).
 - **AT 10.9 - Enums, `const`, `sizeof`, and `asm("...")` (1 Jan 2027):** collected enum members and `const` integer globals in Pass 1 for immediate folding, added `sizeof(T)` for scalars and structs, and emitted decoded `asm("...")` statements.
   Key results: `./runtest test-port-action` PASS (24s; 23/23 end-to-end programs).
+- **AT 10.10 - Multi-file compilation and recursion (1 Jan 2027):** updated `apps/action_tools/action/action.act` to merge multiple `.act` input files into one `Program` and added `recursive_fib`, `nested_calls`, and `multi_file` tests.
+  Key results: `./runtest test-port-action` PASS (15s; 26/26 end-to-end programs).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

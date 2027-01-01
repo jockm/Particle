@@ -109,6 +109,48 @@ def main():
                 ok = False
             else:
                 print("  ok  multi_file (R1=42)")
+    # -I include + import "file.act" test
+    inc_dir = os.path.join(work, "inc")
+    os.makedirs(inc_dir, exist_ok=True)
+    with open(os.path.join(inc_dir, "defs.act"), "w", encoding="ascii") as f:
+        f.write("const u32 INC_VAL = 35;\n")
+    imp_main = os.path.join(work, "imp_main.act")
+    imp_asm = os.path.join(work, "imp.asm")
+    imp_bin = os.path.join(work, "imp.bin")
+    with open(imp_main, "w", encoding="ascii") as f:
+        f.write("import \"defs.act\";\nu32 main() { return INC_VAL + 7; }\n")
+    r = run([act_bin, "-I", inc_dir, imp_main, "-o", imp_asm])
+    if r.returncode != 0:
+        print(f"FAIL [import_file]: action compile failed:\n{r.stderr}")
+        ok = False
+    else:
+        r = run([pasm_bin, imp_asm, "-o", imp_bin])
+        r2 = run([psim_bin, imp_bin, "--registers"]) if r.returncode == 0 else r
+        m = re.search(r"\[SIM\] R1 = 0x([0-9A-Fa-f]+)", r2.stdout)
+        if r2.returncode != 0 or not m or int(m.group(1), 16) != 42:
+            print(f"FAIL [import_file]: unexpected result:\n{r2.stdout}{r2.stderr}")
+            ok = False
+        else:
+            print("  ok  import_file (R1=42)")
+    # -D define test
+    def_main = os.path.join(work, "def_main.act")
+    def_asm = os.path.join(work, "def.asm")
+    def_bin = os.path.join(work, "def.bin")
+    with open(def_main, "w", encoding="ascii") as f:
+        f.write("u32 main() { return ANSWER; }\n")
+    r = run([act_bin, "-D", "ANSWER=42", def_main, "-o", def_asm])
+    if r.returncode != 0:
+        print(f"FAIL [define_flag]: action compile failed:\n{r.stderr}")
+        ok = False
+    else:
+        r = run([pasm_bin, def_asm, "-o", def_bin])
+        r2 = run([psim_bin, def_bin, "--registers"]) if r.returncode == 0 else r
+        m = re.search(r"\[SIM\] R1 = 0x([0-9A-Fa-f]+)", r2.stdout)
+        if r2.returncode != 0 or not m or int(m.group(1), 16) != 42:
+            print(f"FAIL [define_flag]: unexpected result:\n{r2.stdout}{r2.stderr}")
+            ok = False
+        else:
+            print("  ok  define_flag (R1=42)")
     return 0 if ok else 1
 
 
