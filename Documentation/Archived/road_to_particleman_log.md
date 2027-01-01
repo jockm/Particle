@@ -193,6 +193,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `compiler-tests`, `llvm-tests`, `lldb-tests`, `bench-action`, and an end-to-end `.dylib` test PASS on the Mac.
 - **AT 10.1 - Action compiler lexer (1 Jan 2027):** ported `errors.dart` and `lexer.dart` to `lib/tools/action` (`errors.act`, `lexer.act`, `lexer_test.act`), hand-written scanner matching `lexer.dart` including `$"..."` interpolation (AT-785), `parseU64Auto`, and `decodeEscapes`.
   Key results: 4/4 tests PASS on both `llvm` and `particle`.
+- **AT 10.2 - Action compiler AST and parser (1 Jan 2027):** added `ast.act`, `parser.act`, and `parser_test.act` in `lib/tools/action` using interfaces and the type switch (AT-716), matching `SPEC.md` §3.1 precedence, statements, and top-level declarations.
+  Key results: 6/6 tests PASS on both `llvm` and `particle`.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
