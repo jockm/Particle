@@ -319,8 +319,9 @@ class ParticleFastPipe extends Module {
     // =========================================================================
     // Pure-FF Scoreboard (1 bit per register; R0 always 0) + Single RF Write Port
     // =========================================================================
-    // Mul/Div are now non-blocking (launch in 1 cycle, complete out-of-order via busyQ!).
-    final d1IsMultiCycle = d1UseKs | d1IsCmpAny | d1IsShiftAny | d1IsMemAny | d1IsTas;
+    // Mul/Div/KS/Shift are ALL non-blocking (launch in 1 cycle, complete out-of-order via busyQ!).
+    // Only dmem / TAS still holds EX Phase 2.
+    final d1IsMultiCycle = d1IsMemAny | d1IsTas;
     final d1IsSerialize = d1IsAnyCtl | d1IsHalt | d1IsXchgAny;
     // Also serialize on `r1` being a multi-cycle op? No: r1 moves into EX while D1 waits only if EX stalls.
     // 1-deep RF1 stage register between D1 and EX (matches RfFlat16's 2-cycle read!).
@@ -366,16 +367,46 @@ class ParticleFastPipe extends Module {
     final divRemQ = Logic(name: 'divRemQ');
     final divPendQ = Logic(name: 'divPendQ');
     final divResQ = Logic(name: 'divResQ', width: 32);
+    // Non-blocking KsSplit32Pipe & ShiftSplit32Pipe state (out-of-order completion via busyQ!).
+    final ksInFlightQ = Logic(name: 'ksInFlightQ');
+    final ksCntQ = Logic(name: 'ksCntQ', width: 2);
+    final ksDstQ = Logic(name: 'ksDstQ', width: 4);
+    final ksIsCmpQ = Logic(name: 'ksIsCmpQ');
+    final ksCmpOpQ = Logic(name: 'ksCmpOpQ', width: 3); // 0=LTU,1=LTS,2=EQ,3=NE,4=LEU,5=LES
+    final ksCmpSDiffQ = Logic(name: 'ksCmpSDiffQ');
+    final ksCmpASignQ = Logic(name: 'ksCmpASignQ');
+    final ksPendQ = Logic(name: 'ksPendQ');
+    final ksResQ = Logic(name: 'ksResQ', width: 32);
+    final shInFlightQ = Logic(name: 'shInFlightQ');
+    final shCntQ = Logic(name: 'shCntQ', width: 2);
+    final shDstQ = Logic(name: 'shDstQ', width: 4);
+    final shPendQ = Logic(name: 'shPendQ');
+    final shResQ = Logic(name: 'shResQ', width: 32);
 
     final exHold = exPhaseQ.eq(Const(2, width: 2)) |
         (exPhaseQ.eq(Const(1, width: 2)) & exIsMultiQ);
     final serInFlight = (r1ValidQ & r1IsSerQ) | (exPhaseQ.gt(Const(0, width: 2)) & exIsSerQ);
     final r1ReadyToAdvance = r1ValidQ & ~exHold;
+    final d1NeedsKs = d1UseKs | d1IsCmpAny | d1IsMemModPtr;
+    final r1IsMulQ = Logic(name: 'r1IsMulQ');
+    final r1IsDivQ = Logic(name: 'r1IsDivQ');
+    final r1NeedsKsQ = Logic(name: 'r1NeedsKsQ');
+    final r1IsShiftQ = Logic(name: 'r1IsShiftQ');
+    final exIsMulQ = Logic(name: 'exIsMulQ');
+    final exIsDivQ = Logic(name: 'exIsDivQ');
+    final exNeedsKsQ = Logic(name: 'exNeedsKsQ');
+    final exIsShiftQ = Logic(name: 'exIsShiftQ');
+    final exP1 = exPhaseQ.eq(Const(1, width: 2));
+    final allUnitsIdle = ~busyQ.or() & ~r1ValidQ & ~exBusyQ &
+        ~mulInFlightQ & ~mulPendQ & ~divInFlightQ & ~divPendQ &
+        ~ksInFlightQ & ~ksPendQ & ~shInFlightQ & ~shPendQ;
     final d1SrcHazard = (d1ReadsA & busyAt(d1SrcA)) | (d1ReadsB & busyAt(d1SrcB)) |
         (d1WritesRd & busyAt(d1Dst)) |
-        (d1IsMulAny & (mulInFlightQ | mulPendQ)) |
-        (d1IsDivAny & (divInFlightQ | divPendQ)) |
-        (d1IsXchgAny & (busyQ.or() | r1ValidQ | exBusyQ | mulInFlightQ | divInFlightQ));
+        (d1IsMulAny & (mulInFlightQ | mulPendQ | (r1ValidQ & r1IsMulQ) | (exP1 & exIsMulQ))) |
+        (d1IsDivAny & (divInFlightQ | divPendQ | (r1ValidQ & r1IsDivQ) | (exP1 & exIsDivQ))) |
+        (d1NeedsKs & (ksInFlightQ | ksPendQ | (r1ValidQ & r1NeedsKsQ) | (exP1 & exNeedsKsQ))) |
+        (d1IsShiftAny & (shInFlightQ | shPendQ | (r1ValidQ & r1IsShiftQ) | (exP1 & exIsShiftQ))) |
+        ((d1IsXchgAny | d1IsHalt) & ~allUnitsIdle);
     // True overlapped D1 -> RF1 -> EX issue!
     final d1CanIssue = d1IsReady & ~d1SrcHazard & ~serInFlight &
         ~(r1ValidQ & exHold) & ~exHold & ~redirectEn & ~haltedQ;
@@ -933,13 +964,38 @@ class ParticleFastPipe extends Module {
     final setBusyMask = mux<Logic>(d1CanIssue & d1WritesRd, oneHotBit(d1Dst), Const(0, width: 16)) |
         mux<Logic>(d1CanIssue & d1IsMemModPtr, oneHotBit(mux<Logic>(d1IsMemSt, d1Rr, d1Rl)), Const(0, width: 16));
     final clrBusyMask = mux<Logic>(wbEnQ, oneHotBit(wbAddrQ), Const(0, width: 16));
-    // Track whether EX is driving wbEnQ this cycle (so pending mul/div take idle WB slots cleanly).
+    // Track whether EX is driving wbEnQ this cycle (so pending mul/div/ks/sh take idle WB slots cleanly).
     final exWbThisCycle = (exPhaseQ.eq(Const(1, width: 2)) & ~isHalt & ~(isXchg | isXchgAll | isXchgMost) &
             ~(isUseKs | isCmpAny | isMulAny | isDivAny | isShiftAny | isMemAny | isTas) & exWritesQ) |
         (exPhaseQ.eq(Const(2, width: 2)) & (memPtrWbQ |
             (memWaitQ & ~isMemModPtr & memIssuedQ & (isMemSt | dValid) & (isMemLd | isTas)) |
-            (memWaitQ & isMemModPtr & memKsCntQ.eq(Const(3, width: 2)) & memIssuedQ & (isMemSt | dValid) & (isMemLd | isTas)) |
-            (~isMulAny & ~isDivAny & ~memWaitQ & exWaitCntQ.eq(Const(2, width: 2)))));
+            (memWaitQ & isMemModPtr & memKsCntQ.eq(Const(3, width: 2)) & memIssuedQ & (isMemSt | dValid) & (isMemLd | isTas))));
+    // Registered compare result for non-blocking KsSplit32Pipe.
+    final ksCmpLtu = ~ks.carry;
+    final ksCmpLts = mux<Logic>(ksCmpSDiffQ, ksCmpASignQ, ksCmpLtu);
+    final ksCmpOut = mux<Logic>(
+      ksCmpOpQ.eq(Const(2, width: 3)),
+      ks.zero,
+      mux<Logic>(
+        ksCmpOpQ.eq(Const(3, width: 3)),
+        ~ks.zero,
+        mux<Logic>(
+          ksCmpOpQ.eq(Const(4, width: 3)),
+          ksCmpLtu | ks.zero,
+          mux<Logic>(
+            ksCmpOpQ.eq(Const(5, width: 3)),
+            ksCmpLts | ks.zero,
+            mux<Logic>(ksCmpOpQ.eq(Const(1, width: 3)), ksCmpLts, ksCmpLtu),
+          ),
+        ),
+      ),
+    );
+    Logic cmpOpEnc = Const(0, width: 3);
+    cmpOpEnc = mux<Logic>(isSslt | isSsltI4 | isSsltNegI4 | isSsltR14I8 | isSsltR14NegI8, Const(1, width: 3), cmpOpEnc);
+    cmpOpEnc = mux<Logic>(isSeq, Const(2, width: 3), cmpOpEnc);
+    cmpOpEnc = mux<Logic>(isSne, Const(3, width: 3), cmpOpEnc);
+    cmpOpEnc = mux<Logic>(isSle, Const(4, width: 3), cmpOpEnc);
+    cmpOpEnc = mux<Logic>(isSsle, Const(5, width: 3), cmpOpEnc);
 
     // =========================================================================
     // Sequential Pipeline State
@@ -979,8 +1035,16 @@ class ParticleFastPipe extends Module {
       r1IsTwoWordQ: Const(0),
       r1IsMultiQ: Const(0),
       r1IsSerQ: Const(0),
+      r1IsMulQ: Const(0),
+      r1IsDivQ: Const(0),
+      r1NeedsKsQ: Const(0),
+      r1IsShiftQ: Const(0),
       exIsMultiQ: Const(0),
       exIsSerQ: Const(0),
+      exIsMulQ: Const(0),
+      exIsDivQ: Const(0),
+      exNeedsKsQ: Const(0),
+      exIsShiftQ: Const(0),
       exOpQ: Const(0, width: 8),
       exPcQ: Const(0, width: pcWidth),
       exRrQ: Const(0, width: 4),
@@ -1017,6 +1081,20 @@ class ParticleFastPipe extends Module {
       divRemQ: Const(0),
       divPendQ: Const(0),
       divResQ: Const(0, width: 32),
+      ksInFlightQ: Const(0),
+      ksCntQ: Const(0, width: 2),
+      ksDstQ: Const(0, width: 4),
+      ksIsCmpQ: Const(0),
+      ksCmpOpQ: Const(0, width: 3),
+      ksCmpSDiffQ: Const(0),
+      ksCmpASignQ: Const(0),
+      ksPendQ: Const(0),
+      ksResQ: Const(0, width: 32),
+      shInFlightQ: Const(0),
+      shCntQ: Const(0, width: 2),
+      shDstQ: Const(0, width: 4),
+      shPendQ: Const(0),
+      shResQ: Const(0, width: 32),
       dmemReQ: Const(0),
       dmemWeQ: Const(0),
       dmemAddrQ: Const(0, width: dmemAddrWidth),
@@ -1121,13 +1199,17 @@ class ParticleFastPipe extends Module {
         r1IsTwoWordQ < isTwoWordOpCode(d1Op),
         r1IsMultiQ < d1IsMultiCycle,
         r1IsSerQ < d1IsSerialize,
+        r1IsMulQ < d1IsMulAny,
+        r1IsDivQ < d1IsDivAny,
+        r1NeedsKsQ < d1NeedsKs,
+        r1IsShiftQ < d1IsShiftAny,
       ], orElse: [
         If(r1ReadyToAdvance, then: [
           r1ValidQ < Const(0),
         ]),
       ]),
 
-      // Capture non-blocking mul/div completions & commit on any idle WB slot!
+      // Capture non-blocking mul/div/ks/sh completions & commit on any idle WB slot!
       If(mulInFlightQ & mul.done, then: [
         mulInFlightQ < Const(0),
         mulPendQ < Const(1),
@@ -1138,17 +1220,51 @@ class ParticleFastPipe extends Module {
         divPendQ < Const(1),
         divResQ < mux<Logic>(divRemQ, div.remainder, div.quotient),
       ]),
-      If(~exWbThisCycle & mulPendQ, then: [
+      If(ksInFlightQ, then: [
+        If(ksCntQ.eq(Const(2, width: 2)), then: [
+          ksInFlightQ < Const(0),
+          ksPendQ < Const(1),
+          ksResQ < mux<Logic>(ksIsCmpQ, ksCmpOut.zeroExtend(32), ks.sum),
+          ksCntQ < Const(0, width: 2),
+        ], orElse: [
+          ksCntQ < ksCntQ + Const(1, width: 2),
+        ]),
+      ]),
+      If(shInFlightQ, then: [
+        If(shCntQ.eq(Const(2, width: 2)), then: [
+          shInFlightQ < Const(0),
+          shPendQ < Const(1),
+          shResQ < sh.result,
+          shCntQ < Const(0, width: 2),
+        ], orElse: [
+          shCntQ < shCntQ + Const(1, width: 2),
+        ]),
+      ]),
+      If(~exWbThisCycle & ksPendQ, then: [
         wbEnQ < Const(1),
-        wbAddrQ < mulDstQ,
-        wbDataQ < mulResQ,
-        mulPendQ < Const(0),
+        wbAddrQ < ksDstQ,
+        wbDataQ < ksResQ,
+        ksPendQ < Const(0),
       ], orElse: [
-        If(~exWbThisCycle & divPendQ, then: [
+        If(~exWbThisCycle & shPendQ, then: [
           wbEnQ < Const(1),
-          wbAddrQ < divDstQ,
-          wbDataQ < divResQ,
-          divPendQ < Const(0),
+          wbAddrQ < shDstQ,
+          wbDataQ < shResQ,
+          shPendQ < Const(0),
+        ], orElse: [
+          If(~exWbThisCycle & mulPendQ, then: [
+            wbEnQ < Const(1),
+            wbAddrQ < mulDstQ,
+            wbDataQ < mulResQ,
+            mulPendQ < Const(0),
+          ], orElse: [
+            If(~exWbThisCycle & divPendQ, then: [
+              wbEnQ < Const(1),
+              wbAddrQ < divDstQ,
+              wbDataQ < divResQ,
+              divPendQ < Const(0),
+            ]),
+          ]),
         ]),
       ]),
 
@@ -1173,7 +1289,7 @@ class ParticleFastPipe extends Module {
             exPhaseQ < Const(0, width: 2),
             exBusyQ < Const(0),
           ], orElse: [
-            If(isMulAny | isDivAny, then: [
+            If(isMulAny | isDivAny | isUseKs | isCmpAny | isShiftAny, then: [
               // Non-blocking launch! busyQ[exDstQ] stays set until completion WB.
               If(isMulAny, then: [
                 mulStartQ < Const(1),
@@ -1183,32 +1299,51 @@ class ParticleFastPipe extends Module {
                 mulInFlightQ < Const(1),
                 mulDstQ < exDstQ,
               ], orElse: [
-                divStartQ < Const(1),
-                divAQ < curB,
-                divBQ < mux<Logic>(isDivImm4, mux<Logic>(isDivSigned, rlQ.signExtend(32), imm4Z), curA),
-                divSignedQ < isDivSigned,
-                divInFlightQ < Const(1),
-                divDstQ < exDstQ,
-                divRemQ < isDivRem,
+                If(isDivAny, then: [
+                  divStartQ < Const(1),
+                  divAQ < curB,
+                  divBQ < mux<Logic>(isDivImm4, mux<Logic>(isDivSigned, rlQ.signExtend(32), imm4Z), curA),
+                  divSignedQ < isDivSigned,
+                  divInFlightQ < Const(1),
+                  divDstQ < exDstQ,
+                  divRemQ < isDivRem,
+                ], orElse: [
+                  If(isShiftAny, then: [
+                    shStartQ < Const(1),
+                    shOpQ < shiftOpVal,
+                    shamtQ < shiftAmtVal,
+                    shDataQ < shiftDataVal,
+                    shInFlightQ < Const(1),
+                    shCntQ < Const(0, width: 2),
+                    shDstQ < exDstQ,
+                  ], orElse: [
+                    ksAQ < aluA,
+                    ksBQ < aluB,
+                    ksCinQ < useSub,
+                    ksInFlightQ < Const(1),
+                    ksCntQ < Const(0, width: 2),
+                    ksDstQ < exDstQ,
+                    ksIsCmpQ < isCmpAny,
+                    ksCmpOpQ < cmpOpEnc,
+                    ksCmpSDiffQ < cmpSignedDiff,
+                    ksCmpASignQ < cmpAVal[31],
+                  ]),
+                ]),
               ]),
               retireQ < Const(1),
               lastPcQ < exPcQ + Const(2, width: pcWidth),
               exPhaseQ < Const(0, width: 2),
               exBusyQ < Const(0),
             ], orElse: [
-            If(isUseKs | isCmpAny | isShiftAny | isMemAny | isTas, then: [
-              // Multi-cycle path.
-              ksAQ < mux<Logic>(isMemModPtr, memBase, aluA),
-              ksBQ < mux<Logic>(isMemModPtr, memStepB, aluB),
-              ksCinQ < mux<Logic>(isMemModPtr, isMemDec, useSub),
-              shStartQ < isShiftAny,
-              shOpQ < shiftOpVal,
-              shamtQ < shiftAmtVal,
-              shDataQ < shiftDataVal,
-              memWaitQ < (isMemAny | isTas),
+            If(isMemAny | isTas, then: [
+              // Memory path (pre/post inc/dec reuses KsSplit32Pipe).
+              ksAQ < memBase,
+              ksBQ < memStepB,
+              ksCinQ < isMemDec,
+              memWaitQ < Const(1),
               memKsCntQ < Const(0, width: 2),
-              memIssuedQ < ((isMemAny | isTas) & ~isMemModPtr),
-              If((isMemAny | isTas) & ~isMemModPtr, then: [
+              memIssuedQ < ~isMemModPtr,
+              If(~isMemModPtr, then: [
                 dmemAddrQ < memBase.getRange(2, 2 + dmemAddrWidth),
                 memByteOffQ < memBase.getRange(0, 2),
                 dmemReQ < (isMemLd | isTas),
@@ -1389,6 +1524,10 @@ class ParticleFastPipe extends Module {
         exIsTwoWordQ < r1IsTwoWordQ,
         exIsMultiQ < r1IsMultiQ,
         exIsSerQ < r1IsSerQ,
+        exIsMulQ < r1IsMulQ,
+        exIsDivQ < r1IsDivQ,
+        exNeedsKsQ < r1NeedsKsQ,
+        exIsShiftQ < r1IsShiftQ,
         exPhaseQ < Const(1, width: 2),
         exBusyQ < Const(1),
       ]),
