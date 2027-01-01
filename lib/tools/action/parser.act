@@ -670,8 +670,9 @@ void Parser.skipArrayBounds() {
         if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
         return (VerifyStmt.create(loc: {line: this.curLine(), col: this.curCol()}, cond: cond, message: msg), this.expect(";"));
     }
-    // Local variable declaration
-    if (this.isText(0, "const") || this.isText(0, "volatile") || isTypeStart(this)) {
+    // Local variable declaration (scalar, ref, channel, or user-defined type)
+    bool userTypeVar = this.isKind(0, TokenKind.IDENT) && this.isKind(1, TokenKind.IDENT);
+    if (this.isText(0, "const") || this.isText(0, "volatile") || isTypeStart(this) || userTypeVar) {
         bool isVol = false;
         bool isConst = false;
         if (this.isText(0, "volatile")) { isVol = true; _ = this.advance(); }
@@ -685,10 +686,21 @@ void Parser.skipArrayBounds() {
         }
         string name[] = strings.copy(nt.val, 0, nt.val.len);
         _ = this.advance();
+        u32 arrLen = 0;
+        if (this.isText(0, "[") && this.isKind(1, TokenKind.INT)) {
+            _ = this.advance();
+            Token lt = this.cur();
+            if (lt.exists() && lt.val.exists()) {
+                (u64 mag, _, Err pe) = parseU64Auto(lt.val, this.diag);
+                if (pe.ok()) arrLen = u32(mag);
+            }
+            _ = this.advance();
+            _ = this.expect("]");
+        }
         this.skipArrayBounds();
         bool isRef = ty.isRef;
         VarDeclStmt node = VarDeclStmt.create(
-            loc: {line: this.curLine(), col: this.curCol()}, isConst: isConst, isVolatile: isVol, isRef: isRef, ty: ty, name: name
+            loc: {line: this.curLine(), col: this.curCol()}, isConst: isConst, isVolatile: isVol, isRef: isRef, ty: ty, name: name, arrayLen: arrLen
         );
         if (this.isText(0, "=")) {
             _ = this.advance();

@@ -203,6 +203,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `./runtest test-port-action` PASS (21s; 11/11 unit tests on both targets, 7/7 end-to-end programs).
 - **AT 10.6 - `switch`, compound assignment, and global initializers (1 Jan 2027):** added `switch`/`case`/`default` (implicit break, stacked labels), compound assignments (`+=`..`>>=`), and constant integer global initializers to `lib/tools/action/codegen_particle.act`.
   Key results: `./runtest test-port-action` PASS (23s; 11/11 end-to-end programs).
+- **AT 10.7 - `defer` and character literals (1 Jan 2027):** added block-scoped LIFO `defer` (running on block exit and `return`, preserving `R1`) and `CharLitExpr` codegen using `decodeEscapes`.
+  Key results: `./runtest test-port-action` PASS (10s; 15/15 end-to-end programs).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

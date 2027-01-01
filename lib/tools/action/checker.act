@@ -273,6 +273,29 @@ bool isCompatible(string expected, string actual) {
             if (cast.tyName.exists()) return (strings.copy(cast.tyName, 0, cast.tyName.len), Err.none);
             return (strings.copy("u32", 0, 3), Err.none);
         }
+        case IndexExpr ix: {
+            if (ix.index.exists()) {
+                (string it[], Err ie) = this.checkExpr(ix.index);
+                bool ok = isIntTypeName(it);
+                it.destroy();
+                if (ie.failed()) return (strings.copy("u32", 0, 3), ie);
+                if (!ok) return (strings.copy("u32", 0, 3), this.fail(ix.loc, "array index must be an integer"));
+            }
+            if (ix.base.exists()) {
+                (string bt[], Err be) = this.checkExpr(ix.base);
+                if (be.failed()) return (bt, be);
+                return (bt, Err.none);
+            }
+            return (strings.copy("u32", 0, 3), Err.none);
+        }
+        case FieldExpr fe: {
+            if (fe.base.exists()) {
+                (string bt[], Err be) = this.checkExpr(fe.base);
+                bt.destroy();
+                if (be.failed()) return (strings.copy("u32", 0, 3), be);
+            }
+            return (strings.copy("u32", 0, 3), Err.none);
+        }
         case SizeofExpr: return (strings.copy("u32", 0, 3), Err.none);
         default: return (strings.copy("u32", 0, 3), Err.none);
     }

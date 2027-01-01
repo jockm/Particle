@@ -10,14 +10,41 @@ import "github.com/jockm/Particle/lib/std/strings";
 
 type LocalSlot {
     string name[];
+    string typeName[];
     s32 offset;
+    u32 arrayLen;
 }
 
 void LocalSlot.destroy() {
     if (this.name.exists()) this.name.destroy();
+    if (this.typeName.exists()) this.typeName.destroy();
 }
 
 type LocalSlotList = [T = LocalSlot] collections.List;
+
+type FieldOffset {
+    string structName[];
+    string fieldName[];
+    u32 offset;
+}
+
+void FieldOffset.destroy() {
+    if (this.structName.exists()) this.structName.destroy();
+    if (this.fieldName.exists()) this.fieldName.destroy();
+}
+
+type FieldOffsetList = [T = FieldOffset] collections.List;
+
+type StructSize {
+    string name[];
+    u32 bytes;
+}
+
+void StructSize.destroy() {
+    if (this.name.exists()) this.name.destroy();
+}
+
+type StructSizeList = [T = StructSize] collections.List;
 
 type LoopLabels {
     u32 breakLbl;
@@ -39,9 +66,12 @@ type CodeGen {
     ref LocalSlotList locals;
     ref LoopLabelList loops;
     ref DeferList defers;
+    ref FieldOffsetList fields;
+    ref StructSizeList structs;
     u32 blockDepth;
     s32 nextLocal;
     u32 labelCount;
+    u32 strCount;
     string curFunc[];
     u32 stackTop;
     ref Diagnostics diag;
@@ -51,9 +81,12 @@ void CodeGen.start(Diagnostics diag) {
     this.locals = LocalSlotList.create();
     this.loops = LoopLabelList.create();
     this.defers = DeferList.create();
+    this.fields = FieldOffsetList.create();
+    this.structs = StructSizeList.create();
     this.blockDepth = 0;
     this.nextLocal = -4;
     this.labelCount = 0;
+    this.strCount = 0;
     this.curFunc = strings.copy("", 0, 0);
     this.stackTop = 0x00010000;
     this.diag = diag;
@@ -65,7 +98,30 @@ void CodeGen.destroy() {
     if (this.locals.exists()) this.locals.destroy();
     if (this.loops.exists()) this.loops.destroy();
     if (this.defers.exists()) this.defers.destroy();
+    if (this.fields.exists()) this.fields.destroy();
+    if (this.structs.exists()) this.structs.destroy();
     if (this.curFunc.exists()) this.curFunc.destroy();
+}
+
+u32 CodeGen.structBytes(string name) {
+    if (!this.structs.exists()) return 4;
+    for (u32 i : 0..this.structs.count) {
+        StructSize ss = this.structs.get(i);
+        if (ss.exists() && ss.name.exists() && ss.name.equals(name)) return ss.bytes;
+    }
+    return 4;
+}
+
+(u32, bool) CodeGen.fieldOffset(string structName, string fieldName) {
+    if (!this.fields.exists()) return (0, false);
+    for (u32 i : 0..this.fields.count) {
+        FieldOffset fo = this.fields.get(i);
+        if (fo.exists() && fo.structName.exists() && fo.fieldName.exists() &&
+            fo.structName.equals(structName) && fo.fieldName.equals(fieldName)) {
+            return (fo.offset, true);
+        }
+    }
+    return (0, false);
 }
 
 u32 CodeGen.newLabel() {
@@ -85,24 +141,45 @@ void CodeGen.emitLabel(string label) {
     this.out.put(":\n");
 }
 
-s32 CodeGen.addLocal(string name) {
+s32 CodeGen.addLocalTyped(string name, string typeName, u32 arrayLen) {
+    u32 elemBytes = this.structBytes(typeName);
+    u32 totalBytes = elemBytes;
+    if (arrayLen > 0) totalBytes = elemBytes * arrayLen;
+    if (totalBytes == 0) totalBytes = 4;
+    this.nextLocal -= s32(totalBytes - 4);
     s32 off = this.nextLocal;
     this.nextLocal -= 4;
     if (!this.locals.exists()) this.locals = LocalSlotList.create();
-    this.locals.add(LocalSlot.create(name: strings.copy(name, 0, name.len), offset: off));
+    this.locals.add(LocalSlot.create(
+        name: strings.copy(name, 0, name.len),
+        typeName: strings.copy(typeName, 0, typeName.len),
+        offset: off,
+        arrayLen: arrayLen
+    ));
     return off;
 }
 
-(s32, bool) CodeGen.findLocal(string name) {
-    if (!this.locals.exists()) return (0, false);
+s32 CodeGen.addLocal(string name) {
+    return this.addLocalTyped(name, "u32", 0);
+}
+
+(LocalSlot, bool) CodeGen.findLocalSlot(string name) {
+    ref LocalSlot empty;
+    if (!this.locals.exists()) return (empty, false);
     u32 i = this.locals.count;
     while (i > 0) {
         i--;
         LocalSlot slot = this.locals.get(i);
         if (slot.exists() && slot.name.exists() && slot.name.equals(name)) {
-            return (slot.offset, true);
+            return (slot, true);
         }
     }
+    return (empty, false);
+}
+
+(s32, bool) CodeGen.findLocal(string name) {
+    (LocalSlot slot, bool found) = this.findLocalSlot(name);
+    if (found && slot.exists()) return (slot.offset, true);
     return (0, false);
 }
 
@@ -186,6 +263,62 @@ Err CodeGen.genExpr(Expr e) {
             u32 v = u32(mag);
             if (neg) v = 0 - v;
             this.emitLoadInt(v, "R1");
+            return Err.none;
+        }
+        case StringLitExpr sl: {
+            u32 sid = this.strCount;
+            this.strCount++;
+            string raw[1024] = "\"\"";
+            if (sl.raw.exists()) raw = sl.raw;
+            this.data.put($"s_{sid}:\n    .asciz {raw}\n");
+            string l1[] = $"LOAD32  R1, s_{sid}";
+            this.emit(l1);
+            l1.destroy();
+            return Err.none;
+        }
+        case IndexExpr ix: {
+            if (!ix.base.exists() || !ix.index.exists()) return Err.none;
+            if (ix.base.kind == IdentExpr) {
+                IdentExpr id = ix.base.as(IdentExpr);
+                if (id.name.exists()) {
+                    (s32 off, bool isLocal) = this.findLocal(id.name);
+                    if (isLocal) {
+                        Err ie = this.genExpr(ix.index);
+                        if (ie.failed()) return ie;
+                        this.emit("ADD     R1, R1");
+                        this.emit("ADD     R1, R1");
+                        this.emitLocalAddr(off);
+                        this.emit("ADD     R13, R1");
+                        this.emit("LD32    R1, (R13)");
+                        return Err.none;
+                    }
+                }
+            }
+            this.emitCopy("R1", "R0");
+            return Err.none;
+        }
+        case FieldExpr fe: {
+            if (!fe.base.exists() || !fe.field.exists()) return Err.none;
+            if (fe.base.kind == IdentExpr) {
+                IdentExpr id = fe.base.as(IdentExpr);
+                if (id.name.exists()) {
+                    (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+                    if (found && slot.exists()) {
+                        if (fe.field.equals("len") && slot.arrayLen > 0) {
+                            this.emitLoadInt(slot.arrayLen, "R1");
+                            return Err.none;
+                        }
+                        if (slot.typeName.exists()) {
+                            (u32 foff, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
+                            if (hasField) {
+                                this.emitLoadLocal(slot.offset + s32(foff), "R1");
+                                return Err.none;
+                            }
+                        }
+                    }
+                }
+            }
+            this.emitCopy("R1", "R0");
             return Err.none;
         }
         case CharLitExpr ch: {
@@ -399,6 +532,43 @@ Err CodeGen.genExpr(Expr e) {
             }
             Err ve = this.genExpr(a.value);
             if (ve.failed()) return ve;
+            if (a.target.kind == IndexExpr) {
+                IndexExpr ix = a.target.as(IndexExpr);
+                if (ix.base.exists() && ix.index.exists() && ix.base.kind == IdentExpr) {
+                    IdentExpr id = ix.base.as(IdentExpr);
+                    if (id.name.exists()) {
+                        (s32 off, bool isLocal) = this.findLocal(id.name);
+                        if (isLocal) {
+                            this.emit("PUSH32  R1");
+                            Err ie = this.genExpr(ix.index);
+                            if (ie.failed()) return ie;
+                            this.emit("ADD     R1, R1");
+                            this.emit("ADD     R1, R1");
+                            this.emitLocalAddr(off);
+                            this.emit("ADD     R13, R1");
+                            this.emit("POP32   R1");
+                            this.emit("ST32    (R13), R1");
+                            return Err.none;
+                        }
+                    }
+                }
+            }
+            if (a.target.kind == FieldExpr) {
+                FieldExpr fe = a.target.as(FieldExpr);
+                if (fe.base.exists() && fe.field.exists() && fe.base.kind == IdentExpr) {
+                    IdentExpr id = fe.base.as(IdentExpr);
+                    if (id.name.exists()) {
+                        (LocalSlot slot, bool found) = this.findLocalSlot(id.name);
+                        if (found && slot.exists() && slot.typeName.exists()) {
+                            (u32 foff, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
+                            if (hasField) {
+                                this.emitStoreLocal(slot.offset + s32(foff), "R1");
+                                return Err.none;
+                            }
+                        }
+                    }
+                }
+            }
             if (a.target.kind == IdentExpr) {
                 IdentExpr id = a.target.as(IdentExpr);
                 if (id.name.exists()) {
@@ -526,12 +696,14 @@ Err CodeGen.genStmt(Stmt s) {
         }
         case VarDeclStmt vd: {
             if (vd.name.exists()) {
-                s32 off = this.addLocal(vd.name);
+                string tname[64] = "u32";
+                if (vd.ty.exists() && vd.ty.name.exists()) tname = vd.ty.name;
+                s32 off = this.addLocalTyped(vd.name, tname, vd.arrayLen);
                 if (vd.init.exists()) {
                     Err ie = this.genExpr(vd.init);
                     if (ie.failed()) return ie;
                     this.emitStoreLocal(off, "R1");
-                } else {
+                } else if (vd.arrayLen == 0) {
                     this.emitStoreLocal(off, "R0");
                 }
             }
@@ -809,7 +981,14 @@ void CodeGen.countLocals(Stmt s, u32 countRef[]) {
                 }
             }
         }
-        case VarDeclStmt: countRef[0]++;
+        case VarDeclStmt vd: {
+            string tname[64] = "u32";
+            if (vd.ty.exists() && vd.ty.name.exists()) tname = vd.ty.name;
+            u32 elemWords = this.structBytes(tname) / 4;
+            if (elemWords == 0) elemWords = 1;
+            if (vd.arrayLen > 0) countRef[0] += elemWords * vd.arrayLen;
+            else countRef[0] += elemWords;
+        }
         case IfStmt ifs: {
             if (ifs.thenBody.exists()) this.countLocals(ifs.thenBody, countRef);
             if (ifs.elseBody.exists()) this.countLocals(ifs.elseBody, countRef);
@@ -887,6 +1066,31 @@ pub (string[], Err) generateParticle(Program prog, Diagnostics diag) {
     cg.emit("RJUMP   fn_main, R14");
     cg.emit("TRAP    0");
     cg.out.put("\n");
+
+    // Pass 1: collect struct layouts (4 bytes per field)
+    if (prog.decls.exists()) {
+        for (u32 i : 0..prog.decls.count) {
+            Decl d = prog.decls.get(i);
+            if (!d.exists() || d.kind != TypeDecl) continue;
+            TypeDecl td = d.as(TypeDecl);
+            if (!td.name.exists()) continue;
+            u32 off = 0;
+            if (td.fields.exists()) {
+                for (u32 fi : 0..td.fields.count) {
+                    FieldDecl fd = td.fields.get(fi);
+                    if (!fd.exists() || !fd.name.exists() || fd.isConst) continue;
+                    cg.fields.add(FieldOffset.create(
+                        structName: strings.copy(td.name, 0, td.name.len),
+                        fieldName: strings.copy(fd.name, 0, fd.name.len),
+                        offset: off
+                    ));
+                    off += 4;
+                }
+            }
+            if (off == 0) off = 4;
+            cg.structs.add(StructSize.create(name: strings.copy(td.name, 0, td.name.len), bytes: off));
+        }
+    }
 
     if (prog.decls.exists()) {
         for (u32 i : 0..prog.decls.count) {
