@@ -3725,12 +3725,9 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             reply(core, head, 0, abi.PmErrBadArgument, 0);
             return;
         }
-        for (u32 i : 0..abi.PmFbOpenBytes) {
-            echoBuf[i] = reqByte(i);
-        }
-        u32 fbW = echoBuf[0] | (echoBuf[1] << 8);
-        u32 fbH = echoBuf[2] | (echoBuf[3] << 8);
-        u32 fbFmt = echoBuf[4] | (echoBuf[5] << 8);
+        u32 fbW = reqByte(0) | (reqByte(1) << 8);
+        u32 fbH = reqByte(2) | (reqByte(3) << 8);
+        u32 fbFmt = reqByte(4) | (reqByte(5) << 8);
         if (fbW == 0 || fbH == 0 || fbW > abi.PmFbMaxWidth || fbH > abi.PmFbMaxHeight ||
             fbFmt < abi.PmFbFormatRgb565 || fbFmt > abi.PmFbFormatIndexed8) {
             reply(core, head, 0, abi.PmErrBadArgument, 0);
@@ -3752,6 +3749,10 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
                 reply(core, head, 0, werr, 0);
                 return;
             }
+        }
+        // Copy after openWindowNamed, which reuses echoBuf for the window title
+        for (u32 i : 0..abi.PmFbOpenBytes) {
+            echoBuf[i] = reqByte(i);
         }
         (u32 got, u32 ferr) = thinsrv.windowFbOpen(core + 1, echoBuf[..abi.PmFbOpenBytes], replyBytes[..abi.PmFbOpenBytes]);
         reply(core, head, got, ferr, got);
