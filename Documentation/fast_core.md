@@ -203,6 +203,12 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
   * `FBRA`/`BBRA`/`RJUMP`/`disp16`/`LEA` use `PC +/- offset`; `JTBL` uses `PC + 2 + offset`; reg-cond branches use `rf.rDataA << 1` and test `rf.rDataB`.
 * **CPUINFO** exposes `clockKhz`, `counts`, `caps0`, and configurable `tcmBytes`.
 
+### Full-ISA `psim`-Verified ORFS Post-P&R r2: `ParticleFastTile_x2_y3` (`d4w64psim2`, IHP SG13G2 130 nm, `CLOCK_PERIOD=1.43`, **0 DRC!**)
+* **fmax: `544.48 MHz` (`1.84 ns`, `+53.2 MHz` vs `d4w64psim`, `+67.2%` vs `ParticleDeepCore` `325.59 MHz`, `1.83×` vs `ParticleGhzCore` `297.24 MHz`)**, WNS **`−0.41 ns`**, TNS **`−442.72 ns`**, `sram_clk` MET (`period_min = 0.00`).
+* **Area: `1,387,520 µm²` (64%, `158,772` cells)**, **Power: `528 mW`** (`446 mW` int, `81.3 mW` sw, `0.057 mW` leak), **0 DRC violations!**
+* **Cleared `pcQ[4] -> pcPlus2Pre -> br_ks_pipe/ks_add16` completely** by pre-registering `brBaseAQ` in `RF_B`.
+* **New worst setup path (`−0.41 ns`, `2.43 ns` arrival):** `fast_top/particle_fast_core/rlQ[0] -> epcQ[23]` (control/enable fanout only — zero arithmetic, NoC, L0, SRAM, mul, div, or KS paths!).
+
 ### Full-ISA `psim`-Verified ORFS Post-P&R: `ParticleFastTile_x2_y3` (`d4w64psim`, IHP SG13G2 130 nm, `CLOCK_PERIOD=1.43`, **0 DRC!**)
 * **fmax: `491.30 MHz` (`2.04 ns`, `+50.9%` vs `ParticleDeepCore` `325.59 MHz`, `+65.3%` vs `ParticleGhzCore` `297.24 MHz`)**, WNS **`−0.61 ns`**, TNS **`−398.93 ns`**, `sram_clk` MET (`period_min = 0.00`).
 * **Area: `1,388,282 µm²` (64%, `157,673` cells)**, **Power: `528 mW`** (`447 mW` int, `81.4 mW` sw, `0.057 mW` leak), **0 DRC violations!**

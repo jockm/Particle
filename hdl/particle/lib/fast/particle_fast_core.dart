@@ -660,11 +660,12 @@ class ParticleFastCore extends Module {
     // Match pasm/psim:
     //   FBRA/BBRA/RJUMP/disp16/LEA: PC +/- offset
     //   JTBL: PC + 2 + offset
-    final brBaseA = mux<Logic>(isJtblQ, pcPlus2Pre, pcQ);
+    // Pre-registered in RF_B (brBaseAQ) so br_ks_pipe sees a pure FF input!
+    final brBaseAQ = Logic(name: 'brBaseAQ', width: pcWidth);
     final brAdd = KsSplit32Pipe(
       clk: clk,
       reset: reset,
-      a: brBaseA,
+      a: brBaseAQ,
       b: brBQ,
       cin: isBbraQ,
       name: 'br_ks_pipe',
@@ -961,6 +962,7 @@ class ParticleFastCore extends Module {
       dmemWMaskQ: Const(0, width: 32),
       memByteOffQ: Const(0, width: 2),
       brBQ: Const(0, width: pcWidth),
+      brBaseAQ: Const(0, width: pcWidth),
       brTakenQ: Const(0),
       isBbraQ: Const(0),
       cmpOpQ: Const(0, width: 3),
@@ -1103,6 +1105,7 @@ class ParticleFastCore extends Module {
             regAQ < rf.rDataA,
             regBQ < rf.rDataB,
             brBQ < brBNext,
+            brBaseAQ < mux<Logic>(isJtbl, pcPlus2Pre, pcQ),
             brTakenQ < brTakenNext,
             isBbraQ < isBrBack,
             cmpOpQ < cmpOpNext,
