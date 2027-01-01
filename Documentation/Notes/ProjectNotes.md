@@ -24,42 +24,33 @@
   - Why it helps: Users and CI get discoverable flags (--help, subcommands, validation) instead of memorizing dozens of UPPER_CASE environment variables.
 
 ## TODO
-- Verify road_to_ui.md is complete
-- Project Cleanup
-  - Move Finished Documents
 - ParticleMan
-    - we need a way to exit a program with a status code
     - define types! none of this returning naked u32s!!!    
-    - we need a sys library that wrapes particleman calls for portability
-    - we need types library
     - open needs more flags
   - Multiuser
-    - Login
-  - Thinserver
-      - Console Switching
+    - road_to_multiuser.md
   - Resident tools
-      - Full screen editor
-      - GUI Editor/IDE
-      - Build tool (pbuild)
-      - Resident Assembler
-      - Resident Compiler
-      - my_basic port
+    - ParticleBuilder
+    - Build tool?
+    - my_basic port
+    - chawk port
   - Shell
-      - scripting
-      - pipelines
+      - command history
+      - command editing
   - Network
-      - DHCP
-      - TCP/IP
-      - Zeroconf
-      - DNS
-      - Network Proxy
+      - DHCP?
+      - TCP/IP?
+      - Zeroconf?
+      - DNS?
+      - Network Proxy?
+      - 9p2000 support
 - Cross Compilation
-    - Update tablegen support
-    - Scripts for compiling
+  - road_to_cross_compiling.md
 - Action
   - fmt.format("string", ...)
   - universal .asString()
   - Universal container type? Value
+  - f64 soft floats
   - General
     - Better way to deal with:
         - xxx.interface.act 
@@ -68,23 +59,15 @@
     - LLVM
         - CSP and missing fatures (see [Road To CSP](road_to_csp.md))
     - Standard Library
-        - Strings
-        - Formatting
-        - Sys
-            - Posix
-            - Particleman
-
-- Particleman
-    - we need a way to exit a program with a status code
-    - define types! none of this returning naked u32s!!!    
-    - we need a sys library that wrapes particleman calls for portability
-    - we need types library
-    - open needs more flags
-    - we need non-blocking console i/o
-    - we need getc
+      - Strings
+      - Formatting
+      - we need types library
+      - Sys
+          - Posix
+          - Particleman
 - Particle 
-  - Floating Point
-  - 64 bit
+  - F64-bit loating Point
+  - 64 bit 
 - Parcore
     - RISC-V Extensions to Add:
         - 32 Bit
