@@ -99,6 +99,7 @@ u32 listNext = 1;
 
 u32 mainFile() {
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return inspect.None;
     for (u32 f : 0..p.functionCount()) {
         if (p.textIs(p.functionName(f), "main") && p.functionFile(f) < p.fileCount()) return p.functionFile(f);
     }
@@ -137,6 +138,7 @@ void places(string what) {
         return;
     }
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return;
     s32 colon = strings.lastIndexOf(what, ":");
     string number[] = strings.copy(what, u32(colon + 1), what.len);
     bool isLine = isNumber(number);
@@ -310,6 +312,7 @@ void showPlace() {
 void showLine(u32 l) {
     if (l == inspect.None || !view.hasSource()) return;
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return;
     u32 num = p.lineNumber(l);
     u32 fileIdx = p.lineFile(l);
     out.right(num, 5);
@@ -327,6 +330,7 @@ void listCommand(string what) {
         return;
     }
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return;
     if (listFile == inspect.None) listFile = mainFile();
     if (what.len != 0) {
         places(what);
@@ -406,6 +410,7 @@ void console(bool toProgram) {
 // its next one
 bool stopAtNextLine() {
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return false;
     u32 some[3];
     u32 n = 0;
     for (u32 l : 0..p.lineCount()) {
@@ -425,6 +430,7 @@ bool stopAtNextLine() {
 // The code at the lines as it was built
 void takeLinesOut() {
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return;
     u32 from = inspect.None;
     u32 to = 0;
     for (u32 l : 0..p.lineCount()) {
@@ -557,6 +563,7 @@ void startStep() {
     u32 l = view.calls[0].line;
     if (l == inspect.None) return;
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return;
     startLineNum = p.lineNumber(l);
     startFile = p.lineFile(l);
     startInline = p.lineInline(l);
@@ -577,13 +584,13 @@ bool stepOnce(inspect.Step kind, u32 done) {
         back = pc + 2;
     }
     inspect.Program p = view.programs[0];
-    if (isCall && p.functionAt(pc) != inspect.None) {
+    if (p.exists() && isCall && p.functionAt(pc) != inspect.None) {
         u32 to = pc + u32(s32(read(pc + 2, 2) << 16) >> 15);
         if (op >> 8 == 0xA0) to = prog.regs[(op >> 4) & 15];
         // Into it only when it has lines
         if (kind != inspect.Step.INTO || p.functionAt(to) == inspect.None) return runTo(back, prog.regs[10]);
     }
-    if (done >= FewSteps && p.functionAt(pc) != inspect.None) return runToALine(kind);
+    if (p.exists() && done >= FewSteps && p.functionAt(pc) != inspect.None) return runToALine(kind);
     if (failed(prog.step())) return false;
     forget();
     return !ended() && prog.why != debug.FAULT;
@@ -606,6 +613,7 @@ bool runTo(u32 at, u32 frame) {
 // function it returns to
 bool runToALine(inspect.Step kind) {
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return false;
     u32 f = p.functionAt(prog.pc);
     view.findCalls();
     u32 frame = prog.regs[10];
@@ -627,6 +635,7 @@ void stepCommand(inspect.Step kind, string times) {
         return;
     }
     inspect.Program p = view.programs[0];
+    if (!p.exists()) return;
     u32 n = 1;
     if (isNumber(times)) (n, _) = strings.toU32(times);
     selected = 0;
@@ -712,6 +721,7 @@ void callsCommand(string which) {
             return;
         }
         inspect.Program p = view.programs[0];
+        if (!p.exists()) return;
         selected = n;
         p.putText(out, p.functionName(view.calls[n].function));
         if (view.calls[n].line == inspect.None) out.put(", at its start");
@@ -732,6 +742,7 @@ void callsCommand(string which) {
     }
     for (u32 i : 0..view.callCount) {
         inspect.Program p = view.programs[0];
+        if (!p.exists()) continue;
         if (i == selected && selected > 0) out.put(">");
         else out.put(" ");
         out.right(i, 2);

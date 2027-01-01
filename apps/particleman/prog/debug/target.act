@@ -113,5 +113,6 @@ type DebugSources {
     if (e3.ok()) return (t3, e3);
     (string t4[], Err e4) = tryReadSource(TreeSource, whole);
     if (e4.ok()) return (t4, e4);
-    return tryReadSource(TreeSource, name);
+    (string t5[], Err e5) = tryReadSource(TreeSource, name);
+    return (t5, e5);
 }
