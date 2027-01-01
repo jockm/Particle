@@ -13,6 +13,7 @@ type LocalSlot {
     string typeName[];
     s32 offset;
     u32 arrayLen;
+    bool isPtr;
 }
 
 void LocalSlot.destroy() {
@@ -34,6 +35,20 @@ void FieldOffset.destroy() {
 }
 
 type FieldOffsetList = [T = FieldOffset] collections.List;
+
+/// A method of a user-defined type, `T m(...)`, which is made as `fn_T__m` and
+/// takes the value's address as its first parameter (`this`, in R1).
+type MethodName {
+    string owner[];
+    string name[];
+}
+
+void MethodName.destroy() {
+    if (this.owner.exists()) this.owner.destroy();
+    if (this.name.exists()) this.name.destroy();
+}
+
+type MethodNameList = [T = MethodName] collections.List;
 
 type StructSize {
     string name[];
@@ -78,6 +93,7 @@ type CodeGen {
     ref LoopLabelList loops;
     ref DeferList defers;
     ref FieldOffsetList fields;
+    ref MethodNameList methods;
     ref StructSizeList structs;
     ref ConstList consts;
     u32 blockDepth;
@@ -95,6 +111,7 @@ void CodeGen.start(Diagnostics diag) {
     this.loops = LoopLabelList.create();
     this.defers = DeferList.create();
     this.fields = FieldOffsetList.create();
+    this.methods = MethodNameList.create();
     this.structs = StructSizeList.create();
     this.consts = ConstList.create();
     this.blockDepth = 0;
@@ -114,6 +131,7 @@ void CodeGen.destroy() {
     if (this.loops.exists()) this.loops.destroy();
     if (this.defers.exists()) this.defers.destroy();
     if (this.fields.exists()) this.fields.destroy();
+    if (this.methods.exists()) this.methods.destroy();
     if (this.structs.exists()) this.structs.destroy();
     if (this.consts.exists()) this.consts.destroy();
     if (this.curFunc.exists()) this.curFunc.destroy();
@@ -157,6 +175,16 @@ u32 CodeGen.structBytes(string name) {
     return (0, false);
 }
 
+/// Whether the user-defined type `owner` declares the method `name`.
+bool CodeGen.hasMethod(string owner, string name) {
+    if (!this.methods.exists()) return false;
+    for (u32 i : 0..this.methods.count) {
+        MethodName mn = this.methods.get(i);
+        if (mn.exists() && mn.owner.exists() && mn.name.exists() && mn.owner.equals(owner) && mn.name.equals(name)) return true;
+    }
+    return false;
+}
+
 u32 CodeGen.newLabel() {
     u32 id = this.labelCount;
     this.labelCount++;
@@ -174,8 +202,9 @@ void CodeGen.emitLabel(string label) {
     this.out.put(":\n");
 }
 
-s32 CodeGen.addLocalTyped(string name, string typeName, u32 arrayLen) {
-    u32 elemBytes = this.structBytes(typeName);
+s32 CodeGen.addLocalTypedPtr(string name, string typeName, u32 arrayLen, bool isPtr) {
+    u32 elemBytes = 4;
+    if (!isPtr) elemBytes = this.structBytes(typeName);
     u32 totalBytes = elemBytes;
     if (arrayLen > 0) totalBytes = elemBytes * arrayLen;
     if (totalBytes == 0) totalBytes = 4;
@@ -187,9 +216,14 @@ s32 CodeGen.addLocalTyped(string name, string typeName, u32 arrayLen) {
         name: strings.copy(name, 0, name.len),
         typeName: strings.copy(typeName, 0, typeName.len),
         offset: off,
-        arrayLen: arrayLen
+        arrayLen: arrayLen,
+        isPtr: isPtr
     ));
     return off;
+}
+
+s32 CodeGen.addLocalTyped(string name, string typeName, u32 arrayLen) {
+    return this.addLocalTypedPtr(name, typeName, arrayLen, false);
 }
 
 s32 CodeGen.addLocal(string name) {
@@ -281,6 +315,31 @@ void CodeGen.emitStoreLocal(s32 off, string reg) {
     line.destroy();
 }
 
+/// Whether `name` is a type the language has built in, which has no methods
+/// made as `fn_T__m`.
+bool isBuiltInTypeName(string name) {
+    if (name.equals("u8") || name.equals("s8") || name.equals("u16") || name.equals("s16")) return true;
+    if (name.equals("u32") || name.equals("s32") || name.equals("u64") || name.equals("s64")) return true;
+    if (name.equals("f32") || name.equals("f64")) return true;
+    return name.equals("bool") || name.equals("string") || name.equals("void");
+}
+
+/// Combines the old value in R1 with the right side in R2, as `op` says
+/// (`+=`, `-=`, ...), and leaves the result in R1.
+void CodeGen.emitCompound(string op) {
+    if (op.equals("+=")) this.emit("ADD     R1, R2");
+    else if (op.equals("-=")) this.emit("SUB     R1, R2");
+    else if (op.equals("*=")) this.emit("MULL    R1, R2");
+    else if (op.equals("/=")) this.emit("DIV     R1, R2");
+    else if (op.equals("%=")) this.emit("MOD     R1, R2");
+    else if (op.equals("&=")) this.emit("AND     R1, R2");
+    else if (op.equals("|=")) this.emit("OR      R1, R2");
+    else if (op.equals("^=")) this.emit("XOR     R1, R2");
+    else if (op.equals("<<=")) this.emit("LSL     R1, R2");
+    else if (op.equals(">>=")) this.emit("LSR     R1, R2");
+    else this.emitCopy("R1", "R2");
+}
+
 // ------------------------------------------------------------ expressions
 // Evaluates expr, leaving its result in R1.
 Err CodeGen.genExpr(Expr e) {
@@ -358,7 +417,16 @@ Err CodeGen.genExpr(Expr e) {
                         if (slot.typeName.exists()) {
                             (u32 foff, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
                             if (hasField) {
-                                this.emitLoadLocal(slot.offset + s32(foff), "R1");
+                                if (slot.isPtr) {
+                                    this.emitLoadLocal(slot.offset, "R13");
+                                    if (foff > 0) {
+                                        this.emitLoadInt(foff, "R14");
+                                        this.emit("ADD     R13, R14");
+                                    }
+                                    this.emit("LD32    R1, (R13)");
+                                } else {
+                                    this.emitLoadLocal(slot.offset + s32(foff), "R1");
+                                }
                                 return Err.none;
                             }
                         }
@@ -576,16 +644,7 @@ Err CodeGen.genExpr(Expr e) {
                     if (ve.failed()) return ve;
                     this.emitCopy("R2", "R1");
                     this.emit("POP32   R1");
-                    if (a.op.equals("+=")) this.emit("ADD     R1, R2");
-                    else if (a.op.equals("-=")) this.emit("SUB     R1, R2");
-                    else if (a.op.equals("*=")) this.emit("MULL    R1, R2");
-                    else if (a.op.equals("/=")) this.emit("DIV     R1, R2");
-                    else if (a.op.equals("%=")) this.emit("MOD     R1, R2");
-                    else if (a.op.equals("&=")) this.emit("AND     R1, R2");
-                    else if (a.op.equals("|=")) this.emit("OR      R1, R2");
-                    else if (a.op.equals("^=")) this.emit("XOR     R1, R2");
-                    else if (a.op.equals("<<=")) this.emit("LSL     R1, R2");
-                    else if (a.op.equals(">>=")) this.emit("LSR     R1, R2");
+                    this.emitCompound(a.op);
                     if (isLocal) this.emitStoreLocal(off, "R1");
                     else {
                         string l1[] = $"LOAD32  R13, g_{id.name}";
@@ -596,8 +655,21 @@ Err CodeGen.genExpr(Expr e) {
                 }
                 return Err.none;
             }
-            Err ve = this.genExpr(a.value);
-            if (ve.failed()) return ve;
+            if (isCompound && a.target.kind == FieldExpr) {
+                // `x.f += v`: the old value of the field is read first, as the left
+                // side comes first (AT-739)
+                Err oe = this.genExpr(a.target);
+                if (oe.failed()) return oe;
+                this.emit("PUSH32  R1");
+                Err ve = this.genExpr(a.value);
+                if (ve.failed()) return ve;
+                this.emitCopy("R2", "R1");
+                this.emit("POP32   R1");
+                this.emitCompound(a.op);
+            } else {
+                Err ve = this.genExpr(a.value);
+                if (ve.failed()) return ve;
+            }
             if (a.target.kind == IndexExpr) {
                 IndexExpr ix = a.target.as(IndexExpr);
                 if (ix.base.exists() && ix.index.exists() && ix.base.kind == IdentExpr) {
@@ -628,7 +700,18 @@ Err CodeGen.genExpr(Expr e) {
                         if (found && slot.exists() && slot.typeName.exists()) {
                             (u32 foff, bool hasField) = this.fieldOffset(slot.typeName, fe.field);
                             if (hasField) {
-                                this.emitStoreLocal(slot.offset + s32(foff), "R1");
+                                if (slot.isPtr) {
+                                    this.emit("PUSH32  R1");
+                                    this.emitLoadLocal(slot.offset, "R13");
+                                    if (foff > 0) {
+                                        this.emitLoadInt(foff, "R14");
+                                        this.emit("ADD     R13, R14");
+                                    }
+                                    this.emit("POP32   R1");
+                                    this.emit("ST32    (R13), R1");
+                                } else {
+                                    this.emitStoreLocal(slot.offset + s32(foff), "R1");
+                                }
                                 return Err.none;
                             }
                         }
@@ -695,6 +778,58 @@ Err CodeGen.genExpr(Expr e) {
                                 this.emitCopy("R1", "R0");
                                 return Err.none;
                             }
+                        }
+                        // A method call: `x.m(args)` calls `fn_T__m` with x's address
+                        // first, in R1 (it is `this` in the method), then the arguments.
+                        // The checker has already said when T has no such method.
+                        (LocalSlot rslot, bool rfound) = this.findLocalSlot(id.name);
+                        if (rfound && rslot.exists() && rslot.typeName.exists() &&
+                            this.hasMethod(rslot.typeName, fe.field)) {
+                            // A value on the heap is already an address; one stored in
+                            // place is in the frame, and its address is worked out
+                            if (rslot.isPtr) {
+                                this.emitLoadLocal(rslot.offset, "R1");
+                            } else {
+                                this.emitLocalAddr(rslot.offset);
+                                this.emitCopy("R1", "R13");
+                            }
+                            // The receiver is kept on the stack while the arguments are worked out
+                            this.emit("PUSH32  R1");
+                            u32 argc = 0;
+                            if (c.args.exists()) argc = c.args.count;
+                            for (u32 ai : 0..argc) {
+                                Expr arg = c.args.get(ai);
+                                if (arg.exists()) {
+                                    Err ae = this.genExpr(arg);
+                                    if (ae.failed()) return ae;
+                                    this.emit("PUSH32  R1");
+                                }
+                            }
+                            u32 total = argc + 1;
+                            u32 k = total;
+                            while (k > 0) {
+                                k--;
+                                if (k < 4) {
+                                    string line[] = $"POP32   R{k + 1}";
+                                    this.emit(line);
+                                    line.destroy();
+                                } else {
+                                    this.emitAddSp(4);
+                                }
+                            }
+                            string cl[] = $"RJUMP   fn_{rslot.typeName}__{fe.field}, R14";
+                            this.emit(cl);
+                            cl.destroy();
+                            return Err.none;
+                        }
+                        if (rfound && rslot.exists() && rslot.typeName.exists() && rslot.arrayLen == 0 &&
+                            !isBuiltInTypeName(rslot.typeName)) {
+                            // The checker stops this before code is made
+                            if (!this.diag.exists()) trap(15);
+                            string msg[] = $"method '{fe.field}' of '{rslot.typeName}' is not declared";
+                            Err err = this.diag.fail(msg);
+                            msg.destroy();
+                            return err;
                         }
                     }
                 }
@@ -824,7 +959,25 @@ Err CodeGen.genStmt(Stmt s) {
             if (vd.name.exists()) {
                 string tname[64] = "u32";
                 if (vd.ty.exists() && vd.ty.name.exists()) tname = vd.ty.name;
-                s32 off = this.addLocalTyped(vd.name, tname, vd.arrayLen);
+                // A reference (`ref T x`, or `T x = T.create()`) holds an address:
+                // its fields are reached through it, and so is a method called on it.
+                bool asRef = vd.isRef;
+                if (vd.ty.exists() && vd.ty.isRef) asRef = true;
+                if (!asRef && vd.init.exists() && vd.init.kind == CallExpr) {
+                    CallExpr ic = vd.init.as(CallExpr);
+                    if (ic.callee.exists() && ic.callee.kind == FieldExpr) {
+                        FieldExpr cf = ic.callee.as(FieldExpr);
+                        if (cf.base.exists() && cf.base.kind == IdentExpr && cf.field.exists() && cf.field.equals("create")) {
+                            IdentExpr cid = cf.base.as(IdentExpr);
+                            if (cid.name.exists() && cid.name.equals(tname)) asRef = true;
+                        }
+                    }
+                }
+                // A reference takes one word, for the address; a value stored in
+                // place takes its own words
+                s32 off = 0;
+                if (asRef && vd.arrayLen == 0) off = this.addLocalTypedPtr(vd.name, tname, 0, true);
+                else off = this.addLocalTyped(vd.name, tname, vd.arrayLen);
                 if (vd.init.exists()) {
                     Err ie = this.genExpr(vd.init);
                     if (ie.failed()) return ie;
@@ -1189,19 +1342,27 @@ void CodeGen.countLocals(Stmt s, u32 countRef[]) {
 
 Err CodeGen.genFunc(FuncDecl func) {
     if (!func.name.exists() || !func.body.exists()) return Err.none;
+    bool hasRecv = func.receiver.exists() && func.receiver.len > 0;
+    string fullName[] = strings.copy(func.name, 0, func.name.len);
+    if (hasRecv) {
+        fullName.destroy();
+        fullName = $"{func.receiver}__{func.name}";
+    }
     if (this.curFunc.exists()) this.curFunc.destroy();
-    this.curFunc = strings.copy(func.name, 0, func.name.len);
+    this.curFunc = fullName;
     if (this.locals.exists()) this.locals.destroy();
     this.locals = LocalSlotList.create();
     this.nextLocal = -4;
 
     u32 paramCount = 0;
     if (func.params.exists()) paramCount = func.params.count;
+    u32 recvSlot = 0;
+    if (hasRecv) recvSlot = 1;
     u32 localCount[1] = {0};
     this.countLocals(func.body, localCount);
-    s32 frameBytes = s32((paramCount + localCount[0]) * 4);
+    s32 frameBytes = s32((recvSlot + paramCount + localCount[0]) * 4);
 
-    string fl[] = $"fn_{func.name}";
+    string fl[] = $"fn_{this.curFunc}";
     this.emitLabel(fl);
     fl.destroy();
     // Prologue: save R10 and R14, set R10 = SP, allocate locals
@@ -1209,13 +1370,19 @@ Err CodeGen.genFunc(FuncDecl func) {
     this.emit("PUSH32  R10");
     this.emitCopy("R10", "R15");
     this.emitAddSp(0 - frameBytes);
+    // Implicit `this` pointer in R1 for methods
+    if (hasRecv) {
+        s32 toff = this.addLocalTypedPtr("this", func.receiver, 0, true);
+        this.emitStoreLocal(toff, "R1");
+    }
     // Store register arguments R1-R4 into local slots
     for (u32 i : 0..paramCount) {
         Param pm = func.params.get(i);
         if (pm.exists() && pm.name.exists()) {
             s32 off = this.addLocal(pm.name);
-            if (i < 4) {
-                string reg[] = $"R{i + 1}";
+            u32 regIdx = i + recvSlot;
+            if (regIdx < 4) {
+                string reg[] = $"R{regIdx + 1}";
                 this.emitStoreLocal(off, reg);
                 reg.destroy();
             }
@@ -1224,7 +1391,7 @@ Err CodeGen.genFunc(FuncDecl func) {
     Err be = this.genStmt(func.body);
     if (be.failed()) return be;
 
-    string rl[] = $"L_ret_{func.name}";
+    string rl[] = $"L_ret_{this.curFunc}";
     this.emitLabel(rl);
     rl.destroy();
     // Epilogue
@@ -1300,6 +1467,15 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
                     string qual[] = $"{ed.name}.{mem.name}";
                     cg.consts.add(ConstEntry.create(name: qual, value: nextVal));
                     nextVal++;
+                }
+            } else if (d.kind == FuncDecl) {
+                // The methods, so that a call `x.m()` knows whether T has `m`
+                FuncDecl mf = d.as(FuncDecl);
+                if (mf.name.exists() && mf.receiver.exists() && mf.receiver.len > 0) {
+                    cg.methods.add(MethodName.create(
+                        owner: strings.copy(mf.receiver, 0, mf.receiver.len),
+                        name: strings.copy(mf.name, 0, mf.name.len)
+                    ));
                 }
             } else if (d.kind == GlobalVarDecl) {
                 GlobalVarDecl gv = d.as(GlobalVarDecl);

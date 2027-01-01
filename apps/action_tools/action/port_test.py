@@ -39,6 +39,11 @@ CASES = [
     ("tuple_return", "(u32, u32) pair() { return (19, 23); }\nu32 main() { (u32 a, u32 b) = pair(); return a + b; }\n", 42),
     ("tuple_discard", "(u32, u32) pair() { return (42, 99); }\nu32 main() { (u32 a, _) = pair(); return a; }\n", 42),
     ("tuple_3", "(u32, u32, u32) triple() { return (10, 20, 12); }\nu32 main() { (u32 a, u32 b, u32 c) = triple(); return a + b + c; }\n", 42),
+    ("method_call", "type Counter { u32 n; }\nu32 Counter.get() { return this.n; }\nu32 main() { Counter c; c.n = 42; return c.get(); }\n", 42),
+    ("method_mutate", "type Counter { u32 n; }\nvoid Counter.add(u32 d) { this.n = this.n + d; }\nu32 Counter.get() { return this.n; }\nu32 main() { Counter c; c.n = 30; c.add(12); return c.get(); }\n", 42),
+    ("method_compound", "type Counter { u32 n; }\nvoid Counter.addTwo(u32 a, u32 b) { this.n += a * b; }\nu32 main() { Counter c; c.n = 6; c.addTwo(3, 12); return c.n; }\n", 42),
+    ("method_result", "type Counter { u32 n; }\nu32 Counter.get() { return this.n; }\nu32 twice(u32 v) { return v * 2; }\nu32 main() { Counter c; c.n = 21; return twice(c.get()); }\n", 42),
+    ("method_heap", "type Counter { u32 n; }\nvoid Counter.add(u32 d) { this.n += d; }\nu32 Counter.get() { return this.n; }\nu32 main() { Counter c = Counter.create(); c.n = 30; c.add(12); return c.get(); }\n", 42),
 ]
 
 
