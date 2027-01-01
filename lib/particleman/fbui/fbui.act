@@ -106,10 +106,15 @@ u32 fbFrameNo = 0;
 u32 fbStatsBytes = 0;
 u32 fbStatsMsgs = 0;
 
-// Reusable packet buffers (zero heap allocation)
+// Reusable packet & local strip rasterizer buffers (zero heap allocation).
+// 16 KiB strip buffer holds up to 8,192 RGB565 pixels (e.g. a 1024x8 text line
+// or 512x16 scaled heading) so strings stream in a few FB_RECT packets instead
+// of hundreds of per-glyph-run FB_FILL round-trips (PM-771).
+const u32 StripBufBytes = 16384;
 u8 openBuf[12];
 u8 msgBuf[1016];
 u8 evBuf[16];
+u8 stripBuf[16384];
 
 // Clipping stack (current top is clipDepth - 1)
 u32 clipX[16];
@@ -761,10 +766,75 @@ u32 drawGlyph(u32 x, u32 y, u32 cp, u32 fg, u32 bg, bool opaqueBg, u32 s) {
 }
 
 // Draws UTF-8 text at (x, y) with integer scale (>= 1).
+// For opaque RGB565 text, rasterizes locally into stripBuf in bounded chunks
+// and streams FB_RECT packets instead of per-glyph-run FB_FILL round-trips
+// (roughly 60x fewer UDP round-trips; PM-771).
 pub u32 drawText(u32 x, u32 y, string text, u32 fg, u32 bg, bool opaqueBg, u32 scale) {
     if (!fbOpen) return abi.DeviceErrNotFound;
     u32 s = scale;
     if (s == 0) s = 1;
+    if (opaqueBg && fbFormat == FormatRgb565) {
+        u32 gh = FontCellH * s;
+        u32 gw = FontCellW * s;
+        u32 rowBytes = gw * 2;
+        if (gh > 0 && rowBytes > 0 && gh * rowBytes <= StripBufBytes) {
+            u32 maxChars = StripBufBytes / (gh * rowBytes);
+            if (maxChars == 0) maxChars = 1;
+            u32 cx = x;
+            u32 i = 0;
+            while (i < text.len && text[i] != 0) {
+                // Measure one chunk that fits in stripBuf
+                u32 chunkStart = i;
+                u32 chars = 0;
+                while (i < text.len && text[i] != 0 && chars < maxChars) {
+                    (_, u32 next) = nextUtf8(text, i);
+                    i = next;
+                    chars = chars + 1;
+                }
+                u32 cw = chars * gw;
+                // Fill background in stripBuf
+                u32 totalPx = cw * gh;
+                u32 bgLo = bg & 0xFF;
+                u32 bgHi = (bg >> 8) & 0xFF;
+                for (u32 p : 0..totalPx) {
+                    stripBuf[p * 2] = bgLo;
+                    stripBuf[p * 2 + 1] = bgHi;
+                }
+                // Rasterize each glyph in the chunk into stripBuf
+                u32 fgLo = fg & 0xFF;
+                u32 fgHi = (fg >> 8) & 0xFF;
+                u32 gi = chunkStart;
+                for (u32 c : 0..chars) {
+                    (u32 cp, u32 next) = nextUtf8(text, gi);
+                    gi = next;
+                    loadGlyph5x7(cp);
+                    u32 gxBase = c * gw;
+                    for (u32 row : 0..FontGlyphH) {
+                        u32 bits = glyphRow(row);
+                        if (bits == 0) continue;
+                        for (u32 col : 0..FontGlyphW) {
+                            if (((bits >> (4 - col)) & 1) == 0) continue;
+                            for (u32 sy : 0..s) {
+                                u32 py = row * s + sy;
+                                u32 rowAt = py * cw;
+                                for (u32 sx : 0..s) {
+                                    u32 px = gxBase + col * s + sx;
+                                    u32 off = (rowAt + px) * 2;
+                                    stripBuf[off] = fgLo;
+                                    stripBuf[off + 1] = fgHi;
+                                }
+                            }
+                        }
+                    }
+                }
+                // Stream the whole chunk as bounded FB_RECT packets (clipped)
+                u32 err = blitRgb565(cx, y, cw, gh, stripBuf[..totalPx * 2]);
+                if (err != 0) return err;
+                cx = cx + cw;
+            }
+            return 0;
+        }
+    }
     u32 cx = x;
     u32 i = 0;
     while (i < text.len && text[i] != 0) {
@@ -775,6 +845,43 @@ pub u32 drawText(u32 x, u32 y, string text, u32 fg, u32 bg, bool opaqueBg, u32 s
         cx = cx + FontCellW * s;
     }
     return 0;
+}
+
+// Flushes only the tracked dirty rectangles from a caller-owned RGB565 shadow
+// buffer (PM-771 opt-in path for smaller surfaces), then calls flip().
+pub u32 flushDirtyShadow(u8 shadow[]) {
+    if (!fbOpen) return abi.DeviceErrNotFound;
+    if (fbFormat != FormatRgb565) return abi.PmErrBadArgument;
+    u32 need = fbWidth * fbHeight * 2;
+    if (shadow.len < need) return abi.PmErrBadArgument;
+    if (dirtyAll) {
+        u32 err = blitRgb565(0, 0, fbWidth, fbHeight, shadow[..need]);
+        if (err != 0) return err;
+        return flip();
+    }
+    for (u32 i : 0..dirtyCount) {
+        u32 dx = dirtyX[i];
+        u32 dy = dirtyY[i];
+        u32 dw = dirtyW[i];
+        u32 dh = dirtyH[i];
+        for (u32 ry : 0..dh) {
+            u32 srcAt = ((dy + ry) * fbWidth + dx) * 2;
+            u32 rowBytes = dw * 2;
+            u32 off = 0;
+            while (off < rowBytes) {
+                u32 chunk = rowBytes - off;
+                if (chunk > fbMaxChunk) chunk = fbMaxChunk;
+                for (u32 j : 0..chunk) {
+                    msgBuf[RectHeaderBytes + j] = shadow[srcAt + off + j];
+                }
+                bool more = (off + chunk) < rowBytes || (ry + 1) < dh;
+                u32 err = sendRectChunk(dx, dy + ry, dw, 1, off, chunk, more);
+                if (err != 0) return err;
+                off = off + chunk;
+            }
+        }
+    }
+    return flip();
 }
 
 // ---------------------------------------------------------------------------

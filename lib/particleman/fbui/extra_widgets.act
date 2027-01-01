@@ -223,7 +223,7 @@ pub bool gridCell(u32 id, string text, bool selected, bool header) {
     u32 s = curTheme.textScale;
     u32 ty = y + 2;
     if (h > measureTextHeight(s)) ty = y + (h - measureTextHeight(s)) / 2;
-    drawText(x + 3, ty, text, fg, bg, false, s);
+    drawText(x + 3, ty, text, fg, bg, true, s);
     clipPop();
 
     gridCurX = gridCurX + w;
@@ -267,6 +267,6 @@ pub void textLine(u32 id, string text, u32 widthPx, bool highlight) {
     if (highlight) bg = curTheme.panelBg;
     fillRect(wBoxX, wBoxY, wBoxW, wBoxH, bg);
     clipPush(wBoxX + 1, wBoxY, wBoxW - 2, wBoxH);
-    drawText(wBoxX + 3, wBoxY + 2, text, curTheme.fg, bg, false, s);
+    drawText(wBoxX + 3, wBoxY + 2, text, curTheme.fg, bg, true, s);
     clipPop();
 }

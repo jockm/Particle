@@ -453,7 +453,7 @@ pub void groupBegin(u32 id, string title) {
     u32 hdrH = measureTextHeight(curTheme.textScale) + 6;
     fillRect(x, y, w, hdrH, curTheme.panelBg);
     strokeRect(x, y, w, hdrH, 1, curTheme.border);
-    drawText(x + curTheme.pad, y + 3, title, curTheme.fg, curTheme.panelBg, false, curTheme.textScale);
+    drawText(x + curTheme.pad, y + 3, title, curTheme.fg, curTheme.panelBg, true, curTheme.textScale);
     u32 innerW = w;
     if (innerW > curTheme.pad * 2) innerW = innerW - curTheme.pad * 2;
     pushLayout(LayoutGroup, x + curTheme.pad, y + hdrH + curTheme.gap, innerW);
@@ -502,7 +502,7 @@ pub void heading(u32 id, string text) {
     if (s > 4) s = 4;
     u32 h = measureTextHeight(s) + 4;
     placeWidget(measureTextWidth(text, s) + 4, h);
-    drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, false, s);
+    drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, true, s);
     drawHLine(wBoxX, wBoxY + h - 1, wBoxW, curTheme.border);
 }
 
@@ -511,7 +511,7 @@ pub void label(u32 id, string text) {
     u32 s = curTheme.textScale;
     u32 h = measureTextHeight(s) + 4;
     placeWidget(measureTextWidth(text, s) + 4, h);
-    drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, false, s);
+    drawText(wBoxX, wBoxY + 2, text, curTheme.fg, curTheme.bg, true, s);
 }
 
 // Formats an unsigned integer into ASCII digits and draws label + value.
@@ -546,8 +546,8 @@ pub void value(u32 id, string labelText, u32 val) {
     u32 vw = n * FontCellW * s;
     u32 h = measureTextHeight(s) + 4;
     placeWidget(lw + vw + 12, h);
-    drawText(wBoxX, wBoxY + 2, labelText, curTheme.mutedFg, curTheme.bg, false, s);
-    drawText(wBoxX + lw + 8, wBoxY + 2, digits, curTheme.fg, curTheme.bg, false, s);
+    drawText(wBoxX, wBoxY + 2, labelText, curTheme.mutedFg, curTheme.bg, true, s);
+    drawText(wBoxX + lw + 8, wBoxY + 2, digits, curTheme.fg, curTheme.bg, true, s);
 }
 
 pub bool buttonEx(u32 id, string text, u32 flags) {
@@ -594,7 +594,7 @@ pub bool buttonEx(u32 id, string text, u32 flags) {
     strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
     u32 tx = wBoxX + (wBoxW - tw) / 2;
     u32 ty = wBoxY + (wBoxH - th) / 2;
-    drawText(tx, ty, text, textCol, fill, false, s);
+    drawText(tx, ty, text, textCol, fill, true, s);
     drawFocusAndDebug(id);
     return clicked;
 }
@@ -640,11 +640,11 @@ pub bool toggle(u32 id, string text, bool on, u32 flags) {
     strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
     u32 ty = wBoxY + (wBoxH - th) / 2;
     if (nextOn) {
-        drawText(wBoxX + curTheme.pad, ty, "[X]", curTheme.accent, bg, false, s);
+        drawText(wBoxX + curTheme.pad, ty, "[X]", curTheme.accent, bg, true, s);
     } else {
-        drawText(wBoxX + curTheme.pad, ty, "[ ]", fg, bg, false, s);
+        drawText(wBoxX + curTheme.pad, ty, "[ ]", fg, bg, true, s);
     }
-    drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, false, s);
+    drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, true, s);
     drawFocusAndDebug(id);
     return nextOn;
 }
@@ -686,11 +686,11 @@ pub u32 choice(u32 id, string text, u32 index, u32 selected, u32 flags) {
     strokeRect(wBoxX, wBoxY, wBoxW, wBoxH, 1, curTheme.border);
     u32 ty = wBoxY + (wBoxH - th) / 2;
     if (outSel == index) {
-        drawText(wBoxX + curTheme.pad, ty, "(*)", curTheme.accent, bg, false, s);
+        drawText(wBoxX + curTheme.pad, ty, "(*)", curTheme.accent, bg, true, s);
     } else {
-        drawText(wBoxX + curTheme.pad, ty, "( )", fg, bg, false, s);
+        drawText(wBoxX + curTheme.pad, ty, "( )", fg, bg, true, s);
     }
-    drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, false, s);
+    drawText(wBoxX + curTheme.pad + boxW, ty, text, fg, bg, true, s);
     drawFocusAndDebug(id);
     return outSel;
 }
@@ -869,13 +869,13 @@ pub bool textInput(u32 id, u8 buf[], u32 maxLen, u32 widthPx, u32 flags) {
 
     clipPush(wBoxX + 2, wBoxY + 2, wBoxW - 4, wBoxH - 4);
     u32 ty = wBoxY + (wBoxH - th) / 2;
-    drawText(wBoxX + curTheme.pad, ty, buf, fg, bg, false, s);
+    drawText(wBoxX + curTheme.pad, ty, buf, fg, bg, true, s);
     if (interactive && focusedId == id) {
         u32 cx = wBoxX + curTheme.pad + cur * FontCellW * s;
         drawVLine(cx, wBoxY + 3, wBoxH - 6, curTheme.focusRing);
     }
     if (invalid) {
-        drawText(wBoxX + wBoxW - FontCellW * s * 3 - 4, ty, "[!]", curTheme.danger, bg, false, s);
+        drawText(wBoxX + wBoxW - FontCellW * s * 3 - 4, ty, "[!]", curTheme.danger, bg, true, s);
     }
     clipPop();
     drawFocusAndDebug(id);
