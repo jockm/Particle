@@ -112,6 +112,7 @@ pub type VarDeclStmt {
     pub bool isRef;
     pub ref TypeRef ty;
     pub string name[];
+    pub u32 arrayLen;
     pub ref Expr init;
 }
 pub type TupleTarget { pub bool isDiscard; pub bool hasType; pub TypeRef ty; pub string name[]; }
@@ -142,6 +143,7 @@ pub type FieldDecl {
     pub bool isConst;
     pub ref TypeRef ty;
     pub string name[];
+    pub u32 arrayLen;
     pub ref Expr init;
 }
 pub type FieldList = [T = FieldDecl] collections.List;
@@ -202,6 +204,7 @@ pub type GlobalVarDecl {
     pub bool isRef;
     pub ref TypeRef ty;
     pub string name[];
+    pub u32 arrayLen;
     pub ref Expr init;
 }
 

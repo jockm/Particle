@@ -23,6 +23,10 @@ CASES = [
     ("defer_global", "u32 g = 0;\nvoid work() { defer g = g * 10 + 1; defer g = g * 10 + 2; g = 3; }\nu32 main() { work(); return g; }\n", 321),
     ("char_lit", "u32 main() { return 'A' + '\\n'; }\n", 75),
     ("unary_ops", "u32 main() { u32 x = 5; bool y = !false; if (y) return x + 1; return 0; }\n", 6),
+    ("array_rw", "u32 main() { u32 a[4]; a[0] = 10; a[1] = 20; a[2] = 12; return a[0] + a[1] + a[2]; }\n", 42),
+    ("array_len", "u32 main() { u32 a[7]; return a.len; }\n", 7),
+    ("struct_rw", "type Point { u32 x; u32 y; }\nu32 main() { Point p; p.x = 19; p.y = 23; return p.x + p.y; }\n", 42),
+    ("string_lit", "u32 useStr(string s) { return 42; }\nu32 main() { return useStr(\"hi\"); }\n", 42),
 ]
 
 
