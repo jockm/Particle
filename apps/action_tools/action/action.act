@@ -1,0 +1,80 @@
+// apps/action_tools/action/action.act
+// Action compiler CLI entry point, in Action (Road to Action Tools, 7.5; AT 10.4).
+//
+//   action [-o OUTPUT.asm] FILE.act
+package main;
+
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/tools/action";
+
+u32 main() {
+    string input[1024] = "";
+    string output[1024] = "";
+    u32 argc = os.argCount();
+    u32 i = 1;
+    while (i < argc) {
+        string a[1024] = "";
+        _ = os.arg(i, a);
+        i++;
+        if (a.equals("-h") || a.equals("--help")) {
+            _ = io.out.write("usage: action [-o OUTPUT.asm] FILE.act\n");
+            return 0;
+        } else if ((a.equals("-o") || a.equals("--output")) && i < argc) {
+            _ = os.arg(i, output);
+            i++;
+        } else {
+            input = a;
+        }
+    }
+    if (input.len == 0) {
+        _ = io.err.write("action: error: no input file\n");
+        return 1;
+    }
+    if (output.len == 0) output = "a.asm";
+
+    (string src[], Err re) = io.readText(input);
+    if (re.failed()) {
+        _ = io.err.write("action: error: cannot read input file\n");
+        return 1;
+    }
+    if (!src.exists()) return 1;
+    defer src.destroy();
+
+    action.TokenList toks;
+    action.Diagnostics diag;
+    action.Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+
+    Err e = action.tokenize(src, input, toks, diag);
+    if (e.ok()) e = action.parse(toks, prog, diag);
+    if (e.ok()) e = action.checkProgram(prog, diag);
+    if (e.failed()) {
+        string msg[] = diag.message(e);
+        _ = io.err.write("action: error: ");
+        _ = io.err.write(msg);
+        _ = io.err.write("\n");
+        msg.destroy();
+        return 1;
+    }
+
+    (string asmText[], Err ge) = action.generateParticle(prog, diag);
+    if (ge.failed()) {
+        string msg[] = diag.message(ge);
+        _ = io.err.write("action: error: ");
+        _ = io.err.write(msg);
+        _ = io.err.write("\n");
+        msg.destroy();
+        return 1;
+    }
+    if (!asmText.exists()) return 1;
+    defer asmText.destroy();
+
+    Err we = io.writeText(output, asmText);
+    if (we.failed()) {
+        _ = io.err.write("action: error: cannot write output file\n");
+        return 1;
+    }
+    return 0;
+}

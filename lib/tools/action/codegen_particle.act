@@ -1,0 +1,572 @@
+// lib/tools/action/codegen_particle.act
+// Initial Particle assembly code generator in Action (Road to Action Tools,
+// 7.5; AT 10.4). Emits real Particle 32-bit RISC instructions (SPEC.md §2):
+// R0=0, R1-R4 args/return, R10=frame pointer, R14=link/scratch, R15=SP.
+package action;
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+type LocalSlot {
+    string name[];
+    s32 offset;
+}
+
+void LocalSlot.destroy() {
+    if (this.name.exists()) this.name.destroy();
+}
+
+type LocalSlotList = [T = LocalSlot] collections.List;
+
+type CodeGen {
+    strings.Builder out;
+    strings.Builder data;
+    ref LocalSlotList locals;
+    s32 nextLocal;
+    u32 labelCount;
+    string curFunc[];
+    u32 stackTop;
+    ref Diagnostics diag;
+}
+
+void CodeGen.start(Diagnostics diag) {
+    this.locals = LocalSlotList.create();
+    this.nextLocal = -4;
+    this.labelCount = 0;
+    this.curFunc = strings.copy("", 0, 0);
+    this.stackTop = 0x00010000;
+    this.diag = diag;
+}
+
+void CodeGen.destroy() {
+    this.out.destroy();
+    this.data.destroy();
+    if (this.locals.exists()) this.locals.destroy();
+    if (this.curFunc.exists()) this.curFunc.destroy();
+}
+
+u32 CodeGen.newLabel() {
+    u32 id = this.labelCount;
+    this.labelCount++;
+    return id;
+}
+
+void CodeGen.emit(string line) {
+    this.out.put("    ");
+    this.out.put(line);
+    this.out.put("\n");
+}
+
+void CodeGen.emitLabel(string label) {
+    this.out.put(label);
+    this.out.put(":\n");
+}
+
+s32 CodeGen.addLocal(string name) {
+    s32 off = this.nextLocal;
+    this.nextLocal -= 4;
+    if (!this.locals.exists()) this.locals = LocalSlotList.create();
+    this.locals.add(LocalSlot.create(name: strings.copy(name, 0, name.len), offset: off));
+    return off;
+}
+
+(s32, bool) CodeGen.findLocal(string name) {
+    if (!this.locals.exists()) return (0, false);
+    u32 i = this.locals.count;
+    while (i > 0) {
+        i--;
+        LocalSlot slot = this.locals.get(i);
+        if (slot.exists() && slot.name.exists() && slot.name.equals(name)) {
+            return (slot.offset, true);
+        }
+    }
+    return (0, false);
+}
+
+void CodeGen.emitLoadInt(u32 val, string reg) {
+    if (val <= 15) {
+        string line[] = $"LD      {reg}, {val}";
+        this.emit(line);
+        line.destroy();
+    } else if (val <= 0xFFFF) {
+        string line[] = $"LOAD16  {reg}, 0x{val:X4}";
+        this.emit(line);
+        line.destroy();
+    } else if (val <= 0xFFFFFF) {
+        string line[] = $"LOAD24  {reg}, 0x{val:X6}";
+        this.emit(line);
+        line.destroy();
+    } else {
+        string line[] = $"LOAD32  {reg}, 0x{val:X8}";
+        this.emit(line);
+        line.destroy();
+    }
+}
+
+void CodeGen.emitAddSp(s32 delta) {
+    if (delta == 0) return;
+    if (delta > 0) {
+        this.emitLoadInt(u32(delta), "R14");
+        this.emit("ADD     R15, R14");
+    } else {
+        this.emitLoadInt(u32(0 - delta), "R14");
+        this.emit("SUB     R15, R14");
+    }
+}
+
+void CodeGen.emitCopy(string dst, string src) {
+    string l1[] = $"LD      {dst}, 0";
+    this.emit(l1);
+    l1.destroy();
+    string l2[] = $"ADD     {dst}, {src}";
+    this.emit(l2);
+    l2.destroy();
+}
+
+void CodeGen.emitLocalAddr(s32 off) {
+    if (off >= 0) {
+        this.emitLoadInt(u32(off), "R13");
+        this.emit("ADD     R13, R10");
+    } else {
+        this.emitCopy("R13", "R10");
+        this.emitLoadInt(u32(0 - off), "R14");
+        this.emit("SUB     R13, R14");
+    }
+}
+
+void CodeGen.emitLoadLocal(s32 off, string reg) {
+    this.emitLocalAddr(off);
+    string line[] = $"LD32    {reg}, (R13)";
+    this.emit(line);
+    line.destroy();
+}
+
+void CodeGen.emitStoreLocal(s32 off, string reg) {
+    this.emitLocalAddr(off);
+    string line[] = $"ST32    (R13), {reg}";
+    this.emit(line);
+    line.destroy();
+}
+
+// ------------------------------------------------------------ expressions
+// Evaluates expr, leaving its result in R1.
+Err CodeGen.genExpr(Expr e) {
+    switch (e.kind) {
+        case IntLitExpr lit: {
+            if (!lit.raw.exists()) {
+                this.emitCopy("R1", "R0");
+                return Err.none;
+            }
+            if (!this.diag.exists()) trap(15);
+            (u64 mag, bool neg, Err pe) = parseU64Auto(lit.raw, this.diag);
+            if (pe.failed()) return pe;
+            u32 v = u32(mag);
+            if (neg) v = 0 - v;
+            this.emitLoadInt(v, "R1");
+            return Err.none;
+        }
+        case BoolLitExpr b: {
+            if (b.value) this.emit("LD      R1, 1");
+            else this.emitCopy("R1", "R0");
+            return Err.none;
+        }
+        case IdentExpr id: {
+            if (!id.name.exists()) return Err.none;
+            (s32 off, bool isLocal) = this.findLocal(id.name);
+            if (isLocal) {
+                this.emitLoadLocal(off, "R1");
+                return Err.none;
+            }
+            string l1[] = $"LOAD32  R13, g_{id.name}";
+            this.emit(l1);
+            l1.destroy();
+            this.emit("LD32    R1, (R13)");
+            return Err.none;
+        }
+        case UnaryExpr u: {
+            if (!u.operand.exists()) return Err.none;
+            Err oe = this.genExpr(u.operand);
+            if (oe.failed()) return oe;
+            if (u.op.exists()) {
+                if (u.op.equals("-")) {
+                    this.emitCopy("R13", "R1");
+                    this.emitCopy("R1", "R0");
+                    this.emit("SUB     R1, R13");
+                } else if (u.op.equals("~")) {
+                    this.emit("NOT     R1");
+                } else if (u.op.equals("!")) {
+                    u32 lblZ = this.newLabel();
+                    u32 lblE = this.newLabel();
+                    string j[] = $"JUMP.Z  R1, L_not_{lblZ}";
+                    this.emit(j);
+                    j.destroy();
+                    this.emitCopy("R1", "R0");
+                    string je[] = $"JUMP    L_note_{lblE}";
+                    this.emit(je);
+                    je.destroy();
+                    string lz[] = $"L_not_{lblZ}";
+                    this.emitLabel(lz);
+                    lz.destroy();
+                    this.emit("LD      R1, 1");
+                    string le[] = $"L_note_{lblE}";
+                    this.emitLabel(le);
+                    le.destroy();
+                }
+            }
+            return Err.none;
+        }
+        case BinaryExpr b: {
+            if (!b.left.exists() || !b.right.exists()) return Err.none;
+            Err le = this.genExpr(b.left);
+            if (le.failed()) return le;
+            this.emit("PUSH32  R1");
+            Err re = this.genExpr(b.right);
+            if (re.failed()) return re;
+            this.emitCopy("R2", "R1");
+            this.emit("POP32   R1");
+            if (!b.op.exists()) return Err.none;
+            if (b.op.equals("+")) this.emit("ADD     R1, R2");
+            else if (b.op.equals("-")) this.emit("SUB     R1, R2");
+            else if (b.op.equals("*")) this.emit("MULL    R1, R2");
+            else if (b.op.equals("/")) this.emit("DIV     R1, R2");
+            else if (b.op.equals("%")) this.emit("MOD     R1, R2");
+            else if (b.op.equals("&")) this.emit("AND     R1, R2");
+            else if (b.op.equals("|")) this.emit("OR      R1, R2");
+            else if (b.op.equals("^")) this.emit("XOR     R1, R2");
+            else if (b.op.equals("<<")) this.emit("LSL     R1, R2");
+            else if (b.op.equals(">>")) this.emit("LSR     R1, R2");
+            else if (b.op.equals("==") || b.op.equals("!=") || b.op.equals("<") || b.op.equals(">")) {
+                this.emit("SUB     R1, R2");
+                u32 lblT = this.newLabel();
+                u32 lblE = this.newLabel();
+                string cond[16] = "JUMP.Z";
+                if (b.op.equals("!=")) cond = "JUMP.NZ";
+                else if (b.op.equals("<")) cond = "JUMP.N";
+                else if (b.op.equals(">")) cond = "JUMP.P";
+                string jt[] = $"{cond}  R1, L_cmp_{lblT}";
+                this.emit(jt);
+                jt.destroy();
+                this.emitCopy("R1", "R0");
+                string je[] = $"JUMP    L_cmpe_{lblE}";
+                this.emit(je);
+                je.destroy();
+                string lt[] = $"L_cmp_{lblT}";
+                this.emitLabel(lt);
+                lt.destroy();
+                this.emit("LD      R1, 1");
+                string lend[] = $"L_cmpe_{lblE}";
+                this.emitLabel(lend);
+                lend.destroy();
+            }
+            return Err.none;
+        }
+        case AssignExpr a: {
+            if (!a.target.exists() || !a.value.exists()) return Err.none;
+            Err ve = this.genExpr(a.value);
+            if (ve.failed()) return ve;
+            if (a.target.kind == IdentExpr) {
+                IdentExpr id = a.target.as(IdentExpr);
+                if (id.name.exists()) {
+                    (s32 off, bool isLocal) = this.findLocal(id.name);
+                    if (isLocal) {
+                        this.emitStoreLocal(off, "R1");
+                    } else {
+                        string l1[] = $"LOAD32  R13, g_{id.name}";
+                        this.emit(l1);
+                        l1.destroy();
+                        this.emit("ST32    (R13), R1");
+                    }
+                }
+            }
+            return Err.none;
+        }
+        case CallExpr c: {
+            if (!c.callee.exists()) return Err.none;
+            if (c.callee.kind == IdentExpr) {
+                IdentExpr id = c.callee.as(IdentExpr);
+                if (id.name.exists() && id.name.equals("trap")) {
+                    if (c.args.exists() && c.args.count == 1) {
+                        Expr a0 = c.args.get(0);
+                        if (a0.exists() && a0.kind == IntLitExpr) {
+                            IntLitExpr il = a0.as(IntLitExpr);
+                            if (il.raw.exists()) {
+                                string tl[] = $"TRAP    {il.raw}";
+                                this.emit(tl);
+                                tl.destroy();
+                                return Err.none;
+                            }
+                        }
+                    }
+                    this.emit("TRAP    0");
+                    return Err.none;
+                }
+                u32 argc = 0;
+                if (c.args.exists()) argc = c.args.count;
+                for (u32 i : 0..argc) {
+                    Expr arg = c.args.get(i);
+                    if (arg.exists()) {
+                        Err ae = this.genExpr(arg);
+                        if (ae.failed()) return ae;
+                        this.emit("PUSH32  R1");
+                    }
+                }
+                u32 k = argc;
+                while (k > 0) {
+                    k--;
+                    if (k < 4) {
+                        string line[] = $"POP32   R{k + 1}";
+                        this.emit(line);
+                        line.destroy();
+                    } else {
+                        this.emitAddSp(4);
+                    }
+                }
+                if (id.name.exists()) {
+                    string cl[] = $"RJUMP   fn_{id.name}, R14";
+                    this.emit(cl);
+                    cl.destroy();
+                }
+            }
+            return Err.none;
+        }
+        default: {
+            this.emitCopy("R1", "R0");
+            return Err.none;
+        }
+    }
+}
+
+// ------------------------------------------------------------- statements
+
+Err CodeGen.genStmt(Stmt s) {
+    switch (s.kind) {
+        case EmptyStmt: return Err.none;
+        case BlockStmt blk: {
+            if (blk.stmts.exists()) {
+                for (u32 i : 0..blk.stmts.count) {
+                    Stmt st = blk.stmts.get(i);
+                    if (st.exists()) {
+                        Err e = this.genStmt(st);
+                        if (e.failed()) return e;
+                    }
+                }
+            }
+            return Err.none;
+        }
+        case VarDeclStmt vd: {
+            if (vd.name.exists()) {
+                s32 off = this.addLocal(vd.name);
+                if (vd.init.exists()) {
+                    Err ie = this.genExpr(vd.init);
+                    if (ie.failed()) return ie;
+                    this.emitStoreLocal(off, "R1");
+                } else {
+                    this.emitStoreLocal(off, "R0");
+                }
+            }
+            return Err.none;
+        }
+        case ExprStmt es: {
+            if (es.expr.exists()) return this.genExpr(es.expr);
+            return Err.none;
+        }
+        case StepStmt st: {
+            if (st.target.exists() && st.target.kind == IdentExpr) {
+                IdentExpr id = st.target.as(IdentExpr);
+                if (id.name.exists()) {
+                    (s32 off, bool isLocal) = this.findLocal(id.name);
+                    if (isLocal) {
+                        this.emitLoadLocal(off, "R1");
+                        this.emit("LD      R14, 1");
+                        if (st.isInc) this.emit("ADD     R1, R14");
+                        else this.emit("SUB     R1, R14");
+                        this.emitStoreLocal(off, "R1");
+                    }
+                }
+            }
+            return Err.none;
+        }
+        case ReturnStmt rs: {
+            if (rs.values.exists() && rs.values.count > 0) {
+                Expr v = rs.values.get(0);
+                if (v.exists()) {
+                    Err ve = this.genExpr(v);
+                    if (ve.failed()) return ve;
+                }
+            }
+            string jl[] = $"JUMP    L_ret_{this.curFunc}";
+            this.emit(jl);
+            jl.destroy();
+            return Err.none;
+        }
+        case IfStmt ifs: {
+            u32 lblElse = this.newLabel();
+            u32 lblEnd = this.newLabel();
+            if (ifs.cond.exists()) {
+                Err ce = this.genExpr(ifs.cond);
+                if (ce.failed()) return ce;
+            }
+            string jz[] = $"JUMP.Z  R1, L_else_{lblElse}";
+            this.emit(jz);
+            jz.destroy();
+            if (ifs.thenBody.exists()) {
+                Err te = this.genStmt(ifs.thenBody);
+                if (te.failed()) return te;
+            }
+            if (ifs.elseBody.exists()) {
+                string je[] = $"JUMP    L_end_{lblEnd}";
+                this.emit(je);
+                je.destroy();
+                string lel[] = $"L_else_{lblElse}";
+                this.emitLabel(lel);
+                lel.destroy();
+                Err ee = this.genStmt(ifs.elseBody);
+                if (ee.failed()) return ee;
+                string len[] = $"L_end_{lblEnd}";
+                this.emitLabel(len);
+                len.destroy();
+            } else {
+                string lel[] = $"L_else_{lblElse}";
+                this.emitLabel(lel);
+                lel.destroy();
+            }
+            return Err.none;
+        }
+        case WhileStmt ws: {
+            u32 lblTop = this.newLabel();
+            u32 lblEnd = this.newLabel();
+            string lt[] = $"L_wtop_{lblTop}";
+            this.emitLabel(lt);
+            lt.destroy();
+            if (ws.cond.exists()) {
+                Err ce = this.genExpr(ws.cond);
+                if (ce.failed()) return ce;
+            }
+            string jz[] = $"JUMP.Z  R1, L_wend_{lblEnd}";
+            this.emit(jz);
+            jz.destroy();
+            if (ws.body.exists()) {
+                Err be = this.genStmt(ws.body);
+                if (be.failed()) return be;
+            }
+            string jb[] = $"JUMP    L_wtop_{lblTop}";
+            this.emit(jb);
+            jb.destroy();
+            string le[] = $"L_wend_{lblEnd}";
+            this.emitLabel(le);
+            le.destroy();
+            return Err.none;
+        }
+        default: return Err.none;
+    }
+}
+
+void CodeGen.countLocals(Stmt s, u32 countRef[]) {
+    switch (s.kind) {
+        case BlockStmt blk: {
+            if (blk.stmts.exists()) {
+                for (u32 i : 0..blk.stmts.count) {
+                    Stmt st = blk.stmts.get(i);
+                    if (st.exists()) this.countLocals(st, countRef);
+                }
+            }
+        }
+        case VarDeclStmt: countRef[0]++;
+        case IfStmt ifs: {
+            if (ifs.thenBody.exists()) this.countLocals(ifs.thenBody, countRef);
+            if (ifs.elseBody.exists()) this.countLocals(ifs.elseBody, countRef);
+        }
+        case WhileStmt ws: {
+            if (ws.body.exists()) this.countLocals(ws.body, countRef);
+        }
+        default: break;
+    }
+}
+
+Err CodeGen.genFunc(FuncDecl func) {
+    if (!func.name.exists() || !func.body.exists()) return Err.none;
+    if (this.curFunc.exists()) this.curFunc.destroy();
+    this.curFunc = strings.copy(func.name, 0, func.name.len);
+    if (this.locals.exists()) this.locals.destroy();
+    this.locals = LocalSlotList.create();
+    this.nextLocal = -4;
+
+    u32 paramCount = 0;
+    if (func.params.exists()) paramCount = func.params.count;
+    u32 localCount[1] = {0};
+    this.countLocals(func.body, localCount);
+    s32 frameBytes = s32((paramCount + localCount[0]) * 4);
+
+    string fl[] = $"fn_{func.name}";
+    this.emitLabel(fl);
+    fl.destroy();
+    // Prologue: save R10 and R14, set R10 = SP, allocate locals
+    this.emit("PUSH32  R14");
+    this.emit("PUSH32  R10");
+    this.emitCopy("R10", "R15");
+    this.emitAddSp(0 - frameBytes);
+    // Store register arguments R1-R4 into local slots
+    for (u32 i : 0..paramCount) {
+        Param pm = func.params.get(i);
+        if (pm.exists() && pm.name.exists()) {
+            s32 off = this.addLocal(pm.name);
+            if (i < 4) {
+                string reg[] = $"R{i + 1}";
+                this.emitStoreLocal(off, reg);
+                reg.destroy();
+            }
+        }
+    }
+    Err be = this.genStmt(func.body);
+    if (be.failed()) return be;
+
+    string rl[] = $"L_ret_{func.name}";
+    this.emitLabel(rl);
+    rl.destroy();
+    // Epilogue
+    this.emitCopy("R15", "R10");
+    this.emit("POP32   R10");
+    this.emit("POP32   R14");
+    this.emit("RRET");
+    return Err.none;
+}
+
+/// Generates Particle assembly for a checked Program.
+pub (string[], Err) generateParticle(Program prog, Diagnostics diag) {
+    CodeGen cg;
+    cg.start(diag);
+    defer cg.destroy();
+
+    cg.out.put("; Generated by action (in Action, AT 10.4)\n");
+    cg.out.put(".include \"lib/common.inc\"\n");
+    cg.out.put(".org 0x0100\n");
+    cg.out.put("_start:\n");
+    cg.emitLoadInt(cg.stackTop, "R15");
+    cg.emit("RJUMP   fn_main, R14");
+    cg.emit("TRAP    0");
+    cg.out.put("\n");
+
+    if (prog.decls.exists()) {
+        for (u32 i : 0..prog.decls.count) {
+            Decl d = prog.decls.get(i);
+            if (!d.exists()) continue;
+            if (d.kind == FuncDecl) {
+                Err fe = cg.genFunc(d.as(FuncDecl));
+                if (fe.failed()) return (string.create(0), fe);
+                cg.out.put("\n");
+            } else if (d.kind == GlobalVarDecl) {
+                GlobalVarDecl gv = d.as(GlobalVarDecl);
+                if (gv.name.exists()) {
+                    cg.data.put($"g_{gv.name}:\n    .word 0\n");
+                }
+            }
+        }
+    }
+
+    if (cg.data.length() > 0) {
+        cg.out.put(".align 4\n");
+        cg.out.put(cg.data.text);
+    }
+    return (cg.out.take(), Err.none);
+}
