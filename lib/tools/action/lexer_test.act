@@ -1,0 +1,62 @@
+package action;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testBasicTokens(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    defer toks.destroy();
+    defer diag.destroy();
+    Err e = tokenize("u32 x = 0x10 + 1.5; // comment\n", "a.act", toks, diag);
+    t.expect(e.ok(), "tokenize succeeds");
+    t.equal(toks.count, 8, "7 tokens plus EOF");
+    t.expect(toks.items[0].kind == TokenKind.KEYWORD, "u32 is keyword");
+    t.expect(toks.items[1].kind == TokenKind.IDENT, "x is ident");
+    t.expect(toks.items[3].kind == TokenKind.HEX, "0x10 is hex");
+    t.expect(toks.items[5].kind == TokenKind.FLOAT, "1.5 is float");
+    t.expect(toks.items[7].kind == TokenKind.EOF, "ends with EOF");
+}
+
+void testInterpString(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    defer toks.destroy();
+    defer diag.destroy();
+    Err e = tokenize("$\"x={x:x8}\"", "a.act", toks, diag);
+    t.expect(e.ok(), "interp tokenize succeeds");
+    t.equal(toks.count, 7, "INTERP, TEXT, EXPR, x, FORMAT, END, EOF");
+    t.expect(toks.items[0].kind == TokenKind.INTERP, "starts with INTERP");
+    t.expect(toks.items[1].kind == TokenKind.INTERP_TEXT, "text part");
+    t.expect(toks.items[2].kind == TokenKind.INTERP_EXPR, "expr marker");
+    t.expect(toks.items[3].kind == TokenKind.IDENT, "expr ident x");
+    t.expect(toks.items[4].kind == TokenKind.INTERP_FORMAT, "format marker");
+    t.expect(toks.items[5].kind == TokenKind.INTERP_END, "end marker");
+}
+
+void testParseNumbers(testing.T t) {
+    Diagnostics diag;
+    defer diag.destroy();
+    (u64 v1, bool neg1, Err e1) = parseU64Auto("1_000", diag);
+    t.expect(e1.ok() && !neg1 && v1 == 1000, "decimal with underscore");
+    (u64 v2, bool neg2, Err e2) = parseU64Auto("0xFF", diag);
+    t.expect(e2.ok() && !neg2 && v2 == 255, "hex");
+    (u64 v3, bool neg3, Err e3) = parseU64Auto("-0b1010", diag);
+    t.expect(e3.ok() && neg3 && v3 == 10, "negative binary");
+    (_, _, Err e4) = parseU64Auto("0b102", diag);
+    t.expect(e4.failed(), "bad binary rejected");
+    (_, _, Err e5) = parseU64Auto("0123", diag);
+    t.expect(e5.failed(), "leading zero decimal rejected");
+}
+
+void testDecodeEscapes(testing.T t) {
+    Diagnostics diag;
+    defer diag.destroy();
+    (string out[], Err e) = decodeEscapes("a\\nb\\x41", diag);
+    t.expect(e.ok() && out.exists(), "decodeEscapes succeeds");
+    if (e.ok() && out.exists()) {
+        t.equal(out.len, 4, "decoded length is 4");
+        t.equal(out[1], 10, "newline decoded");
+        t.equal(out[3], 'A', "hex escape decoded");
+        out.destroy();
+    }
+}

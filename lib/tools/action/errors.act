@@ -1,0 +1,53 @@
+// lib/tools/action/errors.act
+// Compiler diagnostics for the Action compiler in Action (Road to Action Tools,
+// 7.5; AT 10.1). Errors are Err values carrying an index into Diagnostics.
+package action;
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// A compile error whose detail is its index in a Diagnostics list.
+pub error CompileErr {
+    u32 id;
+    const string TEXT = "compile error";
+}
+
+/// Stores error messages produced during lexing, parsing, checking, and codegen.
+pub type Diagnostics {
+    pub ref string items[];
+    pub u32 count;
+}
+
+pub void Diagnostics.destroy() {
+    if (this.items.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.items[i].exists()) this.items[i].destroy();
+        }
+        this.items.destroyArray();
+    }
+    this.count = 0;
+}
+
+pub Err Diagnostics.fail(string msg) {
+    if (!this.items.exists()) this.items = string.createArray(8);
+    if (this.count == this.items.len) {
+        u32 next = this.items.len * 2;
+        if (next == 0) next = 8;
+        this.items.resize(next);
+    }
+    u32 id = this.count;
+    this.items[id] = strings.copy(msg, 0, msg.len);
+    this.count++;
+    return CompileErr.make(id: id);
+}
+
+pub string[] Diagnostics.message(Err e) {
+    if (e.is(CompileErr)) {
+        u32 id = e.as(CompileErr).id;
+        if (id < this.count && this.items[id].exists()) {
+            return strings.copy(this.items[id], 0, this.items[id].len);
+        }
+    }
+    string buf[128];
+    e.message(buf);
+    return strings.copy(buf, 0, buf.len);
+}
