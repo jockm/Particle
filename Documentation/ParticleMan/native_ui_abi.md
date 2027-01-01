@@ -38,7 +38,7 @@ All integers are unsigned, little-endian, and 16-bit aligned (`u32` as `lo`, `hi
 - `FB_FILL` (`0x64`, 16 B): `x`, `y`, `w`, `h`, `color_lo`, `color_hi`, `reserved0`, `reserved1`.
 - `FB_PALETTE` (`0x65`, 4 + `4 * count` B, `count <= 255`): `start`, `count`, entries (`r_g`, `b_a`).
 - `FB_FLIP` (`0x66`, 0 or 4 B): optional `frame_no_lo`, `frame_no_hi`.
-- `FB_INPUT` (`0x67`, 16 B): `kind` (`1` key down, `2` key up, `3` ptr move, `4` ptr down, `5` ptr up, `6` scroll, `7` close), `modifiers`, `x`, `y`, `code`, `ch`, `buttons`, `extra`.
+- `FB_INPUT` (`0x67`, 16 B): `kind` (`1` key down, `2` key up, `3` ptr move, `4` ptr down, `5` ptr up, `6` scroll, `7` close), `modifiers` (bit 0 primary Cmd/Ctrl, bit 1 Shift, bit 2 Alt, bit 3 Ctrl, bit 4 repeat once added), `x`, `y`, `code` (`257..=268` F1..F12, `269` Escape, `270` Enter, `271` Tab, `272` Backspace, `273` Delete, `274` Left, `275` Right, `276` Up, `277` Down, `278` Home, `279` End, `280` PageUp, `281` PageDown), `ch` (`u16`/BMP-only legacy text), `buttons`, `extra`.
 
 ### Validation and errors
 

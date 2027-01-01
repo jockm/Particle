@@ -1,6 +1,6 @@
 # Proposal: ThinServer Framebuffer Accessibility and Text Input Contract
 
-**Status:** Proposed (Phase 1 of [Road to a Native UI for Action](../../Roadmaps/road_to_native_ui.md)). Nothing here changes ThinServer from the Particle side.
+**Status:** Agreed design with ThinServer (31 December 2026); ready for ThinServer to document in `ARCHITECTURE_AND_PROTOCOL.md` and implement when scheduled. Nothing here changes ThinServer from the Particle side.
 **For:** ThinServer (`ThinServer/docs/ARCHITECTURE_AND_PROTOCOL.md` v0.3.0, section 3.10).
 **Needed by:** ParticleMan's immediate-mode framebuffer UI package (`lib/particleman/fbui`), especially for productivity apps such as spreadsheets and word processors on larger surfaces (up to `1280x1024`).
 
@@ -88,9 +88,16 @@ On each supported host platform (macOS VoiceOver first, then Windows/Linux):
 3. **`ch` encoding:** Unicode scalar value (or explicit note if BMP-only) for printable keys; clearly distinguish key-down physical/navigation codes from text insertion.
 4. **UTF-8 text / IME composition message (`FB_TEXT` or `FB_INPUT` extension):** carries variable-length UTF-8 text (bounded within `1024` bytes) and a `phase` (`COMMIT`, `PREEDIT_START`, `PREEDIT_UPDATE`, `PREEDIT_CANCEL`) with cursor/selection range so non-ASCII input, dead keys, and IMEs do not break into single-byte assumptions.
 
-## 7. Questions for the ThinServer Team
+## 7. Questions for the ThinServer Team (Answered 31 December 2026)
 
-1. Should semantic tree commits be tied directly to `FB_FLIP`'s `frame_no`, or carry an independent `tree_version`?
-2. Which host accessibility layer fits ThinServer best (e.g., AccessKit if already compatible with egui)?
-3. What node-count and update-rate caps match ThinServer's target memory budget per framebuffer session?
-4. Can `FB_INPUT.modifiers` and `FB_INPUT.code` reuse `THINS_MSG_KEYS_SET`'s existing constants, extending them for arrows, Backspace, Delete, Home, End, and PageUp/PageDown?
+1. **Tree version vs. `FB_FLIP` `frame_no`:** Use an independent `tree_version: u32` (with an optional flag/field if a client wants commit-on-`FB_FLIP`). This gives `FB_A11Y_ACTION` an unambiguous token for stale-action rejection and decouples focus/selection/announcement updates from pixel flips.
+2. **Host accessibility layer:** AccessKit (`accesskit 0.25.2` is already in ThinServer's `Cargo.lock` via `eframe 0.38`), covering VoiceOver, NVDA, and Orca without separate per-OS bindings.
+3. **Node-count, text-length, and rate caps:** `max_nodes = 1024`, `name <= 128` bytes, `description` and `value_text <= 256` bytes, and rate-limited commits (`<= 20 Hz`) with a bounded announcement queue. Negotiated caps return as trailing bytes in `FB_OPEN_RESP` when `THINS_FB_FLAG_A11Y` is set.
+4. **Reusing `THINS_MSG_KEYS_SET` encodings:** Confirmed; `src/ui/framebuffer.rs` already matches `KEYS_SET` for `modifiers` (bits 0..=3, adding `THINS_FB_MOD_REPEAT = 1 << 4`) and `code` (`257..=268` F1..F12, `269` Escape, `270` Enter, `271` Tab, `272` Backspace, `273` Delete, `274` Left, `275` Right, `276` Up, `277` Down, `278` Home, `279` End, `280` PageUp, `281` PageDown). ThinServer will promote these to shared constants in `src/proto/constants.rs` and document them in section 3.10.
+
+### Agreed wire allocation
+
+- **Capability bit:** `THINS_CAP_FB_A11Y = 1 << 14` (bit 15 stays free).
+- **Opcodes (`0x68..=0x6E`, leaving `0x6F` free):** `FB_A11Y_BEGIN`, `FB_A11Y_NODES`, `FB_A11Y_COMMIT`, `FB_A11Y_CLEAR`, `FB_A11Y_ANNOUNCE`, `FB_A11Y_ACTION`, and `FB_TEXT`.
+- **Error codes:** New validation errors (stale version, cycle, unknown node) start at `22` (after `THINS_ERR_INVALID_FLAGS = 21`).
+- **Legacy `FB_INPUT.ch`:** Documented as `u16`/BMP-only for legacy clients; `FB_TEXT` handles full UTF-8 and IME preedit/commit.
