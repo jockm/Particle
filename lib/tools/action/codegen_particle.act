@@ -1343,10 +1343,11 @@ void CodeGen.countLocals(Stmt s, u32 countRef[]) {
 Err CodeGen.genFunc(FuncDecl func) {
     if (!func.name.exists() || !func.body.exists()) return Err.none;
     bool hasRecv = func.receiver.exists() && func.receiver.len > 0;
+    // The label of a method, `T__m`; a function keeps its own name
     string fullName[] = strings.copy(func.name, 0, func.name.len);
     if (hasRecv) {
-        fullName.destroy();
-        fullName = $"{func.receiver}__{func.name}";
+        string joined[] = $"{func.receiver}__{func.name}";
+        fullName = joined;
     }
     if (this.curFunc.exists()) this.curFunc.destroy();
     this.curFunc = fullName;
