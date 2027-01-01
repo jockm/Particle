@@ -461,9 +461,10 @@ u32 typeClassOf(string name) {
     return TC_OTHER;
 }
 
-/// Whether an expression of this kind is a literal number.
-bool isLiteralKind(ExprKind kind) {
-    return kind == IntLitExpr || kind == CharLitExpr;
+/// Whether an expression is a literal number.
+bool isLiteralExpr(Expr e) {
+    if (!e.exists()) return false;
+    return e.kind == IntLitExpr || e.kind == CharLitExpr;
 }
 
 /// The bits of the f32 value `v`, which is 0 or more, finite and not NaN.
@@ -596,8 +597,8 @@ u32 CodeGen.typeClass(Expr e) {
             bool isArith = b.op.equals("+") || b.op.equals("-") || b.op.equals("*") || b.op.equals("/") ||
                            b.op.equals("%") || b.op.equals("&") || b.op.equals("|") || b.op.equals("^");
             if (!isArith) return TC_OTHER;
-            bool litL = isLiteralKind(b.left.kind);
-            bool litR = isLiteralKind(b.right.kind);
+            bool litL = isLiteralExpr(b.left);
+            bool litR = isLiteralExpr(b.right);
             if (litL && litR) return TC_U32;
             u32 cl = TC_NONE;
             u32 cr = TC_NONE;
