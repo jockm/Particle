@@ -31,6 +31,8 @@ CASES = [
     ("const_fold", "const u32 BASE = 40;\nu32 main() { return BASE + 2; }\n", 42),
     ("sizeof_type", "type Vec { u32 x; u32 y; u32 z; }\nu32 main() { return sizeof(Vec) + sizeof(u16); }\n", 14),
     ("inline_asm", "u32 main() { u32 r = 0; asm(\"LD R1, 9\"); asm(\"TRAP 0\"); return r; }\n", 9),
+    ("recursive_fib", "u32 fib(u32 n) { if (n <= 1) return n; return fib(n - 1) + fib(n - 2); }\nu32 main() { return fib(8); }\n", 21),
+    ("nested_calls", "u32 dbl(u32 x) { return x * 2; }\nu32 inc(u32 x) { return x + 1; }\nu32 main() { return inc(dbl(inc(10))); }\n", 23),
 ]
 
 
@@ -81,6 +83,32 @@ def main():
     ok = True
     for name, src, want in CASES:
         ok &= run_case(name, src, want, act_bin, pasm_bin, psim_bin, work)
+    # Multi-file compilation test
+    lib_file = os.path.join(work, "multi_lib.act")
+    main_file = os.path.join(work, "multi_main.act")
+    asm_file = os.path.join(work, "multi.asm")
+    bin_file = os.path.join(work, "multi.bin")
+    with open(lib_file, "w", encoding="ascii") as f:
+        f.write("u32 helper(u32 x) { return x + 12; }\n")
+    with open(main_file, "w", encoding="ascii") as f:
+        f.write("u32 main() { return helper(30); }\n")
+    r = run([act_bin, lib_file, main_file, "-o", asm_file])
+    if r.returncode != 0:
+        print(f"FAIL [multi_file]: action compile failed:\n{r.stderr}")
+        ok = False
+    else:
+        r = run([pasm_bin, asm_file, "-o", bin_file])
+        if r.returncode != 0:
+            print(f"FAIL [multi_file]: pasm failed:\n{r.stdout}{r.stderr}")
+            ok = False
+        else:
+            r = run([psim_bin, bin_file, "--registers"])
+            m = re.search(r"\[SIM\] R1 = 0x([0-9A-Fa-f]+)", r.stdout)
+            if r.returncode != 0 or not m or int(m.group(1), 16) != 42:
+                print(f"FAIL [multi_file]: unexpected psim result:\n{r.stdout}{r.stderr}")
+                ok = False
+            else:
+                print("  ok  multi_file (R1=42)")
     return 0 if ok else 1
 
 

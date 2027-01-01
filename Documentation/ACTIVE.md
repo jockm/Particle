@@ -1,21 +1,20 @@
-# Active Step: AT 10.9, Enums, `const`, `sizeof`, and `asm("...")` in `lib/tools/action`
+# Active Step: AT 10.10, Multi-file compilation & recursion in `lib/tools/action`
 
 Phase 10 of the Road to Action Tools (sections 7.5 and 9).
 The other steps are in ROADMAP.md.
 
 ## Goal
-Add enum member values (`Mode.IDLE` / `IDLE`), `const` integer folding, `sizeof(T)`, and inline `asm("...")` statements to `lib/tools/action/codegen_particle.act`, verified by `test-port-action`.
+Support multiple `.act` input files in `apps/action_tools/action/action.act` (merging declarations into one `Program`), and verify recursive functions and multi-file builds in `test-port-action`.
 
 ## Constraints
 - Pure ASCII, CamelCase, no `cd` in hand-back commands.
 - Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 
 ## Tasks
-- [ ] Track `const` and `enum` member integer values in `codegen_particle.act`
-- [ ] Emit `sizeof(T)` and `asm("...")` in `codegen_particle.act`
-- [ ] Add `enum_vals`, `const_fold`, `sizeof_type`, and `inline_asm` tests to `port_test.py`
+- [ ] Accept multiple `.act` input files in `apps/action_tools/action/action.act`
+- [ ] Add `recursive_fib` and `nested_calls` tests to `apps/action_tools/action/port_test.py`
 - [ ] Run `./runtest test-port-action`
 
 ## Current State / Blockers
-- AT 10.1–10.8 are done and merged (1 Jan 2027; `test-port-action` PASS, 19/19).
+- AT 10.1–10.9 are done and merged (1 Jan 2027; `test-port-action` PASS, 23/23).
 - Blockers: none.

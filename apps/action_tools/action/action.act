@@ -1,15 +1,19 @@
 // apps/action_tools/action/action.act
-// Action compiler CLI entry point, in Action (Road to Action Tools, 7.5; AT 10.4).
+// Action compiler CLI entry point, in Action (Road to Action Tools, 7.5;
+// AT 10.4, AT 10.10). Supports one or more .act input files merged into one
+// program.
 //
-//   action [-o OUTPUT.asm] FILE.act
+//   action [-o OUTPUT.asm] FILE.act [FILE2.act ...]
 package main;
 
 import "github.com/jockm/Particle/lib/std/io";
 import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/strings";
 import "github.com/jockm/Particle/lib/tools/action";
 
 u32 main() {
-    string input[1024] = "";
+    ref string inputs[] = string.createArray(8);
+    u32 inputCount = 0;
     string output[1024] = "";
     u32 argc = os.argCount();
     u32 i = 1;
@@ -18,40 +22,72 @@ u32 main() {
         _ = os.arg(i, a);
         i++;
         if (a.equals("-h") || a.equals("--help")) {
-            _ = io.out.write("usage: action [-o OUTPUT.asm] FILE.act\n");
+            _ = io.out.write("usage: action [-o OUTPUT.asm] FILE.act [FILE2.act ...]\n");
+            for (u32 k : 0..inputCount) inputs[k].destroy();
+            inputs.destroyArray();
             return 0;
         } else if ((a.equals("-o") || a.equals("--output")) && i < argc) {
             _ = os.arg(i, output);
             i++;
         } else {
-            input = a;
+            if (inputCount == inputs.len) inputs.resize(inputs.len * 2);
+            inputs[inputCount] = strings.copy(a, 0, a.len);
+            inputCount++;
         }
     }
-    if (input.len == 0) {
+    if (inputCount == 0) {
         _ = io.err.write("action: error: no input file\n");
+        inputs.destroyArray();
         return 1;
     }
     if (output.len == 0) output = "a.asm";
 
-    (string src[], Err re) = io.readText(input);
-    if (re.failed()) {
-        _ = io.err.write("action: error: cannot read input file\n");
-        return 1;
-    }
-    if (!src.exists()) return 1;
-    defer src.destroy();
-
-    action.TokenList toks;
     action.Diagnostics diag;
-    action.Program prog;
-    defer toks.destroy();
+    action.Program merged;
+    merged.init();
     defer diag.destroy();
+    defer {
+        for (u32 k : 0..inputCount) inputs[k].destroy();
+        inputs.destroyArray();
+    }
 
-    Err e = action.tokenize(src, input, toks, diag);
-    if (e.ok()) e = action.parse(toks, prog, diag);
-    if (e.ok()) e = action.checkProgram(prog, diag);
-    if (e.failed()) {
-        string msg[] = diag.message(e);
+    for (u32 fi : 0..inputCount) {
+        if (!inputs[fi].exists()) continue;
+        string path[1024] = inputs[fi];
+        (string src[], Err re) = io.readText(path);
+        if (re.failed()) {
+            _ = io.err.write("action: error: cannot read input file\n");
+            return 1;
+        }
+        if (!src.exists()) return 1;
+        action.TokenList toks;
+        action.Program part;
+        Err e = action.tokenize(src, path, toks, diag);
+        src.destroy();
+        if (e.ok()) e = action.parse(toks, part, diag);
+        toks.destroy();
+        if (e.failed()) {
+            string msg[] = diag.message(e);
+            _ = io.err.write("action: error: ");
+            _ = io.err.write(msg);
+            _ = io.err.write("\n");
+            msg.destroy();
+            return 1;
+        }
+        if (merged.packageName.exists() == false && part.packageName.exists()) {
+            merged.packageName = strings.copy(part.packageName, 0, part.packageName.len);
+        }
+        if (part.decls.exists()) {
+            for (u32 di : 0..part.decls.count) {
+                action.Decl d = part.decls.get(di);
+                if (d.exists()) merged.decls.add(d);
+            }
+        }
+    }
+
+    Err ce = action.checkProgram(merged, diag);
+    if (ce.failed()) {
+        string msg[] = diag.message(ce);
         _ = io.err.write("action: error: ");
         _ = io.err.write(msg);
         _ = io.err.write("\n");
@@ -59,7 +95,7 @@ u32 main() {
         return 1;
     }
 
-    (string asmText[], Err ge) = action.generateParticle(prog, diag);
+    (string asmText[], Err ge) = action.generateParticle(merged, diag);
     if (ge.failed()) {
         string msg[] = diag.message(ge);
         _ = io.err.write("action: error: ");
