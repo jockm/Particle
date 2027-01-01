@@ -94,7 +94,7 @@ The games seed the **`random`** package (`lib/particleman/random`, xorshift32) f
 
 ## The debugger
 
-`debug` runs a program on another worker, stopped, and has the commands of psim's p4db (AT 6b.4; AT-743, AT-774). `man debug` lists them.
+`debug` runs a program on another worker, stopped, and has the commands of psim's p4db (AT 6b.4; AT-743, AT-774). Both read a program's debug information, calls, source and variables with `lib/tools/inspect` (AT 8.5, AT-790). `man debug` lists the commands.
 
 ```
 > debug wc work/poem.txt
