@@ -140,18 +140,18 @@ Err Checker.define(Loc loc, SymKind kind, string name, string typeName, bool isP
     return Err.none;
 }
 
-/// The type of the field `name` of the user-defined type `owner`.
+/// The type of the field `name` of the user-defined type `owner`: a copy of
+/// its type name when there is one, and false with an empty text when there is not.
 (string[], bool) Checker.fieldType(string owner, string name) {
-    ref string none;
-    if (!this.fields.exists()) return (none, false);
+    if (!this.fields.exists()) return (strings.copy("", 0, 0), false);
     for (u32 i : 0..this.fields.count) {
         FieldType ft = this.fields.get(i);
         if (ft.exists() && ft.owner.exists() && ft.name.exists() && ft.owner.equals(owner) && ft.name.equals(name)) {
-            if (!ft.ty.exists()) return (none, false);
+            if (!ft.ty.exists()) break;
             return (strings.copy(ft.ty, 0, ft.ty.len), true);
         }
     }
-    return (none, false);
+    return (strings.copy("", 0, 0), false);
 }
 
 // ------------------------------------------------------------ type helpers
@@ -308,7 +308,7 @@ bool isCompatible(string expected, string actual) {
                             string mname[] = $"{vsym.typeName}.{fe.field}";
                             (Symbol msym, bool mfound) = this.lookup(mname);
                             mname.destroy();
-                            if (mfound && msym.exists()) {
+                            if (mfound && msym.exists() && msym.typeName.exists()) {
                                 rt.destroy();
                                 rt = strings.copy(msym.typeName, 0, msym.typeName.len);
                                 known = true;
@@ -316,7 +316,7 @@ bool isCompatible(string expected, string actual) {
                                 // x is of a type declared in the program, which has no such method
                                 // (a field of that name is left alone: it may hold a function)
                                 (string ftt[], bool hasField) = this.fieldType(vsym.typeName, fe.field);
-                                if (hasField && ftt.exists()) ftt.destroy();
+                                ftt.destroy();
                                 if (!hasField) {
                                     (Symbol tsym, bool tfound) = this.lookup(vsym.typeName);
                                     if (tfound && tsym.exists() && tsym.kind == SymKind.TYPE) {
@@ -389,6 +389,7 @@ bool isCompatible(string expected, string actual) {
                     if (vfound && vsym.exists() && vsym.typeName.exists()) {
                         (string ft[], bool hasField) = this.fieldType(vsym.typeName, fe.field);
                         if (hasField) return (ft, Err.none);
+                        ft.destroy();
                     }
                 }
             }
