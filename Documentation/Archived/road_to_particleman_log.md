@@ -207,6 +207,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: `./runtest test-port-action` PASS (10s; 15/15 end-to-end programs).
 - **AT 10.8 - Fixed arrays, string literals, and structs (1 Jan 2027):** added fixed-size local arrays (`a[i]`, `a[i] = v`, `a.len`), `.asciz` string literals, and local struct field read/write to `lib/tools/action`.
   Key results: `./runtest test-port-action` PASS (23s; 11/11 unit tests on both targets, 19/19 end-to-end programs).
+- **AT 10.9 - Enums, `const`, `sizeof`, and `asm("...")` (1 Jan 2027):** collected enum members and `const` integer globals in Pass 1 for immediate folding, added `sizeof(T)` for scalars and structs, and emitted decoded `asm("...")` statements.
+  Key results: `./runtest test-port-action` PASS (24s; 23/23 end-to-end programs).
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
