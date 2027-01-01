@@ -185,6 +185,13 @@ Every stage lives in its own small Dart file under `hdl/particle/lib/fast/` (~15
 * **Batch B (`fast_core_sys_test.dart`):** `EI`/`DI`/`WAIT`/`RETI`/`TRAP R`/`TRAP imm4` (pure-FF `ieQ`/`epcQ`/`waitingQ`/`mboxPendQ`), `CPUINFO`, atomic `TAS`, `XCHG`/`XCHG.ALL`/`XCHG.MOST` (optional shadow bank inside `RfFlat16`, zero read-path depth added), and `FIFO.R`/`FIFO.W`/`FIFO.TRYR`/`FIFO.TRYW`/`FIFO.STAT`/`MBOX`/`MBOX.R` pure-FF handshake ports.
 * **Timing cleanups:** split `BEXTR` across `EXEC -> WAIT_EX`, replaced `JTBL` barrel shift with 4:1 mux, routed `LEA` through `brAdd`, and pre-registered `brOffSelQ`/`brBackDecQ` in `DECODE`.
 
+### Full-ISA ORFS Post-P&R r2: `ParticleFastTile_x2_y3` (`d4w64full2`, Nangate45 45 nm, `CLOCK_PERIOD=0.65`, **0 DRC!**)
+* **fmax: `1,433.35 MHz` (`1.43 GHz`, `0.70 ns`!! — `+95.7 MHz` vs `d4w64full`!)**, WNS **`−0.05 ns`**, **TNS `−0.38 ns` (`−88%` vs `−3.28 ns`!)**, `sram_clk` MET (`period_min = 0.00`).
+* **Area: `121,557 µm²` (58%, `105,870` cells — `−1,212 µm²` smaller!)**, **Power: `152 mW`**, **0 DRC violations!**
+* **Cleared `memSizeQ[2] -> memPtrNextQ[30]` completely** by reusing idle `KsSplit32Pipe` for pre/post inc/dec pointer math (zero extra adder!).
+* **Worst setup path (`−0.05 ns`, `0.95 ns` arrival):** external input port `inWFlit[46] -> noc_router.s0VQ0` (20% `input_delay` constraint — zero internal reg-to-reg bottleneck worse than 50 ps across the entire full-ISA tile!).
+* **256-core node projection (16×16 tiles, 45 nm, full ISA, 0 DRC):** **`~31.1 mm²`** (`~5.6 × 5.6 mm` die) with 256 pipelined 2D XY mesh NoC routers and 2 MiB SRAM, `~38.9 W` peak all-active at `1.43 GHz`.
+
 ### Full-ISA ORFS Post-P&R: `ParticleFastTile_x2_y3` (`d4w64full`, Nangate45 45 nm, `CLOCK_PERIOD=0.65`, **0 DRC!**)
 * **fmax: `1,337.68 MHz` (`1.34 GHz`, `0.75 ns`)**, WNS **`−0.10 ns`**, TNS **`−3.28 ns`**, `sram_clk` MET (`period_min = 0.00`).
 * **Area: `122,769 µm²` (58%, `106,802` cells)** on `480 × 480 µm` die (**`0` DRC violations!**).
