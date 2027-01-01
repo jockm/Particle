@@ -103,8 +103,8 @@ Documentation/road_to_ghz.md, and are not copied here.
     - [x] AT 8.2 Clusters: `-C` and its file, channels between cores, `MBOX`, the ring, `NI_RESET`, the shared memory, the SPI flash, `--core-stats` and `--core-idle`; tested on the Mac (31 Dec 2026).
     - [x] AT 8.3 The computer's side: raw keys (`os.consoleMode`), the UDP and frame devices. Then the ParticleMan tests run in it too; tested on the Mac (31 Dec 2026).
     - [x] AT 8.4 The debugger, p4db, on the package `lib/tools/inspect`; ParticleMan's tests use the Action `psim` (AT-789); tested on the Mac (1 Jan 2027).
-    - [ ] (ACTIVE.md) AT 8.5 ParticleMan's `debug` on `lib/tools/inspect` too.
-    - [ ] The documents' check at the end of phase 8 (PM-761).
+    - [x] AT 8.5 ParticleMan's `debug` on `lib/tools/inspect` too; tested on the Mac (1 Jan 2027).
+    - [ ] (ACTIVE.md) The documents' check at the end of phase 8 (PM-761).
   - [ ] Phases 9 and 10: `pbuild` and `action build`, with dynamic libraries in `action_llvm` (phase 9); the compiler. `pasm_lint`, `pasm`, `psim` and the compiler include the FPU: `F0`-`F15`, `--fpu32`, `--float` (AT 6.2b).
   - [ ] Phase 11, later: the LLVM back end, the language servers, `action fmt` and `action doc`.
   - [ ] **Last, before this road is archived: remind the user** (asked for on 29 December 2026) that `os.run` needs flags, and that the libraries' API probably has to grow in other places. Go through them together then. Also the shortest text of an `f32`, for `{f}`, and `f32` in `json`. And make a roadmap for what ParticleMan lacks, from [the list](ParticleMan/missing.md) (asked for on 30 December 2026).

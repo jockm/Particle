@@ -182,6 +182,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
 - **AT 8.3 - `psim` in Action, the computer's side (31 Dec 2026):** the console's keys, the UDP and frame devices, so that ParticleMan runs in it, in about half the time; any test takes `PSIM=build/action_tools/psim`. `os.consoleMode` and `File.readWithin`. In the compiler: methods of the same name that change their parameter, and an embedded type's `destroy` in a package.
 - **AT 8.4 - `psim` in Action, the debugger (1 Jan 2027):** p4db on the package `lib/tools/inspect`, compared with the Dart one in made-up sessions, at a terminal and under ParticleMan. ParticleMan's tests use the Action `psim` (AT-789). In the compilers: a fixed string in a record copied into another string, and arithmetic with a signed number given to an overloaded function.
   Key results: all tests PASS on the Mac, `test-particleman-hdl-shell` too. The faster `psim` showed a mistake in the kernel: with every answer from ThinServer later than 0.5 s, no file could be read; now a late answer to an earlier try counts.
+- **AT 8.5 - ParticleMan's `debug` on `lib/tools/inspect` (1 Jan 2027):** added `Program.readSection`, `View.addSection`, `View.lineCountOf`, and an optional `SourceReader` interface to `lib/tools/inspect` (AT-790 A). Replaced `debug`'s duplicated `info`/`view`/`values` code with `target.act` (`WorkerTarget` + `DebugSources`) and a slim `info.act`.
+  Key results: `test-port-psim`, `test-particleman-debug` and `test-particleman-debugger` PASS on the Mac.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).
