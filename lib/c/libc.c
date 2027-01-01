@@ -310,18 +310,18 @@ double strtod(const char *s, char **endptr) {
     int neg = 0;
     if (*p == '-') { neg = 1; p++; }
     else if (*p == '+') p++;
-    float val = 0.0f;
+    double val = 0.0;
     const char *start = p;
     while (*p >= '0' && *p <= '9') {
-        val = val * 10.0f + (float)(*p - '0');
+        val = val * 10.0 + (double)(*p - '0');
         p++;
     }
     if (*p == '.') {
         p++;
-        float frac = 0.1f;
+        double frac = 0.1;
         while (*p >= '0' && *p <= '9') {
-            val += (float)(*p - '0') * frac;
-            frac *= 0.1f;
+            val += (double)(*p - '0') * frac;
+            frac *= 0.1;
             p++;
         }
     }
@@ -335,12 +335,12 @@ double strtod(const char *s, char **endptr) {
             exp10 = exp10 * 10 + (*p - '0');
             p++;
         }
-        float scale = 1.0f;
-        for (int i = 0; i < exp10 && i < 38; i++) scale *= 10.0f;
+        double scale = 1.0;
+        for (int i = 0; i < exp10 && i < 308; i++) scale *= 10.0;
         val = eneg ? (val / scale) : (val * scale);
     }
     if (endptr != NULL) *endptr = (char *)(p == start ? s : p);
-    return (double)(neg ? -val : val);
+    return neg ? -val : val;
 }
 
 double atof(const char *s) { return strtod(s, NULL); }

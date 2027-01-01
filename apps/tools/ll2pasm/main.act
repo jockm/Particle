@@ -2040,6 +2040,19 @@ void parseCall(FuncCtx ctx, string dst, bool hasDst, string line, u32 at) {
         return;
     }
 
+    // Inline @llvm.fmuladd.f64(a, b, c) -> a * b + c via __f64_mul / __f64_add
+    if (gUseF64 && startsWithAt(callee, 0, "@llvm.fmuladd.f64") && argCount >= 3 && hasDst) {
+        emitLoadF64Operand(ctx, "R1", "R2", argOps[0]);
+        emitLoadF64Operand(ctx, "R3", "R4", argOps[1]);
+        ctx.body.put("    LOAD_R14_32 __f64_mul\n    JMP     R14, R14\n");
+        ctx.body.put("    ST32    (--R15), R2\n    ST32    (--R15), R1\n");
+        emitLoadF64Operand(ctx, "R3", "R4", argOps[2]);
+        ctx.body.put("    LD32    R1, (R15++)\n    LD32    R2, (R15++)\n");
+        ctx.body.put("    LOAD_R14_32 __f64_add\n    JMP     R14, R14\n");
+        emitStoreSlot64(ctx, dst, "R1", "R2");
+        return;
+    }
+
     // Inline @llvm.fmuladd.f32(a, b, c) -> a * b + c
     if (startsWithAt(callee, 0, "@llvm.fmuladd.") && argCount >= 3 && hasDst) {
         gUsesFloat = true;
