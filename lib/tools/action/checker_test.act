@@ -1,0 +1,63 @@
+package action;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testCheckValidProgram(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "package demo;\npub u32 add(u32 a, u32 b) { u32 s = a + b; return s; }\n";
+    Err le = tokenize(src, "ok.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.ok(), "valid program passes checker");
+}
+
+void testCheckUndefinedVariable(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 bad() { return missing; }\n";
+    Err le = tokenize(src, "bad.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "undefined variable fails checker");
+}
+
+void testCheckTypeMismatch(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 bad() { u32 x = \"hello\"; return x; }\n";
+    Err le = tokenize(src, "bad.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "assigning string to u32 fails checker");
+}
+
+void testCheckDuplicateDecl(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    const string src = "u32 f() { return 1; }\nu32 f() { return 2; }\n";
+    Err le = tokenize(src, "dup.act", toks, diag);
+    t.expect(le.ok(), "lex succeeds");
+    Err pe = parse(toks, prog, diag);
+    t.expect(pe.ok(), "parse succeeds");
+    Err ce = checkProgram(prog, diag);
+    t.expect(ce.failed(), "duplicate function fails checker");
+}

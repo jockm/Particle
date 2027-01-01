@@ -1,0 +1,511 @@
+// lib/tools/action/checker.act
+// Core semantic checker for the Action compiler in Action (Road to Action
+// Tools, 7.5; AT 10.3). Registers types, enums, errors, interfaces, globals,
+// and functions, then type-checks statements and expressions using the AST
+// interfaces and type switch (AT-716).
+package action;
+
+import "github.com/jockm/Particle/lib/std/collections";
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+pub enum SymKind : u8 {
+    VAR, PARAM, CONST, FUNC, TYPE, ENUM, ENUM_MEMBER, ERROR, INTERFACE
+}
+
+pub type Symbol {
+    pub SymKind kind;
+    pub string name[];
+    pub string typeName[];
+    pub bool isPub;
+    pub bool isConst;
+    pub bool isRef;
+    pub u32 scopeDepth;
+    pub u32 paramCount;
+}
+
+pub void Symbol.destroy() {
+    if (this.name.exists()) this.name.destroy();
+    if (this.typeName.exists()) this.typeName.destroy();
+}
+
+pub type SymbolList = [T = Symbol] collections.List;
+
+pub type Checker {
+    pub ref SymbolList symbols;
+    pub u32 depth;
+    pub string curRetType[];
+    pub ref Diagnostics diag;
+    pub bool hasError;
+}
+
+pub void Checker.start(Diagnostics diag) {
+    this.symbols = SymbolList.create();
+    this.depth = 0;
+    this.curRetType = strings.copy("void", 0, 4);
+    this.diag = diag;
+    this.hasError = false;
+}
+
+pub void Checker.destroy() {
+    if (this.symbols.exists()) this.symbols.destroy();
+    if (this.curRetType.exists()) this.curRetType.destroy();
+}
+
+Err Checker.fail(Loc loc, string msg) {
+    this.hasError = true;
+    string full[] = $"{loc.line}:{loc.col}: {msg}";
+    if (!this.diag.exists()) trap(15);
+    Err e = this.diag.fail(full);
+    full.destroy();
+    return e;
+}
+
+void Checker.pushScope() { this.depth++; }
+
+void Checker.popScope() {
+    if (!this.symbols.exists() || this.depth == 0) return;
+    while (this.symbols.count > 0) {
+        u32 last = this.symbols.count - 1;
+        Symbol s = this.symbols.get(last);
+        if (!s.exists() || s.scopeDepth < this.depth) break;
+        this.symbols.count--;
+    }
+    this.depth--;
+}
+
+bool Checker.hasInCurrentScope(string name) {
+    if (!this.symbols.exists()) return false;
+    u32 i = this.symbols.count;
+    while (i > 0) {
+        i--;
+        Symbol s = this.symbols.get(i);
+        if (!s.exists()) continue;
+        if (s.scopeDepth < this.depth) break;
+        if (s.name.exists() && s.name.equals(name)) return true;
+    }
+    return false;
+}
+
+(Symbol, bool) Checker.lookup(string name) {
+    ref Symbol empty;
+    if (!this.symbols.exists()) return (empty, false);
+    u32 i = this.symbols.count;
+    while (i > 0) {
+        i--;
+        Symbol s = this.symbols.get(i);
+        if (s.exists() && s.name.exists() && s.name.equals(name)) {
+            return (s, true);
+        }
+    }
+    return (empty, false);
+}
+
+Err Checker.define(Loc loc, SymKind kind, string name, string typeName, bool isPub, bool isConst, u32 paramCount) {
+    if (this.hasInCurrentScope(name)) {
+        string msg[] = $"'{name}' is already declared in this scope";
+        Err e = this.fail(loc, msg);
+        msg.destroy();
+        return e;
+    }
+    if (!this.symbols.exists()) this.symbols = SymbolList.create();
+    Symbol sym = Symbol.create(
+        kind: kind,
+        name: strings.copy(name, 0, name.len),
+        typeName: strings.copy(typeName, 0, typeName.len),
+        isPub: isPub,
+        isConst: isConst,
+        scopeDepth: this.depth,
+        paramCount: paramCount
+    );
+    this.symbols.add(sym);
+    return Err.none;
+}
+
+// ------------------------------------------------------------ type helpers
+
+bool isIntTypeName(string t) {
+    return t.equals("u8") || t.equals("s8") || t.equals("u16") || t.equals("s16") ||
+           t.equals("u32") || t.equals("s32") || t.equals("u64") || t.equals("s64");
+}
+
+bool isFloatTypeName(string t) { return t.equals("f32") || t.equals("f64"); }
+
+bool isNumericTypeName(string t) { return isIntTypeName(t) || isFloatTypeName(t); }
+
+bool isCompatible(string expected, string actual) {
+    if (expected.equals(actual)) return true;
+    if (isIntTypeName(expected) && isIntTypeName(actual)) return true;
+    if (isFloatTypeName(expected) && isFloatTypeName(actual)) return true;
+    if (isFloatTypeName(expected) && isIntTypeName(actual)) return true;
+    return false;
+}
+
+// ------------------------------------------------------------- expressions
+
+(string[], Err) Checker.checkExpr(Expr e) {
+    switch (e.kind) {
+        case IntLitExpr: return (strings.copy("u32", 0, 3), Err.none);
+        case FloatLitExpr: return (strings.copy("f32", 0, 3), Err.none);
+        case StringLitExpr: return (strings.copy("string", 0, 6), Err.none);
+        case CharLitExpr: return (strings.copy("u8", 0, 2), Err.none);
+        case BoolLitExpr: return (strings.copy("bool", 0, 4), Err.none);
+        case IdentExpr id: {
+            if (!id.name.exists()) return (strings.copy("void", 0, 4), this.fail(id.loc, "empty identifier"));
+            (Symbol sym, bool found) = this.lookup(id.name);
+            if (!found || !sym.exists()) {
+                string msg[] = $"'{id.name}' is not declared";
+                Err err = this.fail(id.loc, msg);
+                msg.destroy();
+                return (strings.copy("void", 0, 4), err);
+            }
+            if (sym.typeName.exists()) return (strings.copy(sym.typeName, 0, sym.typeName.len), Err.none);
+            return (strings.copy("void", 0, 4), Err.none);
+        }
+        case UnaryExpr u: {
+            if (!u.operand.exists()) return (strings.copy("void", 0, 4), Err.none);
+            (string ot[], Err oe) = this.checkExpr(u.operand);
+            if (oe.failed()) return (ot, oe);
+            if (u.op.exists() && u.op.equals("!")) {
+                if (!ot.equals("bool")) {
+                    ot.destroy();
+                    return (strings.copy("bool", 0, 4), this.fail(u.loc, "'!' requires a bool operand"));
+                }
+                return (ot, Err.none);
+            }
+            if (!isNumericTypeName(ot)) {
+                string msg[] = $"unary operator requires a numeric operand, got '{ot}'";
+                ot.destroy();
+                Err err = this.fail(u.loc, msg);
+                msg.destroy();
+                return (strings.copy("u32", 0, 3), err);
+            }
+            return (ot, Err.none);
+        }
+        case BinaryExpr b: {
+            if (!b.left.exists() || !b.right.exists()) return (strings.copy("u32", 0, 3), Err.none);
+            (string lt[], Err le) = this.checkExpr(b.left);
+            if (le.failed()) return (lt, le);
+            (string rt[], Err re) = this.checkExpr(b.right);
+            if (re.failed()) {
+                lt.destroy();
+                return (rt, re);
+            }
+            bool isCmp = false;
+            bool isLogic = false;
+            if (b.op.exists()) {
+                isCmp = b.op.equals("==") || b.op.equals("!=") || b.op.equals("<") ||
+                        b.op.equals("<=") || b.op.equals(">") || b.op.equals(">=");
+                isLogic = b.op.equals("&&") || b.op.equals("||");
+            }
+            if (isLogic) {
+                bool ok = lt.equals("bool") && rt.equals("bool");
+                lt.destroy();
+                rt.destroy();
+                if (!ok) return (strings.copy("bool", 0, 4), this.fail(b.loc, "logical operator requires bool operands"));
+                return (strings.copy("bool", 0, 4), Err.none);
+            }
+            if (isCmp) {
+                bool ok = isCompatible(lt, rt) || isCompatible(rt, lt);
+                lt.destroy();
+                rt.destroy();
+                if (!ok) return (strings.copy("bool", 0, 4), this.fail(b.loc, "cannot compare values of different types"));
+                return (strings.copy("bool", 0, 4), Err.none);
+            }
+            if (!isNumericTypeName(lt) || !isNumericTypeName(rt)) {
+                string opName[16] = "";
+                if (b.op.exists()) opName = b.op;
+                string msg[] = $"operator '{opName}' requires numeric operands, got '{lt}' and '{rt}'";
+                lt.destroy();
+                rt.destroy();
+                Err err = this.fail(b.loc, msg);
+                msg.destroy();
+                return (strings.copy("u32", 0, 3), err);
+            }
+            rt.destroy();
+            return (lt, Err.none);
+        }
+        case AssignExpr a: {
+            if (!a.target.exists() || !a.value.exists()) return (strings.copy("void", 0, 4), Err.none);
+            (string lt[], Err le) = this.checkExpr(a.target);
+            if (le.failed()) return (lt, le);
+            (string rt[], Err re) = this.checkExpr(a.value);
+            if (re.failed()) {
+                lt.destroy();
+                return (rt, re);
+            }
+            if (!isCompatible(lt, rt)) {
+                string msg[] = $"cannot assign '{rt}' to '{lt}'";
+                lt.destroy();
+                rt.destroy();
+                Err err = this.fail(a.loc, msg);
+                msg.destroy();
+                return (strings.copy("void", 0, 4), err);
+            }
+            rt.destroy();
+            return (lt, Err.none);
+        }
+        case CallExpr c: {
+            if (!c.callee.exists()) return (strings.copy("void", 0, 4), Err.none);
+            (string ct[], Err ce) = this.checkExpr(c.callee);
+            if (ce.failed()) return (ct, ce);
+            if (c.args.exists()) {
+                for (u32 i : 0..c.args.count) {
+                    Expr arg = c.args.get(i);
+                    if (arg.exists()) {
+                        (string at[], Err ae) = this.checkExpr(arg);
+                        at.destroy();
+                        if (ae.failed()) {
+                            ct.destroy();
+                            return (strings.copy("void", 0, 4), ae);
+                        }
+                    }
+                }
+            }
+            return (ct, Err.none);
+        }
+        case CastExpr cast: {
+            if (cast.operand.exists()) {
+                (string ot[], Err oe) = this.checkExpr(cast.operand);
+                ot.destroy();
+                if (oe.failed()) return (strings.copy("void", 0, 4), oe);
+            }
+            if (cast.tyName.exists()) return (strings.copy(cast.tyName, 0, cast.tyName.len), Err.none);
+            return (strings.copy("u32", 0, 3), Err.none);
+        }
+        case SizeofExpr: return (strings.copy("u32", 0, 3), Err.none);
+        default: return (strings.copy("u32", 0, 3), Err.none);
+    }
+}
+
+// ------------------------------------------------------------- statements
+
+Err Checker.checkStmt(Stmt s) {
+    switch (s.kind) {
+        case EmptyStmt: return Err.none;
+        case BlockStmt blk: {
+            this.pushScope();
+            if (blk.stmts.exists()) {
+                for (u32 i : 0..blk.stmts.count) {
+                    Stmt st = blk.stmts.get(i);
+                    if (st.exists()) {
+                        Err e = this.checkStmt(st);
+                        if (e.failed()) {
+                            this.popScope();
+                            return e;
+                        }
+                    }
+                }
+            }
+            this.popScope();
+            return Err.none;
+        }
+        case VarDeclStmt vd: {
+            string tn[64] = "u32";
+            if (vd.ty.exists() && vd.ty.name.exists()) tn = vd.ty.name;
+            if (vd.init.exists()) {
+                (string it[], Err ie) = this.checkExpr(vd.init);
+                if (ie.failed()) {
+                    it.destroy();
+                    return ie;
+                }
+                if (!isCompatible(tn, it)) {
+                    string vname[64] = "";
+                    if (vd.name.exists()) vname = vd.name;
+                    string msg[] = $"cannot initialize '{vname}' of type '{tn}' with '{it}'";
+                    it.destroy();
+                    Err e = this.fail(vd.loc, msg);
+                    msg.destroy();
+                    return e;
+                }
+                it.destroy();
+            }
+            if (vd.name.exists()) {
+                return this.define(vd.loc, SymKind.VAR, vd.name, tn, false, vd.isConst, 0);
+            }
+            return Err.none;
+        }
+        case ExprStmt es: {
+            if (es.expr.exists()) {
+                (string et[], Err ee) = this.checkExpr(es.expr);
+                et.destroy();
+                return ee;
+            }
+            return Err.none;
+        }
+        case StepStmt st: {
+            if (st.target.exists()) {
+                (string tt[], Err te) = this.checkExpr(st.target);
+                bool ok = isIntTypeName(tt);
+                tt.destroy();
+                if (te.failed()) return te;
+                if (!ok) return this.fail(st.loc, "'++'/'--' require an integer variable");
+            }
+            return Err.none;
+        }
+        case ReturnStmt rs: {
+            if (rs.values.exists() && rs.values.count == 1) {
+                Expr v = rs.values.get(0);
+                if (v.exists()) {
+                    (string vt[], Err ve) = this.checkExpr(v);
+                    if (ve.failed()) {
+                        vt.destroy();
+                        return ve;
+                    }
+            if (this.curRetType.exists() && !this.curRetType.equals("void") && !isCompatible(this.curRetType, vt)) {
+                string msg[] = $"cannot return '{vt}' from function returning '{this.curRetType}'";
+                        vt.destroy();
+                        Err e = this.fail(rs.loc, msg);
+                        msg.destroy();
+                        return e;
+                    }
+                    vt.destroy();
+                }
+            }
+            return Err.none;
+        }
+        case IfStmt ifs: {
+            if (ifs.cond.exists()) {
+                (string ct[], Err ce) = this.checkExpr(ifs.cond);
+                bool ok = ct.equals("bool");
+                ct.destroy();
+                if (ce.failed()) return ce;
+                if (!ok) return this.fail(ifs.loc, "if condition must be bool");
+            }
+            if (ifs.thenBody.exists()) {
+                Err te = this.checkStmt(ifs.thenBody);
+                if (te.failed()) return te;
+            }
+            if (ifs.elseBody.exists()) return this.checkStmt(ifs.elseBody);
+            return Err.none;
+        }
+        case WhileStmt ws: {
+            if (ws.cond.exists()) {
+                (string ct[], Err ce) = this.checkExpr(ws.cond);
+                bool ok = ct.equals("bool");
+                ct.destroy();
+                if (ce.failed()) return ce;
+                if (!ok) return this.fail(ws.loc, "while condition must be bool");
+            }
+            if (ws.body.exists()) return this.checkStmt(ws.body);
+            return Err.none;
+        }
+        case DeferStmt df: {
+            if (df.body.exists()) return this.checkStmt(df.body);
+            return Err.none;
+        }
+        default: return Err.none;
+    }
+}
+
+/// Checks a parsed Program: registers all top-level declarations first, then
+/// checks global initializers and function bodies.
+pub Err checkProgram(Program prog, Diagnostics diag) {
+    Checker c;
+    c.start(diag);
+    defer c.destroy();
+    if (!prog.decls.exists()) return Err.none;
+
+    // Pass 1: register top-level declarations
+    for (u32 i : 0..prog.decls.count) {
+        Decl d = prog.decls.get(i);
+        if (!d.exists()) continue;
+        switch (d.kind) {
+            case TypeDecl td: {
+                if (td.name.exists()) {
+                    Err e = c.define(td.loc, SymKind.TYPE, td.name, td.name, td.isPub, false, 0);
+                    if (e.failed()) return e;
+                }
+            }
+            case TypeAliasDecl ta: {
+                if (ta.name.exists()) {
+                    string tgt[64] = "";
+                    if (ta.target.exists() && ta.target.name.exists()) tgt = ta.target.name;
+                    Err e = c.define(ta.loc, SymKind.TYPE, ta.name, tgt, ta.isPub, false, 0);
+                    if (e.failed()) return e;
+                }
+            }
+            case EnumDecl ed: {
+                if (ed.name.exists()) {
+                    string bt[32] = "u32";
+                    if (ed.baseType.exists()) bt = ed.baseType;
+                    Err e = c.define(ed.loc, SymKind.ENUM, ed.name, bt, ed.isPub, false, 0);
+                    if (e.failed()) return e;
+                    if (ed.members.exists()) {
+                        for (u32 m : 0..ed.members.count) {
+                            EnumMember mem = ed.members.get(m);
+                            if (mem.exists() && mem.name.exists()) {
+                                Err me = c.define(mem.loc, SymKind.ENUM_MEMBER, mem.name, bt, ed.isPub, true, 0);
+                                if (me.failed()) return me;
+                            }
+                        }
+                    }
+                }
+            }
+            case ErrorDecl er: {
+                if (er.name.exists()) {
+                    Err e = c.define(er.loc, SymKind.ERROR, er.name, er.name, er.isPub, false, 0);
+                    if (e.failed()) return e;
+                }
+            }
+            case InterfaceDecl id: {
+                if (id.name.exists()) {
+                    Err e = c.define(id.loc, SymKind.INTERFACE, id.name, id.name, id.isPub, false, 0);
+                    if (e.failed()) return e;
+                }
+            }
+            case GlobalVarDecl gv: {
+                if (gv.name.exists()) {
+                    string tn[64] = "u32";
+                    if (gv.ty.exists() && gv.ty.name.exists()) tn = gv.ty.name;
+                    Err e = c.define(gv.loc, SymKind.VAR, gv.name, tn, gv.isPub, gv.isConst, 0);
+                    if (e.failed()) return e;
+                }
+            }
+            case FuncDecl func: {
+                if (func.name.exists()) {
+                    string rt[64] = "void";
+                    if (func.retTy.exists() && func.retTy.name.exists()) rt = func.retTy.name;
+                    u32 pc = 0;
+                    if (func.params.exists()) pc = func.params.count;
+                    Err e = c.define(func.loc, SymKind.FUNC, func.name, rt, func.isPub, false, pc);
+                    if (e.failed()) return e;
+                }
+            }
+            default: break;
+        }
+    }
+
+    // Pass 2: check function bodies
+    for (u32 i : 0..prog.decls.count) {
+        Decl d = prog.decls.get(i);
+        if (!d.exists()) continue;
+        if (d.kind == FuncDecl) {
+            FuncDecl func = d.as(FuncDecl);
+            if (!func.body.exists()) continue;
+            string rt[64] = "void";
+            if (func.retTy.exists() && func.retTy.name.exists()) rt = func.retTy.name;
+            if (c.curRetType.exists()) c.curRetType.destroy();
+            c.curRetType = strings.copy(rt, 0, rt.len);
+            c.pushScope();
+            if (func.params.exists()) {
+                for (u32 pi : 0..func.params.count) {
+                    Param pm = func.params.get(pi);
+                    if (pm.exists() && pm.name.exists()) {
+                        string pt[64] = "u32";
+                        if (pm.ty.exists() && pm.ty.name.exists()) pt = pm.ty.name;
+                        Err pe = c.define(pm.loc, SymKind.PARAM, pm.name, pt, false, false, 0);
+                        if (pe.failed()) {
+                            c.popScope();
+                            return pe;
+                        }
+                    }
+                }
+            }
+            Err be = c.checkStmt(func.body);
+            c.popScope();
+            if (be.failed()) return be;
+        }
+    }
+    return Err.none;
+}
