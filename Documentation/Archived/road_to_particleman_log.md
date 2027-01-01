@@ -197,6 +197,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: 6/6 tests PASS on both `llvm` and `particle`.
 - **AT 10.3 - Action compiler core checker (1 Jan 2027):** added `checker.act` and `checker_test.act` in `lib/tools/action` implementing scopes, symbols, declaration registration, and expression/statement type checking using the AT-716 type switch.
   Key results: 10/10 tests PASS on both `llvm` and `particle`.
+- **AT 10.4 - Action compiler Particle codegen (1 Jan 2027):** added `codegen_particle.act`, `codegen_test.act`, and `apps/action_tools/action/action.act` emitting real Particle 32-bit RISC assembly (with `lib/common.inc`, `R10` frame, `LD`/`LOAD16`/`LOAD24`/`LOAD32`, `LD32`/`ST32`, `PUSH32`/`POP32`, `RJUMP`, `RRET`).
+  Key results: 11/11 tests PASS on both targets; end-to-end pure Action toolchain (`action` -> `pasm` -> `psim`) PASS (`R1=0x2A`, 71 cycles); builds cleanly for ParticleMan.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

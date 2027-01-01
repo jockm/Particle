@@ -19,10 +19,18 @@ void LocalSlot.destroy() {
 
 type LocalSlotList = [T = LocalSlot] collections.List;
 
+type LoopLabels {
+    u32 breakLbl;
+    u32 contLbl;
+}
+
+type LoopLabelList = [T = LoopLabels] collections.List;
+
 type CodeGen {
     strings.Builder out;
     strings.Builder data;
     ref LocalSlotList locals;
+    ref LoopLabelList loops;
     s32 nextLocal;
     u32 labelCount;
     string curFunc[];
@@ -32,6 +40,7 @@ type CodeGen {
 
 void CodeGen.start(Diagnostics diag) {
     this.locals = LocalSlotList.create();
+    this.loops = LoopLabelList.create();
     this.nextLocal = -4;
     this.labelCount = 0;
     this.curFunc = strings.copy("", 0, 0);
@@ -43,6 +52,7 @@ void CodeGen.destroy() {
     this.out.destroy();
     this.data.destroy();
     if (this.locals.exists()) this.locals.destroy();
+    if (this.loops.exists()) this.loops.destroy();
     if (this.curFunc.exists()) this.curFunc.destroy();
 }
 
@@ -236,17 +246,74 @@ Err CodeGen.genExpr(Expr e) {
             else if (b.op.equals("^")) this.emit("XOR     R1, R2");
             else if (b.op.equals("<<")) this.emit("LSL     R1, R2");
             else if (b.op.equals(">>")) this.emit("LSR     R1, R2");
-            else if (b.op.equals("==") || b.op.equals("!=") || b.op.equals("<") || b.op.equals(">")) {
+            else if (b.op.equals("&&")) {
+                u32 lblF = this.newLabel();
+                u32 lblE = this.newLabel();
+                string j1[] = $"JUMP.Z  R1, L_logf_{lblF}";
+                this.emit(j1);
+                j1.destroy();
+                string j2[] = $"JUMP.Z  R2, L_logf_{lblF}";
+                this.emit(j2);
+                j2.destroy();
+                this.emit("LD      R1, 1");
+                string je[] = $"JUMP    L_loge_{lblE}";
+                this.emit(je);
+                je.destroy();
+                string lf[] = $"L_logf_{lblF}";
+                this.emitLabel(lf);
+                lf.destroy();
+                this.emitCopy("R1", "R0");
+                string le[] = $"L_loge_{lblE}";
+                this.emitLabel(le);
+                le.destroy();
+            } else if (b.op.equals("||")) {
+                u32 lblT = this.newLabel();
+                u32 lblE = this.newLabel();
+                string j1[] = $"JUMP.NZ R1, L_logt_{lblT}";
+                this.emit(j1);
+                j1.destroy();
+                string j2[] = $"JUMP.NZ R2, L_logt_{lblT}";
+                this.emit(j2);
+                j2.destroy();
+                this.emitCopy("R1", "R0");
+                string je[] = $"JUMP    L_loge_{lblE}";
+                this.emit(je);
+                je.destroy();
+                string lt[] = $"L_logt_{lblT}";
+                this.emitLabel(lt);
+                lt.destroy();
+                this.emit("LD      R1, 1");
+                string le[] = $"L_loge_{lblE}";
+                this.emitLabel(le);
+                le.destroy();
+            } else if (b.op.equals("==") || b.op.equals("!=") || b.op.equals("<") || b.op.equals(">") ||
+                       b.op.equals("<=") || b.op.equals(">=")) {
                 this.emit("SUB     R1, R2");
                 u32 lblT = this.newLabel();
                 u32 lblE = this.newLabel();
-                string cond[16] = "JUMP.Z";
-                if (b.op.equals("!=")) cond = "JUMP.NZ";
-                else if (b.op.equals("<")) cond = "JUMP.N";
-                else if (b.op.equals(">")) cond = "JUMP.P";
-                string jt[] = $"{cond}  R1, L_cmp_{lblT}";
-                this.emit(jt);
-                jt.destroy();
+                if (b.op.equals("<=")) {
+                    string j1[] = $"JUMP.N  R1, L_cmp_{lblT}";
+                    this.emit(j1);
+                    j1.destroy();
+                    string j2[] = $"JUMP.Z  R1, L_cmp_{lblT}";
+                    this.emit(j2);
+                    j2.destroy();
+                } else if (b.op.equals(">=")) {
+                    string j1[] = $"JUMP.P  R1, L_cmp_{lblT}";
+                    this.emit(j1);
+                    j1.destroy();
+                    string j2[] = $"JUMP.Z  R1, L_cmp_{lblT}";
+                    this.emit(j2);
+                    j2.destroy();
+                } else {
+                    string cond[16] = "JUMP.Z";
+                    if (b.op.equals("!=")) cond = "JUMP.NZ";
+                    else if (b.op.equals("<")) cond = "JUMP.N";
+                    else if (b.op.equals(">")) cond = "JUMP.P";
+                    string jt[] = $"{cond}  R1, L_cmp_{lblT}";
+                    this.emit(jt);
+                    jt.destroy();
+                }
                 this.emitCopy("R1", "R0");
                 string je[] = $"JUMP    L_cmpe_{lblE}";
                 this.emit(je);
@@ -433,29 +500,117 @@ Err CodeGen.genStmt(Stmt s) {
             }
             return Err.none;
         }
+        case BreakStmt: {
+            if (this.loops.exists() && this.loops.count > 0) {
+                LoopLabels top = this.loops.get(this.loops.count - 1);
+                if (top.exists()) {
+                    string jb[] = $"JUMP    L_lbrk_{top.breakLbl}";
+                    this.emit(jb);
+                    jb.destroy();
+                }
+            }
+            return Err.none;
+        }
+        case ContinueStmt: {
+            if (this.loops.exists() && this.loops.count > 0) {
+                LoopLabels top = this.loops.get(this.loops.count - 1);
+                if (top.exists()) {
+                    string jc[] = $"JUMP    L_lcnt_{top.contLbl}";
+                    this.emit(jc);
+                    jc.destroy();
+                }
+            }
+            return Err.none;
+        }
         case WhileStmt ws: {
             u32 lblTop = this.newLabel();
             u32 lblEnd = this.newLabel();
-            string lt[] = $"L_wtop_{lblTop}";
+            if (!this.loops.exists()) this.loops = LoopLabelList.create();
+            this.loops.add(LoopLabels.create(breakLbl: lblEnd, contLbl: lblTop));
+            string lt[] = $"L_lcnt_{lblTop}";
             this.emitLabel(lt);
             lt.destroy();
             if (ws.cond.exists()) {
                 Err ce = this.genExpr(ws.cond);
                 if (ce.failed()) return ce;
             }
-            string jz[] = $"JUMP.Z  R1, L_wend_{lblEnd}";
+            string jz[] = $"JUMP.Z  R1, L_lbrk_{lblEnd}";
             this.emit(jz);
             jz.destroy();
             if (ws.body.exists()) {
                 Err be = this.genStmt(ws.body);
                 if (be.failed()) return be;
             }
-            string jb[] = $"JUMP    L_wtop_{lblTop}";
+            string jb[] = $"JUMP    L_lcnt_{lblTop}";
             this.emit(jb);
             jb.destroy();
-            string le[] = $"L_wend_{lblEnd}";
+            string le[] = $"L_lbrk_{lblEnd}";
             this.emitLabel(le);
             le.destroy();
+            this.loops.count--;
+            return Err.none;
+        }
+        case ForRangeStmt fr: {
+            if (!fr.varName.exists()) return Err.none;
+            s32 varOff = this.addLocal(fr.varName);
+            string endName[] = $"__end_{this.newLabel()}";
+            s32 endOff = this.addLocal(endName);
+            endName.destroy();
+            if (fr.start.exists()) {
+                Err se = this.genExpr(fr.start);
+                if (se.failed()) return se;
+                this.emitStoreLocal(varOff, "R1");
+            }
+            if (fr.end.exists()) {
+                Err ee = this.genExpr(fr.end);
+                if (ee.failed()) return ee;
+                this.emitStoreLocal(endOff, "R1");
+            }
+            u32 lblTop = this.newLabel();
+            u32 lblCnt = this.newLabel();
+            u32 lblEnd = this.newLabel();
+            if (!this.loops.exists()) this.loops = LoopLabelList.create();
+            this.loops.add(LoopLabels.create(breakLbl: lblEnd, contLbl: lblCnt));
+            string lt[] = $"L_ftop_{lblTop}";
+            this.emitLabel(lt);
+            lt.destroy();
+            this.emitLoadLocal(varOff, "R1");
+            this.emitLoadLocal(endOff, "R2");
+            this.emit("SUB     R1, R2");
+            string jz[] = $"JUMP.Z  R1, L_lbrk_{lblEnd}";
+            this.emit(jz);
+            jz.destroy();
+            string jp[] = $"JUMP.P  R1, L_lbrk_{lblEnd}";
+            this.emit(jp);
+            jp.destroy();
+            if (fr.body.exists()) {
+                Err be = this.genStmt(fr.body);
+                if (be.failed()) return be;
+            }
+            string lc[] = $"L_lcnt_{lblCnt}";
+            this.emitLabel(lc);
+            lc.destroy();
+            this.emitLoadLocal(varOff, "R1");
+            if (fr.step.exists()) {
+                this.emit("PUSH32  R1");
+                Err pe = this.genExpr(fr.step);
+                if (pe.failed()) return pe;
+                this.emitCopy("R2", "R1");
+                this.emit("POP32   R1");
+                if (fr.stepNeg) this.emit("SUB     R1, R2");
+                else this.emit("ADD     R1, R2");
+            } else {
+                this.emit("LD      R14, 1");
+                this.emit("ADD     R1, R14");
+            }
+            this.emitStoreLocal(varOff, "R1");
+            string jb[] = $"JUMP    L_ftop_{lblTop}";
+            this.emit(jb);
+            jb.destroy();
+            string le[] = $"L_lbrk_{lblEnd}";
+            this.emitLabel(le);
+            le.destroy();
+            this.loops.count--;
             return Err.none;
         }
         default: return Err.none;
@@ -479,6 +634,10 @@ void CodeGen.countLocals(Stmt s, u32 countRef[]) {
         }
         case WhileStmt ws: {
             if (ws.body.exists()) this.countLocals(ws.body, countRef);
+        }
+        case ForRangeStmt fr: {
+            countRef[0] += 2; // loop var + hidden end bound
+            if (fr.body.exists()) this.countLocals(fr.body, countRef);
         }
         default: break;
     }

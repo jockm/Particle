@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Compare the Action compiler against the Dart compiler end-to-end by
+compiling programs, assembling with Action pasm, and running in Action psim."""
+
+import os
+import re
+import subprocess
+import sys
+
+CASES = [
+    ("add_call", "u32 add(u32 a, u32 b) { return a + b; }\nu32 main() { u32 r = add(20, 22); return r; }\n", 42),
+    ("for_sum", "u32 main() { u32 s = 0; for (u32 i : 0..10) { s = s + i; } return s; }\n", 45),
+    ("for_step", "u32 main() { u32 s = 0; for (u32 i : 0..10: 2) { s = s + i; } return s; }\n", 20),
+    ("for_break_continue", "u32 main() { u32 s = 0; for (u32 i : 0..10) { if (i == 3) continue; if (i == 7) break; s = s + i; } return s; }\n", 18),
+    ("while_loop", "u32 main() { u32 i = 0; u32 s = 0; while (i <= 5) { s = s + i; i++; } return s; }\n", 15),
+    ("logic_cmp", "u32 main() { u32 a = 5; u32 b = 10; if (a >= 5 && b <= 10) return 7; return 1; }\n", 7),
+    ("logic_or", "u32 main() { u32 a = 1; if (a == 2 || a == 1) return 9; return 0; }\n", 9),
+]
+
+
+def run(cmd):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def run_case(name, src, want_r1, act_bin, pasm_bin, psim_bin, work):
+    act_file = os.path.join(work, f"{name}.act")
+    asm_file = os.path.join(work, f"{name}.asm")
+    bin_file = os.path.join(work, f"{name}.bin")
+    with open(act_file, "w", encoding="ascii") as f:
+        f.write(src)
+
+    r = run([act_bin, act_file, "-o", asm_file])
+    if r.returncode != 0:
+        print(f"FAIL [{name}]: action compile failed:\n{r.stderr}")
+        return False
+
+    r = run([pasm_bin, asm_file, "-o", bin_file])
+    if r.returncode != 0:
+        print(f"FAIL [{name}]: pasm failed:\n{r.stdout}{r.stderr}")
+        return False
+
+    r = run([psim_bin, bin_file, "--registers"])
+    if r.returncode != 0:
+        print(f"FAIL [{name}]: psim failed (exit {r.returncode}):\n{r.stdout}{r.stderr}")
+        return False
+
+    m = re.search(r"\[SIM\] R1 = 0x([0-9A-Fa-f]+)", r.stdout)
+    if not m:
+        print(f"FAIL [{name}]: no R1 in psim output:\n{r.stdout}")
+        return False
+    got = int(m.group(1), 16)
+    if got != want_r1:
+        print(f"FAIL [{name}]: R1 got {got}, want {want_r1}")
+        return False
+    print(f"  ok  {name} (R1={got})")
+    return True
+
+
+def main():
+    if len(sys.argv) != 5:
+        print("usage: port_test.py <action> <pasm> <psim> <work_dir>", file=sys.stderr)
+        return 2
+    act_bin, pasm_bin, psim_bin, work = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+    os.makedirs(work, exist_ok=True)
+    ok = True
+    for name, src, want in CASES:
+        ok &= run_case(name, src, want, act_bin, pasm_bin, psim_bin, work)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
