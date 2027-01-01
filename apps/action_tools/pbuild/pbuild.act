@@ -1,0 +1,24 @@
+// pbuild: Particle's unified build driver, in Action (Road to Action Tools,
+// 7.4; AT 9.1). The work is in lib/tools/build.
+package main;
+
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/tools/build";
+
+u32 main() {
+    u32 count = os.argCount();
+    ref string argv[] = string.createArray(count);
+    for (u32 i : 0..count) {
+        string buf[1024];
+        _ = os.arg(i, buf);
+        argv[i] = buf;
+    }
+    build.Options opts;
+    u32 code = build.parseArgs(opts, argv, count);
+    for (u32 i : 0..count) argv[i].destroy();
+    argv.destroyArray();
+    if (code == 0) code = build.run(opts);
+    opts.destroy();
+    if (code != 0) os.exit(code);
+    return 0;
+}

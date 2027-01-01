@@ -10,7 +10,7 @@ The same Action source builds for two platforms, chosen by build directives ([2.
 * **POSIX** (macOS and Linux), through the LLVM compiler and the C library;
 * **ParticleMan**, through the Particle compiler and the `particleman` package.
 
-This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-791. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
+This is the ParticleMan line of work ([working_rules.md](working_rules.md), "Two lines of work"), under its rules. Its questions are numbered `AT-`, from **AT-709**; the next free one is AT-794. AT-777 to AT-779 are in [road_to_build.md](Roadmaps/road_to_build.md), the plan for `action.json` builds. (Until 24 December 2026 they were PM-709 to PM-723, numbers the ParticleMan line used too. Commits from before then say `PM-`.)
 
 **Status.** Agreed: AT-709 to AT-790 are answered (section [11](#11-decisions-and-open-questions)). Phases 1 (27 December 2026), 2 and 2b (28 December 2026), 3 and 4 (29 December 2026), 5, 6 and 6b (30 December 2026), 7 and 7b (31 December 2026), and 8 (1 January 2027) are done. Phase 9, `pbuild` and `action build`, is next. The steps are in [ROADMAP.md](ROADMAP.md).
 
@@ -912,3 +912,6 @@ Phases 1 to 3 are language work in the Dart compilers, and can overlap with the 
 | AT-788 | (31 December 2026) What a method gives back, when that is `this`, can be used at once, and not kept or destroyed |
 | AT-789 | (31 December 2026) ParticleMan's tests use the psim in Action when nothing else is said; the compiler's and the hardware's tests stay on the Dart one (7.3) |
 | AT-790 | (1 January 2027) `inspect.View` takes an optional `SourceReader` interface so `debug` supplies its `--source`, program directory, and `/boot/source` search order while `p4db` reads paths directly (7.3) |
+| AT-791 | (1 January 2027) Phase 9 order: first `lib/tools/build` and Action `pbuild` (9.1), then `action.json` builds (9.2), then dynamic libraries in `action_llvm` (9.3) |
+| AT-792 | (1 January 2027) On POSIX, Action `pbuild` prefers `build/action_tools/` (`pasm_lint`, `pasm`, `psim`) when present and falls back to `build/tools/`; uses `build/tools/action` for `.act` until Phase 10. Dart tools are deprecated once working Action replacements exist, and removed a month or two after all are replaced |
+| AT-793 | (1 January 2027) Port today's `pbuild` flags and checks first in `lib/tools/build` (9.1), then add `action.json` `build`/`configs`/`tasks`/`targets` to the same package (9.2) |
