@@ -1,0 +1,16 @@
+//act:build particle && none
+package build;
+
+import "github.com/jockm/Particle/lib/std/strings";
+
+string[] findTool(string name, bool _preferAction) {
+    return strings.copy(name, 0, name.len);
+}
+
+string[] tempOutputPath() {
+    return strings.copy("pbuild.out", 0, 10);
+}
+
+u32 runShellCommand(string _cmd) {
+    return 1;
+}

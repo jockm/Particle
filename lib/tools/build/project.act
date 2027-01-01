@@ -1,0 +1,701 @@
+// lib/tools/build/project.act
+// action.json build configuration loader, validator, merger, and task/target
+// runner (Documentation/Roadmaps/road_to_build.md; AT 9.2, AT-777, AT-778).
+package build;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/json";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+
+pub error ConfigErr { const string TEXT = "invalid action.json build configuration"; }
+
+/// All optional build fields in `build` or a named entry of `configs`.
+pub type BuildSpec {
+    pub bool hasTarget;
+    pub string target[32];
+    pub bool hasOutput;
+    pub string output[1024];
+    pub bool hasFormat;
+    pub string format[16];
+    pub bool hasType;
+    pub string kind[32];
+    pub bool hasStackTop;
+    pub string stackTop[64];
+    pub bool hasProcess;
+    pub string process[128];
+    pub bool hasFloat;
+    pub string floatMode[16];
+    pub bool hasSymbols;
+    pub string symbols[1024];
+    pub bool hasOptimize;
+    pub string optimize[16];
+    pub bool hasBoundsCheck;
+    pub bool boundsCheck;
+    pub bool hasReferenceCheck;
+    pub bool referenceCheck;
+    pub bool hasDebug;
+    pub bool debug;
+    pub bool hasDebugInfo;
+    pub bool debugInfo;
+    pub bool hasEmitLlvm;
+    pub bool emitLlvm;
+    pub bool hasVerbose;
+    pub bool verbose;
+    pub bool hasFiles;
+    pub TextList files;
+    pub TextList includes;
+    pub TextList defines;
+    pub TextList link;
+    pub TextList linkDirs;
+    pub TextList objects;
+}
+
+pub void BuildSpec.destroy() {
+    this.files.destroy();
+    this.includes.destroy();
+    this.defines.destroy();
+    this.link.destroy();
+    this.linkDirs.destroy();
+    this.objects.destroy();
+}
+
+pub type NamedConfig {
+    pub string name[128];
+    pub BuildSpec spec;
+}
+
+pub type Task {
+    pub string name[128];
+    pub string command[];
+}
+
+pub type Target {
+    pub string name[128];
+    pub TextList steps;
+}
+
+pub type ProjectConfig {
+    pub string dir[1024];
+    pub string file[1024];
+    pub string legacyTarget[32];
+    pub BuildSpec defaults;
+    pub NamedConfig configs[];
+    pub Task tasks[];
+    pub Target targets[];
+    pub strings.Builder errorText;
+}
+
+pub void ProjectConfig.destroy() {
+    this.defaults.destroy();
+    if (this.configs.exists()) {
+        for (u32 i : 0..this.configs.len) this.configs[i].spec.destroy();
+        this.configs.destroyArray();
+    }
+    if (this.tasks.exists()) {
+        for (u32 i : 0..this.tasks.len) {
+            if (this.tasks[i].command.exists()) this.tasks[i].command.destroy();
+        }
+        this.tasks.destroyArray();
+    }
+    if (this.targets.exists()) {
+        for (u32 i : 0..this.targets.len) this.targets[i].steps.destroy();
+        this.targets.destroyArray();
+    }
+    this.errorText.destroy();
+}
+
+Err failConfig(ProjectConfig proj, string msg) {
+    proj.errorText.clear();
+    proj.errorText.put(proj.file);
+    proj.errorText.put(": ");
+    proj.errorText.put(msg);
+    return ConfigErr.make();
+}
+
+bool isValidOpt(string s) {
+    return s.equals("O0") || s.equals("O1") || s.equals("O2") || s.equals("O3") || s.equals("Os");
+}
+
+bool isValidTarget(string s) {
+    return s.equals("particle") || s.equals("llvm");
+}
+
+bool isValidFormat(string s) {
+    return s.equals("bin") || s.equals("hex");
+}
+
+bool isValidFloat(string s) {
+    return s.equals("soft") || s.equals("hard");
+}
+
+Err parseStringList(ProjectConfig proj, json.Value val, string key, TextList dst) {
+    if (val.kind != json.Kind.LIST) {
+        string msg[] = $"'{key}' must be an array of strings";
+        Err e = failConfig(proj, msg);
+        msg.destroy();
+        return e;
+    }
+    for (u32 i : 0..val.count()) {
+        json.Value item = val.at(i);
+        if (item.kind != json.Kind.STRING) {
+            string msg[] = $"'{key}' entries must be strings";
+            Err e = failConfig(proj, msg);
+            msg.destroy();
+            return e;
+        }
+        dst.add(item.asString());
+    }
+    return Err.none;
+}
+
+Err parseSpec(ProjectConfig proj, json.Value obj, string where, BuildSpec spec) {
+    if (obj.kind != json.Kind.MAP) {
+        string msg[] = $"'{where}' must be an object";
+        Err e = failConfig(proj, msg);
+        msg.destroy();
+        return e;
+    }
+    for (string k, json.Value v : obj) {
+        if (k.equals("target")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'target' must be a string");
+            string s = v.asString();
+            if (!isValidTarget(s)) {
+                string msg[] = $"invalid target '{s}' (expected 'particle' or 'llvm')";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            spec.hasTarget = true;
+            spec.target = s;
+        } else if (k.equals("output")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'output' must be a string");
+            spec.hasOutput = true;
+            spec.output = v.asString();
+        } else if (k.equals("format")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'format' must be a string");
+            string s = v.asString();
+            if (!isValidFormat(s)) {
+                string msg[] = $"invalid format '{s}' (expected 'bin' or 'hex')";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            spec.hasFormat = true;
+            spec.format = s;
+        } else if (k.equals("type")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'type' must be a string");
+            spec.hasType = true;
+            spec.kind = v.asString();
+        } else if (k.equals("stackTop")) {
+            if (v.kind != json.Kind.STRING && v.kind != json.Kind.NUMBER) {
+                return failConfig(proj, "'stackTop' must be a string or integer");
+            }
+            spec.hasStackTop = true;
+            spec.stackTop = v.asWritten();
+        } else if (k.equals("process")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'process' must be a string");
+            spec.hasProcess = true;
+            spec.process = v.asString();
+        } else if (k.equals("float")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'float' must be a string");
+            string s = v.asString();
+            if (!isValidFloat(s)) {
+                string msg[] = $"invalid float mode '{s}' (expected 'soft' or 'hard')";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            spec.hasFloat = true;
+            spec.floatMode = s;
+        } else if (k.equals("symbols")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'symbols' must be a string");
+            spec.hasSymbols = true;
+            spec.symbols = v.asString();
+        } else if (k.equals("optimize")) {
+            if (v.kind != json.Kind.STRING) return failConfig(proj, "'optimize' must be a string");
+            string s = v.asString();
+            if (!isValidOpt(s)) {
+                string msg[] = $"invalid optimize level '{s}' (expected O0, O1, O2, O3, or Os)";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            spec.hasOptimize = true;
+            spec.optimize = s;
+        } else if (k.equals("boundsCheck")) {
+            if (v.kind != json.Kind.BOOL) return failConfig(proj, "'boundsCheck' must be a boolean");
+            spec.hasBoundsCheck = true;
+            spec.boundsCheck = v.asBool();
+        } else if (k.equals("referenceCheck")) {
+            if (v.kind != json.Kind.BOOL) return failConfig(proj, "'referenceCheck' must be a boolean");
+            spec.hasReferenceCheck = true;
+            spec.referenceCheck = v.asBool();
+        } else if (k.equals("debug")) {
+            if (v.kind != json.Kind.BOOL) return failConfig(proj, "'debug' must be a boolean");
+            spec.hasDebug = true;
+            spec.debug = v.asBool();
+        } else if (k.equals("debugInfo")) {
+            if (v.kind != json.Kind.BOOL) return failConfig(proj, "'debugInfo' must be a boolean");
+            spec.hasDebugInfo = true;
+            spec.debugInfo = v.asBool();
+        } else if (k.equals("emitLlvm")) {
+            if (v.kind != json.Kind.BOOL) return failConfig(proj, "'emitLlvm' must be a boolean");
+            spec.hasEmitLlvm = true;
+            spec.emitLlvm = v.asBool();
+        } else if (k.equals("verbose")) {
+            if (v.kind != json.Kind.BOOL) return failConfig(proj, "'verbose' must be a boolean");
+            spec.hasVerbose = true;
+            spec.verbose = v.asBool();
+        } else if (k.equals("files")) {
+            spec.hasFiles = true;
+            Err e = parseStringList(proj, v, "files", spec.files);
+            if (e.failed()) return e;
+        } else if (k.equals("includes")) {
+            Err e = parseStringList(proj, v, "includes", spec.includes);
+            if (e.failed()) return e;
+        } else if (k.equals("defines")) {
+            Err e = parseStringList(proj, v, "defines", spec.defines);
+            if (e.failed()) return e;
+        } else if (k.equals("link")) {
+            Err e = parseStringList(proj, v, "link", spec.link);
+            if (e.failed()) return e;
+        } else if (k.equals("linkDirs")) {
+            Err e = parseStringList(proj, v, "linkDirs", spec.linkDirs);
+            if (e.failed()) return e;
+        } else if (k.equals("objects")) {
+            Err e = parseStringList(proj, v, "objects", spec.objects);
+            if (e.failed()) return e;
+        } else {
+            string msg[] = $"unknown field '{k}' in '{where}'";
+            Err e = failConfig(proj, msg);
+            msg.destroy();
+            return e;
+        }
+    }
+    return Err.none;
+}
+
+bool hasName(ProjectConfig proj, string name) {
+    if (proj.configs.exists()) {
+        for (u32 i : 0..proj.configs.len) {
+            if (proj.configs[i].name.equals(name)) return true;
+        }
+    }
+    if (proj.tasks.exists()) {
+        for (u32 i : 0..proj.tasks.len) {
+            if (proj.tasks[i].name.equals(name)) return true;
+        }
+    }
+    if (proj.targets.exists()) {
+        for (u32 i : 0..proj.targets.len) {
+            if (proj.targets[i].name.equals(name)) return true;
+        }
+    }
+    return false;
+}
+
+pub s32 ProjectConfig.configIndex(string name) {
+    if (!this.configs.exists()) return -1;
+    for (u32 i : 0..this.configs.len) {
+        if (this.configs[i].name.equals(name)) return s32(i);
+    }
+    return -1;
+}
+
+pub s32 ProjectConfig.taskIndex(string name) {
+    if (!this.tasks.exists()) return -1;
+    for (u32 i : 0..this.tasks.len) {
+        if (this.tasks[i].name.equals(name)) return s32(i);
+    }
+    return -1;
+}
+
+pub s32 ProjectConfig.targetIndex(string name) {
+    if (!this.targets.exists()) return -1;
+    for (u32 i : 0..this.targets.len) {
+        if (this.targets[i].name.equals(name)) return s32(i);
+    }
+    return -1;
+}
+
+pub bool ProjectConfig.hasConfig(string name) { return this.configIndex(name) >= 0; }
+pub bool ProjectConfig.hasTask(string name) { return this.taskIndex(name) >= 0; }
+pub bool ProjectConfig.hasTarget(string name) { return this.targetIndex(name) >= 0; }
+
+// Validates target-specific options on a merged BuildSpec.
+Err validateSpecForTarget(ProjectConfig proj, BuildSpec spec, string label, string effectiveTarget) {
+    if (effectiveTarget.equals("llvm")) {
+        if (spec.hasFormat) {
+            string msg[] = $"'{label}' sets 'format', which is for target 'particle' only";
+            Err e = failConfig(proj, msg);
+            msg.destroy();
+            return e;
+        }
+        if (spec.hasType || spec.hasStackTop || spec.hasProcess || spec.hasFloat || spec.hasSymbols) {
+            string msg[] = $"'{label}' sets a Particle-only option on target 'llvm'";
+            Err e = failConfig(proj, msg);
+            msg.destroy();
+            return e;
+        }
+    } else if (effectiveTarget.equals("particle")) {
+        if (spec.link.count > 0 || spec.linkDirs.count > 0 || spec.objects.count > 0 || spec.hasDebugInfo || spec.hasEmitLlvm) {
+            string msg[] = $"'{label}' sets an LLVM-only option on target 'particle'";
+            Err e = failConfig(proj, msg);
+            msg.destroy();
+            return e;
+        }
+    }
+    return Err.none;
+}
+
+// Checks target references and detects cycles using DFS state: 0=unvisited, 1=visiting, 2=done.
+Err checkTargetCycle(ProjectConfig proj, u32 idx, u8 state[]) {
+    if (state[idx] == 1) {
+        string tname[128] = proj.targets[idx].name;
+        string msg[] = $"cycle in target '{tname}'";
+        Err e = failConfig(proj, msg);
+        msg.destroy();
+        return e;
+    }
+    if (state[idx] == 2) return Err.none;
+    state[idx] = 1;
+    for (u32 s : 0..proj.targets[idx].steps.count) {
+        if (!proj.targets[idx].steps.items[s].exists()) continue;
+        string step[128] = proj.targets[idx].steps.items[s];
+        s32 ti = proj.targetIndex(step);
+        if (ti >= 0) {
+            Err e = checkTargetCycle(proj, u32(ti), state);
+            if (e.failed()) return e;
+        } else if (!proj.hasConfig(step) && !proj.hasTask(step)) {
+            string tname[128] = proj.targets[idx].name;
+            string msg[] = $"target '{tname}' references unknown entry '{step}'";
+            Err e = failConfig(proj, msg);
+            msg.destroy();
+            return e;
+        }
+    }
+    state[idx] = 2;
+    return Err.none;
+}
+
+/// Parses an action.json text into proj, validating schema, uniqueness, and
+/// target cycles.
+pub Err parseProject(ProjectConfig proj, string filePath, string text) {
+    proj.file = filePath;
+    string d[] = path.dir(filePath);
+    proj.dir = d;
+    d.destroy();
+    proj.legacyTarget = "";
+    proj.configs = NamedConfig.createArray(0);
+    proj.tasks = Task.createArray(0);
+    proj.targets = Target.createArray(0);
+
+    (json.Value root, Err pe) = json.parse(text);
+    if (pe.failed()) return failConfig(proj, "not valid JSON");
+    defer root.destroy();
+
+    if (root.kind != json.Kind.MAP) return failConfig(proj, "root must be a JSON object");
+    if (!root.has("action")) return Err.none;
+    json.Value action = root.get("action");
+    if (action.kind != json.Kind.MAP) return failConfig(proj, "'action' must be an object");
+
+    if (action.has("target")) {
+        json.Value tv = action.get("target");
+        if (tv.kind == json.Kind.STRING) {
+            string s = tv.asString();
+            if (isValidTarget(s)) proj.legacyTarget = s;
+        }
+    }
+
+    if (action.has("build")) {
+        Err e = parseSpec(proj, action.get("build"), "build", proj.defaults);
+        if (e.failed()) return e;
+    }
+
+    if (action.has("configs")) {
+        json.Value cfgs = action.get("configs");
+        if (cfgs.kind != json.Kind.MAP) return failConfig(proj, "'configs' must be an object");
+        for (string name, json.Value v : cfgs) {
+            if (hasName(proj, name)) {
+                string msg[] = $"duplicate name '{name}' across configs, tasks, and targets";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            u32 n = proj.configs.len;
+            proj.configs.resize(n + 1);
+            proj.configs[n].name = name;
+            Err e = parseSpec(proj, v, name, proj.configs[n].spec);
+            if (e.failed()) return e;
+        }
+    }
+
+    if (action.has("tasks")) {
+        json.Value ts = action.get("tasks");
+        if (ts.kind != json.Kind.MAP) return failConfig(proj, "'tasks' must be an object");
+        for (string name, json.Value v : ts) {
+            if (hasName(proj, name)) {
+                string msg[] = $"duplicate name '{name}' across configs, tasks, and targets";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            if (v.kind != json.Kind.STRING) {
+                string msg[] = $"task '{name}' must be a shell command string";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            u32 n = proj.tasks.len;
+            proj.tasks.resize(n + 1);
+            proj.tasks[n].name = name;
+            string cmd = v.asString();
+            proj.tasks[n].command = strings.copy(cmd, 0, cmd.len);
+        }
+    }
+
+    if (action.has("targets")) {
+        json.Value tgts = action.get("targets");
+        if (tgts.kind != json.Kind.MAP) return failConfig(proj, "'targets' must be an object");
+        for (string name, json.Value v : tgts) {
+            if (hasName(proj, name)) {
+                string msg[] = $"duplicate name '{name}' across configs, tasks, and targets";
+                Err e = failConfig(proj, msg);
+                msg.destroy();
+                return e;
+            }
+            u32 n = proj.targets.len;
+            proj.targets.resize(n + 1);
+            proj.targets[n].name = name;
+            Err e = parseStringList(proj, v, name, proj.targets[n].steps);
+            if (e.failed()) return e;
+        }
+    }
+
+    // Validate target-specific options on default build and each config.
+    string baseTarget[32] = "particle";
+    if (proj.legacyTarget.len > 0) baseTarget = proj.legacyTarget;
+    if (proj.defaults.hasTarget) baseTarget = proj.defaults.target;
+    Err ve = validateSpecForTarget(proj, proj.defaults, "build", baseTarget);
+    if (ve.failed()) return ve;
+    for (u32 i : 0..proj.configs.len) {
+        string ct[32] = baseTarget;
+        if (proj.configs[i].spec.hasTarget) ct = proj.configs[i].spec.target;
+        string cname[128] = proj.configs[i].name;
+        ve = validateSpecForTarget(proj, proj.configs[i].spec, cname, ct);
+        if (ve.failed()) return ve;
+    }
+
+    // Validate pseudo-target references and cycles.
+    if (proj.targets.len > 0) {
+        u8 state[] = u8.createArray(proj.targets.len);
+        defer state.destroyArray();
+        for (u32 i : 0..proj.targets.len) {
+            Err ce = checkTargetCycle(proj, i, state);
+            if (ce.failed()) return ce;
+        }
+    }
+    return Err.none;
+}
+
+/// Reads and parses action.json from disk.
+pub Err loadProject(ProjectConfig proj, string filePath) {
+    (string text[], Err re) = io.readText(filePath);
+    if (re.failed() || !text.exists()) return re;
+    defer text.destroy();
+    return parseProject(proj, filePath, text);
+}
+
+/// Walks upward from startDir looking for action.json. Returns (true, Err.none)
+/// and writes the path to outPath when found.
+pub (bool, Err) findActionJson(string startDir, string outPath[]) {
+    string cur[1024] = startDir;
+    while (cur.len > 0) {
+        string candidate[] = path.join(cur, "action.json");
+        bool found = fileExists(candidate);
+        if (found) {
+            outPath = candidate;
+            candidate.destroy();
+            return (true, Err.none);
+        }
+        candidate.destroy();
+        string parent[] = path.dir(cur);
+        if (parent.equals(cur)) {
+            parent.destroy();
+            break;
+        }
+        cur = parent;
+        parent.destroy();
+    }
+    return (false, Err.none);
+}
+
+// Resolves a relative path against proj.dir.
+string[] resolvePath(string dir, string p) {
+    if (p.len == 0 || p[0] == '/' || dir.len == 0 || dir.equals(".")) return strings.copy(p, 0, p.len);
+    return path.join(dir, p);
+}
+
+void mergeSpec(BuildSpec dst, BuildSpec src) {
+    if (src.hasTarget) { dst.hasTarget = true; dst.target = src.target; }
+    if (src.hasOutput) { dst.hasOutput = true; dst.output = src.output; }
+    if (src.hasFormat) { dst.hasFormat = true; dst.format = src.format; }
+    if (src.hasType) { dst.hasType = true; dst.kind = src.kind; }
+    if (src.hasStackTop) { dst.hasStackTop = true; dst.stackTop = src.stackTop; }
+    if (src.hasProcess) { dst.hasProcess = true; dst.process = src.process; }
+    if (src.hasFloat) { dst.hasFloat = true; dst.floatMode = src.floatMode; }
+    if (src.hasSymbols) { dst.hasSymbols = true; dst.symbols = src.symbols; }
+    if (src.hasOptimize) { dst.hasOptimize = true; dst.optimize = src.optimize; }
+    if (src.hasBoundsCheck) { dst.hasBoundsCheck = true; dst.boundsCheck = src.boundsCheck; }
+    if (src.hasReferenceCheck) { dst.hasReferenceCheck = true; dst.referenceCheck = src.referenceCheck; }
+    if (src.hasDebug) { dst.hasDebug = true; dst.debug = src.debug; }
+    if (src.hasDebugInfo) { dst.hasDebugInfo = true; dst.debugInfo = src.debugInfo; }
+    if (src.hasEmitLlvm) { dst.hasEmitLlvm = true; dst.emitLlvm = src.emitLlvm; }
+    if (src.hasVerbose) { dst.hasVerbose = true; dst.verbose = src.verbose; }
+    if (src.hasFiles) {
+        dst.files.destroy();
+        dst.hasFiles = true;
+        appendList(dst.files, src.files);
+    }
+    appendList(dst.includes, src.includes);
+    appendList(dst.defines, src.defines);
+    appendList(dst.link, src.link);
+    appendList(dst.linkDirs, src.linkDirs);
+    appendList(dst.objects, src.objects);
+}
+
+/// Applies precedence: built-in -> legacyTarget -> build -> configName -> cli.
+/// Relative paths in the JSON specs are resolved against proj.dir.
+pub void ProjectConfig.resolveOptions(Options dst, string configName, Options cli) {
+    BuildSpec merged;
+    defer merged.destroy();
+    if (this.legacyTarget.len > 0) {
+        merged.hasTarget = true;
+        merged.target = this.legacyTarget;
+    }
+    mergeSpec(merged, this.defaults);
+    if (configName.len > 0) {
+        s32 ci = this.configIndex(configName);
+        if (ci >= 0) mergeSpec(merged, this.configs[u32(ci)].spec);
+    }
+
+    dst.start();
+    if (merged.hasFormat) dst.format = merged.format;
+    if (merged.hasOutput) {
+        string r[] = resolvePath(this.dir, merged.output);
+        dst.output = r;
+        r.destroy();
+    }
+    if (merged.hasSymbols) {
+        string r[] = resolvePath(this.dir, merged.symbols);
+        dst.symbols = r;
+        r.destroy();
+    }
+    if (merged.hasDebug) {
+        dst.debug = merged.debug;
+        if (merged.debug) dst.actFlags.add("--debug");
+    }
+    if (merged.hasVerbose) dst.verbose = merged.verbose;
+    if (merged.hasOptimize && merged.optimize.equals("O0")) dst.actFlags.add("-O0");
+    if (merged.hasBoundsCheck) {
+        if (merged.boundsCheck) dst.actFlags.add("-fbounds-check");
+        else dst.actFlags.add("-fno-bounds-check");
+    }
+    if (merged.hasReferenceCheck) {
+        if (merged.referenceCheck) dst.actFlags.add("-freference-check");
+        else dst.actFlags.add("-fno-reference-check");
+    }
+    if (merged.hasType) {
+        dst.actFlags.add("--type");
+        dst.actFlags.add(merged.kind);
+    }
+    if (merged.hasStackTop) {
+        dst.actFlags.add("--stack-top");
+        dst.actFlags.add(merged.stackTop);
+    }
+    if (merged.hasProcess) {
+        dst.actFlags.add("--process");
+        dst.actFlags.add(merged.process);
+    }
+    if (merged.hasFloat) {
+        dst.actFlags.add("--float");
+        dst.actFlags.add(merged.floatMode);
+    }
+    for (u32 i : 0..merged.includes.count) {
+        if (!merged.includes.items[i].exists()) continue;
+        string r[] = resolvePath(this.dir, merged.includes.items[i]);
+        dst.includes.add("-I");
+        dst.includes.add(r);
+        r.destroy();
+    }
+    for (u32 i : 0..merged.defines.count) {
+        if (!merged.defines.items[i].exists()) continue;
+        dst.defines.add("-D");
+        dst.defines.add(merged.defines.items[i]);
+    }
+    for (u32 i : 0..merged.files.count) {
+        if (!merged.files.items[i].exists()) continue;
+        string r[] = resolvePath(this.dir, merged.files.items[i]);
+        dst.sources.addOwned(r);
+    }
+
+    // CLI overrides win
+    if (cli.output.len > 0) dst.output = cli.output;
+    if (!cli.format.equals("bin")) dst.format = cli.format;
+    if (cli.symbols.len > 0) dst.symbols = cli.symbols;
+    if (cli.simBase.len > 0) dst.simBase = cli.simBase;
+    if (cli.verbose) dst.verbose = true;
+    if (cli.runSim) dst.runSim = true;
+    if (cli.debug) dst.debug = true;
+    if (cli.simNoExitOnReset) dst.simNoExitOnReset = true;
+    appendList(dst.includes, cli.includes);
+    appendList(dst.defines, cli.defines);
+    appendList(dst.actFlags, cli.actFlags);
+    if (cli.sources.count > 0) {
+        dst.sources.destroy();
+        appendList(dst.sources, cli.sources);
+    }
+}
+
+/// Runs a named task from action.json via the platform shell (AT-778).
+pub u32 runTask(ProjectConfig proj, string name) {
+    s32 ti = proj.taskIndex(name);
+    if (ti < 0) return 1;
+    if (!proj.tasks[u32(ti)].command.exists()) return 1;
+    string cmd = proj.tasks[u32(ti)].command;
+    if (!cmd.exists()) return 1;
+    string prevDir[1024];
+    bool changed = false;
+    if (proj.dir.len > 0 && !proj.dir.equals(".")) {
+        _ = os.currentDir(prevDir);
+        if (os.changeDir(proj.dir).ok()) changed = true;
+    }
+    u32 status = runShellCommand(cmd);
+    if (changed) _ = os.changeDir(prevDir);
+    return status;
+}
+
+/// Runs a config, task, or pseudo-target by name from action.json.
+pub u32 runNamed(ProjectConfig proj, string name, Options cli) {
+    if (proj.hasConfig(name)) {
+        Options resolved;
+        defer resolved.destroy();
+        proj.resolveOptions(resolved, name, cli);
+        return run(resolved);
+    }
+    if (proj.hasTask(name)) {
+        return runTask(proj, name);
+    }
+    s32 ti = proj.targetIndex(name);
+    if (ti < 0) return 1;
+    for (u32 i : 0..proj.targets[u32(ti)].steps.count) {
+        if (!proj.targets[u32(ti)].steps.items[i].exists()) continue;
+        string step[128] = proj.targets[u32(ti)].steps.items[i];
+        u32 st = runNamed(proj, step, cli);
+        if (st != 0) return st;
+    }
+    return 0;
+}

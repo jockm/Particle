@@ -24,3 +24,15 @@ string[] tempOutputPath() {
     b.put("build/.pbuild_step.out");
     return b.take();
 }
+
+u32 runShellCommand(string cmd) {
+    ref string args[] = string.createArray(2);
+    args[0] = strings.copy("-c", 0, 2);
+    args[1] = strings.copy(cmd, 0, cmd.len);
+    (u32 status, Err e) = os.run("/bin/sh", args);
+    args[0].destroy();
+    args[1].destroy();
+    args.destroyArray();
+    if (e.failed()) return 1;
+    return status;
+}
