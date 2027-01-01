@@ -405,6 +405,9 @@ bool procWin[20];                       // It has a window, and runs
 bool uiWaiting[20];                     // A PmCallUiEvent waits for an event
 u32 uiWaitHead[20];                     // ...its header
 u32 uiRoom[20];                         // ...and its room
+bool fbWaiting[20];                     // A PmCallFbEvent waits for an FB_INPUT
+u32 fbWaitHead[20];                     // ...its header
+u32 fbRoom[20];                         // ...and its room
 bool winKept[20];                       // Its window is kept after it ended
 bool winWidgets[20];                    // Its window has had widgets (PmCallUi)
 bool procStopped[20];                   // Ctrl-C, Ctrl-\ or kill asked it to stop
@@ -472,11 +475,13 @@ void windowEnded(u32 p, u32 status) {
     procStopped[p] = false;
     if (!procWin[p]) return;
     procWin[p] = false;
-    if (stopped && winWidgets[p]) {
+    if (stopped && (winWidgets[p] || thinsrv.fbIsOn(p + 1))) {
         thinsrv.windowClose(p + 1);
+        fbWaiting[p] = false;
         winCount[p] = 0;
         return;
     }
+    fbWaiting[p] = false;
     winKept[p] = true;
     const string hex = "0123456789ABCDEF";
     const string head = "\n[ended: exit 0x";
@@ -505,6 +510,7 @@ void pollWindows() {
         if ((procWin[p] || winKept[p]) && thinsrv.windowClosed(p + 1)) {
             thinsrv.windowClose(p + 1);
             winKept[p] = false;
+            fbWaiting[p] = false;
             if (procWin[p]) {
                 procWin[p] = false;
                 putProc(p);
@@ -532,6 +538,7 @@ void pollWindows() {
         if (procWin[p]) {
             serveWindowRead(p);
             serveUiEvent(p);
+            serveFbEvent(p);
         }
     }
 }
@@ -576,6 +583,16 @@ void serveUiEvent(u32 p) {
     u32 head = uiWaitHead[p];
     uiWaiting[p] = false;
     u32 n = thinsrv.windowEvent(p + 1, replyBytes[..uiRoom[p]]);
+    procState[p] = ProcRunning;
+    reply(p, head, n, 0, n);
+}
+
+// Process p's wait for a framebuffer input event (PmCallFbEvent with PmFbWait)
+void serveFbEvent(u32 p) {
+    if (!fbWaiting[p] || thinsrv.windowFbEvents(p + 1) == 0) return;
+    u32 head = fbWaitHead[p];
+    fbWaiting[p] = false;
+    u32 n = thinsrv.windowFbEvent(p + 1, replyBytes[..fbRoom[p]]);
     procState[p] = ProcRunning;
     reply(p, head, n, 0, n);
 }
@@ -3700,6 +3717,104 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             uiWaitHead[core] = head;
             uiRoom[core] = room;
         }
+    } else if (call == abi.PmCallFbOpen) {
+        // Open or reconfigure a framebuffer on the caller's session (PM-768)
+        u32 n = a2;
+        u32 room = a4;
+        if (n < abi.PmFbOpenBytes || n > kept * 4 || room < abi.PmFbOpenBytes) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+            return;
+        }
+        for (u32 i : 0..abi.PmFbOpenBytes) {
+            echoBuf[i] = reqByte(i);
+        }
+        u32 fbW = echoBuf[0] | (echoBuf[1] << 8);
+        u32 fbH = echoBuf[2] | (echoBuf[3] << 8);
+        u32 fbFmt = echoBuf[4] | (echoBuf[5] << 8);
+        if (fbW == 0 || fbH == 0 || fbW > abi.PmFbMaxWidth || fbH > abi.PmFbMaxHeight ||
+            fbFmt < abi.PmFbFormatRgb565 || fbFmt > abi.PmFbFormatIndexed8) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+            return;
+        }
+        if (!thinsrv.isUp()) {
+            reply(core, head, 0, abi.DeviceErrHWError, 0);
+            return;
+        }
+        if (!thinsrv.hasFb()) {
+            reply(core, head, 0, abi.DeviceErrUnsupported, 0);
+            return;
+        }
+        if (!procWin[core]) {
+            openWindowNamed(core);
+            if (!procWin[core]) {
+                u32 werr = abi.DeviceErrUnsupported;
+                if (!thinsrv.isUp()) werr = abi.DeviceErrHWError;
+                reply(core, head, 0, werr, 0);
+                return;
+            }
+        }
+        (u32 got, u32 ferr) = thinsrv.windowFbOpen(core + 1, echoBuf[..abi.PmFbOpenBytes], replyBytes[..abi.PmFbOpenBytes]);
+        reply(core, head, got, ferr, got);
+    } else if (call == abi.PmCallFb) {
+        // Send a framebuffer message (0x62..=0x66) on the caller's session (PM-768)
+        u32 msgType = a2 & 0xFF;
+        bool more = (a2 & abi.PmFbFlagMore) != 0;
+        u32 n = a4;
+        bool badSize = n > 1024 || n > kept * 4;
+        if (msgType == abi.PmFbCloseMsg) {
+            badSize = n != 0;
+        } else if (msgType == abi.PmFbRectMsg) {
+            badSize = badSize || n < 16 || n > 16 + abi.PmFbMaxChunkBytes;
+        } else if (msgType == abi.PmFbFillMsg) {
+            badSize = n != 16;
+        } else if (msgType == abi.PmFbFlipMsg) {
+            badSize = n != 0 && n != 4;
+        } else if (msgType == abi.PmFbPaletteMsg) {
+            badSize = badSize || n < 4;
+        } else {
+            badSize = true;
+        }
+        if (badSize) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+            return;
+        }
+        if (msgType == abi.PmFbCloseMsg && (!procWin[core] || !thinsrv.fbIsOn(core + 1))) {
+            reply(core, head, 0, 0, 0);
+            return;
+        }
+        if (!thinsrv.isUp()) {
+            reply(core, head, 0, abi.DeviceErrHWError, 0);
+            return;
+        }
+        if (!procWin[core] || !thinsrv.fbIsOn(core + 1)) {
+            reply(core, head, 0, abi.DeviceErrNotFound, 0);
+            return;
+        }
+        for (u32 i : 0..n) {
+            echoBuf[i] = reqByte(i);
+        }
+        u32 status = thinsrv.windowFb(core + 1, msgType, more, echoBuf[..n]);
+        u32 err = abi.DeviceErrNone;
+        if (status != 0) err = abi.DeviceErrFailed;
+        reply(core, head, 0, err, 0);
+    } else if (call == abi.PmCallFbEvent && stopAsked[core] != 0) {
+        reply(core, head, 0, abi.PmErrInterrupted, 0);
+    } else if (call == abi.PmCallFbEvent) {
+        u32 room = a4;
+        if (room < abi.PmFbInputBytes) {
+            reply(core, head, 0, abi.PmErrBadArgument, 0);
+        } else if (!procWin[core]) {
+            reply(core, head, 0, abi.DeviceErrNotFound, 0);
+        } else if (thinsrv.windowFbEvents(core + 1) > 0 || (a2 & abi.PmFbWait) == 0) {
+            u32 n = thinsrv.windowFbEvent(core + 1, replyBytes[..abi.PmFbInputBytes]);
+            reply(core, head, n, 0, n);
+        } else {
+            // Waits in the main loop (pollWindows)
+            procState[core] = ProcWaitingForOs;
+            fbWaiting[core] = true;
+            fbWaitHead[core] = head;
+            fbRoom[core] = abi.PmFbInputBytes;
+        }
     } else if (call == abi.PmCallWindow) {
         u32 n = a4;
         if (n > kept * 4) n = kept * 4;
@@ -3719,6 +3834,7 @@ void serveCall(u32 core, u32 head, u32 call, u32 a2, u32 a3, u32 a4, u32 kept) {
             procWin[core] = false;
             winKept[core] = false;
             uiWaiting[core] = false;
+            fbWaiting[core] = false;
             winCount[core] = 0;
         }
         reply(core, head, 0, 0, 0);
@@ -3888,6 +4004,12 @@ void kill(u32 core, bool force) {
         uiWaiting[core] = false;
         procState[core] = ProcRunning;
         reply(core, uhead, 0, abi.PmErrInterrupted, 0);
+    }
+    if (fbWaiting[core]) {
+        u32 fhead = fbWaitHead[core];
+        fbWaiting[core] = false;
+        procState[core] = ProcRunning;
+        reply(core, fhead, 0, abi.PmErrInterrupted, 0);
     }
     if (waitHeader[core] != 0) {
         u32 head = waitHeader[core];
