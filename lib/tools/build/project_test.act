@@ -1,0 +1,57 @@
+package build;
+
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testParseAndMerge(testing.T t) {
+    const string doc = "{\"action\":{\"module\":{\"name\":\"example/app\"},\"target\":\"particle\",\"build\":{\"files\":[\"src/main.act\"],\"output\":\"build/app.bin\",\"defines\":[\"BASE=1\"],\"includes\":[\"inc\"]},\"configs\":{\"debug\":{\"debug\":true,\"optimize\":\"O0\",\"defines\":[\"DBG=1\"]},\"release\":{\"optimize\":\"O2\",\"boundsCheck\":false}},\"tasks\":{\"clean\":\"rm -rf build\"},\"targets\":{\"rebuild\":[\"clean\",\"release\"]}}}";
+    ProjectConfig proj;
+    defer proj.destroy();
+    Err e = parseProject(proj, "proj/action.json", doc);
+    t.expect(e.ok(), "valid action.json parses cleanly");
+    t.expect(proj.hasConfig("debug"), "has debug config");
+    t.expect(proj.hasConfig("release"), "has release config");
+    t.expect(proj.hasTask("clean"), "has clean task");
+    t.expect(proj.hasTarget("rebuild"), "has rebuild target");
+
+    Options cli;
+    cli.start();
+    defer cli.destroy();
+    Options resolved;
+    defer resolved.destroy();
+    proj.resolveOptions(resolved, "debug", cli);
+    t.expect(resolved.debug, "debug config sets debug=true");
+    t.expect(resolved.output.equals("proj/build/app.bin"), "output resolved relative to action.json");
+    t.equal(resolved.defines.count, 4, "defines merged: BASE=1 and DBG=1");
+}
+
+void testDuplicateName(testing.T t) {
+    const string doc = "{\"action\":{\"configs\":{\"dup\":{}},\"tasks\":{\"dup\":\"echo hi\"}}}";
+    ProjectConfig proj;
+    defer proj.destroy();
+    Err e = parseProject(proj, "action.json", doc);
+    t.expect(e.failed(), "duplicate name across configs and tasks fails");
+}
+
+void testTargetCycle(testing.T t) {
+    const string doc = "{\"action\":{\"targets\":{\"a\":[\"b\"],\"b\":[\"a\"]}}}";
+    ProjectConfig proj;
+    defer proj.destroy();
+    Err e = parseProject(proj, "action.json", doc);
+    t.expect(e.failed(), "cycle in targets fails");
+}
+
+void testUnknownTargetRef(testing.T t) {
+    const string doc = "{\"action\":{\"targets\":{\"all\":[\"missing\"]}}}";
+    ProjectConfig proj;
+    defer proj.destroy();
+    Err e = parseProject(proj, "action.json", doc);
+    t.expect(e.failed(), "unknown reference in targets fails");
+}
+
+void testWrongTargetOption(testing.T t) {
+    const string doc = "{\"action\":{\"configs\":{\"host\":{\"target\":\"llvm\",\"format\":\"hex\"}}}}";
+    ProjectConfig proj;
+    defer proj.destroy();
+    Err e = parseProject(proj, "action.json", doc);
+    t.expect(e.failed(), "Particle-only option on llvm target fails");
+}

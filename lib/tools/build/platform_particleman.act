@@ -2,6 +2,7 @@
 package build;
 
 import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/os";
 import "github.com/jockm/Particle/lib/std/strings";
 
 string[] findTool(string name, bool _preferAction) {
@@ -14,4 +15,14 @@ string[] tempOutputPath() {
     strings.Builder b;
     b.put("/boot/temp/pbuild.out");
     return b.take();
+}
+
+u32 runShellCommand(string cmd) {
+    ref string args[] = string.createArray(1);
+    args[0] = strings.copy(cmd, 0, cmd.len);
+    (u32 status, Err e) = os.run("/boot/os/shell.mod", args);
+    args[0].destroy();
+    args.destroyArray();
+    if (e.failed()) return 1;
+    return status;
 }
