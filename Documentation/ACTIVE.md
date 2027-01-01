@@ -1,27 +1,21 @@
-# Active Step: Phase 10, the `action` compiler in Action
+# Active Step: AT 10.2, AST and parser in `lib/tools/action`
 
 Phase 10 of the Road to Action Tools (sections 7.5 and 9).
 The other steps are in ROADMAP.md.
 
 ## Goal
-Port the `action` compiler (front end, Particle back end, modules) to Action in `lib/tools/action` and `apps/action_tools/action`, checked against the Dart compiler, and bootstrap it so it builds itself on the host and under ParticleMan.
+Port the Action compiler's AST (`ast.act`) and recursive-descent parser (`parser.act`) into `lib/tools/action`, using interfaces and the type switch (AT-716), tested on both `llvm` and `particle`.
 
 ## Constraints
-- Agree on the plan and any real questions with the user before writing code (next free: AT-794; ParticleMan: PM-767, PM-713 open).
-- Port order from section 7.5: (1) front end (lexer, parser, AST, checker), (2) Particle back end (with `--type` builds), (3) modules (`action.json`, `action.sum`, cache, `vendor/`, `verify`, `fetch`), (4) bootstrap.
-- Every output `.asm` and error message matches the Dart compiler.
-- Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
+- Agree on real design questions before big changes (next free: AT-794; ParticleMan: PM-767, PM-713 open).
 - Pure ASCII, CamelCase, no `cd` in hand-back commands.
+- Don't edit `road_to_ghz.md`; leave `Documentation/Notes/` alone; ThinServer: proposals only.
 
 ## Tasks
-- [ ] Survey the Dart compiler (`apps/tools/action/lib/src/`) and plan Phase 10 steps
-- [ ] Agree on Phase 10 plan/questions with the user (AT-794+)
-- [ ] Step 10.1: lexer and tokens (`lib/tools/action/lexer.act`)
-- [ ] Step 10.2: AST and parser
-- [ ] Step 10.3: checker
-- [ ] Step 10.4: Particle back end
-- [ ] Step 10.5: modules and bootstrap
+- [ ] Write `lib/tools/action/ast.act` (Loc, Node/Decl/Stmt/Expr interfaces, core AST node types)
+- [ ] Write `lib/tools/action/parser.act` (programs, imports, enums, types, interfaces, errors, functions, statements, expressions)
+- [ ] Write `lib/tools/action/parser_test.act` and test on both `llvm` and `particle`
 
 ## Current State / Blockers
-- Phase 9 is done and merged (1 Jan 2027): AT 9.1 (`lib/tools/build`, Action `pbuild`), AT 9.2 (`action.json` builds), AT 9.3 (dynamic libraries in `action_llvm`).
+- AT 10.1 (`errors.act`, `lexer.act`) is done and passing on both `llvm` and `particle` (4/4 tests).
 - Blockers: none.

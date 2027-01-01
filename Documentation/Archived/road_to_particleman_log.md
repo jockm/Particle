@@ -191,6 +191,8 @@ Append-only log of completed phases and settled decisions. Do not read during no
   Key results: 5/5 tests PASS on both `llvm` and `particle`; `test-port-pbuild` PASS.
 - **AT 9.3 - Dynamic libraries in `action_llvm` (1 Jan 2027):** added `--type library` (macOS `.dylib` / Linux `.so`), `<pkg>.interface.act` output, and `import "path" dynamic;` support in `action_llvm` and `llbuild`, with start-on-first-call (`act.lib.start_once`, AT-733) and unload/exit teardown (`atexit` + `llvm.global_dtors`, AT-734).
   Key results: `compiler-tests`, `llvm-tests`, `lldb-tests`, `bench-action`, and an end-to-end `.dylib` test PASS on the Mac.
+- **AT 10.1 - Action compiler lexer (1 Jan 2027):** ported `errors.dart` and `lexer.dart` to `lib/tools/action` (`errors.act`, `lexer.act`, `lexer_test.act`), hand-written scanner matching `lexer.dart` including `$"..."` interpolation (AT-785), `parseU64Auto`, and `decodeEscapes`.
+  Key results: 4/4 tests PASS on both `llvm` and `particle`.
 
 ## Deferred / Phase 12 Backlog (Moved to ROADMAP.md if desired)
 - ULX3S SD-card controller and `sd.mod` (FAT32) once hardware is available (PM-689).

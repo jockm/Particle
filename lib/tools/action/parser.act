@@ -1,0 +1,935 @@
+// lib/tools/action/parser.act
+// Action recursive-descent parser in Action (Road to Action Tools, 7.5; AT 10.2).
+// Implements the grammar in Documentation/SPEC.md section 3.1, including
+// bitwise & | ^ binding tighter than comparisons, implicit switch breaks,
+// defer/onerror, channels (@T, T@, @c, c @= x), enums, interfaces, errors,
+// and tuple returns.
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+pub type Parser {
+    ref TokenList tokens;
+    u32 pos;
+    ref Diagnostics diag;
+}
+
+pub void Parser.start(TokenList tokens, Diagnostics diag) {
+    this.tokens = tokens;
+    this.pos = 0;
+    this.diag = diag;
+}
+
+Token Parser.peek(u32 ahead) {
+    if (!this.tokens.exists()) trap(15);
+    u32 idx = this.pos + ahead;
+    if (idx >= this.tokens.count) idx = this.tokens.count - 1;
+    return this.tokens.items[idx];
+}
+
+Token Parser.cur() { return this.peek(0); }
+
+bool Parser.atEnd() {
+    Token t = this.cur();
+    return !t.exists() || t.kind == TokenKind.EOF;
+}
+
+u32 Parser.curLine() {
+    Token t = this.cur();
+    if (!t.exists()) return 0;
+    return t.lineno;
+}
+
+u32 Parser.curCol() {
+    Token t = this.cur();
+    if (!t.exists()) return 0;
+    return t.col;
+}
+
+Loc Parser.loc() {
+    return Loc.create(line: this.curLine(), col: this.curCol());
+}
+
+bool Parser.isText(u32 ahead, string text) {
+    Token t = this.peek(ahead);
+    return t.exists() && t.val.exists() && t.val.equals(text);
+}
+
+bool Parser.isKind(u32 ahead, TokenKind kind) {
+    Token t = this.peek(ahead);
+    return t.exists() && t.kind == kind;
+}
+
+Token Parser.advance() {
+    Token t = this.cur();
+    if (this.tokens.exists() && this.pos + 1 < this.tokens.count) this.pos++;
+    return t;
+}
+
+Err Parser.errorAt(Token t, string msg) {
+    strings.Builder b;
+    t.formatLoc(b);
+    b.put(": ");
+    b.put(msg);
+    string full[] = b.take();
+    if (!this.diag.exists()) trap(15);
+    Err e = this.diag.fail(full);
+    full.destroy();
+    return e;
+}
+
+Err Parser.expect(string text) {
+    if (this.isText(0, text)) {
+        _ = this.advance();
+        return Err.none;
+    }
+    Token t = this.cur();
+    if (!t.exists()) return this.diag.fail("unexpected end of input");
+    string got[64] = "";
+    if (t.val.exists()) got = t.val;
+    string msg[] = $"expected '{text}', got '{got}'";
+    Err e = this.errorAt(t, msg);
+    msg.destroy();
+    return e;
+}
+
+bool isScalarType(string name) {
+    return name.equals("u8") || name.equals("s8") || name.equals("u16") || name.equals("s16") ||
+           name.equals("u32") || name.equals("s32") || name.equals("u64") || name.equals("s64") ||
+           name.equals("f32") || name.equals("f64") || name.equals("bool") ||
+           name.equals("string") || name.equals("void");
+}
+
+bool isTypeStart(Parser p) {
+    if (p.isText(0, "ref") || p.isText(0, "@")) return true;
+    Token t = p.cur();
+    if (t.exists() && t.kind == TokenKind.KEYWORD && t.val.exists() && isScalarType(t.val)) return true;
+    return false;
+}
+
+(TypeRef, Err) Parser.parseType() {
+    TypeRef ty = TypeRef.create();
+    if (this.isText(0, "ref")) {
+        _ = this.advance();
+        ty.isRef = true;
+    }
+    if (this.isText(0, "@")) {
+        _ = this.advance();
+        ty.isChanRecv = true;
+    }
+    if (this.isText(0, "type")) _ = this.advance();
+    Token nameTok = this.cur();
+    if (!nameTok.exists()) return (ty, this.diag.fail("expected a type name"));
+    if ((nameTok.kind != TokenKind.KEYWORD && nameTok.kind != TokenKind.IDENT) || !nameTok.val.exists()) {
+        return (ty, this.errorAt(nameTok, "expected a type name"));
+    }
+    ty.name = strings.copy(nameTok.val, 0, nameTok.val.len);
+    _ = this.advance();
+    if (this.isText(0, "@")) {
+        _ = this.advance();
+        ty.isChanSend = true;
+    }
+    return (ty, Err.none);
+}
+
+void Parser.skipArrayBounds() {
+    while (this.isText(0, "[")) {
+        _ = this.advance();
+        while (!this.atEnd() && !this.isText(0, "]")) _ = this.advance();
+        if (this.isText(0, "]")) _ = this.advance();
+    }
+}
+
+(ParamList, Err) Parser.parseParams() {
+    ParamList params = ParamList.create();
+    Err e = this.expect("(");
+    if (e.failed()) return (params, e);
+    if (this.isText(0, ")")) {
+        _ = this.advance();
+        return (params, Err.none);
+    }
+    if (this.isText(0, "void") && this.isText(1, ")")) {
+        _ = this.advance();
+        _ = this.advance();
+        return (params, Err.none);
+    }
+    while (!this.atEnd()) {
+        if (this.isKind(0, TokenKind.OP_ELLIPSIS)) {
+            _ = this.advance();
+            break;
+        }
+        Param pm = Param.create(loc: {line: this.curLine(), col: this.curCol()});
+        (TypeRef pt, Err te) = this.parseType();
+        if (te.failed() || !pt.exists()) return (params, te);
+        pm.ty = pt;
+        Token nt = this.cur();
+        if (!nt.exists()) return (params, this.diag.fail("expected parameter name"));
+        if (nt.kind != TokenKind.IDENT || !nt.val.exists()) {
+            return (params, this.errorAt(nt, "expected parameter name"));
+        }
+        pm.name = strings.copy(nt.val, 0, nt.val.len);
+        _ = this.advance();
+        while (this.isText(0, "[")) {
+            _ = this.advance();
+            Err ce = this.expect("]");
+            if (ce.failed()) return (params, ce);
+            if (pm.ty.exists()) pm.ty.openRank++;
+        }
+        params.add(pm);
+        if (!this.isText(0, ",")) break;
+        _ = this.advance();
+    }
+    e = this.expect(")");
+    return (params, e);
+}
+
+// ------------------------------------------------------------ expressions
+
+(Expr, Err) Parser.parseExpr() {
+    (Expr e, Err err) = this.parseAssign();
+    return (e, err);
+}
+
+(Expr, Err) Parser.parseAssign() {
+    (Expr lhs, Err e) = this.parseOr();
+    if (e.failed()) return (lhs, e);
+    Token t = this.cur();
+    if (!t.exists()) return (lhs, Err.none);
+    if (t.kind == TokenKind.COMPOUND_ASSIGN || this.isText(0, "=")) {
+        if (!t.val.exists()) return (lhs, Err.none);
+        string op[] = strings.copy(t.val, 0, t.val.len);
+        _ = this.advance();
+        (Expr rhs, Err re) = this.parseAssign();
+        if (re.failed()) return (lhs, re);
+        AssignExpr node = AssignExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: op, target: lhs, value: rhs);
+        return (node, Err.none);
+    }
+    return (lhs, Err.none);
+}
+
+(Expr, Err) Parser.parseOr() {
+    (Expr lhs, Err e) = this.parseAnd();
+    if (e.failed()) return (lhs, e);
+    while (this.isKind(0, TokenKind.OP_OR)) {
+        _ = this.advance();
+        (Expr rhs, Err re) = this.parseAnd();
+        if (re.failed()) return (lhs, re);
+        lhs = BinaryExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: strings.copy("||", 0, 2), left: lhs, right: rhs);
+    }
+    return (lhs, Err.none);
+}
+
+(Expr, Err) Parser.parseAnd() {
+    (Expr lhs, Err e) = this.parseRel();
+    if (e.failed()) return (lhs, e);
+    while (this.isKind(0, TokenKind.OP_AND)) {
+        _ = this.advance();
+        (Expr rhs, Err re) = this.parseRel();
+        if (re.failed()) return (lhs, re);
+        lhs = BinaryExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: strings.copy("&&", 0, 2), left: lhs, right: rhs);
+    }
+    return (lhs, Err.none);
+}
+
+// NOTE: In Action, & | ^ bind TIGHTER than == != < <= > >= (SPEC.md 3.1).
+(Expr, Err) Parser.parseRel() {
+    (Expr lhs, Err e) = this.parseBits();
+    if (e.failed()) return (lhs, e);
+    while (this.isKind(0, TokenKind.OP_EQ) || this.isKind(0, TokenKind.OP_NE) ||
+           this.isKind(0, TokenKind.OP_LE) || this.isKind(0, TokenKind.OP_GE) ||
+           this.isText(0, "<") || this.isText(0, ">")) {
+        Token opTok = this.advance();
+        if (!opTok.exists() || !opTok.val.exists()) return (lhs, this.diag.fail("expected operator"));
+        string op[] = strings.copy(opTok.val, 0, opTok.val.len);
+        (Expr rhs, Err re) = this.parseBits();
+        if (re.failed()) return (lhs, re);
+        lhs = BinaryExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: op, left: lhs, right: rhs);
+    }
+    return (lhs, Err.none);
+}
+
+(Expr, Err) Parser.parseBits() {
+    (Expr lhs, Err e) = this.parseShift();
+    if (e.failed()) return (lhs, e);
+    while (this.isText(0, "&") || this.isText(0, "|") || this.isText(0, "^")) {
+        Token opTok = this.advance();
+        if (!opTok.exists() || !opTok.val.exists()) return (lhs, this.diag.fail("expected operator"));
+        string op[] = strings.copy(opTok.val, 0, opTok.val.len);
+        (Expr rhs, Err re) = this.parseShift();
+        if (re.failed()) return (lhs, re);
+        lhs = BinaryExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: op, left: lhs, right: rhs);
+    }
+    return (lhs, Err.none);
+}
+
+(Expr, Err) Parser.parseShift() {
+    (Expr lhs, Err e) = this.parseAdd();
+    if (e.failed()) return (lhs, e);
+    while (this.isKind(0, TokenKind.OP_SHL) || this.isKind(0, TokenKind.OP_SHR)) {
+        Token opTok = this.advance();
+        if (!opTok.exists() || !opTok.val.exists()) return (lhs, this.diag.fail("expected operator"));
+        string op[] = strings.copy(opTok.val, 0, opTok.val.len);
+        (Expr rhs, Err re) = this.parseAdd();
+        if (re.failed()) return (lhs, re);
+        lhs = BinaryExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: op, left: lhs, right: rhs);
+    }
+    return (lhs, Err.none);
+}
+
+(Expr, Err) Parser.parseAdd() {
+    (Expr lhs, Err e) = this.parseMul();
+    if (e.failed()) return (lhs, e);
+    while (this.isText(0, "+") || this.isText(0, "-")) {
+        Token opTok = this.advance();
+        if (!opTok.exists() || !opTok.val.exists()) return (lhs, this.diag.fail("expected operator"));
+        string op[] = strings.copy(opTok.val, 0, opTok.val.len);
+        (Expr rhs, Err re) = this.parseMul();
+        if (re.failed()) return (lhs, re);
+        lhs = BinaryExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: op, left: lhs, right: rhs);
+    }
+    return (lhs, Err.none);
+}
+
+(Expr, Err) Parser.parseMul() {
+    (Expr lhs, Err e) = this.parseUnary();
+    if (e.failed()) return (lhs, e);
+    while (this.isText(0, "*") || this.isText(0, "/") || this.isText(0, "%")) {
+        Token opTok = this.advance();
+        if (!opTok.exists() || !opTok.val.exists()) return (lhs, this.diag.fail("expected operator"));
+        string op[] = strings.copy(opTok.val, 0, opTok.val.len);
+        (Expr rhs, Err re) = this.parseUnary();
+        if (re.failed()) return (lhs, re);
+        lhs = BinaryExpr.create(loc: {line: lhs.loc.line, col: lhs.loc.col}, op: op, left: lhs, right: rhs);
+    }
+    return (lhs, Err.none);
+}
+
+(Expr, Err) Parser.parseUnary() {
+    Loc loc = this.loc();
+    if (this.isText(0, "-") || this.isText(0, "~") || this.isText(0, "!")) {
+        Token opTok = this.advance();
+        if (!opTok.exists() || !opTok.val.exists()) return (BoolLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, value: false), this.diag.fail("expected operator"));
+        string op[] = strings.copy(opTok.val, 0, opTok.val.len);
+        (Expr inner, Err e) = this.parseUnary();
+        if (e.failed()) return (inner, e);
+        return (UnaryExpr.create(loc: {line: this.curLine(), col: this.curCol()}, op: op, operand: inner), Err.none);
+    }
+    if (this.isText(0, "@")) {
+        _ = this.advance();
+        (Expr inner, Err e) = this.parsePostfix();
+        if (e.failed()) return (inner, e);
+        return (ChanRecvExpr.create(loc: {line: this.curLine(), col: this.curCol()}, chan: inner), Err.none);
+    }
+    (Expr res, Err re) = this.parsePostfix();
+    return (res, re);
+}
+
+(Expr, Err) Parser.parsePostfix() {
+    (Expr node, Err e) = this.parsePrimary();
+    if (e.failed()) return (node, e);
+    while (!this.atEnd()) {
+        if (this.isText(0, ".")) {
+            _ = this.advance();
+            Token f = this.cur();
+            if (!f.exists()) return (node, this.diag.fail("expected field or method name after '.'"));
+            if ((f.kind != TokenKind.IDENT && f.kind != TokenKind.KEYWORD) || !f.val.exists()) {
+                return (node, this.errorAt(f, "expected field or method name after '.'"));
+            }
+            string fname[] = strings.copy(f.val, 0, f.val.len);
+            _ = this.advance();
+            node = FieldExpr.create(loc: {line: node.loc.line, col: node.loc.col}, base: node, field: fname);
+        } else if (this.isText(0, "[")) {
+            _ = this.advance();
+            if (this.isKind(0, TokenKind.OP_RANGE)) {
+                _ = this.advance();
+                ref Expr endExpr;
+                if (!this.isText(0, "]")) {
+                    (Expr ee, Err err) = this.parseExpr();
+                    if (err.failed()) return (node, err);
+                    endExpr = ee;
+                }
+                Err ce = this.expect("]");
+                if (ce.failed()) return (node, ce);
+                SliceExpr sl = SliceExpr.create(loc: {line: node.loc.line, col: node.loc.col}, base: node);
+                if (endExpr.exists()) sl.end = endExpr;
+                node = sl;
+            } else {
+                (Expr idx, Err err) = this.parseExpr();
+                if (err.failed()) return (node, err);
+                if (this.isKind(0, TokenKind.OP_RANGE)) {
+                    _ = this.advance();
+                    ref Expr endExpr;
+                    if (!this.isText(0, "]")) {
+                        (Expr ee, Err err2) = this.parseExpr();
+                        if (err2.failed()) return (node, err2);
+                        endExpr = ee;
+                    }
+                    Err ce = this.expect("]");
+                    if (ce.failed()) return (node, ce);
+                    SliceExpr sl = SliceExpr.create(loc: {line: node.loc.line, col: node.loc.col}, base: node, start: idx);
+                    if (endExpr.exists()) sl.end = endExpr;
+                    node = sl;
+                } else {
+                    Err ce = this.expect("]");
+                    if (ce.failed()) return (node, ce);
+                    node = IndexExpr.create(loc: {line: node.loc.line, col: node.loc.col}, base: node, index: idx);
+                }
+            }
+        } else if (this.isText(0, "(")) {
+            _ = this.advance();
+            ExprList args = ExprList.create();
+            if (!this.isText(0, ")")) {
+                while (!this.atEnd()) {
+                    // Named argument in T.create(field: value)
+                    if (this.isKind(0, TokenKind.IDENT) && this.isText(1, ":")) {
+                        _ = this.advance();
+                        _ = this.advance();
+                    }
+                    (Expr a, Err ae) = this.parseExpr();
+                    if (ae.failed()) return (node, ae);
+                    args.add(a);
+                    if (!this.isText(0, ",")) break;
+                    _ = this.advance();
+                }
+            }
+            Err ce = this.expect(")");
+            if (ce.failed()) return (node, ce);
+            node = CallExpr.create(loc: {line: node.loc.line, col: node.loc.col}, callee: node, args: args);
+        } else {
+            break;
+        }
+    }
+    return (node, Err.none);
+}
+
+(Expr, Err) Parser.parsePrimary() {
+    Token t = this.cur();
+    Loc loc = this.loc();
+    if (!t.exists()) return (BoolLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, value: false), Err.none);
+    if (t.kind == TokenKind.INT || t.kind == TokenKind.HEX || t.kind == TokenKind.BIN) {
+        _ = this.advance();
+        return (IntLitExpr.create(
+            loc: {line: this.curLine(), col: this.curCol()},
+            raw: strings.copy(t.val, 0, t.val.len),
+            isHex: t.kind == TokenKind.HEX,
+            isBin: t.kind == TokenKind.BIN
+        ), Err.none);
+    }
+    if (t.kind == TokenKind.FLOAT) {
+        _ = this.advance();
+        return (FloatLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, raw: strings.copy(t.val, 0, t.val.len)), Err.none);
+    }
+    if (t.kind == TokenKind.STRING) {
+        _ = this.advance();
+        return (StringLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, raw: strings.copy(t.val, 0, t.val.len)), Err.none);
+    }
+    if (t.kind == TokenKind.CHAR) {
+        _ = this.advance();
+        return (CharLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, raw: strings.copy(t.val, 0, t.val.len)), Err.none);
+    }
+    if (this.isText(0, "true") || this.isText(0, "false")) {
+        bool v = this.isText(0, "true");
+        _ = this.advance();
+        return (BoolLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, value: v), Err.none);
+    }
+    if (this.isText(0, "sizeof")) {
+        _ = this.advance();
+        Err e = this.expect("(");
+        if (e.failed()) return (BoolLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, value: false), e);
+        Token st = this.cur();
+        if (!st.exists() || !st.val.exists()) return (BoolLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, value: false), this.diag.fail("expected type in sizeof"));
+        string tn[] = strings.copy(st.val, 0, st.val.len);
+        _ = this.advance();
+        e = this.expect(")");
+        return (SizeofExpr.create(loc: {line: this.curLine(), col: this.curCol()}, tyName: tn), e);
+    }
+    if (this.isText(0, "(")) {
+        _ = this.advance();
+        (Expr inner, Err e) = this.parseExpr();
+        if (e.failed()) return (inner, e);
+        Err ce = this.expect(")");
+        return (inner, ce);
+    }
+    if (t.kind == TokenKind.KEYWORD && t.val.exists() && isScalarType(t.val) && this.isText(1, "(")) {
+        string tn[] = strings.copy(t.val, 0, t.val.len);
+        _ = this.advance();
+        _ = this.advance();
+        (Expr inner, Err e) = this.parseExpr();
+        if (e.failed()) return (inner, e);
+        Err ce = this.expect(")");
+        return (CastExpr.create(loc: {line: this.curLine(), col: this.curCol()}, tyName: tn, operand: inner), ce);
+    }
+    if ((t.kind == TokenKind.IDENT || t.kind == TokenKind.KEYWORD) && t.val.exists()) {
+        string name[] = strings.copy(t.val, 0, t.val.len);
+        _ = this.advance();
+        return (IdentExpr.create(loc: {line: this.curLine(), col: this.curCol()}, name: name), Err.none);
+    }
+    return (BoolLitExpr.create(loc: {line: this.curLine(), col: this.curCol()}, value: false), this.errorAt(t, "expected expression"));
+}
+
+// ------------------------------------------------------------- statements
+
+(Stmt, Err) Parser.parseBlock() {
+    Loc loc = this.loc();
+    Err e = this.expect("{");
+    if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+    StmtList stmts = StmtList.create();
+    while (!this.atEnd() && !this.isText(0, "}")) {
+        (Stmt s, Err se) = this.parseStmt();
+        if (se.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), se);
+        stmts.add(s);
+    }
+    e = this.expect("}");
+    return (BlockStmt.create(loc: {line: this.curLine(), col: this.curCol()}, stmts: stmts), e);
+}
+
+(Stmt, Err) Parser.parseStmt() {
+    Loc loc = this.loc();
+    if (this.isText(0, "{")) {
+        (Stmt bs, Err be) = this.parseBlock();
+        return (bs, be);
+    }
+    if (this.isText(0, ";")) {
+        _ = this.advance();
+        return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), Err.none);
+    }
+    if (this.isText(0, "if")) {
+        _ = this.advance();
+        Err e = this.expect("(");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Expr cond, Err ce) = this.parseExpr();
+        if (ce.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ce);
+        e = this.expect(")");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Stmt thenBody, Err te) = this.parseStmt();
+        if (te.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), te);
+        IfStmt node = IfStmt.create(loc: {line: this.curLine(), col: this.curCol()}, cond: cond, thenBody: thenBody);
+        if (this.isText(0, "else")) {
+            _ = this.advance();
+            (Stmt elseBody, Err ee) = this.parseStmt();
+            if (ee.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ee);
+            node.elseBody = elseBody;
+        }
+        return (node, Err.none);
+    }
+    if (this.isText(0, "while")) {
+        _ = this.advance();
+        Err e = this.expect("(");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Expr cond, Err ce) = this.parseExpr();
+        if (ce.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ce);
+        e = this.expect(")");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Stmt body, Err be) = this.parseStmt();
+        return (WhileStmt.create(loc: {line: this.curLine(), col: this.curCol()}, cond: cond, body: body), be);
+    }
+    if (this.isText(0, "return")) {
+        _ = this.advance();
+        ExprList vals = ExprList.create();
+        if (!this.isText(0, ";")) {
+            if (this.isText(0, "(") && !this.isText(1, ")")) {
+                u32 saved = this.pos;
+                _ = this.advance();
+                (Expr first, Err fe) = this.parseExpr();
+                if (fe.ok() && this.isText(0, ",")) {
+                    vals.add(first);
+                    while (this.isText(0, ",")) {
+                        _ = this.advance();
+                        (Expr v, Err ve) = this.parseExpr();
+                        if (ve.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ve);
+                        vals.add(v);
+                    }
+                    Err ce = this.expect(")");
+                    if (ce.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ce);
+                } else {
+                    this.pos = saved;
+                    (Expr v, Err ve) = this.parseExpr();
+                    if (ve.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ve);
+                    vals.add(v);
+                }
+            } else {
+                (Expr v, Err ve) = this.parseExpr();
+                if (ve.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ve);
+                vals.add(v);
+            }
+        }
+        Err se = this.expect(";");
+        return (ReturnStmt.create(loc: {line: this.curLine(), col: this.curCol()}, values: vals), se);
+    }
+    if (this.isText(0, "break")) {
+        _ = this.advance();
+        return (BreakStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.expect(";"));
+    }
+    if (this.isText(0, "continue")) {
+        _ = this.advance();
+        return (ContinueStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.expect(";"));
+    }
+    if (this.isText(0, "defer") || this.isText(0, "onerror")) {
+        bool onErr = this.isText(0, "onerror");
+        _ = this.advance();
+        (Stmt body, Err be) = this.parseStmt();
+        return (DeferStmt.create(loc: {line: this.curLine(), col: this.curCol()}, isOnError: onErr, body: body), be);
+    }
+    if (this.isText(0, "switch")) {
+        _ = this.advance();
+        Err e = this.expect("(");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Expr subj, Err se) = this.parseExpr();
+        if (se.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), se);
+        e = this.expect(")");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Stmt body, Err be) = this.parseBlock();
+        return (SwitchStmt.create(loc: {line: this.curLine(), col: this.curCol()}, subject: subj, body: body), be);
+    }
+    if (this.isText(0, "case")) {
+        _ = this.advance();
+        (Expr val, Err ve) = this.parseExpr();
+        if (ve.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ve);
+        Err ce = this.expect(":");
+        return (CaseLabelStmt.create(loc: {line: this.curLine(), col: this.curCol()}, value: val, isDefault: false), ce);
+    }
+    if (this.isText(0, "default")) {
+        _ = this.advance();
+        Err ce = this.expect(":");
+        return (CaseLabelStmt.create(loc: {line: this.curLine(), col: this.curCol()}, isDefault: true), ce);
+    }
+    if (this.isText(0, "asm")) {
+        _ = this.advance();
+        Err e = this.expect("(");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        Token ct = this.cur();
+        if (!ct.exists() || !ct.val.exists()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected string in asm"));
+        string code[] = strings.copy(ct.val, 0, ct.val.len);
+        _ = this.advance();
+        e = this.expect(")");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        return (AsmStmt.create(loc: {line: this.curLine(), col: this.curCol()}, code: code), this.expect(";"));
+    }
+    if (this.isText(0, "verify")) {
+        _ = this.advance();
+        Err e = this.expect("(");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        (Expr cond, Err ce) = this.parseExpr();
+        if (ce.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ce);
+        e = this.expect(",");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        Token mt = this.cur();
+        if (!mt.exists() || !mt.val.exists()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected message in verify"));
+        string msg[] = strings.copy(mt.val, 0, mt.val.len);
+        _ = this.advance();
+        e = this.expect(")");
+        if (e.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        return (VerifyStmt.create(loc: {line: this.curLine(), col: this.curCol()}, cond: cond, message: msg), this.expect(";"));
+    }
+    // Local variable declaration
+    if (this.isText(0, "const") || this.isText(0, "volatile") || isTypeStart(this)) {
+        bool isVol = false;
+        bool isConst = false;
+        if (this.isText(0, "volatile")) { isVol = true; _ = this.advance(); }
+        if (this.isText(0, "const")) { isConst = true; _ = this.advance(); }
+        (TypeRef ty, Err te) = this.parseType();
+        if (te.failed() || !ty.exists()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), te);
+        Token nt = this.cur();
+        if (!nt.exists()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected variable name"));
+        if (nt.kind != TokenKind.IDENT || !nt.val.exists()) {
+            return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), this.errorAt(nt, "expected variable name"));
+        }
+        string name[] = strings.copy(nt.val, 0, nt.val.len);
+        _ = this.advance();
+        this.skipArrayBounds();
+        bool isRef = ty.isRef;
+        VarDeclStmt node = VarDeclStmt.create(
+            loc: {line: this.curLine(), col: this.curCol()}, isConst: isConst, isVolatile: isVol, isRef: isRef, ty: ty, name: name
+        );
+        if (this.isText(0, "=")) {
+            _ = this.advance();
+            (Expr init, Err ie) = this.parseExpr();
+            if (ie.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ie);
+            node.init = init;
+        }
+        return (node, this.expect(";"));
+    }
+    // Expression statement, x++; / x--;, or c @= x;
+    (Expr expr, Err ee) = this.parseExpr();
+    if (ee.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ee);
+    if (this.isText(0, "+") && this.isText(1, "+")) {
+        _ = this.advance();
+        _ = this.advance();
+        return (StepStmt.create(loc: {line: this.curLine(), col: this.curCol()}, target: expr, isInc: true), this.expect(";"));
+    }
+    if (this.isText(0, "-") && this.isText(1, "-")) {
+        _ = this.advance();
+        _ = this.advance();
+        return (StepStmt.create(loc: {line: this.curLine(), col: this.curCol()}, target: expr, isInc: false), this.expect(";"));
+    }
+    if (this.isKind(0, TokenKind.CHAN_SEND)) {
+        _ = this.advance();
+        (Expr val, Err ve) = this.parseExpr();
+        if (ve.failed()) return (EmptyStmt.create(loc: {line: this.curLine(), col: this.curCol()}), ve);
+        return (ChanSendStmt.create(loc: {line: this.curLine(), col: this.curCol()}, chan: expr, value: val), this.expect(";"));
+    }
+    return (ExprStmt.create(loc: {line: this.curLine(), col: this.curCol()}, expr: expr), this.expect(";"));
+}
+
+// ------------------------------------------------- top-level declarations
+
+(Decl, Err) Parser.parseTopDecl() {
+    Loc loc = this.loc();
+    bool isPub = false;
+    bool isStatic = false;
+    bool isInline = false;
+    bool isExtern = false;
+    bool isAsm = false;
+    bool isFast = false;
+    bool isVol = false;
+    bool isConst = false;
+
+    while (true) {
+        if (this.isText(0, "pub")) { isPub = true; _ = this.advance(); }
+        else if (this.isText(0, "static")) { isStatic = true; _ = this.advance(); }
+        else if (this.isText(0, "inline")) { isInline = true; _ = this.advance(); }
+        else if (this.isText(0, "extern")) { isExtern = true; _ = this.advance(); }
+        else if (this.isText(0, "asm")) { isAsm = true; _ = this.advance(); }
+        else if (this.isText(0, "fast")) { isFast = true; _ = this.advance(); }
+        else if (this.isText(0, "volatile")) { isVol = true; _ = this.advance(); }
+        else if (this.isText(0, "const")) { isConst = true; _ = this.advance(); }
+        else break;
+    }
+
+    if (this.isText(0, "import")) {
+        _ = this.advance();
+        Token pt = this.cur();
+        if (!pt.exists() || !pt.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected import path"));
+        string path[] = strings.copy(pt.val, 0, pt.val.len);
+        _ = this.advance();
+        string alias[] = "";
+        if (this.isText(0, "as")) {
+            _ = this.advance();
+            Token at = this.cur();
+            if (!at.exists() || !at.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected alias"));
+            alias.destroy();
+            alias = strings.copy(at.val, 0, at.val.len);
+            _ = this.advance();
+        }
+        bool isDyn = false;
+        if (this.isText(0, "dynamic")) {
+            isDyn = true;
+            _ = this.advance();
+        }
+        if (this.isText(0, ";")) _ = this.advance();
+        return (ImportDecl.create(loc: {line: this.curLine(), col: this.curCol()}, path: path, alias: alias, isDynamic: isDyn), Err.none);
+    }
+
+    if (this.isText(0, "enum")) {
+        _ = this.advance();
+        Token ent = this.cur();
+        if (!ent.exists() || !ent.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected enum name"));
+        string name[] = strings.copy(ent.val, 0, ent.val.len);
+        _ = this.advance();
+        string base[] = "u32";
+        if (this.isText(0, ":")) {
+            _ = this.advance();
+            Token bt = this.cur();
+            if (!bt.exists() || !bt.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected enum base type"));
+            base.destroy();
+            base = strings.copy(bt.val, 0, bt.val.len);
+            _ = this.advance();
+        }
+        Err e = this.expect("{");
+        if (e.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        EnumMemberList members = EnumMemberList.create();
+        while (!this.atEnd() && !this.isText(0, "}")) {
+            Loc ml = this.loc();
+            Token mnt = this.cur();
+            if (!mnt.exists() || !mnt.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected enum member"));
+            string mname[] = strings.copy(mnt.val, 0, mnt.val.len);
+            _ = this.advance();
+            EnumMember m = EnumMember.create(loc: {line: ml.line, col: ml.col}, name: mname);
+            if (this.isText(0, "=")) {
+                _ = this.advance();
+                (Expr v, Err ve) = this.parseExpr();
+                if (ve.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), ve);
+                m.value = v;
+            }
+            members.add(m);
+            if (this.isText(0, ",")) _ = this.advance();
+        }
+        e = this.expect("}");
+        if (this.isText(0, ";")) _ = this.advance();
+        return (EnumDecl.create(loc: {line: this.curLine(), col: this.curCol()}, isPub: isPub, name: name, baseType: base, members: members), e);
+    }
+
+    if (this.isText(0, "type")) {
+        _ = this.advance();
+        Token tnt = this.cur();
+        if (!tnt.exists() || !tnt.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected type name"));
+        string name[] = strings.copy(tnt.val, 0, tnt.val.len);
+        _ = this.advance();
+        if (this.isText(0, "=")) {
+            _ = this.advance();
+            (TypeRef tgt, Err te) = this.parseType();
+            if (this.isText(0, ";")) _ = this.advance();
+            return (TypeAliasDecl.create(loc: {line: this.curLine(), col: this.curCol()}, isPub: isPub, name: name, target: tgt), te);
+        }
+        Err e = this.expect("{");
+        if (e.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), e);
+        FieldList fields = FieldList.create();
+        while (!this.atEnd() && !this.isText(0, "}")) {
+            Loc fl = this.loc();
+            bool fPub = false;
+            bool fConst = false;
+            if (this.isText(0, "pub")) { fPub = true; _ = this.advance(); }
+            if (this.isText(0, "const")) { fConst = true; _ = this.advance(); }
+            (TypeRef fty, Err te) = this.parseType();
+            if (te.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), te);
+            Token fnt = this.cur();
+            if (!fnt.exists() || !fnt.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected field name"));
+            string fname[] = strings.copy(fnt.val, 0, fnt.val.len);
+            _ = this.advance();
+            this.skipArrayBounds();
+            FieldDecl fd = FieldDecl.create(loc: {line: fl.line, col: fl.col}, isPub: fPub, isConst: fConst, ty: fty, name: fname);
+            if (this.isText(0, "=")) {
+                _ = this.advance();
+                (Expr init, Err ie) = this.parseExpr();
+                if (ie.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), ie);
+                fd.init = init;
+            }
+            fields.add(fd);
+            if (this.isText(0, ";")) _ = this.advance();
+        }
+        e = this.expect("}");
+        if (this.isText(0, ";")) _ = this.advance();
+        return (TypeDecl.create(loc: {line: this.curLine(), col: this.curCol()}, isPub: isPub, name: name, fields: fields), e);
+    }
+
+    if (this.isText(0, "error")) {
+        _ = this.advance();
+        Token ert = this.cur();
+        if (!ert.exists() || !ert.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected error name"));
+        string name[] = strings.copy(ert.val, 0, ert.val.len);
+        _ = this.advance();
+        ErrorDecl node = ErrorDecl.create(loc: {line: this.curLine(), col: this.curCol()}, isPub: isPub, name: name, embeds: TextList.create(), fields: FieldList.create());
+        if (this.isText(0, ";")) {
+            _ = this.advance();
+            return (node, Err.none);
+        }
+        Err e = this.expect("{");
+        while (!this.atEnd() && !this.isText(0, "}")) {
+            if (this.isText(0, "const")) {
+                _ = this.advance();
+                _ = this.advance(); // string
+                _ = this.advance(); // TEXT
+                _ = this.expect("=");
+                Token tt = this.cur();
+                if (!tt.exists() || !tt.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected error TEXT"));
+                node.text = strings.copy(tt.val, 0, tt.val.len);
+                _ = this.advance();
+                if (this.isText(0, ";")) _ = this.advance();
+            } else {
+                _ = this.advance();
+            }
+        }
+        e = this.expect("}");
+        if (this.isText(0, ";")) _ = this.advance();
+        return (node, e);
+    }
+
+    if (this.isText(0, "interface")) {
+        _ = this.advance();
+        Token it = this.cur();
+        if (!it.exists() || !it.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected interface name"));
+        string name[] = strings.copy(it.val, 0, it.val.len);
+        _ = this.advance();
+        InterfaceDecl node = InterfaceDecl.create(
+            loc: {line: this.curLine(), col: this.curCol()}, isPub: isPub, name: name,
+            embeds: TextList.create(), fields: FieldList.create(), methods: MethodSigList.create()
+        );
+        Err e = this.expect("{");
+        while (!this.atEnd() && !this.isText(0, "}")) {
+            _ = this.advance();
+        }
+        e = this.expect("}");
+        if (this.isText(0, ";")) _ = this.advance();
+        return (node, e);
+    }
+
+    // Function or global variable declaration
+    (TypeRef retTy, Err te) = this.parseType();
+    if (te.failed() || !retTy.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), te);
+    Token first = this.cur();
+    if (!first.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected declaration name"));
+    if ((first.kind != TokenKind.IDENT && first.kind != TokenKind.KEYWORD) || !first.val.exists()) {
+        return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.errorAt(first, "expected declaration name"));
+    }
+    string receiver[] = "";
+    string name[] = strings.copy(first.val, 0, first.val.len);
+    _ = this.advance();
+    if (this.isText(0, ".")) {
+        _ = this.advance();
+        receiver.destroy();
+        receiver = name;
+        Token m = this.cur();
+        if (!m.exists() || !m.val.exists()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), this.diag.fail("expected method name"));
+        name = strings.copy(m.val, 0, m.val.len);
+        _ = this.advance();
+    }
+
+    if (this.isText(0, "(")) {
+        (ParamList params, Err pe) = this.parseParams();
+        if (pe.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), pe);
+        FuncDecl func = FuncDecl.create(
+            loc: {line: this.curLine(), col: this.curCol()}, isPub: isPub, isStatic: isStatic, isInline: isInline,
+            isExtern: isExtern, isAsm: isAsm, retTy: retTy, name: name,
+            receiver: receiver, params: params
+        );
+        if (this.isText(0, ";")) {
+            _ = this.advance();
+            return (func, Err.none);
+        }
+        (Stmt body, Err be) = this.parseBlock();
+        func.body = body;
+        return (func, be);
+    }
+
+    receiver.destroy();
+    this.skipArrayBounds();
+    bool retIsRef = retTy.isRef;
+    GlobalVarDecl gv = GlobalVarDecl.create(
+        loc: {line: this.curLine(), col: this.curCol()}, isPub: isPub, isConst: isConst, isFast: isFast,
+        isVolatile: isVol, isRef: retIsRef, ty: retTy, name: name
+    );
+    if (this.isText(0, "=")) {
+        _ = this.advance();
+        (Expr init, Err ie) = this.parseExpr();
+        if (ie.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), ie);
+        gv.init = init;
+    }
+    Err se = this.expect(";");
+    return (gv, se);
+}
+
+/// Parses a tokenized Action source file into a Program AST.
+pub Err parse(TokenList tokens, Program out, Diagnostics diag) {
+    Parser p;
+    p.start(tokens, diag);
+    out.init();
+    if (p.isText(0, "package")) {
+        _ = p.advance();
+        Token nt = p.cur();
+        if (!nt.exists()) return p.diag.fail("expected package name");
+        if (nt.kind != TokenKind.IDENT || !nt.val.exists()) {
+            return p.errorAt(nt, "expected package name");
+        }
+        out.packageName = strings.copy(nt.val, 0, nt.val.len);
+        _ = p.advance();
+        Err e = p.expect(";");
+        if (e.failed()) return e;
+    }
+    while (!p.atEnd()) {
+        (Decl d, Err de) = p.parseTopDecl();
+        if (de.failed()) return de;
+        out.decls.add(d);
+    }
+    return Err.none;
+}
