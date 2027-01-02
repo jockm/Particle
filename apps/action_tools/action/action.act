@@ -1,9 +1,12 @@
 // apps/action_tools/action/action.act
 // Action compiler CLI entry point, in Action (Road to Action Tools, 7.5;
-// AT 10.4, AT 10.10, AT 10.11). Supports multiple .act files, -D NAME[=VALUE],
-// -I DIR, and import "file.act"; with duplicate/cycle tracking.
+// AT 10.4, AT 10.10, AT 10.11, AT 10.17a). The options of the plain compiler,
+// and the subcommands of the Dart's commands.dart: build, run, fetch, vendor,
+// verify, asm, lint, sim, version and help.
 //
 //   action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] FILE.act [FILE2.act ...]
+//   action build [options] [files or a folder]   (action help build)
+//   action <command> [arguments]                 (action help)
 package main;
 
 import "github.com/jockm/Particle/lib/std/fmt";
@@ -39,8 +42,8 @@ string[] exportsPathOf(string source) {
     }
     string stem[] = strings.copy(source, 0, end);
     defer stem.destroy();
-    string path[] = $"{stem}.exports";
-    return path;
+    string file[] = $"{stem}.exports";
+    return file;
 }
 
 /// Whether `c` may be in a function's name, as the `.exports` file writes it.
@@ -226,103 +229,923 @@ string[] exportsTextOf(string library, u32 major, u32 minor, string body[]) {
     return text.take();
 }
 
-u32 main() {
-    ref string inputs[] = string.createArray(8);
-    u32 inputCount = 0;
-    ref string incDirs[] = string.createArray(8);
-    u32 incCount = 0;
+// ------------------------------------------------------------- what it says
+
+/// Writes text to the output.
+void say(string text) { _ = io.out.write(text); }
+
+/// Writes `action: error: text`, as every message of a failed command does.
+void oops(string text) {
+    _ = io.err.write("action: error: ");
+    _ = io.err.write(text);
+    _ = io.err.write("\n");
+}
+
+/// The same, for a message in three parts, so that no $"..." is needed for one.
+void oops3(string first, string middle, string last) {
+    _ = io.err.write("action: error: ");
+    _ = io.err.write(first);
+    _ = io.err.write(middle);
+    _ = io.err.write(last);
+    _ = io.err.write("\n");
+}
+
+/// a and b, one after the other, as a heap string.
+string[] join2(string a, string b) {
+    strings.Builder text;
+    defer text.destroy();
+    text.put(a);
+    text.put(b);
+    return text.take();
+}
+
+/// a, b and c, one after the other, as a heap string.
+string[] join3(string a, string b, string c) {
+    strings.Builder text;
+    defer text.destroy();
+    text.put(a);
+    text.put(b);
+    text.put(c);
+    return text.take();
+}
+
+// ------------------------------------------------------------------ the lists
+
+/// Texts in order: files to build, or a program's arguments. destroy frees them.
+type TextList {
+    ref string items[];
+    u32 count;
+}
+
+void TextList.init() {
+    this.items = string.createArray(8);
+    this.count = 0;
+}
+
+void TextList.destroy() {
+    strings.destroyEach(this.items);
+    this.items.destroyArray();
+    this.count = 0;
+}
+
+/// Empties the list, and keeps its room.
+void TextList.clear() {
+    strings.destroyEach(this.items);
+    this.count = 0;
+}
+
+void TextList.add(string text) {
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count] = strings.copy(text, 0, text.len);
+    this.count++;
+}
+
+/// Whether a comes before b, the way a folder's names are put in order.
+bool textLess(string a, string b) {
+    u32 n = a.len;
+    if (b.len < n) n = b.len;
+    for (u32 i : 0..n) {
+        if (a[i] != b[i]) return a[i] < b[i];
+    }
+    return a.len < b.len;
+}
+
+/// Sorts the texts, in place, the way textLess orders them.
+void sortTexts(ref string items[], u32 count) {
+    for (u32 i : 1..count) {
+        if (!items[i].exists()) continue;
+        string keep[] = items[i];
+        if (!keep.exists()) continue;
+        u32 j = i;
+        while (j > 0 && items[j - 1].exists() && textLess(keep, items[j - 1])) {
+            items[j] = items[j - 1];
+            j--;
+        }
+        items[j] = keep;
+    }
+}
+
+// ---------------------------------------------------------------- the commands
+
+/// The commands, as `action help` lists them, and as a first word may name them.
+const u32 CmdBuild = 1;
+const u32 CmdRun = 2;
+const u32 CmdTest = 3;
+const u32 CmdFetch = 4;
+const u32 CmdVendor = 5;
+const u32 CmdVerify = 6;
+const u32 CmdAsm = 7;
+const u32 CmdLint = 8;
+const u32 CmdSim = 9;
+const u32 CmdLsp = 10;
+const u32 CmdVersion = 11;
+const u32 CmdHelp = 12;
+
+/// How the arguments are read: the plain compiler's, `action build`'s, or
+/// `action run`'s.
+const u32 ModePlain = 0;
+const u32 ModeBuild = 1;
+const u32 ModeRun = 2;
+
+/// The number of the command [word] names, or 0.
+u32 commandOf(string word) {
+    if (word.equals("build")) return CmdBuild;
+    if (word.equals("run")) return CmdRun;
+    if (word.equals("test")) return CmdTest;
+    if (word.equals("fetch")) return CmdFetch;
+    if (word.equals("vendor")) return CmdVendor;
+    if (word.equals("verify")) return CmdVerify;
+    if (word.equals("asm")) return CmdAsm;
+    if (word.equals("lint")) return CmdLint;
+    if (word.equals("sim")) return CmdSim;
+    if (word.equals("lsp")) return CmdLsp;
+    if (word.equals("version")) return CmdVersion;
+    if (word.equals("help")) return CmdHelp;
+    return 0;
+}
+
+/// Whether the first word is a command: one of the words, or a word that can
+/// only be a command, as it is no option, path or file of that name.
+bool isCommandWord(string word) {
+    if (commandOf(word) > 0) return true;
+    if (word.len == 0) return false;
+    u8 first = word[0];
+    if (first < 'a' || first > 'z') return false;
+    for (u32 i : 1..word.len) {
+        u8 c = word[i];
+        if (c == '-') continue;
+        if (c < 'a' || c > 'z') return false;
+    }
+    os.Info info;
+    Err e = os.stat(word, info);
+    return e.failed();
+}
+
+/// The program a command starts: its name, without a folder.
+string[] programNameOf(u32 cmd) {
+    strings.Builder text;
+    defer text.destroy();
+    if (cmd == CmdAsm) text.put("pasm");
+    else if (cmd == CmdLint) text.put("pasm_lint");
+    else if (cmd == CmdSim) text.put("psim");
+    else text.put("action_lsp");
+    return text.take();
+}
+
+/// The make target that builds that program.
+string[] programTargetOf(u32 cmd) {
+    strings.Builder text;
+    defer text.destroy();
+    if (cmd == CmdAsm) text.put("pasm");
+    else if (cmd == CmdLint) text.put("pasm-lint");
+    else if (cmd == CmdSim) text.put("psim");
+    else text.put("action-lsp");
+    return text.take();
+}
+
+/// One line of `action help`: a command's name, up to the column its
+/// description starts in, and what it does.
+void commandLine(strings.Builder text, string name, string about) {
+    text.put("  ");
+    text.put(name);
+    u32 at = name.len;
+    while (at < 9) {
+        text.put(" ");
+        at++;
+    }
+    text.put(" ");
+    text.put(about);
+    text.put("\n");
+}
+
+/// `action help`: the commands and what each does.
+string[] overviewText() {
+    strings.Builder text;
+    defer text.destroy();
+    text.put("usage: action <command> [arguments]\n");
+    text.put("       action [options] file.act ...      compile to assembly only (action --help)\n");
+    text.put("\ncommands:\n");
+    commandLine(text, "build", "build a program: an image for Particle");
+    commandLine(text, "run", "build a program, then run it in psim");
+    commandLine(text, "test", "the tests of a package (not in the port yet)");
+    commandLine(text, "fetch", "fetch the module versions action.json requires");
+    commandLine(text, "vendor", "copy the module versions the build uses into vendor/");
+    commandLine(text, "verify", "check the cache and vendor/ against action.sum");
+    commandLine(text, "asm", "the assembler, pasm, with these arguments");
+    commandLine(text, "lint", "the assembly linter, pasm_lint, with these arguments");
+    commandLine(text, "sim", "the simulator, psim, with these arguments");
+    commandLine(text, "lsp", "the language server (not in the port yet)");
+    commandLine(text, "version", "show the version");
+    commandLine(text, "help", "show this, or a command's: action help build");
+    return text.take();
+}
+
+/// `action --help`: what the plain compiler's options are.
+string[] helpText() {
+    strings.Builder text;
+    defer text.destroy();
+    text.put("usage: action [options] file.act ...\n");
+    text.put("       action --fetch | --vendor | --verify\n");
+    text.put("       action <command> [arguments]   (see action help)\n");
+    text.put("\nCompiles Action files to the assembly of Particle, which pasm\n");
+    text.put("assembles. Without -o the assembly goes to a.asm.\n");
+    text.put("\noptions:\n");
+    text.put("  -h, --help            show this, and stop\n");
+    text.put("  -o, --output FILE     the assembly file (default: a.asm)\n");
+    text.put("  -D, --define DEFINE   a constant the checker is given: NAME or NAME=VALUE\n");
+    text.put("  -I, --include-dir DIR a folder that import searches, as well as ./ and lib/\n");
+    text.put("  -fbounds-check, -fno-bounds-check\n");
+    text.put("                        accepted; the port checks every index\n");
+    text.put("  -freference-check, -fno-reference-check\n");
+    text.put("                        accepted; the port has neither switch yet\n");
+    text.put("  -O0, -O, -O1          accepted; the port has no optimisations yet (OPT-1)\n");
+    text.put("  --stack-top ADDR      where a bare program's stack starts (default\n");
+    text.put("                        0x00010000), a multiple of 4\n");
+    text.put("  --type KIND           what to make: bare (the default), program, module,\n");
+    text.put("                        library, driver or os\n");
+    text.put("  --float soft|hard     f32 in software (soft, the default: the routines of\n");
+    text.put("                        lib/float32.asm) or with the core's FPU (hard)\n");
+    text.put("  --                    the end of the options\n");
+    text.put("\nthe modules:\n");
+    text.put("  --fetch               fetch the module versions action.json requires\n");
+    text.put("  --vendor              copy the module versions the build uses into vendor/\n");
+    text.put("  --verify              check the cache and vendor/ against action.sum\n");
+    text.put("\nNot in the port yet: --debug, --core, --cluster, --process, --format,\n");
+    text.put("--target llvm, action test and action lsp.\n");
+    return text.take();
+}
+
+/// `action build --help` and `action run --help`.
+string[] buildHelpText(bool runIt) {
+    strings.Builder text;
+    defer text.destroy();
+    if (runIt) text.put("usage: action run [options] [files or a folder]\n");
+    else text.put("usage: action build [options] [files or a folder]\n");
+    text.put("\nBuilds one program from Action (.act) files and assembly (.asm) files,\n");
+    text.put("for Particle. A folder stands for the files in it, but for the tests\n");
+    text.put("(_test.act) and the hidden files; without a file, it is the current\n");
+    text.put("folder. The assembly goes to build/NAME.asm.\n");
+    if (runIt) text.put("`run` runs the image in psim too, and exits with its status.\n");
+    text.put("\noptions:\n");
+    text.put("  --target particle     the only target the port has\n");
+    text.put("  -o, --output FILE     the image (default: build/NAME.bin)\n");
+    text.put("  -D, --define DEFINE   a constant the checker is given: NAME or NAME=VALUE\n");
+    text.put("  -I, --include-dir DIR a folder that import searches, as well as ./ and lib/\n");
+    text.put("  -fbounds-check, -fno-bounds-check\n");
+    text.put("  -freference-check, -fno-reference-check\n");
+    text.put("  -O0, -O, -O1          accepted; the port has no optimisations yet (OPT-1)\n");
+    text.put("  -v, --verbose         show each step: ==> [action] ...\n");
+    text.put("  -h, --help            show this, and stop\n");
+    text.put("\nfor Particle:\n");
+    text.put("  --type KIND           what to make: bare (the default), program, module,\n");
+    text.put("                        library, driver or os (action --help)\n");
+    text.put("  --stack-top ADDR      where a bare program's stack starts (default\n");
+    text.put("                        0x00010000), a multiple of 4\n");
+    text.put("  --float soft|hard     f32 in software (soft) or with the core's FPU (hard)\n");
+    text.put("  --symbols FILE        write the assembler's symbols to FILE\n");
+    text.put("\nfor action run:\n");
+    text.put("  --base ADDR           psim's --base: where the image is loaded\n");
+    text.put("  --max-cycles N        psim's --max-cycles: stop the program after N cycles\n");
+    text.put("  --no-exit-on-reset    psim's --no-exit-on-reset: carry on when it is reset\n");
+    text.put("\nNot in the port yet: --debug, --format, --core, --cluster, --process and\n");
+    text.put("--target llvm.\n");
+    return text.take();
+}
+
+/// `action test --help`: what the port has of it.
+string[] testHelpText() {
+    strings.Builder text;
+    defer text.destroy();
+    text.put("usage: action test [options] [folders]\n");
+    text.put("\nNot in the port yet: the port has no test runner. A package's tests are\n");
+    text.put("the functions 'void name(testing.T t)' in the files that end _test.act.\n");
+    return text.take();
+}
+
+/// What one of the module commands, or `version`, says of itself.
+string[] moduleHelpText(string name) {
+    strings.Builder text;
+    defer text.destroy();
+    text.put("usage: action ");
+    text.put(name);
+    text.put("\n\n");
+    if (name.equals("fetch")) {
+        text.put("Fetches the versions of the modules that action.json requires into the\n");
+        text.put("cache, and says what it found.\n");
+    } else if (name.equals("vendor")) {
+        text.put("Copies the versions of the modules that the build uses from the cache\n");
+        text.put("into vendor/, so that a build needs no network.\n");
+    } else if (name.equals("verify")) {
+        text.put("Checks the cache and vendor/ against action.sum, and says what differs.\n");
+    } else {
+        text.put("Shows the version of action.\n");
+    }
+    return text.take();
+}
+
+/// What `action help <command>` says of [cmd].
+string[] helpFor(u32 cmd) {
+    if (cmd == CmdBuild) return buildHelpText(false);
+    if (cmd == CmdRun) return buildHelpText(true);
+    if (cmd == CmdTest) return testHelpText();
+    if (cmd == CmdFetch) return moduleHelpText("fetch");
+    if (cmd == CmdVendor) return moduleHelpText("vendor");
+    if (cmd == CmdVerify) return moduleHelpText("verify");
+    if (cmd == CmdVersion) return moduleHelpText("version");
+    if (cmd == CmdAsm) return moduleHelpText("asm");
+    if (cmd == CmdLint) return moduleHelpText("lint");
+    if (cmd == CmdSim) return moduleHelpText("sim");
+    return overviewText();
+}
+
+// ----------------------------------------------------------------- the files
+
+/// The path of [name] beside the program [self]: in its folder, or [name] alone
+/// when it was started by a name, which PATH finds.
+string[] toolPathOf(string self, string name) {
+    string folder[] = folderOf(self);
+    defer folder.destroy();
+    if (folder.len == 0) return strings.copy(name, 0, name.len);
+    return join3(folder, "/", name);
+}
+
+/// Whether the program at [path] is there: it says what to do when it is not.
+bool toolThere(string path, string name, string target) {
+    os.Info info;
+    Err e = os.stat(path, info);
+    if (e.ok()) return true;
+    strings.Builder text;
+    defer text.destroy();
+    text.put(name);
+    text.put(" was not found, at '");
+    text.put(path);
+    text.put("': build it with 'make ");
+    text.put(target);
+    text.put("'");
+    string message[] = text.take();
+    defer message.destroy();
+    oops(message);
+    return false;
+}
+
+/// Starts [program] with [args], waits for it, and answers its status: 128 and
+/// the signal when one ended it.
+u32 runTool(string program, TextList args) {
+    ref string list[] = string.createArray(args.count);
+    for (u32 i : 0..args.count) {
+        string item[] = args.items[i];
+        if (!item.exists()) continue;
+        list[i] = strings.copy(item, 0, item.len);
+    }
+    defer {
+        strings.destroyEach(list);
+        list.destroyArray();
+    }
+    (u32 status, Err e) = os.run(program, list);
+    if (e.failed()) {
+        oops3("cannot start '", program, "'");
+        return 1;
+    }
+    return status;
+}
+
+/// The folder of a path, or "" when it has none.
+string[] folderOf(string file) {
+    s32 slash = strings.lastIndexOf(file, "/");
+    if (slash < 0) return strings.copy("", 0, 0);
+    return strings.copy(file, 0, u32(slash));
+}
+
+/// The last part of a path: "lib/a.act" is "a.act".
+string[] baseOf(string file) {
+    s32 slash = strings.lastIndexOf(file, "/");
+    if (slash < 0) return strings.copy(file, 0, file.len);
+    return strings.copy(file, u32(slash + 1), file.len);
+}
+
+/// The name of a file without its folder or its extension: "lib/a.act" is "a".
+string[] stemOfFile(string file) {
+    string base[] = baseOf(file);
+    defer base.destroy();
+    s32 dot = strings.lastIndexOf(base, ".");
+    if (dot < 0) return strings.copy(base, 0, base.len);
+    return strings.copy(base, 0, u32(dot));
+}
+
+/// Makes the folder that a file goes into, and those around it.
+void makeFolders(string file) {
+    string folder[] = folderOf(file);
+    defer folder.destroy();
+    if (folder.len == 0) return;
+    os.Info info;
+    Err e = os.stat(folder, info);
+    if (e.failed()) {
+        makeFolders(folder);
+        _ = os.makeDir(folder);
+    }
+}
+
+/// Adds the Action files and the assembly files of [folder] to the lists,
+/// sorted, with the folder before each: `.act` and `.asm`, but for the tests
+/// (_test.act) and the hidden files. False when the folder could not be read.
+bool addFolder(string folder, TextList act, TextList assembly) {
+    (os.Dir dir, Err e) = os.openDir(folder);
+    if (e.failed()) {
+        oops3("cannot read the folder '", folder, "'");
+        return false;
+    }
+    defer dir.destroy();
+    ref string names[] = string.createArray(8);
+    u32 count = 0;
+    defer {
+        strings.destroyEach(names);
+        names.destroyArray();
+    }
+    while (true) {
+        string name[512] = "";
+        (bool more, Err ne) = dir.next(name);
+        if (ne.failed() || !more) break;
+        if (strings.startsWith(name, "._")) continue;
+        bool isAct = strings.endsWith(name, ".act");
+        bool isAsm = strings.endsWith(name, ".asm");
+        if (!isAct && !isAsm) continue;
+        if (isAct && strings.endsWith(name, "_test.act")) continue;
+        if (count == names.len) names.resize(names.len * 2);
+        names[count] = strings.copy(name, 0, name.len);
+        count++;
+    }
+    sortTexts(names, count);
+    for (u32 i : 0..count) {
+        string full[] = join3(folder, "/", names[i]);
+        if (strings.endsWith(names[i], ".act")) act.add(full);
+        else assembly.add(full);
+        full.destroy();
+    }
+    return true;
+}
+
+// --------------------------------------------------------------- the options
+
+/// What the plain compiler, `action build` and `action run` were given.
+type Options {
+    TextList sources;
+    TextList includeDirs;
+    TextList defines;
+    string output[];
+    string symbols[];
+    string base[];
+    string maxCycles[];
+    string kindName[];
+    string moduleOption[];
+    u32 kind;
+    u32 stackTop;
+    bool hasStackTop;
+    bool hardFloat;
+    bool noExitOnReset;
+    bool verbose;
+    bool help;
+    u32 modules;
+}
+
+void Options.init() {
+    this.sources.init();
+    this.includeDirs.init();
+    this.defines.init();
+    this.output = strings.copy("", 0, 0);
+    this.symbols = strings.copy("", 0, 0);
+    this.base = strings.copy("", 0, 0);
+    this.maxCycles = strings.copy("", 0, 0);
+    this.kindName = strings.copy("", 0, 0);
+    this.moduleOption = strings.copy("", 0, 0);
+    this.kind = action.OutBare;
+    this.stackTop = action.defaultStackTop;
+    this.hasStackTop = false;
+    this.hardFloat = false;
+    this.noExitOnReset = false;
+    this.verbose = false;
+    this.help = false;
+    this.modules = 0;
+}
+
+void Options.destroy() {
+    this.sources.destroy();
+    this.includeDirs.destroy();
+    this.defines.destroy();
+    this.output.destroy();
+    this.symbols.destroy();
+    this.base.destroy();
+    this.maxCycles.destroy();
+    this.kindName.destroy();
+    this.moduleOption.destroy();
+}
+
+void Options.setOutput(string text) {
+    this.output.destroy();
+    this.output = strings.copy(text, 0, text.len);
+}
+
+void Options.setSymbols(string text) {
+    this.symbols.destroy();
+    this.symbols = strings.copy(text, 0, text.len);
+}
+
+void Options.setBase(string text) {
+    this.base.destroy();
+    this.base = strings.copy(text, 0, text.len);
+}
+
+void Options.setMaxCycles(string text) {
+    this.maxCycles.destroy();
+    this.maxCycles = strings.copy(text, 0, text.len);
+}
+
+/// `--type`, in the checker's words: bare, program, module, library, driver or
+/// os. The port has no monitor image. Answers 0, or 2 with the message written.
+u32 Options.setKind(string text) {
+    (u32 kind, bool known) = action.outputKindOf(text);
+    if (!known) {
+        string message[] = join3("argument --type: invalid choice: '", text,
+                                 "' (choose from 'bare', 'program', 'module', 'monitor', 'library', 'driver', 'os')");
+        defer message.destroy();
+        oops(message);
+        return 2;
+    }
+    if (kind == action.OutBare && !text.equals("bare")) {
+        string message[] = join3("--type ", text,
+                                 ": the port makes bare, program, module, library, driver and os images so far");
+        defer message.destroy();
+        oops(message);
+        return 2;
+    }
+    this.kind = kind;
+    this.kindName.destroy();
+    this.kindName = strings.copy(text, 0, text.len);
+    return 0;
+}
+
+/// `--stack-top`: where a bare program's stack starts, a multiple of 4.
+u32 Options.setStackTop(string text) {
+    (u32 value, Err e) = strings.toU32(text);
+    if (e.failed() || value == 0 || value % 4 != 0) {
+        string message[] = join3("argument --stack-top: '", text,
+                                 "' is not an address that is a multiple of 4 (such as 0x00010000)");
+        defer message.destroy();
+        oops(message);
+        return 2;
+    }
+    this.stackTop = value;
+    this.hasStackTop = true;
+    return 0;
+}
+
+/// `--float soft`, which is the routines of lib/float32.asm, or `--float hard`,
+/// which is the FPU of the core.
+u32 Options.setFloat(string text) {
+    if (text.equals("soft")) {
+        this.hardFloat = false;
+        return 0;
+    }
+    if (text.equals("hard")) {
+        this.hardFloat = true;
+        return 0;
+    }
+    string message[] = join3("argument --float: invalid choice: '", text, "' (choose from 'soft', 'hard')");
+    defer message.destroy();
+    oops(message);
+    return 2;
+}
+
+/// `--fetch`, `--vendor` or `--verify`: one of them, and no source files.
+u32 Options.setModule(u32 which, string option) {
+    if (this.modules != 0 && this.modules != which) {
+        strings.Builder text;
+        defer text.destroy();
+        text.put("argument ");
+        text.put(option);
+        text.put(": not allowed with argument ");
+        text.put(this.moduleOption);
+        string message[] = text.take();
+        defer message.destroy();
+        oops(message);
+        return 2;
+    }
+    this.modules = which;
+    this.moduleOption.destroy();
+    this.moduleOption = strings.copy(option, 0, option.len);
+    return 0;
+}
+
+// ------------------------------------------------------------ the arguments
+
+/// The program's arguments, with the value of an option written straight after
+/// it (`--output=FILE`, `-oFILE`, `-Ilib`, `-DNAME=1`) as a word of its own, so
+/// that every option's value is the word after it. Nothing after `--` is
+/// touched, and no other option takes its value that way.
+ref string[] arguments() {
+    u32 argc = os.argCount();
+    ref string list[] = string.createArray(argc * 2 + 8);
+    u32 count = 0;
+    bool done = false;
+    for (u32 i : 0..argc) {
+        string a[4096] = "";
+        Err ae = os.arg(i, a);
+        if (ae.failed()) continue;
+        if (!done) {
+            s32 eq = -1;
+            if (a.len > 3 && a[0] == '-' && a[1] == '-') eq = strings.indexOf(a, "=");
+            if (eq > 2) {
+                list[count] = strings.copy(a, 0, u32(eq));
+                count++;
+                list[count] = strings.copy(a, u32(eq + 1), a.len);
+                count++;
+                continue;
+            }
+            if (a.len > 2 && a[0] == '-' && a[1] != '-') {
+                u8 c1 = a[1];
+                if (c1 == 'o' || c1 == 'I' || c1 == 'D') {
+                    list[count] = strings.copy(a, 0, 2);
+                    count++;
+                    list[count] = strings.copy(a, 2, a.len);
+                    count++;
+                    continue;
+                }
+            }
+            if (a.equals("--")) done = true;
+        }
+        list[count] = strings.copy(a, 0, a.len);
+        count++;
+    }
+    list.resize(count);
+    return list;
+}
+
+/// Writes the message of a usage error, after the usage of the plain compiler
+/// when that is what was being read, and answers 2.
+u32 usageError(u32 mode, string message) {
+    if (mode == ModePlain) {
+        say("usage: action [-h] [-o OUTPUT] [-D DEFINE] [-I INCLUDE_DIR] [-O0]\n");
+        say("              [--stack-top ADDR] [--type KIND] [--float soft|hard]\n");
+        say("              sources [sources ...]\n");
+        say("       action --fetch | --vendor | --verify\n");
+        say("       action <command> [arguments]   (see action help)\n");
+    }
+    oops(message);
+    return 2;
+}
+
+/// Whether an option's value follows it, which it must: the message says so
+/// when there is none.
+bool hasValue(ref string words[], u32 i, string option, u32 mode) {
+    if (i < words.len) {
+        string next[] = words[i];
+        if (!next.exists()) return true;
+        if (next.len == 0 || next[0] != '-' || next.len == 1) return true;
+    }
+    string message[] = join3("argument ", option, ": expected one argument");
+    defer message.destroy();
+    _ = usageError(mode, message);
+    return false;
+}
+
+/// Writes that the option is not one of the command's, and answers 2.
+u32 noOption(u32 mode, string option) {
+    strings.Builder text;
+    defer text.destroy();
+    text.put("there is no option '");
+    text.put(option);
+    text.put("' (see ");
+    if (mode == ModePlain) text.put("action --help");
+    else if (mode == ModeBuild) text.put("action help build");
+    else text.put("action help run");
+    text.put(")");
+    string message[] = text.take();
+    defer message.destroy();
+    return usageError(mode, message);
+}
+
+/// Writes that the option is for `action run`, and answers 2.
+u32 forRun(u32 mode, string option) {
+    string message[] = join3("argument ", option, ": it is for 'action run'");
+    defer message.destroy();
+    return usageError(mode, message);
+}
+
+/// Reads the options from [from] on for [mode], into [o]. Answers 0, or the
+/// status a message it has written asks for: 2 for a usage error.
+u32 parseOptions(ref string words[], u32 from, u32 mode, Options o) {
+    bool optionsDone = false;
+    u32 i = from;
+    while (i < words.len) {
+        string w[] = words[i];
+        i++;
+        if (!w.exists()) continue;
+        bool option = !optionsDone && w.len > 0 && w[0] == '-' && w.len > 1;
+        if (!option) {
+            o.sources.add(w);
+            continue;
+        }
+        if (w.equals("--")) {
+            optionsDone = true;
+            if (mode == ModeBuild && i < words.len) {
+                return usageError(mode, "arguments after '--' are for 'action run'");
+            }
+            if (mode == ModeRun && i < words.len) {
+                return usageError(mode, "a program in psim takes no arguments");
+            }
+            continue;
+        }
+        if (w.equals("-h") || w.equals("--help")) {
+            o.help = true;
+            continue;
+        }
+        if (w.equals("-v") || w.equals("--verbose")) {
+            o.verbose = true;
+            continue;
+        }
+        if (w.equals("-O0") || w.equals("-O") || w.equals("-O1")) continue;
+        if (w.equals("-fbounds-check") || w.equals("-fno-bounds-check")) continue;
+        if (w.equals("-freference-check") || w.equals("-fno-reference-check")) continue;
+        if (w.equals("-o") || w.equals("--output")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            o.setOutput(words[i]);
+            i++;
+            continue;
+        }
+        if (w.equals("-I") || w.equals("--include-dir")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            o.includeDirs.add(words[i]);
+            i++;
+            continue;
+        }
+        if (w.equals("-D") || w.equals("--define")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            o.defines.add(words[i]);
+            i++;
+            continue;
+        }
+        if (w.equals("--stack-top")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            u32 status = o.setStackTop(words[i]);
+            i++;
+            if (status != 0) return status;
+            continue;
+        }
+        if (w.equals("--type")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            u32 status = o.setKind(words[i]);
+            i++;
+            if (status != 0) return status;
+            continue;
+        }
+        if (w.equals("--float")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            u32 status = o.setFloat(words[i]);
+            i++;
+            if (status != 0) return status;
+            continue;
+        }
+        if (w.equals("--symbols")) {
+            if (mode == ModePlain) return noOption(mode, w);
+            if (!hasValue(words, i, w, mode)) return 2;
+            o.setSymbols(words[i]);
+            i++;
+            continue;
+        }
+        if (w.equals("--base")) {
+            if (mode != ModeRun) return forRun(mode, w);
+            if (!hasValue(words, i, w, mode)) return 2;
+            o.setBase(words[i]);
+            i++;
+            continue;
+        }
+        if (w.equals("--max-cycles")) {
+            if (mode != ModeRun) return forRun(mode, w);
+            if (!hasValue(words, i, w, mode)) return 2;
+            o.setMaxCycles(words[i]);
+            i++;
+            continue;
+        }
+        if (w.equals("--no-exit-on-reset")) {
+            if (mode != ModeRun) return forRun(mode, w);
+            o.noExitOnReset = true;
+            continue;
+        }
+        if (w.equals("--target")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            string value[] = words[i];
+            i++;
+            if (!value.exists()) return 2;
+            if (!value.equals("particle")) {
+                string message[] = join3("argument --target: '", value,
+                                         "' is not a target: the port makes Particle images only");
+                defer message.destroy();
+                return usageError(mode, message);
+            }
+            continue;
+        }
+        if (w.equals("--fetch")) {
+            u32 status = o.setModule(1, w);
+            if (status != 0) return status;
+            continue;
+        }
+        if (w.equals("--vendor")) {
+            u32 status = o.setModule(2, w);
+            if (status != 0) return status;
+            continue;
+        }
+        if (w.equals("--verify")) {
+            u32 status = o.setModule(3, w);
+            if (status != 0) return status;
+            continue;
+        }
+        if (w.equals("--debug")) {
+            return usageError(mode, "argument --debug: the port has no debug information yet (AT 10.17b)");
+        }
+        if (w.equals("--core") || w.equals("--cluster") || w.equals("--process")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            return usageError(mode, "--core, --cluster and --process: the port has no networks or processes yet (CSP layers 3 to 5)");
+        }
+        if (w.equals("--format")) {
+            if (!hasValue(words, i, w, mode)) return 2;
+            return usageError(mode, "argument --format: the port writes the 'bin' that pasm writes, and has no 'hex'");
+        }
+        return noOption(mode, w);
+    }
+    if (o.help) return 0;
+    if (o.modules != 0) {
+        if (o.sources.count > 0) {
+            string message[] = join2(o.moduleOption, ": takes no source files");
+            defer message.destroy();
+            return usageError(mode, message);
+        }
+        return 0;
+    }
+    if (mode == ModePlain && o.sources.count == 0) {
+        return usageError(mode, "the following arguments are required: sources");
+    }
+    if (o.hasStackTop && o.kind != action.OutBare) {
+        strings.Builder text;
+        defer text.destroy();
+        text.put("argument --stack-top: not allowed with --type ");
+        text.put(o.kindName);
+        if (o.kind == action.OutProgram) text.put(" (the worker stub sets the stack pointer)");
+        else if (o.kind == action.OutOs) text.put(" (it sets the stack pointer to the top of memory)");
+        else text.put(" (its host sets the stack pointer)");
+        string message[] = text.take();
+        defer message.destroy();
+        return usageError(mode, message);
+    }
+    return 0;
+}
+
+// --------------------------------------------------------------- the compiler
+
+/// Compiles [files], the Action files of [o]'s program, to the assembly in
+/// [output], with the `.exports` file of a library or a driver. Answers 0, or 1
+/// with the message written.
+u32 compileProgram(Options o, TextList files, string output) {
+    action.hardFloat = o.hardFloat;
+    action.defaultStackTop = o.stackTop;
+    ref string inputs[] = string.createArray(files.count);
+    for (u32 i : 0..files.count) {
+        string file[] = files.items[i];
+        if (!file.exists()) continue;
+        inputs[i] = strings.copy(file, 0, file.len);
+    }
+    defer {
+        strings.destroyEach(inputs);
+        inputs.destroyArray();
+    }
+    // -D NAME, or -D NAME=VALUE, which is 1 when the value isn't a number
     ref string defNames[] = string.createArray(8);
     u32 defVals[] = u32.createArray(8);
     u32 defCount = 0;
-    string output[1024] = "";
-    u32 moduleMode = 0;
-    u32 outputKind = action.OutBare;
-
-    u32 argc = os.argCount();
-    u32 i = 1;
-    while (i < argc) {
-        string a[1024] = "";
-        _ = os.arg(i, a);
-        i++;
-        if (a.equals("-h") || a.equals("--help")) {
-            _ = io.out.write("usage: action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] [--float soft|hard]\n");
-            _ = io.out.write("              [--type bare|program|module|library|driver|os] FILE.act [FILE2.act ...]\n");
-            _ = io.out.write("       action --fetch | --vendor | --verify\n");
-            return 0;
-        } else if (a.equals("--type") && i < argc) {
-            // What to make: bare (the default), a ParticleMan program, or a module
-            string kindName[64] = "";
-            _ = os.arg(i, kindName);
-            i++;
-            (u32 k, bool known) = action.outputKindOf(kindName);
-            if (!known) {
-                _ = io.err.write("action: error: argument --type: invalid choice: '");
-                _ = io.err.write(kindName);
-                _ = io.err.write("' (choose from 'bare', 'program', 'module', 'monitor', 'library', 'driver', 'os')\n");
-                return 1;
-            }
-            if (k == action.OutBare && !kindName.equals("bare")) {
-                _ = io.err.write("action: error: --type ");
-                _ = io.err.write(kindName);
-                _ = io.err.write(": the port makes bare, program, module, library, driver and os images so far\n");
-                return 1;
-            }
-            outputKind = k;
-        } else if (a.equals("--fetch")) {
-            moduleMode = 1;
-        } else if (a.equals("--vendor")) {
-            moduleMode = 2;
-        } else if (a.equals("--verify")) {
-            moduleMode = 3;
-        } else if ((a.equals("-o") || a.equals("--output")) && i < argc) {
-            _ = os.arg(i, output);
-            i++;
-        } else if (a.equals("--float") && i < argc) {
-            // `--float soft` (the routines of lib/float32.asm) or `--float hard` (the FPU)
-            string mode[64] = "";
-            _ = os.arg(i, mode);
-            i++;
-            if (mode.equals("hard")) action.hardFloat = true;
-        } else if ((a.equals("-I") || a.equals("--include-dir")) && i < argc) {
-            string d[1024] = "";
-            _ = os.arg(i, d);
-            i++;
-            if (incCount == incDirs.len) incDirs.resize(incDirs.len * 2);
-            incDirs[incCount] = strings.copy(d, 0, d.len);
-            incCount++;
-        } else if ((a.equals("-D") || a.equals("--define")) && i < argc) {
-            string def[1024] = "";
-            _ = os.arg(i, def);
-            i++;
-            s32 eq = strings.indexOf(def, "=");
-            if (defCount == defNames.len) {
-                defNames.resize(defNames.len * 2);
-                defVals.resize(defVals.len * 2);
-            }
-            if (eq >= 0) {
-                defNames[defCount] = strings.copy(def, 0, u32(eq));
-                string vs[] = strings.copy(def, u32(eq + 1), def.len);
-                (u32 v, Err pe) = strings.toU32(vs);
-                vs.destroy();
-                if (pe.ok()) defVals[defCount] = v;
-                else defVals[defCount] = 1;
-            } else {
-                defNames[defCount] = strings.copy(def, 0, def.len);
-                defVals[defCount] = 1;
-            }
-            defCount++;
-        } else {
-            if (inputCount == inputs.len) inputs.resize(inputs.len * 2);
-            inputs[inputCount] = strings.copy(a, 0, a.len);
-            inputCount++;
+    defer {
+        strings.destroyEach(defNames);
+        defNames.destroyArray();
+        defVals.destroyArray();
+    }
+    for (u32 i : 0..o.defines.count) {
+        string spec[] = o.defines.items[i];
+        if (!spec.exists()) continue;
+        s32 eq = strings.indexOf(spec, "=");
+        if (defCount == defNames.len) {
+            defNames.resize(defNames.len * 2);
+            defVals.resize(defVals.len * 2);
         }
+        if (eq >= 0) {
+            defNames[defCount] = strings.copy(spec, 0, u32(eq));
+            string valueText[] = strings.copy(spec, u32(eq + 1), spec.len);
+            (u32 value, Err pe) = strings.toU32(valueText);
+            valueText.destroy();
+            if (pe.ok()) defVals[defCount] = value;
+            else defVals[defCount] = 1;
+        } else {
+            defNames[defCount] = strings.copy(spec, 0, spec.len);
+            defVals[defCount] = 1;
+        }
+        defCount++;
     }
-    if (moduleMode != 0) return runModuleMode(moduleMode);
-    if (inputCount == 0) {
-        _ = io.err.write("action: error: no input file\n");
-        return 1;
-    }
-    if (output.len == 0) output = "a.asm";
 
     action.Diagnostics diag;
     action.Program merged;
@@ -330,36 +1153,33 @@ u32 main() {
     action.Loader loader;
     loader.start(merged, diag);
     defer loader.finish();
-    for (u32 fi : 0..incCount) {
-        if (incDirs[fi].exists()) loader.addIncludeDir(incDirs[fi]);
-    }
     defer diag.destroy();
+    for (u32 i : 0..o.includeDirs.count) {
+        string folder[] = o.includeDirs.items[i];
+        if (folder.exists()) loader.addIncludeDir(folder);
+    }
 
-    Err le = loader.loadProgram(inputs, inputCount);
+    Err le = loader.loadProgram(inputs, files.count);
     if (le.failed()) {
-        string msg[] = diag.message(le);
-        _ = io.err.write("action: error: ");
-        _ = io.err.write(msg);
-        _ = io.err.write("\n");
-        msg.destroy();
+        string message[] = diag.message(le);
+        defer message.destroy();
+        oops(message);
         return 1;
     }
 
     // A driver is checked against the driver interface's calls
     string driverRef[] = strings.copy("", 0, 0);
     defer driverRef.destroy();
-    if (outputKind == action.OutDriver) {
-        string where[] = $"{inputs[0]}:1:0";
+    if (o.kind == action.OutDriver) {
+        string where[] = join3(files.items[0], ":1:", "0");
         defer where.destroy();
         string ipath[] = action.driverInterfacePath();
         (string pre[], Err re) = loader.loadReference(ipath, where);
         ipath.destroy();
         if (re.failed()) {
-            string msg[] = diag.message(re);
-            _ = io.err.write("action: error: ");
-            _ = io.err.write(msg);
-            _ = io.err.write("\n");
-            msg.destroy();
+            string message[] = diag.message(re);
+            defer message.destroy();
+            oops(message);
             return 1;
         }
         driverRef.destroy();
@@ -368,20 +1188,18 @@ u32 main() {
 
     Err ce = action.checkProgramWithDefines(merged, defNames, defCount, diag);
     if (ce.failed()) {
-        string msg[] = diag.message(ce);
-        _ = io.err.write("action: error: ");
-        _ = io.err.write(msg);
-        _ = io.err.write("\n");
-        msg.destroy();
+        string message[] = diag.message(ce);
+        defer message.destroy();
+        oops(message);
         return 1;
     }
 
-    string imageName[] = imageNameOf(inputs[0]);
+    string imageName[] = imageNameOf(files.items[0]);
     defer imageName.destroy();
-    // A library keeps its exports' indices in its .exports file, and a driver
-    // has one too: it is written from the driver interface's calls
-    bool hasExports = outputKind == action.OutLibrary || outputKind == action.OutDriver;
-    string exportsPath[] = exportsPathOf(inputs[0]);
+    // A library keeps its exports' indices in its .exports file, and a driver's
+    // is written from the driver interface's calls
+    bool hasExports = o.kind == action.OutLibrary || o.kind == action.OutDriver;
+    string exportsPath[] = exportsPathOf(files.items[0]);
     defer exportsPath.destroy();
     ExportsFile exports;
     exports.names = string.createArray(0);
@@ -389,30 +1207,26 @@ u32 main() {
     if (hasExports) {
         Err xe = exports.read(exportsPath, diag);
         if (xe.failed()) {
-            string msg[] = diag.message(xe);
-            _ = io.err.write("action: error: ");
-            _ = io.err.write(msg);
-            _ = io.err.write("\n");
-            msg.destroy();
+            string message[] = diag.message(xe);
+            defer message.destroy();
+            oops(message);
             return 1;
         }
     }
     (string asmText[], string listed[], Err ge) = action.generateParticleTyped(merged, defNames, defVals, defCount,
-                                                                              outputKind, imageName, driverRef,
+                                                                              o.kind, imageName, driverRef,
                                                                               exports.names, exports.count,
                                                                               exports.major, exports.minor, diag);
     if (ge.failed()) {
-        string msg[] = diag.message(ge);
-        _ = io.err.write("action: error: ");
-        _ = io.err.write(msg);
-        _ = io.err.write("\n");
-        msg.destroy();
+        string message[] = diag.message(ge);
+        defer message.destroy();
+        oops(message);
         return 1;
     }
     if (!asmText.exists()) return 1;
     defer asmText.destroy();
     defer listed.destroy();
-    // A new export is added to the file (or the file is made)
+    // A new export is added to the file, or the file is made
     if (hasExports) {
         string now[] = exports.body();
         defer now.destroy();
@@ -421,20 +1235,390 @@ u32 main() {
             Err te = io.writeText(exportsPath, text);
             text.destroy();
             if (te.failed()) {
-                _ = io.err.write("action: error: cannot write the .exports file: ");
-                _ = io.err.write(exportsPath);
-                _ = io.err.write("\n");
+                oops3("cannot write the .exports file: ", exportsPath, "");
                 return 1;
             }
         }
     }
-
+    makeFolders(output);
     Err we = io.writeText(output, asmText);
     if (we.failed()) {
-        _ = io.err.write("action: error: cannot write output file\n");
+        oops3("cannot write the assembly file: ", output, "");
         return 1;
     }
     return 0;
+}
+
+// -------------------------------------------------------------- the commands
+
+/// Shows a step of the build, when -v asked for them: `==> [action] kind: a b`,
+/// with `-> to` when to is not empty.
+void stepText(bool verbose, string kind, TextList what, string to) {
+    if (!verbose) return;
+    strings.Builder text;
+    defer text.destroy();
+    text.put("==> [action] ");
+    text.put(kind);
+    text.put(": ");
+    for (u32 i : 0..what.count) {
+        if (i > 0) text.put(" ");
+        string item[] = what.items[i];
+        if (item.exists()) text.put(item);
+    }
+    if (to.len > 0) {
+        text.put(" -> ");
+        text.put(to);
+    }
+    text.put("\n");
+    string line[] = text.take();
+    defer line.destroy();
+    say(line);
+}
+
+/// Adds the folders that pasm and pasm_lint search for includes: lib, then the
+/// ones -I gave, then the project's.
+void addIncludes(TextList args, Options o) {
+    os.Info info;
+    Err e = os.stat("lib/common.inc", info);
+    if (e.ok()) {
+        args.add("-I");
+        args.add("lib");
+    }
+    for (u32 i : 0..o.includeDirs.count) {
+        string folder[] = o.includeDirs.items[i];
+        if (!folder.exists()) continue;
+        args.add("-I");
+        args.add(folder);
+    }
+    args.add("-I");
+    args.add(".");
+}
+
+/// `action build` and `action run`. runIt also starts the image in psim.
+u32 buildCommand(ref string words[], bool runIt) {
+    u32 mode = ModeBuild;
+    if (runIt) mode = ModeRun;
+    Options o;
+    o.init();
+    defer o.destroy();
+    u32 status = parseOptions(words, 2, mode, o);
+    if (status != 0) return status;
+    if (o.help) {
+        string text[] = buildHelpText(runIt);
+        defer text.destroy();
+        say(text);
+        return 0;
+    }
+    if (o.modules != 0) {
+        string message[] = join2(o.moduleOption, ": takes no source files");
+        defer message.destroy();
+        return usageError(mode, message);
+    }
+
+    // The files: the ones named, or those of a folder, or of this one
+    TextList act;
+    act.init();
+    defer act.destroy();
+    TextList asmFiles;
+    asmFiles.init();
+    defer asmFiles.destroy();
+    TextList folders;
+    folders.init();
+    defer folders.destroy();
+    if (o.sources.count == 0) {
+        if (!addFolder(".", act, asmFiles)) return 1;
+        folders.add(".");
+    }
+    for (u32 i : 0..o.sources.count) {
+        string name[] = o.sources.items[i];
+        if (!name.exists()) continue;
+        os.Info info;
+        Err se = os.stat(name, info);
+        if (se.ok() && info.kind == os.Kind.DIR) {
+            if (!addFolder(name, act, asmFiles)) return 1;
+            folders.add(name);
+            continue;
+        }
+        if (se.failed()) {
+            oops3("there is no file '", name, "'");
+            return 1;
+        }
+        if (strings.endsWith(name, ".act")) {
+            act.add(name);
+            continue;
+        }
+        if (strings.endsWith(name, ".asm")) {
+            asmFiles.add(name);
+            continue;
+        }
+        oops3("'", name, "' is not a folder, or a file for --target particle (.act, .asm)");
+        return 2;
+    }
+    if (act.count == 0 && asmFiles.count == 0) {
+        if (folders.count > 0) oops3("there are no Action files (.act) to build in '", folders.items[0], "'");
+        else oops("there are no Action files (.act) to build");
+        return 1;
+    }
+
+    // The name of the image: the folder's, or the first file's
+    string stem[] = strings.copy("", 0, 0);
+    defer stem.destroy();
+    if (folders.count > 0) {
+        string made[] = baseOf(folders.items[0]);
+        stem.destroy();
+        stem = made;
+    } else if (act.count > 0) {
+        string made[] = stemOfFile(act.items[0]);
+        stem.destroy();
+        stem = made;
+    } else {
+        string made[] = stemOfFile(asmFiles.items[0]);
+        stem.destroy();
+        stem = made;
+    }
+    string asmPath[] = join3("build/", stem, ".asm");
+    defer asmPath.destroy();
+    string image[] = strings.copy(o.output, 0, o.output.len);
+    defer image.destroy();
+    if (image.len == 0) {
+        string made[] = join3("build/", stem, ".bin");
+        image.destroy();
+        image = made;
+    }
+
+    // Every program that is needed must be there before anything runs
+    string pasmLint[] = toolPathOf(words[0], "pasm_lint");
+    defer pasmLint.destroy();
+    string pasm[] = toolPathOf(words[0], "pasm");
+    defer pasm.destroy();
+    string psim[] = strings.copy("", 0, 0);
+    defer psim.destroy();
+    if (runIt) {
+        string found[] = toolPathOf(words[0], "psim");
+        psim.destroy();
+        psim = found;
+    }
+    if (!toolThere(pasmLint, "pasm_lint", "pasm-lint")) return 1;
+    if (!toolThere(pasm, "pasm", "pasm")) return 1;
+    if (runIt && !toolThere(psim, "psim", "psim")) return 1;
+
+    // Compile, then lint and assemble
+    TextList sources;
+    sources.init();
+    defer sources.destroy();
+    if (act.count > 0) {
+        stepText(o.verbose, "Compiling", act, asmPath);
+        u32 cs = compileProgram(o, act, asmPath);
+        if (cs != 0) return cs;
+        sources.add(asmPath);
+    }
+    for (u32 i : 0..asmFiles.count) {
+        string file[] = asmFiles.items[i];
+        if (file.exists()) sources.add(file);
+    }
+
+    TextList args;
+    args.init();
+    defer args.destroy();
+    for (u32 i : 0..sources.count) {
+        args.clear();
+        string file[] = sources.items[i];
+        if (file.exists()) args.add(file);
+        addIncludes(args, o);
+        stepText(o.verbose, "Linting", args, "");
+        u32 ls = runTool(pasmLint, args);
+        if (ls != 0) return ls;
+    }
+
+    args.clear();
+    for (u32 i : 0..sources.count) {
+        string file[] = sources.items[i];
+        if (file.exists()) args.add(file);
+    }
+    addIncludes(args, o);
+    args.add("-o");
+    args.add(image);
+    args.add("--format");
+    args.add("bin");
+    for (u32 i : 0..o.defines.count) {
+        string spec[] = o.defines.items[i];
+        if (!spec.exists()) continue;
+        args.add("-D");
+        args.add(spec);
+    }
+    if (o.symbols.len > 0) {
+        args.add("--symbols");
+        args.add(o.symbols);
+    }
+    stepText(o.verbose, "Assembling", sources, image);
+    u32 asmStatus = runTool(pasm, args);
+    if (asmStatus != 0) return asmStatus;
+    if (!runIt) return 0;
+
+    args.clear();
+    args.add(image);
+    if (o.base.len > 0) {
+        args.add("--base");
+        args.add(o.base);
+    }
+    if (o.maxCycles.len > 0) {
+        args.add("--max-cycles");
+        args.add(o.maxCycles);
+    }
+    if (o.noExitOnReset) args.add("--no-exit-on-reset");
+    if (o.hardFloat) args.add("--fpu32");
+    TextList shown;
+    shown.init();
+    defer shown.destroy();
+    shown.add(psim);
+    for (u32 i : 0..args.count) {
+        string item[] = args.items[i];
+        if (item.exists()) shown.add(item);
+    }
+    stepText(o.verbose, "Running", shown, "");
+    return runTool(psim, args);
+}
+
+/// `action asm`, `action lint` and `action sim`: the program beside this one,
+/// with the words from [from] on.
+u32 startProgram(string self, u32 cmd, ref string words[], u32 from) {
+    string program[] = programNameOf(cmd);
+    defer program.destroy();
+    string target[] = programTargetOf(cmd);
+    defer target.destroy();
+    string tool[] = toolPathOf(self, program);
+    defer tool.destroy();
+    if (!toolThere(tool, program, target)) return 1;
+    TextList args;
+    args.init();
+    defer args.destroy();
+    for (u32 i : from..words.len) {
+        string w[] = words[i];
+        if (w.exists()) args.add(w);
+    }
+    return runTool(tool, args);
+}
+
+/// Whether -h or --help is in the words from [from] on.
+bool asksForHelp(ref string words[], u32 from) {
+    for (u32 i : from..words.len) {
+        string w[] = words[i];
+        if (!w.exists()) continue;
+        if (w.equals("-h") || w.equals("--help")) return true;
+    }
+    return false;
+}
+
+/// `action help`, or `action help <command>`.
+u32 helpCommand(ref string words[]) {
+    if (words.len < 3) {
+        string text[] = overviewText();
+        defer text.destroy();
+        say(text);
+        return 0;
+    }
+    string name[] = words[2];
+    if (!name.exists()) return 2;
+    u32 cmd = commandOf(name);
+    if (cmd == 0) {
+        oops3("there is no command '", name, "' (see action help)");
+        return 2;
+    }
+    if (cmd == CmdLsp) {
+        oops("'lsp' is not in the port yet: action_lsp is ported in phase 11 (ROADMAP.md; road_to_action_tools.md, 7.6)");
+        return 2;
+    }
+    if (cmd == CmdAsm || cmd == CmdLint || cmd == CmdSim) {
+        // A program of the build says what it does itself
+        ref string only[] = string.createArray(1);
+        only[0] = strings.copy("--help", 0, 6);
+        defer {
+            strings.destroyEach(only);
+            only.destroyArray();
+        }
+        return startProgram(words[0], cmd, only, 0);
+    }
+    string text[] = helpFor(cmd);
+    defer text.destroy();
+    say(text);
+    return 0;
+}
+
+/// What a first word that is a command asks for.
+u32 runCommand(ref string words[]) {
+    string name[] = words[1];
+    if (!name.exists()) return 2;
+    u32 cmd = commandOf(name);
+    if (cmd == 0) {
+        oops3("there is no command '", name, "' (see action help)");
+        return 2;
+    }
+    if (cmd == CmdAsm || cmd == CmdLint || cmd == CmdSim) return startProgram(words[0], cmd, words, 2);
+    if (cmd == CmdLsp) {
+        oops("'lsp' is not in the port yet: action_lsp is ported in phase 11 (ROADMAP.md; road_to_action_tools.md, 7.6)");
+        return 2;
+    }
+    if (cmd == CmdHelp) return helpCommand(words);
+    if (cmd == CmdBuild) return buildCommand(words, false);
+    if (cmd == CmdRun) return buildCommand(words, true);
+    if (cmd == CmdTest) {
+        oops("'test' is not in the port yet: the port has no test runner");
+        return 2;
+    }
+    // fetch, vendor, verify and version take nothing but -h
+    if (asksForHelp(words, 2)) {
+        string text[] = helpFor(cmd);
+        defer text.destroy();
+        say(text);
+        return 0;
+    }
+    if (words.len > 2) {
+        oops3("'", name, "' takes no arguments");
+        return 2;
+    }
+    if (cmd == CmdVersion) {
+        say("action 1.0.0\n");
+        return 0;
+    }
+    return runModuleMode(cmd - CmdFetch + 1);
+}
+
+u32 main() {
+    ref string words[] = arguments();
+    defer {
+        strings.destroyEach(words);
+        words.destroyArray();
+    }
+    if (words.len > 1) {
+        string first[] = words[1];
+        if (first.exists() && isCommandWord(first)) return runCommand(words);
+    }
+    Options o;
+    o.init();
+    defer o.destroy();
+    u32 status = parseOptions(words, 1, ModePlain, o);
+    if (status != 0) return status;
+    if (o.help) {
+        string text[] = helpText();
+        defer text.destroy();
+        say(text);
+        return 0;
+    }
+    if (o.modules != 0) return runModuleMode(o.modules);
+    string output[] = strings.copy(o.output, 0, o.output.len);
+    defer output.destroy();
+    if (output.len == 0) {
+        output.destroy();
+        output = strings.copy("a.asm", 0, 5);
+    }
+    TextList files;
+    files.init();
+    defer files.destroy();
+    for (u32 i : 0..o.sources.count) {
+        string file[] = o.sources.items[i];
+        if (file.exists()) files.add(file);
+    }
+    return compileProgram(o, files, output);
 }
 
 /// `--fetch`, `--vendor` or `--verify`: what the module's action.json and the
