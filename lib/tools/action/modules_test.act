@@ -1,0 +1,180 @@
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+void testModuleVersionOrder(testing.T t) {
+    t.expect(isVersion("v1.2.3"), "v1.2.3 is a version");
+    t.expect(isVersion("v1.2.3-beta.1"), "a pre-release is a version");
+    t.expect(!isVersion("1.2.3"), "1.2.3 has no v");
+    t.expect(!isVersion("v1.2"), "v1.2 has no patch");
+    t.expect(!isVersion("v1.2.3-"), "a pre-release with nothing after it");
+    t.expect(!isVersion("v1.2.3+meta"), "build metadata is not part of a version");
+    t.expect(compareVersions("v1.2.3", "v1.2.4") < 0, "v1.2.3 is below v1.2.4");
+    t.expect(compareVersions("v1.10.0", "v1.9.0") > 0, "v1.10.0 is above v1.9.0");
+    t.expect(compareVersions("v2.0.0", "v1.99.99") > 0, "the major number comes first");
+    t.expect(compareVersions("v1.2.3", "v1.2.3") == 0, "equal versions");
+    t.expect(compareVersions("v1.2.3-rc.1", "v1.2.3") < 0, "a pre-release is below its version");
+    t.expect(compareVersions("v1.2.3-alpha", "v1.2.3-beta") < 0, "letters come between them by their text");
+    t.expect(compareVersions("v1.2.3-1", "v1.2.3-alpha") < 0, "a number comes before letters");
+}
+
+void testModuleVersionNumbers(testing.T t) {
+    (u32 mi, u32 mn, u32 pa, bool ok) = versionNumbers("v4.5.6");
+    t.expect(ok, "v4.5.6 is a version");
+    t.equal(mi, 4, "its major number");
+    t.equal(mn, 5, "its minor number");
+    t.equal(pa, 6, "its patch number");
+    (u32 pi, u32 pn, u32 pp, bool pre) = versionNumbers("v4.5.6-rc.1");
+    t.expect(pre, "a pre-release is a version");
+    t.equal(pp, 6, "its patch number");
+    (u32 xi, u32 xn, u32 xp, bool xok) = versionNumbers("x");
+    t.expect(!xok, "not a version at all");
+    t.equal(majorOf("v7.0.1"), 7, "the major number of v7.0.1");
+    t.equal(majorOf("v10.2.0"), 10, "the major number of v10.2.0");
+}
+
+void testModulePaths(testing.T t) {
+    string ok[] = modulePathProblem("github.com/jockm/plib", true);
+    t.equal(ok, "", "a fetched module path is fine");
+    ok.destroy();
+    string local[] = modulePathProblem("plib", false);
+    t.equal(local, "", "a path requirement needs no server");
+    local.destroy();
+    string bad[] = modulePathProblem("plib", true);
+    t.expect(bad.len > 0, "a fetched module path needs a dot in its first part");
+    bad.destroy();
+    string empty[] = modulePathProblem("", false);
+    t.expect(empty.len > 0, "an empty path is no module path");
+    empty.destroy();
+    string odd[] = modulePathProblem("example.com//x", false);
+    t.expect(odd.len > 0, "an empty part is no module path");
+    odd.destroy();
+    string caps[] = modulePathProblem("example.com/Xyz", false);
+    t.equal(caps, "", "a capital is fine");
+    caps.destroy();
+    string underscore[] = modulePathProblem("example.com/a_b", false);
+    t.expect(underscore.len > 0, "an underscore is no module path");
+    underscore.destroy();
+    string edge[] = modulePathProblem("example.com/-a", false);
+    t.expect(edge.len > 0, "a dot or a dash at a part's end is no module path");
+    edge.destroy();
+}
+
+void testModulePrefix(testing.T t) {
+    string one[] = modulePrefix("github.com/jock/plib", "console");
+    t.equal(one, "github_com.jock.plib.console", "a module and a package");
+    one.destroy();
+    string two[] = modulePrefix("github.com/example-com/lib", "");
+    t.equal(two, "github_com.example__com.lib", "a dash is two underscores");
+    two.destroy();
+    string three[] = modulePrefix("example.com/a", "deep/one");
+    t.equal(three, "example_com.a.deep.one", "a folder below the module is joined too");
+    three.destroy();
+}
+
+void testModuleSumKeys(testing.T t) {
+    string one[] = sumKey("example.com/a", "v1.0.0");
+    t.equal(one, "example.com/a v1.0.0", "a version's key");
+    one.destroy();
+    string two[] = sumKeyPath("example.com/a v1.0.0");
+    t.equal(two, "example.com/a", "the path of a key");
+    two.destroy();
+    string three[] = sumKeyVersion("example.com/a v1.0.0");
+    t.equal(three, "v1.0.0", "the version of a key");
+    three.destroy();
+    t.expect(compareSumKeys("example.com/a v1.2.0", "example.com/a v1.10.0") < 0, "versions order by their numbers");
+    t.expect(compareSumKeys("example.com/a v1.0.0", "example.com/b v0.1.0") < 0, "paths come first");
+    t.expect(compareSumKeys("example.com/a commit:abc", "example.com/a v1.0.0") > 0, "a commit's version comes after the versions");
+}
+
+void testModuleSumList(testing.T t) {
+    SumList sums = SumList.create();
+    defer sums.destroy();
+    sums.put("example.com/a v1.0.0", "sha256:aa");
+    sums.put("example.com/b v1.0.0", "sha256:bb");
+    t.equal(sums.count, 2, "two after two puts");
+    string got[] = sums.get("example.com/a v1.0.0");
+    t.equal(got, "sha256:aa", "the checksum of a key");
+    got.destroy();
+    sums.put("example.com/a v1.0.0", "sha256:cc");
+    t.equal(sums.count, 2, "a second put of a key does not add one");
+    got = sums.get("example.com/a v1.0.0");
+    t.equal(got, "sha256:cc", "it changes the checksum");
+    got.destroy();
+    string none[] = sums.get("example.com/c v1.0.0");
+    t.equal(none, "", "a key that is not there gives nothing");
+    none.destroy();
+    sums.sort();
+    string first[] = $"{sums.key[0]}";
+    t.equal(first, "example.com/a v1.0.0", "the sorted list starts with the first path");
+    first.destroy();
+}
+
+void testModuleSumLines(testing.T t) {
+    (string a[], string b[], bool ok) = twoWords("example.com/a v1.0.0");
+    t.expect(ok, "two words");
+    t.equal(a, "example.com/a", "the first");
+    t.equal(b, "v1.0.0", "the second");
+    a.destroy();
+    b.destroy();
+    (string spaced[], string second[], bool two) = twoWords("  example.com/a   local  ");
+    t.expect(two, "spaces around the words are fine");
+    t.equal(second, "local", "the second word");
+    spaced.destroy();
+    second.destroy();
+    (string one[], string none[], bool single) = twoWords("example.com/a");
+    t.expect(!single, "one word is not two");
+    one.destroy();
+    none.destroy();
+    (string long[], string rest[], bool three) = twoWords("example.com/a v1.0.0 sha256:aa");
+    t.expect(!three, "three words are not two");
+    long.destroy();
+    rest.destroy();
+    t.expect(goodCommit("0123456"), "seven hex characters are a commit");
+    t.expect(!goodCommit("012345"), "six are not");
+    t.expect(!goodCommit("012345G"), "not hex");
+    t.expect(!goodCommit("0123456789012345678901234567890123456789a"), "more than forty");
+}
+
+void testModuleStamp(testing.T t) {
+    string one[] = formatStamp(0);
+    t.equal(one, "19700101000000", "the start of 1970");
+    one.destroy();
+    string two[] = formatStamp(1700000000);
+    t.equal(two, "20231114221320", "a time in 2023");
+    two.destroy();
+}
+
+void testModuleHint(testing.T t) {
+    string one[] = commandHint("--fetch");
+    t.expect(strings.indexOf(one, "--fetch") >= 0, "the fetch hint names --fetch");
+    t.expect(strings.indexOf(one, "make deps") >= 0, "and the make step");
+    one.destroy();
+    string two[] = commandHint("--vendor");
+    t.expect(strings.indexOf(two, "make vendor") >= 0, "the vendor hint names the make step");
+    two.destroy();
+}
+
+void testModuleKeys(testing.T t) {
+    KeyList keys = KeyList.create();
+    defer keys.destroy();
+    keys.add("example.com/a v1.0.0");
+    t.expect(keys.has("example.com/a v1.0.0"), "a key that was added is there");
+    t.expect(!keys.has("example.com/a v1.0.1"), "another is not");
+    SelectedList list = SelectedList.create();
+    defer list.destroy();
+    list.add("example.com/a", "v1.0.0", "/cache/example.com/a@v1.0.0");
+    t.equal(list.find("example.com/a"), 0, "the module is in the list");
+    t.equal(list.find("example.com/b"), -1, "another is not");
+    AddrList addrs = AddrList.create();
+    defer addrs.destroy();
+    addrs.putOnce("example.com/a", "https://git.example.com/a");
+    addrs.putOnce("example.com/a", "https://elsewhere.example.com/a");
+    string addr[] = addrs.get("example.com/a");
+    t.equal(addr, "https://git.example.com/a", "the first address is kept");
+    addr.destroy();
+    t.expect(addrs.has("example.com/a"), "its module is there");
+    t.expect(!addrs.has("example.com/b"), "another is not");
+}

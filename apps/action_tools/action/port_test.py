@@ -4,6 +4,7 @@ compiling programs, assembling with Action pasm, and running in Action psim."""
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -64,8 +65,52 @@ CASES = [
 ]
 
 
-def run(cmd):
-    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+def run(cmd, cwd=None, env=None):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          cwd=cwd, env=env)
+
+
+def write_file(path, text):
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    with open(path, "w", encoding="ascii") as f:
+        f.write(text)
+
+
+def write_module(folder, name, requires=None):
+    req = ""
+    if requires:
+        items = ",\n".join(f'      "{p}": {{ {v} }}' for p, v in requires.items())
+        req = ',\n    "requires": {\n' + items + "\n    }"
+    write_file(os.path.join(folder, "action.json"),
+               '{\n  "action": {\n    "module": {\n      "name": "%s"\n    }%s\n  }\n}\n' % (name, req))
+
+
+def compile_run(name, act_args, want_r1, act_bin, pasm_bin, psim_bin, work,
+                env=None, cwd=None, want_asm=None):
+    asm_file = os.path.join(work, f"{name}.asm")
+    bin_file = os.path.join(work, f"{name}.bin")
+    r = run([act_bin] + act_args + ["-o", asm_file], cwd=cwd, env=env)
+    if r.returncode != 0:
+        print(f"FAIL [{name}]: action compile failed:\n{r.stdout}{r.stderr}")
+        return False
+    if want_asm is not None:
+        with open(asm_file, encoding="ascii") as f:
+            if want_asm not in f.read():
+                print(f"FAIL [{name}]: '{want_asm}' is not in the assembly")
+                return False
+    r = run([pasm_bin, asm_file, "-o", bin_file])
+    if r.returncode != 0:
+        print(f"FAIL [{name}]: pasm failed:\n{r.stdout}{r.stderr}")
+        return False
+    r = run([psim_bin, bin_file, "--registers"])
+    m = re.search(r"\[SIM\] R1 = 0x([0-9A-Fa-f]+)", r.stdout)
+    if r.returncode != 0 or not m or int(m.group(1), 16) != want_r1:
+        print(f"FAIL [{name}]: unexpected result:\n{r.stdout}{r.stderr}")
+        return False
+    print(f"  ok  {name} (R1={want_r1})")
+    return True
 
 
 def run_case(name, src, want_r1, act_bin, pasm_bin, psim_bin, work):
@@ -107,6 +152,10 @@ def main():
         print("usage: port_test.py <action> <pasm> <psim> <work_dir>", file=sys.stderr)
         return 2
     act_bin, pasm_bin, psim_bin, work = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+    act_bin = os.path.abspath(act_bin)
+    pasm_bin = os.path.abspath(pasm_bin)
+    psim_bin = os.path.abspath(psim_bin)
+    work = os.path.abspath(work)
     os.makedirs(work, exist_ok=True)
     ok = True
     for name, src, want in CASES:
@@ -230,6 +279,135 @@ def main():
             ok = False
         else:
             print("  ok  packages (R1=42)")
+    # Modules: action.json requirements, the cache, minimal version selection,
+    # vendor/, and --fetch, --vendor, --verify (AT 10.16)
+    mods = os.path.join(work, "mods")
+    shutil.rmtree(mods, ignore_errors=True)
+    cache = os.path.join(mods, "cache")
+    menv = dict(os.environ)
+    menv["ACTION_CACHE"] = cache
+    # A path requirement: a package of the folder beside the main module
+    write_module(os.path.join(mods, "pmain"), "example.com/pathmain",
+                 {"example.com/dep": '"path": "../dep"'})
+    write_module(os.path.join(mods, "dep"), "example.com/dep")
+    write_file(os.path.join(mods, "dep", "hello", "hello.act"),
+               "package hello;\n\npub u32 twice(u32 v) { return v * 2; }\n")
+    write_file(os.path.join(mods, "pmain", "main.act"),
+               'package main;\n\nimport "example.com/dep/hello";\n\n'
+               "u32 main() { return hello.twice(21); }\n")
+    ok &= compile_run("modules_path", [os.path.join(mods, "pmain", "main.act")], 42,
+                      act_bin, pasm_bin, psim_bin, work,
+                      env=menv, want_asm="example_com.dep.hello..twice")
+    # The cache, as --fetch would leave it: a needs c v1.0.0, b needs c v1.2.0,
+    # and the build must take the higher of the two, so R1 is c's 120, not 100
+    write_module(os.path.join(cache, "example.com", "a@v1.0.0"), "example.com/a",
+                 {"example.com/c": '"version": "v1.0.0"'})
+    write_file(os.path.join(cache, "example.com", "a@v1.0.0", "a", "a.act"),
+               "package a;\n\npub u32 pad() { return 0; }\n")
+    write_module(os.path.join(cache, "example.com", "b@v1.0.0"), "example.com/b",
+                 {"example.com/c": '"version": "v1.2.0"'})
+    write_module(os.path.join(cache, "example.com", "c@v1.0.0"), "example.com/c")
+    write_file(os.path.join(cache, "example.com", "c@v1.0.0", "value", "value.act"),
+               "package value;\n\npub u32 get() { return 100; }\n")
+    write_module(os.path.join(cache, "example.com", "c@v1.2.0"), "example.com/c")
+    write_file(os.path.join(cache, "example.com", "c@v1.2.0", "value", "value.act"),
+               "package value;\n\npub u32 get() { return 120; }\n")
+    cmain = os.path.join(mods, "cmain")
+    write_module(cmain, "example.com/cmain",
+                 {"example.com/a": '"version": "v1.0.0"',
+                  "example.com/b": '"version": "v1.0.0"'})
+    write_file(os.path.join(cmain, "main.act"),
+               'package main;\n\nimport "example.com/c/value";\n\n'
+               "u32 main() { return value.get(); }\n")
+    cmain_file = os.path.join(cmain, "main.act")
+    r = run([act_bin, "--fetch"], cwd=cmain, env=menv)
+    if r.returncode != 0:
+        print(f"FAIL [modules_fetch]: --fetch failed:\n{r.stdout}{r.stderr}")
+        ok = False
+    elif "all required modules are in the cache" not in r.stdout:
+        print(f"FAIL [modules_fetch]: unexpected output:\n{r.stdout}{r.stderr}")
+        ok = False
+    else:
+        sum_text = ""
+        with open(os.path.join(cmain, "action.sum"), encoding="ascii") as f:
+            sum_text = f.read()
+        if "example.com/c v1.2.0 sha256:" not in sum_text:
+            print(f"FAIL [modules_fetch]: action.sum is wrong:\n{sum_text}")
+            ok = False
+        else:
+            print("  ok  modules_fetch")
+    ok &= compile_run("modules_mvs", [cmain_file], 120, act_bin, pasm_bin, psim_bin, work,
+                      env=menv, want_asm="example_com.c.value..get")
+    r = run([act_bin, "--vendor"], cwd=cmain, env=menv)
+    if r.returncode != 0:
+        print(f"FAIL [modules_vendor]: --vendor failed:\n{r.stdout}{r.stderr}")
+        ok = False
+    elif "vendored example.com/a v1.0.0" not in r.stdout \
+            or "vendored example.com/c v1.2.0" not in r.stdout:
+        print(f"FAIL [modules_vendor]: unexpected output:\n{r.stdout}{r.stderr}")
+        ok = False
+    else:
+        mod_text = ""
+        with open(os.path.join(cmain, "vendor", "modules.txt"), encoding="ascii") as f:
+            mod_text = f.read()
+        if not mod_text.startswith("#") or "example.com/c v1.2.0\n" not in mod_text:
+            print(f"FAIL [modules_vendor]: vendor/modules.txt is wrong:\n{mod_text}")
+            ok = False
+        else:
+            print("  ok  modules_vendor")
+    novendor = os.path.join(mods, "nocache")
+    nenv = dict(os.environ)
+    nenv["ACTION_CACHE"] = novendor
+    ok &= compile_run("modules_vendored_build", [cmain_file], 120, act_bin, pasm_bin,
+                      psim_bin, work, env=nenv)
+    r = run([act_bin, "--verify"], cwd=cmain, env=menv)
+    if r.returncode != 0:
+        print(f"FAIL [modules_verify]: --verify failed:\n{r.stdout}{r.stderr}")
+        ok = False
+    elif "example.com/c v1.2.0: ok" not in r.stdout \
+            or "vendor/example.com/c v1.2.0: ok" not in r.stdout:
+        print(f"FAIL [modules_verify]: unexpected output:\n{r.stdout}{r.stderr}")
+        ok = False
+    else:
+        print("  ok  modules_verify")
+    # A changed file in vendor/ must be caught, without the network
+    tampered = os.path.join(cmain, "vendor", "example.com", "c", "value", "value.act")
+    good = "package value;\n\npub u32 get() { return 120; }\n"
+    write_file(tampered, good + "// changed\n")
+    r = run([act_bin, "--verify"], cwd=cmain, env=menv)
+    if r.returncode == 0:
+        print(f"FAIL [modules_verify_bad]: --verify passed a changed file:\n{r.stdout}")
+        ok = False
+    elif "some modules do not match action.sum" not in r.stderr:
+        print(f"FAIL [modules_verify_bad]: unexpected output:\n{r.stdout}{r.stderr}")
+        ok = False
+    else:
+        print("  ok  modules_verify_bad")
+    write_file(tampered, good)
+    # Two major versions of one module in one build is refused
+    write_module(os.path.join(cache, "example.com", "b@v1.5.0"), "example.com/b",
+                 {"example.com/c": '"version": "v2.0.0"'})
+    write_module(os.path.join(cache, "example.com", "c@v2.0.0"), "example.com/c")
+    write_file(os.path.join(cache, "example.com", "c@v2.0.0", "value", "value.act"),
+               "package value;\n\npub u32 get() { return 200; }\n")
+    mmain = os.path.join(mods, "mmain")
+    write_module(mmain, "example.com/mmain",
+                 {"example.com/a": '"version": "v1.0.0"',
+                  "example.com/b": '"version": "v1.5.0"'})
+    write_file(os.path.join(mmain, "main.act"),
+               'package main;\n\nimport "example.com/c/value";\n\n'
+               "u32 main() { return value.get(); }\n")
+    r = run([act_bin, os.path.join(mmain, "main.act"), "-o", os.path.join(work, "mm.asm")],
+            cwd=mmain, env=menv)
+    if r.returncode == 0:
+        print("FAIL [modules_one_major]: two major versions were allowed")
+        ok = False
+    elif "a build can use only one major version of a module" not in r.stderr \
+            or "example.com/a needs v1.0.0" not in r.stderr:
+        print(f"FAIL [modules_one_major]: unexpected output:\n{r.stdout}{r.stderr}")
+        ok = False
+    else:
+        print("  ok  modules_one_major")
     # --float hard: the FPU of the core, so psim needs one too
     hf_file = os.path.join(work, "hardfloat_main.act")
     hf_asm = os.path.join(work, "hardfloat.asm")
