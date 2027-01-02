@@ -22,7 +22,9 @@ Add packages, modules, ParticleMan's `--type` builds and CSP channels to `lib/to
 - [x] Add modules cases to `port_test.py`: a `path` requirement, the cache with `--fetch`, the higher of two versions chosen, `--vendor`, `--verify`, a changed vendored file, and two major versions refused
 
 ## Current State / Blockers
-- Packages and modules work: `./runtest test-port-action` PASS (26/26 unit tests on both targets, 66/66 end-to-end checks).
+- Packages, modules and `--type bare|program|module` work: `./runtest test-port-action` PASS (32/32 unit tests on both targets, 76/76 end-to-end checks).
+- `--type library`, `driver` and `os` are refused by name (`--type library: the port makes bare, program and module images so far`): they need the dispatcher, the export table and the import table, which come next in this step.
+- `codegen_test.act` holds only a few full compiles: with several more, the package's test program traps in the allocator (vector 14, a misaligned access) once enough of them have run. So the `--type` refusals that need a whole compile are checked in `port_test.py`, which runs each case on its own.
 - Not taken from the Dart yet, kept here so they are not lost: the "import '...' is not used" warning (the port's Diagnostics carries errors only), and the check that a `pub` declaration uses no name that is not `pub`.
 - Only `path` and `version` requirements are checked end-to-end; `git` and `commit` requirements need the network, so they are unverified.
 - The merge of AT 10.14 and AT 10.15 into `main` comes after the tests (the user's step).

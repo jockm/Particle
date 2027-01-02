@@ -113,6 +113,42 @@ def compile_run(name, act_args, want_r1, act_bin, pasm_bin, psim_bin, work,
     return True
 
 
+def image_case(name, args, act_bin, work, must, must_not=()):
+    """Compiles as `--type` says, then checks the assembly: an image is loaded
+    by ParticleMan, so it is not run here."""
+    asm_file = os.path.join(work, f"{name}.asm")
+    r = run([act_bin] + args + ["-o", asm_file])
+    if r.returncode != 0:
+        print(f"FAIL [{name}]: action compile failed:\n{r.stdout}{r.stderr}")
+        return False
+    with open(asm_file, encoding="ascii") as f:
+        asm = f.read()
+    for want in must:
+        if want not in asm:
+            print(f"FAIL [{name}]: '{want}' is not in the assembly")
+            return False
+    for want in must_not:
+        if want in asm:
+            print(f"FAIL [{name}]: '{want}' is in the assembly, and must not be")
+            return False
+    print(f"  ok  {name}")
+    return True
+
+
+def error_case(name, args, act_bin, work, want):
+    """Compiles as `--type` says, and checks that it is refused, with [want]."""
+    asm_file = os.path.join(work, f"{name}.asm")
+    r = run([act_bin] + args + ["-o", asm_file])
+    if r.returncode == 0:
+        print(f"FAIL [{name}]: the build was allowed")
+        return False
+    if want not in r.stderr:
+        print(f"FAIL [{name}]: unexpected message:\n{r.stdout}{r.stderr}")
+        return False
+    print(f"  ok  {name}")
+    return True
+
+
 def run_case(name, src, want_r1, act_bin, pasm_bin, psim_bin, work):
     act_file = os.path.join(work, f"{name}.act")
     asm_file = os.path.join(work, f"{name}.asm")
@@ -408,6 +444,51 @@ def main():
         ok = False
     else:
         print("  ok  modules_one_major")
+    # --type: the ParticleMan images of SPEC.md section 5. An image is loaded by
+    # ParticleMan, so these check the assembly and the refusals, not a run.
+    tdir = os.path.join(work, "types")
+    shutil.rmtree(tdir, ignore_errors=True)
+    os.makedirs(tdir, exist_ok=True)
+    prog_src = os.path.join(tdir, "progmain.act")
+    write_file(prog_src, "u32 seven = 7;\nu32 main() { return seven; }\n")
+    ok &= image_case("type_program", ["--type", "program", prog_src], act_bin, tdir,
+                     [".org    PmWorkerProgramBase", ".word   PmImageMagic",
+                      "PmImageFormatVersion, PmKindProgram", '.asciz  "progmain"',
+                      "_start:", "RJUMP   fn_main, R14", "; LoadAddress", "; Entry"],
+                     ["PmModuleBuildBase", "PmKindMiniProgram"])
+    mod_src = os.path.join(tdir, "progmodule.act")
+    write_file(mod_src, "u32 twice(u32 v) { return v * 2; }\nu32 ModuleMain() { return twice(21); }\n")
+    ok &= image_case("type_module", ["--type", "module", mod_src], act_bin, tdir,
+                     [".define PmModuleBuildBase PmWorkerProgramBase",
+                      "PmImageFormatVersion, PmKindMiniProgram", "BRA     fn_ModuleMain",
+                      "fn_ModuleMain - _PmImageStart", "; LoadAddress"],
+                     ["_start:", "__heap_ptr", "PmKindProgram"])
+    nomain_src = os.path.join(tdir, "nomain.act")
+    write_file(nomain_src, "u32 f() { return 1; }\n")
+    ok &= error_case("type_no_main", ["--type", "program", nomain_src], act_bin, tdir,
+                     "--type program: the program has no 'main'")
+    hasmain_src = os.path.join(tdir, "hasmain.act")
+    write_file(hasmain_src, "u32 main() { return 1; }\n")
+    ok &= error_case("type_module_main", ["--type", "module", hasmain_src], act_bin, tdir,
+                     "--type module: a module has no 'main'; its entry is 'ModuleMain'")
+    ok &= error_case("type_module_no_entry", ["--type", "module", nomain_src], act_bin, tdir,
+                     "--type module: the module has no 'ModuleMain'")
+    modstr_src = os.path.join(tdir, "modstr.act")
+    write_file(modstr_src, 'string g[] = "hi";\nu32 ModuleMain() { return 1; }\n')
+    ok &= error_case("type_module_string", ["--type", "module", modstr_src], act_bin, tdir,
+                     "--type module: a module has no startup of its own")
+    modinit_src = os.path.join(tdir, "modinit.act")
+    write_file(modinit_src, "u32 g = 5;\nvoid init() { g = 6; }\nu32 ModuleMain() { return g; }\n")
+    ok &= error_case("type_module_init", ["--type", "module", modinit_src], act_bin, tdir,
+                     "--type module: a module has no startup of its own")
+    modheap_src = os.path.join(tdir, "modheap.act")
+    write_file(modheap_src, 'u32 ModuleMain() { string t[] = "hi"; return 1; }\n')
+    ok &= error_case("type_module_heap", ["--type", "module", modheap_src], act_bin, tdir,
+                     "--type module: a module has no heap of its own")
+    ok &= error_case("type_library", ["--type", "library", nomain_src], act_bin, tdir,
+                     "--type library: the port makes bare, program and module images so far")
+    ok &= error_case("type_unknown", ["--type", "bogus", nomain_src], act_bin, tdir,
+                     "argument --type: invalid choice: 'bogus'")
     # --float hard: the FPU of the core, so psim needs one too
     hf_file = os.path.join(work, "hardfloat_main.act")
     hf_asm = os.path.join(work, "hardfloat.asm")

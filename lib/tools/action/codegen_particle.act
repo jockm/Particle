@@ -142,12 +142,31 @@ type CodeGen {
     string curFunc[];
     string curRet[];
     u32 stackTop;
+    string imageName[];
     ref Diagnostics diag;
 }
 
 /// Whether f32 arithmetic uses the FPU of the core (`--float hard`) and not the
 /// routines of lib/float32.asm, which is the default (`--float soft`).
 pub bool hardFloat = false;
+
+/// What `--type` makes (SPEC.md, 7.1): nothing of ParticleMan's (`bare`, the
+/// default), a ParticleMan program for the worker stub, or a ParticleMan
+/// module that loads anywhere.
+pub const u32 OutBare = 0;
+pub const u32 OutProgram = 1;
+pub const u32 OutModule = 2;
+
+/// The kind an `--type NAME` names: [OutBare] when the port does not make it,
+/// and `known` says whether the name was one of the kinds at all.
+pub (u32, bool) outputKindOf(string name) {
+    if (name.equals("bare")) return (OutBare, true);
+    if (name.equals("program")) return (OutProgram, true);
+    if (name.equals("module")) return (OutModule, true);
+    if (name.equals("monitor") || name.equals("library") || name.equals("driver")
+        || name.equals("os")) return (OutBare, true);
+    return (OutBare, false);
+}
 
 void CodeGen.start(Diagnostics diag) {
     this.locals = LocalSlotList.create();
@@ -171,6 +190,7 @@ void CodeGen.start(Diagnostics diag) {
     this.curFunc = strings.copy("", 0, 0);
     this.curRet = strings.copy("void", 0, 4);
     this.stackTop = 0x00010000;
+    this.imageName = strings.copy("program", 0, 7);
     this.diag = diag;
 }
 
@@ -187,6 +207,7 @@ void CodeGen.destroy() {
     if (this.consts.exists()) this.consts.destroy();
     if (this.curFunc.exists()) this.curFunc.destroy();
     if (this.curRet.exists()) this.curRet.destroy();
+    if (this.imageName.exists()) this.imageName.destroy();
 }
 
 (u32, bool) CodeGen.findConst(string name) {
@@ -2535,21 +2556,248 @@ Err CodeGen.genFunc(FuncDecl func) {
     return Err.none;
 }
 
+/// Whether the program has a function `name` of its own, in no type, so it can
+/// be the entry of an image.
+bool hasEntryFunc(Program prog, string name) {
+    if (!prog.decls.exists()) return false;
+    for (u32 i : 0..prog.decls.count) {
+        Decl d = prog.decls.get(i);
+        if (!d.exists() || d.kind != FuncDecl) continue;
+        FuncDecl f = d.as(FuncDecl);
+        if (!f.name.exists()) continue;
+        if (f.receiver.exists() && f.receiver.len > 0) continue;
+        string plain[] = baseName(f.name);
+        bool is = plain.equals(name);
+        plain.destroy();
+        if (is) return true;
+    }
+    return false;
+}
+
+/// Whether the program has startup work of its own: a global heap string that
+/// gets its starting value then (`string g[] = "text"`), or an `init` to run.
+/// A module has no startup of its own: its host loads it and calls its entry.
+bool hasStartupWork(Program prog) {
+    if (!prog.decls.exists()) return false;
+    for (u32 i : 0..prog.decls.count) {
+        Decl d = prog.decls.get(i);
+        if (!d.exists()) continue;
+        if (d.kind == GlobalVarDecl) {
+            GlobalVarDecl gv = d.as(GlobalVarDecl);
+            if (gv.isConst || !gv.ty.exists() || !gv.ty.isHeapArray) continue;
+            if (!gv.ty.name.exists() || !gv.ty.name.equals("string")) continue;
+            if (gv.init.exists()) return true;
+        } else if (d.kind == FuncDecl) {
+            FuncDecl f = d.as(FuncDecl);
+            if (!f.name.exists()) continue;
+            if (f.receiver.exists() && f.receiver.len > 0) continue;
+            if (f.params.exists() && f.params.count > 0) continue;
+            if (!f.body.exists()) continue;
+            string plain[] = baseName(f.name);
+            bool isInit = plain.equals("init");
+            plain.destroy();
+            if (isInit) return true;
+        }
+    }
+    return false;
+}
+
+/// Whether the program may be built as `kind`, with the message the Dart
+/// compiler gives when it may not.
+Err checkOutputKind(Program prog, u32 kind, Diagnostics diag) {
+    if (kind == OutProgram) {
+        if (!hasEntryFunc(prog, "main")) {
+            string msg[] = "--type program: the program has no 'main'";
+            return diag.fail(msg);
+        }
+    } else if (kind == OutModule) {
+        if (hasEntryFunc(prog, "main")) {
+            string msg[] = "--type module: a module has no 'main'; its entry is 'ModuleMain'";
+            return diag.fail(msg);
+        }
+        if (!hasEntryFunc(prog, "ModuleMain")) {
+            string msg[] = "--type module: the module has no 'ModuleMain'";
+            return diag.fail(msg);
+        }
+    }
+    return Err.none;
+}
+
+/// One line of the image header, its note at the column the others use.
+void CodeGen.emitHeaderLine(string text, string note) {
+    fmt.left(this.out, text, 52);
+    this.out.put("; ");
+    this.out.put(note);
+    this.out.put("\n");
+}
+
+/// `--type program` and `--type module`: the image header (the PmImage layout
+/// of Documentation/ParticleMan/contracts.md, "Images"), then the image's name,
+/// a word past which the code stands. Its two checksums are 0 here: the packer
+/// fills them in.
+void CodeGen.emitImageHeader(u32 kind, string entry) {
+    bool isProgram = kind == OutProgram;
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    if (isProgram) {
+        this.out.put("; ParticleMan program image (--type program): the header, then the startup code\n");
+    } else {
+        this.out.put("; ParticleMan module image (--type module): it loads anywhere\n");
+    }
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    if (isProgram) {
+        this.out.put(".org    PmWorkerProgramBase\n");
+    } else {
+        // The code is assembled at a base the packer chooses; it relocates it
+        this.out.put(".ifndef PmModuleBuildBase\n");
+        this.out.put(".define PmModuleBuildBase PmWorkerProgramBase\n");
+        this.out.put(".endif\n");
+        this.out.put(".org    PmModuleBuildBase\n");
+    }
+    this.out.put("_PmImageStart:\n");
+    this.emitHeaderLine("    .word   PmImageMagic", "Magic");
+    string branch[] = $"    BRA     {entry}";
+    this.emitHeaderLine(branch, "EntryBranch: a jump to the image + 4 runs it");
+    branch.destroy();
+    if (isProgram) {
+        this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindProgram", "FormatVersion, Kind");
+    } else {
+        this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindMiniProgram", "FormatVersion, Kind");
+    }
+    this.emitHeaderLine("    .word   0", "CapsRequired");
+    this.emitHeaderLine("    .half   PmAbiVersion, 0", "AbiVersion, Flags");
+    this.emitHeaderLine("    .word   __image_end - _PmImageStart", "Size");
+    if (isProgram) {
+        this.emitHeaderLine("    .word   __bss_bytes", "BssBytes");
+        this.emitHeaderLine("    .word   0", "StackBytes: the stub gives it the rest of memory");
+        this.emitHeaderLine("    .word   PmWorkerProgramBase", "LoadAddress");
+    } else {
+        this.emitHeaderLine("    .word   0", "BssBytes: the globals are in the image");
+        this.emitHeaderLine("    .word   0", "StackBytes: its host's stack");
+        this.emitHeaderLine("    .word   0", "LoadAddress: 0, it loads anywhere");
+    }
+    string entryRel[] = $"    .word   {entry} - _PmImageStart";
+    this.emitHeaderLine(entryRel, "Entry");
+    entryRel.destroy();
+    this.emitHeaderLine("    .word   _PmImageName - _PmImageStart", "Name");
+    this.emitHeaderLine("    .word   0, 0, 0", "Exports, Imports, Relocs: none");
+    this.emitHeaderLine("    .half   0, 0", "LibVersionMajor, LibVersionMinor");
+    this.emitHeaderLine("    .word   0, 0", "HeaderChecksum, FileChecksum: the packer fills them in");
+    this.out.put("_PmImageName:\n");
+    this.out.put($"    .asciz  \"{this.imageName}\"\n");
+    this.out.put("    .align  4\n");
+    this.out.put("\n");
+}
+
+/// `--type program`: the heap starts where the loader says, past any libraries
+/// it put after the program (PM-620): the stub's HeapStart word, given to the
+/// allocator before the first allocation. 0 leaves [CodeGen]'s `__heap_ptr` as
+/// it is, which starts the heap after the image.
+void CodeGen.emitProgramHeapStart() {
+    this.out.put("    LDI     R14, PmStubZeroPageBase + PmStubZpHeapStartOffset ; The stub's HeapStart word\n");
+    this.out.put("    LD32    R1, (R14)\n");
+    this.out.put("    JUMP.Z  R1, __heap_start_done                 ; 0: after the image\n");
+    this.out.put("    LOAD32  R13, __heap_ptr\n");
+    this.out.put("    ST32    (R13), R1\n");
+    this.out.put("__heap_start_done:\n");
+}
+
+/// The start of the program, past the stack and the heap: the global heap
+/// strings get their starting values, each `init` runs in the order of the
+/// declarations, then `main` runs and its result is the exit status.
+Err CodeGen.emitStartup(Program prog) {
+    if (prog.decls.exists()) {
+        for (u32 i : 0..prog.decls.count) {
+            Decl d = prog.decls.get(i);
+            if (!d.exists() || d.kind != GlobalVarDecl) continue;
+            GlobalVarDecl gv = d.as(GlobalVarDecl);
+            if (gv.isConst || !gv.name.exists() || !gv.ty.exists() || !gv.ty.isHeapArray) continue;
+            if (!gv.ty.name.exists() || !gv.ty.name.equals("string") || !gv.init.exists()) continue;
+            if (gv.init.kind != StringLitExpr && gv.init.kind != IdentExpr) continue;
+            u32 lit = 0;
+            if (gv.init.kind == StringLitExpr) {
+                string raw[1024] = "\"\"";
+                StringLitExpr gs = gv.init.as(StringLitExpr);
+                if (gs.raw.exists()) raw = gs.raw;
+                lit = this.addStringLit(raw);
+            } else {
+                IdentExpr gi = gv.init.as(IdentExpr);
+                if (!gi.name.exists()) continue;
+                (u32 cl, bool isStr) = this.findStrConst(gi.name);
+                if (!isStr) continue;
+                lit = cl;
+            }
+            this.usesHeap = true;
+            this.usesStrDup = true;
+            string loadLit[] = $"LOAD32  R1, s_{lit}";
+            this.emit(loadLit);
+            loadLit.destroy();
+            this.emit("RJUMP   __str_dup, R14");
+            string addr[] = $"LOAD32  R13, g_{gv.name}";
+            this.emit(addr);
+            addr.destroy();
+            this.emit("ST32    (R13), R1");
+        }
+    }
+    u32 runIndex = 0;
+    if (prog.decls.exists()) {
+        for (u32 i : 0..prog.decls.count) {
+            Decl d = prog.decls.get(i);
+            if (!d.exists() || d.kind != FuncDecl) continue;
+            FuncDecl rf = d.as(FuncDecl);
+            if (!rf.name.exists()) continue;
+            if (rf.receiver.exists() && rf.receiver.len > 0) continue;
+            if (rf.params.exists() && rf.params.count > 0) continue;
+            if (!rf.body.exists()) continue;
+            string plain[] = baseName(rf.name);
+            defer plain.destroy();
+            if (!plain.equals("init") && !plain.equals("teardown")) continue;
+            // Only `init` runs: the memory of an ordinary program goes with it,
+            // so its `teardown` never runs
+            if (plain.equals("init")) {
+                string call[] = $"RJUMP   fn_init_{runIndex}, R14";
+                this.emit(call);
+                call.destroy();
+            }
+            runIndex++;
+        }
+    }
+    this.emit("RJUMP   fn_main, R14");
+    this.emit("TRAP    0");
+    return Err.none;
+}
+
 /// Generates Particle assembly for a checked Program, with optional predefined
-/// constants (-D NAME[=VALUE]).
-pub (string[], Err) generateParticleWithDefines(Program prog, ref string defNames[], u32 defVals[], u32 defCount, Diagnostics diag) {
+/// constants (-D NAME[=VALUE]), as `--type kind` makes it: `bare`'s code at
+/// 0x100, or a ParticleMan image called `image`.
+pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u32 defVals[],
+                                          u32 defCount, u32 kind, string image, Diagnostics diag) {
     CodeGen cg;
     cg.start(diag);
     defer cg.destroy();
+    if (image.exists() && image.len > 0) {
+        cg.imageName.destroy();
+        cg.imageName = strings.copy(image, 0, image.len);
+    }
     for (u32 di : 0..defCount) {
         if (defNames[di].exists()) {
             cg.consts.add(ConstEntry.create(name: strings.copy(defNames[di], 0, defNames[di].len), value: defVals[di]));
         }
     }
+    Err ke = checkOutputKind(prog, kind, diag);
+    if (ke.failed()) return (string.create(0), ke);
+    bool isProgram = kind == OutProgram;
+    bool isModule = kind == OutModule;
 
     cg.out.put("; Generated by action (in Action, AT 10.4)\n");
     cg.out.put(".include \"lib/common.inc\"\n");
-    cg.out.put(".org 0x0100\n");
+    if (kind != OutBare) cg.out.put(".include \"lib/particleman/abi/abi.inc\"\n");
+    if (kind == OutBare) cg.out.put(".org 0x0100\n");
+    if (isProgram) {
+        // The zeroed globals are in the image, which the loader copies whole
+        cg.out.put(".define __bss_bytes 0\n");
+        cg.emitImageHeader(OutProgram, "_start");
+    }
+    if (isModule) cg.emitImageHeader(OutModule, "fn_ModuleMain");
 
     // Pass 1: collect struct layouts, enum members, and const globals
     if (prog.decls.exists()) {
@@ -2663,69 +2911,20 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
         }
     }
 
-    // The start of the program: the global heap strings get their starting
-    // values, then each `init` runs in the order of the declarations, then `main`
-    cg.out.put("_start:\n");
-    cg.emitLoadInt(cg.stackTop, "R15");
-    if (prog.decls.exists()) {
-        for (u32 i : 0..prog.decls.count) {
-            Decl d = prog.decls.get(i);
-            if (!d.exists() || d.kind != GlobalVarDecl) continue;
-            GlobalVarDecl gv = d.as(GlobalVarDecl);
-            if (gv.isConst || !gv.name.exists() || !gv.ty.exists() || !gv.ty.isHeapArray) continue;
-            if (!gv.ty.name.exists() || !gv.ty.name.equals("string") || !gv.init.exists()) continue;
-            if (gv.init.kind != StringLitExpr && gv.init.kind != IdentExpr) continue;
-            u32 lit = 0;
-            if (gv.init.kind == StringLitExpr) {
-                string raw[1024] = "\"\"";
-                StringLitExpr gs = gv.init.as(StringLitExpr);
-                if (gs.raw.exists()) raw = gs.raw;
-                lit = cg.addStringLit(raw);
-            } else {
-                IdentExpr gi = gv.init.as(IdentExpr);
-                if (!gi.name.exists()) continue;
-                (u32 cl, bool isStr) = cg.findStrConst(gi.name);
-                if (!isStr) continue;
-                lit = cl;
-            }
-            cg.usesHeap = true;
-            cg.usesStrDup = true;
-            string loadLit[] = $"LOAD32  R1, s_{lit}";
-            cg.emit(loadLit);
-            loadLit.destroy();
-            cg.emit("RJUMP   __str_dup, R14");
-            string addr[] = $"LOAD32  R13, g_{gv.name}";
-            cg.emit(addr);
-            addr.destroy();
-            cg.emit("ST32    (R13), R1");
+    // The start of the program: the heap, the global heap strings' starting
+    // values, then each `init` in the order of the declarations, then `main`.
+    // A module has no start of its own: its host calls its entry.
+    if (!isModule) {
+        cg.out.put("_start:\n");
+        if (isProgram) {
+            cg.emitProgramHeapStart();
+        } else {
+            cg.emitLoadInt(cg.stackTop, "R15");
         }
+        Err se = cg.emitStartup(prog);
+        if (se.failed()) return (string.create(0), se);
+        cg.out.put("\n");
     }
-    u32 runIndex = 0;
-    if (prog.decls.exists()) {
-        for (u32 i : 0..prog.decls.count) {
-            Decl d = prog.decls.get(i);
-            if (!d.exists() || d.kind != FuncDecl) continue;
-            FuncDecl rf = d.as(FuncDecl);
-            if (!rf.name.exists()) continue;
-            if (rf.receiver.exists() && rf.receiver.len > 0) continue;
-            if (rf.params.exists() && rf.params.count > 0) continue;
-            if (!rf.body.exists()) continue;
-            string plain[] = baseName(rf.name);
-            defer plain.destroy();
-            if (!plain.equals("init") && !plain.equals("teardown")) continue;
-            // Only `init` runs: the memory of an ordinary program goes with it,
-            // so its `teardown` never runs
-            if (plain.equals("init")) {
-                string call[] = $"RJUMP   fn_init_{runIndex}, R14";
-                cg.emit(call);
-                call.destroy();
-            }
-            runIndex++;
-        }
-    }
-    cg.emit("RJUMP   fn_main, R14");
-    cg.emit("TRAP    0");
-    cg.out.put("\n");
 
     if (prog.decls.exists()) {
         for (u32 i : 0..prog.decls.count) {
@@ -2766,7 +2965,12 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
         cg.out.put("    ADD     R1, R2\n");
         cg.out.put("    POP32   R14\n");
         cg.out.put("    RRET\n\n");
-        cg.data.put("__heap_ptr:\n    .word 0x00008000\n");
+    }
+    if (cg.usesHeap || isProgram) {
+        // A bare program's heap is a fixed 32 KiB; an image's is past its own
+        // words, unless the loader says otherwise (PM-620)
+        if (isProgram) cg.data.put("__heap_ptr:\n    .word __image_end\n");
+        else cg.data.put("__heap_ptr:\n    .word 0x00008000\n");
     }
     if (cg.usesStrDup) {
         // __str_dup: R1 is a text; R1 becomes a new copy of it on the heap,
@@ -2833,7 +3037,25 @@ pub (string[], Err) generateParticleWithDefines(Program prog, ref string defName
         cg.out.put(".align 4\n");
         cg.out.put(cg.data.text);
     }
+    if (kind != OutBare) {
+        cg.out.put(".align 4\n");
+    }
+    if (isModule && (cg.usesHeap || cg.usesStrDup)) {
+        string msg[] = "--type module: a module has no heap of its own; it allocates through its host, which the port does not do yet";
+        return (string.create(0), diag.fail(msg));
+    }
+    if (isModule && hasStartupWork(prog)) {
+        string msg[] = "--type module: a module has no startup of its own; its 'init' and the starting values of its global strings do not run";
+        return (string.create(0), diag.fail(msg));
+    }
     return (cg.out.take(), Err.none);
+}
+
+/// Generates Particle assembly for a checked Program, with optional predefined
+/// constants (-D NAME[=VALUE]).
+pub (string[], Err) generateParticleWithDefines(Program prog, ref string defNames[], u32 defVals[], u32 defCount, Diagnostics diag) {
+    (string out[], Err err) = generateParticleTyped(prog, defNames, defVals, defCount, OutBare, "program", diag);
+    return (out, err);
 }
 
 /// Generates Particle assembly for a checked Program.

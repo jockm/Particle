@@ -23,3 +23,109 @@ void testGenerateSimpleProgram(testing.T t) {
         asmText.destroy();
     }
 }
+
+void testGenerateProgramImage(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    ref string defNames[] = string.createArray(1);
+    u32 defVals[] = u32.createArray(1);
+    const string src = "u32 g = 7;\nu32 main() { return g; }\n";
+    t.expect(tokenize(src, "img.act", toks, diag).ok(), "lex succeeds");
+    t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
+    t.expect(checkProgram(prog, diag).ok(), "check succeeds");
+    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "img", diag);
+    t.expect(ge.ok() && asmText.exists(), "program image codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, ".org    PmWorkerProgramBase"), "the image starts at the program base");
+        t.expect(strings.contains(asmText, ".word   PmImageMagic"), "the magic comes first");
+        t.expect(strings.contains(asmText, "PmImageFormatVersion, PmKindProgram"), "the kind is program");
+        t.expect(strings.contains(asmText, ".word   PmWorkerProgramBase"), "the load address is the program base");
+        t.expect(strings.contains(asmText, ".asciz  \"img\""), "the image has its name");
+        t.expect(strings.contains(asmText, "_start:"), "the entry is _start");
+        t.expect(strings.contains(asmText, "RJUMP   fn_main, R14"), "the startup calls main");
+        asmText.destroy();
+    }
+}
+
+void testGenerateModuleImage(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    ref string defNames[] = string.createArray(1);
+    u32 defVals[] = u32.createArray(1);
+    const string src = "u32 twice(u32 v) { return v * 2; }\nu32 ModuleMain() { return twice(21); }\n";
+    t.expect(tokenize(src, "mod.act", toks, diag).ok(), "lex succeeds");
+    t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
+    t.expect(checkProgram(prog, diag).ok(), "check succeeds");
+    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutModule, "mod", diag);
+    t.expect(ge.ok() && asmText.exists(), "module image codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, ".define PmModuleBuildBase PmWorkerProgramBase"), "the base is the packer's");
+        t.expect(strings.contains(asmText, "PmImageFormatVersion, PmKindMiniProgram"), "the kind is mini program");
+        t.expect(strings.contains(asmText, "BRA     fn_ModuleMain"), "the entry branch goes to ModuleMain");
+        t.expect(strings.contains(asmText, "fn_ModuleMain - _PmImageStart"), "the entry is ModuleMain");
+        t.expect(!strings.contains(asmText, "_start:"), "a module has no startup code");
+        t.expect(!strings.contains(asmText, "__heap_ptr"), "a module has no heap of its own");
+        asmText.destroy();
+    }
+}
+
+void testProgramImageNeedsMain(testing.T t) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    ref string defNames[] = string.createArray(1);
+    u32 defVals[] = u32.createArray(1);
+    const string src = "u32 f() { return 1; }\n";
+    t.expect(tokenize(src, "nomain.act", toks, diag).ok(), "lex succeeds");
+    t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
+    t.expect(checkProgram(prog, diag).ok(), "check succeeds");
+    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "nomain", diag);
+    t.expect(!ge.ok(), "--type program needs a main");
+}
+
+bool imageRefused(string src, string where, u32 kind, string image) {
+    TokenList toks;
+    Diagnostics diag;
+    Program prog;
+    defer toks.destroy();
+    defer diag.destroy();
+    ref string defNames[] = string.createArray(1);
+    u32 defVals[] = u32.createArray(1);
+    if (!tokenize(src, where, toks, diag).ok()) return false;
+    if (!parse(toks, prog, diag).ok()) return false;
+    if (!checkProgram(prog, diag).ok()) return false;
+    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, kind, image, diag);
+    if (asmText.exists()) asmText.destroy();
+    return !ge.ok();
+}
+
+void testModuleImageRefusesMain(testing.T t) {
+    const string src = "u32 main() { return 1; }\n";
+    t.expect(imageRefused(src, "hasmain.act", OutModule, "hasmain"), "--type module refuses a main");
+}
+
+void testModuleImageNeedsModuleMain(testing.T t) {
+    const string src = "u32 f() { return 1; }\n";
+    t.expect(imageRefused(src, "nomodulemain.act", OutModule, "nomodulemain"), "--type module needs ModuleMain");
+}
+
+void testOutputKindOf(testing.T t) {
+    (u32 k1, bool ok1) = outputKindOf("bare");
+    t.expect(ok1 && k1 == OutBare, "bare is a kind");
+    (u32 k2, bool ok2) = outputKindOf("program");
+    t.expect(ok2 && k2 == OutProgram, "program is a kind");
+    (u32 k3, bool ok3) = outputKindOf("module");
+    t.expect(ok3 && k3 == OutModule, "module is a kind");
+    (u32 _, bool ok4) = outputKindOf("library");
+    t.expect(ok4, "library is a kind of the Dart compiler");
+    (u32 k5, bool ok5) = outputKindOf("nope");
+    t.expect(!ok5, "an unknown kind is not");
+}
