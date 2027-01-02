@@ -118,6 +118,20 @@ void ConstEntry.destroy() {
 
 type ConstList = [T = ConstEntry] collections.List;
 
+/// One export of a library: the name its `.exports` file lists it by, and the
+/// label its function has in the image.
+type ExportEntry {
+    string name[];
+    string label[];
+}
+
+void ExportEntry.destroy() {
+    if (this.name.exists()) this.name.destroy();
+    if (this.label.exists()) this.label.destroy();
+}
+
+type ExportList = [T = ExportEntry] collections.List;
+
 type CodeGen {
     strings.Builder out;
     strings.Builder data;
@@ -143,6 +157,9 @@ type CodeGen {
     string curRet[];
     u32 stackTop;
     string imageName[];
+    ref ExportList exports;
+    u32 libMajor;
+    u32 libMinor;
     ref Diagnostics diag;
 }
 
@@ -151,11 +168,13 @@ type CodeGen {
 pub bool hardFloat = false;
 
 /// What `--type` makes (SPEC.md, 7.1): nothing of ParticleMan's (`bare`, the
-/// default), a ParticleMan program for the worker stub, or a ParticleMan
-/// module that loads anywhere.
+/// default), a ParticleMan program for the worker stub, a ParticleMan module
+/// that loads anywhere, or a ParticleMan library that is called through its
+/// dispatcher.
 pub const u32 OutBare = 0;
 pub const u32 OutProgram = 1;
 pub const u32 OutModule = 2;
+pub const u32 OutLibrary = 3;
 
 /// The kind an `--type NAME` names: [OutBare] when the port does not make it,
 /// and `known` says whether the name was one of the kinds at all.
@@ -163,8 +182,8 @@ pub (u32, bool) outputKindOf(string name) {
     if (name.equals("bare")) return (OutBare, true);
     if (name.equals("program")) return (OutProgram, true);
     if (name.equals("module")) return (OutModule, true);
-    if (name.equals("monitor") || name.equals("library") || name.equals("driver")
-        || name.equals("os")) return (OutBare, true);
+    if (name.equals("library")) return (OutLibrary, true);
+    if (name.equals("monitor") || name.equals("driver") || name.equals("os")) return (OutBare, true);
     return (OutBare, false);
 }
 
@@ -191,6 +210,9 @@ void CodeGen.start(Diagnostics diag) {
     this.curRet = strings.copy("void", 0, 4);
     this.stackTop = 0x00010000;
     this.imageName = strings.copy("program", 0, 7);
+    this.exports = ExportList.create();
+    this.libMajor = 1;
+    this.libMinor = 0;
     this.diag = diag;
 }
 
@@ -208,6 +230,7 @@ void CodeGen.destroy() {
     if (this.curFunc.exists()) this.curFunc.destroy();
     if (this.curRet.exists()) this.curRet.destroy();
     if (this.imageName.exists()) this.imageName.destroy();
+    if (this.exports.exists()) this.exports.destroy();
 }
 
 (u32, bool) CodeGen.findConst(string name) {
@@ -2575,8 +2598,9 @@ bool hasEntryFunc(Program prog, string name) {
 }
 
 /// Whether the program has startup work of its own: a global heap string that
-/// gets its starting value then (`string g[] = "text"`), or an `init` to run.
-/// A module has no startup of its own: its host loads it and calls its entry.
+/// gets its starting value then (`string g[] = "text"`), or an `init` or a
+/// `teardown` to run. A module or a library has no startup of its own: its
+/// host loads it.
 bool hasStartupWork(Program prog) {
     if (!prog.decls.exists()) return false;
     for (u32 i : 0..prog.decls.count) {
@@ -2594,9 +2618,9 @@ bool hasStartupWork(Program prog) {
             if (f.params.exists() && f.params.count > 0) continue;
             if (!f.body.exists()) continue;
             string plain[] = baseName(f.name);
-            bool isInit = plain.equals("init");
+            bool isRun = plain.equals("init") || plain.equals("teardown");
             plain.destroy();
-            if (isInit) return true;
+            if (isRun) return true;
         }
     }
     return false;
@@ -2619,6 +2643,84 @@ Err checkOutputKind(Program prog, u32 kind, Diagnostics diag) {
             string msg[] = "--type module: the module has no 'ModuleMain'";
             return diag.fail(msg);
         }
+    } else if (kind == OutLibrary) {
+        if (hasEntryFunc(prog, "main")) {
+            string msg[] = "--type library: a library has no 'main'; it exports its pub functions";
+            return diag.fail(msg);
+        }
+    }
+    return Err.none;
+}
+
+/// Whether `name` is an export, by the name its `.exports` file lists it by.
+bool CodeGen.hasExport(string name) {
+    for (u32 i : 0..this.exports.count) {
+        ExportEntry e = this.exports.get(i);
+        if (e.exists() && e.name.exists() && e.name.equals(name)) return true;
+    }
+    return false;
+}
+
+/// Adds an export: [name] as the file lists it, and the label its function has
+/// in the image.
+void CodeGen.addExport(string name) {
+    string label[] = $"fn_{name}";
+    this.exports.add(ExportEntry.create(name: strings.copy(name, 0, name.len), label: label));
+}
+
+/// `--type library`: the exports, in index order (modules.md, 7.4). Those the
+/// `.exports` file lists keep their indices, so a program built against an
+/// older version still calls the right function; each `pub` function not yet
+/// listed is added at the end, in the order of the source. A listed export
+/// that is no longer a `pub` function is an error: taking one out is for a
+/// new major version.
+Err CodeGen.chooseExports(Program prog, ref string listed[], u32 listedCount) {
+    // The library's own: the `pub` functions it declares, in no type
+    ref TextList own = TextList.create();
+    defer own.destroy();
+    if (prog.decls.exists()) {
+        for (u32 i : 0..prog.decls.count) {
+            Decl d = prog.decls.get(i);
+            if (!d.exists() || d.kind != FuncDecl) continue;
+            FuncDecl f = d.as(FuncDecl);
+            if (!f.name.exists() || !f.isPub) continue;
+            if (f.receiver.exists() && f.receiver.len > 0) continue;
+            string plain[] = baseName(f.name);
+            // `init` and `teardown` are start code, not exports
+            if (plain.equals("init") || plain.equals("teardown")) {
+                plain.destroy();
+                continue;
+            }
+            if (f.isInline) {
+                string msg[] = $"--type library: '{plain}' is inline, and an export is called through the dispatcher";
+                plain.destroy();
+                return this.diag.fail(msg);
+            }
+            if (!f.body.exists()) {
+                string msg[] = $"--type library: '{plain}' has no body in the library's own source, so it cannot be exported";
+                plain.destroy();
+                return this.diag.fail(msg);
+            }
+            own.add(plain);
+        }
+    }
+    // A listed export that is gone would move the ones after it
+    for (u32 i : 0..listedCount) {
+        string name[] = listed[i];
+        if (!name.exists()) continue;
+        if (!own.contains(name)) {
+            string msg[] = $"--type library: '{name}' is export {i} in the library's .exports file, but is no longer one of its pub functions: make it pub again, or raise the major version in the .exports file and take it out of the list";
+            return this.diag.fail(msg);
+        }
+    }
+    for (u32 i : 0..listedCount) this.addExport(listed[i]);
+    for (u32 i : 0..own.count) {
+        string name[] = own.get(i);
+        if (!this.hasExport(name)) this.addExport(name);
+    }
+    if (this.exports.count == 0) {
+        string msg[] = "--type library: the library has no pub functions to export";
+        return this.diag.fail(msg);
     }
     return Err.none;
 }
@@ -2631,15 +2733,18 @@ void CodeGen.emitHeaderLine(string text, string note) {
     this.out.put("\n");
 }
 
-/// `--type program` and `--type module`: the image header (the PmImage layout
-/// of Documentation/ParticleMan/contracts.md, "Images"), then the image's name,
-/// a word past which the code stands. Its two checksums are 0 here: the packer
-/// fills them in.
+/// `--type program`, `--type module` and `--type library`: the image header
+/// (the PmImage layout of Documentation/ParticleMan/contracts.md, "Images"),
+/// then the image's name, a word past which the code stands. Its two checksums
+/// are 0 here: the packer fills them in.
 void CodeGen.emitImageHeader(u32 kind, string entry) {
     bool isProgram = kind == OutProgram;
+    bool isLibrary = kind == OutLibrary;
     this.out.put("; ------------------------------------------------------------------------------\n");
     if (isProgram) {
         this.out.put("; ParticleMan program image (--type program): the header, then the startup code\n");
+    } else if (isLibrary) {
+        this.out.put("; ParticleMan library image (--type library): position-independent, called through its dispatcher\n");
     } else {
         this.out.put("; ParticleMan module image (--type module): it loads anywhere\n");
     }
@@ -2660,6 +2765,8 @@ void CodeGen.emitImageHeader(u32 kind, string entry) {
     branch.destroy();
     if (isProgram) {
         this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindProgram", "FormatVersion, Kind");
+    } else if (isLibrary) {
+        this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindLibrary", "FormatVersion, Kind");
     } else {
         this.emitHeaderLine("    .half   PmImageFormatVersion, PmKindMiniProgram", "FormatVersion, Kind");
     }
@@ -2676,15 +2783,86 @@ void CodeGen.emitImageHeader(u32 kind, string entry) {
         this.emitHeaderLine("    .word   0", "LoadAddress: 0, it loads anywhere");
     }
     string entryRel[] = $"    .word   {entry} - _PmImageStart";
-    this.emitHeaderLine(entryRel, "Entry");
+    if (isLibrary) {
+        this.emitHeaderLine(entryRel, "Entry: the dispatcher");
+    } else {
+        this.emitHeaderLine(entryRel, "Entry");
+    }
     entryRel.destroy();
     this.emitHeaderLine("    .word   _PmImageName - _PmImageStart", "Name");
-    this.emitHeaderLine("    .word   0, 0, 0", "Exports, Imports, Relocs: none");
-    this.emitHeaderLine("    .half   0, 0", "LibVersionMajor, LibVersionMinor");
+    if (isLibrary) {
+        this.emitHeaderLine("    .word   _PmExports - _PmImageStart, 0, 0", "Exports; Imports: none; Relocs: the packer adds them");
+    } else {
+        this.emitHeaderLine("    .word   0, 0, 0", "Exports, Imports, Relocs: none");
+    }
+    if (isLibrary) {
+        string version[] = $"    .half   {this.libMajor}, {this.libMinor}";
+        this.emitHeaderLine(version, "LibVersionMajor, LibVersionMinor (the .exports file)");
+        version.destroy();
+    } else {
+        this.emitHeaderLine("    .half   0, 0", "LibVersionMajor, LibVersionMinor");
+    }
     this.emitHeaderLine("    .word   0, 0", "HeaderChecksum, FileChecksum: the packer fills them in");
     this.out.put("_PmImageName:\n");
     this.out.put($"    .asciz  \"{this.imageName}\"\n");
     this.out.put("    .align  4\n");
+    this.out.put("\n");
+}
+
+/// `--type library`: the dispatcher (modules.md, 7.4). A call puts the export's
+/// index in R12 and calls it like a function, so R1-R4, the stack (with a fifth
+/// argument and up) and R14 are the function's own; the dispatcher uses only
+/// R11-R13, which a call may clobber. An index past the last export returns 0
+/// in R1 and PmErrBadCall in R2.
+void CodeGen.emitDispatcher() {
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    this.out.put("; Dispatcher: R12 is the index of the export to call\n");
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    this.emitLabel("_PmDispatch");
+    this.emit("LD      R11, R12");
+    this.emitLoadInt(this.exports.count, "R13");
+    this.emit("SLT     R11, R13");
+    this.emit("JUMP.Z  R11, _PmDispatchBad");
+    this.emit("JTBL    R12, 4");
+    for (u32 i : 0..this.exports.count) {
+        ExportEntry e = this.exports.get(i);
+        string line[] = $"BRA     _{e.label}";
+        this.emit(line);
+        line.destroy();
+    }
+    this.emitLabel("_PmDispatchBad");
+    this.emit("LD      R1, 0");
+    this.emit("LD      R2, PmErrBadCall");
+    this.emit("RRET");
+    this.out.put("\n");
+}
+
+/// `--type library`: the export table (the PmExports layout): the count and the
+/// dispatcher's offset, then the offset of each export's name.
+void CodeGen.emitExportTable() {
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    this.out.put("; Export Table\n");
+    this.out.put("; ------------------------------------------------------------------------------\n");
+    this.out.put("    .align  4\n");
+    this.emitLabel("_PmExports");
+    string count[] = $"    .word   {this.exports.count}";
+    this.emitHeaderLine(count, "Count");
+    count.destroy();
+    this.emitHeaderLine("    .word   _PmDispatch - _PmImageStart", "Dispatcher");
+    for (u32 i : 0..this.exports.count) {
+        string line[] = $"    .word   _PmExportName{i} - _PmImageStart";
+        string note[] = $"Export {i}";
+        this.emitHeaderLine(line, note);
+        line.destroy();
+        note.destroy();
+    }
+    for (u32 i : 0..this.exports.count) {
+        ExportEntry e = this.exports.get(i);
+        string label[] = $"_PmExportName{i}";
+        this.emitLabel(label);
+        label.destroy();
+        this.out.put($"    .asciz  \"{e.name}\"\n");
+    }
     this.out.put("\n");
 }
 
@@ -2768,12 +2946,19 @@ Err CodeGen.emitStartup(Program prog) {
 
 /// Generates Particle assembly for a checked Program, with optional predefined
 /// constants (-D NAME[=VALUE]), as `--type kind` makes it: `bare`'s code at
-/// 0x100, or a ParticleMan image called `image`.
-pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u32 defVals[],
-                                          u32 defCount, u32 kind, string image, Diagnostics diag) {
+/// 0x100, or a ParticleMan image called `image`. A library's exports are
+/// ordered after `previousExports`, the names its `.exports` file lists, and
+/// given back as the second value, one a line: what the file says after the
+/// build.
+pub (string[], string[], Err) generateParticleTyped(Program prog, ref string defNames[], u32 defVals[],
+                                                    u32 defCount, u32 kind, string image,
+                                                    ref string previousExports[], u32 previousCount,
+                                                    u32 libMajor, u32 libMinor, Diagnostics diag) {
     CodeGen cg;
     cg.start(diag);
     defer cg.destroy();
+    cg.libMajor = libMajor;
+    cg.libMinor = libMinor;
     if (image.exists() && image.len > 0) {
         cg.imageName.destroy();
         cg.imageName = strings.copy(image, 0, image.len);
@@ -2784,9 +2969,14 @@ pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u
         }
     }
     Err ke = checkOutputKind(prog, kind, diag);
-    if (ke.failed()) return (string.create(0), ke);
+    if (ke.failed()) return (string.create(0), string.create(0), ke);
     bool isProgram = kind == OutProgram;
     bool isModule = kind == OutModule;
+    bool isLibrary = kind == OutLibrary;
+    if (isLibrary) {
+        Err xe = cg.chooseExports(prog, previousExports, previousCount);
+        if (xe.failed()) return (string.create(0), string.create(0), xe);
+    }
 
     cg.out.put("; Generated by action (in Action, AT 10.4)\n");
     cg.out.put(".include \"lib/common.inc\"\n");
@@ -2798,6 +2988,10 @@ pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u
         cg.emitImageHeader(OutProgram, "_start");
     }
     if (isModule) cg.emitImageHeader(OutModule, "fn_ModuleMain");
+    if (isLibrary) {
+        cg.emitImageHeader(OutLibrary, "_PmDispatch");
+        cg.emitDispatcher();
+    }
 
     // Pass 1: collect struct layouts, enum members, and const globals
     if (prog.decls.exists()) {
@@ -2913,8 +3107,9 @@ pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u
 
     // The start of the program: the heap, the global heap strings' starting
     // values, then each `init` in the order of the declarations, then `main`.
-    // A module has no start of its own: its host calls its entry.
-    if (!isModule) {
+    // A module has no start of its own: its host calls its entry. Neither has
+    // a library: its start code comes with AT-733.
+    if (!isModule && !isLibrary) {
         cg.out.put("_start:\n");
         if (isProgram) {
             cg.emitProgramHeapStart();
@@ -2922,7 +3117,7 @@ pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u
             cg.emitLoadInt(cg.stackTop, "R15");
         }
         Err se = cg.emitStartup(prog);
-        if (se.failed()) return (string.create(0), se);
+        if (se.failed()) return (string.create(0), string.create(0), se);
         cg.out.put("\n");
     }
 
@@ -2932,7 +3127,7 @@ pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u
             if (!d.exists()) continue;
             if (d.kind == FuncDecl) {
                 Err fe = cg.genFunc(d.as(FuncDecl));
-                if (fe.failed()) return (string.create(0), fe);
+                if (fe.failed()) return (string.create(0), string.create(0), fe);
                 cg.out.put("\n");
             } else if (d.kind == GlobalVarDecl) {
                 GlobalVarDecl gv = d.as(GlobalVarDecl);
@@ -3033,6 +3228,7 @@ pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u
     if (cg.uses64) cg.out.put(".include \"lib/int64.asm\"\n");
     if (cg.usesFloat && !hardFloat) cg.out.put(".include \"lib/float32.asm\"\n");
 
+    if (isLibrary) cg.emitExportTable();
     if (cg.data.length() > 0) {
         cg.out.put(".align 4\n");
         cg.out.put(cg.data.text);
@@ -3042,19 +3238,41 @@ pub (string[], Err) generateParticleTyped(Program prog, ref string defNames[], u
     }
     if (isModule && (cg.usesHeap || cg.usesStrDup)) {
         string msg[] = "--type module: a module has no heap of its own; it allocates through its host, which the port does not do yet";
-        return (string.create(0), diag.fail(msg));
+        return (string.create(0), string.create(0), diag.fail(msg));
     }
     if (isModule && hasStartupWork(prog)) {
         string msg[] = "--type module: a module has no startup of its own; its 'init' and the starting values of its global strings do not run";
-        return (string.create(0), diag.fail(msg));
+        return (string.create(0), string.create(0), diag.fail(msg));
     }
-    return (cg.out.take(), Err.none);
+    if (isLibrary && (cg.usesHeap || cg.usesStrDup)) {
+        string msg[] = "--type library: a library has no heap of its own; it allocates through its host, which the port does not do yet";
+        return (string.create(0), string.create(0), diag.fail(msg));
+    }
+    if (isLibrary && hasStartupWork(prog)) {
+        string msg[] = "--type library: a library has no startup of its own; its 'init' and the starting values of its global strings do not run";
+        return (string.create(0), string.create(0), diag.fail(msg));
+    }
+    // What the library's `.exports` file says after the build: its exports in
+    // index order, one name a line
+    strings.Builder listedText;
+    defer listedText.destroy();
+    for (u32 i : 0..cg.exports.count) {
+        ExportEntry e = cg.exports.get(i);
+        if (!e.exists() || !e.name.exists()) continue;
+        listedText.put(e.name);
+        listedText.put("\n");
+    }
+    return (cg.out.take(), listedText.take(), Err.none);
 }
 
 /// Generates Particle assembly for a checked Program, with optional predefined
 /// constants (-D NAME[=VALUE]).
 pub (string[], Err) generateParticleWithDefines(Program prog, ref string defNames[], u32 defVals[], u32 defCount, Diagnostics diag) {
-    (string out[], Err err) = generateParticleTyped(prog, defNames, defVals, defCount, OutBare, "program", diag);
+    ref string noExports[] = string.createArray(0);
+    (string out[], string listed[], Err err) = generateParticleTyped(prog, defNames, defVals, defCount, OutBare, "program",
+                                                                     noExports, 0, 1, 0, diag);
+    noExports.destroyArray();
+    if (listed.exists()) listed.destroy();
     return (out, err);
 }
 

@@ -485,8 +485,99 @@ def main():
     write_file(modheap_src, 'u32 ModuleMain() { string t[] = "hi"; return 1; }\n')
     ok &= error_case("type_module_heap", ["--type", "module", modheap_src], act_bin, tdir,
                      "--type module: a module has no heap of its own")
-    ok &= error_case("type_library", ["--type", "library", nomain_src], act_bin, tdir,
-                     "--type library: the port makes bare, program and module images so far")
+    # --type library: the dispatcher, the export table and the .exports file
+    lib_src = os.path.join(tdir, "libdemo.act")
+    lib_exports = os.path.join(tdir, "libdemo.exports")
+    write_file(lib_src, "pub u32 twice(u32 v) { return v * 2; }\n"
+                        "pub u32 add(u32 a, u32 b) { return a + b; }\n"
+                        "u32 helper() { return 1; }\n")
+    ok &= image_case("type_library", ["--type", "library", lib_src], act_bin, tdir,
+                     [".define PmModuleBuildBase PmWorkerProgramBase",
+                      "PmImageFormatVersion, PmKindLibrary", "BRA     _PmDispatch",
+                      "_PmDispatch:", "JTBL    R12, 4", "BRA     _fn_twice",
+                      "LD      R2, PmErrBadCall", "_PmExports:",
+                      ".word   _PmDispatch - _PmImageStart", '.asciz  "twice"',
+                      "; LibVersionMajor, LibVersionMinor (the .exports file)"],
+                     ["_start:", "__heap_ptr", "PmKindProgram", '.asciz  "helper"'])
+    if os.path.exists(lib_exports):
+        with open(lib_exports, encoding="ascii") as f:
+            kept = f.read()
+        if "version 1.0\n" in kept and "version 1.0\ntwice\nadd\n" in kept:
+            print("  ok  type_library_exports")
+        else:
+            print(f"FAIL [type_library_exports]: unexpected file:\n{kept}")
+            ok = False
+    else:
+        print("FAIL [type_library_exports]: the .exports file was not written")
+        ok = False
+    # A build whose names have not changed leaves the file as it is
+    with open(lib_exports, "a", encoding="ascii") as f:
+        f.write("# mine\n")
+    r = run([act_bin, "--type", "library", lib_src, "-o", os.path.join(tdir, "kept.asm")])
+    with open(lib_exports, encoding="ascii") as f:
+        kept = f.read()
+    if r.returncode != 0:
+        print(f"FAIL [type_library_kept]: action compile failed:\n{r.stdout}{r.stderr}")
+        ok = False
+    elif "# mine\n" not in kept:
+        print(f"FAIL [type_library_kept]: the file was rewritten:\n{kept}")
+        ok = False
+    else:
+        print("  ok  type_library_kept")
+    # A new pub function goes at the end, and the indices of the others hold
+    write_file(lib_src, "pub u32 twice(u32 v) { return v * 2; }\n"
+                        "pub u32 add(u32 a, u32 b) { return a + b; }\n"
+                        "pub u32 triple(u32 v) { return v * 3; }\n"
+                        "u32 helper() { return 1; }\n")
+    ok &= image_case("type_library_grown", ["--type", "library", lib_src], act_bin, tdir,
+                     ['.asciz  "triple"'], ['"helper"'])
+    with open(lib_exports, encoding="ascii") as f:
+        kept = f.read()
+    if "version 1.0\ntwice\nadd\ntriple\n" in kept:
+        print("  ok  type_library_order")
+    else:
+        print(f"FAIL [type_library_order]: unexpected file:\n{kept}")
+        ok = False
+    # An export that is no longer pub is refused, and says which index it is
+    write_file(lib_src, "pub u32 twice(u32 v) { return v * 2; }\n"
+                        "u32 add(u32 a, u32 b) { return a + b; }\n"
+                        "pub u32 triple(u32 v) { return v * 3; }\n")
+    ok &= error_case("type_library_gone", ["--type", "library", lib_src], act_bin, tdir,
+                     "--type library: 'add' is export 1 in the library's .exports file, "
+                     "but is no longer one of its pub functions")
+    libmain_src = os.path.join(tdir, "libmain.act")
+    write_file(libmain_src, "u32 main() { return 1; }\n")
+    ok &= error_case("type_library_main", ["--type", "library", libmain_src], act_bin, tdir,
+                     "--type library: a library has no 'main'; it exports its pub functions")
+    noexport_src = os.path.join(tdir, "noexport.act")
+    write_file(noexport_src, "u32 f() { return 1; }\n")
+    ok &= error_case("type_library_empty", ["--type", "library", noexport_src], act_bin, tdir,
+                     "--type library: the library has no pub functions to export")
+    libinit_src = os.path.join(tdir, "libinit.act")
+    write_file(libinit_src, "pub u32 one() { return 1; }\nvoid init() { }\n")
+    ok &= error_case("type_library_init", ["--type", "library", libinit_src], act_bin, tdir,
+                     "--type library: a library has no startup of its own")
+    libheap_src = os.path.join(tdir, "libheap.act")
+    write_file(libheap_src, 'pub u32 join() { string t[] = "hi"; return t.len; }\n')
+    ok &= error_case("type_library_heap", ["--type", "library", libheap_src], act_bin, tdir,
+                     "--type library: a library has no heap of its own")
+    # A .exports file the compiler writes is read back: a bad one is refused
+    write_file(os.path.join(tdir, "badver.act"), "pub u32 one() { return 1; }\n")
+    write_file(os.path.join(tdir, "badver.exports"), "# hand written\nversion 1.0\nNot A Name\n")
+    ok &= error_case("exports_bad_name", ["--type", "library", os.path.join(tdir, "badver.act")],
+                     act_bin, tdir, "is not the name of a function")
+    write_file(os.path.join(tdir, "badver.exports"), "version 1.0\nversion 2.0\none\n")
+    ok &= error_case("exports_two_versions", ["--type", "library", os.path.join(tdir, "badver.act")],
+                     act_bin, tdir, "the version line comes once, before the exports")
+    write_file(os.path.join(tdir, "badver.exports"), "version 1.0\none\none\n")
+    ok &= error_case("exports_listed_twice", ["--type", "library", os.path.join(tdir, "badver.act")],
+                     act_bin, tdir, "is listed twice")
+    write_file(os.path.join(tdir, "badver.exports"), "version 1.0\none(u32)\n")
+    ok &= error_case("exports_overload", ["--type", "library", os.path.join(tdir, "badver.act")],
+                     act_bin, tdir, "the port has no overloads")
+    write_file(os.path.join(tdir, "badver.exports"), "one\n")
+    ok &= error_case("exports_no_version", ["--type", "library", os.path.join(tdir, "badver.act")],
+                     act_bin, tdir, "there is no version line")
     ok &= error_case("type_unknown", ["--type", "bogus", nomain_src], act_bin, tdir,
                      "argument --type: invalid choice: 'bogus'")
     # --float hard: the FPU of the core, so psim needs one too

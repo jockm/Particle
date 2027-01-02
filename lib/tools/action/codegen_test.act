@@ -36,7 +36,11 @@ void testGenerateProgramImage(testing.T t) {
     t.expect(tokenize(src, "img.act", toks, diag).ok(), "lex succeeds");
     t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
     t.expect(checkProgram(prog, diag).ok(), "check succeeds");
-    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "img", diag);
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "img",
+                                                                       noExports, 0, 1, 0, diag);
+    if (listed.exists()) listed.destroy();
     t.expect(ge.ok() && asmText.exists(), "program image codegen succeeds");
     if (ge.ok() && asmText.exists()) {
         t.expect(strings.contains(asmText, ".org    PmWorkerProgramBase"), "the image starts at the program base");
@@ -62,7 +66,11 @@ void testGenerateModuleImage(testing.T t) {
     t.expect(tokenize(src, "mod.act", toks, diag).ok(), "lex succeeds");
     t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
     t.expect(checkProgram(prog, diag).ok(), "check succeeds");
-    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutModule, "mod", diag);
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutModule, "mod",
+                                                                       noExports, 0, 1, 0, diag);
+    if (listed.exists()) listed.destroy();
     t.expect(ge.ok() && asmText.exists(), "module image codegen succeeds");
     if (ge.ok() && asmText.exists()) {
         t.expect(strings.contains(asmText, ".define PmModuleBuildBase PmWorkerProgramBase"), "the base is the packer's");
@@ -87,23 +95,43 @@ void testProgramImageNeedsMain(testing.T t) {
     t.expect(tokenize(src, "nomain.act", toks, diag).ok(), "lex succeeds");
     t.expect(parse(toks, prog, diag).ok(), "parse succeeds");
     t.expect(checkProgram(prog, diag).ok(), "check succeeds");
-    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "nomain", diag);
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    (string asmText[], string listed[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, OutProgram, "nomain",
+                                                                       noExports, 0, 1, 0, diag);
+    if (listed.exists()) listed.destroy();
     t.expect(!ge.ok(), "--type program needs a main");
 }
 
-bool imageRefused(string src, string where, u32 kind, string image) {
+/// Builds an image from `src`, ordered after the exports `previous` lists, and
+/// gives back the assembly and the export names the build would write.
+(string[], string[], Err) imageBuilt(string src, string where, u32 kind, string image, ref string previous[], u32 previousCount) {
     TokenList toks;
     Diagnostics diag;
     Program prog;
     defer toks.destroy();
     defer diag.destroy();
-    ref string defNames[] = string.createArray(1);
-    u32 defVals[] = u32.createArray(1);
-    if (!tokenize(src, where, toks, diag).ok()) return false;
-    if (!parse(toks, prog, diag).ok()) return false;
-    if (!checkProgram(prog, diag).ok()) return false;
-    (string asmText[], Err ge) = generateParticleTyped(prog, defNames, defVals, 0, kind, image, diag);
+    ref string noNames[] = string.createArray(0);
+    u32 noVals[] = u32.createArray(0);
+    defer noNames.destroyArray();
+    defer noVals.destroyArray();
+    Err te = tokenize(src, where, toks, diag);
+    if (te.failed()) return (string.create(0), string.create(0), te);
+    Err pe = parse(toks, prog, diag);
+    if (pe.failed()) return (string.create(0), string.create(0), pe);
+    Err ce = checkProgram(prog, diag);
+    if (ce.failed()) return (string.create(0), string.create(0), ce);
+    (string out[], string listed[], Err ge) = generateParticleTyped(prog, noNames, noVals, 0, kind, image,
+                                                                    previous, previousCount, 1, 0, diag);
+    return (out, listed, ge);
+}
+
+bool imageRefused(string src, string where, u32 kind, string image) {
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, where, kind, image, noExports, 0);
     if (asmText.exists()) asmText.destroy();
+    if (listed.exists()) listed.destroy();
     return !ge.ok();
 }
 
@@ -124,8 +152,84 @@ void testOutputKindOf(testing.T t) {
     t.expect(ok2 && k2 == OutProgram, "program is a kind");
     (u32 k3, bool ok3) = outputKindOf("module");
     t.expect(ok3 && k3 == OutModule, "module is a kind");
-    (u32 _, bool ok4) = outputKindOf("library");
-    t.expect(ok4, "library is a kind of the Dart compiler");
+    (u32 k4, bool ok4) = outputKindOf("library");
+    t.expect(ok4 && k4 == OutLibrary, "library is a kind");
     (u32 k5, bool ok5) = outputKindOf("nope");
     t.expect(!ok5, "an unknown kind is not");
+}
+
+void testGenerateLibraryImage(testing.T t) {
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    const string src = "pub u32 twice(u32 v) { return v * 2; }\npub u32 add(u32 a, u32 b) { return a + b; }\nu32 helper() { return 1; }\n";
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "lib.act", OutLibrary, "lib", noExports, 0);
+    t.expect(ge.ok() && asmText.exists(), "library image codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, ".define PmModuleBuildBase PmWorkerProgramBase"), "the base is the packer's");
+        t.expect(strings.contains(asmText, "PmImageFormatVersion, PmKindLibrary"), "the kind is library");
+        t.expect(strings.contains(asmText, "BRA     _PmDispatch"), "the entry branch goes to the dispatcher");
+        t.expect(strings.contains(asmText, "_PmDispatch:"), "it has the dispatcher");
+        t.expect(strings.contains(asmText, "JTBL    R12, 4"), "the dispatcher jumps through the table");
+        t.expect(strings.contains(asmText, "BRA     _fn_twice"), "the first export is called");
+        t.expect(strings.contains(asmText, "LD      R2, PmErrBadCall"), "a bad index is a bad call");
+        t.expect(strings.contains(asmText, "_PmExports:"), "it has the export table");
+        t.expect(strings.contains(asmText, ".word   _PmDispatch - _PmImageStart"), "the table names the dispatcher");
+        t.expect(strings.contains(asmText, ".asciz  \"twice\""), "the table names the export");
+        t.expect(strings.contains(asmText, ".half   1, 0"), "the version is 1.0 by default");
+        t.expect(!strings.contains(asmText, "_start:"), "a library has no startup code");
+        t.expect(!strings.contains(asmText, "__heap_ptr"), "a library has no heap of its own");
+    }
+    if (ge.ok() && listed.exists()) {
+        t.expect(listed.equals("twice\nadd\n"), "the exports are the pub functions, one a line");
+    }
+    if (asmText.exists()) asmText.destroy();
+    if (listed.exists()) listed.destroy();
+}
+
+void testLibraryKeepsExportOrder(testing.T t) {
+    ref string previous[] = string.createArray(2);
+    previous[0] = strings.copy("second", 0, 6);
+    previous[1] = strings.copy("first", 0, 5);
+    defer previous.destroyArray();
+    defer strings.destroyEach(previous);
+    const string src = "pub u32 first() { return 1; }\npub u32 second() { return 2; }\n";
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "order.act", OutLibrary, "order", previous, 2);
+    t.expect(ge.ok() && asmText.exists(), "library image codegen succeeds");
+    if (ge.ok() && listed.exists()) {
+        t.expect(listed.equals("second\nfirst\n"), "the exports keep the order of the .exports file");
+    }
+    if (asmText.exists()) asmText.destroy();
+    if (listed.exists()) listed.destroy();
+}
+
+void testLibraryRefusesGoneExport(testing.T t) {
+    ref string previous[] = string.createArray(1);
+    previous[0] = strings.copy("gone", 0, 4);
+    defer previous.destroyArray();
+    defer strings.destroyEach(previous);
+    const string src = "pub u32 first() { return 1; }\n";
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "gone.act", OutLibrary, "gone", previous, 1);
+    t.expect(!ge.ok(), "a listed export that is gone is refused");
+    if (asmText.exists()) asmText.destroy();
+    if (listed.exists()) listed.destroy();
+}
+
+void testLibraryRefusesMain(testing.T t) {
+    const string src = "u32 main() { return 1; }\n";
+    t.expect(imageRefused(src, "libmain.act", OutLibrary, "libmain"), "--type library refuses a main");
+}
+
+void testLibraryNeedsAnExport(testing.T t) {
+    const string src = "u32 f() { return 1; }\n";
+    t.expect(imageRefused(src, "noexport.act", OutLibrary, "noexport"), "--type library needs a pub function");
+}
+
+void testLibraryRefusesHeap(testing.T t) {
+    const string src = "pub u32 join() { string s[] = \"a\"; return s.len; }\n";
+    t.expect(imageRefused(src, "libheap.act", OutLibrary, "libheap"), "--type library refuses a heap of its own");
+}
+
+void testLibraryRefusesStartupWork(testing.T t) {
+    const string src = "pub u32 one() { return 1; }\nvoid init() { }\n";
+    t.expect(imageRefused(src, "libinit.act", OutLibrary, "libinit"), "--type library refuses an init");
 }
