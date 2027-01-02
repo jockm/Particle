@@ -8,86 +8,8 @@ package main;
 
 import "github.com/jockm/Particle/lib/std/io";
 import "github.com/jockm/Particle/lib/std/os";
-import "github.com/jockm/Particle/lib/std/path";
 import "github.com/jockm/Particle/lib/std/strings";
 import "github.com/jockm/Particle/lib/tools/action";
-
-bool fileExists(string p) {
-    os.Info info;
-    Err e = os.stat(p, info);
-    return e.ok() && info.kind == os.Kind.FILE;
-}
-
-bool hasLoaded(ref string loaded[], u32 count, string p) {
-    for (u32 i : 0..count) {
-        if (loaded[i].exists() && loaded[i].equals(p)) return true;
-    }
-    return false;
-}
-
-string[] resolveImport(string rawQuoted, string fromFile, ref string incDirs[], u32 incCount) {
-    string rel[] = rawQuoted;
-    if (rawQuoted.len >= 2 && rawQuoted[0] == '"' && rawQuoted[rawQuoted.len - 1] == '"') {
-        rel = strings.copy(rawQuoted, 1, rawQuoted.len - 1);
-    } else {
-        rel = strings.copy(rawQuoted, 0, rawQuoted.len);
-    }
-    defer rel.destroy();
-    if (fileExists(rel)) return strings.copy(rel, 0, rel.len);
-    string fromDir[] = path.dir(fromFile);
-    string local[] = path.join(fromDir, rel);
-    fromDir.destroy();
-    if (fileExists(local)) return local;
-    local.destroy();
-    for (u32 i : 0..incCount) {
-        if (!incDirs[i].exists()) continue;
-        string cand[] = path.join(incDirs[i], rel);
-        if (fileExists(cand)) return cand;
-        cand.destroy();
-    }
-    return strings.copy(rel, 0, rel.len);
-}
-
-Err loadFile(string filePath, ref string loaded[], u32 loadedCount[], ref string incDirs[], u32 incCount,
-             action.Program merged, action.Diagnostics diag) {
-    if (hasLoaded(loaded, loadedCount[0], filePath)) return Err.none;
-    if (loadedCount[0] == loaded.len) loaded.resize(loaded.len * 2);
-    loaded[loadedCount[0]] = strings.copy(filePath, 0, filePath.len);
-    loadedCount[0]++;
-
-    (string src[], Err re) = io.readText(filePath);
-    if (re.failed()) return diag.fail("cannot read input file");
-    if (!src.exists()) return diag.fail("cannot read input file");
-    action.TokenList toks;
-    action.Program part;
-    Err e = action.tokenize(src, filePath, toks, diag);
-    src.destroy();
-    if (e.ok()) e = action.parse(toks, part, diag);
-    toks.destroy();
-    if (e.failed()) return e;
-
-    if (!merged.packageName.exists() && part.packageName.exists()) {
-        merged.packageName = strings.copy(part.packageName, 0, part.packageName.len);
-    }
-    if (part.decls.exists()) {
-        for (u32 di : 0..part.decls.count) {
-            action.Decl d = part.decls.get(di);
-            if (!d.exists()) continue;
-            if (d.kind == action.ImportDecl) {
-                action.ImportDecl imp = d.as(action.ImportDecl);
-                if (imp.path.exists() && strings.endsWith(imp.path, ".act\"")) {
-                    string resolved[] = resolveImport(imp.path, filePath, incDirs, incCount);
-                    Err ie = loadFile(resolved, loaded, loadedCount, incDirs, incCount, merged, diag);
-                    resolved.destroy();
-                    if (ie.failed()) return ie;
-                }
-            } else {
-                merged.decls.add(d);
-            }
-        }
-    }
-    return Err.none;
-}
 
 u32 main() {
     ref string inputs[] = string.createArray(8);
@@ -160,22 +82,22 @@ u32 main() {
     action.Diagnostics diag;
     action.Program merged;
     merged.init();
-    ref string loaded[] = string.createArray(16);
-    u32 loadedCount[1] = {0};
+    action.Loader loader;
+    loader.start(merged, diag);
+    defer loader.finish();
+    for (u32 fi : 0..incCount) {
+        if (incDirs[fi].exists()) loader.addIncludeDir(incDirs[fi]);
+    }
     defer diag.destroy();
 
-    for (u32 fi : 0..inputCount) {
-        if (!inputs[fi].exists()) continue;
-        string p[1024] = inputs[fi];
-        Err le = loadFile(p, loaded, loadedCount, incDirs, incCount, merged, diag);
-        if (le.failed()) {
-            string msg[] = diag.message(le);
-            _ = io.err.write("action: error: ");
-            _ = io.err.write(msg);
-            _ = io.err.write("\n");
-            msg.destroy();
-            return 1;
-        }
+    Err le = loader.loadProgram(inputs, inputCount);
+    if (le.failed()) {
+        string msg[] = diag.message(le);
+        _ = io.err.write("action: error: ");
+        _ = io.err.write(msg);
+        _ = io.err.write("\n");
+        msg.destroy();
+        return 1;
     }
 
     Err ce = action.checkProgramWithDefines(merged, defNames, defCount, diag);
