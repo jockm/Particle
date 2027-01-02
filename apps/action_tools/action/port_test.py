@@ -671,7 +671,7 @@ def main():
                       "    .word   PmBootPoint", "_start:",
                       "CPUINFO R15, CPUINFO_TCM_BYTES", "RCALL   fn_main",
                       "TRAP    0", "_PmOsVectors:", "_PmOsUnexpected", "_PmLoaderVectors:",
-                      "__heap_ptr"],
+                      "XCHG    R14", "__heap_ptr"],
                      ["PmKindProgram", "PmKindMiniProgram", ".org    PmWorkerProgramBase"])
     ok &= error_case("type_os_no_main", ["--type", "os", nomain_src], act_bin, tdir,
                      "--type os: the OS has no 'main'")

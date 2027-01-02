@@ -390,6 +390,7 @@ void testGenerateOsImage(testing.T t) {
         t.expect(strings.contains(asmText, "RCALL   fn_main"), "it calls main");
         t.expect(strings.contains(asmText, "_PmOsVectors:"), "it has its own vectors");
         t.expect(strings.contains(asmText, "_PmOsUnexpected"), "a vector it has no handler for is an error");
+        t.expect(strings.contains(asmText, "XCHG    R14"), "it takes the trap's return PC from the shadow");
         t.expect(strings.contains(asmText, "_PmLoaderVectors:"), "StubOS's vectors are kept");
         asmText.destroy();
     }
