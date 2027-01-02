@@ -177,6 +177,10 @@ void testOutputKindOf(testing.T t) {
     t.expect(ok4 && k4 == OutLibrary, "library is a kind");
     (u32 k5, bool ok5) = outputKindOf("nope");
     t.expect(!ok5, "an unknown kind is not");
+    (u32 k6, bool ok6) = outputKindOf("driver");
+    t.expect(ok6 && k6 == OutDriver, "driver is a kind");
+    (u32 k7, bool ok7) = outputKindOf("os");
+    t.expect(ok7 && k7 == OutOs, "os is a kind");
 }
 
 void testGenerateLibraryImage(testing.T t) {
@@ -370,4 +374,56 @@ void testDriverRefusesStartupWork(testing.T t) {
     ref string src[] = driverSource("(u32 a) { return a; }\n", "void init() { }\n");
     defer src.destroy();
     t.expect(imageDriverRefused(src, "drvinit.act", "drvinit"), "--type driver refuses an init");
+}
+
+void testGenerateOsImage(testing.T t) {
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    const string src = "u32 counter = 0;\nu32 main() { counter = 42; return counter; }\n";
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "os.act", OutOs, "os", "", noExports, 0);
+    t.expect(ge.ok() && asmText.exists(), "os image codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, "; PARTICLE.OS (--type os): the header, then the startup code"), "it says what it is");
+        t.expect(strings.contains(asmText, ".org    PmBootPoint"), "it is assembled at the boot point");
+        t.expect(strings.contains(asmText, "PmImageFormatVersion, PmKindOs"), "the kind is os");
+        t.expect(strings.contains(asmText, "CPUINFO R15, CPUINFO_TCM_BYTES"), "the stack is the top of memory");
+        t.expect(strings.contains(asmText, "RCALL   fn_main"), "it calls main");
+        t.expect(strings.contains(asmText, "_PmOsVectors:"), "it has its own vectors");
+        t.expect(strings.contains(asmText, "_PmOsUnexpected"), "a vector it has no handler for is an error");
+        t.expect(strings.contains(asmText, "_PmLoaderVectors:"), "StubOS's vectors are kept");
+        asmText.destroy();
+    }
+    if (listed.exists()) listed.destroy();
+}
+
+void testOsRefusesNoMain(testing.T t) {
+    const string src = "u32 f() { return 1; }\n";
+    t.expect(imageRefused(src, "osnomain.act", OutOs, "osnomain"), "--type os needs a main");
+}
+
+void testBareHandlerVectors(testing.T t) {
+    ref string noExports[] = string.createArray(0);
+    defer noExports.destroyArray();
+    const string src = "u32 g = 0;\ntrap(5) counted() { g = 42; }\nu32 main() { trap(5); return g; }\n";
+    (string asmText[], string listed[], Err ge) = imageBuilt(src, "bare5.act", OutBare, "bare5", "", noExports, 0);
+    t.expect(ge.ok() && asmText.exists(), "a bare program's handler codegen succeeds");
+    if (ge.ok() && asmText.exists()) {
+        t.expect(strings.contains(asmText, "_vector_reset:"), "vector 0 runs the startup code");
+        t.expect(strings.contains(asmText, "LOAD_R14_32 fn_counted"), "vector 5 holds the handler");
+        t.expect(strings.contains(asmText, "XCHGMOST"), "the handler swaps the registers back");
+        t.expect(strings.contains(asmText, "TRAP    5"), "trap(5) is the TRAP instruction");
+        asmText.destroy();
+    }
+    if (listed.exists()) listed.destroy();
+}
+
+void testHandlerRefusals(testing.T t) {
+    const string far = "trap(16) far() { }\nu32 main() { return 1; }\n";
+    t.expect(imageRefused(far, "vecfar.act", OutBare, "vecfar"), "a trap past 15 is refused");
+    const string twice = "trap(6) a() { }\ntrap(6) b() { }\nu32 main() { return 1; }\n";
+    t.expect(imageRefused(twice, "vectwice.act", OutBare, "vectwice"), "a vector bound twice is refused");
+    const string reset = "trap(0) boot() { }\nu32 main() { return 1; }\n";
+    t.expect(imageRefused(reset, "vecreset.act", OutBare, "vecreset"), "vector 0 cannot be bound");
+    const string early = "trap(3) early() { }\nu32 main() { return 1; }\n";
+    t.expect(imageRefused(early, "progvec.act", OutProgram, "progvec"), "a program's vectors are 5 to 13");
 }

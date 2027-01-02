@@ -198,6 +198,9 @@ pub type FuncDecl {
     pub string receiver[];
     pub ref ParamList params;
     pub ref Stmt body;
+    /// `trap(N) name() { ... }`: the trap it runs for, and null for an
+    /// ordinary function (AT 10.16)
+    pub ref Expr trapExpr;
 }
 pub type GlobalVarDecl {
     pub Loc loc;

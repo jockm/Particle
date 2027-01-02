@@ -62,6 +62,8 @@ CASES = [
     ("string_const", "const string NAME = \"particle\";\nu32 use(string s) { return 42; }\nu32 main() { string buf[16] = NAME; return use(buf); }\n", 42),
     ("string_heap", "string g[] = \"hello\";\nu32 use(string s) { return 42; }\nu32 main() { string t[] = \"hi\"; return use(g); }\n", 42),
     ("string_fixed", "u32 use(string s) { return 42; }\nu32 main() { string m[8] = \"hi\"; return use(m); }\n", 42),
+    ("trap_handler", "u32 g = 0;\ntrap(5) counted() { g = 42; }\nu32 main() { trap(5); return g; }\n", 42),
+    ("trap_handler_skip", "u32 g = 0;\ntrap(5) counted() { g = 1; }\nu32 main() { trap(6); return 42; }\n", 42),
 ]
 
 
@@ -660,6 +662,90 @@ def main():
         'pub u32 describe(device.DeviceDescription d) { string t[] = "hi"; return t.len; }'))
     ok &= error_case("type_driver_heap", ["--type", "driver", drvheap_src], act_bin, tdir,
                      "--type driver: a driver has no heap of its own")
+    # --type os: the boot image of ParticleMan itself, and its trap handlers
+    os_src = os.path.join(tdir, "osmain.act")
+    write_file(os_src, "u32 counter = 0;\nu32 main() { counter = 42; return counter; }\n")
+    ok &= image_case("type_os", ["--type", "os", os_src], act_bin, tdir,
+                     ["; PARTICLE.OS (--type os): the header, then the startup code",
+                      ".org    PmBootPoint", "PmImageFormatVersion, PmKindOs",
+                      "    .word   PmBootPoint", "_start:",
+                      "CPUINFO R15, CPUINFO_TCM_BYTES", "RCALL   fn_main",
+                      "TRAP    0", "_PmOsVectors:", "_PmOsUnexpected", "_PmLoaderVectors:",
+                      "__heap_ptr"],
+                     ["PmKindProgram", "PmKindMiniProgram", ".org    PmWorkerProgramBase"])
+    ok &= error_case("type_os_no_main", ["--type", "os", nomain_src], act_bin, tdir,
+                     "--type os: the OS has no 'main'")
+    ostrap_src = os.path.join(tdir, "ostrap.act")
+    write_file(ostrap_src, "u32 hits = 0;\ntrap(7) onClock() { hits = 1; }\n"
+                           "u32 main() { trap(7); return hits; }\n")
+    ok &= image_case("type_os_handler", ["--type", "os", ostrap_src], act_bin, tdir,
+                     ["_PmOsVectors:", "FAST_ENTER_TRAP", "LOAD_R14_32 fn_onClock",
+                      "_PmLoaderVectors:"])
+    # A bare program's vector table is at 0x100, so trap(N) reaches a slot
+    bare_src = os.path.join(tdir, "baretrap.act")
+    write_file(bare_src, "u32 hits = 0;\ntrap(5) hit() { hits = 1; }\n"
+                         "u32 main() { trap(5); return hits; }\n")
+    ok &= image_case("type_bare_handler", ["--type", "bare", bare_src], act_bin, tdir,
+                     [".org 0x0100", "_vector_reset:", "LOAD_R14_32 _start",
+                      "_vector_1:", "_vector_5:", "LOAD_R14_32 fn_hit",
+                      "XCHGMOST"],
+                     ["_PmLoaderVectors", "_PmOsVectors", "_PmHandlers"])
+    # A program's handlers are the worker stub's: it jumps to the entry for the
+    # vector, and the startup code tells it where the table is
+    progtrap_src = os.path.join(tdir, "progtrap.act")
+    write_file(progtrap_src, "u32 hits = 0;\ntrap(6) onClock() { hits = 1; }\n"
+                             "u32 main() { return hits; }\n")
+    ok &= image_case("type_program_handler", ["--type", "program", progtrap_src], act_bin, tdir,
+                     ["_trap_entry_6:", "POP32   R14", "LOAD_R14_32 fn_onClock",
+                      "_PmHandlers:", ".word   _trap_entry_6",
+                      "LDI     R1, _PmHandlers",
+                      "PmStubZeroPageBase + PmStubZpHandlerTableOffset"],
+                     ["_PmOsVectors", "_PmLoaderVectors"])
+    # The refusals: a vector that is not the image's, a vector twice, and the
+    # language's rules for how a handler is written
+    progvec_src = os.path.join(tdir, "progvec.act")
+    write_file(progvec_src, "trap(3) early() { }\nu32 main() { return 1; }\n")
+    ok &= error_case("type_program_vector", ["--type", "program", progvec_src], act_bin, tdir,
+                     "--type program: 'early' is bound to vector 3; a program has vectors 5 "
+                     "to 13, and the others are the worker stub's")
+    modtrap_src = os.path.join(tdir, "modtrap.act")
+    write_file(modtrap_src, "trap(6) onIt() { }\nu32 ModuleMain() { return 1; }\n")
+    ok &= error_case("type_module_handler", ["--type", "module", modtrap_src], act_bin, tdir,
+                     "--type module: a module has no trap handlers: the vectors belong to its host")
+    vectwice_src = os.path.join(tdir, "vectwice.act")
+    write_file(vectwice_src, "trap(6) first() { }\ntrap(6) second() { }\n"
+                             "u32 main() { return 1; }\n")
+    ok &= error_case("type_handler_twice", ["--type", "bare", vectwice_src], act_bin, tdir,
+                     "trap 6 is bound to both 'first' and 'second'")
+    vecreset_src = os.path.join(tdir, "vecreset.act")
+    write_file(vecreset_src, "trap(0) boot() { }\nu32 main() { return 1; }\n")
+    ok &= error_case("type_handler_reset", ["--type", "bare", vecreset_src], act_bin, tdir,
+                     "'boot': binding trap 0 (reset) is not supported yet; vector 0 runs the "
+                     "startup code")
+    vecrange_src = os.path.join(tdir, "vecrange.act")
+    write_file(vecrange_src, "trap(16) far() { }\nu32 main() { return 1; }\n")
+    ok &= error_case("type_handler_range", ["--type", "bare", vecrange_src], act_bin, tdir,
+                     "'far': trap 16 is out of range (0-15)")
+    vecconst_src = os.path.join(tdir, "vecconst.act")
+    write_file(vecconst_src, "trap(1 + 5) odd() { }\nu32 main() { return 1; }\n")
+    ok &= error_case("type_handler_const", ["--type", "bare", vecconst_src], act_bin, tdir,
+                     "'odd': the trap number must be a constant")
+    veccall_src = os.path.join(tdir, "veccall.act")
+    write_file(veccall_src, "trap(5) hit() { }\nu32 main() { hit(); return 1; }\n")
+    ok &= error_case("type_handler_call", ["--type", "bare", veccall_src], act_bin, tdir,
+                     "'hit' is a trap handler; it runs only when its trap is taken")
+    vecpub_src = os.path.join(tdir, "vecpub.act")
+    write_file(vecpub_src, "pub trap(5) hit() { }\nu32 main() { return 1; }\n")
+    ok &= error_case("type_handler_pub", ["--type", "bare", vecpub_src], act_bin, tdir,
+                     "a trap handler cannot be 'pub': it runs only as a trap")
+    vecargs_src = os.path.join(tdir, "vecargs.act")
+    write_file(vecargs_src, "trap(5) hit(u32 v) { }\nu32 main() { return 1; }\n")
+    ok &= error_case("type_handler_args", ["--type", "bare", vecargs_src], act_bin, tdir,
+                     "trap handler 'hit' cannot take arguments")
+    vecnobody_src = os.path.join(tdir, "vecnobody.act")
+    write_file(vecnobody_src, "trap(5) hit();\nu32 main() { return 1; }\n")
+    ok &= error_case("type_handler_body", ["--type", "bare", vecnobody_src], act_bin, tdir,
+                     "trap handler 'hit' needs a body")
     # A .exports file the compiler writes is read back: a bad one is refused
     write_file(os.path.join(tdir, "badver.act"), "pub u32 one() { return 1; }\n")
     write_file(os.path.join(tdir, "badver.exports"), "# hand written\nversion 1.0\nNot A Name\n")

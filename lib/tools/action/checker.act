@@ -10,7 +10,7 @@ import "github.com/jockm/Particle/lib/std/fmt";
 import "github.com/jockm/Particle/lib/std/strings";
 
 pub enum SymKind : u8 {
-    VAR, PARAM, CONST, FUNC, TYPE, ENUM, ENUM_MEMBER, ERROR, INTERFACE, RUN
+    VAR, PARAM, CONST, FUNC, TYPE, ENUM, ENUM_MEMBER, ERROR, INTERFACE, RUN, HANDLER
 }
 
 pub type Symbol {
@@ -279,6 +279,18 @@ bool isCompatible(string expected, string actual) {
         }
         case CallExpr c: {
             if (!c.callee.exists()) return (strings.copy("void", 0, 4), Err.none);
+            // `trap(N)`: the TRAP instruction, not a function, and N is a
+            // number written out (AT 10.16)
+            if (c.callee.kind == IdentExpr) {
+                IdentExpr tid = c.callee.as(IdentExpr);
+                if (tid.name.exists() && tid.name.equals("trap")) {
+                    if (c.args.exists() && c.args.count == 1) {
+                        Expr a0 = c.args.get(0);
+                        if (a0.exists() && a0.kind == IntLitExpr) return (strings.copy("void", 0, 4), Err.none);
+                    }
+                    return (strings.copy("void", 0, 4), this.fail(c.loc, "trap(N) takes one number written out, the trap to take"));
+                }
+            }
             // The type of the call, once its callee is known
             string rt[] = strings.copy("void", 0, 4);
             bool known = false;
@@ -336,6 +348,15 @@ bool isCompatible(string expected, string actual) {
             if (c.callee.kind == IdentExpr) {
                 IdentExpr cid = c.callee.as(IdentExpr);
                 if (cid.name.exists()) {
+                    // Nor is a trap handler called: the hardware runs it
+                    (Symbol hsym, bool hfound) = this.lookup(cid.name);
+                    if (hfound && hsym.exists() && hsym.kind == SymKind.HANDLER) {
+                        rt.destroy();
+                        string hmsg[] = $"'{cid.name}' is a trap handler; it runs only when its trap is taken";
+                        Err herr = this.fail(c.loc, hmsg);
+                        hmsg.destroy();
+                        return (strings.copy("void", 0, 4), herr);
+                    }
                     string plainName[] = baseName(cid.name);
                     defer plainName.destroy();
                     if (plainName.exists() && (plainName.equals("init") || plainName.equals("teardown"))) {
@@ -688,7 +709,12 @@ pub Err checkProgramWithDefines(Program prog, ref string defNames[], u32 defCoun
                     if (func.retTy.exists() && func.retTy.name.exists()) rt = func.retTy.name;
                     u32 pc = 0;
                     if (func.params.exists()) pc = func.params.count;
-                    if (func.receiver.exists() && func.receiver.len > 0) {
+                    if (func.trapExpr.exists()) {
+                        // `trap(N) name() { ... }`: the hardware runs it, and
+                        // nothing calls it (AT 10.16)
+                        Err he = c.define(func.loc, SymKind.HANDLER, func.name, rt, false, false, 0);
+                        if (he.failed()) return he;
+                    } else if (func.receiver.exists() && func.receiver.len > 0) {
                         string mname[] = $"{func.receiver}.{func.name}";
                         Err e = c.define(func.loc, SymKind.FUNC, mname, rt, func.isPub, false, pc + 1);
                         mname.destroy();
