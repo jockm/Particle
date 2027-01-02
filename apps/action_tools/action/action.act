@@ -246,7 +246,7 @@ u32 main() {
         i++;
         if (a.equals("-h") || a.equals("--help")) {
             _ = io.out.write("usage: action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] [--float soft|hard]\n");
-            _ = io.out.write("              [--type bare|program|module|library] FILE.act [FILE2.act ...]\n");
+            _ = io.out.write("              [--type bare|program|module|library|driver] FILE.act [FILE2.act ...]\n");
             _ = io.out.write("       action --fetch | --vendor | --verify\n");
             return 0;
         } else if (a.equals("--type") && i < argc) {
@@ -264,7 +264,7 @@ u32 main() {
             if (k == action.OutBare && !kindName.equals("bare")) {
                 _ = io.err.write("action: error: --type ");
                 _ = io.err.write(kindName);
-                _ = io.err.write(": the port makes bare, program, module and library images so far\n");
+                _ = io.err.write(": the port makes bare, program, module, library and driver images so far\n");
                 return 1;
             }
             outputKind = k;
@@ -345,6 +345,27 @@ u32 main() {
         return 1;
     }
 
+    // A driver is checked against the driver interface's calls
+    string driverRef[] = strings.copy("", 0, 0);
+    defer driverRef.destroy();
+    if (outputKind == action.OutDriver) {
+        string where[] = $"{inputs[0]}:1:0";
+        defer where.destroy();
+        string ipath[] = action.driverInterfacePath();
+        (string pre[], Err re) = loader.loadReference(ipath, where);
+        ipath.destroy();
+        if (re.failed()) {
+            string msg[] = diag.message(re);
+            _ = io.err.write("action: error: ");
+            _ = io.err.write(msg);
+            _ = io.err.write("\n");
+            msg.destroy();
+            return 1;
+        }
+        driverRef.destroy();
+        driverRef = pre;
+    }
+
     Err ce = action.checkProgramWithDefines(merged, defNames, defCount, diag);
     if (ce.failed()) {
         string msg[] = diag.message(ce);
@@ -357,14 +378,15 @@ u32 main() {
 
     string imageName[] = imageNameOf(inputs[0]);
     defer imageName.destroy();
-    // A library keeps its exports' indices in its .exports file
-    bool isLibrary = outputKind == action.OutLibrary;
+    // A library keeps its exports' indices in its .exports file, and a driver
+    // has one too: it is written from the driver interface's calls
+    bool hasExports = outputKind == action.OutLibrary || outputKind == action.OutDriver;
     string exportsPath[] = exportsPathOf(inputs[0]);
     defer exportsPath.destroy();
     ExportsFile exports;
     exports.names = string.createArray(0);
     defer exports.destroy();
-    if (isLibrary) {
+    if (hasExports) {
         Err xe = exports.read(exportsPath, diag);
         if (xe.failed()) {
             string msg[] = diag.message(xe);
@@ -376,9 +398,9 @@ u32 main() {
         }
     }
     (string asmText[], string listed[], Err ge) = action.generateParticleTyped(merged, defNames, defVals, defCount,
-                                                                              outputKind, imageName, exports.names,
-                                                                              exports.count, exports.major,
-                                                                              exports.minor, diag);
+                                                                              outputKind, imageName, driverRef,
+                                                                              exports.names, exports.count,
+                                                                              exports.major, exports.minor, diag);
     if (ge.failed()) {
         string msg[] = diag.message(ge);
         _ = io.err.write("action: error: ");
@@ -391,7 +413,7 @@ u32 main() {
     defer asmText.destroy();
     defer listed.destroy();
     // A new export is added to the file (or the file is made)
-    if (isLibrary) {
+    if (hasExports) {
         string now[] = exports.body();
         defer now.destroy();
         if (!now.exists() || !now.equals(listed)) {
@@ -399,7 +421,7 @@ u32 main() {
             Err te = io.writeText(exportsPath, text);
             text.destroy();
             if (te.failed()) {
-                _ = io.err.write("action: error: cannot write the library's .exports file: ");
+                _ = io.err.write("action: error: cannot write the .exports file: ");
                 _ = io.err.write(exportsPath);
                 _ = io.err.write("\n");
                 return 1;

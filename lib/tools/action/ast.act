@@ -30,10 +30,14 @@ pub type TypeRef {
     pub u32 openRank;
     pub bool isChanRecv;
     pub bool isChanSend;
+    /// The types a tuple return gives back after the first, as `(T1, T2)`
+    /// writes them: the first is [name]'s.
+    pub ref TextList tupleMore;
 }
 
 pub void TypeRef.destroy() {
     if (this.name.exists()) this.name.destroy();
+    if (this.tupleMore.exists()) this.tupleMore.destroy();
 }
 
 pub type Param {

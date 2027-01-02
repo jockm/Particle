@@ -113,6 +113,48 @@ def compile_run(name, act_args, want_r1, act_bin, pasm_bin, psim_bin, work,
     return True
 
 
+def driver_source():
+    """A `--type driver` source: the driver interface's fifteen calls
+    (lib/particleman/device/driver), each with the signature it declares."""
+    return """package main;
+
+import "github.com/jockm/Particle/lib/particleman/device";
+
+pub u32 describe(device.DeviceDescription d) { return 0; }
+
+pub (device.DeviceHandle, u32) open(string name, u32 flags, u32 entryType, u32 now) {
+    device.DeviceHandle h;
+    return (h, 0);
+}
+
+pub u32 close(device.DeviceHandle h) { return 0; }
+
+pub (u32, u32) read(device.DeviceHandle h, u8 buffer[]) { return (0, 0); }
+
+pub (u32, u32) write(device.DeviceHandle h, u8 buffer[], u32 now) { return (0, 0); }
+
+pub (u32, u32) position(device.DeviceHandle h) { return (0, 0); }
+
+pub (u32, u32) relocate(device.DeviceHandle h, u32 to) { return (0, 0); }
+
+pub (u32, u32) readEntry(device.DeviceHandle h, device.DeviceContainerEntry entry) { return (0, 0); }
+
+pub u32 delete(string name) { return 0; }
+
+pub u32 rename(string name, string newName, bool replace) { return 0; }
+
+pub u32 meta(string name, device.DeviceMetadata m) { return 0; }
+
+pub u32 metaOf(device.DeviceHandle h, device.DeviceMetadata m) { return 0; }
+
+pub u32 setMeta(string name, device.DeviceMetadata m) { return 0; }
+
+pub (u32, u32) special(device.DeviceSpecialArgs args) { return (0, 0); }
+
+pub u32 unload() { return 0; }
+"""
+
+
 def image_case(name, args, act_bin, work, must, must_not=()):
     """Compiles as `--type` says, then checks the assembly: an image is loaded
     by ParticleMan, so it is not run here."""
@@ -561,6 +603,63 @@ def main():
     write_file(libheap_src, 'pub u32 join() { string t[] = "hi"; return t.len; }\n')
     ok &= error_case("type_library_heap", ["--type", "library", libheap_src], act_bin, tdir,
                      "--type library: a library has no heap of its own")
+    # --type driver: the driver interface's calls are the exports, in its
+    # order (PM-622). The driver is checked against
+    # lib/particleman/device/driver, which the port loads as a reference.
+    drv_src = os.path.join(tdir, "drv15.act")
+    drv_exports = os.path.join(tdir, "drv15.exports")
+    write_file(drv_src, driver_source())
+    ok &= image_case("type_driver", ["--type", "driver", drv_src], act_bin, tdir,
+                     ["; ParticleMan driver image (--type driver): position-independent",
+                      ".define PmModuleBuildBase PmWorkerProgramBase",
+                      "PmImageFormatVersion, PmKindDriver", "BRA     _PmDispatch",
+                      "_PmDispatch:", "BRA     _fn_describe", "JTBL    R12, 4",
+                      "_PmExports:", ".word   15", '.asciz  "describe"',
+                      '.asciz  "unload"',
+                      "; LibVersionMajor, LibVersionMinor (the .exports file)"],
+                     ["_start:", "__heap_ptr", "PmKindProgram", "PmKindLibrary"])
+    if os.path.exists(drv_exports):
+        with open(drv_exports, encoding="ascii") as f:
+            kept = f.read()
+        names = ("version 1.0\ndescribe\nopen\nclose\nread\nwrite\nposition\n"
+                 "relocate\nreadEntry\ndelete\nrename\nmeta\nmetaOf\nsetMeta\n"
+                 "special\nunload\n")
+        if names in kept:
+            print("  ok  type_driver_exports")
+        else:
+            print(f"FAIL [type_driver_exports]: unexpected file:\n{kept}")
+            ok = False
+    else:
+        print("FAIL [type_driver_exports]: the .exports file was not written")
+        ok = False
+    drvmain_src = os.path.join(tdir, "drvmain.act")
+    write_file(drvmain_src, "u32 main() { return 1; }\n")
+    ok &= error_case("type_driver_main", ["--type", "driver", drvmain_src], act_bin, tdir,
+                     "--type driver: a driver has no 'main'; it exports its pub functions")
+    drvmiss_src = os.path.join(tdir, "drvmiss.act")
+    write_file(drvmiss_src, "pub u32 position(u32 h) { return 0; }\n")
+    ok &= error_case("type_driver_missing", ["--type", "driver", drvmiss_src], act_bin, tdir,
+                     "--type driver: the driver has no pub 'describe'")
+    drvsig_src = os.path.join(tdir, "drvsig.act")
+    write_file(drvsig_src, "pub u32 describe(u32 d) { return 0; }\n")
+    ok &= error_case("type_driver_signature", ["--type", "driver", drvsig_src], act_bin, tdir,
+                     "--type driver: 'describe' is (u32) (u32), and the driver "
+                     "interface's is (u32) (DeviceDescription)")
+    drvother_src = os.path.join(tdir, "drvother.act")
+    write_file(drvother_src, driver_source() + "pub u32 extra() { return 0; }\n")
+    ok &= error_case("type_driver_other_pub", ["--type", "driver", drvother_src], act_bin, tdir,
+                     "--type driver: 'extra' is pub, and a driver exports only the calls "
+                     "of the driver interface (lib/particleman/device/driver): make it not pub")
+    drvinit_src = os.path.join(tdir, "drvinit.act")
+    write_file(drvinit_src, driver_source() + "void init() { }\n")
+    ok &= error_case("type_driver_init", ["--type", "driver", drvinit_src], act_bin, tdir,
+                     "--type driver: a driver has no startup of its own")
+    drvheap_src = os.path.join(tdir, "drvheap.act")
+    write_file(drvheap_src, driver_source().replace(
+        "pub u32 describe(device.DeviceDescription d) { return 0; }",
+        'pub u32 describe(device.DeviceDescription d) { string t[] = "hi"; return t.len; }'))
+    ok &= error_case("type_driver_heap", ["--type", "driver", drvheap_src], act_bin, tdir,
+                     "--type driver: a driver has no heap of its own")
     # A .exports file the compiler writes is read back: a bad one is refused
     write_file(os.path.join(tdir, "badver.act"), "pub u32 one() { return 1; }\n")
     write_file(os.path.join(tdir, "badver.exports"), "# hand written\nversion 1.0\nNot A Name\n")

@@ -969,8 +969,12 @@ void Parser.skipArrayBounds() {
         retTy = firstTy;
         while (this.isText(0, ",")) {
             _ = this.advance();
-            (TypeRef _, Err nte) = this.parseType();
+            (TypeRef nextTy, Err nte) = this.parseType();
             if (nte.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), nte);
+            if (!nextTy.exists() || !nextTy.name.exists()) continue;
+            if (!retTy.tupleMore.exists()) retTy.tupleMore = TextList.create();
+            retTy.tupleMore.add(strings.copy(nextTy.name, 0, nextTy.name.len));
+            nextTy.destroy();
         }
         Err ce = this.expect(")");
         if (ce.failed()) return (PackageDecl.create(loc: {line: this.curLine(), col: this.curCol()}), ce);
