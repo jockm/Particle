@@ -14,11 +14,12 @@ Give `apps/action_tools/action` the Dart command's subcommands, its debug inform
 10.17a comes first because it is small and it gives `action test`, which the self-host check needs. 10.17b comes second because the file a `Loc` belongs to must be there before any but the line directives can be made. 10.17c comes last because it changes the code the port makes, so the whole corpus has to be green and stay green.
 
 ## Tasks
-- [ ] AT 10.17a: a command word in `apps/action_tools/action/action.act`, as the Dart's `commands.dart` has it: `build` (what the port does today), `run` (build, then `psim`), `test` (a package's `_test.act` functions), `fetch`, `vendor`, `verify`, `asm`, `lint` and `sim` (start the program beside it), `version`, `help` and `help <command>`, in the Dart's wording
-- [ ] AT 10.17a: refuse `lsp` by name until the port of `apps/tools/action_lsp` is taken (ROADMAP.md, phase 11; road_to_action_tools.md, 7.6), as there is no `action_lsp` in `apps/action_tools/` to start
-- [ ] AT 10.17a: the options the port lacks: `--stack-top`, `--` for the end of the options, `-oFILE` and `--opt=FILE`; refuse `--core`, `--cluster` and `--process` by name, as `chan.create()` is refused, until the port has what they ask for
-- [ ] AT 10.17a: the refusals that pair two options, as the Dart's `cli.dart` has them
-- [ ] AT 10.17a: a case in `port_test.py` for each command and each refusal
+- [x] AT 10.17a: a command word in `apps/action_tools/action/action.act`, as the Dart's `commands.dart` has it: `build` (what the port does today), `run` (build, then `psim`), `fetch`, `vendor`, `verify`, `asm`, `lint` and `sim` (start the program beside it), `version`, `help` and `help <command>`, in the Dart's wording
+- [ ] AT 10.17a: `action test` itself, as `tests.dart` and `test_report.dart` have it: a package's `_test.act` functions, and their report. Until it is in, `test` is refused by name, as `lsp` is
+- [x] AT 10.17a: refuse `lsp` by name until the port of `apps/tools/action_lsp` is taken (ROADMAP.md, phase 11; road_to_action_tools.md, 7.6), as there is no `action_lsp` in `apps/action_tools/` to start
+- [x] AT 10.17a: the options the port lacks: `--stack-top`, `--` for the end of the options, `-oFILE` and `--opt=FILE`; refuse `--core`, `--cluster` and `--process` by name, as `chan.create()` is refused, until the port has what they ask for
+- [x] AT 10.17a: the refusals that pair two options, as the Dart's `cli.dart` has them
+- [x] AT 10.17a: a case in `port_test.py` for each command and each refusal
 - [ ] AT 10.17b: the file on `Loc` (`ast.act`), set from the loader's file number and written at the 169 `{line: ..., col: ...}` literals in `parser.act` and the one in `checker.act`; `.debug file N "path"` numbers a file the first time it is used, as `debug_lines.dart` does
 - [ ] AT 10.17b: `.debug function`, `body`, `line`, `again`, `inline`, `open`, `close`, `leave` and `end` behind `--debug`, following `debug_lines.dart`
 - [ ] AT 10.17b: `.debug file`, `type`, `field`, `global` and `kind` after the program, following `debug_vars.dart`
@@ -32,4 +33,6 @@ Give `apps/action_tools/action` the Dart command's subcommands, its debug inform
 - A channel is 256 words deep. `count()` is the words held divided by the message's words. `ready()` asks for room for the whole message on a sending end, and a message on a receiving end.
 - A `select` evaluates its guards once, then polls from its round robin word `g___selnext_N`. `break` leaves the select, and its label is named `L_lbrk_` because that is the name `break` jumps to.
 - The port's `Loc` is a line and a column only, so `.debug file` and the file of a `.debug line` wait on AT 10.17b. The same gap keeps a library's own source apart from the files it imports.
-- Nothing is written for AT 10.17 yet: this list waits on AT-794 and on the user's agreement.
+- AT 10.17a is in and merged (`15ab6a2`), but for `action test`: the five commands that build or start a program (`build`, `run`, `asm`, `lint`, `sim`), the three module ones (`fetch`, `vendor`, `verify`), `version` and `help`, and the options `--stack-top`, `--`, `-oFILE` and `--opt=FILE` all work; `test`, `lsp`, `--core`, `--cluster`, `--process`, `--debug`, `--format` and `--target llvm` are refused by name.
+- The port's parser has no `for (x : array)` over a bare array, so `lib/std/os/os_bare.act` (:59) and every program that imports `lib/std/*` cannot be built by the port. Found in AT 10.17a; not fixed.
+- `Loader.startDir` is `path.dir(inputs[0])`, which is `""` for a bare file name, so packages do not resolve unless the file is named as `./x.act`. Found in AT 10.17a; not fixed.
