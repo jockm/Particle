@@ -15,7 +15,7 @@ Give `apps/action_tools/action` the Dart command's subcommands, its debug inform
 
 ## Tasks
 - [ ] AT 10.17a: a command word in `apps/action_tools/action/action.act`, as the Dart's `commands.dart` has it: `build` (what the port does today), `run` (build, then `psim`), `test` (a package's `_test.act` functions), `fetch`, `vendor`, `verify`, `asm`, `lint` and `sim` (start the program beside it), `version`, `help` and `help <command>`, in the Dart's wording
-- [ ] AT 10.17a: refuse `lsp` by name, as there is no `action_lsp` in `apps/action_tools/`
+- [ ] AT 10.17a: refuse `lsp` by name until the port of `apps/tools/action_lsp` is taken (ROADMAP.md, phase 11; road_to_action_tools.md, 7.6), as there is no `action_lsp` in `apps/action_tools/` to start
 - [ ] AT 10.17a: the options the port lacks: `--stack-top`, `--` for the end of the options, `-oFILE` and `--opt=FILE`; refuse `--core`, `--cluster` and `--process` by name, as `chan.create()` is refused, until the port has what they ask for
 - [ ] AT 10.17a: the refusals that pair two options, as the Dart's `cli.dart` has them
 - [ ] AT 10.17a: a case in `port_test.py` for each command and each refusal
