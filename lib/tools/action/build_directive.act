@@ -1,0 +1,457 @@
+// lib/tools/action/build_directive.act
+// Build directives: which targets and operating systems a file is built for
+// (Road to Action Tools, 7.5; AT 10.17a).
+//
+// A file may start with one line such as
+//
+//   //act:build llvm && macos
+//
+// before its first import or declaration (only comments and blank lines may
+// come before it). The expression uses the names of the targets and the
+// operating systems with `!`, `&&`, `||` and parentheses. A file whose
+// directive is false for the build is left out entirely: it is read only as
+// far as the directive, never parsed or checked. This follows Go's
+// `//go:build`, and apps/tools/action/lib/src/build_directive.dart.
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// The marker that starts a build directive.
+pub const string BuildMark = "//act:build";
+
+/// The expression's parts.
+const u8 BuildName = 1;
+const u8 BuildNot = 2;
+const u8 BuildAnd = 3;
+const u8 BuildOr = 4;
+
+/// Whether `n` is a name a directive can use: the two compilers, and the
+/// operating systems a program of each runs on.
+pub bool buildNameKnown(string n) {
+    return n.equals("particle") || n.equals("llvm") ||
+           n.equals("none") || n.equals("particleman") ||
+           n.equals("macos") || n.equals("linux") || n.equals("windows");
+}
+
+// ---------------------------------------------------------- the expression
+
+/// One part of a build expression: a name, or an operation on others.
+pub type BuildExpr {
+    pub u8 op;
+    pub string name[];
+    pub ref BuildExpr left;
+    pub ref BuildExpr right;
+}
+
+pub void BuildExpr.destroy() {
+    if (this.name.exists()) this.name.destroy();
+    if (this.left.exists()) this.left.destroy();
+    if (this.right.exists()) this.right.destroy();
+}
+
+/// Whether the expression is true for a program of `target` on `osName`.
+pub bool BuildExpr.eval(string target, string osName) {
+    if (this.op == BuildName) {
+        if (!this.name.exists()) return false;
+        if (this.name.equals(target)) return true;
+        return this.name.equals(osName);
+    }
+    if (this.op == BuildNot) {
+        if (!this.left.exists()) return false;
+        return !this.left.eval(target, osName);
+    }
+    bool l = false;
+    if (this.left.exists()) l = this.left.eval(target, osName);
+    if (this.op == BuildAnd) {
+        if (!l) return false;
+        if (!this.right.exists()) return false;
+        return this.right.eval(target, osName);
+    }
+    if (l) return true;
+    if (!this.right.exists()) return false;
+    return this.right.eval(target, osName);
+}
+
+/// Whether the expression is true for any of the builds there are: particle
+/// with none or particleman, and llvm with macos, linux or windows.
+pub bool BuildExpr.anyBuild() {
+    if (this.eval("particle", "none")) return true;
+    if (this.eval("particle", "particleman")) return true;
+    if (this.eval("llvm", "macos")) return true;
+    if (this.eval("llvm", "linux")) return true;
+    if (this.eval("llvm", "windows")) return true;
+    return false;
+}
+
+/// A file's build directive, as written.
+pub type BuildDirective {
+    pub string text[];
+    pub string loc[];           // file:line:column
+    pub u32 line;
+    pub ref BuildExpr expr;
+}
+
+pub void BuildDirective.destroy() {
+    if (this.text.exists()) this.text.destroy();
+    if (this.loc.exists()) this.loc.destroy();
+    if (this.expr.exists()) this.expr.destroy();
+}
+
+/// Whether the file is built for a program of `target` on `osName`.
+pub bool BuildDirective.matches(string target, string osName) {
+    if (!this.expr.exists()) return true;
+    return this.expr.eval(target, osName);
+}
+
+// ------------------------------------------------------------- the reading
+
+/// `loc` and `message` together, in the Diagnostics list.
+Err buildFail(string loc, string message, Diagnostics diag) {
+    string full[] = $"{loc}: {message}";
+    Err e = diag.fail(full);
+    full.destroy();
+    return e;
+}
+
+/// The first place of `text` from `from` to `to` that is not a space, or `to`.
+u32 firstNonSpace(string text, u32 from, u32 to) {
+    u32 i = from;
+    while (i < to) {
+        if (!strings.isSpace(text[i])) return i;
+        i++;
+    }
+    return to;
+}
+
+/// The place after the last that is not a space, from `from` to `to`.
+u32 lastNonSpace(string text, u32 from, u32 to) {
+    u32 at = to;
+    while (at > from) {
+        if (!strings.isSpace(text[at - 1])) return at;
+        at--;
+    }
+    return from;
+}
+
+/// Reads the build directive of a file with `content`, named `fname`. The
+/// directive it answers is empty when the file has none: its `line` is 0, and
+/// it matches every build. It answers a compile error when the directive is
+/// misplaced, repeated, malformed, names something unknown or can never be
+/// true.
+pub (BuildDirective, Err) readBuildDirective(string content, string fname, Diagnostics diag) {
+    BuildDirective found = BuildDirective.create();
+    bool inHeader = true;
+    bool inBlock = false;
+    u32 from = 0;
+    u32 lineNo = 0;
+    bool more = true;
+    while (more) {
+        u32 to = from;
+        while (to < content.len && content[to] != '\n') to++;
+        u32 end = to;
+        if (end > from && content[end - 1] == '\r') end--;
+        lineNo++;
+        u32 a = firstNonSpace(content, from, end);
+        u32 b = lastNonSpace(content, a, end);
+        // The line as it is written, without the spaces around it
+        string t[] = strings.copy(content, a, b);
+        string here[] = $"{fname}:{lineNo}:{a - from + 1}";
+        bool isDirective = t.equals(BuildMark) || strings.startsWith(t, "//act:build ");
+        if (inHeader) {
+            if (inBlock) {
+                s32 close = strings.indexOf(t, "*/");
+                if (close >= 0) {
+                    inBlock = false;
+                    if (firstNonSpace(t, u32(close) + 2, t.len) < t.len) inHeader = false;
+                }
+            } else if (isDirective) {
+                if (found.line != 0) {
+                    string msg[] = $"only one {BuildMark} line is allowed; the first is on line {found.line}";
+                    Err re = buildFail(here, msg, diag);
+                    msg.destroy();
+                    t.destroy();
+                    here.destroy();
+                    return (found, re);
+                }
+                u32 t2a = firstNonSpace(t, BuildMark.len, t.len);
+                u32 t2b = lastNonSpace(t, t2a, t.len);
+                string text[] = strings.copy(t, t2a, t2b);
+                (BuildExpr ex, Err pe) = parseBuildExpr(text, here, diag);
+                if (pe.failed()) {
+                    if (ex.exists()) ex.destroy();
+                    text.destroy();
+                    t.destroy();
+                    here.destroy();
+                    return (found, pe);
+                }
+                found.text = text;
+                found.loc = strings.copy(here, 0, here.len);
+                found.line = lineNo;
+                found.expr = ex;
+            } else if (t.len != 0 && !strings.startsWith(t, "//")) {
+                if (strings.startsWith(t, "/*")) {
+                    s32 close = strings.indexOf(t, "*/");
+                    if (close < 0) {
+                        inBlock = true;
+                    } else if (firstNonSpace(t, u32(close) + 2, t.len) < t.len) {
+                        inHeader = false;
+                    }
+                } else {
+                    inHeader = false;
+                }
+            }
+        }
+        if (isDirective && !inHeader) {
+            string msg[] = $"{BuildMark} must come before the first import or declaration, with only comments and blank lines above it";
+            Err me = buildFail(here, msg, diag);
+            msg.destroy();
+            t.destroy();
+            here.destroy();
+            return (found, me);
+        }
+        t.destroy();
+        here.destroy();
+        if (to >= content.len) more = false;
+        from = to + 1;
+    }
+    return (found, Err.none);
+}
+
+// ---------------------------------------------------- the expression's text
+
+/// The parts of an expression: `&&`, `||`, `!`, `(` and `)`, and names.
+type BuildWords {
+    ref string items[];
+    u32 count;
+}
+
+void BuildWords.init() {
+    this.items = string.createArray(8);
+    this.count = 0;
+}
+
+void BuildWords.destroy() {
+    if (this.items.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.items[i].exists()) this.items[i].destroy();
+        }
+        this.items.destroyArray();
+    }
+    this.count = 0;
+}
+
+void BuildWords.add(string w) {
+    if (this.count == this.items.len) this.items.resize(this.items.len * 2);
+    this.items[this.count] = strings.copy(w, 0, w.len);
+    this.count++;
+}
+
+bool isNameStart(u8 c) { return strings.isLetter(c) || c == '_'; }
+bool isNameChar(u8 c) { return strings.isLetter(c) || strings.isDigit(c) || c == '_'; }
+
+/// The parts of `text`, or a compile error for a character that can't be in
+/// one.
+Err splitBuildText(string text, BuildWords words, string loc, Diagnostics diag) {
+    u32 pos = 0;
+    while (pos < text.len) {
+        if (strings.isSpace(text[pos])) {
+            pos++;
+            continue;
+        }
+        u8 c = text[pos];
+        if (c == '&' && pos + 1 < text.len && text[pos + 1] == '&') {
+            words.add("&&");
+            pos += 2;
+            continue;
+        }
+        if (c == '|' && pos + 1 < text.len && text[pos + 1] == '|') {
+            words.add("||");
+            pos += 2;
+            continue;
+        }
+        if (c == '!') {
+            words.add("!");
+            pos++;
+            continue;
+        }
+        if (c == '(') {
+            words.add("(");
+            pos++;
+            continue;
+        }
+        if (c == ')') {
+            words.add(")");
+            pos++;
+            continue;
+        }
+        if (isNameStart(c)) {
+            u32 at = pos;
+            while (at < text.len && isNameChar(text[at])) at++;
+            string w[] = strings.copy(text, pos, at);
+            words.add(w);
+            w.destroy();
+            pos = at;
+            continue;
+        }
+        string bad[] = strings.copy(text, pos, pos + 1);
+        string msg[] = $"{BuildMark}: unexpected '{bad}' in '{text}'";
+        bad.destroy();
+        Err e = buildFail(loc, msg, diag);
+        msg.destroy();
+        return e;
+    }
+    return Err.none;
+}
+
+// ---------------------------------------------------- the expression's tree
+
+/// Reads the parts of `words` from `at`, and builds their tree.
+type BuildParser {
+    ref BuildWords words;
+    u32 at;
+    string text[];
+    string loc[];
+    ref Diagnostics diag;
+}
+
+/// The names, in the message of a name that is not known.
+const string NotNames = "particle, llvm, none, particleman, macos, linux and windows";
+
+void BuildParser.start(BuildWords words, string text, string loc, Diagnostics diag) {
+    this.words = words;
+    this.at = 0;
+    this.text = text;
+    this.loc = loc;
+    this.diag = diag;
+}
+
+Err BuildParser.fail(string what) {
+    string msg[] = $"{BuildMark}: {what} in '{this.text}'";
+    Err e = buildFail(this.loc, msg, this.diag);
+    msg.destroy();
+    return e;
+}
+
+/// `||`, which binds loosest.
+(BuildExpr, Err) BuildParser.orExpr() {
+    (BuildExpr left, Err le) = this.andExpr();
+    if (le.failed()) return (left, le);
+    while (this.at < this.words.count && this.words.items[this.at].exists() &&
+           this.words.items[this.at].equals("||")) {
+        this.at++;
+        (BuildExpr right, Err re) = this.andExpr();
+        if (re.failed()) {
+            if (right.exists()) right.destroy();
+            return (left, re);
+        }
+        left = BuildExpr.create(op: BuildOr, left: left, right: right);
+    }
+    return (left, Err.none);
+}
+
+/// `&&`, which binds tighter than `||`.
+(BuildExpr, Err) BuildParser.andExpr() {
+    (BuildExpr left, Err le) = this.primary();
+    if (le.failed()) return (left, le);
+    while (this.at < this.words.count && this.words.items[this.at].exists() &&
+           this.words.items[this.at].equals("&&")) {
+        this.at++;
+        (BuildExpr right, Err re) = this.primary();
+        if (re.failed()) {
+            if (right.exists()) right.destroy();
+            return (left, re);
+        }
+        left = BuildExpr.create(op: BuildAnd, left: left, right: right);
+    }
+    return (left, Err.none);
+}
+
+/// A name, a `!` with what it applies to, or brackets.
+(BuildExpr, Err) BuildParser.primary() {
+    if (this.at >= this.words.count) {
+        return (BuildExpr.create(), this.fail("the expression ends too soon"));
+    }
+    string w[] = this.words.items[this.at];
+    if (!w.exists()) return (BuildExpr.create(), this.fail("the expression ends too soon"));
+    this.at++;
+    if (w.equals("!")) {
+        (BuildExpr inner, Err ie) = this.primary();
+        if (ie.failed()) return (inner, ie);
+        return (BuildExpr.create(op: BuildNot, left: inner), Err.none);
+    }
+    if (w.equals("(")) {
+        (BuildExpr inner, Err ie) = this.orExpr();
+        if (ie.failed()) return (inner, ie);
+        if (this.at >= this.words.count || !this.words.items[this.at].exists() ||
+            !this.words.items[this.at].equals(")")) {
+            return (inner, this.fail("a '(' is not closed"));
+        }
+        this.at++;
+        return (inner, Err.none);
+    }
+    if (w.equals(")") || w.equals("&&") || w.equals("||")) {
+        string msg[] = $"unexpected '{w}'";
+        Err e = this.fail(msg);
+        msg.destroy();
+        return (BuildExpr.create(), e);
+    }
+    if (!buildNameKnown(w)) {
+        string msg[] = $"unknown name '{w}'; the names are {NotNames}";
+        Err e = this.fail(msg);
+        msg.destroy();
+        return (BuildExpr.create(), e);
+    }
+    // The name is the tree's own, not the token's, which is freed with the
+    // rest of the tokens
+    string mine[] = strings.copy(w, 0, w.len);
+    return (BuildExpr.create(op: BuildName, name: mine), Err.none);
+}
+
+/// The tree of an expression's text, or a compile error saying what is wrong
+/// with it. The tree is empty when the error is failed; the caller destroys
+/// it either way.
+pub (BuildExpr, Err) parseBuildExpr(string text, string loc, Diagnostics diag) {
+    BuildWords words;
+    words.init();
+    Err se = splitBuildText(text, words, loc, diag);
+    if (se.failed()) {
+        words.destroy();
+        return (BuildExpr.create(), se);
+    }
+    if (words.count == 0) {
+        string msg[] = $"needs an expression, such as '{BuildMark} llvm' or '{BuildMark} particle'";
+        Err e = buildFail(loc, msg, diag);
+        msg.destroy();
+        words.destroy();
+        return (BuildExpr.create(), e);
+    }
+    BuildParser p;
+    p.start(words, text, loc, diag);
+    (BuildExpr tree, Err pe) = p.orExpr();
+    if (pe.failed()) {
+        words.destroy();
+        return (tree, pe);
+    }
+    if (p.at < p.words.count) {
+        string rest[] = p.words.items[p.at];
+        Err e = Err.none;
+        if (!rest.exists()) {
+            e = p.fail("the expression has more after it than it uses");
+        } else {
+            string msg[] = $"unexpected '{rest}'";
+            e = p.fail(msg);
+            msg.destroy();
+        }
+        words.destroy();
+        return (tree, e);
+    }
+    words.destroy();
+    if (!tree.anyBuild()) {
+        string msg[] = $"{BuildMark} {p.text} can never be true: the builds are particle with none, and llvm with macos or linux";
+        Err e = buildFail(p.loc, msg, p.diag);
+        msg.destroy();
+        return (tree, e);
+    }
+    return (tree, Err.none);
+}

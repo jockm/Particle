@@ -15,7 +15,7 @@ Give `apps/action_tools/action` the Dart command's subcommands, its debug inform
 
 ## Tasks
 - [x] AT 10.17a: a command word in `apps/action_tools/action/action.act`, as the Dart's `commands.dart` has it: `build` (what the port does today), `run` (build, then `psim`), `fetch`, `vendor`, `verify`, `asm`, `lint` and `sim` (start the program beside it), `version`, `help` and `help <command>`, in the Dart's wording
-- [ ] AT 10.17a: `action test` itself, as `tests.dart` and `test_report.dart` have it: a package's `_test.act` functions, and their report. Until it is in, `test` is refused by name, as `lsp` is
+- [x] AT 10.17a: `action test` itself, as `tests.dart` and `test_report.dart` have it: a package's `_test.act` functions, and their report
 - [x] AT 10.17a: refuse `lsp` by name until the port of `apps/tools/action_lsp` is taken (ROADMAP.md, phase 11; road_to_action_tools.md, 7.6), as there is no `action_lsp` in `apps/action_tools/` to start
 - [x] AT 10.17a: the options the port lacks: `--stack-top`, `--` for the end of the options, `-oFILE` and `--opt=FILE`; refuse `--core`, `--cluster` and `--process` by name, as `chan.create()` is refused, until the port has what they ask for
 - [x] AT 10.17a: the refusals that pair two options, as the Dart's `cli.dart` has them
@@ -34,5 +34,7 @@ Give `apps/action_tools/action` the Dart command's subcommands, its debug inform
 - A `select` evaluates its guards once, then polls from its round robin word `g___selnext_N`. `break` leaves the select, and its label is named `L_lbrk_` because that is the name `break` jumps to.
 - The port's `Loc` is a line and a column only, so `.debug file` and the file of a `.debug line` wait on AT 10.17b. The same gap keeps a library's own source apart from the files it imports.
 - AT 10.17a is in and merged (`15ab6a2`), but for `action test`: the five commands that build or start a program (`build`, `run`, `asm`, `lint`, `sim`), the three module ones (`fetch`, `vendor`, `verify`), `version` and `help`, and the options `--stack-top`, `--`, `-oFILE` and `--opt=FILE` all work; `test`, `lsp`, `--core`, `--cluster`, `--process`, `--debug`, `--format` and `--target llvm` are refused by name.
+- AT 10.17a's `action test` is in, and `./runtest test-port-action` passes: the command, its options and help, the folders and `FOLDER/...`, the tests read from the `_test.act` files, the program that runs them (a loader overlay, `action_test_main.act`), psim, and the report. No package's tests can be built yet: three features the port lacks are in the way (AT-795).
 - The port's parser has no `for (x : array)` over a bare array, so `lib/std/os/os_bare.act` (:59) and every program that imports `lib/std/*` cannot be built by the port. Found in AT 10.17a; not fixed.
+- The port's parser has no `type X = [T = u32] List;` (`lib/std/collections/lists_test.act`:11), and its checker has no overloads by parameter type (`lib/std/testing/testing.act`:32 on: `T.equal` has eight versions). Found in AT 10.17a; not fixed. AT-795 asks which comes first.
 - `Loader.startDir` is `path.dir(inputs[0])`, which is `""` for a bare file name, so packages do not resolve unless the file is named as `./x.act`. Found in AT 10.17a; not fixed.

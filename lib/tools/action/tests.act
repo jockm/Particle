@@ -1,0 +1,521 @@
+// lib/tools/action/tests.act
+// The tests of a package: `action test` (AT-720; road_to_action_tools.md, 8.2)
+//
+// A test is a function `void testName(testing.T t)` in a file ending
+// `_test.act`, in the package it tests. A normal build leaves those files
+// out. `action test` builds a program of the package with its tests, and a
+// `main` that it writes itself.
+//
+// A failure is shown with its file and line. Action has no way for a function
+// to know who calls it, so the calls in the test files are changed before they
+// are parsed: `t.expect(...)` becomes `t.expectAt(17, ...)`, where 17 stands
+// for the place of the call (lib/std/testing/testing.act).
+//
+// This follows apps/tools/action/lib/src/tests.dart.
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+
+/// What a test file's name ends with.
+pub const string TestSuffix = "_test.act";
+
+/// The package with the tests' `T`, in the module of the compiler itself.
+pub const string TestingPackage = "github.com/jockm/Particle/lib/std/testing";
+
+/// The program's own file, which isn't on the disk, in the package's folder.
+pub const string TestMainFile = "action_test_main.act";
+
+/// What the `main` of the package under test is called, when it has one.
+pub const string OtherMain = "mainOfTheProgram";
+
+/// Whether `name` is the name of a test: `test`, or `test` and a word that
+/// starts with a capital letter, a digit or `_`.
+pub bool isTestName(string name) {
+    if (!strings.startsWith(name, "test")) return false;
+    if (name.len == 4) return true;
+    u8 c = name[4];
+    return (c >= 'A' && c <= 'Z') || strings.isDigit(c) || c == '_';
+}
+
+/// Whether `name` is one of the `T`'s methods that gets a place.
+bool isPlaced(string name) {
+    return name.equals("expect") || name.equals("equal") || name.equals("fail") ||
+           name.equals("log") || name.equals("stop") || name.equals("golden");
+}
+
+// -------------------------------------------------------------- the tokens
+
+/// The value of token `i`, which is "" when there is none.
+string[] tokAt(TokenList toks, u32 i) {
+    if (!toks.items.exists() || i >= toks.count) return strings.copy("", 0, 0);
+    if (!toks.items[i].val.exists()) return strings.copy("", 0, 0);
+    return strings.copy(toks.items[i].val, 0, toks.items[i].val.len);
+}
+
+/// Whether token `i` is `text`.
+bool tokIs(TokenList toks, u32 i, string text) {
+    if (!toks.items.exists() || i >= toks.count) return false;
+    if (!toks.items[i].val.exists()) return false;
+    return toks.items[i].val.equals(text);
+}
+
+/// Whether token `i` is the identifier `name`.
+bool tokIsName(TokenList toks, u32 i, string name) {
+    if (!toks.items.exists() || i >= toks.count) return false;
+    if (toks.items[i].kind != IDENT) return false;
+    if (!toks.items[i].val.exists()) return false;
+    return toks.items[i].val.equals(name);
+}
+
+/// Adds token `i` to `out`, as it is.
+void tokCopy(TokenList toks, u32 i, TokenList out) {
+    if (toks.items[i].val.exists()) tokCopyAs(toks, i, toks.items[i].val, out);
+    else tokCopyAs(toks, i, "", out);
+}
+
+/// Adds token `i` to `out` with the value `val`.
+void tokCopyAs(TokenList toks, u32 i, string val, TokenList out) {
+    out.add(toks.items[i].kind, val, toks.items[i].lineno, toks.items[i].col,
+            toks.items[i].fname);
+}
+
+/// Adds every token of `toks` to `out`.
+void copyTokens(TokenList toks, TokenList out) {
+    for (u32 i : 0..toks.count) tokCopy(toks, i, out);
+}
+
+/// The place of the `)` that closes the `(` at `open`, or `toks.count`.
+u32 closingParen(TokenList toks, u32 open) {
+    s32 depth = 0;
+    for (u32 i : open..toks.count) {
+        if (toks.items[i].kind != PUNCT) continue;
+        if (tokIs(toks, i, "(")) depth++;
+        if (tokIs(toks, i, ")")) {
+            depth--;
+            if (depth == 0) return i;
+        }
+    }
+    return toks.count;
+}
+
+// --------------------------------------------------------------- one build
+
+/// One build of the tests of the package in `folder`.
+pub type TestBuild {
+    /// The package's folder, as the loader gives it.
+    pub string folder[];
+    /// Whether calls get their place. Without it, a mistake in a test is
+    /// reported as the test is written.
+    pub bool withPlaces;
+    pub ref Diagnostics diag;
+    /// The tests, in the order they were found, and where each one is.
+    pub ref string names[];
+    pub ref string locs[];
+    pub u32 count;
+    /// `file:line` of each place, from place 1.
+    pub ref string places[];
+    pub u32 placeCount;
+    /// The files whose tests were found, so that a file read twice has them
+    /// recorded once.
+    ref string files[];
+    u32 fileCount;
+}
+
+pub void TestBuild.init(string folder, bool withPlaces, Diagnostics diag) {
+    this.folder = strings.copy(folder, 0, folder.len);
+    this.withPlaces = withPlaces;
+    this.diag = diag;
+    this.names = string.createArray(8);
+    this.locs = string.createArray(8);
+    this.count = 0;
+    this.places = string.createArray(8);
+    this.placeCount = 0;
+    this.files = string.createArray(8);
+    this.fileCount = 0;
+}
+
+/// The tests and places this build found: forgotten, so that the files can be
+/// read again. The folder, the places and the diagnostics stay.
+pub void TestBuild.clear() {
+    if (this.names.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.names[i].exists()) this.names[i].destroy();
+            if (this.locs[i].exists()) this.locs[i].destroy();
+        }
+    }
+    if (this.places.exists()) {
+        for (u32 i : 0..this.placeCount) {
+            if (this.places[i].exists()) this.places[i].destroy();
+        }
+    }
+    if (this.files.exists()) {
+        for (u32 i : 0..this.fileCount) {
+            if (this.files[i].exists()) this.files[i].destroy();
+        }
+    }
+    this.count = 0;
+    this.placeCount = 0;
+    this.fileCount = 0;
+}
+
+pub void TestBuild.destroy() {
+    if (this.folder.exists()) this.folder.destroy();
+    if (this.names.exists()) {
+        for (u32 i : 0..this.count) {
+            if (this.names[i].exists()) this.names[i].destroy();
+            if (this.locs[i].exists()) this.locs[i].destroy();
+        }
+        this.names.destroyArray();
+    }
+    if (this.locs.exists()) this.locs.destroyArray();
+    if (this.places.exists()) {
+        for (u32 i : 0..this.placeCount) {
+            if (this.places[i].exists()) this.places[i].destroy();
+        }
+        this.places.destroyArray();
+    }
+    if (this.files.exists()) {
+        for (u32 i : 0..this.fileCount) {
+            if (this.files[i].exists()) this.files[i].destroy();
+        }
+        this.files.destroyArray();
+    }
+    this.count = 0;
+    this.placeCount = 0;
+    this.fileCount = 0;
+}
+
+/// `file:line` of place `n`, and whether it is known: 0, and a place not
+/// known, have none.
+pub (string[], bool) TestBuild.place(u32 n) {
+    if (n == 0 || n > this.placeCount) return (strings.copy("", 0, 0), false);
+    string loc[] = strings.copy(this.places[n - 1], 0, this.places[n - 1].len);
+    return (loc, true);
+}
+
+/// The number of the place of a call at the location `loc`, which is given the
+/// next number when it is a new one.
+u32 TestBuild.placeOf(string loc) {
+    for (u32 i : 0..this.placeCount) {
+        if (this.places[i].exists() && this.places[i].equals(loc)) return i + 1;
+    }
+    if (this.placeCount == this.places.len) this.places.resize(this.places.len * 2);
+    this.places[this.placeCount] = strings.copy(loc, 0, loc.len);
+    this.placeCount++;
+    return this.placeCount;
+}
+
+/// Adds a test's name and location, or the error for one that is there
+/// already.
+Err TestBuild.addTest(string name, string loc) {
+    for (u32 i : 0..this.count) {
+        if (this.names[i].exists() && this.names[i].equals(name)) {
+            string msg[] = $"{loc}: there is a test '{name}' already, at {this.locs[i]}";
+            return this.diag.fail(msg);
+        }
+    }
+    if (this.count == this.names.len) {
+        this.names.resize(this.names.len * 2);
+        this.locs.resize(this.locs.len * 2);
+    }
+    this.names[this.count] = strings.copy(name, 0, name.len);
+    this.locs[this.count] = strings.copy(loc, 0, loc.len);
+    this.count++;
+    return Err.none;
+}
+
+/// Whether this is the first time the file at `p` is read: its tests are
+/// recorded then, and not again.
+bool TestBuild.markRead(string p) {
+    for (u32 i : 0..this.fileCount) {
+        if (this.files[i].exists() && this.files[i].equals(p)) return false;
+    }
+    if (this.fileCount == this.files.len) this.files.resize(this.files.len * 2);
+    this.files[this.fileCount] = strings.copy(p, 0, p.len);
+    this.fileCount++;
+    return true;
+}
+
+/// Finds the tests of the file at `p`.
+pub Err TestBuild.read(string p) {
+    (string src[], Err re) = io.readText(p);
+    if (re.failed() || !src.exists()) {
+        if (src.exists()) src.destroy();
+        string msg[] = $"{p}: cannot be read";
+        return this.diag.fail(msg);
+    }
+    TokenList toks;
+    Err te = tokenize(src, p, toks, this.diag);
+    src.destroy();
+    if (te.failed()) {
+        toks.destroy();
+        return te;
+    }
+    TokenList out;
+    Err ce = this.changeTests(p, toks, out);
+    toks.destroy();
+    out.destroy();
+    return ce;
+}
+
+/// The tokens of the file `p` of the program, changed where it is one of this
+/// package's.
+pub Err TestBuild.change(string p, TokenList toks, TokenList out) {
+    string dir[] = path.dir(p);
+    bool here = dir.exists() && dir.equals(this.folder);
+    dir.destroy();
+    string base[] = path.base(p);
+    bool mainFile = base.exists() && base.equals(TestMainFile);
+    bool isTest = base.exists() && strings.endsWith(base, TestSuffix);
+    base.destroy();
+    if (!here || mainFile) {
+        copyTokens(toks, out);
+        return Err.none;
+    }
+    if (isTest) return this.changeTests(p, toks, out);
+    return this.changeMain(toks, out);
+}
+
+/// A `main` in the package is not the program's: the tests have their own.
+Err TestBuild.changeMain(TokenList toks, TokenList out) {
+    if (!tokIs(toks, 0, "package") || !tokIsName(toks, 1, "main")) {
+        copyTokens(toks, out);
+        return Err.none;
+    }
+    s32 depth = 0;
+    for (u32 i : 0..toks.count) {
+        if (tokIs(toks, i, "{")) depth++;
+        if (tokIs(toks, i, "}")) depth--;
+        if (depth == 0 && tokIsName(toks, i, "main") && tokIs(toks, i + 1, "(")) {
+            tokCopyAs(toks, i, OtherMain, out);
+            continue;
+        }
+        tokCopy(toks, i, out);
+    }
+    return Err.none;
+}
+
+/// The alias the file gives the testing package, or "" when it has none.
+string[] testingAlias(TokenList toks) {
+    string alias[] = strings.copy("", 0, 0);
+    for (u32 i : 0..toks.count) {
+        if (!tokIs(toks, i, "import")) continue;
+        if (i + 1 >= toks.count || toks.items[i + 1].kind != STRING) continue;
+        if (!toks.items[i + 1].val.exists() || toks.items[i + 1].val.len < 2) continue;
+        string ipath[] = strings.copy(toks.items[i + 1].val, 1, toks.items[i + 1].val.len - 1);
+        bool mine = ipath.exists() && ipath.equals(TestingPackage);
+        ipath.destroy();
+        if (!mine) continue;
+        alias.destroy();
+        alias = strings.copy("testing", 0, 7);
+        if (tokIs(toks, i + 2, "as") && i + 3 < toks.count &&
+            toks.items[i + 3].kind == IDENT && toks.items[i + 3].val.exists()) {
+            alias.destroy();
+            alias = strings.copy(toks.items[i + 3].val, 0, toks.items[i + 3].val.len);
+        }
+    }
+    return alias;
+}
+
+/// Whether token `i` starts `testing.T name`: the package's name at `i`.
+bool isTOf(TokenList toks, u32 i, string alias) {
+    if (alias.len == 0) return false;
+    if (!tokIsName(toks, i, alias)) return false;
+    return tokIs(toks, i + 1, ".") && tokIsName(toks, i + 2, "T");
+}
+
+/// Whether `pub` goes before token `j`, which is the `void` of a test.
+bool testStartsAt(TokenList toks, u32 j) {
+    if (!tokIs(toks, j, "void")) return false;
+    if (!tokIs(toks, j + 2, "(")) return false;
+    if (toks.items[j + 1].kind != IDENT) return false;
+    if (tokIs(toks, j - 1, "pub")) return false;
+    string name[] = tokAt(toks, j + 1);
+    bool test = isTestName(name);
+    name.destroy();
+    return test;
+}
+
+/// The calls in a test file, each with the place of its call.
+Err TestBuild.changeTests(string p, TokenList toks, TokenList out) {
+    bool first = this.markRead(p);
+    string alias[] = testingAlias(toks);
+    defer alias.destroy();
+
+    // The variables that are a T: `testing.T name`
+    ref string ts[] = string.createArray(8);
+    u32 tsCount = 0;
+    defer {
+        for (u32 i : 0..tsCount) {
+            if (ts[i].exists()) ts[i].destroy();
+        }
+        ts.destroyArray();
+    }
+    for (u32 i : 0..toks.count) {
+        if (!isTOf(toks, i, alias)) continue;
+        string name[] = tokAt(toks, i + 3);
+        if (tsCount == ts.len) ts.resize(ts.len * 2);
+        ts[tsCount] = name;
+        tsCount++;
+    }
+
+    // The `;`s that a `t.stop(...)` ends a test with, and the place of each
+    u32 stopAt[256];
+    u32 stopCall[256];
+    u32 stopCount = 0;
+
+    s32 depth = 0;
+    bool inTest = false;
+    string function[] = strings.copy("", 0, 0);
+    defer function.destroy();
+    u32 i = 0;
+    while (i < toks.count) {
+        if (tokIs(toks, i, "{")) depth++;
+        if (tokIs(toks, i, "}")) depth--;
+        if (depth == 0 && toks.items[i].kind == IDENT && tokIs(toks, i + 1, "(")) {
+            function.destroy();
+            function = tokAt(toks, i);
+            inTest = isTestName(function);
+            if (inTest) {
+                if (tokIs(toks, i - 1, ".")) {
+                    inTest = false;
+                } else {
+                    bool fixed = i > 0 && tokIs(toks, i - 1, "void") && isTOf(toks, i + 2, alias) &&
+                                 tokIs(toks, i + 6, ")");
+                    if (!fixed) {
+                        string where[] = $"{toks.items[i].fname}:{toks.items[i].lineno}:{toks.items[i].col}";
+                        Err e = Err.none;
+                        if (alias.len == 0) {
+                            string msg[] = $"{where}: '{function}' starts with 'test', so it must be a test: 'void {function}(testing.T t)', with import \"{TestingPackage}\";";
+                            e = this.diag.fail(msg);
+                            msg.destroy();
+                        } else {
+                            string msg[] = $"{where}: '{function}' starts with 'test', so it must be a test: 'void {function}(testing.T t)'";
+                            e = this.diag.fail(msg);
+                            msg.destroy();
+                        }
+                        where.destroy();
+                        return e;
+                    }
+                    string loc[] = $"{toks.items[i].fname}:{toks.items[i].lineno}";
+                    Err ae = Err.none;
+                    if (first) ae = this.addTest(function, loc);
+                    loc.destroy();
+                    if (ae.failed()) return ae;
+                }
+            }
+        }
+
+        // `t.expect(...)` becomes `t.expectAt(PLACE, ...)`
+        bool placed = false;
+        string method[] = tokAt(toks, i + 2);
+        if (toks.items[i].kind == IDENT && isPlaced(method) &&
+            tokIs(toks, i + 1, ".") && tokIs(toks, i + 3, "(") && !tokIs(toks, i - 1, ".")) {
+            for (u32 j : 0..tsCount) {
+                if (ts[j].exists() && ts[j].equals(toks.items[i].val)) {
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        if (placed) {
+            if (method.equals("stop")) {
+                u32 end = closingParen(toks, i + 3);
+                if (!inTest) {
+                    string where[] = $"{toks.items[i].fname}:{toks.items[i].lineno}:{toks.items[i].col}";
+                    string msg[] = $"{where}: '{toks.items[i].val}.stop' ends the test, so it is only for the test function itself, not for '{function}': use '{toks.items[i].val}.fail', and return";
+                    Err e = this.diag.fail(msg);
+                    msg.destroy();
+                    where.destroy();
+                    method.destroy();
+                    return e;
+                }
+                if (!tokIs(toks, end + 1, ";")) {
+                    string where[] = $"{toks.items[i].fname}:{toks.items[i].lineno}:{toks.items[i].col}";
+                    string msg[] = $"{where}: '{toks.items[i].val}.stop(...)' is a statement of its own";
+                    Err e = this.diag.fail(msg);
+                    msg.destroy();
+                    where.destroy();
+                    method.destroy();
+                    return e;
+                }
+                if (stopCount == 256) {
+                    string where[] = $"{toks.items[i].fname}:{toks.items[i].lineno}:{toks.items[i].col}";
+                    string msg[] = $"{where}: more than 256 't.stop(...)' calls in one file";
+                    Err e = this.diag.fail(msg);
+                    msg.destroy();
+                    where.destroy();
+                    method.destroy();
+                    return e;
+                }
+                stopAt[stopCount] = end + 1;
+                stopCall[stopCount] = i;
+                stopCount++;
+                tokCopyAs(toks, i, "{", out);
+            }
+            string where[] = $"{toks.items[i].fname}:{toks.items[i].lineno}";
+            u32 place = this.placeOf(where);
+            where.destroy();
+            tokCopy(toks, i, out);
+            tokCopyAs(toks, i + 1, ".", out);
+            if (this.withPlaces) {
+                strings.Builder at;
+                at.put(method);
+                at.put("At");
+                string atName[] = at.take();
+                at.destroy();
+                tokCopyAs(toks, i + 2, atName, out);
+                atName.destroy();
+                tokCopyAs(toks, i + 3, "(", out);
+                string digits[] = $"{place}";
+                out.add(INT, digits, toks.items[i + 2].lineno, toks.items[i + 2].col,
+                        toks.items[i + 2].fname);
+                digits.destroy();
+                if (!tokIs(toks, i + 4, ")")) tokCopyAs(toks, i + 2, ",", out);
+            } else {
+                tokCopy(toks, i + 2, out);
+                tokCopy(toks, i + 3, out);
+            }
+            method.destroy();
+            i += 4;
+            continue;
+        }
+        method.destroy();
+
+        if (testStartsAt(toks, i)) {
+            out.add(KEYWORD, "pub", toks.items[i].lineno, toks.items[i].col, toks.items[i].fname);
+        }
+        tokCopy(toks, i, out);
+        for (u32 k : 0..stopCount) {
+            if (stopAt[k] != i) continue;
+            u32 at = stopCall[k];
+            out.add(KEYWORD, "return", toks.items[at].lineno, toks.items[at].col, toks.items[at].fname);
+            out.add(PUNCT, ";", toks.items[at].lineno, toks.items[at].col, toks.items[at].fname);
+            out.add(PUNCT, "}", toks.items[at].lineno, toks.items[at].col, toks.items[at].fname);
+        }
+        i++;
+    }
+    return Err.none;
+}
+
+/// The text of the program that runs the tests of the package `importPath`.
+pub string[] TestBuild.mainText(string importPath) {
+    strings.Builder text;
+    text.put("package main;\n\n// Written by action test.\n\nimport \"");
+    text.put(importPath);
+    text.put("\" as tested;\nimport \"");
+    text.put(TestingPackage);
+    text.put("\";\n\nvoid main() {\n    testing.T t;\n");
+    for (u32 i : 0..this.count) {
+        text.put("    t.begin(\"");
+        text.put(this.names[i]);
+        text.put("\");\n    tested.");
+        text.put(this.names[i]);
+        text.put("(t);\n    t.end();\n");
+    }
+    text.put("    testing.finish();\n}\n");
+    return text.take();
+}

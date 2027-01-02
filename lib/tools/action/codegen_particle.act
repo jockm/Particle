@@ -2027,6 +2027,19 @@ Err CodeGen.genExpr(Expr e) {
                     this.emit("TRAP    0");
                     return Err.none;
                 }
+                if (id.name.exists() && id.name.equals("writeFifo")) {
+                    // The word to a hardware FIFO: the channel a number written
+                    // out, in R14, and the value in R1 (as the Dart compiler
+                    // makes it). The testing package's output is written so.
+                    IntLitExpr ch = c.args.get(0).as(IntLitExpr);
+                    Err ve = this.genExpr(c.args.get(1));
+                    if (ve.failed()) return ve;
+                    string il[] = $"LD      R14, {ch.raw}";
+                    this.emit(il);
+                    il.destroy();
+                    this.emit("FIFO.W  R1, R14                              ; The word, to the channel");
+                    return Err.none;
+                }
                 Err cae = this.emitArgs(c.args, this.callWideArgs(c));
                 if (cae.failed()) return cae;
                 this.emitPopArgs(c.args, 0, this.callWideArgs(c));
