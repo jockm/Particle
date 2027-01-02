@@ -895,8 +895,23 @@ def main():
     ok &= cli_case("cli_help_run", ["help", "run"], act_bin, cli_dir, 0, ["--max-cycles N"])
     ok &= cli_case("cli_no_command", ["frobnicate"], act_bin, cli_dir, 2,
                    ["there is no command 'frobnicate' (see action help)"])
-    ok &= cli_case("cli_test_refused", ["test"], act_bin, cli_dir, 2,
-                   ["'test' is not in the port yet"])
+    ok &= cli_case("cli_test_help", ["test", "-h"], act_bin, cli_dir, 0,
+                   ["usage: action test [options] [folders]",
+                    "--stack-top ADDR      where the stack starts (default 0x00100000"])
+    ok &= cli_case("cli_test_no_tests", ["test"], act_bin, cli_dir, 1,
+                   ["there are no tests in '.': no file ends _test.act"])
+    ok &= cli_case("cli_test_no_folder", ["test", "nope"], act_bin, cli_dir, 2,
+                   ["there is no folder 'nope': action test takes folders"])
+    # m_test.act has no test in it, so the package has none for particle
+    ok &= cli_case("cli_test_no_particle_tests", ["test", "proj/sub"], act_bin, cli_dir, 1,
+                   ["there are no tests for particle in 'proj/sub'"])
+    # ... is every folder with tests in it and below it
+    ok &= cli_case("cli_test_walk", ["test", "..."], act_bin, cli_dir, 1,
+                   ["there are no tests for particle in 'proj/sub'"])
+    ok &= cli_case("cli_test_output", ["test", "--output", "x"], act_bin, cli_dir, 2,
+                   ["argument --output: it is not for 'action test'"])
+    ok &= cli_case("cli_test_exec", ["test", "--exec", "x"], act_bin, cli_dir, 2,
+                   ["the port has no --exec yet"])
     ok &= cli_case("cli_lsp_refused", ["lsp"], act_bin, cli_dir, 2,
                    ["'lsp' is not in the port yet"])
     ok &= cli_case("cli_plain_help", ["-h"], act_bin, cli_dir, 0,

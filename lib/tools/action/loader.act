@@ -46,13 +46,34 @@ s32 findUnitFile(UnitFileList files, string p) {
     return -1;
 }
 
-/// Adds a file to those of the unit being loaded.
-void addUnitFile(UnitFileList files, string p, bool own) {
+/// Whether the file at `p` is built here, from its `//act:build` line, and
+/// whether that line is a good one. A file that cannot be read is left for its
+/// own reading to report.
+(bool, Err) Loader.builtHere(string p) {
+    (string src[], Err re) = this.textOf(p);
+    if (re.failed() || !src.exists()) {
+        if (src.exists()) src.destroy();
+        return (true, Err.none);
+    }
+    (BuildDirective d, Err de) = readBuildDirective(src, p, this.diag);
+    src.destroy();
+    bool built = d.matches(this.target, this.osName);
+    d.destroy();
+    return (built, de);
+}
+
+/// Adds a file to those of the unit being loaded, unless its `//act:build`
+/// line leaves it out of this build.
+Err Loader.addUnitFile(UnitFileList files, string p, bool own) {
+    (bool built, Err de) = this.builtHere(p);
+    if (de.failed()) return de;
+    if (!built) return Err.none;
     UnitFile f = UnitFile.create();
     f.source = strings.copy(p, 0, p.len);
     f.own = own;
     f.emitted = false;
     files.add(f);
+    return Err.none;
 }
 
 /// Whether a folder is there.
@@ -88,6 +109,16 @@ pub type Loader {
     ref BuildList build;
     bool buildKnown;
     Err buildErr;
+    string target[];
+    string osName[];
+    /// The files that aren't on the disk, as `action test` writes the program
+    /// that runs a package's tests: each one's path, and its text.
+    ref string overlayPaths[];
+    ref string overlayTexts[];
+    u32 overlayCount;
+    /// The tests of the package being loaded, for `action test`.
+    ref TestBuild tests;
+    bool testing;
 }
 
 /// Starts loading into `merged`, with `diag` for the errors it finds.
@@ -106,6 +137,21 @@ pub void Loader.start(Program merged, Diagnostics diag) {
     this.build = BuildList.create();
     this.buildKnown = false;
     this.buildErr = Err.none;
+    this.target = strings.copy("particle", 0, 8);
+    this.osName = strings.copy("none", 0, 4);
+    this.overlayPaths = string.createArray(4);
+    this.overlayTexts = string.createArray(4);
+    this.overlayCount = 0;
+    this.testing = false;
+}
+
+/// The build the `//act:build` lines are read for: a program of `target` on
+/// `os`.
+pub void Loader.forBuild(string target, string osName) {
+    if (this.target.exists()) this.target.destroy();
+    if (this.osName.exists()) this.osName.destroy();
+    this.target = strings.copy(target, 0, target.len);
+    this.osName = strings.copy(osName, 0, osName.len);
 }
 
 /// Searches this folder too for the files an `import "x.act";` names.
@@ -113,6 +159,36 @@ pub void Loader.addIncludeDir(string d) {
     if (this.incCount == this.incDirs.len) this.incDirs.resize(this.incDirs.len * 2);
     this.incDirs[this.incCount] = strings.copy(d, 0, d.len);
     this.incCount++;
+}
+
+/// A file that is not on the disk: `read` gives this text for its path.
+pub void Loader.addOverlay(string p, string text) {
+    if (this.overlayCount == this.overlayPaths.len) {
+        this.overlayPaths.resize(this.overlayPaths.len * 2);
+        this.overlayTexts.resize(this.overlayTexts.len * 2);
+    }
+    this.overlayPaths[this.overlayCount] = strings.copy(p, 0, p.len);
+    this.overlayTexts[this.overlayCount] = strings.copy(text, 0, text.len);
+    this.overlayCount++;
+}
+
+/// Builds the tests of the package `tests` is for, as `action test` does: its
+/// `_test.act` files are part of the build, and their calls are given their
+/// places.
+pub void Loader.forTests(TestBuild tests) {
+    this.tests = tests;
+    this.testing = true;
+}
+
+/// The text of the file at `p`, which is an overlay's when it is one.
+(string[], Err) Loader.textOf(string p) {
+    for (u32 i : 0..this.overlayCount) {
+        if (this.overlayPaths[i].exists() && this.overlayPaths[i].equals(p)) {
+            return (strings.copy(this.overlayTexts[i], 0, this.overlayTexts[i].len), Err.none);
+        }
+    }
+    (string text[], Err re) = io.readText(p);
+    return (text, re);
 }
 
 /// Gives back everything the loader holds. Call it when the program is made.
@@ -134,9 +210,21 @@ pub void Loader.finish() {
     if (this.moduleRoot.exists()) this.moduleRoot.destroy();
     if (this.moduleName.exists()) this.moduleName.destroy();
     if (this.build.exists()) this.build.destroy();
+    if (this.target.exists()) this.target.destroy();
+    if (this.osName.exists()) this.osName.destroy();
+    if (this.overlayPaths.exists()) {
+        for (u32 i : 0..this.overlayCount) {
+            if (this.overlayPaths[i].exists()) this.overlayPaths[i].destroy();
+            if (this.overlayTexts[i].exists()) this.overlayTexts[i].destroy();
+        }
+        this.overlayPaths.destroyArray();
+    }
+    if (this.overlayTexts.exists()) this.overlayTexts.destroyArray();
     this.buildKnown = false;
     this.loadingCount = 0;
     this.incCount = 0;
+    this.overlayCount = 0;
+    this.testing = false;
 }
 
 /// Loads the program whose own files are `inputs` into `merged`.
@@ -149,22 +237,43 @@ pub Err Loader.loadProgram(ref string inputs[], u32 inputCount) {
     for (u32 i : 0..inputCount) {
         if (!inputs[i].exists()) continue;
         if (findUnitFile(files, inputs[i]) >= 0) continue;
-        addUnitFile(files, inputs[i], true);
+        Err ae = this.addUnitFile(files, inputs[i], true);
+        if (ae.failed()) {
+            files.destroy();
+            return ae;
+        }
     }
     Err e = Err.none;
     if (files.count > 0) {
         PackageInfo none = PackageInfo.create();
         e = this.loadUnit(files, files.count, "", "main", none);
+    } else if (inputCount > 0) {
+        e = this.nothingBuilt();
     }
     files.destroy();
     return e;
 }
 
+/// The error for a build whose every file its `//act:build` lines leave out.
+Err Loader.nothingBuilt() {
+    string onOs[] = $" on {this.osName}";
+    if (this.osName.equals("none")) {
+        onOs.destroy();
+        onOs = strings.copy("", 0, 0);
+    }
+    string msg[] = $"no source files are built for {this.target}{onOs}: the {BuildMark} line of each one leaves it out";
+    Err e = this.diag.fail(msg);
+    msg.destroy();
+    onOs.destroy();
+    return e;
+}
+
 // ------------------------------------------------------------ the tokens
 
-/// The tokens of the file at `p`.
+/// The tokens of the file at `p`, with a test file's calls given their places
+/// when this is a build of tests.
 Err Loader.readTokens(string p, TokenList out) {
-    (string src[], Err re) = io.readText(p);
+    (string src[], Err re) = this.textOf(p);
     if (re.failed() || !src.exists()) {
         if (src.exists()) src.destroy();
         string msg[] = $"cannot read '{p}'";
@@ -172,9 +281,21 @@ Err Loader.readTokens(string p, TokenList out) {
         msg.destroy();
         return e;
     }
-    Err te = tokenize(src, p, out, this.diag);
+    TokenList toks;
+    Err te = tokenize(src, p, toks, this.diag);
     src.destroy();
-    return te;
+    if (te.failed()) {
+        toks.destroy();
+        return te;
+    }
+    if (this.testing && this.tests.exists()) {
+        Err ce = this.tests.change(p, toks, out);
+        toks.destroy();
+        return ce;
+    }
+    copyTokens(toks, out);
+    toks.destroy();
+    return Err.none;
 }
 
 /// The file an `import "x.act";` of `fromFile` names, or "" if it is not there.
@@ -245,6 +366,9 @@ Err Loader.listActFiles(string folder, ref string out[], u32 count[]) {
         msg.destroy();
         return fe;
     }
+    // The tests of the package being tested are part of its build
+    bool wantTests = this.testing && this.tests.exists() && this.tests.folder.exists() &&
+                     this.tests.folder.equals(folder);
     u32 n = 0;
     bool more = true;
     while (more) {
@@ -256,7 +380,7 @@ Err Loader.listActFiles(string folder, ref string out[], u32 count[]) {
         string nm[] = strings.copy(name, 0, name.len);
         bool use = true;
         if (!strings.endsWith(nm, ".act")) use = false;
-        if (strings.endsWith(nm, "_test.act")) use = false;
+        if (strings.endsWith(nm, "_test.act") && !wantTests) use = false;
         if (nm.len >= 2 && nm[0] == '.' && nm[1] == '_') use = false;
         if (use) {
             if (n == out.len) out.resize(out.len * 2);
@@ -435,7 +559,16 @@ u32 Loader.reservePackage() {
 
     UnitFileList unit = UnitFileList.create();
     for (u32 j : 0..actCount[0]) {
-        if (actFiles[j].exists()) addUnitFile(unit, actFiles[j], true);
+        if (!actFiles[j].exists()) continue;
+        Err ae = this.addUnitFile(unit, actFiles[j], true);
+        if (ae.failed()) {
+            unit.destroy();
+            destroyFileList(actFiles, actCount[0]);
+            actFiles.destroyArray();
+            this.loadingCount--;
+            if (this.loading[this.loadingCount].exists()) this.loading[this.loadingCount].destroy();
+            return (0, ae);
+        }
     }
     Err ue = this.loadUnit(unit, unit.count, this.packages.items[index].prefix, "", this.packages.items[index]);
     unit.destroy();
@@ -610,8 +743,17 @@ Err Loader.loadUnit(UnitFileList files, u32 ownCount, string prefix, string must
                     unitName.destroy();
                     return e;
                 }
-                if (findUnitFile(files, res) < 0) addUnitFile(files, res, false);
+                Err ae = Err.none;
+                if (findUnitFile(files, res) < 0) ae = this.addUnitFile(files, res, false);
                 res.destroy();
+                if (ae.failed()) {
+                    target.destroy();
+                    aloc.destroy();
+                    alias.destroy();
+                    imports.destroy();
+                    unitName.destroy();
+                    return ae;
+                }
                 target.destroy();
                 aloc.destroy();
                 alias.destroy();

@@ -1,0 +1,138 @@
+package action;
+
+import "github.com/jockm/Particle/lib/std/strings";
+import "github.com/jockm/Particle/lib/std/testing";
+
+/// Reads the directive of `src` and says whether it is built for `target` on
+/// `osName`, failing the test when the directive is not read at all.
+void expectBuilt(testing.T t, string src, string target, string osName, bool wanted, string what) {
+    Diagnostics diag;
+    defer diag.destroy();
+    (BuildDirective d, Err e) = readBuildDirective(src, "f.act", diag);
+    defer d.destroy();
+    if (e.failed() || d.line == 0) {
+        t.fail(what);
+        return;
+    }
+    t.expect(d.matches(target, osName) == wanted, what);
+}
+
+/// Reads `src` and says whether the error's message holds `part`.
+void expectSays(testing.T t, string src, string part, string what) {
+    Diagnostics diag;
+    defer diag.destroy();
+    (BuildDirective d, Err e) = readBuildDirective(src, "f.act", diag);
+    defer d.destroy();
+    if (e.ok()) {
+        t.fail(what);
+        return;
+    }
+    string msg[] = diag.message(e);
+    defer msg.destroy();
+    t.expect(strings.contains(msg, part), what);
+}
+
+void testNoDirective(testing.T t) {
+    Diagnostics diag;
+    defer diag.destroy();
+    (BuildDirective d, Err e) = readBuildDirective("package demo;\n", "f.act", diag);
+    defer d.destroy();
+    t.expect(e.ok(), "a file with no directive is read");
+    t.equal(d.line, 0, "and has none");
+    t.expect(d.matches("llvm", "windows"), "and is built for everything");
+}
+
+void testParticleNone(testing.T t) {
+    const string src = "//act:build particle && none\npackage demo;\n";
+    expectBuilt(t, src, "particle", "none", true,
+                "particle && none is built for a bare particle program");
+    expectBuilt(t, src, "particle", "particleman", false,
+                "and not for one on ParticleMan");
+    expectBuilt(t, src, "llvm", "macos", false, "and not for llvm");
+}
+
+void testLlvmOr(testing.T t) {
+    const string src = "//act:build llvm && (macos || linux)\npackage demo;\n";
+    expectBuilt(t, src, "llvm", "macos", true, "llvm && (macos || linux) is built on macOS");
+    expectBuilt(t, src, "llvm", "linux", true, "and on Linux");
+    expectBuilt(t, src, "llvm", "windows", false, "and not on Windows");
+    expectBuilt(t, src, "particle", "none", false, "and not for particle");
+}
+
+void testNot(testing.T t) {
+    const string src = "//act:build !llvm\npackage demo;\n";
+    expectBuilt(t, src, "particle", "none", true, "!llvm is built for particle");
+    expectBuilt(t, src, "llvm", "macos", false, "and not for llvm");
+}
+
+void testCommentsAbove(testing.T t) {
+    expectBuilt(t, "// a comment\n\n/* and a block */\n//act:build particle\npackage demo;\n",
+                "particle", "none", true, "a directive under comments is read");
+    expectBuilt(t, "/* a block\n   spanning lines */\n//act:build particle\npackage demo;\n",
+                "particle", "none", true, "and under a block comment in several lines");
+}
+
+void testInsideABlockComment(testing.T t) {
+    Diagnostics diag;
+    defer diag.destroy();
+    (BuildDirective d, Err e) =
+        readBuildDirective("/*\n//act:build llvm\n*/\npackage demo;\n", "f.act", diag);
+    defer d.destroy();
+    t.expect(e.ok(), "a block comment is read");
+    t.equal(d.line, 0, "and a directive inside it is not one");
+}
+
+void testNoExpression(testing.T t) {
+    expectSays(t, "//act:build\npackage demo;\n", "needs an expression",
+               "a directive with no expression is refused");
+}
+
+void testTooLate(testing.T t) {
+    expectSays(t, "package demo;\n//act:build particle\n",
+               "must come before the first import or declaration",
+               "a directive after the package line is refused");
+    expectSays(t, "import \"a/b\";\n//act:build particle\n",
+               "must come before the first import or declaration",
+               "and one after an import");
+}
+
+void testTwice(testing.T t) {
+    expectSays(t, "//act:build particle\n//act:build llvm\npackage demo;\n",
+               "only one //act:build line is allowed; the first is on line 1",
+               "a second directive is refused, naming the first");
+}
+
+void testUnknownName(testing.T t) {
+    expectSays(t, "//act:build windows7\npackage demo;\n", "unknown name 'windows7'",
+               "an unknown name is refused");
+}
+
+void testNeverTrue(testing.T t) {
+    expectSays(t, "//act:build llvm && (macos && windows)\npackage demo;\n",
+               "can never be true",
+               "an expression that is never true is refused");
+    expectSays(t, "//act:build llvm && none\npackage demo;\n", "can never be true",
+               "and llvm with none");
+}
+
+void testBadText(testing.T t) {
+    expectSays(t, "//act:build particle & none\npackage demo;\n", "unexpected '&'",
+               "a lone & is refused");
+    expectSays(t, "//act:build (particle\npackage demo;\n", "a '(' is not closed",
+               "an unclosed bracket is refused");
+    expectSays(t, "//act:build particle &&\npackage demo;\n", "the expression ends too soon",
+               "an expression that stops at an operator is refused");
+    expectSays(t, "//act:build particle none\npackage demo;\n", "unexpected 'none'",
+               "a name where an operator belongs is refused");
+}
+
+void testTheLine(testing.T t) {
+    Diagnostics diag;
+    defer diag.destroy();
+    (BuildDirective d, Err e) =
+        readBuildDirective("\n\n//act:build particle  \npackage demo;\n", "f.act", diag);
+    defer d.destroy();
+    t.expect(e.ok(), "a directive is read with blank lines above it");
+    t.equal(d.line, 3, "on the line it is written");
+    t.equal(d.text, "particle", "with its expression alone");
+}

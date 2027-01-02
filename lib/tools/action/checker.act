@@ -798,6 +798,26 @@ Err Checker.checkChanDecl(VarDeclStmt vd, string tn) {
                     return (strings.copy("void", 0, 4), this.fail(c.loc, "trap(N) takes one number written out, the trap to take"));
                 }
             }
+            // `writeFifo(chan, value)`: one word to a hardware FIFO, the
+            // built-in the testing package writes its output with (AT 10.17a)
+            if (c.callee.kind == IdentExpr) {
+                IdentExpr fid = c.callee.as(IdentExpr);
+                if (fid.name.exists() && fid.name.equals("writeFifo")) {
+                    if (!c.args.exists() || c.args.count != 2) {
+                        return (strings.copy("void", 0, 4),
+                                this.fail(c.loc, "writeFifo takes 2 arguments (channel, value)"));
+                    }
+                    Expr ch = c.args.get(0);
+                    if (!ch.exists() || ch.kind != IntLitExpr) {
+                        return (strings.copy("void", 0, 4),
+                                this.fail(c.loc, "writeFifo: the channel must be a constant"));
+                    }
+                    (string vt[], Err tve) = this.checkExpr(c.args.get(1));
+                    vt.destroy();
+                    if (tve.failed()) return (strings.copy("void", 0, 4), tve);
+                    return (strings.copy("void", 0, 4), Err.none);
+                }
+            }
             // The type of the call, once its callee is known
             string rt[] = strings.copy("void", 0, 4);
             bool known = false;

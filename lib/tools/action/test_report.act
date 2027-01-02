@@ -1,0 +1,515 @@
+// lib/tools/action/test_report.act
+// What the tests of a package say, and how `action test` shows it (AT-720;
+// road_to_action_tools.md, 8.2).
+//
+// A test program (lib/std/testing) says what happens in lines of its output:
+// a new line, the byte 1, a kind, the number of a place, a space, a text.
+//
+//   test 0 NAME        a test starts            end 0       it ends
+//   fail PLACE TEXT    something was wrong      log PLACE TEXT
+//   golden PLACE NAME LENGTH                    then LENGTH bytes and a new line
+//   done 0             all tests have run
+//
+// Everything else is the program's own output, or the simulator's, and is
+// passed on; but what psim says before the tests and after them is left out.
+//
+// This follows apps/tools/action/lib/src/test_report.dart.
+package action;
+
+import "github.com/jockm/Particle/lib/std/fmt";
+import "github.com/jockm/Particle/lib/std/io";
+import "github.com/jockm/Particle/lib/std/os";
+import "github.com/jockm/Particle/lib/std/path";
+import "github.com/jockm/Particle/lib/std/strings";
+
+const u8 NewLine = 10;
+const u8 Mark = 1;
+const u8 Return = 13;
+
+/// What the tests of a package have said so far, and how it is shown.
+pub type TestReport {
+    pub ref TestBuild build;
+    /// Write the golden files, instead of comparing with them.
+    pub bool update;
+    /// This program's output has \r\n for \n (Windows).
+    pub bool dropReturns;
+    pub u32 ok;
+    pub u32 failed;
+    pub bool done;
+    string bytes[];
+    u32 used;
+    /// Where the output not taken yet starts.
+    u32 at;
+    string before[];
+    u32 beforeLen;
+    string test[];
+    bool inTest;
+    bool testFailed;
+    /// Whether the last line shown has no end yet.
+    bool lineOpen;
+    /// Whether anything was shown since the test's name.
+    bool saidSomething;
+    /// The folder the program was started in, and a `/` after it.
+    string here[];
+}
+
+/// How many tests have not run.
+pub u32 TestReport.notRun() {
+    u32 run = this.ok + this.failed;
+    if (run >= this.build.count) return 0;
+    return this.build.count - run;
+}
+
+pub void TestReport.init(TestBuild build, bool update, bool dropReturns) {
+    this.build = build;
+    this.update = update;
+    this.dropReturns = dropReturns;
+    this.ok = 0;
+    this.failed = 0;
+    this.done = false;
+    this.bytes = string.create(4096);
+    this.used = 0;
+    this.at = 0;
+    this.before = string.create(256);
+    this.beforeLen = 0;
+    this.test = strings.copy("", 0, 0);
+    this.inTest = false;
+    this.testFailed = false;
+    this.lineOpen = false;
+    this.saidSomething = false;
+    string cwd[4096];
+    Err _e = os.currentDir(cwd);
+    strings.Builder b;
+    b.put(cwd);
+    b.putByte('/');
+    this.here = b.take();
+    b.destroy();
+}
+
+pub void TestReport.destroy() {
+    if (this.bytes.exists()) this.bytes.destroy();
+    if (this.before.exists()) this.before.destroy();
+    if (this.test.exists()) this.test.destroy();
+    if (this.here.exists()) this.here.destroy();
+    this.used = 0;
+    this.at = 0;
+    this.beforeLen = 0;
+}
+
+// -------------------------------------------------------------- the output
+
+/// The text of bytes `from` up to `to` of `b`, as a heap string.
+string[] textOf(string b, u32 from, u32 to) {
+    if (to > b.len) to = b.len;
+    if (from > to) from = to;
+    string text[] = string.create(to - from + 1);
+    for (u32 i : 0..to - from) text[i] = b[from + i];
+    return text;
+}
+
+/// The text of bytes `from` up to `to` of `b`, which is not a string itself.
+string[] textOfBytes(u8 b[], u32 from, u32 to) {
+    if (to > b.len) to = b.len;
+    if (from > to) from = to;
+    string text[] = string.create(to - from + 1);
+    for (u32 i : 0..to - from) text[i] = b[from + i];
+    return text;
+}
+
+void TestReport.put(string text) { _ = io.out.write(text); }
+
+/// Shows a path as it is seen from the folder the program runs in.
+string[] TestReport.shown(string p) {
+    if (this.here.len > 0 && p.len >= this.here.len && strings.startsWith(p, this.here)) {
+        return strings.copy(p, this.here.len, p.len);
+    }
+    return strings.copy(p, 0, p.len);
+}
+
+void TestReport.closeLine() {
+    if (this.lineOpen) _ = io.out.write("\n");
+    this.lineOpen = false;
+}
+
+void TestReport.say(u32 place, string text) {
+    this.closeLine();
+    this.saidSomething = true;
+    (string where[], bool known) = this.build.place(place);
+    strings.Builder b;
+    b.put("  ");
+    if (known && where.exists() && where.len > 0) {
+        string shownWhere[] = this.shown(where);
+        b.put(shownWhere);
+        b.put(": ");
+        shownWhere.destroy();
+    }
+    if (where.exists()) where.destroy();
+    b.put(text);
+    b.put("\n");
+    string line[] = b.take();
+    b.destroy();
+    this.put(line);
+    line.destroy();
+}
+
+void TestReport.result(string what) {
+    if (this.saidSomething) this.closeLine();
+    strings.Builder b;
+    if (this.saidSomething) b.put("  ");
+    b.put(what);
+    b.put("\n");
+    string line[] = b.take();
+    b.destroy();
+    this.put(line);
+    line.destroy();
+    this.lineOpen = false;
+    this.inTest = false;
+    if (this.test.exists()) this.test.destroy();
+    this.test = strings.copy("", 0, 0);
+}
+
+/// Output that is not the tests'.
+void TestReport.own(u32 from, u32 to) {
+    if (to <= from || this.done) return;
+    if (!this.inTest && this.ok + this.failed == 0) {
+        this.keepBefore(from, to);
+        return;
+    }
+    // On a line of its own, not beside the test's name
+    if (this.inTest && !this.saidSomething) this.closeLine();
+    this.saidSomething = true;
+    _ = io.writeAll(io.out, this.bytes[from..to]);
+    this.lineOpen = this.bytes[to - 1] != NewLine;
+}
+
+void TestReport.keepBefore(u32 from, u32 to) {
+    u32 n = to - from;
+    if (this.beforeLen + n > this.before.len) {
+        u32 size = this.before.len;
+        while (size < this.beforeLen + n) size *= 2;
+        this.before.resize(size);
+    }
+    for (u32 i : 0..n) this.before[this.beforeLen + i] = this.bytes[from + i];
+    this.beforeLen += n;
+}
+
+// -------------------------------------------------------- the program's words
+
+/// The next bytes of the program's output.
+pub void TestReport.add(u8 data[]) {
+    if (this.done) return;
+    if (this.at == this.used) {
+        this.used = 0;
+        this.at = 0;
+    }
+    u32 n = data.len;
+    if (this.used + n > this.bytes.len) {
+        u32 size = this.bytes.len;
+        while (size < this.used + n) size *= 2;
+        this.bytes.resize(size);
+    }
+    for (u32 i : 0..n) this.bytes[this.used + i] = data[i];
+    this.used += n;
+    if (this.dropReturns) {
+        for (u32 i : this.at..this.used) {
+            if (i + 1 < this.used && this.bytes[i] == Return && this.bytes[i + 1] == NewLine) {
+                for (u32 j : i..this.used - 1) this.bytes[j] = this.bytes[j + 1];
+                this.used--;
+            }
+        }
+    }
+    while (this.next()) {}
+}
+
+/// The place of the line of the tests that starts at `from`, and where its
+/// end is; false when there is no whole one yet.
+(bool, u32, u32) TestReport.testLine(u32 from) {
+    u32 at = from;
+    while (at + 1 < this.used && !(this.bytes[at] == NewLine && this.bytes[at + 1] == Mark)) at++;
+    if (at + 1 >= this.used) return (false, at, 0);
+    u32 end = at + 1;
+    while (end < this.used && this.bytes[end] != NewLine) end++;
+    if (end >= this.used) return (false, at, 0);
+    return (true, at, end);
+}
+
+/// Takes one line of the tests, or the output before it. False when there is
+/// nothing more to take.
+bool TestReport.next() {
+    (bool whole, u32 at, u32 end) = this.testLine(this.at);
+    if (!whole) {
+        // The last byte may be the start of a line of the tests, or of \r\n
+        u32 keep = 0;
+        if (this.used > this.at) {
+            u8 last = this.bytes[this.used - 1];
+            if (last == NewLine || (this.dropReturns && last == Return)) keep = 1;
+        }
+        this.own(this.at, this.used - keep);
+        this.at = this.used - keep;
+        return false;
+    }
+    (string kind[], u32 place, string text[], bool good) = partsOf(this.bytes, at, end);
+    u32 lineEnd = end + 1;
+    if (!good) {
+        kind.destroy();
+        text.destroy();
+        this.own(this.at, lineEnd);
+        this.at = lineEnd;
+        return true;
+    }
+    if (kind.equals("golden")) {
+        s32 space = strings.lastIndexOf(text, " ");
+        if (space < 0) {
+            kind.destroy();
+            text.destroy();
+            this.own(this.at, lineEnd);
+            this.at = lineEnd;
+            return true;
+        }
+        string digits[] = strings.copy(text, u32(space + 1), text.len);
+        (u32 length, Err le) = strings.toU32(digits);
+        digits.destroy();
+        if (le.failed() || this.used < lineEnd + length + 1) {
+            kind.destroy();
+            text.destroy();
+            this.own(this.at, at);
+            this.at = at;
+            return false;
+        }
+        string name[] = strings.copy(text, 0, u32(space));
+        this.own(this.at, at);
+        this.at = lineEnd;
+        this.golden(place, name, this.at, length);
+        name.destroy();
+        this.at += length + 1;
+        kind.destroy();
+        text.destroy();
+        return true;
+    }
+    this.own(this.at, at);
+    this.at = lineEnd;
+    if (kind.equals("test")) {
+        this.beforeLen = 0;
+        if (this.test.exists()) this.test.destroy();
+        this.test = strings.copy(text, 0, text.len);
+        this.inTest = true;
+        this.testFailed = false;
+        this.put(text);
+        this.put(" ... ");
+        this.lineOpen = true;
+        this.saidSomething = false;
+    } else if (kind.equals("fail")) {
+        this.testFailed = true;
+        this.say(place, text);
+    } else if (kind.equals("log")) {
+        this.say(place, text);
+    } else if (kind.equals("end")) {
+        if (this.testFailed) this.failed++;
+        else this.ok++;
+        if (this.testFailed) {
+            this.result("FAILED");
+        } else {
+            this.result("ok");
+        }
+    } else if (kind.equals("done")) {
+        this.done = true;
+    }
+    kind.destroy();
+    text.destroy();
+    return true;
+}
+
+/// A line of the tests' kind, place and text, and whether it is one.
+(string[], u32, string[], bool) partsOf(string b, u32 at, u32 end) {
+    string none[] = strings.copy("", 0, 0);
+    if (end < at + 3 || b[at + 2] == 0) return (none, 0, strings.copy("", 0, 0), false);
+    u32 first = at + 2;
+    while (first < end && b[first] != ' ') first++;
+    if (first >= end) return (none, 0, strings.copy("", 0, 0), false);
+    u32 second = first + 1;
+    while (second < end && b[second] != ' ') second++;
+    if (second >= end) return (none, 0, strings.copy("", 0, 0), false);
+    string kind[] = textOf(b, at + 2, first);
+    string number[] = textOf(b, first + 1, second);
+    (u32 place, Err pe) = strings.toU32(number);
+    number.destroy();
+    if (pe.failed()) {
+        kind.destroy();
+        return (none, 0, strings.copy("", 0, 0), false);
+    }
+    string text[] = textOf(b, second + 1, end);
+    return (kind, place, text, true);
+}
+
+// -------------------------------------------------------------- golden files
+
+void TestReport.golden(u32 place, string name, u32 from, u32 length) {
+    if (name.len == 0 || name[0] == '/' || strings.contains(name, "\\") || hasUp(name)) {
+        this.testFailed = true;
+        string msg[] = $"golden: '{name}' is not the name of a file in testdata";
+        this.say(place, msg);
+        msg.destroy();
+        return;
+    }
+    strings.Builder shownBuilder;
+    shownBuilder.put("testdata/");
+    shownBuilder.put(name);
+    string shown[] = shownBuilder.take();
+    shownBuilder.destroy();
+    string file[] = path.join(this.build.folder, shown);
+
+    (u8 want[], Err we) = io.readFile(file);
+    if (we.failed()) {
+        if (this.update) {
+            this.goldenWrite(place, shown, file, from, length);
+        } else {
+            this.testFailed = true;
+            string msg[] = $"there is no {shown}: action test --update writes it";
+            this.say(place, msg);
+            msg.destroy();
+        }
+        shown.destroy();
+        file.destroy();
+        return;
+    }
+    string bText[] = textOfBytes(want, 0, want.len);
+    bool same = want.len == length;
+    if (same) {
+        for (u32 i : 0..length) {
+            if (want[i] != this.bytes[from + i]) {
+                same = false;
+                break;
+            }
+        }
+    }
+    want.destroyArray();
+    if (this.update) {
+        if (!same) this.goldenWrite(place, shown, file, from, length);
+        bText.destroy();
+        shown.destroy();
+        file.destroy();
+        return;
+    }
+    if (same) {
+        bText.destroy();
+        shown.destroy();
+        file.destroy();
+        return;
+    }
+    this.testFailed = true;
+    // The line where the two first differ
+    string aText[] = textOf(this.bytes, from, from + length);
+    (u32 line, string aLine[], string bLine[], bool aThere, bool bThere) = firstDifferingLine(aText, bText);
+    string ofGot[] = quoted(aLine, aThere);
+    string ofWanted[] = quoted(bLine, bThere);
+    string msg[] = $"{shown}, line {line}: got {ofGot}, wanted {ofWanted}";
+    this.say(place, msg);
+    msg.destroy();
+    ofGot.destroy();
+    ofWanted.destroy();
+    if (aLine.exists()) aLine.destroy();
+    if (bLine.exists()) bLine.destroy();
+    aText.destroy();
+    bText.destroy();
+    shown.destroy();
+    file.destroy();
+}
+
+/// Writes the golden file `file`: the `length` bytes at `from` of the output.
+void TestReport.goldenWrite(u32 place, string shown, string file, u32 from, u32 length) {
+    string folder[] = path.dir(file);
+    Err de = makeDirs(folder, this.build.diag);
+    folder.destroy();
+    Err se = Err.none;
+    if (de.ok()) se = io.writeFile(file, this.bytes[from..from + length]);
+    if (de.failed() || se.failed()) {
+        this.testFailed = true;
+        return;
+    }
+    string msg[] = $"wrote {shown}";
+    this.say(place, msg);
+    msg.destroy();
+}
+
+/// A line for a message: `'x'`, or `the end` when it isn't there.
+string[] quoted(string line, bool there) {
+    if (!there) return strings.copy("the end", 0, 7);
+    strings.Builder b;
+    b.put("'");
+    b.put(line);
+    b.put("'");
+    return b.take();
+}
+
+
+/// Whether a name has a `..` part in it.
+bool hasUp(string name) {
+    u32 at = 0;
+    while (at < name.len) {
+        u32 from = at;
+        while (at < name.len && name[at] != '/') at++;
+        u32 n = at - from;
+        if (n == 2 && name[from] == '.' && name[from + 1] == '.') return true;
+        if (at < name.len) at++;
+    }
+    return false;
+}
+
+/// Line `n` of `text`, from 0, and whether it is there. `text` has one more
+/// line than it has ends: "a\nb" has two, and "a\n" has two, the second empty.
+(string[], bool) lineAt(string text, u32 n) {
+    u32 at = 0;
+    u32 line = 0;
+    while (line < n) {
+        while (at < text.len && text[at] != NewLine) at++;
+        if (at >= text.len) return (strings.copy("", 0, 0), false);
+        at++;
+        line++;
+    }
+    u32 end = at;
+    while (end < text.len && text[end] != NewLine) end++;
+    return (strings.copy(text, at, end), true);
+}
+
+/// The number of the line of `a` and `b` that first differs, from 1, and both
+/// lines: whether each is there, when one of them has ended.
+(u32, string[], string[], bool, bool) firstDifferingLine(string a, string b) {
+    u32 line = 0;
+    while (true) {
+        (string aLine[], bool aThere) = lineAt(a, line);
+        (string bLine[], bool bThere) = lineAt(b, line);
+        if (aThere && bThere && aLine.exists() && aLine.equals(bLine)) {
+            aLine.destroy();
+            bLine.destroy();
+            line++;
+            continue;
+        }
+        return (line + 1, aLine, bLine, aThere, bThere);
+    }
+}
+
+// -------------------------------------------------------------- the ending
+
+/// The program has ended, with `status`.
+pub void TestReport.end(u32 status) {
+    if (this.done) return;
+    if (!this.inTest && this.ok + this.failed == 0) {
+        // Nothing of the tests was seen: all of it may say why
+        _ = io.writeAll(io.out, this.before[..this.beforeLen]);
+        _ = io.writeAll(io.out, this.bytes[this.at..this.used]);
+        string msg[] = $"The program ended before the first test (status {status}).\n";
+        this.put(msg);
+        msg.destroy();
+        return;
+    }
+    this.own(this.at, this.used);
+    this.at = this.used;
+    if (this.inTest) {
+        this.closeLine();
+        this.saidSomething = true;
+        this.failed++;
+        string what[] = $"FAILED: the program ended in this test (status {status})";
+        this.result(what);
+        what.destroy();
+    }
+}
