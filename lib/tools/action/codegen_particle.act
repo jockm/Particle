@@ -209,6 +209,10 @@ type CodeGen {
 /// routines of lib/float32.asm, which is the default (`--float soft`).
 pub bool hardFloat = false;
 
+/// Where a bare program's stack starts (`--stack-top`), which is also where its
+/// heap ends. It is a multiple of 4.
+pub u32 defaultStackTop = 0x00010000;
+
 /// What `--type` makes (SPEC.md, 7.1): nothing of ParticleMan's (`bare`, the
 /// default), a ParticleMan program for the worker stub, a ParticleMan module
 /// that loads anywhere, a ParticleMan library that is called through its
@@ -295,7 +299,7 @@ void CodeGen.start(Diagnostics diag) {
     this.runCount = 0;
     this.curFunc = strings.copy("", 0, 0);
     this.curRet = strings.copy("void", 0, 4);
-    this.stackTop = 0x00010000;
+    this.stackTop = defaultStackTop;
     this.imageName = strings.copy("program", 0, 7);
     this.exports = ExportList.create();
     this.handlers = TrapHandlerList.create();

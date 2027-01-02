@@ -23,6 +23,10 @@
     - Worktree: tbd
     - Roadmap: Documentation/road_to_multiuser.md
     - Purpose: Adding multiuser support to OS
+  - *MMU*
+    - Worktree: tbd
+    - Roadmap: Documentation/road_to_mmu.md
+    - Purpose: Add MMU support to OS
 -
 
 - "Done"

@@ -1118,7 +1118,7 @@ $(ACTION_TOOLS_BUILD)/action$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_ACTI
 	@mkdir -p $(ACTION_TOOLS_BUILD)
 	@$(LLBUILD) -O2 $(PORT_ACTION)/action.act -o $@
 
-test-port-action: $(ACTION_BIN) $(ACTION_TOOLS_BUILD)/action$(EXEEXT) $(ACTION_TOOLS_BUILD)/pasm$(EXEEXT) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT)
+test-port-action: $(ACTION_BIN) $(ACTION_TOOLS_BUILD)/action$(EXEEXT) $(ACTION_TOOLS_BUILD)/pasm$(EXEEXT) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) $(ACTION_TOOLS_BUILD)/pasm_lint$(EXEEXT)
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: action compiler in Action, and lib/tools/action"
 	@# The tests leak their programs, so the suite needs more than psim's 2 MB

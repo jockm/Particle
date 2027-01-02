@@ -8,6 +8,9 @@ import shutil
 import subprocess
 import sys
 
+# apps/action_tools/action/port_test.py: the repository it tests
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
 CASES = [
     ("add_call", "u32 add(u32 a, u32 b) { return a + b; }\nu32 main() { u32 r = add(20, 22); return r; }\n", 42),
     ("for_sum", "u32 main() { u32 s = 0; for (u32 i : 0..10) { s = s + i; } return s; }\n", 45),
@@ -211,6 +214,38 @@ def error_case(name, args, act_bin, work, want):
         print(f"FAIL [{name}]: unexpected message:\n{r.stdout}{r.stderr}")
         return False
     print(f"  ok  {name}")
+    return True
+
+
+def cli_case(name, args, act_bin, cwd, status, must=(), must_not=()):
+    """Runs a command of the compiler: checks its status and its output."""
+    r = run([act_bin] + args, cwd=cwd)
+    out = r.stdout + r.stderr
+    if r.returncode != status:
+        print(f"FAIL [{name}]: status {r.returncode}, and {status} was wanted:\n{out}")
+        return False
+    for want in must:
+        if want not in out:
+            print(f"FAIL [{name}]: '{want}' is not in the output:\n{out}")
+            return False
+    for want in must_not:
+        if want in out:
+            print(f"FAIL [{name}]: '{want}' is in the output, and must not be:\n{out}")
+            return False
+    print(f"  ok  {name}")
+    return True
+
+
+def there_case(name, file, must=None):
+    """Checks that a file of a command is there."""
+    if not os.path.exists(file):
+        print(f"FAIL [{name}]: {file} is not there")
+        return False
+    if must is not None:
+        with open(file, encoding="ascii") as f:
+            if must not in f.read():
+                print(f"FAIL [{name}]: '{must}' is not in {file}")
+                return False
     return True
 
 
@@ -842,6 +877,98 @@ def main():
             ok = False
         else:
             print("  ok  float_hard (R1=42)")
+    # AT 10.17a: the commands, and the options the port lacks. A build needs
+    # lib/common.inc beside it, as a program of this repository has it.
+    cli_dir = os.path.join(work, "cli")
+    with open(os.path.join(REPO, "lib", "common.inc"), encoding="ascii") as f:
+        write_file(os.path.join(cli_dir, "lib", "common.inc"), f.read())
+    write_file(os.path.join(cli_dir, "p.act"), "u32 main() { return 7; }\n")
+    write_file(os.path.join(cli_dir, "proj", "sub", "m.act"), "u32 main() { return 9; }\n")
+    write_file(os.path.join(cli_dir, "proj", "sub", "m_test.act"), "u32 junk() { return 1; }\n")
+    ok &= cli_case("cli_version", ["version"], act_bin, cli_dir, 0, ["action 1.0.0"])
+    ok &= cli_case("cli_version_args", ["version", "1.0"], act_bin, cli_dir, 2,
+                   ["'version' takes no arguments"])
+    ok &= cli_case("cli_help", ["help"], act_bin, cli_dir, 0,
+                   ["usage: action <command> [arguments]", "  build ", "  help "])
+    ok &= cli_case("cli_help_build", ["help", "build"], act_bin, cli_dir, 0,
+                   ["usage: action build", "--stack-top ADDR"])
+    ok &= cli_case("cli_help_run", ["help", "run"], act_bin, cli_dir, 0, ["--max-cycles N"])
+    ok &= cli_case("cli_no_command", ["frobnicate"], act_bin, cli_dir, 2,
+                   ["there is no command 'frobnicate' (see action help)"])
+    ok &= cli_case("cli_test_refused", ["test"], act_bin, cli_dir, 2,
+                   ["'test' is not in the port yet"])
+    ok &= cli_case("cli_lsp_refused", ["lsp"], act_bin, cli_dir, 2,
+                   ["'lsp' is not in the port yet"])
+    ok &= cli_case("cli_plain_help", ["-h"], act_bin, cli_dir, 0,
+                   ["usage: action [options] file.act", "--                    the end of the options"])
+    ok &= cli_case("cli_plain_no_sources", [], act_bin, cli_dir, 2,
+                   ["the following arguments are required: sources"])
+    # build: the steps, and where they write
+    ok &= cli_case("cli_build", ["build", "p.act", "-v"], act_bin, cli_dir, 0,
+                   ["==> [action] Compiling: p.act -> build/p.asm",
+                    "==> [action] Linting: build/p.asm -I lib -I .",
+                    "==> [action] Assembling: build/p.asm -> build/p.bin"])
+    ok &= there_case("cli_build", os.path.join(cli_dir, "build", "p.bin"))
+    ok &= there_case("cli_build", os.path.join(cli_dir, "build", "p.asm"), "_vector_reset:")
+    ok &= cli_case("cli_build_folder", ["build", "proj/sub", "-v"], act_bin, cli_dir, 0,
+                   ["Compiling: proj/sub/m.act -> build/sub.asm"],
+                   ["m_test.act"])
+    ok &= there_case("cli_build_folder", os.path.join(cli_dir, "build", "sub.bin"))
+    # build: the options, -oFILE and --opt=FILE among them
+    ok &= cli_case("cli_output_attached", ["build", "p.act", "-oout_attached.bin"],
+                   act_bin, cli_dir, 0, ["Assembly succeeded"])
+    ok &= there_case("cli_output_attached", os.path.join(cli_dir, "out_attached.bin"))
+    ok &= cli_case("cli_output_equals", ["build", "p.act", "--output=out_eq.bin"],
+                   act_bin, cli_dir, 0, ["Assembly succeeded"])
+    ok &= there_case("cli_output_equals", os.path.join(cli_dir, "out_eq.bin"))
+    ok &= cli_case("cli_symbols", ["build", "p.act", "--symbols", "sym.txt"],
+                   act_bin, cli_dir, 0, ["Assembly succeeded"])
+    ok &= there_case("cli_symbols", os.path.join(cli_dir, "sym.txt"), "_vector_reset")
+    ok &= cli_case("cli_stack_top", ["build", "p.act", "--stack-top", "0x400000"],
+                   act_bin, cli_dir, 0, ["Assembly succeeded"])
+    # run: the image, in psim
+    ok &= cli_case("cli_run", ["run", "p.act"], act_bin, cli_dir, 0, ["[SIM] Reset Trap 0"])
+    ok &= cli_case("cli_run_max_cycles", ["run", "p.act", "--max-cycles", "100"],
+                   act_bin, cli_dir, 0, ["[SIM] Reset Trap 0"])
+    # asm, lint and sim: the programs beside the compiler, with these arguments
+    ok &= cli_case("cli_asm", ["asm", "build/p.asm", "-o", "a2.bin"], act_bin, cli_dir, 0,
+                   ["Assembly succeeded"])
+    ok &= there_case("cli_asm", os.path.join(cli_dir, "a2.bin"))
+    ok &= cli_case("cli_lint", ["lint", "build/p.asm"], act_bin, cli_dir, 0)
+    ok &= cli_case("cli_sim", ["sim", "build/p.bin"], act_bin, cli_dir, 0, ["[SIM] Reset Trap 0"])
+    # the options the port lacks, each refused by name
+    ok &= cli_case("cli_stack_top_odd", ["build", "p.act", "--stack-top", "7"],
+                   act_bin, cli_dir, 2,
+                   ["argument --stack-top: '7' is not an address that is a multiple of 4"])
+    ok &= cli_case("cli_stack_top_kind",
+                   ["build", "--type", "program", "--stack-top", "0x1000", "p.act"],
+                   act_bin, cli_dir, 2,
+                   ["argument --stack-top: not allowed with --type program"])
+    ok &= cli_case("cli_core", ["build", "--core", "1", "p.act"], act_bin, cli_dir, 2,
+                   ["the port has no networks or processes yet"])
+    ok &= cli_case("cli_cluster", ["build", "--cluster", "2", "p.act"], act_bin, cli_dir, 2,
+                   ["the port has no networks or processes yet"])
+    ok &= cli_case("cli_process", ["build", "--process", "3", "p.act"], act_bin, cli_dir, 2,
+                   ["the port has no networks or processes yet"])
+    ok &= cli_case("cli_debug", ["build", "--debug", "p.act"], act_bin, cli_dir, 2,
+                   ["the port has no debug information yet"])
+    ok &= cli_case("cli_format", ["build", "--format", "hex", "p.act"], act_bin, cli_dir, 2,
+                   ["argument --format: the port writes the 'bin'"])
+    ok &= cli_case("cli_target_llvm", ["build", "--target", "llvm", "p.act"], act_bin, cli_dir, 2,
+                   ["the port makes Particle images only"])
+    ok &= cli_case("cli_no_option", ["build", "--nope", "p.act"], act_bin, cli_dir, 2,
+                   ["there is no option '--nope' (see action help build)"])
+    # '--': the end of the options, or what a program in psim is given
+    ok &= cli_case("cli_end_of_options", ["--", "p.act"], act_bin, cli_dir, 0, [])
+    ok &= cli_case("cli_build_after_dashdash", ["build", "--", "p.act"], act_bin, cli_dir, 2,
+                   ["arguments after '--' are for 'action run'"])
+    ok &= cli_case("cli_run_after_dashdash", ["run", "--", "p.act", "1"], act_bin, cli_dir, 2,
+                   ["a program in psim takes no arguments"])
+    # the module options of the plain compiler
+    ok &= cli_case("cli_fetch_sources", ["--fetch", "p.act"], act_bin, cli_dir, 2,
+                   ["--fetch: takes no source files"])
+    ok &= cli_case("cli_fetch_verify", ["--fetch", "--verify"], act_bin, cli_dir, 2,
+                   ["argument --verify: not allowed with argument --fetch"])
     return 0 if ok else 1
 
 
