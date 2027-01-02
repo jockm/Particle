@@ -1233,6 +1233,7 @@ class CodeGen extends Checker {
     asm.add('; A trap the OS has no handler for: its return PC to 0xF4 and its vector');
     asm.add('; to 0xF8 (as lib/vectors.inc), then core 0 halts');
     emitLabel('_PmOsUnexpected');
+    emit('XCHG    R14', 'R14 = the trap\'s return PC, from the shadow');
     emit('LDI     R2, 0xF4');
     emit('ST32    (R2), R14');
     emit('ADD     R2, 4');

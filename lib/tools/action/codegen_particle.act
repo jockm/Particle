@@ -3439,6 +3439,7 @@ void CodeGen.emitOsVectorSlots() {
     this.out.put("; A trap the OS has no handler for: its return PC to 0xF4 and its vector\n");
     this.out.put("; to 0xF8 (as lib/vectors.inc), then core 0 halts\n");
     this.emitLabel("_PmOsUnexpected");
+    this.emit("XCHG    R14                         ; R14 = the trap's return PC, from the shadow");
     this.emit("LDI     R2, 0xF4");
     this.emit("ST32    (R2), R14");
     this.emit("ADD     R2, 4");

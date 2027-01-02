@@ -2043,6 +2043,16 @@ void main() {
       expect(asm, contains('_PmOsUnexpected:'));
       expect(asm, isNot(contains('_vector_reset')));
     });
+
+    test("an unexpected trap records the trap's return PC (PM-632)", () {
+      // LOAD_R14_32 has put the routine's own address in R14, so the trap's
+      // return PC is the shadow's: XCHG brings it back, as lib/vectors.inc does
+      final asm = compileSource('u32 main() { return 0; }', type: 'os');
+      final routine = asm.substring(asm.indexOf('_PmOsUnexpected:'));
+      expect(routine, contains('XCHG    R14'));
+      expect(routine.indexOf('XCHG    R14'), lessThan(routine.indexOf('ST32    (R2), R14')));
+      expect(routine, contains('HALT'));
+    });
   });
 
   group('--type module (ParticleMan)', () {
