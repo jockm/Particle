@@ -19,12 +19,15 @@
     - Roadmap: Documentation/road_to_particlebuilder.md
     - Purpose: Cross platform Action IDE
 - **ParticleMan**
-  - *Native UI*
-    - Worktree: Particle-NativeUI
-    - Roadmap: Documentation/road_to_native_ui.md
-    - Purpose: Native framebuffer UI
   - *Multiuser*
     - Worktree: tbd
     - Roadmap: Documentation/road_to_multiuser.md
     - Purpose: Adding multiuser support to OS
 -
+
+- "Done"
+  - **ParticleMan**
+    - *Native UI*
+      - Worktree: Particle-NativeUI
+      - Roadmap: Documentation/road_to_native_ui.md
+      - Purpose: Native framebuffer UI

@@ -1121,9 +1121,11 @@ $(ACTION_TOOLS_BUILD)/action$(EXEEXT): $(ACTION_LLVM_BIN) $(wildcard $(PORT_ACTI
 test-port-action: $(ACTION_BIN) $(ACTION_TOOLS_BUILD)/action$(EXEEXT) $(ACTION_TOOLS_BUILD)/pasm$(EXEEXT) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT)
 	@echo "----------------------------------------------------------------"
 	@echo "Testing: action compiler in Action, and lib/tools/action"
-	@for t in particle llvm; do \
-		$(ACTION_BIN) test --target $$t lib/tools/action || { echo "[FAIL] The tests of lib/tools/action, target $$t"; exit 1; }; \
-	done
+	@# The tests leak their programs, so the suite needs more than psim's 2 MB
+	@$(ACTION_BIN) test --target particle --stack-top 0x400000 lib/tools/action \
+		|| { echo "[FAIL] The tests of lib/tools/action, target particle"; exit 1; }
+	@$(ACTION_BIN) test --target llvm lib/tools/action \
+		|| { echo "[FAIL] The tests of lib/tools/action, target llvm"; exit 1; }
 	@$(PYTHON) $(PORT_ACTION)/port_test.py $(ACTION_TOOLS_BUILD)/action$(EXEEXT) \
 		$(ACTION_TOOLS_BUILD)/pasm$(EXEEXT) $(ACTION_TOOLS_BUILD)/psim$(EXEEXT) \
 		$(ACTION_TOOLS_BUILD)/action_files || { echo "[FAIL] action compiler in Action"; exit 1; }

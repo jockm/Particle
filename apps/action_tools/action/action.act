@@ -6,6 +6,7 @@
 //   action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] FILE.act [FILE2.act ...]
 package main;
 
+import "github.com/jockm/Particle/lib/std/fmt";
 import "github.com/jockm/Particle/lib/std/io";
 import "github.com/jockm/Particle/lib/std/os";
 import "github.com/jockm/Particle/lib/std/strings";
@@ -23,6 +24,206 @@ string[] imageNameOf(string source) {
         if (source[i] == '.') end = i;
     }
     return strings.copy(source, start, end);
+}
+
+/// `--type library`: the file that keeps a library's exports in index order,
+/// beside its first source file, named after it (modules.md, 7.4).
+string[] exportsPathOf(string source) {
+    u32 start = 0;
+    for (u32 i : 0..source.len) {
+        if (source[i] == '/') start = i + 1;
+    }
+    u32 end = source.len;
+    for (u32 i : start..source.len) {
+        if (source[i] == '.') end = i;
+    }
+    string stem[] = strings.copy(source, 0, end);
+    defer stem.destroy();
+    string path[] = $"{stem}.exports";
+    return path;
+}
+
+/// Whether `c` may be in a function's name, as the `.exports` file writes it.
+bool isExportNameChar(u8 c) {
+    return c == '_' || c == '.' || c == '$' ||
+           c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9';
+}
+
+/// Whether `text` is the name of a function, as the `.exports` file writes it:
+/// a letter or `_`, then letters, digits, `_` and `.`.
+bool isExportName(string text) {
+    if (text.len == 0) return false;
+    u8 c0 = text[0];
+    if (!(c0 == '_' || c0 >= 'a' && c0 <= 'z' || c0 >= 'A' && c0 <= 'Z')) return false;
+    for (u32 i : 1..text.len) {
+        if (!isExportNameChar(text[i])) return false;
+    }
+    return true;
+}
+
+/// The version a `version 1.0` line gives, and whether it gave one.
+(u32, u32, bool) parseVersion(string line) {
+    string rest[] = strings.copy(line, 7, line.len);
+    defer rest.destroy();
+    strings.trim(rest);
+    s32 dot = strings.indexOf(rest, ".");
+    if (dot < 0) return (0, 0, false);
+    string majorText[] = strings.copy(rest, 0, u32(dot));
+    string minorText[] = strings.copy(rest, u32(dot + 1), rest.len);
+    (u32 major, Err me) = strings.toU32(majorText);
+    (u32 minor, Err ne) = strings.toU32(minorText);
+    majorText.destroy();
+    minorText.destroy();
+    if (me.failed() || ne.failed()) return (0, 0, false);
+    return (major, minor, true);
+}
+
+/// A library's `.exports` file: its version, and its exports in index order.
+type ExportsFile {
+    ref string names[];
+    u32 count;
+    u32 major;
+    u32 minor;
+    bool found;
+}
+
+void ExportsFile.add(string name) {
+    if (!this.names.exists()) {
+        this.names = string.createArray(8);
+    } else if (this.count == this.names.len) {
+        u32 room = this.names.len * 2;
+        if (room < 8) room = 8;
+        this.names.resize(room);
+    }
+    this.names[this.count] = strings.copy(name, 0, name.len);
+    this.count++;
+}
+
+void ExportsFile.destroy() {
+    if (this.names.exists()) {
+        strings.destroyEach(this.names);
+        this.names.destroyArray();
+    }
+    this.count = 0;
+    this.found = false;
+}
+
+/// The file's names, one a line: what the file says after its version line, and
+/// what a build gives back for it to say.
+string[] ExportsFile.body() {
+    strings.Builder text;
+    defer text.destroy();
+    for (u32 i : 0..this.count) {
+        if (!this.names[i].exists()) continue;
+        text.put(this.names[i]);
+        text.put("\n");
+    }
+    return text.take();
+}
+
+/// Reads the library's `.exports` file at `path`, if it is there: its version
+/// (1.0 when there is no file), then each name a line; `#` starts a comment
+/// line.
+Err ExportsFile.read(string path, action.Diagnostics diag) {
+    this.major = 1;
+    this.minor = 0;
+    this.found = false;
+    if (!this.names.exists()) this.names = string.createArray(0);
+    os.Info info;
+    Err se = os.stat(path, info);
+    if (se.failed()) return Err.none;
+    (string text[], Err re) = io.readText(path);
+    if (re.failed()) {
+        string msg[] = $"{path}: cannot be read";
+        return diag.fail(msg);
+    }
+    defer text.destroy();
+    this.found = true;
+    bool sawVersion = false;
+    ref string lines[] = strings.split(text, "\n");
+    defer {
+        strings.destroyEach(lines);
+        lines.destroyArray();
+    }
+    for (u32 i : 0..lines.len) {
+        string line[] = lines[i];
+        if (!line.exists()) continue;
+        strings.trim(line);
+        if (line.len == 0 || line[0] == '#') continue;
+        string where[] = $"{path}:{i + 1}";
+        if (strings.startsWith(line, "version")) {
+            if (sawVersion || this.count > 0) {
+                string msg[] = $"{where}: the version line comes once, before the exports";
+                where.destroy();
+                return diag.fail(msg);
+            }
+            (u32 major, u32 minor, bool ok) = parseVersion(line);
+            if (!ok) {
+                string msg[] = $"{where}: the version line reads 'version MAJOR.MINOR', as 'version 1.0'";
+                where.destroy();
+                return diag.fail(msg);
+            }
+            if (major > 0xFFFF || minor > 0xFFFF) {
+                string msg[] = $"{where}: a version number is at most 65535";
+                where.destroy();
+                return diag.fail(msg);
+            }
+            this.major = major;
+            this.minor = minor;
+            sawVersion = true;
+            where.destroy();
+            continue;
+        }
+        if (strings.indexOf(line, "(") >= 0) {
+            string msg[] = $"{where}: '{line}' is a version of an overloaded function, and the port has no overloads: list the function's name";
+            where.destroy();
+            return diag.fail(msg);
+        }
+        if (!isExportName(line)) {
+            string msg[] = $"{where}: '{line}' is not the name of a function";
+            where.destroy();
+            return diag.fail(msg);
+        }
+        if (this.has(line)) {
+            string msg[] = $"{where}: '{line}' is listed twice";
+            where.destroy();
+            return diag.fail(msg);
+        }
+        this.add(line);
+        where.destroy();
+    }
+    if (!sawVersion) {
+        string msg[] = $"{path}: there is no version line (such as \"version 1.0\")";
+        return diag.fail(msg);
+    }
+    return Err.none;
+}
+
+/// Whether the file lists the name [name].
+bool ExportsFile.has(string name) {
+    if (!this.names.exists()) return false;
+    for (u32 i : 0..this.count) {
+        if (this.names[i].exists() && this.names[i].equals(name)) return true;
+    }
+    return false;
+}
+
+/// The text of the file for library [library]: its version, then [body], its
+/// exports in index order, one a line.
+string[] exportsTextOf(string library, u32 major, u32 minor, string body[]) {
+    strings.Builder text;
+    defer text.destroy();
+    string head[] = $"# The exports of library '{library}', in index order. Kept by the Action\n";
+    text.put(head);
+    head.destroy();
+    text.put("# compiler (--type library), which adds each new pub function at the end.\n");
+    text.put("# An index never changes within a major version: to take an export out,\n");
+    text.put("# raise the major version here and take it out of the list (modules.md, 7.4).\n");
+    string version[] = $"version {major}.{minor}\n";
+    text.put(version);
+    version.destroy();
+    text.put(body);
+    return text.take();
 }
 
 u32 main() {
@@ -45,7 +246,7 @@ u32 main() {
         i++;
         if (a.equals("-h") || a.equals("--help")) {
             _ = io.out.write("usage: action [-o OUTPUT.asm] [-I DIR] [-D NAME[=VALUE]] [--float soft|hard]\n");
-            _ = io.out.write("              [--type bare|program|module] FILE.act [FILE2.act ...]\n");
+            _ = io.out.write("              [--type bare|program|module|library] FILE.act [FILE2.act ...]\n");
             _ = io.out.write("       action --fetch | --vendor | --verify\n");
             return 0;
         } else if (a.equals("--type") && i < argc) {
@@ -63,7 +264,7 @@ u32 main() {
             if (k == action.OutBare && !kindName.equals("bare")) {
                 _ = io.err.write("action: error: --type ");
                 _ = io.err.write(kindName);
-                _ = io.err.write(": the port makes bare, program and module images so far\n");
+                _ = io.err.write(": the port makes bare, program, module and library images so far\n");
                 return 1;
             }
             outputKind = k;
@@ -156,7 +357,28 @@ u32 main() {
 
     string imageName[] = imageNameOf(inputs[0]);
     defer imageName.destroy();
-    (string asmText[], Err ge) = action.generateParticleTyped(merged, defNames, defVals, defCount, outputKind, imageName, diag);
+    // A library keeps its exports' indices in its .exports file
+    bool isLibrary = outputKind == action.OutLibrary;
+    string exportsPath[] = exportsPathOf(inputs[0]);
+    defer exportsPath.destroy();
+    ExportsFile exports;
+    exports.names = string.createArray(0);
+    defer exports.destroy();
+    if (isLibrary) {
+        Err xe = exports.read(exportsPath, diag);
+        if (xe.failed()) {
+            string msg[] = diag.message(xe);
+            _ = io.err.write("action: error: ");
+            _ = io.err.write(msg);
+            _ = io.err.write("\n");
+            msg.destroy();
+            return 1;
+        }
+    }
+    (string asmText[], string listed[], Err ge) = action.generateParticleTyped(merged, defNames, defVals, defCount,
+                                                                              outputKind, imageName, exports.names,
+                                                                              exports.count, exports.major,
+                                                                              exports.minor, diag);
     if (ge.failed()) {
         string msg[] = diag.message(ge);
         _ = io.err.write("action: error: ");
@@ -167,6 +389,23 @@ u32 main() {
     }
     if (!asmText.exists()) return 1;
     defer asmText.destroy();
+    defer listed.destroy();
+    // A new export is added to the file (or the file is made)
+    if (isLibrary) {
+        string now[] = exports.body();
+        defer now.destroy();
+        if (!now.exists() || !now.equals(listed)) {
+            string text[] = exportsTextOf(imageName, exports.major, exports.minor, listed);
+            Err te = io.writeText(exportsPath, text);
+            text.destroy();
+            if (te.failed()) {
+                _ = io.err.write("action: error: cannot write the library's .exports file: ");
+                _ = io.err.write(exportsPath);
+                _ = io.err.write("\n");
+                return 1;
+            }
+        }
+    }
 
     Err we = io.writeText(output, asmText);
     if (we.failed()) {
